@@ -14,8 +14,9 @@
 // `[附图未送达：xxx]`。模型的症状是「答非所问」，而一句「图没送到」能让它当场说清。
 // `vision-guard` 只在这里留下事实，怎么提示用户是 UI 的事。
 
-import type { FilePart, ModelMessage, TextPart } from 'ai';
+import type { FilePart, ModelMessage, TextPart, ToolResultPart } from 'ai';
 
+import { parseAttachmentRefs } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import type { TranscriptEntry } from './compaction';
@@ -91,9 +92,16 @@ export async function messageWithAttachments(
     cache: AttachmentBytesCache = new AttachmentBytesCache(),
     options: { acceptsImages?: boolean } = {},
 ): Promise<ModelMessage> {
+    // 工具的消息（2026-11-28）：`view_image` 这类工具**看过的图**也要进模型 —— 否则下一轮
+    // 看不到自己/别人前几轮看过的图。ref **不从 `entry.attachments` 来**，而是就地读 part
+    // 自己的 `output.attachments`：一条 tool 消息可能带多个 tool-result（连续工具合并成一条），
+    // entry 级的 ref 列表分不清哪个 ref 属于哪次调用，按 part 读才天然对应。
+    if (entry.message.role === 'tool') return toolMessageWithAttachments(entry.message, read, cache, options);
+
     const refs = entry.attachments ?? [];
     if (refs.length === 0) return entry.message;
-    if (entry.message.role !== 'user') return entry.message; // 附件只挂在人的消息上
+    // 人的消息：图片直接进 user content（原来就有的路）。
+    if (entry.message.role !== 'user') return entry.message;
 
     const text = typeof entry.message.content === 'string' ? entry.message.content : '';
     const parts: Array<TextPart | FilePart> = [];
@@ -123,6 +131,111 @@ export async function messageWithAttachments(
     // 只有图、没有正文时不能是空数组（上游会拒）：补一行占位，模型才知道这是人贴的图
     if (parts.length === 0) parts.push({ type: 'text', text: '[附图]' });
     return { role: 'user', content: parts };
+}
+
+/**
+ * tool 消息带附件（`view_image` 看过的图）→ 把它的 output 从纯文本换成 content 型。
+ *
+ * 形状（ai-sdk 的 ToolResultOutput）：
+ *   `{ type:'content', value:[{type:'text'}, ...{type:'file', mediaType, data}] }`
+ *
+ * 为什么必须走 content 型而不是重开一条 user 消息：**它得挂回那次 tool_call**（toolCallId），
+ * 否则模型不知道这图是谁给的。而且上游 OpenAI 兼容协议里 tool 消息本来就支持多部分
+ * （opencode-go 实测可用，见 provider 的 strategy 注释）。
+ *
+ * ref 的来源是 **part 自己的 `output.attachments`**（`view_image` 写在那里的，media-scrub
+ * 只剥 `type:'file'` 的字节、不碰 ref）。这样一条 tool 消息里多个 tool-result 也各自对应
+ * 各自的图，不会串。
+ */
+async function toolMessageWithAttachments(
+    message: ModelMessage,
+    read: AttachmentReader | undefined,
+    cache: AttachmentBytesCache,
+    options: { acceptsImages?: boolean },
+): Promise<ModelMessage> {
+    if (message.role !== 'tool' || !Array.isArray(message.content)) return message;
+    const acceptsImages = options.acceptsImages ?? true;
+    const content: ToolResultPart[] = [];
+    let replaced = false;
+    for (const part of message.content) {
+        if (part.type !== 'tool-result') continue;
+        const refs = attachmentsOf(part.output);
+        const text = toolOutputText(part.output);
+        // tool-result 的 file 用的是 `FileData` **标签联合**（与 user 消息的 FilePart.data 不同）：
+        // `{ type:'data', data: Uint8Array }`，不是裸的 Uint8Array。
+        const files: Array<{
+            type: 'file';
+            mediaType: string;
+            data: { type: 'data'; data: Uint8Array };
+            filename?: string;
+        }> = [];
+        // 不收图的模型：不塞 file part（塞了换回 400）。也不留占位 —— tool 结果正文仍完整。
+        if (acceptsImages) {
+            for (const ref of refs) {
+                if (!sendable(ref)) continue;
+                const bytes = await loadBytes(ref, read, cache);
+                if (bytes === undefined) continue;
+                files.push({
+                    type: 'file',
+                    mediaType: ref.mime,
+                    data: { type: 'data', data: bytes },
+                    filename: ref.displayName,
+                });
+            }
+        }
+        if (files.length === 0) {
+            content.push(part); // 没图可送：原样保留
+            continue;
+        }
+        content.push({ ...part, output: { type: 'content', value: [{ type: 'text', text }, ...files] } });
+        replaced = true;
+    }
+    if (!replaced) return message;
+    return { role: 'tool', content };
+}
+
+/**
+ * 一条 tool-result 的 `output` 里带的附件 ref（`view_image` 写的）。
+ *
+ * 只从**这个 part 自己的 output** 读，不借用 outer 的列表 —— 一条 tool 消息可能含多个
+ * tool-result（连续工具合并），共享一份 ref 列表会给每个 part 都塞同一批图。
+ * 形状不对（老数据 / 掺了别的东西）就当作没有：图少发一张比整轮报错好。
+ */
+function attachmentsOf(output: unknown): readonly AttachmentRef[] {
+    if (output === null || typeof output !== 'object') return [];
+    const raw = (output as { attachments?: unknown }).attachments;
+    if (!Array.isArray(raw) || raw.length === 0) return [];
+    try {
+        return parseAttachmentRefs(raw);
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * tool-result 的 output → 纯文本（重建 file part 时与它们拼在一起）。
+ *
+ * 三种形状：
+ *   · `text` 型：直接取 value（工具结果的常态）
+ *   · `content` 型：**scrub 之后的形状** —— 它原本是 `[text, file]`，字节被 `media-scrub`
+ *     换成了 `[xxx 已交给模型看过…]` 的说明。图已经按 ref 重新读回来了，那行说明就是
+ *     噪音（同一张图说两遍）⇒ **丢掉**，只拼剩下的文本。
+ *   · 其余：JSON（不吞信息）
+ */
+function toolOutputText(output: unknown): string {
+    if (output === null || typeof output !== 'object') return '';
+    const record = output as { type?: unknown; value?: unknown };
+    if (record.type === 'text' && typeof record.value === 'string') return record.value;
+    if (record.type === 'content' && Array.isArray(record.value)) {
+        return (record.value as Array<{ type?: unknown; text?: unknown }>)
+            .filter((part): part is { type: 'text'; text: string } =>
+                part?.type === 'text' && typeof part.text === 'string',
+            )
+            .map((part) => part.text)
+            .filter((text) => !text.includes('已交给模型看过')) // scrub 留下的占位，图已回来
+            .join('\n');
+    }
+    return record.value === undefined ? '' : JSON.stringify(record.value);
 }
 
 async function loadBytes(
