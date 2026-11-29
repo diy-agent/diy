@@ -133,6 +133,29 @@ export interface SourceQuoteView {
  * 为什么不放进 `list`：首屏只要需求层；12 个任务 125 条如果每条都带决策与步骤，
  * 界面每 5 秒轮询就是在搬几百条用不到的详情。
  */
+/**
+ * 一条**产物**：做完之后还留着、能被点开的东西（2026-11-28）。
+ *
+ * 为什么它是独立清单而不是消息的一部分：消息是流水（压缩会吞、翻页会走），产物要能
+ * 「按名字找、看它还活着没」——
+ * `service` = lab / staging 的地址（会停），`doc` = 阶段文档（分支一删就失效），
+ * `evidence` = PR / commit，`image` / `report` = 截图与报告，`link` = 随口引用的网页。
+ */
+export interface UnitArtifact {
+    id: string;
+    /** 挂在哪个房（任务） */
+    entityId: string;
+    /** 挂在哪条需求/目标下；空串 = 房间级（整个任务共用的东西） */
+    unitId: string;
+    kind: 'service' | 'doc' | 'evidence' | 'image' | 'report' | 'link';
+    url: string;
+    label: string;
+    /** `gone` = 服务停了 / 文件被删了（由检查或人手动标） */
+    status: 'live' | 'gone';
+    createdAt: number;
+    checkedAt: number | null;
+}
+
 export interface UnitDetailView {
     need: UnitItem;
     /**
@@ -424,6 +447,9 @@ export class RpcChatClient implements ChatClient {
         raw: (id: string, unit: string): Promise<UnitRawView> => this.call('units.raw', { id, unit }),
         /** 模型实际读到的 `units` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
         text: (id: string): Promise<UnitTextView> => this.call('units.text', { id }),
+        /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
+        artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
+            this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
     };
 
     readonly links = {

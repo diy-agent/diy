@@ -106,6 +106,25 @@ export const LEDGER_SHAPE =
     '**执行步骤不进账本**：改哪个文件 / 跑什么命令 / 先做哪步是你自己的事，只进 journal 与工具记录。' +
     '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `unit` 指向那条需求。';
 
+/**
+ * 产物的汇报格式（2026-11-28 用户：「问链接、起 lab 的发言非常多，说明是个需求」）。
+ *
+ * 实测：当前库 1414 条人类发言里 150 条（10.6%）在提链接 / lab / 端口，其中大量是
+ * 「给我链接」「弄完先看 lab 给链接」「lab 挂了重启一下」—— 因为汇报里只有「已启动 / 已完成」，
+ * 地址得再问一次。这一段就是那个往复的最小成本解法：**没有地址 = 没汇报**。
+ *
+ * 为什么写「寿命」而不只写地址：lab 会停、端口会被重占、worktree 一删文档就没了
+ * （今天刚删了 9 个 worktree，里面就有别人要看的阶段文档）。地址 + 寿命才是能用的产物。
+ */
+export const ARTIFACT_REPORT =
+    '**产物要给地址、用途、寿命**（起服务 / 写文档 / 出报告之后，汇报里**必须有**这三样，缺一样等于没汇报）：' +
+    '① 地址 —— 能点的 URL 或**仓库相对路径**（`docs/plans/x.md`；**别贴 worktree 绝对路径 / `file://`**，' +
+    '分支一删就打不开）；' +
+    '② 用途 —— 一句话，点开能看到什么；' +
+    '③ 寿命 —— 怎么停（`./sha.sh stop`）/ 什么时候失效（"分支合并后失效"）；' +
+    '写文档时一并说档位（草稿 / 候选 / 定稿）：草稿只活在工作区/分支，定稿才在 main 且被索引收录 —— 别让草稿听起来像口径。' +
+    '**不要只说「已启动」「已完成」而不给地址**；同一个产物在一轮里只给一次地址，旧地址作废要明说。';
+
 /** A：常驻提示词（接在 toolsHint 末尾；`mode.prompt` 关着返回空串） */
 export function promptReminder(mode: RemindMode): string {
     if (!mode.prompt) return '';
@@ -119,6 +138,8 @@ export function promptReminder(mode: RemindMode): string {
         DECOMPOSE +
         '\n' +
         LEDGER_SHAPE +
+        '\n' +
+        ARTIFACT_REPORT +
         '\n**每轮从账本里挑活**：上下文 units 节的 ready 就是现在能挑的（不必先 unit_list），挑 1~3 条做；' +
         '开做标 doing、做完标 done，需求变了就让树跟着变（unit_update / unit_drop）。'
     );

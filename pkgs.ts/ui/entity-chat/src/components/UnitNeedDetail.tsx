@@ -9,9 +9,10 @@
 import { Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
-import type { JournalLineView, UnitDetailView, UnitRawView } from '@diy-agent/chat-transport-rpc';
+import type { JournalLineView, UnitArtifact, UnitDetailView, UnitRawView } from '@diy-agent/chat-transport-rpc';
 import { jumpToMessage } from '../askJump';
 import { useUnitDetail } from '../useUnitDetail';
+import { useUnitArtifacts } from '../useUnitArtifacts';
 import { useUnitRaw } from '../useUnitRaw';
 import { unitStatusMeta } from './unitStatus';
 
@@ -101,6 +102,7 @@ export function UnitNeedDetail({
     const [source, setSource] = React.useState(initialSource);
     const { detail, error } = useUnitDetail(roomId, unitId);
     const { raw, error: rawError } = useUnitRaw(roomId, unitId, source);
+    const { rows: artifacts } = useUnitArtifacts(roomId, unitId);
 
     const need = detail?.need ?? null;
 
@@ -114,9 +116,7 @@ export function UnitNeedDetail({
                         {/* 词表只有一份（unitStatus.ts）：这里不再自己写「在做 / 已完成」 */}
                         {need === null ? '读取中…' : unitStatusMeta(need.status).label}
                     </div>
-                    <div className="text-[13px] leading-snug font-medium text-foreground">
-                        {need?.title ?? unitId}
-                    </div>
+                    <div className="text-[13px] leading-snug font-medium text-foreground">{need?.title ?? unitId}</div>
                 </div>
                 <button
                     type="button"
@@ -176,6 +176,45 @@ export function UnitNeedDetail({
                                 </ul>
                             )}
                         </Block>
+
+                        {/* 产物（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图 —— 由宿主从消息里自动认，
+                            这里只列，不给手动搬（人若要改，在聊天里说）。 */}
+                        {artifacts.length > 0 && (
+                            <Block title="产物" right={`${artifacts.length} 项 · 点开看`}>
+                                <ul className="flex flex-col">
+                                    {artifacts.map((artifact) => (
+                                        <li key={artifact.id} className="flex items-baseline gap-1.5 py-0.5">
+                                            <span className="w-8 shrink-0 text-[10px] text-muted-foreground">
+                                                {kindLabel(artifact.kind)}
+                                            </span>
+                                            <a
+                                                href={artifact.url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className={`min-w-0 flex-1 truncate text-[11px] hover:underline ${
+                                                    artifact.status === 'gone'
+                                                        ? 'text-muted-foreground line-through'
+                                                        : 'text-sky-600'
+                                                }`}
+                                                title={artifact.url}
+                                            >
+                                                {artifact.label === '' ? artifact.url : artifact.label}
+                                            </a>
+                                            {artifact.status === 'gone' && (
+                                                <span className="shrink-0 text-[10px] text-muted-foreground">
+                                                    已失效
+                                                </span>
+                                            )}
+                                            {artifact.unitId === '' && (
+                                                <span className="shrink-0 text-[10px] text-muted-foreground/70">
+                                                    任务级
+                                                </span>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </Block>
+                        )}
 
                         {detail.children.length > 0 && (
                             <Block title="需求" right={`${detail.children.length} 条 · 点开看`}>
@@ -254,3 +293,21 @@ export function UnitNeedDetail({
 
 /** 一个示例需求的全貌（给 tab 之外的场景留同一份渲染，避免两处各拼一遍） */
 export type { UnitDetailView };
+
+/** 产物种类的一个字标签（列表里宽度固定，免得标题随种类左右跳） */
+function kindLabel(kind: UnitArtifact['kind']): string {
+    switch (kind) {
+        case 'service':
+            return '服务';
+        case 'doc':
+            return '文档';
+        case 'evidence':
+            return '证据';
+        case 'image':
+            return '图';
+        case 'report':
+            return '报告';
+        default:
+            return '链接';
+    }
+}
