@@ -1040,14 +1040,10 @@ export class RoomActor {
     private unitsRemindState(): { empty: boolean; humanSince: boolean } {
         const board = this.unitBoardOf();
         if (board.rows.length === 0) return { empty: true, humanSince: true };
-        const items = this.deps.store.itemsOf(this.id);
-        let lastHuman = 0;
-        for (const item of items) {
-            const author = (item as { author?: { role?: string } }).author;
-            if (author?.role !== 'human') continue;
-            const at = (item as { at?: number }).at ?? 0;
-            if (at > lastHuman) lastHuman = at;
-        }
+        // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(roomId)` 把房间**全部**消息读出来
+        // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
+        // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
+        const lastHuman = this.deps.store.lastHumanChatAt(this.id);
         const lastUnitAt = this.deps.store
             .listUnits(this.id)
             .reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);

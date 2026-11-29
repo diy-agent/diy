@@ -939,6 +939,30 @@ lab()     {
     echo "${error}✗ 没有这个 app：${app_name}（可用：diy-app $(_apps_list)）${reset}" >&2
     exit 2
 }
+# seed：把**示例容器**种进开发数据根（diy2 的 lab）。
+#
+# 为什么它在这里而不在应用启动路径（2026-11-29 用户裁）：示例 / 测试数据进 core 代码的后果是
+# 「删不掉的房间」—— diy2 的 seed() 曾无条件把 proj:diy / proj:cops / task:t-001 写回去。
+# 示例只应该是**开发材料**：显式跑一条命令才出现。实现见 apps/diy2/sha.sh::seed。
+seed() {
+  local app_name="diy2"
+  local -a rest=()
+  while (($#)); do
+    case "$1" in
+      --app) [[ -n "${2:-}" ]] || { echo "${error}用法：./sha.sh seed --app <name>${reset}" >&2; exit 2; }
+             app_name="$2"; shift 2 ;;
+      --app=*) app_name="${1#--app=}"; shift ;;
+      *) rest+=("$1"); shift ;;
+    esac
+  done
+  if [[ ! -x "apps/$app_name/sha.sh" ]]; then
+    echo "${error}✗ 没有这个 app：${app_name}（可用：$(_apps_list)）${reset}" >&2
+    exit 2
+  fi
+  ensure-sync
+  "apps/$app_name/sha.sh" seed "${rest[@]}"
+  exit $?
+}
 # apps/ 下可起的 app 名（给 --app 的报错与提示用）
 _apps_list() { for d in apps/*/; do [[ -f "$d/sha.sh" ]] && basename "$d"; done | tr '\n' ' '; }
 # preview：编译后运行（无 watch）的稳定实例 —— 长会话 / 人要持续对话时用它，改码不打断。
@@ -958,6 +982,7 @@ sha.def "link" --desc "装成本机全局命令：先 build prod（完整产物�
 sha.def "unlink" --desc "撤销 link（npm unlink -g）"
 sha.def "exec" --desc "在每个 workspace 里跑同一条命令（纯批量，不做别的）"
 sha.def "lab" --opt "--app:string=diy-app:要起哪个 app（diy-app / diy2）" --desc "起开发实例：缺省 diy-app；diy2 用 --app diy2（或进 apps/diy2 跑 ./sha.sh dev）"
+sha.def "seed" --opt "--app:string=diy2:要种哪个 app（目前只有 diy2）" --desc "把示例容器种进开发数据根（diy2 的 lab；幂等）—— 示例数据只住这条，启动路径不种"
 sha.def "preview" --desc "编译后运行 diy-app 的稳定实例（无 watch；长会话用它，改码不打断）"
 sha.def "publish" --desc "把可发布包推到 npm（需 NPM_PUBLISH_TOKEN；无 token 时跳过而不报错）"
 sha.def "ci" --desc "本地跑一遍完整流水：clean → test → build prod（生产产物）→ 列产物（会重装依赖，耗时长）"
@@ -1000,7 +1025,7 @@ _sha_help_list() {
     _sha_help_rows "$path" "$depth" ""
     return 0
   fi
-  _sha_help_group "日常（改代码时最常用）" sync build check test fix lab
+  _sha_help_group "日常（改代码时最常用）" sync build check test fix lab seed
   _sha_help_group "构建与产物" build-pkgs build dist dist-fresh gen-models
   _sha_help_group "依赖与同步" sync sync-deps sync-status ensure-sync link unlink
   _sha_help_group "发布" release publish ci github-actions-cicd
