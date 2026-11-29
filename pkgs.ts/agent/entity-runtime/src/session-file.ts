@@ -10,6 +10,9 @@
 //   · 表里 `entries` 是空串 ⇒ 正文在文件里，读文件。
 //
 // 写盘失败**不假装成功**：调用方退回把正文写进表（db.ts 的 saveSession），宁可库大一点也不能丢上下文。
+//
+// ⚠️ 2026-11-29 起，同一目录还有 `<room>__<bot>.jsonl`（见 session-journal.ts）：轮内增量日志。
+// 加载时**日志优先**，这里变成「轮末检查点 / 老库兜底」；两者都在时以日志为准。
 
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

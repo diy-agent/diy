@@ -1140,7 +1140,14 @@ export class RoomActor {
             return session;
         }
 
-        const saved = this.deps.store.loadSession(this.id, bot.id);
+        const journal = this.deps.store.sessionJournal(this.id, bot.id);
+        // 日志优先：它保存轮内增量（含未闭合轮的修复）。没有日志才回退旧快照。
+        const fromJournal = journal?.load();
+        const saved = fromJournal ?? this.deps.store.loadSession(this.id, bot.id);
+        if (journal !== undefined && fromJournal === undefined && saved !== undefined) {
+            // 老库初次升级：把旧快照迁移成一份日志检查点，下一次崩溃起就受保护。
+            journal.commit({ ...saved, logSeq: saved.logSeq ?? 0 });
+        }
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const systemContext = context?.system ?? '';
         session = new BotSession({
@@ -1148,6 +1155,7 @@ export class RoomActor {
             modelKey: bot.modelKey,
             allocateTurn: () => this.newTurn(),
             ...(saved === undefined ? {} : { seed: () => saved }),
+            ...(journal === undefined ? {} : { journal }),
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),

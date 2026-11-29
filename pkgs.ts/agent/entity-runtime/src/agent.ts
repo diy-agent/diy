@@ -77,6 +77,13 @@ export interface RunOptions {
      */
     onStepTranscript?: (messages: ModelMessage[]) => void;
     /**
+     * 顶层工具**真正执行之前**回传这次调用（`onToolExecutionStart`）。
+     *
+     * 给会话日志用：有副作用的工具（起后台进程 / 写文件 / 发消息）必须在执行前就落盘，
+     * 进程死在工具中间时，恢复侧才知道「这次调用发生过、结果未知」，不会当没发生过。
+     */
+    onToolStart?: (call: { toolCallId: string; toolName: string; input: unknown }) => void;
+    /**
      * 本轮**全部步**的真实用量（token）—— 计费口径（多步时是各步之和）。
      * 不要拿它当上下文水位：40 步 × 20 万会把「20 万上下文」报成 800 万，
      * 压缩判据会因此误触发（2026-11-28 实证：turn=102 一启动就压）。
@@ -294,6 +301,13 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             });
         },
         ...(options.steering === undefined ? {} : { experimental_steering: options.steering }),
+        ...(options.onToolStart === undefined
+            ? {}
+            : {
+                  onToolExecutionStart: ({ toolCall }: { toolCall: { toolCallId: string; toolName: string; input: unknown } }) => {
+                      options.onToolStart?.({ toolCallId: toolCall.toolCallId, toolName: toolCall.toolName, input: toolCall.input });
+                  },
+              }),
         onStepFinish: (step) => {
             // 最后一步的用量 = 这一轮结束时的上下文占用（压缩水位）。多步之和是计费口径，
             // 见 RunOptions.onContextUsage —— 两者不能混。

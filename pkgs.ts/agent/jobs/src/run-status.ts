@@ -6,6 +6,8 @@
 //
 // 与 v1 的关系（用户 2026-10-23 订正）：
 //   · **不做进程恢复**：`$DIY_HOME` 里不留审计账，重启后看见的就是"空"——这是刻意的。
+//     ⚠️ 2026-11-29 例外：`lost` 只表示「磁盘上有 meta.json、没有 done.json」的遗留记录，
+//     没有进程句柄，不能接管 / kill；它回答的是「这活起过」，不是「它还活着」。
 //   · **不做日志管理**：输出只落该进程自己的 `out.log`（它是进程的产物，不是系统主数据）。
 //   · 判据仍然只有一条：**能在任何时候回答「它是死是活」**。
 
@@ -15,8 +17,8 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 // （错误判据见 apps/diy-app/tests 的 renderer 边界护栏）；`limits` 是纯常量，没有 Node 依赖。
 import { TOOL_OUTPUT_MAX_BYTES } from '@diy-agent/tools/limits';
 
-/** 进程四态。**不设 `lost`**：没有恢复就没有"不知道"——重启后表是空的，不是 lost。 */
-export type RunState = 'running' | 'exited' | 'killed' | 'failed';
+/** 进程五态。`lost` = 宿主重启后只看到落盘记录、没有进程句柄（结局未知，不是"启动失败"）。 */
+export type RunState = 'running' | 'exited' | 'killed' | 'failed' | 'lost';
 
 /**
  * **怎么结束的**（与 `RunState` 正交：状态说"结束了没有"，它说"结束得像不像正常收场"）。
@@ -26,7 +28,7 @@ export type RunState = 'running' | 'exited' | 'killed' | 'failed';
  */
 export type RunOutcome = 'ok' | 'fail' | 'canceled' | 'timeout';
 
-export const RUN_TERMINAL_STATES: readonly RunState[] = ['exited', 'killed', 'failed'];
+export const RUN_TERMINAL_STATES: readonly RunState[] = ['exited', 'killed', 'failed', 'lost'];
 
 /** 终态 = 不会自己再变。`running` 之外都是终态（三态都是"结束了，只是方式不同"）。 */
 export function isTerminal(state: RunState): boolean {
@@ -47,6 +49,8 @@ export function stateLabel(state: RunState): string {
             return '已被杀';
         case 'failed':
             return '启动失败';
+        case 'lost':
+            return '已失联';
     }
 }
 
@@ -130,6 +134,7 @@ export function tailOf(raw: string, wantLines: number, maxBytes: number = MAX_TA
 /** 退出情况的**唯一**表述：`退出码 0` / `退出码 7` / `信号 SIGKILL` / `（未结束）`。 */
 export function exitText(state: RunState, exitCode?: number | null, signal?: string | null): string {
     if (state === 'running') return '（未结束）';
+    if (state === 'lost') return '宿主重启后失去进程句柄（结局未知）';
     if (signal) return `信号 ${signal}`;
     if (exitCode === null || exitCode === undefined) return '无退出码';
     return `退出码 ${exitCode}`;
@@ -149,7 +154,8 @@ export interface RunLike {
 
 /** 一行花名册（`job list` 的每行）：状态 · id · 时长 · 命令首行 · 来源。 */
 export function runLine(p: RunLike, now: number): string {
-    const dur = formatDuration((p.endedAt ?? now) - p.startedAt);
+    // 失联 run 没有结束时刻：`now - startedAt` 是"起了多久"，不是"跑了多久"，别拿它冒充时长。
+    const dur = p.state === 'lost' ? '结局未知' : formatDuration((p.endedAt ?? now) - p.startedAt);
     const head = p.command.split('\n')[0] ?? '';
     const cmd = head.length > 60 ? `${head.slice(0, 57)}…` : head;
     const from = p.origin?.taskUri ? ` ← ${p.origin.taskUri}` : '';

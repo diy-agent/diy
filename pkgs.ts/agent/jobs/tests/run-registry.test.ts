@@ -325,4 +325,33 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
         expect(existsSync(rootDir) || true).toBe(true);
         rmSync(rootDir, { recursive: true, force: true });
     });
+
+    it('⑪ 宿主重启后：磁盘上没收尾的 run 仍能列出（lost），已收尾的不列', async () => {
+        const rootDir = tmpRoot('persisted');
+        const host = new RunRegistry({ rootDir });
+        try {
+            // 一条还活着的（没有 done.json）+ 一条正常结束的（有 done.json）
+            const alive = await host.spawn({ command: 'sleep 30', cwd: process.cwd(), origin: { taskUri: 't/9' } });
+            const finished = await host.spawn({ command: 'echo done', cwd: process.cwd(), origin: { taskUri: 't/9' } });
+            await host.wait(finished.id, 10_000);
+
+            // 「重启」= 同 rootDir 新建一个空内存表的 registry
+            const restarted = new RunRegistry({ rootDir });
+            const listed = await restarted.listPersisted();
+            expect(listed.map((run) => run.id)).toContain(alive.id);
+            expect(listed.map((run) => run.id)).not.toContain(finished.id);
+            const orphan = listed.find((run) => run.id === alive.id)!;
+            expect(orphan.state).toBe('lost');
+            expect(orphan.origin).toEqual({ taskUri: 't/9' });
+            // 没有进程句柄，但仍然能按 id 读回；输出可读
+            const fetched = await restarted.getPersisted(alive.id);
+            expect(fetched?.state).toBe('lost');
+            expect(await restarted.tailAny(alive.id, 5)).toBeDefined();
+            expect(restarted.kill(alive.id)).toBe(false);
+            restarted.clear();
+        } finally {
+            host.clear();
+            rmSync(rootDir, { recursive: true, force: true });
+        }
+    });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -1004,5 +1004,34 @@ describe('lastItemsOf / countItemsOf —— 历史分页', () => {
         store.appendItem(room.id, botChat('m1'));
         store.appendItem(room.id, botChat('m2'));
         expect(store.lastItemsOf(room.id, 50).length).toBe(2);
+    });
+});
+
+describe('会话增量日志（sessionJournal）', () => {
+    it('有数据根 ⇒ 按 room+bot 落 jsonl；另一个进程打开能读回未收尾的轮', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'diy2-journal-'));
+        try {
+            const store = openStore(join(dir, 'diy2.db'));
+            const journal = store.sessionJournal('room:1', 'bot:1');
+            expect(journal).toBeDefined();
+            journal!.begin({ turn: 5, turnId: 't5' });
+            journal!.append([
+                { message: { role: 'user', content: '起 lab' }, origin: 'public', turn: 5 },
+            ]);
+
+            // 「重启」= 同一个库 / 数据根重新开一个 store
+            const restarted = openStore(join(dir, 'diy2.db'));
+            const loaded = restarted.sessionJournal('room:1', 'bot:1')?.load();
+            expect(loaded?.entries.map((entry) => entry.message.role)).toEqual(['user']);
+            expect(loaded?.turn).toBe(0); // checkpoint 还没写过：turn 由下一次 commit 落
+            store.db.close();
+            restarted.db.close();
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('没有数据根（:memory:）⇒ 不出日志（调用方退回旧快照）', () => {
+        expect(openStore(':memory:').sessionJournal('room:1', 'bot:1')).toBeUndefined();
     });
 });

@@ -212,4 +212,40 @@ describe('makeJobTool（抽包后的工具面，##515 3a）', () => {
             s.cleanup();
         }
     });
+
+    it('⑫ 宿主重启后的遗留 run：list / status 看得见，kill 明确说停不了', async () => {
+        const rootDir = join(mkdtempSync(join(tmpdir(), 't515-tool-lost-')), 'runs');
+        const host = new RunRegistry({ rootDir });
+        const restarted = new RunRegistry({ rootDir });
+        try {
+            const alive = await host.spawn({
+                command: 'sleep 30',
+                cwd: process.cwd(),
+                origin: { taskUri: 't/a' },
+            });
+            await sleep(50);
+            const tool = makeJobTool({
+                registry: restarted,
+                visible: (run) => run.origin?.taskUri === 't/a',
+            }) as unknown as Executable;
+            const run = async (input: Record<string, unknown>): Promise<string> =>
+                String(await tool.execute(input));
+
+            const list = await run({ action: 'list' });
+            expect(list).toContain('上次宿主遗留 1');
+            expect(list).toContain(alive.id);
+            expect(list).toContain('已失联');
+
+            const status = await run({ action: 'status', id: alive.id });
+            expect(status).toContain('结局未知');
+            expect(status).toContain('宿主重启后失去进程句柄');
+
+            const kill = await run({ action: 'kill', id: alive.id });
+            expect(kill).toContain('没有进程句柄');
+        } finally {
+            host.clear();
+            restarted.clear();
+            rmSync(rootDir, { recursive: true, force: true });
+        }
+    });
 });

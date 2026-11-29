@@ -38,6 +38,7 @@ import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
 import { toMessage, type RoomEntry } from './room-log';
 import { AttachmentBytesCache, messageWithAttachments, type AttachmentReader } from './session-images';
+import type { SessionJournal } from './session-journal';
 import type { AgentEvent, Author, Bot, DeliveryState, Item, MessageKind, ProgressStage, TurnEndReason } from './types';
 
 export interface CompactOptions {
@@ -155,6 +156,13 @@ export interface SessionDeps {
     allocateTurn: () => Turn;
     /** 从持久化恢复（重启 / 后加入） */
     seed?: () => SessionSeed;
+    /**
+     * 增量日志：轮内每条即追加，轮末写检查点。
+     *
+     * 给了它，重启恢复的**真源**就是它（`room.sessionOf` 优先读日志）；
+     * 不给 = 旧行为（只在轮末写 `session_state` 快照）。
+     */
+    journal?: SessionJournal;
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /** 压缩策略；默认 simpleCompactor */
@@ -647,6 +655,8 @@ export class BotSession {
         this.turnUsage = undefined;
         // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
         this.emit({ type: 'turn.start', turn, startedAt });
+        // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。
+        this.deps.journal?.begin({ turn: turn.turn, turnId: turn.turnId });
         // 错误条目带上本轮实际用的模型：403 / 无订阅这类失败，事后只能从 log 里翻
         const projector = new Projector(this.authorOf(), turn.turn, {
             modelKey: this.modelKey,
@@ -721,6 +731,8 @@ export class BotSession {
                 ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
                 ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
             }));
+        // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
+        this.deps.journal?.append(userEntries);
         // 展开附件：transcript 里只有 ref，**这里**才读字节换成 ai-sdk 的 file part。
         // 无附件的条目原样返回（不建数组），常规路径不多付一分钱。
         // 本模型收不收图：不收就只留一句说明（塞 image part 会被上游 400）。
@@ -805,10 +817,23 @@ export class BotSession {
                 ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                 ...(windowTokens === undefined ? {} : { windowTokens }),
                 ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
+                onToolStart: (call) =>
+                    this.deps.journal?.toolStart({
+                        turn: turn.turn,
+                        toolCallId: call.toolCallId,
+                        toolName: call.toolName,
+                        input: call.input,
+                    }),
                 onStepTranscript: (added) => {
                     // transcript 会进快照落 db：媒体字节在模型那侧已经用过了，这里只留说明
-                    for (const message of added)
-                        produced.push({ message: scrubMedia(message), origin: 'self', turn: turn.turn });
+                    const entries: TranscriptEntry[] = added.map((message) => ({
+                        message: scrubMedia(message),
+                        origin: 'self',
+                        turn: turn.turn,
+                    }));
+                    produced.push(...entries);
+                    // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
+                    this.deps.journal?.append(entries);
                 },
                 onUsage: (usage) => {
                     // 结算 / 计费口径：整轮各步之和
@@ -898,6 +923,10 @@ export class BotSession {
             for (const item of items) this.bumpLogSeq(item.entry?.seq);
             // 跑的过程中到达的公共条目：排在本轮产出之后，下一轮才被读到
             this.drainPending();
+
+            // 轮末检查点：整份快照原子重写（同时清掉「未闭合轮」标记）。
+            // 放在 drainPending 之后，水位 / entries 都是最终值。
+            this.deps.journal?.commit(this.snapshot());
 
             // 还在 streaming 的条目（典型：ask 挂着时被取消 → 工具拿到「未回答」返回、
             // 模型正常收尾 → 走不到 run.failed）在这里一次性收尾，否则 UI 一直转圈。

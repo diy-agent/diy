@@ -17,6 +17,7 @@ import type { TranscriptEntry, TokenUsage } from './compaction';
 import { isLinkKind } from './id';
 import type { RoomEntry } from './room-log';
 import { readSessionEntries, sessionFilePath, writeSessionEntries } from './session-file';
+import { createSessionJournal, sessionJournalPath, type SessionJournal } from './session-journal';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
 import { PLACEHOLDER_MODEL_KEY, applyMigrations } from '@diy-agent/migration';
 
@@ -441,6 +442,14 @@ export interface Store {
     textOf(roomId: string, messageId: string): string | undefined;
     saveSession(roomId: string, botId: string, snapshot: SessionSnapshot): void;
     loadSession(roomId: string, botId: string): SessionSnapshot | undefined;
+    /**
+     * 某成员会话的**增量日志**（append-only；轮内每条即落盘，重启可恢复未闭合的轮）。
+     *
+     * 与 `saveSession` 的分工：那个是「轮末整份快照」（旧的、也是兼容真源），这个是
+     * 「轮内追加 + 轮末检查点」。加载时**日志优先**；没有日志才读旧快照。
+     * 没有数据根（`:memory:`）⇒ undefined，调用方退回纯内存。
+     */
+    sessionJournal(roomId: string, botId: string): SessionJournal | undefined;
     /** 记下「这个成员开始了第 turn 轮、还没收尾」（轮开始时写，收尾时删） */
     openTurn(roomId: string, record: OpenTurn): void;
     /** 这一轮走到收尾了，销掉标记 */
@@ -2283,6 +2292,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     ? {}
                     : { logSeq: Number(row['log_seq']) }),
             };
+        },
+        sessionJournal(roomId: string, botId: string): SessionJournal | undefined {
+            if (dataRoot === undefined) return undefined;
+            return createSessionJournal(sessionJournalPath(dataRoot, roomId, botId));
         },
         openTurn(roomId: string, record: OpenTurn): void {
             db.prepare(

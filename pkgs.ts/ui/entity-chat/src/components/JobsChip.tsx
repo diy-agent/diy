@@ -96,6 +96,7 @@ function stateOf(row: JobRunRow): { label: string; dot: string; text: string } {
     if (row.state === 'exited' && (row.exitCode ?? 0) === 0)
         return { label: '退出码 0', dot: 'bg-muted-foreground/40', text: 'text-muted-foreground' };
     if (row.state === 'killed') return { label: '被停掉', dot: 'bg-amber-500', text: 'text-amber-600' };
+    if (row.state === 'lost') return { label: '已失联', dot: 'bg-amber-500', text: 'text-amber-600' };
     if (row.state === 'failed')
         return {
             label: row.exitCode === null || row.exitCode === undefined ? '失败' : `失败（${row.exitCode}）`,
