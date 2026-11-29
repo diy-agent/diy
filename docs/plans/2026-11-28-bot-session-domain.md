@@ -66,7 +66,11 @@
 | **raw 视图**（`raw: true`） | 原始日志，checkpoint 也只是一条记录 | UI 画「被压掉的划删除线」、事后追查 |
 
 - checkpoint 是**追加**在日志末尾的，语义位置却在 `shadowed.fromSeq` —— 所以不能「从 checkpoint 那条往后切」
-- 投递只取 `message` + `checkpoint` 两类；`notice` / `runtime` / `tool-call` / `tool-result` **在日志里但不提交给模型**
+- 投递只取 `message` + `checkpoint` 两类。其它 kind **理论上在日志里、不提交** ——
+  `aggregate.ts:434` 里 `external.event` 会写成 `kind:'notice'` 落进日志；
+  但**实测 50 个会话文件里 notice / runtime 一条都没有**（diy2 这条路径没人用，
+  job 通知走的是 room 事件 + `deliveries`）。所以当前事实是：
+  **日志 ≈ 模型看到的 + checkpoint + 结构行（turn.start / append / tool.start）**
 - 结论：**历史永不因为压缩而丢失**，丢的只是「这一轮提交给模型的 history」
 
 ## 二·五、现状 ←→ 目标（2026-11-29 实测，别按老文档想象）
