@@ -13,7 +13,9 @@ updated: 2026-11-29
     cd <worktree> && ./sha.sh check                          # 首次 ~190s：bun install 15s + 54 个包 sync + tsc 冷编译 + 全部护栏
     ./sha.sh build-pkgs                                      # 若 check 报「dist 落后于源码」（新 worktree 还没建过 dist）
 
-重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check` 热态 ~17s。
+重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check` 热态 **4–8s**（护栏已并行、迁移 e2e 有输入指纹缓存）。
+
+开发时**不需要给 apps 打产物**：diy2 用 `./sha.sh dev`（vite 挂进服务端做 HMR）；`./sha.sh build` 缺省只编能力包 dist，要发布产物才 `./sha.sh build apps`。
 
 装依赖的量级（同机同提交、先 `rm -rf node_modules`）：bun 9–15s / 幂等 0.34s / 磁盘 575M；npm 45s / 5.9s / 722M。两份 lock 并存：`bun.lock` 主用、`package-lock.json` 留给 npm 兜底（stamp 哈希两份都算）。
 

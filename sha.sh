@@ -412,6 +412,35 @@ _check_full() {
 }
 
 # 全量检查的本体（不含 ensure-sync：给已经做过前置检查的调用方复用，避免重复付 0.5~0.9s）
+# ── 护栏组并行执行 ─────────────────────────────────────────────────────────────
+#
+# 十五条护栏全是**互相独立**的判据（谁也不读谁的结果），串行跑 = 纯相加：实测热态合计 ~9s
+# （长的 check-exec-bit ~2s、check-specs ~1.9s、sync-io ~1.5s，短的 0.2s）。并行后总时间 ≈ 最慢
+# 的那条。**判据一条没减、也没放宽** —— 只是不再排队。
+# 输出先落各自的临时文件：成功不冒泡（保持一行一条的安静），失败才把该条完整输出贴出来。
+_check_guards() {
+  local -a cmds=( "$@" )
+  local tmp i=0 c idx r rc=0
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/diy-guards.XXXXXX") || return 1
+  local -a pids=()
+  for c in "${cmds[@]}"; do
+    i=$((i+1))
+    ( eval "$c" >"$tmp/$i.log" 2>&1; printf '%s' "$?" >"$tmp/$i.rc" ) &
+    pids+=("$!")
+  done
+  for idx in "${!pids[@]}"; do
+    wait "${pids[$idx]}" 2>/dev/null
+    r=$(cat "$tmp/$((idx+1)).rc" 2>/dev/null || echo 1)
+    if [[ "$r" != "0" ]]; then
+      rc=1
+      echo "${error}✗ 护栏失败：${cmds[$idx]}${reset}" >&2
+      sed 's/^/    /' "$tmp/$((idx+1)).log" >&2
+    fi
+  done
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 _check_full_body() {
   run npx tsc -b tsconfig.all.json --noEmit
   # `apps/diy-app/` 跳过：diy1 时代的 Electron 应用，**只作参考保留、不再启动**（2026-11-27 用户裁）。
@@ -419,62 +448,65 @@ _check_full_body() {
   run npx oxlint pkgs.ts/ apps/ --ignore-pattern 'apps/diy-app/**'
   run npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json
   # 产物护栏：TS 包源码目录旁不得出现编译产物（实现见 scripts/check-no-emit.sh）
-  run bash scripts/check-no-emit.sh
+  local -a guards=(
+    "bash scripts/check-no-emit.sh"
   # dist 保鲜护栏（2026-11-26 事故）：运行时读 dist 的包，dist 不许比 src 旧 ——
   # 否则本地跑的是旧产物，而 check / dev 都看不出来（`@diy-agent/tools` 的 dist 停在 11-24，
   # 少了 await 让每次多步工具轮都被网关 400）。实现与判据见 scripts/check-dist-fresh.mjs
-  run node scripts/check-dist-fresh.mjs
+    "node scripts/check-dist-fresh.mjs"
   # 可执行位护栏：shell 脚本在 git 索引里必须 100755（Windows 提交会静默丢位，实现见 scripts/check-exec-bit.sh，详见 ##304(Windows 提交丢可执行位)）
-  run bash scripts/check-exec-bit.sh
+    "bash scripts/check-exec-bit.sh"
   # 本机 git 状态（##534）：hooksPath 是否还有效（坏路径会让钩子**静默**全部失效）+ local main
   # vs origin/main 漂移。**只告警不失败** —— 实现见 scripts/check-git-state.sh
-  run bash scripts/check-git-state.sh
+    "bash scripts/check-git-state.sh"
   # 原子写护栏：src/main 下整文件覆盖写必须走 core/atomic-write.ts 的 writeFileAtomic（实现见 scripts/check-atomic-write.sh，详见 ##383(整文件覆盖写加固)）
-  run bash scripts/check-atomic-write.sh
+    "bash scripts/check-atomic-write.sh"
   # vi.mock 禁令护栏（##402）：test-unit 跑 `--no-isolate`，vi.mock 改全局模块表会**静默失效**
   #（实现见 scripts/check-no-vi-mock.sh；替代写法 = 注入 / 手写假对象 / server.deps.inline alias）
-  run bash scripts/check-no-vi-mock.sh
+    "bash scripts/check-no-vi-mock.sh"
   # 异常码护栏（##394）：新增 `throw new` 必须带 code（<域>/<kebab-case>）；存量按 LEGACY_THROW_BASELINE 比例递减
   #（实现见 scripts/check-error-code.sh，判据见 rule.err-triage；**别改成整文件豁免** —— 那会让新代码永远不被拦）
-  run bash scripts/check-error-code.sh
+    "bash scripts/check-error-code.sh"
   # 包可见性白名单：对外发布只有 @diy-agent/rpc 与 @diy-agent/ui（不许 private），其余必须 private；
   # 且对外包不许依赖 @diy-agent/* 内部包（否则使用时 registry 找不到）。实现见 scripts/check-pkg-visibility.mjs
-  run node scripts/check-pkg-visibility.mjs
+    "node scripts/check-pkg-visibility.mjs"
   # runtime 依赖闭包（##455 #5）：runtime/node_modules 里每个包 dependencies 的 @diy-agent/* 必须也在其中；
   # 缺失 = 运行时才炸（WORKSPACE_TS_DEPS 那类事故）。runtime/ 未生成时自动跳过。
   # 实现见 scripts/check-runtime-closure.mjs
-  run node scripts/check-runtime-closure.mjs
+    "node scripts/check-runtime-closure.mjs"
   # 迁移指纹表（Flyway 式 checksum）：改了迁移文件却没重新生成 → 运行时「文件被改过」就查不出来。
   # 生成：node scripts/gen-migration-checksums.mjs
-  run node scripts/check-migration-checksums.mjs
+    "node scripts/check-migration-checksums.mjs"
   # 产物态迁移闸门 e2e（2026-11-27 事故：源码态全绿、产物态 spawn 不了 migrate-worker）：
   # 用 build/prod 起真服务，验「老库拦 / 迁完直进 / 真缺才拦」。产物没构建时自己跳过。
-  run node scripts/check-migration-gate.mjs
+    "node scripts/check-migration-gate.mjs"
   # 同步 IO 护栏（##408 刀 16）：主进程 / shared / preload 里新增 `*Sync` 的磁盘或子进程调用一律 ✗
   #（实现见 scripts/check-sync-io.sh；用户口径「app 不允许有 sync 的 io 操作」；存量按
   # LEGACY_SYNC_IO_BASELINE 棘轮递减，逃生口 `// sync-io-ok: <理由>`）
-  run bash scripts/check-sync-io.sh
+    "bash scripts/check-sync-io.sh"
   # OS 边界护栏（2026-10-31）：系统假设（process.platform / wmic / taskkill / powershell /
   # osascript / /bin/bash …）只许出现在 apps/diy-app/src/main/os/**；实现见 scripts/check-os-boundary.mjs
-  run node scripts/check-os-boundary.mjs
+    "node scripts/check-os-boundary.mjs"
   # renderer 图里不许出现 node/electron（2026-11-04 黑屏事故：barrel 带出 node:child_process）；
   # 实现见 scripts/check-renderer-boundary.mjs。tsc/oxlint/check-os-boundary 都抓不到
   # 「经由哪个包拉进来的」，只有遍历 import 图才行。
-  run node scripts/check-renderer-boundary.mjs
+    "node scripts/check-renderer-boundary.mjs"
+  )
   # 构建配置漂移护栏（2026-10-31）：各包 tsconfig.build.json 的 composite/references 与
   # tsconfig.build-all.json 都是**生成物**（node scripts/gen-tsconfig-build-all.mjs）——手改就报。
   # 文件**不存在**时先生成、不判漂移：它落在 build/ 里，而 clean / 全新 worktree 都没有 build/ ——
   # 2026-11-23 实测，干净 worktree 上 `./sha.sh clean && ./sha.sh check` 必红，人第一反应是去
   # 重跑 gen（提示说的就是那句），跑了才发现「本来就没有，不是被人改坏」。
   if [[ -f build/tsconfig.build-all.json ]]; then
-    run node scripts/gen-tsconfig-build-all.mjs --check
+    guards+=("node scripts/gen-tsconfig-build-all.mjs --check")
   else
     echo "${secondary}build/tsconfig.build-all.json 不存在（clean 后 / 新 worktree）→ 先生成再比${reset}"
     run node scripts/gen-tsconfig-build-all.mjs
   fi
   # 各领域规范索引护栏（##388）：~/SPECS.md 的 key 唯一 / 指针可解析 / 链上新增未收录（ratchet：存量基线 scripts/specs-unindexed.txt）
   #（实现见 scripts/check-specs.mts；**总表缺失 = skip + 提示、不算失败**，跨机器 / CI 没有家目录那份文件）
-  run npx tsx scripts/check-specs.mts
+  guards+=("npx tsx scripts/check-specs.mts")
+  _check_guards "${guards[@]}" || return 1
 }
 # 全仓唯一自动修复入口：格式化 + lint 可修项，能修的全修
 sha.def "fix" \
@@ -689,21 +721,37 @@ dist-fresh() {
 }
 
 sha.def "build" \
-  --desc "全量构建：能力包 dist/ → 各 profile（apps/*）"
+  --arg "TARGET:pkgs（缺省）| apps | <app 名>" \
+  --desc "开发必需的构建：缺省只编能力包 dist/；apps 的发布产物要显式点名"
 
 build() {
+    # `sha.parse` 把位置参数写回同名 local（漏 `local` 会当场报错）
+    local TARGET
+    sha.parse "$@" || return $?
     ensure-sync
-    # ① 先编能力包的 dist/。为什么必须先编：各包 package.json 的 main/exports 已指 dist/*.js，
-    #    类型检查（tsc -b）与 diy-app 打包 resolve 它们时都命中 dist/ ⇒ 缺 dist 就红一片
-    #    （这正是「开发也读产物目录」的代价，见 ##453 方案 B）。
+    # ① 能力包 dist/：**开发就必需**（各包 package.json 的 main/exports 指 dist/*.js，tsc 与 vite
+    #    都从 dist 解析，缺了就红一片 —— ##453 方案 B 的代价）。这一步永远跑。
     build-pkgs
-    # ② 再构建各 profile（apps/*）的产物。
-    #    判据：apps/<名>/sha.sh 里**声明了 build()**（= 有产物要建）。
-    #    为什么不显式列：手写清单会漏登记 —— build-order.mjs 的由来正是 `_pkg_order`
-    #    数组两次漏登记新包（#465 model-catalog、#469 bot）；apps 侧 2026-11-22 又重演一次：
-    #    根 build 只建 diy-app、漏了 apps/diy2 ⇒ 改完 pkgs 后 `./sha.sh build && diy2 --restart`
-    #    跑的还是旧 bundle（时间戳停在改动之前），rebuild 后才发现。故改成机器发现。
-    _build_apps
+    # ② apps 的发布产物：**开发时可以不要**。
+    #    · diy2 的开发入口是 `./sha.sh dev`（vite 挂进服务端、HMR，直接跑 TS 源码）—— 不需要产物
+    #    · diy-app（diy1）准备废弃（用户 2026-11-29）—— 不该再默默占用默认构建的时间
+    #    所以缺省不建；要发布/要验产物态时显式：`./sha.sh build apps` / `./sha.sh build diy2`。
+    local target="${TARGET:-}"
+    case "$target" in
+        "" | pkgs) return 0 ;;
+        apps | all) _build_apps ;;
+        *)
+            if [[ -f "apps/$target/sha.sh" ]]; then
+                run "apps/$target/sha.sh" build
+                return $?
+            fi
+            local apps_list
+            apps_list=$(ls -d apps/*/ | sed 's#apps/##;s#/$##' | tr '\n' ' ')
+            printf '%s\n' "${error}不认识 build 目标：${target}${reset}" >&2
+            printf '  可用：pkgs / apps / %s\n' "${apps_list% }" >&2
+            return 2
+            ;;
+    esac
 }
 
 # ── 发布打包（dist）───────────────────────────────────────────────────────────
@@ -789,14 +837,19 @@ dist() {
 # profile 构建：只挑 apps/* 里声明了 build() 的（= 有产物要建）。
 # apps/chat|minimal|web 是历史残留（git 无跟踪、无 package.json / sha.sh），自然跳过。
 _build_apps() {
-    # 各 app 的 build **并行**：两个 app 都是各自独立的 vite 打包（互不读对方产物），
+    # 各 app 的 build **并行**：两者都是各自独立的 vite 打包（互不读对方产物），
     # 串着跑 = 白白相加。实测热态：diy-app ~12s + diy2 ~12s，串行 24s → 并行 ~13s。
     # 输出会交错，但每行都带 app 路径前缀（run 打印的命令），出错时看 `✗` 行定位。
-    local a p rc=0
+    #
+    # **diy-app 不进默认集合**：diy1 时代的 Electron 应用，2026-11-29 用户定「准备废弃」。
+    # 它还留在仓里只作参考；要建它就显式 `./sha.sh build diy-app`（或进 apps/diy-app 跑）。
+    local a p rc=0 name
     local -a pids=()
     for a in apps/*/; do
         [[ -f "${a}sha.sh" ]] || continue
         grep -qE '^build\(\)' "${a}sha.sh" || continue
+        name="${a#apps/}"; name="${name%/}"
+        [[ "$name" == "diy-app" ]] && continue
         ( run "${a}sha.sh" build ) &
         pids+=("$!")
     done
