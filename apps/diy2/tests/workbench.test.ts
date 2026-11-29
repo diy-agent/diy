@@ -74,22 +74,19 @@ describe('标题栏的活动入口', () => {
         }),
     );
 
-    it('三颗活动入口都在、并列、顺序不变（一颗都不许被重写时顺手丢掉）', () => {
+    it('活动入口 = 房间状态 + 后台任务 + 设置（顺序与 id 都不许被重写时顺手丢掉）', () => {
         expect(parts.activity.map((item) => item.id)).toEqual([...GLOBAL_ACTIVITY_IDS]);
-        // 这三颗是用户 2026-11-24 / 2026-11-28 裁的入口，删任一颗都要改这份断言：
-        // bot = 谁在动；bot-status = 我该推谁一把（两个问题不同，所以是两颗）
-        expect(GLOBAL_ACTIVITY_IDS).toContain('bot');
-        expect(GLOBAL_ACTIVITY_IDS).toContain('bot-status');
+        // 2026-11-29 起标题栏按 **room** 计数（用户：「投递状态 / bot 都太小太细了」），
+        // 原来那两颗 `bot` / `bot-status` 被这一组替代
+        expect(GLOBAL_ACTIVITY_IDS).toContain('room-status');
         expect(GLOBAL_ACTIVITY_IDS).toContain('jobs');
     });
 
-    it('两颗 Bot 口径不同：活动那颗说「正在运行的列表」，状态那颗说「要你看的」', () => {
-        const bot = parts.activity.find((item) => item.id === 'bot');
-        const status = parts.activity.find((item) => item.id === 'bot-status');
-        expect(bot?.label).toContain('正在运行的 Bot 列表');
+    it('房间状态那颗自带交互（四颗下拉），后台任务那颗点得开面板', () => {
+        const status = parts.activity.find((item) => item.id === 'room-status');
+        expect(status?.label).toContain('房间状态');
         expect(status?.label).toContain('等你回答');
-        // 两颗都自带交互（Popover / Sheet），不能再套一层 button
-        expect(bot?.standalone).toBe(true);
+        // 自带 Popover 的 glyph 不能再套一层 button
         expect(status?.standalone).toBe(true);
     });
 

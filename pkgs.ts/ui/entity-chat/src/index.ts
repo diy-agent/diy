@@ -58,6 +58,9 @@ export { ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs'
 // 标题栏那颗「状态」：每个席位现在什么状态（在跑 / 等你回答 / 上一轮出错 / 空闲）。
 // 与「Bot N」**各答一件事**：那颗数谁在动，这颗说该推谁一把（用户 2026-11-28 裁）。
 export { BotStatusChip } from './components/BotStatusChip';
+// 标题栏那四颗「符号 + 数字」：按 **room** 计数（room 有 URL，点开能导航过去）
+export { RoomStatusChips } from './components/RoomStatusChips';
+export { roomsOfStatus, useRoomStatusCounts, type RoomStatusCounts, type RoomStatusKind } from './store';
 export { needsYou, outcomeTextOf, sortRows, STATE_TEXT, useBotRows } from './bots';
 // 全局作业面板：房间内入口是输入框底栏的 `JobsChip`（抽屉），而「结局无人接」发生在
 // 房间被删之后 —— 那时没有会话面，只能从标题栏那颗「作业 N」打开这一份。
