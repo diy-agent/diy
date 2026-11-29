@@ -38,6 +38,7 @@
 import { roomTitle, useSelectedRoom } from '@diy-agent/entity-chat';
 import {
     createContext,
+    useCallback,
     useContext,
     useEffect,
     useMemo,
@@ -159,14 +160,15 @@ export function usePageWorkbench(
     // 区域清单来自模板（center + 四边），这里只建索引
     const defs = useMemo(() => new Map(page.areas.map((def) => [def.id, def])), [page]);
 
-    // 依赖只到「哪些 view 属于哪」这一层：render 函数本身不是状态
-    const placementKey = useMemo(
-        () => views.map((view) => `${view.id}@${view.placement[page.type]?.area ?? '-'}`).join(','),
-        [views, page.type],
-    );
-
-    /** 关掉一个运行时视图：从 opened 里摘掉，并把 active 让回该区域剩下的第一个 */
-    const removeView = (viewId: string): void => {
+    /**
+     * 关掉一个运行时视图：从 opened 里摘掉，并把 active 让回该区域剩下的第一个。
+     *
+     * **要 useCallback**：它被下面那个 `useMemo` 引用，以前每渲染新建一个函数 → 依赖列不全，
+     * 于是挂了一句 `eslint-disable react-hooks/exhaustive-deps`；而 React Compiler 见到规则抑制
+     * 会直接不优化这个 hook 并报 `React rule suppression prevents optimization`（`build prod` 的 warning）。
+     * 它只碰 `setState`，依赖为空，包一下就稳定了。
+     */
+    const removeView = useCallback((viewId: string): void => {
         setState((prev) => {
             const opened = (prev.opened ?? []).filter((item) => item.id !== viewId);
             if (opened.length === (prev.opened ?? []).length) return prev;
@@ -179,7 +181,7 @@ export function usePageWorkbench(
             }
             return { ...prev, opened, active };
         });
-    };
+    }, []);
 
     return useMemo<WbApi>(() => {
         const viewsOf = (areaId: string) => [
@@ -271,9 +273,12 @@ export function usePageWorkbench(
                 });
             },
         };
-        // placementKey 覆盖了 views 里真正被读到的部分
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, defs, state, placementKey, materialize]);
+        // 直接把真读到的都写进依赖：`views` 与 `materialize` 是模块级常量 / 函数（`wbViews`、
+        // `materializeView`），`removeView` 已包 useCallback ⇒ memo 仍然只在布局变了时才重建。
+        // 以前用一个派生的 `placementKey` 冒充「views 里真正被读到的部分」+ 一句 eslint-disable，
+        // 代价是 React Compiler 拒绝优化整个 hook（并报 warning）；现在编译器直接告诉过我们
+        // `placementKey` 是多余依赖（`MemoDependencies`），它自己也已删。
+    }, [page, defs, state, materialize, views, removeView]);
 }
 
 // ── 区域头部：每个区域都有，操作也都在它身上 ──────────────────────────────

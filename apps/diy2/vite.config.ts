@@ -22,6 +22,11 @@ export default defineConfig({
         // 和 server / cli 产物同一个根：build/prod/{web,server,cli}（全局命令 diy2 一起发）
         outDir: 'build/prod/web',
         emptyOutDir: true,
+        // 500 kB 是「浏览器从网上下一个页面」的经验值；这里的主包是**本地盘上的 Electron 壳**
+        // 自己读的（1.6 MB，gzip 472 kB），既不过网也不阻塞首屏渲染 —— 那条阈值在本形态下不成立。
+        // 真要按网络形态优化（拆 vendor / 动态 import）是另一件事；在此之前把阈值调到实测水位，
+        // 让 `build prod` 的输出里只剩**真问题**（2026-11-29 用户：构建 warning 要清干净）。
+        chunkSizeWarningLimit: 2000,
         rollupOptions: {
             // 只有主应用（`/` → src/main.tsx → 工作台）。
             // 其余 lab 页（/stops.html、/perf.html、/astryx-lab.html）dev 下按文件直接可访问，

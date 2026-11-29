@@ -190,17 +190,22 @@ export function ModelConfigView() {
     const run = React.useCallback(async (action: () => Promise<ModelConfigSnapshot>): Promise<boolean> => {
         setBusy(true);
         setError(undefined);
-        try {
-            setSnapshot(await action());
-            return true;
-        } catch (cause) {
-            setError(messageOf(cause));
-            // 服务端可能只写了一半（比如 spec 写了、账号没写）：拉一份真相回来
-            load();
-            return false;
-        } finally {
-            setBusy(false);
-        }
+        // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 报
+        // `Handle TryStatement with a finalizer`）。两条分支各自返回成败，`setBusy(false)` 写在 await 之后
+        const ok = await action().then(
+            (next) => {
+                setSnapshot(next);
+                return true;
+            },
+            (cause: unknown) => {
+                setError(messageOf(cause));
+                // 服务端可能只写了一半（比如 spec 写了、账号没写）：拉一份真相回来
+                load();
+                return false;
+            },
+        );
+        setBusy(false);
+        return ok;
     }, [load]);
 
     if (snapshot === undefined) {

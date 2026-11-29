@@ -1,5 +1,7 @@
 # bot / session / room —— 确认稿（2026-11-28）
 
+> 状态：定稿（2026-11-28 用户确认；数据模型由 028-bots-table 落地）
+> 出处：房间 ##42 的确认稿（原 `42-bot-session-domain` worktree）
 > **这份是唯一口径。** 取代：
 > - `2026-11-28-bot-session-domain.html`（v2 设计稿，内容已收进来，仅留作推理过程）
 > - `2026-11-28-bot-per-task.md`（我的草稿，方案岔路已被下面的口径否掉）
@@ -106,13 +108,14 @@
 - checkpoint 是**追加**在日志末尾的，语义位置却在 `shadowed.fromSeq` —— 所以不能「从 checkpoint 那条往后切」
 - 投递只取 `message` + `checkpoint` 两类。其它 kind **理论上在日志里、不提交** ——
   `aggregate.ts:434` 里 `external.event` 会写成 `kind:'notice'` 落进日志；
-  但**实测 50 个会话文件里 notice / runtime 一条都没有**（diy2 这条路径没人用，
+  但**实测全部会话文件里 notice / runtime 一条都没有**（diy2 这条路径没人用，
   job 通知走的是 room 事件 + `deliveries`）。所以当前事实是：
   **日志 ≈ 模型看到的 + checkpoint + 结构行（turn.start / append / tool.start）**
 - 结论：**历史永不因为压缩而丢失**，丢的只是「这一轮提交给模型的 history」
 
 ## 二·五、现状 ←→ 目标（2026-11-29 实测，别按老文档想象）
 
+<!-- numbers-ok: 「现在」列的数是 2026-11-29 体检时数的；会话文件数 = ls ~/.diy2/sessions，库里没有对应表，故不能进 stats 块 -->
 | 项 | 现在 | 目标 |
 |---|---|---|
 | bot | 没有 `bots` 表（只有 `bots_v0` 归档）；成员靠 `membersOfType` 派生，**41 个任务房共用「任务助手」** | `bots` 表 47 行（46 领域 + 1 全局），建房时自动生成、不可换 |
@@ -120,6 +123,24 @@
 | 出席 | `room_members`，每房 1 行快照 | `bot_attendances`（任务/项目房恒 1 行；会议室按会期） |
 | 读水位 | 没有独立记录（隐含在 entries 里） | `bot_room_cursors (bot_id, room_id) → last_seq` |
 | 结算 | `turn_facts (entity_id, turn_id, bot_id)` | `(bot_id, turn)` + `room_id` 记发生在哪 |
+
+上面「现在」列会随数据长，实时值看这两块（`./sha.sh doc-stats <本文件>` 重生成）：
+
+<!-- stats:tasks -->
+| 指标 | 值 |
+|---|---|
+| 任务 | 46 |
+
+采集：2026-11-29 21:47 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from tasks`
+<!-- /stats:tasks -->
+
+<!-- stats:projects -->
+| 指标 | 值 |
+|---|---|
+| 项目 | 5 |
+
+采集：2026-11-29 21:47 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from projects`
+<!-- /stats:projects -->
 
 ## 三、为什么不能几个 bot 承载几百个任务
 
@@ -133,8 +154,9 @@
 
 ## 五、迁移（019 起）
 
-1. **给 41 个任务房 / 5 个项目房补建 bot**：`bots` 按 task、project 各建一行（profile 取对应模板），`bot_attendances` 把每个房指向自己的 bot
-2. **历史消息一个字不改**：它们标的是 `author.id=<当时那个 bot>`，历史上是谁就是谁。50 个会话文件（43 个房间）**不合并不搬运** —— 不同快照的 turn 不在同一条时间线上，可能重复、摘要还可能互相矛盾
+<!-- numbers-ok: 同上一节：「现在」是按 2026-11-29 的盘点写的，实时数以 stats 块为准 -->
+1. **给每个任务房 / 项目房各补建一个 bot**（当时的盘点是 41 / 5）：`bots` 按 task、project 各建一行（profile 取对应模板），`bot_attendances` 把每个房指向自己的 bot
+2. **历史消息一个字不改**：它们标的是 `author.id=<当时那个 bot>`，历史上是谁就是谁。会话文件**不合并不搬运**（当时 50 个文件 / 43 个房间） —— 不同快照的 turn 不在同一条时间线上，可能重复、摘要还可能互相矛盾
 3. **用 room 事件流重建 session**：原始记录优先；事件缺失才退回「带来源范围的摘要」；最后按实际导入量落 `bot_room_cursors`
 4. **读水位从 session 拆到 `bot_room_cursors`**：重启回放按房各续各的，不重复 ingest 也不漏读
 

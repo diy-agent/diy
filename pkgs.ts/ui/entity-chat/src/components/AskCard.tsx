@@ -153,32 +153,31 @@ export function AskCard({
         setShowMissing(false);
         // 快照提交的这一版：提交期间用户还能接着改，成功后只清"还是这版"的草稿
         const snapshot = parsed;
-        try {
-            await answerAsk(roomId, request.askId, answerOf(request, snapshot));
-            draft.clearIfValueMatches(snapshot);
-        } catch (cause) {
-            // 两种失败要分开说：400 是题对不上（刷新重答），404 是这一问已经没了（卡片作废）
-            const reason = cause instanceof Error ? cause.message : String(cause);
-            setError(
-                reason.includes('HTTP 404') || reason.includes('no such pending ask')
-                    ? `${reason}；这个提问已经失效，刷新一下。`
-                    : reason,
-            );
-        } finally {
-            setBusy(false);
-        }
+        // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 报
+        // `Handle TryStatement with a finalizer`，整个卡片退优化）
+        await answerAsk(roomId, request.askId, answerOf(request, snapshot)).then(
+            () => draft.clearIfValueMatches(snapshot),
+            (cause: unknown) => {
+                // 两种失败要分开说：400 是题对不上（刷新重答），404 是这一问已经没了（卡片作废）
+                const reason = cause instanceof Error ? cause.message : String(cause);
+                setError(
+                    reason.includes('HTTP 404') || reason.includes('no such pending ask')
+                        ? `${reason}；这个提问已经失效，刷新一下。`
+                        : reason,
+                );
+            },
+        );
+        setBusy(false);
     };
 
     const withdraw = async () => {
         setBusy(true);
         setError(null);
-        try {
-            await cancelAsk(roomId, request.askId);
-        } catch (cause) {
-            setError(`撤回失败：${cause instanceof Error ? cause.message : String(cause)}`);
-        } finally {
-            setBusy(false);
-        }
+        await cancelAsk(roomId, request.askId).then(
+            () => undefined,
+            (cause: unknown) => setError(`撤回失败：${cause instanceof Error ? cause.message : String(cause)}`),
+        );
+        setBusy(false);
     };
 
     const tone = done ? 'border-border bg-muted/30' : 'border-sky-500/25 bg-sky-500/5';
