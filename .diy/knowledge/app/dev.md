@@ -81,6 +81,10 @@ updated: 2026-10-23
 
 ## self-destruct
 
+> **diy1 已停止启动（2026-11-29）**：下面的 `~/.diy` 生产实例是 diy1 的，现已不再启动；
+> 现役生产是 diy2（`~/.diy2`）。本条保留是因为「无差别 pkill/killall 会杀掉别人的实例」
+> 这个教训仍适用 —— 判据换成：先 `diy2 list` 看本机在跑什么，再用**精确 pid** 收自己起的。
+
 生产 diy（数据根 `~/.diy`，管任务管理）与 agent 同进程树，杀它 = 窗口白屏 + 无日志（SIGKILL 捕获不到）：**绝不可杀**。agent **自己**起的隔离实例（数据根在 worktree 的 `build/home` 等）可自行按**精确 pid** 收掉 —— `_guard.md` 已明许（运行时护栏 `agent-guard.ts` 已停用，判据分不清宿主与自己起的实例）；**只禁 `pkill/killall electron` 这类无差别指令**（会捎带生产实例）
 
 （见 ba99d638:pkgs.ts/diy-app/AGENTS.md:120）
