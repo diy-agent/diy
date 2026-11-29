@@ -934,9 +934,73 @@ preview() {  ensure-sync; DIY_VARIANT=preview apps/diy-app/sha.sh preview "$@"; 
 
 
 ####################################################
+# ── 低频 / 内部命令的帮助声明（集中放，2026-11-29 ##49）──
+# 这些命令的实现散在上面（有的很早就写了），但它们**没在帮助里留 desc** —— `-hh` 只列名字，
+# 人看不出「什么时候用、跟隔壁那条什么区别」。集中补一批，判据是：一句话说清「干什么 +
+# 什么场景用它 / 它和谁容易混」。
+sha.def "sync-deps" --desc "只装依赖（= sync 去掉数据根投影）；同步闸门内部调它，人一般不用直接跑"
+sha.def "sync-status" --desc "只读：node_modules / workspace 链接 / sync 印记是否落后（落后时非零退出）"
+sha.def "ensure-sync" --desc "同步闸门：入口发现落后就自动补（build / check / test / lab 内部会调）"
+sha.def "test-unit" --desc "只跑单测（各 workspace 的 vitest）；不含 e2e / diy-app 意图测试"
+sha.def "link" --desc "把各 workspace 的 bin 软链到全局（npm link）—— 换 worktree 后想让全局命令指过来时用"
+sha.def "unlink" --desc "撤销 link（npm unlink -g）"
+sha.def "exec" --desc "在每个 workspace 里跑同一条命令（纯批量，不做别的）"
+sha.def "lab" --opt "--app:string=diy-app:要起哪个 app（diy-app / diy2）" --desc "起开发实例：缺省 diy-app；diy2 用 --app diy2（或进 apps/diy2 跑 ./sha.sh dev）"
+sha.def "preview" --desc "编译后运行 diy-app 的稳定实例（无 watch；长会话用它，改码不打断）"
+sha.def "publish" --desc "把可发布包推到 npm（需 NPM_PUBLISH_TOKEN；无 token 时跳过而不报错）"
+sha.def "ci" --desc "本地跑一遍完整流水：clean → test → build（含 apps 产物）→ 列产物（会重装依赖，耗时长）"
+sha.def "github-actions-cicd" --desc "GitHub Actions 专用入口：装 playwright 依赖 → ci → publish"
+sha.def "vendor" --desc "vendor/ 下的第三方镜像代码（sha 框架）：看状态 / 升级 / 在它里面跑命令"
+sha.def "vendor.exec" --desc "在 vendor/* 目录里跑一条命令"
+sha.def "vendor.status" --desc "看 vendor/* 的 git 状态（subtree 后就是本仓那个目录的状态）"
+
 # app entry script & _root cmd
 ####################################################
 
 # preview（2026-10-23 恢复，##404）：编译后运行的稳定实例，无 watch。见 diy-app/sha.sh::preview。
+
+# ── 帮助：按用途分组（覆盖框架的平铺列表）─────────────────────────────────────
+#
+# 框架默认把二十多条命令平铺成一张表，看不出「我该用哪个」—— docs/cli-command-surface.md
+# 那次命令面整理治的就是这个。这里按「什么时候用」分组；子命令层的帮助仍转给框架默认实现。
+# 新增命令时记得往下面某一组里加 —— 漏加的后果是它在 -h 里消失（不会报错）。
+_sha_help_group() {
+  local title=$1 c desc detail usage
+  shift
+  echo
+  echo "${title}："
+  for c in "$@"; do
+    _sha_opt_meta "$c" desc detail usage
+    printf '  %-20s %s\n' "$c" "${desc:-（无说明）}"
+  done
+}
+
+_sha_help_list() {
+  local path=$1 depth=${2:-1}
+  if [[ -n "$path" ]]; then
+    # 子命令层（如 vendor）：照框架默认 —— 扫 #: 注释 + 列 commands:
+    local -A seen=()
+    _sha_help_segs "$path" seen
+    (( ${#seen[@]} )) || return 0
+    _sha_help_scan "$path" "$depth"
+    echo
+    echo "commands:"
+    _sha_help_rows "$path" "$depth" ""
+    return 0
+  fi
+  _sha_help_group "日常（改代码时最常用）" sync build check test fix lab
+  _sha_help_group "构建与产物" build-pkgs build dist dist-fresh gen-models
+  _sha_help_group "依赖与同步" sync sync-deps sync-status ensure-sync link unlink
+  _sha_help_group "发布" release publish ci github-actions-cicd
+  _sha_help_group "维护" clean exec vendor preview test-unit
+  if (( depth == 0 )); then
+    # -hh：额外展开唯一有子命令的那一族（vendor）；别的都是叶子命令
+    echo
+    echo "vendor 的子命令："
+    _sha_help_rows "vendor" 1 ""
+  fi
+  echo
+  echo "看单条：./sha.sh <命令> -h      看全部（含子命令）：./sha.sh -hh"
+}
 
 sha "$@"
