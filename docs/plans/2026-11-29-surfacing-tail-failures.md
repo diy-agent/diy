@@ -1,6 +1,6 @@
 # 极端条件怎么浮现到界面上 —— 业界机制调研与 diy 的落点（2026-11-29）
 
-> 状态：候选（P0 已随本文件落地，见第六节；P1/P2 未做）
+> 状态：候选（P0 落在 **dev 仓**，见第六节；P1/P2 未做）
 > 出处：房间 ##31「任务卡死bug」。由 `Cannot connect to API: write EPIPE`（一天 6 次）与首包 96.5s / 120.3s
 > 的长尾引出：这两类问题**修完之后仍然无法复现**，所以「看不见」本身就是下一个问题。
 
@@ -66,7 +66,7 @@ LiteLLM / Portkey 这类路由层会把 `retry` / `fallback` / `timeout` 的**�
 
 | 机制 | 落点（现成的东西） | 缺什么 |
 |---|---|---|
-| 故障注入 | `pkgs.ts/model/provider/src/openai.ts` 已有 `fetchImpl` 包一层（记流量）；`types.ts: fetch?`、`provider-defaults.ts: fetch` 都是现成注入点 | 一个 `wrapFetchWithFaults()` + 只在 lab 生效的开关 |
+| 故障注入 | **dev 仓 `@diy-agent/dev-chaos`**：把网关换成可控的一跳（代理）。产品侧唯一要动的是 lab 数据根 `model.yaml` 的 baseURL（配置，不是代码） | 已落地（2026-11-29） |
 | 合成探针 | `diy2` 的 job 机制（`background: true` 那套）+ `~/.diy2/` 数据根 | 一条 `diy2 probe` 命令 + 一张 sparkline |
 | 记录 - 回放 | `session` 已有 journal（落盘）+ `run.failed` 的结构化事实（`overflow` / `stall` / `transport`） | 「失败轮次自动留档」的格式与位置 |
 | 四时刻追踪 | `stall-watchdog` 的三相位；`progress` 广播；`traffic` 包 | **请求层打点**（`hooks` 那条，唯一 ready 的老账） |
@@ -102,19 +102,34 @@ LiteLLM / Portkey 这类路由层会把 `retry` / `fallback` / `timeout` 的**�
 - **不引第三方二进制**（toxiproxy / Chaos Mesh）：我们的形态是单机 Electron 应用，进程内包一层 fetch
   就能拿到同样的能力，装个代理反而多一层运维。
 
-## 六、P0 已落地（怎么用）
+## 六、P0 落在 dev 仓（怎么用）
+
+**2026-11-29 用户裁：不做进产品。** 先做过一版「进程内 fetch 注入」（`DIY2_FAULT`，PR #688），
+按这个口径已经撤回 —— diy2 是给用户用的工具，不该长开发期的东西。
+
+落点改成 dev 仓的代理 `@diy-agent/dev-chaos`（`~/git/diy/dev/pkgs/dev-chaos`）：
 
 ```bash
-DIY2_FAULT=epipe ./sha.sh lab --app diy2            # 每次模型请求都抛 EPIPE（复现今天那 6 次）
-DIY2_FAULT=headers-delay=120s ./sha.sh lab --app diy2  # 首包拖 120s（复现 96.5s / 120.3s 长尾）
-DIY2_FAULT=mid-stream-reset@5 ./sha.sh lab --app diy2  # 吐 5 块后断连（复现流中断）
+cd ~/git/diy/dev
+./sha.sh chaos proxy --fault epipe --fail-first 1     # 只坏前 1 个请求，之后转发
+./sha.sh chaos proxy --fault headers-delay=60s        # 首包拖 60s
+./sha.sh chaos proxy --fault mid-stream-reset@5       # 吐 5 帧后断流
+./sha.sh chaos ls                                     # 录到的 case（按分类）
+./sha.sh chaos replay build/chaos/cases               # 脱离网络按原时序重放
 ```
 
-- 实现在 `pkgs.ts/agent/entity-runtime/src/fault-inject.ts`，挂在 `providers.ts` 的 `createOpenAICompatible({ fetch })`；
-  没配 env 时**原样返回 `globalThis.fetch`**（零开销）。
-- 配了就把那句「故障注入：…」打出来（认不出来的原值也打），免得「以为打开了其实没打」。
-- 验收已做：`DIY2_FAULT=epipe` 下真实模型的第一次请求抛的就是 `Cannot connect to API: write EPIPE`
-  —— 与 2026-11-29 日志里那 6 条一致；配合 #687，「重试事件」会在时间线上出现两条再落到结论。
+接线只有一步（**配置，不是代码**）：把 lab 数据根的 `model.yaml` / `providers.custom.yaml` 里
+`baseURL` 指到 `http://127.0.0.1:4517/inference/go/openai/v1`，再起 lab。
+
+为什么是代理而不是产品内开关：
+
+- 回放要能在真实链路（provider → agent → session → RPC → UI）上重演，而这一跳刚好是产品与上游之间唯一的缝隙；
+- **响应帧原文只有在这里才留得下来**：产品的 `traffic` 只记请求体与 ttfb（`openai.ts:99-109`），
+  日志里只有 warn 行 —— 「首包 96s」「吐 5 块断流」这一半事实产品自己没存过；
+- 开发期能力不进产品发布物，也不跟着产品的契约演进。
+
+实测（真网关）：第 1 发 `Connection reset by peer`，第 2 发正常吐 11 帧、头 1443ms，代理录到
+`transport/epipe` 一条 case。
 
 ## 七、待定
 
