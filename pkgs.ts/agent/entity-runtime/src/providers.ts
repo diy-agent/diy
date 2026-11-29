@@ -19,6 +19,8 @@ import { dirname, join } from 'node:path';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
+import { wrapFetchWithTiming, type TimingSink } from './llm-timing';
+
 import { openAiCompatibleSettingsFor } from '@diy-agent/llm-provider/strategies';
 import {
     availableProviders,
@@ -201,6 +203,13 @@ export interface ModelOptions {
     sessionId?: string;
     /** 注入的环境（测试用；缺省 `process.env`） */
     env?: NodeJS.ProcessEnv;
+    /**
+     * 每次模型请求的四个时刻（请求发出 → 响应头 → 首块 → 末块）。
+     *
+     * 由 agent 层挂上来：它知道这一轮是谁（turnId），provider 层只负责量。
+     * 不传 = 不量（测试 / 一次性调用不该被观测逻辑拖累）。
+     */
+    onTiming?: TimingSink;
 }
 
 /**
@@ -247,6 +256,10 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
         baseURL: entry.baseURL,
         apiKey,
         ...settings,
+        // 四个时刻：不配就完全不挂（零开销、零行为差异）
+        ...(options.onTiming === undefined
+            ? {}
+            : { fetch: wrapFetchWithTiming(globalThis.fetch, options.onTiming) }),
     });
     return provider(key.model) as unknown as LanguageModel;
 }
