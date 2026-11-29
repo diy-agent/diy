@@ -18,6 +18,11 @@
  * 少了它 color-scheme 是 light，Astryx 组件全走浅色分支 —— 壳是暗的、组件是白的，
  * 看起来就像两套 CSS 打起来了（这个坑踩过一次）。
  */
+:root {
+    --wb-bar-h: 24px;
+    --wb-bar-btn: 20px;
+}
+
 
 /*
  * 挂在 `body` 而不是 `:root`：`--wb-bg: var(--background)` 这类引用是在**定义处**解析的，
@@ -710,12 +715,13 @@ body.wb-resizing-y * {
  * 它**不在骨架里** —— 所以任何区域（含导航）收起都不影响它，这正是它能当唯一
  * 恢复入口的原因。
  *
- * 高度 28px 是「够点、又不抢内容」的折中：和折叠条、最大化头同一个数，
- * 页局控件的高度基准就这一个。
+ * 高度：由 `--wb-bar-h` 给（2026-11-29 从 28 收到 **24**，照 VSCode 那种更窄的边条）。
+ * 它比折叠条 / 最大化头（28）低一档 —— 那两条是"区域自带的头"，标题栏是"全局控制条"，
+ * 后者更该让位给内容。按钮与图标跟着 `--wb-bar-btn` 一起缩，否则 24px 里放 22px 按钮会顶满。
  */
 
 .wb-titlebar {
-    flex: 0 0 28px;
+    flex: 0 0 var(--wb-bar-h);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -764,8 +770,8 @@ body.wb-resizing-y * {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: var(--wb-bar-btn);
+    height: var(--wb-bar-btn);
     padding: 0;
     border: 1px solid transparent;
     border-radius: 4px;
@@ -782,8 +788,8 @@ body.wb-resizing-y * {
 /* 活动状态不是隐形图标：标题栏常显「会话 0 / 后台 0」，有活动时实时变绿呼吸。 */
 .wb-tb-activity {
     width: auto;
-    min-width: 22px;
-    padding: 0 6px;
+    min-width: var(--wb-bar-btn);
+    padding: 0 5px;
 }
 
 /* 展开态 = 亮起；收起态 = 暗着（点它才出现）—— 与「按钮是开关」的直觉一致 */
@@ -793,11 +799,11 @@ body.wb-resizing-y * {
     border-color: var(--wb-line-2);
 }
 
-/* 图标统一 14×14，颜色跟随所在按钮 */
+/* 图标统一跟按钮走（24px 栏里是 13×13），颜色跟随所在按钮 */
 .wb-glyph {
     display: block;
     flex: 0 0 auto;
-    width: 14px;
+    width: calc(var(--wb-bar-btn) - 7px);
     height: 14px;
 }
 

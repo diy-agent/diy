@@ -71,8 +71,8 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
                         type="button"
                         variant="ghost"
                         size="xs"
-                        // 22px 与同排的「后台任务」「设置」逐像素对齐（Button 的阶梯从 h-6 起）
-                        className={`h-[22px] gap-0 px-1.5 leading-none ${live ? kind.on : 'text-muted-foreground/60'}`}
+                        // 20px 与同排的「后台任务」「设置」逐像素对齐（标题栏 24px，按钮留 2px 上下留白）
+                        className={`h-[20px] gap-0 px-1.5 leading-none ${live ? kind.on : 'text-muted-foreground/60'}`}
                         title={live ? `${kind.label}：${count} 个房间` : `没有房间${kind.label}`}
                         aria-label={`${kind.label} ${count} 个房间`}
                     />
