@@ -52,7 +52,7 @@ import {
 import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { METHOD_DESC, diy2Api } from '@diy-agent/protocol';
-import { botOfProfile, membersOfType } from '@diy-agent/protocol';
+import { botOfProfile, botStateOf, membersOfType, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -890,7 +890,13 @@ export async function createDiy2App(opts: {
                         let broken = 0;
                         for (const member of actor.spec.members) {
                             const turn = turnOf(id, member.botId);
-                            if (turn !== undefined && turn.outcome !== 'done') broken += 1;
+                            // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
+                            // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
+                            // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
+                            // 在跑的成员上一轮有问题也要看得见（红图标与绿点呼吸并存）。
+                            // 2026-11-29 修的一个旧病：`interrupted`（用户自己按停）以前也算错，
+                            // 于是点过停止的席位会一直红着 —— 与「取消不算失败」同一个道理。
+                            if (needsAttentionOutcome(turn?.outcome)) broken += 1;
                         }
                         // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
                         // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
@@ -1013,13 +1019,14 @@ export async function createDiy2App(opts: {
                             const role = roles.get(member.botId);
                             const turn = turnOf(spec.id, member.botId);
                             const ask = asking.get(member.botId);
-                            const state: BotState = running.has(member.botId)
-                                ? 'running'
-                                : ask !== undefined
-                                  ? 'asking'
-                                  : turn !== undefined && turn.outcome !== 'done'
-                                    ? 'needs-attention'
-                                    : 'idle';
+                            // 唯一派生点（`protocol/bot-state.ts`）：running > asking >
+                            // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
+                            // 这里一条 if 链、`rooms.list` 另一条，两边慢慢走散。
+                            const state: BotState = botStateOf({
+                                running: running.has(member.botId),
+                                asking: ask !== undefined,
+                                outcome: turn?.outcome,
+                            });
                             const waiting = queued.get(member.botId) ?? 0;
                             rows.push({
                                 roomId: spec.id,

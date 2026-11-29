@@ -1,0 +1,77 @@
+// bot 相位 —— 穷举三个输入的组合，钉住「谁排在前面」与「哪些结局要你管」。
+//
+// 这张表取代了 `server/app.ts` 里那条 if 链（用户 2026-11-29：bot 就是轮次关系，
+// 不该自己再有一套状态）。之前的病是：同一个优先级在两处各写一遍，`rooms.list.broken`
+// 用「outcome !== done」、`BotRow.state` 用优先级链 —— 两边都对但没人写清为什么不同。
+
+import { describe, expect, it } from 'vitest';
+
+import { botStateOf, needsAttentionOutcome, outcomeClassOf, type BotOutcome } from '@diy-agent/protocol';
+
+const OUTCOMES: Array<BotOutcome | undefined> = [
+    undefined,
+    'done',
+    'truncated',
+    'max-steps',
+    'filtered',
+    'tool-mismatch',
+    'failed',
+    'interrupted',
+];
+
+describe('轮次结局 → 三类', () => {
+    it('正常 / 人按停 / 可继续 / 失败，各归各位', () => {
+        expect(outcomeClassOf(undefined)).toBe('ok');
+        expect(outcomeClassOf('done')).toBe('ok');
+        expect(outcomeClassOf('interrupted')).toBe('user-stopped');
+        expect(outcomeClassOf('truncated')).toBe('resumable');
+        expect(outcomeClassOf('max-steps')).toBe('resumable');
+        expect(outcomeClassOf('filtered')).toBe('failure');
+        expect(outcomeClassOf('tool-mismatch')).toBe('failure');
+        expect(outcomeClassOf('failed')).toBe('failure');
+    });
+
+    it('「要你看」= 可继续 + 失败；用户自己按停的不算', () => {
+        expect(needsAttentionOutcome(undefined)).toBe(false);
+        expect(needsAttentionOutcome('done')).toBe(false);
+        expect(needsAttentionOutcome('interrupted')).toBe(false); // ← 这是本次修的口径
+        expect(needsAttentionOutcome('truncated')).toBe(true);
+        expect(needsAttentionOutcome('max-steps')).toBe(true);
+        expect(needsAttentionOutcome('failed')).toBe(true);
+        expect(needsAttentionOutcome('filtered')).toBe(true);
+        expect(needsAttentionOutcome('tool-mismatch')).toBe(true);
+    });
+});
+
+describe('席位相位（botStateOf）', () => {
+    it('优先级 running > asking > needs-attention > idle：每个组合都穷举', () => {
+        for (const running of [true, false]) {
+            for (const asking of [true, false]) {
+                for (const outcome of OUTCOMES) {
+                    const state = botStateOf({ running, asking, outcome });
+                    const want = running
+                        ? 'running'
+                        : asking
+                          ? 'asking'
+                          : needsAttentionOutcome(outcome)
+                            ? 'needs-attention'
+                            : 'idle';
+                    expect(state, `running=${running} asking=${asking} outcome=${outcome}`).toBe(want);
+                }
+            }
+        }
+    });
+
+    it('在跑时哪怕上一轮是错的，也不标 needs-attention（它自己会接着干）', () => {
+        expect(botStateOf({ running: true, asking: false, outcome: 'failed' })).toBe('running');
+        expect(botStateOf({ running: true, asking: true, outcome: 'failed' })).toBe('running');
+    });
+
+    it('用户按停之后回到 idle，而不是一直红着', () => {
+        expect(botStateOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
+    });
+
+    it('从没跑过的席位是 idle（不是 needs-attention）', () => {
+        expect(botStateOf({ running: false, asking: false, outcome: undefined })).toBe('idle');
+    });
+});
