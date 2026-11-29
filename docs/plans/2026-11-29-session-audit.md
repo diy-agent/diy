@@ -9,11 +9,28 @@
 |---|---|---|---|
 | 1 | `pkgs.ts/agent/bot/src/persist.ts` | 内存优先；磁盘 = 快照 + append-only 审计日志 | **现役**（45 处外部引用） |
 | 2 | `pkgs.ts/agent/bot/src/aggregate.ts` | 一条只追加日志 + checkpoint/raw 双视图 | **现役**（会话语义在这） |
-| 3 | `pkgs.ts/agent/store-jsonl` | 按大小切桶 + `index.json` 定位 | 被引用 13 处，但**与磁盘实际布局不符**（实际文件没有桶、没有 index.json） |
-| 4 | `pkgs.ts/agent/entity-runtime/src/session-file.ts` | 把 entries 正文写 `<数据根>/sessions/<roomId>__<botId>.**json**` | 被 db.ts 引用 4 处，但**目录里 0 个 `.json`** |
+| 3 | `pkgs.ts/agent/store-jsonl` | 按大小切桶 + `index.json` 定位 | **零 import（真死）** —— 之前按路径字面 grep 数出 13 处是误报 |
+| 4 | `pkgs.ts/agent/entity-runtime/src/session-file.ts` | 把 entries 正文写 `<数据根>/sessions/<roomId>__<botId>.**json**` | **仍在被调用**（`room.ts:891 saveSession`），但目录里 0 个 `.json` |
 | 5 | `pkgs.ts/agent/bot/src/store-fs.ts` | `<home>/bots/<id>/bot.json` + `<sessionsDir>/<sessionId>/bot.json` | **外部引用 0 处 = 死的** |
 
 磁盘实际只有一种文件：`~/.diy2/sessions/*.jsonl`（50 个 / 43 个房间），行类型 `checkpoint` / `turn.start` / `append` / `tool.start`。
+
+### ⚠️ 最严重的一条：会话有两个写者，其中一个是哑弹
+
+```
+db.ts:907   CREATE TABLE IF NOT EXISTS session_state (...)
+db.ts:2199  saveSession()  → INSERT INTO session_state ...
+room.ts:891 this.deps.store.saveSession(this.id, botId, snapshot)
+```
+
+而真库里 **`session_state` 不存在**（`sqlite_master` 查为 0，11-29 迁 jsonl 时退役）。
+
+推论：**下次启动 `CREATE TABLE IF NOT EXISTS` 会把表重新建出来**，同一份上下文就有两条写路径：
+
+- `bot/src/persist.ts` → `sessions/<room>__<bot>.jsonl`（现在真正在跑的）
+- `room.ts` → `saveSession()` → `session_state` + `sessions/<room>__<bot>.json`（复活后开始写）
+
+键一样、语义不同（事件日志 vs 快照 blob），恢复读哪个取决于谁先谁后。**没有找到 `DROP TABLE session_state` 的迁移。**
 
 ### 具体乱在哪
 
@@ -69,11 +86,12 @@ jsonl 后端的自述（原文要点）：
 
 ## 五、建议（按顺序，都不大）
 
-1. **删死代码**：`bot/src/store-fs.ts`（0 引用）、`entity-runtime/src/session-file.ts`（.json 已不存在）、`store-jsonl`（与实际布局不符）—— 先让「有几套」变成 1
-2. **说死一句话**：`persist.ts` 改成「日志是真相，内存是缓存」，与 `aggregate.ts` 统一
-3. **加 `formatVersion`**：文件首行写版本，做一个 catalog（照 dsh，但**先只支持 v1**，不预先造 5 个迁移包）
-4. **键统一到 bot_id**（这本来就是 `session-per-bot` 那条）
-5. **拆包**（可选，最后做）：压缩策略 / 视图 projection 从 `aggregate.ts` 里拆出来
+1. **先拆哑弹**（最高优先）：清掉 `db.ts` 的 `session_state` 建表、`saveSession` / `loadSession`、`room.ts:891/1131` 的调用、`session-file.ts`。留着 = 下次重启多出一个写者
+2. **删死包**：`bot/src/store-fs.ts`、`store-jsonl`（两者都是零 import）
+3. **说死一句话**：`persist.ts` 改成「日志是真相，内存是缓存」，与 `aggregate.ts` 统一
+4. **加 `formatVersion`**：文件首行写版本，做一个 catalog（照 dsh，但**先只支持 v1**，不预先造 5 个迁移包）
+5. **键统一到 bot_id**（这本来就是 `session-per-bot` 那条）
+6. **拆包**（可选，最后做）：压缩策略 / 视图 projection 从 `aggregate.ts` 里拆出来
 
 ## 六、待确认
 
