@@ -986,9 +986,6 @@ export async function createDiy2App(opts: {
                     const lastItemAt = timed('rooms.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
                     // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）
                     const unread = timed('rooms.list.unreadByRoom', () => store.unreadByRoom());
-                    // 未送达：按 (房间, bot) 收敛到各自最新一条投递，
-                    // 历史 failed 不永久占位（旧消息失败、后来新消息送达就算过去了）。
-                    const failedByRoom = timed('rooms.list.failedByRoom', () => store.failedByRoom(roomIds));
                     // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
                     // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
                     // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
@@ -1020,7 +1017,6 @@ export async function createDiy2App(opts: {
                         // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
                         // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
                         const queued = [...actor.queuedByBot().values()].reduce((sum, n) => sum + n, 0);
-                        const failed = failedByRoom[id] ?? 0;
                         return {
                             ...actor.spec,
                             hasDraft: withInputDraft.has(id),
@@ -1038,7 +1034,6 @@ export async function createDiy2App(opts: {
                             ...(at === undefined ? {} : { lastActivityAt: at }),
                             ...((unread[id] ?? 0) === 0 ? {} : { unread: unread[id] }),
                             ...(broken === 0 ? {} : { broken }),
-                            ...(failed === 0 ? {} : { failed }),
                         };
                     });
                 },
@@ -1420,45 +1415,6 @@ export async function createDiy2App(opts: {
             },
             journal: {
                 list: async ({ input }) => ({ entries: store.journalOf(input.id, input.limit ?? 50) }),
-            },
-            /**
-             * 投递账本里「还没处理掉的失败」（##43，2026-11-28）。
-             *
-             * 用户原话：「人能干啥呢，也干不了啥吧」—— 以前的失败只有侧栏一颗红叉，
-             * 不知道是哪句话、也没法重发。这一组就是补上「指出是哪条」和「重发」。
-             */
-            deliveries: {
-                failed: async () => ({
-                    rows: store.failedDeliveries().map((row) => ({
-                        ...row,
-                        // 正文只给摘要：这一屏是「让你认出是哪句话」，不是阅读器
-                        ...(row.text === undefined ? {} : { preview: row.text.slice(0, 120) }),
-                        text: undefined,
-                    })),
-                }),
-                /**
-                 * 重发：把原话再发一遍（新的 messageId），不是把旧行改回 pending。
-                 *
-                 * 旧的失败是历史事实，不该抹掉；新一行是 pending，而侧栏那颗标记按
-                 * 「每个成员的最新一条」收敛（`failedByRoom`）—— 重发一成功，它自然消失。
-                 */
-                replay: async ({ input }) => {
-                    const actor = requireRoom(input.roomId);
-                    const row = store
-                        .failedDeliveries()
-                        .find(
-                            (item) =>
-                                item.roomId === input.roomId &&
-                                item.messageId === input.messageId &&
-                                item.botId === input.botId,
-                        );
-                    if (row === undefined) throw new Error('这条投递不在失败列表里（可能已被重发或清理）');
-                    if (row.text === undefined) {
-                        throw new Error('这条消息的正文已被清理（超过保留期），没法重发 —— 请重新写一遍');
-                    }
-                    await actor.say({ text: row.text, author: HUMAN, recipients: [input.botId] });
-                    return { ok: true };
-                },
             },
             /**
              * 模型目录（选模型器 / 新建房间的缺省值）。

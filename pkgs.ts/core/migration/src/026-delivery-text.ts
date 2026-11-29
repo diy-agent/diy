@@ -10,7 +10,7 @@ import type { Migration } from './types.js';
  * 现在正文跟着投递行走，投递日志自包含；`textOf` 只留给历史行（`text` 为 NULL）兜底，
  * 兜到就写回，下次不必再查。
  *
- * 历史行**不回填**：回填要 join `entity_items`（真库实测 11s，见 `failedByRoom` 的注释），
+ * 历史行**不回填**：回填要 join `entity_items`（真库实测 11s，见 `rooms.list` 投影那段的注释），
  * 而这只影响「迁移前就挂在那儿、又恰好重启」的极少数行 —— 它们走一次兜底即可。
  *
  * 幂等判据：`columns('deliveries')` 里有 `text`。

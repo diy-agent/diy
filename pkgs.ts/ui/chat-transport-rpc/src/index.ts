@@ -265,11 +265,7 @@ export type RoomRow = Room & {
     /**
      * 「最新一条投递失败」的成员数（侧栏「未送达」标记）。0 不写。
      *
-     * 与 `queued` 是两件事：queued 是还没轮到 / 待续跑，failed 是消息确实没送到；
-     * 与 `broken` 也不是一件事：broken 是 bot 上一轮跑坏了，failed 是你的话没递进去。
-     * 只按每个成员最新一条消息收敛 —— 旧的 failed 被后来的 delivered 覆盖后不再报。
      */
-    failed?: number;
 };
 
 export class RpcChatClient implements ChatClient {
@@ -354,26 +350,6 @@ export class RpcChatClient implements ChatClient {
         put: (owner: string, field: string, value: unknown): Promise<{ updatedAt: number }> =>
             this.call('drafts.put', { owner, field, value }),
         remove: (owner: string, field: string): Promise<unknown> => this.call('drafts.remove', { owner, field }),
-    };
-
-    /**
-     * 投递账本：还没处理掉的失败（哪条消息没送到、给谁、能不能重发）。
-     *
-     * 与 `rooms.list` 的 `failed` 计数同源（都是 state='failed'），但那是「有几条」，
-     * 这里能**指着一条**说「就是它」—— 用户 2026-11-28 的抱怨正是只有计数时没法行动。
-     */
-    readonly deliveries = {
-        failed: (): Promise<{
-            rows: Array<{
-                roomId: string;
-                messageId: string;
-                botId: string;
-                preview?: string;
-                updatedAt: number;
-            }>;
-        }> => this.call('deliveries.failed', {}),
-        replay: (input: { roomId: string; messageId: string; botId: string }): Promise<{ ok: boolean }> =>
-            this.call('deliveries.replay', input),
     };
 
     readonly journal = {
