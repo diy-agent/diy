@@ -141,44 +141,47 @@ export function TaskPanel({ room, onClose }: { room: Room; onClose?: () => void 
         if (!dirty || saving) return;
         setSaving(true);
         setNote(null);
-        try {
-            await actions.updateRoomData(room.id, {
+        // 不写 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 会报
+        // `Handle TryStatement with a finalizer`，于是整个组件退出优化）。
+        // 两条分支都收成一句话，`setSaving(false)` 放在 await 之后 —— 成功与失败都走得到，
+        // 与 finally 等价（这正是编译器建议的改法）。
+        const outcome = await actions
+            .updateRoomData(room.id, {
                 // 名字跟着容器走：任务的名字在 data.title（老数据里那份 desc 也抬上来）
                 title: nextTitle,
                 // 标题与描述已合并：那句已落成 title，桌上旧的 desc 一起清掉 ——
                 // 留着就是同一个任务有两句话（`tasks.summary` 会继续存旧的）
                 desc: null,
                 body: body.trim() === '' ? null : body,
-            });
-            setNote('已保存');
-        } catch {
-            setNote('保存失败（内容还在）');
-        } finally {
-            setSaving(false);
-        }
+            })
+            .then(
+                () => '已保存' as const,
+                () => '保存失败（内容还在）' as const,
+            );
+        setSaving(false);
+        setNote(outcome);
     };
 
     const addLink = async (): Promise<void> => {
         if (target === '' || linking) return;
         setLinking(true);
-        try {
-            await actions.addLink(room.id, target, kind);
-            setTarget('');
-            loadLinks();
-        } catch {
+        await actions.addLink(room.id, target, kind).then(
+            () => {
+                setTarget('');
+                loadLinks();
+            },
             /* 全局错误已亮；保留选择让用户重试 */
-        } finally {
-            setLinking(false);
-        }
+            () => undefined,
+        );
+        setLinking(false);
     };
 
     const removeLink = async (link: LinkItem): Promise<void> => {
-        try {
-            await actions.removeLink(room.id, link.id, link.kind);
-            loadLinks();
-        } catch {
+        await actions.removeLink(room.id, link.id, link.kind).then(
+            () => loadLinks(),
             /* 同上 */
-        }
+            () => undefined,
+        );
     };
 
     const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {

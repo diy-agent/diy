@@ -43,13 +43,12 @@ export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRol
             if (role === undefined) return;
             setBusy(true);
             setError(undefined);
-            try {
-                await botProfiles.update({ id: role.id, ...patch });
-            } catch (cause) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-            } finally {
-                setBusy(false);
-            }
+            // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（组件会退优化）
+            await botProfiles.update({ id: role.id, ...patch }).then(
+                () => undefined,
+                (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
+            );
+            setBusy(false);
         },
         [role],
     );
