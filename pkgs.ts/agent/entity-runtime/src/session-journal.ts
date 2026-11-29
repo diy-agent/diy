@@ -493,6 +493,54 @@ export interface JournalRenameResult {
  * 找不到旧会话（旧的 `session_state` + `.json` 时代就已经有这个问题）。
  * 同房间撞键时：`.jsonl` 保留 turn 大的那份；旧 `.json` 保留目标（与原合并语义一致）。
  */
+/**
+ * 按**房间**改一个 bot 键（`<room>__<from>` → `<room>__<to>`）。
+ *
+ * 与 `renameSessionJournals` 的区别：那个按 bot 全局改，只适用于「一个 bot 所有房间一起换」。
+ * 一个 profile 服务多个房间时，每间房的新 bot id **各不相同**，必须逐房改 —— 否则第一间房
+ * 就把所有文件都改成了自己的 id。
+ */
+export function renameSessionJournalInRoom(
+    dataRoot: string,
+    roomId: string,
+    fromBot: string,
+    toBot: string,
+): { renamed: number; dropped: number } {
+    const prefix = `${safeName(roomId)}__`;
+    let renamed = 0;
+    let dropped = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        if (!name.startsWith(prefix)) continue;
+        const ext = name.endsWith('.jsonl') ? 'jsonl' : name.endsWith('.json') ? 'json' : undefined;
+        if (ext === undefined) continue;
+        const fromSuffix = `__${safeName(fromBot)}.${ext}`;
+        if (!name.endsWith(fromSuffix)) continue;
+        const from = join(dataRoot, 'sessions', name);
+        const to = join(dataRoot, 'sessions', `${prefix}${safeName(toBot)}.${ext}`);
+        if (from === to) continue;
+        try {
+            if (existsSync(to)) {
+                // 目标已存在（迁移重跑 / 手工干预过）：保留 turn 大的那份
+                if (ext === 'jsonl' && turnOfJournal(from) > turnOfJournal(to)) {
+                    rmSync(to, { force: true });
+                    renameSync(from, to);
+                    renamed += 1;
+                } else {
+                    rmSync(from, { force: true });
+                    dropped += 1;
+                }
+            } else {
+                renameSync(from, to);
+                renamed += 1;
+            }
+        } catch {
+            // 单个文件失败不影响整体；迁移后校验会把它报出来
+            dropped += 1;
+        }
+    }
+    return { renamed, dropped };
+}
+
 export function renameSessionJournals(dataRoot: string, fromBot: string, toBot: string): JournalRenameResult {
     let renamed = 0;
     let dropped = 0;

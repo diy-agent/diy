@@ -9,6 +9,7 @@
 //
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
+import { renameSessionJournalInRoom } from './session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { dirname, resolve } from 'node:path';
@@ -357,6 +358,13 @@ export interface Store {
      * 调用方据此退回「按类型取模板」的旧口径。
      */
     listBots(): BotRow[];
+    /**
+     * 保证某个领域对象有自己的 bot：有就返回它，没有就按该类型模板建一个。
+     *
+     * 建房时调它 —— 否则新任务的成员只能退回「按类型取模板」的旧口径，
+     * 于是同一台机器上老房间用实例 id、新房间用 profile id，两种语义并存。
+     */
+    ensureBot(domainType: string, domainId: string): string | undefined;
 
     // ── 类型默认配置（bot_profile_defaults，2026-11-26）────────────────────
     /** 全部类型默认配置 */
@@ -1857,6 +1865,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         // 会话存储退役：024 迁移调用；内存库没有文件，直接报「已完成」。
         sessionStorage: {
+            renameBotKeyInRoom: (roomId, fromBotId, toBotId) =>
+                dataRoot === undefined
+                    ? { renamed: 0, dropped: 0 }
+                    : renameSessionJournalInRoom(dataRoot, roomId, fromBotId, toBotId),
             legacyCount: () => (dataRoot === undefined ? { rows: 0, files: 0 } : legacySessionCount(db, dataRoot)),
             migrate: () => {
                 if (dataRoot === undefined) return { migrated: 0, skipped: 0, dropped: false };
@@ -1900,6 +1912,27 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare('SELECT * FROM bot_profiles ORDER BY type ASC, primary_flag DESC, created_at ASC, rowid ASC')
                 .all() as Record<string, unknown>[];
             return rows.map(toRole);
+        },
+        ensureBot(domainType: string, domainId: string): string | undefined {
+            const exists = db
+                .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
+                .get() as { n: number };
+            if (exists.n === 0) return undefined; // 老库还没跑 028
+            const found = db
+                .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? LIMIT 1')
+                .get(domainType, domainId) as { id: string } | undefined;
+            if (found !== undefined) return found.id;
+            const template = db
+                .prepare(
+                    'SELECT id FROM bot_profiles WHERE type = ? ORDER BY primary_flag DESC, created_at ASC LIMIT 1',
+                )
+                .get(domainType) as { id: string } | undefined;
+            if (template === undefined) return undefined;
+            const botId = `bot-${domainId}`;
+            db.prepare(
+                'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
+            ).run(botId, template.id, domainType, domainId, Date.now());
+            return botId;
         },
         listBots(): BotRow[] {
             const exists = db

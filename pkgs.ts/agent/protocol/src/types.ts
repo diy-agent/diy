@@ -24,7 +24,15 @@ export type { AttachmentRef };
  * `modelKey` / `persona` 两个覆盖字段留给「实体级覆盖」（本期不做，表里也没写）。
  */
 export interface RoomMember {
+    /** 房间里的那个 bot：2026-11-29 起是**实例 id**（`bot-<领域>`），老库仍是 profile id */
     botId: string;
+    /**
+     * 这个实例的出生模板（`bot_profiles.id`）。
+     *
+     * 有了它，UI 不必拿到整张 `bots` 表也能解析名字 / 颜色 / 模型：
+     * 老库的 `botId` 就是 profile id，所以两者缺省相同。
+     */
+    profileId?: string;
     /** 本房间覆盖的模型；缺省用房间默认 */
     modelKey?: string;
     /** 本房间覆盖的人格；缺省用 bot 自己的 */
