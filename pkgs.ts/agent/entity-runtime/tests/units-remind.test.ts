@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    ARTIFACT_REPORT,
     LEDGER_SHAPE,
     envelopeHint,
     parseRemindMode,
@@ -49,6 +50,15 @@ describe('三档措辞', () => {
     it('A / C 都带上同一条判据（账本只有两层）', () => {
         expect(promptReminder(ALL)).toContain(LEDGER_SHAPE);
         expect(toolReminder(ALL)).toContain(LEDGER_SHAPE);
+    });
+
+    it('常驻提示词要求产物带「地址 / 用途 / 寿命」，且点名禁止 worktree 绝对路径', () => {
+        const prompt = promptReminder(ALL);
+        expect(prompt).toContain(ARTIFACT_REPORT);
+        expect(prompt).toContain('地址');
+        expect(prompt).toContain('寿命');
+        // 这条是今天踩过的：阶段文档只在 worktree 里，删掉分支人再点就是 404
+        expect(prompt).toContain('file://');
     });
 
     it('关掉的档位产出空串（不是缺省文案 —— 否则「关」等于没关）', () => {

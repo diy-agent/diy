@@ -14,7 +14,13 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { dirname, resolve } from 'node:path';
 
 import type { TranscriptEntry, TokenUsage } from './compaction';
-import { isLinkKind } from './id';
+import {
+    listArtifacts as listArtifactsFromDb,
+    recordArtifacts,
+    setArtifactStatus as setArtifactStatusInDb,
+    type Artifact,
+} from './artifacts';
+import { isLinkKind, newEntityId } from './id';
 import type { RoomEntry } from './room-log';
 import {
     cleanupLegacySnapshots,
@@ -409,6 +415,15 @@ export interface Store {
     /** 删角色 + 它的会话/投递（成员是派生的，房间表不用清；每类最后一个角色的护栏在 server） */
     deleteBotProfile(roleId: string): void;
     appendItem(roomId: string, item: Item): Item;
+    /**
+     * 这个房的产物清单（新→旧）。
+     *
+     * `unitId` 给了就返回「挂在它名下的 + 房间级的（`unit_id = ''`）」—— 房间级那些是
+     * 「整个任务共用的东西」（任务文档、扫尾脚本），看哪条需求时都该在。
+     */
+    listArtifacts(roomId: string, unitId?: string): Artifact[];
+    /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
+    setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void;
     /** 追加一条任务日志（append-only；回放用 `journalOf`） */
     appendJournal(roomId: string, input: { kind: JournalKind; text: string; at?: number; unit?: string }): JournalEntry;
     /**
@@ -736,6 +751,41 @@ function cleanModelKey(value: unknown): string {
 export interface OpenStoreOptions {
     /** 迁移逐个上报（迁移页用）；不传 = 静默，启动路径不受影响 */
     onMigrationStep?: MigrationReporter;
+}
+
+/** 一条 item 里能被「认产物」的文本（chat / notice 的正文，tool 的入参与结果） */
+function textOfItem(item: Item): string {
+    if (item.type === 'chat') return item.data.text;
+    if (item.type === 'notice') return item.data.text;
+    if (item.type === 'tool') {
+        // 工具的入参与结果里经常就是地址（`lab` 打印端口、`bash` 里 curl、`read` 的文件路径）
+        const parts = [item.data.name];
+        if (item.data.args !== undefined) parts.push(safeJson(item.data.args));
+        if (item.data.result !== undefined) parts.push(safeJson(item.data.result));
+        return parts.join(' ').slice(0, 8000);
+    }
+    return '';
+}
+
+function safeJson(value: unknown): string {
+    try {
+        return typeof value === 'string' ? value : JSON.stringify(value);
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * 「这一轮在做哪条需求」—— 产物归属的盖章依据（最近一次标 doing 的那条）。
+ *
+ * 为什么用 doing 而不是「最近改过的那条」：改标题 / 补验收也会更新账本，
+ * 那些不意味着「现在在干这条」。没有 doing 就留空 → 房间级，宁缺勿错。
+ */
+function doingUnitOf(db: DatabaseSync, roomId: string): string {
+    const row = db
+        .prepare("SELECT id FROM task_units WHERE task_id = ? AND status = 'doing' ORDER BY updated_at DESC LIMIT 1")
+        .get(roomId) as { id: string } | undefined;
+    return row?.id ?? '';
 }
 
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
@@ -1068,6 +1118,24 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             PRIMARY KEY (task_id, id)
         );
         CREATE INDEX IF NOT EXISTS task_units_task ON task_units(task_id, seq);
+        -- 产物（2026-11-28）：一条能被点开、做完还在的东西 —— lab 地址 / 阶段文档 / PR / 截图。
+        -- 为什么单独一张表而不是塞进消息：消息是流水（压缩会吞、翻页会走），产物是**清单**
+        -- （要按名字找、要知道它还活着没）。寿命不同，存一处才谈得上「这个 lab 现在还在跑吗」。
+        -- unit_id 空串 = 房间级；(entity_id, url) 唯一 = 同一个地址在一个房里只留一行。
+        CREATE TABLE IF NOT EXISTS artifacts (
+            id                TEXT PRIMARY KEY,
+            entity_id         TEXT NOT NULL,
+            unit_id           TEXT NOT NULL DEFAULT '',
+            kind              TEXT NOT NULL,
+            url               TEXT NOT NULL,
+            label             TEXT NOT NULL DEFAULT '',
+            status            TEXT NOT NULL DEFAULT 'live',
+            source_message_id TEXT NOT NULL DEFAULT '',
+            created_at        INTEGER NOT NULL,
+            checked_at        INTEGER,
+            UNIQUE (entity_id, url)
+        );
+        CREATE INDEX IF NOT EXISTS artifacts_unit ON artifacts(entity_id, unit_id);
         CREATE TABLE IF NOT EXISTS room_members (
             entity_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
@@ -1331,10 +1399,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         // 各自再排一次。原来全局一把号，新需求会把「目标列表」和「某目标下的需求列表」串成
         // 一条看不到边界的计数。
         const nextSeq = (
-            db.prepare(
-                'SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM task_units ' +
-                    'WHERE task_id = ? AND ((? IS NULL AND parent_id IS NULL) OR parent_id = ?)',
-            ).get(unit.taskId, nextParent, nextParent) as {
+            db
+                .prepare(
+                    'SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM task_units ' +
+                        'WHERE task_id = ? AND ((? IS NULL AND parent_id IS NULL) OR parent_id = ?)',
+                )
+                .get(unit.taskId, nextParent, nextParent) as {
                 n: number;
             }
         ).n;
@@ -1868,7 +1938,31 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const result = db
                 .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
                 .run(roomId, JSON.stringify(item), item.at);
-            return { ...item, seq: Number(result.lastInsertRowid) };
+            const saved = { ...item, seq: Number(result.lastInsertRowid) };
+            // 产物识别：人与 agent 说的话里出现的地址 / 文档路径，自动挂到「这一轮在做的那条需求」名下。
+            // **必须 best-effort** —— 识别只值一条附注，绝不能因为它把消息本身弄丢。
+            try {
+                const text = textOfItem(item);
+                if (text !== '') {
+                    recordArtifacts(db, {
+                        entityId: roomId,
+                        unitId: doingUnitOf(db, roomId),
+                        messageId: item.id,
+                        text,
+                        at: item.at,
+                        newId: newEntityId,
+                    });
+                }
+            } catch {
+                // 忽略：产物是附加信息，失败静默（下次同一条地址还会被再认一次）
+            }
+            return saved;
+        },
+        listArtifacts(roomId: string, unitId?: string): Artifact[] {
+            return listArtifactsFromDb(db, { entityId: roomId, ...(unitId === undefined ? {} : { unitId }) });
+        },
+        setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void {
+            setArtifactStatusInDb(db, { entityId: roomId, url, status });
         },
         appendJournal(
             roomId: string,
@@ -2686,7 +2780,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         lastItemOfBot(roomId: string, botId: string): Item | undefined {
             // 预编译一次、用一辈子：这条每几秒被问上百次，每次 `db.prepare` 都要重新编译 SQL。
             stmts.lastItemOfBot ??= db.prepare(
-                "SELECT seq, item FROM entity_items " +
+                'SELECT seq, item FROM entity_items ' +
                     "WHERE entity_id = ? AND json_extract(item, '$.author.id') = ? " +
                     'ORDER BY seq DESC LIMIT 1',
             );
@@ -2694,7 +2788,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         lastFactOfOwner(roomId: string, owner: string): Item | undefined {
             stmts.lastFactOfOwner ??= db.prepare(
-                "SELECT seq, item FROM entity_items " +
+                'SELECT seq, item FROM entity_items ' +
                     'WHERE entity_id = ? ' +
                     "AND COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId')) = ? " +
                     "AND json_extract(item, '$.author.id') IS NULL " +

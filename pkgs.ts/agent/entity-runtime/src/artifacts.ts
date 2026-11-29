@@ -1,0 +1,211 @@
+// artifacts.ts —— 产物（文档 / 服务 / 证据 / 图）的识别与存取（2026-11-28）
+//
+// ── 要解决的问题 ───────────────────────────────────────────────
+// 用户实测：当前库 1414 条人类发言里 **150 条（10.6%）在提链接 / lab / 端口** ——
+// 「给我链接」「弄完先看 lab 给链接」「lab 挂了重启一下」。根因不是人爱问，而是**产物没有归属**：
+// 一份阶段文档只在 worktree 里（分支一删就打不开）、一个 lab 只在一句话里（停了没人知道）、
+// 一个 commit 只在汇报里（谁记得住）。而要它的时候，只能在聊天里翻滚。
+//
+// ── 判据：什么算「产物」 ───────────────────────────────────────
+// 一条**能被点开/打开的、做完之后还在的东西**：
+//   · service —— `http://127.0.0.1:58062/...`（带端口的本地服务 = lab / staging）
+//   · doc     —— `docs/plans/x.html` / `file:///.../x.md`（阶段性文档、设计稿）
+//   · evidence—— PR / commit / issue（"它落成什么了"）
+//   · image / report —— 截图、报告文件
+// 不算产物：`https://example.com` 这类随口引用的资料（kind=link 也存，但界面默认不铺）
+//
+// ── 挂在哪 ─────────────────────────────────────────────────────
+// **房间是容器，条目是归属**：一行产物同时记 `entity_id`（住在哪个房）与 `unit_id`
+// （哪条需求/目标的）。`unit_id` 由宿主盖：这一轮在做哪条需求，就挂到它名下；
+// 没有在做的那就是房间级（界面上归「这个房的产物」）。
+//
+// 为什么不做成「消息的一部分」：消息是**流水**（压缩会吞掉、翻页会翻走），
+// 产物是**清单**（要按名字找、要看它还活着没）。两类东西的寿命不同，存一张表才谈得上
+// 「这个 lab 现在还在跑吗」「这份文档过期没有」。
+
+/** 产物种类（与界面上的分组一一对应；顺序即界面顺序） */
+export const ARTIFACT_KINDS = ['service', 'doc', 'evidence', 'image', 'report', 'link'] as const;
+export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
+
+/** 还活着吗（`gone` = 服务停了 / 文件被删了；由 `check` 或人手动标） */
+export type ArtifactStatus = 'live' | 'gone';
+
+export interface Artifact {
+    id: string;
+    entityId: string;
+    /** 挂在哪条需求/目标下；空串 = 房间级 */
+    unitId: string;
+    kind: ArtifactKind;
+    url: string;
+    label: string;
+    status: ArtifactStatus;
+    /** 从哪条消息认出来的（entity_items.id）；人手动加的为空 */
+    sourceMessageId: string;
+    createdAt: number;
+    checkedAt: number | null;
+}
+
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]}，。；、）】]+/g;
+/** 带端口的本地地址 = 服务（`127.0.0.1:58062` 或 `localhost:5192`） */
+const SERVICE_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::(\d+))?/i;
+/** 仓库相对路径的文档（`docs/plans/2026-11-28-x.md`）—— 分支一删就失效的那种 */
+// 前面只要求「不是路径字符」：中文标点（`文档：docs/plans/x.md`）也得认，
+// 固定前缀白名单永远会漏（第一次写就漏了「：」）
+const REL_DOC_RE = /(?<![\w./-])((?:docs|design|research)[\w./-]*\.(?:md|html|css|json))(?!\w)/g;
+/** `file://` 绝对路径：能打开，但**只在当前这台机器当前这个 worktree 有效** */
+const FILE_RE = /\bfile:\/\/[^\s<>"'`)\]}，。；、）】]+/g;
+const PR_RE = /\bhttps?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues|commit)\/[\w-]+/g;
+
+/** 从一条文本里认出产物（去重、保序）。纯函数，便于单测。 */
+export function detectArtifacts(text: string): Array<{ kind: ArtifactKind; url: string }> {
+    const seen = new Set<string>();
+    const out: Array<{ kind: ArtifactKind; url: string }> = [];
+    const push = (kind: ArtifactKind, raw: string): void => {
+        const url = raw.replace(/[).,;:]+$/, '');
+        if (url === '' || seen.has(url)) return;
+        seen.add(url);
+        out.push({ kind, url });
+    };
+
+    for (const match of text.matchAll(PR_RE)) push('evidence', match[0]);
+    for (const match of text.matchAll(FILE_RE)) push('doc', match[0]);
+    for (const match of text.matchAll(REL_DOC_RE)) push('doc', match[1]);
+    for (const match of text.matchAll(URL_RE)) {
+        const url = match[0];
+        if (PR_RE.test(url)) continue;
+        // 先按扩展名分类再看「是不是本地服务」：`http://127.0.0.1:5192/a.png` 是**一张图**，
+        // 不是「一个服务」—— 服务的判据（host + 端口）对任何本地地址都成立，先判就把图吞了
+        if (/\.(?:png|jpe?g|gif|webp)(?:\?|$)/i.test(url)) {
+            push('image', url);
+            continue;
+        }
+        if (/\.pdf(?:\?|$)/i.test(url)) {
+            push('report', url);
+            continue;
+        }
+        push(SERVICE_RE.test(url) ? 'service' : 'link', url);
+    }
+    return out;
+}
+
+/** 产物的显示名：服务给「地址最后一段」，文档给文件名，其余给原地址 */
+export function artifactLabel(kind: ArtifactKind, url: string): string {
+    try {
+        if (kind === 'doc') {
+            const clean = url.startsWith('file://') ? decodeURIComponent(url.replace(/^file:\/\//, '')) : url;
+            return clean.split('/').filter(Boolean).slice(-1)[0] ?? clean;
+        }
+        if (kind === 'service' || kind === 'link' || kind === 'evidence' || kind === 'image') {
+            const parsed = new URL(url);
+            if (kind === 'service') return `${parsed.host}${parsed.pathname === '/' ? '' : parsed.pathname}`;
+            return `${parsed.host}${parsed.pathname}`.slice(0, 80);
+        }
+        return url;
+    } catch {
+        return url;
+    }
+}
+
+/** 只用到 sqlite 的这几口（便于单测直接喂内存库，不依赖 openStore 的整套装配） */
+export interface DbLike {
+    prepare(sql: string): {
+        run(...args: unknown[]): unknown;
+        all(...args: unknown[]): unknown[];
+        get(...args: unknown[]): unknown;
+    };
+}
+
+/**
+ * 把一条文本里认出的产物写进表（幂等：同 `(entity_id, url)` 只留一行，首次见到的时间不改）。
+ *
+ * 返回**新写入**的条数。`unitId` 由调用方给：宿主按「这一轮在做哪条需求」盖章；
+ * 没有在做的那条就留空 = 房间级（这比硬塞一条错误的归属好：错的归属比没有更坏）。
+ */
+export function recordArtifacts(
+    db: DbLike,
+    input: {
+        entityId: string;
+        unitId?: string;
+        messageId?: string;
+        text: string;
+        at?: number;
+        newId: (now: number) => string;
+    },
+): number {
+    const found = detectArtifacts(input.text);
+    if (found.length === 0) return 0;
+    const at = input.at ?? Date.now();
+    const stmt = db.prepare(
+        'INSERT INTO artifacts (id, entity_id, unit_id, kind, url, label, status, source_message_id, created_at) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?) ' +
+            'ON CONFLICT(entity_id, url) DO UPDATE SET ' +
+            // 归属只补不改：先挂到房间级、后来才做那条需求时补上；已经有归属就不动（谁先认领算谁的）
+            "unit_id = CASE WHEN artifacts.unit_id = '' THEN excluded.unit_id ELSE artifacts.unit_id END",
+    );
+    let inserted = 0;
+    for (const [index, found1] of found.entries()) {
+        const before = (
+            db
+                .prepare('SELECT COUNT(*) AS n FROM artifacts WHERE entity_id = ? AND url = ?')
+                .get(input.entityId, found1.url) as { n: number }
+        ).n;
+        stmt.run(
+            // 同一毫秒里多条产物：用 index 挤开顺序位，保证 id 单调
+            input.newId(at + index),
+            input.entityId,
+            input.unitId ?? '',
+            found1.kind,
+            found1.url,
+            artifactLabel(found1.kind, found1.url),
+            'live',
+            input.messageId ?? '',
+            at,
+        );
+        if (before === 0) inserted += 1;
+    }
+    return inserted;
+}
+
+function toArtifact(row: Record<string, unknown>): Artifact {
+    return {
+        id: String(row['id']),
+        entityId: String(row['entity_id']),
+        unitId: String(row['unit_id'] ?? ''),
+        kind: String(row['kind']) as ArtifactKind,
+        url: String(row['url']),
+        label: String(row['label'] ?? ''),
+        status: String(row['status'] ?? 'live') as ArtifactStatus,
+        sourceMessageId: String(row['source_message_id'] ?? ''),
+        createdAt: Number(row['created_at']),
+        checkedAt: row['checked_at'] === null || row['checked_at'] === undefined ? null : Number(row['checked_at']),
+    };
+}
+
+/** 一个房里所有产物（新→旧）；给 `unitId` 就只看挂在它名下的，另附房间级（`unit_id = ''`）共用的那些 */
+export function listArtifacts(db: DbLike, query: { entityId: string; unitId?: string }): Artifact[] {
+    const rows =
+        query.unitId === undefined || query.unitId === ''
+            ? (db.prepare('SELECT * FROM artifacts WHERE entity_id = ? ORDER BY id DESC').all(query.entityId) as Record<
+                  string,
+                  unknown
+              >[])
+            : (db
+                  .prepare(
+                      "SELECT * FROM artifacts WHERE entity_id = ? AND (unit_id = ? OR unit_id = '') ORDER BY id DESC",
+                  )
+                  .all(query.entityId, query.unitId) as Record<string, unknown>[]);
+    return rows.map(toArtifact);
+}
+
+/** 标死/救活（lab 停了、文档被删了）。`checkedAt` 记这次判断的时刻 */
+export function setArtifactStatus(
+    db: DbLike,
+    input: { entityId: string; url: string; status: ArtifactStatus; at?: number },
+): void {
+    db.prepare('UPDATE artifacts SET status = ?, checked_at = ? WHERE entity_id = ? AND url = ?').run(
+        input.status,
+        input.at ?? Date.now(),
+        input.entityId,
+        input.url,
+    );
+}

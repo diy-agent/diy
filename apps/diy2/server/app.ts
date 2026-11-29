@@ -1589,6 +1589,17 @@ export async function createDiy2App(opts: {
                     };
                 },
                 /**
+                 * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
+                 *
+                 * 由宿主在落消息时**自动识别**（`recordArtifacts`，见 entity-runtime/artifacts.ts）：
+                 * 人说到的地址、agent 跑完 lab 打印的端口、写到 `docs/plans/` 的文件路径都在里面。
+                 * 界面只读 —— 产物归属靠 `unit_id`（当轮 doing 的那条需求），人不需要手动搬。
+                 */
+                artifacts: async ({ input }) => {
+                    const rows = store.listArtifacts(input.id, input.unit);
+                    return { rows };
+                },
+                /**
                  * 一条需求的**原始存储**：库里的那一行 + 挂它的 journal 事件。
                  * 详情页的「源码」就是它 —— 不是视图投影（投影会补缺省值，看着像原文）。
                  *

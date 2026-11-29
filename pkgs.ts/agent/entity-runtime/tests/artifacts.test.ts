@@ -1,0 +1,143 @@
+// artifacts.test.ts —— 产物识别 + 落库 + 归属（2026-11-28）
+//
+// 为什么要这些断言：这套东西是**自动**跑的（每落一条消息扫一次），错了没人会当场看见 ——
+// 要么把一堆没用的链接塞满详情，要么漏掉真正要给的 lab 地址。两个方向都得钉住：
+//   · 认得出：localhost 带端口 = 服务，docs/plans/*.md = 文档，PR = 证据，截图 = 图
+//   · 不误认：普通句子里的数字 / 半个括号 / 结尾标点不该被当成地址的一部分
+//   · 归属对：标了 doing 的那条需求拿到产物；没有 doing 就是房间级（宁缺勿错）
+import { describe, expect, it } from 'vitest';
+
+import { artifactLabel, detectArtifacts } from '../src/artifacts';
+import { openStore } from '../src/db';
+
+/** 建任务的最小输入（字段与 store.saveTask 的 TaskInput 一致） */
+function task(id: string) {
+    return {
+        id,
+        title: id,
+        summary: '',
+        body: '',
+        projectId: null,
+        workspace: null,
+        status: 'open',
+        closedAt: null,
+        modelKey: 'm',
+    };
+}
+
+/** 建/改一条 unit（`saveUnit` 是 upsert） */
+function unit(taskId: string, id: string, parent: string | null, status: 'open' | 'doing' | 'done' = 'open') {
+    // allowNewId：测试要固定 id（真实写入由 unit_add 走 counters 分配）
+    return { taskId, id, title: id, body: '', status, parent, allowNewId: true };
+}
+
+describe('detectArtifacts', () => {
+    it('带端口的本地地址认成服务，路径与 query 原样保留', () => {
+        const found = detectArtifacts('开好了：http://127.0.0.1:58062/room/01a20ae7?x=1 你看下');
+        expect(found).toEqual([{ kind: 'service', url: 'http://127.0.0.1:58062/room/01a20ae7?x=1' }]);
+    });
+
+    it('仓库相对路径的文档认成文档（这是「分支一删就失效」的那类）', () => {
+        const found = detectArtifacts('阶段文档在 docs/plans/2026-11-28-bot-session-domain.html');
+        expect(found).toEqual([{ kind: 'doc', url: 'docs/plans/2026-11-28-bot-session-domain.html' }]);
+    });
+
+    it('PR / commit 认成证据（「它落成什么了」要能点）', () => {
+        const found = detectArtifacts('已经提了 https://github.com/diy-agent/diy/pull/655 等评审');
+        expect(found).toEqual([{ kind: 'evidence', url: 'https://github.com/diy-agent/diy/pull/655' }]);
+    });
+
+    it('截图 / PDF 分开认（界面按种类分组）', () => {
+        const found = detectArtifacts('看 http://127.0.0.1:5192/a.png 和 http://127.0.0.1:5192/b.pdf');
+        expect(found.map((item) => item.kind)).toEqual(['image', 'report']);
+    });
+
+    it('同一地址只说一次（正文里重复出现不重复记）', () => {
+        const found = detectArtifacts('http://127.0.0.1:5192 然后 http://127.0.0.1:5192 又一次');
+        expect(found).toHaveLength(1);
+    });
+
+    it('句尾标点不算地址的一部分（否则点开 404）', () => {
+        const found = detectArtifacts('看这个 http://127.0.0.1:8428/vmui/。');
+        expect(found[0]?.url).toBe('http://127.0.0.1:8428/vmui/');
+    });
+});
+
+describe('artifactLabel', () => {
+    it('服务给 host + path，文档给文件名（左栏一行放得下）', () => {
+        expect(artifactLabel('service', 'http://127.0.0.1:58062/room/x')).toBe('127.0.0.1:58062/room/x');
+        expect(artifactLabel('doc', 'docs/plans/2026-11-28-doc-lifecycle.md')).toBe('2026-11-28-doc-lifecycle.md');
+    });
+});
+
+describe('落库 + 归属', () => {
+    it('落消息时自动认产物，挂到「正在做」的那条需求上', () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-a'));
+        store.saveUnit(unit('task-a', 'goal-1', null));
+        store.saveUnit(unit('task-a', 'need-1', 'goal-1'));
+        store.saveUnit(unit('task-a', 'need-1', 'goal-1', 'doing'));
+
+        store.appendItem('task-a', {
+            id: 'u-1',
+            seq: 0,
+            order: 1,
+            turn: 1,
+            turnId: 'turn-1',
+            at: 1_700_000_000_000,
+            status: 'done',
+            author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
+            type: 'chat',
+            data: { text: '开好了 http://127.0.0.1:58062/room/x' },
+        } as never);
+
+        const rows = store.listArtifacts('task-a');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.url).toBe('http://127.0.0.1:58062/room/x');
+        expect(rows[0]?.kind).toBe('service');
+        expect(rows[0]?.unitId).toBe('need-1');
+    });
+
+    it('没有正在做的需求时归房间级（unit_id 空串），而不是随便挂一条', () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-b'));
+        store.appendItem('task-b', {
+            id: 'u-2',
+            seq: 0,
+            order: 1,
+            turn: 1,
+            turnId: 'turn-2',
+            at: 1_700_000_000_001,
+            status: 'done',
+            author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
+            type: 'chat',
+            data: { text: '文档：docs/plans/x.md' },
+        } as never);
+
+        const rows = store.listArtifacts('task-b');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.unitId).toBe('');
+        expect(rows[0]?.kind).toBe('doc');
+    });
+
+    it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-c'));
+        const item = (id: string, at: number) =>
+            ({
+                id,
+                seq: 0,
+                order: 1,
+                turn: 1,
+                turnId: `turn-${id}`,
+                at,
+                status: 'done',
+                author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
+                type: 'chat',
+                data: { text: 'http://127.0.0.1:9000/lab' },
+            }) as never;
+        store.appendItem('task-c', item('u-3', 1_700_000_000_002));
+        store.appendItem('task-c', item('u-4', 1_700_000_000_003));
+        expect(store.listArtifacts('task-c')).toHaveLength(1);
+    });
+});

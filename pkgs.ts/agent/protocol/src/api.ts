@@ -313,6 +313,14 @@ export const unitsApi = RpcSchema.group({
          * 所以这里显示的不是「另一种表达」，就是原文。
          */
         text: RpcSchema.unary({ input: { id: Id }, output: Any }),
+        /**
+         * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
+         *
+         * 为什么挂在账本下面而不是「消息里翻」：产物要能按名字找、要知道它还活着没 ——
+         * 实测人反复问「链接呢」就是因为它们只活在聊天流水里。`unit` 给了就只要挂在它名下的
+         * 加房间级的（整个任务共用的那些）。
+         */
+        artifacts: RpcSchema.unary({ input: { id: Id, unit: z.string().optional() }, output: Any }),
     },
 });
 
@@ -509,6 +517,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'units.list': '任务账本树（哪些做完、哪些现在能做）',
     'units.text': '账本的纯文本渲染（进提示词用）',
+    'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
     'links.list': '一条记录的引用关系',
     'links.add': '加一条引用',
