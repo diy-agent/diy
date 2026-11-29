@@ -28,22 +28,32 @@
 
 磁盘实际只有一种文件：`~/.diy2/sessions/*.jsonl`（50 个 / 43 个房间），行类型 `checkpoint` / `turn.start` / `append` / `tool.start`。
 
-### ⚠️ 最严重的一条：会话有两个写者，其中一个是哑弹
+### 一条悬空路径（实测后修正，原判断有误）
 
 ```
-db.ts:907   CREATE TABLE IF NOT EXISTS session_state (...)
+db.ts:907   CREATE TABLE IF NOT EXISTS session_state (...)      ← 代码里还在
 db.ts:2199  saveSession()  → INSERT INTO session_state ...
 room.ts:891 this.deps.store.saveSession(this.id, botId, snapshot)
 ```
 
-而真库里 **`session_state` 不存在**（`sqlite_master` 查为 0，11-29 迁 jsonl 时退役）。
+**先说我先前判断错的地方**：我在报告初稿里写「下次启动会把表建出来 → 出现两个写者」。**实测不成立。**
 
-推论：**下次启动 `CREATE TABLE IF NOT EXISTS` 会把表重新建出来**，同一份上下文就有两条写路径：
+```
+拿生产库副本，用当前 main 的代码 openStore() 打开：
+  opened ok
+  打开后 session_state 存在吗 → 0        ← 表没有被重建
+```
 
-- `bot/src/persist.ts` → `sessions/<room>__<bot>.jsonl`（现在真正在跑的）
-- `room.ts` → `saveSession()` → `session_state` + `sessions/<room>__<bot>.json`（复活后开始写）
+`CREATE TABLE IF NOT EXISTS` 这句在文件里，但这条打开路径**没执行到它**。
 
-键一样、语义不同（事件日志 vs 快照 blob），恢复读哪个取决于谁先谁后。**没有找到 `DROP TABLE session_state` 的迁移。**
+**那真正的问题是反过来的**：表不存在，所以 `room.ts:891` 一旦真被调用就会抛 `no such table: session_state`。
+它没炸，说明要么这条路在 diy2 里没被走到，要么错误被 try/catch 吞了。
+再加上 `session-file.ts` 写的 `.json` 在目录里一个都没有 —— 三方一致指向同一个结论：
+
+> 这不是「会自爆的哑弹」，是**一条已经悬空的死路径**：代码在、表没有、文件也不生成。
+
+**验证方法**（要坐实才动）：在 lab 里跑一轮对话，看日志有没有 `[session-file]` 或 `no such table`。
+清理它只降低认知负担，不修任何线上故障 —— 所以**优先级从"最高"降到"普通清理"**。
 
 ### 具体乱在哪
 
@@ -102,10 +112,10 @@ jsonl 后端的自述（原文要点）：
 
 ## 五、建议（按这个顺序）
 
-**A. 先拆哑弹**（与设计意图无关，纯事故）
-`db.ts:907` 建 `session_state`、`room.ts:891` 调 `saveSession()`，而真库这张表已退役删除 ——
-下次启动会被重新建出来，同上下文出现两个写者。清掉建表 + `saveSession`/`loadSession` +
-`session-file.ts`（它写的是 `.json`，目录里 0 个）。
+**A. 清悬空路径**（不是事故，是收拾）
+`db.ts:907` 的建表、`saveSession`/`loadSession`、`room.ts:891/1131`、`session-file.ts`。
+实测：openStore 不会重建那张表，所以它不是"自爆"，是"已经死了但还挂着"。
+动之前先在 lab 跑一轮确认它真没被调用（看 `[session-file]` / `no such table` 日志）。
 
 **B. 分清「未接线」与「死」**
 - `bot/src/store-fs.ts`：零 import，且它的形态（`sessions/<sessionId>/bot.json`）与现有装配不符 → **真死，删**
