@@ -967,9 +967,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             reasoning_effort TEXT,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
-            -- per-task bot（2026-11-26）：domain 归属。type 级角色（模板）为 null，向后兼容
-            domain_type TEXT,
-            domain_id TEXT,
             -- 人设代码贡献点（persona_ref）：null = 用 instructions 文本（向后兼容）
             persona_ref TEXT
         );
@@ -1290,8 +1287,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         reasoningEffort: row['reasoning_effort'] === null ? null : String(row['reasoning_effort']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
-        domainType: row['domain_type'] === null ? null : String(row['domain_type']),
-        domainId: row['domain_id'] === null ? null : String(row['domain_id']),
         personaRef: row['persona_ref'] === null ? null : String(row['persona_ref']),
     });
 
@@ -1979,12 +1974,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     );
                 }
                 db.prepare(
-                    'INSERT INTO bot_profiles (id, type, name, color, instructions, primary_flag, model_key, reasoning_effort, created_at, updated_at, domain_type, domain_id, persona_ref) ' +
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                    'INSERT INTO bot_profiles (id, type, name, color, instructions, primary_flag, model_key, reasoning_effort, created_at, updated_at, persona_ref) ' +
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
                         'name=excluded.name, color=excluded.color, instructions=excluded.instructions, ' +
                         'primary_flag=excluded.primary_flag, model_key=excluded.model_key, ' +
                         'reasoning_effort=excluded.reasoning_effort, updated_at=excluded.updated_at, ' +
-                        'domain_type=excluded.domain_type, domain_id=excluded.domain_id, persona_ref=excluded.persona_ref',
+                        'persona_ref=excluded.persona_ref',
                 ).run(
                     role.id,
                     role.type,
@@ -1996,8 +1991,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     role.reasoningEffort,
                     role.createdAt,
                     role.updatedAt,
-                    role.domainType ?? null,
-                    role.domainId ?? null,
                     role.personaRef ?? null,
                 );
                 db.exec('COMMIT');
