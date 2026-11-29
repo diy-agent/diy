@@ -31,6 +31,45 @@ describe('P0 回归', () => {
         expect(countIn(after, '记住暗号 42')).toBe(1);
     });
 
+    it('A2（H4）：轮已收尾、delivery 仍 delivering 时，recover 不重跑同一句', async () => {
+        const h = makeRoom({ reply: () => '只回答一次' });
+        await h.room.say({ text: '这句只能有一个回答', author: HUMAN });
+
+        // 造出「崩在 journal.commit 与 delivery done 之间」的现场：
+        // 会话 checkpoint 里 closedTurnId 已经是这一轮，投递却还是 working。
+        const done = h.store.listDeliveries(h.spec.id)[0]!;
+        expect(done).toBeDefined();
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: done.messageId,
+            botId: done.botId,
+            state: 'working',
+        });
+        const delivery = h.store.pendingDeliveries(h.spec.id).find((item) => item.messageId === done.messageId)!;
+        expect(delivery.turnId).toBeDefined();
+        // 崩溃现场：turn_open 还在（room 还没来得及处理 turn.end）
+        h.store.openTurn(h.spec.id, {
+            botId: delivery.botId,
+            turn: delivery.turn ?? 0,
+            turnId: delivery.turnId!,
+            at: Date.now(),
+        });
+
+        const restarted = h.rebuild();
+        await restarted.room.recover();
+        await sleep(20);
+
+        // 没有新起一轮；投递被直接收口，未收尾标记也销掉
+        expect(restarted.runs).toHaveLength(0);
+        expect(restarted.store.openTurns(restarted.spec.id)).toHaveLength(0);
+        expect(
+            restarted.store.listDeliveries(restarted.spec.id).find((item) => item.messageId === done.messageId)
+                ?.state,
+        ).toBe('done');
+        // 原回答仍在上下文里，且只有一份
+        expect(countIn(restarted.room.contextOf(BOT_A.id) ?? [], '只回答一次')).toBe(1);
+    });
+
     it('B. @ 点名的结论只进被点名者一次', async () => {
         const h = makeRoom({
             reply: (bot) => (bot.id === BOT_A.id ? '我说完了 @cops 你接着' : '收到'),

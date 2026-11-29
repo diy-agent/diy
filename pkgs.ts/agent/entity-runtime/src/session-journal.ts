@@ -38,6 +38,8 @@ export type JournalRecord =
           collapsed: number;
           logSeq: number;
           usage?: TokenUsage;
+          /** 最后一个**已收尾**的 turnId：恢复时据此跳过「已跑完但投递没标 done」的重投 */
+          closedTurnId?: string;
           entries: TranscriptEntry[];
       }
     | { type: 'turn.start'; at: string; turn: number; turnId: string }
@@ -51,6 +53,8 @@ export interface JournalSnapshot {
     entries: TranscriptEntry[];
     usage?: TokenUsage;
     logSeq: number;
+    /** 最后一个已收尾的 turnId（见 checkpoint 注释） */
+    closedTurnId?: string;
 }
 
 export interface JournalTurn {
@@ -213,6 +217,7 @@ export function replayJournal(records: readonly JournalRecord[]): {
                     entries: record.entries,
                     logSeq: record.logSeq,
                     ...(record.usage === undefined ? {} : { usage: record.usage }),
+                    ...(record.closedTurnId === undefined ? {} : { closedTurnId: record.closedTurnId }),
                 };
                 openTurn = undefined;
                 pendingTools.clear();
@@ -405,6 +410,7 @@ function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
         collapsed: snapshot.collapsed,
         logSeq: snapshot.logSeq,
         ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
+        ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
         entries: snapshot.entries,
     };
 }

@@ -512,6 +512,26 @@ export class RoomActor {
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
             const bot = this.member(delivery.botId);
             if (bot === undefined) continue;
+            // H4：崩在「journal.commit 写完」与「delivery 标 done」之间时，投递仍是
+            // delivering。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
+            // 绝不再拿同一句重跑一遍（否则时间线会出现第二个回答）。
+            if (delivery.turnId !== undefined) {
+                const closed = this.deps.store.sessionJournal(this.id, bot.id).load()?.closedTurnId;
+                if (closed === delivery.turnId) {
+                    // 轮已经收尾：只把投递收口 + 销掉「开了没收尾」标记。
+                    // turn_facts 可能没来得及写（崩溃在 commit 与 room 处理 turn.end 之间），
+                    // 但至少别留下一个永远「未收尾」的轮。
+                    this.deps.store.setDelivery({
+                        roomId: this.id,
+                        messageId: delivery.messageId,
+                        botId: delivery.botId,
+                        state: 'done',
+                        note: 'turn-closed',
+                    });
+                    this.deps.store.closeTurn(this.id, delivery.botId);
+                    continue;
+                }
+            }
             const text = this.deps.store.textOf(this.id, delivery.messageId);
             if (text === undefined) {
                 this.deps.store.setDelivery({

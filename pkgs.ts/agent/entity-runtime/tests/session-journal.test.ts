@@ -83,10 +83,12 @@ describe('replayJournal', () => {
                 turn: 4,
                 collapsed: 0,
                 logSeq: 11,
+                closedTurnId: 't4',
                 entries: [user('完成')],
             },
         ]);
         expect(state.openTurn).toBeUndefined();
+        expect(state.snapshot.closedTurnId).toBe('t4');
     });
 });
 

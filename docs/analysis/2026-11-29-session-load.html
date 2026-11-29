@@ -280,9 +280,9 @@
       <div class="rail"><div class="dot">C</div><div class="stem"></div></div>
       <div class="card">
         <h3>崩溃点 C：checkpoint 写完、delivery 还没标 done</h3>
-        <div class="ref">session.ts finally → journal.commit → emit turn.end → delivery done</div>
-        <p><strong class="bad">已知窗口（H4）</strong>：这一轮的内容已经 checkpoint，但 <code>deliveries.state</code> 仍是 <code>delivering</code>。重启后 <code>recover()</code> 会把它当「未送达」重投 ⇒ 同一句话再跑一轮，时间线上出现第二个回答。</p>
-        <div class="io"><span class="chip bad">! 重复回答</span><span class="chip">修法：checkpoint 带 closedTurnId，recover 跳过已闭合轮</span></div>
+        <div class="ref">session.ts finally → journal.commit（带 closedTurnId）→ turn.end → delivery done</div>
+        <p><strong class="ok">已修（H4）</strong>：checkpoint 现在记录 <code>closedTurnId</code>。重启后 <code>recover()</code> 先查投递所属轮是否已闭合；闭合就直接把 delivery 标 <code>done</code>，不再重投。只有非闭合轮才会重跑。</p>
+        <div class="io"><span class="chip ok">✓ 不再重复回答</span><span class="chip">查 closedTurnId → 标 done</span></div>
       </div>
     </div>
 
@@ -298,7 +298,7 @@
 
   </div>
   <div class="note">
-    <strong>与旧行为对比：</strong>旧的轮末快照在 A / B 两种崩溃下会把整轮私有过程丢掉（lab 启动记录就是这样消失的）；现在 A 有 <code>tool.start</code>，B 有逐步 <code>append</code>，只有 C 的 delivery 窗口还会造成重复，D 只是浪费。
+    <strong>与旧行为对比：</strong>旧的轮末快照在 A / B 两种崩溃下会把整轮私有过程丢掉（lab 启动记录就是这样消失的）；现在 A 有 <code>tool.start</code>，B 有逐步 <code>append</code>，C 有 <code>closedTurnId</code> 防重复，D 只是浪费一次压缩。
   </div>
 </section>
 
@@ -399,11 +399,6 @@
     <h2>设计漏洞 / 风险清单</h2>
 
     <div class="hole">
-      <h4><span class="sev high">高</span>H4 · checkpoint 与 delivery=done 之间的重复回答窗口</h4>
-      <p>顺序是 <code>journal.commit → turn.end → delivery done</code>。崩在中间：内容已经持久，但投递仍 <code>delivering</code>，<code>recover()</code> 会重投同一句 ⇒ 第二个回答。<strong>修法</strong>：checkpoint 记录已闭合 <code>turnId</code>，recover 先查「这句的轮是否已闭合」，闭合则直接标 done；或把 delivery done 与 checkpoint 放进同一个事务边界。</p>
-    </div>
-
-    <div class="hole">
       <h4><span class="sev mid">中</span>H2 · 轮内同步 IO</h4>
       <p><code>appendFileSync</code> / <code>writeFileSync</code> 在事件循环上，每一步一次。单次很小，但磁盘慢 / 多房间并发时会阻塞 UI 与 RPC。dsh 的做法是异步批量 append + <code>fsync</code> 检查点。建议至少改成「内存队列 + 微批异步写 + 轮末 flush」。</p>
     </div>
@@ -458,6 +453,10 @@
       <p>轮内 append 的用户消息即使没等到轮末 checkpoint，也不会在回放时被重复塞入一次。</p>
     </div>
     <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>H4 已修：已闭合轮不重投</h4>
+      <p>checkpoint 记录最后一个 <code>closedTurnId</code>；<code>recover()</code> 先查投递的 <code>turnId</code> 是否已闭合，闭合就直接标 <code>done</code>。崩在 <code>commit</code> 与 <code>delivery done</code> 之间不再产生第二个回答。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
       <h4><span class="sev low">✓</span>旧格式一次迁完，代码只剩一条路</h4>
       <p><code>session_state.entries</code> / <code>.json</code> → <code>.jsonl</code>，随后 DROP TABLE + VACUUM；<code>session-file.ts</code>、<code>saveSession</code> / <code>loadSession</code>、双写与回退分支全部删除。</p>
     </div>
@@ -470,8 +469,8 @@
       <p>重启后内存表清空，但 <code>meta.json</code> / <code>out.log</code> 还在；<code>lost</code> 状态让模型能自己发现「上次起的后台进程还在跑」。</p>
     </div>
     <div class="note" style="margin-top:14px">
-      优先级建议：<strong>H4（重复回答）→ H11（文件丢失/损坏兜底）→ H12（文件名碰撞）→ H2/H3（异步 + 减少重写）→ H7（可观测）</strong>。
-      H1/H8/H10 已随本轮清理消失。
+      优先级建议：<strong>H11（文件丢失/损坏兜底）→ H12（文件名碰撞）→ H2/H3（异步 + 减少重写）→ H7（可观测）</strong>。
+      H1/H4/H8/H10 已随本轮修复消失。
     </div>
   </div>
 </section>

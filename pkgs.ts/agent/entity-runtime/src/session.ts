@@ -925,7 +925,9 @@ export class BotSession {
 
             // 轮末检查点：整份快照原子重写（同时清掉「未闭合轮」标记）。
             // 放在 drainPending 之后，水位 / entries 都是最终值。
-            this.deps.journal?.commit(this.snapshot());
+            // `closedTurnId` 让恢复侧知道「这一轮已经跑完」：若 delivery 还停在
+            // delivering（崩在 commit 与 delivery done 之间），recover 直接标 done，不重投。
+            this.deps.journal?.commit({ ...this.snapshot(), closedTurnId: turn.turnId });
 
             // 还在 streaming 的条目（典型：ask 挂着时被取消 → 工具拿到「未回答」返回、
             // 模型正常收尾 → 走不到 run.failed）在这里一次性收尾，否则 UI 一直转圈。
