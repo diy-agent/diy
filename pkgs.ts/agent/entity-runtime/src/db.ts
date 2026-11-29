@@ -641,6 +641,19 @@ export interface Store {
     /** 某个房间里某个归属（`data.botId`，老数据退回 `turnId`）的最后一条轮级事实 —— 点查版 */
     lastFactOfOwner(roomId: string, owner: string): Item | undefined;
     /**
+     * 房间里**人**说的最后一句话的时刻（毫秒）；一条都没有 = 0。
+     *
+     * 为什么单独一条点查（2026-11-29）：`unitsRemindState` 只需要「上一轮之后有没有人发言」
+     * 这一个布尔值，却用 `itemsOf(roomId)` 把整个房间的消息读出来 `JSON.parse` —— 真库实测
+     * 启动装配 4 秒里 ~4.1 秒是它（19 个有账本的房间、31082 条条目）。
+     *
+     * 实现走 `items_chat_role` 的部分覆盖索引（`WHERE type='chat'`，表达式与索引定义**逐字一致**
+     * 才命中），19 个房间合计 0.8ms。语义上等价：全库 human 作者的条目只有 `type='chat'` 一种。
+     * 改这条 SQL 时别动那两个 `json_extract` 的写法，也别加别的条件 —— 一旦不匹配索引前缀
+     * 就会退化成全表扫（真库 9.6 万行 / 96MB）。
+     */
+    lastHumanChatAt(roomId: string): number;
+    /**
      * 清掉「已经没有结局可言」的 ask 草稿：`ask:<id>` 不在 keepAskIds 里（时间线上不再等回答）
      * 且早于 olderThan。返回清掉的条数。
      *
@@ -790,6 +803,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const stmts: {
         lastItemOfBot?: StatementSync;
         lastFactOfOwner?: StatementSync;
+        lastHumanChatAt?: StatementSync;
         entityIds?: StatementSync;
         itemRoomIds?: StatementSync;
         lastAtOfRoom?: StatementSync;
@@ -2697,6 +2711,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     'ORDER BY seq DESC LIMIT 1',
             );
             return itemOfRow(stmts.lastItemOfBot.get(roomId, botId));
+        },
+        lastHumanChatAt(roomId: string): number {
+            stmts.lastHumanChatAt ??= db.prepare(
+                'SELECT at FROM entity_items ' +
+                    'WHERE entity_id = ? ' +
+                    "AND json_extract(item, '$.type') = 'chat' " +
+                    "AND json_extract(item, '$.author.role') = 'human' " +
+                    'ORDER BY seq DESC LIMIT 1',
+            );
+            const row = stmts.lastHumanChatAt.get(roomId) as Record<string, unknown> | undefined;
+            return row === undefined ? 0 : Number(row['at']);
         },
         lastFactOfOwner(roomId: string, owner: string): Item | undefined {
             stmts.lastFactOfOwner ??= db.prepare(
