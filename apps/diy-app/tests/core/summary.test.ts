@@ -17,6 +17,10 @@ const sample: SummaryData = {
     turns: 3,
     conclusions: ["缓存按内容前缀匹配，跨 session 共享"],
     changes: [{ path: "src/main/services/local-agent.ts", what: "加压缩边界" }],
+    created: [
+        { kind: "worktree", name: "29-artifacts", note: "别人留下的，我接手" },
+        { kind: "pr", name: "#668", note: "" },
+    ],
     todos: ["补意图测试"],
     open: ["摘要要不要默认开"],
 };
@@ -38,6 +42,23 @@ describe("parseSummary", () => {
         expect(parseSummary("not json at all")).toBeNull();
         expect(parseSummary("{}")).not.toBeNull(); // 空对象 = 合法空摘要
     });
+    it("created：解析 worktree / 分支 / PR；缺 name 丢弃、非法 kind 归 other", () => {
+        const r = parseSummary(
+            JSON.stringify({
+                created: [
+                    { kind: "worktree", name: "29-artifacts", note: "未合" },
+                    { kind: "branch", name: "feat/artifacts" },
+                    { kind: "PR" },
+                    { kind: "weird", name: "#668" },
+                ],
+            }),
+        );
+        expect(r?.created).toEqual([
+            { kind: "worktree", name: "29-artifacts", note: "未合" },
+            { kind: "branch", name: "feat/artifacts", note: "" },
+            { kind: "other", name: "#668", note: "" },
+        ]);
+    });
     it("字段类型容错：非数组字段丢弃、changes 缺 path 丢弃", () => {
         const r = parseSummary('{"conclusions":"nope","changes":[{"what":"x"},{"path":"p","what":"w"}]}');
         expect(r?.conclusions).toEqual([]);
@@ -51,6 +72,8 @@ describe("summaryHasContent / emptySummary", () => {
     });
     it("任一字段非空 → 有内容", () => {
         expect(summaryHasContent({ ...emptySummary(), open: ["q"] })).toBe(true);
+        // 只记「我建了什么」也算有内容 —— 这一栏存在的意义就是别被当成空摘要丢掉
+        expect(summaryHasContent({ ...emptySummary(), created: [{ kind: "pr", name: "#668", note: "" }] })).toBe(true);
     });
 });
 
@@ -61,6 +84,8 @@ describe("renderSummaryFallback（模版缺失时的兜底）", () => {
         expect(t).toContain("关键结论：");
         expect(t).toContain("src/main/services/local-agent.ts：加压缩边界");
         expect(t).toContain("未完成：");
+        expect(t).toContain("我建的（worktree / 分支 / PR）：");
+        expect(t).toContain("- worktree 29-artifacts（别人留下的，我接手）");
         expect(t).toContain("</summary>");
     });
     it("全空 → 空串", () => {
@@ -95,6 +120,8 @@ describe("summary.md 模版渲染（引擎）", () => {
         expect(text).toContain("- src/main/services/local-agent.ts：加压缩边界");
         expect(text).toContain("未完成：");
         expect(text).toContain("未决问题：");
+        expect(text).toContain("我建的（worktree / 分支 / PR）：");
+        expect(text).toContain("- [worktree] 29-artifacts");
         expect(text).toContain("</summary>");
     });
     it("空段整段不出现（:if 生效）", () => {
@@ -102,6 +129,7 @@ describe("summary.md 模版渲染（引擎）", () => {
         expect(t).toContain("关键结论：");
         expect(t).not.toContain("改动文件：");
         expect(t).not.toContain("未完成：");
+        expect(t).not.toContain("我建的");
     });
     it("summary.md 不进 _system.md 装配（摘要不是 system 的一部分）", () => {
         expect(PROMPT_DEFAULTS["_system.md"]).not.toContain("summary.md");

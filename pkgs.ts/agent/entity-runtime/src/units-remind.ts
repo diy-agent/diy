@@ -127,6 +127,25 @@ export const ARTIFACT_REPORT =
     '用户说「更新产物链接 / 这个地址换了 / 这条是某条需求的产物」时，用 `work_artifact` 工具改账本里那条' +
     '（attach / update / drop），**不要只在正文里答应** —— 正文会被压缩改写，账本里还是旧地址。';
 
+/**
+ * worktree / 分支的归属口径（2026-11-29）。
+ *
+ * 实证：房间 29 的 bot 看到 `41-mig-hardening` 这种**不是本房间号前缀**的 worktree、文件又刚被改过，
+ * 就断言「另一个 bot 正在写」，还写进了 journal（seq 948，后来用 seq 1354 纠正）—— 之后每一轮都
+ * 当事实引用，于是用户「多次看到」。真相是同一个 bot 在房间 #41 的**另一条会话**里干的：
+ * 会话按房间分开（`sessions/<room>__<bot>`）、互相看不见，git 又不存「谁建的 worktree」，
+ * 所有 bot 共用一个 git 身份 —— 唯一剩下的线索只有目录号和 mtime，而这两条对「另一个房间的我」
+ * 同样成立。所以这段不教它「怎么分辨」，只教它**先查、别断言、别动手**：
+ * 猜错一次的代价是一条错结论被反复引用，比多查一次贵得多。
+ */
+export const WORKTREE_OWNERSHIP =
+    '**worktree / 分支的归属：先查，再判断，别默认「别人」** —— 你（同一个 bot）在多个房间并行，'
+    + '每个房间一条独立会话、互相看不见；worktree 名 = `<房间号>-<主题>`，所以不是本房间号的目录，'
+    + '默认理解成「别的房间里的你」而不是「另一个 bot」。上下文里有 worktrees 节就直接看它（归属 / 未提交数 / 最后改动）。'
+    + '查不清就说查不清（「这个 worktree 的来历我确认不了」）；**不要断言「另一个 bot 正在写」** —— '
+    + '这句话一旦写进回复或 journal，后面每一轮都会当事实引用。'
+    + '不认识的 worktree 不要动（不提交、不 rebase、不 push、不删）：先问人，或先确认它已合入 main。';
+
 /** A：常驻提示词（接在 toolsHint 末尾；`mode.prompt` 关着返回空串） */
 export function promptReminder(mode: RemindMode): string {
     if (!mode.prompt) return '';
@@ -142,6 +161,8 @@ export function promptReminder(mode: RemindMode): string {
         LEDGER_SHAPE +
         '\n' +
         ARTIFACT_REPORT +
+        '\n' +
+        WORKTREE_OWNERSHIP +
         '\n**每轮从账本里挑活**：上下文 units 节的 ready 就是现在能挑的（不必先 unit_list），挑 1~3 条做；' +
         '开做标 doing、做完标 done，需求变了就让树跟着变（unit_update / unit_drop）。'
     );

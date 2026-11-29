@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
     ARTIFACT_REPORT,
     LEDGER_SHAPE,
+    WORKTREE_OWNERSHIP,
     envelopeHint,
     parseRemindMode,
     promptReminder,
@@ -59,6 +60,15 @@ describe('三档措辞', () => {
         expect(prompt).toContain('寿命');
         // 这条是今天踩过的：阶段文档只在 worktree 里，删掉分支人再点就是 404
         expect(prompt).toContain('file://');
+    });
+
+    it('常驻提示词给 worktree 归属口径：先查、默认「别的房间里的我」、禁断言「另一个 bot」', () => {
+        const prompt = promptReminder(ALL);
+        expect(prompt).toContain(WORKTREE_OWNERSHIP);
+        // 实证过的三处：猜「别人」→ 写进 journal → 后面每轮当事实引用
+        expect(prompt).toContain('别的房间里的你');
+        expect(prompt).toContain('不要断言「另一个 bot 正在写」');
+        expect(prompt).toContain('每个房间一条独立会话');
     });
 
     it('关掉的档位产出空串（不是缺省文案 —— 否则「关」等于没关）', () => {

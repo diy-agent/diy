@@ -71,6 +71,7 @@ const SUMMARY_VARS: VarSpec[] = [
   { path: "summary.turns", type: "number" },
   { path: "summary.conclusions", type: "array" },
   { path: "summary.changes", type: "array" },
+  { path: "summary.created", type: "array" },
   { path: "summary.todos", type: "array" },
   { path: "summary.open", type: "array" },
 ];
