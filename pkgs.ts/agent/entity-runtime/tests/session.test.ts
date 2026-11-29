@@ -45,8 +45,18 @@ function makeSession(
         /** 卡死看门狗：测试把它调成几十毫秒（默认 60s / 120s） */
         progressPolicy?: SessionDeps['progressPolicy'];
         progressTickMs?: SessionDeps['progressTickMs'];
+        /** 增量日志（记录调用；不落盘） */
+        journal?: SessionDeps['journal'];
         /** 模型窗口（token）：不注入时 modelKey 'm' 查不到目录 ⇒ 自动压缩不触发 */
         windowTokens?: number;
+        /**
+         * 假 run 回传的用量。`total` = 整轮各步之和（计费口径），`context` = 最后一步
+         * （压缩水位）。两者分开注入，才能锁住 session 用的是哪一个。
+         */
+        usage?: {
+            total: { inputTokens: number; outputTokens: number };
+            context: { inputTokens: number; outputTokens: number };
+        };
     } = {},
 ): Harness {
     const bot = options.bot ?? BOT_A;
@@ -88,6 +98,10 @@ function makeSession(
         yield { seq: 2, type: 'text.delta', messageId: `msg-${runs.length}`, delta: `reply-${runs.length}` };
         // 模拟 SDK：模型产出（assistant）回传给 session 记账
         input.onStepTranscript?.([{ role: 'assistant', content: [{ type: 'text', text: `reply-${runs.length}` }] }]);
+        if (options.usage !== undefined) {
+            input.onUsage?.(options.usage.total);
+            input.onContextUsage?.(options.usage.context);
+        }
         // 收尾事实：与真 agent 对齐（不给的话这一轮会被判成 unknown / no-finish）
         yield {
             seq: 3,
@@ -107,6 +121,7 @@ function makeSession(
         seed: options.seed,
         budget: options.budget,
         compactor: options.compactor,
+        ...(options.journal === undefined ? {} : { journal: options.journal }),
         ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
         progressPolicy: options.progressPolicy,
@@ -579,5 +594,53 @@ describe('BotSession', () => {
         expect(stats.chars).toBeGreaterThan(0);
         expect(stats.compactions).toBe(0);
         expect(stats.strategy).toBe('summary-fold-drop');
+    });
+
+    it('压缩水位取最后一步的上下文占用，不取整轮各步之和', async () => {
+        // 造一场「40 步累计 8.5M、真实上下文 20 万」的多步轮次（2026-11-28 的真实数字）。
+        // 窗口 1M ⇒ 触发线 900k：用 lastUsage=8.5M 会误压；用 lastUsage=200k 不压。
+        const h = makeSession({
+            windowTokens: 1_000_000,
+            usage: {
+                total: { inputTokens: 8_500_000, outputTokens: 18_000 },
+                context: { inputTokens: 200_000, outputTokens: 900 },
+            },
+        });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+        // 水位已被纠正为最后一步的 20 万（不是 850 万）
+        expect(h.session.stats().usage).toEqual({ inputTokens: 200_000, outputTokens: 900 });
+        // 本轮总用量仍按计费口径进结算行
+        expect(h.ends.at(-1)?.usage).toEqual({ inputTokens: 8_500_000, outputTokens: 18_000 });
+
+        // 下一轮开头不该再压（旧口径会在这里误触发一次）
+        await h.session.post({ messageId: 'm2', text: '继续' });
+        expect(h.session.stats().compactions).toBe(0);
+        expect(h.events.some((event) => event.type === 'compact')).toBe(false);
+    });
+
+    it('增量日志：轮开始 / 用户消息 / 每步产出 / 轮末检查点都按顺序写', async () => {
+        const calls: Array<{ kind: string; payload: unknown }> = [];
+        const journal = {
+            load: () => undefined,
+            begin: (turn: { turn: number; turnId: string }) => calls.push({ kind: 'begin', payload: turn }),
+            append: (entries: readonly unknown[]) => calls.push({ kind: 'append', payload: entries }),
+            toolStart: (call: unknown) => calls.push({ kind: 'toolStart', payload: call }),
+            commit: (snapshot: unknown) => calls.push({ kind: 'commit', payload: snapshot }),
+        };
+        const h = makeSession({ journal });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+
+        // begin 在最前（崩溃后才知道这轮没闭合）
+        expect(calls[0]?.kind).toBe('begin');
+        // 用户消息先于模型产出落盘
+        expect(calls[1]?.kind).toBe('append');
+        expect((calls[1]?.payload as Array<{ message: { role: string } }>)[0]?.message.role).toBe('user');
+        // 每步产出也落盘（assistant 原文）
+        expect(calls[2]?.kind).toBe('append');
+        expect((calls[2]?.payload as Array<{ message: { role: string } }>)[0]?.message.role).toBe('assistant');
+        // 轮末检查点包含最终 transcript（用户 + assistant）
+        const commit = calls.at(-1)!;
+        expect(commit.kind).toBe('commit');
+        expect((commit.payload as { entries: unknown[] }).entries).toHaveLength(2);
     });
 });

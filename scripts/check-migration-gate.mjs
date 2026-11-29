@@ -18,7 +18,8 @@
 // 跳过：产物没构建（缺 build/prod/{server,web}）→ 直接说「跳过」，不假装通过。
 // 代价：约 6~10 秒（起三次服务 + 跑一次全量迁移）。
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +32,41 @@ const WEB = path.join(APP, 'build/prod/web');
 
 if (!existsSync(SERVER) || !existsSync(WEB)) {
     console.log('· 产物未构建（apps/diy2/build/prod），跳过迁移闸门 e2e（./sha.sh build 之后再跑）');
+    process.exit(0);
+}
+
+// ── 输入没变就跳过（2026-11-29，##48）──
+//
+// 这一段 e2e 要起三次真服务 + 跑一次全量迁移，约 10s —— 是全量 check 里最长的一块，
+// 而它的结论完全由「产物 + 相关源码」决定：两者一个字节没变，重跑必然同一个结果。
+// 所以把这两棵树的 (路径, size, mtimeMs) 汇总成一个指纹存进 node_modules/.cache，
+// 指纹命中就跳过（打印原因）；想强制重跑用 `--force`。
+// 判据没有放宽：源码改了但没重建 → 源码指纹变了 → 照样跑（正好能抓到「产物与源码不一致」）。
+const CACHE = path.join(ROOT, 'node_modules/.cache/migration-gate.stamp');
+const FORCE = process.argv.includes('--force');
+
+function treeFingerprint(hash, dir) {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+            treeFingerprint(hash, full);
+        } else if (entry.isFile()) {
+            const st = statSync(full);
+            hash.update(path.relative(ROOT, full));
+            hash.update(String(st.size));
+            hash.update(String(st.mtimeMs));
+        }
+    }
+}
+
+const fingerprint = createHash('sha256');
+for (const dir of [path.join(APP, 'build/prod'), path.join(APP, 'server'), path.join(APP, 'src')]) {
+    treeFingerprint(fingerprint, dir);
+}
+const want = fingerprint.digest('hex');
+if (!FORCE && existsSync(CACHE) && readFileSync(CACHE, 'utf8').trim() === want) {
+    console.log('· 产物与源码指纹未变，跳过迁移闸门 e2e（想重跑加 --force）');
     process.exit(0);
 }
 
@@ -187,5 +223,12 @@ if (failures.length > 0) {
     console.error(`\n✗ 迁移闸门 e2e 失败 ${String(failures.length)} 项：`);
     for (const item of failures) console.error(`  · ${item}`);
     process.exit(1);
+}
+// 通过之后才记指纹：失败不留指纹，下次必然重跑
+try {
+    mkdirSync(path.dirname(CACHE), { recursive: true });
+    writeFileSync(CACHE, `${want}\n`);
+} catch {
+    /* 缓存写不了不影响结论 */
 }
 console.log('\n✓ 迁移闸门 e2e 通过（空库拦 / 迁完直进 / 真缺才拦）');

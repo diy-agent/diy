@@ -52,6 +52,13 @@ export const configShape = {
         desc: '单条 bash 命令的超时毫秒（缺省 = 内核 300s）',
     }),
     allowProdHome: z.boolean().optional().cliOption({ desc: '显式放行生产数据根（只给 dev 入口用）' }),
+    resume: z
+        .enum(['auto', 'off'])
+        .optional()
+        .cliOption({
+            desc: '启动时自动恢复未投递消息（缺省：真生产 auto，lab/test/沙箱 off）',
+            placeholder: 'auto|off',
+        }),
     webDir: z.string().optional().cliOption({
         placeholder: 'dir',
         desc: 'UI 产物目录（缺省 <buildRoot>/web；调试用）',
@@ -89,6 +96,7 @@ export function toOverrides(input: Partial<ConfigOptions>): ConfigOverrides {
         maxSteps: input.maxSteps,
         bashTimeoutMs: input.bashTimeoutMs,
         allowProdHome: input.allowProdHome === true ? true : undefined,
+        resume: input.resume,
         webDir: input.webDir,
     };
 }
@@ -114,6 +122,7 @@ export function toArgv(overrides: ConfigOverrides): string[] {
     push('--bash-timeout-ms', overrides.bashTimeoutMs);
     push('--web-dir', overrides.webDir);
     if (overrides.allowProdHome === true) out.push('--allow-prod-home');
+    push('--resume', overrides.resume);
     return out;
 }
 

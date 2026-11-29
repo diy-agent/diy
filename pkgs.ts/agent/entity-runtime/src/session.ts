@@ -34,9 +34,11 @@ import {
 } from './compaction';
 import { contextWindowOf, maxOutputTokensOf } from './providers';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
+import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
 import { toMessage, type RoomEntry } from './room-log';
 import { AttachmentBytesCache, messageWithAttachments, type AttachmentReader } from './session-images';
+import type { SessionJournal } from './session-journal';
 import type { AgentEvent, Author, Bot, DeliveryState, Item, MessageKind, ProgressStage, TurnEndReason } from './types';
 
 export interface CompactOptions {
@@ -61,7 +63,10 @@ export interface TurnResult extends Turn {
     text: string;
     failed: boolean;
     /**
-     * 本轮实测用量（真实 token，可用于校准预算）。
+     * 本轮实测用量（整轮各步之和，**计费口径**）。
+     *
+     * **不是压缩水位**：多步时它随步数线性膨胀（40 步 × 20 万 = 800 万）。压缩判据读的是
+     * session 内部的 `lastUsage`（最后一步的 inputTokens，见 `RunOptions.onContextUsage`）。
      *
      * **是本轮的**，不是上一轮的：`lastUsage`（压缩判据用）在失败轮不会被刷新，直接用
      * 它会把这轮的结算行写成上一轮的数字（失败轮最常见的就是拿不到 usage）。
@@ -135,7 +140,7 @@ export interface SessionSeed {
     entries: TranscriptEntry[];
     /** 已折叠掉的条数（占位说明用） */
     collapsed?: number;
-    /** 上一轮实测用量（压缩判据用） */
+    /** 上一轮结束时的上下文占用（最后一步 inputTokens；压缩判据用，不是计费口径） */
     usage?: TokenUsage;
     /**
      * 已读到的公共日志水位（房间最后一条「这条 session 真的看过」的 seq）。
@@ -151,6 +156,12 @@ export interface SessionDeps {
     allocateTurn: () => Turn;
     /** 从持久化恢复（重启 / 后加入） */
     seed?: () => SessionSeed;
+    /**
+     * 增量日志：轮内每条即追加，轮末写检查点。
+     *
+     * 不给 = 纯内存（单元测试 / 无数据根宿主）；生产与房间测试都从 Store 注入。
+     */
+    journal?: SessionJournal;
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /** 压缩策略；默认 simpleCompactor */
@@ -190,6 +201,13 @@ export interface SessionDeps {
      * 判据在 entity-runtime 的 `providers.acceptsImagesOf`：目录里没标能力位 ⇒ 当**不收**。
      */
     acceptsImages?: (modelKey: string) => boolean;
+    /**
+     * 会话所在房间（工具输出外置按房间分目录）。不传 = 不外置，工具结果全留在条目里。
+     * 与 `output` 成对出现：只给一个不起作用。
+     */
+    roomId?: string;
+    /** 工具输出外置存储（房间按 `home` 造一个；测试 / 无数据根时不给） */
+    output?: ReturnType<typeof createOutputStore>;
 }
 
 interface QueueItem {
@@ -221,6 +239,8 @@ export class BotSession {
     /** 已 ingest、还没并进 transcript 的公共条目（运行中到达的要排在本轮产出之后） */
     private pending: TranscriptEntry[] = [];
     private running = false;
+    /** `pump` 因异常提前退出后，自动重试消费 `queue` 的次数（见 `reschedulePump`） */
+    private pumpRetries = 0;
     /**
      * 本轮的身份（turnId + 开始时刻）。`null` = 没在跑。
      *
@@ -234,9 +254,9 @@ export class BotSession {
     private collapsed = 0;
     /** 压缩事件（最近 N 条，调试用） */
     private readonly events: CompactEvent[] = [];
-    /** 上一轮实测用量：给策略做真实 token 判据 */
+    /** 上一轮**结束时的上下文占用**（最后一步 inputTokens）：给策略做真实 token 判据 */
     private lastUsage: TokenUsage | undefined;
-    /** **本轮**实测用量：结算行（tokens）只用它，与本轮生命周期同起同落 */
+    /** **本轮**实测用量（各步之和，计费口径）：结算行（tokens）只用它，与本轮生命周期同起同落 */
     private turnUsage: TokenUsage | undefined;
     /** 最近一次运行的轮次号（手动压缩时用它，不额外消耗轮次） */
     private turnNow = 0;
@@ -596,7 +616,31 @@ export class BotSession {
             this.running = false;
             this.steering = null;
             this.emit({ type: 'busy', busy: false });
+            this.reschedulePump();
         }
+    }
+
+    /**
+     * `pump` 的 while 正常退出时 `queue` 必为空（循环条件），所以**还剩消息就一定是异常路径**。
+     *
+     * 2026-11-28 实证：job 结束通知在 queue 里躺了 65 分钟没人消费 —— 界面显示「作业结束」，
+     * bot 什么都没收到，而全日志 error 级 0 条（异常被 `void this.pump()` 吞了）。
+     * 这里重新起一轮；连试 3 次还不行就出声停下 —— 静默重试等于把问题藏得更深。
+     */
+    private reschedulePump(): void {
+        if (this.queue.length === 0) {
+            this.pumpRetries = 0;
+            return;
+        }
+        if (this.pumpRetries >= 3) {
+            console.warn(
+                `[session] 队列连续 ${this.pumpRetries} 次没消费掉，停止自动重试（bot=${this.deps.bot.id}，余 ${this.queue.length} 条）`,
+            );
+            return;
+        }
+        this.pumpRetries += 1;
+        // setTimeout 而非 microtask：持续抛错时也得让事件循环喘口气，否则会热循环
+        setTimeout(() => void this.pump(), 100);
     }
 
     private async runTurn(items: QueueItem[]): Promise<void> {
@@ -609,8 +653,14 @@ export class BotSession {
         this.turnUsage = undefined;
         // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
         this.emit({ type: 'turn.start', turn, startedAt });
+        // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。
+        this.deps.journal?.begin({ turn: turn.turn, turnId: turn.turnId });
         // 错误条目带上本轮实际用的模型：403 / 无订阅这类失败，事后只能从 log 里翻
-        const projector = new Projector(this.authorOf(), turn.turn, { modelKey: this.modelKey });
+        const projector = new Projector(this.authorOf(), turn.turn, {
+            modelKey: this.modelKey,
+            ...(this.deps.roomId === undefined ? {} : { roomId: this.deps.roomId }),
+            ...(this.deps.output === undefined ? {} : { output: this.deps.output }),
+        });
         const abort = new AbortController();
         this.abort = abort;
 
@@ -679,6 +729,8 @@ export class BotSession {
                 ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
                 ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
             }));
+        // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
+        this.deps.journal?.append(userEntries);
         // 展开附件：transcript 里只有 ref，**这里**才读字节换成 ai-sdk 的 file part。
         // 无附件的条目原样返回（不建数组），常规路径不多付一分钱。
         // 本模型收不收图：不收就只留一句说明（塞 image part 会被上游 400）。
@@ -763,14 +815,31 @@ export class BotSession {
                 ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                 ...(windowTokens === undefined ? {} : { windowTokens }),
                 ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
+                onToolStart: (call) =>
+                    this.deps.journal?.toolStart({
+                        turn: turn.turn,
+                        toolCallId: call.toolCallId,
+                        toolName: call.toolName,
+                        input: call.input,
+                    }),
                 onStepTranscript: (added) => {
                     // transcript 会进快照落 db：媒体字节在模型那侧已经用过了，这里只留说明
-                    for (const message of added)
-                        produced.push({ message: scrubMedia(message), origin: 'self', turn: turn.turn });
+                    const entries: TranscriptEntry[] = added.map((message) => ({
+                        message: scrubMedia(message),
+                        origin: 'self',
+                        turn: turn.turn,
+                    }));
+                    produced.push(...entries);
+                    // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
+                    this.deps.journal?.append(entries);
                 },
                 onUsage: (usage) => {
-                    this.lastUsage = usage;
+                    // 结算 / 计费口径：整轮各步之和
                     this.turnUsage = usage;
+                },
+                onContextUsage: (usage) => {
+                    // 压缩水位口径：最后一步的上下文占用（不是整轮之和）
+                    this.lastUsage = usage;
                 },
             })) {
                 // 超窗**不进 Projector**：这一轮马上要重跑，错误条目得扣住 ——
@@ -852,6 +921,12 @@ export class BotSession {
             for (const item of items) this.bumpLogSeq(item.entry?.seq);
             // 跑的过程中到达的公共条目：排在本轮产出之后，下一轮才被读到
             this.drainPending();
+
+            // 轮末检查点：整份快照原子重写（同时清掉「未闭合轮」标记）。
+            // 放在 drainPending 之后，水位 / entries 都是最终值。
+            // `closedTurnId` 让恢复侧知道「这一轮已经跑完」：若 delivery 还停在
+            // delivering（崩在 commit 与 delivery done 之间），recover 直接标 done，不重投。
+            this.deps.journal?.commit({ ...this.snapshot(), closedTurnId: turn.turnId });
 
             // 还在 streaming 的条目（典型：ask 挂着时被取消 → 工具拿到「未回答」返回、
             // 模型正常收尾 → 走不到 run.failed）在这里一次性收尾，否则 UI 一直转圈。

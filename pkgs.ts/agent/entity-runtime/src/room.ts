@@ -34,10 +34,11 @@ import { RoomLog, type RoomEntry } from './room-log';
 import type { AttachmentReader } from './session-images';
 import { createRoomContext } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
-import { buildRoomTools, type RunCodeHost } from './tools/index';
+import { buildRoomTools, type AdoptImage, type RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from './units';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
+import { createOutputStore } from './output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
 import type { CompactEvent } from './compaction';
 import {
@@ -202,11 +203,30 @@ export class RoomActor {
      * 而不是默默把图吃掉（测试 / 无 app 宿主就是这个状态）。
      */
     private readonly readAttachment: AttachmentReader | undefined;
+    /**
+     * `view_image` 看过的图拷进 blobs 的入口（与 reader 共用同一个 `<home>/blobs`）。
+     * 没有 home ⇒ undefined（测试 / 无 app 宿主：图只给模型看，人不进图库）。
+     */
+    private readonly adoptImage: AdoptImage | undefined;
     /** 「这个模型收不收图」—— 缺省查模型目录，注入时按注入的来 */
     private readonly acceptsImages: (modelKey: string) => boolean;
+    /**
+     * 工具输出外置（2026-11-28）：数据根 = `home`；没有 home（测试 / 无 app 宿主）⇒ 不外置，全留在条目里。
+     *
+     * 每个 actor 一份（不是每 session）：它只是路径拼装，无状态，但没必要重复构造。
+     */
+    private readonly output: ReturnType<typeof createOutputStore> | undefined;
 
     constructor(private readonly deps: RoomActorDeps) {
+        // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
+        this.output = deps.home === undefined ? undefined : createOutputStore({ dataRoot: deps.home });
         this.readAttachment = deps.readAttachment ?? defaultAttachmentReader(deps.home);
+        const blobs = deps.home === undefined ? undefined : createBlobStore({ root: join(deps.home, 'blobs') });
+        this.adoptImage =
+            blobs === undefined
+                ? undefined
+                : async ({ bytes, name, mime }) =>
+                      blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
         this.acceptsImages = deps.acceptsImages ?? ((modelKey) => acceptsImagesOf(modelKey));
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new RoomLog(this.deps.store.roomEntries(this.id));
@@ -503,6 +523,26 @@ export class RoomActor {
                     state: 'cancelled',
                 });
                 continue;
+            }
+            // H4（main 2026-11-29）：崩在「journal.commit 写完」与「delivery 标 delivered」之间时，
+            // 投递仍是 pending。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
+            // 绝不再拿同一句重跑一遍（否则时间线会出现第二个回答）。
+            if (delivery.turnId !== undefined) {
+                const closed = this.deps.store.sessionJournal(this.id, bot.id).load()?.closedTurnId;
+                if (closed === delivery.turnId) {
+                    // 轮已经收尾：只把投递收口 + 销掉「开了没收尾」标记。
+                    // turn_facts 可能没来得及写，但至少别留下一个永远「未收尾」的轮。
+                    // 状态用 `delivered`（旧模型这里是 `done + note='turn-closed'`，
+                    // 2026-11-28 起状态自己说结局，没有 note 这一维了）。
+                    this.deps.store.setDelivery({
+                        roomId: this.id,
+                        messageId: delivery.messageId,
+                        botId: delivery.botId,
+                        state: 'delivered',
+                    });
+                    this.deps.store.closeTurn(this.id, delivery.botId);
+                    continue;
+                }
             }
             // 优先用投递自带的正文；只有迁移前写下的老行（text 为 NULL）才回落一次，
             // 拿到后写回，下次就不必再查。
@@ -902,16 +942,6 @@ export class RoomActor {
         return entry;
     }
 
-    private persistSession(botId: string): void {
-        const session = this.sessions.get(botId);
-        if (session === undefined) return;
-        const snapshot = session.snapshot();
-        // 水位由 session 自己算（它才知道自己真读到哪了）：房间的 log.lastSeq 含
-        // 「已 append 但这一侧还没读」的条目，拿它当水位会在重启后跳过那些消息。
-        this.deps.store.saveSession(this.id, botId, snapshot);
-        this.turnSeq = Math.max(this.turnSeq, snapshot.turn);
-    }
-
     /**
      * 工具集：房间目录 + 审批闸门（每个成员一份，ask 带 owner）。
      *
@@ -937,9 +967,11 @@ export class RoomActor {
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
                       // 原文直接进这一轮请求，压缩（只管轮首）拦不住。
-                      toModelOutput: createToolOutputCapper(
-                          this.deps.home === undefined ? {} : { home: this.deps.home },
-                      ),
+                      toModelOutput: createToolOutputCapper({
+                          ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
+                          // 跟投影层同一个落位（`runs/tool/…`）：否则同一份原文写两遍
+                          roomId: this.id,
+                      }),
                       onJournal: (input) => {
                           this.deps.store.appendJournal(this.id, input);
                       },
@@ -959,6 +991,7 @@ export class RoomActor {
                           const host = this.deps.code?.();
                           return host === undefined ? {} : { code: host };
                       })(),
+                      ...(this.adoptImage === undefined ? {} : { adoptImage: this.adoptImage }),
                   });
         return tools;
     }
@@ -1146,7 +1179,10 @@ export class RoomActor {
             return session;
         }
 
-        const saved = this.deps.store.loadSession(this.id, bot.id);
+        const journal = this.deps.store.sessionJournal(this.id, bot.id);
+        // 唯一真源：`.jsonl` 增量日志（旧 `session_state` / `.json` 已在 openStore 时迁完并退役）。
+        const saved = journal.load();
+        if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const systemContext = context?.system ?? '';
         session = new BotSession({
@@ -1154,6 +1190,7 @@ export class RoomActor {
             modelKey: bot.modelKey,
             allocateTurn: () => this.newTurn(),
             ...(saved === undefined ? {} : { seed: () => saved }),
+            journal,
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
@@ -1163,6 +1200,7 @@ export class RoomActor {
             ...(systemContext === '' ? {} : { systemContext }),
             ...(context === null ? {} : { takeDelta: () => context.step().user, commitDelta: () => context.commit() }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
+            ...(this.output === undefined ? {} : { roomId: this.id, output: this.output }),
             acceptsImages: this.acceptsImages,
         });
         // 房间订阅 session 的输出：编号、落库、广播都在这一侧
@@ -1266,7 +1304,6 @@ export class RoomActor {
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
                 });
-                this.persistSession(bot.id);
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
                 // `endedAt` 理论上一定有（session 在 finally 里补）；真没有就用现在 + 让
@@ -1296,7 +1333,6 @@ export class RoomActor {
                 this.deps.emit({ kind: 'compact', compact: event.compact });
                 return;
             case 'compact':
-                this.persistSession(bot.id);
                 this.deps.onCompact?.(bot, event.event);
                 return;
             case 'error':
@@ -1394,12 +1430,19 @@ export class RoomActor {
             data: { text: event.text, kind: 'job-done', job: jobNoticeOf(event.notify) },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
-        void this.sessionOf(bot).post({
-            messageId: notice.id,
-            turn,
-            kind: 'system',
-            text: `[后台作业结束] ${event.text}`,
-        });
+        // 投递失败必须出声（2026-11-28 实证）：这里原来是裸 `void`，机器过载（load1=187、
+        // 事件循环 lag 18s）时 session 层抛错被吞掉 —— notice 落库了、界面看得见「作业结束」，
+        // 但那条通知永远没进到 bot 的那一轮，且**零日志**（用户报的「最后一个 job 没激发 bot」）。
+        void this.sessionOf(bot)
+            .post({
+                messageId: notice.id,
+                turn,
+                kind: 'system',
+                text: `[后台作业结束] ${event.text}`,
+            })
+            .catch((e: unknown) => {
+                console.warn(`[job] 结束通知投递失败 run=${event.run.id} turn=${turn.turnId}:`, e);
+            });
         return true;
     }
 }

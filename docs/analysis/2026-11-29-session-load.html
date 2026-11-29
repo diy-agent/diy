@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>diy2 会话加载链路 · 2026-11-29</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #121a30;
+    --panel2: #17213b;
+    --line: #263252;
+    --text: #e6ecff;
+    --muted: #9aa8c7;
+    --dim: #6f7d9c;
+    --blue: #7aa2ff;
+    --cyan: #59d4d6;
+    --green: #6ee7a8;
+    --amber: #f5c06b;
+    --red: #ff7b7b;
+    --purple: #c084fc;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans); }
+  body { padding: 28px 22px 80px; max-width: 1280px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 13px; line-height: 1.7; }
+  .sub code { color: var(--cyan); font-family: var(--mono); font-size: 12px; }
+  .topbar { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 18px; margin-bottom: 20px; }
+  .metrics { display: flex; gap: 10px; flex-wrap: wrap; }
+  .metric { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; min-width: 108px; }
+  .metric b { display: block; font-size: 18px; color: var(--text); font-family: var(--mono); }
+  .metric span { font-size: 11px; color: var(--dim); }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 18px; }
+  .tab { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 7px 12px; border-radius: 999px; cursor: pointer; font-size: 12.5px; }
+  .tab:hover { border-color: var(--blue); color: var(--text); }
+  .tab.on { background: #1c2a4d; border-color: var(--blue); color: #fff; }
+  .scenario { display: none; }
+  .scenario.on { display: block; }
+  .flow { display: grid; gap: 10px; }
+  .stage { display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; }
+  .rail { display: flex; flex-direction: column; align-items: center; gap: 0; }
+  .dot { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel2); color: var(--cyan); font-family: var(--mono); font-size: 12px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .stem { width: 1px; flex: 1; min-height: 14px; background: linear-gradient(var(--line), transparent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 13px 15px; }
+  .card:hover { border-color: #33456f; }
+  .card h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+  .card .ref { color: var(--dim); font-family: var(--mono); font-size: 11px; }
+  .card p { margin: 7px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+  .io { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+  .chip { font-size: 11px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); background: #0f1730; font-family: var(--mono); }
+  .chip.r { border-color: #2f5c7a; color: #9bd9ff; }
+  .chip.w { border-color: #4a3d6e; color: #d7b7ff; }
+  .chip.d { border-color: #33553f; color: var(--green); }
+  .chip.bad { border-color: #61363d; color: var(--red); }
+  details { margin-top: 9px; }
+  summary { cursor: pointer; color: var(--blue); font-size: 12px; }
+  summary::marker { color: var(--dim); }
+  details p { margin: 7px 0 0; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 22px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .box h2 { margin: 0 0 10px; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
+  td { color: var(--muted); }
+  td code, p code, li code { font-family: var(--mono); font-size: 11.5px; color: #b9d4ff; }
+  .bar { height: 9px; border-radius: 99px; background: #0d1428; border: 1px solid var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), var(--cyan)); }
+  .bar.red i { background: linear-gradient(90deg, var(--red), var(--amber)); }
+  .bar.green i { background: linear-gradient(90deg, var(--green), var(--cyan)); }
+  .barrow { display: grid; grid-template-columns: 150px 1fr 120px; gap: 10px; align-items: center; margin: 7px 0; font-size: 12px; }
+  .barrow span { color: var(--muted); }
+  .barrow em { font-style: normal; font-family: var(--mono); color: var(--dim); text-align: right; font-size: 11px; }
+  .sev { display: inline-block; font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px; margin-right: 6px; vertical-align: 1px; }
+  .sev.high { background: #4a1e26; color: #ffb3b3; }
+  .sev.mid { background: #493a1b; color: #ffd693; }
+  .sev.low { background: #1e3448; color: #9fd4ff; }
+  .hole { border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; margin-bottom: 9px; background: #10182d; }
+  .hole h4 { margin: 0; font-size: 13px; }
+  .hole p { margin: 7px 0 0; font-size: 12px; line-height: 1.7; color: var(--muted); }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--dim); font-size: 11px; margin: 4px 0 16px; }
+  .legend b { font-weight: 500; color: var(--muted); }
+  .mono { font-family: var(--mono); }
+  .note { border-left: 2px solid var(--amber); padding: 8px 12px; background: #191b24; border-radius: 0 8px 8px 0; color: #d9c9a5; font-size: 12.5px; line-height: 1.75; margin-top: 12px; }
+  .ok { color: var(--green); }
+  .warn { color: var(--amber); }
+  .bad { color: var(--red); }
+  ol.steps { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 12.5px; line-height: 1.85; }
+  ol.steps li::marker { color: var(--dim); }
+  .footer { margin-top: 28px; color: var(--dim); font-size: 11px; line-height: 1.8; border-top: 1px solid var(--line); padding-top: 14px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div>
+    <h1>diy2 会话加载链路</h1>
+    <div class="sub">
+      从进程启动到第一轮 <code>runTurn</code>：读哪些库 / 哪些文件、崩溃时丢在哪、现在还有什么设计漏洞。<br />
+      代码基线：<code>feat/session-journal</code>（PR #664）· 迁移实测：生产库副本 2026-11-29 11:15
+    </div>
+  </div>
+  <div class="metrics">
+    <div class="metric"><b>50 份</b><span>会话已迁到 .jsonl</span></div>
+    <div class="metric"><b>-7.7 MB</b><span>DB 回收（副本实测）</span></div>
+    <div class="metric"><b>0</b><span>旧 session_state / .json</span></div>
+    <div class="metric"><b>138 MB</b><span>entity_items（未动）</span></div>
+  </div>
+</div>
+
+<div class="tabs">
+  <button class="tab on" data-tab="normal">正常启动</button>
+  <button class="tab" data-tab="crash">崩溃恢复</button>
+  <button class="tab" data-tab="upgrade">老库迁移（已完成）</button>
+  <button class="tab" data-tab="data">数据现状 / 挪不挪</button>
+</div>
+
+<div class="legend">
+  <span><b>读</b> 读库 / 读文件</span>
+  <span><b>写</b> 写盘</span>
+  <span><b>D</b> 数据真源</span>
+  <span><b>!</b> 已知漏洞 / 风险点</span>
+</div>
+
+<!-- ================= 正常启动 ================= -->
+<section id="tab-normal" class="scenario on">
+  <div class="flow">
+
+    <div class="stage">
+      <div class="rail"><div class="dot">0</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>openStore：打开 SQLite + 迁移</h3>
+        <div class="ref">apps/diy2/server/app.ts → pkgs.ts/agent/entity-runtime/src/db.ts:708</div>
+        <p>打开 <code>&lt;home&gt;/diy2.db</code>，跑 migration，<code>dataRoot = dirname(file)</code>。数据根是后续所有文件侧真源（sessions / blobs / runs）的锚点。迁移完成后才会有 <code>session_state</code> / <code>turn_open</code> / <code>deliveries</code> 这些表。</p>
+        <div class="io"><span class="chip r">读 diy2.db</span><span class="chip w">写迁移</span><span class="chip d">D: SQLite</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">1</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>seed：逐房间装配 RoomActor（不点火）</h3>
+        <div class="ref">apps/diy2/server/app.ts:520 附近</div>
+        <p><code>saveRoom</code> + <code>setMembers</code> + <code>new RoomActor</code>。2026-11-29 起 <strong>不再在 seed 末尾调 recover()</strong>：recover 一进就 <code>await post()</code> 发 LLM 请求，会把「端口还没开」的启动期拖成一屏 429。每个房间之间 <code>setImmediate</code> 让出事件循环。</p>
+        <div class="io"><span class="chip r">读 rooms / items</span><span class="chip w">写 room_members</span><span class="chip">D: RoomActor</span></div>
+        <details><summary>为什么构造 RoomActor 是大头</summary><p>构造函数里 <code>store.roomEntries(id)</code> 会把该房间的公共日志整段读进 <code>RoomLog</code>（append-only，seq 接着走）。真库 46024 条 / 150MB 副本实测 seed ≈ 3.9s，占总启动 99%。</p></details>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">2</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>RoomActor 构造：公共日志 + 待答提问</h3>
+        <div class="ref">pkgs.ts/agent/entity-runtime/src/room.ts:220</div>
+        <p>恢复 <code>RoomLog</code>（只含 <strong>人话 / 结论 / 通知</strong>，tool call 不在里面）与 <code>ask</code> 卡片。session 不在这里建 —— 它是懒加载的，第一次 <code>sessionOf(bot)</code> 才加载。</p>
+        <div class="io"><span class="chip r">读 room_entries</span><span class="chip r">读 asks</span><span class="chip d">D: 公共日志</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">3</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>listen：端口先开，再 resume</h3>
+        <div class="ref">apps/diy2/server/app.ts:538 · server/resume.ts</div>
+        <p>入口在 listen 成功后调 <code>app.resume()</code>。<code>resume</code> 是总闸：真生产 <code>auto</code>，lab / test 缺省 <code>off</code>（避免拿生产库副本的两个实例同时续跑同一件事）。</p>
+        <div class="io"><span class="chip">D: 配置</span><span class="chip w">写日志</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">4</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>recover：串行重投未送达消息</h3>
+        <div class="ref">room.ts:511</div>
+        <p>按房间串行：<code>pendingDeliveries()</code>（<code>queued</code> / <code>delivering</code>）逐条 <code>post()</code>，<code>post</code> 的 Promise 在该轮结束时 resolve 才放下一个。单个投递失败不阻断其余。</p>
+        <div class="io"><span class="chip r">读 deliveries</span><span class="chip w">写 delivery 状态</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">5</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>sessionOf(bot)：取/建 BotSession</h3>
+        <div class="ref">room.ts:1140（PR #664 改动）</div>
+        <p><strong>唯一入口</strong>：<code>store.sessionJournal(room, bot)</code>（路径 <code>&lt;home&gt;/sessions/&lt;room&gt;__&lt;bot&gt;.jsonl</code>），<code>journal.load()</code> 读回 checkpoint + 本轮尾巴。旧 <code>session_state</code> / <code>.json</code> 已在 <code>openStore</code> 时迁完并删除，运行时没有第二条加载路径。</p>
+        <div class="io"><span class="chip r">读 .jsonl</span><span class="chip w">写修复 checkpoint</span><span class="chip d">D: 会话</span></div>
+        <details><summary>为什么不再有「日志优先 / 旧快照兜底」</summary>
+          <p>旧格式清理后，<code>sessionJournal()</code> 是 Store 的唯会话入口；<code>:memory:</code> 库返回同语义的内存实现（测试重启不丢会话）。</p>
+        </details>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">6</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>journal.load：checkpoint + 尾巴 + 修复</h3>
+        <div class="ref">pkgs.ts/agent/entity-runtime/src/session-journal.ts</div>
+        <p>逐行解析：<code>checkpoint</code> 重置快照，<code>append</code> 拼接，<code>turn.start</code> 记未闭合轮，<code>tool.start</code> 记「执行前就落盘」的调用。最后一行撕裂 ⇒ 丢弃；未闭合轮 ⇒ 给悬空 tool-call 补 <code>error-text</code>（结局未知、不自动重试），并原子重写 checkpoint。水位抬到 transcript 里最大公共 <code>seq</code>，避免回放重复塞用户消息。</p>
+        <div class="io"><span class="chip r">读 .jsonl</span><span class="chip w">写修复 checkpoint</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">7</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>回放房间公共日志</h3>
+        <div class="ref">room.ts:1140 尾部 · RoomLog.since(saved.logSeq)</div>
+        <p>把「这个 bot 还没读过的公共条目」逐条 <code>session.ingest()</code> 进 <code>pending</code>。注意：这里只回放公共层（人话 / 别人的结论 / 通知），<strong>自己的 tool call 不在这里</strong> —— 所以旧的「轮末快照」机制下，崩溃轮的工具调用无路可回。</p>
+        <div class="io"><span class="chip r">读 RoomLog</span><span class="chip w">写 pending</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">8</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>post → pump → runTurn</h3>
+        <div class="ref">session.ts:470 / 596 / 640</div>
+        <p>投递进队列，<code>pump</code> 串行取一批开一轮：<code>turn.start</code> 广播 → <code>journal.begin()</code> → <code>drainPending()</code> → <code>compact()</code>（轮首）→ 拼 <code>userEntries</code> → <code>journal.append(userEntries)</code> → 跑 agent。</p>
+        <div class="io"><span class="chip w">写 turn.start</span><span class="chip w">写用户消息</span><span class="chip d">D: 本轮 prompt</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">9</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>每步：工具执行前 + 步骤结束</h3>
+        <div class="ref">session.ts onToolStart / onStepTranscript</div>
+        <p><code>onToolExecutionStart</code> → <code>journal.toolStart()</code>（有副作用的工具执行前就落盘）；<code>onStepFinish</code> → <code>journal.append()</code>（本步 assistant + tool 消息）。这是「轮内崩溃不丢」的关键，不再等轮末。</p>
+        <div class="io"><span class="chip w">写 tool.start</span><span class="chip w">写每步条目</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">10</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>轮末：transcript 入账 + checkpoint</h3>
+        <div class="ref">session.ts:914 附近</div>
+        <p><code>transcript.push(userEntries, produced)</code> → 推进 <code>logSeq</code> → <code>drainPending()</code> → <code>journal.commit(snapshot)</code>（原子重写）→ <code>endItems</code> / <code>turn.end</code>。不再写 <code>session_state</code> / <code>.json</code>。</p>
+        <div class="io"><span class="chip w">写 checkpoint</span><span class="chip ok">单真源</span></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="note">
+    <strong>一句话：</strong>启动阶段只读「公共日志 + 投递 + 会话日志」；真正把私有过程补回模型上下文的，是第 6 步的 journal 回放。
+    旧的 <code>session_state</code> 只负责「老库兜底」和「轮末兼容写」。
+  </div>
+</section>
+
+<!-- ================= 崩溃恢复 ================= -->
+<section id="tab-crash" class="scenario">
+  <div class="flow">
+
+    <div class="stage">
+      <div class="rail"><div class="dot">A</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>崩溃点 A：工具执行到一半</h3>
+        <div class="ref">tool.start 已落盘；onStepTranscript 还没触发</div>
+        <p>journal 尾巴里有 <code>tool.start</code>，没有对应的 append。重启后 <code>load()</code> 发现未闭合轮，补一条 assistant tool-call + <code>error-text</code> 结果（「进程在工具执行期间重启：结局未知，不要自动重试」）。模型下一轮看得到「我起过这个进程」，但不会被误导成「它成功了」。</p>
+        <div class="io"><span class="chip d">D: tool.start</span><span class="chip bad">! 只能证明「调用发生过」</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">B</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>崩溃点 B：步骤已结束、轮还没收尾</h3>
+        <div class="ref">append 有 assistant + tool；checkpoint / turn.end 还没写</div>
+        <p>回放 checkpoint + 本轮的 append；悬空检查发现没有悬空（结果已经在 append 里），直接保留。随后 <code>recover()</code> 重投 delivery，<code>hasInContext(seq)</code> 为真 ⇒ 用户消息不会重复，模型接着既有部分轮次继续。</p>
+        <div class="io"><span class="chip d">D: append</span><span class="chip ok">duplicate user message 已挡</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">C</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>崩溃点 C：checkpoint 写完、delivery 还没标 done</h3>
+        <div class="ref">session.ts finally → journal.commit（带 closedTurnId）→ turn.end → delivery done</div>
+        <p><strong class="ok">已修（H4）</strong>：checkpoint 现在记录 <code>closedTurnId</code>。重启后 <code>recover()</code> 先查投递所属轮是否已闭合；闭合就直接把 delivery 标 <code>done</code>，不再重投。只有非闭合轮才会重跑。</p>
+        <div class="io"><span class="chip ok">✓ 不再重复回答</span><span class="chip">查 closedTurnId → 标 done</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">D</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>崩溃点 D：压缩完、轮末之前</h3>
+        <div class="ref">compact() 只改内存 transcript；journal 不写 checkpoint</div>
+        <p>回放的是压缩前的条目（更大），未闭合轮照常修复；下一次 runTurn 轮首会重新压一次。结果正确，只是多烧一次摘要 token。</p>
+        <div class="io"><span class="chip">代价：重复压缩</span><span class="chip low">低危</span></div>
+      </div>
+    </div>
+
+  </div>
+  <div class="note">
+    <strong>与旧行为对比：</strong>旧的轮末快照在 A / B 两种崩溃下会把整轮私有过程丢掉（lab 启动记录就是这样消失的）；现在 A 有 <code>tool.start</code>，B 有逐步 <code>append</code>，C 有 <code>closedTurnId</code> 防重复，D 只是浪费一次压缩。
+  </div>
+</section>
+
+<!-- ================= 老库迁移（已完成） ================= -->
+<section id="tab-upgrade" class="scenario">
+  <div class="flow">
+
+    <div class="stage">
+      <div class="rail"><div class="dot">1</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>迁移页：024 session-storage 步骤</h3>
+        <div class="ref">pkgs.ts/core/migration/src/024-session-storage.ts</div>
+        <p>不在 <code>openStore</code> 里偷跑：<code>probeMigration</code> 发现版本表缺 <code>session-storage</code> ⇒ 进迁移页；<code>migrate-worker</code> 先备份，再开库跑 024。逐行读：表里 <code>entries</code> 非空 ⇒ 用表内正文；空串 ⇒ 读 <code>sessions/&lt;room&gt;__&lt;bot&gt;.json</code>。journal 已存在则跳过。</p>
+        <div class="io"><span class="chip r">读 session_state.entries</span><span class="chip r">读 .json</span><span class="chip d">D: 迁移页触发</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">2</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>写 checkpoint：一会话一文件</h3>
+        <div class="ref">writeAtomic → sessions/*.jsonl</div>
+        <p>写成一条 <code>checkpoint</code>（含 turn / collapsed / logSeq / usage / entries）。写成功才删对应的旧 <code>.json</code>。坏 JSON 留 <code>.broken</code>，不静默丢；写失败抛 <code>session/journal-migrate-failed</code>，迁移子进程**自动回滚**（DB + sessions 都从备份恢复）。</p>
+        <div class="io"><span class="chip w">写 .jsonl</span><span class="chip w">删 .json</span><span class="chip bad">写失败 = 回滚</span></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="rail"><div class="dot">3</div><div class="stem"></div></div>
+      <div class="card">
+        <h3>校验 + DROP TABLE + VACUUM</h3>
+        <div class="ref">migrate-worker · verifySessions / vacuum</div>
+        <p>写完后 <code>DROP TABLE session_state</code>；worker 校验旧表消失、每份 <code>.jsonl</code> 首行可读，然后 <code>VACUUM</code>。任一步失败 ⇒ 回滚到备份目录（含 <code>sessions/</code>）。副本实测：50 份会话、DB 161.9MB → 153.8MB（-7.7MB）。</p>
+        <div class="io"><span class="chip d">D: 只剩 .jsonl</span><span class="chip ok">备份 / 校验 / 回滚都在迁移页</span></div>
+      </div>
+    </div>
+
+  </div>
+  <div class="note">
+    <strong>已完成：</strong>旧 <code>session_state.entries</code> / <code>.json</code> 不再是运行时路径；<code>session-file.ts</code>、<code>saveSession</code>/<code>loadSession</code>、双写与回退分支全部删除。生产库下次启动会由迁移页跑一次 024。
+  </div>
+</section>
+
+<!-- ================= 数据现状 ================= -->
+<section id="tab-data" class="scenario">
+  <div class="grid2">
+    <div class="box">
+      <h2>库 / 文件体积（迁移后副本实测）</h2>
+      <div class="barrow"><span>entity_items</span><div class="bar red"><i style="width:100%"></i></div><em>137.9 MB</em></div>
+      <div class="barrow"><span>room_entries</span><div class="bar"><i style="width:4.1%"></i></div><em>5.7 MB</em></div>
+      <div class="barrow"><span>其它 + 索引</span><div class="bar"><i style="width:2%"></i></div><em>~3 MB</em></div>
+      <div class="barrow"><span>session_state</span><div class="bar green"><i style="width:0%"></i></div><em>已删除</em></div>
+      <div class="barrow"><span>sessions/*.jsonl</span><div class="bar green"><i style="width:13%"></i></div><em>18 MB / 50 个</em></div>
+      <p style="color:var(--dim);font-size:11.5px;line-height:1.7;margin-top:10px">
+        DB 从 161.9 MB 降到 153.8 MB（-7.7 MB，副本实测）；<code>entity_items</code> 仍是绝对大头（工具输出 92 MB + chat 4.4 MB）。
+      </p>
+    </div>
+
+    <div class="box">
+      <h2>「日志」到底在哪</h2>
+      <table>
+        <thead><tr><th>位置</th><th>内容</th><th>体积</th><th>该不该挪</th></tr></thead>
+        <tbody>
+          <tr><td><code>session_state.entries</code></td><td>会话私有 transcript 整份 JSON</td><td class="ok">已删除（迁移完成）</td><td class="ok">已完成：迁到 .jsonl + VACUUM</td></tr>
+          <tr><td><code>sessions/*.json</code></td><td>旧的文件快照</td><td class="ok">0（已删）</td><td class="ok">已完成：迁到 .jsonl 后清理</td></tr>
+          <tr><td><code>sessions/*.jsonl</code></td><td>会话唯一真源（增量日志 + checkpoint）</td><td>18 MB / 50 个（副本实测）</td><td>新机制，保留</td></tr>
+          <tr><td><code>entity_items</code></td><td>界面消息流（含工具输出）</td><td>137.9 MB</td><td class="warn">暂不整体挪：≤64KB 的小条目按设计留在库；大条目已由 output-store 外置</td></tr>
+          <tr><td><code>room_entries</code></td><td>房间公共日志（人话 / 结论 / 通知）</td><td>2.9 MB 文本</td><td>暂不挪：会话回放要按 seq 扫，量级可控</td></tr>
+          <tr><td><code>runs/tool</code> · <code>blobs</code> · <code>log/job</code></td><td>工具原文 / 附件 / 作业日志</td><td>已在文件侧</td><td>保持</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="box" style="margin-top:14px">
+    <h2>entity_items 的构成（为什么 138 MB）</h2>
+    <div class="barrow"><span>tool（39,608 条）</span><div class="bar red"><i style="width:100%"></i></div><em>92.0 MB</em></div>
+    <div class="barrow"><span>chat（7,886 条）</span><div class="bar"><i style="width:4.7%"></i></div><em>4.4 MB</em></div>
+    <div class="barrow"><span>notice / error</span><div class="bar"><i style="width:1.1%"></i></div><em>1.0 MB</em></div>
+    <p style="color:var(--dim);font-size:11.5px;line-height:1.7;margin-top:8px">
+      单条最大 76.9 KB ⇒ 超过 64 KB 写入闸的条目已外置（<code>data.output</code>），现有 32 条已外置 / 304 KB。剩下的是「平均 2.3 KB × 3.9 万条」——按 2026-11-28 的决策，小条目留在库里比生成几万个小文件更划算。
+    </p>
+  </div>
+
+  <div class="box" style="margin-top:14px">
+    <h2>结论：会话已挪出去，entity_items 不动</h2>
+    <ol class="steps">
+      <li><strong>已完成（最低风险）</strong>：<code>session_state.entries</code> + <code>.json</code> → <code>sessions/*.jsonl</code>，然后 DROP TABLE + VACUUM。副本实测 50 份会话、DB 少 7.7 MB；生产库下一次启动跑同样的迁移。</li>
+      <li><strong>不建议现在动 entity_items</strong>：它是 UI 时间线的真源，不是会话上下文；大条目已有 output-store 外置，剩下的小条目是刻意留在库里的。真要瘦身，应另开任务做「按天/按房间归档 + 冷数据 tar」，不要混进本次会话持久化改造。</li>
+      <li><strong>部署后</strong>：每个会话一份 <code>.jsonl</code>（当前轮尾巴 + checkpoint），轮末 checkpoint 不会无限增长；会话文件与 DB 不再有第二份正文。</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ================= 漏洞 ================= -->
+<section class="grid2" style="margin-top:22px">
+  <div class="box">
+    <h2>设计漏洞 / 风险清单</h2>
+
+    <div class="hole">
+      <h4><span class="sev mid">中</span>H2 · 轮内同步 IO</h4>
+      <p><code>appendFileSync</code> / <code>writeFileSync</code> 在事件循环上，每一步一次。单次很小，但磁盘慢 / 多房间并发时会阻塞 UI 与 RPC。dsh 的做法是异步批量 append + <code>fsync</code> 检查点。建议至少改成「内存队列 + 微批异步写 + 轮末 flush」。</p>
+    </div>
+
+    <div class="hole">
+      <h4><span class="sev mid">中</span>H3 · 轮末全文重写</h4>
+      <p>旧快照的双写已经删了，但 <code>journal.commit</code> 仍每轮重写整份 transcript（O(n)）。会话大时会有一段时间的写放大。建议 checkpoint 只在压缩 / 每 N 轮做，平时只 append。</p>
+    </div>
+
+    <div class="hole">
+      <h4><span class="sev mid">中</span>H7 · 日志写失败只 warn 一次</h4>
+      <p><code>session-journal</code> 写失败 <code>console.warn</code> 一次后不再提示，聊天照跑；下一次加载只能回到上一个 checkpoint。用户与模型都不知道「这一步没落盘」。建议落一条 notice / 指标，或让 <code>journal</code> 暴露 <code>degraded</code> 状态给房间。</p>
+    </div>
+
+    <div class="hole">
+      <h4><span class="sev mid">中</span>H11 · journal 丢失 / 损坏 = 上下文直接回退到空</h4>
+      <p>旧快照兜底已经删除：文件丢了 / 所有行都坏，<code>load()</code> 返回 undefined，私有过程全部消失（只剩公共日志可回放）。建议 checkpoint 写一份 <code>.bak</code>（或最近 N 份），并让 <code>load()</code> 带上 <code>skippedLines / file</code> 让房间亮错。</p>
+    </div>
+
+    <div class="hole">
+      <h4><span class="sev mid">中</span>H12 · 文件名归一碰撞</h4>
+      <p>会话文件名 = <code>safeName(room)__safeName(bot)</code>，把所有非 <code>[\w.-]</code> 都压成 <code>_</code>；于是 <code>a:b</code> 与 <code>a_b</code> 共用同一个文件。现在文件是唯一真源，碰撞会串会话。建议文件名追加短哈希（或 base32 编码），保留可读前缀。</p>
+    </div>
+
+    <div class="hole">
+      <h4><span class="sev low">低</span>H6 · tool.start 的 input 无上限</h4>
+      <p>工具参数（例如写文件的 50KB 正文）会在 <code>tool.start</code> 和随后的 step append 各写一遍。建议对 pre-execution 记录截断到几 KB（只留定位信息），完整参数仍以 step append 为准。</p>
+    </div>
+
+    <div class="hole">
+      <h4><span class="sev low">低</span>H5 · 压缩结果不中途落盘</h4>
+      <p>压缩只改内存，崩溃后回放压缩前的大 transcript，下一轮再压一次。结果正确，代价是多一次摘要 LLM 调用。可在 compact 后追加一条 checkpoint（需把本轮已产出的 pending 也纳入快照）。</p>
+    </div>
+  </div>
+
+  <div class="box">
+    <h2>已经做对的几件事</h2>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>工具执行前落盘（tool.start）</h4>
+      <p>与 dsh 的 checkpoint-policy 同构：有副作用的调用在 <code>execute</code> 之前就有记录，崩溃后至少能回答「它发生过」。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>每步 append，不等轮末</h4>
+      <p>崩溃点 B 不再丢整轮私有过程；<code>onStepTranscript</code> 是天然的分步边界，和 diy1/pi 的每条 append 同构。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>恢复补 error-text，不自动重试</h4>
+      <p>悬空 tool-call 被补成「结局未知」，模型不会把未完成的副作用当成功；也不会盲目重放有副作用的命令。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>水位抬到 transcript 最大 seq</h4>
+      <p>轮内 append 的用户消息即使没等到轮末 checkpoint，也不会在回放时被重复塞入一次。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>H4 已修：已闭合轮不重投</h4>
+      <p>checkpoint 记录最后一个 <code>closedTurnId</code>；<code>recover()</code> 先查投递的 <code>turnId</code> 是否已闭合，闭合就直接标 <code>done</code>。崩在 <code>commit</code> 与 <code>delivery done</code> 之间不再产生第二个回答。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>旧格式一次迁完，代码只剩一条路</h4>
+      <p><code>session_state.entries</code> / <code>.json</code> → <code>.jsonl</code>，随后 DROP TABLE + VACUUM；<code>session-file.ts</code>、<code>saveSession</code> / <code>loadSession</code>、双写与回退分支全部删除。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>删房间 / 删角色 / 合并角色都处理会话文件</h4>
+      <p>以前只动 DB 行，文件和角色 id 脱节；现在按 <code>room__bot</code> 文件名清理或改名，内存日志同样处理。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>job list 回读遗留 run</h4>
+      <p>重启后内存表清空，但 <code>meta.json</code> / <code>out.log</code> 还在；<code>lost</code> 状态让模型能自己发现「上次起的后台进程还在跑」。</p>
+    </div>
+    <div class="note" style="margin-top:14px">
+      优先级建议：<strong>H11（文件丢失/损坏兜底）→ H12（文件名碰撞）→ H2/H3（异步 + 减少重写）→ H7（可观测）</strong>。
+      H1/H4/H8/H10 已随本轮修复消失。
+    </div>
+  </div>
+</section>
+
+<div class="footer">
+  生成：2026-11-29 · 代码位置以 <code>feat/session-journal</code> 为准；数据迁移实测 = 生产库副本（<code>~/.diy2</code> 的 SQLite + sessions 拷贝），旧库只读。<br />
+  交互：顶部切换「正常启动 / 崩溃恢复 / 老库迁移 / 数据现状」；每个阶段和漏洞都可以展开看细节。
+</div>
+
+<script>
+  const tabs = document.querySelectorAll('.tab');
+  const sections = document.querySelectorAll('.scenario');
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      tabs.forEach((t) => t.classList.remove('on'));
+      sections.forEach((s) => s.classList.remove('on'));
+      tab.classList.add('on');
+      const target = document.getElementById('tab-' + tab.dataset.tab);
+      if (target) target.classList.add('on');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+</script>
+</body>
+</html>

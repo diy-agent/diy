@@ -56,6 +56,27 @@ _ws_run() {
   done
 }
 
+# 各包的 `./sha.sh sync`：**只跑真有实现的包**。
+#
+# 为什么：49 个包里 48 个的 sync() 是空实现（`sync() { :; }`，模板自带的占位），
+# 逐个起一个 bash + sha 引擎只为跑一个 `:` —— 实测 49 个子进程合计 2.67s，几乎全是启动开销。
+# 静态看一眼包级 sha.sh 就能筛掉；有实现的（如 pkgs.ts/ui/core）照旧跑。
+# 判据写成「精确匹配空实现」而不是「猜有没有逻辑」：匹配不上就走子进程，宁可多跑不漏跑。
+_ws_run_sync() {
+  local ws
+  for ws in "${_workspaces[@]}"; do
+    [[ -f "$ws/sha.sh" ]] || continue
+    if grep -qE '^[[:space:]]*sync\(\)[[:space:]]*\{[[:space:]]*:[[:space:]]*;?[[:space:]]*\}' "$ws/sha.sh"; then
+      continue
+    fi
+    (
+      cd "$ws"
+      echo "${inverse_surface}info: workspace: Running './sha.sh sync' in '$ws'${reset}"
+      run command ./sha.sh sync
+    )
+  done
+}
+
 # mono所有workspaced项目上执行一条命令
 exec()  {  _ws_run command "$@"; }
 # build() {  _ws_run command ./sha.sh build; }
@@ -74,17 +95,25 @@ clean() {
 
 # mono所有workspaced的sync,包括uv sync、ln软链接到全局执行文件等
 sync-deps() {
-    # `--include-workspace-root` 不能省：`npm i --workspaces` 把安装范围限定在 workspace，
-    # **漏装只在根 package.json 声明的依赖**（remark-gfm / playwright-core 等）—— 干净
-    # worktree 上 100% 复现，症状是 renderer build 报 `Failed to resolve import "remark-gfm"`。
-    # 详见 ##255。
-    run npm i --workspaces --include-workspace-root
-    # npm i 只补缺失、**不清改名残留**（实测留着旧的 `node_modules/@diy-agent/rpc`）——
-    # 残留会让包级构建护栏继续报「未同步」，故精准清一道（只删 lock 不认可的 workspace 软链接）
+    # 装依赖用 **bun install**（2026-11-28 换掉 npm，##44 实测本机：清空 node_modules 重装
+    # 4.5s vs npm 45s、幂等 0.34s vs 5.9s；bun 的 hoisted 布局与 npm 一致，所以
+    # check-sync.mjs 那套「读 package-lock 的 link 条目」的判据原样可用）。
+    # 附带好处：bun 按 package.json 的 workspaces 装、**根依赖一起装** —— npm 那边必须加
+    # `--include-workspace-root`，漏了就漏装 remark-gfm / playwright-core（##255，干净
+    # worktree 上 100% 复现），这个坑在 bun 下不存在。
+    # 没装 bun 的机器回落 npm：功能等价，只是慢（多机 / CI 未铺 bun 时的逃生口）。
+    if command -v bun >/dev/null 2>&1; then
+        run bun install
+    else
+        echo "${warning}bun 未安装 → 回落 npm i --workspaces --include-workspace-root（慢但等价）${reset}" >&2
+        run npm i --workspaces --include-workspace-root
+    fi
+    # 装依赖只补缺失、**不清改名残留**（实测 npm 会留着旧的 `node_modules/@diy-agent/rpc`，bun 同理
+    # 不保证清）—— 残留会让包级构建护栏继续报「未同步」，故精准清一道（只删 lock 不认可的 workspace 软链接）
     run node scripts/check-sync.mjs --fix
-    run git submodule update --init --recursive
+    # vendor/sha 是 git subtree：内容随 checkout 下来，这里不再需要任何 submodule init。
 
-    _ws_run command ./sha.sh sync;
+    _ws_run_sync;
 
     # electron 二进制：全机一份 store + 本 worktree 只留软链（细节见 scripts/ensure-electron.mjs
     # 头注）。这里**不联网**（--no-download）：构建/检查用不到二进制，缺就一行提示；
@@ -101,16 +130,48 @@ sync-deps() {
 
 # mono所有workspaced的sync（= 依赖 + 测试数据根：建出 run/<app>/lab 并填真配置）
 #
-# ##452：**幂等短路**。原先每调一次就是 `npm i --workspaces` + 子模块 + electron 检查 +
+# ##452：**幂等短路**。原先每调一次就是依赖安装 + 子模块 + electron 检查 +
 # 各包 sync + 真配置投影 ≈ 45s，而 agent 每轮验前都会 sync 一次 —— 其中 99% 的调用
 # 什么都没变。现在先做一个毫秒级判断（`_sync_uptodate`）：
-#   stamp 存在 且 比 lock / 根与各包 package.json 都新 且 workspace 软链齐全 且子模块已 init
+#   stamp 存在 且 比 lock（bun.lock / package-lock.json）/ 根与各包 package.json 都新 且 workspace 软链齐全
 # ⇒ 直接返回（实测 ~30ms），不碰 node_modules 一下。
 # 判据故意**只用 mtime 与 exists**（不重算哈希）：宁可误判「不新鲜」走全量，
 # 也不许误判「新鲜」跳过真正的变更 —— 内容哈希那份权威判断在 check-sync.mjs 里，
 # 全量路径仍会跑它；`--force` 强制无条件全量。
+sha.def "gen-models" \
+  --desc "拉取 models.dev 模型规格快照到包内 dist/（一天内自动跳过；新 worktree / 新机器靠它才有模型目录）"
+
+# 包内快照 = 目录的离线兜底（2026-11-27）：没有它，模型面板一家服务商都没有。
+# 快照不进 git，所以**每个新 worktree 都得由这一步生成**。sync 会自动调，
+# 平时想手动刷新就 ./sha.sh gen-models [--force]。
+gen-models()  {
+    local target="pkgs.ts/model/models-dev-snapshot/dist/models.dev.json"
+    local force=0
+    case "${1:-}" in
+        --force|-f) force=1 ;;
+        "") ;;
+        *) echo "${error}用法：./sha.sh gen-models [--force]${reset}" >&2; return 2 ;;
+    esac
+    if (( force == 0 )) && [[ -f "$target" ]]; then
+        # bash 层先挡一道：gen 里也有 24h 判断，但那是起一个 node 进程
+        local mtime age
+        mtime=$(stat -f %m "$target" 2>/dev/null || stat -c %Y "$target" 2>/dev/null || echo 0)
+        age=$(( $(date +%s) - mtime ))
+        if (( age < 86400 )); then
+            echo "${info}模型规格快照在一天内 → 跳过（要重拉加 --force）${reset}"
+            return 0
+        fi
+    fi
+    [[ -d node_modules ]] || { echo "${error}还没装依赖：先跑 ./sha.sh sync${reset}" >&2; return 2; }
+    if (( force == 1 )); then
+        run env MODELS_DEV_FORCE=1 npm run gen -w @diy-agent/models-dev-snapshot
+    else
+        run npm run gen -w @diy-agent/models-dev-snapshot
+    fi
+}
+
 sha.def "sync" \
-  --desc "依赖同步：npm i + workspace 链接 + 测试数据根（run/<app>/lab）建与真配置填充"
+  --desc "依赖同步：bun install + workspace 链接 + 测试数据根（run/<app>/lab）建与真配置填充"
 
 sync()  {
     # 真配置**填充**进 run/<app>/<label>（毫秒级、幂等；与 sync 的幂等短路无关，先跑）。
@@ -124,21 +185,27 @@ sync()  {
     case "${1:-}" in
         --force|-f) ;;
         "")        if _sync_uptodate; then
-                       echo "${info}依赖未变（stamp 命中、workspace 链接齐全）→ 跳过 npm i${reset}"
+                       echo "${info}依赖未变（stamp 命中、workspace 链接齐全）→ 跳过依赖安装${reset}"
                        return 0
                    fi ;;
         *) echo "${error}用法：./sha.sh sync [--force]${reset}" >&2; return 2 ;;
     esac
 
     sync-deps
+    # 装完依赖再补快照（fresh worktree 的 dist 是空的；bun 也会跑 workspace 的 prepare，但不能靠）
+    gen-models
 }
 
 # sync 的幂等快判：**只读、不写任何东西**，ms 级（sync 自己不能挂 ensure-sync，故这里自判）
 _sync_uptodate() {
     local stamp="node_modules/.diy-sync.stamp"
     [[ -f "$stamp" ]] || return 1
+    # 模型规格快照（包内兜底，不进 git）：没有它 sync 就不算新鲜 —— 否则 stamp 命中后
+    # 永远补不上，新 worktree 的模型面板会一直空着
+    [[ -f "pkgs.ts/model/models-dev-snapshot/dist/models.dev.json" ]] || return 1
     local f ws
-    for f in package.json package-lock.json; do
+    # 锁文件：bun.lock 是主用的，package-lock.json 留着给 npm 兜底，两个都看（有就比）
+    for f in package.json package-lock.json bun.lock; do
         [[ -e "$f" ]] || continue
         # stamp 必须比每个 manifest 都新（`-nt` = 严格更新；同秒也判「不新鲜」，保守）
         [[ "$stamp" -nt "$f" ]] || return 1
@@ -154,14 +221,8 @@ _sync_uptodate() {
         [[ -n "$name" ]] || return 1
         [[ -e "node_modules/$name" ]] || return 1
     done
-    # 子模块已 init：看每个 submodule 目录下的 `.git`（init 过的子模块是个 gitfile）
-    # 不用 `git submodule status`：实测 0.59s，光它就吃掉了整个预算
-    if [[ -f .gitmodules ]]; then
-        local sub
-        while IFS= read -r sub; do
-            [[ -e "$sub/.git" ]] || return 1
-        done < <(sed -n 's/^[[:space:]]*path[[:space:]]*=[[:space:]]*//p' .gitmodules)
-    fi
+    # 曾经这里还查「子模块已 init」：vendor/sha 2026-11-28 改成 git subtree（##44）后
+    # 内容随 checkout 下来，没有子模块要 init，这段已删。
     return 0
 }
 
@@ -351,6 +412,35 @@ _check_full() {
 }
 
 # 全量检查的本体（不含 ensure-sync：给已经做过前置检查的调用方复用，避免重复付 0.5~0.9s）
+# ── 护栏组并行执行 ─────────────────────────────────────────────────────────────
+#
+# 十五条护栏全是**互相独立**的判据（谁也不读谁的结果），串行跑 = 纯相加：实测热态合计 ~9s
+# （长的 check-exec-bit ~2s、check-specs ~1.9s、sync-io ~1.5s，短的 0.2s）。并行后总时间 ≈ 最慢
+# 的那条。**判据一条没减、也没放宽** —— 只是不再排队。
+# 输出先落各自的临时文件：成功不冒泡（保持一行一条的安静），失败才把该条完整输出贴出来。
+_check_guards() {
+  local -a cmds=( "$@" )
+  local tmp i=0 c idx r rc=0
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/diy-guards.XXXXXX") || return 1
+  local -a pids=()
+  for c in "${cmds[@]}"; do
+    i=$((i+1))
+    ( eval "$c" >"$tmp/$i.log" 2>&1; printf '%s' "$?" >"$tmp/$i.rc" ) &
+    pids+=("$!")
+  done
+  for idx in "${!pids[@]}"; do
+    wait "${pids[$idx]}" 2>/dev/null
+    r=$(cat "$tmp/$((idx+1)).rc" 2>/dev/null || echo 1)
+    if [[ "$r" != "0" ]]; then
+      rc=1
+      echo "${error}✗ 护栏失败：${cmds[$idx]}${reset}" >&2
+      sed 's/^/    /' "$tmp/$((idx+1)).log" >&2
+    fi
+  done
+  rm -rf "$tmp"
+  return "$rc"
+}
+
 _check_full_body() {
   run npx tsc -b tsconfig.all.json --noEmit
   # `apps/diy-app/` 跳过：diy1 时代的 Electron 应用，**只作参考保留、不再启动**（2026-11-27 用户裁）。
@@ -358,62 +448,65 @@ _check_full_body() {
   run npx oxlint pkgs.ts/ apps/ --ignore-pattern 'apps/diy-app/**'
   run npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json
   # 产物护栏：TS 包源码目录旁不得出现编译产物（实现见 scripts/check-no-emit.sh）
-  run bash scripts/check-no-emit.sh
+  local -a guards=(
+    "bash scripts/check-no-emit.sh"
   # dist 保鲜护栏（2026-11-26 事故）：运行时读 dist 的包，dist 不许比 src 旧 ——
   # 否则本地跑的是旧产物，而 check / dev 都看不出来（`@diy-agent/tools` 的 dist 停在 11-24，
   # 少了 await 让每次多步工具轮都被网关 400）。实现与判据见 scripts/check-dist-fresh.mjs
-  run node scripts/check-dist-fresh.mjs
+    "node scripts/check-dist-fresh.mjs"
   # 可执行位护栏：shell 脚本在 git 索引里必须 100755（Windows 提交会静默丢位，实现见 scripts/check-exec-bit.sh，详见 ##304(Windows 提交丢可执行位)）
-  run bash scripts/check-exec-bit.sh
+    "bash scripts/check-exec-bit.sh"
   # 本机 git 状态（##534）：hooksPath 是否还有效（坏路径会让钩子**静默**全部失效）+ local main
   # vs origin/main 漂移。**只告警不失败** —— 实现见 scripts/check-git-state.sh
-  run bash scripts/check-git-state.sh
+    "bash scripts/check-git-state.sh"
   # 原子写护栏：src/main 下整文件覆盖写必须走 core/atomic-write.ts 的 writeFileAtomic（实现见 scripts/check-atomic-write.sh，详见 ##383(整文件覆盖写加固)）
-  run bash scripts/check-atomic-write.sh
+    "bash scripts/check-atomic-write.sh"
   # vi.mock 禁令护栏（##402）：test-unit 跑 `--no-isolate`，vi.mock 改全局模块表会**静默失效**
   #（实现见 scripts/check-no-vi-mock.sh；替代写法 = 注入 / 手写假对象 / server.deps.inline alias）
-  run bash scripts/check-no-vi-mock.sh
+    "bash scripts/check-no-vi-mock.sh"
   # 异常码护栏（##394）：新增 `throw new` 必须带 code（<域>/<kebab-case>）；存量按 LEGACY_THROW_BASELINE 比例递减
   #（实现见 scripts/check-error-code.sh，判据见 rule.err-triage；**别改成整文件豁免** —— 那会让新代码永远不被拦）
-  run bash scripts/check-error-code.sh
+    "bash scripts/check-error-code.sh"
   # 包可见性白名单：对外发布只有 @diy-agent/rpc 与 @diy-agent/ui（不许 private），其余必须 private；
   # 且对外包不许依赖 @diy-agent/* 内部包（否则使用时 registry 找不到）。实现见 scripts/check-pkg-visibility.mjs
-  run node scripts/check-pkg-visibility.mjs
+    "node scripts/check-pkg-visibility.mjs"
   # runtime 依赖闭包（##455 #5）：runtime/node_modules 里每个包 dependencies 的 @diy-agent/* 必须也在其中；
   # 缺失 = 运行时才炸（WORKSPACE_TS_DEPS 那类事故）。runtime/ 未生成时自动跳过。
   # 实现见 scripts/check-runtime-closure.mjs
-  run node scripts/check-runtime-closure.mjs
+    "node scripts/check-runtime-closure.mjs"
   # 迁移指纹表（Flyway 式 checksum）：改了迁移文件却没重新生成 → 运行时「文件被改过」就查不出来。
   # 生成：node scripts/gen-migration-checksums.mjs
-  run node scripts/check-migration-checksums.mjs
+    "node scripts/check-migration-checksums.mjs"
   # 产物态迁移闸门 e2e（2026-11-27 事故：源码态全绿、产物态 spawn 不了 migrate-worker）：
   # 用 build/prod 起真服务，验「老库拦 / 迁完直进 / 真缺才拦」。产物没构建时自己跳过。
-  run node scripts/check-migration-gate.mjs
+    "node scripts/check-migration-gate.mjs"
   # 同步 IO 护栏（##408 刀 16）：主进程 / shared / preload 里新增 `*Sync` 的磁盘或子进程调用一律 ✗
   #（实现见 scripts/check-sync-io.sh；用户口径「app 不允许有 sync 的 io 操作」；存量按
   # LEGACY_SYNC_IO_BASELINE 棘轮递减，逃生口 `// sync-io-ok: <理由>`）
-  run bash scripts/check-sync-io.sh
+    "bash scripts/check-sync-io.sh"
   # OS 边界护栏（2026-10-31）：系统假设（process.platform / wmic / taskkill / powershell /
   # osascript / /bin/bash …）只许出现在 apps/diy-app/src/main/os/**；实现见 scripts/check-os-boundary.mjs
-  run node scripts/check-os-boundary.mjs
+    "node scripts/check-os-boundary.mjs"
   # renderer 图里不许出现 node/electron（2026-11-04 黑屏事故：barrel 带出 node:child_process）；
   # 实现见 scripts/check-renderer-boundary.mjs。tsc/oxlint/check-os-boundary 都抓不到
   # 「经由哪个包拉进来的」，只有遍历 import 图才行。
-  run node scripts/check-renderer-boundary.mjs
+    "node scripts/check-renderer-boundary.mjs"
+  )
   # 构建配置漂移护栏（2026-10-31）：各包 tsconfig.build.json 的 composite/references 与
   # tsconfig.build-all.json 都是**生成物**（node scripts/gen-tsconfig-build-all.mjs）——手改就报。
   # 文件**不存在**时先生成、不判漂移：它落在 build/ 里，而 clean / 全新 worktree 都没有 build/ ——
   # 2026-11-23 实测，干净 worktree 上 `./sha.sh clean && ./sha.sh check` 必红，人第一反应是去
   # 重跑 gen（提示说的就是那句），跑了才发现「本来就没有，不是被人改坏」。
   if [[ -f build/tsconfig.build-all.json ]]; then
-    run node scripts/gen-tsconfig-build-all.mjs --check
+    guards+=("node scripts/gen-tsconfig-build-all.mjs --check")
   else
     echo "${secondary}build/tsconfig.build-all.json 不存在（clean 后 / 新 worktree）→ 先生成再比${reset}"
     run node scripts/gen-tsconfig-build-all.mjs
   fi
   # 各领域规范索引护栏（##388）：~/SPECS.md 的 key 唯一 / 指针可解析 / 链上新增未收录（ratchet：存量基线 scripts/specs-unindexed.txt）
   #（实现见 scripts/check-specs.mts；**总表缺失 = skip + 提示、不算失败**，跨机器 / CI 没有家目录那份文件）
-  run npx tsx scripts/check-specs.mts
+  guards+=("npx tsx scripts/check-specs.mts")
+  _check_guards "${guards[@]}" || return 1
 }
 # 全仓唯一自动修复入口：格式化 + lint 可修项，能修的全修
 sha.def "fix" \
@@ -546,33 +639,26 @@ test-unit() {
 }
 
 _vendors_run() {
-  for submodule in "${_vendors[@]}"; do
+  for v in "${_vendors[@]}"; do
     (
-      cd "$submodule"
+      cd "$v"
       run "$@"
     )
   done
 }
 
-# 直接改submoulde代码推荐流程：
-#  ```bash
-#    # 1. 进入子模块，先切到分支
-#    cd vendor/sha
-#    git checkout main
-
-#    # 2. 正常改代码、提交、推送
-#    git add .
-#    git commit -m "feat: xxx"
-#    git push origin main
-
-#    # 3. 回到父仓库，更新子模块指针
-#    cd ../..
-#    git add vendor/sha
-#    git commit -m "chore: update vendor/sha"
-#  ```
-vendor.exec()    { _vendors_run command "$@"; }
-vendor.status()  { _vendors_run git status; }
-vendor.update() {  run git submodule update --init --recursive --remote --merge; }
+# vendor/* 是 **git subtree**（2026-11-28 从 submodule 改来，##44）：内容是本仓历史的一部分，
+# 没有独立的 .git、没有指针要更新 —— 新 worktree checkout 完就躺在盘上，**不需要联网**。
+#   升级上游：./sha.sh vendor pull   （git subtree pull --squash；只在想升级时跑，需要网络）
+#   改 vendor 代码：直接改 → 当普通文件提交（想回推上游才用 git subtree push）
+# 为什么换：submodule 每次新 worktree 都要 `submodule update --init` 走一遍网络，弱网下
+# 挂几十秒到失败，而内容其实本可以随 checkout 一起下来。
+vendor.exec()   { _vendors_run command "$@"; }
+vendor.status() { _vendors_run git status; }
+# 注册在文件下方的命令区（`vendor.pull`），这里只放实现。
+vendor.pull() {
+  run git subtree pull --prefix=vendor/sha git@github.com:diy-agent/sha.git main --squash
+}
 
 ####################################################
 # Python 包发布
@@ -593,19 +679,10 @@ vendor.update() {  run git submodule update --init --recursive --remote --merge;
 sha.def "build-pkgs" \
   --desc "只编能力包（pkgs.ts/*）的 dist/ —— 改包后单独跑它最快"
 
-#: 子模块同步：把 vendor/（sha 脚本框架等）对齐到仓库记录的提交
-#: 用法: ./sha.sh submodule update [--remote]
-#: 缺省只对到「当前记录」的提交；--remote 跟到该 submodule 的上游分支最新。
-sha.def "submodule.update" --opt "--remote:bool:跟到上游分支最新" --desc "更新子模块"
-submodule.update() {
-  local remote
-  sha.parse "$@" || return $?
-  case "${remote:-}" in
-    1 | true | yes) run git submodule update --init --recursive --remote ;;
-    *) run git submodule update --init --recursive ;;
-  esac
-  run git submodule status
-}
+#: vendor/sha（git subtree）升级：把上游拉到当前
+#: 用法: ./sha.sh vendor pull
+#: 只在想升级框架时跑（需要网络）；新 worktree 建出来就有内容，不跑这个。
+sha.def "vendor.pull" --desc "把 vendor/sha 上游拉到当前（git subtree --squash，需要网络）"
 
 build-pkgs() {
     run node scripts/gen-tsconfig-build-all.mjs
@@ -618,6 +695,9 @@ build-pkgs() {
     for _p in pkgs.ts/core/rpc pkgs.ts/ui/core pkgs.ts/ui/workbench-plugin pkgs.ts/core/dev-paths; do
         run node scripts/npm-publish.mjs "$_p" --prepare-only --out=dist
     done
+    # 模型规格快照也住在 dist/ 里：tsc 只写 .js/.d.ts，不会生成它。
+    # 缺了就是「编译成功、目录空着」这种最难查的状态，所以这里补一道（一天内自动跳过）。
+    gen-models
     # profile（apps/*）**不进** build-pkgs：它们是产物入口不是能力包，按需各自 ./sha.sh build
 }
 
@@ -641,32 +721,143 @@ dist-fresh() {
 }
 
 sha.def "build" \
-  --desc "全量构建：能力包 dist/ → 各 profile（apps/*）"
+  --arg "TARGET:pkgs（缺省）| apps | <app 名>" \
+  --desc "开发必需的构建：缺省只编能力包 dist/；apps 的发布产物要显式点名"
 
 build() {
+    # `sha.parse` 把位置参数写回同名 local（漏 `local` 会当场报错）
+    local TARGET
+    sha.parse "$@" || return $?
     ensure-sync
-    # ① 先编能力包的 dist/。为什么必须先编：各包 package.json 的 main/exports 已指 dist/*.js，
-    #    类型检查（tsc -b）与 diy-app 打包 resolve 它们时都命中 dist/ ⇒ 缺 dist 就红一片
-    #    （这正是「开发也读产物目录」的代价，见 ##453 方案 B）。
+    # ① 能力包 dist/：**开发就必需**（各包 package.json 的 main/exports 指 dist/*.js，tsc 与 vite
+    #    都从 dist 解析，缺了就红一片 —— ##453 方案 B 的代价）。这一步永远跑。
     build-pkgs
-    # ② 再构建各 profile（apps/*）的产物。
-    #    判据：apps/<名>/sha.sh 里**声明了 build()**（= 有产物要建）。
-    #    为什么不显式列：手写清单会漏登记 —— build-order.mjs 的由来正是 `_pkg_order`
-    #    数组两次漏登记新包（#465 model-catalog、#469 bot）；apps 侧 2026-11-22 又重演一次：
-    #    根 build 只建 diy-app、漏了 apps/diy2 ⇒ 改完 pkgs 后 `./sha.sh build && diy2 --restart`
-    #    跑的还是旧 bundle（时间戳停在改动之前），rebuild 后才发现。故改成机器发现。
-    _build_apps
+    # ② apps 的发布产物：**开发时可以不要**。
+    #    · diy2 的开发入口是 `./sha.sh dev`（vite 挂进服务端、HMR，直接跑 TS 源码）—— 不需要产物
+    #    · diy-app（diy1）准备废弃（用户 2026-11-29）—— 不该再默默占用默认构建的时间
+    #    所以缺省不建；要发布/要验产物态时显式：`./sha.sh build apps` / `./sha.sh build diy2`。
+    local target="${TARGET:-}"
+    case "$target" in
+        "" | pkgs) return 0 ;;
+        apps | all) _build_apps ;;
+        *)
+            if [[ -f "apps/$target/sha.sh" ]]; then
+                run "apps/$target/sha.sh" build
+                return $?
+            fi
+            local apps_list
+            apps_list=$(ls -d apps/*/ | sed 's#apps/##;s#/$##' | tr '\n' ' ')
+            printf '%s\n' "${error}不认识 build 目标：${target}${reset}" >&2
+            printf '  可用：pkgs / apps / %s\n' "${apps_list% }" >&2
+            return 2
+            ;;
+    esac
+}
+
+# ── 发布打包（dist）───────────────────────────────────────────────────────────
+#
+# 为什么需要一个**根** dist：发布物不止「编译一下」——
+#   ① 生成物（假日表 / 主题 CSS …）必须先重算，否则打进去的是旧数据；
+#   ② 能力包 dist 必须先编（apps 的 build 读 pkgs 的 dist）；
+#   ③ 各 app 的打包姿势不同（diy-app 是 electron-builder，diy2 是 build/prod）。
+# 这些步骤靠人记一定会漏；机器发现（哪个 workspace 声明了 gen() / dist() 就跑哪个）不会。
+#
+# 用法：./sha.sh dist [--app <name>] [--skip-gen] [-- <app dist 参数>]
+#   --app     只打某个 app（缺省：所有声明了 dist() 或 build() 的 apps）
+#   --skip-gen 跳过 gen（离线 / 已确认生成物新鲜时用）
+#   -- 之后原样透传给 app 的 dist（例如 electron-builder 的 --mac --dir）
+sha.def "dist" \
+  --opt "--app:string:只打某个 app（缺省全部）" \
+  --opt "--skip-gen:bool:跳过生成物重算（离线）" \
+  --desc "发布打包：重算生成物（gen）→ 能力包 dist → 各 app 的打包产物"
+
+# 所有声明了 gen() 的 workspace 都重算一遍（顺序 = _workspaces 的顺序）
+_run_gens() {
+    local ws
+    for ws in "${_workspaces[@]}"; do
+        [[ -f "${ws}sha.sh" ]] || continue
+        grep -qE '^gen\(\)' "${ws}sha.sh" || continue
+        echo "${info}gen（发布前重算生成物）：${ws}${reset}"
+        run "${ws}sha.sh" gen
+    done
+}
+
+# 各 app 的打包：有 dist() 用 dist()，否则至少 build()（没有可选）
+_dist_apps() {
+    local only="$1"
+    shift
+    local a name
+    for a in apps/*/; do
+        [[ -f "${a}sha.sh" ]] || continue
+        name="$(basename "$a")"
+        [[ -z "$only" || "$only" == "$name" ]] || continue
+        if grep -qE '^dist\(\)' "${a}sha.sh"; then
+            echo "${info}dist：${name}${reset}"
+            run "${a}sha.sh" dist "$@"
+        elif grep -qE '^build\(\)' "${a}sha.sh"; then
+            echo "${info}dist：${name}（无 dist()，只 build）${reset}"
+            run "${a}sha.sh" build
+        fi
+    done
+}
+
+dist() {
+    local app="" skip_gen=0
+    local -a rest=()
+    while (($#)); do
+        case "$1" in
+            --app)
+                [[ -n "${2:-}" ]] || { echo "${error}用法：./sha.sh dist --app <name>${reset}" >&2; return 2; }
+                app="$2"
+                shift 2
+                ;;
+            --app=*) app="${1#--app=}"; shift ;;
+            --skip-gen) skip_gen=1; shift ;;
+            --) shift; rest+=("$@"); break ;;
+            *) rest+=("$1"); shift ;;
+        esac
+    done
+
+    ensure-sync
+    if (( !skip_gen )); then
+        _run_gens
+        echo "${info}gen 完成：若生成物有更新，发布前记得一起提交（git status）${reset}"
+    else
+        echo "${warning}跳过 gen（--skip-gen）${reset}"
+    fi
+    # ① 能力包先编：apps 的 build 会读 pkgs 的 dist/
+    build-pkgs
+    # ② 各 app：dist() 自带 build；没有 dist() 的只 build
+    _dist_apps "$app" "${rest[@]}"
+
+    echo "${info}发布打包完成${reset}"
+    [[ -d apps/diy-app/release ]] && run ls -lh apps/diy-app/release
 }
 
 # profile 构建：只挑 apps/* 里声明了 build() 的（= 有产物要建）。
 # apps/chat|minimal|web 是历史残留（git 无跟踪、无 package.json / sha.sh），自然跳过。
 _build_apps() {
-    local a
+    # 各 app 的 build **并行**：两者都是各自独立的 vite 打包（互不读对方产物），
+    # 串着跑 = 白白相加。实测热态：diy-app ~12s + diy2 ~12s，串行 24s → 并行 ~13s。
+    # 输出会交错，但每行都带 app 路径前缀（run 打印的命令），出错时看 `✗` 行定位。
+    #
+    # **diy-app 不进默认集合**：diy1 时代的 Electron 应用，2026-11-29 用户定「准备废弃」。
+    # 它还留在仓里只作参考；要建它就显式 `./sha.sh build diy-app`（或进 apps/diy-app 跑）。
+    local a p rc=0 name
+    local -a pids=()
     for a in apps/*/; do
         [[ -f "${a}sha.sh" ]] || continue
         grep -qE '^build\(\)' "${a}sha.sh" || continue
-        run "${a}sha.sh" build
+        name="${a#apps/}"; name="${name%/}"
+        [[ "$name" == "diy-app" ]] && continue
+        ( run "${a}sha.sh" build ) &
+        pids+=("$!")
     done
+    for p in "${pids[@]:-}"; do
+        [[ -n "$p" ]] || continue
+        wait "$p" || rc=1
+    done
+    return "$rc"
 }
 
 ci() {
@@ -743,9 +934,73 @@ preview() {  ensure-sync; DIY_VARIANT=preview apps/diy-app/sha.sh preview "$@"; 
 
 
 ####################################################
+# ── 低频 / 内部命令的帮助声明（集中放，2026-11-29 ##49）──
+# 这些命令的实现散在上面（有的很早就写了），但它们**没在帮助里留 desc** —— `-hh` 只列名字，
+# 人看不出「什么时候用、跟隔壁那条什么区别」。集中补一批，判据是：一句话说清「干什么 +
+# 什么场景用它 / 它和谁容易混」。
+sha.def "sync-deps" --desc "只装依赖（= sync 去掉数据根投影）；同步闸门内部调它，人一般不用直接跑"
+sha.def "sync-status" --desc "只读：node_modules / workspace 链接 / sync 印记是否落后（落后时非零退出）"
+sha.def "ensure-sync" --desc "同步闸门：入口发现落后就自动补（build / check / test / lab 内部会调）"
+sha.def "test-unit" --desc "只跑单测（各 workspace 的 vitest）；不含 e2e / diy-app 意图测试"
+sha.def "link" --desc "把各 workspace 的 bin 软链到全局（npm link）—— 换 worktree 后想让全局命令指过来时用"
+sha.def "unlink" --desc "撤销 link（npm unlink -g）"
+sha.def "exec" --desc "在每个 workspace 里跑同一条命令（纯批量，不做别的）"
+sha.def "lab" --opt "--app:string=diy-app:要起哪个 app（diy-app / diy2）" --desc "起开发实例：缺省 diy-app；diy2 用 --app diy2（或进 apps/diy2 跑 ./sha.sh dev）"
+sha.def "preview" --desc "编译后运行 diy-app 的稳定实例（无 watch；长会话用它，改码不打断）"
+sha.def "publish" --desc "把可发布包推到 npm（需 NPM_PUBLISH_TOKEN；无 token 时跳过而不报错）"
+sha.def "ci" --desc "本地跑一遍完整流水：clean → test → build（含 apps 产物）→ 列产物（会重装依赖，耗时长）"
+sha.def "github-actions-cicd" --desc "GitHub Actions 专用入口：装 playwright 依赖 → ci → publish"
+sha.def "vendor" --desc "vendor/ 下的第三方镜像代码（sha 框架）：看状态 / 升级 / 在它里面跑命令"
+sha.def "vendor.exec" --desc "在 vendor/* 目录里跑一条命令"
+sha.def "vendor.status" --desc "看 vendor/* 的 git 状态（subtree 后就是本仓那个目录的状态）"
+
 # app entry script & _root cmd
 ####################################################
 
 # preview（2026-10-23 恢复，##404）：编译后运行的稳定实例，无 watch。见 diy-app/sha.sh::preview。
+
+# ── 帮助：按用途分组（覆盖框架的平铺列表）─────────────────────────────────────
+#
+# 框架默认把二十多条命令平铺成一张表，看不出「我该用哪个」—— docs/cli-command-surface.md
+# 那次命令面整理治的就是这个。这里按「什么时候用」分组；子命令层的帮助仍转给框架默认实现。
+# 新增命令时记得往下面某一组里加 —— 漏加的后果是它在 -h 里消失（不会报错）。
+_sha_help_group() {
+  local title=$1 c desc detail usage
+  shift
+  echo
+  echo "${title}："
+  for c in "$@"; do
+    _sha_opt_meta "$c" desc detail usage
+    printf '  %-20s %s\n' "$c" "${desc:-（无说明）}"
+  done
+}
+
+_sha_help_list() {
+  local path=$1 depth=${2:-1}
+  if [[ -n "$path" ]]; then
+    # 子命令层（如 vendor）：照框架默认 —— 扫 #: 注释 + 列 commands:
+    local -A seen=()
+    _sha_help_segs "$path" seen
+    (( ${#seen[@]} )) || return 0
+    _sha_help_scan "$path" "$depth"
+    echo
+    echo "commands:"
+    _sha_help_rows "$path" "$depth" ""
+    return 0
+  fi
+  _sha_help_group "日常（改代码时最常用）" sync build check test fix lab
+  _sha_help_group "构建与产物" build-pkgs build dist dist-fresh gen-models
+  _sha_help_group "依赖与同步" sync sync-deps sync-status ensure-sync link unlink
+  _sha_help_group "发布" release publish ci github-actions-cicd
+  _sha_help_group "维护" clean exec vendor preview test-unit
+  if (( depth == 0 )); then
+    # -hh：额外展开唯一有子命令的那一族（vendor）；别的都是叶子命令
+    echo
+    echo "vendor 的子命令："
+    _sha_help_rows "vendor" 1 ""
+  fi
+  echo
+  echo "看单条：./sha.sh <命令> -h      看全部（含子命令）：./sha.sh -hh"
+}
 
 sha "$@"

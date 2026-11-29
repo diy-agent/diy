@@ -112,28 +112,51 @@ export function makeJobTool(host: JobToolHost) {
             const detailOf = async (target: RunInfo, wantLines: number): Promise<string> => {
                 const header = detailHeader(target, now);
                 const tail =
-                    (await registry.tail(target.id, wantLines, detailTailBudget(header))) ?? EMPTY_TAIL;
+                    (await registry.tailAny(target.id, wantLines, detailTailBudget(header))) ?? EMPTY_TAIL;
                 return [header, detailBody(tail)].join('\n');
             };
             if (action === 'list') {
-                const all = mine(registry.list());
+                // 内存里的活体 + 磁盘上「上次宿主遗留、没有收尾记录」的孤儿。
+                // 后者是 2026-11-29 那个坑的补丁：重启后内存表清空，但从没结束的后台
+                // 进程还在跑；不回读 meta.json，模型就只能靠 ps 才知道「是我起的」。
+                const all = mine([...registry.list(), ...(await registry.listPersisted())]).sort((a, b) => {
+                    const ar = a.state === 'running' ? 0 : 1;
+                    const br = b.state === 'running' ? 0 : 1;
+                    return ar - br || b.startedAt - a.startedAt;
+                });
                 if (all.length === 0) return `（${scope}没有后台进程）`;
                 const running = all.filter((p) => p.state === 'running').length;
-                return [`共 ${all.length} 条（运行中 ${running}）`, ...all.map((p) => runLine(p, now))].join('\n');
+                const lost = all.filter((p) => p.state === 'lost').length;
+                const summary =
+                    lost === 0
+                        ? `共 ${all.length} 条（运行中 ${running}）`
+                        : `共 ${all.length} 条（运行中 ${running}；上次宿主遗留 ${lost} —— 没有进程句柄，只能看 / 读输出）`;
+                return [summary, ...all.map((p) => runLine(p, now))].join('\n');
             }
             if (!id) return `[缺 id] action=${action} 需要给 id（先用 job list 看有哪些）`;
-            const info = registry.get(id);
-            if (!info || !visible(info)) {
-                return `[没有这个后台进程] ${id}（只认${scope}起的；job list 看现有；宿主重启后表会清空）`;
-            }
-
             if (action === 'kill') {
-                const ok = registry.kill(id);
-                return ok
-                    ? `已发送停止信号（进程组 ${info.pid}）：${id}。稍后用 job status 确认终态。`
-                    : `未发送：${id} 当前是「${stateLabel(info.state)}」（只有运行中的才可停）。`;
+                const live = registry.get(id);
+                if (live === undefined || !visible(live)) {
+                    const persisted = await registry.getPersisted(id);
+                    if (persisted !== undefined && visible(persisted)) {
+                        return `未发送：${id} 是宿主重启前的遗留记录（没有进程句柄，job 工具停不了它）。先用 ps / lsof 确认它是否还在跑，再手动处理。`;
+                    }
+                    return `[没有这个后台进程] ${id}（只认${scope}起的；job list 看现有（重启前的遗留记录也在里面））`;
+                }
+                return registry.kill(id)
+                    ? `已发送停止信号（进程组 ${live.pid}）：${id}。稍后用 job status 确认终态。`
+                    : `未发送：${id} 当前是「${stateLabel(live.state)}」（只有运行中的才可停）。`;
             }
             if (action === 'wait') {
+                // 只等内存里的活体：失联记录没有进程可等，直接给事实而不是挂 10 分钟。
+                const live = registry.get(id);
+                if (live === undefined || !visible(live)) {
+                    const persisted = await registry.getPersisted(id);
+                    if (persisted !== undefined && visible(persisted)) {
+                        return `${id} 是宿主重启前的遗留记录（结局未知），没有可等待的进程。\n${await detailOf(persisted, lines ?? 10)}`;
+                    }
+                    return `[没有这个后台进程] ${id}（只认${scope}起的；job list 看现有（重启前的遗留记录也在里面））`;
+                }
                 // 0 曾经等于「永远等」：一个永不退出的 daemon + `wait 0` ⇒ 这一轮再也回不去，
                 // 而唤醒机制本身是「结束才叫」⇒ 自锁且外部无解。改成**有上限**（10 分钟）。
                 const asked = timeoutMs === undefined ? 30_000 : Math.max(0, Math.floor(timeoutMs));
@@ -142,7 +165,11 @@ export function makeJobTool(host: JobToolHost) {
                 if (done && done.state === 'running') {
                     return `${await detailOf(done, 5)}\n（已等 ${formatDuration(limit)}，仍未结束；别干等长任务 —— 去做别的，结束会通知你）`;
                 }
-                return detailOf(done ?? info, lines ?? 10);
+                return detailOf(done ?? live, lines ?? 10);
+            }
+            const info = await registry.getAny(id);
+            if (!info || !visible(info)) {
+                return `[没有这个后台进程] ${id}（只认${scope}起的；job list 看现有（重启前的遗留记录也在里面））`;
             }
             return detailOf(info, lines ?? (action === 'output' ? 40 : 10));
         },

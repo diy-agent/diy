@@ -12,7 +12,7 @@
 import type { JobNotice } from './types';
 import type { TimelinePart } from './timeline';
 
-export type JobState = 'running' | 'exited' | 'killed' | 'failed';
+export type JobState = 'running' | 'exited' | 'killed' | 'failed' | 'lost';
 
 /** `job list` 的一行 */
 export interface JobRow {
@@ -65,7 +65,7 @@ export function stripAnsi(text: string): string {
     return text.replace(ANSI, '');
 }
 
-const STATES: readonly JobState[] = ['running', 'exited', 'killed', 'failed'];
+const STATES: readonly JobState[] = ['running', 'exited', 'killed', 'failed', 'lost'];
 
 /** 与 `run-status.ts` 的 `stateLabel` 同一张表（那边改文案，这里跟着改） */
 const LABELS: Record<JobState, string> = {
@@ -73,6 +73,7 @@ const LABELS: Record<JobState, string> = {
     exited: '已结束',
     killed: '已被杀',
     failed: '启动失败',
+    lost: '已失联',
 };
 
 function isState(value: unknown): value is JobState {

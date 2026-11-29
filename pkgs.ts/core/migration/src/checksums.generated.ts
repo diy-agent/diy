@@ -9,22 +9,26 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
-    'delivery-states': '5c039d23214a4bc9', /* 021-delivery-states.ts */
-    'delivery-text': '77230b31282b2984', /* 022-delivery-text.ts */
+    'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
+    'delivery-text': '77230b31282b2984', /* 026-delivery-text.ts */
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
     'drop-unit-deps': 'a97cc4421d67ad3e', /* 012-drop-unit-deps.ts */
     'drop-unit-step': '383e1b26dabdd330', /* 019-drop-unit-step.ts */
     'entity-bots': 'a9227911adc43f70', /* 004-entity-bots.ts */
     'fold-bots': 'c2da4d530e84a40c', /* 014-fold-bots.ts */
+    'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */
     'legacy-journal': '7d3603fb5ed0f719', /* 015-legacy-journal.ts */
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
+    'offload-tool-outputs': '351bacd7c29e61ca', /* 021-offload-tool-outputs.ts */
     'prune-room-members': '9437232aa7db0000', /* 017-prune-room-members.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
+    'session-storage': 'f68da89bcb555497', /* 024-session-storage.ts */
     'task-units-kind': 'e697d0ea1d3cfc9d', /* 018-task-units-kind.ts */
     'task-units-parent': '81bbcde0e6a6c803', /* 011-task-units-parent.ts */
+    'tasks-pinned-at': '35ac03f301c8ebc9', /* 023-tasks-pinned-at.ts */
     'tasks-updated-at': 'e6175f278d22dfe8', /* 010-tasks-updated-at.ts */
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
 };

@@ -166,12 +166,15 @@ function Host() {
     const isSettings = address.page === SETTINGS_PAGE;
 
     /** 在设置页时 `useSelectedRoom()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
-    const lastRoomId = useRef<string>('');
+    // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
+    // 正是 React Compiler 报的 `Cannot access refs during render` —— 而且 ref 变了不触发重渲染，
+    // 「进设置页 → 齿轮返回」会拿到上一次渲染时的旧房间。state 的这次额外渲染只在切房间时发生。
+    const [lastRoomId, setLastRoomId] = useState<string>('');
     const roomId = room?.id;
     useEffect(() => {
-        if (roomId !== undefined) lastRoomId.current = roomId;
+        if (roomId !== undefined) setLastRoomId(roomId);
     }, [roomId]);
-    const backTo = rooms.find((item) => item.id === lastRoomId.current) ?? rooms[0];
+    const backTo = rooms.find((item) => item.id === lastRoomId) ?? rooms[0];
 
     // 导航的开关提到了壳这一层：标题栏左端要放它的按钮，而标题栏是整宽的一条
     const [open, setOpen] = useState(loadNavOpen);

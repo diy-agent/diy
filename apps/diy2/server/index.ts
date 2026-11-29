@@ -14,6 +14,7 @@
 import { createServer } from 'node:http';
 
 import { createDiy2App } from './app';
+import { resumeIfEnabled, resumeNotice } from './resume';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
@@ -120,7 +121,8 @@ const migrator = migration.pending
           info: infoOf,
           onDone: async () => {
               app = await createDiy2App({ config, port: portOf });
-              void app.resume();
+              const started = app;
+              resumeIfEnabled(config, () => started.resume());
           },
       })
     : null;
@@ -197,7 +199,12 @@ await announce(config, port);
 // 重活再慢慢做」—— 用户在 UI 里看到的是实例已经可用，而不是一屏启动期错误日志。
 // 后台跑、不 await：它是串行背景活（可能跑很久），启动不等它
 // （迁移态没有 app：等迁完在 onDone 里 resume）
-void app?.resume();
+// **沙箱不续跑**：数据根不是真生产（lab / test / --home 沙箱）时缺省 off，
+// 否则生产库副本里的未投递消息会被这边再跑一遍（见 config.ts::resolveResume）。
+const started = app;
+const notice = resumeNotice(config);
+if (notice !== null) boot.info(notice);
+resumeIfEnabled(config, started === null ? undefined : () => started.resume());
 
 const shutdown = (signal: string): void => {
     boot.info(`${signal} → 关闭`);

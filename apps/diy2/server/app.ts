@@ -16,12 +16,17 @@ import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { createStaticHandler, type StaticHandler } from './static';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
+import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
+import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
+import { serveToolOutput } from './tool-output-read';
+import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
 import { openLog } from './log';
 
@@ -33,7 +38,7 @@ import {
     modelProviders,
     newEntityId,
     openStore,
-    snapshotPath,
+    snapshotAvailable,
     sourceQuotesOf,
     unitBoard,
     unitsContextText,
@@ -52,6 +57,7 @@ import {
 import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { METHOD_DESC, diy2Api } from '@diy-agent/protocol';
+import { refreshSnapshot as pullModelsSnapshot, runtimeSnapshotAge, startSnapshotRefresh } from '@diy-agent/models-dev-snapshot';
 import { botOfProfile, botStateOf, membersOfType, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
@@ -108,7 +114,7 @@ function modelConfigView(): ModelConfigSnapshot {
     return {
         home: config.home,
         modelConfigPath: config.modelConfigPath,
-        snapshotMissing: !existsSync(snapshotPath(config.home)), // sync-io-ok: 同步自报「快照在不在」，只判文件存在与否
+        snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 用户文件或包内快照，任一在就算有
         ...(defaultModelKey === undefined ? {} : { defaultModelKey }),
         providers: availableProviders(config.home).map((provider) => ({
             id: provider.providerId,
@@ -179,6 +185,10 @@ let serveStatic: StaticHandler | undefined;
 let info: () => Diy2AppInfo;
 /** 事件循环延迟监控（./loop-lag）：`/api/metrics` 读它，close 时停 */
 let lagMonitor: LoopLagMonitor | undefined;
+/** 卡顿期间的 CPU profile（./profile-watch）：只在有 lag 时落盘，close 时停 */
+let cpuProfileWatch: CpuProfileWatch | undefined;
+/** 目录快照定时刷新（./models-dev）：关服时停 */
+let stopSnapshotRefresh: (() => void) | undefined;
 
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
@@ -438,8 +448,8 @@ function roomTitleOf(room: Room): string {
  * 角色是类型级的，所以这里只建「每类默认席位」，不建「每容器一个 bot」——
  * 老库的 35 个 bot 已由 db.ts 的 migrateBots 折成角色，不会走到这里。
  */
-function seed(): void {
-    if (store.listBotProfiles().length === 0) {
+async function seed(): Promise<void> {
+    if (timed('seed.listProfiles', () => store.listBotProfiles(), 20).length === 0) {
         newRole({
             type: 'project',
             name: '主程',
@@ -481,7 +491,7 @@ function seed(): void {
     }
 
     // 1) 落库的容器优先：运行时新建的项目/任务，重启后原样回来
-    for (const room of store.listRooms()) {
+    for (const room of timed('seed.listRooms', () => store.listRooms(), 20)) {
         // 成员是派生的，库里的 room_members 只是历史（实体级覆盖留到以后）
         const derived = membersOf(room.type);
         const index = specs.findIndex((spec) => spec.id === room.id);
@@ -499,11 +509,30 @@ function seed(): void {
     }
 
     for (const spec of specs) {
-        store.saveRoom(spec);
-        // room_members 不是成员真源（成员是派生的），但它会被读：老库里留着「每个容器一个
-        // bot」的陈旧行，指向已被合并掉的 id。启动时用派生结果盖写一遍，让这张表与派生一致。
-        store.setMembers(spec.id, spec.members);
-        actorOf(spec).recover();
+        // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
+        // 房间数有限（十几个），label 带 id 不会造成高基数。
+        timed(`seed.room[${spec.id}]`, () => {
+            store.saveRoom(spec);
+            // room_members 不是成员真源（成员是派生的），但它会被读：老库里留着「每个容器一个
+            // bot」的陈旧行，指向已被合并掉的 id。启动时用派生结果盖写一遍，让这张表与派生一致。
+            store.setMembers(spec.id, spec.members);
+            // 构造 RoomActor：建 RoomLog 并读该房间历史，是每个房间的主要开销
+            actorOf(spec);
+        }, 20);
+        // 这里**不再**调 `actorOf(spec).recover()`（2026-11-29）：`recover()` 一进就 `await post()`
+        // → 立刻发 LLM 请求，并不是「只把待投递排上」。它在装配期点火，等于把 ##554 的
+        // 「门先打开、重活后做」反过来，而且绕过了续跑开关（`--resume off`）。
+        // 续跑只有一条路：入口在 listen 之后调 `app.resume()`（见 server/resume.ts）。
+        // 每个房间之间让出一次事件循环（2026-11-28，账本 lag-boot）。
+        //
+        // 同一真库副本（46024 条 / 150MB）、同一台机器上的 before/after：
+        //   · 改之前：一次 `[diy2:lag] 事件循环卡了 2605ms（cpuRatio=76%）` —— 这 2.6 秒里
+        //     探活 / 监控 / 所有定时器一起停摆，而且日志答不出是哪一段。
+        //   · 改之后：**没有 lag 行**；装配汇总说清 `seed=3896ms` 占 99%，各房间块都 < 500ms。
+        // 总耗时没变小（每个房间的历史都得读），变的是**最长一次连续阻塞**。
+        // 此刻还没 listen，没有请求会撞进半装配状态，让出是安全的。
+        // 注：若单个房间的 RoomActor 构造本身就超阈值，要再切得动 entity-runtime 的构造路径，另算。
+        await new Promise<void>((resolve) => setImmediate(resolve));
     }
 }
 
@@ -684,6 +713,10 @@ const HISTORY_LIMIT = 400;
 
 const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 roomId / botId，绝不进指标。
+    // 用 finish 而不是 try/finally：SSE 是长连接，只有 finish 才是「真的答完了」。
+    const started = performance.now();
+    res.once('finish', () => recordHttpRequest(httpRouteOf(url.pathname), res.statusCode, (performance.now() - started) / 1000));
 
     try {
         // GET /api/info —— 实例自报身份（探活判据：`app` + `home`）。端口/pid 都是缓存，
@@ -706,6 +739,43 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         // 而 lag 是排障用的低频读，混进去只会让探活回包变大。
         if (req.method === 'GET' && url.pathname === '/api/metrics') {
             json(res, 200, { lag: lagMonitor?.snapshot() ?? null });
+            return;
+        }
+
+        // GET /api/tool-output?call=<itemId> —— 外置工具输出的**原文**。
+        //
+        // 为什么必须经过库：调用方只给条目 id（`tool-<toolCallId>`，全局唯一），路径从
+        // item 里的 `data.output.ref` 取 —— **绝不接受调用方传路径**，否则客户端能枚举
+        // `runs/tool/` 下任何文件（含别的房间的输出）。路径安全 + Range + HEAD 都在
+        // `./tool-output-read`；这里只做「id → ref」这一步。
+        if (req.method === 'GET' || req.method === 'HEAD') {
+            if (url.pathname === '/api/tool-output') {
+                const itemId = url.searchParams.get('call') ?? '';
+                const found =
+                    itemId === '' ? undefined : store.itemsByIds([itemId]).find((entry) => entry.type === 'tool');
+                if (found === undefined || found.type !== 'tool' || found.data.output === undefined) {
+                    json(res, 404, { error: '没有这条外置输出（或它不在库外）' });
+                    return;
+                }
+                await serveToolOutput({ home: config.home, req, res, ref: found.data.output.ref });
+                return;
+            }
+        }
+
+        // GET /metrics —— Prometheus 文本（VictoriaMetrics / promtop / 外部监控读它）。
+        // 与 /api/metrics 同源，但多给累计 counter 与进程/机器水位；UI 人读仍用 /api/metrics。
+        if (req.method === 'GET' && url.pathname === '/metrics') {
+            const text = renderPrometheus(lagMonitor, {
+                home: config.home,
+                launch: config.launch,
+                env: config.env,
+                dbPath: config.dbPath,
+            });
+            res.writeHead(200, {
+                'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+                'cache-control': 'no-store',
+            });
+            res.end(text);
             return;
         }
 
@@ -780,12 +850,61 @@ export async function createDiy2App(opts: {
     // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
     // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
     // 拿到上一轮的旧壳子 —— 那种 bug 只能靠肉眼分辨「为什么改了 UI 没变」。
-    serveStatic = await createStaticHandler(opts.webDir === null ? undefined : (opts.webDir ?? config.webDir));
+    /**
+     * 装配分段计时（启动只发生一次，所以**每段都记**，不像 `timed` 只记超阈值的）。
+     *
+     * 为什么需要它（2026-11-28，账本 lag-boot）：用户报的 5875ms 卡顿，日志里
+     * `[diy2:lag]` 行早于 `[diy2:boot]` 行 —— 卡在装配期，但装配里同步重活有好几处
+     * （openStore 的迁移+全库自检、seed 的全房间重写），光看 lag 行只能证明「卡了」，
+     * 答不出「哪一段卡的」。这里逐段计时，装配结束打一行汇总，同时进 op 指标
+     * （`op="boot.<阶段>"`），vmui 上能看历史趋势。
+     */
+    const bootTimings: Array<{ stage: string; ms: number }> = [];
+    const bootStage = <T>(stage: string, fn: () => T): T => {
+        const started = performance.now();
+        try {
+            return fn();
+        } finally {
+            const ms = performance.now() - started;
+            bootTimings.push({ stage, ms });
+            recordDuration('diy2_op_duration_seconds', [`boot.${stage}`], ms / 1000);
+        }
+    };
+    const bootStageAsync = async <T>(stage: string, fn: () => Promise<T>): Promise<T> => {
+        const started = performance.now();
+        try {
+            return await fn();
+        } finally {
+            const ms = performance.now() - started;
+            bootTimings.push({ stage, ms });
+            recordDuration('diy2_op_duration_seconds', [`boot.${stage}`], ms / 1000);
+        }
+    };
+
+    serveStatic = await bootStageAsync('static', () =>
+        createStaticHandler(opts.webDir === null ? undefined : (opts.webDir ?? config.webDir)),
+    );
     // 事件循环延迟监控（./loop-lag）：从装配开始记，`/api/metrics` 读快照。
     // 重复装配（测试 / dev 重建）先把上一个停掉，不然会留两个采样器。
     // 日志出口走 appLog（本进程不直接碰 console，见 ./log）。
     lagMonitor?.stop();
-    lagMonitor = startLoopLag({ log: (line) => log.warn(line) });
+    void cpuProfileWatch?.stop();
+    // 卡顿归因（./profile-watch）：低采样 profiler 常开，只有 loop-lag 报过卡才把这一段
+    // 落成 `.cpuprofile`。`DIY2_CPU_PROFILE=0` 可关（例如省 CPU 的压测）。
+    cpuProfileWatch =
+        process.env['DIY2_CPU_PROFILE'] === '0'
+            ? undefined
+            : startCpuProfileWatch({
+                  dir: join(config.home, 'log', 'profile'),
+                  log: (line) => log.warn(line),
+              });
+    lagMonitor = startLoopLag({
+        log: (line) => log.warn(line),
+        onLag: (lagMs, meta) => cpuProfileWatch?.markLag(lagMs, meta.cpuRatio),
+    });
+    // 目录快照定时刷新：启动先拉一次（ETag 命中很便宜），之后每 6 小时；关服时停
+    stopSnapshotRefresh?.();
+    stopSnapshotRefresh = startSnapshotRefresh(config.home);
     configureSlowLog((line) => log.warn(line));
     rooms = new Map();
     subscribers = new Map();
@@ -793,7 +912,7 @@ export async function createDiy2App(opts: {
     lastActivityKey = '';
 
     await mkdir(config.home, { recursive: true });
-    store = openStore(config.dbPath);
+    store = bootStage('openStore', () => openStore(config.dbPath));
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
      *
@@ -808,7 +927,7 @@ export async function createDiy2App(opts: {
 
     // 作业账本要在 `seed()` / 首个房间之前建好：`actorOf` 装配工具时要用它。
     // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
-    jobs = createJobRegistry({
+    jobs = bootStage('jobs', () => createJobRegistry({
         rootDir: join(config.home, 'log', 'job', 'runs'),
         // 作业起停也要推活动：作业不属于任何房间流，标题栏那颗「作业 N」靠它亮
         onChange: () => broadcastActivity(),
@@ -823,13 +942,13 @@ export async function createDiy2App(opts: {
             }
             return actor.notifyJobDone(owner, event);
         },
-    });
+    }));
 
-    seed();
+    await bootStageAsync('seed', seed);
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<roomId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
-    const prunedDialogs = store.pruneDraftOwners('dlg:', Date.now() - DIALOG_DRAFT_TTL);
+    const prunedDialogs = bootStage('pruneDrafts', () => store.pruneDraftOwners('dlg:', Date.now() - DIALOG_DRAFT_TTL));
     if (prunedDialogs > 0) log.info('清掉过期对话框草稿', { count: prunedDialogs });
 
     /**
@@ -1349,6 +1468,12 @@ export async function createDiy2App(opts: {
              * 服务端发不出去」就是这么来的。回包永不含 key 值（账号只有名字与填没填）。
              */
             models: {
+                // 配置页的「拉取最新目录」按钮：拉完回整页配置 + 这次的结果，界面一次刷新到位
+                refreshSnapshot: async () => ({
+                    ...modelConfigView(),
+                    refresh: await pullModelsSnapshot(config.home),
+                    snapshotAge: runtimeSnapshotAge(config.home),
+                }),
                 // `configured` / `snapshotMissing` 不是兼容字段，是**状态**：没有 model.yaml 的
                 // 实例是一个明确形态（模型面不可用），界面顶部据此挂横幅 —— 不靠「目录恰好是空的」去猜。
                 list: async () => ({
@@ -1356,7 +1481,7 @@ export async function createDiy2App(opts: {
                     defaultModelKey: defaultModelKeyOf(),
                     configured: existsSync(config.modelConfigPath), // sync-io-ok: 模型配置状态自报，只判文件存在与否；与启动期 modelConfigHint 同源
                     modelConfigPath: config.modelConfigPath,
-                    snapshotMissing: !existsSync(snapshotPath(config.home)), // sync-io-ok: 同上，判断目录快照在不在
+                    snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 同上，用户文件或包内快照任一在
                 }),
                 // ── 配置页（写侧）──────────────────────────────────────────
                 //
@@ -1547,7 +1672,8 @@ export async function createDiy2App(opts: {
                 },
             },
         };
-        server.use({ prefix: 'diy2', api: diy2Api, handlers });
+        // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 roomId / botId（无高基数）
+        server.use({ prefix: 'diy2', api: diy2Api, handlers: wrapHandlers(handlers) });
     };
 
     // ── 进程内的第二份命令面：给 `run_code` 用 ──
@@ -1590,12 +1716,25 @@ export async function createDiy2App(opts: {
     });
 
     const close = (): void => {
+        stopSnapshotRefresh?.();
+        stopSnapshotRefresh = undefined;
         lagMonitor?.stop();
         lagMonitor = undefined;
+        void cpuProfileWatch?.stop();
+        cpuProfileWatch = undefined;
         rpc.close();
         subscribers.clear();
         activitySinks.clear();
     };
+
+    // 装配汇总：一行说清各段耗时（以及总计）。卡顿排查第一眼就看这行。
+    const totalMs = bootTimings.reduce((sum, item) => sum + item.ms, 0);
+    const detail = bootTimings.map((item) => `${item.stage}=${Math.round(item.ms)}ms`).join(' ');
+    log.warn(`[diy2:boot] 装配完成 total=${Math.round(totalMs)}ms | ${detail}`);
+    const slowest = bootTimings.reduce((a, b) => (a.ms >= b.ms ? a : b), { stage: 'none', ms: 0 });
+    if (slowest.ms >= 500) {
+        log.warn(`[diy2:boot] 启动卡顿主因：${slowest.stage}（${Math.round(slowest.ms)}ms）`);
+    }
 
     return { handle, resume, handleUpgrade: rpc.handleUpgrade, rpcStreams: rpc.streams, info, close };
 }

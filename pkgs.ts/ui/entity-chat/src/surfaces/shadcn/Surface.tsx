@@ -40,6 +40,7 @@ import {
     type MentionCandidate,
     type TimelineEntry,
     type TimelinePart,
+    type ToolOutputRef,
 } from '@diy-agent/chat-core';
 
 import {
@@ -163,6 +164,17 @@ function outputOf(result: unknown): { label: string; text: string; failed: boole
     if (typeof result === 'string') return result === '' ? undefined : { label: '输出', text: result, failed: false };
     if (typeof result !== 'object') return { label: '输出', text: String(result), failed: false };
     const record = result as Record<string, unknown>;
+    // ai-sdk 的 content 结果（`{type:'content', value:[text, file…]}`）：只把 text part 拼成
+    // 可读正文。文件 part 已被 scrub 成一行说明、附件另由工具卡片画出来 —— 整段 JSON 没有
+    // 信息量（用户 2026-11-27 报「tool 显示的是一坨 json」）。
+    if (record.type === 'content' && Array.isArray(record.value)) {
+        const text = (record.value as Array<{ type?: string; text?: unknown }>)
+            .filter((part) => part.type === 'text' && typeof part.text === 'string')
+            .map((part) => String(part.text))
+            .join('\n')
+            .trim();
+        return text === '' ? undefined : { label: '输出', text, failed: false };
+    }
     const stdout = typeof record.stdout === 'string' ? record.stdout : undefined;
     const stderr = typeof record.stderr === 'string' ? record.stderr : undefined;
     const error = typeof record.error === 'string' ? record.error : undefined;
@@ -178,6 +190,23 @@ function outputOf(result: unknown): { label: string; text: string; failed: boole
     return { label: error !== undefined ? '错误' : '输出', text: parts.join('\n\n'), failed: error !== undefined };
 }
 
+/**
+ * 正文落在库外的输出：用头尾预览画，标题写清「有多长、在哪」——
+ * 不把 31MB 拉进浏览器，也不让用户以为「没输出」（2026-11-28）。
+ */
+function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: string; failed: boolean } | undefined {
+    if (output === undefined) return undefined;
+    const size =
+        output.bytes >= 1024 * 1024
+            ? `${(output.bytes / 1048576).toFixed(1)}MB`
+            : `${Math.max(1, Math.round(output.bytes / 1024))}KB`;
+    const text =
+        output.preview.tail === ''
+            ? output.preview.head
+            : `${output.preview.head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
+    return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行 · 全文在 ${output.ref}`, text, failed: false };
+}
+
 function stringify(value: unknown): string {
     try {
         return JSON.stringify(value, null, 2) ?? String(value);
@@ -186,11 +215,11 @@ function stringify(value: unknown): string {
     }
 }
 
-function ToolGroup({ tools, live }: { tools: Array<TimelinePart & { kind: 'tool' }>; live?: boolean }) {
+function ToolGroup({ tools, live, roomId }: { tools: Array<TimelinePart & { kind: 'tool' }>; live?: boolean; roomId?: string }) {
     const [open, setOpen] = React.useState(false);
     if (tools.length === 1) {
         const tool = tools[0]!;
-        return <ToolRow tool={tool} live={live === true} />;
+        return <ToolRow tool={tool} live={live === true} roomId={roomId} />;
     }
     // 官方 ai-elements 的 Chain of Thought 形状：`TraceCollapsible` 的 trigger 是一行摘要
     // （"Researched in 3 steps"），展开体是同样用 `Trace` 排的一串 `TraceLine`。
@@ -218,7 +247,7 @@ function ToolGroup({ tools, live }: { tools: Array<TimelinePart & { kind: 'tool'
                 <TraceCollapsibleContent>
                     <div className="mt-1 border-l border-border pl-3">
                         {tools.map((tool) => (
-                            <ToolRow key={tool.id} tool={tool} live={live === true} />
+                            <ToolRow key={tool.id} tool={tool} live={live === true} roomId={roomId} />
                         ))}
                     </div>
                 </TraceCollapsibleContent>
@@ -227,7 +256,7 @@ function ToolGroup({ tools, live }: { tools: Array<TimelinePart & { kind: 'tool'
     );
 }
 
-function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' }; live: boolean }) {
+function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }; live: boolean; roomId?: string }) {
     // 后台作业（job / bash background）单独成卡：普通工具行只剩 name + target，而用户要看的
     // 是 run id / 状态 / 退出码 / 输出（判据在 chat-core 的 `jobOf`）
     const job = jobOf(tool);
@@ -236,6 +265,11 @@ function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' }; live: 
     const target = toolTargetOf(tool);
     const status = TOOL_STATUS[tool.state];
     const failed = status === 'error';
+    // 工具产出的图（view_image 看过的）：像人贴的图那样画出来，让人看得见 bot 看的是什么。
+    // 有图时默认展开，否则藏在折叠里跟没显示一样。
+    const refs = tool.attachments;
+    const hasAttachments = refs !== undefined && refs.length > 0;
+    const readAttachment = roomId === undefined ? undefined : conversationOf(roomId).readAttachment;
     // 入参 / 输出按**工具的已知形状**渲染，而不是一律 `JSON.stringify`：
     // 用户 2026-11-27：「tool 显示的是纯 json，有更好的显示组件吗」。`{"command":"pwd"}`
     // 这层括号是数据结构的痕迹，不是他关心的东西 —— 他要看的是「跑了什么、输出了什么」。
@@ -243,7 +277,8 @@ function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' }; live: 
     const input = inputOf(tool.args);
     // 失败原因排在输出前面：坏入参的工具**根本没有 result**，这时「为什么失败」就是全部正文
     const failure = tool.error === undefined ? undefined : { label: '错误', text: tool.error.message, failed: true };
-    const output = failure ?? outputOf(tool.result);
+    // 两条判据：`output` = 正文在库外（超 64KB）；否则用 `result`（小输出 / 老数据）
+    const output = failure ?? offloadedOf(tool.output) ?? outputOf(tool.result);
     // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
     const title =
@@ -263,15 +298,21 @@ function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' }; live: 
 
     // 没有 args / result 就没什么可展开的 —— 保持纯一行（官方也是这个规则：
     // 「a plain TraceLine while it runs, a TraceCollapsible once its output arrives」）
-    if (input === undefined && output === undefined) {
+    if (input === undefined && output === undefined && !hasAttachments) {
         return <Trace className={`my-1 ${failed ? 'text-destructive' : ''}`}>{head}</Trace>;
     }
 
     return (
         <Trace className={`my-1 ${failed ? 'text-destructive' : ''}`}>
-            <TraceCollapsible defaultOpen={failed}>
+            <TraceCollapsible defaultOpen={failed || hasAttachments}>
                 <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
+                    {hasAttachments && (
+                        <MessageAttachments
+                            refs={refs}
+                            {...(readAttachment === undefined ? {} : { read: readAttachment })}
+                        />
+                    )}
                     {input !== undefined && (
                         <CodeBlock size="sm" className="mb-1.5">
                             <CodeBlockHeader>
@@ -286,6 +327,19 @@ function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' }; live: 
                         <CodeBlock size="sm" variant={failed || output.failed ? 'destructive' : 'default'}>
                             <CodeBlockHeader>
                                 <CodeBlockTitle>{output.label}</CodeBlockTitle>
+                                {/* 正文在库外时给一个直取原文的入口：31MB 不往 React state 里拉，
+                                    交给浏览器原生处理（端点支持 Range）。用 <a target=_blank> 而不是
+                                    fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。 */}
+                                {tool.output !== undefined && (
+                                    <a
+                                        className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
+                                        href={`/api/tool-output?call=${encodeURIComponent(tool.id)}`}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        查看完整输出
+                                    </a>
+                                )}
                             </CodeBlockHeader>
                             <CodeBlockContent wrap className="max-h-64">
                                 {output.text}
@@ -340,7 +394,7 @@ function RunsView({ runs, roomId, live }: { runs: Run[]; roomId: string; live?: 
                     );
                 if (run.kind === 'text')
                     return <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />;
-                return <ToolGroup key={`c${index}`} tools={run.tools} live={live === true} />;
+                return <ToolGroup key={`c${index}`} tools={run.tools} live={live === true} roomId={roomId} />;
             })}
         </>
     );
@@ -529,12 +583,8 @@ const MessageList = React.memo(function MessageList({
             {entries.map((entry) => (
                 // 最后一条用户消息当锚点：新问题落在顶部、回复在它下面流式长出
                 <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
-                    {/* content-visibility：离开视口的条目跳过布局/绘制 */}
                     {/* data-message-id：账本条目上的「来自哪句话」靠它滚过来（见 askJump.ts::jumpToMessage） */}
-                    <div
-                        data-message-id={entry.key}
-                        style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 200px' }}
-                    >
+                    <div data-message-id={entry.key}>
                         <EntryView entry={entry} roomId={roomId} {...(onStopBot === undefined ? {} : { onStopBot })} />
                     </div>
                 </MessageScrollerItem>

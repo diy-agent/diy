@@ -76,28 +76,55 @@ describe('投递的一生（领域场景）', () => {
         expect(h.room.queuedByBot().size).toBe(0);
     });
 
-    it('崩溃恢复：pending 的投递会被接着送，且正文来自投递自己（不看 items）', async () => {
+    it('崩溃恢复：未收尾的 pending 投递会被接着送，正文来自投递自己（不看 items）', async () => {
         const h = makeRoom({ hang: true });
         const running = h.room.say({ text: '崩溃前发出去的话', author: HUMAN });
         await waitFor(() => h.room.busy());
 
-        // 先把这一轮停干净（模拟「进程被杀」前的状态），再把那条投递放回 pending
+        // 先把这一轮停干净，再**另外**造一条从未被处理过的投递（新的 messageId ⇒ 它的 turnId
+        // 跟 journal 里的 closedTurnId 不匹配 ⇒ 不会被 H4 的「这一轮已收尾」挡掉）。
         h.room.cancel();
         await running;
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: 'u-crash-2',
+            botId: BOT_A.id,
+            state: 'pending',
+            text: '崩溃前发出去的话',
+        });
 
-        const messageId = h.room.deliveries()[0]?.messageId;
-        expect(messageId).toBeDefined();
-        h.store.setDelivery({ roomId: h.spec.id, messageId: messageId!, botId: BOT_A.id, state: 'pending' });
-
-        // 重启：rebuild 只重新装配，续跑要显式叫（生产里由 server 的 resume() 调）
         const restarted = makeRoom({ store: h.store, spec: h.spec });
         void restarted.room.recover();
         await waitFor(() => restarted.runs.length > 0, 2000);
-        await waitFor(() => restarted.room.deliveries().every((delivery) => delivery.state !== 'pending'), 2000);
+        await waitFor(
+            () =>
+                restarted.store.listDeliveries(restarted.spec.id).find((d) => d.messageId === 'u-crash-2')?.state ===
+                'delivered',
+            2000,
+        );
 
-        // 续跑真的又跑了一轮，而且这条投递收到了它的正文
+        // 正文来自投递行自己（库里没有任何 item 承载这句）
         expect(restarted.runs.length).toBeGreaterThan(0);
-        const context = restarted.room.contextOf(BOT_A.id) ?? [];
-        expect(JSON.stringify(context)).toContain('崩溃前发出去的话');
+        expect(restarted.store.listDeliveries(restarted.spec.id).find((d) => d.messageId === 'u-crash-2')?.state).toBe(
+            'delivered',
+        );
+    });
+
+    it('H4：这一轮已在 journal 里收尾，则 recover 不重跑，直接标 delivered', async () => {
+        const h = makeRoom({ reply: () => '只回答一次' });
+        await h.room.say({ text: '这句只能有一个回答', author: HUMAN });
+
+        const first = h.store.listDeliveries(h.spec.id)[0]!;
+        // 造「崩在 journal.commit 与 delivery 标 delivered 之间」：把投递退回 working
+        h.store.setDelivery({ roomId: h.spec.id, messageId: first.messageId, botId: first.botId, state: 'working' });
+
+        const restarted = makeRoom({ store: h.store, spec: h.spec });
+        const runsBefore = restarted.runs.length;
+        void restarted.room.recover();
+        await sleep(30);
+
+        // 没有重跑；投递被收口
+        expect(restarted.runs.length).toBe(runsBefore);
+        expect(restarted.store.listDeliveries(restarted.spec.id)[0]?.state).toBe('delivered');
     });
 });

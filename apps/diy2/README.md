@@ -63,7 +63,7 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
          （生产 5192，其余 0；生产不拿记录当监听端口，只拿它当**探活候选**）
 环境     --mode          （缺省由入口定：生产入口 production、dev 入口 development、测试 test）
 入口名   --launch        （缺省由环境推：prod / lab / test）
-其它     --name / --tools / --compact-keep / --compact-chars / --web-dir
+其它     --name / --tools / --resume / --compact-keep / --compact-chars / --web-dir
 模型      <home>/model.yaml（**只有这一份**：不读 --model-config、不回落 ~/.diy/model.yaml）
 注册表   DIY_INSTANCE_REGISTRY / DIY_DEV_HOME（目录位置，不是运行配置；测试隔离用）
 ```
@@ -77,6 +77,9 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 - **非生产拒绝生产数据根**：`--home ~/.diy2` 在 dev 入口直接报错（`--allow-prod-home` 才放行）。
   非生产也**不吃**记录里的 5192 —— 那会把生产门牌占住。
 - **非生产没给 `--home` → 报错退出**：不按 launch 推导（那条回落会把数据根放进产物树，`clean` 一跑就删库）。
+- **自动续跑（重投未投递消息）只给真生产**：`--resume auto|off`，缺省 = `mode=production` 且
+  `home=~/.diy2` 才 `auto`，lab / test / `--home` 沙箱一律 `off`。理由：沙箱的库常是**生产库副本**，
+  副本里带着 `deliveries(pending|working)`，一续跑就把同一件事再执行一遍（两头各改一遍同一个仓库）。
 
 实例在启动时**自报**到 `~/.diy/dev/apps/<pid>.json`（与 diy-app / workbench 同一张表，
 口径来自 `@diy-agent/dev-paths`）：dev 启动器、remote 发现、`./sha.sh list` 都读它。
@@ -176,11 +179,12 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
   留着它只为了让「实体级覆盖」有个落点，本期不写）
 - `entity_items`：消息 / 工具条目（展示用时间线）
 - `room_entries`：房间公共日志（进各角色上下文的那份）
-- `session_state`：每个 (房间, 角色) 的上下文快照 + `log_seq` 回放水位
+- `sessions/<room>__<bot>.jsonl`：**会话唯一真源**（增量日志 + 轮末 checkpoint；文件不在库里）
 - `deliveries`：每个 (message, 角色) 的投递状态（queued → delivering → delivered/failed）
 
 老库里的 `bots`（每个容器一个同名 bot）由启动时的 `migrateBots` 折成角色，旧表改名 `bots_v0`
-留档；会话键跟着改（`session_state.bot_id` → `bot_role_id`）。为什么这么折见
+留档；会话文件也按 `from → to` 改名。旧的 `session_state.entries` / `sessions/*.json` 由
+`migrateLegacySessionState` 一次性迁到 `.jsonl` 后删表。为什么这么折见
 `docs/plans/2026-11-24-bot-role.md`。
 
 聊天走真实模型，模型数据**只来自本数据根**的 `<home>/model.yaml`（+ `<home>/providers.custom.yaml`

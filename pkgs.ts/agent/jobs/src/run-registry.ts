@@ -10,8 +10,14 @@
 // 等 job 完成时插话激活。」后又订正：「proc 改为 run，因为长时间 job 不一定是进程，
 // 可能是我们的一个 **js 进程内任务**。」
 //
+// ⚠️ 2026-11-29 补充（用户原话「那这个日志机制就不符合需求了」）：**内存真源不恢复**
+// 这条没变；但重启后 `listPersisted()` 会回读磁盘上**没有 `done.json`** 的 `meta.json`，
+// 以 `lost` 状态列出来 —— 起因是一个 lab 后台进程活过了宿主重启，模型却完全不知道
+// 「是我起的」。回读只给看 / 读输出，**不接管、不 kill、不发通知**。
+//
 // 于是这里**刻意最小**：
 //   · 真源 = 内存里的 `Map`（app 退出即空；重启后不接管、不 reconcile、不写 jsonl）；
+//     ⚠️ 例外见上面：`listPersisted()` 只读回「没收尾的遗留记录」；
 //   · 叫 run 不叫 proc：`pid` 因此是**可选**的（**预留**：将来 js 进程内任务没有 pid）。
 //     现实约束要看清：目前唯一的登记入口（`spawn`）是**进程型**，
 //     没有任何代码会造出"无 pid 的 run"；`kill` 对无 pid 直接返回 false。
@@ -20,6 +26,7 @@
 //     （运行的产物，不是账本；要看就 tail 它，不额外维护"日志管理"）；
 //   · 落盘只有两样，都是为了「这条 run 自己说得清」：`meta.json`（谁起的、什么命令、
 //     从哪个 cwd、什么时候起）+ `out.log`。**没有历史账、没有保留策略、没有重放**。
+//     收尾另写 `done.json`（有它就不算「遗留」）。
 //   · 判活 = 我们持有 `ChildProcess` 的 `close` 事件（不需要 ps 轮询、不需要定时器）；
 //   · 收口 = 状态落到终态后，若这条 run 是某个任务的工具调用起的，**投一条插话**唤醒它。
 //
@@ -381,6 +388,31 @@ function newRunId(now: number): string {
     return `r-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+/** 排列表：活着的在前，同组按启动时间倒序。 */
+function byRunningThenNewest(a: RunInfo, b: RunInfo): number {
+    const ar = a.state === 'running' ? 0 : 1;
+    const br = b.state === 'running' ? 0 : 1;
+    if (ar !== br) return ar - br;
+    return b.startedAt - a.startedAt;
+}
+
+/** `meta.json` 的落盘形状（写一次就冻结；见 `writeMeta`）。外部文件，逐字段防御。 */
+interface PersistedMeta {
+    id?: unknown;
+    command?: unknown;
+    title?: unknown;
+    cwd?: unknown;
+    startedAt?: unknown;
+    pid?: unknown;
+    origin?: unknown;
+}
+
+function isRunOrigin(value: unknown): value is RunOrigin {
+    if (value === null || typeof value !== 'object') return false;
+    const origin = value as Record<string, unknown>;
+    return typeof origin['taskUri'] === 'string';
+}
+
 export class RunRegistry {
     private readonly runs = new Map<string, RunInfo>();
     private readonly children = new Map<string, ChildProcess>();
@@ -624,12 +656,90 @@ export class RunRegistry {
 
     /** 全部 run，**活着的在前**、同状态按启动时间倒序（最近起的先看）。 */
     list(): RunInfo[] {
-        return [...this.runs.values()].sort((a, b) => {
-            const ar = a.state === 'running' ? 0 : 1;
-            const br = b.state === 'running' ? 0 : 1;
-            if (ar !== br) return ar - br;
-            return b.startedAt - a.startedAt;
-        });
+        return [...this.runs.values()].sort(byRunningThenNewest);
+    }
+
+    /**
+     * 磁盘上**上次宿主遗留、没有收尾记录**的 run（`meta.json` 有、`done.json` 没有）。
+     *
+     * 为什么要它（2026-11-29 实证）：lab 起了个后台进程，宿主重启后内存表清空，
+     * 模型既收不到结束通知、`job list` 也看不见 —— 同一台机器上的孤儿进程就成了
+     * 「不是我起的」。落盘的 `meta.json` 本来就在，只是从来没被回读。
+     *
+     * 只列**没有 `done.json`** 的：有收尾记录的是正常历史，不属于「需要人看一眼」的孤儿。
+     * 这些条目没有进程句柄，只能看 / 读输出，**不能 kill**（状态 `lost`）。
+     */
+    async listPersisted(): Promise<RunInfo[]> {
+        const out: RunInfo[] = [];
+        for (const date of await this.dateDirs()) {
+            let ids: string[];
+            try {
+                ids = await readdir(join(this.rootDir, date));
+            } catch {
+                continue;
+            }
+            for (const id of ids) {
+                if (this.runs.has(id)) continue;
+                const info = await this.readPersisted(join(this.rootDir, date, id), id);
+                if (info !== undefined) out.push(info);
+            }
+        }
+        return out.sort(byRunningThenNewest);
+    }
+
+    /** 按 id 找一条磁盘遗留 run（找不到返回 undefined）。 */
+    async getPersisted(id: string): Promise<RunInfo | undefined> {
+        for (const date of await this.dateDirs()) {
+            const info = await this.readPersisted(join(this.rootDir, date, id), id);
+            if (info !== undefined) return info;
+        }
+        return undefined;
+    }
+
+    /** 内存里的优先；内存没有就回磁盘找（`job status` / `output` 对失联 run 仍可用）。 */
+    async getAny(id: string): Promise<RunInfo | undefined> {
+        return this.runs.get(id) ?? (await this.getPersisted(id));
+    }
+
+    private async dateDirs(): Promise<string[]> {
+        try {
+            return (await readdir(this.rootDir)).filter((name) => /^\d{4}-\d{2}-\d{2}$/.test(name));
+        } catch {
+            return [];
+        }
+    }
+
+    /** 读一条落盘 run；有 `done.json`（已收尾）或记录坏了 ⇒ undefined。 */
+    private async readPersisted(dir: string, id: string): Promise<RunInfo | undefined> {
+        let meta: PersistedMeta;
+        try {
+            meta = JSON.parse(await readFile(join(dir, 'meta.json'), 'utf8')) as PersistedMeta;
+        } catch {
+            return undefined;
+        }
+        // 有收尾记录 = 正常历史，不是孤儿
+        try {
+            await stat(join(dir, 'done.json'));
+            return undefined;
+        } catch {
+            /* 没有 done.json 才是我们要找的 */
+        }
+        if (meta === null || typeof meta !== 'object') return undefined;
+        const startedAt = typeof meta.startedAt === 'string' ? Date.parse(meta.startedAt) : Number.NaN;
+        if (Number.isNaN(startedAt)) return undefined;
+        const info: RunInfo = {
+            id: typeof meta.id === 'string' ? meta.id : id,
+            command: typeof meta.command === 'string' ? meta.command : '',
+            cwd: typeof meta.cwd === 'string' ? meta.cwd : '',
+            state: 'lost',
+            startedAt,
+            dir,
+            logPath: join(dir, 'out.log'),
+            ...(typeof meta.title === 'string' ? { title: meta.title } : {}),
+            ...(typeof meta.pid === 'number' ? { pid: meta.pid } : {}),
+            ...(isRunOrigin(meta.origin) ? { origin: meta.origin } : {}),
+        };
+        return info;
     }
 
     /** run 根进程 pid → runId（`ps` 扫描时把进程归到某条 run 名下；进程内任务没有 pid 故不在表里）。 */
@@ -653,6 +763,15 @@ export class RunRegistry {
         const info = this.runs.get(id);
         if (!info) return undefined;
         return tailOf(await this.readLogTail(info.logPath), lines, maxBytes);
+    }
+
+    /** 内存里的优先；没有就回磁盘（失联 run 的输出仍然可读）。 */
+    async tailAny(id: string, lines = 40, maxBytes?: number): Promise<TailResult | undefined> {
+        const info = this.runs.get(id);
+        if (info !== undefined) return this.tail(id, lines, maxBytes);
+        const persisted = await this.getPersisted(id);
+        if (persisted === undefined) return undefined;
+        return tailOf(await this.readLogTail(persisted.logPath), lines, maxBytes);
     }
 
     /** 输出文件当前字节数（表格里"输出"列；在跑时它一直在长）。读不到给 `undefined`。 */
@@ -864,7 +983,12 @@ export class RunRegistry {
             ...(info.exitCode === undefined ? {} : { exitCode: info.exitCode }),
             ...(info.signal === undefined ? {} : { signal: info.signal }),
             endedAt: localISOString(new Date(info.endedAt ?? this.now())),
-            notified: info.delivered !== false,
+            // 语义是「**有人收**」，不是「尝试过」——所以只认确定的 true。
+            // 原来是 `delivered !== false`，把「压根没通知」（静默模式：没有 taskUri 或宿主没挂
+            // notifier，delivered 只能是 undefined）也写成了 true（2026-11-28 实证：用户看着
+            // `notified:true` 排了半天「为什么没激发 bot」，而真问题是投递静默失败）。
+            // 内存里的 `info.notified`（「已尝试过」）是另一件事，不受影响。
+            notified: info.delivered === true,
             ...(info.error === undefined ? {} : { error: info.error }),
         };
         try {

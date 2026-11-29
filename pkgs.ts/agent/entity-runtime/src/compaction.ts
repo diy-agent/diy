@@ -45,8 +45,8 @@ export interface TranscriptEntry {
     /**
      * 这条消息带的附件（只存 ref，**不存字节**）。
      *
-     * 为什么不把图片 part 直接写进 `message`：transcript 会进快照落库（`saveSession`），
-     * 一张 2 MB 截图的 base64 会让 db 永久膨胀，而且每条历史都带一份。
+     * 为什么不把图片 part 直接写进 `message`：transcript 会进 `.jsonl` checkpoint，
+     * 一张 2 MB 截图的 base64 会让会话文件永久膨胀，而且每条历史都带一份。
      * 字节在组装 messages 时才读（见 `session-images.ts`）。
      */
     attachments?: readonly AttachmentRef[];

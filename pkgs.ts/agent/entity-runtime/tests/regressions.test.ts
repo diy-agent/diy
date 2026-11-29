@@ -23,7 +23,7 @@ describe('P0 回归', () => {
         const before = h.room.contextOf(BOT_A.id) ?? [];
         expect(countIn(before, '记住暗号 42')).toBe(1);
 
-        // 重启：同一份 sqlite，重新装配房间（会走 loadSession + 日志回放）
+        // 重启：同一份 store / 同一个内存日志，重新装配房间
         const restarted = h.rebuild();
         const after = restarted.room.contextOf(BOT_A.id) ?? [];
 
@@ -31,19 +31,43 @@ describe('P0 回归', () => {
         expect(countIn(after, '记住暗号 42')).toBe(1);
     });
 
-    it('A-old. 老库快照没有水位（log_seq = 0）时，重启也不重复', async () => {
-        const h = makeRoom({ reply: () => '收到' });
-        await h.room.say({ text: '记住暗号 43', author: HUMAN });
-        const before = h.room.contextOf(BOT_A.id) ?? [];
+    it('A2（H4）：轮已收尾、delivery 仍 delivering 时，recover 不重跑同一句', async () => {
+        const h = makeRoom({ reply: () => '只回答一次' });
+        await h.room.say({ text: '这句只能有一个回答', author: HUMAN });
 
-        // 模拟升级前的老行：log_seq 是列默认值 0（不是真水位）
-        const snapshot = h.store.loadSession(h.spec.id, BOT_A.id)!;
-        h.store.saveSession(h.spec.id, BOT_A.id, { ...snapshot, logSeq: 0 });
+        // 造出「崩在 journal.commit 与 delivery done 之间」的现场：
+        // 会话 checkpoint 里 closedTurnId 已经是这一轮，投递却还是 working。
+        const done = h.store.listDeliveries(h.spec.id)[0]!;
+        expect(done).toBeDefined();
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: done.messageId,
+            botId: done.botId,
+            state: 'working',
+        });
+        const delivery = h.store.pendingDeliveries(h.spec.id).find((item) => item.messageId === done.messageId)!;
+        expect(delivery.turnId).toBeDefined();
+        // 崩溃现场：turn_open 还在（room 还没来得及处理 turn.end）
+        h.store.openTurn(h.spec.id, {
+            botId: delivery.botId,
+            turn: delivery.turn ?? 0,
+            turnId: delivery.turnId!,
+            at: Date.now(),
+        });
 
         const restarted = h.rebuild();
-        const after = restarted.room.contextOf(BOT_A.id) ?? [];
-        expect(after).toHaveLength(before.length);
-        expect(countIn(after, '记住暗号 43')).toBe(1);
+        await restarted.room.recover();
+        await sleep(20);
+
+        // 没有新起一轮；投递被直接收口，未收尾标记也销掉
+        expect(restarted.runs).toHaveLength(0);
+        expect(restarted.store.openTurns(restarted.spec.id)).toHaveLength(0);
+        expect(
+            restarted.store.listDeliveries(restarted.spec.id).find((item) => item.messageId === done.messageId)
+                ?.state,
+        ).toBe('delivered');
+        // 原回答仍在上下文里，且只有一份
+        expect(countIn(restarted.room.contextOf(BOT_A.id) ?? [], '只回答一次')).toBe(1);
     });
 
     it('B. @ 点名的结论只进被点名者一次', async () => {
@@ -131,15 +155,13 @@ describe('P0 回归', () => {
         void h.room.say({ text: '第二轮：这句话不能被吞', author: HUMAN }).catch(() => undefined);
         await waitFor(() => h.room.busy());
 
-        // 在跑的当口压一次 ⇒ 触发落快照；旧写法会把水位推到房间末尾（含正在跑的那条）
+        // 在跑的当口压一次（压缩只改内存，不再落「轮中快照」；日志的真源是本轮 append）
         await h.room.compact(BOT_A.id, { keepTurns: 0 });
 
         const target = h.store
             .roomEntries(h.spec.id)
             .find((entry) => entry.kind === 'say' && entry.text === '第二轮：这句话不能被吞');
         expect(target).toBeDefined();
-        const saved = h.store.loadSession(h.spec.id, BOT_A.id)!;
-        expect(saved.logSeq).toBeLessThan(target!.seq);
 
         // 进程被杀（这里用重建房间等价）：第二轮仍在库里挂着“投递中”
         const restarted = h.rebuild();
@@ -152,7 +174,7 @@ describe('P0 回归', () => {
         h.room.cancel();
     });
 
-    it('G. 老库坏水位（已越过一条其实没读过的消息）时，恢复也不丢', async () => {
+    it('G. 消息已进公共日志、投递还没送到时重启：恢复后只出现一次', async () => {
         const h = makeRoom({ reply: () => '收到' });
         await h.room.say({ text: '第一句', author: HUMAN });
 
@@ -189,8 +211,6 @@ describe('P0 回归', () => {
             turn: 2,
             turnId: 'turn-legacy',
         });
-        const snapshot = h.store.loadSession(h.spec.id, BOT_A.id)!;
-        h.store.saveSession(h.spec.id, BOT_A.id, { ...snapshot, logSeq: 2 });
 
         const restarted = h.rebuild();
         void restarted.room.recover();

@@ -74,6 +74,7 @@ _DEV_OPTS=(
   --opt "--launch:string=lab[lab|dev|staging]:入口名（注册表自报，缺省 lab）"
   --opt "--name:string:实例名"
   --opt "--reset:bool:先清空数据根再起（会问一次）"
+  --opt "--resume:string[auto|off]:启动时自动恢复未投递消息（缺省：真生产 auto，lab/test/沙箱 off）"
   --arg "REST...:透传给 server/dev.ts 的其余参数（写在 -- 之后）"
 )
 sha.def "dev" "${_DEV_OPTS[@]}" --desc "开发：单端口（vite 挂进服务端，HMR），数据根 run/diy2/lab"
@@ -202,7 +203,7 @@ build-cli() {
 # 重启循环：`server/dev.ts` 在服务端代码（server/** 与 entity-runtime 源码）变化时
 # 以退出码 75 收尾 = 「请重起我」；UI 改动走 HMR，不重启。
 dev() {
-  local home port launch name reset
+  local home port launch name reset resume
   local -a REST=()
   sha.parse "$@" || return $?
 
@@ -215,6 +216,7 @@ dev() {
   local -a args=(server/dev.ts --launch "${launch:-lab}" --home "$data_home")
   [[ -n $port ]] && args+=(--port "$port")
   [[ -n $name ]] && args+=(--name "$name")
+  [[ -n ${resume:-} ]] && args+=(--resume "$resume")
   args+=("${REST[@]}")
   if (( reset )); then
     printf '%s清空 %s？[y/N]%s ' "$warn" "$data_home" "$reset_color"

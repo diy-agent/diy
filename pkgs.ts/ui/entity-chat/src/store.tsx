@@ -30,7 +30,7 @@ import {
 import type { NavAddress } from './address';
 import { drafts, type DraftsTransport } from './drafts';
 import { isClosed, type TaskStatus } from './model';
-import { firstUsableModelKey, type ModelCatalogPayload, type ModelSetup, type Provider } from './models';
+import type { ModelCatalogPayload, ModelSetup, Provider } from './models';
 import { mergePendingAsks } from './pendingAsk';
 
 // ─── 会话（chat-core）─────────────────────────────────────────────
@@ -880,8 +880,9 @@ function watchActivity(roomId: string): void {
  */
 export async function refreshCatalog(): Promise<void> {
     const catalog = await client.models.list();
-    const defaultModelKey =
-        loadDefaultModelOverride() ?? (catalog.defaultModelKey || firstUsableModelKey(catalog.providers) || '');
+    // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
+    // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
+    const defaultModelKey = loadDefaultModelOverride() ?? catalog.defaultModelKey ?? '';
     emit({
         ...state,
         providers: catalog.providers,
@@ -1022,8 +1023,9 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     if (liveRoomId !== '' && liveTitles !== undefined) pendingAskTitles[liveRoomId] = [...liveTitles];
     const address = resolveAddress(rooms);
     // 缺省模型：本端改过的（localStorage）永远优先 —— 那是人的显式选择
-    const defaultModelKey =
-        loadDefaultModelOverride() ?? (catalog.defaultModelKey || firstUsableModelKey(catalog.providers) || '');
+    // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
+    // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
+    const defaultModelKey = loadDefaultModelOverride() ?? catalog.defaultModelKey ?? '';
     emit({
         ...state,
         providers: catalog.providers,
@@ -1245,10 +1247,34 @@ export const actions = {
      */
     setRoomStatus(id: string, status: TaskStatus): Promise<void> {
         return client.rooms
-            .update({ id, data: { status, closedAt: status === 'closed' ? Date.now() : null } })
+            .update({
+                id,
+                // 关闭时顺手**取消置顶**（用户 2026-11-28 裁）：置顶区只列未关闭的任务，
+                // 留着一个看不见的 pin，重开时会突然又回到顶上 —— 那更不可预测。
+                data: {
+                    status,
+                    closedAt: status === 'closed' ? Date.now() : null,
+                    ...(status === 'closed' ? { pinnedAt: null } : {}),
+                },
+            })
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `改状态失败：${messageOf(error)}` });
+            });
+    },
+
+    /**
+     * 置顶 / 取消置顶（`data.pinnedAt`，见 `model.pinnedAtOf`）。
+     *
+     * 值写**时刻**而不是 true：置顶区按它倒序排（最后 pin 的在最上面）。
+     * 走的是 `rooms.update` 的 data 通道 —— 服务端不认识 pin，也不需要认识。
+     */
+    setPinned(id: string, pinned: boolean): Promise<void> {
+        return client.rooms
+            .update({ id, data: { pinnedAt: pinned ? Date.now() : null } })
+            .then(() => refresh())
+            .catch((error: unknown) => {
+                emit({ ...state, error: `${pinned ? '置顶' : '取消置顶'}失败：${messageOf(error)}` });
             });
     },
 
