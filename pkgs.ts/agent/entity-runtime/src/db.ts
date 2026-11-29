@@ -333,11 +333,30 @@ export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
     turnId?: string;
 }
 
+/** `bots` 表的一行：**领域实例**（一个任务/项目一个），profile 只是它的出生模板 */
+export interface BotRow {
+    readonly id: string;
+    readonly profileId: string;
+    /** task / project / global */
+    readonly domainType: string;
+    /** global 没有领域 id */
+    readonly domainId?: string;
+    readonly createdAt: number;
+}
+
 export interface Store {
     readonly db: DatabaseSync;
     /** 全部角色（按 type、建得早排序；房间成员由它们派生，见 protocol 的 membersOfType） */
     listBotProfiles(): BotProfile[];
     upsertBotProfile(role: BotProfile): void;
+    /**
+     * 全部领域 bot（`bots` 表）。
+     *
+     * 与 `listBotProfiles` 是两层：profile 是**出生模板**（一类房间共用一份），
+     * bot 是**领域实例**（一个 task/project 一个）。表不存在（老库还没跑 028）时返回空数组 ——
+     * 调用方据此退回「按类型取模板」的旧口径。
+     */
+    listBots(): BotRow[];
 
     // ── 类型默认配置（bot_profile_defaults，2026-11-26）────────────────────
     /** 全部类型默认配置 */
@@ -1867,6 +1886,25 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare('SELECT * FROM bot_profiles ORDER BY type ASC, primary_flag DESC, created_at ASC, rowid ASC')
                 .all() as Record<string, unknown>[];
             return rows.map(toRole);
+        },
+        listBots(): BotRow[] {
+            const exists = db
+                .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
+                .get() as { n: number };
+            if (exists.n === 0) return []; // 老库还没跑 028
+            const rows = db
+                .prepare('SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC')
+                .all() as Record<string, unknown>[];
+            return rows.map((row) => {
+                const domainId = row['domain_id'];
+                return {
+                    id: String(row['id']),
+                    profileId: String(row['profile_id']),
+                    domainType: String(row['domain_type']),
+                    ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
+                    createdAt: Number(row['created_at']),
+                };
+            });
         },
         upsertBotProfile(role: BotProfile): void {
             // 「每类型至多一个 primary」由唯一索引兜底：先撤掉同类型别人身上的旗，再写自己

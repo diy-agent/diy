@@ -17,6 +17,24 @@ import type { Bot, BotProfile, BotProfileDefaults, Room, RoomMember } from './ty
  * 没有标 primary 的类型兜底取建得最早的：不能因为没标就一个 bot 都没有。
  * 会议（meeting-room）以后要多成员，那时应该走成员名单显式覆盖，不是把这里改回去。
  */
+/**
+ * 实例 id → profile：**botId 语义切换期的唯一反查口**。
+ *
+ * 现在 `room.members[].botId` 仍是 profile id，直接从 profiles 里就能找到；
+ * 一旦切成 `bots.id`（`bot-<领域>`），这里再走 bots 表反查它的出生模板。
+ * 两段并存是故意的：切语义那天，只要这个函数不变，UI / session / 投递都不用跟着改。
+ */
+export function profileOfBot(
+    bots: readonly { readonly id: string; readonly profileId: string }[],
+    profiles: readonly BotProfile[],
+    botId: string,
+): BotProfile | undefined {
+    const direct = profiles.find((profile) => profile.id === botId);
+    if (direct !== undefined) return direct;
+    const bot = bots.find((item) => item.id === botId);
+    return bot === undefined ? undefined : profiles.find((profile) => profile.id === bot.profileId);
+}
+
 export function membersOfType(roles: readonly BotProfile[], type: string): RoomMember[] {
     const ofType = roles
         .filter((role) => role.type === type)

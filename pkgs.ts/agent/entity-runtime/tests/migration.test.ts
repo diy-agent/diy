@@ -195,7 +195,14 @@ describe('rooms → entities + tasks / projects', () => {
             ]);
             const names = tableNames(store);
             expect(names).toContain('bots_v0');
-            expect(names).not.toContain('bots');
+            // 2026-11-29：`bots` 这个名字被**新的领域实例表**重新占用（028 迁移）。
+            // 所以判据从「没有 bots」改成「bots 不再是老形状」——老表已留档在 bots_v0。
+            if (names.includes('bots')) {
+                const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
+                    (column) => column.name,
+                );
+                expect(botCols).toContain('domain_type');
+            }
             expect(names).toContain('journal_entries_v0');
             expect(names).not.toContain('journal_entries');
         } finally {
@@ -288,7 +295,14 @@ describe('rooms → entities + tasks / projects', () => {
             expect(tableNames(store)).not.toContain('session_state');
             const names = tableNames(store);
             expect(names).toContain('bots_v0');
-            expect(names).not.toContain('bots');
+            // 2026-11-29：`bots` 这个名字被**新的领域实例表**重新占用（028 迁移）。
+            // 所以判据从「没有 bots」改成「bots 不再是老形状」——老表已留档在 bots_v0。
+            if (names.includes('bots')) {
+                const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
+                    (column) => column.name,
+                );
+                expect(botCols).toContain('domain_type');
+            }
         } finally {
             store.db.close();
         }
