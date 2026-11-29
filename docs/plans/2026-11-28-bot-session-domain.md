@@ -23,7 +23,7 @@
 |---|---|---|---|
 | `bot_profiles` | id, type, name, instructions, model… | **出生模板**（task / project 各一套） | 不动，7 行 |
 | `bots` | id, profile_id, domain_type, domain_id<br>`UNIQUE(domain_type, domain_id)` | 一个领域对象一个 bot；`domain_type='global'` 那份是全局助手 | 新增（46 个 task/project → 46 行 + 1 全局） |
-| `bot_sessions` | bot_id, turn, collapsed, entries, usage | 该 bot **唯一一条**上下文；entries 带来源；不存读水位 | 替代 `session_state` |
+| session（**jsonl 文件**） | 文件键 = bot_id；行 = checkpoint / 增量 | 该 bot **唯一一条**上下文；entries 带来源；不存读水位 | **不是建表**：会话已于 11-29 从 `session_state` 搬成 `~/.diy2/sessions/<room>__<bot>.jsonl`，要改的是**文件键与内容**（room 键 → bot 键、entry 加 source） |
 | `bot_room_cursors` | (bot_id, room_id), last_seq | 「它在每个 room 读到哪」；重启回放靠它 | 新表，从 session 拆出 |
 | `bot_attendances` | (room_id, bot_id), joined_at, left_at | 「出席过」。任务/项目房恒 1 行；会议室按会议生命周期 | 替代 `room_members` |
 | `entities` | id, type | room = 这里的 task / project / meeting | 不动 |
@@ -54,6 +54,16 @@
 
 **摘要 + 源范围是不可拆的一对** —— 只存摘要不存范围，等于把事实抹了还留下一个无法核对的说法。
 
+## 二·五、现状 ←→ 目标（2026-11-29 实测，别按老文档想象）
+
+| 项 | 现在 | 目标 |
+|---|---|---|
+| bot | 没有 `bots` 表（只有 `bots_v0` 归档）；成员靠 `membersOfType` 派生，**41 个任务房共用「任务助手」** | `bots` 表 47 行（46 领域 + 1 全局），建房时自动生成、不可换 |
+| session | **50 个 jsonl / 43 个房间**，键 `<room>__<bot>` —— 同一个 bot 在 N 个房有 N 条记忆 | 每 bot 一个文件，跨 room 一条；entry 带 `source{roomId,seq}` |
+| 出席 | `room_members`，每房 1 行快照 | `bot_attendances`（任务/项目房恒 1 行；会议室按会期） |
+| 读水位 | 没有独立记录（隐含在 entries 里） | `bot_room_cursors (bot_id, room_id) → last_seq` |
+| 结算 | `turn_facts (entity_id, turn_id, bot_id)` | `(bot_id, turn)` + `room_id` 记发生在哪 |
+
 ## 三、为什么不能几个 bot 承载几百个任务
 
 - **任务隔离**：几十个任务的工具输出 / 代码 / 结论挤进一份上下文，压缩只能反复丢细节，A 任务的知识变成 B 任务的噪声
@@ -67,7 +77,7 @@
 ## 五、迁移（019 起）
 
 1. **给 41 个任务房 / 5 个项目房补建 bot**：`bots` 按 task、project 各建一行（profile 取对应模板），`bot_attendances` 把每个房指向自己的 bot
-2. **历史消息一个字不改**：它们标的是 `author.id=<当时那个 bot>`，历史上是谁就是谁。34 份 `session_state` **不合并** —— 不同快照的 turn 不在同一条时间线上，可能重复、摘要还可能互相矛盾
+2. **历史消息一个字不改**：它们标的是 `author.id=<当时那个 bot>`，历史上是谁就是谁。50 个会话文件（43 个房间）**不合并不搬运** —— 不同快照的 turn 不在同一条时间线上，可能重复、摘要还可能互相矛盾
 3. **用 room 事件流重建 session**：原始记录优先；事件缺失才退回「带来源范围的摘要」；最后按实际导入量落 `bot_room_cursors`
 4. **读水位从 session 拆到 `bot_room_cursors`**：重启回放按房各续各的，不重复 ingest 也不漏读
 

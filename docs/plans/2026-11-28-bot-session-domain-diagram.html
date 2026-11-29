@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>bot / session / room 结构图（2026-11-28 确认稿）</title>
+<style>
+  :root {
+    --bg:#fbfbfa; --fg:#1c1c1a; --muted:#6b6b66; --line:#e2e1dc;
+    --card:#fff; --tint:#f4f3ef;
+    --new:#2f7d4f; --old:#a3542a; --blue:#2d5f8b;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:40px 28px 72px; background:var(--bg); color:var(--fg);
+    font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  h1 { font-size:26px; margin:0 0 6px; letter-spacing:-.01em; }
+  .sub { color:var(--muted); margin:0 0 28px; font-size:14px; }
+  h2 { font-size:17px; margin:40px 0 14px; padding-bottom:8px; border-bottom:1px solid var(--line); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; }
+  .note { color:var(--muted); font-size:13.5px; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px;
+    background:var(--tint); padding:1px 5px; border-radius:4px; }
+  .layer { display:grid; grid-template-columns:112px 1fr; gap:14px; align-items:start; margin:14px 0; }
+  .layer > .label { font-size:12px; color:var(--muted); text-align:right; padding-top:14px; letter-spacing:.04em; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:stretch; }
+  .box { flex:1 1 200px; background:var(--card); border:1px solid var(--line); border-radius:9px; padding:12px 14px; }
+  .box .t { font-weight:600; font-size:14px; }
+  .box .d { color:var(--muted); font-size:12.5px; margin-top:4px; }
+  .box.tpl { border-left:3px solid var(--blue); }
+  .box.bot { border-left:3px solid var(--new); }
+  .box.room { border-left:3px solid var(--old); }
+  .arrow { text-align:center; color:var(--muted); font-size:18px; line-height:1; margin:2px 0 2px 126px; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; letter-spacing:.03em; }
+  td code { white-space:nowrap; }
+  .now { color:var(--old); }
+  .tgt { color:var(--new); }
+  .flow { display:flex; gap:10px; flex-wrap:wrap; align-items:center; font-size:13.5px; }
+  .flow .step { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:9px 12px; }
+  .flow .sep { color:var(--muted); }
+  .inv { margin:0; padding-left:20px; }
+  .inv li { margin:5px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>bot / session / room —— 结构图</h1>
+  <p class="sub">2026-11-28 确认稿的配图 · 口径来自 <code>2026-11-28-bot-session-domain.md</code>
+    · 现状列是 2026-11-29 在 <code>~/.diy2</code> 实测</p>
+
+  <h2>一、六条不变量</h2>
+  <div class="card">
+    <ol class="inv">
+      <li>一个领域对象（task / project）<b>自动拥有</b>自己的 bot，1:1、<b>不可更换</b>（换 bot = 丢历史）</li>
+      <li>每个 bot <b>只有一条 session</b>（跨 room、含 remote，都是同一份）</li>
+      <li>room 是<b>公共事件容器</b>：消息落 room，「谁在哪个房间说过什么」永远可查</li>
+      <li>进 session 的每条内容都带来源 <code>{roomId, seq}</code>；摘要带<b>来源范围</b></li>
+      <li><code>entries</code> 是<b>可压缩快照</b>，历史真相在 room 事件流里 —— 压缩可以真删</li>
+      <li>进 room 只补「<b>尚未消费</b>的事件」，读水位按房记（与 session 里还留着什么无关）</li>
+    </ol>
+  </div>
+
+  <h2>二、目标结构</h2>
+
+  <div class="layer">
+    <div class="label">出生模板</div>
+    <div class="row">
+      <div class="box tpl"><div class="t">bot_profiles · task</div><div class="d">人设 + 默认模型（只决定新 bot 长什么样）</div></div>
+      <div class="box tpl"><div class="t">bot_profiles · project</div><div class="d">同上</div></div>
+    </div>
+  </div>
+  <div class="arrow">↓ 建房时按类型生成（复制一份，此后不换）</div>
+
+  <div class="layer">
+    <div class="label">领域 bot</div>
+    <div class="row">
+      <div class="box bot"><div class="t">task A 的 bot</div><div class="d">profile_id → task 模板 · <code>domain_type=task</code></div></div>
+      <div class="box bot"><div class="t">task B 的 bot</div><div class="d"><code>domain_id=task-B</code></div></div>
+      <div class="box bot"><div class="t">proj diy 的 bot</div><div class="d"><code>domain_type=project</code></div></div>
+      <div class="box bot"><div class="t">全局助手</div><div class="d"><code>domain_type=global</code> · 唯一没有领域归属</div></div>
+    </div>
+  </div>
+  <div class="arrow">↓ 每个 bot 恰好一条 session；出席与读水位按房各一行</div>
+
+  <div class="layer">
+    <div class="label">存储</div>
+    <div class="row">
+      <div class="box"><div class="t">session（jsonl）</div><div class="d">键 = bot_id；一条跨所有 room，每条 entry 带 <code>source{roomId,seq}</code></div></div>
+      <div class="box"><div class="t">bot_room_cursors</div><div class="d"><code>(bot_id, room_id) → last_seq</code> · 重启回放按房续读</div></div>
+      <div class="box"><div class="t">bot_attendances</div><div class="d"><code>(room_id, bot_id)</code> · 任务/项目房恒 1 行；会议室按会期</div></div>
+    </div>
+  </div>
+  <div class="arrow">↓ 出席关系指向房间；房间自己不存上下文</div>
+
+  <div class="layer">
+    <div class="label">room（容器）</div>
+    <div class="row">
+      <div class="box room"><div class="t">task / project 房</div><div class="d">任务自己的 bot 出席，1 行</div></div>
+      <div class="box room"><div class="t">会议房</div><div class="d">把已有 bot 拉进来（<b>不新建 bot</b>），散会删出席、事件仍在</div></div>
+      <div class="box room"><div class="t">entity_items · 事件流</div><div class="d">消息 / 工具 / 通知都在这 · <b>历史真相</b></div></div>
+    </div>
+  </div>
+
+  <h2>三、一次发言怎么流</h2>
+  <div class="card">
+    <div class="flow">
+      <div class="step">人在 room 说话</div><span class="sep">→</span>
+      <div class="step">写入 <code>entity_items</code>（room 事件流，真相）</div><span class="sep">→</span>
+      <div class="step">按 <code>bot_room_cursors</code> 找出「这个 bot 还没消费的 seq」</div><span class="sep">→</span>
+      <div class="step">补进它的<b>那一份</b> session，每条带 <code>source{roomId,seq}</code></div><span class="sep">→</span>
+      <div class="step">推进 cursor</div>
+    </div>
+    <p class="note" style="margin:14px 0 0">
+      推进 cursor <b>不等于</b>这些内容还留在上下文里 —— 下一轮压缩可能已经把它们折成摘要（但摘要必须带来源范围，否则事实就追不回来了）。
+    </p>
+  </div>
+
+  <h2>四、现状 ←→ 目标</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th style="width:88px">项</th><th>现在（2026-11-29 实测）</th><th>目标</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>bot</td>
+          <td class="now">没有 <code>bots</code> 表（只有 <code>bots_v0</code> 归档）；成员靠 <code>membersOfType</code> 派生，<b>41 个任务房共用「任务助手」</b></td>
+          <td class="tgt"><code>bots</code> 47 行（46 领域 + 1 全局），建房时生成、不可换</td>
+        </tr>
+        <tr>
+          <td>session</td>
+          <td class="now"><b>50 个 jsonl / 43 个房间</b>，键 <code>&lt;room&gt;__&lt;bot&gt;</code> —— 同一个 bot 在 N 个房有 N 条记忆</td>
+          <td class="tgt">每个 bot 一个文件，跨 room 一条；entry 带 <code>source</code></td>
+        </tr>
+        <tr>
+          <td>出席</td>
+          <td class="now"><code>room_members</code>，每房 1 行快照</td>
+          <td class="tgt"><code>bot_attendances</code></td>
+        </tr>
+        <tr>
+          <td>读水位</td>
+          <td class="now">没有独立记录（隐含在 entries 里）</td>
+          <td class="tgt"><code>bot_room_cursors (bot_id, room_id) → last_seq</code></td>
+        </tr>
+        <tr>
+          <td>结算</td>
+          <td class="now"><code>turn_facts (entity_id, turn_id, bot_id)</code></td>
+          <td class="tgt"><code>(bot_id, turn)</code> + <code>room_id</code> 记发生在哪</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>五、迁移四步</h2>
+  <div class="card">
+    <ol class="inv">
+      <li><b>补建 bot</b>：41 个任务房 + 5 个项目房各建一行（profile 取对应模板），<code>bot_attendances</code> 指向自己的 bot</li>
+      <li><b>历史消息一个字不改</b>：作者标的是当时的 bot；50 个会话文件不合并不搬运</li>
+      <li><b>用 room 事件流重建 session</b>：原始记录优先，事件缺失才退回「带来源范围的摘要」</li>
+      <li><b>拆读水位</b>到 <code>bot_room_cursors</code>：按实际导入量落值，重启回放各续各的</li>
+    </ol>
+  </div>
+
+  <h2>六、还没定的两件</h2>
+  <div class="card">
+    <p class="note" style="margin:0 0 8px">① <b>配置页怎么列这些 bot</b> —— 46 条平铺会很长（左栏只列模板 + 从任务房间进「这个任务的 bot」？）</p>
+    <p class="note" style="margin:0">② <b>模板能不能删</b> —— 老消息的 <code>author.id</code> 指着模板，删了就是「数据在、界面丢」；建议禁删，只许改名 / 改指令</p>
+  </div>
+
+</div>
+</body>
+</html>
