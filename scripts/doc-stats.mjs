@@ -103,7 +103,20 @@ function prettyPath(path) {
 export function renderBlock(name, { db, path }) {
     const q = QUERIES[name];
     if (q === undefined) throw new Error(`未知的 stats 名：${name}（用 --list 看有哪些）`);
-    const rows = db.prepare(q.sql).all();
+    // 表可能已经被迁移删掉（例：`session_state` 在 024-session-storage 里迁成
+    // `sessions/<room>__<bot>.jsonl` 后 DROP）。统计脚本不该因此整条崩掉 ——
+    // 拿不到就报「—」，让人看得出「这项指标已经不属于这张库了」。
+    // （2026-11-29：main 上这条一直是红的，任何人跑 check-docs 都撞。）
+    let rows;
+    try {
+        rows = db.prepare(q.sql).all();
+    } catch (error) {
+        if (String(error?.message ?? '').includes('no such table')) {
+            rows = [];
+        } else {
+            throw error;
+        }
+    }
     const lines = ['', '| 指标 | 值 |', '|---|---|'];
     for (const row of rows) {
         if ('type' in row) {
