@@ -67,9 +67,9 @@
 <!-- stats:tasks -->
 | 指标 | 值 |
 |---|---|
-| 任务 | 45 |
+| 任务 | 46 |
 
-采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from tasks`
+采集：2026-11-29 21:47 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from tasks`
 <!-- /stats:tasks -->
 
 <!-- stats:session-state -->
@@ -77,7 +77,7 @@
 |---|---|
 | 会话快照（行 / 实体） | 会话快照已迁到 `<home>/sessions/*.jsonl`（`session_state` 表已退役） |
 
-采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as rows, count(distinct entity_id) as entities from session_state`
+采集：2026-11-29 21:47 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as rows, count(distinct entity_id) as entities from session_state`
 <!-- /stats:session-state -->
 
 **为什么必须带查询而不是只带数字**：数字是某一刻的快照，查询是可重算的事实。事故里那三个数之所以错，
@@ -91,7 +91,7 @@
 |---|---|
 | 房间（rooms_v0） | 24 |
 
-采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from rooms_v0`
+采集：2026-11-29 21:47 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from rooms_v0`
 <!-- /stats:rooms-v0 -->
 
 <!-- stats:rooms-with-entries -->
@@ -99,7 +99,7 @@
 |---|---|
 | 有聊天记录的房 | 43 |
 
-采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(distinct entity_id) as n from room_entries`
+采集：2026-11-29 21:47 · 库 `~/.diy2/diy2.db` · 查询 `select count(distinct entity_id) as n from room_entries`
 <!-- /stats:rooms-with-entries -->
 
 ## 五、落地
