@@ -48,3 +48,13 @@ updated: 2026-11-29
 任务文件头是权威：读侧 task show 给的就是 frontmatter；--body 只收内联正文（值形如单行路径即拒），整篇文件走 --body-file / 追加走 --append-body-file
 
 （见 docs/task-write-contract.md:1）
+
+## sample-data
+
+示例 / 测试数据**不进应用启动路径**（2026-11-29 用户裁）。反例就是 diy2 的 `seed()`：写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量、每次启动无条件 `saveRoom` 回去 —— 注释说「只在全新数据根里建」，实际删掉的示例房间一重启就复活。
+
+口径：
+
+- **diy2**：示例容器住 `apps/diy2/server/sample-rooms.ts`（**只有** `scripts/seed-diy2-sample.mts` 与 `tests/rpc.test.ts` 引用，`app.ts` / `index.ts` / `dev.ts` 不得 import）。入口 `./sha.sh seed`（= `apps/diy2/sha.sh seed`），缺省种进 `run/diy2/lab`，幂等、`--force` 才覆盖、**拒绝生产根** `~/.diy2`。启动装配只做两件事：角色兜底（新库默认三份人格 + 某类角色被删光就补一个）与实例化库里的房间；`tests/seed-boot.test.ts` 钉住「空数据根启动后库里没有房间」。
+- **diy-app**（旧 Electron）：`diy seed run` + `DIY_SEED` 三态，自动种只跑一次（`.seed-done`），生产根永不种 —— 见 `app/entry.md` 的 seed 节。
+- **判据**：要加示例数据时，先问「它会不会在没人要求时自动出现？」会 ⇒ 放 `scripts/` 或显式 API，别放启动路径。
