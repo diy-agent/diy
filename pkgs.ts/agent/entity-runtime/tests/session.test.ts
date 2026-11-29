@@ -45,6 +45,8 @@ function makeSession(
         /** 卡死看门狗：测试把它调成几十毫秒（默认 60s / 120s） */
         progressPolicy?: SessionDeps['progressPolicy'];
         progressTickMs?: SessionDeps['progressTickMs'];
+        /** 增量日志（记录调用；不落盘） */
+        journal?: SessionDeps['journal'];
         /** 模型窗口（token）：不注入时 modelKey 'm' 查不到目录 ⇒ 自动压缩不触发 */
         windowTokens?: number;
         /**
@@ -119,6 +121,7 @@ function makeSession(
         seed: options.seed,
         budget: options.budget,
         compactor: options.compactor,
+        ...(options.journal === undefined ? {} : { journal: options.journal }),
         ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
         progressPolicy: options.progressPolicy,
@@ -608,5 +611,31 @@ describe('BotSession', () => {
         await h.session.post({ messageId: 'm2', text: '继续' });
         expect(h.session.stats().compactions).toBe(0);
         expect(h.events.some((event) => event.type === 'compact')).toBe(false);
+    });
+
+    it('增量日志：轮开始 / 用户消息 / 每步产出 / 轮末检查点都按顺序写', async () => {
+        const calls: Array<{ kind: string; payload: unknown }> = [];
+        const journal = {
+            load: () => undefined,
+            begin: (turn: { turn: number; turnId: string }) => calls.push({ kind: 'begin', payload: turn }),
+            append: (entries: readonly unknown[]) => calls.push({ kind: 'append', payload: entries }),
+            toolStart: (call: unknown) => calls.push({ kind: 'toolStart', payload: call }),
+            commit: (snapshot: unknown) => calls.push({ kind: 'commit', payload: snapshot }),
+        };
+        const h = makeSession({ journal });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+
+        // begin 在最前（崩溃后才知道这轮没闭合）
+        expect(calls[0]?.kind).toBe('begin');
+        // 用户消息先于模型产出落盘
+        expect(calls[1]?.kind).toBe('append');
+        expect((calls[1]?.payload as Array<{ message: { role: string } }>)[0]?.message.role).toBe('user');
+        // 每步产出也落盘（assistant 原文）
+        expect(calls[2]?.kind).toBe('append');
+        expect((calls[2]?.payload as Array<{ message: { role: string } }>)[0]?.message.role).toBe('assistant');
+        // 轮末检查点包含最终 transcript（用户 + assistant）
+        const commit = calls.at(-1)!;
+        expect(commit.kind).toBe('commit');
+        expect((commit.payload as { entries: unknown[] }).entries).toHaveLength(2);
     });
 });

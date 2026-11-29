@@ -1,0 +1,241 @@
+// session-journal.test.ts —— 增量日志的崩溃语义（dsh / diy1 同款判据）。
+//
+// 锁三件事：
+//   1. 轮内 append 不用等轮末：checkpoint 之后追的条目，load 能原样拼回来；
+//   2. 最后一轮没闭合 ⇒ 给「有 tool-call、没有 tool-result」的调用补 error-text，
+//      且补完不影响已有的配对；
+//   3. 写到一半的最后一行（撕裂尾）不拖垮整份日志。
+
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import type { TranscriptEntry } from '../src/compaction';
+import {
+    createSessionJournal,
+    parseJournal,
+    removeSessionJournalsOfBot,
+    removeSessionJournalsOfRoom,
+    renameSessionJournals,
+    repairDanglingToolCalls,
+    replayJournal,
+    sessionJournalPath,
+} from '../src/session-journal';
+
+const dirs: string[] = [];
+
+async function tempFile(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'diy-journal-'));
+    dirs.push(dir);
+    return join(dir, 'room__bot.jsonl');
+}
+
+afterEach(async () => {
+    for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+const user = (text: string): TranscriptEntry => ({ message: { role: 'user', content: text }, origin: 'public' });
+
+const toolCall = (id: string): TranscriptEntry => ({
+    message: { role: 'assistant', content: [{ type: 'tool-call', toolCallId: id, toolName: 'bash', input: {} }] },
+    origin: 'self',
+});
+
+const toolResult = (id: string): TranscriptEntry => ({
+    message: {
+        role: 'tool',
+        content: [{ type: 'tool-result', toolCallId: id, toolName: 'bash', output: { type: 'text', value: 'ok' } }],
+    },
+    origin: 'self',
+});
+
+describe('replayJournal', () => {
+    it('checkpoint 之后的 append 按顺序拼回；turn.start 标记未闭合轮', () => {
+        const state = replayJournal([
+            {
+                type: 'checkpoint',
+                at: '2026-11-29T10:00:00.000+0800',
+                turn: 3,
+                collapsed: 0,
+                logSeq: 10,
+                entries: [user('旧')],
+            },
+            { type: 'turn.start', at: '2026-11-29T10:00:01.000+0800', turn: 4, turnId: 't4' },
+            {
+                type: 'append',
+                at: '2026-11-29T10:00:02.000+0800',
+                entries: [{ message: { role: 'user', content: '新' }, origin: 'public', seq: 12 }],
+            },
+        ]);
+        expect(state.snapshot.entries.map((entry) => entry.message.role)).toEqual(['user', 'user']);
+        // 水位抬到 transcript 里最大的公共序号：崩溃后回放不会把这句再塞一遍
+        expect(state.snapshot.logSeq).toBe(12);
+        expect(state.openTurn).toEqual({ turn: 4, turnId: 't4' });
+    });
+
+    it('再次 checkpoint 清掉未闭合标记', () => {
+        const state = replayJournal([
+            { type: 'turn.start', at: '2026-11-29T10:00:00.000+0800', turn: 4, turnId: 't4' },
+            {
+                type: 'checkpoint',
+                at: '2026-11-29T10:00:03.000+0800',
+                turn: 4,
+                collapsed: 0,
+                logSeq: 11,
+                closedTurnId: 't4',
+                entries: [user('完成')],
+            },
+        ]);
+        expect(state.openTurn).toBeUndefined();
+        expect(state.snapshot.closedTurnId).toBe('t4');
+    });
+});
+
+describe('repairDanglingToolCalls', () => {
+    it('只给没有结果的调用补 error-text，已有配对原样保留', () => {
+        const entries = [user('开始'), toolCall('a'), toolResult('a'), toolCall('b')];
+        const repaired = repairDanglingToolCalls(entries);
+        expect(repaired).toHaveLength(5);
+        const tail = repaired[4]!;
+        expect(tail.message.role).toBe('tool');
+        const content = tail.message.content as Array<{ type: string; toolCallId: string; output: { type: string } }>;
+        expect(content).toHaveLength(1);
+        expect(content[0]!.toolCallId).toBe('b');
+        expect(content[0]!.output.type).toBe('error-text');
+        // 原来的 4 条顺序 / 内容不变
+        expect(repaired.slice(0, 4)).toEqual(entries);
+    });
+
+    it('没有悬空调用 ⇒ 一个字节都不改', () => {
+        const entries = [user('开始'), toolCall('a'), toolResult('a')];
+        expect(repairDanglingToolCalls(entries)).toEqual(entries);
+    });
+});
+
+describe('createSessionJournal（真文件）', () => {
+    it('轮内 append 后 load 能读回（不需要轮末 commit）', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 7, turnId: 't7' });
+        journal.append([user('问题')]);
+        journal.append([toolCall('call-1'), toolResult('call-1')]);
+        const loaded = journal.load();
+        expect(loaded?.entries).toHaveLength(3);
+        expect(loaded?.entries[1]!.message.role).toBe('assistant');
+        expect(loaded?.entries[2]!.message.role).toBe('tool');
+    });
+
+    it('未闭合轮 + 悬空 tool-call ⇒ load 自动补 error-text 并原子重写', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 7, turnId: 't7' });
+        journal.append([user('起 lab'), toolCall('call-1')]);
+        const loaded = journal.load();
+        expect(loaded?.entries).toHaveLength(3);
+        const content = loaded!.entries[2]!.message.content as Array<{ type: string; output: { type: string } }>;
+        expect(content[0]!.output.type).toBe('error-text');
+        // 修复结果已经落盘：再读一次不会重复补
+        expect(journal.load()?.entries).toHaveLength(3);
+    });
+
+    it('轮末 commit 后日志只剩一条 checkpoint（未闭合标记清掉）', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 7, turnId: 't7' });
+        journal.append([user('问题')]);
+        journal.commit({ turn: 7, collapsed: 0, logSeq: 21, entries: [user('问题'), user('回答')] });
+        const raw = await readFile(file, 'utf8');
+        expect(raw.trim().split('\n')).toHaveLength(1);
+        const loaded = journal.load();
+        expect(loaded?.entries).toHaveLength(2);
+        expect(loaded?.logSeq).toBe(21);
+    });
+
+    it('工具执行前落盘的调用（tool.start）在崩溃后不丢：补 assistant + error-text 结果', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 7, turnId: 't7' });
+        journal.append([user('起 lab')]);
+        // 工具还没返回就崩了：条目里没有这次调用，只有 pre-execution 记录
+        journal.toolStart({ turn: 7, toolCallId: 'call-lab', toolName: 'bash', input: { command: 'lab' } });
+        const loaded = journal.load();
+        const entries = loaded!.entries;
+        expect(entries).toHaveLength(3);
+        expect(entries[1]!.message.role).toBe('assistant');
+        expect(entries[2]!.message.role).toBe('tool');
+        const call = (entries[1]!.message.content as Array<{ toolCallId: string }>)[0]!;
+        expect(call.toolCallId).toBe('call-lab');
+        const result = (entries[2]!.message.content as Array<{ output: { type: string } }>)[0]!;
+        expect(result.output.type).toBe('error-text');
+    });
+
+    it('工具正常收尾后，tool.start 不再重复补（assistant 已有这条调用）', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 7, turnId: 't7' });
+        journal.append([user('起 lab'), toolCall('call-lab'), toolResult('call-lab')]);
+        journal.toolStart({ turn: 7, toolCallId: 'call-lab', toolName: 'bash', input: {} });
+        // 顺序反了也没关系：条目里已经有这次调用 ⇒ pre-execution 那笔作废
+        const loaded = journal.load();
+        expect(loaded?.entries).toHaveLength(3);
+    });
+
+    it('最后一行的撕裂尾被丢弃，前面的完整行仍然能读', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 7, turnId: 't7' });
+        journal.append([user('完整')]);
+        await writeFile(file, `${await readFile(file, 'utf8')}{"type":"append","at":"broken`, 'utf8');
+        const loaded = journal.load();
+        expect(loaded?.entries).toHaveLength(1);
+        expect(parseJournal(await readFile(file, 'utf8')).length).toBe(2);
+    });
+});
+
+describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
+    async function root(): Promise<string> {
+        const dir = await mkdtemp(join(tmpdir(), 'diy-journal-files-'));
+        dirs.push(dir);
+        await mkdir(join(dir, 'sessions'), { recursive: true });
+        return dir;
+    }
+
+    it('角色合并：同名（同 room）保留 turn 大的；不同 room 直接改名', async () => {
+        const dir = await root();
+        const a = createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:a'));
+        const b = createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b'));
+        const c = createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:a'));
+        a.commit({ turn: 9, collapsed: 0, logSeq: 0, entries: [user('a 新')] });
+        b.commit({ turn: 3, collapsed: 0, logSeq: 0, entries: [user('b 旧')] });
+        c.commit({ turn: 5, collapsed: 0, logSeq: 0, entries: [user('c')] });
+
+        const result = renameSessionJournals(dir, 'bot:a', 'bot:b');
+        expect(result).toMatchObject({ renamed: 2, dropped: 0 });
+        // room:1 撞键 ⇒ 留 turn 9 的 a，b 被丢
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b')).load()?.entries[0]?.message.content).toBe('a 新');
+        // room:2 没有目标 ⇒ 直接改名
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:b')).load()?.entries[0]?.message.content).toBe('c');
+    });
+
+    it('删角色按后缀清；删房间按前缀清', async () => {
+        const dir = await root();
+        for (const [room, bot, text] of [
+            ['room:1', 'bot:a', 'a1'],
+            ['room:2', 'bot:a', 'a2'],
+            ['room:1', 'bot:b', 'b1'],
+        ] as const) {
+            createSessionJournal(sessionJournalPath(dir, room, bot)).commit({
+                turn: 1,
+                collapsed: 0,
+                logSeq: 0,
+                entries: [user(text)],
+            });
+        }
+        expect(removeSessionJournalsOfBot(dir, 'bot:a')).toBe(2);
+        expect(removeSessionJournalsOfRoom(dir, 'room:1')).toBe(1);
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:a')).load()).toBeUndefined();
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:a')).load()).toBeUndefined();
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b')).load()).toBeUndefined();
+    });
+});

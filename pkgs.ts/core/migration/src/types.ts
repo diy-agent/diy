@@ -44,6 +44,19 @@ export interface MigrationRuntime {
         bytesMoved: number;
         failed: number;
     };
+    /**
+     * 会话存储迁移（`session_state.entries` / `sessions/*.json` → `.jsonl`）。
+     *
+     * 与 `offloadToolOutputs` 同一模式：文件 IO 由宿主提供，迁移器只负责触发与记账。
+     * `migrate()` 在迁移事务里跑；`DROP TABLE` 也在这里，成功后旧表才退役。
+     */
+    sessionStorage: {
+        /** 只读：还有多少旧会话（表行 + 没有 journal 的 .json） */
+        legacyCount(): { rows: number; files: number };
+        migrate(): { migrated: number; skipped: number; dropped: boolean };
+        /** 迁移后校验（读文件，只读） */
+        verify(): { ok: string; problems: string[] };
+    };
 }
 
 /** 一条迁移在「迁移计划」里的样子（迁移页据此渲染「旧 → 新」对照表） */

@@ -4,7 +4,7 @@
 //   entities  身份：一切可被引用的东西一行（id / type / created_at）。不做存储。
 //   tasks     任务域：真源。标题、编号、正文、状态、工作目录都是真列。
 //   projects  项目域：真源。项目只是任务的**字段**，不参与目录层级。
-//   其余（entity_items / room_entries / session_state / journal_entries …）是**记录**：
+//   其余（entity_items / room_entries / journal_entries …）是**记录**：
 //   属于某个实体、没有独立身份、不参与引用。
 //
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
@@ -16,7 +16,19 @@ import { dirname, resolve } from 'node:path';
 import type { TranscriptEntry, TokenUsage } from './compaction';
 import { isLinkKind } from './id';
 import type { RoomEntry } from './room-log';
-import { readSessionEntries, sessionFilePath, writeSessionEntries } from './session-file';
+import {
+    cleanupLegacySnapshots,
+    createMemorySessionJournal,
+    createSessionJournal,
+    legacySessionCount,
+    migrateLegacySessionState,
+    removeSessionJournalsOfBot,
+    removeSessionJournalsOfRoom,
+    renameSessionJournals,
+    sessionJournalPath,
+    verifySessionStorage,
+    type SessionJournal,
+} from './session-journal';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
 import { PLACEHOLDER_MODEL_KEY, applyMigrations } from '@diy-agent/migration';
 
@@ -41,20 +53,6 @@ import type {
     Room,
     RoomMember,
 } from './types';
-
-/** 一个 bot 在某个房间里的对话快照（持久化单位） */
-export interface SessionSnapshot {
-    turn: number;
-    collapsed: number;
-    entries: TranscriptEntry[];
-    usage?: TokenUsage;
-    /**
-     * 保存这份快照时，房间公共日志的水位（RoomLog.lastSeq）。
-     * 重启回放时只补这之后的部分 —— 否则快照里已有的公共条目会被再塞一遍，
-     * 每重启一次上下文就翻一倍。
-     */
-    logSeq?: number;
-}
 
 /**
  * 「一轮开了头、还没收尾」的标记（`turn_open`，一行一 bot）。
@@ -439,8 +437,13 @@ export interface Store {
     failedByRoom(roomIds?: readonly string[]): Record<string, number>;
     /** 房间还没处理完的消息正文（按 messageId） */
     textOf(roomId: string, messageId: string): string | undefined;
-    saveSession(roomId: string, botId: string, snapshot: SessionSnapshot): void;
-    loadSession(roomId: string, botId: string): SessionSnapshot | undefined;
+    /**
+     * 某成员会话的**唯一持久化入口**：增量日志（append-only）。
+     *
+     * 旧格式（`session_state.entries` / `sessions/*.json`）在 `openStore` 时一次性迁成
+     * `.jsonl` 并 DROP TABLE；运行时不再有第二条路径。
+     */
+    sessionJournal(roomId: string, botId: string): SessionJournal;
     /** 记下「这个成员开始了第 turn 轮、还没收尾」（轮开始时写，收尾时删） */
     openTurn(roomId: string, record: OpenTurn): void;
     /** 这一轮走到收尾了，销掉标记 */
@@ -742,6 +745,44 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // 数据根 = 数据库所在目录（`<home>/diy2.db` → `<home>/tasks/...`）；内存库没有磁盘产物
     const dataRoot = file === ':memory:' ? undefined : dirname(resolve(file));
     /**
+     * `:memory:` 库的会话日志（测试 / 无数据根宿主）。
+     *
+     * 文件版把记录写 `<dataRoot>/sessions`；内存版放在这张表里，语义完全一致 ——
+     * `session_state` 退役后，内存库也得能「重建房间不丢会话」。
+     */
+    const memoryJournals = new Map<string, SessionJournal>();
+    const journalKey = (roomId: string, botId: string): string => `${roomId}\u0000${botId}`;
+    /** 删房间 / 删角色 / 角色合并时同步收拾会话日志（文件与内存两条路） */
+    const removeJournalsOfRoom = (roomId: string): void => {
+        for (const key of [...memoryJournals.keys()]) {
+            if (key.startsWith(`${roomId}\u0000`)) memoryJournals.delete(key);
+        }
+        if (dataRoot !== undefined) removeSessionJournalsOfRoom(dataRoot, roomId);
+    };
+    const removeJournalsOfBot = (botId: string): void => {
+        for (const key of [...memoryJournals.keys()]) {
+            if (key.endsWith(`\u0000${botId}`)) memoryJournals.delete(key);
+        }
+        if (dataRoot !== undefined) removeSessionJournalsOfBot(dataRoot, botId);
+    };
+    const renameJournalsOfBot = (from: string, to: string): void => {
+        for (const [key, journal] of [...memoryJournals.entries()]) {
+            if (!key.endsWith(`\u0000${from}`)) continue;
+            const nextKey = `${key.slice(0, -from.length)}${to}`;
+            const existing = memoryJournals.get(nextKey);
+            if (existing !== undefined) {
+                // 同房间撞键：保留 turn 大的那份（与原合并语义一致）
+                const a = journal.load()?.turn ?? 0;
+                const b = existing.load()?.turn ?? 0;
+                memoryJournals.set(nextKey, a > b ? journal : existing);
+            } else {
+                memoryJournals.set(nextKey, journal);
+            }
+            memoryJournals.delete(key);
+        }
+        if (dataRoot !== undefined) renameSessionJournals(dataRoot, from, to);
+    };
+    /**
      * 写导出物是**尽力而为**：磁盘满 / 权限不对只记日志，不该让任务存不下去
      * （DB 才是真源，文件和它不一致时以 DB 为准）。
      */
@@ -915,8 +956,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             PRIMARY KEY (entity_id, turn_id, bot_id)
         );
         CREATE INDEX IF NOT EXISTS turn_facts_entity ON turn_facts(entity_id, turn);
-        -- 会话键 =（容器, 角色）。列名 2026-11-24 从 bot_id 改为 bot_profile_id：
-        -- 同名的旧列会被 ALTER TABLE ... RENAME COLUMN 改过来（见老库补列）
+        -- 历史表（兼容老库的 006/007 迁移）：新库建出来也没关系，openStore 末尾的
+        -- migrateLegacySessionState 会把正文迁到 .jsonl 后立刻 DROP 它。
         CREATE TABLE IF NOT EXISTS session_state (
             entity_id TEXT NOT NULL,
             bot_profile_id TEXT NOT NULL,
@@ -1579,6 +1620,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         }
 
         const moved = [...remap.entries()].filter(([from, to]) => from !== to);
+        // 会话文件（`.jsonl` / 旧 `.json`）不在事务里：先记下映射，事务提交后再改名。
+        // 放在事务里一旦回滚，文件已经挪走而库没改，反而更难修。
+        const fileRenames: Array<[string, string]> = [];
         transaction(() => {
             // 映射先落临时表：下面两张 JSON 大表的 author.id / owner 要**一次扫完**。
             // 以前是「每个映射都全表扫一遍」—— 真库 37 个映射 × 2274 条大 JSON ≈ 两分半，
@@ -1588,20 +1632,24 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const addRemap = db.prepare('INSERT OR REPLACE INTO _bot_remap (from_id, to_id) VALUES (?,?)');
 
             let done = 0;
+            const hasSessionState = runtime.hasTable('session_state');
             for (const [from, to] of moved) {
                 addRemap.run(from, to);
-                // 撞键：同一容器里两个 bot 合并成一个角色 ⇒ 留 turn 大的那份会话
-                const dropped = db
-                    .prepare(
-                        'DELETE FROM session_state WHERE bot_profile_id = ? AND entity_id IN (SELECT entity_id FROM session_state WHERE bot_profile_id = ?)',
-                    )
-                    .run(from, to).changes;
-                if (Number(dropped) > 0) {
-                    console.error(
-                        `[bot-role] 合并会话：${from} → ${to}，丢掉 ${String(dropped)} 份旧快照（同容器重复）`,
-                    );
+                if (hasSessionState) {
+                    // 撞键：同一容器里两个 bot 合并成一个角色 ⇒ 留 turn 大的那份会话
+                    const dropped = db
+                        .prepare(
+                            'DELETE FROM session_state WHERE bot_profile_id = ? AND entity_id IN (SELECT entity_id FROM session_state WHERE bot_profile_id = ?)',
+                        )
+                        .run(from, to).changes;
+                    if (Number(dropped) > 0) {
+                        console.error(
+                            `[bot-role] 合并会话：${from} → ${to}，丢掉 ${String(dropped)} 份旧快照（同容器重复）`,
+                        );
+                    }
+                    db.prepare('UPDATE session_state SET bot_profile_id = ? WHERE bot_profile_id = ?').run(to, from);
                 }
-                db.prepare('UPDATE session_state SET bot_profile_id = ? WHERE bot_profile_id = ?').run(to, from);
+                fileRenames.push([from, to]);
                 db.prepare(
                     'DELETE FROM deliveries WHERE bot_id = ? AND entity_id IN (SELECT entity_id FROM deliveries WHERE bot_id = ?)',
                 ).run(from, to);
@@ -1627,6 +1675,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             }
             renameToBackup('bots', 'bots_v0');
         });
+        // 事务提交后再动文件：库是回滚得回来的，文件挪走就回不来了。
+        for (const [from, to] of fileRenames) renameJournalsOfBot(from, to);
     };
 
     /**
@@ -1668,6 +1718,21 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             });
             return { offloaded: stats.offloaded, bytesMoved: stats.bytesMoved, failed: stats.failed };
         },
+        // 会话存储退役：024 迁移调用；内存库没有文件，直接报「已完成」。
+        sessionStorage: {
+            legacyCount: () => (dataRoot === undefined ? { rows: 0, files: 0 } : legacySessionCount(db, dataRoot)),
+            migrate: () => {
+                if (dataRoot === undefined) return { migrated: 0, skipped: 0, dropped: false };
+                const stats = migrateLegacySessionState(db, dataRoot);
+                // 全部写成功后才清旧 .json（失败时 migrate 会抛，走不到这里）
+                cleanupLegacySnapshots(dataRoot);
+                return stats;
+            },
+            verify: () =>
+                dataRoot === undefined
+                    ? { ok: '内存库无会话文件', problems: [] }
+                    : verifySessionStorage(db, dataRoot),
+        },
         log: (message: string): void => console.error(`[migrate] ${message}`),
     };
     const migrationRun = applyMigrations(runtime, report);
@@ -1689,6 +1754,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             throw Object.assign(new Error(`迁移后自检未通过：${detail}`), { code: 'migration/verify-failed' });
         }
     }
+
+    // 会话存储迁移（024）在 applyMigrations 里跑：文件 IO 由本 runtime 提供。
+    // 这里**不再**隐式迁移 —— 迁移页负责备份 / 校验 / 失败回滚，启动路径不再偷跑。
 
     return {
         db,
@@ -1915,7 +1983,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
             db.prepare('DELETE FROM entity_items WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM room_entries WHERE entity_id = ?').run(roomId);
-            db.prepare('DELETE FROM session_state WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM turn_open WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
@@ -1931,6 +1998,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(roomId)}`);
             // 身份一行 + 域行（tasks / projects 靠 ON DELETE CASCADE 跟着走）
             db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
+            // 会话正文在文件里（`.jsonl`），不在库表；库删干净后再清文件（失败只是残留，不会丢库）
+            removeJournalsOfRoom(roomId);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）
             if (dataRoot !== undefined && task !== undefined) mirror(() => trashTaskDir(dataRoot, task));
             // 外置的工具输出正文**真删**（不是挪 _trash）：它是可重建的中间产物，
@@ -1940,12 +2009,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         deleteBotProfile(roleId: string): void {
             // 成员是从角色表派生的：删了角色，各房间的成员名单下一次派生时就少一个，
-            // 但那间房的会话/投递还挂着这个 id，不清就是永久孤儿行
-            db.prepare('DELETE FROM session_state WHERE bot_profile_id = ?').run(roleId);
+            // 但那间房的会话/投递还挂着这个 id，不清就是永久孤儿。
             db.prepare('DELETE FROM deliveries WHERE bot_id = ?').run(roleId);
             db.prepare('DELETE FROM bot_profiles WHERE id = ?').run(roleId);
             // 老库里 bot 都是实体：身份行只在确实属于 bot 时删（防 id 撞到房间）
             db.prepare("DELETE FROM entities WHERE id = ? AND type = 'bot'").run(roleId);
+            // 库删干净后再清会话文件（`.jsonl`）：失败只是残留文件，不会把库和文件弄成半截
+            removeJournalsOfBot(roleId);
         },
         members(): Record<string, RoomMember[]> {
             return readMembers();
@@ -2224,65 +2294,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             }
             return undefined;
         },
-        saveSession(roomId: string, botId: string, snapshot: SessionSnapshot): void {
-            // 正文落库外（`sessions/<roomId>__<botId>.json`），表里只留元数据。
-            // 写盘失败退回「正文进表」：宁可库大一点，也不能丢上下文。
-            let entriesText = '';
-            const file = dataRoot === undefined ? undefined : sessionFilePath(dataRoot, roomId, botId);
-            if (file === undefined) {
-                entriesText = JSON.stringify(snapshot.entries);
-            } else {
-                try {
-                    writeSessionEntries(file, snapshot.entries);
-                } catch (error) {
-                    console.error(`[session-file] 写盘失败，回退进库：${(error as Error).message}`);
-                    entriesText = JSON.stringify(snapshot.entries);
+        sessionJournal(roomId: string, botId: string): SessionJournal {
+            if (dataRoot === undefined) {
+                const key = journalKey(roomId, botId);
+                let journal = memoryJournals.get(key);
+                if (journal === undefined) {
+                    journal = createMemorySessionJournal();
+                    memoryJournals.set(key, journal);
                 }
+                return journal;
             }
-            db.prepare(
-                'INSERT INTO session_state (entity_id, bot_profile_id, turn, collapsed, entries, usage, log_seq, updated_at) VALUES (?,?,?,?,?,?,?,?) ' +
-                    'ON CONFLICT(entity_id, bot_profile_id) DO UPDATE SET turn=?, collapsed=?, entries=?, usage=?, log_seq=?, updated_at=?',
-            ).run(
-                roomId,
-                botId,
-                snapshot.turn,
-                snapshot.collapsed,
-                entriesText,
-                snapshot.usage === undefined ? null : JSON.stringify(snapshot.usage),
-                snapshot.logSeq ?? 0,
-                Date.now(),
-                snapshot.turn,
-                snapshot.collapsed,
-                entriesText,
-                snapshot.usage === undefined ? null : JSON.stringify(snapshot.usage),
-                snapshot.logSeq ?? 0,
-                Date.now(),
-            );
-        },
-        loadSession(roomId: string, botId: string): SessionSnapshot | undefined {
-            const row = db
-                .prepare('SELECT * FROM session_state WHERE entity_id = ? AND bot_profile_id = ?')
-                .get(roomId, botId) as Record<string, unknown> | undefined;
-            if (row === undefined) return undefined;
-            // 两条判据：表里有正文 ⇒ 老数据 / 写盘失败的回退；是空串 ⇒ 正文在文件里。
-            // 文件丢了（被手动删 / 坏了）当「没有快照」→ 全量回放，退化但不丢消息。
-            const raw = String(row['entries'] ?? '');
-            const entries =
-                raw === ''
-                    ? dataRoot === undefined
-                        ? undefined
-                        : readSessionEntries(sessionFilePath(dataRoot, roomId, botId))
-                    : (JSON.parse(raw) as TranscriptEntry[]);
-            if (entries === undefined) return undefined;
-            return {
-                turn: Number(row['turn']),
-                collapsed: Number(row['collapsed']),
-                entries,
-                ...(row['usage'] === null ? {} : { usage: JSON.parse(String(row['usage'])) as TokenUsage }),
-                ...(row['log_seq'] === null || row['log_seq'] === undefined || Number(row['log_seq']) <= 0
-                    ? {}
-                    : { logSeq: Number(row['log_seq']) }),
-            };
+            return createSessionJournal(sessionJournalPath(dataRoot, roomId, botId));
         },
         openTurn(roomId: string, record: OpenTurn): void {
             db.prepare(

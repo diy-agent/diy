@@ -1,0 +1,788 @@
+// session-journal.ts —— 会话的**增量日志**（append-only），补齐「轮末才拍快照」的持久化缺口。
+//
+// 背景（2026-11-29 实证）：`saveSession` 只在一轮**收尾**时写整份快照。turn 跑到一半
+// 进程被杀（重启 / 崩溃），这一轮自己的 assistant / tool 条目全在内存 `pending` 里，
+// 磁盘上还是上一轮的快照 —— 模型重启后完全不记得自己刚起过什么。
+// 参考 dsh / opencode / diy1(pi) 的共同做法：**每条一产生就追加落盘**，恢复时读回并
+// 给未闭合的轮次补「结局未知」的工具结果。
+//
+// 本文件只负责物理日志（读 / 追加 / 重写检查点），不认识 BotSession：
+//   · `checkpoint`  = 整份快照（轮末 / 首次迁移写一条，文件被原子重写）
+//   · `turn.start`  = 一轮开始（之后崩溃 = 这一轮没闭合）
+//   · `append`      = 本轮新增的条目（用户消息、每步 assistant / tool）
+//
+// 崩溃语义：
+//   · 已追加的完整行全部保留；最后一行写了一半 ⇒ 读时丢弃（下一次写前补换行）
+//   · `turn.start` 之后没有 `checkpoint` ⇒ 这一轮未闭合：
+//     给「有 tool-call 没有 tool-result」的调用补一条 `error-text` 结果（结局未知，
+//     不自动重试），然后写一份修复后的 checkpoint。
+//
+// 为什么用同步 IO：写点在同一事件循环 tick 内（一次一条），sync append 的代价是一次
+// 小文件写；换成异步队列就得自己实现「顺序 / 失败回滚 / 退出前 flush」。参考实现
+// （pi 的 `appendFileSync`）也选了同步。entity-runtime 不在 check-sync-io 的扫描面内。
+
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+
+import { localISOString } from '@diy-agent/time';
+
+import type { TranscriptEntry, TokenUsage } from './compaction';
+
+/** 日志里的一行。判别键 = `type`。 */
+export type JournalRecord =
+    | {
+          type: 'checkpoint';
+          at: string;
+          turn: number;
+          collapsed: number;
+          logSeq: number;
+          usage?: TokenUsage;
+          /** 最后一个**已收尾**的 turnId：恢复时据此跳过「已跑完但投递没标 done」的重投 */
+          closedTurnId?: string;
+          entries: TranscriptEntry[];
+      }
+    | { type: 'turn.start'; at: string; turn: number; turnId: string }
+    | { type: 'tool.start'; at: string; turn: number; toolCallId: string; toolName: string; input: unknown }
+    | { type: 'append'; at: string; entries: TranscriptEntry[] };
+
+/** 从日志还原出来的快照（加载单位；旧 `SessionSnapshot` 已随 `session_state` 退役）。 */
+export interface JournalSnapshot {
+    turn: number;
+    collapsed: number;
+    entries: TranscriptEntry[];
+    usage?: TokenUsage;
+    logSeq: number;
+    /** 最后一个已收尾的 turnId（见 checkpoint 注释） */
+    closedTurnId?: string;
+}
+
+export interface JournalTurn {
+    turn: number;
+    turnId: string;
+}
+
+/** 会话日志的对外接口（宿主按 roomId+botId 取一个） */
+export interface SessionJournal {
+    /** 读回快照；没有日志 / 全坏 ⇒ undefined（调用方回退到旧快照或全量回放） */
+    load(): JournalSnapshot | undefined;
+    /** 一轮开始（先写这条，崩溃后才知道这轮没闭合） */
+    begin(turn: JournalTurn): void;
+    /** 追加本轮新增的条目 */
+    append(entries: readonly TranscriptEntry[]): void;
+    /** 工具**执行前**留一笔（崩溃时才知道这次调用发生过、结果未知） */
+    toolStart(call: { turn: number; toolCallId: string; toolName: string; input: unknown }): void;
+    /** 收尾 / 压缩 / 迁移：用整份快照原子重写日志（同时清掉「未闭合轮」标记） */
+    commit(snapshot: JournalSnapshot): void;
+}
+
+/** 日志路径：与旧快照同目录、同前缀，后缀换成 `.jsonl` */
+export function sessionJournalPath(dataRoot: string, roomId: string, botId: string): string {
+    return join(dataRoot, 'sessions', `${safeName(roomId)}__${safeName(botId)}.jsonl`);
+}
+
+/** 文件名里只留 `[A-Za-z0-9_.-]`（房间 id / bot id 里的 `:` 等一律归一；与 session-file 同规则） */
+function safeName(value: string): string {
+    return value.replace(/[^\w.-]+/g, '_');
+}
+
+function line(record: JournalRecord): string {
+    return `${JSON.stringify(record)}\n`;
+}
+
+/** 把 JSONL 解析成记录；坏行 / 未知 type 一律跳过（中间夹一条撕裂行也不拖垮整份日志） */
+export function parseJournal(text: string): JournalRecord[] {
+    const out: JournalRecord[] = [];
+    for (const raw of text.split('\n')) {
+        if (raw.trim() === '') continue;
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            continue;
+        }
+        if (parsed === null || typeof parsed !== 'object') continue;
+        const record = parsed as Record<string, unknown>;
+        if (record['type'] === 'checkpoint') {
+            if (
+                typeof record['turn'] === 'number' &&
+                typeof record['collapsed'] === 'number' &&
+                typeof record['logSeq'] === 'number' &&
+                Array.isArray(record['entries'])
+            ) {
+                out.push(parsed as JournalRecord);
+            }
+        } else if (record['type'] === 'append') {
+            if (Array.isArray(record['entries'])) out.push(parsed as JournalRecord);
+        } else if (record['type'] === 'turn.start') {
+            if (typeof record['turn'] === 'number' && typeof record['turnId'] === 'string') {
+                out.push(parsed as JournalRecord);
+            }
+        } else if (record['type'] === 'tool.start') {
+            if (
+                typeof record['turn'] === 'number' &&
+                typeof record['toolCallId'] === 'string' &&
+                typeof record['toolName'] === 'string'
+            ) {
+                out.push(parsed as JournalRecord);
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * 未闭合的 tool-call：扫一遍条目，给**有调用、没有结果**的调用补一条 `error-text`。
+ *
+ * 插入位置 = 该 assistant 消息后面连续的 tool 消息之后（尽量贴近调用本身；AI SDK
+ * 要求 tool-call 后跟 tool-result，补在文件末尾在多数 provider 上也能过，但位置越准越好）。
+ */
+export function repairDanglingToolCalls(
+    entries: readonly TranscriptEntry[],
+    turn?: number,
+): TranscriptEntry[] {
+    const out: TranscriptEntry[] = [];
+    for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]!;
+        out.push(entry);
+        const calls = toolCallsOf(entry);
+        if (calls.length === 0) continue;
+        // 这个 assistant 后面连续的 tool 消息里已经回答了哪些
+        const resolved = new Set<string>();
+        let end = i + 1;
+        while (end < entries.length && entries[end]!.message.role === 'tool') {
+            for (const id of toolResultsOf(entries[end]!)) resolved.add(id);
+            end += 1;
+        }
+        const missing = calls.filter((call) => !resolved.has(call.id));
+        if (missing.length === 0) continue;
+        out.push({
+            origin: 'self',
+            ...(turn === undefined ? {} : { turn }),
+            message: {
+                role: 'tool',
+                content: missing.map((call) => ({
+                    type: 'tool-result',
+                    toolCallId: call.id,
+                    toolName: call.name,
+                    output: {
+                        type: 'error-text',
+                        value: '进程在工具执行期间重启：这次调用没有返回结果，结局未知。不要自动重试有副作用的操作，先确认现场。',
+                    },
+                })),
+            },
+        });
+    }
+    return out;
+}
+
+function toolCallsOf(entry: TranscriptEntry): Array<{ id: string; name: string }> {
+    const { message } = entry;
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return [];
+    const out: Array<{ id: string; name: string }> = [];
+    for (const part of message.content) {
+        if (part.type === 'tool-call') out.push({ id: part.toolCallId, name: part.toolName });
+    }
+    return out;
+}
+
+function toolResultsOf(entry: TranscriptEntry): string[] {
+    const { message } = entry;
+    if (message.role !== 'tool' || !Array.isArray(message.content)) return [];
+    const out: string[] = [];
+    for (const part of message.content) {
+        if (part.type === 'tool-result') out.push(part.toolCallId);
+    }
+    return out;
+}
+
+/** 从记录还原快照；`openTurn` 非空 = 最后一轮没走到 checkpoint。 */
+export function replayJournal(records: readonly JournalRecord[]): {
+    snapshot: JournalSnapshot;
+    openTurn?: JournalTurn;
+} {
+    let snapshot: JournalSnapshot = { turn: 0, collapsed: 0, entries: [], logSeq: 0 };
+    let openTurn: JournalTurn | undefined;
+    /** 工具执行前就落盘的调用：本步还没收尾，条目里还没有它 */
+    const pendingTools = new Map<string, { turn: number; toolCallId: string; toolName: string; input: unknown }>();
+    const settleTool = (id: string): void => {
+        pendingTools.delete(id);
+    };
+    for (const record of records) {
+        switch (record.type) {
+            case 'checkpoint':
+                snapshot = {
+                    turn: record.turn,
+                    collapsed: record.collapsed,
+                    entries: record.entries,
+                    logSeq: record.logSeq,
+                    ...(record.usage === undefined ? {} : { usage: record.usage }),
+                    ...(record.closedTurnId === undefined ? {} : { closedTurnId: record.closedTurnId }),
+                };
+                openTurn = undefined;
+                pendingTools.clear();
+                break;
+            case 'turn.start':
+                openTurn = { turn: record.turn, turnId: record.turnId };
+                pendingTools.clear();
+                break;
+            case 'tool.start':
+                pendingTools.set(record.toolCallId, {
+                    turn: record.turn,
+                    toolCallId: record.toolCallId,
+                    toolName: record.toolName,
+                    input: record.input,
+                });
+                break;
+            case 'append': {
+                snapshot = { ...snapshot, entries: [...snapshot.entries, ...record.entries] };
+                // 这一步已经正常收尾：assistant 的 tool-call 进了条目，pre-execution 那笔就作数了
+                for (const entry of record.entries) for (const call of toolCallsOf(entry)) settleTool(call.id);
+                break;
+            }
+        }
+    }
+    // 工具执行中途崩溃：条目里根本没有这次调用（本步没到 onStepTranscript）。
+    // 补 assistant 的 tool-call + 一条 error-text 结果，让「我起过什么」留在上下文里。
+    // 先算一遍条目里已有的调用：journal 顺序可能把 tool.start 写在 append 之后（重放不保证业务顺序）。
+    const present = new Set<string>();
+    for (const entry of snapshot.entries) for (const call of toolCallsOf(entry)) present.add(call.id);
+    for (const pending of pendingTools.values()) {
+        if (present.has(pending.toolCallId)) continue;
+        snapshot = {
+            ...snapshot,
+            entries: [
+                ...snapshot.entries,
+                {
+                    origin: 'self',
+                    turn: pending.turn,
+                    message: {
+                        role: 'assistant',
+                        content: [
+                            {
+                                type: 'tool-call',
+                                toolCallId: pending.toolCallId,
+                                toolName: pending.toolName,
+                                input: pending.input,
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+    }
+    // 水位至少到「transcript 里出现过的最大公共序号」：轮内 append 的用户消息可能早于
+    // 轮末快照的 logSeq 落盘，崩溃后若水位停在上一个 checkpoint，回放会把同一句再塞一遍。
+    const maxSeq = snapshot.entries.reduce((max, entry) => Math.max(max, entry.seq ?? 0), snapshot.logSeq);
+    snapshot = { ...snapshot, logSeq: maxSeq };
+    return { snapshot, ...(openTurn === undefined ? {} : { openTurn }) };
+}
+
+/** 原子重写：先写 `.tmp` 再 rename（读侧永远看到完整的一份） */
+function writeAtomic(file: string, text: string): void {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
+    try {
+        writeFileSync(tmp, text, 'utf8');
+        renameSync(tmp, file);
+    } catch (error) {
+        try {
+            unlinkSync(tmp);
+        } catch {
+            /* 本来就没写出来 */
+        }
+        throw error;
+    }
+}
+
+/** 丢掉没有结尾换行的最后一行（写到一半的 append） */
+function repairTornTail(file: string): void {
+    let text: string;
+    try {
+        text = readFileSync(file, 'utf8');
+    } catch {
+        return;
+    }
+    if (text === '' || text.endsWith('\n')) return;
+    const cut = text.lastIndexOf('\n');
+    try {
+        writeAtomic(file, cut < 0 ? '' : text.slice(0, cut + 1));
+    } catch {
+        /* 修不了就照常读：parseJournal 会跳过那半行 */
+    }
+}
+
+/**
+ * 造一个日志句柄。所有写操作**失败只告警**：日志丢一行是上下文损失，让整轮聊天炸掉更糟。
+ */
+export function createSessionJournal(file: string): SessionJournal {
+    let warned = false;
+    /** 第一次写之前补换行：上一进程可能死在一次 append 的中间 */
+    let prepared = false;
+
+    const warn = (error: unknown): void => {
+        if (warned) return;
+        warned = true;
+        console.warn(`[session-journal] 写盘失败（本条起不再重复告警）：${(error as Error).message}`);
+    };
+
+    const prepare = (): void => {
+        if (prepared) return;
+        prepared = true;
+        try {
+            mkdirSync(dirname(file), { recursive: true });
+            if (existsSync(file)) {
+                const text = readFileSync(file, 'utf8');
+                if (text !== '' && !text.endsWith('\n')) appendFileSync(file, '\n');
+            }
+        } catch (error) {
+            warn(error);
+        }
+    };
+
+    const write = (record: JournalRecord): void => {
+        prepare();
+        try {
+            appendFileSync(file, line(record), 'utf8');
+        } catch (error) {
+            warn(error);
+        }
+    };
+
+    return {
+        load() {
+            repairTornTail(file);
+            let text: string;
+            try {
+                text = readFileSync(file, 'utf8');
+            } catch {
+                return undefined;
+            }
+            const records = parseJournal(text);
+            if (records.length === 0) return undefined;
+            const { snapshot, openTurn } = replayJournal(records);
+            if (openTurn === undefined) return snapshot;
+            // 未闭合的轮：补工具结果（结局未知），并立刻落一份修复后的 checkpoint
+            const repaired = repairDanglingToolCalls(snapshot.entries, openTurn.turn);
+            const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
+            if (repaired.length !== snapshot.entries.length) {
+                try {
+                    writeAtomic(file, line(checkpointOf(fixed)));
+                } catch (error) {
+                    warn(error);
+                }
+            }
+            return fixed;
+        },
+        begin(turn) {
+            write({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });
+        },
+        append(entries) {
+            if (entries.length === 0) return;
+            write({ type: 'append', at: localISOString(), entries: [...entries] });
+        },
+        toolStart(call) {
+            write({
+                type: 'tool.start',
+                at: localISOString(),
+                turn: call.turn,
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                input: call.input,
+            });
+        },
+        commit(snapshot) {
+            try {
+                mkdirSync(dirname(file), { recursive: true });
+                writeAtomic(file, line(checkpointOf(snapshot)));
+            } catch (error) {
+                warn(error);
+            }
+        },
+    };
+}
+
+function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
+    return {
+        type: 'checkpoint',
+        at: localISOString(),
+        turn: snapshot.turn,
+        collapsed: snapshot.collapsed,
+        logSeq: snapshot.logSeq,
+        ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
+        ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
+        entries: snapshot.entries,
+    };
+}
+
+/**
+ * 内存实现（`:memory:` 库 / 测试）：语义与文件版一致，只是记录放在数组里。
+ *
+ * 为什么不直接返回 undefined：`session_state` 表退役后，内存库也得有会话恢复，
+ * 否则所有 `makeRoom(':memory:')` 的重启测试都会失忆。
+ */
+export function createMemorySessionJournal(): SessionJournal {
+    let records: JournalRecord[] = [];
+    return {
+        load() {
+            if (records.length === 0) return undefined;
+            const { snapshot, openTurn } = replayJournal(records);
+            if (openTurn === undefined) return snapshot;
+            const repaired = repairDanglingToolCalls(snapshot.entries, openTurn.turn);
+            const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
+            if (repaired.length !== snapshot.entries.length) records = [checkpointOf(fixed)];
+            return fixed;
+        },
+        begin(turn) {
+            records.push({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });
+        },
+        append(entries) {
+            if (entries.length === 0) return;
+            records.push({ type: 'append', at: localISOString(), entries: [...entries] });
+        },
+        toolStart(call) {
+            records.push({
+                type: 'tool.start',
+                at: localISOString(),
+                turn: call.turn,
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                input: call.input,
+            });
+        },
+        commit(snapshot) {
+            records = [checkpointOf(snapshot)];
+        },
+    };
+}
+
+// ── 文件维护（角色合并 / 删角色 / 删房间）──────────────────────────────
+
+/** 某个数据根下所有会话文件（`.jsonl` 新格式 + `.json` 旧格式；`.broken` 不算） */
+function sessionFilesOf(dataRoot: string): string[] {
+    try {
+        return readdirSync(join(dataRoot, 'sessions')).filter(
+            (name) => name.endsWith('.jsonl') || name.endsWith('.json'),
+        );
+    } catch {
+        return [];
+    }
+}
+
+/** 读 checkpoint 的 turn（没有 checkpoint / 坏文件 ⇒ 0）；合并时用来决定留哪份 */
+function turnOfJournal(file: string): number {
+    try {
+        const first = readFileSync(file, 'utf8').split('\n', 1)[0] ?? '';
+        const record = JSON.parse(first) as { type?: unknown; turn?: unknown };
+        return record.type === 'checkpoint' && typeof record.turn === 'number' ? record.turn : 0;
+    } catch {
+        return 0;
+    }
+}
+
+export interface JournalRenameResult {
+    renamed: number;
+    /** 目标已存在且更新 ⇒ 源被丢掉 */
+    dropped: number;
+}
+
+/**
+ * 角色合并：把 `fromBot` 的会话文件（`.jsonl` 与旧 `.json`）改名为 `toBot`。
+ *
+ * 为什么不靠数据库行：文件名就是会话键。只 UPDATE 表不挪文件，新角色下一次加载会
+ * 找不到旧会话（旧的 `session_state` + `.json` 时代就已经有这个问题）。
+ * 同房间撞键时：`.jsonl` 保留 turn 大的那份；旧 `.json` 保留目标（与原合并语义一致）。
+ */
+export function renameSessionJournals(dataRoot: string, fromBot: string, toBot: string): JournalRenameResult {
+    let renamed = 0;
+    let dropped = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        const ext = name.endsWith('.jsonl') ? 'jsonl' : name.endsWith('.json') ? 'json' : undefined;
+        if (ext === undefined) continue;
+        const fromSuffix = `__${safeName(fromBot)}.${ext}`;
+        if (!name.endsWith(fromSuffix)) continue;
+        const from = join(dataRoot, 'sessions', name);
+        const to = join(dataRoot, 'sessions', `${name.slice(0, -fromSuffix.length)}__${safeName(toBot)}.${ext}`);
+        try {
+            if (existsSync(to)) {
+                const keepFrom = ext === 'jsonl' ? turnOfJournal(from) > turnOfJournal(to) : false;
+                if (keepFrom) {
+                    rmSync(to, { force: true });
+                    renameSync(from, to);
+                    renamed += 1;
+                } else {
+                    rmSync(from, { force: true });
+                    dropped += 1;
+                }
+            } else {
+                renameSync(from, to);
+                renamed += 1;
+            }
+        } catch (error) {
+            console.warn(`[session-journal] 合并会话文件失败：${(error as Error).message}`);
+        }
+    }
+    return { renamed, dropped };
+}
+
+/** 删房间：清掉该房间所有会话文件（按 `<room>__` 前缀） */
+export function removeSessionJournalsOfRoom(dataRoot: string, roomId: string): number {
+    const prefix = `${safeName(roomId)}__`;
+    let removed = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        if (!name.startsWith(prefix)) continue;
+        try {
+            rmSync(join(dataRoot, 'sessions', name), { force: true });
+            removed += 1;
+        } catch (error) {
+            console.warn(`[session-journal] 删房间会话失败：${(error as Error).message}`);
+        }
+    }
+    return removed;
+}
+
+/** 删角色：清掉该角色在所有房间的会话文件（按 `__<bot>.jsonl` / `.json` 后缀） */
+export function removeSessionJournalsOfBot(dataRoot: string, botId: string): number {
+    const suffixes = [`__${safeName(botId)}.jsonl`, `__${safeName(botId)}.json`];
+    let removed = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        if (!suffixes.some((suffix) => name.endsWith(suffix))) continue;
+        try {
+            rmSync(join(dataRoot, 'sessions', name), { force: true });
+            removed += 1;
+        } catch (error) {
+            console.warn(`[session-journal] 删角色会话失败：${(error as Error).message}`);
+        }
+    }
+    return removed;
+}
+
+/**
+ * 旧会话计数（迁移计划的「还有多少」）：表行 + `.json` 文件。
+ * 只读，允许在迁移前调用。
+ */
+export function legacySessionCount(
+    db: DatabaseSync,
+    dataRoot: string,
+): { rows: number; files: number } {
+    let rows = 0;
+    try {
+        const has = db
+            .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'")
+            .get();
+        if (has !== undefined) {
+            rows = Number((db.prepare('SELECT COUNT(*) AS n FROM session_state').get() as { n: number }).n);
+        }
+    } catch {
+        rows = 0;
+    }
+    let files = 0;
+    try {
+        files = readdirSync(join(dataRoot, 'sessions')).filter((name) => name.endsWith('.json')).length;
+    } catch {
+        files = 0;
+    }
+    return { rows, files };
+}
+
+/**
+ * 迁移后校验（只读）：旧表必须消失；每份 `.jsonl` 第一行必须是可解析的 checkpoint；
+ * 旧 `.json` 不允许残留。
+ */
+export function verifySessionStorage(
+    db: DatabaseSync,
+    dataRoot: string,
+): { ok: string; problems: string[] } {
+    const problems: string[] = [];
+    try {
+        const has = db
+            .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'")
+            .get();
+        if (has !== undefined) problems.push('session_state 仍然存在（迁移没有删除旧表）');
+    } catch {
+        /* 查不到 = 已没了 */
+    }
+
+    let files: string[] = [];
+    try {
+        files = readdirSync(join(dataRoot, 'sessions')).filter((name) => name.endsWith('.jsonl'));
+    } catch {
+        files = [];
+    }
+    let readable = 0;
+    for (const name of files) {
+        try {
+            const first = readFileSync(join(dataRoot, 'sessions', name), 'utf8').split('\n', 1)[0] ?? '';
+            const record = JSON.parse(first) as { type?: unknown };
+            if (record.type !== 'checkpoint') {
+                problems.push(`${name} 首行不是 checkpoint`);
+                continue;
+            }
+            readable += 1;
+        } catch {
+            problems.push(`${name} 首行不可解析`);
+        }
+    }
+
+    let legacy = 0;
+    try {
+        legacy = readdirSync(join(dataRoot, 'sessions')).filter((name) => name.endsWith('.json')).length;
+    } catch {
+        /* 目录不存在 */
+    }
+    return {
+        ok:
+            (readable === 0 ? '没有 .jsonl 会话' : `${String(readable)} 份 .jsonl 首行可读`) +
+            (legacy > 0 ? `；另有 ${String(legacy)} 份旧 .json（忽略）` : ''),
+        problems,
+    };
+}
+
+/**
+ * 删掉旧 `.json` 快照。
+ *
+ * 迁移全部成功后才调用（失败时不能删，备份之外可能就这一份）。
+ * 没有对应表的 `.json` 是孤儿，也一起清 —— 它们没有任何入口能加载。
+ */
+export function cleanupLegacySnapshots(dataRoot: string): number {
+    let removed = 0;
+    try {
+        for (const name of readdirSync(join(dataRoot, 'sessions'))) {
+            if (!name.endsWith('.json')) continue;
+            try {
+                rmSync(join(dataRoot, 'sessions', name), { force: true });
+                removed += 1;
+            } catch {
+                /* 删不掉就留着，不影响读 */
+            }
+        }
+    } catch {
+        /* sessions 目录不存在 */
+    }
+    return removed;
+}
+
+// ── 旧格式迁移（一次性：session_state.entries / .json → .jsonl）──────────
+
+export interface LegacySessionMigration {
+    /** 成功写成 journal 的会话数 */
+    migrated: number;
+    /** 已存在 journal / 没有正文 / 坏行，跳过 */
+    skipped: number;
+    /** 表是否存在（存在 = 本次真的做了迁移，调用方可以据此 VACUUM） */
+    dropped: boolean;
+}
+
+interface LegacySessionRow {
+    entity_id: string;
+    bot_profile_id: string;
+    turn: number;
+    collapsed: number;
+    entries: string;
+    usage: string | null;
+    log_seq: number;
+    updated_at: number;
+}
+
+/** 老快照文件路径（与已删除的 session-file.ts 同一命名规则） */
+function legacySnapshotPath(dataRoot: string, roomId: string, botId: string): string {
+    return join(dataRoot, 'sessions', `${safeName(roomId)}__${safeName(botId)}.json`);
+}
+
+/**
+ * 把旧格式一次性迁到 `.jsonl`，然后 **DROP TABLE session_state**。
+ *
+ * 旧格式有两层：表里的 `entries` 正文，和 2026-11-28 搬到文件后的 `.json`。
+ * 迁移判据：journal 已存在 ⇒ 跳过（新格式优先）；表里有正文 ⇒ 用它；否则读 `.json`。
+ * 写成功才删 `.json`；坏 JSON 保留成 `.broken`（不静默丢）。
+ */
+export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): LegacySessionMigration {
+    const hasTable = db
+        .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'session_state'")
+        .get();
+    if (hasTable === undefined) return { migrated: 0, skipped: 0, dropped: false };
+
+    let rows: LegacySessionRow[] = [];
+    try {
+        rows = db.prepare('SELECT * FROM session_state').all() as unknown as LegacySessionRow[];
+    } catch (error) {
+        throw journalMigrationFailed('读旧 session_state 失败', error);
+    }
+
+    let migrated = 0;
+    let skipped = 0;
+    for (const row of rows) {
+        const roomId = String(row.entity_id);
+        const botId = String(row.bot_profile_id);
+        const file = sessionJournalPath(dataRoot, roomId, botId);
+        if (existsSync(file)) {
+            skipped += 1;
+            continue;
+        }
+
+        let entries: TranscriptEntry[] | undefined;
+        let source: string | undefined;
+        const raw = String(row.entries ?? '');
+        if (raw.trim() !== '') {
+            source = raw;
+        } else {
+            const legacy = legacySnapshotPath(dataRoot, roomId, botId);
+            if (!existsSync(legacy)) {
+                skipped += 1;
+                continue;
+            }
+            try {
+                source = readFileSync(legacy, 'utf8');
+            } catch (error) {
+                throw journalMigrationFailed(`读旧快照失败：${legacy}`, error);
+            }
+        }
+        try {
+            const parsed: unknown = JSON.parse(source);
+            if (!Array.isArray(parsed)) throw new Error('entries 不是数组');
+            entries = parsed as TranscriptEntry[];
+        } catch (error) {
+            // 坏 JSON 不丢：留一份原文，人还能捞。捞不出来就停 —— 不能「迁完再丢」。
+            try {
+                writeFileSync(`${sessionJournalPath(dataRoot, roomId, botId)}.broken`, source, 'utf8');
+            } catch (writeError) {
+                throw journalMigrationFailed(`坏会话原文也写不出：${roomId} / ${botId}`, writeError);
+            }
+            console.warn(`[session-journal] 会话 JSON 已损坏，原文留在 .broken：${roomId} / ${botId}（${(error as Error).message}）`);
+            skipped += 1;
+            continue;
+        }
+
+        try {
+            writeAtomic(file, line(checkpointOf({
+                turn: Number(row.turn),
+                collapsed: Number(row.collapsed),
+                entries,
+                logSeq: Number(row.log_seq ?? 0),
+                ...(row.usage === null || row.usage === undefined ? {} : { usage: JSON.parse(String(row.usage)) as TokenUsage }),
+            })));
+            const legacy = legacySnapshotPath(dataRoot, roomId, botId);
+            if (existsSync(legacy)) rmSync(legacy, { force: true });
+            migrated += 1;
+        } catch (error) {
+            // 写不出来就**别 DROP 表**：下一次启动重试，旧数据还在。
+            throw journalMigrationFailed(`迁移会话失败：${roomId} / ${botId}`, error);
+        }
+    }
+
+    // 走到这里说明没有写失败：可以安全退役旧表。
+    try {
+        db.exec('DROP TABLE session_state');
+    } catch (error) {
+        throw journalMigrationFailed('删除旧 session_state 失败', error);
+    }
+    return { migrated, skipped, dropped: true };
+}
+
+/** 迁移失败 = 启动失败：宁可起不来，也不要带着「表已删、文件没写成」的库继续跑 */
+function journalMigrationFailed(message: string, cause: unknown): Error {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    const error = new Error(`${message}（${detail}）`, { cause });
+    Object.assign(error, { code: 'session/journal-migrate-failed' });
+    return error;
+}

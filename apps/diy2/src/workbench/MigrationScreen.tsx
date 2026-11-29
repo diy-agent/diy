@@ -52,6 +52,7 @@ type Phase = 'idle' | 'running' | 'failed' | 'done';
 /** 迁移进程跑完后的结果（服务端的 `summary` 事件） */
 interface Summary {
     offloadCheck?: string;
+    sessionCheck?: string;
     backup?: string;
     dbBytesBefore?: number;
     dbBytesAfter?: number;
@@ -288,6 +289,9 @@ export function MigrationScreen(): React.JSX.Element {
                         ) : null}
                         {summary.offloadCheck === undefined ? null : (
                             <div className="text-muted-foreground">外置校验：{summary.offloadCheck}</div>
+                        )}
+                        {summary.sessionCheck === undefined ? null : (
+                            <div className="text-muted-foreground">会话校验：{summary.sessionCheck}</div>
                         )}
                         {summary.backup === undefined ? null : (
                             <div className="truncate text-muted-foreground">备份：{summary.backup}</div>

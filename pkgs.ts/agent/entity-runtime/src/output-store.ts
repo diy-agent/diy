@@ -28,7 +28,7 @@ export const OUTPUT_OFFLOAD_BYTES = TOOL_OUTPUT_OFFLOAD_BYTES;
 const PREVIEW_MAX_CHARS = 8000;
 const PREVIEW_LINES = 40;
 
-/** 文件名里只留 `[A-Za-z0-9_.-]`（与 `session-file.ts` / `tool-output.ts` 同一套规矩） */
+/** 文件名里只留 `[A-Za-z0-9_.-]`（与 session-journal.ts / tool-output.ts 同一套规矩） */
 export function safeName(value: string): string {
     return value.replace(/[^\w.-]+/g, '_');
 }

@@ -279,17 +279,13 @@ describe('rooms → entities + tasks / projects', () => {
                 // 当年的占位键 `none@none/none` 不该变成角色的模型：它必须落成 null（= 继续继承）
                 modelKey: null,
             });
-            // 会话键从 bot-task:t2 改成了它合并后的角色 id
-            expect(store.loadSession('task:t2', 'bot-task:t1')?.turn).toBe(3);
+            // 会话键从 bot-task:t2 改成了它合并后的角色 id（文件也一起改名，见 renameSessionJournals）
+            expect(store.sessionJournal('task:t2', 'bot-task:t1').load()?.turn).toBe(3);
             // 历史消息的 author.id 也要跟着换成合并后的角色 id（否则 UI 对不上成员、整段隐藏）
             const items = store.itemsOf('task:t2', 0) as Array<{ author?: { id: string } }>;
             expect(items.map((item) => item.author?.id)).toEqual(['bot-task:t1', 'bot-task:t1']);
-            // 列名也改过来了（新列名才是真源，旧名只在老库里出现）
-            const columns = (store.db.prepare('PRAGMA table_info(session_state)').all() as Array<{ name: string }>).map(
-                (row) => row.name,
-            );
-            expect(columns).toContain('bot_profile_id');
-            expect(columns).not.toContain('bot_id');
+            // 旧表已在迁移末尾退役：会话真源是 `.jsonl`
+            expect(tableNames(store)).not.toContain('session_state');
             const names = tableNames(store);
             expect(names).toContain('bots_v0');
             expect(names).not.toContain('bots');

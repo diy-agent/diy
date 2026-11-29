@@ -23,6 +23,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
+    'session-storage': 'f68da89bcb555497', /* 024-session-storage.ts */
     'task-units-kind': 'e697d0ea1d3cfc9d', /* 018-task-units-kind.ts */
     'task-units-parent': '81bbcde0e6a6c803', /* 011-task-units-parent.ts */
     'tasks-pinned-at': '35ac03f301c8ebc9', /* 023-tasks-pinned-at.ts */

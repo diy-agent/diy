@@ -512,6 +512,26 @@ export class RoomActor {
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
             const bot = this.member(delivery.botId);
             if (bot === undefined) continue;
+            // H4：崩在「journal.commit 写完」与「delivery 标 done」之间时，投递仍是
+            // delivering。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
+            // 绝不再拿同一句重跑一遍（否则时间线会出现第二个回答）。
+            if (delivery.turnId !== undefined) {
+                const closed = this.deps.store.sessionJournal(this.id, bot.id).load()?.closedTurnId;
+                if (closed === delivery.turnId) {
+                    // 轮已经收尾：只把投递收口 + 销掉「开了没收尾」标记。
+                    // turn_facts 可能没来得及写（崩溃在 commit 与 room 处理 turn.end 之间），
+                    // 但至少别留下一个永远「未收尾」的轮。
+                    this.deps.store.setDelivery({
+                        roomId: this.id,
+                        messageId: delivery.messageId,
+                        botId: delivery.botId,
+                        state: 'done',
+                        note: 'turn-closed',
+                    });
+                    this.deps.store.closeTurn(this.id, delivery.botId);
+                    continue;
+                }
+            }
             const text = this.deps.store.textOf(this.id, delivery.messageId);
             if (text === undefined) {
                 this.deps.store.setDelivery({
@@ -893,16 +913,6 @@ export class RoomActor {
         return entry;
     }
 
-    private persistSession(botId: string): void {
-        const session = this.sessions.get(botId);
-        if (session === undefined) return;
-        const snapshot = session.snapshot();
-        // 水位由 session 自己算（它才知道自己真读到哪了）：房间的 log.lastSeq 含
-        // 「已 append 但这一侧还没读」的条目，拿它当水位会在重启后跳过那些消息。
-        this.deps.store.saveSession(this.id, botId, snapshot);
-        this.turnSeq = Math.max(this.turnSeq, snapshot.turn);
-    }
-
     /**
      * 工具集：房间目录 + 审批闸门（每个成员一份，ask 带 owner）。
      *
@@ -1140,7 +1150,10 @@ export class RoomActor {
             return session;
         }
 
-        const saved = this.deps.store.loadSession(this.id, bot.id);
+        const journal = this.deps.store.sessionJournal(this.id, bot.id);
+        // 唯一真源：`.jsonl` 增量日志（旧 `session_state` / `.json` 已在 openStore 时迁完并退役）。
+        const saved = journal.load();
+        if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const systemContext = context?.system ?? '';
         session = new BotSession({
@@ -1148,6 +1161,7 @@ export class RoomActor {
             modelKey: bot.modelKey,
             allocateTurn: () => this.newTurn(),
             ...(saved === undefined ? {} : { seed: () => saved }),
+            journal,
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
@@ -1261,7 +1275,6 @@ export class RoomActor {
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
                 });
-                this.persistSession(bot.id);
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
                 // `endedAt` 理论上一定有（session 在 finally 里补）；真没有就用现在 + 让
@@ -1291,7 +1304,6 @@ export class RoomActor {
                 this.deps.emit({ kind: 'compact', compact: event.compact });
                 return;
             case 'compact':
-                this.persistSession(bot.id);
                 this.deps.onCompact?.(bot, event.event);
                 return;
             case 'error':

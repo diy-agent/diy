@@ -147,4 +147,14 @@ export { dayOf, renderTaskDoc, taskDirOf } from './task-dir';
 export { createOutputStore, removeRoomOutputs, toolOutputRelPath, OUTPUT_OFFLOAD_BYTES } from './output-store';
 export type { ToolOutputRef } from '@diy-agent/protocol';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
-export { sessionFilePath, readSessionEntries, writeSessionEntries } from './session-file';
+export {
+    createMemorySessionJournal,
+    createSessionJournal,
+    migrateLegacySessionState,
+    sessionJournalPath,
+    verifySessionStorage,
+    type JournalRecord,
+    type JournalSnapshot,
+    type LegacySessionMigration,
+    type SessionJournal,
+} from './session-journal';

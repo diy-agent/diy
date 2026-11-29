@@ -179,11 +179,12 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
   留着它只为了让「实体级覆盖」有个落点，本期不写）
 - `entity_items`：消息 / 工具条目（展示用时间线）
 - `room_entries`：房间公共日志（进各角色上下文的那份）
-- `session_state`：每个 (房间, 角色) 的上下文快照 + `log_seq` 回放水位
+- `sessions/<room>__<bot>.jsonl`：**会话唯一真源**（增量日志 + 轮末 checkpoint；文件不在库里）
 - `deliveries`：每个 (message, 角色) 的投递状态（queued → delivering → delivered/failed）
 
 老库里的 `bots`（每个容器一个同名 bot）由启动时的 `migrateBots` 折成角色，旧表改名 `bots_v0`
-留档；会话键跟着改（`session_state.bot_id` → `bot_role_id`）。为什么这么折见
+留档；会话文件也按 `from → to` 改名。旧的 `session_state.entries` / `sessions/*.json` 由
+`migrateLegacySessionState` 一次性迁到 `.jsonl` 后删表。为什么这么折见
 `docs/plans/2026-11-24-bot-role.md`。
 
 聊天走真实模型，模型数据**只来自本数据根**的 `<home>/model.yaml`（+ `<home>/providers.custom.yaml`

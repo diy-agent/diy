@@ -62,6 +62,8 @@ function headOf(view: JobView, live: boolean): { tone: Tone; text: string } {
             return { tone: 'bad', text: '已被杀' };
         case 'failed':
             return { tone: 'bad', text: '启动失败' };
+        case 'lost':
+            return { tone: 'muted', text: '已失联（宿主重启）' };
     }
 }
 
