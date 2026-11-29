@@ -30,6 +30,7 @@ import { migration as m24 } from './024-session-storage.js';
 import { migration as m25 } from './025-delivery-states.js';
 import { migration as m26 } from './026-delivery-text.js';
 import { migration as m27 } from './027-artifacts-table.js';
+import { migration as m28 } from './028-bots-table.js';
 import type { Migration } from './types.js';
 
 /**
@@ -67,6 +68,7 @@ export const migrations: readonly Migration[] = [
     m25,
     m26,
     m27,
+    m28,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
