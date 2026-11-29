@@ -46,6 +46,8 @@ export const PROD_DEFAULT_PORT = 5192;
 export const BUILD_DIR_NAME = 'prod';
 
 export type Diy2Env = 'production' | 'development' | 'test';
+/** 启动时自动恢复未投递消息：`auto` = 恢复，`off` = 不恢复（等人手动） */
+export type ResumeMode = 'auto' | 'off';
 /** 端口从哪来：显式 argv / `app.port` 记录（仅非生产） / 缺省 */
 export type PortSource = 'cli' | 'recorded' | 'default';
 
@@ -65,6 +67,8 @@ export interface ConfigOverrides {
     // 手工压缩在 UI 上按「保留最近几轮」调（2026-11-25 对齐 diy1 的 keepRounds）。
     /** 显式放行生产数据根（只给 dev 入口用；生产入口不需要） */
     allowProdHome?: boolean | undefined;
+    /** 启动后要不要自动恢复未投递消息（`--resume auto|off`）；缺省见 `resolveResume` */
+    resume?: ResumeMode | undefined;
     /** 显式 UI 产物目录（调试用；缺省 `<buildRoot>/web`，不存在 = 不提供静态） */
     webDir?: string | undefined;
 }
@@ -99,6 +103,8 @@ export interface Diy2Config {
     repoRoot: string | null;
     /** UI 产物目录；undefined = 不提供静态服务（开发期交给 vite） */
     webDir: string | undefined;
+    /** 启动时自动恢复未投递消息：auto = 恢复（生产缺省）；off = 不恢复（沙箱缺省） */
+    resume: ResumeMode;
     /**
      * model.yaml 的路径 —— **恒等于** `<home>/model.yaml`（本实例自己的数据根）。
      *
@@ -288,6 +294,25 @@ export function resolveHome(opts: {
 }
 
 /**
+ * 自动恢复的裁决：显式 `--resume` 优先；否则**只有真生产那份数据根**才恢复。
+ *
+ * 为什么缺省按数据根判、而不是只看 env：lab / test 的库经常是**生产库副本**（`cp ~/.diy2/diy2.db
+ * run/diy2/lab/`），副本里带着 `deliveries(state=pending|working)` —— 进程一起来就把它们重投一遍，
+ * 于是同一件事被两个实例各跑一遍（lab 不知道 prod 也在跑），两边还各写各的会话副本。
+ * 反过来 `diy2 web --home run/diy2/lab`（生产入口 + 沙箱数据）同样不是真生产，也该关。
+ *
+ * 真生产（`~/.diy2`）不受影响：机器上通常只有它一个实例，崩溃后续跑正是要的行为。
+ */
+export function resolveResume(opts: {
+    mode: Diy2Env;
+    home: string;
+    explicit?: ResumeMode | undefined;
+}): ResumeMode {
+    if (opts.explicit !== undefined) return opts.explicit;
+    return opts.mode === 'production' && isProdHome(opts.home) ? 'auto' : 'off';
+}
+
+/**
  * 端口裁决：`--port` > `app.port` 记录（仅非生产） > 缺省（生产 5192，其余 0）。
  *
  * 唯一特殊规则：**非生产不沿用记录里的 5192**（`PROD_DEFAULT_PORT`）。旧数据根里的
@@ -410,6 +435,7 @@ export async function resolveConfig(opts?: {
         buildRoot,
         repoRoot,
         webDir,
+        resume: resolveResume({ mode, home, explicit: overrides.resume }),
         modelConfigPath,
         name: overrides.name?.trim() || null,
         compact: { ...DEFAULT_BUDGET },

@@ -517,8 +517,10 @@ async function seed(): Promise<void> {
             // 构造 RoomActor：建 RoomLog 并读该房间历史，是每个房间的主要开销
             actorOf(spec);
         }, 20);
-        // 续跑不 await：它在 listen 之后才该真正干活，这里只是把待投递排上（见 resume()）
-        actorOf(spec).recover();
+        // 这里**不再**调 `actorOf(spec).recover()`（2026-11-29）：`recover()` 一进就 `await post()`
+        // → 立刻发 LLM 请求，并不是「只把待投递排上」。它在装配期点火，等于把 ##554 的
+        // 「门先打开、重活后做」反过来，而且绕过了续跑开关（`--resume off`）。
+        // 续跑只有一条路：入口在 listen 之后调 `app.resume()`（见 server/resume.ts）。
         // 每个房间之间让出一次事件循环（2026-11-28，账本 lag-boot）。
         //
         // 同一真库副本（46024 条 / 150MB）、同一台机器上的 before/after：
