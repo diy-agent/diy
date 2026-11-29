@@ -68,8 +68,14 @@ export function botOfProfile(role: BotProfile, config?: BotProfileDefaults): Bot
  * 仍然只有 profile 上有。少了这一步，`members()` 拿实例 id 去身份表里反查就一个都找不到
  * （症状：`room has no bot`）。老库还没跑 028 时实例为空，退回纯 profile 口径。
  */
-export function botOfInstance(role: BotProfile, instanceId: string, config?: BotProfileDefaults): Bot {
-    return { ...botOfProfile(role, config), id: instanceId };
+export function botOfInstance(
+    role: BotProfile,
+    instanceId: string,
+    config?: BotProfileDefaults,
+    /** 归属领域（= 它那个房间的 id）；有了它 UI 才能显示成「任务图标 + 任务名」 */
+    domainId?: string,
+): Bot {
+    return { ...botOfProfile(role, config), id: instanceId, ...(domainId === undefined ? {} : { homeRoomId: domainId }) };
 }
 
 // ── 成员 ──────────────────────────────────────────────────────

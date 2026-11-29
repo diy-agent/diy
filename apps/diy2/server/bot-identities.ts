@@ -22,7 +22,7 @@ export function botIdentitiesOf(store: Store): Bot[] {
     for (const bot of store.listBots()) {
         const profile = byProfile.get(bot.profileId);
         if (profile === undefined) continue;
-        identities.push(botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type)));
+        identities.push(botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId));
     }
     return identities;
 }
