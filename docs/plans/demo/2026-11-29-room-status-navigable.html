@@ -97,6 +97,19 @@
   .stat .badge.run{background:var(--emerald)} .stat .badge.unr{background:var(--blue)}
   .stat .badge.zero{background:#3f3f46;color:#a1a1aa}
 
+  /* 单图标 + 角标（C3）：空间利用率最高的一版 */
+  .single{position:relative;display:inline-flex;align-items:center;justify-content:center;
+    width:22px;height:22px;border-radius:7px;background:#1f1f24;cursor:pointer;flex:none}
+  .single:hover{background:#2a2a31}
+  .single .glyph{font-size:12px;line-height:1}
+  .single .badge{position:absolute;top:-4px;right:-5px;min-width:14px;height:14px;padding:0 3px;
+    border-radius:999px;display:grid;place-items:center;font:600 9.5px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
+  .single .badge.ask{background:var(--sky)} .single .badge.att{background:var(--rose)}
+  .single .badge.run{background:var(--emerald)} .single .badge.unr{background:var(--blue)}
+  .single .badge.zero{background:#3f3f46;color:#a1a1aa}
+  .space{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px}
+  .space .measure{font:11px ui-monospace,Menlo,monospace;color:var(--mf2)}
+
   /* chip 带 */
   .strip{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;min-width:0}
   .strip::-webkit-scrollbar{display:none}
@@ -208,8 +221,17 @@
       <div class="end" id="cBar" style="width:100%"></div>
       <div class="matrix" id="cMatrix"></div>
       <div style="display:flex;align-items:center;gap:8px;margin-top:2px">
-        <span class="muted" style="font-size:11px">或者只要数字：</span>
+        <span class="muted" style="font-size:11px">四颗 + 数字：</span>
         <div class="stats" id="c2Stats"></div>
+        <span class="muted" style="font-size:11px" id="c2Width"></span>
+      </div>
+      <div class="space">
+        <span class="muted" style="font-size:11px">一颗 + 角标：</span>
+        <span class="single" id="c3a" title=""></span>
+        <span class="muted" style="font-size:11px">角标恒红（只答"有没有事"）</span>
+        <span class="single" id="c3b" title=""></span>
+        <span class="muted" style="font-size:11px">角标随最急类变色</span>
+        <span class="measure" id="c3Width"></span>
       </div>
     </div>
     <div class="list" id="c2List" style="display:none"></div>
@@ -441,7 +463,10 @@ function renderC2(){
     });
   });
   if (c2Open === null){ list.style.display = 'none'; list.innerHTML = ''; return; }
-  const rows = ROOMS.filter((r) => r.state === c2Open).sort(byUrgent);
+  const rows = (c2Open === 'need'
+    ? ROOMS.filter((r) => r.state === 'asking' || r.state === 'attention' || r.state === 'running')
+    : ROOMS.filter((r) => r.state === c2Open)
+  ).sort(byUrgent);
   list.style.display = '';
   list.innerHTML = rows.length === 0
     ? `<div class="row" style="cursor:default"><span class="say">这一类现在没有房间</span></div>`
@@ -452,6 +477,54 @@ function renderC2(){
         <span class="at">${r.state === 'idle' ? r.minutes + 'm' : ''}</span>
       </div>`).join('');
   bind(list);
+}
+
+// ── C3：一颗图标 + 角标（空间利用率最高）─────────────────────────
+// 两种着色策略，回答的是两个不同的问题：
+//   a 角标恒红 = 「有没有事」（不分轻重，红就代表要你看）
+//   b 角标随最急类变色 = 「最急的是哪一类」（红=出错优先，其次蓝=等你，再绿=在跑）
+// 分类的完整数字只在 tooltip / 点开的列表里 —— 这就是省空间的代价。
+const C3_CLS = { asking: 'ask', attention: 'att', running: 'run', unread: 'unr' };
+const C3_ICON = { asking: '?', attention: '!', running: '▶', unread: '●' };
+
+function c3Summary(){
+  const count = (key) => ROOMS.filter((r) => r.state === key).length;
+  const n = { asking: count('asking'), attention: count('attention'), running: count('running'), unread: count('unread') };
+  const total = n.asking + n.attention + n.running + n.unread;
+  // 最急一类：出错 > 等你 > 在跑 > 未读（不把"在跑"算成"要你管"，但它的颜色仍可表达活动）
+  const urgent = n.attention > 0 ? 'attention' : n.asking > 0 ? 'asking' : n.running > 0 ? 'running' : n.unread > 0 ? 'unread' : null;
+  return { n, total, urgent };
+}
+
+function renderC3(){
+  const { n, total, urgent } = c3Summary();
+  const needYou = n.asking + n.attention;
+  const tip = `要你动手 ${needYou} 个房间（等你 ${n.asking} · 出错 ${n.attention}）｜在跑 ${n.running} · 未读 ${n.unread}｜共 ${total}`;
+  const badge = (cls) => `<span class="badge ${total === 0 ? 'zero' : cls}">${total > 99 ? '99+' : total}</span>`;
+
+  const a = document.getElementById('c3a');
+  a.innerHTML = `<span class="glyph ${total ? 'rose' : 'muted'}">${urgent ? C3_ICON[urgent] : '·'}</span>${badge('att')}`;
+  a.title = total === 0 ? '都闲着' : tip;
+
+  const b = document.getElementById('c3b');
+  b.innerHTML = `<span class="glyph ${urgent === 'attention' ? 'rose' : urgent === 'asking' ? 'sky' : urgent === 'running' ? 'em' : urgent === 'unread' ? 'blue' : 'muted'}">${urgent ? C3_ICON[urgent] : '·'}</span>${badge(urgent === null ? 'zero' : C3_CLS[urgent])}`;
+  b.title = total === 0 ? '都闲着' : tip;
+
+  // 点任意一颗 = 展开「要你看的房间」列表（出错 / 等你 / 在跑，不含未读）
+  // 用 onclick 而不是 addEventListener：这两颗是**固定 DOM**（不随 render 重建），
+  // addEventListener 会在每次 renderC3 后累积，点一次被切两次（自己踩过）。
+  const toggle = () => {
+    c2Open = c2Open === null ? 'need' : null;
+    renderC2();
+  };
+  a.onclick = toggle;
+  b.onclick = toggle;
+
+  // 量一下两种形态实际占多宽，把「空间利用率」说成数字
+  const four = document.getElementById('c2Stats').offsetWidth;
+  const one = a.offsetWidth;
+  document.getElementById('c2Width').textContent = `≈ ${four}px`;
+  document.getElementById('c3Width').textContent = `≈ ${one}px（省 ${four > 0 ? Math.round((1 - one / four) * 100) : 0}%）`;
 }
 
 // ── D：侧栏为主 ──────────────────────────────────────────────────
@@ -481,6 +554,7 @@ function render(){
   ROOMS = makeRooms(COUNT);
   if (!ROOMS.some((r) => r.id === CUR)) CUR = ROOMS[0].id;
   renderA(); renderB(); renderC(); renderC2(); renderD();
+  requestAnimationFrame(renderC3);
 }
 
 document.getElementById('segCount').addEventListener('click', (e) => {
