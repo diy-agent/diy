@@ -26,6 +26,9 @@
   .seg button{all:unset;cursor:pointer;padding:4px 10px;font-size:12px;color:var(--mf);border-right:1px solid var(--border)}
   .seg button:last-child{border-right:0}
   .seg button[aria-pressed="true"]{background:#26262b;color:var(--fg)}
+  .seg-btn{all:unset;cursor:pointer;padding:4px 10px;font-size:12px;color:var(--mf);
+    border:1px solid var(--border);border-radius:8px}
+  .seg-btn[aria-pressed="true"]{background:#26262b;color:var(--fg)}
   #navnote{margin-left:auto;font:11.5px ui-monospace,Menlo,monospace;color:var(--sky);max-width:520px;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -118,11 +121,13 @@
   .rnd:hover{outline:2px solid #fff6;outline-offset:1px}
   .rnd.ask{background:var(--sky)} .rnd.att{background:var(--rose)} .rnd.run{background:var(--emerald)}
   .rnd.unr{background:var(--blue)} .rnd.zero{background:#2a2a31;color:#8b8b96}
-  .rnd .corner{position:absolute;top:-4px;right:-5px;min-width:13px;height:13px;padding:0 2px;border-radius:999px;
+  /* 角标（2026-11-29 按 M3 / shadcn 的口径重做）：
+     · 白底深字 + 1px 深色描边 —— 与任何类别色都形成对比，也不再"和图标同色看不出边界"
+     · 尺寸固定 13px、贴在内侧 1px 处 —— 不挂到容器外，避免被 overflow 裁掉
+     · 只装符号（? ! ▶ ●），数字留给主体：角标不是内容，不该抢主位 */
+  .rnd .corner{position:absolute;top:-1px;right:-1px;min-width:13px;height:13px;padding:0 2px;border-radius:999px;
     display:grid;place-items:center;font:700 8.5px/1 ui-monospace,Menlo,monospace;
-    background:#0a0a0c;border:1px solid currentColor}
-  .rnd .corner.ask{color:var(--sky)} .rnd .corner.att{color:var(--rose)}
-  .rnd .corner.run{color:var(--emerald)} .rnd .corner.unr{color:var(--blue)}
+    background:#fafafa;color:#0b0b0d;box-shadow:0 0 0 1px #0a0a0c}
 
   /* 环形分段：中心是总数，外圈按四类占比 */
   .ring{width:26px;height:26px;border-radius:999px;display:grid;place-items:center;cursor:pointer;flex:none;
@@ -138,14 +143,15 @@
   .scale-lbl{font:11.5px ui-monospace,Menlo,monospace;color:var(--mf)}
   .scale-lbl em{display:block;font-style:normal;font-size:10.5px;color:var(--mf2)}
   .scale-note{font-size:11px;color:var(--mf2)}
-  .mini{display:inline-flex;align-items:center;gap:6px;flex:none}
-  .mini b{position:relative;display:grid;place-items:center;border-radius:999px;
-    font:700 10px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
-  .mini b i{position:absolute;top:-4px;right:-5px;min-width:12px;height:12px;padding:0 2px;border-radius:999px;
-    display:grid;place-items:center;font:700 8px/1 ui-monospace,Menlo,monospace;background:#0a0a0c;border:1px solid currentColor}
+  /* 形状组：容器自己留出角标的空间（上/右 5px），四个并排时也不会被父级 overflow 裁掉 */
+  .mini{display:inline-flex;align-items:center;gap:7px;flex:none;padding:5px 5px 0}
+  .mini b{position:relative;display:grid;place-items:center;border-radius:999px;cursor:pointer;
+    font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:#0b0b0d}
+  .mini b i{position:absolute;top:-1px;right:-1px;min-width:13px;height:13px;padding:0 2px;border-radius:999px;
+    display:grid;place-items:center;font:700 8.5px/1 ui-monospace,Menlo,monospace;
+    background:#fafafa;color:#0b0b0d;box-shadow:0 0 0 1px #0a0a0c}
   .mini b.ask{background:var(--sky)} .mini b.att{background:var(--rose)}
   .mini b.run{background:var(--emerald)} .mini b.unr{background:var(--blue)} .mini b.zero{background:#2a2a31;color:#8b8b96}
-  .mini b i.ask{color:var(--sky)} .mini b i.att{color:var(--rose)} .mini b i.run{color:var(--emerald)} .mini b i.unr{color:var(--blue)}
   /* 同构的「方」：只改圆角，其余（数字在内 + 符号角标 + 类别色）完全一样 */
   .mini b.sqr{border-radius:5px}
   .mini b.sqr i{top:-3px;right:-4px}
@@ -181,6 +187,7 @@
       <button data-n="12" aria-pressed="false">12</button>
       <button data-n="40" aria-pressed="false">40</button>
     </div>
+    <button class="seg-btn" id="stressBtn" aria-pressed="false" title="把每类计数放大三倍，看两位数 / 三位数怎么排">数字 ×3</button>
     <span class="lbl">|</span>
     <span class="lbl">点任意 room 项 → 看将跳去的地址</span>
     <span id="navnote">（还没点）</span>
@@ -330,6 +337,24 @@
       <div><b>现在的实际尺寸</b><p><code>.wb-titlebar</code> 28px · <code>.wb-tb-btn</code> 22px · <code>.wb-glyph</code> 14px</p></div>
       <div><b>VSCode 的真实值</b><p>自定义 title bar 35px · tab 35px · <b>status bar 22px</b> · activity bar 宽 48px</p></div>
       <div><b>再矮的代价</b><p>角标数字 &lt; 10px 开始糊；<code>?</code> 与 <code>▶</code> 在 12px 以下形状差异也会丢</p></div>
+    </div>
+    <div class="note" style="margin-top:10px">
+      <b>角标体量按业界规格来（这不是我拍脑袋定的）</b>
+      <table style="margin-top:6px">
+        <thead><tr><th style="width:18%">来源</th><th style="width:26%">规格</th><th>关键约定</th></tr></thead>
+        <tbody>
+          <tr><td>Material 3 Badge</td><td>大号：高 <b>16dp</b>、最小宽 16dp、文本 <b>11sp</b>、圆角 8dp（胶囊）、水平 padding 4dp</td>
+            <td>默认用 <b>error 色</b>（红底 + on-error 白字）—— <b>不跟随图标色</b>，否则和图标贴在一起看不出边界；容器要为它<b>预留空间</b>；超过上限显示 <code>999+</code></td></tr>
+          <tr><td>shadcn/ui <code>Badge</code></td><td><code>h-5</code>（20px）、<code>px-2</code>、<code>text-xs</code>（12px）、<code>rounded-4xl</code>（胶囊）、<code>font-medium</code></td>
+            <td>variant 里 <code>destructive</code> = <code>bg-destructive/10 + text-destructive</code>；它本质是<b>标签</b>，当角标用时必须 absolute 定位并留边距</td></tr>
+          <tr><td>MUI Badge</td><td>锚点默认右上、<code>overlap</code> 与图标相交 1/3、<code>max=99</code>、<code>showZero=false</code></td>
+            <td>数字<b>两位就自动变宽</b>（min-width + padding），压字号是最后手段</td></tr>
+        </tbody>
+      </table>
+      <p style="margin:6px 0 0">
+        所以这一版按三条改：① <b>白底深字 + 1px 深描边</b>（与类别色对比，不再同色）；② 角标<b>贴内侧</b>、容器留 5px，不再被裁；
+        ③ 角标只装<b>符号</b>（<code>?</code> <code>!</code> <code>▶</code> <code>●</code>），数字留给主体 —— 主体两位数时只把字号降 1px，靠 <code>tabular-nums</code> 对齐。
+      </p>
     </div>
     <div class="note warn" style="margin-top:10px">
       <b>所以「多大算大」有具体答案</b>：在 28px 栏里，22px 的圆 + 13px 角标是<b>顶格</b>（圆占了栏高的 79%，
@@ -631,9 +656,11 @@ const CATS = [
   { key: 'unread', sym: '●', cls: 'unr', text: '有未读' },
 ];
 
+let STRESS = 1; // 数字压力：×1 正常，×3 把计数撑到两位数（看排版）
+
 function c4Counts(){
   const n = {};
-  for (const c of CATS) n[c.key] = ROOMS.filter((r) => r.state === c.key).length;
+  for (const c of CATS) n[c.key] = ROOMS.filter((r) => r.state === c.key).length * STRESS;
   return n;
 }
 
@@ -691,9 +718,12 @@ function shapeHtml(shape, size){
   return CATS.map((c) => {
     const count = n[c.key];
     const zero = count === 0;
+    const label = count > 999 ? '999+' : String(count);
     return `<b class="${zero ? 'zero' : c.cls} ${shape === 'sqr' ? 'sqr' : ''}"
-      style="width:${size}px;height:${size}px;border-radius:${radius}px;font-size:${Math.max(9, size - 8)}px"
-      title="${c.text}：${count} 个房间">${count > 99 ? '99+' : count}
+      style="width:${size}px;height:${size}px;border-radius:${radius}px;line-height:1;font-size:${
+        label.length >= 3 ? Math.max(7, size - 11) : label.length === 2 ? Math.max(8, size - 10) : Math.max(9, size - 8)
+      }px"
+      title="${c.text}：${count} 个房间">${label}
       <i class="${c.cls}" style="${corner < 12 ? `min-width:${corner}px;height:${corner}px;font-size:${Math.max(7, corner - 3)}px` : ''}">${c.sym}</i></b>`;
   }).join('');
 }
@@ -756,6 +786,14 @@ document.getElementById('segCount').addEventListener('click', (e) => {
   COUNT = Number(btn.dataset.n);
   document.querySelectorAll('#segCount button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
   render();
+});
+
+document.getElementById('stressBtn').addEventListener('click', (e) => {
+  const btn = e.currentTarget;
+  STRESS = STRESS === 3 ? 1 : 3;
+  btn.setAttribute('aria-pressed', String(STRESS !== 1));
+  btn.textContent = STRESS === 1 ? '数字 ×3' : '数字 ×1';
+  renderC4(); renderScale();
 });
 
 // 默认选中第一个房间，让「当前」这一格立刻能看出来
