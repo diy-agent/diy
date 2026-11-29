@@ -3,6 +3,7 @@
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
 // 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
+import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, RunOptions } from '../src/agent';
@@ -27,6 +28,24 @@ function taskSpec(): Room {
 }
 
 describe('RoomActor', () => {
+    it('成员是实例 id（`bot-<领域>`）：身份表里有实例才解析得出来', async () => {
+        // 回归：2026-11-29 把成员换成实例 id 后，身份表仍只给 profile，
+        // `members()` 全部落空 → 发消息抛 `room has no bot`。
+        const instanceId = 'bot-room:1';
+        const h = makeRoom({
+            members: [{ botId: instanceId, profileId: BOT_A.id, primary: true }],
+            bots: (store) => {
+                const profile = store.listBotProfiles().find((role) => role.id === BOT_A.id);
+                return profile === undefined ? [] : [botOfInstance(profile, instanceId)];
+            },
+        });
+
+        expect(h.room.members().map((bot) => bot.id)).toEqual([instanceId]);
+        // quiet：只留痕、不叫醒模型 —— 成员为空时这一步就会抛错
+        await h.room.say({ text: '记一笔', author: HUMAN, quiet: true });
+        expect(h.items()).toHaveLength(1);
+    });
+
     it('没有 @：只有默认应答跑', async () => {
         const h = makeRoom();
         await h.room.say({ text: '一句话说说', author: HUMAN });

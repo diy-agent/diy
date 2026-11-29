@@ -1230,16 +1230,47 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     `);
     };
 
+    /**
+     * `bots` 表全部实例（一个领域对象一个）。表不存在（老库还没跑 028）→ 空。
+     *
+     * 抽成局部函数是因为两个读路径都要它：`listBots()` 对外，`readMembers()` 要给成员
+     * 回填 `profileId`（实例 id 本身不带人名 / 模型，UI 靠 profileId 反查）。
+     */
+    const readBots = (): BotRow[] => {
+        const exists = db
+            .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
+            .get() as { n: number };
+        if (exists.n === 0) return [];
+        const rows = db
+            .prepare('SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC')
+            .all() as Record<string, unknown>[];
+        return rows.map((row) => {
+            const domainId = row['domain_id'];
+            return {
+                id: String(row['id']),
+                profileId: String(row['profile_id']),
+                domainType: String(row['domain_type']),
+                ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
+                createdAt: Number(row['created_at']),
+            };
+        });
+    };
+
     /** room_members → roomId: members[]（members() 与 listRooms() 共用） */
     const readMembers = (): Record<string, RoomMember[]> => {
         const rows = db.prepare('SELECT * FROM room_members ORDER BY entity_id, position ASC').all() as Array<
             Record<string, unknown>
         >;
+        // 实例 id → 出生模板：`room_members` 只存 bot_id，重启后没有 profileId 就解析不出名字 / 模型
+        const profileOf = new Map(readBots().map((bot) => [bot.id, bot.profileId]));
         const out: Record<string, RoomMember[]> = {};
         for (const row of rows) {
             const id = String(row['entity_id']);
+            const botId = String(row['bot_id']);
+            const profileId = profileOf.get(botId);
             const member: RoomMember = {
-                botId: String(row['bot_id']),
+                botId,
+                ...(profileId === undefined ? {} : { profileId }),
                 ...(row['primary_flag'] === 1 ? { primary: true } : {}),
                 ...(row['persona'] === null ? {} : { persona: String(row['persona']) }),
             };
@@ -1935,23 +1966,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             return botId;
         },
         listBots(): BotRow[] {
-            const exists = db
-                .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
-                .get() as { n: number };
-            if (exists.n === 0) return []; // 老库还没跑 028
-            const rows = db
-                .prepare('SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC')
-                .all() as Record<string, unknown>[];
-            return rows.map((row) => {
-                const domainId = row['domain_id'];
-                return {
-                    id: String(row['id']),
-                    profileId: String(row['profile_id']),
-                    domainType: String(row['domain_type']),
-                    ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
-                    createdAt: Number(row['created_at']),
-                };
-            });
+            return readBots();
         },
         upsertBotProfile(role: BotProfile): void {
             // 「每类型至多一个 primary」由唯一索引兜底：先撤掉同类型别人身上的旗，再写自己

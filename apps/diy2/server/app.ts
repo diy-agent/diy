@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { createStaticHandler, type StaticHandler } from './static';
+import { botIdentitiesOf } from './bot-identities';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
@@ -63,7 +64,13 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botOfProfile, botStateOf, membersOfType, needsAttentionOutcome } from '@diy-agent/protocol';
+import {
+    botOfInstance,
+    botStateOf,
+    membersOfType,
+    needsAttentionOutcome,
+    profileOfBot,
+} from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -352,9 +359,10 @@ function actorOf(spec: Room): RoomActor {
         actor = new RoomActor({
             spec,
             store,
-            // 房间向所有角色要身份：成员名单里只有该类型的角色，多给无害（members 按 spec 过滤）
-            bots: () =>
-                store.listBotProfiles().map((role) => botOfProfile(role, store.getBotProfileDefaults(role.type))),
+            // 身份表 = 出生模板（老库 / 还没跑 028 时成员仍用 profile id）+ 领域实例
+            // （`bot-<领域>`，2026-11-29 起房间成员的默认口径）。两个 id 空间并存：
+            // 实例只覆盖 identity，名字 / 颜色 / 人格 / 模型仍从它的 profile 继承。
+            bots: () => botIdentitiesOf(store),
             emit: (event) => {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
@@ -657,7 +665,12 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
     if (left.length !== right.length) return false;
     return left.every((member, index) => {
         const other = right[index];
-        return other !== undefined && member.botId === other.botId && member.primary === other.primary;
+        return (
+            other !== undefined &&
+            member.botId === other.botId &&
+            member.primary === other.primary &&
+            member.profileId === other.profileId
+        );
     });
 }
 
@@ -998,9 +1011,18 @@ export async function createDiy2App(opts: {
                 // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
                 post: async ({ input }) => {
                     const actor = requireRoom(input.id);
-                    const profile = store.listBotProfiles().find((role) => role.id === input.author);
+                    // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
+                    // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
+                    const member = actor.spec.members.find(
+                        (item) => item.botId === input.author || item.profileId === input.author,
+                    );
+                    if (member === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    // 老库成员的 profileId 缺省（成员就是 profile 本身）时回退到 botId
+                    const profile = store
+                        .listBotProfiles()
+                        .find((role) => role.id === (member.profileId ?? member.botId));
                     if (profile === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    const bot = botOfProfile(profile, store.getBotProfileDefaults(profile.type));
+                    const bot = botOfInstance(profile, member.botId, store.getBotProfileDefaults(profile.type));
                     await actor.say({
                         text: input.text,
                         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
@@ -1153,7 +1175,11 @@ export async function createDiy2App(opts: {
                  * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
                  */
                 rows: async () => {
-                    const roles = new Map(store.listBotProfiles().map((role) => [role.id, role]));
+                    const profiles = store.listBotProfiles();
+                    // 成员的 botId 可能是实例 id（`bot-<领域>`）也可能是 profile id（老库）：
+                    // 统一走 `profileOfBot` 反查，缺了实例这一侧就会把名字 / 颜色退化成裸 id。
+                    const instances = store.listBots();
+                    const roleOf = (botId: string) => profileOfBot(instances, profiles, botId);
                     const rows: BotRow[] = [];
                     for (const actor of rooms.values()) {
                         const spec = actor.spec;
@@ -1167,7 +1193,7 @@ export async function createDiy2App(opts: {
                         }
                         const queued = actor.queuedByBot();
                         for (const member of spec.members) {
-                            const role = roles.get(member.botId);
+                            const role = roleOf(member.botId);
                             const turn = turnOf(spec.id, member.botId);
                             const ask = asking.get(member.botId);
                             // 唯一派生点（`protocol/bot-state.ts`）：running > asking >

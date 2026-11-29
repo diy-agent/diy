@@ -61,6 +61,17 @@ export function botOfProfile(role: BotProfile, config?: BotProfileDefaults): Bot
     };
 }
 
+/**
+ * 领域实例（`bots` 表一行）→ 房间里的化身：**身份换实例 id，其余照抄出生模板**。
+ *
+ * 2026-11-29 起房间成员默认是实例 id（`bot-<领域>`），而名字 / 颜色 / 人格 / 模型
+ * 仍然只有 profile 上有。少了这一步，`members()` 拿实例 id 去身份表里反查就一个都找不到
+ * （症状：`room has no bot`）。老库还没跑 028 时实例为空，退回纯 profile 口径。
+ */
+export function botOfInstance(role: BotProfile, instanceId: string, config?: BotProfileDefaults): Bot {
+    return { ...botOfProfile(role, config), id: instanceId };
+}
+
 // ── 成员 ──────────────────────────────────────────────────────
 
 export function membersOf(room: Room): readonly RoomMember[] {

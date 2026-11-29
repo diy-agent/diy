@@ -73,6 +73,11 @@ export function makeRoom(
         readAttachment?: AttachmentReader;
         /** 「这个模型收不收图」（缺省查模型目录；测试里给常量，免得依赖真目录） */
         acceptsImages?: (modelKey: string) => boolean;
+        /**
+         * 身份表来源（缺省 = 角色表派生）。测**实例 id**（`bot-<领域>`）时传
+         * `bots` 表那套 —— 与 server 的 `botIdentities()` 同口径。
+         */
+        bots?: (store: Store) => Bot[];
     } = {},
 ): Harness {
     const store = options.store ?? openStore(':memory:');
@@ -142,7 +147,7 @@ export function makeRoom(
         spec,
         store,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
-        bots: () => store.listBotProfiles().map(botOfProfile),
+        bots: () => (options.bots === undefined ? store.listBotProfiles().map(botOfProfile) : options.bots(store)),
         emit: (event) => {
             events.push(event);
             for (const listener of listeners) listener(event);
