@@ -72,7 +72,7 @@ export function ActiveSessionsGlyph() {
     return (
         <Popover open={open} onOpenChange={setOpen}>
             {/* 这颗 chip 与壳里那颗「后台任务」逐像素对齐（22px）：Button 的尺寸阶梯从
-                h-6(24) 起，所以用 h-[22px] 覆盖回来 —— 换来的是统一的 focus ring 与 disabled 态 */}
+                h-6(24) 起，所以用 h-[20px] 覆盖回来 —— 换来的是统一的 focus ring 与 disabled 态 */}
             <PopoverTrigger
                 render={
                     <Button
@@ -80,7 +80,7 @@ export function ActiveSessionsGlyph() {
                         variant="ghost"
                         size="xs"
                         className={[
-                            'h-[22px] gap-1 whitespace-nowrap px-1.5 leading-none',
+                            'h-[20px] gap-1 whitespace-nowrap px-1.5 leading-none',
                             count > 0 ? 'text-emerald-400' : 'text-muted-foreground/70',
                         ].join(' ')}
                         title={title}

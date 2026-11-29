@@ -106,6 +106,7 @@ function prettyPath(path) {
 export function renderBlock(name, { db, path }) {
     const q = QUERIES[name];
     if (q === undefined) throw new Error(`未知的 stats 名：${name}（用 --list 看有哪些）`);
+
     let rows;
     try {
         rows = db.prepare(q.sql).all();

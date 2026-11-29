@@ -8,7 +8,6 @@ import {
     CheckCircle2,
     ChevronDown,
     ChevronRight,
-    CircleX,
     HelpCircle,
     ListPlus,
     Pencil,
@@ -33,8 +32,6 @@ import {
 } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
 
-import { FailedDeliveriesBadge } from './FailedDeliveries';
-
 import { pendingAskHintOf } from '../pendingAsk';
 import {
     actions,
@@ -44,7 +41,6 @@ import {
     usePendingAskTitlesOf,
     useQueuedOf,
     useBrokenOf,
-    useFailedOf,
     useRunningOf,
     useUnreadOf,
 } from '../store';
@@ -160,11 +156,6 @@ export function RoomRowView({
     const unread = useUnreadOf(room.id);
     /** 上一轮出错的成员数：图标变红（与三级表格同一份事实，见 `StatusGlyph` 的 `broken`） */
     const broken = useBrokenOf(room.id);
-    /**
-     * 最新一条投递失败的成员数（另一个维度）：你的话没送进去，不是 bot 跑坏了。
-     * 与 `queued` 也分开——那颗灰旋转说「马上要动」，这颗红叉说「没送到」。
-     */
-    const failed = useFailedOf(room.id);
     const [renaming, setRenaming] = React.useState(false);
     /** 任务当前是 open（行尾显「关闭」还是「打开」—— 状态只有这一个判据） */
     const openTask = !isProject && taskStatusOf(room) === 'open';
@@ -187,9 +178,11 @@ export function RoomRowView({
                     event.preventDefault();
                     actions.select(room.id);
                 }}
-                title={`${room.type}：${roomTitle(room)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${failed > 0 ? `（${failed} 条消息没送到，可点开重发）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
+                title={`${room.type}：${roomTitle(room)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
-                    active ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
+                    active
+                        ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                        : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
                 }`}
             >
                 <span className="relative inline-flex shrink-0">
@@ -207,19 +200,6 @@ export function RoomRowView({
                         className="absolute bottom-1 left-1"
                     >
                         <Hourglass className="size-2.5 text-zinc-400" />
-                    </span>
-                )}
-                {/* 没送到：红叉挂在图标右下角（rail 里没有文字，形状 + 颜色必须能单独读懂）。
-                    rail 整行是 `<a>`，里面不能再嵌能点的按钮，所以这里只画形状；
-                    可点开的那一版在展开态（`FailedDeliveriesBadge`）。
-                    它和「上一轮出错」的红图标是两件事：一个是没送到的话，一个是跑坏了的轮。 */}
-                {failed > 0 && (
-                    <span
-                        title={`${failed} 个成员的最新消息没送到`}
-                        aria-label="有消息没送到"
-                        className="absolute -bottom-0.5 -right-0.5 inline-flex rounded-full bg-background text-rose-400"
-                    >
-                        <CircleX className="size-3" strokeWidth={2.5} />
                     </span>
                 )}
                 {hasDraft && (
@@ -252,7 +232,9 @@ export function RoomRowView({
             className={`group relative ${LIST_ROW_BASE} text-xs ${
                 // 底色只表「当前在看哪一行」。**运行态不碰底色**（2026-11-25 用户报「选中状态错乱」：
                 // 两行共用 bg-accent，一列里看着都像选中）—— 运行只画在状态图标那颗呼吸点上。
-                active ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
+                active
+                    ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                    : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
             }`}
         >
             {/* 状态图标在**标题前**（用户：像 GitHub 的 open / closed）：行里唯一的前缀图标。
@@ -298,12 +280,6 @@ export function RoomRowView({
                     <Hourglass className="size-3.5 text-zinc-400" />
                 </span>
             )}
-
-            {/* 没送到：可点开的那一颗（与房内那条 destructive 气泡同色 —— 同一件事）。
-                项目与任务都画：项目房间自己有 bot，也会有一次话没送进他手里。 */}
-            {/* 没送到：可点开（用户 2026-11-28：「人也干不了啥吧」 —— 所以给出哪几条 + 重发）。
-                与房内那条 destructive 气泡同色：两处说的是同一件事。 */}
-            {failed > 0 && <FailedDeliveriesBadge roomId={room.id} count={failed} />}
 
             {/* 任务编号（#14）：紧跟在状态图标后面 —— 它是这一行除了标题之外唯一的**身份**。
                 用户要认「#14 那个任务」，标题可能重名 / 被改；编号不会。 */}

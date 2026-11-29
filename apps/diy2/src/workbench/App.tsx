@@ -36,8 +36,9 @@ import './workbench.css';
 import { usePageWorkbench, Workbench } from './AreaHost';
 import { globalContributions } from './global';
 import { type PageDef } from './model';
-import { materializeView, pageFor, settingsPage, wbViews } from './pages';
+import { materializeView, pageFor, settingsPage, statusPage, wbViews } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
+import { STATUS_PAGE } from './status';
 import { useChrome, Window, type WindowContribution } from './window';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
@@ -164,6 +165,8 @@ function Host() {
      * （全新数据根、model.yaml 还没写），所以它是页、不是房间的附属物。
      */
     const isSettings = address.page === SETTINGS_PAGE;
+    /** 「所有房间」页 —— 标题栏那颗按钮据此高亮（代表当前页） */
+    const isStatus = address.page === STATUS_PAGE;
 
     /** 在设置页时 `useSelectedRoom()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
     // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
@@ -207,11 +210,12 @@ function Host() {
             globalContributions({
                 nav: { open, onToggle: toggle },
                 settings: { on: isSettings, backToRoomId: backTo?.id },
+                status: { on: isStatus },
                 onOpenJobs: () => {
                     setJobsOpen(true);
                 },
             }),
-        [open, toggle, isSettings, backTo],
+        [open, toggle, isSettings, isStatus, backTo],
     );
 
     /** 去设置（横幅上的「去配置」）—— 同一件导航，不是另一条路 */
@@ -235,6 +239,28 @@ function Host() {
                     />
                 </div>
                 {dialogs.element}
+            </RoomDialogsProvider>
+        );
+    }
+
+    // 「所有房间」页：与设置页同一套骨架（单区域页），区别只是内容是一张表。
+    // 它**可以**在没有房间时进（那时恰好最需要看「还有谁在等我」），所以放在 !room 之前。
+    if (isStatus) {
+        return (
+            <RoomDialogsProvider value={dialogs}>
+                <div className="wb-shell">
+                    <ModelConfigBanner onConfigure={openSettings} />
+                    <PageShell
+                        key={statusPage.type}
+                        page={statusPage}
+                        nav={nav}
+                        global={global}
+                        chrome={chrome}
+                        onChromeChange={setChrome}
+                    />
+                </div>
+                {dialogs.element}
+                {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
             </RoomDialogsProvider>
         );
     }

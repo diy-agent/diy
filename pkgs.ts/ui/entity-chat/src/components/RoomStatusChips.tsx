@@ -24,8 +24,15 @@ import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-s
 import { roomTitle } from '../model';
 import { retryRows, useBotRows } from '../bots';
 import { cancelAsk, markRead } from '../store';
-import { RoomStatusTable } from './RoomStatusTable';
-import { actions, roomsOfStatus, usePendingAskOf, useRoomStatusCounts, useRunningOf, useUnreadOf, type RoomStatusKind } from '../store';
+import {
+    actions,
+    roomsOfStatus,
+    usePendingAskOf,
+    useRoomStatusCounts,
+    useRunningOf,
+    useUnreadOf,
+    type RoomStatusKind,
+} from '../store';
 
 interface Kind {
     key: RoomStatusKind;
@@ -60,7 +67,7 @@ function WhyLine({ roomId, kind }: { roomId: string; kind: RoomStatusKind }) {
     return <span className="shrink-0 text-xs text-muted-foreground">{text}</span>;
 }
 
-function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenTable: () => void }) {
+function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenTable?: (() => void) | undefined }) {
     const [open, setOpen] = React.useState(false);
     const live = count > 0;
     return (
@@ -71,8 +78,8 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
                         type="button"
                         variant="ghost"
                         size="xs"
-                        // 22px 与同排的「后台任务」「设置」逐像素对齐（Button 的阶梯从 h-6 起）
-                        className={`h-[22px] gap-0 px-1.5 leading-none ${live ? kind.on : 'text-muted-foreground/60'}`}
+                        // 20px 与同排的「后台任务」「设置」逐像素对齐（标题栏 24px，按钮留 2px 上下留白）
+                        className={`h-[20px] gap-0 px-1.5 leading-none ${live ? kind.on : 'text-muted-foreground/60'}`}
                         title={live ? `${kind.label}：${count} 个房间` : `没有房间${kind.label}`}
                         aria-label={`${kind.label} ${count} 个房间`}
                     />
@@ -94,9 +101,10 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
                         size="xs"
                         className="ml-auto text-muted-foreground"
                         title="所有会话细节：每个房间的每个席位现在什么状态"
+                        disabled={onOpenTable === undefined}
                         onClick={() => {
                             setOpen(false);
-                            onOpenTable();
+                            onOpenTable?.();
                         }}
                     >
                         全部会话 ›
@@ -218,23 +226,15 @@ function RoomList({ kind, onDone }: { kind: RoomStatusKind; onDone: () => void }
  * 合并成一个总数之后「为什么亮」说不清，点进去也不知道该看哪儿 —— 和 11-24 那条
  * 「会话 / 作业不合并」是同一个理由。
  */
-export function RoomStatusChips() {
+export function RoomStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) {
     const counts = useRoomStatusCounts();
-    // 全量表由这一层持有：四颗的下拉里都能进，但只有一份（关掉 = 回到原处）
-    const [tableOpen, setTableOpen] = React.useState(false);
+    // 「全部会话 ›」交给宿主做导航（`/status/all` 是一个真 page，见 workbench/status.ts）——
+    // 这个包装的是 entity-chat 的活数据，不该认识宿主的地址体系，所以只留一个回调。
     return (
-        <>
-            <span className="inline-flex items-center gap-0.5">
-                {KINDS.map((kind) => (
-                    <Chip
-                        key={kind.key}
-                        kind={kind}
-                        count={counts[kind.key]}
-                        onOpenTable={() => setTableOpen(true)}
-                    />
-                ))}
-            </span>
-            {tableOpen && <RoomStatusTable onClose={() => setTableOpen(false)} />}
-        </>
+        <span className="inline-flex items-center gap-0.5">
+            {KINDS.map((kind) => (
+                <Chip key={kind.key} kind={kind} count={counts[kind.key]} onOpenTable={onOpenAll} />
+            ))}
+        </span>
     );
 }

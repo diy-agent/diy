@@ -13,10 +13,10 @@
 // 所以这张表 = **一行一个房间**，列就是标题栏那四颗（? ! ▶ ●），筛选档也同名。
 // 粒度：行是房间（能点进 `/room/...`），计数是该房间在这一类上的条数/席位数。
 
-import { MailCheck, Play, X } from 'lucide-react';
+import { MailCheck, Play } from 'lucide-react';
 import * as React from 'react';
 
-import { Button, Checkbox, Sheet, SheetContent, SheetTitle } from '@diy-agent/ui-shadcn';
+import { Button, Checkbox } from '@diy-agent/ui-shadcn';
 
 import { roomTitle } from '../model';
 import {
@@ -50,15 +50,7 @@ const FILTERS: ReadonlyArray<{ id: Filter; label: string; sym?: string }> = [
 ];
 
 /** 一个房间在这一类上的「有几件事」——四列与标题栏同构 */
-function RoomRow({
-    roomId,
-    checked,
-    onCheck,
-}: {
-    roomId: string;
-    checked: boolean;
-    onCheck: (on: boolean) => void;
-}) {
+function RoomRow({ roomId, checked, onCheck }: { roomId: string; checked: boolean; onCheck: (on: boolean) => void }) {
     const asking = usePendingAskOf(roomId);
     const broken = useBrokenOf(roomId);
     const running = useRunningOf(roomId);
@@ -91,7 +83,7 @@ function RoomRow({
     );
 }
 
-export function RoomStatusTable({ onClose }: { onClose: () => void }) {
+export function RoomStatusBoard() {
     const rooms = useRooms();
     const unread = useUnreadByRoom();
     const { rows, loaded, reload } = useBotRows(true);
@@ -145,7 +137,9 @@ export function RoomStatusTable({ onClose }: { onClose: () => void }) {
                 const back = await retryRows(pairs);
                 setNote(`已发「继续」给 ${back.started.reduce((sum, item) => sum + item.botIds.length, 0)} 个席位`);
             } else if (filter === 'asking') {
-                const asks = rows.filter((row) => targets.includes(row.roomId) && row.state === 'asking' && row.askId !== undefined);
+                const asks = rows.filter(
+                    (row) => targets.includes(row.roomId) && row.state === 'asking' && row.askId !== undefined,
+                );
                 for (const row of asks) await cancelAsk(row.roomId, row.askId!);
                 setNote(`已取消 ${asks.length} 个提问`);
             } else if (filter === 'unread') {
@@ -164,98 +158,108 @@ export function RoomStatusTable({ onClose }: { onClose: () => void }) {
     const batchLabel =
         filter === 'attention' ? '继续' : filter === 'asking' ? '取消 ask' : filter === 'unread' ? '设为已读' : null;
     const allLabel =
-        filter === 'attention' ? '继续所有' : filter === 'asking' ? '取消所有 ask' : filter === 'unread' ? '全部已读' : null;
+        filter === 'attention'
+            ? '继续所有'
+            : filter === 'asking'
+              ? '取消所有 ask'
+              : filter === 'unread'
+                ? '全部已读'
+                : null;
 
+    // 页内容（不是 Sheet）：这一版占满所在区域，头 / 表头 / 表体 / 底栏四段竖排。
+    // 之所以能这么写，是因为它现在挂在一个真 page 里（`/status/all`，见 workbench/status.ts）——
+    // 关闭按钮由 page 自己不需要，离开这一页就是导航走。
     return (
-        <Sheet open onOpenChange={(next) => !next && onClose()}>
-            <SheetContent side="top" showCloseButton={false} className="h-auto max-h-[72vh] gap-0 overflow-hidden p-0">
-                <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
-                    <SheetTitle className="text-sm font-medium">所有房间</SheetTitle>
+        <div className="flex h-full min-h-0 flex-col">
+            <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
+                <span className="text-sm font-medium">所有房间</span>
+                <span className="text-xs text-muted-foreground">{loaded ? `${shown.length} 个房间` : '正在读…'}</span>
+                <div className="ml-2 flex items-center gap-1">
+                    {FILTERS.map((item) => (
+                        <Button
+                            key={item.id}
+                            variant={filter === item.id ? 'secondary' : 'ghost'}
+                            size="xs"
+                            onClick={() => {
+                                setFilter(item.id);
+                                setChecked(new Set());
+                                setNote(null);
+                            }}
+                        >
+                            {item.sym === undefined ? null : (
+                                <span className={item.id === filter ? '' : 'opacity-70'}>{item.sym}</span>
+                            )}
+                            {item.label}
+                        </Button>
+                    ))}
+                </div>
+                <span className="ml-auto" />
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1 text-xs text-muted-foreground">
+                <Checkbox
+                    checked={shown.length > 0 && selected.length === shown.length}
+                    onCheckedChange={(next) => checkAll(next === true)}
+                    aria-label="全选"
+                />
+                <span className="w-8 text-center">?</span>
+                <span className="w-8 text-center">!</span>
+                <span className="w-8 text-center">▶</span>
+                <span className="w-8 text-center">●</span>
+                <span className="ml-auto">{selected.length === 0 ? '' : `已选 ${selected.length}`}</span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                {!loaded ? (
+                    <p className="px-4 py-6 text-xs text-muted-foreground">正在读…</p>
+                ) : shown.length === 0 ? (
+                    <p className="px-4 py-6 text-xs text-muted-foreground">
+                        {filter === 'all' ? '还没有房间' : '这一类现在没有房间'}
+                    </p>
+                ) : (
+                    shown.map((room) => (
+                        <RoomRow
+                            key={room.id}
+                            roomId={room.id}
+                            checked={checked.has(room.id)}
+                            onCheck={(on) => toggle(room.id, on)}
+                        />
+                    ))
+                )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 border-t px-4 py-2">
+                {note === null ? (
                     <span className="text-xs text-muted-foreground">
-                        {loaded ? `${shown.length} 个房间` : '正在读…'}
+                        {allLabel === null ? '在"等你回答 / 上一轮出错 / 有未读"这几档下有批量动作' : ''}
                     </span>
-                    <div className="ml-2 flex items-center gap-1">
-                        {FILTERS.map((item) => (
-                            <Button
-                                key={item.id}
-                                variant={filter === item.id ? 'secondary' : 'ghost'}
-                                size="xs"
-                                onClick={() => {
-                                    setFilter(item.id);
-                                    setChecked(new Set());
-                                    setNote(null);
-                                }}
-                            >
-                                {item.sym === undefined ? null : <span className={item.id === filter ? '' : 'opacity-70'}>{item.sym}</span>}
-                                {item.label}
-                            </Button>
-                        ))}
-                    </div>
-                    <Button variant="ghost" size="icon-xs" onClick={onClose} title="关闭" className="ml-auto">
-                        <X className="size-3.5" />
-                    </Button>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1 text-xs text-muted-foreground">
-                    <Checkbox
-                        checked={shown.length > 0 && selected.length === shown.length}
-                        onCheckedChange={(next) => checkAll(next === true)}
-                        aria-label="全选"
-                    />
-                    <span className="w-8 text-center">?</span>
-                    <span className="w-8 text-center">!</span>
-                    <span className="w-8 text-center">▶</span>
-                    <span className="w-8 text-center">●</span>
-                    <span className="ml-auto">{selected.length === 0 ? '' : `已选 ${selected.length}`}</span>
-                </div>
-
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                    {!loaded ? (
-                        <p className="px-4 py-6 text-xs text-muted-foreground">正在读…</p>
-                    ) : shown.length === 0 ? (
-                        <p className="px-4 py-6 text-xs text-muted-foreground">
-                            {filter === 'all' ? '还没有房间' : '这一类现在没有房间'}
-                        </p>
-                    ) : (
-                        shown.map((room) => (
-                            <RoomRow
-                                key={room.id}
-                                roomId={room.id}
-                                checked={checked.has(room.id)}
-                                onCheck={(on) => toggle(room.id, on)}
-                            />
-                        ))
+                ) : (
+                    <span className="text-xs text-muted-foreground">{note}</span>
+                )}
+                <div className="ml-auto flex items-center gap-2">
+                    {allLabel === null ? null : (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy || shown.length === 0}
+                            onClick={() => void runBatch(shown.map((r) => r.id))}
+                        >
+                            {allLabel}
+                        </Button>
+                    )}
+                    {batchLabel === null ? null : (
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busy || selected.length === 0}
+                            onClick={() => void runBatch(selected.map((r) => r.id))}
+                        >
+                            {filter === 'attention' ? <Play /> : <MailCheck />}
+                            {batchLabel}选中（{selected.length}）
+                        </Button>
                     )}
                 </div>
-
-                <div className="flex shrink-0 items-center gap-2 border-t px-4 py-2">
-                    {note === null ? (
-                        <span className="text-xs text-muted-foreground">
-                            {allLabel === null ? '在"等你回答 / 上一轮出错 / 有未读"这几档下有批量动作' : ''}
-                        </span>
-                    ) : (
-                        <span className="text-xs text-muted-foreground">{note}</span>
-                    )}
-                    <div className="ml-auto flex items-center gap-2">
-                        {allLabel === null ? null : (
-                            <Button variant="ghost" size="sm" disabled={busy || shown.length === 0} onClick={() => void runBatch(shown.map((r) => r.id))}>
-                                {allLabel}
-                            </Button>
-                        )}
-                        {batchLabel === null ? null : (
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={busy || selected.length === 0}
-                                onClick={() => void runBatch(selected.map((r) => r.id))}
-                            >
-                                {filter === 'attention' ? <Play /> : <MailCheck />}
-                                {batchLabel}选中（{selected.length}）
-                            </Button>
-                        )}
-                    </div>
-                </div>
-            </SheetContent>
-        </Sheet>
+            </div>
+        </div>
     );
 }

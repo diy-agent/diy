@@ -470,7 +470,7 @@ export function JobsChip() {
         <>
             <HoverCard open={hoverOpen} onOpenChange={setHoverOpen}>
                 {/* 这颗 chip 与壳里「后台任务」按钮逐像素对齐（22px）：Button 从 h-6 起，
-                    所以用 h-[22px] 覆盖回来 */}
+                    所以用 h-[20px] 覆盖回来 */}
                 <HoverCardTrigger
                     render={
                         <Button
@@ -484,7 +484,7 @@ export function JobsChip() {
                                       ? `后台任务（本房间）：现在没有在跑的，点开看历史（共 ${rows.length} 条）`
                                       : '后台任务（本房间）：悬停看简要，点开看明细'
                             }
-                            className="h-[22px] gap-1 border border-transparent px-1.5 text-muted-foreground"
+                            className="h-[20px] gap-1 border border-transparent px-1.5 text-muted-foreground"
                         />
                     }
                 >

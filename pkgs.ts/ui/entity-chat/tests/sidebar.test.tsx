@@ -71,7 +71,9 @@ beforeEach(async () => {
         rooms: { list: async () => rooms },
         botProfiles: { list: async () => [] },
         // 模型目录回包里的 `configured` / `snapshotMissing` 是真状态字段（横幅据此画），不是兼容字段
-        models: { list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }) },
+        models: {
+            list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
+        },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
         watch: () => () => undefined,
         drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
@@ -235,7 +237,7 @@ describe('侧栏按注册表渲染', () => {
         expect(html.match(/text-rose-400/g) ?? []).toHaveLength(1);
     });
 
-    it('未送达是另一个维度：红叉不混进排队 / 未读 / 上一轮出错，任务与项目都画', async () => {
+    it('「没送到」不再出现在侧栏（2026-11-29 用户裁：撤掉这个入口）', async () => {
         setDiy2Client({
             rooms: {
                 list: async () =>
@@ -261,12 +263,13 @@ describe('侧栏按注册表渲染', () => {
         const html = render();
         const taskRow = rowOf(html, '/room/task/t-open');
         const projectRow = rowOf(html, '/room/proj/diy');
-        // 展开态那一颗现在**可点开**（2026-11-28）：能指出是哪几条、能重发。
-        // 用户原话是「人也干不了啥吧」—— 所以只画一颗不能点的红叉是不够的。
-        expect(taskRow).toContain('aria-label="2 条消息没送到，点开处理"');
+        // 数据里仍然有 failed（服务端照常记账），但侧栏**不显示**它 ——
+        // 用户 2026-11-29：「没送到应该已经去掉了」；它对日常使用不可行动（正文多半已经丢了）。
+        expect(taskRow).not.toContain('没送到');
+        expect(projectRow).not.toContain('没送到');
+        // 排队还在（那是「马上要动」，与「没送到」是两件事）
         expect(taskRow).toContain('aria-label="有消息在排队"');
-        expect(projectRow).toContain('aria-label="1 条消息没送到，点开处理"');
-        // 没喂 broken 就别自己把图标染红：没送到 ≠ 上一轮跑坏
+        // 没喂 broken 就别自己把图标染红
         expect(taskRow).not.toContain('上一轮出错');
     });
 
@@ -289,10 +292,8 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
-        expect(html).toContain('aria-label="有消息没送到"');
-        expect(html.match(/aria-label="有消息没送到"/g) ?? []).toHaveLength(1);
-        // rail 整行是 <a>，里面不能嵌能点的按钮 —— 这里只画形状，说明靠 title
-        expect(html).toContain('条消息没送到，可点开重发');
+        // 紧凑态同样不显示「没送到」（这条口径在两种形态上都撤了）
+        expect(html).not.toContain('没送到');
     });
 
     it('最后活动用紧凑相对式（刚才 / 5m / 1d），绝对时刻进 tooltip', async () => {
