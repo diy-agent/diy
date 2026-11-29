@@ -131,6 +131,26 @@ export const AssembleGlobalsSchema = z.object({
             isAppDir: z.boolean().describe('是否 diy 仓库'),
         })
         .describe('工作目录与回退'),
+    worktrees: z
+        .object({
+            self: z.number().int().optional().describe('本房间号（worktree 目录名的前缀就是房间号）'),
+            list: z
+                .array(
+                    z.object({
+                        name: z.string().describe('目录名（<房间号>-<主题>）'),
+                        branch: z.string().describe('分支名；分离 HEAD 时为空串'),
+                        room: z.number().int().optional().describe('目录名前缀解析出的房间号'),
+                        title: z.string().optional().describe('那个房间的标题'),
+                        ago: z.string().describe('最近改动（人类可读）'),
+                    }),
+                )
+                .describe('本机 worktree 一览（最多 20 条）'),
+        })
+        .optional()
+        .describe(
+            '本机 worktree 一览：**谁在用哪个目录**。名 = `<房间号>-<主题>`，`room` / `title` 是归属；' +
+                '不是本房间号的默认是「别的房间里的你」，不是「别人」。没有这一节 = 宿主没扫（别凭目录名猜）',
+        ),
     chain: z.array(ChainItemSchema).describe('AGENTS.md 链（逐层，用 :for 迭代）'),
     skills: z.array(SkillSchema).describe('技能清单（空则整节跳过）'),
     /**

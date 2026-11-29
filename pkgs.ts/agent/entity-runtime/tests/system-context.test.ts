@@ -157,6 +157,38 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         expect(ctx.open().system).not.toContain('  task:');
     });
 
+    it('worktrees：归属（房间号 + 标题）进 vars，不是让模型从目录名猜', () => {
+        const repo = tmp();
+        const ctx = createRoomContext({
+            spec: { id: 'task:t-29', type: 'task', data: { title: '任务一', number: 29 } },
+            cwd: repo,
+            skillsRoot: join(tmp(), 'skills'),
+            worktrees: () => [
+                { name: '41-post-migrate', branch: 'fix/41-post-migrate', room: 41, title: '数据迁移优化', ago: '3 分钟前' },
+                { name: '33-amnesia-fix', branch: 'feat/amnesia-fix', ago: '刚刚' },
+            ],
+        });
+        const system = ctx.open().system;
+        expect(system).toContain('worktrees:');
+        // 本房间号也投：模型得能认出自家的那个（不然「哪个是我的」还是靠猜）
+        expect(system).toContain('self: 29');
+        expect(system).toContain('name: 41-post-migrate');
+        // YAML 里中文会被加引号（`title: "数据迁移优化"`），别断言冒号形式
+        expect(system).toContain('数据迁移优化');
+        expect(system).toContain('3 分钟前');
+    });
+
+    it('worktrees：宿主没扫就不出这一节（不造空 list 冒充）', () => {
+        const repo = tmp();
+        const ctx = createRoomContext({
+            spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
+            cwd: repo,
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        // 同 docs 那条的教训：顶层键缩进两格，写 `\nworktrees:` 会永远为假
+        expect(ctx.open().system).not.toContain('  worktrees:');
+    });
+
     it('docs 索引：docs/plans 的篇数进 vars', () => {
         const repo = tmp();
         mkdirSync(join(repo, 'docs', 'plans'), { recursive: true });
