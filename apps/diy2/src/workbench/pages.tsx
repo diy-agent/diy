@@ -192,7 +192,6 @@ function SettingsBody() {
                         {item.label}
                     </button>
                 ))}
-
             </div>
             <div className="min-h-0 flex-1">
                 {section === 'bots' ? (
@@ -405,7 +404,9 @@ export function materializeView(opened: OpenedView, close: () => void): ViewDef 
             placement: {},
             // **不给关闭按钮**（2026-11-27 用户）：详情会被下一条需求替换掉，
             // 关掉它只会留下一个空 tab，人还得再点一次列表。收起归布局（区域折叠）管。
-            render: () => <UnitDetailTab roomId={opened.params['roomId'] ?? ''} unitId={opened.params['unitId'] ?? ''} />,
+            render: () => (
+                <UnitDetailTab roomId={opened.params['roomId'] ?? ''} unitId={opened.params['unitId'] ?? ''} />
+            ),
         };
     }
     // 未知 kind：别把 tab 变成空白 —— 说清「这个视图没实现」，比静默空白好排

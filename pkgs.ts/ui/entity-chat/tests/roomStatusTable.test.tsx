@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Room } from '../src/model';
 import { actions, bootstrapStore, setDiy2Client } from '../src/store';
 
-import { RoomStatusTable } from '../src/components/RoomStatusTable';
+import { RoomStatusBoard } from '../src/components/RoomStatusTable';
 
 declare global {
     // eslint-disable-next-line no-var
@@ -78,7 +78,7 @@ beforeEach(async () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-        root.render(<RoomStatusTable onClose={() => undefined} />);
+        root.render(<RoomStatusBoard />);
     });
     await flush();
 });
@@ -89,14 +89,14 @@ afterEach(() => {
 });
 
 const tab = (label: string): HTMLElement => {
-    const el = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes(label));
+    const el = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes(label));
     if (el === undefined) throw new Error(`没找到「${label}」`);
     return el;
 };
 
 describe('所有房间总表', () => {
     it('筛选档与标题栏四颗同构：全部 + 等你回答 / 上一轮出错 / 在跑 / 有未读，没有「要看的」', () => {
-        const text = document.body.textContent ?? '';
+        const text = container.textContent ?? '';
         for (const label of ['全部', '等你回答', '上一轮出错', '在跑', '有未读']) {
             expect(text).toContain(label);
         }
@@ -105,11 +105,11 @@ describe('所有房间总表', () => {
     });
 
     it('两个房间各占一行，四列都能读到自己的数', () => {
-        const text = document.body.textContent ?? '';
+        const text = container.textContent ?? '';
         expect(text).toContain('甲任务');
         expect(text).toContain('乙项目');
         // 甲有 1 个提问、乙有 3 条未读 —— 四列是行内渲染的，这里只确认行都在
-        expect(document.querySelectorAll('[data-slot="checkbox"], [role="checkbox"]').length).toBeGreaterThan(0);
+        expect(container.querySelectorAll('[data-slot="checkbox"], [role="checkbox"]').length).toBeGreaterThan(0);
     });
 
     it('切到「有未读」只剩有未读的房间（筛选真的在筛）', async () => {
@@ -117,7 +117,7 @@ describe('所有房间总表', () => {
             tab('有未读').click();
         });
         await flush();
-        const text = document.body.textContent ?? '';
+        const text = container.textContent ?? '';
         expect(text).toContain('乙项目');
         expect(text).not.toContain('甲任务');
     });
@@ -127,7 +127,7 @@ describe('所有房间总表', () => {
             tab('上一轮出错').click();
         });
         await flush();
-        const all = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('继续所有'));
+        const all = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('继续所有'));
         if (all === undefined) throw new Error('没找到「继续所有」');
         await act(async () => {
             all.click();
@@ -141,7 +141,7 @@ describe('所有房间总表', () => {
             tab('有未读').click();
         });
         await flush();
-        const all = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('全部已读'));
+        const all = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('全部已读'));
         if (all === undefined) throw new Error('没找到「全部已读」');
         await act(async () => {
             all.click();
@@ -155,7 +155,7 @@ describe('所有房间总表', () => {
             tab('等你回答').click();
         });
         await flush();
-        const all = [...document.querySelectorAll('button')].find((button) =>
+        const all = [...container.querySelectorAll('button')].find((button) =>
             button.textContent?.includes('取消所有 ask'),
         );
         if (all === undefined) throw new Error('没找到「取消所有 ask」');
