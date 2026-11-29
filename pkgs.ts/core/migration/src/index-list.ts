@@ -27,6 +27,8 @@ import { migration as m21 } from './021-offload-tool-outputs.js';
 import { migration as m22 } from './022-item-id-index.js';
 import { migration as m23 } from './023-tasks-pinned-at.js';
 import { migration as m24 } from './024-session-storage.js';
+import { migration as m25 } from './025-delivery-states.js';
+import { migration as m26 } from './026-delivery-text.js';
 import type { Migration } from './types.js';
 
 /**
@@ -61,6 +63,8 @@ export const migrations: readonly Migration[] = [
     m22,
     m23,
     m24,
+    m25,
+    m26,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

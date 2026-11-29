@@ -58,7 +58,7 @@ import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-a
 import { apiHelpOf, defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { METHOD_DESC, diy2Api } from '@diy-agent/protocol';
 import { refreshSnapshot as pullModelsSnapshot, runtimeSnapshotAge, startSnapshotRefresh } from '@diy-agent/models-dev-snapshot';
-import { botOfProfile, membersOfType } from '@diy-agent/protocol';
+import { botOfProfile, botStateOf, membersOfType, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -67,6 +67,8 @@ import type {
     Author,
     Bot,
     BotProfile,
+    BotRow,
+    BotState,
     Item,
     BotProfileDefaults,
     JobRunRow,
@@ -549,7 +551,23 @@ async function seed(): Promise<void> {
  *
  * 单个房间抛错不阻断后面：`recover()` 内部已经逐条兜住，这里再兜一层房间级的。
  */
+/** 已完结投递的保留期：正文留 7 天，整行留 30 天（`pruneDeliveries`） */
+const DELIVERY_TEXT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const DELIVERY_ROW_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
 async function resume(): Promise<void> {
+    // 先收拾已完结的投递（2026-11-28）：deliveries 现在自带正文，不清就是每句都按成员数
+    // 永久留一份。只动终态（delivered / failed / cancelled），pending / working 一条不动。
+    // 放在续跑之前：续跑时表已经瘦一圈。
+    try {
+        const { cleared, dropped } = store.pruneDeliveries({
+            clearTextBefore: Date.now() - DELIVERY_TEXT_KEEP_MS,
+            dropBefore: Date.now() - DELIVERY_ROW_KEEP_MS,
+        });
+        if (cleared > 0 || dropped > 0) log.info('清理已完结投递', { cleared, dropped });
+    } catch (error) {
+        log.warn('清理投递失败（不影响启动）', { error: (error as Error).message });
+    }
     for (const [roomId, actor] of rooms) {
         try {
             await actor.recover();
@@ -991,7 +1009,13 @@ export async function createDiy2App(opts: {
                         let broken = 0;
                         for (const member of actor.spec.members) {
                             const turn = turnOf(id, member.botId);
-                            if (turn !== undefined && turn.outcome !== 'done') broken += 1;
+                            // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
+                            // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
+                            // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
+                            // 在跑的成员上一轮有问题也要看得见（红图标与绿点呼吸并存）。
+                            // 2026-11-29 修的一个旧病：`interrupted`（用户自己按停）以前也算错，
+                            // 于是点过停止的席位会一直红着 —— 与「取消不算失败」同一个道理。
+                            if (needsAttentionOutcome(turn?.outcome)) broken += 1;
                         }
                         // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
                         // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
@@ -1085,6 +1109,117 @@ export async function createDiy2App(opts: {
             },
             botProfiles: {
                 list: async () => store.listBotProfiles(),
+                /**
+                 * 每个席位一行状态：二级浮层（只要人动手的）与三级全量表**同一份**。
+                 *
+                 * 一行 = 房间 × 角色（成员由类型派生）。四态是**互斥单值**，优先级
+                 * running > asking > needs-attention > idle —— 在跑时哪怕上一轮是错的也不催你
+                 * （它自己会接着干）。
+                 *
+                 * 三路真源全部现成，这里**不另算一套**：在跑 = `runningBots()`、等回答 =
+                 * `pendingAskRequests()` 里带 owner 的那张、上一轮结局 = `turnOf()`（与侧栏红
+                 * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
+                 */
+                rows: async () => {
+                    const roles = new Map(store.listBotProfiles().map((role) => [role.id, role]));
+                    const rows: BotRow[] = [];
+                    for (const actor of rooms.values()) {
+                        const spec = actor.spec;
+                        const running = new Set(actor.runningBots());
+                        // 提问的 `owner` 才是「谁在等回答」；老数据 / 非成员发起的归不到人，不进表
+                        const asking = new Map<string, AskRequest>();
+                        for (const request of actor.pendingAskRequests()) {
+                            if (request.owner !== undefined && !asking.has(request.owner)) {
+                                asking.set(request.owner, request);
+                            }
+                        }
+                        const queued = actor.queuedByBot();
+                        for (const member of spec.members) {
+                            const role = roles.get(member.botId);
+                            const turn = turnOf(spec.id, member.botId);
+                            const ask = asking.get(member.botId);
+                            // 唯一派生点（`protocol/bot-state.ts`）：running > asking >
+                            // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
+                            // 这里一条 if 链、`rooms.list` 另一条，两边慢慢走散。
+                            const state: BotState = botStateOf({
+                                running: running.has(member.botId),
+                                asking: ask !== undefined,
+                                outcome: turn?.outcome,
+                            });
+                            const waiting = queued.get(member.botId) ?? 0;
+                            rows.push({
+                                roomId: spec.id,
+                                roomTitle: roomTitleOf(spec),
+                                roomType: spec.type === 'project' ? 'project' : 'task',
+                                botId: member.botId,
+                                botName: role?.name ?? member.botId,
+                                botColor: role?.color ?? '#8b8b8b',
+                                state,
+                                ...(turn === undefined
+                                    ? {}
+                                    : {
+                                          outcome: turn.outcome,
+                                          ...(turn.message === undefined ? {} : { outcomeMessage: turn.message }),
+                                          lastTurnAt: turn.at,
+                                      }),
+                                ...(ask === undefined
+                                    ? {}
+                                    : { askId: ask.askId, askTitle: ask.questions[0]?.question ?? '' }),
+                                ...(waiting === 0 ? {} : { queued: waiting }),
+                            });
+                        }
+                    }
+                    return { rows };
+                },
+                /**
+                 * 批量「继续」：给选中的 (房间, 席位) 各发一条「继续」（已在跑的跳过）。
+                 *
+                 * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员；
+                 * 「接着干」就是再给它一句话。所以走 `say` 的 recipients 定向，不新造一条
+                 * 控制面（否则「继续」和「发消息」会成为两套语义）。
+                 *
+                 * 同一房间选中的多个席位合成**一条**消息：时间线上只出现一次「继续」，
+                 * 各自的上下文各自接着跑。
+                 */
+                retry: async ({ input }) => {
+                    const byRoom = new Map<string, string[]>();
+                    for (const target of input.targets) {
+                        const list = byRoom.get(target.roomId) ?? [];
+                        if (!list.includes(target.botId)) list.push(target.botId);
+                        byRoom.set(target.roomId, list);
+                    }
+                    const started: Array<{ roomId: string; botIds: string[] }> = [];
+                    const skipped: Array<{ roomId: string; botId: string; reason: string }> = [];
+                    for (const [roomId, botIds] of byRoom) {
+                        const actor = roomOf(roomId);
+                        if (actor === undefined) {
+                            for (const botId of botIds) skipped.push({ roomId, botId, reason: '房间不存在' });
+                            continue;
+                        }
+                        const members = new Set(actor.spec.members.map((member) => member.botId));
+                        const running = new Set(actor.runningBots());
+                        const targets = botIds.filter((botId) => {
+                            if (!members.has(botId)) {
+                                skipped.push({ roomId, botId, reason: '不是这个房间的成员' });
+                                return false;
+                            }
+                            if (running.has(botId)) {
+                                skipped.push({ roomId, botId, reason: '正在跑' });
+                                return false;
+                            }
+                            return true;
+                        });
+                        if (targets.length === 0) continue;
+                        started.push({ roomId, botIds: targets });
+                        void actor.say({ text: RETRY_TEXT, author: HUMAN, recipients: targets }).catch((error: unknown) => {
+                            broadcast(roomId, {
+                                kind: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            });
+                        });
+                    }
+                    return { started, skipped };
+                },
                 create: async ({ input }) => {
                     const type = input.type.trim();
                     const name = input.name.trim();
@@ -1217,8 +1352,8 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 cancel: async ({ input }) => {
+                    // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
                     requireRoom(input.id).cancel({
-                        keepQueue: input.keepQueue === true,
                         ...(input.botId === undefined ? {} : { botId: input.botId }),
                     });
                     return { ok: true };
@@ -1285,6 +1420,45 @@ export async function createDiy2App(opts: {
             },
             journal: {
                 list: async ({ input }) => ({ entries: store.journalOf(input.id, input.limit ?? 50) }),
+            },
+            /**
+             * 投递账本里「还没处理掉的失败」（##43，2026-11-28）。
+             *
+             * 用户原话：「人能干啥呢，也干不了啥吧」—— 以前的失败只有侧栏一颗红叉，
+             * 不知道是哪句话、也没法重发。这一组就是补上「指出是哪条」和「重发」。
+             */
+            deliveries: {
+                failed: async () => ({
+                    rows: store.failedDeliveries().map((row) => ({
+                        ...row,
+                        // 正文只给摘要：这一屏是「让你认出是哪句话」，不是阅读器
+                        ...(row.text === undefined ? {} : { preview: row.text.slice(0, 120) }),
+                        text: undefined,
+                    })),
+                }),
+                /**
+                 * 重发：把原话再发一遍（新的 messageId），不是把旧行改回 pending。
+                 *
+                 * 旧的失败是历史事实，不该抹掉；新一行是 pending，而侧栏那颗标记按
+                 * 「每个成员的最新一条」收敛（`failedByRoom`）—— 重发一成功，它自然消失。
+                 */
+                replay: async ({ input }) => {
+                    const actor = requireRoom(input.roomId);
+                    const row = store
+                        .failedDeliveries()
+                        .find(
+                            (item) =>
+                                item.roomId === input.roomId &&
+                                item.messageId === input.messageId &&
+                                item.botId === input.botId,
+                        );
+                    if (row === undefined) throw new Error('这条投递不在失败列表里（可能已被重发或清理）');
+                    if (row.text === undefined) {
+                        throw new Error('这条消息的正文已被清理（超过保留期），没法重发 —— 请重新写一遍');
+                    }
+                    await actor.say({ text: row.text, author: HUMAN, recipients: [input.botId] });
+                    return { ok: true };
+                },
             },
             /**
              * 模型目录（选模型器 / 新建房间的缺省值）。

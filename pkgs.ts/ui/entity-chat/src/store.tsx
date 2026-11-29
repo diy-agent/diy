@@ -583,6 +583,101 @@ export function jumpToFirstRunningRoom(): void {
     if (target !== undefined) actions.select(target);
 }
 
+/**
+ * 全部房间的未读表（`roomId → 条数`）。给「按未读筛选」这种**要遍历**的场合用。
+ *
+ * 单行渲染仍然用 `useUnreadOf(roomId)`：那一个只在这个房间的未读数变时才重渲那一行。
+ */
+export function useUnreadByRoom(): Record<string, number> {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.unread,
+        () => state.unread,
+    );
+}
+
+/**
+ * room 级状态的四类计数（##43，2026-11-29）。
+ *
+ * 为什么按 **room** 而不是席位：room 是有 URL 的实体（`/room/proj/diy`），所以标题栏该回答
+ * 「有几个房间需要我」而不是「有几个席位在跑」—— 后者同一房间 3 个席位出错会算 3，
+ * 而且没有名字、点不进去（用户 2026-11-29 的原话）。
+ *
+ * 四类口径（同一个房间可以同时计入多类）：
+ *   · asking    —— 有未答提问（`pendingAsks > 0`）
+ *   · attention —— 上一轮出错（`broken > 0`，与 `botStateOf` 同一判据）
+ *   · running   —— 有成员在跑（`running > 0`）
+ *   · unread    —— 有未读（`unread > 0`）
+ *
+ * 用 `useSyncExternalStore` + **值相同就复用旧对象**：四个数没变就不重渲宿主，
+ * 否则标题栏会跟着每一条消息重画。
+ */
+export interface RoomStatusCounts {
+    asking: number;
+    attention: number;
+    running: number;
+    unread: number;
+}
+
+export type RoomStatusKind = keyof RoomStatusCounts;
+
+let countsCache: RoomStatusCounts = { asking: 0, attention: 0, running: 0, unread: 0 };
+
+function countsOf(snapshot: ShellState): RoomStatusCounts {
+    const next: RoomStatusCounts = { asking: 0, attention: 0, running: 0, unread: 0 };
+    for (const room of snapshot.rooms) {
+        if ((snapshot.pendingAsks[room.id] ?? 0) > 0) next.asking += 1;
+        if ((snapshot.broken[room.id] ?? 0) > 0) next.attention += 1;
+        if ((snapshot.running[room.id] ?? 0) > 0) next.running += 1;
+        if ((snapshot.unread[room.id] ?? 0) > 0) next.unread += 1;
+    }
+    return next;
+}
+
+export function useRoomStatusCounts(): RoomStatusCounts {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => {
+            const next = countsOf(state);
+            const prev = countsCache;
+            if (
+                prev.asking === next.asking &&
+                prev.attention === next.attention &&
+                prev.running === next.running &&
+                prev.unread === next.unread
+            ) {
+                return prev;
+            }
+            countsCache = next;
+            return next;
+        },
+        () => countsCache,
+    );
+}
+
+/**
+ * 某一类的房间清单 —— **点击时读一次快照**，不订阅。
+ *
+ * 做成普通函数而不是 hook：它只在下拉打开那一刻用一次；订阅的话，任何一个房间的
+ * 状态变化都会把宿主重渲一遍，而宿主是整页的根。
+ */
+export function roomsOfStatus(kind: RoomStatusKind): Room[] {
+    const snapshot = state;
+    const hit = (roomId: string): boolean => {
+        switch (kind) {
+            case 'asking':
+                return (snapshot.pendingAsks[roomId] ?? 0) > 0;
+            case 'attention':
+                return (snapshot.broken[roomId] ?? 0) > 0;
+            case 'running':
+                return (snapshot.running[roomId] ?? 0) > 0;
+            case 'unread':
+                return (snapshot.unread[roomId] ?? 0) > 0;
+        }
+    };
+    return snapshot.rooms.filter((room) => hit(room.id));
+}
+
 /** 只订阅「全实例有几个后台作业在跑」（标题栏那颗图标） */
 export function useActiveJobs(): number {
     return React.useSyncExternalStore(

@@ -1,0 +1,805 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>room 状态指示器：可导航的 room 列表（##43，2026-11-29）</title>
+<style>
+  :root{
+    --bg:#08080a; --card:#111114; --card2:#16161a; --border:#26262b; --fg:#fafafa;
+    --mf:#a1a1aa; --mf2:#71717a;
+    --emerald:#34d399; --sky:#38bdf8; --rose:#fb7185; --amber:#fbbf24; --blue:#60a5fa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:26px 28px 90px;background:var(--bg);color:var(--fg);
+    font:13.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif}
+  .wrap{max-width:1120px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px;font-weight:600}
+  h2{font-size:14.5px;margin:0;font-weight:600}
+  .lead{color:var(--mf);font-size:12.5px;margin:0 0 14px}
+  code{background:#1b1b20;padding:1px 5px;border-radius:4px;font:11.5px ui-monospace,Menlo,monospace}
+
+  .bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    padding:10px 12px;margin:0 -12px 18px;background:rgba(8,8,10,.94);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--border)}
+  .bar .lbl{color:var(--mf);font-size:12px}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  .seg button{all:unset;cursor:pointer;padding:4px 10px;font-size:12px;color:var(--mf);border-right:1px solid var(--border)}
+  .seg button:last-child{border-right:0}
+  .seg button[aria-pressed="true"]{background:#26262b;color:var(--fg)}
+  .seg-btn{all:unset;cursor:pointer;padding:4px 10px;font-size:12px;color:var(--mf);
+    border:1px solid var(--border);border-radius:8px}
+  .seg-btn[aria-pressed="true"]{background:#26262b;color:var(--fg)}
+  #navnote{margin-left:auto;font:11.5px ui-monospace,Menlo,monospace;color:var(--sky);max-width:520px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px 14px;margin:0 0 16px}
+  .head{display:flex;align-items:baseline;gap:9px;margin-bottom:10px;flex-wrap:wrap}
+  .no{font:600 11px/1 ui-monospace,Menlo,monospace;color:var(--mf2);border:1px solid var(--border);border-radius:6px;padding:3px 6px}
+  .head .q{color:var(--mf);font-size:12px}
+  .meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:11px}
+  .meta div{background:var(--card2);border:1px solid var(--border);border-radius:9px;padding:8px 10px}
+  .meta b{display:block;font-size:10.5px;color:var(--mf2);font-weight:600;letter-spacing:.04em;margin-bottom:3px}
+  .meta p{margin:0;font-size:12px;color:var(--mf)}
+  @media (max-width:780px){ .meta{grid-template-columns:1fr} }
+
+  table{border-collapse:collapse;width:100%;font-size:12px;margin-top:6px}
+  th,td{border:1px solid var(--border);padding:6px 8px;text-align:left;vertical-align:top}
+  th{background:var(--card2);font-weight:600;font-size:11px;color:var(--mf)}
+  .note{background:rgba(56,189,248,.07);border:1px solid rgba(56,189,248,.25);border-radius:9px;padding:10px 12px;margin:10px 0 0;font-size:12.5px}
+  .note b{color:var(--sky)}
+  .note.warn{background:rgba(251,191,36,.07);border-color:rgba(251,191,36,.28)}
+  .note.warn b{color:var(--amber)}
+
+  /* 假标题栏 */
+  .tbar{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;background:#0a0a0c;
+    border:1px solid var(--border);border-radius:8px;overflow:hidden;position:relative}
+  .tbar .brand{font-size:11px;color:var(--mf2);margin-right:auto}
+  .tbar .end{display:flex;align-items:center;gap:6px;min-width:0}
+  .btn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;
+    border-radius:7px;font-size:11.5px;color:var(--mf);white-space:nowrap}
+  .btn:hover{background:#1f1f24;color:var(--fg)}
+  .num{font-variant-numeric:tabular-nums}
+  .muted{color:var(--mf2)}
+  .rose{color:var(--rose)} .sky{color:var(--sky)} .em{color:var(--emerald)} .amber{color:var(--amber)} .blue{color:var(--blue)}
+  .dot{width:7px;height:7px;border-radius:999px;display:inline-block;flex:none}
+  .dot.ask{background:var(--sky)} .dot.att{background:var(--rose)} .dot.run{background:var(--emerald)}
+  .dot.unr{background:var(--blue)} .dot.idle{background:#52525b}
+  .pulse{animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  /* room 列表行（可点） */
+  .list{border:1px solid var(--border);border-radius:9px;margin-top:8px;overflow:hidden}
+  .row{display:flex;align-items:center;gap:8px;padding:6px 9px;cursor:pointer;border-bottom:1px solid var(--border)}
+  .row:last-child{border-bottom:0}
+  .row:hover{background:#1b1b20}
+  .row.cur{background:#1b1b20;box-shadow:inset 2px 0 0 var(--sky)}
+  .row .nm{min-width:0;max-width:13rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .row .say{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mf);font-size:11.5px}
+  .row .at{font-size:10.5px;color:var(--mf2);font-variant-numeric:tabular-nums}
+  .tag{font-size:10.5px;color:var(--mf2);border:1px solid var(--border);border-radius:5px;padding:0 4px;white-space:nowrap}
+
+  /* 点阵 */
+  .matrix{display:flex;gap:4px;flex-wrap:wrap}
+  .cell{width:22px;height:22px;border-radius:5px;cursor:pointer;border:1px solid transparent;
+    display:grid;place-items:center;font:600 10.5px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
+  .cell:hover{border-color:#fff8}
+  .cell.ask{background:var(--sky)} .cell.att{background:var(--rose)} .cell.run{background:var(--emerald)}
+  .cell.unr{background:var(--blue)} .cell.idle{background:#3f3f46;color:#a1a1aa}
+  .cell.cur{outline:2px solid #fff;outline-offset:1px}
+  .cell .zero{opacity:.45;font-size:9px}
+
+  /* 状态图标 + 数字（C2） */
+  .stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .stat{display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:2px 6px;border-radius:7px}
+  .stat:hover{background:#1f1f24}
+  .stat.on{background:#1f1f24;outline:1px solid var(--border)}
+  .stat .icon{font-size:11px;line-height:1}
+  .stat .badge{min-width:16px;height:16px;padding:0 4px;border-radius:999px;display:inline-grid;place-items:center;
+    font:600 10px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
+  .stat .badge.ask{background:var(--sky)} .stat .badge.att{background:var(--rose)}
+  .stat .badge.run{background:var(--emerald)} .stat .badge.unr{background:var(--blue)}
+  .stat .badge.zero{background:#3f3f46;color:#a1a1aa}
+
+  /* 单图标 + 角标（C3）：空间利用率最高的一版 */
+  .single{position:relative;display:inline-flex;align-items:center;justify-content:center;
+    width:22px;height:22px;border-radius:7px;background:#1f1f24;cursor:pointer;flex:none}
+  .single:hover{background:#2a2a31}
+  .single .glyph{font-size:12px;line-height:1}
+  .single .badge{position:absolute;top:-4px;right:-5px;min-width:14px;height:14px;padding:0 3px;
+    border-radius:999px;display:grid;place-items:center;font:600 9.5px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
+  .single .badge.ask{background:var(--sky)} .single .badge.att{background:var(--rose)}
+  .single .badge.run{background:var(--emerald)} .single .badge.unr{background:var(--blue)}
+  .single .badge.zero{background:#3f3f46;color:#a1a1aa}
+  .space{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px}
+  .space .measure{font:11px ui-monospace,Menlo,monospace;color:var(--mf2)}
+
+  /* 圆形组（C4）：数字在内 / 符号在内 / 环形分段 */
+  .circles{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px}
+  .rnd{position:relative;width:22px;height:22px;border-radius:999px;display:grid;place-items:center;
+    font:700 10.5px/1 ui-monospace,Menlo,monospace;color:#0b0b0d;cursor:pointer;flex:none;
+    border:1px solid transparent}
+  .rnd:hover{outline:2px solid #fff6;outline-offset:1px}
+  .rnd.ask{background:var(--sky)} .rnd.att{background:var(--rose)} .rnd.run{background:var(--emerald)}
+  .rnd.unr{background:var(--blue)} .rnd.zero{background:#2a2a31;color:#8b8b96}
+  /* 角标（2026-11-29 按 M3 / shadcn 的口径重做）：
+     · 白底深字 + 1px 深色描边 —— 与任何类别色都形成对比，也不再"和图标同色看不出边界"
+     · 尺寸固定 13px、贴在内侧 1px 处 —— 不挂到容器外，避免被 overflow 裁掉
+     · 只装符号（? ! ▶ ●），数字留给主体：角标不是内容，不该抢主位 */
+  .rnd .corner{position:absolute;top:-1px;right:-1px;min-width:13px;height:13px;padding:0 2px;border-radius:999px;
+    display:grid;place-items:center;font:700 8.5px/1 ui-monospace,Menlo,monospace;
+    background:#fafafa;color:#0b0b0d;box-shadow:0 0 0 1px #0a0a0c}
+
+  /* 环形分段：中心是总数，外圈按四类占比 */
+  .ring{width:26px;height:26px;border-radius:999px;display:grid;place-items:center;cursor:pointer;flex:none;
+    position:relative;background:#2a2a31}
+  .ring::after{content:'';position:absolute;inset:5px;border-radius:999px;background:#0a0a0c}
+  .ring span{position:relative;z-index:1;font:700 9.5px/1 ui-monospace,Menlo,monospace;color:var(--fg)}
+  .ring:hover{outline:2px solid #fff6;outline-offset:1px}
+
+  /* 尺度对照 */
+  .scale{display:flex;flex-direction:column;gap:10px;margin-top:6px}
+  .scale-row{display:grid;grid-template-columns:96px 1fr 240px;gap:10px;align-items:center}
+  @media (max-width:900px){ .scale-row{grid-template-columns:1fr} }
+  .scale-lbl{font:11.5px ui-monospace,Menlo,monospace;color:var(--mf)}
+  .scale-lbl em{display:block;font-style:normal;font-size:10.5px;color:var(--mf2)}
+  .scale-note{font-size:11px;color:var(--mf2)}
+  /* 形状组：容器自己留出角标的空间（上/右 5px），四个并排时也不会被父级 overflow 裁掉 */
+  .mini{display:inline-flex;align-items:center;gap:7px;flex:none;padding:5px 5px 0}
+  .mini b{position:relative;display:grid;place-items:center;border-radius:999px;cursor:pointer;
+    font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;color:#0b0b0d}
+  .mini b i{position:absolute;top:-1px;right:-1px;min-width:13px;height:13px;padding:0 2px;border-radius:999px;
+    display:grid;place-items:center;font:700 8.5px/1 ui-monospace,Menlo,monospace;
+    background:#fafafa;color:#0b0b0d;box-shadow:0 0 0 1px #0a0a0c}
+  .mini b.ask{background:var(--sky)} .mini b.att{background:var(--rose)}
+  .mini b.run{background:var(--emerald)} .mini b.unr{background:var(--blue)} .mini b.zero{background:#2a2a31;color:#8b8b96}
+  /* 同构的「方」：只改圆角，其余（数字在内 + 符号角标 + 类别色）完全一样 */
+  .mini b.sqr{border-radius:5px}
+  .mini b.sqr i{top:-3px;right:-4px}
+  .legend-sq{font-size:10.5px;color:var(--mf2)}
+  .dots{display:inline-flex;align-items:center;gap:5px;font:11px ui-monospace,Menlo,monospace}
+
+  /* chip 带 */
+  .strip{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;min-width:0}
+  .strip::-webkit-scrollbar{display:none}
+  .chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:999px;
+    border:1px solid var(--border);font-size:11px;white-space:nowrap;flex:none;cursor:pointer;color:var(--fg)}
+  .chip:hover{background:#1f1f24}
+  .chip.cur{border-color:var(--sky)}
+
+  /* 侧栏 */
+  .side{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:6px;max-width:360px}
+  .foot{color:var(--mf2);font-size:11.5px;margin-top:22px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>room 状态指示器：可导航的 room 列表</h1>
+  <p class="lead">
+    用户 2026-11-29：「指示器应该指出的是 <b>room 状态</b>，因为 room 有页面实体 url，可以导航过去；
+    投递状态 / bot 都太小太细了」。所以这一版把单位从「席位 / 投递」换回 <b>room</b>：
+    每一项都是一个能点进去的实体。下面每块都能点 —— 点了会在右上角显示将跳转的 URL。
+  </p>
+
+  <div class="bar">
+    <span class="lbl">房间数</span>
+    <div class="seg" id="segCount">
+      <button data-n="4" aria-pressed="true">4</button>
+      <button data-n="12" aria-pressed="false">12</button>
+      <button data-n="40" aria-pressed="false">40</button>
+    </div>
+    <button class="seg-btn" id="stressBtn" aria-pressed="false" title="把每类计数放大三倍，看两位数 / 三位数怎么排">数字 ×3</button>
+    <span class="lbl">|</span>
+    <span class="lbl">点任意 room 项 → 看将跳去的地址</span>
+    <span id="navnote">（还没点）</span>
+  </div>
+
+  <!-- ── 结论 ─────────────────────────────────────────── -->
+  <section class="card" style="border-color:rgba(52,211,153,.35)">
+    <div class="head"><span class="no" style="color:var(--emerald);border-color:rgba(52,211,153,.4)">结论</span>
+      <h2>为什么现在这两颗表达不了 room 级信息</h2></div>
+    <table style="margin-bottom:8px">
+      <thead><tr><th style="width:20%">现在</th><th style="width:36%">它实际数的是什么</th><th>缺什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>Bot N</code></td><td>有几个<b>房间</b>有成员在跑</td><td>不说是哪个房间；「在跑」也不需要你动手</td></tr>
+        <tr><td><code>状态 N</code></td><td>有几个<b>席位</b>要你看（等你 / 出错 / 在跑）</td><td>粒度错了：同一房间 3 个席位出错会算 3；且没有名字，点不进去</td></tr>
+      </tbody>
+    </table>
+    <div class="note">
+      <b>关键不在数字，在「单位」。</b>room 是有 URL 的实体（<code>/room/proj/diy</code>、
+      <code>/room/task/01a21fbc…</code>），所以指示器正确的形态是<b>一组能点进去的 room</b>，
+      而不是几个跨实体的计数。席位与投递的正确位置是 room 页面里（进去再看），不是标题栏。
+    </div>
+  </section>
+
+  <!-- ── 状态词典 ─────────────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">词典</span><h2>一个 room 的「当前状态」只有五档（互斥，取最急）</h2></div>
+    <table>
+      <thead><tr><th style="width:14%">状态</th><th style="width:34%">从 room 看是什么意思</th><th style="width:22%">你点它会发生什么</th><th>会自己消失吗</th></tr></thead>
+      <tbody>
+        <tr><td><i class="dot ask"></i> 等你回答</td><td>有 ask 卡挂着（不阻塞：那一轮早结束了）</td><td>进房间 → 那张卡就在时间线里</td><td>否（答/撤/过期）</td></tr>
+        <tr><td><i class="dot att"></i> 上一轮出错</td><td>某个成员最后一轮没正常结束（可继续 / 失败）</td><td>进房间 → 看错误条，然后「继续」</td><td>否（下轮正常才覆盖）</td></tr>
+        <tr><td><i class="dot run"></i> 在跑</td><td>有成员正在干活</td><td>进房间 → 看它跑（不用你动手）</td><td>是（跑完就灭）</td></tr>
+        <tr><td><i class="dot unr"></i> 有未读</td><td>有结果、你还没看</td><td>进房间 = 看了</td><td>是（进房间即清）</td></tr>
+        <tr><td><i class="dot idle"></i> 空闲</td><td>上面都没有</td><td>—</td><td>—</td></tr>
+      </tbody>
+    </table>
+    <div class="note warn" style="margin-top:10px">
+      <b>两个附带标记不进主状态</b>：<code>⧗ 排队</code>（有消息还没人接 —— 可以和在跑并存）、
+      <code>✕ 没送到</code>（最新一条没送进去）。它们是「同一房间的附加事实」，不是第五、第六档。
+      **顺序**：等你回答 &gt; 上一轮出错 &gt; 在跑 &gt; 有未读 &gt; 空闲。
+    </div>
+  </section>
+
+  <!-- ── A：点名一颗 ───────────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">A</span><h2>点名一颗：最该你去的那一个 room</h2>
+      <span class="q">标题栏只显示「该去哪个房间」，其余收进列表</span></div>
+    <div class="tbar">
+      <span class="brand">diy2 · 切片</span>
+      <div class="end" id="aBar"></div>
+    </div>
+    <div class="list" id="aList"></div>
+    <div class="meta">
+      <div><b>回答什么问题</b><p>「现在最该我去哪个房间、去干什么」</p></div>
+      <div><b>适用量级</b><p>任意：房间再多，标题栏也只放一个名字 + 一个数</p></div>
+      <div><b>代价</b><p>同时压着好几件时，只有第一件看得见（其余靠展开）</p></div>
+    </div>
+  </section>
+
+  <!-- ── B：room chip 带 ───────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">B</span><h2>room chip 带：每个 chip 就是一个房间名</h2>
+      <span class="q">横向排列，点一下进那个房间</span></div>
+    <div class="tbar">
+      <span class="brand">diy2 · 切片</span>
+      <div class="end" id="bBar"></div>
+    </div>
+    <div class="meta">
+      <div><b>回答什么问题</b><p>「哪几个房间在等我，一眼读出名字」</p></div>
+      <div><b>适用量级</b><p>≤ 4 个正好；更多要横滚（滚出视野 = 看不见）</p></div>
+      <div><b>代价</b><p>与区域开关抢宽度；名字长就截断</p></div>
+    </div>
+  </section>
+
+  <!-- ── C：点阵 ──────────────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">C</span><h2>点阵：每格一个房间（当前房间描白边）</h2>
+      <span class="q">看整体节奏；悬停看名字，点了进那个房间</span></div>
+    <div class="tbar" style="height:auto;padding:6px 8px;flex-direction:column;align-items:flex-start;gap:6px">
+      <div class="end" id="cBar" style="width:100%"></div>
+      <div class="matrix" id="cMatrix"></div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:2px">
+        <span class="muted" style="font-size:11px">四颗 + 数字：</span>
+        <div class="stats" id="c2Stats"></div>
+        <span class="muted" style="font-size:11px" id="c2Width"></span>
+      </div>
+      <div class="space" style="margin-top:6px">
+        <span class="muted" style="font-size:11px">圆形组 · R1 圆内数字 + 符号角标：</span>
+        <div class="circles" id="r1"></div>
+        <span class="muted" style="font-size:11px">R2 圆内符号 + 数字角标：</span>
+        <div class="circles" id="r2"></div>
+        <span class="muted" style="font-size:11px">R3 环形分段 + 中心总数：</span>
+        <div class="circles" id="r3"></div>
+      </div>
+      <div class="space">
+        <span class="muted" style="font-size:11px">一颗 + 角标：</span>
+        <span class="single" id="c3a" title=""></span>
+        <span class="muted" style="font-size:11px">角标恒红（只答"有没有事"）</span>
+        <span class="single" id="c3b" title=""></span>
+        <span class="muted" style="font-size:11px">角标随最急类变色</span>
+        <span class="measure" id="c3Width"></span>
+      </div>
+    </div>
+    <div class="list" id="c2List" style="display:none"></div>
+    <div class="meta">
+      <div><b>回答什么问题</b><p>「整台实例的体温：红的多不多、都在哪一片」</p></div>
+      <div><b>适用量级</b><p>≤ 40 格清晰；更多要聚合（<code>+N</code>）</p></div>
+      <div><b>代价</b><p>格子放不下名字，必须悬停；不能当唯一入口</p></div>
+    </div>
+  </section>
+
+  <!-- ── 尺度对照 ──────────────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">尺度</span><h2>同样一组圆，放进三种标题栏高度</h2>
+      <span class="q">现在是 28px；VSCode 的 status bar 是 22px、title bar 是 35px</span></div>
+
+    <div class="scale">
+      <div class="scale-row">
+        <span class="scale-lbl">28px<em>现在</em></span>
+        <div class="tbar" style="height:28px">
+          <span class="brand">diy2 · 切片</span>
+          <div class="end" style="gap:10px"><span class="mini" id="sc28c"></span><span class="muted" style="font-size:10px">|</span><span class="mini" id="sc28s"></span></div>
+        </div>
+        <span class="scale-note">圆 / 方 18px · 角标 11px —— 舒服</span>
+      </div>
+
+      <div class="scale-row">
+        <span class="scale-lbl">24px<em>建议目标</em></span>
+        <div class="tbar" style="height:24px">
+          <span class="brand">diy2 · 切片</span>
+          <div class="end" style="gap:10px"><span class="mini" id="sc24c"></span><span class="muted" style="font-size:10px">|</span><span class="mini" id="sc24s"></span></div>
+        </div>
+        <span class="scale-note">16px · 角标 10px —— 可读下限</span>
+      </div>
+
+      <div class="scale-row">
+        <span class="scale-lbl">22px<em>VSCode 状态栏</em></span>
+        <div class="tbar" style="height:22px">
+          <span class="brand">diy2 · 切片</span>
+          <div class="end" style="gap:10px"><span class="mini" id="sc22c"></span><span class="muted" style="font-size:10px">|</span><span class="mini" id="sc22s"></span></div>
+        </div>
+        <span class="scale-note">放不下形状 + 角标；只剩「点 + 数字」</span>
+      </div>
+    </div>
+
+    <div class="meta">
+      <div><b>现在的实际尺寸</b><p><code>.wb-titlebar</code> 28px · <code>.wb-tb-btn</code> 22px · <code>.wb-glyph</code> 14px</p></div>
+      <div><b>VSCode 的真实值</b><p>自定义 title bar 35px · tab 35px · <b>status bar 22px</b> · activity bar 宽 48px</p></div>
+      <div><b>再矮的代价</b><p>角标数字 &lt; 10px 开始糊；<code>?</code> 与 <code>▶</code> 在 12px 以下形状差异也会丢</p></div>
+    </div>
+    <div class="note" style="margin-top:10px">
+      <b>角标体量按业界规格来（这不是我拍脑袋定的）</b>
+      <table style="margin-top:6px">
+        <thead><tr><th style="width:18%">来源</th><th style="width:26%">规格</th><th>关键约定</th></tr></thead>
+        <tbody>
+          <tr><td>Material 3 Badge</td><td>大号：高 <b>16dp</b>、最小宽 16dp、文本 <b>11sp</b>、圆角 8dp（胶囊）、水平 padding 4dp</td>
+            <td>默认用 <b>error 色</b>（红底 + on-error 白字）—— <b>不跟随图标色</b>，否则和图标贴在一起看不出边界；容器要为它<b>预留空间</b>；超过上限显示 <code>999+</code></td></tr>
+          <tr><td>shadcn/ui <code>Badge</code></td><td><code>h-5</code>（20px）、<code>px-2</code>、<code>text-xs</code>（12px）、<code>rounded-4xl</code>（胶囊）、<code>font-medium</code></td>
+            <td>variant 里 <code>destructive</code> = <code>bg-destructive/10 + text-destructive</code>；它本质是<b>标签</b>，当角标用时必须 absolute 定位并留边距</td></tr>
+          <tr><td>MUI Badge</td><td>锚点默认右上、<code>overlap</code> 与图标相交 1/3、<code>max=99</code>、<code>showZero=false</code></td>
+            <td>数字<b>两位就自动变宽</b>（min-width + padding），压字号是最后手段</td></tr>
+        </tbody>
+      </table>
+      <p style="margin:6px 0 0">
+        所以这一版按三条改：① <b>白底深字 + 1px 深描边</b>（与类别色对比，不再同色）；② 角标<b>贴内侧</b>、容器留 5px，不再被裁；
+        ③ 角标只装<b>符号</b>（<code>?</code> <code>!</code> <code>▶</code> <code>●</code>），数字留给主体 —— 主体两位数时只把字号降 1px，靠 <code>tabular-nums</code> 对齐。
+      </p>
+    </div>
+    <div class="note warn" style="margin-top:10px">
+      <b>所以「多大算大」有具体答案</b>：在 28px 栏里，22px 的圆 + 13px 角标是<b>顶格</b>（圆占了栏高的 79%，
+      视觉上就"满"）；同样的信息在 24px 栏里必须缩到 16px 圆 + 10px 角标才不憋；
+      到 22px 就只剩「14px 图标 + 紧贴的数字文字」这一种写法了。
+    </div>
+  </section>
+
+  <!-- ── D：侧栏为主 ───────────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">D</span><h2>侧栏为主：room 状态在「有名字、能点」的地方</h2>
+      <span class="q">标题栏只留一粒灯（点它跳最急的那个房间）</span></div>
+    <div class="tbar" style="margin-bottom:10px">
+      <span class="brand">diy2 · 切片</span>
+      <div class="end" id="dBar"></div>
+    </div>
+    <div class="side" id="dSide"></div>
+    <div class="meta">
+      <div><b>回答什么问题</b><p>「每个房间自己什么状态」—— 逐行看</p></div>
+      <div><b>适用量级</b><p>任意：侧栏本来就要滚动</p></div>
+      <div><b>代价</b><p>跨房间总览弱（要扫一遍）；标题栏几乎不承担信息</p></div>
+    </div>
+  </section>
+
+  <!-- ── 对比 ─────────────────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">↔</span><h2>对比与推荐</h2></div>
+    <table>
+      <thead><tr><th style="width:12%">方案</th><th style="width:26%">回答什么</th><th style="width:20%">房间多时</th><th>代价</th></tr></thead>
+      <tbody>
+        <tr><td><b>A 点名一颗</b></td><td>最该去哪个房间</td><td>只放一个名字 + <code>+N</code>，不爆版</td><td>其余要展开</td></tr>
+        <tr><td><b>B chip 带</b></td><td>哪几个在等我（带名字）</td><td>横滚，滚出去就看不见</td><td>占宽度，与区域开关抢位置</td></tr>
+        <tr><td><b>C 点阵</b></td><td>整体节奏</td><td>&gt;40 要聚合</td><td>放不下名字，必须悬停</td></tr>
+        <tr><td><b>D 侧栏为主</b></td><td>每个房间各自什么状态</td><td>天然可滚</td><td>跨房间总览弱</td></tr>
+      </tbody>
+    </table>
+    <div class="note" style="margin-top:10px">
+      <b>推荐：A 主 + C 辅 + D 兜底。</b>
+      <ul style="margin:6px 0 0;padding-left:20px">
+        <li><b>A</b> 是标题栏那颗：永远只显示「最该去的一个房间」，点它 = 直接导航过去，<code>+N</code> 展开就是可点的列表（就是本页 A 那块）。</li>
+        <li><b>C</b> 挂在同一次展开里当「全量视图」：一屏看完所有房间的状态分布，每格可点。</li>
+        <li><b>D</b> 是房间多到"点名"也点不过来时的兜底：状态回到侧栏每行（那里本来就有名字和链接）。</li>
+        <li><b>B 单独用不推荐</b>：它与 A 回答同一个问题（哪几个在等我），但房间一多就靠横滚赌运气。</li>
+      </ul>
+    </div>
+  </section>
+
+  <p class="foot">
+    假数据 · 单文件 · 无外部依赖。room 状态取最急一档；<code>⧗</code> / <code>✕</code> 是附带标记，不参与排序。
+    地址形如 <code>/room/proj/diy</code>（项目）与 <code>/room/task/&lt;uuid&gt;</code>（任务）。
+  </p>
+</div>
+
+<script>
+// ── 假数据 ────────────────────────────────────────────────────────
+const NAMES = [
+  ['任务树与多会话','task'], ['bot会话指示器丢失','task'], ['cops','proj'], ['diy','proj'],
+  ['上下文压缩','task'], ['导出 md','task'], ['turn 事实迁移','task'], ['侧栏 272ms','task'],
+  ['job 面板','task'], ['迁移规范','task'], ['events 表','task'], ['意图到需求','task'],
+  ['room 边界','task'], ['两层账本','task'], ['运行产物','task'], ['slice 重构','task'],
+  ['shadcn 迁移','task'], ['模型目录','task'], ['审批流','task'], ['日志分级','task'],
+  ['端口身份','task'], ['数据根','task'], ['压缩判据','task'], ['工具截断','task'],
+  ['SSE 多路','task'], ['角色席位','task'], ['作业逃逸','task'], ['单位 DAG','task'],
+  ['会话格式','task'], ['断线重连','task'], ['首帧快照','task'], ['退避重试','task'],
+  ['IDE 桥','task'], ['文件树','task'], ['快捷键','task'], ['多窗口','task'],
+  ['主题切换','task'], ['诊断页','task'], ['帮助页','task'], ['导图','task'],
+];
+const ASKS = ['要不要删掉旧表？','这个方案 A 还是 B？','迁移顺序先做哪一步？'];
+const ERRS = ['上一轮被打断','上游超时','工具结果没回来'];
+
+let COUNT = 4;
+let CUR = 0;
+
+function makeRooms(n){
+  const out = [];
+  for (let i = 0; i < n; i++){
+    const [name, kind] = NAMES[i % NAMES.length];
+    const r = {
+      id: kind === 'proj' ? (i === 2 ? 'proj:cops' : 'proj:diy') : `task:01a21fbc-${String(i).padStart(4,'0')}`,
+      name, kind,
+      state: 'idle', ask: '', err: '', unread: 0, queued: 0, minutes: 12 + i * 7,
+      bots: 1 + (i % 3),
+      // 每个状态各有多少（房间内）：点阵格子上显示的就是主状态的那个数
+      counts: { asking: 0, attention: 0, running: 0, unread: 0 },
+    };
+    if (i === 0) { r.state = 'asking'; r.ask = ASKS[0]; r.queued = 1; }
+    else if (i === 1) { r.state = 'attention'; r.err = ERRS[0]; }
+    else if (i % 7 === 3) { r.state = 'running'; r.queued = i % 3 === 0 ? 2 : 0; }
+    else if (i % 9 === 5) { r.state = 'unread'; r.unread = 1 + (i % 5); }
+    else if (i % 5 === 4) { r.state = 'running'; }
+    // 每种状态的具体条数（同一房间可以同时有：3 个席位在跑 + 2 条未读）
+    r.counts = {
+      asking: r.state === 'asking' ? 1 + (i % 2) : 0,
+      attention: r.state === 'attention' ? 1 + (i % 2) : 0,
+      running: r.state === 'running' ? 1 + (i % 3) : 0,
+      unread: r.unread,
+    };
+    if (i % 8 === 6) r.failed = 1;
+    out.push(r);
+  }
+  return out;
+}
+
+const RANK = {asking:0, attention:1, running:2, unread:3, idle:4};
+const DOT = {asking:'ask', attention:'att', running:'run', unread:'unr', idle:'idle'};
+const TEXT = {asking:'等你回答', attention:'上一轮出错', running:'在跑', unread:'有未读', idle:'空闲'};
+const byUrgent = (a,b) => RANK[a.state] - RANK[b.state];
+const urlOf = (r) => r.kind === 'proj' ? `/room/proj/${r.id.split(':')[1]}` : `/room/task/${r.id.split(':')[1]}`;
+const dot = (r, cls='') => `<i class="dot ${DOT[r.state]} ${cls}"></i>`;
+const brief = (r) => r.state === 'asking' ? `等你回答：${r.ask}`
+  : r.state === 'attention' ? r.err
+  : r.state === 'running' ? (r.queued ? `在跑 · 还排着 ${r.queued} 条` : '在跑')
+  : r.state === 'unread' ? `${r.unread} 条未读`
+  : `${r.minutes} 分钟没动`;
+
+function go(r){
+  CUR = r.id;
+  document.getElementById('navnote').textContent = `→ ${urlOf(r)}`;
+  render();
+  // 让「当前房间」的视觉立刻可见（demo 里不真跳页）
+  window.location.hash = '';
+}
+
+function bind(host){
+  host.querySelectorAll('[data-id]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const r = ROOMS.find((x) => x.id === el.dataset.id);
+      if (r) go(r);
+    });
+  });
+}
+
+let ROOMS = [];
+
+// ── A：点名一颗 + 列表 ────────────────────────────────────────────
+function renderA(){
+  const bar = document.getElementById('aBar');
+  const list = document.getElementById('aList');
+  const urgent = ROOMS.filter((r) => r.state !== 'idle').sort(byUrgent);
+  const top = urgent[0];
+  if (!top){ bar.innerHTML = `<span class="btn muted">${dot({state:'idle'})}都闲着</span>`; list.innerHTML=''; return; }
+  const rest = urgent.length - 1;
+  bar.innerHTML = `
+    <button class="btn" data-id="${top.id}" title="去 ${top.name}">
+      ${dot(top, 'pulse')}<span style="max-width:12rem;overflow:hidden;text-overflow:ellipsis">${top.name}</span>
+      <span class="muted" style="font-size:11px">· ${brief(top)}</span>
+    </button>
+    ${rest > 0 ? `<button class="btn muted" id="aMore">+${rest} 其他</button>` : ''}
+  `;
+  const rows = (rest > 0 ? urgent : urgent.slice(0,1));
+  list.innerHTML = rows.map((r) => `
+    <div class="row ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}" title="${urlOf(r)}">
+      ${dot(r)}<span class="nm">${r.name}</span>
+      <span class="say">${brief(r)}</span>
+      ${r.failed ? '<span class="tag rose">✕没送到</span>' : ''}
+      <span class="at">${r.state === 'idle' ? r.minutes + 'm' : ''}</span>
+    </div>`).join('');
+  bind(bar); bind(list);
+  const more = document.getElementById('aMore');
+  if (more) more.addEventListener('click', () => { list.style.display = list.style.display === 'none' ? '' : 'none'; });
+}
+
+// ── B：chip 带 ───────────────────────────────────────────────────
+function renderB(){
+  const bar = document.getElementById('bBar');
+  const need = ROOMS.filter((r) => r.state !== 'idle' && r.state !== 'running').sort(byUrgent);
+  bar.innerHTML = need.length === 0
+    ? `<span class="btn muted">没有等你动手的房间</span>`
+    : `<div class="strip">${need.map((r) =>
+        `<span class="chip ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}" title="${urlOf(r)}">${dot(r)}${r.name}</span>`
+      ).join('')}</div>`;
+  bind(bar);
+}
+
+// ── C：点阵 ─────────────────────────────────────────────────────
+const MAX_CELLS = 24;
+function renderC(){
+  const bar = document.getElementById('cBar');
+  const matrix = document.getElementById('cMatrix');
+  const sorted = [...ROOMS].sort(byUrgent);
+  const shown = sorted.slice(0, MAX_CELLS);
+  const rest = sorted.length - shown.length;
+  bar.innerHTML = `<span class="btn muted" style="pointer-events:none">${shown.filter(r=>r.state==='asking').length ? `${dot({state:'asking'})}等你 ${shown.filter(r=>r.state==='asking').length} ` : ''}${shown.filter(r=>r.state==='attention').length ? `${dot({state:'attention'})}出错 ${shown.filter(r=>r.state==='attention').length} ` : ''}${shown.filter(r=>r.state==='running').length ? `${dot({state:'running'})}在跑 ${shown.filter(r=>r.state==='running').length}` : ''}</span>`
+    + (rest > 0 ? `<span class="muted num" style="font-size:11px">+${rest}</span>` : '');
+  // 格子里写**该房间在主状态上的条数**（不是"有/无"）：一眼能看出「这屋 3 个席位在跑」
+  // 与「这屋 1 个」的区别 —— 纯色块只能表示状态，看不出量级。
+  matrix.innerHTML = shown.map((r) => {
+    const n = r.counts[r.state] ?? 0;
+    const label = n === 0 ? '<span class="zero">·</span>' : n > 9 ? '9+' : String(n);
+    const extra = ['asking','attention','running','unread']
+      .filter((k) => k !== r.state && (r.counts[k] ?? 0) > 0)
+      .map((k) => `${TEXT[k]} ${r.counts[k]}`)
+      .join(' · ');
+    return `<span class="cell ${DOT[r.state]} ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}"
+      title="${r.name} · ${TEXT[r.state]} ${n}${extra ? ' ｜ 另有 ' + extra : ''} · ${urlOf(r)}">${label}</span>`;
+  }).join('');
+  bind(matrix);
+}
+
+// ── C2：状态图标 + 数字（只给数量，点开才是房间）────────────────
+const C2 = [
+  { key: 'asking', icon: '?', cls: 'ask', text: '等你回答' },
+  { key: 'attention', icon: '!', cls: 'att', text: '上一轮出错' },
+  { key: 'running', icon: '▶', cls: 'run', text: '在跑' },
+  { key: 'unread', icon: '●', cls: 'unr', text: '有未读' },
+];
+let c2Open = null;
+
+function renderC2(){
+  const stats = document.getElementById('c2Stats');
+  const list = document.getElementById('c2List');
+  stats.innerHTML = C2.map((item) => {
+    const n = ROOMS.filter((r) => r.state === item.key).length;
+    return `<span class="stat ${c2Open === item.key ? 'on' : ''}" data-c2="${item.key}"
+      title="${item.text}：${n} 个房间${n ? '（点开看是哪几个）' : ''}">
+      <span class="icon ${item.cls === 'ask' ? 'sky' : item.cls === 'att' ? 'rose' : item.cls === 'run' ? 'em' : 'blue'}">${item.icon}</span>
+      <span class="badge ${n === 0 ? 'zero' : item.cls}">${n}</span>
+    </span>`;
+  }).join('');
+
+  // 绑定**必须放在提前 return 之前**：否则第一次渲染（c2Open 还是 null）时一个处理器都不绑，
+  // 点了没反应 —— 这个坑自己在 demo 里踩了一次。
+  stats.querySelectorAll('[data-c2]').forEach((el) => {
+    el.addEventListener('click', () => {
+      c2Open = c2Open === el.dataset.c2 ? null : el.dataset.c2;
+      renderC2();
+    });
+  });
+  if (c2Open === null){ list.style.display = 'none'; list.innerHTML = ''; return; }
+  const rows = (c2Open === 'need'
+    ? ROOMS.filter((r) => r.state === 'asking' || r.state === 'attention' || r.state === 'running')
+    : ROOMS.filter((r) => r.state === c2Open)
+  ).sort(byUrgent);
+  list.style.display = '';
+  list.innerHTML = rows.length === 0
+    ? `<div class="row" style="cursor:default"><span class="say">这一类现在没有房间</span></div>`
+    : rows.map((r) => `
+      <div class="row ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}" title="${urlOf(r)}">
+        ${dot(r)}<span class="nm">${r.name}</span>
+        <span class="say">${brief(r)}</span>
+        <span class="at">${r.state === 'idle' ? r.minutes + 'm' : ''}</span>
+      </div>`).join('');
+  bind(list);
+}
+
+// ── C3：一颗图标 + 角标（空间利用率最高）─────────────────────────
+// 两种着色策略，回答的是两个不同的问题：
+//   a 角标恒红 = 「有没有事」（不分轻重，红就代表要你看）
+//   b 角标随最急类变色 = 「最急的是哪一类」（红=出错优先，其次蓝=等你，再绿=在跑）
+// 分类的完整数字只在 tooltip / 点开的列表里 —— 这就是省空间的代价。
+const C3_CLS = { asking: 'ask', attention: 'att', running: 'run', unread: 'unr' };
+const C3_ICON = { asking: '?', attention: '!', running: '▶', unread: '●' };
+
+function c3Summary(){
+  const count = (key) => ROOMS.filter((r) => r.state === key).length;
+  const n = { asking: count('asking'), attention: count('attention'), running: count('running'), unread: count('unread') };
+  const total = n.asking + n.attention + n.running + n.unread;
+  // 最急一类：出错 > 等你 > 在跑 > 未读（不把"在跑"算成"要你管"，但它的颜色仍可表达活动）
+  const urgent = n.attention > 0 ? 'attention' : n.asking > 0 ? 'asking' : n.running > 0 ? 'running' : n.unread > 0 ? 'unread' : null;
+  return { n, total, urgent };
+}
+
+function renderC3(){
+  const { n, total, urgent } = c3Summary();
+  const needYou = n.asking + n.attention;
+  const tip = `要你动手 ${needYou} 个房间（等你 ${n.asking} · 出错 ${n.attention}）｜在跑 ${n.running} · 未读 ${n.unread}｜共 ${total}`;
+  const badge = (cls) => `<span class="badge ${total === 0 ? 'zero' : cls}">${total > 99 ? '99+' : total}</span>`;
+
+  const a = document.getElementById('c3a');
+  a.innerHTML = `<span class="glyph ${total ? 'rose' : 'muted'}">${urgent ? C3_ICON[urgent] : '·'}</span>${badge('att')}`;
+  a.title = total === 0 ? '都闲着' : tip;
+
+  const b = document.getElementById('c3b');
+  b.innerHTML = `<span class="glyph ${urgent === 'attention' ? 'rose' : urgent === 'asking' ? 'sky' : urgent === 'running' ? 'em' : urgent === 'unread' ? 'blue' : 'muted'}">${urgent ? C3_ICON[urgent] : '·'}</span>${badge(urgent === null ? 'zero' : C3_CLS[urgent])}`;
+  b.title = total === 0 ? '都闲着' : tip;
+
+  // 点任意一颗 = 展开「要你看的房间」列表（出错 / 等你 / 在跑，不含未读）
+  // 用 onclick 而不是 addEventListener：这两颗是**固定 DOM**（不随 render 重建），
+  // addEventListener 会在每次 renderC3 后累积，点一次被切两次（自己踩过）。
+  const toggle = () => {
+    c2Open = c2Open === null ? 'need' : null;
+    renderC2();
+  };
+  a.onclick = toggle;
+  b.onclick = toggle;
+
+  // 量一下两种形态实际占多宽，把「空间利用率」说成数字
+  const four = document.getElementById('c2Stats').offsetWidth;
+  const one = a.offsetWidth;
+  document.getElementById('c2Width').textContent = `≈ ${four}px`;
+  document.getElementById('c3Width').textContent = `≈ ${one}px（省 ${four > 0 ? Math.round((1 - one / four) * 100) : 0}%）`;
+}
+
+// ── C4：圆形组（R1 数字在内 / R2 符号在内 / R3 环形分段）─────────────
+const CATS = [
+  { key: 'asking', sym: '?', cls: 'ask', text: '等你回答' },
+  { key: 'attention', sym: '!', cls: 'att', text: '上一轮出错' },
+  { key: 'running', sym: '▶', cls: 'run', text: '在跑' },
+  { key: 'unread', sym: '●', cls: 'unr', text: '有未读' },
+];
+
+let STRESS = 1; // 数字压力：×1 正常，×3 把计数撑到两位数（看排版）
+
+function c4Counts(){
+  const n = {};
+  for (const c of CATS) n[c.key] = ROOMS.filter((r) => r.state === c.key).length * STRESS;
+  return n;
+}
+
+function renderC4(){
+  const n = c4Counts();
+
+  // R1：圆里是**数字**（这一类有几个房间），右上角小角标是**类别符号**，圆底色 = 类别色
+  const r1 = document.getElementById('r1');
+  r1.innerHTML = CATS.map((c) => {
+    const count = n[c.key];
+    return `<span class="rnd ${count === 0 ? 'zero' : c.cls}" data-cat="${c.key}"
+      title="${c.text}：${count} 个房间"><span>${count > 99 ? '99+' : count}</span><span class="corner ${c.cls}">${c.sym}</span></span>`;
+  }).join('');
+
+  // R2：同一套信息，主次对调 —— 圆里是**符号**（类别一眼可认），角标是数字
+  const r2 = document.getElementById('r2');
+  r2.innerHTML = CATS.map((c) => {
+    const count = n[c.key];
+    return `<span class="rnd ${count === 0 ? 'zero' : c.cls}" data-cat="${c.key}"
+      title="${c.text}：${count} 个房间" style="font-size:10px"><span>${c.sym}</span>
+      <span class="corner ${c.cls}">${count > 99 ? '99+' : count}</span></span>`;
+  }).join('');
+
+  // R3：一圈分段（按四类占比）+ 中心总数 —— 最能表达「构成」，但放不下类别标签
+  const r3 = document.getElementById('r3');
+  const total = CATS.reduce((sum, c) => sum + n[c.key], 0);
+  let acc = 0;
+  const stops = CATS.filter((c) => n[c.key] > 0).map((c) => {
+    const from = (acc / total) * 360;
+    acc += n[c.key];
+    const to = (acc / total) * 360;
+    const color = { ask: '#38bdf8', att: '#fb7185', run: '#34d399', unr: '#60a5fa' }[c.cls];
+    return `${color} ${from}deg ${to}deg`;
+  }).join(', ');
+  r3.innerHTML = total === 0
+    ? `<span class="ring" data-cat="need" title="都闲着"><span>0</span></span>`
+    : `<span class="ring" data-cat="need" title="共 ${total} 个房间有动静：等你 ${n.asking} · 出错 ${n.attention} · 在跑 ${n.running} · 未读 ${n.unread}"
+        style="background:conic-gradient(${stops})"><span>${total > 99 ? '99+' : total}</span></span>`;
+
+  // 点任意一颗 → 展开该类别（R3 展开「要你看的」）
+  const all = [...r1.querySelectorAll('[data-cat]'), ...r2.querySelectorAll('[data-cat]'), ...r3.querySelectorAll('[data-cat]')];
+  for (const el of all) {
+    el.onclick = () => {
+      c2Open = c2Open === el.dataset.cat ? null : el.dataset.cat;
+      renderC2();
+    };
+  }
+}
+
+// ── 尺度对照：同一组信息，圆 vs 方，三档栏高 ─────────────────────
+function shapeHtml(shape, size){
+  const n = c4Counts();
+  const radius = shape === 'sqr' ? Math.max(4, Math.round(size * 0.26)) : 999;
+  const corner = Math.max(9, size - 7);
+  return CATS.map((c) => {
+    const count = n[c.key];
+    const zero = count === 0;
+    const label = count > 999 ? '999+' : String(count);
+    return `<b class="${zero ? 'zero' : c.cls} ${shape === 'sqr' ? 'sqr' : ''}"
+      style="width:${size}px;height:${size}px;border-radius:${radius}px;line-height:1;font-size:${
+        label.length >= 3 ? Math.max(7, size - 11) : label.length === 2 ? Math.max(8, size - 10) : Math.max(9, size - 8)
+      }px"
+      title="${c.text}：${count} 个房间">${label}
+      <i class="${c.cls}" style="${corner < 12 ? `min-width:${corner}px;height:${corner}px;font-size:${Math.max(7, corner - 3)}px` : ''}">${c.sym}</i></b>`;
+  }).join('');
+}
+
+function renderScale(){
+  const pairs = [
+    ['sc28', '28px 档', 18],
+    ['sc24', '24px 档', 16],
+  ];
+  for (const [id, , size] of pairs){
+    const c = document.getElementById(id + 'c');
+    const q = document.getElementById(id + 's');
+    if (c) c.innerHTML = shapeHtml('rnd', size);
+    if (q) q.innerHTML = shapeHtml('sqr', size);
+  }
+  // 22px 档：放不下「形状 + 角标」，只给「点 + 数字」的写法（这是 VSCode 状态栏那一档）
+  const n = c4Counts();
+  const flat = document.getElementById('sc22c');
+  const flat2 = document.getElementById('sc22s');
+  const text = CATS.filter((c) => n[c.key] > 0)
+    .map((c) => `<span style="color:${c.cls === 'ask' ? 'var(--sky)' : c.cls === 'att' ? 'var(--rose)' : c.cls === 'run' ? 'var(--emerald)' : 'var(--blue)'}">${c.sym}</span>${n[c.key]}`)
+    .join(' ');
+  if (flat) flat.innerHTML = `<span class="dots">${text || '·'}</span>`;
+  if (flat2) flat2.innerHTML = '';
+}
+
+// ── D：侧栏为主 ──────────────────────────────────────────────────
+function renderD(){
+  const bar = document.getElementById('dBar');
+  const side = document.getElementById('dSide');
+  const sorted = [...ROOMS].sort(byUrgent);
+  const worst = sorted[0];
+  const need = ROOMS.filter((r) => r.state === 'asking' || r.state === 'attention').length;
+  bar.innerHTML = need > 0
+    ? `<button class="btn ${worst.state === 'attention' ? 'rose' : 'sky'}" data-id="${worst.id}" title="去 ${worst.name}">${dot(worst, 'pulse')}${need}</button>`
+    : `<span class="btn muted">${dot({state:'idle'})}0</span>`;
+  side.innerHTML = sorted.map((r) => `
+    <div class="row ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}" title="${urlOf(r)}">
+      ${dot(r, r.state === 'running' ? 'pulse' : '')}
+      <span class="nm">${r.name}</span>
+      ${r.queued ? `<span class="tag amber">⧗${r.queued}</span>` : ''}
+      ${r.unread ? `<span class="tag blue">${r.unread}</span>` : ''}
+      ${r.state === 'asking' ? '<span class="tag sky">?</span>' : ''}
+      ${r.state === 'attention' ? '<span class="tag rose">!</span>' : ''}
+      <span class="at">${r.state === 'idle' ? r.minutes + 'm' : ''}</span>
+    </div>`).join('');
+  bind(bar); bind(side);
+}
+
+function render(){
+  ROOMS = makeRooms(COUNT);
+  if (!ROOMS.some((r) => r.id === CUR)) CUR = ROOMS[0].id;
+  renderA(); renderB(); renderC(); renderC2(); renderD();
+  requestAnimationFrame(() => { renderC3(); renderC4(); renderScale(); });
+}
+
+document.getElementById('segCount').addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  COUNT = Number(btn.dataset.n);
+  document.querySelectorAll('#segCount button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+  render();
+});
+
+document.getElementById('stressBtn').addEventListener('click', (e) => {
+  const btn = e.currentTarget;
+  STRESS = STRESS === 3 ? 1 : 3;
+  btn.setAttribute('aria-pressed', String(STRESS !== 1));
+  btn.textContent = STRESS === 1 ? '数字 ×3' : '数字 ×1';
+  renderC4(); renderScale();
+});
+
+// 默认选中第一个房间，让「当前」这一格立刻能看出来
+ROOMS = makeRooms(COUNT);
+CUR = ROOMS[0].id;
+render();
+</script>
+</body>
+</html>

@@ -467,6 +467,8 @@ export class RoomActor {
                 messageId: saved.id,
                 botId: bot.id,
                 state: 'pending',
+                // 正文跟着投递走：恢复时直接用它，不必回 items 里找（2026-11-28）
+                text,
                 // db 列名还是 `mode`，值已从 next-step/next-turn 改成 human/system
                 mode: input.kind ?? 'human',
                 turn: turn.turn,
@@ -511,35 +513,62 @@ export class RoomActor {
     async recover(): Promise<void> {
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
             const bot = this.member(delivery.botId);
-            if (bot === undefined) continue;
-            // H4：崩在「journal.commit 写完」与「delivery 标 done」之间时，投递仍是
-            // delivering。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
+            if (bot === undefined) {
+                // 成员被删了：这条投递**没人可投**。以前这里是 `continue` —— 既不投也不标，
+                // 于是它永远停在 pending，房间的「排队 N」永不消失（2026-11-28 核出）。
+                this.deps.store.setDelivery({
+                    roomId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: 'cancelled',
+                });
+                continue;
+            }
+            // H4（main 2026-11-29）：崩在「journal.commit 写完」与「delivery 标 delivered」之间时，
+            // 投递仍是 pending。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
             // 绝不再拿同一句重跑一遍（否则时间线会出现第二个回答）。
             if (delivery.turnId !== undefined) {
                 const closed = this.deps.store.sessionJournal(this.id, bot.id).load()?.closedTurnId;
                 if (closed === delivery.turnId) {
                     // 轮已经收尾：只把投递收口 + 销掉「开了没收尾」标记。
-                    // turn_facts 可能没来得及写（崩溃在 commit 与 room 处理 turn.end 之间），
-                    // 但至少别留下一个永远「未收尾」的轮。
+                    // turn_facts 可能没来得及写，但至少别留下一个永远「未收尾」的轮。
+                    // 状态用 `delivered`（旧模型这里是 `done + note='turn-closed'`，
+                    // 2026-11-28 起状态自己说结局，没有 note 这一维了）。
                     this.deps.store.setDelivery({
                         roomId: this.id,
                         messageId: delivery.messageId,
                         botId: delivery.botId,
-                        state: 'done',
-                        note: 'turn-closed',
+                        state: 'delivered',
                     });
                     this.deps.store.closeTurn(this.id, delivery.botId);
                     continue;
                 }
             }
-            const text = this.deps.store.textOf(this.id, delivery.messageId);
+            // 优先用投递自带的正文；只有迁移前写下的老行（text 为 NULL）才回落一次，
+            // 拿到后写回，下次就不必再查。
+            let text = delivery.text;
             if (text === undefined) {
+                text = this.deps.store.textOf(this.id, delivery.messageId);
+                if (text !== undefined) {
+                    this.deps.store.setDelivery({
+                        roomId: this.id,
+                        messageId: delivery.messageId,
+                        botId: delivery.botId,
+                        state: delivery.state,
+                        text,
+                        ...(delivery.mode === undefined ? {} : { mode: delivery.mode }),
+                        ...(delivery.turn === undefined ? {} : { turn: delivery.turn }),
+                        ...(delivery.turnId === undefined ? {} : { turnId: delivery.turnId }),
+                    });
+                }
+            }
+            if (text === undefined) {
+                // 正文真的没了（被剪 / 被删）→ 无从投递，标「发送失败」而不是「done + note」
                 this.deps.store.setDelivery({
                     roomId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
-                    state: 'done',
-                    note: 'failed',
+                    state: 'failed',
                 });
                 continue;
             }
@@ -591,14 +620,14 @@ export class RoomActor {
      * 停止：不给 botId 就停整个房间；给了只停那个成员。
      * 开会时"谁在说"是分开的，停一个人不该把别人也停掉。
      */
-    cancel(options: { botId?: string; keepQueue?: boolean } = {}): void {
+    cancel(options: { botId?: string } = {}): void {
         // 注意：不动待回答的提问。ask 不阻塞，点「停止」时那一轮早就跑完了，
         // 卡片还得留在界面上等用户作答（回答会另开一轮）。
         if (options.botId === undefined) {
-            for (const session of this.sessions.values()) session.cancel(options);
+            for (const session of this.sessions.values()) session.cancel();
             return;
         }
-        this.sessions.get(options.botId)?.cancel(options);
+        this.sessions.get(options.botId)?.cancel();
     }
 
     /**

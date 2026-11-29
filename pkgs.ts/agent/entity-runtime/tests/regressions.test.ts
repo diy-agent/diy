@@ -65,7 +65,7 @@ describe('P0 回归', () => {
         expect(
             restarted.store.listDeliveries(restarted.spec.id).find((item) => item.messageId === done.messageId)
                 ?.state,
-        ).toBe('done');
+        ).toBe('delivered');
         // 原回答仍在上下文里，且只有一份
         expect(countIn(restarted.room.contextOf(BOT_A.id) ?? [], '只回答一次')).toBe(1);
     });
@@ -106,7 +106,7 @@ describe('P0 回归', () => {
         const h = makeRoom({ hang: true });
         void h.room.say({ text: '挂着别动', author: HUMAN });
         await waitFor(() => h.room.busy());
-        h.room.cancel({ keepQueue: false });
+        h.room.cancel();
         await waitFor(() => !h.room.busy());
 
         // 让投递回到"没送达"的现场，再模拟重启恢复

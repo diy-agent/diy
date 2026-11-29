@@ -116,6 +116,18 @@ export const roomsApi = RpcSchema.group({
 export const botProfilesApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 每个席位一行状态（`BotRow`）：在跑 / 等你回答 / 上一轮出错 / 空闲。
+         *
+         * 一行 = **房间 × 角色**（成员由类型派生，所以“谁是成员”不用问）。二级浮层与三级
+         * 全量表读同一份 —— 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
+         */
+        rows: RpcSchema.unary({ input: {}, output: Any }),
+        /** 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过） */
+        retry: RpcSchema.unary({
+            input: { targets: z.array(z.object({ roomId: Id, botId: Id })).min(1) },
+            output: Any,
+        }),
         create: RpcSchema.unary({
             input: {
                 type: z.string().min(1),
@@ -200,7 +212,7 @@ export const chatApi = RpcSchema.group({
          */
         chat: RpcSchema.unary({ input: { id: Id, text: z.string(), attachments: Attachments }, output: Any }),
         cancel: RpcSchema.unary({
-            input: { id: Id, keepQueue: z.boolean().optional(), botId: z.string().optional() },
+            input: { id: Id, botId: z.string().optional() },
             output: Any,
         }),
         sessions: RpcSchema.unary({ input: { id: Id }, output: Any }),
@@ -241,6 +253,27 @@ export const draftsApi = RpcSchema.group({
         list: RpcSchema.unary({ input: { owner: Id }, output: Any }),
         put: RpcSchema.unary({ input: { owner: Id, field: Id, value: Any }, output: Any }),
         remove: RpcSchema.unary({ input: { owner: Id, field: Id }, output: Any }),
+    },
+});
+
+/**
+ * 投递账本（消息 → 成员的到达状态）。
+ *
+ * 为什么单独一组而不是塞进 `rooms.list`：失败行**很少见但需要能定位** —— 塞进列表投影就是
+ * 每 30 秒把所有失败行的正文也搬一遍；而「哪条没送到、要不要重发」是想处理时才问一次。
+ */
+export const deliveriesApi = RpcSchema.group({
+    children: {
+        /** 还没处理掉的失败行（带正文摘要）：UI 用它列出「哪几条没送到」 */
+        failed: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 重发一条失败的消息。
+         *
+         * 语义：把原话**再发一遍**（新的 messageId），而不是把旧行改回 pending ——
+         * 旧的失败是历史事实，不该抹掉；新的一行是 pending，按成员取「最新一条」的判据
+         * 一上去，侧栏那颗失败标记自然消失（`failedByRoom` 就是这么收敛的）。
+         */
+        replay: RpcSchema.unary({ input: { roomId: Id, messageId: Id, botId: Id }, output: Any }),
     },
 });
 
@@ -444,18 +477,20 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'rooms.remove': '删房间；删项目会连带它的任务，返回 deleted 列表',
     'rooms.addMember': '把已有 bot 拉进这个房间（借用别处的 bot）',
     'rooms.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
-    // —— bot ——
-    'bots.list': '所有 bot 的定义（名字 / 人格 / 模型 / 归属房间）',
-    'bots.rows': '每个 bot 一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
-    'bots.create': '造一个新 bot',
-    'bots.update': '改 bot 的名字 / 颜色 / 人格 / 模型 / 归属',
-    'bots.remove': '删 bot',
-    'bots.retry': '给选中的 (房间, bot) 各发一条「继续」；已在跑的跳过',
+    // —— 角色（原 bot）——
+    'botProfiles.list': '所有角色：名字 / 颜色 / 人格 / 模型 / 归哪类房间',
+    'botProfiles.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
+    'botProfiles.create': '造一个角色（= 那类房间里多一个席位）',
+    'botProfiles.update': '改角色的名字 / 颜色 / 人格 / 模型 / 默认应答',
+    'botProfiles.remove': '删角色（每类至少留一个）',
+    'botProfiles.retry': '给选中的 (房间, bot) 各发一条「继续」；已在跑的跳过',
     // —— 对话 ——
+    'deliveries.failed': '还没处理掉的失败投递（哪条消息、给谁、正文摘要）',
+    'deliveries.replay': '把一条失败的消息重新发一遍（新 messageId；旧失败行留作历史）',
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
     'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
     'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
-    'chat.cancel': '中止某轮（botId 指定谁）；keepQueue=false 连排队的一起清',
+    'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.compact': '手动压缩这个房间的会话；keepTurns 控保留几轮',
     'chat.cancelCompact': '取消正在进行的压缩',
@@ -498,6 +533,7 @@ export const diy2Api = RpcSchema.group({
         asks: asksApi,
         drafts: draftsApi,
         journal: journalApi,
+        deliveries: deliveriesApi,
         models: modelsApi,
         units: unitsApi,
         links: linksApi,

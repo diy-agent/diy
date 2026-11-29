@@ -35,7 +35,8 @@ import type {
     ModelCostView,
 } from '@diy-agent/protocol';
 
-export type { JobRunRow };
+export type { BotRow, JobRunRow };
+export type { BotOutcome } from '@diy-agent/protocol';
 
 import { StreamHub } from './hub';
 
@@ -302,6 +303,15 @@ export class RpcChatClient implements ChatClient {
      */
     readonly botProfiles = {
         list: (): Promise<BotProfile[]> => this.call('botProfiles.list', {}),
+        /** 每个席位一行状态（在跑 / 等你回答 / 上一轮出错 / 空闲）；L2 与 L3 读同一份 */
+        rows: (): Promise<{ rows: BotRow[] }> => this.call('botProfiles.rows', {}),
+        /** 批量「继续」：给选中的 (房间, 席位) 各发一条；已在跑的跳过 */
+        retry: (
+            targets: ReadonlyArray<{ roomId: string; botId: string }>,
+        ): Promise<{
+            started: Array<{ roomId: string; botIds: string[] }>;
+            skipped: Array<{ roomId: string; botId: string; reason: string }>;
+        }> => this.call('botProfiles.retry', { targets: [...targets] }),
         create: (input: RoleInput & { type: string; name: string }): Promise<BotProfile> =>
             this.call('botProfiles.create', input),
         update: (input: RoleInput & { id: string }): Promise<BotProfile> => this.call('botProfiles.update', input),
@@ -321,6 +331,26 @@ export class RpcChatClient implements ChatClient {
         put: (owner: string, field: string, value: unknown): Promise<{ updatedAt: number }> =>
             this.call('drafts.put', { owner, field, value }),
         remove: (owner: string, field: string): Promise<unknown> => this.call('drafts.remove', { owner, field }),
+    };
+
+    /**
+     * 投递账本：还没处理掉的失败（哪条消息没送到、给谁、能不能重发）。
+     *
+     * 与 `rooms.list` 的 `failed` 计数同源（都是 state='failed'），但那是「有几条」，
+     * 这里能**指着一条**说「就是它」—— 用户 2026-11-28 的抱怨正是只有计数时没法行动。
+     */
+    readonly deliveries = {
+        failed: (): Promise<{
+            rows: Array<{
+                roomId: string;
+                messageId: string;
+                botId: string;
+                preview?: string;
+                updatedAt: number;
+            }>;
+        }> => this.call('deliveries.failed', {}),
+        replay: (input: { roomId: string; messageId: string; botId: string }): Promise<{ ok: boolean }> =>
+            this.call('deliveries.replay', input),
     };
 
     readonly journal = {
@@ -475,7 +505,6 @@ export class RpcChatClient implements ChatClient {
         if (command.kind === 'cancel') {
             await this.call('chat.cancel', {
                 id: entityId,
-                keepQueue: command.keepQueue === true,
                 ...(command.botId === undefined ? {} : { botId: command.botId }),
             });
             onEvent({ kind: 'done' });

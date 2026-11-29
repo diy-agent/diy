@@ -310,6 +310,14 @@ export interface LinkSets {
 
 /** 投递时的入队信息：崩溃后据此重新投递 */
 export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
+    /**
+     * 这条投递要送出去的正文（2026-11-28）。
+     *
+     * 为什么记在这里：恢复投递时若还要回 `entity_items` 找正文，就存在「找不到 → 判失败」
+     * 这条伪路径（曾经的 LIMIT 200 窗口让它真的误报过）。投递日志自己带着要投的东西，
+     * 就不需要外部世界配合。
+     */
+    text?: string;
     /** 谁发的（db 列名沿用 `mode`，但值已从 `next-step/next-turn` 改成 `human/system`） */
     mode?: MessageKind;
     turn?: number;
@@ -435,8 +443,39 @@ export interface Store {
      * 不给 = `entities` ∪ `entity_items` 里出现过的房间（见 `roomIdsOf`）。
      */
     failedByRoom(roomIds?: readonly string[]): Record<string, number>;
-    /** 房间还没处理完的消息正文（按 messageId） */
+    /**
+     * 所有还没处理掉的失败投递（带正文），给 UI 的「哪几条没送到 / 重发」用。
+     *
+     * 与 `failedByRoom` 的区别：那个是**按成员取最新一条**的计数（侧栏那颗粒子灯），
+     * 这个是把失败行**原样列出来**（正文 + 消息 id + 时间），能指着一条说「就是它」。
+     * 两处判据同源（都是 `state='failed'`），不会出现「说有 1 条却列不出来」。
+     */
+    failedDeliveries(): Array<{
+        roomId: string;
+        messageId: string;
+        botId: string;
+        text?: string;
+        updatedAt: number;
+    }>;
+    /**
+     * 消息正文（按 messageId）。
+     *
+     * **只给老数据兜底**：2026-11-28 起投递自己带正文（`DeliveryInput.text`），恢复投递
+     * 不再需要外部世界配合。这里留给迁移前写下的历史行（它们的 `text` 是 NULL）。
+     */
     textOf(roomId: string, messageId: string): string | undefined;
+    /**
+     * 清理已完结的投递（2026-11-28）。**未完成的永不删**。
+     *
+     * 两档：
+     *   · 早于 `clearTextBefore` 的终态行 → 只清 `text`（保留 message_id / bot_id / state / 时间，
+     *     排查仍然查得到「哪条、给谁、什么结局」）
+     *   · 早于 `dropBefore` 的终态行 → 整行删
+     */
+    pruneDeliveries(options: { clearTextBefore: number; dropBefore: number }): {
+        cleared: number;
+        dropped: number;
+    };
     /**
      * 某成员会话的**唯一持久化入口**：增量日志（append-only）。
      *
@@ -1042,7 +1081,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             message_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
             state TEXT NOT NULL,
-            note TEXT,
+            -- 正文随投递一起存（2026-11-28）：恢复时不再回 items 里找。
+            -- 老库由迁移 022 补列，历史行为 NULL（recover 会回落一次并写回）。
+            text TEXT,
             updated_at INTEGER NOT NULL,
             PRIMARY KEY (entity_id, message_id, bot_id)
         );
@@ -2154,22 +2195,26 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         setDelivery(delivery: DeliveryInput): Delivery {
             const updatedAt = Date.now();
+            // `note` 列已由迁移 021 删掉：状态自己说结局（delivered / failed / cancelled）。
+            // `text=COALESCE(?, text)`：后续状态推进（claim / complete）不传正文，不能把已存的
+            // 正文冲成 NULL —— 那等于随机丢一句话的原文。
             db.prepare(
-                'INSERT INTO deliveries (entity_id, message_id, bot_id, state, note, updated_at, mode, turn, turn_id) ' +
+                'INSERT INTO deliveries (entity_id, message_id, bot_id, state, text, updated_at, mode, turn, turn_id) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(entity_id, message_id, bot_id) DO UPDATE SET ' +
-                    'state=?, note=?, updated_at=?, mode=COALESCE(?, mode), turn=COALESCE(?, turn), turn_id=COALESCE(?, turn_id)',
+                    'state=?, text=COALESCE(?, text), updated_at=?, mode=COALESCE(?, mode), ' +
+                    'turn=COALESCE(?, turn), turn_id=COALESCE(?, turn_id)',
             ).run(
                 delivery.roomId,
                 delivery.messageId,
                 delivery.botId,
                 delivery.state,
-                delivery.note ?? null,
+                delivery.text ?? null,
                 updatedAt,
                 delivery.mode ?? null,
                 delivery.turn ?? null,
                 delivery.turnId ?? null,
                 delivery.state,
-                delivery.note ?? null,
+                delivery.text ?? null,
                 updatedAt,
                 delivery.mode ?? null,
                 delivery.turn ?? null,
@@ -2186,7 +2231,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 messageId: String(row['message_id']),
                 botId: String(row['bot_id']),
                 state: row['state'] as Delivery['state'],
-                note: row['note'] === null ? undefined : String(row['note']),
                 updatedAt: Number(row['updated_at']),
             }));
         },
@@ -2203,10 +2247,43 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 messageId: String(row['message_id']),
                 botId: String(row['bot_id']),
                 state: row['state'] as Delivery['state'],
+                ...(row['text'] === null ? {} : { text: String(row['text']) }),
                 ...(row['mode'] === null ? {} : { mode: row['mode'] as MessageKind }),
                 ...(row['turn'] === null ? {} : { turn: Number(row['turn']) }),
                 ...(row['turn_id'] === null ? {} : { turnId: String(row['turn_id']) }),
             }));
+        },
+        failedDeliveries(): Array<{
+            roomId: string;
+            messageId: string;
+            botId: string;
+            text?: string;
+            updatedAt: number;
+        }> {
+            const rows = db
+                .prepare("SELECT entity_id, message_id, bot_id, text, updated_at FROM deliveries WHERE state = 'failed' ORDER BY updated_at DESC")
+                .all() as Array<Record<string, unknown>>;
+            return rows.map((row) => ({
+                roomId: String(row['entity_id']),
+                messageId: String(row['message_id']),
+                botId: String(row['bot_id']),
+                ...(row['text'] === null || row['text'] === undefined ? {} : { text: String(row['text']) }),
+                updatedAt: Number(row['updated_at']),
+            }));
+        },
+        pruneDeliveries(options: { clearTextBefore: number; dropBefore: number }): {
+            cleared: number;
+            dropped: number;
+        } {
+            // 只动终态：`pending` / `working` 还没投到，删了就是丢消息（那是不可恢复的）。
+            const terminal = "state IN ('delivered', 'failed', 'cancelled')";
+            const cleared = db
+                .prepare(`UPDATE deliveries SET text = NULL WHERE ${terminal} AND text IS NOT NULL AND updated_at < ?`)
+                .run(options.clearTextBefore).changes;
+            const dropped = db
+                .prepare(`DELETE FROM deliveries WHERE ${terminal} AND updated_at < ?`)
+                .run(options.dropBefore).changes;
+            return { cleared: Number(cleared), dropped: Number(dropped) };
         },
         failedByRoom(roomIds?: readonly string[]): Record<string, number> {
             // 一个 bot 在同一房间可能有多条历史 failed（旧插话没送进去、崩溃重投失败…）。
@@ -2225,14 +2302,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 且 seq 只在**两条候选的轮次相等（含都缺 turn 的老数据）**时才真去读 ——
             // 新数据的比较走到 turn 那一级就分出来了。
             stmts.deliveriesOfRoom ??= db.prepare(
-                'SELECT bot_id, message_id, state, note, turn, updated_at FROM deliveries WHERE entity_id = ? ORDER BY updated_at ASC',
+                'SELECT bot_id, message_id, state, turn, updated_at FROM deliveries WHERE entity_id = ? ORDER BY updated_at ASC',
             );
             stmts.saySeqOfRoom ??= db.prepare(
                 "SELECT seq, json_extract(entry, '$.messageId') AS message_id FROM room_entries " +
                     "WHERE entity_id = ? AND json_extract(entry, '$.kind') = 'say'",
             );
 
-            type Latest = { state: string; note?: string; turn: number; seq?: number; at: number; messageId: string };
+            type Latest = { state: string; turn: number; seq?: number; at: number; messageId: string };
             const failed: Record<string, number> = {};
             for (const roomId of roomIdsOf(roomIds)) {
                 const rows = stmts.deliveriesOfRoom.all(roomId) as Array<Record<string, unknown>>;
@@ -2265,7 +2342,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 for (const row of rows) {
                     const candidate: Latest = {
                         state: String(row['state']),
-                        note: row['note'] === null ? undefined : String(row['note']),
                         turn: row['turn'] === null ? -1 : Number(row['turn']),
                         at: Number(row['updated_at']),
                         messageId: String(row['message_id']),
@@ -2277,17 +2353,23 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
 
                 let count = 0;
                 for (const row of latest.values()) {
-                    // 失败不再是独立状态：`done + note='failed'`（2026-11-27 收敛到 3 个状态）
-                    if (row.state === 'done' && row.note === 'failed') count += 1;
+                    // 2026-11-28 起「失败」是独立终态（以前是 done + note='failed' 那种两字段打架的写法）
+                    if (row.state === 'failed') count += 1;
                 }
                 if (count > 0) failed[roomId] = count;
             }
             return failed;
         },
         textOf(roomId: string, messageId: string): string | undefined {
+            // **按 id 精确查**（2026-11-28 修）：原来是「取该房间最近 200 条再线性找」——
+            // 那条 pending 投递对应的消息一旦被挤出这 200 条，恢复时就判「取不到正文」，
+            // 把一条好消息记成发送失败（正文其实还在库里）。恢复是启动期一次性动作，
+            // 按 id 查慢一点无所谓；错误地判失败才是真代价。
             const row = db
-                .prepare('SELECT item FROM entity_items WHERE entity_id = ? ORDER BY seq DESC LIMIT 200')
-                .all(roomId) as Array<Record<string, unknown>>;
+                .prepare(
+                    "SELECT item FROM entity_items WHERE entity_id = ? AND json_extract(item, '$.id') = ? LIMIT 1",
+                )
+                .all(roomId, messageId) as Array<Record<string, unknown>>;
             for (const rowItem of row) {
                 const item = JSON.parse(String(rowItem['item'])) as Item;
                 if (item.id === messageId && item.type === 'chat') return item.data.text;
