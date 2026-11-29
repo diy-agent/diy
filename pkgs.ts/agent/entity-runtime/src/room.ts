@@ -33,6 +33,7 @@ import { acceptsImagesOf } from './providers';
 import { RoomLog, type RoomEntry } from './room-log';
 import type { AttachmentReader } from './session-images';
 import { createRoomContext } from './system-context';
+import type { WorktreeFact } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { buildRoomTools, type AdoptImage, type RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
@@ -107,6 +108,11 @@ export interface RoomActorDeps {
      * 不传 = 不投设备库（与 `home` 分开：lab 实例的应用根是 `run/diy2/lab`，设备库仍在生产根）。
      */
     deviceHome?: string;
+    /**
+     * 本机 worktree 一览（宿主扫好给）：不传 = 上下文里没有 worktrees 节。
+     * 存在的理由：会话按房间分开、git 不存「谁建的 worktree」，不注入就只能猜归属。
+     */
+    worktrees?: () => readonly WorktreeFact[] | undefined;
     /**
      * 代码执行（`run_code`）：引擎 + 进程内 RPC client。不传 = 没这个工具。
      *
@@ -1148,6 +1154,7 @@ export class RoomActor {
             cwd,
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
+            ...(this.deps.worktrees === undefined ? {} : { worktrees: this.deps.worktrees }),
             journal: () => this.deps.store.journalOf(this.id),
             ...(this.deps.spec.type === 'task'
                 ? {

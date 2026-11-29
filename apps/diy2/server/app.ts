@@ -26,6 +26,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { serveToolOutput } from './tool-output-read';
+import { createWorktreeFacts } from './worktrees';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
 import { openLog } from './log';
@@ -45,7 +46,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, RoomEvent } from '@diy-agent/entity-runtime';
+import type { CompactEvent, RoomEvent, WorktreeFact } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -180,6 +181,13 @@ const COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8'
  */
 let config: Diy2Config;
 let store: ReturnType<typeof openStore>;
+/**
+ * 本机 worktree 一览的取数函数（store 就绪后创建）。
+ *
+ * 模块级而不是局部：`actorOf()` 是模块级函数，而它在 `seed()` 里就被调用了。
+ * undefined = 还没装配完（那时 actor 也还没建，不会读到）。
+ */
+let worktreeFacts: (() => readonly WorktreeFact[] | undefined) | undefined;
 let serveStatic: StaticHandler | undefined;
 /** `/api/info` 的回包工厂（由 `createDiy2App` 装配：端口要问调用方，模块层答不出） */
 let info: () => Diy2AppInfo;
@@ -353,6 +361,8 @@ function actorOf(spec: Room): RoomActor {
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
             deviceHome: config.deviceHome,
+            // 本机 worktree 归属（每轮一次快照）：不注入的话只能靠目录名 + mtime 猜「这是谁的」
+            ...(worktreeFacts === undefined ? {} : { worktrees: worktreeFacts }),
             // 传 thunk 不传值：`seed()` 建 actor 时 `codeHost` 还没赋值（见 `RoomActorDeps.code`）
             code: () => codeHost,
             shell: config.tools !== 'files',
@@ -913,6 +923,17 @@ export async function createDiy2App(opts: {
 
     await mkdir(config.home, { recursive: true });
     store = bootStage('openStore', () => openStore(config.dbPath));
+    // worktree 归属：目录名 = `<房间号>-<主题>`，房间号→标题从 rooms 查（模型不用再猜「这是谁的」）
+    worktreeFacts = createWorktreeFacts({
+        repoRoot: config.repoRoot,
+        rooms: () =>
+            store.listRooms().flatMap((room) => {
+                const number = room.data['number'];
+                return typeof number === 'number' && Number.isInteger(number)
+                    ? [{ number, title: roomTitleOf(room) }]
+                    : [];
+            }),
+    });
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
      *
