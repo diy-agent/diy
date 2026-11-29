@@ -428,7 +428,7 @@ export interface Store {
     /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
     setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void;
     /**
-     * 显式挂 / 改 / 删产物（模型用 `artifact` 工具调，见 tools/artifacts.ts）。
+     * 显式挂 / 改 / 删产物（模型用 `work_artifact` 工具调，见 tools/artifacts.ts）。
      *
      * 与落消息时的自动捕获是**两条路**：自动那条只认「当时有 doing 的需求」，
      * 归属经常落不到具体需求上；用户说「这条是 X 的产物」「把那个地址换掉」时走这条。

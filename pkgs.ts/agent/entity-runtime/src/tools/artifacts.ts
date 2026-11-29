@@ -1,4 +1,4 @@
-// tools/artifacts.ts —— 让模型**显式**维护产物清单（挂 / 改 / 删）。
+// tools/artifacts.ts —— `work_artifact`：让模型**显式**维护工作产物清单（挂 / 改 / 删）。
 //
 // ── 为什么需要这条出口 ──
 // 落消息时宿主会自动扫地址（`db.appendItem` → `recordArtifacts`），但那条路只认
@@ -28,10 +28,10 @@ export interface ArtifactHost {
 
 const ACTIONS = ['attach', 'update', 'drop'] as const;
 
-export function artifactTool(host: ArtifactHost) {
+export function workArtifactTool(host: ArtifactHost) {
     return tool({
         description:
-            '维护这个任务的**产物清单**（lab 地址 / 阶段文档 / PR / 截图）。' +
+            '维护这个任务的**工作产物清单**（lab 地址 / 阶段文档 / PR / 截图）。' +
             '落消息时宿主会自动认一批，但**归属经常落不到具体需求上**（实测 83/106 落在任务级）；' +
             '用户说「这条是 X 的产物」「lab 换端口了」「更新一下产物链接」时，用这个工具改，**不要只在正文里答应**。' +
             'action=attach 挂一条（可指定 unit / kind / label；同地址已存在则就地更新）；' +
@@ -90,7 +90,7 @@ export function artifactTool(host: ArtifactHost) {
 
 /** 给提示词用的一句话（与工具描述同一口径，别两处各写一套） */
 export const ARTIFACT_TOOL_HINT =
-    '用户说「更新产物链接 / 这个地址换了 / 这条是某条需求的产物」时，用 `artifact` 工具改账本里的那条，' +
+    '用户说「更新产物链接 / 这个地址换了 / 这条是某条需求的产物」时，用 `work_artifact` 工具改账本里的那条，' +
     '不要只在正文里答应（正文会被压缩改写，账本里还是旧地址）。';
 
 export type { ArtifactKind };

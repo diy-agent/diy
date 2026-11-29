@@ -19,7 +19,7 @@ import { buildTools, detectPreferredShell, makeShellTool, type ShellSpec } from 
 import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 
 import type { AskGate } from '../ask';
-import { artifactTool } from './artifacts';
+import { workArtifactTool } from './artifacts';
 import { askTool } from './ask';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
@@ -69,7 +69,7 @@ export interface RoomToolsOptions {
     /** 后台作业；不传 = bash 没有 `background`、也没有 `job` 工具 */
     jobs?: RoomJobs;
     /**
-     * 产物清单的显式维护（`artifact` 工具：attach / update / drop）；不传 = 没这个工具。
+     * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
      */
     artifacts?: { store: import('../db').Store; roomId: string };
@@ -153,7 +153,7 @@ export function buildRoomTools(options: RoomToolsOptions): ToolSet {
     if (options.onJournal !== undefined) extra['journal'] = journalTool(options.onJournal);
     if (options.units !== undefined) Object.assign(extra, unitTools(options.units));
     // 产物：自动捕获只认「当时有 doing 的需求」，改不了；用户要改链接/归属时得有个出口
-    if (options.artifacts !== undefined) extra['artifact'] = artifactTool(options.artifacts);
+    if (options.artifacts !== undefined) extra['work_artifact'] = workArtifactTool(options.artifacts);
     if (options.code !== undefined) extra['run_code'] = runCodeTool(options.code);
     // 「自己截图自己看」：不给它这个入口，它会去 bash+curl 拼 raw API（实测过）
     extra['view_image'] = viewImageTool(options.adoptImage);
