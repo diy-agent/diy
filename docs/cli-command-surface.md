@@ -6,8 +6,9 @@
 
 **已落地**
 
-- 根 `build [pkgs|apps|<app>]`：吃掉了 `build-pkgs` 的日常用法 —— 缺省只编能力包 dist（开发必需），
-  apps 的发布产物显式点名；`diy-app`（diy1，准备废弃）从默认集合摘掉
+- 根 `build [dev|prod|<app>]`：用目标词分开两档 —— `dev`（缺省）/`pkgs` 只编能力包 dist（开发必需），
+  `prod`/`apps` 建生产完整产物（与用户安装同构）；`diy-app`（diy1，准备废弃）从默认集合摘掉。
+  `link` 内置 `build prod`（安装即完整），`ci` 走 `build prod`（产物态）
 - `check [--changed]`：全量 / 按改动裁剪两种
 - `sync` / `sync-deps` / `sync-status` 三条已经分清：全量（含数据根）/ 只装依赖 / 只读看状态
 - **帮助已按用途分组**（`./sha.sh -h`：日常 / 构建与产物 / 依赖与同步 / 发布 / 维护），

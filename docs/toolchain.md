@@ -58,6 +58,9 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 `./sha.sh dist [--app <name>] [--skip-gen] [-- <app dist 参数>]`
 
+> 概念边界（2026-11-29）：**`build prod` = 生产完整产物（不打包）**，`dist` = gen + 生产构建 + 安装包。
+> 只想让全局 `diy2` 与用户安装同构、不需要安装包时，跑 `./sha.sh build prod` 即可。
+
 一次性做完发布前打包，顺序固定：
 
 1. **gen**：机器发现——所有 `sha.sh` 里声明了 `gen()` 的 workspace 都重算
