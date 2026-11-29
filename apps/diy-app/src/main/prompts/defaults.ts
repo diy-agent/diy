@@ -56,7 +56,7 @@ lockTip: "装配入口是结构契约：改了会改变模型看到的节顺序�
     // 由 main 单独渲染，不参与 _system.md 装配。
     'summary.md': `---
 title: 历史摘要
-desc: 压缩会话后带进新会话的承接摘要。变量来自对「被丢弃的轮」的结构化抽取（结论/改动/未完成/未决）。
+desc: 压缩会话后带进新会话的承接摘要。变量来自对「被丢弃的轮」的结构化抽取（结论/改动/我建的/未完成/未决）。
 version: 1
 ---
 <summary turns="{{summary.turns}}">
@@ -71,6 +71,12 @@ version: 1
 改动文件：
 <template :for={{summary.changes}} :as="c">
 - {{.c.value.path}}：{{.c.value.what}}
+</template>
+</template>
+<template :if={{summary.created}}>
+我建的（worktree / 分支 / PR）：
+<template :for={{summary.created}} :as="c">
+- [{{.c.value.kind}}] {{.c.value.name}}{{.c.value.note}}
 </template>
 </template>
 <template :if={{summary.todos}}>

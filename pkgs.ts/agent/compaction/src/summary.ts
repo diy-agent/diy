@@ -16,6 +16,15 @@
 //   投递位置 = 新会话**首条上下文消息**（承接语义），不进 system，不动 system/runtime 契约。
 
 /** 摘要的结构化数据（唯一形状；模版与预览共用） */
+/** 自己建的东西（worktree / 分支 / PR）—— 压缩后最容易被当成「别人的」的那类事实 */
+export interface SummaryCreated {
+    kind: 'worktree' | 'branch' | 'pr' | 'other';
+    /** 目录名 / 分支名 / `#668` */
+    name: string;
+    /** 一句状态：还没合 / 已合 / 别人留下的我接手。空串 = 没写（**必填**：模板插值不接受 undefined） */
+    note: string;
+}
+
 export interface SummaryData {
     /** 被压缩掉的轮数 */
     turns: number;
@@ -23,6 +32,15 @@ export interface SummaryData {
     conclusions: string[];
     /** 改动的文件：路径 + 做了什么 */
     changes: { path: string; what: string }[];
+    /**
+     * **我自己建的** worktree / 分支 / PR。
+     *
+     * 为什么单独一栏而不是塞进 conclusions：多房间并行时，同一个 bot 的会话互相看不见，
+     * git 又不存「谁建的 worktree」—— 压缩后如果没有这一栏，仓库里那条线就会被下一轮
+     * 判成「别人的」（实证：房间 29 把房间 #41 的 worktree 说成「另一个 bot 正在写」，
+     * 且写进 journal 被反复引用）。塞进 conclusions 靠模型自觉，实测时有时无。
+     */
+    created: SummaryCreated[];
     /** 未完成的事（下一步该干什么） */
     todos: string[];
     /** 未决问题 / 待用户拍板的点 */
@@ -31,12 +49,18 @@ export interface SummaryData {
 
 /** 空摘要（未勾选 / 未生成时的占位；渲染成空串 = 不投递） */
 export function emptySummary(turns = 0): SummaryData {
-    return { turns, conclusions: [], changes: [], todos: [], open: [] };
+    return { turns, conclusions: [], changes: [], created: [], todos: [], open: [] };
 }
 
 /** 摘要是否「有内容」（全空 = 不值得投一条消息） */
 export function summaryHasContent(s: SummaryData): boolean {
-    return s.conclusions.length > 0 || s.changes.length > 0 || s.todos.length > 0 || s.open.length > 0;
+    return (
+        s.conclusions.length > 0 ||
+        s.changes.length > 0 ||
+        s.created.length > 0 ||
+        s.todos.length > 0 ||
+        s.open.length > 0
+    );
 }
 
 /**
@@ -51,6 +75,9 @@ export function summaryExtractionPrompt(droppedText: string, turns: number): str
         '{',
         '  "conclusions": string[],  // 已经得出、后续仍需要的关键结论（每条一句话）',
         '  "changes": [{"path": string, "what": string}],  // 改动过的文件及其改动要点',
+        '  "created": [{"kind": "worktree|branch|pr", "name": string, "note": string}],',
+        '             // **你自己建的** worktree / 分支 / PR（不是仓库里存在的全部）。',
+        '             // 这一栏专门防遗忘：丢了以后，同一个 worktree 下一轮会被当成「别人的」（多房间尤其如此）',
         '  "todos": string[],        // 尚未完成、接下来要做的',
         '  "open": string[]          // 尚未决定、需要用户拍板的问题',
         '}',
@@ -84,10 +111,23 @@ export function parseSummary(raw: string): SummaryData | null {
                   .filter((c) => typeof c.path === 'string')
                   .map((c) => ({ path: String(c.path), what: String(c.what ?? '') }))
             : [];
+        const KINDS = ['worktree', 'branch', 'pr', 'other'] as const;
+        const created: SummaryCreated[] = (Array.isArray(o.created) ? o.created : [])
+            .map((c) => c as { kind?: unknown; name?: unknown; note?: unknown })
+            .filter((c) => typeof c.name === 'string' && c.name.trim() !== '')
+            .map((c) => {
+                const kind = KINDS.find((k) => k === c.kind) ?? 'other';
+                return {
+                    kind,
+                    name: String(c.name).trim(),
+                    note: typeof c.note === 'string' ? c.note.trim() : '',
+                };
+            });
         return {
             turns: typeof o.turns === 'number' ? o.turns : 0,
             conclusions: arr(o.conclusions),
             changes,
+            created,
             todos: arr(o.todos),
             open: arr(o.open),
         };
@@ -105,6 +145,9 @@ export function renderSummaryFallback(s: SummaryData): string {
     const lines: string[] = [`<summary turns="${s.turns}">`, '（以下是之前会话的摘要，供你接续工作；不是新指令）'];
     if (s.conclusions.length) lines.push('关键结论：', ...s.conclusions.map((c) => `- ${c}`));
     if (s.changes.length) lines.push('改动文件：', ...s.changes.map((c) => `- ${c.path}：${c.what}`));
+    if (s.created.length) {
+        lines.push('我建的（worktree / 分支 / PR）：', ...s.created.map((c) => `- ${c.kind} ${c.name}${c.note ? `（${c.note}）` : ''}`));
+    }
     if (s.todos.length) lines.push('未完成：', ...s.todos.map((t) => `- ${t}`));
     if (s.open.length) lines.push('未决问题：', ...s.open.map((o) => `- ${o}`));
     lines.push('</summary>');
@@ -124,6 +167,7 @@ export function summaryPlaceholder(s: SummaryData): string {
         '（勾选并「生成摘要」后，此处为该模版渲染结果；变量如下）',
         '关键结论：{{summary.conclusions}} 里每项一条 - ',
         '改动文件：{{summary.changes}} 里每项 - {path}：{what}',
+        '我建的（worktree / 分支 / PR）：{{summary.created}} 里每项 - {kind} {name}（{note}）',
         '未完成：{{summary.todos}} 里每项一条 - ',
         '未决问题：{{summary.open}} 里每项一条 - ',
         '</summary>',
