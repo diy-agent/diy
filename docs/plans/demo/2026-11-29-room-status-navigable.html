@@ -131,6 +131,27 @@
   .ring span{position:relative;z-index:1;font:700 9.5px/1 ui-monospace,Menlo,monospace;color:var(--fg)}
   .ring:hover{outline:2px solid #fff6;outline-offset:1px}
 
+  /* 尺度对照 */
+  .scale{display:flex;flex-direction:column;gap:10px;margin-top:6px}
+  .scale-row{display:grid;grid-template-columns:96px 1fr 240px;gap:10px;align-items:center}
+  @media (max-width:900px){ .scale-row{grid-template-columns:1fr} }
+  .scale-lbl{font:11.5px ui-monospace,Menlo,monospace;color:var(--mf)}
+  .scale-lbl em{display:block;font-style:normal;font-size:10.5px;color:var(--mf2)}
+  .scale-note{font-size:11px;color:var(--mf2)}
+  .mini{display:inline-flex;align-items:center;gap:6px;flex:none}
+  .mini b{position:relative;display:grid;place-items:center;border-radius:999px;
+    font:700 10px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
+  .mini b i{position:absolute;top:-4px;right:-5px;min-width:12px;height:12px;padding:0 2px;border-radius:999px;
+    display:grid;place-items:center;font:700 8px/1 ui-monospace,Menlo,monospace;background:#0a0a0c;border:1px solid currentColor}
+  .mini b.ask{background:var(--sky)} .mini b.att{background:var(--rose)}
+  .mini b.run{background:var(--emerald)} .mini b.unr{background:var(--blue)} .mini b.zero{background:#2a2a31;color:#8b8b96}
+  .mini b i.ask{color:var(--sky)} .mini b i.att{color:var(--rose)} .mini b i.run{color:var(--emerald)} .mini b i.unr{color:var(--blue)}
+  /* 同构的「方」：只改圆角，其余（数字在内 + 符号角标 + 类别色）完全一样 */
+  .mini b.sqr{border-radius:5px}
+  .mini b.sqr i{top:-3px;right:-4px}
+  .legend-sq{font-size:10.5px;color:var(--mf2)}
+  .dots{display:inline-flex;align-items:center;gap:5px;font:11px ui-monospace,Menlo,monospace}
+
   /* chip 带 */
   .strip{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;min-width:0}
   .strip::-webkit-scrollbar{display:none}
@@ -268,6 +289,52 @@
       <div><b>回答什么问题</b><p>「整台实例的体温：红的多不多、都在哪一片」</p></div>
       <div><b>适用量级</b><p>≤ 40 格清晰；更多要聚合（<code>+N</code>）</p></div>
       <div><b>代价</b><p>格子放不下名字，必须悬停；不能当唯一入口</p></div>
+    </div>
+  </section>
+
+  <!-- ── 尺度对照 ──────────────────────────────────────── -->
+  <section class="card">
+    <div class="head"><span class="no">尺度</span><h2>同样一组圆，放进三种标题栏高度</h2>
+      <span class="q">现在是 28px；VSCode 的 status bar 是 22px、title bar 是 35px</span></div>
+
+    <div class="scale">
+      <div class="scale-row">
+        <span class="scale-lbl">28px<em>现在</em></span>
+        <div class="tbar" style="height:28px">
+          <span class="brand">diy2 · 切片</span>
+          <div class="end" style="gap:10px"><span class="mini" id="sc28c"></span><span class="muted" style="font-size:10px">|</span><span class="mini" id="sc28s"></span></div>
+        </div>
+        <span class="scale-note">圆 / 方 18px · 角标 11px —— 舒服</span>
+      </div>
+
+      <div class="scale-row">
+        <span class="scale-lbl">24px<em>建议目标</em></span>
+        <div class="tbar" style="height:24px">
+          <span class="brand">diy2 · 切片</span>
+          <div class="end" style="gap:10px"><span class="mini" id="sc24c"></span><span class="muted" style="font-size:10px">|</span><span class="mini" id="sc24s"></span></div>
+        </div>
+        <span class="scale-note">16px · 角标 10px —— 可读下限</span>
+      </div>
+
+      <div class="scale-row">
+        <span class="scale-lbl">22px<em>VSCode 状态栏</em></span>
+        <div class="tbar" style="height:22px">
+          <span class="brand">diy2 · 切片</span>
+          <div class="end" style="gap:10px"><span class="mini" id="sc22c"></span><span class="muted" style="font-size:10px">|</span><span class="mini" id="sc22s"></span></div>
+        </div>
+        <span class="scale-note">放不下形状 + 角标；只剩「点 + 数字」</span>
+      </div>
+    </div>
+
+    <div class="meta">
+      <div><b>现在的实际尺寸</b><p><code>.wb-titlebar</code> 28px · <code>.wb-tb-btn</code> 22px · <code>.wb-glyph</code> 14px</p></div>
+      <div><b>VSCode 的真实值</b><p>自定义 title bar 35px · tab 35px · <b>status bar 22px</b> · activity bar 宽 48px</p></div>
+      <div><b>再矮的代价</b><p>角标数字 &lt; 10px 开始糊；<code>?</code> 与 <code>▶</code> 在 12px 以下形状差异也会丢</p></div>
+    </div>
+    <div class="note warn" style="margin-top:10px">
+      <b>所以「多大算大」有具体答案</b>：在 28px 栏里，22px 的圆 + 13px 角标是<b>顶格</b>（圆占了栏高的 79%，
+      视觉上就"满"）；同样的信息在 24px 栏里必须缩到 16px 圆 + 10px 角标才不憋；
+      到 22px 就只剩「14px 图标 + 紧贴的数字文字」这一种写法了。
     </div>
   </section>
 
@@ -616,6 +683,43 @@ function renderC4(){
   }
 }
 
+// ── 尺度对照：同一组信息，圆 vs 方，三档栏高 ─────────────────────
+function shapeHtml(shape, size){
+  const n = c4Counts();
+  const radius = shape === 'sqr' ? Math.max(4, Math.round(size * 0.26)) : 999;
+  const corner = Math.max(9, size - 7);
+  return CATS.map((c) => {
+    const count = n[c.key];
+    const zero = count === 0;
+    return `<b class="${zero ? 'zero' : c.cls} ${shape === 'sqr' ? 'sqr' : ''}"
+      style="width:${size}px;height:${size}px;border-radius:${radius}px;font-size:${Math.max(9, size - 8)}px"
+      title="${c.text}：${count} 个房间">${count > 99 ? '99+' : count}
+      <i class="${c.cls}" style="${corner < 12 ? `min-width:${corner}px;height:${corner}px;font-size:${Math.max(7, corner - 3)}px` : ''}">${c.sym}</i></b>`;
+  }).join('');
+}
+
+function renderScale(){
+  const pairs = [
+    ['sc28', '28px 档', 18],
+    ['sc24', '24px 档', 16],
+  ];
+  for (const [id, , size] of pairs){
+    const c = document.getElementById(id + 'c');
+    const q = document.getElementById(id + 's');
+    if (c) c.innerHTML = shapeHtml('rnd', size);
+    if (q) q.innerHTML = shapeHtml('sqr', size);
+  }
+  // 22px 档：放不下「形状 + 角标」，只给「点 + 数字」的写法（这是 VSCode 状态栏那一档）
+  const n = c4Counts();
+  const flat = document.getElementById('sc22c');
+  const flat2 = document.getElementById('sc22s');
+  const text = CATS.filter((c) => n[c.key] > 0)
+    .map((c) => `<span style="color:${c.cls === 'ask' ? 'var(--sky)' : c.cls === 'att' ? 'var(--rose)' : c.cls === 'run' ? 'var(--emerald)' : 'var(--blue)'}">${c.sym}</span>${n[c.key]}`)
+    .join(' ');
+  if (flat) flat.innerHTML = `<span class="dots">${text || '·'}</span>`;
+  if (flat2) flat2.innerHTML = '';
+}
+
 // ── D：侧栏为主 ──────────────────────────────────────────────────
 function renderD(){
   const bar = document.getElementById('dBar');
@@ -643,7 +747,7 @@ function render(){
   ROOMS = makeRooms(COUNT);
   if (!ROOMS.some((r) => r.id === CUR)) CUR = ROOMS[0].id;
   renderA(); renderB(); renderC(); renderC2(); renderD();
-  requestAnimationFrame(() => { renderC3(); renderC4(); });
+  requestAnimationFrame(() => { renderC3(); renderC4(); renderScale(); });
 }
 
 document.getElementById('segCount').addEventListener('click', (e) => {
