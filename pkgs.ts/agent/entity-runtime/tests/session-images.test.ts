@@ -50,6 +50,24 @@ function entry(attachments?: AttachmentRef[], text = '看这张'): TranscriptEnt
     };
 }
 
+/** 一条 tool 消息（图 ref 写在 part 自己的 output.attachments，不在 entry 上） */
+function toolEntry(toolCallId: string, text: string, refs: readonly AttachmentRef[]): TranscriptEntry {
+    return {
+        message: {
+            role: 'tool',
+            content: [
+                {
+                    type: 'tool-result',
+                    toolCallId,
+                    toolName: 'view_image',
+                    output: { type: 'text', value: text, ...(refs.length === 0 ? {} : { attachments: refs }) },
+                },
+            ],
+        } as never,
+        origin: 'self',
+    };
+}
+
 /** 内存里的附件表（模拟 blobs） */
 function readerOf(table: Record<string, Uint8Array>, calls: string[] = []) {
     return async (ref: AttachmentRef): Promise<Uint8Array> => {
@@ -130,5 +148,116 @@ describe('messageWithAttachments', () => {
             attachments: [SHOT],
         };
         expect(await messageWithAttachments(source, readerOf({ [SHOT.id]: PNG }))).toBe(source.message);
+    });
+
+    // tool 消息的图（2026-11-28）：`view_image` 看过的图要跨轮进模型。
+    // ref 在 **part 自己的 output.attachments** 里（media-scrub 只剥 file 的字节，不碰 ref）。
+    it('tool 消息带图 ⇒ output 换成 content 型（text + file），不丢 toolCallId', async () => {
+        const source = toolEntry('call_v1', '看一眼这张图：shot.png', [SHOT]);
+        const message = await messageWithAttachments(source, readerOf({ [SHOT.id]: PNG }));
+
+        expect(message.role).toBe('tool');
+        const part = (message.content as Array<Record<string, unknown>>)[0]!;
+        expect(part['toolCallId']).toBe('call_v1');
+        expect(part['toolName']).toBe('view_image');
+        expect(part['output']).toEqual({
+            type: 'content',
+            value: [
+                { type: 'text', text: '看一眼这张图：shot.png' },
+                { type: 'file', mediaType: 'image/png', data: { type: 'data', data: PNG }, filename: 'shot.png' },
+            ],
+        });
+    });
+
+    it('tool 消息 + 不收图的模型 ⇒ 图不塞（不换回 400），原样返回', async () => {
+        const source = toolEntry('call_v2', '看一眼', [SHOT]);
+        const message = await messageWithAttachments(source, readerOf({ [SHOT.id]: PNG }), new AttachmentBytesCache(), {
+            acceptsImages: false,
+        });
+        expect(message).toBe(source.message);
+    });
+
+    it('tool 消息 + 图读不到 ⇒ 退回原形状，不抛', async () => {
+        const source = toolEntry('call_v3', '看一眼', [SHOT]);
+        expect(await messageWithAttachments(source, readerOf({}))).toBe(source.message);
+    });
+
+    it('tool 消息没有 attachments ⇒ 不多建数组（常规路径不为多模态付代价）', async () => {
+        const source = toolEntry('call_v4', '跑完了', []);
+        expect(await messageWithAttachments(source, readerOf({}))).toBe(source.message);
+    });
+
+    // 一条 tool 消息含多个 tool-result（连续工具合并成一条）时，图必须各回各家，不能串。
+    it('一条 tool 消息两个 tool-result ⇒ 各自的图只挂各自（不串）', async () => {
+        const other: AttachmentRef = { ...SHOT, id: 'other', relPath: 'x/other.png', displayName: 'other.png' };
+        const source: TranscriptEntry = {
+            message: {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolCallId: 'a',
+                        toolName: 'view_image',
+                        output: { type: 'text', value: 'a', attachments: [SHOT] },
+                    },
+                    {
+                        type: 'tool-result',
+                        toolCallId: 'b',
+                        toolName: 'view_image',
+                        output: { type: 'text', value: 'b', attachments: [other] },
+                    },
+                ],
+            } as never,
+            origin: 'self',
+        };
+        const message = await messageWithAttachments(
+            source,
+            readerOf({ [SHOT.id]: PNG, [other.id]: Uint8Array.from([9, 9]) }),
+        );
+        const parts = message.content as Array<{ toolCallId: string; output: { value: unknown[] } }>;
+        const a = parts.find((part) => part.toolCallId === 'a')!;
+        const b = parts.find((part) => part.toolCallId === 'b')!;
+        // a 只拿到 shot.png，b 只拿到 other.png
+        expect(JSON.stringify(a.output.value)).toContain('shot.png');
+        expect(JSON.stringify(a.output.value)).not.toContain('other.png');
+        expect(JSON.stringify(b.output.value)).toContain('other.png');
+        expect(JSON.stringify(b.output.value)).not.toContain('shot.png');
+    });
+
+    // 跨轮的真实形状：transcript 里存的是 **scrub 之后**的 message —— 图已换成一行说明。
+    it('tool 消息（scrub 后的 content 型）⇒ 图重建、scrub 占位丢掉', async () => {
+        const source: TranscriptEntry = {
+            message: {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolCallId: 'call_v5',
+                        toolName: 'view_image',
+                        output: {
+                            type: 'content',
+                            value: [
+                                { type: 'text', text: '看一眼这张图：shot.png' },
+                                {
+                                    type: 'text',
+                                    text: '[shot.png（image/png）已交给模型看过；落库不留字节，要再看一次就重新调工具]',
+                                },
+                            ],
+                            attachments: [SHOT],
+                        },
+                    },
+                ],
+            } as never,
+            origin: 'self',
+        };
+        const message = await messageWithAttachments(source, readerOf({ [SHOT.id]: PNG }));
+        const part = (message.content as Array<Record<string, unknown>>)[0]!;
+        expect(part['output']).toEqual({
+            type: 'content',
+            value: [
+                { type: 'text', text: '看一眼这张图：shot.png' },
+                { type: 'file', mediaType: 'image/png', data: { type: 'data', data: PNG }, filename: 'shot.png' },
+            ],
+        });
     });
 });
