@@ -140,4 +140,34 @@ describe('落库 + 归属', () => {
         store.appendItem('task-c', item('u-4', 1_700_000_000_003));
         expect(store.listArtifacts('task-c')).toHaveLength(1);
     });
+
+    it('按需求查时**不**附上任务级（任务级只在任务概览出现一次）', () => {
+        // 2026-11-29 用户报：每个 goal 的详情里都有一样的产物 —— 因为按需求查时把
+        // 房间级（unit_id = ''）的那些也带上了。共用 ≠ 复制。
+        const store = openStore(':memory:');
+        store.saveTask(task('task-d'));
+        store.saveUnit(unit('task-d', 'goal-1', null));
+        const push = (id: string, text: string, at: number): void =>
+            void store.appendItem('task-d', {
+                id,
+                seq: 0,
+                order: 1,
+                turn: 1,
+                turnId: `turn-${id}`,
+                at,
+                status: 'done',
+                author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
+                type: 'chat',
+                data: { text },
+            } as never);
+
+        push('u-5', '任务文档：docs/plans/task.md', 1); // 没有 doing → 任务级
+        store.saveUnit(unit('task-d', 'goal-1', null, 'doing'));
+        push('u-6', 'lab http://127.0.0.1:7000/', 2); // doing → 挂到 goal-1
+
+        expect(store.listArtifacts('task-d')).toHaveLength(2);
+        const own = store.listArtifacts('task-d', 'goal-1');
+        expect(own).toHaveLength(1);
+        expect(own[0]?.unitId).toBe('goal-1');
+    });
 });

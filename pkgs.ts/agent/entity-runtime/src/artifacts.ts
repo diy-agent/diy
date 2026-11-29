@@ -181,7 +181,16 @@ function toArtifact(row: Record<string, unknown>): Artifact {
     };
 }
 
-/** 一个房里所有产物（新→旧）；给 `unitId` 就只看挂在它名下的，另附房间级（`unit_id = ''`）共用的那些 */
+/**
+ * 一个房里的产物（新→旧）。
+ *
+ * `unitId` 给了就**只**返回挂在那条需求/目标名下的；不给 = 整个任务级（含 `unit_id = ''` 的）。
+ *
+ * 2026-11-29 改：以前「给 unitId 时把房间级的一并带上」，理由是「整个任务共用的东西，
+ * 看哪条需求时都该在」。实际效果是**每条目标/需求的详情里都重复列同一批产物** ——
+ * 用户报「每个 goal 里都有一样的产物」。共用 ≠ 复制：任务级的应该在**一处**（任务概览）出现，
+ * 需求详情里只放它自己的，另加一行「另有 N 条任务级」指过去。
+ */
 export function listArtifacts(db: DbLike, query: { entityId: string; unitId?: string }): Artifact[] {
     const rows =
         query.unitId === undefined || query.unitId === ''
@@ -190,9 +199,7 @@ export function listArtifacts(db: DbLike, query: { entityId: string; unitId?: st
                   unknown
               >[])
             : (db
-                  .prepare(
-                      "SELECT * FROM artifacts WHERE entity_id = ? AND (unit_id = ? OR unit_id = '') ORDER BY id DESC",
-                  )
+                  .prepare('SELECT * FROM artifacts WHERE entity_id = ? AND unit_id = ? ORDER BY id DESC')
                   .all(query.entityId, query.unitId) as Record<string, unknown>[]);
     return rows.map(toArtifact);
 }

@@ -18,7 +18,8 @@ import type { UnitItem } from '@diy-agent/chat-transport-rpc';
 import { roomTitle, type Room } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
-import { UnitNeedDetail } from './UnitNeedDetail';
+import { UnitNeedDetail, kindLabel } from './UnitNeedDetail';
+import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
 import { useUnitText } from '../useUnitText';
 
@@ -157,6 +158,13 @@ export function UnitBoardView({
 }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
     const [selected, setSelected] = React.useState<string | null>(null);
+    // 任务级产物（`unit_id = ''`）：整个任务共用的东西，**只在这一处列一次**。
+    // 以前它们会出现在每条需求的详情里（2026-11-29 用户报「每个 goal 里都有一样的产物」）。
+    const [artifactsOpen, setArtifactsOpen] = React.useState(false);
+    const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
+    // **任务级** = 没有挂到具体需求/目标上的（`unit_id = ''`）。挂到某条目标的产物属于那条，
+    // 不在这一栏重复（否则同一条 lab 地址会在目标页顶部和它自己详情里各出现一次）。
+    const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
     const { board, error } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
@@ -186,12 +194,27 @@ export function UnitBoardView({
                         {missingAccept > 0 && <span className="text-amber-500">缺验收 {missingAccept}</span>}
                     </span>
                 )}
+                {roomArtifacts.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setArtifactsOpen((prev) => !prev)}
+                        aria-pressed={artifactsOpen}
+                        title="任务级产物（lab 地址 / 阶段文档 / PR）—— 整个任务共用，只在这里列一次"
+                        className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                            artifactsOpen
+                                ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                                : 'border-border text-muted-foreground hover:bg-muted'
+                        }`}
+                    >
+                        产物 {roomArtifacts.length}
+                    </button>
+                )}
                 <button
                     type="button"
                     onClick={() => setSource((prev) => !prev)}
                     title={source ? '回到目标（需求列表）' : '看源码（模型读到的 YAML 原文）'}
                     aria-pressed={source}
-                    className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                    className={`${roomArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
                         source
                             ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                             : 'border-border text-muted-foreground hover:bg-muted'
@@ -201,6 +224,36 @@ export function UnitBoardView({
                     {source ? '目标' : '源码'}
                 </button>
             </div>
+
+            {/* 任务级产物面板：整个任务共用的 lab 地址 / 阶段文档 / PR，只在这一处列 */}
+            {artifactsOpen && !source && (
+                <div className="flex max-h-48 min-h-0 shrink-0 flex-col gap-0.5 overflow-auto border-b border-border bg-muted/20 px-3 py-1.5">
+                    <div className="text-[10px] text-muted-foreground">
+                        任务级产物 {roomArtifacts.length} 条（整个任务共用；需求自己的产物在它详情里）
+                    </div>
+                    {roomArtifacts.map((artifact) => (
+                        <div key={artifact.id} className="flex items-baseline gap-1.5">
+                            <span className="w-8 shrink-0 text-[10px] text-muted-foreground">
+                                {kindLabel(artifact.kind)}
+                            </span>
+                            <a
+                                href={artifact.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={artifact.url}
+                                className={`min-w-0 flex-1 truncate text-[11px] hover:underline ${
+                                    artifact.status === 'gone' ? 'text-muted-foreground line-through' : 'text-sky-600'
+                                }`}
+                            >
+                                {artifact.label === '' ? artifact.url : artifact.label}
+                            </a>
+                            {artifact.status === 'gone' && (
+                                <span className="shrink-0 text-[10px] text-muted-foreground">已失效</span>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
 
             {source ? (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2 text-xs">
