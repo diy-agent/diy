@@ -793,10 +793,37 @@ body.wb-resizing-y * {
 }
 
 /* 展开态 = 亮起；收起态 = 暗着（点它才出现）—— 与「按钮是开关」的直觉一致 */
+/* 「当前就在这一页」（2026-11-29 用户：原来的太暗，看不出选中）。
+ *
+ * 三档必须**一眼分得开**，而且两套主题（dark / light）都成立：
+ *   普通    —— 只有图标
+ *   hover   —— 4% 前景底（原来的 tint）
+ *   选中    —— 主色 18% 底 + 主色 45% 描边 + **底部 2px 主色条**
+ *
+ * 为什么加那条底条：24px 的窄栏里，纯底色差在暗色主题下太弱（`--primary` 在 dark 是
+ * 深值，8% 混进去几乎看不出）；一条实心指示条不依赖对比度，像 tab 选中那样一眼可读，
+ * 而且**不占横向宽度**（标题栏最缺的就是宽度）。 */
 .wb-tb-btn.on {
-    color: var(--wb-fg);
-    background: var(--wb-tint-strong);
-    border-color: var(--wb-line-2);
+    position: relative;
+    color: var(--primary);
+    background: color-mix(in oklch, var(--primary) 18%, transparent);
+    border-color: color-mix(in oklch, var(--primary) 45%, transparent);
+}
+
+.wb-tb-btn.on::after {
+    content: '';
+    position: absolute;
+    left: 3px;
+    right: 3px;
+    bottom: 1px;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--primary);
+}
+
+.wb-tb-btn.on:hover {
+    background: color-mix(in oklch, var(--primary) 26%, transparent);
+    border-color: color-mix(in oklch, var(--primary) 55%, transparent);
 }
 
 /* 图标统一跟按钮走（24px 栏里是 13×13），颜色跟随所在按钮 */
