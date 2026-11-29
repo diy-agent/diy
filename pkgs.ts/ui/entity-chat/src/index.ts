@@ -57,7 +57,8 @@ export { UnitNeedDetail } from './components/UnitNeedDetail';
 export { ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs';
 // 标题栏那颗「状态」：每个席位现在什么状态（在跑 / 等你回答 / 上一轮出错 / 空闲）。
 // 与「Bot N」**各答一件事**：那颗数谁在动，这颗说该推谁一把（用户 2026-11-28 裁）。
-export { BotStatusChip, BotStatusTable } from './components/BotStatusChip';
+// 「所有房间」四类状态总表（一行一个房间，与标题栏四颗同构）
+export { RoomStatusTable } from './components/RoomStatusTable';
 // 标题栏那四颗「符号 + 数字」：按 **room** 计数（room 有 URL，点开能导航过去）
 export { RoomStatusChips } from './components/RoomStatusChips';
 export { roomsOfStatus, useRoomStatusCounts, type RoomStatusCounts, type RoomStatusKind } from './store';

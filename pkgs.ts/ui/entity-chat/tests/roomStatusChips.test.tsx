@@ -45,7 +45,8 @@ beforeEach(async () => {
                 { ...rooms[1], unread: 3, broken: 1 },
             ],
         },
-        botProfiles: { list: async () => [] },
+        // 二级面板里每个房间的「继续 / 取消 ask」要读席位行（`botProfiles.rows`）
+        botProfiles: { list: async () => [], rows: async () => ({ rows: [] }) },
         models: { list: async () => ({ providers: [] }) },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
         watch: () => () => undefined,

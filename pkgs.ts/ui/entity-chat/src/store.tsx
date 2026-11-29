@@ -584,6 +584,19 @@ export function jumpToFirstRunningRoom(): void {
 }
 
 /**
+ * 全部房间的未读表（`roomId → 条数`）。给「按未读筛选」这种**要遍历**的场合用。
+ *
+ * 单行渲染仍然用 `useUnreadOf(roomId)`：那一个只在这个房间的未读数变时才重渲那一行。
+ */
+export function useUnreadByRoom(): Record<string, number> {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.unread,
+        () => state.unread,
+    );
+}
+
+/**
  * room 级状态的四类计数（##43，2026-11-29）。
  *
  * 为什么按 **room** 而不是席位：room 是有 URL 的实体（`/room/proj/diy`），所以标题栏该回答

@@ -22,7 +22,9 @@ import * as React from 'react';
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
 import { roomTitle } from '../model';
-import { BotStatusTable } from './BotStatusChip';
+import { retryRows, useBotRows } from '../bots';
+import { cancelAsk, markRead } from '../store';
+import { RoomStatusTable } from './RoomStatusTable';
 import { actions, roomsOfStatus, usePendingAskOf, useRoomStatusCounts, useRunningOf, useUnreadOf, type RoomStatusKind } from '../store';
 
 interface Kind {
@@ -110,29 +112,101 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
     );
 }
 
+/** 这一类的批量动作（与三级表同一套语义，用户 2026-11-29：二级与三级要对齐） */
+const ACTION: Partial<Record<RoomStatusKind, { label: string; all: string }>> = {
+    asking: { label: '取消 ask', all: '取消所有 ask' },
+    attention: { label: '继续', all: '继续所有' },
+    unread: { label: '已读', all: '全部已读' },
+};
+
 /** 列表在**打开时**才读一次快照（不订阅：宿主是整页的根，不该为一次点击长期重渲） */
 function RoomList({ kind, onDone }: { kind: RoomStatusKind; onDone: () => void }) {
-    const rows = React.useMemo(() => roomsOfStatus(kind), [kind]);
-    if (rows.length === 0) return <p className="px-2 py-3 text-xs text-muted-foreground">这个列表刚刚空了</p>;
+    const rooms = React.useMemo(() => roomsOfStatus(kind), [kind]);
+    const { rows: botRows, reload } = useBotRows(true);
+    const [busy, setBusy] = React.useState(false);
+    const [note, setNote] = React.useState<string | null>(null);
+
+    const act = React.useCallback(
+        async (targets: readonly string[]) => {
+            setBusy(true);
+            setNote(null);
+            try {
+                if (kind === 'attention') {
+                    const pairs = botRows
+                        .filter((row) => targets.includes(row.roomId) && row.state === 'needs-attention')
+                        .map((row) => ({ roomId: row.roomId, botId: row.botId }));
+                    const back = await retryRows(pairs);
+                    setNote(`已发「继续」给 ${back.started.reduce((sum, item) => sum + item.botIds.length, 0)} 个席位`);
+                } else if (kind === 'asking') {
+                    const asks = botRows.filter(
+                        (row) => targets.includes(row.roomId) && row.state === 'asking' && row.askId !== undefined,
+                    );
+                    for (const row of asks) await cancelAsk(row.roomId, row.askId!);
+                    setNote(`已取消 ${asks.length} 个提问`);
+                } else if (kind === 'unread') {
+                    for (const roomId of targets) await markRead(roomId);
+                    setNote(`已把 ${targets.length} 个房间设为已读`);
+                }
+                reload();
+            } catch (error: unknown) {
+                setNote(error instanceof Error ? error.message : String(error));
+            } finally {
+                setBusy(false);
+            }
+        },
+        [botRows, kind, reload],
+    );
+
+    if (rooms.length === 0) return <p className="px-2 py-3 text-xs text-muted-foreground">这个列表刚刚空了</p>;
+    const action = ACTION[kind];
+
     return (
-        <div className="max-h-80 overflow-y-auto">
-            {rows.map((room) => (
-                <Button
-                    key={room.id}
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-auto w-full justify-start gap-2 px-2 py-1.5 text-left"
-                    title={`去 ${roomTitle(room)}`}
-                    onClick={() => {
-                        actions.select(room.id);
-                        onDone();
-                    }}
-                >
-                    <span className="min-w-0 flex-1 truncate text-xs">{roomTitle(room)}</span>
-                    <WhyLine roomId={room.id} kind={kind} />
-                </Button>
-            ))}
+        <div>
+            <div className="max-h-72 overflow-y-auto">
+                {rooms.map((room) => (
+                    <div key={room.id} className="flex items-center gap-1 hover:bg-accent">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-auto min-w-0 flex-1 justify-start gap-2 px-2 py-1.5 text-left"
+                            title={`去 ${roomTitle(room)}`}
+                            onClick={() => {
+                                actions.select(room.id);
+                                onDone();
+                            }}
+                        >
+                            <span className="min-w-0 flex-1 truncate text-xs">{roomTitle(room)}</span>
+                            <WhyLine roomId={room.id} kind={kind} />
+                        </Button>
+                        {action === undefined ? null : (
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                className="shrink-0"
+                                disabled={busy}
+                                onClick={() => void act([room.id])}
+                            >
+                                {action.label}
+                            </Button>
+                        )}
+                    </div>
+                ))}
+            </div>
+            {action === undefined ? null : (
+                <div className="flex items-center gap-2 border-t px-2 py-1">
+                    {note === null ? null : <span className="text-xs text-muted-foreground">{note}</span>}
+                    <Button
+                        variant="ghost"
+                        size="xs"
+                        className="ml-auto"
+                        disabled={busy}
+                        onClick={() => void act(rooms.map((room) => room.id))}
+                    >
+                        {action.all}
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }
@@ -160,7 +234,7 @@ export function RoomStatusChips() {
                     />
                 ))}
             </span>
-            {tableOpen && <BotStatusTable onClose={() => setTableOpen(false)} />}
+            {tableOpen && <RoomStatusTable onClose={() => setTableOpen(false)} />}
         </>
     );
 }
