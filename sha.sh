@@ -273,6 +273,8 @@ _ws_bin_names() {
       for (const d of fs.readdirSync(root)) {
         const sub = path.join(root, d);
         if (d.startsWith(".") || !fs.statSync(sub).isDirectory()) continue;
+        // diy-app（diy1）不再启动（2026-11-29）：不链它的 bin，也不为它多起一次 npm link
+        if (d === "diy-app") continue;
         walk(sub);
       }
     }
@@ -600,7 +602,7 @@ sha.def "test" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
   --opt "--related:bool:只跑与改动相关的测试（后面跟文件路径）" \
   --arg "FILES...:配合 --related：改动过的文件（缺省 = 按 git 改动推）" \
-  --desc "跑测试：缺省 = 全仓（pkgs.ts + apps，最后跑 diy-app 的意图测试）"
+  --desc "跑测试：缺省 = 全仓（pkgs.ts + apps/diy2）；diy-app（diy1）已不再跑，要跑自己进目录"
 
 test() {
   local fail_fast related
@@ -614,16 +616,9 @@ test() {
   local rc=0
   local ff=0; [[ "$fail_fast" == "1" ]] && ff=1
   _ws_vitest "$ff" || rc=1
-  # diy-app 最后跑 —— 它自己的 `test` = unit + os。
-  # **UI 意图测试（tests/cli.intent.*）2026-11-06 起默认停跑**（##518）：单文件 80~140s、全量 1h+，
-  # 慢因是每条断言新起一个 `./diy.sh`（0.68s）而不是用例深度。要跑须显式：
-  #   DIY_INTENT_ENABLE=1 ./sha.sh test-intent <片段>
-  # 所以这行只花 unit + os 的时间（实测 ~30s + ~10s），不会把整串拖成一小时。
-  if ( cd apps/diy-app && ./sha.sh test ); then :; else
-      rc=1
-      echo "${error}✗ apps/diy-app 有失败${reset}" >&2
-      [[ "$ff" == "1" ]] && return 1
-  fi
+  # diy-app（diy1）**不再跑**：2026-11-29 用户定「diy1 不再启动、不用兼容」。它已从 workspaces
+  # 和 tsconfig.all 里摘掉，连依赖都没装 —— 在这里跑只会得到一片 module not found。
+  # 真要跑旧 Electron 那套：cd apps/diy-app && bun install && ./sha.sh test（自己负责任）。
   return "$rc"
 }
 
@@ -650,10 +645,7 @@ test-unit() {
   ensure-sync
   local rc=0
   _ws_vitest "$fail_fast" || rc=1
-  if ( cd apps/diy-app && ./sha.sh test-unit ); then :; else
-      rc=1
-      echo "${error}✗ apps/diy-app 有失败${reset}" >&2
-  fi
+  # diy-app（diy1）不再纳入：理由同上（不再启动、已从 workspaces 摘掉）
   return "$rc"
 }
 

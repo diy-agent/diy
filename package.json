@@ -4,7 +4,7 @@
     "workspaces": [
         "pkgs.ts/*/*",
         "pkgs.ts/flow",
-        "apps/*"
+        "apps/diy2"
     ],
     "devDependencies": {
         "@ai-sdk/provider": "4.0.38",
