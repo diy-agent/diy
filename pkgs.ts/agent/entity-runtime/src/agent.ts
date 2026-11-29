@@ -88,7 +88,12 @@ export interface RunOptions {
      * 不要拿它当上下文水位：40 步 × 20 万会把「20 万上下文」报成 800 万，
      * 压缩判据会因此误触发（2026-11-28 实证：turn=102 一启动就压）。
      */
-    onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
+    onUsage?: (usage: {
+        inputTokens: number;
+        outputTokens: number;
+        cacheReadTokens?: number;
+        cacheWriteTokens?: number;
+    }) => void;
     /**
      * 本轮**结束时的上下文占用**（最后一步的 inputTokens）—— 压缩水位的唯一来源。
      *
@@ -448,7 +453,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
 
     try {
         const usage = await result.totalUsage;
-        options.onUsage?.({ inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 });
+        options.onUsage?.(tokenUsageOf(usage));
     } catch {
         // 用量拿不到不影响这一轮
     }
@@ -467,6 +472,31 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     yield { seq: ++seq, type: 'run.finished', turnId, finishReason, steps, maxOutputTokens, maxSteps };
     yield { seq: ++seq, type: 'message.completed', messageId };
     yield { seq: ++seq, type: 'run.completed', turnId };
+}
+
+/**
+ * AI SDK 的 `LanguageModelUsage` → 本包的用量口径（**只带真有的桶**）。
+ *
+ * 为什么缓存两桶要单独取：`inputTokens` 是**总输入**（含缓存命中与缓存写入），而命中价
+ * 与写入价跟普通输入不是一个量级（DeepSeek 命中约 1/10）—— 只拿总输入算不出钱。
+ *
+ * 缺省就不带（不是补 0）：上游不报缓存（openai-compatible 系常见）时补 0 会让计价侧
+ * 把「零命中」当事实、按全价收，那是静默高估；缺字段才能让下游知道「这一桶不可测」。
+ */
+function tokenUsageOf(usage: LanguageModelUsage): {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+} {
+    const read = usage.inputTokenDetails?.cacheReadTokens;
+    const write = usage.inputTokenDetails?.cacheWriteTokens;
+    return {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        ...(read === undefined || read === null ? {} : { cacheReadTokens: read }),
+        ...(write === undefined || write === null ? {} : { cacheWriteTokens: write }),
+    };
 }
 
 /**

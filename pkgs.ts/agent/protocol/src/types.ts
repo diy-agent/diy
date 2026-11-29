@@ -714,10 +714,21 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
 
 // ── 运行时事件（模型 → 投影层）───────────────────────────────────
 
-/** 一轮的实测用量（上游报的，非估算）。`inputTokens` 含缓存读，与上游口径一致 */
+/**
+ * 一轮的实测用量（上游报的，非估算）。`inputTokens` 含缓存读，与上游口径一致。
+ *
+ * 缓存两桶**单独给出**，缺省 = 上游没报（不是 0）：命中的输入与写入的输入跟普通输入不是一个价
+ * （DeepSeek 差一个量级），只给总输入算不出钱。已知关系是
+ * `inputTokens ⊇ cacheReadTokens + cacheWriteTokens`，所以计价侧要按
+ * 「非缓存 = inputTokens − cacheRead − cacheWrite」拆桶，不能拿 inputTokens 直接乘非缓存价。
+ */
 export interface TurnUsage {
     inputTokens: number;
     outputTokens: number;
+    /** 缓存读（命中）tokens；缺省 = 上游没报（不可测，不按 0 收钱） */
+    cacheReadTokens?: number;
+    /** 缓存写 tokens；缺省 = 上游没报 */
+    cacheWriteTokens?: number;
 }
 
 /**
