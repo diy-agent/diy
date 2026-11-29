@@ -152,6 +152,7 @@ export {
     createSessionJournal,
     migrateLegacySessionState,
     sessionJournalPath,
+    verifySessionStorage,
     type JournalRecord,
     type JournalSnapshot,
     type LegacySessionMigration,

@@ -20,11 +20,13 @@ import {
     cleanupLegacySnapshots,
     createMemorySessionJournal,
     createSessionJournal,
+    legacySessionCount,
     migrateLegacySessionState,
     removeSessionJournalsOfBot,
     removeSessionJournalsOfRoom,
     renameSessionJournals,
     sessionJournalPath,
+    verifySessionStorage,
     type SessionJournal,
 } from './session-journal';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
@@ -1716,6 +1718,21 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             });
             return { offloaded: stats.offloaded, bytesMoved: stats.bytesMoved, failed: stats.failed };
         },
+        // 会话存储退役：024 迁移调用；内存库没有文件，直接报「已完成」。
+        sessionStorage: {
+            legacyCount: () => (dataRoot === undefined ? { rows: 0, files: 0 } : legacySessionCount(db, dataRoot)),
+            migrate: () => {
+                if (dataRoot === undefined) return { migrated: 0, skipped: 0, dropped: false };
+                const stats = migrateLegacySessionState(db, dataRoot);
+                // 全部写成功后才清旧 .json（失败时 migrate 会抛，走不到这里）
+                cleanupLegacySnapshots(dataRoot);
+                return stats;
+            },
+            verify: () =>
+                dataRoot === undefined
+                    ? { ok: '内存库无会话文件', problems: [] }
+                    : verifySessionStorage(db, dataRoot),
+        },
         log: (message: string): void => console.error(`[migrate] ${message}`),
     };
     const migrationRun = applyMigrations(runtime, report);
@@ -1738,23 +1755,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         }
     }
 
-    // 会话存储退役：`session_state.entries` / `.json` → `.jsonl`（一次性），然后 DROP TABLE。
-    // 放在自检之后：自检仍能按老 schema 查孤儿；迁移本身自带「写成功才删」。
-    if (dataRoot !== undefined) {
-        const legacy = migrateLegacySessionState(db, dataRoot);
-        if (legacy.dropped) {
-            cleanupLegacySnapshots(dataRoot);
-            // 表已经没了，页里的 6MB 只有 VACUUM 能真正还给文件系统。一次性做，失败不影响启动。
-            try {
-                db.exec('VACUUM');
-            } catch (error) {
-                console.warn(`[session-journal] VACUUM 失败（迁移已完成，空间暂未回收）：${(error as Error).message}`);
-            }
-            console.error(
-                `[session-journal] 会话存储已迁到 .jsonl：${String(legacy.migrated)} 份；跳过 ${String(legacy.skipped)} 份；旧表已删除`,
-            );
-        }
-    }
+    // 会话存储迁移（024）在 applyMigrations 里跑：文件 IO 由本 runtime 提供。
+    // 这里**不再**隐式迁移 —— 迁移页负责备份 / 校验 / 失败回滚，启动路径不再偷跑。
 
     return {
         db,

@@ -309,10 +309,10 @@
     <div class="stage">
       <div class="rail"><div class="dot">1</div><div class="stem"></div></div>
       <div class="card">
-        <h3>openStore 末尾：扫旧表</h3>
-        <div class="ref">session-journal.ts · migrateLegacySessionState</div>
-        <p>若 <code>session_state</code> 存在：逐行读。表里 <code>entries</code> 非空 ⇒ 用表内正文；空串 ⇒ 读 <code>sessions/&lt;room&gt;__&lt;bot&gt;.json</code>。journal 已存在则跳过（新格式优先）。</p>
-        <div class="io"><span class="chip r">读 session_state.entries</span><span class="chip r">读 .json</span></div>
+        <h3>迁移页：024 session-storage 步骤</h3>
+        <div class="ref">pkgs.ts/core/migration/src/024-session-storage.ts</div>
+        <p>不在 <code>openStore</code> 里偷跑：<code>probeMigration</code> 发现版本表缺 <code>session-storage</code> ⇒ 进迁移页；<code>migrate-worker</code> 先备份，再开库跑 024。逐行读：表里 <code>entries</code> 非空 ⇒ 用表内正文；空串 ⇒ 读 <code>sessions/&lt;room&gt;__&lt;bot&gt;.json</code>。journal 已存在则跳过。</p>
+        <div class="io"><span class="chip r">读 session_state.entries</span><span class="chip r">读 .json</span><span class="chip d">D: 迁移页触发</span></div>
       </div>
     </div>
 
@@ -321,24 +321,24 @@
       <div class="card">
         <h3>写 checkpoint：一会话一文件</h3>
         <div class="ref">writeAtomic → sessions/*.jsonl</div>
-        <p>写成一条 <code>checkpoint</code>（含 turn / collapsed / logSeq / usage / entries）。写成功才删对应的旧 <code>.json</code>。坏 JSON 留 <code>.broken</code>，不静默丢；写失败直接拦启动（带 <code>session/journal-migrate-failed</code>），绝不「表删了、文件没写成」。</p>
-        <div class="io"><span class="chip w">写 .jsonl</span><span class="chip w">删 .json</span><span class="chip bad">写失败 = 启动失败</span></div>
+        <p>写成一条 <code>checkpoint</code>（含 turn / collapsed / logSeq / usage / entries）。写成功才删对应的旧 <code>.json</code>。坏 JSON 留 <code>.broken</code>，不静默丢；写失败抛 <code>session/journal-migrate-failed</code>，迁移子进程**自动回滚**（DB + sessions 都从备份恢复）。</p>
+        <div class="io"><span class="chip w">写 .jsonl</span><span class="chip w">删 .json</span><span class="chip bad">写失败 = 回滚</span></div>
       </div>
     </div>
 
     <div class="stage">
       <div class="rail"><div class="dot">3</div><div class="stem"></div></div>
       <div class="card">
-        <h3>DROP TABLE + VACUUM</h3>
-        <div class="ref">openStore</div>
-        <p>全部写成功后 <code>DROP TABLE session_state</code>，然后 <code>VACUUM</code> 把页还给文件系统。副本实测：50 份会话、DB 161.9MB → 153.8MB（-7.7MB）。</p>
-        <div class="io"><span class="chip d">D: 只剩 .jsonl</span><span class="chip ok">一次完成</span></div>
+        <h3>校验 + DROP TABLE + VACUUM</h3>
+        <div class="ref">migrate-worker · verifySessions / vacuum</div>
+        <p>写完后 <code>DROP TABLE session_state</code>；worker 校验旧表消失、每份 <code>.jsonl</code> 首行可读，然后 <code>VACUUM</code>。任一步失败 ⇒ 回滚到备份目录（含 <code>sessions/</code>）。副本实测：50 份会话、DB 161.9MB → 153.8MB（-7.7MB）。</p>
+        <div class="io"><span class="chip d">D: 只剩 .jsonl</span><span class="chip ok">备份 / 校验 / 回滚都在迁移页</span></div>
       </div>
     </div>
 
   </div>
   <div class="note">
-    <strong>已完成：</strong>旧 <code>session_state.entries</code> / <code>.json</code> 不再是运行时路径；<code>session-file.ts</code>、<code>saveSession</code>/<code>loadSession</code>、双写与回退分支全部删除。生产库下次启动会跑一次同样的迁移。
+    <strong>已完成：</strong>旧 <code>session_state.entries</code> / <code>.json</code> 不再是运行时路径；<code>session-file.ts</code>、<code>saveSession</code>/<code>loadSession</code>、双写与回退分支全部删除。生产库下次启动会由迁移页跑一次 024。
   </div>
 </section>
 

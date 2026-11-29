@@ -108,6 +108,23 @@ export function migrationPlan(db: DatabaseSync): MigrationPlanItem[] {
         foldBots: notForRead,
         journalToEvents: notForRead,
         offloadToolOutputs: notForRead,
+        sessionStorage: {
+            // 只读探针拿不到 dataRoot；计划里先只报表内行数（文件数在迁移子进程的 detail 里补）
+            legacyCount: () => {
+                let rows = 0;
+                try {
+                    const row = db.prepare('SELECT COUNT(*) AS n FROM session_state').get() as
+                        | { n: number }
+                        | undefined;
+                    rows = row === undefined ? 0 : Number(row.n);
+                } catch {
+                    rows = 0;
+                }
+                return { rows, files: 0 };
+            },
+            migrate: notForRead,
+            verify: () => ({ ok: '只读探针不校验文件', problems: [] }),
+        },
         log: (): void => undefined,
     };
 

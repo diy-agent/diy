@@ -16,11 +16,17 @@
 // 这个进程同时负责迁移前**自动备份**、迁移后**校验**与 **VACUUM** —— 三者都必须独占库，
 // 而且任何一步失败都要停在原地（页面看得见），不能带着半迁移的库启动。
 
-import { copyFileSync, existsSync, readdirSync, statSync, statfsSync, unlinkSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, statfsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { basename, dirname, join } from 'node:path';
 
-import { MIGRATION_STEPS, openStore, toolOutputOffloadPlan, type MigrationStepEvent } from '@diy-agent/entity-runtime';
+import {
+    MIGRATION_STEPS,
+    openStore,
+    toolOutputOffloadPlan,
+    verifySessionStorage,
+    type MigrationStepEvent,
+} from '@diy-agent/entity-runtime';
 
 const MARK = '@@';
 
@@ -29,8 +35,8 @@ export const MIGRATE_WORKER_FLAG = '--migrate-worker';
 
 /** 自动备份保留几份（只删本进程起的 `bak-migrate-*`，不碰历史手工备份） */
 const KEEP_BACKUPS = 3;
-/** 空闲页超过这个量才 VACUUM（小库、刚建库不值得停一下做全量重写） */
-const VACUUM_MIN_BYTES = 8 * 1024 * 1024;
+/** 空闲页超过这个量才 VACUUM（小库、刚建库不值得停一下做全量重写；会话迁移释放约 7MB） */
+const VACUUM_MIN_BYTES = 2 * 1024 * 1024;
 
 function emit(payload: unknown): void {
     process.stdout.write(`${MARK}${JSON.stringify(payload)}\n`);
@@ -58,7 +64,14 @@ function sessionJournalCount(dataRoot: string): number {
     }
 }
 
-/** 迁移前备份：`<db>.bak-migrate-<YYYYMMDD-HHMMSS>`；空间不够就不开始（宁可不动库） */
+/**
+ * 迁移前备份：`<db>.bak-migrate-<YYYYMMDD-HHMMSS>/`，内含 DB（含 WAL/SHM）与 sessions/。
+ *
+ * 为什么是目录而不是单个 `.db` 文件：会话迁移会**写 .jsonl、删 .json**。
+ * 只备份 DB，失败回滚后正文就没了 —— 备份必须覆盖这次迁移会碰的所有东西。
+ *
+ * 空间不够就不开始（宁可不动库）。
+ */
 function backupBeforeMigrate(dbPath: string): string | undefined {
     // 本文件整个跑在**独立子进程**里、按顺序执行迁移（父进程靠 stdout 的 `@@<json>` 看进度），
     // 没有要护的事件循环 —— 这里同步反而正是设计要求（见文件头）。
@@ -66,13 +79,29 @@ function backupBeforeMigrate(dbPath: string): string | undefined {
     if (!existsSync(dbPath)) return undefined; // 新库：没有可备份的东西
     // sync-io-ok: 迁移子进程独占库、顺序执行，无事件循环要护
     const bytes = statSync(dbPath).size;
+    const sessionsDir = join(dirname(dbPath), 'sessions');
+    const sessionsBytes = (() => {
+        try {
+            // sync-io-ok: 迁移子进程独占库，启动期量一次 sessions 体积，不挡主进程 UI
+            return readdirSync(sessionsDir).reduce((sum, name) => {
+                try {
+                    // sync-io-ok: 同上
+                    return sum + statSync(join(sessionsDir, name)).size;
+                } catch {
+                    return sum;
+                }
+            }, 0);
+        } catch {
+            return 0;
+        }
+    })();
     try {
         const stat = statfsSync(dirname(dbPath));
         const free = Number(stat.bavail) * Number(stat.bsize);
-        // 备份 + VACUUM 的临时文件，最坏要再放下一整份库
-        if (free < bytes * 2.1) {
+        // 备份 + VACUUM 的临时文件，最坏要再放下一整份库；sessions 也要算进去
+        if (free < (bytes + sessionsBytes) * 2.1) {
             throw new Error(
-                `磁盘不足：需要约 ${String(Math.ceil((bytes * 2.1) / 1048576))}MB，剩余 ${String(
+                `磁盘不足：需要约 ${String(Math.ceil(((bytes + sessionsBytes) * 2.1) / 1048576))}MB，剩余 ${String(
                     Math.floor(free / 1048576),
                 )}MB`,
             );
@@ -89,8 +118,22 @@ function backupBeforeMigrate(dbPath: string): string | undefined {
         `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
     const target = `${dbPath}.bak-migrate-${stamp}`;
     // sync-io-ok: 同上（迁移子进程、顺序执行、独占库）
-    copyFileSync(dbPath, target);
-    log(`已备份：${basename(target)}（${(bytes / 1048576).toFixed(1)}MB）`);
+    mkdirSync(target, { recursive: true });
+    // sync-io-ok: 同上
+    copyFileSync(dbPath, join(target, basename(dbPath)));
+    for (const suffix of ['-wal', '-shm']) {
+        // sync-io-ok: 同上
+        if (existsSync(`${dbPath}${suffix}`)) copyFileSync(`${dbPath}${suffix}`, join(target, `${basename(dbPath)}${suffix}`));
+    }
+    if (sessionsBytes > 0) {
+        // sync-io-ok: 同上
+        cpSync(sessionsDir, join(target, 'sessions'), { recursive: true });
+    }
+    log(
+        `已备份：${basename(target)}/（DB ${(bytes / 1048576).toFixed(1)}MB` +
+            (sessionsBytes > 0 ? ` + sessions ${(sessionsBytes / 1048576).toFixed(1)}MB` : '') +
+            '）',
+    );
     pruneBackups(dbPath);
     return target;
 }
@@ -105,11 +148,35 @@ function pruneBackups(dbPath: string): void {
             .sort()
             .reverse()
             .slice(KEEP_BACKUPS);
-        // sync-io-ok: 同上（迁移子进程的旁路清理）
-        for (const name of old) unlinkSync(join(dir, name));
+        // sync-io-ok: 同上
+        for (const name of old) rmSync(join(dir, name), { recursive: true, force: true });
     } catch {
         /* 备份清理是旁路，失败不影响迁移 */
     }
+}
+
+/** 失败回滚：把备份目录里的 DB（含 WAL/SHM）与 sessions/ 整体换回来 */
+function restoreBackup(dbPath: string, backupDir: string): void {
+    const dir = dirname(dbPath);
+    const backupDb = join(backupDir, basename(dbPath));
+    // sync-io-ok: 迁移子进程、顺序执行、独占库；回滚必须原子（先清旁路文件再覆盖）
+    if (!existsSync(backupDb)) throw new Error(`备份里没有 ${basename(dbPath)}：${backupDir}`);
+    // sync-io-ok: 迁移子进程、顺序执行、独占库；回滚必须原子（先清旁路文件再覆盖）
+    for (const suffix of ['-wal', '-shm']) rmSync(`${dbPath}${suffix}`, { recursive: true, force: true });
+    // sync-io-ok: 同上
+    copyFileSync(backupDb, dbPath);
+    for (const suffix of ['-wal', '-shm']) {
+        const from = join(backupDir, `${basename(dbPath)}${suffix}`);
+        // sync-io-ok: 同上
+        if (existsSync(from)) copyFileSync(from, `${dbPath}${suffix}`);
+    }
+    const sessions = join(dir, 'sessions');
+    const backupSessions = join(backupDir, 'sessions');
+    // sync-io-ok: 同上
+    rmSync(sessions, { recursive: true, force: true });
+    // sync-io-ok: 同上
+    if (existsSync(backupSessions)) cpSync(backupSessions, sessions, { recursive: true });
+    log(`已回滚到备份：${basename(backupDir)}/`);
 }
 
 /**
@@ -153,6 +220,11 @@ function verifyOffload(store: ReturnType<typeof openStore>, dbPath: string): { o
     return { ok: checked === 0 ? '无外置条目' : `${String(checked)} 条外置引用可读、字节数一致`, missing };
 }
 
+/** 迁移后校验：会话已全部变成可读的 `.jsonl`，旧表 / 旧 .json 不残留 */
+function verifySessions(store: ReturnType<typeof openStore>, dataRoot: string): { ok: string; problems: string[] } {
+    return verifySessionStorage(store.db, dataRoot);
+}
+
 /** VACUUM 回收空闲页（必须独占库、且不在事务里 —— 调用时 store 已关） */
 function vacuum(dbPath: string): { before: number; after: number } | undefined {
     // sync-io-ok: 同上（VACUUM 前后量体积）
@@ -190,10 +262,11 @@ export function runMigrationWorker(dbPath: string | undefined): void {
     const started = Date.now();
     let failed: string | undefined;
     let store: ReturnType<typeof openStore> | undefined;
+    let backup: string | undefined;
 
     try {
-        // ① 备份：数据迁移会改写历史条目，没有退路就不开始
-        const backup = backupBeforeMigrate(dbPath);
+        // ① 备份：数据迁移会改写历史条目 / 挪会话文件，没有退路就不开始
+        backup = backupBeforeMigrate(dbPath);
         // sync-io-ok: 同上（统计迁移前后体积，报给迁移页）
         const dbBytesBefore = existsSync(dbPath) ? statSync(dbPath).size : 0;
 
@@ -213,6 +286,14 @@ export function runMigrationWorker(dbPath: string | undefined): void {
         const offloadCheck =
             verify.missing.length === 0 ? verify.ok : `${verify.ok}；${String(verify.missing.length)} 个文件缺失`;
 
+        // 会话校验：旧表必须没了、每份 .jsonl 首行可读、旧 .json 不残留。
+        // 硬问题直接抛 ⇒ 触发下面 catch 的自动回滚。
+        const sessionVerify = verifySessions(store, dirname(dbPath));
+        if (sessionVerify.problems.length > 0) {
+            throw new Error(`会话校验失败：${sessionVerify.problems.slice(0, 3).join('；')}`);
+        }
+        const sessionCheck = sessionVerify.ok;
+
         // 迁移后才有的结论：行数与孤儿检查（迁移页的「结果」那张表就是它）
         const summary = {
             botProfiles: countOf(store, 'bot_profiles'),
@@ -225,8 +306,7 @@ export function runMigrationWorker(dbPath: string | undefined): void {
             tasks: countOf(store, 'tasks'),
             projects: countOf(store, 'projects'),
         };
-        // 老库的 session_state 已在 openStore 时迁成 .jsonl 并 DROP；这里的「孤儿会话」
-        // 不再有 SQL 可查（文件按 room/bot 命名，孤立文件不影响读）。
+        // 旧会话表已在 024 迁移里 DROP；这里的「孤儿会话」不再有 SQL 可查。
         const orphanSessions = 0;
 
         // ④ 关库后才能 VACUUM（独占 + 不能有事务）；失败只降级成日志，不回滚已完成的迁移
@@ -244,6 +324,7 @@ export function runMigrationWorker(dbPath: string | undefined): void {
             summary,
             orphanSessions,
             offloadCheck,
+            sessionCheck,
             backup,
             dbBytesBefore,
             // sync-io-ok: 同上
@@ -252,8 +333,31 @@ export function runMigrationWorker(dbPath: string | undefined): void {
             durationMs: Date.now() - started,
         });
     } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         failed = error instanceof Error ? (error.stack ?? error.message) : String(error);
-        emit({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
+        // 失败即回滚：会话迁移会删 .json / DROP 表，只回滚 DB 不够，必须连 sessions/ 一起
+        try {
+            store?.db.close();
+        } catch {
+            /* 已关 */
+        }
+        store = undefined;
+        let rolledBack = false;
+        let rollbackNote = '';
+        if (backup !== undefined) {
+            try {
+                restoreBackup(dbPath, backup);
+                rolledBack = true;
+            } catch (rollbackError) {
+                rollbackNote = `；回滚失败：${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`;
+            }
+        }
+        emit({
+            kind: 'error',
+            message: `${message}${backup === undefined ? '' : rolledBack ? '（已回滚到备份）' : rollbackNote}`,
+            rolledBack,
+            backup,
+        });
         process.exitCode = 1;
     } finally {
         try {

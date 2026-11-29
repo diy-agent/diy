@@ -8,9 +8,10 @@
 //   ⑤ 把 summary 报给页面（体积 / 校验 / 备份路径）。
 // 这里用真库文件跑一遍，锁住「备份存在 + 校验通过 + 结果能报出去」。
 
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -58,8 +59,46 @@ function staleDb(dir: string): string {
     return file;
 }
 
-describe('migrate-worker', () => {
-    it('备份 → 外置迁移 → 校验 → 报 summary（VACUUM 小库跳过）', () => {
+/** 造一个「有旧会话」的库：表内一行 + 同会话的旧 .json */
+function legacySessionDb(dir: string): string {
+    const file = join(dir, 'diy2.db');
+    const store = openStore(file);
+    // 024 已在 setup 时跑过；把表建回来并删掉记账，模拟老库
+    store.db.exec(`
+        CREATE TABLE session_state (
+            entity_id TEXT NOT NULL,
+            bot_profile_id TEXT NOT NULL,
+            turn INTEGER NOT NULL,
+            collapsed INTEGER NOT NULL,
+            entries TEXT NOT NULL,
+            usage TEXT,
+            log_seq INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (entity_id, bot_profile_id)
+        )
+    `);
+    store.db.prepare('INSERT INTO session_state VALUES (?,?,?,?,?,?,?,?)').run(
+        'room:1',
+        'bot:1',
+        3,
+        0,
+        JSON.stringify([{ message: { role: 'user', content: '表里的' }, origin: 'public' }]),
+        null,
+        2,
+        Date.now(),
+    );
+    store.db.prepare("DELETE FROM schema_migrations WHERE id = 'session-storage'").run();
+    store.db.close();
+    mkdirSync(join(dir, 'sessions'), { recursive: true });
+    writeFileSync(
+        join(dir, 'sessions', 'room_1__bot_1.json'),
+        JSON.stringify([{ message: { role: 'user', content: '文件里的' }, origin: 'public' }]),
+        'utf8',
+    );
+    return file;
+}
+
+describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 → 报 summary（VACUUM 小库跳过）', () => {
         const dir = tmpRoot();
         const file = staleDb(dir);
 
@@ -113,5 +152,81 @@ describe('migrate-worker', () => {
             .filter((line) => line.startsWith('@@'))
             .map((line) => JSON.parse(line.slice(2)) as Record<string, unknown>);
         expect(events.some((event) => event['kind'] === 'error')).toBe(true);
+    });
+
+    it('会话迁移：表内正文 / .json 迁成 .jsonl，校验通过，备份含 sessions/', () => {
+        const dir = tmpRoot();
+        const file = legacySessionDb(dir);
+
+        const lines: string[] = [];
+        const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown): boolean => {
+            lines.push(String(chunk));
+            return true;
+        });
+        try {
+            runMigrationWorker(file);
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(process.exitCode ?? 0).toBe(0);
+        const events = lines
+            .filter((line) => line.startsWith('@@'))
+            .map((line) => JSON.parse(line.slice(2)) as Record<string, unknown>);
+        const summary = events.find((event) => event['kind'] === 'summary') as Record<string, unknown>;
+        expect(String(summary['sessionCheck'])).toContain('1 份 .jsonl');
+        expect(String(summary['backup'])).toContain('.bak-migrate-');
+
+        const db = new DatabaseSync(file, { readOnly: true });
+        try {
+            expect(db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE name='session_state'").get()).toBeUndefined();
+        } finally {
+            db.close();
+        }
+        const sessions = readdirSync(join(dir, 'sessions'));
+        expect(sessions).toContain('room_1__bot_1.jsonl');
+        expect(sessions).not.toContain('room_1__bot_1.json');
+
+        // 备份目录里必须有 sessions（否则失败回滚只能救 DB，救不了正文）
+        const backupDir = readdirSync(dir).find((name) => name.includes('.bak-migrate-'))!;
+        expect(existsSync(join(dir, backupDir, 'sessions', 'room_1__bot_1.json'))).toBe(true);
+    });
+
+    it('会话迁移失败 ⇒ 自动回滚 DB 与 sessions（页面拿到 rolledBack）', () => {
+        const dir = tmpRoot();
+        const file = legacySessionDb(dir);
+        // 把 sessions 变成文件：迁移写 .jsonl 必失败；备份里也没有 sessions 可拷
+        rmSync(join(dir, 'sessions'), { recursive: true, force: true });
+        writeFileSync(join(dir, 'sessions'), 'block', 'utf8');
+
+        const lines: string[] = [];
+        const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown): boolean => {
+            lines.push(String(chunk));
+            return true;
+        });
+        try {
+            runMigrationWorker(file);
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(process.exitCode).toBe(1);
+        const events = lines
+            .filter((line) => line.startsWith('@@'))
+            .map((line) => JSON.parse(line.slice(2)) as Record<string, unknown>);
+        const error = events.find((event) => event['kind'] === 'error') as Record<string, unknown>;
+        expect(error['rolledBack']).toBe(true);
+        expect(String(error['message'])).toContain('已回滚到备份');
+
+        // DB 回到迁移前：旧表还在，行还在；sessions 文件被清掉（备份里没有它）
+        const db = new DatabaseSync(file, { readOnly: true });
+        try {
+            expect(db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE name='session_state'").get()).toBeDefined();
+            const count = (db.prepare('SELECT COUNT(*) AS n FROM session_state').get() as { n: number }).n;
+            expect(count).toBe(1);
+        } finally {
+            db.close();
+        }
+        expect(existsSync(join(dir, 'sessions'))).toBe(false);
     });
 });

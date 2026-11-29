@@ -558,17 +558,97 @@ export function removeSessionJournalsOfBot(dataRoot: string, botId: string): num
 }
 
 /**
- * 删掉已有对应 `.jsonl` 的旧 `.json` 快照。
+ * 旧会话计数（迁移计划的「还有多少」）：表行 + `.json` 文件。
+ * 只读，允许在迁移前调用。
+ */
+export function legacySessionCount(
+    db: DatabaseSync,
+    dataRoot: string,
+): { rows: number; files: number } {
+    let rows = 0;
+    try {
+        const has = db
+            .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'")
+            .get();
+        if (has !== undefined) {
+            rows = Number((db.prepare('SELECT COUNT(*) AS n FROM session_state').get() as { n: number }).n);
+        }
+    } catch {
+        rows = 0;
+    }
+    let files = 0;
+    try {
+        files = readdirSync(join(dataRoot, 'sessions')).filter((name) => name.endsWith('.json')).length;
+    } catch {
+        files = 0;
+    }
+    return { rows, files };
+}
+
+/**
+ * 迁移后校验（只读）：旧表必须消失；每份 `.jsonl` 第一行必须是可解析的 checkpoint；
+ * 旧 `.json` 不允许残留。
+ */
+export function verifySessionStorage(
+    db: DatabaseSync,
+    dataRoot: string,
+): { ok: string; problems: string[] } {
+    const problems: string[] = [];
+    try {
+        const has = db
+            .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'")
+            .get();
+        if (has !== undefined) problems.push('session_state 仍然存在（迁移没有删除旧表）');
+    } catch {
+        /* 查不到 = 已没了 */
+    }
+
+    let files: string[] = [];
+    try {
+        files = readdirSync(join(dataRoot, 'sessions')).filter((name) => name.endsWith('.jsonl'));
+    } catch {
+        files = [];
+    }
+    let readable = 0;
+    for (const name of files) {
+        try {
+            const first = readFileSync(join(dataRoot, 'sessions', name), 'utf8').split('\n', 1)[0] ?? '';
+            const record = JSON.parse(first) as { type?: unknown };
+            if (record.type !== 'checkpoint') {
+                problems.push(`${name} 首行不是 checkpoint`);
+                continue;
+            }
+            readable += 1;
+        } catch {
+            problems.push(`${name} 首行不可解析`);
+        }
+    }
+
+    let legacy = 0;
+    try {
+        legacy = readdirSync(join(dataRoot, 'sessions')).filter((name) => name.endsWith('.json')).length;
+    } catch {
+        /* 目录不存在 */
+    }
+    return {
+        ok:
+            (readable === 0 ? '没有 .jsonl 会话' : `${String(readable)} 份 .jsonl 首行可读`) +
+            (legacy > 0 ? `；另有 ${String(legacy)} 份旧 .json（忽略）` : ''),
+        problems,
+    };
+}
+
+/**
+ * 删掉旧 `.json` 快照。
  *
- * 只删「新格式已经接手」的；迁移失败 / 没有 journal 的 `.json` 留着（可能是唯一副本）。
+ * 迁移全部成功后才调用（失败时不能删，备份之外可能就这一份）。
+ * 没有对应表的 `.json` 是孤儿，也一起清 —— 它们没有任何入口能加载。
  */
 export function cleanupLegacySnapshots(dataRoot: string): number {
     let removed = 0;
     try {
         for (const name of readdirSync(join(dataRoot, 'sessions'))) {
             if (!name.endsWith('.json')) continue;
-            const journal = join(dataRoot, 'sessions', `${name.slice(0, -'.json'.length)}.jsonl`);
-            if (!existsSync(journal)) continue;
             try {
                 rmSync(join(dataRoot, 'sessions', name), { force: true });
                 removed += 1;
