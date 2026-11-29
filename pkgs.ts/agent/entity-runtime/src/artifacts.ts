@@ -216,3 +216,108 @@ export function setArtifactStatus(
         input.url,
     );
 }
+
+/**
+ * 显式挂一条产物（模型 / 人指定，不走「扫消息」那条路）。
+ *
+ * 为什么要有它：自动捕获只认「落消息那一刻有 doing 的需求」，实测 106 条里 83 条落在任务级 ——
+ * 归属对不上具体需求。用户说「这条是 X 的产物」「把那个 lab 地址更新一下」时，
+ * 模型得有个**结构化出口**去改，而不是在正文里承诺（正文会被压缩改写，账本里什么也没变）。
+ *
+ * 语义：同 `(entityId, url)` 就更新那几列（kind / label / unitId），没有就插入。
+ */
+export function attachArtifact(
+    db: DbLike,
+    input: {
+        entityId: string;
+        url: string;
+        kind?: ArtifactKind;
+        label?: string;
+        unitId?: string;
+        at?: number;
+        newId: (now: number) => string;
+    },
+): Artifact {
+    const at = input.at ?? Date.now();
+    const kind = input.kind ?? kindOfUrl(input.url);
+    const label = input.label ?? artifactLabel(kind, input.url);
+    db.prepare(
+        'INSERT INTO artifacts (id, entity_id, unit_id, kind, url, label, status, source_message_id, created_at) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?) ' +
+            'ON CONFLICT(entity_id, url) DO UPDATE SET ' +
+            'kind = excluded.kind, label = excluded.label, ' +
+            "unit_id = CASE WHEN excluded.unit_id = '' THEN artifacts.unit_id ELSE excluded.unit_id END, " +
+            "status = 'live'",
+    ).run(input.newId(at), input.entityId, input.unitId ?? '', kind, input.url, label, 'live', '', at);
+    return toArtifact(
+        db.prepare('SELECT * FROM artifacts WHERE entity_id = ? AND url = ?').get(input.entityId, input.url) as Record<
+            string,
+            unknown
+        >,
+    );
+}
+
+/** 改一条产物：换地址（旧地址作废）/ 改显示名 / 改归属 / 标死或救活 */
+export function updateArtifact(
+    db: DbLike,
+    input: {
+        entityId: string;
+        url: string;
+        newUrl?: string;
+        label?: string;
+        unitId?: string;
+        status?: ArtifactStatus;
+        at?: number;
+    },
+): number {
+    const at = input.at ?? Date.now();
+    const exists = db
+        .prepare('SELECT id FROM artifacts WHERE entity_id = ? AND url = ?')
+        .get(input.entityId, input.url);
+    if (exists === undefined) return 0;
+    if (input.newUrl !== undefined && input.newUrl !== '' && input.newUrl !== input.url) {
+        const kind = kindOfUrl(input.newUrl);
+        db.prepare(
+            'UPDATE artifacts SET url = ?, kind = ?, label = ?, checked_at = ? WHERE entity_id = ? AND url = ?',
+        ).run(input.newUrl, kind, input.label ?? artifactLabel(kind, input.newUrl), at, input.entityId, input.url);
+    }
+    if (input.label !== undefined && input.newUrl === undefined) {
+        db.prepare('UPDATE artifacts SET label = ? WHERE entity_id = ? AND url = ?').run(
+            input.label,
+            input.entityId,
+            input.url,
+        );
+    }
+    if (input.unitId !== undefined) {
+        db.prepare('UPDATE artifacts SET unit_id = ? WHERE entity_id = ? AND url = ?').run(
+            input.unitId,
+            input.entityId,
+            input.newUrl ?? input.url,
+        );
+    }
+    if (input.status !== undefined) {
+        db.prepare('UPDATE artifacts SET status = ?, checked_at = ? WHERE entity_id = ? AND url = ?').run(
+            input.status,
+            at,
+            input.entityId,
+            input.newUrl ?? input.url,
+        );
+    }
+    return 1;
+}
+
+/** 删一条产物（认错了的；lab 停了请用 `updateArtifact(status:'gone')` 而不是删） */
+export function dropArtifact(db: DbLike, input: { entityId: string; url: string }): number {
+    const result = db
+        .prepare('DELETE FROM artifacts WHERE entity_id = ? AND url = ?')
+        .run(input.entityId, input.url) as {
+        changes?: number;
+    };
+    return result.changes ?? 0;
+}
+
+/** 只给一个地址时猜种类（显式 attach 不传 kind 就用它） */
+export function kindOfUrl(url: string): ArtifactKind {
+    const found = detectArtifacts(url);
+    return found[0]?.kind ?? 'link';
+}

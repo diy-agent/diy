@@ -15,7 +15,10 @@ import { dirname, resolve } from 'node:path';
 
 import type { TranscriptEntry, TokenUsage } from './compaction';
 import {
+    attachArtifact as attachArtifactInDb,
+    dropArtifact as dropArtifactInDb,
     listArtifacts as listArtifactsFromDb,
+    updateArtifact as updateArtifactInDb,
     recordArtifacts,
     setArtifactStatus as setArtifactStatusInDb,
     type Artifact,
@@ -424,6 +427,21 @@ export interface Store {
     listArtifacts(roomId: string, unitId?: string): Artifact[];
     /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
     setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void;
+    /**
+     * 显式挂 / 改 / 删产物（模型用 `artifact` 工具调，见 tools/artifacts.ts）。
+     *
+     * 与落消息时的自动捕获是**两条路**：自动那条只认「当时有 doing 的需求」，
+     * 归属经常落不到具体需求上；用户说「这条是 X 的产物」「把那个地址换掉」时走这条。
+     */
+    attachArtifact(
+        roomId: string,
+        input: { url: string; kind?: Artifact['kind']; label?: string; unitId?: string },
+    ): Artifact;
+    updateArtifact(
+        roomId: string,
+        input: { url: string; newUrl?: string; label?: string; unitId?: string; status?: 'live' | 'gone' },
+    ): boolean;
+    dropArtifact(roomId: string, url: string): boolean;
     /** 追加一条任务日志（append-only；回放用 `journalOf`） */
     appendJournal(roomId: string, input: { kind: JournalKind; text: string; at?: number; unit?: string }): JournalEntry;
     /**
@@ -1840,9 +1858,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 return stats;
             },
             verify: () =>
-                dataRoot === undefined
-                    ? { ok: '内存库无会话文件', problems: [] }
-                    : verifySessionStorage(db, dataRoot),
+                dataRoot === undefined ? { ok: '内存库无会话文件', problems: [] } : verifySessionStorage(db, dataRoot),
         },
         log: (message: string): void => console.error(`[migrate] ${message}`),
     };
@@ -1960,6 +1976,22 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         listArtifacts(roomId: string, unitId?: string): Artifact[] {
             return listArtifactsFromDb(db, { entityId: roomId, ...(unitId === undefined ? {} : { unitId }) });
+        },
+        attachArtifact(roomId, input) {
+            return attachArtifactInDb(db, {
+                entityId: roomId,
+                url: input.url,
+                ...(input.kind === undefined ? {} : { kind: input.kind }),
+                ...(input.label === undefined ? {} : { label: input.label }),
+                ...(input.unitId === undefined ? {} : { unitId: input.unitId }),
+                newId: newEntityId,
+            });
+        },
+        updateArtifact(roomId, input) {
+            return updateArtifactInDb(db, { entityId: roomId, ...input }) > 0;
+        },
+        dropArtifact(roomId, url) {
+            return dropArtifactInDb(db, { entityId: roomId, url }) > 0;
         },
         setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void {
             setArtifactStatusInDb(db, { entityId: roomId, url, status });
@@ -2355,7 +2387,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             updatedAt: number;
         }> {
             const rows = db
-                .prepare("SELECT entity_id, message_id, bot_id, text, updated_at FROM deliveries WHERE state = 'failed' ORDER BY updated_at DESC")
+                .prepare(
+                    "SELECT entity_id, message_id, bot_id, text, updated_at FROM deliveries WHERE state = 'failed' ORDER BY updated_at DESC",
+                )
                 .all() as Array<Record<string, unknown>>;
             return rows.map((row) => ({
                 roomId: String(row['entity_id']),
@@ -2460,9 +2494,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 把一条好消息记成发送失败（正文其实还在库里）。恢复是启动期一次性动作，
             // 按 id 查慢一点无所谓；错误地判失败才是真代价。
             const row = db
-                .prepare(
-                    "SELECT item FROM entity_items WHERE entity_id = ? AND json_extract(item, '$.id') = ? LIMIT 1",
-                )
+                .prepare("SELECT item FROM entity_items WHERE entity_id = ? AND json_extract(item, '$.id') = ? LIMIT 1")
                 .all(roomId, messageId) as Array<Record<string, unknown>>;
             for (const rowItem of row) {
                 const item = JSON.parse(String(rowItem['item'])) as Item;
