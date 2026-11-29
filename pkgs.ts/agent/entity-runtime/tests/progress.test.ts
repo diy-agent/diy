@@ -51,27 +51,27 @@ function toolCompleted(seq: number, name = 'bash', toolCallId = 'call-1'): Agent
 }
 
 describe('progress：模型流挂死', () => {
-    it('60s 进 slow、120s 进 stalled，**到 240s 也不自己动手**（杀归 StallWatchdog）', () => {
+    it('100s 进 slow、200s 进 stalled，**过了 300s 斩杀线也不自己动手**（杀归 StallWatchdog）', () => {
         const fake = clock();
         const watch = new ProgressWatch({ now: fake.now });
         watch.start('turn-1');
 
-        fake.tick(59_999);
+        fake.tick(99_999);
         expect(stage(watch)).toBe('quiet');
 
         fake.tick(1);
         expect(stage(watch)).toBe('slow');
 
-        // 120s：UI 报 stalled 档（这是让人看见的最后一档，杀在 180s 且不在这里）
-        fake.tick(60_000);
+        // 200s（= 斩杀线 300s 的 2/3）：UI 报 stalled 档（最后一档，杀在 StallWatchdog）
+        fake.tick(100_000);
         expect(stage(watch)).toBe('stalled');
 
         // 走过 StallWatchdog 的斩杀线：事实仍在、档位不降 —— 本文件从头到尾没有 abort 这个结论
-        fake.tick(120_000);
+        fake.tick(200_000);
         expect(stage(watch)).toBe('stalled');
     });
 
-    it('流中静默：吐过字后停住，40s 进 slow、80s 进 stalled', () => {
+    it('流中静默：吐过字后停住，20s 进 slow、40s 进 stalled', () => {
         const fake = clock();
         const watch = new ProgressWatch({ now: fake.now });
         watch.start('turn-1');
@@ -80,16 +80,16 @@ describe('progress：模型流挂死', () => {
         watch.apply(textDelta(1));
         expect(stage(watch)).toBe('quiet');
 
-        // 吐过字之后用「流中」那一组，**不是**首包那组的 60s：39s 还不叫
-        fake.tick(39_999);
+        // 吐过字之后用「流中」那一组，**不是**首包那组的 100s：19s 还不叫
+        fake.tick(19_999);
         expect(stage(watch)).toBe('quiet');
 
-        // 40s（= 斩杀线 120s 的 1/3）进 slow
+        // 20s（= 斩杀线 60s 的 1/3）进 slow
         fake.tick(1);
         expect(stage(watch)).toBe('slow');
 
-        // 80s（= 120s 的 2/3）进 stalled；120s 才由 StallWatchdog 杀
-        fake.tick(40_000);
+        // 40s（= 60s 的 2/3）进 stalled；60s 才由 StallWatchdog 杀
+        fake.tick(20_000);
         expect(stage(watch)).toBe('stalled');
     });
 
@@ -99,11 +99,11 @@ describe('progress：模型流挂死', () => {
         expect(p.firstByteStalledMs).toBeLessThan(DEFAULT_STALL.firstMs);
         expect(p.streamWarnMs).toBeLessThan(p.streamStalledMs);
         expect(p.streamStalledMs).toBeLessThan(DEFAULT_STALL.idleMs);
-        // 数值与默认斩杀线对得上（180s → 60s / 120s；120s → 40s / 80s）
-        expect(p.firstByteWarnMs).toBe(60_000);
-        expect(p.firstByteStalledMs).toBe(120_000);
-        expect(p.streamWarnMs).toBe(40_000);
-        expect(p.streamStalledMs).toBe(80_000);
+        // 数值与默认斩杀线对得上（300s → 100s / 200s；60s → 20s / 40s）
+        expect(p.firstByteWarnMs).toBe(100_000);
+        expect(p.firstByteStalledMs).toBe(200_000);
+        expect(p.streamWarnMs).toBe(20_000);
+        expect(p.streamStalledMs).toBe(40_000);
     });
 
     it('斩杀线关了（env 设 0）时档位永远 quiet：不会空报警', () => {
@@ -175,8 +175,8 @@ describe('progress：工具挂住', () => {
         const pending = watch.snapshot()?.pending ?? [];
         expect(pending.map((item) => item.what)).toEqual(['model-stream']);
 
-        // 回到等模型 ⇒ 又按模型流的档位判（本文件**永远不会 abort**，杀在 StallWatchdog）
-        fake.tick(59_999);
+        // 回到等模型 ⇒ 又按模型流的档位判（这段还没吐过字 ⇒ 首字节前那组：100s 进 slow）
+        fake.tick(99_999);
         expect(stage(watch)).toBe('quiet');
         fake.tick(1);
         expect(stage(watch)).toBe('slow');
@@ -288,10 +288,15 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         expect(watch.fact()).toBeUndefined();
     });
 
-    it('stageOf 分档：模型流 60s 进 slow、120s 进 stalled；工具只到 slow', () => {
-        expect(stageOf({ awaiting: 'model-stream', idleMs: 59_999 })).toBe('quiet');
-        expect(stageOf({ awaiting: 'model-stream', idleMs: 60_000 })).toBe('slow');
-        expect(stageOf({ awaiting: 'model-stream', idleMs: 120_000 })).toBe('stalled');
+    it('stageOf 分档：首字节前 100s/200s、流中 20s/40s；工具只到 slow', () => {
+        // 首字节前（`sawContent` 未置）：斩杀线 300s
+        expect(stageOf({ awaiting: 'model-stream', idleMs: 99_999 })).toBe('quiet');
+        expect(stageOf({ awaiting: 'model-stream', idleMs: 100_000 })).toBe('slow');
+        expect(stageOf({ awaiting: 'model-stream', idleMs: 200_000 })).toBe('stalled');
+        // 吐过字之后：斩杀线 60s
+        expect(stageOf({ awaiting: 'model-stream', idleMs: 19_999, sawContent: true })).toBe('quiet');
+        expect(stageOf({ awaiting: 'model-stream', idleMs: 20_000, sawContent: true })).toBe('slow');
+        expect(stageOf({ awaiting: 'model-stream', idleMs: 40_000, sawContent: true })).toBe('stalled');
         // 工具可能合法长跑 12 分钟：过了阈值也只到 slow，不报 stalled
         expect(stageOf({ awaiting: 'tool:bash', idleMs: 119_000 })).toBe('quiet');
         expect(stageOf({ awaiting: 'tool:bash', idleMs: 300_000 })).toBe('slow');
@@ -304,7 +309,7 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         // 只是 idleMs 在涨：不发（null），客户端自走
         expect(broadcast.shouldSend({ awaiting: 'model-stream', idleMs: 5_000, alive: false })).toBeNull();
         // 跨档：值得说一句，且带上新档位（UI 不再自己比秒数）
-        expect(broadcast.shouldSend({ awaiting: 'model-stream', idleMs: 60_000, alive: false })).toBe('slow');
+        expect(broadcast.shouldSend({ awaiting: 'model-stream', idleMs: 100_000, alive: false })).toBe('slow');
         // 心跳翻转
         expect(broadcast.shouldSend({ awaiting: 'model-stream', idleMs: 0, alive: true })).toBe('quiet');
         // 换了一个 await

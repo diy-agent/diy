@@ -190,6 +190,12 @@ export interface SessionDeps {
     /** 看门狗判定间隔（缺省 5000ms）；测试可调小 */
     progressTickMs?: number;
     /**
+     * 首包停摆重试的**首次**退避（缺省 1000ms，每次翻倍）；测试传 0 跳过等待。
+     *
+     * 生产别调大：这个等待只是「别在网关排队时连打」，真正的时间预算在上游那侧（firstMs）。
+     */
+    stallRetryBackoffMs?: number;
+    /**
      * 把附件 ref 读成字节（宿主注入：diy2 读 `<home>/blobs`，测试用内存表）。
      *
      * 不传 = 附件不送进模型，只在正文后补一行「附图未送达」—— 没注入就静默丢图比不送更糟。
@@ -772,9 +778,29 @@ export class BotSession {
          * 实证）。这一轮已经跑了大半，直接整轮作废是最坏的结果 —— 压掉一段历史从头再发就好。
          */
         let overflowRetried = false;
+        /**
+         * 首包停摆重试：**只重试「一个字节都还没来」的那种**（`phase === 'first'` 且本轮尚无产出）。
+         *
+         * 为什么它能重试而其它两种不能：首包超时意味着模型一个字都没发出去 ⇒ 重发不会让用户看到
+         * 两遍话、也不会把已发生的工具调用再跑一次。而 `stream`（已吐字）与 `tool`（工具在跑）超时
+         * 重试都会造成重复副作用，只能判死 —— 这也是 `idleMs` 要**紧**的原因（宁早勿晚）。
+         *
+         * 为什么需要：`firstMs` 量的是排队 + 冷启，而 opencode-go 实测 ttfb 能到 96.5s / 120.3s
+         * （2026-11-29，见 `stall-watchdog.ts` 顶部）—— 这种长尾当作「这一轮废了」是把钱和白聊的量
+         * 一起丢掉，重发一次就好了。dsh 也是这么干的（`llm-retry`：TIMEOUT 进可重试白名单，5 次退避）。
+         *
+         * 总长的界：`firstMs × (1 + MAX_STALL_RETRIES)` = 300s × 3 = 15 分钟封顶。
+         * **不另设一个「总时长」参数** —— 多一个数就多一处能配错，而这个界是结构性的。
+         */
+        const MAX_STALL_RETRIES = 2;
+        let stallRetries = 0;
+        /** 这次重试是为了什么（`overflow` 要压缩，`stall` 只退避） */
+        let retryCause: 'overflow' | 'stall' | undefined;
         try {
             const run = this.deps.run ?? runAgent;
             while (true) {
+            /** 本次尝试有没有往外交过东西（文本 / 推理 / 工具结果）：首包停摆重试的安全性就靠它 */
+            let attemptEmitted = false;
             // 本次尝试的上下文：**从当前 transcript + 本轮已发生的产出重建**。
             //
             // 第一次尝试的文本 / 工具结果已经广播过、也落库了：重试不把它们撤回去，
@@ -846,6 +872,19 @@ export class BotSession {
                 // 落了条目用户就会看到一条「超窗失败」，而它其实马上自愈了
                 if (event.type === 'run.failed' && event.overflow === true && !overflowRetried) {
                     retry = true;
+                    retryCause = 'overflow';
+                    break;
+                }
+                // 首包停摆：本轮一个字没发、也没跑过工具 ⇒ 退避后重发（见上面 MAX_STALL_RETRIES）
+                if (
+                    event.type === 'run.failed' &&
+                    event.stall?.phase === 'first' &&
+                    !attemptEmitted &&
+                    stallRetries < MAX_STALL_RETRIES
+                ) {
+                    stallRetries += 1;
+                    retry = true;
+                    retryCause = 'stall';
                     break;
                 }
                 watch.apply(event);
@@ -871,8 +910,16 @@ export class BotSession {
                     if (typeof event.maxOutputTokens === 'number') reportedBudget = event.maxOutputTokens;
                     if (typeof event.maxSteps === 'number') reportedStepCap = event.maxSteps;
                 }
-                if (event.type === 'tool.started') toolCalls += 1;
-                if (event.type === 'text.delta') text += event.delta;
+                if (event.type === 'tool.started') {
+                    toolCalls += 1;
+                    attemptEmitted = true;
+                }
+                if (event.type === 'text.delta') {
+                    text += event.delta;
+                    attemptEmitted = true;
+                }
+                // 推理也算「交过东西」：它已经流进 UI 了，重发会让同一段思考出现两遍
+                if (event.type === 'reasoning.delta') attemptEmitted = true;
                 for (const item of projector.apply(event)) {
                     // 失败原文已经由 Projector 落成条目了（`run.failed` 那条）：
                     // 记下来，免得下面 `endItems` 再补一条一模一样的错误
@@ -881,6 +928,34 @@ export class BotSession {
                 }
             }
             if (!retry) break;
+            if (retryCause === 'stall') {
+                // 首包停摆：**不压缩、不动上下文** —— 问题在上游没回，不是请求太大。
+                // `attemptEmitted` 为假才走到这里，所以时间线上不会出现同一段话两遍。
+                await sleepUnlessAborted(
+                    (this.deps.stallRetryBackoffMs ?? 1000) * 2 ** (stallRetries - 1),
+                    abort.signal,
+                );
+                // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
+                stallFact = undefined;
+                this.emit({
+                    type: 'item',
+                    item: {
+                        id: nextId('notice'),
+                        seq: 0,
+                        type: 'notice',
+                        turn: turn.turn,
+                        turnId: turn.turnId,
+                        at: Date.now(),
+                        status: 'done',
+                        data: {
+                            text: `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
+                            kind: 'stall-retry',
+                            botId: this.deps.bot.id,
+                        },
+                    },
+                });
+                continue;
+            }
             // 超窗：压掉一段历史再从头发一次（**只此一次**，压完还超就老实报错）
             overflowRetried = true;
             watch.enter('compact');
@@ -1146,6 +1221,24 @@ function collapsedLabel(count: number): string {
 function errorText(error: unknown): string {
     const text = error instanceof Error ? error.message : String(error);
     return text.trim() === '' ? '压缩失败' : text.split('\n')[0]!;
+}
+
+/**
+ * 退避等待（可被 abort 打断）。停摆重试用：重试必须有间隔（网关排队时连打只会更慢），
+ * 但也**不能**让「重试」变相把这一轮拖成永不结束 —— abort 一来立刻放行。
+ */
+function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+        const done = (): void => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', done);
+            resolve();
+        };
+        const timer = setTimeout(done, ms);
+        (timer as { unref?: () => void }).unref?.();
+        signal.addEventListener('abort', done, { once: true });
+    });
 }
 
 function withResolve(): { promise: Promise<void>; resolve: () => void } {
