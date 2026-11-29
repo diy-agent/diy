@@ -2,7 +2,7 @@
 //
 // 为什么要单独一层（2026-11-26）：
 //   ① transcript 里**只存 ref**（`entry.attachments`），message 仍是纯文本 —— 因为 transcript
-//      会进快照落库（`saveSession`），一张 2MB 截图 base64 化会让 db 永久膨胀，且每条历史都带一遍。
+//      会进会话日志（`.jsonl` checkpoint），一张 2MB 截图 base64 化会让文件永久膨胀，且每条历史都带一遍。
 //   ② 字节只在「发请求那一刻」读：组装 messages 时把 ref 换成 ai-sdk 的 file part。
 //   ③ 读过的字节按 sha256 缓存在内存里（同一张图在整个会话生命周期里只读一次盘）。
 //

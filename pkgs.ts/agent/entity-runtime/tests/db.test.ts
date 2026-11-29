@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -99,7 +99,7 @@ describe('删除容器', () => {
             data: { text: '一句话' },
         });
         store.appendRoomEntry(room.id, { seq: 1, at: Date.now(), kind: 'notice', text: '结论' });
-        store.saveSession(room.id, 'b1', { turn: 1, collapsed: 0, entries: [] });
+        store.sessionJournal(room.id, 'b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
         store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: 'b1', state: 'done' });
 
         store.deleteRoom(room.id);
@@ -108,7 +108,7 @@ describe('删除容器', () => {
         expect(store.itemsOf(room.id)).toEqual([]);
         expect(store.roomEntries(room.id)).toEqual([]);
         expect(store.members()[room.id]).toBeUndefined();
-        expect(store.loadSession(room.id, 'b1')).toBeUndefined();
+        expect(store.sessionJournal(room.id, 'b1').load()).toBeUndefined();
         expect(store.listDeliveries(room.id)).toEqual([]);
     });
 
@@ -116,11 +116,11 @@ describe('删除容器', () => {
         const store = openStore(':memory:');
         store.upsertBotProfile(role('b1', 'project', 'a'));
         store.upsertBotProfile(role('b2', 'project', 'b'));
-        store.saveSession('r', 'b1', { turn: 1, collapsed: 0, entries: [] });
+        store.sessionJournal('r', 'b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
         store.deleteBotProfile('b1');
         expect(store.listBotProfiles().map((entry) => entry.id)).toEqual(['b2']);
-        // 成员是派生的，房间表不用清；但挂着这个 id 的会话必须是孤儿行 → 一起删
-        expect(store.loadSession('r', 'b1')).toBeUndefined();
+        // 成员是派生的，房间表不用清；但挂着这个 id 的会话必须一起删
+        expect(store.sessionJournal('r', 'b1').load()).toBeUndefined();
     });
 });
 
@@ -1021,7 +1021,7 @@ describe('会话增量日志（sessionJournal）', () => {
 
             // 「重启」= 同一个库 / 数据根重新开一个 store
             const restarted = openStore(join(dir, 'diy2.db'));
-            const loaded = restarted.sessionJournal('room:1', 'bot:1')?.load();
+            const loaded = restarted.sessionJournal('room:1', 'bot:1').load();
             expect(loaded?.entries.map((entry) => entry.message.role)).toEqual(['user']);
             expect(loaded?.turn).toBe(0); // checkpoint 还没写过：turn 由下一次 commit 落
             store.db.close();
@@ -1031,7 +1031,76 @@ describe('会话增量日志（sessionJournal）', () => {
         }
     });
 
-    it('没有数据根（:memory:）⇒ 不出日志（调用方退回旧快照）', () => {
-        expect(openStore(':memory:').sessionJournal('room:1', 'bot:1')).toBeUndefined();
+    it('没有数据根（:memory:）⇒ 内存日志，语义与文件版一致', () => {
+        const store = openStore(':memory:');
+        const journal = store.sessionJournal('room:1', 'bot:1');
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.append([{ message: { role: 'user', content: '内存' }, origin: 'public', turn: 1 }]);
+        expect(journal.load()?.entries).toHaveLength(1);
+        // 同一 (room,bot) 取到同一个日志对象：序列化在它内部
+        expect(store.sessionJournal('room:1', 'bot:1')).toBe(journal);
+    });
+});
+
+describe('旧会话格式迁移（session_state / .json → .jsonl）', () => {
+    it('表内联正文与 .json 都迁成 .jsonl，旧表与 .json 退役', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'diy2-legacy-session-'));
+        const file = join(dir, 'diy2.db');
+        try {
+            mkdirSync(join(dir, 'sessions'), { recursive: true });
+            const db = new DatabaseSync(file);
+            db.exec(`
+                CREATE TABLE session_state (
+                    entity_id TEXT NOT NULL,
+                    bot_profile_id TEXT NOT NULL,
+                    turn INTEGER NOT NULL,
+                    collapsed INTEGER NOT NULL,
+                    entries TEXT NOT NULL,
+                    usage TEXT,
+                    log_seq INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (entity_id, bot_profile_id)
+                )
+            `);
+            const insert = db.prepare('INSERT INTO session_state VALUES (?,?,?,?,?,?,?,?)');
+            insert.run(
+                'room:1',
+                'bot:1',
+                7,
+                2,
+                JSON.stringify([{ message: { role: 'user', content: '库里' }, origin: 'public' }]),
+                null,
+                11,
+                Date.now(),
+            );
+            // 第二条：正文已搬到 .json（entries 为空串）
+            insert.run('room:2', 'bot:2', 4, 0, '', null, 5, Date.now());
+            db.close();
+            writeFileSync(
+                join(dir, 'sessions', 'room_2__bot_2.json'),
+                JSON.stringify([{ message: { role: 'user', content: '文件里' }, origin: 'public' }]),
+                'utf8',
+            );
+
+            const store = openStore(file);
+            const first = store.sessionJournal('room:1', 'bot:1').load();
+            expect(first?.turn).toBe(7);
+            expect(first?.collapsed).toBe(2);
+            expect(first?.logSeq).toBe(11);
+            expect(first?.entries).toHaveLength(1);
+            const second = store.sessionJournal('room:2', 'bot:2').load();
+            expect(second?.entries[0]?.message.content).toBe('文件里');
+
+            // 旧表 / 旧文件退役，新文件就位
+            expect(
+                store.db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE name='session_state'").get(),
+            ).toBeUndefined();
+            expect(existsSync(join(dir, 'sessions', 'room_1__bot_1.jsonl'))).toBe(true);
+            expect(existsSync(join(dir, 'sessions', 'room_2__bot_2.jsonl'))).toBe(true);
+            expect(existsSync(join(dir, 'sessions', 'room_2__bot_2.json'))).toBe(false);
+            store.db.close();
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

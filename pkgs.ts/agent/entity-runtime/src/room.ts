@@ -893,16 +893,6 @@ export class RoomActor {
         return entry;
     }
 
-    private persistSession(botId: string): void {
-        const session = this.sessions.get(botId);
-        if (session === undefined) return;
-        const snapshot = session.snapshot();
-        // 水位由 session 自己算（它才知道自己真读到哪了）：房间的 log.lastSeq 含
-        // 「已 append 但这一侧还没读」的条目，拿它当水位会在重启后跳过那些消息。
-        this.deps.store.saveSession(this.id, botId, snapshot);
-        this.turnSeq = Math.max(this.turnSeq, snapshot.turn);
-    }
-
     /**
      * 工具集：房间目录 + 审批闸门（每个成员一份，ask 带 owner）。
      *
@@ -1141,13 +1131,9 @@ export class RoomActor {
         }
 
         const journal = this.deps.store.sessionJournal(this.id, bot.id);
-        // 日志优先：它保存轮内增量（含未闭合轮的修复）。没有日志才回退旧快照。
-        const fromJournal = journal?.load();
-        const saved = fromJournal ?? this.deps.store.loadSession(this.id, bot.id);
-        if (journal !== undefined && fromJournal === undefined && saved !== undefined) {
-            // 老库初次升级：把旧快照迁移成一份日志检查点，下一次崩溃起就受保护。
-            journal.commit({ ...saved, logSeq: saved.logSeq ?? 0 });
-        }
+        // 唯一真源：`.jsonl` 增量日志（旧 `session_state` / `.json` 已在 openStore 时迁完并退役）。
+        const saved = journal.load();
+        if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const systemContext = context?.system ?? '';
         session = new BotSession({
@@ -1155,7 +1141,7 @@ export class RoomActor {
             modelKey: bot.modelKey,
             allocateTurn: () => this.newTurn(),
             ...(saved === undefined ? {} : { seed: () => saved }),
-            ...(journal === undefined ? {} : { journal }),
+            journal,
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
@@ -1269,7 +1255,6 @@ export class RoomActor {
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
                 });
-                this.persistSession(bot.id);
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
                 // `endedAt` 理论上一定有（session 在 finally 里补）；真没有就用现在 + 让
@@ -1299,7 +1284,6 @@ export class RoomActor {
                 this.deps.emit({ kind: 'compact', compact: event.compact });
                 return;
             case 'compact':
-                this.persistSession(bot.id);
                 this.deps.onCompact?.(bot, event.event);
                 return;
             case 'error':

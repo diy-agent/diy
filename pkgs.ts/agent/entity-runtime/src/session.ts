@@ -159,8 +159,7 @@ export interface SessionDeps {
     /**
      * 增量日志：轮内每条即追加，轮末写检查点。
      *
-     * 给了它，重启恢复的**真源**就是它（`room.sessionOf` 优先读日志）；
-     * 不给 = 旧行为（只在轮末写 `session_state` 快照）。
+     * 不给 = 纯内存（单元测试 / 无数据根宿主）；生产与房间测试都从 Store 注入。
      */
     journal?: SessionJournal;
     /** 便于测试注入；默认用 runAgent（真实模型） */

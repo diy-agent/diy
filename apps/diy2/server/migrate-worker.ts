@@ -48,6 +48,16 @@ function countOf(store: ReturnType<typeof openStore>, table: string): number {
     }
 }
 
+/** 会话文件数（`.jsonl`）：旧 `session_state` 已退役，会话在 `<home>/sessions` 里 */
+function sessionJournalCount(dataRoot: string): number {
+    try {
+        // sync-io-ok: 迁移子进程独占库，启动期数一次文件数，不挡主进程 UI
+        return readdirSync(join(dataRoot, 'sessions')).filter((name) => name.endsWith('.jsonl')).length;
+    } catch {
+        return 0;
+    }
+}
+
 /** 迁移前备份：`<db>.bak-migrate-<YYYYMMDD-HHMMSS>`；空间不够就不开始（宁可不动库） */
 function backupBeforeMigrate(dbPath: string): string | undefined {
     // 本文件整个跑在**独立子进程**里、按顺序执行迁移（父进程靠 stdout 的 `@@<json>` 看进度），
@@ -208,26 +218,16 @@ export function runMigrationWorker(dbPath: string | undefined): void {
             botProfiles: countOf(store, 'bot_profiles'),
             botProfileDefaults: countOf(store, 'bot_profile_defaults'),
             botProfilesV0: countOf(store, 'bots_v0'),
-            sessions: countOf(store, 'session_state'),
+            sessions: sessionJournalCount(dirname(dbPath)),
             roomEntries: countOf(store, 'room_entries'),
             rooms: countOf(store, 'rooms_v0'),
             entities: countOf(store, 'entities'),
             tasks: countOf(store, 'tasks'),
             projects: countOf(store, 'projects'),
         };
-        const orphanSessions = (() => {
-            try {
-                return (
-                    store.db
-                        .prepare(
-                            'SELECT COUNT(*) AS n FROM session_state WHERE bot_profile_id NOT IN (SELECT id FROM bot_profiles)',
-                        )
-                        .get() as { n: number }
-                ).n;
-            } catch {
-                return -1;
-            }
-        })();
+        // 老库的 session_state 已在 openStore 时迁成 .jsonl 并 DROP；这里的「孤儿会话」
+        // 不再有 SQL 可查（文件按 room/bot 命名，孤立文件不影响读）。
+        const orphanSessions = 0;
 
         // ④ 关库后才能 VACUUM（独占 + 不能有事务）；失败只降级成日志，不回滚已完成的迁移
         store.db.close();

@@ -21,8 +21,9 @@
 // 小文件写；换成异步队列就得自己实现「顺序 / 失败回滚 / 退出前 flush」。参考实现
 // （pi 的 `appendFileSync`）也选了同步。entity-runtime 不在 check-sync-io 的扫描面内。
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { localISOString } from '@diy-agent/time';
 
@@ -43,7 +44,7 @@ export type JournalRecord =
     | { type: 'tool.start'; at: string; turn: number; toolCallId: string; toolName: string; input: unknown }
     | { type: 'append'; at: string; entries: TranscriptEntry[] };
 
-/** 从日志还原出来的快照（与 `SessionSnapshot` 同形；这里不 import db，避免循环）。 */
+/** 从日志还原出来的快照（加载单位；旧 `SessionSnapshot` 已随 `session_state` 退役）。 */
 export interface JournalSnapshot {
     turn: number;
     collapsed: number;
@@ -406,4 +407,296 @@ function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
         ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
         entries: snapshot.entries,
     };
+}
+
+/**
+ * 内存实现（`:memory:` 库 / 测试）：语义与文件版一致，只是记录放在数组里。
+ *
+ * 为什么不直接返回 undefined：`session_state` 表退役后，内存库也得有会话恢复，
+ * 否则所有 `makeRoom(':memory:')` 的重启测试都会失忆。
+ */
+export function createMemorySessionJournal(): SessionJournal {
+    let records: JournalRecord[] = [];
+    return {
+        load() {
+            if (records.length === 0) return undefined;
+            const { snapshot, openTurn } = replayJournal(records);
+            if (openTurn === undefined) return snapshot;
+            const repaired = repairDanglingToolCalls(snapshot.entries, openTurn.turn);
+            const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
+            if (repaired.length !== snapshot.entries.length) records = [checkpointOf(fixed)];
+            return fixed;
+        },
+        begin(turn) {
+            records.push({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });
+        },
+        append(entries) {
+            if (entries.length === 0) return;
+            records.push({ type: 'append', at: localISOString(), entries: [...entries] });
+        },
+        toolStart(call) {
+            records.push({
+                type: 'tool.start',
+                at: localISOString(),
+                turn: call.turn,
+                toolCallId: call.toolCallId,
+                toolName: call.toolName,
+                input: call.input,
+            });
+        },
+        commit(snapshot) {
+            records = [checkpointOf(snapshot)];
+        },
+    };
+}
+
+// ── 文件维护（角色合并 / 删角色 / 删房间）──────────────────────────────
+
+/** 某个数据根下所有会话文件（`.jsonl` 新格式 + `.json` 旧格式；`.broken` 不算） */
+function sessionFilesOf(dataRoot: string): string[] {
+    try {
+        return readdirSync(join(dataRoot, 'sessions')).filter(
+            (name) => name.endsWith('.jsonl') || name.endsWith('.json'),
+        );
+    } catch {
+        return [];
+    }
+}
+
+/** 读 checkpoint 的 turn（没有 checkpoint / 坏文件 ⇒ 0）；合并时用来决定留哪份 */
+function turnOfJournal(file: string): number {
+    try {
+        const first = readFileSync(file, 'utf8').split('\n', 1)[0] ?? '';
+        const record = JSON.parse(first) as { type?: unknown; turn?: unknown };
+        return record.type === 'checkpoint' && typeof record.turn === 'number' ? record.turn : 0;
+    } catch {
+        return 0;
+    }
+}
+
+export interface JournalRenameResult {
+    renamed: number;
+    /** 目标已存在且更新 ⇒ 源被丢掉 */
+    dropped: number;
+}
+
+/**
+ * 角色合并：把 `fromBot` 的会话文件（`.jsonl` 与旧 `.json`）改名为 `toBot`。
+ *
+ * 为什么不靠数据库行：文件名就是会话键。只 UPDATE 表不挪文件，新角色下一次加载会
+ * 找不到旧会话（旧的 `session_state` + `.json` 时代就已经有这个问题）。
+ * 同房间撞键时：`.jsonl` 保留 turn 大的那份；旧 `.json` 保留目标（与原合并语义一致）。
+ */
+export function renameSessionJournals(dataRoot: string, fromBot: string, toBot: string): JournalRenameResult {
+    let renamed = 0;
+    let dropped = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        const match = /__(.+)\.(jsonl|json)$/.exec(name);
+        if (match === null || match[1] !== safeName(fromBot)) continue;
+        const ext = match[2]!;
+        const from = join(dataRoot, 'sessions', name);
+        const to = join(dataRoot, 'sessions', `${name.slice(0, -`__${match[1]!}.${ext}`.length)}__${safeName(toBot)}.${ext}`);
+        try {
+            if (existsSync(to)) {
+                const keepFrom = ext === 'jsonl' ? turnOfJournal(from) > turnOfJournal(to) : false;
+                if (keepFrom) {
+                    rmSync(to, { force: true });
+                    renameSync(from, to);
+                    renamed += 1;
+                } else {
+                    rmSync(from, { force: true });
+                    dropped += 1;
+                }
+            } else {
+                renameSync(from, to);
+                renamed += 1;
+            }
+        } catch (error) {
+            console.warn(`[session-journal] 合并会话文件失败：${(error as Error).message}`);
+        }
+    }
+    return { renamed, dropped };
+}
+
+/** 删房间：清掉该房间所有会话文件（按 `<room>__` 前缀） */
+export function removeSessionJournalsOfRoom(dataRoot: string, roomId: string): number {
+    const prefix = `${safeName(roomId)}__`;
+    let removed = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        if (!name.startsWith(prefix)) continue;
+        try {
+            rmSync(join(dataRoot, 'sessions', name), { force: true });
+            removed += 1;
+        } catch (error) {
+            console.warn(`[session-journal] 删房间会话失败：${(error as Error).message}`);
+        }
+    }
+    return removed;
+}
+
+/** 删角色：清掉该角色在所有房间的会话文件（按 `__<bot>.jsonl` / `.json` 后缀） */
+export function removeSessionJournalsOfBot(dataRoot: string, botId: string): number {
+    const suffix = safeName(botId);
+    let removed = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        const match = /__(.+)\.(jsonl|json)$/.exec(name);
+        if (match === null || match[1] !== suffix) continue;
+        try {
+            rmSync(join(dataRoot, 'sessions', name), { force: true });
+            removed += 1;
+        } catch (error) {
+            console.warn(`[session-journal] 删角色会话失败：${(error as Error).message}`);
+        }
+    }
+    return removed;
+}
+
+/**
+ * 删掉已有对应 `.jsonl` 的旧 `.json` 快照。
+ *
+ * 只删「新格式已经接手」的；迁移失败 / 没有 journal 的 `.json` 留着（可能是唯一副本）。
+ */
+export function cleanupLegacySnapshots(dataRoot: string): number {
+    let removed = 0;
+    try {
+        for (const name of readdirSync(join(dataRoot, 'sessions'))) {
+            if (!name.endsWith('.json')) continue;
+            const journal = join(dataRoot, 'sessions', `${name.slice(0, -'.json'.length)}.jsonl`);
+            if (!existsSync(journal)) continue;
+            try {
+                rmSync(join(dataRoot, 'sessions', name), { force: true });
+                removed += 1;
+            } catch {
+                /* 删不掉就留着，不影响读 */
+            }
+        }
+    } catch {
+        /* sessions 目录不存在 */
+    }
+    return removed;
+}
+
+// ── 旧格式迁移（一次性：session_state.entries / .json → .jsonl）──────────
+
+export interface LegacySessionMigration {
+    /** 成功写成 journal 的会话数 */
+    migrated: number;
+    /** 已存在 journal / 没有正文 / 坏行，跳过 */
+    skipped: number;
+    /** 表是否存在（存在 = 本次真的做了迁移，调用方可以据此 VACUUM） */
+    dropped: boolean;
+}
+
+interface LegacySessionRow {
+    entity_id: string;
+    bot_profile_id: string;
+    turn: number;
+    collapsed: number;
+    entries: string;
+    usage: string | null;
+    log_seq: number;
+    updated_at: number;
+}
+
+/** 老快照文件路径（与已删除的 session-file.ts 同一命名规则） */
+function legacySnapshotPath(dataRoot: string, roomId: string, botId: string): string {
+    return join(dataRoot, 'sessions', `${safeName(roomId)}__${safeName(botId)}.json`);
+}
+
+/**
+ * 把旧格式一次性迁到 `.jsonl`，然后 **DROP TABLE session_state**。
+ *
+ * 旧格式有两层：表里的 `entries` 正文，和 2026-11-28 搬到文件后的 `.json`。
+ * 迁移判据：journal 已存在 ⇒ 跳过（新格式优先）；表里有正文 ⇒ 用它；否则读 `.json`。
+ * 写成功才删 `.json`；坏 JSON 保留成 `.broken`（不静默丢）。
+ */
+export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): LegacySessionMigration {
+    const hasTable = db
+        .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'session_state'")
+        .get();
+    if (hasTable === undefined) return { migrated: 0, skipped: 0, dropped: false };
+
+    let rows: LegacySessionRow[] = [];
+    try {
+        rows = db.prepare('SELECT * FROM session_state').all() as unknown as LegacySessionRow[];
+    } catch (error) {
+        throw journalMigrationFailed('读旧 session_state 失败', error);
+    }
+
+    let migrated = 0;
+    let skipped = 0;
+    for (const row of rows) {
+        const roomId = String(row.entity_id);
+        const botId = String(row.bot_profile_id);
+        const file = sessionJournalPath(dataRoot, roomId, botId);
+        if (existsSync(file)) {
+            skipped += 1;
+            continue;
+        }
+
+        let entries: TranscriptEntry[] | undefined;
+        let source: string | undefined;
+        const raw = String(row.entries ?? '');
+        if (raw.trim() !== '') {
+            source = raw;
+        } else {
+            const legacy = legacySnapshotPath(dataRoot, roomId, botId);
+            if (!existsSync(legacy)) {
+                skipped += 1;
+                continue;
+            }
+            try {
+                source = readFileSync(legacy, 'utf8');
+            } catch (error) {
+                throw journalMigrationFailed(`读旧快照失败：${legacy}`, error);
+            }
+        }
+        try {
+            const parsed: unknown = JSON.parse(source);
+            if (!Array.isArray(parsed)) throw new Error('entries 不是数组');
+            entries = parsed as TranscriptEntry[];
+        } catch (error) {
+            // 坏 JSON 不丢：留一份原文，人还能捞。捞不出来就停 —— 不能「迁完再丢」。
+            try {
+                writeFileSync(`${sessionJournalPath(dataRoot, roomId, botId)}.broken`, source, 'utf8');
+            } catch (writeError) {
+                throw journalMigrationFailed(`坏会话原文也写不出：${roomId} / ${botId}`, writeError);
+            }
+            console.warn(`[session-journal] 会话 JSON 已损坏，原文留在 .broken：${roomId} / ${botId}（${(error as Error).message}）`);
+            skipped += 1;
+            continue;
+        }
+
+        try {
+            writeAtomic(file, line(checkpointOf({
+                turn: Number(row.turn),
+                collapsed: Number(row.collapsed),
+                entries,
+                logSeq: Number(row.log_seq ?? 0),
+                ...(row.usage === null || row.usage === undefined ? {} : { usage: JSON.parse(String(row.usage)) as TokenUsage }),
+            })));
+            const legacy = legacySnapshotPath(dataRoot, roomId, botId);
+            if (existsSync(legacy)) rmSync(legacy, { force: true });
+            migrated += 1;
+        } catch (error) {
+            // 写不出来就**别 DROP 表**：下一次启动重试，旧数据还在。
+            throw journalMigrationFailed(`迁移会话失败：${roomId} / ${botId}`, error);
+        }
+    }
+
+    // 走到这里说明没有写失败：可以安全退役旧表。
+    try {
+        db.exec('DROP TABLE session_state');
+    } catch (error) {
+        throw journalMigrationFailed('删除旧 session_state 失败', error);
+    }
+    return { migrated, skipped, dropped: true };
+}
+
+/** 迁移失败 = 启动失败：宁可起不来，也不要带着「表已删、文件没写成」的库继续跑 */
+function journalMigrationFailed(message: string, cause: unknown): Error {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    const error = new Error(`${message}（${detail}）`, { cause });
+    Object.assign(error, { code: 'session/journal-migrate-failed' });
+    return error;
 }

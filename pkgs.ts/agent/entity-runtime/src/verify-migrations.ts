@@ -88,12 +88,6 @@ const CHECKS: Check[] = [
         detail: 'room_entries 挂在不存在的实体上',
     },
     {
-        id: 'orphan-sessions',
-        level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM session_state s LEFT JOIN entities e ON e.id = s.entity_id WHERE e.id IS NULL',
-        detail: 'session_state 挂在不存在的实体上',
-    },
-    {
         id: 'orphan-entity-items',
         level: 'warn',
         sql: 'SELECT COUNT(*) AS n FROM entity_items i LEFT JOIN entities e ON e.id = i.entity_id WHERE e.id IS NULL',
