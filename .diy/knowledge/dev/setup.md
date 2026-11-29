@@ -11,7 +11,7 @@ updated: 2026-11-29
 
     git worktree add ../<仓目录名>.worktrees/<标识> <base>   # ~4s，vendor/sha 已随 checkout 落地
     cd <worktree> && ./sha.sh check                          # 首次 ~190s：bun install 15s + 54 个包 sync + tsc 冷编译 + 全部护栏
-    ./sha.sh build-pkgs                                      # 若 check 报「dist 落后于源码」（新 worktree 还没建过 dist）
+    ./sha.sh build                                           # 若 check 报「dist 落后于源码」（新 worktree 还没建过 dist）
 
 重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check` 热态 **4–8s**（护栏已并行、迁移 e2e 有输入指纹缓存）。
 
