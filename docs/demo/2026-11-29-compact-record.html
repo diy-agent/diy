@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>压缩账要补什么：cutSeq / turnFrom / turnTo</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161922;
+    --panel-2: #1c2029;
+    --line: #262b36;
+    --fg: #e6e9ef;
+    --dim: #9aa3b2;
+    --accent: #7dd3fc;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    padding: 40px 24px 80px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 8px; letter-spacing: .2px; }
+  h2 { font-size: 18px; margin: 44px 0 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+  h3 { font-size: 15px; margin: 22px 0 8px; color: var(--accent); }
+  p { margin: 8px 0; color: #cbd2dd; }
+  .lead { color: var(--dim); margin-bottom: 26px; }
+  code, pre { font-family: var(--mono); font-size: 13px; }
+  code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; color: #dbe4f0; }
+  pre {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 16px; overflow-x: auto; margin: 10px 0;
+  }
+  pre .k { color: #c792ea; }
+  pre .s { color: #a5e2a5; }
+  pre .n { color: #ffcb6b; }
+  pre .c { color: #6b7484; font-style: italic; }
+  pre .add { color: var(--ok); }
+  pre .del { color: var(--bad); text-decoration: line-through; opacity: .7; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 18px 0; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+  }
+  .card .tag { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+  .card h4 { margin: 6px 0 8px; font-size: 15px; }
+  .card ul { margin: 0; padding-left: 18px; }
+  .card li { margin: 4px 0; color: #c3cbd8; font-size: 13.5px; }
+  .card.now { border-color: #2b3444; }
+  .card.miss { border-color: #5b2b2b; }
+  .card.fix { border-color: #24503a; }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; font-size: 12.5px; letter-spacing: .04em; }
+  td.y { color: var(--ok); }
+  td.n { color: var(--bad); }
+  .note {
+    background: rgba(125, 211, 252, .07); border-left: 3px solid var(--accent);
+    padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 14px 0; font-size: 14px;
+  }
+  .warn { background: rgba(251, 191, 36, .08); border-left-color: var(--warn); }
+  /* 结构图 */
+  .diagram { display: grid; gap: 10px; margin: 18px 0; }
+  .log {
+    display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px;
+  }
+  .rec {
+    flex: 1 1 150px; min-width: 140px; border-radius: 9px; padding: 10px 12px;
+    background: var(--panel-2); border: 1px solid var(--line); font-size: 12.5px;
+  }
+  .rec .t { font-family: var(--mono); font-size: 11.5px; color: var(--dim); }
+  .rec b { display: block; margin: 3px 0 5px; font-size: 13px; }
+  .rec ul { margin: 0; padding-left: 16px; color: #b7c0cf; }
+  .rec.cp { border-color: #2f4a63; }
+  .rec.cm { border-color: #3d5a33; background: #1d2620; }
+  .rec.new { border-color: var(--ok); box-shadow: 0 0 0 1px rgba(74, 222, 128, .18) inset; }
+  .slice { display: flex; gap: 4px; align-items: stretch; margin: 6px 0 0; }
+  .seg { border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  .seg.removed { flex: 2; background: #2a1d1d; border: 1px solid #5b2b2b; color: #f0b4b4; }
+  .seg.kept { flex: 1; background: #1d2620; border: 1px solid #24503a; color: #b8e6c6; }
+  .cut {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    white-space: nowrap; min-width: 76px; color: var(--warn);
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.35;
+  }
+  .arrow { text-align: center; color: var(--dim); font-size: 13px; }
+  .legend { color: var(--dim); font-size: 12.5px; margin-top: 6px; }
+  .badge { display: inline-block; font-family: var(--mono); font-size: 11.5px; padding: 1px 7px; border-radius: 999px; }
+  .badge.ok { background: rgba(74,222,128,.12); color: var(--ok); }
+  .badge.bad { background: rgba(248,113,113,.12); color: var(--bad); }
+  .badge.warn { background: rgba(251,191,36,.12); color: var(--warn); }
+  footer { margin-top: 56px; color: var(--dim); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>压缩账要补什么：<code>cutSeq</code> / <code>turnFrom</code> / <code>turnTo</code></h1>
+  <p class="lead">
+    阶段 0 已经把「压了多少、摘要成没成」落了盘（会话日志里的 <code>type:"compact"</code> 一行）。
+    但最初那条投诉是「<b>1~310 轮凭空消失</b>」——现在的记录只能说「某次丢了 3000 条」，说不出是哪几轮。
+    差的正是这三个字段。
+  </p>
+
+  <div class="grid">
+    <div class="card now">
+      <div class="tag">现在有</div>
+      <h4>数量与结果</h4>
+      <ul>
+        <li><code>dropped</code> 丢了多少条</li>
+        <li><code>before/after</code> 压前压后规模</li>
+        <li><code>summarized</code> 摘要成没成</li>
+        <li><code>summaryError</code> 失败原因</li>
+        <li><code>summaryChars</code> 摘要体积</li>
+      </ul>
+    </div>
+    <div class="card miss">
+      <div class="tag">缺</div>
+      <h4>位置（范围）</h4>
+      <ul>
+        <li>折叠的<b>切点在哪个序号</b>（cutSeq）</li>
+        <li>被丢的<b>轮号范围</b>（from / to）</li>
+      </ul>
+    </div>
+    <div class="card fix">
+      <div class="tag">补完能答</div>
+      <h4>「哪几轮没了」</h4>
+      <ul>
+        <li>第 1~310 轮 → 现在只剩第 311 轮起</li>
+        <li>并与前后 checkpoint 的 <code>collapsed</code> 对得上</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>一、一条压缩账现在长什么样</h2>
+  <p>它落在<b>会话日志</b>里（每个 <code>(房间, bot)</code> 一份），是 append 的一行：</p>
+
+  <pre><span class="c">// ~/.diy2/sessions/&lt;roomId&gt;__&lt;botId&gt;.jsonl</span>
+{<span class="k">"type"</span>:<span class="s">"compact"</span>,<span class="k">"at"</span>:<span class="s">"2026-11-29T10:12:31.004+08:00"</span>,<span class="k">"turn"</span>:<span class="n">347</span>,<span class="k">"turnId"</span>:<span class="s">"turn-mx1jgwht"</span>,
+ <span class="k">"strategy"</span>:<span class="s">"summary-fold-drop"</span>,<span class="k">"dropped"</span>:<span class="n">3000</span>,
+ <span class="k">"before"</span>:{<span class="k">"entries"</span>:<span class="n">3776</span>,<span class="k">"chars"</span>:<span class="n">980000</span>},<span class="k">"after"</span>:{<span class="k">"entries"</span>:<span class="n">776</span>,<span class="k">"chars"</span>:<span class="n">210000</span>},
+ <span class="k">"durationMs"</span>:<span class="n">8021</span>,<span class="k">"summarized"</span>:<span class="k">false</span>,<span class="k">"summaryError"</span>:<span class="s">"摘要为空"</span>,
+ <span class="k">"budget"</span>:{<span class="k">"keepTurns"</span>:<span class="n">2</span>}}</pre>
+
+  <p>
+    它能回答「丢了 3000 条」「摘要失败了」，但<b>答不出「哪 3000 条」</b>——因为记录里没有任何位置信息。
+    真实的会话文件里，紧接着会有一条 <code>checkpoint</code>，它的 <code>collapsed</code>
+    才是累计值（实测 <code>4525</code>）；两张表并排只能推出「累计丢了这么多」，推不出范围。
+  </p>
+
+  <h2>二、要补的三个字段</h2>
+
+  <pre><span class="c">// CompactJournalDetail：新增三行（都可选）</span>
+<span class="k">"cutSeq"</span>:<span class="n">41230</span>,      <span class="c">// 保留段第一条的 seq —— 折叠的切点</span>
+<span class="k">"turnFrom"</span>:<span class="n">1</span>,          <span class="c">// 被丢段里最小的轮号</span>
+<span class="k">"turnTo"</span>:<span class="n">310</span>           <span class="c">// 被丢段里最大的轮号</span></pre>
+
+  <h3>它们从哪来：<code>session.compact()</code> 里现成就有</h3>
+  <pre><span class="c">// pkgs.ts/agent/entity-runtime/src/session.ts</span>
+<span class="k">const</span> cutSeq = result.entries.find((e) =&gt; e.seq !== <span class="k">undefined</span>)?.seq;
+
+<span class="k">const</span> turns = result.removedEntries
+    .map((e) =&gt; e.turn)
+    .filter((t): t is <span class="k">number</span> =&gt; <span class="k">typeof</span> t === <span class="s">'number'</span>);
+
+<span class="k">const</span> turnFrom = turns.length &gt; <span class="n">0</span> ? Math.min(...turns) : <span class="k">undefined</span>;
+<span class="k">const</span> turnTo   = turns.length &gt; <span class="n">0</span> ? Math.max(...turns) : <span class="k">undefined</span>;</pre>
+
+  <div class="note warn">
+    <b>为什么三个都得 optional：</b>
+    <code>seq</code> 只有 <code>origin:"public"</code> 的条目才有，<code>turn</code> 对 pending 推进来的条目是空的
+    —— 这正是 <code>turns="0"</code> 的根因。所以取值规则要写死成「<b>取第一条带 seq 的条目</b>」，
+    读的人不能假设它一定在。
+  </div>
+
+  <h2>三、结构关系：三个字段把「日志」和「上下文」连起来</h2>
+
+  <p><b>会话日志</b>是一条 append-only 的事件流，压缩账只是其中一个旁证，不改状态：</p>
+
+  <div class="log">
+    <div class="rec cp">
+      <div class="t">checkpoint（压前）</div>
+      <b>collapsed: 1525</b>
+      <ul><li>entries: 3776</li><li>turn: 346</li></ul>
+    </div>
+    <div class="arrow">→ 触发压缩 →</div>
+    <div class="rec cm new">
+      <div class="t">compact（新记录）</div>
+      <b>dropped: 3000</b>
+      <ul>
+        <li class="add">cutSeq: 41230</li>
+        <li class="add">turnFrom: 1</li>
+        <li class="add">turnTo: 310</li>
+        <li>summarized: false</li>
+      </ul>
+    </div>
+    <div class="arrow">→ 下一轮收尾 →</div>
+    <div class="rec cp">
+      <div class="t">checkpoint（压后）</div>
+      <b>collapsed: 4525</b>
+      <ul><li>entries: 776</li><li>turn: 347</li></ul>
+    </div>
+  </div>
+  <p class="legend">
+    读法：<code>4525 − 1525 = 3000 = dropped</code> ✓ 两边对得上，才说明这条账没记错。
+    没有 <code>cutSeq</code> 时，这个校验只能对「数量」，对不上「位置」。
+  </p>
+
+  <h3>它和 transcript 切片的关系</h3>
+  <p>压缩就是把 transcript 切成两段，只留后一段：</p>
+  <div class="slice">
+    <div class="seg removed">
+      <b>被丢掉（removedEntries）</b><br>
+      <code>turnFrom … turnTo</code>（第 1~310 轮）<br>
+      <span style="opacity:.8">摘要就是拿这段生成的</span>
+    </div>
+    <div class="cut">✂<br>cutSeq</div>
+    <div class="seg kept">
+      <b>保留段（result.entries）</b><br>
+      首条的 <code>seq</code> = <code>cutSeq</code><br>
+      <span style="opacity:.8">从第 311 轮开始</span>
+    </div>
+  </div>
+
+  <p>
+    <code>cutSeq</code> 是这个切点的<b>身份</b>：它同时出现在两个地方——
+    压缩账里（这一刀切在哪），以及下一次 checkpoint 的 <code>entries[0].seq</code>（切完留下的第一条）。
+    两者相等 ⇒ 这条账与这份快照是同一刀；不相等 ⇒ 中间又被压过或数据被改过。
+    阶段 1 的 <code>Fold</code> 就是把这个「相等」写成不变量。
+  </p>
+
+  <h2>四、范例：同样的两次记录，补前 vs 补后能答什么</h2>
+  <table>
+    <thead>
+      <tr><th>问题</th><th>补之前</th><th>补之后</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>这次丢了多少条？</td>
+        <td class="y"><code>dropped: 3000</code></td>
+        <td class="y">同左</td>
+      </tr>
+      <tr>
+        <td>摘要成了吗？</td>
+        <td class="y"><code>summarized: false</code> + <code>summaryError: "摘要为空"</code></td>
+        <td class="y">同左</td>
+      </tr>
+      <tr>
+        <td><b>哪几轮没了？</b></td>
+        <td class="n">答不出</td>
+        <td class="y">第 1~310 轮（<code>turnFrom</code>/<code>turnTo</code>）</td>
+      </tr>
+      <tr>
+        <td><b>现在从哪接着算？</b></td>
+        <td class="n">答不出</td>
+        <td class="y">第 311 轮（首个保留条目的 turn）</td>
+      </tr>
+      <tr>
+        <td>这一刀与快照是同一刀吗？</td>
+        <td class="n">只能比数量</td>
+        <td class="y">比 <code>cutSeq</code> 与 <code>entries[0].seq</code></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>真实数据长这样（房间 task-mwlxxv3u，2026-11-29 实测）</h3>
+  <pre><span class="c">// 会话文件里的实际情况</span>
+checkpoint: turn=347  collapsed=4525  entries=776
+            └─ entries[0] 是 note：<span class="s">"[更早的 4525 条消息已折叠]"</span> + <span class="s">"&lt;summary turns=\"0\"&gt;…"</span>
+            └─ 776 条里 775 条带 turn，<span class="badge bad">note 这条没有 turn</span>
+
+压缩历史（日志统计）: 87 次，dropped 累计 4174，其中 57 次只丢 1 条
+摘要话题: 仍是房间最早期（「用户澄清的对象是三个 bot」）  <span class="badge warn">过期</span></pre>
+  <p>
+    补完之后，同一条数据能直接说：<b>「第 1~310 轮被折叠掉，摘要停在最早期，而且 turns 还算错了」</b>。
+    现在只能说后两句——第一句要靠人去数 <code>entries</code> 的 turn 起点。
+  </p>
+
+  <h2>五、验收清单（补完怎么算对）</h2>
+  <table>
+    <thead><tr><th>#</th><th>判据</th><th>怎么验</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>压缩账里有 <code>cutSeq</code>，且等于下一次 checkpoint 的 <code>entries[0].seq</code></td><td>读一份真会话文件对一遍</td></tr>
+      <tr><td>2</td><td><code>turnFrom/turnTo</code> 覆盖被丢段；<code>turnTo + 1</code> = 保留段首轮的 turn</td><td>同一份文件里比</td></tr>
+      <tr><td>3</td><td>条目都不带 <code>turn</code> 时，字段缺省而不是 0</td><td>单测：无 turn 的 fixture → 字段 absent</td></tr>
+      <tr><td>4</td><td>摘要失败的记录照样带三个字段（位置与摘要成败无关）</td><td>单测：generateSummary 抛错 → 字段仍在</td></tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    <b>这一刀不改结构。</b><code>Fold</code>（把摘要与源范围绑成不可拆的单元 + 不变量 + 旧数据迁移）是阶段 1；
+    这里只是先在现有记录上补三个位置字段，让「哪几轮没了」今天就能查。
+  </div>
+
+  <footer>
+    对应 PR #682（feat/fold-observable）；背景见 docs/plans/2026-11-29-compaction-redesign.md §5-I1 与 §7 阶段 0。
+    本文是讲解页，不构成对现有实现的验收结论。
+  </footer>
+
+</div>
+</body>
+</html>
