@@ -44,6 +44,10 @@ interface MigrateState {
     steps?: Array<{ id: string; title: string }>;
     /** 跑过之后文件又被改了的迁移（Flyway 式 checksum）：已迁的库不会重放它 */
     drift?: Array<{ id: string; recorded: string; current: string }>;
+    /** 迁移子进程还在跑 */
+    running?: boolean;
+    /** 迁移跑完了，但服务端还在装配真 app（这段空窗里刷新会落回这一屏） */
+    switching?: boolean;
     error?: string;
 }
 
@@ -73,6 +77,15 @@ export function MigrationScreen(): React.JSX.Element {
     const [log, setLog] = useState<string[]>([]);
     const [summary, setSummary] = useState<Summary | null>(null);
     const [openPlan, setOpenPlan] = useState(false);
+    /**
+     * 「迁移已完成，正在等服务端换成真 app」。
+     *
+     * 为什么需要它（2026-11-29 实测）：换 app 要重新 openStore（大库 2~3s），这期间 `/` 仍是迁移页；
+     * 用户看到「打开主界面」就点，刷新会**落回迁移页**，而且页面拿到的还是开始前的快照（26/27），
+     * 于是一个已经迁完的库显示「开始迁移」——点了打在真 app 上，什么也不发生。
+     * 所以：迁完之后不盲刷，先轮询到服务端真的 ready 再刷新。
+     */
+    const [switching, setSwitching] = useState(false);
     const source = useRef<EventSource | null>(null);
 
     // 打开页面先问「我在哪种态」：迁移态要显示计划与版本，不能先渲染工作台
@@ -85,18 +98,17 @@ export function MigrationScreen(): React.JSX.Element {
 
     useEffect(() => () => source.current?.close(), []);
 
-    // 「库已经迁完，但服务端还在装配真 app」的那段空窗：不能靠一次 reload 撞运气。
-    // 迁完换 app 要重新 openStore（大库几秒），这时候 `/` 仍是迁移态 ——
-    // 刷新过头会重新落回这一屏（计划全部「已完成」，按钮又是灰的），人以为卡住了。
-    // 所以：状态里已经没有待迁移项时，轮询到 mode 变了再刷新。
+    // 迁完之后（或页面上写着「正在切换」时）轮询到服务端真的 ready 再刷新。
+    // 判据用 `switching` / 全部 recorded —— **不能**用 `done`：数据体检的判据会误导
+    // （比如 017 那种「每房一个成员」，数据一变就 false），那正是「迁完还回迁移页」的老病根。
     useEffect(() => {
-        if (state === null) return;
-        const plan = state.plan ?? [];
-        if (plan.length === 0 || plan.some((item) => !item.done)) return;
+        if (!switching && !state?.switching) return;
+        let stopped = false;
         const timer = window.setInterval(() => {
             void fetch('/api/migrate/state')
                 .then((response) => response.json() as Promise<{ mode?: string }>)
                 .then((next) => {
+                    if (stopped) return;
                     if (next.mode !== 'migrate') {
                         window.clearInterval(timer);
                         location.reload();
@@ -105,9 +117,12 @@ export function MigrationScreen(): React.JSX.Element {
                 .catch(() => {
                     /* 服务端正在换 app，稍后重试 */
                 });
-        }, 1000);
-        return () => window.clearInterval(timer);
-    }, [state]);
+        }, 400);
+        return () => {
+            stopped = true;
+            window.clearInterval(timer);
+        };
+    }, [switching, state?.switching]);
 
     const start = useCallback(() => {
         setPhase('running');
@@ -144,8 +159,8 @@ export function MigrationScreen(): React.JSX.Element {
                 const code = Number(payload['code'] ?? -1);
                 if (code === 0) {
                     setPhase('done');
-                    // 兵分两路：`ready` 到了立刻刷；万一错过（流断了），这里兵底
-                    window.setTimeout(() => location.reload(), 1500);
+                    // 不盲刷：等服务端真正换成真 app 再刷新（ready 事件 + 轮询两条腿）
+                    setSwitching(true);
                 } else {
                     stream.close();
                     setPhase('failed');
@@ -185,14 +200,17 @@ export function MigrationScreen(): React.JSX.Element {
     const version = phase === 'done' ? { applied: total, total } : state.version;
     const drift = state.drift ?? [];
 
+    const waiting = phase === 'done' || switching || state.switching === true;
     const verdict =
         phase === 'running'
             ? '正在迁移…'
             : phase === 'failed'
               ? '迁移出错了'
-              : phase === 'done' || todo.length === 0
-                ? '✓ 这个库已经是迁移后的状态'
-                : '等待开始';
+              : waiting
+                ? '✓ 迁移完成，正在打开主界面…'
+                : todo.length === 0
+                  ? '✓ 这个库已经是迁移后的状态'
+                  : '等待开始';
 
     return (
         <Shell>
@@ -234,22 +252,39 @@ export function MigrationScreen(): React.JSX.Element {
                     <span>{phase === 'running' ? (settled.at(-1)?.title ?? '') : ''}</span>
                 </div>
 
-                <div>
-                    {phase === 'idle' || phase === 'failed' ? (
-                        <Button onClick={start} disabled={todo.length === 0 && phase !== 'failed'}>
-                            {phase === 'failed' ? '重新迁移' : '开始迁移'}
-                        </Button>
-                    ) : phase === 'done' ? (
+                <div className="flex items-center gap-3">
+                    {phase === 'running' ? <Button disabled>迁移中…</Button> : null}
+
+                    {phase === 'failed' ? <Button onClick={start}>重新迁移</Button> : null}
+
+                    {phase === 'idle' && todo.length > 0 ? <Button onClick={start}>开始迁移</Button> : null}
+
+                    {/* 迁完了（或刷新回这一屏时库已迁完）：等服务端换好再刷新，别让用户点一个
+                        打空处的「打开主界面」。轮询在 effect 里，这里只负责进入等待态。 */}
+                    {phase === 'idle' && todo.length === 0 && !waiting ? (
                         <Button
                             onClick={() => {
-                                location.reload();
+                                setSwitching(true);
                             }}
                         >
                             打开主界面 →
                         </Button>
-                    ) : (
-                        <Button disabled>迁移中…</Button>
-                    )}
+                    ) : null}
+
+                    {waiting ? (
+                        <>
+                            <Button
+                                onClick={() => {
+                                    location.reload();
+                                }}
+                            >
+                                现在刷新
+                            </Button>
+                            <span className="text-sm text-muted-foreground">
+                                服务端正在装配主界面（大库要几秒）—— 好了会自动进入；等不及可点「现在刷新」
+                            </span>
+                        </>
+                    ) : null}
                 </div>
 
                 {events.length > 0 ? (

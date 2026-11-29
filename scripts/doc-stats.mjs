@@ -61,6 +61,9 @@ export const QUERIES = {
         label: '会话快照（行 / 实体）',
         sql: 'select count(*) as rows, count(distinct entity_id) as entities from session_state',
         unit: '',
+        // 2026-11-29：会话快照已迁到 `<home>/sessions/*.jsonl`（session-storage 迁移把这张表拿掉了）。
+        // 表不在了就写一句人话，而不是让整条 check-docs 崩在 SQL 上 —— 文档块照样是生成物。
+        retired: '会话快照已迁到 `<home>/sessions/*.jsonl`（`session_state` 表已退役）',
     },
     'bots-v0': { label: '旧 bot 表（bots_v0）', sql: 'select count(*) as n from bots_v0', unit: '条' },
     'bot-profiles': {
@@ -103,7 +106,14 @@ function prettyPath(path) {
 export function renderBlock(name, { db, path }) {
     const q = QUERIES[name];
     if (q === undefined) throw new Error(`未知的 stats 名：${name}（用 --list 看有哪些）`);
-    const rows = db.prepare(q.sql).all();
+    let rows;
+    try {
+        rows = db.prepare(q.sql).all();
+    } catch (error) {
+        // 表被迁移退役了：写一句人话（带上现役形态），不让护栏崩在 SQL 上
+        if (q.retired === undefined) throw error;
+        rows = [{ n: q.retired }];
+    }
     const lines = ['', '| 指标 | 值 |', '|---|---|'];
     for (const row of rows) {
         if ('type' in row) {

@@ -22,8 +22,20 @@ export const MIGRATION_DIR = 'pkgs.ts/core/migration/src';
 /** 生成物（相对仓根） */
 export const CHECKSUMS_FILE = `${MIGRATION_DIR}/checksums.generated.ts`;
 
-/** 文件名即迁移：`003-create-tables.ts` → id `create-tables` */
-const FILE_RE = /^\d{3}-(.+)\.ts$/;
+/** 迁移文件：`003-create-tables.ts` */
+const FILE_RE = /^\d{3}-.+\.ts$/;
+
+/**
+ * 迁移的真 id 从**文件内容**里读（`id: 'xxx'`），不从文件名推。
+ *
+ * 反例（踩过）：`004-entity-bots.ts` 的 id 是 `entity-bots-to-room-members`（改过名），
+ * 按文件名推会得到 `entity-bots` —— 指纹表里就有一条永远对不上任何库的键，
+ * 而真正那条的指纹永远是 undefined（等于这条迁移的「改动可发现」静默失效）。
+ */
+function idOf(text) {
+    const match = /\bid:\s*'([^']+)'/.exec(text);
+    return match === null ? undefined : match[1];
+}
 
 /** 指纹：内容按 LF 归一后 sha256 前 16 位 */
 export function checksumOfText(text) {
@@ -35,10 +47,13 @@ export function collectMigrationChecksums(root) {
     const dir = path.join(root, MIGRATION_DIR);
     const out = [];
     for (const name of readdirSync(dir)) {
-        const match = FILE_RE.exec(name);
-        if (match === null) continue;
+        if (!FILE_RE.test(name)) continue;
         const text = readFileSync(path.join(dir, name), 'utf8');
-        out.push({ id: match[1], file: `${MIGRATION_DIR}/${name}`, checksum: checksumOfText(text) });
+        const id = idOf(text);
+        if (id === undefined) {
+            throw new Error(`${MIGRATION_DIR}/${name} 里找不到 id: '<迁移 id>'`);
+        }
+        out.push({ id, file: `${MIGRATION_DIR}/${name}`, checksum: checksumOfText(text) });
     }
     out.sort((a, b) => a.id.localeCompare(b.id));
     return out;
