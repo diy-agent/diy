@@ -22,6 +22,7 @@ import * as React from 'react';
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
 import { roomTitle } from '../model';
+import { BotStatusTable } from './BotStatusChip';
 import { actions, roomsOfStatus, usePendingAskOf, useRoomStatusCounts, useRunningOf, useUnreadOf, type RoomStatusKind } from '../store';
 
 interface Kind {
@@ -57,7 +58,7 @@ function WhyLine({ roomId, kind }: { roomId: string; kind: RoomStatusKind }) {
     return <span className="shrink-0 text-xs text-muted-foreground">{text}</span>;
 }
 
-function Chip({ kind, count }: { kind: Kind; count: number }) {
+function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenTable: () => void }) {
     const [open, setOpen] = React.useState(false);
     const live = count > 0;
     return (
@@ -84,6 +85,20 @@ function Chip({ kind, count }: { kind: Kind; count: number }) {
                         {kind.sym} {kind.label}
                     </span>
                     <span className="text-xs text-muted-foreground">{count} 个房间</span>
+                    {/* 右上角这一个是**全实例席位表**的入口（room 列表回答「哪几个房间」，
+                        这张表回答「每个房间里谁在跑 / 等你 / 上轮出错」——两件事） */}
+                    <Button
+                        variant="ghost"
+                        size="xs"
+                        className="ml-auto text-muted-foreground"
+                        title="所有会话细节：每个房间的每个席位现在什么状态"
+                        onClick={() => {
+                            setOpen(false);
+                            onOpenTable();
+                        }}
+                    >
+                        全部会话 ›
+                    </Button>
                 </div>
                 {count === 0 ? (
                     <p className="px-2 py-3 text-xs text-muted-foreground">没有房间{kind.label}</p>
@@ -131,11 +146,21 @@ function RoomList({ kind, onDone }: { kind: RoomStatusKind; onDone: () => void }
  */
 export function RoomStatusChips() {
     const counts = useRoomStatusCounts();
+    // 全量表由这一层持有：四颗的下拉里都能进，但只有一份（关掉 = 回到原处）
+    const [tableOpen, setTableOpen] = React.useState(false);
     return (
-        <span className="inline-flex items-center gap-0.5">
-            {KINDS.map((kind) => (
-                <Chip key={kind.key} kind={kind} count={counts[kind.key]} />
-            ))}
-        </span>
+        <>
+            <span className="inline-flex items-center gap-0.5">
+                {KINDS.map((kind) => (
+                    <Chip
+                        key={kind.key}
+                        kind={kind}
+                        count={counts[kind.key]}
+                        onOpenTable={() => setTableOpen(true)}
+                    />
+                ))}
+            </span>
+            {tableOpen && <BotStatusTable onClose={() => setTableOpen(false)} />}
+        </>
     );
 }

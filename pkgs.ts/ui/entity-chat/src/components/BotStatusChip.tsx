@@ -270,6 +270,30 @@ function BotTable({
 }
 
 /**
+ * 「所有会话细节」全量表（L3）—— **自带数据**，供任何入口打开。
+ *
+ * 为什么单独导出（2026-11-29）：标题栏换成四颗「room 状态计数」之后，原来那颗
+ * 「状态 N」的二级浮层没了，但它右上角的「全部 Bot ›」通向一张**全实例席位表**，
+ * 那是别处拿不到的（哪个房间里哪个席位在跑 / 等你 / 上轮出错）。
+ * 用户原话：「以前那个总表没了，弹出框右上角可以去会话总标看所有会话细节那个表」。
+ *
+ * 所以：表留在原处（`BotTable`），外面包一层自己拉数据的壳，四颗的下拉里各放一个入口。
+ */
+export function BotStatusTable({ onClose }: { onClose: () => void }) {
+    const { rows, loaded, error, reload } = useBotRows(true);
+    const [now, setNow] = React.useState(() => Date.now());
+
+    // 秒表：只在「有人在跑」时跳（只有这一段是相对时间，其余都是绝对时刻）
+    React.useEffect(() => {
+        if (!rows.some((row) => row.state === 'running')) return;
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [rows]);
+
+    return <BotTable rows={rows} loaded={loaded} error={error} onClose={onClose} onRetry={reload} now={now} />;
+}
+
+/**
  * 标题栏那颗「状态」。
  *
  * 计数 = **要你看的**席位数（`needsYou`：在跑 / 等你回答 / 上一轮出错）。空闲也显示 0。
