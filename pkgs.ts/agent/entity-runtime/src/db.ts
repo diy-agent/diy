@@ -466,31 +466,6 @@ export interface Store {
     /** 崩溃恢复：还没送达的投递（queued / delivering） */
     pendingDeliveries(roomId: string): Array<DeliveryInput & { messageId: string }>;
     /**
-     * 每个容器中「最新一条投递失败」的成员数（侧栏「未送达」标记）。0 不占键。
-     *
-     * 必须按**成员收敛到最新一条消息**，不能数历史 failed 行：旧消息插话失败、后来新消息
-     * 正常送达时，房间不该永远挂着「未送达」。排队的投递由 `queuedByBot` 另算，也不该
-     * 在这里重复报 failed；只有最新一条确实是 failed 才算。
-     *
-     * `roomIds` = 要统计哪几个房间（调用方手里有列表就给，省掉自己推断一遍）；
-     * 不给 = `entities` ∪ `entity_items` 里出现过的房间（见 `roomIdsOf`）。
-     */
-    failedByRoom(roomIds?: readonly string[]): Record<string, number>;
-    /**
-     * 所有还没处理掉的失败投递（带正文），给 UI 的「哪几条没送到 / 重发」用。
-     *
-     * 与 `failedByRoom` 的区别：那个是**按成员取最新一条**的计数（侧栏那颗粒子灯），
-     * 这个是把失败行**原样列出来**（正文 + 消息 id + 时间），能指着一条说「就是它」。
-     * 两处判据同源（都是 `state='failed'`），不会出现「说有 1 条却列不出来」。
-     */
-    failedDeliveries(): Array<{
-        roomId: string;
-        messageId: string;
-        botId: string;
-        text?: string;
-        updatedAt: number;
-    }>;
-    /**
      * 消息正文（按 messageId）。
      *
      * **只给老数据兜底**：2026-11-28 起投递自己带正文（`DeliveryInput.text`），恢复投递
@@ -823,7 +798,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saySeqOfRoom?: StatementSync;
     } = {};
     /**
-     * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByRoom` / `failedByRoom`）。
+     * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByRoom`）。
      *
      * 优先用调用方给的（`rooms.list` 手里就有），没有才自己找：
      * **`entities` 身份 ∪ `entity_items` 里出现过的房间**。为什么不能只用 entities：
@@ -2379,26 +2354,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ...(row['turn_id'] === null ? {} : { turnId: String(row['turn_id']) }),
             }));
         },
-        failedDeliveries(): Array<{
-            roomId: string;
-            messageId: string;
-            botId: string;
-            text?: string;
-            updatedAt: number;
-        }> {
-            const rows = db
-                .prepare(
-                    "SELECT entity_id, message_id, bot_id, text, updated_at FROM deliveries WHERE state = 'failed' ORDER BY updated_at DESC",
-                )
-                .all() as Array<Record<string, unknown>>;
-            return rows.map((row) => ({
-                roomId: String(row['entity_id']),
-                messageId: String(row['message_id']),
-                botId: String(row['bot_id']),
-                ...(row['text'] === null || row['text'] === undefined ? {} : { text: String(row['text']) }),
-                updatedAt: Number(row['updated_at']),
-            }));
-        },
         pruneDeliveries(options: { clearTextBefore: number; dropBefore: number }): {
             cleared: number;
             dropped: number;
@@ -2412,81 +2367,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare(`DELETE FROM deliveries WHERE ${terminal} AND updated_at < ?`)
                 .run(options.dropBefore).changes;
             return { cleared: Number(cleared), dropped: Number(dropped) };
-        },
-        failedByRoom(roomIds?: readonly string[]): Record<string, number> {
-            // 一个 bot 在同一房间可能有多条历史 failed（旧插话没送进去、崩溃重投失败…）。
-            // 只有「它最新那条消息」的投递状态才代表现在：先按轮次，再按消息在本房间
-            // 时间线上的落盘 seq，最后才用状态更新时刻兜底（老消息没有 turn 字段）。
-            // 这里刻意不把 queued / delivering 当失败：那些由 `queuedByBot` 单独画排队。
-            //
-            // 不在 SQL 里按 message_id 连 entity_items：实测那条路在本机真库上要 11s
-            // （json_extract 连接找不到可用索引），而这个是 `rooms.list` 的 30s 轮询的一部分。
-            // 改用 room_entries 的 say 条目取消息序号 —— 投递的 messageId 本来就是它落的，
-            // 而且这张表只有条目流的一小部分（真库实测 2.1k vs entity_items 36.9k）。
-            //
-            // **逐房间问**（2026-11-28）：原来一次算全实例，光那次「扫全部 say 条目取序号」
-            // 就要把 2.5k 行 / 2MB entry 的 json 摸一遍（副本实测 58ms、生产热库 176ms），
-            // 而这里面绝大多数房间一条投递都没有。按房间问就只摸该房间那几行；
-            // 且 seq 只在**两条候选的轮次相等（含都缺 turn 的老数据）**时才真去读 ——
-            // 新数据的比较走到 turn 那一级就分出来了。
-            stmts.deliveriesOfRoom ??= db.prepare(
-                'SELECT bot_id, message_id, state, turn, updated_at FROM deliveries WHERE entity_id = ? ORDER BY updated_at ASC',
-            );
-            stmts.saySeqOfRoom ??= db.prepare(
-                "SELECT seq, json_extract(entry, '$.messageId') AS message_id FROM room_entries " +
-                    "WHERE entity_id = ? AND json_extract(entry, '$.kind') = 'say'",
-            );
-
-            type Latest = { state: string; turn: number; seq?: number; at: number; messageId: string };
-            const failed: Record<string, number> = {};
-            for (const roomId of roomIdsOf(roomIds)) {
-                const rows = stmts.deliveriesOfRoom.all(roomId) as Array<Record<string, unknown>>;
-                if (rows.length === 0) continue;
-
-                /** 懒建：该房间的「消息 id → 落盘 seq」（只有轮次相等时才真的会调它） */
-                let seqOf: Map<string, number> | undefined;
-                const seqOfMessage = (messageId: string): number => {
-                    seqOf ??= new Map(
-                        (stmts.saySeqOfRoom!.all(roomId) as Array<{ seq: number; message_id: string | null }>).flatMap(
-                            (row) =>
-                                row.message_id === null
-                                    ? []
-                                    : [[String(row.message_id), Number(row.seq)] as [string, number]],
-                        ),
-                    );
-                    return seqOf.get(messageId) ?? -1;
-                };
-                /** `a` 是否比 `b` 更新（轮次 → 消息 seq → 状态时刻，判据同 isLaterDelivery） */
-                const laterThan = (a: Latest, b: Latest): boolean => {
-                    if (a.turn !== b.turn) return a.turn > b.turn;
-                    a.seq ??= seqOfMessage(a.messageId);
-                    b.seq ??= seqOfMessage(b.messageId);
-                    if (a.seq !== b.seq) return a.seq > b.seq;
-                    if (a.at !== b.at) return a.at > b.at;
-                    return a.messageId > b.messageId;
-                };
-
-                const latest = new Map<string, Latest>();
-                for (const row of rows) {
-                    const candidate: Latest = {
-                        state: String(row['state']),
-                        turn: row['turn'] === null ? -1 : Number(row['turn']),
-                        at: Number(row['updated_at']),
-                        messageId: String(row['message_id']),
-                    };
-                    const botId = String(row['bot_id']);
-                    const current = latest.get(botId);
-                    if (current === undefined || laterThan(candidate, current)) latest.set(botId, candidate);
-                }
-
-                let count = 0;
-                for (const row of latest.values()) {
-                    // 2026-11-28 起「失败」是独立终态（以前是 done + note='failed' 那种两字段打架的写法）
-                    if (row.state === 'failed') count += 1;
-                }
-                if (count > 0) failed[roomId] = count;
-            }
-            return failed;
         },
         textOf(roomId: string, messageId: string): string | undefined {
             // **按 id 精确查**（2026-11-28 修）：原来是「取该房间最近 200 条再线性找」——
