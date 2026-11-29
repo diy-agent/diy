@@ -494,12 +494,12 @@ async function bootstrapRooms(): Promise<void> {
     // 先修一遍孤儿类型：某个类型的角色被删光（手改库 / 老库迁进来的自定义类型）时，
     // 那类房间会零成员 —— 派生不出人，发消息没人应答。补一个默认角色把它救回来。
     for (const room of rooms) {
-        if (membersOf(room.type).length === 0) newRole({ type: room.type, name: `${room.type} 助手` });
+        if (membersOf(room.id, room.type).length === 0) newRole({ type: room.type, name: `${room.type} 助手` });
     }
 
     for (const room of rooms) {
         // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
-        const spec: Room = { ...room, members: membersOf(room.type) };
+        const spec: Room = { ...room, members: membersOf(room.id, room.type) };
         // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
         // 房间数有限（十几个），label 带 id 不会造成高基数。
         timed(
@@ -623,7 +623,16 @@ function newRole(input: {
 }
 
 /** 一类房间的成员名单：**派生的**，不看 room_members（见 protocol 的 membersOfType） */
-function membersOf(type: string): RoomMember[] {
+/**
+ * 房间的成员：**它自己的 bot**（`bots` 表里 domain_id = 房间 id 的那行）优先；
+ * 老库还没跑 028 时退回「按类型取模板」的旧口径。
+ *
+ * 2026-11-29：`botId` 的语义在这里从 profile id 换成**实例 id**（`bot-<领域>`）。
+ * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
+ */
+function membersOf(roomId: string, type: string): RoomMember[] {
+    const own = store.listBots().find((bot) => bot.domainId === roomId);
+    if (own !== undefined) return [{ botId: own.id, profileId: own.profileId, primary: true }];
     return membersOfType(store.listBotProfiles(), type);
 }
 
@@ -634,9 +643,10 @@ function membersOf(type: string): RoomMember[] {
  * 而用户刚在角色页上点了「保存」。
  */
 function refreshRoomsOf(type: string): void {
-    const members = membersOf(type);
     for (const actor of rooms.values()) {
         if (actor.spec.type !== type) continue;
+        // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
+        const members = membersOf(actor.spec.id, actor.spec.type);
         if (!sameMembers(actor.spec.members, members)) actor.setMembers(members);
         // 名单没变也要推：改名 / 改人格 / 换模型都发生在成员**身上**，不是名单里
         actor.refreshIdentities();
@@ -1069,7 +1079,12 @@ export async function createDiy2App(opts: {
                     // 成员是从角色表**派生**的：新任务建出来就自动有「任务助手」这类角色。
                     // 类型是开放字符串，第一次见到某个类型时补一个默认角色 —— 否则新房间
                     // 零成员，发消息没人应答，用户还得先去角色页建人。
-                    if (membersOf(type).length === 0) newRole({ type, name: `${type} 助手` });
+                    // 第一次见到这个类型时补一个默认角色（否则新房间零成员、发消息没人应答）
+                    if (membersOfType(store.listBotProfiles(), type).length === 0) {
+                        newRole({ type, name: `${type} 助手` });
+                    }
+                    // 建房即建 bot：从这一刻起这个房间有自己的实例 id，不再退回 profile id
+                    store.ensureBot(type, id);
                     const spec: Room = {
                         id,
                         type,
@@ -1078,7 +1093,7 @@ export async function createDiy2App(opts: {
                             type === 'task'
                                 ? { status: 'open', title: input.name, ...input.data }
                                 : { name: input.name, ...input.data },
-                        members: membersOf(type),
+                        members: membersOf(id, type),
                     };
                     store.setMembers(id, spec.members);
                     actorOf(spec);

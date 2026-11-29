@@ -109,6 +109,8 @@ export function migrationPlan(db: DatabaseSync): MigrationPlanItem[] {
         journalToEvents: notForRead,
         offloadToolOutputs: notForRead,
         sessionStorage: {
+            // 只读探针不搬文件：计划阶段只读，任何写操作都按「只读期禁止」处理
+            renameBotKeyInRoom: notForRead,
             // 只读探针拿不到 dataRoot；计划里先只报表内行数（文件数在迁移子进程的 detail 里补）
             legacyCount: () => {
                 let rows = 0;

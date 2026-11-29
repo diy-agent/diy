@@ -728,7 +728,10 @@ function Composer({
     const botProfiles = useBotProfiles();
     const room = rooms.find((item) => item.id === roomId);
     const modelKeyOfRoom =
-        botProfiles.find((profile) => profile.id === room?.members[0]?.botId)?.modelKey ?? '';
+        // 成员可能是实例 id（`bot-<领域>`）：优先用它带的 profileId，老库没有就退回 botId
+        botProfiles.find(
+            (profile) => profile.id === (room?.members[0]?.profileId ?? room?.members[0]?.botId),
+        )?.modelKey ?? '';
     const noVision = attachments.items.length > 0 && !acceptsImages(providers, modelKeyOfRoom);
 
     /**
