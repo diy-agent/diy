@@ -32,6 +32,26 @@ export function isContextOverflow(error: unknown): boolean {
     return /maximum context length|prompt is too long|too many tokens|reduce the length of the messages/i.test(text);
 }
 
+/**
+ * 这次失败是「请求根本没送达」吗？（可以安全重发的那种）
+ *
+ * 判据分两路，都要：
+ * ① **没有 HTTP 响应**（`statusCode` 缺失）—— 有状态码就是上游收下并拒了，不归这条管；
+ * ② 错误链上出现建连 / 写体阶段的网络特征（`EPIPE` / `ECONNRESET` / `ENOTFOUND` / undici 的 `UND_ERR_*`）。
+ *
+ * 为什么需要它：`EPIPE` 意味着我们把请求体写到了一条**对端已关闭**的连接上，模型一个 token
+ * 还没开始生成 —— 重发一次就好（2026-11-29：一天 6 次，全部被当成整轮失败）。
+ * 判定必须在能看见原始错误的这一层做（`agent.ts`）；只看 `friendlyError()` 的人话会认出 `ECONNRESET`
+ * 却漏掉 `EPIPE`（那句话当时被原样翻成「Cannot connect to API: write EPIPE」）。
+ */
+export function isTransportFailure(error: unknown): boolean {
+    const status = (error as { statusCode?: unknown } | undefined)?.statusCode;
+    if (typeof status === 'number') return false;
+    return /EPIPE|ECONNRESET|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|UND_ERR_(?:CONNECT|SOCKET|HEADERS|BODY)_TIMEOUT/i.test(
+        errorTextOf(error),
+    );
+}
+
 /** 常见失败 → 人能读的提示；认不出来就返回第一行原文 */
 export function friendlyError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error);
@@ -41,8 +61,8 @@ export function friendlyError(error: unknown): string {
         const host = /\(attempted address: ([^,\s)]+)/.exec(raw)?.[1] ?? '模型网关';
         return `连不上 ${host}（连接超时）。检查网络 / 代理，或换一个模型后重试。`;
     }
-    if (/fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET/i.test(`${raw} ${cause}`)) {
-        return '网络请求失败（DNS 或连接被拒）。检查网络后重试。';
+    if (/EPIPE|ECONNRESET|fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED/i.test(`${raw} ${cause}`)) {
+        return '请求没能送达（连接被对端关掉了）。会重发一次；反复出现请检查网络或换模型。';
     }
     if (/BodyStreamBuffer|aborted|abort/i.test(`${raw} ${cause}`)) {
         return '模型响应被中断（连接中止）。重试一次；如果反复出现，检查网络或换模型。';

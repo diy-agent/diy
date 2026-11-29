@@ -867,6 +867,15 @@ export type AgentEvent =
            * UI 上只剩网关那句英文，整轮作废且下一轮起步即爆）。
            */
           overflow?: true;
+          /**
+           * 请求**没送达**：写请求体 / 建连阶段就失败了（`EPIPE` / `ECONNRESET` / `ENOTFOUND` 一类）。
+           *
+           * 与 `overflow` 同理，这是在能看见原始错误的那一层认出来的事实：
+           * 有它 = **模型一个字都还没开始生成** ⇒ 重发是安全的（不会出现两遍话）。
+           * 不带的话，上层只能从「Cannot connect to API: write EPIPE」这种人话里反推，
+           * 而那已是翻译过的文案（2026-11-29：这类失败一天 6 次，每次整轮作废）。
+           */
+          transport?: true;
       };
 
 /** 停摆看门狗的时段（`first` / `stream` / `tool`；三段的判据与时长各不同） */
