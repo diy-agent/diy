@@ -12,7 +12,7 @@ import * as React from 'react';
 import type { JournalLineView, UnitArtifact, UnitDetailView, UnitRawView } from '@diy-agent/chat-transport-rpc';
 import { jumpToMessage } from '../askJump';
 import { useUnitDetail } from '../useUnitDetail';
-import { useUnitArtifacts } from '../useUnitArtifacts';
+import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitRaw } from '../useUnitRaw';
 import { unitStatusMeta } from './unitStatus';
 
@@ -102,7 +102,10 @@ export function UnitNeedDetail({
     const [source, setSource] = React.useState(initialSource);
     const { detail, error } = useUnitDetail(roomId, unitId);
     const { raw, error: rawError } = useUnitRaw(roomId, unitId, source);
-    const { rows: artifacts } = useUnitArtifacts(roomId, unitId);
+    // 只拿自己的那几条；任务级（unitId = ''）在这里只报个数，不重复铺（2026-11-29 用户报「每个 goal 里都有一样的产物」）
+    const { rows: allArtifacts } = useRoomArtifacts(roomId);
+    const artifacts = allArtifacts.filter((artifact) => artifact.unitId === unitId);
+    const roomLevelCount = allArtifacts.filter((artifact) => artifact.unitId === '').length;
 
     const need = detail?.need ?? null;
 
@@ -205,15 +208,18 @@ export function UnitNeedDetail({
                                                     已失效
                                                 </span>
                                             )}
-                                            {artifact.unitId === '' && (
-                                                <span className="shrink-0 text-[10px] text-muted-foreground/70">
-                                                    任务级
-                                                </span>
-                                            )}
                                         </li>
                                     ))}
                                 </ul>
                             </Block>
+                        )}
+
+                        {/* 任务级产物只在**一处**出现（「目标」页顶部），这里给个指路就行 ——
+                            2026-11-29 用户报「每个 goal 里都有一样的产物」，就是把它抄进了每一条。 */}
+                        {roomLevelCount > 0 && (
+                            <div className="text-[10px] text-muted-foreground">
+                                另有 {roomLevelCount} 条任务级产物（整个任务共用）—— 在「目标」页顶部「产物」里看
+                            </div>
                         )}
 
                         {detail.children.length > 0 && (
@@ -294,8 +300,8 @@ export function UnitNeedDetail({
 /** 一个示例需求的全貌（给 tab 之外的场景留同一份渲染，避免两处各拼一遍） */
 export type { UnitDetailView };
 
-/** 产物种类的一个字标签（列表里宽度固定，免得标题随种类左右跳） */
-function kindLabel(kind: UnitArtifact['kind']): string {
+/** 产物种类的一个字标签（列表里宽度固定，免得标题随种类左右跳；目标页也用它） */
+export function kindLabel(kind: UnitArtifact['kind']): string {
     switch (kind) {
         case 'service':
             return '服务';

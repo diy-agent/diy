@@ -5,6 +5,11 @@ updated: 2026-10-23
 
 ## bin-diy
 
+> **diy1 已停止启动（2026-11-29 用户裁）**：`apps/diy-app` 不再参与装依赖 / 类型检查 / 测试 /
+> link（已从 workspaces 与 tsconfig.all 里摘掉），源码留在仓里只作参考。本节与下面几条 `~/.diy`
+> 口径都是 diy1 的历史事实，**不是现役入口** —— 现役是 diy2（`diy2` / `./diy.sh`，数据根 `~/.diy2`
+> 与 `run/<app>/<label>`）。
+
 `bin/diy`（发布）→ `node build/prod/cli/index.js`；注入 `DIY_HOME=~/.diy`、`DIY_CLI=$0`、`DIY_ENV=production`
 
 （见 ba99d638:pkgs.ts/diy-app/AGENTS.md:48）

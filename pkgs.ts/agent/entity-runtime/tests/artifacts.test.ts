@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { artifactLabel, detectArtifacts } from '../src/artifacts';
 import { openStore } from '../src/db';
+import { workArtifactTool } from '../src/tools/artifacts';
 
 /** 建任务的最小输入（字段与 store.saveTask 的 TaskInput 一致） */
 function task(id: string) {
@@ -139,5 +140,123 @@ describe('落库 + 归属', () => {
         store.appendItem('task-c', item('u-3', 1_700_000_000_002));
         store.appendItem('task-c', item('u-4', 1_700_000_000_003));
         expect(store.listArtifacts('task-c')).toHaveLength(1);
+    });
+
+    it('按需求查时**不**附上任务级（任务级只在任务概览出现一次）', () => {
+        // 2026-11-29 用户报：每个 goal 的详情里都有一样的产物 —— 因为按需求查时把
+        // 房间级（unit_id = ''）的那些也带上了。共用 ≠ 复制。
+        const store = openStore(':memory:');
+        store.saveTask(task('task-d'));
+        store.saveUnit(unit('task-d', 'goal-1', null));
+        const push = (id: string, text: string, at: number): void =>
+            void store.appendItem('task-d', {
+                id,
+                seq: 0,
+                order: 1,
+                turn: 1,
+                turnId: `turn-${id}`,
+                at,
+                status: 'done',
+                author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
+                type: 'chat',
+                data: { text },
+            } as never);
+
+        push('u-5', '任务文档：docs/plans/task.md', 1); // 没有 doing → 任务级
+        store.saveUnit(unit('task-d', 'goal-1', null, 'doing'));
+        push('u-6', 'lab http://127.0.0.1:7000/', 2); // doing → 挂到 goal-1
+
+        expect(store.listArtifacts('task-d')).toHaveLength(2);
+        const own = store.listArtifacts('task-d', 'goal-1');
+        expect(own).toHaveLength(1);
+        expect(own[0]?.unitId).toBe('goal-1');
+    });
+});
+
+describe('显式维护（artifact 工具的三个动作）', () => {
+    const setup = () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-e'));
+        store.saveUnit(unit('task-e', 'goal-1', null));
+        return store;
+    };
+
+    it('attach：可指定归属与种类，同地址再来一次就地更新（不新增行）', () => {
+        const store = setup();
+        const first = store.attachArtifact('task-e', {
+            url: 'http://127.0.0.1:7000/lab',
+            kind: 'service',
+            unitId: 'goal-1',
+        });
+        expect(first.unitId).toBe('goal-1');
+        expect(first.kind).toBe('service');
+
+        // 同一地址改归属 → 还是同一行
+        store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/lab', unitId: 'goal-1', label: 'demo lab' });
+        const rows = store.listArtifacts('task-e');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.label).toBe('demo lab');
+    });
+
+    it('update：换地址后旧地址不再存在，新地址顶着同样的归属', () => {
+        const store = setup();
+        store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/', unitId: 'goal-1' });
+        expect(
+            store.updateArtifact('task-e', { url: 'http://127.0.0.1:7000/', newUrl: 'http://127.0.0.1:7100/' }),
+        ).toBe(true);
+
+        const rows = store.listArtifacts('task-e', 'goal-1');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.url).toBe('http://127.0.0.1:7100/');
+        expect(
+            store.updateArtifact('task-e', { url: 'http://127.0.0.1:7000/', newUrl: 'http://127.0.0.1:7200/' }),
+        ).toBe(false);
+    });
+
+    it('update status=gone：记录还在，只是标成失效（能查历史）', () => {
+        const store = setup();
+        store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/x' });
+        store.updateArtifact('task-e', { url: 'http://127.0.0.1:7000/x', status: 'gone' });
+        const rows = store.listArtifacts('task-e');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.status).toBe('gone');
+    });
+
+    it('drop：认错了才删，删完 => 空', () => {
+        const store = setup();
+        store.attachArtifact('task-e', { url: 'docs/plans/wrong.md' });
+        expect(store.dropArtifact('task-e', 'docs/plans/wrong.md')).toBe(true);
+        expect(store.listArtifacts('task-e')).toHaveLength(0);
+        expect(store.dropArtifact('task-e', 'docs/plans/wrong.md')).toBe(false);
+    });
+});
+
+describe('work_artifact（工作产物：模型的那条出口）', () => {
+    const setup = () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-f'));
+        const tool = workArtifactTool({ store, roomId: 'task-f' });
+        return { store, tool };
+    };
+
+    it('attach 不传 unit = 任务级，并说明清楚（模型据此核对）', async () => {
+        const { store, tool } = setup();
+        const out = (await tool.execute?.({ action: 'attach', url: 'http://127.0.0.1:7000/' }, {
+            toolCallId: 'c1',
+            messages: [],
+        } as never)) as { ok: boolean; note?: string };
+        expect(out.ok).toBe(true);
+        expect(out.note).toContain('任务级');
+        expect(store.listArtifacts('task-f')).toHaveLength(1);
+    });
+
+    it('update 找不到这条就明确报错（而不是假装改好了）', async () => {
+        const { tool } = setup();
+        const out = (await tool.execute?.({ action: 'update', url: 'http://127.0.0.1:9999/', status: 'gone' }, {
+            toolCallId: 'c2',
+            messages: [],
+        } as never)) as { ok: boolean; error?: string };
+        expect(out.ok).toBe(false);
+        expect(out.error).toContain('没有地址');
     });
 });

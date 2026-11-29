@@ -18,7 +18,6 @@
 
 import {
     AlertTriangle,
-    ChevronDown,
     Hourglass,
     Loader2,
     Paperclip,
@@ -96,7 +95,7 @@ import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
 import { useMentionCandidates } from '../../mentions';
 import { actions, conversationOf, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
-import { plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
+import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 
 const TOOL_STATUS = { running: 'running', ok: 'ok', error: 'error' } as const;
 
@@ -215,40 +214,49 @@ function stringify(value: unknown): string {
     }
 }
 
-function ToolGroup({ tools, live, roomId }: { tools: Array<TimelinePart & { kind: 'tool' }>; live?: boolean; roomId?: string }) {
-    const [open, setOpen] = React.useState(false);
-    if (tools.length === 1) {
-        const tool = tools[0]!;
-        return <ToolRow tool={tool} live={live === true} roomId={roomId} />;
-    }
-    // 官方 ai-elements 的 Chain of Thought 形状：`TraceCollapsible` 的 trigger 是一行摘要
-    // （"Researched in 3 steps"），展开体是同样用 `Trace` 排的一串 `TraceLine`。
-    // 我们原先自己写了个 Button + ChevronDown + div —— 同一个东西，但 aria-expanded /
-    // 键盘 / 动画都要各维护一份（2026-11-27 用户提「ai 组件利用不足」）。
+/**
+ * 一轮回复的「过程」：中间叙述文本 + 全部工具调用，收进一个官方 Trace 折叠组。
+ *
+ * 这是对话碎片化的正解（2026-11-29，参照官方 shadcn v4
+ * `apps/v4/examples/aria/chain-of-thought-demo.tsx`）：agent 边想边跑，「说一句 + 跑一个工具」
+ * 反复，老渲染下每次工具各自成块、文本又独立成段 = 一片碎片。这里把整段过程收进一个可
+ * 折叠的 Trace（摘要一行「执行了 N 步」），展开才看每步；末尾答复由外层单独露出。
+ * 分组规则在 `shared.ts` 的 `displayOf`（纯函数 + 单测），这里只负责画。
+ */
+function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roomId?: string }) {
+    // 跑的时候默认展开（让人看到正在做什么），答完自动收起；用户一旦手动点过就以手动为准。
+    const [userOpen, setUserOpen] = React.useState<boolean | undefined>(undefined);
+    const open = userOpen ?? live === true;
+    const tools = runs.flatMap((run) => (run.kind === 'tool' ? run.tools : []));
     const running = live ? tools.filter((tool) => TOOL_STATUS[tool.state] === 'running').length : 0;
     const failed = tools.filter((tool) => TOOL_STATUS[tool.state] === 'error').length;
+    // 摘要说清发生了多少、「几步」按工具调用数算（中间文本不算一步，它就是过程本身）。
+    const steps = tools.length;
     const summary =
         running > 0
-            ? `正在执行 ${tools.length} 次工具调用`
+            ? `正在执行 ${steps} 步…`
             : failed > 0
-              ? `${tools.length} 次工具调用（${failed} 次失败）`
-              : `${tools.length} 次工具调用`;
+              ? `执行了 ${steps} 步（${failed} 步失败）`
+              : `执行了 ${steps} 步`;
     return (
         <Trace className="my-1">
-            <TraceCollapsible open={open} onOpenChange={setOpen}>
+            <TraceCollapsible open={open} onOpenChange={setUserOpen}>
                 <TraceCollapsibleTrigger>
                     <TraceLine status={running > 0 ? 'running' : failed > 0 ? 'error' : undefined}>
-                        <TraceIcon>
-                            <ChevronDown className={`size-3 transition-transform ${open ? '' : '-rotate-90'}`} />
-                        </TraceIcon>
                         <TraceTitle>{summary}</TraceTitle>
                     </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
-                    <div className="mt-1 border-l border-border pl-3">
-                        {tools.map((tool) => (
-                            <ToolRow key={tool.id} tool={tool} live={live === true} roomId={roomId} />
-                        ))}
+                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-3">
+                        {runs.map((run, index) =>
+                            run.kind === 'text' ? (
+                                <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />
+                            ) : run.kind === 'tool' ? (
+                                run.tools.map((tool) => (
+                                    <ToolRow key={tool.id} tool={tool} live={live === true} roomId={roomId} />
+                                ))
+                            ) : null,
+                        )}
                     </div>
                 </TraceCollapsibleContent>
             </TraceCollapsible>
@@ -368,33 +376,35 @@ function ErrorBox({ text }: { text: string }) {
 
 /** 一个 assistant 条目内部的块（正文 / 工具组 / 提问卡 / 失败） */
 function RunsView({ runs, roomId, live }: { runs: Run[]; roomId: string; live?: boolean }) {
+    // 一轮回复按 displayOf 切成「过程折叠组 / 答复正文 / 提问 / 失败」：
+    // 过程（中间叙述 + 全部工具）收进一个 Trace 折叠组，避免「说一句 + 跑一个工具」碎成一片。
     return (
         <>
-            {runs.map((run, index) => {
-                if (run.kind === 'error') return <ErrorBox key={`e${index}`} text={run.message} />;
-                if (run.kind === 'ask')
+            {displayOf(runs).map((block, index) => {
+                if (block.kind === 'error') return <ErrorBox key={`e${index}`} text={block.message} />;
+                if (block.kind === 'ask')
                     return (
                         <AskCard
                             key={`a${index}`}
                             roomId={roomId}
-                            request={run.part.request}
-                            {...(run.part.answer === undefined &&
-                            run.part.cancelled !== true &&
-                            run.part.expired !== true
+                            request={block.part.request}
+                            {...(block.part.answer === undefined &&
+                            block.part.cancelled !== true &&
+                            block.part.expired !== true
                                 ? {}
                                 : {
                                       resolved: {
-                                          ...(run.part.answer === undefined ? {} : { answer: run.part.answer }),
-                                          ...(run.part.cancelled === true ? { cancelled: true } : {}),
-                                          ...(run.part.expired === true ? { expired: true } : {}),
-                                          ...(run.part.reason === undefined ? {} : { reason: run.part.reason }),
+                                          ...(block.part.answer === undefined ? {} : { answer: block.part.answer }),
+                                          ...(block.part.cancelled === true ? { cancelled: true } : {}),
+                                          ...(block.part.expired === true ? { expired: true } : {}),
+                                          ...(block.part.reason === undefined ? {} : { reason: block.part.reason }),
                                       },
                                   })}
                         />
                     );
-                if (run.kind === 'text')
-                    return <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />;
-                return <ToolGroup key={`c${index}`} tools={run.tools} live={live === true} roomId={roomId} />;
+                if (block.kind === 'text')
+                    return <Markdown key={`t${index}`} text={block.text} onLinkClick={openLinkInNewWindow} />;
+                return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} roomId={roomId} />;
             })}
         </>
     );

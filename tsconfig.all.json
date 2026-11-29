@@ -65,9 +65,6 @@
       "path": "pkgs.ts/ui/workbench-ui"
     },
     {
-      "path": "apps/diy-app"
-    },
-    {
       "path": "pkgs.ts/ui/workbench-plugin"
     },
     {

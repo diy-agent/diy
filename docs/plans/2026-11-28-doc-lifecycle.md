@@ -69,19 +69,16 @@
 |---|---|
 | 任务 | 45 |
 
-采集：2026-11-29 15:19 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from tasks`
+采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from tasks`
 <!-- /stats:tasks -->
 
-<!-- stats:bot-profiles -->
+<!-- stats:session-state -->
 | 指标 | 值 |
 |---|---|
-| bot 模板（bot_profiles） | 7 |
+| 会话快照（行 / 实体） | 会话快照已迁到 `<home>/sessions/*.jsonl`（`session_state` 表已退役） |
 
-采集：2026-11-29 15:19 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from bot_profiles`
-<!-- /stats:bot-profiles -->
-
-（示例原本用 `stats:session-state`；那张表已在 `024-session-storage` 里迁成
-`sessions/<room>__<bot>.jsonl` 并 DROP，所以换成一个仍在的表 —— 示例跟着库走，否则它自己就会过期。）
+采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as rows, count(distinct entity_id) as entities from session_state`
+<!-- /stats:session-state -->
 
 **为什么必须带查询而不是只带数字**：数字是某一刻的快照，查询是可重算的事实。事故里那三个数之所以错，
 就是因为只留下了数字、没留下它是从哪张表哪一刻取的 —— 后来谁也没法判断它还成不成立。
@@ -94,7 +91,7 @@
 |---|---|
 | 房间（rooms_v0） | 24 |
 
-采集：2026-11-29 15:19 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from rooms_v0`
+采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from rooms_v0`
 <!-- /stats:rooms-v0 -->
 
 <!-- stats:rooms-with-entries -->
@@ -102,7 +99,7 @@
 |---|---|
 | 有聊天记录的房 | 43 |
 
-采集：2026-11-29 15:19 · 库 `~/.diy2/diy2.db` · 查询 `select count(distinct entity_id) as n from room_entries`
+采集：2026-11-29 16:14 · 库 `~/.diy2/diy2.db` · 查询 `select count(distinct entity_id) as n from room_entries`
 <!-- /stats:rooms-with-entries -->
 
 ## 五、落地
