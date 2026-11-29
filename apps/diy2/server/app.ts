@@ -58,7 +58,11 @@ import {
 import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { METHOD_DESC, diy2Api } from '@diy-agent/protocol';
-import { refreshSnapshot as pullModelsSnapshot, runtimeSnapshotAge, startSnapshotRefresh } from '@diy-agent/models-dev-snapshot';
+import {
+    refreshSnapshot as pullModelsSnapshot,
+    runtimeSnapshotAge,
+    startSnapshotRefresh,
+} from '@diy-agent/models-dev-snapshot';
 import { botOfProfile, botStateOf, membersOfType, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
@@ -349,7 +353,8 @@ function actorOf(spec: Room): RoomActor {
             spec,
             store,
             // 房间向所有角色要身份：成员名单里只有该类型的角色，多给无害（members 按 spec 过滤）
-            bots: () => store.listBotProfiles().map((role) => botOfProfile(role, store.getBotProfileDefaults(role.type))),
+            bots: () =>
+                store.listBotProfiles().map((role) => botOfProfile(role, store.getBotProfileDefaults(role.type))),
             emit: (event) => {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
@@ -450,13 +455,19 @@ function roomTitleOf(room: Room): string {
     return typeof name === 'string' && name !== '' ? name : room.id;
 }
 
-// ─── 种子：bot 落 sqlite；项目/任务先在内存 ────────────────────────
+// ─── 启动装配：角色兜底 + 把库里的房间实例化 ────────────────────
 
 /**
- * 种子：角色进 `bot_roles`；示例容器（两个项目 + 一个任务）只在**全新数据根**里建。
+ * 启动装配（沿用 `seed` 这个名字与打点前缀）。
  *
- * 角色是类型级的，所以这里只建「每类默认席位」，不建「每容器一个 bot」——
- * 老库的 35 个 bot 已由 db.ts 的 migrateBots 折成角色，不会走到这里。
+ * **不种任何示例容器**：以前这里写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量，
+ * 注释说「只在全新数据根里建」，实现却无条件把三个房间 `saveRoom` 回去 —— 用户删掉的
+ * 示例房间重启就复活。示例数据属于开发材料，住 `./sha.sh seed`（`scripts/seed-diy2-sample.mts`），
+ * 启动路径只认库。
+ *
+ * 角色仍然是类型级的：这里保留「全新库给三类默认人格」与「某类角色被删光就补一个」两项。
+ * 后者是兜底而不是示例：类型级角色为空 ⇒ 那类房间零成员 ⇒ 派生不出人、发消息没人应答。
+ * 不建「每容器一个 bot」—— 老库的 35 个 bot 已由 db.ts 的 migrateBots 折成角色。
  */
 async function seed(): Promise<void> {
     if (timed('seed.listProfiles', () => store.listBotProfiles(), 20).length === 0) {
@@ -473,62 +484,32 @@ async function seed(): Promise<void> {
         });
     }
 
-    const specs: Room[] = [
-        {
-            id: 'proj:diy',
-            type: 'project',
-            data: { name: 'diy', dir: '~/git/diy/diy' },
-            members: membersOf('project'),
-        },
-        {
-            id: 'proj:cops',
-            type: 'project',
-            data: { name: 'cops', dir: '~/git/cops' },
-            members: membersOf('project'),
-        },
-        {
-            id: 'task:t-001',
-            type: 'task',
-            data: { title: '任务树与多会话', dir: '~/git/diy/diy', projectId: 'proj:diy', status: 'open' },
-            members: membersOf('task'),
-        },
-    ];
+    // `listRooms` 只取一次：原先为「修孤儿类型」和「实例化」各读了一遍（同一份数据，两次全表）。
+    const rooms = timed('seed.listRooms', () => store.listRooms(), 20);
 
     // 先修一遍孤儿类型：某个类型的角色被删光（手改库 / 老库迁进来的自定义类型）时，
     // 那类房间会零成员 —— 派生不出人，发消息没人应答。补一个默认角色把它救回来。
-    for (const room of store.listRooms()) {
+    for (const room of rooms) {
         if (membersOf(room.type).length === 0) newRole({ type: room.type, name: `${room.type} 助手` });
     }
 
-    // 1) 落库的容器优先：运行时新建的项目/任务，重启后原样回来
-    for (const room of timed('seed.listRooms', () => store.listRooms(), 20)) {
-        // 成员是派生的，库里的 room_members 只是历史（实体级覆盖留到以后）
-        const derived = membersOf(room.type);
-        const index = specs.findIndex((spec) => spec.id === room.id);
-        if (index >= 0) {
-            const seedSpec = specs[index]!;
-            specs[index] = {
-                ...seedSpec,
-                ...room,
-                data: { ...seedSpec.data, ...room.data },
-                members: derived,
-            };
-        } else {
-            specs.push({ ...room, members: derived });
-        }
-    }
-
-    for (const spec of specs) {
+    for (const room of rooms) {
+        // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
+        const spec: Room = { ...room, members: membersOf(room.type) };
         // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
         // 房间数有限（十几个），label 带 id 不会造成高基数。
-        timed(`seed.room[${spec.id}]`, () => {
-            store.saveRoom(spec);
-            // room_members 不是成员真源（成员是派生的），但它会被读：老库里留着「每个容器一个
-            // bot」的陈旧行，指向已被合并掉的 id。启动时用派生结果盖写一遍，让这张表与派生一致。
-            store.setMembers(spec.id, spec.members);
-            // 构造 RoomActor：建 RoomLog 并读该房间历史，是每个房间的主要开销
-            actorOf(spec);
-        }, 20);
+        timed(
+            `seed.room[${spec.id}]`,
+            () => {
+                // `saveRoom` 不在这里做了：`actorOf` 新建 actor 时会自己写一次（同一份数据，不写两遍）。
+                // room_members 不是成员真源（成员是派生的），但它会被读：老库里留着「每个容器一个
+                // bot」的陈旧行，指向已被合并掉的 id。启动时用派生结果盖写一遍，让这张表与派生一致。
+                store.setMembers(spec.id, spec.members);
+                // 构造 RoomActor：建 RoomLog 并读该房间历史，是每个房间的主要开销
+                actorOf(spec);
+            },
+            20,
+        );
         // 这里**不再**调 `actorOf(spec).recover()`（2026-11-29）：`recover()` 一进就 `await post()`
         // → 立刻发 LLM 请求，并不是「只把待投递排上」。它在装配期点火，等于把 ##554 的
         // 「门先打开、重活后做」反过来，而且绕过了续跑开关（`--resume off`）。
@@ -726,7 +707,9 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
     // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 roomId / botId，绝不进指标。
     // 用 finish 而不是 try/finally：SSE 是长连接，只有 finish 才是「真的答完了」。
     const started = performance.now();
-    res.once('finish', () => recordHttpRequest(httpRouteOf(url.pathname), res.statusCode, (performance.now() - started) / 1000));
+    res.once('finish', () =>
+        recordHttpRequest(httpRouteOf(url.pathname), res.statusCode, (performance.now() - started) / 1000),
+    );
 
     try {
         // GET /api/info —— 实例自报身份（探活判据：`app` + `home`）。端口/pid 都是缓存，
@@ -948,22 +931,24 @@ export async function createDiy2App(opts: {
 
     // 作业账本要在 `seed()` / 首个房间之前建好：`actorOf` 装配工具时要用它。
     // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
-    jobs = bootStage('jobs', () => createJobRegistry({
-        rootDir: join(config.home, 'log', 'job', 'runs'),
-        // 作业起停也要推活动：作业不属于任何房间流，标题栏那颗「作业 N」靠它亮
-        onChange: () => broadcastActivity(),
-        // 房间已删 / 成员已退 → 回报 false：账本把结局记成 `delivered:false`（盘上 `done.json`
-        // 的 `notified:false`），全局面板据此标「结局无人接」。用 `?.` 静默丢弃等于让这条活跑完
-        // 之后没人知道 —— 那正是用户报的「逃逸」之一。
-        onDone: (event, owner) => {
-            const actor = rooms.get(owner.roomId);
-            if (actor === undefined) {
-                console.warn(`[job] 结束通知无人接：房间 ${owner.roomId} 已不存在（run ${event.run.id}）`);
-                return false;
-            }
-            return actor.notifyJobDone(owner, event);
-        },
-    }));
+    jobs = bootStage('jobs', () =>
+        createJobRegistry({
+            rootDir: join(config.home, 'log', 'job', 'runs'),
+            // 作业起停也要推活动：作业不属于任何房间流，标题栏那颗「作业 N」靠它亮
+            onChange: () => broadcastActivity(),
+            // 房间已删 / 成员已退 → 回报 false：账本把结局记成 `delivered:false`（盘上 `done.json`
+            // 的 `notified:false`），全局面板据此标「结局无人接」。用 `?.` 静默丢弃等于让这条活跑完
+            // 之后没人知道 —— 那正是用户报的「逃逸」之一。
+            onDone: (event, owner) => {
+                const actor = rooms.get(owner.roomId);
+                if (actor === undefined) {
+                    console.warn(`[job] 结束通知无人接：房间 ${owner.roomId} 已不存在（run ${event.run.id}）`);
+                    return false;
+                }
+                return actor.notifyJobDone(owner, event);
+            },
+        }),
+    );
 
     await bootStageAsync('seed', seed);
 
@@ -1227,12 +1212,14 @@ export async function createDiy2App(opts: {
                         });
                         if (targets.length === 0) continue;
                         started.push({ roomId, botIds: targets });
-                        void actor.say({ text: RETRY_TEXT, author: HUMAN, recipients: targets }).catch((error: unknown) => {
-                            broadcast(roomId, {
-                                kind: 'error',
-                                message: error instanceof Error ? error.message : String(error),
+                        void actor
+                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: targets })
+                            .catch((error: unknown) => {
+                                broadcast(roomId, {
+                                    kind: 'error',
+                                    message: error instanceof Error ? error.message : String(error),
+                                });
                             });
-                        });
                     }
                     return { started, skipped };
                 },
@@ -1477,9 +1464,7 @@ export async function createDiy2App(opts: {
                         ...(args['spec'] === undefined
                             ? {}
                             : { spec: args['spec'] as { id?: string; npm?: string; api?: string } }),
-                        ...(args['models'] === undefined
-                            ? {}
-                            : { models: args['models'] as Record<string, never> }),
+                        ...(args['models'] === undefined ? {} : { models: args['models'] as Record<string, never> }),
                         ...(args['filter'] === undefined
                             ? {}
                             : {
@@ -1515,7 +1500,12 @@ export async function createDiy2App(opts: {
                 },
                 renameAccount: async ({ input }) => {
                     const args = argsOf(input);
-                    relabelAccount(config.home, textArg(args, 'providerId'), textArg(args, 'from'), textArg(args, 'to'));
+                    relabelAccount(
+                        config.home,
+                        textArg(args, 'providerId'),
+                        textArg(args, 'from'),
+                        textArg(args, 'to'),
+                    );
                     return modelConfigView();
                 },
                 removeAccount: async ({ input }) => {

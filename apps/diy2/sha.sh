@@ -100,6 +100,11 @@ sha.def "start" \
   --opt "--open:bool:就绪后打开浏览器" \
   --desc "真生产：= diy2 web（~/.diy2、端口 5192）"
 
+sha.def "seed" \
+  --opt "--home:string:数据根（缺省 run/diy2/lab）" \
+  --opt "--force:bool:示例容器已存在时也覆盖它的 data（默认不动）" \
+  --desc "种示例容器进开发数据根（proj:diy / proj:cops / task:t-001；幂等）—— 启动路径不种任何示例"
+
 sha.def "stop" \
   --opt "--home:string:只停这个数据根的实例" \
   --opt "--all:bool:停本机全部 diy2 实例" \
@@ -254,6 +259,20 @@ dev() {
 
 # lab = dev（`./sha.sh lab --app diy2` 从根入口进来时走这里）
 lab() { dev "$@"; }
+
+# seed：示例数据只在**这里**种（2026-11-29 用户裁）。
+#
+# 启动路径（server/app.ts 的 seed()）只认库、不种任何容器 —— 要示例就显式跑这条。
+# 实现是 scripts/seed-diy2-sample.mts（tsx 直跑源码，不依赖 build 产物：新 worktree 里
+# 刚 create 完也能种）。幂等：已存在的容器不动，重复跑 = 无副作用。
+seed() {
+  local home force
+  sha.parse "$@" || return $?
+  local data_home="${home:-$(_run_home lab)}"
+  local -a args=(--home "$data_home")
+  if ((force)); then args+=(--force); fi
+  run npx tsx "$REPO_ROOT/scripts/seed-diy2-sample.mts" "${args[@]}"
+}
 
 ####################################################################################
 # 迁移页（就是主 app，库没迁完时它会自己停在那一屏）

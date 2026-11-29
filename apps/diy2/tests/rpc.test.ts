@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
+import { seedSampleRooms } from '../server/sample-rooms';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';
@@ -26,6 +27,11 @@ let rpcUrl = '';
 
 beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'diy2-rpc-'));
+    // 示例房间是 fixture：启动路径不再种（2026-11-29），测试自己种 —— 与 `./sha.sh seed` 同一份实现。
+    // 种完就关掉这条连接，交给 createDiy2App 自己开（两个 DatabaseSync 同时写会撞 BUSY）。
+    const fixture = openStore(join(home, 'diy2.db'));
+    seedSampleRooms(fixture);
+    fixture.db.close();
     app = await createDiy2App({
         config: await resolveConfig({ moduleDir, mode: 'development', overrides: { home } }),
         webDir: null,
