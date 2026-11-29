@@ -76,12 +76,26 @@
   .tag{font-size:10.5px;color:var(--mf2);border:1px solid var(--border);border-radius:5px;padding:0 4px;white-space:nowrap}
 
   /* 点阵 */
-  .matrix{display:flex;gap:3px;flex-wrap:wrap}
-  .cell{width:16px;height:16px;border-radius:4px;cursor:pointer;border:1px solid transparent}
+  .matrix{display:flex;gap:4px;flex-wrap:wrap}
+  .cell{width:22px;height:22px;border-radius:5px;cursor:pointer;border:1px solid transparent;
+    display:grid;place-items:center;font:600 10.5px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
   .cell:hover{border-color:#fff8}
   .cell.ask{background:var(--sky)} .cell.att{background:var(--rose)} .cell.run{background:var(--emerald)}
-  .cell.unr{background:var(--blue)} .cell.idle{background:#3f3f46}
+  .cell.unr{background:var(--blue)} .cell.idle{background:#3f3f46;color:#a1a1aa}
   .cell.cur{outline:2px solid #fff;outline-offset:1px}
+  .cell .zero{opacity:.45;font-size:9px}
+
+  /* 状态图标 + 数字（C2） */
+  .stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .stat{display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:2px 6px;border-radius:7px}
+  .stat:hover{background:#1f1f24}
+  .stat.on{background:#1f1f24;outline:1px solid var(--border)}
+  .stat .icon{font-size:11px;line-height:1}
+  .stat .badge{min-width:16px;height:16px;padding:0 4px;border-radius:999px;display:inline-grid;place-items:center;
+    font:600 10px/1 ui-monospace,Menlo,monospace;color:#0b0b0d}
+  .stat .badge.ask{background:var(--sky)} .stat .badge.att{background:var(--rose)}
+  .stat .badge.run{background:var(--emerald)} .stat .badge.unr{background:var(--blue)}
+  .stat .badge.zero{background:#3f3f46;color:#a1a1aa}
 
   /* chip 带 */
   .strip{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;min-width:0}
@@ -193,7 +207,12 @@
     <div class="tbar" style="height:auto;padding:6px 8px;flex-direction:column;align-items:flex-start;gap:6px">
       <div class="end" id="cBar" style="width:100%"></div>
       <div class="matrix" id="cMatrix"></div>
+      <div style="display:flex;align-items:center;gap:8px;margin-top:2px">
+        <span class="muted" style="font-size:11px">或者只要数字：</span>
+        <div class="stats" id="c2Stats"></div>
+      </div>
     </div>
+    <div class="list" id="c2List" style="display:none"></div>
     <div class="meta">
       <div><b>回答什么问题</b><p>「整台实例的体温：红的多不多、都在哪一片」</p></div>
       <div><b>适用量级</b><p>≤ 40 格清晰；更多要聚合（<code>+N</code>）</p></div>
@@ -273,14 +292,23 @@ function makeRooms(n){
     const r = {
       id: kind === 'proj' ? (i === 2 ? 'proj:cops' : 'proj:diy') : `task:01a21fbc-${String(i).padStart(4,'0')}`,
       name, kind,
-      state: 'idle', ask: '', err: '', unread: 0, queued: 0, failed: 0, minutes: 12 + i * 7,
+      state: 'idle', ask: '', err: '', unread: 0, queued: 0, minutes: 12 + i * 7,
       bots: 1 + (i % 3),
+      // 每个状态各有多少（房间内）：点阵格子上显示的就是主状态的那个数
+      counts: { asking: 0, attention: 0, running: 0, unread: 0 },
     };
     if (i === 0) { r.state = 'asking'; r.ask = ASKS[0]; r.queued = 1; }
     else if (i === 1) { r.state = 'attention'; r.err = ERRS[0]; }
     else if (i % 7 === 3) { r.state = 'running'; r.queued = i % 3 === 0 ? 2 : 0; }
     else if (i % 9 === 5) { r.state = 'unread'; r.unread = 1 + (i % 5); }
     else if (i % 5 === 4) { r.state = 'running'; }
+    // 每种状态的具体条数（同一房间可以同时有：3 个席位在跑 + 2 条未读）
+    r.counts = {
+      asking: r.state === 'asking' ? 1 + (i % 2) : 0,
+      attention: r.state === 'attention' ? 1 + (i % 2) : 0,
+      running: r.state === 'running' ? 1 + (i % 3) : 0,
+      unread: r.unread,
+    };
     if (i % 8 === 6) r.failed = 1;
     out.push(r);
   }
@@ -368,10 +396,62 @@ function renderC(){
   const rest = sorted.length - shown.length;
   bar.innerHTML = `<span class="btn muted" style="pointer-events:none">${shown.filter(r=>r.state==='asking').length ? `${dot({state:'asking'})}等你 ${shown.filter(r=>r.state==='asking').length} ` : ''}${shown.filter(r=>r.state==='attention').length ? `${dot({state:'attention'})}出错 ${shown.filter(r=>r.state==='attention').length} ` : ''}${shown.filter(r=>r.state==='running').length ? `${dot({state:'running'})}在跑 ${shown.filter(r=>r.state==='running').length}` : ''}</span>`
     + (rest > 0 ? `<span class="muted num" style="font-size:11px">+${rest}</span>` : '');
-  matrix.innerHTML = shown.map((r) =>
-    `<span class="cell ${DOT[r.state]} ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}" title="${r.name} · ${TEXT[r.state]} · ${urlOf(r)}"></span>`
-  ).join('');
+  // 格子里写**该房间在主状态上的条数**（不是"有/无"）：一眼能看出「这屋 3 个席位在跑」
+  // 与「这屋 1 个」的区别 —— 纯色块只能表示状态，看不出量级。
+  matrix.innerHTML = shown.map((r) => {
+    const n = r.counts[r.state] ?? 0;
+    const label = n === 0 ? '<span class="zero">·</span>' : n > 9 ? '9+' : String(n);
+    const extra = ['asking','attention','running','unread']
+      .filter((k) => k !== r.state && (r.counts[k] ?? 0) > 0)
+      .map((k) => `${TEXT[k]} ${r.counts[k]}`)
+      .join(' · ');
+    return `<span class="cell ${DOT[r.state]} ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}"
+      title="${r.name} · ${TEXT[r.state]} ${n}${extra ? ' ｜ 另有 ' + extra : ''} · ${urlOf(r)}">${label}</span>`;
+  }).join('');
   bind(matrix);
+}
+
+// ── C2：状态图标 + 数字（只给数量，点开才是房间）────────────────
+const C2 = [
+  { key: 'asking', icon: '?', cls: 'ask', text: '等你回答' },
+  { key: 'attention', icon: '!', cls: 'att', text: '上一轮出错' },
+  { key: 'running', icon: '▶', cls: 'run', text: '在跑' },
+  { key: 'unread', icon: '●', cls: 'unr', text: '有未读' },
+];
+let c2Open = null;
+
+function renderC2(){
+  const stats = document.getElementById('c2Stats');
+  const list = document.getElementById('c2List');
+  stats.innerHTML = C2.map((item) => {
+    const n = ROOMS.filter((r) => r.state === item.key).length;
+    return `<span class="stat ${c2Open === item.key ? 'on' : ''}" data-c2="${item.key}"
+      title="${item.text}：${n} 个房间${n ? '（点开看是哪几个）' : ''}">
+      <span class="icon ${item.cls === 'ask' ? 'sky' : item.cls === 'att' ? 'rose' : item.cls === 'run' ? 'em' : 'blue'}">${item.icon}</span>
+      <span class="badge ${n === 0 ? 'zero' : item.cls}">${n}</span>
+    </span>`;
+  }).join('');
+
+  // 绑定**必须放在提前 return 之前**：否则第一次渲染（c2Open 还是 null）时一个处理器都不绑，
+  // 点了没反应 —— 这个坑自己在 demo 里踩了一次。
+  stats.querySelectorAll('[data-c2]').forEach((el) => {
+    el.addEventListener('click', () => {
+      c2Open = c2Open === el.dataset.c2 ? null : el.dataset.c2;
+      renderC2();
+    });
+  });
+  if (c2Open === null){ list.style.display = 'none'; list.innerHTML = ''; return; }
+  const rows = ROOMS.filter((r) => r.state === c2Open).sort(byUrgent);
+  list.style.display = '';
+  list.innerHTML = rows.length === 0
+    ? `<div class="row" style="cursor:default"><span class="say">这一类现在没有房间</span></div>`
+    : rows.map((r) => `
+      <div class="row ${r.id === CUR ? 'cur' : ''}" data-id="${r.id}" title="${urlOf(r)}">
+        ${dot(r)}<span class="nm">${r.name}</span>
+        <span class="say">${brief(r)}</span>
+        <span class="at">${r.state === 'idle' ? r.minutes + 'm' : ''}</span>
+      </div>`).join('');
+  bind(list);
 }
 
 // ── D：侧栏为主 ──────────────────────────────────────────────────
@@ -400,7 +480,7 @@ function renderD(){
 function render(){
   ROOMS = makeRooms(COUNT);
   if (!ROOMS.some((r) => r.id === CUR)) CUR = ROOMS[0].id;
-  renderA(); renderB(); renderC(); renderD();
+  renderA(); renderB(); renderC(); renderC2(); renderD();
 }
 
 document.getElementById('segCount').addEventListener('click', (e) => {
