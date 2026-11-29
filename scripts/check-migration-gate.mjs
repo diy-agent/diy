@@ -174,6 +174,28 @@ try {
 
         const started = await fetch(`${serverA.base}/api/migrate/start`, { method: 'POST' });
         check('POST start 被接受', started.status === 202, `got ${String(started.status)}`);
+
+        // 换 app 的空窗（2026-11-29 用户报的那个 bug）：
+        // 迁移跑完到真 app 装配好之间，`/api/migrate/state` 仍由迁移态回答。
+        // 这段时间**必须**报「已经迁完 + switching」，绝不能还是开始前的快照（26/27）——
+        // 页面据此会显示「开始迁移」，点了打在一个已迁完的库上（=「点了没反应」）。
+        let sawSwitching = false;
+        let stale = null;
+        for (let i = 0; i < 600; i++) {
+            const { body } = await getJson(`${serverA.base}/api/migrate/state`);
+            if (body?.mode !== 'migrate') break;
+            if (body.running === true) continue;
+            // 子进程已结束、真 app 还没换好
+            if (body.version?.applied !== body.version?.total) {
+                stale = body.version;
+                break;
+            }
+            if (body.switching === true) sawSwitching = true;
+            await sleep(100);
+        }
+        check('空窗里不返回陈旧快照', stale === null, `applied/total = ${JSON.stringify(stale)}`);
+        check('空窗里明确报 switching', sawSwitching, '迁移完成后到换 app 之间没出现过 switching=true');
+
         const ready = await waitMode(serverA.base, 'ready');
         check('迁完自动换成真 app', ready.mode === 'ready');
         check('主界面可访问', (await getJson(`${serverA.base}/`)).status === 200);

@@ -164,6 +164,17 @@ export async function createMigrateModeApp(opts: {
     const serveStatic = await createStaticHandler(opts.config.webDir ?? undefined);
     const clients = new Set<ServerResponse>();
     let running = false;
+    /** 子进程已经跑完（exit 0）：库是迁好的，只是真 app 还在装配 */
+    let finished = false;
+    /** 真 app 已装配完成（`onDone` 之后）—— 此后 `/api/migrate/state` 由真 app 回答 */
+    let swapped = false;
+    /**
+     * 迁移跑完那一刻的定态（迁完后现读一次，之后不再开库）。
+     *
+     * 为什么不再每次现读：换 app 可能要几十秒（大库 seed 几秒到几十秒），页面在此期间
+     * 每 400ms 问一次状态 —— 每次都 readOnly 开 147MB 的库，纯属白耗，还会跟装配期的写抢锁。
+     */
+    let finalSnapshot: Record<string, unknown> | null = null;
     /**
      * 迁移开始前拍一张状态快照。
      *
@@ -223,10 +234,25 @@ export async function createMigrateModeApp(opts: {
         });
         child.on('close', (code) => {
             running = false;
+            finished = code === 0;
+            if (finished) finalSnapshot = { mode: 'migrate', ...stateOf(dbPath), switching: true };
             broadcast({ kind: 'closed', code });
             if (code === 0) {
-                // 迁完了：入口去装配真 app，然后把这一页的客户端都叫去刷新
-                void opts.onDone().then(() => broadcast({ kind: 'ready', url: '/' }));
+                // 迁完了：入口去装配真 app（大库要几秒），然后把这一页的客户端都叫去刷新。
+                // 这段时间 `/api/migrate/state` 仍由这里回答 —— 所以必须明确报 `switching`，
+                // 否则页面会在「已经迁完」和「还没换好」之间反复刷新（2026-11-29 实测）。
+                void opts
+                    .onDone()
+                    .then(() => {
+                        swapped = true;
+                        broadcast({ kind: 'ready', url: '/' });
+                    })
+                    .catch((error: unknown) => {
+                        broadcast({
+                            kind: 'error',
+                            message: `迁移已完成，但装配主界面失败：${error instanceof Error ? error.message : String(error)}`,
+                        });
+                    });
             }
         });
     };
@@ -241,7 +267,13 @@ export async function createMigrateModeApp(opts: {
             }
 
             if (url.pathname === '/api/migrate/state') {
-                json(res, 200, running ? { ...snapshot, running: true } : snapshot);
+                // 跑的时候别开库（会和子进程的写事务抢锁），回开始前的快照；
+                // 不跑的时候**必须现读**：迁移刚结束那一下，快照里还是「26/27 待迁移」，
+                // 页面据此会重新显示「开始迁移」——点了却打在一个已经迁完的库上（2026-11-29 实测）。
+                const body = running
+                    ? { ...snapshot, running: true, switching: false }
+                    : (finalSnapshot ?? { mode: 'migrate', ...stateOf(dbPath), switching: finished && !swapped });
+                json(res, 200, body);
                 return;
             }
             if (url.pathname === '/api/migrate/events') {
