@@ -16,7 +16,7 @@ import {
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { z } from 'zod';
 
-import { friendlyError, isContextOverflow } from './errors';
+import { friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { maxOutputTokensOf, modelOf } from './providers';
@@ -405,6 +405,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         message: friendlyError(failure),
                         // 超窗是**可自愈**的事实，交给 session 去压缩重试（话术骗不了它）
                         ...(isContextOverflow(failure) ? { overflow: true as const } : {}),
+                        // 请求没送达（EPIPE 一类）：模型一个字没生成 ⇒ 可以安全重发
+                        ...(isTransportFailure(failure) ? { transport: true as const } : {}),
                     };
                     return;
                 }
@@ -429,6 +431,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             turnId,
             message: friendlyError(error),
             ...(isContextOverflow(error) ? { overflow: true as const } : {}),
+            ...(isTransportFailure(error) ? { transport: true as const } : {}),
         };
         return;
     } finally {

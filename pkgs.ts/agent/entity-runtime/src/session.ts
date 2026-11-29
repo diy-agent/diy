@@ -794,8 +794,24 @@ export class BotSession {
          */
         const MAX_STALL_RETRIES = 2;
         let stallRetries = 0;
-        /** 这次重试是为了什么（`overflow` 要压缩，`stall` 只退避） */
-        let retryCause: 'overflow' | 'stall' | undefined;
+        /**
+         * 传输失败重试（`run.failed.transport`：`EPIPE` / `ECONNRESET` 一类，请求根本没送达）。
+         *
+         * 为什么自己重试而不用 SDK 的：ai-sdk 的 `maxRetries` 确实会重试这种错（`handleFetchError`
+         * 把网络错标了 `isRetryable: true`），但它的重试循环**没有任何回调**（
+         * `retryWithExponentialBackoff` 只有 maxRetries / shouldRetry / getDelayInMs），
+         * 过程完全不可见、后果还被包成 `RetryError`：界面看不到「重试中」，日志也数不出第几次。
+         * 可见的那两个钩子（`onLanguageModelCallStart/End`）每次尝试会再触发一次，能数，
+         * 但那就变成了「让它重试、我们在旁边数」—— 不如直接自己重。
+         * dsh 也是自己重（`llm-retry`：TRANSPORT / TIMEOUT 进白名单，5 次退避）。
+         *
+         * 安全边界：只有「本次尝试一个字都没发出去」才重试（`attemptEmitted` 守卫）——
+         * `EPIPE` 停在该阶段，但若它发生在多步轮次的第 N 步、前面已经吐过字，就不能重发。
+         */
+        const MAX_TRANSPORT_RETRIES = 2;
+        let transportRetries = 0;
+        /** 这次重试是为了什么（`overflow` 要压缩，其余只退避） */
+        let retryCause: 'overflow' | 'stall' | 'transport' | undefined;
         try {
             const run = this.deps.run ?? runAgent;
             while (true) {
@@ -887,6 +903,18 @@ export class BotSession {
                     retryCause = 'stall';
                     break;
                 }
+                // 请求没送达（EPIPE 一类）：同一条安全边界 —— 本次尝试还没交过任何东西
+                if (
+                    event.type === 'run.failed' &&
+                    event.transport === true &&
+                    !attemptEmitted &&
+                    transportRetries < MAX_TRANSPORT_RETRIES
+                ) {
+                    transportRetries += 1;
+                    retry = true;
+                    retryCause = 'transport';
+                    break;
+                }
                 watch.apply(event);
                 if (event.type === 'run.failed') {
                     failed = true;
@@ -928,11 +956,12 @@ export class BotSession {
                 }
             }
             if (!retry) break;
-            if (retryCause === 'stall') {
+            if (retryCause === 'stall' || retryCause === 'transport') {
+                const transport = retryCause === 'transport';
                 // 首包停摆：**不压缩、不动上下文** —— 问题在上游没回，不是请求太大。
                 // `attemptEmitted` 为假才走到这里，所以时间线上不会出现同一段话两遍。
                 await sleepUnlessAborted(
-                    (this.deps.stallRetryBackoffMs ?? 1000) * 2 ** (stallRetries - 1),
+                    (this.deps.stallRetryBackoffMs ?? 1000) * 2 ** ((transport ? transportRetries : stallRetries) - 1),
                     abort.signal,
                 );
                 // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
@@ -948,8 +977,10 @@ export class BotSession {
                         at: Date.now(),
                         status: 'done',
                         data: {
-                            text: `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
-                            kind: 'stall-retry',
+                            text: transport
+                                ? `请求没能送达（连接被对端关掉了）：已重新发起（第 ${String(transportRetries)}/${String(MAX_TRANSPORT_RETRIES)} 次）。`
+                                : `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
+                            kind: transport ? 'retry' : 'stall-retry',
                             botId: this.deps.bot.id,
                         },
                     },

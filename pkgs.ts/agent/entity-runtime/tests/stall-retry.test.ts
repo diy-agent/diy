@@ -32,12 +32,18 @@ interface Harness {
     events: SessionEvent[];
 }
 
+/** 传输失败（请求没送达）：agent 层认出 `EPIPE` / `ECONNRESET` 时带 `transport: true` */
+const TRANSPORT = '请求没能送达（连接被对端关掉了）。会重发一次；反复出现请检查网络或换模型。';
+
+/** 剧本一格：要么是停摆（带时段），要么是传输失败 */
+type Beat = Stall | { transport: true };
+
 /**
- * 前 `stalls.length` 次开跑按给定剧本吐带 `stall` 的 `run.failed`，之后正常收尾。
+ * 前 `beats.length` 次开跑按给定剧本吐 `run.failed`，之后正常收尾。
  *
- * `beforeStall` 用来模拟「这一次尝试已经交过东西」（多步轮次的第 N 步才首包超时）。
+ * `beforeStall` 用来模拟「这一次尝试已经交过东西」（多步轮次的第 N 步才失败）。
  */
-function makeSession(stalls: Stall[], opts: { beforeStall?: 'text' | 'tool' } = {}): Harness {
+function makeSession(beats: Beat[], opts: { beforeStall?: 'text' | 'tool' } = {}): Harness {
     const runs: RunOptions['messages'][] = [];
     const items: Item[] = [];
     const events: SessionEvent[] = [];
@@ -47,15 +53,17 @@ function makeSession(stalls: Stall[], opts: { beforeStall?: 'text' | 'tool' } = 
         const turnId = input.turnId ?? 'turn';
         runs.push(input.messages);
         yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
-        const stall = stalls[runs.length - 1];
-        if (stall !== undefined) {
+        const beat = beats[runs.length - 1];
+        if (beat !== undefined) {
             if (opts.beforeStall === 'text') {
                 yield { seq: 1, type: 'text.delta', messageId: `msg-${runs.length}`, delta: '先说一句' };
             }
             if (opts.beforeStall === 'tool') {
                 yield { seq: 1, type: 'tool.started', turnId, toolCallId: 'c1', name: 'echo', args: {} };
             }
-            yield { seq: 2, type: 'run.failed', turnId, message: STALL, stall };
+            yield 'transport' in beat
+                ? { seq: 2, type: 'run.failed', turnId, message: TRANSPORT, transport: true as const }
+                : { seq: 2, type: 'run.failed', turnId, message: STALL, stall: beat };
             return;
         }
         yield { seq: 2, type: 'text.delta', messageId: `msg-${runs.length}`, delta: `reply-${runs.length}` };
@@ -147,5 +155,43 @@ describe('首包停摆自愈', () => {
         const stalled = h.items.filter((item) => noticeKind(item) === 'stalled');
         expect(stalled).toHaveLength(1);
         expect(JSON.stringify(stalled[0])).toContain('失联');
+    });
+});
+
+describe('传输失败自愈（EPIPE / ECONNRESET）', () => {
+    it('请求没送达且没交过东西 ⇒ 重发一次即成功，时间线上有「重试」事件', async () => {
+        const h = makeSession([{ transport: true }]);
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+
+        expect(h.runs).toHaveLength(2);
+        // 失败条目**不进时间线**：整轮是成功的
+        expect(h.items.some((item) => item.type === 'error')).toBe(false);
+        const retry = h.items.filter((item) => noticeKind(item) === 'retry');
+        expect(retry).toHaveLength(1);
+        expect(JSON.stringify(retry[0])).toContain('第 1/2 次');
+        expect(JSON.stringify(retry[0])).toContain('没能送达');
+        const end = h.events.find((event) => event.type === 'turn.end');
+        expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
+    });
+
+    it('已经吐过字才撞上传输失败 ⇒ 不重试（重发会出现两遍话）', async () => {
+        const h = makeSession([{ transport: true }], { beforeStall: 'text' });
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+
+        expect(h.runs).toHaveLength(1);
+        expect(h.items.some((item) => noticeKind(item) === 'retry')).toBe(false);
+        expect(h.items.some((item) => item.type === 'error')).toBe(true);
+    });
+
+    it('一直送达不了 ⇒ 重试两次就停手，每次都有反馈', async () => {
+        const h = makeSession([{ transport: true }, { transport: true }, { transport: true }]);
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+
+        expect(h.runs).toHaveLength(3);
+        expect(h.items.filter((item) => noticeKind(item) === 'retry')).toHaveLength(2);
+        // 最后一次失败如实报出来（带改过的中文话术，不再直接刷英文原句）
+        const errors = h.items.filter((item) => item.type === 'error');
+        expect(errors).toHaveLength(1);
+        expect(JSON.stringify(errors[0])).toContain('没能送达');
     });
 });
