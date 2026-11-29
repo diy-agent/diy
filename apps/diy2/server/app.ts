@@ -214,7 +214,7 @@ let jobs: ReturnType<typeof createJobRegistry>;
 /**
  * `run_code` 的执行器 + 进程内 RPC client。
  *
- * **模块级**而不是 `createDiy2App` 里的局部量：`actorOf` 是模块级函数（被 `seed()` 提前调），
+ * **模块级**而不是 `createDiy2App` 里的局部量：`actorOf` 是模块级函数（被 `bootstrapRooms()` 提前调），
  * 房间的工具集是惰性装配的（第一次 turn 才 `toolsFor`），所以这里只要在首个 turn 之前
  * 赋值就够——赋值点在建完 handlers 之后（那时才拿得到 `bindDiy2Api`）。
  */
@@ -330,10 +330,10 @@ function labelOf(id: string): { label: string; type: string } {
  * 这两个值都不是调用方给的，而只能由 store 算出来：
  * · `number` —— `counters` 在**落库那一刻**才发号（永不回收）；
  * · `taskDir` —— 由创建日派生（`<数据根>/tasks/<日期>/<id>`，不落库）。
- * 而内存那份 `Room` 是 server 手写的投影（`create` / `seed`），手写的地方不可能知道它们。
+ * 而内存那份 `Room` 是 server 手写的投影（`create` / `bootstrapRooms`），手写的地方不可能知道它们。
  * 不抄回来的话，`rooms.list` 给出的任务就一直缺这两个键 —— 侧栏没有 `#号`（UI 读
  * `data.number`，见 entity-chat 的 `taskNumberOf`）、详情面板的「任务目录」显示「—」；
- * 重启时 `seed()` 从库里重读才补上。用户报的「新任务没有 number」就是这个窗口
+ * 重启时 `bootstrapRooms()` 从库里重读才补上。用户报的「新任务没有 number」就是这个窗口
  * （库与磁盘上的 `task.md` 一直是对的，所以只有界面上看得见）。
  */
 function adoptDerived(spec: Room): void {
@@ -368,7 +368,7 @@ function actorOf(spec: Room): RoomActor {
             deviceHome: config.deviceHome,
             // 本机 worktree 归属（每轮一次快照）：不注入的话只能靠目录名 + mtime 猜「这是谁的」
             ...(worktreeFacts === undefined ? {} : { worktrees: worktreeFacts }),
-            // 传 thunk 不传值：`seed()` 建 actor 时 `codeHost` 还没赋值（见 `RoomActorDeps.code`）
+            // 传 thunk 不传值：`bootstrapRooms()` 建 actor 时 `codeHost` 还没赋值（见 `RoomActorDeps.code`）
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
@@ -458,7 +458,11 @@ function roomTitleOf(room: Room): string {
 // ─── 启动装配：角色兜底 + 把库里的房间实例化 ────────────────────
 
 /**
- * 启动装配（沿用 `seed` 这个名字与打点前缀）。
+ * 启动装配。**它不种任何东西**（所以也不叫 `seed` 了，2026-11-29）。
+ *
+ * 改名原因：原名 `seed` 与它现在干的事不符 —— 用户看到日志里一排 `seed.room[...]` 会以为
+ * 进程还在种示例数据（实测问过「还有 seed？」）。现在打点前缀是 `bootstrap.`，装配汇总那行
+ * 也从 `seed=…` 变成 `bootstrap=…`。
  *
  * **不种任何示例容器**：以前这里写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量，
  * 注释说「只在全新数据根里建」，实现却无条件把三个房间 `saveRoom` 回去 —— 用户删掉的
@@ -469,8 +473,8 @@ function roomTitleOf(room: Room): string {
  * 后者是兜底而不是示例：类型级角色为空 ⇒ 那类房间零成员 ⇒ 派生不出人、发消息没人应答。
  * 不建「每容器一个 bot」—— 老库的 35 个 bot 已由 db.ts 的 migrateBots 折成角色。
  */
-async function seed(): Promise<void> {
-    if (timed('seed.listProfiles', () => store.listBotProfiles(), 20).length === 0) {
+async function bootstrapRooms(): Promise<void> {
+    if (timed('bootstrap.listProfiles', () => store.listBotProfiles(), 20).length === 0) {
         newRole({
             type: 'project',
             name: '主程',
@@ -485,7 +489,7 @@ async function seed(): Promise<void> {
     }
 
     // `listRooms` 只取一次：原先为「修孤儿类型」和「实例化」各读了一遍（同一份数据，两次全表）。
-    const rooms = timed('seed.listRooms', () => store.listRooms(), 20);
+    const rooms = timed('bootstrap.listRooms', () => store.listRooms(), 20);
 
     // 先修一遍孤儿类型：某个类型的角色被删光（手改库 / 老库迁进来的自定义类型）时，
     // 那类房间会零成员 —— 派生不出人，发消息没人应答。补一个默认角色把它救回来。
@@ -499,7 +503,7 @@ async function seed(): Promise<void> {
         // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
         // 房间数有限（十几个），label 带 id 不会造成高基数。
         timed(
-            `seed.room[${spec.id}]`,
+            `bootstrap.room[${spec.id}]`,
             () => {
                 // `saveRoom` 不在这里做了：`actorOf` 新建 actor 时会自己写一次（同一份数据，不写两遍）。
                 // room_members 不是成员真源（成员是派生的），但它会被读：老库里留着「每个容器一个
@@ -519,7 +523,7 @@ async function seed(): Promise<void> {
         // 同一真库副本（46024 条 / 150MB）、同一台机器上的 before/after：
         //   · 改之前：一次 `[diy2:lag] 事件循环卡了 2605ms（cpuRatio=76%）` —— 这 2.6 秒里
         //     探活 / 监控 / 所有定时器一起停摆，而且日志答不出是哪一段。
-        //   · 改之后：**没有 lag 行**；装配汇总说清 `seed=3896ms` 占 99%，各房间块都 < 500ms。
+        //   · 改之后：**没有 lag 行**；装配汇总说清 `bootstrap=3896ms` 占 99%（那时叫 `seed=`），各房间块都 < 500ms。
         // 总耗时没变小（每个房间的历史都得读），变的是**最长一次连续阻塞**。
         // 此刻还没 listen，没有请求会撞进半装配状态，让出是安全的。
         // 注：若单个房间的 RoomActor 构造本身就超阈值，要再切得动 entity-runtime 的构造路径，另算。
@@ -530,7 +534,7 @@ async function seed(): Promise<void> {
 /**
  * 续跑所有房间的未投递消息（`RoomActor.recover()`）。
  *
- * 拆出来是因为**时机**：以前它在 `seed()` 末尾、`listen()` 之前跟着跑，于是「端口还没人
+ * 拆出来是因为**时机**：以前它在 `bootstrapRooms()` 末尾、`listen()` 之前跟着跑，于是「端口还没人
  * 能连」时三个房间的续跑已经各自 await compact() → 主请求，UI 一打开看到的就是一屏
  * 429 / 压缩日志。现在由入口在 listen 成功后调（生产 `index.ts`、dev `dev.ts`）。
  *
@@ -568,7 +572,7 @@ async function resume(): Promise<void> {
     }
 }
 
-// 装配动作（seed + 草稿清理）在 `createDiy2App` 里做：顶层语句等于「import 即启动」，
+// 装配动作（bootstrap + 草稿清理）在 `createDiy2App` 里做：顶层语句等于「import 即启动」，
 // 而 import 的时机不再由本模块决定（生产入口 / dev 入口 / bin 都可能先 import）。
 
 // ─── 工具 ─────────────────────────────────────────────────────────
@@ -848,7 +852,7 @@ export async function createDiy2App(opts: {
      *
      * 为什么需要它（2026-11-28，账本 lag-boot）：用户报的 5875ms 卡顿，日志里
      * `[diy2:lag]` 行早于 `[diy2:boot]` 行 —— 卡在装配期，但装配里同步重活有好几处
-     * （openStore 的迁移+全库自检、seed 的全房间重写），光看 lag 行只能证明「卡了」，
+     * （openStore 的迁移+全库自检、bootstrap 的全房间重写），光看 lag 行只能证明「卡了」，
      * 答不出「哪一段卡的」。这里逐段计时，装配结束打一行汇总，同时进 op 指标
      * （`op="boot.<阶段>"`），vmui 上能看历史趋势。
      */
@@ -929,7 +933,7 @@ export async function createDiy2App(opts: {
     /** 打点包一层：命中缓存是 Map 查（不报），未命中的那 529ms 会在日志里指名 `turnLookup` */
     const turnOf = (roomId: string, botId: string) => timed('turnLookup', () => lookupTurn(roomId, botId));
 
-    // 作业账本要在 `seed()` / 首个房间之前建好：`actorOf` 装配工具时要用它。
+    // 作业账本要在 `bootstrapRooms()` / 首个房间之前建好：`actorOf` 装配工具时要用它。
     // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
     jobs = bootStage('jobs', () =>
         createJobRegistry({
@@ -950,7 +954,7 @@ export async function createDiy2App(opts: {
         }),
     );
 
-    await bootStageAsync('seed', seed);
+    await bootStageAsync('bootstrap', bootstrapRooms);
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<roomId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
