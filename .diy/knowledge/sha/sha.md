@@ -30,6 +30,23 @@ updated: 2026-11-28
 - `vendor/` 不进本仓的 `check-exec-bit.sh`：上游自己就有 644 的 `.bash`（`sha.bash` / `examples/*`，被 source 或显式 bash 跑），已加例外
 - 弱网想从另一份 checkout 补：直接 `rsync -a --exclude .git` 覆盖 `vendor/sha/` 再正常提交
 
+## build
+
+`./sha.sh build` **缺省只编能力包 dist/**（`build-pkgs`）。那不是可选项：各包 `main`/`exports` 指 dist，tsc 与 vite 都从 dist 解析，缺了就红一片。apps 的**发布产物**则要显式点名（2026-11-29 用户裁，##48）：
+
+    ./sha.sh build           # 只 build-pkgs（开发日常）
+    ./sha.sh build apps      # 建 apps 下所有可发布产物（**不含 diy-app**）
+    ./sha.sh build diy2      # 只建某一个
+
+- **diy2 开发不需要产物**：`./sha.sh dev` 把 vite 挂进服务端做 HMR，直接跑 TS 源码——开发时白打一遍包没有意义
+- **diy-app（diy1）准备废弃**：`_build_apps` 默认跳过它；要建就显式 `./sha.sh build diy-app`
+
+## check
+
+`./sha.sh check` 的前三条（`tsc -b` / oxlint / rpc 浏览器版 tsc）串行跑，**其余 15 条护栏并行**（`_check_guards`：它们谁也不读谁的结果，串行是纯相加；失败时贴该条的完整输出）。判据一条没减，只是不再排队。
+
+迁移闸门 e2e（起三次真服务，原本 ~10s）带输入指纹缓存：`apps/diy2/{build/prod,server,src}` 的 (路径,size,mtime) 汇总成指纹存 `node_modules/.cache/migration-gate.stamp`，命中就跳过（`--force` 强制重跑）。源码改了但没重建 → 指纹变了 → 照样跑。实测热态 18.2s → 4–8s。
+
 ## where
 
 改命令逻辑只动 `sha.sh` 的 `app script` 段**以下**（脚本自己写着「此位置以上的全都是 bake 工具脚本，copy 走可以直接用，之下的为项目特定 cmd」）；段以上是工具层 —— `_pick_workspaces` / `_ws_run` / `exec` 这类是全 workspace 公共行为，改它们先想影响面。workspace 内部命令写在各包自己的 `sha.sh`（`pkgs.ts/*/sha.sh`、`apps/*/sha.sh`），它们同样 source 上级 `sha.common.sh`，所以包内 `./sha.sh build` 与根命令同名不同实现是常态。
