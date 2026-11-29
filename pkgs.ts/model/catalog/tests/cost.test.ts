@@ -25,4 +25,28 @@ describe('costOf（上一步花费）', () => {
     it('没有价目 ⇒ undefined（不编 0）', () => {
         expect(costOf(undefined, { inputTokens: 100, outputTokens: 10 })).toBeUndefined();
     });
+
+    it('缓存写 tokens 也算钱：先扣出 inputTokens，再按 cacheWrite 价（缺省 = input 价）', () => {
+        // 100 输入里 40 是缓存写：60*1 + 40*0.5 + 10*2
+        expect(
+            costOf(
+                { input: 1, output: 2, cacheWrite: 0.5 },
+                { inputTokens: 100, outputTokens: 10, cacheWriteTokens: 40 },
+            ),
+        ).toBeCloseTo(0.0001, 12);
+        // 没给写价 ⇒ 按普通输入收（与 cacheRead 缺省同口径，不凭空打折）
+        expect(
+            costOf({ input: 1, output: 2 }, { inputTokens: 100, outputTokens: 10, cacheWriteTokens: 40 }),
+        ).toBeCloseTo(0.00012, 12);
+    });
+
+    it('读写同时存在时三桶互不相交（不重复收费）', () => {
+        // 1000 = 600 非缓存 + 300 读 + 100 写；价：1 / 2 / 0.1 / 0.5
+        expect(
+            costOf(
+                { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0.5 },
+                { inputTokens: 1000, outputTokens: 10, cacheReadTokens: 300, cacheWriteTokens: 100 },
+            ),
+        ).toBeCloseTo((600 * 1 + 300 * 0.1 + 100 * 0.5 + 10 * 2) / 1_000_000, 12);
+    });
 });
