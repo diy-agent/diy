@@ -20,6 +20,7 @@ import { friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { maxOutputTokensOf, modelOf } from './providers';
+import type { TimingSink } from './llm-timing';
 import { StallWatchdog, stallMessage, stallTimeoutsFromEnv, type StallInfo } from './stall-watchdog';
 import type { AgentEvent, Bot } from './types';
 
@@ -229,9 +230,35 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
 
     // 当前生效的模型键：prepareStep 每步读一次 `getModelKey`，变了就换模型实例
     let currentModelKey = options.modelKey;
+    /**
+     * 每次模型请求的四个时刻，落进日志（`~/.diy2/log/app/<day>.log` 的 `LLM 请求四时刻` 一行）。
+     *
+     * 为什么在这里而不在 provider 包里：只有这一层知道**这一轮是谁**（turnId）。
+     * 为什么要它：没有这四个数，「首包静默 96s」只能靠仓库外面手搓探针量 —— 修完也没法证明有效。
+     */
+    const timingSink: TimingSink = (timing) => {
+        agentLog.emit({
+            severityNumber: SeverityNumber.INFO,
+            body: 'LLM 请求四时刻',
+            attributes: {
+                turnId,
+                botId: options.bot.id,
+                modelKey: currentModelKey,
+                url: timing.url,
+                at: timing.at,
+                headersMs: timing.headersMs,
+                totalMs: timing.totalMs,
+                bytes: timing.bytes,
+                outcome: timing.outcome,
+                ...(timing.firstChunkMs === undefined ? {} : { firstChunkMs: timing.firstChunkMs }),
+                ...(timing.status === undefined ? {} : { status: timing.status }),
+                ...(timing.code === undefined ? {} : { code: timing.code }),
+            },
+        });
+    };
     const resolveModel =
         options.resolveModel ??
-        ((key: string) => modelOf(key, { sessionId: options.sessionId ?? turnId }));
+        ((key: string) => modelOf(key, { sessionId: options.sessionId ?? turnId, onTiming: timingSink }));
     const result = streamText({
         model: options.model ?? resolveModel(currentModelKey),
         abortSignal: stall.signal,
