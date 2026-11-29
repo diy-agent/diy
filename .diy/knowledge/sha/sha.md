@@ -42,14 +42,17 @@ updated: 2026-11-29
 
 ## build
 
-`./sha.sh build` **缺省只编能力包 dist/**（`build-pkgs`）。那不是可选项：各包 `main`/`exports` 指 dist，tsc 与 vite 都从 dist 解析，缺了就红一片。apps 的**发布产物**则要显式点名（2026-11-29 用户裁，##48）：
+`./sha.sh build` 用**目标词**区分两档产物（2026-11-29 用户裁，##48）：`dev`（缺省）只编能力包 dist，`prod` 建与用户安装同构的完整产物。
 
-    ./sha.sh build           # 只 build-pkgs（开发日常）
-    ./sha.sh build apps      # 建 apps 下所有可发布产物（**不含 diy-app**）
-    ./sha.sh build diy2      # 只建某一个
+    ./sha.sh build           # = build dev / build pkgs：只 build-pkgs（开发日常，快）
+    ./sha.sh build prod      # 生产完整产物（= build apps；diy2 = build/prod/{web,server,cli}）
+    ./sha.sh build diy2      # 只建某一个 app
 
+- **能力包 dist 不是可选项**：各包 `main`/`exports` 指 dist，tsc 与 vite 都从 dist 解析，缺了就红一片
 - **diy2 开发不需要产物**：`./sha.sh dev` 把 vite 挂进服务端做 HMR，直接跑 TS 源码——开发时白打一遍包没有意义
 - **diy-app（diy1）准备废弃**：`_build_apps` 默认跳过它；要建就显式 `./sha.sh build diy-app`
+- **`link` = 安装**：先 `build prod` 再 npm link，保证全局 `diy2` 与用户安装一样自带完整产物（2026-11-29：根 clean 后只跑 `build` 不会再链出半成品）
+- **`ci` = 产物态流水**：clean → test → `build prod` → 列产物（迁移闸门 e2e 依赖这份产物，别再退回 build 缺省）
 
 ## check
 

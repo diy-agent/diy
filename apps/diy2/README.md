@@ -88,8 +88,9 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 ## 全局命令 `diy2`（一条命令起服务）
 
 ```bash
-cd apps/diy2 && ./sha.sh build     # → build/prod/{web,server,cli}
-npm link                           # 之后 `diy2` 在 PATH 里
+./sha.sh build prod                # → build/prod/{web,server,cli}（生产完整产物）
+cd apps/diy2 && ./sha.sh build     # 同上（在包目录里的简写）
+./sha.sh link                      # 根入口：build prod + npm link（装完即可用）
 
 diy2 web                # 起服务（前台，Ctrl-C 停）；已有同数据根实例 → 复用。别名 `diy2 start`
 diy2 web --open         # 就绪后打开浏览器（缺省不开）

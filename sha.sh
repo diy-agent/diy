@@ -282,8 +282,14 @@ _ws_bin_names() {
 
 # npm link 在 Windows 上**不覆盖**已存在的全局 shim（EEXIST: %APPDATA%\npm\<bin>）。
 # 先删掉本仓会生成的那几个入口（<bin> / <bin>.cmd / <bin>.ps1）再 link，保证可重复执行。
+#
+# link = **安装**（本机全局命令），不是「只建一层软链」：npm 安装的包自带完整 build/prod，
+# 这里链接到源码树也必须先有同一份产物，否则 link 完的 `diy2` 立刻就报「缺 CLI 产物」
+# （2026-11-29 现场：根 clean 后 build 缺省只编 pkgs → 全局 diy2 失效）。
+# 所以先 `build prod`（增量，热态几秒），再链 —— 概念上「装完即可用」。
 link() {
   local bindir name
+  build prod
   bindir="$(_link_global_bin)"
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -734,8 +740,8 @@ dist-fresh() {
 }
 
 sha.def "build" \
-  --arg "TARGET:pkgs（缺省）| apps | <app 名>" \
-  --desc "开发必需的构建：缺省只编能力包 dist/；apps 的发布产物要显式点名"
+  --arg "TARGET:dev（缺省）| prod | <app 名>" \
+  --desc "构建产物。dev（缺省）/pkgs = 开发前置（只编能力包 dist）；prod/apps = 生产完整产物（与用户安装同构）；<app 名> = 只建那一个 app"
 
 build() {
     # `sha.parse` 把位置参数写回同名 local（漏 `local` 会当场报错）
@@ -745,14 +751,15 @@ build() {
     # ① 能力包 dist/：**开发就必需**（各包 package.json 的 main/exports 指 dist/*.js，tsc 与 vite
     #    都从 dist 解析，缺了就红一片 —— ##453 方案 B 的代价）。这一步永远跑。
     build-pkgs
-    # ② apps 的发布产物：**开发时可以不要**。
-    #    · diy2 的开发入口是 `./sha.sh dev`（vite 挂进服务端、HMR，直接跑 TS 源码）—— 不需要产物
-    #    · diy-app（diy1）准备废弃（用户 2026-11-29）—— 不该再默默占用默认构建的时间
-    #    所以缺省不建；要发布/要验产物态时显式：`./sha.sh build apps` / `./sha.sh build diy2`。
+    # ② 产物有两档，用**目标词**分开，不再靠人记「build 缺省到底建不建 app」：
+    #    · dev / pkgs —— 开发前置，快；diy2 用 `./sha.sh dev` 跑源码（vite HMR），不需要产物
+    #    · prod / apps —— 生产完整产物，与用户安装同构（diy2 = build/prod/{web,server,cli}；
+    #      diy-app 已废弃，不进默认集合，要建显式 `./sha.sh build diy-app`）
+    #    · <app 名> —— 只建那一个 app（调它的 sha.sh build）
     local target="${TARGET:-}"
     case "$target" in
-        "" | pkgs) return 0 ;;
-        apps | all) _build_apps ;;
+        "" | dev | pkgs) return 0 ;;
+        prod | apps | all) _build_apps ;;
         *)
             if [[ -f "apps/$target/sha.sh" ]]; then
                 run "apps/$target/sha.sh" build
@@ -761,7 +768,7 @@ build() {
             local apps_list
             apps_list=$(ls -d apps/*/ | sed 's#apps/##;s#/$##' | tr '\n' ' ')
             printf '%s\n' "${error}不认识 build 目标：${target}${reset}" >&2
-            printf '  可用：pkgs / apps / %s\n' "${apps_list% }" >&2
+            printf '  可用：dev / prod / %s\n' "${apps_list% }" >&2
             return 2
             ;;
     esac
@@ -876,10 +883,10 @@ _build_apps() {
 ci() {
     clean
     test
-    build
-    # test: 验证构建产物
-    echo "${info}构建产物:${reset}"
-    run ls -lh ./dist/
+    # 生产完整产物：CI 要验的是产物态（迁移闸门 e2e / 发布前），不是开发前置的 pkgs dist
+    build prod
+    echo "${info}生产产物:${reset}"
+    run find apps -maxdepth 3 -type d -path '*/build/prod'
 }
 
 # 发布到 npm（@diy-agent scope）。清单**只在一处**（scripts/publish-targets.mjs）：
@@ -955,13 +962,13 @@ sha.def "sync-deps" --desc "只装依赖（= sync 去掉数据根投影）；同
 sha.def "sync-status" --desc "只读：node_modules / workspace 链接 / sync 印记是否落后（落后时非零退出）"
 sha.def "ensure-sync" --desc "同步闸门：入口发现落后就自动补（build / check / test / lab 内部会调）"
 sha.def "test-unit" --desc "只跑单测（各 workspace 的 vitest）；不含 e2e / diy-app 意图测试"
-sha.def "link" --desc "把各 workspace 的 bin 软链到全局（npm link）—— 换 worktree 后想让全局命令指过来时用"
+sha.def "link" --desc "装成本机全局命令：先 build prod（完整产物）再 npm link —— 换 worktree 后想让全局命令指过来时用"
 sha.def "unlink" --desc "撤销 link（npm unlink -g）"
 sha.def "exec" --desc "在每个 workspace 里跑同一条命令（纯批量，不做别的）"
 sha.def "lab" --opt "--app:string=diy-app:要起哪个 app（diy-app / diy2）" --desc "起开发实例：缺省 diy-app；diy2 用 --app diy2（或进 apps/diy2 跑 ./sha.sh dev）"
 sha.def "preview" --desc "编译后运行 diy-app 的稳定实例（无 watch；长会话用它，改码不打断）"
 sha.def "publish" --desc "把可发布包推到 npm（需 NPM_PUBLISH_TOKEN；无 token 时跳过而不报错）"
-sha.def "ci" --desc "本地跑一遍完整流水：clean → test → build（含 apps 产物）→ 列产物（会重装依赖，耗时长）"
+sha.def "ci" --desc "本地跑一遍完整流水：clean → test → build prod（生产产物）→ 列产物（会重装依赖，耗时长）"
 sha.def "github-actions-cicd" --desc "GitHub Actions 专用入口：装 playwright 依赖 → ci → publish"
 sha.def "vendor" --desc "vendor/ 下的第三方镜像代码（sha 框架）：看状态 / 升级 / 在它里面跑命令"
 sha.def "vendor.exec" --desc "在 vendor/* 目录里跑一条命令"
