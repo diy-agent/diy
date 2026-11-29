@@ -985,6 +985,18 @@ export async function createDiy2App(opts: {
         const handlers: Diy2Handlers = {
             info: async () => info(),
             rooms: {
+                // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
+                post: async ({ input }) => {
+                    const actor = requireRoom(input.id);
+                    const profile = store.listBotProfiles().find((role) => role.id === input.author);
+                    if (profile === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    const bot = botOfProfile(profile, store.getBotProfileDefaults(profile.type));
+                    await actor.say({
+                        text: input.text,
+                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                    });
+                    return { ok: true };
+                },
                 list: async () => {
                     // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
                     // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）

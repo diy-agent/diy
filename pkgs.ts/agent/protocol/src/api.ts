@@ -70,6 +70,16 @@ export const roomsApi = RpcSchema.group({
     children: {
         /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
         list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 以**指定 bot** 的身份往房间里发一条 —— 跨 bot 通信的唯一入口。
+         *
+         * `author` **没有默认值**：不给就报错。谁说的话必须由调用方显式写清楚，
+         * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
+         */
+        post: RpcSchema.unary({
+            input: { id: Id, text: z.string().min(1), author: Id },
+            output: Any,
+        }),
         create: RpcSchema.unary({
             input: {
                 name: z.string().min(1),
@@ -459,6 +469,7 @@ export const attachmentApi = RpcSchema.group({
 export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 房间 ——
     'rooms.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
+    'rooms.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
     'rooms.create': '新建项目或任务房间；任务房间的 data 里放 title / body / dir',
     'rooms.update': '改房间名、换模型、写 data（任务 body 也走这里）',
     'rooms.remove': '删房间；删项目会连带它的任务，返回 deleted 列表',
