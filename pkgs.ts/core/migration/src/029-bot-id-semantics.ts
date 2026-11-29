@@ -15,6 +15,31 @@ import type { Migration } from './types.js';
  *
  * 幂等：新文件已存在就跳过（保留 turn 大的那份，见 `renameSessionJournalInRoom`）；
  * `deliveries` 用 UPDATE 条件命中，跑第二遍不会重复改。
+ *
+ * ## ⚠️ 这次踩的坑（上线后生产库进不去，由 opencode 修，2026-11-29）
+ *
+ * 本迁移把 `botId` 从「profile id」换成了「实例 id」，但当时**只改了「派生成员」那一侧**，
+ * 其余「拿 botId 去查 profile」的地方全漏了。生产库上的实际后果：
+ *
+ *   · **房间身份表**仍只按 profile 解析 → `members()` 全空 → 发消息直接报 `room has no bot`
+ *   · **`bots.rows` / UI 的 bots 表**按 profile id 建 → 名字退化成裸 id、@ 补全漏人
+ *   · **迁移自检**仍拿 `room_members.bot_id` 去查 `bot_profiles` → 51 个实例成员被判孤儿，
+ *     重启被 `migration/verify-failed` 拦下 —— **库根本进不去**
+ *
+ * 更阴的是：**单测全绿**。因为测试里「派生成员」和「解析侧」用的是同一套夹具，
+ * 两侧恰好一致，看不出撕裂；真库上存量数据才是分裂的。
+ *
+ * ## 记下来的经验（下次做语义切换类迁移照这个走）
+ *
+ * 1. **先列全解析点，再动手**：`rg "=== *botId|profileOf|botOfProfile|botProfiles\.find"`
+ *    把所有「拿 id 查实体」的地方找出来 —— 服务端身份表 / UI 投射 / 自检 / 投递 / 会话路径，
+ *    一个都不能凭印象说「那儿不用改」
+ * 2. **老库必须能兜底**：解析函数（这里就是 `profileOfBot` / `botOfInstance`）两种 id 都认，
+ *    否则迁移只跑一半就是全站不可用
+ * 3. **验证要过真库副本**：`迁移 → 起服务 → 进房间 → 发消息 → 看自检`，五步缺一不可；
+ *    单测证明不了存量数据能解析
+ * 4. **自检的判据要跟着语义一起改**：`verify-migrations` 里按 profile 查的孤儿判定，
+ *    在语义切换后必须改成「profile ∪ bots」—— 否则迁移成功反而把库锁死
  */
 export const migration: Migration = {
     id: 'bot-id-semantics',
