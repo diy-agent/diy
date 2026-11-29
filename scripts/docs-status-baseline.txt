@@ -54,3 +54,6 @@ docs/plans/2026-11-27-room-boundary.md
 docs/plans/2026-11-27-two-layer-ledger.md
 docs/plans/2026-11-28-observability-metrics-export.md
 docs/plans/2026-11-28-runtime-output-storage.md
+docs/plans/2026-11-28-shadcn-design-audit.md
+docs/plans/2026-11-29-state-inventory.md
+docs/plans/2026-11-29-state-plan.md
