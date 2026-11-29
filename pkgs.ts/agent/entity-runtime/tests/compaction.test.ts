@@ -124,6 +124,30 @@ describe('summary compactor', () => {
         expect(prompt).not.toContain('最新消息');
     });
 
+    it('被丢条目都不带 turn ⇒ 摘要 turns 仍然 ≥ 1（不是 <summary turns="0">）', async () => {
+        // 实测来源：房间 task-mwlxxv3u 的摘要头是 turns="0" —— pending 推进来的条目
+        // 没有 turn，Set 为空，于是「折了 300 多轮」写成 0
+        const untagged: TranscriptEntry[] = [
+            { message: { role: 'user', content: '旧消息甲' }, origin: 'public' },
+            { message: { role: 'assistant', content: [{ type: 'text', text: '旧回复' }] }, origin: 'self' },
+            { message: { role: 'user', content: '最新消息' }, origin: 'public' },
+        ];
+        const compactor = createSummaryCompactor({
+            modelKey: () => 'unused-in-test',
+            sessionId: 'bot:test',
+            generateSummary: async () => JSON.stringify({ conclusions: ['C'], changes: [], todos: [], open: [] }),
+        });
+        const result = await compactor.compact({
+            entries: untagged,
+            budget: { keepTurns: 1 },
+            turn: 3,
+            turnId: 'turn-3',
+            force: true,
+        });
+        expect(result?.summary).toContain('<summary turns="1">');
+        expect(result?.summary).not.toContain('turns="0"');
+    });
+
     it('keeps the old summary when summary generation fails', async () => {
         const oldNote: TranscriptEntry = {
             message: { role: 'user', content: '[更早的 1 条消息已折叠]\n\n旧摘要内容' },

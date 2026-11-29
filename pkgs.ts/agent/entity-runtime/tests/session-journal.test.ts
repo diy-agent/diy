@@ -92,6 +92,34 @@ describe('replayJournal', () => {
     });
 });
 
+describe('compaction 账（type: compact）', () => {
+    it('落一行压缩账，且不参与快照还原', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.commit({ turn: 3, collapsed: 0, entries: [{ origin: 'public', message: { role: 'user', content: 'hi' } }], logSeq: 1 });
+        journal.recordCompact({
+            at: new Date().toISOString(),
+            turn: 3,
+            turnId: 'turn-3',
+            strategy: 'summary-fold-drop',
+            dropped: 12,
+            before: { entries: 20, chars: 9000 },
+            after: { entries: 8, chars: 3000 },
+            durationMs: 1200,
+            summarized: false,
+            summaryError: '摘要为空',
+            budget: { keepTurns: 2 },
+        });
+        // 快照不受影响（压缩账是旁证，不是状态）
+        expect(journal.load()?.collapsed).toBe(0);
+        // 但账在：能按行读出来
+        const records = parseJournal(await readFile(file, 'utf8'));
+        const compact = records.filter((r) => r.type === 'compact');
+        expect(compact).toHaveLength(1);
+        expect(compact[0]).toMatchObject({ dropped: 12, summarized: false, summaryError: '摘要为空' });
+    });
+});
+
 describe('repairDanglingToolCalls', () => {
     it('只给没有结果的调用补 error-text，已有配对原样保留', () => {
         const entries = [user('开始'), toolCall('a'), toolResult('a'), toolCall('b')];

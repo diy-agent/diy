@@ -420,20 +420,40 @@ function jobRowOf(info: ReturnType<ReturnType<typeof createJobRegistry>['list']>
     };
 }
 
-/** 压缩是一等事件：改预算前先看这行 */
+/**
+ * 压缩是一等事件：改预算前先看这行。
+ *
+ * 2026-11-29：**摘要成没成**必须能查。此前 `summary` / `summaryError` 只挂在内存的
+ * `CompactEvent` 上（最多 10 条、重启即丢），日志里也没有这两个字段 —— 于是一个房间压缩了
+ * 87 次之后，「哪几次摘要失败了」在落盘层完全查不到，只能从会话里那段文本反推。
+ *
+ * 落盘位置是**会话日志**（`sessions/<room>__<bot>.jsonl` 的 `type:'compact'` 行），
+ * 不是房间的 events 表：压缩只跟某个 bot 的这段会话相关，房间可能有多个 bot、各压各的。
+ * 这里只负责把这行**也**打进日志（运维看 tail 时不必翻会话文件）。
+ */
 function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
     const before = `${event.before.entries}msgs/${event.before.chars}c`;
     const after = `${event.after.entries}msgs/${event.after.chars}c`;
     const usage = event.usage === undefined ? '' : ` usage=${event.usage.inputTokens}/${event.usage.outputTokens}`;
-    log.info(`压缩 ${bot.name} @${roomId}`, {
+    const summaryChars = event.summary?.length ?? 0;
+    const fields = {
         turn: event.turn,
         strategy: event.strategy,
         before,
         after,
         dropped: event.dropped,
         durationMs: event.durationMs,
+        // 「这次有没有生成新摘要」与「失败原因」—— 压缩的有效性只看这两个字段
+        summarized: event.summarized === true,
+        ...(summaryChars > 0 ? { summaryChars } : {}),
+        ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
         ...(event.usage === undefined ? {} : { usage }),
-    });
+    };
+    // 压缩账**不落这里**：它是会话级的（每个 bot 一份 `sessions/<room>__<bot>.jsonl`），
+    // 由 `BotSession` 自己写 `type:'compact'` 记录（见 entity-runtime/session.ts）。
+    // 房间的 events 表只放「房间里发生的事」（unit / artifact / journal），
+    // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
+    log.info(`压缩 ${bot.name} @${roomId}`, fields);
 }
 
 function roomOf(id: string): RoomActor | undefined {

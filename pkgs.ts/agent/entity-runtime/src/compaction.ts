@@ -234,8 +234,7 @@ export function createSummaryCompactor(options: {
             const priorText = priorNote === undefined ? '' : messageText(priorNote.message);
             const droppedText = result.removedEntries.map((entry) => messageText(entry.message)).join('\n');
             const source = [priorWasRemoved ? '' : priorText, droppedText].filter(Boolean).join('\n\n');
-            const turns = new Set(result.removedEntries.map((entry) => entry.turn).filter((turn) => turn !== undefined))
-                .size;
+            const turns = turnCountOf(result.removedEntries);
             const clipped =
                 source.length > 60_000
                     ? `${source.slice(0, 20_000)}\n[…中间内容省略…]\n${source.slice(-40_000)}`
@@ -278,6 +277,24 @@ export function createSummaryCompactor(options: {
             }
         },
     };
+}
+
+/**
+ * 被丢段覆盖了几轮。
+ *
+ * 优先用条目自带的 `turn`（同一轮的消息共享 turn 号，Set 去重即轮数）——
+ * **但这条不是总能成立**：pending 推进来的条目、以及 note 自己都没有 turn，
+ * 于是 `Set.size === 0`，摘要头会写成 `<summary turns="0">`（实测房间 task-mwlxxv3u
+ * 的摘要就是 turns="0"，看起来像「什么都没折」）。
+ *
+ * 退回顺序：条目 turn → 被丢段里「人说的话」条数（每轮至少一条）→ 1。
+ * 宁可粗，也不能是 0：这一栏是给模型判断「我丢了多少历史」用的。
+ */
+function turnCountOf(removed: readonly TranscriptEntry[]): number {
+    const turns = new Set(removed.map((entry) => entry.turn).filter((turn): turn is number => typeof turn === 'number'));
+    if (turns.size > 0) return turns.size;
+    const human = removed.filter((entry) => entry.message.role === 'user' && entry.origin !== 'note').length;
+    return human > 0 ? human : 1;
 }
 
 function errorText(error: unknown): string {
