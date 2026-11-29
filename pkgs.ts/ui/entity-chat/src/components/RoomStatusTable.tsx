@@ -13,10 +13,10 @@
 // 所以这张表 = **一行一个房间**，列就是标题栏那四颗（? ! ▶ ●），筛选档也同名。
 // 粒度：行是房间（能点进 `/room/...`），计数是该房间在这一类上的条数/席位数。
 
-import { MailCheck, Play, X } from 'lucide-react';
+import { MailCheck, Play } from 'lucide-react';
 import * as React from 'react';
 
-import { Button, Checkbox, Sheet, SheetContent, SheetTitle } from '@diy-agent/ui-shadcn';
+import { Button, Checkbox } from '@diy-agent/ui-shadcn';
 
 import { roomTitle } from '../model';
 import {
@@ -91,7 +91,7 @@ function RoomRow({
     );
 }
 
-export function RoomStatusTable({ onClose }: { onClose: () => void }) {
+export function RoomStatusBoard() {
     const rooms = useRooms();
     const unread = useUnreadByRoom();
     const { rows, loaded, reload } = useBotRows(true);
@@ -166,11 +166,13 @@ export function RoomStatusTable({ onClose }: { onClose: () => void }) {
     const allLabel =
         filter === 'attention' ? '继续所有' : filter === 'asking' ? '取消所有 ask' : filter === 'unread' ? '全部已读' : null;
 
+    // 页内容（不是 Sheet）：这一版占满所在区域，头 / 表头 / 表体 / 底栏四段竖排。
+    // 之所以能这么写，是因为它现在挂在一个真 page 里（`/status/all`，见 workbench/status.ts）——
+    // 关闭按钮由 page 自己不需要，离开这一页就是导航走。
     return (
-        <Sheet open onOpenChange={(next) => !next && onClose()}>
-            <SheetContent side="top" showCloseButton={false} className="h-auto max-h-[72vh] gap-0 overflow-hidden p-0">
+        <div className="flex h-full min-h-0 flex-col">
                 <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
-                    <SheetTitle className="text-sm font-medium">所有房间</SheetTitle>
+                    <span className="text-sm font-medium">所有房间</span>
                     <span className="text-xs text-muted-foreground">
                         {loaded ? `${shown.length} 个房间` : '正在读…'}
                     </span>
@@ -191,9 +193,7 @@ export function RoomStatusTable({ onClose }: { onClose: () => void }) {
                             </Button>
                         ))}
                     </div>
-                    <Button variant="ghost" size="icon-xs" onClick={onClose} title="关闭" className="ml-auto">
-                        <X className="size-3.5" />
-                    </Button>
+                    <span className="ml-auto" />
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2 border-b px-4 py-1 text-xs text-muted-foreground">
@@ -255,7 +255,6 @@ export function RoomStatusTable({ onClose }: { onClose: () => void }) {
                         )}
                     </div>
                 </div>
-            </SheetContent>
-        </Sheet>
+        </div>
     );
 }

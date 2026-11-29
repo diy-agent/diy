@@ -16,26 +16,29 @@
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
 import { ActiveJobsGlyph, RoomStatusChips, navigate, roomAddressOf } from '@diy-agent/entity-chat';
-import { Menu, Settings } from 'lucide-react';
+import { LayoutList, Menu, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
+import { STATUS_ADDRESS } from './status';
 import type { WindowContribution } from './window';
 
 /** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
-export const GLOBAL_ACTIVITY_IDS = ['room-status', 'jobs', 'settings'] as const;
+export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'jobs', 'settings'] as const;
 
 export interface GlobalChrome {
     /** 导航开关：左端那颗（标题栏是整宽的一条，导航自己不再挂收起按钮） */
     nav: { open: boolean; onToggle: () => void };
     /** 设置：同一颗按钮来回切；`backToRoomId` = 在设置页时「返回对话」回哪一间 */
     settings: { on: boolean; backToRoomId?: string | undefined };
+    /** 「所有房间」这一页：进了就高亮（与设置齿轮同一套「代表当前页」的表达） */
+    status: { on: boolean };
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
 }
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { nav, settings, onOpenJobs } = input;
+    const { nav, settings, status, onOpenJobs } = input;
     return [
         {
             id: 'nav',
@@ -60,8 +63,20 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     // 为什么不是一颗 + 角标：四类互相独立，合并之后「为什么亮」说不清。
                     id: 'room-status',
                     label: '房间状态：等你回答 / 上一轮出错 / 在跑 / 有未读（按房间数）',
-                    glyph: <RoomStatusChips />,
+                    glyph: <RoomStatusChips onOpenAll={() => navigate(STATUS_ADDRESS)} />,
                     standalone: true,
+                },
+                {
+                    // 「所有房间」页的入口：**代表当前页**（进了就高亮，和设置齿轮同一套表达）。
+                    // 它和上面四颗不是一回事 —— 四颗是「现在有几件事」的计数（任何页都在），
+                    // 这一颗是「我在哪一页」。所以独立成一颗，不做成五颗里的第五个数字。
+                    id: 'status',
+                    label: status.on ? '所有房间（当前页）' : '所有房间：每个房间在等你 / 出错 / 在跑 / 有未读',
+                    glyph: <LayoutList className="wb-glyph" />,
+                    on: status.on,
+                    onClick: () => {
+                        navigate(STATUS_ADDRESS);
+                    },
                 },
                 {
                     id: 'jobs',

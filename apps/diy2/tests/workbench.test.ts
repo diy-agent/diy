@@ -70,6 +70,7 @@ describe('标题栏的活动入口', () => {
         globalContributions({
             nav: { open: true, onToggle: () => undefined },
             settings: { on: false },
+            status: { on: false },
             onOpenJobs: () => undefined,
         }),
     );
@@ -79,6 +80,8 @@ describe('标题栏的活动入口', () => {
         // 2026-11-29 起标题栏按 **room** 计数（用户：「投递状态 / bot 都太小太细了」），
         // 原来那两颗 `bot` / `bot-status` 被这一组替代
         expect(GLOBAL_ACTIVITY_IDS).toContain('room-status');
+        // 「所有房间」页入口：与设置齿轮同一套「代表当前页」的表达（进了就高亮）
+        expect(GLOBAL_ACTIVITY_IDS).toContain('status');
         expect(GLOBAL_ACTIVITY_IDS).toContain('jobs');
     });
 

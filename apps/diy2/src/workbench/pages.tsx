@@ -19,6 +19,7 @@ import {
     addressOf,
     EntityChatApp,
     navigate,
+    RoomStatusBoard,
     TaskPanel,
     UnitBoardView,
     UnitNeedDetail,
@@ -33,6 +34,7 @@ import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from './model';
 import { BotProfilesView } from './BotProfilesView';
 import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf } from './settings';
+import { STATUS_PAGE } from './status';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
 //
@@ -114,6 +116,18 @@ export const settingsPage = definePage({
     type: SETTINGS_PAGE,
     title: '设置',
     center: area('settings', { slot: 'center', title: '设置', size: 'fr', min: 480 }),
+});
+
+/**
+ * 「所有房间」页（2026-11-29）：四颗 room 状态计数的**第三级**。
+ *
+ * 为什么是真 page 而不是 Sheet：判据是可寻址 / 可刷新 / 可开第二个（见 `status.ts` 头注）。
+ * 单区域页 —— 它只回答一件事「哪些房间在等你 / 出错 / 在跑 / 有未读，各有什么动作」。
+ */
+export const statusPage = definePage({
+    type: STATUS_PAGE,
+    title: '所有房间',
+    center: area('rooms', { slot: 'center', title: '所有房间', size: 'fr', min: 480 }),
 });
 
 /**
@@ -477,6 +491,13 @@ export const wbViews = [
         title: '设置',
         placement: { [SETTINGS_PAGE]: { area: 'settings' } },
         render: () => <SettingsBody />,
+    }),
+    // 「所有房间」：与标题栏四颗同构的四类列表 + 批量动作（取消 ask / 继续 / 已读）
+    defineView({
+        id: 'rooms',
+        title: '所有房间',
+        placement: { [STATUS_PAGE]: { area: 'rooms' } },
+        render: () => <RoomStatusBoard />,
     }),
     defineView({
         id: 'guide',
