@@ -1,6 +1,6 @@
 ---
 desc: 项目构建脚本 sha.sh 的机制、改法与 vendor/sha 同步
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 ## entry
@@ -9,6 +9,14 @@ updated: 2026-11-28
 
 （见 sha.sh:37）
 
+## help-groups
+
+**根帮助按用途分组（2026-11-29，##49）**：`sha.sh` 末尾覆盖了框架的 `_sha_help_list` hook —— 根路径打「日常 / 构建与产物 / 依赖与同步 / 发布 / 维护」五组，每条一行「干什么 + 什么时候用 + 跟隔壁那条的区别」；`-hh` 额外展开 vendor 的子命令；子命令层（`vendor -h`）仍走框架默认实现。
+
+- **新增命令要记得加进某一组** —— 漏加的后果是它在 `-h` 里消失（不报错，所以很容易漏）
+- 低频 / 内部命令的 desc 集中在 sha.sh 末尾「低频 / 内部命令的帮助声明」那一段，不散在各自函数上方
+- 为什么用分组而不是改名：`docs/cli-command-surface.md` 的目标是「每个仓 ≤ 8 个顶层命令」，但改名会破坏所有脚本与文档（那份文档 §1 自己写的）；分组在**不改名**的前提下就把「看不出该用哪个」解决了
+
 ## help
 
 **帮助是写出来的（bed317f 起）**：紧贴函数上方的 `#:` 注释块就是帮助 —— 首行进命令列表，`#: 用法: …` 行进 usage，其余进 detail；`_` 开头的函数是内部实现，不进列表。选项/位置参数靠 `sha.def` 注册、`sha.parse` 解析（见 `sha#new`）。判据：改命令说明就改注释，不要另写文档；`./sha.sh -h` 一层、`-hh` 整棵树、`./sha.sh <cmd> -h` 看单条（含 options/arguments，自动生成）。
@@ -16,6 +24,8 @@ updated: 2026-11-28
 ## new
 
 **加命令/参数的最小动作**：① 写函数（函数名即命令；`.` 是父子分隔符，`run.lab()` → `./sha.sh run lab` 或 `./sha.sh run.lab`）；② 要选项/位置参数就在顶层写一行 `sha.def "run.lab" --opt "--slot:string=1:说明" --arg "TARGET!:说明" --desc "一句话"`（`--opt`/`--arg` 在前，`--desc` 最后；`名字!` = 必填，`名字...` = 变长）；③ 函数体内 `local slot TARGET` + `sha.parse "$@" || return $?` —— 解析结果写回同名 `local`，漏 `local` 会当场报错。`sha.parse`/`sha.def` 在 `vendor/sha/sha_opt.bash`（`sha.common.sh` 只 source 了 `sha.bash`，用到时自己补 source）。
+
+**`--arg` 没有 `?` 写法**：只认 `名字` / `名字!`（必填）/ `名字...`（变长）/ `名字!...`。选填就是不带 `!`；写成 `TARGET?` 会报「非法位置参数定义」（框架用 `^[A-Za-z_][A-Za-z0-9_]*$` 校验名字）。
 
 ## vendor
 
