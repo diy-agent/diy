@@ -1,4 +1,4 @@
-import { XIcon } from 'lucide-react';
+import { ChevronRightIcon } from 'lucide-react';
 import * as React from 'react';
 import { cn } from '../../lib/cn';
 
@@ -103,7 +103,7 @@ function TraceCollapsibleTrigger({ className, children, ...props }: React.Compon
         >
             {children}
             <TraceIcon className="transition-transform group-aria-expanded/trace-collapsible-trigger:rotate-90">
-                <XIcon />
+                <ChevronRightIcon />
             </TraceIcon>
         </CollapsibleTrigger>
     );
