@@ -83,9 +83,16 @@ out.types = rootEntry.types;
 out.exports = distExports;
 
 const outFile = path.join(distDir, 'package.json');
-writeFileSync(outFile, `${JSON.stringify(out, null, 2)}\n`);
-console.log(`✓ 生成发行版 package.json: ${path.relative(process.cwd(), outFile)}`);
-console.log(`  name=${out.name}@${out.version} exports=[${Object.keys(distExports).join(', ')}]`);
+const nextText = `${JSON.stringify(out, null, 2)}\n`;
+// **内容相同就不写**（幂等写）：每次 `build-pkgs` 都会跑这 4 个包的 --prepare-only，
+// 无条件 writeFileSync 会把 dist/package.json 的 mtime 刷成当前时间 → tsc -b 把「输出被外部
+// 改过」当回事，判依赖它的项目过期（实测每轮多报 code-runtime / remote/link / ui/workbench
+// 三个包「dist 落后」，而 vite 只是同一份内容）→ check 恒红、只能 tsc -b --force 收场。
+if (!existsSync(outFile) || readFileSync(outFile, 'utf8') !== nextText) {
+    writeFileSync(outFile, nextText);
+    console.log(`✓ 生成发行版 package.json: ${path.relative(process.cwd(), outFile)}`);
+    console.log(`  name=${out.name}@${out.version} exports=[${Object.keys(distExports).join(', ')}]`);
+}
 
 if (flags.has('--prepare-only')) process.exit(0);
 publishDir(distDir, { dryRun: flags.has('--dry-run') });
