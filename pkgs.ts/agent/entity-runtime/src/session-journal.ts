@@ -491,11 +491,12 @@ export function renameSessionJournals(dataRoot: string, fromBot: string, toBot: 
     let renamed = 0;
     let dropped = 0;
     for (const name of sessionFilesOf(dataRoot)) {
-        const match = /__(.+)\.(jsonl|json)$/.exec(name);
-        if (match === null || match[1] !== safeName(fromBot)) continue;
-        const ext = match[2]!;
+        const ext = name.endsWith('.jsonl') ? 'jsonl' : name.endsWith('.json') ? 'json' : undefined;
+        if (ext === undefined) continue;
+        const fromSuffix = `__${safeName(fromBot)}.${ext}`;
+        if (!name.endsWith(fromSuffix)) continue;
         const from = join(dataRoot, 'sessions', name);
-        const to = join(dataRoot, 'sessions', `${name.slice(0, -`__${match[1]!}.${ext}`.length)}__${safeName(toBot)}.${ext}`);
+        const to = join(dataRoot, 'sessions', `${name.slice(0, -fromSuffix.length)}__${safeName(toBot)}.${ext}`);
         try {
             if (existsSync(to)) {
                 const keepFrom = ext === 'jsonl' ? turnOfJournal(from) > turnOfJournal(to) : false;
@@ -536,11 +537,10 @@ export function removeSessionJournalsOfRoom(dataRoot: string, roomId: string): n
 
 /** 删角色：清掉该角色在所有房间的会话文件（按 `__<bot>.jsonl` / `.json` 后缀） */
 export function removeSessionJournalsOfBot(dataRoot: string, botId: string): number {
-    const suffix = safeName(botId);
+    const suffixes = [`__${safeName(botId)}.jsonl`, `__${safeName(botId)}.json`];
     let removed = 0;
     for (const name of sessionFilesOf(dataRoot)) {
-        const match = /__(.+)\.(jsonl|json)$/.exec(name);
-        if (match === null || match[1] !== suffix) continue;
+        if (!suffixes.some((suffix) => name.endsWith(suffix))) continue;
         try {
             rmSync(join(dataRoot, 'sessions', name), { force: true });
             removed += 1;

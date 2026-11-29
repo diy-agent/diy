@@ -101,21 +101,21 @@
     <h1>diy2 会话加载链路</h1>
     <div class="sub">
       从进程启动到第一轮 <code>runTurn</code>：读哪些库 / 哪些文件、崩溃时丢在哪、现在还有什么设计漏洞。<br />
-      代码基线：<code>feat/session-journal</code>（PR #664）· 数据采样：<code>~/.diy2</code> 2026-11-29 10:54
+      代码基线：<code>feat/session-journal</code>（PR #664）· 迁移实测：生产库副本 2026-11-29 11:15
     </div>
   </div>
   <div class="metrics">
-    <div class="metric"><b>6.16 MB</b><span>session_state 内联 entries</span></div>
-    <div class="metric"><b>138 MB</b><span>entity_items（工具输出为主）</span></div>
-    <div class="metric"><b>10 MB</b><span>sessions/ 快照文件</span></div>
-    <div class="metric"><b>37 行</b><span>仍把正文放在库里</span></div>
+    <div class="metric"><b>50 份</b><span>会话已迁到 .jsonl</span></div>
+    <div class="metric"><b>-7.7 MB</b><span>DB 回收（副本实测）</span></div>
+    <div class="metric"><b>0</b><span>旧 session_state / .json</span></div>
+    <div class="metric"><b>138 MB</b><span>entity_items（未动）</span></div>
   </div>
 </div>
 
 <div class="tabs">
   <button class="tab on" data-tab="normal">正常启动</button>
   <button class="tab" data-tab="crash">崩溃恢复</button>
-  <button class="tab" data-tab="upgrade">老库升级</button>
+  <button class="tab" data-tab="upgrade">老库迁移（已完成）</button>
   <button class="tab" data-tab="data">数据现状 / 挪不挪</button>
 </div>
 
@@ -186,10 +186,10 @@
       <div class="card">
         <h3>sessionOf(bot)：取/建 BotSession</h3>
         <div class="ref">room.ts:1140（PR #664 改动）</div>
-        <p><strong>日志优先</strong>：先取 <code>store.sessionJournal(room, bot)</code>（路径 <code>&lt;home&gt;/sessions/&lt;room&gt;__&lt;bot&gt;.jsonl</code>），<code>journal.load()</code> 有结果就用它；没有才回退 <code>store.loadSession()</code>（旧的 <code>session_state</code> + <code>.json</code>）。老库第一次加载会把旧快照写成一份 journal checkpoint（迁移）。</p>
-        <div class="io"><span class="chip r">读 .jsonl</span><span class="chip r">读 .json / session_state</span><span class="chip w">写 checkpoint</span><span class="chip d">D: 会话</span></div>
-        <details><summary>加载优先级（逐字节判据）</summary>
-          <p><code>fromJournal = journal?.load()</code> → 非空就用；<code>fromJournal === undefined &amp;&amp; saved !== undefined</code> ⇒ <code>journal.commit({...saved, logSeq: saved.logSeq ?? 0})</code>。</p>
+        <p><strong>唯一入口</strong>：<code>store.sessionJournal(room, bot)</code>（路径 <code>&lt;home&gt;/sessions/&lt;room&gt;__&lt;bot&gt;.jsonl</code>），<code>journal.load()</code> 读回 checkpoint + 本轮尾巴。旧 <code>session_state</code> / <code>.json</code> 已在 <code>openStore</code> 时迁完并删除，运行时没有第二条加载路径。</p>
+        <div class="io"><span class="chip r">读 .jsonl</span><span class="chip w">写修复 checkpoint</span><span class="chip d">D: 会话</span></div>
+        <details><summary>为什么不再有「日志优先 / 旧快照兜底」</summary>
+          <p>旧格式清理后，<code>sessionJournal()</code> 是 Store 的唯会话入口；<code>:memory:</code> 库返回同语义的内存实现（测试重启不丢会话）。</p>
         </details>
       </div>
     </div>
@@ -237,10 +237,10 @@
     <div class="stage">
       <div class="rail"><div class="dot">10</div><div class="stem"></div></div>
       <div class="card">
-        <h3>轮末：transcript 入账 + checkpoint + 旧快照</h3>
-        <div class="ref">session.ts:914 附近 · room.ts:896</div>
-        <p><code>transcript.push(userEntries, produced)</code> → 推进 <code>logSeq</code> → <code>drainPending()</code> → <code>journal.commit(snapshot)</code>（原子重写）→ <code>endItems</code> / <code>turn.end</code>。房间收到 <code>turn.end</code> 仍会调 <code>persistSession()</code> 写旧 <code>session_state</code> + <code>.json</code>。</p>
-        <div class="io"><span class="chip w">写 checkpoint</span><span class="chip w">写 session_state + .json</span><span class="chip bad">! 双真源</span></div>
+        <h3>轮末：transcript 入账 + checkpoint</h3>
+        <div class="ref">session.ts:914 附近</div>
+        <p><code>transcript.push(userEntries, produced)</code> → 推进 <code>logSeq</code> → <code>drainPending()</code> → <code>journal.commit(snapshot)</code>（原子重写）→ <code>endItems</code> / <code>turn.end</code>。不再写 <code>session_state</code> / <code>.json</code>。</p>
+        <div class="io"><span class="chip w">写 checkpoint</span><span class="chip ok">单真源</span></div>
       </div>
     </div>
 
@@ -302,16 +302,16 @@
   </div>
 </section>
 
-<!-- ================= 老库升级 ================= -->
+<!-- ================= 老库迁移（已完成） ================= -->
 <section id="tab-upgrade" class="scenario">
   <div class="flow">
 
     <div class="stage">
       <div class="rail"><div class="dot">1</div><div class="stem"></div></div>
       <div class="card">
-        <h3>没有 journal：回退旧快照</h3>
-        <div class="ref">store.loadSession</div>
-        <p><code>session_state.entries</code> 非空 ⇒ 直接用表里的 JSON；空串 ⇒ 读 <code>&lt;home&gt;/sessions/&lt;room&gt;__&lt;bot&gt;.json</code>。两者都没有 ⇒ 全量回放公共日志（退化但不丢消息）。</p>
+        <h3>openStore 末尾：扫旧表</h3>
+        <div class="ref">session-journal.ts · migrateLegacySessionState</div>
+        <p>若 <code>session_state</code> 存在：逐行读。表里 <code>entries</code> 非空 ⇒ 用表内正文；空串 ⇒ 读 <code>sessions/&lt;room&gt;__&lt;bot&gt;.json</code>。journal 已存在则跳过（新格式优先）。</p>
         <div class="io"><span class="chip r">读 session_state.entries</span><span class="chip r">读 .json</span></div>
       </div>
     </div>
@@ -319,26 +319,26 @@
     <div class="stage">
       <div class="rail"><div class="dot">2</div><div class="stem"></div></div>
       <div class="card">
-        <h3>迁移成 journal checkpoint</h3>
-        <div class="ref">room.ts:1144</div>
-        <p>第一次加载旧快照时立即 <code>journal.commit(snapshot)</code>，之后每次轮末都写 journal。注意：<strong>这只是「以后有保护」，不会清掉旧的 <code>session_state.entries</code></strong> —— 旧正文仍占着库，直到这个会话下一次轮末保存才被搬出去。</p>
-        <div class="io"><span class="chip w">写 .jsonl</span><span class="chip bad">! 旧 entries 仍在库里（H10）</span></div>
+        <h3>写 checkpoint：一会话一文件</h3>
+        <div class="ref">writeAtomic → sessions/*.jsonl</div>
+        <p>写成一条 <code>checkpoint</code>（含 turn / collapsed / logSeq / usage / entries）。写成功才删对应的旧 <code>.json</code>。坏 JSON 留 <code>.broken</code>，不静默丢；写失败直接拦启动（带 <code>session/journal-migrate-failed</code>），绝不「表删了、文件没写成」。</p>
+        <div class="io"><span class="chip w">写 .jsonl</span><span class="chip w">删 .json</span><span class="chip bad">写失败 = 启动失败</span></div>
       </div>
     </div>
 
     <div class="stage">
       <div class="rail"><div class="dot">3</div><div class="stem"></div></div>
       <div class="card">
-        <h3>下一次轮末：saveSession 才清空表内正文</h3>
-        <div class="ref">db.ts:2237</div>
-        <p>写 <code>.json</code> 成功后 <code>entriesText = ''</code> 写回 <code>session_state</code>；写盘失败才回退把正文留在表里。所以：<strong>活跃会话会自愈，长期不动的会话永远自愈不了</strong>。</p>
-        <div class="io"><span class="chip w">写 .json + entries=''</span><span class="chip">现状：37 行 / 6.16MB 未自愈</span></div>
+        <h3>DROP TABLE + VACUUM</h3>
+        <div class="ref">openStore</div>
+        <p>全部写成功后 <code>DROP TABLE session_state</code>，然后 <code>VACUUM</code> 把页还给文件系统。副本实测：50 份会话、DB 161.9MB → 153.8MB（-7.7MB）。</p>
+        <div class="io"><span class="chip d">D: 只剩 .jsonl</span><span class="chip ok">一次完成</span></div>
       </div>
     </div>
 
   </div>
   <div class="note">
-    <strong>结论：</strong>需要一个一次性 backfill（类似 <code>offloadExistingToolOutputs</code>）：扫 <code>session_state.entries != ''</code>，写文件成功就置空，最后 VACUUM。预计库从 154MB 降到约 148MB（详见「数据现状」页）。
+    <strong>已完成：</strong>旧 <code>session_state.entries</code> / <code>.json</code> 不再是运行时路径；<code>session-file.ts</code>、<code>saveSession</code>/<code>loadSession</code>、双写与回退分支全部删除。生产库下次启动会跑一次同样的迁移。
   </div>
 </section>
 
@@ -346,14 +346,14 @@
 <section id="tab-data" class="scenario">
   <div class="grid2">
     <div class="box">
-      <h2>库 / 文件体积（2026-11-29 10:54）</h2>
+      <h2>库 / 文件体积（迁移后副本实测）</h2>
       <div class="barrow"><span>entity_items</span><div class="bar red"><i style="width:100%"></i></div><em>137.9 MB</em></div>
-      <div class="barrow"><span>session_state</span><div class="bar"><i style="width:5.6%"></i></div><em>7.7 MB</em></div>
       <div class="barrow"><span>room_entries</span><div class="bar"><i style="width:4.1%"></i></div><em>5.7 MB</em></div>
-      <div class="barrow"><span>其它 + 索引</span><div class="bar"><i style="width:2%"></i></div><em>~2.7 MB</em></div>
-      <div class="barrow"><span>sessions/ 文件</span><div class="bar green"><i style="width:7.2%"></i></div><em>10 MB / 13 个</em></div>
+      <div class="barrow"><span>其它 + 索引</span><div class="bar"><i style="width:2%"></i></div><em>~3 MB</em></div>
+      <div class="barrow"><span>session_state</span><div class="bar green"><i style="width:0%"></i></div><em>已删除</em></div>
+      <div class="barrow"><span>sessions/*.jsonl</span><div class="bar green"><i style="width:13%"></i></div><em>18 MB / 50 个</em></div>
       <p style="color:var(--dim);font-size:11.5px;line-height:1.7;margin-top:10px">
-        DB 总 154 MB；<code>entity_items</code> 是绝对大头（工具输出 92 MB + chat 4.4 MB）。<code>session_state</code> 的 7.7 MB 里 6.16 MB 仍是内联 entries。
+        DB 从 161.9 MB 降到 153.8 MB（-7.7 MB，副本实测）；<code>entity_items</code> 仍是绝对大头（工具输出 92 MB + chat 4.4 MB）。
       </p>
     </div>
 
@@ -362,9 +362,9 @@
       <table>
         <thead><tr><th>位置</th><th>内容</th><th>体积</th><th>该不该挪</th></tr></thead>
         <tbody>
-          <tr><td><code>session_state.entries</code></td><td>会话私有 transcript 整份 JSON</td><td>6.16 MB（37 行）</td><td class="ok">该挪：一次性 backfill 到 .json，置空</td></tr>
-          <tr><td><code>sessions/*.json</code></td><td>已搬出去的会话正文（快照）</td><td>10 MB / 13 个</td><td>已经是文件，保留</td></tr>
-          <tr><td><code>sessions/*.jsonl</code></td><td>新增的轮内增量日志</td><td>尚未生成（代码未部署）</td><td>新机制，保留</td></tr>
+          <tr><td><code>session_state.entries</code></td><td>会话私有 transcript 整份 JSON</td><td class="ok">已删除（迁移完成）</td><td class="ok">已完成：迁到 .jsonl + VACUUM</td></tr>
+          <tr><td><code>sessions/*.json</code></td><td>旧的文件快照</td><td class="ok">0（已删）</td><td class="ok">已完成：迁到 .jsonl 后清理</td></tr>
+          <tr><td><code>sessions/*.jsonl</code></td><td>会话唯一真源（增量日志 + checkpoint）</td><td>18 MB / 50 个（副本实测）</td><td>新机制，保留</td></tr>
           <tr><td><code>entity_items</code></td><td>界面消息流（含工具输出）</td><td>137.9 MB</td><td class="warn">暂不整体挪：≤64KB 的小条目按设计留在库；大条目已由 output-store 外置</td></tr>
           <tr><td><code>room_entries</code></td><td>房间公共日志（人话 / 结论 / 通知）</td><td>2.9 MB 文本</td><td>暂不挪：会话回放要按 seq 扫，量级可控</td></tr>
           <tr><td><code>runs/tool</code> · <code>blobs</code> · <code>log/job</code></td><td>工具原文 / 附件 / 作业日志</td><td>已在文件侧</td><td>保持</td></tr>
@@ -384,11 +384,11 @@
   </div>
 
   <div class="box" style="margin-top:14px">
-    <h2>结论：先挪 session_state，不动 entity_items</h2>
+    <h2>结论：会话已挪出去，entity_items 不动</h2>
     <ol class="steps">
-      <li><strong>立刻可做（低风险）</strong>：一次性 backfill <code>session_state.entries</code> → <code>sessions/*.json</code>，置空表内正文，VACUUM。预计释放约 6～8 MB，且让「加载优先级」只剩 journal / .json 两条，少一个双真源。</li>
+      <li><strong>已完成（最低风险）</strong>：<code>session_state.entries</code> + <code>.json</code> → <code>sessions/*.jsonl</code>，然后 DROP TABLE + VACUUM。副本实测 50 份会话、DB 少 7.7 MB；生产库下一次启动跑同样的迁移。</li>
       <li><strong>不建议现在动 entity_items</strong>：它是 UI 时间线的真源，不是会话上下文；大条目已有 output-store 外置，剩下的小条目是刻意留在库里的。真要瘦身，应另开任务做「按天/按房间归档 + 冷数据 tar」，不要混进本次会话持久化改造。</li>
-      <li><strong>新代码部署后</strong>：每个会话会多一份 <code>.jsonl</code>（当前轮尾巴 + checkpoint），量级与 <code>.json</code> 同阶；轮末 checkpoint 不会无限增长。</li>
+      <li><strong>部署后</strong>：每个会话一份 <code>.jsonl</code>（当前轮尾巴 + checkpoint），轮末 checkpoint 不会无限增长；会话文件与 DB 不再有第二份正文。</li>
     </ol>
   </div>
 </section>
@@ -404,33 +404,28 @@
     </div>
 
     <div class="hole">
-      <h4><span class="sev mid">中</span>H1 · 三个真源：journal / session_state / .json</h4>
-      <p>轮末同时写 journal 和旧快照；旧的 <code>session_state.entries</code> 还可能残留。加载时 journal 优先，但「journal 坏了回退旧快照」可能退到更旧的状态，且静默。建议把 <code>session_state</code> 降级成纯元数据（turn / usage / logSeq / journalSeq），正文只留 journal / .json。</p>
-    </div>
-
-    <div class="hole">
       <h4><span class="sev mid">中</span>H2 · 轮内同步 IO</h4>
       <p><code>appendFileSync</code> / <code>writeFileSync</code> 在事件循环上，每一步一次。单次很小，但磁盘慢 / 多房间并发时会阻塞 UI 与 RPC。dsh 的做法是异步批量 append + <code>fsync</code> 检查点。建议至少改成「内存队列 + 微批异步写 + 轮末 flush」。</p>
     </div>
 
     <div class="hole">
-      <h4><span class="sev mid">中</span>H3 · 轮末全文重写 + 双写</h4>
-      <p><code>journal.commit</code> 每轮重写整份 transcript，紧接着 <code>persistSession</code> 又写一份旧快照 / .json。会话大时是 O(n) 双倍写盘。建议 checkpoint 只在压缩 / 每 N 轮做，平时只 append；旧快照停止写入。</p>
+      <h4><span class="sev mid">中</span>H3 · 轮末全文重写</h4>
+      <p>旧快照的双写已经删了，但 <code>journal.commit</code> 仍每轮重写整份 transcript（O(n)）。会话大时会有一段时间的写放大。建议 checkpoint 只在压缩 / 每 N 轮做，平时只 append。</p>
     </div>
 
     <div class="hole">
       <h4><span class="sev mid">中</span>H7 · 日志写失败只 warn 一次</h4>
-      <p><code>session-journal</code> 写失败 <code>console.warn</code> 一次后不再提示，聊天照跑；下一次加载会静默退回旧快照。用户与模型都不知道「这一步没落盘」。建议落一条 notice / 指标，或让 <code>journal</code> 暴露 <code>degraded</code> 状态给房间。</p>
+      <p><code>session-journal</code> 写失败 <code>console.warn</code> 一次后不再提示，聊天照跑；下一次加载只能回到上一个 checkpoint。用户与模型都不知道「这一步没落盘」。建议落一条 notice / 指标，或让 <code>journal</code> 暴露 <code>degraded</code> 状态给房间。</p>
     </div>
 
     <div class="hole">
-      <h4><span class="sev mid">中</span>H8 · 删房间不清理 session 文件</h4>
-      <p><code>deleteRoom</code> 删了 <code>session_state</code>，但没有删 <code>sessions/&lt;room&gt;__*.json</code> / <code>.jsonl</code>（任务产物走 <code>_trash</code>，会话没走）。删任务后正文仍躺在磁盘上，属于隐私 / 磁盘泄漏。建议 <code>deleteRoom</code> 按 <code>roomId</code> glob 清理（或挪进 <code>_trash</code>）。</p>
+      <h4><span class="sev mid">中</span>H11 · journal 丢失 / 损坏 = 上下文直接回退到空</h4>
+      <p>旧快照兜底已经删除：文件丢了 / 所有行都坏，<code>load()</code> 返回 undefined，私有过程全部消失（只剩公共日志可回放）。建议 checkpoint 写一份 <code>.bak</code>（或最近 N 份），并让 <code>load()</code> 带上 <code>skippedLines / file</code> 让房间亮错。</p>
     </div>
 
     <div class="hole">
-      <h4><span class="sev low">低</span>H5 · 压缩结果不中途落盘</h4>
-      <p>压缩只改内存，崩溃后回放压缩前的大 transcript，下一轮再压一次。结果正确，代价是多一次摘要 LLM 调用。可在 compact 后追加一条 checkpoint（需把本轮已产出的 pending 也纳入快照）。</p>
+      <h4><span class="sev mid">中</span>H12 · 文件名归一碰撞</h4>
+      <p>会话文件名 = <code>safeName(room)__safeName(bot)</code>，把所有非 <code>[\w.-]</code> 都压成 <code>_</code>；于是 <code>a:b</code> 与 <code>a_b</code> 共用同一个文件。现在文件是唯一真源，碰撞会串会话。建议文件名追加短哈希（或 base32 编码），保留可读前缀。</p>
     </div>
 
     <div class="hole">
@@ -439,8 +434,8 @@
     </div>
 
     <div class="hole">
-      <h4><span class="sev low">低</span>H11 · journal 损坏静默回退</h4>
-      <p>坏行被跳过；如果所有行都坏，<code>load()</code> 返回 undefined，直接回退旧快照，没有任何日志指出「journal 坏了」。建议 <code>load()</code> 返回 <code>{ snapshot, skippedLines, file }</code>，由房间决定是否亮错。</p>
+      <h4><span class="sev low">低</span>H5 · 压缩结果不中途落盘</h4>
+      <p>压缩只改内存，崩溃后回放压缩前的大 transcript，下一轮再压一次。结果正确，代价是多一次摘要 LLM 调用。可在 compact 后追加一条 checkpoint（需把本轮已产出的 pending 也纳入快照）。</p>
     </div>
   </div>
 
@@ -463,19 +458,27 @@
       <p>轮内 append 的用户消息即使没等到轮末 checkpoint，也不会在回放时被重复塞入一次。</p>
     </div>
     <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>旧格式一次迁完，代码只剩一条路</h4>
+      <p><code>session_state.entries</code> / <code>.json</code> → <code>.jsonl</code>，随后 DROP TABLE + VACUUM；<code>session-file.ts</code>、<code>saveSession</code> / <code>loadSession</code>、双写与回退分支全部删除。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
+      <h4><span class="sev low">✓</span>删房间 / 删角色 / 合并角色都处理会话文件</h4>
+      <p>以前只动 DB 行，文件和角色 id 脱节；现在按 <code>room__bot</code> 文件名清理或改名，内存日志同样处理。</p>
+    </div>
+    <div class="hole" style="border-color:#2c4a3a">
       <h4><span class="sev low">✓</span>job list 回读遗留 run</h4>
       <p>重启后内存表清空，但 <code>meta.json</code> / <code>out.log</code> 还在；<code>lost</code> 状态让模型能自己发现「上次起的后台进程还在跑」。</p>
     </div>
     <div class="note" style="margin-top:14px">
-      优先级建议：<strong>H4（重复回答）→ H8（删房间漏文件）→ H10（backfill 6.16MB）→ H2/H3（异步 + 减少双写）→ H7/H11（可观测）</strong>。
-      H1 是结构性债，等 H10 做完、旧快照停写后自然收敛。
+      优先级建议：<strong>H4（重复回答）→ H11（文件丢失/损坏兜底）→ H12（文件名碰撞）→ H2/H3（异步 + 减少重写）→ H7（可观测）</strong>。
+      H1/H8/H10 已随本轮清理消失。
     </div>
   </div>
 </section>
 
 <div class="footer">
-  生成：2026-11-29 · 代码位置以 <code>feat/session-journal</code> 为准；数据采样 <code>~/.diy2/diy2.db</code>（只读查询）与 <code>~/.diy2/sessions/</code>。<br />
-  交互：顶部切换「正常启动 / 崩溃恢复 / 老库升级 / 数据现状」；每个阶段和漏洞都可以展开看细节。
+  生成：2026-11-29 · 代码位置以 <code>feat/session-journal</code> 为准；数据迁移实测 = 生产库副本（<code>~/.diy2</code> 的 SQLite + sessions 拷贝），旧库只读。<br />
+  交互：顶部切换「正常启动 / 崩溃恢复 / 老库迁移 / 数据现状」；每个阶段和漏洞都可以展开看细节。
 </div>
 
 <script>

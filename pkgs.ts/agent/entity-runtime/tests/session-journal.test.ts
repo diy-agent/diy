@@ -6,13 +6,22 @@
 //      且补完不影响已有的配对；
 //   3. 写到一半的最后一行（撕裂尾）不拖垮整份日志。
 
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { TranscriptEntry } from '../src/compaction';
-import { createSessionJournal, parseJournal, repairDanglingToolCalls, replayJournal } from '../src/session-journal';
+import {
+    createSessionJournal,
+    parseJournal,
+    removeSessionJournalsOfBot,
+    removeSessionJournalsOfRoom,
+    renameSessionJournals,
+    repairDanglingToolCalls,
+    replayJournal,
+    sessionJournalPath,
+} from '../src/session-journal';
 
 const dirs: string[] = [];
 
@@ -179,5 +188,52 @@ describe('createSessionJournal（真文件）', () => {
         const loaded = journal.load();
         expect(loaded?.entries).toHaveLength(1);
         expect(parseJournal(await readFile(file, 'utf8')).length).toBe(2);
+    });
+});
+
+describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
+    async function root(): Promise<string> {
+        const dir = await mkdtemp(join(tmpdir(), 'diy-journal-files-'));
+        dirs.push(dir);
+        await mkdir(join(dir, 'sessions'), { recursive: true });
+        return dir;
+    }
+
+    it('角色合并：同名（同 room）保留 turn 大的；不同 room 直接改名', async () => {
+        const dir = await root();
+        const a = createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:a'));
+        const b = createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b'));
+        const c = createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:a'));
+        a.commit({ turn: 9, collapsed: 0, logSeq: 0, entries: [user('a 新')] });
+        b.commit({ turn: 3, collapsed: 0, logSeq: 0, entries: [user('b 旧')] });
+        c.commit({ turn: 5, collapsed: 0, logSeq: 0, entries: [user('c')] });
+
+        const result = renameSessionJournals(dir, 'bot:a', 'bot:b');
+        expect(result).toMatchObject({ renamed: 2, dropped: 0 });
+        // room:1 撞键 ⇒ 留 turn 9 的 a，b 被丢
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b')).load()?.entries[0]?.message.content).toBe('a 新');
+        // room:2 没有目标 ⇒ 直接改名
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:b')).load()?.entries[0]?.message.content).toBe('c');
+    });
+
+    it('删角色按后缀清；删房间按前缀清', async () => {
+        const dir = await root();
+        for (const [room, bot, text] of [
+            ['room:1', 'bot:a', 'a1'],
+            ['room:2', 'bot:a', 'a2'],
+            ['room:1', 'bot:b', 'b1'],
+        ] as const) {
+            createSessionJournal(sessionJournalPath(dir, room, bot)).commit({
+                turn: 1,
+                collapsed: 0,
+                logSeq: 0,
+                entries: [user(text)],
+            });
+        }
+        expect(removeSessionJournalsOfBot(dir, 'bot:a')).toBe(2);
+        expect(removeSessionJournalsOfRoom(dir, 'room:1')).toBe(1);
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:a')).load()).toBeUndefined();
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:a')).load()).toBeUndefined();
+        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b')).load()).toBeUndefined();
     });
 });
