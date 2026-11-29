@@ -110,6 +110,27 @@
   .space{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px}
   .space .measure{font:11px ui-monospace,Menlo,monospace;color:var(--mf2)}
 
+  /* 圆形组（C4）：数字在内 / 符号在内 / 环形分段 */
+  .circles{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px}
+  .rnd{position:relative;width:22px;height:22px;border-radius:999px;display:grid;place-items:center;
+    font:700 10.5px/1 ui-monospace,Menlo,monospace;color:#0b0b0d;cursor:pointer;flex:none;
+    border:1px solid transparent}
+  .rnd:hover{outline:2px solid #fff6;outline-offset:1px}
+  .rnd.ask{background:var(--sky)} .rnd.att{background:var(--rose)} .rnd.run{background:var(--emerald)}
+  .rnd.unr{background:var(--blue)} .rnd.zero{background:#2a2a31;color:#8b8b96}
+  .rnd .corner{position:absolute;top:-4px;right:-5px;min-width:13px;height:13px;padding:0 2px;border-radius:999px;
+    display:grid;place-items:center;font:700 8.5px/1 ui-monospace,Menlo,monospace;
+    background:#0a0a0c;border:1px solid currentColor}
+  .rnd .corner.ask{color:var(--sky)} .rnd .corner.att{color:var(--rose)}
+  .rnd .corner.run{color:var(--emerald)} .rnd .corner.unr{color:var(--blue)}
+
+  /* 环形分段：中心是总数，外圈按四类占比 */
+  .ring{width:26px;height:26px;border-radius:999px;display:grid;place-items:center;cursor:pointer;flex:none;
+    position:relative;background:#2a2a31}
+  .ring::after{content:'';position:absolute;inset:5px;border-radius:999px;background:#0a0a0c}
+  .ring span{position:relative;z-index:1;font:700 9.5px/1 ui-monospace,Menlo,monospace;color:var(--fg)}
+  .ring:hover{outline:2px solid #fff6;outline-offset:1px}
+
   /* chip 带 */
   .strip{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;min-width:0}
   .strip::-webkit-scrollbar{display:none}
@@ -224,6 +245,14 @@
         <span class="muted" style="font-size:11px">四颗 + 数字：</span>
         <div class="stats" id="c2Stats"></div>
         <span class="muted" style="font-size:11px" id="c2Width"></span>
+      </div>
+      <div class="space" style="margin-top:6px">
+        <span class="muted" style="font-size:11px">圆形组 · R1 圆内数字 + 符号角标：</span>
+        <div class="circles" id="r1"></div>
+        <span class="muted" style="font-size:11px">R2 圆内符号 + 数字角标：</span>
+        <div class="circles" id="r2"></div>
+        <span class="muted" style="font-size:11px">R3 环形分段 + 中心总数：</span>
+        <div class="circles" id="r3"></div>
       </div>
       <div class="space">
         <span class="muted" style="font-size:11px">一颗 + 角标：</span>
@@ -527,6 +556,66 @@ function renderC3(){
   document.getElementById('c3Width').textContent = `≈ ${one}px（省 ${four > 0 ? Math.round((1 - one / four) * 100) : 0}%）`;
 }
 
+// ── C4：圆形组（R1 数字在内 / R2 符号在内 / R3 环形分段）─────────────
+const CATS = [
+  { key: 'asking', sym: '?', cls: 'ask', text: '等你回答' },
+  { key: 'attention', sym: '!', cls: 'att', text: '上一轮出错' },
+  { key: 'running', sym: '▶', cls: 'run', text: '在跑' },
+  { key: 'unread', sym: '●', cls: 'unr', text: '有未读' },
+];
+
+function c4Counts(){
+  const n = {};
+  for (const c of CATS) n[c.key] = ROOMS.filter((r) => r.state === c.key).length;
+  return n;
+}
+
+function renderC4(){
+  const n = c4Counts();
+
+  // R1：圆里是**数字**（这一类有几个房间），右上角小角标是**类别符号**，圆底色 = 类别色
+  const r1 = document.getElementById('r1');
+  r1.innerHTML = CATS.map((c) => {
+    const count = n[c.key];
+    return `<span class="rnd ${count === 0 ? 'zero' : c.cls}" data-cat="${c.key}"
+      title="${c.text}：${count} 个房间"><span>${count > 99 ? '99+' : count}</span><span class="corner ${c.cls}">${c.sym}</span></span>`;
+  }).join('');
+
+  // R2：同一套信息，主次对调 —— 圆里是**符号**（类别一眼可认），角标是数字
+  const r2 = document.getElementById('r2');
+  r2.innerHTML = CATS.map((c) => {
+    const count = n[c.key];
+    return `<span class="rnd ${count === 0 ? 'zero' : c.cls}" data-cat="${c.key}"
+      title="${c.text}：${count} 个房间" style="font-size:10px"><span>${c.sym}</span>
+      <span class="corner ${c.cls}">${count > 99 ? '99+' : count}</span></span>`;
+  }).join('');
+
+  // R3：一圈分段（按四类占比）+ 中心总数 —— 最能表达「构成」，但放不下类别标签
+  const r3 = document.getElementById('r3');
+  const total = CATS.reduce((sum, c) => sum + n[c.key], 0);
+  let acc = 0;
+  const stops = CATS.filter((c) => n[c.key] > 0).map((c) => {
+    const from = (acc / total) * 360;
+    acc += n[c.key];
+    const to = (acc / total) * 360;
+    const color = { ask: '#38bdf8', att: '#fb7185', run: '#34d399', unr: '#60a5fa' }[c.cls];
+    return `${color} ${from}deg ${to}deg`;
+  }).join(', ');
+  r3.innerHTML = total === 0
+    ? `<span class="ring" data-cat="need" title="都闲着"><span>0</span></span>`
+    : `<span class="ring" data-cat="need" title="共 ${total} 个房间有动静：等你 ${n.asking} · 出错 ${n.attention} · 在跑 ${n.running} · 未读 ${n.unread}"
+        style="background:conic-gradient(${stops})"><span>${total > 99 ? '99+' : total}</span></span>`;
+
+  // 点任意一颗 → 展开该类别（R3 展开「要你看的」）
+  const all = [...r1.querySelectorAll('[data-cat]'), ...r2.querySelectorAll('[data-cat]'), ...r3.querySelectorAll('[data-cat]')];
+  for (const el of all) {
+    el.onclick = () => {
+      c2Open = c2Open === el.dataset.cat ? null : el.dataset.cat;
+      renderC2();
+    };
+  }
+}
+
 // ── D：侧栏为主 ──────────────────────────────────────────────────
 function renderD(){
   const bar = document.getElementById('dBar');
@@ -554,7 +643,7 @@ function render(){
   ROOMS = makeRooms(COUNT);
   if (!ROOMS.some((r) => r.id === CUR)) CUR = ROOMS[0].id;
   renderA(); renderB(); renderC(); renderC2(); renderD();
-  requestAnimationFrame(renderC3);
+  requestAnimationFrame(() => { renderC3(); renderC4(); });
 }
 
 document.getElementById('segCount').addEventListener('click', (e) => {
