@@ -63,7 +63,7 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
          （生产 5192，其余 0；生产不拿记录当监听端口，只拿它当**探活候选**）
 环境     --mode          （缺省由入口定：生产入口 production、dev 入口 development、测试 test）
 入口名   --launch        （缺省由环境推：prod / lab / test）
-其它     --name / --tools / --compact-keep / --compact-chars / --web-dir
+其它     --name / --tools / --resume / --compact-keep / --compact-chars / --web-dir
 模型      <home>/model.yaml（**只有这一份**：不读 --model-config、不回落 ~/.diy/model.yaml）
 注册表   DIY_INSTANCE_REGISTRY / DIY_DEV_HOME（目录位置，不是运行配置；测试隔离用）
 ```
@@ -77,6 +77,9 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 - **非生产拒绝生产数据根**：`--home ~/.diy2` 在 dev 入口直接报错（`--allow-prod-home` 才放行）。
   非生产也**不吃**记录里的 5192 —— 那会把生产门牌占住。
 - **非生产没给 `--home` → 报错退出**：不按 launch 推导（那条回落会把数据根放进产物树，`clean` 一跑就删库）。
+- **自动续跑（重投未投递消息）只给真生产**：`--resume auto|off`，缺省 = `mode=production` 且
+  `home=~/.diy2` 才 `auto`，lab / test / `--home` 沙箱一律 `off`。理由：沙箱的库常是**生产库副本**，
+  副本里带着 `deliveries(pending|working)`，一续跑就把同一件事再执行一遍（两头各改一遍同一个仓库）。
 
 实例在启动时**自报**到 `~/.diy/dev/apps/<pid>.json`（与 diy-app / workbench 同一张表，
 口径来自 `@diy-agent/dev-paths`）：dev 启动器、remote 发现、`./sha.sh list` 都读它。

@@ -25,6 +25,7 @@ import { describeConfig, isProdHome, modelConfigHint, resolveConfig } from './co
 import { installAppLog } from './log';
 import { announce, retract } from './registry';
 import { createDiy2App } from './app';
+import { resumeIfEnabled, resumeNotice } from './resume';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { listenWithStickyPort } from './listen';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
@@ -44,6 +45,8 @@ options:
                          工具面（缺省 shell）
       --web-dir <dir>    UI 产物目录（dev 不用：页面与 HMR 由挂进同一 server 的 vite 提供）
       --allow-prod-home  显式放行生产数据根
+      --resume <auto|off>
+                         启动时自动恢复未投递消息（缺省：真生产 auto，lab/test/沙箱 off）
   -h, --help             本帮助`;
 
 const options = parseEntryOptions(devOptions, process.argv.slice(2), USAGE);
@@ -114,7 +117,8 @@ const migrator = migration.pending
           }),
           onDone: async () => {
               app = await buildApp();
-              void app.resume();
+              const started = app;
+              resumeIfEnabled(config, () => started.resume());
           },
       })
     : null;
@@ -172,7 +176,12 @@ await announce(config, port);
 
 // 续跑同样排在监听之后（生产入口 `index.ts` 同一规矩）：先能连，再干活。
 // 迁移态没有 app：迁完在 onDone 里 resume。
-void app?.resume();
+// **沙箱实例默认不续跑**：lab / test 的库常是生产库副本，副本里带着未投递的 deliveries，
+// 一续就跑一遍和生产同名的任务（见 config.ts::resolveResume）。
+const started = app;
+const notice = resumeNotice(config);
+if (notice !== null) boot.info(notice);
+resumeIfEnabled(config, started === null ? undefined : () => started.resume());
 
 // ── 服务端代码变更 → 请看护循环重启 ──────────────────────────────
 // vite 的 HMR 只管浏览器侧模块图；`server/**` 与 `pkgs.ts/**`（工作区包源码）在服务端的
