@@ -52,6 +52,35 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
+    it('成员是实例 id（bots 表）不算孤儿：028 之后 room_members 存的就是它', () => {
+        const first = openStore(file);
+        first.upsertBotProfile({
+            id: 'bot-profile-task',
+            type: 'task',
+            name: '任务助手',
+            color: '#abcdef',
+            instructions: '',
+            primary: true,
+            modelKey: null,
+            reasoningEffort: null,
+            createdAt: 0,
+            updatedAt: 0,
+        });
+        const instanceId = first.ensureBot('task', 'task-demo');
+        if (instanceId === undefined) throw new Error('ensureBot 没建出实例');
+        first.saveRoom({ id: 'task-demo', type: 'task', data: { title: 'demo', status: 'open' }, members: [] });
+        first.setMembers('task-demo', [{ botId: instanceId, profileId: 'bot-profile-task', primary: true }]);
+        first.db.close();
+
+        // 重开不抛：实例成员是合法指向
+        const second = openStore(file);
+        try {
+            expect(verifyDatabase(runtimeOf(second))).toEqual([]);
+        } finally {
+            second.db.close();
+        }
+    });
+
     it('记录表孤儿行只报 warn，不拦启动', () => {
         const first = openStore(file);
         first.db

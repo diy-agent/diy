@@ -159,6 +159,7 @@ function backupBeforeMigrate(dbPath: string): string | undefined {
         cpSync(sessionsDir, join(target, 'sessions'), { recursive: true });
     }
     // 批次记录：以后要查「这次迁移动了多少、备份了多大」不必翻日志
+    // sync-io-ok: 迁移子进程、顺序执行、独占库
     writeFileSync(
         join(target, 'manifest.json'),
         JSON.stringify(

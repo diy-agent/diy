@@ -6,6 +6,7 @@
 
 export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
+    'bot-id-semantics': '469334b7812545df', /* 029-bot-id-semantics.ts */
     'bot-profile-columns': 'f795fdea06086977', /* 008-bot-profile-columns.ts */
     'bots-table': 'bd49b21ea08711a2', /* 028-bots-table.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */

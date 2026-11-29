@@ -65,6 +65,32 @@ describe('rooms 持久化', () => {
         expect(saved?.data['number']).toBe(1);
     });
 
+    it('成员是实例 id 时，listRooms 从 bots 表回填 profileId（重启后 UI 靠它反查名字 / 模型）', () => {
+        const store = openStore(':memory:');
+        store.upsertBotProfile({
+            id: 'p1',
+            type: 'project',
+            name: '项目助手',
+            color: '#123456',
+            instructions: '',
+            primary: true,
+            modelKey: null,
+            reasoningEffort: null,
+            createdAt: 0,
+            updatedAt: 0,
+        });
+        const instanceId = store.ensureBot('project', 'proj:demo');
+        expect(instanceId).toBe('bot-proj:demo');
+        if (instanceId === undefined) throw new Error('ensureBot 没建出实例');
+
+        store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
+        // 落库只存 bot_id（实例 id）；profileId 是读的时候反查出来的
+        store.setMembers('proj:demo', [{ botId: instanceId, profileId: 'p1', primary: true }]);
+
+        const saved = store.listRooms().find((item) => item.id === 'proj:demo');
+        expect(saved?.members).toEqual([{ botId: instanceId, profileId: 'p1', primary: true }]);
+    });
+
     it('改名是 upsert，不会多出一行', () => {
         const store = openStore(':memory:');
         store.saveRoom(room);

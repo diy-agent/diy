@@ -78,8 +78,13 @@ const CHECKS: Check[] = [
     {
         id: 'orphan-room-members-bot',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM room_members m LEFT JOIN bot_profiles b ON b.id = m.bot_id WHERE b.id IS NULL',
-        detail: 'room_members.bot_id 指向不存在的角色（会渲染出空成员）',
+        // 成员 id 有两段语义（2026-11-29）：老库是 profile id，028 之后是这个领域自己的
+        // 实例 id（`bot-<领域>`，在 `bots` 表）。只查 bot_profiles 会把实例成员全判成孤儿。
+        sql: `SELECT COUNT(*) AS n FROM room_members m
+              LEFT JOIN bot_profiles p ON p.id = m.bot_id
+              LEFT JOIN bots b ON b.id = m.bot_id
+              WHERE p.id IS NULL AND b.id IS NULL`,
+        detail: 'room_members.bot_id 指向不存在的角色 / 实例（会渲染出空成员）',
     },
     {
         id: 'orphan-room-entries',
