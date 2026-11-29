@@ -293,6 +293,9 @@ export class RpcChatClient implements ChatClient {
 
     readonly rooms = {
         list: (): Promise<RoomRow[]> => this.call('rooms.list', {}),
+        /** 以指定 bot 身份往房间发一条（author 必传，没有默认值） */
+        post: (input: { id: string; text: string; author: string }): Promise<{ ok: boolean }> =>
+            this.call('rooms.post', input),
         create: (input: {
             name: string;
             type?: 'project' | 'task';
