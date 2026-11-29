@@ -225,8 +225,7 @@ export class RoomActor {
         this.adoptImage =
             blobs === undefined
                 ? undefined
-                : async ({ bytes, name, mime }) =>
-                      blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
+                : async ({ bytes, name, mime }) => blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
         this.acceptsImages = deps.acceptsImages ?? ((modelKey) => acceptsImagesOf(modelKey));
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new RoomLog(this.deps.store.roomEntries(this.id));
@@ -975,6 +974,9 @@ export class RoomActor {
                       onJournal: (input) => {
                           this.deps.store.appendJournal(this.id, input);
                       },
+                      // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
+                      // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
+                      artifacts: { store: this.deps.store, roomId: this.id },
                       // unit 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
                       ...(this.deps.spec.type === 'task'
                           ? {
