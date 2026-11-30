@@ -20,6 +20,7 @@ import {
     RoomDialogsProvider,
     Sidebar,
     navigate,
+    roomTitle,
     useAddress,
     useLoaded,
     useModelSetup,
@@ -31,16 +32,22 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import '../index.css';
-import './workbench.css';
+import '@diy-agent/workbench-shell/theme.css';
 
-import { usePageWorkbench, Workbench } from './AreaHost';
+import {
+    useChrome,
+    usePageWorkbench,
+    Window,
+    Workbench,
+    type PageDef,
+    type WindowContribution,
+} from '@diy-agent/workbench-shell';
+
 import { globalContributions } from './global';
-import { type PageDef } from './model';
 import { materializeView, pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
-import { useChrome, Window, type WindowContribution } from './window';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
 
@@ -121,6 +128,18 @@ function NavRail({ nav }: { nav: NavState }) {
 // ── 页实例 ────────────────────────────────────────────────────────────────────
 
 /**
+ * 标题栏右侧那排区域按钮的**固定清单**（跨页共用）。
+ *
+ * 为什么在 app 里而不是壳里：任务页 3 块、项目页 2 块，而「切页时按钮不跳」是 diy2 的
+ * 产品决定（2026-11-30 用户裁），不是布局层的通则。壳只提供覆盖口，值由 app 给。
+ */
+const AREA_SLOTS = [
+    { id: 'detail', title: '详情' },
+    { id: 'assets', title: '资产' },
+    { id: 'diag', title: '诊断' },
+] as const;
+
+/**
  * 一页 = 标题栏 + 导航 + 固定骨架。`key` 由外部按 page.type 给 —— 换页类型 = 换一份偏好。
  *
  * `global` / `chrome` 都由壳持有并向下一层传：标题栏的全局按钮不属于任何一页，
@@ -140,6 +159,8 @@ function PageShell({
     onChromeChange: (chrome: ReturnType<typeof useChrome>[0]) => void;
 }) {
     const api = usePageWorkbench(page, wbViews, materializeView);
+    // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
+    const room = useSelectedRoom();
     return (
         <Workbench
             api={api}
@@ -148,6 +169,8 @@ function PageShell({
             global={global}
             chrome={chrome}
             onChromeChange={onChromeChange}
+            title={room ? roomTitle(room) : null}
+            areaSlots={AREA_SLOTS}
         />
     );
 }

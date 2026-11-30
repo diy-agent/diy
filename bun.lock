@@ -43,6 +43,7 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/ui-shadcn": "*",
+        "@diy-agent/workbench-shell": "*",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/sdk-logs": "^3.0.0",
         "@tanstack/react-form": "^1.33.5",
@@ -730,6 +731,25 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/ui/workbench-shell": {
+      "name": "@diy-agent/workbench-shell",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/ui-shadcn": "*",
+        "lucide-react": "^0.545.0",
+      },
+      "devDependencies": {
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+      },
+      "peerDependencies": {
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+      },
+    },
     "pkgs.ts/ui/workbench-ui": {
       "name": "@diy-agent/workbench-ui",
       "version": "0.1.1",
@@ -862,6 +882,8 @@
     "@diy-agent/workbench-dock": ["@diy-agent/workbench-dock@workspace:pkgs.ts/ui/workbench-dock"],
 
     "@diy-agent/workbench-plugin": ["@diy-agent/workbench-plugin@workspace:pkgs.ts/ui/workbench-plugin"],
+
+    "@diy-agent/workbench-shell": ["@diy-agent/workbench-shell@workspace:pkgs.ts/ui/workbench-shell"],
 
     "@diy-agent/workbench-ui": ["@diy-agent/workbench-ui@workspace:pkgs.ts/ui/workbench-ui"],
 

@@ -28,6 +28,7 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/ui-shadcn": "*",
+        "@diy-agent/workbench-shell": "*",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/sdk-logs": "^3.0.0",
         "@tanstack/react-form": "^1.33.5",

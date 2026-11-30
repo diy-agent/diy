@@ -35,7 +35,6 @@
 // 渲染永远是「模板 → 槽位 → 区域 → 该区有哪些 view → 按形态摊开」这一条单向链，
 // 宿主只额外记四样用户偏好：区域收起 / 形态 / tab 选中 / 谁被最大化。
 
-import { roomTitle, useSelectedRoom } from '@diy-agent/entity-chat';
 import {
     createContext,
     useCallback,
@@ -82,18 +81,18 @@ import {
 import { Window, type WindowContribution } from './window';
 
 /**
- * 标题栏区域按钮的**固定槽位**（顺序即位置）：当前页没有的区域置灰占位，不删不挪。
- *
- * 2026-11-30 用户裁：「切页时右侧按钮排跳来跳去」—— 以前按页过滤，任务页 3 颗、项目页 2 颗，
- * 切一下整排横移。现在一律这 4 个位置，`disabled` 只改能不能点。
+ * 区域按钮槽位：只给 id，或 `{ id, title }`（本页没有这块时，置灰按钮靠 title 才能读）。
  */
-const AREA_SLOTS = ['detail', 'assets', 'diag'] as const;
+export type AreaSlot = string | AreaSlotSpec;
 
-const AREA_FALLBACK: Record<(typeof AREA_SLOTS)[number], { title: string; side: Side }> = {
-    detail: { title: '详情', side: 'left' },
-    assets: { title: '资产', side: 'right' },
-    diag: { title: '诊断', side: 'bottom' },
-};
+type AreaSlotSpec = { readonly id: string; readonly title?: string };
+
+/**
+ * 区域按钮的顺序：缺省 = 页模板声明的四边区域（按模板顺序）；宿主可传 `areaSlots` 固定下来。
+ *
+ * 为什么要有覆盖口：diy2 的页型区域数不同（任务 3 块、项目 2 块），而「切页时右侧按钮不跳」
+ * 是产品要求 —— 固定成一份清单、缺的区域置灰占位。这条属于宿主的产品决定，不该写在壳里。
+ */
 
 /** 区域控制面：折叠 / 形态 / tab 选中（全部在区域自己身上，宿主只读不摆） */
 export interface WbApi {
@@ -861,6 +860,8 @@ export function Workbench({
     global,
     chrome,
     onChromeChange,
+    title = null,
+    areaSlots,
 }: {
     api: WbApi;
     views: readonly ViewDef[];
@@ -871,26 +872,40 @@ export function Workbench({
     /** 收起后的样子（window 偏好，骨架与标题栏共用同一位源） */
     chrome: Chrome;
     onChromeChange: (chrome: Chrome) => void;
+    /**
+     * 标题栏中间的字（面包屑）。宿主算了传进来 —— 壳不认识它是房间名还是项目名，
+     * 更不认识那个数据从哪个 store 来。
+     */
+    title?: ReactNode;
+    /**
+     * 区域按钮的固定清单与顺序（跨页共用）。缺省 = 本页模板的四边区域。
+     *
+     * 条目可以只给 id（此时标题用模板里的；本页没有这块时按钮文字退化成 id），
+     * 也可以给 `{ id, title }` —— 宿主自己填中文名（本页没有这块时置灰按钮也读得懂）。
+     */
+    areaSlots?: readonly AreaSlot[];
 }) {
-    const room = useSelectedRoom();
+    const slots = useMemo<readonly AreaSlotSpec[]>(
+        () =>
+            (areaSlots ?? api.page.sides.map((def) => ({ id: def.id, title: def.title }))).map((slot) =>
+                typeof slot === 'string' ? { id: slot } : slot,
+            ),
+        [areaSlots, api.page],
+    );
 
-    // 页贡献：只列「这一页真有内容」的四边区域 —— 项目页没有 assets，就不该有它的按钮。
-    // 判据一律是概念 id，方位只决定按钮落在左端还是右端。
+    // 页贡献：「这一页有哪些可收起的区域」。判据一律是概念 id，方位只决定画在哪一边。
     // `sides` 里的 slot 不会是 center（`definePage` 已校验），所以这个 `as Side` 是安全的。
     const page = useMemo<WindowContribution>(
         () => ({
             id: 'page',
-            title: room ? roomTitle(room) : null,
-            // 固定槽位（顺序 = AREA_SLOTS）：这一页没有的区域仍出一颗按钮，只是置灰。
-            // 宽度不变 → 切页类型时右侧整排不跳（2026-11-30 用户裁）。
-            areas: AREA_SLOTS.map((id) => {
+            title,
+            areas: slots.map(({ id, title: fallbackTitle }) => {
                 const def = api.page.areas.find((item) => item.id === id);
                 const available = def !== undefined && api.viewCountOf(id) > 0;
-                const fallback = AREA_FALLBACK[id];
                 return {
                     id,
-                    title: def?.title ?? fallback.title,
-                    side: (def?.slot ?? fallback.side) as Side,
+                    title: def?.title ?? fallbackTitle ?? id,
+                    side: (def?.slot ?? 'left') as Side,
                     open: available && api.isOpen(id),
                     disabled: !available,
                     onToggle: () => {
@@ -899,7 +914,7 @@ export function Workbench({
                 };
             }),
         }),
-        [api, room],
+        [api, slots, title],
     );
 
     // 全局在前：左端因此是「导航 │ 区域」，右端是「区域 │ 工具 │ 把手」

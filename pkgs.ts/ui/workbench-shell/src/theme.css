@@ -40,20 +40,26 @@ body {
      *
      * 亮度层级：bg（最底）< bg-2（次层）< line（分隔）—— 对应 background < muted < border。
      */
-    --wb-bg: var(--background);
-    --wb-bg-2: var(--muted);
-    --wb-line: var(--border);
-    --wb-line-2: var(--border);
-    --wb-fg: var(--foreground);
-    --wb-fg-2: var(--muted-foreground);
-    --wb-dim: var(--muted-foreground);
-    --wb-accent: var(--primary);
-    --wb-accent-fg: var(--primary);
+    /*
+     * ── 宿主契约（##531）──
+     * 下面每个 var 都带一个中性兜底：宿主没提供 shadcn 语义变量（--background / --foreground /
+     * --border / --primary …）时至少是白底黑字，而不是一片透明。
+     * 颜色一致性仍然靠宿主：装了 ui-shadcn 的 app 会拿到自己的主题色。
+     */
+    --wb-bg: var(--background, #ffffff);
+    --wb-bg-2: var(--muted, #f4f4f5);
+    --wb-line: var(--border, #e4e4e7);
+    --wb-line-2: var(--border, #e4e4e7);
+    --wb-fg: var(--foreground, #18181b);
+    --wb-fg-2: var(--muted-foreground, #71717a);
+    --wb-dim: var(--muted-foreground, #71717a);
+    --wb-accent: var(--primary, #2563eb);
+    --wb-accent-fg: var(--primary, #2563eb);
     /* 叠色层：由前景/主色算出来，跟着主题走（不是白/蓝的字面量） */
-    --wb-tint: color-mix(in oklch, var(--foreground) 4%, transparent);
-    --wb-tint-strong: color-mix(in oklch, var(--foreground) 8%, transparent);
-    --wb-accent-soft: color-mix(in oklch, var(--primary) 15%, transparent);
-    --wb-accent-line: color-mix(in oklch, var(--primary) 33%, transparent);
+    --wb-tint: color-mix(in oklch, var(--foreground, #18181b) 4%, transparent);
+    --wb-tint-strong: color-mix(in oklch, var(--foreground, #18181b) 8%, transparent);
+    --wb-accent-soft: color-mix(in oklch, var(--primary, #2563eb) 15%, transparent);
+    --wb-accent-line: color-mix(in oklch, var(--primary, #2563eb) 33%, transparent);
 }
 
 /* ── 壳 ───────────────────────────────────────────────────────────────────── */
