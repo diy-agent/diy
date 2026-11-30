@@ -26,6 +26,13 @@ export const migration: Migration = {
         note: '一个模板服务多个任务，这两列结构上填不了',
         rows: (rt) => {
             if (!rt.hasTable('bot_profiles')) return -1;
+            // **列已经没了就等于本迁移跑过**（`done()` 同判据）。不先判就会炸：
+            // `plan.rows` 在**每次**进迁移页时都会被调（不管这条记没记账），
+            // 而迁移跑完后列已经不在了 —— 只要库里还有别的 pending 迁移，这里就
+            // `no such column: domain_type`，整个迁移页变成「读不到库」。
+            // 实测：拷一份生产库（30 条已迁）+ 代码新增 031~033 → 一点就开始报。
+            const columns = rt.columns('bot_profiles');
+            if (!columns.has('domain_type') && !columns.has('domain_id')) return 0;
             // 有值的有几行（预期 0）—— 迁移页据此告诉人「删的是空列」
             const row = rt.db
                 .prepare('SELECT COUNT(*) AS n FROM bot_profiles WHERE domain_id IS NOT NULL OR domain_type IS NOT NULL')
