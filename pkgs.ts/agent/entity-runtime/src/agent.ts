@@ -151,10 +151,27 @@ const defaultTools = {
 };
 
 /**
+ * 产品级的「输出约定」—— 所有 bot 都带，用户改 persona 也覆盖不掉。
+ *
+ * 为什么要从知识库提到代码里：`rule/deliver#address-form` 早就写了「地址别裹进 `**` / 反引号 /
+ * 中文括号」，但它躺在设备知识库里，**要 bot 主动去查才知道** —— 2026-11-30 实测就漏了，
+ * 结果是用户点开链接是 `about:blank#blocked`。凡是「每个 bot 每轮都必须守」的规矩，
+ * 不能依赖主动查询；`instructionsOf()` 是唯一每个 bot 每轮都经过的地方。
+ *
+ * 只写**形式**，不写语气（语气归 persona）：三条，够短，进得起缓存前缀。
+ */
+export const OUTPUT_CONVENTIONS = [
+    '输出约定（产品级；与上面的风格冲突时以这里为准）：',
+    '· 给地址：裸 URL 单独一行；不要用 **、反引号、中文括号包住（那样点不开）。',
+    '· 代码 / 命令 / 文件路径用反引号；仓库内文件给相对路径，不贴绝对路径。',
+    '· 服务地址后面补一句用途与怎么停。',
+].join('\n');
+
+/**
  * system 的唯一拼装点（纯函数，便于单测）。
  *
- * 顺序：身份 → persona → 规则上下文 → 工具提示。空段跳过 —— 没有 `systemContext`
- * 时输出与旧版逐字一致（现有测试与已缓存前缀都不受影响）。
+ * 顺序：身份 → persona → 规则上下文 → 工具提示 → **产品级输出约定**。
+ * 空段跳过（约定段固定非空）。约定放最后：它声明了「冲突时以这里为准」，位置在后才像"最后拍板"。
  */
 export function instructionsOf(opts: {
     botName: string;
@@ -167,6 +184,7 @@ export function instructionsOf(opts: {
         opts.persona,
         opts.systemContext ?? '',
         opts.toolsHint ?? '回答简洁；需要时间时调用 get_time 工具。',
+        OUTPUT_CONVENTIONS,
     ]
         .filter((part) => part !== '')
         .join('\n');
