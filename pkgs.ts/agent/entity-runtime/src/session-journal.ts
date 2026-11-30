@@ -162,17 +162,19 @@ function safeName(value: string): string {
 
 
 /**
- * 重写日志时**保留** append-only 的旁证记录（目前只有压缩账）。
+ * 重写日志时**保留** append-only 的旁证记录：压缩账（`compact`）与过程事件（`step`）。
  *
  * 为什么要有它：`commit()` / load 里的修复都会「原子重写整份文件，只留一条 checkpoint」——
- * 而 `session.compact()` 是先 `recordCompact()` 写账、轮末才 `commit()`。不保留的话，
- * 那条账最多活到这一轮结束：合并后 `grep '"type":"compact"'` 永远查不到。
- * （写这段的直接起因就是 review 时发现的这个顺序：测试里 commit 在前、真实链路里 commit 在后。）
+ * 而这几条都是 append-only 的「发生过」记录：压缩是先 `recordCompact()` 写账、轮末才 `commit()`；
+ * 重试 / 超窗是当场写 `step()`，同样活不到轮末。不保留的话，它们最多活到这一轮结束 ——
+ * 合并后 `grep '"type":"compact"'` / `'"type":"step"'` 永远查不到，「过程只留档」就等于只留一轮。
  */
+const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step']);
+
 function sidecarLinesOf(file: string): string[] {
     try {
         return parseJournal(readFileSync(file, 'utf8'))
-            .filter((record) => record.type === 'compact')
+            .filter((record) => SIDECAR_TYPES.has(record.type))
             .map((record) => line(record));
     } catch {
         // 文件不存在 / 读不出来：没有可保留的
@@ -572,7 +574,7 @@ export function createMemorySessionJournal(): SessionJournal {
             records.push({ type: 'compact', ...detail });
         },
         commit(snapshot) {
-            records = [...records.filter((record) => record.type === 'compact'), checkpointOf(snapshot)];
+            records = [...records.filter((record) => SIDECAR_TYPES.has(record.type)), checkpointOf(snapshot)];
         },
     };
 }
