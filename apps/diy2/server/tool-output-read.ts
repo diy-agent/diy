@@ -70,6 +70,32 @@ export function parseRange(
 }
 
 /**
+ * 条目里**仍在库内**的正文（`data.result`）—— 与 `serveToolOutput` 的分工：那边读文件（带 Range /
+ * 流式，31MB 也吃得下），这边只是一段已在内存里的文本，整份发。
+ *
+ * 什么时候走这里：投影层把 `> TOOL_RESULT_OFFLOAD_CHARS` 的字符串结果都外置了（2026-11-30），
+ * 剩下的 `data.result` 是**老数据**（改判据之前写进去的 120 字~ 64KB 那些）与**结构化结果**。
+ * 它们没有文件可流，但同样必须「点得开全文字」—— 否则人核对不了 bot 当时看到了什么。
+ *
+ * 不实现 Range：这里的正文不超过 64KB（超过的早已在文件里），分段反而让调用方多一套分支。
+ */
+export function serveInlineText(options: { req: IncomingMessage; res: ServerResponse; text: string }): void {
+    const { req, res, text } = options;
+    const body = Buffer.from(text, 'utf8');
+    res.writeHead(200, {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-length': body.byteLength,
+    });
+    if (req.method === 'HEAD') {
+        res.end();
+        return;
+    }
+    res.end(body);
+}
+
+/**
  * 处理 `GET /api/tool-output?ref=...`。
  *
  * 回 404 而不是 403 给「文件不存在」；回 400 给「ref 不合法」—— 后者是调用方写错了，

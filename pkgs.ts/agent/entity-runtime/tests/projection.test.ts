@@ -3,10 +3,15 @@
 // 锁的是一个真实 bug：工具调用前后两段文本如果并成一条 Item，
 // 时间线里永远是「全部文本 + 一堆工具」，用户看到的就是"消息不完整"。
 
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { buildTimeline } from '@diy-agent/chat-core';
 
+import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '../src/output-store';
 import { Projector } from '../src/projection';
 import type { AgentEvent, Author, Item } from '../src/types';
 
@@ -57,8 +62,23 @@ describe('Projector', () => {
         };
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
-            { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'view_image', args: { path: '/tmp/shot.png' } },
-            { seq: 3, type: 'tool.completed', turnId: 't1', toolCallId: 'c1', name: 'view_image', result: '看一眼', attachments: [ref] },
+            {
+                seq: 2,
+                type: 'tool.started',
+                turnId: 't1',
+                toolCallId: 'c1',
+                name: 'view_image',
+                args: { path: '/tmp/shot.png' },
+            },
+            {
+                seq: 3,
+                type: 'tool.completed',
+                turnId: 't1',
+                toolCallId: 'c1',
+                name: 'view_image',
+                result: '看一眼',
+                attachments: [ref],
+            },
         ]);
         const tool = items.find((item) => item.type === 'tool');
         expect(tool?.type).toBe('tool');
@@ -131,6 +151,32 @@ describe('Projector', () => {
         ]);
 
         expect(items.filter((item) => item.type === 'chat')).toHaveLength(0);
+    });
+
+    it('工具结果超过外置阈值 ⇒ 条目只留 output.ref，正文进文件（与 history 裁剪同源）', () => {
+        // 账本 tool-fulltext 的回归钉：以前只有 >64KB 才外置，120 字 ~ 64KB 那一段
+        // 既没落盘、又被 history 裁掉 → 全文没有任何入口能取回。
+        const root = mkdtempSync(join(tmpdir(), 'diy-proj-'));
+        try {
+            const output = createOutputStore({ dataRoot: root, minChars: TOOL_RESULT_OFFLOAD_CHARS });
+            const projector = new Projector(AUTHOR, 1, { roomId: 'room-a', output });
+            const text = '中'.repeat(300);
+            const events: AgentEvent[] = [
+                { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
+                { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'read' },
+                { seq: 3, type: 'tool.completed', turnId: 't1', toolCallId: 'c1', name: 'read', result: text },
+            ];
+            for (const event of events) projector.apply(event, 1000);
+
+            const tool = projector.all().find((item) => item.type === 'tool');
+            if (tool?.type !== 'tool') throw new Error('没有工具条目');
+            expect(tool.data.result).toBeUndefined();
+            expect(tool.data.output?.ref.startsWith('runs/tool/')).toBe(true);
+            // 全文真在文件里（没被截断）
+            expect(readFileSync(join(root, tool.data.output!.ref), 'utf8')).toBe(text);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 
     // all() 零生产调用方，但它是「产出序 ≠ seq 序」这条不变量的唯一可执行处：

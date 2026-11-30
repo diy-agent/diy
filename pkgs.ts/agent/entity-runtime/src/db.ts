@@ -795,6 +795,9 @@ function textOfItem(item: Item): string {
         const parts = [item.data.name];
         if (item.data.args !== undefined) parts.push(safeJson(item.data.args));
         if (item.data.result !== undefined) parts.push(safeJson(item.data.result));
+        // 外置条目（2026-11-30 起 `> 120 字` 就外置）**没有 result**：用预览的头段兑底。
+        // 不兑的话，工具里打印的 lab 地址 / 文件路径就再也不会被认成产物了。
+        else if (item.data.output !== undefined) parts.push(item.data.output.preview.head);
         return parts.join(' ').slice(0, 8000);
     }
     return '';
@@ -1239,7 +1242,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             .get() as { n: number };
         if (exists.n === 0) return [];
         const rows = db
-            .prepare('SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC')
+            .prepare(
+                'SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC',
+            )
             .all() as Record<string, unknown>[];
         return rows.map((row) => {
             const domainId = row['domain_id'];

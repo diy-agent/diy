@@ -24,6 +24,19 @@ import { TOOL_OUTPUT_OFFLOAD_BYTES } from '@diy-agent/migration';
 /** 超过这个字节数才外置 —— 阈值与存量迁移共用一个源（`@diy-agent/migration`） */
 export const OUTPUT_OFFLOAD_BYTES = TOOL_OUTPUT_OFFLOAD_BYTES;
 
+/**
+ * 工具结果的**字符数**外置阈值 = history 回包的裁剪阈值（**同一个数字**，2026-11-30 同源）。
+ *
+ * 为什么必须同源：`chat.history` 会把所有超过 N 字的 `data.result` 裁成前 N 字
+ * （`apps/diy2/server/app.ts` 的 `trimToolResults`，为的是 28MB 回包）。两个数字原本
+ * 各说各话 —— 裁剪阈值 120 字、外置阈值 64KB —— 于是**中间那一段（120 字 ~ 64KB）
+ * 既没落盘、又会被裁掉**：全文只躺在 `entity_items` 里，没有任何入口能取回来
+ * （账本 `tool-fulltext`：界面上只剩一句「历史里只带前 120 字」，点不出全文）。
+ *
+ * 判据：`chars > 这个数` ⇒ 正文外置（条目只留 ref + 头尾预览）。所以**被裁的一定有 ref**。
+ */
+export const TOOL_RESULT_OFFLOAD_CHARS = 120;
+
 /** 预览每段最多这么多字符（防「一行 2MB」把 preview 自己变成大字段） */
 const PREVIEW_MAX_CHARS = 8000;
 const PREVIEW_LINES = 40;
@@ -69,8 +82,13 @@ function previewOf(text: string): { head: string; tail: string } {
     };
 }
 
-/** 数据根为 undefined（`:memory:` 库）⇒ 不外置，一切留在条目里 */
-export function createOutputStore(options: { readonly dataRoot?: string }): {
+/**
+ * 数据根为 undefined（`:memory:` 库）⇒ 不外置，一切留在条目里。
+ *
+ * `minChars`：字符数阈值（默认 0 = 只看字节阈值，保持存量迁移 / 单测的旧行为）。
+ * 真实落库的那条路（`room.ts` 构造时）传 `TOOL_RESULT_OFFLOAD_CHARS`，与 history 裁剪同源。
+ */
+export function createOutputStore(options: { readonly dataRoot?: string; readonly minChars?: number }): {
     /**
      * 存一条工具输出：超阈值 → 写文件并返回 ref；没超 / 写失败 / 没有数据根 → undefined。
      * `roomId` / `at` 只影响放哪（分区与归属），不参与判据。
@@ -80,6 +98,7 @@ export function createOutputStore(options: { readonly dataRoot?: string }): {
     absolute(path: string): string | undefined;
 } {
     const root = options.dataRoot;
+    const minChars = options.minChars ?? 0;
     const absolute = (ref: string): string | undefined => (root === undefined ? undefined : join(root, ref));
 
     return {
@@ -87,7 +106,9 @@ export function createOutputStore(options: { readonly dataRoot?: string }): {
         put(roomId, at, toolCallId, text) {
             if (root === undefined) return undefined;
             const bytes = Buffer.byteLength(text, 'utf8');
-            if (bytes <= OUTPUT_OFFLOAD_BYTES) return undefined;
+            const overBytes = bytes > OUTPUT_OFFLOAD_BYTES;
+            const overChars = minChars > 0 && text.length > minChars;
+            if (!overBytes && !overChars) return undefined;
 
             const ref = toolOutputRelPath(roomId, at, toolCallId);
             const file = join(root, ref);

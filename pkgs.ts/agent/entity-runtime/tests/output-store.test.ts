@@ -11,7 +11,13 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { OUTPUT_OFFLOAD_BYTES, createOutputStore, removeRoomOutputs, toolOutputRelPath } from '../src/output-store';
+import {
+    OUTPUT_OFFLOAD_BYTES,
+    TOOL_RESULT_OFFLOAD_CHARS,
+    createOutputStore,
+    removeRoomOutputs,
+    toolOutputRelPath,
+} from '../src/output-store';
 
 let roots: string[] = [];
 
@@ -84,6 +90,27 @@ describe('output-store', () => {
     it('没有数据根（:memory: / 测试宿主）⇒ 一律不外置', () => {
         const store = createOutputStore({});
         expect(store.put('task-a', 1000, 'call_1', bigText(OUTPUT_OFFLOAD_BYTES + 10))).toBeUndefined();
+    });
+
+    it('minChars：没到字节阈值、但超过字符阈值的输出也外置（与 history 裁剪同源）', () => {
+        // 这条锁的是账本 tool-fulltext 的根因：120 字 ~ 64KB 那一段原来既不外置、又被裁，
+        // 全文只躺在 entity_items 里，没有任何入口能取回。
+        const root = tmpRoot();
+        const store = createOutputStore({ dataRoot: root, minChars: TOOL_RESULT_OFFLOAD_CHARS });
+        const mid = 'z'.repeat(TOOL_RESULT_OFFLOAD_CHARS + 1);
+
+        const ref = store.put('task-a', 1000, 'call_1', mid);
+
+        expect(ref).toBeDefined();
+        expect(readFileSync(join(root, ref!.ref), 'utf8')).toBe(mid);
+        // 恰好等于阈值的不动（判据是 >）
+        expect(store.put('task-a', 1000, 'call_2', 'z'.repeat(TOOL_RESULT_OFFLOAD_CHARS))).toBeUndefined();
+    });
+
+    it('minChars 默认 0 ⇒ 只看字节阈值（存量迁移 / 旧调用方行为不变）', () => {
+        const root = tmpRoot();
+        const store = createOutputStore({ dataRoot: root });
+        expect(store.put('task-a', 1000, 'call_1', 'z'.repeat(TOOL_RESULT_OFFLOAD_CHARS + 1))).toBeUndefined();
     });
 
     it('写盘失败 ⇒ undefined（调用方把正文留在条目里，不丢内容）', () => {
