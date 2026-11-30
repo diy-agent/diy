@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>系统消息的两种形态：标题卡 + 粘合响应 / 大卡片包住整段</title>
+<style>
+  :root{
+    --bg:#0b0d12; --panel:#12151c; --panel2:#181c25; --line:#242a36;
+    --fg:#e7eaf0; --dim:#98a1b2; --weak:#6b7486;
+    --accent:#7dd3fc; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:14.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+    padding:32px 20px 66px}
+  .wrap{max-width:1000px;margin:0 auto}
+  h1{font-size:21px;margin:0 0 6px}
+  .lead{color:var(--dim);margin:0 0 22px}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 18px}
+  h2{font-size:15px;margin:0 0 4px;display:flex;align-items:center;gap:9px}
+  .tag{font:11px/1 var(--mono);letter-spacing:.1em;color:var(--weak)}
+  .why{color:var(--dim);font-size:12.5px;margin:0 0 12px}
+  .mock{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px}
+  /* 系统标题卡 */
+  .syscard{border:1px solid #2f4a63;border-radius:10px;background:#131b25;overflow:hidden}
+  .syscard .sh{display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:13px;color:#cfe3f3}
+  .syscard .sh .src{font:11px/1 var(--mono);padding:2px 7px;border-radius:999px;background:#22303d;color:#9fd0ec}
+  .syscard .sb{padding:0 12px 9px;color:#8fa5bb;font-size:12px}
+  /* 粘合：一条竖线把系统卡与 bot 响应连起来 */
+  .glue{width:2px;height:14px;margin:0 0 0 18px;background:linear-gradient(180deg,#35506b,transparent)}
+  .msg{display:flex;gap:9px;margin:8px 0}
+  .who{flex:0 0 26px;height:26px;border-radius:8px;background:#2b3242;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--dim)}
+  .who.me{background:#2f3a2b;color:#b7d9a8}
+  .bubble{flex:1;background:#1e232e;border:1px solid var(--line);border-radius:9px;padding:8px 11px;color:#cdd4e0}
+  .bubble.sys{background:#1b2530;border:1px dashed #35506b;color:#bfe0f5}
+  /* 大系统卡 */
+  .big{border:1px solid #2f4a63;border-radius:12px;background:#111823;overflow:hidden}
+  .big .bh{display:flex;align-items:center;gap:9px;padding:10px 13px;border-bottom:1px solid #22303d;font-size:13.5px;color:#dbe6f2}
+  .big .bh .id{font:11.5px/1 var(--mono);color:var(--weak)}
+  .big .bh .st{margin-left:auto;font-size:12px;color:var(--ok)}
+  .big .bb{padding:10px 13px;font-size:12.5px;color:#c3cbd8}
+  .kv{display:grid;grid-template-columns:74px 1fr;gap:4px 10px;margin:0}
+  .kv dt{color:var(--weak)} .kv dd{margin:0}
+  .step{display:flex;gap:8px;margin:6px 0;font-size:12.5px;color:#c3cbd8}
+  .step .n{color:var(--weak);font-family:var(--mono);font-size:11.5px}
+  .tool{border:1px solid #2c3547;border-radius:8px;background:#151a23;padding:8px 11px;margin:7px 0;font-size:12.5px;color:#c3cbd8}
+  .tool .name{font-family:var(--mono);font-size:12px;color:var(--accent)}
+  .btnrow{display:flex;gap:8px;margin-top:9px}
+  .btn{font-size:12px;padding:3px 9px;border-radius:7px;border:1px solid #33405a;background:#1b2230;color:#c9d6e8;display:inline-block}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  .cost{display:flex;gap:14px;flex-wrap:wrap;margin:11px 0 0;font-size:12.5px;color:var(--dim)}
+  .cost b{color:var(--fg);font-weight:500}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  .row > .mock{flex:1 1 420px}
+  footer{margin-top:28px;color:var(--weak);font-size:12px;border-top:1px solid var(--line);padding-top:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>系统消息的两种形态</h1>
+  <p class="lead">非 bot / 非人的消息（压缩、job 收口、定时器）该怎么出现在会话里 —— 你提的 a / b 两个方向。</p>
+
+  <!-- a -->
+  <section>
+    <h2><span class="tag">形态 a</span> 标题卡（带来源）+ 粘合的 bot 响应</h2>
+    <p class="why">系统消息只占一张薄卡（标题 + 来源徽标 + 一句触发原因），下面**用一条竖线粘住**它激发的 bot 回复 —— 两块看得见是因果关系。</p>
+    <div class="mock">
+      <div class="syscard">
+        <div class="sh"><span>⟳</span><span class="src">system · compaction</span><span>窗口占用 82%，触发压缩</span></div>
+        <div class="sb">第 1~9 轮 · 预计折叠 291 条</div>
+      </div>
+      <div class="glue"></div>
+      <div class="msg"><div class="who me">助</div><div class="bubble">开始压缩：折叠 291 条（316 → 26），摘要 1832 字 <span class="ok">✓</span> 12.6s</div></div>
+
+      <div class="syscard" style="margin-top:14px">
+        <div class="sh"><span>⚙</span><span class="src">system · job</span><span>后台作业收口：e2e 跑完</span></div>
+        <div class="sb">job r-mx3eab1i · exit 0 · 3m12s</div>
+      </div>
+      <div class="glue"></div>
+      <div class="msg"><div class="who me">助</div><div class="bubble">e2e 全绿，我把结论记进账本了。</div></div>
+    </div>
+    <div class="cost"><span>复用 <b>消息流 + 工具行</b></span><span>新增 <b>一个「系统卡 + 粘合线」的渲染分支</b></span><span>代价 <b>小</b></span></div>
+  </section>
+
+  <!-- b -->
+  <section>
+    <h2><span class="tag">形态 b</span> 一张大系统卡，把整段压缩过程包住</h2>
+    <p class="why">系统卡不是标题，而是**容器**：触发原因、请求、工具调用、结果、摘要全在里面。会话流上只多一张卡，细节自洽。</p>
+    <div class="mock">
+      <div class="big">
+        <div class="bh"><span>⟳</span><span>上下文压缩</span><span class="id">#CMP-291</span><span class="st">✓ 12.6s</span></div>
+        <div class="bb">
+          <dl class="kv">
+            <dt>触发</dt><dd>窗口占用 82%（自动）</dd>
+            <dt>范围</dt><dd>第 1~9 轮 · 保留侧 seq 41230</dd>
+          </dl>
+          <div class="step"><span class="n">1</span><div>发起摘要请求（<span class="name mono">submit_summary</span> · toolChoice）</div></div>
+          <div class="tool"><span class="name">submit_summary</span> · 折叠 291 条（316 → 26）· 摘要 1832 字</div>
+          <div class="step"><span class="n">2</span><div>校验：内容非空 ✓ · 缩小源（1832 &lt; 41k）✓</div></div>
+          <div class="step"><span class="n">3</span><div>落账：会话日志 <span class="mono">compact</span> 一条 · 历史替换完成</div></div>
+          <div class="btnrow"><span class="btn">看摘要</span><span class="btn">看被压消息</span><span class="btn">恢复到此</span></div>
+        </div>
+      </div>
+      <p class="why" style="margin:10px 0 0">下面照常接一条 bot 消息（压缩完继续干活），也可以省略。</p>
+      <div class="msg"><div class="who me">助</div><div class="bubble">压缩完成，从第 10 轮接着做。</div></div>
+    </div>
+    <div class="cost"><span>复用 <b>卡片壳（ask 卡同款）</b></span><span>新增 <b>一张大卡的布局</b></span><span>代价 <b>中</b>（信息多，占地方）</span></div>
+  </section>
+
+  <!-- 失败 -->
+  <section>
+    <h2><span class="tag">两形态共用的失败态</span></h2>
+    <div class="row">
+      <div class="mock">
+        <div class="syscard" style="border-color:#5b2b2b">
+          <div class="sh"><span class="bad">✗</span><span class="src" style="background:#2a1d1d;color:#f0b4b4">system · compaction</span><span class="bad">调用失败 · 429</span></div>
+          <div class="sb">重试 1/2 · 历史原样</div>
+        </div>
+        <div class="glue" style="background:linear-gradient(180deg,#5b2b2b,transparent)"></div>
+        <div class="msg"><div class="who me">助</div><div class="bubble">这次没压成（模型侧 429），我继续用当前上下文。</div></div>
+      </div>
+      <div class="mock">
+        <div class="big" style="border-color:#5b4a2b">
+          <div class="bh"><span class="warn">⚠</span><span>上下文压缩</span><span class="id">#CMP-292</span><span class="st" style="color:var(--warn)">摘要未生成</span></div>
+          <div class="bb">
+            <dl class="kv">
+              <dt>折叠</dt><dd>291 条已生效</dd>
+              <dt>摘要</dt><dd class="warn">失败：摘要为空（errorStage=validate）</dd>
+              <dt>影响</dt><dd>bot 只剩「更早的 291 条已折叠」占位，看不到这段内容</dd>
+            </dl>
+            <div class="btnrow"><span class="btn">重试摘要</span><span class="btn">查看被压消息</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 对比 -->
+  <section>
+    <h2><span class="tag">怎么选</span></h2>
+    <div class="big" style="border-color:#2c3547">
+      <div class="bb">
+        <dl class="kv" style="grid-template-columns:120px 1fr">
+          <dt>形态 a 适合</dt><dd>系统消息**频繁且轻**（job 收口、定时器、阈值触发）—— 一张薄卡 + 一条粘合线，不打断阅读</dd>
+          <dt>形态 b 适合</dt><dd>系统消息**是一次可审计的操作**（压缩、迁移、批量改写）—— 人想知道"它到底做了什么"</dd>
+          <dt>可以共存</dt><dd>a 是默认（一行），点开升级成 b（同一张卡展开）；与 ask 卡一致：先给结论，细节在卡里</dd>
+        </dl>
+      </div>
+    </div>
+    <div class="cost"><span>我的建议 <b>a 为默认、b 为展开态</b></span><span>同一个组件，两个尺寸</span></div>
+  </section>
+
+  <footer>
+    数字取自真实一次手工压缩（折叠 291 条 · 316 → 26 · 12.6s）。
+    相关：<span class="mono">conversation-actions.html</span>（动作框架）、<span class="mono">compaction-brainstorm.html</span>（六个 UI 方向）。
+    本页只做形态对比，不含实现。
+  </footer>
+</div>
+</body>
+</html>
