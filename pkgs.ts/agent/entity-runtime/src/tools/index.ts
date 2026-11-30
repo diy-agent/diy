@@ -23,11 +23,13 @@ import { workArtifactTool } from './artifacts';
 import { askTool } from './ask';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
+import { postRoomTool, type RoomPoster } from './post-room';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { unitTools, type UnitHost } from './units';
 import { viewImageTool, type AdoptImage } from './view-image';
 
 export type { AdoptImage } from './view-image';
+export type { RoomsHost, RoomPoster, RoomBrief } from './post-room';
 export type { UnitHost } from './units';
 export type { RunCodeHost } from './run-code';
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
@@ -84,6 +86,13 @@ export interface RoomToolsOptions {
      */
     adoptImage?: AdoptImage;
     /**
+     * 跨房间发消息（`post_room`）；不传 = 没这个工具。
+     *
+     * 为什么由宿主给：房间只知道自己的成员，不知道「世界上还有哪些房」——
+     * 那属于实例层（`rooms` 表 + 删房 / 权限）。房间只负责把意图包成工具。
+     */
+    rooms?: RoomPoster;
+    /**
      * 投递层截断（只改"发给模型的那一份"，execute 的返回值仍是全文）；可返回 Promise。
      *
      * **不只是 bash 的**（2026-11-27 改）：装配完 ToolSet 后统一遍历注入，见 `./delivery.ts`。
@@ -104,6 +113,9 @@ function preferredShell(): ShellSpec {
 export function buildRoomTools(options: RoomToolsOptions): ToolSet {
     const { cwd } = options;
     const extra: ToolSet = {};
+
+    // 跨房间发消息：没用宿主就根本没有这个工具（而不是给了再失败）
+    if (options.rooms !== undefined) extra.post_room = postRoomTool(options.rooms);
 
     if (options.shell !== false) {
         const spec = preferredShell();

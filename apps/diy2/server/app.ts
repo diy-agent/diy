@@ -380,6 +380,26 @@ function actorOf(spec: Room): RoomActor {
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
+            // 跨房间发消息（`post_room` 工具）：房间只知道自己的成员，世界地图在这里
+            rooms: {
+                list: (excludeRoomId) =>
+                    [...rooms.values()]
+                        .filter((actor) => actor.id !== excludeRoomId)
+                        .map((actor) => ({ id: actor.id, name: roomTitleOf(actor.spec) })),
+                post: async ({ fromRoomId, fromBotId, toRoomId, text }) => {
+                    const target = rooms.get(toRoomId);
+                    if (target === undefined) return { ok: false as const, error: `房间 ${toRoomId} 不存在` };
+                    const source = rooms.get(fromRoomId);
+                    const bot = source?.member(fromBotId);
+                    if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在房间' };
+                    // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁
+                    const item = await target.say({
+                        text: `[来自 ${roomTitleOf(source?.spec ?? ({ data: {}, id: fromRoomId } as never))}] ${text}`,
+                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                    });
+                    return { ok: true as const, itemId: item.id };
+                },
+            },
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
             ...(config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: config.bashTimeoutMs }),
         });
