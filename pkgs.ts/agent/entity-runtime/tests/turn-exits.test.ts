@@ -170,7 +170,7 @@ describe('轮次的每条出口（领域场景）', () => {
         // 正常收尾靠 turn_facts 的结算行，不往历史里塞噪音。
         expect(h.items().filter((item) => item.type === 'notice' || item.type === 'error')).toHaveLength(0);
         // 而 turn_facts 里有这一轮的结算（耗时 / 步数 / token）
-        expect(h.store.turnFacts('room:1')).toHaveLength(1);
+        expect(h.store.turnSettlements('room:1')).toHaveLength(1);
     });
 
     it('同一句话里的 @ 只叫醒被点的人：另一只 bot 的相位不变', async () => {

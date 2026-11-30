@@ -1373,7 +1373,7 @@ export async function createDiy2App(opts: {
                         runningTurns: actor.runningTurns(),
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
-                        turnFacts: actor.turnFacts(),
+                        turnSettlements: actor.turnSettlements(),
                     };
                 },
                 wait: async ({ input }) => {

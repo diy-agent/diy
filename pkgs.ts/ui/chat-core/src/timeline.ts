@@ -49,7 +49,7 @@ import type {
  * 底部行写耗时 3m12s、结束于 22:31」却不自洽的情况 —— startedAt / endedAt 永远成对来自服务端
  * （`turn.start` 与 `turn.end`）。运行中只有 startedAt，结束那一刻 `endedAt` 才来。
  */
-export interface TurnFacts {
+export interface TurnSettlement {
     startedAt?: number;
     endedAt?: number;
     /** 本轮实测用量（上游报的；没有 = 没拿到，不要用 0 充数） */
@@ -174,7 +174,7 @@ export interface TimelineEntry {
      * 否则一段话被插话切成三段，"停在哪"会重复显示三遍。
      * 文案不在这一层（见 `end-footer.ts`）：这里只放事实。
      */
-    turn?: TurnFacts;
+    turn?: TurnSettlement;
 }
 
 function partOf(item: Item): TimelinePart | undefined {
@@ -233,7 +233,7 @@ export function buildTimeline(
          * 运行中的轮只有 `startedAt`（快照的 `runningTurns` 与 `turn.start` 都给），
          * 结束后才补齐 `endedAt` / `usage` / `reason`。
          */
-        turns?: Record<string, TurnFacts>;
+        turns?: Record<string, TurnSettlement>;
     } = {},
 ): TimelineEntry[] {
     const entries: TimelineEntry[] = [];
@@ -541,7 +541,7 @@ export function buildTimeline(
  * 为什么是最后一条：一轮可能被插话切成多条（text → tool → text），结局属于整轮，
  * 只该在末尾说一次；挂到每条上会让页脚重复，挂到第一条会让它出现在半句话下面。
  */
-function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnFacts>): void {
+function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnSettlement>): void {
     if (turns === undefined) return;
     // 优先挂在 bot 的话上（页脚是"这条回复"的属性）；这一轮压根没有 bot 消息时
     // （空产出 / 直接失败）退到该轮最后一条 notice / error —— 否则那一轮的结局就没地方说了。
@@ -557,7 +557,7 @@ function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnFacts>
 
     const explained = new Set<string>();
     // 按「轮 + 成员」精确取：同一轮里 A 被截断、B 正常说完，两人的页脚不能是同一个
-    const factsOf = (turnId: string, botId?: string): TurnFacts | undefined => {
+    const factsOf = (turnId: string, botId?: string): TurnSettlement | undefined => {
         if (botId !== undefined) {
             const exact = turns[`${turnId}\u0000${botId}`];
             if (exact !== undefined) return exact;

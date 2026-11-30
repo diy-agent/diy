@@ -1,4 +1,4 @@
-// turn-cost.test.ts —— 每轮花费的落账与读回（`turn_facts.cost`）
+// turn-cost.test.ts —— 每轮花费的落账与读回（`turn_settlements.cost`）
 //
 // 锁两件事：
 //   ① 金额**存下来**（不是每次渲染拿今天的价目重算 —— 改价会让历史账自己变）；
@@ -10,10 +10,10 @@ import { openStore } from '../src/db';
 
 const ROOM = 'task-cost';
 
-describe('turn_facts.cost', () => {
-    it('saveTurnFact 落金额，turnFacts 原样读回', () => {
+describe('turn_settlements.cost', () => {
+    it('saveSettlement 落金额，turnSettlements 原样读回', () => {
         const store = openStore(':memory:');
-        store.saveTurnFact(ROOM, {
+        store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-1',
             turn: 1,
@@ -22,7 +22,7 @@ describe('turn_facts.cost', () => {
             usage: { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 800 },
             cost: 0.0042,
         });
-        const [fact] = store.turnFacts(ROOM);
+        const [fact] = store.turnSettlements(ROOM);
         expect(fact?.cost).toBeCloseTo(0.0042, 12);
         expect(fact?.usage).toEqual({ inputTokens: 1000, outputTokens: 100, cacheReadTokens: 800 });
     });
@@ -37,7 +37,7 @@ describe('turn_facts.cost', () => {
             rates: { input: 0.15, output: 0.6, cacheRead: 0.003 },
             cost: 0.0042,
         };
-        store.saveTurnFact(ROOM, {
+        store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-1',
             turn: 1,
@@ -45,27 +45,27 @@ describe('turn_facts.cost', () => {
             cost: 0.0042,
             pricing,
         });
-        expect(store.turnFacts(ROOM)[0]?.pricing).toEqual(pricing);
+        expect(store.turnSettlements(ROOM)[0]?.pricing).toEqual(pricing);
     });
 
     it('没金额（模型无价目）⇒ 读回来是缺席，不是 0', () => {
         const store = openStore(':memory:');
-        store.saveTurnFact(ROOM, {
+        store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-1',
             turn: 1,
             endedAt: 1_700_000_003_000,
             usage: { inputTokens: 10, outputTokens: 1 },
         });
-        const [fact] = store.turnFacts(ROOM);
+        const [fact] = store.turnSettlements(ROOM);
         expect(fact?.cost).toBeUndefined();
     });
 
     it('同一轮重收（续跑后再收一次）后写的金额覆盖前一次', () => {
         const store = openStore(':memory:');
         const base = { botId: 'bot-1', turnId: 'turn-1', turn: 1, endedAt: 1 };
-        store.saveTurnFact(ROOM, { ...base, cost: 0.1 });
-        store.saveTurnFact(ROOM, { ...base, cost: 0.2 });
-        expect(store.turnFacts(ROOM)[0]?.cost).toBeCloseTo(0.2, 12);
+        store.saveSettlement(ROOM, { ...base, cost: 0.1 });
+        store.saveSettlement(ROOM, { ...base, cost: 0.2 });
+        expect(store.turnSettlements(ROOM)[0]?.cost).toBeCloseTo(0.2, 12);
     });
 });

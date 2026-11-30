@@ -42,7 +42,7 @@ export {
     type TimelineDelivery,
     type TimelineEntry,
     type TimelinePart,
-    type TurnFacts,
+    type TurnSettlement,
 } from './timeline';
 export {
     DEFAULT_CAPABILITIES,

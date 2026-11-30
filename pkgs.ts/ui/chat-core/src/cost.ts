@@ -7,7 +7,7 @@
 // 口径：只累加**有金额**的轮。模型没价目 / 老数据（cost 列上线前）的轮不计入，也不当 0 ——
 // 把不知道的当 0 会让总额静默少算，而少算的钱没人会来纠正。
 
-import type { TurnFacts } from './timeline';
+import type { TurnSettlement } from './timeline';
 
 export interface SessionCost {
     /** 累计金额（USD）；一轮有价的都没有 = 0 */
@@ -24,7 +24,7 @@ export interface SessionCost {
  * `unknown` 是为界面准备的：`pricedTurns === 0` 且确实跑过轮次时，底栏该说「未定价」而不是 `$0`
  * —— 后者会被读成「这些对话不要钱」。
  */
-export function sessionCostOf(turns: Record<string, TurnFacts>): SessionCost {
+export function sessionCostOf(turns: Record<string, TurnSettlement>): SessionCost {
     let total = 0;
     let pricedTurns = 0;
     let allTurns = 0;

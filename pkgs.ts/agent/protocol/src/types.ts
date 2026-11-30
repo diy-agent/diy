@@ -665,7 +665,7 @@ export interface Snapshot {
      *
      * 缺省 `undefined` = 老服务端（只认 `runningTurns`）；空数组有意义（确实一轮都没跑完）。
      */
-    turnFacts?: TurnFact[];
+    turnSettlements?: TurnSettlement[];
 }
 
 /**
@@ -676,7 +676,7 @@ export interface Snapshot {
  * 而这张表每轮一行、要跟 room 活一样久。`steps` / `toolCalls` 仍留在 `reason` 里归位不到 ——
  * 所以单独提上来两个数，与 `settleFactsOf` 读的位置一致。
  */
-export interface TurnFact {
+export interface TurnSettlement {
     botId: string;
     turnId: string;
     /** 轮号（房间内递增）：同一 bot 的历史轮次靠它排序 */
@@ -702,7 +702,7 @@ export interface TurnFact {
     /**
      * 怎么结束的 —— **整包存**（`TurnEndReason`）。
      *
-     * 不挑字段出来：客户端那边 `TurnFacts.reason` 就是这个类型、`settleFactsOf` 读
+     * 不挑字段出来：客户端那边 `TurnSettlement.reason` 就是这个类型、`settleFactsOf` 读
      * `reason.steps` / `reason.toolCalls`、`endFooterOf` 读 `reason.type` 换档。
      * 在这里拆成 `steps` + `endType` 两个扁平字段，客户端还得拼回去（拼错就是结算行
      * 说错话），不如让两端用同一个类型。

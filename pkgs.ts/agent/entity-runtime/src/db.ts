@@ -79,13 +79,13 @@ export interface OpenTurn {
 }
 
 /**
- * 一轮跑完后的结算事实（`turn_facts` 表一行）。
+ * 一轮跑完后的结算事实（`turn_settlements` 表一行）。
  *
  * 与 `OpenTurn` 是**两件事**：那个是「开了没收尾」的临时标记（收尾即删），
  * 这个是「跑完了、结果如何」的永久账（一行一轮，随 room 活到底）。
  * 存起来只为一件事：刷新后消息底下的结算行还能画出来。
  */
-export interface TurnFactRow {
+export interface TurnSettlementRow {
     botId: string;
     turnId: string;
     /** 轮号（房间内递增） */
@@ -540,9 +540,9 @@ export interface Store {
      * 原先的假设是「结算行靠持久条目（notice / error）说清了」，但那只对**出错 / 中断**
      * 的轮成立：正常完成的轮一条 notice 都不落（`endFooterOf(completed)` 返回 undefined）。
      */
-    saveTurnFact(roomId: string, fact: TurnFactRow): void;
+    saveSettlement(roomId: string, fact: TurnSettlementRow): void;
     /** 这个房间所有轮的结算事实（按轮号升序）：`chat.history` 一并下发，结算行靠它 */
-    turnFacts(roomId: string): TurnFactRow[];
+    turnSettlements(roomId: string): TurnSettlementRow[];
     /**
      * 撤掉某一轮的「中断」事实（那一轮其实还会续跑 / 续跑完了）。
      *
@@ -1074,7 +1074,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         );
         -- 每一轮的结算事实（一行一轮，收尾时写、永不删）：刷新后消息底下的
         -- 结算行（耗时 / tokens / 步数 / 工具次数）靠它，没它历史轮次整行消失
-        CREATE TABLE IF NOT EXISTS turn_facts (
+        CREATE TABLE IF NOT EXISTS turn_settlements (
             entity_id TEXT NOT NULL,
             turn_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
@@ -1088,7 +1088,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             reason TEXT,
             PRIMARY KEY (entity_id, turn_id, bot_id)
         );
-        CREATE INDEX IF NOT EXISTS turn_facts_entity ON turn_facts(entity_id, turn);
+        CREATE INDEX IF NOT EXISTS turn_settlements_entity ON turn_settlements(entity_id, turn);
         -- 历史表（兼容老库的 006/007 迁移）：新库建出来也没关系，openStore 末尾的
         -- migrateLegacySessionState 会把正文迁到 .jsonl 后立刻 DROP 它。
         CREATE TABLE IF NOT EXISTS session_state (
@@ -2524,10 +2524,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 at: Number(row['at']),
             }));
         },
-        saveTurnFact(roomId: string, fact: TurnFactRow): void {
+        saveSettlement(roomId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turn_facts (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason) ' +
+                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
@@ -2546,10 +2546,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 fact.reason === undefined ? null : JSON.stringify(fact.reason),
             );
         },
-        turnFacts(roomId: string): TurnFactRow[] {
+        turnSettlements(roomId: string): TurnSettlementRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason FROM turn_facts WHERE entity_id = ? ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
                 )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({

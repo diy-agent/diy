@@ -8,13 +8,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { sessionCostOf } from '../src/cost';
-import type { TurnFacts } from '../src/timeline';
+import type { TurnSettlement } from '../src/timeline';
 
-const turn = (fields: Partial<TurnFacts>): TurnFacts => ({ endedAt: 1_700_000_000_000, ...fields });
+const turn = (fields: Partial<TurnSettlement>): TurnSettlement => ({ endedAt: 1_700_000_000_000, ...fields });
 
 describe('sessionCostOf', () => {
     it('累加有金额的轮；无价目的轮不计入也不当 0', () => {
-        const turns: Record<string, TurnFacts> = {
+        const turns: Record<string, TurnSettlement> = {
             a: turn({ cost: 0.0053 }),
             b: turn({ cost: undefined }), // 模型没价目
             c: turn({ cost: 0.0046 }),
@@ -27,12 +27,12 @@ describe('sessionCostOf', () => {
     });
 
     it('有轮次但一条价目都没有 ⇒ unknown（界面写「未定价」而不是 $0）', () => {
-        const turns: Record<string, TurnFacts> = { a: turn({}), b: turn({}) };
+        const turns: Record<string, TurnSettlement> = { a: turn({}), b: turn({}) };
         expect(sessionCostOf(turns)).toEqual({ total: 0, pricedTurns: 0, unknown: true });
     });
 
     it('一轮都没跑完 ⇒ 0 且不是 unknown（还没花钱，不是算不出来）', () => {
-        const turns: Record<string, TurnFacts> = { a: { startedAt: 1 } };
+        const turns: Record<string, TurnSettlement> = { a: { startedAt: 1 } };
         expect(sessionCostOf(turns)).toEqual({ total: 0, pricedTurns: 0, unknown: false });
     });
 });
