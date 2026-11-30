@@ -94,6 +94,72 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
     });
 });
 
+describe('summary compactor：校验与错误分段（函数式调用那一层）', () => {
+    const entriesOf = (chars: number): TranscriptEntry[] => [
+        entry(1, 'x'.repeat(chars)),
+        entry(2, 'y'.repeat(chars)),
+        entry(3, '最新消息'),
+    ];
+    const compactorWith = (generate: () => Promise<string>) =>
+        createSummaryCompactor({ modelKey: () => 'unused', sessionId: 'bot:test', generateSummary: generate });
+    const run = (compactor: ReturnType<typeof compactorWith>, entries: TranscriptEntry[]) =>
+        compactor.compact({ entries, budget: { keepTurns: 1 }, turn: 4, turnId: 'turn-4', force: true });
+
+    it('摘要为空 → summaryError 落在「校验段」（errorStage=validate）', async () => {
+        const result = await run(
+            compactorWith(async () => JSON.stringify({ conclusions: [], changes: [], todos: [], open: [] })),
+            entriesOf(40),
+        );
+        expect(result?.summarized).toBe(false);
+        expect(result?.summaryError).toContain('摘要为空');
+        expect(result?.errorStage).toBe('validate');
+    });
+
+    it('摘要没有缩小源 → 判为校验失败（长历史才判）', async () => {
+        // 源 4000+ 字；让摘要渲染出来比源还长
+        const result = await run(
+            compactorWith(async () =>
+                JSON.stringify({ conclusions: [`要点 ${'很长的内容'.repeat(900)}`], changes: [], todos: [], open: [] }),
+            ),
+            entriesOf(2100),
+        );
+        expect(result?.summarized).toBe(false);
+        expect(result?.errorStage).toBe('validate');
+        expect(result?.summaryError).toContain('没有缩小源');
+    });
+
+    it('调用抛错 → errorStage=call，且会重试一次', async () => {
+        let calls = 0;
+        const result = await run(
+            compactorWith(async () => {
+                calls += 1;
+                throw new Error('模型 429');
+            }),
+            entriesOf(40),
+        );
+        expect(calls).toBe(2); // 有界重试：两次
+        expect(result?.errorStage).toBe('call');
+        expect(result?.summaryError).toContain('429');
+    });
+
+    it('第一次答歪、第二次成功 → 用第二次的结果（重试有意义）', async () => {
+        let calls = 0;
+        const result = await run(
+            compactorWith(async () => {
+                calls += 1;
+                return calls === 1
+                    ? JSON.stringify({ conclusions: [], changes: [], todos: [], open: [] }) // 空 → 校验拦下
+                    : JSON.stringify({ conclusions: ['第二次的说法'], changes: [], todos: [], open: [] });
+            }),
+            entriesOf(40),
+        );
+        expect(calls).toBe(2);
+        expect(result?.summarized).toBe(true);
+        expect(result?.summary).toContain('第二次的说法');
+        expect(result?.errorStage).toBeUndefined();
+    });
+});
+
 describe('summary compactor', () => {
     it('summarizes the removed history and returns the retained entries with a structured summary', async () => {
         let prompt = '';
