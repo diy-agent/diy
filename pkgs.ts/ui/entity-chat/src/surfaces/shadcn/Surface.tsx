@@ -76,6 +76,7 @@ import {
 
 import { AskCard } from '../../components/AskCard';
 import { AuthorName } from '../../components/AuthorName';
+import { ScopeBadge } from '../../components/ScopeBadge';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
@@ -459,6 +460,7 @@ function EntryView({
         return (
             <div className="my-1 flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="h-px flex-1 bg-border" />
+                <ScopeBadge visibility={entry.visibility} />
                 <span>{text}</span>
                 <span className="h-px flex-1 bg-border" />
             </div>
@@ -476,6 +478,7 @@ function EntryView({
                         <div className="mb-1 flex items-center gap-2 text-xs">
                             <AuthorName author={entry.author} />
                             <span className="text-muted-foreground">{entry.author.role}</span>
+                            <ScopeBadge visibility={entry.visibility} />
                         </div>
                     )}
                     <ErrorBox text={text} {...(retryText === undefined ? {} : { retry: { roomId, text: retryText } })} />

@@ -26,6 +26,8 @@
 //
 // surface 只做「时间线 → 自己的组件」，不再各写一遍分组，语义差异从结构上消失。
 
+import { eventScopeOf, eventTargetOf, type EventScope } from '@diy-agent/protocol';
+
 import type {
     AnsweredAsk,
     AskRequest,
@@ -160,6 +162,13 @@ export interface TimelineEntry {
     /** 仅 user 条目：这条消息投给了谁、到没到 */
     deliveries: TimelineDelivery[];
     /**
+     * 可见性（2026-11-30）：这条**谁读得到** + 定向名单。
+     *
+     * 读协议字段（`scope` / `target.members`），老数据走 `eventScopeOf` 的兼容派生 ——
+     * 界面不再按 type 猜「模型看不看得见这条」。界面上就是那颗图标，点开看名单。
+     */
+    visibility: { scope: EventScope; members: readonly string[] };
+    /**
      * 仅 user 条目：这条消息带的附件（图 / 文件 / 目录引用）。
      * 形状归 protocol（`Item.chat.data.attachments`），这里只是把它带出来给界面画。
      */
@@ -202,6 +211,11 @@ function partOf(item: Item): TimelinePart | undefined {
         };
     }
     return undefined;
+}
+
+/** 条目的可见性：协议字段优先，老数据走兼容派生（就是今天那些 if 的显式版） */
+function visibilityOf(item: Item): { scope: EventScope; members: readonly string[] } {
+    return { scope: eventScopeOf(item), members: eventTargetOf(item).members };
 }
 
 function chipsOf(deliveries: readonly Delivery[], bots: Record<string, Bot>, messageId: string): TimelineDelivery[] {
@@ -300,6 +314,7 @@ export function buildTimeline(
                 parts: [{ kind: 'text', text: item.data.text }],
                 streaming: false,
                 deliveries: [],
+                visibility: visibilityOf(item),
                 at: item.at,
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
             };
@@ -319,6 +334,7 @@ export function buildTimeline(
                 parts: [{ kind: 'text', text: item.data.message }],
                 streaming: false,
                 deliveries: [],
+                visibility: visibilityOf(item),
                 at: item.at,
             };
             anchors.set(entry.key, item.order ?? item.seq);
@@ -342,6 +358,7 @@ export function buildTimeline(
                 parts: [{ kind: 'text', text: item.type === 'chat' ? item.data.text : '' }],
                 streaming: false,
                 deliveries: chipsOf(deliveries, bots, item.id),
+                visibility: visibilityOf(item),
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
                     : {}),
@@ -368,6 +385,7 @@ export function buildTimeline(
                 parts: [],
                 streaming: false,
                 deliveries: [],
+                visibility: visibilityOf(item),
                 ...(seg === 0 ? {} : { segment: seg }),
                 // 位置 = 首次出现的时刻。之后追加的条目**不改**它：这就是"位置定了就定了"。
                 at: item.at,
@@ -474,6 +492,8 @@ export function buildTimeline(
             key: `ask:${request.askId}`,
             kind: 'assistant',
             turnId: request.turnId ?? '',
+            // 提问卡片是交互消息：全房可见，不叫醒谁
+            visibility: { scope: 'room', members: [] },
             ...(bot === undefined
                 ? {}
                 : { author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' as const } }),
@@ -539,6 +559,8 @@ export function buildTimeline(
             key: `typing:${botId}:${turnId}`,
             kind: 'typing',
             turnId,
+            // 占位条目还没条目可读：等真条目到了会换成它的可见性
+            visibility: { scope: 'room', members: [] },
             ...(bot === undefined
                 ? {}
                 : { author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' as const } }),
@@ -564,6 +586,8 @@ export function buildTimeline(
             key: `stop:${turnId}`,
             kind: 'notice',
             turnId,
+            // 「人按了停止」是房间可见的事实（模型就算知道也不需要为它做什么）
+            visibility: { scope: 'room', members: [] },
             parts: [{ kind: 'text', text: note.text }],
             streaming: false,
             deliveries: [],
