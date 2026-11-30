@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>压缩在会话里长什么样：四种设计</title>
+<style>
+  :root{
+    --bg:#0d0f14; --panel:#14171f; --panel2:#1a1e27; --line:#252a36;
+    --fg:#e7eaf0; --dim:#98a1b2; --weak:#6b7486;
+    --accent:#7dd3fc; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:14.5px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+    padding:36px 22px 72px}
+  .wrap{max-width:1080px;margin:0 auto}
+  h1{font-size:23px;margin:0 0 6px}
+  .lead{color:var(--dim);margin:0 0 26px}
+  h2{font-size:16px;margin:0;display:flex;align-items:center;gap:8px}
+  .tag{font:11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--weak)}
+  .cost{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0 0;font-size:12.5px;color:var(--dim)}
+  .cost b{color:var(--fg);font-weight:500}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 18px 16px;margin:0 0 20px}
+  .row{display:flex;gap:12px;margin-top:12px;flex-wrap:wrap}
+  .case{flex:1 1 420px;min-width:320px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .case .lbl{font-size:11.5px;color:var(--weak);margin-bottom:8px;font-family:var(--mono)}
+  .msg{display:flex;gap:9px;margin:8px 0;align-items:flex-start}
+  .who{flex:0 0 26px;height:26px;border-radius:8px;background:#2b3242;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--dim)}
+  .who.me{background:#2f3a2b;color:#b7d9a8}
+  .bubble{flex:1;background:#1e232e;border:1px solid var(--line);border-radius:9px;padding:8px 11px;color:#cdd4e0}
+  /* A 一行流 */
+  .rule{display:flex;align-items:center;gap:10px;color:var(--dim);font-size:12.5px;margin:12px 0}
+  .rule .ln{flex:1;height:1px;background:var(--line)}
+  .rule .txt{white-space:nowrap}
+  /* B 折叠卡 */
+  .fold{border:1px solid #2c3547;border-radius:10px;overflow:hidden;margin:10px 0;background:#151a23}
+  .fold .head{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;font-size:13px}
+  .fold .head .ico{color:var(--accent)}
+  .fold .head .meta{margin-left:auto;color:var(--weak);font-size:12px}
+  .fold .body{border-top:1px solid var(--line);padding:10px 12px;font-size:12.5px;color:#c3cbd8}
+  .kv{display:grid;grid-template-columns:86px 1fr;gap:4px 10px}
+  .kv dt{color:var(--weak)}
+  .kv dd{margin:0}
+  /* C 一问一答 */
+  .sysreq{background:#1b2530;border:1px dashed #35506b;border-radius:9px;padding:8px 11px;font-size:13px;color:#bfe0f5}
+  .resp{background:#1d2620;border:1px solid #2c4534;border-radius:9px;padding:8px 11px}
+  .resp .sum{margin-top:6px;color:#b9c6b4;font-size:12.5px;max-height:52px;overflow:hidden;
+    mask-image:linear-gradient(180deg,#000 60%,transparent)}
+  .resp .link{margin-top:8px;padding-top:7px;border-top:1px dashed #2c4534;font-size:12px;color:#8fb79b}
+  /* D 分组 */
+  .grp{border:1px solid #2c3547;border-radius:10px;margin:10px 0;overflow:hidden}
+  .grp .ghead{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#171c26;font-size:12.5px;color:var(--dim)}
+  .grp .gbody{padding:9px 12px;color:var(--weak);font-size:12px;font-style:italic;border-top:1px dashed var(--line)}
+  .split{display:flex;align-items:center;gap:10px;color:var(--weak);font-size:12px;margin:10px 0}
+  .split .ln{flex:1;height:1px;background:var(--line)}
+  .bad{color:var(--bad)} .ok{color:var(--ok)} .warn{color:var(--warn)}
+  .hint{margin:8px 0 0;font-size:12px;color:var(--weak)}
+  .pick{margin-top:12px;padding:10px 12px;border-left:3px solid var(--accent);background:rgba(125,211,252,.06);border-radius:0 8px 8px 0;font-size:13px}
+  footer{margin-top:36px;color:var(--weak);font-size:12px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>压缩在会话里长什么样：四种设计</h1>
+  <p class="lead">
+    同一次压缩（真实数字：折叠 3000 条 / 3776 → 776 / 第 1~310 轮 / 摘要 1832 字 / 8.0s），四种表达形态。
+    每种都给「成功」与「摘要失败」两态 —— 你选一个，我按它实现。
+  </p>
+
+  <!-- A -->
+  <section>
+    <h2><span class="tag">A</span> 一行流</h2>
+    <div class="cost">
+      <span>改动面 <b>最小</b>（就是现在 #700 的样子，文案加长）</span>
+      <span>信息密度 <b>最高</b></span>
+      <span>可点开 <b>无</b></span>
+    </div>
+    <div class="row">
+      <div class="case">
+        <div class="lbl">成功</div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="rule"><span class="ln"></span><span class="txt">⟳ 压缩 3000 条（3776 → 776 · 第 1~310 轮）· 摘要 1832 字 · 8.0s</span><span class="ln"></span></div>
+        <div class="msg"><div class="who me">助</div><div class="bubble">好，接着做 —— 先看账本里还开着的两条。</div></div>
+      </div>
+      <div class="case">
+        <div class="lbl">摘要失败</div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="rule"><span class="ln"></span><span class="txt"><span class="bad">⟳ 压缩 3000 条 · 摘要未生成：摘要为空 · 8.0s</span></span><span class="ln"></span></div>
+        <div class="msg"><div class="who me">助</div><div class="bubble">好，接着做 —— 但我这边只剩第 311 轮之后的记忆。</div></div>
+      </div>
+    </div>
+    <p class="hint">优点：不打断阅读、几乎不占地方。缺点：源范围和摘要正文只能靠 hover/日志，看不见。</p>
+  </section>
+
+  <!-- B -->
+  <section>
+    <h2><span class="tag">B</span> 折叠卡片（默认收起，点开看细节）</h2>
+    <div class="cost">
+      <span>改动面 <b>小</b>（一条 item + 展开面板）</span>
+      <span>信息 <b>结构化</b>（源范围 / 保留侧 / 摘要 / 耗时）</span>
+      <span>默认占 <b>1 行</b></span>
+    </div>
+    <div class="row">
+      <div class="case">
+        <div class="lbl">成功（展开态）</div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="fold">
+          <div class="head"><span class="ico">⟳</span><span>上下文压缩</span><span class="meta">折叠 3000 条 · 8.0s ⌄</span></div>
+          <div class="body">
+            <dl class="kv">
+              <dt>源范围</dt><dd>第 1~310 轮（seq 1 → 41229）</dd>
+              <dt>保留侧</dt><dd>从 seq 41230 起 · 776 条</dd>
+              <dt>摘要</dt><dd><span class="ok">已生成</span> · 1832 字 <a href="#" style="color:var(--accent)">查看</a></dd>
+              <dt>耗时</dt><dd>8.0s</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="msg"><div class="who me">助</div><div class="bubble">好，接着做 —— 先看账本里还开着的两条。</div></div>
+      </div>
+      <div class="case">
+        <div class="lbl">摘要失败（展开态）</div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="fold">
+          <div class="head"><span class="ico bad">⟳</span><span>上下文压缩</span><span class="meta"><span class="bad">摘要未生成</span> · 8.0s ⌄</span></div>
+          <div class="body">
+            <dl class="kv">
+              <dt>源范围</dt><dd>第 1~310 轮（seq 1 → 41229）</dd>
+              <dt>保留侧</dt><dd>从 seq 41230 起 · 776 条</dd>
+              <dt>摘要</dt><dd><span class="bad">失败</span>：摘要为空（模型返回空）</dd>
+              <dt>耗时</dt><dd>8.0s</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="msg"><div class="who me">助</div><div class="bubble">好，接着做 —— 但我这边只剩第 311 轮之后的记忆。</div></div>
+      </div>
+    </div>
+    <p class="hint">优点：一句话看完，细节点开；失败原因就在卡片里。缺点：源范围这类信息平时没人点开。</p>
+  </section>
+
+  <!-- C -->
+  <section>
+    <h2><span class="tag">C</span> 一问一答（最像「发了一条请求」）</h2>
+    <div class="cost">
+      <span>改动面 <b>中</b>（要一条 system 请求 + 一条 assistant 回复）</span>
+      <span>和你的直觉 <b>最一致</b></span>
+      <span>会长出 <b>两条消息</b></span>
+    </div>
+    <div class="row">
+      <div class="case">
+        <div class="lbl">成功</div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="msg"><div class="who" style="background:#22303d;color:#9fd0ec">系</div>
+          <div class="sysreq">⟳ 压缩请求：把第 1~310 轮压成接续摘要（3776 条 → 保留 776 条）</div></div>
+        <div class="msg"><div class="who me">助</div>
+          <div class="resp">关键结论：
+            <div class="sum">- 两层账本已定形：目标（顶层）→ 需求；步骤层退役<br>- PR #626 已合，`feat/drop-step` 分支删除<br>- 未完成：两张表的历史 kind 归位（0 行）…</div>
+            <div class="link">↳ 已用于压缩：第 311 轮起保留 776 条 · 8.0s</div>
+          </div></div>
+      </div>
+      <div class="case">
+        <div class="lbl">摘要失败</div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="msg"><div class="who" style="background:#22303d;color:#9fd0ec">系</div>
+          <div class="sysreq">⟳ 压缩请求：把第 1~310 轮压成接续摘要（3776 条 → 保留 776 条）</div></div>
+        <div class="msg"><div class="who me">助</div>
+          <div class="resp" style="background:#2a1d1d;border-color:#5b2b2b">
+            <span class="bad">摘要请求失败：摘要为空（模型返回空）</span>
+            <div class="link" style="border-top-color:#5b2b2b;color:#d9a5a5">↳ 仍折叠了 3000 条（无摘要，只剩「更早的 4525 条已折叠」占位）· 8.0s</div>
+          </div></div>
+      </div>
+    </div>
+    <p class="hint">优点：请求本身可见（花多少钱、多久、成没成），和「发一条消息」完全同构。缺点：一次压缩在时间线上占两条，历史长了会吵。</p>
+  </section>
+
+  <!-- D -->
+  <section>
+    <h2><span class="tag">D</span> 时间线分组（把被压的消息收进去）</h2>
+    <div class="cost">
+      <span>改动面 <b>最大</b>（要真折叠历史消息）</span>
+      <span>最接近「压缩」本意</span>
+      <span>与现有时间线 <b>冲突风险高</b></span>
+    </div>
+    <div class="row">
+      <div class="case">
+        <div class="lbl">成功</div>
+        <div class="grp">
+          <div class="ghead"><span>⟳</span><span>更早的 3000 条已压缩</span><span style="margin-left:auto;color:var(--accent)">展开看原消息</span></div>
+          <div class="gbody">（第 1~310 轮，展开后是原始消息；摘要 1832 字，可单独查看）</div>
+        </div>
+        <div class="split"><span class="ln"></span><span>第 311 轮起</span><span class="ln"></span></div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="msg"><div class="who me">助</div><div class="bubble">好，接着做 —— 先看账本里还开着的两条。</div></div>
+      </div>
+      <div class="case">
+        <div class="lbl">摘要失败</div>
+        <div class="grp">
+          <div class="ghead"><span class="bad">⟳</span><span>更早的 3000 条已压缩</span><span style="margin-left:auto;color:var(--bad)">摘要未生成：摘要为空</span></div>
+          <div class="gbody">（第 1~310 轮；<span class="bad">没有摘要</span> —— bot 看不到这段的任何内容）</div>
+        </div>
+        <div class="split"><span class="ln"></span><span>第 311 轮起</span><span class="ln"></span></div>
+        <div class="msg"><div class="who">你</div><div class="bubble">继续把剩下两条需求做完</div></div>
+        <div class="msg"><div class="who me">助</div><div class="bubble">好，接着做 —— 但我这边只剩第 311 轮之后的记忆。</div></div>
+      </div>
+    </div>
+    <p class="hint">优点：一眼看出「哪段不在 bot 的脑子里」，失败态尤其刺眼。缺点：要改时间线的分组与虚拟滚动；多 bot 各自压在不同位置时，一条时间线表达不了（现在是 per-bot 的）。</p>
+  </section>
+
+  <div class="pick">
+    <b>我的建议</b>：<b>A + B 合并</b> —— 平时显示 A 的一行（不占地），点那行展开成 B 的卡片（源范围 / 摘要 / 失败原因）。
+    代价和 A 一样小，信息量等于 B。C 只在你要「看见请求本身花了多少」时才值得；D 等时间线支持 per-bot 分组再说。
+  </div>
+
+  <footer>
+    数据来自真实一次压缩的形状（房间 task-mwlxxv3u：87 次压缩 / collapsed 4525 / 摘要曾停在最早期）。
+    本页是设计选项，不含实现。
+  </footer>
+</div>
+</body>
+</html>
