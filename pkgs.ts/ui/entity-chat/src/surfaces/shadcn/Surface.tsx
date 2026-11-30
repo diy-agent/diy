@@ -99,7 +99,7 @@ import { RetryButton } from '../../components/RetryButton';
 import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
 import { useMentionCandidates } from '../../mentions';
-import { actions, conversationOf, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
+import { actions, conversationOf, diy2, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 
 const TOOL_STATUS = { running: 'running', ok: 'ok', error: 'error' } as const;
@@ -1128,7 +1128,16 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
                     </button>
                 )}
                 <CompactCutBar sessions={sessions} />
-                <ContextMap sessions={sessions} />
+                <ContextMap
+                    sessions={sessions}
+                    onCompact={
+                        diy2.compact === undefined
+                            ? undefined
+                            : (botId) => {
+                                  void diy2.compact?.(targetId, botId);
+                              }
+                    }
+                />
             </div>
             {/*
              * 滚动的「谁说了算」交给 MessageScroller：

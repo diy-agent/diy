@@ -29,10 +29,11 @@ function tokens(n: number): string {
  */
 export function ContextMap({
     sessions,
-    compact,
+    onCompact,
 }: {
     sessions: readonly SessionInfo[];
-    compact?: (() => void) | undefined;
+    /** 手动压缩（逐个 bot）；不传就不显示压缩按钮 */
+    onCompact?: ((botId: string) => void) | undefined;
 }): React.ReactElement | null {
     const rows = sessions.filter((session) => session.stats.entries > 0 || session.stats.collapsed > 0);
     if (rows.length === 0) return null;
@@ -41,15 +42,6 @@ export function ContextMap({
         <div className="mx-3 mt-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
             <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground">上下文地图</span>
-                {compact !== undefined && (
-                    <button
-                        type="button"
-                        onClick={compact}
-                        className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                    >
-                        手动压缩
-                    </button>
-                )}
             </div>
             {rows.map((session) => {
                 const { entries, collapsed, tokens: used, windowTokens, compactions } = session.stats;
@@ -58,7 +50,7 @@ export function ContextMap({
                 const kept = total === 0 ? 100 : Math.max(4, (entries / total) * 100);
                 const ratio = windowTokens === undefined || windowTokens === 0 ? null : used / windowTokens;
                 return (
-                    <div key={session.botId} className="mt-2">
+                    <div key={session.botId} className="group relative mt-2">
                         <div className="flex items-center gap-2">
                             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{session.name}</span>
                             <span className="shrink-0 text-xs text-muted-foreground">
@@ -80,6 +72,37 @@ export function ContextMap({
                                 {tokens(used)}
                                 {windowTokens === undefined ? '' : ` / ${tokens(windowTokens)}`}
                             </span>
+                        </div>
+                        {/* hover 才浮出来：平时只占一条，鼠标上来才给细节 + 压缩入口 */}
+                        <div className="pointer-events-none absolute right-0 top-full z-20 mt-1 hidden w-64 rounded-lg border border-border bg-popover p-3 text-xs shadow-md group-hover:block">
+                            <div className="font-medium text-foreground">{session.name}</div>
+                            <dl className="mt-1.5 space-y-1 text-muted-foreground">
+                                <div className="flex justify-between">
+                                    <dt>保留</dt>
+                                    <dd>
+                                        {entries} 条 / {tokens(used)} tok
+                                    </dd>
+                                </div>
+                                <div className="flex justify-between">
+                                    <dt>已压缩</dt>
+                                    <dd>
+                                        {collapsed} 条（{compactions} 次）
+                                    </dd>
+                                </div>
+                                <div className="flex justify-between">
+                                    <dt>窗口</dt>
+                                    <dd>{windowTokens === undefined ? '未知' : tokens(windowTokens)}</dd>
+                                </div>
+                            </dl>
+                            {onCompact !== undefined && (
+                                <button
+                                    type="button"
+                                    onClick={() => onCompact(session.botId)}
+                                    className="pointer-events-auto mt-2 w-full rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent"
+                                >
+                                    手动压缩
+                                </button>
+                            )}
                         </div>
                     </div>
                 );
