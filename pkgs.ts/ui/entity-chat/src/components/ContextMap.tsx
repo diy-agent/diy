@@ -1,0 +1,89 @@
+// ContextMap —— 「这台 bot 的上下文里还剩什么」的地图（侧栏/对话区顶部常驻）。
+//
+// 为什么要它（2026-11-30 用户选型）：压缩现在是**事件**（发生一次，留一句话），
+// 但人真正想知道的是**状态**：这会儿上下文里保留了多少、历史上压掉了多少、离窗口还有多远。
+// 事件要翻日志，状态可以一直摆在眼前。
+//
+// 两个维度分开画，不混：
+//   · 条数条（横向）：保留 entries 条 / 已压缩 collapsed 条 —— 「压掉了多少历史」
+//   · token 文本：tokens / windowTokens —— 「还能装多少」
+// 混成一条会骗人：291 条可能只占 5% token，也可能占 50%。
+//
+// 数据全是现成的（`SessionInfo.stats`：entries / collapsed / tokens / windowTokens /
+// compactions），不需要新增 RPC。
+
+import * as React from 'react';
+
+import type { SessionInfo } from '@diy-agent/chat-core';
+
+/** 12000 → 12k；1200000 → 1.2M */
+function tokens(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+    return String(n);
+}
+
+/**
+ * @param sessions 房间里的会话（`chat.sessions` / Surface 已有一份）
+ * @param compact 手动压缩入口；不传就不显示按钮（只读场景）
+ */
+export function ContextMap({
+    sessions,
+    compact,
+}: {
+    sessions: readonly SessionInfo[];
+    compact?: (() => void) | undefined;
+}): React.ReactElement | null {
+    const rows = sessions.filter((session) => session.stats.entries > 0 || session.stats.collapsed > 0);
+    if (rows.length === 0) return null;
+
+    return (
+        <div className="mx-3 mt-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
+            <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">上下文地图</span>
+                {compact !== undefined && (
+                    <button
+                        type="button"
+                        onClick={compact}
+                        className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    >
+                        手动压缩
+                    </button>
+                )}
+            </div>
+            {rows.map((session) => {
+                const { entries, collapsed, tokens: used, windowTokens, compactions } = session.stats;
+                const total = entries + collapsed;
+                // 保留段至少给 4% 宽度，否则「只压过 1 条」时它细得看不见
+                const kept = total === 0 ? 100 : Math.max(4, (entries / total) * 100);
+                const ratio = windowTokens === undefined || windowTokens === 0 ? null : used / windowTokens;
+                return (
+                    <div key={session.botId} className="mt-2">
+                        <div className="flex items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{session.name}</span>
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                                {ratio === null ? `${tokens(used)} tok` : `${Math.round(ratio * 100)}%`}
+                            </span>
+                        </div>
+                        <div
+                            className="mt-1 flex h-2 overflow-hidden rounded-full bg-muted"
+                            title={`保留 ${String(entries)} 条 · 已压缩 ${String(collapsed)} 条（${String(compactions)} 次）`}
+                        >
+                            <div className="bg-muted-foreground/30" style={{ width: `${String(100 - kept)}%` }} />
+                            <div className="bg-primary/60" style={{ width: `${String(kept)}%` }} />
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                            <span>
+                                保留 {entries} 条 · 已压 {collapsed} 条
+                            </span>
+                            <span>
+                                {tokens(used)}
+                                {windowTokens === undefined ? '' : ` / ${tokens(windowTokens)}`}
+                            </span>
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}

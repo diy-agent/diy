@@ -91,6 +91,7 @@ import { formatAtAbsolute, formatClock } from '../../model';
 import { ErrorBar } from '../../components/ErrorBar';
 import { ErrorCard } from '../../components/ErrorCard';
 import { CompactCutBar } from '../../components/CompactCutBar';
+import { ContextMap } from '../../components/ContextMap';
 import { JobCard } from '../../components/JobCard';
 import { Markdown } from '../../components/Markdown';
 import { RoomStatusBar } from '../../components/RoomStatusBar';
@@ -1127,6 +1128,7 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
                     </button>
                 )}
                 <CompactCutBar sessions={sessions} />
+                <ContextMap sessions={sessions} />
             </div>
             {/*
              * 滚动的「谁说了算」交给 MessageScroller：
