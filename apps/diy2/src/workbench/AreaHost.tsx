@@ -81,6 +81,20 @@ import {
 } from './model';
 import { Window, type WindowContribution } from './window';
 
+/**
+ * 标题栏区域按钮的**固定槽位**（顺序即位置）：当前页没有的区域置灰占位，不删不挪。
+ *
+ * 2026-11-30 用户裁：「切页时右侧按钮排跳来跳去」—— 以前按页过滤，任务页 3 颗、项目页 2 颗，
+ * 切一下整排横移。现在一律这 4 个位置，`disabled` 只改能不能点。
+ */
+const AREA_SLOTS = ['detail', 'assets', 'diag'] as const;
+
+const AREA_FALLBACK: Record<(typeof AREA_SLOTS)[number], { title: string; side: Side }> = {
+    detail: { title: '详情', side: 'left' },
+    assets: { title: '资产', side: 'right' },
+    diag: { title: '诊断', side: 'bottom' },
+};
+
 /** 区域控制面：折叠 / 形态 / tab 选中（全部在区域自己身上，宿主只读不摆） */
 export interface WbApi {
     readonly page: PageDef;
@@ -867,17 +881,23 @@ export function Workbench({
         () => ({
             id: 'page',
             title: room ? roomTitle(room) : null,
-            areas: api.page.sides
-                .filter((def) => api.viewCountOf(def.id) > 0)
-                .map((def) => ({
-                    id: def.id,
-                    title: def.title,
-                    side: def.slot as Side,
-                    open: api.isOpen(def.id),
+            // 固定槽位（顺序 = AREA_SLOTS）：这一页没有的区域仍出一颗按钮，只是置灰。
+            // 宽度不变 → 切页类型时右侧整排不跳（2026-11-30 用户裁）。
+            areas: AREA_SLOTS.map((id) => {
+                const def = api.page.areas.find((item) => item.id === id);
+                const available = def !== undefined && api.viewCountOf(id) > 0;
+                const fallback = AREA_FALLBACK[id];
+                return {
+                    id,
+                    title: def?.title ?? fallback.title,
+                    side: (def?.slot ?? fallback.side) as Side,
+                    open: available && api.isOpen(id),
+                    disabled: !available,
                     onToggle: () => {
-                        api.toggleArea(def.id);
+                        api.toggleArea(id);
                     },
-                })),
+                };
+            }),
         }),
         [api, room],
     );

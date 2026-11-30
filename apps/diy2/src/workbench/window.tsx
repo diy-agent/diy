@@ -37,6 +37,12 @@ export interface AreaContribution {
     side: Side;
     open: boolean;
     onToggle: () => void;
+    /**
+     * 当前页没有这个区域（2026-11-30 用户裁：**按钮仍占位**，只置灰）。
+     *
+     * 以前是按页过滤掉 —— 切页类型时右侧按钮组宽度变化，整排按钮跟着跳。
+     */
+    disabled?: boolean;
 }
 
 /** 一颗工具按钮（图标 + tooltip） */
@@ -46,6 +52,8 @@ export interface ButtonContribution {
     glyph: ReactNode;
     /** 有 `on` 才是开关（按 pressed 渲染）；缺省 = 中性按钮 */
     on?: boolean;
+    /** 置灰不可点（但**仍占位** —— 排不跳的关键） */
+    disabled?: boolean;
     /**
      * 自带交互语义的 glyph（如含弹出列表的活动按钮），不再套一层 button。
      *
@@ -131,6 +139,7 @@ function TbButton({ item, wide = false }: { item: ButtonContribution; wide?: boo
             ]
                 .filter(Boolean)
                 .join(' ')}
+            disabled={item.disabled === true}
             aria-pressed={item.on}
             title={item.label}
             aria-label={item.label}
@@ -150,10 +159,14 @@ function TbArea({ item }: { item: AreaContribution }) {
         <TbButton
             item={{
                 id: item.id,
-                label: `${item.open ? '收起' : '展开'}「${item.title}」`,
+                label:
+                    item.disabled === true
+                        ? `「${item.title}」不属于这一页`
+                        : `${item.open ? '收起' : '展开'}「${item.title}」`,
                 glyph: <Glyph className="wb-glyph" />,
                 on: item.open,
                 onClick: item.onToggle,
+                ...(item.disabled === true ? { disabled: true } : {}),
             }}
         />
     );
