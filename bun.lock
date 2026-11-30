@@ -179,6 +179,7 @@
       },
       "devDependencies": {
         "@ai-sdk/provider": "^4.0.38",
+        "@diy-agent/test-llm": "0.1.0",
         "@types/node": "^26.1.0",
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
