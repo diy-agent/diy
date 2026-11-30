@@ -312,6 +312,11 @@ seed() {
     if [[ -d "$prod/tasks" ]]; then
       run rsync -a "$prod/tasks/" "$data_home/tasks/"
     fi
+    # 生产库自带孤儿：room_members 指着已删的 bot（实测 53 条）、entity_items 指着已删实体（5 条）。
+    # 生产跑完迁移就不再自检，所以一直没暴露；副本一旦有 pending 迁移（代码比库新）就会自检并
+    # **拒绝启动**（"迁移后自检未通过"）。拷完顺手清掉 —— 只动副本。
+    run sqlite3 "$data_home/diy2.db" \
+      "delete from room_members where bot_id not in (select id from bots_v0); delete from entity_items where entity_id not in (select id from entities);"
     echo "已拷生产数据 → ${data_home}（$(du -sh "$data_home/diy2.db" | cut -f1) 的库 + sessions + tasks）"
     echo "  ⚠ 这是生产副本：别往里发真消息，也别把它当生产（${prod} 才是）"
   elif ((config_only == 0)); then
