@@ -22,6 +22,7 @@ import { scrubMedia } from './media-scrub';
 import { friendlyError } from './errors';
 import {
     DEFAULT_BUDGET,
+    deriveCompactPosition,
     estimateChars,
     estimateTokens,
     createSummaryCompactor,
@@ -1108,6 +1109,10 @@ export class BotSession {
             ...(event.summary === undefined ? {} : { summaryChars: event.summary.length }),
             ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
             budget: event.budget,
+            // 位置：用 `result` 而不是 `this.transcript` —— 后者刚被 applyCollapsedNote 塞了
+            // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
+            // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
+            ...deriveCompactPosition(result),
         });
         report('done', {
             durationMs: event.durationMs,

@@ -74,6 +74,13 @@ export interface CompactJournalDetail {
     /** 摘要没成的原因（压缩本身仍生效） */
     summaryError?: string;
     budget?: { keepTurns: number };
+    /**
+     * 位置（见 `compaction.ts::CompactPosition`）。三个都可缺省 —— 条目可能没有 `seq` / `turn`。
+     * 有了它，一条账才能回答「**哪几轮没了**」，而不只是「丢了多少条」。
+     */
+    retainedFromSeq?: number;
+    turnFrom?: number;
+    turnTo?: number;
 }
 
 /** 从日志还原出来的快照（加载单位；旧 `SessionSnapshot` 已随 `session_state` 退役）。 */

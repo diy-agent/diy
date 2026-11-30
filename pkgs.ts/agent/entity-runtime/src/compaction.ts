@@ -100,6 +100,47 @@ export interface CompactionResult {
     summaryError?: string;
 }
 
+/**
+ * 压缩账里的**位置**字段（从压缩结果派生）。
+ *
+ * 为什么不叫 `cutSeq`：同一次压缩里「切点」能指两件事 —— 被删段最后一条的 seq，
+ * 或保留段第一条的 seq。叫 `retainedFromSeq` 只有一个含义：**保留侧从哪条开始**。
+ * 读账的人不必回头翻实现。
+ */
+export interface CompactPosition {
+    /**
+     * 保留段里第一条带 `seq` 的条目的 seq。
+     *
+     * 为什么是「第一条带 seq 的」而不是「第一条」：`seq` 只有 `origin:'public'` 的条目才有
+     * （`self` / `note` 没有），transcript 按 seq 递增，所以第一条带 seq 的就是最小的那一条。
+     * 一条都没有 ⇒ 字段缺省（不是 0：0 是个合法 seq，会误导）。
+     */
+    retainedFromSeq?: number;
+    /** 被丢段覆盖的轮号范围（只统计带 turn 的条目；一个都没有 ⇒ 两个字段都缺省） */
+    turnFrom?: number;
+    turnTo?: number;
+}
+
+/**
+ * 从压缩结果算出位置字段。**纯函数**：不读磁盘、不查历史 checkpoint、不算累计 collapsed、
+ * 不看摘要成没成（位置与摘要成败无关），也不改任何状态。
+ *
+ * 这些约束是刻意留的：一旦它开始读历史，就成了第二个状态源，而这正是本次重设计要消掉的东西。
+ */
+export function deriveCompactPosition(result: {
+    entries: readonly TranscriptEntry[];
+    removedEntries?: readonly TranscriptEntry[] | undefined;
+}): CompactPosition {
+    const retainedFromSeq = result.entries.find((entry) => typeof entry.seq === 'number')?.seq;
+    const turns = (result.removedEntries ?? [])
+        .map((entry) => entry.turn)
+        .filter((turn): turn is number => typeof turn === 'number');
+    return {
+        ...(retainedFromSeq === undefined ? {} : { retainedFromSeq }),
+        ...(turns.length === 0 ? {} : { turnFrom: Math.min(...turns), turnTo: Math.max(...turns) }),
+    };
+}
+
 export interface Compactor {
     readonly name: string;
     /** 不需要压缩时返回 null */

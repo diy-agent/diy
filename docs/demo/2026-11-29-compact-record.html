@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>压缩账要补什么：cutSeq / turnFrom / turnTo</title>
+<title>压缩账要补什么：retainedFromSeq / turnFrom / turnTo</title>
 <style>
   :root {
     --bg: #0f1115;
@@ -102,7 +102,12 @@
 <body>
 <div class="wrap">
 
-  <h1>压缩账要补什么：<code>cutSeq</code> / <code>turnFrom</code> / <code>turnTo</code></h1>
+  <h1>压缩账要补什么：<code>retainedFromSeq</code> / <code>turnFrom</code> / <code>turnTo</code></h1>
+  <p class="lead" style="margin-bottom:10px">
+    <span class="badge warn">命名已定</span>
+    之前叫 <code>cutSeq</code>，改名 <code>retainedFromSeq</code>：同一次压缩里「切点」能指两件事
+    （被删段最后一条 / 保留段第一条），这个名字只有一个含义 —— <b>保留侧从哪条开始</b>。
+  </p>
   <p class="lead">
     阶段 0 已经把「压了多少、摘要成没成」落了盘（会话日志里的 <code>type:"compact"</code> 一行）。
     但最初那条投诉是「<b>1~310 轮凭空消失</b>」——现在的记录只能说「某次丢了 3000 条」，说不出是哪几轮。
@@ -125,7 +130,7 @@
       <div class="tag">缺</div>
       <h4>位置（范围）</h4>
       <ul>
-        <li>折叠的<b>切点在哪个序号</b>（cutSeq）</li>
+        <li>折叠的<b>切点在哪个序号</b>（retainedFromSeq）</li>
         <li>被丢的<b>轮号范围</b>（from / to）</li>
       </ul>
     </div>
@@ -158,13 +163,13 @@
   <h2>二、要补的三个字段</h2>
 
   <pre><span class="c">// CompactJournalDetail：新增三行（都可选）</span>
-<span class="k">"cutSeq"</span>:<span class="n">41230</span>,      <span class="c">// 保留段第一条的 seq —— 折叠的切点</span>
+<span class="k">"retainedFromSeq"</span>:<span class="n">41230</span>,      <span class="c">// 保留段第一条的 seq —— 折叠的切点</span>
 <span class="k">"turnFrom"</span>:<span class="n">1</span>,          <span class="c">// 被丢段里最小的轮号</span>
 <span class="k">"turnTo"</span>:<span class="n">310</span>           <span class="c">// 被丢段里最大的轮号</span></pre>
 
   <h3>它们从哪来：<code>session.compact()</code> 里现成就有</h3>
   <pre><span class="c">// pkgs.ts/agent/entity-runtime/src/session.ts</span>
-<span class="k">const</span> cutSeq = result.entries.find((e) =&gt; e.seq !== <span class="k">undefined</span>)?.seq;
+<span class="k">const</span> retainedFromSeq = result.entries.find((e) =&gt; e.seq !== <span class="k">undefined</span>)?.seq;
 
 <span class="k">const</span> turns = result.removedEntries
     .map((e) =&gt; e.turn)
@@ -195,7 +200,7 @@
       <div class="t">compact（新记录）</div>
       <b>dropped: 3000</b>
       <ul>
-        <li class="add">cutSeq: 41230</li>
+        <li class="add">retainedFromSeq: 41230</li>
         <li class="add">turnFrom: 1</li>
         <li class="add">turnTo: 310</li>
         <li>summarized: false</li>
@@ -210,7 +215,7 @@
   </div>
   <p class="legend">
     读法：<code>4525 − 1525 = 3000 = dropped</code> ✓ 两边对得上，才说明这条账没记错。
-    没有 <code>cutSeq</code> 时，这个校验只能对「数量」，对不上「位置」。
+    没有 <code>retainedFromSeq</code> 时，这个校验只能对「数量」，对不上「位置」。
   </p>
 
   <h3>它和 transcript 切片的关系</h3>
@@ -221,16 +226,16 @@
       <code>turnFrom … turnTo</code>（第 1~310 轮）<br>
       <span style="opacity:.8">摘要就是拿这段生成的</span>
     </div>
-    <div class="cut">✂<br>cutSeq</div>
+    <div class="cut">✂<br>retainedFromSeq</div>
     <div class="seg kept">
       <b>保留段（result.entries）</b><br>
-      首条的 <code>seq</code> = <code>cutSeq</code><br>
+      首条的 <code>seq</code> = <code>retainedFromSeq</code><br>
       <span style="opacity:.8">从第 311 轮开始</span>
     </div>
   </div>
 
   <p>
-    <code>cutSeq</code> 是这个切点的<b>身份</b>：它同时出现在两个地方——
+    <code>retainedFromSeq</code> 是这个切点的<b>身份</b>：它同时出现在两个地方——
     压缩账里（这一刀切在哪），以及下一次 checkpoint 的 <code>entries[0].seq</code>（切完留下的第一条）。
     两者相等 ⇒ 这条账与这份快照是同一刀；不相等 ⇒ 中间又被压过或数据被改过。
     阶段 1 的 <code>Fold</code> 就是把这个「相等」写成不变量。
@@ -265,7 +270,7 @@
       <tr>
         <td>这一刀与快照是同一刀吗？</td>
         <td class="n">只能比数量</td>
-        <td class="y">比 <code>cutSeq</code> 与 <code>entries[0].seq</code></td>
+        <td class="y">比 <code>retainedFromSeq</code> 与 <code>entries[0].seq</code></td>
       </tr>
     </tbody>
   </table>
@@ -287,7 +292,7 @@ checkpoint: turn=347  collapsed=4525  entries=776
   <table>
     <thead><tr><th>#</th><th>判据</th><th>怎么验</th></tr></thead>
     <tbody>
-      <tr><td>1</td><td>压缩账里有 <code>cutSeq</code>，且等于下一次 checkpoint 的 <code>entries[0].seq</code></td><td>读一份真会话文件对一遍</td></tr>
+      <tr><td>1</td><td>压缩账里有 <code>retainedFromSeq</code>，且等于下一次 checkpoint 的 <code>entries[0].seq</code></td><td>读一份真会话文件对一遍</td></tr>
       <tr><td>2</td><td><code>turnFrom/turnTo</code> 覆盖被丢段；<code>turnTo + 1</code> = 保留段首轮的 turn</td><td>同一份文件里比</td></tr>
       <tr><td>3</td><td>条目都不带 <code>turn</code> 时，字段缺省而不是 0</td><td>单测：无 turn 的 fixture → 字段 absent</td></tr>
       <tr><td>4</td><td>摘要失败的记录照样带三个字段（位置与摘要成败无关）</td><td>单测：generateSummary 抛错 → 字段仍在</td></tr>
