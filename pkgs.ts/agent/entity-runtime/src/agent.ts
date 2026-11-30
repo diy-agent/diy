@@ -19,10 +19,11 @@ import { z } from 'zod';
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
-import { effectiveModelKeyOf, maxOutputTokensOf, modelOf } from './providers';
+import { captureCase } from './case-capture';
+import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
-import type { TimingSink } from './llm-timing';
+import type { LlmTiming, TimingSink } from './llm-timing';
 import { StallWatchdog, stallMessage, stallTimeoutsFromEnv, type StallInfo } from './stall-watchdog';
 import type { AgentEvent, Bot } from './types';
 
@@ -270,7 +271,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 为什么在这里而不在 provider 包里：只有这一层知道**这一轮是谁**（turnId）。
      * 为什么要它：没有这四个数，「首包静默 96s」只能靠仓库外面手搓探针量 —— 修完也没法证明有效。
      */
+    /** 最后一次模型请求的四时刻（失败留档要带它；没发出去就没有） */
+    let lastTiming: LlmTiming | undefined;
     const timingSink: TimingSink = (timing) => {
+        lastTiming = timing;
         agentLog.emit({
             severityNumber: SeverityNumber.INFO,
             body: 'LLM 请求四时刻',
@@ -507,6 +511,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     break;
                 case 'error': {
                     const failure = (part as { error?: unknown }).error;
+                    captureFailedTurn({
+                        turnId,
+                        modelKey: effectiveModelKeyOf(currentModelKey),
+                        facts: errorFactsOf(failure),
+                        ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+                    });
                     yield {
                         seq: ++seq,
                         type: 'run.failed',
@@ -533,6 +543,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         if (stallInfo !== undefined && !options.signal.aborted) {
             // `stall` 把「卡在哪个时段 / 等了多久」带给上层：收尾判据靠它把这一轮落成
             // `stalled` 而不是一般 `error`（杀它的这一层不说是哪个，上层就只剩猜测）
+            captureFailedTurn({
+                turnId,
+                modelKey: effectiveModelKeyOf(currentModelKey),
+                facts: stallFactsOf(stallInfo),
+                ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+            });
             yield {
                 seq: ++seq,
                 type: 'run.failed',
@@ -543,6 +559,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             };
             return;
         }
+        captureFailedTurn({
+            turnId,
+            modelKey: effectiveModelKeyOf(currentModelKey),
+            facts: errorFactsOf(error),
+            ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+        });
         yield {
             seq: ++seq,
             type: 'run.failed',
@@ -561,6 +583,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 流在正常路径上结束（被 abort 时 ai-sdk 可能给一个 `abort` part 而不是抛）：
     // 停摆仍要算失败 —— 不能因为“循环退出了”就把它当正常收尾
     if (stallInfo !== undefined && !options.signal.aborted) {
+        captureFailedTurn({
+            turnId,
+            modelKey: effectiveModelKeyOf(currentModelKey),
+            facts: stallFactsOf(stallInfo),
+            ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+        });
         yield {
             seq: ++seq,
             type: 'run.failed',
@@ -628,6 +656,30 @@ function tokenUsageOf(usage: LanguageModelUsage): {
  * 停摆的事实：它不是「上游给了一个错误」，而是**我们的看门狗判的超时**。
  * 所以 `origin` 记 `network`（是链路上没数据），`retryable` 记 true（首包/流中停摆都值得重发一次）。
  */
+/**
+ * 出事那一轮留成一份 case（`<home>/cases/<code>/<turnId>.json`）。
+ *
+ * 只在这里调（失败路径），**成功的轮次一个字节都不写**；写入失败也不影响这一轮
+ * （`captureCase` 永不抛）。为什么要它：线上撞到的长尾/断流事后拿不回响应字节 ——
+ * 产品以前只有日志一行四时刻和错误卡一句话。
+ */
+function captureFailedTurn(input: {
+    turnId: string;
+    modelKey: string;
+    facts: ErrorFacts;
+    timing?: LlmTiming;
+    producedChars?: number;
+}): void {
+    captureCase(modelHome(), {
+        at: Date.now(),
+        turnId: input.turnId,
+        modelKey: input.modelKey,
+        facts: input.facts,
+        ...(input.timing === undefined ? {} : { timing: input.timing }),
+        ...(input.producedChars === undefined ? {} : { producedChars: input.producedChars }),
+    });
+}
+
 function stallFactsOf(info: StallInfo): ErrorFacts {
     return {
         code: `timeout/${info.phase === 'first' ? 'first-byte' : info.phase}`,
