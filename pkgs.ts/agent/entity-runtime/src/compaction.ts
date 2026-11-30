@@ -109,6 +109,31 @@ export interface CompactionResult {
     summaryError?: string;
 }
 
+/**
+ * 压缩落进时间线的那句话（纯函数：文案改动不碰 room / session 逻辑，测试直接喂事件）。
+ *
+ * 为什么要这句：压缩以前只 emit 一个内存事件 —— 用户看到状态栏「正在压缩上下文…」闪一下，
+ * 事后在时间线里**查不到任何痕迹**（摘要失败更是零痕迹，只有日志）。落成一条 notice 之后，
+ * 它和其它轮级事实一样可回看、可刷新。
+ *
+ * notice 不进 bot 上下文（`toMessage()` 对 notice 返回 null），所以这里可以写人话。
+ */
+export function compactionNoticeText(
+    botName: string,
+    event: Pick<
+        CompactEvent,
+        'dropped' | 'before' | 'after' | 'durationMs' | 'summarized' | 'summaryError'
+    >,
+): string {
+    const seconds = `${(event.durationMs / 1000).toFixed(1)}s`;
+    const size = `${event.before.entries} → ${event.after.entries} 条`;
+    const head = `${botName} 压缩了上下文：折叠 ${event.dropped} 条（${size}）`;
+    if (event.summaryError !== undefined) {
+        return `${head}；摘要未生成：${event.summaryError}（${seconds}）`;
+    }
+    return `${head}；摘要${event.summarized ? '已生成' : '沿用旧摘要'}（${seconds}）`;
+}
+
 export interface Compactor {
     readonly name: string;
     /** 不需要压缩时返回 null */

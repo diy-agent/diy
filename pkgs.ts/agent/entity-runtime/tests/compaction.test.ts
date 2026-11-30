@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { createSummaryCompactor, retainTokensForTurns, simpleCompactor, type TranscriptEntry } from '../src/compaction';
+import {
+    compactionNoticeText,
+    createSummaryCompactor,
+    retainTokensForTurns,
+    simpleCompactor,
+    type TranscriptEntry,
+} from '../src/compaction';
 
 const entry = (turn: number, text: string): TranscriptEntry => ({
     message: { role: 'user', content: text },
@@ -91,6 +97,37 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
         expect(result?.entries).toHaveLength(1);
         expect(result?.entries[0]?.turn).toBe(3);
         expect(result?.dropped).toBe(2);
+    });
+});
+
+describe('compactionNoticeText（压缩落进时间线的那句话）', () => {
+    const base = {
+        dropped: 3000,
+        before: { entries: 3776, chars: 980000 },
+        after: { entries: 776, chars: 210000 },
+        durationMs: 8021,
+        summarized: true,
+    };
+
+    it('成功：折叠条数 + 规模 + 摘要状态 + 耗时', () => {
+        const text = compactionNoticeText('任务助手', base);
+        expect(text).toContain('折叠 3000 条');
+        expect(text).toContain('3776 → 776 条');
+        expect(text).toContain('摘要已生成');
+        expect(text).toContain('8.0s');
+    });
+
+    it('摘要失败：原因直接写进那句话（不只一个图标）', () => {
+        const text = compactionNoticeText('任务助手', { ...base, summarized: false, summaryError: '摘要为空' });
+        expect(text).toContain('摘要未生成：摘要为空');
+        // 位置/规模仍在 —— 摘要失败不影响「折叠了什么」这个事实
+        expect(text).toContain('折叠 3000 条');
+    });
+
+    it('沿用旧摘要（没新生成但也没报错）：说清是「沿用」而不是「失败」', () => {
+        const text = compactionNoticeText('任务助手', { ...base, summarized: false });
+        expect(text).toContain('沿用旧摘要');
+        expect(text).not.toContain('未生成');
     });
 });
 
