@@ -60,6 +60,7 @@ export {
     type CompactionProgress,
     type Delivery,
     type DeliveryState,
+    type ErrorFacts,
     type Room,
     type Item,
     type ProgressStage,

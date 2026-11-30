@@ -19,6 +19,7 @@ export type {
     CompactionProgress,
     Delivery,
     DeliveryState,
+    ErrorFacts,
     Room,
     Item,
     ItemStatus,

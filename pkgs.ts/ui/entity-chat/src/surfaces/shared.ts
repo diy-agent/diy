@@ -5,7 +5,7 @@
 // 同一条时间线在两个界面显示不同的工具行，会被当成数据问题去查后端。
 // 抽出来后两面行为由同一份代码 + 同一组测试保证。
 
-import type { TimelinePart } from '@diy-agent/chat-core';
+import type { ErrorFacts, TimelinePart } from '@diy-agent/chat-core';
 
 /** target 太长会把工具行撑成一条横线（一长串 bash 命令），所以压成单行并截断 */
 const TOOL_TARGET_LIMIT = 60;
@@ -66,7 +66,7 @@ export type Run =
     | { kind: 'text'; text: string }
     | { kind: 'tool'; tools: (TimelinePart & { kind: 'tool' })[] }
     | { kind: 'ask'; part: TimelinePart & { kind: 'ask' } }
-    | { kind: 'error'; message: string };
+    | { kind: 'error'; message: string; facts?: ErrorFacts };
 
 /**
  * 把 parts 压成连续同类块：文本一段、工具一组，保持原有先后。
@@ -87,7 +87,7 @@ export function runsOf(parts: readonly TimelinePart[]): Run[] {
             continue;
         }
         if (part.kind === 'error') {
-            runs.push({ kind: 'error', message: part.message });
+            runs.push({ kind: 'error', message: part.message, ...(part.facts === undefined ? {} : { facts: part.facts }) });
             continue;
         }
         if (part.kind === 'text') {
@@ -125,7 +125,7 @@ export type DisplayBlock =
     | { kind: 'process'; runs: Run[] }
     | { kind: 'text'; text: string }
     | { kind: 'ask'; part: TimelinePart & { kind: 'ask' } }
-    | { kind: 'error'; message: string };
+    | { kind: 'error'; message: string; facts?: ErrorFacts };
 
 /** 把一个 text/tool 段切成「过程组 + 末尾答复」；不含工具时整段原样露出 */
 function blocksOfSegment(segment: readonly Run[]): DisplayBlock[] {
@@ -160,7 +160,11 @@ export function displayOf(runs: readonly Run[]): DisplayBlock[] {
         if (run.kind === 'ask' || run.kind === 'error') {
             // ask / error 是硬边界：先把已累积的过程段收口，再让它自己独立成块
             flush();
-            blocks.push(run.kind === 'ask' ? { kind: 'ask', part: run.part } : { kind: 'error', message: run.message });
+            blocks.push(
+                run.kind === 'ask'
+                    ? { kind: 'ask', part: run.part }
+                    : { kind: 'error', message: run.message, ...(run.facts === undefined ? {} : { facts: run.facts }) },
+            );
             continue;
         }
         segment.push(run);

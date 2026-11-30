@@ -1,4 +1,7 @@
-// errors.ts —— 把 SDK / 网络错误翻译成人能读的一句话（别把堆栈甩给用户）。
+// errors.ts —— 把 SDK / 网络错误翻译成人能读的一句话（别把堆栈甩给用户），
+// 同时给出**机器可读的事实**（`errorFactsOf`）—— 界面靠它决定错误卡长什么样。
+
+import type { ErrorFacts } from '@diy-agent/protocol';
 
 /** 从任意错误里抖出「属于这条错误的全部文本」（含 cause / lastError 链） */
 function errorTextOf(error: unknown): string {
@@ -50,6 +53,58 @@ export function isTransportFailure(error: unknown): boolean {
     return /EPIPE|ECONNRESET|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|UND_ERR_(?:CONNECT|SOCKET|HEADERS|BODY)_TIMEOUT/i.test(
         errorTextOf(error),
     );
+}
+
+/**
+ * 一次失败 → **机器可读的事实**（给界面渲染错误卡、给日志聚合用）。
+ *
+ * 判据顺序刻意是「先确定的、后模糊的」：超窗 → 传输 → HTTP 状态 → 兜底 unknown。
+ * 宁可说「不认识」，也不要把 401 说成可重试 —— 那会让用户对着一个永远不会成功的请求反复重试。
+ */
+export function errorFactsOf(error: unknown): ErrorFacts {
+    const raw = rawOf(error);
+    const status = statusCodeOf(error);
+    if (isContextOverflow(error)) {
+        return { code: 'context/overflow', origin: 'context', retryable: false, ...(status === undefined ? {} : { httpStatus: status }), raw };
+    }
+    if (isTransportFailure(error)) {
+        const code = /EPIPE|ECONNRESET|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN/i.exec(errorTextOf(error))?.[0] ?? 'unknown';
+        return { code: `network/${code.toUpperCase()}`, origin: 'network', retryable: true, raw };
+    }
+    if (status !== undefined) {
+        if (status === 401 || status === 403) {
+            return { code: `provider/${String(status)}`, origin: 'provider', retryable: false, httpStatus: status, raw };
+        }
+        // 429 / 5xx 是「等一下可能就好」，4xx 其余不是
+        const retryable = status === 429 || status === 408 || status >= 500;
+        return { code: `gateway/${String(status)}`, origin: 'gateway', retryable, httpStatus: status, raw };
+    }
+    return { code: 'app/unknown', origin: 'app', retryable: false, raw };
+}
+
+/** 沿错误链找 HTTP 状态（ai-sdk 把 statusCode 放在 APICallError 上，也可能被包在 cause 里） */
+function statusCodeOf(error: unknown): number | undefined {
+    const seen = new Set<unknown>();
+    let cur: unknown = error;
+    while (cur !== null && typeof cur === 'object' && !seen.has(cur)) {
+        seen.add(cur);
+        const status = (cur as { statusCode?: unknown }).statusCode;
+        if (typeof status === 'number') return status;
+        cur = (cur as { lastError?: unknown }).lastError ?? (cur as { cause?: unknown }).cause;
+    }
+    return undefined;
+}
+
+/** 原始错误的最小快照：类型 / 消息 / 栈 / 上游错误体（截断，避免整页塞进条目） */
+function rawOf(error: unknown): NonNullable<ErrorFacts['raw']> {
+    const message = error instanceof Error ? error.message : String(error);
+    const body = (error as { responseBody?: unknown } | undefined)?.responseBody;
+    return {
+        ...(error instanceof Error ? { type: error.name } : {}),
+        message,
+        ...(error instanceof Error && error.stack !== undefined ? { stack: error.stack } : {}),
+        ...(typeof body === 'string' ? { responseBody: body.length > 2048 ? `${body.slice(0, 2048)}…` : body } : {}),
+    };
 }
 
 /** 常见失败 → 人能读的提示；认不出来就返回第一行原文 */

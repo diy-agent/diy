@@ -1,0 +1,42 @@
+// errorCard.test.tsx —— 错误卡的「三层信息」在不在（机器码 / 归因 / 原始开关）。
+
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import { ErrorCard } from '../src/components/ErrorCard';
+
+const FACTS = {
+    code: 'gateway/429',
+    origin: 'gateway' as const,
+    retryable: true,
+    httpStatus: 429,
+    raw: { type: 'AI_APICallError', message: 'The inference service is overloaded.' },
+};
+
+describe('ErrorCard', () => {
+    it('有人话 + 机器码 + 归因 + 可重试（默认不展开原始）', () => {
+        const html = renderToStaticMarkup(<ErrorCard message="模型网关过载（429），稍后重试。" facts={FACTS} />);
+        expect(html).toContain('模型网关过载（429）');
+        expect(html).toContain('gateway/429');
+        expect(html).toContain('网关');
+        expect(html).toContain('可重试');
+        expect(html).toContain('HTTP 429');
+        expect(html).toContain('原始');
+        // 原始内容默认不渲染（只在点了「原始」之后出现）
+        expect(html).not.toContain('AI_APICallError');
+    });
+
+    it('没有 facts 的老数据：退回一句话，不硬凑徽章', () => {
+        const html = renderToStaticMarkup(<ErrorCard message="上游停摆：本轮已中止。" />);
+        expect(html).toContain('上游停摆');
+        expect(html).not.toContain('可重试');
+        expect(html).not.toContain('原始');
+    });
+
+    it('不值得重试的错误要明说（401 那种）', () => {
+        const html = renderToStaticMarkup(
+            <ErrorCard message="模型网关拒绝了请求：API key 无效或过期。" facts={{ ...FACTS, code: 'provider/401', origin: 'provider', retryable: false, httpStatus: 401 }} />,
+        );
+        expect(html).toContain('不值得重试');
+    });
+});
