@@ -114,6 +114,12 @@ export interface CompactPosition {
      * 为什么是「第一条带 seq 的」而不是「第一条」：`seq` 只有 `origin:'public'` 的条目才有
      * （`self` / `note` 没有），transcript 按 seq 递增，所以第一条带 seq 的就是最小的那一条。
      * 一条都没有 ⇒ 字段缺省（不是 0：0 是个合法 seq，会误导）。
+     *
+     * ⚠️ 与 diy1 的 `cutSeq` **差一条**：diy1 存的是被丢段**最后一条**的 seq
+     * （`bot/src/compaction.ts` 的 `lastDropped?.seq`），这里存的是保留侧**第一条**。
+     * 两者可互推（`retainedFromSeq` = 第一个 `> cutSeq` 的 seq），但**不能混用**：
+     * 将来若复用 diy1 的 `applyPriorBoundary`（它按 `seq > cutSeq` 找切点），
+     * 必须先把这里的值换成「被丢段末条」再传，否则会少保留一条。
      */
     retainedFromSeq?: number;
     /** 被丢段覆盖的轮号范围（只统计带 turn 的条目；一个都没有 ⇒ 两个字段都缺省） */
