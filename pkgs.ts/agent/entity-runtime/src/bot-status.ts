@@ -39,6 +39,10 @@ const NOTICE_OUTCOMES: Readonly<Record<string, BotOutcome>> = {
     'max-steps': 'max-steps',
     'content-filter': 'filtered',
     'tool-mismatch': 'tool-mismatch',
+    // 看门狗判的超时（2026-11-30 补）：漏了它 = 失联的轮次在状态里读成"正常"
+    stalled: 'stalled',
+    // 注意：'interrupted' 的两种形态靠 `data.reason` 再分（见 `outcomeOfFact`）——
+    // 人按的停 = 事实不是故障；进程中断 = 失败
     interrupted: 'interrupted',
 };
 
@@ -46,6 +50,10 @@ const NOTICE_OUTCOMES: Readonly<Record<string, BotOutcome>> = {
 export function outcomeOfFact(item: Item): { outcome: BotOutcome; message?: string } | undefined {
     if (item.type === 'error') return { outcome: 'failed', message: item.data.message };
     if (item.type === 'notice') {
+        // 「中断」的两种形态必须分开：人按的停不算故障，进程中断算失败
+        if (item.data.kind === 'interrupted' && item.data.reason === 'crashed') {
+            return { outcome: 'failed', message: item.data.text };
+        }
         const outcome = NOTICE_OUTCOMES[item.data.kind];
         if (outcome !== undefined) return { outcome };
     }
@@ -275,6 +283,8 @@ export function outcomeText(outcome: BotOutcome, message?: string): string {
             return '被内容策略拦截';
         case 'tool-mismatch':
             return '工具结果没回来';
+        case 'stalled':
+            return '失联（看门狗判超时中止）';
         case 'interrupted':
             return '中断（上一轮没跑完）';
         case 'failed':

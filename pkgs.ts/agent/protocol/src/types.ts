@@ -135,6 +135,13 @@ export type BotOutcome =
     | 'filtered'
     | 'tool-mismatch'
     | 'failed'
+    /**
+     * 看门狗判的超时中止（首包 / 流中 / 工具时段）。
+     *
+     * 2026-11-30 补：以前没有这个值，于是「失联了」的轮次在 bot / 房间状态里**读成正常** ——
+     * 用户的原话是「不管是啥原因出错了，就应该是出错的状态」。它属于 failure 类（要人管）。
+     */
+    | 'stalled'
     | 'interrupted';
 
 export type Author = {
@@ -239,7 +246,20 @@ export type Item =
            * 条目位置（独立成条）看 `author` 在不在，结局归属看这个字段。
            * 老数据没有它 —— 消费方按 `turnId` 退化处理（见 db.lastFactPerTurn）。
            */
-          data: { text: string; kind: string; job?: JobNotice; botId?: string };
+          data: {
+              text: string;
+              kind: string;
+              job?: JobNotice;
+              botId?: string;
+              /**
+               * 同为 `kind: 'interrupted'` 的两种事实要分开判：
+               * `stopped` = 人按的停（事实，不算故障）；`crashed` = 进程中断（失败，要人管）。
+               *
+               * 为什么不改成两个 kind：`items_interrupted` 部分索引与撤销 SQL
+               * （`deleteInterruptedFacts`）都按 kind 认 —— 改名要动索引和迁移，不值当。
+               */
+              reason?: 'stopped' | 'crashed';
+          };
       })
     | (ItemBase & {
           type: 'tool';

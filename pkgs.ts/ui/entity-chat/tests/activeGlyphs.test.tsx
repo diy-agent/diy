@@ -6,7 +6,13 @@ import { describe, expect, it } from 'vitest';
 import type { Room } from '../src/model';
 import { bootstrapStore, isRunningSession, setDiy2Client } from '../src/store';
 
-import { ActiveJobsGlyph, ActiveSessionsGlyph } from '../src/components/ActiveGlyphs';
+import { ActiveErrorsGlyph, ActiveJobsGlyph, ActiveSessionsGlyph } from '../src/components/ActiveGlyphs';
+
+describe('标题栏「出错」指示器', () => {
+    it('没有出错的房间时**完全不长出来**（不占位置、不制造焦虑）', () => {
+        expect(renderToStaticMarkup(<ActiveErrorsGlyph />)).toBe('');
+    });
+});
 
 describe('标题栏活动指示器', () => {
     it('空闲时仍显示 Bot 与后台任务名称及 0，不退化成两个无标签图标；Bot 入口带列表语义', () => {

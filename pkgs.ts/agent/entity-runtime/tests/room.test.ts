@@ -632,6 +632,8 @@ describe('中断的轮次', () => {
         expect(facts[0]?.turnId).toBe('turn-crashed');
         expect(facts[0]?.author).toBeUndefined();
         expect(facts[0]?.type === 'notice' ? facts[0].data.botId : undefined).toBe(BOT_A.id);
+        // 与「人按的停」分开：进程中断算失败（`data.reason`），kind 仍走 interrupted（索引/撤销都认它）
+        expect(facts[0]?.type === 'notice' ? facts[0].data.reason : undefined).toBe('crashed');
         // at 是「发现时刻」而非轮开始时刻：order 已经把它排在末尾，时间得跟位置一致
         expect(facts[0]?.at).toBeGreaterThan(1_700_000_000_000);
         expect(restarted.store.openTurns(h.spec.id)).toEqual([]);

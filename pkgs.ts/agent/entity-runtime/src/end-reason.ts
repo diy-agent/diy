@@ -210,6 +210,7 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
                     data: {
                         text: interruptedText(reason),
                         kind: 'interrupted',
+                        reason: 'stopped',
                         ...(ctx.botId === undefined ? {} : { botId: ctx.botId }),
                     },
                 },

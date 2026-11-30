@@ -330,7 +330,11 @@ export class RoomActor {
                 // 归属记在 data.botId（turnId 是房间级的，@all 时认不出是谁）
                 data: {
                     text: `${bot.name} 的上一轮没跑完（进程中断），结论可能不完整`,
+                    // kind 仍是 'interrupted'（撤销路径 `deleteInterruptedFacts` 与部分索引都认它），
+                    // 但带 `reason: 'crashed'`：**进程中断算失败**，与「人按的停」分开判
+                    // （2026-11-30 用户：出错就该是出错的状态）。改 kind 会动索引与撤销 SQL，不值当。
                     kind: 'interrupted',
+                    reason: 'crashed',
                     botId: open.botId,
                 },
             };
