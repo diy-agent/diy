@@ -536,7 +536,7 @@ export class RoomActor {
             // 投递仍是 pending。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
             // 绝不再拿同一句重跑一遍（否则时间线会出现第二个回答）。
             if (delivery.turnId !== undefined) {
-                const closed = this.deps.store.sessionJournal(this.id, bot.id).load()?.closedTurnId;
+                const closed = this.deps.store.sessionJournal(bot.id).load()?.closedTurnId;
                 if (closed === delivery.turnId) {
                     // 轮已经收尾：只把投递收口 + 销掉「开了没收尾」标记。
                     // turn_settlements 可能没来得及写，但至少别留下一个永远「未收尾」的轮。
@@ -1187,7 +1187,7 @@ export class RoomActor {
             return session;
         }
 
-        const journal = this.deps.store.sessionJournal(this.id, bot.id);
+        const journal = this.deps.store.sessionJournal(bot.id);
         // 唯一真源：`.jsonl` 增量日志（旧 `session_state` / `.json` 已在 openStore 时迁完并退役）。
         const saved = journal.load();
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);

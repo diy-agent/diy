@@ -16,7 +16,6 @@ import {
     createSessionJournal,
     parseJournal,
     removeSessionJournalsOfBot,
-    removeSessionJournalsOfRoom,
     renameSessionJournals,
     repairDanglingToolCalls,
     replayJournal,
@@ -28,7 +27,7 @@ const dirs: string[] = [];
 async function tempFile(): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), 'diy-journal-'));
     dirs.push(dir);
-    return join(dir, 'room__bot.jsonl');
+    return join(dir, 'bot.jsonl'); // 2026-11-30 起一个 bot 一个文件
 }
 
 afterEach(async () => {
@@ -201,41 +200,44 @@ describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
         return dir;
     }
 
-    it('角色合并：同名（同 room）保留 turn 大的；不同 room 直接改名', async () => {
+    it('角色合并：一个 bot 一个文件，撞键时保留 turn 大的', async () => {
         const dir = await root();
-        const a = createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:a'));
-        const b = createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b'));
-        const c = createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:a'));
-        a.commit({ turn: 9, collapsed: 0, logSeq: 0, entries: [user('a 新')] });
-        b.commit({ turn: 3, collapsed: 0, logSeq: 0, entries: [user('b 旧')] });
-        c.commit({ turn: 5, collapsed: 0, logSeq: 0, entries: [user('c')] });
+        createSessionJournal(sessionJournalPath(dir, 'bot:a')).commit({
+            turn: 9,
+            collapsed: 0,
+            logSeq: 0,
+            entries: [user('a 新')],
+        });
+        createSessionJournal(sessionJournalPath(dir, 'bot:b')).commit({
+            turn: 3,
+            collapsed: 0,
+            logSeq: 0,
+            entries: [user('b 旧')],
+        });
 
+        // 2026-11-30：会话按 bot 一个文件，「合并」就是把 a 的文件改名成 b（撞键留 turn 大的）
         const result = renameSessionJournals(dir, 'bot:a', 'bot:b');
-        expect(result).toMatchObject({ renamed: 2, dropped: 0 });
-        // room:1 撞键 ⇒ 留 turn 9 的 a，b 被丢
-        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b')).load()?.entries[0]?.message.content).toBe('a 新');
-        // room:2 没有目标 ⇒ 直接改名
-        expect(createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:b')).load()?.entries[0]?.message.content).toBe('c');
+        // 撞键的处理是「删掉目标、把大的那份改过去」⇒ renamed 1 / dropped 0
+        expect(result).toMatchObject({ renamed: 1, dropped: 0 });
+        expect(createSessionJournal(sessionJournalPath(dir, 'bot:b')).load()?.entries[0]?.message.content).toBe('a 新');
     });
 
-    it('删角色按后缀清；删房间按前缀清', async () => {
+    it('删角色：按 bot 清（一个 bot 一个文件）', async () => {
         const dir = await root();
-        for (const [room, bot, text] of [
-            ['room:1', 'bot:a', 'a1'],
-            ['room:2', 'bot:a', 'a2'],
-            ['room:1', 'bot:b', 'b1'],
+        for (const [bot, text] of [
+            ['bot:a', 'a1'],
+            ['bot:b', 'b1'],
         ] as const) {
-            createSessionJournal(sessionJournalPath(dir, room, bot)).commit({
+            createSessionJournal(sessionJournalPath(dir, bot)).commit({
                 turn: 1,
                 collapsed: 0,
                 logSeq: 0,
                 entries: [user(text)],
             });
         }
-        expect(removeSessionJournalsOfBot(dir, 'bot:a')).toBe(2);
-        expect(removeSessionJournalsOfRoom(dir, 'room:1')).toBe(1);
-        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:a')).load()).toBeUndefined();
-        expect(createSessionJournal(sessionJournalPath(dir, 'room:2', 'bot:a')).load()).toBeUndefined();
-        expect(createSessionJournal(sessionJournalPath(dir, 'room:1', 'bot:b')).load()).toBeUndefined();
+        expect(removeSessionJournalsOfBot(dir, 'bot:a')).toBe(1);
+        expect(createSessionJournal(sessionJournalPath(dir, 'bot:a')).load()).toBeUndefined();
+        // 别人的会话不受影响
+        expect(createSessionJournal(sessionJournalPath(dir, 'bot:b')).load()?.entries[0]?.message.content).toBe('b1');
     });
 });

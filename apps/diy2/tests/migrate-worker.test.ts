@@ -244,7 +244,7 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
             db.close();
         }
         const sessions = readdirSync(join(dir, 'sessions'));
-        expect(sessions).toContain('room_1__bot_1.jsonl');
+        expect(sessions).toContain('bot_1.jsonl'); // 2026-11-30 起会话按 bot 一个文件
         expect(sessions).not.toContain('room_1__bot_1.json');
 
         // 备份目录里必须有 sessions（否则失败回滚只能救 DB，救不了正文）

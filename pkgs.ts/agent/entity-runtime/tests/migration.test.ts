@@ -285,7 +285,7 @@ describe('rooms → entities + tasks / projects', () => {
                 modelKey: null,
             });
             // 会话键从 bot-task:t2 改成了它合并后的角色 id（文件也一起改名，见 renameSessionJournals）
-            expect(store.sessionJournal('task:t2', 'bot-task:t1').load()?.turn).toBe(3);
+            expect(store.sessionJournal('bot-task:t1').load()?.turn).toBe(3);
             // 历史消息的 author.id 也要跟着换成合并后的角色 id（否则 UI 对不上成员、整段隐藏）
             const items = store.itemsOf('task:t2', 0) as Array<{ author?: { id: string } }>;
             expect(items.map((item) => item.author?.id)).toEqual(['bot-task:t1', 'bot-task:t1']);

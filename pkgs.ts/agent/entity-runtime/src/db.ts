@@ -9,7 +9,7 @@
 //
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
-import { renameSessionJournalInRoom } from './session-journal';
+import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { dirname, resolve } from 'node:path';
@@ -33,7 +33,6 @@ import {
     legacySessionCount,
     migrateLegacySessionState,
     removeSessionJournalsOfBot,
-    removeSessionJournalsOfRoom,
     renameSessionJournals,
     sessionJournalPath,
     verifySessionStorage,
@@ -525,7 +524,8 @@ export interface Store {
      * 旧格式（`session_state.entries` / `sessions/*.json`）在 `openStore` 时一次性迁成
      * `.jsonl` 并 DROP TABLE；运行时不再有第二条路径。
      */
-    sessionJournal(roomId: string, botId: string): SessionJournal;
+    /** 会话日志：**一个 bot 一条**（跨房间连续；房间维度由 entry.source 与 cursors 记） */
+    sessionJournal(botId: string): SessionJournal;
     /** 记下「这个成员开始了第 turn 轮、还没收尾」（轮开始时写，收尾时删） */
     openTurn(roomId: string, record: OpenTurn): void;
     /** 这一轮走到收尾了，销掉标记 */
@@ -885,24 +885,42 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * `session_state` 退役后，内存库也得能「重建房间不丢会话」。
      */
     const memoryJournals = new Map<string, SessionJournal>();
-    const journalKey = (roomId: string, botId: string): string => `${roomId}\u0000${botId}`;
-    /** 删房间 / 删角色 / 角色合并时同步收拾会话日志（文件与内存两条路） */
+    // 2026-11-30：会话键从「房间 + bot」变成 **bot 一个**（跨房间连续），内存表也跟着单键
+    const journalKey = (botId: string): string => botId;
+    /**
+     * 删房间：收拾**这个房间自己的那个 bot** 的会话。
+     *
+     * 注意语义：删的是「属于这个房间的 bot」（`bots.domain_id = roomId`）。
+     * 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
+     */
     const removeJournalsOfRoom = (roomId: string): void => {
-        for (const key of [...memoryJournals.keys()]) {
-            if (key.startsWith(`${roomId}\u0000`)) memoryJournals.delete(key);
-        }
-        if (dataRoot !== undefined) removeSessionJournalsOfRoom(dataRoot, roomId);
+        // 两类都算「这个房间自己的 bot」：
+        //   · bots 表里 domain_id = 本房间的（新口径）
+        //   · 房间成员里**没有 bots 行**的（老库：那个 bot 是 room×profile 时代留下的，1:1 属于本房间）
+        // 会议那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 它们的 bots 行 domain 在别处，
+        // 两个条件都不命中。
+        const own = new Set<string>(
+            (db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(roomId) as Array<{ id: string }>).map(
+                (row) => row.id,
+            ),
+        );
+        const legacy = db
+            .prepare(
+                `SELECT m.bot_id AS id FROM room_members m
+                 WHERE m.entity_id = ? AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = m.bot_id)`,
+            )
+            .all(roomId) as Array<{ id: string }>;
+        for (const row of legacy) own.add(row.id);
+        for (const botId of own) removeJournalsOfBot(botId);
     };
     const removeJournalsOfBot = (botId: string): void => {
-        for (const key of [...memoryJournals.keys()]) {
-            if (key.endsWith(`\u0000${botId}`)) memoryJournals.delete(key);
-        }
+        memoryJournals.delete(botId);
         if (dataRoot !== undefined) removeSessionJournalsOfBot(dataRoot, botId);
     };
     const renameJournalsOfBot = (from: string, to: string): void => {
         for (const [key, journal] of [...memoryJournals.entries()]) {
-            if (!key.endsWith(`\u0000${from}`)) continue;
-            const nextKey = `${key.slice(0, -from.length)}${to}`;
+            if (key !== from) continue;
+            const nextKey = to;
             const existing = memoryJournals.get(nextKey);
             if (existing !== undefined) {
                 // 同房间撞键：保留 turn 大的那份（与原合并语义一致）
@@ -1903,6 +1921,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         // 会话存储退役：024 迁移调用；内存库没有文件，直接报「已完成」。
         sessionStorage: {
+            collapseRoomKey: (roomId, botId) =>
+                dataRoot === undefined
+                    ? { renamed: 0, dropped: 0 }
+                    : collapseRoomPrefixedJournal(dataRoot, roomId, botId),
             renameBotKeyInRoom: (roomId, fromBotId, toBotId) =>
                 dataRoot === undefined
                     ? { renamed: 0, dropped: 0 }
@@ -2476,9 +2498,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             }
             return undefined;
         },
-        sessionJournal(roomId: string, botId: string): SessionJournal {
+        sessionJournal(botId: string): SessionJournal {
             if (dataRoot === undefined) {
-                const key = journalKey(roomId, botId);
+                const key = journalKey(botId);
                 let journal = memoryJournals.get(key);
                 if (journal === undefined) {
                     journal = createMemorySessionJournal();
@@ -2486,7 +2508,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 }
                 return journal;
             }
-            return createSessionJournal(sessionJournalPath(dataRoot, roomId, botId));
+            return createSessionJournal(sessionJournalPath(dataRoot, botId));
         },
         openTurn(roomId: string, record: OpenTurn): void {
             db.prepare(
