@@ -20,7 +20,7 @@
       "path": "pkgs.ts/agent/compaction"
     },
     {
-      "path": "pkgs.ts/flow"
+      "path": "pkgs.ts/flow_backup"
     },
     {
       "path": "pkgs.ts/core/template"

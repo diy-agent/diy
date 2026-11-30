@@ -29,7 +29,7 @@
 // 纯文本 raw ≠ `doc` 的 `DocData`（`{ text }`），故文本类节点必须挂 `text` 插件。
 // `approve` 故意**不声明** `art`：人工审批没有机器产物（意见正文的载体归 ##342），不编一个假产物出来。
 
-import { defineWorkflow } from '@diy-agent/flow';
+import { defineWorkflow } from '@diy-agent/flow-backup';
 import type { NodeExecutor } from './index';
 
 export const DEV_WORKFLOW = defineWorkflow({
