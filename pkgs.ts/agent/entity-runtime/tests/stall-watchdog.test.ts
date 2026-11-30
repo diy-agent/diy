@@ -103,6 +103,23 @@ describe('首包超时', () => {
     });
 });
 
+describe('每次模型调用重新等首包（beginFirst）', () => {
+    it('已在流中（idleMs=50）时，beginFirst 把判据换回 firstMs=100', () => {
+        const clock = fakeClock();
+        const { watchdog, stalls } = watchdogOf(clock, { firstMs: 100, idleMs: 50 });
+        watchdog.start();
+        watchdog.touch(); // 第 1 步已经吐过数据 → 流中判据
+
+        // 第 2 步的请求开始：重新按「等首包」算
+        watchdog.beginFirst();
+        clock.advance(99);
+        expect(stalls).toHaveLength(0); // 99ms 不杀（>idleMs 也不杀）
+        clock.advance(1);
+        // 超时判定带的是 first 时段（这个事实决定 session 敢不敢重试）
+        expect(stalls[0]).toMatchObject({ phase: 'first', waitedMs: 100 });
+    });
+});
+
 describe('工具执行期', () => {
     it('toolMs 给 0 = 这一段不设上限（豁免名单外的长等待也放行）', () => {
         const clock = fakeClock();

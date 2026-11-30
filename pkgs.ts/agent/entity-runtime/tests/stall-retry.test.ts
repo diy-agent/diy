@@ -23,6 +23,8 @@ interface Stall {
     phase: 'first' | 'stream' | 'tool';
     waitedMs: number;
     toolName?: string;
+    /** 覆盖「本次调用吐没吐过字」的默认推导（默认：first → false，其余 → true） */
+    emittedInCall?: boolean;
 }
 
 interface Harness {
@@ -63,7 +65,18 @@ function makeSession(beats: Beat[], opts: { beforeStall?: 'text' | 'tool' } = {}
             }
             yield 'transport' in beat
                 ? { seq: 2, type: 'run.failed', turnId, message: TRANSPORT, transport: true as const }
-                : { seq: 2, type: 'run.failed', turnId, message: STALL, stall: beat };
+                : {
+                      seq: 2,
+                      type: 'run.failed',
+                      turnId,
+                      message: STALL,
+                      // 「本次调用吐没吐过字」：流中/工具时段必然是吐过的；首包时段看有没有先说过话
+                      stall: {
+                          ...beat,
+                          emittedInCall:
+                              beat.emittedInCall ?? (beat.phase !== 'first' || opts.beforeStall !== undefined),
+                      },
+                  };
             return;
         }
         yield { seq: 2, type: 'text.delta', messageId: `msg-${runs.length}`, delta: `reply-${runs.length}` };
@@ -155,6 +168,18 @@ describe('首包停摆自愈', () => {
         const stalled = h.items.filter((item) => noticeKind(item) === 'stalled');
         expect(stalled).toHaveLength(1);
         expect(JSON.stringify(stalled[0])).toContain('失联');
+    });
+});
+
+describe('流中停摆但本次调用没吐字 ⇒ 也可以重试（B 档）', () => {
+    it('phase=stream 且 emittedInCall=false ⇒ 重试一次就过', async () => {
+        // 现实里这来自「第 2 步排队」被 old 判据记成流中静默；修好相位后它多半是 first，
+        // 但这条兜底仍然要成立：只要本次调用一个 token 都没产出，重发就是安全的。
+        const h = makeSession([{ phase: 'stream', waitedMs: 60_000, emittedInCall: false }]);
+        await h.session.post({ messageId: 'm1', text: '干活' });
+
+        expect(h.runs).toHaveLength(2);
+        expect(h.items.some((item) => noticeKind(item) === 'stall-retry')).toBe(true);
     });
 });
 

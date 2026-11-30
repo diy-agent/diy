@@ -139,6 +139,19 @@ export class StallWatchdog {
     }
 
     /**
+     * **一次新的模型调用开始**：重新回到「等首包」那段。
+     *
+     * 为什么需要：`start()` 一轮只调用一次，之后 `touch()` 永远 arm('stream', idleMs)。
+     * 而多步轮次的第 N 步（N≥2）同样要排队 / 冷启 —— 2026-11-30 实测：那段静默被当成
+     * 「块间静默」用 idleMs（60s）判死，于是任务类房间（几乎每步都调工具）频繁「失联」。
+     * 每次请求都该有 firstMs（300s）的宽限；请求内的块间才是 idleMs 的地盘。
+     */
+    beginFirst(): void {
+        if (this.stopped) return;
+        this.arm('first', this.options.firstMs);
+    }
+
+    /**
      * 任何数据块到达（文本 / 推理 / 工具结果 / 步骤边界）：重新起算。
      * 从 first 或 tool 回到 stream —— 有数据来就说明上游还在（工具结果也算）。
      */

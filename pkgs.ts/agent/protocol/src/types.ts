@@ -915,7 +915,17 @@ export type AgentEvent =
            * 有这个字段 = 这是**超时判定**（收尾判据落成 `stalled`），不是一般失败：
            * 中止的事实只有杀它的那一层知道，不带上来就只能报成 `error`。
            */
-          stall?: { phase: StallPhase; waitedMs: number };
+          stall?: {
+              phase: StallPhase;
+              waitedMs: number;
+              /**
+               * **本次模型调用**有没有吐出过东西。
+               *
+               * 停摆重试的安全性只看这个：`false` = 这次请求一个 token 都没产 → 重发安全；
+               * `true` = 已经吐了字 → 重发会出现两遍话，只能判死。
+               */
+              emittedInCall?: boolean;
+          };
           /** 机器可读的失败事实（见 `ErrorFacts`）；UI 用它渲染「错误卡」而不是一句话 */
           facts?: ErrorFacts;
           /**
