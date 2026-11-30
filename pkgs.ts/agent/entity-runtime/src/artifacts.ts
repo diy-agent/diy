@@ -37,12 +37,23 @@ export interface Artifact {
     unitId: string;
     kind: ArtifactKind;
     url: string;
+    /** 从地址里截出来的文件名（`2026-11-30-x.html`）—— 给人当兜底显示 */
     label: string;
+    /** 一句话短描述（「四状态 UI：执行中 / 暂停 / 会议 / 完成」）；空串 = 没写，界面回退 label */
+    title: string;
     status: ArtifactStatus;
     /** 从哪条消息认出来的（entity_items.id）；人手动加的为空 */
     sourceMessageId: string;
     createdAt: number;
     checkedAt: number | null;
+    /**
+     * 归属的显示名与状态（读的时候 join `task_units` 填）。
+     *
+     * 为什么在**读**的时候补而不是存一份：需求标题会改、状态会变；存副本就是给自己造一份会过期的影子。
+     * `unitId === ''`（任务级）时这两个字段为空。
+     */
+    unitTitle: string;
+    unitStatus: string;
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]}，。；、）】]+/g;
@@ -136,8 +147,8 @@ export function recordArtifacts(
     if (found.length === 0) return 0;
     const at = input.at ?? Date.now();
     const stmt = db.prepare(
-        'INSERT INTO artifacts (id, entity_id, unit_id, kind, url, label, status, source_message_id, created_at) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?) ' +
+        'INSERT INTO artifacts (id, entity_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
             'ON CONFLICT(entity_id, url) DO UPDATE SET ' +
             // 归属只补不改：先挂到房间级、后来才做那条需求时补上；已经有归属就不动（谁先认领算谁的）
             "unit_id = CASE WHEN artifacts.unit_id = '' THEN excluded.unit_id ELSE artifacts.unit_id END",
@@ -157,6 +168,8 @@ export function recordArtifacts(
             found1.kind,
             found1.url,
             artifactLabel(found1.kind, found1.url),
+            // 自动捕获时没人给它写短描述：留空，界面回退到 label（人有空再用 work_artifact 补）
+            '',
             'live',
             input.messageId ?? '',
             at,
@@ -174,10 +187,13 @@ function toArtifact(row: Record<string, unknown>): Artifact {
         kind: String(row['kind']) as ArtifactKind,
         url: String(row['url']),
         label: String(row['label'] ?? ''),
+        title: String(row['title'] ?? ''),
         status: String(row['status'] ?? 'live') as ArtifactStatus,
         sourceMessageId: String(row['source_message_id'] ?? ''),
         createdAt: Number(row['created_at']),
         checkedAt: row['checked_at'] === null || row['checked_at'] === undefined ? null : Number(row['checked_at']),
+        unitTitle: String(row['unit_title'] ?? ''),
+        unitStatus: String(row['unit_status'] ?? ''),
     };
 }
 
@@ -192,14 +208,19 @@ function toArtifact(row: Record<string, unknown>): Artifact {
  * 需求详情里只放它自己的，另加一行「另有 N 条任务级」指过去。
  */
 export function listArtifacts(db: DbLike, query: { entityId: string; unitId?: string }): Artifact[] {
+    // join 一次 `task_units` 拿归属的标题与状态：界面要显示「这条产物属于哪个目标/需求」，
+    // 再让 UI 去查一遍等于每个房间里 N+1 次 RPC。
+    const base =
+        'SELECT a.*, u.title AS unit_title, u.status AS unit_status FROM artifacts a ' +
+        'LEFT JOIN task_units u ON u.task_id = a.entity_id AND u.id = a.unit_id ';
     const rows =
         query.unitId === undefined || query.unitId === ''
-            ? (db.prepare('SELECT * FROM artifacts WHERE entity_id = ? ORDER BY id DESC').all(query.entityId) as Record<
+            ? (db.prepare(`${base}WHERE a.entity_id = ? ORDER BY a.id DESC`).all(query.entityId) as Record<
                   string,
                   unknown
               >[])
             : (db
-                  .prepare('SELECT * FROM artifacts WHERE entity_id = ? AND unit_id = ? ORDER BY id DESC')
+                  .prepare(`${base}WHERE a.entity_id = ? AND a.unit_id = ? ORDER BY a.id DESC`)
                   .all(query.entityId, query.unitId) as Record<string, unknown>[]);
     return rows.map(toArtifact);
 }
@@ -233,6 +254,7 @@ export function attachArtifact(
         url: string;
         kind?: ArtifactKind;
         label?: string;
+        title?: string;
         unitId?: string;
         at?: number;
         newId: (now: number) => string;
@@ -242,13 +264,24 @@ export function attachArtifact(
     const kind = input.kind ?? kindOfUrl(input.url);
     const label = input.label ?? artifactLabel(kind, input.url);
     db.prepare(
-        'INSERT INTO artifacts (id, entity_id, unit_id, kind, url, label, status, source_message_id, created_at) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?) ' +
+        'INSERT INTO artifacts (id, entity_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
             'ON CONFLICT(entity_id, url) DO UPDATE SET ' +
             'kind = excluded.kind, label = excluded.label, ' +
             "unit_id = CASE WHEN excluded.unit_id = '' THEN artifacts.unit_id ELSE excluded.unit_id END, " +
             "status = 'live'",
-    ).run(input.newId(at), input.entityId, input.unitId ?? '', kind, input.url, label, 'live', '', at);
+    ).run(
+        input.newId(at),
+        input.entityId,
+        input.unitId ?? '',
+        kind,
+        input.url,
+        label,
+        input.title ?? '',
+        'live',
+        '',
+        at,
+    );
     return toArtifact(
         db.prepare('SELECT * FROM artifacts WHERE entity_id = ? AND url = ?').get(input.entityId, input.url) as Record<
             string,
@@ -265,6 +298,7 @@ export function updateArtifact(
         url: string;
         newUrl?: string;
         label?: string;
+        title?: string;
         unitId?: string;
         status?: ArtifactStatus;
         at?: number;
@@ -280,6 +314,13 @@ export function updateArtifact(
         db.prepare(
             'UPDATE artifacts SET url = ?, kind = ?, label = ?, checked_at = ? WHERE entity_id = ? AND url = ?',
         ).run(input.newUrl, kind, input.label ?? artifactLabel(kind, input.newUrl), at, input.entityId, input.url);
+    }
+    if (input.title !== undefined) {
+        db.prepare('UPDATE artifacts SET title = ? WHERE entity_id = ? AND url = ?').run(
+            input.title,
+            input.entityId,
+            input.newUrl ?? input.url,
+        );
     }
     if (input.label !== undefined && input.newUrl === undefined) {
         db.prepare('UPDATE artifacts SET label = ? WHERE entity_id = ? AND url = ?').run(

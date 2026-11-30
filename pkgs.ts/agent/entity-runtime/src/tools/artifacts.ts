@@ -45,21 +45,28 @@ export function workArtifactTool(host: ArtifactHost) {
                 .enum(ARTIFACT_KINDS)
                 .optional()
                 .describe('产物种类：service=lab/staging 地址、doc=阶段文档、evidence=PR/commit、image、report、link'),
-            label: z.string().optional().describe('显示名（一行放得下的短名；不给就从地址里取）'),
+            label: z.string().optional().describe('文件名类的短标签（不给就从地址里取）'),
+            title: z
+                .string()
+                .optional()
+                .describe(
+                    '**一句话短描述**（≤40 字，说清这条是干啥的，如「四状态 UI：执行中/暂停/会议/完成」）—— 界面主要显示它',
+                ),
             unit: z.string().optional().describe('挂到哪条需求/目标（账本条目 id）；不给 = 任务级（整个任务共用）'),
             status: z.enum(['live', 'gone']).optional().describe('update 用：gone = 服务停了 / 文件没了'),
         }),
-        execute: async ({ action, url, newUrl, kind, label, unit, status }) => {
+        execute: async ({ action, url, newUrl, kind, label, title, unit, status }) => {
             if (action === 'attach') {
                 const row = host.store.attachArtifact(host.roomId, {
                     url,
                     ...(kind === undefined ? {} : { kind }),
                     ...(label === undefined ? {} : { label }),
+                    ...(title === undefined ? {} : { title }),
                     ...(unit === undefined || unit === '' ? {} : { unitId: unit }),
                 });
                 return {
                     ok: true,
-                    artifact: { kind: row.kind, url: row.url, label: row.label, unit: row.unitId },
+                    artifact: { kind: row.kind, url: row.url, title: row.title, label: row.label, unit: row.unitId },
                     note: row.unitId === '' ? '已记成任务级（整个任务共用）' : `已挂到 ${row.unitId}`,
                 };
             }
@@ -68,6 +75,7 @@ export function workArtifactTool(host: ArtifactHost) {
                     url,
                     ...(newUrl === undefined || newUrl === '' ? {} : { newUrl }),
                     ...(label === undefined ? {} : { label }),
+                    ...(title === undefined ? {} : { title }),
                     ...(unit === undefined ? {} : { unitId: unit }),
                     ...(status === undefined ? {} : { status }),
                 });

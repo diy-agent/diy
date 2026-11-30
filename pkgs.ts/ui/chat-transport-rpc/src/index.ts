@@ -181,7 +181,14 @@ export interface UnitArtifact {
     unitId: string;
     kind: 'service' | 'doc' | 'evidence' | 'image' | 'report' | 'link';
     url: string;
+    /** 从地址截出来的文件名（兜底显示） */
     label: string;
+    /** 一句话短描述（空串 = 没写，界面回退 `label`） */
+    title: string;
+    /** 归属的那条目标/需求叫什么（`unitId` 空时为空串） */
+    unitTitle: string;
+    /** 归属的状态：`open` / `doing` / `done`（空 = 任务级） */
+    unitStatus: string;
     /** `gone` = 服务停了 / 文件被删了（由检查或人手动标） */
     status: 'live' | 'gone';
     createdAt: number;
@@ -418,11 +425,8 @@ export class RpcChatClient implements ChatClient {
             kind?: 'std' | 'custom';
         }): Promise<{ config: ModelConfigSnapshot; saved: { providerId: string; name: string; chars: number } }> =>
             this.call('models.saveAccount', input),
-        renameAccount: (input: {
-            providerId: string;
-            from: string;
-            to: string;
-        }): Promise<ModelConfigSnapshot> => this.call('models.renameAccount', input),
+        renameAccount: (input: { providerId: string; from: string; to: string }): Promise<ModelConfigSnapshot> =>
+            this.call('models.renameAccount', input),
         removeAccount: (input: { providerId: string; name: string }): Promise<ModelConfigSnapshot> =>
             this.call('models.removeAccount', input),
         saveDefaultModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>

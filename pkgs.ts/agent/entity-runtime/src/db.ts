@@ -469,11 +469,18 @@ export interface Store {
      */
     attachArtifact(
         roomId: string,
-        input: { url: string; kind?: Artifact['kind']; label?: string; unitId?: string },
+        input: { url: string; kind?: Artifact['kind']; label?: string; title?: string; unitId?: string },
     ): Artifact;
     updateArtifact(
         roomId: string,
-        input: { url: string; newUrl?: string; label?: string; unitId?: string; status?: 'live' | 'gone' },
+        input: {
+            url: string;
+            newUrl?: string;
+            label?: string;
+            title?: string;
+            unitId?: string;
+            status?: 'live' | 'gone';
+        },
     ): boolean;
     dropArtifact(roomId: string, url: string): boolean;
     /** 追加一条任务日志（append-only；回放用 `journalOf`） */
@@ -2074,6 +2081,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 url: input.url,
                 ...(input.kind === undefined ? {} : { kind: input.kind }),
                 ...(input.label === undefined ? {} : { label: input.label }),
+                ...(input.title === undefined ? {} : { title: input.title }),
                 ...(input.unitId === undefined ? {} : { unitId: input.unitId }),
                 newId: newEntityId,
             });

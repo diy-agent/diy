@@ -291,4 +291,33 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         expect(out.ok).toBe(false);
         expect(out.error).toContain('没有地址');
     });
+
+    it('title / 归属标题：写进去能读出来，读时 join 出需求标题与状态', () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-g'));
+        store.saveUnit(unit('task-g', 'goal-1', null));
+        store.saveUnit(unit('task-g', 'need-1', 'goal-1', 'doing'));
+
+        store.attachArtifact('task-g', {
+            url: 'docs/plans/x.md',
+            unitId: 'need-1',
+            title: '四状态 UI：执行中 / 暂停 / 会议 / 完成',
+        });
+
+        const [row] = store.listArtifacts('task-g', 'need-1');
+        expect(row?.title).toBe('四状态 UI：执行中 / 暂停 / 会议 / 完成');
+        // 归属的标题与状态是**读时 join** 出来的（需求改名/改状态，这里立刻跟上，不用回填）
+        expect(row?.unitTitle).toBe('need-1'); // 测试里的 unit 标题就是 id
+        expect(row?.unitStatus).toBe('doing');
+    });
+
+    it('update 只改 title 时不动地址与归属', () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-h'));
+        store.attachArtifact('task-h', { url: 'http://127.0.0.1:7000/', unitId: '', label: 'lab' });
+        store.updateArtifact('task-h', { url: 'http://127.0.0.1:7000/', title: '这个 lab 是四状态 demo' });
+        const [row] = store.listArtifacts('task-h');
+        expect(row?.title).toBe('这个 lab 是四状态 demo');
+        expect(row?.url).toBe('http://127.0.0.1:7000/');
+    });
 });
