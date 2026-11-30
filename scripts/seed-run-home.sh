@@ -156,5 +156,5 @@ fi
 if ((copied == 0)); then
   echo "已是最新（${#HOMES[@]} 个数据根；--force 可覆盖）"
 else
-  echo "⚠️  真配置（含 API key）已填充到 run/ —— gitignore 内，勿提交、勿外传；已跑的实例要重启才生效"
+  echo "⚠️  真配置（含 API key）已填充到数据根 —— 别提交、别外传；已跑的实例要重启才生效"
 fi

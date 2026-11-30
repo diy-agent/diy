@@ -106,6 +106,7 @@ sha.def "seed" \
   --opt "--force:bool:配置与示例都强制覆盖（默认只在源更新时拷、示例不动）" \
   --opt "--config-only:bool:只填真配置（不种示例容器）" \
   --opt "--data-only:bool:只种示例容器（不碰配置）" \
+  --opt "--copy-prod:bool:拷生产数据（diy2.db + sessions + tasks）进来，代替示例容器 —— 压缩/长会话实验用" \
   --desc "lab 的实验基础数据一步到位：真配置（model.yaml 必需 + 3 份可选）+ 示例容器（proj:diy / proj:cops / task:t-001）；幂等"
 
 sha.def "stop" \
@@ -279,7 +280,7 @@ lab() { dev "$@"; }
 # 混进去会让每次 sync 都去动 run/ 下的库，收益为零、代价是行为不可预测。
 seed() {
   # 变量名 = 参数名的下划线形式（sha.parse 的约定：`--config-only` → `config_only`，必须在 local 里声明）
-  local home force src config_only data_only
+  local home force src config_only data_only copy_prod
   sha.parse "$@" || return $?
   local data_home="${home:-$(_run_home lab)}"
   # diy2 的真配置在 ~/.diy2（diy1 的 ~/.diy 是另一套 provider/key）
@@ -292,7 +293,28 @@ seed() {
   if ((data_only == 0)); then
     run "$REPO_ROOT/scripts/seed-run-home.sh" --src "$src_dir" "$data_home"
   fi
-  if ((config_only == 0)); then
+  if ((copy_prod == 1)); then
+    # 生产数据 → 目标（**代替**示例容器：往一份真数据里再种示例只会是噪音）
+    local prod="$HOME/.diy2"
+    if [[ ! -f "$prod/diy2.db" ]]; then
+      echo "${error}✗ 生产库不存在：$prod/diy2.db${reset}" >&2
+      return 1
+    fi
+    if [[ -e "$data_home/diy2.db" ]] && ((force == 0)); then
+      echo "${error}✗ 目标已有 diy2.db：$data_home（要覆盖加 --force）${reset}" >&2
+      return 1
+    fi
+    # 在线备份而不是 cp：生产正在写（WAL），cp 会拿到半截
+    run sqlite3 "$prod/diy2.db" ".backup \"$data_home/diy2.db\""
+    # 会话正文在库外（sessions/*.jsonl）：不拷就是「有房间没历史」，而压缩实验正好要历史
+    run rsync -a --delete "$prod/sessions/" "$data_home/sessions/"
+    # 任务本体（task.md / journal.jsonl）跟库走
+    if [[ -d "$prod/tasks" ]]; then
+      run rsync -a "$prod/tasks/" "$data_home/tasks/"
+    fi
+    echo "已拷生产数据 → ${data_home}（$(du -sh "$data_home/diy2.db" | cut -f1) 的库 + sessions + tasks）"
+    echo "  ⚠ 这是生产副本：别往里发真消息，也别把它当生产（${prod} 才是）"
+  elif ((config_only == 0)); then
     local -a args=(--home "$data_home")
     if ((force)); then args+=(--force); fi
     run npx tsx "$REPO_ROOT/scripts/seed-diy2-sample.mts" "${args[@]}"
