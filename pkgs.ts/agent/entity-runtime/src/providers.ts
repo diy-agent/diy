@@ -348,6 +348,19 @@ export function modelProviders(env: NodeJS.ProcessEnv = process.env): ProviderVi
  *
  * 猜（"第一个 provider 的第一个模型"）会让「换一台机器 → 默认模型变了」变得无法解释。
  */
+/**
+ * 「这次真正用的是哪个模型」—— 空 key（房间没写）= 数据根的 `defaultModel`。
+ *
+ * 为什么要单独一个函数：`modelOf()` 会把空 key 解析成默认模型，但它**不告诉你解析成了什么**。
+ * 于是四时刻日志里 `modelKey` 记的是空串（2026-11-30 实测），排障时对不上「到底哪个模型慢」。
+ * 这个函数只做解析、不建实例、不抛（解析不出来就原样返回，日志里至少不是空的）。
+ */
+export function effectiveModelKeyOf(modelKey: string, env: NodeJS.ProcessEnv = process.env): string {
+    const trimmed = modelKey.trim();
+    if (trimmed !== '') return trimmed;
+    return defaultModelKeyOf(env) ?? modelKey;
+}
+
 export function defaultModelKeyOf(env: NodeJS.ProcessEnv = process.env): string | undefined {
     const home = modelHome(env);
     return home === undefined ? undefined : (readDefaultModel(home) ?? undefined);
