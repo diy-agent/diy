@@ -474,12 +474,6 @@ function ArtifactsBody() {
 
 export const wbViews = [
     defineView({
-        id: 'artifacts',
-        title: '产物',
-        placement: { task: { area: 'detail' } },
-        render: () => <ArtifactsBody />,
-    }),
-    defineView({
         id: 'units',
         title: '目标',
         placement: { task: { area: 'detail' } },
@@ -504,6 +498,18 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <ChatBody />,
+    }),
+    // 产物与对话并列（2026-11-30 用户：「产物卡 tab 挪到聊天 tab 里」）：
+    // 它是「这一轮产出了什么」的旁注，和对话一起看；放左侧详情列会让人以为它是账本的一部分。
+    // 排在 chat 之后：对话仍是打开房间时选中的那个。
+    defineView({
+        id: 'artifacts',
+        title: '产物',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+        },
+        render: () => <ArtifactsBody />,
     }),
     defineView({
         id: 'assets',

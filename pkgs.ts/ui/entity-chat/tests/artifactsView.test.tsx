@@ -21,13 +21,14 @@ function artifact(extra: Partial<UnitArtifact> = {}): UnitArtifact {
     return {
         id: 'art-1',
         entityId: 'task-1',
-        unitId: '',
+        // 产物必须有归属（2026-11-30 裁：没有全局产物）
+        unitId: 'need-1',
         kind: 'doc',
         url: 'docs/plans/x.md',
         label: 'x.md',
         title: '',
-        unitTitle: '',
-        unitStatus: '',
+        unitTitle: '某条需求',
+        unitStatus: 'doing',
         status: 'live',
         createdAt: 1,
         checkedAt: null,
@@ -46,14 +47,15 @@ describe('产物视图', () => {
         expect(html).toContain('产物 1');
     });
 
-    it('归属显示标题（不是 id），任务级不显示徽标', () => {
+    it('归属显示需求标题（不是 id）；没有归属的旧数据不显示', () => {
         rows.value = [
             artifact({ id: 'a1', unitId: 'wf-ui', unitTitle: '四状态 UI', unitStatus: 'doing', title: '需求里的产物' }),
-            artifact({ id: 'a2', title: '任务级产物' }),
+            artifact({ id: 'a2', unitId: '', unitTitle: '', unitStatus: '', title: '任务级旧数据' }),
         ];
         const html = renderToStaticMarkup(<ArtifactsView room={room} />);
         expect(html).toContain('四状态 UI');
         expect(html).not.toContain('wf-ui');
+        expect(html).not.toContain('任务级旧数据'); // 2026-11-30：不再有全局产物
     });
 
     it('所属需求已完成的产物默认收起，并告诉人收了几条', () => {

@@ -57,12 +57,19 @@ export function workArtifactTool(host: ArtifactHost) {
         }),
         execute: async ({ action, url, newUrl, kind, label, title, unit, status }) => {
             if (action === 'attach') {
+                // 2026-11-30 用户裁：产物必须属于一个目标/需求（全局产物会越积越多，没人清理）。
+                if (unit === undefined || unit === '') {
+                    return {
+                        ok: false,
+                        error: '产物必须挂在某个目标/需求下：传 unit（账本条目 id）。不确定挂哪条就先 unit_list / 看 units 节，别挂成任务级。',
+                    };
+                }
                 const row = host.store.attachArtifact(host.roomId, {
                     url,
                     ...(kind === undefined ? {} : { kind }),
                     ...(label === undefined ? {} : { label }),
                     ...(title === undefined ? {} : { title }),
-                    ...(unit === undefined || unit === '' ? {} : { unitId: unit }),
+                    unitId: unit,
                 });
                 return {
                     ok: true,

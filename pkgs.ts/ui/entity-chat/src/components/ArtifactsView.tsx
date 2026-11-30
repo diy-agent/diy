@@ -67,15 +67,14 @@ function UnitBody({ rows }: { rows: UnitArtifact[] }): React.JSX.Element {
         list.push(artifact);
         groups.set(key, list);
     }
-    // 任务级排最后（它不属于任何一条需求）
-    const keys = [...groups.keys()].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : 0));
+    const keys = [...groups.keys()].sort((a, b) => a.localeCompare(b));
     return (
         <div className="flex flex-col">
             {keys.map((key) => {
                 const list = groups.get(key) ?? [];
                 const first = list[0];
-                const title = key === '' ? '任务级产物' : (first?.unitTitle ?? key);
-                const status = key === '' ? '整个任务共用' : unitStatusMeta(first?.unitStatus ?? 'open').label;
+                const title = first?.unitTitle !== undefined && first.unitTitle !== '' ? first.unitTitle : key;
+                const status = unitStatusMeta(first?.unitStatus ?? 'open').label;
                 return (
                     <div key={key === '' ? '__room__' : key}>
                         <GroupHeader title={title} note={status} count={list.length} />
@@ -174,9 +173,12 @@ export function ArtifactsView({ room }: { room: Room }): React.JSX.Element {
     const [showDone, setShowDone] = React.useState(false);
     const { rows, error } = useRoomArtifacts(room.id);
 
+    // 2026-11-30 用户裁：**没有全局产物了** —— 必须有归属（挂在某条目标/需求下）。
+    // 存量里 `unitId === ''` 的是旧规则留下的（自动捕获只认「当时有 doing」），只当历史，不再铺。
+    const owned = rows.filter((artifact) => artifact.unitId !== '');
     // 完成即隐藏：所属需求/目标 done 的产物默认不铺（开关可找回）
-    const visible = rows.filter((artifact) => showDone || artifact.unitStatus !== 'done').sort(byNewest);
-    const hiddenCount = rows.length - visible.length;
+    const visible = owned.filter((artifact) => showDone || artifact.unitStatus !== 'done').sort(byNewest);
+    const hiddenCount = owned.length - visible.length;
 
     return (
         <div className="flex min-h-0 flex-col">
@@ -220,17 +222,17 @@ export function ArtifactsView({ room }: { room: Room }): React.JSX.Element {
 
             <div className="min-h-0 flex-1 overflow-auto">
                 {error !== null && <div className="p-3 text-[11px] text-red-500">{error}</div>}
-                {rows.length === 0 && (
+                {owned.length === 0 && (
                     <div className="p-3 text-[11px] text-muted-foreground">
-                        这个任务还没有产物。agent 起 lab / 写文档 / 贴 PR 时，宿主会自动认地址；也可以让它用
-                        `work_artifact` 显式挂一条。
+                        这个任务还没有产物。产物**必须挂在某条目标/需求下**：agent 在做某条需求时起 lab / 写文档 / 贴
+                        PR， 宿主会自动挂到它名下；也可以让它用 `work_artifact` 显式挂一条。
                     </div>
                 )}
-                {rows.length > 0 && form === 'list' && <ListBody rows={visible} />}
-                {rows.length > 0 && form === 'unit' && <UnitBody rows={visible} />}
-                {rows.length > 0 && form === 'kind' && <KindBody rows={visible} />}
-                {rows.length > 0 && form === 'path' && <PathBody rows={visible} />}
-                {rows.length > 0 && form === 'card' && <CardBody rows={visible} />}
+                {visible.length > 0 && form === 'list' && <ListBody rows={visible} />}
+                {visible.length > 0 && form === 'unit' && <UnitBody rows={visible} />}
+                {visible.length > 0 && form === 'kind' && <KindBody rows={visible} />}
+                {visible.length > 0 && form === 'path' && <PathBody rows={visible} />}
+                {visible.length > 0 && form === 'card' && <CardBody rows={visible} />}
             </div>
         </div>
     );

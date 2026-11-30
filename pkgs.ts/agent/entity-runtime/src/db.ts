@@ -2057,10 +2057,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // **必须 best-effort** —— 识别只值一条附注，绝不能因为它把消息本身弄丢。
             try {
                 const text = textOfItem(item);
-                if (text !== '') {
+                // 2026-11-30 用户裁：「全局产物是不是考虑去掉，必须属于一个目标，不然越来越多」——
+                // 所以**定不出归属就不记**：一批没有主人的地址只会把清单撑大，谁也不会去清理。
+                // 归属 = 当轮 doing 的那条需求；没有就跳过（agent 可以事后用 `work_artifact` 显式挂）。
+                const unitId = text === '' ? '' : doingUnitOf(db, roomId);
+                if (unitId !== '') {
                     recordArtifacts(db, {
                         entityId: roomId,
-                        unitId: doingUnitOf(db, roomId),
+                        unitId,
                         messageId: item.id,
                         text,
                         at: item.at,
