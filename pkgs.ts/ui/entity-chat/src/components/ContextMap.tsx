@@ -44,7 +44,7 @@ export function ContextMap({
                 <span className="text-xs font-medium text-muted-foreground">上下文地图</span>
             </div>
             {rows.map((session) => {
-                const { entries, collapsed, tokens: used, windowTokens, compactions } = session.stats;
+                const { entries, collapsed, tokens: used, windowTokens, compactions, turnFrom, turnTo } = session.stats;
                 const total = entries + collapsed;
                 // 保留段至少给 4% 宽度，否则「只压过 1 条」时它细得看不见
                 const kept = total === 0 ? 100 : Math.max(4, (entries / total) * 100);
@@ -66,7 +66,9 @@ export function ContextMap({
                         </div>
                         <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
                             <span>
-                                保留 {entries} 条 · 已压 {collapsed} 条
+                                {turnFrom === undefined || turnTo === undefined
+                                    ? `当前 ${entries} 条消息`
+                                    : `第 ${turnFrom}~${turnTo} 轮 · ${entries} 条消息`}
                             </span>
                             <span>
                                 {tokens(used)}
@@ -85,15 +87,17 @@ export function ContextMap({
                             <div className="font-medium text-foreground">{session.name}</div>
                             <dl className="mt-1.5 space-y-1 text-muted-foreground">
                                 <div className="flex justify-between">
-                                    <dt>保留</dt>
+                                    <dt>在上下文里</dt>
                                     <dd>
-                                        {entries} 条 / {tokens(used)} tok
+                                        {turnFrom === undefined || turnTo === undefined
+                                            ? `${entries} 条消息`
+                                            : `第 ${turnFrom}~${turnTo} 轮（${entries} 条消息）`}
                                     </dd>
                                 </div>
                                 <div className="flex justify-between">
-                                    <dt>已压缩</dt>
+                                    <dt>更早的</dt>
                                     <dd>
-                                        {collapsed} 条（{compactions} 次）
+                                        已压缩 {collapsed} 条（累计 {compactions} 次）
                                     </dd>
                                 </div>
                                 <div className="flex justify-between">

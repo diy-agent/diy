@@ -136,6 +136,18 @@ export type SessionEvent =
     /** 开始 / 结束一轮（房间据此维护"谁在说话"） */
     | { type: 'busy'; busy: boolean };
 
+/** 一组条目覆盖的轮号范围（都不带 turn ⇒ undefined） */
+function turnRange(entries: readonly TranscriptEntry[]): { turnFrom: number; turnTo: number } | undefined {
+    let from: number | undefined;
+    let to: number | undefined;
+    for (const entry of entries) {
+        if (typeof entry.turn !== 'number') continue;
+        from = from === undefined ? entry.turn : Math.min(from, entry.turn);
+        to = to === undefined ? entry.turn : Math.max(to, entry.turn);
+    }
+    return from === undefined || to === undefined ? undefined : { turnFrom: from, turnTo: to };
+}
+
 export interface SessionStats {
     entries: number;
     chars: number;
@@ -145,8 +157,17 @@ export interface SessionStats {
     budget: CompactionBudget;
     /** 当前模型窗口（token）；未知 = undefined（此时自动压缩不触发） */
     windowTokens?: number;
-    /** 历史累计丢弃条数 */
+    /** 历史累计丢弃条数（**累计**：历次压缩的总和，不是「从头到当前位置」） */
     collapsed: number;
+    /**
+     * 当前上下文覆盖的轮号范围（`turnFrom~turnTo`）。
+     *
+     * 为什么要有：人记的是「第几轮」，而 `entries` 是**消息条数**（一条人话、一条回复、
+     * 一条工具结果各算一条）。只给条数时，界面上「保留 37 条」没人看得懂是轮还是步。
+     * 空上下文 / 条目都没带 turn ⇒ undefined。
+     */
+    turnFrom?: number;
+    turnTo?: number;
     compactions: number;
     lastCompactAt?: number;
     strategy: string;
@@ -399,6 +420,7 @@ export class BotSession {
             collapsed: this.collapsed,
             compactions: this.events.length,
             ...(this.events.at(-1) === undefined ? {} : { lastCompactAt: this.events.at(-1)!.at }),
+            ...(turnRange(entries) === undefined ? {} : turnRange(entries)!),
             strategy: this.compactor.name,
             ...(summary === undefined ? {} : { summary }),
             ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),

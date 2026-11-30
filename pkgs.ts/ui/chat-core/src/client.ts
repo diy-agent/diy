@@ -41,8 +41,11 @@ export interface SessionStats {
     budget: { keepTurns: number };
     /** 当前模型窗口（token）；未知 = 自动压缩不触发 */
     windowTokens?: number;
-    /** 历史累计丢弃条数 */
+    /** 历史累计丢弃条数（**累计**：历次压缩的总和） */
     collapsed: number;
+    /** 当前上下文覆盖的轮号范围（空上下文 / 条目都没带 turn ⇒ 缺省） */
+    turnFrom?: number;
+    turnTo?: number;
     compactions: number;
     lastCompactAt?: number;
     /** 正在用的压缩策略名 */
