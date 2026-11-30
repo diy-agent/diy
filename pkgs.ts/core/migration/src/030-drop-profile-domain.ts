@@ -26,7 +26,9 @@ export const migration: Migration = {
         note: '一个模板服务多个任务，这两列结构上填不了',
         rows: (rt) => {
             if (!rt.hasTable('bot_profiles')) return -1;
-            // 有值的有几行（预期 0）—— 迁移页据此告诉人「删的是空列」
+            // ⚠️ 列可能**已经被本迁移删掉**（迁移后再打开迁移页就要再算一遍）：
+            // 直接查会抛 `no such column: domain_type`，整个迁移页打不开（2026-11-30 实测）。
+            if (!rt.columns('bot_profiles').has('domain_id') && !rt.columns('bot_profiles').has('domain_type')) return 0;
             const row = rt.db
                 .prepare('SELECT COUNT(*) AS n FROM bot_profiles WHERE domain_id IS NOT NULL OR domain_type IS NOT NULL')
                 .get() as { n: number };

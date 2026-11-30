@@ -287,6 +287,13 @@ export function MigrationScreen(): React.JSX.Element {
                     ) : null}
                 </div>
 
+                {/* 日志框紧跟按钮：迁移出问题时第一眼看的就是这里（2026-11-30 用户要求） */}
+                {log.length > 0 ? (
+                    <pre className="max-h-60 overflow-auto rounded-md border border-border bg-muted p-3 text-xs whitespace-pre-wrap text-muted-foreground">
+                        {log.join('\n')}
+                    </pre>
+                ) : null}
+
                 {events.length > 0 ? (
                     <Card className="divide-y divide-border p-0">
                         {settled.map((event) => (
@@ -375,11 +382,6 @@ export function MigrationScreen(): React.JSX.Element {
                     ) : null}
                 </Card>
 
-                {log.length > 0 ? (
-                    <pre className="max-h-60 overflow-auto rounded-md border border-border bg-muted p-3 text-xs text-muted-foreground">
-                        {log.join('\n')}
-                    </pre>
-                ) : null}
             </div>
         </Shell>
     );
