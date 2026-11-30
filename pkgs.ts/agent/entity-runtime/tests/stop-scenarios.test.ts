@@ -62,7 +62,8 @@ describe('停止场景样本', () => {
         for (const scenario of STOP_SCENARIOS) {
             const result = replay(scenario);
             const explained = result.items.some((item) => item.type === 'notice' || item.type === 'error');
-            const silent = result.reason.type === 'completed' || result.reason.type === 'interrupted';
+            // 只有「正常完成」不用解释；`interrupted`（人按停）也必须留痕 —— 2026-11-30 起见 `end-reason.ts`
+            const silent = result.reason.type === 'completed';
             expect(explained, scenario.id).toBe(!silent);
         }
     });
