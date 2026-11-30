@@ -72,8 +72,9 @@ export function parseModelKey(value: string): ParsedModelKey {
  * 会用生产 key，而任何人以为自己在沙箱里。
  *
  * 为什么删掉「回落 `~/.diy/model.yaml`」这一档（2026-11-23）：后两档（env 缺省 / 数据根缺省）
- * 只要有一档回指生产，隔离就是假的。测试实例应当**完整依赖自己的数据根**：缺配置就报「缺 key」，
- * 由 `scripts/seed-run-home.sh` 在准备阶段把 `~/.diy` 的配置**填充**进去（准备动作，不是运行时查找）。
+ * 只要有一档回指生产，隔离就是假的。测试实例应当**完整依赖自己的数据根**：缺配置就报「缺 key」。
+ * 开发期由 lab 种子脚本（仓内 `scripts/`，仅开发）把 `~/.diy` 的配置填充进去（准备动作，不是运行时
+ * 查找）；**发布产物不依赖它** —— 全新数据根在「设置 → 模型」页里就能配出来。
  */
 export function modelConfigPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
     const explicit = env['DIY_MODEL_CONFIG']?.trim();
@@ -107,7 +108,8 @@ export { snapshotAvailable, snapshotPath } from '@diy-agent/model-catalog';
 /** 「本实例没有模型配置」的统一话术（`undefined` 数据根的三个出口共用） */
 const NO_MODEL_HOME = '本实例没有模型配置：需要 DIY_HOME（数据根，含 model.yaml）或 DIY_MODEL_CONFIG';
 
-const NO_MODEL_HOME_HINT = '测试实例跑 ./scripts/seed-run-home.sh <数据根> 填充';
+/** 「本实例没有模型配置」时给用户的下一动作 —— 必须能在应用内完成（发布产物没有仓库脚本） */
+const NO_MODEL_HOME_HINT = '在应用「设置 → 模型」里填 provider 与 key（会写到 <数据根>/model.yaml）';
 
 /** 对话场景的输出上限缺省（对齐老路径 `local-agent.ts` 的 16384 场景缺省） */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 16_384;
@@ -256,7 +258,7 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
     if (resolved === undefined) {
         throw new Error(
             `没有指定模型，且 ${home}/model.yaml 里没有 defaultModel（不会去别处找）` +
-                `，也没配账号 —— 填充：./scripts/seed-run-home.sh ${home}`,
+                `，也没配账号 —— 在应用「设置 → 模型」里配一家 provider 与账号`,
         );
     }
     const key = parseModelKey(resolved);

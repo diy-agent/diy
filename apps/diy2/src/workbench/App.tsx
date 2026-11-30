@@ -95,8 +95,12 @@ function ModelConfigBanner({ onConfigure }: { onConfigure?: () => void }) {
                     缺目录快照 <code>data/models.dev.json</code>（标准 provider 全没有规格）
                 </span>
             ) : null}
+            {/* 出口必须在本应用内：发布产物没有仓库脚本（scripts/ 不随包发），
+                给用户指 `./scripts/…` 等于死路一条。设置页写 model.yaml / 拉快照都已支持。 */}
             <span className="wb-banner-hint">
-                填充：仓根跑 <code>./scripts/seed-run-home.sh &lt;数据根&gt;</code>
+                {setup.configured
+                    ? '设置 → 模型 里拉一次目录快照'
+                    : '设置 → 模型 里填 provider 与 key（写到那份文件）'}
             </span>
             {onConfigure === undefined ? null : (
                 <button className="wb-banner-action" onClick={onConfigure}>
