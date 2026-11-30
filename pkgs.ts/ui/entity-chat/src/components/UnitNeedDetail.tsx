@@ -13,6 +13,7 @@ import type { JournalLineView, UnitArtifact, UnitDetailView, UnitRawView } from 
 import { jumpToMessage } from '../askJump';
 import { useUnitDetail } from '../useUnitDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
+import { ArtifactRow } from './ArtifactRow';
 import { useUnitRaw } from '../useUnitRaw';
 import { unitStatusMeta } from './unitStatus';
 
@@ -181,33 +182,13 @@ export function UnitNeedDetail({
                         </Block>
 
                         {/* 产物（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图 —— 由宿主从消息里自动认，
-                            这里只列，不给手动搬（人若要改，在聊天里说）。 */}
+                            这里只列，不给手动搬（人若要改，在聊天里说，或让 agent 用 `work_artifact`）。 */}
                         {artifacts.length > 0 && (
                             <Block title="产物" right={`${artifacts.length} 项 · 点开看`}>
                                 <ul className="flex flex-col">
                                     {artifacts.map((artifact) => (
-                                        <li key={artifact.id} className="flex items-baseline gap-1.5 py-0.5">
-                                            <span className="w-8 shrink-0 text-[10px] text-muted-foreground">
-                                                {kindLabel(artifact.kind)}
-                                            </span>
-                                            <a
-                                                href={artifact.url}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className={`min-w-0 flex-1 truncate text-[11px] hover:underline ${
-                                                    artifact.status === 'gone'
-                                                        ? 'text-muted-foreground line-through'
-                                                        : 'text-sky-600'
-                                                }`}
-                                                title={artifact.url}
-                                            >
-                                                {artifact.label === '' ? artifact.url : artifact.label}
-                                            </a>
-                                            {artifact.status === 'gone' && (
-                                                <span className="shrink-0 text-[10px] text-muted-foreground">
-                                                    已失效
-                                                </span>
-                                            )}
+                                        <li key={artifact.id}>
+                                            <ArtifactRow artifact={artifact} />
                                         </li>
                                     ))}
                                 </ul>
@@ -299,21 +280,3 @@ export function UnitNeedDetail({
 
 /** 一个示例需求的全貌（给 tab 之外的场景留同一份渲染，避免两处各拼一遍） */
 export type { UnitDetailView };
-
-/** 产物种类的一个字标签（列表里宽度固定，免得标题随种类左右跳；目标页也用它） */
-export function kindLabel(kind: UnitArtifact['kind']): string {
-    switch (kind) {
-        case 'service':
-            return '服务';
-        case 'doc':
-            return '文档';
-        case 'evidence':
-            return '证据';
-        case 'image':
-            return '图';
-        case 'report':
-            return '报告';
-        default:
-            return '链接';
-    }
-}

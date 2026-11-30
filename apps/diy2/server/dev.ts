@@ -138,7 +138,14 @@ httpServer.on('request', (req, res) => {
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     // `/metrics` 是给外部监控读的机器面，不属于 vite 的页面路由；必须走 app 的 handle。
     // 少了这条，dev 下 `/metrics` 会拿到 SPA 的 index.html（VictoriaMetrics 报「不是 Prometheus 文本」）。
-    if (pathname === '/api' || pathname.startsWith('/api/') || pathname === '/metrics') {
+    // `/repo/…` 同理（2026-11-29）：它是**仓库文档**的产物地址，vite 会把它当页面路由 → 一律回
+    // index.html（实测点开是首页，`text/html` 同 etag）。产物链接点不开有一半是这里。
+    if (
+        pathname === '/api' ||
+        pathname.startsWith('/api/') ||
+        pathname === '/metrics' ||
+        pathname.startsWith('/repo/')
+    ) {
         // 迁移态只有迁移那几个接口能用，其余 /api 由它自己回 503
         void (app ?? migrator)!.handle(req, res);
         return;

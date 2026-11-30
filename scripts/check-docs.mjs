@@ -109,7 +109,9 @@ export function judgeDoc(file, text, { statusBaseline, handle }) {
             }
             const fresh = stripCollected(renderBlock(block.name, handle));
             if (stripCollected(block.body) !== fresh) {
-                errors.push(`stats:${block.name} 的数字与库对不上（过期了）—— 跑 ./sha.sh doc-stats ${file}`);
+                // **只提醒不拦**（2026-11-30 改）：`tasks` 这类数字每建一个任务就变，
+                // 拦下来等于「今天谁都别提交」。真正要拦的是「手写数字」和「草稿自称口径」。
+                warnings.push(`stats:${block.name} 的数字与库对不上（过期）—— 跑 ./sha.sh doc-stats ${file}`);
             }
         }
     }
@@ -235,7 +237,8 @@ async function main() {
         }
         for (const message of result.warnings) {
             warnings += 1;
-            if (process.env['DOCS_CHECK_VERBOSE'] === '1') console.warn(`· ${rel(file)}：${message}`);
+            const aboutStale = message.includes('过期');
+            if (aboutStale || process.env['DOCS_CHECK_VERBOSE'] === '1') console.warn(`· ${rel(file)}：${message}`);
         }
     }
 
