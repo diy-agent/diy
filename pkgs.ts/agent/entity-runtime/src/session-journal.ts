@@ -130,6 +130,26 @@ function safeName(value: string): string {
     return value.replace(/[^\w.-]+/g, '_');
 }
 
+
+/**
+ * 重写日志时**保留** append-only 的旁证记录（目前只有压缩账）。
+ *
+ * 为什么要有它：`commit()` / load 里的修复都会「原子重写整份文件，只留一条 checkpoint」——
+ * 而 `session.compact()` 是先 `recordCompact()` 写账、轮末才 `commit()`。不保留的话，
+ * 那条账最多活到这一轮结束：合并后 `grep '"type":"compact"'` 永远查不到。
+ * （写这段的直接起因就是 review 时发现的这个顺序：测试里 commit 在前、真实链路里 commit 在后。）
+ */
+function sidecarLinesOf(file: string): string[] {
+    try {
+        return parseJournal(readFileSync(file, 'utf8'))
+            .filter((record) => record.type === 'compact')
+            .map((record) => line(record));
+    } catch {
+        // 文件不存在 / 读不出来：没有可保留的
+        return [];
+    }
+}
+
 function line(record: JournalRecord): string {
     return `${JSON.stringify(record)}\n`;
 }
@@ -422,7 +442,7 @@ export function createSessionJournal(file: string): SessionJournal {
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) {
                 try {
-                    writeAtomic(file, line(checkpointOf(fixed)));
+                    writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(fixed)));
                 } catch (error) {
                     warn(error);
                 }
@@ -449,7 +469,8 @@ export function createSessionJournal(file: string): SessionJournal {
         commit(snapshot) {
             try {
                 mkdirSync(dirname(file), { recursive: true });
-                writeAtomic(file, line(checkpointOf(snapshot)));
+                // 压缩账是旁证不是状态：重写时保留（见 sidecarLinesOf 的注释）
+                writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(snapshot)));
             } catch (error) {
                 warn(error);
             }
@@ -509,7 +530,7 @@ export function createMemorySessionJournal(): SessionJournal {
             records.push({ type: 'compact', ...detail });
         },
         commit(snapshot) {
-            records = [checkpointOf(snapshot)];
+            records = [...records.filter((record) => record.type === 'compact'), checkpointOf(snapshot)];
         },
     };
 }
