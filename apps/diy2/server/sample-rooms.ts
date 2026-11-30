@@ -57,7 +57,7 @@ export interface SeedSampleResult {
  * 为什么必须有：成员 = `membersOfType(角色表, type)`，是**派生**的。空库里先种房间而不补角色，
  * 那三个房间就是零成员 —— 打开就有房间、发消息没人应答，比没有房间更难解释。
  */
-function ensureTypeRole(store: Store, type: string, created: string[]): void {
+function ensureTypeRole(store: Store, type: string, created: string[], modelKey: string | null): void {
     if (membersOfType(store.listBotProfiles(), type).length > 0) return;
     const now = Date.now();
     const role: BotProfile = {
@@ -67,7 +67,7 @@ function ensureTypeRole(store: Store, type: string, created: string[]): void {
         color: '#9ca3af',
         instructions: '',
         primary: true,
-        modelKey: null,
+        modelKey,
         reasoningEffort: null,
         createdAt: now,
         updatedAt: now,
@@ -77,13 +77,25 @@ function ensureTypeRole(store: Store, type: string, created: string[]): void {
 }
 
 /** 把示例容器种进 store（幂等；`force` = 已存在的也覆盖 data） */
-export function seedSampleRooms(store: Store, options: { force?: boolean } = {}): SeedSampleResult {
+export function seedSampleRooms(
+    store: Store,
+    /**
+     * `modelKey`：新补出来的角色用什么模型。
+     *
+     * 为什么要有：以前写死 `null`，于是 `./sha.sh seed` 出来的数据根里**每个角色都没有模型**
+     * —— UI 上「默认模型」是空的，看起来像「没配模型」（model.yaml 其实在，只是没人引用它）。
+     * 由调用方从 model.yaml 里挑一个可用模型传进来（挑法见 `scripts/seed-diy2-sample.mts`）；
+     * 不传 = 保持 null（测试不需要真模型）。
+     */
+    options: { force?: boolean; modelKey?: string | null } = {},
+): SeedSampleResult {
+    const modelKey = options.modelKey ?? null;
     const force = options.force === true;
     const result: SeedSampleResult = { created: [], replaced: [], kept: [], roles: [] };
     const existing = new Set(store.listRooms().map((room) => room.id));
 
     for (const sample of SAMPLE_ROOMS) {
-        ensureTypeRole(store, sample.type, result.roles);
+        ensureTypeRole(store, sample.type, result.roles, modelKey);
         const members = membersOfType(store.listBotProfiles(), sample.type);
         const spec: Room = { ...sample, members };
         if (existing.has(sample.id) && !force) {
