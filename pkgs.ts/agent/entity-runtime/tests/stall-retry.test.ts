@@ -3,7 +3,7 @@
 // 现场：`idleMs=120s` 被用在了首包上（opencode-go 实测 ttfb 96.5s / 120.3s，就是被它掐掉的），
 // 而首包超时那一刻模型**一个字都没发出去** —— 这种失败重发一次就好，不该整轮作废。
 // 这里锁四条：
-//   · `phase='first'` 且没交过东西 ⇒ 退避后重发，用户看到一条通知、看不到失败；
+//   · `phase='first'` 且没交过东西 ⇒ 退避后重发，用户看不到失败（重试是过程，只留档）；
 //   · `phase='stream'`/`tool'`（已经吐过字 / 工具在跑） ⇒ **不重试**，照旧判死（重试会重复输出）；
 //   · 首包超时但这一次尝试已经交过东西（多步轮次的第 N 步） ⇒ **不重试**（重发会出现两遍话）；
 //   · 重试用尽 ⇒ 只报一次结论，不会无限转。
@@ -122,11 +122,9 @@ describe('首包停摆自愈', () => {
         expect(h.runs).toHaveLength(2);
         // 没有任何产出被播出去过 ⇒ 重试的 prompt 里不该有「上一把的半句话」
         expect(JSON.stringify(h.runs[1])).not.toContain('先说一句');
-        // 失败条目不进时间线，只留一条「已重新发起」的通知
+        // 失败条目不进时间线；重试本身是**过程**（scope:trace），也不该落成房间条目
         expect(h.items.some((item) => item.type === 'error')).toBe(false);
-        const notice = h.items.find((item) => item.type === 'notice');
-        expect(notice).toBeDefined();
-        expect(JSON.stringify(notice)).toContain('stall-retry');
+        expect(h.items.some((item) => noticeKind(item) === 'stall-retry')).toBe(false);
         const end = h.events.find((event) => event.type === 'turn.end');
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
     });
@@ -163,8 +161,8 @@ describe('首包停摆自愈', () => {
 
         // 1 次 + 2 次重试 = 3 次，然后就停手
         expect(h.runs).toHaveLength(3);
-        // 两次重试各留一条通知，最后一次落成 `stalled` 的结论（不是一般错误）
-        expect(h.items.filter((item) => noticeKind(item) === 'stall-retry')).toHaveLength(2);
+        // 两次重试只留档（journal 的 step），不落房间条目；最后一次落成 `stalled` 的结论
+        expect(h.items.filter((item) => noticeKind(item) === 'stall-retry')).toHaveLength(0);
         const stalled = h.items.filter((item) => noticeKind(item) === 'stalled');
         expect(stalled).toHaveLength(1);
         expect(JSON.stringify(stalled[0])).toContain('失联');
@@ -179,22 +177,20 @@ describe('流中停摆但本次调用没吐字 ⇒ 也可以重试（B 档）', 
         await h.session.post({ messageId: 'm1', text: '干活' });
 
         expect(h.runs).toHaveLength(2);
-        expect(h.items.some((item) => noticeKind(item) === 'stall-retry')).toBe(true);
+        expect(h.items.some((item) => noticeKind(item) === 'stall-retry')).toBe(false);
     });
 });
 
 describe('传输失败自愈（EPIPE / ECONNRESET）', () => {
-    it('请求没送达且没交过东西 ⇒ 重发一次即成功，时间线上有「重试」事件', async () => {
+    it('请求没送达且没交过东西 ⇒ 重发一次即成功，时间线上不留「重试」条目', async () => {
         const h = makeSession([{ transport: true }]);
         await h.session.post({ messageId: 'm1', text: '继续干活' });
 
         expect(h.runs).toHaveLength(2);
         // 失败条目**不进时间线**：整轮是成功的
         expect(h.items.some((item) => item.type === 'error')).toBe(false);
-        const retry = h.items.filter((item) => noticeKind(item) === 'retry');
-        expect(retry).toHaveLength(1);
-        expect(JSON.stringify(retry[0])).toContain('第 1/2 次');
-        expect(JSON.stringify(retry[0])).toContain('没能送达');
+        // 重试是过程（trace）：只留档，不落房间条目
+        expect(h.items.filter((item) => noticeKind(item) === 'retry')).toHaveLength(0);
         const end = h.events.find((event) => event.type === 'turn.end');
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
     });
@@ -208,12 +204,13 @@ describe('传输失败自愈（EPIPE / ECONNRESET）', () => {
         expect(h.items.some((item) => item.type === 'error')).toBe(true);
     });
 
-    it('一直送达不了 ⇒ 重试两次就停手，每次都有反馈', async () => {
+    it('一直送达不了 ⇒ 重试两次就停手，最后只报一条结论', async () => {
         const h = makeSession([{ transport: true }, { transport: true }, { transport: true }]);
         await h.session.post({ messageId: 'm1', text: '继续干活' });
 
         expect(h.runs).toHaveLength(3);
-        expect(h.items.filter((item) => noticeKind(item) === 'retry')).toHaveLength(2);
+        // 两次重试只留档（journal step）；房间里只出现最后那条失败结论
+        expect(h.items.filter((item) => noticeKind(item) === 'retry')).toHaveLength(0);
         // 最后一次失败如实报出来（带改过的中文话术，不再直接刷英文原句）
         const errors = h.items.filter((item) => item.type === 'error');
         expect(errors).toHaveLength(1);

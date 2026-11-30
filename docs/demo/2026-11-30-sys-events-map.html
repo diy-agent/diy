@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>系统事件地图 v2 — 谁发 · 谁真收到 · 谁只是看得见</title>
+<style>
+  :root{
+    --bg:#0b0b0c; --panel:#121214; --panel-2:#17171a; --panel-3:#1c1c20;
+    --border:#27272a; --border-soft:#1f1f22;
+    --fg:#e4e4e7; --fg-muted:#a1a1aa; --fg-dim:#71717a;
+    --blue:#38bdf8; --green:#4ade80; --amber:#f59e0b; --violet:#a78bfa; --rose:#fb7185;
+    --c-room:#38bdf8; --c-owner:#4ade80; --c-self:#a78bfa; --c-ui:#71717a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg); color:var(--fg); display:flex; flex-direction:column;
+    font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;
+  }
+  header{display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--border); background:var(--panel)}
+  .h-title{font-weight:600}
+  .h-sub{color:var(--fg-dim); font-size:12px}
+  .spacer{flex:1}
+  .chip{
+    display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px;
+    border:1px solid var(--border); color:var(--fg-muted); font-size:12px; cursor:pointer; user-select:none;
+    background:var(--panel-2);
+  }
+  .chip:hover{border-color:#3f3f46; color:var(--fg)}
+  .chip[aria-pressed="true"]{background:#0f2a38; border-color:#1d4e63; color:var(--blue)}
+
+  .banner{display:flex; gap:14px; padding:10px 16px; background:linear-gradient(90deg,#0f2a38,#121214 55%); border-bottom:1px solid var(--border)}
+  .banner .k{color:var(--blue); font-weight:600; flex:none}
+  .banner .v{color:var(--fg-muted)}
+
+  /* 可见性四态 */
+  .legend{display:grid; grid-template-columns:repeat(4,1fr); gap:0; border-bottom:1px solid var(--border); background:var(--panel)}
+  @media (max-width:900px){ .legend{grid-template-columns:repeat(2,1fr)} }
+  .lg{padding:9px 14px; border-bottom:2px solid transparent; cursor:pointer; background:transparent; border:0; color:inherit; font:inherit; text-align:left}
+  .lg:hover{background:var(--panel-2)}
+  .lg[aria-pressed="true"]{background:var(--panel-3)}
+  .lg[data-v="room"]{border-bottom-color:var(--c-room)} .lg[data-v="owner"]{border-bottom-color:var(--c-owner)}
+  .lg[data-v="self"]{border-bottom-color:var(--c-self)} .lg[data-v="ui"]{border-bottom-color:var(--c-ui)}
+  .lg .lh{display:flex; align-items:center; gap:6px; font-weight:600; font-size:12.5px}
+  .lg .ld{color:var(--fg-dim); font-size:11.5px; margin-top:2px}
+
+  .pipeline{display:flex; border-bottom:1px solid var(--border); background:var(--panel)}
+  .stage{flex:1; padding:8px 12px; cursor:pointer; border:0; background:transparent; color:inherit; text-align:left; font:inherit; border-bottom:2px solid transparent; min-width:0}
+  .stage:hover{background:var(--panel-2)}
+  .stage[aria-selected="true"]{background:var(--panel-3); border-bottom-color:var(--blue)}
+  .stage .s-name{display:flex; align-items:center; gap:6px; font-weight:600; font-size:12.5px}
+  .stage .s-where{color:var(--fg-dim); font-size:11.5px; margin-top:2px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .dot{width:7px; height:7px; border-radius:50%; flex:none}
+
+  main{flex:1; display:grid; grid-template-columns:minmax(460px,1.05fr) minmax(400px,.95fr); min-height:0}
+  @media (max-width:980px){ main{grid-template-columns:1fr} .col+.col{border-left:0!important;border-top:1px solid var(--border)} }
+  .col{min-height:0; display:flex; flex-direction:column}
+  .col+.col{border-left:1px solid var(--border)}
+  .col-head{padding:8px 16px; font-size:12px; color:var(--fg-muted); border-bottom:1px solid var(--border-soft); display:flex; gap:8px; align-items:center; background:var(--panel)}
+  .col-body{flex:1; overflow:auto; padding:6px 8px 28px}
+
+  .group{padding:10px 8px 4px; font-size:11.5px; color:var(--fg-dim); letter-spacing:.05em; text-transform:uppercase}
+  .row{display:grid; grid-template-columns:1fr auto; gap:6px 10px; align-items:baseline; width:100%; text-align:left; background:transparent; border:0; color:inherit; font:inherit; padding:8px 10px; border-radius:8px; cursor:pointer}
+  .row:hover{background:var(--panel-2)}
+  .row[aria-selected="true"]{background:#0f2a38; box-shadow:inset 0 0 0 1px #1d4e63}
+  .row .t{display:flex; align-items:baseline; gap:7px; min-width:0}
+  .row .name{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .row .cnt{color:var(--fg-dim); font-size:11.5px; font-variant-numeric:tabular-nums}
+  .row .sub{grid-column:1/-1; color:var(--fg-dim); font-size:11.5px; padding-left:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .badge{font-size:10.5px; padding:1px 6px; border-radius:5px; flex:none; background:var(--panel-3); color:var(--fg-muted); border:1px solid var(--border); font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .badge.dead{color:var(--fg-dim); border-style:dashed}
+
+  /* 可见性标记（这颗就是界面该有的那个图标） */
+  .vis{
+    display:inline-flex; align-items:center; justify-content:center; gap:4px; flex:none;
+    width:18px; height:18px; border-radius:5px; font-size:11px; font-weight:700;
+    border:1px solid; background:transparent;
+  }
+  .vis.room{color:var(--c-room); border-color:#134e63}
+  .vis.owner{color:var(--c-owner); border-color:#14532d}
+  .vis.self{color:var(--c-self); border-color:#3b2a63}
+  .vis.ui{color:var(--c-ui); border-color:#3f3f46}
+  .vtag{font-size:11px; padding:1px 7px; border-radius:5px; border:1px solid; white-space:nowrap}
+  .vtag.room{color:var(--c-room); border-color:#134e63; background:#08222b}
+  .vtag.owner{color:var(--c-owner); border-color:#14532d; background:#08240f}
+  .vtag.self{color:var(--c-self); border-color:#3b2a63; background:#1a1029}
+  .vtag.ui{color:var(--c-ui); border-color:#3f3f46; background:#161618}
+
+  .detail{padding:14px 16px 40px; font-size:12.5px}
+  .d-title{font-size:15px; font-weight:600; margin:0 0 3px}
+  .d-sub{color:var(--fg-dim); font-size:12px; margin-bottom:12px; display:flex; gap:6px; align-items:center; flex-wrap:wrap}
+  .field{display:grid; grid-template-columns:86px 1fr; gap:4px 12px; padding:9px 0; border-top:1px solid var(--border-soft)}
+  .field .fk{color:var(--fg-dim); font-size:11.5px; padding-top:1px}
+  .field .fv{min-width:0; overflow-wrap:anywhere}
+  code, .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px}
+  .note{margin-top:12px; padding:10px 12px; border-radius:8px; background:var(--panel-2); border:1px solid var(--border-soft); color:var(--fg-muted)}
+  .note b{color:var(--fg)}
+  .who{margin-top:12px; padding:10px 12px; border-radius:8px; border:1px solid #1e2a33; background:#12161a}
+  .who .wt{font-size:11.5px; color:var(--fg-dim); margin-bottom:5px}
+  .who .wl{display:flex; gap:6px; flex-wrap:wrap}
+  .who .wl span{font-size:11.5px; padding:1px 8px; border-radius:999px; background:var(--panel-3); border:1px solid var(--border)}
+
+  .summary{padding:16px 18px 40px; max-width:860px}
+  .summary h2{font-size:14px; margin:0 0 8px}
+  .verdict{display:grid; grid-template-columns:22px 1fr; gap:10px; padding:10px 12px; margin:0 0 10px; border-radius:8px; background:var(--panel-2); border:1px solid var(--border-soft)}
+  .verdict .mark{font-weight:700; text-align:center; color:var(--amber)}
+  .verdict.ok .mark{color:var(--green)}
+  .verdict .vt{color:var(--fg)} .verdict .vd{color:var(--fg-muted); font-size:12px; margin-top:2px}
+  .qa{display:grid; grid-template-columns:1fr; gap:6px; padding:10px 12px; margin:0 0 8px; border-radius:8px; background:#101418; border:1px solid #1b2630}
+  .qa .qq{color:var(--fg)} .qa .aa{color:var(--fg-muted); font-size:12px}
+  h3.sec{font-size:12px; color:var(--fg-dim); letter-spacing:.06em; text-transform:uppercase; margin:20px 0 8px}
+</style>
+</head>
+<body>
+<header>
+  <span class="h-title">系统事件地图 <span style="color:var(--fg-dim);font-weight:400">v2</span></span>
+  <span class="h-sub">谁发 · 谁真收到 · 谁只是看得见 — 2026-11-30 生产库实测</span>
+  <span class="spacer"></span>
+  <span class="chip" id="f-live" aria-pressed="false">有真实数据</span>
+  <span class="chip" id="f-dead" aria-pressed="false">已无产生者</span>
+  <span class="chip" id="f-reset" aria-pressed="false">清空筛选</span>
+</header>
+
+<div class="banner">
+  <span class="k">改对之后的结论</span>
+  <span class="v">notice 一共 9 种，但<b>只有 2 种真会进某个 bot 的脑子</b>（job-done、mention）—— 其余 7 种（stalled、max-tokens、max-steps、context-overflow、interrupted、retry、content-filter…）<b>模型自己也读不到</b>，它们只是「给人看的运行事实」。所以这些不该和「房间里发生的事」并列，该单列一类：<b>bot 自己的会话错误</b>，可见性 = 界面。</span>
+</div>
+
+<nav class="legend" id="legend"></nav>
+<nav class="pipeline" id="pipeline"></nav>
+
+<main>
+  <section class="col">
+    <div class="col-head"><span>事件清单</span><span class="spacer"></span><span id="list-count" style="color:var(--fg-dim)"></span></div>
+    <div class="col-body" id="list"></div>
+  </section>
+  <section class="col">
+    <div class="col-head"><span>归属详情</span><span class="spacer"></span><span style="color:var(--fg-dim)">点左边任意一条</span></div>
+    <div class="col-body" id="detail"></div>
+  </section>
+</main>
+
+<script>
+/* 可见性四态 —— 这是这次的核心结论，也是界面该给的那颗图标 */
+const VIS = {
+  room:  { glyph:'◉', name:'房间可见', desc:'落公共日志，房间所有成员下一轮都读得到' },
+  owner: { glyph:'➤', name:'定向 1 人', desc:'只有指定那一个 bot 收到并进它上下文，别人不知道' },
+  self:  { glyph:'◐', name:'只属于自己', desc:'产出它的那个 bot 自己的上下文与日志，不投递' },
+  ui:    { glyph:'▢', name:'只有人看得见', desc:'界面上的运行事实，任何模型都读不到' },
+};
+
+const LAYERS = [
+  { id:'item',     name:'① 房间条目',  where:'entity_items' },
+  { id:'journal',  name:'② 会话日志',  where:'sessions/<bot>.jsonl' },
+  { id:'delivery', name:'③ 投递',      where:'deliveries' },
+  { id:'job',      name:'④ 作业',      where:'runs/job/**' },
+  { id:'obs',      name:'⑤ 观测',      where:'metrics / activity' },
+];
+
+const EVENTS = [
+  /* ── ① 房间条目 · 房间可见 ───────────────────────────── */
+  { id:'chat-human', layer:'item', vis:'room', badge:'chat · human', name:'人说话', count:1722, live:true,
+    producer:'<code>room.say({author: human})</code>；RPC <code>chat.chat</code>',
+    who:['所有成员（route 选中的会被叫醒，其余只进上下文）','人'],
+    journal:'✅ 进每个成员自己的 journal',
+    model:'✅ 所有成员下一轮都读得到',
+    note:'<b>已知缺口</b>：author 写死成 human —— 跨 bot / 跨房间发消息没有入口，A 任务给 B 任务发消息会被显示成用户本人说的。已单列为一条目标（cross-room-post）。' },
+
+  { id:'chat-bot', layer:'item', vis:'room', badge:'chat · bot', name:'bot 自己的回复', count:6808, live:true,
+    producer:'本轮产出（Projector 落 chat 条目）',
+    who:['房间所有成员','人'],
+    journal:'✅ 写进它自己的 journal',
+    model:'✅ 后续轮次被自己 / 别人读到',
+    note:'消息的主体（6808 条 > 人的 1722 条）。<code>author.id</code> = botId，UI 靠它把回复归段。' },
+
+  { id:'chat-system', layer:'item', vis:'room', badge:'chat · system', name:'提问作废 / 过期通知', count:188, live:true,
+    producer:'<code>room.notifyAskDropped()</code>（撤回 / 过期 / 被新一轮挤掉）',
+    who:['房间所有成员（下一轮自然读到）','人'],
+    journal:'✅ 随房间日志进各成员',
+    model:'✅ 渲染成 <code>[系统] …</code>（不冒充用户）',
+    note:'用 <code>quiet: true</code>：落时间线但<b>不 post</b> —— post 给空闲成员 = 真跑一整轮。实测 A 连问 21 个把 B 挤掉，多出来的那一轮只为读一句「不用再等」。' },
+
+  /* ── ① 房间条目 · 定向 / 自己 / 界面 ─────────────────── */
+  { id:'n-job-done', layer:'item', vis:'owner', badge:'notice · job-done', name:'作业收口（有归属）', count:514, live:true,
+    producer:'宿主收到 <code>JobDoneEvent</code> → <code>room.notifyJobDone(owner)</code>',
+    who:['起它的那个 bot（唯一收件人）','人（作业卡）'],
+    journal:'✅ 定向 post 进 owner 的 journal',
+    model:'✅ 作为 system 消息进 owner 的下一轮（这就是「叫醒它去取结果」）',
+    note:'其他成员看不到内容 —— 按你的裁定，job 是「谁起的谁收到」。' },
+
+  { id:'n-job-orphan', layer:'item', vis:'ui', badge:'notice · job-done（无主）', name:'作业收口但起它的 bot 已退房', count:0, live:true,
+    producer:'<code>notifyJobDone</code> 找不到 owner 成员',
+    who:['只有人（作业卡标「结局无人接」）','<b>不落 room 事件</b>、不叫醒任何人'],
+    journal:'❌',
+    model:'❌',
+    note:'<b>这次改的</b>：不再产生 notice 条目，只在作业账本里 <code>notified:false</code> + 卡片上显示。你说的「就显示即可，不进 room 事件」。' },
+
+  { id:'n-mention', layer:'item', vis:'owner', badge:'notice · mention', name:'结论里 @ 别人，已唤起', count:5, live:true,
+    producer:'某个 bot 的结论里 @ 了别的成员（<code>room.ts:1406</code>）',
+    who:['被 @ 的那个 bot','人（房间时间线）'],
+    journal:'✅ 被叫醒的那条',
+    model:'✅',
+    note:'5 条实测：4 条是早期的「@小满 被激活」（11-13），1 条是「ask tool 在结论里 @小满」（11-18）。产生者还在，但<b>单 bot 房间没有别人可 @</b>，所以不再产 —— 它死了不是 bug。' },
+
+  { id:'tool', layer:'item', vis:'self', badge:'tool', name:'工具调用 / 结果', count:43856, live:true,
+    producer:'agent 的 tool-call / tool-result（Projector）',
+    who:['只有发起它的那个 bot','人（工具卡）'],
+    journal:'✅ <code>tool.start</code> + 结果进 transcript',
+    model:'✅ 本轮上下文；正文 &gt;64KB 落库外（<code>runs/tool/…</code>）需要时 read 回取',
+    note:'库体积大头：145MB 里 5 条 ≥4MB 吃了 60MB —— 已外置为 <code>ToolOutputRef</code>。' },
+
+  { id:'error', layer:'item', vis:'ui', badge:'error', name:'错误条目', count:174, live:true,
+    producer:'Projector（<code>run.failed</code>）/ <code>end-reason</code>（unknown · error）/ 宿主（「回答没送出去」）',
+    who:['只有人','<b>不进任何 bot 的上下文</b>'],
+    journal:'❌ 不进 journal',
+    model:'❌ 不进模型提交',
+    note:'<code>facts</code> 结构化（gateway 429 / 超时 / 订阅失效 / EPIPE）+ 一句人话。<b>给人看的，不是给模型看的</b>。' },
+
+  /* ── ① 房间条目 · bot 自己的会话事实（全是「界面」）────── */
+  { id:'n-stalled', layer:'item', vis:'ui', badge:'notice · stalled', name:'这一轮失联', count:33, live:true,
+    producer:'<code>end-reason</code>（stalled）：在等谁 + 空了多久',
+    who:['只有人','模型自己也读不到'],
+    journal:'❌', model:'❌',
+    note:'<b>归类修正</b>：这是 bot 自己的会话错误，不是房间事件。' },
+
+  { id:'n-interrupted', layer:'item', vis:'ui', badge:'notice · interrupted', name:'上一轮没跑完（进程中断）', count:26, live:true,
+    producer:'<code>room.recover()</code> 启动时扫 <code>turn_open</code>',
+    who:['只有人','<b>那个 bot 自己也不知道</b>（没有 post 给它）'],
+    journal:'❌', model:'❌',
+    note:'这是「可见性对不上」的典型现场：人看得见「你上一轮没跑完」，模型下一轮完全不知道，可能接着按残缺结论干。要不要改成也告诉它 → 见结论区。' },
+
+  { id:'n-overflow', layer:'item', vis:'ui', badge:'notice · context-overflow', name:'超窗后压一段重跑', count:10, live:true,
+    producer:'<code>session.ts</code> 超窗重试（只此一次，压完还超就报错）',
+    who:['只有人','模型自己也读不到'],
+    journal:'❌', model:'❌',
+    note:'<b>回答你的问题</b>：对，就是上下文太长 —— 一份请求超过模型窗口时，压掉一段历史再从头跑一次。属于 bot 自己的会话错误，不是房间的事。' },
+
+  { id:'n-max', layer:'item', vis:'ui', badge:'notice · max-tokens / max-steps', name:'被输出上限截断 / 撞步数墙', count:2, live:true,
+    producer:'<code>end-reason</code>（max-tokens、max-steps）',
+    who:['只有人','模型自己也读不到'],
+    journal:'❌', model:'❌',
+    note:'<b>回答你的问题</b>：都是 bot 会话自己的错误（回复超长被切 / 一轮里工具调用步数到顶），和房间无关。' },
+
+  { id:'n-retry', layer:'item', vis:'ui', badge:'notice · retry / stall-retry', name:'请求没送达 / 首包停摆，重新发起', count:0, live:true,
+    producer:'<code>session.ts</code> 重试（第 n/N 次）',
+    who:['只有人','模型自己也读不到'],
+    journal:'❌', model:'❌',
+    note:'<b>回答你的问题</b>：对，是 session 层的错误（网络 / 上游不回），不是房间事件。库里 0 条 = 有代码没赶上。' },
+
+  { id:'n-filter', layer:'item', vis:'ui', badge:'notice · content-filter / tool-mismatch', name:'策略拦截 / 工具结果没回来', count:0, live:true,
+    producer:'<code>end-reason</code>（filtered、tool-mismatch）',
+    who:['只有人','模型自己也读不到'],
+    journal:'❌', model:'❌',
+    note:'<b>回答你的问题</b>：同样是 session 错误。tool-mismatch = 模型说要调工具但结果没回来（finish=tool-calls），这一轮被迫停。' },
+
+  /* ── 历史 / 已无产生者 ────────────────────────────────── */
+  { id:'n-ask', layer:'item', vis:'ui', badge:'notice · ask', name:'「已回答：X」（历史）', count:52, live:false,
+    producer:'<span style="color:var(--fg-dim)">已无产生者</span>',
+    who:['—'], journal:'—', model:'—',
+    note:'<b>按你的定义归位</b>：ask 是<b>交互消息</b> —— 提问卡 + 人的回答都是消息流的一部分，不该再造一条 notice 复述。现在答了什么看 asks 表和时间线卡片，所以这条已死，是对的。' },
+
+  { id:'n-approval', layer:'item', vis:'ui', badge:'notice · approval', name:'「已批准 bash」/「已拒绝 write」（历史）', count:7, live:false,
+    producer:'<span style="color:var(--fg-dim)">已无产生者</span>（代码里搜不到）',
+    who:['—'], journal:'—', model:'—',
+    note:'<b>回答你的问题</b>：确实没有了。这 7 条全是 2026-11-14 的「已批准 bash / 已拒绝 write / 拒绝（等待审批超时）」—— diy1 时代的工具审批痕迹，diy2 现在的审批走 ask，不另起 kind。' },
+
+  /* ── ② 会话日志 ──────────────────────────────────────── */
+  { id:'j-checkpoint', layer:'journal', vis:'self', badge:'checkpoint', name:'压缩锚点', count:null, live:true,
+    producer:'压缩提交时（<code>compact.committed</code>）',
+    who:['只有它自己','人（UI 画出「这段折叠了」）'],
+    journal:'✅ 日志记录本身',
+    model:'✅ 压缩后模型看到的第一条（带 shadowed，声明折掉了哪段）',
+    note:'压缩正在房间里重做（33 房间）—— <b>这一层的形态会变，归属不会</b>。' },
+
+  { id:'j-turn', layer:'journal', vis:'self', badge:'turn.start / append', name:'轮开 + 上下文增量', count:null, live:true,
+    producer:'每轮开跑 / 每条消息与工具增量',
+    who:['只有它自己'], journal:'✅', model:'✅（回放重建靠它）',
+    note:'加 <code>bot_room_cursors(bot_id, room_id, last_seq)</code> 记「公共日志读到哪」= 重启后「不失忆」的全部依据。' },
+
+  { id:'j-tool', layer:'journal', vis:'self', badge:'tool.start', name:'工具开跑', count:null, live:true,
+    producer:'tool-call 到达那一刻',
+    who:['只有它自己'], journal:'✅', model:'✅',
+    note:'只有 start 没有 end = 「开到一半崩了」的判据之一。' },
+
+  /* ── ③ 投递 ──────────────────────────────────────────── */
+  { id:'d-say', layer:'delivery', vis:'owner', badge:'deliveries', name:'人话的投递状态', count:null, live:true,
+    producer:'<code>say()</code> 为每个接收者建一行',
+    who:['接收者自己','人（UI 画已送达 / 在跑 / 待处理）'],
+    journal:'—（投递是状态，不是内容）', model:'—',
+    note:'只留<b>最新态</b>：pending → working → delivered / cancelled。' },
+
+  { id:'d-notice', layer:'delivery', vis:'ui', badge:'（没有这一行）', name:'notice 没有投递账', count:null, live:true,
+    producer:'—', who:['—'], journal:'—', model:'—',
+    note:'notice 走 <code>appendItem</code> + 定向 <code>session.post</code>，<b>不建 delivery 行</b> ⇒ 「送没送到」没有账。这正是 job 收口要用返回值 + <code>notified:false</code> 自己记账的原因。' },
+
+  /* ── ④ 作业 ──────────────────────────────────────────── */
+  { id:'j-run', layer:'job', vis:'ui', badge:'job ledger', name:'起 / 跑 / 收口', count:null, live:true,
+    producer:'bot 调 job 工具 → <code>runs/job/&lt;id&gt;/</code>',
+    who:['人（作业卡 + 「在跑」面板）','收口时定向叫醒 owner bot'],
+    journal:'收口那条 notice 进 owner 的 journal',
+    model:'收口那条进 owner 的下一轮',
+    note:'无主 → 只写 <code>notified:false</code>，卡片显示「结局无人接」，<b>不落 room 事件</b>。' },
+
+  /* ── ⑤ 观测 ──────────────────────────────────────────── */
+  { id:'o-metrics', layer:'obs', vis:'ui', badge:'metrics / activity', name:'延迟 · 花费 · 活动', count:null, live:true,
+    producer:'会话 / 宿主自己埋点',
+    who:['外部监控（<code>/api/metrics</code>）','人'],
+    journal:'❌', model:'❌',
+    note:'不进房间、不叫醒任何人、不进模型 —— 它是「给外面看的」。' },
+];
+
+const ANSWERS = [
+  { q:'context-overflow 是啥？上下文太长？', a:'是。一份请求超过模型窗口时，压掉一段历史、从头重跑一次（只此一次，压完还超就报错）。属于 bot 自己的会话错误。' },
+  { q:'approval 现在还有吗？', a:'没有。7 条全在 2026-11-14，是「已批准 bash / 已拒绝 write」—— diy1 的工具审批痕迹；diy2 的审批走 ask。' },
+  { q:'mention 呢？', a:'5 条：4 条早期「@小满 被激活」+ 1 条「ask tool 在结论里 @小满」。产生者还在，但单 bot 房间没有别人可 @，所以不再产。' },
+  { q:'max-tokens / max-steps 是 bot 会话错误吧？', a:'是。一个是回复被输出上限截断，一个是一轮里工具调用步数到顶。都只跟那个 bot 有关。' },
+  { q:'retry / stall-retry / content-filter / tool-mismatch？', a:'全是 session 层的：请求没送达、首包停摆、上游内容策略拦截、工具结果没回来导致这轮被迫停。库里目前 0 条（有代码没赶上）。' },
+];
+
+const VERDICTS = [
+  { k:'warn', t:'7 种 notice 模型自己读不到 —— 包括「上一轮没跑完」', d:'interrupted 只有人看得见，那个 bot 下一轮完全不知道自己上一轮断了，可能按残缺结论继续干。要决定：保持「只给人看」，还是补一条 post 让模型也知道。' },
+  { k:'ok', t:'真正「房间可见」的只有 chat（人 / bot / 系统）三种', d:'其余全部是定向、私有或界面事实。把 notice 和 chat 并列在同一个「房间事件」概念里，是这次分类错乱的根源。' },
+  { k:'ok', t:'无主 job 不进 room 事件，只在作业卡显示', d:'按你的裁定：有归属 → 定向给起它的 bot；无主 → done.json 记 notified:false，卡片标「结局无人接」，不产生条目、不叫醒任何人。' },
+  { k:'gap', t:'跨房间发消息要接入，并带来源标志可跳转', d:'<code>room.say</code> 内部已支持任意作者，缺对外入口（chat.chat 写死 human）。要接 agent 工具 + RPC，消息上标来源（哪个房间 / 哪个 bot），点一下能跳过去。' },
+];
+
+const state = { layer:null, vis:null, filter:'all', selected:'chat-human' };
+const $ = (id) => document.getElementById(id);
+function el(tag, cls, text){ const n = document.createElement(tag); if(cls) n.className = cls; if(text!=null) n.textContent = text; return n; }
+
+/* 可见性四态条 */
+Object.entries(VIS).forEach(([k, v]) => {
+  const b = el('button','lg'); b.dataset.v = k; b.type = 'button';
+  const n = EVENTS.filter(e => e.vis === k).length;
+  b.innerHTML = `<div class="lh"><span class="vis ${k}">${v.glyph}</span>${v.name}<span style="color:var(--fg-dim);font-weight:400">${n}</span></div><div class="ld">${v.desc}</div>`;
+  b.onclick = () => { state.vis = state.vis === k ? null : k; render(); };
+  $('legend').appendChild(b);
+});
+
+/* 五层 */
+LAYERS.forEach((layer) => {
+  const b = el('button','stage'); b.type = 'button';
+  const n = EVENTS.filter(e => e.layer === layer.id).length;
+  b.innerHTML = `<div class="s-name">${layer.name}<span style="color:var(--fg-dim);font-weight:400">${n}</span></div><div class="s-where">${layer.where}</div>`;
+  b.onclick = () => { state.layer = state.layer === layer.id ? null : layer.id; render(); };
+  $('pipeline').appendChild(b);
+});
+
+function passes(e){
+  if (state.layer && e.layer !== state.layer) return false;
+  if (state.vis && e.vis !== state.vis) return false;
+  if (state.filter === 'live' && !e.live) return false;
+  if (state.filter === 'dead' && e.live) return false;
+  return true;
+}
+
+function renderList(){
+  const list = $('list'); list.innerHTML = '';
+  const VORDER = { room:0, owner:1, self:2, ui:3 };
+  const LORDER = Object.fromEntries(LAYERS.map((l, i) => [l.id, i]));
+  const shown = EVENTS.filter(passes).slice().sort((a, b) =>
+    (LORDER[a.layer] - LORDER[b.layer]) || (VORDER[a.vis] - VORDER[b.vis]) || (Number(b.live) - Number(a.live)));
+  $('list-count').textContent = `${shown.length} 条`;
+
+  const btn = el('button','row');
+  btn.innerHTML = `<div class="t"><span class="badge" style="border-color:#1d4e63;color:var(--blue)">结论</span><span class="name">先看这里：4 条结论 + 你问的 5 个问题</span></div>`;
+  if (state.selected === '__summary') btn.setAttribute('aria-selected','true');
+  btn.onclick = () => { state.selected = '__summary'; render(); };
+  list.appendChild(btn);
+
+  let curLayer = null, curVis = null;
+  shown.forEach((e) => {
+    if (e.layer !== curLayer) {
+      curLayer = e.layer; curVis = null;
+      list.appendChild(el('div','group', `${LAYERS.find(l => l.id === curLayer).name}  ·  ${LAYERS.find(l => l.id === curLayer).where}`));
+    }
+    if (e.vis !== curVis) {
+      curVis = e.vis;
+      const v = VIS[curVis];
+      const g = el('div','', '');
+      g.style.cssText = 'padding:6px 8px 2px 34px;font-size:11.5px;color:var(--fg-dim)';
+      g.textContent = `${v.glyph} ${v.name}`;
+      list.appendChild(g);
+    }
+    const b = el('button','row');
+    const cnt = e.count === null ? '' : `${e.count} 条`;
+    b.innerHTML = `<div class="t"><span class="vis ${e.vis}" title="${VIS[e.vis].name}">${VIS[e.vis].glyph}</span>
+        <span class="badge${e.live ? '' : ' dead'}">${e.badge}</span><span class="name">${e.name}</span></div>
+      <div class="cnt">${cnt}</div>
+      <div class="sub">${e.producer.replace(/<[^>]+>/g,'')}</div>`;
+    if (state.selected === e.id) b.setAttribute('aria-selected','true');
+    b.onclick = () => { state.selected = e.id; render(); };
+    list.appendChild(b);
+  });
+}
+
+function field(k, v){ const f = el('div','field'); f.innerHTML = `<div class="fk">${k}</div><div class="fv">${v}</div>`; return f; }
+
+function renderDetail(){
+  const d = $('detail'); d.innerHTML = '';
+  if (state.selected === '__summary') { renderSummary(d); return; }
+  const e = EVENTS.find(x => x.id === state.selected) ?? EVENTS[0];
+  const layer = LAYERS.find(l => l.id === e.layer);
+  const v = VIS[e.vis];
+  const box = el('div','detail');
+  box.innerHTML = `<div class="d-title">${e.name}</div>
+    <div class="d-sub"><span class="vtag ${e.vis}">${v.glyph} ${v.name}</span>
+      <span class="badge">${e.badge}</span>
+      <span class="mono">${layer.where}</span></div>
+    ${e.count === null ? '' : `<div style="margin-bottom:4px;color:var(--fg-muted)">生产库实测 <b style="color:var(--fg)">${e.count}</b> 条${e.live ? '' : '（历史，已无产生者）'}</div>`}`;
+  box.appendChild(field('产生者', e.producer));
+  box.appendChild(field('进日志', e.journal));
+  box.appendChild(field('进模型', e.model));
+  const who = el('div','who');
+  who.innerHTML = `<div class="wt">谁收到 / 谁看得见</div><div class="wl">${(e.who || []).map(w => `<span>${w}</span>`).join('')}</div>`;
+  box.appendChild(who);
+  if (e.note) { const n = el('div','note'); n.innerHTML = e.note; box.appendChild(n); }
+  d.appendChild(box);
+}
+
+function renderSummary(d){
+  const box = el('div','summary');
+  box.innerHTML = '<h2>4 条结论</h2>';
+  VERDICTS.forEach((v) => {
+    const n = el('div', `verdict ${v.k}`);
+    n.innerHTML = `<div class="mark">${v.k === 'ok' ? '✓' : '!'}</div><div><div class="vt">${v.t}</div><div class="vd">${v.d}</div></div>`;
+    box.appendChild(n);
+  });
+  box.appendChild(el('h3','sec','你问的 5 个问题'));
+  ANSWERS.forEach((a) => {
+    const n = el('div','qa');
+    n.innerHTML = `<div class="qq">${a.q}</div><div class="aa">${a.a}</div>`;
+    box.appendChild(n);
+  });
+  box.appendChild(el('h3','sec','界面该给的那颗图标'));
+  const n = el('div','note');
+  n.innerHTML = `每个条目左上角一颗<b>可见性图标</b>（◉ 房间 / ➤ 定向 / ◐ 自己 / ▢ 界面），点开看「谁收到」的具体名单 —— 平时就能一眼看出哪条搞错了：比如一条本该告诉模型的 <b>interrupted</b> 打着 ▢，就是配置错了。`;
+  box.appendChild(n);
+  d.appendChild(box);
+}
+
+$('f-live').onclick = () => { state.filter = state.filter === 'live' ? 'all' : 'live'; sync(); render(); };
+$('f-dead').onclick = () => { state.filter = state.filter === 'dead' ? 'all' : 'dead'; sync(); render(); };
+$('f-reset').onclick = () => { state.layer = null; state.vis = null; state.filter = 'all'; sync(); render(); };
+function sync(){
+  $('f-live').setAttribute('aria-pressed', String(state.filter === 'live'));
+  $('f-dead').setAttribute('aria-pressed', String(state.filter === 'dead'));
+}
+
+function render(){
+  [...$('legend').children].forEach((b) => b.setAttribute('aria-pressed', String(state.vis === b.dataset.v)));
+  [...$('pipeline').children].forEach((b, i) => b.setAttribute('aria-selected', String(state.layer === LAYERS[i].id)));
+  renderList(); renderDetail();
+}
+render();
+</script>
+</body>
+</html>

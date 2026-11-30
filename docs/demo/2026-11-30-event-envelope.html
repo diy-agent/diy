@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>事件信封 v2 — 来源 / 作用域 / 定向</title>
+<style>
+  :root{
+    --bg:#0b0b0c; --panel:#121214; --panel-2:#17171a; --panel-3:#1c1c20;
+    --border:#27272a; --border-soft:#1f1f22;
+    --fg:#e4e4e7; --fg-muted:#a1a1aa; --fg-dim:#71717a;
+    --blue:#38bdf8; --green:#4ade80; --amber:#f59e0b; --violet:#a78bfa; --rose:#fb7185;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg); color:var(--fg); display:flex; flex-direction:column; font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+  header{display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--border); background:var(--panel)}
+  .h-title{font-weight:600}
+  .h-sub{color:var(--fg-dim); font-size:12px}
+  .spacer{flex:1}
+  .banner{display:flex; gap:14px; padding:10px 16px; background:linear-gradient(90deg,#0f2a38,#121214 55%); border-bottom:1px solid var(--border)}
+  .banner .k{color:var(--blue); font-weight:600; flex:none}
+  .banner .v{color:var(--fg-muted)}
+
+  .tabs{display:flex; border-bottom:1px solid var(--border); background:var(--panel)}
+  .tab{flex:1; padding:9px 14px; border:0; background:transparent; color:var(--fg-muted); font:inherit; cursor:pointer; text-align:left; border-bottom:2px solid transparent; min-width:0}
+  .tab:hover{background:var(--panel-2); color:var(--fg)}
+  .tab[aria-selected="true"]{background:var(--panel-3); color:var(--fg); border-bottom-color:var(--blue)}
+  .tab .tn{font-weight:600; font-size:12.5px}
+  .tab .td{color:var(--fg-dim); font-size:11.5px; margin-top:2px}
+
+  main{flex:1; min-height:0; display:flex; flex-direction:column; overflow:auto}
+  .page{padding:16px 20px 48px; max-width:1180px}
+
+  h2{font-size:14px; margin:22px 0 8px}
+  h2:first-child{margin-top:0}
+  h3{font-size:12px; color:var(--fg-dim); letter-spacing:.06em; text-transform:uppercase; margin:20px 0 8px}
+  p{color:var(--fg-muted); margin:0 0 10px}
+  code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px}
+
+  .grid3{display:grid; grid-template-columns:repeat(3,1fr); gap:12px}
+  @media (max-width:900px){ .grid3{grid-template-columns:1fr} }
+  .card{background:var(--panel-2); border:1px solid var(--border-soft); border-radius:10px; padding:12px 14px}
+  .card .ct{font-weight:600; margin-bottom:4px}
+  .card .cd{color:var(--fg-dim); font-size:11.5px}
+  .card .ce{margin-top:8px; color:var(--fg-muted); font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; white-space:pre-wrap; line-height:1.55}
+
+  .split{display:grid; grid-template-columns:minmax(340px,.85fr) minmax(420px,1.15fr); gap:14px; align-items:start; margin-top:10px}
+  @media (max-width:900px){ .split{grid-template-columns:1fr} }
+
+  .row{display:grid; grid-template-columns:1fr auto; gap:4px 10px; width:100%; text-align:left; background:transparent; border:0; color:inherit; font:inherit; padding:7px 9px; border-radius:8px; cursor:pointer}
+  .row:hover{background:var(--panel-2)}
+  .row[aria-selected="true"]{background:#0f2a38; box-shadow:inset 0 0 0 1px #1d4e63}
+  .row .t{display:flex; align-items:baseline; gap:7px; min-width:0}
+  .row .name{white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:12.5px}
+  .row .sub{grid-column:1/-1; color:var(--fg-dim); font-size:11px; padding-left:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .sc{font-size:10.5px; padding:1px 6px; border-radius:5px; border:1px solid; flex:none; font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .sc.self{color:#a78bfa; border-color:#3b2a63; background:#1a1029}
+  .sc.room{color:#38bdf8; border-color:#134e63; background:#08222b}
+  .sc.trace{color:#71717a; border-color:#3f3f46; background:#161618}
+  .sc.ui{color:#f59e0b; border-color:#4d3a12; background:#2a1f0b}
+
+  pre{margin:0; padding:12px 14px; background:#0d0d0f; border:1px solid var(--border); border-radius:10px; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; line-height:1.6; color:#d4d4d8}
+  .k{color:#7dd3fc} .s{color:#86efac} .n{color:#fca5a5} .c{color:#71717a} .b{color:#fcd34d}
+
+  table{width:100%; border-collapse:collapse; font-size:12px; margin:8px 0 4px}
+  th,td{text-align:left; padding:7px 9px; border-bottom:1px solid var(--border-soft); vertical-align:top}
+  th{color:var(--fg-dim); font-weight:500; font-size:11.5px}
+  td code{color:#a5b4fc}
+
+  .note{margin-top:12px; padding:10px 12px; border-radius:8px; background:var(--panel-2); border:1px solid var(--border-soft); color:var(--fg-muted)}
+  .note b{color:var(--fg)}
+  .warn{margin-top:12px; padding:10px 12px; border-radius:8px; background:#2a1f0b; border:1px solid #4d3a12; color:#fde68a}
+  .ok{margin-top:12px; padding:10px 12px; border-radius:8px; background:#0b2416; border:1px solid #14532d; color:#bbf7d0}
+
+  .flow{display:flex; flex-direction:column; gap:8px; margin:10px 0}
+  .fstep{display:grid; grid-template-columns:130px 1fr; gap:10px; padding:10px 12px; border-radius:9px; background:var(--panel-2); border:1px solid var(--border-soft)}
+  .fstep .fk{color:var(--blue); font-weight:600; font-size:12px}
+  .fstep .fv{color:var(--fg-muted); font-size:12px}
+  .fstep .fv b{color:var(--fg)}
+  ul{margin:6px 0 10px; padding-left:20px; color:var(--fg-muted)}
+  li{margin:3px 0}
+
+  .qa{padding:11px 13px; margin:0 0 9px; border-radius:9px; background:#101418; border:1px solid #1b2630}
+  .qa .qq{color:var(--fg); font-weight:600}
+  .qa .aa{color:var(--fg-muted); margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <span class="h-title">事件信封 <span style="color:var(--fg-dim);font-weight:400">v2</span></span>
+  <span class="h-sub">来源 · 作用域 · 定向 — 可见性由发送方给 · 2026-11-30</span>
+</header>
+
+<div class="banner">
+  <span class="k">这一版改了什么</span>
+  <span class="v">按你提的三点：<b>none 有了明确定义</b>（= 不产生定向投递，不代表没人看得见）；<b>members / botId / resolved 合并成一个 <code>members[]</code></b>（永远是最终名单，<code>how</code> 说怎么来的）；<b>砍掉 source.kind 里的 session</b>（不是产生者，是那个 bot 的运行机制）。顺带把 <code>scope</code> 拆成四阶 —— 因为「谁读得到」和「叫醒谁」是两件事，而「谁读得到」又分四层。</span>
+</div>
+
+<nav class="tabs" id="tabs"></nav>
+<main id="main"></main>
+
+<script>
+/* ══ 新模型 ══════════════════════════════════════════════
+   source : { kind: human|bot|system|job|plugin, id, label?, via?, causedBy? }
+   scope  : trace | room | ui      ← 谁读得到
+   target : { how: mention|explicit, members[], text?, reason? }  ← 叫醒谁
+   ══════════════════════════════════════════════════════ */
+
+const EVENTS = [
+  { id:'say-human', name:'人说话', scope:'room', count:1722,
+    note:'文本化接收对象：谁被叫醒看正文里的 @。<code>members</code> 是解析结果（当场落库，成员变了也不改历史）；<code>how:mention</code> 说明它怎么来的。没 @ 任何人时按房间策略落到主成员。',
+    env:{ source:{ kind:'human', id:'ccc', label:'我', via:'ui' }, scope:'room',
+      target:{ how:'mention', text:'@任务助手 帮我看下', members:['bot-task-mwlxxv3u'] },
+      payload:{ type:'chat', text:'@任务助手 帮我看下' } } },
+
+  { id:'say-bot', name:'bot 结论 / 回复', scope:'room', count:6808,
+    note:'bot 说话也是文本化：<code>members</code> 为空 = 没 @ 谁，所以不额外叫醒任何人；但因为 <code>scope:room</code>，全房间下一轮都读得到它。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u', label:'任务助手', causedBy:'turn-7a3' }, scope:'room',
+      target:{ how:'mention', text:'修好了，见 docs/plans/x.md', members:[] },
+      payload:{ type:'chat', text:'修好了，见 docs/plans/x.md' } } },
+
+  { id:'job-done', name:'作业收口（有归属）', scope:'room', count:514,
+    note:'结构化接收对象：job 天生知道只该叫醒起它的人。<code>owner</code> 不再是独立 mode，就是 <code>explicit</code> + <code>reason: \'owner\'</code> + 一个成员的名单。',
+    env:{ source:{ kind:'job', id:'run-9f2', label:'sha.sh check', causedBy:'bot-task-mwlxxv3u' }, scope:'room',
+      target:{ how:'explicit', members:['bot-task-mwlxxv3u'], reason:'owner' },
+      payload:{ type:'notice', kind:'job-done', job:{ exitCode:0, durationMs:48211 } } } },
+
+  { id:'job-orphan', name:'作业收口但 owner 已退房', scope:'trace', count:0,
+    note:'<b>none 的正确用法</b>：不产生任何定向投递、也不落房间条目（scope:trace），只在作业账本里留 <code>delivered:false</code>。作业卡照常显示 —— 「没人收到」和「没人看得见」是两件事。',
+    env:{ source:{ kind:'job', id:'run-9f2', label:'sha.sh check' }, scope:'trace',
+      target:{ how:'explicit', members:[], reason:'没人可叫醒（owner 已退房）' },
+      payload:{ type:'job-orphan', delivered:false, notified:false } } },
+
+  { id:'plugin-notify', name:'插件发起的通知（新）', scope:'room', count:0,
+    note:'插件不再新增一种 kind：它就是 <code>source.kind:\'plugin\'</code> 的产生者。接收名单由插件在声明里说清、运行时给名单（结构化），房间只负责校验与投影。',
+    env:{ source:{ kind:'plugin', id:'ci-watch@1.2.0', label:'CI 监视', causedBy:'node:poll-ci' }, scope:'room',
+      target:{ how:'explicit', members:['bot-task-mwlxxv3u'], reason:'订阅了 ci-watch.failed' },
+      payload:{ type:'notice', kind:'plugin.ci-watch.failed', text:'CI 红了：web 包 3 个用例失败' } } },
+
+  { id:'ask', name:'提问（交互消息）', scope:'room', count:52,
+    note:'ask 不是 notice，是交互消息。目标是「要答的那个人」—— 现在是房间主成员/提问的人，将来多成员时就是 <code>members</code> 列表。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u' }, scope:'room',
+      target:{ how:'explicit', members:['human:ccc'], reason:'提问对象' },
+      payload:{ type:'ask', askId:'ask-31', questions:[{ question:'合不合？', options:['合','先等等'] }] } } },
+
+  { id:'error', name:'错误收口', scope:'ui', count:174,
+    note:'<b>scope:ui 解决的就是这类</b>：结论必须让人看见，但绝不能进模型上下文（模型看到自己的报错会开始道歉、自我解释，全是浪费）。和 <code>none</code> 分开：scope 管「谁读得到」，target 管「叫醒谁」。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u', label:'任务助手' }, scope:'ui',
+      target:{ how:'explicit', members:[], reason:'只给界面' },
+      payload:{ type:'error', message:'模型网关 429（过载）', facts:{ httpStatus:429 } } } },
+
+  { id:'retry', name:'重试（过程）', scope:'trace', count:0,
+    note:'你说的「session 链条中的一环」。<code>source.kind</code> 现在就是 <b>bot</b>（不再单设 session），过程性由 <code>scope:trace</code> 表达 —— 身份和可见性分开两个字段，谁也不猜。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u' }, scope:'trace',
+      target:{ how:'explicit', members:[], reason:'过程，不叫醒谁' },
+      payload:{ type:'step', step:'retry', attempt:2, of:3, reason:'首包停摆 30s' } } },
+
+  { id:'overflow', name:'超窗压段重跑（过程）', scope:'trace', count:10,
+    note:'同样是过程：压了一段历史、从头再跑。人只需要在最终失败时知道结论，不需要过程里的每一次重试。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u' }, scope:'trace',
+      target:{ how:'explicit', members:[] },
+      payload:{ type:'step', step:'compact-and-retry', overflow:true } } },
+
+  { id:'stalled', name:'失联中止（结论，但只给人）', scope:'ui', count:33,
+    note:'<b>修正</b>：上一版我写的是 <code>room</code>，错了。「这一轮没产出」是它<b>自己的运行状态</b>——人要知道要不要重来，其他 bot 不需要据此改变行为（它们看到的「没人给出结论」本身就说明了一切）。所以是 <code>ui</code>。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u' }, scope:'ui',
+      target:{ how:'explicit', members:[], reason:'给人判断要不要重来' },
+      payload:{ type:'notice', kind:'stalled', text:'这一轮失联了：在等上游首包，空了 90s 没有进展', causes:['step:retry#1','step:retry#2'] } } },
+
+  { id:'tool', name:'工具调用（过程 + 产物）', scope:'trace', count:43856,
+    note:'工具是过程，但产物要被人看见（工具卡）。所以：进会话日志 + 接口面渲染（按 <code>source</code> 归到哪个 bot 名下），不进房间的消息序列。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u' }, scope:'trace',
+      target:{ how:'explicit', members:[] },
+      payload:{ type:'tool', name:'bash', state:'ok', output:{ path:'runs/tool/2026-11-30/…' } } } },
+
+  { id:'mention', name:'结论里 @ 别人', scope:'room', count:5,
+    note:'文本化接收对象在结论上的延续：@ 了谁就把这条定向送给谁（<code>members</code> 里就是它），房间同时留一条「已唤起」痕迹。',
+    env:{ source:{ kind:'bot', id:'bot-task-mwlxxv3u' }, scope:'room',
+      target:{ how:'mention', text:'@评审 你看下这段', members:['bot-other'], reason:'正文 @ 了它' },
+      payload:{ type:'notice', kind:'mention', text:'任务助手 在结论里 @评审，已唤起' } } },
+
+  { id:'interrupted', name:'上一轮没跑完', scope:'self', count:26,
+    note:'这是 <code>self</code> 的典型用途：<b>只有它自己该知道</b>（它上一轮断了，不要接着按残缺结论干），别人不需要知道。<code>members</code> 为空 = 不立刻叫醒它，它下一轮自然会读到。',
+    env:{ source:{ kind:'system', id:'room.recover', label:'启动恢复' }, scope:'self',
+      target:{ how:'explicit', members:[], reason:'下一轮自己会读到，不立刻叫醒' },
+      payload:{ type:'notice', kind:'interrupted', text:'任务助手 的上一轮没跑完（进程中断），结论可能不完整' } } },
+
+  { id:'ask-dropped', name:'提问作废 / 过期', scope:'room', count:188,
+    note:'平台自己产生的事件：<code>source.kind:\'system\'</code>。落房间、所有人下一轮读得到，但<b>不叫醒任何人</b>（members 空）—— 这是当时踩过的坑：一叫醒就真跑一整轮。',
+    env:{ source:{ kind:'system', id:'room.ask-settle', label:'提问结算' }, scope:'room',
+      target:{ how:'explicit', members:[], reason:'只是告知，不叫醒' },
+      payload:{ type:'chat', text:'提问「…」已经作废：提问已被撤回。不用再等这个回答。' } } },
+];
+
+const SECTIONS = [
+  { id:'envelope', name:'① 信封三字段', desc:'来源 / 作用域 / 定向' },
+  { id:'answer',   name:'② 你问的三点', desc:'none、合并 members、session' },
+  { id:'rule',     name:'③ 错误的判据', desc:'哪些该全房间看' },
+  { id:'zoom',     name:'④ 逐条对照', desc:'14 个事件写成信封' },
+  { id:'plugin',   name:'⑤ 插件怎么进来', desc:'声明 → emit → 门禁' },
+  { id:'landing',  name:'⑥ 落地', desc:'落库口、顺序' },
+];
+
+let active = 'envelope';
+const $ = (id) => document.getElementById(id);
+
+SECTIONS.forEach((s) => {
+  const b = document.createElement('button');
+  b.className = 'tab'; b.type = 'button';
+  b.innerHTML = `<div class="tn">${s.name}</div><div class="td">${s.desc}</div>`;
+  b.onclick = () => { active = s.id; render(); };
+  $('tabs').appendChild(b);
+});
+
+function pageEnvelope(){
+  return `
+  <div class="page">
+    <h2>三个字段，各自管一件事，谁也不许替谁猜</h2>
+    <p>关键是把<b>「谁读得到」和「叫醒谁」拆开</b> —— 现在它们混在同一个动作里（<code>post()</code> 既决定投递又决定跑一轮），所以 retry 这类过程事件既落了条目、又可能触发运行。拆开之后两个字段各自独立。</p>
+
+    <div class="grid3">
+      <div class="card">
+        <div class="ct">source · 谁发出的</div>
+        <div class="cd">行为主体只有 5 种。没有 <code>session</code>（那是 bot 的运行机制，不是产生者），也没有 <code>ui</code>（点按钮的人是 human，<code>via:'ui'</code> 另说）。</div>
+        <div class="ce">kind: human | bot | system | job | plugin
+id          谁（botId / 用户名 / 插件@版本）
+label?      人话名字
+via?        ui | api | cli
+causedBy?   上一条事件 / turnId / jobId</div>
+      </div>
+      <div class="card">
+        <div class="ct">scope · 谁读得到</div>
+        <div class="cd">四个值。它们不是并列的四个选项，是<b>一条阶梯 + 一条旁支</b>：看得见的人越多，越往下。</div>
+        <div class="ce">trace  显示「只留档」     没人读，只进会话日志 / 调试
+self   显示「只有它自己」 下一轮它自己读得到
+room   显示「全房可见」   房间所有成员（含人）都读得到
+ui     显示「只有人」     任何模型都读不到</div>
+      </div>
+      <div class="card">
+        <div class="ct">target · 叫醒谁</div>
+        <div class="cd">只表示「定向投递」，<b>与 scope 正交</b>。一个数组 + 一句为什么。</div>
+        <div class="ce">how: mention | explicit
+members[]   最终名单（落库事实）
+text?       文本原文（how=mention 时）
+reason?     为什么是这批（owner / 订阅 / 只给界面）</div>
+      </div>
+    </div>
+
+    <h3>两个字段各管什么，看这张表就够了</h3>
+    <p style="margin-top:-2px">四个值定下来了（2026-11-30）：<code>trace</code> / <code>self</code> / <code>room</code> / <code>ui</code>。字段值用英文短名，界面上统一显示成右边的中文 —— <b>「全房可见」对应 <code>room</code></b>，不把值改成 <code>all</code>：跨房间消息一上线，<code>all</code> 会问「all of what」，而 <code>room</code> 永远是「这一层房间」。</p>
+    <table>
+      <tr><th style="width:110px">scope</th><th style="width:150px">谁读得到</th><th>谁被叫醒</th></tr>
+      <tr><td><code>trace</code></td><td>没人（只有会话日志 / 调试视图）</td><td>不看 members —— 过程事件从不叫醒任何人</td></tr>
+      <tr><td><code>self</code></td><td>只有产生它的那个 bot（下一轮自己读到）</td><td>可以叫醒（一般不用：它自己本来就会读到）</td></tr>
+      <tr><td><code>room</code></td><td>房间所有成员（下一轮自然读到）</td><td>看 <code>members</code>：列了谁就 post 给谁（会真跑一轮）</td></tr>
+      <tr><td><code>ui</code></td><td>只有人</td><td>不看 members —— 模型读不到的东西，叫醒也没意义</td></tr>
+    </table>
+
+    <div class="note"><b><code>trace</code> 与 <code>self</code> 千万别合并</b>（我在上一版就合错过）：<br>
+      · <code>trace</code> = <b>连它自己都读不到</b>。重试、超窗、工具细节 —— 只用来事后排查，进不进模型都一样，所以“不给任何模型读”。<br>
+      · <code>self</code> = <b>只有它自己读得到</b>。它必须知道、别人不必知道的事实：上一轮没跑完（<code>interrupted</code>）、压缩锚点（<code>checkpoint</code>）、“你上次说到一半被截断”。<br>
+      两者混成一档的代价：模型永远不知道自己断过、被压过 —— 就是之前那种「人看得见、模型不知道」的错配被固化了。</div>
+
+    <div class="note"><b>为什么必须有 <code>ui</code> 这一档</b>：错误收口、作业账本、作业卡这些「结论」既不能藏起来（人要知道），也不能给模型读（模型看到自己的报错会开始道歉、自我解释，白烧 token 还可能自我带偏）。两值 scope 表达不了这件事，只能藏在 type 分支里 —— 这就是现在那堆 if 的来源。</div>
+
+    <div class="warn"><b>一条硬约束</b>：<code>scope:'trace'</code> 或 <code>'ui'</code> 的事件如果 <code>members</code> 非空，就是不成立的组合（读不到却要叫醒）。门禁直接拒 —— 和 flow「未注册即报错」同一个态度。</div>
+  </div>`;
+}
+
+function pageAnswer(){
+  return `
+  <div class="page">
+    <h2>你提的三点，逐条</h2>
+
+    <div class="qa">
+      <div class="qq">1. <code>none</code> 是什么？（原来没解释）</div>
+      <div class="aa"><b>none = 不产生定向投递 = 不叫醒任何人</b>。它<b>不</b>表示「没人看得见」—— 看不看得见由 <code>scope</code> 决定。所以这一版干脆把它从 mode 列表里拿掉了：<code>members: []</code> 就是 none，<code>reason</code> 说明为什么不叫醒。三个旧 mode（owner / none）现在都是 <code>explicit</code> 的特化，mode 只剩两个：<b>mention</b>（文本解析出来的）和 <b>explicit</b>（发送方给的）。</div>
+    </div>
+
+    <div class="qa">
+      <div class="qq">2. <code>members[]</code> / <code>botId</code> / <code>resolved[]</code> 要不要合并？</div>
+      <div class="aa"><b>要，合成一个 <code>members[]</code>。</b>原来三个字段其实是同一个东西的三个写法：<code>botId</code> 是「只有一个」的名单、<code>resolved</code> 是「解析出来的」名单、<code>members</code> 是「给出来的」名单。现在统一：<code>members</code> 永远是<b>最终送达名单（事实，落库）</b>，<code>how</code> 说它怎么来的（mention 解析 / 发送方直接给），<code>text</code> 只在文本化时留原文，<code>reason</code> 留一句为什么。<br><br>好处：读的人只认一个数组；写的人不用记三种写法；界面显示「谁收到」也就是念这个数组。</div>
+    </div>
+
+    <div class="qa">
+      <div class="qq">3. <code>source.kind</code> 里的 <code>session</code> 是啥？</div>
+      <div class="aa"><b>已经砍掉了。</b>它原来想表达「这条不是 bot 说的话，是它的运行机制产生的」（失联、超窗、重试）。但那问的是「<b>什么性质</b>」，不是「<b>谁发出的</b>」—— 发出来的还是那个 bot。现在：<code>source.kind:'bot'</code> + <code>scope:'trace'</code> 就把两件事都说清了，身份和性质各归各的字段。<br><br>同理砍掉 <code>ui</code>：点按钮的主体是人，写成 <code>human</code> + <code>via:'ui'</code>。剩下的 5 种（human / bot / system / job / plugin）都是真·产生者，而且互不重叠。</div>
+    </div>
+
+    <h3>合并后的对比</h3>
+    <table>
+      <tr><th style="width:180px">之前</th><th>现在</th></tr>
+      <tr><td><code>mode: mention | list | owner | none</code></td><td><code>how: mention | explicit</code>（owner / none 变成 members + reason）</td></tr>
+      <tr><td><code>{ members }</code> 或 <code>{ botId }</code> 或 <code>{ resolved }</code></td><td><code>{ members: string[] }</code> 一个数组</td></tr>
+      <tr><td><code>kind: human | bot | session | system | job | plugin | ui</code></td><td><code>kind: human | bot | system | job | plugin</code> + <code>via</code></td></tr>
+      <tr><td><code>scope: trace | room</code></td><td><code>scope: trace | room | ui</code></td></tr>
+    </table>
+  </div>`;
+}
+
+function pageRule(){
+  return `
+  <div class="page">
+    <h2>哪些错误该全房间看？—— 判据不是「严不严重」</h2>
+    <p>我上一版把「失联」写成 <code>room</code>、「错误」写成 <code>ui</code>，其实没有一个统一判据，只是跟着直觉分配。按你这一问重新捋，判据只有一条：</p>
+
+    <div class="ok"><b>谁需要据此改变行为？</b>—— 没有第二个判据。不是「错了多严重」、不是「要不要让人知道」（人反正都看得见），是<b>除了产生它的那个 bot，还有谁会因为不知道这条而做错事</b>。</div>
+
+    <h3>按顺序问两个问题</h3>
+    <div class="flow">
+      <div class="fstep"><div class="fk">Q1 收口了吗</div><div class="fv">这一轮 / 这个作业<b>结束了没有</b>？还没结束就是过程 → <code>trace</code>（重试、压段重跑、工具细节）。收口了才往下问。</div></div>
+      <div class="fstep"><div class="fk">Q2 谁知道</div><div class="fv">只有它自己 → <code>self</code>；房间里其他 bot 也必须知道才不出错 → <code>room</code>；只有人要据此决定（重试 / 换模型 / 接上）→ <code>ui</code>。</div></div>
+    </div>
+
+    <h3>结论：错误类事件没有 <code>room</code> 这一档</h3>
+    <table>
+      <tr><th style="width:230px">事件</th><th style="width:90px">scope</th><th>为什么</th></tr>
+      <tr><td>网关 429 / 鉴权失败 / EPIPE</td><td><code>ui</code></td><td>这是<b>它自己的运行状态</b>。别的 bot 不需要因「你的模型限流了」改变行为</td></tr>
+      <tr><td>失联中止 <code>stalled</code></td><td><code>ui</code></td><td>同上。其他 bot 看到的「没人给出结论」本身就说明了一切</td></tr>
+      <tr><td>输出被截断 <code>max-tokens</code></td><td><code>ui</code></td><td>自己的事：话没说完，人说「继续」就行</td></tr>
+      <tr><td>撞步数墙 <code>max-steps</code></td><td><code>ui</code></td><td>自己的事：这轮工具调太多停手了</td></tr>
+      <tr><td>内容策略拦截 <code>content-filter</code></td><td><code>ui</code></td><td>自己的事：上游把它拦了</td></tr>
+      <tr><td>重试 <code>retry</code> / <code>stall-retry</code></td><td><code>trace</code></td><td>过程：连还没收口，谁会因此改变行为？</td></tr>
+      <tr><td>超窗压段重跑 <code>context-overflow</code></td><td><code>trace</code></td><td>过程：自己把上下文压了重跑</td></tr>
+      <tr><td>工具结果没回来 <code>tool-mismatch</code></td><td><code>trace</code></td><td>过程：这一轮被逼停，但“工具没回来”本身就是过程事实</td></tr>
+      <tr><td>上一轮没跑完 <code>interrupted</code></td><td><code>self</code></td><td><b>唯一需要模型自己知道的一条</b>：它不该接着按残缺结论干</td></tr>
+    </table>
+
+    <div class="note"><b>那多 bot 房间里 A 挂了、B 要不要知道？</b>要 —— 但不该靠广播底层错误实现。正确做法是<b>主持 / 流程发一条结论</b>（<code>scope:room</code>，内容是「A 这轮没交出结论，B 接着来」）。这样房间里流通的永远是<b>人能看懂、能负责的说法</b>，而不是「A 的网关 429」。<b>错误是厂商细节，结论才是房间里的事实。</b></div>
+
+    <div class="warn"><b>一个容易搞混的点</b>：<code>scope</code> 从不决定「给不给人看」—— <b>人永远都看得见</b>（界面一律渲染）。它只决定「给不给某个模型看」。所以 <code>ui</code> 不是「隐藏」，是「不进模型」。</div>
+  </div>`;
+}
+
+function pageZoom(){
+  return `
+  <div class="page">
+    <h2>逐条对照：14 个事件写成信封长什么样</h2>
+    <p>左边挑一个。注意 <b>scope</b>（谁读得到）与 <b>members</b>（叫醒谁）是两件事，经常一个空一个不空。</p>
+    <div class="split">
+      <div id="zoom-list"></div>
+      <div id="zoom-json"></div>
+    </div>
+  </div>`;
+}
+
+function jsonHTML(obj, depth = 0){
+  const pad = '  '.repeat(depth);
+  if (obj === null) return '<span class="c">null</span>';
+  if (typeof obj === 'string') return `<span class="s">'${obj}'</span>`;
+  if (typeof obj === 'number') return `<span class="n">${obj}</span>`;
+  if (typeof obj === 'boolean') return `<span class="b">${obj}</span>`;
+  if (Array.isArray(obj)) {
+    if (obj.length === 0) return '[]';
+    return '[\n' + obj.map((v) => pad + '  ' + jsonHTML(v, depth + 1)).join(',\n') + '\n' + pad + ']';
+  }
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return '{}';
+  return '{\n' + keys.map((k) => `${pad}  <span class="k">${k}</span>: ${jsonHTML(obj[k], depth + 1)}`).join(',\n') + '\n' + pad + '}';
+}
+
+let zoomSel = 'say-human';
+function renderZoom(){
+  const list = $('zoom-list'); const box = $('zoom-json');
+  if (!list || !box) return;
+  list.innerHTML = '';
+  EVENTS.forEach((e) => {
+    const b = document.createElement('button');
+    b.className = 'row'; b.type = 'button';
+    b.innerHTML = `<div class="t"><span class="sc ${e.scope}">${e.scope}</span><span class="name">${e.name}</span></div>
+      <div class="sub">members:${e.env.target.members.length}${e.count ? ' · ' + e.count + ' 条' : ''}</div>`;
+    if (zoomSel === e.id) b.setAttribute('aria-selected','true');
+    b.onclick = () => { zoomSel = e.id; renderZoom(); };
+    list.appendChild(b);
+  });
+  const e = EVENTS.find((x) => x.id === zoomSel) ?? EVENTS[0];
+  box.innerHTML = `<pre>${jsonHTML(e.env)}</pre><div class="note">${e.note}</div>`;
+}
+
+function pagePlugin(){
+  return `
+  <div class="page">
+    <h2>新插件怎么进入 room 事件 —— 三步，且只能在门口进</h2>
+    <p>参照 flow 已有做法（<code>flow/plugins.ts</code>）：<b>槽位固定、只能引用不能自创；未注册即报错，绝不静默降级</b>。事件这条照同一个态度。</p>
+
+    <div class="flow">
+      <div class="fstep"><div class="fk">① 声明</div><div class="fv">插件 manifest 里列出它会发的事件类型：<code>{ kind:'plugin.ci-watch.failed', scope:'room', how:'explicit', schema }</code>。<b>没声明的事件发不出来</b>（同 flow 的 unknown-plugin）。</div></div>
+      <div class="fstep"><div class="fk">② emit</div><div class="fv">插件<b>不写 items</b>，只调 <code>room.emitEvent(envelope)</code>。房间是唯一投影点 —— 现在 <code>store.appendItem</code> 已经是唯一落库口（room.ts 里 5 处调用），正好收成一个 <code>eventOf()</code> 工厂。</div></div>
+      <div class="fstep"><div class="fk">③ 门禁</div><div class="fv"><code>source.kind='plugin'</code> 必带 id + 版本；scope 必须与声明一致；<code>trace/ui</code> 不许带 members；payload 过 schema；超限拒绝；<b>同 id 幂等</b>；未声明 → 拒收并报错。</div></div>
+    </div>
+
+    <h3>插件能做什么 / 不能做什么</h3>
+    <table>
+      <tr><th style="width:180px">能做</th><th>不能做</th></tr>
+      <tr><td>按声明发事件，自己给 <code>members</code></td><td>直接写 <code>entity_items</code></td></tr>
+      <tr><td>指定 scope（过程 / 房间 / 只给人）</td><td>用那个 scope 去越权（门禁按声明比对）</td></tr>
+      <tr><td>带 <code>causedBy</code> 指向触发它的那条事件</td><td>伪造 <code>source.kind</code>（比如冒充 human 或 system）</td></tr>
+      <tr><td>payload 里放自己的结构化数据</td><td>往 payload 里塞别人的对话正文</td></tr>
+    </table>
+
+    <div class="ok"><b>答案</b>：插件在 manifest 声明事件类型 → 运行时只 emit 信封 → 房间按声明校验、按 members 定向、按 scope 决定落不落房间 / 给不给模型。插件拿不到「直接改可见性」的权力，就不会再有「某插件发的东西谁都看不见 / 谁都能看见」。</div>
+
+    <div class="note"><b>和 <code>@diy-agent/talk</code> 的 Event 什么关系</b>：那边已有 <code>id / author / anchor / content / causes / at</code>（作者 + 因果链）。这次的 <code>source</code> 就是把 <code>author</code> 升级成结构化（带 kind/via），再补 <code>scope</code> 与 <code>members</code> 两个房间侧字段。<b>不另起模型，是把它扩成能跨房间投递的形态</b>。</div>
+  </div>`;
+}
+
+function pageLanding(){
+  return `
+  <div class="page">
+    <h2>落地：只有一处该改，改了全局都跟着对</h2>
+    <p>查过了：房间条目全部从 <code>store.appendItem()</code> 落库（<code>room.ts</code> 里 5 处：recover 的 interrupted、say、run 的条目、mention、job-done）。收口点很干净。</p>
+
+    <table>
+      <tr><th style="width:220px">改什么</th><th>在哪</th><th>为什么</th></tr>
+      <tr><td>协议加 <code>source</code> / <code>scope</code> / <code>target</code></td><td><code>pkgs.ts/agent/protocol</code>（Item 基类）</td><td>消费方（toMessage / 投递 / 投影 / UI）统一读这三个，删掉按 type 的分支</td></tr>
+      <tr><td>落库前校验</td><td><code>db.appendItem</code> 前加 <code>eventOf()</code></td><td>缺字段直接抛 —— 「不许静默降级」</td></tr>
+      <tr><td>过程事件改 trace</td><td><code>session.ts</code> 的 retry / overflow；<code>end-reason</code> 部分</td><td>不再落房间条目</td></tr>
+      <tr><td>结论事件补 members</td><td>job-done（owner）、mention（解析结果）、interrupted（待定）</td><td>写出来就看得见错配</td></tr>
+      <tr><td>界面那颗图标</td><td>chat-core timeline</td><td>直接画 scope + members，不再从 type 推</td></tr>
+    </table>
+
+    <div class="note"><b>迁移的便宜处</b>：老条目没有这三个字段，读取侧按「<code>scope:room</code> + <code>members</code> 从旧 type 派生」退化一次 —— 等于把今天这套隐式规则写成一份<b>显式的兼容表</b>。不用改数据，新数据从此不再含糊。</div>
+
+    <h3>顺序</h3>
+    <ul>
+      <li><b>1.</b> 协议加字段 + <code>eventOf()</code> 工厂（新事件必须带，老数据走兼容表）</li>
+      <li><b>2.</b> 过程事件改 trace（retry / stall-retry / context-overflow 先落，量小、影响面清）</li>
+      <li><b>3.</b> job orphan 只显示</li>
+      <li><b>4.</b> UI 那颗图标 + 点开看谁收到</li>
+      <li><b>5.</b> 插件门禁（等真有插件要接时一起做）</li>
+    </ul>
+  </div>`;
+}
+
+function render(){
+  [...$('tabs').children].forEach((b, i) => b.setAttribute('aria-selected', String(active === SECTIONS[i].id)));
+  const main = $('main');
+  if (active === 'envelope') main.innerHTML = pageEnvelope();
+  else if (active === 'answer') main.innerHTML = pageAnswer();
+  else if (active === 'rule') main.innerHTML = pageRule();
+  else if (active === 'zoom') { main.innerHTML = pageZoom(); renderZoom(); }
+  else if (active === 'plugin') main.innerHTML = pagePlugin();
+  else main.innerHTML = pageLanding();
+  main.scrollTop = 0;
+}
+render();
+</script>
+</body>
+</html>

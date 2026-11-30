@@ -1026,24 +1026,15 @@ export class BotSession {
                 );
                 // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
                 stallFact = undefined;
-                this.emit({
-                    type: 'item',
-                    item: {
-                        id: nextId('notice'),
-                        seq: 0,
-                        type: 'notice',
-                        turn: turn.turn,
-                        turnId: turn.turnId,
-                        at: Date.now(),
-                        status: 'done',
-                        data: {
-                            text: transport
-                                ? `请求没能送达（连接被对端关掉了）：已重新发起（第 ${String(transportRetries)}/${String(MAX_TRANSPORT_RETRIES)} 次）。`
-                                : `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
-                            kind: transport ? 'retry' : 'stall-retry',
-                            botId: this.deps.bot.id,
-                        },
-                    },
+                // 过程事件（`scope: trace`）：**只留档**。以前它落成一条房间 notice，
+                // 结果人得从一串「已重新发起（第 2/3 次）」里找真正的结论（2026-11-30 裁）。
+                this.deps.journal?.step({
+                    turn: turn.turn,
+                    turnId: turn.turnId,
+                    step: transport ? 'retry' : 'stall-retry',
+                    text: transport
+                        ? `请求没能送达（连接被对端关掉了）：已重新发起（第 ${String(transportRetries)}/${String(MAX_TRANSPORT_RETRIES)} 次）。`
+                        : `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
                 });
                 continue;
             }
@@ -1055,22 +1046,12 @@ export class BotSession {
             } finally {
                 watch.settle('compact');
             }
-            this.emit({
-                type: 'item',
-                item: {
-                    id: nextId('notice'),
-                    seq: 0,
-                    type: 'notice',
-                    turn: turn.turn,
-                    turnId: turn.turnId,
-                    at: Date.now(),
-                    status: 'done',
-                    data: {
-                        text: '上一份请求超过了模型窗口：已压掉一段历史，这一轮从头再跑一次。',
-                        kind: 'context-overflow',
-                        botId: this.deps.bot.id,
-                    },
-                },
+            // 过程事件（`scope: trace`）：只留档，不进房间时间线（同上）
+            this.deps.journal?.step({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                step: 'context-overflow',
+                text: '上一份请求超过了模型窗口：已压掉一段历史，这一轮从头再跑一次。',
             });
             }
         } catch (error) {

@@ -12,7 +12,8 @@
 //
 // 数据结构上只有一个要求：每条消息能回答"我属于哪一轮" —— TranscriptEntry 的 turn。
 
-import { generateText, type ModelMessage } from 'ai';
+import { generateText, tool, type ModelMessage } from 'ai';
+import { z } from 'zod';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import {
     estimateTokensOf,
@@ -20,6 +21,7 @@ import {
     renderSummaryFallback,
     selectCompactableRange,
     summaryExtractionPrompt,
+    summaryHasContent,
     triggerTokensOf,
     type CompactableMessage,
     type SummaryData,
@@ -107,6 +109,14 @@ export interface CompactionResult {
     summarized: boolean;
     /** 本次摘要为什么没成（LLM 报错 / 解析失败 / 空输出）；undefined = 没试或成功 */
     summaryError?: string;
+    /**
+     * 失败发生在哪一段（只与 `summaryError` 同时在）：
+     *   · `call`     —— 调用段：请求失败 / 模型没按 `submit_summary` 返回（可重试，属「消息错误」）
+     *   · `validate` —— 校验段：摘要为空 / 没缩小源（属「压缩操作错误」，重试也没用）
+     *
+     * 分开的理由：两者挤在一个字符串里时，调用方只能猜该退避重试还是该放弃。
+     */
+    errorStage?: 'call' | 'validate';
 }
 
 /**
@@ -298,43 +308,164 @@ export function createSummaryCompactor(options: {
                     ? `${source.slice(0, 20_000)}\n[…中间内容省略…]\n${source.slice(-40_000)}`
                     : source;
 
-            // 失败一律「压缩照常生效 + 如实记 summaryError」：压不下去会直接超窗，
-            // 那是功能故障；摘要没生成只是质量问题，不能反悔压缩。
-            const degraded = (reason: string): CompactionResult =>
+            // 失败一律「压缩照常生效 + 如实记错误」：压不下去会直接超窗，那是功能故障；
+            // 摘要没生成只是质量问题，不能反悔压缩。但**失败在哪一段**要分开记（见 errorStage）。
+            const degraded = (reason: string, stage: 'call' | 'validate'): CompactionResult =>
                 priorText === ''
-                    ? { ...result, summaryError: reason }
-                    : { ...result, summary: priorText, summaryError: reason };
+                    ? { ...result, summaryError: reason, errorStage: stage }
+                    : { ...result, summary: priorText, summaryError: reason, errorStage: stage };
 
-            try {
-                const prompt = summaryExtractionPrompt(clipped, turns);
-                let text: string;
-                if (options.generateSummary !== undefined) {
-                    text = await options.generateSummary(prompt, input.signal);
-                } else {
-                    const { modelOf } = await import('./providers');
-                    ({ text } = await generateText({
-                        model: modelOf(options.modelKey(), { sessionId: options.sessionId }),
-                        prompt,
-                        // 同 agent.ts：这一层不重试（SDK 的 3 次会把一次额度满拖成 3 倍等待，
-                        // 压缩是「压不动就算了」的活，失败就降级用旧摘要）。
-                        maxRetries: 0,
-                        ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
-                    }));
+            // 注入路径（测试）仍走「JSON 文本 + parseSummary」：它的语义是「假模型」，
+            // 不该被迫理解 tool calling。生产路径给原始历史，靠 system 指令 + 强制工具收口。
+            const prompt = options.generateSummary === undefined ? clipped : summaryExtractionPrompt(clipped, turns);
+
+            // 有界重试：调用段失败 / 校验不过都值得再试一次（模型偶尔答歪）；
+            // 两次都不行就降级（折叠照做），不无限重试 —— 一轮对话里不能卡在这。
+            const MAX_ATTEMPTS = 2;
+            let stage: 'call' | 'validate' = 'call';
+            let reason = '摘要未生成';
+            for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+                let data: SummaryData | null = null;
+                try {
+                    data = await summarizeOnce(prompt, input.signal);
+                } catch (error) {
+                    // 用户取消：**不是**「摘要失败」—— 整次压缩要作废（否则变成"悄悄按新边界压了、
+                    // 只是没有摘要"，与用户按下取消时的预期相反）。抛出去，由 session 回滚。
+                    if (input.signal?.aborted === true) throw error;
+                    stage = 'call';
+                    reason = errorText(error);
+                    continue;
                 }
-                const data: SummaryData | null = parseSummary(text);
-                if (data === null) return degraded('摘要格式无法解析');
-                const summary = renderSummaryFallback({ ...data, turns });
-                if (summary === '') return degraded('摘要为空');
-                return { ...result, summary, summarized: true };
-            } catch (error) {
-                // 用户取消：**不是**「摘要失败」—— 整次压缩要作废（否则变成"悄悄按新边界压了、
-                // 只是没有摘要"，与用户按下取消时的预期相反）。抛出去，由 session 回滚。
-                if (input.signal?.aborted === true) throw error;
-                // 生成失败仍保留旧摘要，避免旧 note 恰好被预算裁掉时连历史承接信息一起消失。
-                return degraded(errorText(error));
+                if (data === null) {
+                    stage = 'call';
+                    reason = `模型没有按 ${SUMMARY_TOOL_NAME} 返回结构化结果`;
+                    continue;
+                }
+                const invalid = validateSummary(data, clipped.length);
+                if (invalid !== null) {
+                    stage = 'validate';
+                    reason = invalid;
+                    continue;
+                }
+                return { ...result, summary: renderSummaryFallback({ ...data, turns }), summarized: true };
             }
+            return degraded(reason, stage);
         },
     };
+
+    /** 一次摘要调用：生产走「强制 tool call」，注入走「JSON 文本」 */
+    async function summarizeOnce(prompt: string, signal: AbortSignal | undefined): Promise<SummaryData | null> {
+        if (options.generateSummary !== undefined) {
+            return parseSummary(await options.generateSummary(prompt, signal));
+        }
+        const { modelOf } = await import('./providers');
+        const res = await generateText({
+            model: modelOf(options.modelKey(), { sessionId: options.sessionId }),
+            system: SUMMARY_SYSTEM,
+            prompt,
+            tools: {
+                [SUMMARY_TOOL_NAME]: tool({
+                    description: '提交压缩后的结构化摘要（唯一出口）',
+                    inputSchema: summaryToolSchema,
+                }),
+            },
+            // 关键：不是 auto，是「必须调这个工具」。实测三种模型（deepseek 直连 / opencode-go
+            // 的 thinking 与 flash）在这个设置下 finishReason='tool-calls'、text=''，
+            // 参数直接就是结构化摘要 —— 不需要再解析自由文本。
+            toolChoice: { type: 'tool', toolName: SUMMARY_TOOL_NAME },
+            // 这一层不重试（SDK 的 3 次会把一次额度满拖成 3 倍等待）；重试在**上面那层**（校验不过重跑）
+            maxRetries: 0,
+            ...(signal === undefined ? {} : { abortSignal: signal }),
+        });
+        const call = res.toolCalls.find((candidate) => candidate.toolName === SUMMARY_TOOL_NAME);
+        if (call === undefined) {
+            throw new Error(`模型没调用 ${SUMMARY_TOOL_NAME}（finishReason=${res.finishReason}）`);
+        }
+        return coerceSummary(call.input);
+    }
+}
+
+/** 摘要工具名：模型必须调用它，参数就是结构化摘要 */
+export const SUMMARY_TOOL_NAME = 'submit_summary';
+
+/**
+ * 摘要工具的参数 schema（模型必须按它填，SDK 负责校验）。
+ *
+ * 为什么不用「让模型输出 JSON 再解析」：自由输出时模型爱在 JSON 前后加话
+ * （「以下是摘要：」/ 代码围栏），解析失败率不低，而失败后又只能降级成空摘要。
+ * 强制工具调用让「格式」成为协议的一部分：拿不到合规参数就是调用失败，判定干净。
+ */
+const summaryToolSchema = z.object({
+    conclusions: z.array(z.string()).describe('已经得出、后续仍需要的关键结论（每条一句话）'),
+    changes: z.array(z.object({ path: z.string(), what: z.string() })).describe('改动过的文件及其要点'),
+    // 自己建的 worktree / 分支 / PR：压缩后最容易被当成「别人的」那类事实（见 #682）
+    created: z
+        .array(
+            z.object({
+                kind: z.enum(['worktree', 'branch', 'pr', 'other']),
+                name: z.string(),
+                note: z.string(),
+            }),
+        )
+        .describe('你自己建的 worktree / 分支 / PR（不是仓库里存在的全部）'),
+    todos: z.array(z.string()).describe('尚未完成、接下来要做的'),
+    open: z.array(z.string()).describe('尚未决定、需要用户拍板的问题'),
+});
+
+const SUMMARY_SYSTEM =
+    '你是会话压缩助手。把用户给出的历史压成「接续工作用的摘要」，只通过 ' +
+    `${SUMMARY_TOOL_NAME} 工具提交；不要输出任何解释、前言或正文。`;
+
+/** 工具入参（SDK 已按 schema 校验）→ SummaryData；turns 由调用方覆盖 */
+function coerceSummary(input: unknown): SummaryData | null {
+    if (input === null || typeof input !== 'object') return null;
+    const raw = input as Record<string, unknown>;
+    const strings = (value: unknown): string[] =>
+        Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    const changes = Array.isArray(raw['changes'])
+        ? raw['changes']
+              .map((item) => item as { path?: unknown; what?: unknown })
+              .filter((item) => typeof item.path === 'string')
+              .map((item) => ({ path: String(item.path), what: String(item.what ?? '') }))
+        : [];
+    const kinds = ['worktree', 'branch', 'pr', 'other'] as const;
+    const created = Array.isArray(raw['created'])
+        ? raw['created']
+              .map((item) => item as { kind?: unknown; name?: unknown; note?: unknown })
+              .filter((item) => typeof item.name === 'string')
+              .map((item) => ({
+                  kind: kinds.find((kind) => kind === item.kind) ?? ('other' as const),
+                  name: String(item.name),
+                  note: typeof item.note === 'string' ? item.note : '',
+              }))
+        : [];
+    return {
+        turns: 0,
+        conclusions: strings(raw['conclusions']),
+        changes,
+        created,
+        todos: strings(raw['todos']),
+        open: strings(raw['open']),
+    };
+}
+
+/**
+ * 业务校验：schema 过了不等于这次摘要可用。
+ *
+ *   · 全空 —— 等于没摘要（模型"答了但什么都没说"）
+ *   · 没缩小源 —— 这次压缩白丢历史（dsh 同判据：rejects a summary that does not shrink its source）
+ */
+function validateSummary(data: SummaryData, sourceChars: number): string | null {
+    if (!summaryHasContent(data)) return '摘要为空（没有结论/改动/待办/未决）';
+    const rendered = renderSummaryFallback(data);
+    if (rendered.trim() === '') return '摘要渲染后为空';
+    // 只在源**足够长**时才判「缩小」：摘要模版本身有几十字的固定开销（<summary> 包裹 + 四个
+    // 小标题），一两句话的历史渲染出来必然比原文长 —— 那不是「没缩小」，是本来就没得压。
+    // 真实压缩的源动辄几万字符（触发线 = 窗口 − 16k token），2000 字以下根本到不了这一步。
+    if (sourceChars >= 2000 && rendered.length >= sourceChars) {
+        return `摘要没有缩小源（${rendered.length} ≥ ${sourceChars} 字）`;
+    }
+    return null;
 }
 
 /**

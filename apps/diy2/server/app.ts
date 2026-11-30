@@ -20,6 +20,7 @@ import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
+import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
@@ -197,6 +198,8 @@ let store: ReturnType<typeof openStore>;
  */
 let worktreeFacts: (() => readonly WorktreeFact[] | undefined) | undefined;
 let serveStatic: StaticHandler | undefined;
+/** 仓库文档（`/repo/docs/plans/x.md`）：产物里那些**仓库相对路径**要有个能点的 URL */
+let serveRepoFile: RepoFileHandler | undefined;
 /** `/api/info` 的回包工厂（由 `createDiy2App` 装配：端口要问调用方，模块层答不出） */
 let info: () => Diy2AppInfo;
 /** 事件循环延迟监控（./loop-lag）：`/api/metrics` 读它，close 时停 */
@@ -681,11 +684,7 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
     if (left.length !== right.length) return false;
     return left.every((member, index) => {
         const other = right[index];
-        return (
-            other !== undefined &&
-            member.botId === other.botId &&
-            member.profileId === other.profileId
-        );
+        return other !== undefined && member.botId === other.botId && member.profileId === other.profileId;
     });
 }
 
@@ -870,6 +869,12 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // 仓库里的文档 / demo 页（产物的「文档」类）：`/repo/<仓库相对路径>`
+        // 放在静态之前 —— `/repo/…` 不可能是 UI 的路由，先判少一次文件探测。
+        if ((req.method === 'GET' || req.method === 'HEAD') && serveRepoFile !== undefined) {
+            if (await serveRepoFile(url.pathname, res)) return;
+        }
+
         // 静态资源 / SPA 路由：/api 之外的 GET 交给 UI 产物
         if (req.method === 'GET' && !url.pathname.startsWith('/api') && serveStatic !== undefined) {
             if (await serveStatic(url.pathname, res)) return;
@@ -972,6 +977,11 @@ export async function createDiy2App(opts: {
         }
     };
 
+    // 仓库根拿得到才开这条路由：发布形态（npm 包）没有仓库，产物文档本来就打不开
+    serveRepoFile =
+        config.repoRoot === null
+            ? undefined
+            : bootStage('repo-files', () => createRepoFileHandler(config.repoRoot as string));
     serveStatic = await bootStageAsync('static', () =>
         createStaticHandler(opts.webDir === null ? undefined : (opts.webDir ?? config.webDir)),
     );

@@ -100,7 +100,8 @@ describe('同一份场景驱动真链路', () => {
 
         // 注入确实命中了 1 次，且这一轮最终是成功的（不是失败）
         expect(h.attempts()).toBe(1);
-        expect(h.items.some((item) => noticeKind(item) === 'retry')).toBe(true);
+        // 重试是过程（trace）：只留档，不再落房间条目
+        expect(h.items.some((item) => noticeKind(item) === 'retry')).toBe(false);
         expect(h.items.some((item) => item.type === 'error')).toBe(false);
         const end = h.events.find((event) => event.type === 'turn.end');
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
@@ -114,7 +115,7 @@ describe('同一份场景驱动真链路', () => {
         await h.session.post({ messageId: 'm1', text: '干活' });
 
         expect(h.attempts()).toBe(1);
-        expect(h.items.some((item) => noticeKind(item) === 'stall-retry')).toBe(true);
+        expect(h.items.some((item) => noticeKind(item) === 'stall-retry')).toBe(false);
         const end = h.events.find((event) => event.type === 'turn.end');
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
     });

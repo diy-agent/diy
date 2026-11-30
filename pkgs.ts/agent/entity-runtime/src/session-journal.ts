@@ -44,6 +44,8 @@ export type JournalRecord =
       }
     | { type: 'turn.start'; at: string; turn: number; turnId: string }
     | { type: 'tool.start'; at: string; turn: number; toolCallId: string; toolName: string; input: unknown }
+    /** 过程事件：只留档（回放跳过），见 `JournalStep` */
+    | { type: 'step'; at: string; turn: number; turnId: string; step: string; text?: string }
     | { type: 'append'; at: string; entries: TranscriptEntry[] }
     /**
      * 一次压缩（**会话级**：这份日志就是 `<房间>__<bot>` 这一条会话的）。
@@ -99,6 +101,23 @@ export interface JournalTurn {
     turnId: string;
 }
 
+/**
+ * 过程事件（`scope: trace`）：**只留档**，不进房间条目、不进模型上下文。
+ *
+ * 为什么要单独一条记录：重试 / 超窗压段重跑这类「这一轮还没收口」的中间状态，
+ * 原先落成了房间 notice —— 它们和「作业结束」这类结论挤在同一条时间线上，
+ * 人得从一堆「已重新发起（第 2/3 次）」里找真正发生了什么（2026-11-30 裁）。
+ * `step` 与 notice 的 `kind` 同名，排查时能一对一对上。
+ */
+export interface JournalStep {
+    turn: number;
+    turnId: string;
+    /** 过程名：`retry` / `stall-retry` / `context-overflow` */
+    step: string;
+    /** 给人读的一句话（不进回放，不影响上下文） */
+    text?: string;
+}
+
 /** 会话日志的对外接口（宿主按 roomId+botId 取一个） */
 export interface SessionJournal {
     /** 读回快照；没有日志 / 全坏 ⇒ undefined（调用方回退到旧快照或全量回放） */
@@ -109,6 +128,8 @@ export interface SessionJournal {
     append(entries: readonly TranscriptEntry[]): void;
     /** 工具**执行前**留一笔（崩溃时才知道这次调用发生过、结果未知） */
     toolStart(call: { turn: number; toolCallId: string; toolName: string; input: unknown }): void;
+    /** 过程事件：只留档（trace），既不落房间条目也不进上下文 */
+    step(record: JournalStep): void;
     /** 收尾 / 压缩 / 迁移：用整份快照原子重写日志（同时清掉「未闭合轮」标记） */
     commit(snapshot: JournalSnapshot): void;
     /**
@@ -202,6 +223,10 @@ export function parseJournal(text: string): JournalRecord[] {
                 typeof record['toolCallId'] === 'string' &&
                 typeof record['toolName'] === 'string'
             ) {
+                out.push(parsed as JournalRecord);
+            }
+        } else if (record['type'] === 'step') {
+            if (typeof record['step'] === 'string' && typeof record['turn'] === 'number') {
                 out.push(parsed as JournalRecord);
             }
         }
@@ -312,6 +337,8 @@ export function replayJournal(records: readonly JournalRecord[]): {
                     input: record.input,
                 });
                 break;
+            // 过程事件（retry / stall-retry / context-overflow）：只留档，回放不参与
+            case 'step':
             case 'compact':
                 // 压缩账不参与快照还原：新的 cut 已经在紧随其后的 checkpoint 里
                 break;
@@ -475,6 +502,9 @@ export function createSessionJournal(file: string): SessionJournal {
                 input: call.input,
             });
         },
+        step(record) {
+            write({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
+        },
         commit(snapshot) {
             try {
                 mkdirSync(dirname(file), { recursive: true });
@@ -534,6 +564,9 @@ export function createMemorySessionJournal(): SessionJournal {
                 toolName: call.toolName,
                 input: call.input,
             });
+        },
+        step(record) {
+            records.push({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
         },
         recordCompact(detail) {
             records.push({ type: 'compact', ...detail });
@@ -772,7 +805,7 @@ export function legacySessionCount(
  * 旧 `.json` 不允许残留。
  */
 /** 会话日志允许的记录类型（与 writer 的 JournalRecord 一致） */
-const JOURNAL_RECORD_TYPES = new Set(['checkpoint', 'turn.start', 'append', 'tool.start']);
+const JOURNAL_RECORD_TYPES = new Set(['checkpoint', 'turn.start', 'append', 'tool.start', 'step']);
 
 export function verifySessionStorage(
     db: DatabaseSync,

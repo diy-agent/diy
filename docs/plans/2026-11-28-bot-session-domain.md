@@ -129,9 +129,9 @@
 <!-- stats:tasks -->
 | 指标 | 值 |
 |---|---|
-| 任务 | 47 |
+| 任务 | 50 |
 
-采集：2026-11-29 22:37 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from tasks`
+采集：2026-11-30 19:15 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from tasks`
 <!-- /stats:tasks -->
 
 <!-- stats:projects -->
@@ -139,7 +139,7 @@
 |---|---|
 | 项目 | 5 |
 
-采集：2026-11-29 22:37 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from projects`
+采集：2026-11-30 19:15 · 库 `~/.diy2/diy2.db` · 查询 `select count(*) as n from projects`
 <!-- /stats:projects -->
 
 ## 三、为什么不能几个 bot 承载几百个任务
