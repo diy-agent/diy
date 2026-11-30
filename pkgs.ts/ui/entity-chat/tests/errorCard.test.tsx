@@ -33,6 +33,16 @@ describe('ErrorCard', () => {
         expect(html).not.toContain('原始');
     });
 
+    it('inline 密度：一行 + 右侧动作，不摆机器码/原始（那是 card 的事）', () => {
+        const html = renderToStaticMarkup(
+            <ErrorCard density="inline" message="会话历史加载失败：连不上实例（ECONNREFUSED）。" action={<button>重试</button>} />,
+        );
+        expect(html).toContain('会话历史加载失败');
+        expect(html).toContain('重试');
+        // inline 只讲「这块没取到」，不铺开归因信息
+        expect(html).not.toContain('原始');
+    });
+
     it('不值得重试的错误要明说（401 那种）', () => {
         const html = renderToStaticMarkup(
             <ErrorCard message="模型网关拒绝了请求：API key 无效或过期。" facts={{ ...FACTS, code: 'provider/401', origin: 'provider', retryable: false, httpStatus: 401 }} />,
