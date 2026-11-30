@@ -222,6 +222,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      */
     const stall = new AbortController();
     let stallInfo: StallInfo | undefined;
+    /**
+     * 停摆那一刻「本次调用吐没吐过字」的快照。
+     *
+     * 必须在 onStall 里立刻记下来：abort 之后 ai-sdk 还会吐一个 `abort` part，
+     * 主循环会把它当「非结构性 part」处理 —— 等收尾时再读 `emittedInCall` 会读成 true，
+     * 于是「一个字都没发出去的停摆」变成不可重试（2026-11-30 实测踩到）。
+     */
+    let emittedAtStall: boolean | undefined;
     const forwardAbort = (): void => stall.abort();
     if (options.signal.aborted) stall.abort();
     else options.signal.addEventListener('abort', forwardAbort, { once: true });
@@ -230,6 +238,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         ...(options.unboundedTools === undefined ? {} : { unboundedTools: options.unboundedTools }),
         onStall: (info) => {
             stallInfo = info;
+            emittedAtStall = emittedInCall;
             stall.abort();
         },
     });
@@ -338,6 +347,17 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
          * 几百行，而且没进日志文件（重启即失）。接过来只记一行：可读话术 + 状态码，
          * 原始错误的类型 / 消息 / 栈交给日志装配落 jsonl。
          */
+        /**
+         * 每次模型调用（含重试）开始：**重新回到「等首包」并清空「本次调用吐没吐字」**。
+         *
+         * 为什么必须在每次调用而不仅每轮：`watchdog.start()` 一轮只有一次，之后 `touch()`
+         * 永远 arm('stream', idleMs=60s)。多步轮次的第 N 步（任务类房间几乎每步都调工具）
+         * 同样要排队 / 冷启，那段静默会被当成「块间静默」判死 —— 2026-11-30 高频「失联」的根因。
+         */
+        onLanguageModelCallStart: () => {
+            emittedInCall = false;
+            watchdog.beginFirst();
+        },
         onError: ({ error }) => {
             agentLog.emit({
                 severityNumber: SeverityNumber.WARN,
@@ -399,6 +419,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let lastStepUsage: LanguageModelUsage | undefined;
     /** 是否撞到步数上限（只在「还想继续调工具」时改写收尾原因，见循环后那段） */
     let hitStepCap = false;
+    /**
+     * **本次模型调用**有没有吐出过东西（文本 / 推理 / 工具调用）。
+     *
+     * 与 `stall` 一起带给 session：停摆重试的安全性只取决于「这次请求有没有产出」——
+     * 用整轮级的标记会把「第 1 步已经说过话」当成「第 2 步也不能重试」，于是多步轮次
+     * 一停摆就整轮作废。每次 `onLanguageModelCallStart` 清零。
+     */
+    let emittedInCall = false;
 
     try {
         for await (const part of result.stream) {
@@ -410,8 +438,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // 于是「首包还没来」被记成了「块之间静默」—— `phase` 从 `first` 翻成 `stream`，
             // 首包停摆重试（只认 `first`）永远不触发，只能按流中停摆判死。
             // 判据：带载荷的（delta / tool-call / 工具结果 / 收尾）才算上游真的动了。
-            if (part.type === 'tool-call') watchdog.toolStart(part.toolName);
-            else if (!STRUCTURAL_PARTS.has(part.type)) watchdog.touch();
+            if (part.type === 'tool-call') {
+                watchdog.toolStart(part.toolName);
+                emittedInCall = true;
+            } else if (!STRUCTURAL_PARTS.has(part.type)) {
+                watchdog.touch();
+                // 收尾 / 步边界也算「这次调用有过动静」：宁可**不**重试，也不重复输出
+                emittedInCall = true;
+            }
             switch (part.type) {
                 case 'finish-step':
                     steps += 1;
@@ -503,7 +537,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 type: 'run.failed',
                 turnId,
                 message: stallMessage(stallInfo),
-                stall: stallInfo,
+                stall: { ...stallInfo, emittedInCall: emittedAtStall ?? false },
                 facts: stallFactsOf(stallInfo),
             };
             return;
@@ -531,7 +565,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             type: 'run.failed',
             turnId,
             message: stallMessage(stallInfo),
-            stall: stallInfo,
+            stall: { ...stallInfo, emittedInCall: emittedAtStall ?? false },
             facts: stallFactsOf(stallInfo),
         };
         return;

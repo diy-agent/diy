@@ -945,11 +945,16 @@ export class BotSession {
                     retryCause = 'overflow';
                     break;
                 }
-                // 首包停摆：本轮一个字没发、也没跑过工具 ⇒ 退避后重发（见上面 MAX_STALL_RETRIES）
+                // 停摆：**本次模型调用**一个字都没吐 ⇒ 退避后重发（工具时段除外：重跑工具会重复副作用）
+                //
+                // 判据从「整轮」改成「本次调用」（2026-11-30）：多步轮次的第 N 步同样要排队 / 冷启，
+                // 用整轮的 `attemptEmitted` 会把「第 1 步说过话」当成「第 2 步不能重试」，
+                // 于是任务类房间（几乎每步都调工具）一停摆就整轮作废 —— 这就是高频「失联」的由来。
                 if (
                     event.type === 'run.failed' &&
-                    event.stall?.phase === 'first' &&
-                    !attemptEmitted &&
+                    event.stall !== undefined &&
+                    event.stall.phase !== 'tool' &&
+                    event.stall.emittedInCall === false &&
                     stallRetries < MAX_STALL_RETRIES
                 ) {
                     stallRetries += 1;
