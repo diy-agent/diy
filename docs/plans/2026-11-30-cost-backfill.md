@@ -21,12 +21,21 @@
 - 补出来的记录**与实时轮次同一形状**：不加 `estimated` 之类标记，就当是算好的。
 - 币种 USD（models.dev 原生），不换汇。
 
+### 第二道裁决（2026-11-30 下午，清库）
+
+用户裁：**没有 cacheReadTokens 的轮次不算钱** —— 老采集无缓存桶，缓存读按 input 价算偏高一个量级，混进统计就是偏差（不是「估算不准」，是口径缺失）。
+
+执行：`UPDATE turn_settlements SET cost=NULL, pricing=NULL WHERE cost IS NOT NULL AND json_extract(usage,'$.cacheReadTokens') IS NULL` → **315 行**清空（备份 `~/.diy2/backup/diy2.db.online-20261130-162345`，sha256 `1d6a7f14…`）。usage 保留（token 是真的）。
+
+回填脚本同步收口：只补 `usage.cacheReadTokens` 存在的轮（否则再跑一遍又会把无 cache 的轮填回高价）。清库后 `diy2 usage summary` 的 total = **$1.9173 / 11 轮有价 / 359 轮无价**。
+
 ## 已知失真（补出来的数与真实花费的差距来源）
 
 1. **缓存桶缺失**：老 usage 只有 `inputTokens / outputTokens`（0/315 轮有 `cacheReadTokens`），
    缓存读按普通输入价算 → **偏高**（DeepSeek 缓存命中价约 1/10）。
 2. **模型取值**：只能用「该 bot 现在配的模型」（`bot_profiles.model_key`），历史轮次换过模型就错。
 3. 峰谷倍率按 `ended_at` 判 —— 这一点是准的。
+4. **（第二道裁决后已处理）** 无 cacheReadTokens 的轮不再算钱 —— 上面第 1 条那个偏差从此不进统计，只留 token。
 
 ## 步骤
 
