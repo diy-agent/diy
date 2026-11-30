@@ -3,6 +3,7 @@
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
 // 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
+import type { JobDoneEvent } from '@diy-agent/jobs/node';
 import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
@@ -767,5 +768,41 @@ describe('中断的轮次', () => {
         // 下一轮正常跑完（不同 turnId）—— 上一轮的结局该留着
         await h.room.say({ text: '再跑一轮', author: HUMAN });
         expect(interruptedOf(h)).toHaveLength(1);
+    });
+});
+
+// 作业收口：有归属 ⇒ 定向叫醒起它的那个 bot；无归属（已退房）⇒ 只回报 false，**不落房间事件**。
+// 后半条是 2026-11-30 的裁定：房间时间线只收结论，作业结局在作业卡上看。
+describe('作业收口（notifyJobDone）', () => {
+    function doneEvent(): JobDoneEvent {
+        return {
+            taskUri: `${'task:data-1'}#${BOT_A.id}`,
+            text: 'sha.sh check 结束（退出码 0）',
+            notify: { kind: 'job-done', run: 'run-1', state: 'exited', exitCode: 0 },
+            run: { id: 'run-1' },
+        } as unknown as JobDoneEvent;
+    }
+
+    it('起它的成员已不在房间 ⇒ 返回 false，且不落任何房间条目', () => {
+        const h = makeRoom();
+        const before = h.items().length;
+
+        const ok = h.room.notifyJobDone({ roomId: h.room.id, botId: 'bot:gone' }, doneEvent());
+
+        expect(ok).toBe(false);
+        expect(h.items()).toHaveLength(before);
+        expect(h.items().some((item) => item.type === 'notice' && item.data.kind === 'job-done')).toBe(false);
+    });
+
+    it('有归属 ⇒ 落一条 job-done 并叫醒它', async () => {
+        const h = makeRoom();
+
+        const ok = h.room.notifyJobDone({ roomId: h.room.id, botId: BOT_A.id }, doneEvent());
+
+        expect(ok).toBe(true);
+        await waitFor(() => h.runs.length > 0);
+        const notices = h.items().filter((item) => item.type === 'notice' && item.data.kind === 'job-done');
+        expect(notices).toHaveLength(1);
+        expect(h.runs).toEqual(['diy']);
     });
 });
