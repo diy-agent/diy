@@ -36,7 +36,7 @@ type Filter = 'all' | 'asking' | 'attention' | 'running' | 'unread';
 
 const KINDS: ReadonlyArray<{ key: Exclude<Filter, 'all'>; sym: string; label: string; on: string }> = [
     { key: 'asking', sym: '?', label: '等你回答', on: 'text-sky-400' },
-    { key: 'attention', sym: '!', label: '上一轮出错', on: 'text-rose-400' },
+    { key: 'attention', sym: '!', label: '上一轮出错', on: 'text-destructive' },
     { key: 'running', sym: '▶', label: '在跑', on: 'text-emerald-400' },
     { key: 'unread', sym: '●', label: '有未读', on: 'text-blue-400' },
 ];
@@ -76,7 +76,7 @@ function RoomRow({ roomId, checked, onCheck }: { roomId: string; checked: boolea
                 {roomTitle(room)}
             </button>
             {cell(asking, 'text-sky-400')}
-            {cell(broken, 'text-rose-400')}
+            {cell(broken, 'text-destructive')}
             {cell(running, 'text-emerald-400')}
             {cell(unread, 'text-blue-400')}
         </div>

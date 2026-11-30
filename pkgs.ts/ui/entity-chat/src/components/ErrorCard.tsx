@@ -15,7 +15,7 @@ import * as React from 'react';
 import { AlertTriangle } from 'lucide-react';
 
 import type { ErrorFacts } from '@diy-agent/chat-core';
-import { Alert, AlertDescription, AlertTitle, Button } from '@diy-agent/ui-shadcn';
+import { Alert, AlertAction, AlertDescription, AlertTitle, Button } from '@diy-agent/ui-shadcn';
 
 /** 归因 → 人话（和机器码并排显示，扫一眼就知道该找谁） */
 const ORIGIN_LABEL: Record<ErrorFacts['origin'], string> = {
@@ -58,7 +58,7 @@ export function ErrorCard({
         return (
             <div
                 role="alert"
-                className="flex items-start gap-2 border-b border-destructive/25 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+                className="flex items-start gap-2 border-b border-destructive/40 bg-destructive/15 px-3 py-1.5 text-sm text-destructive"
             >
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 break-words">{message}</span>
@@ -68,12 +68,17 @@ export function ErrorCard({
     }
 
     return (
-        <Alert variant="destructive" className="my-1.5 items-start px-3 py-2 text-xs">
+        <Alert variant="destructive" className="my-1.5 items-start px-3 py-2">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <AlertTitle className="text-xs">{message}</AlertTitle>
+            <AlertTitle className="text-sm">{message}</AlertTitle>
+            {/* 动作在右上角（官方 Alert 的 alert-action 槽）：可重试的失败把「重试」放这儿，
+                人不用自己回去把上一条重打一遍 */}
+            {action !== undefined && <AlertAction>{action}</AlertAction>}
+            {/* 描述区用**满色**（以前 /90 在暗底上偏糊）；次要信息（可重试 / HTTP / 模型）走
+                muted-foreground —— 这不是自己发明颜色，是 DESIGN.md §1 的两个语义角色 */}
             {facts !== undefined && (
-                <AlertDescription className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-destructive/90">
-                    <span className="rounded border border-destructive/40 bg-destructive/10 px-1.5 py-px font-mono">
+                <AlertDescription className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive">
+                    <span className="rounded border border-destructive/50 bg-destructive/15 px-1.5 py-px font-mono">
                         {facts.code}
                     </span>
                     <span>{ORIGIN_LABEL[facts.origin]}</span>

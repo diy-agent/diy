@@ -19,6 +19,8 @@ import * as React from 'react';
 import { Button } from '@diy-agent/ui-shadcn';
 
 import { Code } from 'lucide-react';
+import { ErrorCard } from './ErrorCard';
+import { RetryButton } from './RetryButton';
 import { formatAtAbsolute, formatClock } from '../model';
 import { CopyButton } from './CopyButton';
 import { RunningIndicator } from './RunningIndicator';
@@ -27,18 +29,29 @@ import { useNow } from './useNow';
 const TONE_CLASS: Record<'muted' | 'warn' | 'bad', string> = {
     muted: 'text-muted-foreground',
     warn: 'text-amber-500',
-    bad: 'text-red-400',
+    // 自定义色板（red-400）在暗底上偏糊且不是 DESIGN.md 的状态色 —— 用语义变量
+    bad: 'text-destructive',
 };
 
 export function TurnFooter({
     entry,
     roomId,
     onStopBot,
+    retryText,
+    failureCard = true,
 }: {
     entry: TimelineEntry;
     roomId: string;
     /** 停某个成员（只有 live 时有意义）：从房间状态条挪进来了 —— 那里不再重复「谁在跑」 */
     onStopBot?: (botId: string) => void;
+    /** 这一轮人说的话：失败（失联 / 不明原因 / 报错）时卡上的「重试」重发它 */
+    retryText?: string;
+    /**
+     * 要不要在这行下面补一张失败卡。缺省补（失联 / 不明原因 / 报错都该有卡）；
+     * 但**这一轮正文里已经有 error 条目**时传 false —— 那种情况卡已经画在正文里，
+     * 再补一张就是同一件事说两遍（2026-11-30 429 实测：两张卡一上一下）。
+     */
+    failureCard?: boolean;
 }) {
     // 还在跑：typing（一个字没吐）/ 有一段在流 / 工具跑完等下一段 —— 三者都算「这一轮没结束」
     const live = entry.streaming === true || entry.waiting === true;
@@ -139,6 +152,14 @@ export function TurnFooter({
                 </span>
             </div>
         </div>
+        {/* 失败不能只有一行灰红字（用户 2026-11-30：「本轮失联 · 5m23s · 7 次工具」看不出该干嘛）：
+            失联 / 不明原因 / 报错统一补一张错误卡，能重试的直接给按钮。 */}
+        {!live && failureCard && settle?.tone === 'bad' && (
+            <ErrorCard
+                message={settle.detail ?? settle.label}
+                {...(retryText === undefined ? {} : { action: <RetryButton roomId={roomId} text={retryText} /> })}
+            />
+        )}
         {showConclusion && (
             <div className="mt-1 max-h-72 overflow-auto rounded border border-border bg-muted/40 p-2 text-xs leading-5 whitespace-pre-wrap break-words select-text">
                 {conclusion}
