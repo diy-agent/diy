@@ -31,7 +31,8 @@ export function kindLabel(kind: UnitArtifact['kind']): string {
 export function ArtifactRow({ artifact }: { artifact: UnitArtifact }): React.JSX.Element {
     const href = artifactHref(artifact.url);
     const gone = artifact.status === 'gone';
-    const label = artifact.label === '' ? artifact.url : artifact.label;
+    // 优先显示**短描述**（title）；没写就退回从地址截出来的文件名（label）
+    const label = artifact.title !== '' ? artifact.title : artifact.label === '' ? artifact.url : artifact.label;
     const base = `min-w-0 flex-1 truncate text-[11px] ${gone ? 'text-muted-foreground line-through' : ''}`;
 
     return (
@@ -55,6 +56,14 @@ export function ArtifactRow({ artifact }: { artifact: UnitArtifact }): React.JSX
                 >
                     {label}
                 </a>
+            )}
+            {artifact.unitId !== '' && artifact.unitTitle !== '' && (
+                <span
+                    className="shrink-0 max-w-[160px] truncate rounded border border-border px-1 text-[10px] text-muted-foreground"
+                    title={`属于：${artifact.unitTitle}`}
+                >
+                    {artifact.unitTitle}
+                </span>
             )}
             {gone && <span className="shrink-0 text-[10px] text-muted-foreground">已失效</span>}
             {href === null && <span className="shrink-0 text-[10px] text-muted-foreground/70">本机文件</span>}

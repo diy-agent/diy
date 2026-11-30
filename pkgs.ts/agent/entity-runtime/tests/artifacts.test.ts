@@ -104,6 +104,8 @@ describe('落库 + 归属', () => {
         // 不拿 preview 兑底的话，`lab` 打印的地址就再也不会被认成产物。
         const store = openStore(':memory:');
         store.saveTask(task('task-out'));
+        // 2026-11-30 起：没有 doing 的需求就不记产物（不再有「任务级」），所以先铺一条在做的
+        store.saveUnit(unit('task-out', 'doing-1', null, 'doing'));
         store.appendItem('task-out', {
             id: 'u-tool',
             seq: 0,
@@ -131,7 +133,7 @@ describe('落库 + 归属', () => {
         expect(rows.map((row) => row.url)).toEqual(['http://127.0.0.1:58062/room/x']);
     });
 
-    it('没有正在做的需求时归房间级（unit_id 空串），而不是随便挂一条', () => {
+    it('没有正在做的需求时**不记**（2026-11-30 裁：不再有全局产物），而不是随便挂一条', () => {
         const store = openStore(':memory:');
         store.saveTask(task('task-b'));
         store.appendItem('task-b', {
@@ -147,15 +149,14 @@ describe('落库 + 归属', () => {
             data: { text: '文档：docs/plans/x.md' },
         } as never);
 
-        const rows = store.listArtifacts('task-b');
-        expect(rows).toHaveLength(1);
-        expect(rows[0]?.unitId).toBe('');
-        expect(rows[0]?.kind).toBe('doc');
+        // 定不出归属就不记：一批没有主人的地址只会把清单撑大
+        expect(store.listArtifacts('task-b')).toHaveLength(0);
     });
 
     it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', () => {
         const store = openStore(':memory:');
         store.saveTask(task('task-c'));
+        store.saveUnit(unit('task-c', 'doing-1', null, 'doing'));
         const item = (id: string, at: number) =>
             ({
                 id,
@@ -194,7 +195,7 @@ describe('落库 + 归属', () => {
                 data: { text },
             } as never);
 
-        push('u-5', '任务文档：docs/plans/task.md', 1); // 没有 doing → 任务级
+        store.attachArtifact('task-d', { url: 'docs/plans/task.md' }); // 存量形态：老数据里还有任务级
         store.saveUnit(unit('task-d', 'goal-1', null, 'doing'));
         push('u-6', 'lab http://127.0.0.1:7000/', 2); // doing → 挂到 goal-1
 
@@ -271,15 +272,15 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         return { store, tool };
     };
 
-    it('attach 不传 unit = 任务级，并说明清楚（模型据此核对）', async () => {
+    it('attach 不传 unit → 明确拒绝（产物必须属于一个目标/需求）', async () => {
         const { store, tool } = setup();
         const out = (await tool.execute?.({ action: 'attach', url: 'http://127.0.0.1:7000/' }, {
             toolCallId: 'c1',
             messages: [],
-        } as never)) as { ok: boolean; note?: string };
-        expect(out.ok).toBe(true);
-        expect(out.note).toContain('任务级');
-        expect(store.listArtifacts('task-f')).toHaveLength(1);
+        } as never)) as { ok: boolean; error?: string };
+        expect(out.ok).toBe(false);
+        expect(out.error).toContain('必须挂在某个目标/需求下');
+        expect(store.listArtifacts('task-f')).toHaveLength(0);
     });
 
     it('update 找不到这条就明确报错（而不是假装改好了）', async () => {
@@ -290,5 +291,34 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         } as never)) as { ok: boolean; error?: string };
         expect(out.ok).toBe(false);
         expect(out.error).toContain('没有地址');
+    });
+
+    it('title / 归属标题：写进去能读出来，读时 join 出需求标题与状态', () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-g'));
+        store.saveUnit(unit('task-g', 'goal-1', null));
+        store.saveUnit(unit('task-g', 'need-1', 'goal-1', 'doing'));
+
+        store.attachArtifact('task-g', {
+            url: 'docs/plans/x.md',
+            unitId: 'need-1',
+            title: '四状态 UI：执行中 / 暂停 / 会议 / 完成',
+        });
+
+        const [row] = store.listArtifacts('task-g', 'need-1');
+        expect(row?.title).toBe('四状态 UI：执行中 / 暂停 / 会议 / 完成');
+        // 归属的标题与状态是**读时 join** 出来的（需求改名/改状态，这里立刻跟上，不用回填）
+        expect(row?.unitTitle).toBe('need-1'); // 测试里的 unit 标题就是 id
+        expect(row?.unitStatus).toBe('doing');
+    });
+
+    it('update 只改 title 时不动地址与归属', () => {
+        const store = openStore(':memory:');
+        store.saveTask(task('task-h'));
+        store.attachArtifact('task-h', { url: 'http://127.0.0.1:7000/', unitId: '', label: 'lab' });
+        store.updateArtifact('task-h', { url: 'http://127.0.0.1:7000/', title: '这个 lab 是四状态 demo' });
+        const [row] = store.listArtifacts('task-h');
+        expect(row?.title).toBe('这个 lab 是四状态 demo');
+        expect(row?.url).toBe('http://127.0.0.1:7000/');
     });
 });
