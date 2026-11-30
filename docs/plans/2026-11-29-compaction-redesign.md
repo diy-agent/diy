@@ -261,6 +261,41 @@ interface Fold {
 
 ---
 
+## 7.5 请求可见化：压缩这次 LLM 请求该怎么表达
+
+问题（用户 2026-11-30）：「点击压缩就是发了一条新请求，能不能在会话里看到它？」——现在压缩只在状态栏闪一下。
+
+### 对照 opencode（`packages/core/src/session/compaction.ts`）
+
+```ts
+/** A summary run off the critical path: it covers only `messages`, streams no deltas, and bills into `usage`. */
+```
+
+- **请求**：一次独立 LLM 调用，只喂「要丢掉的那段 + 摘要指令」，不流式、不占 turn，但记账到 usage
+- **结果**：一条 session message（`type: "compaction"`），带 `metadata.keepID`（保留到哪条 = 源范围）
+- **状态**：`CompactionRunning`（running）→ `completed` + `summary`
+
+关键判断：**它的落点是「一条消息」，不是「一个轮」**。摘要天然是「离线算一次」，塞进对话轮要发明一堆特例（输入不是房间消息、自动压缩不能等轮）。
+
+### diy 缺的只是「可见化」，不是请求本身
+
+| 环节 | opencode | diy 现在 |
+|---|---|---|
+| 摘要请求 | 一次 LLM 调用（记账/可失败） | 已有（`createSummaryCompactor` 里 `generateText`） |
+| 请求可见 | 一条 compaction 消息 | 只有状态栏一闪 + 日志 |
+| 源范围 | `metadata.keepID` | #682 补了 `retainedFromSeq/turnFrom/turnTo`（在会话日志里，不在消息上） |
+| 结果可见 | 消息带 summary | #700 落一条 notice（一句话，不带正文） |
+
+### 三档方案
+
+| 档 | 做什么 | 代价 | 风险 |
+|---|---|---|---|
+| **A** | 压缩在会话里表现成「发起 + 结果」两条 notice（`⟳ 发起摘要请求（丢弃 3776 / 保留 776，保留侧 seq 41230 起）` → `✎ 摘要已生成（1832 字）· 折叠 3000 条 · 8.0s`，失败写原因） | 半天，纯表达层 | 无（notice 不进上下文） |
+| **B** | 摘要正文作为一条真正的 assistant 消息（`type: 'compaction'`，带 `keepID`），对齐 opencode | 1~2 天 | 要扩 `Item` 类型；必须保证不进 bot 上下文；重放顺序要稳 |
+| **C** | 压缩 = 一个特殊 turn（`delivery.mode: 'compaction'`），手动入队一轮，自动仍走后台 | 2~3 天 | turn 机制假设「输入是房间消息」；自动/手动两条路径并存；中断语义要重定义 |
+
+**建议**：A 先做（解决「不知道发生啥」）；B 看「摘要正文要不要给人看」——如果只是排查，A 的两条 + 会话日志里可点开就够；C 不做（diy 的 `session.compact()` 已经在这条链路上，缺的只是可见事件）。
+
 ## 8. 明确不做
 
 - **不换判据**：`select-kept-boundary` 的切点逻辑不动（它是对的，且有测试）
