@@ -199,7 +199,7 @@ describe('diy2.models.config', () => {
         expect(acme.kind).toBe('custom');
         expect(acme.configured).toBe(true);
         expect(acme.api).toBe('https://acme.example/v1');
-        expect(acme.models).toEqual([{ id: 'fast', enabled: true, name: 'Acme Fast', contextWindow: 128000, maxOutputTokens: 4096, cost: { input: 1, output: 2 } }]);
+        expect(acme.models).toEqual([{ id: 'fast', enabled: true, name: 'Acme Fast', contextWindow: 128000, maxOutputTokens: 4096, cost: { input: 1, output: 2 }, costSource: 'spec' }]); // 2026-11-30：快照新增 costSource（价目来自 spec 还是 override）
         expect(JSON.stringify(snapshot)).not.toContain('sk-acme');
     });
 

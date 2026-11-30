@@ -124,7 +124,13 @@ describe('删除容器', () => {
             data: { text: '一句话' },
         });
         store.appendRoomEntry(room.id, { seq: 1, at: Date.now(), kind: 'notice', text: '结论' });
-        store.sessionJournal(room.id, 'b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
+        // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断
+        store.db
+            .prepare(
+                'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
+            )
+            .run('b1', 'p1', 'task', room.id, Date.now());
+        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
         store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: 'b1', state: 'delivered' });
 
         store.deleteRoom(room.id);
@@ -133,7 +139,7 @@ describe('删除容器', () => {
         expect(store.itemsOf(room.id)).toEqual([]);
         expect(store.roomEntries(room.id)).toEqual([]);
         expect(store.members()[room.id]).toBeUndefined();
-        expect(store.sessionJournal(room.id, 'b1').load()).toBeUndefined();
+        expect(store.sessionJournal('b1').load()).toBeUndefined();
         expect(store.listDeliveries(room.id)).toEqual([]);
     });
 
@@ -141,11 +147,11 @@ describe('删除容器', () => {
         const store = openStore(':memory:');
         store.upsertBotProfile(role('b1', 'project', 'a'));
         store.upsertBotProfile(role('b2', 'project', 'b'));
-        store.sessionJournal('r', 'b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
+        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
         store.deleteBotProfile('b1');
         expect(store.listBotProfiles().map((entry) => entry.id)).toEqual(['b2']);
         // 成员是派生的，房间表不用清；但挂着这个 id 的会话必须一起删
-        expect(store.sessionJournal('r', 'b1').load()).toBeUndefined();
+        expect(store.sessionJournal('b1').load()).toBeUndefined();
     });
 });
 
@@ -994,7 +1000,7 @@ describe('会话增量日志（sessionJournal）', () => {
         const dir = mkdtempSync(join(tmpdir(), 'diy2-journal-'));
         try {
             const store = openStore(join(dir, 'diy2.db'));
-            const journal = store.sessionJournal('room:1', 'bot:1');
+            const journal = store.sessionJournal('bot:1');
             expect(journal).toBeDefined();
             journal!.begin({ turn: 5, turnId: 't5' });
             journal!.append([
@@ -1003,7 +1009,7 @@ describe('会话增量日志（sessionJournal）', () => {
 
             // 「重启」= 同一个库 / 数据根重新开一个 store
             const restarted = openStore(join(dir, 'diy2.db'));
-            const loaded = restarted.sessionJournal('room:1', 'bot:1').load();
+            const loaded = restarted.sessionJournal('bot:1').load();
             expect(loaded?.entries.map((entry) => entry.message.role)).toEqual(['user']);
             expect(loaded?.turn).toBe(0); // checkpoint 还没写过：turn 由下一次 commit 落
             store.db.close();
@@ -1015,12 +1021,12 @@ describe('会话增量日志（sessionJournal）', () => {
 
     it('没有数据根（:memory:）⇒ 内存日志，语义与文件版一致', () => {
         const store = openStore(':memory:');
-        const journal = store.sessionJournal('room:1', 'bot:1');
+        const journal = store.sessionJournal('bot:1');
         journal.begin({ turn: 1, turnId: 't1' });
         journal.append([{ message: { role: 'user', content: '内存' }, origin: 'public', turn: 1 }]);
         expect(journal.load()?.entries).toHaveLength(1);
         // 同一 (room,bot) 取到同一个日志对象：序列化在它内部
-        expect(store.sessionJournal('room:1', 'bot:1')).toBe(journal);
+        expect(store.sessionJournal('bot:1')).toBe(journal);
     });
 });
 
@@ -1065,20 +1071,20 @@ describe('旧会话格式迁移（session_state / .json → .jsonl）', () => {
             );
 
             const store = openStore(file);
-            const first = store.sessionJournal('room:1', 'bot:1').load();
+            const first = store.sessionJournal('bot:1').load();
             expect(first?.turn).toBe(7);
             expect(first?.collapsed).toBe(2);
             expect(first?.logSeq).toBe(11);
             expect(first?.entries).toHaveLength(1);
-            const second = store.sessionJournal('room:2', 'bot:2').load();
+            const second = store.sessionJournal('bot:2').load();
             expect(second?.entries[0]?.message.content).toBe('文件里');
 
             // 旧表 / 旧文件退役，新文件就位
             expect(
                 store.db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE name='session_state'").get(),
             ).toBeUndefined();
-            expect(existsSync(join(dir, 'sessions', 'room_1__bot_1.jsonl'))).toBe(true);
-            expect(existsSync(join(dir, 'sessions', 'room_2__bot_2.jsonl'))).toBe(true);
+            expect(existsSync(join(dir, 'sessions', 'bot_1.jsonl'))).toBe(true);
+            expect(existsSync(join(dir, 'sessions', 'bot_2.jsonl'))).toBe(true);
             expect(existsSync(join(dir, 'sessions', 'room_2__bot_2.json'))).toBe(false);
             store.db.close();
         } finally {
