@@ -17,6 +17,8 @@ import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
 import { runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
+import { contextWithSpan, startTurnSpan } from './tracing';
+import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
 import { friendlyError } from './errors';
@@ -706,6 +708,26 @@ export class BotSession {
 
     private async runTurn(items: QueueItem[]): Promise<void> {
         const turn = items[0]?.turn ?? this.deps.allocateTurn();
+        // 一轮 = 一条 trace（`diy2.turn`）：日志的 trace_id / 将来的子 span（step / 工具）都挂在它下面。
+        //
+        // **不用 `await withTurnSpan(...)` 那种包装**：`runTurn` 的收尾时序被用例钉死
+        // （`busy()` 何时变 false、delivered 何时到），多包一层 async 就多一个微任务、
+        // 收尾晚一拍 —— 实测挂 6 个用例。这里只 startSpan + `context.with`（不改 promise 身份），
+        // end 放进 `runTurnBody` 已有的 finally。
+        const span = startTurnSpan({
+            turnId: turn.turnId,
+            botId: this.deps.bot.id,
+            ...(this.deps.roomId === undefined ? {} : { roomId: this.deps.roomId }),
+            modelKey: this.modelKey,
+        });
+        // `context.with` 原样返回 body 的 promise（Noop / AsyncLocalStorage 两个实现都是），
+        // 不在返回链上加 `.finally` —— 那会多一个微任务，收尾就晚一拍。
+        // span.end() 放在 body 自己那个 finally 的**最后一行**（同步执行，紧接着 item.resolve()）。
+        return contextWithSpan(span, () => this.runTurnBody(items, turn, span));
+    }
+
+    /** `runTurn` 的本体（拆出来只为把「开 trace」放在最外层；错误处理 / 收尾都在这里） */
+    private async runTurnBody(items: QueueItem[], turn: Turn, span: Span): Promise<void> {
         this.turnNow = turn.turn;
         // 这一轮的起止时刻：**一个来源**（广播、turn.end、界面消息头 / 结算行全从这里来）。
         // 不让客户端各自 `Date.now()`：跨刷新、跨 surface 的两个数字必须说的是同一件事。
@@ -1145,6 +1167,9 @@ export class BotSession {
             // 插话的 post() 到这一轮收尾才算处理完（不是“整个队列清空”）
             const steerResolvers = this.pendingResolvers.splice(0, this.pendingResolvers.length);
             for (const resolve of steerResolvers) resolve();
+            // 整轮的 span 在这里关（同一个 finally，异常路径也走到）：**最后一行**，
+            // 后面不能再加东西 —— 之后的日志/子操作就不属于这一轮了。
+            span.end();
         }
     }
 
