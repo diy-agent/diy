@@ -463,7 +463,16 @@ function EntryView({
         if (entry.job !== undefined) return <JobCard view={jobViewOfNotice(entry.job, text)} />;
         // 压缩：标题卡（带来源）+ 粘住它激发的 bot 回复（不再是一行居中文字）
         if (entry.noticeKind === 'compaction') {
-            return <SystemNotice source="system · compaction" title={text} />;
+            return (
+                <SystemNotice
+                    source="system · compaction"
+                    title={text}
+                    summary={
+                        (useStore().sessions[roomId] ?? []).find((session) => session.stats.summary !== undefined)
+                            ?.stats.summary
+                    }
+                />
+            );
         }
         return (
             <div className="my-1 flex items-center gap-3 text-xs text-muted-foreground">

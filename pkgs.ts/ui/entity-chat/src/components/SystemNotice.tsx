@@ -13,6 +13,7 @@ export function SystemNotice({
     source,
     title,
     detail,
+    summary,
 }: {
     /** 来源徽标：`system · compaction` / `system · job` */
     source: string;
@@ -20,6 +21,11 @@ export function SystemNotice({
     title: string;
     /** 补充一行（范围、耗时、失败原因等） */
     detail?: string | undefined;
+    /**
+     * 摘要正文（压缩卡用）：默认收起，点开看。之前摘要只在时间线顶部那条
+     * CompactCutBar 里能看，等于「压缩消息」和「它压成了什么」分在两处。
+     */
+    summary?: string | undefined;
 }): React.ReactElement {
     return (
         <div className="my-2">
@@ -32,6 +38,14 @@ export function SystemNotice({
                 </div>
                 {detail !== undefined && detail !== '' && (
                     <div className="px-3 pb-2 text-xs text-muted-foreground">{detail}</div>
+                )}
+                {summary !== undefined && summary !== '' && (
+                    <details className="border-t border-border/60 px-3 py-2">
+                        <summary className="cursor-pointer text-xs text-muted-foreground">摘要</summary>
+                        <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                            {summary}
+                        </pre>
+                    </details>
                 )}
             </div>
             {/* 粘合线：指向它激发的那条 bot 回复 */}
