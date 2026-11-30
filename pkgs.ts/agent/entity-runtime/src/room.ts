@@ -435,6 +435,11 @@ export class RoomActor {
          * 但「两者都空」仍然是错误（@ 路由也靠 text，完全空的消息没有意义）。
          */
         attachments?: readonly AttachmentRef[];
+        /**
+         * 这条是从别的房间转过来的（`post_room`）：记来源房间 + 来源条目。
+         * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
+         */
+        origin?: { roomId: string; name?: string; itemId?: string };
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
@@ -472,6 +477,7 @@ export class RoomActor {
                 ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
             },
             data: attachments.length === 0 ? { text } : { text, attachments },
+            ...(input.origin === undefined ? {} : { origin: input.origin }),
         };
         const saved = this.deps.store.appendItem(this.id, item);
         this.deps.emit({ kind: 'item', item: saved });

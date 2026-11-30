@@ -220,6 +220,13 @@ interface ItemBase {
     source?: EventSource;
     scope?: EventScope;
     target?: EventTarget;
+    /**
+     * 跨房间消息的来源（2026-12-01）：这条是从**哪个房间的哪条**转过来的。
+     *
+     * 为什么不用正文前缀（`[来自 X] …`）：前缀是给人看的文本，模型会把它当成正文的一部分
+     * 复述出去；界面也没法从文本里可靠地把「来源」拆出来做跳转。存成字段，两边都省事。
+     */
+    origin?: { roomId: string; name?: string; itemId?: string };
 }
 
 /**
