@@ -17,7 +17,6 @@
 // 会与 option 语义打架；这里手写是为了可访问性，不是因为组件层不够用。
 
 import {
-    AlertTriangle,
     Hourglass,
     Loader2,
     Paperclip,
@@ -41,10 +40,9 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
+import type { ErrorFacts } from '@diy-agent/chat-core';
 
 import {
-    Alert,
-    AlertDescription,
     Bubble,
     BubbleContent,
     Button,
@@ -88,6 +86,7 @@ import { flashAskCardWhenRendered, registerAskJumper } from '../../askJump';
 import { openLinkInNewWindow } from '../../links';
 import { formatAtAbsolute, formatClock } from '../../model';
 import { ErrorBar } from '../../components/ErrorBar';
+import { ErrorCard } from '../../components/ErrorCard';
 import { CompactCutBar } from '../../components/CompactCutBar';
 import { JobCard } from '../../components/JobCard';
 import { Markdown } from '../../components/Markdown';
@@ -375,13 +374,9 @@ function written(verb: string, name: string, target: string | undefined): string
     return target === undefined ? `${verb} ${name}` : `${verb} ${name} ${target}`;
 }
 
-function ErrorBox({ text }: { text: string }) {
-    return (
-        <Alert variant="destructive" className="my-1.5 px-3 py-2 text-xs">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <AlertDescription className="min-w-0 break-words text-xs">{text}</AlertDescription>
-        </Alert>
-    );
+/** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
+function ErrorBox({ text, facts }: { text: string; facts?: ErrorFacts }) {
+    return <ErrorCard message={text} facts={facts} />;
 }
 
 /** 一个 assistant 条目内部的块（正文 / 工具组 / 提问卡 / 失败） */
@@ -391,7 +386,8 @@ function RunsView({ runs, roomId, live }: { runs: Run[]; roomId: string; live?: 
     return (
         <>
             {displayOf(runs).map((block, index) => {
-                if (block.kind === 'error') return <ErrorBox key={`e${index}`} text={block.message} />;
+                if (block.kind === 'error')
+                    return <ErrorBox key={`e${index}`} text={block.message} facts={block.facts} />;
                 if (block.kind === 'ask')
                     return (
                         <AskCard

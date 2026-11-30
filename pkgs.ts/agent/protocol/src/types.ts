@@ -269,7 +269,23 @@ export type Item =
               attachments?: readonly AttachmentRef[];
           };
       })
-    | (ItemBase & { type: 'error'; data: { message: string; botId?: string } });
+    | (ItemBase & {
+          type: 'error';
+          data: {
+              /** 一句人话（旧字段，**永远有**；老数据只带它也能渲染） */
+              message: string;
+              botId?: string;
+              modelKey?: string;
+              /**
+               * 机器可读的失败事实。
+               *
+               * 界面要「一眼分清谁的问题、要不要重试、原始错误是什么」，而 `message` 是翻译过的
+               * 人话（2026-11-30：gateway 429 过载的 message 里连 "429" 都没有，界面只能显示英文原文）。
+               * 事实由看得见原始错误的那一层（`agent.ts`）给，UI 只负责呈现。
+               */
+              facts?: ErrorFacts;
+          };
+      });
 
 // ── 工具输出的库外引用（2026-11-28）──────────────────────────
 
@@ -900,6 +916,8 @@ export type AgentEvent =
            * 中止的事实只有杀它的那一层知道，不带上来就只能报成 `error`。
            */
           stall?: { phase: StallPhase; waitedMs: number };
+          /** 机器可读的失败事实（见 `ErrorFacts`）；UI 用它渲染「错误卡」而不是一句话 */
+          facts?: ErrorFacts;
           /**
            * 上游以「上下文超窗」为由拒了这次请求（`context_length_exceeded` 一类的 400）。
            *
@@ -922,6 +940,31 @@ export type AgentEvent =
 
 /** 停摆看门狗的时段（`first` / `stream` / `tool`；三段的判据与时长各不同） */
 export type StallPhase = 'first' | 'stream' | 'tool';
+
+/**
+ * 一次失败的「机器可读事实」—— 界面靠它决定长什么样，日志/统计靠它聚合。
+ *
+ * 为什么不让 UI 自己从 message 里正则反推：文案是翻译层（`friendlyError`）的输出，
+ * 随时会改；而且翻译会**丢掉**真相（429 过载那句 message 里没有 429）。
+ */
+export interface ErrorFacts {
+    /** 稳定标识：`gateway/429`、`network/EPIPE`、`timeout/first-byte`、`context/overflow`、`app/unknown`… */
+    readonly code: string;
+    /** 谁的锅：网络 / 网关 / 上游 provider / 上下文 / 我们自己的 app */
+    readonly origin: 'network' | 'gateway' | 'provider' | 'context' | 'app';
+    /** 值不值得重试（传输失败、超时、429/5xx 是；401/超窗不是） */
+    readonly retryable: boolean;
+    /** HTTP 状态（拿到响应才有） */
+    readonly httpStatus?: number;
+    /** 原始错误：给「原始」开关用；不默认展示 */
+    readonly raw?: {
+        readonly type?: string;
+        readonly message: string;
+        readonly stack?: string;
+        /** 上游错误体（截断到 2KB，避免把整页塞进条目） */
+        readonly responseBody?: string;
+    };
+}
 
 // ── 模型目录的视图（`diy2.models.list` 的回包）────────────────────
 //

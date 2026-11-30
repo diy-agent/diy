@@ -16,10 +16,12 @@ import {
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { z } from 'zod';
 
-import { friendlyError, isContextOverflow, isTransportFailure } from './errors';
+import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { maxOutputTokensOf, modelOf } from './providers';
+import type { ErrorFacts } from '@diy-agent/protocol';
+
 import type { TimingSink } from './llm-timing';
 import { StallWatchdog, stallMessage, stallTimeoutsFromEnv, type StallInfo } from './stall-watchdog';
 import type { AgentEvent, Bot } from './types';
@@ -479,6 +481,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         ...(isContextOverflow(failure) ? { overflow: true as const } : {}),
                         // 请求没送达（EPIPE 一类）：模型一个字没生成 ⇒ 可以安全重发
                         ...(isTransportFailure(failure) ? { transport: true as const } : {}),
+                        // 机器可读的失败事实（界面据此渲错误卡：code / 归因 / 可重试 / 原始错误）
+                        facts: errorFactsOf(failure),
                     };
                     return;
                 }
@@ -494,7 +498,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         if (stallInfo !== undefined && !options.signal.aborted) {
             // `stall` 把「卡在哪个时段 / 等了多久」带给上层：收尾判据靠它把这一轮落成
             // `stalled` 而不是一般 `error`（杀它的这一层不说是哪个，上层就只剩猜测）
-            yield { seq: ++seq, type: 'run.failed', turnId, message: stallMessage(stallInfo), stall: stallInfo };
+            yield {
+                seq: ++seq,
+                type: 'run.failed',
+                turnId,
+                message: stallMessage(stallInfo),
+                stall: stallInfo,
+                facts: stallFactsOf(stallInfo),
+            };
             return;
         }
         yield {
@@ -504,6 +515,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             message: friendlyError(error),
             ...(isContextOverflow(error) ? { overflow: true as const } : {}),
             ...(isTransportFailure(error) ? { transport: true as const } : {}),
+            facts: errorFactsOf(error),
         };
         return;
     } finally {
@@ -514,7 +526,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 流在正常路径上结束（被 abort 时 ai-sdk 可能给一个 `abort` part 而不是抛）：
     // 停摆仍要算失败 —— 不能因为“循环退出了”就把它当正常收尾
     if (stallInfo !== undefined && !options.signal.aborted) {
-        yield { seq: ++seq, type: 'run.failed', turnId, message: stallMessage(stallInfo), stall: stallInfo };
+        yield {
+            seq: ++seq,
+            type: 'run.failed',
+            turnId,
+            message: stallMessage(stallInfo),
+            stall: stallInfo,
+            facts: stallFactsOf(stallInfo),
+        };
         return;
     }
 
@@ -570,6 +589,19 @@ function tokenUsageOf(usage: LanguageModelUsage): {
  * HTTP 状态码：`APICallError` 自己带；`RetryError` 包在外面（`lastError`）。
  * 不重试之后其实只剩前一种，但 SDK 换版本时这层不该脆。
  */
+/**
+ * 停摆的事实：它不是「上游给了一个错误」，而是**我们的看门狗判的超时**。
+ * 所以 `origin` 记 `network`（是链路上没数据），`retryable` 记 true（首包/流中停摆都值得重发一次）。
+ */
+function stallFactsOf(info: StallInfo): ErrorFacts {
+    return {
+        code: `timeout/${info.phase === 'first' ? 'first-byte' : info.phase}`,
+        origin: 'network',
+        retryable: true,
+        raw: { message: stallMessage(info) },
+    };
+}
+
 function statusOf(error: unknown): number | undefined {
     const seen = new Set<unknown>();
     let cur: unknown = error;

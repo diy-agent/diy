@@ -34,6 +34,7 @@ import type {
     Bot,
     Delivery,
     DeliveryState,
+    ErrorFacts,
     Item,
     JobNotice,
     TurnEndReason,
@@ -106,7 +107,7 @@ export type TimelinePart =
      * 只有把它当作 part 按时间顺序插进去，才能渲染成「说一段 → 失败 → 再说一段」。
      * 轮级的结局（`endItems` 那些没有 author 的）仍然单独成条，见 `kind: 'error'`。
      */
-    | { kind: 'error'; message: string }
+    | { kind: 'error'; message: string; facts?: ErrorFacts }
     /**
      * 需要用户回答的提问：渲染在触发它的那个工具行下面。
      * 答过（或失效）之后**不删**，只是变成只读：选项还在，用户选过的项标出来，
@@ -362,7 +363,11 @@ export function buildTimeline(
             // 这个 bot 自己的运行失败（`run.failed`）：属于这条回复，按时间顺序插进去。
             // 不这么做的话它只能排在整条回复**之后** —— 而失败之后同一轮里还可能再跑一次，
             // “先失败、后重试成功”就会渲染成“成功的文字，然后调用失败”，因果关系倒挂。
-            entry.parts.push({ kind: 'error', message: item.data.message });
+            entry.parts.push({
+                kind: 'error',
+                message: item.data.message,
+                ...(item.data.facts === undefined ? {} : { facts: item.data.facts }),
+            });
             continue;
         }
 
