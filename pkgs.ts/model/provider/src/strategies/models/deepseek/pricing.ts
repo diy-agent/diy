@@ -14,7 +14,10 @@
 // 排班每年更新，产物的价值就是要有人记得重跑；现查至少不会比包内数据更旧。
 // 只吃「法定假日」，不吃调休补班：官方口径是 Monday through Friday，补班的周六仍是 off-peak。
 
-import { isHoliday } from 'chinese-days';
+// 默认导入，**不要写 `import { isHoliday }`**：它是 UMD/CJS 包，Node 的 ESM 静态分析认不出
+// 命名导出（2026-11-30 实测：直接跑 dev 报 "does not provide an export named 'isHoliday'"，
+// 而 vitest 因为走 vite 的 interop 反而看不出这个问题）。
+import chineseDays from 'chinese-days';
 
 import type { ModelPricingStrategy, PricingMultiplier } from '../types.js';
 
@@ -36,7 +39,7 @@ const PEAK_MINUTES: readonly { readonly start: number; readonly end: number }[] 
 function isPeak(at: Date): boolean {
     const day = at.getUTCDay();
     if (day === 0 || day === 6) return false;
-    if (isHoliday(at)) return false;
+    if (chineseDays.isHoliday(at)) return false;
     const minutes = at.getUTCHours() * 60 + at.getUTCMinutes();
     return PEAK_MINUTES.some((window) => minutes >= window.start && minutes < window.end);
 }
