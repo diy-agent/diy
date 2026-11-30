@@ -19,7 +19,7 @@ import { z } from 'zod';
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
-import { maxOutputTokensOf, modelOf } from './providers';
+import { effectiveModelKeyOf, maxOutputTokensOf, modelOf } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
 import type { TimingSink } from './llm-timing';
@@ -277,7 +277,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             attributes: {
                 turnId,
                 botId: options.bot.id,
-                modelKey: currentModelKey,
+                // 空 key = 用数据根的缺省模型：日志里要记**解析后的**那个，否则对不上「哪个模型慢」
+                modelKey: effectiveModelKeyOf(currentModelKey),
                 url: timing.url,
                 at: timing.at,
                 headersMs: timing.headersMs,
