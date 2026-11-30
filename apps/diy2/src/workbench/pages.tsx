@@ -35,6 +35,8 @@ import { area, definePage, defineView, type OpenedView, type PageDef, type ViewD
 import { BotProfilesView } from './BotProfilesView';
 import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf } from './settings';
 import { STATUS_PAGE } from './status';
+import { USAGE_PAGE } from './usage';
+import { UsageView } from './UsageView';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
 //
@@ -128,6 +130,17 @@ export const statusPage = definePage({
     type: STATUS_PAGE,
     title: '所有房间',
     center: area('rooms', { slot: 'center', title: '所有房间', size: 'fr', min: 480 }),
+});
+
+/**
+ * 「用量花费」页（##49）：单区域 —— 它只回答一件事「钱花在哪、多少」。
+ *
+ * 与 `diy2 usage summary` 同一份数（都读 `turn_settlements.cost`）；这里不做二次计算。
+ */
+export const usagePage = definePage({
+    type: USAGE_PAGE,
+    title: '用量花费',
+    center: area('usage', { slot: 'center', title: '用量花费', size: 'fr', min: 480 }),
 });
 
 /**
@@ -499,6 +512,13 @@ export const wbViews = [
         title: '所有房间',
         placement: { [STATUS_PAGE]: { area: 'rooms' } },
         render: () => <RoomStatusBoard />,
+    }),
+    // 用量花费（##49）：合计 + 四维分桶表；数据与 `diy2 usage summary` 同一份数
+    defineView({
+        id: 'usage',
+        title: '用量花费',
+        placement: { [USAGE_PAGE]: { area: 'usage' } },
+        render: () => <UsageView />,
     }),
     defineView({
         id: 'guide',
