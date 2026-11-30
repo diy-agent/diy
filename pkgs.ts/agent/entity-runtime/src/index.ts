@@ -165,3 +165,10 @@ export {
     type LegacySessionMigration,
     type SessionJournal,
 } from './session-journal';
+export {
+    usageSummary,
+    type UsageBucket,
+    type UsageGroup,
+    type UsageQuery,
+    type UsageSummary,
+} from './usage';

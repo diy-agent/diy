@@ -342,6 +342,25 @@ const ModelPatchInput = z.object({
         .optional(),
 });
 
+/**
+ * 用量花费（看板与 `diy2 usage` 命令共用同一份数）。
+ *
+ * 只读 `turn_settlements.cost`（金额在写库时按当时价算好了），**不重新计价** ——
+ * 否则看板与结算行会变成两份口径。`groupBy` 的四维：天（本地时区）/ 模型 / 房间 / bot。
+ */
+export const usageApi = RpcSchema.group({
+    children: {
+        summary: RpcSchema.unary({
+            input: {
+                from: z.number().int().nonnegative().optional(),
+                to: z.number().int().nonnegative().optional(),
+                groupBy: z.enum(['day', 'model', 'room', 'bot']).default('day'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const modelsApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
@@ -516,6 +535,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'jobs.kill': '停掉某个作业（整组）',
     // —— 其它 ——
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
+    'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     info: '这个实例是谁：端口 / 数据根 / 版本',
 };
@@ -531,6 +551,7 @@ export const diy2Api = RpcSchema.group({
         drafts: draftsApi,
         journal: journalApi,
         models: modelsApi,
+        usage: usageApi,
         units: unitsApi,
         links: linksApi,
         jobs: jobsApi,
