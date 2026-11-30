@@ -153,6 +153,46 @@ export type Author = {
 
 // ── 展示条目（UI 只消费这些）────────────────────────────────────
 
+/**
+ * 谁发出来的（事件信封）。
+ *
+ * **没有 `session` 也没有 `ui`**：前者是某个 bot 的运行机制（发出来的还是那个 bot），
+ * 后者是壳（点按钮的主体是人，用 `via` 表达）。剩下的 5 种都是真·产生者，互不重叠。
+ */
+export type EventSource =
+    | { kind: 'human'; id: string; label?: string; via?: 'ui' | 'api' | 'cli' }
+    | { kind: 'bot'; botId: string; label?: string }
+    | { kind: 'system'; id: string; label?: string }
+    | { kind: 'job'; jobId: string; botId?: string }
+    | { kind: 'plugin'; id: string; label?: string; version?: string };
+
+/**
+ * 谁读得到（2026-11-30 定形）：**一条阶梯 + 一条旁支**。
+ *
+ *   trace  没人 —— 只留档（会话日志 / 调试）
+ *   self   只有它自己 —— 它下一轮读得到，别人不知道
+ *   room   房间所有人 —— 别人也读得到
+ *   ui     只有人 —— 任何模型都读不到
+ *
+ * 判据只有一条：**谁需要据此改变行为**（不是「错了多严重」）。
+ */
+export type EventScope = 'trace' | 'self' | 'room' | 'ui';
+
+/**
+ * 叫醒谁 —— **与 `scope` 正交**：`scope` 管「谁读得到」，这一项只管「定向投递给谁」。
+ *
+ * `members` 永远是**最终送达名单**（落库事实）：成员会变，事后按当前成员重算等于改历史。
+ */
+export interface EventTarget {
+    /** 名单怎么来的：文本 `@` 解析出来 / 发送方直接给 */
+    how: 'mention' | 'explicit';
+    members: string[];
+    /** `how:'mention'` 时的正文原文 */
+    text?: string;
+    /** 一句为什么是这批（owner / 订阅 / 只给界面） */
+    reason?: string;
+}
+
 export type ItemStatus = 'pending' | 'streaming' | 'done' | 'failed';
 
 interface ItemBase {
@@ -167,6 +207,19 @@ interface ItemBase {
     at: number;
     status: ItemStatus;
     author?: Author;
+    /**
+     * 事件信封三字段（2026-11-30）：**谁发的 / 谁读得到 / 叫醒谁**。
+     *
+     * 为什么要显式给：以前「谁能读得到」写在消费方的 if 里（`toMessage` 遇到 notice 返回 null、
+     * 会话日志跳过 error），每加一种事件就要去改三处判断，改漏一处就是「数据在、看不见」或者
+     * 「模型读了不该读的」。把判断前移到发送方，读的人只认字段。
+     *
+     * 目前**可选**：老条目没有它们，读取侧走 `eventScopeOf()` / `eventTargetOf()` 的兼容派生
+     * （那份派生表就是今天隐式规则的显式版本）。生产侧补齐后，缺字段就该报错。
+     */
+    source?: EventSource;
+    scope?: EventScope;
+    target?: EventTarget;
 }
 
 /**
@@ -306,6 +359,40 @@ export type Item =
               facts?: ErrorFacts;
           };
       });
+
+// ── 事件信封的兼容派生（老条目没有字段时用）──────────────────
+
+/**
+ * 老条目没有 `scope` 时按**今天的行为**派生 —— 这份表就是隐式规则的显式版本。
+ *
+ * 注意它只服务「已有数据」：新条目必须自己写 `scope`，别拿这里兜底（否则又把判断藏回 type 分支）。
+ * `interrupted` 现在按实际行为派生为 `ui`（人看得见、模型读不到）；设计目标是 `self`，
+ * 那条改动得显式落字段（见 `docs/demo/2026-11-30-event-envelope.html`）。
+ */
+export function eventScopeOf(item: Item): EventScope {
+    if (item.scope !== undefined) return item.scope;
+    switch (item.type) {
+        case 'chat':
+            return 'room';
+        case 'tool':
+            return 'trace';
+        case 'error':
+            return 'ui';
+        case 'notice':
+            // 今天真正会 `session.post` 给某个 bot 的只有作业收口
+            return item.data.kind === 'job-done' ? 'self' : 'ui';
+    }
+}
+
+/** 老条目没有 `target` 时派生：只有 `job-done` 带得动「定向给谁」，其余一律不叫醒。 */
+export function eventTargetOf(item: Item): EventTarget {
+    if (item.target !== undefined) return item.target;
+    if (item.type === 'chat') return { how: 'mention', text: item.data.text, members: [] };
+    if (item.type === 'notice' && item.data.kind === 'job-done' && item.data.botId !== undefined) {
+        return { how: 'explicit', members: [item.data.botId], reason: 'owner' };
+    }
+    return { how: 'explicit', members: [] };
+}
 
 // ── 工具输出的库外引用（2026-11-28）──────────────────────────
 
