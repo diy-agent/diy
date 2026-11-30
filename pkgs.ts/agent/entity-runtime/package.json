@@ -43,6 +43,7 @@
     "@diy-agent/skills": "*",
     "@diy-agent/time": "*",
     "@diy-agent/tools": "*",
+    "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/api-logs": "^0.223.0",
     "ai": "^7.0.173",
     "zod": "^4.2.0"

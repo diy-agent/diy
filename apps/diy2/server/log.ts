@@ -67,6 +67,8 @@ function clip(value: unknown): string {
 export interface AppLog {
     /** 取一个固定来源的句柄（进程内可反复取，OTel 按 name 复用 logger） */
     open(source: string): ChildLogger;
+    /** 把缓冲里的记录立刻落盘（测试 / 「崩溃前先保存现场」用；正常退出用 shutdown） */
+    flush(): Promise<void>;
     /** 退出前 flush（BatchLogRecordProcessor 有缓冲） */
     shutdown(): Promise<void>;
 }
@@ -99,6 +101,7 @@ export function installAppLog(opts: { home: string; level?: string | undefined }
     logs.setGlobalLoggerProvider(provider);
     return {
         open: (source: string) => child(`diy2:${source}`, provider),
+        flush: () => provider.forceFlush(),
         shutdown: () => provider.shutdown(),
     };
 }
