@@ -618,7 +618,6 @@ function newRole(input: {
         name: input.name,
         color: input.color ?? COLORS[roles.length % COLORS.length]!,
         instructions: input.instructions ?? '',
-        primary: input.primary ?? existing.every((entry) => !entry.primary),
         // 空串 / null 都存 null：列里只存人选过的，缺省在发送时现算（见 persistedDefaultModelKey）
         modelKey: input.modelKey === undefined || input.modelKey === '' ? null : input.modelKey,
         reasoningEffort:
@@ -640,7 +639,7 @@ function newRole(input: {
  */
 function membersOf(roomId: string, type: string): RoomMember[] {
     const own = store.listBots().find((bot) => bot.domainId === roomId);
-    if (own !== undefined) return [{ botId: own.id, profileId: own.profileId, primary: true }];
+    if (own !== undefined) return [{ botId: own.id, profileId: own.profileId }];
     return membersOfType(store.listBotProfiles(), type);
 }
 
@@ -668,7 +667,6 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
         return (
             other !== undefined &&
             member.botId === other.botId &&
-            member.primary === other.primary &&
             member.profileId === other.profileId
         );
     });

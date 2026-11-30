@@ -3,7 +3,8 @@
 // 为什么要单独钉这几条：成员不再是「房间表里存的一行」，而是每次从角色表算出来的。
 // 算错了不会报错，只会表现成「默认应答换人了」「@ 补全选不中」—— 排起来极费劲。
 // 三条硬要求：
-//   1. primary 永远排在第一位（`primaryMemberOf` 兜底取第一个成员 = 默认应答）
+//   1. 一个房间只有自己的那个 bot（`answeringMemberOf` = 房间唯一成员）
+//      —— 2026-11-30 删了 primary_flag，不再有「主 / 次」
 //   2. 其余按建得早的在前，**同 createdAt 也不能抖动**（用 id 兜底，别依赖 Map/DB 顺序）
 //   3. 只出本类型的角色（project 房间不该看见 task 的席位）
 
@@ -18,7 +19,6 @@ function role(overrides: Partial<BotProfile> & { id: string }): BotProfile {
         name: overrides.id,
         color: '#000',
         instructions: '',
-        primary: false,
         modelKey: null,
         reasoningEffort: null,
         createdAt: 0,
@@ -35,15 +35,16 @@ describe('membersOfType（角色 → 成员名单）', () => {
         expect(membersOfType(roles, 'stock')).toEqual([]);
     });
 
-    it('单聊：只返回该类型的主 bot 一个（哪怕它建得最晚）', () => {
+    it('单聊：只返回该类型建得最早的那个 bot（primary_flag 已删，没有主/次）', () => {
         const roles = [
             role({ id: 'late', createdAt: 300 }),
-            role({ id: 'primary', createdAt: 200, primary: true }),
+            role({ id: 'middle', createdAt: 200 }),
             role({ id: 'early', createdAt: 100 }),
         ];
-        expect(membersOfType(roles, 'project')).toEqual([{ botId: 'primary', primary: true }]);
-        // 同类型的其它角色**不再**跟着进房间（2026-11-27 用户：房间只留主 bot）
-        expect(membersOfType(roles, 'project').map((member) => member.botId)).not.toContain('early');
+        // 模板 = 同类型建得最早的那个（2026-11-30 起不再看 primary_flag）
+        expect(membersOfType(roles, 'project')).toEqual([{ botId: 'early', profileId: 'early' }]);
+        // 同类型的其它角色**不再**跟着进房间
+        expect(membersOfType(roles, 'project').map((member) => member.botId)).not.toContain('middle');
         expect(membersOfType(roles, 'project').map((member) => member.botId)).not.toContain('late');
     });
 

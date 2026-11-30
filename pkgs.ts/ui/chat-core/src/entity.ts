@@ -3,12 +3,12 @@
 // 词表：Room 是容器（项目/任务/股票…都行）；Bot 是身份；RoomMember 是它在这个房间里的绑定；
 // BotSession 是 bot 在某个 room 里的那条原生对话（后端概念，前端不需要）。
 
-import { botIdsOf, botsOf as botsInRoom, primaryMemberOf } from '@diy-agent/protocol';
+import { answeringMemberOf, botIdsOf, botsOf as botsInRoom } from '@diy-agent/protocol';
 import type { Bot, Room } from './types';
 
-/** 默认应答的 bot：没有 @ 时只有它说话 */
-export function primaryBotOf(room: Room, bots: Record<string, Bot>): Bot | undefined {
-    const member = primaryMemberOf(room);
+/** 默认应答的 bot：没有 @ 时只有它说话（= 房间里唯一的那个 bot） */
+export function answeringBotOf(room: Room, bots: Record<string, Bot>): Bot | undefined {
+    const member = answeringMemberOf(room);
     return member === undefined ? undefined : bots[member.botId];
 }
 

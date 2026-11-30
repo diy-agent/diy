@@ -8,23 +8,24 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'bot-id-semantics': '469334b7812545df', /* 029-bot-id-semantics.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
-    'bots-table': 'bd49b21ea08711a2', /* 028-bots-table.ts */
+    'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
     'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
     'delivery-text': '24364cd872d248a9', /* 026-delivery-text.ts */
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
+    'drop-primary-and-persona-ref': 'c4346d505be65721', /* 031-drop-primary-and-persona-ref.ts */
     'drop-profile-domain': '81005c353c0bf5a1', /* 030-drop-profile-domain.ts */
     'drop-unit-deps': 'a97cc4421d67ad3e', /* 012-drop-unit-deps.ts */
     'drop-unit-step': '383e1b26dabdd330', /* 019-drop-unit-step.ts */
-    'entity-bots-to-room-members': 'a9227911adc43f70', /* 004-entity-bots.ts */
+    'entity-bots-to-room-members': 'aa45d26a87b4c0cf', /* 004-entity-bots.ts */
     'fold-bots': 'c2da4d530e84a40c', /* 014-fold-bots.ts */
     'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */
     'legacy-journal': '7d3603fb5ed0f719', /* 015-legacy-journal.ts */
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
     'offload-tool-outputs': '351bacd7c29e61ca', /* 021-offload-tool-outputs.ts */
-    'prune-room-members': '9437232aa7db0000', /* 017-prune-room-members.ts */
+    'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */

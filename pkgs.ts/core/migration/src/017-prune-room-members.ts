@@ -32,7 +32,11 @@ export const migration: Migration = {
         return row.n === 0;
     },
     up: (rt) => {
-        // 每个房间只留一行：primary_flag 优先，其次 position 最靠前的
+        // 每个房间只留一行：primary_flag 优先（老库有这列时），其次 position 最靠前的。
+        // 2026-11-30 删了 primary_flag：新库建表就没有它，这里必须按列存在与否选排序键。
+        const orderBy = rt.columns('room_members').has('primary_flag')
+            ? 'primary_flag DESC, position ASC, rowid ASC'
+            : 'position ASC, rowid ASC';
         rt.db.exec(`
             DELETE FROM room_members
             WHERE rowid NOT IN (
@@ -40,7 +44,7 @@ export const migration: Migration = {
                     SELECT rowid,
                            ROW_NUMBER() OVER (
                                PARTITION BY entity_id
-                               ORDER BY primary_flag DESC, position ASC, rowid ASC
+                               ORDER BY ${orderBy}
                            ) AS rn
                     FROM room_members
                 ) WHERE rn = 1

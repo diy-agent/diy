@@ -37,8 +37,6 @@ export interface RoomMember {
     modelKey?: string;
     /** 本房间覆盖的人格；缺省用 bot 自己的 */
     persona?: string;
-    /** 默认应答（每个房间至多一个；没有 @ 时只有它说话） */
-    primary?: boolean;
 }
 
 /**
@@ -79,17 +77,12 @@ export interface BotProfile {
     color: string;
     /** 人格段（原 persona）：拼进系统提示词；空 = 只有类型通用部分 */
     instructions: string;
-    /** 该类型的默认应答（每类型至多一个，库里用唯一索引钉住） */
-    primary: boolean;
     /** 模型限定名 `providerId/modelId`；null = 继承房间 → 全局默认 */
     modelKey: string | null;
     /** 推理强度（provider 支持的枚举值）；null = 用模型/服务商缺省 */
     reasoningEffort: string | null;
     createdAt: number;
     updatedAt: number;
-    /** per-task bot 的 domain 归属：project / task / 任意自定义；null = type 级角色（模板） */
-    /** 人设代码贡献点；null = 用 instructions 文本 */
-    personaRef?: string | null;
 }
 
 /**
