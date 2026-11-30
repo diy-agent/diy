@@ -40,11 +40,11 @@
 //    调用点唯一：`core/flow.ts` 的 `translateArtifact`（见那里的立场：无产物 ⇒ null，坏 ⇒ 抛）。
 
 import { exec } from 'node:child_process';
-import { createRegistry, type ActionResult, type GuardResult, type PluginContext, type PluginRegistry, type RenderPlugin, type View } from '@diy-agent/flow';
+import { createRegistry, type ActionResult, type GuardResult, type PluginContext, type PluginRegistry, type RenderPlugin, type View } from '@diy-agent/flow-backup';
 // ⚠️ `ViewData<'…'>` 就是「这个 renderer 要吃的 data 形状」（真源 = `@diy-agent/flow` 的 `view.ts`，##318）。
 //    下面每个插件都用它给 payload 站岗：**插件产出**与**渲染器消费**因此由 `tsc` 对齐 ——
 //    ##337 review1 P2-A 正是这条缝（声明 `doc`、却把裸文本当 `DocData`），当时没有任何一道机器判据管它。
-import type { DiffData, DocData, TableData } from '@diy-agent/flow';
+import type { DiffData, DocData, TableData } from '@diy-agent/flow-backup';
 
 // ═══════════════════════════════════════════════════════════════
 // render 槽：raw → 引擎通用渲染器（纯函数，不碰外部世界）

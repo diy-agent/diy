@@ -440,8 +440,8 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/flow": {
-      "name": "@diy-agent/flow",
+    "pkgs.ts/flow_backup": {
+      "name": "@diy-agent/flow-backup",
       "version": "0.1.0",
       "dependencies": {
         "@diy-agent/talk": "*",
@@ -792,7 +792,7 @@
 
     "@diy-agent/facts": ["@diy-agent/facts@workspace:pkgs.ts/core/facts"],
 
-    "@diy-agent/flow": ["@diy-agent/flow@workspace:pkgs.ts/flow"],
+    "@diy-agent/flow-backup": ["@diy-agent/flow-backup@workspace:pkgs.ts/flow_backup"],
 
     "@diy-agent/hub": ["@diy-agent/hub@workspace:pkgs.ts/remote/hub"],
 
