@@ -1307,6 +1307,7 @@ export class RoomActor {
                     ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
                     ...(result.endedAt === undefined ? {} : { endedAt: result.endedAt }),
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
+                    ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
                 });
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
@@ -1320,6 +1321,7 @@ export class RoomActor {
                     ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
                     endedAt: result.endedAt ?? Date.now(),
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
+                    ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),
                     reason: result.endReason,
                 });

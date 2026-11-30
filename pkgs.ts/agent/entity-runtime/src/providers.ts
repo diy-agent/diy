@@ -29,6 +29,7 @@ import {
     loadCatalog,
     readAccountValue,
     readDefaultModel,
+    type ModelCatalogCost,
     type ModelCatalogEntry,
 } from '@diy-agent/model-catalog';
 import type { ModelCatalogModel, ModelCatalogProvider, ModelCostView } from '@diy-agent/protocol';
@@ -185,6 +186,30 @@ function catalogEntry(key: ParsedModelKey, env: NodeJS.ProcessEnv): ModelCatalog
     const home = modelHome(env);
     if (home === undefined) return undefined;
     return loadCatalog(home, { env }).find((entry) => entry.providerId === key.provider && entry.modelId === key.model);
+}
+
+/**
+ * 这个模型在目录里的价目（算钱用）。
+ *
+ * 为什么不从 catalog 直接取：价目只是**一半** —— 另一半是模型族自己的计价规则（DeepSeek 峰谷），
+ * 而双者已经一起住 `@diy-agent/llm-provider/cost`。这里只把「模型键 → 价目」这一跳接上，
+ * 算钱一律走 `costOf`，不让调用方自己乘除 1e6。
+ *
+ * 找不到模型 / 没配价目 ⇒ `undefined`（调用方不写 0，那是「免费」的意思）。
+ */
+export function modelRatesOf(
+    modelKey: string,
+    env: NodeJS.ProcessEnv = process.env,
+): { providerId: string; modelId: string; cost?: ModelCatalogCost } | undefined {
+    const key = maybeParseModelKey(modelKey);
+    if (key === undefined) return undefined;
+    const entry = catalogEntry(key, env);
+    if (entry === undefined) return undefined;
+    return {
+        providerId: entry.providerId,
+        modelId: entry.modelId,
+        ...(entry.cost === undefined ? {} : { cost: entry.cost }),
+    };
 }
 
 /**

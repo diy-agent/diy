@@ -53,6 +53,12 @@ export interface TurnFacts {
     endedAt?: number;
     /** 本轮实测用量（上游报的；没有 = 没拿到，不要用 0 充数） */
     usage?: TurnUsage;
+    /**
+     * 本轮花费（USD；服务端算好就落盘）。
+     *
+     * 缺省 = 模型无价目 / 没报用量 —— 显示「—」，不显示 $0。
+     */
+    cost?: number;
     /** 本轮工具调用数（缺省 = 一次也没调） */
     toolCalls?: number;
     /** 这一轮为什么结束（运行中为 undefined，页脚 / 结算行靠它换档） */

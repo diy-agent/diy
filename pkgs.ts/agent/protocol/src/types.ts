@@ -546,6 +546,8 @@ export type StreamEvent =
           endedAt?: number;
           /** 本轮实测用量（模型给的，不是估算）：结算行写 tokens 用它 */
           usage?: TurnUsage;
+          /** 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0） */
+          cost?: number;
           /** 本轮发起的工具调用数（结算行的「N 次工具」；缺省 = 这一轮没调工具） */
           toolCalls?: number;
       }
@@ -683,6 +685,14 @@ export interface TurnFact {
     endedAt: number;
     /** 本轮实测用量（上游报的；缺省 = 没拿到，不要用 0 充数） */
     usage?: { inputTokens: number; outputTokens: number };
+    /**
+     * 本轮花费（USD，算好就落盘）。
+     *
+     * 为什么存金额而不是只存「模型 + 用量」事后重算：改一次价目，历史账全变 ——
+     * 用户看到「上周这轮花了 3 分」今天就变成 5 分，这种数没人敢用来做决定。
+     * 缺省 = 模型无价目 / 没报用量（不写 0）。
+     */
+    cost?: number;
     /** 本轮工具调用数（与 reason.toolCalls 同值；缺省 = 没报） */
     toolCalls?: number;
     /**

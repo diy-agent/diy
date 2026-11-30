@@ -125,6 +125,8 @@ export function settleFactsOf(
               startedAt?: number;
               endedAt?: number;
               usage?: { inputTokens: number; outputTokens: number };
+              /** 本轮花费（USD）；缺失 = 模型无价目 / 没报用量，不写 $0 */
+              cost?: number;
               toolCalls?: number;
               reason?: TurnEndReason;
           }
@@ -139,11 +141,29 @@ export function settleFactsOf(
         // 全 0 视为没报（有的网关 steps 里不报 usage）：别写「0 tokens」冒充事实
         if (total > 0) facts.push(`${tokenText(total)} tokens`);
     }
+    // 钱紧跟 tokens：两个数说的是同一件事（这一轮用了多少），分开看会对不上
+    if (turn.cost !== undefined) facts.push(moneyText(turn.cost));
     const steps = turn.reason?.steps;
     if (steps !== undefined && steps > 0) facts.push(`${steps} 步`);
     const calls = turn.toolCalls ?? turn.reason?.toolCalls;
     if (calls !== undefined && calls > 0) facts.push(`${calls} 次工具`);
     return facts;
+}
+
+/**
+ * 金额文本（USD，models.dev 原生币种，不换汇）。
+ *
+ * 按量级换档（结算行只有一格宽）：
+ *   `$0` / `<$0.0001` / `$0.0031` / `$0.031` / `$1.23`
+ * 小于 1/10000 美元写「<$0.0001」而不是「$0.0000」—— 后者看起来像免费，其实是「有花费但太小」。
+ */
+export function moneyText(cost: number): string {
+    if (!Number.isFinite(cost) || cost < 0) return '—';
+    if (cost === 0) return '$0';
+    if (cost < 0.0001) return '<$0.0001';
+    if (cost < 0.01) return `$${cost.toFixed(4)}`;
+    if (cost < 1) return `$${cost.toFixed(3)}`;
+    return `$${cost.toFixed(2)}`;
 }
 
 /** `980` / `12.4k` / `1.2M` —— 结算行只有一格宽，五位以上数字读起来没意义 */

@@ -96,6 +96,8 @@ export interface TurnFactRow {
     endedAt: number;
     /** 本轮实测用量（缺省 = 没拿到） */
     usage?: TokenUsage;
+    /** 本轮花费（USD；缺省 = 模型无价目 / 没报用量，不写 0） */
+    cost?: number;
     /** 本轮工具调用数（缺省 = 没报） */
     toolCalls?: number;
     /**
@@ -1074,6 +1076,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             started_at INTEGER,
             ended_at INTEGER NOT NULL,
             usage TEXT,
+            cost REAL,
             tool_calls INTEGER,
             reason TEXT,
             PRIMARY KEY (entity_id, turn_id, bot_id)
@@ -2517,11 +2520,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveTurnFact(roomId: string, fact: TurnFactRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turn_facts (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, tool_calls, reason) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?) ' +
+                'INSERT INTO turn_facts (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, tool_calls, reason) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
-                    'tool_calls=excluded.tool_calls, reason=excluded.reason',
+                    'cost=excluded.cost, tool_calls=excluded.tool_calls, reason=excluded.reason',
             ).run(
                 roomId,
                 fact.turnId,
@@ -2530,6 +2533,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 fact.startedAt ?? null,
                 fact.endedAt,
                 fact.usage === undefined ? null : JSON.stringify(fact.usage),
+                fact.cost ?? null,
                 fact.toolCalls ?? null,
                 fact.reason === undefined ? null : JSON.stringify(fact.reason),
             );
@@ -2537,7 +2541,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         turnFacts(roomId: string): TurnFactRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, tool_calls, reason FROM turn_facts WHERE entity_id = ? ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, tool_calls, reason FROM turn_facts WHERE entity_id = ? ORDER BY turn ASC',
                 )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
@@ -2547,6 +2551,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ...(row['started_at'] === null ? {} : { startedAt: Number(row['started_at']) }),
                 endedAt: Number(row['ended_at']),
                 ...(row['usage'] === null ? {} : { usage: JSON.parse(String(row['usage'])) as TokenUsage }),
+                ...(row['cost'] === null ? {} : { cost: Number(row['cost']) }),
                 ...(row['tool_calls'] === null ? {} : { toolCalls: Number(row['tool_calls']) }),
                 ...(row['reason'] === null ? {} : { reason: JSON.parse(String(row['reason'])) as unknown }),
             }));

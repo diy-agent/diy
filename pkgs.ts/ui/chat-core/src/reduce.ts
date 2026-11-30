@@ -178,6 +178,7 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                         ...(event.startedAt === undefined ? {} : { startedAt: event.startedAt }),
                         ...(event.endedAt === undefined ? {} : { endedAt: event.endedAt }),
                         ...(event.usage === undefined ? {} : { usage: event.usage }),
+                        ...(event.cost === undefined ? {} : { cost: event.cost }),
                         ...(event.toolCalls === undefined ? {} : { toolCalls: event.toolCalls }),
                         reason: event.reason,
                     },
@@ -244,6 +245,7 @@ export function fromSnapshot(snapshot: {
         startedAt?: number;
         endedAt: number;
         usage?: TurnFacts['usage'];
+        cost?: number;
         toolCalls?: number;
         reason?: TurnFacts['reason'];
     }>;
@@ -300,6 +302,7 @@ export function fromSnapshot(snapshot: {
                         ...(fact.startedAt === undefined ? {} : { startedAt: fact.startedAt }),
                         endedAt: fact.endedAt,
                         ...(fact.usage === undefined ? {} : { usage: fact.usage }),
+                        ...(fact.cost === undefined ? {} : { cost: fact.cost }),
                         ...(fact.toolCalls === undefined ? {} : { toolCalls: fact.toolCalls }),
                         ...(fact.reason === undefined ? {} : { reason: fact.reason }),
                     } satisfies TurnFacts,
