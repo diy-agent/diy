@@ -10,6 +10,10 @@
 //   · **不存请求体**（里面有用户的原话与工具输出，属于会话数据，不该抄第二份）；
 //   · **写失败不影响这一轮**（诊断是旁路）；
 //   · **有上限**（`MAX_CASES` = 200 份，按写入时间淘汰最旧的）。
+//
+// 怎么把这里留的东西**演一遍**：dev 仓 `./sha.sh chaos import <home>/cases` 会把它转成可重放的
+// chaos case（`replay` 脱网重放），有损的地方（帧边界已丢、只有开头一截）逐条打印 ——
+// 见 dev 仓 `pkgs/dev-chaos-core/README.md` 的「从产品 case 重放」。
 
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
