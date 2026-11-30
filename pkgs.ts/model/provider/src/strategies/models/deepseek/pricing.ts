@@ -10,14 +10,16 @@
 //   · 峰时段 = 谷价 × 2（不是另一套价目，别把峰价抄进配置文件）；
 //   · 峰段判定按 **UTC**：01:00–04:00 与 06:00–10:00，周一至周五，且不是中国法定假日。
 //
-// 为什么是模型策略而不是 provider 策略：同一模型在多家售卖（deepseek 直连 / 网关）价目
-// 可以不同，但「峰谷翻倍」是 DeepSeek 这家模型族的计费规则，按模型身份认领。
-//
-// 假日表：`holidays.generated.ts`（由 `scripts/gen-holidays.mts` 从 chinese-days 生成）。
-// 只吃「法定假日」，不吃调休补班 —— 官方口径是 Monday through Friday，补班的周六仍是 off-peak。
+// 假日数据：**运行时读 `chinese-days`**（2026-11-30 裁），不再生成随仓库走的产物 ——
+// 排班每年更新，产物的价值就是要有人记得重跑；现查至少不会比包内数据更旧。
+// 只吃「法定假日」，不吃调休补班：官方口径是 Monday through Friday，补班的周六仍是 off-peak。
 
-import { CN_HOLIDAYS, HOLIDAYS_COVERAGE } from './holidays.generated.js';
-import type { ModelPricingStrategy, PricingMultiplier } from '../../types.js';
+// 默认导入，**不要写 `import { isHoliday }`**：它是 UMD/CJS 包，Node 的 ESM 静态分析认不出
+// 命名导出（2026-11-30 实测：直接跑 dev 报 "does not provide an export named 'isHoliday'"，
+// 而 vitest 因为走 vite 的 interop 反而看不出这个问题）。
+import chineseDays from 'chinese-days';
+
+import type { ModelPricingStrategy, PricingMultiplier } from '../types.js';
 
 /** 峰段（UTC 分钟，闭开区间 `[start, end)`） */
 const PEAK_MINUTES: readonly { readonly start: number; readonly end: number }[] = [
@@ -25,18 +27,19 @@ const PEAK_MINUTES: readonly { readonly start: number; readonly end: number }[] 
     { start: 6 * 60, end: 10 * 60 },
 ];
 
-/** 假日表覆盖区间（超出只按工作日判断，不猜假日） */
-const COVERAGE_START = HOLIDAYS_COVERAGE.from;
-const COVERAGE_END = HOLIDAYS_COVERAGE.to;
-
+/**
+ * 这一时刻是不是峰段。
+ *
+ * 顺序有意：周末 → 假日 → 时段。周末先判掉（官方口径 Mon–Fri），顺带绕开
+ * `isHoliday` 把周末也算假日的语义差异；`isHoliday` 只用来认**法定假日**。
+ *
+ * 数据覆盖之外的日期：`isHoliday` 返回 false（不猜），只按工作日 + 时段判 ——
+ * 宁可把未来的假日按峰价算（多算可解释），也不要拿一份过期的假日表静默少算。
+ */
 function isPeak(at: Date): boolean {
-    // 周末整日 off-peak
     const day = at.getUTCDay();
     if (day === 0 || day === 6) return false;
-    // 中国法定假日整日 off-peak（只查覆盖范围内的日期；ISO 日期字符串可直接比较）
-    const date = at.toISOString().slice(0, 10);
-    if (date >= COVERAGE_START && date <= COVERAGE_END && CN_HOLIDAYS.has(date)) return false;
-    // 峰段（UTC）
+    if (chineseDays.isHoliday(at)) return false;
     const minutes = at.getUTCHours() * 60 + at.getUTCMinutes();
     return PEAK_MINUTES.some((window) => minutes >= window.start && minutes < window.end);
 }
@@ -48,3 +51,6 @@ export const deepseekPricing: ModelPricingStrategy = {
     multiplierAt: (at): PricingMultiplier =>
         isPeak(at) ? { factor: 2, label: 'peak' } : { factor: 1, label: 'off-peak' },
 };
+
+/** 判峰谷的纯函数口径（测试与「这个时刻算峰吗」的排查口） */
+export { isPeak };

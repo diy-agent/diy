@@ -243,6 +243,36 @@ describe('结算行（轮次最下面那行）', () => {
         expect(facts).toEqual(['1s']);
     });
 
+    it('金额紧跟 tokens；「未定价」与「没记过」分开说', () => {
+        const priced = settleFactsOf({
+            startedAt: 1_000,
+            endedAt: 2_000,
+            usage: { inputTokens: 12_000, outputTokens: 400 },
+            cost: 0.0042,
+            reason: { type: 'completed' },
+        });
+        expect(priced).toEqual(['1s', '12.4k tokens', '$0.0042']);
+
+        // 有计价快照但没价目 ⇒ 「未定价」（不能沉默：沉默会被读成免费）
+        const unpriced = settleFactsOf({
+            startedAt: 1_000,
+            endedAt: 2_000,
+            usage: { inputTokens: 12_000, outputTokens: 400 },
+            pricing: { factor: 1 },
+            reason: { type: 'completed' },
+        });
+        expect(unpriced).toEqual(['1s', '12.4k tokens', '未定价']);
+
+        // 老数据：连快照都没有 ⇒ 什么都不说（当时确实没记，不能凭空断言未定价）
+        const legacy = settleFactsOf({
+            startedAt: 1_000,
+            endedAt: 2_000,
+            usage: { inputTokens: 12_000, outputTokens: 400 },
+            reason: { type: 'completed' },
+        });
+        expect(legacy).toEqual(['1s', '12.4k tokens']);
+    });
+
     it('工具次数既可在 turn 上也可在 reason 上（老数据），不要写两遍', () => {
         const facts = settleFactsOf({
             startedAt: 1_000,

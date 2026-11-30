@@ -151,11 +151,11 @@ describe('轮次时刻（消息头 + 结算行读它）', () => {
         expect(state.turns).toEqual({});
     });
 
-    it('已收的轮：turnFacts 铺成 turns（刷新后结算行靠它，以前这里整行为空）', () => {
+    it('已收的轮：turnSettlements 铺成 turns（刷新后结算行靠它，以前这里整行为空）', () => {
         const state = fromSnapshot({
             items: [item()],
             deliveries: [],
-            turnFacts: [
+            turnSettlements: [
                 {
                     botId: 'b1',
                     turnId: 't1',
@@ -175,12 +175,12 @@ describe('轮次时刻（消息头 + 结算行读它）', () => {
         expect(facts?.reason?.steps).toBe(3);
     });
 
-    it('同一轮既在 turnFacts 又在 runningTurns：以 runningTurns 为准（在跑的那轮）', () => {
+    it('同一轮既在 turnSettlements 又在 runningTurns：以 runningTurns 为准（在跑的那轮）', () => {
         const state = fromSnapshot({
             items: [item()],
             deliveries: [],
             runningTurns: [{ botId: 'b1', turnId: 't1', startedAt: 1_700_000_500_000 }],
-            turnFacts: [{ botId: 'b1', turnId: 't1', turn: 1, startedAt: 1_700_000_000_000, endedAt: 1_700_000_100_000 }],
+            turnSettlements: [{ botId: 'b1', turnId: 't1', turn: 1, startedAt: 1_700_000_000_000, endedAt: 1_700_000_100_000 }],
         });
         // 开始时刻用新值
         expect(state.turns['t1\u0000b1']?.startedAt).toBe(1_700_000_500_000);

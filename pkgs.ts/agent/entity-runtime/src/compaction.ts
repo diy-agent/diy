@@ -55,6 +55,15 @@ export interface TranscriptEntry {
 export interface TokenUsage {
     inputTokens: number;
     outputTokens: number;
+    /**
+     * 缓存读（命中）tokens；缺省 = 上游没报。
+     *
+     * `inputTokens` **已含**它（上游口径），两个桶只作拆分说明，不要相加成总输入。
+     * 缺省不能当 0：计价侧看到 0 会按「零缓存命中」收全价，实际只是上游没说。
+     */
+    cacheReadTokens?: number;
+    /** 缓存写 tokens；缺省 = 上游没报（同上，不可测） */
+    cacheWriteTokens?: number;
 }
 
 export interface CompactionBudget {

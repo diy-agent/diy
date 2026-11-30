@@ -27,6 +27,7 @@ export type {
     Snapshot,
     StreamEvent,
     TurnEndReason,
+    TurnPricing,
     TurnUsage,
     ToolOutputRef,
 } from '@diy-agent/protocol';

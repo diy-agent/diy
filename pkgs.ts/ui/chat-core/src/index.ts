@@ -27,13 +27,22 @@ export {
     type BotProgress,
 } from './progress';
 export { ConversationStore, type ConversationModel } from './store';
-export { endFooterOf, settleFactsOf, tokenText, turnSettleOf, type EndFooter, type TurnSettle } from './end-footer';
+export {
+    endFooterOf,
+    moneyText,
+    settleFactsOf,
+    tokenText,
+    turnSettleOf,
+    type EndFooter,
+    type TurnSettle,
+} from './end-footer';
+export { sessionCostOf, type SessionCost } from './cost';
 export {
     buildTimeline,
     type TimelineDelivery,
     type TimelineEntry,
     type TimelinePart,
-    type TurnFacts,
+    type TurnSettlement,
 } from './timeline';
 export {
     DEFAULT_CAPABILITIES,

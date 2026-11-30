@@ -13,7 +13,7 @@ import {
     type Item,
     type TimelineEntry,
     type TurnEndReason,
-    type TurnFacts,
+    type TurnSettlement,
 } from '@diy-agent/chat-core';
 import {
     ROOM_SCENARIOS,
@@ -72,8 +72,8 @@ function ToolRow({ part }: { part: Extract<TimelineEntry['parts'][number], { kin
     );
 }
 
-/** lab 页只有「为什么停」，没有时刻 / 用量：包成 TurnFacts 的形状交给同一个 buildTimeline */
-function turnsOf(reasons: Record<string, TurnEndReason> | undefined): { turns?: Record<string, TurnFacts> } {
+/** lab 页只有「为什么停」，没有时刻 / 用量：包成 TurnSettlement 的形状交给同一个 buildTimeline */
+function turnsOf(reasons: Record<string, TurnEndReason> | undefined): { turns?: Record<string, TurnSettlement> } {
     if (reasons === undefined) return {};
     return { turns: Object.fromEntries(Object.entries(reasons).map(([key, reason]) => [key, { reason }])) };
 }

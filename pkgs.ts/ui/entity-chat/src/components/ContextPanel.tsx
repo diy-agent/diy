@@ -9,7 +9,14 @@
 import { Gauge, Scissors } from 'lucide-react';
 import * as React from 'react';
 
-import type { CompactEventInfo, CompactionProgress, Room, SessionInfo } from '@diy-agent/chat-core';
+import {
+    moneyText,
+    sessionCostOf,
+    type CompactEventInfo,
+    type CompactionProgress,
+    type Room,
+    type SessionInfo,
+} from '@diy-agent/chat-core';
 
 import { Button, Input, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
@@ -179,6 +186,15 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const conversation = conversationOf(room.id);
     const conv = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     const compactions = Object.values(conv.compactions);
+    /**
+     * 本房间累计花费（USD，models.dev 原生价、不换汇）。
+     *
+     * 只累加**落过金额**的轮：模型无价目 / 老数据（cost 列上线前）的轮不计，也不当 0 ——
+     * 把不知道的当成 0 会让总额静默少算，而少算的钱是没人会来纠正的。
+     */
+    // 与输入框底栏的 CostChip 同一份实现（chat-core 的 sessionCostOf）：两处各算一遍
+    // 就会出现「底栏 $0.01、面板 $0.0099」这种差，差的是四舍五入、坏的是信任
+    const sessionCost = sessionCostOf(conv.turns);
     const runningBy = (botId: string): CompactionProgress | undefined =>
         compactions.find((entry) => entry.botId === botId && entry.state === 'running');
     const runningCount = compactions.filter((entry) => entry.state === 'running').length;
@@ -276,6 +292,16 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                     >
                         全部压缩
                     </Button>
+                </div>
+
+                <div className="flex items-center gap-1.5 border-t px-3 py-1.5 text-xs text-muted-foreground">
+                    <span>累计花费</span>
+                    <span className="font-medium tabular-nums text-foreground">
+                        {sessionCost.pricedTurns === 0 ? (sessionCost.unknown ? '未定价' : '—') : moneyText(sessionCost.total)}
+                    </span>
+                    <span>
+                        · {sessionCost.pricedTurns} 轮有价（USD，不换汇）
+                    </span>
                 </div>
 
                 <div className="flex items-center gap-1.5 border-t px-3 py-1.5 text-xs text-muted-foreground">
