@@ -18,7 +18,8 @@ import type { UnitItem } from '@diy-agent/chat-transport-rpc';
 import { roomTitle, type Room } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
-import { UnitNeedDetail, kindLabel } from './UnitNeedDetail';
+import { ArtifactRow } from './ArtifactRow';
+import { UnitNeedDetail } from './UnitNeedDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
 import { useUnitText } from '../useUnitText';
@@ -232,25 +233,7 @@ export function UnitBoardView({
                         任务级产物 {roomArtifacts.length} 条（整个任务共用；需求自己的产物在它详情里）
                     </div>
                     {roomArtifacts.map((artifact) => (
-                        <div key={artifact.id} className="flex items-baseline gap-1.5">
-                            <span className="w-8 shrink-0 text-[10px] text-muted-foreground">
-                                {kindLabel(artifact.kind)}
-                            </span>
-                            <a
-                                href={artifact.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                title={artifact.url}
-                                className={`min-w-0 flex-1 truncate text-[11px] hover:underline ${
-                                    artifact.status === 'gone' ? 'text-muted-foreground line-through' : 'text-sky-600'
-                                }`}
-                            >
-                                {artifact.label === '' ? artifact.url : artifact.label}
-                            </a>
-                            {artifact.status === 'gone' && (
-                                <span className="shrink-0 text-[10px] text-muted-foreground">已失效</span>
-                            )}
-                        </div>
+                        <ArtifactRow key={artifact.id} artifact={artifact} />
                     ))}
                 </div>
             )}
