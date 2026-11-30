@@ -31,6 +31,7 @@
 #   ./scripts/seed-run-home.sh              # 扫 run/*/* 填充
 #   ./scripts/seed-run-home.sh --defaults   # 扫 + 建出 run/<app>/lab（sync 用）
 #   ./scripts/seed-run-home.sh --force      # 强制覆盖
+#   ./scripts/seed-run-home.sh --src ~/.diy2 run/diy2/lab   # 显式指定配置源
 #   ./scripts/seed-run-home.sh run/diy2/lab # 只填指定数据根
 set -euo pipefail
 
@@ -40,16 +41,10 @@ if [[ -z "$ROOT_DIR" ]]; then
 fi
 cd "$ROOT_DIR"
 
-# 设备根：diy2 起是 `~/.diy2`；`~/.diy` 是 diy1 时代的旧根（还在，但内容已经过期）。
-# 2026-11-30 修：之前写死 `~/.diy`，于是新机器上拿到的是一份 10 月的旧 model.yaml ——
-# lab 能起来但模型面全是老配置，而且不报错（“源存在”就算过了）。
-if [[ -n "${DIY_SYNC_HOME_SRC:-}" ]]; then
-  SRC="$DIY_SYNC_HOME_SRC"
-elif [[ -d "$HOME/.diy2" ]]; then
-  SRC="$HOME/.diy2"
-else
-  SRC="$HOME/.diy"
-fi
+# 配置源：显式 `--src` / `DIY_SYNC_HOME_SRC` 优先；否则**按数据根选**（见下面 `src_of`）。
+# 2026-11-30：之前这里写死 `~/.diy`（diy1 时代的旧根），新机器上拿到的是 10 月的旧 model.yaml ——
+# lab 能起来但模型全是老配置，而且不报错（"源存在"就算过了）。
+SRC="${DIY_SYNC_HOME_SRC:-}"
 # model.yaml 必需；另两份有默认/条件生效，跟生产一致时才拷（清单收窄见头注）
 # `data/models.dev.json` 也在清单里：它决定「标准 provider 有没有模型规格」（见头注）——
 # 带子目录，所以下面 cp 前统一 mkdir -p。
@@ -57,23 +52,34 @@ FILES=(model.yaml personas.yaml providers.custom.yaml data/models.dev.json)
 FORCE=0
 DEFAULTS=0
 HOMES=()
-for arg in "$@"; do
-  case "$arg" in
-    --force | -f) FORCE=1 ;;
-    --defaults | -D) DEFAULTS=1 ;;
+# 用 while + shift 而不是 `for arg in "$@"`：后者在循环体里 shift 不影响已展开的列表，
+# 于是 `--src ~/.diy2 /path` 会把 `~/.diy2` 也当成一个数据根（实测：会把配置拷进源自己，
+# 并让「N 个数据根」多算一个）。
+while (($#)); do
+  case "$1" in
+    --force | -f) FORCE=1; shift ;;
+    --src) SRC="${2:?--src 需要目录}"; shift 2 ;;
+    --src=*) SRC="${1#--src=}"; shift ;;
+    --defaults | -D) DEFAULTS=1; shift ;;
     -h | --help)
-      sed -n '2,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
-    -*) echo "✗ 未知参数：${arg}（可用：--force / --defaults / --help）" >&2; exit 2 ;;
-    *) HOMES+=("$arg") ;;
+    -*) echo "✗ 未知参数：$1（可用：--force / --src <dir> / --defaults / --help）" >&2; exit 2 ;;
+    *) HOMES+=("$1"); shift ;;
   esac
 done
 
-if [[ ! -d "$SRC" ]]; then
-  echo "源数据根不存在（${SRC}）→ 跳过" >&2
-  exit 0
-fi
+# 配置真源**按数据根选**：diy2 的 model.yaml / provider key 在 ~/.diy2，
+# diy-app（diy1 面）的在 ~/.diy。之前一律取 ~/.diy —— diy2 的 lab 拿到的是 diy1 的旧配置
+# （provider / key 早就不一样了，表现为「配了也发不出去」）。`--src` / `DIY_SYNC_HOME_SRC` 可覆盖。
+src_of() {
+  if [[ -n "$SRC" ]]; then printf '%s\n' "$SRC"; return; fi
+  case "$1" in
+    *diy2*) printf '%s\n' "$HOME/.diy2" ;;
+    *) printf '%s\n' "$HOME/.diy" ;;
+  esac
+}
 
 # 无参：扫 run/<app>/<label> 里像数据根的目录（不递归更深，避免吃到 run/config 之类）
 if ((${#HOMES[@]} == 0)); then
@@ -122,21 +128,26 @@ fi
 copied=0
 missing=()
 for home in "${HOMES[@]}"; do
+  src="$(src_of "$home")"
+  if [[ ! -d "$src" ]]; then
+    missing+=("（源 ${src} 不存在）")
+    continue
+  fi
   if [[ ! -d "$home" ]]; then
     mkdir -p "$home"
     [[ -z "${DIY_SYNC_QUIET:-}" ]] && echo "+ ${home}（新建数据根）"
   fi
   for f in "${FILES[@]}"; do
-    if [[ ! -f "${SRC}/${f}" ]]; then
+    if [[ ! -f "${src}/${f}" ]]; then
       missing+=("$f")
       continue
     fi
     dst="$home/$f"
-    if ((FORCE == 0)) && [[ -f "$dst" ]] && [[ ! "${SRC}/${f}" -nt "$dst" ]]; then
+    if ((FORCE == 0)) && [[ -f "$dst" ]] && [[ ! "${src}/${f}" -nt "$dst" ]]; then
       continue
     fi
     mkdir -p "$(dirname "$dst")"
-    cp -p "${SRC}/${f}" "$dst"
+    cp -p "${src}/${f}" "$dst"
     echo "+ $dst"
     copied=$((copied + 1))
   done
@@ -144,10 +155,10 @@ done
 
 if ((${#missing[@]} > 0)); then
   # shellcheck disable=SC2207
-  printf '%s\n' "warn: 源缺 $(printf '%s\n' "${missing[@]}" | sort -u | tr '\n' ' ')（${SRC}）→ 已跳过" >&2
+  printf '%s\n' "warn: 源缺 $(printf '%s\n' "${missing[@]}" | sort -u | tr '\n' ' ')（按数据根选源，见 src_of）→ 已跳过" >&2
 fi
 if ((copied == 0)); then
   echo "已是最新（${#HOMES[@]} 个数据根；--force 可覆盖）"
 else
-  echo "⚠️  真配置（含 API key）已填充到 run/ —— gitignore 内，勿提交、勿外传；已跑的实例要重启才生效"
+  echo "⚠️  真配置（含 API key）已填充到数据根 —— 别提交、别外传；已跑的实例要重启才生效"
 fi

@@ -102,8 +102,12 @@ sha.def "start" \
 
 sha.def "seed" \
   --opt "--home:string:数据根（缺省 run/diy2/lab）" \
-  --opt "--force:bool:示例容器已存在时也覆盖它的 data（默认不动）" \
-  --desc "种示例容器进开发数据根（proj:diy / proj:cops / task:t-001；幂等）—— 启动路径不种任何示例"
+  --opt "--src:string:配置源（缺省 ~/.diy2；只拷 model.yaml 等 4 份）" \
+  --opt "--force:bool:配置与示例都强制覆盖（默认只在源更新时拷、示例不动）" \
+  --opt "--config-only:bool:只填真配置（不种示例容器）" \
+  --opt "--data-only:bool:只种示例容器（不碰配置）" \
+  --opt "--copy-prod:bool:拷生产数据（diy2.db + sessions + tasks）进来，代替示例容器 —— 压缩/长会话实验用" \
+  --desc "lab 的实验基础数据一步到位：真配置（model.yaml 必需 + 3 份可选）+ 示例容器（proj:diy / proj:cops / task:t-001）；幂等"
 
 sha.def "stop" \
   --opt "--home:string:只停这个数据根的实例" \
@@ -270,13 +274,61 @@ lab() { dev "$@"; }
 # 启动路径（server/app.ts 的 seed()）只认库、不种任何容器 —— 要示例就显式跑这条。
 # 实现是 scripts/seed-diy2-sample.mts（tsx 直跑源码，不依赖 build 产物：新 worktree 里
 # 刚 create 完也能种）。幂等：已存在的容器不动，重复跑 = 无副作用。
+# lab 的实验基础数据 = **真配置** + **示例容器**，一次做完。
+#
+# 为什么要合：这两件事以前分在两个入口（`scripts/seed-run-home.sh` 拷配置、
+# `./sha.sh seed` 种容器），起一个新 worktree 的 lab 要先想起来跑哪个、按什么顺序跑；
+# 而它们的共同目的只有一个 —— **让 lab 有个能点、能看的数据根**。
+#
+# 为什么**不并进 `sync`**：sync 的语义是「装依赖 + 建产物 + 环境自检」，每次切分支 /
+# 新 worktree 都跑，重且频繁（CI 也会跑）；而「种实验数据」是按需的、要写数据库的。
+# 混进去会让每次 sync 都去动 run/ 下的库，收益为零、代价是行为不可预测。
 seed() {
-  local home force
+  # 变量名 = 参数名的下划线形式（sha.parse 的约定：`--config-only` → `config_only`，必须在 local 里声明）
+  local home force src config_only data_only copy_prod
   sha.parse "$@" || return $?
   local data_home="${home:-$(_run_home lab)}"
-  local -a args=(--home "$data_home")
-  if ((force)); then args+=(--force); fi
-  run npx tsx "$REPO_ROOT/scripts/seed-diy2-sample.mts" "${args[@]}"
+  # diy2 的真配置在 ~/.diy2（diy1 的 ~/.diy 是另一套 provider/key）
+  local src_dir="${src:-$HOME/.diy2}"
+  # 目录可能还没建（`--data-only` 跳过了填配置那步，而种示例要 open 库）——
+  # 原来只有 seed-run-home.sh 会 mkdir，跳过它就会 "unable to open database file"
+  mkdir -p "$data_home"
+
+  # 默认两步都做；两个开关各砍掉一步
+  if ((data_only == 0)); then
+    run "$REPO_ROOT/scripts/seed-run-home.sh" --src "$src_dir" "$data_home"
+  fi
+  if ((copy_prod == 1)); then
+    # 生产数据 → 目标（**代替**示例容器：往一份真数据里再种示例只会是噪音）
+    local prod="$HOME/.diy2"
+    if [[ ! -f "$prod/diy2.db" ]]; then
+      echo "${error}✗ 生产库不存在：$prod/diy2.db${reset}" >&2
+      return 1
+    fi
+    if [[ -e "$data_home/diy2.db" ]] && ((force == 0)); then
+      echo "${error}✗ 目标已有 diy2.db：$data_home（要覆盖加 --force）${reset}" >&2
+      return 1
+    fi
+    # 在线备份而不是 cp：生产正在写（WAL），cp 会拿到半截
+    run sqlite3 "$prod/diy2.db" ".backup \"$data_home/diy2.db\""
+    # 会话正文在库外（sessions/*.jsonl）：不拷就是「有房间没历史」，而压缩实验正好要历史
+    run rsync -a --delete "$prod/sessions/" "$data_home/sessions/"
+    # 任务本体（task.md / journal.jsonl）跟库走
+    if [[ -d "$prod/tasks" ]]; then
+      run rsync -a "$prod/tasks/" "$data_home/tasks/"
+    fi
+    # 生产库自带孤儿：room_members 指着已删的 bot（实测 53 条）、entity_items 指着已删实体（5 条）。
+    # 生产跑完迁移就不再自检，所以一直没暴露；副本一旦有 pending 迁移（代码比库新）就会自检并
+    # **拒绝启动**（"迁移后自检未通过"）。拷完顺手清掉 —— 只动副本。
+    run sqlite3 "$data_home/diy2.db" \
+      "delete from room_members where bot_id not in (select id from bots_v0); delete from entity_items where entity_id not in (select id from entities);"
+    echo "已拷生产数据 → ${data_home}（$(du -sh "$data_home/diy2.db" | cut -f1) 的库 + sessions + tasks）"
+    echo "  ⚠ 这是生产副本：别往里发真消息，也别把它当生产（${prod} 才是）"
+  elif ((config_only == 0)); then
+    local -a args=(--home "$data_home")
+    if ((force)); then args+=(--force); fi
+    run npx tsx "$REPO_ROOT/scripts/seed-diy2-sample.mts" "${args[@]}"
+  fi
 }
 
 ####################################################################################

@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { openStore } from '@diy-agent/entity-runtime';
+import { defaultModelKeyOf, modelProviders, openStore } from '@diy-agent/entity-runtime';
 
 import { seedSampleRooms } from '../apps/diy2/server/sample-rooms.ts';
 
@@ -68,11 +68,41 @@ if (fresh) {
     console.log(`库里还没 diy2.db → 新建（会跑一次迁移）：${dbPath}`);
 }
 
+/**
+ * 从**这个数据根**的 model.yaml 里挑一个可用模型给新角色。
+ *
+ * 为什么必须有：补出来的角色原先写死 `modelKey: null`，于是 seed 出来的 lab 里
+ * 「默认模型」一栏是空的 —— 看起来像「没配模型」，而 model.yaml 其实就在那儿，
+ * 只是没人引用它。挑法：`model.yaml` 写了 `defaultModel` 就用它；没写则取第一个
+ * 「有账号 + 有启用模型」的 provider 的第一个模型（seed 是开发材料，猜是合理的，且会打印出来）。
+ */
+function pickModelKey(dataRoot: string): string | undefined {
+    const env = { ...process.env, DIY_HOME: dataRoot } as NodeJS.ProcessEnv;
+    const declared = defaultModelKeyOf(env);
+    if (declared !== undefined && declared !== '') return declared;
+    const provider = modelProviders(env).find(
+        (candidate) => candidate.accounts.length > 0 && candidate.models.some((model) => model.enabled),
+    );
+    if (provider === undefined) return undefined;
+    const account = provider.accounts[0]?.name;
+    const model = provider.models.find((candidate) => candidate.enabled);
+    if (account === undefined || model === undefined) return undefined;
+    return `${account}@${provider.id}/${model.id}`;
+}
+
 const store = openStore(dbPath);
-const result = seedSampleRooms(store, { force });
+const modelKey = pickModelKey(dataRoot);
+const result = seedSampleRooms(store, { force, modelKey });
 
 console.log(`数据根：${dataRoot}${fresh ? '（新建）' : ''}`);
 for (const name of result.roles) console.log(`  角色：补了 ${name}（该类型原先没有角色）`);
+if (result.roles.length > 0) {
+    console.log(
+        modelKey === undefined
+            ? '  ⚠ 角色模型：没从 model.yaml 挑到可用模型（先填配置，或去 UI 里选）'
+            : `  角色模型：${modelKey}`,
+    );
+}
 for (const id of result.created) console.log(`  种入：${id}`);
 for (const id of result.replaced) console.log(`  覆盖：${id}`);
 for (const id of result.kept) console.log(`  跳过：${id}（已存在）`);
