@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { createSummaryCompactor, retainTokensForTurns, simpleCompactor, type TranscriptEntry } from '../src/compaction';
+import {
+    createSummaryCompactor,
+    deriveCompactPosition,
+    retainTokensForTurns,
+    simpleCompactor,
+    type TranscriptEntry,
+} from '../src/compaction';
 
 const entry = (turn: number, text: string): TranscriptEntry => ({
     message: { role: 'user', content: text },
@@ -24,6 +30,51 @@ describe('retainTokensForTurns（手工压缩的保留量）', () => {
             { message: { role: 'user', content: 'y'.repeat(400) }, origin: 'public' },
         ];
         expect(retainTokensForTurns(untagged, 1)).toBeLessThan(retainTokensForTurns(untagged, 2));
+    });
+});
+
+describe('deriveCompactPosition（压缩账里的位置）', () => {
+    const withSeq = (seq: number, turn: number): TranscriptEntry => ({
+        message: { role: 'user', content: 'x' },
+        origin: 'public',
+        seq,
+        turn,
+    });
+
+    it('保留段第一条带 seq 的条目 = 保留侧起点；被丢段给轮范围', () => {
+        const pos = deriveCompactPosition({
+            entries: [{ message: { role: 'user', content: 'note' }, origin: 'note' }, withSeq(41230, 311), withSeq(41231, 311)],
+            removedEntries: [withSeq(1, 1), withSeq(2, 154), withSeq(3, 310)],
+        });
+        // note 没有 seq：跳过它，取第一条真条目
+        expect(pos.retainedFromSeq).toBe(41230);
+        expect(pos.turnFrom).toBe(1);
+        expect(pos.turnTo).toBe(310);
+    });
+
+    it('条目都没有 seq / turn ⇒ 三个字段全缺省（不是 0）', () => {
+        const bare = (): TranscriptEntry => ({ message: { role: 'user', content: 'x' }, origin: 'self' });
+        const pos = deriveCompactPosition({ entries: [bare()], removedEntries: [bare()] });
+        expect(pos.retainedFromSeq).toBeUndefined();
+        expect(pos.turnFrom).toBeUndefined();
+        expect(pos.turnTo).toBeUndefined();
+        // 关键：不能写成 0（0 是合法 seq，读的人会当成真的）
+        expect('retainedFromSeq' in pos).toBe(false);
+    });
+
+    it('部分缺失：有 seq 没 turn / 有 turn 没 seq 各自独立', () => {
+        const pos = deriveCompactPosition({
+            entries: [{ message: { role: 'user', content: 'x' }, origin: 'self', seq: 7 }],
+            removedEntries: [{ message: { role: 'user', content: 'y' }, origin: 'self', turn: 4 }],
+        });
+        expect(pos.retainedFromSeq).toBe(7);
+        expect(pos.turnFrom).toBe(4);
+        expect(pos.turnTo).toBe(4);
+    });
+
+    it('没有 removedEntries（自定义策略不给）⇒ 只有 seq', () => {
+        const pos = deriveCompactPosition({ entries: [withSeq(10, 2)] });
+        expect(pos).toEqual({ retainedFromSeq: 10 });
     });
 });
 
@@ -122,6 +173,30 @@ describe('summary compactor', () => {
         expect(prompt).toContain('旧消息甲');
         expect(prompt).toContain('旧消息乙');
         expect(prompt).not.toContain('最新消息');
+    });
+
+    it('被丢条目都不带 turn ⇒ 摘要 turns 仍然 ≥ 1（不是 <summary turns="0">）', async () => {
+        // 实测来源：房间 task-mwlxxv3u 的摘要头是 turns="0" —— pending 推进来的条目
+        // 没有 turn，Set 为空，于是「折了 300 多轮」写成 0
+        const untagged: TranscriptEntry[] = [
+            { message: { role: 'user', content: '旧消息甲' }, origin: 'public' },
+            { message: { role: 'assistant', content: [{ type: 'text', text: '旧回复' }] }, origin: 'self' },
+            { message: { role: 'user', content: '最新消息' }, origin: 'public' },
+        ];
+        const compactor = createSummaryCompactor({
+            modelKey: () => 'unused-in-test',
+            sessionId: 'bot:test',
+            generateSummary: async () => JSON.stringify({ conclusions: ['C'], changes: [], todos: [], open: [] }),
+        });
+        const result = await compactor.compact({
+            entries: untagged,
+            budget: { keepTurns: 1 },
+            turn: 3,
+            turnId: 'turn-3',
+            force: true,
+        });
+        expect(result?.summary).toContain('<summary turns="1">');
+        expect(result?.summary).not.toContain('turns="0"');
     });
 
     it('keeps the old summary when summary generation fails', async () => {

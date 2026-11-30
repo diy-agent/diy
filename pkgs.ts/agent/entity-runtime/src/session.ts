@@ -22,6 +22,7 @@ import { scrubMedia } from './media-scrub';
 import { friendlyError } from './errors';
 import {
     DEFAULT_BUDGET,
+    deriveCompactPosition,
     estimateChars,
     estimateTokens,
     createSummaryCompactor,
@@ -1256,6 +1257,27 @@ export class BotSession {
         };
         this.events.push(event);
         if (this.events.length > 10) this.events.shift();
+        // 会话级账：压缩只与「这个 bot 的这段会话」相关，所以落进这份会话日志，
+        // 而不是房间的 events 表（房间可能有多个 bot，各自压各自的）。
+        // 紧随其后的 checkpoint 会带上新的 `collapsed` —— 两条并排才看得出「压了多少、摘要成没成」。
+        this.deps.journal?.recordCompact({
+            at: new Date(event.at).toISOString(),
+            turn: event.turn,
+            turnId: event.turnId,
+            strategy: event.strategy,
+            dropped: event.dropped,
+            before: { entries: event.before.entries, chars: event.before.chars },
+            after: { entries: event.after.entries, chars: event.after.chars },
+            durationMs: event.durationMs,
+            summarized: event.summarized === true,
+            ...(event.summary === undefined ? {} : { summaryChars: event.summary.length }),
+            ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+            budget: event.budget,
+            // 位置：用 `result` 而不是 `this.transcript` —— 后者刚被 applyCollapsedNote 塞了
+            // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
+            // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
+            ...deriveCompactPosition(result),
+        });
         report('done', {
             durationMs: event.durationMs,
             after: event.after,
