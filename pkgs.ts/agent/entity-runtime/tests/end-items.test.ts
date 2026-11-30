@@ -31,6 +31,23 @@ describe('endItems', () => {
         expect(item.data.text).toContain('已产出的内容保留');
     });
 
+    it('会话自己的事实一律标 scope=ui（人看得见、模型读不到），并记明是这个 bot 的', () => {
+        // 判据是「谁需要据此改变行为」：失联 / 截断 / 撞步数墙 / 被拦 / 工具没回来
+        // 都只是它自己的运行状态 —— 别的 bot 不需要因「你限流了」做任何事。
+        for (const over of [
+            { type: 'max-tokens' },
+            { type: 'max-steps' },
+            { type: 'filtered' },
+            { type: 'tool-mismatch' },
+            { type: 'stalled' },
+        ] as const) {
+            const item = endItems(reason(over as Partial<TurnEndReason>), ctx)[0];
+            expect(item?.scope, String(over.type)).toBe('ui');
+            expect(item?.source, String(over.type)).toEqual({ kind: 'bot', botId: 'bot:a' });
+            expect(item?.target?.members, String(over.type)).toEqual([]);
+        }
+    });
+
     it('没有步数信息时不硬编「第 0 步」', () => {
         const items = endItems(reason({ type: 'interrupted' }), ctx);
         expect(items[0]?.type === 'notice' ? items[0].data.text : '').not.toContain('第 0 步');
