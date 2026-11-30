@@ -45,6 +45,7 @@ import {
     sourceQuotesOf,
     unitBoard,
     unitsContextText,
+    usageSummary,
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
@@ -1059,6 +1060,10 @@ export async function createDiy2App(opts: {
     const bindDiy2Api = (server: ChannelServerBinding): void => {
         const handlers: Diy2Handlers = {
             info: async () => info(),
+            usage: {
+                // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
+                summary: async ({ input }) => usageSummary(store.db, input),
+            },
             rooms: {
                 // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
                 post: async ({ input }) => {
