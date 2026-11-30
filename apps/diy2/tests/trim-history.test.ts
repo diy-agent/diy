@@ -30,6 +30,51 @@ describe('trimToolResults —— 历史回包瘦身', () => {
         expect(result).toContain('原文 9500000 字');
     });
 
+    it('外置条目的 preview 也裁到 120 字（ref / bytes / lines 不动）', () => {
+        // 2026-11-30 起 >120 字的结果直接外置，条目里没有 result，只剩 preview（头尾各
+        // 最多 40 行 / 8000 字）。只裁 result 时这些条目每条驮最多 16KB 回包 ——
+        // 回包体积直接回到 2026-11-26 瘦身前。
+        const ref = {
+            ref: 'runs/tool/2026-11-30/task-a/call_1.txt',
+            bytes: 30_000,
+            lines: 500,
+            truncated: true as const,
+            preview: { head: 'h'.repeat(4000), tail: 't'.repeat(4000) },
+        };
+        const item: Item = {
+            ...base,
+            author: { id: 'b1', name: 'b', color: '#fff', role: 'bot' },
+            type: 'tool',
+            data: { name: 'bash', state: 'ok', output: ref },
+        };
+        const [out] = trimToolResults([item]);
+        const output = (out as Extract<Item, { type: 'tool' }>).data.output!;
+        expect(output.preview.head.length).toBeLessThan(200);
+        expect(output.preview.tail.length).toBeLessThan(200);
+        expect(output.preview.head).toContain('历史里只带前 120 字');
+        // 身份信息不能动：UI 靠它显示大小 / 行数，链接靠它核 ref
+        expect(output.ref).toBe(ref.ref);
+        expect(output.bytes).toBe(ref.bytes);
+        expect(output.lines).toBe(ref.lines);
+    });
+
+    it('preview 没超阈值时原样返回（不造新对象）', () => {
+        const ref = {
+            ref: 'runs/tool/2026-11-30/task-a/call_2.txt',
+            bytes: 900,
+            lines: 3,
+            truncated: true as const,
+            preview: { head: '短预览', tail: '' },
+        };
+        const item: Item = {
+            ...base,
+            author: { id: 'b1', name: 'b', color: '#fff', role: 'bot' },
+            type: 'tool',
+            data: { name: 'bash', state: 'ok', output: ref },
+        };
+        expect(trimToolResults([item])[0]).toBe(item);
+    });
+
     it('非 tool 条目一个字节都不动（chat / notice / error）', () => {
         const chat: Item = {
             ...base,

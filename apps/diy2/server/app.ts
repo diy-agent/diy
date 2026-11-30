@@ -701,21 +701,52 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
 const HISTORY_TOOL_RESULT_CHARS = TOOL_RESULT_OFFLOAD_CHARS;
 
 /**
+ * 一段预览文本裁到阈值（裁了才返回，没裁返回 undefined —— 别造新对象）。
+ */
+function cutPreview(text: string): string | undefined {
+    if (text.length <= HISTORY_TOOL_RESULT_CHARS) return undefined;
+    return `${text.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字）`;
+}
+
+/**
  * 把历史里的超大 tool 结果裁到 `HISTORY_TOOL_RESULT_CHARS`（不改变其他条目）。
  * 导出只为了能被单测钉住（它是回包体积的唯一闸门）。
+ *
+ * 两条路都要裁，**漏一条等于白裁**：
+ *   · `data.result` —— 正文在库内（老数据 / 结构化结果）；
+ *   · `data.output.preview` —— 正文在库外（2026-11-30 起 `> 120 字` 就外置，条目里
+ *     **没有 result**，只剩头尾各最多 40 行 / 8000 字的预览）。只裁 result 时，这些条目
+ *     每条最多驮 16KB 回包 —— 实测一个库 43086 条工具里 38625 条 >120 字，回包体积
+ *     直接回到 2026-11-26 瘦身前。全文本来就能按 `output.ref` 单独取（`/api/tool-output`），
+ *     预览回到 120 字是与 result 一致的行为。
  */
 export function trimToolResults(items: Item[]): Item[] {
     return items.map((item) => {
         if (item.type !== 'tool') return item;
-        const result = item.data.result;
-        if (typeof result !== 'string' || result.length <= HISTORY_TOOL_RESULT_CHARS) return item;
-        return {
-            ...item,
-            data: {
-                ...item.data,
+        const data = item.data;
+        let next = data;
+        const result = data.result;
+        if (typeof result === 'string' && result.length > HISTORY_TOOL_RESULT_CHARS) {
+            next = {
+                ...next,
                 result: `${result.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字，原文 ${result.length} 字）`,
-            },
-        };
+            };
+        }
+        const output = data.output;
+        if (output !== undefined) {
+            const head = cutPreview(output.preview.head);
+            const tail = cutPreview(output.preview.tail);
+            if (head !== undefined || tail !== undefined) {
+                next = {
+                    ...next,
+                    output: {
+                        ...output,
+                        preview: { head: head ?? output.preview.head, tail: tail ?? output.preview.tail },
+                    },
+                };
+            }
+        }
+        return next === data ? item : { ...item, data: next };
     });
 }
 
