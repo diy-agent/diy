@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { instructionsOf } from '../src/agent';
+import { instructionsOf, OUTPUT_CONVENTIONS } from '../src/agent';
 import { unitBoard } from '../src/units';
 import { buildRoomSystemContext, createRoomContext } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
@@ -317,14 +317,22 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
 });
 
 describe('instructionsOf', () => {
-    it('没有 systemContext 时与旧版逐字一致', () => {
+    it('没有 systemContext 时：身份 + persona + 工具提示 + **产品级输出约定**', () => {
+        // 约定是 2026-11-30 加的（地址写法那种「所有 bot 都该守」的规矩不能只躺在知识库里）
         expect(instructionsOf({ botName: '小满', persona: '产品视角。' })).toBe(
-            '你是「小满」，这个实体的专属 bot。\n产品视角。\n回答简洁；需要时间时调用 get_time 工具。',
+            `你是「小满」，这个实体的专属 bot。\n产品视角。\n回答简洁；需要时间时调用 get_time 工具。\n${OUTPUT_CONVENTIONS}`,
         );
     });
 
-    it('有 systemContext 时插在 persona 与工具提示之间', () => {
+    it('有 systemContext 时插在 persona 与工具提示之间（约定永远在最后）', () => {
         const text = instructionsOf({ botName: 'a', persona: 'p', systemContext: 'RULES', toolsHint: 'T' });
-        expect(text).toBe('你是「a」，这个实体的专属 bot。\np\nRULES\nT');
+        expect(text).toBe(`你是「a」，这个实体的专属 bot。\np\nRULES\nT\n${OUTPUT_CONVENTIONS}`);
+    });
+
+    it('输出约定里钉住最要紧的一条：地址要裸写、别裹强调/反引号/中文括号', () => {
+        // 依据 `rule/deliver#address-form`：裹了就是 about:blank#blocked（2026-11-30 实测）
+        expect(OUTPUT_CONVENTIONS).toContain('裸 URL 单独一行');
+        expect(OUTPUT_CONVENTIONS).toContain('中文括号');
+        expect(OUTPUT_CONVENTIONS).toContain('用途与怎么停');
     });
 });
