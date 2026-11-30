@@ -26,19 +26,46 @@ const ORIGIN_LABEL: Record<ErrorFacts['origin'], string> = {
     app: '本地',
 };
 
+/**
+ * 三档密度（同一套令牌，只是信息量与位置不同）：
+ *   · `card`（缺省）：时间线里的一轮失败 —— 人话 + 机器码 + 归因 + 「原始」开关
+ *   · `inline`：**整块区域**坏了但页面还能用（拉历史失败 / 订阅断）—— 一行，右侧带动作
+ *   · `banner`：页面级阻塞（迁移失败 / 配置缺失）—— 待做，见账本 `error-card-rest`
+ */
+export type ErrorDensity = 'card' | 'inline';
+
 export function ErrorCard({
     message,
     facts,
     modelKey,
+    density = 'card',
+    action,
 }: {
     message: string;
     facts?: ErrorFacts;
     /** 这一轮用的模型（排障时最常被问的一句是「哪个模型出的问题」） */
     modelKey?: string;
+    density?: ErrorDensity;
+    /** 右侧动作（inline 密度的「重试」之类） */
+    action?: React.ReactNode;
 }) {
     const [open, setOpen] = React.useState(false);
     const raw = facts?.raw;
     const rawText = raw === undefined ? undefined : formatRaw(raw);
+
+    // inline：一行，贴着它出问题的区域（border-b + 淡底），不抢视觉
+    if (density === 'inline') {
+        return (
+            <div
+                role="alert"
+                className="flex items-start gap-2 border-b border-destructive/25 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+            >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 break-words">{message}</span>
+                {action}
+            </div>
+        );
+    }
 
     return (
         <Alert variant="destructive" className="my-1.5 items-start px-3 py-2 text-xs">
