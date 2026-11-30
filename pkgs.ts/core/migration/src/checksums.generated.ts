@@ -35,4 +35,5 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'tasks-updated-at': 'e6175f278d22dfe8', /* 010-tasks-updated-at.ts */
     'turn-cost': '36bbf844c2e1666c', /* 031-turn-cost.ts */
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
+    'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
 };

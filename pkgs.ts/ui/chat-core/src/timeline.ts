@@ -37,6 +37,7 @@ import type {
     Item,
     JobNotice,
     TurnEndReason,
+    TurnPricing,
     TurnUsage,
     ToolOutputRef,
 } from './types';
@@ -59,6 +60,12 @@ export interface TurnFacts {
      * 缺省 = 模型无价目 / 没报用量 —— 显示「—」，不显示 $0。
      */
     cost?: number;
+    /**
+     * 按什么价算的（模型 / 价目 / 峰谷倍率）。
+     *
+     * `pricing` 在场而 `pricing.rates` 缺席 = 模型在目录里但**没配价目**（界面上是「未定价」）。
+     */
+    pricing?: TurnPricing;
     /** 本轮工具调用数（缺省 = 一次也没调） */
     toolCalls?: number;
     /** 这一轮为什么结束（运行中为 undefined，页脚 / 结算行靠它换档） */

@@ -548,6 +548,8 @@ export type StreamEvent =
           usage?: TurnUsage;
           /** 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0） */
           cost?: number;
+          /** 本轮按什么价算的（模型 / 价目 / 峰谷倍率快照） */
+          pricing?: TurnPricing;
           /** 本轮发起的工具调用数（结算行的「N 次工具」；缺省 = 这一轮没调工具） */
           toolCalls?: number;
       }
@@ -693,6 +695,8 @@ export interface TurnFact {
      * 缺省 = 模型无价目 / 没报用量（不写 0）。
      */
     cost?: number;
+    /** 本轮按什么价算的（模型 / 价目 / 峰谷快照）；缺省 = 老数据或没算过 */
+    pricing?: TurnPricing;
     /** 本轮工具调用数（与 reason.toolCalls 同值；缺省 = 没报） */
     toolCalls?: number;
     /**
@@ -723,6 +727,25 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
 };
 
 // ── 运行时事件（模型 → 投影层）───────────────────────────────────
+
+/**
+ * 一轮的计价快照：按哪家的哪个模型、什么价目、峰谷乘了几倍。
+ *
+ * 与 `cost` 重复一份金额是有意的：`cost` 给聚合（SQL 求和），`pricing` 给解释（用户
+ * 问「这笔为什么这么贵」时要立刻答得出。`rates` 缺省 = 模型在目录里但没配价目）。
+ */
+export interface TurnPricing {
+    providerId: string;
+    modelId: string;
+    /** 峰谷倍率：1 = 原价；2 = 峰价翻倍 */
+    factor: number;
+    /** 倍率口径（`peak` / `off-peak`）；不适用就不填 */
+    label?: string;
+    /** 当时生效的价目（USD / 1M tokens；缺省 = 未定价） */
+    rates?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+    /** 这一轮花费（USD）；与 `cost` 同值 */
+    cost?: number;
+}
 
 /**
  * 一轮的实测用量（上游报的，非估算）。`inputTokens` 含缓存读，与上游口径一致。

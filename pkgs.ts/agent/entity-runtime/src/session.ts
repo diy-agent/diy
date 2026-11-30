@@ -32,7 +32,8 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { costOf } from '@diy-agent/llm-provider/cost';
+import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
+import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
@@ -59,6 +60,22 @@ export interface Turn {
     turnId: string;
 }
 
+/**
+ * 一轮的计价快照：按**哪家的哪个模型**、用的**什么价目**、峰谷**乘了几倍**。
+ *
+ * 价目可能被改（model.yaml / models.dev 快照），快照跟着金额一起落库，才能解释历史账。
+ * `rates` 缺省 = 该模型在目录里但**没配价目**（此时 `cost` 也缺省）—— 界面上这是「未定价」，
+ * 与「这一轮没记」不是同一件事。
+ */
+export interface TurnPricing {
+    readonly providerId: string;
+    readonly modelId: string;
+    readonly factor: number;
+    readonly label?: string;
+    readonly rates?: ModelRates;
+    readonly cost?: number;
+}
+
 export interface TurnResult extends Turn {
     /** 本轮产出的全部文本（房间层据此写"结论"条目） */
     text: string;
@@ -80,6 +97,13 @@ export interface TurnResult extends Turn {
      * 精确到段 —— turn 级取一个时刻，宁可少一点精度也不要多一套账（2026-11-30 裁）。
      */
     cost?: number;
+    /**
+     * 这一轮按什么价算的（模型身份 + 当时价目 + 峰谷倍率）。
+     *
+     * 为什么金额之外还要存它：只存一个 `$0.0053`，事后没法回答「这笔是不是按峰价收的 /
+     * 用的哪个模型」—— 而用户质疑账目时问的正是这两件。价目可能后天被改，快照才能解释旧账。
+     */
+    pricing?: TurnPricing;
     /** 这一轮的开始时刻（= `turn.start` 广播的那个值，同一个来源） */
     startedAt?: number;
     /** 这一轮的结束时刻 */
@@ -622,11 +646,28 @@ export class BotSession {
      * 拿不到（模型不在目录 / 没配价目 / 本轮没报 usage）⇒ `undefined`，**不写 0**：
      * 0 是「免费」，缺席是「不知道」，界面上一个显示 $0.0000、一个显示「—」。
      */
-    private turnCostOf(usage: TokenUsage | undefined, at: number): number | undefined {
+    private turnCostOf(usage: TokenUsage | undefined, at: number): TurnPricing | undefined {
         if (usage === undefined) return undefined;
         const rates = modelRatesOf(this.modelKey);
-        if (rates?.cost === undefined) return undefined;
-        return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at: new Date(at) });
+        if (rates === undefined) return undefined;
+        const when = new Date(at);
+        const multiplier = priceMultiplierOf({ providerId: rates.providerId, modelId: rates.modelId }, when);
+        return {
+            providerId: rates.providerId,
+            modelId: rates.modelId,
+            factor: multiplier.factor,
+            ...(multiplier.label === undefined ? {} : { label: multiplier.label }),
+            ...(rates.cost === undefined ? {} : { rates: rates.cost }),
+            ...(rates.cost === undefined
+                ? {}
+                : {
+                      cost: costOf(rates.cost, usage, {
+                          providerId: rates.providerId,
+                          modelId: rates.modelId,
+                          at: when,
+                      }),
+                  }),
+        };
     }
 
     private async pump(): Promise<void> {
@@ -1101,7 +1142,7 @@ export class BotSession {
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
             // 「能不能当结论发出去」由 room.publishConclusion 看 publishable() 拦。
             const endedAt = Date.now();
-            const turnCost = this.turnCostOf(this.turnUsage, endedAt);
+            const turnPricing = this.turnCostOf(this.turnUsage, endedAt);
             this.emit({
                 type: 'turn.end',
                 result: {
@@ -1113,7 +1154,8 @@ export class BotSession {
                     startedAt,
                     endedAt,
                     ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
-                    ...(turnCost === undefined ? {} : { cost: turnCost }),
+                    ...(turnPricing === undefined ? {} : { pricing: turnPricing }),
+                    ...(turnPricing?.cost === undefined ? {} : { cost: turnPricing.cost }),
                 },
             });
 

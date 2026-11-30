@@ -127,6 +127,8 @@ export function settleFactsOf(
               usage?: { inputTokens: number; outputTokens: number };
               /** 本轮花费（USD）；缺失 = 模型无价目 / 没报用量，不写 $0 */
               cost?: number;
+              /** 计价快照：有它就能区分「未定价」与「这轮没记」 */
+              pricing?: { readonly rates?: unknown };
               toolCalls?: number;
               reason?: TurnEndReason;
           }
@@ -141,8 +143,10 @@ export function settleFactsOf(
         // 全 0 视为没报（有的网关 steps 里不报 usage）：别写「0 tokens」冒充事实
         if (total > 0) facts.push(`${tokenText(total)} tokens`);
     }
-    // 钱紧跟 tokens：两个数说的是同一件事（这一轮用了多少），分开看会对不上
+    // 钱紧跟 tokens：两个数说的是同一件事（这一轮用了多少），分开看会对不上。
+    // 三种情形分开说：有金额 / 有计价快照但没价目（未定价）/ 老数据没记过（什么都不说）
     if (turn.cost !== undefined) facts.push(moneyText(turn.cost));
+    else if (turn.pricing !== undefined && turn.pricing.rates === undefined) facts.push('未定价');
     const steps = turn.reason?.steps;
     if (steps !== undefined && steps > 0) facts.push(`${steps} 步`);
     const calls = turn.toolCalls ?? turn.reason?.toolCalls;

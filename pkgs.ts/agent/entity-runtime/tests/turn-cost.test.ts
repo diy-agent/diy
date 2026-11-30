@@ -27,6 +27,27 @@ describe('turn_facts.cost', () => {
         expect(fact?.usage).toEqual({ inputTokens: 1000, outputTokens: 100, cacheReadTokens: 800 });
     });
 
+    it('计价快照一起落：模型 / 价目 / 峰谷倍率都能读回来（解释旧账的依据）', () => {
+        const store = openStore(':memory:');
+        const pricing = {
+            providerId: 'deepseek',
+            modelId: 'deepseek-v4-flash',
+            factor: 2,
+            label: 'peak',
+            rates: { input: 0.15, output: 0.6, cacheRead: 0.003 },
+            cost: 0.0042,
+        };
+        store.saveTurnFact(ROOM, {
+            botId: 'bot-1',
+            turnId: 'turn-1',
+            turn: 1,
+            endedAt: 1_700_000_003_000,
+            cost: 0.0042,
+            pricing,
+        });
+        expect(store.turnFacts(ROOM)[0]?.pricing).toEqual(pricing);
+    });
+
     it('没金额（模型无价目）⇒ 读回来是缺席，不是 0', () => {
         const store = openStore(':memory:');
         store.saveTurnFact(ROOM, {
