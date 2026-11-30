@@ -74,7 +74,14 @@ export function ContextMap({
                             </span>
                         </div>
                         {/* hover 才浮出来：平时只占一条，鼠标上来才给细节 + 压缩入口 */}
-                        <div className="pointer-events-none absolute right-0 top-full z-20 mt-1 hidden w-64 rounded-lg border border-border bg-popover p-3 text-xs shadow-md group-hover:block">
+                        {/*
+                         * 面板要能点：外层不能用 pointer-events-none（那会让鼠标移到面板上时
+                         * hover 落到下面的元素、group-hover 失效 → 面板闪一下就没）。
+                         * 与触发条之间的 4px 空隙也用 padding（pt-1）撑，而不是 margin ——
+                         * margin 那一段不属于 group，鼠标穿过去同样会丢 hover。
+                         */}
+                        <div className="absolute right-0 top-full z-20 hidden pt-1 group-hover:block">
+                            <div className="w-64 rounded-lg border border-border bg-popover p-3 text-xs shadow-md">
                             <div className="font-medium text-foreground">{session.name}</div>
                             <dl className="mt-1.5 space-y-1 text-muted-foreground">
                                 <div className="flex justify-between">
@@ -98,11 +105,12 @@ export function ContextMap({
                                 <button
                                     type="button"
                                     onClick={() => onCompact(session.botId)}
-                                    className="pointer-events-auto mt-2 w-full rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent"
+                                    className="mt-2 w-full rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-accent"
                                 >
                                     手动压缩
                                 </button>
                             )}
+                            </div>
                         </div>
                     </div>
                 );
