@@ -17,6 +17,10 @@
         "./strategies": {
             "types": "./src/strategies/index.ts",
             "default": "./dist/strategies/index.js"
+        },
+        "./cost": {
+            "types": "./src/cost/index.ts",
+            "default": "./dist/cost/index.js"
         }
     },
     "scripts": {
@@ -24,7 +28,8 @@
     },
     "dependencies": {
         "@ai-sdk/openai-compatible": "^3.0.55",
-        "ai": "^7.0.113"
+        "ai": "^7.0.113",
+        "chinese-days": "^2.0.0"
     },
     "devDependencies": {
         "@diy-agent/session": "*",

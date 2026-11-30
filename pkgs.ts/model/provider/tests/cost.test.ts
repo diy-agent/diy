@@ -1,6 +1,8 @@
-// tests/cost.test.ts — 价目 × 用量 = 金额（##505-C：从 apps/chat 的 stepCost 搬来）
+// tests/cost.test.ts —— 价目 × 用量 = 金额（2026-11-30 从 model-catalog 搬来，
+// 算价与模型策略同住 provider；价目数据仍在 catalog）
 import { describe, expect, it } from 'vitest';
-import { costOf } from '../src/index.js';
+
+import { costOf } from '../src/cost/index.js';
 
 describe('costOf（上一步花费）', () => {
     it('input / output 按每 1M 计价', () => {
@@ -48,5 +50,11 @@ describe('costOf（上一步花费）', () => {
                 { inputTokens: 1000, outputTokens: 10, cacheReadTokens: 300, cacheWriteTokens: 100 },
             ),
         ).toBeCloseTo((600 * 1 + 300 * 0.1 + 100 * 0.5 + 10 * 2) / 1_000_000, 12);
+    });
+
+    it('输入桶扣成负数时按 0 兜底（上游口径不一致不该算出负钱）', () => {
+        expect(
+            costOf({ input: 1, output: 2 }, { inputTokens: 50, outputTokens: 10, cacheReadTokens: 40, cacheWriteTokens: 40 }),
+        ).toBeCloseTo((40 * 1 + 40 * 1 + 10 * 2) / 1_000_000, 12);
     });
 });

@@ -22,13 +22,9 @@
 export { CatalogError } from './errors.js';
 export type { CatalogErrorCode } from './errors.js';
 
-// 价目 × 用量 = 金额（纯函数；价目表在本包，算价跟它住一起）
-export { costOf } from './cost.js';
-export type { CostPricingContext, CostUsage } from './cost.js';
-
-// 模型策略（峰谷计价等）：按模型身份认领，价目仍只有 models.dev 一份
-export { MODEL_PRICING_STRATEGIES, deepseekPricing, priceMultiplierOf } from './strategies/index.js';
-export type { ModelPricingStrategy, PricingMultiplier } from './strategies/types.js';
+// 算价与模型计价策略**不在本包**（2026-11-30 裁）：价目数据在这，但「怎么算钱」是模型族
+// 自己的规则（如 DeepSeek 峰谷），已经和模型策略一起住到 `@diy-agent/llm-provider/cost`。
+// 本包只给价目：`ModelCatalogCost`（USD / 1M tokens，来自 models.dev 快照 + model.yaml 覆盖）。
 
 export {
     availableProviders,

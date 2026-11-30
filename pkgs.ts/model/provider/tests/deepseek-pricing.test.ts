@@ -1,14 +1,16 @@
-// tests/pricing.test.ts —— DeepSeek 峰谷计价（模型策略）
+// tests/deepseek-pricing.test.ts —— DeepSeek 峰谷计价（模型族策略）
 //
 // 锁的是**官方口径**（2026-11-28 对照价页确认）：
 //   峰段 = 01:00–04:00 与 06:00–10:00 UTC，周一至周五，排除中国法定假日；
 //   峰价 = 谷价 × 2；models.dev 收录的是谷价。
 //
 // 为什么值得一条测试：算钱错了不会抛异常，只会静默少算 / 多算。
+// 假日数据是**运行时**读 chinese-days（2026-11-30 裁），所以这里同时锁「假日确实认得出」。
 
 import { describe, expect, it } from 'vitest';
 
-import { costOf, priceMultiplierOf } from '../src/index.js';
+import { costOf } from '../src/cost/index.js';
+import { priceMultiplierOf } from '../src/strategies/models/index.js';
 
 const DS = { providerId: 'deepseek', modelId: 'deepseek-v4-flash' };
 
@@ -35,11 +37,9 @@ describe('priceMultiplierOf（DeepSeek 峰谷）', () => {
         expect(priceMultiplierOf(DS, new Date('2026-10-01T02:00:00Z')).factor).toBe(1);
     });
 
-    it('假日表随 chinese-days 更新（2027-10-01 周五也是假日）', () => {
-        // 生成物覆盖到 2027；这条锁「不是只写死 2025–2026」
-        expect(priceMultiplierOf(DS, new Date('2027-10-01T02:00:00Z')).factor).toBe(1);
-        // 同一天但不在假日表覆盖内？2027-10-08 周五、非假日 ⇒ 峰段
-        expect(priceMultiplierOf(DS, new Date('2027-10-08T02:00:00Z')).factor).toBe(2);
+    it('假日的下一个普通工作日恢复峰段（假日只影响当天）', () => {
+        // 2026-10-09 周五（国庆假期后第一个工作日）
+        expect(priceMultiplierOf(DS, new Date('2026-10-09T02:00:00Z')).factor).toBe(2);
     });
 
     it('非 DeepSeek 模型不套峰谷（原价）', () => {

@@ -11,7 +11,7 @@
 //   · 压缩是 agent 的命令（`compact(strategy)`），不是外部算的边界。
 
 import { join } from 'node:path';
-import { costOf } from '@diy-agent/model-catalog';
+import { costOf } from '@diy-agent/llm-provider/cost';
 import type { TrafficPort } from '@diy-agent/llm-provider';
 import type { Agent, AgentPorts, HistoryEntry } from './aggregate.js';
 import { createAgent } from './aggregate.js';
