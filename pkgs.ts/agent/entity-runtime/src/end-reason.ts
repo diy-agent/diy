@@ -148,6 +148,16 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
         turnId: ctx.turnId,
         at: ctx.at ?? Date.now(),
         status: 'done' as const,
+        // 事件信封：这一家（失联 / 截断 / 撞步数墙 / 被拦 / 工具没回来）全是
+        // **这个 bot 自己的会话事实**，不是房间公共事实。判据是「谁需要据此改变行为」：
+        // 只有人要据此决定重试 / 换模型，别的 bot 不需要因「你限流了」做任何事。
+        // 所以 scope 是 ui（人看得见、模型读不到），不是 room。
+        source:
+            ctx.botId === undefined
+                ? ({ kind: 'system', id: 'session' } as const)
+                : ({ kind: 'bot', botId: ctx.botId } as const),
+        scope: 'ui' as const,
+        target: { how: 'explicit' as const, members: [] as string[], reason: '只给界面' },
     };
     /** 结局归属：有 botId 就记上，让消费方能在共享 turnId 的一轮里认出是谁的结局 */
     const who = ctx.botId === undefined ? {} : { botId: ctx.botId };
