@@ -138,6 +138,21 @@ describe('createSessionJournal（真文件）', () => {
         expect(journal.load()?.entries).toHaveLength(3);
     });
 
+    it('过程事件（step）只留档：落盘可读、不被当成损坏、不改变快照', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 7, turnId: 't7' });
+        journal.append([user('问题')]);
+        journal.step({ turn: 7, turnId: 't7', step: 'stall-retry', text: '已重新发起（第 1/3 次）' });
+        const raw = await readFile(file, 'utf8');
+        expect(raw).toContain('"type":"step"');
+        expect(raw).toContain('stall-retry');
+        // 解析器认这个类型（否则 verify 会把整份日志当损坏）
+        expect(parseJournal(raw).some((record) => record.type === 'step')).toBe(true);
+        // 过程记录不进快照：回放后条目还是那一条
+        expect(journal.load()?.entries).toHaveLength(1);
+    });
+
     it('轮末 commit 后日志只剩一条 checkpoint（未闭合标记清掉）', async () => {
         const file = await tempFile();
         const journal = createSessionJournal(file);

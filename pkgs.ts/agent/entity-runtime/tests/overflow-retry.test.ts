@@ -136,11 +136,9 @@ describe('超窗自愈', () => {
         expect(h.runs).toHaveLength(2);
         // 重发的那次历史更短（压缩生效了）
         expect(h.runs[1]!.length).toBeLessThan(h.runs[0]!.length);
-        // 超窗那条错误**不进时间线**：整轮是成功的
+        // 超窗那条错误**不进时间线**：整轮是成功的；压段重跑是过程，也不落房间条目
         expect(h.items.some((item) => item.type === 'error')).toBe(false);
-        const notice = h.items.find((item) => item.type === 'notice');
-        expect(notice).toBeDefined();
-        expect(JSON.stringify(notice)).toContain('context-overflow');
+        expect(h.items.some((item) => item.type === 'notice')).toBe(false);
         // 收尾是正常完成，不是失败
         const end = h.events.find((event) => event.type === 'turn.end');
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
