@@ -32,7 +32,8 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { costOf } from '@diy-agent/llm-provider/cost';
+import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
+import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
@@ -648,7 +649,9 @@ export class BotSession {
                     factor: multiplier.factor,
                     ...(multiplier.label === undefined ? {} : { label: multiplier.label }),
                 },
-                ...(rates.cost === undefined ? {} : { rates: rates.cost }),
+                // 快照只存**参与这次算价的四档**：tiers / audio / reasoning 还没接进计价，
+                // 存进每条轮次只会让快照无谓变大，还会让人以为当时按它们算过
+                ...(rates.cost === undefined ? {} : { rates: basicRatesOf(rates.cost) }),
             },
             ...(rates.cost === undefined
                 ? {}
@@ -1297,6 +1300,21 @@ export class BotSession {
  * 压缩说明的前缀。`applyCollapsedNote` 写、`currentSummary` 读，**必须同一份**：
  * 两处各写一份字面量时，改一边另一处会静默返回 undefined（摘要从 UI 上消失但没人报错）。
  */
+/**
+ * 从目录价目里只取**参与计价的四档**（给计价快照用）。
+ *
+ * 价目对象可以带 tiers / contextOver200k / audio / reasoning，它们目前**不参与算价**：
+ * 存进快照会让人误以为当时按阶梯价 / 音频价算过，也会让每条轮次莫名变大。
+ */
+function basicRatesOf(cost: ModelCatalogCost): ModelRates {
+    return {
+        input: cost.input,
+        output: cost.output,
+        ...(cost.cacheRead === undefined ? {} : { cacheRead: cost.cacheRead }),
+        ...(cost.cacheWrite === undefined ? {} : { cacheWrite: cost.cacheWrite }),
+    };
+}
+
 const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
 
 function collapsedLabel(count: number): string {
