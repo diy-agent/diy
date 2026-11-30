@@ -483,13 +483,17 @@ export class RoomActor {
             turnId: turn.turnId,
         });
 
-        // 空 recipients ＝ 所有人都走 ingest（下面那条循环），谁也不被 post 叫醒
-        const recipientIds = new Set(recipients.map((bot) => bot.id));
+        // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
+        // 解析只发生在产生那一刻（route），之后投递 / 崩溃重投 / 界面显示「谁收到」
+        // 都读同一个字段 —— 一处真相，不会被后来的成员变动改掉。
+        // 空名单 ＝ 所有人都走 ingest（下面那条循环），谁也不被 post 叫醒。
+        const recipientIds = new Set(saved.target?.members ?? []);
         for (const bot of participants) {
             if (!recipientIds.has(bot.id)) this.sessionOf(bot).ingest(entry);
         }
 
-        for (const bot of recipients) {
+        for (const bot of participants) {
+            if (!recipientIds.has(bot.id)) continue;
             // 入队信息一起落库：崩溃后靠它重新投递
             const delivery = this.deps.store.setDelivery({
                 roomId: this.id,
@@ -509,22 +513,24 @@ export class RoomActor {
         // 变量增量不在这里算：它属于**模型步**（session 的 prepareStep 每步取一次），
         // 这样 say / 恢复重投 / agent 间结论走的是同一条路，不会有「时机不同就漏一把」。
         await Promise.all(
-            recipients.map(async (bot) => {
-                // 盖章：这一轮是这个成员被**这条消息**叫醒的（unit_add 靠它记来源）
-                this.turnSources.set(bot.id, saved.id);
-                try {
-                    await this.sessionOf(bot).post({
-                        messageId: saved.id,
-                        text,
-                        kind: input.kind ?? 'human',
-                        turn,
-                        entry,
-                    });
-                } finally {
-                    // 收尾就撤：来源只对「这一轮」有效，留着会让下一轮的条目认错爹
-                    if (this.turnSources.get(bot.id) === saved.id) this.turnSources.delete(bot.id);
-                }
-            }),
+            participants
+                .filter((bot) => recipientIds.has(bot.id))
+                .map(async (bot) => {
+                    // 盖章：这一轮是这个成员被**这条消息**叫醒的（unit_add 靠它记来源）
+                    this.turnSources.set(bot.id, saved.id);
+                    try {
+                        await this.sessionOf(bot).post({
+                            messageId: saved.id,
+                            text,
+                            kind: input.kind ?? 'human',
+                            turn,
+                            entry,
+                        });
+                    } finally {
+                        // 收尾就撤：来源只对「这一轮」有效，留着会让下一轮的条目认错爹
+                        if (this.turnSources.get(bot.id) === saved.id) this.turnSources.delete(bot.id);
+                    }
+                }),
         );
     }
 
