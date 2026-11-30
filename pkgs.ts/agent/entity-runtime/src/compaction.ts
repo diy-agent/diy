@@ -119,6 +119,55 @@ export interface CompactionResult {
     errorStage?: 'call' | 'validate';
 }
 
+/**
+ * 压缩账里的**位置**字段（从压缩结果派生）。
+ *
+ * 为什么不叫 `cutSeq`：同一次压缩里「切点」能指两件事 —— 被删段最后一条的 seq，
+ * 或保留段第一条的 seq。叫 `retainedFromSeq` 只有一个含义：**保留侧从哪条开始**。
+ * 读账的人不必回头翻实现。
+ */
+export interface CompactPosition {
+    /**
+     * 保留段里第一条带 `seq` 的条目的 seq。
+     *
+     * 为什么是「第一条带 seq 的」而不是「第一条」：`seq` 只有 `origin:'public'` 的条目才有
+     * （`self` / `note` 没有），transcript 按 seq 递增，所以第一条带 seq 的就是最小的那一条。
+     * 一条都没有 ⇒ 字段缺省（不是 0：0 是个合法 seq，会误导）。
+     *
+     * ⚠️ 与 diy1 的 `cutSeq` **差一条**：diy1 存的是被丢段**最后一条**的 seq
+     * （`bot/src/compaction.ts` 的 `lastDropped?.seq`），这里存的是保留侧**第一条**。
+     * 两者可互推（`retainedFromSeq` = 第一个 `> cutSeq` 的 seq），但**不能混用**：
+     * 将来若复用 diy1 的 `applyPriorBoundary`（它按 `seq > cutSeq` 找切点），
+     * 必须先把这里的值换成「被丢段末条」再传，否则会少保留一条。
+     * 也**别用 `retainedFromSeq - 1` 反推** —— 那假设了 seq 连续，而房间日志的序号在本会话里
+     * 有空洞（pending 推进、别人插话都会跳号）。反推只能按「取小于它的最大 seq」。
+     */
+    retainedFromSeq?: number;
+    /** 被丢段覆盖的轮号范围（只统计带 turn 的条目；一个都没有 ⇒ 两个字段都缺省） */
+    turnFrom?: number;
+    turnTo?: number;
+}
+
+/**
+ * 从压缩结果算出位置字段。**纯函数**：不读磁盘、不查历史 checkpoint、不算累计 collapsed、
+ * 不看摘要成没成（位置与摘要成败无关），也不改任何状态。
+ *
+ * 这些约束是刻意留的：一旦它开始读历史，就成了第二个状态源，而这正是本次重设计要消掉的东西。
+ */
+export function deriveCompactPosition(result: {
+    entries: readonly TranscriptEntry[];
+    removedEntries?: readonly TranscriptEntry[] | undefined;
+}): CompactPosition {
+    const retainedFromSeq = result.entries.find((entry) => typeof entry.seq === 'number')?.seq;
+    const turns = (result.removedEntries ?? [])
+        .map((entry) => entry.turn)
+        .filter((turn): turn is number => typeof turn === 'number');
+    return {
+        ...(retainedFromSeq === undefined ? {} : { retainedFromSeq }),
+        ...(turns.length === 0 ? {} : { turnFrom: Math.min(...turns), turnTo: Math.max(...turns) }),
+    };
+}
+
 export interface Compactor {
     readonly name: string;
     /** 不需要压缩时返回 null */
@@ -253,8 +302,7 @@ export function createSummaryCompactor(options: {
             const priorText = priorNote === undefined ? '' : messageText(priorNote.message);
             const droppedText = result.removedEntries.map((entry) => messageText(entry.message)).join('\n');
             const source = [priorWasRemoved ? '' : priorText, droppedText].filter(Boolean).join('\n\n');
-            const turns = new Set(result.removedEntries.map((entry) => entry.turn).filter((turn) => turn !== undefined))
-                .size;
+            const turns = turnCountOf(result.removedEntries);
             const clipped =
                 source.length > 60_000
                     ? `${source.slice(0, 20_000)}\n[…中间内容省略…]\n${source.slice(-40_000)}`
@@ -418,6 +466,24 @@ function validateSummary(data: SummaryData, sourceChars: number): string | null 
         return `摘要没有缩小源（${rendered.length} ≥ ${sourceChars} 字）`;
     }
     return null;
+}
+
+/**
+ * 被丢段覆盖了几轮。
+ *
+ * 优先用条目自带的 `turn`（同一轮的消息共享 turn 号，Set 去重即轮数）——
+ * **但这条不是总能成立**：pending 推进来的条目、以及 note 自己都没有 turn，
+ * 于是 `Set.size === 0`，摘要头会写成 `<summary turns="0">`（实测房间 task-mwlxxv3u
+ * 的摘要就是 turns="0"，看起来像「什么都没折」）。
+ *
+ * 退回顺序：条目 turn → 被丢段里「人说的话」条数（每轮至少一条）→ 1。
+ * 宁可粗，也不能是 0：这一栏是给模型判断「我丢了多少历史」用的。
+ */
+function turnCountOf(removed: readonly TranscriptEntry[]): number {
+    const turns = new Set(removed.map((entry) => entry.turn).filter((turn): turn is number => typeof turn === 'number'));
+    if (turns.size > 0) return turns.size;
+    const human = removed.filter((entry) => entry.message.role === 'user' && entry.origin !== 'note').length;
+    return human > 0 ? human : 1;
 }
 
 function errorText(error: unknown): string {

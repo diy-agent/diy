@@ -91,6 +91,34 @@ describe('replayJournal', () => {
     });
 });
 
+describe('compaction 账（type: compact）', () => {
+    it('落一行压缩账，且不参与快照还原', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.commit({ turn: 3, collapsed: 0, entries: [{ origin: 'public', message: { role: 'user', content: 'hi' } }], logSeq: 1 });
+        journal.recordCompact({
+            at: new Date().toISOString(),
+            turn: 3,
+            turnId: 'turn-3',
+            strategy: 'summary-fold-drop',
+            dropped: 12,
+            before: { entries: 20, chars: 9000 },
+            after: { entries: 8, chars: 3000 },
+            durationMs: 1200,
+            summarized: false,
+            summaryError: '摘要为空',
+            budget: { keepTurns: 2 },
+        });
+        // 快照不受影响（压缩账是旁证，不是状态）
+        expect(journal.load()?.collapsed).toBe(0);
+        // 但账在：能按行读出来
+        const records = parseJournal(await readFile(file, 'utf8'));
+        const compact = records.filter((r) => r.type === 'compact');
+        expect(compact).toHaveLength(1);
+        expect(compact[0]).toMatchObject({ dropped: 12, summarized: false, summaryError: '摘要为空' });
+    });
+});
+
 describe('repairDanglingToolCalls', () => {
     it('只给没有结果的调用补 error-text，已有配对原样保留', () => {
         const entries = [user('开始'), toolCall('a'), toolResult('a'), toolCall('b')];
@@ -136,6 +164,35 @@ describe('createSessionJournal（真文件）', () => {
         expect(content[0]!.output.type).toBe('error-text');
         // 修复结果已经落盘：再读一次不会重复补
         expect(journal.load()?.entries).toHaveLength(3);
+    });
+
+    it('轮末 commit 不会抹掉已写的压缩账（真实顺序：先 recordCompact 再 commit）', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.commit({ turn: 1, collapsed: 0, entries: [user('甲')], logSeq: 1 });
+        journal.recordCompact({
+            at: new Date().toISOString(),
+            turn: 1,
+            turnId: 'turn-1',
+            strategy: 'summary-fold-drop',
+            dropped: 5,
+            before: { entries: 6, chars: 600 },
+            after: { entries: 1, chars: 100 },
+            durationMs: 100,
+            summarized: true,
+            summaryChars: 42,
+            retainedFromSeq: 9,
+            turnFrom: 1,
+            turnTo: 4,
+        });
+        // 轮末：commit 会「原子重写整份日志」，不保留就再也查不到那条账
+        journal.commit({ turn: 2, collapsed: 5, entries: [user('乙')], logSeq: 2 });
+        const records = parseJournal(await readFile(file, 'utf8'));
+        const compact = records.filter((record) => record.type === 'compact');
+        expect(compact).toHaveLength(1);
+        expect(compact[0]).toMatchObject({ dropped: 5, retainedFromSeq: 9, turnFrom: 1, turnTo: 4 });
+        // 状态照常推进
+        expect(journal.load()?.collapsed).toBe(5);
     });
 
     it('过程事件（step）只留档：落盘可读、不被当成损坏、不改变快照', async () => {

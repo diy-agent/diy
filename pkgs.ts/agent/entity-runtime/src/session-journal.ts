@@ -46,7 +46,44 @@ export type JournalRecord =
     | { type: 'tool.start'; at: string; turn: number; toolCallId: string; toolName: string; input: unknown }
     /** 过程事件：只留档（回放跳过），见 `JournalStep` */
     | { type: 'step'; at: string; turn: number; turnId: string; step: string; text?: string }
-    | { type: 'append'; at: string; entries: TranscriptEntry[] };
+    | { type: 'append'; at: string; entries: TranscriptEntry[] }
+    /**
+     * 一次压缩（**会话级**：这份日志就是 `<房间>__<bot>` 这一条会话的）。
+     *
+     * 为什么记在这里而不是房间的 `events` 表：压缩只与「这个 bot 的这段会话」相关，
+     * 房间可能有多个 bot、各自压各自的；日志本身已经按 (room, bot) 分文件，且
+     * `commit()` 的语义本来就是「收尾 / 压缩 / 迁移」，压缩后紧接着一条 checkpoint
+     * 会把新的 `collapsed` 带上 —— 两条记录并排，才看得出「压了多少、摘要成没成」。
+     * 对照 diy1：它也是会话级账（`<会话目录>/compaction.json` + `compact.jsonl`），
+     * 不是为了按房间查。
+     */
+    | ({ type: 'compact' } & CompactJournalDetail);
+
+/** `compact` 记录的内容（不含 type；字段与 `CompactEvent` 对齐但去掉摘要全文） */
+export interface CompactJournalDetail {
+    at: string;
+    turn: number;
+    turnId: string;
+    strategy: string;
+    dropped: number;
+    before: { entries: number; chars: number };
+    after: { entries: number; chars: number };
+    durationMs: number;
+    /** 这次是否新生成摘要（沿用旧摘要 / 失败都是 false） */
+    summarized: boolean;
+    /** 摘要字符数（**不存全文**：全文在 checkpoint 的首条 note 里，避免两份真源） */
+    summaryChars?: number;
+    /** 摘要没成的原因（压缩本身仍生效） */
+    summaryError?: string;
+    budget?: { keepTurns: number };
+    /**
+     * 位置（见 `compaction.ts::CompactPosition`）。三个都可缺省 —— 条目可能没有 `seq` / `turn`。
+     * 有了它，一条账才能回答「**哪几轮没了**」，而不只是「丢了多少条」。
+     */
+    retainedFromSeq?: number;
+    turnFrom?: number;
+    turnTo?: number;
+}
 
 /** 从日志还原出来的快照（加载单位；旧 `SessionSnapshot` 已随 `session_state` 退役）。 */
 export interface JournalSnapshot {
@@ -95,6 +132,13 @@ export interface SessionJournal {
     step(record: JournalStep): void;
     /** 收尾 / 压缩 / 迁移：用整份快照原子重写日志（同时清掉「未闭合轮」标记） */
     commit(snapshot: JournalSnapshot): void;
+    /**
+     * 记一次压缩（append 一行）。
+     *
+     * 与 `commit()` 分开：commit 重写整份日志（贵），压缩只是「发生过」这件事，
+     * 追加一行最便宜；而且它必须**在** commit 之前落，崩在中间也查得到「压过」。
+     */
+    recordCompact(detail: CompactJournalDetail): void;
 }
 
 /**
@@ -114,6 +158,26 @@ export function sessionJournalPath(dataRoot: string, botId: string): string {
 /** 文件名里只留 `[A-Za-z0-9_.-]`（房间 id / bot id 里的 `:` 等一律归一；与 session-file 同规则） */
 function safeName(value: string): string {
     return value.replace(/[^\w.-]+/g, '_');
+}
+
+
+/**
+ * 重写日志时**保留** append-only 的旁证记录（目前只有压缩账）。
+ *
+ * 为什么要有它：`commit()` / load 里的修复都会「原子重写整份文件，只留一条 checkpoint」——
+ * 而 `session.compact()` 是先 `recordCompact()` 写账、轮末才 `commit()`。不保留的话，
+ * 那条账最多活到这一轮结束：合并后 `grep '"type":"compact"'` 永远查不到。
+ * （写这段的直接起因就是 review 时发现的这个顺序：测试里 commit 在前、真实链路里 commit 在后。）
+ */
+function sidecarLinesOf(file: string): string[] {
+    try {
+        return parseJournal(readFileSync(file, 'utf8'))
+            .filter((record) => record.type === 'compact')
+            .map((record) => line(record));
+    } catch {
+        // 文件不存在 / 读不出来：没有可保留的
+        return [];
+    }
 }
 
 function line(record: JournalRecord): string {
@@ -146,6 +210,11 @@ export function parseJournal(text: string): JournalRecord[] {
             if (Array.isArray(record['entries'])) out.push(parsed as JournalRecord);
         } else if (record['type'] === 'turn.start') {
             if (typeof record['turn'] === 'number' && typeof record['turnId'] === 'string') {
+                out.push(parsed as JournalRecord);
+            }
+        } else if (record['type'] === 'compact') {
+            // 压缩账是旁证：只要求「哪一轮、丢了多少」在，其余字段尽力而为
+            if (typeof record['turn'] === 'number' && typeof record['dropped'] === 'number') {
                 out.push(parsed as JournalRecord);
             }
         } else if (record['type'] === 'tool.start') {
@@ -270,6 +339,8 @@ export function replayJournal(records: readonly JournalRecord[]): {
                 break;
             // 过程事件（retry / stall-retry / context-overflow）：只留档，回放不参与
             case 'step':
+            case 'compact':
+                // 压缩账不参与快照还原：新的 cut 已经在紧随其后的 checkpoint 里
                 break;
             case 'append': {
                 snapshot = { ...snapshot, entries: [...snapshot.entries, ...record.entries] };
@@ -387,6 +458,9 @@ export function createSessionJournal(file: string): SessionJournal {
     };
 
     return {
+        recordCompact(detail) {
+            write({ type: 'compact', ...detail });
+        },
         load() {
             repairTornTail(file);
             let text: string;
@@ -404,7 +478,7 @@ export function createSessionJournal(file: string): SessionJournal {
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) {
                 try {
-                    writeAtomic(file, line(checkpointOf(fixed)));
+                    writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(fixed)));
                 } catch (error) {
                     warn(error);
                 }
@@ -434,7 +508,8 @@ export function createSessionJournal(file: string): SessionJournal {
         commit(snapshot) {
             try {
                 mkdirSync(dirname(file), { recursive: true });
-                writeAtomic(file, line(checkpointOf(snapshot)));
+                // 压缩账是旁证不是状态：重写时保留（见 sidecarLinesOf 的注释）
+                writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(snapshot)));
             } catch (error) {
                 warn(error);
             }
@@ -493,8 +568,11 @@ export function createMemorySessionJournal(): SessionJournal {
         step(record) {
             records.push({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
         },
+        recordCompact(detail) {
+            records.push({ type: 'compact', ...detail });
+        },
         commit(snapshot) {
-            records = [checkpointOf(snapshot)];
+            records = [...records.filter((record) => record.type === 'compact'), checkpointOf(snapshot)];
         },
     };
 }
