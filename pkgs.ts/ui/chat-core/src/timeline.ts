@@ -165,6 +165,14 @@ export interface TimelineEntry {
      */
     attachments?: readonly AttachmentRef[];
     /**
+     * 「这一轮被人按了停止」的附属信息：**挂在发言下方**，不单独成条。
+     *
+     * 为什么不做成独立 notice 条目（2026-11-30 用户）：它表示的是「这条回复被中止了」，
+     * 位置感应该像微信的「发送失败」——贴在发言下面一行小字，而不是跟历史里的错误/通知混在一起。
+     * 而且是**提示不是错误**：颜色不能用 destructive。
+     */
+    stopNote?: { text: string; at: number };
+    /**
      * 仅 `job-done` 通知：后台作业的结构化事实（界面画作业卡片，而不是一条分隔线）。
      * 老数据没有这一项（当年只存了 `text`）⇒ 退回纯文本，见 surface 里的分支。
      */
@@ -268,8 +276,23 @@ export function buildTimeline(
     const currentHumanOrder = new Map<string, number>();
     const arrival = orderedByAppearance(items);
 
+    /**
+     * `turnId → 「被停止」的附属信息`。遍历时先攒着，等这一轮的发言条目都建好再挂上去
+     * （notice 在时间线上通常排在发言之后，边遍历边挂会找不到目标）。
+     */
+    const stopNotes = new Map<string, { text: string; at: number; anchor: number }>();
+
     for (const item of arrival) {
         if (item.type === 'notice') {
+            // 人按的停：挂到发言下方，不单独成条（老数据没有 reason ⇒ 可能是崩溃，保持独立条目更安全）
+            if (item.data.kind === 'interrupted' && item.data.reason === 'stopped') {
+                stopNotes.set(item.turnId, {
+                    text: item.data.text,
+                    at: item.at,
+                    anchor: item.order ?? item.seq,
+                });
+                continue;
+            }
             const entry: TimelineEntry = {
                 key: item.id,
                 kind: 'notice',
@@ -529,6 +552,27 @@ export function buildTimeline(
     }
 
     attachTurns(entries, options.turns);
+    // 「被停止」挂到该轮**最后一条**发言下方（同一轮可能被插话切成多段，挂最后一段才对）
+    for (const [turnId, note] of stopNotes) {
+        const target = [...entries].reverse().find((entry) => entry.turnId === turnId && entry.kind === 'assistant');
+        if (target !== undefined) {
+            target.stopNote = { text: note.text, at: note.at };
+            continue;
+        }
+        // 没有发言条目（一句话都没产出就被停）：退回独立条目，别把事实弄丢
+        const entry: TimelineEntry = {
+            key: `stop:${turnId}`,
+            kind: 'notice',
+            turnId,
+            parts: [{ kind: 'text', text: note.text }],
+            streaming: false,
+            deliveries: [],
+            at: note.at,
+        };
+        anchors.set(entry.key, note.anchor);
+        entries.push(entry);
+    }
+
     // 按锚点稳定排序（同锚点保持插入顺序：JS 的 sort 自 ES2019 起是稳定的）
     const index = new Map(entries.map((entry, at) => [entry.key, at]));
     entries.sort((left, right) => {
