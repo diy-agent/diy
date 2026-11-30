@@ -77,6 +77,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { AskCard } from '../../components/AskCard';
+import { AuthorName } from '../../components/AuthorName';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
@@ -441,9 +442,7 @@ function EntryView({
                 <div className="min-w-0 flex-1">
                     {entry.author !== undefined && (
                         <div className="mb-1 flex items-center gap-2 text-xs">
-                            <span className="font-medium" style={{ color: entry.author.color }}>
-                                {entry.author.name}
-                            </span>
+                            <AuthorName author={entry.author} />
                             <span className="text-muted-foreground">{entry.author.role}</span>
                         </div>
                     )}

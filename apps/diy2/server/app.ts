@@ -1022,7 +1022,13 @@ export async function createDiy2App(opts: {
                         .listBotProfiles()
                         .find((role) => role.id === (member.profileId ?? member.botId));
                     if (profile === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    const bot = botOfInstance(profile, member.botId, store.getBotProfileDefaults(profile.type));
+                    const domainId = store.listBots().find((item) => item.id === member.botId)?.domainId;
+                    const bot = botOfInstance(
+                        profile,
+                        member.botId,
+                        store.getBotProfileDefaults(profile.type),
+                        domainId,
+                    );
                     await actor.say({
                         text: input.text,
                         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
