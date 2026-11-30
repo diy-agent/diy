@@ -4,6 +4,9 @@
     "private": true,
     "description": "实体对话协议：纯类型（Item / Event / Command / Entity / Bot / Delivery）。禁止 React / node / UI kit",
     "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
     "main": "./src/index.ts",
     "types": "./src/index.ts",
     "exports": {

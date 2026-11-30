@@ -29,6 +29,7 @@ import type { ContextSession } from '@diy-agent/context';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import type { Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
+import { sourceOf } from './envelope';
 import { acceptsImagesOf } from './providers';
 import { RoomLog, type RoomEntry } from './room-log';
 import type { AttachmentReader } from './session-images';
@@ -326,6 +327,11 @@ export class RoomActor {
                 at: Date.now(),
                 status: 'done',
                 type: 'notice',
+                // 事件信封：平台自己的恢复动作；可见性 = 只有人（模型读不到自己上一轮断了，见
+                // docs/demo/2026-11-30-event-envelope.html 里那条待定）。
+                source: { kind: 'system', id: 'room.recover', label: '启动恢复' },
+                scope: 'ui',
+                target: { how: 'explicit', members: [], reason: '给界面' },
                 // 不带 author：轮级事实，UI 据此让它独立成条；
                 // 归属记在 data.botId（turnId 是房间级的，@all 时认不出是谁）
                 data: {
@@ -438,6 +444,9 @@ export class RoomActor {
 
         const turn = this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn();
         const now = this.deps.now?.() ?? Date.now();
+        // 谁被这条叫醒，先算出来：`route()` 只读正文里的 @ 与成员表（无副作用），
+        // 而条目上的 `target.members` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
+        const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -448,6 +457,15 @@ export class RoomActor {
             status: 'done',
             author: input.author,
             type: 'chat',
+            // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
+            source: sourceOf(input.author),
+            scope: 'room',
+            target: {
+                how: 'mention',
+                text,
+                members: recipients.map((bot) => bot.id),
+                ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
+            },
             data: attachments.length === 0 ? { text } : { text, attachments },
         };
         const saved = this.deps.store.appendItem(this.id, item);
@@ -466,7 +484,6 @@ export class RoomActor {
         });
 
         // 空 recipients ＝ 所有人都走 ingest（下面那条循环），谁也不被 post 叫醒
-        const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
         const recipientIds = new Set(recipients.map((bot) => bot.id));
         for (const bot of participants) {
             if (!recipientIds.has(bot.id)) this.sessionOf(bot).ingest(entry);
@@ -1407,6 +1424,10 @@ export class RoomActor {
             at: now,
             status: 'done',
             type: 'notice',
+            // 定向到被 @ 的那一个：只有它读得到（scope:self），别人不知道
+            source: { kind: 'bot', botId: bot.id, label: name },
+            scope: 'self',
+            target: { how: 'mention', text: result.text, members: [target.id], reason: '正文 @ 了它' },
             data: { text: `${name} 在结论里 @${target.name}，已唤起`, kind: 'mention' },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
@@ -1441,6 +1462,10 @@ export class RoomActor {
             at: now,
             status: 'done',
             type: 'notice',
+            // 定向给起它的那个 bot：只有它读得到，别人不知道这条作业存在
+            source: { kind: 'job', jobId: event.run.id, botId: owner.botId },
+            scope: 'self',
+            target: { how: 'explicit', members: [owner.botId], reason: 'owner' },
             // 结构化事实一并落库：`text` 是给模型读的人话（分隔线上读不出状态/退出码），
             // 界面拿这份画作业卡片（`JobNotice`，2026-11-23）
             data: { text: event.text, kind: 'job-done', job: jobNoticeOf(event.notify) },
