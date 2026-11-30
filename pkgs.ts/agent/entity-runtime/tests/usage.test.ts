@@ -30,9 +30,15 @@ interface Row {
     entity: string;
     turn: number;
     at: number;
-    usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number };
+    usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
     cost?: number;
     model?: string;
+    /** 计价快照（桶拆钱读它；不给就只写 modelId） */
+    pricing?: {
+        modelId: string;
+        multiplier: { factor: number; label: string };
+        rates: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+    };
 }
 
 function insert(db: DatabaseSync, row: Row): void {
@@ -46,7 +52,9 @@ function insert(db: DatabaseSync, row: Row): void {
         row.at,
         row.usage === undefined ? null : JSON.stringify(row.usage),
         row.cost ?? null,
-        row.cost === undefined ? null : JSON.stringify({ modelId: row.model ?? 'm1' }),
+        row.cost === undefined
+            ? null
+            : JSON.stringify(row.pricing ?? { modelId: row.model ?? 'm1' }),
     );
 }
 
@@ -108,6 +116,39 @@ describe('usageSummary', () => {
         expect(byKey.get('m1')?.cost).toBeCloseTo(0.1, 10);
         expect(byKey.get('m2')?.cost).toBeCloseTo(0.3, 10);
         expect(byKey.get('(未定价)')?.unpricedTurns).toBe(1);
+    });
+
+    it('按桶拆钱：输入桶先扣掉读写，cacheWrite 无价时回退 input 价', () => {
+        const db = freshDb();
+        // 100 万输入（其中 40 万缓存读、0 写）/ 100 万输出；价：0.15 / 0.6 / 0.003，峰段 ×2
+        insert(db, {
+            entity: 'r1',
+            turn: 1,
+            at: at(30, 9),
+            usage: { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 400_000 },
+            cost: 0.4,
+            pricing: { modelId: 'm1', multiplier: { factor: 2, label: 'peak' }, rates: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
+        });
+
+        const total = usageSummary(db, { groupBy: 'day' }).total;
+
+        // 输入 (100 - 40) 万 × 0.15 × 2 = 0.18；缓存读 40 万 × 0.003 × 2 = 0.0024；输出 100 万 × 0.6 × 2 = 1.2
+        expect(total.inputCost).toBeCloseTo(0.18, 10);
+        expect(total.cacheReadCost).toBeCloseTo(0.0024, 10);
+        expect(total.outputCost).toBeCloseTo(1.2, 10);
+        expect(total.cacheWriteCost).toBeCloseTo(0, 10);
+    });
+
+    it('按 bot 分桶时带上所属房间（最近出现的那间）', () => {
+        const db = freshDb();
+        insert(db, { entity: 'room-a', turn: 1, at: at(30, 9), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.1 });
+        insert(db, { entity: 'room-b', turn: 2, at: at(30, 10), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.2 });
+
+        const summary = usageSummary(db, { groupBy: 'bot' });
+        const bucket = summary.buckets[0];
+        expect(bucket?.roomId).toBeDefined();
+        // 同一个 bot 在两间房都跑过 → 取最近出现的那间
+        expect(bucket?.roomId).toBe('room-b');
     });
 
     it('没跑过任何轮：buckets 空、total.turns = 0（与「有轮但没价」区分）', () => {

@@ -20,6 +20,7 @@ import { CircleDollarSign, LayoutList, Menu, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
 import { STATUS_ADDRESS } from './status';
+import type { NavAddress } from '@diy-agent/entity-chat';
 import { USAGE_ADDRESS } from './usage';
 import type { WindowContribution } from './window';
 
@@ -29,19 +30,39 @@ export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'usage', 'jobs', 's
 export interface GlobalChrome {
     /** 导航开关：左端那颗（标题栏是整宽的一条，导航自己不再挂收起按钮） */
     nav: { open: boolean; onToggle: () => void };
-    /** 设置：同一颗按钮来回切；`backToRoomId` = 在设置页时「返回对话」回哪一间 */
-    settings: { on: boolean; backToRoomId?: string | undefined };
+    /** 设置：同一颗按钮来回切 */
+    settings: { on: boolean };
     /** 「所有房间」这一页：进了就高亮（与设置齿轮同一套「代表当前页」的表达） */
     status: { on: boolean };
     /** 「用量花费」页（##49）：与「所有房间」同一套「代表当前页」的表达 */
     usage: { on: boolean };
+    /**
+     * 进「整页」类页面（设置 / 所有房间 / 用量花费）之前看的那间房。
+     *
+     * 三颗按钮共用一套「再按一次回到刚才那一页」的逻辑 —— 以前只有设置齿轮有，
+     * 另外两颗按下去只能进、回不去，用户得自己找房间（2026-11-30 用户裁）。
+     */
+    backToRoomId?: string | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
 }
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { nav, settings, status, usage, onOpenJobs } = input;
+    const { nav, settings, status, usage, backToRoomId, onOpenJobs } = input;
+
+    /**
+     * 「整页」按钮的共同行为：没在这一页 → 进去；已经在这一页 → 回到进来之前那间房。
+     *
+     * 没有房间可回（全新数据根）时停在原地 —— 至少不会把人扔到一个空页面上。
+     */
+    const togglePage = (target: NavAddress, on: boolean): void => {
+        if (!on) {
+            navigate(target);
+            return;
+        }
+        if (backToRoomId !== undefined) navigate(roomAddressOf({ id: backToRoomId }));
+    };
     return [
         {
             id: 'nav',
@@ -74,22 +95,22 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     // 它和上面四颗不是一回事 —— 四颗是「现在有几件事」的计数（任何页都在），
                     // 这一颗是「我在哪一页」。所以独立成一颗，不做成五颗里的第五个数字。
                     id: 'status',
-                    label: status.on ? '所有房间（当前页）' : '所有房间：每个房间在等你 / 出错 / 在跑 / 有未读',
+                    label: status.on ? '返回刚才浏览的页面' : '所有房间：每个房间在等你 / 出错 / 在跑 / 有未读',
                     glyph: <LayoutList className="wb-glyph" />,
                     on: status.on,
                     onClick: () => {
-                        navigate(STATUS_ADDRESS);
+                        togglePage(STATUS_ADDRESS, status.on);
                     },
                 },
                 {
                     // 「用量花费」页入口（##49）：能寻址（/usage/all）、能刷新回来、能开第二个 ——
                     // 判据与「所有房间」页相同（DESIGN.md §6.5），所以也是独立一页、不塞 Sheet。
                     id: 'usage',
-                    label: usage.on ? '用量花费（当前页）' : '用量花费：按天 / 模型 / 房间 / bot 看花了多少',
+                    label: usage.on ? '返回刚才浏览的页面' : '用量花费：按天 / 模型 / 房间 / bot 看花了多少',
                     glyph: <CircleDollarSign className="wb-glyph" />,
                     on: usage.on,
                     onClick: () => {
-                        navigate(USAGE_ADDRESS);
+                        togglePage(USAGE_ADDRESS, usage.on);
                     },
                 },
                 {
@@ -107,11 +128,7 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     glyph: <Settings className="wb-glyph" />,
                     on: settings.on,
                     onClick: () => {
-                        if (!settings.on) {
-                            navigate(SETTINGS_ADDRESS);
-                            return;
-                        }
-                        if (settings.backToRoomId !== undefined) navigate(roomAddressOf({ id: settings.backToRoomId }));
+                        togglePage(SETTINGS_ADDRESS, settings.on);
                     },
                 },
             ],

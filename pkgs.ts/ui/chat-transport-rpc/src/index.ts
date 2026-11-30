@@ -67,6 +67,13 @@ export interface UsageBucketPayload {
     outputTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    /** 按 pricing 快照拆出来的四桶金额（无 pricing 的轮记 0） */
+    inputCost: number;
+    outputCost: number;
+    cacheReadCost: number;
+    cacheWriteCost: number;
+    /** 所属房间（**只有 bot 维度有**） */
+    roomId?: string;
 }
 
 /** `usage.summary` 的返回（看板只看这些字段） */

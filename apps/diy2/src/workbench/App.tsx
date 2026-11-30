@@ -212,7 +212,8 @@ function Host() {
         () =>
             globalContributions({
                 nav: { open, onToggle: toggle },
-                settings: { on: isSettings, backToRoomId: backTo?.id },
+                settings: { on: isSettings },
+                backToRoomId: backTo?.id,
                 status: { on: isStatus },
                 usage: { on: isUsage },
                 onOpenJobs: () => {
