@@ -16,14 +16,15 @@
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
 import { ActiveJobsGlyph, RoomStatusChips, navigate, roomAddressOf } from '@diy-agent/entity-chat';
-import { LayoutList, Menu, Settings } from 'lucide-react';
+import { CircleDollarSign, LayoutList, Menu, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
 import { STATUS_ADDRESS } from './status';
+import { USAGE_ADDRESS } from './usage';
 import type { WindowContribution } from './window';
 
 /** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
-export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'jobs', 'settings'] as const;
+export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'usage', 'jobs', 'settings'] as const;
 
 export interface GlobalChrome {
     /** 导航开关：左端那颗（标题栏是整宽的一条，导航自己不再挂收起按钮） */
@@ -32,13 +33,15 @@ export interface GlobalChrome {
     settings: { on: boolean; backToRoomId?: string | undefined };
     /** 「所有房间」这一页：进了就高亮（与设置齿轮同一套「代表当前页」的表达） */
     status: { on: boolean };
+    /** 「用量花费」页（##49）：与「所有房间」同一套「代表当前页」的表达 */
+    usage: { on: boolean };
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
 }
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { nav, settings, status, onOpenJobs } = input;
+    const { nav, settings, status, usage, onOpenJobs } = input;
     return [
         {
             id: 'nav',
@@ -76,6 +79,17 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     on: status.on,
                     onClick: () => {
                         navigate(STATUS_ADDRESS);
+                    },
+                },
+                {
+                    // 「用量花费」页入口（##49）：能寻址（/usage/all）、能刷新回来、能开第二个 ——
+                    // 判据与「所有房间」页相同（DESIGN.md §6.5），所以也是独立一页、不塞 Sheet。
+                    id: 'usage',
+                    label: usage.on ? '用量花费（当前页）' : '用量花费：按天 / 模型 / 房间 / bot 看花了多少',
+                    glyph: <CircleDollarSign className="wb-glyph" />,
+                    on: usage.on,
+                    onClick: () => {
+                        navigate(USAGE_ADDRESS);
                     },
                 },
                 {

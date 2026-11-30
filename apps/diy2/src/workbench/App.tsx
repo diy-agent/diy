@@ -36,9 +36,10 @@ import './workbench.css';
 import { usePageWorkbench, Workbench } from './AreaHost';
 import { globalContributions } from './global';
 import { type PageDef } from './model';
-import { materializeView, pageFor, settingsPage, statusPage, wbViews } from './pages';
+import { materializeView, pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { STATUS_PAGE } from './status';
+import { USAGE_PAGE } from './usage';
 import { useChrome, Window, type WindowContribution } from './window';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
@@ -167,6 +168,8 @@ function Host() {
     const isSettings = address.page === SETTINGS_PAGE;
     /** 「所有房间」页 —— 标题栏那颗按钮据此高亮（代表当前页） */
     const isStatus = address.page === STATUS_PAGE;
+    /** 「用量花费」页（##49）：标题栏那颗按钮据此高亮，与「所有房间」同一套表达 */
+    const isUsage = address.page === USAGE_PAGE;
 
     /** 在设置页时 `useSelectedRoom()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
     // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
@@ -211,11 +214,12 @@ function Host() {
                 nav: { open, onToggle: toggle },
                 settings: { on: isSettings, backToRoomId: backTo?.id },
                 status: { on: isStatus },
+                usage: { on: isUsage },
                 onOpenJobs: () => {
                     setJobsOpen(true);
                 },
             }),
-        [open, toggle, isSettings, isStatus, backTo],
+        [open, toggle, isSettings, isStatus, isUsage, backTo],
     );
 
     /** 去设置（横幅上的「去配置」）—— 同一件导航，不是另一条路 */
@@ -253,6 +257,27 @@ function Host() {
                     <PageShell
                         key={statusPage.type}
                         page={statusPage}
+                        nav={nav}
+                        global={global}
+                        chrome={chrome}
+                        onChromeChange={setChrome}
+                    />
+                </div>
+                {dialogs.element}
+                {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+            </RoomDialogsProvider>
+        );
+    }
+
+    // 「用量花费」页（##49）：与设置/所有房间同一套骨架，可以在没有房间时进
+    if (isUsage) {
+        return (
+            <RoomDialogsProvider value={dialogs}>
+                <div className="wb-shell">
+                    <ModelConfigBanner onConfigure={openSettings} />
+                    <PageShell
+                        key={usagePage.type}
+                        page={usagePage}
                         nav={nav}
                         global={global}
                         chrome={chrome}

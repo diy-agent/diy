@@ -52,6 +52,32 @@ export interface RpcChatClientOptions {
     fetchImpl?: typeof fetch;
 }
 
+/**
+ * 用量花费的一个桶（与 entity-runtime `UsageBucket` 同形）。
+ *
+ * 字段含义（词表在 KB `kb/vocab.md`）：`cost` = 金额（USD）；`turns` 含无价轮；
+ * `unpricedTurns` = 其中没算金额的；四个 token 桶是 usage（数量，不是钱）。
+ */
+export interface UsageBucketPayload {
+    key: string;
+    cost: number;
+    turns: number;
+    unpricedTurns: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+}
+
+/** `usage.summary` 的返回（看板只看这些字段） */
+export interface UsageSummaryPayload {
+    groupBy: 'day' | 'model' | 'room' | 'bot';
+    from?: number;
+    to?: number;
+    total: UsageBucketPayload;
+    buckets: UsageBucketPayload[];
+}
+
 /** 房间 → 话题名（与 server 的 `room:<id>` 一一对应） */
 const topicOf = (entityId: string): string => `room:${entityId}`;
 
@@ -394,6 +420,19 @@ export class RpcChatClient implements ChatClient {
             this.call('models.removeAccount', input),
         saveDefaultModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>
             this.call('models.saveDefaultModel', { modelKey }),
+    };
+
+    /**
+     * 用量花费：看板与 `diy2 usage summary` **同一份数**（都读 `turn_settlements.cost`）。
+     *
+     * 无价轮不参与金额合计（`cost` 为空），单独计在 `unpricedTurns` —— 别把二者相加再除。
+     */
+    readonly usage = {
+        summary: (input: {
+            from?: number;
+            to?: number;
+            groupBy?: 'day' | 'model' | 'room' | 'bot';
+        }): Promise<UsageSummaryPayload> => this.call('usage.summary', input),
     };
 
     /**

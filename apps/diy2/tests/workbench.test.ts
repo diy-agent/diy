@@ -71,6 +71,7 @@ describe('标题栏的活动入口', () => {
             nav: { open: true, onToggle: () => undefined },
             settings: { on: false },
             status: { on: false },
+            usage: { on: false },
             onOpenJobs: () => undefined,
         }),
     );
