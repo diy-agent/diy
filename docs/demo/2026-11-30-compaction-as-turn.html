@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>压缩作为一次正常会话轮：形态对比</title>
+<style>
+  :root{
+    --bg:#0b0d12; --panel:#12151c; --panel2:#181c25; --line:#242a36;
+    --fg:#e7eaf0; --dim:#98a1b2; --weak:#6b7486;
+    --accent:#7dd3fc; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:14.5px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+    padding:34px 20px 70px}
+  .wrap{max-width:1000px;margin:0 auto}
+  h1{font-size:22px;margin:0 0 6px}
+  .lead{color:var(--dim);margin:0 0 8px}
+  .goal{background:rgba(125,211,252,.06);border-left:3px solid var(--accent);
+    padding:10px 14px;border-radius:0 8px 8px 0;font-size:13.5px;color:#c7d2e0;margin:0 0 24px}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 18px}
+  h2{font-size:15.5px;margin:0 0 4px;display:flex;align-items:center;gap:9px}
+  .tag{font:11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--weak)}
+  .why{color:var(--dim);font-size:12.5px;margin:0 0 12px}
+  .chat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .msg{display:flex;gap:9px;margin:9px 0;align-items:flex-start}
+  .who{flex:0 0 26px;height:26px;border-radius:8px;background:#2b3242;display:flex;align-items:center;
+    justify-content:center;font-size:11px;color:var(--dim)}
+  .who.me{background:#2f3a2b;color:#b7d9a8}
+  .bubble{flex:1;background:#1e232e;border:1px solid var(--line);border-radius:9px;padding:8px 11px;color:#cdd4e0}
+  .bubble.sys{background:#1b2530;border:1px dashed #35506b;color:#bfe0f5}
+  /* 工具行（贴近现有 ToolRow：灰底、可折叠、单行标题） */
+  .tool{border:1px solid #2c3547;border-radius:9px;background:#151a23;overflow:hidden;margin:9px 0}
+  .tool .head{display:flex;align-items:center;gap:9px;padding:8px 11px;font-size:13px;color:#c3cbd8}
+  .tool .head .name{font-family:var(--mono);font-size:12px;color:var(--accent)}
+  .tool .head .meta{margin-left:auto;color:var(--weak);font-size:12px;white-space:nowrap}
+  .tool .body{border-top:1px solid var(--line);padding:10px 11px;font-size:12.5px;color:#b9c2d0}
+  .tool .body pre{margin:6px 0 0;white-space:pre-wrap;color:#aeb8c8;font-size:12px;line-height:1.6}
+  .spin{width:9px;height:9px;border:2px solid #3a4558;border-top-color:var(--accent);border-radius:50%;
+    animation:sp 1s linear infinite;display:inline-block}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  .kv{display:grid;grid-template-columns:76px 1fr;gap:3px 10px;margin:0}
+  .kv dt{color:var(--weak)} .kv dd{margin:0}
+  .cost{display:flex;gap:14px;flex-wrap:wrap;margin:11px 0 0;font-size:12.5px;color:var(--dim)}
+  .cost b{color:var(--fg);font-weight:500}
+  .btnrow{display:flex;gap:8px;margin-top:9px}
+  .btn{font-size:12px;padding:3px 9px;border-radius:7px;border:1px solid #33405a;background:#1b2230;color:#c9d6e8}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  .row > .chat{flex:1 1 430px}
+  .lbl{font:11.5px/1 var(--mono);color:var(--weak);margin:0 0 7px}
+  footer{margin-top:30px;color:var(--weak);font-size:12px;border-top:1px solid var(--line);padding-top:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>压缩 = 一次正常会话轮：五种形态</h1>
+  <p class="lead">同一次手工压缩（折叠 291 条 / 316 → 26 / 摘要 1832 字 / 12.6s），全部用**现有消息类型**表达，不新造压缩卡。</p>
+  <div class="goal">
+    <b>目标（你提的形态）</b>：点击压缩后 —— bot 发言「开始一次压缩」→ 一次普通的工具调用 → 工具结果像 <b>ask 卡片</b>那样反馈「折叠了多少 / 摘要」。
+    好处：会话页已有的 delta 接收、工具行渲染、错误处理全部复用，不必为压缩单独维护一套调用与错误处理。
+  </div>
+
+  <!-- A -->
+  <section>
+    <h2><span class="tag">A</span> bot 发言 + 工具调用 + 结果卡（你描述的原型）</h2>
+    <p class="why">最贴近你的说法：一条 text（「开始一次压缩」）+ 一次 tool call + 它的结果卡。</p>
+    <div class="chat">
+      <div class="msg"><div class="who">你</div><div class="bubble">手工压缩一下</div></div>
+      <div class="msg"><div class="who me">助</div><div class="bubble">开始一次上下文压缩。</div></div>
+      <div class="tool">
+        <div class="head"><span class="ok">✓</span><span class="name">compress_context</span>
+          <span style="color:var(--dim)">折叠 291 条 · 摘要 1832 字 · 12.6s</span>
+          <span class="meta">⌄</span></div>
+        <div class="body">
+          <dl class="kv">
+            <dt>折叠</dt><dd>291 条（316 → 26 条 · 第 1~9 轮）</dd>
+            <dt>摘要</dt><dd><span class="ok">已生成</span> · 1832 字</dd>
+            <dt>耗时</dt><dd>12.6s</dd>
+          </dl>
+          <pre>关键结论：
+- 账本定为两层：目标（顶层）→ 需求，步骤层退役
+- PR #626 已合，分支 feat/drop-step 已删
+…</pre>
+          <div class="btnrow"><span class="btn">查看完整摘要</span><span class="btn">查看被压的 291 条</span></div>
+        </div>
+      </div>
+      <div class="msg"><div class="who me">助</div><div class="bubble">压缩完成，接下来从第 10 轮继续。</div></div>
+    </div>
+    <div class="cost"><span>复用 <b>text 消息 / 工具行 / 折叠</b></span><span>新增 <b>一个工具 + 一张结果卡</b></span><span>代价 <b>小</b></span></div>
+  </section>
+
+  <!-- B -->
+  <section>
+    <h2><span class="tag">B</span> 纯工具行（无前置发言，最紧凑）</h2>
+    <p class="why">省掉「开始一次压缩」那句 —— 手工压缩时人已经知道要发生什么；自动压缩时也不打扰阅读。</p>
+    <div class="chat">
+      <div class="msg"><div class="who">你</div><div class="bubble">手工压缩一下</div></div>
+      <div class="tool">
+        <div class="head"><span class="ok">✓</span><span class="name">compress_context</span>
+          <span style="color:var(--dim)">折叠 291 条 · 摘要已生成 · 12.6s</span><span class="meta">⌄</span></div>
+        <div class="body">
+          保留最近 26 条（第 10 轮起）。摘要：<span class="ok">1832 字</span>
+          <div class="btnrow"><span class="btn">查看摘要</span></div>
+        </div>
+      </div>
+      <div class="msg"><div class="who me">助</div><div class="bubble">好，从第 10 轮继续。</div></div>
+    </div>
+    <div class="cost"><span>复用 <b>工具行全部</b></span><span>新增 <b>只要一个工具</b></span><span>代价 <b>最小</b></span></div>
+  </section>
+
+  <!-- C -->
+  <section>
+    <h2><span class="tag">C</span> 完整 delta 流（能看见"正在压"）</h2>
+    <p class="why">压缩真的是一次 LLM 调用，所以它天然有 delta：文本先出、工具调用中（spinner）、结果、收尾。这是现有流式渲染直接给的东西。</p>
+    <div class="chat">
+      <div class="msg"><div class="who">你</div><div class="bubble">手工压缩一下</div></div>
+      <div class="msg"><div class="who me">助</div><div class="bubble">开始一次上下文压缩，先把前 291 条整理成摘要…</div></div>
+      <div class="tool">
+        <div class="head"><span class="spin"></span><span class="name">compress_context</span>
+          <span style="color:var(--dim)">调用中…</span><span class="meta">12.6s</span></div>
+      </div>
+      <div class="tool">
+        <div class="head"><span class="ok">✓</span><span class="name">compress_context</span>
+          <span style="color:var(--dim)">折叠 291 条 · 摘要 1832 字</span><span class="meta">⌄</span></div>
+        <div class="body">（同上：计数 / 摘要 / 查看被压消息）</div>
+      </div>
+      <div class="msg"><div class="who me">助</div><div class="bubble">压缩完成，从第 10 轮继续。</div></div>
+    </div>
+    <div class="cost"><span>复用 <b>delta 流 + 工具行状态</b></span><span>新增 <b>工具 + 一个"调用中"状态</b></span><span>代价 <b>小</b></span></div>
+  </section>
+
+  <!-- D -->
+  <section>
+    <h2><span class="tag">D</span> 结果卡做成 ask 那种结构化卡</h2>
+    <p class="why">你说的「工具调用结果类似 ask 卡片」。ask 卡的价值是：结构化 + 有动作。压缩结果也可以带动作（看摘要 / 看被压消息 / 重试）。</p>
+    <div class="chat">
+      <div class="msg"><div class="who">你</div><div class="bubble">手工压缩一下</div></div>
+      <div class="tool" style="border-color:#2f4a63">
+        <div class="head"><span class="ok">✓</span><span class="name">compress_context</span>
+          <span class="meta">结果</span></div>
+        <div class="body">
+          <div style="font-size:13px;color:#dbe6f2;margin-bottom:8px">上下文压缩完成</div>
+          <dl class="kv">
+            <dt>折叠</dt><dd>291 条（316 → 26）</dd>
+            <dt>范围</dt><dd>第 1~9 轮 · 保留侧从 seq 41230 起</dd>
+            <dt>摘要</dt><dd class="ok">已生成 1832 字</dd>
+            <dt>耗时</dt><dd>12.6s</dd>
+          </dl>
+          <div class="btnrow">
+            <span class="btn">查看摘要</span><span class="btn">查看被压消息</span><span class="btn">撤销这次压缩</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="cost"><span>复用 <b>ask 卡的壳</b>（结构化 + 动作）</span><span>新增 <b>工具 + 卡模板</b></span><span>代价 <b>中</b>（撤销要状态机支持）</span></div>
+  </section>
+
+  <!-- E -->
+  <section>
+    <h2><span class="tag">E</span> 失败三态（复用工具行的错误渲染）</h2>
+    <p class="why">压缩失败必须和普通工具失败一样有人管 —— 这正是"复用会话消息"的核心好处。</p>
+    <div class="row">
+      <div class="chat">
+        <p class="lbl">① 调用失败（可重试）</p>
+        <div class="tool" style="border-color:#5b2b2b">
+          <div class="head"><span class="bad">✗</span><span class="name">compress_context</span>
+            <span class="bad">调用失败 · 429</span><span class="meta">重试 1/2</span></div>
+          <div class="body">推理服务过载。这次压缩未生效（历史原样）。<span class="bad">errorStage=call</span>
+            <div class="btnrow"><span class="btn">重试</span></div></div>
+        </div>
+      </div>
+      <div class="chat">
+        <p class="lbl">② 摘要失败（折叠已生效）</p>
+        <div class="tool" style="border-color:#5b4a2b">
+          <div class="head"><span class="warn">⚠</span><span class="name">compress_context</span>
+            <span class="warn">摘要未生成</span><span class="meta">12.6s</span></div>
+          <div class="body">折叠 291 条<b>已生效</b>；摘要为空（模型返回空）。<span class="warn">errorStage=validate</span></div>
+        </div>
+      </div>
+      <div class="chat">
+        <p class="lbl">③ 校验失败（没缩小源）</p>
+        <div class="tool" style="border-color:#5b4a2b">
+          <div class="head"><span class="warn">⚠</span><span class="name">compress_context</span>
+            <span class="warn">摘要没有缩小源</span><span class="meta">重试后仍失败</span></div>
+          <div class="body">摘要 5000 字 ≥ 源 4000 字，这次压缩未生效（历史原样）。<span class="warn">errorStage=validate</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="cost"><span>复用 <b>工具行错误渲染 + 重试按钮</b></span><span>新增 <b>无（只是把错误码写清）</b></span><span>代价 <b>最小</b></span></div>
+  </section>
+
+  <!-- 对照 -->
+  <section>
+    <h2><span class="tag">对照</span> 现在 #700 的样子（一行 notice）</h2>
+    <div class="chat">
+      <div class="msg"><div class="who">你</div><div class="bubble">手工压缩一下</div></div>
+      <div style="display:flex;align-items:center;gap:10px;color:var(--dim);font-size:12.5px;margin:10px 0">
+        <span style="flex:1;height:1px;background:var(--line)"></span>
+        <span>⟳ 项目助手 压缩了上下文：折叠 291 条（316 → 26 条）；摘要已生成（12.6s）</span>
+        <span style="flex:1;height:1px;background:var(--line)"></span>
+      </div>
+    </div>
+    <div class="cost"><span>优点 <b>不占地</b></span><span>缺点 <b>没有动作、看不到摘要、不知道是谁发起的</b></span></div>
+  </section>
+
+  <footer>
+    数字取自真实一次手工压缩（房间 proj:diy / 项目助手：折叠 291 条 · 316 → 26 · 12.6s）。
+    本页是形态选项，不含实现。
+  </footer>
+</div>
+</body>
+</html>
