@@ -120,6 +120,8 @@ export interface CompactPosition {
      * 两者可互推（`retainedFromSeq` = 第一个 `> cutSeq` 的 seq），但**不能混用**：
      * 将来若复用 diy1 的 `applyPriorBoundary`（它按 `seq > cutSeq` 找切点），
      * 必须先把这里的值换成「被丢段末条」再传，否则会少保留一条。
+     * 也**别用 `retainedFromSeq - 1` 反推** —— 那假设了 seq 连续，而房间日志的序号在本会话里
+     * 有空洞（pending 推进、别人插话都会跳号）。反推只能按「取小于它的最大 seq」。
      */
     retainedFromSeq?: number;
     /** 被丢段覆盖的轮号范围（只统计带 turn 的条目；一个都没有 ⇒ 两个字段都缺省） */
