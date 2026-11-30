@@ -39,7 +39,7 @@ import { buildRoomTools, type AdoptImage, type RunCodeHost } from './tools/index
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from './units';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
-import { createOutputStore } from './output-store';
+import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
 import type { CompactEvent } from './compaction';
 import {
@@ -225,7 +225,10 @@ export class RoomActor {
 
     constructor(private readonly deps: RoomActorDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
-        this.output = deps.home === undefined ? undefined : createOutputStore({ dataRoot: deps.home });
+        this.output =
+            deps.home === undefined
+                ? undefined
+                : createOutputStore({ dataRoot: deps.home, minChars: TOOL_RESULT_OFFLOAD_CHARS });
         this.readAttachment = deps.readAttachment ?? defaultAttachmentReader(deps.home);
         const blobs = deps.home === undefined ? undefined : createBlobStore({ root: join(deps.home, 'blobs') });
         this.adoptImage =
