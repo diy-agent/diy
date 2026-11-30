@@ -392,10 +392,12 @@ function actorOf(spec: Room): RoomActor {
                     const source = rooms.get(fromRoomId);
                     const bot = source?.member(fromBotId);
                     if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在房间' };
-                    // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁
+                    // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
+                    // 来源存字段（`origin`）而不是正文前缀：前缀会被模型当正文复述，界面也没法拆。
                     const item = await target.say({
-                        text: `[来自 ${roomTitleOf(source?.spec ?? ({ data: {}, id: fromRoomId } as never))}] ${text}`,
+                        text,
                         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                        origin: { roomId: fromRoomId, name: source === undefined ? fromRoomId : roomTitleOf(source.spec) },
                     });
                     return { ok: true as const, itemId: item.id };
                 },
