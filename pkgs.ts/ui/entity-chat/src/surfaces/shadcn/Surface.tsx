@@ -91,6 +91,7 @@ import { CompactCutBar } from '../../components/CompactCutBar';
 import { JobCard } from '../../components/JobCard';
 import { Markdown } from '../../components/Markdown';
 import { RoomStatusBar } from '../../components/RoomStatusBar';
+import { RetryButton } from '../../components/RetryButton';
 import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
 import { useMentionCandidates } from '../../mentions';
@@ -375,19 +376,42 @@ function written(verb: string, name: string, target: string | undefined): string
 }
 
 /** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
-function ErrorBox({ text, facts }: { text: string; facts?: ErrorFacts }) {
-    return <ErrorCard message={text} facts={facts} />;
+function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; retry?: RetrySpec }) {
+    return <ErrorCard message={text} facts={facts} {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })} />;
 }
 
+/** 「重发这一轮」需要的东西：房间 + 人说的那句话（`retryTextOf` 给的） */
+type RetrySpec = { roomId: string; text: string };
+
 /** 一个 assistant 条目内部的块（正文 / 工具组 / 提问卡 / 失败） */
-function RunsView({ runs, roomId, live }: { runs: Run[]; roomId: string; live?: boolean }) {
+function RunsView({
+    runs,
+    roomId,
+    live,
+    retryText,
+}: {
+    runs: Run[];
+    roomId: string;
+    live?: boolean;
+    retryText?: string;
+}) {
     // 一轮回复按 displayOf 切成「过程折叠组 / 答复正文 / 提问 / 失败」：
     // 过程（中间叙述 + 全部工具）收进一个 Trace 折叠组，避免「说一句 + 跑一个工具」碎成一片。
     return (
         <>
             {displayOf(runs).map((block, index) => {
                 if (block.kind === 'error')
-                    return <ErrorBox key={`e${index}`} text={block.message} facts={block.facts} />;
+                    return (
+                        <ErrorBox
+                            key={`e${index}`}
+                            text={block.message}
+                            facts={block.facts}
+                            // 只有「值得重试」的失败给按钮（401 / 上下文超限重试也是同样的错）
+                            {...(block.facts?.retryable === true && retryText !== undefined
+                                ? { retry: { roomId, text: retryText } }
+                                : {})}
+                        />
+                    );
                 if (block.kind === 'ask')
                     return (
                         <AskCard
@@ -420,10 +444,13 @@ function EntryView({
     entry,
     roomId,
     onStopBot,
+    retryText,
 }: {
     entry: TimelineEntry;
     roomId: string;
     onStopBot?: (botId: string) => void;
+    /** 这一轮人说的话（重发用）；没有就不给重试按钮 */
+    retryText?: string;
 }) {
     if (entry.kind === 'notice') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
@@ -451,7 +478,7 @@ function EntryView({
                             <span className="text-muted-foreground">{entry.author.role}</span>
                         </div>
                     )}
-                    <ErrorBox text={text} />
+                    <ErrorBox text={text} {...(retryText === undefined ? {} : { retry: { roomId, text: retryText } })} />
                 </div>
             </div>
         );
@@ -558,7 +585,7 @@ function EntryView({
                         )}
                     </MessageHeader>
                 )}
-                <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} />
+                <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
                 {entry.stopNote !== undefined && (
                     // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
                     // 就贴在发言下面一行（微信「发送失败」那种位置感）。详情（对上游的影响）放 title。
@@ -574,7 +601,13 @@ function EntryView({
                 {/* 轮次最下面一行：运行中「正在调用 bash… 44s / 已用 2m44s」，结束换成结算
                     （`EndFooterLine` 的「这一轮是怎么停的」已并进 TurnFooter 的 settle 标签，
                     见 `chat-core/end-footer` 的 `endFooterOf`） */}
-                <TurnFooter entry={entry} roomId={roomId} {...(onStopBot === undefined ? {} : { onStopBot })} />
+                <TurnFooter
+                    entry={entry}
+                    roomId={roomId}
+                    {...(onStopBot === undefined ? {} : { onStopBot })}
+                    {...(retryText === undefined ? {} : { retryText })}
+                    {...(entry.parts.some((part) => part.kind === 'error') ? { failureCard: false } : {})}
+                />
             </MessageContent>
         </Message>
     );
@@ -597,6 +630,22 @@ const MessageList = React.memo(function MessageList({
     // 37 个锚点 —— 组件的锚点解析（取可见区内最后一个）在这种密度下会把初始位置定到最上面，
     // 于是进房间 / 发完消息就停在历史顶部（用户报的「自动滚到最上面」）。
     // 语义上锚点本来也该是「当前这一轮的起点」，历史回合没有资格当参考系。
+    // 每条 bot 条目「重发这一轮」要发的那句话（往前最近一条人话）。
+    // 一次算全表：retryTextOf 是 O(n)，逐条算就是 O(n²)，长会话里会卡输入。
+    const retryTexts = React.useMemo(() => {
+        const map = new Map<string, string>();
+        let lastUser: string | undefined;
+        for (const entry of entries) {
+            if (entry.kind === 'user') {
+                const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('').trim();
+                lastUser = text === '' ? undefined : text;
+                continue;
+            }
+            if (lastUser !== undefined) map.set(entry.key, lastUser);
+        }
+        return map;
+    }, [entries]);
+
     const lastUserKey = React.useMemo(() => {
         for (let index = entries.length - 1; index >= 0; index -= 1) {
             if (entries[index]!.kind === 'user') return entries[index]!.key;
@@ -611,7 +660,12 @@ const MessageList = React.memo(function MessageList({
                 <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
                     {/* data-message-id：账本条目上的「来自哪句话」靠它滚过来（见 askJump.ts::jumpToMessage） */}
                     <div data-message-id={entry.key}>
-                        <EntryView entry={entry} roomId={roomId} {...(onStopBot === undefined ? {} : { onStopBot })} />
+                        <EntryView
+                            entry={entry}
+                            roomId={roomId}
+                            {...(onStopBot === undefined ? {} : { onStopBot })}
+                            {...(retryTexts.get(entry.key) === undefined ? {} : { retryText: retryTexts.get(entry.key)! })}
+                        />
                     </div>
                 </MessageScrollerItem>
             ))}

@@ -37,6 +37,7 @@ export {
     type TurnSettle,
 } from './end-footer';
 export { sessionCostOf, type SessionCost } from './cost';
+export { retryTextOf } from './retry';
 export {
     buildTimeline,
     type TimelineDelivery,

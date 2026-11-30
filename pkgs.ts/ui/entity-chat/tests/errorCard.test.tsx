@@ -14,6 +14,14 @@ const FACTS = {
 };
 
 describe('ErrorCard', () => {
+    it('给了动作就画出来（可重试的失败：卡上有「重试」）', () => {
+        const html = renderToStaticMarkup(
+            <ErrorCard message="连不上网关，稍后重试。" facts={FACTS} action={<button>重试</button>} />,
+        );
+        expect(html).toContain('data-slot="alert-action"');
+        expect(html).toContain('重试');
+    });
+
     it('有人话 + 机器码 + 归因 + 可重试（默认不展开原始）', () => {
         const html = renderToStaticMarkup(<ErrorCard message="模型网关过载（429），稍后重试。" facts={FACTS} />);
         expect(html).toContain('模型网关过载（429）');
