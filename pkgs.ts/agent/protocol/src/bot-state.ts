@@ -48,6 +48,8 @@ const OUTCOME_CLASS: Readonly<Record<BotOutcome, TurnOutcomeClass>> = {
     filtered: 'failure',
     'tool-mismatch': 'failure',
     failed: 'failure',
+    // 看门狗判的超时 = 要人管（查网关 / 重发），不是"正常"
+    stalled: 'failure',
 };
 
 /** 结局归类（没有结局 = 从没跑过，按 ok 处理：没东西要你看） */

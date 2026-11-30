@@ -15,7 +15,7 @@
 // 两个数字口径不同（房间里的轮次 vs 实例级进程），合并成一个数之后「为什么亮」说不清，
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
-import { ActiveJobsGlyph, RoomStatusChips, navigate, roomAddressOf } from '@diy-agent/entity-chat';
+import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate, roomAddressOf } from '@diy-agent/entity-chat';
 import { CircleDollarSign, LayoutList, Menu, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
@@ -91,6 +91,13 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     onClick: () => {
                         navigate(USAGE_ADDRESS);
                     },
+                },
+                {
+                    id: 'errors',
+                    // 有房间上一轮出错时才出现（没有就不占位置）
+                    label: '出错的房间（上一轮失败 / 失联）：点击查看',
+                    glyph: <ActiveErrorsGlyph />,
+                    onClick: () => undefined,
                 },
                 {
                     id: 'jobs',

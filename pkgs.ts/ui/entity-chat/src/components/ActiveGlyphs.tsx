@@ -10,13 +10,21 @@
 // 所以两颗都带固定文字与数字（包括 0）；有活动时亮绿并呼吸，无活动时灰显。
 // Bot 入口弹出运行中房间列表；后台任务入口打开全局面板。
 
-import { MessageSquare, SquareTerminal } from 'lucide-react';
+import { AlertTriangle, MessageSquare, SquareTerminal } from 'lucide-react';
 import * as React from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
 import { roomTitle } from '../model';
-import { actions, useActiveJobs, useRunningOf, useRunningSessionRooms } from '../store';
+import { roomTitle as roomTitleOf } from '../model';
+import {
+    actions,
+    roomsOfStatus,
+    useActiveJobs,
+    useRoomStatusCounts,
+    useRunningOf,
+    useRunningSessionRooms,
+} from '../store';
 
 /** 图标、类别与总数都常显；视觉状态只表达是否正在活动 */
 function Glyph({ icon, label, count, title }: { icon: React.ReactNode; label: string; count: number; title: string }) {
@@ -107,6 +115,60 @@ export function ActiveSessionsGlyph() {
                     />
                 ))}
                 {count === 0 && <p className="px-2 py-3 text-xs text-muted-foreground">当前没有运行中的 Bot</p>}
+            </PopoverContent>
+        </Popover>
+    );
+}
+
+/**
+ * 「出错」那颗：**上一轮失败的房间数**（与侧栏同一个判据 `broken`）。
+ *
+ * 用户 2026-11-30：「不管是啥原因出错了，就应该是出错的状态……需要在导航和全局会话指示器上看到错误」。
+ * 只在 >0 时出现 —— 没错就完全不长出来，不占位置也不制造焦虑。
+ * 点开列出这些房间，点一下就跳过去（和「Bot」那颗一样，数字与列表同源）。
+ */
+export function ActiveErrorsGlyph() {
+    const { attention } = useRoomStatusCounts();
+    const [open, setOpen] = React.useState(false);
+    const close = React.useCallback(() => setOpen(false), []);
+    if (attention === 0) return null;
+    const rooms = roomsOfStatus('attention');
+    return (
+        <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger
+                render={
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="h-[20px] gap-1 whitespace-nowrap px-1.5 leading-none text-destructive"
+                        title={`${attention} 个房间上一轮出错，点击查看`}
+                        aria-label={`出错 ${attention}，查看出错的房间`}
+                    />
+                }
+            >
+                <AlertTriangle className="size-3.5" />
+                <span className="text-xs leading-none">出错</span>
+                <span className="text-xs tabular-nums leading-none">{attention}</span>
+            </PopoverTrigger>
+            <PopoverContent side="bottom" align="start" aria-label="出错的房间" className="w-72 p-1">
+                <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">上一轮出错 · {attention}</div>
+                {rooms.map((room) => (
+                    <Button
+                        key={room.id}
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                            actions.select(room.id);
+                            close();
+                        }}
+                        className="h-auto w-full justify-start gap-2 px-2 py-1.5 text-left text-xs"
+                    >
+                        <span className="size-1.5 shrink-0 rounded-full bg-destructive" />
+                        <span className="min-w-0 flex-1 truncate">{roomTitleOf(room)}</span>
+                    </Button>
+                ))}
             </PopoverContent>
         </Popover>
     );

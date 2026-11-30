@@ -54,7 +54,7 @@ export { UnitBoardView } from './components/UnitBoardView';
 export { UnitNeedDetail } from './components/UnitNeedDetail';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
-export { ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs';
+export { ActiveErrorsGlyph, ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs';
 // 标题栏那颗「状态」：每个席位现在什么状态（在跑 / 等你回答 / 上一轮出错 / 空闲）。
 // 与「Bot N」**各答一件事**：那颗数谁在动，这颗说该推谁一把（用户 2026-11-28 裁）。
 // 「所有房间」四类状态总表（一行一个房间，与标题栏四颗同构）—— 页内容，不是 Sheet
