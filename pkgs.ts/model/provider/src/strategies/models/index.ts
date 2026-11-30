@@ -1,16 +1,14 @@
-// strategies/index.ts —— 模型策略注册表（纯函数，零 IO）
+// strategies/models/index.ts —— 模型族策略注册表（纯函数，零 IO）
 //
-// 目录约定：
-//   · models/<family>/… —— 一个模型族一个目录（deepseek 的峰谷计价在 models/deepseek/pricing.ts）
-//
-// 加新模型族 = 新增一个目录 + 在 MODEL_PRICING_STRATEGIES 里加一行（顺序即优先级）。
-// 没认领的模型 = 原价（factor 1），不猜。
+// 目录约定：`models/<family>/…` —— 一个模型族一个目录。
+//   加新模型族 = 新增目录 + 在 MODEL_PRICING_STRATEGIES 里加一行（顺序即优先级）。
+//   没认领的模型 = 原价（factor 1），不猜。
 
-import { deepseekPricing } from './models/deepseek/pricing.js';
+import { deepseekPricing } from './deepseek/pricing.js';
 import type { ModelPricingStrategy, PricingMultiplier } from './types.js';
 
 export type { ModelPricingStrategy, PricingMultiplier } from './types.js';
-export { deepseekPricing } from './models/deepseek/pricing.js';
+export { deepseekPricing, isPeak } from './deepseek/pricing.js';
 
 /** 注册表：按顺序匹配，第一个命中的生效 */
 export const MODEL_PRICING_STRATEGIES: readonly ModelPricingStrategy[] = [deepseekPricing];

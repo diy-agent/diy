@@ -10,7 +10,7 @@
 //   · 这一行写**进行到什么程度 / 最后怎么样**；
 //   · 结局的解释（该做什么 / 上游原文）仍在时间线的 notice / error 条目里，这里只留一行。
 //
-// 数据全部来自服务端成对给出的 `turn.start` / `turn.end`（见 chat-core 的 `TurnFacts`）：
+// 数据全部来自服务端成对给出的 `turn.start` / `turn.end`（见 chat-core 的 `TurnSettlement`）：
 // 前端自己不估开始时刻、不事后算耗时 —— 两处各算一次，界面上就会有两个时间。
 
 import { elapsedText, settleFactsOf, turnSettleOf, type TimelineEntry } from '@diy-agent/chat-core';

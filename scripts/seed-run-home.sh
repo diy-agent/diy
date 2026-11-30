@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 把生产数据根（~/.diy）的真配置**填充**进测试实例的数据根（`run/<app>/<label>`）。
+# 把生产数据根（设备根：`~/.diy2`，老机器回退 `~/.diy`）的真配置**填充**进测试实例的数据根
+# （`run/<app>/<label>`）。
 #
 # 清单 4 份，且**只有 model.yaml 是必需的**（见下方「内容」）。
 #
@@ -39,7 +40,16 @@ if [[ -z "$ROOT_DIR" ]]; then
 fi
 cd "$ROOT_DIR"
 
-SRC="${DIY_SYNC_HOME_SRC:-$HOME/.diy}"
+# 设备根：diy2 起是 `~/.diy2`；`~/.diy` 是 diy1 时代的旧根（还在，但内容已经过期）。
+# 2026-11-30 修：之前写死 `~/.diy`，于是新机器上拿到的是一份 10 月的旧 model.yaml ——
+# lab 能起来但模型面全是老配置，而且不报错（“源存在”就算过了）。
+if [[ -n "${DIY_SYNC_HOME_SRC:-}" ]]; then
+  SRC="$DIY_SYNC_HOME_SRC"
+elif [[ -d "$HOME/.diy2" ]]; then
+  SRC="$HOME/.diy2"
+else
+  SRC="$HOME/.diy"
+fi
 # model.yaml 必需；另两份有默认/条件生效，跟生产一致时才拷（清单收窄见头注）
 # `data/models.dev.json` 也在清单里：它决定「标准 provider 有没有模型规格」（见头注）——
 # 带子目录，所以下面 cp 前统一 mkdir -p。

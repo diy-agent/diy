@@ -40,13 +40,9 @@ import { skillsOf } from '@diy-agent/skills';
 import { homedir } from 'node:os';
 import { createBotAgent, type BotAgent } from './agent.js';
 import { createOpenAiCompatible, resolveProviderConfig } from '@diy-agent/llm-provider';
-import {
-    costOf,
-    listAccountStates,
-    loadCatalog,
-    readAccountValue,
-    type ModelCatalogEntry,
-} from '@diy-agent/model-catalog';
+// 算价跟模型策略一起住 provider（2026-11-30 裁）：价目数据仍在 model-catalog，算钱不在这
+import { costOf } from '@diy-agent/llm-provider/cost';
+import { listAccountStates, loadCatalog, readAccountValue, type ModelCatalogEntry } from '@diy-agent/model-catalog';
 import { createBot, createFirstBot as createFirstBotIn, newSessionId } from './bot.js';
 import { nextBotId } from './uri.js';
 import { applyPriorBoundary, createBotCompactor, type BotCompactionState, type BotCompactor } from './compaction.js';

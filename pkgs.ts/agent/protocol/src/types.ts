@@ -536,6 +536,10 @@ export type StreamEvent =
           endedAt?: number;
           /** 本轮实测用量（模型给的，不是估算）：结算行写 tokens 用它 */
           usage?: TurnUsage;
+          /** 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0） */
+          cost?: number;
+          /** 本轮按什么价算的（模型 / 价目 / 峰谷倍率快照） */
+          pricing?: TurnPricing;
           /** 本轮发起的工具调用数（结算行的「N 次工具」；缺省 = 这一轮没调工具） */
           toolCalls?: number;
       }
@@ -651,7 +655,7 @@ export interface Snapshot {
      *
      * 缺省 `undefined` = 老服务端（只认 `runningTurns`）；空数组有意义（确实一轮都没跑完）。
      */
-    turnFacts?: TurnFact[];
+    turnSettlements?: TurnSettlement[];
 }
 
 /**
@@ -662,7 +666,7 @@ export interface Snapshot {
  * 而这张表每轮一行、要跟 room 活一样久。`steps` / `toolCalls` 仍留在 `reason` 里归位不到 ——
  * 所以单独提上来两个数，与 `settleFactsOf` 读的位置一致。
  */
-export interface TurnFact {
+export interface TurnSettlement {
     botId: string;
     turnId: string;
     /** 轮号（房间内递增）：同一 bot 的历史轮次靠它排序 */
@@ -673,12 +677,22 @@ export interface TurnFact {
     endedAt: number;
     /** 本轮实测用量（上游报的；缺省 = 没拿到，不要用 0 充数） */
     usage?: { inputTokens: number; outputTokens: number };
+    /**
+     * 本轮花费（USD，算好就落盘）。
+     *
+     * 为什么存金额而不是只存「模型 + 用量」事后重算：改一次价目，历史账全变 ——
+     * 用户看到「上周这轮花了 3 分」今天就变成 5 分，这种数没人敢用来做决定。
+     * 缺省 = 模型无价目 / 没报用量（不写 0）。
+     */
+    cost?: number;
+    /** 本轮按什么价算的（模型 / 价目 / 峰谷快照）；缺省 = 老数据或没算过 */
+    pricing?: TurnPricing;
     /** 本轮工具调用数（与 reason.toolCalls 同值；缺省 = 没报） */
     toolCalls?: number;
     /**
      * 怎么结束的 —— **整包存**（`TurnEndReason`）。
      *
-     * 不挑字段出来：客户端那边 `TurnFacts.reason` 就是这个类型、`settleFactsOf` 读
+     * 不挑字段出来：客户端那边 `TurnSettlement.reason` 就是这个类型、`settleFactsOf` 读
      * `reason.steps` / `reason.toolCalls`、`endFooterOf` 读 `reason.type` 换档。
      * 在这里拆成 `steps` + `endType` 两个扁平字段，客户端还得拼回去（拼错就是结算行
      * 说错话），不如让两端用同一个类型。
@@ -704,10 +718,40 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
 
 // ── 运行时事件（模型 → 投影层）───────────────────────────────────
 
-/** 一轮的实测用量（上游报的，非估算）。`inputTokens` 含缓存读，与上游口径一致 */
+/**
+ * 一轮的计价快照：按哪家的哪个模型、什么价目、乘了几倍。
+ *
+ * 金额**不在**这里（只在 turn 的 `cost` 上）：同一件事存两份，就有两个会漂的真相。
+ * `rates` 缺省 = 模型在目录里但没配价目（界面说「未定价」）。
+ */
+export interface TurnPricing {
+    providerId: string;
+    modelId: string;
+    /**
+     * 峰谷倍率（一个概念一个对象）：`factor` 给机器乘，`label` 给人看。
+     *
+     * 拆成两个平铺字段就会被单独消费、单独改 —— 而它们描述的永远是同一件事。
+     */
+    multiplier: { factor: number; label?: string };
+    /** 当时生效的价目（USD / 1M tokens；缺省 = 未定价） */
+    rates?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+}
+
+/**
+ * 一轮的实测用量（上游报的，非估算）。`inputTokens` 含缓存读，与上游口径一致。
+ *
+ * 缓存两桶**单独给出**，缺省 = 上游没报（不是 0）：命中的输入与写入的输入跟普通输入不是一个价
+ * （DeepSeek 差一个量级），只给总输入算不出钱。已知关系是
+ * `inputTokens ⊇ cacheReadTokens + cacheWriteTokens`，所以计价侧要按
+ * 「非缓存 = inputTokens − cacheRead − cacheWrite」拆桶，不能拿 inputTokens 直接乘非缓存价。
+ */
 export interface TurnUsage {
     inputTokens: number;
     outputTokens: number;
+    /** 缓存读（命中）tokens；缺省 = 上游没报（不可测，不按 0 收钱） */
+    cacheReadTokens?: number;
+    /** 缓存写 tokens；缺省 = 上游没报 */
+    cacheWriteTokens?: number;
 }
 
 /**
@@ -933,6 +977,8 @@ export interface ModelCatalogModel {
     contextWindow?: number;
     maxOutputTokens?: number;
     cost?: ModelCostView;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖。无价目时缺省。 */
+    costSource?: 'spec' | 'override';
     reasoning?: ModelReasoningView;
     capabilities?: ModelCapabilitiesView;
     /** 在目录里启用了吗（`model.yaml` 的 filter 结果）；缺省 = 是 */
@@ -991,6 +1037,8 @@ export interface ModelConfigModel {
     contextWindow?: number;
     maxOutputTokens?: number;
     cost?: ModelCostView;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖；无价目时缺省 */
+    costSource?: 'spec' | 'override';
     reasoning?: ModelReasoningView;
     /** 过了 filter 就会进目录；false = 在目录里但被关掉了 */
     enabled: boolean;

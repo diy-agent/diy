@@ -15,7 +15,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
     'delivery-text': '24364cd872d248a9', /* 026-delivery-text.ts */
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
-    'drop-primary-and-persona-ref': 'c4346d505be65721', /* 031-drop-primary-and-persona-ref.ts */
+    'drop-primary-and-persona-ref': 'c4346d505be65721', /* 034-drop-primary-and-persona-ref.ts */
     'drop-profile-domain': 'b51d39c46a03ac0b', /* 030-drop-profile-domain.ts */
     'drop-unit-deps': 'a97cc4421d67ad3e', /* 012-drop-unit-deps.ts */
     'drop-unit-step': '383e1b26dabdd330', /* 019-drop-unit-step.ts */
@@ -35,5 +35,8 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'task-units-parent': '81bbcde0e6a6c803', /* 011-task-units-parent.ts */
     'tasks-pinned-at': '35ac03f301c8ebc9', /* 023-tasks-pinned-at.ts */
     'tasks-updated-at': 'e6175f278d22dfe8', /* 010-tasks-updated-at.ts */
+    'turn-cost': '36bbf844c2e1666c', /* 031-turn-cost.ts */
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
+    'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
+    'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
 };

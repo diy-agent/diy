@@ -12,7 +12,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 RoomActor。
 
-import type { CompactionProgress } from '@diy-agent/protocol';
+import type { CompactionProgress, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -32,7 +32,10 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { contextWindowOf, maxOutputTokensOf } from './providers';
+import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
+import type { ModelCatalogCost } from '@diy-agent/model-catalog';
+import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
+import { contextWindowOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
@@ -72,6 +75,20 @@ export interface TurnResult extends Turn {
      * 它会把这轮的结算行写成上一轮的数字（失败轮最常见的就是拿不到 usage）。
      */
     usage?: TokenUsage;
+    /**
+     * 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0）。
+     *
+     * 峰谷按**收尾时刻**归一：一轮可能跨峰谷边界（01:00 UTC 那种整点），按步记账才能
+     * 精确到段 —— turn 级取一个时刻，宁可少一点精度也不要多一套账（2026-11-30 裁）。
+     */
+    cost?: number;
+    /**
+     * 这一轮按什么价算的（模型身份 + 当时价目 + 峰谷倍率）。
+     *
+     * 为什么金额之外还要存它：只存一个 `$0.0053`，事后没法回答「这笔是不是按峰价收的 /
+     * 用的哪个模型」—— 而用户质疑账目时问的正是这两件。价目可能后天被改，快照才能解释旧账。
+     */
+    pricing?: TurnPricing;
     /** 这一轮的开始时刻（= `turn.start` 广播的那个值，同一个来源） */
     startedAt?: number;
     /** 这一轮的结束时刻 */
@@ -605,6 +622,43 @@ export class BotSession {
         return this.deps.windowTokens ?? contextWindowOf(this.modelKey);
     }
 
+    /**
+     * 这一轮花了多少钱（USD）。
+     *
+     * 价目走模型目录（`modelRatesOf`），算钱走 `@diy-agent/llm-provider/cost`（含峰谷倍率）——
+     * 两处都不在这里实现，本函数只负责把「模型键 + 用量 + 时刻」三样接上。
+     *
+     * 拿不到（模型不在目录 / 没配价目 / 本轮没报 usage）⇒ `undefined`，**不写 0**：
+     * 0 是「免费」，缺席是「不知道」，界面上一个显示 $0.0000、一个显示「—」。
+     */
+    private turnCostOf(
+        usage: TokenUsage | undefined,
+        at: number,
+    ): { pricing: TurnPricing; cost?: number } | undefined {
+        if (usage === undefined) return undefined;
+        const rates = modelRatesOf(this.modelKey);
+        if (rates === undefined) return undefined;
+        const when = new Date(at);
+        const multiplier = priceMultiplierOf({ providerId: rates.providerId, modelId: rates.modelId }, when);
+        return {
+            // 快照只说「按什么价算的」，金额单独给（同一件事存两份就有两个会漂的真相）
+            pricing: {
+                providerId: rates.providerId,
+                modelId: rates.modelId,
+                multiplier: {
+                    factor: multiplier.factor,
+                    ...(multiplier.label === undefined ? {} : { label: multiplier.label }),
+                },
+                // 快照只存**参与这次算价的四档**：tiers / audio / reasoning 还没接进计价，
+                // 存进每条轮次只会让快照无谓变大，还会让人以为当时按它们算过
+                ...(rates.cost === undefined ? {} : { rates: basicRatesOf(rates.cost) }),
+            },
+            ...(rates.cost === undefined
+                ? {}
+                : { cost: costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at: when }) }),
+        };
+    }
+
     private async pump(): Promise<void> {
         if (this.running) return;
         this.running = true;
@@ -1076,6 +1130,8 @@ export class BotSession {
 
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
             // 「能不能当结论发出去」由 room.publishConclusion 看 publishable() 拦。
+            const endedAt = Date.now();
+            const priced = this.turnCostOf(this.turnUsage, endedAt);
             this.emit({
                 type: 'turn.end',
                 result: {
@@ -1085,8 +1141,10 @@ export class BotSession {
                     failed: endReason.type === 'error' || endReason.type === 'unknown',
                     endReason,
                     startedAt,
-                    endedAt: Date.now(),
+                    endedAt,
                     ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
+                    ...(priced === undefined ? {} : { pricing: priced.pricing }),
+                    ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
                 },
             });
 
@@ -1242,6 +1300,21 @@ export class BotSession {
  * 压缩说明的前缀。`applyCollapsedNote` 写、`currentSummary` 读，**必须同一份**：
  * 两处各写一份字面量时，改一边另一处会静默返回 undefined（摘要从 UI 上消失但没人报错）。
  */
+/**
+ * 从目录价目里只取**参与计价的四档**（给计价快照用）。
+ *
+ * 价目对象可以带 tiers / contextOver200k / audio / reasoning，它们目前**不参与算价**：
+ * 存进快照会让人误以为当时按阶梯价 / 音频价算过，也会让每条轮次莫名变大。
+ */
+function basicRatesOf(cost: ModelCatalogCost): ModelRates {
+    return {
+        input: cost.input,
+        output: cost.output,
+        ...(cost.cacheRead === undefined ? {} : { cacheRead: cost.cacheRead }),
+        ...(cost.cacheWrite === undefined ? {} : { cacheWrite: cost.cacheWrite }),
+    };
+}
+
 const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
 
 function collapsedLabel(count: number): string {

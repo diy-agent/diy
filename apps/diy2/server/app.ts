@@ -26,7 +26,7 @@ import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
-import { serveToolOutput } from './tool-output-read';
+import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { createWorktreeFacts } from './worktrees';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
@@ -34,6 +34,7 @@ import { openLog } from './log';
 
 import {
     RoomActor,
+    TOOL_RESULT_OFFLOAD_CHARS,
     createJobRegistry,
     createCachedTurnLookup,
     defaultModelKeyOf,
@@ -64,13 +65,7 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import {
-    botOfInstance,
-    botStateOf,
-    membersOfType,
-    needsAttentionOutcome,
-    profileOfBot,
-} from '@diy-agent/protocol';
+import { botOfInstance, botStateOf, membersOfType, needsAttentionOutcome, profileOfBot } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -149,6 +144,7 @@ function modelConfigView(): ModelConfigSnapshot {
                 ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
                 ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
                 ...(model.cost === undefined ? {} : { cost: model.cost }),
+                ...(model.costSource === undefined ? {} : { costSource: model.costSource }),
                 ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
                 ...(model.capabilities === undefined ? {} : { capabilities: model.capabilities }),
                 enabled: model.enabled,
@@ -692,28 +688,64 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
  *                                 在 JSON 里约 1.2KB，乘 5404 条就是 6.5MB）
  *    120 字 × 5404 条 ≈  2.0MB  → 目标
  * 一路降到 120：这里要的是「这条命令干了什么、结果开头什么样」，不是输出全文。
- * 原文一直在库里，点开看全文那件事该由一条**单独取**的接口承担，不该塞进历史回包。
+ * 原文一直在库里，点开看全文那件事该由一条**单独取**的接口承担，不该塞进历史回包
+ *（`GET /api/tool-output?call=<itemId>` —— 外置的读文件，库内的读 `data.result`）。
  *
  * 只裁 **history 这一条路**（侧栏 / `bots.rows` 不碰它）。
+ *
+ * 120 与外置阈值是**同一个数字**（`TOOL_RESULT_OFFLOAD_CHARS`，2026-11-30 同源）：
+ * 两边各写一份时，120 字 ~ 64KB 的输出既没落盘、又被裁掉，全文谁都取不回来
+ * （账本 `tool-fulltext`）。现在「被裁的一定有 ref」。
  */
-const HISTORY_TOOL_RESULT_CHARS = 120;
+const HISTORY_TOOL_RESULT_CHARS = TOOL_RESULT_OFFLOAD_CHARS;
+
+/**
+ * 一段预览文本裁到阈值（裁了才返回，没裁返回 undefined —— 别造新对象）。
+ */
+function cutPreview(text: string): string | undefined {
+    if (text.length <= HISTORY_TOOL_RESULT_CHARS) return undefined;
+    return `${text.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字）`;
+}
 
 /**
  * 把历史里的超大 tool 结果裁到 `HISTORY_TOOL_RESULT_CHARS`（不改变其他条目）。
  * 导出只为了能被单测钉住（它是回包体积的唯一闸门）。
+ *
+ * 两条路都要裁，**漏一条等于白裁**：
+ *   · `data.result` —— 正文在库内（老数据 / 结构化结果）；
+ *   · `data.output.preview` —— 正文在库外（2026-11-30 起 `> 120 字` 就外置，条目里
+ *     **没有 result**，只剩头尾各最多 40 行 / 8000 字的预览）。只裁 result 时，这些条目
+ *     每条最多驮 16KB 回包 —— 实测一个库 43086 条工具里 38625 条 >120 字，回包体积
+ *     直接回到 2026-11-26 瘦身前。全文本来就能按 `output.ref` 单独取（`/api/tool-output`），
+ *     预览回到 120 字是与 result 一致的行为。
  */
 export function trimToolResults(items: Item[]): Item[] {
     return items.map((item) => {
         if (item.type !== 'tool') return item;
-        const result = item.data.result;
-        if (typeof result !== 'string' || result.length <= HISTORY_TOOL_RESULT_CHARS) return item;
-        return {
-            ...item,
-            data: {
-                ...item.data,
+        const data = item.data;
+        let next = data;
+        const result = data.result;
+        if (typeof result === 'string' && result.length > HISTORY_TOOL_RESULT_CHARS) {
+            next = {
+                ...next,
                 result: `${result.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字，原文 ${result.length} 字）`,
-            },
-        };
+            };
+        }
+        const output = data.output;
+        if (output !== undefined) {
+            const head = cutPreview(output.preview.head);
+            const tail = cutPreview(output.preview.tail);
+            if (head !== undefined || tail !== undefined) {
+                next = {
+                    ...next,
+                    output: {
+                        ...output,
+                        preview: { head: head ?? output.preview.head, tail: tail ?? output.preview.tail },
+                    },
+                };
+            }
+        }
+        return next === data ? item : { ...item, data: next };
     });
 }
 
@@ -760,22 +792,42 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
-        // GET /api/tool-output?call=<itemId> —— 外置工具输出的**原文**。
+        // GET /api/tool-output?call=<itemId> —— 工具输出的**原文**。
         //
         // 为什么必须经过库：调用方只给条目 id（`tool-<toolCallId>`，全局唯一），路径从
         // item 里的 `data.output.ref` 取 —— **绝不接受调用方传路径**，否则客户端能枚举
         // `runs/tool/` 下任何文件（含别的房间的输出）。路径安全 + Range + HEAD 都在
-        // `./tool-output-read`；这里只做「id → ref」这一步。
+        // `./tool-output-read`；这里只做「id → ref / result」这一步。
+        //
+        // 两种来源（2026-11-30）：
+        //   · `data.output` 有值 ⇒ 正文在库外文件里（投影层只留 ref + 头尾预览）；
+        //   · 否则看 `data.result` ⇒ 老数据 / 结构化结果，正文就在条目里。
+        // 以前只服务第一种，第二种回 404「不在库外」—— 于是 120 字 ~ 64KB 的输出在界面上
+        // 只剩一句「历史里只带前 120 字」，人核对不了 bot 当时看到了什么（账本 `tool-fulltext`）。
         if (req.method === 'GET' || req.method === 'HEAD') {
             if (url.pathname === '/api/tool-output') {
                 const itemId = url.searchParams.get('call') ?? '';
                 const found =
                     itemId === '' ? undefined : store.itemsByIds([itemId]).find((entry) => entry.type === 'tool');
-                if (found === undefined || found.type !== 'tool' || found.data.output === undefined) {
-                    json(res, 404, { error: '没有这条外置输出（或它不在库外）' });
+                if (found === undefined || found.type !== 'tool') {
+                    json(res, 404, { error: '没有这条工具输出' });
                     return;
                 }
-                await serveToolOutput({ home: config.home, req, res, ref: found.data.output.ref });
+                if (found.data.output !== undefined) {
+                    await serveToolOutput({ home: config.home, req, res, ref: found.data.output.ref });
+                    return;
+                }
+                const result = found.data.result;
+                if (result === undefined) {
+                    json(res, 404, { error: '这条工具没有输出正文（运行中，或失败时本就不留结果）' });
+                    return;
+                }
+                // 非字符串（stdout/stderr 对象、图片块…）照样能看：JSON 化比「回 404」诚实
+                serveInlineText({
+                    req,
+                    res,
+                    text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                });
                 return;
             }
         }
@@ -1376,7 +1428,7 @@ export async function createDiy2App(opts: {
                         runningTurns: actor.runningTurns(),
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
-                        turnFacts: actor.turnFacts(),
+                        turnSettlements: actor.turnSettlements(),
                     };
                 },
                 wait: async ({ input }) => {

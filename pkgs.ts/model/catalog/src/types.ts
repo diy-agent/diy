@@ -33,6 +33,14 @@ export interface ModelCatalogEntry {
     /** 单价（$ / 1M tokens）；无价目 = 缺省（不算钱） */
     readonly cost?: ModelCatalogCost;
     /**
+     * 这个价目是从哪层来的：`spec`（models.dev 快照）、`override`（model.yaml 覆盖）；
+     * 无价目时缺省。
+     *
+     * 为什么要标：改了“价”之后得能看出改到了哪份文件、下次快照刷新会不会把它冲掉 ——
+     * 两层的值长得一模一样，界面上不标就只能去翻 YAML。
+     */
+    readonly costSource?: 'spec' | 'override';
+    /**
      * 推理强度候选（归一自 models.dev 的 reasoning_options）。只有 `type=effort` 的模型才有；
      * toggle / budget_tokens / 空数组 / 无字段 → 缺省（不推理或不能选 effort）。
      */
@@ -78,12 +86,43 @@ export interface ModelCatalogReasoning {
 /** 输入模态（与 models.dev 的 `modalities.input` 同一套词；多出来的丢） */
 export type ModelInputModality = 'text' | 'image' | 'audio' | 'video' | 'pdf';
 
-/** 目录里的价目（camelCase；与 model.yaml 的 snake_case 解耦） */
-export interface ModelCatalogCost {
+/** 一份单价（USD / 1M tokens） */
+export interface ModelCatalogRates {
     readonly input: number;
     readonly output: number;
     readonly cacheRead?: number;
     readonly cacheWrite?: number;
+}
+
+/**
+ * 阶梯价一档：总输入 **严格大于** `size` 时整档生效（models.dev 的 `tiers[].tier`）。
+ *
+ * 目前只解析不参与计价（计价侧还是 flat）—— 字段不丢是第一步，否则以后想算
+ * 就得回去重新对一遍快照，而快照是每周换的。
+ */
+export interface ModelCatalogCostTier extends ModelCatalogRates {
+    readonly size: number;
+}
+
+/**
+ * 目录里的价目（camelCase；与 model.yaml 的 snake_case 解耦）。
+ *
+ * 字段与 models.dev 的 `cost` 一一对应（实测 9 个键）：
+ *   input / output / cache_read / cache_write  —— 四档主价（计价在用）
+ *   tiers / context_over_200k                  —— 阶梯价（解析保留，尚未参与计价）
+ *   input_audio / output_audio / reasoning     —— 音频 / 推理输出单价（保留，用量侧还没有对应桶）
+ */
+export interface ModelCatalogCost extends ModelCatalogRates {
+    /** 上下文阶梯价（按 `size` 升序）；旧形态见 `contextOver200k` */
+    readonly tiers?: readonly ModelCatalogCostTier[];
+    /** models.dev 的旧分档形态 `context_over_200k`（没有 `tiers` 时用它） */
+    readonly contextOver200k?: ModelCatalogRates;
+    /** 音频输入单价 */
+    readonly inputAudio?: number;
+    /** 音频输出单价 */
+    readonly outputAudio?: number;
+    /** 推理输出单价（部分模型单独计价） */
+    readonly reasoning?: number;
 }
 
 /** 一个 provider 的账号名清单 —— **只有名字**，绝不含 value */

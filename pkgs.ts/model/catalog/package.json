@@ -16,8 +16,7 @@
         }
     },
     "scripts": {
-        "build": "tsc -p tsconfig.build.json",
-        "gen:holidays": "./sha.sh gen"
+        "build": "tsc -p tsconfig.build.json"
     },
     "dependencies": {
         "@diy-agent/models-dev-snapshot": "*",

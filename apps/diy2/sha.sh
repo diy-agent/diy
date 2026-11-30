@@ -230,6 +230,11 @@ dev() {
     [[ $answer == [yY] ]] && run rm -rf "$data_home"
   fi
 
+  # 数据根的真配置（model.yaml + 模型规格快照）：缺就补（幂等、毫秒级、只补缺）。
+  # 为什么放在这里而不是只靠 `./sha.sh sync`：sync 有「已最新就跳过」的短路（stamp 命中），
+  # 新 worktree 先装过依赖时它不会再碰数据根 —— lab 起来就是个没模型的空壳（2026-11-30 实测）。
+  run bash "$REPO_ROOT/scripts/seed-run-home.sh" "$data_home"
+
   echo "── diy2 dev（单端口，launch ${launch:-lab}）"
   echo "   数据根：${data_home}"
   if [[ -n $port ]]; then

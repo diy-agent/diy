@@ -36,6 +36,13 @@ export {
 export { passthroughStrategy } from './providers/passthrough/index.js';
 export { veniceStrategy } from './providers/venice/index.js';
 
+// ── 模型族策略（按模型身份认领）───────────────────────────────
+//
+// 与 provider 策略同住一棵目录（2026-11-30 裁）：一个 strategies 目录、两套类型、各自注册表。
+// 计价（峰谷倍率）在 models/deepseek/pricing.ts；算价在 `../cost/index.ts`。
+export { MODEL_PRICING_STRATEGIES, deepseekPricing, isPeak, priceMultiplierOf } from './models/index.js';
+export type { ModelPricingStrategy, PricingMultiplier } from './models/types.js';
+
 /**
  * 注册表：**按顺序匹配，第一个命中的生效**；都没命中用 passthrough。
  *

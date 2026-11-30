@@ -19,9 +19,9 @@ import { z } from 'zod';
 import { runAgent } from '../src/agent';
 import type { Bot } from '../src/types';
 
-function usage(input: number, output: number): LanguageModelV3Usage {
+function usage(input: number, output: number, cacheRead = 0, cacheWrite = 0): LanguageModelV3Usage {
     return {
-        inputTokens: { total: input, noCache: input, cacheRead: 0, cacheWrite: 0 },
+        inputTokens: { total: input, noCache: input - cacheRead - cacheWrite, cacheRead, cacheWrite },
         outputTokens: { total: output, text: output, reasoning: 0 },
     };
 }
@@ -103,7 +103,67 @@ describe('runAgent：用量两个口径', () => {
             // 只看收尾回调
         }
 
-        expect(total).toEqual({ inputTokens: 300, outputTokens: 30 });
+        // 缓存两桶恒带（上游明确报 0 也是事实）：计价侧靠「字段缺席」区分「不可测」，不靠 0
+        expect(total).toEqual({ inputTokens: 300, outputTokens: 30, cacheReadTokens: 0, cacheWriteTokens: 0 });
+        // 上下文水位口径不需要缓存桶（那是「这一次请求多大」，不是钱）
         expect(context).toEqual({ inputTokens: 200, outputTokens: 20 });
+    });
+
+    it('onUsage 把缓存读写透传出来（多步各桶分别求和）', async () => {
+        // 为什么这条必测：`inputTokens` 是**总输入**（含缓存），命中价只到普通输入的 1/10 ——
+        // 缓存两桶不上来，下游只能按全价算，DeepSeek 长会话会高估一个量级。
+        let call = 0;
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: () => {
+                call += 1;
+                return Promise.resolve(
+                    call === 1
+                        ? stream([
+                              { type: 'stream-start', warnings: [] },
+                              { type: 'tool-input-start', id: 'c1', toolName: 'echo' },
+                              { type: 'tool-input-delta', id: 'c1', delta: '{}' },
+                              { type: 'tool-input-end', id: 'c1' },
+                              { type: 'tool-call', toolCallId: 'c1', toolName: 'echo', input: '{}' },
+                              {
+                                  type: 'finish',
+                                  finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+                                  usage: usage(1000, 10, 800, 0),
+                              },
+                          ])
+                        : stream([
+                              { type: 'stream-start', warnings: [] },
+                              { type: 'text-start', id: 't' },
+                              { type: 'text-delta', id: 't', delta: '好了' },
+                              { type: 'text-end', id: 't' },
+                              {
+                                  type: 'finish',
+                                  finishReason: { unified: 'stop', raw: 'stop' },
+                                  usage: usage(1200, 20, 0, 300),
+                              },
+                          ]),
+                );
+            },
+        });
+        let total: { cacheReadTokens?: number; cacheWriteTokens?: number } | undefined;
+
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/model',
+            model,
+            messages: [{ role: 'user', content: '开始' }],
+            signal: new AbortController().signal,
+            tools,
+            maxSteps: 5,
+            onUsage: (value) => {
+                total = value;
+            },
+        })) {
+            // 只看收尾回调
+        }
+
+        expect(total?.cacheReadTokens).toBe(800);
+        expect(total?.cacheWriteTokens).toBe(300);
     });
 });

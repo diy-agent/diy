@@ -191,8 +191,11 @@ function outputOf(result: unknown): { label: string; text: string; failed: boole
 }
 
 /**
- * 正文落在库外的输出：用头尾预览画，标题写清「有多长、在哪」——
+ * 正文落在库外的输出：用头尾预览画，标题写清「有多长」——
  * 不把 31MB 拉进浏览器，也不让用户以为「没输出」（2026-11-28）。
+ *
+ * 路径不进标题（人排障要的是**能看**，不是能复制一个相对路径）：
+ * 点开 `GET /api/tool-output?call=<itemId>` 就是全文（2026-11-30）。
  */
 function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: string; failed: boolean } | undefined {
     if (output === undefined) return undefined;
@@ -204,7 +207,7 @@ function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: 
         output.preview.tail === ''
             ? output.preview.head
             : `${output.preview.head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
-    return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行 · 全文在 ${output.ref}`, text, failed: false };
+    return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行`, text, failed: false };
 }
 
 function stringify(value: unknown): string {
@@ -336,17 +339,23 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                         <CodeBlock size="sm" variant={failed || output.failed ? 'destructive' : 'default'}>
                             <CodeBlockHeader>
                                 <CodeBlockTitle>{output.label}</CodeBlockTitle>
-                                {/* 正文在库外时给一个直取原文的入口：31MB 不往 React state 里拉，
+                                {/* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
                                     交给浏览器原生处理（端点支持 Range）。用 <a target=_blank> 而不是
-                                    fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。 */}
-                                {tool.output !== undefined && (
+                                    fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。
+
+                                    条件不能只看 `tool.output`（= 正文在库外）：120 字 ~ 64KB 的中等输出
+                                    既没外置、又被 history 裁掉，以前就**没有入口**能看全文 ——
+                                    人核对不了 bot 当时看到了什么（账本 tool-fulltext，2026-11-30）。
+                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */}
+                                {(tool.output !== undefined || tool.result !== undefined) && (
                                     <a
                                         className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
                                         href={`/api/tool-output?call=${encodeURIComponent(tool.id)}`}
                                         target="_blank"
                                         rel="noreferrer"
+                                        {...(tool.output === undefined ? {} : { title: tool.output.ref })}
                                     >
-                                        查看完整输出
+                                        查看全文
                                     </a>
                                 )}
                             </CodeBlockHeader>
@@ -728,9 +737,8 @@ function Composer({
     const room = rooms.find((item) => item.id === roomId);
     const modelKeyOfRoom =
         // 成员可能是实例 id（`bot-<领域>`）：优先用它带的 profileId，老库没有就退回 botId
-        botProfiles.find(
-            (profile) => profile.id === (room?.members[0]?.profileId ?? room?.members[0]?.botId),
-        )?.modelKey ?? '';
+        botProfiles.find((profile) => profile.id === (room?.members[0]?.profileId ?? room?.members[0]?.botId))
+            ?.modelKey ?? '';
     const noVision = attachments.items.length > 0 && !acceptsImages(providers, modelKeyOfRoom);
 
     /**
