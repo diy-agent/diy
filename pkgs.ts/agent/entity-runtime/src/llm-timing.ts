@@ -31,9 +31,19 @@ export interface LlmTiming {
     readonly code?: string;
     /** 打的是哪个地址（只留 host + path，query 丢掉） */
     readonly url: string;
+    /**
+     * 响应体的**开头一截**（≤ `CAPTURE_BYTES`，只给失败留档用）。
+     *
+     * 为什么要有：回放「流到一半断」「首包之后吐了什么」必须要有原始帧；而产品的 traffic
+     * 只记请求体与 ttfb，**响应字节从来没留过**（2026-11-29 实测）。留一截就够定位，不必整条存。
+     */
+    readonly head?: string;
 }
 
 export type TimingSink = (timing: LlmTiming) => void;
+
+/** 响应体留档上限（字节）：只留开头，够看清「吐了什么、断在哪」 */
+export const CAPTURE_BYTES = 16 * 1024;
 
 /** 把 URL 压成 `host/path`（query 里可能有 key，别记） */
 function safeUrl(input: string): string {
@@ -96,6 +106,9 @@ export function wrapFetchWithTiming(fetchImpl: typeof globalThis.fetch, sink: Ti
 
         let bytes = 0;
         let settled = false;
+        /** 开头一截（UTF-8 解码，跨块拼；到上限就停） */
+        let head = '';
+        const decoder = new TextDecoder();
         const finish = (outcome: LlmTiming['outcome'], code?: string): void => {
             if (settled) return;
             settled = true;
@@ -108,6 +121,7 @@ export function wrapFetchWithTiming(fetchImpl: typeof globalThis.fetch, sink: Ti
                 outcome,
                 status: res.status,
                 url,
+                ...(head === '' ? {} : { head }),
                 ...(code === undefined ? {} : { code }),
             });
         };
@@ -125,6 +139,10 @@ export function wrapFetchWithTiming(fetchImpl: typeof globalThis.fetch, sink: Ti
                     if (value !== undefined) {
                         if (firstChunkAt === undefined) firstChunkAt = Date.now();
                         bytes += value.byteLength;
+                        if (head.length < CAPTURE_BYTES) {
+                            head += decoder.decode(value, { stream: true });
+                            if (head.length > CAPTURE_BYTES) head = head.slice(0, CAPTURE_BYTES);
+                        }
                         controller.enqueue(value);
                     }
                 } catch (error) {
