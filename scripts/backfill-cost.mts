@@ -3,11 +3,16 @@
 // **默认 dry-run**：只统计、不写库。写库要显式 `--apply`，且建议先备份。
 //
 // 为什么是「估算」而不是「账」：
-//   · 老 usage 只有 inputTokens / outputTokens，**没有 cache 桶**（缓存读按普通输入价算 → 偏高）
 //   · 模型只能用「该 bot 现在配的模型」（`bot_profiles.model_key`），历史轮次换过模型就错
 //   · 峰谷按 `ended_at` 判（这一点是准的）
 // 写进去的 pricing 与实时轮次**同一形状**（不加 estimated 之类的标记）—— 2026-11-30 用户裁：
 // 补出来就当是算好的，不单独标「估算」，免得两个口径的账在界面上并存。
+//
+// ⚠️ 2026-11-30 用户裁（第二道）：**没有 cacheReadTokens 的轮次不算钱**。
+// 老 usage 只有 input/output，缓存读会按普通输入价算（偏高，DeepSeek 差一个量级）——
+// 这不是「估算不准」，是「口径缺失」，混进统计就是偏差。所以：
+//   · 本脚本只补 `usage.cacheReadTokens` 存在的轮；
+//   · 存量库里那批无 cache 的轮，cost/pricing 已一并清空（保留 usage，token 数是真的）。
 //
 // bot_id 两种时代都认：老数据是 profile id（迁移 029 之前），新数据是实例 id `bot-<domain>`。
 //
@@ -74,7 +79,8 @@ const rows = db
     .prepare(
         `SELECT entity_id, turn_id, bot_id, ended_at, usage
          FROM turn_settlements
-         WHERE cost IS NULL AND usage IS NOT NULL`,
+         WHERE cost IS NULL AND usage IS NOT NULL
+           AND json_extract(usage, '$.cacheReadTokens') IS NOT NULL`,
     )
     .all() as Array<{ entity_id: string; turn_id: string; bot_id: string; ended_at: number; usage: string }>;
 

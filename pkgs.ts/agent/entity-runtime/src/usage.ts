@@ -7,6 +7,10 @@
 //
 // 分桶维度：天（本地时区）/ 模型 / 房间 / bot。天用 `ended_at` 而不是 started_at ——
 // 一轮跨零点时记在收尾那天，与「这一轮花了多少钱」的直觉一致。
+//
+// ⚠️ 「有 usage 但没有 cacheReadTokens」的轮次：**cost 已经是 NULL**（2026-11-30 用户裁）。
+// 老采集没有缓存桶，缓存读会按普通输入价算 → 金额偏高一个量级。这种轮只计 token
+// （token 数是真的）与 `unpricedTurns`，不参与金额合计 —— 否则统计出来的总额自带偏差。
 
 import type { DatabaseSync } from 'node:sqlite';
 
