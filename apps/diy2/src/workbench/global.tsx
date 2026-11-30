@@ -97,7 +97,9 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     // 有房间上一轮出错时才出现（没有就不占位置）
                     label: '出错的房间（上一轮失败 / 失联）：点击查看',
                     glyph: <ActiveErrorsGlyph />,
-                    onClick: () => undefined,
+                    // 这颗 glyph 自带 Popover + Button：**不能再套一层壳的 button**
+                    // （2026-11-30 实测：漏了它 → console 报 `<button> cannot be a descendant of <button>`）
+                    standalone: true,
                 },
                 {
                     id: 'jobs',
