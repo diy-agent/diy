@@ -729,22 +729,22 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
 // ── 运行时事件（模型 → 投影层）───────────────────────────────────
 
 /**
- * 一轮的计价快照：按哪家的哪个模型、什么价目、峰谷乘了几倍。
+ * 一轮的计价快照：按哪家的哪个模型、什么价目、乘了几倍。
  *
- * 与 `cost` 重复一份金额是有意的：`cost` 给聚合（SQL 求和），`pricing` 给解释（用户
- * 问「这笔为什么这么贵」时要立刻答得出。`rates` 缺省 = 模型在目录里但没配价目）。
+ * 金额**不在**这里（只在 turn 的 `cost` 上）：同一件事存两份，就有两个会漂的真相。
+ * `rates` 缺省 = 模型在目录里但没配价目（界面说「未定价」）。
  */
 export interface TurnPricing {
     providerId: string;
     modelId: string;
-    /** 峰谷倍率：1 = 原价；2 = 峰价翻倍 */
-    factor: number;
-    /** 倍率口径（`peak` / `off-peak`）；不适用就不填 */
-    label?: string;
+    /**
+     * 峰谷倍率（一个概念一个对象）：`factor` 给机器乘，`label` 给人看。
+     *
+     * 拆成两个平铺字段就会被单独消费、单独改 —— 而它们描述的永远是同一件事。
+     */
+    multiplier: { factor: number; label?: string };
     /** 当时生效的价目（USD / 1M tokens；缺省 = 未定价） */
     rates?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
-    /** 这一轮花费（USD）；与 `cost` 同值 */
-    cost?: number;
 }
 
 /**

@@ -97,6 +97,47 @@ describe('loadCatalog', () => {
         expect(byId.get("none")?.reasoning).toBeUndefined();
     });
 
+    it('价目字段对齐 models.dev：9 个键全接住（tiers / context_over_200k / audio / reasoning）', () => {
+        // 实测快照里这 5 个键分别出现在 1011 / 812 / 188 / 195 / 14 个模型上；
+        // 以前只接四档主价，其余静默丢掉 —— 丢字段不报错，只会在想算阶梯/推理价时才发现
+        const snapshot = {
+            acme: {
+                id: 'acme',
+                api: 'https://acme.example/v1',
+                models: {
+                    'tiered-1': {
+                        name: 'T',
+                        limit: { context: 1_000_000 },
+                        cost: {
+                            input: 1,
+                            output: 2,
+                            cache_read: 0.1,
+                            cache_write: 0.5,
+                            tiers: [{ input: 2, output: 4, cache_read: 0.2, tier: { type: 'context', size: 512_000 } }],
+                            context_over_200k: { input: 1.5, output: 3 },
+                            input_audio: 0.75,
+                            output_audio: 3,
+                            reasoning: 1.44,
+                        },
+                    },
+                },
+            },
+        };
+        const home = makeHome({ snapshot });
+        const models = availableProviders(home, { snapshotPath: join(home, 'data', 'models.dev.json') })[0]?.models ?? [];
+        expect(models[0]?.cost).toEqual({
+            input: 1,
+            output: 2,
+            cacheRead: 0.1,
+            cacheWrite: 0.5,
+            tiers: [{ input: 2, output: 4, cacheRead: 0.2, size: 512_000 }],
+            contextOver200k: { input: 1.5, output: 3 },
+            inputAudio: 0.75,
+            outputAudio: 3,
+            reasoning: 1.44,
+        });
+    });
+
     it("custom provider：spec 来自 providers.custom.yaml（无需快照）", () => {
         const home = makeHome({
             model: `customProviders:

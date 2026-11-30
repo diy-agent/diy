@@ -12,7 +12,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 RoomActor。
 
-import type { CompactionProgress } from '@diy-agent/protocol';
+import type { CompactionProgress, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -32,7 +32,7 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
+import { costOf } from '@diy-agent/llm-provider/cost';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
@@ -58,22 +58,6 @@ export const DEFAULT_COMPACT = DEFAULT_BUDGET;
 export interface Turn {
     turn: number;
     turnId: string;
-}
-
-/**
- * 一轮的计价快照：按**哪家的哪个模型**、用的**什么价目**、峰谷**乘了几倍**。
- *
- * 价目可能被改（model.yaml / models.dev 快照），快照跟着金额一起落库，才能解释历史账。
- * `rates` 缺省 = 该模型在目录里但**没配价目**（此时 `cost` 也缺省）—— 界面上这是「未定价」，
- * 与「这一轮没记」不是同一件事。
- */
-export interface TurnPricing {
-    readonly providerId: string;
-    readonly modelId: string;
-    readonly factor: number;
-    readonly label?: string;
-    readonly rates?: ModelRates;
-    readonly cost?: number;
 }
 
 export interface TurnResult extends Turn {
@@ -646,27 +630,29 @@ export class BotSession {
      * 拿不到（模型不在目录 / 没配价目 / 本轮没报 usage）⇒ `undefined`，**不写 0**：
      * 0 是「免费」，缺席是「不知道」，界面上一个显示 $0.0000、一个显示「—」。
      */
-    private turnCostOf(usage: TokenUsage | undefined, at: number): TurnPricing | undefined {
+    private turnCostOf(
+        usage: TokenUsage | undefined,
+        at: number,
+    ): { pricing: TurnPricing; cost?: number } | undefined {
         if (usage === undefined) return undefined;
         const rates = modelRatesOf(this.modelKey);
         if (rates === undefined) return undefined;
         const when = new Date(at);
         const multiplier = priceMultiplierOf({ providerId: rates.providerId, modelId: rates.modelId }, when);
         return {
-            providerId: rates.providerId,
-            modelId: rates.modelId,
-            factor: multiplier.factor,
-            ...(multiplier.label === undefined ? {} : { label: multiplier.label }),
-            ...(rates.cost === undefined ? {} : { rates: rates.cost }),
+            // 快照只说「按什么价算的」，金额单独给（同一件事存两份就有两个会漂的真相）
+            pricing: {
+                providerId: rates.providerId,
+                modelId: rates.modelId,
+                multiplier: {
+                    factor: multiplier.factor,
+                    ...(multiplier.label === undefined ? {} : { label: multiplier.label }),
+                },
+                ...(rates.cost === undefined ? {} : { rates: rates.cost }),
+            },
             ...(rates.cost === undefined
                 ? {}
-                : {
-                      cost: costOf(rates.cost, usage, {
-                          providerId: rates.providerId,
-                          modelId: rates.modelId,
-                          at: when,
-                      }),
-                  }),
+                : { cost: costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at: when }) }),
         };
     }
 
@@ -1142,7 +1128,7 @@ export class BotSession {
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
             // 「能不能当结论发出去」由 room.publishConclusion 看 publishable() 拦。
             const endedAt = Date.now();
-            const turnPricing = this.turnCostOf(this.turnUsage, endedAt);
+            const priced = this.turnCostOf(this.turnUsage, endedAt);
             this.emit({
                 type: 'turn.end',
                 result: {
@@ -1154,8 +1140,8 @@ export class BotSession {
                     startedAt,
                     endedAt,
                     ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
-                    ...(turnPricing === undefined ? {} : { pricing: turnPricing }),
-                    ...(turnPricing?.cost === undefined ? {} : { cost: turnPricing.cost }),
+                    ...(priced === undefined ? {} : { pricing: priced.pricing }),
+                    ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
                 },
             });
 
