@@ -145,7 +145,13 @@ export type {
     Item,
 } from './types';
 export { dayOf, renderTaskDoc, taskDirOf } from './task-dir';
-export { createOutputStore, removeRoomOutputs, toolOutputRelPath, OUTPUT_OFFLOAD_BYTES } from './output-store';
+export {
+    createOutputStore,
+    removeRoomOutputs,
+    toolOutputRelPath,
+    OUTPUT_OFFLOAD_BYTES,
+    TOOL_RESULT_OFFLOAD_CHARS,
+} from './output-store';
 export type { ToolOutputRef } from '@diy-agent/protocol';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
 export {
@@ -159,3 +165,10 @@ export {
     type LegacySessionMigration,
     type SessionJournal,
 } from './session-journal';
+export {
+    usageSummary,
+    type UsageBucket,
+    type UsageGroup,
+    type UsageQuery,
+    type UsageSummary,
+} from './usage';

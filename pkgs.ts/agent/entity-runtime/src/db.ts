@@ -9,6 +9,7 @@
 //
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
+import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { dirname, resolve } from 'node:path';
@@ -32,7 +33,6 @@ import {
     legacySessionCount,
     migrateLegacySessionState,
     removeSessionJournalsOfBot,
-    removeSessionJournalsOfRoom,
     renameSessionJournals,
     sessionJournalPath,
     verifySessionStorage,
@@ -78,13 +78,13 @@ export interface OpenTurn {
 }
 
 /**
- * 一轮跑完后的结算事实（`turn_facts` 表一行）。
+ * 一轮跑完后的结算事实（`turn_settlements` 表一行）。
  *
  * 与 `OpenTurn` 是**两件事**：那个是「开了没收尾」的临时标记（收尾即删），
  * 这个是「跑完了、结果如何」的永久账（一行一轮，随 room 活到底）。
  * 存起来只为一件事：刷新后消息底下的结算行还能画出来。
  */
-export interface TurnFactRow {
+export interface TurnSettlementRow {
     botId: string;
     turnId: string;
     /** 轮号（房间内递增） */
@@ -95,6 +95,14 @@ export interface TurnFactRow {
     endedAt: number;
     /** 本轮实测用量（缺省 = 没拿到） */
     usage?: TokenUsage;
+    /** 本轮花费（USD；缺省 = 模型无价目 / 没报用量，不写 0） */
+    cost?: number;
+    /**
+     * 本轮计价快照（模型 / 价目 / 峰谷倍率）。
+     *
+     * 用 `unknown` 而不是 import 协议类型：db 只负责搬运（存 JSON、读出来还回去）。
+     */
+    pricing?: unknown;
     /** 本轮工具调用数（缺省 = 没报） */
     toolCalls?: number;
     /**
@@ -333,11 +341,37 @@ export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
     turnId?: string;
 }
 
+/** `bots` 表的一行：**领域实例**（一个任务/项目一个），profile 只是它的出生模板 */
+export interface BotRow {
+    readonly id: string;
+    readonly profileId: string;
+    /** task / project / global */
+    readonly domainType: string;
+    /** global 没有领域 id */
+    readonly domainId?: string;
+    readonly createdAt: number;
+}
+
 export interface Store {
     readonly db: DatabaseSync;
     /** 全部角色（按 type、建得早排序；房间成员由它们派生，见 protocol 的 membersOfType） */
     listBotProfiles(): BotProfile[];
     upsertBotProfile(role: BotProfile): void;
+    /**
+     * 全部领域 bot（`bots` 表）。
+     *
+     * 与 `listBotProfiles` 是两层：profile 是**出生模板**（一类房间共用一份），
+     * bot 是**领域实例**（一个 task/project 一个）。表不存在（老库还没跑 028）时返回空数组 ——
+     * 调用方据此退回「按类型取模板」的旧口径。
+     */
+    listBots(): BotRow[];
+    /**
+     * 保证某个领域对象有自己的 bot：有就返回它，没有就按该类型模板建一个。
+     *
+     * 建房时调它 —— 否则新任务的成员只能退回「按类型取模板」的旧口径，
+     * 于是同一台机器上老房间用实例 id、新房间用 profile id，两种语义并存。
+     */
+    ensureBot(domainType: string, domainId: string): string | undefined;
 
     // ── 类型默认配置（bot_profile_defaults，2026-11-26）────────────────────
     /** 全部类型默认配置 */
@@ -490,7 +524,8 @@ export interface Store {
      * 旧格式（`session_state.entries` / `sessions/*.json`）在 `openStore` 时一次性迁成
      * `.jsonl` 并 DROP TABLE；运行时不再有第二条路径。
      */
-    sessionJournal(roomId: string, botId: string): SessionJournal;
+    /** 会话日志：**一个 bot 一条**（跨房间连续；房间维度由 entry.source 与 cursors 记） */
+    sessionJournal(botId: string): SessionJournal;
     /** 记下「这个成员开始了第 turn 轮、还没收尾」（轮开始时写，收尾时删） */
     openTurn(roomId: string, record: OpenTurn): void;
     /** 这一轮走到收尾了，销掉标记 */
@@ -505,9 +540,9 @@ export interface Store {
      * 原先的假设是「结算行靠持久条目（notice / error）说清了」，但那只对**出错 / 中断**
      * 的轮成立：正常完成的轮一条 notice 都不落（`endFooterOf(completed)` 返回 undefined）。
      */
-    saveTurnFact(roomId: string, fact: TurnFactRow): void;
+    saveSettlement(roomId: string, fact: TurnSettlementRow): void;
     /** 这个房间所有轮的结算事实（按轮号升序）：`chat.history` 一并下发，结算行靠它 */
-    turnFacts(roomId: string): TurnFactRow[];
+    turnSettlements(roomId: string): TurnSettlementRow[];
     /**
      * 撤掉某一轮的「中断」事实（那一轮其实还会续跑 / 续跑完了）。
      *
@@ -768,6 +803,9 @@ function textOfItem(item: Item): string {
         const parts = [item.data.name];
         if (item.data.args !== undefined) parts.push(safeJson(item.data.args));
         if (item.data.result !== undefined) parts.push(safeJson(item.data.result));
+        // 外置条目（2026-11-30 起 `> 120 字` 就外置）**没有 result**：用预览的头段兑底。
+        // 不兑的话，工具里打印的 lab 地址 / 文件路径就再也不会被认成产物了。
+        else if (item.data.output !== undefined) parts.push(item.data.output.preview.head);
         return parts.join(' ').slice(0, 8000);
     }
     return '';
@@ -847,24 +885,42 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * `session_state` 退役后，内存库也得能「重建房间不丢会话」。
      */
     const memoryJournals = new Map<string, SessionJournal>();
-    const journalKey = (roomId: string, botId: string): string => `${roomId}\u0000${botId}`;
-    /** 删房间 / 删角色 / 角色合并时同步收拾会话日志（文件与内存两条路） */
+    // 2026-11-30：会话键从「房间 + bot」变成 **bot 一个**（跨房间连续），内存表也跟着单键
+    const journalKey = (botId: string): string => botId;
+    /**
+     * 删房间：收拾**这个房间自己的那个 bot** 的会话。
+     *
+     * 注意语义：删的是「属于这个房间的 bot」（`bots.domain_id = roomId`）。
+     * 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
+     */
     const removeJournalsOfRoom = (roomId: string): void => {
-        for (const key of [...memoryJournals.keys()]) {
-            if (key.startsWith(`${roomId}\u0000`)) memoryJournals.delete(key);
-        }
-        if (dataRoot !== undefined) removeSessionJournalsOfRoom(dataRoot, roomId);
+        // 两类都算「这个房间自己的 bot」：
+        //   · bots 表里 domain_id = 本房间的（新口径）
+        //   · 房间成员里**没有 bots 行**的（老库：那个 bot 是 room×profile 时代留下的，1:1 属于本房间）
+        // 会议那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 它们的 bots 行 domain 在别处，
+        // 两个条件都不命中。
+        const own = new Set<string>(
+            (db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(roomId) as Array<{ id: string }>).map(
+                (row) => row.id,
+            ),
+        );
+        const legacy = db
+            .prepare(
+                `SELECT m.bot_id AS id FROM room_members m
+                 WHERE m.entity_id = ? AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = m.bot_id)`,
+            )
+            .all(roomId) as Array<{ id: string }>;
+        for (const row of legacy) own.add(row.id);
+        for (const botId of own) removeJournalsOfBot(botId);
     };
     const removeJournalsOfBot = (botId: string): void => {
-        for (const key of [...memoryJournals.keys()]) {
-            if (key.endsWith(`\u0000${botId}`)) memoryJournals.delete(key);
-        }
+        memoryJournals.delete(botId);
         if (dataRoot !== undefined) removeSessionJournalsOfBot(dataRoot, botId);
     };
     const renameJournalsOfBot = (from: string, to: string): void => {
         for (const [key, journal] of [...memoryJournals.entries()]) {
-            if (!key.endsWith(`\u0000${from}`)) continue;
-            const nextKey = `${key.slice(0, -from.length)}${to}`;
+            if (key !== from) continue;
+            const nextKey = to;
             const existing = memoryJournals.get(nextKey);
             if (existing !== undefined) {
                 // 同房间撞键：保留 turn 大的那份（与原合并语义一致）
@@ -935,19 +991,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             name TEXT NOT NULL,
             color TEXT NOT NULL,
             instructions TEXT NOT NULL DEFAULT '',
-            primary_flag INTEGER NOT NULL DEFAULT 0,
             model_key TEXT,
             reasoning_effort TEXT,
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            -- per-task bot（2026-11-26）：domain 归属。type 级角色（模板）为 null，向后兼容
-            domain_type TEXT,
-            domain_id TEXT,
-            -- 人设代码贡献点（persona_ref）：null = 用 instructions 文本（向后兼容）
-            persona_ref TEXT
+            updated_at INTEGER NOT NULL
         );
-        -- 「每类型至多一个 primary」不靠应用层自觉：应用层漏一次就是一段时间的双应答
-        CREATE UNIQUE INDEX IF NOT EXISTS bot_profiles_primary ON bot_profiles(type) WHERE primary_flag = 1;
         CREATE INDEX IF NOT EXISTS bot_profiles_type ON bot_profiles(type, created_at);
         -- 类型默认配置（2026-11-26）：几百个任务 bot 共享一套 model / effort，
         -- 只有个别 bot 需要 override 时才在 bot_profiles 上填（model_key / reasoning_effort 为 null = 走类型默认）。
@@ -1039,7 +1087,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         );
         -- 每一轮的结算事实（一行一轮，收尾时写、永不删）：刷新后消息底下的
         -- 结算行（耗时 / tokens / 步数 / 工具次数）靠它，没它历史轮次整行消失
-        CREATE TABLE IF NOT EXISTS turn_facts (
+        CREATE TABLE IF NOT EXISTS turn_settlements (
             entity_id TEXT NOT NULL,
             turn_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
@@ -1047,11 +1095,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             started_at INTEGER,
             ended_at INTEGER NOT NULL,
             usage TEXT,
+            cost REAL,
+            pricing TEXT,
             tool_calls INTEGER,
             reason TEXT,
             PRIMARY KEY (entity_id, turn_id, bot_id)
         );
-        CREATE INDEX IF NOT EXISTS turn_facts_entity ON turn_facts(entity_id, turn);
+        CREATE INDEX IF NOT EXISTS turn_settlements_entity ON turn_settlements(entity_id, turn);
         -- 历史表（兼容老库的 006/007 迁移）：新库建出来也没关系，openStore 末尾的
         -- migrateLegacySessionState 会把正文迁到 .jsonl 后立刻 DROP 它。
         CREATE TABLE IF NOT EXISTS session_state (
@@ -1147,7 +1197,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             entity_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
             position INTEGER NOT NULL,
-            primary_flag INTEGER NOT NULL DEFAULT 0,
             persona TEXT,
             PRIMARY KEY (entity_id, bot_id)
         );
@@ -1203,17 +1252,49 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     `);
     };
 
+    /**
+     * `bots` 表全部实例（一个领域对象一个）。表不存在（老库还没跑 028）→ 空。
+     *
+     * 抽成局部函数是因为两个读路径都要它：`listBots()` 对外，`readMembers()` 要给成员
+     * 回填 `profileId`（实例 id 本身不带人名 / 模型，UI 靠 profileId 反查）。
+     */
+    const readBots = (): BotRow[] => {
+        const exists = db
+            .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
+            .get() as { n: number };
+        if (exists.n === 0) return [];
+        const rows = db
+            .prepare(
+                'SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC',
+            )
+            .all() as Record<string, unknown>[];
+        return rows.map((row) => {
+            const domainId = row['domain_id'];
+            return {
+                id: String(row['id']),
+                profileId: String(row['profile_id']),
+                domainType: String(row['domain_type']),
+                ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
+                createdAt: Number(row['created_at']),
+            };
+        });
+    };
+
     /** room_members → roomId: members[]（members() 与 listRooms() 共用） */
     const readMembers = (): Record<string, RoomMember[]> => {
         const rows = db.prepare('SELECT * FROM room_members ORDER BY entity_id, position ASC').all() as Array<
             Record<string, unknown>
         >;
+        // 实例 id → 出生模板：`room_members` 只存 bot_id，重启后没有 profileId 就解析不出名字 / 模型
+        const profileOf = new Map(readBots().map((bot) => [bot.id, bot.profileId]));
         const out: Record<string, RoomMember[]> = {};
         for (const row of rows) {
             const id = String(row['entity_id']);
+            const botId = String(row['bot_id']);
+            const profileId = profileOf.get(botId);
             const member: RoomMember = {
-                botId: String(row['bot_id']),
-                ...(row['primary_flag'] === 1 ? { primary: true } : {}),
+                botId,
+                ...(profileId === undefined ? {} : { profileId }),
                 ...(row['persona'] === null ? {} : { persona: String(row['persona']) }),
             };
             (out[id] ??= []).push(member);
@@ -1227,14 +1308,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         name: String(row['name']),
         color: String(row['color']),
         instructions: String(row['instructions']),
-        primary: Number(row['primary_flag']) === 1,
         modelKey: row['model_key'] === null ? null : String(row['model_key']),
         reasoningEffort: row['reasoning_effort'] === null ? null : String(row['reasoning_effort']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
-        domainType: row['domain_type'] === null ? null : String(row['domain_type']),
-        domainId: row['domain_id'] === null ? null : String(row['domain_id']),
-        personaRef: row['persona_ref'] === null ? null : String(row['persona_ref']),
     });
 
     const toBotProfileDefaults = (row: Record<string, unknown>): BotProfileDefaults => ({
@@ -1658,11 +1735,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const migrateBots = (): void => {
         const exists = db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='bots'").get();
         if (exists === undefined) return;
+        // ⚠️ 只处理**老** bots 表：028 建的领域实例表也叫 bots，但它有 profile_id 而没有 persona。
+        // 认错的话会把领域实例当老 bot 再折一遍，并在新库上查已被删的 primary_flag
+        // （2026-11-30 实测：所有新建库的测试直接报 no such column: primary_flag）。
+        const legacy = db
+            .prepare("SELECT COUNT(*) AS n FROM pragma_table_info('bots') WHERE name = 'persona'")
+            .get() as { n: number };
+        if (legacy.n === 0) return;
         const rows = db
             .prepare(
                 `SELECT b.id AS id, b.name AS name, b.color AS color, b.persona AS persona, b.model_key AS model_key,
                         COALESCE(e.type, 'task') AS type,
-                        (SELECT COUNT(*) FROM room_members m WHERE m.bot_id = b.id AND m.primary_flag = 1) AS primaries
+                        0 AS primaries
                    FROM bots b LEFT JOIN entities e ON e.id = b.home_entity_id
                   ORDER BY b.rowid ASC`,
             )
@@ -1704,7 +1788,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
 
         const remap = new Map<string, string>();
         const insert = db.prepare(
-            'INSERT OR REPLACE INTO bot_profiles (id, type, name, color, instructions, primary_flag, model_key, reasoning_effort, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO bot_profiles (id, type, name, color, instructions, model_key, reasoning_effort, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
         );
         // primary 每类型一个：先按组算胜出者
         const primaryOf = new Map<string, Group>();
@@ -1722,7 +1806,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 group.ids.length === 1 ? String(group.first['name']) : defaultName(group.type),
                 String(group.first['color']),
                 group.persona,
-                primaryOf.get(group.type) === group ? 1 : 0,
                 // 老库里有 `none@none/none` 这种占位值（当年拿它表示「没配」）：迁移时落成 null，
                 // 空串 / 占位都不该进角色列 —— 角色没选模型 = 继续继承（房间 → 全局默认）
                 modelKey === null || String(modelKey) === '' || String(modelKey) === PLACEHOLDER_MODEL_KEY
@@ -1838,6 +1921,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         // 会话存储退役：024 迁移调用；内存库没有文件，直接报「已完成」。
         sessionStorage: {
+            collapseRoomKey: (roomId, botId) =>
+                dataRoot === undefined
+                    ? { renamed: 0, dropped: 0 }
+                    : collapseRoomPrefixedJournal(dataRoot, roomId, botId),
+            renameBotKeyInRoom: (roomId, fromBotId, toBotId) =>
+                dataRoot === undefined
+                    ? { renamed: 0, dropped: 0 }
+                    : renameSessionJournalInRoom(dataRoot, roomId, fromBotId, toBotId),
             legacyCount: () => (dataRoot === undefined ? { rows: 0, files: 0 } : legacySessionCount(db, dataRoot)),
             migrate: () => {
                 if (dataRoot === undefined) return { migrated: 0, skipped: 0, dropped: false };
@@ -1878,41 +1969,52 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         db,
         listBotProfiles(): BotProfile[] {
             const rows = db
-                .prepare('SELECT * FROM bot_profiles ORDER BY type ASC, primary_flag DESC, created_at ASC, rowid ASC')
+                .prepare('SELECT * FROM bot_profiles ORDER BY type ASC, created_at ASC, rowid ASC')
                 .all() as Record<string, unknown>[];
             return rows.map(toRole);
         },
+        ensureBot(domainType: string, domainId: string): string | undefined {
+            const exists = db
+                .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
+                .get() as { n: number };
+            if (exists.n === 0) return undefined; // 老库还没跑 028
+            const found = db
+                .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? LIMIT 1')
+                .get(domainType, domainId) as { id: string } | undefined;
+            if (found !== undefined) return found.id;
+            // 2026-11-30 删了 primary_flag：同类型取建得最早的那个当模板
+            const template = db
+                .prepare('SELECT id FROM bot_profiles WHERE type = ? ORDER BY created_at ASC, rowid ASC LIMIT 1')
+                .get(domainType) as { id: string } | undefined;
+            if (template === undefined) return undefined;
+            const botId = `bot-${domainId}`;
+            db.prepare(
+                'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
+            ).run(botId, template.id, domainType, domainId, Date.now());
+            return botId;
+        },
+        listBots(): BotRow[] {
+            return readBots();
+        },
         upsertBotProfile(role: BotProfile): void {
-            // 「每类型至多一个 primary」由唯一索引兜底：先撤掉同类型别人身上的旗，再写自己
             db.exec('BEGIN IMMEDIATE');
             try {
-                if (role.primary) {
-                    db.prepare('UPDATE bot_profiles SET primary_flag = 0 WHERE type = ? AND id <> ?').run(
-                        role.type,
-                        role.id,
-                    );
-                }
                 db.prepare(
-                    'INSERT INTO bot_profiles (id, type, name, color, instructions, primary_flag, model_key, reasoning_effort, created_at, updated_at, domain_type, domain_id, persona_ref) ' +
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                    'INSERT INTO bot_profiles (id, type, name, color, instructions, model_key, reasoning_effort, created_at, updated_at) ' +
+                        'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
                         'name=excluded.name, color=excluded.color, instructions=excluded.instructions, ' +
-                        'primary_flag=excluded.primary_flag, model_key=excluded.model_key, ' +
-                        'reasoning_effort=excluded.reasoning_effort, updated_at=excluded.updated_at, ' +
-                        'domain_type=excluded.domain_type, domain_id=excluded.domain_id, persona_ref=excluded.persona_ref',
+                        'model_key=excluded.model_key, reasoning_effort=excluded.reasoning_effort, ' +
+                        'updated_at=excluded.updated_at',
                 ).run(
                     role.id,
                     role.type,
                     role.name,
                     role.color,
                     role.instructions,
-                    role.primary ? 1 : 0,
                     role.modelKey === null || role.modelKey === '' ? null : role.modelKey,
                     role.reasoningEffort,
                     role.createdAt,
                     role.updatedAt,
-                    role.domainType ?? null,
-                    role.domainId ?? null,
-                    role.personaRef ?? null,
                 );
                 db.exec('COMMIT');
             } catch (error) {
@@ -2127,10 +2229,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         setMembers(roomId: string, members: readonly RoomMember[]): void {
             db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
             const insert = db.prepare(
-                'INSERT INTO room_members (entity_id, bot_id, position, primary_flag, persona) VALUES (?,?,?,?,?)',
+                'INSERT INTO room_members (entity_id, bot_id, position, persona) VALUES (?,?,?,?)',
             );
             members.forEach((member, index) => {
-                insert.run(roomId, member.botId, index, member.primary === true ? 1 : 0, member.persona ?? null);
+                insert.run(roomId, member.botId, index, member.persona ?? null);
             });
         },
         deleteRoom(roomId: string): void {
@@ -2396,9 +2498,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             }
             return undefined;
         },
-        sessionJournal(roomId: string, botId: string): SessionJournal {
+        sessionJournal(botId: string): SessionJournal {
             if (dataRoot === undefined) {
-                const key = journalKey(roomId, botId);
+                const key = journalKey(botId);
                 let journal = memoryJournals.get(key);
                 if (journal === undefined) {
                     journal = createMemorySessionJournal();
@@ -2406,7 +2508,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 }
                 return journal;
             }
-            return createSessionJournal(sessionJournalPath(dataRoot, roomId, botId));
+            return createSessionJournal(sessionJournalPath(dataRoot, botId));
         },
         openTurn(roomId: string, record: OpenTurn): void {
             db.prepare(
@@ -2428,14 +2530,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 at: Number(row['at']),
             }));
         },
-        saveTurnFact(roomId: string, fact: TurnFactRow): void {
+        saveSettlement(roomId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turn_facts (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, tool_calls, reason) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?) ' +
+                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
-                    'tool_calls=excluded.tool_calls, reason=excluded.reason',
+                    'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, reason=excluded.reason',
             ).run(
                 roomId,
                 fact.turnId,
@@ -2444,14 +2546,16 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 fact.startedAt ?? null,
                 fact.endedAt,
                 fact.usage === undefined ? null : JSON.stringify(fact.usage),
+                fact.cost ?? null,
+                fact.pricing === undefined ? null : JSON.stringify(fact.pricing),
                 fact.toolCalls ?? null,
                 fact.reason === undefined ? null : JSON.stringify(fact.reason),
             );
         },
-        turnFacts(roomId: string): TurnFactRow[] {
+        turnSettlements(roomId: string): TurnSettlementRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, tool_calls, reason FROM turn_facts WHERE entity_id = ? ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
                 )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
@@ -2461,6 +2565,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ...(row['started_at'] === null ? {} : { startedAt: Number(row['started_at']) }),
                 endedAt: Number(row['ended_at']),
                 ...(row['usage'] === null ? {} : { usage: JSON.parse(String(row['usage'])) as TokenUsage }),
+                ...(row['cost'] === null ? {} : { cost: Number(row['cost']) }),
+                ...(row['pricing'] === null ? {} : { pricing: JSON.parse(String(row['pricing'])) as unknown }),
                 ...(row['tool_calls'] === null ? {} : { toolCalls: Number(row['tool_calls']) }),
                 ...(row['reason'] === null ? {} : { reason: JSON.parse(String(row['reason'])) as unknown }),
             }));

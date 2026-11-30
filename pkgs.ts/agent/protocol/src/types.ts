@@ -24,13 +24,19 @@ export type { AttachmentRef };
  * `modelKey` / `persona` 两个覆盖字段留给「实体级覆盖」（本期不做，表里也没写）。
  */
 export interface RoomMember {
+    /** 房间里的那个 bot：2026-11-29 起是**实例 id**（`bot-<领域>`），老库仍是 profile id */
     botId: string;
+    /**
+     * 这个实例的出生模板（`bot_profiles.id`）。
+     *
+     * 有了它，UI 不必拿到整张 `bots` 表也能解析名字 / 颜色 / 模型：
+     * 老库的 `botId` 就是 profile id，所以两者缺省相同。
+     */
+    profileId?: string;
     /** 本房间覆盖的模型；缺省用房间默认 */
     modelKey?: string;
     /** 本房间覆盖的人格；缺省用 bot 自己的 */
     persona?: string;
-    /** 默认应答（每个房间至多一个；没有 @ 时只有它说话） */
-    primary?: boolean;
 }
 
 /**
@@ -71,20 +77,12 @@ export interface BotProfile {
     color: string;
     /** 人格段（原 persona）：拼进系统提示词；空 = 只有类型通用部分 */
     instructions: string;
-    /** 该类型的默认应答（每类型至多一个，库里用唯一索引钉住） */
-    primary: boolean;
     /** 模型限定名 `providerId/modelId`；null = 继承房间 → 全局默认 */
     modelKey: string | null;
     /** 推理强度（provider 支持的枚举值）；null = 用模型/服务商缺省 */
     reasoningEffort: string | null;
     createdAt: number;
     updatedAt: number;
-    /** per-task bot 的 domain 归属：project / task / 任意自定义；null = type 级角色（模板） */
-    domainType?: string | null;
-    /** domain 归属的 id（任务 id / 项目 id）；null = type 级角色 */
-    domainId?: string | null;
-    /** 人设代码贡献点；null = 用 instructions 文本 */
-    personaRef?: string | null;
 }
 
 /**
@@ -137,6 +135,13 @@ export type BotOutcome =
     | 'filtered'
     | 'tool-mismatch'
     | 'failed'
+    /**
+     * 看门狗判的超时中止（首包 / 流中 / 工具时段）。
+     *
+     * 2026-11-30 补：以前没有这个值，于是「失联了」的轮次在 bot / 房间状态里**读成正常** ——
+     * 用户的原话是「不管是啥原因出错了，就应该是出错的状态」。它属于 failure 类（要人管）。
+     */
+    | 'stalled'
     | 'interrupted';
 
 export type Author = {
@@ -241,7 +246,20 @@ export type Item =
            * 条目位置（独立成条）看 `author` 在不在，结局归属看这个字段。
            * 老数据没有它 —— 消费方按 `turnId` 退化处理（见 db.lastFactPerTurn）。
            */
-          data: { text: string; kind: string; job?: JobNotice; botId?: string };
+          data: {
+              text: string;
+              kind: string;
+              job?: JobNotice;
+              botId?: string;
+              /**
+               * 同为 `kind: 'interrupted'` 的两种事实要分开判：
+               * `stopped` = 人按的停（事实，不算故障）；`crashed` = 进程中断（失败，要人管）。
+               *
+               * 为什么不改成两个 kind：`items_interrupted` 部分索引与撤销 SQL
+               * （`deleteInterruptedFacts`）都按 kind 认 —— 改名要动索引和迁移，不值当。
+               */
+              reason?: 'stopped' | 'crashed';
+          };
       })
     | (ItemBase & {
           type: 'tool';
@@ -271,7 +289,23 @@ export type Item =
               attachments?: readonly AttachmentRef[];
           };
       })
-    | (ItemBase & { type: 'error'; data: { message: string; botId?: string } });
+    | (ItemBase & {
+          type: 'error';
+          data: {
+              /** 一句人话（旧字段，**永远有**；老数据只带它也能渲染） */
+              message: string;
+              botId?: string;
+              modelKey?: string;
+              /**
+               * 机器可读的失败事实。
+               *
+               * 界面要「一眼分清谁的问题、要不要重试、原始错误是什么」，而 `message` 是翻译过的
+               * 人话（2026-11-30：gateway 429 过载的 message 里连 "429" 都没有，界面只能显示英文原文）。
+               * 事实由看得见原始错误的那一层（`agent.ts`）给，UI 只负责呈现。
+               */
+              facts?: ErrorFacts;
+          };
+      });
 
 // ── 工具输出的库外引用（2026-11-28）──────────────────────────
 
@@ -538,6 +572,10 @@ export type StreamEvent =
           endedAt?: number;
           /** 本轮实测用量（模型给的，不是估算）：结算行写 tokens 用它 */
           usage?: TurnUsage;
+          /** 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0） */
+          cost?: number;
+          /** 本轮按什么价算的（模型 / 价目 / 峰谷倍率快照） */
+          pricing?: TurnPricing;
           /** 本轮发起的工具调用数（结算行的「N 次工具」；缺省 = 这一轮没调工具） */
           toolCalls?: number;
       }
@@ -653,7 +691,7 @@ export interface Snapshot {
      *
      * 缺省 `undefined` = 老服务端（只认 `runningTurns`）；空数组有意义（确实一轮都没跑完）。
      */
-    turnFacts?: TurnFact[];
+    turnSettlements?: TurnSettlement[];
 }
 
 /**
@@ -664,7 +702,7 @@ export interface Snapshot {
  * 而这张表每轮一行、要跟 room 活一样久。`steps` / `toolCalls` 仍留在 `reason` 里归位不到 ——
  * 所以单独提上来两个数，与 `settleFactsOf` 读的位置一致。
  */
-export interface TurnFact {
+export interface TurnSettlement {
     botId: string;
     turnId: string;
     /** 轮号（房间内递增）：同一 bot 的历史轮次靠它排序 */
@@ -675,12 +713,22 @@ export interface TurnFact {
     endedAt: number;
     /** 本轮实测用量（上游报的；缺省 = 没拿到，不要用 0 充数） */
     usage?: { inputTokens: number; outputTokens: number };
+    /**
+     * 本轮花费（USD，算好就落盘）。
+     *
+     * 为什么存金额而不是只存「模型 + 用量」事后重算：改一次价目，历史账全变 ——
+     * 用户看到「上周这轮花了 3 分」今天就变成 5 分，这种数没人敢用来做决定。
+     * 缺省 = 模型无价目 / 没报用量（不写 0）。
+     */
+    cost?: number;
+    /** 本轮按什么价算的（模型 / 价目 / 峰谷快照）；缺省 = 老数据或没算过 */
+    pricing?: TurnPricing;
     /** 本轮工具调用数（与 reason.toolCalls 同值；缺省 = 没报） */
     toolCalls?: number;
     /**
      * 怎么结束的 —— **整包存**（`TurnEndReason`）。
      *
-     * 不挑字段出来：客户端那边 `TurnFacts.reason` 就是这个类型、`settleFactsOf` 读
+     * 不挑字段出来：客户端那边 `TurnSettlement.reason` 就是这个类型、`settleFactsOf` 读
      * `reason.steps` / `reason.toolCalls`、`endFooterOf` 读 `reason.type` 换档。
      * 在这里拆成 `steps` + `endType` 两个扁平字段，客户端还得拼回去（拼错就是结算行
      * 说错话），不如让两端用同一个类型。
@@ -706,10 +754,40 @@ export const DEFAULT_CAPABILITIES: Capabilities = {
 
 // ── 运行时事件（模型 → 投影层）───────────────────────────────────
 
-/** 一轮的实测用量（上游报的，非估算）。`inputTokens` 含缓存读，与上游口径一致 */
+/**
+ * 一轮的计价快照：按哪家的哪个模型、什么价目、乘了几倍。
+ *
+ * 金额**不在**这里（只在 turn 的 `cost` 上）：同一件事存两份，就有两个会漂的真相。
+ * `rates` 缺省 = 模型在目录里但没配价目（界面说「未定价」）。
+ */
+export interface TurnPricing {
+    providerId: string;
+    modelId: string;
+    /**
+     * 峰谷倍率（一个概念一个对象）：`factor` 给机器乘，`label` 给人看。
+     *
+     * 拆成两个平铺字段就会被单独消费、单独改 —— 而它们描述的永远是同一件事。
+     */
+    multiplier: { factor: number; label?: string };
+    /** 当时生效的价目（USD / 1M tokens；缺省 = 未定价） */
+    rates?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+}
+
+/**
+ * 一轮的实测用量（上游报的，非估算）。`inputTokens` 含缓存读，与上游口径一致。
+ *
+ * 缓存两桶**单独给出**，缺省 = 上游没报（不是 0）：命中的输入与写入的输入跟普通输入不是一个价
+ * （DeepSeek 差一个量级），只给总输入算不出钱。已知关系是
+ * `inputTokens ⊇ cacheReadTokens + cacheWriteTokens`，所以计价侧要按
+ * 「非缓存 = inputTokens − cacheRead − cacheWrite」拆桶，不能拿 inputTokens 直接乘非缓存价。
+ */
 export interface TurnUsage {
     inputTokens: number;
     outputTokens: number;
+    /** 缓存读（命中）tokens；缺省 = 上游没报（不可测，不按 0 收钱） */
+    cacheReadTokens?: number;
+    /** 缓存写 tokens；缺省 = 上游没报 */
+    cacheWriteTokens?: number;
 }
 
 /**
@@ -857,7 +935,19 @@ export type AgentEvent =
            * 有这个字段 = 这是**超时判定**（收尾判据落成 `stalled`），不是一般失败：
            * 中止的事实只有杀它的那一层知道，不带上来就只能报成 `error`。
            */
-          stall?: { phase: StallPhase; waitedMs: number };
+          stall?: {
+              phase: StallPhase;
+              waitedMs: number;
+              /**
+               * **本次模型调用**有没有吐出过东西。
+               *
+               * 停摆重试的安全性只看这个：`false` = 这次请求一个 token 都没产 → 重发安全；
+               * `true` = 已经吐了字 → 重发会出现两遍话，只能判死。
+               */
+              emittedInCall?: boolean;
+          };
+          /** 机器可读的失败事实（见 `ErrorFacts`）；UI 用它渲染「错误卡」而不是一句话 */
+          facts?: ErrorFacts;
           /**
            * 上游以「上下文超窗」为由拒了这次请求（`context_length_exceeded` 一类的 400）。
            *
@@ -867,10 +957,44 @@ export type AgentEvent =
            * UI 上只剩网关那句英文，整轮作废且下一轮起步即爆）。
            */
           overflow?: true;
+          /**
+           * 请求**没送达**：写请求体 / 建连阶段就失败了（`EPIPE` / `ECONNRESET` / `ENOTFOUND` 一类）。
+           *
+           * 与 `overflow` 同理，这是在能看见原始错误的那一层认出来的事实：
+           * 有它 = **模型一个字都还没开始生成** ⇒ 重发是安全的（不会出现两遍话）。
+           * 不带的话，上层只能从「Cannot connect to API: write EPIPE」这种人话里反推，
+           * 而那已是翻译过的文案（2026-11-29：这类失败一天 6 次，每次整轮作废）。
+           */
+          transport?: true;
       };
 
 /** 停摆看门狗的时段（`first` / `stream` / `tool`；三段的判据与时长各不同） */
 export type StallPhase = 'first' | 'stream' | 'tool';
+
+/**
+ * 一次失败的「机器可读事实」—— 界面靠它决定长什么样，日志/统计靠它聚合。
+ *
+ * 为什么不让 UI 自己从 message 里正则反推：文案是翻译层（`friendlyError`）的输出，
+ * 随时会改；而且翻译会**丢掉**真相（429 过载那句 message 里没有 429）。
+ */
+export interface ErrorFacts {
+    /** 稳定标识：`gateway/429`、`network/EPIPE`、`timeout/first-byte`、`context/overflow`、`app/unknown`… */
+    readonly code: string;
+    /** 谁的锅：网络 / 网关 / 上游 provider / 上下文 / 我们自己的 app */
+    readonly origin: 'network' | 'gateway' | 'provider' | 'context' | 'app';
+    /** 值不值得重试（传输失败、超时、429/5xx 是；401/超窗不是） */
+    readonly retryable: boolean;
+    /** HTTP 状态（拿到响应才有） */
+    readonly httpStatus?: number;
+    /** 原始错误：给「原始」开关用；不默认展示 */
+    readonly raw?: {
+        readonly type?: string;
+        readonly message: string;
+        readonly stack?: string;
+        /** 上游错误体（截断到 2KB，避免把整页塞进条目） */
+        readonly responseBody?: string;
+    };
+}
 
 // ── 模型目录的视图（`diy2.models.list` 的回包）────────────────────
 //
@@ -926,6 +1050,8 @@ export interface ModelCatalogModel {
     contextWindow?: number;
     maxOutputTokens?: number;
     cost?: ModelCostView;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖。无价目时缺省。 */
+    costSource?: 'spec' | 'override';
     reasoning?: ModelReasoningView;
     capabilities?: ModelCapabilitiesView;
     /** 在目录里启用了吗（`model.yaml` 的 filter 结果）；缺省 = 是 */
@@ -984,6 +1110,8 @@ export interface ModelConfigModel {
     contextWindow?: number;
     maxOutputTokens?: number;
     cost?: ModelCostView;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖；无价目时缺省 */
+    costSource?: 'spec' | 'override';
     reasoning?: ModelReasoningView;
     /** 过了 filter 就会进目录；false = 在目录里但被关掉了 */
     enabled: boolean;

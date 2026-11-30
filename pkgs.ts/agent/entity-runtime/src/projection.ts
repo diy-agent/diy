@@ -274,6 +274,8 @@ export class Projector {
                     data: {
                         message: event.message,
                         ...(this.meta.modelKey === undefined ? {} : { modelKey: this.meta.modelKey }),
+                        // 机器可读的事实原样带给界面（没有也不编：老路径 / 测试里可能没有）
+                        ...(event.facts === undefined ? {} : { facts: event.facts }),
                     },
                 };
                 this.items.set(err.id, err);

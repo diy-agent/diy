@@ -17,8 +17,13 @@ export const migration: Migration = {
                 : -1,
     },
     done: (rt) => {
-        const columns = rt.columns('bot_profiles');
-        return ['domain_type', 'domain_id', 'persona_ref'].every((column) => columns.has(column));
+        // **只认 persona_ref**：domain 两列已由 030（drop-profile-domain）退役 —— 它们当年加在
+        // 「角色」上是错的（角色是出生模板，一个模板服务多个任务，domain_id 结构上填不了）。
+        //
+        // 为什么必须改判据而不是留着：030 删列后，原来那句 `every(...)` 会**永远返回 false**。
+        // 现在不会出事 —— 执行器「已记账就跳过」、启动闸门与迁移页都只认 recorded，三处都不看
+        // done()。但留着会让读代码的人以为「这条迁移一直没做完」，所以按现实改掉。
+        return rt.columns('bot_profiles').has('persona_ref');
     },
     up: (rt) => {
         const columns = rt.columns('bot_profiles');

@@ -251,7 +251,9 @@ export function ModelSelectPanel({
             if (targets.length === 0 || saving) return;
             setSaving(true);
             setError(undefined);
-            try {
+            // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 报
+            // `Handle TryStatement with a finalizer`，组件退优化）
+            await (async () => {
                 const byProvider = new Map<string, string[]>();
                 for (const target of targets) {
                     const list = byProvider.get(target.providerId) ?? [];
@@ -272,11 +274,11 @@ export function ModelSelectPanel({
                         filter: { include: null, exclude: disabled.length === 0 ? null : disabled },
                     });
                 }
-            } catch (cause) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-            } finally {
-                setSaving(false);
-            }
+            })().then(
+                () => undefined,
+                (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
+            );
+            setSaving(false);
         },
         [providers, saving],
     );

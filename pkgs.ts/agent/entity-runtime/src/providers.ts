@@ -18,6 +18,9 @@ import { setDefaultAutoSelectFamily } from 'node:net';
 import { dirname, join } from 'node:path';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+
+import { wrapFetchWithTiming, type TimingSink } from './llm-timing';
+
 import { openAiCompatibleSettingsFor } from '@diy-agent/llm-provider/strategies';
 import {
     availableProviders,
@@ -27,6 +30,7 @@ import {
     loadCatalog,
     readAccountValue,
     readDefaultModel,
+    type ModelCatalogCost,
     type ModelCatalogEntry,
 } from '@diy-agent/model-catalog';
 import type { ModelCatalogModel, ModelCatalogProvider, ModelCostView } from '@diy-agent/protocol';
@@ -170,6 +174,30 @@ function catalogEntry(key: ParsedModelKey, env: NodeJS.ProcessEnv): ModelCatalog
 }
 
 /**
+ * 这个模型在目录里的价目（算钱用）。
+ *
+ * 为什么不从 catalog 直接取：价目只是**一半** —— 另一半是模型族自己的计价规则（DeepSeek 峰谷），
+ * 而双者已经一起住 `@diy-agent/llm-provider/cost`。这里只把「模型键 → 价目」这一跳接上，
+ * 算钱一律走 `costOf`，不让调用方自己乘除 1e6。
+ *
+ * 找不到模型 / 没配价目 ⇒ `undefined`（调用方不写 0，那是「免费」的意思）。
+ */
+export function modelRatesOf(
+    modelKey: string,
+    env: NodeJS.ProcessEnv = process.env,
+): { providerId: string; modelId: string; cost?: ModelCatalogCost } | undefined {
+    const key = maybeParseModelKey(modelKey);
+    if (key === undefined) return undefined;
+    const entry = catalogEntry(key, env);
+    if (entry === undefined) return undefined;
+    return {
+        providerId: entry.providerId,
+        modelId: entry.modelId,
+        ...(entry.cost === undefined ? {} : { cost: entry.cost }),
+    };
+}
+
+/**
  * 这个模型的**输入模态支不支持图**（`catalog-vision` 的能力位）。
  *
  * 判据故意保守：目录里没标 ⇒ 一律当「不收」（`canSeeImages` 的原话）。
@@ -200,6 +228,13 @@ export interface ModelOptions {
     sessionId?: string;
     /** 注入的环境（测试用；缺省 `process.env`） */
     env?: NodeJS.ProcessEnv;
+    /**
+     * 每次模型请求的四个时刻（请求发出 → 响应头 → 首块 → 末块）。
+     *
+     * 由 agent 层挂上来：它知道这一轮是谁（turnId），provider 层只负责量。
+     * 不传 = 不量（测试 / 一次性调用不该被观测逻辑拖累）。
+     */
+    onTiming?: TimingSink;
 }
 
 /**
@@ -246,6 +281,10 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
         baseURL: entry.baseURL,
         apiKey,
         ...settings,
+        // 四个时刻：不配就完全不挂（零开销、零行为差异）
+        ...(options.onTiming === undefined
+            ? {}
+            : { fetch: wrapFetchWithTiming(globalThis.fetch, options.onTiming) }),
     });
     return provider(key.model) as unknown as LanguageModel;
 }
@@ -309,6 +348,19 @@ export function modelProviders(env: NodeJS.ProcessEnv = process.env): ProviderVi
  *
  * 猜（"第一个 provider 的第一个模型"）会让「换一台机器 → 默认模型变了」变得无法解释。
  */
+/**
+ * 「这次真正用的是哪个模型」—— 空 key（房间没写）= 数据根的 `defaultModel`。
+ *
+ * 为什么要单独一个函数：`modelOf()` 会把空 key 解析成默认模型，但它**不告诉你解析成了什么**。
+ * 于是四时刻日志里 `modelKey` 记的是空串（2026-11-30 实测），排障时对不上「到底哪个模型慢」。
+ * 这个函数只做解析、不建实例、不抛（解析不出来就原样返回，日志里至少不是空的）。
+ */
+export function effectiveModelKeyOf(modelKey: string, env: NodeJS.ProcessEnv = process.env): string {
+    const trimmed = modelKey.trim();
+    if (trimmed !== '') return trimmed;
+    return defaultModelKeyOf(env) ?? modelKey;
+}
+
 export function defaultModelKeyOf(env: NodeJS.ProcessEnv = process.env): string | undefined {
     const home = modelHome(env);
     return home === undefined ? undefined : (readDefaultModel(home) ?? undefined);

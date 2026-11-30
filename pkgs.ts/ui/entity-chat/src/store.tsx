@@ -13,7 +13,7 @@ import {
     type SessionInfo,
 } from '@diy-agent/chat-core';
 import { RpcChatClient } from '@diy-agent/chat-transport-rpc';
-import { botOfProfile, type BotProfile, type BotProfileDefaults } from '@diy-agent/protocol';
+import { botOfInstance, botOfProfile, type BotProfile, type BotProfileDefaults } from '@diy-agent/protocol';
 import * as React from 'react';
 
 import {
@@ -879,6 +879,34 @@ export async function refreshCatalog(): Promise<void> {
 }
 
 /**
+ * botId → 化身。两段 id 空间并存：
+ *   · profile id —— 老库成员 / 角色页
+ *   · 实例 id `bot-<领域>` —— 2026-11-29 起房间成员的默认口径
+ *
+ * 实例只换 identity，名字 / 颜色 / 人格 / 模型仍取它的出生模板（成员带的 `profileId`）。
+ * 从前只按 profile 建这张表，实例 id 一个都查不到：活动条显示裸 id、@ 补全漏人。
+ */
+function botsOf(
+    botProfiles: readonly BotProfile[],
+    defaultsOf: (type: string) => BotProfileDefaults | undefined,
+    rooms: readonly Room[],
+): Record<string, Bot> {
+    const out: Record<string, Bot> = {};
+    for (const profile of botProfiles) out[profile.id] = botOfProfile(profile, defaultsOf(profile.type));
+    for (const room of rooms) {
+        // 老测试 / 老客户端给的 Room 可能没有 members（侧栏只需要 botIds）：缺就当没有实例
+        for (const member of room.members ?? []) {
+            if (member.profileId === undefined || out[member.botId] !== undefined) continue;
+            const profile = botProfiles.find((item) => item.id === member.profileId);
+            if (profile !== undefined) {
+                out[member.botId] = botOfInstance(profile, member.botId, defaultsOf(profile.type));
+            }
+        }
+    }
+    return out;
+}
+
+/**
  * 重拉**角色表**（角色页写完调）：`roles` + 派生出来的 `bots` 一起换。
  *
  * 与 `refreshCatalog` 一个路数：不重拉 rooms、不动地址。房间头的成员胶囊读的是
@@ -893,9 +921,7 @@ export async function refreshBotProfiles(): Promise<void> {
         ...state,
         botProfiles,
         botProfileDefaults,
-        bots: Object.fromEntries(
-            botProfiles.map((profile) => [profile.id, botOfProfile(profile, defaultsOf(profile.type))]),
-        ),
+        bots: botsOf(botProfiles, defaultsOf, state.rooms),
     });
 }
 
@@ -1025,12 +1051,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         botProfiles,
         botProfileDefaults,
         // 化身从配置派生（名字 / 颜色 / 指令 / 模型唯一的转换点）：成员名单仍然按房间的 spec 过滤
-        bots: Object.fromEntries(
-            botProfiles.map((profile) => [
-                profile.id,
-                botOfProfile(profile, botProfileDefaults.find((c) => c.type === profile.type)),
-            ]),
-        ),
+        bots: botsOf(botProfiles, (type) => botProfileDefaults.find((c) => c.type === type), rooms),
         loaded: true,
         // 地址没变就沿用旧引用：`useAddress()` 的快照就是它，同值换新对象等于给整张侧栏
         // 发一次「变了」的信号。`pickAddress` 多数分支会给旧对象，但 fallback / 首屏那条

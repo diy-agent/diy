@@ -34,9 +34,11 @@ import type {
     Bot,
     Delivery,
     DeliveryState,
+    ErrorFacts,
     Item,
     JobNotice,
     TurnEndReason,
+    TurnPricing,
     TurnUsage,
     ToolOutputRef,
 } from './types';
@@ -48,11 +50,23 @@ import type {
  * 底部行写耗时 3m12s、结束于 22:31」却不自洽的情况 —— startedAt / endedAt 永远成对来自服务端
  * （`turn.start` 与 `turn.end`）。运行中只有 startedAt，结束那一刻 `endedAt` 才来。
  */
-export interface TurnFacts {
+export interface TurnSettlement {
     startedAt?: number;
     endedAt?: number;
     /** 本轮实测用量（上游报的；没有 = 没拿到，不要用 0 充数） */
     usage?: TurnUsage;
+    /**
+     * 本轮花费（USD；服务端算好就落盘）。
+     *
+     * 缺省 = 模型无价目 / 没报用量 —— 显示「—」，不显示 $0。
+     */
+    cost?: number;
+    /**
+     * 按什么价算的（模型 / 价目 / 峰谷倍率）。
+     *
+     * `pricing` 在场而 `pricing.rates` 缺席 = 模型在目录里但**没配价目**（界面上是「未定价」）。
+     */
+    pricing?: TurnPricing;
     /** 本轮工具调用数（缺省 = 一次也没调） */
     toolCalls?: number;
     /** 这一轮为什么结束（运行中为 undefined，页脚 / 结算行靠它换档） */
@@ -93,7 +107,7 @@ export type TimelinePart =
      * 只有把它当作 part 按时间顺序插进去，才能渲染成「说一段 → 失败 → 再说一段」。
      * 轮级的结局（`endItems` 那些没有 author 的）仍然单独成条，见 `kind: 'error'`。
      */
-    | { kind: 'error'; message: string }
+    | { kind: 'error'; message: string; facts?: ErrorFacts }
     /**
      * 需要用户回答的提问：渲染在触发它的那个工具行下面。
      * 答过（或失效）之后**不删**，只是变成只读：选项还在，用户选过的项标出来，
@@ -151,6 +165,14 @@ export interface TimelineEntry {
      */
     attachments?: readonly AttachmentRef[];
     /**
+     * 「这一轮被人按了停止」的附属信息：**挂在发言下方**，不单独成条。
+     *
+     * 为什么不做成独立 notice 条目（2026-11-30 用户）：它表示的是「这条回复被中止了」，
+     * 位置感应该像微信的「发送失败」——贴在发言下面一行小字，而不是跟历史里的错误/通知混在一起。
+     * 而且是**提示不是错误**：颜色不能用 destructive。
+     */
+    stopNote?: { text: string; at: number };
+    /**
      * 仅 `job-done` 通知：后台作业的结构化事实（界面画作业卡片，而不是一条分隔线）。
      * 老数据没有这一项（当年只存了 `text`）⇒ 退回纯文本，见 surface 里的分支。
      */
@@ -161,7 +183,7 @@ export interface TimelineEntry {
      * 否则一段话被插话切成三段，"停在哪"会重复显示三遍。
      * 文案不在这一层（见 `end-footer.ts`）：这里只放事实。
      */
-    turn?: TurnFacts;
+    turn?: TurnSettlement;
 }
 
 function partOf(item: Item): TimelinePart | undefined {
@@ -220,7 +242,7 @@ export function buildTimeline(
          * 运行中的轮只有 `startedAt`（快照的 `runningTurns` 与 `turn.start` 都给），
          * 结束后才补齐 `endedAt` / `usage` / `reason`。
          */
-        turns?: Record<string, TurnFacts>;
+        turns?: Record<string, TurnSettlement>;
     } = {},
 ): TimelineEntry[] {
     const entries: TimelineEntry[] = [];
@@ -254,8 +276,23 @@ export function buildTimeline(
     const currentHumanOrder = new Map<string, number>();
     const arrival = orderedByAppearance(items);
 
+    /**
+     * `turnId → 「被停止」的附属信息`。遍历时先攒着，等这一轮的发言条目都建好再挂上去
+     * （notice 在时间线上通常排在发言之后，边遍历边挂会找不到目标）。
+     */
+    const stopNotes = new Map<string, { text: string; at: number; anchor: number }>();
+
     for (const item of arrival) {
         if (item.type === 'notice') {
+            // 人按的停：挂到发言下方，不单独成条（老数据没有 reason ⇒ 可能是崩溃，保持独立条目更安全）
+            if (item.data.kind === 'interrupted' && item.data.reason === 'stopped') {
+                stopNotes.set(item.turnId, {
+                    text: item.data.text,
+                    at: item.at,
+                    anchor: item.order ?? item.seq,
+                });
+                continue;
+            }
             const entry: TimelineEntry = {
                 key: item.id,
                 kind: 'notice',
@@ -349,7 +386,11 @@ export function buildTimeline(
             // 这个 bot 自己的运行失败（`run.failed`）：属于这条回复，按时间顺序插进去。
             // 不这么做的话它只能排在整条回复**之后** —— 而失败之后同一轮里还可能再跑一次，
             // “先失败、后重试成功”就会渲染成“成功的文字，然后调用失败”，因果关系倒挂。
-            entry.parts.push({ kind: 'error', message: item.data.message });
+            entry.parts.push({
+                kind: 'error',
+                message: item.data.message,
+                ...(item.data.facts === undefined ? {} : { facts: item.data.facts }),
+            });
             continue;
         }
 
@@ -511,6 +552,27 @@ export function buildTimeline(
     }
 
     attachTurns(entries, options.turns);
+    // 「被停止」挂到该轮**最后一条**发言下方（同一轮可能被插话切成多段，挂最后一段才对）
+    for (const [turnId, note] of stopNotes) {
+        const target = [...entries].reverse().find((entry) => entry.turnId === turnId && entry.kind === 'assistant');
+        if (target !== undefined) {
+            target.stopNote = { text: note.text, at: note.at };
+            continue;
+        }
+        // 没有发言条目（一句话都没产出就被停）：退回独立条目，别把事实弄丢
+        const entry: TimelineEntry = {
+            key: `stop:${turnId}`,
+            kind: 'notice',
+            turnId,
+            parts: [{ kind: 'text', text: note.text }],
+            streaming: false,
+            deliveries: [],
+            at: note.at,
+        };
+        anchors.set(entry.key, note.anchor);
+        entries.push(entry);
+    }
+
     // 按锚点稳定排序（同锚点保持插入顺序：JS 的 sort 自 ES2019 起是稳定的）
     const index = new Map(entries.map((entry, at) => [entry.key, at]));
     entries.sort((left, right) => {
@@ -528,7 +590,7 @@ export function buildTimeline(
  * 为什么是最后一条：一轮可能被插话切成多条（text → tool → text），结局属于整轮，
  * 只该在末尾说一次；挂到每条上会让页脚重复，挂到第一条会让它出现在半句话下面。
  */
-function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnFacts>): void {
+function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnSettlement>): void {
     if (turns === undefined) return;
     // 优先挂在 bot 的话上（页脚是"这条回复"的属性）；这一轮压根没有 bot 消息时
     // （空产出 / 直接失败）退到该轮最后一条 notice / error —— 否则那一轮的结局就没地方说了。
@@ -544,7 +606,7 @@ function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnFacts>
 
     const explained = new Set<string>();
     // 按「轮 + 成员」精确取：同一轮里 A 被截断、B 正常说完，两人的页脚不能是同一个
-    const factsOf = (turnId: string, botId?: string): TurnFacts | undefined => {
+    const factsOf = (turnId: string, botId?: string): TurnSettlement | undefined => {
         if (botId !== undefined) {
             const exact = turns[`${turnId}\u0000${botId}`];
             if (exact !== undefined) return exact;

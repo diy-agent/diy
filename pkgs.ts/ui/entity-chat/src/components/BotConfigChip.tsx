@@ -25,8 +25,9 @@ function typeLabel(type: string): string {
 export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRoles?: () => void }) {
     const allRoles = useBotProfiles();
     const defaultKey = useDefaultModelKey();
-    // 该类型 primary 优先的角色 —— chip 改的是「这类 bot 的全局」，不是某个房间私有 bot
-    const role = allRoles.find((item) => item.type === room.type && item.primary) ?? allRoles.find((item) => item.type === room.type);
+    // 该类型的模板角色 —— chip 改的是「这类 bot 的全局」，不是某个房间私有 bot
+    // （2026-11-30 删 primary_flag：一个类型只剩一个模板，直接取第一个）
+    const role = allRoles.find((item) => item.type === room.type);
     const modelValue = role?.modelKey?.trim() ?? '';
     const effort = role?.reasoningEffort?.trim() ?? '';
     const effective = modelValue === '' ? (defaultKey ?? '') : modelValue;
@@ -43,13 +44,12 @@ export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRol
             if (role === undefined) return;
             setBusy(true);
             setError(undefined);
-            try {
-                await botProfiles.update({ id: role.id, ...patch });
-            } catch (cause) {
-                setError(cause instanceof Error ? cause.message : String(cause));
-            } finally {
-                setBusy(false);
-            }
+            // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（组件会退优化）
+            await botProfiles.update({ id: role.id, ...patch }).then(
+                () => undefined,
+                (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
+            );
+            setBusy(false);
         },
         [role],
     );

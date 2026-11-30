@@ -3,7 +3,7 @@
     "private": true,
     "workspaces": [
         "pkgs.ts/*/*",
-        "pkgs.ts/flow",
+        "pkgs.ts/flow_backup",
         "apps/diy2"
     ],
     "devDependencies": {

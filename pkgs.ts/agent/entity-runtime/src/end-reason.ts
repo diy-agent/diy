@@ -124,7 +124,9 @@ export interface EndItemContext {
 /**
  * 这一轮结束时要额外落到时间线上的条目 —— 让"怎么停的"**看得见**。
  *
- * `completed` 与 `interrupted` 不给条目：前者没什么可说，后者是人自己按的。
+ * `completed` 不给条目（没什么可说）。`interrupted` **要给**：以前认为「人自己按的，不用解释」，
+ * 但用户实测「点了停止，下次进来看不到任何痕迹，不知道当时是啥情况」—— 事实必须留痕，
+ * 而且顺带说清它对上游意味着什么（请求已断开 / 已生成部分照常计费 / 已产出内容保留）。
  */
 /**
  * `errorAlreadyReported`：失败原文**已经**作为条目落过了（`Projector` 收到 `run.failed`
@@ -199,6 +201,20 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
                     },
                 },
             ];
+        case 'interrupted':
+            return [
+                {
+                    ...base,
+                    id: nextId('notice'),
+                    type: 'notice',
+                    data: {
+                        text: interruptedText(reason),
+                        kind: 'interrupted',
+                        reason: 'stopped',
+                        ...(ctx.botId === undefined ? {} : { botId: ctx.botId }),
+                    },
+                },
+            ];
         case 'stalled':
             return [
                 {
@@ -232,6 +248,22 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
 }
 
 /** 「失联」说清两件事：在等谁、空了多久（都是我们真的知道的） */
+/**
+ * 「人按了停止」的留痕文案。
+ *
+ * 三件事必须说清（用户 2026-11-30 的原话是「下次进来不知道当前是啥情况」）：
+ *   ① 谁停的（人，不是故障）；② 停在哪（第几步）；③ 对上游意味着什么。
+ * 第 ③ 条是常被问的：**请求已经断开，上游不会继续生成；已经生成的部分照常计费；已产出的内容保留。**
+ */
+function interruptedText(reason: TurnEndReason): string {
+    const where = reason.steps === undefined || reason.steps === 0 ? '' : `（停在第 ${String(reason.steps)} 步）`;
+    return (
+        `你按了停止：这一轮已中止${where}。` +
+        '发往模型的请求已经断开 —— 上游不会继续生成，已经生成的部分照常计费；已产出的内容保留。' +
+        '说「继续」接着来。'
+    );
+}
+
 function stalledText(reason: TurnEndReason): string {
     const what = reason.awaiting === undefined ? '' : awaitText(reason.awaiting);
     const idle = reason.idleMs === undefined ? '很久' : formatIdle(reason.idleMs);

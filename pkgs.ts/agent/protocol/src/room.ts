@@ -17,18 +17,31 @@ import type { Bot, BotProfile, BotProfileDefaults, Room, RoomMember } from './ty
  * 没有标 primary 的类型兜底取建得最早的：不能因为没标就一个 bot 都没有。
  * 会议（meeting-room）以后要多成员，那时应该走成员名单显式覆盖，不是把这里改回去。
  */
+/**
+ * 实例 id → profile：**botId 语义切换期的唯一反查口**。
+ *
+ * 现在 `room.members[].botId` 仍是 profile id，直接从 profiles 里就能找到；
+ * 一旦切成 `bots.id`（`bot-<领域>`），这里再走 bots 表反查它的出生模板。
+ * 两段并存是故意的：切语义那天，只要这个函数不变，UI / session / 投递都不用跟着改。
+ */
+export function profileOfBot(
+    bots: readonly { readonly id: string; readonly profileId: string }[],
+    profiles: readonly BotProfile[],
+    botId: string,
+): BotProfile | undefined {
+    const direct = profiles.find((profile) => profile.id === botId);
+    if (direct !== undefined) return direct;
+    const bot = bots.find((item) => item.id === botId);
+    return bot === undefined ? undefined : profiles.find((profile) => profile.id === bot.profileId);
+}
+
 export function membersOfType(roles: readonly BotProfile[], type: string): RoomMember[] {
     const ofType = roles
         .filter((role) => role.type === type)
-        .sort((left, right) =>
-            left.primary === right.primary
-                ? left.createdAt - right.createdAt || left.id.localeCompare(right.id)
-                : left.primary
-                  ? -1
-                  : 1,
-        );
-    const main = ofType.find((role) => role.primary === true) ?? ofType[0];
-    return main === undefined ? [] : [{ botId: main.id, ...(main.primary ? { primary: true } : {}) }];
+        // 没有「主/次」了（2026-11-30 删 primary_flag）：同类型取建得最早的那个当模板
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+    const main = ofType[0];
+    return main === undefined ? [] : [{ botId: main.id, profileId: main.id }];
 }
 
 /** 角色 → 房间里的化身（`persona` / `modelKey` 的落点，唯一转换处） */
@@ -43,6 +56,23 @@ export function botOfProfile(role: BotProfile, config?: BotProfileDefaults): Bot
     };
 }
 
+/**
+ * 领域实例（`bots` 表一行）→ 房间里的化身：**身份换实例 id，其余照抄出生模板**。
+ *
+ * 2026-11-29 起房间成员默认是实例 id（`bot-<领域>`），而名字 / 颜色 / 人格 / 模型
+ * 仍然只有 profile 上有。少了这一步，`members()` 拿实例 id 去身份表里反查就一个都找不到
+ * （症状：`room has no bot`）。老库还没跑 028 时实例为空，退回纯 profile 口径。
+ */
+export function botOfInstance(
+    role: BotProfile,
+    instanceId: string,
+    config?: BotProfileDefaults,
+    /** 归属领域（= 它那个房间的 id）；有了它 UI 才能显示成「任务图标 + 任务名」 */
+    domainId?: string,
+): Bot {
+    return { ...botOfProfile(role, config), id: instanceId, ...(domainId === undefined ? {} : { homeRoomId: domainId }) };
+}
+
 // ── 成员 ──────────────────────────────────────────────────────
 
 export function membersOf(room: Room): readonly RoomMember[] {
@@ -53,9 +83,15 @@ export function memberOf(room: Room, botId: string): RoomMember | undefined {
     return room.members.find((member) => member.botId === botId);
 }
 
-/** 默认应答：显式 primary 优先，否则第一位成员 */
-export function primaryMemberOf(room: Room): RoomMember | undefined {
-    return room.members.find((member) => member.primary === true) ?? room.members[0];
+/**
+ * 默认应答者：**房间里唯一的那个 bot**。
+ *
+ * 2026-11-30 删掉 `primary_flag` 之后不再有「主/次」—— 一个房间只有自己的 bot，
+ * 没人被 @ 时就是它答。会议等多成员场景属于 `meeting-room`，那时应答由 @ 决定，
+ * 不靠「谁被标成主」。
+ */
+export function answeringMemberOf(room: Room): RoomMember | undefined {
+    return room.members[0];
 }
 
 /** 成员 id 列表（保持声明顺序） */

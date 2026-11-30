@@ -186,7 +186,6 @@ describe('rooms → entities + tasks / projects', () => {
                     type: 'task',
                     name: 'diy',
                     instructions: 'p',
-                    primary: true,
                     modelKey: 'm',
                 }),
             ]);
@@ -195,7 +194,14 @@ describe('rooms → entities + tasks / projects', () => {
             ]);
             const names = tableNames(store);
             expect(names).toContain('bots_v0');
-            expect(names).not.toContain('bots');
+            // 2026-11-29：`bots` 这个名字被**新的领域实例表**重新占用（028 迁移）。
+            // 所以判据从「没有 bots」改成「bots 不再是老形状」——老表已留档在 bots_v0。
+            if (names.includes('bots')) {
+                const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
+                    (column) => column.name,
+                );
+                expect(botCols).toContain('domain_type');
+            }
             expect(names).toContain('journal_entries_v0');
             expect(names).not.toContain('journal_entries');
         } finally {
@@ -275,12 +281,11 @@ describe('rooms → entities + tasks / projects', () => {
                 type: 'task',
                 name: '任务助手',
                 instructions: '任务视角：做完要能自己验',
-                primary: true,
                 // 当年的占位键 `none@none/none` 不该变成角色的模型：它必须落成 null（= 继续继承）
                 modelKey: null,
             });
             // 会话键从 bot-task:t2 改成了它合并后的角色 id（文件也一起改名，见 renameSessionJournals）
-            expect(store.sessionJournal('task:t2', 'bot-task:t1').load()?.turn).toBe(3);
+            expect(store.sessionJournal('bot-task:t1').load()?.turn).toBe(3);
             // 历史消息的 author.id 也要跟着换成合并后的角色 id（否则 UI 对不上成员、整段隐藏）
             const items = store.itemsOf('task:t2', 0) as Array<{ author?: { id: string } }>;
             expect(items.map((item) => item.author?.id)).toEqual(['bot-task:t1', 'bot-task:t1']);
@@ -288,7 +293,14 @@ describe('rooms → entities + tasks / projects', () => {
             expect(tableNames(store)).not.toContain('session_state');
             const names = tableNames(store);
             expect(names).toContain('bots_v0');
-            expect(names).not.toContain('bots');
+            // 2026-11-29：`bots` 这个名字被**新的领域实例表**重新占用（028 迁移）。
+            // 所以判据从「没有 bots」改成「bots 不再是老形状」——老表已留档在 bots_v0。
+            if (names.includes('bots')) {
+                const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
+                    (column) => column.name,
+                );
+                expect(botCols).toContain('domain_type');
+            }
         } finally {
             store.db.close();
         }
@@ -306,7 +318,6 @@ describe('占位模型键 none@none/none', () => {
             name: 'x',
             color: '#000',
             instructions: '',
-            primary: true,
             modelKey: 'none@none/none',
             reasoningEffort: null,
             createdAt: 1,

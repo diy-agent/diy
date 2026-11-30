@@ -70,6 +70,16 @@ export const roomsApi = RpcSchema.group({
     children: {
         /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
         list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 以**指定 bot** 的身份往房间里发一条 —— 跨 bot 通信的唯一入口。
+         *
+         * `author` **没有默认值**：不给就报错。谁说的话必须由调用方显式写清楚，
+         * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
+         */
+        post: RpcSchema.unary({
+            input: { id: Id, text: z.string().min(1), author: Id },
+            output: Any,
+        }),
         create: RpcSchema.unary({
             input: {
                 name: z.string().min(1),
@@ -332,6 +342,25 @@ const ModelPatchInput = z.object({
         .optional(),
 });
 
+/**
+ * 用量花费（看板与 `diy2 usage` 命令共用同一份数）。
+ *
+ * 只读 `turn_settlements.cost`（金额在写库时按当时价算好了），**不重新计价** ——
+ * 否则看板与结算行会变成两份口径。`groupBy` 的四维：天（本地时区）/ 模型 / 房间 / bot。
+ */
+export const usageApi = RpcSchema.group({
+    children: {
+        summary: RpcSchema.unary({
+            input: {
+                from: z.number().int().nonnegative().optional(),
+                to: z.number().int().nonnegative().optional(),
+                groupBy: z.enum(['day', 'model', 'room', 'bot']).default('day'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const modelsApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
@@ -459,6 +488,7 @@ export const attachmentApi = RpcSchema.group({
 export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 房间 ——
     'rooms.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
+    'rooms.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
     'rooms.create': '新建项目或任务房间；任务房间的 data 里放 title / body / dir',
     'rooms.update': '改房间名、换模型、写 data（任务 body 也走这里）',
     'rooms.remove': '删房间；删项目会连带它的任务，返回 deleted 列表',
@@ -505,6 +535,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'jobs.kill': '停掉某个作业（整组）',
     // —— 其它 ——
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
+    'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     info: '这个实例是谁：端口 / 数据根 / 版本',
 };
@@ -520,6 +551,7 @@ export const diy2Api = RpcSchema.group({
         drafts: draftsApi,
         journal: journalApi,
         models: modelsApi,
+        usage: usageApi,
         units: unitsApi,
         links: linksApi,
         jobs: jobsApi,

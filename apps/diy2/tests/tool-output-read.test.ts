@@ -11,7 +11,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { parseRange, safeOutputPath, serveToolOutput } from '../server/tool-output-read';
+import { parseRange, safeOutputPath, serveInlineText, serveToolOutput } from '../server/tool-output-read';
 
 let home: string;
 
@@ -124,5 +124,42 @@ describe('serveToolOutput', () => {
     it('越界路径：400，不落到文件系统', async () => {
         const out = await call('runs/tool/../../etc/passwd');
         expect(out.status).toBe(400);
+    });
+});
+
+describe('serveInlineText（正文还在条目里：老数据 / 结构化结果）', () => {
+    /** 与上面同形的假 req/res，只是不读文件 */
+    const call = (text: string, method = 'GET'): { status: number; headers: Record<string, unknown>; body: string } => {
+        let status = 0;
+        const headers: Record<string, unknown> = {};
+        let body = '';
+        const res = {
+            writeHead: (code: number, extra?: Record<string, unknown>) => {
+                status = code;
+                Object.assign(headers, extra ?? {});
+            },
+            end: (chunk?: unknown) => {
+                if (typeof chunk === 'string' || Buffer.isBuffer(chunk)) body = String(chunk);
+            },
+        } as unknown as Parameters<typeof serveInlineText>[0]['res'];
+        const req = { method, headers: {} } as unknown as Parameters<typeof serveInlineText>[0]['req'];
+        serveInlineText({ req, res, text });
+        return { status, headers, body };
+    };
+
+    it('整份返回：200 + 全文 + no-store（中文按 UTF-8 算字节）', () => {
+        const text = `结果 ${'中'.repeat(200)}`;
+        const out = call(text);
+        expect(out.status).toBe(200);
+        expect(out.headers['content-type']).toBe('text/plain; charset=utf-8');
+        expect(out.headers['cache-control']).toBe('no-store');
+        expect(out.headers['content-length']).toBe(Buffer.byteLength(text, 'utf8'));
+        expect(out.body).toBe(text);
+    });
+
+    it('HEAD 只回头，不发正文', () => {
+        const out = call('hello', 'HEAD');
+        expect(out.status).toBe(200);
+        expect(out.body).toBe('');
     });
 });

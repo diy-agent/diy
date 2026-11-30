@@ -138,7 +138,10 @@ function RoomList({ kind, onDone }: { kind: RoomStatusKind; onDone: () => void }
         async (targets: readonly string[]) => {
             setBusy(true);
             setNote(null);
-            try {
+            // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 会报
+            // `Handle TryStatement with a finalizer`，整个组件退优化）。
+            // 把原 body 写成一段 async，失败只影响「写哪句提示」，`setBusy(false)` 必执行。
+            await (async () => {
                 if (kind === 'attention') {
                     const pairs = botRows
                         .filter((row) => targets.includes(row.roomId) && row.state === 'needs-attention')
@@ -156,11 +159,11 @@ function RoomList({ kind, onDone }: { kind: RoomStatusKind; onDone: () => void }
                     setNote(`已把 ${targets.length} 个房间设为已读`);
                 }
                 reload();
-            } catch (error: unknown) {
-                setNote(error instanceof Error ? error.message : String(error));
-            } finally {
-                setBusy(false);
-            }
+            })().then(
+                () => undefined,
+                (error: unknown) => setNote(error instanceof Error ? error.message : String(error)),
+            );
+            setBusy(false);
         },
         [botRows, kind, reload],
     );

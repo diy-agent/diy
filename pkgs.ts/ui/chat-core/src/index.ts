@@ -1,7 +1,7 @@
 // @diy-agent/chat-core —— UI 与后端之间的契约与无框架状态（禁止 React / node / UI kit）
 
 export type { ChatClient, CompactEventInfo, CompactOutcome, SessionInfo, SessionStats, TokenUsage } from './client';
-export { botsOf, dirOf, memberIdsOf, primaryBotOf } from './entity';
+export { botsOf, dirOf, memberIdsOf, answeringBotOf } from './entity';
 export {
     completeMention,
     dismissMention,
@@ -27,13 +27,22 @@ export {
     type BotProgress,
 } from './progress';
 export { ConversationStore, type ConversationModel } from './store';
-export { endFooterOf, settleFactsOf, tokenText, turnSettleOf, type EndFooter, type TurnSettle } from './end-footer';
+export {
+    endFooterOf,
+    moneyText,
+    settleFactsOf,
+    tokenText,
+    turnSettleOf,
+    type EndFooter,
+    type TurnSettle,
+} from './end-footer';
+export { sessionCostOf, type SessionCost } from './cost';
 export {
     buildTimeline,
     type TimelineDelivery,
     type TimelineEntry,
     type TimelinePart,
-    type TurnFacts,
+    type TurnSettlement,
 } from './timeline';
 export {
     DEFAULT_CAPABILITIES,
@@ -51,6 +60,7 @@ export {
     type CompactionProgress,
     type Delivery,
     type DeliveryState,
+    type ErrorFacts,
     type Room,
     type Item,
     type ProgressStage,

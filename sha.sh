@@ -21,7 +21,7 @@ shopt -s globstar
 # 又会被 npm 当成重复 workspace（报 EDUPLICATEWORKSPACE）。sha.sh 是 workspace 目录的标志。
 _pick_workspaces() {
   local w
-  # ##512 起 pkgs.ts 分层（pkgs.ts/<组>/<包>），另有单包分组 pkgs.ts/flow、pkgs.ts/room 留在一层
+  # ##512 起 pkgs.ts 分层（pkgs.ts/<组>/<包>），另有单包分组 pkgs.ts/flow_backup 留在一层
   for w in pkgs.ts/*/ pkgs.ts/*/*/ apps/*/; do
     [[ -f "$w/package.json" && -f "$w/sha.sh" ]] && echo "$w"
   done

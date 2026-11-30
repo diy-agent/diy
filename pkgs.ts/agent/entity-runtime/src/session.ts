@@ -12,7 +12,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 RoomActor。
 
-import type { CompactionProgress } from '@diy-agent/protocol';
+import type { CompactionProgress, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -33,7 +33,10 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { contextWindowOf, maxOutputTokensOf } from './providers';
+import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
+import type { ModelCatalogCost } from '@diy-agent/model-catalog';
+import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
+import { contextWindowOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
@@ -73,6 +76,20 @@ export interface TurnResult extends Turn {
      * 它会把这轮的结算行写成上一轮的数字（失败轮最常见的就是拿不到 usage）。
      */
     usage?: TokenUsage;
+    /**
+     * 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0）。
+     *
+     * 峰谷按**收尾时刻**归一：一轮可能跨峰谷边界（01:00 UTC 那种整点），按步记账才能
+     * 精确到段 —— turn 级取一个时刻，宁可少一点精度也不要多一套账（2026-11-30 裁）。
+     */
+    cost?: number;
+    /**
+     * 这一轮按什么价算的（模型身份 + 当时价目 + 峰谷倍率）。
+     *
+     * 为什么金额之外还要存它：只存一个 `$0.0053`，事后没法回答「这笔是不是按峰价收的 /
+     * 用的哪个模型」—— 而用户质疑账目时问的正是这两件。价目可能后天被改，快照才能解释旧账。
+     */
+    pricing?: TurnPricing;
     /** 这一轮的开始时刻（= `turn.start` 广播的那个值，同一个来源） */
     startedAt?: number;
     /** 这一轮的结束时刻 */
@@ -190,6 +207,12 @@ export interface SessionDeps {
     progressPolicy?: Partial<ProgressPolicy>;
     /** 看门狗判定间隔（缺省 5000ms）；测试可调小 */
     progressTickMs?: number;
+    /**
+     * 首包停摆重试的**首次**退避（缺省 1000ms，每次翻倍）；测试传 0 跳过等待。
+     *
+     * 生产别调大：这个等待只是「别在网关排队时连打」，真正的时间预算在上游那侧（firstMs）。
+     */
+    stallRetryBackoffMs?: number;
     /**
      * 把附件 ref 读成字节（宿主注入：diy2 读 `<home>/blobs`，测试用内存表）。
      *
@@ -600,6 +623,43 @@ export class BotSession {
         return this.deps.windowTokens ?? contextWindowOf(this.modelKey);
     }
 
+    /**
+     * 这一轮花了多少钱（USD）。
+     *
+     * 价目走模型目录（`modelRatesOf`），算钱走 `@diy-agent/llm-provider/cost`（含峰谷倍率）——
+     * 两处都不在这里实现，本函数只负责把「模型键 + 用量 + 时刻」三样接上。
+     *
+     * 拿不到（模型不在目录 / 没配价目 / 本轮没报 usage）⇒ `undefined`，**不写 0**：
+     * 0 是「免费」，缺席是「不知道」，界面上一个显示 $0.0000、一个显示「—」。
+     */
+    private turnCostOf(
+        usage: TokenUsage | undefined,
+        at: number,
+    ): { pricing: TurnPricing; cost?: number } | undefined {
+        if (usage === undefined) return undefined;
+        const rates = modelRatesOf(this.modelKey);
+        if (rates === undefined) return undefined;
+        const when = new Date(at);
+        const multiplier = priceMultiplierOf({ providerId: rates.providerId, modelId: rates.modelId }, when);
+        return {
+            // 快照只说「按什么价算的」，金额单独给（同一件事存两份就有两个会漂的真相）
+            pricing: {
+                providerId: rates.providerId,
+                modelId: rates.modelId,
+                multiplier: {
+                    factor: multiplier.factor,
+                    ...(multiplier.label === undefined ? {} : { label: multiplier.label }),
+                },
+                // 快照只存**参与这次算价的四档**：tiers / audio / reasoning 还没接进计价，
+                // 存进每条轮次只会让快照无谓变大，还会让人以为当时按它们算过
+                ...(rates.cost === undefined ? {} : { rates: basicRatesOf(rates.cost) }),
+            },
+            ...(rates.cost === undefined
+                ? {}
+                : { cost: costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at: when }) }),
+        };
+    }
+
     private async pump(): Promise<void> {
         if (this.running) return;
         this.running = true;
@@ -773,9 +833,45 @@ export class BotSession {
          * 实证）。这一轮已经跑了大半，直接整轮作废是最坏的结果 —— 压掉一段历史从头再发就好。
          */
         let overflowRetried = false;
+        /**
+         * 首包停摆重试：**只重试「一个字节都还没来」的那种**（`phase === 'first'` 且本轮尚无产出）。
+         *
+         * 为什么它能重试而其它两种不能：首包超时意味着模型一个字都没发出去 ⇒ 重发不会让用户看到
+         * 两遍话、也不会把已发生的工具调用再跑一次。而 `stream`（已吐字）与 `tool`（工具在跑）超时
+         * 重试都会造成重复副作用，只能判死 —— 这也是 `idleMs` 要**紧**的原因（宁早勿晚）。
+         *
+         * 为什么需要：`firstMs` 量的是排队 + 冷启，而 opencode-go 实测 ttfb 能到 96.5s / 120.3s
+         * （2026-11-29，见 `stall-watchdog.ts` 顶部）—— 这种长尾当作「这一轮废了」是把钱和白聊的量
+         * 一起丢掉，重发一次就好了。dsh 也是这么干的（`llm-retry`：TIMEOUT 进可重试白名单，5 次退避）。
+         *
+         * 总长的界：`firstMs × (1 + MAX_STALL_RETRIES)` = 300s × 3 = 15 分钟封顶。
+         * **不另设一个「总时长」参数** —— 多一个数就多一处能配错，而这个界是结构性的。
+         */
+        const MAX_STALL_RETRIES = 2;
+        let stallRetries = 0;
+        /**
+         * 传输失败重试（`run.failed.transport`：`EPIPE` / `ECONNRESET` 一类，请求根本没送达）。
+         *
+         * 为什么自己重试而不用 SDK 的：ai-sdk 的 `maxRetries` 确实会重试这种错（`handleFetchError`
+         * 把网络错标了 `isRetryable: true`），但它的重试循环**没有任何回调**（
+         * `retryWithExponentialBackoff` 只有 maxRetries / shouldRetry / getDelayInMs），
+         * 过程完全不可见、后果还被包成 `RetryError`：界面看不到「重试中」，日志也数不出第几次。
+         * 可见的那两个钩子（`onLanguageModelCallStart/End`）每次尝试会再触发一次，能数，
+         * 但那就变成了「让它重试、我们在旁边数」—— 不如直接自己重。
+         * dsh 也是自己重（`llm-retry`：TRANSPORT / TIMEOUT 进白名单，5 次退避）。
+         *
+         * 安全边界：只有「本次尝试一个字都没发出去」才重试（`attemptEmitted` 守卫）——
+         * `EPIPE` 停在该阶段，但若它发生在多步轮次的第 N 步、前面已经吐过字，就不能重发。
+         */
+        const MAX_TRANSPORT_RETRIES = 2;
+        let transportRetries = 0;
+        /** 这次重试是为了什么（`overflow` 要压缩，其余只退避） */
+        let retryCause: 'overflow' | 'stall' | 'transport' | undefined;
         try {
             const run = this.deps.run ?? runAgent;
             while (true) {
+            /** 本次尝试有没有往外交过东西（文本 / 推理 / 工具结果）：首包停摆重试的安全性就靠它 */
+            let attemptEmitted = false;
             // 本次尝试的上下文：**从当前 transcript + 本轮已发生的产出重建**。
             //
             // 第一次尝试的文本 / 工具结果已经广播过、也落库了：重试不把它们撤回去，
@@ -847,6 +943,36 @@ export class BotSession {
                 // 落了条目用户就会看到一条「超窗失败」，而它其实马上自愈了
                 if (event.type === 'run.failed' && event.overflow === true && !overflowRetried) {
                     retry = true;
+                    retryCause = 'overflow';
+                    break;
+                }
+                // 停摆：**本次模型调用**一个字都没吐 ⇒ 退避后重发（工具时段除外：重跑工具会重复副作用）
+                //
+                // 判据从「整轮」改成「本次调用」（2026-11-30）：多步轮次的第 N 步同样要排队 / 冷启，
+                // 用整轮的 `attemptEmitted` 会把「第 1 步说过话」当成「第 2 步不能重试」，
+                // 于是任务类房间（几乎每步都调工具）一停摆就整轮作废 —— 这就是高频「失联」的由来。
+                if (
+                    event.type === 'run.failed' &&
+                    event.stall !== undefined &&
+                    event.stall.phase !== 'tool' &&
+                    event.stall.emittedInCall === false &&
+                    stallRetries < MAX_STALL_RETRIES
+                ) {
+                    stallRetries += 1;
+                    retry = true;
+                    retryCause = 'stall';
+                    break;
+                }
+                // 请求没送达（EPIPE 一类）：同一条安全边界 —— 本次尝试还没交过任何东西
+                if (
+                    event.type === 'run.failed' &&
+                    event.transport === true &&
+                    !attemptEmitted &&
+                    transportRetries < MAX_TRANSPORT_RETRIES
+                ) {
+                    transportRetries += 1;
+                    retry = true;
+                    retryCause = 'transport';
                     break;
                 }
                 watch.apply(event);
@@ -872,8 +998,16 @@ export class BotSession {
                     if (typeof event.maxOutputTokens === 'number') reportedBudget = event.maxOutputTokens;
                     if (typeof event.maxSteps === 'number') reportedStepCap = event.maxSteps;
                 }
-                if (event.type === 'tool.started') toolCalls += 1;
-                if (event.type === 'text.delta') text += event.delta;
+                if (event.type === 'tool.started') {
+                    toolCalls += 1;
+                    attemptEmitted = true;
+                }
+                if (event.type === 'text.delta') {
+                    text += event.delta;
+                    attemptEmitted = true;
+                }
+                // 推理也算「交过东西」：它已经流进 UI 了，重发会让同一段思考出现两遍
+                if (event.type === 'reasoning.delta') attemptEmitted = true;
                 for (const item of projector.apply(event)) {
                     // 失败原文已经由 Projector 落成条目了（`run.failed` 那条）：
                     // 记下来，免得下面 `endItems` 再补一条一模一样的错误
@@ -882,6 +1016,37 @@ export class BotSession {
                 }
             }
             if (!retry) break;
+            if (retryCause === 'stall' || retryCause === 'transport') {
+                const transport = retryCause === 'transport';
+                // 首包停摆：**不压缩、不动上下文** —— 问题在上游没回，不是请求太大。
+                // `attemptEmitted` 为假才走到这里，所以时间线上不会出现同一段话两遍。
+                await sleepUnlessAborted(
+                    (this.deps.stallRetryBackoffMs ?? 1000) * 2 ** ((transport ? transportRetries : stallRetries) - 1),
+                    abort.signal,
+                );
+                // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
+                stallFact = undefined;
+                this.emit({
+                    type: 'item',
+                    item: {
+                        id: nextId('notice'),
+                        seq: 0,
+                        type: 'notice',
+                        turn: turn.turn,
+                        turnId: turn.turnId,
+                        at: Date.now(),
+                        status: 'done',
+                        data: {
+                            text: transport
+                                ? `请求没能送达（连接被对端关掉了）：已重新发起（第 ${String(transportRetries)}/${String(MAX_TRANSPORT_RETRIES)} 次）。`
+                                : `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
+                            kind: transport ? 'retry' : 'stall-retry',
+                            botId: this.deps.bot.id,
+                        },
+                    },
+                });
+                continue;
+            }
             // 超窗：压掉一段历史再从头发一次（**只此一次**，压完还超就老实报错）
             overflowRetried = true;
             watch.enter('compact');
@@ -971,6 +1136,8 @@ export class BotSession {
 
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
             // 「能不能当结论发出去」由 room.publishConclusion 看 publishable() 拦。
+            const endedAt = Date.now();
+            const priced = this.turnCostOf(this.turnUsage, endedAt);
             this.emit({
                 type: 'turn.end',
                 result: {
@@ -980,8 +1147,10 @@ export class BotSession {
                     failed: endReason.type === 'error' || endReason.type === 'unknown',
                     endReason,
                     startedAt,
-                    endedAt: Date.now(),
+                    endedAt,
                     ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
+                    ...(priced === undefined ? {} : { pricing: priced.pricing }),
+                    ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
                 },
             });
 
@@ -1158,6 +1327,21 @@ export class BotSession {
  * 压缩说明的前缀。`applyCollapsedNote` 写、`currentSummary` 读，**必须同一份**：
  * 两处各写一份字面量时，改一边另一处会静默返回 undefined（摘要从 UI 上消失但没人报错）。
  */
+/**
+ * 从目录价目里只取**参与计价的四档**（给计价快照用）。
+ *
+ * 价目对象可以带 tiers / contextOver200k / audio / reasoning，它们目前**不参与算价**：
+ * 存进快照会让人误以为当时按阶梯价 / 音频价算过，也会让每条轮次莫名变大。
+ */
+function basicRatesOf(cost: ModelCatalogCost): ModelRates {
+    return {
+        input: cost.input,
+        output: cost.output,
+        ...(cost.cacheRead === undefined ? {} : { cacheRead: cost.cacheRead }),
+        ...(cost.cacheWrite === undefined ? {} : { cacheWrite: cost.cacheWrite }),
+    };
+}
+
 const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
 
 function collapsedLabel(count: number): string {
@@ -1168,6 +1352,24 @@ function collapsedLabel(count: number): string {
 function errorText(error: unknown): string {
     const text = error instanceof Error ? error.message : String(error);
     return text.trim() === '' ? '压缩失败' : text.split('\n')[0]!;
+}
+
+/**
+ * 退避等待（可被 abort 打断）。停摆重试用：重试必须有间隔（网关排队时连打只会更慢），
+ * 但也**不能**让「重试」变相把这一轮拖成永不结束 —— abort 一来立刻放行。
+ */
+function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+        const done = (): void => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', done);
+            resolve();
+        };
+        const timer = setTimeout(done, ms);
+        (timer as { unref?: () => void }).unref?.();
+        signal.addEventListener('abort', done, { once: true });
+    });
 }
 
 function withResolve(): { promise: Promise<void>; resolve: () => void } {

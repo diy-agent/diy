@@ -67,20 +67,21 @@ function BotProfileEditor({ profile }: { profile: BotProfile }) {
             setBusy(true);
             setError(undefined);
             setSaved(false);
-            try {
-                await botProfiles.update({
+            // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 报
+            // `Handle TryStatement with a finalizer`，整个视图退优化）
+            await botProfiles
+                .update({
                     id: role.id,
                     // 空串 = 清空 → 继续继承（服务端把 '' 与 null 当同一件事）
                     modelKey: value.modelKey === '' ? null : value.modelKey,
                     reasoningEffort: value.reasoningEffort === '' ? null : value.reasoningEffort,
                     instructions: value.instructions,
-                });
-                setSaved(true);
-            } catch (cause) {
-                setError(messageOf(cause));
-            } finally {
-                setBusy(false);
-            }
+                })
+                .then(
+                    () => setSaved(true),
+                    (cause: unknown) => setError(messageOf(cause)),
+                );
+            setBusy(false);
         },
     });
 
@@ -233,19 +234,18 @@ function TypeDefaultsEditor({ type }: { type: string }) {
             setBusy(true);
             setError(undefined);
             setSaved(false);
-            try {
-                await botProfiles.defaults({
+            await botProfiles
+                .defaults({
                     type,
                     // 空串 = 清空 → 该类 bot 继续继承房间 → 全局默认
                     modelKey: value.modelKey === '' ? null : value.modelKey,
                     reasoningEffort: value.reasoningEffort === '' ? null : value.reasoningEffort,
-                });
-                setSaved(true);
-            } catch (cause) {
-                setError(messageOf(cause));
-            } finally {
-                setBusy(false);
-            }
+                })
+                .then(
+                    () => setSaved(true),
+                    (cause: unknown) => setError(messageOf(cause)),
+                );
+            setBusy(false);
         },
     });
 

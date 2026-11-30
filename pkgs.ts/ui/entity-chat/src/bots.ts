@@ -43,6 +43,8 @@ export function outcomeTextOf(row: BotRow): string {
             return '撞到步数上限';
         case 'filtered':
             return '被内容策略拦截';
+        case 'stalled':
+            return '上一轮失联（看门狗判超时）';
         case 'interrupted':
             return '上一轮被打断（没跑完）';
         case 'tool-mismatch':

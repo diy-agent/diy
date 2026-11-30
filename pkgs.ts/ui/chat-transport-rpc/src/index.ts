@@ -52,6 +52,39 @@ export interface RpcChatClientOptions {
     fetchImpl?: typeof fetch;
 }
 
+/**
+ * 用量花费的一个桶（与 entity-runtime `UsageBucket` 同形）。
+ *
+ * 字段含义（词表在 KB `kb/vocab.md`）：`cost` = 金额（USD）；`turns` 含无价轮；
+ * `unpricedTurns` = 其中没算金额的；四个 token 桶是 usage（数量，不是钱）。
+ */
+export interface UsageBucketPayload {
+    key: string;
+    cost: number;
+    turns: number;
+    unpricedTurns: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    /** 按 pricing 快照拆出来的四桶金额（无 pricing 的轮记 0） */
+    inputCost: number;
+    outputCost: number;
+    cacheReadCost: number;
+    cacheWriteCost: number;
+    /** 所属房间（**只有 bot 维度有**） */
+    roomId?: string;
+}
+
+/** `usage.summary` 的返回（看板只看这些字段） */
+export interface UsageSummaryPayload {
+    groupBy: 'day' | 'model' | 'room' | 'bot';
+    from?: number;
+    to?: number;
+    total: UsageBucketPayload;
+    buckets: UsageBucketPayload[];
+}
+
 /** 房间 → 话题名（与 server 的 `room:<id>` 一一对应） */
 const topicOf = (entityId: string): string => `room:${entityId}`;
 
@@ -67,7 +100,6 @@ export interface RoleInput {
     instructions?: string;
     modelKey?: string | null;
     reasoningEffort?: string | null;
-    primary?: boolean;
 }
 
 /**
@@ -293,6 +325,9 @@ export class RpcChatClient implements ChatClient {
 
     readonly rooms = {
         list: (): Promise<RoomRow[]> => this.call('rooms.list', {}),
+        /** 以指定 bot 身份往房间发一条（author 必传，没有默认值） */
+        post: (input: { id: string; text: string; author: string }): Promise<{ ok: boolean }> =>
+            this.call('rooms.post', input),
         create: (input: {
             name: string;
             type?: 'project' | 'task';
@@ -395,6 +430,19 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
+     * 用量花费：看板与 `diy2 usage summary` **同一份数**（都读 `turn_settlements.cost`）。
+     *
+     * 无价轮不参与金额合计（`cost` 为空），单独计在 `unpricedTurns` —— 别把二者相加再除。
+     */
+    readonly usage = {
+        summary: (input: {
+            from?: number;
+            to?: number;
+            groupBy?: 'day' | 'model' | 'room' | 'bot';
+        }): Promise<UsageSummaryPayload> => this.call('usage.summary', input),
+    };
+
+    /**
      * 后台作业（run 表）：与 agent 的 `job list` / `job kill` 同一份账本。
      *
      * 界面拿它画「现在在跑什么」——在此之前这张表只存在于 agent 的对话里，
@@ -451,7 +499,7 @@ export class RpcChatClient implements ChatClient {
             answered: Snapshot['answeredAsks'];
             speaking?: Snapshot['speaking'];
             runningTurns?: Snapshot['runningTurns'];
-            turnFacts?: Snapshot['turnFacts'];
+            turnSettlements?: Snapshot['turnSettlements'];
             total?: number;
             hasMore?: boolean;
         }>('chat.history', { id: entityId, ...(options?.limit === undefined ? {} : { limit: options.limit }) });
@@ -467,7 +515,7 @@ export class RpcChatClient implements ChatClient {
             // 同上：老服务端没有 runningTurns 时客户端退回用条目时刻
             ...(history.runningTurns === undefined ? {} : { runningTurns: history.runningTurns }),
             // 每一轮的结算事实（落盘）：没有它的老服务端 = 历史轮次没有结算行（与 11-27 之前同形）
-            ...(history.turnFacts === undefined ? {} : { turnFacts: history.turnFacts }),
+            ...(history.turnSettlements === undefined ? {} : { turnSettlements: history.turnSettlements }),
         };
     }
 

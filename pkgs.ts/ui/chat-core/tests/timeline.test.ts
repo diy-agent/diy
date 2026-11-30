@@ -456,3 +456,60 @@ describe('buildTimeline：同一轮里人连发两条', () => {
         expect(entries.map((entry) => entry.kind)).toEqual(['user', 'assistant']);
     });
 });
+
+describe('「被停止」是发言的附属信息，不是独立一条', () => {
+    it('人按的停（kind=interrupted + reason=stopped）挂到该轮发言下方', () => {
+        const entries = buildTimeline(
+            [
+                item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '干活' } }),
+                item(2, { type: 'chat', turnId: 't1', author: owner, data: { text: '说了一半' } }),
+                item(3, {
+                    type: 'notice',
+                    turnId: 't1',
+                    data: { text: '你按了停止：这一轮已中止', kind: 'interrupted', reason: 'stopped', botId: OWNER.id },
+                }),
+            ],
+            [],
+            BOTS,
+        );
+        // 不再多出一条 notice 条目
+        expect(entries.map((entry) => entry.kind)).toEqual(['user', 'assistant']);
+        const assistant = entries.find((entry) => entry.kind === 'assistant');
+        expect(assistant?.stopNote?.text).toContain('你按了停止');
+        // 发言本身照旧在（被中止不代表内容消失）
+        expect(JSON.stringify(assistant?.parts)).toContain('说了一半');
+    });
+
+    it('一句话都没产出就被停：退回独立条目（事实不能丢）', () => {
+        const entries = buildTimeline(
+            [
+                item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '干活' } }),
+                item(2, {
+                    type: 'notice',
+                    turnId: 't1',
+                    data: { text: '你按了停止', kind: 'interrupted', reason: 'stopped', botId: OWNER.id },
+                }),
+            ],
+            [],
+            BOTS,
+        );
+        expect(entries.map((entry) => entry.kind)).toEqual(['user', 'notice']);
+    });
+
+    it('崩溃（reason=crashed）保持独立条目：那是失败，不是"你按的停"', () => {
+        const entries = buildTimeline(
+            [
+                item(1, { type: 'chat', turnId: 't1', author: owner, data: { text: '说到一半' } }),
+                item(2, {
+                    type: 'notice',
+                    turnId: 't1',
+                    data: { text: '上一轮没跑完（进程中断）', kind: 'interrupted', reason: 'crashed', botId: OWNER.id },
+                }),
+            ],
+            [],
+            BOTS,
+        );
+        expect(entries.map((entry) => entry.kind)).toEqual(['assistant', 'notice']);
+        expect(entries[0]?.stopNote).toBeUndefined();
+    });
+});

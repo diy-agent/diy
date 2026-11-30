@@ -130,7 +130,9 @@ export function useComposerAttachments(model: ConversationModel, roomId: string)
             setError(undefined);
             void (async () => {
                 const added: PendingAttachment[] = [];
-                try {
+                // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 报
+                // `Handle TryStatement with a finalizer`，整个 hook 退优化）
+                const upload = async (): Promise<void> => {
                     for (const file of files) {
                         // 上限按「已经收下的 + 这一批」算：超出的部分不再上传（省一次往返）
                         if (items.length + added.length >= MAX_PENDING_ATTACHMENTS) {
@@ -152,13 +154,16 @@ export function useComposerAttachments(model: ConversationModel, roomId: string)
                         added.push({ ref, name: ref.displayName, ...(preview === undefined ? {} : { preview }) });
                     }
                     if (added.length > 0) setItems((current) => [...current, ...added]);
-                } catch (failure) {
-                    setError(`附件上传失败：${messageOf(failure)}`);
-                    // 已经传上去的那几张仍然留着（用户能删），不要因为最后一张失败就全丢
-                    if (added.length > 0) setItems((current) => [...current, ...added]);
-                } finally {
-                    setBusy(false);
-                }
+                };
+                await upload().then(
+                    () => undefined,
+                    (failure: unknown) => {
+                        setError(`附件上传失败：${messageOf(failure)}`);
+                        // 已经传上去的那几张仍然留着（用户能删），不要因为最后一张失败就全丢
+                        if (added.length > 0) setItems((current) => [...current, ...added]);
+                    },
+                );
+                setBusy(false);
             })();
         },
         [model, items.length],

@@ -38,6 +38,7 @@
 import { roomTitle, useSelectedRoom } from '@diy-agent/entity-chat';
 import {
     createContext,
+    useCallback,
     useContext,
     useEffect,
     useMemo,
@@ -79,6 +80,20 @@ import {
     type ViewDef,
 } from './model';
 import { Window, type WindowContribution } from './window';
+
+/**
+ * 标题栏区域按钮的**固定槽位**（顺序即位置）：当前页没有的区域置灰占位，不删不挪。
+ *
+ * 2026-11-30 用户裁：「切页时右侧按钮排跳来跳去」—— 以前按页过滤，任务页 3 颗、项目页 2 颗，
+ * 切一下整排横移。现在一律这 4 个位置，`disabled` 只改能不能点。
+ */
+const AREA_SLOTS = ['detail', 'assets', 'diag'] as const;
+
+const AREA_FALLBACK: Record<(typeof AREA_SLOTS)[number], { title: string; side: Side }> = {
+    detail: { title: '详情', side: 'left' },
+    assets: { title: '资产', side: 'right' },
+    diag: { title: '诊断', side: 'bottom' },
+};
 
 /** 区域控制面：折叠 / 形态 / tab 选中（全部在区域自己身上，宿主只读不摆） */
 export interface WbApi {
@@ -159,14 +174,15 @@ export function usePageWorkbench(
     // 区域清单来自模板（center + 四边），这里只建索引
     const defs = useMemo(() => new Map(page.areas.map((def) => [def.id, def])), [page]);
 
-    // 依赖只到「哪些 view 属于哪」这一层：render 函数本身不是状态
-    const placementKey = useMemo(
-        () => views.map((view) => `${view.id}@${view.placement[page.type]?.area ?? '-'}`).join(','),
-        [views, page.type],
-    );
-
-    /** 关掉一个运行时视图：从 opened 里摘掉，并把 active 让回该区域剩下的第一个 */
-    const removeView = (viewId: string): void => {
+    /**
+     * 关掉一个运行时视图：从 opened 里摘掉，并把 active 让回该区域剩下的第一个。
+     *
+     * **要 useCallback**：它被下面那个 `useMemo` 引用，以前每渲染新建一个函数 → 依赖列不全，
+     * 于是挂了一句 `eslint-disable react-hooks/exhaustive-deps`；而 React Compiler 见到规则抑制
+     * 会直接不优化这个 hook 并报 `React rule suppression prevents optimization`（`build prod` 的 warning）。
+     * 它只碰 `setState`，依赖为空，包一下就稳定了。
+     */
+    const removeView = useCallback((viewId: string): void => {
         setState((prev) => {
             const opened = (prev.opened ?? []).filter((item) => item.id !== viewId);
             if (opened.length === (prev.opened ?? []).length) return prev;
@@ -179,7 +195,7 @@ export function usePageWorkbench(
             }
             return { ...prev, opened, active };
         });
-    };
+    }, []);
 
     return useMemo<WbApi>(() => {
         const viewsOf = (areaId: string) => [
@@ -271,9 +287,12 @@ export function usePageWorkbench(
                 });
             },
         };
-        // placementKey 覆盖了 views 里真正被读到的部分
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, defs, state, placementKey, materialize]);
+        // 直接把真读到的都写进依赖：`views` 与 `materialize` 是模块级常量 / 函数（`wbViews`、
+        // `materializeView`），`removeView` 已包 useCallback ⇒ memo 仍然只在布局变了时才重建。
+        // 以前用一个派生的 `placementKey` 冒充「views 里真正被读到的部分」+ 一句 eslint-disable，
+        // 代价是 React Compiler 拒绝优化整个 hook（并报 warning）；现在编译器直接告诉过我们
+        // `placementKey` 是多余依赖（`MemoDependencies`），它自己也已删。
+    }, [page, defs, state, materialize, views, removeView]);
 }
 
 // ── 区域头部：每个区域都有，操作也都在它身上 ──────────────────────────────
@@ -862,17 +881,23 @@ export function Workbench({
         () => ({
             id: 'page',
             title: room ? roomTitle(room) : null,
-            areas: api.page.sides
-                .filter((def) => api.viewCountOf(def.id) > 0)
-                .map((def) => ({
-                    id: def.id,
-                    title: def.title,
-                    side: def.slot as Side,
-                    open: api.isOpen(def.id),
+            // 固定槽位（顺序 = AREA_SLOTS）：这一页没有的区域仍出一颗按钮，只是置灰。
+            // 宽度不变 → 切页类型时右侧整排不跳（2026-11-30 用户裁）。
+            areas: AREA_SLOTS.map((id) => {
+                const def = api.page.areas.find((item) => item.id === id);
+                const available = def !== undefined && api.viewCountOf(id) > 0;
+                const fallback = AREA_FALLBACK[id];
+                return {
+                    id,
+                    title: def?.title ?? fallback.title,
+                    side: (def?.slot ?? fallback.side) as Side,
+                    open: available && api.isOpen(id),
+                    disabled: !available,
                     onToggle: () => {
-                        api.toggleArea(def.id);
+                        api.toggleArea(id);
                     },
-                })),
+                };
+            }),
         }),
         [api, room],
     );

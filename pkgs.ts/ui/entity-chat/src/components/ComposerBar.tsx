@@ -13,6 +13,7 @@ import * as React from 'react';
 import { conversationOf } from '../store';
 import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
+import { CostChip } from './CostChip';
 import { JobsChip } from './JobsChip';
 import type { Room } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -21,6 +22,7 @@ export function ComposerBar({ room, onManageRoles }: { room: Room; onManageRoles
     return (
         <div className="flex flex-wrap items-center gap-1.5">
             <ContextPanel room={room} side="up" />
+            <CostChip room={room} />
             <BotConfigChip room={room} onManageRoles={onManageRoles} />
             <JobsChip />
             {/* 「全部停止」暂驻在这里（用户 2026-11-24）：房间状态条不再说「谁在跑」，

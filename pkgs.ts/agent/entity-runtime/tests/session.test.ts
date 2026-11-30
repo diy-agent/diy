@@ -85,7 +85,7 @@ function makeSession(
                 seq: 2,
                 type: 'run.failed',
                 turnId,
-                message: '上游停摆：请求发出后一直没有收到任何数据（已等 180s），本轮已中止',
+                message: '上游停摆：上游一直没有新的数据，本轮已中止',
                 stall: { phase: stall.phase, waitedMs: stall.waitedMs },
             };
             return;
@@ -232,8 +232,9 @@ describe('BotSession', () => {
     });
 
     it('模型流挂死：agent 层 StallWatchdog 中止，结局是 stalled（不是 error / interrupted）', async () => {
+        // 用 `stream`（已吐过字的那种）：首包停摆现在会先自愈重试，那是另一条路（见 stall-retry.test.ts）
         const h = makeSession({
-            stall: { afterMs: 10, phase: 'first', waitedMs: 180_000 },
+            stall: { afterMs: 10, phase: 'stream', waitedMs: 60_000 },
             progressTickMs: 5,
         });
         await h.session.post({ messageId: 'm1', text: '卡住' });
@@ -242,7 +243,7 @@ describe('BotSession', () => {
         expect(h.ends[0]?.endReason.type).toBe('stalled');
         // 「在等谁 / 空了多久」由杀它的那一层带上来（session 自己不知道）
         expect(h.ends[0]?.endReason.awaiting).toBe('model-stream');
-        expect(h.ends[0]?.endReason.idleMs).toBe(180_000);
+        expect(h.ends[0]?.endReason.idleMs).toBe(60_000);
         const notice = h.items.find((item) => item.type === 'notice');
         expect(notice?.type === 'notice' ? notice.data.kind : undefined).toBe('stalled');
         // 机器码在文案里被翻成人话（不能把 `model-stream` 直接甩给用户）
@@ -276,10 +277,12 @@ describe('BotSession', () => {
             expect(event.idleMs).toBeGreaterThanOrEqual(0);
         }
 
-        // 跨过首字节线：**只把档位升到 slow，什么都不落库**（用户 2026-11-24：过程不进历史）。
-        // 以前这里会多一条 `progress:no-first-byte` notice，永久留在时间线上 —— 已删。
+        // 跨过首字节线：**档位变化不落库**（用户 2026-11-24：过程不进历史）。
+        // 但「这一轮被中止」本身是**事实**，要留一条（2026-11-30：以前什么都不留，下次进来看不出发生过什么）。
         expect(progress.some((event) => event.type === 'progress' && event.stage === 'slow')).toBe(true);
-        expect(h.items.some((item) => item.type === 'notice')).toBe(false);
+        const notices = h.items.filter((item) => item.type === 'notice');
+        expect(notices).toHaveLength(1);
+        expect(notices[0]?.type === 'notice' ? notices[0].data.kind : undefined).toBe('interrupted');
         expect(h.ends[0]?.endReason.type).toBe('interrupted');
     });
 

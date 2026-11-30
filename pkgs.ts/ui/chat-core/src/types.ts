@@ -19,6 +19,7 @@ export type {
     CompactionProgress,
     Delivery,
     DeliveryState,
+    ErrorFacts,
     Room,
     Item,
     ItemStatus,
@@ -27,6 +28,7 @@ export type {
     Snapshot,
     StreamEvent,
     TurnEndReason,
+    TurnPricing,
     TurnUsage,
     ToolOutputRef,
 } from '@diy-agent/protocol';

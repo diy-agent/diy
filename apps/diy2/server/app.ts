@@ -21,11 +21,12 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { createStaticHandler, type StaticHandler } from './static';
+import { botIdentitiesOf } from './bot-identities';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
-import { serveToolOutput } from './tool-output-read';
+import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { createWorktreeFacts } from './worktrees';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
@@ -33,6 +34,7 @@ import { openLog } from './log';
 
 import {
     RoomActor,
+    TOOL_RESULT_OFFLOAD_CHARS,
     createJobRegistry,
     createCachedTurnLookup,
     defaultModelKeyOf,
@@ -43,6 +45,7 @@ import {
     sourceQuotesOf,
     unitBoard,
     unitsContextText,
+    usageSummary,
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
@@ -63,7 +66,7 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botOfProfile, botStateOf, membersOfType, needsAttentionOutcome } from '@diy-agent/protocol';
+import { botOfInstance, botStateOf, membersOfType, needsAttentionOutcome, profileOfBot } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -142,6 +145,7 @@ function modelConfigView(): ModelConfigSnapshot {
                 ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
                 ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
                 ...(model.cost === undefined ? {} : { cost: model.cost }),
+                ...(model.costSource === undefined ? {} : { costSource: model.costSource }),
                 ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
                 ...(model.capabilities === undefined ? {} : { capabilities: model.capabilities }),
                 enabled: model.enabled,
@@ -352,9 +356,10 @@ function actorOf(spec: Room): RoomActor {
         actor = new RoomActor({
             spec,
             store,
-            // 房间向所有角色要身份：成员名单里只有该类型的角色，多给无害（members 按 spec 过滤）
-            bots: () =>
-                store.listBotProfiles().map((role) => botOfProfile(role, store.getBotProfileDefaults(role.type))),
+            // 身份表 = 出生模板（老库 / 还没跑 028 时成员仍用 profile id）+ 领域实例
+            // （`bot-<领域>`，2026-11-29 起房间成员的默认口径）。两个 id 空间并存：
+            // 实例只覆盖 identity，名字 / 颜色 / 人格 / 模型仍从它的 profile 继承。
+            bots: () => botIdentitiesOf(store),
             emit: (event) => {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
@@ -514,12 +519,12 @@ async function bootstrapRooms(): Promise<void> {
     // 先修一遍孤儿类型：某个类型的角色被删光（手改库 / 老库迁进来的自定义类型）时，
     // 那类房间会零成员 —— 派生不出人，发消息没人应答。补一个默认角色把它救回来。
     for (const room of rooms) {
-        if (membersOf(room.type).length === 0) newRole({ type: room.type, name: `${room.type} 助手` });
+        if (membersOf(room.id, room.type).length === 0) newRole({ type: room.type, name: `${room.type} 助手` });
     }
 
     for (const room of rooms) {
         // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
-        const spec: Room = { ...room, members: membersOf(room.type) };
+        const spec: Room = { ...room, members: membersOf(room.id, room.type) };
         // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
         // 房间数有限（十几个），label 带 id 不会造成高基数。
         timed(
@@ -630,7 +635,6 @@ function newRole(input: {
         name: input.name,
         color: input.color ?? COLORS[roles.length % COLORS.length]!,
         instructions: input.instructions ?? '',
-        primary: input.primary ?? existing.every((entry) => !entry.primary),
         // 空串 / null 都存 null：列里只存人选过的，缺省在发送时现算（见 persistedDefaultModelKey）
         modelKey: input.modelKey === undefined || input.modelKey === '' ? null : input.modelKey,
         reasoningEffort:
@@ -643,7 +647,16 @@ function newRole(input: {
 }
 
 /** 一类房间的成员名单：**派生的**，不看 room_members（见 protocol 的 membersOfType） */
-function membersOf(type: string): RoomMember[] {
+/**
+ * 房间的成员：**它自己的 bot**（`bots` 表里 domain_id = 房间 id 的那行）优先；
+ * 老库还没跑 028 时退回「按类型取模板」的旧口径。
+ *
+ * 2026-11-29：`botId` 的语义在这里从 profile id 换成**实例 id**（`bot-<领域>`）。
+ * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
+ */
+function membersOf(roomId: string, type: string): RoomMember[] {
+    const own = store.listBots().find((bot) => bot.domainId === roomId);
+    if (own !== undefined) return [{ botId: own.id, profileId: own.profileId }];
     return membersOfType(store.listBotProfiles(), type);
 }
 
@@ -654,9 +667,10 @@ function membersOf(type: string): RoomMember[] {
  * 而用户刚在角色页上点了「保存」。
  */
 function refreshRoomsOf(type: string): void {
-    const members = membersOf(type);
     for (const actor of rooms.values()) {
         if (actor.spec.type !== type) continue;
+        // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
+        const members = membersOf(actor.spec.id, actor.spec.type);
         if (!sameMembers(actor.spec.members, members)) actor.setMembers(members);
         // 名单没变也要推：改名 / 改人格 / 换模型都发生在成员**身上**，不是名单里
         actor.refreshIdentities();
@@ -667,7 +681,11 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
     if (left.length !== right.length) return false;
     return left.every((member, index) => {
         const other = right[index];
-        return other !== undefined && member.botId === other.botId && member.primary === other.primary;
+        return (
+            other !== undefined &&
+            member.botId === other.botId &&
+            member.profileId === other.profileId
+        );
     });
 }
 
@@ -691,28 +709,64 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
  *                                 在 JSON 里约 1.2KB，乘 5404 条就是 6.5MB）
  *    120 字 × 5404 条 ≈  2.0MB  → 目标
  * 一路降到 120：这里要的是「这条命令干了什么、结果开头什么样」，不是输出全文。
- * 原文一直在库里，点开看全文那件事该由一条**单独取**的接口承担，不该塞进历史回包。
+ * 原文一直在库里，点开看全文那件事该由一条**单独取**的接口承担，不该塞进历史回包
+ *（`GET /api/tool-output?call=<itemId>` —— 外置的读文件，库内的读 `data.result`）。
  *
  * 只裁 **history 这一条路**（侧栏 / `bots.rows` 不碰它）。
+ *
+ * 120 与外置阈值是**同一个数字**（`TOOL_RESULT_OFFLOAD_CHARS`，2026-11-30 同源）：
+ * 两边各写一份时，120 字 ~ 64KB 的输出既没落盘、又被裁掉，全文谁都取不回来
+ * （账本 `tool-fulltext`）。现在「被裁的一定有 ref」。
  */
-const HISTORY_TOOL_RESULT_CHARS = 120;
+const HISTORY_TOOL_RESULT_CHARS = TOOL_RESULT_OFFLOAD_CHARS;
+
+/**
+ * 一段预览文本裁到阈值（裁了才返回，没裁返回 undefined —— 别造新对象）。
+ */
+function cutPreview(text: string): string | undefined {
+    if (text.length <= HISTORY_TOOL_RESULT_CHARS) return undefined;
+    return `${text.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字）`;
+}
 
 /**
  * 把历史里的超大 tool 结果裁到 `HISTORY_TOOL_RESULT_CHARS`（不改变其他条目）。
  * 导出只为了能被单测钉住（它是回包体积的唯一闸门）。
+ *
+ * 两条路都要裁，**漏一条等于白裁**：
+ *   · `data.result` —— 正文在库内（老数据 / 结构化结果）；
+ *   · `data.output.preview` —— 正文在库外（2026-11-30 起 `> 120 字` 就外置，条目里
+ *     **没有 result**，只剩头尾各最多 40 行 / 8000 字的预览）。只裁 result 时，这些条目
+ *     每条最多驮 16KB 回包 —— 实测一个库 43086 条工具里 38625 条 >120 字，回包体积
+ *     直接回到 2026-11-26 瘦身前。全文本来就能按 `output.ref` 单独取（`/api/tool-output`），
+ *     预览回到 120 字是与 result 一致的行为。
  */
 export function trimToolResults(items: Item[]): Item[] {
     return items.map((item) => {
         if (item.type !== 'tool') return item;
-        const result = item.data.result;
-        if (typeof result !== 'string' || result.length <= HISTORY_TOOL_RESULT_CHARS) return item;
-        return {
-            ...item,
-            data: {
-                ...item.data,
+        const data = item.data;
+        let next = data;
+        const result = data.result;
+        if (typeof result === 'string' && result.length > HISTORY_TOOL_RESULT_CHARS) {
+            next = {
+                ...next,
                 result: `${result.slice(0, HISTORY_TOOL_RESULT_CHARS)}\n\n…（历史里只带前 ${HISTORY_TOOL_RESULT_CHARS} 字，原文 ${result.length} 字）`,
-            },
-        };
+            };
+        }
+        const output = data.output;
+        if (output !== undefined) {
+            const head = cutPreview(output.preview.head);
+            const tail = cutPreview(output.preview.tail);
+            if (head !== undefined || tail !== undefined) {
+                next = {
+                    ...next,
+                    output: {
+                        ...output,
+                        preview: { head: head ?? output.preview.head, tail: tail ?? output.preview.tail },
+                    },
+                };
+            }
+        }
+        return next === data ? item : { ...item, data: next };
     });
 }
 
@@ -759,22 +813,42 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
-        // GET /api/tool-output?call=<itemId> —— 外置工具输出的**原文**。
+        // GET /api/tool-output?call=<itemId> —— 工具输出的**原文**。
         //
         // 为什么必须经过库：调用方只给条目 id（`tool-<toolCallId>`，全局唯一），路径从
         // item 里的 `data.output.ref` 取 —— **绝不接受调用方传路径**，否则客户端能枚举
         // `runs/tool/` 下任何文件（含别的房间的输出）。路径安全 + Range + HEAD 都在
-        // `./tool-output-read`；这里只做「id → ref」这一步。
+        // `./tool-output-read`；这里只做「id → ref / result」这一步。
+        //
+        // 两种来源（2026-11-30）：
+        //   · `data.output` 有值 ⇒ 正文在库外文件里（投影层只留 ref + 头尾预览）；
+        //   · 否则看 `data.result` ⇒ 老数据 / 结构化结果，正文就在条目里。
+        // 以前只服务第一种，第二种回 404「不在库外」—— 于是 120 字 ~ 64KB 的输出在界面上
+        // 只剩一句「历史里只带前 120 字」，人核对不了 bot 当时看到了什么（账本 `tool-fulltext`）。
         if (req.method === 'GET' || req.method === 'HEAD') {
             if (url.pathname === '/api/tool-output') {
                 const itemId = url.searchParams.get('call') ?? '';
                 const found =
                     itemId === '' ? undefined : store.itemsByIds([itemId]).find((entry) => entry.type === 'tool');
-                if (found === undefined || found.type !== 'tool' || found.data.output === undefined) {
-                    json(res, 404, { error: '没有这条外置输出（或它不在库外）' });
+                if (found === undefined || found.type !== 'tool') {
+                    json(res, 404, { error: '没有这条工具输出' });
                     return;
                 }
-                await serveToolOutput({ home: config.home, req, res, ref: found.data.output.ref });
+                if (found.data.output !== undefined) {
+                    await serveToolOutput({ home: config.home, req, res, ref: found.data.output.ref });
+                    return;
+                }
+                const result = found.data.result;
+                if (result === undefined) {
+                    json(res, 404, { error: '这条工具没有输出正文（运行中，或失败时本就不留结果）' });
+                    return;
+                }
+                // 非字符串（stdout/stderr 对象、图片块…）照样能看：JSON 化比「回 404」诚实
+                serveInlineText({
+                    req,
+                    res,
+                    text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+                });
                 return;
             }
         }
@@ -1004,7 +1078,38 @@ export async function createDiy2App(opts: {
     const bindDiy2Api = (server: ChannelServerBinding): void => {
         const handlers: Diy2Handlers = {
             info: async () => info(),
+            usage: {
+                // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
+                summary: async ({ input }) => usageSummary(store.db, input),
+            },
             rooms: {
+                // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
+                post: async ({ input }) => {
+                    const actor = requireRoom(input.id);
+                    // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
+                    // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
+                    const member = actor.spec.members.find(
+                        (item) => item.botId === input.author || item.profileId === input.author,
+                    );
+                    if (member === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    // 老库成员的 profileId 缺省（成员就是 profile 本身）时回退到 botId
+                    const profile = store
+                        .listBotProfiles()
+                        .find((role) => role.id === (member.profileId ?? member.botId));
+                    if (profile === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    const domainId = store.listBots().find((item) => item.id === member.botId)?.domainId;
+                    const bot = botOfInstance(
+                        profile,
+                        member.botId,
+                        store.getBotProfileDefaults(profile.type),
+                        domainId,
+                    );
+                    await actor.say({
+                        text: input.text,
+                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                    });
+                    return { ok: true };
+                },
                 list: async () => {
                     // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
                     // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）
@@ -1077,7 +1182,12 @@ export async function createDiy2App(opts: {
                     // 成员是从角色表**派生**的：新任务建出来就自动有「任务助手」这类角色。
                     // 类型是开放字符串，第一次见到某个类型时补一个默认角色 —— 否则新房间
                     // 零成员，发消息没人应答，用户还得先去角色页建人。
-                    if (membersOf(type).length === 0) newRole({ type, name: `${type} 助手` });
+                    // 第一次见到这个类型时补一个默认角色（否则新房间零成员、发消息没人应答）
+                    if (membersOfType(store.listBotProfiles(), type).length === 0) {
+                        newRole({ type, name: `${type} 助手` });
+                    }
+                    // 建房即建 bot：从这一刻起这个房间有自己的实例 id，不再退回 profile id
+                    store.ensureBot(type, id);
                     const spec: Room = {
                         id,
                         type,
@@ -1086,7 +1196,7 @@ export async function createDiy2App(opts: {
                             type === 'task'
                                 ? { status: 'open', title: input.name, ...input.data }
                                 : { name: input.name, ...input.data },
-                        members: membersOf(type),
+                        members: membersOf(id, type),
                     };
                     store.setMembers(id, spec.members);
                     actorOf(spec);
@@ -1146,7 +1256,11 @@ export async function createDiy2App(opts: {
                  * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
                  */
                 rows: async () => {
-                    const roles = new Map(store.listBotProfiles().map((role) => [role.id, role]));
+                    const profiles = store.listBotProfiles();
+                    // 成员的 botId 可能是实例 id（`bot-<领域>`）也可能是 profile id（老库）：
+                    // 统一走 `profileOfBot` 反查，缺了实例这一侧就会把名字 / 颜色退化成裸 id。
+                    const instances = store.listBots();
+                    const roleOf = (botId: string) => profileOfBot(instances, profiles, botId);
                     const rows: BotRow[] = [];
                     for (const actor of rooms.values()) {
                         const spec = actor.spec;
@@ -1160,7 +1274,7 @@ export async function createDiy2App(opts: {
                         }
                         const queued = actor.queuedByBot();
                         for (const member of spec.members) {
-                            const role = roles.get(member.botId);
+                            const role = roleOf(member.botId);
                             const turn = turnOf(spec.id, member.botId);
                             const ask = asking.get(member.botId);
                             // 唯一派生点（`protocol/bot-state.ts`）：running > asking >
@@ -1339,7 +1453,7 @@ export async function createDiy2App(opts: {
                         runningTurns: actor.runningTurns(),
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
-                        turnFacts: actor.turnFacts(),
+                        turnSettlements: actor.turnSettlements(),
                     };
                 },
                 wait: async ({ input }) => {

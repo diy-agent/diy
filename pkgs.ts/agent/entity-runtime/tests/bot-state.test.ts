@@ -75,3 +75,16 @@ describe('席位相位（botStateOf）', () => {
         expect(botStateOf({ running: false, asking: false, outcome: undefined })).toBe('idle');
     });
 });
+
+describe('失联（stalled）必须是出错状态，不是正常', () => {
+    it('stalled 归 failure 类，占「要你看」名额', () => {
+        expect(outcomeClassOf('stalled')).toBe('failure');
+        expect(needsAttentionOutcome('stalled')).toBe(true);
+        expect(botStateOf({ running: false, asking: false, outcome: 'stalled' })).toBe('needs-attention');
+    });
+
+    it('人按的停不占名额（事实，不是故障）', () => {
+        expect(needsAttentionOutcome('interrupted')).toBe(false);
+        expect(botStateOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
+    });
+});

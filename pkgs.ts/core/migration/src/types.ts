@@ -51,6 +51,19 @@ export interface MigrationRuntime {
      * `migrate()` 在迁移事务里跑；`DROP TABLE` 也在这里，成功后旧表才退役。
      */
     sessionStorage: {
+        /**
+         * 按**房间**把一个 bot 键改掉（`<room>__<from>` → `<room>__<to>`，含 .jsonl / .json）。
+         *
+         * 为什么按房间：一个 profile 服务多个房间，每间房的新 bot id 各不相同 ——
+         * 全局改名会让第一间房把所有文件都改成自己的。
+         */
+        renameBotKeyInRoom(roomId: string, fromBotId: string, toBotId: string): { renamed: number; dropped: number };
+        /**
+         * 把 `<room>__<bot>.jsonl` 折成 `<bot>.jsonl`（去掉房间这一维）。
+         *
+         * 会话从「每个房间一份」改成「每个 bot 一条」时用；撞名保留 turn 大的那份。
+         */
+        collapseRoomKey(roomId: string, botId: string): { renamed: number; dropped: number };
         /** 只读：还有多少旧会话（表行 + 没有 journal 的 .json） */
         legacyCount(): { rows: number; files: number };
         migrate(): { migrated: number; skipped: number; dropped: boolean };

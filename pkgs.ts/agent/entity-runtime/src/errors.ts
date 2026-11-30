@@ -1,4 +1,7 @@
-// errors.ts —— 把 SDK / 网络错误翻译成人能读的一句话（别把堆栈甩给用户）。
+// errors.ts —— 把 SDK / 网络错误翻译成人能读的一句话（别把堆栈甩给用户），
+// 同时给出**机器可读的事实**（`errorFactsOf`）—— 界面靠它决定错误卡长什么样。
+
+import type { ErrorFacts } from '@diy-agent/protocol';
 
 /** 从任意错误里抖出「属于这条错误的全部文本」（含 cause / lastError 链） */
 function errorTextOf(error: unknown): string {
@@ -32,6 +35,78 @@ export function isContextOverflow(error: unknown): boolean {
     return /maximum context length|prompt is too long|too many tokens|reduce the length of the messages/i.test(text);
 }
 
+/**
+ * 这次失败是「请求根本没送达」吗？（可以安全重发的那种）
+ *
+ * 判据分两路，都要：
+ * ① **没有 HTTP 响应**（`statusCode` 缺失）—— 有状态码就是上游收下并拒了，不归这条管；
+ * ② 错误链上出现建连 / 写体阶段的网络特征（`EPIPE` / `ECONNRESET` / `ENOTFOUND` / undici 的 `UND_ERR_*`）。
+ *
+ * 为什么需要它：`EPIPE` 意味着我们把请求体写到了一条**对端已关闭**的连接上，模型一个 token
+ * 还没开始生成 —— 重发一次就好（2026-11-29：一天 6 次，全部被当成整轮失败）。
+ * 判定必须在能看见原始错误的这一层做（`agent.ts`）；只看 `friendlyError()` 的人话会认出 `ECONNRESET`
+ * 却漏掉 `EPIPE`（那句话当时被原样翻成「Cannot connect to API: write EPIPE」）。
+ */
+export function isTransportFailure(error: unknown): boolean {
+    const status = (error as { statusCode?: unknown } | undefined)?.statusCode;
+    if (typeof status === 'number') return false;
+    return /EPIPE|ECONNRESET|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|UND_ERR_(?:CONNECT|SOCKET|HEADERS|BODY)_TIMEOUT/i.test(
+        errorTextOf(error),
+    );
+}
+
+/**
+ * 一次失败 → **机器可读的事实**（给界面渲染错误卡、给日志聚合用）。
+ *
+ * 判据顺序刻意是「先确定的、后模糊的」：超窗 → 传输 → HTTP 状态 → 兜底 unknown。
+ * 宁可说「不认识」，也不要把 401 说成可重试 —— 那会让用户对着一个永远不会成功的请求反复重试。
+ */
+export function errorFactsOf(error: unknown): ErrorFacts {
+    const raw = rawOf(error);
+    const status = statusCodeOf(error);
+    if (isContextOverflow(error)) {
+        return { code: 'context/overflow', origin: 'context', retryable: false, ...(status === undefined ? {} : { httpStatus: status }), raw };
+    }
+    if (isTransportFailure(error)) {
+        const code = /EPIPE|ECONNRESET|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN/i.exec(errorTextOf(error))?.[0] ?? 'unknown';
+        return { code: `network/${code.toUpperCase()}`, origin: 'network', retryable: true, raw };
+    }
+    if (status !== undefined) {
+        if (status === 401 || status === 403) {
+            return { code: `provider/${String(status)}`, origin: 'provider', retryable: false, httpStatus: status, raw };
+        }
+        // 429 / 5xx 是「等一下可能就好」，4xx 其余不是
+        const retryable = status === 429 || status === 408 || status >= 500;
+        return { code: `gateway/${String(status)}`, origin: 'gateway', retryable, httpStatus: status, raw };
+    }
+    return { code: 'app/unknown', origin: 'app', retryable: false, raw };
+}
+
+/** 沿错误链找 HTTP 状态（ai-sdk 把 statusCode 放在 APICallError 上，也可能被包在 cause 里） */
+function statusCodeOf(error: unknown): number | undefined {
+    const seen = new Set<unknown>();
+    let cur: unknown = error;
+    while (cur !== null && typeof cur === 'object' && !seen.has(cur)) {
+        seen.add(cur);
+        const status = (cur as { statusCode?: unknown }).statusCode;
+        if (typeof status === 'number') return status;
+        cur = (cur as { lastError?: unknown }).lastError ?? (cur as { cause?: unknown }).cause;
+    }
+    return undefined;
+}
+
+/** 原始错误的最小快照：类型 / 消息 / 栈 / 上游错误体（截断，避免整页塞进条目） */
+function rawOf(error: unknown): NonNullable<ErrorFacts['raw']> {
+    const message = error instanceof Error ? error.message : String(error);
+    const body = (error as { responseBody?: unknown } | undefined)?.responseBody;
+    return {
+        ...(error instanceof Error ? { type: error.name } : {}),
+        message,
+        ...(error instanceof Error && error.stack !== undefined ? { stack: error.stack } : {}),
+        ...(typeof body === 'string' ? { responseBody: body.length > 2048 ? `${body.slice(0, 2048)}…` : body } : {}),
+    };
+}
+
 /** 常见失败 → 人能读的提示；认不出来就返回第一行原文 */
 export function friendlyError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error);
@@ -41,8 +116,8 @@ export function friendlyError(error: unknown): string {
         const host = /\(attempted address: ([^,\s)]+)/.exec(raw)?.[1] ?? '模型网关';
         return `连不上 ${host}（连接超时）。检查网络 / 代理，或换一个模型后重试。`;
     }
-    if (/fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET/i.test(`${raw} ${cause}`)) {
-        return '网络请求失败（DNS 或连接被拒）。检查网络后重试。';
+    if (/EPIPE|ECONNRESET|fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED/i.test(`${raw} ${cause}`)) {
+        return '请求没能送达（连接被对端关掉了）。会重发一次；反复出现请检查网络或换模型。';
     }
     if (/BodyStreamBuffer|aborted|abort/i.test(`${raw} ${cause}`)) {
         return '模型响应被中断（连接中止）。重试一次；如果反复出现，检查网络或换模型。';

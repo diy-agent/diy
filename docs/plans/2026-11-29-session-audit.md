@@ -1,5 +1,8 @@
 # 会话存储体检（2026-11-29）
 
+> 状态：定稿（2026-11-29 体检结论，已进 main）
+> 出处：房间 ##33「压缩问题」；`room ##31` 的停摆调查引用过它的折叠口径
+
 > 用户：「session 的事情我觉得非常严重，需要调查当前存储和老 diy 的做法，再看下 dsh 的做法，貌似真的很乱。」
 > 结论先说：**乱是真的，但「内存 / 文件两套」不是乱 —— 那是刻意的设计。**
 
@@ -26,6 +29,7 @@
 | 4 | `pkgs.ts/agent/entity-runtime/src/session-file.ts` | 把 entries 正文写 `<数据根>/sessions/<roomId>__<botId>.**json**` | **仍在被调用**（`room.ts:891 saveSession`），但目录里 0 个 `.json` |
 | 5 | `pkgs.ts/agent/bot/src/store-fs.ts` | `<home>/bots/<id>/bot.json` + `<sessionsDir>/<sessionId>/bot.json` | **外部引用 0 处 = 死的** |
 
+<!-- numbers-ok: 2026-11-29 在 ~/.diy2/sessions 下数出来的（库里没有对应表） -->
 磁盘实际只有一种文件：`~/.diy2/sessions/*.jsonl`（50 个 / 43 个房间），行类型 `checkpoint` / `turn.start` / `append` / `tool.start`。
 
 ### 一条悬空路径（实测后修正，原判断有误）

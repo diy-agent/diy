@@ -19,7 +19,7 @@ export const migration: Migration = {
                 .prepare('SELECT entity_id, bot_id, position FROM entity_bots ORDER BY entity_id, position')
                 .all() as Array<Record<string, unknown>>;
             const insert = rt.db.prepare(
-                'INSERT OR IGNORE INTO room_members (entity_id, bot_id, position, primary_flag) VALUES (?,?,?,?)',
+                'INSERT OR IGNORE INTO room_members (entity_id, bot_id, position) VALUES (?,?,?)',
             );
             for (const row of rows) {
                 insert.run(

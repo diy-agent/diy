@@ -120,9 +120,18 @@ export interface SessionJournal {
     recordCompact(detail: CompactJournalDetail): void;
 }
 
-/** 日志路径：与旧快照同目录、同前缀，后缀换成 `.jsonl` */
-export function sessionJournalPath(dataRoot: string, roomId: string, botId: string): string {
-    return join(dataRoot, 'sessions', `${safeName(roomId)}__${safeName(botId)}.jsonl`);
+/**
+ * 日志路径：**一个 bot 一个文件**（2026-11-30 起，此前是 `<房间>__<bot>`）。
+ *
+ * 为什么不再带房间：bot 只有一个脑子 —— 它在任务房说过的话、在会议室说过的话，
+ * 都是同一条会话的连续内容。以前按房间切，同一个 bot 在 N 个房有 N 份记忆，各说各的，
+ * 换个模型要改 N 处，压缩也各压各的。
+ *
+ * 房间维度的信息不再丢：每条 entry 带 `source{roomId, seq}`，「这句是在哪个房说的」照样可查；
+ * 读水位（每个房读到哪）单独记在 `bot_room_cursors`。
+ */
+export function sessionJournalPath(dataRoot: string, botId: string): string {
+    return join(dataRoot, 'sessions', `${safeName(botId)}.jsonl`);
 }
 
 /** 文件名里只留 `[A-Za-z0-9_.-]`（房间 id / bot id 里的 `:` 等一律归一；与 session-file 同规则） */
@@ -572,16 +581,125 @@ export interface JournalRenameResult {
  * 找不到旧会话（旧的 `session_state` + `.json` 时代就已经有这个问题）。
  * 同房间撞键时：`.jsonl` 保留 turn 大的那份；旧 `.json` 保留目标（与原合并语义一致）。
  */
+/**
+ * 按**房间**改一个 bot 键（`<room>__<from>` → `<room>__<to>`）。
+ *
+ * 与 `renameSessionJournals` 的区别：那个按 bot 全局改，只适用于「一个 bot 所有房间一起换」。
+ * 一个 profile 服务多个房间时，每间房的新 bot id **各不相同**，必须逐房改 —— 否则第一间房
+ * 就把所有文件都改成了自己的 id。
+ */
+export function renameSessionJournalInRoom(
+    dataRoot: string,
+    roomId: string,
+    fromBot: string,
+    toBot: string,
+): { renamed: number; dropped: number } {
+    const prefix = `${safeName(roomId)}__`;
+    let renamed = 0;
+    let dropped = 0;
+    for (const name of sessionFilesOf(dataRoot)) {
+        if (!name.startsWith(prefix)) continue;
+        const ext = name.endsWith('.jsonl') ? 'jsonl' : name.endsWith('.json') ? 'json' : undefined;
+        if (ext === undefined) continue;
+        const fromSuffix = `__${safeName(fromBot)}.${ext}`;
+        if (!name.endsWith(fromSuffix)) continue;
+        const from = join(dataRoot, 'sessions', name);
+        const to = join(dataRoot, 'sessions', `${prefix}${safeName(toBot)}.${ext}`);
+        if (from === to) continue;
+        try {
+            if (existsSync(to)) {
+                // 目标已存在（迁移重跑 / 手工干预过）：保留 turn 大的那份
+                if (ext === 'jsonl' && turnOfJournal(from) > turnOfJournal(to)) {
+                    rmSync(to, { force: true });
+                    renameSync(from, to);
+                    renamed += 1;
+                } else {
+                    rmSync(from, { force: true });
+                    dropped += 1;
+                }
+            } else {
+                renameSync(from, to);
+                renamed += 1;
+            }
+        } catch {
+            // 单个文件失败不影响整体；迁移后校验会把它报出来
+            dropped += 1;
+        }
+    }
+    return { renamed, dropped };
+}
+
+/**
+ * 把 `<room>__<bot>.jsonl` 折成 `<bot>.jsonl`（一个 bot 一条会话，2026-11-30）。
+ *
+ * 与 `renameSessionJournalInRoom` 的区别：那个是「同一个房间换 bot」，这个是
+ * **去掉房间这一维**。撞名时保留 turn 大的那份（与其它改名语义一致）。
+ */
+export function collapseRoomPrefixedJournal(
+    dataRoot: string,
+    roomId: string,
+    botId: string,
+): { renamed: number; dropped: number } {
+    const prefix = `${safeName(roomId)}__`;
+    const dir = join(dataRoot, 'sessions');
+    // 关键：**不认原来的 bot 段是什么**。真库实测有一批房间的会话还是 `<room>__<profile id>.jsonl`
+    // （那些房间在 ensureBot 生效前建的，文件里记的是 profile 而不是实例）——
+    // 按「前缀 + 原样 bot 段」匹配会留下 11 个老文件，切完全键后那些房间就失忆了。
+    const candidates = sessionFilesOf(dataRoot).filter(
+        (name) => name.startsWith(prefix) && (name.endsWith('.jsonl') || name.endsWith('.json')),
+    );
+    if (candidates.length === 0) return { renamed: 0, dropped: 0 };
+
+    // 同一房间多份（历史遗留）：保留 turn 最大的那份，其余删掉（与原合并语义一致）
+    const scored = candidates
+        .map((name) => ({
+            name,
+            ext: name.endsWith('.jsonl') ? 'jsonl' : 'json',
+            turn: name.endsWith('.jsonl') ? turnOfJournal(join(dir, name)) : 0,
+        }))
+        .sort((left, right) => right.turn - left.turn || (left.ext === 'jsonl' ? -1 : 1));
+    const keep = scored[0]!;
+    const to = join(dir, `${safeName(botId)}.${keep.ext}`);
+
+    let dropped = 0;
+    for (const extra of scored.slice(1)) {
+        try {
+            rmSync(join(dir, extra.name), { force: true });
+            dropped += 1;
+        } catch {
+            /* 删不掉不影响主流程 */
+        }
+    }
+    const from = join(dir, keep.name);
+    if (from === to) return { renamed: 0, dropped };
+    try {
+        if (existsSync(to)) {
+            // 目标已存在（重跑 / 已有更完整的一份）：保留 turn 大的
+            if (keep.ext === 'jsonl' && turnOfJournal(from) > turnOfJournal(to)) {
+                rmSync(to, { force: true });
+                renameSync(from, to);
+                return { renamed: 1, dropped };
+            }
+            rmSync(from, { force: true });
+            return { renamed: 0, dropped: dropped + 1 };
+        }
+        renameSync(from, to);
+        return { renamed: 1, dropped };
+    } catch {
+        return { renamed: 0, dropped: dropped + 1 };
+    }
+}
+
 export function renameSessionJournals(dataRoot: string, fromBot: string, toBot: string): JournalRenameResult {
     let renamed = 0;
     let dropped = 0;
     for (const name of sessionFilesOf(dataRoot)) {
         const ext = name.endsWith('.jsonl') ? 'jsonl' : name.endsWith('.json') ? 'json' : undefined;
         if (ext === undefined) continue;
-        const fromSuffix = `__${safeName(fromBot)}.${ext}`;
-        if (!name.endsWith(fromSuffix)) continue;
+        // 会话按 bot 一个文件（2026-11-30）：合并就是 <from>.jsonl → <to>.jsonl
+        if (name !== `${safeName(fromBot)}.${ext}`) continue;
         const from = join(dataRoot, 'sessions', name);
-        const to = join(dataRoot, 'sessions', `${name.slice(0, -fromSuffix.length)}__${safeName(toBot)}.${ext}`);
+        const to = join(dataRoot, 'sessions', `${safeName(toBot)}.${ext}`);
         try {
             if (existsSync(to)) {
                 const keepFrom = ext === 'jsonl' ? turnOfJournal(from) > turnOfJournal(to) : false;
@@ -604,25 +722,10 @@ export function renameSessionJournals(dataRoot: string, fromBot: string, toBot: 
     return { renamed, dropped };
 }
 
-/** 删房间：清掉该房间所有会话文件（按 `<room>__` 前缀） */
-export function removeSessionJournalsOfRoom(dataRoot: string, roomId: string): number {
-    const prefix = `${safeName(roomId)}__`;
-    let removed = 0;
-    for (const name of sessionFilesOf(dataRoot)) {
-        if (!name.startsWith(prefix)) continue;
-        try {
-            rmSync(join(dataRoot, 'sessions', name), { force: true });
-            removed += 1;
-        } catch (error) {
-            console.warn(`[session-journal] 删房间会话失败：${(error as Error).message}`);
-        }
-    }
-    return removed;
-}
-
 /** 删角色：清掉该角色在所有房间的会话文件（按 `__<bot>.jsonl` / `.json` 后缀） */
 export function removeSessionJournalsOfBot(dataRoot: string, botId: string): number {
-    const suffixes = [`__${safeName(botId)}.jsonl`, `__${safeName(botId)}.json`];
+    // 2026-11-30 起会话文件就叫 `<bot>.jsonl`（不再有房间前缀）
+    const suffixes = [`${safeName(botId)}.jsonl`, `${safeName(botId)}.json`];
     let removed = 0;
     for (const name of sessionFilesOf(dataRoot)) {
         if (!suffixes.some((suffix) => name.endsWith(suffix))) continue;
@@ -668,6 +771,9 @@ export function legacySessionCount(
  * 迁移后校验（只读）：旧表必须消失；每份 `.jsonl` 第一行必须是可解析的 checkpoint；
  * 旧 `.json` 不允许残留。
  */
+/** 会话日志允许的记录类型（与 writer 的 JournalRecord 一致） */
+const JOURNAL_RECORD_TYPES = new Set(['checkpoint', 'turn.start', 'append', 'tool.start']);
+
 export function verifySessionStorage(
     db: DatabaseSync,
     dataRoot: string,
@@ -693,8 +799,12 @@ export function verifySessionStorage(
         try {
             const first = readFileSync(join(dataRoot, 'sessions', name), 'utf8').split('\n', 1)[0] ?? '';
             const record = JSON.parse(first) as { type?: unknown };
-            if (record.type !== 'checkpoint') {
-                problems.push(`${name} 首行不是 checkpoint`);
+            // 首行**不一定是 checkpoint**：checkpoint 是「一轮收尾」时才写的，所以一个刚建好、
+            // 第一轮还在跑（或被打断）的房间，日志首行就是 turn.start。原来的判据（必须是
+            // checkpoint）会把这种合法文件当损坏 —— 2026-11-30 实测：真库里就有一个这样的新房间，
+            // 迁移做完被判失败并整库回滚。
+            if (typeof record.type !== 'string' || !JOURNAL_RECORD_TYPES.has(record.type)) {
+                problems.push(`${name} 首行类型无法识别：${String(record.type)}`);
                 continue;
             }
             readable += 1;
@@ -793,7 +903,7 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
     for (const row of rows) {
         const roomId = String(row.entity_id);
         const botId = String(row.bot_profile_id);
-        const file = sessionJournalPath(dataRoot, roomId, botId);
+        const file = sessionJournalPath(dataRoot, botId);
         if (existsSync(file)) {
             skipped += 1;
             continue;
@@ -823,7 +933,7 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
         } catch (error) {
             // 坏 JSON 不丢：留一份原文，人还能捞。捞不出来就停 —— 不能「迁完再丢」。
             try {
-                writeFileSync(`${sessionJournalPath(dataRoot, roomId, botId)}.broken`, source, 'utf8');
+                writeFileSync(`${sessionJournalPath(dataRoot, botId)}.broken`, source, 'utf8');
             } catch (writeError) {
                 throw journalMigrationFailed(`坏会话原文也写不出：${roomId} / ${botId}`, writeError);
             }

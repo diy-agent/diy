@@ -157,6 +157,8 @@ export interface TokenUsage {
      * `inputTokens` **已含**它（与上游口径一致，本包不重复计）；上游一步都没报 ⇒ 字段缺席。
      */
     readonly cacheReadTokens?: number;
+    /** 累计的缓存写 tokens；上游一步都没报 ⇒ 字段缺席（不补 0，不可测 ≠ 0） */
+    readonly cacheWriteTokens?: number;
 }
 
 /**

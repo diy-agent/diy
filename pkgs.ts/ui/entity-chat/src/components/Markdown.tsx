@@ -7,6 +7,7 @@ import * as React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { normalizeUrls } from '../normalizeUrls';
 import { highlightCode, languageOf } from './highlight';
 import { Button } from '@diy-agent/ui-shadcn';
 
@@ -18,6 +19,10 @@ export const Markdown = React.memo(function Markdown({
     /** 点击链接时额外处理（桌面端开真正的浏览器窗口）；返回 false = 已拦下默认跳转 */
     onLinkClick?: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => false | void;
 }) {
+    // 渲染前先把「裹起来的地址」规范化：GFM 只认裸 URL，裹了 `**` / 反引号 / 中文括号就点不开
+    // （2026-11-30 实测 about:blank#blocked）。提示词那边也在治（`OUTPUT_CONVENTIONS`），
+    // 这一层是「就算模型违反也不让用户踩坑」的底线。
+    const safe = normalizeUrls(text);
     return (
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown
@@ -97,7 +102,7 @@ export const Markdown = React.memo(function Markdown({
                     hr: () => <hr className="my-3 border-border" />,
                 }}
             >
-                {text}
+                {safe}
             </ReactMarkdown>
         </div>
     );

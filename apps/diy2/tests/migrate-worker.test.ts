@@ -8,7 +8,7 @@
 //   ⑤ 把 summary 报给页面（体积 / 校验 / 备份路径）。
 // 这里用真库文件跑一遍，锁住「备份存在 + 校验通过 + 结果能报出去」。
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -125,9 +125,69 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
         const summary = events.find((event) => event['kind'] === 'summary') as Record<string, unknown> | undefined;
         expect(summary).toBeDefined();
         expect(String(summary!['offloadCheck'])).toContain('字节数一致');
-        expect(String(summary!['backup'])).toContain('.bak-migrate-');
-        // 自动备份真的落在库旁边
-        expect(readdirSync(dir).some((name) => name.includes('.bak-migrate-'))).toBe(true);
+        // 2026-11-29：备份搬进 migration/run/<时间戳-批次>/，不再平铺在数据根
+        expect(String(summary!['backup'])).toContain(join('migration', 'run'));
+        const batchRoot = join(dir, 'migration', 'run');
+        expect(readdirSync(batchRoot).length).toBeGreaterThan(0);
+        // 批次目录里要有 DB 与批次记录
+        const batch = readdirSync(batchRoot)[0]!;
+        expect(existsSync(join(batchRoot, batch, 'diy2.db'))).toBe(true);
+        expect(existsSync(join(batchRoot, batch, 'manifest.json'))).toBe(true);
+    });
+
+    /**
+     * 真库形状的回归（2026-11-30 实测踩到，之前所有测试都是空库所以没测出来）：
+     *
+     * 会话日志的首行**不一定是 checkpoint** —— checkpoint 是「一轮收尾」才写的，所以一个刚建好、
+     * 第一轮还没跑完（或被打断）的房间，首行就是 `turn.start`。老的校验把这种合法文件判成损坏，
+     * 于是真库迁移**全部成功之后**被整库回滚，页面报「会话校验失败」。
+     */
+    it('会话首行是 turn.start（第一轮未收尾）时，不能被判成损坏', () => {
+        const dir = tmpRoot();
+        const file = join(dir, 'diy2.db');
+        const store = openStore(file);
+        // 制造一条待跑：删掉最近这条的记账（up 是幂等的，重跑安全）
+        store.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-primary-and-persona-ref'").run();
+        store.db.close();
+
+        // 真库里那种「新房间 + 第一轮没收尾」的会话文件
+        mkdirSync(join(dir, 'sessions'), { recursive: true });
+        writeFileSync(
+            join(dir, 'sessions', 'task-new__bot-task-new.jsonl'),
+            `${JSON.stringify({ type: 'turn.start', at: '2026-11-30T13:04:14.878+0800', turn: 1, turnId: 'turn-1' })}\n` +
+                `${JSON.stringify({
+                    type: 'append',
+                    at: '2026-11-30T13:04:14.889+0800',
+                    entries: [{ message: { role: 'user', content: '还没跑完的一轮' }, origin: 'public', turn: 1 }],
+                })}\n`,
+            'utf8',
+        );
+
+        const lines: string[] = [];
+        const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown): boolean => {
+            lines.push(String(chunk));
+            return true;
+        });
+        try {
+            runMigrationWorker(file);
+        } finally {
+            spy.mockRestore();
+        }
+
+        const events = lines
+            .filter((line) => line.startsWith('@@'))
+            .map((line) => JSON.parse(line.slice(2)) as Record<string, unknown>);
+        const summary = events.find((event) => event['kind'] === 'summary') as Record<string, unknown> | undefined;
+
+        // 关键判据：没有回滚、退出码 0，且校验认得这份文件
+        expect(events.some((event) => event['kind'] === 'error')).toBe(false);
+        expect(process.exitCode ?? 0).toBe(0);
+        expect(String(summary?.['sessionCheck'])).toContain('1 份 .jsonl 首行可读');
+        // 会话文件没被动过（迁移只改库，不重写会话）
+        expect(
+            JSON.parse(readFileSync(join(dir, 'sessions', 'task-new__bot-task-new.jsonl'), 'utf8').split('\n', 1)[0]!)
+                .type,
+        ).toBe('turn.start');
     });
 
     it('迁移失败时置 exitCode=1 并报 error（页面不能停在「迁移中」）', () => {
@@ -175,7 +235,7 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
             .map((line) => JSON.parse(line.slice(2)) as Record<string, unknown>);
         const summary = events.find((event) => event['kind'] === 'summary') as Record<string, unknown>;
         expect(String(summary['sessionCheck'])).toContain('1 份 .jsonl');
-        expect(String(summary['backup'])).toContain('.bak-migrate-');
+        expect(String(summary['backup'])).toContain(join('migration', 'run'));
 
         const db = new DatabaseSync(file, { readOnly: true });
         try {
@@ -184,12 +244,13 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
             db.close();
         }
         const sessions = readdirSync(join(dir, 'sessions'));
-        expect(sessions).toContain('room_1__bot_1.jsonl');
+        expect(sessions).toContain('bot_1.jsonl'); // 2026-11-30 起会话按 bot 一个文件
         expect(sessions).not.toContain('room_1__bot_1.json');
 
         // 备份目录里必须有 sessions（否则失败回滚只能救 DB，救不了正文）
-        const backupDir = readdirSync(dir).find((name) => name.includes('.bak-migrate-'))!;
-        expect(existsSync(join(dir, backupDir, 'sessions', 'room_1__bot_1.json'))).toBe(true);
+        const batchRoot = join(dir, 'migration', 'run');
+        const backupDir = readdirSync(batchRoot)[0]!;
+        expect(existsSync(join(batchRoot, backupDir, 'sessions', 'room_1__bot_1.json'))).toBe(true);
     });
 
     it('会话迁移失败 ⇒ 自动回滚 DB 与 sessions（页面拿到 rolledBack）', () => {

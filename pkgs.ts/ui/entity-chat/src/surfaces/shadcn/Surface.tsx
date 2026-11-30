@@ -17,7 +17,6 @@
 // 会与 option 语义打架；这里手写是为了可访问性，不是因为组件层不够用。
 
 import {
-    AlertTriangle,
     Hourglass,
     Loader2,
     Paperclip,
@@ -41,10 +40,9 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
+import type { ErrorFacts } from '@diy-agent/chat-core';
 
 import {
-    Alert,
-    AlertDescription,
     Bubble,
     BubbleContent,
     Button,
@@ -77,6 +75,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { AskCard } from '../../components/AskCard';
+import { AuthorName } from '../../components/AuthorName';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
@@ -87,6 +86,7 @@ import { flashAskCardWhenRendered, registerAskJumper } from '../../askJump';
 import { openLinkInNewWindow } from '../../links';
 import { formatAtAbsolute, formatClock } from '../../model';
 import { ErrorBar } from '../../components/ErrorBar';
+import { ErrorCard } from '../../components/ErrorCard';
 import { CompactCutBar } from '../../components/CompactCutBar';
 import { JobCard } from '../../components/JobCard';
 import { Markdown } from '../../components/Markdown';
@@ -190,8 +190,11 @@ function outputOf(result: unknown): { label: string; text: string; failed: boole
 }
 
 /**
- * 正文落在库外的输出：用头尾预览画，标题写清「有多长、在哪」——
+ * 正文落在库外的输出：用头尾预览画，标题写清「有多长」——
  * 不把 31MB 拉进浏览器，也不让用户以为「没输出」（2026-11-28）。
+ *
+ * 路径不进标题（人排障要的是**能看**，不是能复制一个相对路径）：
+ * 点开 `GET /api/tool-output?call=<itemId>` 就是全文（2026-11-30）。
  */
 function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: string; failed: boolean } | undefined {
     if (output === undefined) return undefined;
@@ -203,7 +206,7 @@ function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: 
         output.preview.tail === ''
             ? output.preview.head
             : `${output.preview.head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
-    return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行 · 全文在 ${output.ref}`, text, failed: false };
+    return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行`, text, failed: false };
 }
 
 function stringify(value: unknown): string {
@@ -335,17 +338,23 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                         <CodeBlock size="sm" variant={failed || output.failed ? 'destructive' : 'default'}>
                             <CodeBlockHeader>
                                 <CodeBlockTitle>{output.label}</CodeBlockTitle>
-                                {/* 正文在库外时给一个直取原文的入口：31MB 不往 React state 里拉，
+                                {/* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
                                     交给浏览器原生处理（端点支持 Range）。用 <a target=_blank> 而不是
-                                    fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。 */}
-                                {tool.output !== undefined && (
+                                    fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。
+
+                                    条件不能只看 `tool.output`（= 正文在库外）：120 字 ~ 64KB 的中等输出
+                                    既没外置、又被 history 裁掉，以前就**没有入口**能看全文 ——
+                                    人核对不了 bot 当时看到了什么（账本 tool-fulltext，2026-11-30）。
+                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */}
+                                {(tool.output !== undefined || tool.result !== undefined) && (
                                     <a
                                         className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
                                         href={`/api/tool-output?call=${encodeURIComponent(tool.id)}`}
                                         target="_blank"
                                         rel="noreferrer"
+                                        {...(tool.output === undefined ? {} : { title: tool.output.ref })}
                                     >
-                                        查看完整输出
+                                        查看全文
                                     </a>
                                 )}
                             </CodeBlockHeader>
@@ -365,13 +374,9 @@ function written(verb: string, name: string, target: string | undefined): string
     return target === undefined ? `${verb} ${name}` : `${verb} ${name} ${target}`;
 }
 
-function ErrorBox({ text }: { text: string }) {
-    return (
-        <Alert variant="destructive" className="my-1.5 px-3 py-2 text-xs">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <AlertDescription className="min-w-0 break-words text-xs">{text}</AlertDescription>
-        </Alert>
-    );
+/** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
+function ErrorBox({ text, facts }: { text: string; facts?: ErrorFacts }) {
+    return <ErrorCard message={text} facts={facts} />;
 }
 
 /** 一个 assistant 条目内部的块（正文 / 工具组 / 提问卡 / 失败） */
@@ -381,7 +386,8 @@ function RunsView({ runs, roomId, live }: { runs: Run[]; roomId: string; live?: 
     return (
         <>
             {displayOf(runs).map((block, index) => {
-                if (block.kind === 'error') return <ErrorBox key={`e${index}`} text={block.message} />;
+                if (block.kind === 'error')
+                    return <ErrorBox key={`e${index}`} text={block.message} facts={block.facts} />;
                 if (block.kind === 'ask')
                     return (
                         <AskCard
@@ -441,9 +447,7 @@ function EntryView({
                 <div className="min-w-0 flex-1">
                     {entry.author !== undefined && (
                         <div className="mb-1 flex items-center gap-2 text-xs">
-                            <span className="font-medium" style={{ color: entry.author.color }}>
-                                {entry.author.name}
-                            </span>
+                            <AuthorName author={entry.author} />
                             <span className="text-muted-foreground">{entry.author.role}</span>
                         </div>
                     )}
@@ -555,6 +559,18 @@ function EntryView({
                     </MessageHeader>
                 )}
                 <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} />
+                {entry.stopNote !== undefined && (
+                    // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
+                    // 就贴在发言下面一行（微信「发送失败」那种位置感）。详情（对上游的影响）放 title。
+                    <div
+                        className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
+                        title={entry.stopNote.text}
+                    >
+                        <Square className="size-3 shrink-0" />
+                        <span>已按你的停止中止</span>
+                        <Time at={entry.stopNote.at} />
+                    </div>
+                )}
                 {/* 轮次最下面一行：运行中「正在调用 bash… 44s / 已用 2m44s」，结束换成结算
                     （`EndFooterLine` 的「这一轮是怎么停的」已并进 TurnFooter 的 settle 标签，
                     见 `chat-core/end-footer` 的 `endFooterOf`） */}
@@ -728,7 +744,9 @@ function Composer({
     const botProfiles = useBotProfiles();
     const room = rooms.find((item) => item.id === roomId);
     const modelKeyOfRoom =
-        botProfiles.find((profile) => profile.id === room?.members[0]?.botId)?.modelKey ?? '';
+        // 成员可能是实例 id（`bot-<领域>`）：优先用它带的 profileId，老库没有就退回 botId
+        botProfiles.find((profile) => profile.id === (room?.members[0]?.profileId ?? room?.members[0]?.botId))
+            ?.modelKey ?? '';
     const noVision = attachments.items.length > 0 && !acceptsImages(providers, modelKeyOfRoom);
 
     /**

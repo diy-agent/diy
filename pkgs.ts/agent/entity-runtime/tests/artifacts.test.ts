@@ -99,6 +99,38 @@ describe('落库 + 归属', () => {
         expect(rows[0]?.unitId).toBe('need-1');
     });
 
+    it('外置条目（没有 result，只有 output.preview）也能认产物', () => {
+        // 2026-11-30 起 >120 字的工具结果直接外置，条目里没有 result ——
+        // 不拿 preview 兑底的话，`lab` 打印的地址就再也不会被认成产物。
+        const store = openStore(':memory:');
+        store.saveTask(task('task-out'));
+        store.appendItem('task-out', {
+            id: 'u-tool',
+            seq: 0,
+            order: 1,
+            turn: 1,
+            turnId: 'turn-out',
+            at: 1_700_000_000_000,
+            status: 'done',
+            author: { id: 'bot:b', name: 'bot', color: '#000', role: 'bot' },
+            type: 'tool',
+            data: {
+                name: 'lab',
+                state: 'ok',
+                output: {
+                    ref: 'runs/tool/2026-11-30/task-out/call_1.txt',
+                    bytes: 40_000,
+                    lines: 900,
+                    truncated: true,
+                    preview: { head: '起好了 http://127.0.0.1:58062/room/x', tail: '最后一行' },
+                },
+            },
+        } as never);
+
+        const rows = store.listArtifacts('task-out');
+        expect(rows.map((row) => row.url)).toEqual(['http://127.0.0.1:58062/room/x']);
+    });
+
     it('没有正在做的需求时归房间级（unit_id 空串），而不是随便挂一条', () => {
         const store = openStore(':memory:');
         store.saveTask(task('task-b'));

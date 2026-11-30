@@ -13,9 +13,11 @@ describe('friendlyError', () => {
         expect(friendlyError(error)).toContain('检查网络');
     });
 
-    it('DNS / 连接被拒', () => {
-        expect(friendlyError(new Error('fetch failed'))).toContain('网络请求失败');
-        expect(friendlyError(new Error('getaddrinfo ENOTFOUND api.example.com'))).toContain('网络请求失败');
+    it('DNS / 连接被拒 / 请求没送达', () => {
+        expect(friendlyError(new Error('fetch failed'))).toContain('没能送达');
+        expect(friendlyError(new Error('getaddrinfo ENOTFOUND api.example.com'))).toContain('没能送达');
+        // `EPIPE` 以前落到兵底分支，把英文原句原样刷给用户（`build prod` 一样不拦）
+        expect(friendlyError(new Error('Cannot connect to API: write EPIPE'))).toContain('没能送达');
     });
 
     it('key 无效与限流', () => {

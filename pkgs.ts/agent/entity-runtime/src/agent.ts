@@ -16,10 +16,14 @@ import {
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import { z } from 'zod';
 
-import { friendlyError, isContextOverflow } from './errors';
+import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
-import { maxOutputTokensOf, modelOf } from './providers';
+import { captureCase } from './case-capture';
+import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf } from './providers';
+import type { ErrorFacts } from '@diy-agent/protocol';
+
+import type { LlmTiming, TimingSink } from './llm-timing';
 import { StallWatchdog, stallMessage, stallTimeoutsFromEnv, type StallInfo } from './stall-watchdog';
 import type { AgentEvent, Bot } from './types';
 
@@ -88,7 +92,12 @@ export interface RunOptions {
      * 不要拿它当上下文水位：40 步 × 20 万会把「20 万上下文」报成 800 万，
      * 压缩判据会因此误触发（2026-11-28 实证：turn=102 一启动就压）。
      */
-    onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
+    onUsage?: (usage: {
+        inputTokens: number;
+        outputTokens: number;
+        cacheReadTokens?: number;
+        cacheWriteTokens?: number;
+    }) => void;
     /**
      * 本轮**结束时的上下文占用**（最后一步的 inputTokens）—— 压缩水位的唯一来源。
      *
@@ -145,10 +154,27 @@ const defaultTools = {
 };
 
 /**
+ * 产品级的「输出约定」—— 所有 bot 都带，用户改 persona 也覆盖不掉。
+ *
+ * 为什么要从知识库提到代码里：`rule/deliver#address-form` 早就写了「地址别裹进 `**` / 反引号 /
+ * 中文括号」，但它躺在设备知识库里，**要 bot 主动去查才知道** —— 2026-11-30 实测就漏了，
+ * 结果是用户点开链接是 `about:blank#blocked`。凡是「每个 bot 每轮都必须守」的规矩，
+ * 不能依赖主动查询；`instructionsOf()` 是唯一每个 bot 每轮都经过的地方。
+ *
+ * 只写**形式**，不写语气（语气归 persona）：三条，够短，进得起缓存前缀。
+ */
+export const OUTPUT_CONVENTIONS = [
+    '输出约定（产品级；与上面的风格冲突时以这里为准）：',
+    '· 给地址：裸 URL 单独一行；不要用 **、反引号、中文括号包住（那样点不开）。',
+    '· 代码 / 命令 / 文件路径用反引号；仓库内文件给相对路径，不贴绝对路径。',
+    '· 服务地址后面补一句用途与怎么停。',
+].join('\n');
+
+/**
  * system 的唯一拼装点（纯函数，便于单测）。
  *
- * 顺序：身份 → persona → 规则上下文 → 工具提示。空段跳过 —— 没有 `systemContext`
- * 时输出与旧版逐字一致（现有测试与已缓存前缀都不受影响）。
+ * 顺序：身份 → persona → 规则上下文 → 工具提示 → **产品级输出约定**。
+ * 空段跳过（约定段固定非空）。约定放最后：它声明了「冲突时以这里为准」，位置在后才像"最后拍板"。
  */
 export function instructionsOf(opts: {
     botName: string;
@@ -161,6 +187,7 @@ export function instructionsOf(opts: {
         opts.persona,
         opts.systemContext ?? '',
         opts.toolsHint ?? '回答简洁；需要时间时调用 get_time 工具。',
+        OUTPUT_CONVENTIONS,
     ]
         .filter((part) => part !== '')
         .join('\n');
@@ -196,6 +223,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      */
     const stall = new AbortController();
     let stallInfo: StallInfo | undefined;
+    /**
+     * 停摆那一刻「本次调用吐没吐过字」的快照。
+     *
+     * 必须在 onStall 里立刻记下来：abort 之后 ai-sdk 还会吐一个 `abort` part，
+     * 主循环会把它当「非结构性 part」处理 —— 等收尾时再读 `emittedInCall` 会读成 true，
+     * 于是「一个字都没发出去的停摆」变成不可重试（2026-11-30 实测踩到）。
+     */
+    let emittedAtStall: boolean | undefined;
     const forwardAbort = (): void => stall.abort();
     if (options.signal.aborted) stall.abort();
     else options.signal.addEventListener('abort', forwardAbort, { once: true });
@@ -204,6 +239,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         ...(options.unboundedTools === undefined ? {} : { unboundedTools: options.unboundedTools }),
         onStall: (info) => {
             stallInfo = info;
+            emittedAtStall = emittedInCall;
             stall.abort();
         },
     });
@@ -229,9 +265,39 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
 
     // 当前生效的模型键：prepareStep 每步读一次 `getModelKey`，变了就换模型实例
     let currentModelKey = options.modelKey;
+    /**
+     * 每次模型请求的四个时刻，落进日志（`~/.diy2/log/app/<day>.log` 的 `LLM 请求四时刻` 一行）。
+     *
+     * 为什么在这里而不在 provider 包里：只有这一层知道**这一轮是谁**（turnId）。
+     * 为什么要它：没有这四个数，「首包静默 96s」只能靠仓库外面手搓探针量 —— 修完也没法证明有效。
+     */
+    /** 最后一次模型请求的四时刻（失败留档要带它；没发出去就没有） */
+    let lastTiming: LlmTiming | undefined;
+    const timingSink: TimingSink = (timing) => {
+        lastTiming = timing;
+        agentLog.emit({
+            severityNumber: SeverityNumber.INFO,
+            body: 'LLM 请求四时刻',
+            attributes: {
+                turnId,
+                botId: options.bot.id,
+                // 空 key = 用数据根的缺省模型：日志里要记**解析后的**那个，否则对不上「哪个模型慢」
+                modelKey: effectiveModelKeyOf(currentModelKey),
+                url: timing.url,
+                at: timing.at,
+                headersMs: timing.headersMs,
+                totalMs: timing.totalMs,
+                bytes: timing.bytes,
+                outcome: timing.outcome,
+                ...(timing.firstChunkMs === undefined ? {} : { firstChunkMs: timing.firstChunkMs }),
+                ...(timing.status === undefined ? {} : { status: timing.status }),
+                ...(timing.code === undefined ? {} : { code: timing.code }),
+            },
+        });
+    };
     const resolveModel =
         options.resolveModel ??
-        ((key: string) => modelOf(key, { sessionId: options.sessionId ?? turnId }));
+        ((key: string) => modelOf(key, { sessionId: options.sessionId ?? turnId, onTiming: timingSink }));
     const result = streamText({
         model: options.model ?? resolveModel(currentModelKey),
         abortSignal: stall.signal,
@@ -286,6 +352,17 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
          * 几百行，而且没进日志文件（重启即失）。接过来只记一行：可读话术 + 状态码，
          * 原始错误的类型 / 消息 / 栈交给日志装配落 jsonl。
          */
+        /**
+         * 每次模型调用（含重试）开始：**重新回到「等首包」并清空「本次调用吐没吐字」**。
+         *
+         * 为什么必须在每次调用而不仅每轮：`watchdog.start()` 一轮只有一次，之后 `touch()`
+         * 永远 arm('stream', idleMs=60s)。多步轮次的第 N 步（任务类房间几乎每步都调工具）
+         * 同样要排队 / 冷启，那段静默会被当成「块间静默」判死 —— 2026-11-30 高频「失联」的根因。
+         */
+        onLanguageModelCallStart: () => {
+            emittedInCall = false;
+            watchdog.beginFirst();
+        },
         onError: ({ error }) => {
             agentLog.emit({
                 severityNumber: SeverityNumber.WARN,
@@ -321,6 +398,22 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         },
     });
 
+    /**
+     * 这些 part 是 ai-sdk **自己造**的边界，不代表上游吐了数据 —— 它们不该让看门狗以为「有进展」。
+     * 名单来自 `TextStreamPart` 的边界类型；新增类型时若不在这里，宁可当作「有数据」（旧的保守行为）。
+     */
+    const STRUCTURAL_PARTS: ReadonlySet<string> = new Set([
+        'start',
+        'start-step',
+        'stream-start',
+        'text-start',
+        'text-end',
+        'reasoning-start',
+        'reasoning-end',
+        'tool-input-start',
+        'tool-input-end',
+    ]);
+
     /** 收尾事实：截断 / 工具悬空 / 正常说完，全靠这三个值分辨（见 docs 里的 `##429`） */
     let finishReason = 'unknown';
     let steps = 0;
@@ -331,13 +424,33 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let lastStepUsage: LanguageModelUsage | undefined;
     /** 是否撞到步数上限（只在「还想继续调工具」时改写收尾原因，见循环后那段） */
     let hitStepCap = false;
+    /**
+     * **本次模型调用**有没有吐出过东西（文本 / 推理 / 工具调用）。
+     *
+     * 与 `stall` 一起带给 session：停摆重试的安全性只取决于「这次请求有没有产出」——
+     * 用整轮级的标记会把「第 1 步已经说过话」当成「第 2 步也不能重试」，于是多步轮次
+     * 一停摆就整轮作废。每次 `onLanguageModelCallStart` 清零。
+     */
+    let emittedInCall = false;
 
     try {
         for await (const part of result.stream) {
             // 有数据 = 上游还活着；工具调用之后的等待算「工具在执行」而不是「上游在挂」
             // （`ask` 等用户多久都行 —— 它在豁免名单里；其余工具受 `toolMs` 兑底，见 ##560）
-            if (part.type === 'tool-call') watchdog.toolStart(part.toolName);
-            else watchdog.touch();
+            //
+            // ⚠ **结构性 part 不算「有数据」**（2026-11-30 实测踩到）：ai-sdk 在拿到响应头之前就会
+            // 先吐 `start` / `start-step` / `*-start` 这类**自己造**的边界 part。以前一律 touch()，
+            // 于是「首包还没来」被记成了「块之间静默」—— `phase` 从 `first` 翻成 `stream`，
+            // 首包停摆重试（只认 `first`）永远不触发，只能按流中停摆判死。
+            // 判据：带载荷的（delta / tool-call / 工具结果 / 收尾）才算上游真的动了。
+            if (part.type === 'tool-call') {
+                watchdog.toolStart(part.toolName);
+                emittedInCall = true;
+            } else if (!STRUCTURAL_PARTS.has(part.type)) {
+                watchdog.touch();
+                // 收尾 / 步边界也算「这次调用有过动静」：宁可**不**重试，也不重复输出
+                emittedInCall = true;
+            }
             switch (part.type) {
                 case 'finish-step':
                     steps += 1;
@@ -398,6 +511,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     break;
                 case 'error': {
                     const failure = (part as { error?: unknown }).error;
+                    captureFailedTurn({
+                        turnId,
+                        modelKey: effectiveModelKeyOf(currentModelKey),
+                        facts: errorFactsOf(failure),
+                        ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+                    });
                     yield {
                         seq: ++seq,
                         type: 'run.failed',
@@ -405,6 +524,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         message: friendlyError(failure),
                         // 超窗是**可自愈**的事实，交给 session 去压缩重试（话术骗不了它）
                         ...(isContextOverflow(failure) ? { overflow: true as const } : {}),
+                        // 请求没送达（EPIPE 一类）：模型一个字没生成 ⇒ 可以安全重发
+                        ...(isTransportFailure(failure) ? { transport: true as const } : {}),
+                        // 机器可读的失败事实（界面据此渲错误卡：code / 归因 / 可重试 / 原始错误）
+                        facts: errorFactsOf(failure),
                     };
                     return;
                 }
@@ -420,15 +543,36 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         if (stallInfo !== undefined && !options.signal.aborted) {
             // `stall` 把「卡在哪个时段 / 等了多久」带给上层：收尾判据靠它把这一轮落成
             // `stalled` 而不是一般 `error`（杀它的这一层不说是哪个，上层就只剩猜测）
-            yield { seq: ++seq, type: 'run.failed', turnId, message: stallMessage(stallInfo), stall: stallInfo };
+            captureFailedTurn({
+                turnId,
+                modelKey: effectiveModelKeyOf(currentModelKey),
+                facts: stallFactsOf(stallInfo),
+                ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+            });
+            yield {
+                seq: ++seq,
+                type: 'run.failed',
+                turnId,
+                message: stallMessage(stallInfo),
+                stall: { ...stallInfo, emittedInCall: emittedAtStall ?? false },
+                facts: stallFactsOf(stallInfo),
+            };
             return;
         }
+        captureFailedTurn({
+            turnId,
+            modelKey: effectiveModelKeyOf(currentModelKey),
+            facts: errorFactsOf(error),
+            ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+        });
         yield {
             seq: ++seq,
             type: 'run.failed',
             turnId,
             message: friendlyError(error),
             ...(isContextOverflow(error) ? { overflow: true as const } : {}),
+            ...(isTransportFailure(error) ? { transport: true as const } : {}),
+            facts: errorFactsOf(error),
         };
         return;
     } finally {
@@ -439,13 +583,26 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 流在正常路径上结束（被 abort 时 ai-sdk 可能给一个 `abort` part 而不是抛）：
     // 停摆仍要算失败 —— 不能因为“循环退出了”就把它当正常收尾
     if (stallInfo !== undefined && !options.signal.aborted) {
-        yield { seq: ++seq, type: 'run.failed', turnId, message: stallMessage(stallInfo), stall: stallInfo };
+        captureFailedTurn({
+            turnId,
+            modelKey: effectiveModelKeyOf(currentModelKey),
+            facts: stallFactsOf(stallInfo),
+            ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+        });
+        yield {
+            seq: ++seq,
+            type: 'run.failed',
+            turnId,
+            message: stallMessage(stallInfo),
+            stall: { ...stallInfo, emittedInCall: emittedAtStall ?? false },
+            facts: stallFactsOf(stallInfo),
+        };
         return;
     }
 
     try {
         const usage = await result.totalUsage;
-        options.onUsage?.({ inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0 });
+        options.onUsage?.(tokenUsageOf(usage));
     } catch {
         // 用量拿不到不影响这一轮
     }
@@ -467,9 +624,71 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
 }
 
 /**
+ * AI SDK 的 `LanguageModelUsage` → 本包的用量口径（**只带真有的桶**）。
+ *
+ * 为什么缓存两桶要单独取：`inputTokens` 是**总输入**（含缓存命中与缓存写入），而命中价
+ * 与写入价跟普通输入不是一个量级（DeepSeek 命中约 1/10）—— 只拿总输入算不出钱。
+ *
+ * 缺省就不带（不是补 0）：上游不报缓存（openai-compatible 系常见）时补 0 会让计价侧
+ * 把「零命中」当事实、按全价收，那是静默高估；缺字段才能让下游知道「这一桶不可测」。
+ */
+function tokenUsageOf(usage: LanguageModelUsage): {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+} {
+    const read = usage.inputTokenDetails?.cacheReadTokens;
+    const write = usage.inputTokenDetails?.cacheWriteTokens;
+    return {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        ...(read === undefined || read === null ? {} : { cacheReadTokens: read }),
+        ...(write === undefined || write === null ? {} : { cacheWriteTokens: write }),
+    };
+}
+
+/**
  * HTTP 状态码：`APICallError` 自己带；`RetryError` 包在外面（`lastError`）。
  * 不重试之后其实只剩前一种，但 SDK 换版本时这层不该脆。
  */
+/**
+ * 停摆的事实：它不是「上游给了一个错误」，而是**我们的看门狗判的超时**。
+ * 所以 `origin` 记 `network`（是链路上没数据），`retryable` 记 true（首包/流中停摆都值得重发一次）。
+ */
+/**
+ * 出事那一轮留成一份 case（`<home>/cases/<code>/<turnId>.json`）。
+ *
+ * 只在这里调（失败路径），**成功的轮次一个字节都不写**；写入失败也不影响这一轮
+ * （`captureCase` 永不抛）。为什么要它：线上撞到的长尾/断流事后拿不回响应字节 ——
+ * 产品以前只有日志一行四时刻和错误卡一句话。
+ */
+function captureFailedTurn(input: {
+    turnId: string;
+    modelKey: string;
+    facts: ErrorFacts;
+    timing?: LlmTiming;
+    producedChars?: number;
+}): void {
+    captureCase(modelHome(), {
+        at: Date.now(),
+        turnId: input.turnId,
+        modelKey: input.modelKey,
+        facts: input.facts,
+        ...(input.timing === undefined ? {} : { timing: input.timing }),
+        ...(input.producedChars === undefined ? {} : { producedChars: input.producedChars }),
+    });
+}
+
+function stallFactsOf(info: StallInfo): ErrorFacts {
+    return {
+        code: `timeout/${info.phase === 'first' ? 'first-byte' : info.phase}`,
+        origin: 'network',
+        retryable: true,
+        raw: { message: stallMessage(info) },
+    };
+}
+
 function statusOf(error: unknown): number | undefined {
     const seen = new Set<unknown>();
     let cur: unknown = error;

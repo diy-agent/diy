@@ -21,7 +21,7 @@ import { join } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
 
-import { effectiveModelOf, effectivePersonaOf, mentionsOf, primaryMemberOf } from '@diy-agent/protocol';
+import { answeringMemberOf, effectiveModelOf, effectivePersonaOf, mentionsOf } from '@diy-agent/protocol';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -39,7 +39,7 @@ import { buildRoomTools, type AdoptImage, type RunCodeHost } from './tools/index
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from './units';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
-import { createOutputStore } from './output-store';
+import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
 import type { CompactEvent } from './compaction';
 import {
@@ -225,7 +225,10 @@ export class RoomActor {
 
     constructor(private readonly deps: RoomActorDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
-        this.output = deps.home === undefined ? undefined : createOutputStore({ dataRoot: deps.home });
+        this.output =
+            deps.home === undefined
+                ? undefined
+                : createOutputStore({ dataRoot: deps.home, minChars: TOOL_RESULT_OFFLOAD_CHARS });
         this.readAttachment = deps.readAttachment ?? defaultAttachmentReader(deps.home);
         const blobs = deps.home === undefined ? undefined : createBlobStore({ root: join(deps.home, 'blobs') });
         this.adoptImage =
@@ -327,7 +330,11 @@ export class RoomActor {
                 // 归属记在 data.botId（turnId 是房间级的，@all 时认不出是谁）
                 data: {
                     text: `${bot.name} 的上一轮没跑完（进程中断），结论可能不完整`,
+                    // kind 仍是 'interrupted'（撤销路径 `deleteInterruptedFacts` 与部分索引都认它），
+                    // 但带 `reason: 'crashed'`：**进程中断算失败**，与「人按的停」分开判
+                    // （2026-11-30 用户：出错就该是出错的状态）。改 kind 会动索引与撤销 SQL，不值当。
                     kind: 'interrupted',
+                    reason: 'crashed',
                     botId: open.botId,
                 },
             };
@@ -360,7 +367,7 @@ export class RoomActor {
     }
 
     primary(): Bot | undefined {
-        const member = primaryMemberOf(this.deps.spec);
+        const member = answeringMemberOf(this.deps.spec);
         return member === undefined ? undefined : this.member(member.botId);
     }
 
@@ -533,10 +540,10 @@ export class RoomActor {
             // 投递仍是 pending。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
             // 绝不再拿同一句重跑一遍（否则时间线会出现第二个回答）。
             if (delivery.turnId !== undefined) {
-                const closed = this.deps.store.sessionJournal(this.id, bot.id).load()?.closedTurnId;
+                const closed = this.deps.store.sessionJournal(bot.id).load()?.closedTurnId;
                 if (closed === delivery.turnId) {
                     // 轮已经收尾：只把投递收口 + 销掉「开了没收尾」标记。
-                    // turn_facts 可能没来得及写，但至少别留下一个永远「未收尾」的轮。
+                    // turn_settlements 可能没来得及写，但至少别留下一个永远「未收尾」的轮。
                     // 状态用 `delivered`（旧模型这里是 `done + note='turn-closed'`，
                     // 2026-11-28 起状态自己说结局，没有 note 这一维了）。
                     this.deps.store.setDelivery({
@@ -695,8 +702,8 @@ export class RoomActor {
      * 与 `runningTurns` 分工：那个回答「现在谁在跑、什么时候开始的」，
      * 这个回答「跑过的每一轮花了多久 / 多少 token / 几步」—— 刷新后结算行靠它。
      */
-    turnFacts(): ReturnType<typeof this.deps.store.turnFacts> {
-        return this.deps.store.turnFacts(this.id);
+    turnSettlements(): ReturnType<typeof this.deps.store.turnSettlements> {
+        return this.deps.store.turnSettlements(this.id);
     }
 
     /** 用户的回答（整批一次提交）；返回结局（命中 / 已失效 / 答不全） */
@@ -1184,7 +1191,7 @@ export class RoomActor {
             return session;
         }
 
-        const journal = this.deps.store.sessionJournal(this.id, bot.id);
+        const journal = this.deps.store.sessionJournal(bot.id);
         // 唯一真源：`.jsonl` 增量日志（旧 `session_state` / `.json` 已在 openStore 时迁完并退役）。
         const saved = journal.load();
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
@@ -1307,19 +1314,23 @@ export class RoomActor {
                     ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
                     ...(result.endedAt === undefined ? {} : { endedAt: result.endedAt }),
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
+                    ...(result.cost === undefined ? {} : { cost: result.cost }),
+                    ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
                 });
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
                 // `endedAt` 理论上一定有（session 在 finally 里补）；真没有就用现在 + 让
                 // `startedAt` 缺省 —— 宁可少一个数，不要拿假时刻冒充。
-                this.deps.store.saveTurnFact(this.id, {
+                this.deps.store.saveSettlement(this.id, {
                     botId: bot.id,
                     turnId: result.turnId,
                     turn: result.turn,
                     ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
                     endedAt: result.endedAt ?? Date.now(),
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
+                    ...(result.cost === undefined ? {} : { cost: result.cost }),
+                    ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),
                     reason: result.endReason,
                 });

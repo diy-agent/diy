@@ -23,7 +23,9 @@ import type {
     CatalogOptions,
     ModelCatalogCapabilities,
     ModelCatalogCost,
+    ModelCatalogCostTier,
     ModelCatalogEntry,
+    ModelCatalogRates,
     ModelCatalogReasoning,
     ModelInputModality,
     ProviderAccounts,
@@ -41,11 +43,26 @@ interface RawFilter {
     readonly exclude?: readonly string[];
 }
 
-interface RawCost {
+/** 四档基础单价（models.dev 的 snake_case 形态） */
+interface RawRates {
     readonly input?: number;
     readonly output?: number;
     readonly cache_read?: number;
     readonly cache_write?: number;
+}
+
+/**
+ * models.dev `cost` 的完整形态（实测 9 个键，见 types.ts 的字段对照）。
+ *
+ * 只解析我们知道含义的键；`tier.type` 目前只有 `context` 一种，其他类型直接丢
+ * （宁可少一个价，也不要按错的档位收钱）。
+ */
+interface RawCost extends RawRates {
+    readonly tiers?: readonly (RawRates & { readonly tier?: { readonly type?: string; readonly size?: number } })[];
+    readonly context_over_200k?: RawRates;
+    readonly input_audio?: number;
+    readonly output_audio?: number;
+    readonly reasoning?: number;
 }
 
 interface RawModelOverride {
@@ -258,6 +275,8 @@ export interface AvailableModel {
     readonly contextWindow?: number;
     readonly maxOutputTokens?: number;
     readonly cost?: ModelCatalogCost;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖；无价目时缺省 */
+    readonly costSource?: 'spec' | 'override';
     readonly reasoning?: ModelCatalogReasoning;
     /** 能力标记（视觉 / 工具 / 推理 / 附件 / 结构化输出）；缺省 = 上游没声明 */
     readonly capabilities?: ModelCatalogCapabilities;
@@ -538,7 +557,14 @@ function capabilitiesOf(pair: ModelPair): ModelCatalogCapabilities | undefined {
 function modelViewOf(pair: ModelPair): Omit<AvailableModel, "enabled"> {
     const contextWindow = pair.override?.limit?.context ?? pair.spec?.limit?.context;
     const maxOutput = pair.override?.limit?.output ?? pair.spec?.limit?.output;
+    // 覆盖优先（与 limit / capabilities 同一语义）；来源一起带出去，界面靠它区分「快照价」与「我改的」
     const cost = pair.override?.cost !== undefined ? costOf(pair.override.cost) : costOf(pair.spec?.cost);
+    const costSource =
+        pair.override?.cost !== undefined
+            ? ('override' as const)
+            : pair.spec?.cost !== undefined
+              ? ('spec' as const)
+              : undefined;
     const reasoning = reasoningOf(pair);
     const capabilities = capabilitiesOf(pair);
     return {
@@ -547,6 +573,7 @@ function modelViewOf(pair: ModelPair): Omit<AvailableModel, "enabled"> {
         ...(typeof contextWindow === "number" ? { contextWindow } : {}),
         ...(typeof maxOutput === "number" ? { maxOutputTokens: maxOutput } : {}),
         ...(cost === undefined ? {} : { cost }),
+        ...(costSource === undefined ? {} : { costSource }),
         ...(reasoning === undefined ? {} : { reasoning }),
         ...(capabilities === undefined ? {} : { capabilities }),
     };
@@ -579,6 +606,7 @@ function modelsOf(
             ...(view.contextWindow === undefined ? {} : { contextWindow: view.contextWindow }),
             ...(view.maxOutputTokens === undefined ? {} : { maxOutputTokens: view.maxOutputTokens }),
             ...(view.cost === undefined ? {} : { cost: view.cost }),
+            ...(view.costSource === undefined ? {} : { costSource: view.costSource }),
             ...(view.reasoning === undefined ? {} : { reasoning: view.reasoning }),
             ...(view.capabilities === undefined ? {} : { capabilities: view.capabilities }),
             ...(modalities === undefined ? {} : { input: modalities }),
@@ -637,13 +665,45 @@ export function effectiveMaxOutputTokens(
     return typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.floor(n) : Math.floor(Math.max(1, fallback));
 }
 
-function costOf(raw: RawCost | undefined): ModelCatalogCost | undefined {
+/** 四档基础价（input / output 缺任一项 = 这份价目不成立） */
+function ratesOf(raw: RawRates | undefined): ModelCatalogRates | undefined {
     if (raw === undefined || typeof raw.input !== 'number' || typeof raw.output !== 'number') return undefined;
     return {
         input: raw.input,
         output: raw.output,
         ...(typeof raw.cache_read === 'number' ? { cacheRead: raw.cache_read } : {}),
         ...(typeof raw.cache_write === 'number' ? { cacheWrite: raw.cache_write } : {}),
+    };
+}
+
+/**
+ * models.dev 的 `cost` → 目录价目（camelCase）。
+ *
+ * **每个键都要接住**：字段丢了不会报错，只会在某天想算阶梯价 / 推理价时发现“快照里明明有”。
+ * 计价用不用是另一回事（`costOf` 只用四档主价），数据层先不丢。
+ */
+function costOf(raw: RawCost | undefined): ModelCatalogCost | undefined {
+    if (raw === undefined) return undefined;
+    const base = ratesOf(raw);
+    if (base === undefined) return undefined;
+    const tiers = (raw.tiers ?? [])
+        .map((entry): ModelCatalogCostTier | undefined => {
+            const rates = ratesOf(entry);
+            const size = entry.tier?.size;
+            if (rates === undefined || typeof size !== 'number' || size <= 0) return undefined;
+            if (entry.tier?.type !== undefined && entry.tier.type !== 'context') return undefined;
+            return { ...rates, size };
+        })
+        .filter((tier): tier is ModelCatalogCostTier => tier !== undefined)
+        .sort((a, b) => a.size - b.size);
+    const over = ratesOf(raw.context_over_200k);
+    return {
+        ...base,
+        ...(tiers.length === 0 ? {} : { tiers }),
+        ...(over === undefined ? {} : { contextOver200k: over }),
+        ...(typeof raw.input_audio === 'number' ? { inputAudio: raw.input_audio } : {}),
+        ...(typeof raw.output_audio === 'number' ? { outputAudio: raw.output_audio } : {}),
+        ...(typeof raw.reasoning === 'number' ? { reasoning: raw.reasoning } : {}),
     };
 }
 

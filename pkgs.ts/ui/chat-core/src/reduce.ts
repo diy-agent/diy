@@ -3,7 +3,7 @@
 import { normalizeAskRequest } from '@diy-agent/protocol';
 
 import type { BotProgress } from './progress';
-import type { TurnFacts } from './timeline';
+import type { TurnSettlement } from './timeline';
 import type { AnsweredAsk, AskRequest, CompactionProgress, Delivery, Item, StreamEvent } from './types';
 
 export interface ConversationState {
@@ -37,7 +37,7 @@ export interface ConversationState {
      *
      * 会不会无限长大：每轮一条，与「这次连接里跑过多少轮」同阶；刷新即清。
      */
-    turns: Record<string, TurnFacts>;
+    turns: Record<string, TurnSettlement>;
     /**
      * 每个成员此刻的进展（`progress` 事件给的事实：在等谁 / 多久没动 / 有无心跳）。
      *
@@ -178,6 +178,8 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                         ...(event.startedAt === undefined ? {} : { startedAt: event.startedAt }),
                         ...(event.endedAt === undefined ? {} : { endedAt: event.endedAt }),
                         ...(event.usage === undefined ? {} : { usage: event.usage }),
+                        ...(event.cost === undefined ? {} : { cost: event.cost }),
+                        ...(event.pricing === undefined ? {} : { pricing: event.pricing }),
                         ...(event.toolCalls === undefined ? {} : { toolCalls: event.toolCalls }),
                         reason: event.reason,
                     },
@@ -237,15 +239,17 @@ export function fromSnapshot(snapshot: {
      * 不填这个的后果是：刷新后历史轮次没有 `endedAt` → `turnSettleOf` 返 undefined →
      * `TurnFooter` 整行不渲染（时长 / tokens / 步数全没）。
      */
-    turnFacts?: Array<{
+    turnSettlements?: Array<{
         botId: string;
         turnId: string;
         turn: number;
         startedAt?: number;
         endedAt: number;
-        usage?: TurnFacts['usage'];
+        usage?: TurnSettlement['usage'];
+        cost?: number;
+        pricing?: TurnSettlement['pricing'];
         toolCalls?: number;
-        reason?: TurnFacts['reason'];
+        reason?: TurnSettlement['reason'];
     }>;
     /** 这个房间一共多少条（分页提示用；缺省 = 老服务端 / 已全量） */
     totalItems?: number;
@@ -286,7 +290,7 @@ export function fromSnapshot(snapshot: {
         running: speaking.length > 0,
         speaking,
         // 刷新后 `turn.start` / `turn.end` 都丢了，所以 turns 有**两个**来源：
-        //   ① `turnFacts` —— 服务端落盘的每一轮的账（耗时 / tokens / 步数 / 怎么结束的）：
+        //   ① `turnSettlements` —— 服务端落盘的每一轮的账（耗时 / tokens / 步数 / 怎么结束的）：
         //      结算行靠它。**这就是 11-27 用户报「轮次下的时间 / 汇总 / token 都没了」的根因**：
         //      之前这里只填 ②，正常完成的轮次一条 notice 都不落（`endFooterOf(completed)`
         //      返 undefined），于是历史轮次整行空。
@@ -294,21 +298,23 @@ export function fromSnapshot(snapshot: {
         // 先后：② 覆盖 ①（在跑的轮若有旧账，以「现在这轮」为准）。
         turns: {
             ...Object.fromEntries(
-                (snapshot.turnFacts ?? []).map((fact) => [
+                (snapshot.turnSettlements ?? []).map((fact) => [
                     `${fact.turnId}\u0000${fact.botId}`,
                     {
                         ...(fact.startedAt === undefined ? {} : { startedAt: fact.startedAt }),
                         endedAt: fact.endedAt,
                         ...(fact.usage === undefined ? {} : { usage: fact.usage }),
+                        ...(fact.cost === undefined ? {} : { cost: fact.cost }),
+                        ...(fact.pricing === undefined ? {} : { pricing: fact.pricing }),
                         ...(fact.toolCalls === undefined ? {} : { toolCalls: fact.toolCalls }),
                         ...(fact.reason === undefined ? {} : { reason: fact.reason }),
-                    } satisfies TurnFacts,
+                    } satisfies TurnSettlement,
                 ]),
             ),
             ...Object.fromEntries(
                 (snapshot.runningTurns ?? []).map((turn) => [
                     `${turn.turnId}\u0000${turn.botId}`,
-                    { startedAt: turn.startedAt } satisfies TurnFacts,
+                    { startedAt: turn.startedAt } satisfies TurnSettlement,
                 ]),
             ),
         },
