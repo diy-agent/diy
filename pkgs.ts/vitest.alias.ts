@@ -32,7 +32,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/jobs': { dir: 'pkgs.ts/agent/jobs', entry: 'src/index.ts' },
     '@diy-agent/context': { dir: 'pkgs.ts/agent/context', entry: 'src/index.ts' },
     '@diy-agent/facts': { dir: 'pkgs.ts/core/facts', entry: 'src/index.ts' },
-    '@diy-agent/flow': { dir: 'pkgs.ts/flow', entry: 'src/index.ts' },
+    '@diy-agent/flow-backup': { dir: 'pkgs.ts/flow_backup', entry: 'src/index.ts' },
     '@diy-agent/llm-provider': { dir: 'pkgs.ts/model/provider', entry: 'src/index.ts' },
     '@diy-agent/persistence': { dir: 'pkgs.ts/core/persistence', entry: 'src/index.ts' },
     '@diy-agent/bot': { dir: 'pkgs.ts/agent/bot', entry: 'src/index.ts' },

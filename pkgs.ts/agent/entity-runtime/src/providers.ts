@@ -19,7 +19,8 @@ import { dirname, join } from 'node:path';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
-import { describeFault, parseFaultSpec, wrapFetchWithFaults } from './fault-inject';
+import { wrapFetchWithTiming, type TimingSink } from './llm-timing';
+
 import { openAiCompatibleSettingsFor } from '@diy-agent/llm-provider/strategies';
 import {
     availableProviders,
@@ -38,22 +39,6 @@ import type { LanguageModel } from 'ai';
 // 本机网络：IPv6 自动选择会挂（fetch/undici 连接超时），强制 IPv4
 setDefaultResultOrder('ipv4first');
 setDefaultAutoSelectFamily(false);
-
-/** 注入剧本只读一次、只告警一次（模型每步都会重建 provider，不能每次刷一行日志） */
-let faultAnnounced = false;
-function announceFaultOnce(env: NodeJS.ProcessEnv): void {
-    if (faultAnnounced) return;
-    faultAnnounced = true;
-    const raw = env['DIY2_FAULT'];
-    if (raw === undefined || raw.trim() === '') return;
-    const line = describeFault(parseFaultSpec(raw));
-    // 配了但认不出来：必须响亮 —— 否则你会以为在造故障，其实什么都没发生
-    console.warn(
-        line === undefined
-            ? `[fault-inject] DIY2_FAULT="${raw}" 认不出来（可用：epipe / headers-delay=120s / mid-stream-reset@5），当作没配`
-            : `[fault-inject] ${line} —— 这是排障开关，生产请去掉`,
-    );
-}
 
 export interface ParsedModelKey {
     account: string;
@@ -243,6 +228,13 @@ export interface ModelOptions {
     sessionId?: string;
     /** 注入的环境（测试用；缺省 `process.env`） */
     env?: NodeJS.ProcessEnv;
+    /**
+     * 每次模型请求的四个时刻（请求发出 → 响应头 → 首块 → 末块）。
+     *
+     * 由 agent 层挂上来：它知道这一轮是谁（turnId），provider 层只负责量。
+     * 不传 = 不量（测试 / 一次性调用不该被观测逻辑拖累）。
+     */
+    onTiming?: TimingSink;
 }
 
 /**
@@ -284,19 +276,15 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
         entry.baseURL,
         options.sessionId === undefined ? {} : { sessionId: options.sessionId },
     );
-    // 注入剧本从 env 读（`DIY2_FAULT=epipe` / `headers-delay=120s` / `mid-stream-reset@5`）；
-    // 认不出来就当作没配 —— 但把原值打出来，免得「以为打开了其实没打」。
-    const faultRaw = env['DIY2_FAULT'];
-    const fault = parseFaultSpec(faultRaw);
-    if (faultRaw !== undefined && faultRaw.trim() !== '') announceFaultOnce(env);
     const provider = createOpenAICompatible({
         name: key.provider,
         baseURL: entry.baseURL,
         apiKey,
         ...settings,
-        // 故障注入（只在 `DIY2_FAULT` 显式给了时生效；默认原样返回 globalThis.fetch）——
-        // lab 里主动造 EPIPE / 首包长尾 / 流中断，把「低频高损、修完复现不了」变成可验证。
-        ...(fault === undefined ? {} : { fetch: wrapFetchWithFaults(globalThis.fetch, fault) }),
+        // 四个时刻：不配就完全不挂（零开销、零行为差异）
+        ...(options.onTiming === undefined
+            ? {}
+            : { fetch: wrapFetchWithTiming(globalThis.fetch, options.onTiming) }),
     });
     return provider(key.model) as unknown as LanguageModel;
 }

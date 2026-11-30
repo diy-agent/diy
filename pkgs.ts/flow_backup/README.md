@@ -1,4 +1,4 @@
-# @diy-agent/flow
+# @diy-agent/flow-backup
 
 diy **工作流内核**：工作流定义 DSL + 泳道容器（单指针 / 打回）+ 插件槽 + 参数层（L2）+ guard 求值 + 转移执行器 + 轨迹折线投影。
 纯内核（仅依赖 `@diy-agent/talk` 的事件原语）：不认识文件系统、**不触外部世界**（插件副作用全在宿主给的函数体里）、
@@ -40,7 +40,7 @@ import {
     flowStateToJson,
     initialState,
     parseFlowState,
-} from '@diy-agent/flow';
+} from '@diy-agent/flow-backup';
 
 // 两个节点 + 一条打回边：泳道 ≡ 节点，打回不新建节点
 const wf = defineWorkflow({
@@ -328,7 +328,7 @@ createRuntime(wf, { registry, params });                      // ctx.params = �
 | `tests/examples.dev.test.ts` | 端到端复现 ##166 §14.3 的开发轨迹：**8 步 / 6 泳道 / 1 次打回**，逐步断言领域态与 `project` 重放相等                                                                                                                                                                            |
 
 ```ts
-import { createRegistry, createRuntime, initialState } from '@diy-agent/flow';
+import { createRegistry, createRuntime, initialState } from '@diy-agent/flow-backup';
 import { devWorkflow, type DevNodeId } from './examples/dev';
 import { registerDevPlugins } from './examples/dev.plugins';
 

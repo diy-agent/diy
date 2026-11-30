@@ -20,6 +20,7 @@ import { friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { maxOutputTokensOf, modelOf } from './providers';
+import type { TimingSink } from './llm-timing';
 import { StallWatchdog, stallMessage, stallTimeoutsFromEnv, type StallInfo } from './stall-watchdog';
 import type { AgentEvent, Bot } from './types';
 
@@ -234,9 +235,35 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
 
     // 当前生效的模型键：prepareStep 每步读一次 `getModelKey`，变了就换模型实例
     let currentModelKey = options.modelKey;
+    /**
+     * 每次模型请求的四个时刻，落进日志（`~/.diy2/log/app/<day>.log` 的 `LLM 请求四时刻` 一行）。
+     *
+     * 为什么在这里而不在 provider 包里：只有这一层知道**这一轮是谁**（turnId）。
+     * 为什么要它：没有这四个数，「首包静默 96s」只能靠仓库外面手搓探针量 —— 修完也没法证明有效。
+     */
+    const timingSink: TimingSink = (timing) => {
+        agentLog.emit({
+            severityNumber: SeverityNumber.INFO,
+            body: 'LLM 请求四时刻',
+            attributes: {
+                turnId,
+                botId: options.bot.id,
+                modelKey: currentModelKey,
+                url: timing.url,
+                at: timing.at,
+                headersMs: timing.headersMs,
+                totalMs: timing.totalMs,
+                bytes: timing.bytes,
+                outcome: timing.outcome,
+                ...(timing.firstChunkMs === undefined ? {} : { firstChunkMs: timing.firstChunkMs }),
+                ...(timing.status === undefined ? {} : { status: timing.status }),
+                ...(timing.code === undefined ? {} : { code: timing.code }),
+            },
+        });
+    };
     const resolveModel =
         options.resolveModel ??
-        ((key: string) => modelOf(key, { sessionId: options.sessionId ?? turnId }));
+        ((key: string) => modelOf(key, { sessionId: options.sessionId ?? turnId, onTiming: timingSink }));
     const result = streamText({
         model: options.model ?? resolveModel(currentModelKey),
         abortSignal: stall.signal,
@@ -326,6 +353,22 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         },
     });
 
+    /**
+     * 这些 part 是 ai-sdk **自己造**的边界，不代表上游吐了数据 —— 它们不该让看门狗以为「有进展」。
+     * 名单来自 `TextStreamPart` 的边界类型；新增类型时若不在这里，宁可当作「有数据」（旧的保守行为）。
+     */
+    const STRUCTURAL_PARTS: ReadonlySet<string> = new Set([
+        'start',
+        'start-step',
+        'stream-start',
+        'text-start',
+        'text-end',
+        'reasoning-start',
+        'reasoning-end',
+        'tool-input-start',
+        'tool-input-end',
+    ]);
+
     /** 收尾事实：截断 / 工具悬空 / 正常说完，全靠这三个值分辨（见 docs 里的 `##429`） */
     let finishReason = 'unknown';
     let steps = 0;
@@ -341,8 +384,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         for await (const part of result.stream) {
             // 有数据 = 上游还活着；工具调用之后的等待算「工具在执行」而不是「上游在挂」
             // （`ask` 等用户多久都行 —— 它在豁免名单里；其余工具受 `toolMs` 兑底，见 ##560）
+            //
+            // ⚠ **结构性 part 不算「有数据」**（2026-11-30 实测踩到）：ai-sdk 在拿到响应头之前就会
+            // 先吐 `start` / `start-step` / `*-start` 这类**自己造**的边界 part。以前一律 touch()，
+            // 于是「首包还没来」被记成了「块之间静默」—— `phase` 从 `first` 翻成 `stream`，
+            // 首包停摆重试（只认 `first`）永远不触发，只能按流中停摆判死。
+            // 判据：带载荷的（delta / tool-call / 工具结果 / 收尾）才算上游真的动了。
             if (part.type === 'tool-call') watchdog.toolStart(part.toolName);
-            else watchdog.touch();
+            else if (!STRUCTURAL_PARTS.has(part.type)) watchdog.touch();
             switch (part.type) {
                 case 'finish-step':
                     steps += 1;
