@@ -67,7 +67,6 @@ export interface RoleInput {
     instructions?: string;
     modelKey?: string | null;
     reasoningEffort?: string | null;
-    primary?: boolean;
 }
 
 /**

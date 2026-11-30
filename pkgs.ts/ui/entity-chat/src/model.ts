@@ -1,9 +1,9 @@
 // model.ts —— 类型从 chat-core 来；这里只留 UI 用的常量与再导出（避免两处定义漂移）。
 
-import { primaryBotOf, type Bot, type Room } from '@diy-agent/chat-core';
+import { answeringBotOf, type Bot, type Room } from '@diy-agent/chat-core';
 
 export type { Author, Bot, Delivery, Item, Room, TurnEndReason } from '@diy-agent/chat-core';
-export { botsOf, dirOf, primaryBotOf } from '@diy-agent/chat-core';
+export { botsOf, dirOf, answeringBotOf } from '@diy-agent/chat-core';
 
 export const DIR_SUGGESTIONS = ['~/git/diy/diy', '~/git/diy/diy-research', '~/git/cops', '~/git/sha'];
 
@@ -34,7 +34,7 @@ export function roomTitle(room: Room, bots?: Record<string, Bot>): string {
     // `desc` 是合并前老任务的一句话说描述 —— 老房间没 title 时它就是标题
     const own = text('title') || text('name') || text('desc');
     if (own !== '') return own;
-    const primary = bots === undefined ? undefined : primaryBotOf(room, bots);
+    const primary = bots === undefined ? undefined : answeringBotOf(room, bots);
     return primary?.name ?? room.id;
 }
 

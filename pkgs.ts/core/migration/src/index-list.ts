@@ -36,6 +36,7 @@ import { migration as m30 } from './030-drop-profile-domain.js';
 import { migration as m31 } from './031-turn-cost.js';
 import { migration as m32 } from './032-turn-pricing.js';
 import { migration as m33 } from './033-turn-settlements.js';
+import { migration as m34 } from './034-drop-primary-and-persona-ref.js';
 import type { Migration } from './types.js';
 
 /**
@@ -79,6 +80,7 @@ export const migrations: readonly Migration[] = [
     m31,
     m32,
     m33,
+    m34,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

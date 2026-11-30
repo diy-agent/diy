@@ -11,7 +11,7 @@ const room: Room = {
     id: 'task-abc',
     type: 'task',
     data: { title: '新任务 2', status: 'open', projectId: 'proj:diy', dir: '~/git/diy/diy' },
-    members: [{ botId: 'b1', primary: true }, { botId: 'b2' }],
+    members: [{ botId: 'b1' }, { botId: 'b2' }],
 };
 
 /** 任务输入的最小合法形状（number / createdAt 交给 store 补） */
@@ -73,7 +73,6 @@ describe('rooms 持久化', () => {
             name: '项目助手',
             color: '#123456',
             instructions: '',
-            primary: true,
             modelKey: null,
             reasoningEffort: null,
             createdAt: 0,
@@ -85,10 +84,10 @@ describe('rooms 持久化', () => {
 
         store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
         // 落库只存 bot_id（实例 id）；profileId 是读的时候反查出来的
-        store.setMembers('proj:demo', [{ botId: instanceId, profileId: 'p1', primary: true }]);
+        store.setMembers('proj:demo', [{ botId: instanceId, profileId: 'p1' }]);
 
         const saved = store.listRooms().find((item) => item.id === 'proj:demo');
-        expect(saved?.members).toEqual([{ botId: instanceId, profileId: 'p1', primary: true }]);
+        expect(saved?.members).toEqual([{ botId: instanceId, profileId: 'p1' }]);
     });
 
     it('改名是 upsert，不会多出一行', () => {
@@ -151,14 +150,13 @@ describe('删除容器', () => {
 });
 
 /** 角色 fixture：只写和断言有关的字段，别的一律缺省（时间戳给 0 = 最早） */
-function role(id: string, type: string, name: string, primary = false) {
+function role(id: string, type: string, name: string) {
     return {
         id,
         type,
         name,
         color: '#000',
         instructions: 'p',
-        primary,
         modelKey: 'm' as string | null,
         reasoningEffort: null,
         createdAt: 0,
@@ -385,21 +383,6 @@ describe('实体 + 域表', () => {
         const store = openStore(':memory:');
         store.upsertBotProfile(role('b1', 'project', 'a'));
         expect(store.entityOf('b1')).toBeUndefined();
-    });
-
-    it('每类型至多一个 primary：写第二个就把第一个身上的旗撤掉（不同类型互不影响）', () => {
-        const store = openStore(':memory:');
-        store.upsertBotProfile(role('b1', 'project', 'a', true));
-        store.upsertBotProfile(role('b2', 'project', 'b', true));
-        expect(store.listBotProfiles().filter((entry) => entry.primary).map((entry) => entry.id)).toEqual(['b2']);
-        store.upsertBotProfile(role('t1', 'task', 'x', true));
-        expect(
-            store
-                .listBotProfiles()
-                .filter((entry) => entry.primary)
-                .map((entry) => entry.id)
-                .sort(),
-        ).toEqual(['b2', 't1']);
     });
 
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {

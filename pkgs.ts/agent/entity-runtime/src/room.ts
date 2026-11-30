@@ -21,7 +21,7 @@ import { join } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
 
-import { effectiveModelOf, effectivePersonaOf, mentionsOf, primaryMemberOf } from '@diy-agent/protocol';
+import { answeringMemberOf, effectiveModelOf, effectivePersonaOf, mentionsOf } from '@diy-agent/protocol';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -363,7 +363,7 @@ export class RoomActor {
     }
 
     primary(): Bot | undefined {
-        const member = primaryMemberOf(this.deps.spec);
+        const member = answeringMemberOf(this.deps.spec);
         return member === undefined ? undefined : this.member(member.botId);
     }
 

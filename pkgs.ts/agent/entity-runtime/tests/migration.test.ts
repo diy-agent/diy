@@ -186,7 +186,6 @@ describe('rooms → entities + tasks / projects', () => {
                     type: 'task',
                     name: 'diy',
                     instructions: 'p',
-                    primary: true,
                     modelKey: 'm',
                 }),
             ]);
@@ -282,7 +281,6 @@ describe('rooms → entities + tasks / projects', () => {
                 type: 'task',
                 name: '任务助手',
                 instructions: '任务视角：做完要能自己验',
-                primary: true,
                 // 当年的占位键 `none@none/none` 不该变成角色的模型：它必须落成 null（= 继续继承）
                 modelKey: null,
             });
@@ -320,7 +318,6 @@ describe('占位模型键 none@none/none', () => {
             name: 'x',
             color: '#000',
             instructions: '',
-            primary: true,
             modelKey: 'none@none/none',
             reasoningEffort: null,
             createdAt: 1,

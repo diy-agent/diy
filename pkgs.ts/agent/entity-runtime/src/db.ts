@@ -973,16 +973,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             name TEXT NOT NULL,
             color TEXT NOT NULL,
             instructions TEXT NOT NULL DEFAULT '',
-            primary_flag INTEGER NOT NULL DEFAULT 0,
             model_key TEXT,
             reasoning_effort TEXT,
             created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            -- 人设代码贡献点（persona_ref）：null = 用 instructions 文本（向后兼容）
-            persona_ref TEXT
+            updated_at INTEGER NOT NULL
         );
-        -- 「每类型至多一个 primary」不靠应用层自觉：应用层漏一次就是一段时间的双应答
-        CREATE UNIQUE INDEX IF NOT EXISTS bot_profiles_primary ON bot_profiles(type) WHERE primary_flag = 1;
         CREATE INDEX IF NOT EXISTS bot_profiles_type ON bot_profiles(type, created_at);
         -- 类型默认配置（2026-11-26）：几百个任务 bot 共享一套 model / effort，
         -- 只有个别 bot 需要 override 时才在 bot_profiles 上填（model_key / reasoning_effort 为 null = 走类型默认）。
@@ -1184,7 +1179,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             entity_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
             position INTEGER NOT NULL,
-            primary_flag INTEGER NOT NULL DEFAULT 0,
             persona TEXT,
             PRIMARY KEY (entity_id, bot_id)
         );
@@ -1283,7 +1277,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const member: RoomMember = {
                 botId,
                 ...(profileId === undefined ? {} : { profileId }),
-                ...(row['primary_flag'] === 1 ? { primary: true } : {}),
                 ...(row['persona'] === null ? {} : { persona: String(row['persona']) }),
             };
             (out[id] ??= []).push(member);
@@ -1297,12 +1290,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         name: String(row['name']),
         color: String(row['color']),
         instructions: String(row['instructions']),
-        primary: Number(row['primary_flag']) === 1,
         modelKey: row['model_key'] === null ? null : String(row['model_key']),
         reasoningEffort: row['reasoning_effort'] === null ? null : String(row['reasoning_effort']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
-        personaRef: row['persona_ref'] === null ? null : String(row['persona_ref']),
     });
 
     const toBotProfileDefaults = (row: Record<string, unknown>): BotProfileDefaults => ({
@@ -1726,11 +1717,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const migrateBots = (): void => {
         const exists = db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='bots'").get();
         if (exists === undefined) return;
+        // ⚠️ 只处理**老** bots 表：028 建的领域实例表也叫 bots，但它有 profile_id 而没有 persona。
+        // 认错的话会把领域实例当老 bot 再折一遍，并在新库上查已被删的 primary_flag
+        // （2026-11-30 实测：所有新建库的测试直接报 no such column: primary_flag）。
+        const legacy = db
+            .prepare("SELECT COUNT(*) AS n FROM pragma_table_info('bots') WHERE name = 'persona'")
+            .get() as { n: number };
+        if (legacy.n === 0) return;
         const rows = db
             .prepare(
                 `SELECT b.id AS id, b.name AS name, b.color AS color, b.persona AS persona, b.model_key AS model_key,
                         COALESCE(e.type, 'task') AS type,
-                        (SELECT COUNT(*) FROM room_members m WHERE m.bot_id = b.id AND m.primary_flag = 1) AS primaries
+                        0 AS primaries
                    FROM bots b LEFT JOIN entities e ON e.id = b.home_entity_id
                   ORDER BY b.rowid ASC`,
             )
@@ -1772,7 +1770,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
 
         const remap = new Map<string, string>();
         const insert = db.prepare(
-            'INSERT OR REPLACE INTO bot_profiles (id, type, name, color, instructions, primary_flag, model_key, reasoning_effort, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO bot_profiles (id, type, name, color, instructions, model_key, reasoning_effort, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
         );
         // primary 每类型一个：先按组算胜出者
         const primaryOf = new Map<string, Group>();
@@ -1790,7 +1788,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 group.ids.length === 1 ? String(group.first['name']) : defaultName(group.type),
                 String(group.first['color']),
                 group.persona,
-                primaryOf.get(group.type) === group ? 1 : 0,
                 // 老库里有 `none@none/none` 这种占位值（当年拿它表示「没配」）：迁移时落成 null，
                 // 空串 / 占位都不该进角色列 —— 角色没选模型 = 继续继承（房间 → 全局默认）
                 modelKey === null || String(modelKey) === '' || String(modelKey) === PLACEHOLDER_MODEL_KEY
@@ -1950,7 +1947,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         db,
         listBotProfiles(): BotProfile[] {
             const rows = db
-                .prepare('SELECT * FROM bot_profiles ORDER BY type ASC, primary_flag DESC, created_at ASC, rowid ASC')
+                .prepare('SELECT * FROM bot_profiles ORDER BY type ASC, created_at ASC, rowid ASC')
                 .all() as Record<string, unknown>[];
             return rows.map(toRole);
         },
@@ -1963,10 +1960,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? LIMIT 1')
                 .get(domainType, domainId) as { id: string } | undefined;
             if (found !== undefined) return found.id;
+            // 2026-11-30 删了 primary_flag：同类型取建得最早的那个当模板
             const template = db
-                .prepare(
-                    'SELECT id FROM bot_profiles WHERE type = ? ORDER BY primary_flag DESC, created_at ASC LIMIT 1',
-                )
+                .prepare('SELECT id FROM bot_profiles WHERE type = ? ORDER BY created_at ASC, rowid ASC LIMIT 1')
                 .get(domainType) as { id: string } | undefined;
             if (template === undefined) return undefined;
             const botId = `bot-${domainId}`;
@@ -1979,34 +1975,24 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             return readBots();
         },
         upsertBotProfile(role: BotProfile): void {
-            // 「每类型至多一个 primary」由唯一索引兜底：先撤掉同类型别人身上的旗，再写自己
             db.exec('BEGIN IMMEDIATE');
             try {
-                if (role.primary) {
-                    db.prepare('UPDATE bot_profiles SET primary_flag = 0 WHERE type = ? AND id <> ?').run(
-                        role.type,
-                        role.id,
-                    );
-                }
                 db.prepare(
-                    'INSERT INTO bot_profiles (id, type, name, color, instructions, primary_flag, model_key, reasoning_effort, created_at, updated_at, persona_ref) ' +
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                    'INSERT INTO bot_profiles (id, type, name, color, instructions, model_key, reasoning_effort, created_at, updated_at) ' +
+                        'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
                         'name=excluded.name, color=excluded.color, instructions=excluded.instructions, ' +
-                        'primary_flag=excluded.primary_flag, model_key=excluded.model_key, ' +
-                        'reasoning_effort=excluded.reasoning_effort, updated_at=excluded.updated_at, ' +
-                        'persona_ref=excluded.persona_ref',
+                        'model_key=excluded.model_key, reasoning_effort=excluded.reasoning_effort, ' +
+                        'updated_at=excluded.updated_at',
                 ).run(
                     role.id,
                     role.type,
                     role.name,
                     role.color,
                     role.instructions,
-                    role.primary ? 1 : 0,
                     role.modelKey === null || role.modelKey === '' ? null : role.modelKey,
                     role.reasoningEffort,
                     role.createdAt,
                     role.updatedAt,
-                    role.personaRef ?? null,
                 );
                 db.exec('COMMIT');
             } catch (error) {
@@ -2221,10 +2207,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         setMembers(roomId: string, members: readonly RoomMember[]): void {
             db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
             const insert = db.prepare(
-                'INSERT INTO room_members (entity_id, bot_id, position, primary_flag, persona) VALUES (?,?,?,?,?)',
+                'INSERT INTO room_members (entity_id, bot_id, position, persona) VALUES (?,?,?,?)',
             );
             members.forEach((member, index) => {
-                insert.run(roomId, member.botId, index, member.primary === true ? 1 : 0, member.persona ?? null);
+                insert.run(roomId, member.botId, index, member.persona ?? null);
             });
         },
         deleteRoom(roomId: string): void {

@@ -66,7 +66,6 @@ function ensureTypeRole(store: Store, type: string, created: string[]): void {
         name: `${type} 助手`,
         color: '#9ca3af',
         instructions: '',
-        primary: true,
         modelKey: null,
         reasoningEffort: null,
         createdAt: now,

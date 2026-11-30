@@ -637,6 +637,9 @@ export function legacySessionCount(
  * 迁移后校验（只读）：旧表必须消失；每份 `.jsonl` 第一行必须是可解析的 checkpoint；
  * 旧 `.json` 不允许残留。
  */
+/** 会话日志允许的记录类型（与 writer 的 JournalRecord 一致） */
+const JOURNAL_RECORD_TYPES = new Set(['checkpoint', 'turn.start', 'append', 'tool.start']);
+
 export function verifySessionStorage(
     db: DatabaseSync,
     dataRoot: string,
@@ -662,8 +665,12 @@ export function verifySessionStorage(
         try {
             const first = readFileSync(join(dataRoot, 'sessions', name), 'utf8').split('\n', 1)[0] ?? '';
             const record = JSON.parse(first) as { type?: unknown };
-            if (record.type !== 'checkpoint') {
-                problems.push(`${name} 首行不是 checkpoint`);
+            // 首行**不一定是 checkpoint**：checkpoint 是「一轮收尾」时才写的，所以一个刚建好、
+            // 第一轮还在跑（或被打断）的房间，日志首行就是 turn.start。原来的判据（必须是
+            // checkpoint）会把这种合法文件当损坏 —— 2026-11-30 实测：真库里就有一个这样的新房间，
+            // 迁移做完被判失败并整库回滚。
+            if (typeof record.type !== 'string' || !JOURNAL_RECORD_TYPES.has(record.type)) {
+                problems.push(`${name} 首行类型无法识别：${String(record.type)}`);
                 continue;
             }
             readable += 1;

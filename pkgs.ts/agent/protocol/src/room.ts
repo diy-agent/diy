@@ -38,15 +38,10 @@ export function profileOfBot(
 export function membersOfType(roles: readonly BotProfile[], type: string): RoomMember[] {
     const ofType = roles
         .filter((role) => role.type === type)
-        .sort((left, right) =>
-            left.primary === right.primary
-                ? left.createdAt - right.createdAt || left.id.localeCompare(right.id)
-                : left.primary
-                  ? -1
-                  : 1,
-        );
-    const main = ofType.find((role) => role.primary === true) ?? ofType[0];
-    return main === undefined ? [] : [{ botId: main.id, ...(main.primary ? { primary: true } : {}) }];
+        // 没有「主/次」了（2026-11-30 删 primary_flag）：同类型取建得最早的那个当模板
+        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
+    const main = ofType[0];
+    return main === undefined ? [] : [{ botId: main.id, profileId: main.id }];
 }
 
 /** 角色 → 房间里的化身（`persona` / `modelKey` 的落点，唯一转换处） */
@@ -88,9 +83,15 @@ export function memberOf(room: Room, botId: string): RoomMember | undefined {
     return room.members.find((member) => member.botId === botId);
 }
 
-/** 默认应答：显式 primary 优先，否则第一位成员 */
-export function primaryMemberOf(room: Room): RoomMember | undefined {
-    return room.members.find((member) => member.primary === true) ?? room.members[0];
+/**
+ * 默认应答者：**房间里唯一的那个 bot**。
+ *
+ * 2026-11-30 删掉 `primary_flag` 之后不再有「主/次」—— 一个房间只有自己的 bot，
+ * 没人被 @ 时就是它答。会议等多成员场景属于 `meeting-room`，那时应答由 @ 决定，
+ * 不靠「谁被标成主」。
+ */
+export function answeringMemberOf(room: Room): RoomMember | undefined {
+    return room.members[0];
 }
 
 /** 成员 id 列表（保持声明顺序） */

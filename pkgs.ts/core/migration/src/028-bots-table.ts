@@ -65,11 +65,12 @@ export const migration: Migration = {
 
         // 每种类型的「出生模板」：优先 primary，否则建得最早的（与 membersOfType 的旧口径一致）
         const templateOf = (type: string): string | undefined => {
+            // 老库有 primary_flag（用它优先），新库建表就没有了 —— 按列存在与否选排序键
+            const orderBy = rt.columns('bot_profiles').has('primary_flag')
+                ? 'primary_flag DESC, created_at ASC'
+                : 'created_at ASC';
             const row = rt.db
-                .prepare(
-                    `SELECT id FROM bot_profiles WHERE type = ?
-                     ORDER BY primary_flag DESC, created_at ASC LIMIT 1`,
-                )
+                .prepare(`SELECT id FROM bot_profiles WHERE type = ? ORDER BY ${orderBy} LIMIT 1`)
                 .get(type) as { id: string } | undefined;
             return row?.id;
         };
