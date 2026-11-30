@@ -42,6 +42,7 @@ import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
 import type { CompactEvent } from './compaction';
+import { compactionNoticeText } from './compaction';
 import {
     BotSession,
     type CompactOptions,
@@ -1346,11 +1347,36 @@ export class RoomActor {
                 return;
             case 'compact':
                 this.deps.onCompact?.(bot, event.event);
+                // 落一条 notice：压缩是「悄悄发生」的，不落就只有状态栏一闪
+                // （notice 不进 bot 上下文 —— `toMessage()` 对它返回 null）
+                this.appendCompactionNotice(bot, event.event);
                 return;
             case 'error':
                 this.deps.emit({ kind: 'error', message: event.message });
                 return;
         }
+    }
+
+    /**
+     * 压缩结果落一条 notice（持久、刷新还在）。
+     *
+     * 形状照抄上面的「上一轮没跑完」：轮级事实、不带 author（UI 据此让它独立成条）、
+     * 归属记在 `data.botId`（turnId 是房间级的，@all 时认不出是谁）。
+     */
+    private appendCompactionNotice(bot: Bot, event: CompactEvent): void {
+        const order = this.nextOrder();
+        const notice: Item = {
+            id: `n-${event.at.toString(36)}-${order}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order,
+            turn: event.turn,
+            turnId: event.turnId,
+            at: event.at,
+            status: 'done',
+            type: 'notice',
+            data: { text: compactionNoticeText(bot.name, event), kind: 'compaction', botId: bot.id },
+        };
+        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
     }
 
     /**
