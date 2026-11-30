@@ -133,6 +133,11 @@ export interface RoomActorDeps {
      * 收口通知由宿主挂 `RunRegistry` 的 notifier 后调 `notifyJobDone` 送回来（见 jobs.ts）。
      */
     jobs?: { registry: RunRegistry };
+    /**
+     * 跨房间发消息（`post_room` 工具）：宿主给的目标房间目录 + 投递入口。
+     * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
+     */
+    rooms?: import('./tools/post-room').RoomsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */
@@ -430,7 +435,7 @@ export class RoomActor {
          * 但「两者都空」仍然是错误（@ 路由也靠 text，完全空的消息没有意义）。
          */
         attachments?: readonly AttachmentRef[];
-    }): Promise<void> {
+    }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
         if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
@@ -532,6 +537,7 @@ export class RoomActor {
                     }
                 }),
         );
+        return saved;
     }
 
     /**
@@ -997,6 +1003,21 @@ export class RoomActor {
                       ...(this.deps.jobs === undefined
                           ? {}
                           : { jobs: { registry: this.deps.jobs.registry, owner: jobOwnerOf(this.id, botId) } }),
+                      // 跨房间发消息：把「我是谁」在这里绑好（工具只看得到「往哪个房发什么」）
+                      ...(this.deps.rooms === undefined
+                          ? {}
+                          : {
+                                rooms: {
+                                    list: () => this.deps.rooms!.list(this.id),
+                                    post: (input: { toRoomId: string; text: string }) =>
+                                        this.deps.rooms!.post({
+                                            fromRoomId: this.id,
+                                            fromBotId: botId,
+                                            toRoomId: input.toRoomId,
+                                            text: input.text,
+                                        }),
+                                },
+                            }),
                       ask: this.gate,
                       askOwner: botId,
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落

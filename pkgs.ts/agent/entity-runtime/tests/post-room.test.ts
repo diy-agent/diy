@@ -1,0 +1,57 @@
+// post-room.test.ts —— 跨房间发消息的工具面（2026-12-01）。
+//
+// 锁三件事：
+//   1. 按 id 或**名字**都能选中目标房间（模型手里通常只有名字）；
+//   2. 目标不在时把「可投的房间」列出来，而不是静默失败；
+//   3. 一轮有上限 —— 跨房间消息会叫醒那边的成员，两个 agent 互相发能把机器烧穿。
+
+import { describe, expect, it } from 'vitest';
+
+import { postRoomTool } from '../src/tools/post-room';
+
+function makeHost() {
+    const posted: { toRoomId: string; text: string }[] = [];
+    return {
+        posted,
+        list: () => [
+            { id: 'task-a', name: '重构信封' },
+            { id: 'proj:diy', name: 'diy' },
+        ],
+        post: async (input: { toRoomId: string; text: string }) => {
+            posted.push(input);
+            return { ok: true as const, itemId: `u-${String(posted.length)}` };
+        },
+    };
+}
+
+/** 直接调 execute（工具在测试里没有 SDK 运行环境） */
+async function run(tool: unknown, input: { room: string; text: string }) {
+    const execute = (tool as { execute: (input: { room: string; text: string }) => Promise<unknown> }).execute;
+    return (await execute(input)) as { ok: boolean; itemId?: string; error?: string };
+}
+
+describe('post_room', () => {
+    it('按房间名或 id 都能发出去', async () => {
+        const host = makeHost();
+        const tool = postRoomTool(host);
+
+        expect(await run(tool, { room: '重构信封', text: '这边合完了' })).toEqual({ ok: true, itemId: 'u-1' });
+        expect(await run(tool, { room: 'proj:diy', text: '第二句' })).toEqual({ ok: true, itemId: 'u-2' });
+        expect(host.posted.map((one) => one.toRoomId)).toEqual(['task-a', 'proj:diy']);
+    });
+
+    it('目标不存在 ⇒ 说明白，并把可投的房间列出来', async () => {
+        const result = await run(postRoomTool(makeHost()), { room: '不存在的房', text: 'hi' });
+        expect(result.ok).toBe(false);
+        expect(result.error).toContain('找不到房间');
+        expect(result.error).toContain('重构信封(task-a)');
+    });
+
+    it('一轮最多 3 条：第 4 条被拒（防两个 agent 互相发把机器烧穿）', async () => {
+        const tool = postRoomTool(makeHost());
+        for (let i = 0; i < 3; i += 1) expect((await run(tool, { room: '重构信封', text: `第 ${i} 条` })).ok).toBe(true);
+        const blocked = await run(tool, { room: '重构信封', text: '第 4 条' });
+        expect(blocked.ok).toBe(false);
+        expect(blocked.error).toContain('最多发 3 条');
+    });
+});
