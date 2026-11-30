@@ -142,6 +142,14 @@ export interface TimelineEntry {
      * 没有它，用户发完消息只会看到投递 chip，没有任何"bot 收到了"的反馈。
      */
     kind: 'user' | 'assistant' | 'notice' | 'error' | 'typing';
+    /**
+     * 仅 notice：这条通知的**种类**（`Item.data.kind`）。
+     *
+     * 为什么要带出来：压缩、job 收口、中断提示长得完全不一样，但都走 notice。
+     * 之前只把 `text` 传给界面，于是所有通知只能渲染成同一种「居中分隔行」——
+     * 压缩那种需要「来源徽标 + 粘住 bot 回复」的形态就没有落点。
+     */
+    noticeKind?: string;
     turnId: string;
     author?: Author;
     parts: TimelinePart[];
@@ -323,6 +331,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 at: item.at,
+                noticeKind: item.data.kind,
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
             };
             anchors.set(entry.key, item.order ?? item.seq);

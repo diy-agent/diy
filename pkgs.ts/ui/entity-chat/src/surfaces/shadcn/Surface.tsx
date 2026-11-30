@@ -92,6 +92,7 @@ import { ErrorBar } from '../../components/ErrorBar';
 import { ErrorCard } from '../../components/ErrorCard';
 import { CompactCutBar } from '../../components/CompactCutBar';
 import { ContextMap } from '../../components/ContextMap';
+import { SystemNotice } from '../../components/SystemNotice';
 import { JobCard } from '../../components/JobCard';
 import { Markdown } from '../../components/Markdown';
 import { RoomStatusBar } from '../../components/RoomStatusBar';
@@ -460,6 +461,10 @@ function EntryView({
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         // 后台作业收口：带结构化事实的画卡片（run id / 状态 / 退出码 / 输出尾部）
         if (entry.job !== undefined) return <JobCard view={jobViewOfNotice(entry.job, text)} />;
+        // 压缩：标题卡（带来源）+ 粘住它激发的 bot 回复（不再是一行居中文字）
+        if (entry.noticeKind === 'compaction') {
+            return <SystemNotice source="system · compaction" title={text} />;
+        }
         return (
             <div className="my-1 flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="h-px flex-1 bg-border" />
