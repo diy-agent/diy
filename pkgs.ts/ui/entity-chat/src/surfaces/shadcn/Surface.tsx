@@ -559,6 +559,18 @@ function EntryView({
                     </MessageHeader>
                 )}
                 <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} />
+                {entry.stopNote !== undefined && (
+                    // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
+                    // 就贴在发言下面一行（微信「发送失败」那种位置感）。详情（对上游的影响）放 title。
+                    <div
+                        className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
+                        title={entry.stopNote.text}
+                    >
+                        <Square className="size-3 shrink-0" />
+                        <span>已按你的停止中止</span>
+                        <Time at={entry.stopNote.at} />
+                    </div>
+                )}
                 {/* 轮次最下面一行：运行中「正在调用 bash… 44s / 已用 2m44s」，结束换成结算
                     （`EndFooterLine` 的「这一轮是怎么停的」已并进 TurnFooter 的 settle 标签，
                     见 `chat-core/end-footer` 的 `endFooterOf`） */}
