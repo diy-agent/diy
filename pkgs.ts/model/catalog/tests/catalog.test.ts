@@ -54,6 +54,8 @@ describe('loadCatalog', () => {
             npm: '@ai-sdk/openai-compatible',
             contextWindow: 128000,
             cost: { input: 0.1, output: 0.4 },
+            // 来源一起带出去：界面要能区分「快照给的价」与「model.yaml 改过的价」
+            costSource: 'spec',
         });
         // 硬边界：目录里没有任何账号 / key 字段
         expect(JSON.stringify(entries)).not.toContain('SECRET');

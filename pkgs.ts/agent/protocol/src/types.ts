@@ -987,6 +987,8 @@ export interface ModelCatalogModel {
     contextWindow?: number;
     maxOutputTokens?: number;
     cost?: ModelCostView;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖。无价目时缺省。 */
+    costSource?: 'spec' | 'override';
     reasoning?: ModelReasoningView;
     capabilities?: ModelCapabilitiesView;
     /** 在目录里启用了吗（`model.yaml` 的 filter 结果）；缺省 = 是 */
@@ -1045,6 +1047,8 @@ export interface ModelConfigModel {
     contextWindow?: number;
     maxOutputTokens?: number;
     cost?: ModelCostView;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖；无价目时缺省 */
+    costSource?: 'spec' | 'override';
     reasoning?: ModelReasoningView;
     /** 过了 filter 就会进目录；false = 在目录里但被关掉了 */
     enabled: boolean;

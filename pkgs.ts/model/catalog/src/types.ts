@@ -33,6 +33,14 @@ export interface ModelCatalogEntry {
     /** 单价（$ / 1M tokens）；无价目 = 缺省（不算钱） */
     readonly cost?: ModelCatalogCost;
     /**
+     * 这个价目是从哪层来的：`spec`（models.dev 快照）、`override`（model.yaml 覆盖）；
+     * 无价目时缺省。
+     *
+     * 为什么要标：改了“价”之后得能看出改到了哪份文件、下次快照刷新会不会把它冲掉 ——
+     * 两层的值长得一模一样，界面上不标就只能去翻 YAML。
+     */
+    readonly costSource?: 'spec' | 'override';
+    /**
      * 推理强度候选（归一自 models.dev 的 reasoning_options）。只有 `type=effort` 的模型才有；
      * toggle / budget_tokens / 空数组 / 无字段 → 缺省（不推理或不能选 effort）。
      */

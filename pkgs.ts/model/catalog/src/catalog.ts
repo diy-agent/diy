@@ -258,6 +258,8 @@ export interface AvailableModel {
     readonly contextWindow?: number;
     readonly maxOutputTokens?: number;
     readonly cost?: ModelCatalogCost;
+    /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖；无价目时缺省 */
+    readonly costSource?: 'spec' | 'override';
     readonly reasoning?: ModelCatalogReasoning;
     /** 能力标记（视觉 / 工具 / 推理 / 附件 / 结构化输出）；缺省 = 上游没声明 */
     readonly capabilities?: ModelCatalogCapabilities;
@@ -538,7 +540,14 @@ function capabilitiesOf(pair: ModelPair): ModelCatalogCapabilities | undefined {
 function modelViewOf(pair: ModelPair): Omit<AvailableModel, "enabled"> {
     const contextWindow = pair.override?.limit?.context ?? pair.spec?.limit?.context;
     const maxOutput = pair.override?.limit?.output ?? pair.spec?.limit?.output;
+    // 覆盖优先（与 limit / capabilities 同一语义）；来源一起带出去，界面靠它区分「快照价」与「我改的」
     const cost = pair.override?.cost !== undefined ? costOf(pair.override.cost) : costOf(pair.spec?.cost);
+    const costSource =
+        pair.override?.cost !== undefined
+            ? ('override' as const)
+            : pair.spec?.cost !== undefined
+              ? ('spec' as const)
+              : undefined;
     const reasoning = reasoningOf(pair);
     const capabilities = capabilitiesOf(pair);
     return {
@@ -547,6 +556,7 @@ function modelViewOf(pair: ModelPair): Omit<AvailableModel, "enabled"> {
         ...(typeof contextWindow === "number" ? { contextWindow } : {}),
         ...(typeof maxOutput === "number" ? { maxOutputTokens: maxOutput } : {}),
         ...(cost === undefined ? {} : { cost }),
+        ...(costSource === undefined ? {} : { costSource }),
         ...(reasoning === undefined ? {} : { reasoning }),
         ...(capabilities === undefined ? {} : { capabilities }),
     };
@@ -579,6 +589,7 @@ function modelsOf(
             ...(view.contextWindow === undefined ? {} : { contextWindow: view.contextWindow }),
             ...(view.maxOutputTokens === undefined ? {} : { maxOutputTokens: view.maxOutputTokens }),
             ...(view.cost === undefined ? {} : { cost: view.cost }),
+            ...(view.costSource === undefined ? {} : { costSource: view.costSource }),
             ...(view.reasoning === undefined ? {} : { reasoning: view.reasoning }),
             ...(view.capabilities === undefined ? {} : { capabilities: view.capabilities }),
             ...(modalities === undefined ? {} : { input: modalities }),

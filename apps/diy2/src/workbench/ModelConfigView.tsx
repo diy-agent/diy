@@ -42,9 +42,25 @@ function contextLabel(contextWindow: number | undefined): string {
     return `${String(Math.round(contextWindow / 1000))}K`;
 }
 
-function costLabel(cost: { input: number; output: number } | undefined): string {
-    if (cost === undefined) return '—';
-    return `$${cost.input} / $${cost.output}`;
+/**
+ * 价目一行：`$in / $out`，有缓存价就追加 `R $x`（读）/ `W $x`（写入）。
+ *
+ * 无价目写「未定价」而不是「—」：四个桶都没价跟「这个模型不收钱」是两件事，
+ * 后者不存在（没有 provider 会免费），前者要靠人去补。
+ */
+function costLabel(cost: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined): string {
+    if (cost === undefined) return '未定价';
+    const parts = [`$${cost.input}`, `$${cost.output}`];
+    if (cost.cacheRead !== undefined) parts.push(`R $${cost.cacheRead}`);
+    if (cost.cacheWrite !== undefined) parts.push(`W $${cost.cacheWrite}`);
+    return parts.join(' / ');
+}
+
+/** 价目来源（界面用来区分「快照给的」与「我改过的」） */
+function costSourceLabel(source: 'spec' | 'override' | undefined): string | undefined {
+    if (source === 'override') return 'model.yaml 覆盖';
+    if (source === 'spec') return 'models.dev';
+    return undefined;
 }
 
 // ── 校验 ────────────────────────────────────────────────────────────────────
@@ -996,7 +1012,10 @@ function Models({
                                         {contextLabel(model.contextWindow)}
                                     </td>
                                     <td className="py-1 pr-2 text-right tabular-nums text-muted-foreground">
-                                        {costLabel(model.cost)}
+                                        <div>{costLabel(model.cost)}</div>
+                                        {costSourceLabel(model.costSource) !== undefined && (
+                                            <div className="text-[10px] opacity-60">{costSourceLabel(model.costSource)}</div>
+                                        )}
                                     </td>
                                 </tr>
                             ))}
@@ -1023,12 +1042,15 @@ function AddModelForm({
     onRun: (action: () => Promise<ModelConfigSnapshot>) => Promise<boolean>;
 }) {
     const form = useForm({
-        defaultValues: { id: '', name: '', context: '', input: '', output: '' },
+        defaultValues: { id: '', name: '', context: '', input: '', output: '', cacheRead: '', cacheWrite: '' },
         onSubmit: ({ value }) => {
             const modelId = value.id.trim();
             const contextWindow = value.context.trim() === '' ? undefined : Number(value.context);
             const costInput = value.input.trim() === '' ? undefined : Number(value.input);
             const costOutput = value.output.trim() === '' ? undefined : Number(value.output);
+            // 缓存两档可选：不填 = 用 input 价（与计价侧同一缺省），所以只在填了才写进 model.yaml
+            const costCacheRead = value.cacheRead.trim() === '' ? undefined : Number(value.cacheRead);
+            const costCacheWrite = value.cacheWrite.trim() === '' ? undefined : Number(value.cacheWrite);
             void onRun(() =>
                 modelConfig.saveProvider({
                     providerId,
@@ -1038,7 +1060,14 @@ function AddModelForm({
                             ...(contextWindow === undefined ? {} : { contextWindow }),
                             ...(costInput === undefined || costOutput === undefined
                                 ? {}
-                                : { cost: { input: costInput, output: costOutput } }),
+                                : {
+                                      cost: {
+                                          input: costInput,
+                                          output: costOutput,
+                                          ...(costCacheRead === undefined ? {} : { cacheRead: costCacheRead }),
+                                          ...(costCacheWrite === undefined ? {} : { cacheWrite: costCacheWrite }),
+                                      },
+                                  }),
                         },
                     },
                 }),
@@ -1158,6 +1187,44 @@ function AddModelForm({
                             onBlur={field.handleBlur}
                             error={errorOf(field.state.meta.errors)}
                             placeholder="50"
+                        />
+                    )}
+                </form.Field>
+            </div>
+            <div className="col-span-2 grid grid-cols-2 gap-2">
+                <form.Field
+                    name="cacheRead"
+                    validators={{
+                        onChange: ({ value }) => validOptionalNumber(value, 'cache 读价格', { min: 0 }),
+                        onSubmit: ({ value }) => validOptionalNumber(value, 'cache 读价格', { min: 0 }),
+                    }}
+                >
+                    {(field) => (
+                        <Field
+                            label="cache 读 ($/1M)"
+                            value={field.state.value}
+                            onChange={field.handleChange}
+                            onBlur={field.handleBlur}
+                            error={errorOf(field.state.meta.errors)}
+                            placeholder="不填 = 用 input 价"
+                        />
+                    )}
+                </form.Field>
+                <form.Field
+                    name="cacheWrite"
+                    validators={{
+                        onChange: ({ value }) => validOptionalNumber(value, 'cache 写价格', { min: 0 }),
+                        onSubmit: ({ value }) => validOptionalNumber(value, 'cache 写价格', { min: 0 }),
+                    }}
+                >
+                    {(field) => (
+                        <Field
+                            label="cache 写 ($/1M)"
+                            value={field.state.value}
+                            onChange={field.handleChange}
+                            onBlur={field.handleBlur}
+                            error={errorOf(field.state.meta.errors)}
+                            placeholder="不填 = 用 input 价"
                         />
                     )}
                 </form.Field>

@@ -36,6 +36,7 @@ export {
     type EndFooter,
     type TurnSettle,
 } from './end-footer';
+export { sessionCostOf, type SessionCost } from './cost';
 export {
     buildTimeline,
     type TimelineDelivery,
