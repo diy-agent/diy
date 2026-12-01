@@ -380,6 +380,37 @@ function actorOf(spec: Room): RoomActor {
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
+            // 跨房间发消息（`post_room` 工具）：房间只知道自己的成员，世界地图在这里
+            rooms: {
+                list: (excludeRoomId) =>
+                    [...rooms.values()]
+                        .filter((actor) => actor.id !== excludeRoomId)
+                        .map((actor) => ({ id: actor.id, name: roomTitleOf(actor.spec) })),
+                post: async ({ fromRoomId, fromBotId, toRoomId, text }) => {
+                    const target = rooms.get(toRoomId);
+                    if (target === undefined) return { ok: false as const, error: `房间 ${toRoomId} 不存在` };
+                    const source = rooms.get(fromRoomId);
+                    const bot = source?.member(fromBotId);
+                    if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在房间' };
+                    // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
+                    // 来源存字段（`origin`）而不是正文前缀：前缀会被模型当正文复述，界面也没法拆。
+                    // 不等对方跑完：那是「那一轮结束」才返回的，等它等于把发消息的预算耗在
+                    // 等对方干活上，而且等到的只是「跑完了」—— 对方的结论并不在这里。
+                    const item = await target.say({
+                        text,
+                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                        // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
+                        kind: 'bot',
+                        origin: {
+                            roomId: fromRoomId,
+                            botId: bot.id,
+                            name: source === undefined ? fromRoomId : roomTitleOf(source.spec),
+                        },
+                        awaitRecipients: false,
+                    });
+                    return { ok: true as const, itemId: item.id };
+                },
+            },
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
             ...(config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: config.bashTimeoutMs }),
         });

@@ -210,6 +210,23 @@ describe('createSessionJournal（真文件）', () => {
         expect(journal.load()?.entries).toHaveLength(1);
     });
 
+    it('轮末 commit 不抹掉过程事件（step）：重写日志时随 sidecar 一起保留', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 3, turnId: 't3' });
+        journal.step({ turn: 3, turnId: 't3', step: 'retry', text: '请求没能送达：已重新发起（第 1/2 次）' });
+
+        // 轮末：commit 会「原子重写整份日志，只留一条 checkpoint」—— step 必须活过这一下，
+        // 否则「过程只留档」实际只活到这一轮结束。
+        journal.commit({ turn: 3, collapsed: 0, logSeq: 5, entries: [user('问题')] });
+
+        const records = parseJournal(await readFile(file, 'utf8'));
+        expect(records.filter((record) => record.type === 'step')).toHaveLength(1);
+        expect(records.filter((record) => record.type === 'checkpoint')).toHaveLength(1);
+        // 状态照常推进
+        expect(journal.load()?.entries).toHaveLength(1);
+    });
+
     it('轮末 commit 后日志只剩一条 checkpoint（未闭合标记清掉）', async () => {
         const file = await tempFile();
         const journal = createSessionJournal(file);

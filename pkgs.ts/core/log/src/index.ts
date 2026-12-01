@@ -33,6 +33,7 @@ export { LogError } from './errors.js';
 export type { LogErrorCode } from './errors.js';
 
 export { FileLogRecordExporter } from './file-exporter.js';
+export { FileSpanExporter, type ExportedSpan } from './file-span-exporter.js';
 export { child, severityOf, isLogLevel } from './child.js';
 export type { ChildLogger, LogData } from './child.js';
 

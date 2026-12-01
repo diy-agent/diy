@@ -5,6 +5,7 @@
 //       因为已跑过的迁移**不会被重放**，改它等于没改。判据见 scripts/lib/migration-checksums.mjs。
 
 export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
+    'artifact-title': '9c86f97d50b0c762', /* 036-artifact-title.ts */
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'bot-id-semantics': '469334b7812545df', /* 029-bot-id-semantics.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
@@ -40,4 +41,5 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
+    'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
 };

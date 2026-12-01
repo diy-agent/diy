@@ -771,6 +771,30 @@ describe('中断的轮次', () => {
     });
 });
 
+// 事件信封（产生侧）：每条落库的条目都自己带 source / scope / target，
+// 不再靠消费方看 type 去猜「谁能读得到」。
+describe('事件信封（产生侧）', () => {
+    it('人说话 ⇒ source=human、scope=room、target.members 就是被叫醒的人', async () => {
+        const h = makeRoom();
+        await h.room.say({ text: '@cops 看下这个', author: HUMAN });
+
+        const item = h.items().find((entry) => entry.type === 'chat');
+        expect(item?.source).toEqual({ kind: 'human', id: HUMAN.id, label: HUMAN.name, via: 'ui' });
+        expect(item?.scope).toBe('room');
+        // 解析结果当场落库：@ 了谁就只写谁
+        expect(item?.target).toMatchObject({ how: 'mention', members: [BOT_B.id] });
+    });
+
+    it('quiet 消息 ⇒ 同样全房可见，但 target.members 为空（谁也不叫醒）', async () => {
+        const h = makeRoom();
+        await h.room.say({ text: '记一笔', author: HUMAN, quiet: true });
+
+        const item = h.items().find((entry) => entry.type === 'chat');
+        expect(item?.scope).toBe('room');
+        expect(item?.target?.members).toEqual([]);
+    });
+});
+
 // 作业收口：有归属 ⇒ 定向叫醒起它的那个 bot；无归属（已退房）⇒ 只回报 false，**不落房间事件**。
 // 后半条是 2026-11-30 的裁定：房间时间线只收结论，作业结局在作业卡上看。
 describe('作业收口（notifyJobDone）', () => {

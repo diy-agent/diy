@@ -7,6 +7,7 @@
 //     每段是独立 Item（id = `${messageId}#N`），时间线里才能 text → tool → text 地交错，
 //     而不是把所有文本并成一块、永远排在工具前面。
 
+import { sourceOf } from './envelope';
 import type { AgentEvent, Author, Item } from './types';
 import type { createOutputStore } from './output-store';
 
@@ -131,6 +132,10 @@ export class Projector {
             status: 'streaming',
             author: this.author,
             type: 'chat',
+            // bot 自己说的话：房间可见；不叫醒任何人（结论不唤醒别人）
+            source: sourceOf(this.author),
+            scope: 'room',
+            target: { how: 'explicit', members: [] },
             data: { text: '' },
         };
         this.items.set(item.id, item);
@@ -196,6 +201,10 @@ export class Projector {
                     status: 'streaming',
                     author: this.author,
                     type: 'tool',
+                    // 工具调用是**过程**：只有发起它的这个 bot 的上下文里有，别人读不到
+                    source: sourceOf(this.author),
+                    scope: 'trace',
+                    target: { how: 'explicit', members: [] },
                     data: { name: event.name, args: event.args, state: 'running' },
                 };
                 this.items.set(id, item);
@@ -271,6 +280,10 @@ export class Projector {
                     status: 'failed',
                     author: this.author,
                     type: 'error',
+                    // 错误收口：人必须看见，但绝不进模型上下文（模型看到自己的报错会开始道歉、自我解释）
+                    source: sourceOf(this.author),
+                    scope: 'ui',
+                    target: { how: 'explicit', members: [], reason: '只给界面' },
                     data: {
                         message: event.message,
                         ...(this.meta.modelKey === undefined ? {} : { modelKey: this.meta.modelKey }),

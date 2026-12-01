@@ -190,6 +190,66 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
         ).toBe('turn.start');
     });
 
+    /**
+     * 2026-12-01 真库实测：重写日志时旁证记录（`compact` / `step`）排在 checkpoint 前面，
+     * 所以首行也可能是 `compact`。手写的类型白名单漏了它，迁移又被整库回滚。
+     */
+    it('会话首行是 compact（旁证记录排在最前）时，不能被判成损坏', () => {
+        const dir = tmpRoot();
+        const file = join(dir, 'diy2.db');
+        const store = openStore(file);
+        store.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-primary-and-persona-ref'").run();
+        store.db.close();
+
+        mkdirSync(join(dir, 'sessions'), { recursive: true });
+        const journal = join(dir, 'sessions', 'bot-compact.jsonl');
+        writeFileSync(
+            journal,
+            `${JSON.stringify({
+                type: 'compact',
+                at: '2026-12-01T12:21:43.000+0800',
+                turn: 3,
+                turnId: 'turn-3',
+                strategy: 'simple',
+                dropped: 5,
+                before: { entries: 40, chars: 120000 },
+                after: { entries: 12, chars: 30000 },
+                durationMs: 900,
+                summarized: true,
+            })}\n` +
+                `${JSON.stringify({
+                    type: 'checkpoint',
+                    at: '2026-12-01T12:21:44.000+0800',
+                    turn: 3,
+                    collapsed: 5,
+                    logSeq: 40,
+                    entries: [],
+                })}\n`,
+            'utf8',
+        );
+
+        const lines: string[] = [];
+        const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown): boolean => {
+            lines.push(String(chunk));
+            return true;
+        });
+        try {
+            runMigrationWorker(file);
+        } finally {
+            spy.mockRestore();
+        }
+
+        const events = lines
+            .filter((line) => line.startsWith('@@'))
+            .map((line) => JSON.parse(line.slice(2)) as Record<string, unknown>);
+        const summary = events.find((event) => event['kind'] === 'summary') as Record<string, unknown> | undefined;
+
+        expect(events.some((event) => event['kind'] === 'error')).toBe(false);
+        expect(process.exitCode ?? 0).toBe(0);
+        expect(String(summary?.['sessionCheck'])).toContain('1 份 .jsonl 首行可读');
+        expect(JSON.parse(readFileSync(journal, 'utf8').split('\n', 1)[0]!).type).toBe('compact');
+    });
+
     it('迁移失败时置 exitCode=1 并报 error（页面不能停在「迁移中」）', () => {
         const dir = tmpRoot();
         const file = join(dir, 'diy2.db');

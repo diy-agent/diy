@@ -162,17 +162,19 @@ function safeName(value: string): string {
 
 
 /**
- * 重写日志时**保留** append-only 的旁证记录（目前只有压缩账）。
+ * 重写日志时**保留** append-only 的旁证记录：压缩账（`compact`）与过程事件（`step`）。
  *
  * 为什么要有它：`commit()` / load 里的修复都会「原子重写整份文件，只留一条 checkpoint」——
- * 而 `session.compact()` 是先 `recordCompact()` 写账、轮末才 `commit()`。不保留的话，
- * 那条账最多活到这一轮结束：合并后 `grep '"type":"compact"'` 永远查不到。
- * （写这段的直接起因就是 review 时发现的这个顺序：测试里 commit 在前、真实链路里 commit 在后。）
+ * 而这几条都是 append-only 的「发生过」记录：压缩是先 `recordCompact()` 写账、轮末才 `commit()`；
+ * 重试 / 超窗是当场写 `step()`，同样活不到轮末。不保留的话，它们最多活到这一轮结束 ——
+ * 合并后 `grep '"type":"compact"'` / `'"type":"step"'` 永远查不到，「过程只留档」就等于只留一轮。
  */
+const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step']);
+
 function sidecarLinesOf(file: string): string[] {
     try {
         return parseJournal(readFileSync(file, 'utf8'))
-            .filter((record) => record.type === 'compact')
+            .filter((record) => SIDECAR_TYPES.has(record.type))
             .map((record) => line(record));
     } catch {
         // 文件不存在 / 读不出来：没有可保留的
@@ -572,7 +574,7 @@ export function createMemorySessionJournal(): SessionJournal {
             records.push({ type: 'compact', ...detail });
         },
         commit(snapshot) {
-            records = [...records.filter((record) => record.type === 'compact'), checkpointOf(snapshot)];
+            records = [...records.filter((record) => SIDECAR_TYPES.has(record.type)), checkpointOf(snapshot)];
         },
     };
 }
@@ -804,9 +806,6 @@ export function legacySessionCount(
  * 迁移后校验（只读）：旧表必须消失；每份 `.jsonl` 第一行必须是可解析的 checkpoint；
  * 旧 `.json` 不允许残留。
  */
-/** 会话日志允许的记录类型（与 writer 的 JournalRecord 一致） */
-const JOURNAL_RECORD_TYPES = new Set(['checkpoint', 'turn.start', 'append', 'tool.start', 'step']);
-
 export function verifySessionStorage(
     db: DatabaseSync,
     dataRoot: string,
@@ -833,10 +832,13 @@ export function verifySessionStorage(
             const first = readFileSync(join(dataRoot, 'sessions', name), 'utf8').split('\n', 1)[0] ?? '';
             const record = JSON.parse(first) as { type?: unknown };
             // 首行**不一定是 checkpoint**：checkpoint 是「一轮收尾」时才写的，所以一个刚建好、
-            // 第一轮还在跑（或被打断）的房间，日志首行就是 turn.start。原来的判据（必须是
-            // checkpoint）会把这种合法文件当损坏 —— 2026-11-30 实测：真库里就有一个这样的新房间，
-            // 迁移做完被判失败并整库回滚。
-            if (typeof record.type !== 'string' || !JOURNAL_RECORD_TYPES.has(record.type)) {
+            // 第一轮还在跑（或被打断）的房间，日志首行就是 turn.start；重写日志时旁证记录
+            // （`compact` / `step`）会排在 checkpoint 前面，首行也可能是它们。原来的判据
+            // （必须是 checkpoint）以及后来手写的类型白名单都漏过真库里的合法文件
+            // （2026-11-30 turn.start、2026-12-01 compact），迁移做完被判失败并整库回滚。
+            // 判据改为「reader 自己能不能解析这一行」—— 与 `load()` 同一套 parseJournal，
+            // 白名单不再复制一份，writer 新增记录类型时这里自动跟上。
+            if (parseJournal(first).length === 0) {
                 problems.push(`${name} 首行类型无法识别：${String(record.type)}`);
                 continue;
             }

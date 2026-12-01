@@ -21,7 +21,7 @@ import { join } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
 
-import { answeringMemberOf, effectiveModelOf, effectivePersonaOf, mentionsOf } from '@diy-agent/protocol';
+import { answeringMemberOf, effectiveModelOf, effectivePersonaOf, mentionsOf, type EventOrigin } from '@diy-agent/protocol';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -29,6 +29,7 @@ import type { ContextSession } from '@diy-agent/context';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import type { Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
+import { sourceOf } from './envelope';
 import { acceptsImagesOf } from './providers';
 import { RoomLog, type RoomEntry } from './room-log';
 import type { AttachmentReader } from './session-images';
@@ -132,6 +133,11 @@ export interface RoomActorDeps {
      * 收口通知由宿主挂 `RunRegistry` 的 notifier 后调 `notifyJobDone` 送回来（见 jobs.ts）。
      */
     jobs?: { registry: RunRegistry };
+    /**
+     * 跨房间发消息（`post_room` 工具）：宿主给的目标房间目录 + 投递入口。
+     * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
+     */
+    rooms?: import('./tools/post-room').RoomsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */
@@ -326,6 +332,11 @@ export class RoomActor {
                 at: Date.now(),
                 status: 'done',
                 type: 'notice',
+                // 事件信封：平台自己的恢复动作；可见性 = 只有人（模型读不到自己上一轮断了，见
+                // docs/demo/2026-11-30-event-envelope.html 里那条待定）。
+                source: { kind: 'system', id: 'room.recover', label: '启动恢复' },
+                scope: 'ui',
+                target: { how: 'explicit', members: [], reason: '给界面' },
                 // 不带 author：轮级事实，UI 据此让它独立成条；
                 // 归属记在 data.botId（turnId 是房间级的，@all 时认不出是谁）
                 data: {
@@ -424,7 +435,20 @@ export class RoomActor {
          * 但「两者都空」仍然是错误（@ 路由也靠 text，完全空的消息没有意义）。
          */
         attachments?: readonly AttachmentRef[];
-    }): Promise<void> {
+        /**
+         * 这条是从别的房间转过来的（`post_room`）：记来源房间 + 来源条目。
+         * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
+         */
+        origin?: EventOrigin;
+        /**
+         * 要不要等收件人把这一轮**跑完**再返回（缺省 true）。
+         *
+         * 跨房间发消息必须传 false：`post()` 的 Promise 是「那一轮结束」才 resolve 的，
+         * 等它等于把「发一句话」的预算花在等对方干活上（实测十几分钟）。而且等到的只是
+         * 「跑完了」这个信号，对方的结论并不在这里 —— 这种阻塞没有价值。
+         */
+        awaitRecipients?: boolean;
+    }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
         if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
@@ -438,6 +462,9 @@ export class RoomActor {
 
         const turn = this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn();
         const now = this.deps.now?.() ?? Date.now();
+        // 谁被这条叫醒，先算出来：`route()` 只读正文里的 @ 与成员表（无副作用），
+        // 而条目上的 `target.members` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
+        const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -448,7 +475,17 @@ export class RoomActor {
             status: 'done',
             author: input.author,
             type: 'chat',
+            // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
+            source: sourceOf(input.author),
+            scope: 'room',
+            target: {
+                how: 'mention',
+                text,
+                members: recipients.map((bot) => bot.id),
+                ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
+            },
             data: attachments.length === 0 ? { text } : { text, attachments },
+            ...(input.origin === undefined ? {} : { origin: input.origin }),
         };
         const saved = this.deps.store.appendItem(this.id, item);
         this.deps.emit({ kind: 'item', item: saved });
@@ -465,14 +502,17 @@ export class RoomActor {
             turnId: turn.turnId,
         });
 
-        // 空 recipients ＝ 所有人都走 ingest（下面那条循环），谁也不被 post 叫醒
-        const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
-        const recipientIds = new Set(recipients.map((bot) => bot.id));
+        // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
+        // 解析只发生在产生那一刻（route），之后投递 / 崩溃重投 / 界面显示「谁收到」
+        // 都读同一个字段 —— 一处真相，不会被后来的成员变动改掉。
+        // 空名单 ＝ 所有人都走 ingest（下面那条循环），谁也不被 post 叫醒。
+        const recipientIds = new Set(saved.target?.members ?? []);
         for (const bot of participants) {
             if (!recipientIds.has(bot.id)) this.sessionOf(bot).ingest(entry);
         }
 
-        for (const bot of recipients) {
+        for (const bot of participants) {
+            if (!recipientIds.has(bot.id)) continue;
             // 入队信息一起落库：崩溃后靠它重新投递
             const delivery = this.deps.store.setDelivery({
                 roomId: this.id,
@@ -491,24 +531,36 @@ export class RoomActor {
 
         // 变量增量不在这里算：它属于**模型步**（session 的 prepareStep 每步取一次），
         // 这样 say / 恢复重投 / agent 间结论走的是同一条路，不会有「时机不同就漏一把」。
-        await Promise.all(
-            recipients.map(async (bot) => {
-                // 盖章：这一轮是这个成员被**这条消息**叫醒的（unit_add 靠它记来源）
-                this.turnSources.set(bot.id, saved.id);
-                try {
-                    await this.sessionOf(bot).post({
-                        messageId: saved.id,
-                        text,
-                        kind: input.kind ?? 'human',
-                        turn,
-                        entry,
-                    });
-                } finally {
-                    // 收尾就撤：来源只对「这一轮」有效，留着会让下一轮的条目认错爹
-                    if (this.turnSources.get(bot.id) === saved.id) this.turnSources.delete(bot.id);
-                }
-            }),
+        const posts = Promise.all(
+            participants
+                .filter((bot) => recipientIds.has(bot.id))
+                .map(async (bot) => {
+                    // 盖章：这一轮是这个成员被**这条消息**叫醒的（unit_add 靠它记来源）
+                    this.turnSources.set(bot.id, saved.id);
+                    try {
+                        await this.sessionOf(bot).post({
+                            messageId: saved.id,
+                            text,
+                            kind: input.kind ?? 'human',
+                            turn,
+                            entry,
+                        });
+                    } finally {
+                        // 收尾就撤：来源只对「这一轮」有效，留着会让下一轮的条目认错爹
+                        if (this.turnSources.get(bot.id) === saved.id) this.turnSources.delete(bot.id);
+                    }
+                }),
         );
+        if (input.awaitRecipients === false) {
+            // 不等：投递已经发出，收件人照常在它自己的房间里跑。失败也不能吞（会变成
+            // unhandled rejection），但也不能把失败当成「消息没送到」——条目已经落库了。
+            void posts.catch((error: unknown) => {
+                console.warn('[say] 不等收件人时投递出错（条目已落库）:', error);
+            });
+            return saved;
+        }
+        await posts;
+        return saved;
     }
 
     /**
@@ -974,6 +1026,21 @@ export class RoomActor {
                       ...(this.deps.jobs === undefined
                           ? {}
                           : { jobs: { registry: this.deps.jobs.registry, owner: jobOwnerOf(this.id, botId) } }),
+                      // 跨房间发消息：把「我是谁」在这里绑好（工具只看得到「往哪个房发什么」）
+                      ...(this.deps.rooms === undefined
+                          ? {}
+                          : {
+                                rooms: {
+                                    list: () => this.deps.rooms!.list(this.id),
+                                    post: (input: { toRoomId: string; text: string }) =>
+                                        this.deps.rooms!.post({
+                                            fromRoomId: this.id,
+                                            fromBotId: botId,
+                                            toRoomId: input.toRoomId,
+                                            text: input.text,
+                                        }),
+                                },
+                            }),
                       ask: this.gate,
                       askOwner: botId,
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
@@ -1407,6 +1474,10 @@ export class RoomActor {
             at: now,
             status: 'done',
             type: 'notice',
+            // 定向到被 @ 的那一个：只有它读得到（scope:self），别人不知道
+            source: { kind: 'bot', botId: bot.id, label: name },
+            scope: 'self',
+            target: { how: 'mention', text: result.text, members: [target.id], reason: '正文 @ 了它' },
             data: { text: `${name} 在结论里 @${target.name}，已唤起`, kind: 'mention' },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
@@ -1441,6 +1512,10 @@ export class RoomActor {
             at: now,
             status: 'done',
             type: 'notice',
+            // 定向给起它的那个 bot：只有它读得到，别人不知道这条作业存在
+            source: { kind: 'job', jobId: event.run.id, botId: owner.botId },
+            scope: 'self',
+            target: { how: 'explicit', members: [owner.botId], reason: 'owner' },
             // 结构化事实一并落库：`text` 是给模型读的人话（分隔线上读不出状态/退出码），
             // 界面拿这份画作业卡片（`JobNotice`，2026-11-23）
             data: { text: event.text, kind: 'job-done', job: jobNoticeOf(event.notify) },

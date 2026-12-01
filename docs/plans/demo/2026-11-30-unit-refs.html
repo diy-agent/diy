@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>需求引用怎么显示 · 三种做法与取舍（2026-11-30）</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg:#fff; --fg:#0a0a0a; --muted:#737373; --muted-bg:#f5f5f5; --border:#e5e5e5;
+    --card:#fff; --chip:#f5f5f5; --accent:#0284c7; --green:#10b981; --amber:#d97706; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0a0a0a; --fg:#fafafa; --muted:#a3a3a3; --muted-bg:#171717; --border:#262626; --card:#111; --chip:#1f1f1f; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+    font:13px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif; }
+  main { max-width:880px; margin:0 auto; padding:22px 20px 60px; }
+  h1 { font-size:15px; margin:0 0 4px; }
+  .lede { color:var(--muted); font-size:12px; margin:0 0 18px; }
+  h2 { font-size:13px; margin:24px 0 6px; }
+  .why { color:var(--muted); font-size:12px; margin:0 0 10px; }
+  .panel { border:1px solid var(--border); border-radius:8px; background:var(--card); padding:14px 16px; }
+  code, pre { font-family: ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; }
+  pre { background:var(--muted-bg); border:1px solid var(--border); border-radius:6px; padding:8px 10px; overflow:auto; }
+  .bot { border-left:3px solid var(--border); padding-left:10px; color:var(--fg); margin:0 0 8px; }
+  .bad { color:var(--amber); }
+
+  /* 引用 chip（方案 B）*/
+  .ref { display:inline-flex; align-items:baseline; gap:4px; padding:0 6px; border-radius:999px;
+         border:1px solid var(--border); background:var(--chip); cursor:pointer; position:relative;
+         font-size:12px; text-decoration:none; color:var(--fg); }
+  .ref:hover { border-color:var(--accent); color:var(--accent); }
+  .ref .id { color:var(--muted); font-size:10px; font-family: ui-monospace,monospace; }
+  .ref .state { width:6px; height:6px; border-radius:50%; }
+  .ref .state.doing { background:var(--accent); } .ref .state.open { background:var(--muted); }
+  .ref .state.done { background:var(--green); }
+
+  /* hover 卡片：纯 CSS（真实实现用 Radix HoverCard / shadcn 的同名组件）*/
+  .ref .card { display:none; position:absolute; left:0; top:calc(100% + 6px); z-index:20;
+    width:290px; padding:10px 12px; border:1px solid var(--border); border-radius:8px;
+    background:var(--card); box-shadow:0 8px 24px rgb(0 0 0 / 12%); text-align:left; }
+  .ref:hover .card, .ref:focus-within .card { display:block; }
+  .card h4 { margin:0 0 4px; font-size:12px; font-weight:600; }
+  .card .meta { color:var(--muted); font-size:11px; margin-bottom:6px; }
+  .card .acc { font-size:11px; color:var(--fg); border-top:1px solid var(--border); padding-top:6px; }
+  .card .acc b { font-weight:600; }
+  .card .go { margin-top:8px; font-size:11px; color:var(--accent); }
+  .tip { border-bottom:1px dotted var(--muted); cursor:help; }
+  .tag { font-size:10px; border:1px solid var(--border); border-radius:4px; padding:0 4px; color:var(--muted); }
+  table { border-collapse:collapse; width:100%; font-size:12px; margin-top:8px; }
+  th,td { border:1px solid var(--border); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:var(--muted-bg); }
+</style>
+</head>
+<body>
+<main>
+  <h1>需求引用怎么显示 —— bot 说 <code>chaos-cases-drop</code> 时，人该看到什么</h1>
+  <p class="lede">2026-11-30 用户：「这些英文 key 没有和目标树展示有对应关系，没有 hover 卡片，也不能导航……md 格式能否支持 hover 卡片扩展或导航？最好用官方的做法。」
+    这份是三种做法的对照 demo（数据取自真实账本）。</p>
+
+  <h2>现状：模型说的是 key，界面显示的是标题</h2>
+  <div class="panel">
+    <p class="bot">…现在 B 这条线里，最顺手的是 <b class="bad">chaos-cases-drop</b>（删比改快），然后是 <b class="bad">diag-view</b>；A 只剩 <b class="bad">error-banner</b>…</p>
+    <p class="why">这三个是账本的 <code>task_units.id</code>（任务内唯一的短 slug）；界面左栏显示的是它们的 <code>title</code>（中文长句）。
+      两边对不上，所以看得见、读不懂、点不动。</p>
+  </div>
+
+  <h2>方案 A · 官方能力：链接的 title 属性（零成本，但很弱）</h2>
+  <p class="why">标准 Markdown/GFM 里唯一和「悬停」有关的就是 <code>[文字](url "说明")</code>，渲染成 HTML 的 <code>title</code> —— 浏览器原生 tooltip。这才是「官方做法」，但它：无样式、延迟 ~1s、移动端没有、不能放结构化内容。</p>
+  <div class="panel">
+    <p>改法：<code>[chaos-cases-drop](unit:chaos-cases-drop "删比改快：删掉 chaos 用例；状态 在做")</code></p>
+    <p>效果：<span class="tip" title="删比改快：删掉 chaos 用例；状态 在做">chaos-cases-drop</span>（把鼠标放上来 —— 这是浏览器原生 tooltip）</p>
+  </div>
+
+  <h2>方案 B · 自定义 scheme + chip + hover 卡片（推荐）</h2>
+  <p class="why">仍是**标准链接语法**，只是 scheme 自定义：<code>[四状态 UI](unit:wf-ui-states)</code>。
+    react-markdown 的 <code>components.a</code> 是官方扩展点（GitHub 的 <code>#123</code> 悬停卡也是同一思路：链接 + 平台自己的渲染）。
+    渲染成 chip，悬停出卡片（标题 / 状态 / 验收口径 / 归属），点击导航到那条需求。</p>
+  <div class="panel">
+    <p>现在 B 这条线里，最顺手的是
+      <a class="ref" href="#unit-chaos">
+        <span class="state doing"></span>删得比改得快：chaos 用例直接删<span class="id">chaos-cases-drop</span>
+        <span class="card">
+          <h4>删得比改得快：chaos 用例直接删</h4>
+          <div class="meta">在做 · 目标「工作流 B 线」· 3 条产物</div>
+          <div class="acc"><b>验收：</b>chaos 目录下 12 个用例文件被删，<code>chaos:cases</code> 脚本不再引用</div>
+          <div class="go">点开这条需求 →</div>
+        </span>
+      </a>，
+      然后是
+      <a class="ref" href="#unit-diag">
+        <span class="state open"></span>诊断页：一屏看完谁在跑<span class="id">diag-view</span>
+        <span class="card">
+          <h4>诊断页：一屏看完谁在跑</h4>
+          <div class="meta">未开始 · 目标「工作流 B 线」· 还没有产物</div>
+          <div class="acc"><b>缺验收</b> —— 这条还没写「怎么算做完」</div>
+          <div class="go">点开这条需求 →</div>
+        </span>
+      </a>；
+      A 这边只剩
+      <a class="ref" href="#unit-err">
+        <span class="state doing"></span>错误横幅：轮次失败时挂一条<span class="id">error-banner</span>
+        <span class="card">
+          <h4>错误横幅：轮次失败时挂一条</h4>
+          <div class="meta">在做 · 目标「工作流 A 线」</div>
+          <div class="acc"><b>验收：</b>一轮失败后聊天里出现一条可点的横幅，点开是那条错误</div>
+          <div class="go">点开这条需求 →</div>
+        </span>
+      </a>。
+    </p>
+  </div>
+
+  <h2>方案 C · 不改 markdown，只改叙述（最便宜）</h2>
+  <p class="why">模型对人说话时**永远用标题**，key 只在括号里出现一次，且只用于工具引用：
+    「删得比改得快（<code>chaos-cases-drop</code>）」。成本 = 改提示词 + 检查工具返回值。</p>
+  <div class="panel">
+    <p class="bot">现在 B 这条线里，最顺手的是 <b>删得比改得快</b>（chaos-cases-drop，删比改快），然后是 <b>诊断页：一屏看完谁在跑</b>（diag-view）；A 只剩 <b>错误横幅</b>（error-banner）。</p>
+    <p class="why">同一条信息，但有标题打头 —— 不需要任何渲染改动。</p>
+  </div>
+
+  <h2>这三条 key 到底是什么</h2>
+  <table>
+    <tr><th>字段</th><th>是什么</th><th>谁用</th><th>能改吗</th></tr>
+    <tr><td><code>id</code>（chaos-cases-drop）</td><td><b>任务内唯一的 key</b>：父引用、工具调用、事件、URL 都认它</td><td>工具 / 代码 / 账本</td><td>不能改（改了引用全断）</td></tr>
+    <tr><td><code>title</code>（删得比改得快…）</td><td>人看的句子；可以改（<code>unit_update</code>）</td><td>人 / 界面 / 汇报</td><td>随时改</td></tr>
+    <tr><td><code>accept</code></td><td>「怎么算做完」</td><td>人验收</td><td>随时改</td></tr>
+  </table>
+  <p class="why" style="margin-top:8px">所以「语言一致」不该理解成「都中文」：<b>id 保持英文短 slug</b>（它同时是 URL/工具参数，中文 slug 会让命令、日志、diff 都变难读）；
+    <b>人看到的一律是中文 title</b>，id 只出现在悬停卡片 / 工具引用里。要一致的是「人话里不出现裸 id」，不是「id 也改成中文」。</p>
+
+  <h2>建议的落地顺序</h2>
+  <table>
+    <tr><th>步骤</th><th>做法</th><th>成本</th></tr>
+    <tr><td>1</td><td><b>方案 C</b>：提示词要求「对人用标题，key 只在括号里补一次」</td><td>改 2 行提示词</td></tr>
+    <tr><td>2</td><td><b>方案 B</b>：markdown 的 <code>a</code> 组件认 <code>unit:</code> / <code>artifact:</code> / <code>room:</code> 三个 scheme → chip + 悬停卡片 + 点击导航</td><td>一个组件 + 一个 RPC 查询（已有 <code>units.detail</code>）</td></tr>
+    <tr><td>3</td><td>工具返回值也带 title（<code>unit_add</code> / <code>unit_update</code> 已经返回 id，补 title）</td><td>小</td></tr>
+    <tr><td>4</td><td><b>方案 A</b> 作为兜底：正文里写 <code>(unit:id "说明")</code> 时至少有原生 tooltip</td><td>已支持（不用做）</td></tr>
+  </table>
+
+  <p class="why" style="margin-top:18px">demo 里的卡片是**静态模拟**（CSS hover）—— 真实现用 <code>@diy-agent/ui-shadcn</code> 的 HoverCard（Radix），
+    内容来自 <code>units.detail</code>，点击走 <code>openView({kind:'unit-detail'})</code>。</p>
+</main>
+</body>
+</html>

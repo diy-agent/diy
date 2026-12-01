@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>产物（work_artifact）展示形式 · 6 个方案</title>
+<style>
+  /* 只为「对齐形态」服务的极简样式：贴近 diy2 的壳（中性色 + 13px + 圆角 6~8px），不做品牌化 */
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff; --fg: #0a0a0a; --muted: #737373; --muted-bg: #f5f5f5;
+    --border: #e5e5e5; --accent: #0284c7; --green: #10b981; --amber: #d97706; --red: #dc2626;
+    --card: #ffffff; --chip: #f5f5f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0a0a0a; --fg:#fafafa; --muted:#a3a3a3; --muted-bg:#171717; --border:#262626;
+            --card:#111111; --chip:#1f1f1f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font: 13px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  header.page { position: sticky; top:0; z-index:10; background:var(--bg); border-bottom:1px solid var(--border);
+                padding:10px 20px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header.page h1 { font-size:13px; margin:0; font-weight:600; }
+  .tabs { display:flex; gap:4px; flex-wrap:wrap; }
+  .tabs button, .toggle { font:inherit; font-size:12px; padding:3px 9px; border-radius:6px; cursor:pointer;
+                          border:1px solid var(--border); background:var(--chip); color:var(--fg); }
+  .tabs button[aria-selected="true"] { background:var(--accent); border-color:var(--accent); color:#fff; }
+  main { padding:18px 20px 60px; max-width:1080px; }
+  section { display:none; }
+  section.on { display:block; }
+  h2 { font-size:13px; margin:0 0 4px; font-weight:600; }
+  .hint { color:var(--muted); font-size:12px; margin:0 0 14px; }
+  .hint code { background:var(--muted-bg); padding:0 4px; border-radius:4px; }
+  .panel { border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--card); }
+  .panel-head { padding:8px 12px; border-bottom:1px solid var(--border); font-size:12px; color:var(--muted);
+                display:flex; gap:10px; align-items:baseline; }
+  .row { display:flex; align-items:center; gap:10px; padding:7px 12px; border-bottom:1px solid var(--border); }
+  .row:last-child { border-bottom:0; }
+  .row:hover { background:var(--muted-bg); }
+  .kind { width:34px; flex:none; font-size:11px; color:var(--muted); }
+  .title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .title a { color:var(--accent); text-decoration:none; }
+  .title a:hover { text-decoration:underline; }
+  .title .desc { color:var(--fg); }
+  .title .sub { color:var(--muted); font-size:11px; }
+  .who { flex:none; font-size:11px; color:var(--muted); background:var(--chip); border:1px solid var(--border);
+         padding:0 6px; border-radius:999px; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .who.room { border-style:dashed; }
+  .dot { width:6px; height:6px; border-radius:50%; flex:none; }
+  .dot.live { background:var(--green); } .dot.gone { background:var(--muted); }
+  .age { flex:none; font-size:11px; color:var(--muted); width:52px; text-align:right; }
+  .group { padding:8px 12px 4px; font-size:11px; color:var(--muted); background:var(--muted-bg);
+           border-bottom:1px solid var(--border); display:flex; gap:8px; align-items:baseline; }
+  .group b { color:var(--fg); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:10px; }
+  .card { border:1px solid var(--border); border-radius:8px; padding:10px 12px; background:var(--card); }
+  .card h3 { font-size:12px; margin:0 0 4px; font-weight:600; }
+  .card p { margin:0 0 8px; font-size:11px; color:var(--muted); }
+  .card .foot { display:flex; gap:6px; align-items:center; font-size:11px; color:var(--muted); }
+  .tree { padding:4px 0; }
+  .tree .dir { padding:3px 12px; font-size:11px; color:var(--muted); }
+  .tree .file { padding:3px 12px 3px 28px; font-size:12px; }
+  .goalcard { border:1px solid var(--border); border-radius:8px; background:var(--card); margin-bottom:10px; }
+  .goalcard .head { padding:9px 12px; display:flex; gap:8px; align-items:center; }
+  .goalcard .head .g { flex:1; font-weight:600; font-size:12px; }
+  .goalcard .chips { padding:0 12px 9px; display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { font-size:11px; border:1px solid var(--border); background:var(--chip); border-radius:999px;
+          padding:1px 8px; color:var(--muted); cursor:pointer; }
+  .chip b { color:var(--fg); font-weight:600; }
+  .goalcard details { border-top:1px solid var(--border); }
+  .goalcard summary { padding:6px 12px; font-size:11px; color:var(--muted); cursor:pointer; }
+  .badge { font-size:10px; padding:0 5px; border-radius:4px; border:1px solid var(--border); color:var(--muted); }
+  .badge.gone { text-decoration:line-through; }
+  footer.note { margin-top:26px; color:var(--muted); font-size:12px; }
+  table.model { border-collapse:collapse; width:100%; font-size:12px; margin-top:8px; }
+  table.model th, table.model td { border:1px solid var(--border); padding:5px 8px; text-align:left; }
+  table.model th { background:var(--muted-bg); font-weight:600; }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>产物（work_artifact）怎么展示</h1>
+  <div class="tabs" id="tabs">
+    <button data-v="A" aria-selected="true">A · 任务级列表</button>
+    <button data-v="B">B · 按归属分组</button>
+    <button data-v="C">C · 按种类</button>
+    <button data-v="D">D · 按路径</button>
+    <button data-v="E">E · 卡片流</button>
+    <button data-v="F">F · 目标卡内嵌</button>
+    <button data-v="G">G · 数据模型</button>
+  </div>
+  <label class="toggle"><input type="checkbox" id="showDone"> 显示已完成目标/需求的产物</label>
+</header>
+
+<main>
+  <!-- A -->
+  <section id="A" class="on">
+    <h2>A · 任务级「产物」Tab：一条一行（默认形态）</h2>
+    <p class="hint">行内四段：<code>种类</code> · <code>短描述（新字段 title）</code> + 地址作副行 · <code>归属徽标</code> · <code>状态点 + 多久以前</code>。
+      归属是虚线的 = 任务级（不属于任何目标/需求）。</p>
+    <div class="panel" id="listA"></div>
+  </section>
+
+  <!-- B -->
+  <section id="B">
+    <h2>B · 按归属分组：目标 → 需求 → 产物（找得到「这条需求产出了什么」）</h2>
+    <p class="hint">分组头显示该目标/需求的状态（在做 / 已完成）。<b>已完成的目标整组收进「历史」</b>，默认不铺。</p>
+    <div class="panel" id="groupB"></div>
+  </section>
+
+  <!-- C -->
+  <section id="C">
+    <h2>C · 按种类分组：服务 / 文档 / 证据 / 图 / 报告</h2>
+    <p class="hint">适合「我要打开那个 lab」——先想到的是「服务」，不是「属于哪条需求」。</p>
+    <div class="panel" id="groupC"></div>
+  </section>
+
+  <!-- D -->
+  <section id="D">
+    <h2>D · 按路径：文档按目录（<code>docs/plans/…</code>）、服务按 <code>host:port</code></h2>
+    <p class="hint">同一份文档的不同锚点/参数会落在同一目录下 —— 顺便暴露「重复产物」（见 G 的去重规则）。</p>
+    <div class="panel tree" id="treeD"></div>
+  </section>
+
+  <!-- E -->
+  <section id="E">
+    <h2>E · 卡片流：标题 + 一句话说明 + 归属 + 状态</h2>
+    <p class="hint">适合产物少（&lt; 12）的时候；产物多时退回列表。</p>
+    <div class="grid" id="gridE"></div>
+  </section>
+
+  <!-- F -->
+  <section id="F">
+    <h2>F · 目标卡内嵌：目标行下面一行「产物 3」，点开才展开</h2>
+    <p class="hint">你说的「即便属于需求，也该在目标卡上看得见」——就是这行 chip。它只显示<b>数量 + 最近一条的短描述</b>，不占高度。</p>
+    <div id="cardsF"></div>
+  </section>
+
+  <!-- G -->
+  <section id="G">
+    <h2>G · 数据模型要补的两个字段</h2>
+    <p class="hint">现在的 <code>label</code> 是<b>从地址自动截出来的</b>（`2026-11-30-workflow-run-states.html`），人看不出它是干啥的。要补：</p>
+    <table class="model">
+      <tr><th>字段</th><th>谁写</th><th>例子</th><th>为什么</th></tr>
+      <tr><td><code>title</code>（短描述，≤ 40 字）</td><td>agent / 人（默认取 <code>label</code> 或文档首个标题）</td>
+          <td>「四状态 UI：执行中 / 暂停 / 会议 / 完成」</td><td>光有文件名，人得点开才知道是什么</td></tr>
+      <tr><td><code>unit_id</code> + 派生 <code>unit_title</code></td><td>宿主盖章 / agent 显式指定</td>
+          <td>属于「wf-ui-states · 四状态 UI」</td><td>现在 83/106 落任务级，就是因为只能看「当时有没有 doing」</td></tr>
+      <tr><td><code>hidden_at</code>（可空）</td><td>宿主：所属需求/目标 done 时自动置</td>
+          <td>完成后默认不在全局 tab 里铺</td><td>完成的东西是证据，不是待办</td></tr>
+    </table>
+    <h2 style="margin-top:20px">地址归一化（去重规则）</h3>
+    <p class="hint">真实数据里同一个 lab 有 6 条：`…html?phase=run` / `?phase=paused` / `#A` / `…\`（shell 转义带了个反斜杠）。
+      规则：去掉尾部 <code>\</code> 与空白、<b>query/hash 视为同一条</b>（锚点记在 title 或 note 里）、<code>localhost</code> ≡ <code>127.0.0.1</code>。</p>
+  </section>
+
+  <footer class="note">
+    这是形态对齐用的 demo（数据取自 <code>01a2227a</code> 房间的真实产物，做了去重与短描述）。定稿后按选中的形态实现到「目标」页新增的「产物」tab。
+  </footer>
+</main>
+
+<script>
+// ── 数据：取自真实产物，补上 title（短描述）与归属标题 ──
+const UNITS = {
+  'wf-ui-states':  { title: '四状态 UI',            status: 'doing' },
+  'wf-visibility': { title: '跑起来的可见性三层',    status: 'doing' },
+  'wf-repetition': { title: '重复行为与两节点',      status: 'doing' },
+  'wf-room':       { title: 'room 三方案',           status: 'doing' },
+  'wf-doc':        { title: '工作流研究文档',        status: 'done'  },
+};
+const ARTIFACTS = [
+  { kind:'doc', title:'四状态 UI：执行中 / 暂停 / 会议 / 完成', url:'docs/plans/demo/2026-11-30-workflow-run-states.html', unit:'wf-ui-states', status:'live', at:'12 分钟前' },
+  { kind:'service', title:'四状态 demo（可直接点，右侧切 phase）', url:'http://127.0.0.1:8823/2026-11-30-workflow-run-states.html', unit:'', status:'live', at:'12 分钟前' },
+  { kind:'doc', title:'跑起来之后：可见性三层 + 暂停/会议状态机', url:'docs/plans/2026-11-30-workflow-run-visibility-and-pause.md', unit:'wf-visibility', status:'live', at:'12 分钟前' },
+  { kind:'doc', title:'v1 研究：重复行为 + 两节点定义 + room 方案', url:'docs/plans/2026-11-30-workflow-v1-repeat-and-room.md', unit:'wf-repetition', status:'live', at:'48 分钟前' },
+  { kind:'doc', title:'room 三方案 UI 对比（可点）', url:'docs/plans/demo/2026-11-30-workflow-room-options.html', unit:'wf-room', status:'live', at:'1 小时前' },
+  { kind:'service', title:'room 三方案 demo 服务', url:'http://127.0.0.1:8823/2026-11-30-workflow-room-options.html', unit:'', status:'live', at:'1 小时前' },
+  { kind:'doc', title:'工作流 v1 研究（定稿）', url:'docs/plans/2026-11-30-workflow-v1-research.md', unit:'wf-doc', status:'gone', at:'昨天' },
+  { kind:'evidence', title:'PR #709 · 31-stop-trace', url:'https://github.com/diy-agent/diy/pull/709', unit:'', status:'live', at:'3 小时前' },
+  { kind:'service', title:'这个房间（对照用）', url:'http://localhost:5192/room/task-mwjddcy0', unit:'', status:'gone', at:'3 小时前' },
+  { kind:'image', title:'状态栏截图：四类状态点', url:'docs/plans/demo/shot-statusbar.png', unit:'wf-ui-states', status:'live', at:'2 小时前' },
+  { kind:'report', title:'迁移前后库对比报告', url:'docs/plans/reports/2026-11-29-migrate-diff.pdf', unit:'', status:'live', at:'昨天' },
+  { kind:'doc', title:'定义态 vs 运行态的分界', url:'docs/plans/demo/2026-11-30-workflow-ui-define-vs-run.html', unit:'wf-ui-states', status:'live', at:'5 小时前' },
+];
+const KIND_LABEL = { service:'服务', doc:'文档', evidence:'证据', image:'图', report:'报告', link:'链接' };
+
+const showDone = () => document.getElementById('showDone').checked;
+const unitTitle = a => a.unit ? (UNITS[a.unit]?.title ?? a.unit) : '';
+const unitDone = a => a.unit && UNITS[a.unit]?.status === 'done';
+const visible = list => list.filter(a => showDone() || !unitDone(a));
+const el = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function row(a) {
+  const r = el('div', 'row');
+  r.append(el('span', 'kind', KIND_LABEL[a.kind] ?? '链接'));
+  const t = el('span', 'title');
+  const href = a.url.startsWith('http') ? a.url : '/repo/' + a.url;
+  t.innerHTML = `<a href="${esc(href)}" target="_blank" rel="noreferrer"><span class="desc">${esc(a.title)}</span></a>`
+              + `<span class="sub"> · ${esc(a.url)}</span>`;
+  r.append(t);
+  r.append(el('span', 'who' + (a.unit ? '' : ' room'), esc(a.unit ? unitTitle(a) : '任务级')));
+  r.append(el('span', 'dot ' + (a.status === 'gone' ? 'gone' : 'live')));
+  r.append(el('span', 'age', esc(a.status === 'gone' ? '已失效' : a.at)));
+  return r;
+}
+
+// A
+function renderA() {
+  const box = document.getElementById('listA'); box.innerHTML = '';
+  const head = el('div', 'panel-head', `<span>产物 ${visible(ARTIFACTS).length}</span><span>服务 3 · 文档 4 · 证据 1 · 图 1 · 报告 1</span>`);
+  box.append(head);
+  visible(ARTIFACTS).forEach(a => box.append(row(a)));
+}
+
+// B
+function renderB() {
+  const box = document.getElementById('groupB'); box.innerHTML = '';
+  const groups = new Map();
+  visible(ARTIFACTS).forEach(a => {
+    const key = a.unit || '__room__';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  });
+  for (const [key, list] of groups) {
+    const isRoom = key === '__room__';
+    const g = el('div', 'group', isRoom
+      ? `<b>任务级</b><span>不属于具体目标/需求（整个任务共用）</span><span>${list.length}</span>`
+      : `<b>${esc(UNITS[key]?.title ?? key)}</b><span>${UNITS[key]?.status === 'done' ? '已完成' : '在做'}</span><span>${list.length} 条产物</span>`);
+    box.append(g);
+    list.forEach(a => box.append(row(a)));
+  }
+}
+
+// C
+function renderC() {
+  const box = document.getElementById('groupC'); box.innerHTML = '';
+  const order = ['service', 'doc', 'evidence', 'image', 'report', 'link'];
+  const list = visible(ARTIFACTS);
+  for (const kind of order) {
+    const items = list.filter(a => a.kind === kind);
+    if (items.length === 0) continue;
+    box.append(el('div', 'group', `<b>${KIND_LABEL[kind]}</b><span>${items.length}</span>`));
+    items.forEach(a => box.append(row(a)));
+  }
+}
+
+// D
+function renderD() {
+  const box = document.getElementById('treeD'); box.innerHTML = '';
+  const docs = visible(ARTIFACTS).filter(a => a.kind === 'doc' || a.kind === 'image' || a.kind === 'report');
+  const dirs = new Map();
+  docs.forEach(a => {
+    const dir = a.url.split('/').slice(0, -1).join('/') || '.';
+    if (!dirs.has(dir)) dirs.set(dir, []);
+    dirs.get(dir).push(a);
+  });
+  for (const [dir, items] of dirs) {
+    box.append(el('div', 'dir', esc(dir) + '/'));
+    items.forEach(a => box.append(el('div', 'file', `<a href="/repo/${esc(a.url)}">${esc(a.url.split('/').pop())}</a> <span class="sub" style="color:var(--muted)">— ${esc(a.title)}</span>`)));
+  }
+  const services = visible(ARTIFACTS).filter(a => a.kind === 'service');
+  if (services.length) {
+    box.append(el('div', 'dir', '服务（按 host:port）'));
+    const hosts = new Map();
+    services.forEach(a => { const h = a.url.replace(/^https?:\/\//, '').split('/')[0]; if (!hosts.has(h)) hosts.set(h, []); hosts.get(h).push(a); });
+    for (const [host, items] of hosts) {
+      box.append(el('div', 'dir', '  ' + esc(host)));
+      items.forEach(a => box.append(el('div', 'file', `<a href="${esc(a.url)}">${esc(a.url.split('/').pop())}</a> <span style="color:var(--muted)">— ${esc(a.title)}</span>`)));
+    }
+  }
+}
+
+// E
+function renderE() {
+  const box = document.getElementById('gridE'); box.innerHTML = '';
+  visible(ARTIFACTS).forEach(a => {
+    const c = el('div', 'card');
+    const href = a.url.startsWith('http') ? a.url : '/repo/' + a.url;
+    c.append(el('h3', null, `<a href="${esc(href)}" target="_blank" rel="noreferrer" style="color:inherit;text-decoration:none">${esc(a.title)}</a>`));
+    c.append(el('p', null, esc(a.url)));
+    const foot = el('div', 'foot');
+    foot.append(el('span', 'who' + (a.unit ? '' : ' room'), esc(a.unit ? unitTitle(a) : '任务级')));
+    foot.append(el('span', null, KIND_LABEL[a.kind]));
+    foot.append(el('span', 'dot ' + (a.status === 'gone' ? 'gone' : 'live')));
+    foot.append(el('span', null, esc(a.status === 'gone' ? '已失效' : a.at)));
+    c.append(foot);
+    box.append(c);
+  });
+}
+
+// F
+function renderF() {
+  const box = document.getElementById('cardsF'); box.innerHTML = '';
+  for (const [id, unit] of Object.entries(UNITS)) {
+    if (unit.status === 'done' && !showDone()) continue;
+    const items = ARTIFACTS.filter(a => a.unit === id);
+    if (items.length === 0) continue;
+    const card = el('div', 'goalcard');
+    card.append(el('div', 'head', `<span class="dot live"></span><span class="g">${esc(unit.title)}</span><span class="badge">${unit.status === 'done' ? '已完成' : '在做'}</span>`));
+    const chips = el('div', 'chips');
+    chips.append(el('span', 'chip', `产物 <b>${items.length}</b> · ${esc(items[0].title)}`));
+    items.slice(0, 3).forEach(a => chips.append(el('span', 'chip', `${KIND_LABEL[a.kind]} · ${esc(a.title.slice(0, 14))}`)));
+    card.append(chips);
+    const det = el('details');
+    det.innerHTML = `<summary>展开这 ${items.length} 条产物</summary>`;
+    items.forEach(a => det.append(row(a)));
+    card.append(det);
+    box.append(card);
+  }
+  // 任务级
+  const roomItems = ARTIFACTS.filter(a => !a.unit);
+  const card = el('div', 'goalcard');
+  card.append(el('div', 'head', `<span class="dot live"></span><span class="g">任务级产物</span><span class="badge">不属于具体需求</span>`));
+  const chips = el('div', 'chips');
+  chips.append(el('span', 'chip', `产物 <b>${roomItems.length}</b> · ${esc(roomItems[0].title)}`));
+  card.append(chips);
+  box.append(card);
+}
+
+function render() {
+  renderA(); renderB(); renderC(); renderD(); renderE(); renderF();
+}
+document.getElementById('tabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === b.dataset.v));
+});
+document.getElementById('showDone').addEventListener('change', render);
+render();
+</script>
+</body>
+</html>

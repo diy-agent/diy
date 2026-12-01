@@ -1,0 +1,165 @@
+// trace-spans.test.ts —— P2 子 span 的硬性质：**树结构 + 每次调用都成对**
+//
+// 判据（docs/plans/2026-11-30-otel-traces.md §4.2）：
+//   diy2.turn
+//   ├─ diy2.step       （每步一条）
+//   │  ├─ diy2.llm.request（每次模型请求一条，含重试）
+//   │  └─ diy2.tool.<名>  （每次工具执行一条）
+// 这条测试用真 provider（InMemorySpanExporter）+ MockLanguageModelV3 跑真实 streamText 循环，
+// 断言：名字齐、父子关系对、span 数量与步数/调用次数一致、没有悬空（都 ended）。
+
+import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import { context, trace } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
+import { tool } from 'ai';
+import { MockLanguageModelV3 } from 'ai/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { runAgent } from '../src/agent';
+import { contextWithSpan, startTurnSpan } from '../src/tracing';
+import type { Bot } from '../src/types';
+
+const usage: LanguageModelV3Usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 5, text: 5, reasoning: 0 },
+};
+
+function stream(parts: LanguageModelV3StreamPart[]): LanguageModelV3StreamResult {
+    return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            start(controller) {
+                for (const part of parts) controller.enqueue(part);
+                controller.close();
+            },
+        }),
+    };
+}
+
+const textReply = () =>
+    stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: '说完了' },
+        { type: 'text-end', id: 't' },
+        { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage },
+    ]);
+
+const toolCallReply = (callId: string) =>
+    stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'tool-input-start', id: callId, toolName: 'echo' },
+        { type: 'tool-input-delta', id: callId, delta: '{}' },
+        { type: 'tool-input-end', id: callId },
+        { type: 'tool-call', toolCallId: callId, toolName: 'echo', input: '{}' },
+        { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage },
+    ]);
+
+const bot: Bot = {
+    id: 'bot-1',
+    name: 'bot',
+    color: '#000000',
+    persona: '',
+    homeRoomId: 'room-1',
+    modelKey: 'stub/model',
+};
+
+const tools = {
+    echo: tool({ description: 'echo', inputSchema: z.object({}), execute: async () => 'ok' }),
+};
+
+const spans = new InMemorySpanExporter();
+let provider: TracerProvider;
+
+beforeAll(() => {
+    // 与生产装配同款：**必须**换成 AsyncLocalStorage 版 context manager，否则 span 出不了
+    // 同步调用栈（钩子都在 await 之后触发，用缺省的 StackContextManager 会全变根 span）。
+    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+    provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: spans })] });
+    trace.setGlobalTracerProvider(provider);
+});
+
+afterAll(async () => {
+    await provider.shutdown();
+});
+
+/** 跑一轮（外面套 `diy2.turn`，与 session.runTurn 同构），返回本轮导出的 span */
+async function runTurn(replies: Array<() => LanguageModelV3StreamResult>): Promise<{
+    spans: ReturnType<InMemorySpanExporter['getFinishedSpans']>;
+    names: string[];
+}> {
+    spans.reset();
+    let call = 0;
+    const model = new MockLanguageModelV3({
+        provider: 'stub',
+        modelId: 'model',
+        doStream: () => {
+            const reply = replies[Math.min(call, replies.length - 1)]!;
+            call += 1;
+            return Promise.resolve(reply());
+        },
+    });
+    const turnSpan = startTurnSpan({ turnId: 'turn-spans', botId: bot.id });
+    await contextWithSpan(turnSpan, async () => {
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/model',
+            model,
+            messages: [{ role: 'user', content: '开始' }],
+            signal: new AbortController().signal,
+            tools,
+            maxSteps: 5,
+        })) {
+            // 只消费事件，断言看 span
+        }
+    });
+    turnSpan.end();
+    const finished = spans.getFinishedSpans();
+    return { spans: finished, names: finished.map((s) => s.name) };
+}
+
+describe('P2 子 span', () => {
+    it('一步说完 ⇒ turn > step > llm.request，三层且父子正确', async () => {
+        const { spans: exported, names } = await runTurn([() => textReply()]);
+        expect(names).toContain('diy2.turn');
+        expect(names).toContain('diy2.step');
+        expect(names).toContain('diy2.llm.request');
+        // 没有工具调用 ⇒ 不出现 tool span
+        expect(names.some((name) => name.startsWith('diy2.tool.'))).toBe(false);
+
+        const turn = exported.find((s) => s.name === 'diy2.turn')!;
+        const step = exported.find((s) => s.name === 'diy2.step')!;
+        const llm = exported.find((s) => s.name === 'diy2.llm.request')!;
+        // 同一条 trace
+        expect(step.spanContext().traceId).toBe(turn.spanContext().traceId);
+        expect(llm.spanContext().traceId).toBe(turn.spanContext().traceId);
+        // 父子：step 的父是 turn；llm 的父是 step
+        expect(step.parentSpanContext?.spanId).toBe(turn.spanContext().spanId);
+        expect(llm.parentSpanContext?.spanId).toBe(step.spanContext().spanId);
+        // 属性：step 有步号，llm 有 provider/model 与统计
+        expect(step.attributes['diy2.step.number']).toBe(0);
+        expect(llm.attributes['diy2.llm.input_tokens']).toBe(10);
+    });
+
+    it('调了工具再说完 ⇒ 两步、两条 llm、一条 tool，且 tool 挂在 step 下', async () => {
+        const { spans: exported, names } = await runTurn([() => toolCallReply('c1'), () => textReply()]);
+        expect(names.filter((name) => name === 'diy2.step')).toHaveLength(2);
+        expect(names.filter((name) => name === 'diy2.llm.request')).toHaveLength(2);
+        expect(names.filter((name) => name === 'diy2.tool.echo')).toHaveLength(1);
+
+        const steps = exported.filter((s) => s.name === 'diy2.step').sort(
+            (a, b) => Number(a.attributes['diy2.step.number']) - Number(b.attributes['diy2.step.number']),
+        );
+        const tool = exported.find((s) => s.name === 'diy2.tool.echo')!;
+        // 工具在第 0 步里执行
+        expect(tool.parentSpanContext?.spanId).toBe(steps[0]!.spanContext().spanId);
+        // 第 0 步记到了 1 次工具调用
+        expect(steps[0]!.attributes['diy2.step.tool_calls']).toBe(1);
+    });
+
+    it('所有 span 都 ended（没有漏 end 的悬空 span）', async () => {
+        const { spans: exported } = await runTurn([() => toolCallReply('c1'), () => textReply()]);
+        for (const span of exported) expect(span.ended).toBe(true);
+    });
+});

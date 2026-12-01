@@ -21,6 +21,7 @@ import {
     navigate,
     RoomStatusBoard,
     TaskPanel,
+    ArtifactsView,
     UnitBoardView,
     UnitNeedDetail,
     useAddress,
@@ -455,6 +456,22 @@ function UnitDetailTab({ roomId, unitId }: { roomId: string; unitId: string }) {
     );
 }
 
+/**
+ * 产物：整个任务的产物清单（2026-11-30 用户裁：单独一页，默认列表，可切按归属/种类/路径/卡片）。
+ *
+ * 为什么不能只挂在需求详情里：一条 lab 地址要「目标 → 某条需求 → 产物块」三次点击才看得到，
+ * 而它往往是**整个任务共用**的东西 —— 层级太低等于找不到。
+ */
+function ArtifactsBody() {
+    const room = useSelectedRoom();
+    if (!room) return <Empty>没有选中房间</Empty>;
+    return (
+        <div className="wb-fill">
+            <ArtifactsView room={room} />
+        </div>
+    );
+}
+
 export const wbViews = [
     defineView({
         id: 'units',
@@ -481,6 +498,18 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <ChatBody />,
+    }),
+    // 产物与对话并列（2026-11-30 用户：「产物卡 tab 挪到聊天 tab 里」）：
+    // 它是「这一轮产出了什么」的旁注，和对话一起看；放左侧详情列会让人以为它是账本的一部分。
+    // 排在 chat 之后：对话仍是打开房间时选中的那个。
+    defineView({
+        id: 'artifacts',
+        title: '产物',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+        },
+        render: () => <ArtifactsBody />,
     }),
     defineView({
         id: 'assets',

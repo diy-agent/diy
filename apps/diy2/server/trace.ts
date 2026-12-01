@@ -1,0 +1,176 @@
+// trace.ts —— diy2 的 OTel 调用链装配（装配层：**只有这里** import trace SDK）
+//
+// 与 ./log 同一分层：业务包只 `import { trace } from '@opentelemetry/api'`（拿接口），
+// 装 provider / exporter / 采样器只在这里。判据可 grep：`pkgs.ts/*/src` 里搜不到 `sdk-trace`。
+//
+// **默认自包含**：span 直接落 `<home>/log/trace/<日期>.jsonl`（`FileSpanExporter`，
+// 与日志同一套按天切 / 大小轮转 / 按天清理）—— 不需要外部 collector、不需要端口、
+// 不需要设任何环境变量。清 home 就清干净；`grep <trace_id> log/trace/*.jsonl` 能看到整条链。
+//
+// 开关（一处裁决，免得三个入口各说一套）：
+//   · 缺省 ⇒ 只落本地文件（自包含）
+//   · `OTEL_EXPORTER_OTLP_ENDPOINT` 给了 ⇒ **再加一条** OTLP 出口（本地文件照写，不互斥）
+//   · `DIY2_TRACES=0` ⇒ 全关（本地压测 / 排查"是不是埋点拖慢的"时用）
+//   · `DIY2_TRACES=1` ⇒ 额外把 span 打到终端（只验埋点对不对）
+//
+// 采样：
+//   · lab / dev（非 production）⇒ AlwaysOn（本地流量小，全留才比得出 before/after）
+//   · production ⇒ ParentBased(TraceIdRatio(0.1))，可用 `OTEL_TRACES_SAMPLER_ARG` 覆盖
+//   · 外层包 createAlwaysRecordSampler：**未采样的 trace 也记录**，这样 `onError` 那条路径
+//     仍能拿到 span（导出与否由采样定，记录与否不该影响日志关联）
+//
+// context manager：**必须**换成 AsyncLocalStorage 版。`@opentelemetry/sdk-trace@3.x` 默认的
+// ContextManager 是 `StackContextManager`（只跟同步栈）—— 不换的话 span 在第一个 `await`
+// 之后就断了，日志里的 trace_id 会「一半有一半没有」（比完全没有更难查，实测确认）。
+
+import { context, trace } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { resourceFromAttributes } from '@opentelemetry/resources';
+import {
+    BatchSpanProcessor,
+    ConsoleSpanExporter,
+    ParentBasedSampler,
+    TracerProvider,
+    TraceIdRatioBasedSampler,
+    type Sampler,
+} from '@opentelemetry/sdk-trace';
+import { FileSpanExporter } from '@diy-agent/log';
+import { hostname } from 'node:os';
+import { join } from 'node:path';
+
+/** 生产环境缺省采样率（10% 够看分布；出错那条另有 AlwaysRecord 兜底） */
+const PROD_SAMPLE_RATE = 0.1;
+
+/** 全采（`decision: 2` = RECORD_AND_SAMPLED）；不直接依赖 AlwaysOnSampler 是为了能构造参数化实例 */
+const ALWAYS_ON: Sampler = { shouldSample: () => ({ decision: 2 }), toString: () => 'AlwaysOn' };
+
+export interface TracingOptions {
+    /** 数据根（只用于 resource 属性，方便在多实例里分辨是谁） */
+    home: string;
+    /** 入口名（prod / lab / staging…） */
+    launch: string;
+    /** 运行环境（production 之外的都按 100% 采样） */
+    env: string;
+    /** 环境变量快照（测试注入；缺省 process.env） */
+    envVars?: NodeJS.ProcessEnv;
+}
+
+export interface Tracing {
+    /** 装没装（false = 全局仍是 noop；调用方据此决定要不要在启动行里说一句） */
+    readonly enabled: boolean;
+    /** 本地 trace 目录（人读 / grep 用；启动行里说出来，省得每次找） */
+    readonly dir: string | undefined;
+    /** 退出前 flush（BatchSpanProcessor 有缓冲） */
+    shutdown(): Promise<void>;
+}
+
+/** 不装 provider 时的空实现（调用方不用到处判空） */
+const DISABLED: Tracing = { enabled: false, dir: undefined, shutdown: () => Promise.resolve() };
+
+/**
+ * 从环境变量裁决「这次要不要开、怎么开」。
+ *
+ * 抽成纯函数是为了可测：真装 provider 会写全局单例，一个进程只能来一次。
+ */
+export function tracingPlanOf(env: NodeJS.ProcessEnv): {
+    enabled: boolean;
+    /** 本地文件出口（缺省开；只有 `DIY2_TRACES=0` 才关） */
+    file: boolean;
+    /** OTLP 出口（给了 endpoint 才开） */
+    endpoint: string | undefined;
+    /** 额外打到终端（`DIY2_TRACES=1`，只验埋点） */
+    console: boolean;
+    sampleRate: number;
+} {
+    const off = env['DIY2_TRACES'] === '0';
+    const endpoint = env['OTEL_EXPORTER_OTLP_ENDPOINT'];
+    // 采样率：显式给了就用（0~1 之外的值当没给 —— 静默夹紧比抛错更适合"观测"这条旁路）
+    const raw = env['OTEL_TRACES_SAMPLER_ARG'];
+    const parsed = raw === undefined ? Number.NaN : Number.parseFloat(raw);
+    const override = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined;
+    const sampleRate = override ?? PROD_SAMPLE_RATE;
+    const otlp = endpoint !== undefined && endpoint !== '';
+    return {
+        enabled: !off,
+        file: !off,
+        // 关掉时连 endpoint 也不带出来：调用方拿 plan 说事时不会自相矛盾
+        endpoint: !off && otlp ? endpoint : undefined,
+        console: env['DIY2_TRACES'] === '1',
+        sampleRate,
+    };
+}
+
+/**
+ * 采样器：非生产全采；生产按比例。
+ *
+ * 用的**是头采样**（span 创建时决定，父子跟随）：未采样的 span 不会进任何出口
+ * （`BatchSpanProcessor.onEnd` 按 SAMPLED 位过滤），所以本地 lab 全采、生产 10%。
+ * 不叠 `createAlwaysRecordSampler` —— 它只把 NOT_RECORD 升成 RECORD，导出器照样丢，
+ * 白占内存（2026-12-01 读 SDK 源码后确认）。
+ */
+export function samplerOf(opts: { env: string; sampleRate: number }): Sampler {
+    const root = opts.env === 'production' && opts.sampleRate < 1 ? new TraceIdRatioBasedSampler(opts.sampleRate) : ALWAYS_ON;
+    return new ParentBasedSampler({ root });
+}
+
+/**
+ * 装配 trace（进程级，一次）。
+ *
+ * 返回 `enabled=false` 时**什么都没装**（全局 tracer 仍是 noop）—— 这与日志不同：
+ * 日志总要落文件，trace 没接收端就只是白白分配 id。
+ */
+export function installTracing(opts: TracingOptions): Tracing {
+    const plan = tracingPlanOf(opts.envVars ?? process.env);
+    if (!plan.enabled) return DISABLED;
+
+    // context manager 必须在任何 span 之前装：AsyncLocalStorage 让 span 跨 await 传播。
+    // 重复装会报警（api 包按 major 版本只允许一次），这里只在 enabled 时装，且进程内只调一次。
+    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+
+    const resource = resourceFromAttributes({
+        'service.name': process.env['OTEL_SERVICE_NAME'] ?? 'diy2',
+        'service.version': '0.0.1',
+        'service.instance.id': `${hostname()}-${String(process.pid)}`,
+        'deployment.environment.name': opts.env,
+        'diy2.home': opts.home,
+        'diy2.launch': opts.launch,
+    });
+
+    const batchOptions = {
+        // 队列 2048 / 批 512 / 5s 一推：默认值已够，写出来是为了"改的时候知道在哪改"
+        maxQueueSize: 2048,
+        maxExportBatchSize: 512,
+        scheduledDelayMillis: 5_000,
+        exportTimeoutMillis: 30_000,
+    } as const;
+    const processors: BatchSpanProcessor[] = [
+        // 本地文件出口（自包含）：与日志同一数据根、同一套轮转口径
+        new BatchSpanProcessor({
+            ...batchOptions,
+            exporter: new FileSpanExporter({ dir: join(opts.home, 'log', 'trace') }),
+        }),
+    ];
+    if (plan.endpoint !== undefined) {
+        // 外部出口（可选）：本地文件照写，两条互不影响
+        processors.push(
+            new BatchSpanProcessor({
+                ...batchOptions,
+                exporter: new OTLPTraceExporter({ url: `${plan.endpoint.replace(/\/$/, '')}/v1/traces` }),
+            }),
+        );
+    }
+    if (plan.console) processors.push(new BatchSpanProcessor({ ...batchOptions, exporter: new ConsoleSpanExporter() }));
+
+    const provider = new TracerProvider({
+        resource,
+        sampler: samplerOf({ env: opts.env, sampleRate: plan.sampleRate }),
+        spanProcessors: processors,
+    });
+    trace.setGlobalTracerProvider(provider);
+    return {
+        enabled: true,
+        dir: plan.file ? join(opts.home, 'log', 'trace') : undefined,
+        shutdown: () => provider.shutdown(),
+    };
+}

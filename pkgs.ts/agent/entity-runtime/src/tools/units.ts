@@ -324,7 +324,15 @@ export function unitTools(host: UnitHost): ToolSet {
                     ...(status === undefined ? {} : { status }),
                 };
                 emit(host, EVENT.updated, { id, fields });
-                return { ok: true, id, status: next.status, ready: boardOf(host).ready };
+                // 回给模型的每一句都带上「号 + 标题」：它接下来对人复述时就不用去猜 slug 是什么
+                return {
+                    ok: true,
+                    id,
+                    number: next.number,
+                    title: next.title,
+                    status: next.status,
+                    ready: boardOf(host).ready,
+                };
             },
         }),
 

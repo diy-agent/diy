@@ -46,7 +46,7 @@ interface Kind {
 
 const KINDS: readonly Kind[] = [
     { key: 'asking', sym: '?', label: '等你回答', on: 'text-sky-400', hint: '有提问在等你答' },
-    { key: 'attention', sym: '!', label: '上一轮出错', on: 'text-rose-400', hint: '最后一轮没正常结束' },
+    { key: 'attention', sym: '!', label: '上一轮出错', on: 'text-destructive', hint: '最后一轮没正常结束' },
     { key: 'running', sym: '▶', label: '在跑', on: 'text-emerald-400', hint: '有成员正在干活' },
     { key: 'unread', sym: '●', label: '有未读', on: 'text-blue-400', hint: '有结果你还没看' },
 ];

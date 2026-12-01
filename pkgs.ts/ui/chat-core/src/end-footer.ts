@@ -62,7 +62,7 @@ export function endFooterOf(reason: TurnEndReason | undefined): EndFooter | unde
 function stalledDetail(reason: TurnEndReason): string {
     const what = reason.awaiting === undefined ? '一路' : awaitingLabel(reason.awaiting);
     const idle = reason.idleMs === undefined ? '' : ` ${Math.round(reason.idleMs / 1000)}s`;
-    return `${what}${idle} 没进展，已中止 —— 说「继续」重试；总在这一步断就查网关超时`;
+    return `${what}${idle} 没进展，已中止 —— 点「重试」重发这一句；总在这一步断就查网关超时`;
 }
 
 /** 机器码 → 短标签（与 entity-runtime 的 `awaiting` 一一对应；两边不共享代码，只共享词汇） */
@@ -76,9 +76,9 @@ function awaitingLabel(awaiting: string): string {
 function unknownDetail(reason: TurnEndReason): string {
     switch (reason.note) {
         case 'no-finish':
-            return '没收到结束信号（流被掐断 / 进程被杀），已按失败处理 —— 建议重试';
+            return '没收到结束信号（流被掐断 / 进程被杀），已按失败处理 —— 点「重试」重发这一句';
         case 'empty-output':
-            return '模型一个字都没说就结束了，已按失败处理 —— 建议重试';
+            return '模型一个字都没说就结束了，已按失败处理 —— 点「重试」重发这一句';
         default:
             return `上游给的收尾原因我们不认识（${reason.note ?? '无'}），已按失败处理`;
     }

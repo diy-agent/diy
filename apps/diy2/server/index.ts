@@ -19,6 +19,7 @@ import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
+import { installTracing } from './trace';
 import { announce, retract } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
@@ -58,6 +59,16 @@ const config = await resolveConfig({
 // 级别只看 `DIY_LOG_LEVEL`（不是配置项，不进 argv —— 它是「这次怎么看日志」不是「应用怎么跑」）。
 const appLog = installAppLog({ home: config.home, level: process.env['DIY_LOG_LEVEL'] });
 const boot = appLog.open('boot');
+// 调用链装配紧跟在日志之后：日志的 trace_id / span_id 靠它才有人填（`<home>/log/app/*.log`）。
+// 没给 `OTEL_EXPORTER_OTLP_ENDPOINT` 时它什么都不装（全局仍是 noop，行为与改造前一模一样）。
+const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
+// 自包含：缺省就落本地文件（不需要任何环境变量 / 外部 collector）；给了 endpoint 再加一条 OTLP。
+if (tracing.enabled) {
+    boot.info('调用链已开', {
+        dir: tracing.dir ?? null,
+        otlp: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? null,
+    });
+}
 
 for (const note of config.notes) boot.warn(note);
 // entity-runtime 读 model.yaml 的路径（懒读：只在真发请求时用，所以此处设置即生效）。
@@ -169,6 +180,7 @@ if (reused !== null) {
     boot.info(`这个数据根已有实例在监听 http://127.0.0.1:${reused}`, { home: config.home });
     boot.info('要重启：先 `diy2 stop`（或 `diy2 web --restart`），不要直接起第二个进程');
     await appLog.shutdown();
+    await tracing.shutdown();
     process.exit(0);
 }
 
@@ -210,6 +222,8 @@ const shutdown = (signal: string): void => {
     boot.info(`${signal} → 关闭`);
     // flush 日志：BatchLogRecordProcessor 有缓冲，不 flush 会丢掉最后几条（正好是关闭前那几条）
     void appLog.shutdown();
+    // span 也要 flush（BatchSpanProcessor 同理；导出失败不回滚，关得掉就算）
+    void tracing.shutdown();
     // 刻意**不删** app.port：它记的是「下次用哪个端口」，删了下次就换成内核随机端口。
     app?.close();
     migrator?.close();

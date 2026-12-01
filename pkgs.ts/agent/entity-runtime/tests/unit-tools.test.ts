@@ -115,7 +115,8 @@ describe('unit 工具', () => {
         expect(added.ready).toEqual(['a', 'b']);
 
         const listing = (await toolOf(tools, 'unit_list').execute({})) as { tree: string[] };
-        expect(listing.tree).toEqual(['- [ ] 取消语义 (dom)', '  - [>] A (a)', '  - [>] B (b)']);
+        // 行首带**号**（`#1`）：模型对人复述时用「标题（#1）」，slug 只进工具参数（2026-12-01）
+        expect(listing.tree).toEqual(['- [ ] #1 取消语义 (dom)', '  - [>] #2 A (a)', '  - [>] #3 B (b)']);
     });
 
     it('工具面没有「追加进展」的入口：update 只认需求字段（进展归 journal）', async () => {

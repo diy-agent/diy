@@ -23,6 +23,7 @@ import { createServer as createViteServer } from 'vite';
 
 import { describeConfig, isProdHome, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
+import { installTracing } from './trace';
 import { announce, retract } from './registry';
 import { createDiy2App } from './app';
 import { resumeIfEnabled, resumeNotice } from './resume';
@@ -61,6 +62,10 @@ const config = await resolveConfig({
 // —— 开发时反而更要看终端。装配在 config 之后（要 home）。
 const appLog = installAppLog({ home: config.home, level: process.env['DIY_LOG_LEVEL'] });
 const boot = appLog.open('dev');
+// 调用链与生产入口同一处裁决（./trace）：dev 的 env 是 development ⇒ 全采。
+// 缺省就落 <home>/log/trace/（自包含）；给了 OTEL_EXPORTER_OTLP_ENDPOINT 再加一条 OTLP。
+const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
+if (tracing.enabled && tracing.dir !== undefined) boot.info('调用链落本地文件', { dir: tracing.dir });
 
 for (const note of config.notes) boot.warn(note);
 
@@ -223,6 +228,7 @@ for (const root of watchRoots) {
 
 const shutdown = (): void => {
     // 刻意**不删** app.port：重启（看护循环 / Ctrl-C 再起）都还回同一个 URL。
+    void tracing.shutdown();
     app?.close();
     migrator?.close();
     void retract();
