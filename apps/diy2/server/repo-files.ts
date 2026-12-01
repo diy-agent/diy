@@ -100,7 +100,19 @@ export function createRepoFileHandler(repoRoot: string): RepoFileHandler {
             return true;
         }
         const st = await statOf(file);
-        if (st === null || !st.isFile()) return false;
+        if (st === null || !st.isFile()) {
+            // **404 而不是落到 SPA 回退**（2026-12-01 用户：「打不开的链接应该 404，不应该导航到聊天」）。
+            // 以前这里 `return false`，调用方接着走静态回退 → 返回 index.html → 点产物链接跳到聊天首页，
+            // 看起来像「链接坏了但页面没错」。产物最常见的失效就是**文件只在某个 worktree 里**
+            //（main 的工作区没有它），这时必须明说，而不是假装成功。
+            res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' });
+            res.end(
+                `仓库里没有这个文件：${rel}\n\n` +
+                    '常见原因：它是某个 worktree / 分支里的文件 —— 那边删了或还没合进 main。\n' +
+                    '`/repo/` 只发**当前工作区**（服务进程的 cwd）里的文件。',
+            );
+            return true;
+        }
 
         if (ext === '.md') {
             const body = await readFile(file, 'utf8');

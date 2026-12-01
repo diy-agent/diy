@@ -268,7 +268,7 @@ Sheet 那层壳已删。剩下 `JobsDrawer` 仍是 Sheet —— 它要成 page �
 
 ## 10. 怎么验证（每次 UI 改动）
 
-1. `./sha.sh check`（tsc + lint + 护栏）。
+1. `./sha.sh check all`（tsc + lint + 护栏）。
 2. 起 `./sha.sh lab --app diy2`（**单端口、无 Electron**，浏览器直开 `app.port`）。
 3. 无横向溢出：`document.documentElement.scrollWidth <= innerWidth`。**diy2 主壳验 1200 / 1280**（它是桌面 workbench，侧栏 + 区域不响应式，375 下溢出属既有布局，不是本次改动的回归）；**组件级在 std-lab 验 375**。
 4. console 零错误；页面加载时 `scrollY === 0`（有组件偷滚动就不对）。

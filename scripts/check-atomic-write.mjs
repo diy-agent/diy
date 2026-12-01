@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/check-atomic-write.mjs —— 整文件覆盖写护栏（##383；已接 ./sha.sh check）
+// scripts/check-atomic-write.mjs —— 整文件覆盖写护栏（##383；已接 ./sha.sh check all）
 //
 // 判据：Node 侧源码（`src/{main,serve,preload}/**/*.ts`）里出现「直接把内容盖到目标文件」的调用即违规，
 // 除非满足下列任一豁免：

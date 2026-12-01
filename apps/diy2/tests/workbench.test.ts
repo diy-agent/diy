@@ -19,9 +19,9 @@ import {
     stateKey,
     viewsIn,
     type PageState,
-} from '../src/workbench/model';
+} from '@diy-agent/workbench-shell';
 import { genericPage, pageFor, wbViews } from '../src/workbench/pages';
-import { combineWindow } from '../src/workbench/window';
+import { combineWindow } from '@diy-agent/workbench-shell';
 import { GLOBAL_ACTIVITY_IDS, globalContributions } from '../src/workbench/global';
 
 /** 最小可用的假 Storage：能种数据、也能模拟「隐私模式 / 配额满」 */

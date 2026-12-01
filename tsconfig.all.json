@@ -5,9 +5,6 @@
       "path": "pkgs.ts/core/time"
     },
     {
-      "path": "pkgs.ts/core/actor"
-    },
-    {
       "path": "pkgs.ts/core/log"
     },
     {
@@ -20,9 +17,6 @@
       "path": "pkgs.ts/agent/compaction"
     },
     {
-      "path": "pkgs.ts/flow_backup"
-    },
-    {
       "path": "pkgs.ts/core/template"
     },
     {
@@ -33,9 +27,6 @@
     },
     {
       "path": "pkgs.ts/remote/hub"
-    },
-    {
-      "path": "pkgs.ts/ui/core"
     },
     {
       "path": "pkgs.ts/core/facts"
@@ -59,16 +50,13 @@
       "path": "pkgs.ts/agent/code-runtime"
     },
     {
+      "path": "pkgs.ts/flow_backup"
+    },
+    {
       "path": "pkgs.ts/ui/workbench"
     },
     {
-      "path": "pkgs.ts/ui/workbench-ui"
-    },
-    {
-      "path": "pkgs.ts/ui/workbench-plugin"
-    },
-    {
-      "path": "pkgs.ts/ui/workbench-dock"
+      "path": "pkgs.ts/ui/workbench-shell"
     },
     {
       "path": "pkgs.ts/ui/devtools-traffic"

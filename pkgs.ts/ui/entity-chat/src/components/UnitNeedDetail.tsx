@@ -120,7 +120,11 @@ export function UnitNeedDetail({
                         {/* 词表只有一份（unitStatus.ts）：这里不再自己写「在做 / 已完成」 */}
                         {need === null ? '读取中…' : unitStatusMeta(need.status).label}
                     </div>
-                    <div className="text-[13px] leading-snug font-medium text-foreground">{need?.title ?? unitId}</div>
+                    <div className="text-[13px] leading-snug font-medium text-foreground">
+                        {/* 号在标题前：`#3 删得比改得快` —— 与任务 `#52` 同一套写法 */}
+                        {need !== null && need.number > 0 ? `#${need.number} ` : ''}
+                        {need?.title ?? unitId}
+                    </div>
                 </div>
                 <button
                     type="button"

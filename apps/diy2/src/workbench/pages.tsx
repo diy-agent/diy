@@ -15,6 +15,8 @@
 // 渲染一个非任务房间 —— 那一按保存就写 `title`、清 `desc`，把别的容器的数据改脏。
 // 未知类型只配一个只读信息卡。
 
+import * as React from 'react';
+
 import {
     addressOf,
     EntityChatApp,
@@ -22,6 +24,7 @@ import {
     RoomStatusBoard,
     TaskPanel,
     ArtifactsView,
+    setUnitRefOpener,
     UnitBoardView,
     UnitNeedDetail,
     useAddress,
@@ -29,10 +32,10 @@ import {
     type Room,
 } from '@diy-agent/entity-chat';
 
-import { useWb } from './AreaHost';
+import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar } from './ConversationAreaBar';
 import { ModelConfigView } from './ModelConfigView';
-import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from './model';
+import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
 import { BotProfilesView } from './BotProfilesView';
 import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf } from './settings';
 import { STATUS_PAGE } from './status';
@@ -170,6 +173,22 @@ export function pageFor(type: string): PageDef {
  */
 function ChatBody() {
     const room = useSelectedRoom();
+    const api = useWb();
+    // 正文里的 `[标题](unit:ID)` 点开时跳到那条需求的详情 tab（2026-12-01：方案 B 的导航那半）。
+    // 注册在校外层 → 换房间不用重注册，opener 只认 id。
+    React.useEffect(() => {
+        setUnitRefOpener((unitId) => {
+            if (room === undefined) return;
+            api.openView({
+                kind: 'unit-detail',
+                title: `需求 ${unitId}`,
+                area: 'conversation',
+                params: { roomId: room.id, unitId },
+                replaceKind: true,
+            });
+        });
+        return () => setUnitRefOpener(undefined);
+    }, [api, room]);
     return (
         <div className="wb-chat">
             <EntityChatApp

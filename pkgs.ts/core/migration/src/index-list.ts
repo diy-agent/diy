@@ -40,7 +40,8 @@ import { migration as m34 } from './034-drop-primary-and-persona-ref.js';
 import { migration as m35 } from './035-session-per-bot.js';
 import { migration as m36 } from './036-artifact-title.js';
 import { migration as m37 } from './037-unit-number.js';
-import { migration as m38 } from './038-workflow.js';
+import { migration as m38 } from './038-unit-id-to-number.js';
+import { migration as m39 } from './039-workflow.js';
 import type { Migration } from './types.js';
 
 /**

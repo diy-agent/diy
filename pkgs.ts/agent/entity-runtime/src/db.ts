@@ -1545,6 +1545,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 分配 unit id（`u1` / `u2`…）。scope 按 task 分开 —— 删掉的号**不会被后来者顶替**
      *（同 task 内 u3 永远是 u3），这也是「聊天里引用过的号还能对得上」的前提。
      */
+    /** 任务内递增的**号**（`#3`）；scope 与 id 分开，号一旦发出永不回收 */
+    const allocateUnitNumber = (taskId: string): number => {
+        const row = db
+            .prepare(
+                'INSERT INTO counters (scope, next) VALUES (?, 2) ' +
+                    'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
+            )
+            .get(`unitnum:${taskId}`) as { n: number };
+        return Number(row.n);
+    };
+
     const allocateUnitId = (taskId: string): string => {
         const row = db
             .prepare(
@@ -1589,14 +1600,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const record: UnitRecord = {
             taskId: unit.taskId,
             // 号只在**新建**时分配；改标题/换挂点都不动它（否则「#3」会漂成别的需求）
-            number:
-                previous?.number ??
-                Number(
-                    (db
-                        .prepare('SELECT COALESCE(MAX(number), 0) + 1 AS n FROM task_units WHERE task_id = ?')
-                        .get(unit.taskId) as { n: number }).n,
-                ),
-            id: previous?.id ?? unit.id ?? allocateUnitId(unit.taskId),
+            // 号用**计数器**分配（不是 `MAX(number)+1`）：删掉的号不能回收 ——
+            // 「#3 是那条需求」这句话得永远成立，否则聊天里引用过的号会指到别人身上。
+            number: previous?.number ?? allocateUnitNumber(unit.taskId),
+            // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
+            // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
+            id: previous?.id ?? unit.id ?? '',
             title,
             body: unit.body,
             // 缺省沿用（改标题不该把已写好的验收口径抹掉）
@@ -1610,6 +1619,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             createdAt: previous?.createdAt ?? unit.createdAt ?? now,
             updatedAt: unit.updatedAt ?? now,
         };
+        record.id = record.id === '' ? `u${record.number}` : record.id;
         if (record.parent === record.id) throw new Error(`unit 不能是自己的父：${record.id}`);
         db.prepare(
             'INSERT INTO task_units (task_id, id, number, title, body, accept, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
@@ -2387,6 +2397,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 发号游标一起清 —— 「号不回收」说的是同一个任务内，任务本身没了就没有「同任务内」了
             db.prepare('DELETE FROM task_units WHERE task_id = ?').run(roomId);
             db.prepare('DELETE FROM counters WHERE scope = ?').run(`unit:${roomId}`);
+            // 号游标（`unitnum:<task>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
+            db.prepare('DELETE FROM counters WHERE scope = ?').run(`unitnum:${roomId}`);
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<roomId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(roomId)}`);

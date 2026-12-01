@@ -14,11 +14,13 @@ import {
     type ToolSet,
 } from 'ai';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import type { Span } from '@opentelemetry/api';
 import { z } from 'zod';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
+import { endChildSpan, startChildSpan } from './tracing';
 import { captureCase } from './case-capture';
 import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
@@ -359,9 +361,26 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
          * 永远 arm('stream', idleMs=60s)。多步轮次的第 N 步（任务类房间几乎每步都调工具）
          * 同样要排队 / 冷启，那段静默会被当成「块间静默」判死 —— 2026-11-30 高频「失联」的根因。
          */
-        onLanguageModelCallStart: () => {
+        onStepStart: (event: { stepNumber: number }) => {
+            // 一步 = 一次「模型想 → 工具做」的循环；瀑布图里的主刻度就是它
+            stepSpan = startChildSpan('diy2.step', {
+                'diy2.step.number': event.stepNumber,
+                'diy2.model.key': effectiveModelKeyOf(currentModelKey),
+            });
+        },
+        onLanguageModelCallStart: (event: { provider?: string; modelId?: string }) => {
             emittedInCall = false;
             watchdog.beginFirst();
+            // 一次模型请求（重试各算一次）：ttfb 与总时长是「慢在哪」的第一手证据
+            llmSpan = startChildSpan(
+                'diy2.llm.request',
+                {
+                    ...(event.provider === undefined ? {} : { 'diy2.llm.provider': event.provider }),
+                    ...(event.modelId === undefined ? {} : { 'diy2.llm.model': event.modelId }),
+                    'diy2.model.key': effectiveModelKeyOf(currentModelKey),
+                },
+                stepSpan,
+            );
         },
         onError: ({ error }) => {
             agentLog.emit({
@@ -378,17 +397,67 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             });
         },
         ...(options.steering === undefined ? {} : { experimental_steering: options.steering }),
-        ...(options.onToolStart === undefined
-            ? {}
-            : {
-                  onToolExecutionStart: ({ toolCall }: { toolCall: { toolCallId: string; toolName: string; input: unknown } }) => {
-                      options.onToolStart?.({ toolCallId: toolCall.toolCallId, toolName: toolCall.toolName, input: toolCall.input });
-                  },
-              }),
+        onToolExecutionStart: ({ toolCall }: { toolCall: { toolCallId: string; toolName: string; input: unknown } }) => {
+            // 工具可并发（同一 step 里多个 tool-call）：按 toolCallId 各存一条 span
+            toolSpans.set(
+                toolCall.toolCallId,
+                startChildSpan(
+                    `diy2.tool.${toolCall.toolName}`,
+                    { 'diy2.tool.name': toolCall.toolName },
+                    stepSpan,
+                ),
+            );
+            options.onToolStart?.({ toolCallId: toolCall.toolCallId, toolName: toolCall.toolName, input: toolCall.input });
+        },
+        onToolExecutionEnd: (event: {
+            toolCall: { toolCallId: string; toolName: string };
+            toolExecutionMs: number;
+            toolOutput?: { type?: string };
+        }) => {
+            const span = toolSpans.get(event.toolCall.toolCallId);
+            if (span === undefined) return;
+            toolSpans.delete(event.toolCall.toolCallId);
+            span.setAttribute('diy2.tool.ms', Math.round(event.toolExecutionMs));
+            // 失败也是一种结局，要在瀑布图上看得见（而不是只有「条更长」）
+            const failed = event.toolOutput?.type === 'tool-error';
+            endChildSpan(span, failed ? new Error('tool-error') : undefined);
+        },
+        onLanguageModelCallEnd: (event: {
+            finishReason?: string;
+            usage?: { inputTokens?: number; outputTokens?: number };
+            performance?: { responseTimeMs?: number; timeToFirstOutputMs?: number };
+        }) => {
+            if (llmSpan === undefined) return;
+            const perf = event.performance ?? {};
+            if (perf.responseTimeMs !== undefined) llmSpan.setAttribute('diy2.llm.ms', Math.round(perf.responseTimeMs));
+            if (perf.timeToFirstOutputMs !== undefined) {
+                llmSpan.setAttribute('diy2.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
+            }
+            if (event.finishReason !== undefined) llmSpan.setAttribute('diy2.llm.finish_reason', event.finishReason);
+            if (event.usage?.inputTokens !== undefined) {
+                llmSpan.setAttribute('diy2.llm.input_tokens', event.usage.inputTokens);
+            }
+            if (event.usage?.outputTokens !== undefined) {
+                llmSpan.setAttribute('diy2.llm.output_tokens', event.usage.outputTokens);
+            }
+            endChildSpan(llmSpan);
+            llmSpan = undefined;
+        },
         onStepFinish: (step) => {
             // 最后一步的用量 = 这一轮结束时的上下文占用（压缩水位）。多步之和是计费口径，
             // 见 RunOptions.onContextUsage —— 两者不能混。
             lastStepUsage = step.usage;
+            if (stepSpan !== undefined) {
+                stepSpan.setAttribute('diy2.step.tool_calls', step.toolCalls?.length ?? 0);
+                stepSpan.setAttribute('diy2.step.text_chars', step.text?.length ?? 0);
+                endChildSpan(stepSpan);
+                stepSpan = undefined;
+            }
+            // 兜底：正常流程 llm 的 End 会先到；异常 / abort 时补一刀，别留悬空 span
+            if (llmSpan !== undefined) {
+                endChildSpan(llmSpan);
+                llmSpan = undefined;
+            }
             // 这一步成功收尾 ⇒ 快照前移（失败 / 重试不进这里，下一轮会重新算同一份增量）
             options.commitDelta?.();
             if (options.onStepTranscript === undefined) return;
@@ -432,6 +501,16 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 一停摆就整轮作废。每次 `onLanguageModelCallStart` 清零。
      */
     let emittedInCall = false;
+    /**
+     * 调用链埋点（P2）：三个层级的 span，都挂在 turn 的 active context 下。
+     *   · stepSpan：`diy2.step`，onStepStart 开、onStepFinish 关
+     *   · llmSpan：`diy2.llm.request`，onLanguageModelCallStart 开、End 关（每次请求一个，含重试）
+     *   · toolSpans：`diy2.tool.<名>`，按 toolCallId 存（工具可并发，不能只留一个）
+     * 未装 tracer provider 时这些是 noop span，一行都不落。
+     */
+    let stepSpan: Span | undefined;
+    let llmSpan: Span | undefined;
+    const toolSpans = new Map<string, Span>();
 
     try {
         for await (const part of result.stream) {

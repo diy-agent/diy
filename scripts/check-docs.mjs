@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/check-docs.mjs —— 文档状态机 + 数字出处护栏（接 ./sha.sh check）
+// scripts/check-docs.mjs —— 文档状态机 + 数字出处护栏（接 ./sha.sh check all）
 //
 // 背景（2026-11-28 事故）：一份标着「唯一口径」的确认稿把三个数字当事实 ——
 // 41（其实是 room_entries 的去重房数）、46（41+5 算的）、34（更早某刻的 session_state 行数），

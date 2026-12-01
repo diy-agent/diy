@@ -129,6 +129,13 @@ const solutionText = `${JSON.stringify(solution, null, 2)}\n`;
 const solutionBefore = existsSync(SOLUTION) ? readFileSync(SOLUTION, "utf8") : "";
 
 if (checkOnly) {
+    // solution 文件不存在（clean 后 / 新 worktree 没 build 过）⇒ 不是漂移：没有「被谁改坏」的对象。
+    // 与 sha.sh check 里的前置判断同口径（那里文件不存在就先生成、不判漂移）；否则新 worktree 上
+    // 只跑 `./sha.sh standards` 必红，人会以为代码真有问题。
+    if (solutionBefore === "") {
+        console.log("build/tsconfig.build-all.json 不存在（clean 后 / 新 worktree）→ 跳过（先 build 再判漂移）");
+        process.exit(0);
+    }
     if (changes.length > 0) {
         for (const [, , what] of changes) console.error(`✗ 漂移：${what}`);
         fail("tsconfig.build.json 与依赖/生成规则不一致 —— 跑 node scripts/gen-tsconfig-build-all.mjs");

@@ -21,11 +21,9 @@ const REPO = resolve(PKGS, '..');
  */
 const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/time': { dir: 'pkgs.ts/core/time', entry: 'src/index.ts' },
-    '@diy-agent/actor': { dir: 'pkgs.ts/core/actor', entry: 'src/index.ts' },
     '@diy-agent/log': { dir: 'pkgs.ts/core/log', entry: 'src/index.ts' },
     '@diy-agent/session': { dir: 'pkgs.ts/agent/session', entry: 'src/index.ts' },
     '@diy-agent/session-store-jsonl': { dir: 'pkgs.ts/agent/store-jsonl', entry: 'src/index.ts' },
-    '@diy-agent/session-store-memory': { dir: 'pkgs.ts/agent/store-memory', entry: 'src/index.ts' },
     '@diy-agent/store-contract': { dir: 'pkgs.ts/agent/store-contract', entry: 'src/index.ts' },
     '@diy-agent/compaction': { dir: 'pkgs.ts/agent/compaction', entry: 'src/index.ts' },
     '@diy-agent/tools': { dir: 'pkgs.ts/agent/tools', entry: 'src/index.ts' },
@@ -41,15 +39,11 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/ui-kit': { dir: 'pkgs.ts/ui/kit', entry: 'src/index.ts' },
     '@diy-agent/rpc': { dir: 'pkgs.ts/core/rpc', entry: 'src/index.ts' },
     '@diy-agent/remote': { dir: 'pkgs.ts/remote/link', entry: 'src/index.ts' },
-    '@diy-agent/ui': { dir: 'pkgs.ts/ui/core', entry: 'src/index.ts' },
-    '@diy-agent/workbench-plugin': { dir: 'pkgs.ts/ui/workbench-plugin', entry: 'src/index.ts' },
     '@diy-agent/workbench': { dir: 'pkgs.ts/ui/workbench', entry: 'src/index.ts' },
-    '@diy-agent/workbench-ui': { dir: 'pkgs.ts/ui/workbench-ui', entry: 'src/index.ts' },
+    '@diy-agent/workbench-shell': { dir: 'pkgs.ts/ui/workbench-shell', entry: 'src/index.ts' },
     '@diy-agent/ui-testing': { dir: 'pkgs.ts/ui/testing', entry: 'src/index.ts' },
     '@diy-agent/migration': { dir: 'pkgs.ts/core/migration', entry: 'src/index.ts' },
     '@diy-agent/model-catalog': { dir: 'pkgs.ts/model/catalog', entry: 'src/index.ts' },
-    '@diy-agent/model-config-page': { dir: 'pkgs.ts/ui/model-config', entry: 'src/index.ts' },
-    '@diy-agent/bot-config-page': { dir: 'pkgs.ts/ui/bot-config', entry: 'src/index.ts' },
     // 补齐：这些包以前不在单测导入链上，RPC 切换后链路经 agent/protocol 走到它们；不在表里就只能按
     // package.json 的 exports 解析到 lib/*.js（未构建）→ 加载期 `Failed to resolve entry`。
     '@diy-agent/os': { dir: 'pkgs.ts/core/os', entry: 'src/index.ts' },

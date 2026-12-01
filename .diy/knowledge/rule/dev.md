@@ -5,7 +5,7 @@ updated: 2026-11-22
 
 ## check
 
-**类型检查只准 `./sha.sh check`**。各包 `noEmit:true`；一旦 emit，产物落在源码旁会被 `resolve.extensions` 优先命中（症状：改了没反应）
+**类型检查只准 `./sha.sh check all`**（或 `check fast`；不带组只打印用法）。各包 `noEmit:true`；一旦 emit，产物落在源码旁会被 `resolve.extensions` 优先命中（症状：改了没反应）
 
 ## dev-concurrent
 

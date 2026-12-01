@@ -8,10 +8,16 @@
 // 只有这一层知道「turnId / 哪个 bot / 哪个房间」。放上层只能靠调用方传，传漏了就没 span。
 //
 // span 命名（`diy2.` 前缀 = 本应用自己的语义层，不冒充 GenAI semconv）：
-//   diy2.turn              一轮对话（根 span）         session.runTurn
-//   └─ diy2.compact        压缩                         （P2）
-//   └─ diy2.step           一步                          （P2，或由 @ai-sdk/otel 产 ai.* 子 span）
-//   └─ diy2.tool.<name>    工具执行                      （P2）
+//   diy2.turn              一轮对话（根 span）           session.runTurn
+//   ├─ diy2.compact        压缩（含轮内自愈压）           session.compact
+//   ├─ diy2.step           一步（第 N 步）               agent.ts onStepStart/onStepFinish
+//   │  ├─ diy2.llm.request 一次模型请求（四时刻）        onLanguageModelCallStart/End
+//   │  └─ diy2.tool.<名>   一次工具执行                  onToolExecutionStart/End
+//   └─ （将来）diy2.db.<op> / diy2.rpc.<method>
+//
+// 父子靠 **active context**（不是手动传 parent）：这些钩子都在 turn 的 span 上下文里跑，
+// `startSpan` 自动挂到当前 active span 下。所以**不能**用 `tracer.startSpan` 的第三个
+// context 参数绕开 —— 那会让子 span 变成根（实测过：瀑布图里全是平级）。
 
 import { SpanStatusCode, context, trace, type Span } from '@opentelemetry/api';
 
@@ -95,4 +101,34 @@ export function activeTraceId(): string | undefined {
     const span = trace.getSpan(context.active());
     const id = span?.spanContext().traceId;
     return id === undefined || /^0+$/.test(id) ? undefined : id;
+}
+
+/**
+ * 子 span 用：开一个挂在该父节点下的 span（不传父 = 挂当前 active span）。
+ *
+ * 为什么需要显式父：`startSpan` 只认 **active context**，而我们的 span 都用 `startSpan`
+ * （不是 `startActiveSpan`）—— 于是 step / llm / tool 会全部平级挂在 turn 下。
+ * 要做出 `turn → step → llm/tool` 的层次，就得把父 span 传进 context：
+ * `trace.setSpan(context.active(), parent)`，这正是第三个参数。
+ */
+export function startChildSpan(
+    name: string,
+    attrs: Record<string, string | number | boolean> = {},
+    parent?: Span,
+): Span {
+    const ctx = parent === undefined ? context.active() : trace.setSpan(context.active(), parent);
+    return tracer.startSpan(name, { attributes: attrs }, ctx);
+}
+
+/**
+ * 结束子 span（异常也走这里：记 exception + 置 ERROR，但**不吞**错误）。
+ *
+ * 与 `span.end()` 的区别只在「要不要记异常」—— 用它就不用每处写 try/finally。
+ */
+export function endChildSpan(span: Span, error?: unknown): void {
+    if (error !== undefined) {
+        span.recordException(error instanceof Error ? error : String(error));
+        span.setStatus({ code: SpanStatusCode.ERROR, message: error instanceof Error ? error.message : String(error) });
+    }
+    span.end();
 }

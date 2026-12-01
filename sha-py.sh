@@ -64,11 +64,12 @@ sync()  {
 }
 link() {  _ws_run command ./sha.sh unlink; }
 # mono所有workspace的代码检查(ruff等)
-check() {  _ws_run command ./sha.sh check; }
+# 2026-12-01 起根 check 是父子命令（check all / std / fast）：不带组只打印用法
+check() {  _ws_run command ./sha.sh check all; }
 # mono所有workspace的代码自动修复(ruff等)
 fix()   {  _ws_run command ./sha.sh fix; }
 # mono所有workspace的单元测试
-test()  {  _ws_run command ./sha.sh test; }
+test()  {  _ws_run command ./sha.sh test all; }
 # mono所有workspace项目的所有测试，包括浏览器测试
 test-all()  {  _ws_run command ./sha.sh test-all; }
 

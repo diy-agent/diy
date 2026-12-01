@@ -452,14 +452,15 @@ export async function resolveConfig(opts?: {
  * 数据根里没有 model.yaml 时的提示。
  *
  * 「没有」是一个**明确状态**，不是「再去找一份能用的」：模型面整体失效（目录空、发不出去），
- * UI 顶部挂横幅，唯一出路是在那份路径上写配置。
+ * UI 顶部挂横幅，唯一出路是在那份路径上写配置 —— 出口在应用里（「设置 → 模型」页会经
+ * `models.saveProvider` / `saveAccount` 写它），**不能指向仓库脚本**：发布产物没有 `scripts/`。
  */
 export function modelConfigHint(config: Diy2Config): string | null {
     // sync-io-ok: 启动期同步自报「配置在不在」（只判存在、不读内容）；调用方在 async 上下文之外，改异步会把启动链全变 async
     if (existsSync(config.modelConfigPath)) return null;
     return (
         `[diy2] 没有模型配置：${config.modelConfigPath}（不会去别处找）→ 模型面不可用，UI 顶部有横幅；` +
-        `填充：./scripts/seed-run-home.sh ${config.home}（在仓库根跑），或直接写那份文件`
+        `在应用「设置 → 模型」里填 provider 与 key（会写到这份文件），或直接写它`
     );
 }
 

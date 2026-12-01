@@ -36,6 +36,7 @@ const { UnitNeedDetail } = await import('../src/components/UnitNeedDetail');
 function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
     return {
         id,
+        number: 0,
         title: `需求 ${id}`,
         body: '',
         accept: '有验收',
@@ -112,5 +113,17 @@ describe('详情里的「需求」块', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         expect(html).not.toContain('点开看');
+    });
+});
+
+describe('行首带号（2026-12-01）', () => {
+    it('目标/需求行显示 `#N`（与任务 `#52` 同一套写法）', () => {
+        board.value = boardOf([
+            unit('goal-1', { number: 1, title: '导出能用' , children: ['need-1'], group: true }),
+            unit('need-1', { number: 2, title: '点一下真落文件', parent: 'goal-1', depth: 1 }),
+        ]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('#1 导出能用');
+        expect(html).toContain('#2 点一下真落文件');
     });
 });
