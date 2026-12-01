@@ -444,9 +444,17 @@ function workflowOf(): ReturnType<typeof workflowHost> {
         newEntityId,
         sayAsBot: async (roomId, botId, text) => {
             const actor = rooms.get(roomId);
-            if (actor === undefined) return;
+            if (actor === undefined) {
+                console.warn(`[workflow] 发不出去：room ${roomId} 不在内存里`);
+                return;
+            }
             const bot = actor.member(botId);
-            if (bot === undefined) return;
+            if (bot === undefined) {
+                console.warn(
+                    `[workflow] 发不出去：${botId} 不在房间 ${roomId}（成员：${actor.spec.members.map((m) => m.botId).join(',') || '空'}）`,
+                );
+                return;
+            }
             // 以步骤 bot 自己的身份发：模型看到的是「另一个人交给我的活」，不是系统注入
             await actor.say({
                 text,
