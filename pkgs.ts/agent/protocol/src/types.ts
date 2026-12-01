@@ -179,6 +179,21 @@ export type EventSource =
 export type EventScope = 'trace' | 'self' | 'room' | 'ui';
 
 /**
+ * 跨房间消息的来源（2026-12-01）。**必须带 botId**：没有它，接收方没法回给发起者
+ * （只知道“来自某个房间”是不够的）。
+ */
+export interface EventOrigin {
+    /** 来源房间 */
+    roomId: string;
+    /** 来源 bot（实例 id）—— 回复要指着它 */
+    botId: string;
+    /** 来源房间的显示名（只是给人看的） */
+    name?: string;
+    /** 来源房间里那条条目的 id（跳过去定位 / 回复时指回） */
+    itemId?: string;
+}
+
+/**
  * 叫醒谁 —— **与 `scope` 正交**：`scope` 管「谁读得到」，这一项只管「定向投递给谁」。
  *
  * `members` 永远是**最终送达名单**（落库事实）：成员会变，事后按当前成员重算等于改历史。
@@ -226,7 +241,7 @@ interface ItemBase {
      * 为什么不用正文前缀（`[来自 X] …`）：前缀是给人看的文本，模型会把它当成正文的一部分
      * 复述出去；界面也没法从文本里可靠地把「来源」拆出来做跳转。存成字段，两边都省事。
      */
-    origin?: { roomId: string; name?: string; itemId?: string };
+    origin?: EventOrigin;
 }
 
 /**
@@ -1250,4 +1265,12 @@ export interface ModelConfigSnapshot {
  *   · 系统的话（作业结束 / 别的 bot 的结论）：永远别插到半句话中间。
  * 两个值按"谁发的"分，比按"怎么送"分少一个概念。
  */
-export type MessageKind = 'human' | 'system';
+/**
+ * 一条消息**是什么在说**：人 / 另一个 bot / 平台机制。
+ *
+ * 三者必须分开：`human` 能 steer 进正在跑的那一轮（人的插话特权）；
+ * `bot` 是另一个参与者说的话 —— 排队等下一轮、**不许 steer**；
+ * `system` 是平台自己的事实（提问结算、启动恢复）。
+ * 把 bot 的话塞进 system，将来做会议时分不出「机制」和「参与者」。
+ */
+export type MessageKind = 'human' | 'bot' | 'system';

@@ -21,7 +21,7 @@ import { join } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
 
-import { answeringMemberOf, effectiveModelOf, effectivePersonaOf, mentionsOf } from '@diy-agent/protocol';
+import { answeringMemberOf, effectiveModelOf, effectivePersonaOf, mentionsOf, type EventOrigin } from '@diy-agent/protocol';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -439,7 +439,7 @@ export class RoomActor {
          * 这条是从别的房间转过来的（`post_room`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
-        origin?: { roomId: string; name?: string; itemId?: string };
+        origin?: EventOrigin;
         /**
          * 要不要等收件人把这一轮**跑完**再返回（缺省 true）。
          *
