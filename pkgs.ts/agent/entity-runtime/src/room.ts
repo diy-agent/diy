@@ -173,6 +173,14 @@ export const JOB_HINT_BODY =
 export class RoomActor {
     private readonly log: RoomLog;
     private readonly sessions = new Map<string, BotSession>();
+    /**
+     * 每个成员最近一次压缩请求的 keepTurns（botId → 轮数）。
+     *
+     * 为什么留一份：上面板上的「保留最近 N 轮」随指令发给 bot，但工具参数是可选的 ——
+     * bot 不填时宿主不能默默回落到全局常量（那会把用户选的 5 压成 2），应以**这次请求**的
+     * 值为准。没有请求记录（比如直接调工具）才退回 `DEFAULT_BUDGET`。
+     */
+    private readonly compressKeep = new Map<string, number>();
     /** 展示顺序（跨 bot 稳定） */
     private order = 0;
     /** 回合号 */
@@ -914,6 +922,8 @@ export class RoomActor {
             },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        // 工具参数缺省时以**这次请求**的保留轮数为准（见 compressKeep 的注释）
+        this.compressKeep.set(botId, keepTurns);
         // 投递失败必须出声（同 notifyJobDone 的教训：裸 void 会把失败吞成零日志）
         void this.sessionOf(bot)
             .post({ messageId: notice.id, turn, kind: 'system', text: instruction })
@@ -933,11 +943,19 @@ export class RoomActor {
             compress: async ({ summary, keepTurns }) => {
                 const bot = this.member(botId);
                 if (bot === undefined) return { ok: false, reason: '你已经不在这个房间里了' };
-                const keep = keepTurns ?? DEFAULT_BUDGET.keepTurns;
-                const event = await this.sessionOf(bot).forceCompact({
-                    keepTurns: keep,
-                    providedSummary: summary,
-                });
+                const keep = keepTurns ?? this.compressKeep.get(botId) ?? DEFAULT_BUDGET.keepTurns;
+                let event: Awaited<ReturnType<BotSession['forceCompact']>>;
+                try {
+                    event = await this.sessionOf(bot).forceCompact({
+                        keepTurns: keep,
+                        providedSummary: summary,
+                    });
+                } catch (error) {
+                    // 宿主异常转成回执（而不是抛出去）：抛错会把这一轮打成失败，而压缩失败
+                    // 不该连累对话 —— 模型拿到一句原因，自行决定要不要重试。
+                    const message = error instanceof Error ? error.message : String(error);
+                    return { ok: false, reason: `压缩执行失败：${message}` };
+                }
                 if (event === null) {
                     return { ok: false, reason: '没有可压缩的内容（历史都在保留轮内，或本来就不长）' };
                 }

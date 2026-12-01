@@ -1,130 +1,82 @@
-// ContextPanel —— 每个 bot 的上下文占了多少、什么时候压过、现在压一次。
+// ContextPanel —— 每个 bot 的**窗口占用** + 手动压缩入口。
 //
 // 位置：2026-11-24 起在**输入框底栏**（`ComposerBar`，与模型 / 作业同一行）——
 // 用户要的是其他 agent 那种形状：上下文、模型、作业都在输入框大框的最底下一行。
-// 因此chip 的弹层默认**向上**开（`side="up"`）：底栏在屏幕底部，向下开没有位置。
+// 因此 chip 的弹层默认**向上**开（`side="up"`）：底栏在屏幕底部，向下开没有位置。
 //
-// 同一个组件给两个 surface 用（壳层，不在 surface 里）。
+// 2026-12-01 重做（用户口径：「去掉垃圾文字，只展示关键数据为图示形式」）：
+//   旧版每行堆了策略名 / 压过几次 / 折叠条数 / 上次时间 / 摘要字数 —— 信息很多，可
+//   「窗口用满多少」这个唯一要判断的事反而要读数字才知道。现在每行只有：
+//   名字 + **窗口占用条** + 百分比 + 压缩按钮；数字进 tooltip，摘要正文去时间线的
+//   压缩结论卡里看（那才是它真实发生的位置，面板不再重复一份）。
+//   「保留最近几轮」的取值范围很小（0~10），裸数字输入换成**拖拉条**：拖动比输入直，
+//   也不会输成负值 / 空串。
 
 import { Gauge, Scissors } from 'lucide-react';
 import * as React from 'react';
 
-import {
-    moneyText,
-    sessionCostOf,
-    type CompactEventInfo,
-    type Room,
-    type SessionInfo,
-} from '@diy-agent/chat-core';
+import type { Room, SessionInfo } from '@diy-agent/chat-core';
 
-import { Button, Input, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
+import { Button, Popover, PopoverContent, PopoverTrigger, Progress, Slider } from '@diy-agent/ui-shadcn';
 
 import { contextWindowOf } from '../models';
-import { actions, conversationOf, useBotProfiles, useProviders, useStore } from '../store';
-import { CopyButton } from './CopyButton';
+import { actions, useBotProfiles, useProviders, useStore } from '../store';
 import { PendingTable } from './PendingTable';
-
-/** 策略名 → 人话。后端枚举值不该原样进 UI */
-const STRATEGY_LABEL: Record<string, string> = {
-    'summary-fold-drop': 'LLM 摘要',
-    'simple-fold-drop': '折叠丢弃',
-};
-
-function strategyLabel(name: string): string {
-    return STRATEGY_LABEL[name] ?? name;
-}
-
-/** 一条压缩事件的摘要状态（新生成 / 沿用旧的 / 没生成） */
-function summaryStateOf(event: CompactEventInfo | undefined): string | undefined {
-    if (event === undefined) return undefined;
-    if (event.summaryError !== undefined) return `未摘要（${event.summaryError}）`;
-    if (event.summarized) return `摘要 ${fmt((event.summary ?? '').length)} 字`;
-    if (event.summary !== undefined) return `沿用上次摘要 ${fmt(event.summary.length)} 字`;
-    return undefined;
-}
 
 function fmt(value: number): string {
     return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 }
 
-function timeOf(at: number | undefined): string {
-    if (at === undefined) return '—';
-    const date = new Date(at);
-    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+/** 占用比例 → 三档色（DESIGN §1 的状态色：常规 / 接近阈值 / 超限） */
+function toneOf(ratio: number): 'primary' | 'amber' | 'destructive' {
+    if (ratio >= 0.95) return 'destructive';
+    if (ratio >= 0.8) return 'amber';
+    return 'primary';
 }
 
+/** 一个 bot 的窗口占用：名字 + 横条 + 百分比 + 压缩。这是面板里唯一的正文行 */
 function Row({
     session,
+    windowTokens,
     busy,
     onCompact,
 }: {
     session: SessionInfo;
+    /** 该房间的窗口（token）；未知 = 画空轨、不猜数 */
+    windowTokens: number | undefined;
     /** RPC 还没返回（很短，只防连点） */
     busy: boolean;
     onCompact: () => void;
 }) {
-    const { stats } = session;
-    const used = stats.tokens;
-    const lastEvent = session.compactions.at(-1);
-    const summaryState = summaryStateOf(lastEvent);
-    const [showSummary, setShowSummary] = React.useState(false);
+    const used = session.stats.tokens;
+    const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
+    const pct = ratio === undefined ? undefined : Math.round(ratio * 100);
     return (
-        <div className="border-t px-3 py-2 first:border-t-0">
-            <div className="flex items-center gap-2">
-                <span className="text-xs font-medium">{session.name}</span>
-                <span className="text-xs text-muted-foreground">
-                    {stats.entries} 条 · ≈{fmt(used)} tok
-                </span>
-                <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={onCompact}
-                    disabled={busy}
-                    title="发压缩指令叫醒 bot（它自己读历史写摘要并落盘）"
-                    className="ml-auto gap-1"
-                >
-                    <Scissors className="size-3" />
-                    {busy ? '已发出…' : '压缩'}
-                </Button>
-            </div>
-            <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                <span>策略 {strategyLabel(stats.strategy)}</span>
-                <span>压过 {stats.compactions} 次</span>
-                {stats.collapsed > 0 && <span>已折叠 {stats.collapsed} 条</span>}
-                {stats.lastCompactAt !== undefined && <span>上次 {timeOf(stats.lastCompactAt)}</span>}
-                {stats.usage !== undefined && <span>上轮实测 {fmt(stats.usage.inputTokens)} tok</span>}
-            </div>
-            {(summaryState !== undefined || stats.summary !== undefined) && (
-                <div className="mt-0.5 flex items-start gap-1.5 text-xs text-muted-foreground">
-                    {summaryState !== undefined && (
-                        <span className={lastEvent?.summaryError === undefined ? '' : 'text-amber-600'}>
-                            · {summaryState}
-                        </span>
-                    )}
-                    {stats.summary !== undefined && (
-                        <>
-                            <Button
-                                variant="outline"
-                                size="xs"
-                                onClick={() => setShowSummary((value) => !value)}
-                                className="ml-auto shrink-0"
-                            >
-                                {showSummary ? '收起摘要' : '看摘要'}
-                            </Button>
-                            <CopyButton
-                                text={stats.summary}
-                                title="复制摘要"
-                                className="shrink-0 rounded border p-0.5 hover:bg-muted"
-                            />
-                        </>
-                    )}
-                </div>
-            )}
-            {showSummary && stats.summary !== undefined && (
-                <pre className="mt-1 max-h-40 overflow-auto rounded border bg-muted/40 p-1.5 text-xs leading-snug whitespace-pre-wrap">
-                    {stats.summary}
-                </pre>
-            )}
+        <div className="flex items-center gap-2 border-t px-3 py-2">
+            <span className="w-16 shrink-0 truncate text-xs font-medium" title={session.name}>
+                {session.name}
+            </span>
+            <Progress
+                className="flex-1"
+                value={pct === undefined ? null : Math.min(100, pct)}
+                {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
+                title={windowTokens === undefined ? '窗口未知' : `${fmt(used)} / ${fmt(windowTokens)} tok`}
+                aria-label={`${session.name} 的上下文占用`}
+            />
+            <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                {pct === undefined ? '—' : `${pct}%`}
+            </span>
+            <Button
+                variant="outline"
+                size="xs"
+                onClick={onCompact}
+                disabled={busy}
+                title="发压缩指令叫醒 bot（它自己读历史写检查点并落盘）"
+                className="shrink-0 gap-1"
+            >
+                <Scissors className="size-3" />
+                {busy ? '已发出' : '压缩'}
+            </Button>
         </div>
     );
 }
@@ -137,35 +89,17 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const [showPending, setShowPending] = React.useState(false);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
-    /**
-     * 手动压缩用：**只调「保留最近几轮」**（2026-11-25 对齐 diy1 的 keepRounds）。
-     * 上限是全局常量，面板上只展示不可改 —— 两个旋钮各自能动时组合没有意义。
-     */
+    /** 压缩用：保留最近几轮（0 = 压到头）。滑块默认取服务端预算 */
     const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
     const serverBudget = sessions[0]?.stats.budget;
     const keep = keepTurns ?? serverBudget?.keepTurns ?? 2;
 
     // 模型真源 = 人设（角色）：上下文窗口按该类型 primary 角色的模型算
     const roles = useBotProfiles();
-    const roleModelKey =
-        roles.find((item) => item.type === room.type)?.modelKey ?? '';
+    const roleModelKey = roles.find((item) => item.type === room.type)?.modelKey ?? '';
     const windowTokens = contextWindowOf(providers, roleModelKey);
     const used = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
-
-    const conversation = conversationOf(room.id);
-    const conv = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
-    /**
-     * 本房间累计花费（USD，models.dev 原生价、不换汇）。
-     *
-     * 只累加**落过金额**的轮：模型无价目 / 老数据（cost 列上线前）的轮不计，也不当 0 ——
-     * 把不知道的当成 0 会让总额静默少算，而少算的钱是没人会来纠正的。
-     */
-    // 与输入框底栏的 CostChip 同一份实现（chat-core 的 sessionCostOf）：两处各算一遍
-    // 就会出现「底栏 $0.01、面板 $0.0099」这种差，差的是四舍五入、坏的是信任
-    const sessionCost = sessionCostOf(conv.turns);
-    // 压缩进展不再来自进度事件（状态机已拆）：被叫醒的 bot 跑得怎样，看会话里的消息与结论卡；
-    // 概况（压过几次 / 摘要字数）靠下面那 4 秒轮询刷回来。
 
     // 打开面板时拉一次，**只在展开时**定时刷（关着不轮询）：以前 4s 一次在面板关着也照跑，
     // 每次刷新都会 emit 整壳快照 ⇒ 所有订阅 shell 的地方跟着重渲（「聊天性能」那批问题的源头之一）。
@@ -213,11 +147,11 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
             </PopoverTrigger>
 
             {/* 底栏在屏幕底部：默认向上弹（side=up），侧栏里那种向下 */}
-            <PopoverContent side={side === 'up' ? 'top' : 'bottom'} align="start" className="w-[360px] p-0">
+            <PopoverContent side={side === 'up' ? 'top' : 'bottom'} align="start" className="w-[340px] p-0">
                 <div className="flex items-center gap-2 px-3 py-2">
                     <span className="text-xs font-medium">上下文</span>
                     <span className="text-xs text-muted-foreground">
-                        {windowTokens === undefined ? '窗口未知' : `窗口 ${fmt(windowTokens)} tok`} · 各 bot 独立压缩
+                        {windowTokens === undefined ? '窗口未知' : `窗口 ${fmt(windowTokens)} tok`}
                     </span>
                     <Button
                         variant="outline"
@@ -230,26 +164,22 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                     </Button>
                 </div>
 
-                <div className="flex items-center gap-1.5 border-t px-3 py-1.5 text-xs text-muted-foreground">
-                    <span>累计花费</span>
-                    <span className="font-medium tabular-nums text-foreground">
-                        {sessionCost.pricedTurns === 0 ? (sessionCost.unknown ? '未定价' : '—') : moneyText(sessionCost.total)}
+                <div className="flex items-center gap-3 border-t px-3 py-2">
+                    <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
+                        保留 {keep} 轮
                     </span>
-                    <span>
-                        · {sessionCost.pricedTurns} 轮有价（USD，不换汇）
-                    </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 border-t px-3 py-1.5 text-xs text-muted-foreground">
-                    <span>保留最近</span>
-                    <Input
-                        type="number"
+                    <Slider
                         min={0}
+                        max={10}
+                        step={1}
                         value={keep}
-                        onChange={(event) => setKeepTurns(Number(event.target.value))}
-                        className="w-12 rounded border bg-transparent px-1 text-right"
+                        onValueChange={(value) => {
+                            // Base UI 的值可能是数组（多 thumb）；这里只有单值
+                            if (typeof value === 'number') setKeepTurns(value);
+                        }}
+                        aria-label="压缩时保留最近几轮"
+                        className="flex-1"
                     />
-                    <span>轮 · 自动压缩按窗口水位触发</span>
                 </div>
 
                 {sessions.length === 0 ? (
@@ -259,6 +189,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                         <Row
                             key={session.botId}
                             session={session}
+                            windowTokens={windowTokens}
                             busy={busy === session.botId}
                             onCompact={() => void compress(session.botId)}
                         />
@@ -266,10 +197,10 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                 )}
 
                 {/*
-                          诊断面：默认折叠 —— 「一眼答出卡在哪」，不是日常信息（计划 5.3）。
-                          用按钮而不是 <details>：details 折叠时**内容仍然挂载**，那份订阅会继续
-                          每次 state 变化重渲（正是这个任务要治的病）。按钮控制才会真的卸载。
-                        */}
+                  诊断面：默认折叠 —— 「一眼答出卡在哪」，不是日常信息（计划 5.3）。
+                  用按钮而不是 <details>：details 折叠时**内容仍然挂载**，那份订阅会继续
+                  每次 state 变化重渲（正是这个任务要治的病）。按钮控制才会真的卸载。
+                */}
                 <Button
                     variant="ghost"
                     size="xs"
