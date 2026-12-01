@@ -46,7 +46,8 @@ function describe(host: RunCodeHost): string {
         ...(hasApi
             ? [
                   '· api.… —— 后台 RPC（强类型）。调用形式：`await api.rooms.list({})`；',
-                  '  先调 `apiHelp()` 看有哪些方法（不调就只能猜）。',
+                  '  参数别猜：`apiHelp()` 列全部方法 + 签名，`apiHelp("chat")` 只看一个域，',
+                  '  `apiHelp("chat.wait")` 看单个方法的参数说明与返回形状。',
               ]
             : ['· （这个会话没有挂 RPC，只能用纯 JS）']),
         '· console.log/info/warn/error —— 输出随结果返回（总量超 64KB 截断）',

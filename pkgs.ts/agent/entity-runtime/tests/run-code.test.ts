@@ -36,7 +36,7 @@ describe('run_code 工具', () => {
             apiHelp: [{ path: 'diy2.rooms.create', desc: '建房间', mode: 'unary' }],
         });
         const out = await callTool(tool, { code: 'return apiHelp();' });
-        expect(out['value']).toEqual([{ path: 'diy2.rooms.create', desc: '建房间', mode: 'unary' }]);
+        expect(out['value']).toContain('rooms.create()');
     });
 
     it('console 输出随结果返回', async () => {

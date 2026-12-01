@@ -266,18 +266,29 @@ describe('generateHelp', () => {
     expect(h).toContain('task create "标题" --subject <path>');
   });
 
-  it('未标 desc 的字段 help 无描述（描述须显式 cliArg/cliOption.desc）', () => {
+  it('没写 cliArg/cliOption.desc 时回退到 zod 的 .describe()（说明只该有一份）', () => {
     const def = RpcSchema.unary({
       desc: 'x',
       input: {
-        name: z.string().describe('zod 描述不入 CLI help').cliArg({}),
-        flag: z.string().optional().cliOption({ desc: '来自 cliOption' }),
+        name: z.string().describe('来自 zod describe').cliArg({}),
+        flag: z.string().optional().describe('也是 zod describe').cliOption({}),
       },
       output: z.object({ ok: z.boolean() }),
     });
     const h = generateHelp(def, 'test cmd');
-    // zod v4 describe 存内部 registry 无公开读 API → CLI 描述只能显式标注
-    expect(h).not.toContain('zod 描述不入 CLI help');
-    expect(h).toContain('来自 cliOption');
+    // ##53：apiHelp 读的是 `.describe()`，CLI help 若不回退就要同一个字段写两遍说明，迟早一边腐坏
+    expect(h).toContain('来自 zod describe');
+    expect(h).toContain('也是 zod describe');
+  });
+
+  it('显式 cliArg/cliOption.desc 优先于 zod 描述', () => {
+    const def = RpcSchema.unary({
+      desc: 'x',
+      input: { name: z.string().describe('zod 的').cliArg({ desc: 'cli 的' }) },
+      output: z.object({ ok: z.boolean() }),
+    });
+    const h = generateHelp(def, 'test cmd');
+    expect(h).toContain('cli 的');
+    expect(h).not.toContain('zod 的');
   });
 });
