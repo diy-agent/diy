@@ -27,10 +27,10 @@ describe('makeGlobals', () => {
     });
 
     it('给了 apiHelp 才多一个键，且是函数（懒生成、返回渲染好的文本）', () => {
-        const items: ApiHelpItem[] = [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '' }];
+        const items: ApiHelpItem[] = [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }];
         const g = makeGlobals({ api: {}, apiHelp: items });
         expect(typeof g['apiHelp']).toBe('function');
-        expect((g['apiHelp'] as () => string)()).toContain('bots.list()');
+        expect((g['apiHelp'] as () => string)()).toContain('bots.list({})');
     });
 
     it('sleep 受 signal 约束：abort 后 reject', async () => {
@@ -62,14 +62,14 @@ describe('makeGlobals', () => {
                     },
                 },
             },
-            apiHelp: [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '' }],
+            apiHelp: [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }],
         });
         const r = await runtime.run(
             [
                 'const help = apiHelp();',
                 'const bots = await api.bots.list({});',
                 'await sleep(1);',
-                'return { listsBots: help.includes("bots.list()"), bots };',
+                'return { listsBots: help.includes("bots.list({})"), bots };',
             ].join('\n'),
             { timeoutMs: 1000, globals: g },
         );
@@ -89,17 +89,17 @@ describe('makeGlobals', () => {
 
 describe('formatApiHelp', () => {
     const items: ApiHelpItem[] = [
-        { path: 'bots.list', desc: '列 bot', mode: 'unary', sig: '' },
+        { path: 'bots.list', desc: '列 bot', mode: 'unary', sig: '{}' },
         { path: 'bots.update', mode: 'unary', sig: '{ id: string, name?: string }' },
-        { path: 'info', desc: '实例信息', mode: 'unary', sig: '' },
+        { path: 'info', desc: '实例信息', mode: 'unary', sig: '{}' },
     ];
 
     it('按域分组：域名只写一次，叶子带签名', () => {
-        expect(formatApiHelp(items)).toBe('bots:\n  list()  — 列 bot\n  update({ id: string, name?: string })\n  info()  — 实例信息');
+        expect(formatApiHelp(items)).toBe('bots:\n  list({})  — 列 bot\n  update({ id: string, name?: string })\n  info({})  — 实例信息');
     });
 
     it('传域只渲那个域；传方法渲详情（含字段说明）', () => {
-        expect(formatApiHelp(items, 'bots')).toBe('bots:\n  list()  — 列 bot\n  update({ id: string, name?: string })');
+        expect(formatApiHelp(items, 'bots')).toBe('bots:\n  list({})  — 列 bot\n  update({ id: string, name?: string })');
         expect(
             formatApiHelp(
                 [

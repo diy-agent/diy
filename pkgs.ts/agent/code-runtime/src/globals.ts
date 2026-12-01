@@ -31,10 +31,12 @@ export interface ApiHelpItem {
     /** `unary` / `server` / `client` / `bidi` */
     readonly mode: string;
     /**
-     * 入参签名：`id: string, text?: string`；无参数 = 空串。
+     * 入参签名，**对象字面量**形式：`{ id: string, text?: string }`；无参数 = `{}`。
      *
      * 为什么必须有：模型只能翻这份清单知道「要传什么」—— 从前只有 path+desc，
      * 实测 52 个方法 10 道题只有 5/20 写对，错的全是「缺 id」。
+     * 为什么必须带花括号：写成参数列表会被模型当**位置参数**调
+     * （`api.rooms.post('room-x','hello','bot-abc')` → zod `expected object`）。
      */
     readonly sig?: string;
     /** 返回形状摘要（`any（无约束）` 或类型）；`unknown` 不得落成 `object` */
@@ -108,6 +110,15 @@ export function makeGlobals(opts: GlobalsOptions): Record<string, unknown> {
     return globals;
 }
 
+/**
+ * 签名括号：`{ id: string }`。空串 / 缺省都归一成 `{}` —— 无参的正常产出就是 `'{}'`，
+ * 别让「手写 items 传空串」渲染出没有花括号的 `list()`（那会诱导模型写位置参数）。
+ */
+function argsOf(item: ApiHelpItem): string {
+    const sig = item.sig ?? '';
+    return `(${sig === '' ? '{}' : sig})`;
+}
+
 /** 域 = path 的第一段（`chat.wait` → `chat`）；没有点 = 顶层方法，返回空串 */
 function groupOf(path: string): string {
     const dot = path.indexOf('.');
@@ -130,7 +141,7 @@ function renderLines(items: readonly ApiHelpItem[]): string {
         if (group !== '') lines.push(`${group}:`);
         for (const item of list) {
             const name = group === '' ? item.path : item.path.slice(group.length + 1);
-            const args = item.sig === undefined || item.sig === '' ? '()' : `(${item.sig})`;
+            const args = argsOf(item);
             const mode = item.mode === 'unary' ? '' : ` (${item.mode})`;
             lines.push(`  ${name}${args}${mode}${item.desc === undefined ? '' : `  — ${item.desc}`}`);
         }
@@ -154,8 +165,7 @@ function renderChildFields(children: readonly ApiHelpField[], indent: number): s
 
 /** 单个方法的详情：签名 + 每个参数一行（含 zod `.describe()` 的说明）+ 返回形状 */
 function renderDetail(item: ApiHelpItem): string {
-    const args = item.sig === undefined || item.sig === '' ? '()' : `(${item.sig})`;
-    const lines: string[] = [`${item.path}${args}`];
+    const lines: string[] = [`${item.path}${argsOf(item)}`];
     const mode = item.mode === 'unary' ? '' : `    模式: ${item.mode}`;
     if (mode !== '') lines.push(mode);
     if (item.desc !== undefined) lines.push(`  ${item.desc}`);
