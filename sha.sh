@@ -518,8 +518,21 @@ _check_full_body() {
   # 各领域规范索引护栏（##388）：~/SPECS.md 的 key 唯一 / 指针可解析 / 链上新增未收录（ratchet：存量基线 scripts/specs-unindexed.txt）
   #（实现见 scripts/check-specs.mts；**总表缺失 = skip + 提示、不算失败**，跨机器 / CI 没有家目录那份文件）
   guards+=("npx tsx scripts/check-specs.mts")
+  # 规范索引自洽（##52）：docs/standards/README.md 的表、正文锚点、检查脚本三者互相对得上；
+  # 反向也查 —— 护栏区里跑了但表里没写的脚本同样算错（加了护栏没人知道 = 白加）。
+  # 实现见 scripts/check-standards.mjs（只查索引，不重跑任何判据）
+  guards+=("node scripts/check-standards.mjs")
   _check_guards "${guards[@]}" || return 1
 }
+sha.def "standards" \
+  --desc "开发规范：按规范名跑核查（缺省 = 全跑）；索引与正文真源在 docs/standards/README.md"
+
+# 规范体系（##52）：总纲 / 正文 / 核查脚本三件套。本命令从 README 的表读「规范 → 检查脚本」映射，
+# 所以**加规范只需改文档 + 放脚本**，不必动这里。`--list` 看有哪些规范，`--run <key>` 只跑一条。
+standards() {
+    run node scripts/check-standards.mjs --run "$@"
+}
+
 # 全仓唯一自动修复入口：格式化 + lint 可修项，能修的全修
 sha.def "doc-stats" \
   --desc "重写文档里的 stats 块（库表数字 + 表名 + 查询 + 时刻）；--list 看有哪些查询"
