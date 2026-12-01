@@ -1,0 +1,306 @@
+// workflow.ts —— 工作流的两张表：**定义**（共享模板）与**实例**（绑目标的一次运行）。
+//
+// ── 用户口径（2026-12-01）────────────────────────────────────────
+// ① 工作流分「定义」和「工作流本身」两个概念：定义是共享模板，实例是绑某个目标的一次运行；
+// ② **步骤即 bot**：建步骤 = 建一个同名 bot（`id` 既是步骤名也是 bot 名），各自 session 1:1，
+//    不单独选 bot；删步骤 = 归档 bot（不真删 —— 历史消息要能解释）；
+// ③ 步骤可随时增删，步骤里只填**指令**（`instruction`）；
+// ④ 规则只有三条：谁先执行、谁后执行、可打回；打回**不设上限**。
+//
+// ── 为什么实例要存 `template_snapshot` 与 `step_bots` ──────────────
+// 定义是可改的共享模板，实例必须能回答「我启动那一刻流程长什么样、每一步用的是哪个 bot」：
+//   · `template_snapshot` —— 改模板不动已在跑的实例（否则历史步骤会凭空变形）；
+//   · `step_bots`         —— 删掉 `review` 再建一个同名 `review` 是**另一个 bot**，
+//     只按名字找会把历史指向错人（同名不代表同一个）。
+//
+// ── 为什么不用老 flow 包 ────────────────────────────────────────
+// 用户明确「老 flow 只做概念参考，不做实现依据」。这里没有边、没有 guard 表达式、
+// 没有参数层、没有折线 —— 只有「有序步骤 + 游标 + 轮次」。
+
+import type { DbLike } from './artifacts.js';
+
+/** 一步：`id` 同时是步骤名与 bot 名（「步骤即 bot」的唯一标识） */
+export interface WorkflowStep {
+    readonly id: string;
+    /** 这一步的指令（会进 bot 的提示词）；空串不合法 */
+    readonly instruction: string;
+}
+
+/** 实例状态。`paused` 目前只在「人叫停」时出现（打回不设上限，所以不会被轮次逼停） */
+export const WORKFLOW_STATUSES = ['running', 'paused', 'done', 'aborted'] as const;
+export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
+
+export interface WorkflowTemplate {
+    id: string;
+    name: string;
+    steps: WorkflowStep[];
+    /** 内置模板：可复制编辑，但不可删（现在只有一个 `dev-review`） */
+    builtin: boolean;
+    createdAt: number;
+}
+
+export interface WorkflowRun {
+    id: string;
+    taskId: string;
+    /** 绑定的目标（`task_units.id` 顶层那条） */
+    goalId: string;
+    templateId: string;
+    /** 启动那一刻的步骤（快照）：改模板不动它 */
+    steps: WorkflowStep[];
+    /** 每步实际用的 bot（步骤 id → bot id）—— 同名步骤重建后指向不同 bot */
+    stepBots: Record<string, string>;
+    /** 当前步骤 id；null = 还没开始 */
+    cursor: string | null;
+    /** 打回次数（不设上限，只用于显示「第 N 轮」） */
+    round: number;
+    status: WorkflowRunStatus;
+    /** 工作流自己的 room（独立 room 方案）；null = 还没建 */
+    roomId: string | null;
+    startedAt: number;
+    updatedAt: number;
+}
+
+/** 步骤 id 的合法形状：小写字母开头，小写英文 / 数字 / `-` / `_`，≤24 */
+const STEP_ID = /^[a-z][a-z0-9_-]{0,23}$/;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 校验并规范化 steps。**失败即抛**（不静默丢步）—— 少一步等于流程少一环，
+ * 悄悄吞掉只会让人对着一个「跑完了但没审」的实例发愣。
+ */
+export function parseSteps(value: unknown, path = 'steps'): WorkflowStep[] {
+    if (!Array.isArray(value)) throw new Error(`${path} 应为数组`);
+    if (value.length === 0) throw new Error(`${path} 至少要一步`);
+    const seen = new Set<string>();
+    return value.map((item, i) => {
+        if (!isObject(item)) throw new Error(`${path}[${String(i)}] 应为对象`);
+        const id = typeof item.id === 'string' ? item.id.trim() : '';
+        const instruction = typeof item.instruction === 'string' ? item.instruction.trim() : '';
+        if (!STEP_ID.test(id)) {
+            throw new Error(`${path}[${String(i)}].id 不合法（小写字母开头、小写英文/数字/-_、≤24）：${JSON.stringify(item.id)}`);
+        }
+        if (seen.has(id)) throw new Error(`${path} 里步骤 id 重复：${id}（步骤名 = bot 名，必须唯一）`);
+        seen.add(id);
+        if (instruction === '') throw new Error(`${path}[${String(i)}].instruction 不能为空（这一步要干什么）`);
+        return { id, instruction };
+    });
+}
+
+function toTemplate(row: Record<string, unknown>): WorkflowTemplate {
+    return {
+        id: String(row['id']),
+        name: String(row['name']),
+        steps: parseSteps(JSON.parse(String(row['steps']))),
+        builtin: Number(row['builtin']) === 1,
+        createdAt: Number(row['created_at']),
+    };
+}
+
+function toRun(row: Record<string, unknown>): WorkflowRun {
+    const stepBots = JSON.parse(String(row['step_bots'])) as Record<string, unknown>;
+    const bots: Record<string, string> = {};
+    for (const [step, bot] of Object.entries(stepBots)) {
+        if (typeof bot === 'string' && bot !== '') bots[step] = bot;
+    }
+    const status = String(row['status']);
+    return {
+        id: String(row['id']),
+        taskId: String(row['task_id']),
+        goalId: String(row['goal_id']),
+        templateId: String(row['template_id']),
+        steps: parseSteps(JSON.parse(String(row['template_snapshot']))),
+        stepBots: bots,
+        cursor: typeof row['cursor'] === 'string' && row['cursor'] !== '' ? row['cursor'] : null,
+        round: Number(row['round']),
+        status: (WORKFLOW_STATUSES as readonly string[]).includes(status) ? (status as WorkflowRunStatus) : 'running',
+        roomId: typeof row['room_id'] === 'string' && row['room_id'] !== '' ? row['room_id'] : null,
+        startedAt: Number(row['started_at']),
+        updatedAt: Number(row['updated_at']),
+    };
+}
+
+/**
+ * 内置模板「两步开发」（dev → review）。
+ *
+ * 为什么单独一个函数：migration 038 只在**建表**时插一次，而新库是 `createSchema` 建的表
+ * （038 的 `done` 判据只看表在不在，所以新库会跳过 038）—— 新库因此一条模板都没有。
+ * 故 openStore 末尾再幂等兑一次，两个来路都能拿到。
+ */
+export const BUILTIN_TEMPLATE: { id: string; name: string; steps: WorkflowStep[] } = {
+    id: 'dev-review',
+    name: '两步开发',
+    steps: [
+        {
+            id: 'dev',
+            instruction:
+                '按目标的验收口径实现。做完在最后一行写：结论：改完（一句话说清改了什么）。' +
+                '如果这是被打回后的修复，先看打回原因，逐条修完再写结论。',
+        },
+        {
+            id: 'review',
+            instruction:
+                '你是评审，对照目标的验收口径审这次改动（看 diff、跑测试）。' +
+                '通过就在最后一行写：结论：通过；否则写：结论：打回（原因，一条一行）。' +
+                '不要自己动手改代码。',
+        },
+    ],
+};
+
+/** 幂等插内置模板（已有同 id 就不动 —— 用户可以改它，不该被重启盖回去） */
+export function seedBuiltinTemplate(db: DbLike): void {
+    db.prepare(
+        'INSERT OR IGNORE INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?,?,?,1,?)',
+    ).run(BUILTIN_TEMPLATE.id, BUILTIN_TEMPLATE.name, JSON.stringify(BUILTIN_TEMPLATE.steps), Date.now());
+}
+
+export function listTemplates(db: DbLike): WorkflowTemplate[] {
+    const rows = db.prepare('SELECT * FROM workflow_templates ORDER BY builtin DESC, created_at ASC').all() as Record<
+        string,
+        unknown
+    >[];
+    return rows.map(toTemplate);
+}
+
+export function templateOf(db: DbLike, id: string): WorkflowTemplate | undefined {
+    const row = db.prepare('SELECT * FROM workflow_templates WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : toTemplate(row);
+}
+
+/** 建/改模板。`steps` 先过 `parseSteps` —— 非法定义进不了库。 */
+export function saveTemplate(
+    db: DbLike,
+    input: { id: string; name: string; steps: unknown; builtin?: boolean; createdAt?: number },
+): WorkflowTemplate {
+    if (!STEP_ID.test(input.id)) throw new Error(`模板 id 不合法：${JSON.stringify(input.id)}`);
+    const name = input.name.trim();
+    if (name === '') throw new Error('模板 name 不能为空');
+    const steps = parseSteps(input.steps);
+    const createdAt = input.createdAt ?? Date.now();
+    db.prepare(
+        'INSERT INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(id) DO UPDATE SET name = excluded.name, steps = excluded.steps',
+    ).run(input.id, name, JSON.stringify(steps), input.builtin === true ? 1 : 0, createdAt);
+    return templateOf(db, input.id)!;
+}
+
+export function runOf(db: DbLike, id: string): WorkflowRun | undefined {
+    const row = db.prepare('SELECT * FROM workflow_runs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : toRun(row);
+}
+
+/** 某个任务下的实例（新→旧）；导航里「任务下挂工作流子节点」就读这条 */
+export function listRuns(db: DbLike, taskId: string): WorkflowRun[] {
+    const rows = db
+        .prepare('SELECT * FROM workflow_runs WHERE task_id = ? ORDER BY started_at DESC')
+        .all(taskId) as Record<string, unknown>[];
+    return rows.map(toRun);
+}
+
+/** 写一条实例（整行 upsert）。`updatedAt` 缺省 = 现在。 */
+export function saveRun(
+    db: DbLike,
+    input: {
+        id: string;
+        taskId: string;
+        goalId: string;
+        templateId: string;
+        steps: WorkflowStep[];
+        stepBots: Record<string, string>;
+        cursor?: string | null;
+        round?: number;
+        status?: WorkflowRunStatus;
+        roomId?: string | null;
+        startedAt?: number;
+        updatedAt?: number;
+    },
+): WorkflowRun {
+    const steps = parseSteps(input.steps);
+    const now = Date.now();
+    const status = input.status ?? 'running';
+    if (!(WORKFLOW_STATUSES as readonly string[]).includes(status)) throw new Error(`工作流状态不合法：${status}`);
+    const cursor = input.cursor ?? null;
+    if (cursor !== null && !steps.some((step) => step.id === cursor)) {
+        throw new Error(`cursor 指向不存在的步骤：${cursor}（流程只有 ${steps.map((s) => s.id).join(' / ')}）`);
+    }
+    db.prepare(
+        'INSERT INTO workflow_runs ' +
+            '(id, task_id, goal_id, template_id, template_snapshot, step_bots, cursor, round, status, room_id, started_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(id) DO UPDATE SET cursor = excluded.cursor, round = excluded.round, status = excluded.status, ' +
+            'room_id = excluded.room_id, step_bots = excluded.step_bots, updated_at = excluded.updated_at',
+    ).run(
+        input.id,
+        input.taskId,
+        input.goalId,
+        input.templateId,
+        JSON.stringify(steps),
+        JSON.stringify(input.stepBots),
+        cursor,
+        input.round ?? 0,
+        status,
+        input.roomId ?? null,
+        input.startedAt ?? now,
+        input.updatedAt ?? now,
+    );
+    return runOf(db, input.id)!;
+}
+
+/**
+ * 下一步：沿着快照里的顺序走，走到底 = 结束（返回 null）。
+ *
+ * 打回走 `previous`（回到上一步），不新建步骤 —— 与老 flow 的 `bounce` 同义，
+ * 但这里没有边，只有数组下标。
+ */
+export function nextStepOf(run: WorkflowRun): string | null {
+    const index = run.cursor === null ? -1 : run.steps.findIndex((step) => step.id === run.cursor);
+    const next = index + 1;
+    return next < run.steps.length ? run.steps[next].id : null;
+}
+
+/** 上一步：没有上一步（当前是第一步）返回 null —— 打回无处可退 */
+export function previousStepOf(run: WorkflowRun): string | null {
+    const index = run.cursor === null ? -1 : run.steps.findIndex((step) => step.id === run.cursor);
+    return index > 0 ? run.steps[index - 1].id : null;
+}
+
+/**
+ * 为一次运行建「步骤 bot」—— **步骤即 bot**（用户 2026-12-01）。
+ *
+ * 命名：`bot-<runId>-<步骤 id>`。为什么要带 runId：同名步骤在不同运行里是**不同的 bot**
+ * （各自一条 session），只按步骤名建会两轮工作流共用一个会话 —— 上下文串味。
+ *
+ * 出生模板（`profile_id`）取任务自己的 bot：指令单独写在模板的 `instruction` 里（见 §2 定义），
+ * 不另造一套 profile。任务还没有 bot（老数据 / 刚建）直接报错 —— 不默建一个没名字的。
+ *
+ * 幂等：同一步骤已建过（同 runId + 同步骤）就复用，重复启动不会多出 bot。
+ *
+ * 归属写成 `('workflow-step', '<runId>:<step>')`：`bots` 上有 UNIQUE(domain_type, domain_id)，
+ * 一个 run 要多个 bot，只能把「步骤」也纳入 domain —— 否则第二个步骤的 INSERT 会被静默忽略
+ * （OR IGNORE），表现为「只有 dev 有 bot，review 永远没有」。
+ */
+export function ensureStepBots(
+    db: DbLike,
+    input: { taskId: string; runId: string; steps: readonly WorkflowStep[] },
+): Record<string, string> {
+    const profile = db
+        .prepare(
+            "SELECT profile_id FROM bots WHERE domain_type = 'task' AND domain_id = ? ORDER BY created_at ASC LIMIT 1",
+        )
+        .get(input.taskId) as { profile_id: string } | undefined;
+    if (profile === undefined) {
+        throw new Error(`任务 ${input.taskId} 还没有自己的 bot —— 先建房（ensureBot）再启动工作流`);
+    }
+    const insert = db.prepare(
+        'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
+    );
+    const out: Record<string, string> = {};
+    for (const step of input.steps) {
+        const botId = `bot-${input.runId}-${step.id}`;
+        insert.run(botId, profile.profile_id, 'workflow-step', `${input.runId}:${step.id}`, Date.now());
+        out[step.id] = botId;
+    }
+    return out;
+}

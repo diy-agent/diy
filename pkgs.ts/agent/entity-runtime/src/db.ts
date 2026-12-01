@@ -24,6 +24,20 @@ import {
     setArtifactStatus as setArtifactStatusInDb,
     type Artifact,
 } from './artifacts';
+import {
+    ensureStepBots as ensureStepBotsInDb,
+    seedBuiltinTemplate,
+    listRuns as listWorkflowRunsFromDb,
+    listTemplates as listWorkflowTemplatesFromDb,
+    runOf as workflowRunOfDb,
+    saveRun as saveWorkflowRunToDb,
+    saveTemplate as saveWorkflowTemplateToDb,
+    templateOf as workflowTemplateOfDb,
+    type WorkflowRun,
+    type WorkflowRunStatus,
+    type WorkflowStep,
+    type WorkflowTemplate,
+} from './workflow';
 import { isLinkKind, newEntityId } from './id';
 import type { RoomEntry } from './room-log';
 import {
@@ -470,6 +484,38 @@ export interface Store {
      * 「整个任务共用的东西」（任务文档、扫尾脚本），看哪条需求时都该在。
      */
     listArtifacts(roomId: string, unitId?: string): Artifact[];
+    /** 工作流定义（共享模板）：内置 `dev-review` 优先，其余按创建序 */
+    listWorkflowTemplates(): WorkflowTemplate[];
+    workflowTemplateOf(id: string): WorkflowTemplate | undefined;
+    saveWorkflowTemplate(input: {
+        id: string;
+        name: string;
+        steps: unknown;
+        builtin?: boolean;
+    }): WorkflowTemplate;
+    /** 工作流实例（绑定一个目标的一次运行）—— 导航里「任务下挂子节点」读 `listWorkflowRuns` */
+    workflowRunOf(id: string): WorkflowRun | undefined;
+    listWorkflowRuns(taskId: string): WorkflowRun[];
+    saveWorkflowRun(input: {
+        id: string;
+        taskId: string;
+        goalId: string;
+        templateId: string;
+        steps: WorkflowStep[];
+        stepBots: Record<string, string>;
+        cursor?: string | null;
+        round?: number;
+        status?: WorkflowRunStatus;
+        roomId?: string | null;
+        startedAt?: number;
+        updatedAt?: number;
+    }): WorkflowRun;
+    /** 为一次运行建「步骤 bot」（步骤即 bot，id = `bot-<runId>-<step>`）；幂等 */
+    ensureWorkflowStepBots(input: {
+        taskId: string;
+        runId: string;
+        steps: readonly WorkflowStep[];
+    }): Record<string, string>;
     /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
     setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void;
     /**
@@ -1211,6 +1257,32 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             UNIQUE (entity_id, url)
         );
         CREATE INDEX IF NOT EXISTS artifacts_unit ON artifacts(entity_id, unit_id);
+        -- 工作流（2026-12-01）：定义是共享模板（steps = 每步 { id, instruction }，id 即 bot 名），
+        -- 实例绑一个目标 + 模板快照 + 每步的 bot（步骤即 bot ⇒ 删/重建同名步骤不能把历史指向错人）。
+        -- 建表语句与 migration 038 保持一致；新库走这里，老库走 038。
+        CREATE TABLE IF NOT EXISTS workflow_templates (
+            id         TEXT PRIMARY KEY,
+            name       TEXT NOT NULL,
+            steps      TEXT NOT NULL,
+            builtin    INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS workflow_runs (
+            id                TEXT PRIMARY KEY,
+            task_id           TEXT NOT NULL,
+            goal_id           TEXT NOT NULL,
+            template_id       TEXT NOT NULL,
+            template_snapshot TEXT NOT NULL,
+            step_bots         TEXT NOT NULL,
+            cursor            TEXT,
+            round             INTEGER NOT NULL DEFAULT 0,
+            status            TEXT NOT NULL DEFAULT 'running',
+            room_id           TEXT,
+            started_at        INTEGER NOT NULL,
+            updated_at        INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS workflow_runs_goal ON workflow_runs(goal_id, status);
+        CREATE INDEX IF NOT EXISTS workflow_runs_task ON workflow_runs(task_id, started_at DESC);
         CREATE TABLE IF NOT EXISTS room_members (
             entity_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
@@ -1994,6 +2066,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // 会话存储迁移（024）在 applyMigrations 里跑：文件 IO 由本 runtime 提供。
     // 这里**不再**隐式迁移 —— 迁移页负责备份 / 校验 / 失败回滚，启动路径不再偷跑。
 
+    // 内置工作流模板幂等兑一次（新库不会跑 038，见 `seedBuiltinTemplate` 注释）
+    seedBuiltinTemplate(db);
+
     return {
         db,
         listBotProfiles(): BotProfile[] {
@@ -2100,6 +2175,27 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         listArtifacts(roomId: string, unitId?: string): Artifact[] {
             return listArtifactsFromDb(db, { entityId: roomId, ...(unitId === undefined ? {} : { unitId }) });
+        },
+        listWorkflowTemplates() {
+            return listWorkflowTemplatesFromDb(db);
+        },
+        workflowTemplateOf(id) {
+            return workflowTemplateOfDb(db, id);
+        },
+        saveWorkflowTemplate(input) {
+            return saveWorkflowTemplateToDb(db, input);
+        },
+        workflowRunOf(id) {
+            return workflowRunOfDb(db, id);
+        },
+        listWorkflowRuns(taskId) {
+            return listWorkflowRunsFromDb(db, taskId);
+        },
+        saveWorkflowRun(input) {
+            return saveWorkflowRunToDb(db, input);
+        },
+        ensureWorkflowStepBots(input) {
+            return ensureStepBotsInDb(db, input);
         },
         attachArtifact(roomId, input) {
             return attachArtifactInDb(db, {
