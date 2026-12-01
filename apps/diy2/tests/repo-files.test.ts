@@ -85,8 +85,12 @@ describe('createRepoFileHandler', () => {
         expect(await handler()('/room/task-1', res)).toBe(false);
     });
 
-    it('文件不存在 → false（让调用方自己 404，而不是回一个空 200）', async () => {
+    it('文件不存在 → **404 并接管**（绝不落进 SPA 回退：那会导航到聊天首页）', async () => {
         const res = fakeRes();
-        expect(await handler()(REPO_FILE_PREFIX + 'docs/plans/nope.md', res)).toBe(false);
+        const handled = await handler()(REPO_FILE_PREFIX + 'docs/plans/nope.md', res);
+        expect(handled).toBe(true);
+        expect(res.status).toBe(404);
+        expect(res.body).toContain('仓库里没有这个文件');
+        expect(res.body).toContain('worktree');
     });
 });
