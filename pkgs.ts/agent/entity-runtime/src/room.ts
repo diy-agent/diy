@@ -27,7 +27,7 @@ import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
 
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
-import type { Compactor } from './compaction';
+import { DEFAULT_BUDGET, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
 import { acceptsImagesOf } from './providers';
@@ -36,7 +36,7 @@ import type { AttachmentReader } from './session-images';
 import { createRoomContext } from './system-context';
 import type { WorktreeFact } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
-import { buildRoomTools, type AdoptImage, type RunCodeHost } from './tools/index';
+import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from './units';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
@@ -173,14 +173,6 @@ export const JOB_HINT_BODY =
 export class RoomActor {
     private readonly log: RoomLog;
     private readonly sessions = new Map<string, BotSession>();
-    /**
-     * 正在跑的手动压缩（compactId → 取消器）。
-     *
-     * 为什么需要：摘要是一次好几秒的 LLM 调用，用户点下去之后得能看见、能撤；
-     * 而压缩会**重写自己的 transcript**，同一成员并发压两次会拿着同一份旧上下文
-     * 算边界，后完成的那次把前一次的结果覆盖回去。
-     */
-    private readonly compacting = new Map<string, { botId: string; controller: AbortController }>();
     /** 展示顺序（跨 bot 稳定） */
     private order = 0;
     /** 回合号 */
@@ -883,38 +875,131 @@ export class RoomActor {
         });
     }
 
-    /** 手动压某个成员的上下文（只影响它自己）。返回 compactId：UI 拿它取消 */
-    async compact(
-        botId: string,
-        options: CompactOptions = {},
-    ): Promise<{ compactId: string; event: Awaited<ReturnType<BotSession['forceCompact']>> }> {
+    /**
+     * 发起压缩：**只发一条普通消息、不跑压缩**（受理即返）。
+     *
+     * 落一条「要开始压缩了」的普通消息（给 bot 的指令原文 + keepTurns），按 job 同一条
+     * 投递路（appendItem + `session.post`）把 bot 叫醒 —— 压缩由它接下来那一轮里调
+     * compress 工具完成（摘要它自己写）。旧状态机（compactId 取消 / 进度事件 / 后台偷跑
+     * LLM）已随压缩 bot 化整体拆除（##58）。
+     *
+     * 返回 `requestId`：UI 只用它排错 / 去重，进展看会话里的消息与结论卡。
+     */
+    async compact(botId: string, options: CompactOptions = {}): Promise<{ requestId: string }> {
         const bot = this.member(botId);
         if (bot === undefined) throw new Error('bot not in room');
-        const running = [...this.compacting.values()].find((entry) => entry.botId === botId);
-        if (running !== undefined) throw new Error(`${bot.name} 正在压缩，等它结束或先取消`);
-        // id 可以由调用方先给：RPC 要「受理即返」（否则 UI 得等到压完才拿到可取消的键）
-        const compactId = options.compactId ?? `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-        const controller = new AbortController();
-        this.compacting.set(compactId, { botId, controller });
-        try {
-            const event = await this.sessionOf(bot).forceCompact({ ...options, compactId, signal: controller.signal });
-            return { compactId, event };
-        } finally {
-            this.compacting.delete(compactId);
-        }
+        const requestId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const keepTurns = options.keepTurns ?? DEFAULT_BUDGET.keepTurns;
+        const instruction = compactInstruction(keepTurns);
+        const turn = this.newTurn();
+        const now = this.deps.now?.() ?? Date.now();
+        const notice: Item = {
+            id: `n-${now.toString(36)}-${this.order + 1}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order: this.nextOrder(),
+            turn: turn.turn,
+            turnId: turn.turnId,
+            at: now,
+            status: 'done',
+            type: 'notice',
+            source: { kind: 'system', id: 'compress', label: '压缩' },
+            // 定向给这个 bot：指令只有它读得到，别的成员不知道有这回事
+            scope: 'self',
+            target: { how: 'explicit', members: [botId], reason: 'owner' },
+            data: {
+                text: instruction,
+                kind: 'compact-request',
+                botId,
+                compact: { kind: 'request', requestId, keepTurns },
+            },
+        };
+        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        // 投递失败必须出声（同 notifyJobDone 的教训：裸 void 会把失败吞成零日志）
+        void this.sessionOf(bot)
+            .post({ messageId: notice.id, turn, kind: 'system', text: instruction })
+            .catch((e: unknown) => {
+                console.warn(`[compact] 指令投递失败 requestId=${requestId} turn=${turn.turnId}:`, e);
+            });
+        return { requestId };
     }
 
-    /** 撤掉一次正在跑的压缩；false = 它已经跑完了（不是错误，手点慢了而己） */
-    cancelCompact(compactId: string): boolean {
-        const entry = this.compacting.get(compactId);
-        if (entry === undefined) return false;
-        entry.controller.abort();
-        return true;
+    /**
+     * `compress` 工具的宿主：压这个成员自己的上下文（摘要来自工具参数，不调 LLM），
+     * 成了就落一张结论卡（界面画「压了多少 / 摘要可展开」）。
+     * 在 `toolsFor` 里按 botId 绑 —— 压缩 per bot，宿主只管自己这一间。
+     */
+    private compressHostFor(botId: string): CompressHost {
+        return {
+            compress: async ({ summary, keepTurns }) => {
+                const bot = this.member(botId);
+                if (bot === undefined) return { ok: false, reason: '你已经不在这个房间里了' };
+                const keep = keepTurns ?? DEFAULT_BUDGET.keepTurns;
+                const event = await this.sessionOf(bot).forceCompact({
+                    keepTurns: keep,
+                    providedSummary: summary,
+                });
+                if (event === null) {
+                    return { ok: false, reason: '没有可压缩的内容（历史都在保留轮内，或本来就不长）' };
+                }
+                const turn = this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn();
+                const at = Date.now();
+                const summaryChars = event.summary?.length ?? 0;
+                const text =
+                    `压缩完成：折叠 ${event.dropped} 条` +
+                    `（${event.before.entries} → ${event.after.entries} 条 / ` +
+                    `${event.before.chars} → ${event.after.chars} 字符）` +
+                    (event.summarized ? `，摘要 ${summaryChars} 字` : '，摘要没成（已如实记录）');
+                const notice: Item = {
+                    id: `n-${at.toString(36)}-${this.order + 1}`,
+                    seq: this.deps.store.seqOf(this.id) + 1,
+                    order: this.nextOrder(),
+                    turn: turn.turn,
+                    turnId: turn.turnId,
+                    at,
+                    status: 'done',
+                    type: 'notice',
+                    source: { kind: 'system', id: 'compress', label: '压缩' },
+                    // 只给人看：bot 自己知道压了什么，不需要读回这条
+                    scope: 'ui',
+                    target: { how: 'explicit', members: [] },
+                    data: {
+                        text,
+                        kind: 'compact-result',
+                        compact: {
+                            kind: 'result',
+                            dropped: event.dropped,
+                            before: { entries: event.before.entries, chars: event.before.chars },
+                            after: { entries: event.after.entries, chars: event.after.chars },
+                            keepTurns: keep,
+                            ...(event.summary === undefined ? {} : { summary: event.summary }),
+                            ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+                            at,
+                        },
+                    },
+                };
+                this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+                return {
+                    ok: true,
+                    dropped: event.dropped,
+                    before: { entries: event.before.entries, chars: event.before.chars },
+                    after: { entries: event.after.entries, chars: event.after.chars },
+                    keepTurns: keep,
+                    summarized: event.summarized === true,
+                    ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+                };
+            },
+        };
     }
 
-    /** 调试 / 测试：正在跑的手动压缩 id（检验 finally 有没有清干净） */
-    compactingIds(): string[] {
-        return [...this.compacting.keys()];
+    /**
+     * 调试 / 测试：直接压一次（不发消息、不叫醒）。产品路径一律走 `compact()` 发指令 ——
+     * 压缩由 bot 在自己那一轮里调 compress 工具完成；这里只留给回归测试 / 诊断要一个
+     * 「不经过消息、立刻执行」的口子。
+     */
+    async forceCompactFor(botId: string, options: CompactOptions = {}): Promise<CompactEvent | null> {
+        const bot = this.member(botId);
+        if (bot === undefined) throw new Error('bot not in room');
+        return this.sessionOf(bot).forceCompact(options);
     }
 
     /** 调试 / 测试：某个成员当前的上下文快照 */
@@ -1043,6 +1128,8 @@ export class RoomActor {
                             }),
                       ask: this.gate,
                       askOwner: botId,
+                      // 压缩：摘要模型自己写，这里只给「落盘 + 落结论卡」的执行口
+                      compress: this.compressHostFor(botId),
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
                       // 原文直接进这一轮请求，压缩（只管轮首）拦不住。
@@ -1411,10 +1498,6 @@ export class RoomActor {
                 this.publishConclusion(bot, event.result);
                 return;
             }
-            case 'compact.progress':
-                // 手动压缩的进度：直接转手给客户端（UI 靠它做「摘要中…」的即时反馈）
-                this.deps.emit({ kind: 'compact', compact: event.compact });
-                return;
             case 'compact':
                 this.deps.onCompact?.(bot, event.event);
                 return;
@@ -1536,4 +1619,20 @@ export class RoomActor {
             });
         return true;
     }
+}
+
+/**
+ * 点「压缩」时发给 bot 的**指令原文** —— 就是那条普通消息的正文，界面点开看到的也是它。
+ *
+ * 为什么把步骤写死在这里：这一轮 bot 的任务就是「读历史 → 写摘要 → 调 compress 落盘」，
+ * 指令不给步骤它可能只回一句话；不给 keepTurns 它就没法把面板上的参数传进工具。
+ * 不在正文里复述摘要 —— 摘要是工具参数，正文重复一遍等于存两份。
+ */
+function compactInstruction(keepTurns: number): string {
+    return (
+        '[要开始压缩了] 系统指令：用户点了「压缩」。' +
+        '通读当前上下文里较早的历史，自己写一份中文摘要（覆盖：结论 / 改动 / 待办 / 未决，没变的细节可省），' +
+        `然后调用 compress 工具落盘：summary = 这份摘要，keepTurns = ${keepTurns}（0 = 全压）。` +
+        '不要在正文里复述摘要 —— 摘要就是这次压缩后保留下来的记忆，它只活在工具参数里。'
+    );
 }

@@ -1,0 +1,78 @@
+// tools/compress.ts —— `compress` 工具：把 bot 这一轮写好的摘要落盘（折叠历史 + 记折叠账）。
+//
+// 为什么压缩要走工具（2026-12-01 用户拍板，##58）：旧路径是点按钮 → 后台偷偷调一次 LLM，
+// 人看不见 bot 到底读了什么、总结成什么样。新路径：点「压缩」只发一条普通消息把 bot 叫醒，
+// 它自己读历史、写摘要，再把 summary 当参数传给这个工具落盘 —— 读了什么、总结成什么样，
+// 都是它这一轮的可回看输出；工具只负责「写」，不负责「想」。
+//
+// 结论卡（压了多少 / 摘要可展开）由房间在工具执行成功后落库（宿主给的回调里做），
+// 工具返回值只对模型说话：成了说清压了多少，没成说清为什么。
+
+import { tool, type ToolSet } from 'ai';
+import { z } from 'zod';
+
+/** 工具执行结果（宿主包过一层，把「没得压」也变成不报错的回执） */
+export type CompressOutcome =
+    | {
+          ok: true;
+          /** 折叠了几条 */
+          dropped: number;
+          before: { entries: number; chars: number };
+          after: { entries: number; chars: number };
+          keepTurns: number;
+          /** 摘要是否写进折叠说明（空串摘要 = false，见 summaryError） */
+          summarized: boolean;
+          summaryError?: string;
+      }
+    | { ok: false; reason: string };
+
+/**
+ * 宿主回调：房间把「压这个成员 + 落结论卡」包成这个接口，工具只管参数和回执。
+ * 不传 = 没有这个工具（而不是给了再失败）。
+ */
+export interface CompressHost {
+    compress(input: { summary: string; keepTurns?: number }): Promise<CompressOutcome>;
+}
+
+export function compressTool(host: CompressHost | undefined): ToolSet[string] | undefined {
+    if (host === undefined) return undefined;
+    return tool({
+        description:
+            '压缩会话上下文（把较早的历史折叠进一份摘要）。**只在收到「要开始压缩了」的系统消息时调用**：' +
+            '先自己读全当前上下文、写好摘要，再把它作为 summary 参数传进来 —— 工具只落盘' +
+            '（替换历史 / 记折叠账），不替你读历史、也不替你写摘要。' +
+            '摘要要覆盖：结论 / 改动 / 待办 / 未决（没变的细节可省）。' +
+            '折叠从**下一轮**生效（本轮请求已按旧上下文发出），结果里会写清压了多少。',
+        inputSchema: z.object({
+            summary: z
+                .string()
+                .min(1)
+                .describe('你对被折叠历史的摘要正文（中文，一段话到几段话都行）'),
+            keepTurns: z
+                .number()
+                .int()
+                .min(0)
+                .optional()
+                .describe('保留最近几轮（0 = 压到头）；不填 = 指令里给你的值 / 房间缺省'),
+        }),
+        execute: async ({ summary, keepTurns }) => {
+            const outcome = await host.compress({
+                summary,
+                ...(keepTurns === undefined ? {} : { keepTurns }),
+            });
+            if (!outcome.ok) return `没压成：${outcome.reason}`;
+            const lines = [
+                `已压缩：折叠 ${outcome.dropped} 条` +
+                    `（${outcome.before.entries} → ${outcome.after.entries} 条 / ` +
+                    `${outcome.before.chars} → ${outcome.after.chars} 字符），保留最近 ${outcome.keepTurns} 轮。`,
+            ];
+            if (outcome.summarized) {
+                lines.push('摘要已写进折叠说明；结论卡已发到会话里（人能看到摘要全文）。');
+            } else {
+                lines.push(`摘要没写成（${outcome.summaryError ?? '未知原因'}）：折叠已生效，沿用旧摘要。`);
+            }
+            lines.push('折叠从下一轮生效；本轮照常收尾即可。');
+            return lines.join('\n');
+        },
+    }) as ToolSet[string];
+}

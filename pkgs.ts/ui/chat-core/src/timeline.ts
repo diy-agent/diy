@@ -34,6 +34,7 @@ import type {
     AttachmentRef,
     Author,
     Bot,
+    CompactNotice,
     Delivery,
     DeliveryState,
     ErrorFacts,
@@ -193,6 +194,11 @@ export interface TimelineEntry {
      * 老数据没有这一项（当年只存了 `text`）⇒ 退回纯文本，见 surface 里的分支。
      */
     job?: JobNotice;
+    /**
+     * 仅压缩两态通知（`compact-request` / `compact-result`）：结构化事实，
+     * 界面画「要开始压缩了」消息卡与压缩结论卡（而不是一条分隔线）。
+     */
+    compact?: CompactNotice;
     at: number;
     /**
      * 这一轮的时间与结局（`turn.start` / `turn.end` 给的事实）。**只挂在同一轮的最后一段**上 ——
@@ -324,6 +330,7 @@ export function buildTimeline(
                 visibility: visibilityOf(item),
                 at: item.at,
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
+                ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
             };
             anchors.set(entry.key, item.order ?? item.seq);
             entries.push(entry);

@@ -92,6 +92,7 @@ import { ErrorBar } from '../../components/ErrorBar';
 import { ErrorCard } from '../../components/ErrorCard';
 import { CompactCutBar } from '../../components/CompactCutBar';
 import { JobCard } from '../../components/JobCard';
+import { CompactRequestCard, CompactResultCard } from '../../components/CompactCard';
 import { Markdown } from '../../components/Markdown';
 import { RoomStatusBar } from '../../components/RoomStatusBar';
 import { RetryButton } from '../../components/RetryButton';
@@ -459,6 +460,9 @@ function EntryView({
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         // 后台作业收口：带结构化事实的画卡片（run id / 状态 / 退出码 / 输出尾部）
         if (entry.job !== undefined) return <JobCard view={jobViewOfNotice(entry.job, text)} />;
+        // 压缩两态：请求（要开始压缩了 + 可点开的指令原文）与结论卡（压了多少 / 摘要可展开）
+        if (entry.compact?.kind === 'request') return <CompactRequestCard notice={entry.compact} text={text} />;
+        if (entry.compact?.kind === 'result') return <CompactResultCard notice={entry.compact} />;
         return (
             <div className="my-1 flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="h-px flex-1 bg-border" />

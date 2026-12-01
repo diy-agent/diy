@@ -13,7 +13,6 @@ import {
     moneyText,
     sessionCostOf,
     type CompactEventInfo,
-    type CompactionProgress,
     type Room,
     type SessionInfo,
 } from '@diy-agent/chat-core';
@@ -33,11 +32,6 @@ const STRATEGY_LABEL: Record<string, string> = {
 
 function strategyLabel(name: string): string {
     return STRATEGY_LABEL[name] ?? name;
-}
-
-/** 摘要也是 LLM 调用，要几秒；纯折叠是毫秒级 —— 按钮文案得说实话 */
-function isSummaryStrategy(name: string): boolean {
-    return name.includes('summary');
 }
 
 /** 一条压缩事件的摘要状态（新生成 / 沿用旧的 / 没生成） */
@@ -62,30 +56,18 @@ function timeOf(at: number | undefined): string {
 function Row({
     session,
     busy,
-    progress,
-    now,
     onCompact,
-    onCancel,
 }: {
     session: SessionInfo;
     /** RPC 还没返回（很短，只防连点） */
     busy: boolean;
-    /** 这个 bot 正在跑的手动压缩（来自 `compact` 事件） */
-    progress?: CompactionProgress;
-    now: number;
     onCompact: () => void;
-    onCancel?: () => void;
 }) {
     const { stats } = session;
     const used = stats.tokens;
     const lastEvent = session.compactions.at(-1);
     const summaryState = summaryStateOf(lastEvent);
     const [showSummary, setShowSummary] = React.useState(false);
-    const runningProgress = progress?.state === 'running' ? progress : undefined;
-    const running = runningProgress !== undefined;
-    const active = busy || running;
-    const elapsed =
-        runningProgress === undefined ? 0 : Math.max(0, Math.round((now - runningProgress.startedAt) / 1000));
     return (
         <div className="border-t px-3 py-2 first:border-t-0">
             <div className="flex items-center gap-2">
@@ -93,27 +75,18 @@ function Row({
                 <span className="text-xs text-muted-foreground">
                     {stats.entries} 条 · ≈{fmt(used)} tok
                 </span>
-                <Button variant="outline" size="xs" onClick={onCompact} disabled={active} className="ml-auto gap-1">
-                    <Scissors className={`size-3 ${running ? 'animate-pulse' : ''}`} />
-                    {active ? (isSummaryStrategy(stats.strategy) ? '摘要中…' : '压缩中…') : '压缩'}
+                <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={onCompact}
+                    disabled={busy}
+                    title="发压缩指令叫醒 bot（它自己读历史写摘要并落盘）"
+                    className="ml-auto gap-1"
+                >
+                    <Scissors className="size-3" />
+                    {busy ? '已发出…' : '压缩'}
                 </Button>
-                {running && onCancel !== undefined && (
-                    <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={onCancel}
-                        title="撤掉这次压缩（已折叠的部分不生效）"
-                        className="text-muted-foreground"
-                    >
-                        取消
-                    </Button>
-                )}
             </div>
-            {runningProgress !== undefined && (
-                <div className="mt-0.5 text-xs text-amber-600">
-                    摘要中… 已跑 {elapsed}s · 保留最近 {runningProgress.budget.keepTurns} 轮
-                </div>
-            )}
             <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
                 <span>策略 {strategyLabel(stats.strategy)}</span>
                 <span>压过 {stats.compactions} 次</span>
@@ -180,10 +153,8 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const used = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
 
-    // 压缩进度来自事件流（不是 RPC）：点下去同一帧内就能亮起来
     const conversation = conversationOf(room.id);
     const conv = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
-    const compactions = Object.values(conv.compactions);
     /**
      * 本房间累计花费（USD，models.dev 原生价、不换汇）。
      *
@@ -193,27 +164,8 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     // 与输入框底栏的 CostChip 同一份实现（chat-core 的 sessionCostOf）：两处各算一遍
     // 就会出现「底栏 $0.01、面板 $0.0099」这种差，差的是四舍五入、坏的是信任
     const sessionCost = sessionCostOf(conv.turns);
-    const runningBy = (botId: string): CompactionProgress | undefined =>
-        compactions.find((entry) => entry.botId === botId && entry.state === 'running');
-    const runningCount = compactions.filter((entry) => entry.state === 'running').length;
-
-    // 秒表：只在有压缩在跑时每秒重渲（平时这条面板不因为时间流逝而重渲染）
-    const [now, setNow] = React.useState(() => Date.now());
-    React.useEffect(() => {
-        if (runningCount === 0) return;
-        setNow(Date.now());
-        const timer = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(timer);
-    }, [runningCount]);
-
-    // 压缩一结束立刻刷一次概况（不等那 4 秒的轮询）：占条数 / 摘要字数要马上对上
-    const settled = compactions
-        .filter((entry) => entry.state !== 'running')
-        .map((entry) => entry.compactId)
-        .join(',');
-    React.useEffect(() => {
-        if (settled !== '') actions.refreshSessions(room.id);
-    }, [settled]);
+    // 压缩进展不再来自进度事件（状态机已拆）：被叫醒的 bot 跑得怎样，看会话里的消息与结论卡；
+    // 概况（压过几次 / 摘要字数）靠下面那 4 秒轮询刷回来。
 
     // 打开面板时拉一次，**只在展开时**定时刷（关着不轮询）：以前 4s 一次在面板关着也照跑，
     // 每次刷新都会 emit 整壳快照 ⇒ 所有订阅 shell 的地方跟着重渲（「聊天性能」那批问题的源头之一）。
@@ -225,11 +177,9 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     }, [room.id, open]);
 
     /**
-     * 压缩是**受理即返**：这一下只负责把请求发出去。
-     *
-     * 进展与结果全部看 `compact` 事件（`state: running` → 终态），所以这里不再 setNote：
-     * 登录框里那行“已完成 12 → 4 条”如果也走 RPC，就得等好几秒才出现 —— 正是 2026-11-25
-     * 那次“点了没反应”的肇因。RPC 只剩两个用处：拿到可取消的 compactId、报发送失败。
+     * 发起压缩是**受理即返**：这一下只负责把「要开始压缩了」的消息发出去、叫醒 bot，
+     * 不跑任何压缩代码。进展看会话里的消息（能点开看指令原文）与压缩结论卡。
+     * RPC 只剩一个用处：报发送失败。
      */
     const compress = async (botId: string) => {
         setBusy(botId);
@@ -239,14 +189,9 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
         if (outcome === null) setNote('压缩没发出去（后端未响应）');
     };
 
-    // 各自受理即返，不必串行：同时压几个 bot 本来就是互不相干的
+    // 各自受理即返，不必串行：同时叫醒几个 bot 本来就是互不相干的
     const compressAll = () => {
         for (const session of sessions) void compress(session.botId);
-    };
-
-    const cancelCompact = async (compactId: string) => {
-        const ok = await actions.cancelCompact(room.id, compactId);
-        if (!ok) setNote('这次压缩已经结束了，撤不回来');
     };
 
     return (
@@ -261,17 +206,10 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                     />
                 }
             >
-                <Gauge className={`size-3 ${runningCount > 0 ? 'animate-pulse text-amber-600' : ''}`} />
-                {runningCount > 0 ? (
-                    // 压缩要等好几秒：chip 是底栏里最显眼的那块，得在这里就说“在压”
-                    <span className="text-amber-600">压缩中 {runningCount}</span>
-                ) : (
-                    <>
-                        上下文 {fmt(used)}
-                        {windowTokens !== undefined && <span className="opacity-60">/ {fmt(windowTokens)}</span>}
-                        {ratio !== undefined && <span className="opacity-60">({Math.round(ratio * 100)}%)</span>}
-                    </>
-                )}
+                <Gauge className="size-3" />
+                上下文 {fmt(used)}
+                {windowTokens !== undefined && <span className="opacity-60">/ {fmt(windowTokens)}</span>}
+                {ratio !== undefined && <span className="opacity-60">({Math.round(ratio * 100)}%)</span>}
             </PopoverTrigger>
 
             {/* 底栏在屏幕底部：默认向上弹（side=up），侧栏里那种向下 */}
@@ -285,7 +223,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                         variant="outline"
                         size="xs"
                         onClick={compressAll}
-                        disabled={busy !== null || runningCount > 0 || sessions.length === 0}
+                        disabled={busy !== null || sessions.length === 0}
                         className="ml-auto"
                     >
                         全部压缩
@@ -317,22 +255,14 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                 {sessions.length === 0 ? (
                     <p className="border-t px-3 py-3 text-xs text-muted-foreground">还没有会话（发一条消息再回来看）</p>
                 ) : (
-                    sessions.map((session) => {
-                        const progress = runningBy(session.botId);
-                        return (
-                            <Row
-                                key={session.botId}
-                                session={session}
-                                busy={busy === session.botId}
-                                {...(progress === undefined ? {} : { progress })}
-                                now={now}
-                                onCompact={() => void compress(session.botId)}
-                                {...(progress === undefined
-                                    ? {}
-                                    : { onCancel: () => void cancelCompact(progress.compactId) })}
-                            />
-                        );
-                    })
+                    sessions.map((session) => (
+                        <Row
+                            key={session.botId}
+                            session={session}
+                            busy={busy === session.botId}
+                            onCompact={() => void compress(session.botId)}
+                        />
+                    ))
                 )}
 
                 {/*

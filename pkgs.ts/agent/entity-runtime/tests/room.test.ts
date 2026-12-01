@@ -8,7 +8,6 @@ import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, RunOptions } from '../src/agent';
-import type { CompactionResult, Compactor } from '../src/compaction';
 import { openStore } from '../src/db';
 import type { Item, Room } from '../src/types';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
@@ -546,59 +545,46 @@ describe('RoomActor', () => {
         expect(JSON.stringify(h.room.contextOf(BOT_B.id) ?? [])).toContain('[diy 的结论]');
     });
 
-    describe('手动压缩（房间级）', () => {
-        /** 挂起直到被 abort：模拟那次要好几秒的 LLM 摘要 */
-        const hanging = (): Compactor => ({
-            name: 'test-hang',
-            compact: ({ signal }) =>
-                new Promise<CompactionResult | null>((_resolve, reject) => {
-                    signal?.addEventListener('abort', () => reject(new Error('aborted')));
-                }),
-        });
-
-        it('同一成员不许并发压两次；取消能 rescue 它，取消后不再残留', async () => {
-            const h = makeRoom({ compactor: hanging() });
-            const first = h.room.compact(BOT_A.id, { compactId: 'c1' });
-            await waitFor(() => h.room.compactingIds().includes('c1'));
-
-            // 并发会拿同一份旧上下文算边界，后完成的把前一次结果盖回去
-            await expect(h.room.compact(BOT_A.id)).rejects.toThrow('正在压缩');
-
-            expect(h.room.cancelCompact('c1')).toBe(true);
-            const { event } = await first;
-            // 取消 = 这次不压（不是「按新边界压了、只是没摘要」）
-            expect(event).toBeNull();
-            // 已结束 / 没这个 id：手点慢了，不是错误
-            expect(h.room.cancelCompact('c1')).toBe(false);
-            expect(h.room.cancelCompact('nope')).toBe(false);
-
-            const states = h.events.filter((entry) => entry.kind === 'compact').map((entry) => entry.compact.state);
-            expect(states).toEqual(['running', 'cancelled']);
-            // 表里不能残留：否则这个成员从此永远「正在压缩」
-            expect(h.room.compactingIds()).toEqual([]);
-        });
-
-        it('取消之后能再压（不残留 = 还能重试）', async () => {
-            let calls = 0;
-            const compactor: Compactor = {
-                name: 'test-hang-once',
-                compact: ({ signal }) => {
-                    calls += 1;
-                    if (calls > 1) return null;
-                    return new Promise<CompactionResult | null>((_resolve, reject) => {
-                        signal?.addEventListener('abort', () => reject(new Error('aborted')));
-                    });
+    describe('压缩受理（点「压缩」只发消息）', () => {
+        it('落一条 compact-request + 叫醒 bot，不走手动压缩路径', async () => {
+            /** force = 手动/工具执行路径；轮首的自动水位压不归受理管（那条保持原样） */
+            const manualForces: boolean[] = [];
+            const h = makeRoom({
+                compactor: {
+                    name: 'test-count',
+                    compact: (input) => {
+                        if (input.force === true) manualForces.push(true);
+                        return null;
+                    },
                 },
-            };
-            const h = makeRoom({ compactor });
-            const first = h.room.compact(BOT_A.id, { compactId: 'c1' });
-            await waitFor(() => h.room.compactingIds().includes('c1'));
-            h.room.cancelCompact('c1');
-            expect((await first).event).toBeNull();
+            });
 
-            const again = await h.room.compact(BOT_A.id);
-            expect(again.event).toBeNull();
-            expect(calls).toBe(2);
+            const { requestId } = await h.room.compact(BOT_A.id, { keepTurns: 3 });
+            expect(requestId).not.toBe('');
+
+            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            expect(notice).toBeDefined();
+            if (notice === undefined || notice.type !== 'notice') return;
+            // 指令原文就是正文：要开始压缩了 + 给 bot 的步骤 + 面板上的 keepTurns
+            expect(notice.data.text).toContain('要开始压缩了');
+            expect(notice.data.text).toContain('compress');
+            expect(notice.data.text).toContain('keepTurns = 3');
+            expect(notice.data.compact?.kind).toBe('request');
+            // 定向给它自己：只有它读得到这条指令
+            expect(notice.scope).toBe('self');
+
+            // 受理本身不压缩：force 手动路径一次都不许走（压缩在 bot 后面那一轮里由工具做）
+            expect(manualForces).toEqual([]);
+            // 与 job-done 同一条投递路：bot 被叫醒、指令进了它的上下文
+            await waitFor(() => h.runs.length > 0);
+            await waitFor(() => JSON.stringify(h.room.contextOf(BOT_A.id) ?? []).includes('要开始压缩了'));
+            // 被叫醒的那一轮里也没有人走「force 手动压」—— 那条路只属于 compress 工具
+            expect(manualForces).toEqual([]);
+        });
+
+        it('bot 不在房间 ⇒ 抛（RPC 侧转成 error 广播）', async () => {
+            const h = makeRoom();
+            await expect(h.room.compact('bot:gone')).rejects.toThrow('bot not in room');
         });
     });
 });

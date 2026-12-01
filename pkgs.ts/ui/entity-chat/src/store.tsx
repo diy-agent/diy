@@ -1407,10 +1407,10 @@ export const actions = {
     },
 
     /**
-     * 手动压一个 bot 的上下文：只影响它自己，不触发运行。
+     * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
      *
-     * 受理即返：这里**不刷 sessions** —— 压缩还没开始跑，刷也是旧数字。
-     * 进展与结果都从 `compact` 事件进（`ConversationState.compactions`）。
+     * 这里**不刷 sessions** —— 被叫醒的 bot 还没开跑，刷也是旧数字。
+     * 进展看会话里的「要开始压缩了」消息与压缩结论卡（bot 调完工具就有）。
      */
     compactSession(
         roomId: string,
@@ -1419,12 +1419,6 @@ export const actions = {
     ): Promise<CompactOutcome | null> {
         if (client.compact === undefined) return Promise.resolve(null);
         return client.compact(roomId, botId, options).catch(() => null);
-    },
-
-    /** 撤掉一次正在跑的压缩；false = 已经结束（不弹错误条） */
-    cancelCompact(roomId: string, compactId: string): Promise<boolean> {
-        if (client.cancelCompact === undefined) return Promise.resolve(false);
-        return client.cancelCompact(roomId, compactId).catch(() => false);
     },
 };
 

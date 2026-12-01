@@ -91,6 +91,15 @@ export interface CompactionInput {
     /** 手动触发：跳过"其实不用压"的早退 */
     force?: boolean;
     /**
+     * 摘要由调用方直接给（bot 自己在这一轮里写好的 summary）：有它就**不调 LLM**，
+     * 原样写进折叠说明 —— 压缩 bot 化后（点「压缩」→ 消息叫醒 → bot 调 compress 工具）
+     * 走这条路。自动压缩不给它，仍由摘要策略现生成。
+     *
+     * 空串不算「给了」之外的特殊情况：按失败记（summaryError），压缩照常落盘 ——
+     * 与 LLM 摘要失败同一口径（折叠是功能，摘要是质量）。
+     */
+    providedSummary?: string;
+    /**
      * 用户撤掉这次压缩。只对**会等外部 IO** 的策略（摘要）有意义：
      * 确定性的折叠是同步的，压根没机会在中途取消。
      */
@@ -314,6 +323,15 @@ export function createSummaryCompactor(options: {
                 priorText === ''
                     ? { ...result, summaryError: reason, errorStage: stage }
                     : { ...result, summary: priorText, summaryError: reason, errorStage: stage };
+
+            // 调用方自带摘要（compress 工具的 summary 参数）：边界已经算好，直接用它当
+            // 折叠说明，下面整段 LLM 摘要（含有界重试）一次都不走。空串 = 摘要没成，
+            // 与 LLM 失败同一口径：折叠照做、沿用旧摘要、如实记错。
+            if (input.providedSummary !== undefined) {
+                const text = input.providedSummary.trim();
+                if (text === '') return degraded('summary 为空（没有可写进折叠说明的摘要）', 'validate');
+                return { ...result, summary: text, summarized: true };
+            }
 
             // 注入路径（测试）仍走「JSON 文本 + parseSummary」：它的语义是「假模型」，
             // 不该被迫理解 tool calling。生产路径给原始历史，靠 system 指令 + 强制工具收口。

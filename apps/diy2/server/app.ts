@@ -1542,34 +1542,26 @@ export async function createDiy2App(opts: {
                 },
                 sessions: async ({ input }) => ({ sessions: requireRoom(input.id).sessionsInfo() }),
                 /**
-                 * **受理即返**（与 `chat.chat` 同一个口径）。
+                 * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
                  *
-                 * 压缩的进展靠 `compact` 事件回推：它要等好几秒的 LLM 摘要，挂到 RPC 返回上
-                 * 等于用户点完只能盯一个禁用的按钮（2026-11-25 实测就是这个体验）。
-                 * 先返回 compactId，客户端立刻就能显示「摘要中…」并能按 id 取消；
-                 * 失败走 `error` 广播，跟发消息那条路一样。
+                 * 压缩本身是 bot 接下来那一轮里调 compress 工具完成的（摘要它自己写），
+                 * 进展看会话里的消息与结论卡 —— 没有进度事件、没有取消（状态机已随
+                 * 压缩 bot 化拆除，##58）。失败走 `error` 广播，跟发消息那条路一样。
                  */
                 compact: async ({ input }) => {
                     const actor = requireRoom(input.id);
-                    const compactId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-                    // 面板上的「保留最近几轮」是真参数，别用空对象盖掉（否则手动压缩永远按常量压）
-                    void actor
-                        .compact(input.botId, {
-                            compactId,
-                            ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
-                        })
-                        .catch((error: unknown) => {
-                            // 正在压缩 / bot 不在房间里：让用户看得见，不能静默
-                            broadcast(input.id, {
-                                kind: 'error',
-                                message: error instanceof Error ? error.message : String(error),
-                            });
+                    // 面板上的「保留最近几轮」是真参数，不传 = 房间缺省
+                    const { requestId } = await actor.compact(input.botId, {
+                        ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                    }).catch((error: unknown) => {
+                        // bot 不在房间里：让用户看得见，不能静默
+                        broadcast(input.id, {
+                            kind: 'error',
+                            message: error instanceof Error ? error.message : String(error),
                         });
-                    return { compactId };
-                },
-                cancelCompact: async ({ input }) => {
-                    // 已经跑完 / 不认识的 id → false（手点慢而己，不是错误）
-                    return { ok: requireRoom(input.id).cancelCompact(input.compactId) };
+                        return { requestId: '' };
+                    });
+                    return { requestId };
                 },
             },
             asks: {
