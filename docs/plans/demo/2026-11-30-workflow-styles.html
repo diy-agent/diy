@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>工作流 room：三种 UI 风格（同一轮工作）</title>
+<style>
+:root{
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --popover: oklch(0.245 0.006 285.9);
+  --primary: oklch(0.92 0.004 286.32);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --secondary: oklch(0.274 0.006 286.033);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --sidebar: oklch(0.205 0 0);
+  --sky: oklch(0.68 0.15 240);
+  --emerald: oklch(0.72 0.16 160);
+  --amber: oklch(0.78 0.14 80);
+  --violet: oklch(0.66 0.17 300);
+  --radius: 0.625rem;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;color:var(--foreground);background:var(--background);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit;background:transparent;border:0;outline:none}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted-foreground)}
+.xs{font-size:12px}
+.shell{display:flex;height:100vh}
+
+/* 左栏 */
+.rail{width:196px;flex:none;background:var(--sidebar);border-right:1px solid var(--border);padding:12px 10px}
+.rail .brand{font-size:12px;color:var(--muted-foreground);padding:2px 6px 10px}
+.rail .room{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:var(--radius);font-size:14px;color:var(--muted-foreground);width:100%;text-align:left}
+.rail .room.hot{background:var(--accent);color:var(--foreground)}
+.rail .room .dot{width:2px;height:14px;border-radius:2px;background:transparent;flex:none}
+.rail .room.hot .dot{background:var(--sky)}
+.rail .room .badge{margin-left:auto;font-size:12px;color:var(--muted-foreground)}
+.rail .sec{font-size:12px;color:var(--muted-foreground);padding:14px 8px 4px}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--border)}
+.top .title{font-size:14px;font-weight:500}
+.top .goal{font-size:12px;color:var(--muted-foreground);max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spacer{flex:1}
+.tabs{display:flex;gap:2px;background:var(--secondary);padding:2px;border-radius:var(--radius)}
+.tab{height:32px;padding:0 10px;border-radius:8px;font-size:12px;color:var(--muted-foreground)}
+.tab.on{background:var(--card);color:var(--foreground)}
+.btn{height:32px;padding:0 12px;border-radius:var(--radius);font-size:14px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);white-space:nowrap}
+.btn:hover{background:var(--accent)}
+.btn.sm{height:28px;padding:0 8px;font-size:12px}
+.btn.ghost{border-color:transparent;color:var(--muted-foreground)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:transparent}
+
+/* 顺序条（A/B 共用） */
+.orderbar{flex:none;display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);background:oklch(1 0 0 / 2%);overflow:auto}
+.ob{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.ob .nm{font-family:ui-monospace,Menlo,monospace;border:1px solid var(--border);border-radius:6px;padding:1px 6px}
+.ob.cur .nm{border-color:oklch(0.68 0.15 240 / 50%);color:var(--foreground);background:oklch(0.68 0.15 240 / 12%)}
+.ob.done .nm{color:oklch(0.85 0.13 160);border-color:oklch(0.72 0.16 160 / 40%)}
+.ob .arw{color:var(--muted-foreground)}
+.ob .round{font-size:11px;color:var(--amber)}
+
+/* 主体 */
+.body{flex:1;min-height:0;display:flex}
+.chat{flex:1;min-width:0;display:flex;flex-direction:column}
+.stream{flex:1;min-height:0;overflow:auto;padding:18px 20px 24px}
+.inner{max-width:700px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+
+/* 消息 */
+.msg{display:flex;gap:10px}
+.msg .av{width:24px;height:24px;flex:none;border-radius:999px;font-size:12px;display:grid;place-items:center;background:var(--secondary);color:var(--muted-foreground)}
+.msg .bd{min-width:0;flex:1}
+.msg .nm{font-size:12px;color:var(--muted-foreground);margin-bottom:2px}
+.msg.me{justify-content:flex-end}
+.msg.me .bd{flex:0 1 auto;max-width:80%;background:var(--secondary);border-radius:18px;padding:8px 12px}
+.msg.me .av{display:none}
+.sys{font-size:12px;color:var(--muted-foreground);text-align:center;padding:2px 0}
+details.tools{margin-top:4px}
+details.tools>summary{font-size:12px;color:var(--muted-foreground);cursor:pointer;list-style:none;display:inline-flex;gap:6px;border:1px solid var(--border);border-radius:8px;padding:2px 8px;background:oklch(1 0 0 / 3%)}
+details.tools>summary::-webkit-details-marker{display:none}
+details.tools .tline{font-size:12px;color:var(--muted-foreground);font-family:ui-monospace,Menlo,monospace;padding:4px 0 0 10px}
+
+/* 控制台（B） */
+.console{flex:1;min-height:0;display:grid;grid-template-columns:240px 1fr 300px}
+.col{min-width:0;min-height:0;overflow:auto;padding:12px}
+.col.l{border-right:1px solid var(--border)}
+.col.r{border-left:1px solid var(--border)}
+.stepbtn{display:flex;gap:8px;align-items:flex-start;width:100%;text-align:left;padding:8px;border-radius:10px}
+.stepbtn:hover{background:oklch(1 0 0 / 4%)}
+.stepbtn.sel{background:oklch(0.68 0.15 240 / 12%);box-shadow:inset 0 0 0 1px oklch(0.68 0.15 240 / 35%)}
+.stepbtn .txt{min-width:0;flex:1}
+.stepbtn .t1{font-size:14px;display:flex;gap:6px;align-items:center}
+.stepbtn .t2{font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.sdot{width:8px;height:8px;border-radius:999px;flex:none;margin-top:7px;background:oklch(1 0 0 / 28%)}
+.sdot.doing{background:var(--sky);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 20%);animation:breathe 1.6s infinite}
+.sdot.done{background:var(--emerald)}
+.sdot.bad{background:var(--destructive)}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 12%)}50%{box-shadow:0 0 0 5px oklch(0.68 0.15 240 / 24%)}}
+.panelhead{display:flex;align-items:center;gap:8px;padding:4px 4px 10px;font-size:12px;color:var(--muted-foreground)}
+.card{border:1px solid var(--border);border-radius:12px;background:var(--card);padding:10px 12px}
+.card .k{font-size:12px;color:var(--muted-foreground)}
+.card .v{font-size:14px;margin-top:2px}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:6px;font-size:12px;background:var(--secondary);color:var(--muted-foreground)}
+
+/* 时间线（C） */
+.tl{flex:1;min-height:0;overflow:auto;padding:20px 20px 60px}
+.tl .inner{max-width:640px;margin:0 auto;position:relative}
+.ev{position:relative;padding:0 0 18px 26px}
+.ev .line{position:absolute;left:7px;top:20px;bottom:-4px;width:1px;background:var(--border)}
+.ev:last-child .line{display:none}
+.ev .dot{position:absolute;left:2px;top:5px;width:10px;height:10px;border-radius:999px;background:oklch(1 0 0 / 28%)}
+.ev.done .dot{background:var(--emerald)}
+.ev.bad .dot{background:var(--destructive)}
+.ev.cur .dot{background:var(--sky);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 20%)}
+.ev .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ev .nm{font-family:ui-monospace,Menlo,monospace;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:1px 6px;color:var(--muted-foreground)}
+.ev .t{font-size:14px;font-weight:500}
+.ev .ins{font-size:12px;color:var(--muted-foreground);margin-top:3px}
+.ev .concl{margin-top:6px;font-size:12px;padding:6px 8px;border-radius:8px;background:oklch(1 0 0 / 4%)}
+.ev .concl.bad{background:oklch(0.704 0.191 22.216 / 10%);color:oklch(0.82 0.13 22)}
+.ev .concl.ok{background:oklch(0.72 0.16 160 / 10%);color:oklch(0.85 0.13 160)}
+.bounce{font-size:12px;color:var(--amber);margin:2px 0 0 26px}
+
+/* 定义抽屉 */
+.drawer{position:fixed;top:0;right:0;bottom:0;width:420px;max-width:92vw;background:var(--popover);border-left:1px solid var(--border);transform:translateX(100%);transition:.2s;display:flex;flex-direction:column;z-index:10}
+.drawer.on{transform:none}
+.drawer .dh{padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}
+.drawer .db{flex:1;overflow:auto;padding:12px 14px}
+.drawer .note{font-size:12px;color:var(--muted-foreground);background:oklch(0.78 0.14 80 / 8%);border:1px solid oklch(0.78 0.14 80 / 28%);border-radius:8px;padding:8px 10px;margin-bottom:12px;line-height:1.7}
+.dstep{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:var(--card)}
+.dstep .idx{font-size:12px;color:var(--muted-foreground);font-family:ui-monospace,Menlo,monospace;margin-top:2px}
+.dstep .nm{font-family:ui-monospace,Menlo,monospace;font-size:12px;border:1px solid var(--border);border-radius:6px;padding:0 5px}
+.dstep .ins{font-size:12px;color:var(--muted-foreground);margin-top:4px;line-height:1.6}
+.dstep .who{font-size:12px;color:var(--muted-foreground);margin-top:4px}
+.icon{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--muted-foreground)}
+.icon:hover{background:var(--accent)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--popover);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--muted-foreground);box-shadow:0 8px 24px rgb(0 0 0/.45);opacity:0;transition:.2s;pointer-events:none;max-width:70vw}
+.toast.on{opacity:1}
+@media(max-width:1080px){.console{grid-template-columns:200px 1fr}.col.r{display:none}.rail{display:none}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">房间</div>
+    <button class="room"><span class="dot"></span>workflow<span class="badge">任务</span></button>
+    <button class="room hot"><span class="dot"></span>#7 开发→审批<span class="badge">工作流</span></button>
+    <button class="room">压缩问题</button>
+    <div class="sec">这个 room 的成员</div>
+    <div class="xs muted" style="padding:0 8px;line-height:1.9">
+      <div>dev <span class="muted">· 步骤建的 bot</span></div>
+      <div>review <span class="muted">· 步骤建的 bot</span></div>
+      <div>我 <span class="muted">· 旁观 / 插话</span></div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <span class="title">#7 开发 → 审批</span>
+      <span class="goal" id="goal"></span>
+      <span class="spacer"></span>
+      <div class="tabs">
+        <button class="tab on" data-style="A">A 聊天流</button>
+        <button class="tab" data-style="B">B 控制台</button>
+        <button class="tab" data-style="C">C 时间线</button>
+      </div>
+      <button class="btn sm" data-act="drawer">定义</button>
+    </div>
+    <div class="orderbar" id="order"></div>
+    <div class="body" id="host"></div>
+  </div>
+</div>
+
+<div class="drawer" id="drawer">
+  <div class="dh"><span style="font-size:14px;font-weight:500">定义：两步开发 v1</span>
+    <span class="muted xs">共享模板</span><span class="spacer"></span>
+    <button class="icon" data-act="close">✕</button></div>
+  <div class="db">
+    <div class="note">步骤 = bot：建一步就建一个同名 bot，各自一条 session（1:1）。改这里的定义只影响之后启动的工作流，正在跑的 #7 用的是启动时的快照。</div>
+    <div id="defSteps"></div>
+    <button class="btn sm" style="width:100%;margin-top:4px" data-act="add">＋ 加一步（demo：只演示结构）</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]))
+function toast(m){ const el=$('toast'); el.textContent=m; el.classList.add('on'); clearTimeout(toast.t); toast.t=setTimeout(()=>el.classList.remove('on'),2200) }
+
+const GOAL = '工作流 v1：goal 上挂一条可增删的步骤'
+const DEF = [
+  { id:'dev',    ins:'按目标的验收口径实现。做完在最后一行写：结论：改完（一句话说清改了什么）' },
+  { id:'review', ins:'对照验收口径审这次改动。通过写：结论：通过；否则写：结论：打回（原因，一条一行）' },
+]
+
+/* 一轮完整过程：dev → review 打回 → dev → review 通过 */
+const EVENTS = [
+  { id:'dev1', step:'dev', round:1, state:'done', title:'开发', concl:'改完 3 文件 +84 −12（store 方法 + run 驱动 + 3 个测试）', ok:true,
+    tools:['bash · 12 次调用','read · 6 个文件','edit · 3 处'] },
+  { id:'rev1', step:'review', round:1, state:'done', title:'审批', concl:'打回：P2 两条 —— ① 打回后 round 没落库，重启从 0 开始 ② 测试只覆盖 agent 步', ok:false,
+    tools:['read · 3 个文件','bash git diff --stat'] },
+  { id:'dev2', step:'dev', round:2, state:'cur', title:'开发（修复中）', concl:'', ok:null,
+    tools:['read · 1 个文件','edit · 1 处（进行中）'] },
+]
+const CUR = 'dev2'   // 当前正在跑：dev 第 2 轮（被打回后的修复）
+
+const state = {
+  style: (location.hash || '#A').slice(1) || 'A',
+  sel: 'rev1',
+  drawer: new URLSearchParams(location.search).get('drawer') === '1',
+}
+
+/* ── 顺序条 ── */
+function renderOrder(){
+  const items = DEF.map((d, i) => {
+    const rounds = EVENTS.filter((e) => e.step === d.id).length
+    const cur = d.id === 'dev' ? 'cur' : 'done'
+    return `<span class="ob ${cur}"><span class="nm">${esc(d.id)}</span>${rounds > 1 ? `<span class="round">×${rounds}</span>` : ''}</span>`
+  }).join('<span class="arw">→</span>')
+  $('order').innerHTML = items + `<span class="spacer" style="flex:1"></span>
+    <span class="xs muted">规则：只有当前步骤的 bot 说话 · 打回 = 回到上一步 · 不设上限</span>`
+}
+
+/* ── A 聊天流 ── */
+function toolsBlock(e){
+  return `<details class="tools"><summary>▸ ${e.tools.length} 次工具调用</summary>
+    ${e.tools.map((t) => `<div class="tline">${esc(t)}</div>`).join('')}</details>`
+}
+function renderA(){
+  const msgs = EVENTS.map((e) => `<div class="msg"><div class="av">${e.step === 'dev' ? 'dev' : 'rev'}</div><div class="bd">
+      <div class="nm">${esc(e.step)} <span class="muted">· 第 ${e.round} 轮 · ${esc(e.title)}</span></div>
+      <div>${e.concl ? esc(e.concl) : '（正在跑：把 round 落库 + 补测试，跑完会给结论）'}</div>
+      ${toolsBlock(e)}
+    </div></div>`).join('')
+  return `<div class="chat"><div class="stream"><div class="inner">
+    <div class="msg"><div class="av">系</div><div class="bd"><div class="nm">系统</div>
+      目标启动工作流：模板「两步开发 v1」，步骤 dev → review。这个 room 由 <span class="mono">#7</span> 独占。</div></div>
+    ${msgs}
+    <div class="sys">— 当前：dev 第 2 轮（修复中）—</div>
+    <div class="msg me"><div class="bd">（我随时可以在这里说一句，会插进当前这一轮）</div></div>
+  </div></div></div>`
+}
+
+/* ── B 控制台 ── */
+function renderB(){
+  const left = EVENTS.map((e) => `<button class="stepbtn ${state.sel === e.id ? 'sel' : ''}" data-sel="${e.id}">
+      <span class="sdot ${e.id === CUR ? 'doing' : e.ok ? 'done' : 'bad'}"></span>
+      <span class="txt"><span class="t1"><span class="mono">${esc(e.step)}</span><span class="xs muted">第 ${e.round} 轮</span></span>
+        <span class="t2">${esc(e.title)}</span></span></button>`).join('')
+  const cur = EVENTS.find((e) => e.id === state.sel) || EVENTS[0]
+  return `<div class="console">
+    <div class="col l"><div class="panelhead">执行顺序 <span class="spacer" style="flex:1"></span><span>${EVENTS.length} 步</span></div>${left}</div>
+    <div class="col"><div class="panelhead"><span class="mono">${esc(cur.step)}</span> · ${esc(cur.title)} · 第 ${cur.round} 轮
+      <span class="spacer" style="flex:1"></span><span>${cur.ok === null ? '进行中' : cur.ok ? '通过' : '打回'}</span></div>
+      <div class="card" style="margin-bottom:10px"><div class="k">这一步的指令</div><div class="v" style="font-size:12px;line-height:1.7">${esc(DEF.find((d) => d.id === cur.step).ins)}</div></div>
+      <div class="card"><div class="k">轮内内容</div>
+        <div style="margin-top:6px;font-size:14px">${cur.concl ? esc(cur.concl) : '（正在跑：把 round 落库 + 补测试）'}</div>
+        ${toolsBlock(cur)}
+      </div>
+      <div style="margin-top:10px;display:flex;gap:6px">
+        <button class="btn sm primary" data-act="toast" data-msg="当前步骤已说完（结论行），游标会自动走到下一步">推进下一步</button>
+        <button class="btn sm" data-act="toast" data-msg="打回 = 回到上一步、轮次 +1，不新建步骤">打回上一步</button>
+      </div>
+    </div>
+    <div class="col r">
+      <div class="panelhead">目标</div>
+      <div class="card"><div class="v">${esc(GOAL)}</div>
+        <div class="k" style="margin-top:6px">验收口径</div><div style="font-size:12px;line-height:1.7">游标之后插一步、删一步，界面当场生效；已完成步只读</div></div>
+      <div class="panelhead" style="margin-top:14px">定义（只读快照）</div>
+      <div class="card">${DEF.map((d) => `<div style="font-size:12px;line-height:1.9"><span class="mono">${esc(d.id)}</span> · 建自己的 bot + session</div>`).join('')}</div>
+      <div class="xs muted" style="margin-top:10px;line-height:1.8">改定义不影响 #7：它用的是启动时那份快照。</div>
+    </div>
+  </div>`
+}
+
+/* ── C 时间线 ── */
+function renderC(){
+  const evs = EVENTS.map((e) => {
+    const prev = EVENTS[EVENTS.indexOf(e) - 1]
+    const bounce = prev && !prev.ok ? `<div class="bounce">↩ 上一轮被打回：回到 <span class="mono">${esc(e.step)}</span> 再跑一次（第 ${e.round} 轮）</div>` : ''
+    return `${bounce}<div class="ev ${e.id === CUR ? 'cur' : e.ok ? 'done' : 'bad'}"><span class="line"></span><span class="dot"></span>
+      <div class="hd"><span class="nm">${esc(e.step)}</span><span class="t">${esc(e.title)}</span><span class="badge">第 ${e.round} 轮</span></div>
+      <div class="ins">指令：${esc(DEF.find((d) => d.id === e.step).ins.slice(0, 34))}…</div>
+      ${e.concl ? `<div class="concl ${e.ok ? 'ok' : 'bad'}">${esc(e.concl)}</div>` : `<div class="concl">进行中…</div>`}
+      ${toolsBlock(e)}
+    </div>`
+  }).join('')
+  return `<div class="tl"><div class="inner">
+    ${evs}
+    <div class="ev"><span class="dot"></span><div class="hd"><span class="t">待跑</span><span class="badge">review · 第 2 轮</span></div>
+      <div class="ins">dev 修复完会自动轮到它；通过则整个工作流结束。</div></div>
+  </div></div>`
+}
+
+function render(){
+  $('goal').textContent = GOAL
+  renderOrder()
+  $('host').innerHTML = state.style === 'A' ? renderA() : state.style === 'B' ? renderB() : renderC()
+  $('drawer').classList.toggle('on', state.drawer)
+}
+
+/* 定义抽屉 */
+function renderDef(){
+  $('defSteps').innerHTML = DEF.map((d, i) => `<div class="dstep"><span class="idx">${i + 1}</span>
+    <div style="flex:1;min-width:0">
+      <div style="display:flex;align-items:center;gap:6px"><span class="nm">${esc(d.id)}</span><span class="xs muted">步骤名 = bot 名</span>
+        <span class="spacer" style="flex:1"></span>
+        <button class="icon" data-act="deldef" data-i="${i}" title="删这一步（同时归档它的 bot）">🗑</button></div>
+      <div class="ins">${esc(d.ins)}</div>
+      <div class="who">bot：${esc(d.id)}（新建步骤时自动创建，session 1:1）</div>
+    </div></div>`).join('')
+}
+
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab')
+  if (tab) {
+    state.style = tab.dataset.style
+    history.replaceState(null, '', '#' + state.style)
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === tab))
+    render(); return
+  }
+  const sel = e.target.closest('[data-sel]')
+  if (sel) { state.sel = sel.dataset.sel; render(); return }
+  const el = e.target.closest('[data-act]')
+  if (!el) return
+  const a = el.dataset.act
+  if (a === 'drawer') { state.drawer = !state.drawer; render(); renderDef(); return }
+  if (a === 'close') { state.drawer = false; render(); return }
+  if (a === 'add') { DEF.push({ id: 'step' + (DEF.length + 1), ins: '（新步骤的指令）' }); renderDef(); toast('加了一步 —— 改定义只影响之后启动的工作流'); return }
+  if (a === 'deldef') { if (DEF.length <= 1) { toast('至少留一步'); return } const i = Number(el.dataset.i); const gone = DEF.splice(i, 1)[0]; renderDef(); renderOrder(); toast('删了 ' + gone.id + '：它的 bot 会归档，历史消息仍能解释'); return }
+  if (a === 'toast') { toast(el.dataset.msg || '演示'); return }
+})
+
+render(); renderDef()
+</script>
+</body>
+</html>

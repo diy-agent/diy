@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>工作流跑起来之后：执行中 / 暂停 / 会议 / 完成</title>
+<style>
+:root{
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --popover: oklch(0.245 0.006 285.9);
+  --primary: oklch(0.92 0.004 286.32);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --secondary: oklch(0.274 0.006 286.033);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --sidebar: oklch(0.205 0 0);
+  --sky: oklch(0.68 0.15 240);
+  --emerald: oklch(0.72 0.16 160);
+  --amber: oklch(0.78 0.14 80);
+  --radius: 0.625rem;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;color:var(--foreground);background:var(--background);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit;background:transparent;border:0;outline:none}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted-foreground)}
+.xs{font-size:12px}
+.shell{display:flex;height:100vh}
+
+.rail{width:190px;flex:none;background:var(--sidebar);border-right:1px solid var(--border);padding:12px 10px}
+.rail .brand{font-size:12px;color:var(--muted-foreground);padding:2px 6px 10px}
+.rail .room{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:var(--radius);font-size:14px;color:var(--muted-foreground);width:100%;text-align:left}
+.rail .room.hot{background:var(--accent);color:var(--foreground)}
+.rail .room .dot{width:2px;height:14px;border-radius:2px;background:transparent;flex:none}
+.rail .room.hot .dot{background:var(--sky)}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--border)}
+.top .title{font-size:14px;font-weight:500}
+.spacer{flex:1}
+.btn{height:32px;padding:0 12px;border-radius:var(--radius);font-size:14px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);white-space:nowrap}
+.btn:hover{background:var(--accent)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:transparent}
+.btn.sm{height:28px;padding:0 8px;font-size:12px}
+.btn.ghost{border-color:transparent;color:var(--muted-foreground)}
+.btn.warn{border-color:oklch(0.78 0.14 80 / 45%);color:oklch(0.85 0.1 80)}
+.btn.danger{border-color:oklch(0.704 0.191 22.216 / 45%);color:oklch(0.8 0.14 22)}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+
+.banner{flex:none;display:flex;align-items:center;gap:10px;padding:8px 16px;font-size:12px;border-bottom:1px solid var(--border);background:oklch(1 0 0 / 3%)}
+.banner.run{background:oklch(0.68 0.15 240 / 10%);color:oklch(0.85 0.1 240)}
+.banner.pausing{background:oklch(0.78 0.14 80 / 12%);color:oklch(0.87 0.1 80)}
+.banner.paused{background:oklch(0.78 0.14 80 / 18%);color:oklch(0.88 0.1 80)}
+.banner.meeting{background:oklch(0.62 0.16 300 / 18%);color:oklch(0.85 0.1 300)}
+.banner.done{background:oklch(0.72 0.16 160 / 12%);color:oklch(0.85 0.13 160)}
+.banner .spacer{flex:1}
+
+.body{flex:1;min-height:0;display:flex}
+.chat{flex:1;min-width:0;display:flex;flex-direction:column}
+.stream{flex:1;min-height:0;overflow:auto;padding:18px 20px 24px}
+.inner{max-width:700px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+
+.msg{display:flex;gap:10px}
+.msg .who{width:24px;height:24px;flex:none;border-radius:999px;font-size:12px;display:grid;place-items:center;background:var(--secondary);color:var(--muted-foreground)}
+.msg .body2{min-width:0;flex:1;padding-top:1px}
+.msg .nm{font-size:12px;color:var(--muted-foreground);margin-bottom:3px}
+.msg.me{justify-content:flex-end}
+.msg.me .body2{flex:0 1 auto;max-width:80%;background:var(--secondary);border-radius:18px;padding:8px 12px}
+.msg.me .who{display:none}
+.tool{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--muted-foreground);background:oklch(1 0 0 / 4%);border:1px solid var(--border);border-radius:8px;padding:3px 8px;margin:2px 0}
+.think{font-size:12px;color:var(--muted-foreground);border-left:2px solid var(--border);padding-left:8px;font-style:italic}
+
+/* 节点卡 */
+.node{border:1px solid var(--border);border-radius:12px;background:var(--card);overflow:hidden}
+.node.cur{border-color:oklch(0.68 0.15 240 / 45%);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 10%)}
+.node.bad{border-color:oklch(0.704 0.191 22.216 / 40%)}
+.node>summary{list-style:none;cursor:pointer;padding:10px 12px;display:flex;align-items:center;gap:8px}
+.node>summary::-webkit-details-marker{display:none}
+.node>summary .ttl{font-size:14px;font-weight:500}
+.node>summary .meta{font-size:12px;color:var(--muted-foreground)}
+.node>summary .chev{margin-left:auto;font-size:12px;color:var(--muted-foreground);transition:.15s}
+.node[open]>summary .chev{transform:rotate(90deg)}
+.node .inner-body{border-top:1px solid var(--border);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.sdot{width:8px;height:8px;border-radius:999px;flex:none;background:oklch(1 0 0 / 28%)}
+.sdot.doing{background:var(--sky);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 20%);animation:breathe 1.6s infinite}
+.sdot.done{background:var(--emerald)}
+.sdot.bad{background:var(--destructive)}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 12%)}50%{box-shadow:0 0 0 5px oklch(0.68 0.15 240 / 24%)}}
+.tag{font-size:12px;color:var(--muted-foreground);border:1px solid var(--border);border-radius:6px;padding:0 5px;background:oklch(1 0 0 / 4%)}
+.concl{font-size:12px;color:oklch(0.85 0.13 160)}
+.concl.bad{color:oklch(0.82 0.13 22)}
+
+/* 输入区 */
+.composer{flex:none;border-top:1px solid var(--border);padding:10px 16px;display:flex;align-items:center;gap:10px;background:var(--card)}
+.composer .box{flex:1;min-width:0;display:flex;align-items:center;height:32px;padding:0 10px;border:1px solid var(--input);border-radius:10px;background:oklch(0.17 0.005 285);font-size:14px}
+.composer .box input{width:100%;height:30px}
+.composer .box .ph{color:var(--muted-foreground)}
+.composer .hint{font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+
+/* 右栏 */
+.right{width:320px;flex:none;border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.right .hd{flex:none;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-foreground);display:flex;gap:8px;align-items:center}
+.right .bd{flex:1;min-height:0;overflow:auto;padding:10px 12px 20px}
+.steps{display:flex;flex-direction:column;gap:2px}
+.st{display:flex;gap:8px;padding:8px;border-radius:10px;font-size:14px}
+.st.cur{background:oklch(0.68 0.15 240 / 10%);box-shadow:inset 0 0 0 1px oklch(0.68 0.15 240 / 30%)}
+.st .txt{min-width:0;flex:1}
+.st .t2{font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.st .sdot{margin-top:7px}
+.ops{display:flex;flex-direction:column;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.ops .row2{display:flex;gap:6px}
+.ops .btn{justify-content:center}
+.ops .row2 .btn{flex:1}
+.explain{font-size:12px;color:var(--muted-foreground);line-height:1.8;margin-top:14px;border-top:1px dashed var(--border);padding-top:10px}
+.explain b{color:var(--foreground);font-weight:500}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--popover);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--muted-foreground);box-shadow:0 8px 24px rgb(0 0 0/.45);opacity:0;transition:.2s;pointer-events:none;max-width:70vw}
+.toast.on{opacity:1}
+@media(max-width:1040px){.right{display:none}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">房间</div>
+    <button class="room hot"><span class="dot"></span>workflow</button>
+    <button class="room">压缩问题</button>
+    <button class="room">任务卡死bug</button>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <span class="title">workflow</span>
+      <span class="xs muted" id="phaseLabel"></span>
+      <span class="spacer"></span>
+      <button class="btn sm ghost" data-act="reset">重放 ↺</button>
+      <button class="btn sm" data-act="jump" data-to="pausing">① 点暂停</button>
+      <button class="btn sm" data-act="jump" data-to="paused">② 本轮结束</button>
+      <button class="btn sm" data-act="jump" data-to="meeting">③ 开会纠正</button>
+      <button class="btn sm" data-act="jump" data-to="run2">④ 带结论继续</button>
+      <button class="btn sm" data-act="jump" data-to="done">⑤ 跑完</button>
+    </div>
+    <div class="banner" id="banner"></div>
+    <div class="body">
+      <div class="chat">
+        <div class="stream"><div class="inner" id="stream"></div></div>
+        <div class="composer" id="composer"></div>
+      </div>
+      <div class="right"><div class="hd" id="rightHd"></div><div class="bd" id="rightBd"></div></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]))
+function toast(m){ const el=$('toast'); el.textContent=m; el.classList.add('on'); clearTimeout(toast.t); toast.t=setTimeout(()=>el.classList.remove('on'),2200) }
+
+const state = {
+  phase: 'run',          // run | pausing | paused | meeting | done | aborted
+  meeting: [],           // 会议发言
+  notes: [],             // 人在执行期间说的话
+  meetingNote: '事务包住 round + status 的写入；补一个「回滚后 round 仍为 0」的测试。',
+}
+
+/* ── 一轮工作流里出现的东西（节点级 = 每节点一条；展开就是轮内） ── */
+const NODES = [
+  { id:'dev1', name:'开发', bot:'任务助手', who:'任', state:'done',
+    meta:'12 次工具 · 3 分 12 秒', ok:true, concl:'改完：3 文件 +84 −12',
+    inner:['先看下现状：goal_steps 表已有，缺 tick 接口。','▸ read pkgs.ts/agent/entity-runtime/src/db.ts','▸ read …/tools/units.ts','▸ bash ./sha.sh check → exit 1（预期）','改完：store 方法 + run 驱动 + 3 个测试。'] },
+  { id:'rev1', name:'审批', bot:'评审', who:'审', state:'done',
+    meta:'4 次工具 · 1 分 05 秒', ok:false, concl:'打回：P2 两条（round 没落库 / 测试只盖 agent 步）',
+    inner:['逐条对照验收口径…','▸ read 3 个改动文件','▸ bash git diff --stat','P2① 打回后 round 没落库，重启会从 0 开始。','P2② 测试只覆盖 agent 步。','结论：打回（P2 两条）'] },
+  { id:'dev2', name:'开发（修复）', bot:'任务助手', who:'任', state:'cur',
+    meta:'进行中 · 第 2 次工具调用', ok:null, concl:'',
+    inner:['按打回原因修：round 要落库。','▸ read …/run.ts','▸ edit src/db.ts（事务包住 round+status）','…'] },
+  { id:'rev2', name:'审批（第 2 轮）', bot:'评审', who:'审', state:'pending', meta:'排队中', ok:null, concl:'', inner:['等上一步结束'] },
+  { id:'wrap', name:'收尾', bot:'任务助手', who:'任', state:'pending', meta:'排队中', ok:null, concl:'', inner:['提交并合并'] },
+]
+
+const nodeCard = (n, open) => {
+  const dot = n.state === 'done' ? (n.ok ? 'done' : 'bad') : n.state === 'cur' ? 'doing' : ''
+  return `<details class="node ${n.state === 'cur' ? 'cur' : ''} ${n.state === 'done' && !n.ok ? 'bad' : ''}" ${open ? 'open' : ''}>
+    <summary><span class="sdot ${dot}"></span><span class="ttl">${esc(n.name)}</span>
+      <span class="tag">${esc(n.bot)}</span><span class="meta">${esc(n.meta)}</span>
+      ${n.concl ? `<span class="concl ${n.ok ? '' : 'bad'}" style="margin-left:8px">${esc(n.concl)}</span>` : ''}
+      <span class="chev">▸</span></summary>
+    <div class="inner-body">${n.inner.map((line) => line.startsWith('▸') ? `<span class="tool">${esc(line)}</span>` : `<div class="${line.startsWith('先') || line.startsWith('按') || line.startsWith('逐条') ? 'think' : ''}">${esc(line)}</div>`).join('')}</div>
+  </details>`
+}
+
+const startMsg = `<div class="msg me"><div class="body2">按这个目标跑工作流</div></div>
+  <div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>
+    工作流 <b>#7 开发 → 审批</b> 已启动：开发由任务助手、审批由评审，跑完会自动接力。</div></div>`
+
+function meetingMsg(m) {
+  if (m.sys) return `<div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>${esc(m.text)}</div></div>`
+  if (m.me) return `<div class="msg me"><div class="body2">${esc(m.text)}</div></div>`
+  return `<div class="msg"><div class="who">${esc(m.who)}</div><div class="body2"><div class="nm">${esc(m.name)}</div>${esc(m.text)}</div></div>`
+}
+
+const doneCard = `<div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>
+  <div style="border:1px solid oklch(0.72 0.16 160 / 35%);background:oklch(0.72 0.16 160 / 8%);border-radius:12px;padding:10px 12px;margin-top:4px">
+    <div style="font-weight:500">工作流 #7 · 完成</div>
+    <div class="xs muted" style="margin-top:4px">5 步 · 1 次打回 · 18 分钟 · 产物：3 文件改动 + 3 个测试</div>
+    <div style="margin-top:8px;display:flex;gap:6px"><button class="btn sm" data-act="toast" data-msg="提交并合并 = 任务助手自己跑 check + commit（流程最后一步）">提交并合并</button>
+      <button class="btn sm ghost" data-act="toast" data-msg="已归档：完成卡留着，room 回到普通对话">归档</button></div>
+  </div></div></div>`
+
+/* ── 主渲染 ── */
+function renderStream() {
+  const p = state.phase
+  if (p === 'done') {
+    // 完成态：保住第 1 轮「打回」的历史，后面三步才变完成
+    const fin = [
+      { ...NODES[0] },
+      { ...NODES[1] },
+      { ...NODES[2], state:'done', ok:true, meta:'8 次工具 · 2 分 40 秒', concl:'已修：事务化 + 3 个测试' },
+      { ...NODES[3], state:'done', ok:true, meta:'3 次工具 · 40 秒', concl:'结论：通过' },
+      { ...NODES[4], state:'done', ok:true, meta:'2 次工具 · 30 秒', concl:'已提交并合并' },
+    ]
+    return startMsg + fin.map((n) => nodeCard(n, false)).join('') + doneCard
+  }
+  if (p === 'aborted') return startMsg + NODES.slice(0, 3).map((n) => nodeCard(n, false)).join('') +
+    `<div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>已终止（第 3 步作废）—— 这次运行归档，不再推进。room 回到普通对话。</div></div>`
+
+  // 暂停 / 会议：当前节点是「本轮已跑完 · 停在这里」，不是“还在跑”
+  const held = (p === 'paused' || p === 'meeting')
+  const view = NODES.map((n) => held && n.state === 'cur' ? { ...n, meta: '本轮已跑完 · 停在这里' } : n)
+  let html = startMsg + view.map((n) => nodeCard(n, n.state === 'cur')).join('')
+  if (state.notes.length) html += `<div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>
+    <div class="xs muted">你在运行期间说的 ${state.notes.length} 句已插进当前轮（steering），没有打断工作流：<br>「${esc(state.notes.join('」·「'))}」</div></div></div>`
+  if (p === 'pausing') html += `<div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>
+    <span style="color:oklch(0.87 0.1 80)">⏸ 已请求暂停：本轮（开发修复）跑完就停 —— 正在跑的轮没法中途停，这是诚实的做法。</span></div></div>`
+  if (p === 'paused') html += `<div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>
+    <div style="border:1px solid oklch(0.78 0.14 80 / 35%);background:oklch(0.78 0.14 80 / 8%);border-radius:12px;padding:10px 12px;margin-top:4px">
+      <div style="font-weight:500">已暂停 · 停在第 3 步（开发修复）之后</div>
+      <div class="xs muted" style="margin-top:4px">这一轮已跑完，没有半截状态。现在可以：继续 / 开会纠正 / 终止。</div>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn sm primary" data-act="jump" data-to="run2">继续</button>
+        <button class="btn sm" data-act="jump" data-to="meeting">开会纠正</button>
+        <button class="btn sm danger" data-act="jump" data-to="aborted">终止</button>
+      </div></div></div></div>`
+  if (p === 'meeting') html += `<div class="msg"><div class="who">系</div><div class="body2"><div class="nm">系统</div>
+    <span style="color:oklch(0.85 0.1 300)">会议开始：任务助手 / 评审 / 我 都在这段对话里，工作流不再推进。说完了点「带着结论继续」。</span></div></div>`
+    + state.meeting.map(meetingMsg).join('')
+  return html
+}
+
+function renderBanner() {
+  const p = state.phase
+  const map = {
+    run:      ['run',  '● 执行中 · 第 3/5 步：开发（修复）· 任务助手', '暂停', 'pausing'],
+    pausing:  ['pausing', '◐ 将在本轮结束后暂停（当前：开发修复）', '取消暂停', 'run'],
+    paused:   ['paused', '⏸ 已暂停 · 停在第 3 步之后 · 没有半截状态', '继续', 'run2'],
+    meeting:  ['meeting', '● 会议中 · 工作流不推进 · 说完了带结论回去', '带结论继续', 'run2'],
+    done:     ['done', '✔ 已完成 · 5 步 · 1 次打回 · 18 分钟', null],
+    aborted:  ['paused', '■ 已终止 · 归档，不再推进', null],
+  }
+  const [cls, text, btn, to] = map[p]
+  $('banner').className = 'banner ' + cls
+  $('banner').innerHTML = `<span>${esc(text)}</span><span class="spacer"></span>` +
+    (btn ? `<button class="btn sm" data-act="jump" data-to="${to}">${esc(btn)}</button>` : '') +
+    (p === 'done' || p === 'aborted' ? '' : `<button class="btn sm" data-act="toast" data-msg="硬打断 = 作废当前轮（要二次确认），会丢这一轮的工作；暂停不会">硬打断本轮</button>`)
+}
+
+function renderComposer() {
+  const p = state.phase
+  const hint = p === 'run' ? '会插进当前这一轮（steering），不打断工作流'
+    : p === 'pausing' ? '会插进当前轮；暂停仍然在本轮结束后生效'
+    : p === 'paused' ? '暂停中：说话不推进；点「继续」时才带上'
+    : p === 'meeting' ? '会议中：说的话会进会议记录'
+    : '普通对话'
+  $('composer').innerHTML = `<div class="box"><input id="inp" placeholder="${esc(hint)}" /></div>
+    <button class="btn primary" data-act="send">发送</button>`
+}
+
+function renderRight() {
+  const p = state.phase
+  const prog = p === 'done' ? '5/5' : '3/5'
+  $('rightHd').innerHTML = `工作流 #7 · 开发 → 审批 <span class="spacer"></span><span class="xs">${prog}</span>`
+  const steps = [
+    ['开发', 'done', '改完 3 文件（12 次工具）'],
+    ['审批', 'bad', '第 1 轮：P2 两条 → 打回'],
+    ['开发（修复）', p === 'run' || p === 'pausing' ? 'doing' : p === 'done' ? 'done' : 'doing', p === 'done' ? '已修：事务化 + 3 个测试' : p === 'run' ? '正在跑：edit db.ts' : '停在这里'],
+    ['审批（第 2 轮）', p === 'done' ? 'done' : 'open', p === 'done' ? '结论：通过' : '排队'],
+    ['收尾', p === 'done' ? 'done' : 'open', p === 'done' ? '已提交并合并' : '排队'],
+  ]
+  $('rightBd').innerHTML = `<div class="steps">${steps.map(([t, s, d]) => `<div class="st ${s === 'doing' ? 'cur' : ''}">
+      <span class="sdot ${s}"></span><div class="txt"><div>${esc(t)}</div><div class="t2">${esc(d)}</div></div></div>`).join('')}</div>
+    <div class="ops">${
+      p === 'run' ? `<button class="btn warn" data-act="jump" data-to="pausing">暂停（本轮结束后生效）</button>
+        <div class="row2"><button class="btn" data-act="toast" data-msg="硬打断 = 作废当前轮，会丢这一轮的工作">硬打断</button>
+        <button class="btn danger" data-act="jump" data-to="aborted">终止</button></div>`
+      : p === 'pausing' ? `<button class="btn" data-act="jump" data-to="run">取消暂停</button>`
+      : p === 'paused' ? `<button class="btn primary" data-act="jump" data-to="run2">继续</button>
+        <button class="btn" data-act="jump" data-to="meeting">开会纠正</button>
+        <button class="btn danger" data-act="jump" data-to="aborted">终止</button>`
+      : p === 'meeting' ? `<button class="btn primary" data-act="jump" data-to="run2">带着结论继续</button>
+        <button class="btn" data-act="jump" data-to="paused">结束会议（继续暂停）</button>`
+      : p === 'done' ? `<button class="btn" data-act="reset">再跑一次</button>`
+      : `<button class="btn" data-act="reset">再跑一次</button>`
+    }</div>
+    <div class="explain">
+      <b>节点卡 = 轮内折叠</b>：默认只显示一行（谁 · 多久 · 几次工具 · 结论），点开就是这个节点那一轮的完整对话（思考 / 每次工具 / 结论）。<br><br>
+      <b>三条边界</b>：① 暂停只能落在本轮结束；② 说话在跑时是 steering，不打断；③ 暂停/会议/继续都是同一个 room 的形态，不是新容器。
+    </div>`
+}
+
+function render() {
+  $('stream').innerHTML = renderStream()
+  renderBanner(); renderComposer(); renderRight()
+  $('phaseLabel').textContent = ({ run:'执行中', pausing:'请求暂停中', paused:'已暂停', meeting:'会议中', done:'已完成', aborted:'已终止' })[state.phase]
+}
+
+function go(to) {
+  if (to === 'run2') {
+    state.phase = 'run'
+    state.meeting.push({ sys: true, text: '已带上会议结论继续：「' + state.meetingNote + '」' })
+    toast('带着会议结论继续：塞进下一步的提示词，不重跑已完成的步')
+    render(); return
+  }
+  if (to === 'meeting') {
+    if (state.phase !== 'paused' && state.phase !== 'run') return
+    if (state.phase === 'run') state.phase = 'paused'
+    state.phase = 'meeting'
+    if (state.meeting.length === 0) {
+      state.meeting = [
+        { me:true, text:'round 落库要包在同一个事务里，否则重启会从 0 开始' },
+        { who:'任', name:'任务助手', text:'明白：事务包住 round + status 两列，失败整体回滚。' },
+        { who:'审', name:'评审', text:'同意。另外补一个「事务回滚后 round 仍为 0」的测试。' },
+      ]
+    }
+    render(); toast('会议中：工作流不会往前走，你们说完了点「带结论继续」'); return
+  }
+  state.phase = to
+  if (to === 'pausing') {
+    render()
+    toast('已请求暂停：本轮跑完就停（正在跑的轮没法中途停）')
+    setTimeout(() => { if (state.phase === 'pausing') { state.phase = 'paused'; render(); toast('本轮已结束 → 已暂停') } }, 1600)
+    return
+  }
+  render()
+  if (to === 'done') toast('跑完了：走完 5 步、1 次打回；room 回到普通对话')
+  if (to === 'aborted') toast('已终止并归档；已完成的步保留')
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]')
+  if (!el) return
+  const a = el.dataset.act
+  if (a === 'jump') { go(el.dataset.to); return }
+  if (a === 'reset') { state.phase = 'run'; state.meeting = []; state.notes = []; render(); return }
+  if (a === 'toast') { toast(el.dataset.msg || '演示'); return }
+  if (a === 'send') { send(); return }
+})
+
+function send() {
+  const inp = $('inp'); if (!inp) return
+  const text = inp.value.trim(); if (!text) return
+  inp.value = ''
+  if (state.phase === 'meeting') {
+    state.meeting.push({ me:true, text })
+    state.meetingNote = text
+    state.meeting.push({ who:'任', name:'任务助手', text:'收到，按你说的调整这一轮的实现。' })
+    render(); toast('会议记录已更新；「带结论继续」会带上你那句'); return
+  }
+  if (state.phase === 'run' || state.phase === 'pausing') {
+    state.notes.push(text)
+    render(); toast('已插进当前这一轮（steering），工作流没有被打断'); return
+  }
+  if (state.phase === 'paused') {
+    state.notes.push(text)
+    render(); toast('暂停中：这句话会在「继续」时一起带上'); return
+  }
+  toast('普通对话（工作流已结束）')
+}
+
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'inp') send() })
+
+/* ?phase=run|pausing|paused|meeting|done —— 直接打开某个状态（截图 / 分享用） */
+const want = new URLSearchParams(location.search).get('phase')
+if (want) { state.phase = want === 'meeting' ? 'paused' : want; }
+render()
+if (want === 'meeting') go('meeting')
+if (want === 'pausing') go('pausing')
+</script>
+</body>
+</html>

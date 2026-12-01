@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>工作流 UI：定义（编辑器） / 运行（实例）</title>
+<style>
+:root{
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --popover: oklch(0.245 0.006 285.9);
+  --primary: oklch(0.92 0.004 286.32);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --secondary: oklch(0.274 0.006 286.033);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --sidebar: oklch(0.205 0 0);
+  --sky: oklch(0.68 0.15 240);
+  --emerald: oklch(0.72 0.16 160);
+  --amber: oklch(0.78 0.14 80);
+  --radius: 0.625rem;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;color:var(--foreground);background:var(--background);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea{font:inherit;color:inherit;background:transparent;border:0;outline:none}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted-foreground)}
+.xs{font-size:12px}
+.shell{display:flex;height:100vh}
+.rail{width:200px;flex:none;background:var(--sidebar);border-right:1px solid var(--border);padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.rail .brand{font-size:12px;color:var(--muted-foreground);padding:2px 6px 10px}
+.rail .room{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:var(--radius);font-size:14px;color:var(--muted-foreground)}
+.rail .room.hot{background:var(--accent);color:var(--foreground)}
+.rail .dot{width:2px;height:14px;border-radius:2px;background:transparent}
+.rail .room.hot .dot{background:var(--sky)}
+.rail .sec{font-size:12px;color:var(--muted-foreground);padding:14px 8px 4px}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+
+/* 顶栏 */
+.top{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--border)}
+.tabs{display:flex;gap:2px;background:var(--secondary);padding:2px;border-radius:var(--radius)}
+.tab{height:32px;padding:0 12px;border-radius:8px;font-size:14px;color:var(--muted-foreground)}
+.tab.on{background:var(--card);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0/.3)}
+.spacer{flex:1}
+.btn{height:32px;padding:0 12px;border-radius:var(--radius);font-size:14px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);white-space:nowrap}
+.btn:hover{background:var(--accent)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:transparent}
+.btn.primary:hover{opacity:.92}
+.btn.ghost{border-color:transparent;color:var(--muted-foreground)}
+.btn.sm{height:28px;padding:0 8px;font-size:12px}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+.icon-btn{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--muted-foreground)}
+.icon-btn:hover{background:var(--accent);color:var(--foreground)}
+.icon-btn[disabled]{opacity:.3;cursor:not-allowed}
+.chip{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:6px;font-size:12px;background:var(--secondary);color:var(--muted-foreground)}
+.chip.on{background:oklch(0.68 0.15 240 / 18%);color:oklch(0.8 0.12 240)}
+.chip.done{background:oklch(0.72 0.16 160 / 18%);color:oklch(0.85 0.13 160)}
+
+.view{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.bar{height:4px;background:oklch(1 0 0 / 10%);border-radius:999px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--sky);border-radius:999px;transition:width .3s}
+.bar>i.done{background:var(--emerald)}
+.eq{white-space:nowrap}
+
+/* ── ① 编辑器 ── */
+.ed-head{flex:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.ed-head .name{font-size:14px;font-weight:500;border:1px solid transparent;border-radius:8px;padding:3px 6px;min-width:180px}
+.ed-head .name:hover,.ed-head .name:focus{border-color:var(--input);background:oklch(1 0 0 / 4%)}
+.ed-grid{flex:1;min-height:0;display:grid;grid-template-columns:340px 1fr;gap:0}
+.steps-col{border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.col-head{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;font-size:12px;color:var(--muted-foreground);border-bottom:1px solid var(--border)}
+.steps{flex:1;overflow:auto;padding:8px}
+.st-row{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:10px;cursor:pointer;position:relative}
+.st-row:hover{background:oklch(1 0 0 / 4%)}
+.st-row.sel{background:oklch(0.68 0.15 240 / 12%);box-shadow:inset 0 0 0 1px oklch(0.68 0.15 240 / 35%)}
+.st-row .no{width:16px;font-size:12px;color:var(--muted-foreground);font-family:ui-monospace,Menlo,monospace;text-align:right}
+.st-row .ttl{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.st-row .ops{display:none;gap:2px}
+.st-row:hover .ops,.st-row.sel .ops{display:flex}
+.st-row .ops .icon-btn{width:24px;height:24px}
+.st-row .ops .icon-btn svg{width:14px;height:14px}
+.add-step{width:100%;height:32px;border:1px dashed var(--input);border-radius:10px;color:var(--muted-foreground);font-size:12px;margin-top:6px}
+.add-step:hover{background:var(--accent);color:var(--foreground)}
+
+.props{min-height:0;overflow:auto;padding:16px 18px 40px}
+.props .ph{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.props .ph .t{font-size:14px;font-weight:500}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px;max-width:620px}
+.field>label{font-size:12px;color:var(--muted-foreground)}
+.field .in{min-height:32px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--input);border-radius:10px;background:oklch(0.16 0.005 285)}
+.field .in:focus-within{border-color:var(--sky);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 18%)}
+.field input{width:100%;height:30px}
+.field textarea{width:100%;padding:8px 10px;border:1px solid var(--input);border-radius:10px;background:oklch(0.16 0.005 285);resize:vertical;min-height:64px;line-height:1.5}
+.field textarea:focus{border-color:var(--sky);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 18%);outline:none}
+.seg{display:inline-flex;background:var(--secondary);padding:2px;border-radius:10px}
+.seg button{height:28px;padding:0 10px;border-radius:8px;font-size:12px;color:var(--muted-foreground);display:flex;align-items:center;gap:6px}
+.seg button.on{background:var(--card);color:var(--foreground)}
+.field .hintline{font-size:12px;color:var(--muted-foreground)}
+.danger{margin-top:24px;padding-top:14px;border-top:1px solid var(--border)}
+.warnbox{border:1px solid oklch(0.78 0.14 80 / 35%);background:oklch(0.78 0.14 80 / 8%);border-radius:10px;padding:10px 12px;font-size:12px;color:oklch(0.85 0.1 80);max-width:620px}
+.note{font-size:12px;color:var(--muted-foreground);max-width:620px;margin-top:10px}
+
+/* ── ② 运行 ── */
+.run-head{flex:none;display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.inst-pick{display:flex;align-items:center;gap:8px}
+.inst-pick select{height:32px;border:1px solid var(--input);border-radius:10px;background:var(--card);color:var(--foreground);padding:0 8px;font-size:14px}
+.run-grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 400px;gap:0}
+.tl{min-height:0;overflow:auto;padding:16px 18px}
+.tl .row{position:relative;display:flex;gap:10px;padding:0 0 16px 0}
+.tl .row .line{position:absolute;left:6px;top:18px;bottom:-2px;width:1px;background:var(--border)}
+.tl .row:last-child .line{display:none}
+.tl .row .body{flex:1;min-width:0}
+.tl .row .hd{display:flex;align-items:center;gap:8px}
+.tl .row .ttl{font-size:14px;font-weight:500}
+.tl .row .meta{font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.tl .row.pending .ttl{color:var(--muted-foreground);font-weight:400}
+.tl .row .out{margin-top:6px;border-left:2px solid oklch(0.72 0.16 160 / 55%);padding-left:10px;font-size:12px;color:var(--muted-foreground);white-space:pre-wrap}
+.tl .row .out.bad{border-left-color:var(--destructive)}
+.sdot{width:8px;height:8px;border-radius:999px;flex:none;margin-top:6px}
+.sdot.open{background:oklch(1 0 0 / 28%)}
+.sdot.doing{background:var(--sky);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 20%);animation:breathe 1.6s ease-in-out infinite}
+.sdot.done{background:var(--emerald)}
+.sdot.blocked{background:var(--destructive)}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 12%)}50%{box-shadow:0 0 0 5px oklch(0.68 0.15 240 / 24%)}}
+.cur-panel{border-left:1px solid var(--border);min-height:0;overflow:auto;padding:16px}
+.cur-panel .hd{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.cur-panel .t{font-size:14px;font-weight:500}
+.cur-panel .hint{font-size:12px;color:var(--muted-foreground);margin-bottom:12px}
+.actions{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.actions .row2{display:flex;gap:6px}
+.actions .row2 .btn{flex:1;justify-content:center}
+.q{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.q .opt{min-height:32px;display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--border);border-radius:10px;font-size:14px;text-align:left}
+.q .opt:hover{background:var(--accent);border-color:oklch(0.68 0.15 240 / 45%)}
+.log{background:oklch(0.155 0.005 285);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted-foreground);line-height:1.6;white-space:pre-wrap;margin-top:10px}
+.typing{display:inline-flex;gap:4px;align-items:center}
+.typing i{width:5px;height:5px;border-radius:999px;background:var(--muted-foreground);animation:bounce 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes bounce{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+.empty{display:grid;place-items:center;height:100%;color:var(--muted-foreground);font-size:14px;text-align:center;line-height:1.9}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--popover);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--muted-foreground);box-shadow:0 8px 24px rgb(0 0 0/.45);opacity:0;transition:.2s;pointer-events:none;max-width:78vw}
+.toast.on{opacity:1}
+@media(max-width:980px){.ed-grid{grid-template-columns:1fr}.run-grid{grid-template-columns:1fr}.rail{display:none}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">房间</div>
+    <div class="room hot"><span class="dot"></span>workflow</div>
+    <div class="room">压缩问题</div>
+    <div class="room">任务卡死bug</div>
+    <div class="sec">当前目标</div>
+    <div class="room" style="height:auto;padding:6px 8px;line-height:1.4">工作流 v1：goal 上挂一条可增删的步骤</div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <div class="tabs">
+        <button class="tab on" data-view="editor">① 定义工作流</button>
+        <button class="tab" data-view="run">② 运行</button>
+      </div>
+      <div class="spacer"></div>
+      <span class="xs muted" id="topHint"></span>
+    </div>
+    <div class="view" id="host"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ══════ 数据：定义（可编辑） + 实例（运行时快照） ══════ */
+const DEF = {
+  name: '开发流程 v1',
+  version: 3,
+  publishedAt: '今天 08:40',
+  dirty: false,   // 改过但还没发布
+  steps: [
+    { id:'clarify', kind:'agent', title:'需求澄清', hint:'问清楚：谁触发、状态存哪、增删怎么处理。', check:'结论行 = 通过',
+      exec:'本任务的 bot' },
+    { id:'design', kind:'agent', title:'定数据形状', hint:'步骤表 + 游标；与账本分表。', check:'结论行 = 通过', exec:'本任务的 bot' },
+    { id:'impl', kind:'agent', title:'落地表 + 推进接口', hint:'migration、store 方法、tick(goalId)，四类步骤各一条测试。', check:'结论行 = 通过', exec:'本任务的 bot' },
+    { id:'review', kind:'agent', title:'自查 + 一次打回演练', hint:'按验收口径逐条自查；故意打回一次，看界面停不停。', check:'结论行 = 通过', exec:'本任务的 bot' },
+    { id:'ci', kind:'job', title:'跑 ./sha.sh check', hint:'全量类型检查 + lint。', check:'退出码 = 0', cmd:'./sha.sh check' },
+    { id:'approve', kind:'ask', title:'问人：默认自动推进吗', hint:'自动推进 = agent / job 自己走，ask / human 停下。',
+      check:'已选定一个答案', question:'自动推进默认开吗？', options:['默认开（agent / job 自动走）','默认关（每步都要点）','只对 job 自动'] },
+    { id:'sign', kind:'human', title:'人看一屏再放行', hint:'打开 lab 看一眼步骤带，没问题点「确认放行」。', check:'人点了确认' },
+  ],
+}
+
+/** 实例 = 启动那一刻的定义快照 + 游标（改了定义不回头改实例） */
+let seq = 12
+const snapshot = () => DEF.steps.map((s) => ({ ...s, status: 'pending', outcome: '' }))
+const INSTANCES = [
+  (() => {
+    const steps = snapshot()
+    steps[0].status = 'done'; steps[0].outcome = '结论：通过 —— 三条已定：步骤不进账本 / 一 goal 一实例 / 增删只动游标。'
+    steps[1].status = 'done'; steps[1].outcome = '结论：通过 —— 见文档 §5.2。'
+    steps[2].status = 'doing'
+    return { id: 12, defVersion: 3, defName: '开发流程 v1', steps, cursor: 2, status: 'running', startedAt: '今天 09:12', reason: '' }
+  })(),
+  (() => {
+    const steps = snapshot().slice(0, 6)
+    steps.forEach((s, i) => { s.status = 'done'; s.outcome = i === 5 ? '跳过（人决定）' : '结论：通过' })
+    return { id: 11, defVersion: 2, defName: '开发流程 v1', steps, cursor: 6, status: 'done', startedAt: '昨天 16:20', reason: '' }
+  })(),
+]
+
+const state = {
+  view: (location.hash || '#editor').slice(1),
+  selected: 2,
+  instId: 12,
+  running: null,     // { i, kind, pct }
+  logLines: [],
+  blocked: null,     // { i, reason }
+}
+const host = document.getElementById('host')
+const inst = () => INSTANCES.find((x) => x.id === state.instId)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]))
+const KIND_LABEL = { agent:'agent', job:'job', ask:'ask', human:'human' }
+
+function toast(m) {
+  const el = document.getElementById('toast')
+  el.textContent = m; el.classList.add('on')
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2000)
+}
+
+/* ══════ ① 编辑器 ══════ */
+function edSteps() {
+  return DEF.steps.map((s, i) => `
+    <div class="st-row ${i === state.selected ? 'sel' : ''}" data-pick="${String(i)}">
+      <span class="no">${String(i + 1)}</span>
+      <span class="chip">${esc(KIND_LABEL[s.kind])}</span>
+      <span class="ttl">${esc(s.title)}</span>
+      <span class="ops">
+        <button class="icon-btn" title="上移" data-act="up" data-i="${String(i)}" ${i === 0 ? 'disabled' : ''}>↑</button>
+        <button class="icon-btn" title="下移" data-act="down" data-i="${String(i)}" ${i === DEF.steps.length - 1 ? 'disabled' : ''}>↓</button>
+        <button class="icon-btn" title="在下面插一步" data-act="ins" data-i="${String(i)}">＋</button>
+        <button class="icon-btn" title="删除这一步" data-act="del" data-i="${String(i)}" ${DEF.steps.length === 1 ? 'disabled' : ''}>🗑</button>
+      </span>
+    </div>`).join('')
+}
+
+function propFields(s) {
+  const common = `
+    <div class="field"><label>这一步叫什么</label><div class="in"><input value="${esc(s.title)}" data-field="title" /></div></div>
+    <div class="field"><label>类型：谁负责让它往前走</label>
+      <div class="seg">${['agent','job','ask','human'].map((k) =>
+        `<button class="${s.kind === k ? 'on' : ''}" data-act="kind" data-kind="${k}">${esc(k)}</button>`).join('')}</div>
+      <div class="hintline">${s.kind === 'agent' ? '起一轮对话，模型给结论' : s.kind === 'job' ? '跑一条命令 / 后台作业，看退出码' : s.kind === 'ask' ? '发一张问题卡等人回答' : '停下，等人点确认'}</div>
+    </div>
+    <div class="field"><label>要做什么（会进模型上下文；job 步这里是说明）</label>
+      <textarea data-field="hint">${esc(s.hint)}</textarea></div>
+    <div class="field"><label>怎么算过（判据）</label><div class="in"><input value="${esc(s.check)}" data-field="check" /></div></div>`
+
+  if (s.kind === 'job') return common + `
+    <div class="field"><label>跑什么命令</label><div class="in"><input value="${esc(s.cmd || '')}" data-field="cmd" placeholder="./sha.sh check" /></div></div>`
+  if (s.kind === 'ask') return common + `
+    <div class="field"><label>问什么</label><div class="in"><input value="${esc(s.question || '')}" data-field="question" /></div></div>
+    <div class="field"><label>选项（一行一个）</label><textarea data-field="options">${esc((s.options || []).join('\n'))}</textarea></div>`
+  if (s.kind === 'human') return common + `
+    <div class="field"><label>给谁看</label><div class="in"><input value="${esc(s.exec || '我')}" data-field="exec" /></div></div>`
+  return common + `
+    <div class="field"><label>谁来做</label><div class="in"><input value="${esc(s.exec || '本任务的 bot')}" data-field="exec" /></div></div>`
+}
+
+function viewEditor() {
+  const s = DEF.steps[state.selected]
+  const runningOld = INSTANCES.filter((x) => x.status === 'running' && x.defVersion !== DEF.version)
+  return `<div class="ed-head">
+      <span class="chip mono">v${String(DEF.version)}</span>
+      ${DEF.dirty ? '<span class="chip" style="color:oklch(0.85 0.1 80);background:oklch(0.78 0.14 80 / 15%)">未发布</span>' : ''}
+      <input class="name" value="${esc(DEF.name)}" data-def="name" />
+      <span class="xs muted">共 ${String(DEF.steps.length)} 步 · 上次发布 ${esc(DEF.publishedAt)}</span>
+      <span class="spacer"></span>
+      <button class="btn" data-act="publish">保存并发布 v${String(DEF.version + 1)}</button>
+      <button class="btn primary" data-act="start">▶ 启动一次</button>
+    </div>
+    <div class="ed-grid">
+      <div class="steps-col">
+        <div class="col-head">步骤（从上往下执行，可以随时插、删、换顺序）</div>
+        <div class="steps">${edSteps()}<button class="add-step" data-act="ins" data-i="${String(DEF.steps.length - 1)}">＋ 加一步</button></div>
+      </div>
+      <div class="props">
+        <div class="ph"><span class="chip">${esc(KIND_LABEL[s.kind])}</span><span class="t">第 ${String(state.selected + 1)} 步</span></div>
+        ${propFields(s)}
+        <div class="danger"><button class="btn" data-act="del" data-i="${String(state.selected)}">删除这一步</button></div>
+        <div class="warnbox" style="margin-top:16px">这个页面只改「流程长什么样」。它不会动任何正在跑的运行${runningOld.length ? `：现在有 ${String(runningOld.length)} 个实例还按 v${String(runningOld[0].defVersion)} 在跑` : ''}。</div>
+        <div class="note">改完点「保存并发布」才生效；点「启动一次」会拿当前这版定义起一个新的运行。</div>
+      </div>
+    </div>`
+}
+
+/* ══════ ② 运行 ══════ */
+function dotOf(s, i, cur) {
+  if (state.blocked && state.blocked.i === i) return 'blocked'
+  if (s.status === 'done') return 'done'
+  if (i === cur) return 'doing'
+  return 'open'
+}
+
+function timeline(it) {
+  return it.steps.map((s, i) => {
+    const pending = s.status === 'pending' && i !== it.cursor
+    const out = s.outcome ? `<div class="out ${state.blocked && state.blocked.i === i ? 'bad' : ''}">${esc(s.outcome)}</div>` : ''
+    const blocked = state.blocked && state.blocked.i === i ? `<div class="out bad">${esc(state.blocked.reason)}</div>` : ''
+    return `<div class="row ${pending ? 'pending' : ''}"><span class="line"></span>
+      <span class="sdot ${dotOf(s, i, it.cursor)}"></span>
+      <div class="body">
+        <div class="hd"><span class="ttl">${esc(s.title)}</span><span class="chip">${esc(KIND_LABEL[s.kind])}</span>
+          ${s.status === 'done' ? '<span class="chip done">完成</span>' : i === it.cursor ? '<span class="chip on">当前</span>' : ''}</div>
+        ${i === it.cursor ? `<div class="meta">${esc(s.hint)}</div>` : ''}
+        ${out}${blocked}
+      </div></div>`
+  }).join('')
+}
+
+function curPanel(it) {
+  if (it.status !== 'running') {
+    return `<div class="empty">这次运行${it.status === 'done' ? '已经走完' : '被中止了'}<br><span class="xs">想再来一次就点上面的「基于当前定义启动」</span></div>`
+  }
+  const i = it.cursor
+  const s = it.steps[i]
+  if (!s) return `<div class="empty">走完了 —— 提示「目标可以结了」<br><span class="xs">不改账本，由人决定关不关</span></div>`
+
+  if (state.running && state.running.i === i) {
+    if (state.running.kind === 'agent') {
+      return `<div class="hd"><span class="sdot doing"></span><span class="t">${esc(s.title)}</span><span class="chip">agent</span></div>
+        <div class="hint">这一轮正在跑…</div>
+        <div class="out" style="border-left:2px solid var(--sky);padding-left:10px;font-size:12px;color:var(--muted-foreground)">
+          <span class="typing"><i></i><i></i><i></i></span> 起 turn：hint + 上游产物 + 交付约定</div>`
+    }
+    return `<div class="hd"><span class="sdot doing"></span><span class="t">${esc(s.title)}</span><span class="chip">job</span></div>
+      <div class="hint">${esc(s.cmd || '')}</div>
+      <div class="bar"><i style="width:${String(state.running.pct)}%"></i></div>
+      <div class="log">${esc(state.logLines.join('\n'))}</div>`
+  }
+
+  const head = `<div class="hd"><span class="sdot ${dotOf(s, i, it.cursor)}"></span><span class="t">${esc(s.title)}</span><span class="chip">${esc(KIND_LABEL[s.kind])}</span></div>
+    <div class="hint">${esc(s.hint)}</div>
+    <div class="xs muted">怎么算过：${esc(s.check)}</div>`
+
+  if (state.blocked && state.blocked.i === i) {
+    return head + `<div class="log" style="border-color:oklch(0.704 0.191 22.216 / 40%)">${esc(state.blocked.reason)}</div>
+      <div class="actions"><button class="btn primary" data-act="next">重跑这一步</button>
+        <div class="row2"><button class="btn" data-act="skip">跳过（记原因）</button><button class="btn" data-act="abort">中止运行</button></div></div>`
+  }
+  if (s.kind === 'agent' && s.outcome) {
+    return head + `<div class="out" style="margin-top:10px">${esc(s.outcome)}</div>
+      <div class="actions"><button class="btn primary" data-act="next">判过 ✓</button>
+        <div class="row2"><button class="btn" data-act="bounce">打回</button><button class="btn" data-act="skip">跳过</button></div></div>`
+  }
+  if (s.kind === 'ask') {
+    return head + `<div class="q">${(s.options || []).map((o, k) => `<button class="opt" data-act="answer" data-opt="${String(k)}"><span class="sdot doing"></span>${esc(o)}</button>`).join('')}</div>`
+  }
+  if (s.kind === 'human') {
+    return head + `<div class="actions"><button class="btn primary" data-act="next">确认放行</button>
+      <div class="row2"><button class="btn" data-act="bounce">退回</button><button class="btn" data-act="skip">跳过</button></div></div>`
+  }
+  if (s.kind === 'job') {
+    return head + `<div class="actions"><button class="btn primary" data-act="next">跑起来</button></div>`
+  }
+  return head + `<div class="actions"><button class="btn primary" data-act="next">下一步</button></div>`
+}
+
+function viewRun() {
+  const it = inst()
+  const opts = INSTANCES.map((x) => `<option value="${String(x.id)}" ${x.id === it.id ? 'selected' : ''}>#${String(x.id)} · ${x.status === 'running' ? '运行中' : x.status === 'done' ? '已完成' : '已中止'} · v${String(x.defVersion)}</option>`).join('')
+  const stale = it.defVersion !== DEF.version
+  return `<div class="run-head">
+      <div class="inst-pick"><span class="xs muted">运行实例</span><select id="pick">${opts}</select>
+        <span class="chip ${it.status === 'running' ? 'on' : it.status === 'done' ? 'done' : ''}">${it.status === 'running' ? '运行中' : it.status === 'done' ? '已完成' : '已中止'}</span>
+        <span class="xs muted">基于定义 v${String(it.defVersion)} · 起于 ${esc(it.startedAt)}</span></div>
+      <span class="spacer"></span>
+      <button class="btn" data-act="start">基于当前定义（v${String(DEF.version)}）再启动一次</button>
+      ${it.status === 'running' ? '<button class="btn" data-act="abort">中止这次运行</button>' : ''}
+    </div>
+    <div class="run-grid">
+      <div class="tl">${timeline(it)}</div>
+      <div class="cur-panel">${curPanel(it)}</div>
+    </div>
+    ${stale ? `<div style="flex:none;padding:8px 16px;background:oklch(0.78 0.14 80 / 10%);border-top:1px solid oklch(0.78 0.14 80 / 30%);font-size:12px;color:oklch(0.85 0.1 80)">
+      当前定义已到 v${String(DEF.version)}；这个实例仍按它启动时那份 v${String(it.defVersion)} 在跑 —— 改定义不会动已经在跑的活。</div>` : ''}`
+}
+
+function render() {
+  document.getElementById('host').innerHTML = state.view === 'editor' ? viewEditor() : viewRun()
+  document.getElementById('topHint').textContent = state.view === 'editor'
+    ? '这里只改流程长什么样，不动任何正在跑的运行'
+    : '这里只跑一次具体的活：步骤是快照，不能改结构'
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.dataset.view === state.view))
+  history.replaceState(null, '', '#' + state.view)
+}
+
+/* ══════ 运行时状态机 ══════ */
+function runJob(it, i) {
+  const s = it.steps[i]
+  state.running = { i, kind: 'job', pct: 0 }
+  state.logLines = ['$ ' + (s.cmd || 'run'), '']
+  let p = 0
+  const timer = setInterval(() => {
+    p += 14
+    state.running = { i, kind: 'job', pct: Math.min(100, p) }
+    if (p === 28) state.logLines.push('▸ tsc --noEmit … 12s')
+    if (p === 70) state.logLines.push('▸ oxlint … ok')
+    if (p >= 100) {
+      clearInterval(timer); state.running = null
+      if (!s.failedOnce) {
+        s.failedOnce = true
+        s.status = 'blocked'
+        state.blocked = { i, reason: '退出码 1：src/db.ts 里 goal_steps 少了一列 seq —— 修完点「重跑这一步」' }
+        state.logLines.push('✗ exit 1')
+        render(); setTimeout(() => toast('判据不过 ⇒ 停在当前步，不自动往前走'), 60)
+      } else {
+        state.logLines.push('✓ exit 0')
+        s.status = 'done'; s.outcome = '结论：通过 —— 退出码 0'
+        next(it)
+      }
+    }
+    render()
+  }, 240)
+}
+
+function next(it) {
+  state.blocked = null; state.logLines = []
+  it.cursor += 1
+  if (it.cursor >= it.steps.length) { it.status = 'done'; render(); setTimeout(() => toast('走完了：提示「目标可以结了」（不自动改账本）'), 60); return }
+  it.steps[it.cursor].status = 'doing'
+  render()
+}
+
+function startAgent(it, i) {
+  const s = it.steps[i]
+  s.status = 'doing'
+  state.running = { i, kind: 'agent' }
+  render()
+  setTimeout(() => {
+    state.running = null
+    s.outcome = '结论：通过 —— 四类步骤都跑通，打回停得住。'
+    render()
+    setTimeout(() => toast('agent 给结论了 ⇒ 人核对「判过 / 打回」'), 60)
+  }, 1200)
+}
+
+/* ══════ 事件 ══════ */
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab')
+  if (tab) { state.view = tab.dataset.view; render(); return }
+
+  const pick = e.target.closest('[data-pick]')
+  if (pick && !e.target.closest('[data-act]')) { state.selected = Number(pick.dataset.pick); render(); return }
+
+  const el = e.target.closest('[data-act]')
+  if (!el || el.disabled) return
+  const act = el.dataset.act
+  const it = inst()
+
+  /* 编辑器 */
+  if (act === 'publish') {
+    DEF.version += 1; DEF.publishedAt = '刚刚'; DEF.dirty = false; render()
+    toast('已发布 v' + String(DEF.version) + '：之后启动的实例才用它，已在跑的不变'); return
+  }
+  if (act === 'start') {
+    // 带着未发布的改动启动 = 先把这版发布（否则「发布」按钮就形同虚设）
+    if (DEF.dirty) { DEF.version += 1; DEF.publishedAt = '刚刚'; DEF.dirty = false }
+    const steps = snapshot()
+    steps[0].status = 'doing'
+    const fresh = { id: ++seq, defVersion: DEF.version, defName: DEF.name, steps, cursor: 0, status: 'running', startedAt: '刚刚', reason: '' }
+    INSTANCES.unshift(fresh)
+    state.instId = fresh.id; state.view = 'run'; state.blocked = null; state.running = null
+    render(); toast('已启动 #' + String(fresh.id) + '（基于 v' + String(DEF.version) + '）'); return
+  }
+  if (act === 'up' || act === 'down') {
+    const i = Number(el.dataset.i), j = act === 'up' ? i - 1 : i + 1
+    if (j < 0 || j >= DEF.steps.length) return
+    const [x] = DEF.steps.splice(i, 1); DEF.steps.splice(j, 0, x)
+    DEF.dirty = true; state.selected = j; render(); return
+  }
+  if (act === 'ins') {
+    const at = Number(el.dataset.i) + 1
+    DEF.steps.splice(at, 0, { id:'new-' + String(Date.now()).slice(-4), kind:'human', title:'新的一步', hint:'写清这一步要人做什么。', check:'人点了确认' })
+    DEF.dirty = true; state.selected = at; render(); toast('插了一步（记得发布后才对新的运行生效）'); return
+  }
+  if (act === 'del') {
+    if (DEF.steps.length === 1) return
+    const i = Number(el.dataset.i)
+    DEF.steps.splice(i, 1)
+    DEF.dirty = true
+    state.selected = Math.max(0, Math.min(state.selected, DEF.steps.length - 1)); render(); return
+  }
+  if (act === 'kind') {
+    const s = DEF.steps[state.selected]
+    s.kind = el.dataset.kind
+    if (s.kind === 'job' && !s.cmd) s.cmd = './sha.sh check'
+    if (s.kind === 'ask' && !s.question) { s.question = '要选哪个？'; s.options = ['选项 A', '选项 B'] }
+    s.check = s.kind === 'job' ? '退出码 = 0' : s.kind === 'ask' ? '已选定一个答案' : s.kind === 'human' ? '人点了确认' : '结论行 = 通过'
+    DEF.dirty = true; render(); return
+  }
+
+  /* 运行 */
+  if (act === 'abort') {
+    it.status = 'aborted'; it.reason = '人中止'; render(); toast('这次运行已中止；定义不受影响，可以再启动一次'); return
+  }
+  if (!it || it.status !== 'running') return
+  const i = it.cursor
+  const s = it.steps[i]
+  if (!s) return
+
+  if (act === 'answer') {
+    s.status = 'done'; s.outcome = '人的回答：' + s.options[Number(el.dataset.opt)]
+    next(it); return
+  }
+  if (act === 'skip') {
+    s.status = 'done'; s.outcome = '跳过（人决定）'; next(it); return
+  }
+  if (act === 'bounce') {
+    s.status = 'blocked'
+    state.blocked = { i, reason: '打回：验收口径第 3 条没做到（插一步之后刷新进度丢了）。停在这一步，原因进 journal。' }
+    render(); return
+  }
+  if (act === 'next') {
+    if (state.running) return
+    if (state.blocked && state.blocked.i === i) {
+      state.blocked = null; s.status = 'doing'
+      if (s.kind === 'job') runJob(it, i); else startAgent(it, i)
+      return
+    }
+    if (s.kind === 'job') { runJob(it, i); return }
+    if (s.kind === 'agent') {
+      if (s.outcome) { s.status = 'done'; next(it) } else startAgent(it, i)
+      return
+    }
+    if (s.kind === 'ask') { toast('先选一个答案'); return }
+    s.status = 'done'; s.outcome = '人确认放行'; next(it); return
+  }
+})
+
+document.addEventListener('input', (e) => {
+  const t = e.target
+  if (t.dataset.def === 'name') { DEF.name = t.value; DEF.dirty = true; return }
+  const f = t.dataset.field
+  if (!f) return
+  const s = DEF.steps[state.selected]
+  if (f === 'options') s.options = t.value.split('\n').filter((x) => x !== '')
+  else s[f] = t.value
+  DEF.dirty = true
+  // 标题改了要同步左边列表（不整页重渲染，避免输入框失焦）
+  if (f === 'title') {
+    const row = document.querySelectorAll('.st-row')[state.selected]
+    if (row) row.querySelector('.ttl').textContent = t.value
+  }
+})
+
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'pick') { state.instId = Number(e.target.value); state.blocked = null; state.running = null; render() }
+})
+
+/* ?start=1：打开就演示「启动一个新运行」 */
+render()
+if (new URLSearchParams(location.search).get('start') === '1') {
+  setTimeout(() => document.querySelector('[data-act="start"]')?.click(), 400)
+}
+/* ?job=1：直接把实例推到 job 步并点一次「跑起来」（看进度条 / 失败卡住） */
+if (new URLSearchParams(location.search).get('job') === '1') {
+  const it = inst()
+  it.cursor = 4; it.status = 'running'
+  it.steps.forEach((s, i) => { s.status = i < 4 ? 'done' : 'pending'; s.outcome = i < 4 ? '结论：通过' : '' })
+  render()
+  setTimeout(() => document.querySelector('[data-act="next"]')?.click(), 300)
+}
+/* ?stale=1：启动后再发布一版，演示「改定义不动已在跑的实例」 */
+if (new URLSearchParams(location.search).get('stale') === '1') {
+  setTimeout(() => { DEF.version += 1; DEF.publishedAt = '刚刚'; render() }, 1400)
+}
+</script>
+</body>
+</html>

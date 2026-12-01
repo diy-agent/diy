@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>工作流能力分析：老 flow × 现在的数据结构 × 怎么跑起来</title>
+<style>
+:root{
+  --bg:#fff;--fg:#18181b;--card:#fff;--muted:#f4f4f5;--muted2:#fafafa;
+  --mf:#71717a;--border:#e4e4e7;--primary:#18181b;
+  --amber:#f59e0b;--sky:#38bdf8;--emerald:#10b981;--violet:#8b5cf6;--rose:#f43f5e;--blue:#2563eb;
+}
+*{box-sizing:border-box}
+body{font:13.5px/1.65 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;
+  color:var(--fg);background:var(--muted2);margin:0;padding:28px 30px 70px}
+.wrap{max-width:1060px;margin:0 auto}
+h1{font-size:21px;margin:0 0 6px}
+h2{font-size:15px;margin:30px 0 10px;padding-bottom:5px;border-bottom:1px solid var(--border)}
+h3{font-size:13px;margin:16px 0 6px}
+.lead{color:var(--mf);font-size:12.5px;margin-bottom:6px}
+code{background:var(--muted);padding:1px 5px;border-radius:4px;font:12px ui-monospace,Menlo,monospace}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px;box-shadow:0 1px 2px rgba(0,0,0,.03);margin:12px 0}
+pre{background:#0d1117;color:#c9d1d9;border-radius:9px;padding:11px 13px;font:12px/1.55 ui-monospace,Menlo,monospace;overflow:auto;margin:8px 0;white-space:pre;line-height:1.5}
+pre .k{color:#79c0ff}pre .s{color:#a5d6ff}pre .n{color:#ffa657}pre .c{color:#6e7681}pre .t{color:#7ee787}
+table{border-collapse:collapse;width:100%;font-size:12.5px;margin:8px 0}
+th,td{border:1px solid var(--border);padding:7px 9px;text-align:left;vertical-align:top}
+th{background:var(--muted);font-weight:600;font-size:11.5px}
+td.bad{color:var(--rose);font-weight:600}
+td.ok{color:var(--emerald);font-weight:600}
+.note{background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 13px;font-size:12.5px;margin:10px 0}
+.note b{color:var(--blue)}
+.warn{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 13px;font-size:12.5px;margin:10px 0}
+.warn b{color:#b45309}
+.rose{background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 13px;font-size:12.5px;margin:10px 0}
+.rose b{color:#b91c1c}
+.green{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 13px;font-size:12.5px;margin:10px 0}
+.green b{color:#15803d}
+ul{margin:6px 0;padding-left:22px}
+li{margin:4px 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.two > div{border:1px solid var(--border);border-radius:10px;padding:12px 14px;background:#fff}
+.flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin:10px 0}
+.flow .box{border:1px solid var(--border);border-radius:8px;padding:7px 11px;background:#fff}
+.flow .arw{color:var(--mf)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12.5px;margin:8px 0}
+.kv dt{color:var(--mf);font-family:ui-monospace,Menlo,monospace;white-space:nowrap}
+.kv dd{margin:0}
+.badge{display:inline-block;font-size:10px;font-weight:700;padding:1px 8px;border-radius:999px;margin-bottom:8px}
+.badge.cur{background:#fee2e2;color:#b91c1c}
+.badge.goal{background:#dcfce7;color:#15803d}
+.badge.mid{background:#e0e7ff;color:#3730a3}
+.toc{font-size:12.5px;color:var(--mf);margin:8px 0 0}
+.toc a{color:var(--blue);text-decoration:none;margin-right:14px}
+.tag{display:inline-block;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:4px;margin-right:4px}
+.tag.a{background:#e0f2fe;color:#0369a1}
+.tag.s{background:#ede9fe;color:#6d28d9}
+.tag.h{background:#fef3c7;color:#b45309}
+.steps{list-style:none;padding:0;margin:8px 0}
+.steps li{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:8px;padding:7px 10px;margin:5px 0;background:#fff;font-size:12.5px}
+.steps .n{font:600 11px ui-monospace,Menlo,monospace;color:var(--mf);min-width:18px}
+.steps .cur{border-color:#93c5fd;background:#eff6ff}
+.small{font-size:11.5px;color:var(--mf)}
+figure{margin:10px 0}
+figcaption{font-size:11.5px;color:var(--mf);margin-top:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>工作流能力分析：老 flow 的形态 × 现在的数据结构 × 怎么跑起来</h1>
+<p class="lead">前提（2026-11-29 用户口径）：老的 workflow 只是试验品、<b>没用过、不兼容</b>；现在的任务 / 目标已经简化成两层账本、<b>没有 DAG 图</b>；"具体怎么运行"还没定 —— 所以这份先摆清「老的是什么」和「现在有什么」，再给三个能落地的运行模型。</p>
+<div class="toc">
+  <a href="#s1">1 老的 workflow</a><a href="#s2">2 现在有什么</a><a href="#s3">3 怎么配合</a>
+  <a href="#s4">4 调整清单</a><a href="#s5">5 怎么运行</a><a href="#s6">6 最小落地</a>
+</div>
+
+<div class="rose"><b>一句话结论：</b>老 workflow 的价值不在那张图，在三条语义 —— ①同一时刻只做一件事（单指针）②每个阶段有可核对的判据 ③按"谁推得动"分派（机器自己判 / agent 宣布 / 人拍板）。这三条可以原样搬到现在的两层账本上，<b>但承载它的应该是「一个 goal 一列可随时增删的步骤」，不是 DAG</b>。没有边，就没有"改图要迁移状态"那堆麻烦（对比见 §5.4）。</div>
+
+<!-- ══════════ 1 老的 workflow ══════════ -->
+<h2 id="s1">1. 老的 workflow 长什么样（试验品，仅供理解）</h2>
+
+<figure>
+<svg viewBox="0 0 980 232" width="100%" height="232" role="img" aria-label="老 workflow 的泳道图">
+  <defs>
+    <marker id="arw" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+      <path d="M0,0 L7,3.2 L0,6.4 z" fill="#71717a"/>
+    </marker>
+    <marker id="arwb" markerWidth="9" markerHeight="9" refX="7" refY="3.2" orient="auto">
+      <path d="M0,0 L7,3.2 L0,6.4 z" fill="#f43f5e"/>
+    </marker>
+  </defs>
+  <!-- nodes -->
+  <g font-size="12" font-family="-apple-system,PingFang SC,sans-serif">
+    <g>
+      <rect x="20" y="60" width="112" height="54" rx="8" fill="#f0f9ff" stroke="#7dd3fc"/>
+      <text x="76" y="82" text-anchor="middle" fill="#0c4a6e" font-weight="600">clarify</text>
+      <text x="76" y="99" text-anchor="middle" fill="#0369a1" font-size="10.5">需求澄清 · agent</text>
+    </g>
+    <g>
+      <rect x="152" y="60" width="112" height="54" rx="8" fill="#f0f9ff" stroke="#7dd3fc"/>
+      <text x="208" y="82" text-anchor="middle" fill="#0c4a6e" font-weight="600">design</text>
+      <text x="208" y="99" text-anchor="middle" fill="#0369a1" font-size="10.5">设计 · agent</text>
+    </g>
+    <g>
+      <rect x="284" y="60" width="112" height="54" rx="8" fill="#f0f9ff" stroke="#7dd3fc"/>
+      <text x="340" y="82" text-anchor="middle" fill="#0c4a6e" font-weight="600">implement</text>
+      <text x="340" y="99" text-anchor="middle" fill="#0369a1" font-size="10.5">开发 · agent</text>
+    </g>
+    <g>
+      <rect x="416" y="60" width="112" height="54" rx="8" fill="#f0f9ff" stroke="#7dd3fc"/>
+      <text x="472" y="82" text-anchor="middle" fill="#0c4a6e" font-weight="600">review</text>
+      <text x="472" y="99" text-anchor="middle" fill="#0369a1" font-size="10.5">评审 · agent</text>
+    </g>
+    <g>
+      <rect x="548" y="60" width="112" height="54" rx="8" fill="#f5f3ff" stroke="#c4b5fd"/>
+      <text x="604" y="82" text-anchor="middle" fill="#4c1d95" font-weight="600">ci</text>
+      <text x="604" y="99" text-anchor="middle" fill="#6d28d9" font-size="10.5">CI 绿 · system</text>
+    </g>
+    <g>
+      <rect x="680" y="60" width="112" height="54" rx="8" fill="#fffbeb" stroke="#fcd34d"/>
+      <text x="736" y="82" text-anchor="middle" fill="#78350f" font-weight="600">approve</text>
+      <text x="736" y="99" text-anchor="middle" fill="#b45309" font-size="10.5">人工审批 · human</text>
+    </g>
+    <g>
+      <rect x="812" y="60" width="112" height="54" rx="8" fill="#f5f3ff" stroke="#c4b5fd"/>
+      <text x="868" y="82" text-anchor="middle" fill="#4c1d95" font-weight="600">merge</text>
+      <text x="868" y="99" text-anchor="middle" fill="#6d28d9" font-size="10.5">合并 · system</text>
+    </g>
+    <!-- next edges -->
+    <g stroke="#71717a" stroke-width="1.4" fill="none" marker-end="url(#arw)">
+      <path d="M132,87 H150"/><path d="M264,87 H282"/><path d="M396,87 H414"/>
+      <path d="M528,87 H546"/><path d="M660,87 H678"/><path d="M792,87 H810"/>
+    </g>
+    <!-- bounce -->
+    <path d="M472,114 C472,200 340,200 340,116" stroke="#f43f5e" stroke-width="1.6" fill="none"
+          stroke-dasharray="5 4" marker-end="url(#arwb)"/>
+    <text x="406" y="222" text-anchor="middle" fill="#be123c" font-size="11">打回：同一节点再驻留一次（不新建节点）</text>
+    <!-- entry label -->
+    <text x="20" y="42" fill="#71717a" font-size="11">入口 = clarify（唯一没有入边的节点）</text>
+  </g>
+</svg>
+<figcaption>形状取自 <code>apps/diy-app/src/main/workflows/dev.ts</code> 的内置定义；泳道 ≡ 节点 1:1，没有单独的泳道段。<br>
+折线（path）：clarify → design → implement → review →（打回）implement → review → ci → approve → merge。
+状态 = 单指针 <code>position</code> + 折线 + <code>params</code> + <code>done</code>；<code>done</code> 的判据是结构事实：没有 next 出边。</figcaption>
+</figure>
+
+<h3>它当时能干什么（12 条，全部可在 <code>pkgs.ts/flow/src</code> 里核到）</h3>
+<table>
+<tr><th style="width:22%">能力</th><th>它是什么</th><th style="width:26%">出处</th></tr>
+<tr><td><b>定义 DSL</b></td><td>节点 <code>{id,name,actor,guard[],hint,art?,params?}</code> + 边 <code>{from,to,when?,kind}</code>；边两端只能引用节点 id 字面量（编译期报错）</td><td><code>flow/src/define.ts</code></td></tr>
+<tr><td><b>单指针容器</b></td><td>同一时刻只在一个节点；推进 = 在边上走一步，不许跳步（<code>no-edge</code>）；折线是历史</td><td><code>flow/src/container.ts</code></td></tr>
+<tr><td><b>打回</b></td><td><code>bounce</code> 边让目标节点再驻留一次（<code>Visit.seq</code> 递增），<b>不新建节点</b></td><td><code>flow/domain.md#bounce-no-node</code></td></tr>
+<tr><td><b>guard 三段分流</b></td><td><code>pred:</code>/<code>action:</code> 系统自己求值并自动推；<code>prompt:</code> 不可观测 ⇒ 只能 actor 宣布；<code>when</code> 是边上的条件</td><td><code>flow/src/eval.ts</code></td></tr>
+<tr><td><b>插件五槽</b></td><td>guard / action / notify / render / source，按名注册；未注册即抛，不降级</td><td><code>flow/src/plugins.ts</code></td></tr>
+<tr><td><b>参数层（L2）</b></td><td>节点上声明参数（局部名 + 类型 + 缺省），值进领域态 <code>params</code>，读回后同配置</td><td><code>flow/src/params.ts</code></td></tr>
+<tr><td><b>终态</b></td><td>guard 全过且<b>没有 next 出边</b> ⇒ <code>done = true</code>（结构事实，边上的 when 不参与）</td><td><code>flow/domain.md#done-marker</code></td></tr>
+<tr><td><b>产物链</b></td><td>节点声明 <code>art{raw,renderer,plugin}</code>；raw 落袋，插件翻成九种引擎渲染器之一</td><td><code>flow/src/view.ts</code></td></tr>
+<tr><td><b>落盘四件套</b></td><td><code>instance.json</code> 绑定 / <code>state.json</code> 唯一权威 / <code>path.jsonl</code> 重建材料（重建必须同形，不一致亮错）/ <code>events.jsonl</code> 可删</td><td><code>apps/diy-app/.../flow-store.ts</code></td></tr>
+<tr><td><b>驱动环</b></td><td>按当前节点的 mode 分流 <code>entry / system / actor</code>；顺序 <b>human → system → agent</b>（谁拍板优先于守卫可观测）；打回判据 = 末行明文 <code>结论：通过 / 结论：打回</code>；起轮前先问会话忙不忙</td><td><code>apps/diy-app/.../flow-runner.ts</code></td></tr>
+<tr><td><b>讨论线程</b></td><td>锚点 = 一次真打回边穿越（<code>{from,to,seq}</code>），意见落旁注流</td><td><code>apps/diy-app/.../flow-thread.ts</code></td></tr>
+<tr><td><b>执行者旁表</b></td><td>节点 id → 谁去跑（内核 NodeDef 形状封闭，不加字段）</td><td><code>apps/diy-app/.../executors.ts</code></td></tr>
+</table>
+
+<div class="warn"><b>它为什么"没用过"也很正常：</b>这套东西是为「一条成熟的、反复跑同一条流水线的团队流程」设计的 —— 定义写在代码里、实例落一整个目录、还有对账与讨论线程。而你现在的工作是「一个任务里几个目标，目标怎么拆、先做什么每轮现想」，两者的形状不一样。<b>照搬只会得到一个没人维护的空转机器</b>（账本的教训同款：靠模型自觉维护的结构，最后都是 0 条 —— <code>2026-11-27-two-layer-ledger.md</code> §一）。</div>
+
+<!-- ══════════ 2 现在有什么 ══════════ -->
+<h2 id="s2">2 现在有什么（2026-11-29 的事实）</h2>
+
+<div class="two">
+<div>
+<span class="badge cur">账本：只有两层</span>
+<div class="kv">
+<dt>task_units</dt><dd>goal（根，<code>parent_id IS NULL</code>）+ 需求（一层子）；<code>UNIT_MAX_DEPTH = 1</code></dd>
+<dt>状态</dt><dd><code>open / doing / done</code>（<b>没有 cancelled</b>，取消 = 真删 + 事件留 title/reason）</dd>
+<dt>accept</dt><dd>「怎么算做完」，单独字段（空串 = 界面标"缺验收"）</dd>
+<dt>source</dt><dd>来自哪句人话（<code>entity_items.id</code>，宿主盖章）</dd>
+<dt>派生</dt><dd><code>ready</code> = 叶子且 open；容器状态由子派生；<b>没有依赖边、没有批次、没有排序</b></dd>
+</div>
+<p class="small">出处 <code>entity-runtime/src/{db.ts,units.ts,tools/units.ts}</code>；意图口径 `2026-11-27-two-layer-ledger.md`。</p>
+</div>
+<div>
+<span class="badge mid">周围的挂点</span>
+<div class="kv">
+<dt>turn</dt><dd>bot 一轮对话；结论、工具调用都在这里</dd>
+<dt>ask</dt><dd>问人一件事，卡片式；不阻塞</dd>
+<dt>job</dt><dd>后台命令 / 长跑；结束会插话通知</dd>
+<dt>journal</dt><dd>决策 / 踩坑 / 评审结论；带 <code>unit</code> 指向需求</dd>
+<dt>artifacts</dt><dd>产物清单：lab 地址 / 文档 / PR / 截图；带 <code>unit_id</code>（空 = 房间级），寿命靠派生（活的/烂的）</dd>
+<dt>task</dt><dd>容器，只有 open / closed（<b>归档</b>语义，不是进度）</dd>
+</div>
+</div>
+</div>
+
+<div class="note"><b>关键事实：现在账本里没有任何"位置"概念。</b>没有"当前做到哪一步"、没有"下一步谁来做"、没有"这条能不能现在做"（<code>ready</code> 的判据就是"叶子且没做"）。<code>2026-11-29-state-inventory.md</code> 数过一遍状态：7 个真源 + 一批派生点，<b>里面没有"流程位置"这一项</b> —— 不是漏了，是还没有这个东西。<br>所以"接工作流"不是在已有流程上加东西，而是<b>第一次往这个系统里引入一个"位置"</b>。</div>
+
+<!-- ══════════ 3 怎么配合 ══════════ -->
+<h2 id="s3">3 怎么配合：老概念 → 现在的东西</h2>
+<table>
+<tr><th style="width:20%">老 workflow</th><th style="width:34%">现在对应的东西</th><th>怎么接（建议）</th></tr>
+<tr><td>实例 = 一条流程跑一次</td><td><b>goal</b>（顶层 unit）</td><td>一个 goal 一个实例；多 goal 并行 = 多实例（老内核是单指针，一个实例一次只能在一个节点，正好对得上）</td></tr>
+<tr><td>节点（泳道）</td><td>无 —— 账本只有"需求"</td><td><b>新增"步骤"这一层，但不进账本</b>：步骤是执行面的事（替代纯粹的"怎么做随便"），需求的 <code>accept</code> 是验收面的事。两者靠 goal 关联，不互相冒充</td></tr>
+<tr><td>节点 hint</td><td>现在藏在每轮的 <code>units</code> 节 / 提示词里</td><td>进 system 上下文一个 <code>flow</code> 节：当前步骤名 + hint + 上游产物 + 上一次打回原因（<b>只在有活跃实例时出现</b>）</td></tr>
+<tr><td>guard</td><td><code>accept</code>（人能核对的一句话）</td><td>拆成两半：<code>check</code>（机器可判：命令退出码 / 文件在不在 / job 状态）与 <code>accept</code>（人判：看一屏、点确认）</td></tr>
+<tr><td>actor</td><td>turn / job / ask 三种现成机制</td><td><code>agent → turn</code>、<code>system → job</code>、<code>human → ask 卡片</code>。老的"executors 旁表"不需要了：步骤自己带 kind</td></tr>
+<tr><td>art + 九渲染器</td><td><code>artifacts</code> 表（已有身份 / 归属 / 寿命）</td><td>产物直接落 artifacts，<code>unit_id</code> 填 goal；九种 renderer 的契约<b>不要</b>（现在只有链接与文件，没有渲染体系）</td></tr>
+<tr><td>审计事件 / 讨论线程</td><td><code>journal</code>（kind=review，带 unit）</td><td>打回原因、阶段结论都进 journal；<b>不建 threads.jsonl</b>（没有讨论视图就不需要锚点三元组）</td></tr>
+<tr><td>done</td><td>goal 的完成 = 子需求全 done</td><td>单向派生：流程 done ⇒ 界面提示"目标可以结了"，<b>不自动改</b> <code>unit.status</code>（两处真源必然打架）</td></tr>
+</table>
+
+<!-- ══════════ 4 调整清单 ══════════ -->
+<h2 id="s4">4 调整清单（不兼容，所以砍得干净）</h2>
+
+<div class="two">
+<div>
+<span class="badge cur">删（老的东西，一样都不要）</span>
+<ul>
+<li><b>path.jsonl 对账</b>（重建必须与快照同形）—— 状态在库，不需要第二份材料</li>
+<li><b>四文件布局</b>（instance / state / path / events）—— 一张表 + 事件</li>
+<li><b>讨论线程</b>（threads.jsonl + 锚点三元组）—— 打回原因进 journal</li>
+<li><b>九种 renderer 契约</b>（<code>view.ts</code>）—— 产物就是 artifacts 的链接 / 文件</li>
+<li><b>编译期字面量护栏</b>（<code>defineWorkflow&lt;const N&gt;</code>）—— 步骤本来就是数据，运行期校验</li>
+<li><b>插件五槽</b> → 只留 <code>check</code>（判据，可命名）+ <code>command</code>（job 要跑的东西）</li>
+<li><b>参数层 L2</b>（节点参数 + 校验 + 插值）—— 第一版不要，hint 里写清</li>
+<li><b>executors 旁表</b> —— 步骤自带 kind</li>
+<li><b>泳道图 UI / FlowPage</b> —— 换成目标详情里的一条步骤带</li>
+<li><b>project() 审计重放</b> —— 状态在库，重放没有意义</li>
+</ul>
+</div>
+<div>
+<span class="badge goal">留（这三条语义是它唯一的价值）</span>
+<ul>
+<li><b>单指针</b>：同一时刻只做一件事。多个目标并行靠多个实例，不靠并行分支</li>
+<li><b>打回 = 再驻留</b>：同一阶段可以重跑，不新建阶段、不发明"重做"状态</li>
+<li><b>按"谁推得动"分派</b>：机器可观测 ⇒ 系统推；不可观测 ⇒ agent 宣布；要拍板 ⇒ 停下等人。<b>顺序 human → system → agent</b></li>
+<li><b>停止原因是正常结局</b>：done / 等人 / 卡住 / 打回超限 / 空结论 / 会话忙 —— 词表直接沿用，界面照它显色</li>
+<li><b>内核不编人类文本</b>：事件只给结构化语义 + 原因，文案由宿主渲染</li>
+</ul>
+<span class="badge mid">新增（现在缺的）</span>
+<ul>
+<li>步骤表 + 游标（数据形状见 §5.2）</li>
+<li>推进事件：<code>flow.step.entered / completed / blocked / skipped</code></li>
+<li>system 上下文的 <code>flow</code> 节（只在有活跃实例时出现）</li>
+<li>目标详情里的步骤带 + "下一步"按钮（人也能手动推）</li>
+</ul>
+</div>
+</div>
+
+<div class="green"><b>不兼容带来的最大红利：不用做"state 迁移"。</b>老的 DAG 里改图要同时迁移 <code>position</code> / <code>done</code> / <code>params</code> 三样（position 落在被删节点上会直接抛 <code>unknown-node</code>，新节点带参数会撞参数闸门）。步骤表没有边、没有节点引用，<b>改结构只影响游标一条</b> —— 这就是"随时增删"能不能做到的分水岭。</div>
+
+<!-- ══════════ 5 怎么运行 ══════════ -->
+<h2 id="s5">5 怎么运行：三个候选，推荐第二个</h2>
+
+<h3>5.1 候选对比</h3>
+<table>
+<tr><th style="width:15%">模型</th><th style="width:26%">长什么样</th><th style="width:24%">好在哪</th><th>差在哪</th></tr>
+<tr>
+  <td><b>A 纯提示（现状）</b></td>
+  <td>不加结构：每轮把账本树 + 提示叫醒塞给模型，让它自己决定做什么</td>
+  <td>零成本；现在就跑着</td>
+  <td class="bad">不可见（人不知道"到哪了"）；不可审计；"加一个节点"无处可加；同一件事不同轮次做法会飘</td>
+</tr>
+<tr>
+  <td><b>B 步骤表 + 游标</b><br><span class="small">推荐</span></td>
+  <td>每个 goal 一列<b>有序步骤</b>，运行时只有一个游标；步骤带 kind / hint / check；随便插、随便删</td>
+  <td class="ok">结构简单到能一眼看完；增删只动游标；能显示"到哪一步、谁在跑、卡在哪"；不需要边 / 环检测 / 入口推断</td>
+  <td>表达不了分支（同一阶段两条走法）与并行；真要分支就得升级（见 5.5 判据）</td>
+</tr>
+<tr>
+  <td><b>C 规则表</b></td>
+  <td>每个 goal 挂一组 <code>when 条件 → 动作</code>，"节点"= 规则行</td>
+  <td>最像"事件驱动"，理论上最灵活</td>
+  <td class="bad">同一时刻多条命中要定优先级与冲突解；条件来源散（turn 结束 / job 完成 / 人说话 / 定时）；实际会长回 DAG</td>
+</tr>
+</table>
+
+<h3>5.2 推荐：B 的数据形状（一张表 + 一个游标）</h3>
+<pre><span class="c">-- 一个 goal 一条流程（不挂 task：task 是容器，多目标要能各跑各的）</span>
+<span class="k">goal_flows</span>(
+  goal_id    TEXT PRIMARY KEY,   <span class="c">-- → task_units.id（顶层那条）</span>
+  status     TEXT,               <span class="c">-- running / waiting / done / dropped</span>
+  cursor     TEXT,               <span class="c">-- 当前步骤 id；NULL = 还没开始</span>
+  updated_at INTEGER
+)
+
+<span class="k">goal_steps</span>(
+  goal_id  TEXT, id TEXT,        <span class="c">-- id 短名（clarify/ci-2），人读</span>
+  seq      INTEGER,              <span class="c">-- 顺序 = 列表顺序（可重排）</span>
+  kind     TEXT,                 <span class="c">-- agent / job / ask / human / manual</span>
+  title    TEXT,
+  hint     TEXT,                 <span class="c">-- 进 system 的那段（本步要做什么、交付什么）</span>
+  check    TEXT,                 <span class="c">-- 判据：job:exit=0 / file:path / ask:answered / manual</span>
+  status   TEXT,                 <span class="c">-- pending / running / done / blocked / skipped</span>
+  outcome  TEXT,                 <span class="c">-- 结论正文（agent 的末行 / job 的退出码 / 人的回答）</span>
+  started_at / ended_at INTEGER,
+  PRIMARY KEY (goal_id, id)
+)</pre>
+<div class="note">为什么不塞进 <code>task_units</code>：账本是「和人对齐要做成什么」，步骤是「怎么把它做出来」。<b>混一张表就会重演 11-27 那次迁移</b>（旧账本里「实现步骤味」的标题占工程类任务 43~67%，<code>accept</code> 填写率只有 73/153 = 48% —— <code>2026-11-27-need-vs-steps.md</code>、<code>2026-11-27-two-layer-ledger.md</code>）：同表必然互相污染。</div>
+
+<h3>5.3 一次推进到底是什么（伪代码）</h3>
+<pre><span class="c">// 每轮结束 / job 完成 / ask 被答 / 人点"下一步" 都会调一次</span>
+<span class="k">function</span> <span class="t">tick</span>(goalId) {
+  step = current(goalId)                       <span class="c">// 游标指向的那条</span>
+  <span class="k">if</span> (!step) <span class="k">return</span> <span class="s">'no-flow'</span>
+
+  <span class="k">switch</span> (step.kind) {
+    <span class="k">case</span> <span class="s">'agent'</span>:                             <span class="c">// 起一轮 bot turn</span>
+      <span class="k">if</span> (bot.busy()) <span class="k">return</span> <span class="s">'session-busy'</span>     <span class="c">// 老大坑：不问就会插进用户那轮</span>
+      answer = bot.turn(promptOf(step) + 上游产物 + 交付约定)
+      step.outcome = answer                         <span class="c">// 末行：结论：通过 / 结论：打回（原因）</span>
+      <span class="k">break</span>
+    <span class="k">case</span> <span class="s">'job'</span>:
+      job = jobs.start(step.command); <span class="k">return</span> <span class="s">'waiting'</span>  <span class="c">// 结束事件回来再 tick</span>
+    <span class="k">case</span> <span class="s">'ask'</span>:
+      ask(step.question); <span class="k">return</span> <span class="s">'waiting'</span>       <span class="c">// 用户答了再 tick</span>
+    <span class="k">case</span> <span class="s">'human'</span>:
+      <span class="k">return</span> <span class="s">'human'</span>                         <span class="c">// 界面等人点"确认"</span>
+  }
+
+  <span class="k">if</span> (!pass(step.check, step.outcome)) {        <span class="c">// 判据不过 = 停在当前步，不清空结论</span>
+    markBlocked(step); journal(<span class="s">'review'</span>, reason, goalId); <span class="k">return</span> <span class="s">'stuck'</span>
+  }
+  markDone(step); advanceCursor(goalId); emit(<span class="s">'flow.step.completed'</span>, step)
+  <span class="k">if</span> (!current(goalId)) { finish(goalId); <span class="k">return</span> <span class="s">'done'</span> }
+}</pre>
+<p class="small">停止原因词表沿用老驱动环：<code>done / waiting / human / stuck / bounce-limit / empty-conclusion / session-busy</code> —— 每一种都是正常结局，界面照它显色，不用猜。</p>
+
+<h3>5.4 "随时增删" 的具体规则（这是需求的核心，逐条可写成测试）</h3>
+<table>
+<tr><th style="width:18%">操作</th><th style="width:30%">规则</th><th>为什么</th></tr>
+<tr><td><b>插入</b></td><td>任意位置可插；插在游标之前 = 标 <code>backfilled</code>（补记，不重跑）</td><td>人经常是"回头发现漏了一步"，不能逼他重来</td></tr>
+<tr><td><b>删除</b></td><td>游标之后的步骤：直接删；游标之前：不可删（历史）；<b>删游标当前步</b>：必须选「跳过 / 判过 / 取消整个流程」并留事件</td><td>历史步骤被删 ⇒ 折线解释不了；当前步被删 ⇒ 必须有人说清它算什么结果</td></tr>
+<tr><td><b>重排</b></td><td>只动游标之后；顺序 = <code>seq</code>，重排就改 seq</td><td>与删除同理</td></tr>
+<tr><td><b>改判据</b></td><td>已完成的步骤只读；要改就"退役旧步 + 新增一步"</td><td>改了 check，历史的"通过"就不成立了</td></tr>
+<tr><td><b>打回</b></td><td>判据不过 ⇒ 停在当前步（不自动回退到某一步）</td><td>老内核有 bounce 边；步骤表<b>没有边</b>，要回退就再插一步（显式、可读）</td></tr>
+<tr><td><b>并发</b></td><td>一个 goal 一个串行锁；tick 与改结构共用这把锁</td><td>避免"推到一半结构变了"</td></tr>
+</table>
+
+<div class="green"><b>对比（为什么这个方案能真正做到"随时增删"）：</b><br>
+老 DAG 改图 = 改定义 + 迁移 <code>position</code>（落在被删节点 ⇒ <code>unknown-node</code> 抛错）+ 处理 <code>done</code>（要不要复活）+ 迁移 <code>params</code>（新节点带参数 ⇒ <code>invalid-param</code>）+ 重跑组合期校验（插件名 / 入口 / 悬空边 / 环检测）。<br>
+步骤表改结构 = <b>改一行 seq 或删一行 + 处理游标</b>。前者要一套迁移框架，后者是三条规则。</div>
+
+<h3>5.5 什么时候才需要升级成 DAG（判据）</h3>
+<ul>
+<li>出现「同一阶段有两种走法」（比如 review 不过时可选"直接修"或"退回设计"）—— 这时才需要边与 <code>when</code>；</li>
+<li>出现「两条支线都要跑」（并行）—— 建议仍然是<b>拆成两个 goal</b>，不是一个流程两个分支；</li>
+<li>出现「同一套步骤被多个 goal 复用」—— 那是<b>模板</b>问题，不是图的必要性，模板 = 复制一份步骤表。</li>
+</ul>
+<p class="small">真到那一天，老 flow 内核的 <code>advance</code> / <code>eval</code> / 插件槽可以再拿回来当"步骤表的 B 面"；在那之前它们只会是负担。</p>
+
+<!-- ══════════ 6 最小落地 ══════════ -->
+<h2 id="s6">6 最小落地（一步一个能看见的结果）</h2>
+<ol>
+<li><b>能看见</b>：goal 详情里一条步骤带 —— 每步 kind 图标 + 状态 + 当前步高亮 + "下一步"按钮。数据先手写（不接自动推进）。</li>
+<li><b>能推 agent 步</b>：点"下一步"起一轮 turn，注入 hint + 上游产物 + 交付约定，末行约定判通过/打回，结论落 <code>outcome</code> + journal。</li>
+<li><b>能等人和机器</b>：ask 步发卡片、job 步跑命令、human 步停下等人点；三种停因界面显色。</li>
+<li><b>能改结构</b>：任何时刻插一步 / 删一步（游标之后），界面上当场生效，<b>不需要重启、不需要迁移</b>。</li>
+<li>（可选）<b>能自动跑</b>：把 tick 接到 turn 结束 / job 完成事件上，人只看。</li>
+</ol>
+<p class="small">验收口径（一条）：在一个跑着的目标上，插一步"人看一屏"，点下一步 → 出现 ask 卡片 → 答完自动走到下一步；全程刷新页面不丢进度。</p>
+
+<h3>还没定、要你拍的（这轮先不追问）</h3>
+<ul>
+<li>步骤表挂 <b>goal</b> 还是也可以挂 <b>task</b>（有些任务只有一个目标，挂 task 更省事 —— 但会引入第二种实例类型）；</li>
+<li>谁能改结构：只许人 / 人 + agent 都能（agent 改了要留 who + 原因）；</li>
+<li>自动推进要不要默认开（默认关 = 每步都要人点；默认开 = 只在 agent / system 步自动走）；</li>
+<li>步骤与需求的关系：现在的建议是<b>不强绑</b>（步骤做完可能产出/完成某条需求，但不要求一一对应）。</li>
+</ul>
+
+<p class="small" style="margin-top:26px;color:#a1a1aa">文件：<code>docs/plans/demo/2026-11-29-workflow-analysis.html</code> · 分支 <code>46-dynamic-workflow</code> · 草稿（未进 main） · 文中代码出处均在 <code>pkgs.ts/flow/src</code>、<code>pkgs.ts/agent/entity-runtime/src</code>、<code>apps/diy-app/src/main</code> 内可核</p>
+</div>
+</body>
+</html>
