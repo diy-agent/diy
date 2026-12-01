@@ -929,11 +929,17 @@ export class RoomActor {
         if (running !== undefined) throw new Error(`${bot.name} 正在压缩，等它结束或先取消`);
         const compactId = options.compactId ?? `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
         const keepTurns = options.keepTurns ?? this.deps.budget?.keepTurns;
+        // 这张卡是**一条普通通知**（没有状态机）：告诉所有看得见的人「要开始压缩了」，
+        // 指令原文也一并显示出来（bot 收到的是同一条文本）。
+        const instruction =
+            '[系统] 用户点了「压缩上下文」。请把较早的历史总结成接续摘要，然后调用 `compress_context` 工具' +
+            '（summary 参数写你总结的内容），把压缩写进去。不要把这件事当普通对话。';
         const item = this.appendCompactionItem(bot, {
             at: this.deps.now?.() ?? Date.now(),
             turnId: `compact-${compactId}`,
-            status: 'pending',
-            text: `${bot.name} 准备压缩上下文…`,
+            status: 'done',
+            text: `准备压缩上下文（${bot.name}）`,
+            detail: instruction,
         });
         this.compactionItems.set(compactId, item.id);
         // 投递一条系统消息：让 bot 真跑一轮去调 `compress_context`。
@@ -943,9 +949,8 @@ export class RoomActor {
                 messageId: item.id,
                 kind: 'system',
                 text:
-                    '[系统] 用户点了「压缩上下文」。请调用 `compress_context` 工具完成这次压缩' +
-                    (keepTurns === undefined ? '' : `（保留最近 ${String(keepTurns)} 轮）`) +
-                    '，并在结束后用一句话说明折叠了多少条。不要把这件事当普通对话。',
+                    instruction +
+                    (keepTurns === undefined ? '' : `保留最近 ${String(keepTurns)} 轮。`),
             })
             .catch((error: unknown) => {
                 this.deps.store.updateItem(this.id, item.id, {
@@ -962,31 +967,24 @@ export class RoomActor {
      * 为什么放在 session 的 `forceCompact` 而不是另写一套：摘要生成、校验、fold 的判据
      * 都在那里（#682/#708），这里只把它包成「一次可被看见的调用」。
      */
-    async compressNow(botId: string, input: { keepTurns?: number }): Promise<import('./tools/compress').CompressOutcome> {
+    async compressNow(
+        botId: string,
+        input: { summary: string; keepTurns?: number },
+    ): Promise<import('./tools/compress').CompressOutcome> {
         const bot = this.member(botId);
         if (bot === undefined) throw new Error('bot not in room');
-        const event = await this.sessionOf(bot).forceCompact({
+        // 摘要由 **bot 自己在会话里写好**，这里只按切点替换历史（不再调 LLM）
+        const result = await this.sessionOf(bot).foldWithSummary({
+            summary: input.summary,
             ...(input.keepTurns === undefined ? {} : { keepTurns: input.keepTurns }),
         });
-        // null = 没有可压的内容（历史还没到线）—— 这不是失败，工具照常返回一句话
-        if (event === null) {
-            return {
-                dropped: 0,
-                before: { entries: 0, chars: 0 },
-                after: { entries: 0, chars: 0 },
-                durationMs: 0,
-                summarized: false,
-                summaryError: '没有可压缩的内容（历史还不够长）',
-            };
-        }
         return {
-            dropped: event.dropped,
-            before: { entries: event.before.entries, chars: event.before.chars },
-            after: { entries: event.after.entries, chars: event.after.chars },
-            durationMs: event.durationMs,
-            summarized: event.summarized === true,
-            ...(event.summary === undefined ? {} : { summaryChars: event.summary.length }),
-            ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+            dropped: result.dropped,
+            before: result.before,
+            after: result.after,
+            durationMs: result.durationMs,
+            summarized: true,
+            summaryChars: result.summaryChars,
         };
     }
 

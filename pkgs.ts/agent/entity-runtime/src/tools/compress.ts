@@ -31,13 +31,18 @@ export interface CompressOutcome {
 /**
  * @param run 真正执行压缩（由房间提供：它知道是哪条会话）
  */
-export function compressTool(run: (input: { keepTurns?: number }) => Promise<CompressOutcome>): ToolSet {
+export function compressTool(
+    run: (input: { summary: string; keepTurns?: number }) => Promise<CompressOutcome>,
+): ToolSet {
     return {
         compress_context: tool({
             description:
                 '压缩当前会话的上下文：把较早的历史折叠成摘要，只保留最近若干轮。' +
                 '**由系统事件（用户点了压缩）触发时才调用**；平时不要主动调 —— 上下文快满时系统会自己处理。',
             inputSchema: z.object({
+                summary: z
+                    .string()
+                    .describe('你写好的接续摘要（会被放进上下文头部，替代被折叠的那段历史）。写成后续接手的人能直接继续干活的样子。'),
                 keepTurns: z
                     .number()
                     .int()

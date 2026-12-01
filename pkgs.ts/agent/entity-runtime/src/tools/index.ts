@@ -64,7 +64,7 @@ export interface RoomToolsOptions {
      * 为什么让模型能调：用户点「压缩」后要能在会话里看到「bot 跑了一轮 → 调工具 → 结果卡」，
      * 这样 delta / 工具行 / 错误重试全部复用，不必为压缩再造一条调用链。
      */
-    compress?: (input: { keepTurns?: number }) => Promise<import('./compress').CompressOutcome>;
+    compress?: (input: { summary: string; keepTurns?: number }) => Promise<import('./compress').CompressOutcome>;
     /** 提问闸门；不传 = 没有 ask 工具 */
     ask?: AskGate;
     /** 提问的归属成员（按成员停止时只取消他家的提问） */

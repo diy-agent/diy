@@ -27,6 +27,7 @@ import {
     deriveCompactPosition,
     estimateChars,
     estimateTokens,
+    retainTokensForTurns,
     createSummaryCompactor,
     type CompactEvent,
     type CompactionBudget,
@@ -35,6 +36,7 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
+import { selectCompactableRange, type CompactableMessage } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
@@ -508,6 +510,82 @@ export class BotSession {
             compactId: options.compactId ?? `c-${now.toString(36)}`,
             ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
+    }
+
+    /**
+     * 用**外部给的 summary** 折叠历史（不调 LLM）。
+     *
+     * 与 `forceCompact` 的分工（2026-12-01 用户定的流程）：
+     *   · `forceCompact` 自己拿摘要 —— 给自动压缩（窗口快满，没人参与）
+     *   · `foldWithSummary` 摘要由 **bot 在会话里自己写**，这里只负责「按切点替换历史」，
+     *     于是压缩变成一次普通工具调用：bot 总结 → 调工具（summary 当参数）→ 历史被替换。
+     *     好处是摘要质量走正常对话能力，不需要再维护第二套「压缩用 prompt + 模型选择」。
+     */
+    async foldWithSummary(input: {
+        summary: string;
+        keepTurns?: number | undefined;
+        compactId?: string | undefined;
+    }): Promise<{
+        dropped: number;
+        before: { entries: number; chars: number };
+        after: { entries: number; chars: number };
+        durationMs: number;
+        summaryChars: number;
+    }> {
+        const startedAt = Date.now();
+        const beforeEntries = this.transcript;
+        const before = { entries: beforeEntries.length, chars: estimateChars(beforeEntries) };
+        const budget = this.budgetWith(
+            input.keepTurns === undefined ? {} : { keepTurns: input.keepTurns },
+        );
+        const messages: CompactableMessage[] = beforeEntries.map((entry) => ({
+            role: entry.message.role,
+            content: entry.message.content,
+            ...(entry.turn === undefined ? {} : { turn: String(entry.turn) }),
+        }));
+        const range = selectCompactableRange(messages, {
+            windowTokens: this.windowTokensOf() ?? 0,
+            force: true,
+            retainTokens: retainTokensForTurns(beforeEntries, budget.keepTurns),
+        });
+        if (range === null || range.cut <= 0) {
+            // 没有可压的：不是失败，工具照常返回 0（由 bot 在回复里说一句）
+            return {
+                dropped: 0,
+                before,
+                after: before,
+                durationMs: Date.now() - startedAt,
+                summaryChars: input.summary.length,
+            };
+        }
+        const kept = beforeEntries.slice(range.cut);
+        this.transcript = kept;
+        this.collapsed += range.cut;
+        // 与 forceCompact 同一条落点：把摘要写成头部 note（`applyCollapsedNote` 会带「更早的 N 条已折叠」前缀）
+        this.applyCollapsedNote(input.summary);
+        const afterEntries = this.transcript;
+        const after = { entries: afterEntries.length, chars: estimateChars(afterEntries) };
+        const event = {
+            at: Date.now(),
+            strategy: 'summary-by-bot',
+            turn: this.turnNow,
+            turnId: input.compactId ?? `fold-${startedAt.toString(36)}`,
+            durationMs: Date.now() - startedAt,
+            budget,
+            before: { ...before, tokens: estimateTokens(beforeEntries) },
+            after: { ...after, tokens: estimateTokens(afterEntries) },
+            dropped: range.cut,
+            summarized: true,
+            summary: input.summary,
+        };
+        this.emit({ type: 'compact', event });
+        return {
+            dropped: range.cut,
+            before,
+            after,
+            durationMs: event.durationMs,
+            summaryChars: input.summary.length,
+        };
     }
 
     /** 投一条消息；返回的 promise 在它所属 turn 结束时 resolve */
