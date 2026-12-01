@@ -62,7 +62,13 @@ const boot = appLog.open('boot');
 // 调用链装配紧跟在日志之后：日志的 trace_id / span_id 靠它才有人填（`<home>/log/app/*.log`）。
 // 没给 `OTEL_EXPORTER_OTLP_ENDPOINT` 时它什么都不装（全局仍是 noop，行为与改造前一模一样）。
 const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
-if (tracing.enabled) boot.info('调用链已开（OTLP）', { endpoint: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? 'console' });
+// 自包含：缺省就落本地文件（不需要任何环境变量 / 外部 collector）；给了 endpoint 再加一条 OTLP。
+if (tracing.enabled) {
+    boot.info('调用链已开', {
+        dir: tracing.dir ?? null,
+        otlp: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? null,
+    });
+}
 
 for (const note of config.notes) boot.warn(note);
 // entity-runtime 读 model.yaml 的路径（懒读：只在真发请求时用，所以此处设置即生效）。
