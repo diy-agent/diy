@@ -6,7 +6,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { openStore } from '../src/db';
-import { BUILTIN_TEMPLATE, ensureStepBots, nextStepOf, previousStepOf, parseSteps } from '../src/workflow';
+import {
+    advanceRun,
+    BUILTIN_TEMPLATE,
+    ensureStepBots,
+    nextStepOf,
+    parseConclusion,
+    parseSteps,
+    previousStepOf,
+} from '../src/workflow';
 
 const STEPS = [
     { id: 'dev', instruction: '按验收口径实现' },
@@ -151,5 +159,54 @@ describe('步骤即 bot', () => {
     it('任务没有 bot 时直接报错 —— 不默建一个没名字的', () => {
         const store = openStore(':memory:');
         expect(() => ensureStepBots(store.db, { taskId: 'nobody', runId: 'wf-9', steps: STEPS })).toThrow(/还没有自己的 bot/);
+    });
+});
+
+describe('结论与推进（有特殊规则的 room 的全部规则）', () => {
+    const run = { steps: STEPS, cursor: 'dev', round: 0, status: 'running' as const };
+
+    it('只认最后一行：正文里提到「打回」不算判决', () => {
+        expect(parseConclusion('上一轮被打回的原因是 round 没落库。\n结论：通过')).toEqual({ kind: 'pass', reasons: [] });
+        expect(parseConclusion('改完了，看不出问题\n（没有结论行）')).toEqual({ kind: 'unknown', reasons: [] });
+    });
+
+    it('打回带原因：括号 / 冒号 / 空格都认，多原因拆开', () => {
+        expect(parseConclusion('结论：打回（round 没落库；测试只盖 agent 步）').kind).toBe('reject');
+        expect(parseConclusion('结论：打回（round 没落库；测试只盖 agent 步）').reasons).toEqual([
+            'round 没落库',
+            '测试只盖 agent 步',
+        ]);
+        expect(parseConclusion('结论: 打回 - 只是提一句').kind).toBe('reject');
+    });
+
+    it('通过 → 下一步；最后一步通过 → done', () => {
+        expect(advanceRun(run, { kind: 'pass', reasons: [] })).toEqual({ cursor: 'review', round: 0, status: 'running' });
+        expect(advanceRun({ ...run, cursor: 'review' }, { kind: 'pass', reasons: [] })).toEqual({
+            cursor: 'review',
+            round: 0,
+            status: 'done',
+        });
+    });
+
+    it('打回 → 回上一步且轮次 +1（不设上限）', () => {
+        expect(advanceRun({ ...run, cursor: 'review' }, { kind: 'reject', reasons: ['x'] })).toEqual({
+            cursor: 'dev',
+            round: 1,
+            status: 'running',
+        });
+        expect(advanceRun({ ...run, cursor: 'review', round: 9 }, { kind: 'reject', reasons: ['x'] }).round).toBe(10);
+    });
+
+    it('第一步就说打回：无处可退，留在原地并计一轮', () => {
+        expect(advanceRun(run, { kind: 'reject', reasons: ['x'] })).toEqual({ cursor: 'dev', round: 1, status: 'running' });
+    });
+
+    it('没说结论 / 已结束 → 不动', () => {
+        expect(advanceRun(run, { kind: 'unknown', reasons: [] })).toEqual({ cursor: 'dev', round: 0, status: 'running' });
+        expect(advanceRun({ ...run, status: 'done' }, { kind: 'pass', reasons: [] })).toEqual({
+            cursor: 'dev',
+            round: 0,
+            status: 'done',
+        });
     });
 });

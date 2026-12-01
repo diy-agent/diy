@@ -254,16 +254,87 @@ export function saveRun(
  * 打回走 `previous`（回到上一步），不新建步骤 —— 与老 flow 的 `bounce` 同义，
  * 但这里没有边，只有数组下标。
  */
-export function nextStepOf(run: WorkflowRun): string | null {
+export function nextStepOf(run: Pick<WorkflowRun, 'steps' | 'cursor'>): string | null {
     const index = run.cursor === null ? -1 : run.steps.findIndex((step) => step.id === run.cursor);
     const next = index + 1;
     return next < run.steps.length ? run.steps[next].id : null;
 }
 
 /** 上一步：没有上一步（当前是第一步）返回 null —— 打回无处可退 */
-export function previousStepOf(run: WorkflowRun): string | null {
+export function previousStepOf(run: Pick<WorkflowRun, 'steps' | 'cursor'>): string | null {
     const index = run.cursor === null ? -1 : run.steps.findIndex((step) => step.id === run.cursor);
     return index > 0 ? run.steps[index - 1].id : null;
+}
+
+/**
+ * 一步的结果：bot 最后一行说了什么。
+ *
+ * `unknown` 单独一档而不是默认通过 —— 默认通过等于「没审就放行」，而默认打回会让一步没写结论的
+ * 轮次无限循环。到底算哪边由调用方定（v1：按通过，但留一条 warn）；这里只负责如实报。
+ */
+export interface StepConclusion {
+    readonly kind: 'pass' | 'reject' | 'unknown';
+    /** 打回原因（一条一行）；`pass` / `unknown` 恒为空 */
+    readonly reasons: readonly string[];
+}
+
+/**
+ * 读最后一行结论：`结论：通过` / `结论：打回（原因）`。
+ *
+ * 为什么只认**最后一行**：正文里出现「打回」二字不能算 —— 评审常会写「上一轮被打回的原因是…」，
+ * 那是叙述不是判决。老 flow 的驱动环也是这条判据（`services/flow-runner.ts` 头注），只是那边
+ * 只分通过/打回；这里多一档 unknown，让调用方显式处理「没说结论」。
+ */
+export function parseConclusion(text: string): StepConclusion {
+    const lines = text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
+    const last = lines.at(-1) ?? '';
+    const matched = /^结论\s*[：:]\s*(通过|打回)\s*(.*)$/.exec(last);
+    if (matched === null) return { kind: 'unknown', reasons: [] };
+    if (matched[1] === '通过') return { kind: 'pass', reasons: [] };
+    // 「打回（原因）」/「打回：原因」/「打回 原因」都认；括号去掉，多原因按换行与分号拆
+    const tail = matched[2].replace(/^[（(\s：:]+/, '').replace(/[)）\s]+$/, '');
+    const reasons = tail
+        .split(/\n|；|;/)
+        .map((item) => item.trim())
+        .filter((item) => item !== '');
+    return { kind: 'reject', reasons };
+}
+
+/** 推进结果（不直接写库：store 层把它 patch 进那一行） */
+export interface RunPatch {
+    readonly cursor: string | null;
+    readonly round: number;
+    readonly status: WorkflowRunStatus;
+}
+
+/**
+ * 按一步的结论推进游标 —— **这就是「有特殊规则的 room」全部规则**：
+ *
+ *   · 通过 → 下一步；没有下一步 = 整个工作流完成（`done`）；
+ *   · 打回 → 回上一步，轮次 +1（**不设上限**，用户定的）；
+ *   · 第一步就说打回 → 无处可退，留在原地并计一轮（让界面看得见「它在原地打转」）；
+ *   · `unknown` / 已完成 / 已中止 → 不动（调用方决定要不要重试或叫人）。
+ *
+ * 纯函数：同输入同输出，可单测、可重放。
+ */
+export function advanceRun(
+    run: Pick<WorkflowRun, 'steps' | 'cursor' | 'round' | 'status'>,
+    conclusion: StepConclusion,
+): RunPatch {
+    const stay: RunPatch = { cursor: run.cursor, round: run.round, status: run.status };
+    if (run.status !== 'running') return stay;
+    if (conclusion.kind === 'unknown') return stay;
+    if (conclusion.kind === 'reject') {
+        const back = previousStepOf(run);
+        return { cursor: back ?? run.cursor, round: run.round + 1, status: 'running' };
+    }
+    const next = nextStepOf(run);
+    return next === null
+        ? { cursor: run.cursor, round: run.round, status: 'done' }
+        : { cursor: next, round: run.round, status: 'running' };
 }
 
 /**

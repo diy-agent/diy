@@ -173,3 +173,29 @@ export {
     type UsageQuery,
     type UsageSummary,
 } from './usage';
+
+// ── 工作流（定义 / 实例 / 步骤即 bot / 推进规则）────────────────────────
+export {
+    advanceRun,
+    BUILTIN_TEMPLATE,
+    ensureStepBots,
+    listRuns as listWorkflowRunsFromDb,
+    listTemplates as listWorkflowTemplatesFromDb,
+    nextStepOf,
+    parseConclusion,
+    parseSteps,
+    previousStepOf,
+    runOf as workflowRunOfFromDb,
+    saveRun as saveWorkflowRunToDb,
+    saveTemplate as saveWorkflowTemplateToDb,
+    seedBuiltinTemplate,
+    templateOf as workflowTemplateOfFromDb,
+} from './workflow';
+export type {
+    RunPatch,
+    StepConclusion,
+    WorkflowRun,
+    WorkflowRunStatus,
+    WorkflowStep,
+    WorkflowTemplate,
+} from './workflow';
