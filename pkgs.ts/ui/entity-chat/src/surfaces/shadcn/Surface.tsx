@@ -436,6 +436,9 @@ function RunsView({
                                   })}
                         />
                     );
+                // 压缩结论卡：像 ask 卡一样是这一轮回复里的一个块（不是单独的时间线行）
+                if (block.kind === 'compact')
+                    return <CompactResultCard key={`c${index}`} notice={block.part.compact} />;
                 if (block.kind === 'text')
                     return <Markdown key={`t${index}`} text={block.text} onLinkClick={openLinkInNewWindow} />;
                 return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} roomId={roomId} />;

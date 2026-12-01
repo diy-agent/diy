@@ -42,7 +42,8 @@ export function compressTool(host: CompressHost | undefined): ToolSet[string] | 
             '先自己读全当前上下文、写好摘要，再把它作为 summary 参数传进来 —— 工具只落盘' +
             '（替换历史 / 记折叠账），不替你读历史、也不替你写摘要。' +
             '摘要要覆盖：结论 / 改动 / 待办 / 未决（没变的细节可省）。' +
-            '折叠从**下一轮**生效（本轮请求已按旧上下文发出），结果里会写清压了多少。',
+            '折叠从**下一轮**生效（本轮请求已按旧上下文发出），结果里会写清压了多少。' +
+            '**调用后这一轮就收尾**：正文回一句结果即可，不要再执行其他步骤（不要跑 git / 读文件 / 做任务）。',
         inputSchema: z.object({
             summary: z
                 .string()
@@ -71,7 +72,8 @@ export function compressTool(host: CompressHost | undefined): ToolSet[string] | 
             } else {
                 lines.push(`摘要没写成（${outcome.summaryError ?? '未知原因'}）：折叠已生效，沿用旧摘要。`);
             }
-            lines.push('折叠从下一轮生效；本轮照常收尾即可。');
+            // 「到此结束」必须写死：不写的话模型会把它当开工信号，顺手再跑一堆无关步骤
+            lines.push('折叠从下一轮生效。**压缩到此结束**：正文回一句结果就收尾，不要再执行任何其他步骤。');
             return lines.join('\n');
         },
     }) as ToolSet[string];

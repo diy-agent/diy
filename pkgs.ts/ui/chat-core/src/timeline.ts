@@ -124,7 +124,15 @@ export type TimelinePart =
           /** 过期（不是用户处置，是提问者已经继续工作了）：卡片要说出这件事 */
           expired?: boolean;
           reason?: string;
-      };
+      }
+    /**
+     * 压缩结论卡：**回复里的一个块**（像 ask 卡），不是时间线上单独一行（2026-12-01 用户口径）。
+     *
+     * 为什么嵌在回复里：压缩是这一轮里 bot 自己调工具完成的 —— 结论就发生在这一步；
+     * 单独成行会让它看起来像一条"系统广播"，与「这一轮干了什么」脱节。
+     * 找不到对应轮次（老数据 / 超出窗口）时退回独立 notice 条目（带 `compact` 字段）。
+     */
+    | { kind: 'compact'; compact: CompactNotice & { kind: 'result' } };
 
 export interface TimelineDelivery {
     botId: string;
@@ -319,6 +327,22 @@ export function buildTimeline(
                     anchor: item.order ?? item.seq,
                 });
                 continue;
+            }
+            // 压缩结论卡 → 嵌进它所属那一轮的回复里（像 ask 卡那样是一个块），不是单独一行。
+            // 匹配：同一轮 + 同一 bot（notice 自带的 botId）；多个段时取**最近**那段（结论就落在
+            // 刚跑完工具的那段里）。找不到（老数据 / 该轮不在窗口）才退回下面的独立条目。
+            if (item.data.compact?.kind === 'result') {
+                const botId = item.data.botId;
+                let target: TimelineEntry | undefined;
+                for (const candidate of replies.values()) {
+                    if (candidate.turnId !== item.turnId) continue;
+                    if (botId !== undefined && candidate.author?.id !== botId) continue;
+                    target = candidate;
+                }
+                if (target !== undefined) {
+                    target.parts.push({ kind: 'compact', compact: item.data.compact });
+                    continue;
+                }
             }
             const entry: TimelineEntry = {
                 key: item.id,
