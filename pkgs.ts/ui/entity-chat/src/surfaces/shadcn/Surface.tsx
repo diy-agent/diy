@@ -78,6 +78,7 @@ import { AskCard } from '../../components/AskCard';
 import { AuthorName } from '../../components/AuthorName';
 import { ScopeBadge } from '../../components/ScopeBadge';
 import { OriginTag } from '../../components/OriginTag';
+import { takeLocate } from '../../originLocate';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
@@ -636,6 +637,31 @@ const MessageList = React.memo(function MessageList({
     // 语义上锚点本来也该是「当前这一轮的起点」，历史回合没有资格当参考系。
     // 每条 bot 条目「重发这一轮」要发的那句话（往前最近一条人话）。
     // 一次算全表：retryTextOf 是 O(n)，逐条算就是 O(n²)，长会话里会卡输入。
+    // 跨房间跳转：到这边之后滚到来源那条（一次性；找不到就等渲染几帧再试）
+    React.useEffect(() => {
+        const itemId = takeLocate(roomId);
+        if (itemId === undefined) return;
+        const attempt = (tryCount: number): void => {
+            const key = entries.find((entry) => entry.itemIds?.includes(itemId))?.key;
+            const element =
+                key === undefined
+                    ? undefined
+                    : [...document.querySelectorAll<HTMLElement>(`[data-message-id="${key}"]`)].find(
+                          (candidate) => candidate.getClientRects().length > 0,
+                      );
+            if (element === undefined) {
+                if (tryCount < 6) window.setTimeout(() => attempt(tryCount + 1), 120);
+                return;
+            }
+            element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            element.classList.add('ring-2', 'ring-sky-400');
+            window.setTimeout(() => {
+                element.classList.remove('ring-2', 'ring-sky-400');
+            }, 1600);
+        };
+        attempt(0);
+    }, [roomId, entries]);
+
     const retryTexts = React.useMemo(() => {
         const map = new Map<string, string>();
         let lastUser: string | undefined;

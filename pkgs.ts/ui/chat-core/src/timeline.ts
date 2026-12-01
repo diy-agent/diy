@@ -173,6 +173,8 @@ export interface TimelineEntry {
      * 有它就在时间线上挂一个「来自 X」的标签，点一下跳过去。
      */
     origin?: { roomId: string; name?: string; itemId?: string };
+    /** 这一条由哪些 item 组成（跨房间定位靠它把来源 itemId 映射到某条时间线） */
+    itemIds?: string[];
     /**
      * 仅 user 条目：这条消息带的附件（图 / 文件 / 目录引用）。
      * 形状归 protocol（`Item.chat.data.attachments`），这里只是把它带出来给界面画。
@@ -365,6 +367,7 @@ export function buildTimeline(
                 deliveries: chipsOf(deliveries, bots, item.id),
                 visibility: visibilityOf(item),
                 ...(item.origin === undefined ? {} : { origin: item.origin }),
+                itemIds: [item.id],
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
                     : {}),
@@ -393,6 +396,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 ...(item.origin === undefined ? {} : { origin: item.origin }),
+                itemIds: [],
                 ...(seg === 0 ? {} : { segment: seg }),
                 // 位置 = 首次出现的时刻。之后追加的条目**不改**它：这就是"位置定了就定了"。
                 at: item.at,
@@ -407,6 +411,8 @@ export function buildTimeline(
             entries.push(entry);
         }
         botSeen.add(item.turnId);
+        // 这条 item 属于这条回复：跨房间跳转要靠它把「来源条目 id」反查回这条时间线
+        entry.itemIds?.push(item.id);
         if (item.type === 'error') {
             // 这个 bot 自己的运行失败（`run.failed`）：属于这条回复，按时间顺序插进去。
             // 不这么做的话它只能排在整条回复**之后** —— 而失败之后同一轮里还可能再跑一次，
