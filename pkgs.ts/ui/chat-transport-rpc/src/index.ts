@@ -485,6 +485,23 @@ export class RpcChatClient implements ChatClient {
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
     };
 
+    /**
+     * 工作流（2026-12-01）：从目标启动一次运行 / 查实例。
+     *
+     * 只有 `start` 是人点的；推进由服务端 `turn.end` 自动触发 —— 所以这里**没有** step/next 之类的手推口。
+     */
+    readonly workflow = {
+        start: (input: { taskId: string; goalId: string; templateId?: string }): Promise<{
+            roomId: string;
+            runId: string;
+            stepId: string;
+            botId: string;
+        }> => this.call('workflow.start', input),
+        list: (taskId: string): Promise<{ runs: unknown[] }> => this.call('workflow.list', { taskId }),
+        status: (runId: string): Promise<unknown> => this.call('workflow.status', { runId }),
+        templates: (): Promise<{ rows: unknown[] }> => this.call('workflow.templates', {}),
+    };
+
     readonly links = {
         list: (id: string): Promise<{ out: unknown[]; in: unknown[] }> => this.call('links.list', { id }),
         add: (id: string, to: string, kind: string): Promise<unknown> => this.call('links.add', { id, to, kind }),

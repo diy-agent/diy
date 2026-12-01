@@ -98,7 +98,7 @@ import { RetryButton } from '../../components/RetryButton';
 import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
 import { useMentionCandidates } from '../../mentions';
-import { actions, conversationOf, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
+import { actions, conversationOf, diy2, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 
 const TOOL_STATUS = { running: 'running', ok: 'ok', error: 'error' } as const;
@@ -1062,6 +1062,63 @@ function Composer({
     );
 }
 
+/**
+ * 「▶ 跑工作流」入口（2026-12-01）：只在任务房里出现，且账本里至少一个目标。
+ *
+ * v1 直接取第一个顶层目标（用户口径：只关注当前目标、不做排队与并行）——
+ * 需要选哪个目标时再改成选择器，现在多一个弹窗只是多一步。
+ */
+function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | null {
+    const rooms = useRooms();
+    const room = rooms.find((item) => item.id === roomId);
+    const [goal, setGoal] = React.useState<{ id: string; title: string } | null>(null);
+    const [busy, setBusy] = React.useState(false);
+    const [note, setNote] = React.useState('');
+
+    React.useEffect(() => {
+        if (room?.type !== 'task') return;
+        let alive = true;
+        void diy2.units
+            .list(roomId)
+            .then((board) => {
+                if (!alive) return;
+                const first = board.rows.find((row) => row.parent === null);
+                setGoal(first === undefined ? null : { id: first.id, title: first.title });
+            })
+            .catch(() => undefined);
+        return () => {
+            alive = false;
+        };
+    }, [roomId, room?.type]);
+
+    if (room?.type !== 'task' || goal === null) return null;
+    return (
+        <div className="flex items-center gap-2 px-6 pt-2 text-xs">
+            <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                    setBusy(true);
+                    void diy2.workflow
+                        .start({ taskId: roomId, goalId: goal.id })
+                        .then((res) => {
+                            setNote(`已启动 → 工作流 room ${res.roomId}（刷新侧栏可见）`);
+                            setTimeout(() => window.location.reload(), 900);
+                        })
+                        .catch((error: unknown) => {
+                            setNote(error instanceof Error ? error.message : String(error));
+                        })
+                        .finally(() => setBusy(false));
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 hover:bg-accent disabled:opacity-50"
+            >
+                ▶ 跑工作流：{goal.title}
+            </button>
+            {note !== '' && <span className="text-muted-foreground">{note}</span>}
+        </div>
+    );
+}
+
 export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; composerExtras?: React.ReactNode }) {
     const shell = useStore();
     // 这个房间自己的排队数（`queued` / `delivering`）。聊天窗口是**事实的来源**：
@@ -1107,6 +1164,7 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
             )}
+            <StartWorkflowBar roomId={targetId} />
             {/* 顶部常驻：描述的是「更早」，不跟消息一起滚走 —— 也免得干扰“滑到顶补一窗”的边界 */}
             <div className="px-6 pt-2">
                 {/*
