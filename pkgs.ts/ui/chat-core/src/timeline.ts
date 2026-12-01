@@ -150,6 +150,13 @@ export interface TimelineEntry {
      * 压缩那种需要「来源徽标 + 粘住 bot 回复」的形态就没有落点。
      */
     noticeKind?: string;
+    /**
+     * 仅 notice：条目的状态（`pending` = 正在进行，`done` / `failed` = 已收口）。
+     *
+     * 为什么要带出来：系统事件有两种时序 —— 「已发生」（一条落定）和「正在进行 → 有结果」
+     * （同一条推进两态）。压缩属于后者：点下去就要显示「正在压缩」，完成原地变结果。
+     */
+    itemStatus?: 'pending' | 'streaming' | 'done' | 'failed';
     turnId: string;
     author?: Author;
     parts: TimelinePart[];
@@ -332,6 +339,7 @@ export function buildTimeline(
                 visibility: visibilityOf(item),
                 at: item.at,
                 noticeKind: item.data.kind,
+                itemStatus: item.status,
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
             };
             anchors.set(entry.key, item.order ?? item.seq);

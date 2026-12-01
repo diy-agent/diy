@@ -182,6 +182,13 @@ export class RoomActor {
      * 算边界，后完成的那次把前一次的结果覆盖回去。
      */
     private readonly compacting = new Map<string, { botId: string; controller: AbortController }>();
+    /**
+     * 「已经落了 pending 卡、还没收尾」的压缩（compactId → item id）。
+     *
+     * 与上面 `compacting` 的区别：那个管**控制**（取消用 AbortController），这个管**展示**
+     * （完成时把同一条 item 原地改成结果，而不是再落一条）。
+     */
+    private readonly compactionItems = new Map<string, string>();
     /** 展示顺序（跨 bot 稳定） */
     private order = 0;
     /** 回合号 */
@@ -1412,15 +1419,42 @@ export class RoomActor {
                 this.publishConclusion(bot, event.result);
                 return;
             }
-            case 'compact.progress':
-                // 手动压缩的进度：直接转手给客户端（UI 靠它做「摘要中…」的即时反馈）
+            case 'compact.progress': {
+                // 手动压缩的进度：转手给客户端（UI 靠它做「摘要中…」的即时反馈）
                 this.deps.emit({ kind: 'compact', compact: event.compact });
+                const progress = event.compact;
+                if (progress.state === 'running') {
+                    // **点下去就落一条 pending**：用户要的是「立刻看见准备压缩」，
+                    // 而不是等十几秒后出现一条结果。完成时原地改状态（见 settleCompactionNotice）。
+                    const item = this.appendCompactionItem(bot, {
+                        at: progress.startedAt,
+                        turnId: `compact-${progress.compactId}`,
+                        status: 'pending',
+                        text: `${progress.botName ?? bot.name} 正在压缩上下文…`,
+                        detail: `压缩前 ${String(progress.before.entries)} 条 / ${String(progress.before.chars)} 字符`,
+                    });
+                    this.compactionItems.set(progress.compactId, item.id);
+                }
+                if (progress.state === 'failed' || progress.state === 'cancelled') {
+                    const id = this.compactionItems.get(progress.compactId);
+                    if (id !== undefined) {
+                        this.deps.store.updateItem(this.id, id, {
+                            status: 'failed',
+                            data: {
+                                text: `${progress.botName ?? bot.name} 压缩失败：${progress.error ?? progress.state}`,
+                            },
+                        });
+                        this.compactionItems.delete(progress.compactId);
+                    }
+                }
                 return;
+            }
             case 'compact':
                 this.deps.onCompact?.(bot, event.event);
-                // 落一条 notice：压缩是「悄悄发生」的，不落就只有状态栏一闪
-                // （notice 不进 bot 上下文 —— `toMessage()` 对它返回 null）
-                this.appendCompactionNotice(bot, event.event);
+                // 手动压缩：点下去时已经落了一条 pending 卡（见 compact.progress），
+                // 这里**原地改成结果**；自动压缩没有 pending 卡，补落一条 done。
+                // notice 不进 bot 上下文（`toMessage()` 返回 null），`scope:'ui'` 也是这个意思。
+                this.settleCompactionNotice(bot, event.event);
                 return;
             case 'error':
                 this.deps.emit({ kind: 'error', message: event.message });
@@ -1434,20 +1468,47 @@ export class RoomActor {
      * 形状照抄上面的「上一轮没跑完」：轮级事实、不带 author（UI 据此让它独立成条）、
      * 归属记在 `data.botId`（turnId 是房间级的，@all 时认不出是谁）。
      */
-    private appendCompactionNotice(bot: Bot, event: CompactEvent): void {
+    private appendCompactionItem(
+        bot: Bot,
+        input: { at: number; turnId: string; status: Item['status']; text: string; detail?: string },
+    ): Item {
         const order = this.nextOrder();
         const notice: Item = {
-            id: `n-${event.at.toString(36)}-${order}`,
+            id: `n-${input.at.toString(36)}-${order}`,
             seq: this.deps.store.seqOf(this.id) + 1,
             order,
-            turn: event.turn,
-            turnId: event.turnId,
-            at: event.at,
-            status: 'done',
+            turnId: input.turnId,
+            at: input.at,
+            status: input.status,
             type: 'notice',
-            data: { text: compactionNoticeText(bot.name, event), kind: 'compaction', botId: bot.id },
+            // `ui`：只给人看（notice 本来就不进 bot 上下文，这个字段把意图写实）
+            scope: 'ui',
+            source: { kind: 'bot', botId: bot.id, label: bot.name },
+            data: {
+                text: input.text,
+                kind: 'compaction',
+                botId: bot.id,
+                ...(input.detail === undefined ? {} : { detail: input.detail }),
+            },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        const saved = this.deps.store.appendItem(this.id, notice);
+        this.deps.emit({ kind: 'item', item: saved });
+        return saved;
+    }
+
+    /** 压缩完成：有 pending 卡就原地改，没有（自动压缩）就补一条 done */
+    private settleCompactionNotice(bot: Bot, event: CompactEvent): void {
+        const text = compactionNoticeText(bot.name, event);
+        const id = this.compactionItems.get(`c-${String(event.at.toString(36))}`);
+        // compactId 里的时间戳不一定等于 event.at，按「本房间最近一条 pending」兜底
+        const pendingId = [...this.compactionItems.values()].at(-1);
+        const target = id ?? pendingId;
+        if (target !== undefined) {
+            this.deps.store.updateItem(this.id, target, { status: 'done', data: { text } });
+            for (const [key, value] of this.compactionItems) if (value === target) this.compactionItems.delete(key);
+            return;
+        }
+        this.appendCompactionItem(bot, { at: event.at, turnId: event.turnId, status: 'done', text });
     }
 
     /**

@@ -14,6 +14,7 @@ export function SystemNotice({
     title,
     detail,
     summary,
+    status,
 }: {
     /** 来源徽标：`system · compaction` / `system · job` */
     source: string;
@@ -26,15 +27,28 @@ export function SystemNotice({
      * CompactCutBar 里能看，等于「压缩消息」和「它压成了什么」分在两处。
      */
     summary?: string | undefined;
+    /** 条目状态：pending/streaming = 正在进行（转圈），failed = 失败（红边） */
+    status?: 'pending' | 'streaming' | 'done' | 'failed' | undefined;
 }): React.ReactElement {
+    const running = status === 'pending' || status === 'streaming';
+    const failed = status === 'failed';
     return (
         <div className="my-2">
-            <div className="overflow-hidden rounded-lg border border-border bg-muted/40">
+            <div
+                className={`overflow-hidden rounded-lg border bg-muted/40 ${
+                    failed ? 'border-destructive/50' : 'border-border'
+                }`}
+            >
                 <div className="flex items-center gap-2 px-3 py-2">
                     <span className="shrink-0 rounded-full bg-background px-2 py-0.5 text-xs text-muted-foreground">
                         {source}
                     </span>
-                    <span className="min-w-0 flex-1 text-sm text-foreground">{title}</span>
+                    {running && (
+                        <span className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-foreground" />
+                    )}
+                    <span className={`min-w-0 flex-1 text-sm ${failed ? 'text-destructive' : 'text-foreground'}`}>
+                        {title}
+                    </span>
                 </div>
                 {detail !== undefined && detail !== '' && (
                     <div className="px-3 pb-2 text-xs text-muted-foreground">{detail}</div>

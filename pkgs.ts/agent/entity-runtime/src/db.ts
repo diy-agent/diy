@@ -464,6 +464,19 @@ export interface Store {
     deleteBotProfile(roleId: string): void;
     appendItem(roomId: string, item: Item): Item;
     /**
+     * 原地改一条 item（只改 `status` / `data` 这类「同一条事实的推进」）。
+     *
+     * 为什么要它（2026-12-01）：系统事件有两种时序 —— 「已经发生」（一条落定，比如 job 收口）
+     * 和「正在发生 → 有结果」（同一条推进两态，比如压缩：点了要立刻看得见、完成要原地变结果）。
+     * 后者若落成两条消息，时间线上会出现两个气泡；而 `ItemStatus` 本来就是为此准备的
+     * （pending / streaming / done / failed）。
+     */
+    updateItem(
+        roomId: string,
+        itemId: string,
+        patch: { status?: Item['status']; data?: Record<string, unknown> },
+    ): Item | undefined;
+    /**
      * 这个房的产物清单（新→旧）。
      *
      * `unitId` 给了就返回「挂在它名下的 + 房间级的（`unit_id = ''`）」—— 房间级那些是
@@ -2097,6 +2110,23 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 // 忽略：产物是附加信息，失败静默（下次同一条地址还会被再认一次）
             }
             return saved;
+        },
+        updateItem(roomId, itemId, patch) {
+            // item.id 在 JSON 里（entity_items 没有 id 列）—— 用 json_extract 定位
+            const row = db
+                .prepare("SELECT rowid AS rid, item FROM entity_items WHERE entity_id = ? AND json_extract(item,'$.id') = ?")
+                .get(roomId, itemId) as { rid: number; item: string } | undefined;
+            if (row === undefined) return undefined;
+            const current = JSON.parse(row.item) as Item & { data?: Record<string, unknown> };
+            const next: Item = {
+                ...current,
+                ...(patch.status === undefined ? {} : { status: patch.status }),
+                ...(patch.data === undefined
+                    ? {}
+                    : { data: { ...(current.data ?? {}), ...patch.data } }),
+            } as Item;
+            db.prepare('UPDATE entity_items SET item = ? WHERE rowid = ?').run(JSON.stringify(next), row.rid);
+            return next;
         },
         listArtifacts(roomId: string, unitId?: string): Artifact[] {
             return listArtifactsFromDb(db, { entityId: roomId, ...(unitId === undefined ? {} : { unitId }) });

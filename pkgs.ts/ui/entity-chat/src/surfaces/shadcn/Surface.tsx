@@ -467,6 +467,7 @@ function EntryView({
                 <SystemNotice
                     source="system · compaction"
                     title={text}
+                    status={entry.itemStatus}
                     summary={
                         (useStore().sessions[roomId] ?? []).find((session) => session.stats.summary !== undefined)
                             ?.stats.summary
