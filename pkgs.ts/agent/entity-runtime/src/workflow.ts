@@ -316,7 +316,13 @@ export function buildStepPrompt(input: {
         for (const reason of rejected) parts.push(`- ${reason}`);
         parts.push('先逐条修完，再写结论。');
     }
-    parts.push('', '最后一行必须是下面之一：', '  结论：通过', '  结论：打回（原因，一条一行）');
+    parts.push(
+        '',
+        '**完成这一步时，必须调用 `submit_step_result` 工具**（这是唯一合法的结束方式，不要用正文写结论）：',
+        '  · verdict=pass：这一步做完了，交给下一步；',
+        '  · verdict=reject：没通过，打回上一步（reason 必须写清哪里不对）。',
+        '没有调用这个工具 = 这一轮不算完成，工作流会停下等人。',
+    );
     return parts.join('\n');
 }
 

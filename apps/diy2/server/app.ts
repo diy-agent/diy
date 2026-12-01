@@ -384,6 +384,14 @@ function actorOf(spec: Room): RoomActor {
             },
             budget: config.compact,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
+            // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
+            stepReport: (input) => {
+                void workflowOf()
+                    .onStepReport(input)
+                    .catch((error: unknown) => {
+                        console.error(`[workflow] 结构化结局处理失败：${error instanceof Error ? error.message : String(error)}`);
+                    });
+            },
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂

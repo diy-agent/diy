@@ -11,7 +11,14 @@
 //   · 每个步骤 bot 一条自己的 session（`bots` 表 1:1 约束），上下文不串味。
 
 import type { Room, RoomActor, RoomMember, Store } from '@diy-agent/entity-runtime';
-import { buildStepPrompt, goalFactsOf, runPosition, startRun, submitStepResult } from '@diy-agent/entity-runtime';
+import {
+    buildStepPrompt,
+    goalFactsOf,
+    runPosition,
+    startRun,
+    submitStepResult,
+    type StepAction,
+} from '@diy-agent/entity-runtime';
 
 /** 宿主给 workflow 的最小依赖（都来自 app.ts 的现成能力） */
 export interface WorkflowHostDeps {
@@ -64,6 +71,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
         }
         return rows;
     }
+
+    /** 哪个房间的当前步 bot 已经用工具交了结局（turn 收尾时清） */
+    const reported = new Map<string, string>();
 
     return {
         /**
@@ -145,6 +155,54 @@ export function workflowHost(deps: WorkflowHostDeps) {
          * `turn.end` 只带 botId，正文自己从库里取（该 bot 在这个房间的最后一条 chat）——
          * 不依赖调用方传正文，避免「事件和正文对不上」这种时序坑。
          */
+        /**
+         * 一步的结构化结局（`submit_step_result` 工具的调用）—— 引擎的唯一推进入口。
+         *
+         * 2026-12-01 用户裁决：一步的结局是**工具参数**，不是正文里的一句话。
+         * 宿主不再解析文本、也不再替步骤 bot "@ 下一位"：工具一到，这里直接推进。
+         */
+        async onStepReport(input: {
+            roomId: string;
+            botId: string;
+            verdict: 'pass' | 'reject';
+            reason: string;
+        }): Promise<void> {
+            const run = store.workflowRunByRoom(input.roomId);
+            if (run === undefined || run.status !== 'running') return;
+            const stepId = run.cursor;
+            if (stepId === null) return;
+            if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot：不算数
+            reported.set(input.roomId, input.botId);
+            const action = submitStepResult(store, {
+                runId: run.id,
+                verdict: input.verdict,
+                reason: input.reason,
+            });
+            await this.applyAction(input.roomId, action);
+        },
+
+        /** 推进后的统一收尾：写回 room.data + 按动作发下一句 / 收工 / 卡住 */
+        async applyAction(roomId: string, action: StepAction): Promise<void> {
+            const after = store.workflowRunByRoom(roomId);
+            if (after !== undefined) {
+                deps.updateRoomData(roomId, {
+                    steps: after.steps.map((step) => step.id),
+                    cursor: after.cursor,
+                    round: after.round,
+                    status: after.status,
+                });
+            }
+            if (action.kind === 'send') {
+                await deps.sayAsBot(roomId, action.botId, action.prompt);
+                return;
+            }
+            if (action.kind === 'done') {
+                await deps.saySystem(roomId, '工作流完成：所有步骤都过了。');
+                return;
+            }
+            await deps.saySystem(roomId, `工作流停住了：${action.reason}`);
+        },
+
         async onTurnEnd(input: { roomId: string; botId: string; turnId: string; reasonType: string }): Promise<void> {
             const run = store.workflowRunByRoom(input.roomId);
             if (run === undefined) return;
@@ -152,6 +210,12 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const stepId = run.cursor;
             if (stepId === null) return;
             if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot（例如人插话触发的轮）
+
+            // 这一轮已经用 `submit_step_result` 交了结局 → 引擎已推进，这里不再看正文
+            if (reported.get(input.roomId) === input.botId) {
+                reported.delete(input.roomId);
+                return;
+            }
 
             /** 停在原地等人：写回状态 + 在 room 里说清原因（不静默） */
             const pause = async (reason: string): Promise<void> => {
@@ -179,46 +243,13 @@ export function workflowHost(deps: WorkflowHostDeps) {
             };
 
             // 这一轮没正常收尾（模型没配 / 报错 / 卡死）：**不能把「没产出」当成结论**。
-            // 实测教训（2026-12-01）：不判 reason 的话，会拿我们刚发出去的提示词当结论，
-            // 读出最后一行「结论：打回（原因，一条一行）」→ 判打回 → 回 dev → 再发 → 无限循环。
             if (input.reasonType !== 'completed') {
                 await pause(`这一轮没有正常结束（${input.reasonType}）—— 检查模型配置或看看这轮报了什么`);
                 return;
             }
 
-            // 只认**这一轮**里这个 bot 说的话：提示词是我们以 bot 身份发的，它的 turnId 是上一轮，
-            // 所以按 turnId 过滤就不会把提示词当结论。
-            const items = store.lastItemsOf(input.roomId, 200);
-            const last = [...items]
-                .reverse()
-                .find(
-                    (item) =>
-                        item.type === 'chat' && item.author?.id === input.botId && item.turnId === input.turnId,
-                );
-            if (last === undefined || last.type !== 'chat') {
-                await pause(`这一轮没有产出（没看到 ${input.botId} 的回复）`);
-                return;
-            }
-
-            const action = submitStepResult(store, { runId: run.id, text: last.data.text });
-            const after = store.workflowRunOf(run.id);
-            if (after !== undefined) {
-                deps.updateRoomData(input.roomId, {
-                    steps: after.steps.map((step) => step.id),
-                    cursor: after.cursor,
-                    round: after.round,
-                    status: after.status,
-                });
-            }
-            if (action.kind === 'send') {
-                await deps.sayAsBot(input.roomId, action.botId, action.prompt);
-                return;
-            }
-            if (action.kind === 'done') {
-                await deps.saySystem(input.roomId, '工作流完成：所有步骤都过了。');
-                return;
-            }
-            await deps.saySystem(input.roomId, `工作流停住了：${action.reason}`);
+            // 正常收尾但没调用 submit_step_result：这一步不算完成（2026-12-01 起唯一出口是工具）
+            await pause(`这一轮没有调用 submit_step_result（没有结构化结论）—— 停下等人看一眼`);
         },
 
         /**

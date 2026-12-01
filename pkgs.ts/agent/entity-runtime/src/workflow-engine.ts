@@ -114,7 +114,7 @@ export function startRun(
  */
 export function submitStepResult(
     store: Store,
-    input: { runId: string; text: string },
+    input: { runId: string; text?: string; verdict?: 'pass' | 'reject'; reason?: string },
 ): StepAction {
     const run = store.workflowRunOf(input.runId);
     if (run === undefined) return { kind: 'stuck', runId: input.runId, reason: '实例不存在' };
@@ -126,7 +126,20 @@ export function submitStepResult(
     const index = run.steps.findIndex((step) => step.id === stepId);
     if (index < 0) return { kind: 'stuck', runId: run.id, reason: `游标指向不存在的步骤：${stepId}` };
 
-    const conclusion = parseConclusion(input.text);
+    // 结构化优先（2026-12-01 用户裁决：一步的结局是工具参数，不是正文）：
+    // 有 verdict 就用它；没有才退回解析文本（兼容旧调用方 / 测试）。
+    const conclusion: StepConclusion =
+        input.verdict === undefined
+            ? parseConclusion(input.text ?? '')
+            : input.verdict === 'pass'
+              ? { kind: 'pass', reasons: [] }
+              : {
+                    kind: 'reject',
+                    reasons: (input.reason ?? '')
+                        .split(/\n|；|;/)
+                        .map((item) => item.trim())
+                        .filter((item) => item !== ''),
+                };
     if (conclusion.kind === 'unknown') {
         return {
             kind: 'stuck',

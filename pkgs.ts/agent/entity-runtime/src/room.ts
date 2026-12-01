@@ -36,6 +36,7 @@ import type { AttachmentReader } from './session-images';
 import { createRoomContext } from './system-context';
 import type { WorktreeFact } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
+import { stepResultTool } from './tools/step-result';
 import { buildRoomTools, type AdoptImage, type RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from './units';
@@ -152,6 +153,12 @@ export interface RoomActorDeps {
     readAttachment?: AttachmentReader;
     /** 覆盖「这个模型收不收图」的判据（缺省查模型目录的能力位；测试注入常量） */
     acceptsImages?: (modelKey: string) => boolean;
+    /**
+     * 工作流步骤的结构化出口（`submit_step_result`）：
+     * 只有 workflow 房间、且房间声明了它，当前步骤的 bot 才会多这一个工具。
+     * 不传 = 普通房间（没有工作流这一步）。
+     */
+    stepReport?: (input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }) => Promise<void> | void;
 }
 
 /**
@@ -1075,6 +1082,19 @@ export class RoomActor {
                       })(),
                       ...(this.adoptImage === undefined ? {} : { adoptImage: this.adoptImage }),
                   });
+        // 工作流房间：当前步骤的 bot 多一个结构化出口 —— 一步的结局是**工具参数**，不是正文。
+        if (tools !== undefined && this.deps.spec.type === 'workflow' && this.deps.stepReport !== undefined) {
+            const report = this.deps.stepReport;
+            const data = this.deps.spec.data;
+            const currentStep = typeof data['cursor'] === 'string' ? data['cursor'] : '';
+            const stepBots = (data['stepBots'] ?? {}) as Record<string, string>;
+            tools.submit_step_result = stepResultTool({
+                roomId: this.id,
+                botId,
+                isCurrent: (candidate: string) => stepBots[currentStep] === candidate,
+                onResult: (input) => report(input),
+            });
+        }
         return tools;
     }
 
