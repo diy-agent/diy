@@ -77,6 +77,7 @@ import {
 import { AskCard } from '../../components/AskCard';
 import { AuthorName } from '../../components/AuthorName';
 import { ScopeBadge } from '../../components/ScopeBadge';
+import { OriginTag } from '../../components/OriginTag';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
@@ -663,6 +664,8 @@ const MessageList = React.memo(function MessageList({
                 <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
                     {/* data-message-id：账本条目上的「来自哪句话」靠它滚过来（见 askJump.ts::jumpToMessage） */}
                     <div data-message-id={entry.key}>
+                        {/* 跨房间消息：标明来源房间并可跳过去（`post_room`） */}
+                        {entry.origin !== undefined && <OriginTag origin={entry.origin} />}
                         <EntryView
                             entry={entry}
                             roomId={roomId}
