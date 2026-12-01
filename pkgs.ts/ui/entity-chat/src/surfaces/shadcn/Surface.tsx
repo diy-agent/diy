@@ -1070,13 +1070,14 @@ function Composer({
  * 需要选哪个目标时再改成选择器，现在多一个弹窗只是多一步。
  */
 function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | null {
+    const rooms = useRooms();
+    const room = rooms.find((item) => item.id === roomId);
     const [goal, setGoal] = React.useState<{ id: string; title: string } | null>(null);
     const [busy, setBusy] = React.useState(false);
     const [note, setNote] = React.useState('');
     const [loadError, setLoadError] = React.useState('');
 
-    // 不靠 room.type 判断房源：只要能拿到目标就显示（工作流 room 里 units.list 返回空 → 自然不显示）。
-    // 用 type 判会多一个失败面：rooms 还没拉回来 / 类型字符串不一致时，按钮直接消失且没提示。
+    // 只在任务房显示：工作流房已经有控制 view，再挂一个「跑工作流」既重复又误导。
     React.useEffect(() => {
         let alive = true;
         void diy2.units
@@ -1092,8 +1093,9 @@ function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | n
         return () => {
             alive = false;
         };
-    }, [roomId]);
+    }, [roomId, room?.type]);
 
+    if (room !== undefined && room.type !== 'task') return null;
     if (loadError !== '') {
         return (
             <div className="px-6 pt-2 text-xs text-destructive">工作流入口读失败：{loadError}</div>
@@ -1209,7 +1211,7 @@ function WorkflowPanel({ roomId, items }: { roomId: string; items: Item[] }): Re
                     )}
                 </span>
             </div>
-            <ol className="mt-2 max-h-56 space-y-2 overflow-auto pr-1">
+            <ol className="mt-2 max-h-56 list-none space-y-2 overflow-auto pl-0 pr-1">
                 {events.map((event, index) => {
                     const prev = events[index - 1];
                     const bounced = prev !== undefined && prev.conclusion.includes('打回');
