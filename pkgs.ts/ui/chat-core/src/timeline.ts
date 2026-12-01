@@ -151,6 +151,13 @@ export interface TimelineEntry {
      */
     noticeKind?: string;
     /**
+     * 仅 notice：一行补充说明（指令原文、范围、失败原因…）。
+     *
+     * 为什么单列：`text` 是卡片标题（一句话），细节放这里。
+     * 之前只有 text，于是「压缩要 bot 做什么」这种关键信息在界面上根本不存在。
+     */
+    noticeDetail?: string;
+    /**
      * 仅 notice：条目的状态（`pending` = 正在进行，`done` / `failed` = 已收口）。
      *
      * 为什么要带出来：系统事件有两种时序 —— 「已发生」（一条落定）和「正在进行 → 有结果」
@@ -339,6 +346,9 @@ export function buildTimeline(
                 visibility: visibilityOf(item),
                 at: item.at,
                 noticeKind: item.data.kind,
+                ...((item.data as { detail?: string }).detail === undefined
+                    ? {}
+                    : { noticeDetail: (item.data as { detail?: string }).detail }),
                 itemStatus: item.status,
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
             };

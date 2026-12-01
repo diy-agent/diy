@@ -467,11 +467,8 @@ function EntryView({
                 <SystemNotice
                     source="system · compaction"
                     title={text}
+                    detail={entry.noticeDetail}
                     status={entry.itemStatus}
-                    summary={
-                        (useStore().sessions[roomId] ?? []).find((session) => session.stats.summary !== undefined)
-                            ?.stats.summary
-                    }
                 />
             );
         }
