@@ -169,6 +169,11 @@ export interface TimelineEntry {
      */
     visibility: { scope: EventScope; members: readonly string[] };
     /**
+     * 从**别的房间**转过来的消息（`post_room`）：来源房间 + 名字。
+     * 有它就在时间线上挂一个「来自 X」的标签，点一下跳过去。
+     */
+    origin?: { roomId: string; name?: string; itemId?: string };
+    /**
      * 仅 user 条目：这条消息带的附件（图 / 文件 / 目录引用）。
      * 形状归 protocol（`Item.chat.data.attachments`），这里只是把它带出来给界面画。
      */
@@ -359,6 +364,7 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: chipsOf(deliveries, bots, item.id),
                 visibility: visibilityOf(item),
+                ...(item.origin === undefined ? {} : { origin: item.origin }),
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
                     : {}),
@@ -386,6 +392,7 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: [],
                 visibility: visibilityOf(item),
+                ...(item.origin === undefined ? {} : { origin: item.origin }),
                 ...(seg === 0 ? {} : { segment: seg }),
                 // 位置 = 首次出现的时刻。之后追加的条目**不改**它：这就是"位置定了就定了"。
                 at: item.at,
