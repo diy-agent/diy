@@ -8,7 +8,7 @@
 // 浏览器侧已经没有任何 REST（只留 `/api/info` 探活），所以这里走 `/rpc` 的 WS。
 
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -280,5 +280,27 @@ describe('diy2.models.config', () => {
     it('服务端的错原样传到调用方（配错 / 未知 provider 都不静默）', async () => {
         await expect(save('removeAccount', { providerId: 'acme', name: 'nobody' })).rejects.toThrow(/没有账号/);
         await expect(save('saveAccount', { providerId: 'nope', name: 'x', value: 'y' })).rejects.toThrow(/没有 provider/);
+    });
+
+    it('全新数据根（没有 model.yaml）：配置页自己就能配出来 —— 发布产物不依赖仓库脚本', async () => {
+        // 硬边界：`scripts/` 不随包发，用户唯一的出路必须在应用内能走完。
+        // 以前横幅让人「仓根跑 ./scripts/seed-run-home.sh」—— 对发布版是死路，这里把正确形状钉住。
+        rmSync(join(home, 'model.yaml'), { force: true });
+        rmSync(join(home, 'providers.custom.yaml'), { force: true });
+        expect(existsSync(join(home, 'model.yaml'))).toBe(false);
+
+        // ① 接一家 provider（落到 providers.custom.yaml）
+        await save('saveProvider', { providerId: 'solo', spec: { api: 'https://solo.example/v1' } });
+        // ② 填 key（落到 model.yaml —— 此前文件不存在，要自己建出来）
+        await save('saveAccount', { providerId: 'solo', name: 'main', value: 'sk-solo-0001' });
+        // ③ 设默认模型
+        const done = await save<ConfigSnapshot>('saveDefaultModel', { modelKey: 'main@solo/solo-1' });
+
+        expect(existsSync(join(home, 'model.yaml'))).toBe(true);
+        expect(done.modelConfigPath).toBe(join(home, 'model.yaml'));
+        expect(done.defaultModelKey).toBe('main@solo/solo-1');
+        const solo = done.providers.find((provider) => provider.id === 'solo')!;
+        expect(solo.kind).toBe('custom');
+        expect(solo.accounts.map((account) => [account.name, account.configured])).toEqual([['main', true]]);
     });
 });
