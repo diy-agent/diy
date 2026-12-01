@@ -273,6 +273,22 @@ export const journalApi = RpcSchema.group({
 });
 
 /**
+ * 工作流（2026-12-01）：从目标启动一次运行、查实例与当前位置。
+ *
+ * 只有三个口：启动（从目标出发，宿主建 room 并发出第一句）、列表（导航子节点用）、
+ * 当前状态（界面顶部顺序条用）。类结论/推进不在这里开口 —— 它由 `turn.end` 自动触发，
+ * 人不需要也不应该手动推一步。
+ */
+export const workflowApi = RpcSchema.group({
+    children: {
+        start: RpcSchema.unary({ input: { taskId: Id, goalId: Id, templateId: Id.optional() }, output: Any }),
+        list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
+        status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        templates: RpcSchema.unary({ input: {}, output: Any }),
+    },
+});
+
+/**
  * 任务的需求账本树（要做成哪些东西）。**只读**：writer 只有 agent 的 `unit_*` 工具，
  * 界面是旁观窗口。
  */
@@ -553,6 +569,7 @@ export const diy2Api = RpcSchema.group({
         models: modelsApi,
         usage: usageApi,
         units: unitsApi,
+        workflow: workflowApi,
         links: linksApi,
         jobs: jobsApi,
         attachment: attachmentApi,

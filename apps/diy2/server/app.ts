@@ -23,6 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
+import { workflowHost } from './workflow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
@@ -367,6 +368,14 @@ function actorOf(spec: Room): RoomActor {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
+                // 工作流：某个步骤 bot 的轮结束了 → 判结论、发下一句（自动接力的唯一钩子）
+                if (event.kind === 'turn.end') {
+                    void workflowOf()
+                        .onTurnEnd({ roomId: spec.id, botId: event.botId })
+                        .catch((error: unknown) => {
+                            console.error(`[workflow] 推进失败：${error instanceof Error ? error.message : String(error)}`);
+                        });
+                }
             },
             budget: config.compact,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
@@ -421,6 +430,46 @@ function actorOf(spec: Room): RoomActor {
         adoptDerived(spec);
     }
     return actor;
+}
+
+/**
+ * 工作流宿主（懒创建）：`store` 要到 createApp 里才赋值，模块级直接建会拿到 undefined。
+ * 时机上安全：所有入口（房间事件里的 turn.end / RPC）都在建店之后。
+ */
+let workflowHostInstance: ReturnType<typeof workflowHost> | undefined;
+function workflowOf(): ReturnType<typeof workflowHost> {
+    workflowHostInstance ??= workflowHost({
+        store,
+        actorOf,
+        newEntityId,
+        sayAsBot: async (roomId, botId, text) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            const bot = actor.member(botId);
+            if (bot === undefined) return;
+            // 以步骤 bot 自己的身份发：模型看到的是「另一个人交给我的活」，不是系统注入
+            await actor.say({
+                text,
+                author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                kind: 'bot',
+            });
+        },
+        saySystem: async (roomId, text) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            await actor.say({
+                text,
+                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
+                kind: 'system',
+            });
+        },
+        updateRoomData: (roomId, data) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            actor.update({ data });
+        },
+    });
+    return workflowHostInstance;
 }
 
 /**
@@ -1705,6 +1754,22 @@ export async function createDiy2App(opts: {
              * 任务的**需求账本树**（只读）。writer 只有 agent 的 `unit_*` 工具，
              * 界面是旁观者的窗口 —— 想改就在聊天里说。推导在 `unitBoard`（同一份纯函数）。
              */
+            /**
+             * 工作流（2026-12-01）：从目标启动一次运行 / 查实例 / 看当前位置。
+             *
+             * 只有启动是人点的；推进由 `turn.end` 自动触发（见 `actorOf` 的 emit）。
+             */
+            workflow: {
+                start: async ({ input }) =>
+                    workflowOf().start({
+                        taskId: input.taskId,
+                        goalId: input.goalId,
+                        ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
+                    }),
+                list: async ({ input }) => ({ runs: workflowOf().list(input.taskId) }),
+                status: async ({ input }) => workflowOf().status(input.runId),
+                templates: async () => ({ rows: store.listWorkflowTemplates() }),
+            },
             units: {
                 /**
                  * 一条需求的**全貌**：需求本身 + 挂在它上面的决策/其它日志。

@@ -191,6 +191,18 @@ export function runOf(db: DbLike, id: string): WorkflowRun | undefined {
     return row === undefined ? undefined : toRun(row);
 }
 
+/**
+ * 按 room 反查实例 —— 工作流的 room 一个只跑一个实例；`turn.end` 粘子只知道 roomId，靠它找到 run。
+ *
+ * 取最新的那条：同一 room 理论上不会有两个 run，但留一条履次要能解释（重跑时复用 room 就会多行）。
+ */
+export function runByRoom(db: DbLike, roomId: string): WorkflowRun | undefined {
+    const row = db
+        .prepare('SELECT * FROM workflow_runs WHERE room_id = ? ORDER BY started_at DESC LIMIT 1')
+        .get(roomId) as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : toRun(row);
+}
+
 /** 某个任务下的实例（新→旧）；导航里「任务下挂工作流子节点」就读这条 */
 export function listRuns(db: DbLike, taskId: string): WorkflowRun[] {
     const rows = db

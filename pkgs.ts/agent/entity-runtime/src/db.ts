@@ -26,6 +26,7 @@ import {
 } from './artifacts';
 import {
     ensureStepBots as ensureStepBotsInDb,
+    runByRoom as workflowRunByRoomDb,
     seedBuiltinTemplate,
     listRuns as listWorkflowRunsFromDb,
     listTemplates as listWorkflowTemplatesFromDb,
@@ -495,6 +496,8 @@ export interface Store {
     }): WorkflowTemplate;
     /** 工作流实例（绑定一个目标的一次运行）—— 导航里「任务下挂子节点」读 `listWorkflowRuns` */
     workflowRunOf(id: string): WorkflowRun | undefined;
+    /** 按 room 反查实例（`turn.end` 粘子只知道 roomId） */
+    workflowRunByRoom(roomId: string): WorkflowRun | undefined;
     listWorkflowRuns(taskId: string): WorkflowRun[];
     saveWorkflowRun(input: {
         id: string;
@@ -2187,6 +2190,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         workflowRunOf(id) {
             return workflowRunOfDb(db, id);
+        },
+        workflowRunByRoom(roomId) {
+            return workflowRunByRoomDb(db, roomId);
         },
         listWorkflowRuns(taskId) {
             return listWorkflowRunsFromDb(db, taskId);
