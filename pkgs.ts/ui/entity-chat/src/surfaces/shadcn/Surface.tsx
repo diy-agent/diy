@@ -1156,18 +1156,16 @@ function WorkflowPanel({ roomId, items }: { roomId: string; items: Item[] }): Re
     const label =
         status === 'done' ? '已完成' : status === 'paused' ? '已暂停' : status === 'aborted' ? '已中止' : '运行中';
 
-    // 节点事件：步骤 bot 说的、且不是宿主发的提示词（提示词开头固定）
-    const events = items
-        .flatMap((item) => {
-            if (item.type !== 'chat') return [];
-            const author = item.author;
-            if (author === undefined || !botToStep.has(author.id)) return [];
-            const text = item.data.text;
-            if (text.startsWith('你在跑一个工作流的第')) return [];
-            const lines = text.split('\n').filter((line: string) => line.trim() !== '');
-            return [{ id: item.id, at: item.at, step: botToStep.get(author.id) ?? '', conclusion: lines.at(-1) ?? '' }];
-        })
-        .slice(-8);
+    // 时间线事件：步骤 bot 说的结论（宿主发的提示词以「你在跑一个工作流的第…」开头，排除）
+    const events = items.flatMap((item) => {
+        if (item.type !== 'chat') return [];
+        const author = item.author;
+        if (author === undefined || !botToStep.has(author.id)) return [];
+        const text = item.data.text;
+        if (text.startsWith('你在跑一个工作流的第')) return [];
+        const lines = text.split('\n').filter((line: string) => line.trim() !== '');
+        return [{ id: item.id, at: item.at, step: botToStep.get(author.id) ?? '', conclusion: lines.at(-1) ?? '' }];
+    });
 
     const act = (kind: 'continue' | 'stop'): void => {
         if (runId === '' || busy) return;
@@ -1181,67 +1179,82 @@ function WorkflowPanel({ roomId, items }: { roomId: string; items: Item[] }): Re
     };
 
     return (
-        <div className="mx-6 mt-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
-                {steps.map((step, index) => (
-                    <React.Fragment key={step}>
-                        {index > 0 && <span className="text-muted-foreground">→</span>}
-                        <span
-                            className={
-                                step === cursor
-                                    ? 'rounded-md border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-foreground'
-                                    : 'rounded-md border border-border px-1.5 py-0.5 font-mono text-muted-foreground'
-                            }
-                        >
-                            {step}
-                            {step === cursor && round > 0 ? ` ×${String(round)}` : ''}
-                        </span>
-                    </React.Fragment>
-                ))}
-                <span className="ml-auto text-muted-foreground">
+        <div className="mx-6 mt-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-medium">工作流 · {steps.join(' → ')}</span>
+                <span className="text-muted-foreground">
                     {label}
                     {round > 0 ? ` · 第 ${String(round)} 轮` : ''}
                 </span>
-                {status === 'paused' && (
-                    <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => act('continue')}
-                        className="h-6 rounded-md border border-border px-2 hover:bg-accent disabled:opacity-50"
-                    >
-                        继续
-                    </button>
-                )}
-                {(status === 'running' || status === 'paused') && (
-                    <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => act('stop')}
-                        className="h-6 rounded-md border border-border px-2 text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                    >
-                        停止
-                    </button>
-                )}
+                <span className="ml-auto flex gap-1.5">
+                    {status === 'paused' && (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => act('continue')}
+                            className="h-6 rounded-md border border-border px-2 hover:bg-accent disabled:opacity-50"
+                        >
+                            继续
+                        </button>
+                    )}
+                    {(status === 'running' || status === 'paused') && (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => act('stop')}
+                            className="h-6 rounded-md border border-border px-2 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                        >
+                            停止
+                        </button>
+                    )}
+                </span>
             </div>
-            {events.length > 0 && (
-                <ol className="mt-2 space-y-1 border-t border-border pt-2">
-                    {events.map((item) => {
-                        const { conclusion, step } = item;
-                        const bad = conclusion.includes('打回');
-                        return (
-                            <li key={item.id} className="flex gap-2">
-                                <span className="shrink-0 text-muted-foreground">
-                                    {new Date(item.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
-                                </span>
-                                <span className="shrink-0 font-mono">{step}</span>
-                                <span className={bad ? 'min-w-0 text-destructive' : 'min-w-0 text-muted-foreground'}>
-                                    {conclusion.length > 80 ? `${conclusion.slice(0, 80)}…` : conclusion}
-                                </span>
-                            </li>
-                        );
-                    })}
-                </ol>
-            )}
+            <ol className="mt-2 max-h-56 space-y-2 overflow-auto pr-1">
+                {events.map((event, index) => {
+                    const prev = events[index - 1];
+                    const bounced = prev !== undefined && prev.conclusion.includes('打回');
+                    const bad = event.conclusion.includes('打回');
+                    return (
+                        <li key={event.id} className="relative pl-5">
+                            <span className="absolute left-[7px] top-3 bottom-0 w-px bg-border" />
+                            {bounced && (
+                                <div className="mb-1 text-xs text-amber-500">
+                                    ↩ 上一轮被打回：回到 {event.step} 再跑一次
+                                </div>
+                            )}
+                            <span
+                                className={`absolute left-0 top-2 size-2 rounded-full ${bad ? 'bg-destructive' : 'bg-emerald-500'}`}
+                            />
+                            <div className="rounded-md border border-border bg-card px-2 py-1">
+                                <div className="flex items-center gap-2 text-xs">
+                                    <span className="font-mono">{event.step}</span>
+                                    <span className="text-muted-foreground">
+                                        {new Date(event.at).toLocaleTimeString('zh-CN', {
+                                            hour: '2-digit',
+                                            minute: '2-digit',
+                                        })}
+                                    </span>
+                                    <span className={`ml-auto ${bad ? 'text-destructive' : 'text-emerald-500'}`}>
+                                        {bad ? '打回' : '通过'}
+                                    </span>
+                                </div>
+                                <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+                                    {event.conclusion}
+                                </div>
+                            </div>
+                        </li>
+                    );
+                })}
+                <li className="relative pl-5">
+                    <span className="absolute left-0 top-2 size-2 rounded-full bg-sky-500 shadow-[0_0_0_3px] shadow-sky-500/20" />
+                    <div className="rounded-md border border-sky-500/40 bg-sky-500/5 px-2 py-1 text-xs">
+                        <span className="font-mono">{cursor}</span>
+                        <span className="ml-1.5 text-muted-foreground">
+                            第 {round + 1} 轮 · {label}
+                        </span>
+                    </div>
+                </li>
+            </ol>
         </div>
     );
 }
