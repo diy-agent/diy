@@ -1098,7 +1098,10 @@ function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | n
             <div className="px-6 pt-2 text-xs text-destructive">工作流入口读失败：{loadError}</div>
         );
     }
-    if (goal === null) return null;
+    if (goal === null) {
+        // 读到了但账本里没有目标：显式说一句（否则「按钮不出现」看起来像坏了）
+        return <div className="px-6 pt-2 text-xs text-muted-foreground">工作流：这个任务的账本里还没有目标</div>;
+    }
     return (
         <div className="flex items-center gap-2 px-6 pt-2 text-xs">
             <button
@@ -1122,6 +1125,49 @@ function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | n
                 ▶ 跑工作流：{goal.title}
             </button>
             {note !== '' && <span className="text-muted-foreground">{note}</span>}
+        </div>
+    );
+}
+
+/**
+ * 工作流 room 顶部的顺序条：`dev ×2 → review`，当前步高亮。
+ *
+ * 数据全在 `room.data` 里（server 每次推进都写回来）：steps / cursor / round / status ——
+ * 所以不需要额外 RPC，也不会跟实例真源不同步。
+ */
+function WorkflowStrip({ roomId }: { roomId: string }): React.JSX.Element | null {
+    const rooms = useRooms();
+    const room = rooms.find((item) => item.id === roomId);
+    if (room?.type !== 'workflow') return null;
+    const raw = room.data['steps'];
+    const steps = Array.isArray(raw) ? raw.filter((step): step is string => typeof step === 'string') : [];
+    if (steps.length === 0) return null;
+    const cursor = typeof room.data['cursor'] === 'string' ? room.data['cursor'] : '';
+    const round = typeof room.data['round'] === 'number' ? room.data['round'] : 0;
+    const status = typeof room.data['status'] === 'string' ? room.data['status'] : 'running';
+    const label =
+        status === 'done' ? '已完成' : status === 'paused' ? '已暂停' : status === 'aborted' ? '已中止' : '运行中';
+    return (
+        <div className="flex flex-wrap items-center gap-2 px-6 pt-2 text-xs">
+            {steps.map((step, index) => (
+                <React.Fragment key={step}>
+                    {index > 0 && <span className="text-muted-foreground">→</span>}
+                    <span
+                        className={
+                            step === cursor
+                                ? 'rounded-md border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-foreground'
+                                : 'rounded-md border border-border px-1.5 py-0.5 font-mono text-muted-foreground'
+                        }
+                    >
+                        {step}
+                        {step === cursor && round > 0 ? ` ×${String(round)}` : ''}
+                    </span>
+                </React.Fragment>
+            ))}
+            <span className="ml-auto text-muted-foreground">
+                {label}
+                {round > 0 ? ` · 第 ${String(round)} 轮` : ''}
+            </span>
         </div>
     );
 }
@@ -1171,6 +1217,7 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
             )}
+            <WorkflowStrip roomId={targetId} />
             <StartWorkflowBar roomId={targetId} />
             {/* 顶部常驻：描述的是「更早」，不跟消息一起滚走 —— 也免得干扰“滑到顶补一窗”的边界 */}
             <div className="px-6 pt-2">
