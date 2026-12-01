@@ -460,11 +460,14 @@ function workflowOf(): ReturnType<typeof workflowHost> {
                 );
                 return;
             }
-            // 以步骤 bot 自己的身份发：模型看到的是「另一个人交给我的活」，不是系统注入
+            // 工作流不驾驶，只负责「@ 下一位」：消息以**工作流身份**落 room、显式点名目标 bot。
+            // 不点名的话 route() 会缺省唤醒 primary（房间主 bot）—— 那样就变成「一个助手
+            // 代全场说话」，dev / review 的 session 永远只是 ingest、从不被激活（2026-12-01 实证）。
             await actor.say({
-                text,
-                author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
-                kind: 'bot',
+                text: `@${bot.name} ${text}`,
+                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
+                kind: 'system',
+                recipients: [bot.id],
             });
         },
         saySystem: async (roomId, text) => {
