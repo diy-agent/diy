@@ -371,7 +371,12 @@ function actorOf(spec: Room): RoomActor {
                 // 工作流：某个步骤 bot 的轮结束了 → 判结论、发下一句（自动接力的唯一钩子）
                 if (event.kind === 'turn.end') {
                     void workflowOf()
-                        .onTurnEnd({ roomId: spec.id, botId: event.botId })
+                        .onTurnEnd({
+                            roomId: spec.id,
+                            botId: event.botId,
+                            turnId: event.turnId,
+                            reasonType: event.reason.type,
+                        })
                         .catch((error: unknown) => {
                             console.error(`[workflow] 推进失败：${error instanceof Error ? error.message : String(error)}`);
                         });

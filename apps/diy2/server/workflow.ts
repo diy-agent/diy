@@ -139,7 +139,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
          * `turn.end` 只带 botId，正文自己从库里取（该 bot 在这个房间的最后一条 chat）——
          * 不依赖调用方传正文，避免「事件和正文对不上」这种时序坑。
          */
-        async onTurnEnd(input: { roomId: string; botId: string }): Promise<void> {
+        async onTurnEnd(input: { roomId: string; botId: string; turnId: string; reasonType: string }): Promise<void> {
             const run = store.workflowRunByRoom(input.roomId);
             if (run === undefined) return;
             if (run.status !== 'running') return;
@@ -147,11 +147,52 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (stepId === null) return;
             if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot（例如人插话触发的轮）
 
-            const items = store.lastItemsOf(input.roomId, 60);
+            /** 停在原地等人：写回状态 + 在 room 里说清原因（不静默） */
+            const pause = async (reason: string): Promise<void> => {
+                const paused = store.saveWorkflowRun({
+                    id: run.id,
+                    taskId: run.taskId,
+                    goalId: run.goalId,
+                    templateId: run.templateId,
+                    steps: run.steps,
+                    stepBots: run.stepBots,
+                    cursor: run.cursor,
+                    round: run.round,
+                    status: 'paused',
+                    roomId: run.roomId,
+                    startedAt: run.startedAt,
+                    updatedAt: Date.now(),
+                });
+                deps.updateRoomData(input.roomId, {
+                    steps: paused.steps.map((step) => step.id),
+                    cursor: paused.cursor,
+                    round: paused.round,
+                    status: paused.status,
+                });
+                await deps.saySystem(input.roomId, `工作流暂停：${reason}`);
+            };
+
+            // 这一轮没正常收尾（模型没配 / 报错 / 卡死）：**不能把「没产出」当成结论**。
+            // 实测教训（2026-12-01）：不判 reason 的话，会拿我们刚发出去的提示词当结论，
+            // 读出最后一行「结论：打回（原因，一条一行）」→ 判打回 → 回 dev → 再发 → 无限循环。
+            if (input.reasonType !== 'completed') {
+                await pause(`这一轮没有正常结束（${input.reasonType}）—— 检查模型配置或看看这轮报了什么`);
+                return;
+            }
+
+            // 只认**这一轮**里这个 bot 说的话：提示词是我们以 bot 身份发的，它的 turnId 是上一轮，
+            // 所以按 turnId 过滤就不会把提示词当结论。
+            const items = store.lastItemsOf(input.roomId, 200);
             const last = [...items]
                 .reverse()
-                .find((item) => item.type === 'chat' && item.author?.id === input.botId);
-            if (last === undefined || last.type !== 'chat') return;
+                .find(
+                    (item) =>
+                        item.type === 'chat' && item.author?.id === input.botId && item.turnId === input.turnId,
+                );
+            if (last === undefined || last.type !== 'chat') {
+                await pause(`这一轮没有产出（没看到 ${input.botId} 的回复）`);
+                return;
+            }
 
             const action = submitStepResult(store, { runId: run.id, text: last.data.text });
             const after = store.workflowRunOf(run.id);
