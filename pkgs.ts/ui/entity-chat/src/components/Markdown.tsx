@@ -4,12 +4,13 @@
 // 不该为一个 markdown 去引聊天框架。这里只做"文本 → HTML"这一件事，两面共用。
 
 import * as React from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { normalizeUrls } from '../normalizeUrls';
 import { highlightCode, languageOf } from './highlight';
 import { Button } from '@diy-agent/ui-shadcn';
+import { UnitRefChip } from './UnitRefChip';
 
 export const Markdown = React.memo(function Markdown({
     text,
@@ -27,6 +28,9 @@ export const Markdown = React.memo(function Markdown({
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
+                // react-markdown 默认会把**不认识的协议**抹成空串（`unit:xxx` → ''），
+                // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
+                urlTransform={(url) => (url.startsWith('unit:') ? url : defaultUrlTransform(url))}
                 components={{
                     p: ({ children }) => <p className="my-1.5">{children}</p>,
                     h1: ({ children }) => <h1 className="mt-3 mb-1.5 text-[17px] font-semibold">{children}</h1>,
@@ -35,23 +39,30 @@ export const Markdown = React.memo(function Markdown({
                     ul: ({ children }) => <ul className="my-1.5 list-disc pl-5">{children}</ul>,
                     ol: ({ children }) => <ol className="my-1.5 list-decimal pl-5">{children}</ol>,
                     li: ({ children }) => <li className="my-0.5">{children}</li>,
-                    a: ({ children, href }) => (
-                        <a
-                            href={href}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-sky-400 underline underline-offset-2"
-                            onClick={
-                                onLinkClick === undefined
-                                    ? undefined
-                                    : (event) => {
-                                          onLinkClick(href ?? '', event);
-                                      }
-                            }
-                        >
-                            {children}
-                        </a>
-                    ),
+                    a: ({ children, href }) => {
+                        // `[标题](unit:ID)` —— 需求引用：渲染成 chip（悬停看状态/验收，点开跳过去）。
+                        // 仍然是**标准链接语法**，只是 scheme 自定义（见 components/UnitRefChip.tsx 头注）。
+                        if (href !== undefined && href.startsWith('unit:')) {
+                            return <UnitRefChip unitId={href.slice('unit:'.length)} label={children} />;
+                        }
+                        return (
+                            <a
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-sky-400 underline underline-offset-2"
+                                onClick={
+                                    onLinkClick === undefined
+                                        ? undefined
+                                        : (event) => {
+                                              onLinkClick(href ?? '', event);
+                                          }
+                                }
+                            >
+                                {children}
+                            </a>
+                        );
+                    },
                     code: ({ className, children }) => {
                         const language = languageOf(className);
                         if (language === undefined) {
