@@ -245,3 +245,23 @@ describe('结论与推进（有特殊规则的 room 的全部规则）', () => {
         });
     });
 });
+
+describe('打回熔断（用户定的：上限 20 轮，停成 paused）', () => {
+    const base = { steps: STEPS, cursor: 'review', round: 0, status: 'running' as const };
+
+    it('第 20 次打回 → paused，不再继续回退', () => {
+        expect(advanceRun({ ...base, round: 19 }, { kind: 'reject', reasons: ['x'] })).toEqual({
+            cursor: 'review',
+            round: 20,
+            status: 'paused',
+        });
+    });
+
+    it('没到上限照常回退', () => {
+        expect(advanceRun({ ...base, round: 18 }, { kind: 'reject', reasons: ['x'] })).toEqual({
+            cursor: 'dev',
+            round: 19,
+            status: 'running',
+        });
+    });
+});

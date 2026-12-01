@@ -16,6 +16,7 @@ import type { Store } from './db';
 import {
     advanceRun,
     buildStepPrompt,
+    DEFAULT_MAX_ROUNDS,
     ensureStepBots,
     nextStepOf,
     parseConclusion,
@@ -135,7 +136,7 @@ export function submitStepResult(
         };
     }
 
-    const patch = advanceRun(run, conclusion);
+    const patch = advanceRun(run, conclusion, { maxRounds: DEFAULT_MAX_ROUNDS });
     const saved = store.saveWorkflowRun({
         id: run.id,
         taskId: run.taskId,
@@ -151,6 +152,14 @@ export function submitStepResult(
         updatedAt: Date.now(),
     });
 
+    if (saved.status === 'paused') {
+        // 打回上限到了（不是错，是“两个 bot 没谈成”）：停下让人看，而不是继续烧钱
+        return {
+            kind: 'stuck',
+            runId: saved.id,
+            reason: `打回 ${String(saved.round)} 次仍未通过 —— 已暂停，等人看一眼（继续 / 开会 / 中止）`,
+        };
+    }
     if (saved.status === 'done') {
         return { kind: 'done', runId: saved.id, cursor: saved.cursor ?? '', round: saved.round, status: 'done' };
     }

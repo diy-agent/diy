@@ -374,16 +374,32 @@ export interface RunPatch {
  *
  * 纯函数：同输入同输出，可单测、可重放。
  */
+/** 打回熔断的缺省值（用户 2026-12-01 定：不设上限的意图保留，但必须有硬上限） */
+export const DEFAULT_MAX_ROUNDS = 20;
+
+/**
+ * 打回上限到了 → `paused`（停下等人），不是 `aborted`。
+ *
+ * 为什么必须有上限：实测（2026-12-01）两个 bot 互不认可时 **3 分钟就转 2138 轮**，
+ * 每轮都是真实模型调用 —— “不设上限”在真模型上等于无限烧钱。
+ * 为什么停在 paused 而不是 aborted：人接手可以开会、继续、或中止，
+ * 直接归档就把“还能救”的那部分丢了。
+ */
 export function advanceRun(
     run: Pick<WorkflowRun, 'steps' | 'cursor' | 'round' | 'status'>,
     conclusion: StepConclusion,
+    limits: { readonly maxRounds?: number } = {},
 ): RunPatch {
     const stay: RunPatch = { cursor: run.cursor, round: run.round, status: run.status };
     if (run.status !== 'running') return stay;
     if (conclusion.kind === 'unknown') return stay;
     if (conclusion.kind === 'reject') {
+        const round = run.round + 1;
+        if (round >= (limits.maxRounds ?? DEFAULT_MAX_ROUNDS)) {
+            return { cursor: run.cursor, round, status: 'paused' };
+        }
         const back = previousStepOf(run);
-        return { cursor: back ?? run.cursor, round: run.round + 1, status: 'running' };
+        return { cursor: back ?? run.cursor, round, status: 'running' };
     }
     const next = nextStepOf(run);
     return next === null

@@ -144,3 +144,26 @@ describe('卡住的情形（不静默吞）', () => {
         expect(submitStepResult(store, { runId: 'wf-nope', text: '结论：通过' }).kind).toBe('stuck');
     });
 });
+
+describe('打回熔断（实测跑飞过：3 分钟 2138 轮）', () => {
+    it('打回到 20 次 → 实例变 paused，返回 stuck 说清原因', () => {
+        const store = setup();
+        const start = startRun(store, { taskId: 't1', goalId: 'g1', templateId: 'dev-review', roomId: 'r' });
+        let action = submitStepResult(store, { runId: start.runId, text: '结论：通过' }); // → review
+        let steps = 0;
+        while (action.kind !== 'stuck' && steps < 60) {
+            const rejected = submitStepResult(store, { runId: start.runId, text: '结论：打回（还不行）' });
+            steps += 1;
+            if (rejected.kind === 'stuck') {
+                action = rejected;
+                break;
+            }
+            action = submitStepResult(store, { runId: start.runId, text: '结论：通过' }); // dev → review
+            steps += 1;
+        }
+        expect(action.kind).toBe('stuck');
+        const run = store.workflowRunOf(start.runId);
+        expect(run?.status).toBe('paused');
+        expect(run?.round).toBe(20);
+    });
+});
