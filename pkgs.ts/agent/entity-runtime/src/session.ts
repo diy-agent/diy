@@ -17,7 +17,7 @@ import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
 import { runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
-import { contextWithSpan, startTurnSpan } from './tracing';
+import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './tracing';
 import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
@@ -1218,6 +1218,16 @@ export class BotSession {
         // 先报「开始了」再 await LLM：这是用户点下去之后唯一会立刻发生的事
         report('running');
 
+        // 压缩 = 一条子 span（`diy2.compact`）：它常常是「这一轮为什么慢」的答案 ——
+        // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy2:compact]` 日志里。
+        // 属性只用标量（OTel 的 attributes 不收对象）：策略 / 前后条数 / 预算水位。
+        const span = startChildSpan('diy2.compact', {
+            'diy2.compact.id': compactId,
+            'diy2.compact.manual': visible,
+            'diy2.compact.before.entries': before.entries,
+            'diy2.compact.force': options.force === true,
+        });
+
         let result: CompactionResult | null;
         try {
             const windowTokens = this.windowTokensOf();
@@ -1235,11 +1245,18 @@ export class BotSession {
             const cancelled = options.signal?.aborted === true;
             report(cancelled ? 'cancelled' : 'failed', cancelled ? {} : { error: errorText(error) });
             // 取消不是故障：不压这一次，上下文原样保留（compactor 抛错时还没动过 transcript）
-            if (cancelled) return null;
+            if (cancelled) {
+                span.setAttribute('diy2.compact.outcome', 'cancelled');
+                endChildSpan(span);
+                return null;
+            }
+            endChildSpan(span, error);
             throw error;
         }
         if (result === null) {
             report('done');
+            span.setAttribute('diy2.compact.outcome', 'skipped');
+            endChildSpan(span);
             return null;
         }
 
@@ -1298,6 +1315,12 @@ export class BotSession {
             ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
         });
         this.emit({ type: 'compact', event });
+        // 正常收口：这里才知道压掉了多少（before 是开跑时记的，after 是现在的）
+        span.setAttribute('diy2.compact.dropped', event.dropped);
+        span.setAttribute('diy2.compact.after.entries', event.after.entries);
+        span.setAttribute('diy2.compact.summarized', event.summarized === true);
+        if (event.summaryError !== undefined) span.setAttribute('diy2.compact.summary_error', event.summaryError);
+        endChildSpan(span);
         return event;
     }
 
