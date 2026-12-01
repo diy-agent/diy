@@ -130,6 +130,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 type: 'workflow',
                 data: {
                     title: `${goal.title} · ${template.name}`,
+                    // 工作目录跟着任务走（`tasks.workspace`）：不传的话 room 的 cwd 是 undefined，
+                    // 步骤 bot 手里只有 get_time —— 实测「dev 一次都没能动手，只能打回」(2026-12-01)。
+                    ...(task.workspace === null || task.workspace === ''
+                        ? {}
+                        : { dir: task.workspace }),
                     taskId: input.taskId,
                     goalId: input.goalId,
                     runId: run.id,

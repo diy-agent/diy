@@ -312,6 +312,15 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
 function cwdOf(spec: Room): string | undefined {
     const own = spec.data['dir'];
     if (typeof own === 'string' && own !== '') return expandHome(own);
+    // 工作流 room 跟着它绑定的任务走：`workflow_runs` 没有自己的目录，
+    // 而步骤 bot 必须有 cwd 才有 bash / read / edit —— 否则一步都干不了（2026-12-01 实测）。
+    if (spec.type === 'workflow') {
+        const taskId = spec.data['taskId'];
+        const task = typeof taskId === 'string' ? store.taskOf(taskId) : undefined;
+        if (task?.workspace !== null && task?.workspace !== undefined && task.workspace !== '') {
+            return expandHome(task.workspace);
+        }
+    }
     const projectId = spec.data['projectId'];
     const parent =
         typeof projectId === 'string' ? [...rooms.values()].find((actor) => actor.spec.id === projectId) : undefined;
