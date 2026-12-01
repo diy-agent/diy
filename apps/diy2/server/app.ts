@@ -1548,7 +1548,7 @@ export async function createDiy2App(opts: {
                     const compactId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
                     // 面板上的「保留最近几轮」是真参数，别用空对象盖掉（否则手动压缩永远按常量压）
                     void actor
-                        .compact(input.botId, {
+                        .startCompaction(input.botId, {
                             compactId,
                             ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
                         })

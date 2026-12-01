@@ -21,6 +21,7 @@ import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 import type { AskGate } from '../ask';
 import { workArtifactTool } from './artifacts';
 import { askTool } from './ask';
+import { compressTool } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { postRoomTool, type RoomPoster } from './post-room';
@@ -57,6 +58,13 @@ export interface RoomToolsOptions {
     shell?: boolean;
     /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
     bashTimeoutMs?: number;
+    /**
+     * 压缩入口（**由 bot 的一轮调用**，不是后台动作）；不传 = 没有 `compress_context` 工具。
+     *
+     * 为什么让模型能调：用户点「压缩」后要能在会话里看到「bot 跑了一轮 → 调工具 → 结果卡」，
+     * 这样 delta / 工具行 / 错误重试全部复用，不必为压缩再造一条调用链。
+     */
+    compress?: (input: { keepTurns?: number }) => Promise<import('./compress').CompressOutcome>;
     /** 提问闸门；不传 = 没有 ask 工具 */
     ask?: AskGate;
     /** 提问的归属成员（按成员停止时只取消他家的提问） */
@@ -113,6 +121,7 @@ function preferredShell(): ShellSpec {
 export function buildRoomTools(options: RoomToolsOptions): ToolSet {
     const { cwd } = options;
     const extra: ToolSet = {};
+    if (options.compress !== undefined) Object.assign(extra, compressTool(options.compress));
 
     // 跨房间发消息：没用宿主就根本没有这个工具（而不是给了再失败）
     if (options.rooms !== undefined) extra.post_room = postRoomTool(options.rooms);

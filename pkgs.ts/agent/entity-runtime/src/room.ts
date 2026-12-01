@@ -891,7 +891,12 @@ export class RoomActor {
         });
     }
 
-    /** 手动压某个成员的上下文（只影响它自己）。返回 compactId：UI 拿它取消 */
+    /**
+     * 手动压某个成员的上下文（**等压缩完成**，返回结果）。
+     *
+     * 与 `startCompaction` 的分工：这个给「要拿到结果才能继续」的调用方（测试、脚本）；
+     * 界面走 `startCompaction`（受理即返 + bot 跑一轮），因为它要的是「点了立刻有反馈」。
+     */
     async compact(
         botId: string,
         options: CompactOptions = {},
@@ -900,7 +905,6 @@ export class RoomActor {
         if (bot === undefined) throw new Error('bot not in room');
         const running = [...this.compacting.values()].find((entry) => entry.botId === botId);
         if (running !== undefined) throw new Error(`${bot.name} 正在压缩，等它结束或先取消`);
-        // id 可以由调用方先给：RPC 要「受理即返」（否则 UI 得等到压完才拿到可取消的键）
         const compactId = options.compactId ?? `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
         const controller = new AbortController();
         this.compacting.set(compactId, { botId, controller });
@@ -910,6 +914,80 @@ export class RoomActor {
         } finally {
             this.compacting.delete(compactId);
         }
+    }
+
+    /**
+     * 手动压缩的**投递版**（2026-12-01 用户定的形态）：落 pending 卡 → 给 bot 投一条系统消息 →
+     * bot 跑一轮 → 这一轮调 `compress_context`（见 `compressNow`）→ 结果卡。
+     *
+     * 受理即返：UI 立刻能看到「它开始做了」，压缩进度靠 `compact` 事件回推。
+     */
+    async startCompaction(botId: string, options: CompactOptions = {}): Promise<{ compactId: string }> {
+        const bot = this.member(botId);
+        if (bot === undefined) throw new Error('bot not in room');
+        const running = [...this.compacting.values()].find((entry) => entry.botId === botId);
+        if (running !== undefined) throw new Error(`${bot.name} 正在压缩，等它结束或先取消`);
+        const compactId = options.compactId ?? `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const keepTurns = options.keepTurns ?? this.deps.budget?.keepTurns;
+        const item = this.appendCompactionItem(bot, {
+            at: this.deps.now?.() ?? Date.now(),
+            turnId: `compact-${compactId}`,
+            status: 'pending',
+            text: `${bot.name} 准备压缩上下文…`,
+        });
+        this.compactionItems.set(compactId, item.id);
+        // 投递一条系统消息：让 bot 真跑一轮去调 `compress_context`。
+        // 文本必须点明「这是系统动作、要调哪个工具」，否则模型会当普通对话回一句就算了。
+        void this.sessionOf(bot)
+            .post({
+                messageId: item.id,
+                kind: 'system',
+                text:
+                    '[系统] 用户点了「压缩上下文」。请调用 `compress_context` 工具完成这次压缩' +
+                    (keepTurns === undefined ? '' : `（保留最近 ${String(keepTurns)} 轮）`) +
+                    '，并在结束后用一句话说明折叠了多少条。不要把这件事当普通对话。',
+            })
+            .catch((error: unknown) => {
+                this.deps.store.updateItem(this.id, item.id, {
+                    status: 'failed',
+                    data: { text: `${bot.name} 压缩没能启动：${(error as Error).message}` },
+                });
+            });
+        return { compactId };
+    }
+
+    /**
+     * 工具入口：真的执行压缩（在 bot 这一轮里同步跑完）。
+     *
+     * 为什么放在 session 的 `forceCompact` 而不是另写一套：摘要生成、校验、fold 的判据
+     * 都在那里（#682/#708），这里只把它包成「一次可被看见的调用」。
+     */
+    async compressNow(botId: string, input: { keepTurns?: number }): Promise<import('./tools/compress').CompressOutcome> {
+        const bot = this.member(botId);
+        if (bot === undefined) throw new Error('bot not in room');
+        const event = await this.sessionOf(bot).forceCompact({
+            ...(input.keepTurns === undefined ? {} : { keepTurns: input.keepTurns }),
+        });
+        // null = 没有可压的内容（历史还没到线）—— 这不是失败，工具照常返回一句话
+        if (event === null) {
+            return {
+                dropped: 0,
+                before: { entries: 0, chars: 0 },
+                after: { entries: 0, chars: 0 },
+                durationMs: 0,
+                summarized: false,
+                summaryError: '没有可压缩的内容（历史还不够长）',
+            };
+        }
+        return {
+            dropped: event.dropped,
+            before: { entries: event.before.entries, chars: event.before.chars },
+            after: { entries: event.after.entries, chars: event.after.chars },
+            durationMs: event.durationMs,
+            summarized: event.summarized === true,
+            ...(event.summary === undefined ? {} : { summaryChars: event.summary.length }),
+            ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+        };
     }
 
     /** 撤掉一次正在跑的压缩；false = 它已经跑完了（不是错误，手点慢了而己） */
@@ -1049,6 +1127,8 @@ export class RoomActor {
                                         }),
                                 },
                             }),
+                      // 压缩：工具在 bot 这一轮里调用，执行完后由 session 发 compact 事件（卡原地变结果）
+                      compress: (input) => this.compressNow(botId, input),
                       ask: this.gate,
                       askOwner: botId,
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
