@@ -394,10 +394,13 @@ function actorOf(spec: Room): RoomActor {
                     if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在房间' };
                     // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
                     // 来源存字段（`origin`）而不是正文前缀：前缀会被模型当正文复述，界面也没法拆。
+                    // 不等对方跑完：那是「那一轮结束」才返回的，等它等于把发消息的预算耗在
+                    // 等对方干活上，而且等到的只是「跑完了」—— 对方的结论并不在这里。
                     const item = await target.say({
                         text,
                         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
                         origin: { roomId: fromRoomId, name: source === undefined ? fromRoomId : roomTitleOf(source.spec) },
+                        awaitRecipients: false,
                     });
                     return { ok: true as const, itemId: item.id };
                 },

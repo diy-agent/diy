@@ -52,7 +52,9 @@ export function postRoomTool(host: RoomPoster) {
         description:
             '往**另一个房间**发一条消息（以你自己的身份，不是用户）。' +
             '用途：把结论 / 请求告诉另一个任务或会议 —— 对方成员会像收到人话一样读到它。' +
-            `一轮最多 ${String(MAX_POSTS_PER_TURN)} 条；能当面说清的事不要发消息。`,
+            `一轮最多 ${String(MAX_POSTS_PER_TURN)} 条；能当面说清的事不要发消息。` +
+            '返回 ok 只表示**已送达对方房间**，不代表对方同意或处理成功 —— ' +
+            '对方在自己房间里怎么回应你看不到，**别因为没看到回复就重发**。',
         inputSchema: z.object({
             room: z
                 .string()
