@@ -28,6 +28,7 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/ui-shadcn": "*",
+        "@diy-agent/workbench-shell": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/context-async-hooks": "^3.1.1",

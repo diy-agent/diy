@@ -46,7 +46,7 @@
 |---|---|
 | 行为 / 无障碍 | `@base-ui/react`（headless；Radix 为历史备选） |
 | 组件来源 | shadcn 式**源码引入**（组件落自己仓库，密度随手改），不引带固定视觉的成套库 |
-| 视觉真源 | **自家 M3 令牌**：`pkgs.ts/ui/design`，由 seed 生成（见 §5.1）；组件库自带调色板一律覆盖 |
+| 视觉真源 | `@diy-agent/ui-shadcn` 的 `styles.css` + `themes.css`（语义变量）；组件库自带调色板一律覆盖。（原 M3 令牌包 `pkgs.ts/ui/design` 2026-12-01 删除：零引用，令牌职责已由 shadcn 承担） |
 | 样式 | Tailwind v4（`@theme inline` 把 `--md-sys-color-*` 映射成 `bg-surface` 这类工具类） |
 | 密度 | compact / comfortable / spacious 三档 Token（IDE 类界面缺省 compact） |
 | 重活 | Monaco（编辑）、xterm.js（终端）、TanStack Table + Virtual（大表）、dockview（分屏，待 POC） |

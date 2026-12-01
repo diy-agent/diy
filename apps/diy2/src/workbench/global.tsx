@@ -22,7 +22,7 @@ import { SETTINGS_ADDRESS } from './settings';
 import { STATUS_ADDRESS } from './status';
 import type { NavAddress } from '@diy-agent/entity-chat';
 import { USAGE_ADDRESS } from './usage';
-import type { WindowContribution } from './window';
+import type { WindowContribution } from '@diy-agent/workbench-shell';
 
 /** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
 export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'usage', 'jobs', 'settings'] as const;

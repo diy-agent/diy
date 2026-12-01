@@ -19,9 +19,7 @@
     "scripts": {
         "test": "vitest run"
     },
-    "dependencies": {
-        "@diy-agent/workbench-ui": "file:../workbench-ui"
-    },
+    "dependencies": {},
     "devDependencies": {
         "vitest": "^4.1.10"
     },

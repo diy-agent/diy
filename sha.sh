@@ -703,7 +703,7 @@ build-pkgs() {
     # 为什么从仓根直接 node、不平进包目录再 `./sha.sh build-artifact`：后者每包多一个
     # bash + sha 引擎（~1s），三个包就是 3s —— 实测占了热构建的一半（2026-10-31）。
     local _p
-    for _p in pkgs.ts/core/rpc pkgs.ts/ui/core pkgs.ts/ui/workbench-plugin pkgs.ts/core/dev-paths; do
+    for _p in pkgs.ts/core/rpc pkgs.ts/core/dev-paths; do
         run node scripts/npm-publish.mjs "$_p" --prepare-only --out=dist
     done
     # 模型规格快照也住在 dist/ 里：tsc 只写 .js/.d.ts，不会生成它。

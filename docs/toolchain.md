@@ -64,7 +64,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 一次性做完发布前打包，顺序固定：
 
 1. **gen**：机器发现——所有 `sha.sh` 里声明了 `gen()` 的 workspace 都重算
-   （当前：`pkgs.ts/model/catalog` 的假日表、`pkgs.ts/ui/design` 的主题 CSS）。
+   （当前：`pkgs.ts/model/catalog` 的假日表）。
    生成物有更新会提示一起提交；离线可用 `--skip-gen`。
 2. **build-pkgs**：先编能力包 `dist/`（apps 的 build 读它）。
 3. **app dist**：`apps/*` 里声明了 `dist()` 的跑 `sha.sh dist`（diy-app = electron-builder，

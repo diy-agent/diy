@@ -29,10 +29,10 @@ import {
     type Room,
 } from '@diy-agent/entity-chat';
 
-import { useWb } from './AreaHost';
+import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar } from './ConversationAreaBar';
 import { ModelConfigView } from './ModelConfigView';
-import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from './model';
+import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
 import { BotProfilesView } from './BotProfilesView';
 import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf } from './settings';
 import { STATUS_PAGE } from './status';

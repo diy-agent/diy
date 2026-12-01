@@ -19,33 +19,9 @@
       ],
       "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mts", "tests/**/*.ts"]
     },
-    "pkgs.ts/ui/core": {
-      "entry": [
-        "src/index.ts",
-        "src/browser.ts",
-        "src/signal.ts",
-        "src/host.ts",
-        "src/providers/dom.ts",
-        "src/providers/dom-dsl.ts",
-        "src/providers/dom-gen.ts",
-        "web/*.html",
-        "web/vite.config.ts",
-        "web/src/*.ts",
-        "web/src/demos/**/*.{ts,tsx}",
-        "examples/**/*.{ts,tsx}",
-        "tools/**/*.ts",
-        "test/**/*.ts",
-        "**/*.test.{ts,tsx}"
-      ],
-      "project": ["src/**/*.{ts,tsx}", "web/src/**/*.{ts,tsx}", "examples/**/*.{ts,tsx}", "tools/**/*.ts", "test/**/*.{ts,tsx}"]
-    },
     "pkgs.ts/core/rpc": {
       "entry": ["src/index.ts", "src/http.ts", "src/ws.ts", "src/electron.ts", "src/cli/index.ts", "probes/**/*.ts", "test/**/*.ts"],
       "project": ["src/**/*.ts", "probes/**/*.ts", "test/**/*.ts"]
-    },
-    "pkgs.ts/ui/workbench-plugin": {
-      "entry": ["src/index.ts", "src/manifest.ts", "src/panel.ts", "src/spec.ts"],
-      "project": ["src/**/*.{ts,tsx}"]
     },
     "pkgs.ts/*/*": {
       "entry": ["src/index.ts", "**/*.test.ts", "test/**/*.ts", "src/node/index.ts"],
