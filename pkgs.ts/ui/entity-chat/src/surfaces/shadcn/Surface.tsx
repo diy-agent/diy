@@ -100,6 +100,7 @@ import { useDraft } from '../../drafts';
 import { useMentionCandidates } from '../../mentions';
 import { actions, conversationOf, diy2, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
+import type { Item } from '../../model';
 
 const TOOL_STATUS = { running: 'running', ok: 'ok', error: 'error' } as const;
 
@@ -1130,44 +1131,117 @@ function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | n
 }
 
 /**
- * 工作流 room 顶部的顺序条：`dev ×2 → review`，当前步高亮。
+ * 工作流控制 view（2026-12-01）：顺序条 + 时间序列 + 继续/停止。
  *
- * 数据全在 `room.data` 里（server 每次推进都写回来）：steps / cursor / round / status ——
- * 所以不需要额外 RPC，也不会跟实例真源不同步。
+ * 数据两源、都不新开 RPC：
+ *   · `room.data`（server 每次推进都写回）：steps / stepBots / cursor / round / status；
+ *   · `items`（本房间的消息流）：步骤 bot 说的话 = 节点事件（提示词由宿主以 bot 身份发，
+ *     用开头那句「你在跑一个工作流的第 N/M 步」认出来并排除）。
  */
-function WorkflowStrip({ roomId }: { roomId: string }): React.JSX.Element | null {
+function WorkflowPanel({ roomId, items }: { roomId: string; items: Item[] }): React.JSX.Element | null {
     const rooms = useRooms();
     const room = rooms.find((item) => item.id === roomId);
+    const [busy, setBusy] = React.useState(false);
     if (room?.type !== 'workflow') return null;
-    const raw = room.data['steps'];
-    const steps = Array.isArray(raw) ? raw.filter((step): step is string => typeof step === 'string') : [];
+
+    const rawSteps = room.data['steps'];
+    const steps = Array.isArray(rawSteps) ? rawSteps.filter((step): step is string => typeof step === 'string') : [];
     if (steps.length === 0) return null;
+    const stepBots = (room.data['stepBots'] ?? {}) as Record<string, string>;
+    const botToStep = new Map(Object.entries(stepBots).map(([step, bot]) => [bot, step]));
     const cursor = typeof room.data['cursor'] === 'string' ? room.data['cursor'] : '';
     const round = typeof room.data['round'] === 'number' ? room.data['round'] : 0;
     const status = typeof room.data['status'] === 'string' ? room.data['status'] : 'running';
+    const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
     const label =
         status === 'done' ? '已完成' : status === 'paused' ? '已暂停' : status === 'aborted' ? '已中止' : '运行中';
+
+    // 节点事件：步骤 bot 说的、且不是宿主发的提示词（提示词开头固定）
+    const events = items
+        .flatMap((item) => {
+            if (item.type !== 'chat') return [];
+            const author = item.author;
+            if (author === undefined || !botToStep.has(author.id)) return [];
+            const text = item.data.text;
+            if (text.startsWith('你在跑一个工作流的第')) return [];
+            const lines = text.split('\n').filter((line: string) => line.trim() !== '');
+            return [{ id: item.id, at: item.at, step: botToStep.get(author.id) ?? '', conclusion: lines.at(-1) ?? '' }];
+        })
+        .slice(-8);
+
+    const act = (kind: 'continue' | 'stop'): void => {
+        if (runId === '' || busy) return;
+        setBusy(true);
+        void diy2.workflow[kind](runId)
+            .then(() => window.location.reload())
+            .catch((error: unknown) => {
+                setBusy(false);
+                window.alert(error instanceof Error ? error.message : String(error));
+            });
+    };
+
     return (
-        <div className="flex flex-wrap items-center gap-2 px-6 pt-2 text-xs">
-            {steps.map((step, index) => (
-                <React.Fragment key={step}>
-                    {index > 0 && <span className="text-muted-foreground">→</span>}
-                    <span
-                        className={
-                            step === cursor
-                                ? 'rounded-md border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-foreground'
-                                : 'rounded-md border border-border px-1.5 py-0.5 font-mono text-muted-foreground'
-                        }
+        <div className="mx-6 mt-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+                {steps.map((step, index) => (
+                    <React.Fragment key={step}>
+                        {index > 0 && <span className="text-muted-foreground">→</span>}
+                        <span
+                            className={
+                                step === cursor
+                                    ? 'rounded-md border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-foreground'
+                                    : 'rounded-md border border-border px-1.5 py-0.5 font-mono text-muted-foreground'
+                            }
+                        >
+                            {step}
+                            {step === cursor && round > 0 ? ` ×${String(round)}` : ''}
+                        </span>
+                    </React.Fragment>
+                ))}
+                <span className="ml-auto text-muted-foreground">
+                    {label}
+                    {round > 0 ? ` · 第 ${String(round)} 轮` : ''}
+                </span>
+                {status === 'paused' && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('continue')}
+                        className="h-6 rounded-md border border-border px-2 hover:bg-accent disabled:opacity-50"
                     >
-                        {step}
-                        {step === cursor && round > 0 ? ` ×${String(round)}` : ''}
-                    </span>
-                </React.Fragment>
-            ))}
-            <span className="ml-auto text-muted-foreground">
-                {label}
-                {round > 0 ? ` · 第 ${String(round)} 轮` : ''}
-            </span>
+                        继续
+                    </button>
+                )}
+                {(status === 'running' || status === 'paused') && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('stop')}
+                        className="h-6 rounded-md border border-border px-2 text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                        停止
+                    </button>
+                )}
+            </div>
+            {events.length > 0 && (
+                <ol className="mt-2 space-y-1 border-t border-border pt-2">
+                    {events.map((item) => {
+                        const { conclusion, step } = item;
+                        const bad = conclusion.includes('打回');
+                        return (
+                            <li key={item.id} className="flex gap-2">
+                                <span className="shrink-0 text-muted-foreground">
+                                    {new Date(item.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                                <span className="shrink-0 font-mono">{step}</span>
+                                <span className={bad ? 'min-w-0 text-destructive' : 'min-w-0 text-muted-foreground'}>
+                                    {conclusion.length > 80 ? `${conclusion.slice(0, 80)}…` : conclusion}
+                                </span>
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
         </div>
     );
 }
@@ -1217,7 +1291,7 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
             )}
-            <WorkflowStrip roomId={targetId} />
+            <WorkflowPanel roomId={targetId} items={state.items} />
             <StartWorkflowBar roomId={targetId} />
             {/* 顶部常驻：描述的是「更早」，不跟消息一起滚走 —— 也免得干扰“滑到顶补一窗”的边界 */}
             <div className="px-6 pt-2">

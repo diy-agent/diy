@@ -284,6 +284,10 @@ export const workflowApi = RpcSchema.group({
         start: RpcSchema.unary({ input: { taskId: Id, goalId: Id, templateId: Id.optional() }, output: Any }),
         list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
         status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /** 暂停后继续：给当前步的 bot 补发一句（带上「继续」），不动已完成步 */
+        continue: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /** 停止：置 aborted，保留已有记录（与控制 view 的「停止」按钮对应） */
+        stop: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         templates: RpcSchema.unary({ input: {}, output: Any }),
     },
 });

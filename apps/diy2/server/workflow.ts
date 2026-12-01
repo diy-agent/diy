@@ -11,7 +11,7 @@
 //   · 每个步骤 bot 一条自己的 session（`bots` 表 1:1 约束），上下文不串味。
 
 import type { Room, RoomActor, RoomMember, Store } from '@diy-agent/entity-runtime';
-import { runPosition, startRun, submitStepResult } from '@diy-agent/entity-runtime';
+import { buildStepPrompt, goalFactsOf, runPosition, startRun, submitStepResult } from '@diy-agent/entity-runtime';
 
 /** 宿主给 workflow 的最小依赖（都来自 app.ts 的现成能力） */
 export interface WorkflowHostDeps {
@@ -85,9 +85,14 @@ export function workflowHost(deps: WorkflowHostDeps) {
             store.ensureBot('task', input.taskId);
 
             // 一个目标同时只跑一个：已经在跑就返回它（用户定的「不做排队/并行」）
+            // 一个目标只允许一个「还活着」的实例（用户 2026-12-01：不能无限启动、重复工作）。
+            // running 与 paused 都算活着 —— paused 就回它，让人在控制 view 里继续或停止。
             const running = store
                 .listWorkflowRuns(input.taskId)
-                .find((run) => run.goalId === input.goalId && run.status === 'running');
+                .find(
+                    (run) =>
+                        run.goalId === input.goalId && (run.status === 'running' || run.status === 'paused'),
+                );
             if (running !== undefined && running.roomId !== null) {
                 const position = runPosition(store, running.id);
                 const stepId = running.cursor ?? '';
@@ -121,6 +126,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     templateId,
                     // 界面直接读这四个：步骤顺序、当前步、轮次、状态
                     steps: run.steps.map((step) => step.id),
+                    stepBots: run.stepBots,
                     cursor: run.cursor,
                     round: run.round,
                     status: run.status,
@@ -213,6 +219,78 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 return;
             }
             await deps.saySystem(input.roomId, `工作流停住了：${action.reason}`);
+        },
+
+        /**
+         * 继续一个暂停的实例：把当前步重新交给它的 bot。
+         *
+         * 不重跑已完成的步，也不新建实例 —— 就是把「停住的那一步」再发一遍。
+         */
+        async continueRun(runId: string): Promise<void> {
+            const run = store.workflowRunOf(runId);
+            if (run === undefined) throw new Error(`实例不存在：${runId}`);
+            if (run.status !== 'paused') throw new Error(`实例当前是 ${run.status}，只有 paused 能继续`);
+            if (run.roomId === null) throw new Error('实例没有 room');
+            const stepId = run.cursor;
+            if (stepId === null) throw new Error('实例没有当前步骤');
+            const botId = run.stepBots[stepId];
+            if (botId === undefined) throw new Error(`步骤 ${stepId} 没有对应的 bot`);
+            const saved = store.saveWorkflowRun({
+                id: run.id,
+                taskId: run.taskId,
+                goalId: run.goalId,
+                templateId: run.templateId,
+                steps: run.steps,
+                stepBots: run.stepBots,
+                cursor: run.cursor,
+                round: run.round,
+                status: 'running',
+                roomId: run.roomId,
+                startedAt: run.startedAt,
+                updatedAt: Date.now(),
+            });
+            deps.updateRoomData(run.roomId, {
+                steps: saved.steps.map((step) => step.id),
+                cursor: saved.cursor,
+                round: saved.round,
+                status: saved.status,
+            });
+            const goal = goalFactsOf(store, run.taskId, run.goalId);
+            const step = saved.steps.find((item) => item.id === stepId);
+            if (step === undefined) throw new Error(`步骤不存在：${stepId}`);
+            const index = saved.steps.findIndex((item) => item.id === stepId);
+            const prompt = buildStepPrompt({ step, index, total: saved.steps.length, goal });
+            await deps.sayAsBot(run.roomId, botId, prompt);
+        },
+
+        /** 停止：置 aborted（已完成的部分保留；再启动是另一次运行） */
+        async stopRun(runId: string): Promise<void> {
+            const run = store.workflowRunOf(runId);
+            if (run === undefined) throw new Error(`实例不存在：${runId}`);
+            if (run.status === 'done' || run.status === 'aborted') return;
+            const saved = store.saveWorkflowRun({
+                id: run.id,
+                taskId: run.taskId,
+                goalId: run.goalId,
+                templateId: run.templateId,
+                steps: run.steps,
+                stepBots: run.stepBots,
+                cursor: run.cursor,
+                round: run.round,
+                status: 'aborted',
+                roomId: run.roomId,
+                startedAt: run.startedAt,
+                updatedAt: Date.now(),
+            });
+            if (run.roomId !== null) {
+                deps.updateRoomData(run.roomId, {
+                    steps: saved.steps.map((step) => step.id),
+                    cursor: saved.cursor,
+                    round: saved.round,
+                    status: saved.status,
+                });
+                await deps.saySystem(run.roomId, '工作流已停止（已完成的步保留）。');
+            }
         },
 
         /** 导航用：这个任务下的实例（带上「到哪一步」） */

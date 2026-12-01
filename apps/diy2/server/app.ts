@@ -1781,6 +1781,14 @@ export async function createDiy2App(opts: {
                     }),
                 list: async ({ input }) => ({ runs: workflowOf().list(input.taskId) }),
                 status: async ({ input }) => workflowOf().status(input.runId),
+                continue: async ({ input }) => {
+                    await workflowOf().continueRun(input.runId);
+                    return { ok: true };
+                },
+                stop: async ({ input }) => {
+                    await workflowOf().stopRun(input.runId);
+                    return { ok: true };
+                },
                 templates: async () => ({ rows: store.listWorkflowTemplates() }),
             },
             units: {
