@@ -110,6 +110,11 @@ export interface RoleInput {
  */
 export interface UnitItem {
     id: string;
+    /**
+     * 给人看的**任务内编号**（`#3`）：创建时分配、永不复用。
+     * `id` 是机器键（工具/父引用/URL），`number` 是人话里念的那个号 —— 两者别混。
+     */
+    number: number;
     title: string;
     body: string;
     /**

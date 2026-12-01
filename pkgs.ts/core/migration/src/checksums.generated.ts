@@ -41,4 +41,5 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
+    'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
 };

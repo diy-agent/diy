@@ -46,6 +46,8 @@ export interface SourceQuote {
 /** 一个节点 + 它在树上的位置 */
 export interface UnitBoardRow {
     id: string;
+    /** 给人看的任务内编号（`#3`，创建时分配、永不复用）；0 = 老数据没回填 */
+    number: number;
     title: string;
     body: string;
     /** 「怎么算做完」（空串 = 还没写；界面与上下文都靠它标出来，别拿 body 兜底） */
@@ -94,7 +96,7 @@ export interface UnitBoard {
 }
 
 /** 只取算 board 要用的字段（测试里可以直接造这几项，不用凑齐 UnitRecord） */
-export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq'> &
+export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq' | 'number'> &
     Partial<Pick<UnitRecord, 'body' | 'accept' | 'source' | 'parent' | 'taskId' | 'createdAt' | 'updatedAt'>>;
 
 /**
@@ -191,6 +193,7 @@ export function unitBoard(allUnits: readonly UnitFacts[]): UnitBoard {
         const unit = byId.get(id)!;
         return {
             id,
+            number: unit.number,
             title: unit.title,
             body: unit.body ?? '',
             accept: unit.accept ?? '',
@@ -294,7 +297,9 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
         // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
         // 看到自己欠着什么 —— 用户 2026-11-26：「需求是可以验收的，步骤很难验收」。
         if (!row.group && row.accept.trim() === '') tail.push('缺验收');
-        return `${indent}- [${mark}] ${row.title} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
+        // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
+        const num = row.number > 0 ? `#${row.number} ` : '';
+        return `${indent}- [${mark}] ${num}${row.title} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
     });
 }
 

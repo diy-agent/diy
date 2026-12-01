@@ -241,6 +241,14 @@ function isUnitStatus(value: string): value is UnitStatus {
  */
 export interface UnitRecord {
     taskId: string;
+    /**
+     * 给人看的**任务内编号**（`#3`）：创建时分配、**永不复用**（删了也不回收）。
+     *
+     * 与 `id` 分工写死：`id` 是机器键（工具参数 / 父引用 / URL，永不变），
+     * `number` 是人话里的号（「#3 删得比改得快」）。别把两者合成一个 —— 改 id 会断引用，
+     * 而人需要的是一个短、稳定、能念出来的号。
+     */
+    number: number;
     id: string;
     title: string;
     /** 这条需求要解决什么（背景 / 范围）。**验收口径不写这里** —— 它有自己的字段 `accept` */
@@ -278,7 +286,10 @@ export interface UnitRecord {
 }
 
 /** 写 unit：`id` / `seq` / 时间戳缺省由 store 补（新 unit 的 id 走 counters，永不回收） */
-export type UnitInput = Omit<UnitRecord, 'id' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source'> & {
+export type UnitInput = Omit<
+    UnitRecord,
+    'id' | 'number' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source'
+> & {
     id?: string;
     /**
      * 「怎么算做完」。缺省 = 沿用库里已有的（更新时）；新建缺省就是空串 = 还没写。
@@ -1441,6 +1452,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ? ''
                 : String(row['source_message_id']),
         status: String(row['status']) as UnitStatus,
+        number: Number(row['number'] ?? 0),
         parent: row['parent_id'] === null || row['parent_id'] === undefined ? null : String(row['parent_id']),
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
@@ -1501,6 +1513,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         ).n;
         const record: UnitRecord = {
             taskId: unit.taskId,
+            // 号只在**新建**时分配；改标题/换挂点都不动它（否则「#3」会漂成别的需求）
+            number:
+                previous?.number ??
+                Number(
+                    (db
+                        .prepare('SELECT COALESCE(MAX(number), 0) + 1 AS n FROM task_units WHERE task_id = ?')
+                        .get(unit.taskId) as { n: number }).n,
+                ),
             id: previous?.id ?? unit.id ?? allocateUnitId(unit.taskId),
             title,
             body: unit.body,
@@ -1517,12 +1537,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         };
         if (record.parent === record.id) throw new Error(`unit 不能是自己的父：${record.id}`);
         db.prepare(
-            'INSERT INTO task_units (task_id, id, title, body, accept, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, title, body, accept, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
+                // number 不进 UPDATE 子句：号是身份，不是可变属性
                 'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, source_message_id=?, status=?, parent_id=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
+            record.number,
             record.title,
             record.body,
             record.accept,
