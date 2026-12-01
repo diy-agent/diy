@@ -136,7 +136,7 @@ export const BUILTIN_TEMPLATE: { id: string; name: string; steps: WorkflowStep[]
         {
             id: 'dev',
             instruction:
-                '按目标的验收口径实现。做完在最后一行写：结论：改完（一句话说清改了什么）。' +
+                '按目标的验收口径实现。做完在最后一行写：结论：通过（一句话说清改了什么）。' +
                 '如果这是被打回后的修复，先看打回原因，逐条修完再写结论。',
         },
         {
@@ -264,6 +264,48 @@ export function nextStepOf(run: Pick<WorkflowRun, 'steps' | 'cursor'>): string |
 export function previousStepOf(run: Pick<WorkflowRun, 'steps' | 'cursor'>): string | null {
     const index = run.cursor === null ? -1 : run.steps.findIndex((step) => step.id === run.cursor);
     return index > 0 ? run.steps[index - 1].id : null;
+}
+
+/** 目标侧的事实（拼提示词用）：标题 / 验收口径 / 子需求 */
+export interface GoalFacts {
+    readonly title: string;
+    readonly accept: string;
+    readonly needs: ReadonlyArray<{ readonly title: string; readonly accept: string }>;
+}
+
+/**
+ * 拼这一步给 bot 的提示词（宿主拼，不靠模型自己回想）。
+ *
+ * 为什么固定把目标与验收口径写在最前面：一轮 turn 的 system 里有整张账本，但**当前在做哪个目标**
+ * 只有这里说；打回后的修复轮如果不带原因，bot 会重新猜一遍上一轮为什么被打回。
+ */
+export function buildStepPrompt(input: {
+    readonly step: WorkflowStep;
+    readonly index: number;
+    readonly total: number;
+    readonly goal: GoalFacts;
+    /** 上一轮的打回原因（修复轮才有） */
+    readonly lastReject?: readonly string[];
+}): string {
+    const { step, index, total, goal } = input;
+    const parts: string[] = [`你在跑一个工作流的第 ${String(index + 1)}/${String(total)} 步：${step.id}。`, ''];
+    parts.push(`目标：${goal.title}`);
+    parts.push(`验收口径：${goal.accept.trim() === '' ? '（没写 —— 按目标自己判断，并在结论里说清你怎么判的）' : goal.accept}`);
+    if (goal.needs.length > 0) {
+        parts.push('', '这个目标下的需求：');
+        for (const need of goal.needs) {
+            parts.push(`- ${need.title}${need.accept.trim() === '' ? '（未写验收）' : `（验收：${need.accept}）`}`);
+        }
+    }
+    parts.push('', '本步指令：', step.instruction);
+    const rejected = input.lastReject ?? [];
+    if (rejected.length > 0) {
+        parts.push('', '上一轮被打回，原因：');
+        for (const reason of rejected) parts.push(`- ${reason}`);
+        parts.push('先逐条修完，再写结论。');
+    }
+    parts.push('', '最后一行必须是下面之一：', '  结论：通过', '  结论：打回（原因，一条一行）');
+    return parts.join('\n');
 }
 
 /**

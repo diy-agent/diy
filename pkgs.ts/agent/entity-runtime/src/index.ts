@@ -177,6 +177,7 @@ export {
 // ── 工作流（定义 / 实例 / 步骤即 bot / 推进规则）────────────────────────
 export {
     advanceRun,
+    buildStepPrompt,
     BUILTIN_TEMPLATE,
     ensureStepBots,
     listRuns as listWorkflowRunsFromDb,
@@ -192,6 +193,7 @@ export {
     templateOf as workflowTemplateOfFromDb,
 } from './workflow';
 export type {
+    GoalFacts,
     RunPatch,
     StepConclusion,
     WorkflowRun,

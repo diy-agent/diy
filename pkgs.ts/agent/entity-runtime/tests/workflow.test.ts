@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { openStore } from '../src/db';
 import {
     advanceRun,
+    buildStepPrompt,
     BUILTIN_TEMPLATE,
     ensureStepBots,
     nextStepOf,
@@ -159,6 +160,40 @@ describe('步骤即 bot', () => {
     it('任务没有 bot 时直接报错 —— 不默建一个没名字的', () => {
         const store = openStore(':memory:');
         expect(() => ensureStepBots(store.db, { taskId: 'nobody', runId: 'wf-9', steps: STEPS })).toThrow(/还没有自己的 bot/);
+    });
+});
+
+describe('拼提示词（宿主拼，不靠模型回想）', () => {
+    const goal = {
+        title: '工作流 v1',
+        accept: '点目标能起一个实例',
+        needs: [
+            { title: '两张表', accept: 'migration 能跑' },
+            { title: '步骤即 bot', accept: '' },
+        ],
+    };
+
+    it('目标 / 验收 / 需求 / 指令 / 结论约定全在', () => {
+        const text = buildStepPrompt({ step: STEPS[0], index: 0, total: 2, goal });
+        expect(text).toContain('第 1/2 步：dev');
+        expect(text).toContain('目标：工作流 v1');
+        expect(text).toContain('验收口径：点目标能起一个实例');
+        expect(text).toContain('- 两张表（验收：migration 能跑）');
+        expect(text).toContain('- 步骤即 bot（未写验收）');
+        expect(text).toContain('本步指令：');
+        expect(text).toContain('结论：通过');
+    });
+
+    it('打回后的修复轮带上原因（不让它重新猜）', () => {
+        const text = buildStepPrompt({ step: STEPS[0], index: 1, total: 2, goal, lastReject: ['round 没落库', '测试不全'] });
+        expect(text).toContain('上一轮被打回，原因：');
+        expect(text).toContain('- round 没落库');
+        expect(text).toContain('- 测试不全');
+    });
+
+    it('没写验收口径时明说（不让它假装有）', () => {
+        const text = buildStepPrompt({ step: STEPS[0], index: 0, total: 2, goal: { ...goal, accept: '  ' } });
+        expect(text).toContain('（没写');
     });
 });
 
