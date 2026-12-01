@@ -63,7 +63,7 @@ describe('unit 工具', () => {
         expect(names.sort()).toEqual(['unit_add', 'unit_drop', 'unit_get', 'unit_history', 'unit_list', 'unit_update']);
     });
 
-    it('unit_add：key 就是 id，同批任意项都能当 parent（含后面的项）', async () => {
+    it('unit_add：key 只是**本批别名**，真 id 由系统分配（u1 / u2…）；同批任意项都能当 parent', async () => {
         const { tools } = setup();
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [
@@ -72,12 +72,13 @@ describe('unit 工具', () => {
             ],
         })) as { added: Array<{ id: string; title: string; parent: string | null }>; ready: string[] };
 
+        // 2026-12-01：身份 = `uN`（与 `#N` 同源），key 只在本批里当别名
         expect(added.added).toEqual([
-            { id: 'leaf', title: '先写出来的那条', parent: 'dom' },
-            { id: 'dom', title: '母项', parent: null },
+            { id: 'u1', number: 1, key: 'leaf', title: '先写出来的那条', parent: 'u2' },
+            { id: 'u2', number: 2, key: 'dom', title: '母项', parent: null },
         ]);
         // 母项不执行 → 只有叶子能挑
-        expect(added.ready).toEqual(['leaf']);
+        expect(added.ready).toEqual(['u1']);
     });
 
     it('一堆平铺的顶层（没有 parent）会提醒拆母项', async () => {
@@ -112,11 +113,11 @@ describe('unit 工具', () => {
             ],
         })) as { ready: string[] };
         // 两条叶子都能挑：账本不定先后
-        expect(added.ready).toEqual(['a', 'b']);
+        expect(added.ready).toEqual(['u2', 'u3']);
 
         const listing = (await toolOf(tools, 'unit_list').execute({})) as { tree: string[] };
         // 行首带**号**（`#1`）：模型对人复述时用「标题（#1）」，slug 只进工具参数（2026-12-01）
-        expect(listing.tree).toEqual(['- [ ] #1 取消语义 (dom)', '  - [>] #2 A (a)', '  - [>] #3 B (b)']);
+        expect(listing.tree).toEqual(['- [ ] #1 取消语义 (u1)', '  - [>] #2 A (u2)', '  - [>] #3 B (u3)']);
     });
 
     it('工具面没有「追加进展」的入口：update 只认需求字段（进展归 journal）', async () => {
@@ -146,6 +147,7 @@ describe('unit 工具', () => {
 
     it('unit_add：parent 指向非顶层条目被拒（三层不成立）', async () => {
         const { tools } = setup();
+        // key 只是批内别名；跨批引用要用**真 id**（u1 目标 / u2 需求）
         await toolOf(tools, 'unit_add').execute({
             items: [
                 { key: 'goal', title: '导出能用' },
@@ -153,7 +155,7 @@ describe('unit 工具', () => {
             ],
         });
         await expect(
-            toolOf(tools, 'unit_add').execute({ items: [{ key: 'deep', title: '再深一层', parent: 'req' }] }),
+            toolOf(tools, 'unit_add').execute({ items: [{ key: 'deep', title: '再深一层', parent: 'u2' }] }),
         ).rejects.toThrow(/只有两层/);
     });
 
@@ -185,15 +187,18 @@ describe('unit 工具', () => {
                 { key: 'r1', title: '需求一', parent: 'g1' },
             ],
         });
-        await expect(toolOf(tools, 'unit_update').execute({ id: 'g1', parent: 'g2' })).rejects.toThrow(/只有两层/);
+        await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', parent: 'u2' })).rejects.toThrow(/只有两层/);
     });
 
     it('一个目标下超过 7 条需求时给软提示（不硬拦）', async () => {
         const { tools } = setup();
-        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'g', title: '太满的目标' }] });
+        const goal = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'g', title: '太满的目标' }] })) as {
+            added: Array<{ id: string }>;
+        };
+        const goalId = goal.added[0]?.id ?? 'u1';
         for (let i = 1; i <= 8; i += 1) {
             const res = (await toolOf(tools, 'unit_add').execute({
-                items: [{ key: `r${String(i)}`, title: `需求 ${String(i)}`, parent: 'g', accept: '有单测' }],
+                items: [{ key: `r${String(i)}`, title: `需求 ${String(i)}`, parent: goalId, accept: '有单测' }],
             })) as { hint?: string };
             if (i < 8) expect(res.hint).toBeUndefined();
             else expect(res.hint).toMatch(/超过 7 条/);
@@ -217,10 +222,10 @@ describe('unit 工具', () => {
                 { key: 'a', title: 'A', parent: 'dom' },
             ],
         });
-        await expect(toolOf(tools, 'unit_update').execute({ id: 'dom', status: 'done' })).rejects.toThrow(/是目标/);
+        await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' })).rejects.toThrow(/是目标/);
     });
 
-    it('key 不合格 / 重名 / 撞已有 id：整批拒绝，不半截写入', async () => {
+    it('key 不合格 / 同批重名：整批拒绝，不半截写入', async () => {
         const { store, tools } = setup();
         await expect(toolOf(tools, 'unit_add').execute({ items: [{ key: 'Bad Key', title: 'x' }] })).rejects.toThrow(
             /key 只能用/,
@@ -234,16 +239,15 @@ describe('unit 工具', () => {
             }),
         ).rejects.toThrow(/同批 key 重复/);
 
+        // 2026-12-01：key 只是本批别名，**跨批复用同一个 key 无害**（真 id 是 uN，不复用）
         await toolOf(tools, 'unit_add').execute({ items: [{ key: 'keep', title: 'x' }] });
-        await expect(
-            toolOf(tools, 'unit_add').execute({
-                items: [
-                    { key: 'fresh', title: 'y' },
-                    { key: 'keep', title: 'z' },
-                ],
-            }),
-        ).rejects.toThrow(/已被占用/);
-        expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['keep']);
+        await toolOf(tools, 'unit_add').execute({
+            items: [
+                { key: 'fresh', title: 'y' },
+                { key: 'keep', title: 'z' },
+            ],
+        });
+        expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u1', 'u2', 'u3']);
     });
 
     it('update 推状态：doing / done 只影响自己那一格（不再牵动别的条目）', async () => {
@@ -255,17 +259,17 @@ describe('unit 工具', () => {
             ],
         });
 
-        await toolOf(tools, 'unit_update').execute({ id: 'a', status: 'doing' });
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'doing' });
         const listing = (await toolOf(tools, 'unit_list').execute({})) as {
             doing: Array<{ id: string }>;
             ready: Array<{ id: string }>;
         };
-        expect(listing.doing.map((item) => item.id)).toEqual(['a']);
+        expect(listing.doing.map((item) => item.id)).toEqual(['u1']);
         // b 一直都能挑：账本里没有「a 没做完所以 b 不能做」
-        expect(listing.ready.map((item) => item.id)).toEqual(['b']);
+        expect(listing.ready.map((item) => item.id)).toEqual(['u2']);
 
-        const done = (await toolOf(tools, 'unit_update').execute({ id: 'a', status: 'done' })) as { ready: string[] };
-        expect(done.ready).toEqual(['b']);
+        const done = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' })) as { ready: string[] };
+        expect(done.ready).toEqual(['u2']);
     });
 
     it('unit_drop 真删，母项的子提升到它的位置；事件里留下 title + reason', async () => {
@@ -277,24 +281,24 @@ describe('unit 工具', () => {
             ],
         });
         const dropped = (await toolOf(tools, 'unit_drop').execute({
-            id: 'dom',
+            id: 'u1',
             reason: '这层分得太细，不需要母项了',
         })) as { promoted: string[] };
-        expect(dropped.promoted).toEqual(['a']);
-        expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['a']);
+        expect(dropped.promoted).toEqual(['u2']);
+        expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u2']);
         // 子还在，并且升成顶层（不连带删除）
-        expect(store.unitOf('t1', 'a')?.parent).toBeNull();
+        expect(store.unitOf('t1', 'u2')?.parent).toBeNull();
 
         const removal = store.eventsOf('t1', 'task.unit.').find((event) => event.event === 'task.unit.dropped');
-        expect(removal?.data).toMatchObject({ id: 'dom', title: '母项', reason: '这层分得太细，不需要母项了' });
+        expect(removal?.data).toMatchObject({ id: 'u1', title: '母项', reason: '这层分得太细，不需要母项了' });
     });
 
     it('unit_get 给全文；unit_history 按新→旧列事件', async () => {
         const { tools } = setup();
         await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', title: 'a', body: '验收：测试全绿' }] });
-        await toolOf(tools, 'unit_update').execute({ id: 'a', status: 'done' });
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' });
 
-        const got = (await toolOf(tools, 'unit_get').execute({ id: 'a' })) as { body: string; status: string };
+        const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as { body: string; status: string };
         expect(got.body).toBe('验收：测试全绿');
         expect(got.status).toBe('done');
 
