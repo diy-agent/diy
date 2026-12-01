@@ -440,6 +440,14 @@ export class RoomActor {
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
         origin?: { roomId: string; name?: string; itemId?: string };
+        /**
+         * 要不要等收件人把这一轮**跑完**再返回（缺省 true）。
+         *
+         * 跨房间发消息必须传 false：`post()` 的 Promise 是「那一轮结束」才 resolve 的，
+         * 等它等于把「发一句话」的预算花在等对方干活上（实测十几分钟）。而且等到的只是
+         * 「跑完了」这个信号，对方的结论并不在这里 —— 这种阻塞没有价值。
+         */
+        awaitRecipients?: boolean;
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
@@ -523,7 +531,7 @@ export class RoomActor {
 
         // 变量增量不在这里算：它属于**模型步**（session 的 prepareStep 每步取一次），
         // 这样 say / 恢复重投 / agent 间结论走的是同一条路，不会有「时机不同就漏一把」。
-        await Promise.all(
+        const posts = Promise.all(
             participants
                 .filter((bot) => recipientIds.has(bot.id))
                 .map(async (bot) => {
@@ -543,6 +551,15 @@ export class RoomActor {
                     }
                 }),
         );
+        if (input.awaitRecipients === false) {
+            // 不等：投递已经发出，收件人照常在它自己的房间里跑。失败也不能吞（会变成
+            // unhandled rejection），但也不能把失败当成「消息没送到」——条目已经落库了。
+            void posts.catch((error: unknown) => {
+                console.warn('[say] 不等收件人时投递出错（条目已落库）:', error);
+            });
+            return saved;
+        }
+        await posts;
         return saved;
     }
 
