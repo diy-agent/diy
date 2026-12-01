@@ -21,7 +21,7 @@
 **判据**：`node scripts/check-dist-fresh.mjs` 用 `tsc -b <build-all> --dry` 问编译器「哪个 project 过期了」。
 有落后的即违反。
 
-**为什么**：30+ 个包的 `exports` 指向 `dist/*.js` —— 运行时读的是 dist，不是 src；而 `./sha.sh check` 是
+**为什么**：30+ 个包的 `exports` 指向 `dist/*.js` —— 运行时读的是 dist，不是 src；而 `./sha.sh check all` 是
 `tsc -b --noEmit`（只类型检查），`dev` 也不重建。2026-11-26 真事故：`@diy-agent/tools` 的 dist 停在 11-24，
 少一个 `await` ⇒ 每轮第二次工具调用必被网关 400，查了大半天才发现是产物陈旧。
 

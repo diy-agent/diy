@@ -27,7 +27,7 @@
 
 `docs/standards/README.md` —— 全部代码规范一张表（22 条）：判据 / 正文 / 检查命令 / 判定强度
 （机器强判 · 棘轮存量 · 靠 review）。`./sha.sh standards [规范名]` 按规范跑核查（缺省全跑）；
-`./sha.sh check` 已把它作为一条 guard。新增规范照 README 的「新增一条规范」流程走 ——
+`./sha.sh check all` 已把它作为一条 guard。新增规范照 README 的「新增一条规范」流程走 ——
 **不许只写文档不写判据**（能机器判的别只靠 review）。
 
 ## UI（硬规则，写任何界面代码前先看）

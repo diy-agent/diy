@@ -300,24 +300,44 @@ link() {
   _ws_run command npm link
 }
 unlink() {    _ws_run command npm unlink -g ; }
-# 全仓唯一检查入口：全项目类型 + 全仓 lint + rpc 浏览器安全 + 产物护栏 + 可执行位护栏
-#（子包目录下单用见 pkgs.ts/*/sha.sh check）
+# 全仓检查入口：按用途分组（2026-12-01 用户裁：粗三档 + 无参只打印组列表）
+#（子包目录下单用见 pkgs.ts/*/sha.sh check —— 那是子包自己的命令，与这里无关）
 #
-# ##452：`--changed` 只跑**受影响的那部分**（判据在 scripts/changed-plan.mjs，头注有全部规则）
-#   ./sha.sh check                      # 全量（CI / 提交前 / 拿不准）—— **行为与以前完全一致**
-#   ./sha.sh check --changed            # 按 git 改动裁剪（基线缺省 origin/main → main → HEAD~1）
-#   ./sha.sh check --changed --base m   # 换基线
-# 2026-11-05：改用 `sha.def` + `sha.parse`（vendor/sha bed317f 起）。
-# 以前是手写 case，且**必须 `exit`** —— 否则 vendor 会把 `--changed` 当成下一级子命令，
-# 报 unknown command（##452 记的坑）。新引擎在 `sha.parse` 里一次解析完，
-# 不会再往下层注册，那个 exit 也不需要了。
-# 顺带白拿：`./sha.sh check -h` 有完整帮助（选项说明 + 自动 usage）。
-sha.def "check" \
+#   ./sha.sh check all    全量：tsc + lint + 全部护栏（CI / 提交前 / 拿不准）—— 与旧 `check` 等价
+#   ./sha.sh check std    规范类：docs/standards 表里全部机器可判的判据 + 索引自洽
+#   ./sha.sh check fast   快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
+#   ./sha.sh check        不带组 = 打印这张表（**不兼容旧用法**：调用点一律写 check all）
+#
+# ##452：`--changed` 只跑**受影响的那部分**（判据在 scripts/changed-plan.mjs，头注有全部规则），只挂在 all 上：
+#   ./sha.sh check all --changed            # 按 git 改动裁剪（基线缺省 origin/main → main → HEAD~1）
+#   ./sha.sh check all --changed --base m   # 换基线
+#
+# 子命令用框架原生的 `check.<组>` 注册（同 vendor.exec）；`check` 本身只打用法。
+sha.def "check" --desc "检查：按组跑（all / std / fast）；不带参数列出组"
+sha.def "check.all" \
   --opt "--changed:bool:只跑受 git 改动影响的部分（判据在 scripts/changed-plan.mjs）" \
   --opt "--base:string:--changed 的基线引用（缺省依次取 origin/main → main → HEAD~1）" \
-  --desc "类型检查 + lint + 各处护栏（全量，或按改动裁剪）"
+  --desc "全量：类型检查 + lint + 全部护栏（CI / 提交前；--changed 按改动裁剪）"
+sha.def "check.std" --desc "规范类：docs/standards 表里全部机器可判的判据 + 索引自洽"
+sha.def "check.fast" --desc "快速：类型检查 + lint + 廉价护栏（跳过迁移产物 e2e / 规范总表）"
+
+_check_usage() {
+  cat >&2 <<'EOF'
+用法：./sha.sh check <组>
+  all    全量：tsc + lint + 全部护栏（CI / 提交前；--changed 按改动裁剪）
+  std    规范类：docs/standards 表里全部机器可判的判据 + 索引自洽
+  fast   快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
+
+单组帮助：./sha.sh check all -h
+EOF
+}
 
 check() {
+  _check_usage
+  return 2
+}
+
+check.all() {
   local changed base
   sha.parse "$@" || return $?
   if [[ "$changed" == "1" ]]; then
@@ -325,6 +345,17 @@ check() {
   else
     _check_full
   fi
+}
+
+# 规范类：直接复用规范总纲的调度（README 的表就是清单，加规范不用改这里）
+check.std() {
+  ensure_sync
+  run node scripts/check-standards.mjs --run
+}
+
+check.fast() {
+  ensure_sync
+  _check_full_body fast
 }
 
 # 读 scripts/changed-plan.mjs 的 shell 片段（plan_* 变量）
@@ -449,7 +480,9 @@ _check_guards() {
   return "$rc"
 }
 
+# $1 = all | fast（fast 跳过两条慢护栏：迁移产物 e2e 与规范总表）
 _check_full_body() {
+  local mode="${1:-all}"
   run npx tsc -b tsconfig.all.json --noEmit
   # `apps/diy-app/` 跳过：diy1 时代的 Electron 应用，**只作参考保留、不再启动**（2026-11-27 用户裁）。
   # 它那 297 条 warning 是历史死代码，不清；格式化也一并跳过（见 .prettierignore）。
@@ -489,9 +522,7 @@ _check_full_body() {
   # 迁移指纹表（Flyway 式 checksum）：改了迁移文件却没重新生成 → 运行时「文件被改过」就查不出来。
   # 生成：node scripts/gen-migration-checksums.mjs
     "node scripts/check-migration-checksums.mjs"
-  # 产物态迁移闸门 e2e（2026-11-27 事故：源码态全绿、产物态 spawn 不了 migrate-worker）：
-  # 用 build/prod 起真服务，验「老库拦 / 迁完直进 / 真缺才拦」。产物没构建时自己跳过。
-    "node scripts/check-migration-gate.mjs"
+  # 产物态迁移闸门 e2e 是**慢**护栏（起三次真服务），在数组末尾按 fast 档排除，见下方。
   # 同步 IO 护栏（##408 刀 16）：主进程 / shared / preload 里新增 `*Sync` 的磁盘或子进程调用一律 ✗
   #（实现见 scripts/check-sync-io.sh；用户口径「app 不允许有 sync 的 io 操作」；存量按
   # LEGACY_SYNC_IO_BASELINE 棘轮递减，逃生口 `// sync-io-ok: <理由>`）
@@ -519,13 +550,20 @@ _check_full_body() {
     echo "${secondary}build/tsconfig.build-all.json 不存在（clean 后 / 新 worktree）→ 先生成再比${reset}"
     run node scripts/gen-tsconfig-build-all.mjs
   fi
-  # 各领域规范索引护栏（##388）：~/SPECS.md 的 key 唯一 / 指针可解析 / 链上新增未收录（ratchet：存量基线 scripts/specs-unindexed.txt）
-  #（实现见 scripts/check-specs.mts；**总表缺失 = skip + 提示、不算失败**，跨机器 / CI 没有家目录那份文件）
-  guards+=("npx tsx scripts/check-specs.mts")
   # 规范索引自洽（##52）：docs/standards/README.md 的表、正文锚点、检查脚本三者互相对得上；
   # 反向也查 —— 护栏区里跑了但表里没写的脚本同样算错（加了护栏没人知道 = 白加）。
   # 实现见 scripts/check-standards.mjs（只查索引，不重跑任何判据）
   guards+=("node scripts/check-standards.mjs")
+  if [[ "$mode" != "fast" ]]; then
+    # 两条**慢**护栏（fast 档跳过）：迁移产物 e2e 起三次真服务（6~10s）；
+    # 规范总表要解析家目录那 5 份链文件（~2s，且跨机器会 skip）
+    # 产物态迁移闸门 e2e（2026-11-27 事故：源码态全绿、产物态 spawn 不了 migrate-worker）：
+    # 用 build/prod 起真服务，验「老库拦 / 迁完直进 / 真缺才拦」。产物没构建时自己跳过。
+    guards+=("node scripts/check-migration-gate.mjs")
+    # 各领域规范索引护栏（##388）：~/SPECS.md 的 key 唯一 / 指针可解析 / 链上新增未收录
+    #（ratchet：存量基线 scripts/specs-unindexed.txt；实现见 scripts/check-specs.mts）
+    guards+=("npx tsx scripts/check-specs.mts")
+  fi
   _check_guards "${guards[@]}" || return 1
 }
 sha.def "standards" \
@@ -613,30 +651,96 @@ _ws_vitest() {
     return 0
 }
 
-# 2026-11-05：手写 for 循环 → sha.def + sha.parse（同 check 的改动）。
-# `--related` 后面跟的是**文件路径**（可以有多个），所以声明成变长位置参数。
-sha.def "test" \
+# 2026-12-01：拆成父子命令（用户裁：all / unit / pkg / related / e2e；无参只打印组列表）。
+#   ./sha.sh test all        全仓：pkgs.ts + apps/diy2 全部 vitest（diy-app 不跑）
+#   ./sha.sh test unit       只跑单测（与 all 同口径；老的 `test-unit` 命令保留为别名）
+#   ./sha.sh test pkg <名>   只跑匹配的 workspace（如 diy2 / entity-chat / rpc）
+#   ./sha.sh test related .. 只跑导入链上受影响的测试（判据在 scripts/related-tests.mjs）
+#   ./sha.sh test e2e        diy-app 意图测试（真 Electron；diy1 已冻结，需自己装依赖）
+sha.def "test" --desc "跑测试：按组跑（all / unit / pkg / related / e2e）；不带参数列出组"
+sha.def "test.all" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
-  --opt "--related:bool:只跑与改动相关的测试（后面跟文件路径）" \
-  --arg "FILES...:配合 --related：改动过的文件（缺省 = 按 git 改动推）" \
-  --desc "跑测试：缺省 = 全仓（pkgs.ts + apps/diy2）；diy-app（diy1）已不再跑，要跑自己进目录"
+  --desc "全仓：pkgs.ts + apps/diy2 全部 vitest（diy-app 不跑）"
+sha.def "test.unit" \
+  --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
+  --desc "只跑单测（同 all 口径；test-unit 是它的别名）"
+sha.def "test.pkg" \
+  --arg "NAME:workspace 路径片段（如 diy2 / entity-chat / rpc）" \
+  --desc "只跑匹配的 workspace 的 vitest"
+sha.def "test.related" \
+  --opt "--dry-run:bool:只列选中哪些，不跑（排查「怎么没选我这条」）" \
+  --arg "FILES...:改动过的文件（缺省 = 按 git 改动推）" \
+  --desc "只跑导入链上受影响的测试（判据在 scripts/related-tests.mjs）"
+sha.def "test.e2e" --desc "diy-app 意图测试（真 Electron；diy1 已冻结，需先在 apps/diy-app 自己装依赖）"
+
+_test_usage() {
+  cat >&2 <<'EOF'
+用法：./sha.sh test <组>
+  all      全仓：pkgs.ts + apps/diy2 全部 vitest（diy-app 不跑）
+  unit     只跑单测（同 all 口径；test-unit 是它的别名）
+  pkg <名> 只跑匹配的 workspace（如 diy2 / entity-chat / rpc）
+  related  只跑导入链上受影响的测试（后面可跟文件；缺省按 git 改动推）
+  e2e      diy-app 意图测试（真 Electron；需先在 apps/diy-app 自己装依赖）
+
+单组帮助：./sha.sh test all -h
+EOF
+}
 
 test() {
-  local fail_fast related
-  local -a FILES=()
+  _test_usage
+  return 2
+}
+
+test.all() {
+  local fail_fast
   sha.parse "$@" || return $?
-  if [[ "$related" == "1" ]]; then
-    _test_related "${FILES[@]:-}"
-    return $?
+  ensure-sync
+  local ff=0; [[ "$fail_fast" == "1" ]] && ff=1
+  _ws_vitest "$ff"
+}
+
+test.unit() { test.all "$@"; }
+
+test.pkg() {
+  local name="${1:-}"
+  if [[ -z "$name" ]]; then
+    _test_usage
+    return 2
   fi
   ensure-sync
-  local rc=0
-  local ff=0; [[ "$fail_fast" == "1" ]] && ff=1
-  _ws_vitest "$ff" || rc=1
-  # diy-app（diy1）**不再跑**：2026-11-29 用户定「diy1 不再启动、不用兼容」。它已从 workspaces
-  # 和 tsconfig.all 里摘掉，连依赖都没装 —— 在这里跑只会得到一片 module not found。
-  # 真要跑旧 Electron 那套：cd apps/diy-app && bun install && ./sha.sh test（自己负责任）。
+  local ws matched=0 rc=0
+  for ws in "${_workspaces[@]}"; do
+    [[ "$ws" == *"$name"* ]] || continue
+    [[ -f "$ws/vitest.config.ts" && -d "$ws/tests" ]] || continue
+    case "$ws" in apps/diy-app/) continue ;; esac
+    matched=1
+    echo "${inverse_surface}info: workspace: test '$ws'${reset}"
+    run node_modules/.bin/vitest run --root "$ws" || rc=1
+  done
+  if (( matched == 0 )); then
+    echo "${error}没有匹配的 workspace：${name}（./sha.sh test 看用法）${reset}" >&2
+    return 2
+  fi
   return "$rc"
+}
+
+test.related() {
+  local dry_run
+  local -a FILES=()
+  sha.parse "$@" || return $?
+  local -a extra=()
+  [[ "$dry_run" == "1" ]] && extra+=(--dry-run)
+  _test_related "${extra[@]:-}" "${FILES[@]:-}"
+}
+
+test.e2e() {
+  local dir="$PWD/apps/diy-app"
+  if [[ ! -f "$dir/sha.sh" ]]; then
+    echo "${error}apps/diy-app 不存在（diy1 已归档）${reset}" >&2
+    return 1
+  fi
+  echo "${secondary}apps/diy-app 的意图测试（真 Electron）；依赖没装的话先 cd apps/diy-app && bun install${reset}"
+  ( cd "$dir" && ./sha.sh test )
 }
 
 _test_related() {
@@ -1048,7 +1152,13 @@ _sha_help_list() {
   _sha_help_group "发布" release publish ci github-actions-cicd
   _sha_help_group "维护" clean exec vendor preview test-unit
   if (( depth == 0 )); then
-    # -hh：额外展开唯一有子命令的那一族（vendor）；别的都是叶子命令
+    # -hh：展开有子命令的几族（check / test / vendor）；别的都是叶子命令
+    echo
+    echo "check 的子命令："
+    _sha_help_rows "check" 1 ""
+    echo
+    echo "test 的子命令："
+    _sha_help_rows "test" 1 ""
     echo
     echo "vendor 的子命令："
     _sha_help_rows "vendor" 1 ""

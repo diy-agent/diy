@@ -26,7 +26,7 @@
 
 | 值 | 含义 | 违反时 |
 |---|---|---|
-| `机器强判` | 有脚本，跑一次就知道 | `./sha.sh check` 直接红 |
+| `机器强判` | 有脚本，跑一次就知道 | `./sha.sh check all` 直接红 |
 | `棘轮存量` | 有脚本，但存量按文件计数豁免、只许减 | 新代码违反即红；存量数字调小是修好的证据 |
 | `靠 review` | 判据无法完全机器化（审美、语义） | 正文里必须写「自查动作」，review 时按它过 |
 
@@ -60,8 +60,10 @@
 ## 怎么跑
 
 ```bash
-./sha.sh check              # 全量：上表所有「机器强判 / 棘轮存量」一起跑（并行）
-./sha.sh standards          # 只跑规范相关，按规范名分组出报告（README 自洽 + 各 guard）
+./sha.sh check all          # 全量：tsc + lint + 上表所有「机器强判 / 棘轮存量」（CI / 提交前）
+./sha.sh check std          # 只跑规范类：上表的判据 + 索引自洽（不跑 tsc / lint）
+./sha.sh check fast         # 快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
+./sha.sh standards          # 按规范名分组出报告（与 check std 同源，但输出按规范名分）
 ./sha.sh standards sync-io  # 只跑一条
 node scripts/check-standards.mjs --list   # 只看索引自洽，不跑判据
 ```
@@ -74,7 +76,7 @@ node scripts/check-standards.mjs --list   # 只看索引自洽，不跑判据
 2. 正文按固定五段写：**判据**（什么算违反）/ **为什么**（挂事故号或原理）/ **正例** / **反例** / **怎么查**（命令或 review 动作）。
 3. 能机器判的，写脚本（拿现有的当模板：`--list`、`--self-test`、存量用基线文件）。
 4. 在上表加一行，`检查` 列指向真存在的脚本（索引页自洽由 `check-standards.mjs` 兜底）。
-5. 跑 `./sha.sh check`；`./sha.sh standards <新key>` 能单独查。
+5. 跑 `./sha.sh check all`；`./sha.sh standards <新key>` 能单独查。
 
 ## 与其它文档的分工（别写成第三份口径）
 

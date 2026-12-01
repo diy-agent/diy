@@ -44,7 +44,7 @@
 ### 怎么查
 
 ```bash
-node scripts/check-ui-tokens.mjs            # 判（超基线即 exit 1，已接 ./sha.sh check）
+node scripts/check-ui-tokens.mjs            # 判（超基线即 exit 1，已接 ./sha.sh check all）
 node scripts/check-ui-tokens.mjs --list     # 只列：每处命中带 文件:行 与片段
 node scripts/check-ui-tokens.mjs --by-file  # 刷新基线（改好了就调小）
 node scripts/check-ui-tokens.mjs --self-test

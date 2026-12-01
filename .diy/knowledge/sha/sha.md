@@ -56,7 +56,9 @@ updated: 2026-11-29
 
 ## check
 
-`./sha.sh check` 的前三条（`tsc -b` / oxlint / rpc 浏览器版 tsc）串行跑，**其余 15 条护栏并行**（`_check_guards`：它们谁也不读谁的结果，串行是纯相加；失败时贴该条的完整输出）。判据一条没减，只是不再排队。
+`./sha.sh check` 是**父子命令**（2026-12-01 用户裁）：`check all` 全量 / `check std` 规范类 / `check fast` 快速；**不带组只打印用法并退 2** —— 调用点（CI / hooks / 脚本 / 文档）必须写组名。
+
+`check all` 的前三条（`tsc -b` / oxlint / rpc 浏览器版 tsc）串行跑，**其余护栏并行**（`_check_guards`：它们谁也不读谁的结果，串行是纯相加；失败时贴该条的完整输出）。判据一条没减，只是不再排队。`check std` = `scripts/check-standards.mjs --run`（按 `docs/standards/README.md` 的表跑）；`check fast` 跳过两条慢护栏（迁移产物 e2e、规范总表 `~/SPECS.md`）。`test` 同样拆成 `all / unit / pkg <名> / related / e2e`。
 
 迁移闸门 e2e（起三次真服务，原本 ~10s）带输入指纹缓存：`apps/diy2/{build/prod,server,src}` 的 (路径,size,mtime) 汇总成指纹存 `node_modules/.cache/migration-gate.stamp`，命中就跳过（`--force` 强制重跑）。源码改了但没重建 → 指纹变了 → 照样跑。实测热态 18.2s → 4–8s。
 

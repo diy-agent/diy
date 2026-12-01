@@ -10,10 +10,10 @@ updated: 2026-11-29
 新 worktree 从零到能验证（2026-11-29 本机实测）：
 
     git worktree add ../<仓目录名>.worktrees/<标识> <base>   # ~4s，vendor/sha 已随 checkout 落地
-    cd <worktree> && ./sha.sh check                          # 首次 ~190s：bun install 15s + 54 个包 sync + tsc 冷编译 + 全部护栏
+    cd <worktree> && ./sha.sh check all                      # 首次 ~190s：bun install 15s + 54 个包 sync + tsc 冷编译 + 全部护栏
     ./sha.sh build                                           # 若 check 报「dist 落后于源码」（新 worktree 还没建过 dist）
 
-重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check` 热态 **4–8s**（护栏已并行、迁移 e2e 有输入指纹缓存）。
+重复跑很便宜：`./sha.sh sync` 幂等短路 ~1.2s（stamp 命中就不装），`./sha.sh check all` 热态 **4–8s**（护栏已并行、迁移 e2e 有输入指纹缓存）；只想快速看一眼用 `./sha.sh check fast`。
 
 开发时**不需要给 apps 打产物**：diy2 用 `./sha.sh dev`（vite 挂进服务端做 HMR）；`./sha.sh build` 缺省只编能力包 dist（= `build dev`），要完整生产产物（全局 `diy2` / 产物态验证）才 `./sha.sh build prod`。根 `./sha.sh link` 会先 `build prod` 再 npm link，不会链出半成品。
 
@@ -37,7 +37,7 @@ updated: 2026-11-29
 
 另设 `git config pull.ff only`：pull 出现分叉时**直接报错**，而不是静默造一个 merge commit（那个 merge commit 正是 2026-11-22 分叉的形态）。收口用 `git pull --rebase`。
 
-判据：`git config --get core.hooksPath` 得那条绝对路径；任一 worktree 里 `git hook run pre-commit` 返回 0（不是 `cannot find hook`）；`./sha.sh check` 不报「hooksPath 指向不存在的目录」；`git push --dry-run <临时 bare 仓> HEAD:main` 被拒。
+判据：`git config --get core.hooksPath` 得那条绝对路径；任一 worktree 里 `git hook run pre-commit` 返回 0（不是 `cannot find hook`）；`./sha.sh check all` 不报「hooksPath 指向不存在的目录」；`git push --dry-run <临时 bare 仓> HEAD:main` 被拒。
 
 验 `pre-push` 别用 `git hook run`：**git 2.49 的 `git hook run` 不转发 stdin**，脚本读不到 refs 就静默放行，看起来像「钩子失效」。要用 `git push --dry-run`（钩子照跑但不传数据），远端可以就地 `git init --bare /tmp/probe.git`。
 

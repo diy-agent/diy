@@ -1,6 +1,8 @@
 name: check
 
-# 唯一门禁：`./sha.sh check`（tsc 全量 + 全仓 lint + 一串护栏，清单见 sha.sh 的 _check_full_body）。
+# 唯一门禁：`./sha.sh check all`（tsc 全量 + 全仓 lint + 一串护栏，清单见 sha.sh 的 _check_full_body）。
+# 2026-12-01 起 check / test 是父子命令：check {all|std|fast}，不带组只打印用法（会退 2），
+# 所以 CI 里必须写 `check all`。
 # 为什么 runs-on 用 macOS：本仓的脚本与护栏大量按 macOS 开发机写（stat -f 系、可执行位、
 # Electron store 路径、seed 脚本），Linux 上会引入与本次改动无关的噪音；将来要换 ubuntu
 # 需先逐条收拾这些脚本，不是改一行 runs-on 的事。
@@ -53,4 +55,4 @@ jobs:
         run: ./sha.sh build-pkgs
 
       - name: 全量检查
-        run: ./sha.sh check
+        run: ./sha.sh check all
