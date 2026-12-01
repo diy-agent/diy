@@ -339,7 +339,9 @@ export function generateHelp(
         const ph = meta!.placeholder ?? key;
         const opt = isOptional(shape[key]) ? `[${ph}]` : `<${ph}>`;
         const typeHint = typeName !== 'value' && typeName !== ph ? ` (${typeName})` : '';
-        return [`${opt}${typeHint}`, meta!.desc ?? ''];
+        // 回退到 zod `.describe()`（##53）：说明只该有一份 —— 写 `cliArg({desc})` 是 CLI 专有的，
+        // 而 apiHelp 读的是 `.describe()`；不回退的话同一个字段要写两遍，迟早一边腐坏。
+        return [`${opt}${typeHint}`, meta!.desc ?? shape[key]?.description ?? ''];
       }),
     );
     lines.push('');
@@ -364,7 +366,8 @@ export function generateHelp(
         const defVal = inferDefault(field);
         const defStr = defVal !== undefined ? `(default: ${JSON.stringify(defVal)})` : '';
         const req = !isOptional(field) && defVal === undefined ? '[required]' : '';
-        const right = [req, defStr, meta!.desc ?? ''].filter(Boolean).join(' ');
+        // 同上：`cliOption({desc})` 没写就用 zod 的 `.describe()`
+        const right = [req, defStr, meta!.desc ?? field?.description ?? ''].filter(Boolean).join(' ');
         return [`${alias}${long}${argDisplay}`, right];
       }),
     );

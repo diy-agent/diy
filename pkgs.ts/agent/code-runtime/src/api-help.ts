@@ -6,7 +6,14 @@
 // 这份清单同时也是"策略不变面"的一部分：换引擎（vm → worker → 子进程）时，
 // 模型看到的清单要一模一样（所以它只含纯数据，不含任何活对象）。
 
-import { _flattenRouter, type _AnyProcedureMeta, type _Router } from '@diy-agent/rpc';
+import {
+    _flattenRouter,
+    fieldsOf,
+    returnSummaryOf,
+    signatureOf,
+    type _AnyProcedureMeta,
+    type _Router,
+} from '@diy-agent/rpc';
 
 import type { ApiHelpItem } from './globals.js';
 
@@ -38,10 +45,18 @@ export function apiHelpOf(
                 const path = strip !== '' && rawPath.startsWith(strip) ? rawPath.slice(strip.length) : rawPath;
                 const desc =
                     meta.desc === undefined ? opts.descOf?.(path) : (meta.desc.split('\n')[0]?.trim() ?? meta.desc);
+                // 入参签名 / 返回摘要都在 meta 上（`_makeMeta` 存、`_flattenRouter` 原样返回），
+                // 从前只是没取 —— 模型于是只能猜参数（实测 52 方法 10 题：带参数前 5/20）。
+                // 详情视图要看到对象参数的子字段（`attachment.get` 的 ref 是 8 个必填字段）；
+                // 全量清单只渲染签名，多带这一层不花 token
+                const params = fieldsOf(meta.inputSchema, 1);
                 return {
                     path,
                     ...(desc === undefined ? {} : { desc }),
                     mode: meta._streamMode,
+                    sig: signatureOf(meta.inputSchema),
+                    ret: returnSummaryOf(meta.outputSchema),
+                    ...(params.length === 0 ? {} : { params }),
                 };
             })
             .filter((item) =>
