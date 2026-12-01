@@ -6,16 +6,17 @@
 
 ## ui-tokens：只用语义变量与 Tailwind 刻度，不写任意值
 
-**判据**：组件代码里出现下列任一形态即违反（`pkgs.ts/ui/shadcn/src/components/ui/**` 的官方组件在
-存量清理前白名单豁免，见下）：
+**判据**：组件代码里出现**任意值** `xxx-[…]` 即违反：
 
-- 任意颜色：`bg-[#…]` / `text-[#…]` / `border-[#…]` / `bg-white/5` / `bg-slate-800`（调色板名只许 DESIGN.md 规定的四档状态色）
+- 任意颜色：`bg-[#888]` / `text-[#…]` / `border-[#…]` / `bg-white/5` / `bg-slate-800`（调色板名只许 DESIGN.md 规定的四档状态色）
 - 任意尺寸：`text-[13px]` / `h-[38px]` / `w-[420px]` / `gap-[7px]` / `p-[10px]`
 - 任意圆角：`rounded-[7px]`（只用 `rounded-sm|md|lg|xl|2xl|full`）
 
-允许：语义角色（`bg-background` / `text-muted-foreground` / `border-border` / `ring-ring` / `bg-destructive`）、
-**同色带透明度**（`bg-foreground/5` —— 语义色的变形，不是任意值）、四档状态色（`emerald` / `sky` / `amber` / `destructive`）、
-`h-8` 一族控件高度。
+**不算违反**：
+
+- **变体选择器** `data-[size=default]:h-8` / `min-[900px]:w-full` / `has-[.x]:` —— 方括号后面跟 `:`，那是「什么时候生效」，不是「用什么值」。
+- **同色带透明度** `bg-foreground/5` —— 语义色的变形，不是任意值。
+- 四档状态色（`emerald` / `sky` / `amber` / `destructive`）与 `h-8` 一族控件高度。
 
 **为什么**：Tailwind 缺 `--color-*` 映射时**不报错、只是不生成规则** —— 任意色值绕过这套机制，暗色下就只剩你自己记得的那处是对的。
 尺寸的任意值则是「同一个交互在两面各写一遍」的入口，改一处忘一处。
@@ -23,16 +24,37 @@
 **正例**：`<div className="border border-border bg-card text-muted-foreground rounded-lg p-4">`。
 **反例**：`<div className="border border-[#2a2a2a] bg-[#171717] text-[#888] rounded-[7px] p-[10px]">`。
 
-**怎么查**（review 动作；正式判据待接入 `check-standards`）：
+### 白名单（唯一的整目录例外）
+
+`pkgs.ts/ui/shadcn/src/components/ui/**` **整目录不判**（用户 2026-12-01 裁）。
+
+那是上游 shadcn 组件，实测只有 7 处任意值，全是组件几何细节 —— 改成 token 会让外观失真：
+
+| 文件 | 写法 | 是什么 |
+|---|---|---|
+| `switch.tsx` | `w-[32px]` `w-[24px]` `h-[14px]` | 开关轨道的精确几何（Base UI 规格） |
+| `checkbox.tsx` | `rounded-[4px]` | 勾选框圆角（比 `rounded-sm` 6px 小） |
+| `tooltip.tsx` | `rounded-[2px]` | 箭头小三角 |
+| `tabs.tsx` | `p-[3px]` | tab 列表内衬（比 `p-1` 4px 紧） |
+| `dropdown-menu.tsx` | `min-w-[96px]` | 菜单最小宽度 |
+
+⚠️ 这是**唯一**的整目录例外 —— 总纲元规则 3 要求「存量一律棘轮，不做整文件豁免」。新增白名单必须过 review，
+并在本表补一行理由与数量；不要拿它当「这批文件以后免检」的借口。
+
+### 怎么查
 
 ```bash
-# 只看业务代码，跳过 shadcn 官方组件（它内部有合法任意值，一次性审计过）
-rg -n 'bg-\[#|text-\[#|border-\[#|text-\[[0-9]+px\]|h-\[[0-9]+px\]|w-\[[0-9]+px\]|gap-\[[0-9]+px\]|rounded-\[[0-9]+px\]' \
-   apps/ pkgs.ts/ui --glob '!pkgs.ts/ui/shadcn/src/components/ui/**' --glob '!**/dist/**'
+node scripts/check-ui-tokens.mjs            # 判（超基线即 exit 1，已接 ./sha.sh check）
+node scripts/check-ui-tokens.mjs --list     # 只列：每处命中带 文件:行 与片段
+node scripts/check-ui-tokens.mjs --by-file  # 刷新基线（改好了就调小）
+node scripts/check-ui-tokens.mjs --self-test
 ```
 
-存量（2026-12-01 快照）：全仓约 160 处，其中大部分在 shadcn 官方组件与历史页面。清理策略同其它棘轮规范：
-新代码不许新增，存量按文件递减；全清零后再把这条升成 `机器强判` 并接进 `./sha.sh check`。
+**存量基线**：`scripts/ui-tokens-baseline.txt`，按文件钉数、**只许减**（2026-12-01 立项时 73 个文件 / 284 处）。
+新文件命中一律红；同一文件涨了也红。确实必须是任意值的，加 `// ui-token-ok: <非空理由>`（本行或上一行），
+与 `sync-io-ok` 同一套机制。
+
+**扫描范围**：`apps/` + `pkgs.ts/ui`（排除 `dist` / `build` / `node_modules` / 测试文件 / 上面那个白名单目录）。
 
 ## ui-components：先用组件层，控件高度只改一起改
 

@@ -42,7 +42,7 @@
 | `no-vi-mock` | `--no-isolate` 下 `vi.mock` 改全局模块表会静默失效 | `runtime-boundaries.md#no-vi-mock` | 机器强判 | `scripts/check-no-vi-mock.sh` |
 | `error-code` | 新增异常必须带 code，否则「哪类 unknown 最该被识别」没有数据 | `errors.md#error-code` | 棘轮存量 | `scripts/check-error-code.sh` |
 | `error-surface` | 错误的出口是结构化字段，永不靠解析正文 | `errors.md#error-surface` | 靠 review | `scripts/check-standards.mjs` |
-| `ui-tokens` | 任意色值/尺寸绕过语义变量，暗色下只剩你记得的那处是对的 | `ui-tokens.md#ui-tokens` | 靠 review | `scripts/check-standards.mjs` |
+| `ui-tokens` | 任意色值/尺寸绕过语义变量，暗色下只剩你记得的那处是对的 | `ui-tokens.md#ui-tokens` | 棘轮存量 | `scripts/check-ui-tokens.mjs` |
 | `ui-components` | 手写控件 = 一份要单独维护的焦点管理与 aria | `ui-tokens.md#ui-components` | 靠 review | `scripts/check-standards.mjs` |
 | `build-config-generated` | tsconfig 的 composite/references 是生成物，手改 = 构建图与真实依赖脱节 | `build-and-deps.md#build-config-generated` | 机器强判 | `scripts/gen-tsconfig-build-all.mjs --check` |
 | `dist-fresh` | 30+ 个包运行时读 dist，dist 落后 = 本地跑几周前的产物（真事故） | `build-and-deps.md#dist-fresh` | 机器强判 | `scripts/check-dist-fresh.mjs` |

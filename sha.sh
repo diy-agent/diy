@@ -503,6 +503,10 @@ _check_full_body() {
   # 实现见 scripts/check-renderer-boundary.mjs。tsc/oxlint/check-os-boundary 都抓不到
   # 「经由哪个包拉进来的」，只有遍历 import 图才行。
     "node scripts/check-renderer-boundary.mjs"
+  # UI 任意值护栏（##52）：组件代码里不许出现 `bg-[#888]` / `text-[13px]` / `rounded-[7px]` 这类任意值
+  #（实现见 scripts/check-ui-tokens.mjs；判据见 docs/standards/ui-tokens.md#ui-tokens；
+  # 存量按 scripts/ui-tokens-baseline.txt 棘轮递减，逃生口 `// ui-token-ok: <理由>`）
+    "node scripts/check-ui-tokens.mjs"
   )
   # 构建配置漂移护栏（2026-10-31）：各包 tsconfig.build.json 的 composite/references 与
   # tsconfig.build-all.json 都是**生成物**（node scripts/gen-tsconfig-build-all.mjs）——手改就报。
