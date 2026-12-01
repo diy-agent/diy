@@ -1,0 +1,125 @@
+# 构建与依赖规范（build-and-deps）
+
+> 主题：产物形态、包边界、迁移、仓库卫生。**总纲见 [`README.md`](./README.md)**。
+> 这一组的共同点：**源码态全绿、产物态或别人的机器上炸** —— 所以判据都尽量落在「跑一次就知道」上。
+
+## build-config-generated：tsconfig 的构建图是生成物
+
+**判据**：`build/tsconfig.build-all.json` 与各包 `tsconfig.build.json` 的 `composite` / `references`
+由 `node scripts/gen-tsconfig-build-all.mjs` 生成；`--check` 下与现场重算不一致即违反。
+文件不存在（clean 后 / 新 worktree）⇒ 先生成、不判漂移。
+
+**为什么**：手改一份、另一份不跟，构建顺序与真实依赖脱节 —— 表现是「本地 build 过了、CI 编不过」或反过来。
+
+**正例**：加包 / 改依赖后跑 `node scripts/gen-tsconfig-build-all.mjs`，把生成物一起提交。
+**反例**：手动往某个 `references` 里补一行。
+
+**怎么查**：`node scripts/gen-tsconfig-build-all.mjs --check`。
+
+## dist-fresh：运行时读 dist 的包，dist 不许落后于源码
+
+**判据**：`node scripts/check-dist-fresh.mjs` 用 `tsc -b <build-all> --dry` 问编译器「哪个 project 过期了」。
+有落后的即违反。
+
+**为什么**：30+ 个包的 `exports` 指向 `dist/*.js` —— 运行时读的是 dist，不是 src；而 `./sha.sh check all` 是
+`tsc -b --noEmit`（只类型检查），`dev` 也不重建。2026-11-26 真事故：`@diy-agent/tools` 的 dist 停在 11-24，
+少一个 `await` ⇒ 每轮第二次工具调用必被网关 400，查了大半天才发现是产物陈旧。
+
+**为什么不用 mtime 比**：`git stash pop` / `checkout` 会刷新 src 的 mtime，而 tsc 按内容判定「不必重编」——
+mtime 判法会永久假红。`tsc -b --dry` 才是权威。
+
+**正例**：改完包跑 `./sha.sh build-pkgs`。
+**反例**：改了 `pkgs.ts/` 直接 `./sha.sh dev`，跑的是旧 dist。
+
+**怎么查**：`node scripts/check-dist-fresh.mjs`；`--build` 顺手增量重建（dev 入口会自动带）。
+
+## pkg-visibility：对外只有 rpc / ui
+
+**判据**（三条）：
+
+1. 白名单 `@diy-agent/rpc` · `@diy-agent/ui` **不许** `private: true`（带了就发不出去）。
+2. 其余所有包（`pkgs.ts/**` 与 `apps/*`）**必须** `private: true`。
+3. 对外包**不许依赖**内部包 —— 一旦依赖，那个内部包事实上就被发布了（使用者装对外包时 npm 会去 registry 找它 ⇒ 404 或误装同名包）。
+
+**为什么**：可见性靠人记必错；且第 3 条在 `##460` 改名后（对外包也在 `@diy-agent/` 下）更容易误判 ——
+判据按「依赖名是否在白名单里」区分，不按 scope。
+
+**正例**：`@diy-agent/workbench-plugin` 带 `private: true`。
+**反例**：`@diy-agent/rpc` 的 dependencies 里出现 `@diy-agent/dev-paths`。
+
+**怎么查**：`node scripts/check-pkg-visibility.mjs`（`--list` 看现状）。
+
+## runtime-closure：runtime 里的依赖闭包必须完整
+
+**判据**：扫 `apps/diy-app/runtime/node_modules` 里每个包的 `dependencies`，凡以 `@diy-agent/` 开头的，
+必须也在同一份 runtime 里存在。`runtime/` 未生成（干净 worktree）⇒ 跳过，不算失败。
+
+**为什么**：包能加载但依赖不在，只有运行到那行 import 才炸（`WORKSPACE_TS_DEPS` 事故），症状离根因很远。
+
+**正例**：runtime 里 `@diy-agent/tools` 依赖的 `@diy-agent/model-catalog` 也在 `runtime/node_modules` 下。
+**反例**：`package.json` 新加了一个 `@diy-agent/*` 依赖，但打包清单没同步。
+
+**怎么查**：`node scripts/check-runtime-closure.mjs`（`--list`）。
+
+## atomic-write：整文件覆盖写必须走 `writeFileAtomic`
+
+**判据**：`apps/diy-app/src/main` 下整文件覆盖写（`writeFile` / `writeFileSync` 写整个文件、`fs.copyFile`
+覆盖已存在文件）必须走 `core/atomic-write.ts` 的 `writeFileAtomic`；增量追加 / 建新文件不算。
+
+**为什么**：进程在写一半时被杀 = 半份配置，下次启动读不出来，而错误发生在很远的地方（`##383`）。
+
+**正例**：`writeFileAtomic(path, yaml.dump(doc))`。
+**反例**：`writeFileSync(join(home, 'state.yaml'), yaml.dump(next))`。
+
+**怎么查**：`bash scripts/check-atomic-write.sh`（内含 `--self-test` 正反例自检）。
+
+## migration-checksums：迁移指纹表要跟得上源文件
+
+**判据**：现场重算一遍，与 `pkgs.ts/core/migration/src/checksums.generated.ts` 逐字比对；不一致即违反。
+
+**为什么**：运行时靠这张表判断「迁移文件事后被改过」。表一旦过期，那个判断就是错的 —— 改了却没更新表 = 检查不出来。
+
+**正例**：改迁移 → `node scripts/gen-migration-checksums.mjs` → 一起提交。
+**反例**：只改迁移文件、忘了重新生成。
+
+**怎么查**：`node scripts/check-migration-checksums.mjs`。
+
+## migration-gate：产物态的迁移闸门端到端
+
+**判据**：用 `build/prod` 起真服务 + 真 HTTP，验三个场景：老库 → `mode=migrate` 且其它 API 503、迁移跑完 → `ready`；
+缺记账 → `recorded=false`；全齐 → 直接 `ready`。产物没构建 ⇒ 跳过（不假装通过）。
+
+**为什么**：2026-11-27 真事故 —— `spawn` 的是 `tsx migrate-worker.ts`，发布产物里既没有 tsx 也没有 `.ts`；
+前端不等 SSE `onopen` 就 POST start。这两条在源码态全绿，`build` 之后才炸。
+
+**正例**：迁移相关改动先 `./sha.sh build prod` 再跑这条。
+**反例**：只在 `./sha.sh dev` 下验证过迁移流程。
+
+**怎么查**：`node scripts/check-migration-gate.mjs`（约 6~10s）。
+
+## exec-bit：shell 脚本在 git 索引里必须 100755
+
+**判据**：索引里首行 shebang 是 bash/sh/zsh/dash/ksh 的文件，mode 必须是 `100755`。按 shebang 判而非后缀
+（顺带覆盖 `bin/diy` 这类无扩展名入口，也不会误伤 `#!/usr/bin/env node` 的 `.ts`）。`vendor/` 不参与。
+
+**为什么**：Windows NTFS 没有可执行位，`core.fileMode=false` 下 `git add` 新文件一律记 100644 —— 别人新 worktree
+上 `./sha.sh sync` 直接 Permission denied。
+
+**正例**：`git update-index --chmod=+x scripts/foo.sh`（在 Windows 之外的平台提交）。
+**反例**：在 Windows 上新增脚本、直接 commit。
+
+**怎么查**：`bash scripts/check-exec-bit.sh`。
+
+## git-state：hooksPath 与本地 main 的可解释性
+
+**判据**（两条，**只告警不失败**）：
+
+1. `core.hooksPath` 不指向真实目录 / 目录里没有可执行的 `pre-*` ⇒ 告警（护栏等于没装）。
+2. 本地 `main` vs `origin/main` 的 ahead/behind 非零 ⇒ 告警（别人看不见你的提交）。
+
+**为什么**：2026-11-22 main 分叉复盘发现真正的问题是**静默失效** —— 坏 hooksPath 时 git 不回退也不报错，
+所有 worktree 的钩子实际都不触发。
+
+**为什么只告警**：check 是「能不能提交」的门槛，不该被本机配置或别人的进度卡住。
+
+**怎么查**：`bash scripts/check-git-state.sh`。

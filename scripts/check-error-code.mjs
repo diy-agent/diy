@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/check-error-code.mjs —— 「新增异常必须带 code」护栏（##394；接 ./sha.sh check）
+// scripts/check-error-code.mjs —— 「新增异常必须带 code」护栏（##394；接 ./sha.sh check all）
 //
 // 判据（任务 body「⚠️ 我对铁律 3 的订正」的第 2 条 —— 原文「每个 throw 点必须带 code」在现状下
 // 不可执行：diy-app/src 有 184 处 `throw new`，机械全扫会造一堆 `app/internal-1` 假码，

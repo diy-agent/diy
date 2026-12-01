@@ -1,0 +1,88 @@
+# 开发规范总纲（docs/standards）
+
+> 状态：定稿 · 本目录是**代码层面**开发规范的真源。
+> 想知道「diy 有哪些规范、违反了怎么查、新规范怎么加」—— 只读这一篇就够。
+
+## 这份东西解决什么问题
+
+规范原来散在四类地方，谁也说不清「一共有多少条」：
+
+| 原来在哪 | 覆盖 | 问题 |
+|---|---|---|
+| 根 `sha.sh` 的 15 条 guard 注释 | 全部机器判据 | 要看 500 行 bash 才知道有哪些规范 |
+| 各 `scripts/check-*.mjs` 头注 | 单条判据的实现细节 | 一条一个文件，没有横向视图 |
+| `DESIGN.md` | UI 长什么样 | 只管「长什么样」，不管「怎么判」 |
+| `.diy/knowledge/`、`~/SPECS.md` | 跨领域事实与流程 | 索引在家目录 / 讲的是流程，不是代码规范 |
+
+这里把「有哪些规范」变成一张可被机器核对的表（`scripts/check-standards.mjs` 会查这张表和正文、脚本三者是否自洽）。
+
+## 三条元规则
+
+1. **新增规范必须带判据**。写不出「什么算违反」的，不是规范，是感想。
+2. **能机器判的不许只靠 review**。如果一条规范只能靠人看，必须在正文里写清**自查动作**（跑哪条命令、看哪个文件），否则它会在三个月内变成一句没人执行的愿望。
+3. **存量一律用棘轮基线，不做整文件豁免**。老代码欠的账记在基线里、只许减；新代码没有「存量」可推。整文件豁免等于给那个文件永久免检。
+
+## 判定强度（表里「判定」列只有这三个值）
+
+| 值 | 含义 | 违反时 |
+|---|---|---|
+| `机器强判` | 有脚本，跑一次就知道 | `./sha.sh check all` 直接红 |
+| `棘轮存量` | 有脚本，但存量按文件计数豁免、只许减 | 新代码违反即红；存量数字调小是修好的证据 |
+| `靠 review` | 判据无法完全机器化（审美、语义） | 正文里必须写「自查动作」，review 时按它过 |
+
+## 全部规范（正文 = `docs/standards/<文件>.md#<锚点>`）
+
+| 规范 | 一句话为什么 | 正文 | 判定 | 检查 |
+|---|---|---|---|---|
+| `sync-io` | 主进程/服务端是单线程事件循环，一次 `*Sync` 把渲染、RPC、流式输出一起按停 | `runtime-boundaries.md#sync-io` | 棘轮存量 | `scripts/check-sync-io.sh` |
+| `os-boundary` | 系统假设（平台名、系统命令）只许住一处，否则跨平台行为不可推导 | `runtime-boundaries.md#os-boundary` | 机器强判 | `scripts/check-os-boundary.mjs` |
+| `renderer-boundary` | renderer 的 import 图里出现 node/electron = 生产白屏（真事故） | `runtime-boundaries.md#renderer-boundary` | 机器强判 | `scripts/check-renderer-boundary.mjs` |
+| `no-repo-script` | 发布产物不含 `scripts/`，运行时提示与初始化不许依赖仓内脚本 | `runtime-boundaries.md#no-repo-script` | 靠 review | `scripts/check-standards.mjs` |
+| `no-emit` | 编译产物落在源码旁会被无扩展名解析优先命中，静默跑旧代码 | `runtime-boundaries.md#no-emit` | 机器强判 | `scripts/check-no-emit.sh` |
+| `no-vi-mock` | `--no-isolate` 下 `vi.mock` 改全局模块表会静默失效 | `runtime-boundaries.md#no-vi-mock` | 机器强判 | `scripts/check-no-vi-mock.sh` |
+| `error-code` | 新增异常必须带 code，否则「哪类 unknown 最该被识别」没有数据 | `errors.md#error-code` | 棘轮存量 | `scripts/check-error-code.sh` |
+| `error-surface` | 错误的出口是结构化字段，永不靠解析正文 | `errors.md#error-surface` | 靠 review | `scripts/check-standards.mjs` |
+| `ui-tokens` | 任意色值/尺寸绕过语义变量，暗色下只剩你记得的那处是对的 | `ui-tokens.md#ui-tokens` | 棘轮存量 | `scripts/check-ui-tokens.mjs` |
+| `ui-components` | 手写控件 = 一份要单独维护的焦点管理与 aria | `ui-tokens.md#ui-components` | 靠 review | `scripts/check-standards.mjs` |
+| `build-config-generated` | tsconfig 的 composite/references 是生成物，手改 = 构建图与真实依赖脱节 | `build-and-deps.md#build-config-generated` | 机器强判 | `scripts/gen-tsconfig-build-all.mjs --check` |
+| `dist-fresh` | 30+ 个包运行时读 dist，dist 落后 = 本地跑几周前的产物（真事故） | `build-and-deps.md#dist-fresh` | 机器强判 | `scripts/check-dist-fresh.mjs` |
+| `pkg-visibility` | 对外只有 rpc/ui；内部包一旦被对外包依赖就等于被迫发布 | `build-and-deps.md#pkg-visibility` | 机器强判 | `scripts/check-pkg-visibility.mjs` |
+| `runtime-closure` | runtime 里依赖缺失只在跑到那行 import 时炸，症状离根因很远 | `build-and-deps.md#runtime-closure` | 机器强判 | `scripts/check-runtime-closure.mjs` |
+| `atomic-write` | 整文件覆盖写被打断 = 半份配置，下次启动读不出来 | `build-and-deps.md#atomic-write` | 机器强判 | `scripts/check-atomic-write.sh` |
+| `migration-checksums` | 指纹表过期后，「迁移文件被事后改过」就查不出来 | `build-and-deps.md#migration-checksums` | 机器强判 | `scripts/check-migration-checksums.mjs` |
+| `migration-gate` | 源码态全绿、产物态 spawn 不了 migrate-worker（真事故） | `build-and-deps.md#migration-gate` | 机器强判 | `scripts/check-migration-gate.mjs` |
+| `exec-bit` | Windows 提交静默丢可执行位，新 worktree 上 `./sha.sh` 直接 Permission denied | `build-and-deps.md#exec-bit` | 机器强判 | `scripts/check-exec-bit.sh` |
+| `git-state` | 坏 hooksPath 让钩子静默全失效；本地 main 漂移别人看不见 | `build-and-deps.md#git-state` | 机器强判 | `scripts/check-git-state.sh` |
+| `doc-status` | 草稿自称「唯一口径」把三个错数字当事实（真事故） | `docs.md#doc-status` | 棘轮存量 | `scripts/check-docs.mjs` |
+| `doc-numbers` | 手抄库表数字必然过期，且没人知道它是哪一刻的 | `docs.md#doc-numbers` | 棘轮存量 | `scripts/check-docs.mjs` |
+| `spec-index` | 同一条规范在两处写法不同，review 时判不出「是不是已经有了」 | `docs.md#spec-index` | 棘轮存量 | `scripts/check-specs.mts` |
+
+## 怎么跑
+
+```bash
+./sha.sh check all          # 全量：tsc + lint + 上表所有「机器强判 / 棘轮存量」（CI / 提交前）
+./sha.sh check std          # 只跑规范类：上表的判据 + 索引自洽（不跑 tsc / lint）
+./sha.sh check fast         # 快速：tsc + lint + 廉价护栏（跳过迁移产物 e2e 与规范总表）
+./sha.sh standards          # 按规范名分组出报告（与 check std 同源，但输出按规范名分）
+./sha.sh standards sync-io  # 只跑一条
+node scripts/check-standards.mjs --list   # 只看索引自洽，不跑判据
+```
+
+单独查某条时，直接跑「检查」列那个脚本即可（每条都支持 `--list` / `--self-test` / 各自的刷新基线开关，见其头注）。
+
+## 新增一条规范
+
+1. 先判断它属哪个主题（现有 5 个文件，不够就新开一个并在上表加分隔）。
+2. 正文按固定五段写：**判据**（什么算违反）/ **为什么**（挂事故号或原理）/ **正例** / **反例** / **怎么查**（命令或 review 动作）。
+3. 能机器判的，写脚本（拿现有的当模板：`--list`、`--self-test`、存量用基线文件）。
+4. 在上表加一行，`检查` 列指向真存在的脚本（索引页自洽由 `check-standards.mjs` 兜底）。
+5. 跑 `./sha.sh check all`；`./sha.sh standards <新key>` 能单独查。
+
+## 与其它文档的分工（别写成第三份口径）
+
+| 文档 | 管什么 | 与这里的关系 |
+|---|---|---|
+| `DESIGN.md` | UI **该长什么样**（色彩角色、字号、圆角、控件高度、Do&Don't） | 本目录 `ui-tokens.md` 只写**判据与自查**，具体取值以 DESIGN.md 为准 |
+| `.diy/knowledge/`、`AGENTS.md` 链 | 流程与跨领域事实（开工前取哪份、会话怎么开、提交怎么签） | 本目录不重复流程，只留代码规范 |
+| `~/SPECS.md` | 跨领域规范的**索引视图**（人 review 用，住家目录） | 那份是「有哪些规范散在链上」；本目录是「仓内、可被机器查的规范性」。两者不互相复制 |
+| `docs/plans/` | 一次任务的方案与结论（带状态、会过期） | 规范定稿才进本目录；还在讨论的写 plans |

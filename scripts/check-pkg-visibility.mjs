@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/check-pkg-visibility.mjs —— 包可见性白名单（2026-10-28，已接 ./sha.sh check）
+// scripts/check-pkg-visibility.mjs —— 包可见性白名单（2026-10-28，已接 ./sha.sh check all）
 //
 // 判据（用户 2026-10-28：「除了 rpc/ui 两个包外目前都是 private，白名单」）：
 //   ① **对外发布白名单** = `@diy-agent/rpc` · `@diy-agent/ui` —— 这两个**不许** `private: true`

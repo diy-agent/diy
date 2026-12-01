@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // scripts/changed-plan.mjs — 「这次改动影响了什么」的机器判据（##452）。
 //
-// 用途：给 `./sha.sh check --changed` / `./sha.sh test --related` 算**受影响集**
+// 用途：给 `./sha.sh check all --changed` / `./sha.sh test related` 算**受影响集**
 // （受影响的包 / tsconfig 项目 / lint 路径 / 该跑哪些护栏脚本），不含任何「抽样」：
 // 先算全集再裁剪，**算不准的一律退回全量**（`full: true`）。
 //
-// 受苦点（##452 实测）：`./sha.sh check` 全量 45s、`vitest run tests/core/` 108s，
+// 受苦点（##452 实测）：`./sha.sh check all` 全量 45s、`vitest run tests/core/` 108s，
 // agent「保险起见跑全量」⇒ 一轮 3 次 check = 几分钟纯等待。
 //
 // 改动的来源（四项取并集，缺一都会漏报）：

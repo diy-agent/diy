@@ -62,7 +62,7 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
                 onBlur={() => setHover(false)}
                 onClick={() => openUnitRef(unitId)}
                 title={failed ? `没有这条需求：${unitId}` : `需求 ${unitId}`}
-                className="inline-flex items-baseline gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0 text-[12px] leading-5 text-foreground hover:border-sky-500/50 hover:text-sky-500"
+                className="inline-flex items-baseline gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0 text-xs leading-5 text-foreground hover:border-sky-500/50 hover:text-sky-500"
             >
                 {detail !== null && (
                     <span className={`size-1.5 shrink-0 rounded-full ${unitStatusMeta(detail.status).dot}`} />
@@ -70,16 +70,16 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
                 <span className="min-w-0 truncate">{shown}</span>
             </button>
             {hover && (
-                <span className="absolute left-0 top-full z-50 mt-1 block w-72 rounded-lg border border-border bg-popover p-2.5 text-left text-[12px] shadow-lg">
+                <span className="absolute left-0 top-full z-50 mt-1 block w-72 rounded-lg border border-border bg-popover p-2.5 text-left text-xs shadow-lg">
                     {detail === null ? (
                         <span className="text-muted-foreground">{failed ? `没有这条需求：${unitId}` : '读取中…'}</span>
                     ) : (
                         <span className="flex flex-col gap-1.5">
                             <span className="font-medium">{`#${detail.number} ${detail.title}`}</span>
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                                 {unitStatusMeta(detail.status).label} · {unitId}
                             </span>
-                            <span className="border-t border-border pt-1.5 text-[11px]">
+                            <span className="border-t border-border pt-1.5 text-xs">
                                 {detail.accept.trim() === '' ? (
                                     <span className="text-amber-600">缺验收 —— 这条还没写「怎么算做完」</span>
                                 ) : (
@@ -89,7 +89,7 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
                                     </>
                                 )}
                             </span>
-                            <span className="text-[11px] text-sky-500">点开这条需求 →</span>
+                            <span className="text-xs text-sky-500">点开这条需求 →</span>
                         </span>
                     )}
                 </span>

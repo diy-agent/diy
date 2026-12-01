@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/check-sync-io.mjs —— 「app 里不许有同步 IO」护栏（##408 刀 16；接 ./sha.sh check）
+// scripts/check-sync-io.mjs —— 「app 里不许有同步 IO」护栏（##408 刀 16；接 ./sha.sh check all）
 //
 // 用户 2026-10-24 原话：「我们 app 不允许有 sync 的 io 操作，修复，并更新规范」。
 //
