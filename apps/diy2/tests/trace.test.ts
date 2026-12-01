@@ -9,25 +9,25 @@ import { describe, expect, it } from 'vitest';
 import { samplerOf, tracingPlanOf } from '../server/trace';
 
 describe('tracingPlanOf', () => {
-    it('没 endpoint 也没 DIY2_TRACES ⇒ 不装（与改造前一模一样）', () => {
-        expect(tracingPlanOf({})).toMatchObject({ enabled: false, console: false });
+    it('什么都不设 ⇒ 自包含：开，只落本地文件，不推 OTLP', () => {
+        expect(tracingPlanOf({})).toMatchObject({ enabled: true, file: true, endpoint: undefined, console: false });
     });
 
-    it('有 endpoint ⇒ 开，走 OTLP（不是 console）', () => {
+    it('有 endpoint ⇒ 本地文件 + OTLP 两条出口', () => {
         const plan = tracingPlanOf({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318' });
-        expect(plan).toMatchObject({ enabled: true, endpoint: 'http://127.0.0.1:4318', console: false });
+        expect(plan).toMatchObject({ enabled: true, file: true, endpoint: 'http://127.0.0.1:4318', console: false });
     });
 
-    it('DIY2_TRACES=0 压过 endpoint（排查"是不是埋点拖慢"的开关）', () => {
+    it('DIY2_TRACES=0 全关（排查"是不是埋点拖慢"的开关）', () => {
         const plan = tracingPlanOf({
             OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
             DIY2_TRACES: '0',
         });
-        expect(plan.enabled).toBe(false);
+        expect(plan).toMatchObject({ enabled: false, file: false, endpoint: undefined });
     });
 
-    it('DIY2_TRACES=1 且没 endpoint ⇒ 打到终端（只验埋点）', () => {
-        expect(tracingPlanOf({ DIY2_TRACES: '1' })).toMatchObject({ enabled: true, console: true });
+    it('DIY2_TRACES=1 ⇒ 文件之外再打到终端（只验埋点）', () => {
+        expect(tracingPlanOf({ DIY2_TRACES: '1' })).toMatchObject({ enabled: true, file: true, console: true });
     });
 
     it('采样率覆盖只认 0~1（坏值当没给，不抛错）', () => {
@@ -54,10 +54,9 @@ describe('samplerOf', () => {
         expect(result.decision).toBe(2);
     });
 
-    it('生产 + 比例 0 ⇒ 不采样，但仍记录（日志要 trace_id）', () => {
+    it('生产 + 比例 0 ⇒ 不采样（头采样；未采样不进任何出口）', () => {
         const sampler = samplerOf({ env: 'production', sampleRate: 0 });
         const result = sampler.shouldSample(ROOT_CONTEXT, '0af7651916cd43dd8448eb211c80319c', 'diy2.turn', 0, {}, []);
-        // AlwaysRecordSampler 把 NOT_RECORD(0) 升级成 RECORD(1)：不进导出队列、但 span 存在
-        expect(result.decision).toBe(1);
+        expect(result.decision).toBe(0);
     });
 });

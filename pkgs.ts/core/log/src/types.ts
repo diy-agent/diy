@@ -57,6 +57,27 @@ export interface ExportedLogRecord {
     readonly spanContext?: { readonly traceId: string; readonly spanId: string };
 }
 
+/**
+ * 落盘的一条 span（jsonl）—— 字段名即 grep 契约。
+ * 与日志的 FileLogEntry 同一套轮转 / 同一数据根，但**分开文件**（`log/trace/<日期>.jsonl`）。
+ */
+export interface FileSpanEntry {
+    /** 本地时区 ISO 串（span **开始**时刻） */
+    readonly at: string;
+    readonly trace_id: string;
+    readonly span_id: string;
+    /** 父 span（根 span 没有这个键） */
+    readonly parent_id?: string;
+    /** span 名（`diy2.turn` / 将来的 `diy2.step` …） */
+    readonly name: string;
+    /** 时长（毫秒） */
+    readonly duration_ms: number;
+    /** unset / ok / error */
+    readonly status: string;
+    /** 属性（有界化：超 maxAttrsBytes 截断） */
+    readonly attrs?: Readonly<Record<string, unknown>>;
+}
+
 /** OTel `ExportResult` 的结构兼容形状（code: 0 = SUCCESS / 1 = FAILED） */
 export interface ExportResultLike {
     readonly code: 0 | 1;

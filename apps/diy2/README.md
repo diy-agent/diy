@@ -128,12 +128,13 @@ diy2 facts status                  # 条目 / 小节 / 字节数 + 问题清单�
 `run/diy2/lab/log/`）—— 不要再 `nohup … >> /tmp/xxx.log 2>&1`：/tmp 会被清、多实例互相
 覆盖（实测现场：prod 的输出曾散落在 /tmp/diy2-prod-stdout.log）。
 
-| 落点                                                                            | 谁写                                                              | 是什么                                                                 |
-| ------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `log/app/YYYY-MM-DD.log`                                                        | 服务端 OTel 装配（`server/log.ts`）                               | **结构化主账**（jsonl；按天切 + 10MB×5 份 + 留 14 天）                 |
-| `log/stdout.log`                                                                | `web --detach` 把子进程 fd1/fd2 接到这（`src/cli/detach-log.ts`） | 人读终端行 ⊕ 裸 stderr（未捕获异常 / 第三方 console）；超 10MB 滚 `.1` |
-| `log/job/runs/<日期>/<id>/out.log`                                              | 后台作业                                                          | 每条 run 自己的输出（`jobs.tail` RPC 能读尾巴）                        |
-| `log/network/` · `log/error/` · `log/main.log` · `log/cli.log` · `log/crashes/` | **diy-app**（Electron 侧，共用数据根时）                          | 不是 diy2 server 写的；排查 Electron 侧才看                            |
+| 落点                                                                            | 谁写                                                              | 是什么                                                                                                             |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `log/app/YYYY-MM-DD.log`                                                        | 服务端 OTel 装配（`server/log.ts`）                               | **结构化主账**（jsonl；按天切 + 10MB×5 份 + 留 14 天）                                                             |
+| `log/stdout.log`                                                                | `web --detach` 把子进程 fd1/fd2 接到这（`src/cli/detach-log.ts`） | 人读终端行 ⊕ 裸 stderr（未捕获异常 / 第三方 console）；超 10MB 滚 `.1`                                             |
+| `log/trace/YYYY-MM-DD.jsonl`                                                    | 服务端 trace 装配（`server/trace.ts` · `FileSpanExporter`）       | **调用链**（一行一个 span：trace_id / span_id / parent_id / name / duration_ms / attrs）；与 `log/app/` 同轮转口径 |
+| `log/job/runs/<日期>/<id>/out.log`                                              | 后台作业                                                          | 每条 run 自己的输出（`jobs.tail` RPC 能读尾巴）                                                                    |
+| `log/network/` · `log/error/` · `log/main.log` · `log/cli.log` · `log/crashes/` | **diy-app**（Electron 侧，共用数据根时）                          | 不是 diy2 server 写的；排查 Electron 侧才看                                                                        |
 
 前台 `diy2 web` 的输出直接进终端（Ctrl-C 一起退），**不落** `stdout.log` —— 要留档用
 `--detach`，或前台自己 `| tee`。日志写盘失败不带崩进程（旁路，只往 stderr 报一行）。
@@ -144,6 +145,15 @@ diy2 facts status                  # 条目 / 小节 / 字节数 + 问题清单�
 diy2 web --restart --detach          # 先停同数据根实例再后台起；输出自动落 <home>/log/stdout.log
 tail -f ~/.diy2/log/stdout.log       # 看人读输出（启动期端口 / UI 路径 / ERROR 都在这）
 grep '"level":"error"' ~/.diy2/log/app/$(date +%F).log   # 结构化错误（机器 grep）
+grep <trace_id> ~/.diy2/log/trace/$(date +%F).jsonl        # 一条调用链（一轮对话的 span）
+```
+
+调用链**默认自包含**：span 直接落 `log/trace/`，不需要任何环境变量或外部 collector
+（不需要真的起一个 OTLP 接收端）。要接外部监控再加一条出口，本地文件照写：
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 diy2 web --restart --detach  # 本地文件 + OTLP
+DIY2_TRACES=0 diy2 web                                                        # 全关（压测时用）
 ```
 
 构建产物是三件：`build/prod/web/`（vite build 的 UI）、`build/prod/server/index.mjs`
@@ -189,10 +199,11 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
 `docs/plans/2026-11-24-bot-role.md`。
 
 聊天走真实模型，模型数据**只来自本数据根**的 `<home>/model.yaml`（+ `<home>/providers.custom.yaml`
-+ `<home>/data/models.dev.json` 快照）。缺这份配置是一个**明确状态**：服务端照常起，界面上不出假模型，
-顶部挂横幅指向那份路径 —— 不会去别处找一份能用的（曾经的 `--model-config` 与「回落
-`~/.diy/model.yaml`」已删：那两条会让人在 `~/.diy/diy2` 用自己的库、发别人的账号）。
-工具：`read` / `write` / `edit` / `bash`（`--tools files` 可关掉 bash）+ `ask` 提问卡。
+
+- `<home>/data/models.dev.json` 快照）。缺这份配置是一个**明确状态**：服务端照常起，界面上不出假模型，
+  顶部挂横幅指向那份路径 —— 不会去别处找一份能用的（曾经的 `--model-config` 与「回落
+  `~/.diy/model.yaml`」已删：那两条会让人在 `~/.diy/diy2` 用自己的库、发别人的账号）。
+  工具：`read` / `write` / `edit` / `bash`（`--tools files` 可关掉 bash）+ `ask` 提问卡。
 
 多 bot（2026-11-30 起：**一个房间只有它自己的那个 bot**）：
 

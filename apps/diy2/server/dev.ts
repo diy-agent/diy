@@ -63,8 +63,9 @@ const config = await resolveConfig({
 const appLog = installAppLog({ home: config.home, level: process.env['DIY_LOG_LEVEL'] });
 const boot = appLog.open('dev');
 // 调用链与生产入口同一处裁决（./trace）：dev 的 env 是 development ⇒ 全采。
-// 没给 endpoint 时什么都不装 —— dev 的日志照旧没有 trace_id。
+// 缺省就落 <home>/log/trace/（自包含）；给了 OTEL_EXPORTER_OTLP_ENDPOINT 再加一条 OTLP。
 const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
+if (tracing.enabled && tracing.dir !== undefined) boot.info('调用链落本地文件', { dir: tracing.dir });
 
 for (const note of config.notes) boot.warn(note);
 

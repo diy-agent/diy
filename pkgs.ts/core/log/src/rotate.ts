@@ -8,8 +8,10 @@
 import { readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-/** `<日期>.log` / `<日期>.log.<N>`（只认本包写出的形态） */
-const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.log(?:\.(\d+))?$/;
+/** `<日期>.<ext>` / `<日期>.<ext>.<N>`（只认本包写出的形态；日志 ext=log，trace ext=jsonl） */
+function dayFileRe(ext: string): RegExp {
+    return new RegExp(`^(\\d{4}-\\d{2}-\\d{2})\\.${ext}(?:\\.(\\d+))?$`);
+}
 
 function pad(value: number, width = 2): string {
     return String(value).padStart(width, '0');
@@ -63,13 +65,14 @@ export async function rotateFiles(file: string, maxFiles: number): Promise<void>
  * 按天清理：只留最近 `keepDays` 天（含 `today`）的日志组（当前文件 + 它的 `.N` 历史一起删）。
  * 文件名只当提示（与库内 `at` 不比对）—— 这里是清理，不是数据校验。
  */
-export async function pruneDays(dir: string, keepDays: number, today: string): Promise<void> {
+export async function pruneDays(dir: string, keepDays: number, today: string, ext = 'log'): Promise<void> {
     if (keepDays <= 0) return;
     const [year, month, day] = today.split('-').map(Number);
     const cutoff = dayKey(new Date(year, month - 1, day - (keepDays - 1)));
+    const pattern = dayFileRe(ext);
     const names = await readdir(dir);
     for (const name of names) {
-        const match = DAY_FILE_RE.exec(name);
+        const match = pattern.exec(name);
         if (match === null) continue;
         const fileDay = match[1];
         if (fileDay !== undefined && fileDay < cutoff) await unlinkIfExists(join(dir, name));
