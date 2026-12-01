@@ -201,3 +201,7 @@ export type {
     WorkflowStep,
     WorkflowTemplate,
 } from './workflow';
+
+// ── 工作流引擎（启动 / 收结论 / 推进）────────────────────────────────
+export { goalFactsOf, runPosition, startRun, submitStepResult } from './workflow-engine';
+export type { StepAction } from './workflow-engine';
