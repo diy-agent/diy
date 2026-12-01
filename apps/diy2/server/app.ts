@@ -399,7 +399,13 @@ function actorOf(spec: Room): RoomActor {
                     const item = await target.say({
                         text,
                         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
-                        origin: { roomId: fromRoomId, name: source === undefined ? fromRoomId : roomTitleOf(source.spec) },
+                        // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
+                        kind: 'bot',
+                        origin: {
+                            roomId: fromRoomId,
+                            botId: bot.id,
+                            name: source === undefined ? fromRoomId : roomTitleOf(source.spec),
+                        },
                         awaitRecipients: false,
                     });
                     return { ok: true as const, itemId: item.id };
