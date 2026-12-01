@@ -9,7 +9,16 @@
  */
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import type { PageContext, PageView } from '@diy-agent/workbench-ui';
+// 页面契约（原 `@diy-agent/workbench-ui` 的 PageContext / PageView）：只有两个字段，
+// 内联进来就不必为一个类型依赖整套旧布局骨架（workbench-ui 已归档）。
+interface PageContext {
+    invoke<T = unknown>(method: string, args?: unknown): Promise<T>;
+}
+interface PageView {
+    readonly id: string;
+    readonly title: string;
+    render(root: HTMLElement, ctx: PageContext): void | (() => void);
+}
 import { createTrafficClient, type TrafficQuery, type TrafficClient } from './client.js';
 import type { TrafficEntry } from './types.js';
 
