@@ -251,13 +251,18 @@ body.wb-resizing-y * {
     overflow: auto;
 }
 
-/* 骨架调试：看清哪块是哪块（默认关；页外那条 bar 上的「骨架」按钮） */
-.wb-skel .wb-area {
+/* 骨架调试：看清哪块是哪块。
+ *
+ * **默认关**：挂在 `.wb-skel[data-debug="true"]` 上，由宿主给那一层加 data-debug。
+ * 2026-12-01 修：原来选择器是 `.wb-skel .wb-area`（注释却写「默认关」）—— 这个 class
+ * 一直挂着，于是每个区域永远带一圈虚线 + 右下角的概念 id（detail / conversation / diag）。
+ * 那是调试痕迹，不是布局规范。 */
+.wb-skel[data-debug='true'] .wb-area {
     outline: 1px dashed var(--wb-accent-line);
     outline-offset: -1px;
 }
 
-.wb-skel .wb-area::before {
+.wb-skel[data-debug='true'] .wb-area::before {
     content: attr(data-area);
     position: absolute;
     right: 3px;

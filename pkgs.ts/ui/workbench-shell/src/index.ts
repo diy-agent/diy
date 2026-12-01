@@ -19,4 +19,6 @@ export type {
     WindowParts,
 } from './window';
 
+export { ShellFrame } from './frame';
+
 export { FarGlyph } from './glyphs';

@@ -35,6 +35,7 @@ import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
 
 import {
+    ShellFrame,
     useChrome,
     usePageWorkbench,
     Window,
@@ -255,7 +256,7 @@ function Host() {
     if (isSettings) {
         return (
             <RoomDialogsProvider value={dialogs}>
-                <div className="wb-shell">
+                <ShellFrame>
                     <ModelConfigBanner />
                     <PageShell
                         key={settingsPage.type}
@@ -265,7 +266,7 @@ function Host() {
                         chrome={chrome}
                         onChromeChange={setChrome}
                     />
-                </div>
+                </ShellFrame>
                 {dialogs.element}
             </RoomDialogsProvider>
         );
@@ -276,7 +277,7 @@ function Host() {
     if (isStatus) {
         return (
             <RoomDialogsProvider value={dialogs}>
-                <div className="wb-shell">
+                <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <PageShell
                         key={statusPage.type}
@@ -286,7 +287,7 @@ function Host() {
                         chrome={chrome}
                         onChromeChange={setChrome}
                     />
-                </div>
+                </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
             </RoomDialogsProvider>
@@ -297,7 +298,7 @@ function Host() {
     if (isUsage) {
         return (
             <RoomDialogsProvider value={dialogs}>
-                <div className="wb-shell">
+                <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <PageShell
                         key={usagePage.type}
@@ -307,7 +308,7 @@ function Host() {
                         chrome={chrome}
                         onChromeChange={setChrome}
                     />
-                </div>
+                </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
             </RoomDialogsProvider>
@@ -318,7 +319,7 @@ function Host() {
     if (!room) {
         return (
             <RoomDialogsProvider value={dialogs}>
-                <div className="wb-shell">
+                <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <Window contributions={global} chrome={chrome} onChromeChange={setChrome} />
                     <div className="wb-body">
@@ -327,7 +328,7 @@ function Host() {
                             {loaded ? '还没有房间 —— 用左边的「新建」开一个' : '正在连接 diy2 …'}
                         </div>
                     </div>
-                </div>
+                </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
             </RoomDialogsProvider>
@@ -338,7 +339,7 @@ function Host() {
 
     return (
         <RoomDialogsProvider value={dialogs}>
-            <div className="wb-shell">
+            <ShellFrame>
                 <ModelConfigBanner onConfigure={openSettings} />
                 <PageShell
                     key={page.type}
@@ -348,7 +349,7 @@ function Host() {
                     chrome={chrome}
                     onChromeChange={setChrome}
                 />
-            </div>
+            </ShellFrame>
             {dialogs.element}
             {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
         </RoomDialogsProvider>
