@@ -81,7 +81,8 @@ function NeedsList({
                 key={unit.id}
                 indent={indent}
                 leading={<span className={`size-2 rounded-full ${unitStatusMeta(unit.status).dot}`} />}
-                title={unit.title}
+                // 行首带号（`#3`）：这是人话里的指代，与任务 `#52` 同一套写法（任务内唯一）
+                title={unit.number > 0 ? `#${unit.number} ${unit.title}` : unit.title}
                 active={unit.id === selected}
                 onSelect={() => onSelect(unit)}
                 {...(total === 0 ? {} : { expanded, onToggle: () => toggle(unit.id) })}

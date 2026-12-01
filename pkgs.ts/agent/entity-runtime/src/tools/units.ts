@@ -174,10 +174,8 @@ export function unitTools(host: UnitHost): ToolSet {
                     }
                     if (batchKeys.has(item.key)) throw new Error(`同批 key 重复：${item.key}`);
                     batchKeys.add(item.key);
-                    const taken = host.store.unitOf(host.taskId, item.key);
-                    if (taken !== undefined) {
-                        throw new Error(`key 已被占用：${item.key}（已在树上，用 unit_update 改它，或换个 key）`);
-                    }
+                    // 2026-12-01 起 key 只是**本批别名**，真 id 由系统分配（`u3`）——
+                    // 所以「key 撞已有 id」这件事不存在了（跨批复用同一个 key 无害）。
                     if (item.parent === item.key) throw new Error(`unit 不能挂到自己下面：${item.key}`);
                 }
                 // 两层的硬约束（2026-11-27 裁）：父只能是**顶层**。父可能在同一批里（先建后连），
@@ -206,29 +204,52 @@ export function unitTools(host: UnitHost): ToolSet {
                         );
                     }
                 }
-                // 先全部建节点（带 parent）：这样 parent 可以引用同批任意项（含后面那些）
+                // 2026-12-01 起 `key` 只是**本批内的别名**：真 id 由系统分配（`u3` ⇔ `#3`）。
+                // 所以分两趟：先建节点拿真 id，再按 key→真 id 挂 parent（同批任意项都能当父）。
+                const idOfKey = new Map<string, string>();
                 for (const item of items) {
-                    host.store.saveUnit({
+                    const saved = host.store.saveUnit({
                         taskId: host.taskId,
-                        id: item.key,
-                        allowNewId: true,
                         title: item.title,
                         body: item.body ?? '',
                         accept: item.accept ?? '',
                         // 来源自动盖章：只认宿主给的「本轮触发消息」，模型填不了也没必要填
                         ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                         status: 'open',
-                        parent: item.parent ?? null,
+                        parent: null,
+                    });
+                    idOfKey.set(item.key, saved.id);
+                }
+                for (const item of items) {
+                    const parentKey = item.parent ?? null;
+                    if (parentKey === null) continue;
+                    const id = idOfKey.get(item.key);
+                    if (id === undefined) continue;
+                    const saved = host.store.unitOf(host.taskId, id);
+                    if (saved === undefined) continue;
+                    host.store.saveUnit({
+                        taskId: host.taskId,
+                        id,
+                        allowNewId: true,
+                        title: saved.title,
+                        body: saved.body,
+                        accept: saved.accept,
+                        status: saved.status,
+                        parent: idOfKey.get(parentKey) ?? parentKey,
                     });
                 }
-                const added: Array<{ id: string; title: string; parent: string | null }> = [];
+                const added: Array<{ id: string; number: number; key: string; title: string; parent: string | null }> =
+                    [];
                 for (const item of items) {
-                    emit(host, EVENT.added, {
-                        id: item.key,
-                        title: item.title,
-                        parent: item.parent ?? null,
-                    });
-                    added.push({ id: item.key, title: item.title, parent: item.parent ?? null });
+                    const id = idOfKey.get(item.key) ?? '';
+                    const saved = host.store.unitOf(host.taskId, id);
+                    const number = saved?.number ?? 0;
+                    const parentId: string | null =
+                        item.parent === undefined || item.parent === null
+                            ? null
+                            : (idOfKey.get(item.parent) ?? item.parent);
+                    emit(host, EVENT.added, { id, number, title: item.title, parent: parentId });
+                    added.push({ id, number, key: item.key, title: item.title, parent: parentId });
                 }
                 const board = boardOf(host);
                 // 全是平铺的顶层 = 没有拆过结构。可能真是几个独立目标，也可能只是没分 —— 提醒一句，不改它的树
@@ -275,7 +296,11 @@ export function unitTools(host: UnitHost): ToolSet {
                     .optional()
                     .describe('这条需求要解决什么（背景 / 范围）—— 进展不要写这里（进展用 journal）'),
                 accept: z.string().optional().describe('怎么算做完：一句话能判断完/未完的判据'),
-                parent: z.string().nullable().optional().describe('换挂点：给**目标**（顶层条目）的 key；传 null = 提到顶层'),
+                parent: z
+                    .string()
+                    .nullable()
+                    .optional()
+                    .describe('换挂点：给**目标**（顶层条目）的 key；传 null = 提到顶层'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / doing / done（只有叶子能改）'),
             }),
             execute: async ({ id, title, body, accept, parent, status }) => {
