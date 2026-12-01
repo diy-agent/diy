@@ -235,6 +235,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (stepId === null) throw new Error('实例没有当前步骤');
             const botId = run.stepBots[stepId];
             if (botId === undefined) throw new Error(`步骤 ${stepId} 没有对应的 bot`);
+            // **轮次归零**：暂停多半是因为撞了熔断（round=20），不清零的话一点继续就立刻又停。
+            // 人点「继续」= 我接手了，重新给 N 轮机会。
             const saved = store.saveWorkflowRun({
                 id: run.id,
                 taskId: run.taskId,
@@ -243,7 +245,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 steps: run.steps,
                 stepBots: run.stepBots,
                 cursor: run.cursor,
-                round: run.round,
+                round: 0,
                 status: 'running',
                 roomId: run.roomId,
                 startedAt: run.startedAt,
@@ -261,6 +263,41 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const index = saved.steps.findIndex((item) => item.id === stepId);
             const prompt = buildStepPrompt({ step, index, total: saved.steps.length, goal });
             await deps.sayAsBot(run.roomId, botId, prompt);
+        },
+
+        /**
+         * 暂停：running → paused。
+         *
+         * 不打断正在跑的那一轮（turn 内部打不断，见 2026-11-30 的设计）：置 paused 后，
+         * 那一轮的 `turn.end` 会看到状态不是 running，直接不推进 —— 效果就是「本轮跑完就停」。
+         */
+        async pauseRun(runId: string): Promise<void> {
+            const run = store.workflowRunOf(runId);
+            if (run === undefined) throw new Error(`实例不存在：${runId}`);
+            if (run.status !== 'running') return;
+            const saved = store.saveWorkflowRun({
+                id: run.id,
+                taskId: run.taskId,
+                goalId: run.goalId,
+                templateId: run.templateId,
+                steps: run.steps,
+                stepBots: run.stepBots,
+                cursor: run.cursor,
+                round: run.round,
+                status: 'paused',
+                roomId: run.roomId,
+                startedAt: run.startedAt,
+                updatedAt: Date.now(),
+            });
+            if (run.roomId !== null) {
+                deps.updateRoomData(run.roomId, {
+                    steps: saved.steps.map((step) => step.id),
+                    cursor: saved.cursor,
+                    round: saved.round,
+                    status: saved.status,
+                });
+                await deps.saySystem(run.roomId, '已暂停：本轮跑完就停（不会再往下一步走）。');
+            }
         },
 
         /** 停止：置 aborted（已完成的部分保留；再启动是另一次运行） */

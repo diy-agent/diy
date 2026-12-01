@@ -499,6 +499,7 @@ export class RpcChatClient implements ChatClient {
         }> => this.call('workflow.start', input),
         list: (taskId: string): Promise<{ runs: unknown[] }> => this.call('workflow.list', { taskId }),
         status: (runId: string): Promise<unknown> => this.call('workflow.status', { runId }),
+        pause: (runId: string): Promise<unknown> => this.call('workflow.pause', { runId }),
         continue: (runId: string): Promise<unknown> => this.call('workflow.continue', { runId }),
         stop: (runId: string): Promise<unknown> => this.call('workflow.stop', { runId }),
         templates: (): Promise<{ rows: unknown[] }> => this.call('workflow.templates', {}),

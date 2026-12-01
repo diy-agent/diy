@@ -1140,7 +1140,13 @@ function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | n
  *   · `items`（本房间的消息流）：步骤 bot 说的话 = 节点事件（提示词由宿主以 bot 身份发，
  *     用开头那句「你在跑一个工作流的第 N/M 步」认出来并排除）。
  */
-function WorkflowPanel({ roomId, items }: { roomId: string; items: Item[] }): React.JSX.Element | null {
+/**
+ * 工作流左栏（B 方案：流程与输出分离，2026-12-01）。
+ *
+ * 左边只管「流程走到哪」：步骤竖排、当前步高亮、每步最新结论、底部继续/停止；
+ * 右边仍是原来的聊天流 —— 看细节去右边，看进度看左边，不再挤在一条顶部横条里。
+ */
+function WorkflowSidebar({ roomId, items }: { roomId: string; items: Item[] }): React.JSX.Element | null {
     const rooms = useRooms();
     const room = rooms.find((item) => item.id === roomId);
     const [busy, setBusy] = React.useState(false);
@@ -1158,18 +1164,19 @@ function WorkflowPanel({ roomId, items }: { roomId: string; items: Item[] }): Re
     const label =
         status === 'done' ? '已完成' : status === 'paused' ? '已暂停' : status === 'aborted' ? '已中止' : '运行中';
 
-    // 时间线事件：步骤 bot 说的结论（宿主发的提示词以「你在跑一个工作流的第…」开头，排除）
-    const events = items.flatMap((item) => {
-        if (item.type !== 'chat') return [];
+    // 每步最新一条结论（步骤 bot 说的、不是宿主发的提示词）
+    const latest = new Map<string, { conclusion: string; at: number }>();
+    for (const item of items) {
+        if (item.type !== 'chat') continue;
         const author = item.author;
-        if (author === undefined || !botToStep.has(author.id)) return [];
+        if (author === undefined || !botToStep.has(author.id)) continue;
         const text = item.data.text;
-        if (text.startsWith('你在跑一个工作流的第')) return [];
+        if (text.startsWith('你在跑一个工作流的第')) continue;
         const lines = text.split('\n').filter((line: string) => line.trim() !== '');
-        return [{ id: item.id, at: item.at, step: botToStep.get(author.id) ?? '', conclusion: lines.at(-1) ?? '' }];
-    });
+        latest.set(botToStep.get(author.id) ?? '', { conclusion: lines.at(-1) ?? '', at: item.at });
+    }
 
-    const act = (kind: 'continue' | 'stop'): void => {
+    const act = (kind: 'pause' | 'continue' | 'stop'): void => {
         if (runId === '' || busy) return;
         setBusy(true);
         void diy2.workflow[kind](runId)
@@ -1181,83 +1188,79 @@ function WorkflowPanel({ roomId, items }: { roomId: string; items: Item[] }): Re
     };
 
     return (
-        <div className="mx-6 mt-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-medium">工作流 · {steps.join(' → ')}</span>
-                <span className="text-muted-foreground">
+        <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-muted/10">
+            <div className="border-b border-border px-3 py-2">
+                <div className="text-xs font-medium">工作流</div>
+                <div className="text-xs text-muted-foreground">
                     {label}
                     {round > 0 ? ` · 第 ${String(round)} 轮` : ''}
-                </span>
-                <span className="ml-auto flex gap-1.5">
-                    {status === 'paused' && (
-                        <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => act('continue')}
-                            className="h-6 rounded-md border border-border px-2 hover:bg-accent disabled:opacity-50"
-                        >
-                            继续
-                        </button>
-                    )}
-                    {(status === 'running' || status === 'paused') && (
-                        <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => act('stop')}
-                            className="h-6 rounded-md border border-border px-2 text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                        >
-                            停止
-                        </button>
-                    )}
-                </span>
+                </div>
             </div>
-            <ol className="mt-2 max-h-56 list-none space-y-2 overflow-auto pl-0 pr-1">
-                {events.map((event, index) => {
-                    const prev = events[index - 1];
-                    const bounced = prev !== undefined && prev.conclusion.includes('打回');
-                    const bad = event.conclusion.includes('打回');
+            <div className="min-h-0 flex-1 space-y-1 overflow-auto p-2">
+                {steps.map((step) => {
+                    const current = step === cursor;
+                    const info = latest.get(step);
+                    const bad = info !== undefined && info.conclusion.includes('打回');
                     return (
-                        <li key={event.id} className="relative pl-5">
-                            <span className="absolute left-[7px] top-3 bottom-0 w-px bg-border" />
-                            {bounced && (
-                                <div className="mb-1 text-xs text-amber-500">
-                                    ↩ 上一轮被打回：回到 {event.step} 再跑一次
+                        <div
+                            key={step}
+                            className={
+                                current
+                                    ? 'rounded-md border border-sky-500/40 bg-sky-500/5 px-2 py-1.5'
+                                    : 'rounded-md px-2 py-1.5'
+                            }
+                        >
+                            <div className="flex items-center gap-1.5 text-xs">
+                                <span
+                                    className={`size-1.5 rounded-full ${
+                                        current ? 'bg-sky-500' : info === undefined ? 'bg-muted-foreground/40' : bad ? 'bg-destructive' : 'bg-emerald-500'
+                                    }`}
+                                />
+                                <span className="font-mono">{step}</span>
+                                {current && <span className="ml-auto text-sky-500">当前</span>}
+                            </div>
+                            {info !== undefined && (
+                                <div className={`mt-1 line-clamp-2 text-xs ${bad ? 'text-destructive' : 'text-muted-foreground'}`}>
+                                    {info.conclusion}
                                 </div>
                             )}
-                            <span
-                                className={`absolute left-0 top-2 size-2 rounded-full ${bad ? 'bg-destructive' : 'bg-emerald-500'}`}
-                            />
-                            <div className="rounded-md border border-border bg-card px-2 py-1">
-                                <div className="flex items-center gap-2 text-xs">
-                                    <span className="font-mono">{event.step}</span>
-                                    <span className="text-muted-foreground">
-                                        {new Date(event.at).toLocaleTimeString('zh-CN', {
-                                            hour: '2-digit',
-                                            minute: '2-digit',
-                                        })}
-                                    </span>
-                                    <span className={`ml-auto ${bad ? 'text-destructive' : 'text-emerald-500'}`}>
-                                        {bad ? '打回' : '通过'}
-                                    </span>
-                                </div>
-                                <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-                                    {event.conclusion}
-                                </div>
-                            </div>
-                        </li>
+                        </div>
                     );
                 })}
-                <li className="relative pl-5">
-                    <span className="absolute left-0 top-2 size-2 rounded-full bg-sky-500 shadow-[0_0_0_3px] shadow-sky-500/20" />
-                    <div className="rounded-md border border-sky-500/40 bg-sky-500/5 px-2 py-1 text-xs">
-                        <span className="font-mono">{cursor}</span>
-                        <span className="ml-1.5 text-muted-foreground">
-                            第 {round + 1} 轮 · {label}
-                        </span>
-                    </div>
-                </li>
-            </ol>
-        </div>
+            </div>
+            <div className="flex gap-1.5 border-t border-border p-2">
+                {status === 'running' && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('pause')}
+                        className="h-7 flex-1 rounded-md border border-border text-xs hover:bg-accent disabled:opacity-50"
+                    >
+                        暂停
+                    </button>
+                )}
+                {status === 'paused' && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('continue')}
+                        className="h-7 flex-1 rounded-md border border-border text-xs hover:bg-accent disabled:opacity-50"
+                    >
+                        继续
+                    </button>
+                )}
+                {(status === 'running' || status === 'paused') && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('stop')}
+                        className="h-7 flex-1 rounded-md border border-border text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                        停止
+                    </button>
+                )}
+            </div>
+        </aside>
     );
 }
 
@@ -1301,12 +1304,11 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
         actions.refreshSessions(targetId);
     }, [targetId, running]);
 
-    return (
+    const inner = (
         <div className="flex min-h-0 flex-1 flex-col">
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
             )}
-            <WorkflowPanel roomId={targetId} items={state.items} />
             <StartWorkflowBar roomId={targetId} />
             {/* 顶部常驻：描述的是「更早」，不跟消息一起滚走 —— 也免得干扰“滑到顶补一窗”的边界 */}
             <div className="px-6 pt-2">
@@ -1361,6 +1363,14 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
                 <RoomStatusBar roomId={targetId} surfaceId="shadcn" />
             </div>
             <Composer conversation={conversation} roomId={targetId} running={state.running} extras={composerExtras} />
+        </div>
+    );
+
+    if (shell.rooms.find((item) => item.id === targetId)?.type !== 'workflow') return inner;
+    return (
+        <div className="flex min-h-0 flex-1">
+            <WorkflowSidebar roomId={targetId} items={state.items} />
+            <div className="flex min-h-0 flex-1 flex-col">{inner}</div>
         </div>
     );
 }

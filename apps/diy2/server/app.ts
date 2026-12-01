@@ -1781,6 +1781,10 @@ export async function createDiy2App(opts: {
                     }),
                 list: async ({ input }) => ({ runs: workflowOf().list(input.taskId) }),
                 status: async ({ input }) => workflowOf().status(input.runId),
+                pause: async ({ input }) => {
+                    await workflowOf().pauseRun(input.runId);
+                    return { ok: true };
+                },
                 continue: async ({ input }) => {
                     await workflowOf().continueRun(input.runId);
                     return { ok: true };
