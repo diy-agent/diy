@@ -80,6 +80,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const templateId = input.templateId ?? 'dev-review';
             const template = store.workflowTemplateOf(templateId);
             if (template === undefined) throw new Error(`工作流模板不存在：${templateId}`);
+            // 步骤 bot 的出生模板取任务自己的 bot：老任务 / 手工建的任务可能还没建，先幂等兑一个。
+            // 不兑的话启动直接报「任务还没有自己的 bot」—— 这个错应该由宿主消化，不该推给人。
+            store.ensureBot('task', input.taskId);
 
             // 一个目标同时只跑一个：已经在跑就返回它（用户定的「不做排队/并行」）
             const running = store

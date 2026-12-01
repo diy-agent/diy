@@ -1069,14 +1069,14 @@ function Composer({
  * 需要选哪个目标时再改成选择器，现在多一个弹窗只是多一步。
  */
 function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | null {
-    const rooms = useRooms();
-    const room = rooms.find((item) => item.id === roomId);
     const [goal, setGoal] = React.useState<{ id: string; title: string } | null>(null);
     const [busy, setBusy] = React.useState(false);
     const [note, setNote] = React.useState('');
+    const [loadError, setLoadError] = React.useState('');
 
+    // 不靠 room.type 判断房源：只要能拿到目标就显示（工作流 room 里 units.list 返回空 → 自然不显示）。
+    // 用 type 判会多一个失败面：rooms 还没拉回来 / 类型字符串不一致时，按钮直接消失且没提示。
     React.useEffect(() => {
-        if (room?.type !== 'task') return;
         let alive = true;
         void diy2.units
             .list(roomId)
@@ -1085,13 +1085,20 @@ function StartWorkflowBar({ roomId }: { roomId: string }): React.JSX.Element | n
                 const first = board.rows.find((row) => row.parent === null);
                 setGoal(first === undefined ? null : { id: first.id, title: first.title });
             })
-            .catch(() => undefined);
+            .catch((error: unknown) => {
+                if (alive) setLoadError(error instanceof Error ? error.message : String(error));
+            });
         return () => {
             alive = false;
         };
-    }, [roomId, room?.type]);
+    }, [roomId]);
 
-    if (room?.type !== 'task' || goal === null) return null;
+    if (loadError !== '') {
+        return (
+            <div className="px-6 pt-2 text-xs text-destructive">工作流入口读失败：{loadError}</div>
+        );
+    }
+    if (goal === null) return null;
     return (
         <div className="flex items-center gap-2 px-6 pt-2 text-xs">
             <button

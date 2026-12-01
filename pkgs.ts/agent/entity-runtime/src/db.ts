@@ -2516,6 +2516,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 writeTask(roomToTask(room));
                 return;
             }
+            if (room.type === 'workflow') {
+                // 工作流 room：只建身份行，不落 tasks / projects 两张域表 ——
+                // 它的真源是 `workflow_runs`（标题 / 步骤 / 游标都在那里），这里只保证
+                // entities 有它（成员与消息都挂 entity_id 上），`listRooms` 再从 runs 读回来。
+                transaction(() => writeEntity(room.id, 'workflow', Date.now()));
+                return;
+            }
             throw new Error(
                 `Room 只承载 project / task；${room.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
             );
@@ -2542,6 +2549,43 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                         members[task.id] ?? [],
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
+                });
+            }
+            // 工作流 room（2026-12-01）：真源是 `workflow_runs`，这里把它读回成 Room 形状 ——
+            // 否则进程重启后这些房间从侧栏消失（消息还在，只是没有入口）。
+            const runs = db
+                .prepare(
+                    'SELECT r.*, u.title AS goal_title FROM workflow_runs r ' +
+                        'LEFT JOIN task_units u ON u.task_id = r.task_id AND u.id = r.goal_id ' +
+                        'WHERE r.room_id IS NOT NULL ORDER BY r.started_at ASC',
+                )
+                .all() as Array<Record<string, unknown>>;
+            for (const row of runs) {
+                const roomId = String(row['room_id']);
+                let steps: Array<{ id: string }> = [];
+                try {
+                    steps = JSON.parse(String(row['template_snapshot'])) as Array<{ id: string }>;
+                } catch {
+                    /* 坏快照不该拦住整个房间列表：退化成空步骤，状态仍可见 */
+                }
+                out.push({
+                    createdAt: Number(row['started_at']),
+                    room: {
+                        id: roomId,
+                        type: 'workflow',
+                        data: {
+                            title: `${String(row['goal_title'] ?? '工作流')} · 工作流`,
+                            taskId: String(row['task_id']),
+                            goalId: String(row['goal_id']),
+                            runId: String(row['id']),
+                            templateId: String(row['template_id']),
+                            steps: steps.map((step) => step.id),
+                            cursor: row['cursor'] === null ? null : String(row['cursor']),
+                            round: Number(row['round']),
+                            status: String(row['status']),
+                        },
+                        members: members[roomId] ?? [],
+                    },
                 });
             }
             return out.sort((a, b) => a.createdAt - b.createdAt).map((entry) => entry.room);
