@@ -542,7 +542,7 @@ _check_full_body() {
   # 构建配置漂移护栏（2026-10-31）：各包 tsconfig.build.json 的 composite/references 与
   # tsconfig.build-all.json 都是**生成物**（node scripts/gen-tsconfig-build-all.mjs）——手改就报。
   # 文件**不存在**时先生成、不判漂移：它落在 build/ 里，而 clean / 全新 worktree 都没有 build/ ——
-  # 2026-11-23 实测，干净 worktree 上 `./sha.sh clean && ./sha.sh check` 必红，人第一反应是去
+  # 2026-11-23 实测，干净 worktree 上 `./sha.sh clean && ./sha.sh check all` 必红，人第一反应是去
   # 重跑 gen（提示说的就是那句），跑了才发现「本来就没有，不是被人改坏」。
   if [[ -f build/tsconfig.build-all.json ]]; then
     guards+=("node scripts/gen-tsconfig-build-all.mjs --check")
@@ -593,12 +593,12 @@ fix() {
   run npx oxfmt --write pkgs.ts/ apps/
   run npx oxlint --fix pkgs.ts/ apps/ --ignore-pattern 'apps/diy-app/**'
 }
-# 全部测试：各包 test 子命令（diy-app 含意图测试，起隔离 Electron，最慢放最后）
+# 全部测试：各包 vitest（diy-app 的意图测试单独走 `test e2e`）
 #
-# ##452：`test --related <改动文件…>` 只跑**导入链上受影响的测试**（静态 import 图反查）
-#   ./sha.sh test --related pkgs.ts/x/src/a.ts   # 给文件
-#   ./sha.sh test --related                      # 不给 = 用当前 git 改动集（判据同 check --changed）
-#   ./sha.sh test --related --dry-run            # 只列选中哪些，不跑（排查「怎么没选我这条」）
+# ##452：`test related <改动文件…>` 只跑**导入链上受影响的测试**（静态 import 图反查）
+#   ./sha.sh test related pkgs.ts/x/src/a.ts   # 给文件
+#   ./sha.sh test related                      # 不给 = 用当前 git 改动集（判据同 check all --changed）
+#   ./sha.sh test related --dry-run            # 只列选中哪些，不跑（排查「怎么没选我这条」）
 # 判据在 scripts/related-tests.mjs（头注：为什么不用 vitest related —— 它要跑全套模块图，
 # 实测 diy-app 上 92s ≈ 全量，等于没省）。
 # 直接跑各 workspace 的 vitest（**不经** `<ws>/sha.sh`）——

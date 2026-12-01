@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/check-ui-tokens.mjs —— 「UI 只用语义变量与 Tailwind 刻度」护栏（##52；接 ./sha.sh check）
+// scripts/check-ui-tokens.mjs —— 「UI 只用语义变量与 Tailwind 刻度」护栏（##52；接 ./sha.sh check all）
 //
 // 判据与正反例的**真源**在 `docs/standards/ui-tokens.md#ui-tokens`；这里只放实现。
 //

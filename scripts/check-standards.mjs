@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// scripts/check-standards.mjs —— 规范索引自洽护栏（##52；接 ./sha.sh check）
+// scripts/check-standards.mjs —— 规范索引自洽护栏（##52；接 ./sha.sh check all）
 //
 // 它**不重跑任何判据**（那十五条 guard 各管一段），只保证索引、正文、脚本三者不撒谎：
 //
