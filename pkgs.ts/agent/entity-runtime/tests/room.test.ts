@@ -582,18 +582,39 @@ describe('RoomActor', () => {
             expect(manualForces).toEqual([]);
         });
 
-        it('summarize=false：指令换成「不写摘要、先自查」，请求上标 summarize=false', async () => {
+        it('summarize=false：先压（卡立即落）再发自查指令，不用原历史再跑一次请求', async () => {
             const h = makeRoom();
+            // 先造几轮历史，让折叠真能发生
+            await h.room.say({ text: '第零轮', author: HUMAN });
+            await h.room.say({ text: '第一轮', author: HUMAN });
+            await h.room.say({ text: '第二轮', author: HUMAN });
 
-            await h.room.compact(BOT_A.id, { keepTurns: 2, summarize: false });
+            await h.room.compact(BOT_A.id, { keepTurns: 1, summarize: false });
 
-            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            // 时序：结论卡（折叠已生效）先落，自查指令后落
+            const items = h.items();
+            const result = items.find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
+            const notice = items.find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            expect(result).toBeDefined();
             expect(notice).toBeDefined();
-            if (notice === undefined || notice.type !== 'notice') return;
-            expect(notice.data.text).toContain('不生成摘要');
-            expect(notice.data.text).toContain('不要传 summary');
+            if (
+                result === undefined ||
+                result.type !== 'notice' ||
+                notice === undefined ||
+                notice.type !== 'notice'
+            )
+                return;
+            expect(result.seq).toBeLessThan(notice.seq);
+            expect(result.data.compact?.kind).toBe('result');
+            if (result.data.compact?.kind !== 'result') return;
+            expect(result.data.compact.dropped).toBeGreaterThan(0);
+            // 指令是「已压缩 + 去自查」，不再要求写摘要/调工具
+            expect(notice.data.text).toContain('压缩已完成');
+            expect(notice.data.text).toContain('不要调用 compress 工具');
             expect(notice.data.text).toContain('查清');
             expect(notice.data.compact?.summarize).toBe(false);
+            // bot 仍被叫醒（自查那一轮）
+            await waitFor(() => h.runs.length > 0);
             // 开的时候不带这个标记（老行为不变）
             const h2 = makeRoom();
             await h2.room.compact(BOT_A.id, { keepTurns: 2 });
@@ -601,6 +622,20 @@ describe('RoomActor', () => {
             if (on === undefined || on.type !== 'notice') return;
             expect(on.data.text).toContain('检查点');
             expect(on.data.compact?.summarize).toBeUndefined();
+            // 摘要开：受理时不落结果卡（折叠要等 bot 写摘要后由工具做）
+            expect(
+                h2.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-result'),
+            ).toBe(false);
+        });
+
+        it('summarize=false 且没东西可压：只落一条「没有可压缩的内容」，不叫醒', async () => {
+            const h = makeRoom();
+
+            await h.room.compact(BOT_A.id, { keepTurns: 5, summarize: false });
+
+            const none = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-none');
+            expect(none).toBeDefined();
+            expect(h.runs).toEqual([]);
         });
 
         it('compactEstimate：只读，保留轮数影响 fold/retained 拆法', async () => {

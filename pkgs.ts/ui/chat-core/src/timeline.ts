@@ -316,6 +316,11 @@ export function buildTimeline(
      * （notice 在时间线上通常排在发言之后，边遍历边挂会找不到目标）。
      */
     const stopNotes = new Map<string, { text: string; at: number; anchor: number }>();
+    /**
+     * 压缩结论卡里「那一轮的回复还没建出来」的那些（无摘要模式：受理时就落了卡，bot 还没开跑）。
+     * 主循环跑完、assistant 条目都建好后统一挂载（同 stopNotes 的做法）。
+     */
+    const deferredCompact = new Map<string, Item>();
 
     for (const item of arrival) {
         if (item.type === 'notice') {
@@ -343,6 +348,9 @@ export function buildTimeline(
                     target.parts.push({ kind: 'compact', compact: item.data.compact });
                     continue;
                 }
+                // 无摘要模式：卡先落、轮次后建 —— 先攒着，等条目建好再挂（见 deferredCompact）
+                deferredCompact.set(item.id, item);
+                continue;
             }
             const entry: TimelineEntry = {
                 key: item.id,
@@ -619,6 +627,39 @@ export function buildTimeline(
 
     attachTurns(entries, options.turns);
     // 「被停止」挂到该轮**最后一条**发言下方（同一轮可能被插话切成多段，挂最后一段才对）
+    // 后置挂载：无摘要模式的结论卡先于 bot 轮落库 —— 到这里 assistant 条目都建好了。
+    // 还挂不上（老数据 / 该轮不在窗口）才退回独立条目，插在时间上它该在的位置。
+    for (const item of deferredCompact.values()) {
+        if (item.type !== 'notice' || item.data.compact?.kind !== 'result') continue;
+        const botId = item.data.botId;
+        let target: TimelineEntry | undefined;
+        for (const candidate of replies.values()) {
+            if (candidate.turnId !== item.turnId) continue;
+            if (botId !== undefined && candidate.author?.id !== botId) continue;
+            target = candidate;
+        }
+        if (target !== undefined) {
+            target.parts.push({ kind: 'compact', compact: item.data.compact });
+            continue;
+        }
+        const standalone: TimelineEntry = {
+            key: item.id,
+            kind: 'notice',
+            turnId: item.turnId,
+            parts: [{ kind: 'text', text: item.data.text }],
+            streaming: false,
+            deliveries: [],
+            visibility: visibilityOf(item),
+            at: item.at,
+            compact: item.data.compact,
+        };
+        const position = entries.findIndex((entry) => entry.at > standalone.at);
+        const slot = position < 0 ? entries.length : position;
+        const previous = slot > 0 ? entries[slot - 1] : undefined;
+        anchors.set(standalone.key, (previous === undefined ? 0 : anchors.get(previous.key) ?? 0) + 0.5);
+        entries.splice(slot, 0, standalone);
+    }
+
     for (const [turnId, note] of stopNotes) {
         const target = [...entries].reverse().find((entry) => entry.turnId === turnId && entry.kind === 'assistant');
         if (target !== undefined) {
