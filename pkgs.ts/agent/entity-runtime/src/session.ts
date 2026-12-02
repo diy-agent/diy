@@ -12,7 +12,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 RoomActor。
 
-import type { CompactionProgress, TurnPricing } from '@diy-agent/protocol';
+import type { TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -48,10 +48,15 @@ import type { SessionJournal } from './session-journal';
 import type { AgentEvent, Author, Bot, DeliveryState, Item, MessageKind, ProgressStage, TurnEndReason } from './types';
 
 export interface CompactOptions {
-    /** 手工压缩：保留最近几轮（0 = 压到头，与 diy1 的 keepRounds 同语义） */
+    /** 压缩保留最近几轮（0 = 压到头，与 diy1 的 keepRounds 同语义） */
     keepTurns?: number;
-    /** 本次压缩的 id（UI 用它取消 / 去重）；缺省自己生成一个 */
+    /** 本次压缩的 id（结论卡 / 账本用它对上号）；缺省自己生成一个 */
     compactId?: string;
+    /**
+     * 摘要不调 LLM，用这个现成的（bot 自己在这一轮里写的 summary）——
+     * compress 工具把模型的 `summary` 参数原样传到这里。
+     */
+    providedSummary?: string;
     /** 取消信号：只中断摘要那次 LLM 调用，已折叠的边界不生效 */
     signal?: AbortSignal;
 }
@@ -120,12 +125,6 @@ export type SessionEvent =
     | { type: 'turn.end'; result: TurnResult }
     /** 真压了一次 */
     | { type: 'compact'; event: CompactEvent }
-    /**
-     * 一次手动压缩的**进度**（`running` → 终态）。与上面那条的分工：
-     * 这条是给人看的（房间转手广播给 UI），`compact` 是给账本看的（落库 + 统计日志）。
-     * 取消发生在 await LLM 的中途，那时根本没有 CompactEvent 可发。
-     */
-    | { type: 'compact.progress'; compact: CompactionProgress }
     /** 运行失败（条目层面的失败会以 item 形式出现） */
     | { type: 'error'; message: string }
     /**
@@ -470,11 +469,12 @@ export class BotSession {
         });
     }
 
-    /** 手动压一次（只影响自己，不触发运行） */
+    /** 压一次（只影响自己，不触发运行）；进度事件不再有 —— 状态机已随压缩 bot 化拆除（##58） */
     async forceCompact(options: CompactOptions = {}): Promise<CompactEvent | null> {
         // 运行中不拦：transcript 只在一轮**结束时**才 push（本轮产出还在 pending 里，
         // 不参与这次压缩），所以压完不丢东西 —— 回归 `regressions.test.ts::F` 就守这条。
-        // 真正要防的是**同一成员并发压两次**，那在 RoomActor.compact 里挡。
+        // 真正要防的是**同一成员并发压两次**：现在压缩在 bot 自己那一轮里由工具串行执行，
+        // 天然不会并发（手动受理 RPC 只发消息、不压）。
         const budget = this.budgetWith(options);
         const now = Date.now();
         return this.compact({
@@ -482,8 +482,8 @@ export class BotSession {
             turn: this.turnNow,
             turnId: `force-${now.toString(36)}`,
             budget,
-            manual: true,
             compactId: options.compactId ?? `c-${now.toString(36)}`,
+            ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
     }
@@ -1182,10 +1182,10 @@ export class BotSession {
         turnId: string;
         budget?: CompactionBudget;
         force?: boolean;
-        /** 手动那次才有：让外面按 id 取消 / 让 UI 去重 */
+        /** 结论卡 / 账本用它对上号；缺省自己生成一个 */
         compactId?: string;
-        /** 仅手动：发进度事件（自动压缩是轮次里的内部动作，广播出去只会是噪点） */
-        manual?: boolean;
+        /** 摘要不调 LLM，用这个现成的（compress 工具传入） */
+        providedSummary?: string;
         signal?: AbortSignal;
     }): Promise<CompactEvent | null> {
         const budget = options.budget ?? this.budgetWith({});
@@ -1196,34 +1196,12 @@ export class BotSession {
         };
         const startedAt = Date.now();
         const compactId = options.compactId ?? `c-${startedAt.toString(36)}`;
-        const visible = options.manual === true;
-        const report = (state: CompactionProgress['state'], extra: Partial<CompactionProgress> = {}): void => {
-            if (!visible) return;
-            this.emit({
-                type: 'compact.progress',
-                compact: {
-                    compactId,
-                    botId: this.deps.bot.id,
-                    botName: this.deps.bot.name,
-                    state,
-                    startedAt,
-                    budget,
-                    before,
-                    manual: true,
-                    ...extra,
-                },
-            });
-        };
-
-        // 先报「开始了」再 await LLM：这是用户点下去之后唯一会立刻发生的事
-        report('running');
 
         // 压缩 = 一条子 span（`diy2.compact`）：它常常是「这一轮为什么慢」的答案 ——
         // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy2:compact]` 日志里。
         // 属性只用标量（OTel 的 attributes 不收对象）：策略 / 前后条数 / 预算水位。
         const span = startChildSpan('diy2.compact', {
             'diy2.compact.id': compactId,
-            'diy2.compact.manual': visible,
             'diy2.compact.before.entries': before.entries,
             'diy2.compact.force': options.force === true,
         });
@@ -1239,11 +1217,11 @@ export class BotSession {
                 ...(windowTokens === undefined ? {} : { windowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
+                ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
                 ...(options.signal === undefined ? {} : { signal: options.signal }),
             });
         } catch (error) {
             const cancelled = options.signal?.aborted === true;
-            report(cancelled ? 'cancelled' : 'failed', cancelled ? {} : { error: errorText(error) });
             // 取消不是故障：不压这一次，上下文原样保留（compactor 抛错时还没动过 transcript）
             if (cancelled) {
                 span.setAttribute('diy2.compact.outcome', 'cancelled');
@@ -1254,7 +1232,6 @@ export class BotSession {
             throw error;
         }
         if (result === null) {
-            report('done');
             span.setAttribute('diy2.compact.outcome', 'skipped');
             endChildSpan(span);
             return null;
@@ -1305,14 +1282,6 @@ export class BotSession {
             // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
             // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
             ...deriveCompactPosition(result),
-        });
-        report('done', {
-            durationMs: event.durationMs,
-            after: event.after,
-            dropped: event.dropped,
-            summarized: event.summarized,
-            ...(event.summary === undefined ? {} : { summary: event.summary }),
-            ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
         });
         this.emit({ type: 'compact', event });
         // 正常收口：这里才知道压掉了多少（before 是开跑时记的，after 是现在的）
@@ -1375,12 +1344,6 @@ const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
 
 function collapsedLabel(count: number): string {
     return `[更早的 ${String(count)} 条消息已折叠]`;
-}
-
-/** 失败原因留一行（别把整个 stack 塞进 UI 的那一行提示） */
-function errorText(error: unknown): string {
-    const text = error instanceof Error ? error.message : String(error);
-    return text.trim() === '' ? '压缩失败' : text.split('\n')[0]!;
 }
 
 /**

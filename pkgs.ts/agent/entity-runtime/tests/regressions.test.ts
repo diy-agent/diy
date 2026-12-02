@@ -156,7 +156,7 @@ describe('P0 回归', () => {
         await waitFor(() => h.room.busy());
 
         // 在跑的当口压一次（压缩只改内存，不再落「轮中快照」；日志的真源是本轮 append）
-        await h.room.compact(BOT_A.id, { keepTurns: 0 });
+        await h.room.forceCompactFor(BOT_A.id, { keepTurns: 0 });
 
         const target = h.store
             .roomEntries(h.spec.id)

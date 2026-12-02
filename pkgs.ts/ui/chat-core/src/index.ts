@@ -58,7 +58,7 @@ export {
     type Bot,
     type Capabilities,
     type Command,
-    type CompactionProgress,
+    type CompactNotice,
     type Delivery,
     type DeliveryState,
     type ErrorFacts,

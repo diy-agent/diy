@@ -34,6 +34,7 @@ import type {
     AttachmentRef,
     Author,
     Bot,
+    CompactNotice,
     Delivery,
     DeliveryState,
     ErrorFacts,
@@ -123,7 +124,15 @@ export type TimelinePart =
           /** 过期（不是用户处置，是提问者已经继续工作了）：卡片要说出这件事 */
           expired?: boolean;
           reason?: string;
-      };
+      }
+    /**
+     * 压缩结论卡：**回复里的一个块**（像 ask 卡），不是时间线上单独一行（2026-12-01 用户口径）。
+     *
+     * 为什么嵌在回复里：压缩是这一轮里 bot 自己调工具完成的 —— 结论就发生在这一步；
+     * 单独成行会让它看起来像一条"系统广播"，与「这一轮干了什么」脱节。
+     * 找不到对应轮次（老数据 / 超出窗口）时退回独立 notice 条目（带 `compact` 字段）。
+     */
+    | { kind: 'compact'; compact: CompactNotice & { kind: 'result' } };
 
 export interface TimelineDelivery {
     botId: string;
@@ -193,6 +202,11 @@ export interface TimelineEntry {
      * 老数据没有这一项（当年只存了 `text`）⇒ 退回纯文本，见 surface 里的分支。
      */
     job?: JobNotice;
+    /**
+     * 仅压缩两态通知（`compact-request` / `compact-result`）：结构化事实，
+     * 界面画「要开始压缩了」消息卡与压缩结论卡（而不是一条分隔线）。
+     */
+    compact?: CompactNotice;
     at: number;
     /**
      * 这一轮的时间与结局（`turn.start` / `turn.end` 给的事实）。**只挂在同一轮的最后一段**上 ——
@@ -314,6 +328,22 @@ export function buildTimeline(
                 });
                 continue;
             }
+            // 压缩结论卡 → 嵌进它所属那一轮的回复里（像 ask 卡那样是一个块），不是单独一行。
+            // 匹配：同一轮 + 同一 bot（notice 自带的 botId）；多个段时取**最近**那段（结论就落在
+            // 刚跑完工具的那段里）。找不到（老数据 / 该轮不在窗口）才退回下面的独立条目。
+            if (item.data.compact?.kind === 'result') {
+                const botId = item.data.botId;
+                let target: TimelineEntry | undefined;
+                for (const candidate of replies.values()) {
+                    if (candidate.turnId !== item.turnId) continue;
+                    if (botId !== undefined && candidate.author?.id !== botId) continue;
+                    target = candidate;
+                }
+                if (target !== undefined) {
+                    target.parts.push({ kind: 'compact', compact: item.data.compact });
+                    continue;
+                }
+            }
             const entry: TimelineEntry = {
                 key: item.id,
                 kind: 'notice',
@@ -324,6 +354,7 @@ export function buildTimeline(
                 visibility: visibilityOf(item),
                 at: item.at,
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
+                ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
             };
             anchors.set(entry.key, item.order ?? item.seq);
             entries.push(entry);

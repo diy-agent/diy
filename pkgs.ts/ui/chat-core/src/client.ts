@@ -62,10 +62,8 @@ export interface SessionInfo {
 }
 
 export interface CompactOutcome {
-    /** 这次压缩的 id（也出现在 `compact` 事件里）；拿它取消 / 去重 */
-    compactId?: string;
-    /** 受理即返：这次不返回结果，进展看 `compact` 事件；老服务端仍会给 */
-    event?: CompactEventInfo | null;
+    /** 受理回执（压缩请求 id）；排错用，进展看会话里的消息与结论卡 */
+    requestId?: string;
     stats?: SessionStats;
 }
 
@@ -110,15 +108,11 @@ export interface ChatClient {
     /** 可选：上下文观测（后端支持才有） */
     sessions?(entityId: string): Promise<SessionInfo[]>;
 
-    /** 可选：手动压缩某个 bot 的上下文（只影响它自己，不触发运行） */
-    compact?(entityId: string, botId: string, options?: { keepTurns?: number }): Promise<CompactOutcome>;
-
     /**
-     * 可选：撤掉一次正在跑的压缩。
-     *
-     * 返回 false = 已经跑完 / 不认识这个 id —— 不抛错：手点慢一点不该弹错误条。
+     * 可选：发起一次压缩 —— **只发消息、不跑压缩**（受理即返）。
+     * 房间会落一条「要开始压缩了」的普通消息并把 bot 叫醒；压缩由它那一轮自己调工具完成。
      */
-    cancelCompact?(entityId: string, compactId: string): Promise<boolean>;
+    compact?(entityId: string, botId: string, options?: { keepTurns?: number }): Promise<CompactOutcome>;
 
     /**
      * 可选：常驻订阅这个房间的事件（后台 bot 的回复、提问、投递状态都能实时看到）。

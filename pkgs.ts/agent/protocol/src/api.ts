@@ -266,29 +266,17 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
-         * 手动压缩；`keepTurns` = 面板上的「保留最近几轮」（缺省 = 全局常量）。
+         * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
          *
-         * 没有 `maxChars`：压缩上限是全局常量，不由一次手工操作去动它
-         * （2026-11-25 对齐 diy1 的 keepRounds —— 用户能调的只有「留多少轮」）。
+         * 房间落一条「要开始压缩了」的普通消息（含给 bot 的指令原文 + keepTurns），
+         * 按 job 同一条投递路把 bot 叫醒；压缩本身是 bot 接下来那一轮里调 compress
+         * 工具完成的（摘要它自己写）。`keepTurns` = 面板上的「保留最近几轮」。
          */
         compact: RpcSchema.unary({
             input: {
                 id: Id.describe('房间 id'),
                 botId: Id.describe('压哪个 bot 的会话'),
                 keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
-            },
-            output: Any,
-        }),
-        /**
-         * 撤掉一次正在跑的压缩（摘要那个 LLM 调用挂 AbortSignal）。
-         *
-         * compactId 来自 `compact` 的返回或 `compact` 事件。已经跑完 / 没这个 id →
-         * `{ ok: false }` 而不报错：手点慢一点不该变成一条错误提示。
-         */
-        cancelCompact: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                compactId: Id.describe('compact 的返回或 compact 事件里带的 id'),
             },
             output: Any,
         }),
@@ -626,8 +614,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
-    'chat.compact': '手动压缩这个房间的会话；keepTurns 控保留几轮',
-    'chat.cancelCompact': '取消正在进行的压缩',
+    'chat.compact': '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
     'asks.answer': '回答问题（选项 / 表单值）',

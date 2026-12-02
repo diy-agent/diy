@@ -267,6 +267,37 @@ export interface JobNotice {
 }
 
 /**
+ * 压缩两态的**结构化事实**（与 `job-done` 同一分工：`text` 给模型读，这份给界面画卡）。
+ *
+ * `request` = 点「压缩」时落的那条普通消息（「要开始压缩了」+ 指令原文）；
+ * `result`  = bot 调 compress 工具落盘后回填的结论卡（压了多少、摘要可展开）。
+ * 两态靠 `kind` 区分（与外层 `data.kind`：compact-request / compact-result 同步）。
+ */
+export type CompactNotice =
+    | {
+          kind: 'request';
+          /** 本次请求 id（受理 RPC 返回的同一个值） */
+          requestId: string;
+          /** 指令里告诉 bot 的保留轮数 */
+          keepTurns: number;
+      }
+    | {
+          kind: 'result';
+          /** 折叠了几条（判据整轮丢，不折条） */
+          dropped: number;
+          /** 前后规模（结论卡显示「34 → 22 条 / 68k → 41k 字符」） */
+          before: { entries: number; chars: number };
+          after: { entries: number; chars: number };
+          keepTurns: number;
+          /** bot 写的摘要正文（结论卡展开看的）；没成 = 缺省，看 summaryError */
+          summary?: string;
+          /** 摘要没成的原因（折叠已生效）；undefined = 成了或没试 */
+          summaryError?: string;
+          /** 压缩完成时刻 */
+          at: number;
+      };
+
+/**
  * 一条 run 的**列表投影**（`diy2.jobs.list` 的回包项）：界面画「现在在跑什么」用的那一份。
  *
  * 为什么不直接发注册表的 `RunInfo`：那份是**账本内部形状**（`notified` / `awaitingGroup` /
@@ -325,6 +356,8 @@ export type Item =
               text: string;
               kind: string;
               job?: JobNotice;
+              /** 压缩请求 / 压缩结论（两态靠内部 kind 区分，与 data.kind 同步） */
+              compact?: CompactNotice;
               botId?: string;
               /**
                * 同为 `kind: 'interrupted'` 的两种事实要分开判：
@@ -401,16 +434,20 @@ export function eventScopeOf(item: Item): EventScope {
         case 'error':
             return 'ui';
         case 'notice':
-            // 今天真正会 `session.post` 给某个 bot 的只有作业收口
-            return item.data.kind === 'job-done' ? 'self' : 'ui';
+            // 今天真正会 `session.post` 给某个 bot 的：作业收口、压缩指令（都定向给一个成员）
+            return item.data.kind === 'job-done' || item.data.kind === 'compact-request' ? 'self' : 'ui';
     }
 }
 
-/** 老条目没有 `target` 时派生：只有 `job-done` 带得动「定向给谁」，其余一律不叫醒。 */
+/** 老条目没有 `target` 时派生：只有带 `botId` 的定向通知叫得动别人，其余一律不叫醒。 */
 export function eventTargetOf(item: Item): EventTarget {
     if (item.target !== undefined) return item.target;
     if (item.type === 'chat') return { how: 'mention', text: item.data.text, members: [] };
-    if (item.type === 'notice' && item.data.kind === 'job-done' && item.data.botId !== undefined) {
+    if (
+        item.type === 'notice' &&
+        (item.data.kind === 'job-done' || item.data.kind === 'compact-request') &&
+        item.data.botId !== undefined
+    ) {
         return { how: 'explicit', members: [item.data.botId], reason: 'owner' };
     }
     return { how: 'explicit', members: [] };
@@ -597,40 +634,6 @@ export interface AnsweredAsk {
  */
 export type ProgressStage = 'quiet' | 'slow' | 'stalled';
 
-/**
- * 一次压缩的可见进度。
- *
- * 为什么不挂在 turn 上：压缩确实是一次 LLM 调用（摘要），但它**不是 agent 的对话轮次** ——
- * 不进 transcript、不产生公开结论、别的 bot 也读不到。可它又是唯一一个「点了要等好几秒」
- * 的操作，所以它是**房间级事件**（和 `running` 同级）：带 compactId，能取消、能去重、
- * 状态从 `running` 走到终态。UI 靠它做「摘要中…」的就地反馈，不靠 RPC 的返回值。
- */
-export interface CompactionProgress {
-    compactId: string;
-    botId: string;
-    botName?: string;
-    state: 'running' | 'done' | 'failed' | 'cancelled';
-    startedAt: number;
-    /** 终态才有（运行中让界面自己跑秒表） */
-    durationMs?: number;
-    /** 手工压缩保留的轮数（自动压缩按模型窗口派生，不在这个预算里） */
-    budget: { keepTurns: number };
-    /** 压缩前规模：start 就带上，界面立刻能显示「要压多少」 */
-    before: { entries: number; chars: number; tokens?: number };
-    /** 终态才有；缺省 = 这次没压（没有可压的内容） */
-    after?: { entries: number; chars: number; tokens?: number };
-    dropped?: number;
-    /** 本次是否新生成摘要（沿用旧摘要 / 失败都是 false） */
-    summarized?: boolean;
-    summary?: string;
-    /** 摘要没成的原因（压缩本身仍生效）；`failed` 才是整次压缩失败 */
-    summaryError?: string;
-    /** state='failed' 的失败原因 */
-    error?: string;
-    /** true = 用户手点的；false / 缺省 = 自动触发 */
-    manual?: boolean;
-}
-
 /** 传输层回推给 UI 的事件流（目前是 SSE，将来可能是 diy-rpc 订阅） */
 export type StreamEvent =
     | { kind: 'item'; item: Item }
@@ -649,13 +652,6 @@ export type StreamEvent =
       }
     /** 当前正在说话的成员（空数组 = 都停了）。谁是"说话中"由房间说了算，不由 UI 猜 */
     | { kind: 'running'; botIds: string[] }
-    /**
-     * 一次压缩的进度（`running` → `done` / `failed` / `cancelled`）。
-     *
-     * 手动压缩的反馈就靠它：点下去立刻收到 `running`，结束收到终态 —— 不走轮询、
-     * 也不等那条要挂好几秒的 RPC 返回（它只做兜底）。
-     */
-    | { kind: 'compact'; compact: CompactionProgress }
     /**
      * 某一轮结束了，以及**为什么**（`completed` / `max-tokens` / `interrupted` …）。
      *

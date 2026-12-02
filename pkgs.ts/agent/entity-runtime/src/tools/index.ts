@@ -21,6 +21,7 @@ import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 import type { AskGate } from '../ask';
 import { workArtifactTool } from './artifacts';
 import { askTool } from './ask';
+import { compressTool, type CompressHost } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { postRoomTool, type RoomPoster } from './post-room';
@@ -32,6 +33,7 @@ export type { AdoptImage } from './view-image';
 export type { RoomsHost, RoomPoster, RoomBrief } from './post-room';
 export type { UnitHost } from './units';
 export type { RunCodeHost } from './run-code';
+export type { CompressHost, CompressOutcome } from './compress';
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
 
 /**
@@ -93,6 +95,11 @@ export interface RoomToolsOptions {
      */
     rooms?: RoomPoster;
     /**
+     * 压缩落盘（`compress` 工具：摘要由模型自己写，这里只执行 + 落结论卡）；不传 = 没这个工具。
+     * 由房间按成员绑好（压缩 per bot，宿主知道自己有哪些 session / 怎么 appendItem）。
+     */
+    compress?: CompressHost;
+    /**
      * 投递层截断（只改"发给模型的那一份"，execute 的返回值仍是全文）；可返回 Promise。
      *
      * **不只是 bash 的**（2026-11-27 改）：装配完 ToolSet 后统一遍历注入，见 `./delivery.ts`。
@@ -116,6 +123,9 @@ export function buildRoomTools(options: RoomToolsOptions): ToolSet {
 
     // 跨房间发消息：没用宿主就根本没有这个工具（而不是给了再失败）
     if (options.rooms !== undefined) extra.post_room = postRoomTool(options.rooms);
+    // 压缩：同上，没给宿主就没有这个工具
+    const compress = compressTool(options.compress);
+    if (compress !== undefined) extra.compress = compress;
 
     if (options.shell !== false) {
         const spec = preferredShell();
