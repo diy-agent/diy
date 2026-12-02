@@ -3,8 +3,8 @@
  *
  * 2026-11-23 起 --background / --ring / --border 等 23 个语义变量与 Border 基线
  * 都归 @diy-agent/ui-shadcn（组件在那边，变量跟着组件走才不会静默失效）。
- * 本文件只剩一件 entity-chat 自己的事：链接的 UA 兜底 ——
- * 宿主刻意不引 Tailwind preflight（见 apps/diy2/src/index.css）。
+ * 本文件只剩两件 entity-chat 自己的事：链接的 UA 兜底（宿主刻意不引 Tailwind preflight，
+ * 见 apps/diy2/src/index.css）与 markdown 代码块的高亮配色。
  *
  * （`tw-shimmer` 已随 assistant-ui 面一起清掉：2026-11-25 合回分支版本时它又溜进来一次，
  *   而依赖早已删——症状是 `vite build` 报 Can't resolve 'tw-shimmer'。）
@@ -22,4 +22,81 @@
         color: inherit;
         text-decoration: inherit;
     }
+}
+
+/*
+ * 代码高亮：highlight.js 吐的是 `hljs-xxx` 类的 span，配色由**我们**给，
+ * 不再引 highlight.js 自带的主题 CSS。
+ *
+ * 为什么：`github-dark.css` 会给 `.hljs` 刷一块黑底 —— 切到 shadcn（浅色主题）之后，
+ * 代码块在白底对话里像贴了一块洞（2026-12-02 截图复现）。这里把 token 映射到语义变量，
+ * 颜色随主题走，浅色 / 深色 / 12 套主题都不用各自维护一份高亮配色。
+ * （没写语言的代码块干脆不上色，见 Markdown.tsx 的 escapeHtml 分支。）
+ *
+ * 为什么不放进 @layer：未分层的规则**永远压过**任何 @layer 里的规则。哪天谁再把
+ * highlight.js 的主题 CSS 引回来（它就是未分层的），放进 layer 的这套会**静默失效**、
+ * 黑底复活而没人发现。写在这一层、靠文件顺序压在 @import 之后，才是稳的。
+ */
+.hljs {
+    background: transparent;
+    color: var(--foreground);
+}
+
+.hljs-comment,
+.hljs-quote {
+    color: var(--muted-foreground);
+    font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-name,
+.hljs-tag {
+    color: var(--chart-5);
+}
+
+.hljs-string,
+.hljs-attr,
+.hljs-template-tag,
+.hljs-addition {
+    color: var(--chart-2);
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+    color: var(--chart-1);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-title.class_,
+.hljs-section,
+.hljs-selector-id,
+.hljs-selector-class {
+    color: var(--chart-3);
+}
+
+.hljs-type,
+.hljs-meta,
+.hljs-template-variable,
+.hljs-deletion {
+    color: var(--chart-4);
+}
+
+.hljs-variable,
+.hljs-params,
+.hljs-property,
+.hljs-punctuation {
+    color: var(--foreground);
+}
+
+.hljs-emphasis {
+    font-style: italic;
+}
+
+.hljs-strong {
+    font-weight: var(--font-weight-medium, 500);
 }

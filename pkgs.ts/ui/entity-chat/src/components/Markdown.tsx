@@ -91,8 +91,9 @@ export const Markdown = React.memo(function Markdown({
                         // selector / keyword，比纯灰更难读 —— 原样转义输出。
                         const html = language === undefined ? escapeHtml(code) : highlightCode(code, language);
                         return (
-                            <div className="my-2 overflow-hidden rounded-md border border-border/60">
-                                <div className="flex items-center justify-between bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground">
+                            // 背景用语义色（不再靠 highlight.js 的黑底）：浅色主题下才不会出现一块黑洞
+                            <div className="my-2 overflow-hidden rounded-md border border-border/60 bg-muted/40">
+                                <div className="flex items-center justify-between bg-muted/60 px-2.5 py-1 text-xs text-muted-foreground">
                                     <span className="font-mono lowercase">{language ?? 'text'}</span>
                                     <Button
                                         variant="ghost"

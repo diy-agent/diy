@@ -18,7 +18,8 @@ import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 
-import 'highlight.js/styles/github-dark.css';
+// 刻意**不**引 highlight.js 自带的主题 CSS（github-dark.css 会把代码块刷成黑底，浅色主题下
+// 像贴了一块洞）。token 配色写在 styles.css 的 `.hljs-*` 段，用语义变量，随主题走。
 
 hljs.registerLanguage('bash', bash);
 hljs.registerLanguage('sh', bash);
