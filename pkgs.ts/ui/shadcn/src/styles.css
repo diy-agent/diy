@@ -107,8 +107,24 @@
 @theme inline {
     --color-background: var(--background);
     --color-foreground: var(--foreground);
-    --font-sans: var(--font-inter);
-    --font-mono: var(--font-ibm-plex-mono);
+    /*
+     * 字族：这两行原来直接写 `var(--font-inter)` / `var(--font-ibm-plex-mono)`，
+     * 而这两个变量**从来没有定义**（官方 registry 假定宿主用 next/font 注入）——
+     * 于是 `font-mono` 解析成无效值、静默回落到 body 的 system-ui：代码块看着不像代码。
+     * 加回退栈：宿主想用自定义字体就自己定义同名变量，不定义就是系统字体。
+     */
+    --font-sans: var(--font-inter, ui-sans-serif, system-ui, sans-serif);
+    --font-mono: var(
+        --font-ibm-plex-mono,
+        ui-monospace,
+        SFMono-Regular,
+        Menlo,
+        Monaco,
+        Consolas,
+        'Liberation Mono',
+        'Courier New',
+        monospace
+    );
     --color-chart-5: var(--chart-5);
     --color-chart-4: var(--chart-4);
     --color-chart-3: var(--chart-3);
