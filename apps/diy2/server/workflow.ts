@@ -300,16 +300,49 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (next === null) return;
 
             if (next.kind === 'done') {
-                // 单元全部完成 → 跑剩下的 run 级节点（汇总等），交给旧路径
+                // 单元全部完成 → 按顺序跑 tail 节点（汇总等）；每个节点用它自己的 StepRun 防重。
                 const tail = run.steps.filter((step) => step.scope !== 'unit' && step.kind !== 'plan');
-                const first = tail[0];
-                if (first === undefined) {
-                    await deps.saySystem(run.roomId, '工作流完成：所有单元都过了。');
-                    return;
+                for (const node of tail) {
+                    const latest = [...stepRuns]
+                        .filter((stepRun) => stepRun.nodeId === node.id && stepRun.unitId === null)
+                        .at(-1);
+                    if (latest === undefined) {
+                        const botId = run.stepBots[node.id];
+                        if (botId === undefined) return;
+                        saveStepRun(store.db, {
+                            id: `sr-${run.id}-${node.id}-${String(Date.now())}`,
+                            runId: run.id,
+                            nodeId: node.id,
+                            unitId: null,
+                            status: 'running',
+                        });
+                        await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, undefined));
+                        return;
+                    }
+                    if (latest.status === 'running' || latest.status === 'queued') return;
+                    if (latest.status === 'failed') return;
                 }
-                const botId = run.stepBots[first.id];
-                if (botId === undefined) return;
-                await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, first, undefined));
+                // tail 全跑完 → 按用户口径「自动汇总再人审」停在人审，而不是直接 done
+                const paused = store.saveWorkflowRun({
+                    id: run.id,
+                    taskId: run.taskId,
+                    goalId: run.goalId,
+                    templateId: run.templateId,
+                    steps: run.steps,
+                    stepBots: run.stepBots,
+                    cursor: run.cursor,
+                    round: run.round,
+                    status: 'paused',
+                    roomId: run.roomId,
+                    startedAt: run.startedAt,
+                    updatedAt: Date.now(),
+                });
+                deps.updateRoomData(run.roomId, {
+                    status: paused.status,
+                    cursor: paused.cursor,
+                    round: paused.round,
+                });
+                await deps.saySystem(run.roomId, '汇总完成：等待人审（看完可继续 / 停止）。');
                 return;
             }
 
@@ -625,6 +658,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 cursor: run.cursor,
                 round: run.round,
                 steps: run.steps.map((step) => step.id),
+                // 配置抽屉：步骤定义（instruction / kind / scope）—— 快照，改模板不影响本次运行
+                stepDefs: run.steps,
+                templateId: run.templateId,
                 index: position?.index ?? -1,
                 // 盒流页要的两个真相源（2026-12-02）：拆出来的单元 + 每个单元的执行记录
                 workSet: run.workSet,

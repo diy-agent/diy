@@ -27,6 +27,9 @@ interface WorkflowStatus {
     readonly cursor: string | null;
     readonly round: number;
     readonly steps: readonly string[];
+    /** 步骤定义（配置抽屉用：instruction / kind / scope） */
+    readonly stepDefs: readonly { id: string; instruction: string; kind?: string; scope?: string }[];
+    readonly templateId: string;
     readonly index: number;
     readonly workSet: { status: 'open' | 'sealed'; items: readonly { id: string; title: string; instruction: string }[] } | null;
     readonly stepRuns: readonly {
@@ -158,6 +161,8 @@ export function WorkflowPage(): React.JSX.Element {
     const runId = address.id;
     const [data, setData] = React.useState<WorkflowStatus | null>(null);
     const [error, setError] = React.useState('');
+    const [configOpen, setConfigOpen] = React.useState(false);
+    const [busy, setBusy] = React.useState(false);
 
     React.useEffect(() => {
         if (runId === '') return;
@@ -186,6 +191,15 @@ export function WorkflowPage(): React.JSX.Element {
             clearInterval(timer);
         };
     }, [runId]);
+
+    const act = (kind: 'pause' | 'continue' | 'stop'): void => {
+        if (busy) return;
+        setBusy(true);
+        void diy2.workflow[kind](runId)
+            .then(() => setError(''))
+            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+            .finally(() => setBusy(false));
+    };
 
     if (runId === '') {
         return (
@@ -228,10 +242,48 @@ export function WorkflowPage(): React.JSX.Element {
                 >
                     {data.status === 'running' ? '运行中' : data.status === 'paused' ? '已暂停' : data.status === 'done' ? '已完成' : '已中止'}
                 </span>
+                {data.status === 'running' && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('pause')}
+                        className="h-7 rounded-md border border-border px-3 text-xs hover:bg-accent disabled:opacity-50"
+                    >
+                        暂停
+                    </button>
+                )}
+                {data.status === 'paused' && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('continue')}
+                        className="h-7 rounded-md border border-sky-500/40 bg-sky-500/10 px-3 text-xs text-sky-500 hover:bg-sky-500/20 disabled:opacity-50"
+                    >
+                        继续
+                    </button>
+                )}
+                {(data.status === 'running' || data.status === 'paused') && (
+                    <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => act('stop')}
+                        className="h-7 rounded-md border border-border px-3 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                        停止
+                    </button>
+                )}
+                <button
+                    type="button"
+                    onClick={() => setConfigOpen((value) => !value)}
+                    className={configOpen ? 'h-7 rounded-md border border-border bg-accent px-3 text-xs' : 'h-7 rounded-md border border-border px-3 text-xs hover:bg-accent'}
+                >
+                    配置
+                </button>
             </div>
 
+            <div className="flex min-h-0 flex-1 gap-3">
             {/* 盒流主区（React Flow，固定 1:1） */}
-            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card">
+            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card" style={{ height: 560 }}>
                 <div className="h-full" style={{ width: Math.max(1, data.steps.length) * (LANE_W + 8) }}>
                     <ReactFlow
                         className="h-full w-full"
@@ -256,6 +308,45 @@ export function WorkflowPage(): React.JSX.Element {
                     </ReactFlow>
                 </div>
             </div>
+            {configOpen && <ConfigDrawer data={data} onClose={() => setConfigOpen(false)} />}
+            </div>
         </div>
+    );
+}
+
+/** 工作流配置抽屉：本次实例**快照**用的模板（改模板不影响已跑的实例） */
+function ConfigDrawer({ data, onClose }: { data: WorkflowStatus; onClose: () => void }): React.JSX.Element {
+    return (
+        <aside className="w-80 shrink-0 overflow-auto rounded-lg border border-border bg-card" style={{ height: 560 }}>
+            <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                <span className="text-xs font-semibold">工作流配置</span>
+                <span className="font-mono text-[11px] text-muted-foreground">{data.templateId}</span>
+                <button type="button" onClick={onClose} className="ml-auto text-muted-foreground hover:text-foreground">
+                    ×
+                </button>
+            </div>
+            <div className="space-y-2 p-3">
+                {data.stepDefs.map((step) => (
+                    <div key={step.id} className="rounded-md border border-border bg-background/40 p-2">
+                        <div className="flex items-center gap-1.5 text-xs">
+                            <span className="font-mono font-semibold">{step.id}</span>
+                            <span
+                                className={
+                                    step.kind === 'plan'
+                                        ? 'rounded-full border border-violet-500/40 px-1.5 text-[10px] text-violet-500'
+                                        : 'rounded-full border border-sky-500/40 px-1.5 text-[10px] text-sky-500'
+                                }
+                            >
+                                {step.kind ?? 'exec'}
+                            </span>
+                            <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
+                                scope={step.scope ?? 'run'}
+                            </span>
+                        </div>
+                        <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{step.instruction}</div>
+                    </div>
+                ))}
+            </div>
+        </aside>
     );
 }
