@@ -46,6 +46,11 @@ export function languageOf(className: string | undefined): string | undefined {
     return match?.[1]?.toLowerCase();
 }
 
+/** HTML 转义（不高亮时用来把源码原样放进 <code>） */
+export function escapeHtml(code: string): string {
+    return code.replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char] ?? char);
+}
+
 /** 高亮成 HTML（未注册的语言交给 highlightAuto；再不行就原样转义） */
 export function highlightCode(code: string, language: string | undefined): string {
     try {
@@ -54,6 +59,6 @@ export function highlightCode(code: string, language: string | undefined): strin
         }
         return hljs.highlightAuto(code).value;
     } catch {
-        return code.replace(/[&<>]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char] ?? char);
+        return escapeHtml(code);
     }
 }
