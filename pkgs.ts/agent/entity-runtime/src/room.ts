@@ -1209,6 +1209,13 @@ export class RoomActor {
         }
         const names = mentionsOf(text);
         if (names.includes('all')) return participants;
+        // 名字**可以带空格**（2026-12-02 起 bot 名从归属派生：任务名 / 「<工作流> · dev」），
+        // 而 `mentionsOf` 只取 @ 后第一段 —— 于是 `@工作流 demo` 会变成 `工作流`，点名落空。
+        // 先按完整名字做包含匹配（最长优先），再退回分词口径。
+        const whole = participants
+            .filter((bot) => bot.name !== '' && text.includes(`@${bot.name}`))
+            .sort((left, right) => right.name.length - left.name.length);
+        if (whole.length > 0) return whole;
         const picked = participants.filter((bot) => names.includes(bot.name));
         if (picked.length > 0) return picked;
         const primary = this.primary();

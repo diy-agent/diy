@@ -1617,7 +1617,16 @@ export async function createDiy2App(opts: {
                             ? []
                             : parseAttachmentRefs(input.attachments, 'chat.attachments');
                     if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
-                    void actor.say({ text, author: HUMAN, attachments }).catch((error: unknown) => {
+                    /**
+                     * 工作流房间：人的话是**插话**（2026-12-02 用户裁），不是新任务。
+                     *
+                     *   · 节点 bot 正在跑 → 不 quiet，消息并进当前轮（steer），不额外起一轮；
+                     *   · 空闲（这一步还没开工 / 已跑完在等 tick）→ quiet：只留痕、不叫醒，
+                     *     免得「人随口一句」变成一轮 turn，被 tick 当成步骤结束去判。
+                     * 两种都不改变推进逻辑：推进只认 `submit_step_result` 工具。
+                     */
+                    const quiet = actor.spec.type === 'workflow' && !actor.busy();
+                    void actor.say({ text, author: HUMAN, attachments, ...(quiet ? { quiet: true } : {}) }).catch((error: unknown) => {
                         broadcast(input.id, {
                             kind: 'error',
                             message: error instanceof Error ? error.message : String(error),

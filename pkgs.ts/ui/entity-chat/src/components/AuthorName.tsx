@@ -13,11 +13,10 @@ import { useStore } from '../store';
 
 export function AuthorName({ author }: { author: Author }) {
     const shell = useStore();
-    // 不走 `roomOf()`：React Compiler 会按参数缓存外部函数调用，房名变了而 id 没变时会拿到旧值
-    const home = shell.bots[author.id]?.homeRoomId;
-    const room = home === undefined ? undefined : shell.rooms.find((entry) => entry.id === home);
-    const data = room?.data as { title?: string; name?: string } | undefined;
-    const label = data?.title ?? data?.name ?? author.name;
+    // 名字随身份表走（2026-12-02 用户：「bot 本身不应该有 name，name 属于依附的对象」）：
+    // 身份表里实例的名字已经从任务 / 项目 / 工作流+步骤派生，改名后**下一帧就变** ——
+    // 不再读消息作者快照（那是写入那一刻的旧名），也不再拿归属房间名兜底（会盖掉步骤名）。
+    const label = shell.bots[author.id]?.name ?? author.name;
 
     return (
         <span className="font-medium" style={{ color: author.color }} title={author.name}>

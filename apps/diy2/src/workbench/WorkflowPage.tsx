@@ -17,7 +17,7 @@ import { ReactFlow, Background, type Node, type NodeProps, type NodeTypes } from
 import '@xyflow/react/dist/style.css';
 import * as React from 'react';
 
-import { diy2, useAddress } from '@diy-agent/entity-chat';
+import { diy2, ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
 
 /** `workflow.status` 的返回形状（server: apps/diy2/server/workflow.ts 的 status） */
 interface WorkflowStatus {
@@ -167,6 +167,8 @@ export function WorkflowPage(): React.JSX.Element {
     const [data, setData] = React.useState<WorkflowStatus | null>(null);
     const [error, setError] = React.useState('');
     const [configOpen, setConfigOpen] = React.useState(false);
+    /** 图 / 对话（用户 2026-12-02：工作流页是「一个 page 两个 view」，默认看图） */
+    const [tab, setTab] = React.useState<'graph' | 'chat'>('graph');
     const [busy, setBusy] = React.useState(false);
 
     React.useEffect(() => {
@@ -236,6 +238,22 @@ export function WorkflowPage(): React.JSX.Element {
                         {data.workSet === null ? '单线流程' : `单元 ${String(passed)}/${String(units.length)} 通过`}
                     </div>
                 </div>
+                <div className="ml-2 flex shrink-0 items-center gap-1 rounded-md border border-border p-0.5">
+                    {(['graph', 'chat'] as const).map((value) => (
+                        <button
+                            key={value}
+                            type="button"
+                            onClick={() => setTab(value)}
+                            className={
+                                tab === value
+                                    ? 'rounded bg-accent px-2.5 py-0.5 text-xs font-medium'
+                                    : 'rounded px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-accent/60'
+                            }
+                        >
+                            {value === 'graph' ? '图' : '对话'}
+                        </button>
+                    ))}
+                </div>
                 <span
                     className={`ml-auto rounded-full border px-2 py-0.5 text-xs ${
                         data.status === 'running'
@@ -287,7 +305,20 @@ export function WorkflowPage(): React.JSX.Element {
             </div>
 
             <div className="flex min-h-0 flex-1 gap-3">
-            {/* 盒流主区（React Flow，固定 1:1） */}
+            {tab === 'chat' ? (
+                data.roomId === null ? (
+                    <div className="flex flex-1 items-center justify-center rounded-lg border border-border text-sm text-muted-foreground">
+                        这个运行还没有房间
+                    </div>
+                ) : (
+                    <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border" style={{ height: 560 }}>
+                        {/* 同一个 room 的对话：复用聊天面（消息流 + 输入框）。
+                            人在这里发的话按「插话」走 —— 节点 bot 正在跑就并进当前轮，不另起一轮。 */}
+                        <ShadcnSurface targetId={data.roomId} />
+                    </div>
+                )
+            ) : (
+            /* 盒流主区（React Flow，固定 1:1） */
             <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card" style={{ height: 560 }}>
                 <div className="h-full" style={{ width: Math.max(1, data.steps.length) * (LANE_W + 8) }}>
                     <ReactFlow
@@ -322,6 +353,7 @@ export function WorkflowPage(): React.JSX.Element {
                     </ReactFlow>
                 </div>
             </div>
+            )}
             {configOpen && <ConfigDrawer data={data} onClose={() => setConfigOpen(false)} />}
             </div>
         </div>

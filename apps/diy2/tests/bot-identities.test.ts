@@ -76,7 +76,8 @@ describe('工作流步骤 bot 的身份（2026-12-02）', () => {
 
         const bots = botIdentitiesOf(store);
         const dev = bots.find((bot) => bot.id === `bot-${runId}-dev`);
-        expect(dev?.name).toBe('dev');
+        // 名字 = 依附对象派生：`<这次工作流是什么事> · <步骤>`
+        expect(dev?.name).toBe('给三个文档写摘要 · dev');
         expect(dev?.persona).toContain('dev 步');
         expect(dev?.persona).toContain('读文档写摘要');
         // 任务那个 bot 不受影响（仍叫任务助手）
