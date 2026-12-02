@@ -22,9 +22,11 @@ import {
     formatAddress,
     isCanonicalPath,
     knownPage,
+    entityAddressOf,
     parseAddress,
     pickAddress,
     roomAddressOf,
+    roomOfEntityAddress,
     sameAddress,
 } from './address';
 import type { NavAddress } from './address';
@@ -365,11 +367,15 @@ export function useSelectedRoom(): Room | undefined {
  * 只剩一个 true/false，没翻转的行不会被通知。
  */
 export function useIsCurrentRoom(roomId: string): boolean {
+    const matches = (): boolean => {
+        const room = roomOf(roomId);
+        return room === undefined ? false : isCurrentRoom(state.address, room);
+    };
     return React.useSyncExternalStore(
         subscribeShell,
-        () => isCurrentRoom(state.address, { id: roomId }),
+        matches,
         // 服务端渲染时按已有快照算，而不是一律 false：SSR 出来的第一屏也要有高亮
-        () => isCurrentRoom(state.address, { id: roomId }),
+        matches,
     );
 }
 
@@ -697,8 +703,11 @@ export function roomOf(id: string): Room | undefined {
  * 只比 id 早晚要错：将来 `task-run` 页同样在看 `task:t-001`，那时 selectedId 是空字符串，
  * 侧栏这一行的高亮就会消失。地址是位置的真相，selectedId 只是它在 room 页上的投影。
  */
-export function isCurrentRoom(address: NavAddress, room: { id: string }): boolean {
-    return sameAddress(address, roomAddressOf(room));
+export function isCurrentRoom(
+    address: NavAddress,
+    room: { id: string; type: string; data?: Record<string, unknown> },
+): boolean {
+    return sameAddress(address, entityAddressOf(room));
 }
 
 // ─── 地址栏同步（只在这里碰 window）───────────────────────────────
@@ -750,13 +759,18 @@ function writeAddress(target: NavAddress, replace: boolean): void {
  */
 function isKnown(address: NavAddress, rooms: Room[]): boolean {
     if (!knownPage(address.page)) return false;
-    return address.page !== DEFAULT_PAGE || rooms.some((room) => room.id === address.id);
+    // 房间还没加载完：先认这个地址，等 refresh 拿到列表再校正（否则首屏直接贴
+    // `/task/xxx` 会被当成坏地址、落到空态）
+    if (rooms.length === 0) return true;
+    // 实体页（task / project / workflow）：要能在房间列表里反查到容器
+    if (address.page !== DEFAULT_PAGE) return roomOfEntityAddress(address, rooms) !== undefined;
+    return rooms.some((room) => room.id === address.id);
 }
 
 /** 一个房间都没有时的空地址（首屏还在加载，或后端一个房间都没建） */
 function fallbackAddress(rooms: Room[]): NavAddress {
     const first = rooms[0];
-    return first === undefined ? addressOf(DEFAULT_PAGE, '') : roomAddressOf(first);
+    return first === undefined ? addressOf(DEFAULT_PAGE, '') : entityAddressOf(first);
 }
 
 function resolveAddress(rooms: Room[]): NavAddress {
@@ -1057,7 +1071,8 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         // 发一次「变了」的信号。`pickAddress` 多数分支会给旧对象，但 fallback / 首屏那条
         // 每次都新建，所以在这里兜住。
         address: sameAddress(state.address, address) ? state.address : address,
-        selectedId: address.page === DEFAULT_PAGE ? address.id : '',
+        // 实体页的地址里是**实体 id**（任务 id / runId / 项目名），要反解成容器 id
+        selectedId: roomOfEntityAddress(address, rooms)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
         // 轮询成功不该抹掉用户还没看到的错误（改名失败这类和「服务端在不在」无关）
         error: opts.keepError === true ? state.error : undefined,
     });
@@ -1202,12 +1217,14 @@ export const actions = {
         // 首屏 rooms 还没加载时不判 —— 那时「不存在」只是因为还没拉回来。
         const knownEmpty = state.rooms.length === 0;
         const next =
-            !knownPage(target.page) || (target.page === DEFAULT_PAGE && !knownEmpty && !isKnown(target, state.rooms))
+            !knownPage(target.page) || (!knownEmpty && !isKnown(target, state.rooms))
                 ? fallbackAddress(state.rooms)
                 : target;
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
-        const roomId = next.page === DEFAULT_PAGE ? next.id : '';
+        // 地址里的 id 是**实体 id**（任务 id / runId / 项目名），要反解成容器 id 才能订话题
+        const roomId =
+            roomOfEntityAddress(next, state.rooms)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
         void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
         // 只让当前房间订着话题，其余退订。连接是共用的（一条就够），这里省的是**事件**：
@@ -1221,7 +1238,8 @@ export const actions = {
 
     /** 兼容旧名：`select(roomId)` == 导航到那个 room 页。调用点有二十多处，先留着 */
     select(id: string): void {
-        actions.navigate(roomAddressOf({ id }));
+        const room = roomOf(id);
+        actions.navigate(room === undefined ? roomAddressOf({ id }) : entityAddressOf(room));
     },
 
     /** 改名。空名字 = 不提交（名字是侧栏唯一能认出容器的东西）；失败把原因亮出来，别静默 */
@@ -1369,7 +1387,7 @@ export const actions = {
                 ...modelArg(state.defaultModelKey),
                 data: { dir: input.dir },
             })
-            .then((room) => refresh().then(() => actions.navigate(roomAddressOf(room))))
+            .then((room) => refresh().then(() => actions.navigate(entityAddressOf(room))))
             .catch(() => undefined);
     },
 
@@ -1390,7 +1408,7 @@ export const actions = {
                 ...modelArg(state.defaultModelKey),
                 data: { projectId, dir: project?.data['dir'], ...extra },
             })
-            .then((room) => refresh().then(() => actions.navigate(roomAddressOf(room))))
+            .then((room) => refresh().then(() => actions.navigate(entityAddressOf(room))))
             .catch((error: unknown) => {
                 emit({ ...state, error: `新建任务失败：${messageOf(error)}` });
                 throw error;

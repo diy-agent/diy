@@ -22,7 +22,17 @@ export function botIdentitiesOf(store: Store): Bot[] {
     for (const bot of store.listBots()) {
         const profile = byProfile.get(bot.profileId);
         if (profile === undefined) continue;
-        identities.push(botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId));
+        const identity = botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId);
+        // 工作流步骤 bot（2026-12-02 用户：「botname 应该和节点名同步，而不是都叫任务助手」）：
+        // 它的 domain 是 `<runId>:<stepId>`，名字取步骤名，颜色沿用出生模板。
+        if (bot.domainType === 'workflow-step') {
+            const step = (bot.domainId ?? '').split(':').slice(1).join(':');
+            if (step !== '') {
+                identities.push({ ...identity, name: step });
+                continue;
+            }
+        }
+        identities.push(identity);
     }
     return identities;
 }

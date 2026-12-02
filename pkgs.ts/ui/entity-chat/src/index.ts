@@ -21,7 +21,18 @@ export { setUnitRefOpener, openUnitRef } from './unitRefNav';
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
 // 生产路径永远不调 —— 入口在 apps/diy2 的 `?mock=1` 后面。
 export { diy2, setDiy2Client } from './store';
-export { addressOf, formatAddress, knownPage, parseAddress, registerPage, roomAddressOf, sameAddress } from './address';
+export {
+    addressOf,
+    ENTITY_PAGES,
+    entityAddressOf,
+    formatAddress,
+    knownPage,
+    parseAddress,
+    registerPage,
+    roomAddressOf,
+    roomOfEntityAddress,
+    sameAddress,
+} from './address';
 export type { NavAddress } from './address';
 
 // ── 侧栏插槽 ──────────────────────────────────────────────────

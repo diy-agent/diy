@@ -89,11 +89,14 @@ function buildNodes(data: WorkflowStatus): Node[] {
     const nodes: Node[] = [];
     // 栏（steps）
     data.steps.forEach((step, index) => {
+        // scope / kind 来自**模板快照**（stepDefs），不按位置猜 —— agg 是 run 级，
+        // 按 `index === 0` 猜会把它标成 unit（2026-12-02 截图发现）
+        const def = data.stepDefs.find((item) => item.id === step);
         nodes.push({
             id: `lane-${step}`,
             type: 'lane',
             position: { x: laneX(index), y: 0 },
-            data: { label: step, scope: index === 0 ? 'run' : 'unit' },
+            data: { label: step, scope: def?.scope ?? 'run', kind: def?.kind ?? 'exec' },
             draggable: false,
             selectable: false,
         });
@@ -123,7 +126,9 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
             <div className="flex items-center gap-1.5 text-xs">
                 <span className="size-1.5 rounded-full bg-muted-foreground/50" />
                 <span className="font-medium">{label}</span>
-                <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{scope}</span>
+                <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
+                    {String(data['kind'] ?? 'exec')} · {scope}
+                </span>
             </div>
         </div>
     );
@@ -287,6 +292,15 @@ export function WorkflowPage(): React.JSX.Element {
                 <div className="h-full" style={{ width: Math.max(1, data.steps.length) * (LANE_W + 8) }}>
                     <ReactFlow
                         className="h-full w-full"
+                        // React Flow v12 用 `light-dark()` 决定画布底色，而我们的主题是 class 驱动
+                        // （`.dark`），没声明 color-scheme 时它恒取暗色 —— 亮色主题下会露出一块黑。
+                        // 用主题变量覆盖它的默认值（2026-12-02 用户报「工作流页暗、聊天页亮」）
+                        style={
+                            {
+                                background: 'var(--background, transparent)',
+                                '--xy-background-color': 'var(--background, transparent)',
+                            } as React.CSSProperties
+                        }
                         nodes={nodes}
                         edges={[]}
                         nodeTypes={NODE_TYPES}

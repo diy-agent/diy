@@ -72,6 +72,21 @@ function apply(choice: Choice): void {
     if (choice.theme !== 'default') body.classList.add(`theme-${choice.theme}`);
 }
 
+/**
+ * 只在最外层跑一次：把主题挂到 DOM 上。
+ *
+ * 为什么需要它（2026-12-02 用户报「工作流页暗、任务页亮，样式不一致」）：主题原先由
+ * 标题栏的 ThemePicker 应用，而**没有标题栏的页**（/workflow/:id）就没人挂 class ——
+ * 于是同一台机器上两个 view 一个是暗的一档是亮的。主题是全局事实，它的应用不该
+ * 依赖「这页恰好好有一个工具条」。
+ */
+export function useThemeBootstrap(): void {
+    const [choice] = React.useState<Choice>(read);
+    React.useEffect(() => {
+        apply(choice);
+    }, [choice]);
+}
+
 export function ThemePicker() {
     const [choice, setChoice] = React.useState<Choice>(read);
 

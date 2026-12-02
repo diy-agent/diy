@@ -100,6 +100,7 @@ import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
 import { useMentionCandidates } from '../../mentions';
 import { actions, conversationOf, diy2, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
+import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 import type { Item } from '../../model';
 
@@ -892,7 +893,9 @@ function Composer({
                 .then((result) => {
                     draft.clearIfMatches(text);
                     const runId = (result as { runId?: string }).runId ?? '';
-                    if (runId !== '') window.location.assign(`/workflow/${runId}`);
+                    // **SPA 内导航**，不整页刷新（2026-12-02 用户：应和从侧栏进去是同一个 view；
+                    // 整页刷新会重新挂一遍壳，观感就是「另一个页面、另一种色调」）
+                    if (runId !== '') actions.navigate(addressOf('workflow', runId));
                 })
                 .catch((reason: unknown) =>
                     setSlashNote(`工作流没起来：${reason instanceof Error ? reason.message : String(reason)}`),

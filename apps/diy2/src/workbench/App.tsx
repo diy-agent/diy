@@ -50,6 +50,7 @@ import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { WORKFLOW_PAGE } from './workflow';
+import { useThemeBootstrap } from './ThemePicker';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
 
@@ -386,6 +387,8 @@ function Host() {
 
 /** 工作台 = 主题壳 + 标题栏 + 全局导航 + 一页区域树 */
 export function WorkbenchApp() {
+    // 主题应用在最外层：任何页（含没有标题栏的 /workflow/:id）都拿到同一套明暗与配色
+    useThemeBootstrap();
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
     // 主题现在是 shadcn 的 `.dark` 变量（styles.css 的 `:root.dark` 段）+ workbench 自己的
     // `--wb-*`；两者都是 CSS 变量，不需要 React 侧的 provider。
