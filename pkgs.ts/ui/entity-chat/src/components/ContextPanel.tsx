@@ -69,6 +69,7 @@ function Row({
     session,
     windowTokens,
     busy,
+    cooldownLeft,
     onCompact,
 }: {
     session: SessionInfo;
@@ -76,6 +77,8 @@ function Row({
     windowTokens: number | undefined;
     /** RPC 还没返回（很短，只防连点） */
     busy: boolean;
+    /** 冷冻期还剩几秒（0 = 不在冷冻）；按钮上跑倒计时，让人知道"点过了、在等" */
+    cooldownLeft: number;
     onCompact: () => void;
 }) {
     const { stats } = session;
@@ -106,12 +109,12 @@ function Row({
                 variant="outline"
                 size="xs"
                 onClick={onCompact}
-                disabled={busy}
+                disabled={busy || cooldownLeft > 0}
                 title="发压缩指令叫醒 bot（它自己读历史写检查点并落盘）"
                 className="shrink-0 gap-1"
             >
                 <Scissors className="size-3" />
-                {busy ? '已发出' : '压缩'}
+                {busy ? '已发出' : cooldownLeft > 0 ? `${cooldownLeft}s` : '压缩'}
             </Button>
         </div>
     );
@@ -129,6 +132,23 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     /** 「摘要」开关：关 = 不生成摘要（省总结那次 LLM 调用），指令改让 bot 自查日志 */
     const [summarize, setSummarize] = React.useState(true);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
+    /**
+     * 压缩按钮的「冷冻期」：点下去后 5 秒内 disable 并显示倒计时。
+     *
+     * 为什么要它（2026-12-02 用户口径）：受理即返后按钮立刻恢复可点，但界面上一时
+     * 看不到因果（消息要等下一个事件帧）—— 人不知道点没点上，会连点。倒计时把
+     * 「点了、在等」这件事直接画在按钮上。
+     */
+    const [cooldowns, setCooldowns] = React.useState<Record<string, number>>({});
+    const [tick, setTick] = React.useState(() => Date.now());
+    const anyCooling = Object.values(cooldowns).some((deadline) => deadline > tick);
+    React.useEffect(() => {
+        if (!anyCooling) return;
+        const timer = setInterval(() => setTick(Date.now()), 250);
+        return () => clearInterval(timer);
+    }, [anyCooling]);
+    const cooldownLeftOf = (botId: string): number =>
+        Math.max(0, Math.ceil(((cooldowns[botId] ?? 0) - tick) / 1000));
 
     // 窗口按**会话实际生效的模型**算：房间没定模型时 session.modelKey 已是 defaultModel，
     // 所以这里不再出现「窗口未知」。每个 bot 各算各的（它们可能各用不同模型）。
@@ -172,11 +192,19 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
      * RPC 只剩一个用处：报发送失败。
      */
     const compress = async (botId: string) => {
+        if (cooldownLeftOf(botId) > 0) return;
         setBusy(botId);
         setNote(null);
+        // 先起冷冻期再发 RPC：点下去的那一帧就能看到「5s」在走
+        const deadline = Date.now() + 5000;
+        setCooldowns((prev) => ({ ...prev, [botId]: deadline }));
         const outcome = await actions.compactSession(room.id, botId, { keepTurns: keep, summarize });
         setBusy(null);
-        if (outcome === null) setNote('压缩没发出去（后端未响应）');
+        if (outcome === null) {
+            // 没发出去就不该继续冻着：清掉，让人能立刻重试
+            setCooldowns((prev) => ({ ...prev, [botId]: 0 }));
+            setNote('压缩没发出去（后端未响应）');
+        }
     };
 
     // 各自受理即返，不必串行：同时叫醒几个 bot 本来就是互不相干的
@@ -250,6 +278,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                             session={session}
                             windowTokens={windowOf(session)}
                             busy={busy === session.botId}
+                            cooldownLeft={cooldownLeftOf(session.botId)}
                             onCompact={() => void compress(session.botId)}
                         />
                     ))
@@ -262,7 +291,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                             variant="outline"
                             size="xs"
                             onClick={compressAll}
-                            disabled={busy !== null}
+                            disabled={busy !== null || sessions.some((session) => cooldownLeftOf(session.botId) > 0)}
                             className="w-full"
                         >
                             全部压缩
