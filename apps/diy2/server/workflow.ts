@@ -276,6 +276,25 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run.roomId === null) return;
             const unitNodes = run.steps.filter((step) => step.scope === 'unit');
             if (unitNodes.length === 0) return;
+
+            // 卡死的 running（进程重启 / turn 被打断后没人收尾）：超时判 failed，别让 tick 永远等它。
+            // 5 分钟：一次 agent 调用（含工具循环）正常不超过这个量级，超了就是死了。
+            const STALE_MS = 5 * 60 * 1000;
+            const now = Date.now();
+            for (const stepRun of listStepRuns(store.db, run.id)) {
+                if (stepRun.status === 'running' && now - stepRun.updatedAt > STALE_MS) {
+                    saveStepRun(store.db, {
+                        id: stepRun.id,
+                        runId: stepRun.runId,
+                        nodeId: stepRun.nodeId,
+                        unitId: stepRun.unitId,
+                        status: 'failed',
+                        attempts: [...stepRun.attempts, { at: now, reason: '超时（进程重启 / turn 中断）' }],
+                        output: stepRun.output,
+                    });
+                }
+            }
+
             const stepRuns = listStepRuns(store.db, run.id);
             const next = nextUnitAction(run.workSet.items, unitNodes, stepRuns);
             if (next === null) return;
@@ -443,6 +462,40 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run === undefined) throw new Error(`实例不存在：${runId}`);
             if (run.status !== 'paused') throw new Error(`实例当前是 ${run.status}，只有 paused 能继续`);
             if (run.roomId === null) throw new Error('实例没有 room');
+
+            // 单元级：把 failed 的执行记录丢掉（重来一次），置 running 后重新 tick
+            if (run.workSet !== null) {
+                for (const stepRun of listStepRuns(store.db, run.id)) {
+                    if (stepRun.status === 'failed') {
+                        saveStepRun(store.db, {
+                            id: stepRun.id,
+                            runId: stepRun.runId,
+                            nodeId: stepRun.nodeId,
+                            unitId: stepRun.unitId,
+                            status: 'queued',
+                            attempts: stepRun.attempts,
+                            output: null,
+                        });
+                    }
+                }
+                store.saveWorkflowRun({
+                    id: run.id,
+                    taskId: run.taskId,
+                    goalId: run.goalId,
+                    templateId: run.templateId,
+                    steps: run.steps,
+                    stepBots: run.stepBots,
+                    cursor: run.cursor,
+                    round: run.round,
+                    status: 'running',
+                    roomId: run.roomId,
+                    startedAt: run.startedAt,
+                    updatedAt: Date.now(),
+                });
+                await this.tick(run.id);
+                return;
+            }
+
             const stepId = run.cursor;
             if (stepId === null) throw new Error('实例没有当前步骤');
             const botId = run.stepBots[stepId];

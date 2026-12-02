@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { formatAddress, roomAddressOf } from '../address';
+import { addressOf, formatAddress, roomAddressOf } from '../address';
 import { useHasDraft } from '../drafts';
 import {
     formatActivityAgo,
@@ -37,6 +37,7 @@ import { Button } from '@diy-agent/ui-shadcn';
 import { pendingAskHintOf } from '../pendingAsk';
 import {
     actions,
+    navigate,
     useIsCurrentRoom,
     useLastActivityOf,
     usePendingAskOf,
@@ -102,6 +103,21 @@ export interface RoomRowProps {
  * 包装如果再套一层 `memo(RoomRow)`，行的内层渲染就数不到了 —— 量到的永远是“父级穿透”
  * 那一半，而真正要证的恰恰是「这一行自己该不该进 render」。
  */
+/**
+ * 工作流 room 点进去是**盒流页**（`/workflow/:runId`），不是聊天页（2026-12-02 用户：
+ * 「按理说进去后就应该是一个运行中的工作流」）。其它容器照旧走房间。
+ */
+function openRoom(room: Room): void {
+    if (room.type === 'workflow') {
+        const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
+        if (runId !== '') {
+            navigate(addressOf('workflow', runId));
+            return;
+        }
+    }
+    actions.select(room.id);
+}
+
 export function RoomRowView({
     room,
     compact,
@@ -180,8 +196,14 @@ export function RoomRowView({
     const pinned = isTask && isPinned(room);
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
     const number = taskNumberOf(room);
-    // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装
-    const href = formatAddress(roomAddressOf(room));
+    // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
+    // 工作流 room 的地址是盒流页（`/workflow/:runId`），不是 `/room/:id`。
+    const workflowRunId =
+        room.type === 'workflow' && typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
+    const href =
+        workflowRunId === ''
+            ? formatAddress(roomAddressOf(room))
+            : formatAddress(addressOf('workflow', workflowRunId));
 
     // 收起态（rail 56px）：**只留一个图标**。形状 = 容器种类（任务 open/closed，项目 =
     // 文件夹），状态装饰（出错红 / 在跑呼吸）两种容器一样有。行本身是链接，所以状态只能
@@ -193,7 +215,7 @@ export function RoomRowView({
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
-                    actions.select(room.id);
+                    openRoom(room);
                 }}
                 title={`${room.type}：${roomTitle(room)}${workflowStatus === undefined ? '' : `（${workflowStatus}）`}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
@@ -326,7 +348,7 @@ export function RoomRowView({
                     mode="double"
                     editing={renaming}
                     onEditingChange={setRenaming}
-                    onClick={() => actions.select(room.id)}
+                    onClick={() => openRoom(room)}
                     href={href}
                     onCommit={(next) => void actions.renameRoom(room.id, next)}
                 />
