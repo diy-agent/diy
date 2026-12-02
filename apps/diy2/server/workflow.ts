@@ -53,7 +53,8 @@ function nextUnitAction(
             if (latest === undefined) {
                 return prevPassed ? { kind: 'run', unitId: unit.id, nodeId: node.id } : null;
             }
-            if (latest.status === 'running' || latest.status === 'queued') return null;
+            // running 才叫「在跑，等它」；queued 是「待启动」（连续例时 failed → queued），要拾起来跑
+            if (latest.status === 'running') return null;
             if (latest.status === 'failed') return null;
             const verdict = (latest.output?.value as { verdict?: string } | undefined)?.verdict;
             if (verdict === 'reject') {
@@ -101,6 +102,14 @@ export interface WorkflowHostDeps {
     readonly saySystem: (roomId: string, text: string) => Promise<void>;
     /** 把当前步/轮次写回 room 的 data（导航与顶部顺序条只读它，不再多一次 RPC） */
     readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
+    /**
+     * 重建某个房间的内存 actor（成员变了才需要）。
+     *
+     * 为什么需要：actor 构造时把 `spec.members` 拷了一份快照 —— 老 run 的房间成员是
+     * profile id（或干脆不对），`sayAsBot` 拿 step bot id 去成员里找就找不到，消息发不出去，
+     * 表现就是「点继续没反应」。改完 room_members 必须让 actor 重新读一次。
+     */
+    readonly refreshRoom: (roomId: string) => void;
 }
 
 export interface StartWorkflowInput {
@@ -150,6 +159,24 @@ export function workflowHost(deps: WorkflowHostDeps) {
 
     /** 哪个房间的当前步 bot 已经用工具交了结局（turn 收尾时清） */
     const reported = new Map<string, string>();
+
+    /**
+     * 房间成员自愈（2026-12-02）：run 的 `stepBots` 才是真相，room_members 对不上就重写。
+     *
+     * 触发场景：实验期数据迁移 / 老 run 用的是 profile 当成员 —— 那时 `sayAsBot` 找不到
+     * 步骤 bot（日志：`发不出去：bot-xxx-dev 不在房间`），工作流就永远卡在第一步。
+     */
+    function ensureMembers(run: WorkflowRun): void {
+        if (run.roomId === null) return;
+        const want = membersOfRun(run.id, run.stepBots);
+        if (want.length === 0) return;
+        const have = store.members()[run.roomId] ?? [];
+        const same =
+            have.length === want.length && want.every((member, index) => member.botId === have[index]?.botId);
+        if (same) return;
+        store.setMembers(run.roomId, want);
+        deps.refreshRoom(run.roomId);
+    }
 
     return {
         /**
@@ -299,6 +326,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const run = store.workflowRunOf(runId);
             if (run === undefined || run.status !== 'running' || run.items.length === 0) return;
             if (run.roomId === null) return;
+            ensureMembers(run);
             // 单线模板（dev-review 这种没写 scope 的）：触发内容就是一个单元，
             // **每个非 plan 节点都算对它的操作** —— 不因为模板没标 scope 就退回「无单元模式」
             const unitNodes = (() => {
@@ -325,7 +353,30 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 }
             }
 
-            const stepRuns = listStepRuns(store.db, run.id);
+            // 同一 (单元, 节点) 只允许一条 running：continue / 重启 / 重复 tick 会留下多条，
+            // 它们同时被 onStepReport 收尾就会互相覆盖（实测 00:03 同时 dev 和 review running）
+            const stepRuns = (() => {
+                const all = listStepRuns(store.db, run.id);
+                const seen = new Set<string>();
+                for (const stepRun of [...all].reverse()) {
+                    if (stepRun.status !== 'running') continue;
+                    const key = `${stepRun.unitId ?? ''}:${stepRun.nodeId}`;
+                    if (!seen.has(key)) {
+                        seen.add(key);
+                        continue;
+                    }
+                    saveStepRun(store.db, {
+                        id: stepRun.id,
+                        runId: stepRun.runId,
+                        nodeId: stepRun.nodeId,
+                        unitId: stepRun.unitId,
+                        status: 'failed',
+                        attempts: [...stepRun.attempts, { at: now, reason: '重复的 running（已有一条在跑）' }],
+                        output: stepRun.output,
+                    });
+                }
+                return listStepRuns(store.db, run.id);
+            })();
             const next = nextUnitAction(leavesOf(run.items), unitNodes, stepRuns);
             if (next === null) return;
 
@@ -381,12 +432,18 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const botId = node === undefined ? undefined : run.stepBots[node.id];
             if (unit === undefined || node === undefined || botId === undefined) return;
 
+            // 已有一条 queued（continue 把 failed 标记成待启动）就复用它，否则新建 ——
+            // 不新建的理由：同一 (单元, 节点) 出现两条记录会让出口校验分不清该收尾哪条
+            const existing = [...stepRuns]
+                .reverse()
+                .find((stepRun) => stepRun.unitId === unit.id && stepRun.nodeId === node.id);
             saveStepRun(store.db, {
-                id: `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`,
+                id: existing?.status === 'queued' ? existing.id : `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`,
                 runId: run.id,
                 nodeId: node.id,
                 unitId: unit.id,
                 status: 'running',
+                ...(existing?.status === 'queued' ? { attempts: existing.attempts } : {}),
             });
             await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, unit));
         },
@@ -525,6 +582,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run === undefined) throw new Error(`实例不存在：${runId}`);
             if (run.status !== 'paused') throw new Error(`实例当前是 ${run.status}，只有 paused 能继续`);
             if (run.roomId === null) throw new Error('实例没有 room');
+            ensureMembers(run);
 
             // 单元级：把 failed 的执行记录丢掉（重来一次），置 running 后重新 tick
             if (run.items.length > 0) {

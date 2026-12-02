@@ -506,6 +506,14 @@ function workflowOf(): ReturnType<typeof workflowHost> {
                 quiet: true,
             });
         },
+        refreshRoom: (roomId) => {
+            const room = store.listRooms().find((item) => item.id === roomId);
+            if (room === undefined) return;
+            // 删掉内存里那份**成员快照**，下次用到时按库里重建（在跑的轮会丢，但这正是
+            // 「成员对不上」时该发生的事：它本来也发不出消息）
+            rooms.delete(roomId);
+            actorOf(room);
+        },
         updateRoomData: (roomId, data) => {
             const actor = rooms.get(roomId);
             if (actor === undefined) return;
