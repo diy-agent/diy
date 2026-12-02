@@ -16,6 +16,7 @@ export type {
     Bot,
     Capabilities,
     Command,
+    CompactEstimate,
     CompactNotice,
     Delivery,
     DeliveryState,

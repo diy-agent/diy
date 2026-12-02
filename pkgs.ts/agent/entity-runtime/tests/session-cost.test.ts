@@ -129,3 +129,71 @@ describe('一轮的花费（session 级）', () => {
         expect(cost).toBeUndefined();
     });
 });
+
+describe('压缩成本预估（compactEstimate）', () => {
+    /** 造一个有历史的会话：跑一轮拿到 transcript，然后直接问预估 */
+    async function estimateFor(
+        config: string,
+        options: { keepTurns?: number; summarize?: boolean },
+    ): Promise<{ estimate: ReturnType<BotSession['compactEstimate']> }> {
+        const previous = process.env['DIY_MODEL_CONFIG'];
+        process.env['DIY_MODEL_CONFIG'] = config;
+        try {
+            let turn = 0;
+            const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
+                const turnId = `turn-${turn + 1}`;
+                yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${turnId}` };
+                input.onStepTranscript?.([{ role: 'assistant', content: [{ type: 'text', text: '好'.repeat(4000) }] }]);
+                input.onUsage?.({ inputTokens: 1000, outputTokens: 100 });
+                input.onContextUsage?.({ inputTokens: 1000, outputTokens: 100 });
+                yield { seq: 2, type: 'text.delta', messageId: `msg-${turnId}`, delta: '好' };
+                yield { seq: 3, type: 'run.finished', turnId, finishReason: 'stop', steps: 1, maxOutputTokens: 0 };
+                yield { seq: 4, type: 'message.completed', messageId: `msg-${turnId}` };
+                yield { seq: 5, type: 'run.completed', turnId };
+            } as (input: RunOptions) => AsyncIterable<AgentEvent>;
+
+            const session = new BotSession({
+                bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeRoomId: 'room-1' },
+                modelKey: 'main@acme/small-1',
+                allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+                run,
+            });
+            let done = false;
+            session.subscribe((event) => {
+                if (event.type === 'turn.end') done = true;
+            });
+            session.post({ messageId: 'm1', text: '你好'.repeat(2000) });
+            for (let i = 0; i < 200 && !done; i += 1) await new Promise((r) => setTimeout(r, 10));
+            return { estimate: session.compactEstimate(options) };
+        } finally {
+            if (previous === undefined) delete process.env['DIY_MODEL_CONFIG'];
+            else process.env['DIY_MODEL_CONFIG'] = previous;
+        }
+    }
+
+    it('折叠/保留与判据同源；两笔只差输入价（缓存读 $0.02 vs 全价 $0.1）', async () => {
+        const { estimate } = await estimateFor(writeHome(), { keepTurns: 0, summarize: false });
+
+        // 摘要关：不产生输出 token，压缩成本只剩输入
+        expect(estimate.summaryTokens).toBe(0);
+        expect(estimate.nextTokens).toBe(estimate.retainedTokens);
+        // 输入 = 折叠区 + 指令开销（500）
+        const promptTokens = estimate.foldTokens + 500;
+        expect(estimate.summaryCostUncached).toBeCloseTo((promptTokens * 0.1) / 1_000_000, 12);
+        expect(estimate.summaryCostCached).toBeCloseTo((promptTokens * 0.02) / 1_000_000, 12);
+        // 下个请求 = 保留区 × 输入价
+        expect(estimate.nextCost).toBeCloseTo((estimate.retainedTokens * 0.1) / 1_000_000, 12);
+    });
+
+    it('摘要开：输出按 $0.4/1M 计；没有既有摘要按草稿 1500 tok', async () => {
+        const { estimate } = await estimateFor(writeHome(), { keepTurns: 0, summarize: true });
+
+        expect(estimate.summaryTokens).toBe(1500);
+        const promptTokens = estimate.foldTokens + 500;
+        expect(estimate.summaryCostUncached).toBeCloseTo(
+            (promptTokens * 0.1) / 1_000_000 + (1500 * 0.4) / 1_000_000,
+            12,
+        );
+        expect(estimate.nextTokens).toBe(estimate.retainedTokens + 1500);
+    });
+});

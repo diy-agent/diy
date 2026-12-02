@@ -1550,9 +1550,10 @@ export async function createDiy2App(opts: {
                  */
                 compact: async ({ input }) => {
                     const actor = requireRoom(input.id);
-                    // 面板上的「保留最近几轮」是真参数，不传 = 房间缺省
+                    // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
                     const { requestId } = await actor.compact(input.botId, {
                         ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
                     }).catch((error: unknown) => {
                         // bot 不在房间里：让用户看得见，不能静默
                         broadcast(input.id, {
@@ -1562,6 +1563,13 @@ export async function createDiy2App(opts: {
                         return { requestId: '' };
                     });
                     return { requestId };
+                },
+                compactEstimate: async ({ input }) => {
+                    // 只读：给面板画「这次大概花多少」，不产生任何状态
+                    return requireRoom(input.id).compactEstimate(input.botId, {
+                        ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                    });
                 },
             },
             asks: {

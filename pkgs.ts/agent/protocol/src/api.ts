@@ -277,6 +277,25 @@ export const chatApi = RpcSchema.group({
                 id: Id.describe('房间 id'),
                 botId: Id.describe('压哪个 bot 的会话'),
                 keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
+                summarize: z
+                    .boolean()
+                    .optional()
+                    .describe('是否生成摘要（缺省 true）；false = 只折叠，省掉总结那次 LLM 调用'),
+            },
+            output: Any,
+        }),
+        /**
+         * 压缩成本预估（只读，不产生任何副作用）：面板在点压缩前显示「这次大概花多少」。
+         *
+         * 返回 `CompactEstimate`：折叠区 / 保留区的 tokens 与两笔摘要成本（命中缓存 / 全价），
+         * 外加「下个请求 ≈ 保留区 + 摘要」。口径与真压缩同源（同一份估算 + 同一份价目）。
+         */
+        compactEstimate: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                botId: Id.describe('压哪个 bot 的会话'),
+                keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
+                summarize: z.boolean().optional().describe('是否生成摘要（缺省 true）'),
             },
             output: Any,
         }),
@@ -614,7 +633,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
-    'chat.compact': '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮',
+    'chat.compact': '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
+    'chat.compactEstimate': '压缩成本预估：两笔摘要成本（有缓存/无缓存）+ 下个请求规模',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
     'asks.answer': '回答问题（选项 / 表单值）',

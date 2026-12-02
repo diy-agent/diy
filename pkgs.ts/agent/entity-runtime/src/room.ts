@@ -21,7 +21,14 @@ import { join } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
 
-import { answeringMemberOf, effectiveModelOf, effectivePersonaOf, mentionsOf, type EventOrigin } from '@diy-agent/protocol';
+import {
+    answeringMemberOf,
+    effectiveModelOf,
+    effectivePersonaOf,
+    mentionsOf,
+    type CompactEstimate,
+    type EventOrigin,
+} from '@diy-agent/protocol';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -893,12 +900,16 @@ export class RoomActor {
      *
      * 返回 `requestId`：UI 只用它排错 / 去重，进展看会话里的消息与结论卡。
      */
-    async compact(botId: string, options: CompactOptions = {}): Promise<{ requestId: string }> {
+    async compact(
+        botId: string,
+        options: { keepTurns?: number; summarize?: boolean } = {},
+    ): Promise<{ requestId: string }> {
         const bot = this.member(botId);
         if (bot === undefined) throw new Error('bot not in room');
         const requestId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
         const keepTurns = options.keepTurns ?? DEFAULT_BUDGET.keepTurns;
-        const instruction = compactInstruction(keepTurns);
+        const summarize = options.summarize !== false;
+        const instruction = compactInstruction(keepTurns, summarize);
         const turn = this.newTurn();
         const now = this.deps.now?.() ?? Date.now();
         const notice: Item = {
@@ -918,7 +929,7 @@ export class RoomActor {
                 text: instruction,
                 kind: 'compact-request',
                 botId,
-                compact: { kind: 'request', requestId, keepTurns },
+                compact: { kind: 'request', requestId, keepTurns, ...(summarize ? {} : { summarize: false }) },
             },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
@@ -948,7 +959,8 @@ export class RoomActor {
                 try {
                     event = await this.sessionOf(bot).forceCompact({
                         keepTurns: keep,
-                        providedSummary: summary,
+                        // 不传 summary = 「摘要」开关关着：只折叠，不生成摘要（不调 LLM）
+                        ...(summary === undefined ? { noSummary: true } : { providedSummary: summary }),
                     });
                 } catch (error) {
                     // 宿主异常转成回执（而不是抛出去）：抛错会把这一轮打成失败，而压缩失败
@@ -1020,6 +1032,13 @@ export class RoomActor {
         const bot = this.member(botId);
         if (bot === undefined) throw new Error('bot not in room');
         return this.sessionOf(bot).forceCompact(options);
+    }
+
+    /** 压缩成本预估（只读）：面板在点压缩前显示「这次大概花多少」 */
+    compactEstimate(botId: string, options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
+        const bot = this.member(botId);
+        if (bot === undefined) throw new Error('bot not in room');
+        return this.sessionOf(bot).compactEstimate(options);
     }
 
     /** 调试 / 测试：某个成员当前的上下文快照 */
@@ -1657,7 +1676,23 @@ export class RoomActor {
  *
  * 保留我们自己的两条实测结论：不给分节它写不出可接手的东西；不写「只做压缩」它会顺手开工。
  */
-function compactInstruction(keepTurns: number): string {
+function compactInstruction(keepTurns: number, summarize: boolean): string {
+    if (!summarize) {
+        // 「摘要」开关关（2026-12-02 用户要求）：省掉总结那次 LLM 调用。折叠后旧历史就没了，
+        // 所以让 bot **在折叠前自己重新查一遍状态**，把恢复工作所需的现场落在最近几轮里 ——
+        // 这比「再写一份摘要」便宜（没有额外 LLM 调用），但要求它真的去看，而不是凭记忆编。
+        return [
+            '[要开始压缩了] 系统指令：用户点了「压缩」，**这次不生成摘要**（省掉总结那次 LLM 调用），把较早的历史直接折叠掉。',
+            '',
+            '折叠后这些历史就看不到了。所以在折叠**之前**，先自己把「接着干活需要的当前状态」查清：',
+            '用工具重新获取（例如本任务相关的 git status / git log / 任务日志 / 关键文件现状，按实际需要选），',
+            '确认关键事实已经落在你能看到的最近几轮里；查不回来且必须记住的，用一两句话补记在正文里。',
+            '',
+            `然后调用 compress 工具折叠：keepTurns = ${keepTurns}（0 = 全压）。**不要传 summary** —— 这次不写摘要。`,
+            '',
+            '**这一轮只做压缩这一件事**：查完、跑完工具、把结果回一句就收尾 —— 不要顺手做其他任务。',
+        ].join('\n');
+    }
     return [
         '[要开始压缩了] 系统指令：用户点了「压缩」。把当前上下文里较早的历史压成一份**交给下一个接手者用的检查点**' +
             `（不是给人看的报告），然后调用 compress 工具落盘：summary = 检查点正文，keepTurns = ${keepTurns}（0 = 全压）。`,

@@ -582,6 +582,45 @@ describe('RoomActor', () => {
             expect(manualForces).toEqual([]);
         });
 
+        it('summarize=false：指令换成「不写摘要、先自查」，请求上标 summarize=false', async () => {
+            const h = makeRoom();
+
+            await h.room.compact(BOT_A.id, { keepTurns: 2, summarize: false });
+
+            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            expect(notice).toBeDefined();
+            if (notice === undefined || notice.type !== 'notice') return;
+            expect(notice.data.text).toContain('不生成摘要');
+            expect(notice.data.text).toContain('不要传 summary');
+            expect(notice.data.text).toContain('查清');
+            expect(notice.data.compact?.summarize).toBe(false);
+            // 开的时候不带这个标记（老行为不变）
+            const h2 = makeRoom();
+            await h2.room.compact(BOT_A.id, { keepTurns: 2 });
+            const on = h2.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            if (on === undefined || on.type !== 'notice') return;
+            expect(on.data.text).toContain('检查点');
+            expect(on.data.compact?.summarize).toBeUndefined();
+        });
+
+        it('compactEstimate：只读，保留轮数影响 fold/retained 拆法', async () => {
+            const h = makeRoom();
+            await h.room.say({ text: '一句话', author: HUMAN });
+
+            const estimate = h.room.compactEstimate(BOT_A.id, { keepTurns: 2 });
+
+            expect(estimate.tokens).toBeGreaterThan(0);
+            expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);
+            expect(estimate.foldTokens).toBe(Math.max(0, estimate.tokens - estimate.retainedTokens));
+            // 摘要开：下个请求 = 保留 + 摘要（没既有摘要 → 草稿量）
+            expect(estimate.nextTokens).toBe(estimate.retainedTokens + estimate.summaryTokens);
+            expect(estimate.summaryTokens).toBeGreaterThan(0);
+            // 摘要关：摘要 0、下个请求 = 保留区
+            const off = h.room.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: false });
+            expect(off.summaryTokens).toBe(0);
+            expect(off.nextTokens).toBe(off.retainedTokens);
+        });
+
         it('bot 不在房间 ⇒ 抛（RPC 侧转成 error 广播）', async () => {
             const h = makeRoom();
             await expect(h.room.compact('bot:gone')).rejects.toThrow('bot not in room');

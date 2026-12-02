@@ -31,7 +31,8 @@ export type CompressOutcome =
  * 不传 = 没有这个工具（而不是给了再失败）。
  */
 export interface CompressHost {
-    compress(input: { summary: string; keepTurns?: number }): Promise<CompressOutcome>;
+    /** 不传 summary = 「摘要」开关关着：只折叠，不生成摘要（不调 LLM） */
+    compress(input: { summary?: string; keepTurns?: number }): Promise<CompressOutcome>;
 }
 
 export function compressTool(host: CompressHost | undefined): ToolSet[string] | undefined {
@@ -41,13 +42,15 @@ export function compressTool(host: CompressHost | undefined): ToolSet[string] | 
             '压缩会话上下文（把较早的历史折叠成一份**交给下一个接手者用的检查点**）。' +
             '**只在收到「要开始压缩了」的系统消息时调用**：先自己读全当前上下文、按指令里的分节模板写好检查点，' +
             '再把它作为 summary 参数传进来 —— 工具只落盘（替换历史 / 记折叠账），不替你读历史、也不替你写。' +
+            '如果压缩指令说「不写摘要」，就**不要传 summary**（只折叠）。' +
             '折叠从**下一轮**生效（本轮请求已按旧上下文发出），结果里会写清压了多少。' +
             '**调用后这一轮就收尾**：正文回一句结果即可，不要再执行其他步骤（不要跑 git / 读文件 / 做任务）。',
         inputSchema: z.object({
             summary: z
                 .string()
                 .min(1)
-                .describe('检查点正文（中文，按指令里的 ## 分节模板写；只有正文，无前言）'),
+                .optional()
+                .describe('检查点正文（中文，按指令里的 ## 分节模板写；只有正文，无前言）；压缩指令说「不写摘要」时可省略'),
             keepTurns: z
                 .number()
                 .int()
@@ -57,7 +60,7 @@ export function compressTool(host: CompressHost | undefined): ToolSet[string] | 
         }),
         execute: async ({ summary, keepTurns }) => {
             const outcome = await host.compress({
-                summary,
+                ...(summary === undefined ? {} : { summary }),
                 ...(keepTurns === undefined ? {} : { keepTurns }),
             });
             if (!outcome.ok) return `没压成：${outcome.reason}`;
@@ -68,8 +71,11 @@ export function compressTool(host: CompressHost | undefined): ToolSet[string] | 
             ];
             if (outcome.summarized) {
                 lines.push('摘要已写进折叠说明；结论卡已发到会话里（人能看到摘要全文）。');
+            } else if (outcome.summaryError === undefined) {
+                // 没传 summary = 按要求不写摘要：这不算失败，也別说成「没写成」
+                lines.push('按指令未生成摘要（只折叠）。');
             } else {
-                lines.push(`摘要没写成（${outcome.summaryError ?? '未知原因'}）：折叠已生效，沿用旧摘要。`);
+                lines.push(`摘要没写成（${outcome.summaryError}）：折叠已生效，沿用旧摘要。`);
             }
             // 「到此结束」必须写死：不写的话模型会把它当开工信号，顺手再跑一堆无关步骤
             lines.push('折叠从下一轮生效。**压缩到此结束**：正文回一句结果就收尾，不要再执行任何其他步骤。');

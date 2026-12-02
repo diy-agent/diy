@@ -70,6 +70,32 @@ describe('compress 工具', () => {
         expect(String(text)).toContain('没有可压缩的内容');
     });
 
+    it('不传 summary（按指令未摘要）：回执说「按指令」，不说「没写成」', async () => {
+        const calls: Array<{ summary?: string; keepTurns?: number }> = [];
+        const host: CompressHost = {
+            compress: async (input) => {
+                calls.push(input);
+                return {
+                    ok: true,
+                    dropped: 2,
+                    before: { entries: 5, chars: 900 },
+                    after: { entries: 3, chars: 300 },
+                    keepTurns: 2,
+                    summarized: false,
+                };
+            },
+        };
+        const tool = compressTool(host) as unknown as ToolLike;
+
+        const text = await tool.execute({ keepTurns: 2 });
+
+        // 不传 summary → 宿主收到的就是不带 summary 的入参（走 noSummary 路径）
+        expect(calls).toEqual([{ keepTurns: 2 }]);
+        expect(String(text)).toContain('折叠 2 条');
+        expect(String(text)).toContain('按指令未生成摘要');
+        expect(String(text)).not.toContain('摘要没写成');
+    });
+
     it('折叠生效但摘要没成：回执分开说（别把「压了」说成「没压」）', async () => {
         const { tool } = makeTool({
             ok: true,

@@ -33,7 +33,9 @@ export function CompactRequestCard({ notice, text }: { notice: Extract<CompactNo
                 />
                 <Scissors className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="font-medium">要开始压缩了</span>
-                <span className="text-muted-foreground">保留最近 {notice.keepTurns} 轮</span>
+                <span className="text-muted-foreground">
+                    保留最近 {notice.keepTurns} 轮{notice.summarize === false ? ' · 不生成摘要' : ''}
+                </span>
                 <span className="ml-auto shrink-0 text-muted-foreground/70">
                     {open ? '收起指令' : '看发给 bot 的指令原文'}
                 </span>
