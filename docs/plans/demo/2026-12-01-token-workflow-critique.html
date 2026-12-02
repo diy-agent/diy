@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>工件/令牌工作流：缺陷与场景深入分析（2026-12-01）</title>
+<style>
+:root{
+  --bg:oklch(0.141 0.005 285.823);
+  --fg:oklch(0.985 0 0);
+  --card:oklch(0.21 0.006 285.885);
+  --muted:oklch(0.705 0.015 286.067);
+  --border:oklch(1 0 0 / 10%);
+  --red:oklch(0.704 0.191 22.216);
+  --amber:oklch(0.78 0.14 80);
+  --sky:oklch(0.68 0.15 240);
+  --emerald:oklch(0.72 0.16 160);
+  --violet:oklch(0.66 0.17 300);
+  --radius:0.6rem;
+}
+*{box-sizing:border-box;margin:0}
+body{font:14px/1.65 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;color:var(--fg);background:var(--bg);padding:40px 24px 80px}
+.wrap{max-width:960px;margin:0 auto}
+h1{font-size:24px;font-weight:650;letter-spacing:-.01em}
+h2{font-size:18px;font-weight:600;margin:36px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+h3{font-size:15px;font-weight:600;margin:20px 0 8px}
+p{margin:8px 0}
+.lead{color:var(--muted);margin-top:6px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;margin:10px 0}
+.tag{display:inline-block;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--border);color:var(--muted);margin-right:6px}
+.sev{font-size:11px;padding:1px 7px;border-radius:999px;font-weight:600}
+.sev.p0{background:oklch(0.704 0.191 22.216 / .18);color:oklch(0.8 0.15 22)}
+.sev.p1{background:oklch(0.78 0.14 80 / .16);color:var(--amber)}
+.sev.p2{background:oklch(0.68 0.15 240 / .16);color:var(--sky)}
+.sev.p3{background:oklch(0.72 0.16 160 / .14);color:var(--emerald)}
+.d-lg{font-size:15px;font-weight:600;margin-right:8px}
+.d-grid{display:grid;grid-template-columns:1fr;gap:10px}
+.d-body{display:grid;grid-template-columns:72px 1fr;gap:4px 12px;margin-top:8px;font-size:13px}
+.d-body dt{color:var(--muted)}
+.d-body dd{margin:0}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:oklch(1 0 0 / .06);padding:1px 5px;border-radius:4px}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
+.node{border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12.5px;background:oklch(1 0 0 / .03)}
+.node.split{border-color:oklch(0.78 0.14 80 / .5)}
+.node.join{border-color:oklch(0.72 0.16 160 / .5)}
+.node.tok{border-color:oklch(0.68 0.15 240 / .5);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+.arrow{color:var(--muted)}
+.hero{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}
+.hero .card{margin:0}
+.num{font-size:22px;font-weight:650}
+.small{font-size:12px;color:var(--muted)}
+ul{margin:8px 0 8px 18px}
+li{margin:3px 0}
+.ok{color:var(--emerald)} .bad{color:var(--red)} .warn{color:var(--amber)}
+.footer{margin-top:48px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>工件/令牌工作流：缺陷与场景深入分析</h1>
+<p class="lead">对象：2026-12-01 提出的「trigger 激发 → 工件（token）在节点间流转，节点可拆分/汇合」模型。<br/>
+本文只做批判性审查：哪些地方看着成立、哪些会在真实场景里断掉、断在哪儿、怎么补。不写实现。</p>
+
+<h2>0. 先看模型本身</h2>
+<div class="card">
+  <p><b>一句话</b>：trigger 往入口塞一个工件；工件在图上按节点流动；节点只能做三种变换（1→1 / 1→N / N→1）；一次激发 = 一棵工件树。</p>
+  <div class="flow">
+    <span class="node">trigger</span><span class="arrow">→</span>
+    <span class="node tok">t0</span><span class="arrow">→</span>
+    <span class="node split">split</span><span class="arrow">→</span>
+    <span class="node tok">t1</span><span class="node tok">t2</span><span class="node tok">t3</span><span class="arrow">→</span>
+    <span class="node">transform</span><span class="arrow">→</span>
+    <span class="node join">join</span><span class="arrow">→</span>
+    <span class="node tok">t4</span>
+  </div>
+  <p class="small">示例（文本转视频）：聊天消息 → 工作分解(split 5 条) → 故事生成 → 音视频分解(split 音频+画面) → 生成 → 合成(join) → 总审。</p>
+</div>
+<p>这个模型在<b>数学上</b>是干净的：token 是流，节点是变换，split/join 是扇出/扇入。但「流」这个隐喻把三个最难的问题藏在了一个词里：<b>谁是这组的成员、这组什么时候算齐、这一组是不是同一代</b>。下面逐条挖。</p>
+
+<div class="hero">
+  <div class="card"><div class="num bad">5</div><div class="small">会导致<b>死锁或空转</b>的缺陷（P0）</div></div>
+  <div class="card"><div class="num warn">8</div><div class="small">会让结果<b>错但不报错</b>的缺陷（P1）</div></div>
+  <div class="card"><div class="num">7</div><div class="small">需要产品口径拍板的<b>取舍</b>（P2/P3）</div></div>
+</div>
+
+<h2>1. 拆分与汇合：模型最容易断的地方</h2>
+
+<div class="d-grid">
+
+<div class="card">
+  <div><span class="d-lg">D1</span><span class="sev p0">P0 · 死锁</span><span class="small"> 拆分数量运行时才知道，join 的期望数却是静态的</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>「把故事拆成镜头」——模型自己决定拆几段。它这次拆了 3 段，而模板里写的是 <code>expected=5</code>。</dd>
+    <dt>症状</dt><dd>join 永远等不到第 5 个工件；整个 run 挂住，界面上只显示「合成中」。</dd>
+    <dt>根因</dt><dd>split 的「N」不是一个能预先写死的常量。真实拆分是<b>数据依赖</b>的：拆几份取决于内容。</dd>
+    <dt>建议</dt><dd>期望数由 split 的<b>输出</b>回填（组上写 <code>expected = 实际产出数</code>），而不是模板声明；模板只写上限。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D2</span><span class="sev p0">P0 · 死锁</span><span class="small"> 组没有「封闭」信号：join 永远不知道还会不会再来人</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>split 先产出 3 个、稍后（重试 / 延迟的异步任务）又吐出第 4 个。join 在第 3 个到达时就判「齐了」放行了。</dd>
+    <dt>症状</dt><dd>要么提前合成（少一个镜头），要么永远等一个不会来的成员——取决于实现怎么猜。</dd>
+    <dt>根因</dt><dd>「组」缺少生命周期：<b>创建 → 追加成员 → 封闭（seal）→ 消费</b>。没有 seal 这一步，join 只能用计数猜。</dd>
+    <dt>建议</dt><dd>显式的 <code>group.sealed</code>：split 完成（或最后一个成员产出）时封组；join 只在「已封 + 计数=成员数」时处理。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D3</span><span class="sev p1">P1 · 结果错</span><span class="small"> 汇合只有「全等」一种语义，但真实需求有三种</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>① 合成需要<b>全部</b>（音频+画面都要）；② 择优只需要<b>任意一个</b>成功（多条字幕轨，谁先用谁）；③ 超时后<b>到几个算几个</b>（素材补不齐也得发片）。</dd>
+    <dt>症状</dt><dd>模型只支持「全部到齐」，后两种要么写死在节点里，要么做不出来。</dd>
+    <dt>根因</dt><dd>join 被当成一种节点，而不是一种<b>策略</b>（all / any / quorum / timeout）。</dd>
+    <dt>建议</dt><dd>join 节点声明 <code>policy: all | any | quorum(n) | timeout(ms)</code>，策略属于节点定义而不是引擎硬编码。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D4</span><span class="sev p1">P1 · 结果错</span><span class="small"> 组内类型混杂：汇合时拿到的不是「一套」</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>音视频分解产出「1 音频 + 1 画面」。重试时音频成功了两次，合成节点收到「两路音频 + 一路画面」。</dd>
+    <dt>症状</dt><dd>合成拿错输入；更隐蔽的是计数还「齐」——因为数量对不上类型。</dd>
+    <dt>根因</dt><dd>token 没有「槽位」的概念：组的成员是拓扑位置，不是随便第 N 个。</dd>
+    <dt>建议</dt><dd>组里每个成员带 <code>slot</code>（audio / video / narration…），join 校验「每个 slot 恰好一个」。重试替换 slot 上的旧成员，而不是追加。</dd>
+  </dl>
+</div>
+
+</div>
+
+<h2>2. 身份、重试与回退：计数会悄悄错</h2>
+
+<div class="d-grid">
+
+<div class="card">
+  <div><span class="d-lg">D5</span><span class="sev p1">P1 · 计数错</span><span class="small"> 重试产生「新工件」还是「旧工件再来一次」？</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>画面生成失败，重试成功。如果重试产出<b>新 token</b>，join 收到两份（一份失败一份成功）→ 数量超了；如果复用旧 token，历史就丢了。</dd>
+    <dt>根因</dt><dd>把「工件」和「工件的某次尝试」混成一个对象。</dd>
+    <dt>建议</dt><dd>token 的标识 = <code>(groupId, slot, generation)</code>；attempt 挂在 token 内部（<code>attempts[]</code>），不产生新成员。join 只数 token，不看 attempts。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D6</span><span class="sev p0">P0 · 结果错</span><span class="small"> 回退/循环会污染上一代的组</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>review 打回 → dev 重做 → 产出新一代的 5 个镜头。旧一代的 5 个还在 join 的计数里。</dd>
+    <dt>症状</dt><dd>join 收到 10 个（5 旧 + 5 新），要么提前齐、要么永远齐不了（如果按 slot 校验则死锁）。</dd>
+    <dt>根因</dt><dd>回退是「重跑上一段」，但 token 模型没有「代」的概念——旧代的工件还活着。</dd>
+    <dt>建议</dt><dd>每次回退把上游组 <code>superseded</code>：旧代 token 标记作废（不删，保留可追溯），join 只认当前代。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D7</span><span class="sev p0">P0 · 重复烧钱</span><span class="small"> 幂等键缺失：重投 / 重启 / 重放都会跑第二遍</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>① 同一封邮件被 IMAP 重投两次；② 进程在 token 处理中崩溃，恢复后重放；③ cron 上一次还没跑完，下一轮又来了。</dd>
+    <dt>症状</dt><dd>同一次激发跑了两遍——对「发邮件/发视频/扣费」类节点是灾难。</dd>
+    <dt>根因</dt><dd>trigger 没有去重键；token 处理没有「进行中」状态与结果落盘。</dd>
+    <dt>建议</dt><dd>trigger 带 <code>idempotencyKey</code>（邮件 Message-ID / issue number+updatedAt / cron 的触发时刻）；token 在处理前落 <code>running</code> + 心跳，恢复时判定是重放还是放弃。</dd>
+  </dl>
+</div>
+
+</div>
+
+<h2>3. 顺序推送：一个「先不管并行」的代价</h2>
+
+<div class="d-grid">
+
+<div class="card">
+  <div><span class="d-lg">D8</span><span class="sev p1">P1 · 时长爆炸</span><span class="small"> 顺序队列 = 隐式串行，总时长是所有工件之和</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>10 个镜头，每个生成 5 分钟。顺序推送 → 第 10 个要等 45 分钟以后才开始。</dd>
+    <dt>症状</dt><dd>用户观感是「卡住不动」；越到后面越慢。</dd>
+    <dt>根因</dt><dd>「先不管并行」只是<b>引擎实现</b>的选择，但会被当成模型能力——生成类工作天然需要并发。</dd>
+    <dt>建议</dt><dd>模型从一开始就把 token 位置设为「队列中的独立项」，引擎先出串行版（一次一个），并发实现不改模型；并给「每节点并发数」留字段。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D9</span><span class="sev p1">P1 · 全卡住</span><span class="small"> 人在环（hold）会把单个工件的等待放大成全局等待</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>某镜头等人确认，人今晚不在了。顺序引擎卡在它身上，其余 9 个也停了。</dd>
+    <dt>根因</dt><dd>「等待人」没有被建模成 token 状态（waiting），而是被建模成「节点没返回」。</dd>
+    <dt>建议</dt><dd>hold 节点把 token 置 <code>waiting-human</code> 并<b>释放队列</b>；人可以晚点处理，其他 token 继续走（串行引擎也能跳过 waiting）。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D10</span><span class="sev p1">P1 · 静默丢</span><span class="small"> 处理中的工件没有心跳/超时，会「消失」</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>节点调用外部 API 卡死 40 分钟，没有返回也没有报错。</dd>
+    <dt>症状</dt><dd>token 永远 running；run 既不完成也不失败，人不知道它在等什么。</dd>
+    <dt>建议</dt><dd>token 带 <code>startedAt + heartbeatAt + deadline</code>；超期 → failed（可重试），而不是无限等待。</dd>
+  </dl>
+</div>
+
+</div>
+
+<h2>4. 图结构：条件、环、爆炸</h2>
+
+<div class="d-grid">
+
+<div class="card">
+  <div><span class="d-lg">D11</span><span class="sev p1">P1 · 表达力</span><span class="small"> 条件路由（通过→发布 / 不通过→返工）需要边上的判断</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>同一节点出来两条路：审核通过走「发布」，打回走「返工」。</dd>
+    <dt>根因</dt><dd>token 只知道「去下一个节点」，不知道「去哪个」。需要节点输出带 <code>route</code>（或 token 带 <code>next</code>）。</dd>
+    <dt>建议</dt><dd>节点返回 <code>{ tokens, route }</code>：route 是边的名字，引擎按名字找边。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D12</span><span class="sev p0">P0 · 死锁</span><span class="small"> 回退形成的环 + join 计数 = 自锁</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>review 打回 → 回到 dev（split 之前）→ 重新拆 5 个 → 回到同一个 join。join 的组没重置，计数越积越多。</dd>
+    <dt>症状</dt><dd>「重做一次」永远合不进去；或者合成了拼接了旧代的产物。</dd>
+    <dt>建议</dt><dd>环回到 split 时必须新开 group（generation+1，见 D6），且 join 只认<b>当前代</b>的组。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D13</span><span class="sev p2">P2 · 死锁</span><span class="small"> 两个 join 互相等（图上的环）</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>模板写错：join A 的输入之一是 join B 的输出，join B 又依赖 join A 的某个产物。</dd>
+    <dt>建议</dt><dd>定义期做<b>静态检查</b>：join 的依赖图必须无环；运行期加全局超时兜底。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D14</span><span class="sev p1">P1 · 爆炸</span><span class="small"> 递归 split 没有上限</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>「把每个镜头再拆成台词/音效/字幕」——模型可能越拆越细，一轮拆出 500 个 token。</dd>
+    <dt>建议</dt><dd>组上带 <code>depth</code> 与 <code>maxTokens</code>；超限 → paused 等人，而不是继续烧。</dd>
+  </dl>
+</div>
+
+</div>
+
+<h2>5. 触发：入口比出口更脏</h2>
+
+<div class="d-grid">
+
+<div class="card">
+  <div><span class="d-lg">D15</span><span class="sev p1">P1 · 语义</span><span class="small"> issue「编辑」不是「新建」：是起新 run 还是更新旧 run？</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>同一个 issue 被反复编辑；每次编辑都触发一个新 run，结果 5 个 run 在跑同一个 issue。</dd>
+    <dt>建议</dt><dd>trigger 声明「合并策略」：<code>new</code>（每次新 run）/ <code>latest-wins</code>（取消旧的）/ <code>ignore-while-running</code>。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D16</span><span class="sev p2">P2 · 归属</span><span class="small"> 聊天消息触发的 run 归哪个 task/room？</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>用户在任务房说了句话触发工作流；run 的工件树、产出、人工 review 卡片应该挂在哪个房间？</dd>
+    <dt>建议</dt><dd>trigger 记 <code>origin</code>（哪个房间/哪条消息）；run 只记 origin，不假设它必须属于 task。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D17</span><span class="sev p2">P2 · 语义</span><span class="small"> 触发之后的对话还参不参与？</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>消息触发了工作流，用户随后又说「镜头再多一个」——这句话是改当前 run，还是新 run？</dd>
+    <dt>建议</dt><dd>明确：触发后的追加消息默认<b>不</b>进 run（run 是封闭的工件树）；要改就发「修订」事件（生成新代）。</dd>
+  </dl>
+</div>
+
+</div>
+
+<h2>6. 数据、账与完成判定</h2>
+
+<div class="d-grid">
+
+<div class="card">
+  <div><span class="d-lg">D18</span><span class="sev p2">P2 · 存储</span><span class="small"> 大工件（视频）怎么在 token 间传递</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>合成节点要读 10 个镜头文件（每个几百 MB）。全塞 token 里不可能。</dd>
+    <dt>建议</dt><dd>token 的 data 一律是<b>引用</b>（blob/路径/URL + 校验和 + 寿命）；真身落在 artifacts/blob 层。token 只是指针。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D19</span><span class="sev p2">P2 · 可观测</span><span class="small"> token 级的成本/时长账</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>用户问「这次视频生成花了多少、哪个镜头最慢」。</dd>
+    <dt>建议</dt><dd>每个 token 记 <code>attempts[{model, tokens, costUsd, startedAt, endedAt, error}]</code>；run 的总账由 token 汇总，不另存一份。</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <div><span class="d-lg">D20</span><span class="sev p1">P1 · 判定</span><span class="small"> 「完成」不能只看「没有在途」</span></div>
+  <dl class="d-body">
+    <dt>场景</dt><dd>所有 token 都 finished，但有个组没封（D2）——run 显示 done，实际少一段。</dd>
+    <dt>建议</dt><dd>完成 = 所有组已封 + 所有 token 终态 + 没有 waiting/running；组未封 → run 是 paused（不是 done）。</dd>
+  </dl>
+</div>
+
+</div>
+
+<h2>7. 场景矩阵</h2>
+<p class="small">「撞到哪条缺陷」= 这个场景一定会踩的编号；「处置」= 模型里必须先有的东西。</p>
+<table>
+  <tr><th>场景</th><th>流程</th><th>撞到</th><th>处置</th></tr>
+  <tr>
+    <td><b>文本转视频</b></td>
+    <td>聊天→分解→故事→音视频分解→生成→合成→总审</td>
+    <td>D1 D2 D3 D4 D8 D14 D18</td>
+    <td>split 输出即 expected；组封闭；slot 校验；工件引用化；深度上限</td>
+  </tr>
+  <tr>
+    <td><b>开发流水线</b></td>
+    <td>issue→拆分任务→dev→review→(打回)→合并→CI</td>
+    <td>D5 D6 D12 D11</td>
+    <td>generation 换代；回退新开组；条件边；attempt 不产生新成员</td>
+  </tr>
+  <tr>
+    <td><b>日报 cron</b></td>
+    <td>cron→拉数据→写稿→审→发布</td>
+    <td>D7 D15</td>
+    <td>触发幂等键（触发时刻）；上一轮未完成时的合并策略</td>
+  </tr>
+  <tr>
+    <td><b>邮件工单</b></td>
+    <td>邮件→解析→分类→(人工)→回复</td>
+    <td>D7 D9 D15 D16</td>
+    <td>Message-ID 去重；hold 释放队列；origin 归属</td>
+  </tr>
+  <tr>
+    <td><b>人工总审</b></td>
+    <td>合成→人审→发布/返工</td>
+    <td>D9 D17 D20</td>
+    <td>waiting-human 不卡队列；修订走新代；组封后才算 done</td>
+  </tr>
+  <tr>
+    <td><b>失败重试</b></td>
+    <td>任一节点失败</td>
+    <td>D5 D10 D19</td>
+    <td>attempt 记账；心跳/超时；成本归属到 token</td>
+  </tr>
+  <tr>
+    <td><b>部分成功</b></td>
+    <td>10 个镜头里 8 个成功</td>
+    <td>D2 D3 D20</td>
+    <td>组不封 → paused；人决定补拍还是发片（join policy=quorum）</td>
+  </tr>
+</table>
+
+<h2>8. 与「游标」模型对比（现在实现的那个）</h2>
+<table>
+  <tr><th></th><th>游标模型（cursor + round）</th><th>工件模型（token）</th></tr>
+  <tr><td>状态在哪</td><td>一行 run：cursor/round/status</td><td>每个 token：position/group/generation</td></tr>
+  <tr><td>适合</td><td>一条线、有打回、人看进度（开发/审批）</td><td>一对多、多产物、汇合（生成流水线）</td></tr>
+  <tr><td>拆分</td><td>做不了（只能加步骤）</td><td>原生支持（split）</td></tr>
+  <tr><td>汇合</td><td>做不了</td><td>原生支持（join + 组）</td></tr>
+  <tr><td>打回</td><td>天然（round+1）</td><td>要额外做 generation，否则污染组（D6/D12）</td></tr>
+  <tr><td>人看进度</td><td>一眼：现在在第几步</td><td>要看树：现在哪些 token 在哪</td></tr>
+  <tr><td>成本</td><td>低（一行状态）</td><td>高（token 表 + 组 + 代）</td></tr>
+</table>
+<p><b>结论</b>：两者不是二选一——token 模型是<b>游标模型的超集</b>：一条线的流程 = 每步一个 token、无 split/join。真正要定的是「状态存在 token 上还是在 run 上」，以及打回要不要引入 generation。</p>
+
+<h2>9. 建议的模型修正（按必要性排序）</h2>
+<div class="card">
+  <ol style="margin-left:18px">
+    <li><b>组有生命周期</b>：<code>group{id, slot 集合, expected, sealedAt, generation}</code>；join 只在 sealed 且成员齐全时处理（D1/D2/D20）。</li>
+    <li><b>token = (group, slot, generation)</b>；attempt 在 token 内（D4/D5）。</li>
+    <li><b>回退 = 新代</b>：旧代 token 标记 superseded，join 只认当前代（D6/D12）。</li>
+    <li><b>join 是策略</b>：all / any / quorum / timeout（D3）。</li>
+    <li><b>trigger 带幂等键 + 合并策略</b>；token 处理有心跳与超时（D7/D10/D15）。</li>
+    <li><b>token data 是引用</b>（blob/路径 + 校验和），大工件不进状态行（D18）。</li>
+    <li><b>上限</b>：深度、token 数、单次激发总时长（D14）。</li>
+  </ol>
+</div>
+
+<h2>10. 还需要你拍板的三件事</h2>
+<div class="card">
+  <ul>
+    <li><b>打回要不要引入 generation</b>：不引入 = 打回只能整体重跑（丢弃旧代）；引入 = 可精确重做某个镜头。我倾向引入。</li>
+    <li><b>失败的口径</b>：token 失败 → 重试 N 次 → paused 等人（和现在的 round 熔断一致）？还是允许「部分成功也放行」（quorum）？</li>
+    <li><b>人审的粒度</b>：审「最终产物」一个 token，还是审「整组」（10 个镜头一起看）？这决定 hold 节点吃几个输入。</li>
+  </ul>
+</div>
+
+<p class="footer">草稿档（2026-12-01）· 只活在工作区/分支，定稿前不当口径用。<br/>
+本文的判据全部来自 2026-12-01 的模型讨论与现有实现（workflow-engine 的 cursor/round 模型），未做实现验证。</p>
+
+</div>
+</body>
+</html>
