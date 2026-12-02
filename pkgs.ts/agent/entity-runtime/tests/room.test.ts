@@ -611,7 +611,11 @@ describe('RoomActor', () => {
             // 指令是「已压缩 + 去自查」，不再要求写摘要/调工具
             expect(notice.data.text).toContain('压缩已完成');
             expect(notice.data.text).toContain('不要调用 compress 工具');
-            expect(notice.data.text).toContain('查清');
+            // 摘要模板的精华（七个维度）原样搬进自查清单，获取方式改为「去查」
+            expect(notice.data.text).toContain('七个维度');
+            expect(notice.data.text).toContain('- 目标');
+            expect(notice.data.text).toContain('- 已定决策');
+            expect(notice.data.text).toContain('原样保留');
             expect(notice.data.compact?.summarize).toBe(false);
             // bot 仍被叫醒（自查那一轮）
             await waitFor(() => h.runs.length > 0);
