@@ -12,7 +12,7 @@
 // 2026-12-02 用户定：**单元的基本信息直接显示在盒子里**，不做右侧列表。
 // 每个单元盒子 = 「W1 · 标题 · 状态」，点盒子看它的执行记录。
 
-import { ReactFlow, Background, Controls, type Node, type NodeProps, type NodeTypes } from '@xyflow/react';
+import { ReactFlow, Background, type Node, type NodeProps, type NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import * as React from 'react';
 
@@ -67,11 +67,12 @@ const DEMO_UNITS: readonly DemoUnit[] = [
     },
 ];
 
-/* ── 坐标（画布坐标，单位 px）─────────────────────────────────────────────
-   5 个栏：宽 384、间距 40 → x = 0 / 424 / 848 / 1272 / 1696
-   容器（拆分/聚合）：栏内偏 9，宽 320、高 160；容器内 3 个单元盒子：x = 9 / 109 / 209
-   开发/审核栏：执行位 y=80；排队位 y=168 / 240                          */
-const LANE_W = 384;
+/* ── 坐标（画布坐标，单位 px，**固定 1:1 不缩放**）────────────────────────
+   2026-12-02 用户定：不是图形编辑器 —— 不要自动缩放/放大按钮，只要左右拖动。
+   5 个栏：宽 264、间距 24 → x = 0 / 288 / 576 / 864 / 1152（总宽 1392）
+   容器（拆分/聚合）：栏内偏 4，宽 256、高 144；容器内 3 个单元盒子：x = 8 / 92 / 176
+   开发/审核栏：执行位 y=72；排队位 y=152 / 216                          */
+const LANE_W = 264;
 const LANES = [
     { key: 'entry', label: '入口', scope: 'run' },
     { key: 'split', label: '拆分', scope: 'split' },
@@ -80,25 +81,25 @@ const LANES = [
     { key: 'agg', label: '聚合', scope: 'run' },
 ] as const;
 
-const CHIP_W = 96;
-const CHIP_H = 64;
+const CHIP_W = 80;
+const CHIP_H = 56;
 
 function laneX(index: number): number {
-    return index * (LANE_W + 40);
+    return index * (LANE_W + 24);
 }
 
 function boxPos(index: number): { x: number; y: number } {
-    return { x: laneX(index) + 9, y: 80 };
+    return { x: laneX(index) + 4, y: 72 };
 }
 
 function slotPos(boxIndex: number, slot: number): { x: number; y: number } {
     const base = boxPos(boxIndex);
-    return { x: base.x + 9 + slot * 100, y: base.y + 40 };
+    return { x: base.x + 4 + slot * 84, y: base.y + 36 };
 }
 
 function unitPos(laneIndex: number, which: 'exec' | 'queue', queueIndex = 0): { x: number; y: number } {
     const x = laneX(laneIndex) + (LANE_W - CHIP_W) / 2;
-    return { x, y: which === 'exec' ? 80 : 168 + queueIndex * 72 };
+    return { x, y: which === 'exec' ? 72 : 152 + queueIndex * 64 };
 }
 
 const NODE_TYPES: NodeTypes = {
@@ -123,7 +124,11 @@ function buildNodes(): Node[] {
         id: 'box-split',
         type: 'box',
         position: boxPos(1),
-        data: { title: '工作单元（拆分）', tone: 'sky' },
+        data: {
+            title: '工作单元（拆分）',
+            tone: 'sky',
+            units: DEMO_UNITS.map((unit) => ({ id: unit.id, state: unit.state })),
+        },
         draggable: false,
         selectable: false,
     });
@@ -167,7 +172,7 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
     const label = String(data['label'] ?? '');
     const scope = String(data['scope'] ?? '');
     return (
-        <div className="flex h-96 w-96 flex-col gap-2 rounded-lg border-2 border-dashed border-border bg-muted/10 p-3">
+        <div className="flex h-80 w-64 flex-col gap-2 rounded-lg border-2 border-dashed border-border bg-muted/10 p-2">
             <div className="flex items-center gap-1.5 text-xs">
                 <span className="size-1.5 rounded-full bg-muted-foreground/50" />
                 <span className="font-medium">{label}</span>
@@ -181,15 +186,29 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
 function BoxNode({ data }: NodeProps): React.JSX.Element {
     const title = String(data['title'] ?? '');
     const tone = String(data['tone'] ?? 'sky');
+    const units = (data['units'] ?? []) as { id: string; state: UnitState }[];
     const border = tone === 'emerald' ? 'border-emerald-500/50 bg-emerald-500/5' : 'border-sky-500/50 bg-sky-500/5';
     const slot = tone === 'emerald' ? 'border-emerald-500/30' : 'border-border/60';
     return (
-        <div className={`flex h-40 w-80 flex-col gap-1 rounded-md border p-2 ${border}`}>
+        <div className={`flex h-36 w-64 flex-col gap-1 rounded-md border p-2 ${border}`}>
             <div className="text-[10px] text-muted-foreground">{title}</div>
             <div className="flex flex-1 gap-1">
-                {Array.from({ length: 3 }, (_, index) => (
-                    <div key={index} className={`flex-1 rounded border-2 border-dashed ${slot}`} />
-                ))}
+                {Array.from({ length: 3 }, (_, index) => {
+                    const unit = units[index];
+                    return (
+                        <div
+                            key={index}
+                            className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded border-2 border-dashed ${slot}`}
+                        >
+                            {unit === undefined ? null : (
+                                <>
+                                    <span className="font-mono text-[10px]">{unit.id}</span>
+                                    <span className="text-[9px] text-muted-foreground">{stateLabel(unit.state)}</span>
+                                </>
+                            )}
+                        </div>
+                    );
+                })}
             </div>
         </div>
     );
@@ -210,10 +229,10 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
     const title = String(data['title'] ?? '');
     const state = (data['state'] ?? 'queued') as UnitState;
     return (
-        <div className={`flex h-16 w-24 flex-col justify-between rounded-md border px-2 py-1.5 ${STATE_STYLE[state]}`}>
+        <div className={`flex h-14 w-20 flex-col justify-between rounded-md border px-1.5 py-1 ${STATE_STYLE[state]}`}>
             <div className="flex items-center gap-1">
                 <span className="font-mono text-[11px] font-semibold">{label}</span>
-                <span className="truncate text-[10px] opacity-80">{title}</span>
+                <span className="line-clamp-2 text-[10px] leading-tight opacity-80">{title}</span>
             </div>
             <div className="text-[10px] opacity-90">{stateLabel(state)}</div>
         </div>
@@ -232,7 +251,7 @@ export function WorkflowPage(): React.JSX.Element {
                 <div className="min-w-0">
                     <div className="truncate text-sm font-semibold">工作流 · 模块说明拆分与审核</div>
                     <div className="truncate text-xs text-muted-foreground">
-                        {address.page} / {address.id || '（未指定 run）'} · 演示数据
+                        {address.page} / {address.id || '（未指定 run）'} · 演示数据 · 拖动平移（比例固定，不缩放）
                     </div>
                 </div>
                 <span className="ml-auto rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-xs text-sky-500">
@@ -249,11 +268,18 @@ export function WorkflowPage(): React.JSX.Element {
             {/* 盒流主区（React Flow） */}
             <div className="h-96 w-full shrink-0 overflow-hidden rounded-lg border border-border bg-card">
                 <ReactFlow
+                    className="h-full w-full"
                     nodes={NODES}
                     edges={[]}
                     nodeTypes={NODE_TYPES}
-                    fitView
-                    fitViewOptions={{ padding: 0.06 }}
+                    fitView={false}
+                    defaultViewport={{ x: 12, y: 8, zoom: 1 }}
+                    minZoom={1}
+                    maxZoom={1}
+                    zoomOnScroll={false}
+                    zoomOnPinch={false}
+                    zoomOnDoubleClick={false}
+                    panOnDrag
                     proOptions={{ hideAttribution: true }}
                     nodesDraggable={false}
                     nodesConnectable={false}
@@ -265,7 +291,6 @@ export function WorkflowPage(): React.JSX.Element {
                     }}
                 >
                     <Background gap={16} size={1} />
-                    <Controls showInteractive={false} position="bottom-left" />
                 </ReactFlow>
             </div>
 
