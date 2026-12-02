@@ -503,7 +503,8 @@ export interface Store {
     saveWorkflowRun(input: {
         id: string;
         taskId: string;
-        goalId: string;
+        goalId?: string | null;
+        speech?: string | null;
         templateId: string;
         steps: WorkflowStep[];
         stepBots: Record<string, string>;

@@ -73,7 +73,7 @@ function buildUnitPrompt(
     step: WorkflowStep,
     unit: WorkUnit | undefined,
 ): string {
-    const goal = goalFactsOf(store, run.taskId, run.goalId);
+    const goal = goalFactsOf(store, run.taskId, run.goalId, run.speech);
     const lines: string[] = [`目标：${goal.title}`, `验收口径：${goal.accept.trim() === '' ? '（没写）' : goal.accept}`];
     if (goal.needs.length > 0) {
         lines.push('', '这个目标下的需求：');
@@ -104,8 +104,16 @@ export interface WorkflowHostDeps {
 
 export interface StartWorkflowInput {
     readonly taskId: string;
-    readonly goalId: string;
+    /** 绑定的目标（可省：2026-12-02 起工作流与目标解耦，用 speech 起） */
+    readonly goalId?: string;
+    /** 启动输入：一段人话（`/workflow/<模板> 给这三个文档写摘要`） */
+    readonly speech?: string;
     readonly templateId?: string;
+    /**
+     * 发起房间（任务的 room）：启动成功后往这里发一张系统卡（提示进入工作流 + 导航地址）。
+     * 不传 = 不通知（比如从测试脚本 / 别的入口起）。
+     */
+    readonly originRoomId?: string;
 }
 
 export interface StartWorkflowResult {
@@ -144,7 +152,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
 
     return {
         /**
-         * 从目标起一次运行。
+         * 起一次运行。输入是**一段话语**（speech）或一个目标（goalId），两者至少给一个。
          *
          * 顺序有讲究：**先建实例（生 step bots）→ 再建 room（成员要用 step bots）→ 最后发第一句**。
          * 反过来会拿到空成员（`membersOfRun` 找不到 bot），room 一建就是没人应答的房间。
@@ -152,8 +160,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
         async start(input: StartWorkflowInput): Promise<StartWorkflowResult> {
             const task = store.taskOf(input.taskId);
             if (task === undefined) throw new Error(`任务不存在：${input.taskId}`);
-            const goal = store.unitOf(input.taskId, input.goalId);
-            if (goal === undefined) throw new Error(`目标不存在：${input.goalId}`);
+            const goalId = input.goalId === undefined || input.goalId === '' ? null : input.goalId;
+            const goal = goalId === null ? undefined : store.unitOf(input.taskId, goalId);
+            if (goalId !== null && goal === undefined) throw new Error(`目标不存在：${goalId}`);
+            const speech = (input.speech ?? '').trim();
+            if (goalId === null && speech === '') throw new Error('工作流需要一个输入：goalId，或者一段描述（speech）');
             const templateId = input.templateId ?? 'dev-review';
             const template = store.workflowTemplateOf(templateId);
             if (template === undefined) throw new Error(`工作流模板不存在：${templateId}`);
@@ -161,14 +172,14 @@ export function workflowHost(deps: WorkflowHostDeps) {
             // 不兑的话启动直接报「任务还没有自己的 bot」—— 这个错应该由宿主消化，不该推给人。
             store.ensureBot('task', input.taskId);
 
-            // 一个目标同时只跑一个：已经在跑就返回它（用户定的「不做排队/并行」）
-            // 一个目标只允许一个「还活着」的实例（用户 2026-12-01：不能无限启动、重复工作）。
+            // 同一任务 + 同一模板只跑一个活的（用户口径：不做排队/并行）。
+            // 与目标解耦后，判据从 goalId 换成 templateId —— 一个任务可以同时跑两个不同模板。
             // running 与 paused 都算活着 —— paused 就回它，让人在控制 view 里继续或停止。
             const running = store
                 .listWorkflowRuns(input.taskId)
                 .find(
                     (run) =>
-                        run.goalId === input.goalId && (run.status === 'running' || run.status === 'paused'),
+                        run.templateId === templateId && (run.status === 'running' || run.status === 'paused'),
                 );
             if (running !== undefined && running.roomId !== null) {
                 const position = runPosition(store, running.id);
@@ -180,7 +191,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const roomId = deps.newEntityId();
             const action = startRun(store, {
                 taskId: input.taskId,
-                goalId: input.goalId,
+                goalId,
+                speech,
                 templateId,
                 roomId,
             });
@@ -196,14 +208,15 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 id: roomId,
                 type: 'workflow',
                 data: {
-                    title: `${goal.title} · ${template.name}`,
+                    title: `${goal?.title ?? (speech.length > 40 ? `${speech.slice(0, 40)}…` : speech)} · ${template.name}`,
                     // 工作目录跟着任务走（`tasks.workspace`）：不传的话 room 的 cwd 是 undefined，
                     // 步骤 bot 手里只有 get_time —— 实测「dev 一次都没能动手，只能打回」(2026-12-01)。
                     ...(task.workspace === null || task.workspace === ''
                         ? {}
                         : { dir: task.workspace }),
                     taskId: input.taskId,
-                    goalId: input.goalId,
+                    goalId,
+                    speech,
                     runId: run.id,
                     templateId,
                     // 界面直接读这四个：步骤顺序、当前步、轮次、状态
@@ -217,6 +230,13 @@ export function workflowHost(deps: WorkflowHostDeps) {
             };
             store.setMembers(roomId, spec.members);
             deps.actorOf(spec);
+            // 在**发起房间**留一张卡：人要能从这里点进工作流（2026-12-02 用户口径）
+            if (input.originRoomId !== undefined && input.originRoomId !== '') {
+                await deps.saySystem(
+                    input.originRoomId,
+                    `已启动工作流「${String(spec.data['title'] ?? run.id)}」\n\n[打开工作流](/workflow/${run.id})`,
+                );
+            }
             await deps.sayAsBot(roomId, action.botId, action.prompt);
             return { roomId, runId: run.id, stepId: action.stepId, botId: action.botId };
         },
@@ -555,7 +575,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 round: saved.round,
                 status: saved.status,
             });
-            const goal = goalFactsOf(store, run.taskId, run.goalId);
+            const goal = goalFactsOf(store, run.taskId, run.goalId, run.speech);
             const step = saved.steps.find((item) => item.id === stepId);
             if (step === undefined) throw new Error(`步骤不存在：${stepId}`);
             const index = saved.steps.findIndex((item) => item.id === stepId);

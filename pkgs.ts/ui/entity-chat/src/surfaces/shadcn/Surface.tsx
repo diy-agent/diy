@@ -819,6 +819,8 @@ function Composer({
 }) {
     const draft = useDraft(roomId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
+    /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
+    const [slashNote, setSlashNote] = React.useState('');
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
     const candidates = useMentionCandidates(roomId);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
@@ -873,6 +875,31 @@ function Composer({
     const send = () => {
         const text = draft.text.trim();
         if (submitting) return;
+        // 斜杠命令：`/workflow/<模板id> <一段需求>` —— 不起对话轮，直接起一次工作流运行。
+        // 起完在本 room 留一张系统卡（服务端发），这里负责跳转。
+        const slash = /^\/workflow\/([A-Za-z0-9_-]+)\s*([\s\S]*)$/.exec(text);
+        if (slash !== null) {
+            const templateId = slash[1] ?? '';
+            const speech = (slash[2] ?? '').trim();
+            if (speech === '') {
+                setSlashNote('工作流后面写一句需求（例：/workflow/unit-split 给这三个文档各写一段摘要）');
+                return;
+            }
+            setSlashNote('');
+            setSubmitting(true);
+            void diy2.workflow
+                .start({ taskId: roomId, templateId, speech, originRoomId: roomId })
+                .then((result) => {
+                    draft.clearIfMatches(text);
+                    const runId = (result as { runId?: string }).runId ?? '';
+                    if (runId !== '') window.location.assign(`/workflow/${runId}`);
+                })
+                .catch((reason: unknown) =>
+                    setSlashNote(`工作流没起来：${reason instanceof Error ? reason.message : String(reason)}`),
+                )
+                .finally(() => setSubmitting(false));
+            return;
+        }
         // 图还在上传（refs 仍是 undefined）：这时候发出去 = **静默丢图**。
         // 用户实测报过「第一次发出去 bot 没收到图，重发才收到」—— 就是这一瞬间按了发送。
         // 不直接拦住不吭声，也不假装发成功：说清楚，让他等缩略图出来。
@@ -907,6 +934,7 @@ function Composer({
                     草稿未保存：{draft.error ?? '网络错误'}（重试中，内容还在）
                 </div>
             )}
+            {slashNote !== '' && <div className="pb-1 text-xs text-destructive">{slashNote}</div>}
             {/*
              * 官方 prompt-input 的形状（2026-11-26 对齐 docs/ai-elements/base/prompt-input）：
              * 一个 InputGroup 就是整个输入区 —— 文本域 + 底栏（工具与发送都在框内）。
@@ -1014,7 +1042,19 @@ function Composer({
                     工具条原先在框外单独一行，现在回到框内 —— 这也是用户 2026-11-24 的原话。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
                         {extras}
-                        <WorkflowStartMenu roomId={roomId} />
+                        <WorkflowStartMenu
+                            roomId={roomId}
+                            onInsert={(text) => {
+                                draft.setText(text);
+                                // 把光标放到命令后面，用户直接接着写需求
+                                requestAnimationFrame(() => {
+                                    const element = textareaRef.current;
+                                    if (element === null) return;
+                                    element.focus();
+                                    element.setSelectionRange(text.length, text.length);
+                                });
+                            }}
+                        />
                         {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
                         <input
@@ -1074,14 +1114,18 @@ function Composer({
  *
  * 只在任务房出现：工作流绑的是 goal，项目房 / 工作流房没有这个锚点。
  */
-function WorkflowStartMenu({ roomId }: { roomId: string }): React.JSX.Element | null {
+function WorkflowStartMenu({
+    roomId,
+    onInsert,
+}: {
+    roomId: string;
+    /** 点模板 → 往输入框插 `/workflow/<id> `（用户接着写需求，与手打斜杠命令同一套流程） */
+    onInsert: (text: string) => void;
+}): React.JSX.Element | null {
     const rooms = useRooms();
     const room = rooms.find((item) => item.id === roomId);
     const [open, setOpen] = React.useState(false);
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
-    const [goal, setGoal] = React.useState<{ id: string; title: string } | null>(null);
-    const [busy, setBusy] = React.useState(false);
-    const [note, setNote] = React.useState('');
     const [error, setError] = React.useState('');
 
     const isTask = room?.type === 'task';
@@ -1090,13 +1134,12 @@ function WorkflowStartMenu({ roomId }: { roomId: string }): React.JSX.Element | 
         if (!open || !isTask) return;
         let alive = true;
         setError('');
-        void Promise.all([diy2.workflow.templates(), diy2.units.list(roomId)])
-            .then(([templateResult, board]) => {
+        void diy2.workflow
+            .templates()
+            .then((result) => {
                 if (!alive) return;
-                const rows = (templateResult as { rows?: unknown[] }).rows ?? [];
+                const rows = (result as { rows?: unknown[] }).rows ?? [];
                 setTemplates(rows as { id: string; name: string }[]);
-                const first = board.rows.find((row) => row.parent === null);
-                setGoal(first === undefined ? null : { id: first.id, title: first.title });
             })
             .catch((reason: unknown) => {
                 if (alive) setError(reason instanceof Error ? reason.message : String(reason));
@@ -1107,24 +1150,6 @@ function WorkflowStartMenu({ roomId }: { roomId: string }): React.JSX.Element | 
     }, [open, isTask, roomId]);
 
     if (!isTask) return null;
-
-    const start = (templateId: string): void => {
-        if (goal === null || busy) return;
-        setBusy(true);
-        setNote('');
-        void diy2.workflow
-            .start({ taskId: roomId, goalId: goal.id, templateId })
-            .then((result) => {
-                const id = (result as { roomId?: string }).roomId ?? '';
-                setNote(`已启动 → ${id}`);
-                setOpen(false);
-                setTimeout(() => {
-                    window.location.assign(`/workflow/${id}`);
-                }, 400);
-            })
-            .catch((reason: unknown) => setNote(reason instanceof Error ? reason.message : String(reason)))
-            .finally(() => setBusy(false));
-    };
 
     return (
         <div className="relative">
@@ -1139,38 +1164,33 @@ function WorkflowStartMenu({ roomId }: { roomId: string }): React.JSX.Element | 
             </InputGroupButton>
             {open && (
                 <div className="absolute bottom-full left-0 z-30 mb-2 w-64 rounded-lg border border-border bg-popover p-2 shadow-md">
-                    <div className="px-1 pb-1 text-xs text-muted-foreground">启动工作流</div>
+                    <div className="px-1 pb-1 text-xs text-muted-foreground">
+                        选一个工作流，输入框会出现命令，后面写需求再发送
+                    </div>
                     {error !== '' && <div className="px-1 pb-1 text-xs text-destructive">{error}</div>}
-                    {goal === null ? (
-                        <div className="px-1 text-xs text-muted-foreground">这个任务的账本里还没有目标</div>
+                    {templates.length === 0 ? (
+                        <div className="px-1 text-xs text-muted-foreground">没有可用模板</div>
                     ) : (
-                        <>
-                            <div className="truncate px-1 pb-1 text-xs text-muted-foreground">目标：{goal.title}</div>
-                            {templates.length === 0 ? (
-                                <div className="px-1 text-xs text-muted-foreground">没有可用模板</div>
-                            ) : (
-                                templates.map((template) => (
-                                    <button
-                                        key={template.id}
-                                        type="button"
-                                        disabled={busy}
-                                        onClick={() => start(template.id)}
-                                        className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent disabled:opacity-50"
-                                    >
-                                        {template.name}
-                                        <span className="ml-2 font-mono text-muted-foreground">{template.id}</span>
-                                    </button>
-                                ))
-                            )}
-                            {note !== '' && <div className="px-1 pt-1 text-xs text-muted-foreground">{note}</div>}
-                        </>
+                        templates.map((template) => (
+                            <button
+                                key={template.id}
+                                type="button"
+                                onClick={() => {
+                                    onInsert(`/workflow/${template.id} `);
+                                    setOpen(false);
+                                }}
+                                className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
+                            >
+                                {template.name}
+                                <span className="ml-2 font-mono text-muted-foreground">{template.id}</span>
+                            </button>
+                        ))
                     )}
                 </div>
             )}
         </div>
     );
 }
-
 
 /**
  * 工作流控制 view（2026-12-01）：顺序条 + 时间序列 + 继续/停止。

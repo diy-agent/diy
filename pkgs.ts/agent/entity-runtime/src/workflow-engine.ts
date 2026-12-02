@@ -45,8 +45,21 @@ export type StepAction =
     /** 卡住了：需要人看一眼（没写结论 / 状态不是 running / 找不到步骤 bot） */
     | { readonly kind: 'stuck'; readonly runId: string; readonly reason: string; readonly conclusion?: StepConclusion };
 
-/** 从账本读目标与它下面的需求（拼提示词用）。目标不存在直接报错 —— 不猜。 */
-export function goalFactsOf(store: Store, taskId: string, goalId: string): GoalFacts {
+/**
+ * 从账本读目标与它下面的需求（拼提示词用）。
+ *
+ * 2026-12-02 起工作流与目标解耦：`goalId` 为 null 时用 `speech`（启动时人写的那段话）顶替标题，
+ * 没有可列的需求 —— 不报错，也不猜一个目标出来。
+ */
+export function goalFactsOf(
+    store: Store,
+    taskId: string,
+    goalId: string | null,
+    speech?: string | null,
+): GoalFacts {
+    if (goalId === null) {
+        return { title: (speech ?? '').trim() === '' ? '（未命名工作）' : String(speech).trim(), accept: '', needs: [] };
+    }
     const goal = store.unitOf(taskId, goalId);
     if (goal === undefined) throw new Error(`目标不存在：${goalId}（task=${taskId}）`);
     const needs = store
@@ -68,18 +81,27 @@ function newRunId(): string {
  */
 export function startRun(
     store: Store,
-    input: { taskId: string; goalId: string; templateId: string; roomId: string },
+    input: {
+        taskId: string;
+        /** 绑定的目标；null = 解耦 run（输入是 speech） */
+        goalId?: string | null;
+        /** 启动时人写的那段话（首节点 / 挖掘节点的输入） */
+        speech?: string | null;
+        templateId: string;
+        roomId: string;
+    },
 ): StepAction {
     const template = store.workflowTemplateOf(input.templateId);
     if (template === undefined) throw new Error(`工作流模板不存在：${input.templateId}`);
-    const goal = goalFactsOf(store, input.taskId, input.goalId);
+    const goal = goalFactsOf(store, input.taskId, input.goalId ?? null, input.speech ?? null);
     const runId = newRunId();
     const stepBots = store.ensureWorkflowStepBots({ taskId: input.taskId, runId, steps: template.steps });
     const first = template.steps[0];
     const run = store.saveWorkflowRun({
         id: runId,
         taskId: input.taskId,
-        goalId: input.goalId,
+        goalId: input.goalId ?? null,
+        speech: input.speech ?? null,
         templateId: template.id,
         steps: template.steps,
         stepBots,
@@ -187,7 +209,7 @@ function sendFor(store: Store, run: WorkflowRun, conclusion: StepConclusion): St
     if (step === undefined) return { kind: 'stuck', runId: run.id, reason: `推进后游标指向不存在的步骤：${stepId}` };
     const botId = run.stepBots[step.id];
     if (botId === undefined) return { kind: 'stuck', runId: run.id, reason: `步骤 ${step.id} 没有对应的 bot` };
-    const goal = goalFactsOf(store, run.taskId, run.goalId);
+    const goal = goalFactsOf(store, run.taskId, run.goalId, run.speech);
     const index = run.steps.findIndex((item) => item.id === step.id);
     const prompt = buildStepPrompt({
         step,

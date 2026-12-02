@@ -486,12 +486,22 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * 工作流（2026-12-01）：从目标启动一次运行 / 查实例。
+     * 工作流（2026-12-01）：启动一次运行 / 查实例。
      *
+     * 输入是**一段话语**（2026-12-02 与目标解耦；`goalId` 仍可传，作兼容）。
      * 只有 `start` 是人点的；推进由服务端 `turn.end` 自动触发 —— 所以这里**没有** step/next 之类的手推口。
      */
     readonly workflow = {
-        start: (input: { taskId: string; goalId: string; templateId?: string }): Promise<{
+        start: (input: {
+            taskId: string;
+            /** 目标（可选：2026-12-02 起工作流与目标解耦） */
+            goalId?: string;
+            /** 启动输入：一段人话（`/workflow/<模板> 给这三个文档写摘要`） */
+            speech?: string;
+            templateId?: string;
+            /** 发起房间：启动后往这里发一张系统卡（带 /workflow/:id 链接） */
+            originRoomId?: string;
+        }): Promise<{
             roomId: string;
             runId: string;
             stepId: string;

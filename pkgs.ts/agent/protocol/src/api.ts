@@ -281,7 +281,20 @@ export const journalApi = RpcSchema.group({
  */
 export const workflowApi = RpcSchema.group({
     children: {
-        start: RpcSchema.unary({ input: { taskId: Id, goalId: Id, templateId: Id.optional() }, output: Any }),
+        /**
+         * 起一次运行。输入是**一段话语**（`/workflow/<模板> 给这三个文档写摘要`）；
+         * `goalId` 仍可传（兼容从目标启动），与目标解耦后不再是必填。
+         */
+        start: RpcSchema.unary({
+            input: {
+                taskId: Id,
+                goalId: Id.optional(),
+                speech: z.string().min(1).optional(),
+                templateId: Id.optional(),
+                originRoomId: Id.optional(),
+            },
+            output: Any,
+        }),
         list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
         status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         /** 运行中暂停（不打断当前轮，本轮结束即停） */

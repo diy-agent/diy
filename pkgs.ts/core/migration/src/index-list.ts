@@ -43,6 +43,7 @@ import { migration as m37 } from './037-unit-number.js';
 import { migration as m38 } from './038-unit-id-to-number.js';
 import { migration as m39 } from './039-workflow.js';
 import { migration as m40 } from './040-workflow-units.js';
+import { migration as m41 } from './041-workflow-speech.js';
 import type { Migration } from './types.js';
 
 /**
@@ -93,6 +94,7 @@ export const migrations: readonly Migration[] = [
     m38,
     m39,
     m40,
+    m41,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

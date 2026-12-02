@@ -44,12 +44,13 @@ function setupWithTaskBot(taskId = 't1') {
 describe('内置模板', () => {
     it('新库也有一条内置模板（createSchema 建表不会跑 038，所以 openStore 末尾要兜一次）', () => {
         const store = openStore(':memory:');
+        // 2026-12-02 起种子有两条：两步开发 + 单元级拆分（unit-split）
         const list = store.listWorkflowTemplates();
-        expect(list).toHaveLength(1);
-        expect(list[0].id).toBe(BUILTIN_TEMPLATE.id);
-        expect(list[0].builtin).toBe(true);
-        expect(list[0].steps.map((step) => step.id)).toEqual(['dev', 'review']);
-        expect(list[0].steps.every((step) => step.instruction !== '')).toBe(true);
+        expect(list.map((item) => item.id)).toEqual(expect.arrayContaining([BUILTIN_TEMPLATE.id]));
+        const builtin = list.find((item) => item.id === BUILTIN_TEMPLATE.id);
+        expect(builtin?.builtin).toBe(true);
+        expect(builtin?.steps.map((step) => step.id)).toEqual(['dev', 'review']);
+        expect(builtin?.steps.every((step) => step.instruction !== '')).toBe(true);
     });
 
     it('重复启动不会把用户改过的模板盖回去（INSERT OR IGNORE）', () => {
@@ -181,7 +182,8 @@ describe('拼提示词（宿主拼，不靠模型回想）', () => {
         expect(text).toContain('- 两张表（验收：migration 能跑）');
         expect(text).toContain('- 步骤即 bot（未写验收）');
         expect(text).toContain('本步指令：');
-        expect(text).toContain('结论：通过');
+        // 2026-12-01 起结局是工具参数，不再要求正文写「结论：通过」
+        expect(text).toContain('submit_step_result');
     });
 
     it('打回后的修复轮带上原因（不让它重新猜）', () => {

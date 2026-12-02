@@ -90,8 +90,10 @@ export interface WorkflowTemplate {
 export interface WorkflowRun {
     id: string;
     taskId: string;
-    /** 绑定的目标（`task_units.id` 顶层那条） */
-    goalId: string;
+    /** 绑定的目标（`task_units.id` 顶层那条）；null = 2026-12-02 起的解耦 run（输入是 speech） */
+    goalId: string | null;
+    /** 启动时人写的那段需求原文（`/workflow/<模板> <这段话>`）；null = 老 run / 从目标启动 */
+    speech: string | null;
     templateId: string;
     /** 启动那一刻的步骤（快照）：改模板不动它 */
     steps: WorkflowStep[];
@@ -164,7 +166,8 @@ function toRun(row: Record<string, unknown>): WorkflowRun {
     return {
         id: String(row['id']),
         taskId: String(row['task_id']),
-        goalId: String(row['goal_id']),
+        goalId: typeof row['goal_id'] === 'string' && row['goal_id'] !== '' ? row['goal_id'] : null,
+        speech: typeof row['speech'] === 'string' && row['speech'] !== '' ? row['speech'] : null,
         templateId: String(row['template_id']),
         steps: parseSteps(JSON.parse(String(row['template_snapshot']))),
         stepBots: bots,
@@ -335,7 +338,8 @@ export function saveRun(
     input: {
         id: string;
         taskId: string;
-        goalId: string;
+        goalId?: string | null;
+        speech?: string | null;
         templateId: string;
         steps: WorkflowStep[];
         stepBots: Record<string, string>;
@@ -359,15 +363,16 @@ export function saveRun(
     }
     db.prepare(
         'INSERT INTO workflow_runs ' +
-            '(id, task_id, goal_id, template_id, template_snapshot, step_bots, cursor, round, status, room_id, work_set, started_at, updated_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+            '(id, task_id, goal_id, speech, template_id, template_snapshot, step_bots, cursor, round, status, room_id, work_set, started_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
             'ON CONFLICT(id) DO UPDATE SET cursor = excluded.cursor, round = excluded.round, status = excluded.status, ' +
             'room_id = excluded.room_id, step_bots = excluded.step_bots, ' +
             'work_set = COALESCE(excluded.work_set, workflow_runs.work_set), updated_at = excluded.updated_at',
     ).run(
         input.id,
         input.taskId,
-        input.goalId,
+        input.goalId ?? null,
+        input.speech ?? null,
         input.templateId,
         JSON.stringify(steps),
         JSON.stringify(input.stepBots),

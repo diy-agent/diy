@@ -501,6 +501,9 @@ function workflowOf(): ReturnType<typeof workflowHost> {
                 text,
                 author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
                 kind: 'system',
+                // **不叫醒任何人**（2026-12-02 实测踩到）：系统卡落在任务 room 时，
+                // 任务 bot 会把它当一条用户消息跑一整轮 —— 既烧钱又答非所问。
+                quiet: true,
             });
         },
         updateRoomData: (roomId, data) => {
@@ -1803,8 +1806,12 @@ export async function createDiy2App(opts: {
                 start: async ({ input }) =>
                     workflowOf().start({
                         taskId: input.taskId,
-                        goalId: input.goalId,
+                        ...(typeof input.goalId === 'string' && input.goalId !== '' ? { goalId: input.goalId } : {}),
+                        ...(typeof input.speech === 'string' && input.speech !== '' ? { speech: input.speech } : {}),
                         ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
+                        ...(typeof input.originRoomId === 'string' && input.originRoomId !== ''
+                            ? { originRoomId: input.originRoomId }
+                            : {}),
                     }),
                 list: async ({ input }) => ({ runs: workflowOf().list(input.taskId) }),
                 status: async ({ input }) => workflowOf().status(input.runId),
