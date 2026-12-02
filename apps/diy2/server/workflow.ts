@@ -573,6 +573,15 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 round: run.round,
                 steps: run.steps.map((step) => step.id),
                 index: position?.index ?? -1,
+                // 盒流页要的两个真相源（2026-12-02）：拆出来的单元 + 每个单元的执行记录
+                workSet: run.workSet,
+                stepRuns: listStepRuns(store.db, runId).map((stepRun) => ({
+                    id: stepRun.id,
+                    nodeId: stepRun.nodeId,
+                    unitId: stepRun.unitId,
+                    status: stepRun.status,
+                    output: stepRun.output,
+                })),
             };
         },
     };
