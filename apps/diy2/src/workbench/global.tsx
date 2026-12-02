@@ -19,13 +19,23 @@ import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate, roomAddr
 import { CircleDollarSign, LayoutList, Menu, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
+import { ThemePicker } from './ThemePicker';
 import { STATUS_ADDRESS } from './status';
 import type { NavAddress } from '@diy-agent/entity-chat';
 import { USAGE_ADDRESS } from './usage';
 import type { WindowContribution } from '@diy-agent/workbench-shell';
 
 /** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
-export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'usage', 'jobs', 'settings'] as const;
+/** 顺序 = 渲染顺序。`errors` 恒占位（glyph 自己决定显不显），所以也在清单里。 */
+export const GLOBAL_ACTIVITY_IDS = [
+    'room-status',
+    'status',
+    'usage',
+    'errors',
+    'jobs',
+    'theme',
+    'settings',
+] as const;
 
 export interface GlobalChrome {
     /** 导航开关：左端那颗（标题栏是整宽的一条，导航自己不再挂收起按钮） */
@@ -129,6 +139,15 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     label: '后台任务（本实例全部）：有任务在跑时呼吸，点击打开面板',
                     glyph: <ActiveJobsGlyph />,
                     onClick: onOpenJobs,
+                },
+                {
+                    // 主题与明暗（2026-12-02 用户）：**公共按钮**，从对话区工具条移到标题栏最右端 ——
+                    // 任何页（含没有对话区的 /workflow/:id）都该能改主题，它不属于聊天。
+                    id: 'theme',
+                    label: '主题与明暗',
+                    glyph: <ThemePicker inBar />,
+                    // 自带 DropdownMenu（内部有 button），不能再套一层壳的按钮
+                    standalone: true,
                 },
                 {
                     id: 'settings',

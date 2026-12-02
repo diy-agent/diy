@@ -87,7 +87,11 @@ export function useThemeBootstrap(): void {
     }, [choice]);
 }
 
-export function ThemePicker() {
+/**
+ * 主题按钮。`inBar` = 摆在**顶级标题栏**（用壳自己的 `wb-tb-btn`，与同排按钮同尺寸）；
+ * 缺省是对话区工具条里的小按钮（2026-12-02 用户：「这是公共按钮，放标题栏右上角」）。
+ */
+export function ThemePicker({ inBar = false }: { inBar?: boolean } = {}) {
     const [choice, setChoice] = React.useState<Choice>(read);
 
     // 挂载时应用一次：刷新后 class 不会自己回来
@@ -106,9 +110,15 @@ export function ThemePicker() {
         <DropdownMenu>
             <DropdownMenuTrigger
                 render={
-                    <Button variant="ghost" size="icon-xs" title="主题与明暗" aria-label="主题与明暗">
-                        <Palette className="size-3.5" />
-                    </Button>
+                    inBar ? (
+                        <button type="button" className="wb-tb-btn" title="主题与明暗" aria-label="主题与明暗">
+                            <Palette className="size-3.5" />
+                        </button>
+                    ) : (
+                        <Button variant="ghost" size="icon-xs" title="主题与明暗" aria-label="主题与明暗">
+                            <Palette className="size-3.5" />
+                        </Button>
+                    )
                 }
             />
             <DropdownMenuContent align="end" className="w-44">
