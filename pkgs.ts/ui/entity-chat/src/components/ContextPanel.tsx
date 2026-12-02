@@ -20,12 +20,14 @@ import * as React from 'react';
 
 import { moneyText, type CompactEstimate, type Room, type SessionInfo } from '@diy-agent/chat-core';
 
-import { Button, Popover, PopoverContent, PopoverTrigger, Progress, Slider, Switch } from '@diy-agent/ui-shadcn';
+import { Button, Popover, PopoverContent, PopoverTrigger, RadialProgress, Slider, Switch } from '@diy-agent/ui-shadcn';
 
 import { contextWindowOf } from '../models';
-import { actions, useBotProfiles, useProviders, useStore } from '../store';
+import { actions, useProviders, useStore } from '../store';
 
 function fmt(value: number): string {
+    // 窗口动辄 1M：一行里「1048.6k」太长，到 M 就换单位
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
     return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
 }
 
@@ -81,37 +83,36 @@ function Row({
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
     const pct = ratio === undefined ? undefined : Math.round(ratio * 100);
     return (
-        <div className="border-t px-3 py-2">
-            <div className="flex items-center gap-2">
-                <span className="w-16 shrink-0 truncate text-xs font-medium" title={session.name}>
-                    {session.name}
-                </span>
-                <Progress
-                    className="flex-1"
-                    value={pct === undefined ? null : Math.min(100, pct)}
-                    {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
-                    title={windowTokens === undefined ? '窗口未知' : `${fmt(used)} / ${fmt(windowTokens)} tok`}
-                    aria-label={`${session.name} 的上下文占用`}
-                />
-                <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                    {pct === undefined ? '—' : `${pct}%`}
-                </span>
-                <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={onCompact}
-                    disabled={busy}
-                    title="发压缩指令叫醒 bot（它自己读历史写检查点并落盘）"
-                    className="shrink-0 gap-1"
-                >
-                    <Scissors className="size-3" />
-                    {busy ? '已发出' : '压缩'}
-                </Button>
-            </div>
-            <div className="mt-1 text-xs tabular-nums text-muted-foreground">
+        <div className="flex items-center gap-2 border-t px-3 py-2">
+            <span className="w-14 shrink-0 truncate text-xs font-medium" title={session.name}>
+                {session.name}
+            </span>
+            <RadialProgress
+                value={pct === undefined ? null : Math.min(100, pct)}
+                {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
+                label={`${session.name} 的窗口占用 ${pct === undefined ? '未知' : `${pct}%`}`}
+            />
+            <span className="w-9 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                {pct === undefined ? '—' : `${pct}%`}
+            </span>
+            <span
+                className="min-w-0 flex-1 truncate text-xs tabular-nums text-muted-foreground"
+                title={windowTokens === undefined ? `${used} tok（窗口未知）` : `${used} / ${windowTokens} tok`}
+            >
                 {stats.turns} 轮 · {fmt(used)}
-                {windowTokens === undefined ? '' : ` / ${fmt(windowTokens)}`} tok
-            </div>
+                {windowTokens === undefined ? '' : ` / ${fmt(windowTokens)}`}
+            </span>
+            <Button
+                variant="outline"
+                size="xs"
+                onClick={onCompact}
+                disabled={busy}
+                title="发压缩指令叫醒 bot（它自己读历史写检查点并落盘）"
+                className="shrink-0 gap-1"
+            >
+                <Scissors className="size-3" />
+                {busy ? '已发出' : '压缩'}
+            </Button>
         </div>
     );
 }
@@ -144,11 +145,6 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const used = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
     const estimateBot = sessions[0]?.botId;
-
-    // 模型真源 = 人设（角色）：只用于「设置里没配模型」的兜底文案，窗口一律按会话实际模型
-    const roles = useBotProfiles();
-    const roleModelKey = roles.find((item) => item.type === room.type)?.modelKey ?? '';
-    const fallbackWindow = roleModelKey === '' ? undefined : contextWindowOf(providers, roleModelKey);
 
     // 打开面板时拉一次，**只在展开时**定时刷（关着不轮询）：以前 4s 一次在面板关着也照跑，
     // 每次刷新都会 emit 整壳快照 ⇒ 所有订阅 shell 的地方跟着重渲（「聊天性能」那批问题的源头之一）。
@@ -208,17 +204,6 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
 
             {/* 底栏在屏幕底部：默认向上弹（side=up），侧栏里那种向下 */}
             <PopoverContent side={side === 'up' ? 'top' : 'bottom'} align="start" className="w-[340px] p-0">
-                <div className="flex items-center gap-2 px-3 py-2">
-                    <span className="text-xs font-medium">上下文</span>
-                    <span className="text-xs text-muted-foreground">
-                        {windowTokens !== undefined
-                            ? `窗口 ${fmt(windowTokens)} tok`
-                            : fallbackWindow !== undefined
-                              ? `窗口 ${fmt(fallbackWindow)} tok`
-                              : '窗口未知'}
-                    </span>
-                </div>
-
                 <div className="flex items-center gap-3 border-t px-3 py-2">
                     <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                         摘要
