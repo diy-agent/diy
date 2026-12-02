@@ -77,6 +77,8 @@ import type {
 export interface SessionInfo {
     botId: string;
     name: string;
+    /** 实际生效的模型键（房间没定 → 数据根 defaultModel）；界面按它算窗口 */
+    modelKey: string;
     stats: SessionStats;
     compactions: ReturnType<BotSession['compactions']>;
 }
@@ -1121,6 +1123,7 @@ export class RoomActor {
         return [...this.sessions.entries()].map(([botId, session]) => ({
             botId,
             name: this.member(botId)?.name ?? botId,
+            modelKey: session.effectiveModelKey(),
             stats: session.stats(),
             compactions: session.compactions(),
         }));

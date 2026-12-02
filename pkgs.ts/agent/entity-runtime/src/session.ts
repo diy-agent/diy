@@ -147,6 +147,8 @@ export type SessionEvent =
 
 export interface SessionStats {
     entries: number;
+    /** 当前历史轮次数（transcript 里不同 turn 的个数；压缩后会变小） */
+    turns: number;
     chars: number;
     /** 上下文 token 估算（压缩判据的同一口径；真实用量看 usage） */
     tokens: number;
@@ -349,6 +351,11 @@ export class BotSession {
         this.modelKey = modelKey;
     }
 
+    /** 实际生效的模型键（房间没定 → 数据根 defaultModel）；面板按它算窗口 */
+    effectiveModelKey(): string {
+        return effectiveModelKeyOf(this.modelKey);
+    }
+
     /**
      * 房间改名：bot 跟着姓容器的名字（专属 bot 与容器 1:1）。
      *
@@ -399,8 +406,11 @@ export class BotSession {
         const entries = [...this.transcript, ...this.pending];
         const summary = this.currentSummary();
         const windowTokens = this.windowTokensOf();
+        // 「当前历史轮次数」= transcript/pending 里出现过的不同 turn（note 没 turn，不计）
+        const turns = new Set(entries.flatMap((entry) => (entry.turn === undefined ? [] : [entry.turn]))).size;
         return {
             entries: entries.length,
+            turns,
             chars: estimateChars(entries),
             tokens: estimateTokens(entries),
             budget: this.budgetWith({}),
@@ -692,7 +702,9 @@ export class BotSession {
      * 未知 = 自动压缩不触发 —— 猜一个窗口的代价是「要么永不压、要么一压到底」。
      */
     private windowTokensOf(): number | undefined {
-        return this.deps.windowTokens ?? contextWindowOf(this.modelKey);
+        // 按「真正会用的模型」查：房间没单独定模型时实际用的是数据根 defaultModel
+        // （按空串查会得到 undefined → 面板显示「窗口未知」、自动压缩也不触发）
+        return this.deps.windowTokens ?? contextWindowOf(effectiveModelKeyOf(this.modelKey));
     }
 
     /**

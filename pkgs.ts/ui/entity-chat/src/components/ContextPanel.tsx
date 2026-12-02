@@ -5,16 +5,15 @@
 // 因此 chip 的弹层默认**向上**开（`side="up"`）：底栏在屏幕底部，向下开没有位置。
 //
 // 2026-12-01 重做（用户口径：「去掉垃圾文字，只展示关键数据为图示形式」）：
-//   每行只有：名字 + **窗口占用条** + 百分比 + 压缩按钮；数字进 tooltip，摘要正文去时间线
-//   的压缩结论卡里看（那才是它真实发生的位置，面板不再重复一份）。
-//   「保留最近几轮」用**拖拉条**（区别于裸数字输入）；范围按会话实际轮数走（上限 = 总轮数）。
+//   每行 = 名字 + 窗口占用条 + 百分比 + 压缩；摘要正文去时间线的压缩结论卡里看。
 //
-// 2026-12-02 加两件（用户要求）：
-//   · 「摘要」开关：关 = 不生成摘要（省掉总结那次 LLM 调用），指令改让 bot 自己重新查日志
-//     恢复状态；对应的成本显示也不同（压缩 $0）。
-//   · 成本预估：压缩那笔按**两档**算 —— 命中 prompt cache（被折叠的历史是上一请求的前缀）
-//     与缓存过期（全价）；外加「压缩后下一次请求 ≈ 保留区 + 摘要」。口径与真压缩同源
-//     （后端 `compactEstimate`：同一份 token 估算 + 同一份价目），不是另编的数。
+// 2026-12-02 再调（用户四条）：
+//   · 「全部压缩」只在**多 bot** 时出现，且放面板最下面；单 bot 不显示；
+//   · 每行把关键数字都摆出来：**轮次数 / 已用与窗口 tokens / 百分比**（条只服务一眼比例）；
+//   · 保留轮次的滑条上限 = **当前实际轮数**（不到 10 就不给 10），服务端预算比它大时夹住；
+//   · 窗口按**会话实际生效的模型**算（房间没定 → 数据根 defaultModel），不再「窗口未知」。
+//
+// 2026-12-02 另一批：摘要开关 + 两笔压缩成本预估（口径与后端 compactEstimate 同源）。
 
 import { Gauge, Scissors } from 'lucide-react';
 import * as React from 'react';
@@ -24,7 +23,7 @@ import { moneyText, type CompactEstimate, type Room, type SessionInfo } from '@d
 import { Button, Popover, PopoverContent, PopoverTrigger, Progress, Slider, Switch } from '@diy-agent/ui-shadcn';
 
 import { contextWindowOf } from '../models';
-import { actions, conversationOf, useBotProfiles, useProviders, useStore } from '../store';
+import { actions, useBotProfiles, useProviders, useStore } from '../store';
 
 function fmt(value: number): string {
     return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
@@ -63,7 +62,7 @@ function estimateTitle(estimate: CompactEstimate, summarize: boolean): string {
     return lines.join('\n');
 }
 
-/** 一个 bot 的窗口占用：名字 + 横条 + 百分比 + 压缩。这是面板里唯一的正文行 */
+/** 一个 bot 的两行：名字 + 条 + 百分比 + 压缩；第二行把轮次/tokens/窗口摆出来 */
 function Row({
     session,
     windowTokens,
@@ -71,41 +70,48 @@ function Row({
     onCompact,
 }: {
     session: SessionInfo;
-    /** 该房间的窗口（token）；未知 = 画空轨、不猜数 */
+    /** 该会话实际生效模型的窗口（token）；未知 = 画空轨、不猜数 */
     windowTokens: number | undefined;
     /** RPC 还没返回（很短，只防连点） */
     busy: boolean;
     onCompact: () => void;
 }) {
-    const used = session.stats.tokens;
+    const { stats } = session;
+    const used = stats.tokens;
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
     const pct = ratio === undefined ? undefined : Math.round(ratio * 100);
     return (
-        <div className="flex items-center gap-2 border-t px-3 py-2">
-            <span className="w-16 shrink-0 truncate text-xs font-medium" title={session.name}>
-                {session.name}
-            </span>
-            <Progress
-                className="flex-1"
-                value={pct === undefined ? null : Math.min(100, pct)}
-                {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
-                title={windowTokens === undefined ? '窗口未知' : `${fmt(used)} / ${fmt(windowTokens)} tok`}
-                aria-label={`${session.name} 的上下文占用`}
-            />
-            <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                {pct === undefined ? '—' : `${pct}%`}
-            </span>
-            <Button
-                variant="outline"
-                size="xs"
-                onClick={onCompact}
-                disabled={busy}
-                title="发压缩指令叫醒 bot（它自己读历史写检查点并落盘）"
-                className="shrink-0 gap-1"
-            >
-                <Scissors className="size-3" />
-                {busy ? '已发出' : '压缩'}
-            </Button>
+        <div className="border-t px-3 py-2">
+            <div className="flex items-center gap-2">
+                <span className="w-16 shrink-0 truncate text-xs font-medium" title={session.name}>
+                    {session.name}
+                </span>
+                <Progress
+                    className="flex-1"
+                    value={pct === undefined ? null : Math.min(100, pct)}
+                    {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
+                    title={windowTokens === undefined ? '窗口未知' : `${fmt(used)} / ${fmt(windowTokens)} tok`}
+                    aria-label={`${session.name} 的上下文占用`}
+                />
+                <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                    {pct === undefined ? '—' : `${pct}%`}
+                </span>
+                <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={onCompact}
+                    disabled={busy}
+                    title="发压缩指令叫醒 bot（它自己读历史写检查点并落盘）"
+                    className="shrink-0 gap-1"
+                >
+                    <Scissors className="size-3" />
+                    {busy ? '已发出' : '压缩'}
+                </Button>
+            </div>
+            <div className="mt-1 text-xs tabular-nums text-muted-foreground">
+                {stats.turns} 轮 · {fmt(used)}
+                {windowTokens === undefined ? '' : ` / ${fmt(windowTokens)}`} tok
+            </div>
         </div>
     );
 }
@@ -122,23 +128,27 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     /** 「摘要」开关：关 = 不生成摘要（省总结那次 LLM 调用），指令改让 bot 自查日志 */
     const [summarize, setSummarize] = React.useState(true);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
-    const serverBudget = sessions[0]?.stats.budget;
-    const keep = keepTurns ?? serverBudget?.keepTurns ?? 2;
 
-    // 会话总轮数（滑条上限）：按房间条目里出现过的 turnId 去重 —— 压缩只动「较老的历史」，
-    // 保留到「全部轮次」就等于压不到东西，所以上限就是总轮数本身。
-    const conversation = conversationOf(room.id);
-    const conv = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
-    const turnCount = React.useMemo(() => new Set(conv.items.map((item) => item.turnId)).size, [conv.items]);
-    const maxKeep = Math.max(10, turnCount);
+    // 窗口按**会话实际生效的模型**算：房间没定模型时 session.modelKey 已是 defaultModel，
+    // 所以这里不再出现「窗口未知」。每个 bot 各算各的（它们可能各用不同模型）。
+    const windowOf = (session: SessionInfo): number | undefined => contextWindowOf(providers, session.modelKey);
+    const windowTokens = sessions[0] === undefined ? undefined : windowOf(sessions[0]);
 
-    // 模型真源 = 人设（角色）：上下文窗口按该类型 primary 角色的模型算
-    const roles = useBotProfiles();
-    const roleModelKey = roles.find((item) => item.type === room.type)?.modelKey ?? '';
-    const windowTokens = contextWindowOf(providers, roleModelKey);
+    // 滑条上限 = **bot 当前上下文里的轮数**（取各 bot 最大值）—— 压缩只动这些轮次；
+    // 房间条目里被折叠掉的旧轮不算（拿它当上限会给出并不存在的轮次）。
+    const botTurns = sessions.reduce((max, session) => Math.max(max, session.stats.turns), 0);
+    const maxKeep = Math.max(1, botTurns);
+    const serverBudget = sessions[0]?.stats.budget?.keepTurns;
+    const keep = Math.min(maxKeep, keepTurns ?? serverBudget ?? 2);
+
     const used = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
     const estimateBot = sessions[0]?.botId;
+
+    // 模型真源 = 人设（角色）：只用于「设置里没配模型」的兜底文案，窗口一律按会话实际模型
+    const roles = useBotProfiles();
+    const roleModelKey = roles.find((item) => item.type === room.type)?.modelKey ?? '';
+    const fallbackWindow = roleModelKey === '' ? undefined : contextWindowOf(providers, roleModelKey);
 
     // 打开面板时拉一次，**只在展开时**定时刷（关着不轮询）：以前 4s 一次在面板关着也照跑，
     // 每次刷新都会 emit 整壳快照 ⇒ 所有订阅 shell 的地方跟着重渲（「聊天性能」那批问题的源头之一）。
@@ -201,17 +211,12 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                 <div className="flex items-center gap-2 px-3 py-2">
                     <span className="text-xs font-medium">上下文</span>
                     <span className="text-xs text-muted-foreground">
-                        {windowTokens === undefined ? '窗口未知' : `窗口 ${fmt(windowTokens)} tok`}
+                        {windowTokens !== undefined
+                            ? `窗口 ${fmt(windowTokens)} tok`
+                            : fallbackWindow !== undefined
+                              ? `窗口 ${fmt(fallbackWindow)} tok`
+                              : '窗口未知'}
                     </span>
-                    <Button
-                        variant="outline"
-                        size="xs"
-                        onClick={compressAll}
-                        disabled={busy !== null || sessions.length === 0}
-                        className="ml-auto"
-                    >
-                        全部压缩
-                    </Button>
                 </div>
 
                 <div className="flex items-center gap-3 border-t px-3 py-2">
@@ -226,7 +231,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                     </label>
                     <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
                         保留 {keep} 轮
-                        {turnCount > 0 && <span className="opacity-60"> / 共 {turnCount}</span>}
+                        <span className="opacity-60"> / 共 {maxKeep}</span>
                     </span>
                     <Slider
                         min={0}
@@ -258,11 +263,26 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                         <Row
                             key={session.botId}
                             session={session}
-                            windowTokens={windowTokens}
+                            windowTokens={windowOf(session)}
                             busy={busy === session.botId}
                             onCompact={() => void compress(session.botId)}
                         />
                     ))
+                )}
+
+                {/* 单 bot 时「全部压缩」= 那一行自己的压缩，不重复摆；多 bot 才需要，放最下面 */}
+                {sessions.length > 1 && (
+                    <div className="border-t px-3 py-2">
+                        <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={compressAll}
+                            disabled={busy !== null}
+                            className="w-full"
+                        >
+                            全部压缩
+                        </Button>
+                    </div>
                 )}
 
                 {note !== null && <p className="border-t px-3 py-2 text-xs text-muted-foreground">{note}</p>}

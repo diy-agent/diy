@@ -33,6 +33,8 @@ export interface CompactEventInfo {
 export interface SessionStats {
     /** 当前上下文条数（含尚未并入的公共条目） */
     entries: number;
+    /** 当前历史轮次数（压缩后会变小） */
+    turns: number;
     /** 估算字符数（只用于展示；判据看 tokens） */
     chars: number;
     /** 上下文 token 估算（与压缩判据同一口径） */
@@ -57,6 +59,8 @@ export interface SessionStats {
 export interface SessionInfo {
     botId: string;
     name: string;
+    /** 实际生效的模型键（空 = 数据根 defaultModel；面板按它算窗口） */
+    modelKey: string;
     stats: SessionStats;
     compactions: CompactEventInfo[];
 }
