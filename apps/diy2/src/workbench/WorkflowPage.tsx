@@ -69,9 +69,11 @@ const DEMO_UNITS: readonly DemoUnit[] = [
 
 /* ── 坐标（画布坐标，单位 px，**固定 1:1 不缩放**）────────────────────────
    2026-12-02 用户定：不是图形编辑器 —— 不要自动缩放/放大按钮，只要左右拖动。
+   2026-12-02 用户定：**单元占满栏宽、纵向排列**（高度可伸缩，栏宽受限）。
    5 个栏：宽 264、间距 24 → x = 0 / 288 / 576 / 864 / 1152（总宽 1392）
-   容器（拆分/聚合）：栏内偏 4，宽 256、高 144；容器内 3 个单元盒子：x = 8 / 92 / 176
-   开发/审核栏：执行位 y=72；排队位 y=152 / 216                          */
+   单元：宽 256（栏宽 - 8），高 56
+   容器（拆分/聚合）：栏内偏 4，宽 256、高 208；内部 3 个单元位纵向：y = 36 / 96 / 156
+   开发/审核栏：执行位 y=72；排队位 y=136 / 200                          */
 const LANE_W = 264;
 const LANES = [
     { key: 'entry', label: '入口', scope: 'run' },
@@ -81,7 +83,7 @@ const LANES = [
     { key: 'agg', label: '聚合', scope: 'run' },
 ] as const;
 
-const CHIP_W = 80;
+const CHIP_W = 256;
 const CHIP_H = 56;
 
 function laneX(index: number): number {
@@ -94,12 +96,12 @@ function boxPos(index: number): { x: number; y: number } {
 
 function slotPos(boxIndex: number, slot: number): { x: number; y: number } {
     const base = boxPos(boxIndex);
-    return { x: base.x + 4 + slot * 84, y: base.y + 36 };
+    return { x: base.x + 4, y: base.y + 36 + slot * 60 };
 }
 
 function unitPos(laneIndex: number, which: 'exec' | 'queue', queueIndex = 0): { x: number; y: number } {
     const x = laneX(laneIndex) + (LANE_W - CHIP_W) / 2;
-    return { x, y: which === 'exec' ? 72 : 152 + queueIndex * 64 };
+    return { x, y: which === 'exec' ? 72 : 136 + queueIndex * 64 };
 }
 
 const NODE_TYPES: NodeTypes = {
@@ -124,11 +126,7 @@ function buildNodes(): Node[] {
         id: 'box-split',
         type: 'box',
         position: boxPos(1),
-        data: {
-            title: '工作单元（拆分）',
-            tone: 'sky',
-            units: DEMO_UNITS.map((unit) => ({ id: unit.id, state: unit.state })),
-        },
+        data: { title: '工作单元（拆分）', tone: 'sky' },
         draggable: false,
         selectable: false,
     });
@@ -172,7 +170,7 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
     const label = String(data['label'] ?? '');
     const scope = String(data['scope'] ?? '');
     return (
-        <div className="flex h-80 w-64 flex-col gap-2 rounded-lg border-2 border-dashed border-border bg-muted/10 p-2">
+        <div className="flex h-96 w-64 flex-col gap-2 rounded-lg border-2 border-dashed border-border bg-muted/10 p-2">
             <div className="flex items-center gap-1.5 text-xs">
                 <span className="size-1.5 rounded-full bg-muted-foreground/50" />
                 <span className="font-medium">{label}</span>
@@ -190,15 +188,15 @@ function BoxNode({ data }: NodeProps): React.JSX.Element {
     const border = tone === 'emerald' ? 'border-emerald-500/50 bg-emerald-500/5' : 'border-sky-500/50 bg-sky-500/5';
     const slot = tone === 'emerald' ? 'border-emerald-500/30' : 'border-border/60';
     return (
-        <div className={`flex h-36 w-64 flex-col gap-1 rounded-md border p-2 ${border}`}>
+        <div className={`flex h-52 w-64 flex-col gap-1 rounded-md border p-2 ${border}`}>
             <div className="text-[10px] text-muted-foreground">{title}</div>
-            <div className="flex flex-1 gap-1">
+            <div className="flex flex-1 flex-col gap-1">
                 {Array.from({ length: 3 }, (_, index) => {
                     const unit = units[index];
                     return (
                         <div
                             key={index}
-                            className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded border-2 border-dashed ${slot}`}
+                            className={`flex h-14 flex-col items-center justify-center gap-0.5 rounded border-2 border-dashed ${slot}`}
                         >
                             {unit === undefined ? null : (
                                 <>
@@ -229,10 +227,10 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
     const title = String(data['title'] ?? '');
     const state = (data['state'] ?? 'queued') as UnitState;
     return (
-        <div className={`flex h-14 w-20 flex-col justify-between rounded-md border px-1.5 py-1 ${STATE_STYLE[state]}`}>
+        <div className={`flex h-14 w-64 flex-col justify-between rounded-md border px-2 py-1 ${STATE_STYLE[state]}`}>
             <div className="flex items-center gap-1">
                 <span className="font-mono text-[11px] font-semibold">{label}</span>
-                <span className="line-clamp-2 text-[10px] leading-tight opacity-80">{title}</span>
+                <span className="truncate text-[10px] opacity-80">{title}</span>
             </div>
             <div className="text-[10px] opacity-90">{stateLabel(state)}</div>
         </div>
@@ -241,11 +239,8 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
 
 export function WorkflowPage(): React.JSX.Element {
     const address = useAddress();
-    const [selected, setSelected] = React.useState(DEMO_UNITS[0]?.id ?? '');
-    const unit = DEMO_UNITS.find((item) => item.id === selected) ?? DEMO_UNITS[0];
-
     return (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4">
+        <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4">
             {/* 顶部：标题 + 状态 + 动作 */}
             <div className="flex shrink-0 items-center gap-3">
                 <div className="min-w-0">
@@ -266,7 +261,7 @@ export function WorkflowPage(): React.JSX.Element {
             </div>
 
             {/* 盒流主区（React Flow） */}
-            <div className="h-96 w-full shrink-0 overflow-hidden rounded-lg border border-border bg-card">
+            <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-card">
                 <ReactFlow
                     className="h-full w-full"
                     nodes={NODES}
@@ -284,55 +279,11 @@ export function WorkflowPage(): React.JSX.Element {
                     nodesDraggable={false}
                     nodesConnectable={false}
                     elementsSelectable={false}
-                    onNodeClick={(_, node) => {
-                        if (node.type === 'chip' && typeof node.id === 'string' && node.id.startsWith('chip-')) {
-                            setSelected(node.id.slice('chip-'.length));
-                        }
-                    }}
                 >
                     <Background gap={16} size={1} />
                 </ReactFlow>
             </div>
 
-            {/* 执行记录（点单元盒子切换） */}
-            <div className="shrink-0 rounded-lg border border-border bg-card p-3">
-                <div className="pb-2 text-xs text-muted-foreground">
-                    执行记录 · {unit.id} {unit.title}（点上面的单元盒子切换）
-                </div>
-                <div className="space-y-1">
-                    {unit.history.map((entry) => (
-                        <div
-                            key={`${entry.node}-${String(entry.attempt)}-${entry.at}`}
-                            className="grid grid-cols-[64px_88px_1fr] items-center gap-3 border-b border-dashed border-border/60 py-1 text-xs last:border-0"
-                        >
-                            <span className="font-mono text-muted-foreground">{entry.at}</span>
-                            <span className="font-mono">
-                                {entry.node} #{entry.attempt}
-                            </span>
-                            <span className="flex items-center gap-2">
-                                <span
-                                    className={
-                                        entry.verdict === 'pass' || entry.verdict === 'done'
-                                            ? 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-1.5 text-[10px] text-emerald-500'
-                                            : entry.verdict === 'reject'
-                                              ? 'rounded-full border border-destructive/40 bg-destructive/10 px-1.5 text-[10px] text-destructive'
-                                              : 'rounded-full border border-sky-500/40 bg-sky-500/10 px-1.5 text-[10px] text-sky-500'
-                                    }
-                                >
-                                    {entry.verdict === 'pass'
-                                        ? '通过'
-                                        : entry.verdict === 'reject'
-                                          ? '打回'
-                                          : entry.verdict === 'done'
-                                            ? '完成'
-                                            : '进行中'}
-                                </span>
-                                <span className="truncate text-muted-foreground">{entry.note}</span>
-                            </span>
-                        </div>
-                    ))}
-                </div>
-            </div>
         </div>
     );
 }
