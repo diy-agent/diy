@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>盒流：单元从拆分到聚合（2026-12-02）</title>
+<style>
+:root{
+  --bg:oklch(0.141 0.005 285.823);
+  --fg:oklch(0.985 0 0);
+  --card:oklch(0.21 0.006 285.885);
+  --muted:oklch(0.705 0.015 286.067);
+  --border:oklch(1 0 0 / 10%);
+  --red:oklch(0.704 0.191 22.216);
+  --amber:oklch(0.78 0.14 80);
+  --sky:oklch(0.68 0.15 240);
+  --emerald:oklch(0.72 0.16 160);
+  --radius:0.6rem;
+}
+*{box-sizing:border-box;margin:0}
+body{font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;color:var(--fg);background:var(--bg);padding:28px 24px 56px}
+.wrap{max-width:1120px;margin:0 auto}
+h1{font-size:21px;font-weight:650}
+.lead{color:var(--muted);margin:6px 0 16px;font-size:13.5px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+
+/* 舞台 */
+.stage{position:relative;height:470px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-top:6px}
+.lane{position:absolute;top:0;bottom:0;width:1px;border-left:1px dashed oklch(1 0 0 / .13)}
+.lane-label{position:absolute;top:12px;transform:translateX(-50%);font-size:12px;color:var(--muted);text-align:center;white-space:nowrap}
+.lane-label b{display:block;color:var(--fg);font-weight:600;font-size:13px}
+.lane-label .scope{font-size:10.5px;color:var(--muted)}
+.lane-label .scope.unit{color:var(--sky)}
+.lane-label .scope.run{color:oklch(0.66 0.17 300)}
+
+/* 容器（大盒子） */
+.box{position:absolute;width:160px;height:110px;border:1.5px solid oklch(0.68 0.15 240 / .55);border-radius:10px;background:oklch(0.68 0.15 240 / .06);transition:left .7s ease,top .7s ease,opacity .5s ease,border-color .5s ease}
+.box.ghost{border:1.5px dashed oklch(1 0 0 / .22);background:transparent}
+.box.done{border-color:oklch(0.72 0.16 160 / .7);background:oklch(0.72 0.16 160 / .08)}
+.box .box-title{position:absolute;left:8px;top:5px;font-size:10.5px;color:var(--muted)}
+.slot{position:absolute;top:16px;width:44px;height:84px;border-radius:7px;border:1px dashed oklch(1 0 0 / .2);transition:all .4s ease}
+.slot.filled{border:1px solid oklch(0.72 0.16 160 / .5);background:oklch(0.72 0.16 160 / .1)}
+
+/* 小盒子（子工作单元） */
+.chip{position:absolute;width:44px;height:84px;border-radius:7px;border:1.5px solid oklch(0.68 0.15 240 / .6);background:oklch(0.68 0.15 240 / .12);display:flex;align-items:center;justify-content:center;font-size:11px;color:oklch(0.85 0.08 240);transition:left .7s ease,top .7s ease,opacity .4s ease,border-color .4s ease,background .4s ease;z-index:3}
+.chip.em{opacity:0}
+.chip.inbox{border-color:oklch(0.72 0.16 160 / .6);background:oklch(0.72 0.16 160 / .12);color:oklch(0.85 0.1 160)}
+
+/* 说明条 */
+.bar{display:flex;gap:14px;align-items:center;margin-top:14px;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:oklch(1 0 0 / .04);border:1px solid var(--border);border-radius:8px;padding:6px 14px;cursor:pointer}
+button:hover{background:oklch(1 0 0 / .08)}
+button:disabled{opacity:.35;cursor:default}
+button.primary{background:oklch(0.68 0.15 240 / .15);border-color:oklch(0.68 0.15 240 / .4)}
+.step-label{color:var(--muted);font-size:12.5px;margin-left:auto;font-variant-numeric:tabular-nums}
+.explain{margin-top:12px;font-size:13px;color:var(--muted);line-height:1.75}
+.explain b{color:var(--fg);font-weight:500}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>盒流：一个工作单元的拆分与聚合</h1>
+<p class="lead">
+纵向的栏 = 节点；工作单元从左向右流动。在拆分节点，大盒子内部展开成 3 个小盒子（包含关系）；
+聚合节点有一个同构的空大盒子（内部是 3 个虚线空位），小盒子逐个填进去，满了整体继续向前——不需要合并。
+</p>
+
+<div class="stage" id="stage">
+  <div class="lane-label" style="left:110px"><b>入口</b><span class="scope run">run</span></div>
+  <div class="lane-label" style="left:320px"><b>拆分</b><span class="scope unit">split</span></div>
+  <div class="lane-label" style="left:530px"><b>开发</b><span class="scope unit">unit</span></div>
+  <div class="lane-label" style="left:740px"><b>审核</b><span class="scope unit">unit</span></div>
+  <div class="lane-label" style="left:950px"><b>聚合</b><span class="scope run">run</span></div>
+</div>
+
+<div class="bar">
+  <button id="prev">← 上一步</button>
+  <button id="next" class="primary">下一步 →</button>
+  <button id="reset">重置</button>
+  <span class="step-label" id="stepLabel"></span>
+</div>
+<div class="explain" id="explain"></div>
+
+<div class="legend">
+  <span><i style="background:oklch(0.68 0.15 240 / .6)"></i>工作单元 / 子单元</span>
+  <span><i style="background:oklch(0.72 0.16 160 / .6)"></i>已聚合</span>
+  <span><i style="border:1px dashed oklch(1 0 0 / .3);background:transparent"></i>空位（等填充）</span>
+</div>
+
+<div class="explain" style="margin-top:18px">
+<b>这个形态要验证的四件事：</b><br/>
+① 「拆分」在视觉上是<b>包含</b>而不是复制——大盒子里装 3 个小盒子，大盒子本身还是同一个工作单元；<br/>
+② 小盒子向前流动时，<b>大盒子留在拆分节点</b>（它是拆分的产物记录，不是被消耗的容器）；<br/>
+③ 聚合节点<b>预先摆好同构的空盒子</b>（3 个虚线位），填充过程就是「小盒子归位」，不需要合并动作；<br/>
+④ 填满后<b>整体继续向前</b>——聚合产物就是原来那个大盒子，结构没变，只是从「被打开」回到「完整」。
+</div>
+
+</div>
+
+<script>
+/* ── 坐标 ───────────────────────────────────────────────
+   栏中心 x：110（入口） 320（拆分） 530（开发） 740（审核） 950（聚合）
+   大盒子 160×110；小盒子 44×84；容器内 3 格：左 12 / 62 / 112 */
+const LANE = { entry: 110, split: 320, dev: 530, review: 740, agg: 950 };
+const BOX_W = 160, BOX_H = 110;
+const BOX_TOP = 190;
+const SLOT_TOPS = 16;
+const SLOT_LEFTS = [12, 62, 112];
+
+const stage = document.getElementById('stage');
+
+function laneLine(x) {
+  const d = document.createElement('div');
+  d.className = 'lane';
+  d.style.left = x + 'px';
+  stage.appendChild(d);
+}
+
+// 栏竖线（入口/拆分/开发/审核/聚合）
+Object.values(LANE).forEach(laneLine);
+
+// 大盒子（工作单元本体）
+const box = document.createElement('div');
+box.className = 'box';
+box.style.left = (LANE.entry - BOX_W / 2) + 'px';
+box.style.top = BOX_TOP + 'px';
+box.innerHTML = '<div class="box-title">工作单元</div>';
+stage.appendChild(box);
+
+// 容器内的 3 个槽位（拆分节点里是实心 chip 的位置；聚合节点里是虚线空位）
+const slots = SLOT_LEFTS.map((lx) => {
+  const s = document.createElement('div');
+  s.className = 'slot';
+  s.style.left = lx + 'px';
+  s.style.top = SLOT_TOPS + 'px';
+  s.style.opacity = '0';
+  box.appendChild(s);
+  return s;
+});
+
+// 聚合节点的大盒子（同构，空）
+const aggBox = document.createElement('div');
+aggBox.className = 'box ghost';
+aggBox.style.left = (LANE.agg - BOX_W / 2) + 'px';
+aggBox.style.top = BOX_TOP + 'px';
+aggBox.innerHTML = '<div class="box-title">聚合（空位）</div>';
+const aggSlots = SLOT_LEFTS.map((lx) => {
+  const s = document.createElement('div');
+  s.className = 'slot';
+  s.style.left = lx + 'px';
+  s.style.top = SLOT_TOPS + 'px';
+  aggBox.appendChild(s);
+  return s;
+});
+stage.appendChild(aggBox);
+
+// 3 个小盒子
+const chips = ['W1', 'W2', 'W3'].map((name) => {
+  const c = document.createElement('div');
+  c.className = 'chip em';
+  c.textContent = name;
+  stage.appendChild(c);
+  return c;
+});
+
+/* ── 步骤 ─────────────────────────────────────────────── */
+function boxLeft(lane) { return LANE[lane] - BOX_W / 2; }
+function chipLeftInBox(lane, i) { return boxLeft(lane) + SLOT_LEFTS[i]; }
+function chipsInLane(lane) {
+  // 3 个 chip 横排在栏里（间距 6）
+  const w = 3 * 44 + 2 * 6;
+  const start = LANE[lane] - w / 2;
+  return [0, 1, 2].map((i) => start + i * (44 + 6));
+}
+
+const chipTopInBox = BOX_TOP + SLOT_TOPS;
+const chipTopLane = BOX_TOP + 10;
+
+const STEPS = [
+  {
+    label: '① 一个工作单元进入流程',
+    explain: '起点只有一个大盒子（工作单元），它本身就是一个可验收的产物。',
+    apply() {
+      box.style.left = boxLeft('entry') + 'px';
+      box.style.opacity = '1';
+      box.classList.remove('done');
+      slots.forEach((s) => { s.style.opacity = '0'; s.classList.remove('filled'); });
+      aggSlots.forEach((s) => s.classList.remove('filled'));
+      aggBox.classList.add('ghost');
+      aggBox.style.opacity = '0';
+      chips.forEach((c) => { c.className = 'chip em'; });
+    },
+  },
+  {
+    label: '② 拆分：大盒子移到拆分节点，内部展开成 3 个小盒子',
+    explain: '拆分是**包含**关系：大盒子还在，里面多了 3 个小盒子（子工作单元）。大盒子本身没有被消耗。',
+    apply() {
+      box.style.left = boxLeft('split') + 'px';
+      box.style.opacity = '1';
+      slots.forEach((s) => { s.style.opacity = '1'; s.classList.add('filled'); });
+      aggBox.style.opacity = '0';
+      chips.forEach((c) => { c.className = 'chip em'; });
+    },
+  },
+  {
+    label: '③ 3 个小盒子离开大盒子，进入开发节点',
+    explain: '小盒子向前流动；大盒子留在拆分节点（它是拆分的产物记录）。3 个单元各自独立推进。',
+    apply() {
+      box.style.left = boxLeft('split') + 'px';
+      box.style.opacity = '.45';
+      slots.forEach((s) => { s.style.opacity = '.35'; s.classList.remove('filled'); });
+      aggBox.style.opacity = '.5';
+      const xs = chipsInLane('dev');
+      chips.forEach((c, i) => {
+        c.className = 'chip';
+        c.style.left = xs[i] + 'px';
+        c.style.top = chipTopLane + 'px';
+      });
+    },
+  },
+  {
+    label: '④ 小盒子进入审核节点',
+    explain: '每个子单元在自己的节奏上前进（W1 可能先通过、W2 被打回、W3 还在排队——这里只画了并排前进）。',
+    apply() {
+      box.style.left = boxLeft('split') + 'px';
+      box.style.opacity = '.45';
+      slots.forEach((s) => { s.style.opacity = '.35'; });
+      aggBox.style.opacity = '.8';
+      const xs = chipsInLane('review');
+      chips.forEach((c, i) => {
+        c.className = 'chip';
+        c.style.left = xs[i] + 'px';
+        c.style.top = chipTopLane + 'px';
+      });
+    },
+  },
+  {
+    label: '⑤ 小盒子到达聚合节点，开始填补空位',
+    explain: '聚合节点预先是**同构的空盒子**（3 个虚线位），第一个小盒子先落位——还差 2 个。',
+    apply() {
+      box.style.left = boxLeft('split') + 'px';
+      box.style.opacity = '.35';
+      slots.forEach((s) => { s.style.opacity = '.3'; });
+      aggBox.style.opacity = '1';
+      aggBox.classList.remove('ghost');
+      chips.forEach((c, i) => {
+        if (i === 0) {
+          c.className = 'chip inbox';
+          c.style.left = chipLeftInBox('agg', 0) + 'px';
+          c.style.top = chipTopInBox + 'px';
+        } else {
+          c.className = 'chip';
+          c.style.left = chipsInLane('review')[i] + 'px';
+          c.style.top = chipTopLane + 'px';
+        }
+      });
+      aggSlots[0].classList.add('filled');
+    },
+  },
+  {
+    label: '⑥ 3 个空位全部填满',
+    explain: '小盒子逐个归位。填满 = 大盒子重新变完整——**不需要合并动作**，它本来就是同一个工作单元。',
+    apply() {
+      box.style.left = boxLeft('split') + 'px';
+      box.style.opacity = '.25';
+      slots.forEach((s) => { s.style.opacity = '.25'; });
+      aggBox.style.opacity = '1';
+      aggBox.classList.remove('ghost');
+      chips.forEach((c, i) => {
+        c.className = 'chip inbox';
+        c.style.left = chipLeftInBox('agg', i) + 'px';
+        c.style.top = chipTopInBox + 'px';
+      });
+      aggSlots.forEach((s) => s.classList.add('filled'));
+    },
+  },
+  {
+    label: '⑦ 填满后，整体继续向前',
+    explain: '聚合产物 = 原来那个大盒子（内部装着 3 个子单元），继续流向下一步（比如总审 / CI）。',
+    apply() {
+      box.style.left = boxLeft('split') + 'px';
+      box.style.opacity = '.2';
+      slots.forEach((s) => { s.style.opacity = '.2'; });
+      aggBox.style.opacity = '1';
+      aggBox.classList.add('done');
+      aggBox.classList.remove('ghost');
+      aggBox.style.left = (LANE.agg + 40 - BOX_W / 2) + 'px';
+      aggSlots.forEach((s) => s.classList.add('filled'));
+      chips.forEach((c, i) => {
+        c.className = 'chip inbox';
+        c.style.left = (LANE.agg + 40 - BOX_W / 2 + SLOT_LEFTS[i]) + 'px';
+        c.style.top = chipTopInBox + 'px';
+      });
+    },
+  },
+];
+
+let step = 0;
+function render() {
+  const s = STEPS[step];
+  document.getElementById('stepLabel').textContent = (step + 1) + ' / ' + STEPS.length + ' · ' + s.label;
+  document.getElementById('explain').innerHTML = s.explain;
+  document.getElementById('prev').disabled = step === 0;
+  document.getElementById('next').disabled = step === STEPS.length - 1;
+  s.apply();
+}
+
+document.getElementById('next').onclick = () => { if (step < STEPS.length - 1) { step += 1; render(); } };
+document.getElementById('prev').onclick = () => { if (step > 0) { step -= 1; render(); } };
+document.getElementById('reset').onclick = () => { step = 0; render(); };
+
+// hash 直达某一步（分享 / 截图）
+step = Math.min(STEPS.length - 1, Math.max(0, parseInt(location.hash.slice(1), 10) || 0));
+render();
+</script>
+</body>
+</html>
