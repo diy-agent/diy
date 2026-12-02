@@ -33,6 +33,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
     'session-per-bot': 'b7a92130843d37e4', /* 035-session-per-bot.ts */
     'session-storage': 'f68da89bcb555497', /* 024-session-storage.ts */
+    'task-project-required': 'ca495e1f4c00a247', /* 039-task-project-required.ts */
     'task-units-kind': 'e697d0ea1d3cfc9d', /* 018-task-units-kind.ts */
     'task-units-parent': '81bbcde0e6a6c803', /* 011-task-units-parent.ts */
     'tasks-pinned-at': '35ac03f301c8ebc9', /* 023-tasks-pinned-at.ts */

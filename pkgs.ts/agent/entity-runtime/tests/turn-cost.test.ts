@@ -6,13 +6,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { openStore } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 
 const ROOM = 'task-cost';
 
 describe('turn_settlements.cost', () => {
     it('saveSettlement 落金额，turnSettlements 原样读回', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-1',
@@ -28,7 +28,7 @@ describe('turn_settlements.cost', () => {
     });
 
     it('计价快照一起落：模型 / 价目 / 峰谷倍率都能读回来（解释旧账的依据）', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         const pricing = {
             providerId: 'deepseek',
             modelId: 'deepseek-v4-flash',
@@ -49,7 +49,7 @@ describe('turn_settlements.cost', () => {
     });
 
     it('没金额（模型无价目）⇒ 读回来是缺席，不是 0', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-1',
@@ -62,7 +62,7 @@ describe('turn_settlements.cost', () => {
     });
 
     it('同一轮重收（续跑后再收一次）后写的金额覆盖前一次', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         const base = { botId: 'bot-1', turnId: 'turn-1', turn: 1, endedAt: 1 };
         store.saveSettlement(ROOM, { ...base, cost: 0.1 });
         store.saveSettlement(ROOM, { ...base, cost: 0.2 });

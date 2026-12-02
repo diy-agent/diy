@@ -39,7 +39,7 @@ import {
     type SessionJournal,
 } from './session-journal';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
-import { PLACEHOLDER_MODEL_KEY, applyMigrations } from '@diy-agent/migration';
+import { PLACEHOLDER_MODEL_KEY, REHOUSE_PROJECT, applyMigrations } from '@diy-agent/migration';
 
 import { offloadExistingToolOutputs } from './offload-existing';
 import { removeRoomOutputs } from './output-store';
@@ -1147,14 +1147,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             workspace TEXT,
             created_at INTEGER NOT NULL
         );
-        -- 任务域（1:1 挂在 entities 上）。项目是**字段**不是父目录，所以不做外键
+        -- 任务域（1:1 挂在 entities 上）。项目**不是可选字段**（2026-12-02 改）：
+        -- 归属缺失以前会悄悄落成 NULL，侧栏只能拿「未归属」分组兜底显示 —— 那是把数据
+        -- 错误做成了常态。现在 NOT NULL + 外键一起上：没有项目就不成一个任务。
+        -- 老库的表约束靠 039-task-project-required 重建，这里管的是全新的库。
         CREATE TABLE IF NOT EXISTS tasks (
             id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
             number INTEGER NOT NULL UNIQUE,
             title TEXT NOT NULL,
             summary TEXT NOT NULL DEFAULT '',
             body TEXT NOT NULL DEFAULT '',
-            project_id TEXT,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             workspace TEXT,
             status TEXT NOT NULL DEFAULT 'open',
             closed_at INTEGER,
@@ -1602,12 +1605,23 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         a.pinnedAt === b.pinnedAt;
 
     const writeTask = (task: TaskInput): TaskRecord => {
+        // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
+        // 校验放在这条写入路径上，而不是 RPC —— 老库搬家 / 迁移回填 / seed / 测试脚本
+        // 全都走 writeTask；只放在 rooms.create 里就是只挡了 UI 那一条，其余照样能造出孤儿。
+        const projectId = task.projectId ?? '';
+        if (projectId === '') {
+            throw new Error(`任务「${task.title}」没有所属项目：projectId 必填（侧栏按它分组，缺了等于隐身）`);
+        }
+        if (db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(projectId) === undefined) {
+            throw new Error(`任务「${task.title}」的 projectId「${projectId}」不存在：不能挂在已删或不存在的项目下`);
+        }
         const previous = readTask(task.id);
         const createdAt = previous?.createdAt ?? task.createdAt ?? Date.now();
         const number = previous?.number ?? task.number ?? allocateTaskNumber();
 
         const draft: TaskRecord = {
             ...task,
+            projectId,
             number,
             createdAt,
             // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
@@ -1634,7 +1648,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 task.title,
                 task.summary,
                 task.body,
-                task.projectId ?? null,
+                projectId,
                 task.workspace ?? null,
                 task.status,
                 task.closedAt ?? null,
@@ -1665,6 +1679,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /**
+     * 收容项目（`proj:unsorted`）：只在老数据没有归属时临时落脚，不是日常兑底。
+     * 常量定义在 @diy-agent/migration —— 迁移 039 也用同一个 id，两处不能各拼一份。
+     */
+    const ensureRehouseProject = (): string => {
+        if (db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(REHOUSE_PROJECT.id) === undefined) {
+            writeProject({ id: REHOUSE_PROJECT.id, name: REHOUSE_PROJECT.name, workspace: null, createdAt: Date.now() });
+        }
+        return REHOUSE_PROJECT.id;
+    };
+
+    /**
      * 老库迁移：rooms（一个 data JSON 袋子）→ entities + tasks / projects。
      *
      * 幂等：逐行 upsert，编号沿用已有行；全部成功后才把 rooms 改名成备份表。
@@ -1674,28 +1699,58 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const rows = db.prepare('SELECT * FROM rooms ORDER BY created_at ASC, rowid ASC').all() as Array<
             Record<string, unknown>
         >;
-        for (const row of rows) {
-            const id = String(row['id']);
-            const type = String(row['type']);
-            const createdAt = Number(row['created_at']) || Date.now();
-            let data: Record<string, unknown> = {};
+        const dataOf = (row: Record<string, unknown>): Record<string, unknown> => {
             try {
                 const parsed: unknown = JSON.parse(String(row['data']));
-                if (typeof parsed === 'object' && parsed !== null) data = parsed as Record<string, unknown>;
+                if (typeof parsed === 'object' && parsed !== null) return parsed as Record<string, unknown>;
             } catch {
                 /* 坏 data 不该拦住整库迁移：当成空对象，至少保住身份与名字 */
             }
+            return {};
+        };
+
+        // 两趟而不是一趟：`writeTask` 现在要求 projectId 指向一个**已存在**的项目，
+        // 而老库按 created_at 排队时任务可能排在它的项目前面（历史数据没这个顺序保证）。
+        // 先把项目全部落地，再搬任务 —— 否则一次顺序不合就整库搬不动。
+        for (const row of rows) {
+            if (String(row['type']) !== 'project') continue;
+            const data = dataOf(row);
+            writeProject({
+                id: String(row['id']),
+                name: String(row['name']),
+                workspace: typeof data['dir'] === 'string' ? data['dir'] : null,
+                createdAt: Number(row['created_at']) || Date.now(),
+            });
+        }
+
+        for (const row of rows) {
+            const id = String(row['id']);
+            const type = String(row['type']);
+            if (type === 'project') continue; // 第一趟已经落地
+            const createdAt = Number(row['created_at']) || Date.now();
+            const data = dataOf(row);
             const text = (key: string): string => (typeof data[key] === 'string' ? (data[key] as string) : '');
             const legacyStatus: Record<string, string> = { todo: 'open', doing: 'open', done: 'closed' };
             const rawStatus = text('status').trim().toLowerCase();
 
             if (type === 'task') {
+                // 归属缺失 / 指向已删项目：老库搬家不能丢任务，也不能留空（留空正是要
+                // 消灭的状态）—— 先落到收容项目，逐条念出来，等人认领。
+                const declared = text('projectId');
+                const alive =
+                    declared !== '' &&
+                    db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(declared) !== undefined;
+                if (!alive && declared !== '') {
+                    console.error(
+                        `[migrate] 任务 ${id}「${String(row['name'])}」的 projectId「${declared}」不存在 → ${REHOUSE_PROJECT.name}`,
+                    );
+                }
                 writeTask({
                     id,
                     title: String(row['name']),
                     summary: text('desc'),
                     body: text('body'),
-                    projectId: text('projectId') || null,
+                    projectId: alive ? declared : ensureRehouseProject(),
                     workspace: text('dir') || null,
                     status: legacyStatus[rawStatus] ?? (rawStatus === '' ? 'open' : rawStatus),
                     closedAt: typeof data['closedAt'] === 'number' ? data['closedAt'] : null,
@@ -1703,13 +1758,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     createdAt,
                     // 历史任务没有「最后改动」概念：用创建时刻兜，别让迁移当天变成全员更新
                     updatedAt: createdAt,
-                });
-            } else if (type === 'project') {
-                writeProject({
-                    id,
-                    name: String(row['name']),
-                    workspace: text('dir') || null,
-                    createdAt,
                 });
             } else {
                 // 历史上有过其它类型：保住身份，不进任何域表

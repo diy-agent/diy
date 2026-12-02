@@ -64,6 +64,15 @@ const CHECKS: Check[] = [
         detail: 'tasks.project_id 指向不存在的项目',
     },
     {
+        // 2026-12-02：归属从「可缺省字段」改成硬约束。列已经 NOT NULL 了，这条对新建的库
+        // 永远返回 0；它挡的是**别的途径**弄出来的空值（手工建表 / 从旧备份恢复 / 绕过
+        // 建表语句写进来的行）—— 那种库不该静默启动。
+        id: 'task-without-project',
+        level: 'error',
+        sql: 'SELECT COUNT(*) AS n FROM tasks WHERE project_id IS NULL OR length(project_id) = 0',
+        detail: '任务没有所属项目（任务必须有归属：project_id NOT NULL，见 039-task-project-required）',
+    },
+    {
         id: 'orphan-task-units',
         level: 'error',
         sql: 'SELECT COUNT(*) AS n FROM task_units u LEFT JOIN tasks t ON t.id = u.task_id WHERE t.id IS NULL',

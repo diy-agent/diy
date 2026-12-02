@@ -14,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { checksumDrift, checksumOf, migrationPlan, migrationVersion, missingMigrations } from '@diy-agent/migration';
 
-import { openStore, type Store } from '../src/db';
+import { type Store } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 
 let dir = '';
 let file = '';
@@ -65,9 +66,15 @@ function legacyDb(): void {
 describe('rooms → entities + tasks / projects', () => {
     it('域字段落到真列；旧 id 原样保留', () => {
         legacyDb();
-        const store = openStore(file);
+        const store = openTestStore(file);
         try {
-            expect(store.listProjects()).toEqual([{ id: 'proj:x', name: 'x', workspace: '~/git/x', createdAt: 1_000 }]);
+            // 测试 helper 自带一个 proj:test，这里只认迁移搬过来的那个
+            expect(store.listProjects().find((item) => item.id === 'proj:x')).toEqual({
+                id: 'proj:x',
+                name: 'x',
+                workspace: '~/git/x',
+                createdAt: 1_000,
+            });
 
             const [a, b] = store.listTasks();
             expect(a).toMatchObject({
@@ -97,11 +104,11 @@ describe('rooms → entities + tasks / projects', () => {
 
     it('编号按创建顺序补 1..N；再开一次不重号', () => {
         legacyDb();
-        const first = openStore(file);
+        const first = openTestStore(file);
         expect(first.listTasks().map((task) => task.number)).toEqual([1, 2]);
         first.db.close();
 
-        const again = openStore(file);
+        const again = openTestStore(file);
         try {
             expect(again.listTasks().map((task) => task.number)).toEqual([1, 2]);
             // 新任务接着往后排，不回收
@@ -113,7 +120,7 @@ describe('rooms → entities + tasks / projects', () => {
 
     it('rooms 改名留档（不删数据），迁移完成的库再开也不重复搬', () => {
         legacyDb();
-        const store = openStore(file);
+        const store = openTestStore(file);
         const tables = (
             store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{
                 name: string;
@@ -135,7 +142,7 @@ describe('rooms → entities + tasks / projects', () => {
         db.prepare('INSERT INTO rooms VALUES (?,?,?,?,?,?)').run('task-bad', 'task', '坏数据', '{不是 json', 'm', 0);
         db.close();
 
-        const store = openStore(file);
+        const store = openTestStore(file);
         try {
             expect(store.taskOf('task-bad')).toMatchObject({ title: '坏数据', status: 'open', workspace: null });
         } finally {
@@ -176,7 +183,7 @@ describe('rooms → entities + tasks / projects', () => {
         );
         db.close();
 
-        const store = openStore(file);
+        const store = openTestStore(file);
         try {
             // 单行组：id / 名字原样，类型取归属容器的类型（task-a 是任务 → task），
             // persona 落进 instructions，model_key 落成角色自己的模型
@@ -271,7 +278,7 @@ describe('rooms → entities + tasks / projects', () => {
         }
         db.close();
 
-        const store = openStore(file);
+        const store = openTestStore(file);
         try {
             const roles = store.listBotProfiles();
             expect(roles).toHaveLength(1);
@@ -311,7 +318,7 @@ describe('占位模型键 none@none/none', () => {
     // 当年拿它表示「没配模型」，却被写进了库：界面上会拼成「none · none@none」看着像配好了，
     // 发出去必失败。房间级 model_key 已退役（2026-11-27），现在只清角色级的存量。
     it('角色级存量行被清成 null', () => {
-        const first = openStore(file);
+        const first = openTestStore(file);
         first.upsertBotProfile({
             id: 'bot-x',
             type: 'project',
@@ -325,7 +332,7 @@ describe('占位模型键 none@none/none', () => {
         });
         first.db.close();
 
-        const second = openStore(file);
+        const second = openTestStore(file);
         try {
             const row = second.db.prepare("SELECT model_key FROM bot_profiles WHERE id = 'bot-x'").get() as {
                 model_key: string | null;
@@ -343,7 +350,7 @@ function input(id: string) {
         title: id,
         summary: '',
         body: '',
-        projectId: null,
+        projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',
         closedAt: null,
@@ -365,7 +372,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
     // 于是已迁完的库每次启动都落回迁移页，而点「开始迁移」又被 run() 跳过（已记账不重跑）→ 真卡死。
     // 现在的契约：版本表说「跑过没有」，done() 只说「数据长得像不像」。
     it('已记账的迁移即使 done() 为 false，也不算待迁移', () => {
-        const first = openStore(file);
+        const first = openTestStore(file);
         first.db.close();
 
         // 造一条「已记账、但数据体检不过」的状态：把 bot_profiles 改名，
@@ -385,7 +392,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
     });
 
     it('库里多出来的记账（跑过别的分支）算 unknown，不算 applied、也不拦启动', () => {
-        const first = openStore(file);
+        const first = openTestStore(file);
         first.db.close();
 
         const raw = new DatabaseSync(file);
@@ -404,7 +411,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
 
 describe('迁移指纹（Flyway 式 checksum）', () => {
     it('记账时写入当前文件指纹；库里的指纹被改过 → drift 报出来', () => {
-        const store = openStore(file);
+        const store = openTestStore(file);
         try {
             const row = store.db.prepare("SELECT checksum FROM schema_migrations WHERE id = 'create-tables'").get() as {
                 checksum: string | null;
