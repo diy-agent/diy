@@ -23,12 +23,23 @@ export function botIdentitiesOf(store: Store): Bot[] {
         const profile = byProfile.get(bot.profileId);
         if (profile === undefined) continue;
         const identity = botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId);
-        // 工作流步骤 bot（2026-12-02 用户：「botname 应该和节点名同步，而不是都叫任务助手」）：
-        // 它的 domain 是 `<runId>:<stepId>`，名字取步骤名，颜色沿用出生模板。
+        // 工作流步骤 bot（2026-12-02 用户：「botname 应该和节点名同步，而不是都叫任务助手」——
+        // 而且**上下文也要一致**，否则模型会自称任务助手、把别人喊成任务助手）：
+        // 它的 domain 是 `<runId>:<stepId>`，名字取步骤名；人格换成「这一步的职责」，
+        // 不再沿用任务那个「任务视角：…」的 persona。
         if (bot.domainType === 'workflow-step') {
-            const step = (bot.domainId ?? '').split(':').slice(1).join(':');
-            if (step !== '') {
-                identities.push({ ...identity, name: step });
+            const [runId = '', stepId = ''] = (bot.domainId ?? '').split(':');
+            if (stepId !== '') {
+                const run = store.workflowRunOf(runId);
+                const step = run?.steps.find((item) => item.id === stepId);
+                const duty = step?.instruction.trim() ?? '';
+                identities.push({
+                    ...identity,
+                    name: stepId,
+                    persona:
+                        `你是工作流运行 ${runId} 里的第 ${stepId} 步，只负责这一步。` +
+                        (duty === '' ? '' : `\n本步职责：${duty}`),
+                });
                 continue;
             }
         }

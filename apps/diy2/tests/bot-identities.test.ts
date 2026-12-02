@@ -40,3 +40,46 @@ describe('房间身份表', () => {
         });
     });
 });
+
+describe('工作流步骤 bot 的身份（2026-12-02）', () => {
+    it('名字 = 节点名，人格 = 这一步的职责（不沿用任务的 persona）', () => {
+        const store = openStore(':memory:');
+        store.upsertBotProfile({
+            id: 'bot-profile-task',
+            type: 'task',
+            name: '任务助手',
+            color: '#abcdef',
+            instructions: '任务视角',
+            modelKey: null,
+            reasoningEffort: null,
+            createdAt: 0,
+            updatedAt: 0,
+        });
+        store.ensureBot('task', 'task-demo');
+
+        const runId = 'wf-demo';
+        const steps = [
+            { id: 'plan', instruction: '把目标拆成单元', kind: 'plan' as const, scope: 'run' as const },
+            { id: 'dev', instruction: '读文档写摘要', kind: 'exec' as const, scope: 'unit' as const },
+        ];
+        store.ensureWorkflowStepBots({ taskId: 'task-demo', runId, steps });
+        store.saveWorkflowRun({
+            id: runId,
+            taskId: 'task-demo',
+            speech: '给三个文档写摘要',
+            templateId: 'unit-split',
+            steps,
+            stepBots: { plan: `bot-${runId}-plan`, dev: `bot-${runId}-dev` },
+            cursor: 'plan',
+            roomId: 'room-demo',
+        });
+
+        const bots = botIdentitiesOf(store);
+        const dev = bots.find((bot) => bot.id === `bot-${runId}-dev`);
+        expect(dev?.name).toBe('dev');
+        expect(dev?.persona).toContain('dev 步');
+        expect(dev?.persona).toContain('读文档写摘要');
+        // 任务那个 bot 不受影响（仍叫任务助手）
+        expect(bots.find((bot) => bot.id === 'bot-task-demo')?.name).toBe('任务助手');
+    });
+});
