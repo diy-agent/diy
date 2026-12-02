@@ -70,7 +70,7 @@ const DEMO_UNITS: readonly DemoUnit[] = [
 /* ── 坐标（画布坐标，单位 px，**固定 1:1 不缩放**）────────────────────────
    2026-12-02 用户定：不是图形编辑器 —— 不要自动缩放/放大按钮，只要左右拖动。
    2026-12-02 用户定：**单元占满栏宽、纵向排列**（高度可伸缩，栏宽受限）。
-   5 个栏：宽 264、间距 24 → x = 0 / 288 / 576 / 864 / 1152（总宽 1392）
+   5 个栏：宽 264、间距 8 → x = 0 / 272 / 544 / 816 / 1088（总宽 1352）
    单元：宽 256（栏宽 - 8），高 56
    容器（拆分/聚合）：栏内偏 4，宽 256、高 208；内部 3 个单元位纵向：y = 36 / 96 / 156
    开发/审核栏：执行位 y=72；排队位 y=136 / 200                          */
@@ -85,9 +85,11 @@ const LANES = [
 
 const CHIP_W = 256;
 const CHIP_H = 56;
+/** 画布总尺寸（固定 1:1；比视口宽时由外层容器出横向滚动条） */
+const CANVAS_W = LANE_W * LANES.length + 8 * (LANES.length - 1);
 
 function laneX(index: number): number {
-    return index * (LANE_W + 24);
+    return index * (LANE_W + 8);
 }
 
 function boxPos(index: number): { x: number; y: number } {
@@ -241,6 +243,12 @@ export function WorkflowPage(): React.JSX.Element {
     const address = useAddress();
     return (
         <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4">
+            <style>{`
+                .wf-scroll::-webkit-scrollbar { height: 12px; }
+                .wf-scroll::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 0.28); border-radius: 999px; }
+                .wf-scroll::-webkit-scrollbar-thumb:hover { background: oklch(1 0 0 / 0.42); }
+                .wf-scroll::-webkit-scrollbar-track { background: oklch(1 0 0 / 0.06); }
+            `}</style>
             {/* 顶部：标题 + 状态 + 动作 */}
             <div className="flex shrink-0 items-center gap-3">
                 <div className="min-w-0">
@@ -261,7 +269,8 @@ export function WorkflowPage(): React.JSX.Element {
             </div>
 
             {/* 盒流主区（React Flow） */}
-            <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-card">
+            <div className="wf-scroll min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card">
+                <div className="h-full" style={{ width: CANVAS_W }}>
                 <ReactFlow
                     className="h-full w-full"
                     nodes={NODES}
@@ -274,7 +283,7 @@ export function WorkflowPage(): React.JSX.Element {
                     zoomOnScroll={false}
                     zoomOnPinch={false}
                     zoomOnDoubleClick={false}
-                    panOnDrag
+                    panOnDrag={false}
                     proOptions={{ hideAttribution: true }}
                     nodesDraggable={false}
                     nodesConnectable={false}
@@ -282,6 +291,7 @@ export function WorkflowPage(): React.JSX.Element {
                 >
                     <Background gap={16} size={1} />
                 </ReactFlow>
+                </div>
             </div>
 
         </div>
