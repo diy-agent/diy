@@ -24,6 +24,17 @@ export interface WorkflowStep {
     readonly id: string;
     /** 这一步的指令（会进 bot 的提示词）；空串不合法 */
     readonly instruction: string;
+    /**
+     * 执行范围（2026-12-02 单元级工作流）：
+     *   · `run`  —— 整次运行执行一次（缺省；现有 dev-review 就是这种）
+     *   · `unit` —— 对每个工作单元各执行一次（dev / review）
+     */
+    readonly scope?: 'run' | 'unit';
+    /**
+     * 节点类型：`plan` = 产出 WorkSet（唯一能创建单元的角色）；
+     * 缺省 `exec`（普通执行）。`hold` / `action` 留给审批与外部动作。
+     */
+    readonly kind?: 'plan' | 'exec' | 'hold' | 'action';
 }
 
 /** 实例状态。`paused` 目前只在「人叫停」时出现（打回不设上限，所以不会被轮次逼停） */
@@ -124,7 +135,12 @@ export function parseSteps(value: unknown, path = 'steps'): WorkflowStep[] {
         if (seen.has(id)) throw new Error(`${path} 里步骤 id 重复：${id}（步骤名 = bot 名，必须唯一）`);
         seen.add(id);
         if (instruction === '') throw new Error(`${path}[${String(i)}].instruction 不能为空（这一步要干什么）`);
-        return { id, instruction };
+        const scope = item.scope === 'unit' || item.scope === 'run' ? item.scope : undefined;
+        const kind =
+            item.kind === 'plan' || item.kind === 'exec' || item.kind === 'hold' || item.kind === 'action'
+                ? item.kind
+                : undefined;
+        return { id, instruction, ...(scope === undefined ? {} : { scope }), ...(kind === undefined ? {} : { kind }) };
     });
 }
 
@@ -212,11 +228,50 @@ export const BUILTIN_TEMPLATE: { id: string; name: string; steps: WorkflowStep[]
     ],
 };
 
+/**
+ * 单元级模板「拆分 → 逐单元开发 → 逐单元评审 → 汇总」（2026-12-02）。
+ *
+ * 与 dev-review 的差别：plan 先把目标拆成 2~4 个单元（WorkSet），dev/review 的 scope=unit
+ * （每个单元各执行一次），agg 是 run 级汇总（之后接人审）。
+ */
+export const BUILTIN_UNIT_TEMPLATE: { id: string; name: string; steps: WorkflowStep[] } = {
+    id: 'unit-split',
+    name: '拆分开发（单元级）',
+    steps: [
+        {
+            id: 'plan',
+            kind: 'plan',
+            scope: 'run',
+            instruction:
+                '把目标拆成 2~4 个**可独立验收**的工作单元（每单元一句话标题 + 一句指令）。' +
+                '完成后调用 submit_units 工具提交（id: w1/w2/...，title、instruction 都要填）。',
+        },
+        {
+            id: 'dev',
+            scope: 'unit',
+            instruction: '实现你负责的这个工作单元。完成后调用 submit_step_result（verdict=pass）。',
+        },
+        {
+            id: 'review',
+            scope: 'unit',
+            instruction: '评审这个工作单元的实现。通过写 submit_step_result(verdict=pass)，否则 reject 并写清原因。',
+        },
+        {
+            id: 'agg',
+            scope: 'run',
+            instruction: '汇总所有单元的结果（各自做了什么、有没有打回），写一份结论。',
+        },
+    ],
+};
+
 /** 幂等插内置模板（已有同 id 就不动 —— 用户可以改它，不该被重启盖回去） */
 export function seedBuiltinTemplate(db: DbLike): void {
     db.prepare(
         'INSERT OR IGNORE INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?,?,?,1,?)',
     ).run(BUILTIN_TEMPLATE.id, BUILTIN_TEMPLATE.name, JSON.stringify(BUILTIN_TEMPLATE.steps), Date.now());
+    db.prepare(
+        'INSERT OR IGNORE INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?,?,?,1,?)',
+    ).run(BUILTIN_UNIT_TEMPLATE.id, BUILTIN_UNIT_TEMPLATE.name, JSON.stringify(BUILTIN_UNIT_TEMPLATE.steps), Date.now());
 }
 
 export function listTemplates(db: DbLike): WorkflowTemplate[] {
@@ -461,13 +516,23 @@ export function buildStepPrompt(input: {
         for (const reason of rejected) parts.push(`- ${reason}`);
         parts.push('先逐条修完，再写结论。');
     }
-    parts.push(
-        '',
-        '**完成这一步时，必须调用 `submit_step_result` 工具**（这是唯一合法的结束方式，不要用正文写结论）：',
-        '  · verdict=pass：这一步做完了，交给下一步；',
-        '  · verdict=reject：没通过，打回上一步（reason 必须写清哪里不对）。',
-        '没有调用这个工具 = 这一轮不算完成，工作流会停下等人。',
-    );
+    if (step.kind === 'plan') {
+        parts.push(
+            '',
+            '**完成这一步时，必须调用 `submit_units` 工具**提交拆分结果（这是唯一合法的结束方式）：',
+            '  · units：2~4 个工作单元，每个要有 id（w1/w2…）、title、instruction；',
+            '  · 每个单元要能独立验收（下一步会逐个执行 + 评审）。',
+            '没有调用这个工具 = 这一轮不算完成，工作流会停下等人。',
+        );
+    } else {
+        parts.push(
+            '',
+            '**完成这一步时，必须调用 `submit_step_result` 工具**（这是唯一合法的结束方式，不要用正文写结论）：',
+            '  · verdict=pass：这一步做完了，交给下一步；',
+            '  · verdict=reject：没通过，打回上一步（reason 必须写清哪里不对）。',
+            '没有调用这个工具 = 这一轮不算完成，工作流会停下等人。',
+        );
+    }
     return parts.join('\n');
 }
 

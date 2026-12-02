@@ -401,6 +401,13 @@ function actorOf(spec: Room): RoomActor {
                         console.error(`[workflow] 结构化结局处理失败：${error instanceof Error ? error.message : String(error)}`);
                     });
             },
+            stepUnits: (input) => {
+                void workflowOf()
+                    .onUnitsReport(input)
+                    .catch((error: unknown) => {
+                        console.error(`[workflow] 单元列表处理失败：${error instanceof Error ? error.message : String(error)}`);
+                    });
+            },
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂

@@ -11,6 +11,7 @@ export const DIR_SUGGESTIONS = ['~/git/diy/diy', '~/git/diy/diy-research', '~/gi
 export function roomTypeLabel(type: string): string {
     if (type === 'project') return '项目';
     if (type === 'task') return '任务';
+    if (type === 'workflow') return '工作流';
     return type;
 }
 
@@ -92,6 +93,48 @@ export function taskNumberOf(room: Room): number | undefined {
     if (room.type !== 'task') return undefined;
     const raw = room.data['number'];
     return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+}
+
+/**
+ * 工作流实例状态（`room.data.status`）的说法。
+ *
+ * 落库的是英文短词（`running` / `paused` / `done` / `aborted`，真源是 `workflow_runs.status`），
+ * 中文只在显示这一层出现 —— 与任务状态（`TASK_STATUSES.label`）同一个分工。
+ */
+export const WORKFLOW_STATUS_LABELS: Record<string, string> = {
+    running: '运行中',
+    paused: '已暂停',
+    done: '已完成',
+    aborted: '已中止',
+};
+
+/** 工作流实例的状态文字；不是工作流、或状态是没见过的值 → undefined（界面不瞎猜） */
+export function workflowStatusLabel(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const raw = room.data['status'];
+    return typeof raw === 'string' ? WORKFLOW_STATUS_LABELS[raw] : undefined;
+}
+
+/** 工作流当前跑到哪一步（`data.cursor`）；还没开始 / 不是工作流 → undefined */
+export function workflowCursorOf(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const raw = room.data['cursor'];
+    return typeof raw === 'string' && raw !== '' ? raw : undefined;
+}
+
+/**
+ * 一个任务下挂的工作流 room（`data.taskId` 指向它的任务），**新的在前**。
+ *
+ * 为什么挂在任务下面而不是当独立容器平铺：工作流是「这件事的一次跑法」，不是与任务并列的
+ * 另一件事（2026-12-01 用户口径：步骤即 bot、实例绑目标）。侧栏树里它就该是任务的子节点，
+ * 否则一个任务跑三次就有三行同名 room 散在外面，认不出谁是谁的。
+ *
+ * 顺序取「列表里的倒序」：`rooms.list` 按 `started_at` 升序给（`listRooms`），倒过来正好最新一次
+ * 在最上面 —— 人打开侧栏要看的是正在跑的那次。
+ */
+export function workflowRunsOf(task: Room, rooms: Room[]): Room[] {
+    if (task.type !== 'task') return [];
+    return rooms.filter((room) => room.type === 'workflow' && room.data['taskId'] === task.id).reverse();
 }
 
 /**

@@ -14,11 +14,78 @@ import type { Room, RoomActor, RoomMember, Store } from '@diy-agent/entity-runti
 import {
     buildStepPrompt,
     goalFactsOf,
+    listStepRuns,
     runPosition,
+    saveStepRun,
     startRun,
     submitStepResult,
     type StepAction,
+    type StepRun,
+    type WorkflowRun,
+    type WorkflowStep,
+    type WorkUnit,
 } from '@diy-agent/entity-runtime';
+
+/** buildUnitPrompt 需要的最小 store 面（goalFactsOf 只读 task/units） */
+type WorkflowDepsStore = Parameters<typeof goalFactsOf>[0];
+
+/**
+ * 单元级调度推导（2026-12-02）：下一个该执行的「(单元, 节点)」，或 done / 等。
+ *
+ * 顺序是**串行**的：unit1.dev → unit1.review → unit2.dev → …（用户：先不管并行）。
+ * - 某单元某节点没有执行记录 → 如果前一个节点已通过，就轮到它；
+ * - 有 running / queued → 等（null）；
+ * - 有 failed → 卡住（null，人来看）；
+ * - verdict=reject → 该单元回第一个 unit 级节点（控制流，不是失败）。
+ */
+function nextUnitAction(
+    units: readonly WorkUnit[],
+    unitNodes: readonly WorkflowStep[],
+    stepRuns: readonly StepRun[],
+): { kind: 'run'; unitId: string; nodeId: string } | { kind: 'done' } | null {
+    for (const unit of units) {
+        let prevPassed = true;
+        for (const node of unitNodes) {
+            const latest = [...stepRuns]
+                .filter((stepRun) => stepRun.unitId === unit.id && stepRun.nodeId === node.id)
+                .at(-1);
+            if (latest === undefined) {
+                return prevPassed ? { kind: 'run', unitId: unit.id, nodeId: node.id } : null;
+            }
+            if (latest.status === 'running' || latest.status === 'queued') return null;
+            if (latest.status === 'failed') return null;
+            const verdict = (latest.output?.value as { verdict?: string } | undefined)?.verdict;
+            if (verdict === 'reject') {
+                const first = unitNodes[0];
+                if (first === undefined) return null;
+                return { kind: 'run', unitId: unit.id, nodeId: first.id };
+            }
+            prevPassed = true;
+        }
+    }
+    return { kind: 'done' };
+}
+
+/** 单元级/汇总节点的提示词（带单元信息；run 级 tail 节点传 undefined） */
+function buildUnitPrompt(
+    store: WorkflowDepsStore,
+    run: WorkflowRun,
+    step: WorkflowStep,
+    unit: WorkUnit | undefined,
+): string {
+    const goal = goalFactsOf(store, run.taskId, run.goalId);
+    const lines: string[] = [`目标：${goal.title}`, `验收口径：${goal.accept.trim() === '' ? '（没写）' : goal.accept}`];
+    if (goal.needs.length > 0) {
+        lines.push('', '这个目标下的需求：');
+        for (const need of goal.needs) lines.push(`- ${need.title}`);
+    }
+    if (unit !== undefined) {
+        lines.push('', `你负责的单元：${unit.id} ${unit.title}`, `单元指令：${unit.instruction}`);
+    }
+    lines.push('', `本步指令：${step.instruction}`);
+    lines.push('', '**完成后必须调用 submit_step_result 工具**（verdict=pass/reject + reason）；不调用 = 这一步不算完成。');
+    return lines.join('\n');
+}
 
 /** 宿主给 workflow 的最小依赖（都来自 app.ts 的现成能力） */
 export interface WorkflowHostDeps {
@@ -161,6 +228,88 @@ export function workflowHost(deps: WorkflowHostDeps) {
          * 不依赖调用方传正文，避免「事件和正文对不上」这种时序坑。
          */
         /**
+         * plan 节点的结局：拆分出的工作单元列表（`submit_units` 工具）。
+         *
+         * 写完 work_set（sealed）后立刻开始逐单元执行：第一个 unit 的第一个 unit 级节点。
+         */
+        async onUnitsReport(input: {
+            roomId: string;
+            units: { id: string; title: string; instruction: string }[];
+        }): Promise<void> {
+            const run = store.workflowRunByRoom(input.roomId);
+            if (run === undefined || run.status !== 'running') return;
+            const stepId = run.cursor;
+            const step = stepId === null ? undefined : run.steps.find((item) => item.id === stepId);
+            if (step === undefined || step.kind !== 'plan') return;
+
+            const saved = store.saveWorkflowRun({
+                id: run.id,
+                taskId: run.taskId,
+                goalId: run.goalId,
+                templateId: run.templateId,
+                steps: run.steps,
+                stepBots: run.stepBots,
+                cursor: run.cursor,
+                round: run.round,
+                status: run.status,
+                roomId: run.roomId,
+                workSet: { status: 'sealed', items: input.units },
+                startedAt: run.startedAt,
+                updatedAt: Date.now(),
+            });
+            await deps.saySystem(
+                input.roomId,
+                `已拆分出 ${String(input.units.length)} 个工作单元：${input.units.map((unit) => unit.title).join(' / ')}`,
+            );
+            await this.tick(saved.id);
+        },
+
+        /**
+         * 单元级调度（2026-12-02）：一次只推进一步（串行队列，库里用「running」判据拦重复）。
+         *
+         * 顺序：unit1.dev → unit1.review → unit2.dev → … → 全部通过 → run 级 tail 节点。
+         * 打回：该单元回到第一个 unit 级节点（reject 是控制流，不是失败）。
+         */
+        async tick(runId: string): Promise<void> {
+            const run = store.workflowRunOf(runId);
+            if (run === undefined || run.status !== 'running' || run.workSet === null) return;
+            if (run.roomId === null) return;
+            const unitNodes = run.steps.filter((step) => step.scope === 'unit');
+            if (unitNodes.length === 0) return;
+            const stepRuns = listStepRuns(store.db, run.id);
+            const next = nextUnitAction(run.workSet.items, unitNodes, stepRuns);
+            if (next === null) return;
+
+            if (next.kind === 'done') {
+                // 单元全部完成 → 跑剩下的 run 级节点（汇总等），交给旧路径
+                const tail = run.steps.filter((step) => step.scope !== 'unit' && step.kind !== 'plan');
+                const first = tail[0];
+                if (first === undefined) {
+                    await deps.saySystem(run.roomId, '工作流完成：所有单元都过了。');
+                    return;
+                }
+                const botId = run.stepBots[first.id];
+                if (botId === undefined) return;
+                await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, first, undefined));
+                return;
+            }
+
+            const unit = run.workSet.items.find((item) => item.id === next.unitId);
+            const node = unitNodes.find((item) => item.id === next.nodeId);
+            const botId = node === undefined ? undefined : run.stepBots[node.id];
+            if (unit === undefined || node === undefined || botId === undefined) return;
+
+            saveStepRun(store.db, {
+                id: `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`,
+                runId: run.id,
+                nodeId: node.id,
+                unitId: unit.id,
+                status: 'running',
+            });
+            await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, unit));
+        },
+
+        /**
          * 一步的结构化结局（`submit_step_result` 工具的调用）—— 引擎的唯一推进入口。
          *
          * 2026-12-01 用户裁决：一步的结局是**工具参数**，不是正文里的一句话。
@@ -174,6 +323,26 @@ export function workflowHost(deps: WorkflowHostDeps) {
         }): Promise<void> {
             const run = store.workflowRunByRoom(input.roomId);
             if (run === undefined || run.status !== 'running') return;
+
+            // 单元级：把该 bot 当前 running 的 stepRun 收尾（写 output），然后推下一步
+            if (run.workSet !== null) {
+                const running = [...listStepRuns(store.db, run.id)]
+                    .reverse()
+                    .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
+                if (running === undefined) return;
+                saveStepRun(store.db, {
+                    id: running.id,
+                    runId: running.runId,
+                    nodeId: running.nodeId,
+                    unitId: running.unitId,
+                    status: 'done',
+                    attempts: running.attempts,
+                    output: { value: { verdict: input.verdict, reason: input.reason } },
+                });
+                await this.tick(run.id);
+                return;
+            }
+
             const stepId = run.cursor;
             if (stepId === null) return;
             if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot：不算数
@@ -215,6 +384,13 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const stepId = run.cursor;
             if (stepId === null) return;
             if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot（例如人插话触发的轮）
+
+            // plan 节点：它的出口是 `submit_units`（onUnitsReport 已推进 tick），
+            // 不走 submit_step_result 那条路 —— 这一轮的 turn.end 不该被当成「没交结论」。
+            if (run.workSet !== null) {
+                const step = run.steps.find((item) => item.id === stepId);
+                if (step?.kind === 'plan') return;
+            }
 
             // 这一轮已经用 `submit_step_result` 交了结局 → 引擎已推进，这里不再看正文
             if (reported.get(input.roomId) === input.botId) {
