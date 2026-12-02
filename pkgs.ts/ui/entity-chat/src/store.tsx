@@ -22,6 +22,7 @@ import {
     formatAddress,
     isCanonicalPath,
     knownPage,
+    ENTITY_PAGES,
     entityAddressOf,
     parseAddress,
     pickAddress,
@@ -763,7 +764,12 @@ function isKnown(address: NavAddress, rooms: Room[]): boolean {
     // `/task/xxx` 会被当成坏地址、落到空态）
     if (rooms.length === 0) return true;
     // 实体页（task / project / workflow）：要能在房间列表里反查到容器
-    if (address.page !== DEFAULT_PAGE) return roomOfEntityAddress(address, rooms) !== undefined;
+    if ((ENTITY_PAGES as readonly string[]).includes(address.page)) {
+        return roomOfEntityAddress(address, rooms) !== undefined;
+    }
+    // 其余是**工具页**（settings / status / usage …）：注册过就合法 —— 它们不对应任何房间，
+    // 拿「反查房间」去判会把标题栏的配置 / 花费 / 所有房间全判成坏地址、点了没反应（2026-12-02 实测）
+    if (address.page !== DEFAULT_PAGE) return true;
     return rooms.some((room) => room.id === address.id);
 }
 

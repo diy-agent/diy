@@ -21,6 +21,7 @@ import {
     Sidebar,
     navigate,
     roomTitle,
+    entityAddressOf,
     useAddress,
     useLoaded,
     useModelSetup,
@@ -246,6 +247,7 @@ function Host() {
                 nav: { open, onToggle: toggle },
                 settings: { on: isSettings },
                 backToRoomId: backTo?.id,
+                ...(backTo === undefined ? {} : { backToAddress: entityAddressOf(backTo) }),
                 status: { on: isStatus },
                 usage: { on: isUsage },
                 onOpenJobs: () => {

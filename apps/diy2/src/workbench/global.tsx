@@ -15,7 +15,7 @@
 // 两个数字口径不同（房间里的轮次 vs 实例级进程），合并成一个数之后「为什么亮」说不清，
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
-import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate, roomAddressOf } from '@diy-agent/entity-chat';
+import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate } from '@diy-agent/entity-chat';
 import { CircleDollarSign, LayoutList, Menu, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
@@ -53,13 +53,15 @@ export interface GlobalChrome {
      * 另外两颗按下去只能进、回不去，用户得自己找房间（2026-11-30 用户裁）。
      */
     backToRoomId?: string | undefined;
+    /** 「回到刚才那间房」的目标地址（实体地址：/task /project /workflow —— room 不对外暴露 URL） */
+    backToAddress?: NavAddress | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
 }
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { nav, settings, status, usage, backToRoomId, onOpenJobs } = input;
+    const { nav, settings, status, usage, backToRoomId, backToAddress, onOpenJobs } = input;
 
     /**
      * 「整页」按钮的共同行为：没在这一页 → 进去；已经在这一页 → 回到进来之前那间房。
@@ -71,7 +73,7 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
             navigate(target);
             return;
         }
-        if (backToRoomId !== undefined) navigate(roomAddressOf({ id: backToRoomId }));
+        if (backToAddress !== undefined) navigate(backToAddress);
     };
     return [
         {
