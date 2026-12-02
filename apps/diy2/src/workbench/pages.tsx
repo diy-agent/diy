@@ -41,6 +41,8 @@ import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf }
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
+import { WORKFLOW_PAGE } from './workflow';
+import { WorkflowPage } from './WorkflowPage';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
 //
@@ -145,6 +147,18 @@ export const usagePage = definePage({
     type: USAGE_PAGE,
     title: '用量花费',
     center: area('usage', { slot: 'center', title: '用量花费', size: 'fr', min: 480 }),
+});
+
+/**
+ * 「工作流」页（2026-12-02）：独立路由 `/workflow/:id`，盒流形态。
+ *
+ * 用户定的方向：不塞进任务房 —— 工作流有自己的页面（可寻址、可刷新、可开第二个），
+ * 任务房只留入口。单区域页：主内容就是盒流 + 单元列表 + 执行记录。
+ */
+export const workflowPage = definePage({
+    type: WORKFLOW_PAGE,
+    title: '工作流',
+    center: area('workflow', { slot: 'center', title: '工作流', size: 'fr', min: 640 }),
 });
 
 /**
@@ -507,6 +521,12 @@ export const wbViews = [
             generic: { area: 'detail' },
         },
         render: () => <DetailArea />,
+    }),
+    defineView({
+        id: 'workflow',
+        title: '工作流',
+        placement: { workflow: { area: 'workflow' } },
+        render: () => <WorkflowPage />,
     }),
     defineView({
         id: 'chat',
