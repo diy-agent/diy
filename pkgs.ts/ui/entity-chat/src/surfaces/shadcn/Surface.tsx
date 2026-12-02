@@ -23,6 +23,7 @@ import {
     Send,
     Square,
     Terminal as TerminalIcon,
+    Workflow as WorkflowIcon,
     X as XIcon,
 } from 'lucide-react';
 import * as React from 'react';
@@ -1013,6 +1014,7 @@ function Composer({
                     工具条原先在框外单独一行，现在回到框内 —— 这也是用户 2026-11-24 的原话。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
                         {extras}
+                        <WorkflowStartMenu roomId={roomId} />
                         {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
                         <input
@@ -1064,7 +1066,113 @@ function Composer({
 }
 
 /**
- * 「▶ 跑工作流」入口（2026-12-01）：只在任务房里出现，且账本里至少一个目标。
+ * 输入框里的「启动工作流」（2026-12-02）。
+ *
+ * 用户定的入口位置：**就在输入窗口**，不再在房间顶部挂一条横幅。
+ * 按钮 → 弹出模板选择器（`workflow.templates`）→ 选中即启动（绑定任务账本的第一个顶层目标），
+ * 然后跳到 `/workflow/<runId>` 看盒流进度。
+ *
+ * 只在任务房出现：工作流绑的是 goal，项目房 / 工作流房没有这个锚点。
+ */
+function WorkflowStartMenu({ roomId }: { roomId: string }): React.JSX.Element | null {
+    const rooms = useRooms();
+    const room = rooms.find((item) => item.id === roomId);
+    const [open, setOpen] = React.useState(false);
+    const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
+    const [goal, setGoal] = React.useState<{ id: string; title: string } | null>(null);
+    const [busy, setBusy] = React.useState(false);
+    const [note, setNote] = React.useState('');
+    const [error, setError] = React.useState('');
+
+    const isTask = room?.type === 'task';
+
+    React.useEffect(() => {
+        if (!open || !isTask) return;
+        let alive = true;
+        setError('');
+        void Promise.all([diy2.workflow.templates(), diy2.units.list(roomId)])
+            .then(([templateResult, board]) => {
+                if (!alive) return;
+                const rows = (templateResult as { rows?: unknown[] }).rows ?? [];
+                setTemplates(rows as { id: string; name: string }[]);
+                const first = board.rows.find((row) => row.parent === null);
+                setGoal(first === undefined ? null : { id: first.id, title: first.title });
+            })
+            .catch((reason: unknown) => {
+                if (alive) setError(reason instanceof Error ? reason.message : String(reason));
+            });
+        return () => {
+            alive = false;
+        };
+    }, [open, isTask, roomId]);
+
+    if (!isTask) return null;
+
+    const start = (templateId: string): void => {
+        if (goal === null || busy) return;
+        setBusy(true);
+        setNote('');
+        void diy2.workflow
+            .start({ taskId: roomId, goalId: goal.id, templateId })
+            .then((result) => {
+                const id = (result as { roomId?: string }).roomId ?? '';
+                setNote(`已启动 → ${id}`);
+                setOpen(false);
+                setTimeout(() => {
+                    window.location.assign(`/workflow/${id}`);
+                }, 400);
+            })
+            .catch((reason: unknown) => setNote(reason instanceof Error ? reason.message : String(reason)))
+            .finally(() => setBusy(false));
+    };
+
+    return (
+        <div className="relative">
+            <InputGroupButton
+                size="xs"
+                title="启动工作流"
+                onClick={() => setOpen((value) => !value)}
+                className={open ? 'bg-accent' : undefined}
+            >
+                <WorkflowIcon className="size-3.5" />
+                工作流
+            </InputGroupButton>
+            {open && (
+                <div className="absolute bottom-full left-0 z-30 mb-2 w-64 rounded-lg border border-border bg-popover p-2 shadow-md">
+                    <div className="px-1 pb-1 text-xs text-muted-foreground">启动工作流</div>
+                    {error !== '' && <div className="px-1 pb-1 text-xs text-destructive">{error}</div>}
+                    {goal === null ? (
+                        <div className="px-1 text-xs text-muted-foreground">这个任务的账本里还没有目标</div>
+                    ) : (
+                        <>
+                            <div className="truncate px-1 pb-1 text-xs text-muted-foreground">目标：{goal.title}</div>
+                            {templates.length === 0 ? (
+                                <div className="px-1 text-xs text-muted-foreground">没有可用模板</div>
+                            ) : (
+                                templates.map((template) => (
+                                    <button
+                                        key={template.id}
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => start(template.id)}
+                                        className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent disabled:opacity-50"
+                                    >
+                                        {template.name}
+                                        <span className="ml-2 font-mono text-muted-foreground">{template.id}</span>
+                                    </button>
+                                ))
+                            )}
+                            {note !== '' && <div className="px-1 pt-1 text-xs text-muted-foreground">{note}</div>}
+                        </>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/**
+ * 「▶ 跑工作流」入口（2026-12-01，**已被输入框的 WorkflowStartMenu 取代**，保留作参考）。
  *
  * v1 直接取第一个顶层目标（用户口径：只关注当前目标、不做排队与并行）——
  * 需要选哪个目标时再改成选择器，现在多一个弹窗只是多一步。
@@ -1309,7 +1417,6 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
             )}
-            <StartWorkflowBar roomId={targetId} />
             {/* 顶部常驻：描述的是「更早」，不跟消息一起滚走 —— 也免得干扰“滑到顶补一窗”的边界 */}
             <div className="px-6 pt-2">
                 {/*
