@@ -167,7 +167,12 @@ export function WorkflowPage(): React.JSX.Element {
                 .status(runId)
                 .then((result) => {
                     if (!alive) return;
-                    setData(result as WorkflowStatus | null);
+                    if (result === null) {
+                        setData(null);
+                        setError('这个工作流实例不存在（可能已被清理）');
+                        return;
+                    }
+                    setData(result as WorkflowStatus);
                     setError('');
                 })
                 .catch((reason: unknown) => {
