@@ -1,4 +1,6 @@
-import { XIcon } from 'lucide-react';
+// 官方 registry 这两态是 IconPlaceholder（生成器的占位图标），本地化后直接用 lucide 的两个图标：
+// 复制成功才是 Check（原先两态都写成了 XIcon，点了看不出结果）。
+import { CheckIcon, CopyIcon } from 'lucide-react';
 import * as React from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/cn';
@@ -110,7 +112,7 @@ function CodeBlockCopyButton({
                 }}
                 {...props}
             >
-                {copied ? <XIcon /> : <XIcon />}
+                {copied ? <CheckIcon /> : <CopyIcon />}
             </Button>
             <span aria-live="polite" className="sr-only">
                 {copied ? 'Copied' : ''}

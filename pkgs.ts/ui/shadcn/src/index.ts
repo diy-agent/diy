@@ -11,6 +11,8 @@
 // 纯展示：不碰 store / RPC / 业务词表，props 进 DOM 出。
 
 export * from './lib/cn';
+export * from './lib/highlighter';
+export * from './hooks/use-highlighted-code';
 
 export * from './components/ui/alert';
 export * from './components/ui/avatar';

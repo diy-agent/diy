@@ -1,15 +1,30 @@
-// Markdown —— 中性的 markdown 渲染（react-markdown + gfm），不依赖任何 UI 库。
+// Markdown —— 中性的 markdown 渲染（react-markdown + gfm），不依赖任何 chat 框架。
 //
-// 为什么自己写：Astryx 自带的 Markdown 绑在它的设计系统上，而 shadcn 面是全裸 Tailwind、
-// 不该为一个 markdown 去引聊天框架。这里只做"文本 → HTML"这一件事，两面共用。
+// 为什么自己写这一层：Astryx 自带的 Markdown 绑在它的设计系统上，而 shadcn 面是全裸 Tailwind、
+// 不该为一个 markdown 去引聊天框架。这里只做"文本 → HTML"这一件事，两个表面共用。
+//
+// 组件归属（2026-12-02 按官方范例核对过，见 docs/… 与 review 记录）：
+//   · 代码块 = `@diy-agent/ui-shadcn` 的 CodeBlock 组件族 + `useHighlightedCode`（shiki）
+//     —— 与 shadcn 官方 AI 范例 examples/base/code-block-markdown.tsx 同一套结构
+//     （CodeBlock > Header(Title + Actions(CopyButton)) > Content > Line）；
+//   · 行内 code / 标题 / 列表 / 表格 / 引用 = react-markdown 的 components 映射（官方 Markdown
+//     组件把这一层交给 Streamdown 的默认样式，我们没有 Streamdown，映射是这一步的等价物）。
 
 import * as React from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { normalizeUrls } from '../normalizeUrls';
-import { escapeHtml, highlightCode, languageOf } from './highlight';
-import { Button } from '@diy-agent/ui-shadcn';
+import {
+    CodeBlock,
+    CodeBlockActions,
+    CodeBlockContent,
+    CodeBlockCopyButton,
+    CodeBlockHeader,
+    CodeBlockLine,
+    CodeBlockTitle,
+    useHighlightedCode,
+} from '@diy-agent/ui-shadcn';
 import { UnitRefChip } from './UnitRefChip';
 
 /**
@@ -20,9 +35,38 @@ import { UnitRefChip } from './UnitRefChip';
  * 早先按 `language === undefined` 判行内，代价是无语言围栏整块被当行内渲染：换行被 CSS 折叠、
  * 字体不等宽，看起来就是「一段不换行的普通文字」（2026-12-02 用户报的原话）。
  *
- * 所以判据换成结构性的：`<pre>` 在渲染时声明「我在块级」，它包住的 code 读这个 context。
+ * 官方范例（shadcn 文档站的 components/markdown.tsx）用的是 Streamdown 给的 `data-block` 属性 ——
+ * 同样是「库告诉我们这是块级」，而不是猜。react-markdown 没给这个属性，所以由 <pre> 声明（见下方的 pre）。
  */
 const InBlockCode = React.createContext(false);
+
+/** 从 `language-ts` 这类 className 里取语言名（官方范例同款一行正则）；取不到 = 空串（不猜） */
+function languageOf(className: string | undefined): string {
+    return /language-(\S+)/.exec(className ?? '')?.[1] ?? '';
+}
+
+/** 块级代码块：结构与 shadcn 官方 AI 范例 examples/base/code-block-markdown.tsx 一致 */
+function MarkdownCodeBlock({ code, language }: { code: string; language: string }) {
+    // 高亮也是官方的 useHighlightedCode：shiki 按需加载语言、逐行出 token；
+    // 语言还没到 / 没写语言时它直接按行返回纯文本，不会白屏、也不会瞎猜配色。
+    const lines = useHighlightedCode(code, language);
+
+    return (
+        <CodeBlock size="sm" className="my-2">
+            <CodeBlockHeader>
+                <CodeBlockTitle className="font-mono lowercase">{language || 'text'}</CodeBlockTitle>
+                <CodeBlockActions>
+                    <CodeBlockCopyButton value={code} />
+                </CodeBlockActions>
+            </CodeBlockHeader>
+            <CodeBlockContent>
+                {lines.map((line, index) => (
+                    <CodeBlockLine key={index}>{line}</CodeBlockLine>
+                ))}
+            </CodeBlockContent>
+        </CodeBlock>
+    );
+}
 
 export const Markdown = React.memo(function Markdown({
     text,
@@ -80,40 +124,21 @@ export const Markdown = React.memo(function Markdown({
                     code: ({ className, children }) => {
                         const inBlock = React.useContext(InBlockCode);
                         if (!inBlock) {
+                            // 官方行内 code 是 `rounded-sm bg-muted px-1 py-0.5 font-mono`；
+                            // 字号按 DESIGN.md §2 用 text-xs（官方那个 text-[0.9em] 是任意值）。
                             return (
-                                <code className="rounded bg-muted/70 px-1 py-0.5 font-mono text-xs">{children}</code>
+                                <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">{children}</code>
                             );
                         }
                         // 块级：没写语言也要当代码块画（不写语言 ≠ 行内）
-                        const language = languageOf(className);
-                        const code = String(children ?? '').replace(/\n$/, '');
-                        // 没写语言就不猜：highlightAuto 对中文 / 路径这类内容常把大段文字标成彩色
-                        // selector / keyword，比纯灰更难读 —— 原样转义输出。
-                        const html = language === undefined ? escapeHtml(code) : highlightCode(code, language);
                         return (
-                            // 背景用语义色（不再靠 highlight.js 的黑底）：浅色主题下才不会出现一块黑洞
-                            <div className="my-2 overflow-hidden rounded-md border border-border/60 bg-muted/40">
-                                <div className="flex items-center justify-between bg-muted/60 px-2.5 py-1 text-xs text-muted-foreground">
-                                    <span className="font-mono lowercase">{language ?? 'text'}</span>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon-xs"
-                                        onClick={() => void navigator.clipboard?.writeText(code)}
-                                        className="h-auto px-1"
-                                    >
-                                        复制
-                                    </Button>
-                                </div>
-                                <pre tabIndex={0} className="overflow-x-auto p-2.5 text-xs leading-relaxed">
-                                    <code
-                                        className="hljs bg-transparent p-0"
-                                        dangerouslySetInnerHTML={{ __html: html }}
-                                    />
-                                </pre>
-                            </div>
+                            <MarkdownCodeBlock
+                                code={String(children ?? '').replace(/\n$/, '')}
+                                language={languageOf(className)}
+                            />
                         );
                     },
-                    // 这里刻意**不产生 DOM**：块级代码的容器由 code 自己画（它才是拿得到高亮结果的地方）。
+                    // 这里刻意**不产生 DOM**：块级代码的容器由 CodeBlock 组件画。
                     // 它的唯一职责是把「我在块级」传下去（见文件头的 InBlockCode）。
                     pre: ({ children }) => <InBlockCode.Provider value>{children}</InBlockCode.Provider>,
                     blockquote: ({ children }) => (
