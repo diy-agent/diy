@@ -294,7 +294,12 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const run = store.workflowRunOf(runId);
             if (run === undefined || run.status !== 'running' || run.workSet === null) return;
             if (run.roomId === null) return;
-            const unitNodes = run.steps.filter((step) => step.scope === 'unit');
+            // 单线模板（dev-review 这种没写 scope 的）：触发内容就是一个单元，
+            // **每个非 plan 节点都算对它的操作** —— 不因为模板没标 scope 就退回「无单元模式」
+            const unitNodes = (() => {
+                const marked = run.steps.filter((step) => step.scope === 'unit');
+                return marked.length > 0 ? marked : run.steps.filter((step) => step.kind !== 'plan');
+            })();
             if (unitNodes.length === 0) return;
 
             // 卡死的 running（进程重启 / turn 被打断后没人收尾）：超时判 failed，别让 tick 永远等它。

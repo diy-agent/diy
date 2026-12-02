@@ -167,3 +167,31 @@ describe('打回熔断（实测跑飞过：3 分钟 2138 轮）', () => {
         expect(run?.round).toBe(20);
     });
 });
+
+describe('触发即工作单元（2026-12-02）', () => {
+    it('单线模板（没有 plan）启动时就建一个 w1，内容 = 启动那句话', () => {
+        const store = setup();
+        const start = startRun(store, {
+            taskId: 't1',
+            speech: '给三个文档各写一段摘要',
+            templateId: 'dev-review',
+            roomId: 'r-w1',
+        });
+        const run = store.workflowRunOf(start.runId);
+        expect(run?.workSet?.status).toBe('sealed');
+        expect(run?.workSet?.items).toHaveLength(1);
+        expect(run?.workSet?.items[0]?.id).toBe('w1');
+        expect(run?.workSet?.items[0]?.instruction).toBe('给三个文档各写一段摘要');
+    });
+
+    it('带 plan 的模板不预置单元（拆出来的才算）', () => {
+        const store = setup();
+        const start = startRun(store, {
+            taskId: 't1',
+            speech: '给三个文档各写一段摘要',
+            templateId: 'unit-split',
+            roomId: 'r-w1b',
+        });
+        expect(store.workflowRunOf(start.runId)?.workSet).toBeNull();
+    });
+});
