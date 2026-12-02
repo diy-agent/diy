@@ -241,6 +241,28 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
 
 export function WorkflowPage(): React.JSX.Element {
     const address = useAddress();
+    const scrollRef = React.useRef<HTMLDivElement>(null);
+
+    /**
+     * 触控板/滚轮横向滚动（2026-12-02 用户：触控板滑动不灵）。
+     *
+     * 原生 overflow-x 只吃「横向手势」的 deltaX，两指上下滑（deltaY）在横向容器里什么都不做；
+     * React Flow 又把 wheel 吃掉了（preventScrolling 默认 true）。这里统一接管：
+     * deltaY + deltaX 都折成 scrollLeft，并 passive:false 才能 preventDefault。
+     */
+    React.useEffect(() => {
+        const element = scrollRef.current;
+        if (element === null) return;
+        const onWheel = (event: WheelEvent): void => {
+            if (event.deltaY === 0 && event.deltaX === 0) return;
+            event.preventDefault();
+            element.scrollLeft += event.deltaY + event.deltaX;
+        };
+        element.addEventListener('wheel', onWheel, { passive: false });
+        return () => {
+            element.removeEventListener('wheel', onWheel);
+        };
+    }, []);
     return (
         <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4">
             <style>{`
@@ -269,7 +291,7 @@ export function WorkflowPage(): React.JSX.Element {
             </div>
 
             {/* 盒流主区（React Flow） */}
-            <div className="wf-scroll min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card">
+            <div ref={scrollRef} className="wf-scroll min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card">
                 <div className="h-full" style={{ width: CANVAS_W }}>
                 <ReactFlow
                     className="h-full w-full"
@@ -284,6 +306,7 @@ export function WorkflowPage(): React.JSX.Element {
                     zoomOnPinch={false}
                     zoomOnDoubleClick={false}
                     panOnDrag={false}
+                    preventScrolling={false}
                     proOptions={{ hideAttribution: true }}
                     nodesDraggable={false}
                     nodesConnectable={false}
