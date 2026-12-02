@@ -42,6 +42,7 @@ import { migration as m36 } from './036-artifact-title.js';
 import { migration as m37 } from './037-unit-number.js';
 import { migration as m38 } from './038-unit-id-to-number.js';
 import { migration as m39 } from './039-workflow.js';
+import { migration as m40 } from './040-workflow-units.js';
 import type { Migration } from './types.js';
 
 /**

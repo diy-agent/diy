@@ -181,7 +181,10 @@ export {
     BUILTIN_TEMPLATE,
     ensureStepBots,
     listRuns as listWorkflowRunsFromDb,
+    listStepRuns,
     listTemplates as listWorkflowTemplatesFromDb,
+    saveStepRun,
+    stepRunOf,
     nextStepOf,
     parseConclusion,
     parseSteps,
@@ -194,6 +197,10 @@ export {
 } from './workflow';
 export type {
     GoalFacts,
+    StepRun,
+    StepRunStatus,
+    WorkSet,
+    WorkUnit,
     RunPatch,
     StepConclusion,
     WorkflowRun,

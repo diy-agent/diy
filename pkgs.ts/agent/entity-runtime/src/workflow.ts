@@ -30,6 +30,43 @@ export interface WorkflowStep {
 export const WORKFLOW_STATUSES = ['running', 'paused', 'done', 'aborted'] as const;
 export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
 
+/**
+ * 一个工作单元（2026-12-02 单元级工作流）。
+ *
+ * **不存状态**：它现在走到哪，由它在 step_runs 里的最新一条执行记录推出来
+ * （`nextNodeOf(unit)` 那条投影规则）—— 两份状态迟早打架。
+ */
+export interface WorkUnit {
+    readonly id: string;
+    readonly title: string;
+    /** 给这一步 bot 的指令（与模板步骤的 instruction 同性质） */
+    readonly instruction: string;
+}
+
+/** 一次拆分产出的集合。`sealed` = 生产者已经结束成员创建（join 只有此时才可能齐） */
+export interface WorkSet {
+    readonly status: 'open' | 'sealed';
+    readonly items: readonly WorkUnit[];
+}
+
+/** 一次节点执行的结局。`reject` 走控制流回上游；`failed` 才是执行失败（会卡住 barrier） */
+export type StepRunStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed';
+
+export interface StepRun {
+    readonly id: string;
+    readonly runId: string;
+    /** 节点 id（run 级节点不带 unitId，unit 级节点 = 模板步骤） */
+    readonly nodeId: string;
+    readonly unitId: string | null;
+    readonly status: StepRunStatus;
+    /** 每次执行尝试（重试 / 模型报错都追加，不产生新 StepRun） */
+    readonly attempts: readonly { at: number; reason?: string }[];
+    /** 结构化输出：`value`（verdict/route）+ `artifacts`（引用） */
+    readonly output: { value?: unknown; artifacts?: readonly unknown[] } | null;
+    readonly startedAt: number;
+    readonly updatedAt: number;
+}
+
 export interface WorkflowTemplate {
     id: string;
     name: string;
@@ -56,6 +93,8 @@ export interface WorkflowRun {
     status: WorkflowRunStatus;
     /** 工作流自己的 room（独立 room 方案）；null = 还没建 */
     roomId: string | null;
+    /** 这次运行拆分出的工作单元（plan 节点产出；null = 还没拆 / 不拆分） */
+    workSet: WorkSet | null;
     startedAt: number;
     updatedAt: number;
 }
@@ -117,9 +156,33 @@ function toRun(row: Record<string, unknown>): WorkflowRun {
         round: Number(row['round']),
         status: (WORKFLOW_STATUSES as readonly string[]).includes(status) ? (status as WorkflowRunStatus) : 'running',
         roomId: typeof row['room_id'] === 'string' && row['room_id'] !== '' ? row['room_id'] : null,
+        workSet: parseWorkSet(row['work_set']),
         startedAt: Number(row['started_at']),
         updatedAt: Number(row['updated_at']),
     };
+}
+
+/** `work_set` 列 → WorkSet（坏 JSON / 空值都当「没有」） */
+function parseWorkSet(raw: unknown): WorkSet | null {
+    if (typeof raw !== 'string' || raw === '') return null;
+    try {
+        const data = JSON.parse(raw) as { status?: unknown; items?: unknown };
+        const items = Array.isArray(data.items)
+            ? data.items
+                  .filter(
+                      (item): item is { id: string; title: string; instruction: string } =>
+                          typeof item === 'object' &&
+                          item !== null &&
+                          typeof (item as { id?: unknown }).id === 'string' &&
+                          typeof (item as { title?: unknown }).title === 'string' &&
+                          typeof (item as { instruction?: unknown }).instruction === 'string',
+                  )
+                  .map((item) => ({ id: item.id, title: item.title, instruction: item.instruction }))
+            : [];
+        return { status: data.status === 'sealed' ? 'sealed' : 'open', items };
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -225,6 +288,8 @@ export function saveRun(
         round?: number;
         status?: WorkflowRunStatus;
         roomId?: string | null;
+        /** 拆分出的单元集合（plan 节点写；不传 = 保留原值） */
+        workSet?: WorkSet | null;
         startedAt?: number;
         updatedAt?: number;
     },
@@ -239,10 +304,11 @@ export function saveRun(
     }
     db.prepare(
         'INSERT INTO workflow_runs ' +
-            '(id, task_id, goal_id, template_id, template_snapshot, step_bots, cursor, round, status, room_id, started_at, updated_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+            '(id, task_id, goal_id, template_id, template_snapshot, step_bots, cursor, round, status, room_id, work_set, started_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
             'ON CONFLICT(id) DO UPDATE SET cursor = excluded.cursor, round = excluded.round, status = excluded.status, ' +
-            'room_id = excluded.room_id, step_bots = excluded.step_bots, updated_at = excluded.updated_at',
+            'room_id = excluded.room_id, step_bots = excluded.step_bots, ' +
+            'work_set = COALESCE(excluded.work_set, workflow_runs.work_set), updated_at = excluded.updated_at',
     ).run(
         input.id,
         input.taskId,
@@ -254,10 +320,89 @@ export function saveRun(
         input.round ?? 0,
         status,
         input.roomId ?? null,
+        input.workSet === undefined || input.workSet === null ? null : JSON.stringify(input.workSet),
         input.startedAt ?? now,
         input.updatedAt ?? now,
     );
     return runOf(db, input.id)!;
+}
+
+/** 一次执行记录 → StepRun */
+function toStepRun(row: Record<string, unknown>): StepRun {
+    const status = String(row['status']);
+    const statuses: readonly StepRunStatus[] = ['queued', 'running', 'waiting', 'done', 'failed'];
+    return {
+        id: String(row['id']),
+        runId: String(row['run_id']),
+        nodeId: String(row['node_id']),
+        unitId: typeof row['unit_id'] === 'string' && row['unit_id'] !== '' ? row['unit_id'] : null,
+        status: (statuses as readonly string[]).includes(status) ? (status as StepRunStatus) : 'queued',
+        attempts: (() => {
+            try {
+                const raw = JSON.parse(String(row['attempts'] ?? '[]')) as unknown;
+                return Array.isArray(raw) ? (raw as { at: number; reason?: string }[]) : [];
+            } catch {
+                return [];
+            }
+        })(),
+        output: (() => {
+            const raw = row['output'];
+            if (typeof raw !== 'string' || raw === '') return null;
+            try {
+                return JSON.parse(raw) as { value?: unknown; artifacts?: readonly unknown[] };
+            } catch {
+                return null;
+            }
+        })(),
+        startedAt: Number(row['created_at']),
+        updatedAt: Number(row['updated_at']),
+    };
+}
+
+/** 写一条执行记录（按 id upsert） */
+export function saveStepRun(
+    db: DbLike,
+    input: {
+        id: string;
+        runId: string;
+        nodeId: string;
+        unitId?: string | null;
+        status: StepRunStatus;
+        attempts?: readonly { at: number; reason?: string }[];
+        output?: { value?: unknown; artifacts?: readonly unknown[] } | null;
+    },
+): StepRun {
+    const now = Date.now();
+    db.prepare(
+        'INSERT INTO step_runs (id, run_id, node_id, unit_id, status, attempts, output, created_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(id) DO UPDATE SET status = excluded.status, attempts = excluded.attempts, ' +
+            'output = excluded.output, updated_at = excluded.updated_at',
+    ).run(
+        input.id,
+        input.runId,
+        input.nodeId,
+        input.unitId ?? null,
+        input.status,
+        JSON.stringify(input.attempts ?? []),
+        input.output === undefined || input.output === null ? null : JSON.stringify(input.output),
+        now,
+        now,
+    );
+    return stepRunOf(db, input.id)!;
+}
+
+export function stepRunOf(db: DbLike, id: string): StepRun | undefined {
+    const row = db.prepare('SELECT * FROM step_runs WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row === undefined ? undefined : toStepRun(row);
+}
+
+/** 一个 run 的全部执行记录（按创建顺序） */
+export function listStepRuns(db: DbLike, runId: string): StepRun[] {
+    const rows = db
+        .prepare('SELECT * FROM step_runs WHERE run_id = ? ORDER BY created_at ASC, rowid ASC')
+        .all(runId) as Record<string, unknown>[];
+    return rows.map(toStepRun);
 }
 
 /**
