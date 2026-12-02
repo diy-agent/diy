@@ -23,7 +23,8 @@ import {
     type StepRun,
     type WorkflowRun,
     type WorkflowStep,
-    type WorkUnit,
+    leavesOf,
+    type WorkItem,
 } from '@diy-agent/entity-runtime';
 
 /** buildUnitPrompt 需要的最小 store 面（goalFactsOf 只读 task/units） */
@@ -39,7 +40,7 @@ type WorkflowDepsStore = Parameters<typeof goalFactsOf>[0];
  * - verdict=reject → 该单元回第一个 unit 级节点（控制流，不是失败）。
  */
 function nextUnitAction(
-    units: readonly WorkUnit[],
+    units: readonly WorkItem[],
     unitNodes: readonly WorkflowStep[],
     stepRuns: readonly StepRun[],
 ): { kind: 'run'; unitId: string; nodeId: string } | { kind: 'done' } | null {
@@ -71,7 +72,7 @@ function buildUnitPrompt(
     store: WorkflowDepsStore,
     run: WorkflowRun,
     step: WorkflowStep,
-    unit: WorkUnit | undefined,
+    unit: WorkItem | undefined,
 ): string {
     const goal = goalFactsOf(store, run.taskId, run.goalId, run.speech);
     const lines: string[] = [`目标：${goal.title}`, `验收口径：${goal.accept.trim() === '' ? '（没写）' : goal.accept}`];
@@ -273,7 +274,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 round: run.round,
                 status: run.status,
                 roomId: run.roomId,
-                workSet: { status: 'sealed', items: input.units },
+                // 拆根项：根 w1 保留（变成父），plan 拆出来的挂成它的 children
+                items: (() => {
+                    const root = run.items[0];
+                    return root === undefined ? input.units : [{ ...root, children: input.units }];
+                })(),
                 startedAt: run.startedAt,
                 updatedAt: Date.now(),
             });
@@ -292,7 +297,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
          */
         async tick(runId: string): Promise<void> {
             const run = store.workflowRunOf(runId);
-            if (run === undefined || run.status !== 'running' || run.workSet === null) return;
+            if (run === undefined || run.status !== 'running' || run.items.length === 0) return;
             if (run.roomId === null) return;
             // 单线模板（dev-review 这种没写 scope 的）：触发内容就是一个单元，
             // **每个非 plan 节点都算对它的操作** —— 不因为模板没标 scope 就退回「无单元模式」
@@ -321,7 +326,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             }
 
             const stepRuns = listStepRuns(store.db, run.id);
-            const next = nextUnitAction(run.workSet.items, unitNodes, stepRuns);
+            const next = nextUnitAction(leavesOf(run.items), unitNodes, stepRuns);
             if (next === null) return;
 
             if (next.kind === 'done') {
@@ -371,7 +376,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 return;
             }
 
-            const unit = run.workSet.items.find((item) => item.id === next.unitId);
+            const unit = leavesOf(run.items).find((item) => item.id === next.unitId);
             const node = unitNodes.find((item) => item.id === next.nodeId);
             const botId = node === undefined ? undefined : run.stepBots[node.id];
             if (unit === undefined || node === undefined || botId === undefined) return;
@@ -402,7 +407,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run === undefined || run.status !== 'running') return;
 
             // 单元级：把该 bot 当前 running 的 stepRun 收尾（写 output），然后推下一步
-            if (run.workSet !== null) {
+            if (run.items.length > 0) {
                 const running = [...listStepRuns(store.db, run.id)]
                     .reverse()
                     .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
@@ -464,7 +469,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
 
             // plan 节点：它的出口是 `submit_units`（onUnitsReport 已推进 tick），
             // 不走 submit_step_result 那条路 —— 这一轮的 turn.end 不该被当成「没交结论」。
-            if (run.workSet !== null) {
+            if (run.items.length > 0) {
                 const step = run.steps.find((item) => item.id === stepId);
                 if (step?.kind === 'plan') return;
             }
@@ -522,7 +527,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run.roomId === null) throw new Error('实例没有 room');
 
             // 单元级：把 failed 的执行记录丢掉（重来一次），置 running 后重新 tick
-            if (run.workSet !== null) {
+            if (run.items.length > 0) {
                 for (const stepRun of listStepRuns(store.db, run.id)) {
                     if (stepRun.status === 'failed') {
                         saveStepRun(store.db, {
@@ -688,7 +693,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 templateId: run.templateId,
                 index: position?.index ?? -1,
                 // 盒流页要的两个真相源（2026-12-02）：拆出来的单元 + 每个单元的执行记录
-                workSet: run.workSet,
+                items: run.items,
                 stepRuns: listStepRuns(store.db, runId).map((stepRun) => ({
                     id: stepRun.id,
                     nodeId: stepRun.nodeId,

@@ -98,35 +98,30 @@ export function startRun(
     const stepBots = store.ensureWorkflowStepBots({ taskId: input.taskId, runId, steps: template.steps });
     const first = template.steps[0];
     /**
-     * **触发即工作单元**（用户 2026-12-02）：
-     * 模板里没有 plan（不拆分）时，启动那句话本身就是唯一的工作单元 w1 —— 后续每个节点
-     * 都是对它的操作。这样「一切围绕 workSet/workItem 转」在单线模板上也成立，
-     * 页面不会出现「跑着但一个单元都没有」。
+     * **触发即工作项**（用户 2026-12-02 定形）：启动那句话本身就是根工作项 `w1`，
+     * 不管模板拆不拆 —— 拆的话 plan 把它变成父项、children 挂拆出来的子项。
      *
-     * 有 plan 的模板不预置单元：plan 的职责就是把这一句话拆成多个，它产出的才是 workSet。
+     * 为什么必须一启动就有：没有它，从 start 到 plan 跑完之间是一段「跑着但一个项都没有」
+     * 的空白期，人看页面搞不清在干什么。
      */
     const trigger = (input.speech ?? '').trim();
-    const hasPlan = template.steps.some((step) => step.kind === 'plan');
-    const workSet =
-        hasPlan || trigger === ''
-            ? null
-            : {
-                  status: 'sealed' as const,
-                  items: [
-                      {
-                          id: 'w1',
-                          title: trigger.length > 30 ? `${trigger.slice(0, 30)}…` : trigger,
-                          instruction: trigger,
-                      },
-                  ],
-              };
+    const items =
+        trigger === ''
+            ? undefined
+            : [
+                  {
+                      id: 'w1',
+                      title: trigger.length > 30 ? `${trigger.slice(0, 30)}…` : trigger,
+                      instruction: trigger,
+                  },
+              ];
     const run = store.saveWorkflowRun({
         id: runId,
         taskId: input.taskId,
         goalId: input.goalId ?? null,
         speech: input.speech ?? null,
         templateId: template.id,
-        ...(workSet === null ? {} : { workSet }),
+        ...(items === undefined ? {} : { items }),
         steps: template.steps,
         stepBots,
         cursor: first.id,

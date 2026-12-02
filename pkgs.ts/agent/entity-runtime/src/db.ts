@@ -38,7 +38,7 @@ import {
     type WorkflowRunStatus,
     type WorkflowStep,
     type WorkflowTemplate,
-    type WorkSet,
+    type WorkItem,
 } from './workflow';
 import { isLinkKind, newEntityId } from './id';
 import type { RoomEntry } from './room-log';
@@ -513,7 +513,7 @@ export interface Store {
         status?: WorkflowRunStatus;
         roomId?: string | null;
         /** 拆分出的工作单元（plan 节点写；不传 = 保留原值） */
-        workSet?: WorkSet | null;
+        items?: readonly WorkItem[];
         startedAt?: number;
         updatedAt?: number;
     }): WorkflowRun;

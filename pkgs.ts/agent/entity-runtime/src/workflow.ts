@@ -42,22 +42,22 @@ export const WORKFLOW_STATUSES = ['running', 'paused', 'done', 'aborted'] as con
 export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
 
 /**
- * 一个工作单元（2026-12-02 单元级工作流）。
+ * 一个工作项（2026-12-02 定形：workSet 与 workUnit 合并成这一个可分解实体）。
  *
- * **不存状态**：它现在走到哪，由它在 step_runs 里的最新一条执行记录推出来
- * （`nextNodeOf(unit)` 那条投影规则）—— 两份状态迟早打架。
+ * · **有 children = 可分解**（plan 跑完后根项变成父节点，下面挂拆出来的子项）；
+ * · **没有 children = 叶子 = 可执行**（调度只跑叶子）；
+ * · **不存状态**：它走到哪，由它在 step_runs 里的最新一条执行记录推出来 —— 两份状态迟早打架。
+ *
+ * 之所以不要单独的「WorkSet」概念：一次运行的工作项就是 `run.items` 这棵树，
+ * 单条任务 = 只有一个节点的树。多一层容器名字，换来的是「集合为空但已经开跑」的空白期。
  */
-export interface WorkUnit {
+export interface WorkItem {
     readonly id: string;
     readonly title: string;
     /** 给这一步 bot 的指令（与模板步骤的 instruction 同性质） */
     readonly instruction: string;
-}
-
-/** 一次拆分产出的集合。`sealed` = 生产者已经结束成员创建（join 只有此时才可能齐） */
-export interface WorkSet {
-    readonly status: 'open' | 'sealed';
-    readonly items: readonly WorkUnit[];
+    /** 拆出来的子项（有它 = 这一项不可直接执行，只是分组） */
+    readonly children?: readonly WorkItem[];
 }
 
 /** 一次节点执行的结局。`reject` 走控制流回上游；`failed` 才是执行失败（会卡住 barrier） */
@@ -107,7 +107,8 @@ export interface WorkflowRun {
     /** 工作流自己的 room（独立 room 方案）；null = 还没建 */
     roomId: string | null;
     /** 这次运行拆分出的工作单元（plan 节点产出；null = 还没拆 / 不拆分） */
-    workSet: WorkSet | null;
+    /** 这次运行的工作项树（启动即有一个根项；plan 拆出来的挂成它的 children） */
+    items: readonly WorkItem[];
     startedAt: number;
     updatedAt: number;
 }
@@ -175,33 +176,53 @@ function toRun(row: Record<string, unknown>): WorkflowRun {
         round: Number(row['round']),
         status: (WORKFLOW_STATUSES as readonly string[]).includes(status) ? (status as WorkflowRunStatus) : 'running',
         roomId: typeof row['room_id'] === 'string' && row['room_id'] !== '' ? row['room_id'] : null,
-        workSet: parseWorkSet(row['work_set']),
+        items: parseItems(row['work_set']),
         startedAt: Number(row['started_at']),
         updatedAt: Number(row['updated_at']),
     };
 }
 
 /** `work_set` 列 → WorkSet（坏 JSON / 空值都当「没有」） */
-function parseWorkSet(raw: unknown): WorkSet | null {
-    if (typeof raw !== 'string' || raw === '') return null;
+function parseItems(raw: unknown): WorkItem[] {
+    if (typeof raw !== 'string' || raw === '') return [];
     try {
-        const data = JSON.parse(raw) as { status?: unknown; items?: unknown };
-        const items = Array.isArray(data.items)
-            ? data.items
-                  .filter(
-                      (item): item is { id: string; title: string; instruction: string } =>
-                          typeof item === 'object' &&
-                          item !== null &&
-                          typeof (item as { id?: unknown }).id === 'string' &&
-                          typeof (item as { title?: unknown }).title === 'string' &&
-                          typeof (item as { instruction?: unknown }).instruction === 'string',
-                  )
-                  .map((item) => ({ id: item.id, title: item.title, instruction: item.instruction }))
-            : [];
-        return { status: data.status === 'sealed' ? 'sealed' : 'open', items };
+        const data = JSON.parse(raw) as unknown;
+        // 兼容两种落盘形态：老的 `{status, items}` 与新的裸数组
+        const list = Array.isArray(data) ? data : ((data as { items?: unknown } | null)?.items ?? []);
+        return toItems(list);
     } catch {
-        return null;
+        return [];
     }
+}
+
+function toItems(raw: unknown): WorkItem[] {
+    if (!Array.isArray(raw)) return [];
+    const out: WorkItem[] = [];
+    for (const item of raw) {
+        if (typeof item !== 'object' || item === null) continue;
+        const row = item as { id?: unknown; title?: unknown; instruction?: unknown; children?: unknown };
+        if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.instruction !== 'string') {
+            continue;
+        }
+        const children = row.children === undefined ? undefined : toItems(row.children);
+        out.push({
+            id: row.id,
+            title: row.title,
+            instruction: row.instruction,
+            ...(children === undefined || children.length === 0 ? {} : { children }),
+        });
+    }
+    return out;
+}
+
+/** 叶子 = 可执行的项（没有 children） */
+export function leavesOf(items: readonly WorkItem[]): WorkItem[] {
+    const out: WorkItem[] = [];
+    for (const item of items) {
+        if (item.children === undefined || item.children.length === 0) out.push(item);
+        else out.push(...leavesOf(item.children));
+    }
+    return out;
 }
 
 /**
@@ -347,8 +368,8 @@ export function saveRun(
         round?: number;
         status?: WorkflowRunStatus;
         roomId?: string | null;
-        /** 拆分出的单元集合（plan 节点写；不传 = 保留原值） */
-        workSet?: WorkSet | null;
+        /** 工作项树（启动时写根项、plan 拆分时换掉；不传 = 保留原值） */
+        items?: readonly WorkItem[];
         startedAt?: number;
         updatedAt?: number;
     },
@@ -380,7 +401,7 @@ export function saveRun(
         input.round ?? 0,
         status,
         input.roomId ?? null,
-        input.workSet === undefined || input.workSet === null ? null : JSON.stringify(input.workSet),
+        input.items === undefined ? null : JSON.stringify(input.items),
         input.startedAt ?? now,
         input.updatedAt ?? now,
     );

@@ -169,7 +169,7 @@ describe('打回熔断（实测跑飞过：3 分钟 2138 轮）', () => {
 });
 
 describe('触发即工作单元（2026-12-02）', () => {
-    it('单线模板（没有 plan）启动时就建一个 w1，内容 = 启动那句话', () => {
+    it('任何模板启动时就建根项 w1，内容 = 启动那句话', () => {
         const store = setup();
         const start = startRun(store, {
             taskId: 't1',
@@ -178,13 +178,12 @@ describe('触发即工作单元（2026-12-02）', () => {
             roomId: 'r-w1',
         });
         const run = store.workflowRunOf(start.runId);
-        expect(run?.workSet?.status).toBe('sealed');
-        expect(run?.workSet?.items).toHaveLength(1);
-        expect(run?.workSet?.items[0]?.id).toBe('w1');
-        expect(run?.workSet?.items[0]?.instruction).toBe('给三个文档各写一段摘要');
+        expect(run?.items).toHaveLength(1);
+        expect(run?.items[0]?.id).toBe('w1');
+        expect(run?.items[0]?.instruction).toBe('给三个文档各写一段摘要');
     });
 
-    it('带 plan 的模板不预置单元（拆出来的才算）', () => {
+    it('带 plan 的模板同样先有根项（拆之前不留空白期）', () => {
         const store = setup();
         const start = startRun(store, {
             taskId: 't1',
@@ -192,6 +191,7 @@ describe('触发即工作单元（2026-12-02）', () => {
             templateId: 'unit-split',
             roomId: 'r-w1b',
         });
-        expect(store.workflowRunOf(start.runId)?.workSet).toBeNull();
+        // 根项一开始就在；plan 跑完会把它变成父项、children 挂拆出来的子项
+        expect(store.workflowRunOf(start.runId)?.items[0]?.id).toBe('w1');
     });
 });

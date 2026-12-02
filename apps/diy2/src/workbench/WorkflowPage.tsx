@@ -31,7 +31,8 @@ interface WorkflowStatus {
     readonly stepDefs: readonly { id: string; instruction: string; kind?: string; scope?: string }[];
     readonly templateId: string;
     readonly index: number;
-    readonly workSet: { status: 'open' | 'sealed'; items: readonly { id: string; title: string; instruction: string }[] } | null;
+    /** 工作项树（2026-12-02：启动即有根项，plan 拆出来的挂成 children；叶子才可执行） */
+    readonly items: readonly WorkItemView[];
     readonly stepRuns: readonly {
         id: string;
         nodeId: string;
@@ -51,8 +52,25 @@ interface UnitView {
 }
 
 /** 从 stepRuns 归纳每个单元的位置（WorkUnit 不存状态，这就是那条投影） */
+interface WorkItemView {
+    readonly id: string;
+    readonly title: string;
+    readonly instruction: string;
+    readonly children?: readonly WorkItemView[];
+}
+
+/** 叶子 = 可执行的项（父项只是分组，不占执行位） */
+function leavesOf(items: readonly WorkItemView[]): WorkItemView[] {
+    const out: WorkItemView[] = [];
+    for (const item of items) {
+        if (item.children === undefined || item.children.length === 0) out.push(item);
+        else out.push(...leavesOf(item.children));
+    }
+    return out;
+}
+
 function unitsOf(data: WorkflowStatus): UnitView[] {
-    const items = data.workSet?.items ?? [];
+    const items = leavesOf(data.items);
     return items.map((unit) => {
         const latest = [...data.stepRuns].filter((stepRun) => stepRun.unitId === unit.id).at(-1);
         if (latest === undefined) {
@@ -235,7 +253,7 @@ export function WorkflowPage(): React.JSX.Element {
                     <div className="truncate text-sm font-semibold">工作流 {data.runId}</div>
                     <div className="truncate text-xs text-muted-foreground">
                         {data.status} · {data.round > 0 ? `第 ${String(data.round)} 轮 · ` : ''}
-                        {data.workSet === null ? '单线流程' : `单元 ${String(passed)}/${String(units.length)} 通过`}
+                        {units.length === 0 ? '还没有工作项' : `工作项 ${String(passed)}/${String(units.length)} 通过`}
                     </div>
                 </div>
                 <div className="ml-2 flex shrink-0 items-center gap-1 rounded-md border border-border p-0.5">
