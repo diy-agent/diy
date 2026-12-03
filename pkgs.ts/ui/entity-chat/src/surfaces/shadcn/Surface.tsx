@@ -887,17 +887,24 @@ function Composer({
      * 为什么不只做斜杠、把工作流按钮删掉：按钮一次点不到（要两级），而斜杠是**顺手**的
      * —— 但它得能提示，不能让人背模板 id。两者并存：`+` 菜单给发现，斜杠给熟练。
      */
-    const slash = React.useMemo(() => {
+    /**
+     * 斜杠命令（2026-12-03 用户定）：**平铺**——每条完整命令就是一个候选，
+     * `/w` 直接列出 `/workflow/dev-review`、`/workflow/unit-split`，不必先选 `/workflow` 再选模板。
+     *
+     * 为什么不分两级：中间那层 `/workflow` 本身不是一个能执行的东西，
+     * 让它占位只会让人多点一次、多一拍（VS Code 的命令面板也是平铺的）。
+     */
+    const slashQuery = React.useMemo(() => {
         const text = draft.text.trim();
-        const template = /^\/workflow\/([A-Za-z0-9_-]*)$/.exec(text);
-        if (template !== null) return { stage: 'template' as const, query: template[1] ?? '' };
-        const command = /^\/([A-Za-z0-9_-]*)$/.exec(text);
-        if (command !== null) return { stage: 'command' as const, query: command[1] ?? '' };
-        return null;
+        if (!text.startsWith('/')) return null;
+        const rest = text.slice(1);
+        // 只允许命令字符（含 `/`）—— 写了空格就说明在写需求，菜单该收起
+        if (!/^[A-Za-z0-9_/-]*$/.test(rest)) return null;
+        return rest.replace(/\//g, ' ');
     }, [draft.text]);
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
     React.useEffect(() => {
-        if (slash?.stage !== 'template' || templates.length > 0) return;
+        if (slashQuery === null || templates.length > 0) return;
         void diy2.workflow
             .templates()
             .then((result) => {
@@ -905,28 +912,23 @@ function Composer({
                 setTemplates(rows as { id: string; name: string }[]);
             })
             .catch(() => undefined);
-    }, [slash?.stage, templates.length]);
+    }, [slashQuery, templates.length]);
     const slashItems = React.useMemo(() => {
-        if (slash === null) return [];
-        if (slash.stage === 'command') {
-            // 子序列匹配：`/w`、`/wf`、`/flow` 都能命中 workflow
-            return [{ value: '/workflow/', label: '/workflow', match: 'workflow', hint: '启动工作流（选模板 + 写需求）' }].filter(
-                (item) => fuzzyMatch(slash.query, item.match),
-            );
-        }
+        if (slashQuery === null) return [];
+        // match 里带 "workflow <模板 id>"：`/w`、`/wf`、`/unit`、`/workflow/unit` 都能命中
         return templates
-            .filter((item) => fuzzyMatch(slash.query, item.id))
             .map((item) => ({
                 value: `/workflow/${item.id} `,
                 label: `/workflow/${item.id}`,
-                match: item.id,
+                match: `workflow ${item.id}`,
                 hint: item.name,
-            }));
-    }, [slash, templates]);
+            }))
+            .filter((item) => fuzzyMatch(slashQuery, item.match));
+    }, [slashQuery, templates]);
     const [slashActive, setSlashActive] = React.useState(0);
     React.useEffect(() => {
         setSlashActive(0);
-    }, [slash?.stage, slash?.query]);
+    }, [slashQuery]);
     const pickSlash = (value: string): void => {
         draft.setText(value);
         requestAnimationFrame(() => {
@@ -1048,7 +1050,7 @@ function Composer({
                 {menuOpen && (
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
                 )}
-                {!menuOpen && slashItems.length > 0 && (
+                {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
                     <ul
                         role="listbox"
                         className="absolute bottom-full left-0 mb-1 max-h-56 w-72 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
