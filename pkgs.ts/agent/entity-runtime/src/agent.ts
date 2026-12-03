@@ -306,6 +306,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 ...(timing.firstChunkMs === undefined ? {} : { firstChunkMs: timing.firstChunkMs }),
                 ...(timing.status === undefined ? {} : { status: timing.status }),
                 ...(timing.code === undefined ? {} : { code: timing.code }),
+                // 输出上限与窗口放同一行：这轮如果是按窗口缩过的（< 模型的 limit.output），
+                // 一看这两个数就能对出来 —— 否则「为什么只写了这么点」无从查起
+                maxOutputTokens,
+                ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
             },
         });
     };
