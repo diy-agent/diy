@@ -925,13 +925,14 @@ export class RoomActor {
                 throw new Error(`压缩执行失败：${message}`);
             }
             if (event === null) {
+                const noneTurn = this.currentTurn ?? this.newTurn();
                 const now = this.deps.now?.() ?? Date.now();
                 const none: Item = {
                     id: `n-${now.toString(36)}-${this.order + 1}`,
                     seq: this.deps.store.seqOf(this.id) + 1,
                     order: this.nextOrder(),
-                    turn: (this.currentTurn ?? this.newTurn()).turn,
-                    turnId: (this.currentTurn ?? this.newTurn()).turnId,
+                    turn: noneTurn.turn,
+                    turnId: noneTurn.turnId,
                     at: now,
                     status: 'done',
                     type: 'notice',
