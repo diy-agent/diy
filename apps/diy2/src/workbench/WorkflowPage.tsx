@@ -290,6 +290,20 @@ export function WorkflowPage(): React.JSX.Element {
     };
     const pending = data.stepRuns.filter((stepRun) => stepRun.status === 'waiting');
 
+    /** 批量审批：同一段的等待合并成一次操作（逐个批会在中间态派活，后面的批了个寂寞） */
+    const approveAll = (verdict: 'pass' | 'reject'): void => {
+        if (busy) return;
+        setBusy(true);
+        void diy2.workflow
+            .approveBatch({ runId: data.runId, verdict })
+            .then(() => {
+                setError('');
+                reload.current();
+            })
+            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+            .finally(() => setBusy(false));
+    };
+
     const nodes = buildNodes(data);
     const units = unitsOf(data);
     const passed = units.filter((unit) => unit.state === 'done' && unit.verdict === 'pass').length;
@@ -377,6 +391,27 @@ export function WorkflowPage(): React.JSX.Element {
             {pending.length > 0 && (
                 <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
                     <span className="font-medium text-amber-600">等待审批（{String(pending.length)}）</span>
+                    {pending.length > 1 && (
+                        <span className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => approveAll('pass')}
+                                className="rounded border border-emerald-500/50 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-600 hover:bg-emerald-500/20 disabled:opacity-50"
+                            >
+                                全部通过
+                            </button>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => approveAll('reject')}
+                                className="rounded border border-destructive/50 bg-destructive/10 px-2 py-0.5 text-[11px] text-destructive hover:bg-destructive/20 disabled:opacity-50"
+                            >
+                                全部打回
+                            </button>
+                            <span className="text-muted-foreground">或逐个：</span>
+                        </span>
+                    )}
                     {pending.map((stepRun) => (
                         <span key={stepRun.id} className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-background/60 px-2 py-0.5">
                             <span className="font-mono">

@@ -512,6 +512,9 @@ export class RpcChatClient implements ChatClient {
         pause: (runId: string): Promise<unknown> => this.call('workflow.pause', { runId }),
         continue: (runId: string): Promise<unknown> => this.call('workflow.continue', { runId }),
         stop: (runId: string): Promise<unknown> => this.call('workflow.stop', { runId }),
+        /** 批量审批（同段多条 waiting 一次批完） */
+        approveBatch: (input: { runId: string; verdict: 'pass' | 'reject'; reason?: string }): Promise<unknown> =>
+            this.call('workflow.approveBatch', input),
         /** 审批（approval 节点跑完后落 waiting，人点通过/打回） */
         approve: (input: {
             runId: string;

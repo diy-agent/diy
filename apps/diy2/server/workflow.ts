@@ -768,6 +768,46 @@ export function workflowHost(deps: WorkflowHostDeps) {
             await this.tick(run.id);
         },
 
+        /**
+         * 批量审批：把当前所有 waiting 的执行一次性批掉（2026-12-03 用户定：
+         * 同一 split 段内的审批合并成一张卡，人不会一次读 N 张）。
+         *
+         * 为什么一次 tick 而不是逐个 approve：逐个会在中间状态派活（第一个批完就推进），
+         * 后面的审批对象已经被跳过，人点了个寂寞。
+         */
+        async approveBatch(input: { runId: string; verdict: 'pass' | 'reject'; reason?: string }): Promise<number> {
+            const run = store.workflowRunOf(input.runId);
+            if (run === undefined) throw new Error(`实例不存在：${input.runId}`);
+            const waiting = listStepRuns(store.db, run.id).filter((stepRun) => stepRun.status === 'waiting');
+            if (waiting.length === 0) return 0;
+            for (const stepRun of waiting) {
+                saveStepRun(store.db, {
+                    id: stepRun.id,
+                    runId: stepRun.runId,
+                    nodeId: stepRun.nodeId,
+                    unitId: stepRun.unitId,
+                    status: 'done',
+                    attempts: stepRun.attempts,
+                    output: {
+                        value: {
+                            ...(stepRun.output?.value as Record<string, unknown> | undefined),
+                            verdict: input.verdict,
+                            approved: true,
+                            ...(input.reason === undefined ? {} : { reason: input.reason }),
+                        },
+                    },
+                });
+            }
+            if (run.roomId !== null) {
+                await deps.saySystem(
+                    run.roomId,
+                    `审批${input.verdict === 'pass' ? '通过' : '打回'} ${String(waiting.length)} 项${input.reason === undefined ? '' : `（${input.reason}）`}`,
+                );
+            }
+            await this.tick(run.id);
+            return waiting.length;
+        },
+
         /** 停止：置 aborted（已完成的部分保留；再启动是另一次运行） */
         async stopRun(runId: string): Promise<void> {
             const run = store.workflowRunOf(runId);

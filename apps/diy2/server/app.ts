@@ -1844,6 +1844,14 @@ export async function createDiy2App(opts: {
                     await workflowOf().stopRun(input.runId);
                     return { ok: true };
                 },
+                approveBatch: async ({ input }) => {
+                    const count = await workflowOf().approveBatch({
+                        runId: input.runId,
+                        verdict: input.verdict,
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                    });
+                    return { count };
+                },
                 approve: async ({ input }) => {
                     await workflowOf().approve({
                         runId: input.runId,

@@ -303,6 +303,11 @@ export const workflowApi = RpcSchema.group({
         continue: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         /** 停止：置 aborted，保留已有记录（与控制 view 的「停止」按钮对应） */
         stop: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /** 批量审批：一次批掉所有 waiting（同段的审批合并成一张卡） */
+        approveBatch: RpcSchema.unary({
+            input: { runId: Id, verdict: z.enum(['pass', 'reject']), reason: z.string().optional() },
+            output: Any,
+        }),
         /** 审批一条 waiting 的执行（approval 能力的节点跑完后停在这里） */
         approve: RpcSchema.unary({
             input: { runId: Id, stepRunId: Id, verdict: z.enum(['pass', 'reject']), reason: z.string().optional() },
