@@ -88,10 +88,15 @@ function unitsOf(data: WorkflowStatus): UnitView[] {
         const value = (latest.output as { value?: { verdict?: string } } | null)?.value;
         const verdict = value?.verdict === 'reject' ? 'reject' : value?.verdict === 'pass' ? 'pass' : 'unknown';
         const state = latest.status === 'running' ? 'running' : latest.status === 'failed' ? 'failed' : 'done';
-        // 已通过且后面没有更多节点 → 显示在最后一栏（聚合）
-        const lastLane = Math.max(0, data.steps.length - 1);
-        const passLane = verdict === 'pass' && lane < lastLane ? lane : lane;
-        return { id: unit.id, title: unit.title, lane: passLane, state, verdict };
+        // 走完全部节点 → 进 **Done 虚拟栏**（不是节点，是 UI 投影；2026-12-03 定）
+        const finished = state === 'done' && lane === Math.max(0, data.steps.length - 1) && verdict === 'pass';
+        return {
+            id: unit.id,
+            title: unit.title,
+            lane: finished ? data.steps.length : lane,
+            state,
+            verdict,
+        };
     });
 }
 
@@ -134,6 +139,23 @@ function buildNodes(data: WorkflowStatus): Node[] {
             selectable: false,
         });
     });
+    // Done 虚拟栏（最后一列）：只收走完全部节点的工件；它不是模板节点，不参与调度
+    const doneCount = units.filter((unit) => unit.lane >= data.steps.length).length;
+    nodes.push({
+        id: 'lane-done',
+        type: 'lane',
+        position: { x: laneX(data.steps.length), y: 0 },
+        data: {
+            label: 'Done',
+            scope: '—',
+            kind: '虚拟栏',
+            counts: doneCount > 0 ? { done: doneCount } : {},
+            virtual: true,
+        },
+        draggable: false,
+        selectable: false,
+    });
+
     // 单元：按 lane 分组，纵向堆叠
     const perLane = new Map<number, number>();
     for (const unit of units) {
@@ -154,8 +176,15 @@ function buildNodes(data: WorkflowStatus): Node[] {
 function LaneNode({ data }: NodeProps): React.JSX.Element {
     const label = String(data['label'] ?? '');
     const scope = String(data['scope'] ?? '');
+    const virtual = data['virtual'] === true;
     return (
-        <div className="flex h-96 w-64 flex-col gap-2 rounded-lg border-2 border-dashed border-border bg-muted/10 p-2">
+        <div
+            className={
+                virtual
+                    ? 'flex h-96 w-64 flex-col gap-2 rounded-lg border-2 border-dashed border-emerald-500/40 bg-emerald-500/5 p-2'
+                    : 'flex h-96 w-64 flex-col gap-2 rounded-lg border-2 border-dashed border-border bg-muted/10 p-2'
+            }
+        >
             <div className="flex items-center gap-1.5 text-xs">
                 <span className="size-1.5 rounded-full bg-muted-foreground/50" />
                 <span className="font-medium">{label}</span>
@@ -327,6 +356,8 @@ export function WorkflowPage(): React.JSX.Element {
     const nodes = buildNodes(data);
     const units = unitsOf(data);
     const passed = units.filter((unit) => unit.state === 'done' && unit.verdict === 'pass').length;
+    /** 根工件 = 这次运行对外的那一件事（Done 栏与进度都按它说，2026-12-03 定） */
+    const root = data.items[0];
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4">
@@ -339,7 +370,12 @@ export function WorkflowPage(): React.JSX.Element {
                     {error !== '' && <div className="truncate text-xs text-destructive">{error}</div>}
                     <div className="truncate text-xs text-muted-foreground">
                         {data.status} · {data.round > 0 ? `第 ${String(data.round)} 轮 · ` : ''}
-                        {units.length === 0 ? '还没有工作项' : `工作项 ${String(passed)}/${String(units.length)} 通过`}
+                        {(() => {
+                            if (units.length === 0) return '还没有工作项';
+                            const title = root === undefined ? '工作项' : root.title;
+                            const short = title.length > 18 ? `${title.slice(0, 18)}…` : title;
+                            return `${short} · ${String(passed)}/${String(units.length)} 完成`;
+                        })()}
                     </div>
                 </div>
                 <div className="ml-2 flex shrink-0 items-center gap-1 rounded-md border border-border p-0.5">
@@ -506,7 +542,7 @@ export function WorkflowPage(): React.JSX.Element {
             ) : (
             /* 盒流主区（React Flow，固定 1:1） */
             <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card" style={{ height: 560 }}>
-                <div className="h-full" style={{ width: Math.max(1, data.steps.length) * (LANE_W + 8) }}>
+                <div className="h-full" style={{ width: (data.steps.length + 1) * (LANE_W + 8) }}>
                     <ReactFlow
                         className="h-full w-full"
                         // React Flow v12 用 `light-dark()` 决定画布底色，而我们的主题是 class 驱动
