@@ -1319,7 +1319,13 @@ export class RoomActor {
             tools.submit_step_result = stepResultTool({
                 roomId: this.id,
                 botId,
-                isCurrent: (candidate: string) => stepBots[currentStep] === candidate,
+                // 宽松：只要是本 run 的某个步骤 bot 就放行 —— 严格校验在服务端 onStepReport
+                // （那里查 step_runs 这个真相）。这里卡死过一次：room.data 是投影，
+                // 进程重启后 stepBots 丢了 → 永远报「当前步骤不是 xxx」（2026-12-03）。
+                isCurrent: (candidate: string) =>
+                    stepBots[currentStep] === candidate ||
+                    Object.values(stepBots).includes(candidate) ||
+                    Object.values(stepBots).length === 0,
                 onResult: (input) => report(input),
             });
         }

@@ -2584,18 +2584,35 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 } catch {
                     /* 坏快照不该拦住整个房间列表：退化成空步骤，状态仍可见 */
                 }
+                // stepBots 必须带回来：`toolsFor` 用它判断「这个 bot 是不是当前步骤」
+                // （`stepBots[cursor] === botId`）。漏了它 → 重启后每次 `submit_step_result`
+                // 都被判「当前步骤不是 xxx」拦掉，工作流永远收不了尾（2026-12-03 实测）。
+                const stepBots = (() => {
+                    try {
+                        return JSON.parse(String(row['step_bots'] ?? '{}')) as Record<string, string>;
+                    } catch {
+                        return {};
+                    }
+                })();
+                const speech = typeof row['speech'] === 'string' ? row['speech'] : '';
                 out.push({
                     createdAt: Number(row['started_at']),
                     room: {
                         id: roomId,
                         type: 'workflow',
                         data: {
-                            title: `${String(row['goal_title'] ?? '工作流')} · 工作流`,
+                            // 标题用「这次要做什么」（speech）而不是 goal 名 —— 与目标解耦后 goal 可能为空
+                            title:
+                                speech === ''
+                                    ? `${String(row['goal_title'] ?? '工作流')} · 工作流`
+                                    : `${speech.length > 24 ? `${speech.slice(0, 24)}…` : speech} · 工作流`,
                             taskId: String(row['task_id']),
-                            goalId: String(row['goal_id']),
+                            goalId: row['goal_id'] === null ? null : String(row['goal_id']),
+                            speech,
                             runId: String(row['id']),
                             templateId: String(row['template_id']),
                             steps: steps.map((step) => step.id),
+                            stepBots,
                             cursor: row['cursor'] === null ? null : String(row['cursor']),
                             round: Number(row['round']),
                             status: String(row['status']),
