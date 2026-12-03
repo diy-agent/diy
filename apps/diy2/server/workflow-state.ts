@@ -144,8 +144,26 @@ export function snapshotOf(input: {
         const verdict = verdictOf(latest);
         const state =
             latest.status === 'running' ? 'running' : latest.status === 'failed' ? 'failed' : 'completed';
-        // 走完全部节点 → 进 Done 虚拟栏（不是节点，是 UI 投影）
-        const finished = state === 'completed' && lane === Math.max(0, steps.length - 1) && verdict === 'pass';
+        /*
+         * 进 Done 虚拟栏 = **这个单元在所有「逐项节点」上都通过了**（2026-12-03 修）。
+         *
+         * 旧判据是「lane === steps.length - 1」——那是**最后一个节点**的下标，而最后一个节点
+         * 常常是 run 级的汇总（agg，`unitId = null`）：单元永远不会有它的记录，
+         * 于是单元跑完全部 dev/review、run 都 completed 了，卡片还钉在 review 栏
+         * （用户报「已完成但 workitem 还在 review 栏」）。
+         */
+        const itemNodeIndexes = scopes
+            .map((scope, index) => (scope === 'item' ? index : -1))
+            .filter((index) => index >= 0);
+        const passedEveryItemNode =
+            itemNodeIndexes.length > 0 &&
+            itemNodeIndexes.every((index) => {
+                const nodeId = steps[index];
+                if (nodeId === undefined) return false;
+                const record = own.filter((stepRun) => stepRun.nodeId === nodeId).at(-1);
+                return record !== undefined && record.status === 'completed' && verdictOf(record) === 'pass';
+            });
+        const finished = state === 'completed' && passedEveryItemNode;
         return {
             id: unit.id,
             title: unit.title,

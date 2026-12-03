@@ -92,6 +92,23 @@ describe('snapshotOf：单元状态 = 该单元最后一条执行', () => {
         expect(unit?.lane).toBe(steps.length);
     });
 
+    it('单元在所有「逐项节点」上通过就进 Done 栏（不等 run 级汇总节点）', () => {
+        const result = snapshotOf({
+            status: 'completed',
+            steps: ['plan', 'dev', 'review', 'agg'],
+            scopes: ['batch', 'item', 'item', 'batch'],
+            items,
+            stepRuns: [
+                run({ id: 'r1', nodeId: 'dev', status: 'completed', createdAt: 1, verdict: 'pass' }),
+                run({ id: 'r2', nodeId: 'review', status: 'completed', createdAt: 2, verdict: 'pass' }),
+            ],
+        });
+        const unit = result.units[0];
+        expect(unit?.state).toBe('completed');
+        // Done 虚拟栏 = steps.length（agg 是 run 级节点，单元永远不会有它的记录）
+        expect(unit?.lane).toBe(4);
+    });
+
     it('还没开始 → queued，画在第一个逐项栏', () => {
         const result = snap({ scopes: ['batch', 'item'] });
         expect(result.units[0]?.state).toBe('queued');
