@@ -26,7 +26,7 @@
 //
 // surface 只做「时间线 → 自己的组件」，不再各写一遍分组，语义差异从结构上消失。
 
-import { eventScopeOf, eventTargetOf, type EventScope } from '@diy-agent/protocol';
+import { eventScopeOf, eventTargetOf, type EventScope, type WorkflowEventMeta } from '@diy-agent/protocol';
 
 import type {
     AnsweredAsk,
@@ -168,6 +168,11 @@ export interface TimelineEntry {
      * 否则看起来像 bot 说了两遍。缺省 / 0 = 首段。
      */
     segment?: number;
+    /**
+     * 工作流元数据（2026-12-03）：这条属于哪次运行的哪个工件 / 哪一步。
+     * UI 用它显示归属标签（`w1.1 · dev`）并跳回 Flow view。非工作流消息没有它。
+     */
+    workflow?: WorkflowEventMeta;
     /** 仅 user 条目：这条消息投给了谁、到没到 */
     deliveries: TimelineDelivery[];
     /**
@@ -406,6 +411,7 @@ export function buildTimeline(
                 deliveries: chipsOf(deliveries, bots, item.id),
                 visibility: visibilityOf(item),
                 ...(item.origin === undefined ? {} : { origin: item.origin }),
+                ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
                 itemIds: [item.id],
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
@@ -435,6 +441,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 ...(item.origin === undefined ? {} : { origin: item.origin }),
+                ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
                 itemIds: [],
                 ...(seg === 0 ? {} : { segment: seg }),
                 // 位置 = 首次出现的时刻。之后追加的条目**不改**它：这就是"位置定了就定了"。

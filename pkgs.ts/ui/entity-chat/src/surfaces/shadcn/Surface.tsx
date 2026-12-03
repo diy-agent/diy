@@ -589,6 +589,14 @@ function EntryView({
                         <span className="font-medium" style={{ color: entry.author?.color }}>
                             {entry.author?.name ?? 'bot'}
                         </span>
+                        {/* 工作流归属（2026-12-03）：这条属于哪个工件、哪一步 —— 对话与 Flow view
+                            的共同语言。没有 workflow 元数据的普通对话不显示。 */}
+                        {entry.workflow !== undefined && (
+                            <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground">
+                                {entry.workflow.unitId ?? 'run'}
+                                {entry.workflow.nodeId === undefined ? '' : ` · ${entry.workflow.nodeId}`}
+                            </span>
+                        )}
                         <span className="text-xs text-muted-foreground">
                             <Time at={entry.turn?.startedAt ?? entry.at} />
                         </span>
