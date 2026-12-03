@@ -499,6 +499,16 @@ function workflowOf(): ReturnType<typeof workflowHost> {
                 awaitRecipients: false,
             });
         },
+        sayHuman: async (roomId, text) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            await actor.say({
+                text,
+                author: HUMAN,
+                // 人自己发的话不该再叫醒 bot 跑一轮（工作流那边已经点名了执行者）
+                quiet: true,
+            });
+        },
         saySystem: async (roomId, text) => {
             const actor = rooms.get(roomId);
             if (actor === undefined) return;

@@ -400,11 +400,27 @@ export function WorkflowPage(): React.JSX.Element {
                             ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                             : data.status === 'paused'
                               ? 'border-amber-500/40 bg-amber-500/10 text-amber-500'
-                              : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+                              : data.status === 'blocked'
+                                ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                                : data.status === 'completed'
+                                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+                                  : 'border-border bg-muted/40 text-muted-foreground'
                     }`}
                 >
-                    {data.status === 'running' ? '运行中' : data.status === 'paused' ? '已暂停' : data.status === 'done' ? '已完成' : '已中止'}
+                    {data.status === 'running'
+                        ? '运行中'
+                        : data.status === 'paused'
+                          ? '已暂停'
+                          : data.status === 'blocked'
+                            ? '卡住（待裁决）'
+                            : data.status === 'completed'
+                              ? '已完成'
+                              : '已终止'}
                 </span>
+                {/* 终止是终态，但**当前那一轮仍会跑完**（不打断）—— 说清楚，免得看着像"还在跑" */}
+                {data.status === 'cancelled' && (
+                    <span className="text-xs text-muted-foreground">（终态；终止前已开跑的那一轮会自然结束）</span>
+                )}
                 {data.status === 'running' && (
                     <button
                         type="button"

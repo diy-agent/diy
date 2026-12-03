@@ -102,6 +102,13 @@ export interface WorkflowHostDeps {
     readonly sayAsBot: (roomId: string, botId: string, text: string) => Promise<void>;
     /** 发一条系统提示（不带 bot 身份；卡住/完成用它） */
     readonly saySystem: (roomId: string, text: string) => Promise<void>;
+    /**
+     * 以**人的身份**在房间里留一条（不叫醒任何 bot）。
+     *
+     * 用在启动时：斜杠命令 `/workflow/x 需求…` 之前只落在工作流自己的 room 里，
+     * 发起房间里看不到人说了什么（2026-12-03 用户报）。这里把「那句话」原样留下。
+     */
+    readonly sayHuman: (roomId: string, text: string) => Promise<void>;
     /** 把当前步/轮次写回 room 的 data（导航与顶部顺序条只读它，不再多一次 RPC） */
     readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
     /**
@@ -285,8 +292,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
             };
             store.setMembers(roomId, spec.members);
             deps.actorOf(spec);
-            // 在**发起房间**留一张卡：人要能从这里点进工作流（2026-12-02 用户口径）
+            // 在**发起房间**留两句：人说的那句话（原样）+ 一张能点进去的卡。
+            // 只发卡不发话，聊天记录里就看不到「我让它干了什么」（2026-12-03 用户报）。
             if (input.originRoomId !== undefined && input.originRoomId !== '') {
+                if (speech !== '') await deps.sayHuman(input.originRoomId, speech);
                 await deps.saySystem(
                     input.originRoomId,
                     `已启动工作流「${String(spec.data['title'] ?? run.id)}」\n\n[打开工作流](/workflow/${run.id})`,
