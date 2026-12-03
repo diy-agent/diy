@@ -1161,7 +1161,6 @@ export function turnIdToTime(turnId: string): Date | null {
 //   · 该算法的**过滤器表达**（旧口径是 budgetBytes+toolResult；现在是 turns.jsonl 里的边界）。
 // 历史页列的就是这些**不可变快照**；当前配置对历史回溯**无效**（回溯只看当时那条事件）。
 
-
 // ─── ⑥ 压缩状态快照（`compact-state.json`，##431）────────────────────
 //
 // 为什么另立一个**当前值文件**（而不是继续从账本流水推）：

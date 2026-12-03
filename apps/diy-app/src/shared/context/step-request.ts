@@ -57,6 +57,7 @@ const PREVIEW = 160;
 // token 估算：**唯一实现**在 `@diy-agent/compaction/history-limit`（CJK 1 token/字、其余 4 字符 1 token）。
 // 2026-12-03 清理：这里原先自带一份同样的实现（第三份副本）；现在只是薄别名，调用点不动。
 import { estimateTokensOf } from "@diy-agent/compaction/history-limit";
+import { estimateTokensOf } from "@diy-agent/compaction/history-limit";
 
 export const estimateTokens = estimateTokensOf;
 

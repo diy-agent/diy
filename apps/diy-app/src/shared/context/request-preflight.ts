@@ -13,7 +13,6 @@
 // 口径：token 由调用方按 CJK 感知口径（`@diy-agent/compaction/history-limit`）算好传进来；
 // 没传就不估这一段（不再用 bytes/4 猜——中文会低估 3~4 倍，比没有更坏）。
 
-
 /** 拿不到模型窗口时，装配层硬上限的兜底（1 MiB） */
 export const DEFAULT_ASSEMBLY_HARD_CAP_BYTES = 1024 * 1024;
 
