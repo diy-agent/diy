@@ -43,6 +43,12 @@ interface WorkflowStatus {
         output: unknown;
         /** 执行史（失败原因在这里：谁、哪一步、为什么） */
         attempts: readonly { at: number; reason: string }[];
+        /** prompt 快照（点卡片看详情时直接用） */
+        input: string | null;
+        /** 收尾时间；null = 还没结束 */
+        finishedAt: number | null;
+        /** 开始时间（耗时 = finishedAt - createdAt） */
+        createdAt: number;
         updatedAt: number;
     }[];
 }
@@ -56,6 +62,8 @@ interface UnitView {
     readonly verdict: 'pass' | 'reject' | 'unknown';
     /** 失败原因（谁、哪一步、为什么）—— 卡片上直接说，省得人去翻对话 */
     readonly failReason?: string;
+    /** 最近一次执行的 id（点卡片看详情用） */
+    readonly stepRunId?: string;
 }
 
 /** 从 stepRuns 归纳每个单元的位置（WorkUnit 不存状态，这就是那条投影） */
@@ -134,6 +142,7 @@ function unitsOf(data: WorkflowStatus): UnitView[] {
             lane: finished ? data.steps.length : lane,
             state,
             verdict,
+            stepRunId: latest.id,
             ...(state === 'failed' && latest.attempts.length > 0
                 ? { failReason: latest.attempts.at(-1)?.reason ?? '' }
                 : {}),
@@ -158,7 +167,11 @@ const NODE_TYPES: NodeTypes = {
 
 function buildNodes(
     data: WorkflowStatus,
-    actions?: { onRetry: (unitId: string) => void; onDrop: (unitId: string) => void },
+    actions?: {
+        onRetry: (unitId: string) => void;
+        onDrop: (unitId: string) => void;
+        onDetail: (stepRunId: string) => void;
+    },
     flashUnitId?: string | null,
 ): Node[] {
     const units = unitsOf(data);
@@ -222,6 +235,7 @@ function buildNodes(
                 state: unit.state,
                 verdict: unit.verdict,
                 ...(unit.failReason === undefined ? {} : { failReason: unit.failReason }),
+                ...(unit.stepRunId === undefined ? {} : { stepRunId: unit.stepRunId }),
                 // 就近 UI（2026-12-03 用户）：卡住的操作放在工件卡片上，不用先回顶部横条
                 ...(actions === undefined ? {} : { actions }),
                 flash: flashUnitId === unit.id,
@@ -296,7 +310,7 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
     const cls = verdict === 'reject' ? STATE_STYLE['failed'] : (STATE_STYLE[state] ?? STATE_STYLE['queued']);
     const flash = data['flash'] === true;
     const actions = data['actions'] as
-        | { onRetry: (unitId: string) => void; onDrop: (unitId: string) => void }
+        | { onRetry: (unitId: string) => void; onDrop: (unitId: string) => void; onDetail: (stepRunId: string) => void }
         | undefined;
     const stateText =
         state === 'running'
@@ -331,23 +345,37 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
                     React Flow 的节点内容会被画布的指针处理吞掉（mousedown/capture），
                     DOM click 能触发、真实鼠标点击不能（2026-12-03 实测）。
                     NodeToolbar 是官方给的工具条层，独立于画布事件。 */}
-                {state === 'failed' && actions !== undefined && (
+                {actions !== undefined && (
                     <NodeToolbar isVisible position={Position.Bottom} offset={4}>
                         <span className="flex items-center gap-1 rounded-md border border-border bg-popover p-1 shadow-sm">
                             <button
                                 type="button"
-                                onClick={() => actions.onRetry(label)}
-                                className="rounded border border-sky-500/50 px-1.5 text-[10px] text-sky-600 hover:bg-sky-500/10"
-                            >
-                                重试
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => actions.onDrop(label)}
+                                onClick={() => {
+                                    const stepRunId = data['stepRunId'];
+                                    if (typeof stepRunId === 'string') actions.onDetail(stepRunId);
+                                }}
                                 className="rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent"
                             >
-                                丢弃
+                                详情
                             </button>
+                            {state === 'failed' && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => actions.onRetry(label)}
+                                        className="rounded border border-sky-500/50 px-1.5 text-[10px] text-sky-600 hover:bg-sky-500/10"
+                                    >
+                                        重试
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => actions.onDrop(label)}
+                                        className="rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent"
+                                    >
+                                        丢弃
+                                    </button>
+                                </>
+                            )}
                         </span>
                     </NodeToolbar>
                 )}
@@ -369,6 +397,8 @@ export function WorkflowPage(): React.JSX.Element {
     const scrollRef = React.useRef<HTMLDivElement | null>(null);
     const nodesRef = React.useRef<Node[]>([]);
     const [flashUnitId, setFlashUnitId] = React.useState<string | null>(null);
+    /** 点开某个工件卡片时看的执行详情（prompt 快照 + 结论 + 执行史） */
+    const [detailStepRunId, setDetailStepRunId] = React.useState<string | null>(null);
 
     /** 立刻拉一次状态（操作成功后用它刷新，不干等 3 秒轮询） */
     const reload = React.useRef<() => void>(() => undefined);
@@ -505,7 +535,15 @@ export function WorkflowPage(): React.JSX.Element {
         window.setTimeout(() => setFlashUnitId(null), 1800);
     };
 
-    const nodes = buildNodes(data, { onRetry: (unitId) => resolveBlocked(unitId, 'retry'), onDrop: (unitId) => resolveBlocked(unitId, 'drop') }, flashUnitId);
+    const nodes = buildNodes(
+        data,
+        {
+            onRetry: (unitId) => resolveBlocked(unitId, 'retry'),
+            onDrop: (unitId) => resolveBlocked(unitId, 'drop'),
+            onDetail: (stepRunId) => setDetailStepRunId(stepRunId),
+        },
+        flashUnitId,
+    );
     nodesRef.current = nodes;
     const units = unitsOf(data);
     const passed = units.filter((unit) => unit.state === 'completed' && unit.verdict === 'pass').length;
@@ -750,8 +788,109 @@ export function WorkflowPage(): React.JSX.Element {
             </div>
             )}
             {configOpen && <ConfigDrawer data={data} onClose={() => setConfigOpen(false)} />}
+            {detailStepRunId !== null && (
+                <StepRunDrawer
+                    stepRun={data.stepRuns.find((stepRun) => stepRun.id === detailStepRunId)}
+                    onClose={() => setDetailStepRunId(null)}
+                />
+            )}
             </div>
         </div>
+    );
+}
+
+/**
+ * 一次执行的详情（2026-12-03）：点工件卡片打开。
+ *
+ * 这是「两个 view 都是全量投影」的落点 —— 不用切到对话 tab 就能看到
+ * 「这一步给了 bot 什么（input 快照）、它答了什么（output）、中间失败过几次（attempts）」。
+ */
+function StepRunDrawer({
+    stepRun,
+    onClose,
+}: {
+    stepRun: WorkflowStatus['stepRuns'][number] | undefined;
+    onClose: () => void;
+}): React.JSX.Element {
+    if (stepRun === undefined) {
+        return (
+            <aside className="w-96 shrink-0 overflow-auto rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
+                找不到这条执行记录
+                <button type="button" onClick={onClose} className="ml-2 underline">
+                    关闭
+                </button>
+            </aside>
+        );
+    }
+    const verdict = (stepRun.output as { value?: { verdict?: string; reason?: string } } | null)?.value;
+    const seconds =
+        stepRun.finishedAt === null ? null : Math.max(0, Math.round((stepRun.finishedAt - stepRun.createdAt) / 1000));
+    return (
+        <aside
+            className="w-96 shrink-0 overflow-auto rounded-lg border border-border bg-card"
+            style={{ height: 560 }}
+        >
+            <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                <span className="font-mono text-xs font-semibold">
+                    {stepRun.unitId ?? 'run'} · {stepRun.nodeId}
+                </span>
+                <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
+                    {stepRun.status}
+                </span>
+                {seconds !== null && (
+                    <span className="text-[11px] text-muted-foreground">{String(seconds)}s</span>
+                )}
+                <button type="button" onClick={onClose} className="ml-auto text-muted-foreground hover:text-foreground">
+                    ×
+                </button>
+            </div>
+            <div className="space-y-3 p-3 text-xs">
+                <section>
+                    <div className="mb-1 font-medium text-muted-foreground">发给它的指令</div>
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-2 text-[11px] leading-relaxed">
+                        {stepRun.input ?? '（没有记录输入快照）'}
+                    </pre>
+                </section>
+                <section>
+                    <div className="mb-1 font-medium text-muted-foreground">它的结论</div>
+                    {verdict === undefined ? (
+                        <div className="text-muted-foreground">（还没有结论）</div>
+                    ) : (
+                        <div className="rounded-md border border-border p-2">
+                            <span
+                                className={
+                                    verdict.verdict === 'pass'
+                                        ? 'font-mono text-emerald-600'
+                                        : 'font-mono text-destructive'
+                                }
+                            >
+                                {verdict.verdict ?? '—'}
+                            </span>
+                            {verdict.reason !== undefined && (
+                                <div className="mt-1 whitespace-pre-wrap text-[11px] text-muted-foreground">
+                                    {verdict.reason}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </section>
+                {stepRun.attempts.length > 0 && (
+                    <section>
+                        <div className="mb-1 font-medium text-muted-foreground">执行史（{String(stepRun.attempts.length)}）</div>
+                        <ul className="space-y-1">
+                            {stepRun.attempts.map((attempt, index) => (
+                                <li key={`${String(attempt.at)}-${String(index)}`} className="rounded-md bg-muted/40 p-2 text-[11px]">
+                                    <span className="font-mono text-muted-foreground">
+                                        {new Date(attempt.at).toLocaleTimeString('zh-CN')}
+                                    </span>
+                                    <div>{attempt.reason ?? '（无说明）'}</div>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
+            </div>
+        </aside>
     );
 }
 
