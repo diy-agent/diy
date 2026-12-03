@@ -353,7 +353,7 @@ export function WorkflowPage(): React.JSX.Element {
     const [tab, setTab] = React.useState<'graph' | 'chat'>('graph');
     const [busy, setBusy] = React.useState(false);
     /** 画布实例 + 闪烁目标：顶部横条点一下 → 画布滚到那个工件并闪两下（2026-12-03 用户要的就近 UI） */
-    const flowRef = React.useRef<{ setCenter: (x: number, y: number, options?: { zoom?: number; duration?: number }) => void } | null>(null);
+    const scrollRef = React.useRef<HTMLDivElement | null>(null);
     const nodesRef = React.useRef<Node[]>([]);
     const [flashUnitId, setFlashUnitId] = React.useState<string | null>(null);
 
@@ -465,13 +465,21 @@ export function WorkflowPage(): React.JSX.Element {
             .finally(() => setBusy(false));
     };
 
-    /** 定位到某个工件：把画布中心移过去 + 让那张卡片闪两下 */
+    /**
+     * 定位到某个工件：**滚外层容器** + 让那张卡片闪两下。
+     *
+     * 不用 `setCenter`（改 React Flow 的 viewport transform）：那是图形编辑器的做法 ——
+     * 会改缩放/平移，画布看起来被「撑大」且退不回去（2026-12-03 用户报）。
+     * 我们固定 1:1、只滚动，所以节点坐标就是像素坐标，直接 scrollTo 最稳。
+     */
     const locate = (unitId: string): void => {
         const target = nodesRef.current.find((node) => node.id === `chip-${unitId}`);
-        if (target !== undefined && flowRef.current !== null) {
-            void flowRef.current.setCenter(target.position.x + 128, target.position.y + 28, {
-                zoom: 1,
-                duration: 260,
+        const container = scrollRef.current;
+        if (target !== undefined && container !== null) {
+            container.scrollTo({
+                left: Math.max(0, target.position.x - 80),
+                top: Math.max(0, target.position.y - 40),
+                behavior: 'smooth',
             });
         }
         setFlashUnitId(unitId);
@@ -591,16 +599,15 @@ export function WorkflowPage(): React.JSX.Element {
                     <span className="font-medium text-destructive">卡住（{String(blockedUnits.length)}）</span>
                     {blockedUnits.map((unitId) => (
                         <span key={unitId} className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background/60 px-2 py-0.5">
+                            <span className="font-mono">{unitId}</span>
                             <button
                                 type="button"
                                 onClick={() => locate(unitId)}
-                                title="定位到这个工件（画布滚过去并闪烁）"
-                                className="font-mono underline-offset-2 hover:underline"
+                                className="rounded border border-border bg-background/80 px-1.5 text-[11px] hover:bg-accent"
                             >
-                                {unitId}
+                                定位
                             </button>
                             {/* 裁决按钮在工件卡片上（就近 UI）—— 横条只负责「带我去看」 */}
-                            <span className="text-[11px] text-muted-foreground">点它定位到画布</span>
                         </span>
                     ))}
                 </div>
@@ -676,12 +683,13 @@ export function WorkflowPage(): React.JSX.Element {
                 )
             ) : (
             /* 盒流主区（React Flow，固定 1:1） */
-            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card" style={{ height: 560 }}>
+            <div
+                ref={scrollRef}
+                className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card"
+                style={{ height: 560 }}
+            >
                 <div className="h-full" style={{ width: (data.steps.length + 1) * (LANE_W + 8) }}>
                     <ReactFlow
-                        onInit={(instance) => {
-                            flowRef.current = instance;
-                        }}
                         className="h-full w-full"
                         // React Flow v12 用 `light-dark()` 决定画布底色，而我们的主题是 class 驱动
                         // （`.dark`），没声明 color-scheme 时它恒取暗色 —— 亮色主题下会露出一块黑。
