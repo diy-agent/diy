@@ -10,11 +10,22 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { listStepRuns, openStore, type RoomActor } from '@diy-agent/entity-runtime';
+import { listStepRuns, openStore, saveStepRun, type RoomActor } from '@diy-agent/entity-runtime';
 import { seedSampleRooms } from '../server/sample-rooms';
 import type { Room } from '@diy-agent/protocol';
 
 import { workflowHost } from '../server/workflow';
+
+/** 单元级模板（plan 拆分 → 逐项 dev/review → 汇总） */
+function seedTaskWithSplit(
+    store: ReturnType<typeof openStore>,
+    templateId: string,
+    steps: { id: string; instruction: string; abilities?: Record<string, unknown> }[],
+): void {
+    // 房间 / bot 角色是 fixture（与 seedTask 共用）：只种模板不够，start 要任务和它的 bot
+    seedSampleRooms(store);
+    store.saveWorkflowTemplate({ id: templateId, name: '拆分开发', steps });
+}
 
 const DEV_REVIEW_STEPS = [
     { id: 'dev', instruction: '实现。', abilities: {} },
@@ -105,6 +116,49 @@ describe('单线模板（无逐项节点）的 run', () => {
         const review = after.filter((stepRun) => stepRun.nodeId === 'review');
         expect(review).toHaveLength(1);
         expect(review[0]?.status).toBe('running');
+    });
+
+    it('汇总节点停在 queued 时，「继续」会把它启动（2026-12-03 用户报「点继续也没用」）', async () => {
+        const { store, host } = makeHost();
+        seedTaskWithSplit(store, 'test-unit-split', [
+            { id: 'plan', instruction: '拆成两项', abilities: { split: true } },
+            { id: 'dev', instruction: '实现', abilities: {} },
+            { id: 'review', instruction: '评审', abilities: {} },
+            { id: 'agg', instruction: '汇总', abilities: { join: true } },
+        ]);
+        const started = await host.start({ taskId: 'task:t-001', speech: '拆分', templateId: 'test-unit-split' });
+
+        // plan 拆出两项 → 两个单元各跑 dev/review
+        await host.onReport.units({
+            roomId: started.roomId,
+            units: [
+                { id: 'w1', title: '甲', instruction: '做甲' },
+                { id: 'w2', title: '乙', instruction: '做乙' },
+            ],
+        });
+        for (const node of ['dev', 'review', 'dev', 'review']) {
+            const run = store.workflowRunByRoom(started.roomId);
+            const botId = run?.stepBots[node] ?? '';
+            await host.onReport.step({ roomId: started.roomId, botId, verdict: 'pass', reason: 'ok' });
+        }
+
+        // 汇总节点此时已被启动（running）—— 把它改成 queued，模拟「continue 把 failed 重置」后的状态
+        const aggRun = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.nodeId === 'agg').at(-1);
+        expect(aggRun?.status).toBe('running');
+        saveStepRun(store.db, {
+            id: aggRun!.id,
+            runId: started.runId,
+            nodeId: 'agg',
+            unitId: null,
+            status: 'queued',
+        });
+
+        await host.control.pause(started.runId);
+        await host.control.resume(started.runId);
+
+        const after = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.nodeId === 'agg').at(-1);
+        expect(after?.status).toBe('running');
+        expect(after?.input).toBeTruthy();
     });
 
     it('推进时写回 updated_at（界面靠它判断「还在动」）', async () => {
