@@ -27,6 +27,8 @@ const tracer = trace.getTracer('diy2:runtime');
 export interface TurnSpanAttrs {
     turnId: string;
     botId: string;
+    /** bot 的显示名（`gen_ai.agent.name` 用它：页面上按 agent 分组时看得懂；没给就退回 botId） */
+    botName?: string | undefined;
     /** 房间 id（有就给：同一 trace 里分辨是哪间房；trace 是低基数场景，不像 metrics 怕它） */
     roomId?: string | undefined;
     /** 开跑时生效的模型键 */
@@ -73,7 +75,22 @@ export async function withTurnSpan<T>(attrs: TurnSpanAttrs, fn: () => Promise<T>
 }
 
 function attributesOf(attrs: TurnSpanAttrs): Record<string, string> {
-    const out: Record<string, string> = { 'diy2.turn.id': attrs.turnId, 'diy2.bot.id': attrs.botId };
+    const out: Record<string, string> = {
+        // ── GenAI 语义约定（OTel semconv）──────────────────────────────────
+        // 这三条是把这一轮认成「一次 agent 调用」的公开契约：
+        // `gen_ai.operation.name='invoke_agent'` + 非空 `gen_ai.agent.name` 是判据，
+        // 缺了就只是一条普通 span —— Logfire 的 Agents 页、别家的 AI 面板都一样。
+        // 只打「谁 / 哪一轮 / 哪个房间」这类元数据，**不打 prompt 正文**（内容默认不出本机）。
+        'gen_ai.operation.name': 'invoke_agent',
+        'gen_ai.agent.name': attrs.botName ?? attrs.botId,
+        'gen_ai.agent.id': attrs.botId,
+        // 会话 id 用**房间**而不是轮次：semconv 里 conversation 是跨多轮的那条线，
+        // 把 turnId 放进去会让每轮都变成一个「新会话」（聚合视图就散了）。没房间时退回轮次。
+        'gen_ai.conversation.id': attrs.roomId ?? attrs.turnId,
+        // ── diy2 自己的语义层 ──
+        'diy2.turn.id': attrs.turnId,
+        'diy2.bot.id': attrs.botId,
+    };
     if (attrs.roomId !== undefined) out['diy2.room.id'] = attrs.roomId;
     if (attrs.modelKey !== undefined) out['diy2.model.key'] = attrs.modelKey;
     return out;

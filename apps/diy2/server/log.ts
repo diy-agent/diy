@@ -12,10 +12,18 @@
 //
 // 来源（source）命名：`diy2:<模块>`，如 `diy2:boot` / `diy2:app` / `diy2:registry`。
 
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 
 import { logs, type LogRecord } from '@opentelemetry/api-logs';
-import { BatchLogRecordProcessor, LoggerProvider, SimpleLogRecordProcessor } from '@opentelemetry/sdk-logs';
+import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
+import { resourceFromAttributes } from '@opentelemetry/resources';
+import {
+    BatchLogRecordProcessor,
+    LoggerProvider,
+    SimpleLogRecordProcessor,
+    type LogRecordProcessor,
+} from '@opentelemetry/sdk-logs';
 import {
     child,
     FileLogRecordExporter,
@@ -25,6 +33,7 @@ import {
     type ExportResultCallback,
     type ExportedLogRecord,
 } from '@diy-agent/log';
+import { resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
 
 export type { ChildLogger };
 
@@ -67,6 +76,10 @@ function clip(value: unknown): string {
 export interface AppLog {
     /** 取一个固定来源的句柄（进程内可反复取，OTel 按 name 复用 logger） */
     open(source: string): ChildLogger;
+    /** 外部 OTLP 日志出口的地址（没开 = undefined）；启动行里说一句，省得人猜「日志上去了吗」 */
+    readonly otlp: string | undefined;
+    /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
+    readonly authSource: OtlpAuthSource;
     /** 把缓冲里的记录立刻落盘（测试 / 「崩溃前先保存现场」用；正常退出用 shutdown） */
     flush(): Promise<void>;
     /** 退出前 flush（BatchLogRecordProcessor 有缓冲） */
@@ -76,31 +89,66 @@ export interface AppLog {
 /**
  * 装配全局 logger。
  *
- * @param opts.home  数据根（日志落 `<home>/log/app`，与其余运行产物同根，清 home 就清干净）
- * @param opts.level 级别（`DIY_LOG_LEVEL`，缺省 info）
+ * @param opts.home    数据根（日志落 `<home>/log/app`，与其余运行产物同根，清 home 就清干净）
+ * @param opts.level   级别（`DIY_LOG_LEVEL`，缺省 info）
+ * @param opts.env     运行环境（production / development / test）—— 进 `deployment.environment.name`
+ * @param opts.launch  入口名（prod / lab / staging…）—— 进 `diy2.launch`
+ * @param opts.envVars 环境快照（测试注入；缺省 `process.env`）—— 只用来读标准 OTel 开关
+ *
+ * `env` / `launch` 必须与 `installTracing` 传同一份：后端上「哪条日志属于哪个实例」全靠这两个属性，
+ * 两边不一致就变成「日志是 prod、链路是 lab」这种最难查的偏差。
  */
-export function installAppLog(opts: { home: string; level?: string | undefined }): AppLog {
+export function installAppLog(opts: {
+    home: string;
+    level?: string | undefined;
+    env?: string | undefined;
+    launch?: string | undefined;
+    envVars?: NodeJS.ProcessEnv;
+}): AppLog {
     const level = opts.level !== undefined && isLogLevel(opts.level) ? opts.level : 'info';
-    const provider = new LoggerProvider({
-        processors: [
-            new BatchLogRecordProcessor({
-                exporter: new FileLogRecordExporter({
-                    dir: join(opts.home, 'log', 'app'),
-                    rotate: { maxBytes: 10 * 1024 * 1024, maxFiles: 5, maxDays: 14 },
-                    // 日志自身写盘失败不许把 app 带崩，也不能递归写日志
-                    onError: (error) => {
-                        process.stderr.write(`[diy2] 应用日志写盘失败：${String(error)}\n`);
-                    },
-                }),
+    const env = opts.envVars ?? process.env;
+    // 外部出口：给了 endpoint 就多一条（本地文件照写，两条互不影响 —— 与 ./trace 同一口径）
+    const otlpUrl = signalEndpointOf(env, 'logs');
+    const auth = resolveOtlpAuth({ home: opts.home, env, signal: 'logs' });
+    const processors: LogRecordProcessor[] = [
+        new BatchLogRecordProcessor({
+            exporter: new FileLogRecordExporter({
+                dir: join(opts.home, 'log', 'app'),
+                rotate: { maxBytes: 10 * 1024 * 1024, maxFiles: 5, maxDays: 14 },
+                // 日志自身写盘失败不许把 app 带崩，也不能递归写日志
+                onError: (error) => {
+                    process.stderr.write(`[diy2] 应用日志写盘失败：${String(error)}\n`);
+                },
             }),
-            new SimpleLogRecordProcessor({ exporter: new TerminalLogRecordExporter() }),
-        ],
+        }),
+        new SimpleLogRecordProcessor({ exporter: new TerminalLogRecordExporter() }),
+    ];
+    if (otlpUrl !== undefined) {
+        processors.push(
+            new BatchLogRecordProcessor({ exporter: new OTLPLogExporter({ url: otlpUrl, headers: auth.headers }) }),
+        );
+    }
+    const provider = new LoggerProvider({
+        // 与 ./trace 同名的 resource：不给的话日志按 `unknown_service` 上行，
+        // 在 Logfire 那边就与 trace 分成两个「服务」，日志↔链路串不起来
+        resource: resourceFromAttributes({
+            'service.name': env['OTEL_SERVICE_NAME'] ?? 'diy2',
+            'service.version': '0.0.1',
+            'service.instance.id': `${hostname()}-${String(process.pid)}`,
+            'diy2.home': opts.home,
+            // 与 ./trace 同一组：没有这两条，日志就分不清 prod / lab / 哪个 worktree
+            ...(opts.env === undefined ? {} : { 'deployment.environment.name': opts.env }),
+            ...(opts.launch === undefined ? {} : { 'diy2.launch': opts.launch }),
+        }),
+        processors,
         // 级别过滤交给 SDK（Logger.enabled 按 minimumSeverity 丢记录）
         loggerConfigurator: () => ({ enabled: true, minimumSeverity: severityOf(level), traceBased: false }),
     });
     logs.setGlobalLoggerProvider(provider);
     return {
         open: (source: string) => child(`diy2:${source}`, provider),
+        otlp: otlpUrl,
+        authSource: auth.source,
         flush: () => provider.forceFlush(),
         shutdown: () => provider.shutdown(),
     };

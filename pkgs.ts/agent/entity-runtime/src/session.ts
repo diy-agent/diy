@@ -799,6 +799,8 @@ export class BotSession {
         const span = startTurnSpan({
             turnId: turn.turnId,
             botId: this.deps.bot.id,
+            // 显示名给 `gen_ai.agent.name`：页面上按 agent 分组时能认人（缺省退回 id）
+            botName: this.deps.bot.name,
             ...(this.deps.roomId === undefined ? {} : { roomId: this.deps.roomId }),
             modelKey: this.modelKey,
         });
