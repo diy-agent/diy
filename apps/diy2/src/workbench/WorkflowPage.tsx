@@ -687,10 +687,15 @@ export function WorkflowChatView(): React.JSX.Element {
             </div>
         );
     }
-    // 必须是 flex 列 + min-h-0：ShadcnSurface 内部靠 `min-h-0 flex-1` 撑滚动区，
-    // 外层不是 flex 的话消息区拿不到高度 —— 表现就是「滚不动」（2026-12-03 用户报）
+    /*
+     * 高度必须**显式 100%**（`.wb-chat`），不能用 `flex-1`：这个 view 的父级是
+     * `.wb-area-body`（block，`overflow: auto`），flex 子项拿不到高度 —— 消息区于是
+     * 被内容撑开，滚动条长在区域体上，而滚轮落在内部的消息滚动区上。
+     * 表现就是「有滚动条，但鼠标/触控板滚不动」（2026-12-03 用户报）。
+     * 任务页的对话用的是同一个类（见 pages.tsx 的 ChatBody），所以那条路一直正常。
+     */
     return (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="wb-chat flex flex-col">
             <ShadcnSurface targetId={roomId} />
         </div>
     );

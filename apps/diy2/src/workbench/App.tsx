@@ -122,9 +122,10 @@ function NavRail({ nav }: { nav: NavState }) {
         <Sidebar
             open={nav.open}
             onToggle={nav.toggle}
-            // 侧栏自己的收起按钮「退休」：标题栏左端那颗做同一件事，
-            // 两个入口挨着、却各管一摊（一个管导航宽度、一个管它显不显），只会让人分不清
-            showToggle={false}
+            // 收起 / 展开按钮长在**导航自己的标题栏右端**（2026-12-03 用户：从主标题栏挪过来）——
+            // 收回它原来的位置：动作属于导航，离操作对象近一点。侧栏收起后这颗居中显示，
+            // 仍然是展开的唯一入口。
+            showToggle
             onCreateProject={dialogs.openProject}
             onCreateTask={dialogs.openTask}
             onRequestDelete={dialogs.requestDelete}

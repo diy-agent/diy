@@ -16,7 +16,7 @@
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
 import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate } from '@diy-agent/entity-chat';
-import { CircleDollarSign, LayoutList, Menu, Settings } from 'lucide-react';
+import { CircleDollarSign, LayoutList, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
 import { ThemePicker } from './ThemePicker';
@@ -76,18 +76,6 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
         if (backToAddress !== undefined) navigate(backToAddress);
     };
     return [
-        {
-            id: 'nav',
-            leading: [
-                {
-                    id: 'nav',
-                    label: nav.open ? '收起导航' : '展开导航',
-                    glyph: <Menu className="wb-glyph" />,
-                    on: nav.open,
-                    onClick: nav.onToggle,
-                },
-            ],
-        },
         {
             id: 'activity',
             activity: [
