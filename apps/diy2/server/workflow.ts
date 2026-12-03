@@ -539,7 +539,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
             reason: string;
         }): Promise<void> {
             const run = store.workflowRunByRoom(input.roomId);
-            if (run === undefined || run.status !== 'running') return;
+            if (run === undefined) return;
+            // 暂停中仍然允许收尾当前这一步（2026-12-03 用户：「暂停应该是执行完当前步骤」）——
+            // 否则那条执行记录永远挂在 running，界面上看着「还在跑」，重启后还会被判 failed。
+            if (run.status !== 'running' && run.status !== 'paused') return;
 
             // 单元级：把该 bot 当前 running 的 stepRun 收尾（写 output），然后推下一步
             if (run.items.length > 0) {
@@ -564,6 +567,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         input.roomId,
                         `等待审批：${running.unitId ?? ''} 的 ${running.nodeId} 已交付，请在工作流页批（通过 / 打回）。`,
                     );
+                    return;
+                }
+                // 人点过暂停：这一步已经安全收尾，但不再派下一步 —— 这才是「暂停」该有的样子
+                if (run.status !== 'running') {
+                    await deps.saySystem(input.roomId, '已暂停：当前步骤已收尾，等你继续。');
                     return;
                 }
                 await this.tick(run.id);
@@ -770,7 +778,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     round: saved.round,
                     status: saved.status,
                 });
-                await deps.saySystem(run.roomId, '已暂停：本轮跑完就停（不会再往下一步走）。');
+                await deps.saySystem(
+                    run.roomId,
+                    '已暂停：当前这一步会跑完并收尾，之后不再往下走（随时可继续）。',
+                );
             }
         },
 
