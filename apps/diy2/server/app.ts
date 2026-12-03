@@ -492,6 +492,11 @@ function workflowOf(): ReturnType<typeof workflowHost> {
                 author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
                 kind: 'system',
                 recipients: [bot.id],
+                // **受理即返**（2026-12-03 实测「提交工作流要等很久才切页」）：
+                // 默认 awaitRecipients=true 会等收件人把这一轮跑完才返回 —— 于是 start 的 RPC
+                // 要等 plan 跑几十秒，前端拿不到 runId 就一直停在原页面。
+                // 工作流只需要「消息已落库、bot 已被叫醒」，不需要等它说完。
+                awaitRecipients: false,
             });
         },
         saySystem: async (roomId, text) => {
