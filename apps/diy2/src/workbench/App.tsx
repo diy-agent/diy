@@ -42,6 +42,7 @@ import {
     Window,
     Workbench,
     type PageDef,
+    type WbApi,
     type WindowContribution,
 } from '@diy-agent/workbench-shell';
 
@@ -148,6 +149,49 @@ const AREA_SLOTS = [
 ] as const;
 
 /**
+ * 标题栏中间的文字：普通房间就是房间名；**工作流页换成面包屑**（2026-12-03 用户：
+ * 「在总标题栏加面包屑形式导航」）。
+ *
+ * 为什么是「任务 › 工作流 › run 名」而不是别的：工作流 run 属于某个任务（`workflow_runs.task_id`），
+ * 人从任务房发 `/workflow/...` 起它，回头该能按原路回去 —— 一条能点回去的路径，
+ * 比一串只读的 id 有用。
+ */
+function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): React.ReactNode {
+    const address = useAddress();
+    const rooms = useRooms();
+    if (address.page !== WORKFLOW_PAGE) return fallback;
+    // 工作流页的地址里只有 runId：任务从 room.data 反查（workflow room 记着 taskId）
+    const wfRoom = rooms.find(
+        (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === address.id,
+    );
+    const taskId = String((wfRoom?.data as { taskId?: string } | undefined)?.taskId ?? '');
+    const task = rooms.find((item) => item.id === taskId);
+    // room 标题是「<那句话> · <模板名>」：面包屑最后一级只要前半（模板名在下一行 / 卡片上有）
+    const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
+    const backToTask = (): void => {
+        if (task === undefined) return;
+        // 「工作流」这一级要落到**任务的「工作流」tab**，不是默认的对话
+        api.setActive('detail', 'task-workflows');
+        navigate(entityAddressOf(task));
+    };
+    return (
+        <nav className="flex min-w-0 items-center gap-1 text-xs">
+            <button type="button" onClick={backToTask} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+                {task === undefined ? '任务' : roomTitle(task)}
+            </button>
+            <span className="shrink-0 text-muted-foreground/60">›</span>
+            <button type="button" onClick={backToTask} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+                工作流
+            </button>
+            <span className="shrink-0 text-muted-foreground/60">›</span>
+            <span className="min-w-0 truncate font-medium" title={runTitle}>
+                {runTitle}
+            </span>
+        </nav>
+    );
+}
+
+/**
  * 一页 = 标题栏 + 导航 + 固定骨架。`key` 由外部按 page.type 给 —— 换页类型 = 换一份偏好。
  *
  * `global` / `chrome` 都由壳持有并向下一层传：标题栏的全局按钮不属于任何一页，
@@ -177,7 +221,7 @@ function PageShell({
             global={global}
             chrome={chrome}
             onChromeChange={onChromeChange}
-            title={room ? roomTitle(room) : null}
+            title={<PageTitle api={api} fallback={room === undefined ? null : roomTitle(room)} />}
             areaSlots={AREA_SLOTS}
         />
     );

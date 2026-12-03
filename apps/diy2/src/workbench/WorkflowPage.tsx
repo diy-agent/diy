@@ -17,41 +17,19 @@ import { ReactFlow, Background, NodeToolbar, Position, type Node, type NodeProps
 import '@xyflow/react/dist/style.css';
 import * as React from 'react';
 
-import { diy2, ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
+import { ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
 
-/** `workflow.status` 的返回形状（server: apps/diy2/server/workflow.ts 的 status） */
-interface WorkflowStatus {
-    readonly runId: string;
-    readonly roomId: string | null;
-    readonly status: string;
-    readonly cursor: string | null;
-    readonly round: number;
-    readonly steps: readonly string[];
-    /** 步骤定义（配置抽屉用：instruction / kind / scope） */
-    readonly stepDefs: readonly { id: string; instruction: string; abilities?: Record<string, unknown> }[];
-    /** 每步在整批段还是逐项段（服务端按拆合推导，不让 UI 猜） */
-    readonly scopes: readonly ('batch' | 'item')[];
-    readonly templateId: string;
-    readonly index: number;
-    /** 工作项树（2026-12-02：启动即有根项，plan 拆出来的挂成 children；叶子才可执行） */
-    readonly items: readonly WorkItemView[];
-    readonly stepRuns: readonly {
-        id: string;
-        nodeId: string;
-        unitId: string | null;
-        status: string;
-        output: unknown;
-        /** 执行史（失败原因在这里：谁、哪一步、为什么） */
-        attempts: readonly { at: number; reason: string }[];
-        /** prompt 快照（点卡片看详情时直接用） */
-        input: string | null;
-        /** 收尾时间；null = 还没结束 */
-        finishedAt: number | null;
-        /** 开始时间（耗时 = finishedAt - createdAt） */
-        createdAt: number;
-        updatedAt: number;
-    }[];
-}
+import {
+    act,
+    approve as approveRun,
+    getSnapshot,
+    resolveBlocked as resolveBlockedRun,
+    subscribe as subscribeRun,
+    toggleConfig,
+    type RunSnapshot,
+    type WorkItemView,
+    type WorkflowStatus,
+} from './workflowRun';
 
 interface UnitView {
     readonly id: string;
@@ -66,13 +44,6 @@ interface UnitView {
     readonly stepRunId?: string;
 }
 
-/** 从 stepRuns 归纳每个单元的位置（WorkUnit 不存状态，这就是那条投影） */
-interface WorkItemView {
-    readonly id: string;
-    readonly title: string;
-    readonly instruction: string;
-    readonly children?: readonly WorkItemView[];
-}
 
 /** 叶子 = 可执行的项（父项只是分组，不占执行位） */
 function leavesOf(items: readonly WorkItemView[]): WorkItemView[] {
@@ -384,65 +355,100 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
     );
 }
 
-export function WorkflowPage(): React.JSX.Element {
+function useRun(runId: string): RunSnapshot {
+    const subscribe = React.useCallback((listener: () => void) => subscribeRun(runId, listener), [runId]);
+    const snapshot = React.useCallback(() => getSnapshot(runId), [runId]);
+    return React.useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/** 状态 → 文字 + 主题色。区域标题栏和图共用这一份，别在别处再写一套 */
+const STATUS_STYLE: Record<string, { text: string; tone: string }> = {
+    running: { text: '运行中', tone: 'border-sky-500/40 bg-sky-500/10 text-sky-500' },
+    paused: { text: '已暂停', tone: 'border-amber-500/40 bg-amber-500/10 text-amber-500' },
+    blocked: { text: '卡住（待裁决）', tone: 'border-destructive/40 bg-destructive/10 text-destructive' },
+    completed: { text: '已完成', tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500' },
+    cancelled: { text: '已终止', tone: 'border-border bg-muted/40 text-muted-foreground' },
+};
+
+/**
+ * 工作流页的**区域标题栏**（2026-12-03 用户：状态与暂停 / 停止 / 配置挪进 view 标题栏，
+ * 现在太占地方）。
+ *
+ * 它挂在 `area('workflow', { bar })` 上 —— 与对话区的「表面切换 + 房间菜单」同一个位置，
+ * 也就是用户说的「view 标题栏」。图与对话两个 view 共享它：运行控制是 run 级的，
+ * 在两个 view 里都该点得到。
+ */
+export function WorkflowAreaBar(): React.JSX.Element | null {
+    const address = useAddress();
+    const runId = address.page === 'workflow' ? address.id : '';
+    const snap = useRun(runId);
+    const data = snap.data;
+    if (data === null) return null;
+    const style = STATUS_STYLE[data.status] ?? { text: data.status, tone: 'border-border bg-muted/40 text-muted-foreground' };
+    return (
+        <div className="flex items-center gap-1.5 text-xs">
+            <span className={`rounded-full border px-2 py-0.5 ${style.tone}`}>{style.text}</span>
+            {data.status === 'running' && (
+                <button
+                    type="button"
+                    disabled={snap.busy}
+                    onClick={() => act(runId, 'pause')}
+                    className="h-6 rounded-md border border-border px-2 text-xs hover:bg-accent disabled:opacity-50"
+                >
+                    暂停
+                </button>
+            )}
+            {data.status === 'paused' && (
+                <button
+                    type="button"
+                    disabled={snap.busy}
+                    onClick={() => act(runId, 'continue')}
+                    className="h-6 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 text-xs text-sky-500 hover:bg-sky-500/20 disabled:opacity-50"
+                >
+                    继续
+                </button>
+            )}
+            {(data.status === 'running' || data.status === 'paused') && (
+                <button
+                    type="button"
+                    disabled={snap.busy}
+                    onClick={() => act(runId, 'stop')}
+                    className="h-6 rounded-md border border-border px-2 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                >
+                    停止
+                </button>
+            )}
+            <button
+                type="button"
+                onClick={() => toggleConfig(runId)}
+                className={
+                    snap.configOpen
+                        ? 'h-6 rounded-md border border-border bg-accent px-2 text-xs'
+                        : 'h-6 rounded-md border border-border px-2 text-xs hover:bg-accent'
+                }
+            >
+                配置
+            </button>
+        </div>
+    );
+}
+
+/**
+ * 图 view：盒流主区（React Flow 固定 1:1）+ 卡住 / 待审批横幅 + 两个抽屉。
+ *
+ * 2026-12-03 起它与对话是两个并列 view（区域 tab 切换），原来那条两行大标题栏没有了：
+ * 状态与按钮上了区域标题栏，这里只剩「进度一行」——页面高度让给画布。
+ */
+export function WorkflowGraphView(): React.JSX.Element {
     const address = useAddress();
     const runId = address.id;
-    const [data, setData] = React.useState<WorkflowStatus | null>(null);
-    const [error, setError] = React.useState('');
-    const [configOpen, setConfigOpen] = React.useState(false);
-    /** 图 / 对话（用户 2026-12-02：工作流页是「一个 page 两个 view」，默认看图） */
-    const [tab, setTab] = React.useState<'graph' | 'chat'>('graph');
-    const [busy, setBusy] = React.useState(false);
-    /** 画布实例 + 闪烁目标：顶部横条点一下 → 画布滚到那个工件并闪两下（2026-12-03 用户要的就近 UI） */
+    const snap = useRun(runId);
+    const data = snap.data;
+    const [detailStepRunId, setDetailStepRunId] = React.useState<string | null>(null);
+    /** 画布实例 + 闪烁目标：横幅点一下 → 画布滚到那个工件并闪两下（2026-12-03 用户要的就近 UI） */
     const scrollRef = React.useRef<HTMLDivElement | null>(null);
     const nodesRef = React.useRef<Node[]>([]);
     const [flashUnitId, setFlashUnitId] = React.useState<string | null>(null);
-    /** 点开某个工件卡片时看的执行详情（prompt 快照 + 结论 + 执行史） */
-    const [detailStepRunId, setDetailStepRunId] = React.useState<string | null>(null);
-
-    /** 立刻拉一次状态（操作成功后用它刷新，不干等 3 秒轮询） */
-    const reload = React.useRef<() => void>(() => undefined);
-
-    React.useEffect(() => {
-        if (runId === '') return;
-        let alive = true;
-        const load = (): void => {
-            void diy2.workflow
-                .status(runId)
-                .then((result) => {
-                    if (!alive) return;
-                    if (result === null) {
-                        setData(null);
-                        setError('这个工作流实例不存在（可能已被清理）');
-                        return;
-                    }
-                    setData(result as WorkflowStatus);
-                    setError('');
-                })
-                .catch((reason: unknown) => {
-                    if (alive) setError(reason instanceof Error ? reason.message : String(reason));
-                });
-        };
-        reload.current = load;
-        load();
-        const timer = setInterval(load, 3000);
-        return () => {
-            alive = false;
-            clearInterval(timer);
-        };
-    }, [runId]);
-
-    const act = (kind: 'pause' | 'continue' | 'stop'): void => {
-        if (busy) return;
-        setBusy(true);
-        void diy2.workflow[kind](runId)
-            .then(() => {
-                setError('');
-                reload.current();
-            })
-            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
-            .finally(() => setBusy(false));
-    };
 
     if (runId === '') {
         return (
@@ -454,24 +460,11 @@ export function WorkflowPage(): React.JSX.Element {
     if (data === null) {
         return (
             <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-                {error === '' ? '读取工作流…' : `读取失败：${error}`}
+                {snap.error === '' ? '读取工作流…' : `读取失败：${snap.error}`}
             </div>
         );
     }
 
-    /** 审批（approval 能力节点跑完后停在这里）：通过 → 继续；打回 → 退回上游 */
-    const approve = (stepRunId: string, verdict: 'pass' | 'reject'): void => {
-        if (busy) return;
-        setBusy(true);
-        void diy2.workflow
-            .approve({ runId: data.runId, stepRunId, verdict })
-            .then(() => {
-                setError('');
-                reload.current();
-            })
-            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
-            .finally(() => setBusy(false));
-    };
     const pending = data.stepRuns.filter((stepRun) => stepRun.status === 'waiting');
     /**
      * 卡住的记录（有 failed 执行、等人裁决）。
@@ -487,32 +480,6 @@ export function WorkflowPage(): React.JSX.Element {
             reason: stepRun.attempts.at(-1)?.reason ?? '（没有记录失败原因）',
             at: stepRun.updatedAt,
         }));
-    const resolveBlocked = (unitId: string, action: 'retry' | 'drop'): void => {
-        if (busy) return;
-        setBusy(true);
-        void diy2.workflow
-            .resolveBlocked({ runId: data.runId, unitId, action })
-            .then(() => {
-                setError('');
-                reload.current();
-            })
-            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
-            .finally(() => setBusy(false));
-    };
-
-    /** 批量审批：同一段的等待合并成一次操作（逐个批会在中间态派活，后面的批了个寂寞） */
-    const approveAll = (verdict: 'pass' | 'reject'): void => {
-        if (busy) return;
-        setBusy(true);
-        void diy2.workflow
-            .approveBatch({ runId: data.runId, verdict })
-            .then(() => {
-                setError('');
-                reload.current();
-            })
-            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
-            .finally(() => setBusy(false));
-    };
 
     /**
      * 定位到某个工件：**滚外层容器** + 让那张卡片闪两下。
@@ -538,8 +505,8 @@ export function WorkflowPage(): React.JSX.Element {
     const nodes = buildNodes(
         data,
         {
-            onRetry: (unitId) => resolveBlocked(unitId, 'retry'),
-            onDrop: (unitId) => resolveBlocked(unitId, 'drop'),
+            onRetry: (unitId) => resolveBlockedRun(runId, unitId, 'retry'),
+            onDrop: (unitId) => resolveBlockedRun(runId, unitId, 'drop'),
             onDetail: (stepRunId) => setDetailStepRunId(stepRunId),
         },
         flashUnitId,
@@ -551,104 +518,21 @@ export function WorkflowPage(): React.JSX.Element {
     const root = data.items[0];
 
     return (
-        <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4">
-            {/* 顶部：标题 + 状态 */}
-            <div className="flex shrink-0 items-center gap-3">
-                <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold">工作流 {data.runId}</div>
-                    {/* 操作失败（停止/暂停/继续）以前只在「首次读取失败」时显示 —— 页面已有数据时
-                        点按钮没反应且没提示（2026-12-03 用户报）。现在常驻在标题下面 */}
-                    {error !== '' && <div className="truncate text-xs text-destructive">{error}</div>}
-                    <div className="truncate text-xs text-muted-foreground">
-                        {data.status} · {data.round > 0 ? `第 ${String(data.round)} 轮 · ` : ''}
-                        {(() => {
-                            if (units.length === 0) return '还没有工作项';
-                            const title = root === undefined ? '工作项' : root.title;
-                            const short = title.length > 18 ? `${title.slice(0, 18)}…` : title;
-                            return `${short} · ${String(passed)}/${String(units.length)} 完成`;
-                        })()}
-                    </div>
-                </div>
-                <div className="ml-2 flex shrink-0 items-center gap-1 rounded-md border border-border p-0.5">
-                    {(['graph', 'chat'] as const).map((value) => (
-                        <button
-                            key={value}
-                            type="button"
-                            onClick={() => setTab(value)}
-                            className={
-                                tab === value
-                                    ? 'rounded bg-accent px-2.5 py-0.5 text-xs font-medium'
-                                    : 'rounded px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-accent/60'
-                            }
-                        >
-                            {value === 'graph' ? '图' : '对话'}
-                        </button>
-                    ))}
-                </div>
-                <span
-                    className={`ml-auto rounded-full border px-2 py-0.5 text-xs ${
-                        data.status === 'running'
-                            ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
-                            : data.status === 'paused'
-                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-500'
-                              : data.status === 'blocked'
-                                ? 'border-destructive/40 bg-destructive/10 text-destructive'
-                                : data.status === 'completed'
-                                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                                  : 'border-border bg-muted/40 text-muted-foreground'
-                    }`}
-                >
-                    {data.status === 'running'
-                        ? '运行中'
-                        : data.status === 'paused'
-                          ? '已暂停'
-                          : data.status === 'blocked'
-                            ? '卡住（待裁决）'
-                            : data.status === 'completed'
-                              ? '已完成'
-                              : '已终止'}
+        <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-3">
+            {/* 进度一行（不是标题栏：标题与状态在区域栏上） */}
+            <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="truncate">
+                    {data.round > 0 ? `第 ${String(data.round)} 轮 · ` : ''}
+                    {(() => {
+                        if (units.length === 0) return '还没有工作项';
+                        const title = root === undefined ? '工作项' : root.title;
+                        const short = title.length > 42 ? `${title.slice(0, 42)}…` : title;
+                        return `${short} · ${String(passed)}/${String(units.length)} 完成`;
+                    })()}
                 </span>
-                {/* 终止是终态，但**当前那一轮仍会跑完**（不打断）—— 说清楚，免得看着像"还在跑" */}
-                {data.status === 'cancelled' && (
-                    <span className="text-xs text-muted-foreground">（终态；终止前已开跑的那一轮会自然结束）</span>
-                )}
-                {data.status === 'running' && (
-                    <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => act('pause')}
-                        className="h-7 rounded-md border border-border px-3 text-xs hover:bg-accent disabled:opacity-50"
-                    >
-                        暂停
-                    </button>
-                )}
-                {data.status === 'paused' && (
-                    <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => act('continue')}
-                        className="h-7 rounded-md border border-sky-500/40 bg-sky-500/10 px-3 text-xs text-sky-500 hover:bg-sky-500/20 disabled:opacity-50"
-                    >
-                        继续
-                    </button>
-                )}
-                {(data.status === 'running' || data.status === 'paused') && (
-                    <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => act('stop')}
-                        className="h-7 rounded-md border border-border px-3 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                    >
-                        停止
-                    </button>
-                )}
-                <button
-                    type="button"
-                    onClick={() => setConfigOpen((value) => !value)}
-                    className={configOpen ? 'h-7 rounded-md border border-border bg-accent px-3 text-xs' : 'h-7 rounded-md border border-border px-3 text-xs hover:bg-accent'}
-                >
-                    配置
-                </button>
+                {/* 操作失败（停止/暂停/继续）以前只在「首次读取失败」时显示 —— 页面已有数据时
+                    点按钮没反应且没提示（2026-12-03 用户报）。现在常驻在标题下面 */}
+                {snap.error !== '' && <span className="truncate text-destructive">{snap.error}</span>}
             </div>
 
             {blockedUnits.length > 0 && (
@@ -685,16 +569,16 @@ export function WorkflowPage(): React.JSX.Element {
                         <span className="flex items-center gap-1">
                             <button
                                 type="button"
-                                disabled={busy}
-                                onClick={() => approveAll('pass')}
+                                disabled={snap.busy}
+                                onClick={() => approveRun(runId, { verdict: 'pass' })}
                                 className="rounded border border-emerald-500/50 bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-600 hover:bg-emerald-500/20 disabled:opacity-50"
                             >
                                 全部通过
                             </button>
                             <button
                                 type="button"
-                                disabled={busy}
-                                onClick={() => approveAll('reject')}
+                                disabled={snap.busy}
+                                onClick={() => approveRun(runId, { verdict: 'reject' })}
                                 className="rounded border border-destructive/50 bg-destructive/10 px-2 py-0.5 text-[11px] text-destructive hover:bg-destructive/20 disabled:opacity-50"
                             >
                                 全部打回
@@ -709,16 +593,16 @@ export function WorkflowPage(): React.JSX.Element {
                             </span>
                             <button
                                 type="button"
-                                disabled={busy}
-                                onClick={() => approve(stepRun.id, 'pass')}
+                                disabled={snap.busy}
+                                onClick={() => approveRun(runId, { stepRunId: stepRun.id, verdict: 'pass' })}
                                 className="rounded border border-emerald-500/40 px-1.5 text-[11px] text-emerald-600 hover:bg-emerald-500/10 disabled:opacity-50"
                             >
                                 通过
                             </button>
                             <button
                                 type="button"
-                                disabled={busy}
-                                onClick={() => approve(stepRun.id, 'reject')}
+                                disabled={snap.busy}
+                                onClick={() => approveRun(runId, { stepRunId: stepRun.id, verdict: 'reject' })}
                                 className="rounded border border-destructive/40 px-1.5 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
                             >
                                 打回
@@ -729,82 +613,89 @@ export function WorkflowPage(): React.JSX.Element {
             )}
 
             <div className="flex min-h-0 flex-1 gap-3">
-            {tab === 'chat' ? (
-                data.roomId === null ? (
-                    <div className="flex flex-1 items-center justify-center rounded-lg border border-border text-sm text-muted-foreground">
-                        这个运行还没有房间
+                {/* 盒流主区（React Flow，固定 1:1） */}
+                <div
+                    ref={scrollRef}
+                    className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card"
+                >
+                    <div className="h-full" style={{ width: (data.steps.length + 1) * (LANE_W + 8) }}>
+                        <ReactFlow
+                            className="h-full w-full"
+                            // React Flow v12 用 `light-dark()` 决定画布底色，而我们的主题是 class 驱动
+                            // （`.dark`），没声明 color-scheme 时它恒取暗色 —— 亮色主题下会露出一块黑。
+                            // 用主题变量覆盖它的默认值（2026-12-02 用户报「工作流页暗、聊天页亮」）
+                            style={
+                                {
+                                    background: 'var(--background, transparent)',
+                                    '--xy-background-color': 'var(--background, transparent)',
+                                } as React.CSSProperties
+                            }
+                            nodes={nodes}
+                            edges={[]}
+                            nodeTypes={NODE_TYPES}
+                            fitView={false}
+                            defaultViewport={{ x: 8, y: 8, zoom: 1 }}
+                            minZoom={1}
+                            maxZoom={1}
+                            zoomOnScroll={false}
+                            zoomOnPinch={false}
+                            zoomOnDoubleClick={false}
+                            panOnDrag={false}
+                            preventScrolling={false}
+                            proOptions={{ hideAttribution: true }}
+                            nodesDraggable={false}
+                            nodesConnectable={false}
+                            elementsSelectable={false}
+                        >
+                            <Background gap={16} size={1} />
+                        </ReactFlow>
                     </div>
-                ) : (
-                    // 必须是 flex 列 + 定高：ShadcnSurface 内部靠 `min-h-0 flex-1` 撑滚动区，
-                    // 外层不是 flex 的话消息区拿不到高度 —— 表现就是「滚不动」（2026-12-03 用户报）
-                    <div
-                        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border"
-                        style={{ height: 560 }}
-                    >
-                        {/* 同一个 room 的对话：复用聊天面（消息流 + 输入框）。
-                            人在这里发的话按「插话」走 —— 节点 bot 正在跑就并进当前轮，不另起一轮。 */}
-                        <ShadcnSurface targetId={data.roomId} />
-                    </div>
-                )
-            ) : (
-            /* 盒流主区（React Flow，固定 1:1） */
-            <div
-                ref={scrollRef}
-                className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card"
-                style={{ height: 560 }}
-            >
-                <div className="h-full" style={{ width: (data.steps.length + 1) * (LANE_W + 8) }}>
-                    <ReactFlow
-                        className="h-full w-full"
-                        // React Flow v12 用 `light-dark()` 决定画布底色，而我们的主题是 class 驱动
-                        // （`.dark`），没声明 color-scheme 时它恒取暗色 —— 亮色主题下会露出一块黑。
-                        // 用主题变量覆盖它的默认值（2026-12-02 用户报「工作流页暗、聊天页亮」）
-                        style={
-                            {
-                                background: 'var(--background, transparent)',
-                                '--xy-background-color': 'var(--background, transparent)',
-                            } as React.CSSProperties
-                        }
-                        nodes={nodes}
-                        edges={[]}
-                        nodeTypes={NODE_TYPES}
-                        fitView={false}
-                        defaultViewport={{ x: 8, y: 8, zoom: 1 }}
-                        minZoom={1}
-                        maxZoom={1}
-                        zoomOnScroll={false}
-                        zoomOnPinch={false}
-                        zoomOnDoubleClick={false}
-                        panOnDrag={false}
-                        preventScrolling={false}
-                        proOptions={{ hideAttribution: true }}
-                        nodesDraggable={false}
-                        nodesConnectable={false}
-                        elementsSelectable={false}
-                    >
-                        <Background gap={16} size={1} />
-                    </ReactFlow>
                 </div>
-            </div>
-            )}
-            {configOpen && <ConfigDrawer data={data} onClose={() => setConfigOpen(false)} />}
-            {detailStepRunId !== null && (
-                <StepRunDrawer
-                    stepRun={data.stepRuns.find((stepRun) => stepRun.id === detailStepRunId)}
-                    onClose={() => setDetailStepRunId(null)}
-                />
-            )}
+                {snap.configOpen && <ConfigDrawer data={data} />}
+                {detailStepRunId !== null && (
+                    <StepRunDrawer
+                        stepRun={data.stepRuns.find((stepRun) => stepRun.id === detailStepRunId)}
+                        onClose={() => setDetailStepRunId(null)}
+                    />
+                )}
             </div>
         </div>
     );
 }
 
 /**
- * 一次执行的详情（2026-12-03）：点工件卡片打开。
+ * 对话 view（2026-12-03 拆出来）：这个 run 的 room，复用聊天面。
  *
- * 这是「两个 view 都是全量投影」的落点 —— 不用切到对话 tab 就能看到
- * 「这一步给了 bot 什么（input 快照）、它答了什么（output）、中间失败过几次（attempts）」。
+ * 只依赖 `roomId` —— 状态由 workflowRun 单例给，不用为了拿 roomId 而画整张图。
  */
+export function WorkflowChatView(): React.JSX.Element {
+    const address = useAddress();
+    const runId = address.id;
+    const snap = useRun(runId);
+    const roomId = snap.data?.roomId ?? null;
+    if (snap.data === null) {
+        return (
+            <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+                {snap.error === '' ? '读取工作流…' : `读取失败：${snap.error}`}
+            </div>
+        );
+    }
+    if (roomId === null) {
+        return (
+            <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
+                这个运行还没有房间
+            </div>
+        );
+    }
+    // 必须是 flex 列 + min-h-0：ShadcnSurface 内部靠 `min-h-0 flex-1` 撑滚动区，
+    // 外层不是 flex 的话消息区拿不到高度 —— 表现就是「滚不动」（2026-12-03 用户报）
+    return (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ShadcnSurface targetId={roomId} />
+        </div>
+    );
+}
+
 function StepRunDrawer({
     stepRun,
     onClose,
@@ -826,10 +717,7 @@ function StepRunDrawer({
     const seconds =
         stepRun.finishedAt === null ? null : Math.max(0, Math.round((stepRun.finishedAt - stepRun.createdAt) / 1000));
     return (
-        <aside
-            className="w-96 shrink-0 overflow-auto rounded-lg border border-border bg-card"
-            style={{ height: 560 }}
-        >
+        <aside className="flex w-96 shrink-0 flex-col overflow-auto rounded-lg border border-border bg-card">
             <div className="flex items-center gap-2 border-b border-border px-3 py-2">
                 <span className="font-mono text-xs font-semibold">
                     {stepRun.unitId ?? 'run'} · {stepRun.nodeId}
@@ -895,15 +783,12 @@ function StepRunDrawer({
 }
 
 /** 工作流配置抽屉：本次实例**快照**用的模板（改模板不影响已跑的实例） */
-function ConfigDrawer({ data, onClose }: { data: WorkflowStatus; onClose: () => void }): React.JSX.Element {
+function ConfigDrawer({ data }: { data: WorkflowStatus }): React.JSX.Element {
     return (
-        <aside className="w-80 shrink-0 overflow-auto rounded-lg border border-border bg-card" style={{ height: 560 }}>
+        <aside className="flex w-80 shrink-0 flex-col overflow-auto rounded-lg border border-border bg-card">
             <div className="flex items-center gap-2 border-b border-border px-3 py-2">
                 <span className="text-xs font-semibold">工作流配置</span>
                 <span className="font-mono text-[11px] text-muted-foreground">{data.templateId}</span>
-                <button type="button" onClick={onClose} className="ml-auto text-muted-foreground hover:text-foreground">
-                    ×
-                </button>
             </div>
             <div className="space-y-2 p-3">
                 {data.stepDefs.map((step) => (

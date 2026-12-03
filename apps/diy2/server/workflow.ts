@@ -1093,10 +1093,17 @@ export function workflowHost(deps: WorkflowHostDeps) {
             }
         },
 
-        /** 导航用：这个任务下的实例（带上「到哪一步」） */
+        /**
+         * 导航用：这个任务下的实例。
+         *
+         * 2026-12-03 补了卡片要的几样（用户：任务左栏要有「工作流」tab，列卡片）：
+         * 内容标题（根工件 / 启动那句话）、到第几步、工作项数、时间。
+         * 不带 stepRuns —— 那是 `status` 的事，列表每 5 秒轮询不该把几十条执行记录拖下来。
+         */
         list(taskId: string) {
             return store.listWorkflowRuns(taskId).map((run) => {
                 const position = runPosition(store, run.id);
+                const root = run.items[0];
                 return {
                     runId: run.id,
                     roomId: run.roomId,
@@ -1107,6 +1114,12 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     round: run.round,
                     steps: run.steps.map((step) => step.id),
                     index: position?.index ?? -1,
+                    /** 这张卡片说的是哪件事（根工件标题；没有就退回启动那句话） */
+                    title: (root?.title ?? run.speech ?? '').trim(),
+                    /** 叶子工件数（plan 拆过之后 > 1） */
+                    total: leavesOf(run.items).length,
+                    startedAt: run.startedAt,
+                    updatedAt: run.updatedAt,
                 };
             });
         },

@@ -914,15 +914,6 @@ function botsOf(
 ): Record<string, Bot> {
     const out: Record<string, Bot> = {};
     for (const profile of botProfiles) out[profile.id] = botOfProfile(profile, defaultsOf(profile.type));
-    // 工作流 room 的标题（`<这次要做什么> · 工作流`）：步骤 bot 的名字前缀
-    const runLabel = (runId: string): string => {
-        const room = rooms.find(
-            (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === runId,
-        );
-        if (room === undefined) return '';
-        const title = roomTitle(room);
-        return title.endsWith(' · 工作流') ? title.slice(0, -' · 工作流'.length) : title;
-    };
     for (const room of rooms) {
         // 老测试 / 老客户端给的 Room 可能没有 members（侧栏只需要 botIds）：缺就当没有实例
         for (const member of room.members ?? []) {
@@ -939,23 +930,19 @@ function botsOf(
                     ? { id: member.botId, name: member.botId, color: '#9ca3af', persona: '', modelKey: '' }
                     : botOfInstance(profile, member.botId, defaultsOf(profile.type));
             /*
-             * 工作流步骤 bot（2026-12-03）：名字从**依附对象**派生，不是继承任务模板。
-             * 之前四个步骤 bot 全叫任务助手的名字（它们继承同一个 profile），
-             * 界面上完全分不清谁是谁 —— 与服务端 `botIdentitiesOf` 的派生规则对齐：
-             *   `${run 短名} · ${stepId}`
-             * `bot-<runId>-<stepId>` 是实例 id 的形状（步骤 id 允许 `-`，所以从右边取最后一段）。
+             * 工作流步骤 bot（2026-12-03）：名字 = **节点名**（`dev` / `review`），与服务端
+             * `botIdentitiesOf` 的派生规则对齐。
+             *
+             * 不拼「<工作流标题> · dev」：标题是启动时那句话，动辄三四十字，消息作者、
+             * @ 补全、回执全被它撑满（用户实测「名字太长了」）。是哪个 run 靠消息上的
+             * 工作流归属标签（`w1.1 · dev`）区分，名字只需要说「哪一步」。
              */
             const parsed = /^bot-(wf-[a-z0-9]+)-([a-z0-9_-]+)$/i.exec(member.botId);
             if (parsed === null) {
                 out[member.botId] = bot;
                 continue;
             }
-            const label = runLabel(parsed[1] ?? '');
-            const step = parsed[2] ?? '';
-            out[member.botId] = {
-                ...bot,
-                name: label === '' ? step : `${label.length > 16 ? `${label.slice(0, 16)}…` : label} · ${step}`,
-            };
+            out[member.botId] = { ...bot, name: parsed[2] ?? bot.name };
         }
     }
     return out;

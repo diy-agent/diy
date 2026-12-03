@@ -32,21 +32,18 @@ function roomLabel(room: Room | undefined): string {
  * 派生规则：
  *   · task         → 任务标题
  *   · project      → 项目名
- *   · workflow-step→ `<工作流标题> · <步骤名>`
+ *   · workflow-step→ **只取步骤名**（`dev` / `review`：2026-12-03 用户裁 ——
+ *     之前是「<工作流标题> · dev」，标题一长就成了 `修改输入框和标题栏的'后台任务'… · dev`，
+ *     消息作者、@ 补全、回执全被这串字撑满。区分哪次运行靠消息上的工作流归属标签）
  *   · 无归属       → 出生模板名（全局助手 / 老数据兜底）
  */
 function derivedName(
     bot: { readonly domainType: string; readonly domainId?: string },
     rooms: readonly Room[],
-    runRoomLabel: (runId: string) => string,
 ): string {
-    const steps = (bot.domainId ?? '').split(':');
     if (bot.domainType === 'workflow-step') {
-        const stepId = steps.slice(1).join(':');
-        if (stepId !== '') {
-            const title = runRoomLabel(steps[0] ?? '');
-            return title === '' ? stepId : `${title} · ${stepId}`;
-        }
+        const stepId = (bot.domainId ?? '').split(':').slice(1).join(':');
+        if (stepId !== '') return stepId;
     }
     const own = rooms.find((room) => room.id === bot.domainId);
     return roomLabel(own);
@@ -61,29 +58,11 @@ export function botIdentitiesOf(store: Store): Bot[] {
     const identities = profiles.map((role) => botOfProfile(role, store.getBotProfileDefaults(role.type)));
     const byProfile = new Map(profiles.map((role) => [role.id, role]));
     const rooms = store.listRooms();
-    /**
-     * 步骤 bot 名字的前缀：这段工作流**是什么事**（启动时那句话 / 从目标起时的目标名）。
-     *
-     * 不用 room 的 title（它已经带 `· 模板名`，再拼步骤会变成三段长名）；
-     * 也不要"工作流 · 步骤"里的字面「工作流」——界面上一排都叫「工作流 · dev」就分不出谁是谁。
-     */
-    const runRoomLabel = (runId: string): string => {
-        const run = store.workflowRunOf(runId);
-        if (run === undefined) return '';
-        const speech = (run.speech ?? '').trim();
-        const label =
-            speech !== ''
-                ? speech
-                : run.goalId === null
-                  ? ''
-                  : (store.unitOf(run.taskId, run.goalId)?.title ?? '');
-        return label.length > 16 ? `${label.slice(0, 16)}…` : label;
-    };
     for (const bot of store.listBots()) {
         const profile = byProfile.get(bot.profileId);
         if (profile === undefined) continue;
         const identity = botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId);
-        const name = derivedName(bot, rooms, runRoomLabel) || profile.name;
+        const name = derivedName(bot, rooms) || profile.name;
         // 工作流步骤 bot：人格也换成「这一步的职责」，不沿用任务那个「任务视角：…」
         // （2026-12-02 用户：「上下文也需要一致，不然 bot 会无法识别或称呼混乱」）
         if (bot.domainType === 'workflow-step') {
