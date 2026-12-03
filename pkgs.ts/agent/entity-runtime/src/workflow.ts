@@ -78,6 +78,21 @@ export interface WorkItem {
 /** 一次节点执行的结局。`reject` 走控制流回上游；`failed` 才是执行失败（会卡住 barrier） */
 export type StepRunStatus = 'queued' | 'running' | 'waiting' | 'completed' | 'failed';
 
+/**
+ * 一次执行记录：**某个工作项 × 某个工作流节点**跑了一遍。
+ *
+ * ── 术语（2026-12-03 用户问「step_runs 是 bot session 的 step 还是工作流的」）──
+ *
+ * 这里的 step **只指工作流节点**（模板里的 dev / review / plan / agg），跟 agent 单轮里
+ * 「最多调用几次工具」（`maxSteps`）没有任何关系。同一行里：
+ *   · 表名 `step_runs`（步）与列名 `node_id`（节点）是同一个东西的两个叫法 —— 历史遗留；
+ *   · 代码里 **新写的接口一律叫 node**（`nodeId` / `nodeBots` / `nextNodeAction`），
+ *     `step` 只在既有列名 / 表名 / 模板字段（`steps`）里保留，不再扩散；
+ *   · 界面中文统一说「节点」，不说「步骤」「第几步」。
+ *
+ * 真的把表改名（`step_runs` → `node_runs`）要一次迁移 + 全仓引用改名，收益是清晰度、
+ * 成本是碰所有读路径 —— 等 stateOf 那一轮重构一起做，别单独动。
+ */
 export interface StepRun {
     readonly id: string;
     readonly runId: string;
