@@ -28,7 +28,9 @@ interface WorkflowStatus {
     readonly round: number;
     readonly steps: readonly string[];
     /** 步骤定义（配置抽屉用：instruction / kind / scope） */
-    readonly stepDefs: readonly { id: string; instruction: string; kind?: string; scope?: string }[];
+    readonly stepDefs: readonly { id: string; instruction: string; abilities?: Record<string, unknown> }[];
+    /** 每步在整批段还是逐项段（服务端按拆合推导，不让 UI 猜） */
+    readonly scopes: readonly ('batch' | 'item')[];
     readonly templateId: string;
     readonly index: number;
     /** 工作项树（2026-12-02：启动即有根项，plan 拆出来的挂成 children；叶子才可执行） */
@@ -104,13 +106,14 @@ function unitsOf(data: WorkflowStatus): UnitView[] {
         }
         const latest = [...data.stepRuns].filter((stepRun) => stepRun.unitId === unit.id).at(-1);
         if (latest === undefined) {
-            // 没有执行记录但 run 在跑 = 这一步已经被派出去了（会话里有它的 prompt）——
-            // 画成「排队」会跟会话对不上（2026-12-03 用户报）。以 run 的状态为准。
+            // 还没开始：画在**第一个逐项栏**（不是 plan 栏）。没有它在 plan 栏「排队」会让人
+            // 以为 plan 还没拆完（2026-12-03 截图：plan 刚拆完，w2/w3 却挤在 plan 栏）。
+            const firstItemLane = data.scopes.indexOf('item');
             return {
                 id: unit.id,
                 title: unit.title,
-                lane: 0,
-                state: data.status === 'running' ? 'running' : 'queued',
+                lane: firstItemLane < 0 ? 0 : firstItemLane,
+                state: data.status === 'running' ? 'queued' : 'queued',
                 verdict: 'unknown',
             };
         }
@@ -145,7 +148,11 @@ const NODE_TYPES: NodeTypes = {
     chip: ChipNode,
 };
 
-function buildNodes(data: WorkflowStatus): Node[] {
+function buildNodes(
+    data: WorkflowStatus,
+    actions?: { onRetry: (unitId: string) => void; onDrop: (unitId: string) => void },
+    flashUnitId?: string | null,
+): Node[] {
     const units = unitsOf(data);
     const nodes: Node[] = [];
     // 栏（steps）
@@ -164,7 +171,13 @@ function buildNodes(data: WorkflowStatus): Node[] {
             id: `lane-${step}`,
             type: 'lane',
             position: { x: laneX(index), y: 0 },
-            data: { label: step, scope: def?.scope ?? 'run', kind: def?.kind ?? 'exec', counts },
+            data: {
+                label: step,
+                // 段（整批 / 逐项）由服务端按拆合推导，UI 只读
+                scope: data.scopes[index] === 'item' ? '逐项' : '整批',
+                kind: abilityLabelOf(def?.abilities),
+                counts,
+            },
             draggable: false,
             selectable: false,
         });
@@ -195,7 +208,15 @@ function buildNodes(data: WorkflowStatus): Node[] {
             id: `chip-${unit.id}`,
             type: 'chip',
             position: { x: laneX(unit.lane) + 4, y: 64 + index * 64 },
-            data: { label: unit.id, title: unit.title, state: unit.state, verdict: unit.verdict },
+            data: {
+                label: unit.id,
+                title: unit.title,
+                state: unit.state,
+                verdict: unit.verdict,
+                // 就近 UI（2026-12-03 用户）：卡住的操作放在工件卡片上，不用先回顶部横条
+                ...(actions === undefined ? {} : { actions }),
+                flash: flashUnitId === unit.id,
+            },
             draggable: false,
         });
     }
@@ -239,6 +260,16 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
     );
 }
 
+/** 能力 → 一行标签（拆 / 合 / 审批，都没有就是「执行」） */
+function abilityLabelOf(abilities: Record<string, unknown> | undefined): string {
+    if (abilities === undefined) return '执行';
+    const parts: string[] = [];
+    if (abilities['split'] === true) parts.push('拆');
+    if (abilities['join'] === true) parts.push('合');
+    if (abilities['approval'] === true) parts.push('审批');
+    return parts.length === 0 ? '执行' : parts.join(' · ');
+}
+
 const STATE_STYLE: Record<string, string> = {
     queued: 'border-border bg-muted/20 text-muted-foreground',
     running: 'border-sky-500/50 bg-sky-500/10 text-sky-500',
@@ -254,6 +285,10 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
     const state = String(data['state'] ?? 'queued');
     const verdict = String(data['verdict'] ?? 'unknown');
     const cls = verdict === 'reject' ? STATE_STYLE['failed'] : (STATE_STYLE[state] ?? STATE_STYLE['queued']);
+    const flash = data['flash'] === true;
+    const actions = data['actions'] as
+        | { onRetry: (unitId: string) => void; onDrop: (unitId: string) => void }
+        | undefined;
     const stateText =
         state === 'running'
             ? '执行中'
@@ -267,12 +302,43 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
                     ? '排队'
                     : '完成';
     return (
-        <div className={`flex h-14 w-64 flex-col justify-between rounded-md border px-2 py-1 ${cls}`}>
+        <div
+            className={`flex h-14 w-64 flex-col justify-between rounded-md border px-2 py-1 transition-shadow ${cls} ${
+                flash ? 'animate-pulse ring-2 ring-destructive ring-offset-1' : ''
+            }`}
+        >
             <div className="flex items-center gap-1">
                 <span className="font-mono text-[11px] font-semibold">{label}</span>
                 <span className="truncate text-[10px] opacity-80">{title}</span>
             </div>
-            <div className="text-[10px] opacity-90">{stateText}</div>
+            <div className="flex items-center gap-1">
+                <span className="text-[10px] opacity-90">{stateText}</span>
+                {/* 卡住时就地裁决（就近 UI）：点卡片上的按钮，不用回顶部 */}
+                {state === 'failed' && actions !== undefined && (
+                    <span className="ml-auto flex items-center gap-1">
+                        <button
+                            type="button"
+                            onMouseDown={(event) => {
+                                event.stopPropagation();
+                                actions.onRetry(label);
+                            }}
+                            className="nodrag rounded border border-sky-500/50 bg-background/70 px-1 text-[10px] text-sky-600 hover:bg-sky-500/10"
+                        >
+                            重试
+                        </button>
+                        <button
+                            type="button"
+                            onMouseDown={(event) => {
+                                event.stopPropagation();
+                                actions.onDrop(label);
+                            }}
+                            className="nodrag rounded border border-border bg-background/70 px-1 text-[10px] text-muted-foreground hover:bg-accent"
+                        >
+                            丢弃
+                        </button>
+                    </span>
+                )}
+            </div>
         </div>
     );
 }
@@ -286,6 +352,10 @@ export function WorkflowPage(): React.JSX.Element {
     /** 图 / 对话（用户 2026-12-02：工作流页是「一个 page 两个 view」，默认看图） */
     const [tab, setTab] = React.useState<'graph' | 'chat'>('graph');
     const [busy, setBusy] = React.useState(false);
+    /** 画布实例 + 闪烁目标：顶部横条点一下 → 画布滚到那个工件并闪两下（2026-12-03 用户要的就近 UI） */
+    const flowRef = React.useRef<{ setCenter: (x: number, y: number, options?: { zoom?: number; duration?: number }) => void } | null>(null);
+    const nodesRef = React.useRef<Node[]>([]);
+    const [flashUnitId, setFlashUnitId] = React.useState<string | null>(null);
 
     /** 立刻拉一次状态（操作成功后用它刷新，不干等 3 秒轮询） */
     const reload = React.useRef<() => void>(() => undefined);
@@ -395,7 +465,21 @@ export function WorkflowPage(): React.JSX.Element {
             .finally(() => setBusy(false));
     };
 
-    const nodes = buildNodes(data);
+    /** 定位到某个工件：把画布中心移过去 + 让那张卡片闪两下 */
+    const locate = (unitId: string): void => {
+        const target = nodesRef.current.find((node) => node.id === `chip-${unitId}`);
+        if (target !== undefined && flowRef.current !== null) {
+            void flowRef.current.setCenter(target.position.x + 128, target.position.y + 28, {
+                zoom: 1,
+                duration: 260,
+            });
+        }
+        setFlashUnitId(unitId);
+        window.setTimeout(() => setFlashUnitId(null), 1800);
+    };
+
+    const nodes = buildNodes(data, { onRetry: (unitId) => resolveBlocked(unitId, 'retry'), onDrop: (unitId) => resolveBlocked(unitId, 'drop') }, flashUnitId);
+    nodesRef.current = nodes;
     const units = unitsOf(data);
     const passed = units.filter((unit) => unit.state === 'completed' && unit.verdict === 'pass').length;
     /** 根工件 = 这次运行对外的那一件事（Done 栏与进度都按它说，2026-12-03 定） */
@@ -507,23 +591,16 @@ export function WorkflowPage(): React.JSX.Element {
                     <span className="font-medium text-destructive">卡住（{String(blockedUnits.length)}）</span>
                     {blockedUnits.map((unitId) => (
                         <span key={unitId} className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background/60 px-2 py-0.5">
-                            <span className="font-mono">{unitId}</span>
                             <button
                                 type="button"
-                                disabled={busy}
-                                onClick={() => resolveBlocked(unitId, 'retry')}
-                                className="rounded border border-sky-500/40 px-1.5 text-[11px] text-sky-600 hover:bg-sky-500/10 disabled:opacity-50"
+                                onClick={() => locate(unitId)}
+                                title="定位到这个工件（画布滚过去并闪烁）"
+                                className="font-mono underline-offset-2 hover:underline"
                             >
-                                重试
+                                {unitId}
                             </button>
-                            <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => resolveBlocked(unitId, 'drop')}
-                                className="rounded border border-border px-1.5 text-[11px] text-muted-foreground hover:bg-accent disabled:opacity-50"
-                            >
-                                丢弃该项
-                            </button>
+                            {/* 裁决按钮在工件卡片上（就近 UI）—— 横条只负责「带我去看」 */}
+                            <span className="text-[11px] text-muted-foreground">点它定位到画布</span>
                         </span>
                     ))}
                 </div>
@@ -602,6 +679,9 @@ export function WorkflowPage(): React.JSX.Element {
             <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card" style={{ height: 560 }}>
                 <div className="h-full" style={{ width: (data.steps.length + 1) * (LANE_W + 8) }}>
                     <ReactFlow
+                        onInit={(instance) => {
+                            flowRef.current = instance;
+                        }}
                         className="h-full w-full"
                         // React Flow v12 用 `light-dark()` 决定画布底色，而我们的主题是 class 驱动
                         // （`.dark`），没声明 color-scheme 时它恒取暗色 —— 亮色主题下会露出一块黑。
@@ -656,17 +736,13 @@ function ConfigDrawer({ data, onClose }: { data: WorkflowStatus; onClose: () => 
                     <div key={step.id} className="rounded-md border border-border bg-background/40 p-2">
                         <div className="flex items-center gap-1.5 text-xs">
                             <span className="font-mono font-semibold">{step.id}</span>
-                            <span
-                                className={
-                                    step.kind === 'plan'
-                                        ? 'rounded-full border border-violet-500/40 px-1.5 text-[10px] text-violet-500'
-                                        : 'rounded-full border border-sky-500/40 px-1.5 text-[10px] text-sky-500'
-                                }
-                            >
-                                {step.kind ?? 'exec'}
+                            <span className="rounded-full border border-sky-500/40 px-1.5 text-[10px] text-sky-500">
+                                {abilityLabelOf(step.abilities)}
                             </span>
                             <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
-                                scope={step.scope ?? 'run'}
+                                {data.scopes.findIndex((scope, i) => data.stepDefs[i]?.id === step.id && scope === 'item') >= 0
+                                    ? '逐项'
+                                    : '整批'}
                             </span>
                         </div>
                         <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{step.instruction}</div>

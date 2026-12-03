@@ -1095,8 +1095,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 cursor: run.cursor,
                 round: run.round,
                 steps: run.steps.map((step) => step.id),
-                // 配置抽屉：步骤定义（instruction / kind / scope）—— 快照，改模板不影响本次运行
+                // 配置抽屉：步骤定义（instruction / abilities）—— 快照，改模板不影响本次运行
                 stepDefs: run.steps,
+                // 每步处在「整批」还是「逐项」段（由拆合推导）—— UI 靠它决定「还没开始的工件」画在哪栏
+                scopes: scopesOf(run.steps),
                 templateId: run.templateId,
                 index: position?.index ?? -1,
                 // 盒流页要的两个真相源（2026-12-02）：拆出来的单元 + 每个单元的执行记录
