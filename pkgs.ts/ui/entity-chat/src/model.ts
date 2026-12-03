@@ -35,6 +35,12 @@ export function roomTitle(room: Room, bots?: Record<string, Bot>): string {
     // `desc` 是合并前老任务的一句话说描述 —— 老房间没 title 时它就是标题
     const own = text('title') || text('name') || text('desc');
     if (own !== '') return own;
+    // 工作流：名字就是「这次要做什么」（run.data.title = <需求那句话> · <模板名>）。
+    // 老数据没写 title 时退回 runId —— 别再落成「工作流」（侧栏一排同名，谁也分不清谁，2026-12-03 用户报）
+    if (room.type === 'workflow') {
+        const runId = text('runId');
+        return runId === '' ? '工作流（未命名）' : runId;
+    }
     const primary = bots === undefined ? undefined : answeringBotOf(room, bots);
     return primary?.name ?? room.id;
 }
