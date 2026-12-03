@@ -128,8 +128,8 @@ stateDiagram-v2
     direction LR
     [*] --> queued
     queued --> running
-    running --> waiting: approval（等人批）
-    waiting --> running: 人批完
+    running --> waiting_approval: approval（等人批）
+    waiting_approval --> running: 人批完
     running --> completed: 跑完（verdict）
     running --> failed
     failed --> queued: 重试
@@ -199,66 +199,65 @@ stateDiagram-v2
   </div>
 
   <div class="case">
-    <h3>案例 D：approval 放在逐项节点上 <span class="verdict bad">会淹没人</span></h3>
+    <h3>案例 D：approval 放在逐项节点上 <span class="verdict ok">已定：合并成一张卡</span></h3>
     <div class="flow">
       <div class="stage"><div class="node big">plan</div></div><div class="mark" data-t="split"></div>
       <div class="stage"><div class="stack"><div class="mini">w1</div><div class="mini">w2</div><div class="mini">w3</div><div class="mini">w4</div></div><div class="cap">dev + approval</div></div>
     </div>
     <div class="gap">
-      <b>4 个工件 = 4 张 ask 卡片</b>，而且可能同时来。人得批四次，每次都要读结论。<br />
-      <b>建议</b>：<code>approval</code> 只允许出现在<b>大盒子（batch）</b>节点上；逐项节点的结果通过 <code>join</code> 汇总后一次审批。模板保存时校验：<code>approval</code> 在逐项段内 → 报错或强警告。
+      <b>已定规则</b>：允许 approval 出现在逐项节点，但<b>同一 split 段内的审批合并成一张卡</b>——
+      4 个工件仍只有 1 张「这批 4 个工件的结论如下…全部通过 / 逐个处理 / 全部打回」。人不会被淹没。
     </div>
   </div>
 
   <div class="case">
-    <h3>案例 E：打回跨批次 <span class="verdict bad">模型没定义</span></h3>
+    <h3>案例 E：打回跨批次 <span class="verdict ok">已定：后续批次作废</span></h3>
     <div class="sub">第二批的 review 发现"第一批的调研结论就是错的"，想打回第一批的 dev。</div>
     <div class="gap">
-      <b>没定义的行为</b>：第一批已经 join 了（历史批次），现在要回去改它——<br />
-      · 历史批次的工件要重新打开（completed → 重跑）？<br />
-      · 第二批的工件怎么办（作废？等第一批改完再重拆）？<br />
-      <b>建议</b>：限制"打回只能在<b>当前批次内</b>或<b>当前批次的上游 batch 节点</b>"；跨批次打回一律转成 ask（人决定要不要回到第 N 批、并说明这将丢弃后续批次）。
+      <b>已定规则</b>：<br />
+      · 跨批次打回 = <b>后续批次全部作废</b>（cancelled），不重开历史批次；<br />
+      · 已做的开发内容丢弃，但<b>执行记录保留</b>，标「已作废」；<br />
+      · <code>cleanup</code> 节点读这些记录，作为清理依据（worktree 路径、临时文件）。<br />
+      一句话：<b>作废不等于删除 —— 记录是清理的输入</b>。
     </div>
   </div>
 
   <div class="case">
-    <h3>案例 F：join 时有的工件失败了 <span class="verdict warn">要定规则</span></h3>
+    <h3>案例 F：join 时有的工件失败了 <span class="verdict ok">已定：blocked 等人裁决</span></h3>
     <div class="gap">
-      4 个工件，3 个 pass、1 个 failed（重试超限）。join 节点（agg）启动吗？<br />
-      <b>建议</b>：join 默认<b>等全部终结</b>（completed 或 failed），然后按 policy 处理：<br />
-      · <code>requireAll</code>（默认）：有失败 → run 进 blocked，等人<br />
-      · <code>bestEffort</code>：带失败继续，agg 的输入里标注「w2 失败」<br />
-      这份 policy 应该是 join 节点的一个参数，但现在模型里没有位置（能力集合只有布尔）。
+      <b>已定规则</b>：join 等所有工件终结（completed 或 failed），有 failed → <b>run = blocked</b>（不是 join 卡死）。<br />
+      人三个选择：<br />
+      · <b>丢弃失败项</b>（该工件 cancelled）→ 其余照常提交（「那个分支不要了，其他 3 个 worktree 先提交」）<br />
+      · 重试失败项（failed → queued）<br />
+      · 取消整个 run<br />
+      只有人能裁决 —— join 自己不猜。
     </div>
   </div>
 
-  <h2>⑤ 从这些案例倒推出的缺口清单</h2>
+  <h2>⑤ 已定规则（六个案例推演的结果）</h2>
+  <table>
+    <tr><th style="width:200px">项</th><th>规则</th></tr>
+    <tr><td><b>拆合</b></td><td><b>强制配对</b>：每个 split 必须有 join；模板保存时校验，不配对直接报错</td></tr>
+    <tr><td><b>approval</b></td><td>允许逐项；<b>同一 split 段内合并成一张审批卡</b>（全部通过 / 逐个处理 / 全部打回）</td></tr>
+    <tr><td><b>等待</b></td><td><code>waiting_approval</code>（细分，不与「等回答 / 等外部」混用）</td></tr>
+    <tr><td><b>工件卡住</b></td><td><code>blocked</code> 是<b>投影</b>（来自 failed），不是 failed 本身；failed 只在执行记录上</td></tr>
+    <tr><td><b>跨批次打回</b></td><td>后续批次<b>作废</b>（cancelled），记录保留供 cleanup 使用</td></tr>
+    <tr><td><b>join 遇失败</b></td><td>run = <code>blocked</code>，人裁决：丢弃该项 / 重试 / 取消</td></tr>
+    <tr><td><b>Done 栏</b></td><td>只显示根工件 + 完成度，不列子项</td></tr>
+  </table>
+
+  <h2>⑥ 剩余待做（不影响开工）</h2>
   <table>
     <tr><th style="width:210px">缺口</th><th>后果</th><th style="width:280px">建议</th></tr>
     <tr>
-      <td><b>split 与 join 未配对时不报错</b></td>
-      <td>末尾的整批意图节点被逐项执行（重启 N 次）</td>
-      <td>模板保存校验：split 到末尾必须有 join（或显式标记"到 end 自动合"）</td>
+      <td><b>批次与根工件进度</b></td>
+      <td>Done 栏写 3/3 还是 5/5</td>
+      <td>只算当前批次，历史折叠成「第 1 批 · 2/2」</td>
     </tr>
     <tr>
-      <td><b>approval 没有作用域限制</b></td>
-      <td>逐项节点上审批 → 一次 N 张卡</td>
-      <td>只允许 batch 段；逐项的审批合并到 join 后</td>
-    </tr>
-    <tr>
-      <td><b>join 的失败策略缺失</b></td>
-      <td>一项目失败，join 永远等不到</td>
-      <td><code>join: { policy: 'requireAll' | 'bestEffort' }</code>（能力带参数）</td>
-    </tr>
-    <tr>
-      <td><b>跨批次打回未定义</b></td>
-      <td>历史批次被改，后续批次悬空</td>
-      <td>跨批次打回一律转 ask，由人决定并说明代价</td>
-    </tr>
-    <tr>
-      <td><b>批次与根工件进度的关系</b></td>
-      <td>Done 栏写 3/3 还是 5/5 说不清</td>
-      <td>只算当前批次，历史折叠</td>
+      <td><b>审批卡的呈现细节</b></td>
+      <td>合并卡怎么展示 4 个结论</td>
+      <td>列表 + 每项一行结论 + 批量操作（先按简单列表做）</td>
     </tr>
     <tr>
       <td><b>节点产出只有"文件产物"，没有结构化字段</b></td>
