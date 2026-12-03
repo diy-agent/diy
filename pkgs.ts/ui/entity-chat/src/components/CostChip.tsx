@@ -19,7 +19,8 @@ export function CostChip({ room }: { room: Room }) {
     const cost = sessionCostOf(state.turns);
     // 一轮都没跑过：不占位置（空 chip 只是噪音）
     if (cost.pricedTurns === 0 && !cost.unknown) return null;
-    const label = cost.pricedTurns === 0 ? '未定价' : moneyText(cost.total);
+    // 模型没配价目（或 0 轮有价）时显示 $0（2026-12-03 用户口径：不要「未定价」这个文字值）
+    const label = cost.pricedTurns === 0 ? moneyText(0) : moneyText(cost.total);
     return (
         <span
             title={`本房间累计花费 ${label}（USD，models.dev 原生价、不换汇）· ${cost.pricedTurns} 轮有价`}

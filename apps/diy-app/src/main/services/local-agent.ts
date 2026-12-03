@@ -192,7 +192,6 @@ import {
     boundaryOfPoint,
     COMPACT_STATE_FILENAME,
     DEFAULT_REASONING_CLIP,
-    estimateTokens,
     fmtBytes,
     makeDeliveryTransform,
     listTurnIds,
@@ -1822,7 +1821,8 @@ function sizeOfStore(store: BlockStore, opts?: Parameters<typeof blocksToMessage
         turns,
         messages: msgs.length,
         bytes,
-        estTokens: estimateTokens(bytes),
+        // 口径与压缩判据同源（CJK 感知）；不再用 bytes/4（中文会低估 3~4 倍）
+        estTokens: msgs.reduce((sum, m) => sum + estimateTokensOf(JSON.stringify(m)), 0),
     };
 }
 

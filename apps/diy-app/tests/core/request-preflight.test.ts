@@ -7,11 +7,18 @@ import { estimateRequest, tighterHistoryCapBytes, PREFLIGHT_RATIO } from "../../
 
 describe("estimateRequest：窗口占用判定", () => {
     it("窗口未知 ⇒ 不判定（没有判据就不报警）", () => {
-        const e = estimateRequest({ systemBytes: 400_000, toolsBytes: 0, messagesBytes: 400_000, contextLimitTokens: null });
+        // token 由调用方传（CJK 感知口径）；不传 = 这一段不计入估算（不再用 bytes/4 猜）
+        const e = estimateRequest({
+            systemBytes: 400_000,
+            toolsBytes: 0,
+            messagesBytes: 400_000,
+            messagesTokens: 200_000,
+            contextLimitTokens: null,
+        });
         expect(e.contextLimitTokens).toBeNull();
         expect(e.ratio).toBeNull();
         expect(e.over).toBe(false);
-        expect(e.estTokens).toBe(200_000); // (800 KB / 4)
+        expect(e.estTokens).toBe(200_000);
     });
 
     it("恰好在线上（= 80%）不算越线，多 1 token 才算（严格大于）", () => {
@@ -20,6 +27,7 @@ describe("estimateRequest：窗口占用判定", () => {
             systemBytes: Math.floor(win * 4 * PREFLIGHT_RATIO),
             toolsBytes: 0,
             messagesBytes: 0,
+            systemTokens: Math.floor(win * PREFLIGHT_RATIO),
             contextLimitTokens: win,
         });
         expect(atLine.estTokens).toBe(Math.floor(win * PREFLIGHT_RATIO));
@@ -28,6 +36,7 @@ describe("estimateRequest：窗口占用判定", () => {
             systemBytes: Math.floor(win * 4 * PREFLIGHT_RATIO) + 4,
             toolsBytes: 0,
             messagesBytes: 0,
+            systemTokens: Math.floor(win * PREFLIGHT_RATIO) + 1,
             contextLimitTokens: win,
         });
         expect(over.over).toBe(true);
@@ -39,6 +48,8 @@ describe("estimateRequest：窗口占用判定", () => {
             systemBytes: 0,
             toolsBytes: 0,
             messagesBytes: 4_946_910,
+            // 4.95 MB 的请求体 ≈ 1.2M token（JSON/ASCII 为主；中文只会更多）
+            messagesTokens: 1_200_000,
             contextLimitTokens: 1_048_576,
         });
         expect(e.estTokens).toBeGreaterThan(1_048_576); // 连窗口本身都超了
@@ -47,7 +58,7 @@ describe("estimateRequest：窗口占用判定", () => {
 });
 
 describe("CJK 感知 token（##442 step 6 P0-3）", () => {
-    it("调用方给 tokens 时不再走 bytes/4；中文 3000 字 ≈ 3000 token，不是 2250", () => {
+    it("token 一律由调用方按 CJK 口径传入（不再由 bytes 折算）", () => {
         const e = estimateRequest({
             systemBytes: 0,
             toolsBytes: 0,

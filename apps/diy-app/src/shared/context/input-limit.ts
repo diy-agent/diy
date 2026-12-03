@@ -7,13 +7,13 @@
 // 三条口径（都由这里的纯函数定，UI / main 不许各算一份）：
 //   · 字符数按 **code point** 数（`[...text].length`）：emoji / 中文都是一个字；UTF-16 的 `.length`
 //     会把 emoji 数成 2，阈值就不准了。
-//   · token 估算沿用全仓唯一的粗估口径 `estimateTokens`（字节 / 4，无 tokenizer）。
+//   · token 估算走全仓唯一口径 `estimateTokensOf`（CJK 感知，与压缩判据同源）。
 //   · 成本增量按**当前模型单价快照**估：整条按「非缓存输入」计价（新消息本来就不在缓存里）。
 //
 // ⚠️ 判据只看**本条用户消息**，不看历史累计 —— 历史累计归压缩策略（`auto-compact`），
 // 两件事混成一个数会让「超长粘贴」和「会话变长」互相背锅。
 
-import { estimateTokens } from "@diy-agent/compaction/compaction";
+import { estimateTokensOf } from "@diy-agent/compaction/history-limit";
 
 /** 缺省阈值：10 万字符（≈ 25k token；一般上下文窗口下这是「明显异常」的起点） */
 export const DEFAULT_INPUT_LIMIT_CHARS = 100_000;
@@ -62,7 +62,7 @@ export interface InputGate {
     chars: number;
     /** 本条字节数 */
     bytes: number;
-    /** 折算 token（字节 / 4，与全仓同口径） */
+    /** 折算 token（CJK 感知，与压缩判据同源） */
     estTokens: number;
     /** 阈值（字符数），回显用 */
     limitChars: number;
@@ -80,7 +80,7 @@ export interface InputGate {
 export function inputGate(i: InputGateInput): InputGate {
     const chars = countChars(i.text);
     const bytes = byteLenOf(i.text);
-    const estTokens = estimateTokens(bytes);
+    const estTokens = estimateTokensOf(i.text);
     const limit = Number.isFinite(i.limitChars) && i.limitChars > 0 ? Math.floor(i.limitChars) : DEFAULT_INPUT_LIMIT_CHARS;
     const win =
         i.contextLimitTokens != null && Number.isFinite(i.contextLimitTokens) && i.contextLimitTokens > 0
