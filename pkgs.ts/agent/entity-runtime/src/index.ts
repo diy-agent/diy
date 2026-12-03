@@ -192,6 +192,8 @@ export {
     runOf as workflowRunOfFromDb,
     saveRun as saveWorkflowRunToDb,
     leavesOf,
+    scopesOf,
+    validateStructure,
     saveTemplate as saveWorkflowTemplateToDb,
     seedBuiltinTemplate,
     templateOf as workflowTemplateOfFromDb,

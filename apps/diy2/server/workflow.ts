@@ -24,6 +24,7 @@ import {
     type WorkflowRun,
     type WorkflowStep,
     leavesOf,
+    scopesOf,
     type WorkItem,
 } from '@diy-agent/entity-runtime';
 
@@ -160,6 +161,18 @@ export function workflowHost(deps: WorkflowHostDeps) {
     /** 哪个房间的当前步 bot 已经用工具交了结局（turn 收尾时清） */
     const reported = new Map<string, string>();
 
+    /** 逐项段的节点（split 之后、join 之前，join 自身除外） */
+    function unitNodesOf(steps: readonly WorkflowStep[]): WorkflowStep[] {
+        const scopes = scopesOf(steps);
+        return steps.filter((_, index) => scopes[index] === 'item');
+    }
+
+    /** 收尾节点：整批段的节点（排除会拆的那个，它已经跑过） */
+    function tailNodesOf(steps: readonly WorkflowStep[]): WorkflowStep[] {
+        const scopes = scopesOf(steps);
+        return steps.filter((step, index) => scopes[index] === 'batch' && step.abilities?.split !== true);
+    }
+
     /**
      * 房间成员自愈（2026-12-02）：run 的 `stepBots` 才是真相，room_members 对不上就重写。
      *
@@ -272,10 +285,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             // 首节点是单元级时，先落一条 running 的 StepRun —— 否则页面读 stepRuns 为空、
             // 把工作项画成「排队」，而会话里 bot 已经在跑了（2026-12-03 用户报「显示排队，
             // 状态要和会话一致」）。写记录与发消息必须成对，中间不能有"正在跑但没记录"的窗口。
-            const unitNodes = (() => {
-                const marked = run.steps.filter((step) => step.scope === 'unit');
-                return marked.length > 0 ? marked : run.steps.filter((step) => step.kind !== 'plan');
-            })();
+            const unitNodes = unitNodesOf(run.steps);
             const firstNode = unitNodes.find((step) => step.id === action.stepId);
             const rootUnit = leavesOf(run.items)[0];
             if (firstNode !== undefined && rootUnit !== undefined) {
@@ -310,7 +320,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run === undefined || run.status !== 'running') return;
             const stepId = run.cursor;
             const step = stepId === null ? undefined : run.steps.find((item) => item.id === stepId);
-            if (step === undefined || step.kind !== 'plan') return;
+            if (step === undefined || step.abilities?.split !== true) return;
 
             const saved = store.saveWorkflowRun({
                 id: run.id,
@@ -349,12 +359,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run === undefined || run.status !== 'running' || run.items.length === 0) return;
             if (run.roomId === null) return;
             ensureMembers(run);
-            // 单线模板（dev-review 这种没写 scope 的）：触发内容就是一个单元，
-            // **每个非 plan 节点都算对它的操作** —— 不因为模板没标 scope 就退回「无单元模式」
-            const unitNodes = (() => {
-                const marked = run.steps.filter((step) => step.scope === 'unit');
-                return marked.length > 0 ? marked : run.steps.filter((step) => step.kind !== 'plan');
-            })();
+            // 逐项段的节点由拆合推导（scopesOf）：split 之后、join 之前的节点每工件各跑一次。
+            // 没有 split 的模板（dev-review）触发那句话本身就是唯一工件，所有节点都对它执行。
+            const unitNodes = unitNodesOf(run.steps);
             if (unitNodes.length === 0) return;
 
             // 卡死的 running（进程重启 / turn 被打断后没人收尾）：超时判 failed，别让 tick 永远等它。
@@ -404,7 +411,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
 
             if (next.kind === 'done') {
                 // 单元全部完成 → 按顺序跑 tail 节点（汇总等）；每个节点用它自己的 StepRun 防重。
-                const tail = run.steps.filter((step) => step.scope !== 'unit' && step.kind !== 'plan');
+                const tail = tailNodesOf(run.steps);
                 for (const node of tail) {
                     const latest = [...stepRuns]
                         .filter((stepRun) => stepRun.nodeId === node.id && stepRun.unitId === null)
@@ -550,7 +557,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             // 不走 submit_step_result 那条路 —— 这一轮的 turn.end 不该被当成「没交结论」。
             if (run.items.length > 0) {
                 const step = run.steps.find((item) => item.id === stepId);
-                if (step?.kind === 'plan') return;
+                if (step?.abilities?.split === true) return;
             }
 
             // 这一轮已经用 `submit_step_result` 交了结局 → 引擎已推进，这里不再看正文

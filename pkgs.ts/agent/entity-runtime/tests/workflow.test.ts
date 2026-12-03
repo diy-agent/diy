@@ -15,6 +15,9 @@ import {
     parseConclusion,
     parseSteps,
     previousStepOf,
+    saveTemplate,
+    scopesOf,
+    validateStructure,
 } from '../src/workflow';
 
 const STEPS = [
@@ -265,5 +268,61 @@ describe('打回熔断（用户定的：上限 20 轮，停成 paused）', () =>
             round: 19,
             status: 'running',
         });
+    });
+});
+
+
+describe('拆合推导（2026-12-03：结构能力画在边界上）', () => {
+    it('split 与 join 之间是逐项段；join 自己算整批', () => {
+        const steps = parseSteps([
+            { id: 'plan', instruction: '拆', abilities: { split: true } },
+            { id: 'dev', instruction: '干活' },
+            { id: 'review', instruction: '审' },
+            { id: 'agg', instruction: '汇总', abilities: { join: true } },
+            { id: 'pr', instruction: '提 PR' },
+        ]);
+        expect(scopesOf(steps)).toEqual(['batch', 'item', 'item', 'batch', 'batch']);
+    });
+
+    it('没有拆合的模板：所有节点都是整批（对唯一工件执行）', () => {
+        const steps = parseSteps([
+            { id: 'dev', instruction: '干' },
+            { id: 'review', instruction: '审' },
+        ]);
+        expect(scopesOf(steps)).toEqual(['batch', 'batch']);
+    });
+
+    it('旧写法 kind: plan 等价于 abilities.split（兼容 12-02 的模板）', () => {
+        const steps = parseSteps([{ id: 'plan', instruction: '拆', kind: 'plan' }]);
+        expect(steps[0]?.abilities?.split).toBe(true);
+    });
+
+    it('split 没有配对 join → 保存被拒（否则末尾整批节点会逐项执行）', () => {
+        const store = openStore(':memory:');
+        expect(() =>
+            saveTemplate(store.db, {
+                id: 'bad',
+                name: '坏的',
+                steps: [
+                    { id: 'plan', instruction: '拆', abilities: { split: true } },
+                    { id: 'restart', instruction: '重启' },
+                ],
+            }),
+        ).toThrow(/拆合必须成对/);
+    });
+
+    it('配对了就存得进（split + join）', () => {
+        const store = openStore(':memory:');
+        const saved = saveTemplate(store.db, {
+            id: 'good',
+            name: '好的',
+            steps: [
+                { id: 'plan', instruction: '拆', abilities: { split: true } },
+                { id: 'dev', instruction: '干' },
+                { id: 'agg', instruction: '收', abilities: { join: true } },
+            ],
+        });
+        expect(saved.steps).toHaveLength(3);
+        expect(validateStructure(saved.steps)).toEqual([]);
     });
 });

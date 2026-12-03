@@ -19,22 +19,32 @@
 
 import type { DbLike } from './artifacts.js';
 
+/**
+ * 一个节点的**能力集合**（2026-12-03 定形）。
+ *
+ * 为什么不是 kind/type：所有节点都由 bot 执行，人通过 approval 参与、action 是工具不是节点。
+ * 剩下真正需要声明的只有三类能力：
+ *   · `tools`    —— 额外工具（跑测试、gh pr、读写文件…）
+ *   · `split` / `join` —— **结构能力**：从这里展开 / 到这里收拢（成对出现，保存时校验）
+ *   · `approval` —— 完成前要人批一下（发 ask 卡片）
+ */
+export interface WorkflowAbilities {
+    readonly tools?: readonly string[];
+    /** 拆：本节点产出子工件（自动授予 submit_units）；之后进入「逐项」段 */
+    readonly split?: boolean;
+    /** 合：到这里收拢（无工具，纯结构声明）；之后回到「整批」段 */
+    readonly join?: boolean;
+    /** 完成前等人批（同一 split 段内的审批合并成一张卡） */
+    readonly approval?: boolean;
+}
+
 /** 一步：`id` 同时是步骤名与 bot 名（「步骤即 bot」的唯一标识） */
 export interface WorkflowStep {
     readonly id: string;
     /** 这一步的指令（会进 bot 的提示词）；空串不合法 */
     readonly instruction: string;
-    /**
-     * 执行范围（2026-12-02 单元级工作流）：
-     *   · `run`  —— 整次运行执行一次（缺省；现有 dev-review 就是这种）
-     *   · `unit` —— 对每个工作单元各执行一次（dev / review）
-     */
-    readonly scope?: 'run' | 'unit';
-    /**
-     * 节点类型：`plan` = 产出 WorkSet（唯一能创建单元的角色）；
-     * 缺省 `exec`（普通执行）。`hold` / `action` 留给审批与外部动作。
-     */
-    readonly kind?: 'plan' | 'exec' | 'hold' | 'action';
+    /** 能力集合（可省 = 只拿默认工具、不拆不合不审批） */
+    readonly abilities?: WorkflowAbilities;
 }
 
 /** 实例状态。`paused` 目前只在「人叫停」时出现（打回不设上限，所以不会被轮次逼停） */
@@ -138,13 +148,65 @@ export function parseSteps(value: unknown, path = 'steps'): WorkflowStep[] {
         if (seen.has(id)) throw new Error(`${path} 里步骤 id 重复：${id}（步骤名 = bot 名，必须唯一）`);
         seen.add(id);
         if (instruction === '') throw new Error(`${path}[${String(i)}].instruction 不能为空（这一步要干什么）`);
-        const scope = item.scope === 'unit' || item.scope === 'run' ? item.scope : undefined;
-        const kind =
-            item.kind === 'plan' || item.kind === 'exec' || item.kind === 'hold' || item.kind === 'action'
-                ? item.kind
-                : undefined;
-        return { id, instruction, ...(scope === undefined ? {} : { scope }), ...(kind === undefined ? {} : { kind }) };
+        return { id, instruction, ...(abilitiesOf(item) === undefined ? {} : { abilities: abilitiesOf(item)! }) };
     });
+}
+
+/**
+ * 解析能力集合（兼容 2026-12-02 的旧写法：`kind: 'plan'` 等价于 `abilities.split`，
+ * `scope` 已由拆合推导，不再单独存）。
+ */
+function abilitiesOf(item: Record<string, unknown>): WorkflowAbilities | undefined {
+    const raw = isObject(item.abilities) ? item.abilities : undefined;
+    const abilities: { tools?: readonly string[]; split?: boolean; join?: boolean; approval?: boolean } = {};
+    const tools = raw?.tools;
+    if (Array.isArray(tools)) {
+        const list = tools.filter((tool): tool is string => typeof tool === 'string' && tool.trim() !== '');
+        if (list.length > 0) abilities.tools = list;
+    }
+    if (raw?.split === true || item.kind === 'plan') abilities.split = true;
+    if (raw?.join === true) abilities.join = true;
+    if (raw?.approval === true || item.kind === 'hold') abilities.approval = true;
+    return Object.keys(abilities).length === 0 ? undefined : abilities;
+}
+
+/**
+ * 每个节点处在哪一段（2026-12-03：由拆合推导，不再声明 `scope`）。
+ *
+ *   · split 之前 → `batch`（整批一次）
+ *   · split 之后、join 之前 → `item`（每工件一次）
+ *   · join 节点自己 → `batch`（读所有工件的结果，不逐项执行）
+ *   · join 之后 → `batch`
+ */
+export function scopesOf(steps: readonly WorkflowStep[]): Array<'batch' | 'item'> {
+    let inItem = false;
+    return steps.map((step) => {
+        if (step.abilities?.join === true) {
+            inItem = false;
+            return 'batch';
+        }
+        const scope: 'batch' | 'item' = inItem ? 'item' : 'batch';
+        if (step.abilities?.split === true) inItem = true;
+        return scope;
+    });
+}
+
+/** 结构校验：拆合必须成对（2026-12-03 用户定：强制完整语义，编辑期就拦住） */
+export function validateStructure(steps: readonly WorkflowStep[]): string[] {
+    const errors: string[] = [];
+    let depth = 0;
+    for (const step of steps) {
+        if (step.abilities?.split === true) depth += 1;
+        if (step.abilities?.join === true) {
+            depth -= 1;
+            if (depth < 0) {
+                errors.push(`${step.id}：join 没有对应的 split（拆合必须成对）`);
+                depth = 0;
+            }
+        }
+    }
+    if (depth > 0) errors.push('有 split 没有配对的 join —— 逐项段一直延续到末尾（拆合必须成对）');
+    return errors;
 }
 
 function toTemplate(row: Record<string, unknown>): WorkflowTemplate {
@@ -264,26 +326,23 @@ export const BUILTIN_UNIT_TEMPLATE: { id: string; name: string; steps: WorkflowS
     steps: [
         {
             id: 'plan',
-            kind: 'plan',
-            scope: 'run',
             instruction:
                 '把目标拆成 2~4 个**可独立验收**的工作单元（每单元一句话标题 + 一句指令）。' +
                 '完成后调用 submit_units 工具提交（id: w1/w2/...，title、instruction 都要填）。',
+            abilities: { split: true },
         },
         {
             id: 'dev',
-            scope: 'unit',
             instruction: '实现你负责的这个工作单元。完成后调用 submit_step_result（verdict=pass）。',
         },
         {
             id: 'review',
-            scope: 'unit',
             instruction: '评审这个工作单元的实现。通过写 submit_step_result(verdict=pass)，否则 reject 并写清原因。',
         },
         {
             id: 'agg',
-            scope: 'run',
             instruction: '汇总所有单元的结果（各自做了什么、有没有打回），写一份结论。',
+            abilities: { join: true },
         },
     ],
 };
@@ -320,6 +379,12 @@ export function saveTemplate(
     const name = input.name.trim();
     if (name === '') throw new Error('模板 name 不能为空');
     const steps = parseSteps(input.steps);
+    // 结构校验：拆合必须成对（2026-12-03 用户定——否则末尾的整批意图节点会被逐项执行，
+    // 例如 restart 跑 N 次）。编辑期就拦住，不等到跑起来才发现。
+    const structureErrors = validateStructure(steps);
+    if (structureErrors.length > 0) {
+        throw new Error(`模板 ${input.id} 结构不合法：${structureErrors.join('；')}`);
+    }
     const createdAt = input.createdAt ?? Date.now();
     db.prepare(
         'INSERT INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?, ?, ?, ?, ?) ' +
@@ -542,7 +607,7 @@ export function buildStepPrompt(input: {
         for (const reason of rejected) parts.push(`- ${reason}`);
         parts.push('先逐条修完，再写结论。');
     }
-    if (step.kind === 'plan') {
+    if (step.abilities?.split === true) {
         parts.push(
             '',
             '**完成这一步时，必须调用 `submit_units` 工具**提交拆分结果（这是唯一合法的结束方式）：',
