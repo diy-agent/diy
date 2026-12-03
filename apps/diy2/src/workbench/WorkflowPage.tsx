@@ -41,6 +41,9 @@ interface WorkflowStatus {
         unitId: string | null;
         status: string;
         output: unknown;
+        /** 执行史（失败原因在这里：谁、哪一步、为什么） */
+        attempts: readonly { at: number; reason: string }[];
+        updatedAt: number;
     }[];
 }
 
@@ -51,6 +54,8 @@ interface UnitView {
     readonly lane: number;
     readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
     readonly verdict: 'pass' | 'reject' | 'unknown';
+    /** 失败原因（谁、哪一步、为什么）—— 卡片上直接说，省得人去翻对话 */
+    readonly failReason?: string;
 }
 
 /** 从 stepRuns 归纳每个单元的位置（WorkUnit 不存状态，这就是那条投影） */
@@ -129,6 +134,9 @@ function unitsOf(data: WorkflowStatus): UnitView[] {
             lane: finished ? data.steps.length : lane,
             state,
             verdict,
+            ...(state === 'failed' && latest.attempts.length > 0
+                ? { failReason: latest.attempts.at(-1)?.reason ?? '' }
+                : {}),
         };
     });
 }
@@ -213,6 +221,7 @@ function buildNodes(
                 title: unit.title,
                 state: unit.state,
                 verdict: unit.verdict,
+                ...(unit.failReason === undefined ? {} : { failReason: unit.failReason }),
                 // 就近 UI（2026-12-03 用户）：卡住的操作放在工件卡片上，不用先回顶部横条
                 ...(actions === undefined ? {} : { actions }),
                 flash: flashUnitId === unit.id,
@@ -312,7 +321,12 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
                 <span className="truncate text-[10px] opacity-80">{title}</span>
             </div>
             <div className="flex items-center gap-1">
-                <span className="text-[10px] opacity-90">{stateText}</span>
+                <span className="shrink-0 text-[10px] opacity-90">{stateText}</span>
+                {state === 'failed' && typeof data['failReason'] === 'string' && (
+                    <span className="truncate text-[10px] opacity-70" title={String(data['failReason'])}>
+                        {String(data['failReason'])}
+                    </span>
+                )}
                 {/* 卡住时就地裁决（就近 UI）—— 但按钮放在 **NodeToolbar** 里：
                     React Flow 的节点内容会被画布的指针处理吞掉（mousedown/capture），
                     DOM click 能触发、真实鼠标点击不能（2026-12-03 实测）。
@@ -429,14 +443,20 @@ export function WorkflowPage(): React.JSX.Element {
             .finally(() => setBusy(false));
     };
     const pending = data.stepRuns.filter((stepRun) => stepRun.status === 'waiting');
-    /** 卡住的工件（有 failed 执行、等人裁决）——2026-12-03：blocked 不是终态 */
-    const blockedUnits = [
-        ...new Set(
-            data.stepRuns
-                .filter((stepRun) => stepRun.status === 'failed' && stepRun.unitId !== null)
-                .map((stepRun) => stepRun.unitId as string),
-        ),
-    ];
+    /**
+     * 卡住的记录（有 failed 执行、等人裁决）。
+     *
+     * 带 `nodeId` 与失败原因：界面必须说清「谁的活、哪一步、为什么错」——
+     * 只显示一个「失败」等于什么都没说（2026-12-03 用户：看不出原因）。
+     */
+    const blockedUnits = data.stepRuns
+        .filter((stepRun) => stepRun.status === 'failed' && stepRun.unitId !== null)
+        .map((stepRun) => ({
+            unitId: stepRun.unitId as string,
+            nodeId: stepRun.nodeId,
+            reason: stepRun.attempts.at(-1)?.reason ?? '（没有记录失败原因）',
+            at: stepRun.updatedAt,
+        }));
     const resolveBlocked = (unitId: string, action: 'retry' | 'drop'): void => {
         if (busy) return;
         setBusy(true);
@@ -596,12 +616,20 @@ export function WorkflowPage(): React.JSX.Element {
             {blockedUnits.length > 0 && (
                 <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs">
                     <span className="font-medium text-destructive">卡住（{String(blockedUnits.length)}）</span>
-                    {blockedUnits.map((unitId) => (
-                        <span key={unitId} className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background/60 px-2 py-0.5">
-                            <span className="font-mono">{unitId}</span>
+                    {blockedUnits.map((item) => (
+                        <span
+                            key={`${item.unitId}-${item.nodeId}`}
+                            className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background/60 px-2 py-0.5"
+                        >
+                            <span className="font-mono">
+                                {item.unitId} · {item.nodeId}
+                            </span>
+                            <span className="max-w-[26rem] truncate text-muted-foreground" title={item.reason}>
+                                {item.reason}
+                            </span>
                             <button
                                 type="button"
-                                onClick={() => locate(unitId)}
+                                onClick={() => locate(item.unitId)}
                                 className="rounded border border-border bg-background/80 px-1.5 text-[11px] hover:bg-accent"
                             >
                                 定位

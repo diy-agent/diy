@@ -1109,6 +1109,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     unitId: stepRun.unitId,
                     status: stepRun.status,
                     output: stepRun.output,
+                    // 失败原因在这里（谁、哪一步、为什么）—— 界面要靠它说清「卡在哪」，
+                    // 不能只显示一个「失败」（2026-12-03 用户：看不出原因）
+                    attempts: stepRun.attempts,
+                    updatedAt: stepRun.updatedAt,
                 })),
             };
         },
