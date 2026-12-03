@@ -32,6 +32,11 @@ function errorTextOf(error: unknown): string {
 export function isContextOverflow(error: unknown): boolean {
     const text = errorTextOf(error);
     if (/context_length_exceeded/i.test(text)) return true;
+    // deepseek 一类网关：窗口是 **input+output 合计**。请求写了 max_tokens，输入一长就合成超窗，
+    // 文案里没有 "context length" 字样（2026-12-03 实测：「accepts at most 1048576 combined
+    // input and output tokens ... 668795 input tokens and asks for 384000 output tokens」）。
+    if (/combined input and output/i.test(text)) return true;
+    if (/input tokens and asks for \d+ output tokens/i.test(text)) return true;
     return /maximum context length|prompt is too long|too many tokens|reduce the length of the messages/i.test(text);
 }
 
