@@ -79,7 +79,10 @@ function buildUnitPrompt(
     unit: WorkItem | undefined,
 ): string {
     const goal = goalFactsOf(store, run.taskId, run.goalId, run.speech);
-    const lines: string[] = [`目标：${goal.title}`, `验收口径：${goal.accept.trim() === '' ? '（没写）' : goal.accept}`];
+    const lines: string[] = [
+        `目标：${goal.title}`,
+        `验收口径：${goal.accept.trim() === '' ? '（没写）' : goal.accept}`,
+    ];
     if (goal.needs.length > 0) {
         lines.push('', '这个目标下的需求：');
         for (const need of goal.needs) lines.push(`- ${need.title}`);
@@ -88,7 +91,10 @@ function buildUnitPrompt(
         lines.push('', `你负责的单元：${unit.id} ${unit.title}`, `单元指令：${unit.instruction}`);
     }
     lines.push('', `本步指令：${step.instruction}`);
-    lines.push('', '**完成后必须调用 submit_step_result 工具**（verdict=pass/reject + reason）；不调用 = 这一步不算完成。');
+    lines.push(
+        '',
+        '**完成后必须调用 submit_step_result 工具**（verdict=pass/reject + reason）；不调用 = 这一步不算完成。',
+    );
     return lines.join('\n');
 }
 
@@ -109,7 +115,12 @@ export interface WorkflowHostDeps {
         roomId: string,
         botId: string,
         text: string,
-        meta?: { runId: string; unitId?: string | null; nodeId?: string; stepRunId?: string },
+        meta?: {
+            runId: string;
+            unitId?: string | null;
+            nodeId?: string;
+            stepRunId?: string;
+        },
     ) => Promise<void>;
     /** 发一条系统提示（不带 bot 身份；卡住/完成用它） */
     readonly saySystem: (roomId: string, text: string) => Promise<void>;
@@ -197,6 +208,36 @@ export function workflowHost(deps: WorkflowHostDeps) {
         return rows;
     }
 
+    /**
+     * run 的**唯一写入口**（2026-12-03 用户：actor 模式唯一管理；u69）。
+     *
+     * 为什么必须有它：`saveWorkflowRun` 的缺省值是**覆盖**语义 —— 不传 `status` 就是
+     * running、不传 `cursor` 就是 null、不传 `round` 就是 0。以前 12 处调用各自手写
+     * 全字段清单，漏一个就把 paused 的 run 悄悄写回 running（「状态莫名回退」的一类来源）。
+     *
+     * 现在调用方只说「要改什么」，其余从现有 run 带过来；字段清单只在这一处维护。
+     */
+    function updateRun(
+        run: WorkflowRun,
+        patch: Partial<Pick<WorkflowRun, 'status' | 'cursor' | 'round' | 'stepBots' | 'items'>>,
+    ): WorkflowRun {
+        return store.saveWorkflowRun({
+            id: run.id,
+            taskId: run.taskId,
+            goalId: run.goalId,
+            speech: run.speech,
+            templateId: run.templateId,
+            steps: run.steps,
+            stepBots: patch.stepBots ?? run.stepBots,
+            cursor: patch.cursor === undefined ? run.cursor : patch.cursor,
+            round: patch.round ?? run.round,
+            status: patch.status ?? run.status,
+            roomId: run.roomId,
+            ...(patch.items === undefined ? {} : { items: patch.items }),
+            startedAt: run.startedAt,
+        });
+    }
+
     /** 哪个房间的当前步 bot 已经用工具交了结局（turn 收尾时清） */
     const reported = new Map<string, string>();
 
@@ -232,8 +273,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
         const want = membersOfRun(run.taskId, run.stepBots);
         if (want.length === 0) return;
         const have = store.members()[run.roomId] ?? [];
-        const same =
-            have.length === want.length && want.every((member, index) => member.botId === have[index]?.botId);
+        const same = have.length === want.length && want.every((member, index) => member.botId === have[index]?.botId);
         if (same) return;
         store.setMembers(run.roomId, want);
         deps.refreshRoom(run.roomId);
@@ -278,7 +318,12 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 const position = runPosition(store, running.id);
                 const stepId = running.cursor ?? '';
                 const botId = running.stepBots[stepId] ?? '';
-                return { roomId: running.roomId, runId: running.id, stepId, botId };
+                return {
+                    roomId: running.roomId,
+                    runId: running.id,
+                    stepId,
+                    botId,
+                };
             }
 
             const roomId = deps.newEntityId();
@@ -304,9 +349,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     title: `${goal?.title ?? (speech.length > 40 ? `${speech.slice(0, 40)}…` : speech)} · ${template.name}`,
                     // 工作目录跟着任务走（`tasks.workspace`）：不传的话 room 的 cwd 是 undefined，
                     // 步骤 bot 手里只有 get_time —— 实测「dev 一次都没能动手，只能打回」(2026-12-01)。
-                    ...(task.workspace === null || task.workspace === ''
-                        ? {}
-                        : { dir: task.workspace }),
+                    ...(task.workspace === null || task.workspace === '' ? {} : { dir: task.workspace }),
                     taskId: input.taskId,
                     goalId,
                     speech,
@@ -358,7 +401,12 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 nodeId: action.stepId,
                 unitId: leavesOf(run.items)[0]?.id ?? null,
             });
-            return { roomId, runId: run.id, stepId: action.stepId, botId: action.botId };
+            return {
+                roomId,
+                runId: run.id,
+                stepId: action.stepId,
+                botId: action.botId,
+            };
         },
 
         /**
@@ -382,17 +430,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const step = stepId === null ? undefined : run.steps.find((item) => item.id === stepId);
             if (step === undefined || step.abilities?.split !== true) return;
 
-            const saved = store.saveWorkflowRun({
-                id: run.id,
-                taskId: run.taskId,
-                goalId: run.goalId,
-                templateId: run.templateId,
-                steps: run.steps,
-                stepBots: run.stepBots,
-                cursor: run.cursor,
-                round: run.round,
-                status: run.status,
-                roomId: run.roomId,
+            const saved = updateRun(run, {
                 // 拆根项：根 w1 保留（变成父），plan 拆出来的挂成它的 children。
                 // **子项 id 加根前缀**（w1 → w1.1/w1.2…）：plan 常常也把子项起名 w1/w2，
                 // 与根同名时执行记录的 unitId 分不清是谁的（2026-12-03 实测）。
@@ -404,13 +442,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                             ...root,
                             children: input.units.map((unit, index) => ({
                                 ...unit,
-                                id: `${root.id}.${String(index + 1)}`,
                             })),
                         },
                     ];
                 })(),
-                startedAt: run.startedAt,
-                updatedAt: Date.now(),
             });
             await deps.saySystem(
                 input.roomId,
@@ -471,7 +506,13 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         nodeId: stepRun.nodeId,
                         unitId: stepRun.unitId,
                         status: 'failed',
-                        attempts: [...stepRun.attempts, { at: now, reason: '重复的 running（已有一条在跑）' }],
+                        attempts: [
+                            ...stepRun.attempts,
+                            {
+                                at: now,
+                                reason: '重复的 running（已有一条在跑）',
+                            },
+                        ],
                         output: stepRun.output,
                     });
                 }
@@ -483,19 +524,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 // 等人裁决：重试 / 丢弃该项 / 取消）。没有 failed 就是「有东西在跑/在等审批」，不动。
                 const failed = stepRuns.filter((stepRun) => stepRun.status === 'failed');
                 if (failed.length > 0 && run.status === 'running') {
-                    store.saveWorkflowRun({
-                        id: run.id,
-                        taskId: run.taskId,
-                        goalId: run.goalId,
-                        templateId: run.templateId,
-                        steps: run.steps,
-                        stepBots: run.stepBots,
-                        cursor: run.cursor,
-                        round: run.round,
+                    updateRun(run, {
                         status: 'blocked',
-                        roomId: run.roomId,
-                        startedAt: run.startedAt,
-                        updatedAt: Date.now(),
                     });
                     if (run.roomId !== null) {
                         deps.updateRoomData(run.roomId, { status: 'blocked' });
@@ -534,19 +564,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     if (latest.status === 'failed') return;
                 }
                 // tail 全跑完 → 按用户口径「自动汇总再人审」停在人审，而不是直接 done
-                const paused = store.saveWorkflowRun({
-                    id: run.id,
-                    taskId: run.taskId,
-                    goalId: run.goalId,
-                    templateId: run.templateId,
-                    steps: run.steps,
-                    stepBots: run.stepBots,
-                    cursor: run.cursor,
-                    round: run.round,
+                const paused = updateRun(run, {
                     status: 'paused',
-                    roomId: run.roomId,
-                    startedAt: run.startedAt,
-                    updatedAt: Date.now(),
                 });
                 deps.updateRoomData(run.roomId, {
                     status: paused.status,
@@ -568,7 +587,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 .reverse()
                 .find((stepRun) => stepRun.unitId === unit.id && stepRun.nodeId === node.id);
             const stepRunId =
-                existing?.status === 'queued' ? existing.id : `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`;
+                existing?.status === 'queued'
+                    ? existing.id
+                    : `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`;
             const prompt = buildUnitPrompt(store, run, node, unit);
             saveStepRun(store.db, {
                 id: stepRunId,
@@ -582,19 +603,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
             });
             // cursor 跟上当前节点：界面的「当前步」与 room.data 都读它（unit 级下不动会一直停在 plan）
             if (run.cursor !== node.id) {
-                const moved = store.saveWorkflowRun({
-                    id: run.id,
-                    taskId: run.taskId,
-                    goalId: run.goalId,
-                    templateId: run.templateId,
-                    steps: run.steps,
-                    stepBots: run.stepBots,
+                const moved = updateRun(run, {
                     cursor: node.id,
                     round: run.round,
                     status: run.status,
-                    roomId: run.roomId,
-                    startedAt: run.startedAt,
-                    updatedAt: Date.now(),
                 });
                 if (run.roomId !== null) deps.updateRoomData(run.roomId, { cursor: moved.cursor });
             }
@@ -648,7 +660,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     unitId: running.unitId,
                     status: needsApproval ? 'waiting' : 'completed',
                     attempts: running.attempts,
-                    output: { value: { verdict: input.verdict, reason: input.reason } },
+                    output: {
+                        value: { verdict: input.verdict, reason: input.reason },
+                    },
                     finishedAt: needsApproval ? null : Date.now(),
                 });
                 if (needsApproval) {
@@ -683,7 +697,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     unitId: runningStep.unitId,
                     status: 'completed',
                     attempts: runningStep.attempts,
-                    output: { value: { verdict: input.verdict, reason: input.reason } },
+                    output: {
+                        value: { verdict: input.verdict, reason: input.reason },
+                    },
                     finishedAt: Date.now(),
                 });
             }
@@ -717,21 +733,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                  * 不写的话 run.updated_at 永远停在启动那一刻 —— 界面「运行中」的胶囊与
                  * 「多久没动」的判断都失去依据（2026-12-03 用户报「未知状态」）。
                  */
-                store.saveWorkflowRun({
-                    id: after.id,
-                    taskId: after.taskId,
-                    goalId: after.goalId,
-                    speech: after.speech,
-                    templateId: after.templateId,
-                    steps: after.steps,
-                    stepBots: after.stepBots,
-                    cursor: after.cursor,
-                    round: after.round,
-                    status: after.status,
-                    roomId: after.roomId,
-                    items: after.items,
-                    startedAt: after.startedAt,
-                });
+                updateRun(after, {});
                 deps.updateRoomData(roomId, {
                     steps: after.steps.map((step) => step.id),
                     cursor: after.cursor,
@@ -842,19 +844,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         finishedAt: Date.now(),
                     });
                 }
-                const paused = store.saveWorkflowRun({
-                    id: run.id,
-                    taskId: run.taskId,
-                    goalId: run.goalId,
-                    templateId: run.templateId,
-                    steps: run.steps,
-                    stepBots: run.stepBots,
-                    cursor: run.cursor,
-                    round: run.round,
+                const paused = updateRun(run, {
                     status: 'paused',
-                    roomId: run.roomId,
-                    startedAt: run.startedAt,
-                    updatedAt: Date.now(),
                 });
                 deps.updateRoomData(input.roomId, {
                     steps: paused.steps.map((step) => step.id),
@@ -911,19 +902,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         });
                     }
                 }
-                store.saveWorkflowRun({
-                    id: run.id,
-                    taskId: run.taskId,
-                    goalId: run.goalId,
-                    templateId: run.templateId,
-                    steps: run.steps,
-                    stepBots: run.stepBots,
-                    cursor: run.cursor,
-                    round: run.round,
+                updateRun(run, {
                     status: 'running',
-                    roomId: run.roomId,
-                    startedAt: run.startedAt,
-                    updatedAt: Date.now(),
                 });
                 await this.tick(run.id);
                 return;
@@ -935,19 +915,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (botId === undefined) throw new Error(`步骤 ${stepId} 没有对应的 bot`);
             // **轮次归零**：暂停多半是因为撞了熔断（round=20），不清零的话一点继续就立刻又停。
             // 人点「继续」= 我接手了，重新给 N 轮机会。
-            const saved = store.saveWorkflowRun({
-                id: run.id,
-                taskId: run.taskId,
-                goalId: run.goalId,
-                templateId: run.templateId,
-                steps: run.steps,
-                stepBots: run.stepBots,
-                cursor: run.cursor,
+            const saved = updateRun(run, {
                 round: 0,
                 status: 'running',
-                roomId: run.roomId,
-                startedAt: run.startedAt,
-                updatedAt: Date.now(),
             });
             deps.updateRoomData(run.roomId, {
                 steps: saved.steps.map((step) => step.id),
@@ -959,7 +929,12 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const step = saved.steps.find((item) => item.id === stepId);
             if (step === undefined) throw new Error(`步骤不存在：${stepId}`);
             const index = saved.steps.findIndex((item) => item.id === stepId);
-            const prompt = buildStepPrompt({ step, index, total: saved.steps.length, goal });
+            const prompt = buildStepPrompt({
+                step,
+                index,
+                total: saved.steps.length,
+                goal,
+            });
             // 与 start / applyAction 同一口径：派活就落一条 running 的执行记录
             const rootUnit = leavesOf(saved.items)[0];
             if (rootUnit !== undefined) {
@@ -985,19 +960,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const run = store.workflowRunOf(runId);
             if (run === undefined) throw new Error(`实例不存在：${runId}`);
             if (run.status !== 'running') return;
-            const saved = store.saveWorkflowRun({
-                id: run.id,
-                taskId: run.taskId,
-                goalId: run.goalId,
-                templateId: run.templateId,
-                steps: run.steps,
-                stepBots: run.stepBots,
-                cursor: run.cursor,
-                round: run.round,
+            const saved = updateRun(run, {
                 status: 'paused',
-                roomId: run.roomId,
-                startedAt: run.startedAt,
-                updatedAt: Date.now(),
             });
             if (run.roomId !== null) {
                 // room 自己的生命周期（2026-12-03）：暂停 = 这个房间别自己动。
@@ -1010,10 +974,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     round: saved.round,
                     status: saved.status,
                 });
-                await deps.saySystem(
-                    run.roomId,
-                    '已暂停：当前这一步会跑完并收尾，之后不再往下走（随时可继续）。',
-                );
+                await deps.saySystem(run.roomId, '已暂停：当前这一步会跑完并收尾，之后不再往下走（随时可继续）。');
             }
         },
 
@@ -1104,11 +1065,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
          *
          * 丢弃 ≠ 删除：工件留在树里标 `dropped`（记录与清理依据都还在），调度跳过它继续做其余的。
          */
-        async resolveBlocked(input: {
-            runId: string;
-            unitId: string;
-            action: 'retry' | 'drop';
-        }): Promise<void> {
+        async resolveBlocked(input: { runId: string; unitId: string; action: 'retry' | 'drop' }): Promise<void> {
             const run = store.workflowRunOf(input.runId);
             if (run === undefined) throw new Error(`实例不存在：${input.runId}`);
             const stepRuns = listStepRuns(store.db, run.id);
@@ -1136,26 +1093,20 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         unitId: stepRun.unitId,
                         status: 'completed',
                         attempts: stepRun.attempts,
-                        output: { value: { verdict: 'reject', dropped: true, reason: '人裁决：丢弃该项' } },
+                        output: {
+                            value: {
+                                verdict: 'reject',
+                                dropped: true,
+                                reason: '人裁决：丢弃该项',
+                            },
+                        },
                     });
                 }
             }
-            const items =
-                input.action === 'drop' ? markDropped(run.items, input.unitId) : run.items;
-            const saved = store.saveWorkflowRun({
-                id: run.id,
-                taskId: run.taskId,
-                goalId: run.goalId,
-                templateId: run.templateId,
-                steps: run.steps,
-                stepBots: run.stepBots,
-                cursor: run.cursor,
-                round: run.round,
+            const items = input.action === 'drop' ? markDropped(run.items, input.unitId) : run.items;
+            const saved = updateRun(run, {
                 status: 'running',
-                roomId: run.roomId,
                 items,
-                startedAt: run.startedAt,
-                updatedAt: Date.now(),
             });
             if (run.roomId !== null) {
                 deps.updateRoomData(run.roomId, { status: saved.status });
@@ -1172,19 +1123,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const run = store.workflowRunOf(runId);
             if (run === undefined) throw new Error(`实例不存在：${runId}`);
             if (run.status === 'completed' || run.status === 'cancelled') return;
-            const saved = store.saveWorkflowRun({
-                id: run.id,
-                taskId: run.taskId,
-                goalId: run.goalId,
-                templateId: run.templateId,
-                steps: run.steps,
-                stepBots: run.stepBots,
-                cursor: run.cursor,
-                round: run.round,
+            const saved = updateRun(run, {
                 status: 'cancelled',
-                roomId: run.roomId,
-                startedAt: run.startedAt,
-                updatedAt: Date.now(),
             });
             if (run.roomId !== null) {
                 // 停止 = 这个房间别再自己跑（重启也不续跑）
@@ -1255,7 +1195,13 @@ export function workflowHost(deps: WorkflowHostDeps) {
                             unitId: stepRun.unitId,
                             status: 'failed',
                             finishedAt: Date.now(),
-                            attempts: [...stepRun.attempts, { at: Date.now(), reason: '超时（5 分钟没有收尾）' }],
+                            attempts: [
+                                ...stepRun.attempts,
+                                {
+                                    at: Date.now(),
+                                    reason: '超时（5 分钟没有收尾）',
+                                },
+                            ],
                             output: stepRun.output,
                         });
                     }
@@ -1281,20 +1227,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 if (Date.now() - lastActive > STALL_MS) {
                     const minutes = Math.round((Date.now() - lastActive) / 60000);
                     const roomId = run.roomId;
-                    run = store.saveWorkflowRun({
-                        id: run.id,
-                        taskId: run.taskId,
-                        goalId: run.goalId,
-                        speech: run.speech,
-                        templateId: run.templateId,
-                        steps: run.steps,
-                        stepBots: run.stepBots,
-                        cursor: run.cursor,
-                        round: run.round,
+                    run = updateRun(run, {
                         status: 'paused',
-                        roomId: run.roomId,
                         items: run.items,
-                        startedAt: run.startedAt,
                     });
                     // 看门狗判卡住 = 让房间也停下来，免得重启时又把它投起来
                     store.setRoomStatus(roomId, 'paused');
