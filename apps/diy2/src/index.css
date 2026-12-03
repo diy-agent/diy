@@ -38,10 +38,24 @@
         padding: 0;
     }
 
+    /* 横向滑动别触发浏览器手势导航（判据在 body 上的那条注释里；html 也设一遍 ——
+       Chrome 认的根滚动容器可能是它） */
+    html {
+        overscroll-behavior-x: none;
+    }
+
     body {
         font-family: -apple-system, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', sans-serif;
         line-height: 1.5;
         -webkit-font-smoothing: antialiased;
+        /*
+         * 双指 / 鼠标**横向**滑到头后不再交给浏览器 —— 否则继续滑会触发「后退 / 前进」
+         * （macOS Chrome 的手势导航，2026-12-03 用户报「向右滑动导致浏览器后退」）。
+         *
+         * 只关 x 轴：纵向滚动（页面 / 消息流）照常，`auto` 缺省行为不变；
+         * 应用内部的横向滚动（工作流画布）是元素自己的 overflow，不受这条影响。
+         */
+        overscroll-behavior-x: none;
     }
 
     /* 原生控件的字体不会继承，壳里的按钮/输入框需要 */
