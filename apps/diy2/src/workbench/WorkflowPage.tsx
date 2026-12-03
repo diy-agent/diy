@@ -47,7 +47,7 @@ interface UnitView {
     readonly title: string;
     /** 单元当前所在的栏（steps 下标） */
     readonly lane: number;
-    readonly state: 'queued' | 'running' | 'completed' | 'failed';
+    readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
     readonly verdict: 'pass' | 'reject' | 'unknown';
 }
 
@@ -72,6 +72,36 @@ function leavesOf(items: readonly WorkItemView[]): WorkItemView[] {
 function unitsOf(data: WorkflowStatus): UnitView[] {
     const items = leavesOf(data.items);
     return items.map((unit) => {
+        // 整次运行已经终止：没走完的工件跟着显示「已终止」，不再画成「排队」
+        // （2026-12-03 用户报「已终止的工作流为啥还在运行」——run 是终态，但工件还亮着排队）
+        if (data.status === 'cancelled') {
+            const latestCancelled = [...data.stepRuns].filter((stepRun) => stepRun.unitId === unit.id).at(-1);
+            const valueCancelled =
+                latestCancelled === undefined
+                    ? undefined
+                    : ((latestCancelled.output as { value?: { verdict?: string } } | null)?.value ?? undefined);
+            const doneAlready =
+                latestCancelled !== undefined &&
+                latestCancelled.status === 'completed' &&
+                valueCancelled?.verdict === 'pass' &&
+                data.steps.indexOf(latestCancelled.nodeId) === Math.max(0, data.steps.length - 1);
+            if (doneAlready) {
+                return {
+                    id: unit.id,
+                    title: unit.title,
+                    lane: data.steps.length,
+                    state: 'completed' as const,
+                    verdict: 'pass' as const,
+                };
+            }
+            return {
+                id: unit.id,
+                title: unit.title,
+                lane: latestCancelled === undefined ? 0 : Math.max(0, data.steps.indexOf(latestCancelled.nodeId)),
+                state: 'cancelled' as const,
+                verdict: 'unknown' as const,
+            };
+        }
         const latest = [...data.stepRuns].filter((stepRun) => stepRun.unitId === unit.id).at(-1);
         if (latest === undefined) {
             // 没有执行记录但 run 在跑 = 这一步已经被派出去了（会话里有它的 prompt）——
@@ -200,6 +230,7 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
                 if ((counts['queued'] ?? 0) > 0) parts.push(`${String(counts['queued'])} 排`);
                 if ((counts['failed'] ?? 0) > 0) parts.push(`${String(counts['failed'])} 卡`);
                 if ((counts['completed'] ?? 0) > 0) parts.push(`${String(counts['completed'])} 完`);
+                if ((counts['cancelled'] ?? 0) > 0) parts.push(`${String(counts['cancelled'])} 终止`);
                 return parts.length === 0 ? null : (
                     <div className="font-mono text-[10px] text-muted-foreground">{parts.join(' · ')}</div>
                 );
@@ -211,8 +242,9 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
 const STATE_STYLE: Record<string, string> = {
     queued: 'border-border bg-muted/20 text-muted-foreground',
     running: 'border-sky-500/50 bg-sky-500/10 text-sky-500',
-    done: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-500',
+    completed: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-500',
     failed: 'border-destructive/50 bg-destructive/10 text-destructive',
+    cancelled: 'border-border bg-muted/30 text-muted-foreground line-through',
 };
 
 /** 单元节点：基本信息直接在盒子里（W1 · 标题 · 状态） */
@@ -223,7 +255,17 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
     const verdict = String(data['verdict'] ?? 'unknown');
     const cls = verdict === 'reject' ? STATE_STYLE['failed'] : (STATE_STYLE[state] ?? STATE_STYLE['queued']);
     const stateText =
-        state === 'running' ? '执行中' : state === 'failed' ? '失败' : verdict === 'reject' ? '打回' : state === 'queued' ? '排队' : '完成';
+        state === 'running'
+            ? '执行中'
+            : state === 'failed'
+              ? '失败'
+              : state === 'cancelled'
+                ? '终止'
+                : verdict === 'reject'
+                  ? '打回'
+                  : state === 'queued'
+                    ? '排队'
+                    : '完成';
     return (
         <div className={`flex h-14 w-64 flex-col justify-between rounded-md border px-2 py-1 ${cls}`}>
             <div className="flex items-center gap-1">
