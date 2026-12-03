@@ -238,6 +238,205 @@ export function workflowHost(deps: WorkflowHostDeps) {
         });
     }
 
+    async function tick(runId: string): Promise<void> {
+        const run = store.workflowRunOf(runId);
+        if (run === undefined || run.status !== 'running' || run.items.length === 0) return;
+        if (run.roomId === null) return;
+        ensureMembers(run);
+        // 逐项段的节点由拆合推导（scopesOf）：split 之后、join 之前的节点每工件各跑一次。
+        // 没有 split 的模板（dev-review）触发那句话本身就是唯一工件，所有节点都对它执行。
+        const unitNodes = unitNodesOf(run.steps);
+        if (unitNodes.length === 0) return;
+
+        // 卡死的 running（进程重启 / turn 被打断后没人收尾）：超时判 failed，别让 tick 永远等它。
+        // 5 分钟：一次 agent 调用（含工具循环）正常不超过这个量级，超了就是死了。
+        const STALE_MS = 5 * 60 * 1000;
+        const now = Date.now();
+        for (const stepRun of listStepRuns(store.db, run.id)) {
+            if (stepRun.status === 'running' && now - stepRun.updatedAt > STALE_MS) {
+                saveStepRun(store.db, {
+                    id: stepRun.id,
+                    runId: stepRun.runId,
+                    nodeId: stepRun.nodeId,
+                    unitId: stepRun.unitId,
+                    status: 'failed',
+                    attempts: [...stepRun.attempts, { at: now, reason: '超时（进程重启 / turn 中断）' }],
+                    output: stepRun.output,
+                });
+            }
+        }
+
+        // 同一 (单元, 节点) 只允许一条 running：continue / 重启 / 重复 tick 会留下多条，
+        // 它们同时被 onStepReport 收尾就会互相覆盖（实测 00:03 同时 dev 和 review running）
+        const stepRuns = (() => {
+            const all = listStepRuns(store.db, run.id);
+            const seen = new Set<string>();
+            for (const stepRun of [...all].reverse()) {
+                if (stepRun.status !== 'running') continue;
+                const key = `${stepRun.unitId ?? ''}:${stepRun.nodeId}`;
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    continue;
+                }
+                saveStepRun(store.db, {
+                    id: stepRun.id,
+                    runId: stepRun.runId,
+                    nodeId: stepRun.nodeId,
+                    unitId: stepRun.unitId,
+                    status: 'failed',
+                    attempts: [
+                        ...stepRun.attempts,
+                        {
+                            at: now,
+                            reason: '重复的 running（已有一条在跑）',
+                        },
+                    ],
+                    output: stepRun.output,
+                });
+            }
+            return listStepRuns(store.db, run.id);
+        })();
+        const next = nextUnitAction(leavesOf(run.items), unitNodes, stepRuns);
+        if (next === null) {
+            // 有 failed 的执行没人处理 → 整次运行进 blocked（2026-12-03：卡住不是终态，
+            // 等人裁决：重试 / 丢弃该项 / 取消）。没有 failed 就是「有东西在跑/在等审批」，不动。
+            const failed = stepRuns.filter((stepRun) => stepRun.status === 'failed');
+            if (failed.length > 0 && run.status === 'running') {
+                updateRun(run, {
+                    status: 'blocked',
+                });
+                if (run.roomId !== null) {
+                    deps.updateRoomData(run.roomId, { status: 'blocked' });
+                    await deps.saySystem(
+                        run.roomId,
+                        `工作流卡住：${failed
+                            .map((stepRun) => `${stepRun.unitId ?? '—'} 的 ${stepRun.nodeId}`)
+                            .join('、')} 执行失败。请在工作流页裁决（重试 / 丢弃该项 / 取消）。`,
+                    );
+                }
+            }
+            return;
+        }
+
+        if (next.kind === 'done') {
+            // 单元全部完成 → 按顺序跑 tail 节点（汇总等）；每个节点用它自己的 StepRun 防重。
+            const tail = tailNodesOf(run.steps);
+            for (const node of tail) {
+                const latest = [...stepRuns]
+                    .filter((stepRun) => stepRun.nodeId === node.id && stepRun.unitId === null)
+                    .at(-1);
+                if (latest === undefined) {
+                    const botId = run.stepBots[node.id];
+                    if (botId === undefined) return;
+                    saveStepRun(store.db, {
+                        id: `sr-${run.id}-${node.id}-${String(Date.now())}`,
+                        runId: run.id,
+                        nodeId: node.id,
+                        unitId: null,
+                        status: 'running',
+                    });
+                    await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, undefined));
+                    return;
+                }
+                if (latest.status === 'running' || latest.status === 'queued') return;
+                if (latest.status === 'failed') return;
+            }
+            // tail 全跑完 → 按用户口径「自动汇总再人审」停在人审，而不是直接 done
+            const paused = updateRun(run, {
+                status: 'paused',
+            });
+            deps.updateRoomData(run.roomId, {
+                status: paused.status,
+                cursor: paused.cursor,
+                round: paused.round,
+            });
+            await deps.saySystem(run.roomId, '汇总完成：等待人审（看完可继续 / 停止）。');
+            return;
+        }
+
+        const unit = leavesOf(run.items).find((item) => item.id === next.unitId);
+        const node = unitNodes.find((item) => item.id === next.nodeId);
+        const botId = node === undefined ? undefined : run.stepBots[node.id];
+        if (unit === undefined || node === undefined || botId === undefined) return;
+
+        // 已有一条 queued（continue 把 failed 标记成待启动）就复用它，否则新建 ——
+        // 不新建的理由：同一 (单元, 节点) 出现两条记录会让出口校验分不清该收尾哪条
+        const existing = [...stepRuns]
+            .reverse()
+            .find((stepRun) => stepRun.unitId === unit.id && stepRun.nodeId === node.id);
+        const stepRunId =
+            existing?.status === 'queued' ? existing.id : `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`;
+        const prompt = buildUnitPrompt(store, run, node, unit);
+        saveStepRun(store.db, {
+            id: stepRunId,
+            runId: run.id,
+            nodeId: node.id,
+            unitId: unit.id,
+            status: 'running',
+            // prompt 快照：卡片的「这一轮给 bot 看了什么」直接读它，不用翻 room 消息
+            input: prompt,
+            ...(existing?.status === 'queued' ? { attempts: existing.attempts } : {}),
+        });
+        // cursor 跟上当前节点：界面的「当前步」与 room.data 都读它（unit 级下不动会一直停在 plan）
+        if (run.cursor !== node.id) {
+            const moved = updateRun(run, {
+                cursor: node.id,
+                round: run.round,
+                status: run.status,
+            });
+            if (run.roomId !== null) deps.updateRoomData(run.roomId, { cursor: moved.cursor });
+        }
+        await deps.sayAsBot(run.roomId, botId, prompt, {
+            runId: run.id,
+            nodeId: node.id,
+            unitId: unit.id,
+            stepRunId,
+        });
+    }
+
+    async function applyAction(roomId: string, action: StepAction): Promise<void> {
+        const after = store.workflowRunByRoom(roomId);
+        if (after !== undefined) {
+            /*
+             * 每次推进都写一次 run（`updatedAt` 缺省 = 现在）。
+             *
+             * 不写的话 run.updated_at 永远停在启动那一刻 —— 界面「运行中」的胶囊与
+             * 「多久没动」的判断都失去依据（2026-12-03 用户报「未知状态」）。
+             */
+            updateRun(after, {});
+            deps.updateRoomData(roomId, {
+                steps: after.steps.map((step) => step.id),
+                cursor: after.cursor,
+                round: after.round,
+                status: after.status,
+            });
+        }
+        if (action.kind === 'send') {
+            // 与 start 成对：派下一句就落一条 running 的执行记录（单线模板靠它出「详情」）
+            const rootUnit = after === undefined ? undefined : leavesOf(after.items)[0];
+            if (after !== undefined && rootUnit !== undefined) {
+                saveStepRun(store.db, {
+                    id: `sr-${after.id}-${action.stepId}-${rootUnit.id}-${String(Date.now())}`,
+                    runId: after.id,
+                    nodeId: action.stepId,
+                    unitId: rootUnit.id,
+                    status: 'running',
+                    input: action.prompt,
+                });
+            }
+            await deps.sayAsBot(roomId, action.botId, action.prompt, {
+                runId: action.runId,
+                nodeId: action.stepId,
+            });
+            return;
+        }
+        if (action.kind === 'done') {
+            await deps.saySystem(roomId, '工作流完成：所有步骤都过了。');
+            return;
+        }
+        await deps.saySystem(roomId, `工作流停住了：${action.reason}`);
+    }
+
     /** 哪个房间的当前步 bot 已经用工具交了结局（turn 收尾时清） */
     const reported = new Map<string, string>();
 
@@ -279,7 +478,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
         deps.refreshRoom(run.roomId);
     }
 
-    return {
+    const host = {
         /**
          * 起一次运行。输入是**一段话语**（speech）或一个目标（goalId），两者至少给一个。
          *
@@ -451,7 +650,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 input.roomId,
                 `已拆分出 ${String(input.units.length)} 个工作单元：${input.units.map((unit) => unit.title).join(' / ')}`,
             );
-            await this.tick(saved.id);
+            await tick(saved.id);
         },
 
         /**
@@ -460,164 +659,6 @@ export function workflowHost(deps: WorkflowHostDeps) {
          * 顺序：unit1.dev → unit1.review → unit2.dev → … → 全部通过 → run 级 tail 节点。
          * 打回：该单元回到第一个 unit 级节点（reject 是控制流，不是失败）。
          */
-        async tick(runId: string): Promise<void> {
-            const run = store.workflowRunOf(runId);
-            if (run === undefined || run.status !== 'running' || run.items.length === 0) return;
-            if (run.roomId === null) return;
-            ensureMembers(run);
-            // 逐项段的节点由拆合推导（scopesOf）：split 之后、join 之前的节点每工件各跑一次。
-            // 没有 split 的模板（dev-review）触发那句话本身就是唯一工件，所有节点都对它执行。
-            const unitNodes = unitNodesOf(run.steps);
-            if (unitNodes.length === 0) return;
-
-            // 卡死的 running（进程重启 / turn 被打断后没人收尾）：超时判 failed，别让 tick 永远等它。
-            // 5 分钟：一次 agent 调用（含工具循环）正常不超过这个量级，超了就是死了。
-            const STALE_MS = 5 * 60 * 1000;
-            const now = Date.now();
-            for (const stepRun of listStepRuns(store.db, run.id)) {
-                if (stepRun.status === 'running' && now - stepRun.updatedAt > STALE_MS) {
-                    saveStepRun(store.db, {
-                        id: stepRun.id,
-                        runId: stepRun.runId,
-                        nodeId: stepRun.nodeId,
-                        unitId: stepRun.unitId,
-                        status: 'failed',
-                        attempts: [...stepRun.attempts, { at: now, reason: '超时（进程重启 / turn 中断）' }],
-                        output: stepRun.output,
-                    });
-                }
-            }
-
-            // 同一 (单元, 节点) 只允许一条 running：continue / 重启 / 重复 tick 会留下多条，
-            // 它们同时被 onStepReport 收尾就会互相覆盖（实测 00:03 同时 dev 和 review running）
-            const stepRuns = (() => {
-                const all = listStepRuns(store.db, run.id);
-                const seen = new Set<string>();
-                for (const stepRun of [...all].reverse()) {
-                    if (stepRun.status !== 'running') continue;
-                    const key = `${stepRun.unitId ?? ''}:${stepRun.nodeId}`;
-                    if (!seen.has(key)) {
-                        seen.add(key);
-                        continue;
-                    }
-                    saveStepRun(store.db, {
-                        id: stepRun.id,
-                        runId: stepRun.runId,
-                        nodeId: stepRun.nodeId,
-                        unitId: stepRun.unitId,
-                        status: 'failed',
-                        attempts: [
-                            ...stepRun.attempts,
-                            {
-                                at: now,
-                                reason: '重复的 running（已有一条在跑）',
-                            },
-                        ],
-                        output: stepRun.output,
-                    });
-                }
-                return listStepRuns(store.db, run.id);
-            })();
-            const next = nextUnitAction(leavesOf(run.items), unitNodes, stepRuns);
-            if (next === null) {
-                // 有 failed 的执行没人处理 → 整次运行进 blocked（2026-12-03：卡住不是终态，
-                // 等人裁决：重试 / 丢弃该项 / 取消）。没有 failed 就是「有东西在跑/在等审批」，不动。
-                const failed = stepRuns.filter((stepRun) => stepRun.status === 'failed');
-                if (failed.length > 0 && run.status === 'running') {
-                    updateRun(run, {
-                        status: 'blocked',
-                    });
-                    if (run.roomId !== null) {
-                        deps.updateRoomData(run.roomId, { status: 'blocked' });
-                        await deps.saySystem(
-                            run.roomId,
-                            `工作流卡住：${failed
-                                .map((stepRun) => `${stepRun.unitId ?? '—'} 的 ${stepRun.nodeId}`)
-                                .join('、')} 执行失败。请在工作流页裁决（重试 / 丢弃该项 / 取消）。`,
-                        );
-                    }
-                }
-                return;
-            }
-
-            if (next.kind === 'done') {
-                // 单元全部完成 → 按顺序跑 tail 节点（汇总等）；每个节点用它自己的 StepRun 防重。
-                const tail = tailNodesOf(run.steps);
-                for (const node of tail) {
-                    const latest = [...stepRuns]
-                        .filter((stepRun) => stepRun.nodeId === node.id && stepRun.unitId === null)
-                        .at(-1);
-                    if (latest === undefined) {
-                        const botId = run.stepBots[node.id];
-                        if (botId === undefined) return;
-                        saveStepRun(store.db, {
-                            id: `sr-${run.id}-${node.id}-${String(Date.now())}`,
-                            runId: run.id,
-                            nodeId: node.id,
-                            unitId: null,
-                            status: 'running',
-                        });
-                        await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, undefined));
-                        return;
-                    }
-                    if (latest.status === 'running' || latest.status === 'queued') return;
-                    if (latest.status === 'failed') return;
-                }
-                // tail 全跑完 → 按用户口径「自动汇总再人审」停在人审，而不是直接 done
-                const paused = updateRun(run, {
-                    status: 'paused',
-                });
-                deps.updateRoomData(run.roomId, {
-                    status: paused.status,
-                    cursor: paused.cursor,
-                    round: paused.round,
-                });
-                await deps.saySystem(run.roomId, '汇总完成：等待人审（看完可继续 / 停止）。');
-                return;
-            }
-
-            const unit = leavesOf(run.items).find((item) => item.id === next.unitId);
-            const node = unitNodes.find((item) => item.id === next.nodeId);
-            const botId = node === undefined ? undefined : run.stepBots[node.id];
-            if (unit === undefined || node === undefined || botId === undefined) return;
-
-            // 已有一条 queued（continue 把 failed 标记成待启动）就复用它，否则新建 ——
-            // 不新建的理由：同一 (单元, 节点) 出现两条记录会让出口校验分不清该收尾哪条
-            const existing = [...stepRuns]
-                .reverse()
-                .find((stepRun) => stepRun.unitId === unit.id && stepRun.nodeId === node.id);
-            const stepRunId =
-                existing?.status === 'queued'
-                    ? existing.id
-                    : `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`;
-            const prompt = buildUnitPrompt(store, run, node, unit);
-            saveStepRun(store.db, {
-                id: stepRunId,
-                runId: run.id,
-                nodeId: node.id,
-                unitId: unit.id,
-                status: 'running',
-                // prompt 快照：卡片的「这一轮给 bot 看了什么」直接读它，不用翻 room 消息
-                input: prompt,
-                ...(existing?.status === 'queued' ? { attempts: existing.attempts } : {}),
-            });
-            // cursor 跟上当前节点：界面的「当前步」与 room.data 都读它（unit 级下不动会一直停在 plan）
-            if (run.cursor !== node.id) {
-                const moved = updateRun(run, {
-                    cursor: node.id,
-                    round: run.round,
-                    status: run.status,
-                });
-                if (run.roomId !== null) deps.updateRoomData(run.roomId, { cursor: moved.cursor });
-            }
-            await deps.sayAsBot(run.roomId, botId, prompt, {
-                runId: run.id,
-                nodeId: node.id,
-                unitId: unit.id,
-                stepRunId,
-            });
-        },
-
         /**
          * 一步的结构化结局（`submit_step_result` 工具的调用）—— 引擎的唯一推进入口。
          *
@@ -677,7 +718,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     await deps.saySystem(input.roomId, '已暂停：当前步骤已收尾，等你继续。');
                     return;
                 }
-                await this.tick(run.id);
+                await tick(run.id);
                 return;
             }
 
@@ -708,7 +749,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 verdict: input.verdict,
                 reason: input.reason,
             });
-            await this.applyAction(input.roomId, action);
+            await applyAction(input.roomId, action);
         },
 
         /**
@@ -724,49 +765,6 @@ export function workflowHost(deps: WorkflowHostDeps) {
         },
 
         /** 推进后的统一收尾：写回 room.data + 按动作发下一句 / 收工 / 卡住 */
-        async applyAction(roomId: string, action: StepAction): Promise<void> {
-            const after = store.workflowRunByRoom(roomId);
-            if (after !== undefined) {
-                /*
-                 * 每次推进都写一次 run（`updatedAt` 缺省 = 现在）。
-                 *
-                 * 不写的话 run.updated_at 永远停在启动那一刻 —— 界面「运行中」的胶囊与
-                 * 「多久没动」的判断都失去依据（2026-12-03 用户报「未知状态」）。
-                 */
-                updateRun(after, {});
-                deps.updateRoomData(roomId, {
-                    steps: after.steps.map((step) => step.id),
-                    cursor: after.cursor,
-                    round: after.round,
-                    status: after.status,
-                });
-            }
-            if (action.kind === 'send') {
-                // 与 start 成对：派下一句就落一条 running 的执行记录（单线模板靠它出「详情」）
-                const rootUnit = after === undefined ? undefined : leavesOf(after.items)[0];
-                if (after !== undefined && rootUnit !== undefined) {
-                    saveStepRun(store.db, {
-                        id: `sr-${after.id}-${action.stepId}-${rootUnit.id}-${String(Date.now())}`,
-                        runId: after.id,
-                        nodeId: action.stepId,
-                        unitId: rootUnit.id,
-                        status: 'running',
-                        input: action.prompt,
-                    });
-                }
-                await deps.sayAsBot(roomId, action.botId, action.prompt, {
-                    runId: action.runId,
-                    nodeId: action.stepId,
-                });
-                return;
-            }
-            if (action.kind === 'done') {
-                await deps.saySystem(roomId, '工作流完成：所有步骤都过了。');
-                return;
-            }
-            await deps.saySystem(roomId, `工作流停住了：${action.reason}`);
-        },
-
         async onTurnEnd(input: { roomId: string; botId: string; turnId: string; reasonType: string }): Promise<void> {
             const run = store.workflowRunByRoom(input.roomId);
             if (run === undefined) return;
@@ -812,7 +810,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     `这一轮没有交结论（${input.reasonType === 'completed' ? '没调用 submit_step_result' : input.reasonType}）——` +
                         `${running.unitId ?? ''} 的 ${running.nodeId} 判失败，请在工作流页裁决（重试 / 丢弃）。`,
                 );
-                await this.tick(run.id);
+                await tick(run.id);
                 return;
             }
 
@@ -905,7 +903,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 updateRun(run, {
                     status: 'running',
                 });
-                await this.tick(run.id);
+                await tick(run.id);
                 return;
             }
 
@@ -1017,7 +1015,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     `审批${input.verdict === 'pass' ? '通过' : '打回'}：${stepRun.unitId ?? ''} 的 ${stepRun.nodeId}${input.reason === undefined ? '' : `（${input.reason}）`}`,
                 );
             }
-            await this.tick(run.id);
+            await tick(run.id);
         },
 
         /**
@@ -1056,7 +1054,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     `审批${input.verdict === 'pass' ? '通过' : '打回'} ${String(waiting.length)} 项${input.reason === undefined ? '' : `（${input.reason}）`}`,
                 );
             }
-            await this.tick(run.id);
+            await tick(run.id);
             return waiting.length;
         },
 
@@ -1115,7 +1113,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     input.action === 'retry' ? `重试 ${input.unitId}` : `丢弃 ${input.unitId}（继续做其余的）`,
                 );
             }
-            await this.tick(run.id);
+            await tick(run.id);
         },
 
         /** 停止：置 aborted（已完成的部分保留；再启动是另一次运行） */
@@ -1205,7 +1203,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                             output: stepRun.output,
                         });
                     }
-                    void this.tick(run.id).catch(() => undefined);
+                    void tick(run.id).catch(() => undefined);
                 }
             }
 
@@ -1287,6 +1285,36 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 stepRuns,
             };
         },
+    };
+
+    /**
+     * 门面（2026-12-03 用户：领域模型要**高内聚聚合**，对外只暴露少量接口，
+     * 内部状态与变迁过程不出门）。
+     *
+     * 从 14 个平铺方法收成四组：
+     *   · `start`     —— 起一次运行；
+     *   · `control`   —— 人对这次运行能做的事（暂停 / 继续 / 停止 / 审批 / 卡住裁决 / 成员自愈）；
+     *   · `onTurnEnd` / `onReport` —— **事件入口**（actor 的 turn.end、工具的结构化结论）；
+     *   · `status` / `list` —— 只读查询（`status` 回的是派生好的快照）。
+     *
+     * `tick` / `applyAction` / `updateRun` / `ensureMembers` 全是内部实现，外部门面里没有 ——
+     * 想推进、想收尾，只能通过上面这几组入口。
+     */
+    return {
+        start: host.start,
+        control: {
+            pause: host.pauseRun,
+            resume: host.continueRun,
+            stop: host.stopRun,
+            approve: host.approve,
+            approveBatch: host.approveBatch,
+            resolveBlocked: host.resolveBlocked,
+            syncMembers: host.syncMembers,
+        },
+        onTurnEnd: host.onTurnEnd,
+        onReport: { step: host.onStepReport, units: host.onUnitsReport },
+        status: host.status,
+        list: host.list,
     };
 }
 

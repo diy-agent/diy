@@ -73,7 +73,7 @@ describe('单线模板（无逐项节点）的 run', () => {
         expect(run?.cursor).toBe('dev');
 
         // dev 交结论：走的是「按 cursor 推进」那条路（items 非空但模板没有逐项节点）
-        await host.onStepReport({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: '做完了' });
+        await host.onReport.step({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: '做完了' });
         const afterDev = store.workflowRunByRoom(started.roomId);
         expect(afterDev?.cursor).toBe('review');
         expect(afterDev?.status).toBe('running');
@@ -81,7 +81,7 @@ describe('单线模板（无逐项节点）的 run', () => {
         // review 交结论：全部步骤走完 → completed
         const reviewBot = afterDev?.stepBots['review'] ?? '';
         expect(reviewBot).not.toBe('');
-        await host.onStepReport({ roomId: started.roomId, botId: reviewBot, verdict: 'pass', reason: '通过' });
+        await host.onReport.step({ roomId: started.roomId, botId: reviewBot, verdict: 'pass', reason: '通过' });
         const afterReview = store.workflowRunByRoom(started.roomId);
         expect(afterReview?.status).toBe('completed');
     });
@@ -97,7 +97,7 @@ describe('单线模板（无逐项节点）的 run', () => {
         expect(first[0]?.status).toBe('running');
         expect(first[0]?.input).toBeTruthy();
 
-        await host.onStepReport({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: '做完了' });
+        await host.onReport.step({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: '做完了' });
         const after = listStepRuns(store.db, started.runId);
         const dev = after.filter((stepRun) => stepRun.nodeId === 'dev');
         expect(dev.at(-1)?.status).toBe('completed');
@@ -114,7 +114,7 @@ describe('单线模板（无逐项节点）的 run', () => {
         const before = store.workflowRunOf(started.runId)?.updatedAt ?? 0;
 
         await new Promise((resolve) => setTimeout(resolve, 5));
-        await host.onStepReport({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: 'ok' });
+        await host.onReport.step({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: 'ok' });
         const after = store.workflowRunOf(started.runId)?.updatedAt ?? 0;
         expect(after).toBeGreaterThan(before);
     });

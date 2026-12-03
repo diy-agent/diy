@@ -387,7 +387,9 @@ function actorOf(spec: Room): RoomActor {
                             reasonType: event.reason.type,
                         })
                         .catch((error: unknown) => {
-                            console.error(`[workflow] 推进失败：${error instanceof Error ? error.message : String(error)}`);
+                            console.error(
+                                `[workflow] 推进失败：${error instanceof Error ? error.message : String(error)}`,
+                            );
                         });
                 }
             },
@@ -396,16 +398,20 @@ function actorOf(spec: Room): RoomActor {
             // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
             stepReport: (input) => {
                 void workflowOf()
-                    .onStepReport(input)
+                    .onReport.step(input)
                     .catch((error: unknown) => {
-                        console.error(`[workflow] 结构化结局处理失败：${error instanceof Error ? error.message : String(error)}`);
+                        console.error(
+                            `[workflow] 结构化结局处理失败：${error instanceof Error ? error.message : String(error)}`,
+                        );
                     });
             },
             stepUnits: (input) => {
                 void workflowOf()
-                    .onUnitsReport(input)
+                    .onReport.units(input)
                     .catch((error: unknown) => {
-                        console.error(`[workflow] 单元列表处理失败：${error instanceof Error ? error.message : String(error)}`);
+                        console.error(
+                            `[workflow] 单元列表处理失败：${error instanceof Error ? error.message : String(error)}`,
+                        );
                     });
             },
             ...(cwd === undefined ? {} : { cwd }),
@@ -1661,7 +1667,7 @@ export async function createDiy2App(opts: {
                     // 同步会删掉内存里那份 actor 重建（refreshRoom），所以必须重新取一次 ——
                     // 拿着旧引用去 say，路由读的还是旧成员表（实测：成员补上了，回执仍「没有接收人」）。
                     if (actor.spec.type === 'workflow') {
-                        workflowOf().syncMembers(input.id);
+                        workflowOf().control.syncMembers(input.id);
                         actor = requireRoom(input.id);
                     }
                     const stepBot = ((): string | undefined => {
@@ -1707,17 +1713,19 @@ export async function createDiy2App(opts: {
                 compact: async ({ input }) => {
                     const actor = requireRoom(input.id);
                     // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
-                    const { requestId } = await actor.compact(input.botId, {
-                        ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
-                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
-                    }).catch((error: unknown) => {
-                        // bot 不在房间里：让用户看得见，不能静默
-                        broadcast(input.id, {
-                            kind: 'error',
-                            message: error instanceof Error ? error.message : String(error),
+                    const { requestId } = await actor
+                        .compact(input.botId, {
+                            ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                            ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                        })
+                        .catch((error: unknown) => {
+                            // bot 不在房间里：让用户看得见，不能静默
+                            broadcast(input.id, {
+                                kind: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            });
+                            return { requestId: '' };
                         });
-                        return { requestId: '' };
-                    });
                     return { requestId };
                 },
                 compactEstimate: async ({ input }) => {
@@ -1880,19 +1888,19 @@ export async function createDiy2App(opts: {
                 list: async ({ input }) => ({ runs: workflowOf().list(input.taskId) }),
                 status: async ({ input }) => workflowOf().status(input.runId),
                 pause: async ({ input }) => {
-                    await workflowOf().pauseRun(input.runId);
+                    await workflowOf().control.pause(input.runId);
                     return { ok: true };
                 },
                 continue: async ({ input }) => {
-                    await workflowOf().continueRun(input.runId);
+                    await workflowOf().control.resume(input.runId);
                     return { ok: true };
                 },
                 stop: async ({ input }) => {
-                    await workflowOf().stopRun(input.runId);
+                    await workflowOf().control.stop(input.runId);
                     return { ok: true };
                 },
                 resolveBlocked: async ({ input }) => {
-                    await workflowOf().resolveBlocked({
+                    await workflowOf().control.resolveBlocked({
                         runId: input.runId,
                         unitId: input.unitId,
                         action: input.action,
@@ -1900,7 +1908,7 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 approveBatch: async ({ input }) => {
-                    const count = await workflowOf().approveBatch({
+                    const count = await workflowOf().control.approveBatch({
                         runId: input.runId,
                         verdict: input.verdict,
                         ...(input.reason === undefined ? {} : { reason: input.reason }),
@@ -1908,7 +1916,7 @@ export async function createDiy2App(opts: {
                     return { count };
                 },
                 approve: async ({ input }) => {
-                    await workflowOf().approve({
+                    await workflowOf().control.approve({
                         runId: input.runId,
                         stepRunId: input.stepRunId,
                         verdict: input.verdict,
