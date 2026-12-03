@@ -759,6 +759,27 @@ function ThreadViewport({
 }
 
 /** @ 候选浮层：键盘可达（上下选、Enter/Tab 确认、Esc 关），鼠标也能点 */
+/**
+ * 子序列匹配（对齐 VS Code 命令面板）：输入的每个字符按顺序出现在目标里就算命中。
+ *
+ *   `w`   → workflow ✓
+ *   `wf`  → w…f…workflow ✓
+ *   `wa`  → workflow ✗（没有 a）
+ *
+ * 为什么不是前缀匹配：`/wf` 命中不了 `/workflow` 会让人以为没有这个命令（2026-12-03 用户报）。
+ */
+function fuzzyMatch(query: string, target: string): boolean {
+    const q = query.toLowerCase();
+    if (q === '') return true;
+    const t = target.toLowerCase();
+    let i = 0;
+    for (const ch of t) {
+        if (ch === q[i]) i += 1;
+        if (i === q.length) return true;
+    }
+    return false;
+}
+
 function MentionMenu({
     candidates,
     activeIndex,
@@ -888,14 +909,33 @@ function Composer({
     const slashItems = React.useMemo(() => {
         if (slash === null) return [];
         if (slash.stage === 'command') {
-            return [{ value: '/workflow/', label: '/workflow', hint: '启动工作流（选模板 + 写需求）' }].filter(
-                (item) => slash.query === '' || item.label.slice(1).startsWith(slash.query),
+            // 子序列匹配：`/w`、`/wf`、`/flow` 都能命中 workflow
+            return [{ value: '/workflow/', label: '/workflow', match: 'workflow', hint: '启动工作流（选模板 + 写需求）' }].filter(
+                (item) => fuzzyMatch(slash.query, item.match),
             );
         }
         return templates
-            .filter((item) => slash.query === '' || item.id.startsWith(slash.query))
-            .map((item) => ({ value: `/workflow/${item.id} `, label: `/workflow/${item.id}`, hint: item.name }));
+            .filter((item) => fuzzyMatch(slash.query, item.id))
+            .map((item) => ({
+                value: `/workflow/${item.id} `,
+                label: `/workflow/${item.id}`,
+                match: item.id,
+                hint: item.name,
+            }));
     }, [slash, templates]);
+    const [slashActive, setSlashActive] = React.useState(0);
+    React.useEffect(() => {
+        setSlashActive(0);
+    }, [slash?.stage, slash?.query]);
+    const pickSlash = (value: string): void => {
+        draft.setText(value);
+        requestAnimationFrame(() => {
+            const element = textareaRef.current;
+            if (element === null) return;
+            element.focus();
+            element.setSelectionRange(value.length, value.length);
+        });
+    };
 
     const pick = (name: string) => {
         const next = completeMention(draft.text, name);
@@ -1013,22 +1053,19 @@ function Composer({
                         role="listbox"
                         className="absolute bottom-full left-0 mb-1 max-h-56 w-72 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
                     >
-                        {slashItems.map((item) => (
+                        {slashItems.map((item, index) => (
                             <li key={item.value}>
                                 <button
                                     role="option"
-                                    aria-selected={false}
+                                    aria-selected={index === slashActive}
+                                    onMouseEnter={() => setSlashActive(index)}
                                     onMouseDown={(event) => {
                                         event.preventDefault();
-                                        draft.setText(item.value);
-                                        requestAnimationFrame(() => {
-                                            const element = textareaRef.current;
-                                            if (element === null) return;
-                                            element.focus();
-                                            element.setSelectionRange(item.value.length, item.value.length);
-                                        });
+                                        pickSlash(item.value);
                                     }}
-                                    className="flex w-full items-baseline gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-muted/60"
+                                    className={`flex w-full items-baseline gap-2 px-2.5 py-1.5 text-left text-xs ${
+                                        index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
+                                    }`}
                                 >
                                     <span className="font-mono">{item.label}</span>
                                     <span className="truncate text-muted-foreground">{item.hint}</span>
@@ -1074,6 +1111,33 @@ function Composer({
                         onKeyDown={(event) => {
                             // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
                             if (event.nativeEvent.isComposing) return;
+                            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不然 `/` 一按回车就发出去了）
+                            if (!menuOpen && slashItems.length > 0) {
+                                if (event.key === 'Escape') {
+                                    event.preventDefault();
+                                    draft.setText('');
+                                    return;
+                                }
+                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                                    event.preventDefault();
+                                    const delta = event.key === 'ArrowDown' ? 1 : -1;
+                                    setSlashActive((current) => {
+                                        const next = current + delta;
+                                        if (next < 0) return slashItems.length - 1;
+                                        if (next >= slashItems.length) return 0;
+                                        return next;
+                                    });
+                                    return;
+                                }
+                                if (event.key === 'Enter' || event.key === 'Tab') {
+                                    const picked = slashItems[slashActive];
+                                    if (picked !== undefined) {
+                                        event.preventDefault();
+                                        pickSlash(picked.value);
+                                        return;
+                                    }
+                                }
+                            }
                             // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
                             if (menuOpen) {
                                 if (event.key === 'Escape') {
