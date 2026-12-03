@@ -192,3 +192,40 @@ export function subscribe(runId: string, listener: () => void): () => void {
         }
     };
 }
+
+/** 一条「卡住」：某个 (单元, 节点) 的最新一次执行失败了，等人裁决 */
+export interface BlockedItem {
+    unitId: string;
+    nodeId: string;
+    reason: string;
+    at: number;
+}
+
+/**
+ * 「卡住」= **未结的失败**（2026-12-03）。唯一判据，UI 各处都读它。
+ *
+ * 为什么返回数组而不是让界面自己 filter：这份判据已经被写错过一次 ——
+ * 界面直接 `stepRuns.filter(status === 'failed')`，而 stepRuns 是 append-only 历史，
+ * 一条超时失败的记录永远躺着，于是 run 已经 completed、卡片显示「已完成」，
+ * 横幅却还挂着「卡住（1）w1 · review 超时」。
+ *
+ * 规则（与卡片同源）：
+ *   · 同一个 (单元, 节点) 只看**最新一条**（按 createdAt）—— 后续重试成功即视为已解决；
+ *   · run 已经是终态（completed / cancelled）→ 一条都不算（终态之后失败只是历史）。
+ */
+export function blockedOf(data: WorkflowStatus): BlockedItem[] {
+    if (data.status === 'completed' || data.status === 'cancelled') return [];
+    const latest = new Map<string, (typeof data.stepRuns)[number]>();
+    for (const stepRun of [...data.stepRuns].sort((left, right) => left.createdAt - right.createdAt)) {
+        if (stepRun.unitId === null) continue;
+        latest.set(`${stepRun.unitId}\u0000${stepRun.nodeId}`, stepRun);
+    }
+    return [...latest.values()]
+        .filter((stepRun) => stepRun.status === 'failed')
+        .map((stepRun) => ({
+            unitId: stepRun.unitId as string,
+            nodeId: stepRun.nodeId,
+            reason: stepRun.attempts.at(-1)?.reason ?? '（没有记录失败原因）',
+            at: stepRun.updatedAt,
+        }));
+}

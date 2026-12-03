@@ -21,6 +21,7 @@ import { ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
 
 import {
     act,
+    blockedOf,
     approve as approveRun,
     getSnapshot,
     resolveBlocked as resolveBlockedRun,
@@ -475,20 +476,8 @@ export function WorkflowGraphView(): React.JSX.Element {
     }
 
     const pending = data.stepRuns.filter((stepRun) => stepRun.status === 'waiting');
-    /**
-     * 卡住的记录（有 failed 执行、等人裁决）。
-     *
-     * 带 `nodeId` 与失败原因：界面必须说清「谁的活、哪一步、为什么错」——
-     * 只显示一个「失败」等于什么都没说（2026-12-03 用户：看不出原因）。
-     */
-    const blockedUnits = data.stepRuns
-        .filter((stepRun) => stepRun.status === 'failed' && stepRun.unitId !== null)
-        .map((stepRun) => ({
-            unitId: stepRun.unitId as string,
-            nodeId: stepRun.nodeId,
-            reason: stepRun.attempts.at(-1)?.reason ?? '（没有记录失败原因）',
-            at: stepRun.updatedAt,
-        }));
+    /** 卡住的记录 = 未结的失败（判据在 workflowRun.ts 的 blockedOf，界面不自己 filter） */
+    const blockedUnits = blockedOf(data);
 
     /**
      * 定位到某个工件：**滚外层容器** + 让那张卡片闪两下。
