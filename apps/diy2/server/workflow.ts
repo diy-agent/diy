@@ -200,14 +200,18 @@ export function workflowHost(deps: WorkflowHostDeps) {
             // 不兑的话启动直接报「任务还没有自己的 bot」—— 这个错应该由宿主消化，不该推给人。
             store.ensureBot('task', input.taskId);
 
-            // 同一任务 + 同一模板只跑一个活的（用户口径：不做排队/并行）。
-            // 与目标解耦后，判据从 goalId 换成 templateId —— 一个任务可以同时跑两个不同模板。
-            // running 与 paused 都算活着 —— paused 就回它，让人在控制 view 里继续或停止。
+            // 复用判据 = **同一模板 + 同一段输入**（2026-12-03 修）。
+            //
+            // 之前只比 templateId：第二个不同的 input 会被静默丢进第一个 run（用户实测
+            // 「两个命令只看到启动了一个」）。按「input 即工作项」的口径，不同 input 必须是
+            // 不同的一次运行 —— 同 input 重复点（刷新 / 手抖）才复用。
             const running = store
                 .listWorkflowRuns(input.taskId)
                 .find(
                     (run) =>
-                        run.templateId === templateId && (run.status === 'running' || run.status === 'paused'),
+                        run.templateId === templateId &&
+                        (run.status === 'running' || run.status === 'paused') &&
+                        (run.speech ?? '').trim() === speech,
                 );
             if (running !== undefined && running.roomId !== null) {
                 const position = runPosition(store, running.id);
