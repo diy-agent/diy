@@ -535,6 +535,7 @@ function workflowOf(): ReturnType<typeof workflowHost> {
             rooms.delete(roomId);
             actorOf(room);
         },
+        isRoomBusy: (roomId) => rooms.get(roomId)?.busy() === true,
         updateRoomData: (roomId, data) => {
             const actor = rooms.get(roomId);
             if (actor === undefined) return;

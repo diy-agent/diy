@@ -129,6 +129,13 @@ export interface WorkflowHostDeps {
      * 表现就是「点继续没反应」。改完 room_members 必须让 actor 重新读一次。
      */
     readonly refreshRoom: (roomId: string) => void;
+    /**
+     * 这个房间现在有没有 bot 在跑一轮（app.ts 里是 `actor.busy()`）。
+     *
+     * 只给一处用：`status()` 判「run 是不是真卡住了」—— 有 bot 在跑就说明它在动，
+     * 哪怕 run.updatedAt 很久没变（一轮 agent 可以跑很久）。
+     */
+    readonly isRoomBusy: (roomId: string) => boolean;
 }
 
 export interface StartWorkflowInput {
@@ -611,8 +618,16 @@ export function workflowHost(deps: WorkflowHostDeps) {
             // 否则那条执行记录永远挂在 running，界面上看着「还在跑」，重启后还会被判 failed。
             if (run.status !== 'running' && run.status !== 'paused') return;
 
-            // 单元级：把该 bot 当前 running 的 stepRun 收尾（写 output），然后推下一步
-            if (run.items.length > 0) {
+            /*
+             * 选路判据必须是「有没有**逐项节点**」，不是「有没有工作项」（2026-12-03 修）。
+             *
+             * 启动即建根项之后 `run.items.length > 0` 恒成立，于是单线模板（dev-review，
+             * 没有 split）也被送到 unit 分支，在那里找不到 running stepRun → 静默 return。
+             * 结果：run 永远 running、step_runs 为空、updated_at 停在启动那一刻
+             * （用户实测 wf-mx7hq0e1kpmm 卡了 1.5 小时）。tick 一直用的是 unitNodesOf，
+             * 两条路径的判据从这里开始对齐。
+             */
+            if (unitNodesOf(run.steps).length > 0) {
                 const running = [...listStepRuns(store.db, run.id)]
                     .reverse()
                     .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
@@ -674,6 +689,27 @@ export function workflowHost(deps: WorkflowHostDeps) {
         async applyAction(roomId: string, action: StepAction): Promise<void> {
             const after = store.workflowRunByRoom(roomId);
             if (after !== undefined) {
+                /*
+                 * 每次推进都写一次 run（`updatedAt` 缺省 = 现在）。
+                 *
+                 * 不写的话 run.updated_at 永远停在启动那一刻 —— 界面「运行中」的胶囊与
+                 * 「多久没动」的判断都失去依据（2026-12-03 用户报「未知状态」）。
+                 */
+                store.saveWorkflowRun({
+                    id: after.id,
+                    taskId: after.taskId,
+                    goalId: after.goalId,
+                    speech: after.speech,
+                    templateId: after.templateId,
+                    steps: after.steps,
+                    stepBots: after.stepBots,
+                    cursor: after.cursor,
+                    round: after.round,
+                    status: after.status,
+                    roomId: after.roomId,
+                    items: after.items,
+                    startedAt: after.startedAt,
+                });
                 deps.updateRoomData(roomId, {
                     steps: after.steps.map((step) => step.id),
                     cursor: after.cursor,
@@ -705,7 +741,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
              * 不看 cursor —— unit 级调度下 cursor 不跟着走，用 cursor 会把 dev 的 turn.end
              * 当成「不是当前步」直接忽略，那条执行记录就永远挂在 running（2026-12-03 实测卡死）。
              */
-            if (run.items.length > 0) {
+            if (unitNodesOf(run.steps).length > 0) {
                 const running = [...listStepRuns(store.db, run.id)]
                     .reverse()
                     .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
@@ -747,13 +783,6 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const stepId = run.cursor;
             if (stepId === null) return;
             if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot（例如人插话触发的轮）
-
-            // plan 节点：它的出口是 `submit_units`（onUnitsReport 已推进 tick），
-            // 不走 submit_step_result 那条路 —— 这一轮的 turn.end 不该被当成「没交结论」。
-            if (run.items.length > 0) {
-                const step = run.steps.find((item) => item.id === stepId);
-                if (step?.abilities?.split === true) return;
-            }
 
             // 这一轮已经用 `submit_step_result` 交了结局 → 引擎已推进，这里不再看正文
             if (reported.get(input.roomId) === input.botId) {
@@ -1125,8 +1154,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
         },
 
         /** 一个实例的当前状态（界面顶部的顺序条读它） */
-        status(runId: string) {
-            const run = store.workflowRunOf(runId);
+        async status(runId: string) {
+            let run = store.workflowRunOf(runId);
             if (run === undefined) return null;
 
             /**
@@ -1154,6 +1183,49 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         });
                     }
                     void this.tick(run.id).catch(() => undefined);
+                }
+            }
+
+            /*
+             * run 级的「卡住」判据（2026-12-03 用户：「当前任务状态又处于一个未知状态」）。
+             *
+             * 上面那一段只管**有 stepRun** 的 run。单线模板（dev-review）和早期 room 驱动的
+             * 老 run 一条 stepRun 都没有，于是它们可以「运行中」挂一整天，界面上看不出任何异常 ——
+             * 这正是用户看到的那种「未知状态」。
+             *
+             * 判据：running + 没有 bot 在这一间房里跑 + 最后活动（run 与任何 stepRun 的
+             * 更新时刻）超过 15 分钟 → 判 paused 并说清。为什么是 paused 不是 failed：
+             * 它没有失败，只是没人推动；点「继续」还能接着走。
+             */
+            const STALL_MS = 15 * 60 * 1000;
+            if (run.status === 'running' && run.roomId !== null && !deps.isRoomBusy(run.roomId)) {
+                const stepRunsNow = listStepRuns(store.db, run.id);
+                const lastActive = Math.max(run.updatedAt, ...stepRunsNow.map((item) => item.updatedAt));
+                if (Date.now() - lastActive > STALL_MS) {
+                    const minutes = Math.round((Date.now() - lastActive) / 60000);
+                    const roomId = run.roomId;
+                    run = store.saveWorkflowRun({
+                        id: run.id,
+                        taskId: run.taskId,
+                        goalId: run.goalId,
+                        speech: run.speech,
+                        templateId: run.templateId,
+                        steps: run.steps,
+                        stepBots: run.stepBots,
+                        cursor: run.cursor,
+                        round: run.round,
+                        status: 'paused',
+                        roomId: run.roomId,
+                        items: run.items,
+                        startedAt: run.startedAt,
+                    });
+                    deps.updateRoomData(roomId, { status: run.status });
+                    await deps
+                        .saySystem(
+                            roomId,
+                            `工作流卡住：${String(minutes)} 分钟没有任何活动，已暂停 —— 看一眼会话，然后点「继续」。`,
+                        )
+                        .catch(() => undefined);
                 }
             }
             const position = runPosition(store, runId);
