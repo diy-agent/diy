@@ -42,6 +42,7 @@ import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
+import { outputBudgetOf } from './output-budget';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
@@ -924,9 +925,21 @@ export class BotSession {
         let reportedBudget: number | undefined;
         /** 运行时实际生效的步数上限（同上；对账用） */
         let reportedStepCap: number | undefined;
-        const maxOutputTokens = maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens);
-        const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         const windowTokens = this.windowTokensOf();
+        /**
+         * 输出上限按**窗口剩余**算，不照抄模型的 `limit.output`。
+         *
+         * 2026-12-01 实证：deepseek-v4.1-flash 的 limit.output = 384000、窗口 1048576，
+         * 会话到 664947 token 时请求仍写 `max_tokens: 384000` ⇒ 上游 400「combined input and
+         * output 超上限」。压缩判据只量输入，所以「没到压缩线」与「输入+输出超窗」能同时成立。
+         */
+        const outputBudget = outputBudgetOf({
+            limitOutput: maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens),
+            ...(windowTokens === undefined ? {} : { windowTokens }),
+            inputTokens: estimateTokens(this.transcript),
+        });
+        const maxOutputTokens = outputBudget.maxOutputTokens;
+        const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         /**
          * 超窗自愈：**只重试一次**。
          *
