@@ -265,6 +265,24 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     `已启动工作流「${String(spec.data['title'] ?? run.id)}」\n\n[打开工作流](/workflow/${run.id})`,
                 );
             }
+            // 首节点是单元级时，先落一条 running 的 StepRun —— 否则页面读 stepRuns 为空、
+            // 把工作项画成「排队」，而会话里 bot 已经在跑了（2026-12-03 用户报「显示排队，
+            // 状态要和会话一致」）。写记录与发消息必须成对，中间不能有"正在跑但没记录"的窗口。
+            const unitNodes = (() => {
+                const marked = run.steps.filter((step) => step.scope === 'unit');
+                return marked.length > 0 ? marked : run.steps.filter((step) => step.kind !== 'plan');
+            })();
+            const firstNode = unitNodes.find((step) => step.id === action.stepId);
+            const rootUnit = leavesOf(run.items)[0];
+            if (firstNode !== undefined && rootUnit !== undefined) {
+                saveStepRun(store.db, {
+                    id: `sr-${run.id}-${firstNode.id}-${rootUnit.id}-${String(Date.now())}`,
+                    runId: run.id,
+                    nodeId: firstNode.id,
+                    unitId: rootUnit.id,
+                    status: 'running',
+                });
+            }
             await deps.sayAsBot(roomId, action.botId, action.prompt);
             return { roomId, runId: run.id, stepId: action.stepId, botId: action.botId };
         },

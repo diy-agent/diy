@@ -74,7 +74,15 @@ function unitsOf(data: WorkflowStatus): UnitView[] {
     return items.map((unit) => {
         const latest = [...data.stepRuns].filter((stepRun) => stepRun.unitId === unit.id).at(-1);
         if (latest === undefined) {
-            return { id: unit.id, title: unit.title, lane: 0, state: 'queued', verdict: 'unknown' };
+            // 没有执行记录但 run 在跑 = 这一步已经被派出去了（会话里有它的 prompt）——
+            // 画成「排队」会跟会话对不上（2026-12-03 用户报）。以 run 的状态为准。
+            return {
+                id: unit.id,
+                title: unit.title,
+                lane: 0,
+                state: data.status === 'running' ? 'running' : 'queued',
+                verdict: 'unknown',
+            };
         }
         const lane = Math.max(0, data.steps.indexOf(latest.nodeId));
         const value = (latest.output as { value?: { verdict?: string } } | null)?.value;
