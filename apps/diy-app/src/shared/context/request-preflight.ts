@@ -10,9 +10,9 @@
 // 为什么必须有：##401 的会话死锁形态是「发出去 → 上游 400 → 用户再发「？」→ 同一个 400」，
 // 每一轮都按全价付过一遍。**在发之前量一次**是唯一能避免这件事的位置。
 //
-// 口径：1 token ≈ 4 字节（与全仓同一个粗估口径 `estimateTokens`，无 tokenizer）。
+// 口径：token 由调用方按 CJK 感知口径（`@diy-agent/compaction/history-limit`）算好传进来；
+// 没传就不估这一段（不再用 bytes/4 猜——中文会低估 3~4 倍，比没有更坏）。
 
-import { estimateTokens } from "@diy-agent/compaction/compaction";
 
 /** 拿不到模型窗口时，装配层硬上限的兜底（1 MiB） */
 export const DEFAULT_ASSEMBLY_HARD_CAP_BYTES = 1024 * 1024;
@@ -39,7 +39,7 @@ export interface RequestEstimateInput {
     toolsBytes: number;
     /** 历史 messages（含尾部 runtime 信封）JSON 字节 */
     messagesBytes: number;
-    /** 可选：三段各自的 CJK 感知 token（调用方有原文时传；缺省回落 bytes/4） */
+    /** 三段各自的 CJK 感知 token（调用方有原文时传；不传 = 这段不计入估算） */
     systemTokens?: number;
     toolsTokens?: number;
     messagesTokens?: number;
@@ -67,9 +67,9 @@ export interface RequestEstimate {
 export function estimateRequest(i: RequestEstimateInput): RequestEstimate {
     const bytes = Math.max(0, i.systemBytes) + Math.max(0, i.toolsBytes) + Math.max(0, i.messagesBytes);
     const estTokens =
-        Math.max(0, i.systemTokens ?? estimateTokens(i.systemBytes)) +
-        Math.max(0, i.toolsTokens ?? estimateTokens(i.toolsBytes)) +
-        Math.max(0, i.messagesTokens ?? estimateTokens(i.messagesBytes));
+        Math.max(0, i.systemTokens ?? 0) +
+        Math.max(0, i.toolsTokens ?? 0) +
+        Math.max(0, i.messagesTokens ?? 0);
     const win = i.contextLimitTokens && i.contextLimitTokens > 0 ? Math.floor(i.contextLimitTokens) : null;
     if (win === null) return { bytes, estTokens, contextLimitTokens: null, thresholdTokens: null, ratio: null, over: false };
     const thresholdTokens = Math.floor(win * PREFLIGHT_RATIO);
