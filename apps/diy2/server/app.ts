@@ -1844,6 +1844,15 @@ export async function createDiy2App(opts: {
                     await workflowOf().stopRun(input.runId);
                     return { ok: true };
                 },
+                approve: async ({ input }) => {
+                    await workflowOf().approve({
+                        runId: input.runId,
+                        stepRunId: input.stepRunId,
+                        verdict: input.verdict,
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                    });
+                    return { ok: true };
+                },
                 templates: async () => ({ rows: store.listWorkflowTemplates() }),
             },
             units: {

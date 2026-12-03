@@ -275,6 +275,21 @@ export function WorkflowPage(): React.JSX.Element {
         );
     }
 
+    /** 审批（approval 能力节点跑完后停在这里）：通过 → 继续；打回 → 退回上游 */
+    const approve = (stepRunId: string, verdict: 'pass' | 'reject'): void => {
+        if (busy) return;
+        setBusy(true);
+        void diy2.workflow
+            .approve({ runId: data.runId, stepRunId, verdict })
+            .then(() => {
+                setError('');
+                reload.current();
+            })
+            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+            .finally(() => setBusy(false));
+    };
+    const pending = data.stepRuns.filter((stepRun) => stepRun.status === 'waiting');
+
     const nodes = buildNodes(data);
     const units = unitsOf(data);
     const passed = units.filter((unit) => unit.state === 'done' && unit.verdict === 'pass').length;
@@ -358,6 +373,35 @@ export function WorkflowPage(): React.JSX.Element {
                     配置
                 </button>
             </div>
+
+            {pending.length > 0 && (
+                <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+                    <span className="font-medium text-amber-600">等待审批（{String(pending.length)}）</span>
+                    {pending.map((stepRun) => (
+                        <span key={stepRun.id} className="flex items-center gap-1.5 rounded-md border border-amber-500/30 bg-background/60 px-2 py-0.5">
+                            <span className="font-mono">
+                                {stepRun.unitId ?? '—'} · {stepRun.nodeId}
+                            </span>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => approve(stepRun.id, 'pass')}
+                                className="rounded border border-emerald-500/40 px-1.5 text-[11px] text-emerald-600 hover:bg-emerald-500/10 disabled:opacity-50"
+                            >
+                                通过
+                            </button>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => approve(stepRun.id, 'reject')}
+                                className="rounded border border-destructive/40 px-1.5 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                            >
+                                打回
+                            </button>
+                        </span>
+                    ))}
+                </div>
+            )}
 
             <div className="flex min-h-0 flex-1 gap-3">
             {tab === 'chat' ? (

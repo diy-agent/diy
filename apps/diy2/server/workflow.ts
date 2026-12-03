@@ -54,8 +54,9 @@ function nextUnitAction(
             if (latest === undefined) {
                 return prevPassed ? { kind: 'run', unitId: unit.id, nodeId: node.id } : null;
             }
-            // running 才叫「在跑，等它」；queued 是「待启动」（连续例时 failed → queued），要拾起来跑
-            if (latest.status === 'running') return null;
+            // running = 在跑，等它；waiting = 等人审批（approval 能力），也要等
+            // queued 是「待启动」（连续例时 failed → queued），要拾起来跑
+            if (latest.status === 'running' || latest.status === 'waiting') return null;
             if (latest.status === 'failed') return null;
             const verdict = (latest.output?.value as { verdict?: string } | undefined)?.verdict;
             if (verdict === 'reject') {
@@ -498,15 +499,25 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     .reverse()
                     .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
                 if (running === undefined) return;
+                // approval 能力：执行完了不直接推进，标 waiting 等人批（2026-12-03）
+                const node = run.steps.find((step) => step.id === running.nodeId);
+                const needsApproval = node?.abilities?.approval === true;
                 saveStepRun(store.db, {
                     id: running.id,
                     runId: running.runId,
                     nodeId: running.nodeId,
                     unitId: running.unitId,
-                    status: 'done',
+                    status: needsApproval ? 'waiting' : 'done',
                     attempts: running.attempts,
                     output: { value: { verdict: input.verdict, reason: input.reason } },
                 });
+                if (needsApproval) {
+                    await deps.saySystem(
+                        input.roomId,
+                        `等待审批：${running.unitId ?? ''} 的 ${running.nodeId} 已交付，请在工作流页批（通过 / 打回）。`,
+                    );
+                    return;
+                }
                 await this.tick(run.id);
                 return;
             }
@@ -713,6 +724,48 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 });
                 await deps.saySystem(run.roomId, '已暂停：本轮跑完就停（不会再往下一步走）。');
             }
+        },
+
+        /**
+         * 审批一个 waiting 的执行（approval 能力的节点跑完后停在这里）。
+         *
+         * 通过 → 标 done(verdict=pass) 并继续推进；打回 → 标 done(verdict=reject)，
+         * 调度把该工件退回上一个逐项节点（nextUnitAction 里那条 reject 规则）。
+         */
+        async approve(input: {
+            runId: string;
+            stepRunId: string;
+            verdict: 'pass' | 'reject';
+            reason?: string;
+        }): Promise<void> {
+            const run = store.workflowRunOf(input.runId);
+            if (run === undefined) throw new Error(`实例不存在：${input.runId}`);
+            const stepRun = listStepRuns(store.db, run.id).find((item) => item.id === input.stepRunId);
+            if (stepRun === undefined) throw new Error(`执行记录不存在：${input.stepRunId}`);
+            if (stepRun.status !== 'waiting') throw new Error(`这条执行不在等审批（当前 ${stepRun.status}）`);
+            saveStepRun(store.db, {
+                id: stepRun.id,
+                runId: stepRun.runId,
+                nodeId: stepRun.nodeId,
+                unitId: stepRun.unitId,
+                status: 'done',
+                attempts: stepRun.attempts,
+                output: {
+                    value: {
+                        ...(stepRun.output?.value as Record<string, unknown> | undefined),
+                        verdict: input.verdict,
+                        approved: true,
+                        ...(input.reason === undefined ? {} : { reason: input.reason }),
+                    },
+                },
+            });
+            if (run.roomId !== null) {
+                await deps.saySystem(
+                    run.roomId,
+                    `审批${input.verdict === 'pass' ? '通过' : '打回'}：${stepRun.unitId ?? ''} 的 ${stepRun.nodeId}${input.reason === undefined ? '' : `（${input.reason}）`}`,
+                );
+            }
+            await this.tick(run.id);
         },
 
         /** 停止：置 aborted（已完成的部分保留；再启动是另一次运行） */

@@ -342,7 +342,8 @@ export const BUILTIN_UNIT_TEMPLATE: { id: string; name: string; steps: WorkflowS
         {
             id: 'agg',
             instruction: '汇总所有单元的结果（各自做了什么、有没有打回），写一份结论。',
-            abilities: { join: true },
+            // join + approval：汇总完成 → 停在「等待审批」，人看过再通过（= 验收）
+            abilities: { join: true, approval: true },
         },
     ],
 };
