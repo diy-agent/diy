@@ -66,9 +66,12 @@
     border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px;
     min-width: 84px; text-align: center; color: var(--muted); background: transparent;
   }
-  .node.active { border-color: var(--run); color: var(--run); background: color-mix(in srgb, var(--run) 8%, transparent); }
-  .node.done { border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok); }
-  .node.wait { border-color: var(--warn); color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+  /* 栏（节点）**不带状态**：一栏可能有多个工件同时/先后经过，栏自己说不了「我在跑」。
+     但**派生数据可以做**（几个在跑 / 几个排队 / 几个完成）——它是从工件状态算出来的统计，
+     不是栏自己的状态（2026-12-03 用户定）。 */
+  .node .kind { display: block; font-size: 10px; opacity: .6; }
+  .node .counts { display: block; margin-top: 3px; font-size: 10px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; }
+  .node .counts b { color: var(--run); font-weight: 600; }
   .node small { display: block; font-size: 10px; opacity: .75; }
   .items { display: flex; flex-direction: column; gap: 6px; }
   .item { display: grid; grid-template-columns: 60px 1fr auto; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
@@ -118,8 +121,8 @@
       <div><span class="chip">currentNode + 执行状态</span></div>
       <div class="note">
         界面语言：<b>开发中 / 评审中 / 排队 / 卡住 / 完成 / 取消</b><br />
-        不存独立状态：由「当前节点 + 该节点最新一次执行」投影。
-        全部节点过完才算完成。
+        不存独立状态：由「当前节点 + 该节点最新一次执行」投影，全部节点过完才算完成。<br />
+        <b>栏（节点）不承载状态</b>：一栏可能有多个工件，状态只能挂在工件上。
       </div>
     </div>
     <div class="card">
@@ -175,6 +178,10 @@
       </div>
 
       <div class="nodes" id="nodes"></div>
+      <div class="note" style="margin:-6px 0 12px">
+        栏 = 模板结构（plan / exec / hold），<b>没有状态</b>；状态在工件上。
+        栏上只允许<b>派生数据</b>（几个在跑 / 几个排队）—— 那是工件的统计，不是栏的状态。
+      </div>
 
       <div class="items" id="items"></div>
 
@@ -393,12 +400,28 @@ function render() {
   badge.className = 'badge ' + badgeClass(f.run[0]);
   el('runNote').textContent = f.run[1];
 
-  el('nodes').innerHTML = NODES.map((n) => {
-    const st = f.nodes[n] ?? '';
-    const cls = st === 'active' ? 'node active' : st === 'done' ? 'node done' : st === 'wait' ? 'node wait' : 'node';
-    const label = n === 'accept' ? 'accept<small>人审</small>' : n;
-    return `<div class="${cls}">${label}</div>`;
-  }).join('');
+  // 栏只画结构（名字 + 类型）+ **派生计数**；不画状态
+  const KIND = { plan: 'plan', dev: 'exec', review: 'exec', agg: 'exec', accept: 'hold' };
+  const nodeOfPos = (pos) => NODES.find((n) => pos.startsWith(n));
+  const counts = {};
+  for (const it of f.items) {
+    const node = nodeOfPos(it.pos);
+    if (node === undefined) continue;
+    counts[node] ??= { running: 0, queued: 0, blocked: 0, done: 0 };
+    counts[node][it.st] = (counts[node][it.st] ?? 0) + 1;
+  }
+  const fmt = (c) => {
+    if (c === undefined) return '';
+    const parts = [];
+    if (c.running > 0) parts.push(`<b>${c.running} 跑</b>`);
+    if (c.queued > 0) parts.push(`${c.queued} 排`);
+    if (c.blocked > 0) parts.push(`${c.blocked} 卡`);
+    if (c.done > 0) parts.push(`${c.done} 完`);
+    return parts.length === 0 ? '' : parts.join(' · ');
+  };
+  el('nodes').innerHTML = NODES.map(
+    (n) => `<div class="node">${n}<span class="kind">${KIND[n] ?? ''}</span><span class="counts">${fmt(counts[n]) || '—'}</span></div>`,
+  ).join('');
 
   el('items').innerHTML = f.items
     .map(

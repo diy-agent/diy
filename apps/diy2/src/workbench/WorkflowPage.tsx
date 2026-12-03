@@ -118,11 +118,18 @@ function buildNodes(data: WorkflowStatus): Node[] {
         // scope / kind 来自**模板快照**（stepDefs），不按位置猜 —— agg 是 run 级，
         // 按 `index === 0` 猜会把它标成 unit（2026-12-02 截图发现）
         const def = data.stepDefs.find((item) => item.id === step);
+        // 栏上**只放派生计数**（几个在跑 / 几个排队 / 几个完成），不放栏自己的状态：
+        // 一栏可能同时经过多个工件，栏说不了「我在跑」（2026-12-03 用户定）
+        const counts: Record<string, number> = {};
+        for (const unit of units) {
+            if (unit.lane !== index) continue;
+            counts[unit.state] = (counts[unit.state] ?? 0) + 1;
+        }
         nodes.push({
             id: `lane-${step}`,
             type: 'lane',
             position: { x: laneX(index), y: 0 },
-            data: { label: step, scope: def?.scope ?? 'run', kind: def?.kind ?? 'exec' },
+            data: { label: step, scope: def?.scope ?? 'run', kind: def?.kind ?? 'exec', counts },
             draggable: false,
             selectable: false,
         });
@@ -156,6 +163,18 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
                     {String(data['kind'] ?? 'exec')} · {scope}
                 </span>
             </div>
+            {(() => {
+                const counts = data['counts'] as Record<string, number> | undefined;
+                if (counts === undefined) return null;
+                const parts: string[] = [];
+                if ((counts['running'] ?? 0) > 0) parts.push(`${String(counts['running'])} 跑`);
+                if ((counts['queued'] ?? 0) > 0) parts.push(`${String(counts['queued'])} 排`);
+                if ((counts['failed'] ?? 0) > 0) parts.push(`${String(counts['failed'])} 卡`);
+                if ((counts['done'] ?? 0) > 0) parts.push(`${String(counts['done'])} 完`);
+                return parts.length === 0 ? null : (
+                    <div className="font-mono text-[10px] text-muted-foreground">{parts.join(' · ')}</div>
+                );
+            })()}
         </div>
     );
 }
