@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流状态机 · 讨论结论 + 用例对拍（2026-12-03）</title>
+<style>
+  :root {
+    --bg: #fbfbfd; --fg: #1c1c22; --muted: #6b6b76; --line: #e3e3ea;
+    --card: #ffffff; --accent: #4f46e5; --ok: #16a34a; --warn: #d97706; --bad: #dc2626;
+    --run: #4f46e5; --item: #0891b2; --exec: #7c3aed; --bot: #64748b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f0f13; --fg: #e8e8ee; --muted: #9a9aa6; --line: #2a2a33;
+      --card: #17171d; --accent: #818cf8; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+      --run: #818cf8; --item: #22d3ee; --exec: #c4b5fd; --bot: #94a3b8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    padding: 28px 20px 64px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  h2 { font-size: 15px; margin: 32px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+  .layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(255px, 1fr)); gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h3 { font-size: 13px; margin: 0 0 2px; }
+  .card .q { color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px;
+    font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 2px 3px 2px 0;
+  }
+  .chip.open { border-color: color-mix(in srgb, var(--run) 45%, transparent); color: var(--run); }
+  .chip.closed { border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok); }
+  .chip.term { border-color: color-mix(in srgb, var(--bad) 45%, transparent); color: var(--bad); }
+  .chip.dim { color: var(--muted); }
+  .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .arrow { color: var(--muted); padding: 0 4px; }
+
+  /* 用例播放器 */
+  .use { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .use-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .use-head .cmd { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); padding: 2px 8px; border-radius: 6px; }
+  .btns { margin-left: auto; display: flex; gap: 6px; }
+  button {
+    font: inherit; font-size: 12px; padding: 4px 11px; border-radius: 7px;
+    border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer;
+  }
+  button:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .stage { padding: 14px; }
+  .runbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; }
+  .badge { border-radius: 6px; padding: 1px 8px; font-size: 12px; font-family: ui-monospace, Menlo, monospace; border: 1px solid; }
+  .badge.open { color: var(--run); border-color: color-mix(in srgb, var(--run) 45%, transparent); }
+  .badge.closed { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+  .badge.blocked { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+  .badge.cancel { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+  .nodes { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .node {
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px;
+    min-width: 84px; text-align: center; color: var(--muted); background: transparent;
+  }
+  .node.active { border-color: var(--run); color: var(--run); background: color-mix(in srgb, var(--run) 8%, transparent); }
+  .node.done { border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok); }
+  .node.wait { border-color: var(--warn); color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+  .node small { display: block; font-size: 10px; opacity: .75; }
+  .items { display: flex; flex-direction: column; gap: 6px; }
+  .item { display: grid; grid-template-columns: 60px 1fr auto; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+  .item .id { font-family: ui-monospace, Menlo, monospace; color: var(--item); }
+  .item .pos { color: var(--muted); }
+  .item .st { font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+  .st.running { color: var(--run); } .st.queued { color: var(--muted); }
+  .st.done { color: var(--ok); } .st.blocked { color: var(--warn); } .st.cancelled { color: var(--bad); }
+  .item .bar { grid-column: 2 / 4; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .item .bar > i { display: block; height: 100%; background: var(--item); width: 0; transition: width .3s; }
+  .log { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 10px; font-size: 12px; color: var(--muted); min-height: 42px; }
+  .log b { color: var(--fg); font-weight: 600; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; margin-top: 8px; }
+  th, td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; background: color-mix(in srgb, var(--fg) 3%, transparent); }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>工作流状态机 · 结论与用例对拍</h1>
+  <div class="sub">2026-12-03 讨论定稿 · 顶层二分（open/closed）+ 内部细分 · 「验收」是节点不是状态</div>
+
+  <h2>一、四层各回答一个问题</h2>
+  <div class="layers">
+    <div class="card">
+      <h3 style="color:var(--run)">WorkflowRun</h3>
+      <div class="q">整件事结束没有？</div>
+      <div>
+        <span class="chip open">running</span>
+        <span class="chip open">pausing</span>
+        <span class="chip open">paused</span>
+        <span class="chip open">blocked</span>
+        <span class="chip open">cancelling</span>
+      </div>
+      <div style="margin-top:6px">
+        <span class="chip closed">completed</span>
+        <span class="chip term">cancelled</span>
+      </div>
+      <div class="note">open = 还有下文；closed = 不回头。<br />pausing / cancelling 只在「等本轮结束」模式下出现。</div>
+    </div>
+    <div class="card">
+      <h3 style="color:var(--item)">WorkItem（工件）</h3>
+      <div class="q">这一小件活走到哪了？</div>
+      <div><span class="chip">currentNode + 执行状态</span></div>
+      <div class="note">
+        界面语言：<b>开发中 / 评审中 / 排队 / 卡住 / 完成 / 取消</b><br />
+        不存独立状态：由「当前节点 + 该节点最新一次执行」投影。
+        全部节点过完才算完成。
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="color:var(--exec)">NodeExecution</h3>
+      <div class="q">这一次执跑成没成？</div>
+      <div>
+        <span class="chip">queued</span><span class="chip">running</span>
+        <span class="chip closed">completed(verdict)</span><span class="chip term">failed</span>
+      </div>
+      <div class="note">reject 不进状态：它是 completed 的一个 verdict，然后调度把工作项挪回上游。</div>
+    </div>
+    <div class="card">
+      <h3 style="color:var(--bot)">Bot（执行载体）</h3>
+      <div class="q">现在能不能跑？</div>
+      <div><span class="chip">idle</span><span class="chip">busy</span><span class="chip term">error</span></div>
+      <div class="note">bot.busy ⟹ 某个执行在跑；但 bot 可能忙在「不属于任何节点」的聊天上。<br />
+        nodeExecution.running ⟺ bot.busy（同刻，但不是同一个东西）。</div>
+    </div>
+  </div>
+
+  <h2>二、run 的转换（只有这些）</h2>
+  <table>
+    <tr><th>#</th><th>从</th><th>到</th><th>谁</th><th>条件</th></tr>
+    <tr><td>1</td><td>—</td><td><code>running</code></td><td>人</td><td>start(input) → 建 run + 根工件 w1</td></tr>
+    <tr><td>2</td><td>running</td><td><code>pausing</code> → <code>paused</code></td><td>人</td><td>点暂停（等本轮结束）</td></tr>
+    <tr><td>3</td><td>running</td><td><code>paused</code></td><td>人</td><td>点暂停 → 选「立即停止」（打断当前轮）</td></tr>
+    <tr><td>4</td><td>paused</td><td><code>running</code></td><td>人</td><td>点继续（failed 执行重置为 queued）</td></tr>
+    <tr><td>5</td><td>running</td><td><code>blocked</code></td><td>系统</td><td>执行失败 / 打回超上限 / 缺参数</td></tr>
+    <tr><td>6</td><td>blocked</td><td><code>running</code></td><td>人</td><td>重试 / 修完继续</td></tr>
+    <tr><td>7</td><td>running</td><td><code>completed</code></td><td>系统</td><td>所有工件走完 <b>且</b> hold 验收节点通过</td></tr>
+    <tr><td>8</td><td>running / paused / blocked</td><td><code>cancelling</code> → <code>cancelled</code></td><td>人</td><td>取消（终态，不可继续）</td></tr>
+  </table>
+  <div class="note">没有 <code>awaiting</code>：<b>「等验收」是一个 running 的 hold 节点</b> —— 这样验收可配置、可观测（卡在哪个节点等谁），run 的状态机也不用多一条分支。</div>
+
+  <h2>三、实际用例：unit-split 跑「三个文档各写一段摘要」</h2>
+  <div class="sub">点「下一步」或「播放」，看四层状态怎么一起变。</div>
+
+  <div class="use" style="margin-top:10px">
+    <div class="use-head">
+      <span class="cmd">/workflow/unit-split 给这三个文档各写一段摘要</span>
+      <span style="color:var(--muted);font-size:12px">模板：plan → dev → review → agg → accept</span>
+      <div class="btns">
+        <button id="prev">上一步</button>
+        <button id="next" class="primary">下一步</button>
+        <button id="play">播放</button>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="runbar">
+        <span>run</span><span id="runBadge" class="badge open">running</span>
+        <span id="runNote" style="color:var(--muted);font-size:12px"></span>
+        <span style="margin-left:auto;color:var(--muted);font-size:12px" id="stepLabel">0 / 0</span>
+      </div>
+
+      <div class="nodes" id="nodes"></div>
+
+      <div class="items" id="items"></div>
+
+      <div class="log" id="log"></div>
+
+      <div class="legend">
+        <span><i style="background:var(--run)"></i>run</span>
+        <span><i style="background:var(--item)"></i>workItem 位置</span>
+        <span><i style="background:var(--exec)"></i>nodeExecution</span>
+        <span><i style="background:var(--bot)"></i>bot</span>
+      </div>
+    </div>
+  </div>
+
+  <h2>四、四个特殊场景</h2>
+  <table>
+    <tr><th>场景</th><th>run</th><th>工件</th><th>说明</th></tr>
+    <tr>
+      <td>人点暂停（等本轮）</td>
+      <td><code>pausing</code> → <code>paused</code></td>
+      <td>当前那项跑完 → <code>queued</code>（等恢复）</td>
+      <td>不打断正在跑的一轮；恢复后从 queued 继续</td>
+    </tr>
+    <tr>
+      <td>人点暂停（立即）</td>
+      <td><code>paused</code></td>
+      <td>当前执行 → <code>failed</code>（原因：被中断）</td>
+      <td>已完成的前几次工具调用白做，副作用不退</td>
+    </tr>
+    <tr>
+      <td>执行挂了</td>
+      <td><code>blocked</code></td>
+      <td>该项 <code>blocked</code>（界面：评审卡住）</td>
+      <td>人点继续 → 该项回 queued，run 回 running</td>
+    </tr>
+    <tr>
+      <td>打回超上限</td>
+      <td><code>blocked</code></td>
+      <td>该项停在 review，verdict=reject</td>
+      <td>不是终态：人可以改判 / 继续 / 取消</td>
+    </tr>
+    <tr>
+      <td>验收节点等人</td>
+      <td><code>running</code>（accept 节点在跑）</td>
+      <td>全部 <code>done</code></td>
+      <td>界面提示「等待你验收」；通过 → completed，打回 → 回到 dev</td>
+    </tr>
+    <tr>
+      <td>人取消</td>
+      <td><code>cancelled</code>（closed）</td>
+      <td>未完成的项 <code>cancelled</code></td>
+      <td>终态；要接着干得重新 start（新的 run、新的 w1）</td>
+    </tr>
+  </table>
+
+  <h2>五、和实现的对齐点</h2>
+  <table>
+    <tr><th>讨论结论</th><th>现在的实现</th><th>要改的</th></tr>
+    <tr><td>run: running/paused/blocked + closed(completed/cancelled)</td><td><code>running/paused/done/aborted</code></td><td>done→completed、aborted→cancelled、补 blocked</td></tr>
+    <tr><td>验收是节点（hold），不是状态</td><td>agg 跑完直接置 <code>paused</code> + 系统消息</td><td>模板加 <code>accept</code> hold 节点；tick 不再置 paused</td></tr>
+    <tr><td>暂停有两种：等本轮 / 立即</td><td>只有「等本轮」（pausing 没落库）</td><td>加 pausing/cancelling 转场态 + 立即打断选项</td></tr>
+    <tr><td>工件状态 = 当前节点 + 执行状态</td><td>UI 从 stepRuns 投影出 queued/running/done</td><td>界面文案改成「开发中 / 评审中」</td></tr>
+    <tr><td>nodeExecution 独立状态</td><td><code>step_runs</code> 表已有 queued/running/done/failed</td><td>done→completed（词）</td></tr>
+  </table>
+
+  <div class="note" style="margin-top:18px">
+    这个页面是讨论材料（草稿），不是实现文档；结论落到代码后以代码与 <code>diy2 facts</code> 为准。
+  </div>
+</div>
+
+<script>
+// ── 用例脚本：每一帧 = 一次状态变化 ──────────────────────────────
+const NODES = ['plan', 'dev', 'review', 'agg', 'accept'];
+const ITEMS = ['w1.1', 'w1.2', 'w1.3', 'w1.4'];
+
+// 每帧：run 状态 + 各节点状态 + 各工件位置/状态 + 日志
+const frames = [
+  {
+    run: ['running', 'start(input) → 建 run + 根工件 w1'],
+    nodes: { plan: 'active' },
+    items: [{ id: 'w1', pos: 'plan（拆分中）', st: 'running' }],
+    log: '<b>start</b>：run=running；根工件 w1 = 正在被 plan 拆分（工件层没有「待办」，它就处在 currentNode=plan）',
+  },
+  {
+    run: ['running', 'plan 提交 → 4 个子工件'],
+    nodes: { plan: 'done', dev: 'active' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'running' },
+      { id: 'w1.1', pos: 'dev', st: 'running' },
+      { id: 'w1.2', pos: '—', st: 'queued' },
+      { id: 'w1.3', pos: '—', st: 'queued' },
+      { id: 'w1.4', pos: '—', st: 'queued' },
+    ],
+    log: '<b>plan 完成</b>：w1 变成容器（4 个子项）。w1.1 拿到执行位（running），其余 queued —— 排队位置只是顺序，不是状态',
+  },
+  {
+    run: ['running', 'w1.1 dev 完成 → review'],
+    nodes: { plan: 'done', dev: 'done', review: 'active' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'running' },
+      { id: 'w1.1', pos: 'review', st: 'running' },
+      { id: 'w1.2', pos: '—', st: 'queued' },
+      { id: 'w1.3', pos: '—', st: 'queued' },
+      { id: 'w1.4', pos: '—', st: 'queued' },
+    ],
+    log: '<b>w1.1 · 开发中 → 评审中</b>：同一个工件换了 currentNode；工件没有自己的「开发完成」状态，只有位置',
+  },
+  {
+    run: ['running', 'w1.1 评审通过 → w1.2 开发'],
+    nodes: { plan: 'done', dev: 'active', review: 'done' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'running' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.2', pos: 'dev', st: 'running' },
+      { id: 'w1.3', pos: '—', st: 'queued' },
+      { id: 'w1.4', pos: '—', st: 'queued' },
+    ],
+    log: '<b>w1.1 完成</b>（全部节点 pass）；执行位交给 w1.2 —— 串行，bot 一次只跑一个',
+  },
+  {
+    run: ['running', 'w1.2 评审打回（reject）'],
+    nodes: { plan: 'done', dev: 'active', review: 'done' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'running' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.2', pos: 'dev（第 2 次）', st: 'running' },
+      { id: 'w1.3', pos: '—', st: 'queued' },
+      { id: 'w1.4', pos: '—', st: 'queued' },
+    ],
+    log: '<b>reject 是控制流不是状态</b>：review 的执行记录仍是 completed（verdict=reject），工件被挪回 dev 再来一次',
+  },
+  {
+    run: ['running', 'w1.2 打回 3 次 → 超过上限'],
+    nodes: { plan: 'done', dev: 'wait', review: 'done' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'blocked' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.2', pos: 'review 卡住（打回 3 次）', st: 'blocked' },
+      { id: 'w1.3', pos: '—', st: 'queued' },
+      { id: 'w1.4', pos: '—', st: 'queued' },
+    ],
+    log: '<b>run = blocked</b>：不是终态。人在看：继续（重置重跑）/ 改判 / 取消',
+  },
+  {
+    run: ['running', '人点继续 → 重置重跑'],
+    nodes: { plan: 'done', dev: 'active', review: 'done' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'running' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.2', pos: 'dev（第 4 次）', st: 'running' },
+      { id: 'w1.3', pos: '—', st: 'queued' },
+      { id: 'w1.4', pos: '—', st: 'queued' },
+    ],
+    log: '<b>blocked → running</b>：failed 的执行记录重置为 queued，重新派给 dev',
+  },
+  {
+    run: ['running', '4 个工件全部 done → agg 汇总'],
+    nodes: { plan: 'done', dev: 'done', review: 'done', agg: 'active' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'running' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.2', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.3', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.4', pos: '走完全部节点', st: 'done' },
+    ],
+    log: '<b>agg 节点</b>（exec，run 级）：自动汇总四份摘要，不占工件',
+  },
+  {
+    run: ['running', 'accept（hold）节点开始跑 —— 等人验收'],
+    nodes: { plan: 'done', dev: 'done', review: 'done', agg: 'done', accept: 'wait' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'done' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.2', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.3', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.4', pos: '走完全部节点', st: 'done' },
+    ],
+    log: '<b>run 仍是 running</b>，因为确实有个节点在执行 —— 只是这个节点在等人。这就是「虚拟终态」的真相：它是 hold 节点，不是状态',
+  },
+  {
+    run: ['completed', '人点「验收通过」'],
+    nodes: { plan: 'done', dev: 'done', review: 'done', agg: 'done', accept: 'done' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'done' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.2', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.3', pos: '走完全部节点', st: 'done' },
+      { id: 'w1.4', pos: '走完全部节点', st: 'done' },
+    ],
+    log: '<b>closed(completed)</b>：验收通过 → accept 节点 completed(verdict=pass) → 所有叶子走完 → run 关闭',
+  },
+  {
+    run: ['cancelled', '（另一条路）人在验收时点「取消」'],
+    nodes: { plan: 'done', dev: 'done', review: 'done', agg: 'done', accept: 'wait' },
+    items: [
+      { id: 'w1', pos: '（容器）', st: 'cancelled' },
+      { id: 'w1.1', pos: '走完全部节点', st: 'cancelled' },
+      { id: 'w1.2', pos: '走完全部节点', st: 'cancelled' },
+      { id: 'w1.3', pos: '走完全部节点', st: 'cancelled' },
+      { id: 'w1.4', pos: '走完全部节点', st: 'cancelled' },
+    ],
+    log: '<b>closed(cancelled)</b>：人放弃 → 未结的项跟着 cancelled。要接着干得重新 start（新 run、新 w1）',
+  },
+];
+
+let at = 0;
+const el = (id) => document.getElementById(id);
+const badgeClass = (s) =>
+  s === 'completed' ? 'closed' : s === 'cancelled' ? 'cancel' : s === 'blocked' ? 'blocked' : 'open';
+
+function render() {
+  const f = frames[at];
+  el('stepLabel').textContent = `${at + 1} / ${frames.length}`;
+  const badge = el('runBadge');
+  badge.textContent = f.run[0];
+  badge.className = 'badge ' + badgeClass(f.run[0]);
+  el('runNote').textContent = f.run[1];
+
+  el('nodes').innerHTML = NODES.map((n) => {
+    const st = f.nodes[n] ?? '';
+    const cls = st === 'active' ? 'node active' : st === 'done' ? 'node done' : st === 'wait' ? 'node wait' : 'node';
+    const label = n === 'accept' ? 'accept<small>人审</small>' : n;
+    return `<div class="${cls}">${label}</div>`;
+  }).join('');
+
+  el('items').innerHTML = f.items
+    .map(
+      (it) => `
+      <div class="item">
+        <span class="id">${it.id}</span>
+        <span class="pos">${it.pos}</span>
+        <span class="st ${it.st}">${it.st}</span>
+      </div>`,
+    )
+    .join('');
+
+  el('log').innerHTML = f.log;
+  el('prev').disabled = at === 0;
+  el('next').disabled = at === frames.length - 1;
+}
+
+el('next').onclick = () => { if (at < frames.length - 1) { at += 1; render(); } };
+el('prev').onclick = () => { if (at > 0) { at -= 1; render(); } };
+let timer = null;
+el('play').onclick = () => {
+  if (timer !== null) { clearInterval(timer); timer = null; el('play').textContent = '播放'; return; }
+  at = 0; render(); el('play').textContent = '暂停播放';
+  timer = setInterval(() => {
+    if (at >= frames.length - 1) { clearInterval(timer); timer = null; el('play').textContent = '播放'; return; }
+    at += 1; render();
+  }, 1400);
+};
+render();
+</script>
+</body>
+</html>
