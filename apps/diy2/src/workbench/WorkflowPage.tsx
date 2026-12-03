@@ -197,6 +197,9 @@ export function WorkflowPage(): React.JSX.Element {
     const [tab, setTab] = React.useState<'graph' | 'chat'>('graph');
     const [busy, setBusy] = React.useState(false);
 
+    /** 立刻拉一次状态（操作成功后用它刷新，不干等 3 秒轮询） */
+    const reload = React.useRef<() => void>(() => undefined);
+
     React.useEffect(() => {
         if (runId === '') return;
         let alive = true;
@@ -217,6 +220,7 @@ export function WorkflowPage(): React.JSX.Element {
                     if (alive) setError(reason instanceof Error ? reason.message : String(reason));
                 });
         };
+        reload.current = load;
         load();
         const timer = setInterval(load, 3000);
         return () => {
@@ -229,7 +233,10 @@ export function WorkflowPage(): React.JSX.Element {
         if (busy) return;
         setBusy(true);
         void diy2.workflow[kind](runId)
-            .then(() => setError(''))
+            .then(() => {
+                setError('');
+                reload.current();
+            })
             .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
             .finally(() => setBusy(false));
     };
@@ -259,6 +266,9 @@ export function WorkflowPage(): React.JSX.Element {
             <div className="flex shrink-0 items-center gap-3">
                 <div className="min-w-0">
                     <div className="truncate text-sm font-semibold">工作流 {data.runId}</div>
+                    {/* 操作失败（停止/暂停/继续）以前只在「首次读取失败」时显示 —— 页面已有数据时
+                        点按钮没反应且没提示（2026-12-03 用户报）。现在常驻在标题下面 */}
+                    {error !== '' && <div className="truncate text-xs text-destructive">{error}</div>}
                     <div className="truncate text-xs text-muted-foreground">
                         {data.status} · {data.round > 0 ? `第 ${String(data.round)} 轮 · ` : ''}
                         {units.length === 0 ? '还没有工作项' : `工作项 ${String(passed)}/${String(units.length)} 通过`}
@@ -337,7 +347,12 @@ export function WorkflowPage(): React.JSX.Element {
                         这个运行还没有房间
                     </div>
                 ) : (
-                    <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border" style={{ height: 560 }}>
+                    // 必须是 flex 列 + 定高：ShadcnSurface 内部靠 `min-h-0 flex-1` 撑滚动区，
+                    // 外层不是 flex 的话消息区拿不到高度 —— 表现就是「滚不动」（2026-12-03 用户报）
+                    <div
+                        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border"
+                        style={{ height: 560 }}
+                    >
                         {/* 同一个 room 的对话：复用聊天面（消息流 + 输入框）。
                             人在这里发的话按「插话」走 —— 节点 bot 正在跑就并进当前轮，不另起一轮。 */}
                         <ShadcnSurface targetId={data.roomId} />
