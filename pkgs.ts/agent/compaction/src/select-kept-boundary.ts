@@ -70,6 +70,23 @@ export function triggerTokensOf(windowTokens: number): number {
     return Math.max(0, Math.floor(windowTokens - Math.max(windowTokens * TRIGGER_RESERVE_RATIO, TRIGGER_RESERVE_MIN)));
 }
 
+/**
+ * 压缩用的窗口 = 消息预算 = 窗口 − 输出预留。
+ *
+ * 窗口是 **input + output 共享**的（deepseek 等：`input + max_tokens ≤ window`），所以压缩判据
+ * 必须先把「这一轮要预留多少输出」扣掉，再拿剩下的当输入预算（dsh 的 `messageBudget` 同口径）。
+ * 没扣的后果：1M 窗口按 943k 触发，而实际可用输入只有 ~664k → 请求按 400 死掉（2026-12-03 实测）。
+ *
+ * **小窗口退回整窗口**：扣完连触发线自己的固定余量（`TRIGGER_RESERVE_MIN`）都放不下时，
+ * 用缩小后的窗口算触发线会得出「永远不压 / 压了也空转」的退化结果；这种窗口本来就装不下多少输入，
+ * 由请求侧的 `outputBudgetOf`（max_tokens 收窄）兜底，压缩这边保持原判据即可。
+ */
+export function compactBudgetOf(windowTokens: number, reservedOutputTokens: number): number {
+    if (!(windowTokens > 0)) return 0;
+    const budget = Math.floor(windowTokens - Math.max(0, reservedOutputTokens));
+    return budget > TRIGGER_RESERVE_MIN ? budget : Math.floor(windowTokens);
+}
+
 /** 保留量 = 窗口 × 0.16 */
 export function retainTokensOf(windowTokens: number): number {
     if (!(windowTokens > 0)) return 0;

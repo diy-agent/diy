@@ -37,7 +37,7 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { estimateTokensOf } from '@diy-agent/compaction';
+import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
@@ -1310,12 +1310,18 @@ export class BotSession {
         let result: CompactionResult | null;
         try {
             const windowTokens = this.windowTokensOf();
+            // 窗口是 input+output 共享的：压缩预算先扣掉这一轮的输出预留（dsh 的 messageBudget 口径），
+            // 否则按整窗口算触发线，输入早越界了还判「没到线」（2026-12-03 实测 668k 输入被放行）。
+            const budgetWindowTokens =
+                windowTokens === undefined
+                    ? undefined
+                    : compactBudgetOf(windowTokens, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
             result = await compactor.compact({
                 entries: this.transcript,
                 budget,
                 turn: options.turn,
                 turnId: options.turnId,
-                ...(windowTokens === undefined ? {} : { windowTokens }),
+                ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
                 ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
