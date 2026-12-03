@@ -27,6 +27,7 @@ import {
     scopesOf,
     type WorkItem,
 } from '@diy-agent/entity-runtime';
+import { snapshotOf } from './workflow-state';
 
 /** buildUnitPrompt 需要的最小 store 面（goalFactsOf 只读 task/units） */
 type WorkflowDepsStore = Parameters<typeof goalFactsOf>[0];
@@ -1307,10 +1308,36 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 }
             }
             const position = runPosition(store, runId);
+            const stepRuns = listStepRuns(store.db, runId).map((stepRun) => ({
+                id: stepRun.id,
+                nodeId: stepRun.nodeId,
+                unitId: stepRun.unitId,
+                status: stepRun.status,
+                output: stepRun.output,
+                attempts: stepRun.attempts,
+                input: stepRun.input,
+                finishedAt: stepRun.finishedAt,
+                createdAt: stepRun.startedAt,
+                updatedAt: stepRun.updatedAt,
+            }));
+            /*
+             * 派生好的快照（2026-12-03 用户：状态只由 server 管，UI 不派生）。
+             *
+             * 卡片状态 / 横幅 / 当前步全部从 `snapshotOf` 出来 —— 界面不再 import 任何
+             * filter 规则（之前「卡住」横幅与卡片各判一份，两条结论打架）。
+             */
+            const snapshot = snapshotOf({
+                status: run.status,
+                steps: run.steps.map((step) => step.id),
+                scopes: scopesOf(run.steps),
+                items: run.items,
+                stepRuns,
+            });
             return {
                 runId: run.id,
                 roomId: run.roomId,
                 status: run.status,
+                snapshot,
                 cursor: run.cursor,
                 round: run.round,
                 steps: run.steps.map((step) => step.id),
@@ -1322,20 +1349,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 index: position?.index ?? -1,
                 // 盒流页要的两个真相源（2026-12-02）：拆出来的单元 + 每个单元的执行记录
                 items: run.items,
-                stepRuns: listStepRuns(store.db, runId).map((stepRun) => ({
-                    id: stepRun.id,
-                    nodeId: stepRun.nodeId,
-                    unitId: stepRun.unitId,
-                    status: stepRun.status,
-                    output: stepRun.output,
-                    // 失败原因在这里（谁、哪一步、为什么）—— 界面要靠它说清「卡在哪」，
-                    // 不能只显示一个「失败」（2026-12-03 用户：看不出原因）
-                    attempts: stepRun.attempts,
-                    input: stepRun.input,
-                    finishedAt: stepRun.finishedAt,
-                    createdAt: stepRun.startedAt,
-                    updatedAt: stepRun.updatedAt,
-                })),
+                stepRuns,
             };
         },
     };

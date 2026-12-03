@@ -26,6 +26,11 @@ export interface WorkflowStatus {
     readonly index: number;
     /** 工作项树（2026-12-02：启动即有根项，plan 拆出来的挂成 children；叶子才可执行） */
     readonly items: readonly WorkItemView[];
+    /**
+     * **派生好的状态快照**（2026-12-03：状态只由 server 算，UI 不派生）。
+     * 卡片 / 横幅 / 当前步都读它 —— 界面里不该再有 `filter(status === 'failed')`。
+     */
+    readonly snapshot: WorkflowSnapshot;
     readonly stepRuns: readonly {
         id: string;
         nodeId: string;
@@ -193,39 +198,30 @@ export function subscribe(runId: string, listener: () => void): () => void {
     };
 }
 
-/** 一条「卡住」：某个 (单元, 节点) 的最新一次执行失败了，等人裁决 */
-export interface BlockedItem {
-    unitId: string;
-    nodeId: string;
-    reason: string;
-    at: number;
+
+/** server 算好的快照（形状与 apps/diy2/server/workflow-state.ts 的 RunSnapshot 一致） */
+export interface WorkflowSnapshot {
+    readonly phase: 'running' | 'paused' | 'blocked' | 'completed' | 'cancelled';
+    readonly units: readonly UnitView2[];
+    readonly blocked: readonly BlockedItem[];
+    readonly current: { readonly nodeId: string; readonly unitId: string | null } | null;
 }
 
-/**
- * 「卡住」= **未结的失败**（2026-12-03）。唯一判据，UI 各处都读它。
- *
- * 为什么返回数组而不是让界面自己 filter：这份判据已经被写错过一次 ——
- * 界面直接 `stepRuns.filter(status === 'failed')`，而 stepRuns 是 append-only 历史，
- * 一条超时失败的记录永远躺着，于是 run 已经 completed、卡片显示「已完成」，
- * 横幅却还挂着「卡住（1）w1 · review 超时」。
- *
- * 规则（与卡片同源）：
- *   · 同一个 (单元, 节点) 只看**最新一条**（按 createdAt）—— 后续重试成功即视为已解决；
- *   · run 已经是终态（completed / cancelled）→ 一条都不算（终态之后失败只是历史）。
- */
-export function blockedOf(data: WorkflowStatus): BlockedItem[] {
-    if (data.status === 'completed' || data.status === 'cancelled') return [];
-    const latest = new Map<string, (typeof data.stepRuns)[number]>();
-    for (const stepRun of [...data.stepRuns].sort((left, right) => left.createdAt - right.createdAt)) {
-        if (stepRun.unitId === null) continue;
-        latest.set(`${stepRun.unitId}\u0000${stepRun.nodeId}`, stepRun);
-    }
-    return [...latest.values()]
-        .filter((stepRun) => stepRun.status === 'failed')
-        .map((stepRun) => ({
-            unitId: stepRun.unitId as string,
-            nodeId: stepRun.nodeId,
-            reason: stepRun.attempts.at(-1)?.reason ?? '（没有记录失败原因）',
-            at: stepRun.updatedAt,
-        }));
+/** 一个工作项在界面上的样子（server 派生，UI 只渲染） */
+export interface UnitView2 {
+    readonly id: string;
+    readonly title: string;
+    readonly lane: number;
+    readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+    readonly verdict: 'pass' | 'reject' | 'unknown';
+    readonly failReason?: string;
+    readonly stepRunId?: string;
+}
+
+/** 一条「卡住」：某 (单元, 节点) 的最新一次执行失败了，等人裁决 */
+export interface BlockedItem {
+    readonly unitId: string;
+    readonly nodeId: string;
+    readonly reason: string;
+    readonly at: number;
 }

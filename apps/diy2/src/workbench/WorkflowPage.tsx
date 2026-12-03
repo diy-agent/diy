@@ -21,7 +21,6 @@ import { ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
 
 import {
     act,
-    blockedOf,
     approve as approveRun,
     getSnapshot,
     resolveBlocked as resolveBlockedRun,
@@ -46,81 +45,10 @@ interface UnitView {
 }
 
 
-/** 叶子 = 可执行的项（父项只是分组，不占执行位） */
-function leavesOf(items: readonly WorkItemView[]): WorkItemView[] {
-    const out: WorkItemView[] = [];
-    for (const item of items) {
-        if (item.children === undefined || item.children.length === 0) out.push(item);
-        else out.push(...leavesOf(item.children));
-    }
-    return out;
-}
-
-function unitsOf(data: WorkflowStatus): UnitView[] {
-    const items = leavesOf(data.items);
-    return items.map((unit) => {
-        // 整次运行已经终止：没走完的工件跟着显示「已终止」，不再画成「排队」
-        // （2026-12-03 用户报「已终止的工作流为啥还在运行」——run 是终态，但工件还亮着排队）
-        if (data.status === 'cancelled') {
-            const latestCancelled = [...data.stepRuns].filter((stepRun) => stepRun.unitId === unit.id).at(-1);
-            const valueCancelled =
-                latestCancelled === undefined
-                    ? undefined
-                    : ((latestCancelled.output as { value?: { verdict?: string } } | null)?.value ?? undefined);
-            const doneAlready =
-                latestCancelled !== undefined &&
-                latestCancelled.status === 'completed' &&
-                valueCancelled?.verdict === 'pass' &&
-                data.steps.indexOf(latestCancelled.nodeId) === Math.max(0, data.steps.length - 1);
-            if (doneAlready) {
-                return {
-                    id: unit.id,
-                    title: unit.title,
-                    lane: data.steps.length,
-                    state: 'completed' as const,
-                    verdict: 'pass' as const,
-                };
-            }
-            return {
-                id: unit.id,
-                title: unit.title,
-                lane: latestCancelled === undefined ? 0 : Math.max(0, data.steps.indexOf(latestCancelled.nodeId)),
-                state: 'cancelled' as const,
-                verdict: 'unknown' as const,
-            };
-        }
-        const latest = [...data.stepRuns].filter((stepRun) => stepRun.unitId === unit.id).at(-1);
-        if (latest === undefined) {
-            // 还没开始：画在**第一个逐项栏**（不是 plan 栏）。没有它在 plan 栏「排队」会让人
-            // 以为 plan 还没拆完（2026-12-03 截图：plan 刚拆完，w2/w3 却挤在 plan 栏）。
-            const firstItemLane = data.scopes.indexOf('item');
-            return {
-                id: unit.id,
-                title: unit.title,
-                lane: firstItemLane < 0 ? 0 : firstItemLane,
-                state: data.status === 'running' ? 'queued' : 'queued',
-                verdict: 'unknown',
-            };
-        }
-        const lane = Math.max(0, data.steps.indexOf(latest.nodeId));
-        const value = (latest.output as { value?: { verdict?: string } } | null)?.value;
-        const verdict = value?.verdict === 'reject' ? 'reject' : value?.verdict === 'pass' ? 'pass' : 'unknown';
-        const state = latest.status === 'running' ? 'running' : latest.status === 'failed' ? 'failed' : 'completed';
-        // 走完全部节点 → 进 **Done 虚拟栏**（不是节点，是 UI 投影；2026-12-03 定）
-        const finished = state === 'completed' && lane === Math.max(0, data.steps.length - 1) && verdict === 'pass';
-        return {
-            id: unit.id,
-            title: unit.title,
-            lane: finished ? data.steps.length : lane,
-            state,
-            verdict,
-            stepRunId: latest.id,
-            ...(state === 'failed' && latest.attempts.length > 0
-                ? { failReason: latest.attempts.at(-1)?.reason ?? '' }
-                : {}),
-        };
-    });
-}
+/*
+ * 单元状态不在这里算（2026-12-03 用户：状态只由 server 管，UI 不派生）。
+ * `data.snapshot.units` 由 server 的 `snapshotOf()` 算好，本文件只渲染。
+ */
 
 /* ── 坐标（画布坐标，单位 px，**固定 1:1 不缩放**）────────────────────────
    栏宽 264、间距 8；单元宽 256（占满栏）、高 56，纵向排列。 */
@@ -146,7 +74,7 @@ function buildNodes(
     },
     flashUnitId?: string | null,
 ): Node[] {
-    const units = unitsOf(data);
+    const units = data.snapshot.units;
     const nodes: Node[] = [];
     // 栏（steps）
     data.steps.forEach((step, index) => {
@@ -477,7 +405,7 @@ export function WorkflowGraphView(): React.JSX.Element {
 
     const pending = data.stepRuns.filter((stepRun) => stepRun.status === 'waiting');
     /** 卡住的记录 = 未结的失败（判据在 workflowRun.ts 的 blockedOf，界面不自己 filter） */
-    const blockedUnits = blockedOf(data);
+    const blockedUnits = data.snapshot.blocked;
 
     /**
      * 定位到某个工件：**滚外层容器** + 让那张卡片闪两下。
@@ -510,7 +438,7 @@ export function WorkflowGraphView(): React.JSX.Element {
         flashUnitId,
     );
     nodesRef.current = nodes;
-    const units = unitsOf(data);
+    const units = data.snapshot.units;
     const passed = units.filter((unit) => unit.state === 'completed' && unit.verdict === 'pass').length;
     /** 根工件 = 这次运行对外的那一件事（Done 栏与进度都按它说，2026-12-03 定） */
     const root = data.items[0];
