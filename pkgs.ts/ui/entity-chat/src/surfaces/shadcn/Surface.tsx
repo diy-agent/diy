@@ -20,6 +20,7 @@ import {
     Hourglass,
     Loader2,
     Paperclip,
+    Plus,
     Send,
     Square,
     Terminal as TerminalIcon,
@@ -859,6 +860,43 @@ function Composer({
         setActive(0);
     }, [query]);
 
+    /**
+     * 斜杠命令（2026-12-03）：输入 `/` 弹命令，选 `/workflow` 后弹模板。
+     *
+     * 为什么不只做斜杠、把工作流按钮删掉：按钮一次点不到（要两级），而斜杠是**顺手**的
+     * —— 但它得能提示，不能让人背模板 id。两者并存：`+` 菜单给发现，斜杠给熟练。
+     */
+    const slash = React.useMemo(() => {
+        const text = draft.text.trim();
+        const template = /^\/workflow\/([A-Za-z0-9_-]*)$/.exec(text);
+        if (template !== null) return { stage: 'template' as const, query: template[1] ?? '' };
+        const command = /^\/([A-Za-z0-9_-]*)$/.exec(text);
+        if (command !== null) return { stage: 'command' as const, query: command[1] ?? '' };
+        return null;
+    }, [draft.text]);
+    const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
+    React.useEffect(() => {
+        if (slash?.stage !== 'template' || templates.length > 0) return;
+        void diy2.workflow
+            .templates()
+            .then((result) => {
+                const rows = (result as { rows?: unknown[] }).rows ?? [];
+                setTemplates(rows as { id: string; name: string }[]);
+            })
+            .catch(() => undefined);
+    }, [slash?.stage, templates.length]);
+    const slashItems = React.useMemo(() => {
+        if (slash === null) return [];
+        if (slash.stage === 'command') {
+            return [{ value: '/workflow/', label: '/workflow', hint: '启动工作流（选模板 + 写需求）' }].filter(
+                (item) => slash.query === '' || item.label.slice(1).startsWith(slash.query),
+            );
+        }
+        return templates
+            .filter((item) => slash.query === '' || item.id.startsWith(slash.query))
+            .map((item) => ({ value: `/workflow/${item.id} `, label: `/workflow/${item.id}`, hint: item.name }));
+    }, [slash, templates]);
+
     const pick = (name: string) => {
         const next = completeMention(draft.text, name);
         draft.setText(next);
@@ -970,6 +1008,35 @@ function Composer({
                 {menuOpen && (
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
                 )}
+                {!menuOpen && slashItems.length > 0 && (
+                    <ul
+                        role="listbox"
+                        className="absolute bottom-full left-0 mb-1 max-h-56 w-72 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
+                    >
+                        {slashItems.map((item) => (
+                            <li key={item.value}>
+                                <button
+                                    role="option"
+                                    aria-selected={false}
+                                    onMouseDown={(event) => {
+                                        event.preventDefault();
+                                        draft.setText(item.value);
+                                        requestAnimationFrame(() => {
+                                            const element = textareaRef.current;
+                                            if (element === null) return;
+                                            element.focus();
+                                            element.setSelectionRange(item.value.length, item.value.length);
+                                        });
+                                    }}
+                                    className="flex w-full items-baseline gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-muted/60"
+                                >
+                                    <span className="font-mono">{item.label}</span>
+                                    <span className="truncate text-muted-foreground">{item.hint}</span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
                 <InputGroup>
                     <InputGroupTextarea
                         ref={textareaRef}
@@ -1045,11 +1112,14 @@ function Composer({
                     工具条原先在框外单独一行，现在回到框内 —— 这也是用户 2026-11-24 的原话。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
                         {extras}
-                        <WorkflowStartMenu
-                            roomId={roomId}
+                        {/* 一个 **+** 收掉附件与工作流（2026-12-03 用户：保持输入区干净）。
+                            二级菜单：添加附件 / 启动工作流（展开模板）。
+                            斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
+                        <PlusMenu
+                            attachDisabled={!attachments.supported || submitting}
+                            onAttach={() => fileInputRef.current?.click()}
                             onInsert={(text) => {
                                 draft.setText(text);
-                                // 把光标放到命令后面，用户直接接着写需求
                                 requestAnimationFrame(() => {
                                     const element = textareaRef.current;
                                     if (element === null) return;
@@ -1072,15 +1142,7 @@ function Composer({
                                 event.target.value = '';
                             }}
                         />
-                        <InputGroupButton
-                            size="icon-sm"
-                            className={running ? undefined : 'ml-auto'}
-                            disabled={!attachments.supported || submitting}
-                            title={attachments.supported ? '添加附件（也可以直接粘贴 / 拖进来）' : '当前后端不支持附件'}
-                            onClick={() => fileInputRef.current?.click()}
-                        >
-                            <Paperclip className="size-4" />
-                        </InputGroupButton>
+
                         {running ? (
                             <InputGroupButton
                                 size="icon-sm"
@@ -1117,77 +1179,102 @@ function Composer({
  *
  * 只在任务房出现：工作流绑的是 goal，项目房 / 工作流房没有这个锚点。
  */
-function WorkflowStartMenu({
-    roomId,
+/**
+ * 输入区左边那颗 **+**：附件与工作流的二级菜单（2026-12-03）。
+ *
+ * 为什么合成一个：两个独立按钮把输入区挤满，而它们都是「往这次对话里加东西」——
+ * 一个入口、点开再分，是这一排该有的密度。
+ */
+function PlusMenu({
+    onAttach,
+    attachDisabled,
     onInsert,
 }: {
-    roomId: string;
-    /** 点模板 → 往输入框插 `/workflow/<id> `（用户接着写需求，与手打斜杠命令同一套流程） */
+    onAttach: () => void;
+    attachDisabled: boolean;
     onInsert: (text: string) => void;
-}): React.JSX.Element | null {
-    const rooms = useRooms();
-    const room = rooms.find((item) => item.id === roomId);
+}): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
+    const [stage, setStage] = React.useState<'main' | 'workflow'>('main');
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
-    const [error, setError] = React.useState('');
-
-    const isTask = room?.type === 'task';
 
     React.useEffect(() => {
-        if (!open || !isTask) return;
-        let alive = true;
-        setError('');
+        if (!open || stage !== 'workflow' || templates.length > 0) return;
         void diy2.workflow
             .templates()
             .then((result) => {
-                if (!alive) return;
                 const rows = (result as { rows?: unknown[] }).rows ?? [];
                 setTemplates(rows as { id: string; name: string }[]);
             })
-            .catch((reason: unknown) => {
-                if (alive) setError(reason instanceof Error ? reason.message : String(reason));
-            });
-        return () => {
-            alive = false;
-        };
-    }, [open, isTask, roomId]);
-
-    if (!isTask) return null;
+            .catch(() => undefined);
+    }, [open, stage, templates.length]);
 
     return (
         <div className="relative">
             <InputGroupButton
-                size="xs"
-                title="启动工作流"
-                onClick={() => setOpen((value) => !value)}
-                className={open ? 'bg-accent' : undefined}
+                size="icon-sm"
+                title="添加（附件 / 工作流）"
+                onClick={() => {
+                    setOpen((value) => !value);
+                    setStage('main');
+                }}
             >
-                <WorkflowIcon className="size-3.5" />
-                工作流
+                <Plus className="size-4" />
             </InputGroupButton>
             {open && (
-                <div className="absolute bottom-full left-0 z-30 mb-2 w-64 rounded-lg border border-border bg-popover p-2 shadow-md">
-                    <div className="px-1 pb-1 text-xs text-muted-foreground">
-                        选一个工作流，输入框会出现命令，后面写需求再发送
-                    </div>
-                    {error !== '' && <div className="px-1 pb-1 text-xs text-destructive">{error}</div>}
-                    {templates.length === 0 ? (
-                        <div className="px-1 text-xs text-muted-foreground">没有可用模板</div>
-                    ) : (
-                        templates.map((template) => (
+                <div className="absolute bottom-full left-0 z-30 mb-1 w-60 rounded-lg border bg-popover p-1 shadow-md">
+                    {stage === 'main' ? (
+                        <>
                             <button
-                                key={template.id}
                                 type="button"
+                                disabled={attachDisabled}
                                 onClick={() => {
-                                    onInsert(`/workflow/${template.id} `);
+                                    onAttach();
                                     setOpen(false);
                                 }}
-                                className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60 disabled:opacity-50"
                             >
-                                {template.name}
-                                <span className="ml-2 font-mono text-muted-foreground">{template.id}</span>
+                                <Paperclip className="size-3.5" />
+                                添加附件
                             </button>
-                        ))
+                            <button
+                                type="button"
+                                onClick={() => setStage('workflow')}
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                            >
+                                <WorkflowIcon className="size-3.5" />
+                                启动工作流
+                                <span className="ml-auto text-muted-foreground">›</span>
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setStage('main')}
+                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-muted/60"
+                            >
+                                ‹ 返回
+                            </button>
+                            {templates.length === 0 ? (
+                                <div className="px-2 py-1.5 text-xs text-muted-foreground">没有可用模板</div>
+                            ) : (
+                                templates.map((template) => (
+                                    <button
+                                        key={template.id}
+                                        type="button"
+                                        onClick={() => {
+                                            onInsert(`/workflow/${template.id} `);
+                                            setOpen(false);
+                                        }}
+                                        className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                    >
+                                        {template.name}
+                                        <span className="ml-2 font-mono text-muted-foreground">{template.id}</span>
+                                    </button>
+                                ))
+                            )}
+                        </>
                     )}
                 </div>
             )}
