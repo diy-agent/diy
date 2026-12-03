@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { openStore, type RoomActor } from '@diy-agent/entity-runtime';
+import { listStepRuns, openStore, type RoomActor } from '@diy-agent/entity-runtime';
 import { seedSampleRooms } from '../server/sample-rooms';
 import type { Room } from '@diy-agent/protocol';
 
@@ -84,6 +84,27 @@ describe('单线模板（无逐项节点）的 run', () => {
         await host.onStepReport({ roomId: started.roomId, botId: reviewBot, verdict: 'pass', reason: '通过' });
         const afterReview = store.workflowRunByRoom(started.roomId);
         expect(afterReview?.status).toBe('completed');
+    });
+
+    it('一步一条执行记录（详情有内容）：dev 交完 → dev 那条 completed、review 那条 running', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '记录', templateId: 'test-dev-review' });
+
+        const first = listStepRuns(store.db, started.runId);
+        expect(first).toHaveLength(1);
+        expect(first[0]?.nodeId).toBe('dev');
+        expect(first[0]?.status).toBe('running');
+        expect(first[0]?.input).toBeTruthy();
+
+        await host.onStepReport({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: '做完了' });
+        const after = listStepRuns(store.db, started.runId);
+        const dev = after.filter((stepRun) => stepRun.nodeId === 'dev');
+        expect(dev.at(-1)?.status).toBe('completed');
+        expect((dev.at(-1)?.output as { value?: { verdict?: string } } | null)?.value?.verdict).toBe('pass');
+        const review = after.filter((stepRun) => stepRun.nodeId === 'review');
+        expect(review).toHaveLength(1);
+        expect(review[0]?.status).toBe('running');
     });
 
     it('推进时写回 updated_at（界面靠它判断「还在动」）', async () => {

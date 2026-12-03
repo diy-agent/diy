@@ -331,17 +331,20 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     `已启动工作流「${String(spec.data['title'] ?? run.id)}」\n\n[打开工作流](/workflow/${run.id})`,
                 );
             }
-            // 首节点是单元级时，先落一条 running 的 StepRun —— 否则页面读 stepRuns 为空、
-            // 把工作项画成「排队」，而会话里 bot 已经在跑了（2026-12-03 用户报「显示排队，
-            // 状态要和会话一致」）。写记录与发消息必须成对，中间不能有"正在跑但没记录"的窗口。
-            const unitNodes = unitNodesOf(run.steps);
-            const firstNode = unitNodes.find((step) => step.id === action.stepId);
+            /*
+             * 第一步先落一条 running 的 StepRun —— **所有模板都落**（2026-12-03 起）。
+             *
+             * 原来只给「首节点是逐项节点」的模板落：单线模板（dev-review）一条记录都没有，
+             * 于是工件卡片上的「详情」永远查不到东西（用户报「点详情也不弹出详情」），
+             * 界面也没有「这一步给了什么、答了什么」的出处。
+             * 写记录与发消息必须成对，中间不能有"正在跑但没记录"的窗口。
+             */
             const rootUnit = leavesOf(run.items)[0];
-            if (firstNode !== undefined && rootUnit !== undefined) {
+            if (rootUnit !== undefined) {
                 saveStepRun(store.db, {
-                    id: `sr-${run.id}-${firstNode.id}-${rootUnit.id}-${String(Date.now())}`,
+                    id: `sr-${run.id}-${action.stepId}-${rootUnit.id}-${String(Date.now())}`,
                     runId: run.id,
-                    nodeId: firstNode.id,
+                    nodeId: action.stepId,
                     unitId: rootUnit.id,
                     status: 'running',
                     input: action.prompt,
@@ -665,6 +668,22 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (stepId === null) return;
             if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot：不算数
             reported.set(input.roomId, input.botId);
+            // 收尾这一步的执行记录（2026-12-03：单线模板也有记录了，详情靠它出结论）
+            const runningStep = [...listStepRuns(store.db, run.id)]
+                .reverse()
+                .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
+            if (runningStep !== undefined) {
+                saveStepRun(store.db, {
+                    id: runningStep.id,
+                    runId: runningStep.runId,
+                    nodeId: runningStep.nodeId,
+                    unitId: runningStep.unitId,
+                    status: 'completed',
+                    attempts: runningStep.attempts,
+                    output: { value: { verdict: input.verdict, reason: input.reason } },
+                    finishedAt: Date.now(),
+                });
+            }
             const action = submitStepResult(store, {
                 runId: run.id,
                 verdict: input.verdict,
@@ -718,6 +737,18 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 });
             }
             if (action.kind === 'send') {
+                // 与 start 成对：派下一句就落一条 running 的执行记录（单线模板靠它出「详情」）
+                const rootUnit = after === undefined ? undefined : leavesOf(after.items)[0];
+                if (after !== undefined && rootUnit !== undefined) {
+                    saveStepRun(store.db, {
+                        id: `sr-${after.id}-${action.stepId}-${rootUnit.id}-${String(Date.now())}`,
+                        runId: after.id,
+                        nodeId: action.stepId,
+                        unitId: rootUnit.id,
+                        status: 'running',
+                        input: action.prompt,
+                    });
+                }
                 await deps.sayAsBot(roomId, action.botId, action.prompt, {
                     runId: action.runId,
                     nodeId: action.stepId,
@@ -792,6 +823,22 @@ export function workflowHost(deps: WorkflowHostDeps) {
 
             /** 停在原地等人：写回状态 + 在 room 里说清原因（不静默） */
             const pause = async (reason: string): Promise<void> => {
+                // 这一轮没交结论：先把它那条执行记录判失败，别让它永远挂在 running
+                const stale = [...listStepRuns(store.db, run.id)]
+                    .reverse()
+                    .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
+                if (stale !== undefined) {
+                    saveStepRun(store.db, {
+                        id: stale.id,
+                        runId: stale.runId,
+                        nodeId: stale.nodeId,
+                        unitId: stale.unitId,
+                        status: 'failed',
+                        attempts: [...stale.attempts, { at: Date.now(), reason }],
+                        output: stale.output,
+                        finishedAt: Date.now(),
+                    });
+                }
                 const paused = store.saveWorkflowRun({
                     id: run.id,
                     taskId: run.taskId,
@@ -837,8 +884,15 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run.roomId === null) throw new Error('实例没有 room');
             ensureMembers(run);
 
-            // 单元级：把 failed 的执行记录丢掉（重来一次），置 running 后重新 tick
-            if (run.items.length > 0) {
+            /*
+             * 单元级：把 failed 的执行记录丢掉（重来一次），置 running 后重新 tick。
+             *
+             * 判据和 onStepReport / onTurnEnd 一样是「有没有**逐项节点**」，不是「有没有工作项」
+             * —— 后者恒真（启动即建根项），单线模板（dev-review）点「继续」会被送进 tick，
+             * 而 tick 对没有逐项节点的模板直接返回：状态翻成 running、什么也不发生，
+             * 15 分钟后看门狗再把它判回 paused（用户实测「点了继续，啥也没发生」）。
+             */
+            if (unitNodesOf(run.steps).length > 0) {
                 for (const stepRun of listStepRuns(store.db, run.id)) {
                     if (stepRun.status === 'failed') {
                         saveStepRun(store.db, {
@@ -901,6 +955,18 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (step === undefined) throw new Error(`步骤不存在：${stepId}`);
             const index = saved.steps.findIndex((item) => item.id === stepId);
             const prompt = buildStepPrompt({ step, index, total: saved.steps.length, goal });
+            // 与 start / applyAction 同一口径：派活就落一条 running 的执行记录
+            const rootUnit = leavesOf(saved.items)[0];
+            if (rootUnit !== undefined) {
+                saveStepRun(store.db, {
+                    id: `sr-${saved.id}-${stepId}-${rootUnit.id}-${String(Date.now())}`,
+                    runId: saved.id,
+                    nodeId: stepId,
+                    unitId: rootUnit.id,
+                    status: 'running',
+                    input: prompt,
+                });
+            }
             await deps.sayAsBot(run.roomId, botId, prompt);
         },
 

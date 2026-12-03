@@ -319,13 +319,22 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
                 {actions !== undefined && (
                     <NodeToolbar isVisible position={Position.Bottom} offset={4}>
                         <span className="flex items-center gap-1 rounded-md border border-border bg-popover p-1 shadow-sm">
+                            {/* 没有执行记录时禁用并说清原因（2026-12-03 用户：「点详情也不弹出详情」）——
+                                之前按钮照画但 onClick 里静默跳过，点下去毫无反馈。单线模板从 2026-12-03
+                                起也会落记录，所以这只剩「还没跑到这一步」的情形 */}
                             <button
                                 type="button"
+                                disabled={typeof data['stepRunId'] !== 'string'}
+                                title={
+                                    typeof data['stepRunId'] === 'string'
+                                        ? '看这一步的指令与结论'
+                                        : '这一步还没有执行记录'
+                                }
                                 onClick={() => {
                                     const stepRunId = data['stepRunId'];
                                     if (typeof stepRunId === 'string') actions.onDetail(stepRunId);
                                 }}
-                                className="rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent"
+                                className="rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent disabled:opacity-40"
                             >
                                 详情
                             </button>
