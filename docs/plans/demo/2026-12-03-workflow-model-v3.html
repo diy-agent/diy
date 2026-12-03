@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流模型 v3 · 节点=基础属性+能力集合（2026-12-03）</title>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({ startOnLoad: true, theme: dark ? 'dark' : 'default', themeVariables: { fontSize: '13px' } });
+</script>
+<style>
+  :root{
+    --bg:#fbfbfd;--fg:#1b1b22;--muted:#6b6b76;--line:#e4e4ec;--card:#fff;--soft:#f3f3f8;
+    --run:#4f46e5;--item:#0891b2;--ok:#15a34a;--warn:#d97706;--bad:#dc2626;--done:#0d9488;--mark:#a855f7;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#0f0f13;--fg:#e9e9ef;--muted:#9a9aa6;--line:#2b2b34;--card:#17171d;--soft:#1e1e26;
+      --run:#818cf8;--item:#22d3ee;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--done:#2dd4bf;--mark:#c084fc;}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 -apple-system,"PingFang SC",system-ui,sans-serif;padding:26px 20px 80px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:34px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  h3{font-size:13.5px;margin:18px 0 8px}
+  .sub{color:var(--muted);font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .mermaid{text-align:center}
+  .note{color:var(--muted);font-size:12px;margin-top:10px}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:500;background:var(--soft)}
+  pre.json{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow:auto;font-size:12px;margin:8px 0 0}
+
+  /* ── 流程条 ── */
+  .flow{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:16px 4px 4px}
+  .stage{display:flex;flex-direction:column;align-items:center;gap:6px;position:relative;padding:0 9px}
+  .stage .label{font-size:11px;color:var(--muted);font-family:ui-monospace,Menlo,monospace}
+  .node{min-width:86px;border:1px solid var(--line);border-radius:8px;padding:6px 10px;text-align:center;font-size:12px;background:var(--card);white-space:nowrap}
+  .node small{display:block;font-size:10px;color:var(--muted)}
+  .node.big{border-width:2px}
+  .stack{display:flex;flex-direction:column;gap:3px}
+  .stack .mini{border:1px solid color-mix(in srgb,var(--item) 45%,var(--line));border-radius:6px;padding:1px 7px;font-size:10.5px;font-family:ui-monospace,Menlo,monospace;color:var(--item);text-align:center}
+  .mark{width:2px;background:var(--mark);border-radius:2px;align-self:stretch;margin:0 2px;position:relative}
+  .mark::after{content:attr(data-t);position:absolute;top:-14px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--mark);font-family:ui-monospace,Menlo,monospace;white-space:nowrap}
+  .arrow{align-self:center;color:var(--muted);padding:0 3px;font-size:15px}
+  .cap{font-size:10px;color:var(--muted);margin-top:2px;font-family:ui-monospace,Menlo,monospace}
+
+  /* ── 案例 ── */
+  .case{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:12px}
+  .case h3{margin:0 0 4px;font-size:13.5px}
+  .verdict{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;border:1px solid;margin-left:8px;vertical-align:2px}
+  .verdict.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+  .verdict.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+  .verdict.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+  ul.tight{margin:6px 0 0;padding-left:18px}
+  ul.tight li{margin:3px 0}
+  .gap{background:color-mix(in srgb,var(--bad) 7%,transparent);border-left:3px solid var(--bad);padding:8px 12px;border-radius:6px;margin-top:10px;font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>工作流模型 v3 · 节点 = 基础属性 + 能力集合</h1>
+  <div class="sub">2026-12-03 · 无 kind · 拆合是节点的结构能力（画在边界上）· 审批是能力 · 全部由 bot 执行</div>
+
+  <h2>① 模型</h2>
+  <div class="card">
+    <pre class="json">interface Node {
+  id: string
+  instruction: string          // 基础属性：这一步要干什么
+  abilities?: {                // 能力集合：bot 这一轮能做什么
+    tools?: string[]           //   工具能力（跑测试、gh pr、读写文件…）
+    split?: true               //   结构能力：能拆出子工件（自动授予 submit_units）
+    join?: true                //   结构能力：到这里收拢（无工具，纯声明）
+    approval?: true            //   交互能力：完成前要人批（发 ask 卡片）
+  }
+}</pre>
+    <div class="note">
+      <b>没有 kind / type</b>：所有节点都由 bot 执行；人通过 approval 与插话参与；action 是工具不是节点。<br />
+      <code>split</code> / <code>join</code> 是<b>结构能力</b>，渲染在节点的左右边界上——节点本身不变形，所以「既合又拆」也能画出来。
+    </div>
+  </div>
+
+  <h2>② 图形规则：结构能力画在边界上</h2>
+  <div class="card">
+    <div class="flow">
+      <div class="stage"><div class="node big">plan</div><div class="cap">split</div></div>
+      <div class="mark" data-t="split"></div>
+      <div class="stage"><div class="stack"><div class="mini">w1</div><div class="mini">w2</div><div class="mini">w3</div></div><div class="cap">dev</div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="stack"><div class="mini">w1</div><div class="mini">w2</div><div class="mini">w3</div></div><div class="cap">review</div></div>
+      <div class="mark" data-t="join"></div>
+      <div class="stage"><div class="node big">agg</div><div class="cap">join</div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">pr</div><div class="cap">tools</div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">merge</div><div class="cap">approval</div></div>
+    </div>
+    <div class="note">竖线 = 结构边界；竖线之间是小盒子段（每工件一个），之外是大盒子段（整批一次）。</div>
+  </div>
+
+  <h2>③ 状态机</h2>
+  <div class="card">
+    <pre class="mermaid">
+stateDiagram-v2
+    direction LR
+    state "run · open" as O {
+        [*] --> running
+        running --> pausing: 人暂停（等本轮）
+        pausing --> paused
+        running --> paused: 人暂停（立即）
+        paused --> running: 人继续
+        running --> blocked: 系统卡住
+        blocked --> running: 人继续
+    }
+    state "run · closed" as C {
+        completed
+        cancelled
+    }
+    O --> C: 工件全部完成 + 所有 approval 通过
+    O --> C: 人取消
+    C --> [*]
+    </pre>
+    <pre class="mermaid">
+stateDiagram-v2
+    direction LR
+    [*] --> queued
+    queued --> running
+    running --> waiting: approval（等人批）
+    waiting --> running: 人批完
+    running --> completed: 跑完（verdict）
+    running --> failed
+    failed --> queued: 重试
+    completed --> [*]
+    </pre>
+    <div class="note">工件（WorkItem）不存状态：<code>currentNodeId</code> + 执行状态投影出来；完成 = 所有节点走完。</div>
+  </div>
+
+  <h2>④ 案例推论（用真实套路过一遍，看有没有不顺手的地方）</h2>
+
+  <div class="case">
+    <h3>案例 A：三个文档写摘要 <span class="verdict ok">顺手</span></h3>
+    <div class="flow">
+      <div class="stage"><div class="node big">plan</div></div><div class="mark" data-t="split"></div>
+      <div class="stage"><div class="stack"><div class="mini">w1</div><div class="mini">w2</div><div class="mini">w3</div></div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">agg</div></div><div class="mark" data-t="join"></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">accept</div><div class="cap">approval</div></div>
+    </div>
+    <ul class="tight">
+      <li>拆 → 逐项（只有一个 dev）→ 合 → 审批。图形和大/小盒子完全对上。</li>
+      <li>Done 栏显示根工件「w1 · 3/3 完成」，不显示三个子卡片。</li>
+      <li>打回：review 打回 dev，bot 自己给出目标；想退回 plan 时 ask 人。</li>
+    </ul>
+  </div>
+
+  <div class="case">
+    <h3>案例 B：会话收尾套路（测试 → 审核 → PR → 合并 → 清理 → 重启） <span class="verdict ok">顺手，但有一个坑</span></h3>
+    <div class="flow">
+      <div class="stage"><div class="node big">plan</div></div><div class="mark" data-t="split"></div>
+      <div class="stage"><div class="stack"><div class="mini">w1</div><div class="mini">w2</div></div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="stack"><div class="mini">w1</div><div class="mini">w2</div></div><div class="cap">test</div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">agg</div></div><div class="mark" data-t="join"></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">pr</div><div class="cap">tools</div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">merge</div><div class="cap">approval</div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">cleanup</div><div class="cap">tools</div></div>
+    </div>
+    <div class="gap">
+      <b>坑：末尾忘记写 join</b>。如果 <code>cleanup</code> / <code>restart</code> 在 join 之后又被加了新节点却没补 join，它们会逐项执行——<b>重启 N 次</b>、清理 N 遍。这类"整批意图"的操作必须显式 join，而模板作者很容易漏。
+      <br /><b>建议</b>：模板保存时校验「split 必须配对 join（或到最后）」，并在 UI 上把"当前段是逐项"标得很明显（不仅是竖线，节点下面加一条细色条）。
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>案例 C：多批次（先调研，再实现） <span class="verdict warn">能表达，但进度语义要定</span></h3>
+    <div class="flow">
+      <div class="stage"><div class="node big">调研</div></div><div class="mark" data-t="split"></div>
+      <div class="stage"><div class="stack"><div class="mini">a1</div><div class="mini">a2</div></div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">汇总</div><div class="cap">join+split</div></div>
+      <div class="mark" data-t="join/split"></div>
+      <div class="stage"><div class="stack"><div class="mini">b1</div><div class="mini">b2</div><div class="mini">b3</div></div></div>
+      <div class="arrow">→</div>
+      <div class="stage"><div class="node big">agg</div><div class="cap">join</div></div>
+    </div>
+    <div class="gap">
+      <b>问题 1：根工件进度算哪一批？</b>第一批 2 项 + 第二批 3 项，Done 栏写「3/3」还是「5/5」？<br />
+      <b>当前建议</b>：根工件进度只算<b>当前批次</b>，历史批次折叠成「第 1 批 · 2/2 完成」。<br />
+      <b>问题 2：第二批拆的依据是什么？</b>必须是"汇总"节点的产出（否则没有输入）。所以 <code>join+split</code> 的节点必须真的产出一份可拆的东西——这条要靠 instruction 保证，模型没法强制。
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>案例 D：approval 放在逐项节点上 <span class="verdict bad">会淹没人</span></h3>
+    <div class="flow">
+      <div class="stage"><div class="node big">plan</div></div><div class="mark" data-t="split"></div>
+      <div class="stage"><div class="stack"><div class="mini">w1</div><div class="mini">w2</div><div class="mini">w3</div><div class="mini">w4</div></div><div class="cap">dev + approval</div></div>
+    </div>
+    <div class="gap">
+      <b>4 个工件 = 4 张 ask 卡片</b>，而且可能同时来。人得批四次，每次都要读结论。<br />
+      <b>建议</b>：<code>approval</code> 只允许出现在<b>大盒子（batch）</b>节点上；逐项节点的结果通过 <code>join</code> 汇总后一次审批。模板保存时校验：<code>approval</code> 在逐项段内 → 报错或强警告。
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>案例 E：打回跨批次 <span class="verdict bad">模型没定义</span></h3>
+    <div class="sub">第二批的 review 发现"第一批的调研结论就是错的"，想打回第一批的 dev。</div>
+    <div class="gap">
+      <b>没定义的行为</b>：第一批已经 join 了（历史批次），现在要回去改它——<br />
+      · 历史批次的工件要重新打开（completed → 重跑）？<br />
+      · 第二批的工件怎么办（作废？等第一批改完再重拆）？<br />
+      <b>建议</b>：限制"打回只能在<b>当前批次内</b>或<b>当前批次的上游 batch 节点</b>"；跨批次打回一律转成 ask（人决定要不要回到第 N 批、并说明这将丢弃后续批次）。
+    </div>
+  </div>
+
+  <div class="case">
+    <h3>案例 F：join 时有的工件失败了 <span class="verdict warn">要定规则</span></h3>
+    <div class="gap">
+      4 个工件，3 个 pass、1 个 failed（重试超限）。join 节点（agg）启动吗？<br />
+      <b>建议</b>：join 默认<b>等全部终结</b>（completed 或 failed），然后按 policy 处理：<br />
+      · <code>requireAll</code>（默认）：有失败 → run 进 blocked，等人<br />
+      · <code>bestEffort</code>：带失败继续，agg 的输入里标注「w2 失败」<br />
+      这份 policy 应该是 join 节点的一个参数，但现在模型里没有位置（能力集合只有布尔）。
+    </div>
+  </div>
+
+  <h2>⑤ 从这些案例倒推出的缺口清单</h2>
+  <table>
+    <tr><th style="width:210px">缺口</th><th>后果</th><th style="width:280px">建议</th></tr>
+    <tr>
+      <td><b>split 与 join 未配对时不报错</b></td>
+      <td>末尾的整批意图节点被逐项执行（重启 N 次）</td>
+      <td>模板保存校验：split 到末尾必须有 join（或显式标记"到 end 自动合"）</td>
+    </tr>
+    <tr>
+      <td><b>approval 没有作用域限制</b></td>
+      <td>逐项节点上审批 → 一次 N 张卡</td>
+      <td>只允许 batch 段；逐项的审批合并到 join 后</td>
+    </tr>
+    <tr>
+      <td><b>join 的失败策略缺失</b></td>
+      <td>一项目失败，join 永远等不到</td>
+      <td><code>join: { policy: 'requireAll' | 'bestEffort' }</code>（能力带参数）</td>
+    </tr>
+    <tr>
+      <td><b>跨批次打回未定义</b></td>
+      <td>历史批次被改，后续批次悬空</td>
+      <td>跨批次打回一律转 ask，由人决定并说明代价</td>
+    </tr>
+    <tr>
+      <td><b>批次与根工件进度的关系</b></td>
+      <td>Done 栏写 3/3 还是 5/5 说不清</td>
+      <td>只算当前批次，历史折叠</td>
+    </tr>
+    <tr>
+      <td><b>节点产出只有"文件产物"，没有结构化字段</b></td>
+      <td>review 只能读文本，没法做机器校验</td>
+      <td>现在够用；以后要按需要给节点加 output schema（不提前做）</td>
+    </tr>
+  </table>
+
+  <div class="note" style="margin-top:20px">
+    结论：<b>节点模型（基础属性 + 能力集合）能覆盖 A/B 两类主力场景</b>，但<b>结构边界（split/join）需要保存时校验</b>，
+    否则最容易犯的错是"末尾漏了 join，整批操作变成逐项操作"。案例 D/E 的缺口建议在模板编辑器里就拦掉。
+  </div>
+  <div class="note">讨论材料（草稿）。定稿后以代码与 <code>diy2 facts</code> 为准。</div>
+</div>
+</body>
+</html>
