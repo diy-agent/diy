@@ -321,6 +321,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 members: membersOfRun(run.taskId, run.stepBots),
             };
             store.setMembers(roomId, spec.members);
+            // 新房间是 active（复用旧 id 理论上不会发生，但脏数据里可能残留 paused / stopped 行）
+            store.setRoomStatus(roomId, 'active');
             deps.actorOf(spec);
             // 在**发起房间**留两句：人说的那句话（原样）+ 一张能点进去的卡。
             // 只发卡不发话，聊天记录里就看不到「我让它干了什么」（2026-12-03 用户报）。
@@ -882,6 +884,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (run === undefined) throw new Error(`实例不存在：${runId}`);
             if (run.status !== 'paused') throw new Error(`实例当前是 ${run.status}，只有 paused 能继续`);
             if (run.roomId === null) throw new Error('实例没有 room');
+            // 继续 = 这个房间可以自己动了（重启续跑也恢复正常）
+            store.setRoomStatus(run.roomId, 'active');
             ensureMembers(run);
 
             /*
@@ -995,6 +999,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 updatedAt: Date.now(),
             });
             if (run.roomId !== null) {
+                // room 自己的生命周期（2026-12-03）：暂停 = 这个房间别自己动。
+                // 重启续跑由 room 层按它甄别（见 entity-runtime 的 recover），
+                // 工作流这一层只负责「把房间设成 paused」。
+                store.setRoomStatus(run.roomId, 'paused');
                 deps.updateRoomData(run.roomId, {
                     steps: saved.steps.map((step) => step.id),
                     cursor: saved.cursor,
@@ -1178,6 +1186,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 updatedAt: Date.now(),
             });
             if (run.roomId !== null) {
+                // 停止 = 这个房间别再自己跑（重启也不续跑）
+                store.setRoomStatus(run.roomId, 'stopped');
                 deps.updateRoomData(run.roomId, {
                     steps: saved.steps.map((step) => step.id),
                     cursor: saved.cursor,
@@ -1285,6 +1295,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         items: run.items,
                         startedAt: run.startedAt,
                     });
+                    // 看门狗判卡住 = 让房间也停下来，免得重启时又把它投起来
+                    store.setRoomStatus(roomId, 'paused');
                     deps.updateRoomData(roomId, { status: run.status });
                     await deps
                         .saySystem(

@@ -100,6 +100,7 @@ export {
 export { Projector, nextId } from './projection';
 export { activeTraceId, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
 export { RoomActor, type RoomActorDeps, type SessionInfo as RoomSessionInfo } from './room';
+export type { RoomStatus } from './types';
 export { createRoomContext, type WorktreeFact } from './system-context';
 export { buildRoomTools, type RoomJobs, type RoomToolsOptions, type RunCodeHost } from './tools/index';
 export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type RoomJobsHost } from './jobs';

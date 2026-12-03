@@ -43,6 +43,16 @@ export interface RoomMember {
  * 会话容器（原 Entity）。type 开放：project / task / stock / 任意自定义；
  * 类型特有的字段进 data，容器本身只保留跨类型通用的部分。
  */
+/**
+ * 房间的生命周期状态（2026-12-03）。
+ *
+ * 暂停 / 停止是**房间自己**的能力：它是容器的属性，不属于任何一种房间类型。
+ * 唯一当前的消费者是启动续跑（`recover()`）—— paused / stopped 的房间不重投
+ * 未投递消息。工作流只是把房间设成 paused（见 server/workflow.ts 的 pauseRun），
+ * 通用层不认识工作流。
+ */
+export type RoomStatus = 'active' | 'paused' | 'stopped';
+
 export interface Room {
     id: string;
     /** 开放字符串，不做枚举 */

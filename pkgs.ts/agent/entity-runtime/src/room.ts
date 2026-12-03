@@ -611,6 +611,27 @@ export class RoomActor {
      * 单个投递失败不中断其余：失败已经在 session 里落成事实，这里只记一行。
      */
     async recover(): Promise<void> {
+        /*
+         * 房间自己的生命周期（2026-12-03）：paused / stopped 的房间**不续跑**。
+         *
+         * 这条判据属于 room 自己，不属于任何房间类型 —— 「暂停了就别再动」是容器的属性，
+         * 谁把房间设成 paused 是它的事（工作流只是调用 `setRoomStatus` 的其中一个消费者）。
+         * 不收口的话：重启时会把没投完的消息重投一遍，于是「已暂停」的工作流又跑起一轮，
+         * 严重的还会把下一步的指令当真执行（用户 2026-12-03 报的就是这个担忧）。
+         */
+        const lifecycle = this.deps.store.roomStatusOf(this.id);
+        if (lifecycle !== 'active') {
+            for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+                this.deps.store.setDelivery({
+                    roomId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: 'cancelled',
+                });
+            }
+            console.warn(`[room] ${this.id} 是 ${lifecycle}，启动时不续跑未投递消息`);
+            return;
+        }
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
             const bot = this.member(delivery.botId);
             if (bot === undefined) {

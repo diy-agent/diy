@@ -77,6 +77,7 @@ import type {
     MessageKind,
     Room,
     RoomMember,
+    RoomStatus,
 } from './types';
 
 /**
@@ -471,6 +472,9 @@ export interface Store {
      */
     saveRoom(room: Room): void;
     listRooms(): Room[];
+    /** 房间的生命周期状态；没有行 = active（老库 / 普通房间） */
+    roomStatusOf(roomId: string): RoomStatus;
+    setRoomStatus(roomId: string, status: RoomStatus): void;
     /**
      * 删除容器及其**全部从属数据**（消息 / 公共日志 / 成员 / 会话快照 / 投递 / 域行）。
      * 只删一个 id：项目下任务的级联由调用方（server）决定，库里不懂项目/任务。
@@ -1324,6 +1328,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         CREATE TABLE IF NOT EXISTS room_read (
             entity_id TEXT PRIMARY KEY,
             last_read_seq INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        -- 房间的生命周期（2026-12-03）：active（缺省，没有行）/ paused / stopped。
+        -- 暂停、停止是**房间自己**的能力：重启续跑时 room 按它决定要不要重投，
+        -- 工作流只是把房间设成 paused —— 通用层不认识工作流。
+        CREATE TABLE IF NOT EXISTS room_status (
+            entity_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
         -- 实体关系：core kind（related / blocks / duplicate）或插件 kind（<plugin_id>/<kind>）
@@ -2522,6 +2534,19 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 kind: String(row['kind']),
             });
             return { out: outRows.map(toLink), in: inRows.map(toLink) };
+        },
+        roomStatusOf(roomId: string): RoomStatus {
+            const row = db.prepare('SELECT status FROM room_status WHERE entity_id = ?').get(roomId) as
+                | { status?: string }
+                | undefined;
+            const value = row?.status;
+            return value === 'paused' || value === 'stopped' ? value : 'active';
+        },
+        setRoomStatus(roomId: string, status: RoomStatus): void {
+            db.prepare(
+                'INSERT INTO room_status (entity_id, status, updated_at) VALUES (?, ?, ?) ' +
+                    'ON CONFLICT(entity_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at',
+            ).run(roomId, status, Date.now());
         },
         saveRoom(room: Room): void {
             if (room.type === 'project') {

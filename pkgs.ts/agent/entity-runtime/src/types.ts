@@ -17,6 +17,7 @@ export type {
     Delivery,
     DeliveryState,
     Room,
+    RoomStatus,
     RoomMember,
     RoomEvent,
     Item,

@@ -110,6 +110,51 @@ describe('投递的一生（领域场景）', () => {
         );
     });
 
+    it('房间是 paused 时，重启不重投未投递消息', async () => {
+        const h = makeRoom({ reply: () => '不该出现' });
+        // 模拟「暂停之前发出的、还没投完的一句话」
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: 'u-paused-1',
+            botId: BOT_A.id,
+            state: 'pending',
+            text: '暂停前没投完的话',
+        });
+        h.store.setRoomStatus(h.spec.id, 'paused');
+
+        const restarted = makeRoom({ store: h.store, spec: h.spec });
+        void restarted.room.recover();
+        await sleep(30);
+
+        // 一轮都没跑，投递被收口成 cancelled（不是永远挂在 pending）
+        expect(restarted.runs).toHaveLength(0);
+        expect(
+            restarted.store.listDeliveries(restarted.spec.id).find((d) => d.messageId === 'u-paused-1')?.state,
+        ).toBe('cancelled');
+    });
+
+    it('改回 active 之后又能续跑（同一条投递）', async () => {
+        const h = makeRoom({ reply: () => '正常回复' });
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: 'u-active-1',
+            botId: BOT_A.id,
+            state: 'pending',
+            text: '恢复之后该被投到',
+        });
+        h.store.setRoomStatus(h.spec.id, 'active');
+
+        const restarted = makeRoom({ store: h.store, spec: h.spec });
+        void restarted.room.recover();
+        await waitFor(
+            () =>
+                restarted.store.listDeliveries(restarted.spec.id).find((d) => d.messageId === 'u-active-1')?.state ===
+                'delivered',
+            2000,
+        );
+        expect(restarted.runs.length).toBeGreaterThan(0);
+    });
+
     it('H4：这一轮已在 journal 里收尾，则 recover 不重跑，直接标 delivered', async () => {
         const h = makeRoom({ reply: () => '只回答一次' });
         await h.room.say({ text: '这句只能有一个回答', author: HUMAN });
