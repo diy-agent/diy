@@ -89,7 +89,11 @@ export interface StepRun {
     readonly attempts: readonly { at: number; reason?: string }[];
     /** 结构化输出：`value`（verdict/route）+ `artifacts`（引用） */
     readonly output: { value?: unknown; artifacts?: readonly unknown[] } | null;
+    /** 发起这次执行时发出去的 prompt 快照（重放 / 对比时不用翻 room 消息） */
+    readonly input: string | null;
     readonly startedAt: number;
+    /** 收尾时间；null = 还没结束 */
+    readonly finishedAt: number | null;
     readonly updatedAt: number;
 }
 
@@ -515,6 +519,8 @@ function toStepRun(row: Record<string, unknown>): StepRun {
                 return null;
             }
         })(),
+        input: typeof row['input'] === 'string' && row['input'] !== '' ? row['input'] : null,
+        finishedAt: typeof row['finished_at'] === 'number' ? row['finished_at'] : null,
         startedAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
     };
@@ -531,14 +537,19 @@ export function saveStepRun(
         status: StepRunStatus;
         attempts?: readonly { at: number; reason?: string }[];
         output?: { value?: unknown; artifacts?: readonly unknown[] } | null;
+        /** prompt 快照（发起执行时给） */
+        input?: string | null;
+        /** 收尾时间（completed / failed 时给） */
+        finishedAt?: number | null;
     },
 ): StepRun {
     const now = Date.now();
     db.prepare(
-        'INSERT INTO step_runs (id, run_id, node_id, unit_id, status, attempts, output, created_at, updated_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+        'INSERT INTO step_runs (id, run_id, node_id, unit_id, status, attempts, output, input, finished_at, created_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
             'ON CONFLICT(id) DO UPDATE SET status = excluded.status, attempts = excluded.attempts, ' +
-            'output = excluded.output, updated_at = excluded.updated_at',
+            'output = excluded.output, input = COALESCE(excluded.input, step_runs.input), ' +
+            'finished_at = COALESCE(excluded.finished_at, step_runs.finished_at), updated_at = excluded.updated_at',
     ).run(
         input.id,
         input.runId,
@@ -547,6 +558,8 @@ export function saveStepRun(
         input.status,
         JSON.stringify(input.attempts ?? []),
         input.output === undefined || input.output === null ? null : JSON.stringify(input.output),
+        input.input ?? null,
+        input.finishedAt ?? null,
         now,
         now,
     );

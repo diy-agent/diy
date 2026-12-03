@@ -192,8 +192,14 @@ export interface WorkflowEventMeta {
     readonly unitId?: string | null;
     /** 哪一步（模板里的节点 id） */
     readonly nodeId?: string;
-    /** 这一轮（bot 的回复与它的 prompt 同一轮） */
-    readonly turnId?: string;
+    /**
+     * 哪一次执行（`step_runs.id`）。
+     *
+     * 为什么必须有：同一工件同一步会被打回重跑，`(unitId, nodeId)` 两次完全一样 ——
+     * 只有执行记录 id 能区分「这是第 1 次还是第 2 次」。卡片展开、成本归集都靠它。
+     * （轮次用 Item 顶级的 `turnId`，不在这里重复。）
+     */
+    readonly stepRunId?: string;
 }
 
 /**

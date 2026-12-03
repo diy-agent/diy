@@ -108,7 +108,7 @@ export interface WorkflowHostDeps {
         roomId: string,
         botId: string,
         text: string,
-        meta?: { runId: string; unitId?: string | null; nodeId?: string },
+        meta?: { runId: string; unitId?: string | null; nodeId?: string; stepRunId?: string },
     ) => Promise<void>;
     /** 发一条系统提示（不带 bot 身份；卡住/完成用它） */
     readonly saySystem: (roomId: string, text: string) => Promise<void>;
@@ -324,6 +324,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     nodeId: firstNode.id,
                     unitId: rootUnit.id,
                     status: 'running',
+                    input: action.prompt,
                 });
             }
             await deps.sayAsBot(roomId, action.botId, action.prompt, {
@@ -540,12 +541,17 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const existing = [...stepRuns]
                 .reverse()
                 .find((stepRun) => stepRun.unitId === unit.id && stepRun.nodeId === node.id);
+            const stepRunId =
+                existing?.status === 'queued' ? existing.id : `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`;
+            const prompt = buildUnitPrompt(store, run, node, unit);
             saveStepRun(store.db, {
-                id: existing?.status === 'queued' ? existing.id : `sr-${run.id}-${node.id}-${unit.id}-${String(Date.now())}`,
+                id: stepRunId,
                 runId: run.id,
                 nodeId: node.id,
                 unitId: unit.id,
                 status: 'running',
+                // prompt 快照：卡片的「这一轮给 bot 看了什么」直接读它，不用翻 room 消息
+                input: prompt,
                 ...(existing?.status === 'queued' ? { attempts: existing.attempts } : {}),
             });
             // cursor 跟上当前节点：界面的「当前步」与 room.data 都读它（unit 级下不动会一直停在 plan）
@@ -566,10 +572,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 });
                 if (run.roomId !== null) deps.updateRoomData(run.roomId, { cursor: moved.cursor });
             }
-            await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, unit), {
+            await deps.sayAsBot(run.roomId, botId, prompt, {
                 runId: run.id,
                 nodeId: node.id,
                 unitId: unit.id,
+                stepRunId,
             });
         },
 
@@ -608,6 +615,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     status: needsApproval ? 'waiting' : 'completed',
                     attempts: running.attempts,
                     output: { value: { verdict: input.verdict, reason: input.reason } },
+                    finishedAt: needsApproval ? null : Date.now(),
                 });
                 if (needsApproval) {
                     await deps.saySystem(
@@ -689,6 +697,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     nodeId: running.nodeId,
                     unitId: running.unitId,
                     status: 'failed',
+                    finishedAt: Date.now(),
                     attempts: [
                         ...running.attempts,
                         {
@@ -1101,6 +1110,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                             nodeId: stepRun.nodeId,
                             unitId: stepRun.unitId,
                             status: 'failed',
+                            finishedAt: Date.now(),
                             attempts: [...stepRun.attempts, { at: Date.now(), reason: '超时（5 分钟没有收尾）' }],
                             output: stepRun.output,
                         });
