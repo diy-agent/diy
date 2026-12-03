@@ -143,7 +143,9 @@ describe('单线模板（无逐项节点）的 run', () => {
         }
 
         // 汇总节点此时已被启动（running）—— 把它改成 queued，模拟「continue 把 failed 重置」后的状态
-        const aggRun = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.nodeId === 'agg').at(-1);
+        const aggRun = listStepRuns(store.db, started.runId)
+            .filter((stepRun) => stepRun.nodeId === 'agg')
+            .at(-1);
         expect(aggRun?.status).toBe('running');
         saveStepRun(store.db, {
             id: aggRun!.id,
@@ -156,9 +158,56 @@ describe('单线模板（无逐项节点）的 run', () => {
         await host.control.pause(started.runId);
         await host.control.resume(started.runId);
 
-        const after = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.nodeId === 'agg').at(-1);
+        const after = listStepRuns(store.db, started.runId)
+            .filter((stepRun) => stepRun.nodeId === 'agg')
+            .at(-1);
         expect(after?.status).toBe('running');
         expect(after?.input).toBeTruthy();
+    });
+
+    it('打回汇总节点 = 重做它（不是「记一笔然后没人动」）', async () => {
+        const { store, host } = makeHost();
+        seedTaskWithSplit(store, 'test-unit-split-approval', [
+            { id: 'plan', instruction: '拆成两项', abilities: { split: true } },
+            { id: 'dev', instruction: '实现', abilities: {} },
+            { id: 'review', instruction: '评审', abilities: {} },
+            { id: 'agg', instruction: '汇总', abilities: { join: true, approval: true } },
+        ]);
+        const started = await host.start({
+            taskId: 'task:t-001',
+            speech: '拆分+审批',
+            templateId: 'test-unit-split-approval',
+        });
+        await host.onReport.units({
+            roomId: started.roomId,
+            units: [
+                { id: 'w1', title: '甲', instruction: '做甲' },
+                { id: 'w2', title: '乙', instruction: '做乙' },
+            ],
+        });
+        for (const node of ['dev', 'review', 'dev', 'review']) {
+            const run = store.workflowRunByRoom(started.roomId);
+            await host.onReport.step({
+                roomId: started.roomId,
+                botId: run?.stepBots[node] ?? '',
+                verdict: 'pass',
+                reason: 'ok',
+            });
+        }
+        // 汇总节点交结论 → 因为 abilities.approval 停在 waiting
+        const aggBot = store.workflowRunByRoom(started.roomId)?.stepBots['agg'] ?? '';
+        await host.onReport.step({ roomId: started.roomId, botId: aggBot, verdict: 'pass', reason: '汇总好了' });
+        const waiting = listStepRuns(store.db, started.runId)
+            .filter((stepRun) => stepRun.nodeId === 'agg')
+            .at(-1);
+        expect(waiting?.status).toBe('waiting');
+
+        // 打回 → 应该重置成 queued 并由 tick 立刻启动（running）
+        await host.control.approve({ runId: started.runId, stepRunId: waiting!.id, verdict: 'reject' });
+        const after = listStepRuns(store.db, started.runId)
+            .filter((stepRun) => stepRun.nodeId === 'agg')
+            .at(-1);
+        expect(after?.status).toBe('running');
     });
 
     it('推进时写回 updated_at（界面靠它判断「还在动」）', async () => {

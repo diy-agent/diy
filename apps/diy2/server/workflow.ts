@@ -1004,21 +1004,33 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const stepRun = listStepRuns(store.db, run.id).find((item) => item.id === input.stepRunId);
             if (stepRun === undefined) throw new Error(`执行记录不存在：${input.stepRunId}`);
             if (stepRun.status !== 'waiting') throw new Error(`这条执行不在等审批（当前 ${stepRun.status}）`);
+            /*
+             * 打回**汇总（run 级）节点**不是「记一笔然后等人」—— 2026-12-03 用户报「选择拒绝后
+             * 无法继续」：agg 打回后被标成 completed(reject)，tick 认为 tail 全部跑完 → run paused，
+             * 但没有任何东西待重做，再点继续又立刻 paused，死循环。
+             *
+             * 语义定成「打回 = 让这个节点重做一次」：记录重置为 queued（结论清掉）→ tick 启动它。
+             * 逐项节点（unitId 非空）的打回仍走 nextUnitAction 的回退规则（control flow），
+             * 所以只对 unitId === null 的做重置。
+             */
+            const redo = input.verdict === 'reject' && stepRun.unitId === null;
             saveStepRun(store.db, {
                 id: stepRun.id,
                 runId: stepRun.runId,
                 nodeId: stepRun.nodeId,
                 unitId: stepRun.unitId,
-                status: 'completed',
+                status: redo ? 'queued' : 'completed',
                 attempts: stepRun.attempts,
-                output: {
-                    value: {
-                        ...(stepRun.output?.value as Record<string, unknown> | undefined),
-                        verdict: input.verdict,
-                        approved: true,
-                        ...(input.reason === undefined ? {} : { reason: input.reason }),
-                    },
-                },
+                output: redo
+                    ? null
+                    : {
+                          value: {
+                              ...((stepRun.output?.value as Record<string, unknown> | undefined) ?? {}),
+                              verdict: input.verdict,
+                              approved: true,
+                              ...(input.reason === undefined ? {} : { reason: input.reason }),
+                          },
+                      },
             });
             if (run.roomId !== null) {
                 await deps.saySystem(
@@ -1042,21 +1054,25 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const waiting = listStepRuns(store.db, run.id).filter((stepRun) => stepRun.status === 'waiting');
             if (waiting.length === 0) return 0;
             for (const stepRun of waiting) {
+                // 与单条 approve 同一规则：打回 run 级（汇总）节点 = 重做它
+                const redo = input.verdict === 'reject' && stepRun.unitId === null;
                 saveStepRun(store.db, {
                     id: stepRun.id,
                     runId: stepRun.runId,
                     nodeId: stepRun.nodeId,
                     unitId: stepRun.unitId,
-                    status: 'completed',
+                    status: redo ? 'queued' : 'completed',
                     attempts: stepRun.attempts,
-                    output: {
-                        value: {
-                            ...(stepRun.output?.value as Record<string, unknown> | undefined),
-                            verdict: input.verdict,
-                            approved: true,
-                            ...(input.reason === undefined ? {} : { reason: input.reason }),
-                        },
-                    },
+                    output: redo
+                        ? null
+                        : {
+                              value: {
+                                  ...((stepRun.output?.value as Record<string, unknown> | undefined) ?? {}),
+                                  verdict: input.verdict,
+                                  approved: true,
+                                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                              },
+                          },
                 });
             }
             if (run.roomId !== null) {
