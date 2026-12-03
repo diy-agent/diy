@@ -210,6 +210,46 @@ describe('单线模板（无逐项节点）的 run', () => {
         expect(after?.status).toBe('running');
     });
 
+    it('审批通过最后一个汇总节点 → run 变 completed（不再「停在人审」）', async () => {
+        const { store, host } = makeHost();
+        seedTaskWithSplit(store, 'test-split-approve', [
+            { id: 'plan', instruction: '拆成两项', abilities: { split: true } },
+            { id: 'dev', instruction: '实现', abilities: {} },
+            { id: 'review', instruction: '评审', abilities: {} },
+            { id: 'agg', instruction: '汇总', abilities: { join: true, approval: true } },
+        ]);
+        const started = await host.start({
+            taskId: 'task:t-001',
+            speech: '审批通过',
+            templateId: 'test-split-approve',
+        });
+        await host.onReport.units({
+            roomId: started.roomId,
+            units: [
+                { id: 'w1', title: '甲', instruction: '做甲' },
+                { id: 'w2', title: '乙', instruction: '做乙' },
+            ],
+        });
+        for (const node of ['dev', 'review', 'dev', 'review']) {
+            const run = store.workflowRunByRoom(started.roomId);
+            await host.onReport.step({
+                roomId: started.roomId,
+                botId: run?.stepBots[node] ?? '',
+                verdict: 'pass',
+                reason: 'ok',
+            });
+        }
+        const aggBot = store.workflowRunByRoom(started.roomId)?.stepBots['agg'] ?? '';
+        await host.onReport.step({ roomId: started.roomId, botId: aggBot, verdict: 'pass', reason: '汇总好了' });
+        const waiting = listStepRuns(store.db, started.runId)
+            .filter((stepRun) => stepRun.nodeId === 'agg')
+            .at(-1);
+        expect(waiting?.status).toBe('waiting');
+
+        await host.control.approve({ runId: started.runId, stepRunId: waiting!.id, verdict: 'pass' });
+        expect(store.workflowRunOf(started.runId)?.status).toBe('completed');
+    });
+
     it('推进时写回 updated_at（界面靠它判断「还在动」）', async () => {
         const { store, host } = makeHost();
         const taskId = seedTask(store);

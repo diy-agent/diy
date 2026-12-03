@@ -352,16 +352,20 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 if (latest.status === 'running') return;
                 if (latest.status === 'failed') return;
             }
-            // tail 全跑完 → 按用户口径「自动汇总再人审」停在人审，而不是直接 done
-            const paused = updateRun(run, {
-                status: 'paused',
-            });
+            /*
+             * tail 全跑完 → **完成**，不再「停在人审」（2026-12-03 用户报「审批同意后仍然没动静」）。
+             *
+             * 原来的逻辑：汇总节点跑完 → run 置 paused「等待人审」。可它自己就是那个人审节点 ——
+             * 人批完 pass、记录已是 completed，tick 又走回这里、再置一次 paused：状态永远出不去。
+             * 需要人审的节点靠 `stepRun.status = waiting` 表达（见 onStepReport），不需要 run 再停一次。
+             */
+            const done = updateRun(run, { status: 'completed' });
             deps.updateRoomData(run.roomId, {
-                status: paused.status,
-                cursor: paused.cursor,
-                round: paused.round,
+                status: done.status,
+                cursor: done.cursor,
+                round: done.round,
             });
-            await deps.saySystem(run.roomId, '汇总完成：等待人审（看完可继续 / 停止）。');
+            await deps.saySystem(run.roomId, '工作流完成：所有步骤都过了。');
             return;
         }
 
@@ -1038,6 +1042,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     `审批${input.verdict === 'pass' ? '通过' : '打回'}：${stepRun.unitId ?? ''} 的 ${stepRun.nodeId}${input.reason === undefined ? '' : `（${input.reason}）`}`,
                 );
             }
+            // 审批是人的**推进动作**：run 还停在 paused 的话先放回 running ——
+            // tick 开头对非 running 直接 return，否则批完之后什么都不发生（用户报「审批同意后没动静」）
+            const before = store.workflowRunOf(run.id);
+            if (before !== undefined && before.status !== 'running') updateRun(before, { status: 'running' });
             await tick(run.id);
         },
 
@@ -1080,6 +1088,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     run.roomId,
                     `审批${input.verdict === 'pass' ? '通过' : '打回'} ${String(waiting.length)} 项${input.reason === undefined ? '' : `（${input.reason}）`}`,
                 );
+            }
+            const beforeBatch = store.workflowRunOf(run.id);
+            if (beforeBatch !== undefined && beforeBatch.status !== 'running') {
+                updateRun(beforeBatch, { status: 'running' });
             }
             await tick(run.id);
             return waiting.length;
