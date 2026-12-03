@@ -236,6 +236,18 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     const forwardAbort = (): void => stall.abort();
     if (options.signal.aborted) stall.abort();
     else options.signal.addEventListener('abort', forwardAbort, { once: true });
+    /**
+     * **本次模型调用**有没有吐出过东西（文本 / 推理 / 工具调用）。
+     *
+     * 与 `stall` 一起带给 session：停摆重试的安全性只取决于「这次请求有没有产出」——
+     * 用整轮级的标记会把「第 1 步已经说过话」当成「第 2 步也不能重试」，于是多步轮次
+     * 一停摆就整轮作废。每次 `onLanguageModelCallStart` 清零。
+     *
+     * **必须声明在 watchdog 之前**：`onStall` 里读它，而 watchdog 在构造时就 `.start()`；
+     * 机器负载高时停摆可能在函数走到后面之前就触发 —— 那会撞 TDZ（
+     * `Cannot access 'emittedInCall' before initialization`，实测一轮对话直接崩进程）。
+     */
+    let emittedInCall = false;
     const watchdog = new StallWatchdog({
         ...(options.stallTimeouts ?? stallTimeoutsFromEnv()),
         ...(options.unboundedTools === undefined ? {} : { unboundedTools: options.unboundedTools }),
@@ -375,6 +387,13 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             llmSpan = startChildSpan(
                 'diy2.llm.request',
                 {
+                    // GenAI 约定：一次模型调用 = `chat` span；模型 / 厂商进标准键（AI 面板的模型筛选、
+                    // token 与成本聚合都靠它们，不靠 span 名猜）
+                    'gen_ai.operation.name': 'chat',
+                    ...(event.modelId === undefined ? {} : { 'gen_ai.request.model': event.modelId }),
+                    ...(event.provider === undefined
+                        ? {}
+                        : { 'gen_ai.provider.name': event.provider, 'gen_ai.system': event.provider }),
                     ...(event.provider === undefined ? {} : { 'diy2.llm.provider': event.provider }),
                     ...(event.modelId === undefined ? {} : { 'diy2.llm.model': event.modelId }),
                     'diy2.model.key': effectiveModelKeyOf(currentModelKey),
@@ -403,7 +422,13 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 toolCall.toolCallId,
                 startChildSpan(
                     `diy2.tool.${toolCall.toolName}`,
-                    { 'diy2.tool.name': toolCall.toolName },
+                    {
+                        // GenAI 约定：工具执行 = `execute_tool`，名字与 call id 进标准键
+                        'gen_ai.operation.name': 'execute_tool',
+                        'gen_ai.tool.name': toolCall.toolName,
+                        'gen_ai.tool.call.id': toolCall.toolCallId,
+                        'diy2.tool.name': toolCall.toolName,
+                    },
                     stepSpan,
                 ),
             );
@@ -433,12 +458,18 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (perf.timeToFirstOutputMs !== undefined) {
                 llmSpan.setAttribute('diy2.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
             }
-            if (event.finishReason !== undefined) llmSpan.setAttribute('diy2.llm.finish_reason', event.finishReason);
+            if (event.finishReason !== undefined) {
+                llmSpan.setAttribute('diy2.llm.finish_reason', event.finishReason);
+                llmSpan.setAttribute('gen_ai.response.finish_reasons', [event.finishReason]);
+            }
             if (event.usage?.inputTokens !== undefined) {
                 llmSpan.setAttribute('diy2.llm.input_tokens', event.usage.inputTokens);
+                // token 数进标准键：AI 面板的用量/成本列只认 `gen_ai.usage.*`
+                llmSpan.setAttribute('gen_ai.usage.input_tokens', event.usage.inputTokens);
             }
             if (event.usage?.outputTokens !== undefined) {
                 llmSpan.setAttribute('diy2.llm.output_tokens', event.usage.outputTokens);
+                llmSpan.setAttribute('gen_ai.usage.output_tokens', event.usage.outputTokens);
             }
             endChildSpan(llmSpan);
             llmSpan = undefined;
@@ -493,14 +524,6 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let lastStepUsage: LanguageModelUsage | undefined;
     /** 是否撞到步数上限（只在「还想继续调工具」时改写收尾原因，见循环后那段） */
     let hitStepCap = false;
-    /**
-     * **本次模型调用**有没有吐出过东西（文本 / 推理 / 工具调用）。
-     *
-     * 与 `stall` 一起带给 session：停摆重试的安全性只取决于「这次请求有没有产出」——
-     * 用整轮级的标记会把「第 1 步已经说过话」当成「第 2 步也不能重试」，于是多步轮次
-     * 一停摆就整轮作废。每次 `onLanguageModelCallStart` 清零。
-     */
-    let emittedInCall = false;
     /**
      * 调用链埋点（P2）：三个层级的 span，都挂在 turn 的 active context 下。
      *   · stepSpan：`diy2.step`，onStepStart 开、onStepFinish 关

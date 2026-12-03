@@ -61,11 +61,12 @@ export function toolTargetOf(tool: TimelinePart & { kind: 'tool' }): string | un
     return oneLine.length <= TOOL_TARGET_LIMIT ? oneLine : `${oneLine.slice(0, TOOL_TARGET_LIMIT - 1)}…`;
 }
 
-/** 一段正文 / 一组工具 / 一个提问 / 一次失败：气泡内部按「连续同类」压成的块 */
+/** 一段正文 / 一组工具 / 一个提问 / 一张压缩结论卡 / 一次失败：气泡内部按「连续同类」压成的块 */
 export type Run =
     | { kind: 'text'; text: string }
     | { kind: 'tool'; tools: (TimelinePart & { kind: 'tool' })[] }
     | { kind: 'ask'; part: TimelinePart & { kind: 'ask' } }
+    | { kind: 'compact'; part: TimelinePart & { kind: 'compact' } }
     | { kind: 'error'; message: string; facts?: ErrorFacts };
 
 /**
@@ -84,6 +85,10 @@ export function runsOf(parts: readonly TimelinePart[]): Run[] {
         const last = runs.at(-1);
         if (part.kind === 'ask') {
             runs.push({ kind: 'ask', part });
+            continue;
+        }
+        if (part.kind === 'compact') {
+            runs.push({ kind: 'compact', part });
             continue;
         }
         if (part.kind === 'error') {
@@ -125,6 +130,7 @@ export type DisplayBlock =
     | { kind: 'process'; runs: Run[] }
     | { kind: 'text'; text: string }
     | { kind: 'ask'; part: TimelinePart & { kind: 'ask' } }
+    | { kind: 'compact'; part: TimelinePart & { kind: 'compact' } }
     | { kind: 'error'; message: string; facts?: ErrorFacts };
 
 /** 把一个 text/tool 段切成「过程组 + 末尾答复」；不含工具时整段原样露出 */
@@ -157,13 +163,20 @@ export function displayOf(runs: readonly Run[]): DisplayBlock[] {
         segment = [];
     };
     for (const run of runs) {
-        if (run.kind === 'ask' || run.kind === 'error') {
-            // ask / error 是硬边界：先把已累积的过程段收口，再让它自己独立成块
+        if (run.kind === 'ask' || run.kind === 'error' || run.kind === 'compact') {
+            // ask / compact / error 是硬边界：先把已累积的过程段收口，再让它自己独立成块
+            // （压缩结论卡也要单独成块：它不是过程的一部分，而是这一轮的一个结论）
             flush();
             blocks.push(
                 run.kind === 'ask'
                     ? { kind: 'ask', part: run.part }
-                    : { kind: 'error', message: run.message, ...(run.facts === undefined ? {} : { facts: run.facts }) },
+                    : run.kind === 'compact'
+                      ? { kind: 'compact', part: run.part }
+                      : {
+                            kind: 'error',
+                            message: run.message,
+                            ...(run.facts === undefined ? {} : { facts: run.facts }),
+                        },
             );
             continue;
         }

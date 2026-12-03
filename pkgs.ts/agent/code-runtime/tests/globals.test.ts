@@ -26,11 +26,11 @@ describe('makeGlobals', () => {
         );
     });
 
-    it('给了 apiHelp 才多一个键，且是函数（懒生成）', () => {
-        const items: ApiHelpItem[] = [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary' }];
+    it('给了 apiHelp 才多一个键，且是函数（懒生成、返回渲染好的文本）', () => {
+        const items: ApiHelpItem[] = [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }];
         const g = makeGlobals({ api: {}, apiHelp: items });
         expect(typeof g['apiHelp']).toBe('function');
-        expect((g['apiHelp'] as () => readonly ApiHelpItem[])()).toEqual(items);
+        expect((g['apiHelp'] as () => string)()).toContain('bots.list({})');
     });
 
     it('sleep 受 signal 约束：abort 后 reject', async () => {
@@ -62,19 +62,19 @@ describe('makeGlobals', () => {
                     },
                 },
             },
-            apiHelp: [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary' }],
+            apiHelp: [{ path: 'diy2.bots.list', desc: '列 bot', mode: 'unary', sig: '{}' }],
         });
         const r = await runtime.run(
             [
                 'const help = apiHelp();',
                 'const bots = await api.bots.list({});',
                 'await sleep(1);',
-                'return { first: help[0].path, bots };',
+                'return { listsBots: help.includes("bots.list({})"), bots };',
             ].join('\n'),
             { timeoutMs: 1000, globals: g },
         );
         expect(r.outcome).toBe('ok');
-        expect(r.value).toEqual({ first: 'diy2.bots.list', bots: ['a', 'b'] });
+        expect(r.value).toEqual({ listsBots: true, bots: ['a', 'b'] });
         expect(calls).toEqual(['bots.list']);
     });
 
@@ -88,17 +88,42 @@ describe('makeGlobals', () => {
 });
 
 describe('formatApiHelp', () => {
-    it('按域分组：域名只写一次，叶子写短名', () => {
-        expect(
-            formatApiHelp([
-                { path: 'bots.list', desc: '列 bot', mode: 'unary' },
-                { path: 'bots.update', mode: 'unary' },
-            ]),
-        ).toBe('bots:\n  list — 列 bot\n  update');
+    const items: ApiHelpItem[] = [
+        { path: 'bots.list', desc: '列 bot', mode: 'unary', sig: '{}' },
+        { path: 'bots.update', mode: 'unary', sig: '{ id: string, name?: string }' },
+        { path: 'info', desc: '实例信息', mode: 'unary', sig: '{}' },
+    ];
+
+    it('按域分组：域名只写一次，叶子带签名', () => {
+        expect(formatApiHelp(items)).toBe('bots:\n  list({})  — 列 bot\n  update({ id: string, name?: string })\n  info({})  — 实例信息');
     });
 
-    it('没有域的条目（如 info）直接写原名', () => {
-        expect(formatApiHelp([{ path: 'info', desc: '实例信息', mode: 'unary' }])).toBe('  info — 实例信息');
+    it('传域只渲那个域；传方法渲详情（含字段说明）', () => {
+        expect(formatApiHelp(items, 'bots')).toBe('bots:\n  list({})  — 列 bot\n  update({ id: string, name?: string })');
+        expect(
+            formatApiHelp(
+                [
+                    {
+                        path: 'rooms.post',
+                        desc: '以指定 bot 身份发一条',
+                        mode: 'unary',
+                        sig: '{ id: string, author: string }',
+                        ret: 'any（无约束）',
+                        params: [
+                            { name: 'id', type: 'string', required: true, desc: '房间 id' },
+                            { name: 'author', type: 'string', required: true, desc: '' },
+                        ],
+                    },
+                ],
+                'rooms.post',
+            ),
+        ).toBe('rooms.post({ id: string, author: string })\n  以指定 bot 身份发一条\n  参数:\n    id      string  房间 id\n    author  string\n  返回: any（无约束）');
+    });
+
+    it('选择器匹配不到时给出可用域，不静默返回空', () => {
+        const text = formatApiHelp(items, 'nope');
+        expect(text).toContain('没有 nope');
+        expect(text).toContain('bots');
     });
 
     it('空清单给一句明确的话（不是空字符串）', () => {

@@ -8,7 +8,6 @@ import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, RunOptions } from '../src/agent';
-import type { CompactionResult, Compactor } from '../src/compaction';
 import { openStore } from '../src/db';
 import type { Item, Room } from '../src/types';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
@@ -546,59 +545,124 @@ describe('RoomActor', () => {
         expect(JSON.stringify(h.room.contextOf(BOT_B.id) ?? [])).toContain('[diy 的结论]');
     });
 
-    describe('手动压缩（房间级）', () => {
-        /** 挂起直到被 abort：模拟那次要好几秒的 LLM 摘要 */
-        const hanging = (): Compactor => ({
-            name: 'test-hang',
-            compact: ({ signal }) =>
-                new Promise<CompactionResult | null>((_resolve, reject) => {
-                    signal?.addEventListener('abort', () => reject(new Error('aborted')));
-                }),
-        });
-
-        it('同一成员不许并发压两次；取消能 rescue 它，取消后不再残留', async () => {
-            const h = makeRoom({ compactor: hanging() });
-            const first = h.room.compact(BOT_A.id, { compactId: 'c1' });
-            await waitFor(() => h.room.compactingIds().includes('c1'));
-
-            // 并发会拿同一份旧上下文算边界，后完成的把前一次结果盖回去
-            await expect(h.room.compact(BOT_A.id)).rejects.toThrow('正在压缩');
-
-            expect(h.room.cancelCompact('c1')).toBe(true);
-            const { event } = await first;
-            // 取消 = 这次不压（不是「按新边界压了、只是没摘要」）
-            expect(event).toBeNull();
-            // 已结束 / 没这个 id：手点慢了，不是错误
-            expect(h.room.cancelCompact('c1')).toBe(false);
-            expect(h.room.cancelCompact('nope')).toBe(false);
-
-            const states = h.events.filter((entry) => entry.kind === 'compact').map((entry) => entry.compact.state);
-            expect(states).toEqual(['running', 'cancelled']);
-            // 表里不能残留：否则这个成员从此永远「正在压缩」
-            expect(h.room.compactingIds()).toEqual([]);
-        });
-
-        it('取消之后能再压（不残留 = 还能重试）', async () => {
-            let calls = 0;
-            const compactor: Compactor = {
-                name: 'test-hang-once',
-                compact: ({ signal }) => {
-                    calls += 1;
-                    if (calls > 1) return null;
-                    return new Promise<CompactionResult | null>((_resolve, reject) => {
-                        signal?.addEventListener('abort', () => reject(new Error('aborted')));
-                    });
+    describe('压缩受理（点「压缩」只发消息）', () => {
+        it('落一条 compact-request + 叫醒 bot，不走手动压缩路径', async () => {
+            /** force = 手动/工具执行路径；轮首的自动水位压不归受理管（那条保持原样） */
+            const manualForces: boolean[] = [];
+            const h = makeRoom({
+                compactor: {
+                    name: 'test-count',
+                    compact: (input) => {
+                        if (input.force === true) manualForces.push(true);
+                        return null;
+                    },
                 },
-            };
-            const h = makeRoom({ compactor });
-            const first = h.room.compact(BOT_A.id, { compactId: 'c1' });
-            await waitFor(() => h.room.compactingIds().includes('c1'));
-            h.room.cancelCompact('c1');
-            expect((await first).event).toBeNull();
+            });
 
-            const again = await h.room.compact(BOT_A.id);
-            expect(again.event).toBeNull();
-            expect(calls).toBe(2);
+            const { requestId } = await h.room.compact(BOT_A.id, { keepTurns: 3 });
+            expect(requestId).not.toBe('');
+
+            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            expect(notice).toBeDefined();
+            if (notice === undefined || notice.type !== 'notice') return;
+            // 指令原文就是正文：要开始压缩了 + 给 bot 的步骤 + 面板上的 keepTurns
+            expect(notice.data.text).toContain('要开始压缩了');
+            expect(notice.data.text).toContain('compress');
+            expect(notice.data.text).toContain('keepTurns = 3');
+            expect(notice.data.compact?.kind).toBe('request');
+            // 定向给它自己：只有它读得到这条指令
+            expect(notice.scope).toBe('self');
+
+            // 受理本身不压缩：force 手动路径一次都不许走（压缩在 bot 后面那一轮里由工具做）
+            expect(manualForces).toEqual([]);
+            // 与 job-done 同一条投递路：bot 被叫醒、指令进了它的上下文
+            await waitFor(() => h.runs.length > 0);
+            await waitFor(() => JSON.stringify(h.room.contextOf(BOT_A.id) ?? []).includes('要开始压缩了'));
+            // 被叫醒的那一轮里也没有人走「force 手动压」—— 那条路只属于 compress 工具
+            expect(manualForces).toEqual([]);
+        });
+
+        it('summarize=false：先压（卡立即落）再发自查指令，不用原历史再跑一次请求', async () => {
+            const h = makeRoom();
+            // 先造几轮历史，让折叠真能发生
+            await h.room.say({ text: '第零轮', author: HUMAN });
+            await h.room.say({ text: '第一轮', author: HUMAN });
+            await h.room.say({ text: '第二轮', author: HUMAN });
+
+            await h.room.compact(BOT_A.id, { keepTurns: 1, summarize: false });
+
+            // 时序：结论卡（折叠已生效）先落，自查指令后落
+            const items = h.items();
+            const result = items.find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
+            const notice = items.find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            expect(result).toBeDefined();
+            expect(notice).toBeDefined();
+            if (
+                result === undefined ||
+                result.type !== 'notice' ||
+                notice === undefined ||
+                notice.type !== 'notice'
+            )
+                return;
+            expect(result.seq).toBeLessThan(notice.seq);
+            expect(result.data.compact?.kind).toBe('result');
+            if (result.data.compact?.kind !== 'result') return;
+            expect(result.data.compact.dropped).toBeGreaterThan(0);
+            // 指令是「已压缩 + 去自查」，不再要求写摘要/调工具
+            expect(notice.data.text).toContain('压缩已完成');
+            expect(notice.data.text).toContain('不要调用 compress 工具');
+            // 摘要模板的精华（七个维度）原样搬进自查清单，获取方式改为「去查」
+            expect(notice.data.text).toContain('七个维度');
+            expect(notice.data.text).toContain('- 目标');
+            expect(notice.data.text).toContain('- 已定决策');
+            expect(notice.data.text).toContain('原样保留');
+            expect(notice.data.compact?.summarize).toBe(false);
+            // bot 仍被叫醒（自查那一轮）
+            await waitFor(() => h.runs.length > 0);
+            // 开的时候不带这个标记（老行为不变）
+            const h2 = makeRoom();
+            await h2.room.compact(BOT_A.id, { keepTurns: 2 });
+            const on = h2.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            if (on === undefined || on.type !== 'notice') return;
+            expect(on.data.text).toContain('检查点');
+            expect(on.data.compact?.summarize).toBeUndefined();
+            // 摘要开：受理时不落结果卡（折叠要等 bot 写摘要后由工具做）
+            expect(
+                h2.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-result'),
+            ).toBe(false);
+        });
+
+        it('summarize=false 且没东西可压：只落一条「没有可压缩的内容」，不叫醒', async () => {
+            const h = makeRoom();
+
+            await h.room.compact(BOT_A.id, { keepTurns: 5, summarize: false });
+
+            const none = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-none');
+            expect(none).toBeDefined();
+            expect(h.runs).toEqual([]);
+        });
+
+        it('compactEstimate：只读，保留轮数影响 fold/retained 拆法', async () => {
+            const h = makeRoom();
+            await h.room.say({ text: '一句话', author: HUMAN });
+
+            const estimate = h.room.compactEstimate(BOT_A.id, { keepTurns: 2 });
+
+            expect(estimate.tokens).toBeGreaterThan(0);
+            expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);
+            expect(estimate.foldTokens).toBe(Math.max(0, estimate.tokens - estimate.retainedTokens));
+            // 摘要开：下个请求 = 保留 + 摘要（没既有摘要 → 草稿量）
+            expect(estimate.nextTokens).toBe(estimate.retainedTokens + estimate.summaryTokens);
+            expect(estimate.summaryTokens).toBeGreaterThan(0);
+            // 摘要关：摘要 0、下个请求 = 保留区
+            const off = h.room.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: false });
+            expect(off.summaryTokens).toBe(0);
+            expect(off.nextTokens).toBe(off.retainedTokens);
+        });
+
+        it('bot 不在房间 ⇒ 抛（RPC 侧转成 error 广播）', async () => {
+            const h = makeRoom();
+            await expect(h.room.compact('bot:gone')).rejects.toThrow('bot not in room');
         });
     });
 });

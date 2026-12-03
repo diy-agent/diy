@@ -60,6 +60,22 @@ describe('displayOf —— 过程折叠 + 答复露出', () => {
         expect(blocks.map((b) => b.kind)).toEqual(['process', 'ask', 'process']);
     });
 
+    it('压缩结论卡独立成块、且切断过程段（它是结论，不是过程的一步）', () => {
+        const compact: TimelinePart = {
+            kind: 'compact',
+            compact: {
+                kind: 'result',
+                dropped: 1,
+                before: { entries: 3, chars: 100 },
+                after: { entries: 2, chars: 80 },
+                keepTurns: 2,
+                at: 0,
+            },
+        };
+        const blocks = displayOf(runsOf([text('读历史'), tool('compress'), compact, text('压完了')]));
+        expect(blocks.map((b) => b.kind)).toEqual(['process', 'compact', 'text']);
+    });
+
     it('error 独立成块、停在原位', () => {
         const blocks = displayOf(runsOf([tool('bash'), err('失败原因'), text('换条路')]));
         expect(blocks.map((b) => b.kind)).toEqual(['process', 'error', 'text']);

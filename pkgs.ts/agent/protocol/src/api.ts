@@ -77,29 +77,33 @@ export const roomsApi = RpcSchema.group({
          * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
          */
         post: RpcSchema.unary({
-            input: { id: Id, text: z.string().min(1), author: Id },
+            input: {
+                id: Id.describe('房间 id'),
+                text: z.string().min(1).describe('消息正文（纯文本，不可空）'),
+                author: Id.describe('以哪个 bot 身份发 —— 跨 bot 通信必填，不会默认成人说的'),
+            },
             output: Any,
         }),
         create: RpcSchema.unary({
             input: {
-                name: z.string().min(1),
-                type: z.enum(['project', 'task']).optional(),
-                modelKey: z.string().min(1).optional(),
-                data: Data.optional(),
+                name: z.string().min(1).describe('房间名'),
+                type: z.enum(['project', 'task']).optional().describe('project / task（缺省 project）'),
+                modelKey: z.string().min(1).optional().describe('这个房间用的模型（缺省继承角色配置）'),
+                data: Data.optional().describe('房间数据（任务房间放 title / body / dir）'),
             },
             output: Any,
         }),
         update: RpcSchema.unary({
             input: {
-                id: Id,
-                name: z.string().optional(),
-                modelKey: z.string().min(1).optional(),
-                data: Data.optional(),
+                id: Id.describe('房间 id'),
+                name: z.string().optional().describe('新房间名'),
+                modelKey: z.string().min(1).optional().describe('换模型'),
+                data: Data.optional().describe('要写的 data（与现有键合并；任务的 title / body 走这里）'),
             },
             output: Any,
         }),
         /** 返回 { id, deleted: string[] }（项目连带任务） */
-        remove: RpcSchema.unary({ input: { id: Id }, output: Any }),
+        remove: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         // 「把已有 bot 拉进房间」没了：成员 = 类型角色表（2026-11-24 裁）。
         // 要往某类房间里加人 ⇒ 去角色页给那个类型建一个角色，该类所有房间同时生效。
         /**
@@ -111,7 +115,15 @@ export const roomsApi = RpcSchema.group({
          * `seq` 留成可选是故意的：UI 表达的是“我在看这个房间”，它没有理由知道全局 seq。
          */
         markRead: RpcSchema.unary({
-            input: { id: Id, seq: z.number().int().nonnegative().optional() },
+            input: {
+                id: Id.describe('房间 id'),
+                seq: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional()
+                    .describe('看到第几条 seq（缺省 = 这个房间当前最后一条）'),
+            },
             output: Any,
         }),
     },
@@ -135,45 +147,50 @@ export const botProfilesApi = RpcSchema.group({
         rows: RpcSchema.unary({ input: {}, output: Any }),
         /** 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过） */
         retry: RpcSchema.unary({
-            input: { targets: z.array(z.object({ roomId: Id, botId: Id })).min(1) },
+            input: {
+                targets: z
+                    .array(z.object({ roomId: Id, botId: Id }))
+                    .min(1)
+                    .describe('要「继续」的 (房间, bot) 列表；已在跑的跳过'),
+            },
             output: Any,
         }),
         create: RpcSchema.unary({
             input: {
-                type: z.string().min(1),
-                name: z.string().min(1),
-                color: z.string().min(1).optional(),
-                instructions: z.string().optional(),
-                modelKey: z.string().nullable().optional(),
-                reasoningEffort: z.string().nullable().optional(),
-                primary: z.boolean().optional(),
+                type: z.string().min(1).describe('角色类型（= 哪类房间里的席位）'),
+                name: z.string().min(1).describe('角色名'),
+                color: z.string().min(1).optional().describe('颜色'),
+                instructions: z.string().optional().describe('人格 / 系统提示词'),
+                modelKey: z.string().nullable().optional().describe('模型（null = 继承类型默认）'),
+                reasoningEffort: z.string().nullable().optional().describe('推理强度（null = 继承）'),
+                primary: z.boolean().optional().describe('是否主应答席'),
             },
             output: Any,
         }),
         /** 改角色；`type` 不改（改类型 = 换一套房间，等于新建一个再删掉旧的） */
         update: RpcSchema.unary({
             input: {
-                id: Id,
-                name: z.string().min(1).optional(),
-                color: z.string().min(1).optional(),
-                instructions: z.string().optional(),
-                modelKey: z.string().nullable().optional(),
-                reasoningEffort: z.string().nullable().optional(),
-                primary: z.boolean().optional(),
+                id: Id.describe('角色 id'),
+                name: z.string().min(1).optional().describe('角色名'),
+                color: z.string().min(1).optional().describe('颜色'),
+                instructions: z.string().optional().describe('人格 / 系统提示词'),
+                modelKey: z.string().nullable().optional().describe('模型（null = 清掉 override，继承类型默认）'),
+                reasoningEffort: z.string().nullable().optional().describe('推理强度（null = 继承）'),
+                primary: z.boolean().optional().describe('是否主应答席'),
             },
             output: Any,
         }),
         /** 删角色；某类型最后一个角色不许删（否则那类房间没人应答） */
-        remove: RpcSchema.unary({ input: { id: Id }, output: Any }),
+        remove: RpcSchema.unary({ input: { id: Id.describe('角色 id') }, output: Any }),
         /** 类型默认配置（2026-11-26）：几百个 bot 共享一套 model / effort，bot 只存 override */
         config: RpcSchema.group({
             children: {
                 list: RpcSchema.unary({ input: {}, output: Any }),
                 set: RpcSchema.unary({
                     input: {
-                        type: z.string().min(1),
-                        modelKey: z.string().nullable().optional(),
-                        reasoningEffort: z.string().nullable().optional(),
+                        type: z.string().min(1).describe('角色类型'),
+                        modelKey: z.string().nullable().optional().describe('类型默认模型（null = 清空）'),
+                        reasoningEffort: z.string().nullable().optional().describe('类型默认推理强度（null = 清空）'),
                     },
                     output: Any,
                 }),
@@ -190,7 +207,13 @@ export const chatApi = RpcSchema.group({
          * `limit`：只要最近多少条（缺省由服务端定，见 `HISTORY_LIMIT`）；`0` / 负数 = 全量 ——
          * 老客户端不传就是服务端缺省，所以这是**向后兼容**的加法（2026-11-26）。
          */
-        history: RpcSchema.unary({ input: { id: Id, limit: z.number().int().optional() }, output: Any }),
+        history: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                limit: z.number().int().optional().describe('只要最近多少条（缺省 = 服务端常量；0 / 负数 = 全量）'),
+            },
+            output: Any,
+        }),
         /**
          * 等房间出现新条目（长轮询）。
          *
@@ -200,16 +223,22 @@ export const chatApi = RpcSchema.group({
          */
         wait: RpcSchema.unary({
             input: {
-                id: Id,
+                id: Id.describe('房间 id'),
                 /** 只要 seq 大于它的条目；缺省 0 = 从第一条起（调用方通常传上一轮的 `seq`） */
-                sinceSeq: z.number().int().min(0).optional(),
+                sinceSeq: z.number().int().min(0).optional().describe('只要 seq 大于它的条目（缺省 0 = 从第一条起）'),
                 /**
                  * 最多等多久（毫秒）；缺省 10s，封顶 120s（再长就该转后台作业）。
                  *
                  * 缺省值要**明显小于** `run_code` 的 30s 预算：两者叠着用时（代码里 `await` 它），
                  * 等得比外层预算长就变成「一用就撞超时」—— 而且 `vm` 杀不掉 await 之后的等待。
                  */
-                timeoutMs: z.number().int().min(0).max(120_000).optional(),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(120_000)
+                    .optional()
+                    .describe('最多等多久（毫秒，缺省 10s，封顶 120s；等到没动静返回 timedOut 但不算错）'),
             },
             output: Any,
         }),
@@ -220,55 +249,104 @@ export const chatApi = RpcSchema.group({
          * 这条判据在服务端（handler）和后端 room.say 两处都验：zod 只能看到「空串」，
          * 看不出「有没有附件能顶上」。
          */
-        chat: RpcSchema.unary({ input: { id: Id, text: z.string(), attachments: Attachments }, output: Any }),
-        cancel: RpcSchema.unary({
-            input: { id: Id, botId: z.string().optional() },
+        chat: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                text: z.string().describe('消息正文（可空，仅当带附件）'),
+                attachments: Attachments.describe('附件 ref 数组（最多 8 个；先用 attachment.put 拿到 ref）'),
+            },
             output: Any,
         }),
-        sessions: RpcSchema.unary({ input: { id: Id }, output: Any }),
+        cancel: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                botId: z.string().optional().describe('中止哪个 bot 的轮次（缺省 = 这个房间的主应答席）'),
+            },
+            output: Any,
+        }),
+        sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
-         * 手动压缩；`keepTurns` = 面板上的「保留最近几轮」（缺省 = 全局常量）。
+         * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
          *
-         * 没有 `maxChars`：压缩上限是全局常量，不由一次手工操作去动它
-         * （2026-11-25 对齐 diy1 的 keepRounds —— 用户能调的只有「留多少轮」）。
+         * 房间落一条「要开始压缩了」的普通消息（含给 bot 的指令原文 + keepTurns），
+         * 按 job 同一条投递路把 bot 叫醒；压缩本身是 bot 接下来那一轮里调 compress
+         * 工具完成的（摘要它自己写）。`keepTurns` = 面板上的「保留最近几轮」。
          */
         compact: RpcSchema.unary({
             input: {
-                id: Id,
-                botId: Id,
-                keepTurns: z.number().int().min(0).optional(),
+                id: Id.describe('房间 id'),
+                botId: Id.describe('压哪个 bot 的会话'),
+                keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
+                summarize: z
+                    .boolean()
+                    .optional()
+                    .describe('是否生成摘要（缺省 true）；false = 只折叠，省掉总结那次 LLM 调用'),
             },
             output: Any,
         }),
         /**
-         * 撤掉一次正在跑的压缩（摘要那个 LLM 调用挂 AbortSignal）。
+         * 压缩成本预估（只读，不产生任何副作用）：面板在点压缩前显示「这次大概花多少」。
          *
-         * compactId 来自 `compact` 的返回或 `compact` 事件。已经跑完 / 没这个 id →
-         * `{ ok: false }` 而不报错：手点慢一点不该变成一条错误提示。
+         * 返回 `CompactEstimate`：折叠区 / 保留区的 tokens 与两笔摘要成本（命中缓存 / 全价），
+         * 外加「下个请求 ≈ 保留区 + 摘要」。口径与真压缩同源（同一份估算 + 同一份价目）。
          */
-        cancelCompact: RpcSchema.unary({ input: { id: Id, compactId: Id }, output: Any }),
+        compactEstimate: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                botId: Id.describe('压哪个 bot 的会话'),
+                keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
+                summarize: z.boolean().optional().describe('是否生成摘要（缺省 true）'),
+            },
+            output: Any,
+        }),
     },
 });
 
 export const asksApi = RpcSchema.group({
     children: {
-        list: RpcSchema.unary({ input: { id: Id }, output: Any }),
-        answer: RpcSchema.unary({ input: { id: Id, askId: Id, answer: Any }, output: Any }),
-        cancel: RpcSchema.unary({ input: { id: Id, askId: Id }, output: Any }),
+        list: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
+        answer: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                askId: Id.describe('提问 id（asks.list 里拿）'),
+                answer: Any.describe('答案（选项值 / 表单字段值）'),
+            },
+            output: Any,
+        }),
+        cancel: RpcSchema.unary({
+            input: { id: Id.describe('房间 id'), askId: Id.describe('要撤的提问 id') },
+            output: Any,
+        }),
     },
 });
 
 export const draftsApi = RpcSchema.group({
     children: {
-        list: RpcSchema.unary({ input: { owner: Id }, output: Any }),
-        put: RpcSchema.unary({ input: { owner: Id, field: Id, value: Any }, output: Any }),
-        remove: RpcSchema.unary({ input: { owner: Id, field: Id }, output: Any }),
+        list: RpcSchema.unary({ input: { owner: Id.describe('草稿归属（通常是房间 id）') }, output: Any }),
+        put: RpcSchema.unary({
+            input: {
+                owner: Id.describe('草稿归属（通常是房间 id）'),
+                field: Id.describe('哪个输入框（如 chat）'),
+                value: Any.describe('输入框内容'),
+            },
+            output: Any,
+        }),
+        remove: RpcSchema.unary({
+            input: { owner: Id.describe('草稿归属'), field: Id.describe('哪个输入框') },
+            output: Any,
+        }),
     },
 });
 
 export const journalApi = RpcSchema.group({
     children: {
-        list: RpcSchema.unary({ input: { id: Id, limit: z.number().int().positive().optional() }, output: Any }),
+        list: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                limit: z.number().int().positive().optional().describe('只取最近多少条'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -328,14 +406,17 @@ export const workflowApi = RpcSchema.group({
  */
 export const unitsApi = RpcSchema.group({
     children: {
-        list: RpcSchema.unary({ input: { id: Id }, output: Any }),
+        list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 一条需求的全貌：需求本身 + 它的步骤 + 挂在它上面的决策与其它日志。
          *
          * 为什么单开一个方法而不是 list 一次给全：步骤与决策只在**点开某条需求**时要，
          * 「目标」页首屏只需要需求层（12 个任务 125 条，一次全给等于每 5 秒轮询几百条详情）。
          */
-        get: RpcSchema.unary({ input: { id: Id, unit: Id }, output: Any }),
+        get: RpcSchema.unary({
+            input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
+            output: Any,
+        }),
         /**
          * 这条需求**在库里长什么样**（真源，不加工）：`task_units` 的行 + 它的步骤行 + 挂它的日志。
          *
@@ -343,7 +424,10 @@ export const unitsApi = RpcSchema.group({
          * json？」—— 详情面板是给人看的投影，投影和真源之间必须有一条能当场核对的通道，
          * 否则「界面上少了什么」永远只能靠猜。
          */
-        raw: RpcSchema.unary({ input: { id: Id, unit: Id }, output: Any }),
+        raw: RpcSchema.unary({
+            input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
+            output: Any,
+        }),
         /**
          * 模型实际读到的那段文本（`units` 节的 YAML）。
          *
@@ -351,7 +435,7 @@ export const unitsApi = RpcSchema.group({
          * 文本由 `unitsContextValue()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
          * 所以这里显示的不是「另一种表达」，就是原文。
          */
-        text: RpcSchema.unary({ input: { id: Id }, output: Any }),
+        text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
          *
@@ -359,15 +443,31 @@ export const unitsApi = RpcSchema.group({
          * 实测人反复问「链接呢」就是因为它们只活在聊天流水里。`unit` 给了就只要挂在它名下的
          * 加房间级的（整个任务共用的那些）。
          */
-        artifacts: RpcSchema.unary({ input: { id: Id, unit: z.string().optional() }, output: Any }),
+        artifacts: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: z.string().optional().describe('只看挂在某条需求下的（不给 = 全房间的）'),
+            },
+            output: Any,
+        }),
     },
 });
 
 export const linksApi = RpcSchema.group({
     children: {
-        list: RpcSchema.unary({ input: { id: Id }, output: Any }),
-        add: RpcSchema.unary({ input: { id: Id, to: Id, kind: z.string().optional() }, output: Any }),
-        remove: RpcSchema.unary({ input: { id: Id, to: Id, kind: Id }, output: Any }),
+        list: RpcSchema.unary({ input: { id: Id.describe('记录 id') }, output: Any }),
+        add: RpcSchema.unary({
+            input: {
+                id: Id.describe('源记录 id'),
+                to: Id.describe('目标记录 id'),
+                kind: z.string().optional().describe('引用类型（如 artifact / doc）'),
+            },
+            output: Any,
+        }),
+        remove: RpcSchema.unary({
+            input: { id: Id.describe('源记录 id'), to: Id.describe('目标记录 id'), kind: Id.describe('引用类型') },
+            output: Any,
+        }),
     },
 });
 
@@ -402,9 +502,9 @@ export const usageApi = RpcSchema.group({
     children: {
         summary: RpcSchema.unary({
             input: {
-                from: z.number().int().nonnegative().optional(),
-                to: z.number().int().nonnegative().optional(),
-                groupBy: z.enum(['day', 'model', 'room', 'bot']).default('day'),
+                from: z.number().int().nonnegative().optional().describe('起始时间戳（毫秒，含）'),
+                to: z.number().int().nonnegative().optional().describe('结束时间戳（毫秒，含）'),
+                groupBy: z.enum(['day', 'model', 'room', 'bot']).default('day').describe('按什么维度聚合'),
             },
             output: Any,
         }),
@@ -427,42 +527,57 @@ export const modelsApi = RpcSchema.group({
         // 界面不必自己拼第二份状态，也就不会出现「服务端改了、界面还是老的」。
         saveProvider: RpcSchema.unary({
             input: {
-                providerId: Id,
-                kind: z.enum(['std', 'custom']).optional(),
+                providerId: Id.describe('provider 路由名'),
+                kind: z.enum(['std', 'custom']).optional().describe('std / custom（缺省按现有段）'),
                 /** 只对 custom 有效（std 的 spec 来自目录快照，不走手填） */
                 spec: z
                     .object({ id: z.string().optional(), npm: z.string().optional(), api: z.string().optional() })
-                    .optional(),
-                models: z.record(z.string(), ModelPatchInput).optional(),
+                    .optional()
+                    .describe('自定义 provider 的端点定义（只对 custom 有效）'),
+                models: z
+                    .record(z.string(), ModelPatchInput)
+                    .optional()
+                    .describe('模型覆盖（key = 模型 id，值 = 改名 / 上下文 / 价格）'),
                 /** `null` = 删掉这个键；空数组也当删（空白名单 = 全关，没人想要这个） */
                 filter: z
                     .object({
                         include: z.array(z.string()).nullable().optional(),
                         exclude: z.array(z.string()).nullable().optional(),
                     })
-                    .optional(),
+                    .optional()
+                    .describe('模型白 / 黑名单（null = 删掉这个键）'),
             },
             output: Any,
         }),
-        removeProvider: RpcSchema.unary({ input: { providerId: Id }, output: Any }),
+        removeProvider: RpcSchema.unary({ input: { providerId: Id.describe('要删的 provider 路由名') }, output: Any }),
         /** `value` 是唯一会流进来的 key；回包只有 `chars` */
         saveAccount: RpcSchema.unary({
             input: {
-                providerId: Id,
-                name: z.string().min(1),
-                value: z.string().min(1),
+                providerId: Id.describe('provider 路由名'),
+                name: z.string().min(1).describe('账号名（给人看的）'),
+                value: z.string().min(1).describe('API key（永不回传给客户端）'),
                 /** 配置里还没有这家时先建段（界面的「连接」） */
-                kind: z.enum(['std', 'custom']).optional(),
+                kind: z.enum(['std', 'custom']).optional().describe('配置里还没这家时先建段'),
             },
             output: Any,
         }),
         renameAccount: RpcSchema.unary({
-            input: { providerId: Id, from: z.string().min(1), to: z.string().min(1) },
+            input: {
+                providerId: Id.describe('provider 路由名'),
+                from: z.string().min(1).describe('现账号名'),
+                to: z.string().min(1).describe('新账号名'),
+            },
             output: Any,
         }),
-        removeAccount: RpcSchema.unary({ input: { providerId: Id, name: z.string().min(1) }, output: Any }),
+        removeAccount: RpcSchema.unary({
+            input: { providerId: Id.describe('provider 路由名'), name: z.string().min(1).describe('要删的账号名') },
+            output: Any,
+        }),
         /** `null` = 清掉 `defaultModel`（回落到「没设」，界面不猜一个） */
-        saveDefaultModel: RpcSchema.unary({ input: { modelKey: z.string().nullable() }, output: Any }),
+        saveDefaultModel: RpcSchema.unary({
+            input: { modelKey: z.string().nullable().describe('默认模型 key（null = 清掉，回落「没设」）') },
+            output: Any,
+        }),
     },
 });
 
@@ -478,14 +593,20 @@ export const jobsApi = RpcSchema.group({
         /** 全部 run（活着的在前），带时长 / 命令 / 归属 */
         list: RpcSchema.unary({ input: {}, output: Any }),
         /** 按进程组停止（只有运行中的才可停；返回是否真的发了信号） */
-        kill: RpcSchema.unary({ input: { id: Id }, output: Any }),
+        kill: RpcSchema.unary({ input: { id: Id.describe('作业 run id') }, output: Any }),
         /**
          * 一条 run 的输出尾巴（与 `job output` 同一个 `tailOf`）。
          *
          * 界面「明细」里的那段输出用：列表行只够写「跑了多久、退出码几」，
          * 「它到底说了什么」必须能翻 —— 否则出事时人还得回头求 agent 去调工具。
          */
-        tail: RpcSchema.unary({ input: { id: Id, lines: z.number().int().positive().optional() }, output: Any }),
+        tail: RpcSchema.unary({
+            input: {
+                id: Id.describe('作业 run id'),
+                lines: z.number().int().positive().optional().describe('取多少行尾巴（缺省 40）'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -506,9 +627,9 @@ export const attachmentApi = RpcSchema.group({
         put: RpcSchema.unary({
             input: {
                 /** 原名（下载来的文件用得上；剪贴板图没有） */
-                name: z.string().optional(),
+                name: z.string().optional().describe('文件名（如 log.txt）'),
                 /** 调用方声明的 mime（服务端以魔数为准，这里只是兜底） */
-                mime: z.string().optional(),
+                mime: z.string().optional().describe('MIME 类型（服务端以魔数为准，这里只是兜底）'),
                 /**
                  * base64 内容。**上限 12 MB 的 base64**（≈ 9 MB 原图）：
                  * 再大就该走 `adopt`（引用路径）而不是塞进一次 RPC。
@@ -516,13 +637,17 @@ export const attachmentApi = RpcSchema.group({
                 base64: z
                     .string()
                     .min(1)
-                    .max(12 * 1024 * 1024),
-                source: z.enum(['paste', 'drop', 'pick', 'tool']).optional(),
+                    .max(12 * 1024 * 1024)
+                    .describe('文件内容（base64；上限 12 MB，更大的走 path 引用）'),
+                source: z.enum(['paste', 'drop', 'pick', 'tool']).optional().describe('来源标记（缺省 tool）'),
             },
             output: Any,
         }),
         /** 按 ref 取回内容（界面显示缩略图 / 原图）：返回 base64 + mime */
-        get: RpcSchema.unary({ input: { ref: AttachmentRefInput }, output: Any }),
+        get: RpcSchema.unary({
+            input: { ref: AttachmentRefInput.describe('附件 ref（attachment.put 的返回值原样传回）') },
+            output: Any,
+        }),
     },
 });
 
@@ -542,7 +667,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'rooms.create': '新建项目或任务房间；任务房间的 data 里放 title / body / dir',
     'rooms.update': '改房间名、换模型、写 data（任务 body 也走这里）',
     'rooms.remove': '删房间；删项目会连带它的任务，返回 deleted 列表',
-    'rooms.addMember': '把已有 bot 拉进这个房间（借用别处的 bot）',
     'rooms.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
     // —— 角色（原 bot）——
     'botProfiles.list': '所有角色：名字 / 颜色 / 人格 / 模型 / 归哪类房间',
@@ -551,14 +675,16 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'botProfiles.update': '改角色的名字 / 颜色 / 人格 / 模型 / 默认应答',
     'botProfiles.remove': '删角色（每类至少留一个）',
     'botProfiles.retry': '给选中的 (房间, bot) 各发一条「继续」；已在跑的跳过',
+    'botProfiles.config.list': '每类角色共享的默认配置（模型 / 推理强度）',
+    'botProfiles.config.set': '改某类角色的默认模型 / 推理强度（null = 清掉，回落没设）',
     // —— 对话 ——
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
     'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
     'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
-    'chat.compact': '手动压缩这个房间的会话；keepTurns 控保留几轮',
-    'chat.cancelCompact': '取消正在进行的压缩',
+    'chat.compact': '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
+    'chat.compactEstimate': '压缩成本预估：两笔摘要成本（有缓存/无缓存）+ 下个请求规模',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
     'asks.answer': '回答问题（选项 / 表单值）',
@@ -573,6 +699,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 账本 ——
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'units.list': '任务账本树（哪些做完、哪些现在能做）',
+    'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
+    'units.raw': '这条需求在库里长什么样（真源，不加工）',
     'units.text': '账本的纯文本渲染（进提示词用）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
@@ -585,6 +713,13 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'jobs.kill': '停掉某个作业（整组）',
     // —— 其它 ——
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
+    'models.config': '配置页整页快照（含目录里还没接的 provider）',
+    'models.saveProvider': '写 provider 段（端点 / 模型覆盖 / 白名单），回整页快照',
+    'models.removeProvider': '删一个 provider 段，回整页快照',
+    'models.saveAccount': '写一个账号的 key（value 只进不出），回整页快照',
+    'models.renameAccount': '改账号名，回整页快照',
+    'models.removeAccount': '删一个账号，回整页快照',
+    'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     info: '这个实例是谁：端口 / 数据根 / 版本',

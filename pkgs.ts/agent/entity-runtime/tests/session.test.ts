@@ -489,7 +489,7 @@ describe('BotSession', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
-    it('手动压缩会广播进度：running 先到、done 带结果', async () => {
+    it('手动压缩只留账本事件（compact），不再广播进度（状态机已拆）', async () => {
         const compactor = createSummaryCompactor({
             modelKey: () => 'm',
             sessionId: 'bot:test',
@@ -499,17 +499,58 @@ describe('BotSession', () => {
 
         const event = await h.session.forceCompact({ keepTurns: 1 });
 
-        const progress = h.events.flatMap((entry) => (entry.type === 'compact.progress' ? [entry.compact] : []));
-        // UI 靠这条做「摘要中…」：必须**先**有 running（await LLM 之前），再有终态
-        expect(progress.map((entry) => entry.state)).toEqual(['running', 'done']);
-        expect(progress[0]?.compactId).toBe(progress[1]?.compactId);
-        expect(progress[0]?.manual).toBe(true);
-        expect(progress[1]?.dropped).toBe(event?.dropped);
-        expect(progress[1]?.after?.entries).toBe(h.session.stats().entries);
-        expect(progress[1]?.summarized).toBe(true);
+        expect(event).not.toBeNull();
+        expect(event?.summarized).toBe(true);
+        // 进度事件（running/done）随压缩 bot 化一并拆除：会话里只有给账本看的 compact 一条
+        expect(h.events.filter((entry) => entry.type === 'compact')).toHaveLength(1);
     });
 
-    it('取消手动压缩：报 cancelled、上下文原样、不产生压缩事件', async () => {
+    it('providedSummary：摘要不调 LLM，直接用调用方给的（compress 工具的 summary）', async () => {
+        let llmCalls = 0;
+        const compactor = createSummaryCompactor({
+            modelKey: () => 'm',
+            sessionId: 'bot:test',
+            generateSummary: async () => {
+                llmCalls += 1;
+                return JSON.stringify({ conclusions: ['不该被调'], changes: [], todos: [], open: [] });
+            },
+        });
+        const h = makeSession({ seed: compressibleSeed, compactor });
+
+        const event = await h.session.forceCompact({ keepTurns: 1, providedSummary: '【bot 自写的摘要】结论 X' });
+
+        expect(event?.summarized).toBe(true);
+        expect(event?.summary).toContain('bot 自写的摘要');
+        expect(llmCalls).toBe(0);
+        // 写进折叠说明：模型下一轮看到的就是它
+        expect(h.session.stats().summary).toContain('bot 自写的摘要');
+    });
+
+    it('noSummary：只折叠、不调摘要策略（一次 LLM 都不走）', async () => {
+        let llmCalls = 0;
+        const compactor = createSummaryCompactor({
+            modelKey: () => 'm',
+            sessionId: 'bot:test',
+            generateSummary: async () => {
+                llmCalls += 1;
+                return JSON.stringify({ conclusions: ['不该被调'], changes: [], todos: [], open: [] });
+            },
+        });
+        const h = makeSession({ seed: compressibleSeed, compactor });
+
+        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: true });
+
+        expect(event).not.toBeNull();
+        expect(event?.summarized).toBe(false);
+        expect(event?.summary).toBeUndefined();
+        expect(event?.summaryError).toBeUndefined();
+        // 摘要关 = 边界判据还是同一份 simpleCompactor，只是不生成摘要
+        expect(event?.strategy).toBe('simple-drop');
+        expect(llmCalls).toBe(0);
+        expect(h.session.stats().summary).toBeUndefined();
+    });
+
+    it('取消手动压缩：上下文原样、不产生压缩事件', async () => {
         const controller = new AbortController();
         const compactor = createSummaryCompactor({
             modelKey: () => 'm',
@@ -531,8 +572,6 @@ describe('BotSession', () => {
         // 取消 = 这次不压：而不是「按新边界压了、只是没摘要」
         expect(event).toBeNull();
         expect(JSON.stringify(h.session.context())).toBe(before);
-        const states = h.events.flatMap((entry) => (entry.type === 'compact.progress' ? [entry.compact.state] : []));
-        expect(states).toEqual(['running', 'cancelled']);
         expect(h.events.some((entry) => entry.type === 'compact')).toBe(false);
     });
 

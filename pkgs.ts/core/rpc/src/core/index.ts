@@ -45,4 +45,7 @@ export { mountService, createScopedClient } from './scope.js';
 export { _flattenRouter } from './_tree.js';
 // `_AnyProcedureMeta` 是 `_flattenRouter` 的值类型：不导出则使用方只能拿到 unknown
 export type { _AnyProcedureMeta } from './meta.js';
+// zod → 「一行签名 / 字段表 / 返回摘要」：apiHelp 清单与 CLI help 共用同一套反射
+// （##53：清单原先只有 path+desc+mode，模型不知道要传什么参数）
+export { fieldsOf, returnSummaryOf, signatureOf, typeNameOf, type FieldSummary } from './_schema-summary.js';
 export type { ScopedClient } from './scope.js';

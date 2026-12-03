@@ -12,6 +12,7 @@ import type {
     AskAnswer,
     ChatClient,
     Command,
+    CompactEstimate,
     CompactOutcome,
     Delivery,
     Item,
@@ -586,13 +587,20 @@ export class RpcChatClient implements ChatClient {
         return data.sessions;
     }
 
-    async compact(entityId: string, botId: string, options: { keepTurns?: number } = {}): Promise<CompactOutcome> {
+    async compact(
+        entityId: string,
+        botId: string,
+        options: { keepTurns?: number; summarize?: boolean } = {},
+    ): Promise<CompactOutcome> {
         return this.call<CompactOutcome>('chat.compact', { id: entityId, botId, ...options });
     }
 
-    async cancelCompact(entityId: string, compactId: string): Promise<boolean> {
-        const data = await this.call<{ ok: boolean }>('chat.cancelCompact', { id: entityId, compactId });
-        return data.ok === true;
+    async compactEstimate(
+        entityId: string,
+        botId: string,
+        options: { keepTurns?: number; summarize?: boolean } = {},
+    ): Promise<CompactEstimate> {
+        return this.call<CompactEstimate>('chat.compactEstimate', { id: entityId, botId, ...options });
     }
 
     async answerAsk(entityId: string, askId: string, answer: AskAnswer): Promise<void> {

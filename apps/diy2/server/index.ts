@@ -57,7 +57,13 @@ const config = await resolveConfig({
 });
 // 日志装配要在一切要说的话之前：此后本进程不再直接碰 console（一处写日志、两处落地）。
 // 级别只看 `DIY_LOG_LEVEL`（不是配置项，不进 argv —— 它是「这次怎么看日志」不是「应用怎么跑」）。
-const appLog = installAppLog({ home: config.home, level: process.env['DIY_LOG_LEVEL'] });
+const appLog = installAppLog({
+    home: config.home,
+    level: process.env['DIY_LOG_LEVEL'],
+    // 与下面 installTracing 同一份 env/launch：后端靠这两个属性分开 prod / lab / 各 worktree
+    env: config.env,
+    launch: config.launch,
+});
 const boot = appLog.open('boot');
 // 调用链装配紧跟在日志之后：日志的 trace_id / span_id 靠它才有人填（`<home>/log/app/*.log`）。
 // 没给 `OTEL_EXPORTER_OTLP_ENDPOINT` 时它什么都不装（全局仍是 noop，行为与改造前一模一样）。
@@ -66,7 +72,16 @@ const tracing = installTracing({ home: config.home, launch: config.launch, env: 
 if (tracing.enabled) {
     boot.info('调用链已开', {
         dir: tracing.dir ?? null,
-        otlp: process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] ?? null,
+        otlp: tracing.otlp ?? null,
+        auth: tracing.authSource,
+    });
+}
+// 应用日志同样只多不少：给了 endpoint 就把日志也推出去（本地 jsonl 照写，见 ./otlp）。
+if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp, auth: appLog.authSource });
+// 认证头是「不会抛错的那类失败」：401 会一直刷在 exporter 里，必须在启动行就喊一声。
+if (appLog.authSource === 'invalid') {
+    boot.warn('OTLP 认证头没解析出任何键值：OTEL_EXPORTER_OTLP_HEADERS 应是 k=v,k2=v2', {
+        source: '<home>/logfire.json',
     });
 }
 

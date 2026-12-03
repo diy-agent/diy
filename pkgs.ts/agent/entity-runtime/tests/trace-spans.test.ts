@@ -140,6 +140,17 @@ describe('P2 子 span', () => {
         // 属性：step 有步号，llm 有 provider/model 与统计
         expect(step.attributes['diy2.step.number']).toBe(0);
         expect(llm.attributes['diy2.llm.input_tokens']).toBe(10);
+        // GenAI 约定（AI 面板的识别契约）：agent 根靠 operation.name + agent.name，
+        // 模型调用靠 chat + request.model + usage —— 缺一条就退化成普通 span。
+        expect(turn.attributes['gen_ai.operation.name']).toBe('invoke_agent');
+        expect(turn.attributes['gen_ai.agent.name']).toBe(bot.id); // 没传 botName 时退回实例 id
+        expect(turn.attributes['gen_ai.agent.id']).toBe(bot.id);
+        // 会话 id 用房间（跨轮那条线）；这个用例没传 roomId ⇒ 退回 turnId
+        expect(turn.attributes['gen_ai.conversation.id']).toBe('turn-spans');
+        expect(llm.attributes['gen_ai.operation.name']).toBe('chat');
+        expect(llm.attributes['gen_ai.request.model']).toBe('model');
+        expect(llm.attributes['gen_ai.usage.input_tokens']).toBe(10);
+        expect(llm.attributes['gen_ai.usage.output_tokens']).toBe(usage.outputTokens?.total ?? 0);
     });
 
     it('调了工具再说完 ⇒ 两步、两条 llm、一条 tool，且 tool 挂在 step 下', async () => {
@@ -156,6 +167,10 @@ describe('P2 子 span', () => {
         expect(tool.parentSpanContext?.spanId).toBe(steps[0]!.spanContext().spanId);
         // 第 0 步记到了 1 次工具调用
         expect(steps[0]!.attributes['diy2.step.tool_calls']).toBe(1);
+        // GenAI 约定：工具执行带标准名字与 call id
+        expect(tool.attributes['gen_ai.operation.name']).toBe('execute_tool');
+        expect(tool.attributes['gen_ai.tool.name']).toBe('echo');
+        expect(tool.attributes['gen_ai.tool.call.id']).toBe('c1');
     });
 
     it('所有 span 都 ended（没有漏 end 的悬空 span）', async () => {

@@ -457,6 +457,81 @@ describe('buildTimeline：同一轮里人连发两条', () => {
     });
 });
 
+describe('压缩结论卡：回复里的一个块（不是单独一行）', () => {
+    const result = {
+        kind: 'result' as const,
+        dropped: 2,
+        before: { entries: 6, chars: 4000 },
+        after: { entries: 4, chars: 3000 },
+        keepTurns: 2,
+        summary: '摘要正文',
+        at: 12,
+    };
+
+    it('嵌进它所属那一轮的回复里（像 ask 卡），位置在压缩工具之后', () => {
+        const items: Item[] = [
+            item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '点压缩' } }),
+            item(2, { type: 'tool', turnId: 't1', author: owner, data: { name: 'compress', state: 'ok' } }),
+            item(3, {
+                type: 'notice',
+                turnId: 't1',
+                scope: 'ui',
+                data: { text: '压缩完成', kind: 'compact-result', botId: OWNER.id, compact: result },
+            }),
+            item(4, { type: 'chat', turnId: 't1', author: owner, data: { text: '压完了' } }),
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+
+        // 不再多出一条 notice；卡片是回复里的一个块（在工具之后、收尾正文之前）
+        expect(entries.map((entry) => entry.kind)).toEqual(['user', 'assistant']);
+        expect(entries[1]?.parts.map((part) => part.kind)).toEqual(['tool', 'compact', 'text']);
+        expect(entries[1]?.parts[1]).toEqual({ kind: 'compact', compact: result });
+    });
+
+    it('无摘要模式：卡先落、bot 轮后建 —— 仍然嵌进该轮 trace（挂载与到达顺序无关）', () => {
+        const items: Item[] = [
+            item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '点压缩' } }),
+            // 受理时就落了结论卡（此时 bot 还没开跑，assistant 条目不存在）
+            item(2, {
+                type: 'notice',
+                turnId: 't2',
+                scope: 'ui',
+                data: { text: '压缩完成', kind: 'compact-result', botId: OWNER.id, compact: result },
+            }),
+            // 自查指令（定向给 bot）→ 自查轮
+            item(3, {
+                type: 'notice',
+                turnId: 't2',
+                scope: 'self',
+                data: { text: '压缩已完成', kind: 'compact-request', botId: OWNER.id },
+            }),
+            item(4, { type: 'chat', turnId: 't2', author: owner, data: { text: '查完了' } }),
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+
+        // 卡进了 t2 的回复，不是独立一行
+        const assistant = entries.find((entry) => entry.turnId === 't2' && entry.kind === 'assistant');
+        expect(assistant).toBeDefined();
+        expect(assistant?.parts.some((part) => part.kind === 'compact')).toBe(true);
+        // 剩下的 notice 只有自查指令那一条（它仍是独立消息）
+        expect(entries.filter((entry) => entry.kind === 'notice')).toHaveLength(1);
+    });
+
+    it('找不到那一轮（超出窗口 / 老数据）：退回独立 notice 行，不丢卡', () => {
+        const items: Item[] = [
+            item(1, {
+                type: 'notice',
+                turnId: 'gone',
+                data: { text: '压缩完成', kind: 'compact-result', compact: result },
+            }),
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+
+        expect(entries.map((entry) => entry.kind)).toEqual(['notice']);
+        expect(entries[0]?.compact).toEqual(result);
+    });
+});
+
 describe('「被停止」是发言的附属信息，不是独立一条', () => {
     it('人按的停（kind=interrupted + reason=stopped）挂到该轮发言下方', () => {
         const entries = buildTimeline(
