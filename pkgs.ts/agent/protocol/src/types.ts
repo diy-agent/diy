@@ -179,6 +179,24 @@ export type EventSource =
 export type EventScope = 'trace' | 'self' | 'room' | 'ui';
 
 /**
+ * 工作流元数据（2026-12-03）：这条消息属于哪次运行的**哪个工件、哪一步**。
+ *
+ * 为什么留**父字段**而不是平铺 `runId/unitId/nodeId`：以后还会有别的 module 往消息上挂
+ * 结构化上下文（issue / email / cron 触发、作业归属…）。平铺的结果是一堆前缀散字段，
+ * 读的人不知道哪些是一组；收在 `workflow: {...}` 下，一眼看出「这是工作流那一组」，
+ * 加新 module 也只是多一个同级键。
+ */
+export interface WorkflowEventMeta {
+    readonly runId: string;
+    /** 这条是哪个工件（工件 × 节点的执行）—— 没有就是 run 级（plan / agg / 验收） */
+    readonly unitId?: string | null;
+    /** 哪一步（模板里的节点 id） */
+    readonly nodeId?: string;
+    /** 这一轮（bot 的回复与它的 prompt 同一轮） */
+    readonly turnId?: string;
+}
+
+/**
  * 跨房间消息的来源（2026-12-01）。**必须带 botId**：没有它，接收方没法回给发起者
  * （只知道“来自某个房间”是不够的）。
  */
@@ -235,6 +253,8 @@ interface ItemBase {
     source?: EventSource;
     scope?: EventScope;
     target?: EventTarget;
+    /** 工作流元数据（父字段，见 `WorkflowEventMeta`）。非工作流的消息没有它。 */
+    workflow?: WorkflowEventMeta;
     /**
      * 跨房间消息的来源（2026-12-01）：这条是从**哪个房间的哪条**转过来的。
      *

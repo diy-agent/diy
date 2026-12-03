@@ -29,6 +29,8 @@ import {
     type CompactEstimate,
     type CompactNotice,
     type EventOrigin,
+    type EventScope,
+    type WorkflowEventMeta,
 } from '@diy-agent/protocol';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -471,6 +473,16 @@ export class RoomActor {
          * 「跑完了」这个信号，对方的结论并不在这里 —— 这种阻塞没有价值。
          */
         awaitRecipients?: boolean;
+        /**
+         * 工作流元数据（父字段，2026-12-03）：这条属于哪次运行的哪个工件 / 哪一步。
+         * 非工作流的消息不传。
+         */
+        workflow?: WorkflowEventMeta;
+        /**
+         * 谁读得到（事件信封，2026-11-30）：缺省按消息类型推导（`sourceOf` 那边的兼容表）。
+         * 工作流要显式给：给 bot 的指令是 `room`（它自己读得到），系统状态是 `ui`（只给人看）。
+         */
+        scope?: EventScope;
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
@@ -500,7 +512,8 @@ export class RoomActor {
             type: 'chat',
             // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
             source: sourceOf(input.author),
-            scope: 'room',
+            scope: input.scope ?? 'room',
+            ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
             target: {
                 how: 'mention',
                 text,

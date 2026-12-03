@@ -98,8 +98,18 @@ export interface WorkflowHostDeps {
     readonly actorOf: (spec: Room) => RoomActor;
     /** 新实体 id */
     readonly newEntityId: () => string;
-    /** 以某个 bot 的身份发一条消息（app.ts 里就是 `actor.say`） */
-    readonly sayAsBot: (roomId: string, botId: string, text: string) => Promise<void>;
+    /**
+     * 以某个 bot 的身份发一条消息（app.ts 里就是 `actor.say`）。
+     *
+     * `meta` 是工作流元数据（父字段）：哪个工件、哪一步、哪次运行 —— 消息落库时带上，
+     * 界面的「按工件展开那一轮」和「按 (工件, 节点) 统计」都靠它（2026-12-03）。
+     */
+    readonly sayAsBot: (
+        roomId: string,
+        botId: string,
+        text: string,
+        meta?: { runId: string; unitId?: string | null; nodeId?: string },
+    ) => Promise<void>;
     /** 发一条系统提示（不带 bot 身份；卡住/完成用它） */
     readonly saySystem: (roomId: string, text: string) => Promise<void>;
     /**
@@ -316,7 +326,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     status: 'running',
                 });
             }
-            await deps.sayAsBot(roomId, action.botId, action.prompt);
+            await deps.sayAsBot(roomId, action.botId, action.prompt, {
+                runId: run.id,
+                nodeId: action.stepId,
+                unitId: leavesOf(run.items)[0]?.id ?? null,
+            });
             return { roomId, runId: run.id, stepId: action.stepId, botId: action.botId };
         },
 
@@ -552,7 +566,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 });
                 if (run.roomId !== null) deps.updateRoomData(run.roomId, { cursor: moved.cursor });
             }
-            await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, unit));
+            await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, unit), {
+                runId: run.id,
+                nodeId: node.id,
+                unitId: unit.id,
+            });
         },
 
         /**
@@ -631,7 +649,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 });
             }
             if (action.kind === 'send') {
-                await deps.sayAsBot(roomId, action.botId, action.prompt);
+                await deps.sayAsBot(roomId, action.botId, action.prompt, {
+                    runId: action.runId,
+                    nodeId: action.stepId,
+                });
                 return;
             }
             if (action.kind === 'done') {

@@ -471,7 +471,7 @@ function workflowOf(): ReturnType<typeof workflowHost> {
         store,
         actorOf,
         newEntityId,
-        sayAsBot: async (roomId, botId, text) => {
+        sayAsBot: async (roomId, botId, text, meta) => {
             const actor = rooms.get(roomId);
             if (actor === undefined) {
                 console.warn(`[workflow] 发不出去：room ${roomId} 不在内存里`);
@@ -492,6 +492,9 @@ function workflowOf(): ReturnType<typeof workflowHost> {
                 author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
                 kind: 'system',
                 recipients: [bot.id],
+                // 给 bot 的执行指令：scope=room（它自己读得到；其他人也读得到，符合"同一房间公共事实"）
+                scope: 'room',
+                ...(meta === undefined ? {} : { workflow: meta }),
                 // **受理即返**（2026-12-03 实测「提交工作流要等很久才切页」）：
                 // 默认 awaitRecipients=true 会等收件人把这一轮跑完才返回 —— 于是 start 的 RPC
                 // 要等 plan 跑几十秒，前端拿不到 runId 就一直停在原页面。
@@ -516,6 +519,9 @@ function workflowOf(): ReturnType<typeof workflowHost> {
                 text,
                 author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
                 kind: 'system',
+                // 系统状态（已暂停 / 卡住 / 等审批）：**只给人看**，模型读不到
+                // —— 它们不改变 bot 的行为，读进去只是噪音（事件信封 scope=ui）
+                scope: 'ui',
                 // **不叫醒任何人**（2026-12-02 实测踩到）：系统卡落在任务 room 时，
                 // 任务 bot 会把它当一条用户消息跑一整轮 —— 既烧钱又答非所问。
                 quiet: true,
