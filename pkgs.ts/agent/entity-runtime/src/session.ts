@@ -936,7 +936,10 @@ export class BotSession {
         const outputBudget = outputBudgetOf({
             limitOutput: maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens),
             ...(windowTokens === undefined ? {} : { windowTokens }),
-            inputTokens: estimateTokens(this.transcript),
+            // 本轮用户消息此刻在 `items` 里（既不在 transcript、也不在 pending：drainPending
+            // 只并「已 ingest 的公共条目」，当前这条要等轮末才进 transcript）。只量 transcript
+            // 会把「粘贴进来的一大段」漏掉，`max_tokens` 照旧按整份 limit.output 发。
+            inputTokens: estimateTokens([...this.transcript, ...this.pending, ...userEntries]),
         });
         const maxOutputTokens = outputBudget.maxOutputTokens;
         const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
