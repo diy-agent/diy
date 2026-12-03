@@ -352,10 +352,21 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 round: run.round,
                 status: run.status,
                 roomId: run.roomId,
-                // 拆根项：根 w1 保留（变成父），plan 拆出来的挂成它的 children
+                // 拆根项：根 w1 保留（变成父），plan 拆出来的挂成它的 children。
+                // **子项 id 加根前缀**（w1 → w1.1/w1.2…）：plan 常常也把子项起名 w1/w2，
+                // 与根同名时执行记录的 unitId 分不清是谁的（2026-12-03 实测）。
                 items: (() => {
                     const root = run.items[0];
-                    return root === undefined ? input.units : [{ ...root, children: input.units }];
+                    if (root === undefined) return input.units;
+                    return [
+                        {
+                            ...root,
+                            children: input.units.map((unit, index) => ({
+                                ...unit,
+                                id: `${root.id}.${String(index + 1)}`,
+                            })),
+                        },
+                    ];
                 })(),
                 startedAt: run.startedAt,
                 updatedAt: Date.now(),
@@ -523,6 +534,24 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 status: 'running',
                 ...(existing?.status === 'queued' ? { attempts: existing.attempts } : {}),
             });
+            // cursor 跟上当前节点：界面的「当前步」与 room.data 都读它（unit 级下不动会一直停在 plan）
+            if (run.cursor !== node.id) {
+                const moved = store.saveWorkflowRun({
+                    id: run.id,
+                    taskId: run.taskId,
+                    goalId: run.goalId,
+                    templateId: run.templateId,
+                    steps: run.steps,
+                    stepBots: run.stepBots,
+                    cursor: node.id,
+                    round: run.round,
+                    status: run.status,
+                    roomId: run.roomId,
+                    startedAt: run.startedAt,
+                    updatedAt: Date.now(),
+                });
+                if (run.roomId !== null) deps.updateRoomData(run.roomId, { cursor: moved.cursor });
+            }
             await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, unit));
         },
 
@@ -616,6 +645,50 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const run = store.workflowRunByRoom(input.roomId);
             if (run === undefined) return;
             if (run.status !== 'running') return;
+
+            /**
+             * 单元级：这一轮属于哪个执行？**按「这个 bot 有没有 running 的执行记录」判断**，
+             * 不看 cursor —— unit 级调度下 cursor 不跟着走，用 cursor 会把 dev 的 turn.end
+             * 当成「不是当前步」直接忽略，那条执行记录就永远挂在 running（2026-12-03 实测卡死）。
+             */
+            if (run.items.length > 0) {
+                const running = [...listStepRuns(store.db, run.id)]
+                    .reverse()
+                    .find((stepRun) => stepRun.status === 'running' && run.stepBots[stepRun.nodeId] === input.botId);
+                if (running === undefined) return; // 不是执行者（例如人插话触发的轮）
+                // 已经用 submit_step_result 交过 → onStepReport 收尾过了
+                if (reported.get(input.roomId) === input.botId) {
+                    reported.delete(input.roomId);
+                    return;
+                }
+                // 没交结论：这一轮白跑 —— 判 failed，整次运行进 blocked（等人：重试还是丢弃）
+                saveStepRun(store.db, {
+                    id: running.id,
+                    runId: running.runId,
+                    nodeId: running.nodeId,
+                    unitId: running.unitId,
+                    status: 'failed',
+                    attempts: [
+                        ...running.attempts,
+                        {
+                            at: Date.now(),
+                            reason:
+                                input.reasonType === 'completed'
+                                    ? '这一轮结束了，但没有调用 submit_step_result 交结论'
+                                    : `这一轮没有正常结束（${input.reasonType}）`,
+                        },
+                    ],
+                    output: running.output,
+                });
+                await deps.saySystem(
+                    input.roomId,
+                    `这一轮没有交结论（${input.reasonType === 'completed' ? '没调用 submit_step_result' : input.reasonType}）——` +
+                        `${running.unitId ?? ''} 的 ${running.nodeId} 判失败，请在工作流页裁决（重试 / 丢弃）。`,
+                );
+                await this.tick(run.id);
+                return;
+            }
+
             const stepId = run.cursor;
             if (stepId === null) return;
             if (run.stepBots[stepId] !== input.botId) return; // 不是当前步的 bot（例如人插话触发的轮）
@@ -987,6 +1060,33 @@ export function workflowHost(deps: WorkflowHostDeps) {
         status(runId: string) {
             const run = store.workflowRunOf(runId);
             if (run === undefined) return null;
+
+            /**
+             * 懒清理（2026-12-03）：界面每 3 秒轮询一次 —— 顺便把「超时的 running」判死并触发 tick。
+             *
+             * 为什么不在定时器里做：进程重启 / turn 中断之后没有任何事件会再触发 tick，
+             * 那条执行记录就永远挂在 running（界面「卡住」，用户只能手动停止）。
+             * 人在看的时候顺手修，是最便宜的挂点。
+             */
+            if (run.status === 'running') {
+                const stale = listStepRuns(store.db, run.id).filter(
+                    (stepRun) => stepRun.status === 'running' && Date.now() - stepRun.updatedAt > 5 * 60 * 1000,
+                );
+                if (stale.length > 0) {
+                    for (const stepRun of stale) {
+                        saveStepRun(store.db, {
+                            id: stepRun.id,
+                            runId: stepRun.runId,
+                            nodeId: stepRun.nodeId,
+                            unitId: stepRun.unitId,
+                            status: 'failed',
+                            attempts: [...stepRun.attempts, { at: Date.now(), reason: '超时（5 分钟没有收尾）' }],
+                            output: stepRun.output,
+                        });
+                    }
+                    void this.tick(run.id).catch(() => undefined);
+                }
+            }
             const position = runPosition(store, runId);
             return {
                 runId: run.id,
