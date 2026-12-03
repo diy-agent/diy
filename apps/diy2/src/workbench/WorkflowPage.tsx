@@ -13,7 +13,7 @@
 // + stepRuns（每个单元的执行记录）。3 秒轮询一次（这一步要看到它在动）。
 // 没有 workSet 的历史实例（dev-review 单线）退回「按 steps 显示游标」的简单形态。
 
-import { ReactFlow, Background, type Node, type NodeProps, type NodeTypes } from '@xyflow/react';
+import { ReactFlow, Background, NodeToolbar, Position, type Node, type NodeProps, type NodeTypes } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import * as React from 'react';
 
@@ -313,30 +313,29 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
             </div>
             <div className="flex items-center gap-1">
                 <span className="text-[10px] opacity-90">{stateText}</span>
-                {/* 卡住时就地裁决（就近 UI）：点卡片上的按钮，不用回顶部 */}
+                {/* 卡住时就地裁决（就近 UI）—— 但按钮放在 **NodeToolbar** 里：
+                    React Flow 的节点内容会被画布的指针处理吞掉（mousedown/capture），
+                    DOM click 能触发、真实鼠标点击不能（2026-12-03 实测）。
+                    NodeToolbar 是官方给的工具条层，独立于画布事件。 */}
                 {state === 'failed' && actions !== undefined && (
-                    <span className="ml-auto flex items-center gap-1">
-                        <button
-                            type="button"
-                            onMouseDown={(event) => {
-                                event.stopPropagation();
-                                actions.onRetry(label);
-                            }}
-                            className="nodrag rounded border border-sky-500/50 bg-background/70 px-1 text-[10px] text-sky-600 hover:bg-sky-500/10"
-                        >
-                            重试
-                        </button>
-                        <button
-                            type="button"
-                            onMouseDown={(event) => {
-                                event.stopPropagation();
-                                actions.onDrop(label);
-                            }}
-                            className="nodrag rounded border border-border bg-background/70 px-1 text-[10px] text-muted-foreground hover:bg-accent"
-                        >
-                            丢弃
-                        </button>
-                    </span>
+                    <NodeToolbar isVisible position={Position.Bottom} offset={4}>
+                        <span className="flex items-center gap-1 rounded-md border border-border bg-popover p-1 shadow-sm">
+                            <button
+                                type="button"
+                                onClick={() => actions.onRetry(label)}
+                                className="rounded border border-sky-500/50 px-1.5 text-[10px] text-sky-600 hover:bg-sky-500/10"
+                            >
+                                重试
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => actions.onDrop(label)}
+                                className="rounded border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent"
+                            >
+                                丢弃
+                            </button>
+                        </span>
+                    </NodeToolbar>
                 )}
             </div>
         </div>
