@@ -8,6 +8,7 @@ import {
     type AskAnswer,
     type Bot,
     type ChatClient,
+    type CompactEstimate,
     type CompactOutcome,
     type Room,
     type SessionInfo,
@@ -1415,10 +1416,20 @@ export const actions = {
     compactSession(
         roomId: string,
         botId: string,
-        options: { keepTurns?: number } = {},
+        options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<CompactOutcome | null> {
         if (client.compact === undefined) return Promise.resolve(null);
         return client.compact(roomId, botId, options).catch(() => null);
+    },
+
+    /** 压缩成本预估（只读，不产生状态）：面板点压缩前显示「这次大概花多少」 */
+    estimateCompact(
+        roomId: string,
+        botId: string,
+        options: { keepTurns?: number; summarize?: boolean } = {},
+    ): Promise<CompactEstimate | null> {
+        if (client.compactEstimate === undefined) return Promise.resolve(null);
+        return client.compactEstimate(roomId, botId, options).catch(() => null);
     },
 };
 

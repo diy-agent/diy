@@ -526,6 +526,30 @@ describe('BotSession', () => {
         expect(h.session.stats().summary).toContain('bot 自写的摘要');
     });
 
+    it('noSummary：只折叠、不调摘要策略（一次 LLM 都不走）', async () => {
+        let llmCalls = 0;
+        const compactor = createSummaryCompactor({
+            modelKey: () => 'm',
+            sessionId: 'bot:test',
+            generateSummary: async () => {
+                llmCalls += 1;
+                return JSON.stringify({ conclusions: ['不该被调'], changes: [], todos: [], open: [] });
+            },
+        });
+        const h = makeSession({ seed: compressibleSeed, compactor });
+
+        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: true });
+
+        expect(event).not.toBeNull();
+        expect(event?.summarized).toBe(false);
+        expect(event?.summary).toBeUndefined();
+        expect(event?.summaryError).toBeUndefined();
+        // 摘要关 = 边界判据还是同一份 simpleCompactor，只是不生成摘要
+        expect(event?.strategy).toBe('simple-drop');
+        expect(llmCalls).toBe(0);
+        expect(h.session.stats().summary).toBeUndefined();
+    });
+
     it('取消手动压缩：上下文原样、不产生压缩事件', async () => {
         const controller = new AbortController();
         const compactor = createSummaryCompactor({

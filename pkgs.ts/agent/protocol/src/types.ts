@@ -280,6 +280,8 @@ export type CompactNotice =
           requestId: string;
           /** 指令里告诉 bot 的保留轮数 */
           keepTurns: number;
+          /** false = 本次不生成摘要（只折叠）；缺省 = 生成 */
+          summarize?: boolean;
       }
     | {
           kind: 'result';
@@ -296,6 +298,31 @@ export type CompactNotice =
           /** 压缩完成时刻 */
           at: number;
       };
+
+/**
+ * 压缩成本预估（`chat.compactEstimate` 的回包；面板点压缩前给个数）。
+ *
+ * 口径与真压缩同源（`BotSession.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
+ * 估算；两笔摘要成本 = 命中 prompt cache（cacheRead 价）/ 缓存过期（input 全价）；
+ * 全是估算，不是 provider 账单，也不含峰谷倍率。
+ */
+export interface CompactEstimate {
+    /** 当前 transcript 的估算 tokens */
+    tokens: number;
+    /** 保留 keepTurns 轮的估算 tokens */
+    retainedTokens: number;
+    /** 会被折叠的 tokens（≈ 摘要调用的输入） */
+    foldTokens: number;
+    /** 摘要输出估算 tokens（摘要关 = 0） */
+    summaryTokens: number;
+    /** 摘要调用花费（USD）：命中缓存档 / 全价档；无价目 = 缺省 */
+    summaryCostCached?: number;
+    summaryCostUncached?: number;
+    /** 压缩后下一次请求的输入估算（保留区 + 摘要） */
+    nextTokens: number;
+    /** 下个请求花费（USD，按输入价；无价目 = 缺省） */
+    nextCost?: number;
+}
 
 /**
  * 一条 run 的**列表投影**（`diy2.jobs.list` 的回包项）：界面画「现在在跑什么」用的那一份。

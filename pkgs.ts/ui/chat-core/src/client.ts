@@ -6,7 +6,7 @@
 
 import type { AttachmentRef } from '@diy-agent/protocol';
 
-import type { ActivityFrame, AskAnswer, Command, Snapshot, StreamEvent } from './types';
+import type { ActivityFrame, AskAnswer, Command, CompactEstimate, Snapshot, StreamEvent } from './types';
 
 export interface TokenUsage {
     inputTokens: number;
@@ -33,6 +33,8 @@ export interface CompactEventInfo {
 export interface SessionStats {
     /** 当前上下文条数（含尚未并入的公共条目） */
     entries: number;
+    /** 当前历史轮次数（压缩后会变小） */
+    turns: number;
     /** 估算字符数（只用于展示；判据看 tokens） */
     chars: number;
     /** 上下文 token 估算（与压缩判据同一口径） */
@@ -57,6 +59,8 @@ export interface SessionStats {
 export interface SessionInfo {
     botId: string;
     name: string;
+    /** 实际生效的模型键（空 = 数据根 defaultModel；面板按它算窗口） */
+    modelKey: string;
     stats: SessionStats;
     compactions: CompactEventInfo[];
 }
@@ -111,8 +115,16 @@ export interface ChatClient {
     /**
      * 可选：发起一次压缩 —— **只发消息、不跑压缩**（受理即返）。
      * 房间会落一条「要开始压缩了」的普通消息并把 bot 叫醒；压缩由它那一轮自己调工具完成。
+     * `summarize: false` = 不生成摘要（只折叠，省掉总结那次 LLM 调用）。
      */
-    compact?(entityId: string, botId: string, options?: { keepTurns?: number }): Promise<CompactOutcome>;
+    compact?(entityId: string, botId: string, options?: { keepTurns?: number; summarize?: boolean }): Promise<CompactOutcome>;
+
+    /** 可选：压缩成本预估（只读）：两笔摘要成本（有缓存 / 无缓存）+ 下个请求规模 */
+    compactEstimate?(
+        entityId: string,
+        botId: string,
+        options?: { keepTurns?: number; summarize?: boolean },
+    ): Promise<CompactEstimate>;
 
     /**
      * 可选：常驻订阅这个房间的事件（后台 bot 的回复、提问、投递状态都能实时看到）。
