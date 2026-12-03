@@ -38,18 +38,6 @@ function toneOf(ratio: number): 'primary' | 'amber' | 'destructive' {
     return 'primary';
 }
 
-/** 预估文案：一行说清两笔压缩成本 / 下个请求规模；明细进 tooltip */
-function estimateLine(estimate: CompactEstimate, summarize: boolean): string {
-    const cost = (value: number | undefined): string => (value === undefined ? '—' : moneyText(value));
-    if (!summarize) {
-        return `压缩 $0（不生成摘要） · 下个请求 ≈ ${fmt(estimate.nextTokens)} tok ≈ ${cost(estimate.nextCost)}`;
-    }
-    return (
-        `压缩 ≈ ${cost(estimate.summaryCostCached)}（缓存） / ${cost(estimate.summaryCostUncached)} · ` +
-        `下个请求 ≈ ${fmt(estimate.nextTokens)} tok`
-    );
-}
-
 /** 预估 tooltip：把算式摊开，数字对得上才信 */
 function estimateTitle(estimate: CompactEstimate, summarize: boolean): string {
     const lines = [
@@ -132,6 +120,8 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     /** 「摘要」开关：关 = 不生成摘要（省总结那次 LLM 调用），指令改让 bot 自查日志 */
     const [summarize, setSummarize] = React.useState(true);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
+    /** 预估默认收起（用户口径：面板里统计类文字喧宾夺主）——点「预估」才展开两笔与下个请求 */
+    const [showEstimate, setShowEstimate] = React.useState(false);
     /**
      * 压缩按钮的「冷冻期」：点下去后 5 秒内 disable 并显示倒计时。
      *
@@ -261,11 +251,35 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                 </div>
 
                 {estimate !== null && (
-                    <div
-                        className="border-t px-3 py-1.5 text-xs tabular-nums text-muted-foreground"
-                        title={estimateTitle(estimate, summarize)}
-                    >
-                        {estimateLine(estimate, summarize)}
+                    <div className="border-t px-3 py-1 text-xs">
+                        <button
+                            type="button"
+                            onClick={() => setShowEstimate((value) => !value)}
+                            aria-expanded={showEstimate}
+                            title={estimateTitle(estimate, summarize)}
+                            className="flex w-full items-center gap-1 text-left text-muted-foreground/60 hover:text-muted-foreground"
+                        >
+                            <span
+                                className={`size-3 shrink-0 transition-transform ${showEstimate ? 'rotate-90' : ''}`}
+                                aria-hidden="true"
+                            >
+                                ▸
+                            </span>
+                            预估
+                        </button>
+                        {showEstimate && (
+                            <div className="mt-1 space-y-0.5 pl-4 tabular-nums text-muted-foreground/60">
+                                <div>
+                                    {summarize
+                                        ? `压缩 ≈ ${estimate.summaryCostCached === undefined ? '—' : moneyText(estimate.summaryCostCached)}（缓存） / ${estimate.summaryCostUncached === undefined ? '—' : moneyText(estimate.summaryCostUncached)}`
+                                        : '压缩 $0（不生成摘要）'}
+                                </div>
+                                <div>
+                                    下个请求 ≈ {fmt(estimate.nextTokens)} tok ≈{' '}
+                                    {estimate.nextCost === undefined ? '—' : moneyText(estimate.nextCost)}
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )}
 
