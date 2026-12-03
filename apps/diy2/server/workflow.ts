@@ -168,6 +168,15 @@ export function workflowHost(deps: WorkflowHostDeps) {
         return steps.filter((_, index) => scopes[index] === 'item');
     }
 
+    /** 在工件树里把某一项标成 dropped（人裁决「这个分支不要了」） */
+    function markDropped(items: readonly WorkItem[], unitId: string): WorkItem[] {
+        return items.map((item) => {
+            if (item.id === unitId) return { ...item, dropped: true };
+            if (item.children === undefined) return item;
+            return { ...item, children: markDropped(item.children, unitId) };
+        });
+    }
+
     /** 收尾节点：整批段的节点（排除会拆的那个，它已经跑过） */
     function tailNodesOf(steps: readonly WorkflowStep[]): WorkflowStep[] {
         const scopes = scopesOf(steps);
@@ -408,7 +417,37 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 return listStepRuns(store.db, run.id);
             })();
             const next = nextUnitAction(leavesOf(run.items), unitNodes, stepRuns);
-            if (next === null) return;
+            if (next === null) {
+                // 有 failed 的执行没人处理 → 整次运行进 blocked（2026-12-03：卡住不是终态，
+                // 等人裁决：重试 / 丢弃该项 / 取消）。没有 failed 就是「有东西在跑/在等审批」，不动。
+                const failed = stepRuns.filter((stepRun) => stepRun.status === 'failed');
+                if (failed.length > 0 && run.status === 'running') {
+                    store.saveWorkflowRun({
+                        id: run.id,
+                        taskId: run.taskId,
+                        goalId: run.goalId,
+                        templateId: run.templateId,
+                        steps: run.steps,
+                        stepBots: run.stepBots,
+                        cursor: run.cursor,
+                        round: run.round,
+                        status: 'blocked',
+                        roomId: run.roomId,
+                        startedAt: run.startedAt,
+                        updatedAt: Date.now(),
+                    });
+                    if (run.roomId !== null) {
+                        deps.updateRoomData(run.roomId, { status: 'blocked' });
+                        await deps.saySystem(
+                            run.roomId,
+                            `工作流卡住：${failed
+                                .map((stepRun) => `${stepRun.unitId ?? '—'} 的 ${stepRun.nodeId}`)
+                                .join('、')} 执行失败。请在工作流页裁决（重试 / 丢弃该项 / 取消）。`,
+                        );
+                    }
+                }
+                return;
+            }
 
             if (next.kind === 'done') {
                 // 单元全部完成 → 按顺序跑 tail 节点（汇总等）；每个节点用它自己的 StepRun 防重。
@@ -806,6 +845,74 @@ export function workflowHost(deps: WorkflowHostDeps) {
             }
             await this.tick(run.id);
             return waiting.length;
+        },
+
+        /**
+         * 裁决卡住的工作项（2026-12-03）：重试 或 丢弃该项。
+         *
+         * 丢弃 ≠ 删除：工件留在树里标 `dropped`（记录与清理依据都还在），调度跳过它继续做其余的。
+         */
+        async resolveBlocked(input: {
+            runId: string;
+            unitId: string;
+            action: 'retry' | 'drop';
+        }): Promise<void> {
+            const run = store.workflowRunOf(input.runId);
+            if (run === undefined) throw new Error(`实例不存在：${input.runId}`);
+            const stepRuns = listStepRuns(store.db, run.id);
+            const failed = stepRuns.filter((stepRun) => stepRun.unitId === input.unitId && stepRun.status === 'failed');
+            if (failed.length === 0) throw new Error(`工作项 ${input.unitId} 没有失败的执行记录`);
+
+            if (input.action === 'retry') {
+                for (const stepRun of failed) {
+                    saveStepRun(store.db, {
+                        id: stepRun.id,
+                        runId: stepRun.runId,
+                        nodeId: stepRun.nodeId,
+                        unitId: stepRun.unitId,
+                        status: 'queued',
+                        attempts: stepRun.attempts,
+                        output: null,
+                    });
+                }
+            } else {
+                for (const stepRun of failed) {
+                    saveStepRun(store.db, {
+                        id: stepRun.id,
+                        runId: stepRun.runId,
+                        nodeId: stepRun.nodeId,
+                        unitId: stepRun.unitId,
+                        status: 'done',
+                        attempts: stepRun.attempts,
+                        output: { value: { verdict: 'reject', dropped: true, reason: '人裁决：丢弃该项' } },
+                    });
+                }
+            }
+            const items =
+                input.action === 'drop' ? markDropped(run.items, input.unitId) : run.items;
+            const saved = store.saveWorkflowRun({
+                id: run.id,
+                taskId: run.taskId,
+                goalId: run.goalId,
+                templateId: run.templateId,
+                steps: run.steps,
+                stepBots: run.stepBots,
+                cursor: run.cursor,
+                round: run.round,
+                status: 'running',
+                roomId: run.roomId,
+                items,
+                startedAt: run.startedAt,
+                updatedAt: Date.now(),
+            });
+            if (run.roomId !== null) {
+                deps.updateRoomData(run.roomId, { status: saved.status });
+                await deps.saySystem(
+                    run.roomId,
+                    input.action === 'retry' ? `重试 ${input.unitId}` : `丢弃 ${input.unitId}（继续做其余的）`,
+                );
+            }
+            await this.tick(run.id);
         },
 
         /** 停止：置 aborted（已完成的部分保留；再启动是另一次运行） */

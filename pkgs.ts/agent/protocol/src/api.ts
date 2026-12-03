@@ -303,6 +303,11 @@ export const workflowApi = RpcSchema.group({
         continue: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         /** 停止：置 aborted，保留已有记录（与控制 view 的「停止」按钮对应） */
         stop: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /** 裁决卡住的工作项：重试 / 丢弃该项（丢弃 ≠ 删除，记录保留供清理） */
+        resolveBlocked: RpcSchema.unary({
+            input: { runId: Id, unitId: Id, action: z.enum(['retry', 'drop']) },
+            output: Any,
+        }),
         /** 批量审批：一次批掉所有 waiting（同段的审批合并成一张卡） */
         approveBatch: RpcSchema.unary({
             input: { runId: Id, verdict: z.enum(['pass', 'reject']), reason: z.string().optional() },

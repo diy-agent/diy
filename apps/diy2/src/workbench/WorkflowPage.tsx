@@ -289,6 +289,26 @@ export function WorkflowPage(): React.JSX.Element {
             .finally(() => setBusy(false));
     };
     const pending = data.stepRuns.filter((stepRun) => stepRun.status === 'waiting');
+    /** 卡住的工件（有 failed 执行、等人裁决）——2026-12-03：blocked 不是终态 */
+    const blockedUnits = [
+        ...new Set(
+            data.stepRuns
+                .filter((stepRun) => stepRun.status === 'failed' && stepRun.unitId !== null)
+                .map((stepRun) => stepRun.unitId as string),
+        ),
+    ];
+    const resolveBlocked = (unitId: string, action: 'retry' | 'drop'): void => {
+        if (busy) return;
+        setBusy(true);
+        void diy2.workflow
+            .resolveBlocked({ runId: data.runId, unitId, action })
+            .then(() => {
+                setError('');
+                reload.current();
+            })
+            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+            .finally(() => setBusy(false));
+    };
 
     /** 批量审批：同一段的等待合并成一次操作（逐个批会在中间态派活，后面的批了个寂寞） */
     const approveAll = (verdict: 'pass' | 'reject'): void => {
@@ -387,6 +407,33 @@ export function WorkflowPage(): React.JSX.Element {
                     配置
                 </button>
             </div>
+
+            {blockedUnits.length > 0 && (
+                <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs">
+                    <span className="font-medium text-destructive">卡住（{String(blockedUnits.length)}）</span>
+                    {blockedUnits.map((unitId) => (
+                        <span key={unitId} className="flex items-center gap-1.5 rounded-md border border-destructive/30 bg-background/60 px-2 py-0.5">
+                            <span className="font-mono">{unitId}</span>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => resolveBlocked(unitId, 'retry')}
+                                className="rounded border border-sky-500/40 px-1.5 text-[11px] text-sky-600 hover:bg-sky-500/10 disabled:opacity-50"
+                            >
+                                重试
+                            </button>
+                            <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => resolveBlocked(unitId, 'drop')}
+                                className="rounded border border-border px-1.5 text-[11px] text-muted-foreground hover:bg-accent disabled:opacity-50"
+                            >
+                                丢弃该项
+                            </button>
+                        </span>
+                    ))}
+                </div>
+            )}
 
             {pending.length > 0 && (
                 <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">

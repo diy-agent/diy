@@ -48,7 +48,7 @@ export interface WorkflowStep {
 }
 
 /** 实例状态。`paused` 目前只在「人叫停」时出现（打回不设上限，所以不会被轮次逼停） */
-export const WORKFLOW_STATUSES = ['running', 'paused', 'done', 'aborted'] as const;
+export const WORKFLOW_STATUSES = ['running', 'paused', 'blocked', 'done', 'aborted'] as const;
 export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
 
 /**
@@ -68,6 +68,11 @@ export interface WorkItem {
     readonly instruction: string;
     /** 拆出来的子项（有它 = 这一项不可直接执行，只是分组） */
     readonly children?: readonly WorkItem[];
+    /**
+     * 人裁决「这一项不要了」（2026-12-03）：卡住后可以选择丢弃它继续做其余的。
+     * 丢弃 ≠ 删除：它仍在树里（记录、清理依据都还在），只是调度跳过它。
+     */
+    readonly dropped?: boolean;
 }
 
 /** 一次节点执行的结局。`reject` 走控制流回上游；`failed` 才是执行失败（会卡住 barrier） */
@@ -262,7 +267,13 @@ function toItems(raw: unknown): WorkItem[] {
     const out: WorkItem[] = [];
     for (const item of raw) {
         if (typeof item !== 'object' || item === null) continue;
-        const row = item as { id?: unknown; title?: unknown; instruction?: unknown; children?: unknown };
+        const row = item as {
+            id?: unknown;
+            title?: unknown;
+            instruction?: unknown;
+            children?: unknown;
+            dropped?: unknown;
+        };
         if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.instruction !== 'string') {
             continue;
         }
@@ -272,6 +283,7 @@ function toItems(raw: unknown): WorkItem[] {
             title: row.title,
             instruction: row.instruction,
             ...(children === undefined || children.length === 0 ? {} : { children }),
+            ...(row.dropped === true ? { dropped: true } : {}),
         });
     }
     return out;
@@ -281,6 +293,8 @@ function toItems(raw: unknown): WorkItem[] {
 export function leavesOf(items: readonly WorkItem[]): WorkItem[] {
     const out: WorkItem[] = [];
     for (const item of items) {
+        // 被人丢弃的项不再进入调度（它还在树里，作为记录与清理依据）
+        if (item.dropped === true) continue;
         if (item.children === undefined || item.children.length === 0) out.push(item);
         else out.push(...leavesOf(item.children));
     }
