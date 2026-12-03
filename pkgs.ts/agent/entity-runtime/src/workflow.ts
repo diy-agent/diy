@@ -48,7 +48,7 @@ export interface WorkflowStep {
 }
 
 /** 实例状态。`paused` 目前只在「人叫停」时出现（打回不设上限，所以不会被轮次逼停） */
-export const WORKFLOW_STATUSES = ['running', 'paused', 'blocked', 'done', 'aborted'] as const;
+export const WORKFLOW_STATUSES = ['running', 'paused', 'blocked', 'completed', 'cancelled'] as const;
 export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
 
 /**
@@ -76,7 +76,7 @@ export interface WorkItem {
 }
 
 /** 一次节点执行的结局。`reject` 走控制流回上游；`failed` 才是执行失败（会卡住 barrier） */
-export type StepRunStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed';
+export type StepRunStatus = 'queued' | 'running' | 'waiting' | 'completed' | 'failed';
 
 export interface StepRun {
     readonly id: string;
@@ -491,7 +491,7 @@ export function saveRun(
 /** 一次执行记录 → StepRun */
 function toStepRun(row: Record<string, unknown>): StepRun {
     const status = String(row['status']);
-    const statuses: readonly StepRunStatus[] = ['queued', 'running', 'waiting', 'done', 'failed'];
+    const statuses: readonly StepRunStatus[] = ['queued', 'running', 'waiting', 'completed', 'failed'];
     return {
         id: String(row['id']),
         runId: String(row['run_id']),
@@ -725,7 +725,7 @@ export function advanceRun(
     }
     const next = nextStepOf(run);
     return next === null
-        ? { cursor: run.cursor, round: run.round, status: 'done' }
+        ? { cursor: run.cursor, round: run.round, status: 'completed' }
         : { cursor: next, round: run.round, status: 'running' };
 }
 

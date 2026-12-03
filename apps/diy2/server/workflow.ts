@@ -546,7 +546,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     runId: running.runId,
                     nodeId: running.nodeId,
                     unitId: running.unitId,
-                    status: needsApproval ? 'waiting' : 'done',
+                    status: needsApproval ? 'waiting' : 'completed',
                     attempts: running.attempts,
                     output: { value: { verdict: input.verdict, reason: input.reason } },
                 });
@@ -787,7 +787,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 runId: stepRun.runId,
                 nodeId: stepRun.nodeId,
                 unitId: stepRun.unitId,
-                status: 'done',
+                status: 'completed',
                 attempts: stepRun.attempts,
                 output: {
                     value: {
@@ -825,7 +825,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     runId: stepRun.runId,
                     nodeId: stepRun.nodeId,
                     unitId: stepRun.unitId,
-                    status: 'done',
+                    status: 'completed',
                     attempts: stepRun.attempts,
                     output: {
                         value: {
@@ -882,7 +882,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                         runId: stepRun.runId,
                         nodeId: stepRun.nodeId,
                         unitId: stepRun.unitId,
-                        status: 'done',
+                        status: 'completed',
                         attempts: stepRun.attempts,
                         output: { value: { verdict: 'reject', dropped: true, reason: '人裁决：丢弃该项' } },
                     });
@@ -919,7 +919,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
         async stopRun(runId: string): Promise<void> {
             const run = store.workflowRunOf(runId);
             if (run === undefined) throw new Error(`实例不存在：${runId}`);
-            if (run.status === 'done' || run.status === 'aborted') return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
             const saved = store.saveWorkflowRun({
                 id: run.id,
                 taskId: run.taskId,
@@ -929,7 +929,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 stepBots: run.stepBots,
                 cursor: run.cursor,
                 round: run.round,
-                status: 'aborted',
+                status: 'cancelled',
                 roomId: run.roomId,
                 startedAt: run.startedAt,
                 updatedAt: Date.now(),

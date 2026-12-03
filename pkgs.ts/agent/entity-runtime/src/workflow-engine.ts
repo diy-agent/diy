@@ -41,7 +41,7 @@ export type StepAction =
           readonly status: WorkflowRunStatus;
       }
     /** 整个工作流跑完了 */
-    | { readonly kind: 'done'; readonly runId: string; readonly cursor: string; readonly round: number; readonly status: 'done' }
+    | { readonly kind: 'done'; readonly runId: string; readonly cursor: string; readonly round: number; readonly status: 'completed' }
     /** 卡住了：需要人看一眼（没写结论 / 状态不是 running / 找不到步骤 bot） */
     | { readonly kind: 'stuck'; readonly runId: string; readonly reason: string; readonly conclusion?: StepConclusion };
 
@@ -214,8 +214,8 @@ export function submitStepResult(
             reason: `打回 ${String(saved.round)} 次仍未通过 —— 已暂停，等人看一眼（继续 / 开会 / 中止）`,
         };
     }
-    if (saved.status === 'done') {
-        return { kind: 'done', runId: saved.id, cursor: saved.cursor ?? '', round: saved.round, status: 'done' };
+    if (saved.status === 'completed') {
+        return { kind: 'done', runId: saved.id, cursor: saved.cursor ?? '', round: saved.round, status: 'completed' };
     }
     return sendFor(store, saved, conclusion);
 }

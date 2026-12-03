@@ -224,7 +224,7 @@ describe('结论与推进（有特殊规则的 room 的全部规则）', () => {
         expect(advanceRun({ ...run, cursor: 'review' }, { kind: 'pass', reasons: [] })).toEqual({
             cursor: 'review',
             round: 0,
-            status: 'done',
+            status: 'completed',
         });
     });
 
@@ -243,10 +243,10 @@ describe('结论与推进（有特殊规则的 room 的全部规则）', () => {
 
     it('没说结论 / 已结束 → 不动', () => {
         expect(advanceRun(run, { kind: 'unknown', reasons: [] })).toEqual({ cursor: 'dev', round: 0, status: 'running' });
-        expect(advanceRun({ ...run, status: 'done' }, { kind: 'pass', reasons: [] })).toEqual({
+        expect(advanceRun({ ...run, status: 'completed' }, { kind: 'pass', reasons: [] })).toEqual({
             cursor: 'dev',
             round: 0,
-            status: 'done',
+            status: 'completed',
         });
     });
 });

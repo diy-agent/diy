@@ -47,7 +47,7 @@ interface UnitView {
     readonly title: string;
     /** 单元当前所在的栏（steps 下标） */
     readonly lane: number;
-    readonly state: 'queued' | 'running' | 'done' | 'failed';
+    readonly state: 'queued' | 'running' | 'completed' | 'failed';
     readonly verdict: 'pass' | 'reject' | 'unknown';
 }
 
@@ -87,9 +87,9 @@ function unitsOf(data: WorkflowStatus): UnitView[] {
         const lane = Math.max(0, data.steps.indexOf(latest.nodeId));
         const value = (latest.output as { value?: { verdict?: string } } | null)?.value;
         const verdict = value?.verdict === 'reject' ? 'reject' : value?.verdict === 'pass' ? 'pass' : 'unknown';
-        const state = latest.status === 'running' ? 'running' : latest.status === 'failed' ? 'failed' : 'done';
+        const state = latest.status === 'running' ? 'running' : latest.status === 'failed' ? 'failed' : 'completed';
         // 走完全部节点 → 进 **Done 虚拟栏**（不是节点，是 UI 投影；2026-12-03 定）
-        const finished = state === 'done' && lane === Math.max(0, data.steps.length - 1) && verdict === 'pass';
+        const finished = state === 'completed' && lane === Math.max(0, data.steps.length - 1) && verdict === 'pass';
         return {
             id: unit.id,
             title: unit.title,
@@ -199,7 +199,7 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
                 if ((counts['running'] ?? 0) > 0) parts.push(`${String(counts['running'])} 跑`);
                 if ((counts['queued'] ?? 0) > 0) parts.push(`${String(counts['queued'])} 排`);
                 if ((counts['failed'] ?? 0) > 0) parts.push(`${String(counts['failed'])} 卡`);
-                if ((counts['done'] ?? 0) > 0) parts.push(`${String(counts['done'])} 完`);
+                if ((counts['completed'] ?? 0) > 0) parts.push(`${String(counts['completed'])} 完`);
                 return parts.length === 0 ? null : (
                     <div className="font-mono text-[10px] text-muted-foreground">{parts.join(' · ')}</div>
                 );
@@ -355,7 +355,7 @@ export function WorkflowPage(): React.JSX.Element {
 
     const nodes = buildNodes(data);
     const units = unitsOf(data);
-    const passed = units.filter((unit) => unit.state === 'done' && unit.verdict === 'pass').length;
+    const passed = units.filter((unit) => unit.state === 'completed' && unit.verdict === 'pass').length;
     /** 根工件 = 这次运行对外的那一件事（Done 栏与进度都按它说，2026-12-03 定） */
     const root = data.items[0];
 

@@ -95,7 +95,7 @@ describe('接起来跑一轮（开发 → 审批 → 打回 → 修复 → 通�
         expect(finished.kind).toBe('done');
 
         const run = store.workflowRunOf(start.runId);
-        expect(run?.status).toBe('done');
+        expect(run?.status).toBe('completed');
         expect(run?.round).toBe(1);
         // 步骤 bot 一路都在（没有重复建）
         expect(store.listBots().filter((bot) => bot.domainType === 'workflow-step')).toHaveLength(2);
@@ -129,14 +129,14 @@ describe('卡住的情形（不静默吞）', () => {
         expect(run?.status).toBe('running');
     });
 
-    it('实例已 done 再提交 → stuck，不再推进', () => {
+    it('实例已 completed 再提交 → stuck，不再推进', () => {
         const store = setup();
         const start = startRun(store, { taskId: 't1', goalId: 'g1', templateId: 'dev-review', roomId: 'r' });
         submitStepResult(store, { runId: start.runId, text: '结论：通过' });
         submitStepResult(store, { runId: start.runId, text: '结论：通过' });
         const again = submitStepResult(store, { runId: start.runId, text: '结论：通过' });
         expect(again.kind).toBe('stuck');
-        if (again.kind === 'stuck') expect(again.reason).toContain('done');
+        if (again.kind === 'stuck') expect(again.reason).toContain('completed');
     });
 
     it('实例不存在 → stuck 而不是抛', () => {
