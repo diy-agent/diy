@@ -325,20 +325,31 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 const latest = [...stepRuns]
                     .filter((stepRun) => stepRun.nodeId === node.id && stepRun.unitId === null)
                     .at(-1);
-                if (latest === undefined) {
-                    const botId = run.stepBots[node.id];
-                    if (botId === undefined) return;
+                const botId = run.stepBots[node.id];
+                if (botId === undefined) return;
+                /*
+                 * 没有记录 / 记录是 queued → **启动它**（2026-12-03 修）。
+                 *
+                 * `queued` 是「等人催一下」的状态：`continue` 把 failed 重置成 queued，
+                 * 本意是让 tick 重新派活。unit 分支一直有这个处理（复用那条记录、置 running），
+                 * 但 tail 分支把 queued 和 running 一起 `return` 了 —— 于是汇总节点（agg）
+                 * 永远停在 queued：点「继续」什么都不发生，run 一直 running。
+                 */
+                if (latest === undefined || latest.status === 'queued') {
+                    const prompt = buildUnitPrompt(store, run, node, undefined);
                     saveStepRun(store.db, {
-                        id: `sr-${run.id}-${node.id}-${String(Date.now())}`,
+                        id: latest?.id ?? `sr-${run.id}-${node.id}-${String(Date.now())}`,
                         runId: run.id,
                         nodeId: node.id,
                         unitId: null,
                         status: 'running',
+                        input: prompt,
+                        ...(latest === undefined ? {} : { attempts: latest.attempts }),
                     });
-                    await deps.sayAsBot(run.roomId, botId, buildUnitPrompt(store, run, node, undefined));
+                    await deps.sayAsBot(run.roomId, botId, prompt);
                     return;
                 }
-                if (latest.status === 'running' || latest.status === 'queued') return;
+                if (latest.status === 'running') return;
                 if (latest.status === 'failed') return;
             }
             // tail 全跑完 → 按用户口径「自动汇总再人审」停在人审，而不是直接 done
