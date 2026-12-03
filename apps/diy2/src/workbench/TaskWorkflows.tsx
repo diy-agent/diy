@@ -44,11 +44,54 @@ function agoText(at: number): string {
     return `${String(Math.round(hours / 24))} 天前`;
 }
 
+/** 终态（已完成 / 已终止）收进「历史工作流」：它们不再需要盯着看 */
+function isHistory(run: RunRow): boolean {
+    return run.status === 'completed' || run.status === 'cancelled';
+}
+
+function RunCard({ run }: { run: RunRow }): React.JSX.Element {
+    const style =
+        STATUS_STYLE[run.status] ??
+        ({ text: run.status, tone: 'border-border bg-muted/40 text-muted-foreground' } as const);
+    const stepText =
+        run.steps.length === 0
+            ? '—'
+            : run.index >= 0 && run.index < run.steps.length
+              ? `${run.steps[run.index] ?? ''}（${String(run.index + 1)}/${String(run.steps.length)}）`
+              : `全部走完（${String(run.steps.length)} 步）`;
+    return (
+        <button
+            type="button"
+            onClick={() => {
+                navigate(addressOf('workflow', run.runId));
+            }}
+            className="block w-full rounded-lg border border-border bg-card p-2.5 text-left text-xs hover:bg-accent/40"
+        >
+            <div className="flex items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate font-medium" title={run.title}>
+                    {run.title === '' ? run.runId : run.title}
+                </span>
+                <span className={`shrink-0 rounded-full border px-1.5 text-[10px] ${style.tone}`}>{style.text}</span>
+            </div>
+            <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="font-mono">{stepText}</span>
+                {run.total > 1 && <span>· {String(run.total)} 个工作项</span>}
+                <span className="ml-auto shrink-0">{agoText(run.updatedAt)}</span>
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/70">
+                {run.templateId} · {run.runId}
+            </div>
+        </button>
+    );
+}
+
 export function TaskWorkflowsView(): React.JSX.Element {
     const room = useSelectedRoom();
     const taskId = room?.id ?? '';
     const [rows, setRows] = React.useState<readonly RunRow[]>([]);
     const [error, setError] = React.useState('');
+    /** 历史工作流默认收起（2026-12-03 用户：已完成的不该占着列表头部） */
+    const [historyOpen, setHistoryOpen] = React.useState(false);
 
     React.useEffect(() => {
         if (taskId === '') return;
@@ -91,44 +134,35 @@ export function TaskWorkflowsView(): React.JSX.Element {
                         <div className="mt-1">在对话里发 `/workflow/&lt;模板&gt; 一句话需求` 就能起一个。</div>
                     </div>
                 )}
-                {rows.map((run) => {
-                    const style =
-                        STATUS_STYLE[run.status] ??
-                        ({ text: run.status, tone: 'border-border bg-muted/40 text-muted-foreground' } as const);
-                    const stepText =
-                        run.steps.length === 0
-                            ? '—'
-                            : run.index >= 0 && run.index < run.steps.length
-                              ? `${run.steps[run.index] ?? ''}（${String(run.index + 1)}/${String(run.steps.length)}）`
-                              : `全部走完（${String(run.steps.length)} 步）`;
+                {rows.filter((run) => !isHistory(run)).map((run) => (
+                    <RunCard key={run.runId} run={run} />
+                ))}
+                {(() => {
+                    const history = rows.filter(isHistory);
+                    if (history.length === 0) return null;
                     return (
-                        <button
-                            key={run.runId}
-                            type="button"
-                            onClick={() => {
-                                navigate(addressOf('workflow', run.runId));
-                            }}
-                            className="block w-full rounded-lg border border-border bg-card p-2.5 text-left text-xs hover:bg-accent/40"
-                        >
-                            <div className="flex items-center gap-1.5">
-                                <span className="min-w-0 flex-1 truncate font-medium" title={run.title}>
-                                    {run.title === '' ? run.runId : run.title}
-                                </span>
-                                <span className={`shrink-0 rounded-full border px-1.5 text-[10px] ${style.tone}`}>
-                                    {style.text}
-                                </span>
-                            </div>
-                            <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                                <span className="font-mono">{stepText}</span>
-                                {run.total > 1 && <span>· {String(run.total)} 个工作项</span>}
-                                <span className="ml-auto shrink-0">{agoText(run.updatedAt)}</span>
-                            </div>
-                            <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/70">
-                                {run.templateId} · {run.runId}
-                            </div>
-                        </button>
+                        <div className="pt-1">
+                            {/* 已完成 / 已终止收成一栏（用户 2026-12-03：「已完成的汇总为历史工作流，默认折叠」）——
+                                它们不再需要盯，平铺会把「正在跑的那条」挤下去 */}
+                            <button
+                                type="button"
+                                onClick={() => setHistoryOpen((value) => !value)}
+                                className="flex w-full items-center gap-1 rounded-md px-1 py-1 text-[11px] text-muted-foreground hover:bg-accent/40"
+                            >
+                                <span className="w-3 shrink-0">{historyOpen ? '▾' : '▸'}</span>
+                                <span>历史工作流</span>
+                                <span className="ml-1">（{String(history.length)}）</span>
+                            </button>
+                            {historyOpen && (
+                                <div className="mt-1 space-y-2">
+                                    {history.map((run) => (
+                                        <RunCard key={run.runId} run={run} />
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                     );
-                })}
+                })()}
             </div>
         </div>
     );
