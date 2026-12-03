@@ -164,14 +164,27 @@ export interface WorkflowRoomData {
 export function workflowHost(deps: WorkflowHostDeps) {
     const { store } = deps;
 
-    /** 步骤 bot 的成员行：`bots` 表里存着它挂在哪个 profile 上 */
-    function membersOfRun(runId: string, stepBots: Record<string, string>): RoomMember[] {
+    /**
+     * 工作流 room 的成员：各步骤 bot + **任务自己的 bot（默认 owner）**。
+     *
+     * 任务 bot 从 2026-12-03 起也进这个房间（用户定）—— 它是这次运行所属任务的助手，
+     * 在房间里就能读到全过程，人在任务房问「你那个工作流跑到哪了」它答得上来，
+     * 也是「一个 bot 跨多个 room」的第一个真实用例。
+     *
+     * 它**不参与步骤推进**：推进只认 `stepBots` 里那几位（tick / submit_step_result 都按
+     * stepBots 找 bot），它的消息只进 `ingest`（读得到、不叫醒别人），被 @ 时才应答。
+     */
+    function membersOfRun(taskId: string, stepBots: Record<string, string>): RoomMember[] {
         const bots = store.listBots();
         const rows: RoomMember[] = [];
         for (const botId of Object.values(stepBots)) {
             const bot = bots.find((item) => item.id === botId);
             if (bot === undefined) continue;
             rows.push({ botId: bot.id, profileId: bot.profileId });
+        }
+        const owner = bots.find((bot) => bot.domainType === 'task' && bot.domainId === taskId);
+        if (owner !== undefined && !rows.some((row) => row.botId === owner.id)) {
+            rows.push({ botId: owner.id, profileId: owner.profileId });
         }
         return rows;
     }
@@ -208,7 +221,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
      */
     function ensureMembers(run: WorkflowRun): void {
         if (run.roomId === null) return;
-        const want = membersOfRun(run.id, run.stepBots);
+        const want = membersOfRun(run.taskId, run.stepBots);
         if (want.length === 0) return;
         const have = store.members()[run.roomId] ?? [];
         const same =
@@ -298,7 +311,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     round: run.round,
                     status: run.status,
                 },
-                members: membersOfRun(run.id, run.stepBots),
+                members: membersOfRun(run.taskId, run.stepBots),
             };
             store.setMembers(roomId, spec.members);
             deps.actorOf(spec);
@@ -643,6 +656,18 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 reason: input.reason,
             });
             await this.applyAction(input.roomId, action);
+        },
+
+        /**
+         * 成员同步（对外的一扇小门，2026-12-03）：人在工作流 room 发言前先调它。
+         *
+         * 老 run 的成员是启动那会儿的快照（review 的 bot 可能还没建），
+         * 而 `ensureMembers` 只在 tick 里跑 —— 旧路径的 run 一直不 tick，成员就永远缺人。
+         * 发言是最可靠的同步点：人要看回执，名单必须是对的。
+         */
+        syncMembers(roomId: string): void {
+            const run = store.workflowRunByRoom(roomId);
+            if (run !== undefined) ensureMembers(run);
         },
 
         /** 推进后的统一收尾：写回 room.data + 按动作发下一句 / 收工 / 卡住 */

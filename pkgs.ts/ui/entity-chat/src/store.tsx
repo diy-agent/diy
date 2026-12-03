@@ -33,7 +33,7 @@ import {
 } from './address';
 import type { NavAddress } from './address';
 import { drafts, type DraftsTransport } from './drafts';
-import { isClosed, type TaskStatus } from './model';
+import { isClosed, roomTitle, type TaskStatus } from './model';
 import type { ModelCatalogPayload, ModelSetup, Provider } from './models';
 import { mergePendingAsks } from './pendingAsk';
 
@@ -914,14 +914,48 @@ function botsOf(
 ): Record<string, Bot> {
     const out: Record<string, Bot> = {};
     for (const profile of botProfiles) out[profile.id] = botOfProfile(profile, defaultsOf(profile.type));
+    // 工作流 room 的标题（`<这次要做什么> · 工作流`）：步骤 bot 的名字前缀
+    const runLabel = (runId: string): string => {
+        const room = rooms.find(
+            (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === runId,
+        );
+        if (room === undefined) return '';
+        const title = roomTitle(room);
+        return title.endsWith(' · 工作流') ? title.slice(0, -' · 工作流'.length) : title;
+    };
     for (const room of rooms) {
         // 老测试 / 老客户端给的 Room 可能没有 members（侧栏只需要 botIds）：缺就当没有实例
         for (const member of room.members ?? []) {
-            if (member.profileId === undefined || out[member.botId] !== undefined) continue;
-            const profile = botProfiles.find((item) => item.id === member.profileId);
-            if (profile !== undefined) {
-                out[member.botId] = botOfInstance(profile, member.botId, defaultsOf(profile.type));
+            if (out[member.botId] !== undefined) continue;
+            const profile =
+                member.profileId === undefined ? undefined : botProfiles.find((item) => item.id === member.profileId);
+            /*
+             * 找不到出生模板（成员没带 profileId，或那个模板已删）也要有身份行：
+             * 之前直接 `continue` 跳过 —— 结果是侧栏活动条 / @ 补全 / 回执里全是裸 id
+             * （实测「发给：bot-wf-mx7hq0e1kpmm-dev」）。名字下面按实例 id 派生，照样认得出。
+             */
+            const bot: Bot =
+                profile === undefined
+                    ? { id: member.botId, name: member.botId, color: '#9ca3af', persona: '', modelKey: '' }
+                    : botOfInstance(profile, member.botId, defaultsOf(profile.type));
+            /*
+             * 工作流步骤 bot（2026-12-03）：名字从**依附对象**派生，不是继承任务模板。
+             * 之前四个步骤 bot 全叫任务助手的名字（它们继承同一个 profile），
+             * 界面上完全分不清谁是谁 —— 与服务端 `botIdentitiesOf` 的派生规则对齐：
+             *   `${run 短名} · ${stepId}`
+             * `bot-<runId>-<stepId>` 是实例 id 的形状（步骤 id 允许 `-`，所以从右边取最后一段）。
+             */
+            const parsed = /^bot-(wf-[a-z0-9]+)-([a-z0-9_-]+)$/i.exec(member.botId);
+            if (parsed === null) {
+                out[member.botId] = bot;
+                continue;
             }
+            const label = runLabel(parsed[1] ?? '');
+            const step = parsed[2] ?? '';
+            out[member.botId] = {
+                ...bot,
+                name: label === '' ? step : `${label.length > 16 ? `${label.slice(0, 16)}…` : label} · ${step}`,
+            };
         }
     }
     return out;

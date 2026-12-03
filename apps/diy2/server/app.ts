@@ -1637,7 +1637,7 @@ export async function createDiy2App(opts: {
                     }
                 },
                 chat: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    let actor = requireRoom(input.id);
                     const text = input.text.trim();
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
@@ -1647,20 +1647,45 @@ export async function createDiy2App(opts: {
                             : parseAttachmentRefs(input.attachments, 'chat.attachments');
                     if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
                     /**
-                     * 工作流房间：人的话是**插话**（2026-12-02 用户裁），不是新任务。
+                     * 工作流房间：人的话投给**当前步的 bot**（2026-12-03 用户改口径）。
                      *
-                     *   · 节点 bot 正在跑 → 不 quiet，消息并进当前轮（steer），不额外起一轮；
-                     *   · 空闲（这一步还没开工 / 已跑完在等 tick）→ quiet：只留痕、不叫醒，
-                     *     免得「人随口一句」变成一轮 turn，被 tick 当成步骤结束去判。
-                     * 两种都不改变推进逻辑：推进只认 `submit_step_result` 工具。
+                     * 之前是「节点空闲 → quiet 只留痕」：用户实测发了话没人理、界面上也看不出
+                     * 到底发生了什么（「无法对话发言吗？」）。现在一律投递：
+                     *   · 节点在跑 → 并进当前轮（steer），不额外起一轮；
+                     *   · 空闲 → 起一轮让它回应，人能拿到反馈；
+                     *   · 文本里带 @ → 交给 `route()` 解析（点名优先于「当前步」）。
+                     * 推进仍只认 `submit_step_result`：多一轮回答不会把步骤判成完成。
                      */
-                    const quiet = actor.spec.type === 'workflow' && !actor.busy();
-                    void actor.say({ text, author: HUMAN, attachments, ...(quiet ? { quiet: true } : {}) }).catch((error: unknown) => {
-                        broadcast(input.id, {
-                            kind: 'error',
-                            message: error instanceof Error ? error.message : String(error),
+                    // 发言前先把成员同步一遍：老 run 的成员是启动那会儿的快照（见 syncMembers）。
+                    // 同步会删掉内存里那份 actor 重建（refreshRoom），所以必须重新取一次 ——
+                    // 拿着旧引用去 say，路由读的还是旧成员表（实测：成员补上了，回执仍「没有接收人」）。
+                    if (actor.spec.type === 'workflow') {
+                        workflowOf().syncMembers(input.id);
+                        actor = requireRoom(input.id);
+                    }
+                    const stepBot = ((): string | undefined => {
+                        if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
+                        const data = actor.spec.data as {
+                            stepBots?: Record<string, string>;
+                            cursor?: string | null;
+                        };
+                        return data.cursor === null || data.cursor === undefined
+                            ? undefined
+                            : data.stepBots?.[data.cursor];
+                    })();
+                    void actor
+                        .say({
+                            text,
+                            author: HUMAN,
+                            attachments,
+                            ...(stepBot === undefined ? {} : { recipients: [stepBot] }),
+                        })
+                        .catch((error: unknown) => {
+                            broadcast(input.id, {
+                                kind: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            });
                         });
-                    });
                     return { ok: true };
                 },
                 cancel: async ({ input }) => {

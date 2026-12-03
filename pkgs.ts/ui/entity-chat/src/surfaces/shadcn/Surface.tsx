@@ -554,6 +554,15 @@ function EntryView({
                         </Bubble>
                     )}
                     <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
+                        {/* 回执（2026-12-03 用户）：room 能发言就得让人知道话去了哪 ——
+                            「发给：dev」/「没有接收人」都在这一行，不让一句话看起来凭空消失。 */}
+                        {entry.receipt !== undefined && (
+                            <span title={entry.receipt.reason}>
+                                {entry.receipt.names.length > 0
+                                    ? `发给：${entry.receipt.names.join('、')}`
+                                    : (entry.receipt.reason ?? '没有接收人')}
+                            </span>
+                        )}
                         {failed.length > 0 && (
                             <span className="text-destructive">{failed.map((d) => `${d.name} 未送达`).join('、')}</span>
                         )}
@@ -974,6 +983,12 @@ function Composer({
         // 斜杠命令：`/workflow/<模板id> <一段需求>` —— 不起对话轮，直接起一次工作流运行。
         // 起完在本 room 留一张系统卡（服务端发），这里负责跳转。
         const slash = /^\/workflow\/([A-Za-z0-9_-]+)\s*([\s\S]*)$/.exec(text);
+        if (slash !== null && room?.type === 'workflow') {
+            // 工作流 room 里不再起工作流（2026-12-03 用户定）：嵌套 run 需要父等子的调度语义，
+            // 现在没有。留一句提示，别让命令静默失败。
+            setSlashNote('工作流里不能再起工作流 —— 请到任务房发起');
+            return;
+        }
         if (slash !== null) {
             const templateId = slash[1] ?? '';
             const speech = (slash[2] ?? '').trim();
@@ -1197,6 +1212,7 @@ function Composer({
                             二级菜单：添加附件 / 启动工作流（展开模板）。
                             斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
                         <PlusMenu
+                            allowWorkflow={room?.type !== 'workflow'}
                             attachDisabled={!attachments.supported || submitting}
                             onAttach={() => fileInputRef.current?.click()}
                             onInsert={(text) => {
@@ -1270,10 +1286,13 @@ function PlusMenu({
     onAttach,
     attachDisabled,
     onInsert,
+    allowWorkflow = true,
 }: {
     onAttach: () => void;
     attachDisabled: boolean;
     onInsert: (text: string) => void;
+    /** 工作流 room 里不给「启动工作流」入口（2026-12-03 用户：工作流里不能再起工作流） */
+    allowWorkflow?: boolean;
 }): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
     const [stage, setStage] = React.useState<'main' | 'workflow'>('main');
@@ -1318,15 +1337,17 @@ function PlusMenu({
                                 <Paperclip className="size-3.5" />
                                 添加附件
                             </button>
-                            <button
-                                type="button"
-                                onClick={() => setStage('workflow')}
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
-                            >
-                                <WorkflowIcon className="size-3.5" />
-                                启动工作流
-                                <span className="ml-auto text-muted-foreground">›</span>
-                            </button>
+                            {allowWorkflow && (
+                                <button
+                                    type="button"
+                                    onClick={() => setStage('workflow')}
+                                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                >
+                                    <WorkflowIcon className="size-3.5" />
+                                    启动工作流
+                                    <span className="ml-auto text-muted-foreground">›</span>
+                                </button>
+                            )}
                         </>
                     ) : (
                         <>
