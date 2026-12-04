@@ -55,6 +55,18 @@ const isRunning = (row: JobRunRow): boolean => row.state === 'running';
  *   · 这条没有 `origin`（老数据 / 前台命令）—— 归属未知时宁可多显示。
  * 实测 308 条 meta.json 全部带 `origin`，第二条分支基本不会走到。
  */
+/**
+ * 一条作业是不是**某个 bot** 起的（2026-12-04：工作流多 bot，作业要按 bot 看）。
+ * 归属串是 `<房间id>#<botid>`；缺 origin 的（老数据 / 前台）算「未知」—— 按 false 处理，
+ * 否则「只看 dev 的」会混进别人起的。
+ */
+export function belongsToBot(row: JobRunRow, botId: string): boolean {
+    if (botId === '') return true;
+    const uri = row.origin?.taskUri;
+    if (uri === undefined) return false;
+    return uri.split('#')[1] === botId;
+}
+
 export function belongsToRoom(row: JobRunRow, roomId: string): boolean {
     if (roomId === '') return true;
     const uri = row.origin?.taskUri;
@@ -429,7 +441,7 @@ function JobsDrawer({
 
 // ─── L1：chip（放进输入框底栏，与 上下文 / 模型 同行）────────────────
 
-export function JobsChip() {
+export function JobsChip({ botId }: { botId?: string } = {}) {
     const [drawerOpen, setDrawerOpen] = React.useState(false);
     // 悬停卡片开着时也要有数据（官方 HoverCard 自己管开合，我们只跟着它的 open 拉数）
     const [hoverOpen, setHoverOpen] = React.useState(false);
@@ -448,8 +460,15 @@ export function JobsChip() {
         reload();
     }, [activeJobs, reload]);
 
-    // 房间入口只看本房间起的（标题栏的 JobsPanel 不滤，它要看全实例）
-    const rows = React.useMemo(() => allRows.filter((row) => belongsToRoom(row, roomId)), [allRows, roomId]);
+    // 房间入口只看本房间起的（标题栏的 JobsPanel 不滤，它要看全实例）；
+    // 传了 botId（工作流的多 bot 场景）再收一层 —— 只看这个 bot 起的
+    const rows = React.useMemo(
+        () =>
+            allRows.filter((row) =>
+                belongsToRoom(row, roomId) && (botId === undefined || belongsToBot(row, botId)),
+            ),
+        [allRows, roomId, botId],
+    );
 
     // 秒表：只在本机跳（服务端给的 durationMs 是「拉的那一刻」，两次拉之间靠它补）
     React.useEffect(() => {

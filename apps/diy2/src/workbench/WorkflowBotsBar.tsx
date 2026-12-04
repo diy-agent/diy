@@ -11,8 +11,7 @@
 
 import * as React from 'react';
 
-import { ModelChip, ModelSelectPanel, diy2, useBots, useEffortOptions } from '@diy-agent/entity-chat';
-import { Modal } from '@diy-agent/entity-chat';
+import { JobsChip, Modal, ModelChip, ModelSelectPanel, diy2, useBots, useEffortOptions } from '@diy-agent/entity-chat';
 
 /** 每个 bot 的累计花费（usage.summary 按 bot 聚合；bot id 是实例级的，天然对齐这次 run） */
 export function useBotCosts(): Map<string, number> {
@@ -104,6 +103,8 @@ export function WorkflowBotsBar({ stepBots }: { stepBots: Record<string, string>
                         effort {efforts.length}
                     </span>
                 )}
+                {/* 后台任务：只看选中的这个 bot 起的（工作流多 bot，混在一起看不懂） */}
+                <JobsChip botId={botId === '' ? undefined : botId} />
             </span>
 
             {error !== '' && <span className="w-full text-xs text-destructive">{error}</span>}
