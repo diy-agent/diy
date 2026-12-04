@@ -1986,6 +1986,18 @@ export async function createDiy2App(opts: {
                     await flowOf().cancel(input.runId);
                     return { ok: true };
                 },
+                pause: async ({ input }) => {
+                    await flowOf().pause(input.runId);
+                    return { ok: true };
+                },
+                resume: async ({ input }) => {
+                    await flowOf().resume(input.runId);
+                    return { ok: true };
+                },
+                retry: async ({ input }) => {
+                    await flowOf().retry(input.runId);
+                    return { ok: true };
+                },
                 setDoc: async ({ input }) => {
                     flowOf().setDoc(input.runId, input.doc);
                     return { ok: true };

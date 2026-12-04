@@ -20,7 +20,7 @@ export interface FlowStage {
     readonly instruction?: string;
 }
 
-export type FlowRunStatus = 'running' | 'waiting' | 'blocked' | 'completed' | 'cancelled';
+export type FlowRunStatus = 'running' | 'waiting' | 'blocked' | 'paused' | 'completed' | 'cancelled';
 
 /** 一条验收项：两个勾 + 一个备注（bot / 人都能写备注，不强制） */
 export interface FlowAcceptanceItem {

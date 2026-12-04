@@ -90,9 +90,11 @@ export interface FlowSnapshot {
     /** 能回退到的阶段（之前的所有阶段） */
     readonly backTargets: readonly FlowStage[];
     /** 当前阶段还能做什么：advance / back / cancel */
-    readonly actions: readonly ('advance' | 'back' | 'cancel' | 'cancel-step')[];
+    readonly actions: readonly ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'resume' | 'retry')[];
     /** 正在跑的阶段（bot 在干活） */
     readonly running: boolean;
+    /** 当前阶段为什么停着（给人看的；没停 = undefined） */
+    readonly stuck?: { kind: 'running' | 'no-report' | 'failed' | 'waiting-human'; since: number; text: string };
     readonly updatedAt: number;
 }
 
@@ -111,6 +113,12 @@ export interface FlowHost {
     /** bot 交结构化结论（submit_step_result 的接线点） */
     report(input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }): Promise<void>;
     advance(runId: string): Promise<void>;
+    /** 暂停：不再自动推进；已在跑的那一轮让它跑完（不硬打断） */
+    pause(runId: string): Promise<void>;
+    /** 继续：从暂停恢复，按当前阶段重新 tick */
+    resume(runId: string): Promise<void>;
+    /** 重试当前阶段：把失败的执行记录标掉，重新启动一次 */
+    retry(runId: string): Promise<void>;
     back(runId: string, stageId: string, reason?: string): Promise<void>;
     cancel(runId: string): Promise<void>;
     setDoc(runId: string, doc: string): void;
@@ -190,12 +198,44 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         const stages = run.stages;
         const current = stages.find((stage) => stage.id === run.currentStage) ?? null;
         const running = steps.some((step) => step.status === 'running');
-        const actions: ('advance' | 'back' | 'cancel' | 'cancel-step')[] = [];
+        // 当前阶段的那条执行（最新一条）：界面靠它说「在跑多久 / 为什么停了」
+        const stageSteps = current === null ? [] : steps.filter((step) => step.stage === current.id);
+        const latest = stageSteps[stageSteps.length - 1];
+        let stuck: FlowSnapshot['stuck'];
+        if (current !== null && run.status !== 'completed' && run.status !== 'cancelled') {
+            if (current.actor !== 'bot') {
+                stuck = {
+                    kind: 'waiting-human',
+                    since: latest?.createdAt ?? run.updatedAt,
+                    text: current.actor === 'human' ? '等你确认' : '等动作执行',
+                };
+            } else if (latest !== undefined && latest.status === 'running') {
+                stuck = {
+                    kind: 'running',
+                    since: latest.createdAt,
+                    text: 'bot 在跑这一步',
+                };
+            } else if (latest !== undefined && (latest.status === 'failed' || latest.status === 'rejected')) {
+                stuck = {
+                    kind: 'failed',
+                    since: latest.updatedAt,
+                    text: latest.status === 'failed' ? '这一步失败了（超时 / 中断）' : '这一步被打回',
+                };
+            } else if (latest !== undefined && latest.status === 'passed') {
+                stuck = { kind: 'waiting-human', since: latest.updatedAt, text: '这一步已通过，等你点下一步' };
+            } else if (latest === undefined) {
+                stuck = { kind: 'no-report', since: run.updatedAt, text: '这一步还没启动' };
+            }
+        }
+        const actions: ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'resume' | 'retry')[] = [];
         if (current !== null) {
             if (current.actor !== 'bot' || current.advance === 'human') actions.push('advance');
             if (backTargetsOf(stages, run.currentStage).length > 0) actions.push('back');
             actions.push('cancel');
             if (running) actions.push('cancel-step');
+            if (run.status === 'running') actions.push('pause');
+            if (run.status === 'paused') actions.push('resume');
+            if (latest !== undefined && (latest.status === 'failed' || latest.status === 'rejected')) actions.push('retry');
         }
         return {
             runId: run.id,
@@ -216,6 +256,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             backTargets: backTargetsOf(stages, run.currentStage),
             actions,
             running,
+            ...(stuck === undefined ? {} : { stuck }),
             updatedAt: run.updatedAt,
         };
     }
@@ -305,7 +346,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     async function tick(runId: string): Promise<void> {
         const run = store.flowRunOf(runId);
         if (run === undefined) return;
-        if (run.status === 'completed' || run.status === 'cancelled') return;
+        if (run.status === 'completed' || run.status === 'cancelled' || run.status === 'paused') return;
         const stage = run.stages.find((item) => item.id === run.currentStage);
         if (stage === undefined) return;
         if (stage.actor !== 'bot') {
@@ -497,6 +538,39 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              */
             const isLast = next !== null && index + 1 === run.stages.length - 1;
             await moveTo(run, isLast ? null : (next?.id ?? null), isLast ? 'complete' : 'advance', 'human');
+        },
+
+        async pause(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'paused' || run.status === 'completed' || run.status === 'cancelled') return;
+            const next = save(run, { status: 'paused', updatedAt: now() });
+            syncRoom(next);
+            if (next.roomId !== null) await deps.saySystem(next.roomId, '已暂停：这一轮跑完后不再往下推进。');
+        },
+
+        async resume(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined || run.status !== 'paused') return;
+            const next = save(run, { status: 'running', updatedAt: now() });
+            syncRoom(next);
+            if (next.roomId !== null) await deps.saySystem(next.roomId, '已继续。');
+            await tick(next.id);
+        },
+
+        async retry(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const stage = run.stages.find((item) => item.id === run.currentStage);
+            if (stage === undefined || stage.actor !== 'bot') return;
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+            const latest = steps[steps.length - 1];
+            if (latest !== undefined && (latest.status === 'failed' || latest.status === 'rejected')) {
+                store.saveFlowStepRun({ ...latest, status: 'queued', updatedAt: now(), finishedAt: null });
+            }
+            const next = save(run, { status: 'running', updatedAt: now() });
+            syncRoom(next);
+            await tick(next.id);
         },
 
         async back(runId, stageId, reason) {

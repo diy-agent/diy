@@ -35,13 +35,14 @@ interface Snapshot {
     title: string;
     stages: Stage[];
     currentStage: string | null;
-    status: 'running' | 'waiting' | 'blocked' | 'completed' | 'cancelled';
+    status: 'running' | 'waiting' | 'blocked' | 'paused' | 'completed' | 'cancelled';
     doc: string;
     acceptance: AcceptanceItem[];
     roomId: string | null;
     backTargets: Stage[];
     actions: string[];
     running: boolean;
+    stuck?: { kind: 'running' | 'no-report' | 'failed' | 'waiting-human'; since: number; text: string };
     round: number;
     stepRuns: { id: string; stage: string; status: string; createdAt: number; finishedAt: number | null }[];
 }
@@ -50,6 +51,7 @@ const STATUS_TEXT: Record<Snapshot['status'], string> = {
     running: '进行中',
     waiting: '等人',
     blocked: '卡住',
+    paused: '已暂停',
     completed: '已完成',
     cancelled: '已取消',
 };
@@ -128,51 +130,96 @@ export function FlowPage(): React.JSX.Element {
 
     return (
         <div className="wb-chat flex h-full flex-col">
-            {/* 阶段条 */}
+            {/* 阶段条：**同一时刻只有一个「当前」**；走过的打勾、弱化 */}
             <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-3 py-2">
                 {snap.stages.map((stage, index) => {
                     const now = stage.id === snap.currentStage;
                     const done = doneStages.has(stage.id) && !now;
+                    const isEnd = index === snap.stages.length - 1;
+                    // 「结束」是终态展示位，不参与推进
+                    if (isEnd && !now) {
+                        return (
+                            <React.Fragment key={stage.id}>
+                                <span className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-muted-foreground/60">
+                                    <span className={`size-1.5 rounded-full ${snap.status === 'completed' ? 'bg-emerald-400' : 'bg-muted-foreground/30'}`} />
+                                    {stage.name}
+                                </span>
+                            </React.Fragment>
+                        );
+                    }
                     return (
                         <React.Fragment key={stage.id}>
                             <span
                                 title={`${stage.id} · ${stage.actor === 'bot' ? 'bot' : stage.actor === 'human' ? '人' : '动作'} · ${stage.advance === 'auto' ? '自动进下一段' : '等人点'}`}
                                 className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
                                     now
-                                        ? 'border-sky-500/50 bg-sky-500/10 text-foreground'
+                                        ? 'border-sky-500/60 bg-sky-500/15 font-medium text-foreground'
                                         : done
-                                          ? 'border-transparent text-foreground'
-                                          : 'border-transparent text-muted-foreground'
+                                          ? 'border-transparent text-muted-foreground'
+                                          : 'border-transparent text-muted-foreground/50'
                                 }`}
                             >
                                 <span
                                     className={`size-1.5 rounded-full ${
-                                        now ? 'bg-sky-400' : done ? 'bg-emerald-400' : 'bg-muted-foreground/40'
+                                        now
+                                            ? snap.status === 'blocked'
+                                                ? 'bg-amber-400'
+                                                : snap.status === 'paused'
+                                                  ? 'bg-muted-foreground'
+                                                  : 'bg-sky-400'
+                                            : done
+                                              ? 'bg-emerald-400'
+                                              : 'bg-muted-foreground/30'
                                     }`}
                                 />
                                 {stage.name}
+                                {done && <span className="text-emerald-400">✓</span>}
                             </span>
                             {index < snap.stages.length - 1 && <span className="text-xs text-border">→</span>}
                         </React.Fragment>
                     );
                 })}
-                <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span>{STATUS_TEXT[snap.status]}</span>
-                    {snap.round > 0 && <span className="tabular-nums">· 第 {snap.round + 1} 轮</span>}
-                    {current?.actor !== 'bot' && snap.status !== 'completed' && snap.status !== 'cancelled' && (
-                        <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-xs"
-                            disabled={busy}
-                            onClick={() => {
-                                act(() => diy2.flow.advance(runId));
-                            }}
+
+                <span className="ml-auto flex items-center gap-1.5 text-xs">
+                    {/* 状态胶囊只在「不跑」的时候出现：跑着的时候阶段条本身已经说明了 */}
+                    {snap.status !== 'running' && (
+                        <span
+                            className={`rounded-full border px-2 py-0.5 ${
+                                snap.status === 'blocked'
+                                    ? 'border-amber-500/40 text-amber-400'
+                                    : snap.status === 'waiting'
+                                      ? 'border-sky-500/40 text-sky-400'
+                                      : snap.status === 'paused'
+                                        ? 'border-border text-muted-foreground'
+                                        : snap.status === 'completed'
+                                          ? 'border-emerald-500/40 text-emerald-400'
+                                          : 'border-destructive/40 text-destructive'
+                            }`}
                         >
+                            {snap.status === 'blocked' ? '卡住' : STATUS_TEXT[snap.status]}
+                        </span>
+                    )}
+                    {snap.actions.includes('advance') && (
+                        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.advance(runId))}>
                             下一步
                         </Button>
                     )}
-                    {snap.backTargets.length > 0 && (
+                    {snap.actions.includes('retry') && (
+                        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
+                            重试
+                        </Button>
+                    )}
+                    {snap.actions.includes('pause') && (
+                        <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.pause(runId))}>
+                            暂停
+                        </Button>
+                    )}
+                    {snap.actions.includes('resume') && (
+                        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.resume(runId))}>
+                            继续
+                        </Button>
+                    )}
+                    {snap.actions.includes('back') && (
                         <Button
                             size="sm"
                             variant="ghost"
@@ -186,21 +233,38 @@ export function FlowPage(): React.JSX.Element {
                             打回
                         </Button>
                     )}
-                    {snap.status !== 'completed' && snap.status !== 'cancelled' && (
+                    {snap.actions.includes('cancel') && (
                         <Button
                             size="sm"
                             variant="ghost"
                             className="h-6 px-2 text-xs text-destructive"
                             disabled={busy}
-                            onClick={() => {
-                                act(() => diy2.flow.cancel(runId));
-                            }}
+                            onClick={() => act(() => diy2.flow.cancel(runId))}
                         >
                             取消
                         </Button>
                     )}
                 </span>
             </div>
+
+            {/* 「为什么停在这」：卡住 / 等人 / 在跑多久，一行说清 */}
+            {snap.stuck !== undefined && snap.status !== 'completed' && snap.status !== 'cancelled' && (
+                <div
+                    className={`flex items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs ${
+                        snap.stuck.kind === 'failed'
+                            ? 'bg-amber-500/10 text-amber-400'
+                            : snap.stuck.kind === 'waiting-human'
+                              ? 'bg-sky-500/10 text-sky-400'
+                              : 'bg-muted/20 text-muted-foreground'
+                    }`}
+                >
+                    <span>{snap.stuck.kind === 'failed' ? '⚠' : '·'}</span>
+                    <span>{snap.stuck.text}</span>
+                    <span className="tabular-nums opacity-70">· {Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000))}s</span>
+                    {snap.stuck.kind === 'failed' && <span className="opacity-70">· 点「重试」再跑一次，或「打回」到上一步</span>}
+                    {snap.stuck.kind === 'waiting-human' && <span className="opacity-70">· 就在聊天上方审批</span>}
+                </div>
+            )}
 
             <div className="flex min-h-0 flex-1">
                 {/* 左：需求文档 + 验收项 */}
@@ -326,6 +390,47 @@ export function FlowPage(): React.JSX.Element {
 
                 {/* 右：这个 run 的房间 */}
                 <div className="flex min-w-0 flex-1 flex-col">
+                    {/* 人参与的阶段：在聊天正上方给一张审批卡 —— 用户 2026-12-04：
+                        「如果要人参与，应该提供 ask/审批工具到对话 view」 */}
+                    {snap.stuck?.kind === 'waiting-human' && current !== null && (
+                        <div className="m-2 rounded-lg border border-sky-500/40 bg-sky-500/5 p-2.5">
+                            <div className="flex items-center gap-2 text-xs">
+                                <span className="font-medium text-foreground">「{current.name}」等你确认</span>
+                                <span className="text-muted-foreground">
+                                    验收项 bot {snap.acceptance.filter((item) => item.botDone).length}/
+                                    {snap.acceptance.length} · 人 {snap.acceptance.filter((item) => item.humanDone).length}/
+                                    {snap.acceptance.length}
+                                </span>
+                                <span className="ml-auto flex gap-1.5">
+                                    <Button
+                                        size="sm"
+                                        className="h-6 px-2 text-xs"
+                                        disabled={busy}
+                                        onClick={() => act(() => diy2.flow.advance(runId))}
+                                    >
+                                        通过并继续
+                                    </Button>
+                                    {snap.backTargets.length > 0 && (
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-6 px-2 text-xs text-amber-400"
+                                            disabled={busy}
+                                            onClick={() => {
+                                                setBackTarget(snap.backTargets[snap.backTargets.length - 1]?.id ?? '');
+                                                setBackOpen(true);
+                                            }}
+                                        >
+                                            打回
+                                        </Button>
+                                    )}
+                                </span>
+                            </div>
+                            <div className="mt-1 text-xs text-muted-foreground">
+                                左边可以逐条勾「人 ✓」；也可以直接在聊天里说清问题再打回。
+                            </div>
+                        </div>
+                    )}
                     {snap.roomId !== null ? (
                         <ShadcnSurface targetId={snap.roomId} />
                     ) : (
