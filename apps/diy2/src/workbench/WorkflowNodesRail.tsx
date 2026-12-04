@@ -159,9 +159,11 @@ export function WorkflowNodesRail({
         const window = contextWindowOf(providers, modelKey);
         const ratio = window === undefined || window === 0 ? undefined : Math.min(1, tokens / window);
         const cost = costs.get(botId);
+        // 大卡头已经写了节点名，这里只补「用的哪个模型 + 上下文占用 + 花费」
+        const model = modelKey === '' ? '' : (modelKey.split('/').pop() ?? modelKey);
         return (
             <div className="flex items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground">
-                <span className="min-w-0 truncate font-mono text-foreground/85">{botId}</span>
+                {model !== '' && <span className="min-w-0 truncate">{model}</span>}
                 {ratio !== undefined && (
                     <>
                         <span className="h-0.75 w-10 shrink-0 overflow-hidden rounded-full bg-border">
@@ -237,7 +239,8 @@ export function WorkflowNodesRail({
                 );
             })}
 
-            {/* 已完成的虚拟节点：默认折叠，点开才占空间 */}
+            {/* 已完成的虚拟节点：默认折叠，点开才占空间；一条都没完成时它整个不出现 */}
+            {done.length > 0 && (
             <section className="rounded-xl border border-border/60 bg-muted/20">
                 <Button
                     variant="ghost"
@@ -250,6 +253,7 @@ export function WorkflowNodesRail({
                 </Button>
                 {doneOpen && <div className="flex flex-col gap-1.5 px-2 pb-2">{done.map(card)}</div>}
             </section>
+            )}
         </aside>
     );
 }

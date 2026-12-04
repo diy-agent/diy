@@ -11,7 +11,18 @@
 
 import * as React from 'react';
 
-import { JobsChip, Modal, ModelChip, ModelSelectPanel, diy2, useBotRows, useBots, useEffortOptions } from '@diy-agent/entity-chat';
+import {
+    JobsChip,
+    Modal,
+    ModelChip,
+    ModelSelectPanel,
+    diy2,
+    modelLabel,
+    useBotRows,
+    useBots,
+    useEffortOptions,
+    useProviders,
+} from '@diy-agent/entity-chat';
 
 /** 每个 bot 的累计花费（usage.summary 按 bot 聚合；bot id 是实例级的，天然对齐这次 run） */
 export function useBotCosts(): Map<string, number> {
@@ -35,12 +46,16 @@ export function useBotCosts(): Map<string, number> {
     return costs;
 }
 
-function shortModel(label: string): string {
-    return label.split(' · ')[0] ?? label;
+/** 只留下模型短名（`chen56@opencode/deepseek-v4.1-flash` → `deepseek-v4.1-flash`） */
+function shortModel(_providers: ReturnType<typeof useProviders>, key: string): string {
+    if (key === '') return '';
+    const tail = key.split('/').pop() ?? key;
+    return tail;
 }
 
 export function WorkflowBotsBar({ stepBots }: { stepBots: Record<string, string> }): React.JSX.Element | null {
     const bots = useBots();
+    const providers = useProviders();
     const { rows } = useBotRows(true);
     const costs = useBotCosts();
     const steps = Object.keys(stepBots);
@@ -90,7 +105,7 @@ export function WorkflowBotsBar({ stepBots }: { stepBots: Record<string, string>
                         }
                     >
                         <span className="font-mono font-medium">{step}</span>
-                        {model !== '' && <span className="opacity-80">{shortModel(model)}</span>}
+                        {model !== '' && <span className="opacity-80">{shortModel(providers, model)}</span>}
                         {cost !== undefined && (
                             <span className="tabular-nums opacity-70">${cost.toFixed(4)}</span>
                         )}
