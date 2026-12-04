@@ -69,6 +69,18 @@ describe('itemsOf（工作项怎么来）', () => {
         expect(itemsOf({ units: ['只有这条'], speech: '被忽略' }).map((item) => item.title)).toEqual(['只有这条']);
     });
 
+    it('对象形式（bot 的 start_workflow）：标题与指令分开，id 自动 w1..wN', () => {
+        const items = itemsOf({
+            units: [
+                { title: '登录页', instruction: '实现登录页' },
+                { title: '登录后端', instruction: '实现 /login 接口' },
+            ],
+        });
+        expect(items.map((item) => item.id)).toEqual(['w1', 'w2']);
+        expect(items[0]).toMatchObject({ title: '登录页', instruction: '实现登录页' });
+        expect(items[1]).toMatchObject({ title: '登录后端', instruction: '实现 /login 接口' });
+    });
+
     it('长行标题截断，指令保留原文', () => {
         const long = 'x'.repeat(80);
         const [item] = itemsOf({ units: [long] });

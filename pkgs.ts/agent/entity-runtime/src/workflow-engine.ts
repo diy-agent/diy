@@ -45,17 +45,26 @@ function newRunId(): string {
     return `wf-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
+/**
+ * 一个工作项的草稿：字符串 = 「标题即指令」；对象 = 标题与指令分开给（bot 的 `start_workflow` 用这个）。
+ */
+export type WorkItemDraft = string | { readonly title: string; readonly instruction: string };
+
 /** 把启动输入拆成工作项：显式 units 优先；否则按**换行**拆 speech（多行 = 多个工作项）。 */
 export function itemsOf(input: {
-    readonly units?: readonly string[];
+    readonly units?: readonly WorkItemDraft[];
     readonly speech?: string | null;
 }): WorkItem[] {
-    const raw = input.units !== undefined && input.units.length > 0 ? [...input.units] : (input.speech ?? '').split(/\r?\n/);
-    const lines = raw.map((line) => line.trim()).filter((line) => line !== '');
-    return lines.map((line, index) => ({
+    const raw: WorkItemDraft[] =
+        input.units !== undefined && input.units.length > 0 ? [...input.units] : (input.speech ?? '').split(/\r?\n/);
+    const drafts = raw
+        .map((item) => (typeof item === 'string' ? { title: item, instruction: item } : item))
+        .map((item) => ({ title: item.title.trim(), instruction: item.instruction.trim() }))
+        .filter((item) => item.title !== '' && item.instruction !== '');
+    return drafts.map((item, index) => ({
         id: `w${String(index + 1)}`,
-        title: line.length > 60 ? `${line.slice(0, 60)}…` : line,
-        instruction: line,
+        title: item.title.length > 60 ? `${item.title.slice(0, 60)}…` : item.title,
+        instruction: item.instruction,
     }));
 }
 
@@ -73,8 +82,8 @@ export function startRun(
         goalId?: string | null;
         /** 启动时人写的那段话（空行分隔 = 多个工作项） */
         speech?: string | null;
-        /** 显式给的工作项（RPC 调用方用；优先于 speech 拆行） */
-        units?: readonly string[];
+        /** 显式给的工作项（字符串 = 标题即指令；对象 = 标题/指令分开）；优先于 speech 拆行 */
+        units?: readonly WorkItemDraft[];
         templateId: string;
         roomId: string;
     },

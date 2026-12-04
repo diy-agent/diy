@@ -395,6 +395,17 @@ function actorOf(spec: Room): RoomActor {
             },
             budget: config.compact,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
+            // bot 的「讨论 → 拆分 → 启动工作流」出口（2026-12-04）。
+            // 与斜杠命令走同一个 start：units 就是工作项，originRoomId 让任务房留卡。
+            startWorkflow: async (input) => {
+                const started = await workflowOf().start({
+                    taskId: input.taskId,
+                    units: input.units,
+                    ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
+                    originRoomId: input.roomId,
+                });
+                return { runId: started.runId, roomId: started.roomId };
+            },
             // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
             stepReport: (input) => {
                 void workflowOf()

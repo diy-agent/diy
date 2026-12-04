@@ -171,6 +171,20 @@ export interface RoomActorDeps {
      * 不传 = 普通房间（没有工作流这一步）。
      */
     stepReport?: (input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }) => Promise<void> | void;
+    /**
+     * 起一次工作流（`start_workflow` 工具；2026-12-04）。
+     *
+     * 只有**任务房**注册它：人跟 bot 讨论清楚一件事之后，bot 把工作拆成 N 个单元、
+     * 一次调用就把工作流起起来。工作流房 / 项目房不给（前者不能嵌套，后者没有任务归属）。
+     *
+     * 宿主负责 `taskId`（任务房 id 就是任务 id）与 `originRoomId`（留卡用），这里只传意图。
+     */
+    startWorkflow?: (input: {
+        roomId: string;
+        taskId: string;
+        units: readonly { title: string; instruction: string }[];
+        templateId?: string;
+    }) => Promise<{ runId: string; roomId: string }>;
 }
 
 /**
@@ -1309,6 +1323,30 @@ export class RoomActor {
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
                                 },
+                                // 讨论 → 拆分 → 启动：bot 的出口（只有任务房有；工作流房不能嵌套）
+                                ...(this.deps.startWorkflow === undefined
+                                    ? {}
+                                    : {
+                                          startWorkflow: {
+                                              start: (input: {
+                                                  units: readonly { title: string; instruction: string }[];
+                                                  templateId?: string;
+                                              }) =>
+                                                  this.deps.startWorkflow!({
+                                                      roomId: this.id,
+                                                      taskId: this.id,
+                                                      units: input.units,
+                                                      ...(input.templateId === undefined
+                                                          ? {}
+                                                          : { templateId: input.templateId }),
+                                                  }),
+                                              templates: () =>
+                                                  this.deps.store.listWorkflowTemplates().map((template) => ({
+                                                      id: template.id,
+                                                      name: template.name,
+                                                  })),
+                                          },
+                                      }),
                             }
                           : {}),
                       ...(() => {

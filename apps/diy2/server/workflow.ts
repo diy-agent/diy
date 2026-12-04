@@ -157,8 +157,8 @@ export interface StartWorkflowInput {
     readonly goalId?: string;
     /** 启动输入：一段人话（多行 = 多个工作项；`/workflow/<模板> 甲\n乙`） */
     readonly speech?: string;
-    /** 显式给的工作项（优先于 speech 拆行；RPC / 测试用） */
-    readonly units?: readonly string[];
+    /** 显式给的工作项（字符串 = 标题即指令；对象 = 标题/指令分开）；优先于 speech 拆行 */
+    readonly units?: readonly (string | { readonly title: string; readonly instruction: string })[];
     readonly templateId?: string;
     /**
      * 发起房间（任务的 room）：启动成功后往这里发一张系统卡（提示进入工作流 + 导航地址）。
