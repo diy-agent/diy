@@ -66,7 +66,7 @@ export interface FlowRun {
     readonly updatedAt: number;
 }
 
-export type FlowStepStatus = 'queued' | 'running' | 'passed' | 'rejected' | 'failed';
+export type FlowStepStatus = 'queued' | 'running' | 'passed' | 'rejected' | 'failed' | 'cancelled';
 
 export interface FlowStepRun {
     readonly id: string;

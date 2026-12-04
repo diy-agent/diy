@@ -636,9 +636,24 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (!targets.some((stage) => stage.id === stageId)) throw new Error('只能退回到当前阶段之前的阶段');
             // 打回也要真停：上一步的 bot 还在跑的话，它跑完会覆盖新阶段
             if (run.roomId !== null) deps.cancelTurn(run.roomId);
-            const runningSteps = store.listFlowStepRuns(run.id).filter((step) => step.status === 'running');
-            for (const step of runningSteps) {
-                store.saveFlowStepRun({ ...step, status: 'failed', updatedAt: now(), finishedAt: now() });
+            /*
+             * **作废目标阶段及其之后的执行记录**（2026-12-05 实测踩到）：
+             * 只把 currentStage 改回目标是不够的 —— 那条 stage 早先有过 passed 记录，
+             * tick 一看「已经过了」就 afterPass 自动推进回原处（68ms 内打回+推进来回跳）。
+             * 标成 cancelled 而不是删：历史要留，但不再算「通过」。
+             */
+            const targetIndex = stageIndex(run.stages, stageId);
+            for (const step of store.listFlowStepRuns(run.id)) {
+                const index = stageIndex(run.stages, step.stage);
+                if (index < targetIndex) continue;
+                if (step.status === 'passed' || step.status === 'running' || step.status === 'queued') {
+                    store.saveFlowStepRun({
+                        ...step,
+                        status: 'cancelled',
+                        updatedAt: now(),
+                        finishedAt: now(),
+                    });
+                }
             }
             const next = save(run, {
                 currentStage: stageId,
