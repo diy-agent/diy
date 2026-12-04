@@ -19,6 +19,9 @@ interface Stage {
     actor: 'bot' | 'human' | 'action';
     advance: 'auto' | 'human';
     instruction?: string;
+    /** core 算好的阶段状态：UI 只渲染，不自己推 */
+    state: 'done' | 'current' | 'pending' | 'rejected';
+    latestStatus?: string;
 }
 
 interface AcceptanceItem {
@@ -138,8 +141,8 @@ export function FlowPage(): React.JSX.Element {
             {/* 阶段条：**同一时刻只有一个「当前」**；走过的打勾、弱化 */}
             <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-3 py-2">
                 {snap.stages.map((stage, index) => {
-                    const now = stage.id === snap.currentStage;
-                    const done = doneStages.has(stage.id) && !now;
+                    const now = stage.state === 'current';
+                    const done = stage.state === 'done';
                     const isEnd = index === snap.stages.length - 1;
                     // 「结束」是终态展示位，不参与推进
                     if (isEnd && !now) {

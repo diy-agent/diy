@@ -73,12 +73,19 @@ export const FLOW_TEMPLATE_NAMES: Record<string, string> = {
 };
 
 /** 界面快照（status RPC 的返回形状） */
+/** 一个阶段在界面上的状态（由 core 算好，UI 只渲染） */
+export interface FlowStageView extends FlowStage {
+    readonly state: 'done' | 'current' | 'pending' | 'rejected';
+    /** 这一阶段的最新执行（没有 = 还没跑过） */
+    readonly latestStatus?: FlowStepRun['status'];
+}
+
 export interface FlowSnapshot {
     readonly runId: string;
     readonly taskId: string;
     readonly title: string;
     readonly templateId: string;
-    readonly stages: readonly FlowStage[];
+    readonly stages: readonly FlowStageView[];
     readonly currentStage: string | null;
     readonly current: FlowStage | null;
     readonly status: FlowRun['status'];
@@ -194,16 +201,25 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
 
     function syncRoom(run: FlowRun): void {
         if (run.roomId === null) return;
-        deps.updateRoomData(run.roomId, {
-            flowRunId: run.id,
-            currentStage: run.currentStage,
-            stageStatus: run.status,
-        });
+        // **只写定位用的字段**：阶段 / 状态的真源在 flow_runs 与 status 快照里，
+        // room.data 再存一份就是两个真源（用户 2026-12-04：避免数据/状态分散）。
+        deps.updateRoomData(run.roomId, { flowRunId: run.id, title: run.title });
     }
 
     function snapshotOf(run: FlowRun): FlowSnapshot {
         const steps = store.listFlowStepRuns(run.id);
-        const stages = run.stages;
+        const rawStages = run.stages;
+        const currentIndex = stageIndex(rawStages, run.currentStage);
+        // 阶段状态只在这里算一次：走过的 = 下标在 current 之前，或被标过 passed
+        const passedStages = new Set(steps.filter((step) => step.status === 'passed').map((step) => step.stage));
+        const stages: FlowStageView[] = rawStages.map((stage, index) => {
+            const latest = [...steps].reverse().find((step) => step.stage === stage.id);
+            const done = run.status === 'completed' || index < currentIndex || (passedStages.has(stage.id) && stage.id !== run.currentStage);
+            const rejected = latest?.status === 'rejected';
+            const state: FlowStageView['state'] =
+                stage.id === run.currentStage ? (rejected ? 'rejected' : 'current') : done ? 'done' : 'pending';
+            return { ...stage, state, ...(latest === undefined ? {} : { latestStatus: latest.status }) };
+        });
         const current = stages.find((stage) => stage.id === run.currentStage) ?? null;
         const running = steps.some((step) => step.status === 'running');
         // 当前阶段的那条执行（最新一条）：界面靠它说「在跑多久 / 为什么停了」
@@ -301,7 +317,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         if (run.roomId === null) return;
         const botId = run.bots[stage.id];
         if (botId === undefined) return;
-        const stepRunId = `fs-${run.id}-${stage.id}-${String(now())}`;
+        // 复用已有的 queued 记录（retry 会把失败那条标成 queued）—— 否则一次重试留两条记录
+        const queued = store
+            .listFlowStepRuns(run.id)
+            .find((step) => step.stage === stage.id && step.status === 'queued');
+        const stepRunId = queued?.id ?? `fs-${run.id}-${stage.id}-${String(now())}`;
         store.saveFlowStepRun({
             id: stepRunId,
             runId: run.id,
@@ -382,8 +402,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             await afterPass(run, stage);
             return;
         }
-        const queued = steps.find((step) => step.status === 'queued');
-        if (queued !== undefined) return;
+        // queued = 已建记录但还没发指令：**直接启动它**（原来这里 return，retry 永远不发指令）
         await launch(run, stage);
     }
 
