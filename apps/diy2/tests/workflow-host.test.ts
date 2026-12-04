@@ -19,6 +19,8 @@ const DEV_REVIEW_STEPS = [
 function makeHost() {
     const store = openStore(':memory:');
     const said: { roomId: string; text: string; botId?: string }[] = [];
+    /** 房间「有 bot 在跑一轮」—— 超时判死的判据之一（2026-12-04 起） */
+    const roomBusy = { value: false };
     /** 房间 actor 只要够 start 用：本测试不真的跑 bot，所以给一个空壳 */
     const actorStub = {
         say: async () => undefined,
@@ -40,9 +42,9 @@ function makeHost() {
         sayHuman: async () => undefined,
         updateRoomData: () => undefined,
         refreshRoom: () => undefined,
-        isRoomBusy: () => false,
+        isRoomBusy: () => roomBusy.value,
     });
-    return { store, host, said };
+    return { store, host, said, roomBusy };
 }
 
 /**
@@ -149,6 +151,27 @@ describe('单工作项（dev → review）', () => {
         await report(host, store, started.roomId, 'review', 'reject');
         expect(store.workflowRunOf(started.runId)?.status).toBe('paused');
         expect(store.workflowRunOf(started.runId)?.round).toBe(20);
+    });
+
+    it('长轮不被误判超时：房间还在跑 → running 记录续命，不判失败', async () => {
+        const { store, host, roomBusy } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '长轮', templateId: 'test-dev-review' });
+        const first = listStepRuns(store.db, started.runId)[0]!;
+        // 把启动时刻改到 6 分钟前（模拟一轮跑很久）
+        store.db
+            .prepare('UPDATE step_runs SET updated_at = ? WHERE id = ?')
+            .run(Date.now() - 6 * 60 * 1000, first.id);
+
+        roomBusy.value = true;
+        await host.control.resume(started.runId === '' ? '' : started.runId).catch(() => undefined);
+        // resume 只对 paused/blocked 生效——这里直接触发 tick 的路径：再交一次不成立，
+        // 用「暂停→继续」走一遍 tick
+        await host.control.pause(started.runId).catch(() => undefined);
+        await host.control.resume(started.runId).catch(() => undefined);
+        const after = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.nodeId === 'dev');
+        expect(after.every((stepRun) => stepRun.status !== 'failed')).toBe(true);
+        expect(store.workflowRunOf(started.runId)?.status).toBe('running');
     });
 
     it('推进时写回 updated_at（界面靠它判断「还在动」）', async () => {

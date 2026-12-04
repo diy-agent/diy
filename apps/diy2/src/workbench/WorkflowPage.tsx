@@ -316,9 +316,16 @@ export function WorkflowAreaBar(): React.JSX.Element | null {
     const data = snap.data;
     if (data === null) return null;
     const style = STATUS_STYLE[data.status] ?? { text: data.status, tone: 'border-border bg-muted/40 text-muted-foreground' };
+    const unitTotal = data.snapshot.units.length;
     return (
         <div className="flex items-center gap-1.5 text-xs">
             <span className={`rounded-full border px-2 py-0.5 ${style.tone}`}>{style.text}</span>
+            {/* 工作项总数（2026-12-04）：直接数 run 状态里已有的 `snapshot.units`，不新造接口。
+                放标题栏而不是画布里 —— 图与对话两个 view 都看得到，不用先切回图。
+                0 个也照实写「0」：没有单元时不该整块消失（人会以为数字没做） */}
+            <Badge variant="outline" className="shrink-0 font-normal">
+                工作项 {String(unitTotal)}
+            </Badge>
             {data.status === 'running' && (
                 <button
                     type="button"
@@ -449,11 +456,6 @@ export function WorkflowGraphView(): React.JSX.Element {
                         return `${short} · ${String(passed)}/${String(units.length)} 完成`;
                     })()}
                 </span>
-                {/* 工作项总数（2026-12-04）：直接数 run 的 `snapshot.units`，不新造接口。
-                    0 也照实显示 —— 不能靠「x/y 完成」反推（没单元时那行整句换掉了，数字就没了） */}
-                <Badge variant="outline" className="shrink-0 font-normal">
-                    工作项 {String(units.length)}
-                </Badge>
                 {/* 操作失败（停止/暂停/继续）以前只在「首次读取失败」时显示 —— 页面已有数据时
                     点按钮没反应且没提示（2026-12-03 用户报）。现在常驻在标题下面 */}
                 {snap.error !== '' && <span className="truncate text-destructive">{snap.error}</span>}

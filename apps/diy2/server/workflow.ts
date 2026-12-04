@@ -248,21 +248,39 @@ export function workflowHost(deps: WorkflowHostDeps) {
         ensureMembers(run);
 
         // 卡死的 running（进程重启 / turn 被打断后没人收尾）：超时判 failed，别让 tick 永远等它。
-        // 5 分钟：一次 agent 调用（含工具循环）正常不超过这个量级，超了就是死了。
+        //
+        // **房间里还有 bot 在跑就不算死**（2026-12-04 修）：一轮真实工作（改代码 + 工具循环）
+        // 经常超过 5 分钟，之前只看 stepRun.updatedAt（启动那一刻）就把长轮判死 ——
+        // 实测两次 run 都是「dev 跑得好好的，第 5 分钟被 tick 判失败」。
+        // 判据改成「超时 + 房间不 busy」；busy 时顺手续命（更新 updatedAt），
+        // 这样它一空下来，超时从**最后活动时刻**起算，而不是从启动时刻。
         const STALE_MS = 5 * 60 * 1000;
         const now = Date.now();
+        const roomBusy = deps.isRoomBusy(run.roomId);
         for (const stepRun of listStepRuns(store.db, run.id)) {
-            if (stepRun.status === 'running' && now - stepRun.updatedAt > STALE_MS) {
+            if (stepRun.status !== 'running' || now - stepRun.updatedAt <= STALE_MS) continue;
+            if (roomBusy) {
+                // 续命：同一个 running 记录重写一次（updated_at = 现在），不产生新记录
                 saveStepRun(store.db, {
                     id: stepRun.id,
                     runId: stepRun.runId,
                     nodeId: stepRun.nodeId,
                     unitId: stepRun.unitId,
-                    status: 'failed',
-                    attempts: [...stepRun.attempts, { at: now, reason: '超时（进程重启 / turn 中断）' }],
+                    status: 'running',
+                    attempts: stepRun.attempts,
                     output: stepRun.output,
                 });
+                continue;
             }
+            saveStepRun(store.db, {
+                id: stepRun.id,
+                runId: stepRun.runId,
+                nodeId: stepRun.nodeId,
+                unitId: stepRun.unitId,
+                status: 'failed',
+                attempts: [...stepRun.attempts, { at: now, reason: '超时（5 分钟没有任何活动，房间也不在跑）' }],
+                output: stepRun.output,
+            });
         }
 
         // 同一 (工作项, 节点) 只允许一条 running：continue / 重启 / 重复 tick 会留下多条，
