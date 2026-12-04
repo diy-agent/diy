@@ -33,6 +33,11 @@ describe('progressOf（已完成 / 总数）', () => {
     it('全部走完 = done 等于 total', () => {
         expect(progressOf(steps, [unit(2), unit(2)])).toEqual({ done: 2, total: 2 });
     });
+
+    it('模板没有步骤时一个都不算完成（与 server 的 passedEveryNode 一致）', () => {
+        // lane 都是 0、steps 长度也是 0 —— 不挡掉的话每项都会被算成「已完成」
+        expect(progressOf([], [unit(0), unit(0)])).toEqual({ done: 0, total: 2 });
+    });
 });
 
 describe('progressLabel（形式如 3/5）', () => {

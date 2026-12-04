@@ -29,7 +29,10 @@ export interface Progress {
 }
 
 export function progressOf(steps: readonly string[], units: readonly ProgressUnit[]): Progress {
-    const done = units.filter((unit) => unit.lane >= steps.length).length;
+    // 没有步骤的模板工作项永远走不完（server 的 `passedEveryNode()` 这时返回 false）；
+    // 而 `lane >= 0` 会把每项都算成完成 —— 得先挡掉这种退化情形，否则界面说「3/3 完成」
+    // 而 server 一个都没算完。
+    const done = steps.length === 0 ? 0 : units.filter((unit) => unit.lane >= steps.length).length;
     return { done, total: units.length };
 }
 
