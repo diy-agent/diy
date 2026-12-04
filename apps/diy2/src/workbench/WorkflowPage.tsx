@@ -752,12 +752,21 @@ function WorkflowChatBody({
     const [locate, setLocate] = React.useState<{ itemId: string; seq: number } | null>(null);
     const seq = React.useRef(0);
 
-    const focusUnit = React.useCallback(
-        (unitId: string, nodeId: string) => {
-            // 同一工作项同一步会被打回重跑：取**最新**那条（倒序找）
-            const hit = [...state.items]
-                .reverse()
-                .find((item) => item.workflow?.unitId === unitId && item.workflow?.nodeId === nodeId);
+    /**
+     * 点执行记录 → 滚到聊天里**那一条**。
+     *
+     * 先按 `stepRunId` 精确找（消息的 workflow meta 带着它，打回重跑也分得清）；
+     * 老消息没有 stepRunId 时退回 (unitId, nodeId) 的最新一条 —— 至少能落到那一步。
+     */
+    const focusRecord = React.useCallback(
+        (record: { stepRunId: string; unitId: string; nodeId: string }) => {
+            const items = [...state.items].reverse();
+            const hit =
+                items.find((item) => item.workflow?.stepRunId === record.stepRunId) ??
+                items.find(
+                    (item) =>
+                        item.workflow?.unitId === record.unitId && item.workflow?.nodeId === record.nodeId,
+                );
             if (hit === undefined) return;
             seq.current += 1;
             setLocate({ itemId: hit.id, seq: seq.current });
@@ -767,7 +776,7 @@ function WorkflowChatBody({
 
     return (
         <div className="wb-chat flex">
-            <WorkflowNodesRail data={data} onFocus={focusUnit} />
+            <WorkflowNodesRail data={data} onFocusRecord={focusRecord} />
             <div className="flex min-w-0 flex-1 flex-col">
                 {/* 多 bot：模型选择入口（左栏已有参数行，这里只留「改模型」） */}
                 <WorkflowBotsBar stepBots={data.stepBots} />
