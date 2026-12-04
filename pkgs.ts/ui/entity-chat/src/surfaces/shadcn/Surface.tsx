@@ -452,6 +452,56 @@ function RunsView({
     );
 }
 
+/** 系统消息卡片：图标 + 来源 + 时间 + 正文 + 「源代码」（原始 JSON） */
+function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): React.JSX.Element {
+    const [source, setSource] = React.useState(false);
+    const raw = React.useMemo(
+        () =>
+            JSON.stringify(
+                {
+                    kind: entry.kind,
+                    at: entry.at,
+                    author: entry.author,
+                    visibility: entry.visibility,
+                    workflow: entry.workflow,
+                    parts: entry.parts,
+                    deliveries: entry.deliveries,
+                },
+                null,
+                2,
+            ),
+        [entry],
+    );
+    return (
+        <div className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <TerminalIcon className="size-3 shrink-0" />
+                <span className="text-foreground/80">{entry.author?.name ?? '系统'}</span>
+                <span>
+                    <Time at={entry.at} />
+                </span>
+                <ScopeBadge visibility={entry.visibility} />
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto h-5 px-1 text-xs text-muted-foreground"
+                    onClick={() => setSource((value) => !value)}
+                >
+                    {source ? '收起' : '源代码'}
+                </Button>
+            </div>
+            <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-foreground/90">
+                {text}
+            </div>
+            {source && (
+                <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
+                    {raw}
+                </pre>
+            )}
+        </div>
+    );
+}
+
 function EntryView({
     entry,
     roomId,
@@ -471,14 +521,17 @@ function EntryView({
         // 压缩两态：请求（要开始压缩了 + 可点开的指令原文）与结论卡（压了多少 / 摘要可展开）
         if (entry.compact?.kind === 'request') return <CompactRequestCard notice={entry.compact} text={text} />;
         if (entry.compact?.kind === 'result') return <CompactResultCard notice={entry.compact} />;
-        return (
-            <div className="my-1 flex items-center gap-3 text-xs text-muted-foreground">
-                <span className="h-px flex-1 bg-border" />
-                <ScopeBadge visibility={entry.visibility} />
-                <span>{text}</span>
-                <span className="h-px flex-1 bg-border" />
-            </div>
-        );
+        // 系统提示（2026-12-04 用户）：**不要画成 bot 消息**，也不是「一条细横线中间夹一句」
+        // —— 改成系统卡片：谁发的 + 时间 + 「源代码」，正文完整可读。
+        // 工作流的执行指令就落在这里，人要看的是「它到底说了什么」，不是一行灰字。
+        return <SystemNotice entry={entry} text={text} />;
+    }
+
+    // 系统身份发的消息（工作流的执行指令、控制动作）：**不是 bot 说话**，不画头像，
+    // 一律是系统卡片（用户 2026-12-04）
+    if (entry.author?.role === 'system') {
+        const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
+        return <SystemNotice entry={entry} text={text} />;
     }
 
     if (entry.kind === 'error') {
@@ -582,20 +635,21 @@ function EntryView({
     // 「说话被打断、接着往下说」。
     const continuation = entry.segment !== undefined && entry.segment > 0;
     return (
-        <Message className="group my-4">
-            <MessageAvatar className="size-[26px]">
-                <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 20 : 26} />
-            </MessageAvatar>
-            <MessageContent>
+        // 版式（2026-12-04 用户）：**头像 + 名字同一行，内容从下一行起**。
+        // 之前用 Message/MessageAvatar/MessageContent 的左右两栏，头像独占 26px 一列、
+        // 正文往里缩 —— 多 bot 的房间里左边缘整片空白，看不出层级。
+        <div className="group my-4">
+            <div className="mb-1 flex items-center gap-1.5 text-xs">
+                <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 16 : 20} />
                 {continuation ? (
-                    <div className="mb-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
                             {entry.author?.name ?? 'bot'}
                         </span>
-                        <span className="opacity-70">↳ 接着上一条继续</span>
-                    </div>
+                        <span className="text-muted-foreground opacity-70">↳ 接着上一条继续</span>
+                    </>
                 ) : (
-                    <MessageHeader className="mb-0.5">
+                    <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
                             {entry.author?.name ?? 'bot'}
                         </span>
@@ -617,8 +671,10 @@ function EntryView({
                                 className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
                             />
                         )}
-                    </MessageHeader>
+                    </>
                 )}
+            </div>
+            <div className="min-w-0">
                 <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
                 {entry.stopNote !== undefined && (
                     // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
@@ -642,8 +698,8 @@ function EntryView({
                     {...(retryText === undefined ? {} : { retryText })}
                     {...(entry.parts.some((part) => part.kind === 'error') ? { failureCard: false } : {})}
                 />
-            </MessageContent>
-        </Message>
+            </div>
+        </div>
     );
 }
 
