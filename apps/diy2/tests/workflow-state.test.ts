@@ -122,6 +122,19 @@ describe('snapshotOf：需求状态（需求批次）', () => {
         ]);
     });
 
+    it('人打回一条需求：即使工作项在重做，也显示 rejected（不是 doing）', () => {
+        const result = snapshotOf({
+            status: 'running',
+            steps,
+            requirements: [{ ...requirements[0]!, verdict: 'reject' }, requirements[1]!],
+            items: itemsWithCovers,
+            // w1 被重置成 queued 正在重做
+            stepRuns: [run({ id: 'r1', nodeId: 'dev', status: 'queued', createdAt: 1, verdict: 'pass' })],
+        });
+        expect(result.requirements[0]?.state).toBe('rejected');
+        expect(result.requirements[0]?.verdict).toBe('reject');
+    });
+
     it('一个工作项 covers 多条需求：它 pass 时两条一起 met', () => {
         const result = snapshotOf({
             status: 'awaiting',

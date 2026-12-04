@@ -23,6 +23,7 @@ import {
     contextWindowLabel,
     diy2,
     useAddress,
+    useBotRows,
     useBots,
     useProviders,
 } from '@diy-agent/entity-chat';
@@ -520,7 +521,7 @@ export function WorkflowGraphView(): React.JSX.Element {
                     <ul className="space-y-1">
                         {data.snapshot.requirements.map((need) => {
                             const style = NEED_STYLE[need.state] ?? NEED_STYLE['open'];
-                            const verdict = data.brief?.requirements.find((item) => item.id === need.id)?.verdict;
+                            const verdict = need.verdict;
                             return (
                                 <li key={need.id} className="flex flex-wrap items-center gap-1.5">
                                     <span className={`size-1.5 shrink-0 rounded-full ${style.dot}`} />
@@ -830,6 +831,7 @@ function StepRunDrawer({
  */
 function ConfigDrawer({ data }: { data: WorkflowStatus }): React.JSX.Element {
     const bots = useBots();
+    const { rows } = useBotRows(true);
     const providers = useProviders();
     const costs = useBotCosts();
     return (
@@ -841,8 +843,9 @@ function ConfigDrawer({ data }: { data: WorkflowStatus }): React.JSX.Element {
             <div className="space-y-2 p-3">
                 {data.stepDefs.map((step) => {
                     const botId = data.stepBots[step.id] ?? '';
-                    const bot = bots[botId];
-                    const modelKey = bot?.modelKey ?? '';
+                    // 优先读 BotRow（带实例级覆盖）；shell.bots 只有 profile 的模型
+                    const modelKey =
+                        rows.find((row) => row.botId === botId)?.modelKey ?? bots[botId]?.modelKey ?? '';
                     const cost = costs.get(botId);
                     return (
                         <div key={step.id} className="rounded-md border border-border bg-background/40 p-2">

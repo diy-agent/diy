@@ -49,6 +49,8 @@ export interface RequirementState {
      * dropped = 人显式放弃
      */
     readonly state: 'open' | 'doing' | 'met' | 'rejected' | 'dropped';
+    /** 人的验收结论（pass / reject）；没批过 = undefined。UI 直接用它，别再回头查 brief */
+    readonly verdict?: 'pass' | 'reject';
     /** 覆盖它的工作项（id + 该工作项的展示状态） */
     readonly coveredBy: readonly { readonly unitId: string; readonly state: UnitState['state'] }[];
 }
@@ -89,6 +91,7 @@ export interface RequirementLike {
     readonly title: string;
     readonly accept: string;
     readonly dropped?: boolean;
+    readonly verdict?: 'pass' | 'reject';
 }
 
 function verdictOf(stepRun: StepRunLike | undefined): 'pass' | 'reject' | 'unknown' {
@@ -187,26 +190,24 @@ export function snapshotOf(input: {
             unitId: item.id,
             state: unitStateById.get(item.id)?.state ?? 'queued',
         }));
-        if (need.dropped === true) {
-            return { id: need.id, title: need.title, accept: need.accept, state: 'dropped', coveredBy };
-        }
-        if (coveredBy.length === 0) {
-            return { id: need.id, title: need.title, accept: need.accept, state: 'open', coveredBy };
-        }
+        const base = {
+            id: need.id,
+            title: need.title,
+            accept: need.accept,
+            ...(need.verdict === undefined ? {} : { verdict: need.verdict }),
+        };
+        if (need.dropped === true) return { ...base, state: 'dropped', coveredBy };
+        if (coveredBy.length === 0) return { ...base, state: 'open', coveredBy };
+        // 人的打回优先于执行状态：打回后工作项会被重置重做，只看工作项会显示成「在做」
+        if (need.verdict === 'reject') return { ...base, state: 'rejected', coveredBy };
         if (coveredBy.some((entry) => entry.state === 'failed' || entry.state === 'cancelled')) {
-            return { id: need.id, title: need.title, accept: need.accept, state: 'rejected', coveredBy };
+            return { ...base, state: 'rejected', coveredBy };
         }
         const allMet = covering.every((item) => {
             const state = unitStateById.get(item.id);
             return state !== undefined && state.lane >= steps.length;
         });
-        return {
-            id: need.id,
-            title: need.title,
-            accept: need.accept,
-            state: allMet ? 'met' : 'doing',
-            coveredBy,
-        };
+        return { ...base, state: allMet ? 'met' : 'doing', coveredBy };
     });
 
     const blocked: BlockedItem[] = [];

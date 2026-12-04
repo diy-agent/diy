@@ -243,6 +243,8 @@ export interface WorkflowSnapshot {
         readonly title: string;
         readonly accept: string;
         readonly state: 'open' | 'doing' | 'met' | 'rejected' | 'dropped';
+        /** 人的验收结论（pass / reject）；没批过 = undefined */
+        readonly verdict?: 'pass' | 'reject';
         readonly coveredBy: readonly { readonly unitId: string; readonly state: UnitView2['state'] }[];
     }[];
     readonly units: readonly UnitView2[];

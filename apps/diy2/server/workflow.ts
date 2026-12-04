@@ -1194,6 +1194,19 @@ export function workflowHost(deps: WorkflowHostDeps) {
         list(taskId: string) {
             return store.listWorkflowRuns(taskId).map((run) => {
                 const position = runPosition(store, run.id);
+                /*
+                 * 需求进度（2026-12-04 审计）：需求批次模型下，卡片该说「几条需求满足了」，
+                 * 不是「几个工作项」。有 brief 才算 —— 老 run 退回工作项数。
+                 */
+                const needs = (run.brief?.requirements ?? []).filter((need) => need.dropped !== true);
+                const needRuns = needs.length === 0 ? [] : listStepRuns(store.db, run.id);
+                const metNeeds =
+                    needs.length === 0
+                        ? 0
+                        : needs.filter((need) => {
+                              const covering = run.items.filter((item) => (item.covers ?? []).includes(need.id));
+                              return covering.length > 0 && covering.every((item) => unitMetOf(run, item.id, needRuns));
+                          }).length;
                 return {
                     runId: run.id,
                     roomId: run.roomId,
@@ -1210,6 +1223,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     firstItem: run.items[0]?.title ?? '',
                     /** 工作项数（启动时手给了几条） */
                     total: run.items.filter((item) => item.dropped !== true).length,
+                    /** 需求进度（有 brief 才有）：满足数 / 总数 */
+                    ...(needs.length === 0 ? {} : { needs: { met: metNeeds, total: needs.length } }),
                     startedAt: run.startedAt,
                     updatedAt: run.updatedAt,
                 };

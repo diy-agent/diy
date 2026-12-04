@@ -11,7 +11,7 @@
 
 import * as React from 'react';
 
-import { JobsChip, Modal, ModelChip, ModelSelectPanel, diy2, useBots, useEffortOptions } from '@diy-agent/entity-chat';
+import { JobsChip, Modal, ModelChip, ModelSelectPanel, diy2, useBotRows, useBots, useEffortOptions } from '@diy-agent/entity-chat';
 
 /** 每个 bot 的累计花费（usage.summary 按 bot 聚合；bot id 是实例级的，天然对齐这次 run） */
 export function useBotCosts(): Map<string, number> {
@@ -41,6 +41,7 @@ function shortModel(label: string): string {
 
 export function WorkflowBotsBar({ stepBots }: { stepBots: Record<string, string> }): React.JSX.Element | null {
     const bots = useBots();
+    const { rows } = useBotRows(true);
     const costs = useBotCosts();
     const steps = Object.keys(stepBots);
     const [selected, setSelected] = React.useState<string>('');
@@ -50,7 +51,9 @@ export function WorkflowBotsBar({ stepBots }: { stepBots: Record<string, string>
 
     const current = steps.includes(selected) ? selected : (steps[0] ?? '');
     const botId = current === '' ? '' : (stepBots[current] ?? '');
-    const modelKey = bots[botId]?.modelKey ?? '';
+    // 模型**优先读 BotRow**：它带实例级覆盖（bots.model_key）。shell.bots 只有 profile 的模型，
+    // 所以「给 dev 换模型」之后这里若读 bots 就永远显示旧的（2026-12-04 审计发现）
+    const modelKey = rows.find((row) => row.botId === botId)?.modelKey ?? bots[botId]?.modelKey ?? '';
     const { efforts } = useEffortOptions(modelKey);
 
     if (steps.length === 0) return null;
@@ -72,7 +75,7 @@ export function WorkflowBotsBar({ stepBots }: { stepBots: Record<string, string>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
             {steps.map((step) => {
                 const id = stepBots[step] ?? '';
-                const model = bots[id]?.modelKey ?? '';
+                const model = rows.find((row) => row.botId === id)?.modelKey ?? bots[id]?.modelKey ?? '';
                 const cost = costs.get(id);
                 const active = step === current;
                 return (

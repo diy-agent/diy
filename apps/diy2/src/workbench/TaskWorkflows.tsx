@@ -23,6 +23,8 @@ interface RunRow {
     index: number;
     title: string;
     total: number;
+    /** 需求进度（有 brief 的 run 才有） */
+    needs?: { met: number; total: number };
     startedAt: number;
     updatedAt: number;
 }
@@ -75,7 +77,14 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
             </div>
             <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
                 <span className="font-mono">{stepText}</span>
-                {run.total > 1 && <span>· {String(run.total)} 个工作项</span>}
+                {/* 需求批次：卡片先说要满足的需求，工作项只在没有需求边界时说 */}
+                {run.needs !== undefined ? (
+                    <span>
+                        · 需求 {String(run.needs.met)}/{String(run.needs.total)}
+                    </span>
+                ) : (
+                    run.total > 1 && <span>· {String(run.total)} 个工作项</span>
+                )}
                 <span className="ml-auto shrink-0">{agoText(run.updatedAt)}</span>
             </div>
             <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/70">
