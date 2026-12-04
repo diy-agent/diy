@@ -200,7 +200,8 @@ export function TaskWorkflowsView(): React.JSX.Element {
                 .list(taskId)
                 .then((result) => {
                     if (!alive) return;
-                    setRows((result as { runs?: RunRow[] }).runs ?? []);
+                    // flow.list 的返回是 `{ rows }`（旧 workflow.list 是 `{ runs }`）—— 写错字段列表永远空
+                    setRows((result as { rows?: RunRow[] }).rows ?? []);
                     setError('');
                 })
                 .catch((reason: unknown) => {
