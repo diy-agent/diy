@@ -8,6 +8,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifact-title': '9c86f97d50b0c762', /* 036-artifact-title.ts */
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'bot-id-semantics': '469334b7812545df', /* 029-bot-id-semantics.ts */
+    'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
     'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
     'builtin-approval': '39eaf005b76938dd', /* 043-builtin-approval.ts */

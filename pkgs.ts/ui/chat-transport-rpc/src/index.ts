@@ -370,6 +370,9 @@ export class RpcChatClient implements ChatClient {
      */
     readonly botProfiles = {
         list: (): Promise<BotProfile[]> => this.call('botProfiles.list', {}),
+        /** 单个 bot 实例的模型覆盖（工作流步骤 bot 各用各的；null = 回到继承） */
+        setBotModel: (input: { botId: string; modelKey: string | null }): Promise<unknown> =>
+            this.call('botProfiles.setBotModel', input),
         /** 每个席位一行状态（在跑 / 等你回答 / 上一轮出错 / 空闲）；L2 与 L3 读同一份 */
         rows: (): Promise<{ rows: BotRow[] }> => this.call('botProfiles.rows', {}),
         /** 批量「继续」：给选中的 (房间, 席位) 各发一条；已在跑的跳过 */

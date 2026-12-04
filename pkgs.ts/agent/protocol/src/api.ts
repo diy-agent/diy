@@ -145,6 +145,14 @@ export const botProfilesApi = RpcSchema.group({
          * 全量表读同一份 —— 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
          */
         rows: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 给**单个 bot 实例**设模型覆盖（2026-12-04）：工作流步骤 bot 各用各的。
+         * `modelKey: null` = 清掉覆盖、回到继承出生模板。
+         */
+        setBotModel: RpcSchema.unary({
+            input: { botId: Id, modelKey: z.string().nullable() },
+            output: Any,
+        }),
         /** 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过） */
         retry: RpcSchema.unary({
             input: {
@@ -689,6 +697,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 角色（原 bot）——
     'botProfiles.list': '所有角色：名字 / 颜色 / 人格 / 模型 / 归哪类房间',
     'botProfiles.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
+    'botProfiles.setBotModel': '给单个 bot 实例设模型覆盖（null = 回到继承）',
     'botProfiles.create': '造一个角色（= 那类房间里多一个席位）',
     'botProfiles.update': '改角色的名字 / 颜色 / 人格 / 模型 / 默认应答',
     'botProfiles.remove': '删角色（每类至少留一个）',

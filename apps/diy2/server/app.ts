@@ -1430,6 +1430,16 @@ export async function createDiy2App(opts: {
                  * `pendingAskRequests()` 里带 owner 的那张、上一轮结局 = `turnOf()`（与侧栏红
                  * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
                  */
+                setBotModel: async ({ input }) => {
+                    const bot = store.listBots().find((item) => item.id === input.botId);
+                    if (bot === undefined) throw new Error(`bot 不存在：${input.botId}`);
+                    store.setBotModel(input.botId, input.modelKey);
+                    // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
+                    // refreshIdentities 会把它换掉，下一轮就用新模型）
+                    const roomId = bot.domainId;
+                    if (roomId !== undefined) rooms.get(roomId)?.refreshIdentities();
+                    return { ok: true, botId: input.botId, modelKey: input.modelKey };
+                },
                 rows: async () => {
                     const profiles = store.listBotProfiles();
                     // 成员的 botId 可能是实例 id（`bot-<领域>`）也可能是 profile id（老库）：

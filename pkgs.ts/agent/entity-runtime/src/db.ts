@@ -374,6 +374,8 @@ export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
 export interface BotRow {
     readonly id: string;
     readonly profileId: string;
+    /** 实例级模型覆盖（2026-12-04）；空 = 继承出生模板 */
+    readonly modelKey?: string;
     /** task / project / global */
     readonly domainType: string;
     /** global 没有领域 id */
@@ -394,6 +396,11 @@ export interface Store {
      * 调用方据此退回「按类型取模板」的旧口径。
      */
     listBots(): BotRow[];
+    /**
+     * 写某个 bot 实例的模型覆盖（2026-12-04）：`null` = 清掉覆盖、回到继承出生模板。
+     * 只改这一行；调用方负责让它生效（重建房间 actor，session 才会用新模型）。
+     */
+    setBotModel(botId: string, modelKey: string | null): void;
     /**
      * 保证某个领域对象有自己的 bot：有就返回它，没有就按该类型模板建一个。
      *
@@ -1381,16 +1388,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         if (exists.n === 0) return [];
         const rows = db
             .prepare(
-                'SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC',
+                'SELECT id, profile_id, domain_type, domain_id, model_key, created_at FROM bots ORDER BY domain_type ASC, id ASC',
             )
             .all() as Record<string, unknown>[];
         return rows.map((row) => {
             const domainId = row['domain_id'];
+            const modelKey = row['model_key'];
             return {
                 id: String(row['id']),
                 profileId: String(row['profile_id']),
                 domainType: String(row['domain_type']),
                 ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
+                ...(typeof modelKey === 'string' && modelKey.trim() !== '' ? { modelKey } : {}),
                 createdAt: Number(row['created_at']),
             };
         });
@@ -2135,6 +2144,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         listBots(): BotRow[] {
             return readBots();
+        },
+        setBotModel(botId: string, modelKey: string | null): void {
+            db.prepare('UPDATE bots SET model_key = ? WHERE id = ?').run(
+                modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
+                botId,
+            );
         },
         upsertBotProfile(role: BotProfile): void {
             db.exec('BEGIN IMMEDIATE');

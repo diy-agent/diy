@@ -62,6 +62,9 @@ export function botIdentitiesOf(store: Store): Bot[] {
         const profile = byProfile.get(bot.profileId);
         if (profile === undefined) continue;
         const identity = botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId);
+        // 实例级模型覆盖（2026-12-04）：工作流步骤 bot 可以各用各的模型，不跟着 profile 走
+        const overridden =
+            bot.modelKey === undefined ? identity : { ...identity, modelKey: bot.modelKey };
         const name = derivedName(bot, rooms) || profile.name;
         // 工作流步骤 bot：人格也换成「这一步的职责」，不沿用任务那个「任务视角：…」
         // （2026-12-02 用户：「上下文也需要一致，不然 bot 会无法识别或称呼混乱」）
@@ -71,7 +74,7 @@ export function botIdentitiesOf(store: Store): Bot[] {
             const step = run?.steps.find((item) => item.id === stepId);
             const duty = step?.instruction.trim() ?? '';
             identities.push({
-                ...identity,
+                ...overridden,
                 name,
                 persona:
                     `你是工作流运行 ${runId} 里的第 ${stepId} 步，只负责这一步。` +
@@ -79,7 +82,7 @@ export function botIdentitiesOf(store: Store): Bot[] {
             });
             continue;
         }
-        identities.push({ ...identity, name });
+        identities.push({ ...overridden, name });
     }
     return identities;
 }
