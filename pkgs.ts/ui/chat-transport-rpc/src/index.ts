@@ -497,8 +497,10 @@ export class RpcChatClient implements ChatClient {
             taskId: string;
             /** 目标（可选：2026-12-02 起工作流与目标解耦） */
             goalId?: string;
-            /** 启动输入：一段人话（`/workflow/<模板> 给这三个文档写摘要`） */
+            /** 启动输入：一段人话（多行 = 多个工作项） */
             speech?: string;
+            /** 显式给的工作项（优先于 speech 拆行） */
+            units?: readonly string[];
             templateId?: string;
             /** 发起房间：启动后往这里发一张系统卡（带 /workflow/:id 链接） */
             originRoomId?: string;

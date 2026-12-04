@@ -368,6 +368,8 @@ export const workflowApi = RpcSchema.group({
                 taskId: Id,
                 goalId: Id.optional(),
                 speech: z.string().min(1).optional(),
+                /** 显式给的工作项（优先于 speech 拆行；2026-12-04 起多工作项的唯一入口） */
+                units: z.array(z.string().min(1)).optional(),
                 templateId: Id.optional(),
                 originRoomId: Id.optional(),
             },

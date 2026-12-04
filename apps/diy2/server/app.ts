@@ -1871,6 +1871,9 @@ export async function createDiy2App(opts: {
                         taskId: input.taskId,
                         ...(typeof input.goalId === 'string' && input.goalId !== '' ? { goalId: input.goalId } : {}),
                         ...(typeof input.speech === 'string' && input.speech !== '' ? { speech: input.speech } : {}),
+                        ...(Array.isArray(input.units)
+                            ? { units: input.units.filter((item): item is string => typeof item === 'string') }
+                            : {}),
                         ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
                         ...(typeof input.originRoomId === 'string' && input.originRoomId !== ''
                             ? { originRoomId: input.originRoomId }
