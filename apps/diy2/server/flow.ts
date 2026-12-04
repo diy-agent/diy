@@ -16,7 +16,6 @@
 import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
 import {
     backTargetsOf,
-    parseStages,
     stageIndex,
     type FlowAcceptanceItem,
     type FlowRun,
@@ -63,6 +62,12 @@ export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }
             { id: 'end', name: '结束', actor: 'human', advance: 'human' },
         ],
     },
+};
+
+/** 模板 id → 显示名（界面选择模板用；阶段定义在内置表里） */
+export const FLOW_TEMPLATE_NAMES: Record<string, string> = {
+    'dev-review': '开发评审',
+    'dev-review-pr': '开发评审 + PR',
 };
 
 /** 界面快照（status RPC 的返回形状） */
@@ -124,14 +129,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     function stagesOfTemplate(templateId: string): { name: string; stages: FlowStage[] } {
         // 内置优先：`dev-review` 这个名字在旧表里也有一条（两段、无 actor），
         // 那是旧模型的模板 —— 新 flow 不能被它盖掉（2026-12-04 实测踩到：阶段只剩 dev/review）。
-        const builtin = BUILTIN_FLOWS[templateId];
-        if (builtin !== undefined) return builtin;
-        const saved = store.listWorkflowTemplates().find((item) => item.id === templateId);
-        if (saved !== undefined) {
-            const parsed = parseStages(saved.steps);
-            if (parsed.length > 0) return { name: saved.name, stages: parsed };
-        }
-        return BUILTIN_FLOWS['dev-review']!;
+        // 旧模板表已删（迁移 051）：阶段只来自内置模板与启动时显式给的 stages
+        return BUILTIN_FLOWS[templateId] ?? BUILTIN_FLOWS['dev-review']!;
     }
 
     /**

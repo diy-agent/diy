@@ -78,20 +78,8 @@ export function botIdentitiesOf(store: Store): Bot[] {
         const name = derivedName(bot, rooms) || profile.name;
         // 工作流步骤 bot：人格也换成「这一步的职责」，不沿用任务那个「任务视角：…」
         // （2026-12-02 用户：「上下文也需要一致，不然 bot 会无法识别或称呼混乱」）
-        if (bot.domainType === 'workflow-step') {
-            const [runId = '', stepId = ''] = (bot.domainId ?? '').split(':');
-            const run = store.workflowRunOf(runId);
-            const step = run?.steps.find((item) => item.id === stepId);
-            const duty = step?.instruction.trim() ?? '';
-            identities.push({
-                ...overridden,
-                name,
-                persona:
-                    `你是工作流运行 ${runId} 里的第 ${stepId} 步，只负责这一步。` +
-                    (duty === '' ? '' : `\n本步职责：${duty}`),
-            });
-            continue;
-        }
+        // 旧模型（workflow-step）的 persona 定制随旧表一起下线（迁移 051）：
+        // 老库里可能还留着这类 bot 行，按普通 bot 处理即可。
         identities.push({ ...overridden, name });
     }
     return identities;

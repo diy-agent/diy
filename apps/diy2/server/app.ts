@@ -23,7 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { createFlowHost } from './flow';
+import { createFlowHost, FLOW_TEMPLATE_NAMES } from './flow';
 import { workflowHost } from './workflow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
@@ -2076,7 +2076,10 @@ export async function createDiy2App(opts: {
                     });
                     return { ok: true };
                 },
-                templates: async () => ({ rows: store.listWorkflowTemplates() }),
+                // 旧模板表已删（迁移 051）：给的是新版内置的阶段模板
+                templates: async () => ({
+                    rows: Object.entries(FLOW_TEMPLATE_NAMES).map(([id, name]) => ({ id, name })),
+                }),
             },
             units: {
                 /**

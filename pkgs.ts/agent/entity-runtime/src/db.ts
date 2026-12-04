@@ -2125,8 +2125,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // 会话存储迁移（024）在 applyMigrations 里跑：文件 IO 由本 runtime 提供。
     // 这里**不再**隐式迁移 —— 迁移页负责备份 / 校验 / 失败回滚，启动路径不再偷跑。
 
-    // 内置工作流模板幂等兑一次（新库不会跑 038，见 `seedBuiltinTemplate` 注释）
-    seedBuiltinTemplate(db);
+    // 旧工作流模板表已删（迁移 051）：新版 flow 用内置阶段模板（`server/flow.ts` 的 BUILTIN_FLOWS）
 
     return {
         db,
@@ -2700,55 +2699,24 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     ),
                 });
             }
-            // 工作流 room（2026-12-01）：真源是 `workflow_runs`，这里把它读回成 Room 形状 ——
-            // 否则进程重启后这些房间从侧栏消失（消息还在，只是没有入口）。
-            const runs = db
-                .prepare(
-                    'SELECT r.*, u.title AS goal_title FROM workflow_runs r ' +
-                        'LEFT JOIN task_units u ON u.task_id = r.task_id AND u.id = r.goal_id ' +
-                        'WHERE r.room_id IS NOT NULL ORDER BY r.started_at ASC',
-                )
+            // 新版工作流 room（2026-12-04）：真源是 `flow_runs`。
+            // 旧表已删（迁移 051），旧 run 不再回到侧栏 —— 用户明确不要兼容。
+            const flows = db
+                .prepare('SELECT * FROM flow_runs WHERE room_id IS NOT NULL ORDER BY created_at ASC')
                 .all() as Array<Record<string, unknown>>;
-            for (const row of runs) {
+            for (const row of flows) {
                 const roomId = String(row['room_id']);
-                let steps: Array<{ id: string }> = [];
-                try {
-                    steps = JSON.parse(String(row['template_snapshot'])) as Array<{ id: string }>;
-                } catch {
-                    /* 坏快照不该拦住整个房间列表：退化成空步骤，状态仍可见 */
-                }
-                // stepBots 必须带回来：`toolsFor` 用它判断「这个 bot 是不是当前步骤」
-                // （`stepBots[cursor] === botId`）。漏了它 → 重启后每次 `submit_step_result`
-                // 都被判「当前步骤不是 xxx」拦掉，工作流永远收不了尾（2026-12-03 实测）。
-                const stepBots = (() => {
-                    try {
-                        return JSON.parse(String(row['step_bots'] ?? '{}')) as Record<string, string>;
-                    } catch {
-                        return {};
-                    }
-                })();
-                const speech = typeof row['speech'] === 'string' ? row['speech'] : '';
                 out.push({
-                    createdAt: Number(row['started_at']),
+                    createdAt: Number(row['created_at']),
                     room: {
                         id: roomId,
                         type: 'workflow',
                         data: {
-                            // 标题用「这次要做什么」（speech）而不是 goal 名 —— 与目标解耦后 goal 可能为空
-                            title:
-                                speech === ''
-                                    ? `${String(row['goal_title'] ?? '工作流')} · 工作流`
-                                    : `${speech.length > 24 ? `${speech.slice(0, 24)}…` : speech} · 工作流`,
+                            title: String(row['title'] ?? ''),
                             taskId: String(row['task_id']),
-                            goalId: row['goal_id'] === null ? null : String(row['goal_id']),
-                            speech,
                             runId: String(row['id']),
-                            templateId: String(row['template_id']),
-                            steps: steps.map((step) => step.id),
-                            stepBots,
-                            cursor: row['cursor'] === null ? null : String(row['cursor']),
-                            round: Number(row['round']),
-                            status: String(row['status']),
+                            flow: true,
+                            currentStage: row['current_stage'] === null ? null : String(row['current_stage']),
                         },
                         members: members[roomId] ?? [],
                     },
