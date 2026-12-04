@@ -1,0 +1,552 @@
+// flow.ts —— 新版工作流宿主（2026-12-04 第三轮简化）。
+//
+// 模型：**一个 run = 一个任务单元 + 模板定义的阶段序列**。
+// 与旧 `workflow.ts` 并存：旧的（工作项 × 节点矩阵）只读留档；新的写 `flow_runs`。
+//
+// 一次运行的完整寿命：
+//   start（建 room + 阶段 bot）→ tick（启动当前 bot 阶段）→ report（bot 交结构化结论）
+//   → 按阶段的 advance 规则自动推进或停下等人 → 人 advance / back / cancel → completed
+//
+// 几个刻意的取舍：
+//   · **没有拆合**：一个 run 一个单元，阶段之间不并行（2026-12-04 用户定）。
+//   · **阶段来自模板**：六段只是范例，模板写几段就跑几段（`actor` = bot / human / action）。
+//   · **PR / merge 是动作阶段**：模板里放了才走；本版先做成「人点确认即完成」，
+//     真去开 PR / 合并留给后续接 gh（避免把网络与仓库状态塞进这一版）。
+
+import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
+import {
+    backTargetsOf,
+    parseStages,
+    stageIndex,
+    type FlowAcceptanceItem,
+    type FlowRun,
+    type FlowStage,
+    type FlowStepRun,
+} from '@diy-agent/entity-runtime';
+
+export interface FlowHostDeps {
+    readonly store: Store;
+    readonly actorOf: (spec: Room) => RoomActor;
+    readonly newEntityId: () => string;
+    readonly sayAsBot: (
+        roomId: string,
+        botId: string,
+        text: string,
+        meta?: { runId: string; nodeId?: string; stepRunId?: string },
+    ) => Promise<void>;
+    readonly saySystem: (roomId: string, text: string) => Promise<void>;
+    readonly sayHuman: (roomId: string, text: string) => Promise<void>;
+    readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
+    readonly refreshRoom: (roomId: string) => void;
+    readonly isRoomBusy: (roomId: string) => boolean;
+}
+
+/** 内置阶段模板（可被 store 里的模板覆盖；六段只是范例） */
+export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }> = {
+    'dev-review': {
+        name: '开发评审',
+        stages: [
+            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '按需求文档与验收项实现；跑测试验证。' },
+            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '对照验收项审这次改动（看 diff、跑测试）；不通过就 reject 并写清哪条没满足。' },
+            { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+            { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+        ],
+    },
+    'dev-review-pr': {
+        name: '开发评审 + PR',
+        stages: [
+            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '按需求文档与验收项实现；跑测试验证。' },
+            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '对照验收项审这次改动；不通过就 reject。' },
+            { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+            { id: 'pr', name: 'PR', actor: 'action', advance: 'human' },
+            { id: 'merge', name: 'merge', actor: 'action', advance: 'human' },
+            { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+        ],
+    },
+};
+
+/** 界面快照（status RPC 的返回形状） */
+export interface FlowSnapshot {
+    readonly runId: string;
+    readonly taskId: string;
+    readonly title: string;
+    readonly templateId: string;
+    readonly stages: readonly FlowStage[];
+    readonly currentStage: string | null;
+    readonly current: FlowStage | null;
+    readonly status: FlowRun['status'];
+    readonly doc: string;
+    readonly acceptance: readonly FlowAcceptanceItem[];
+    readonly history: FlowRun['history'];
+    readonly roomId: string | null;
+    readonly bots: Record<string, string>;
+    readonly round: number;
+    readonly stepRuns: readonly FlowStepRun[];
+    /** 能回退到的阶段（之前的所有阶段） */
+    readonly backTargets: readonly FlowStage[];
+    /** 当前阶段还能做什么：advance / back / cancel */
+    readonly actions: readonly ('advance' | 'back' | 'cancel' | 'cancel-step')[];
+    /** 正在跑的阶段（bot 在干活） */
+    readonly running: boolean;
+    readonly updatedAt: number;
+}
+
+export interface FlowHost {
+    start(input: {
+        taskId: string;
+        title: string;
+        templateId?: string;
+        doc?: string;
+        acceptance?: string[];
+        /** 直接给阶段序列（跳过模板；调试 / 自定义流程用） */
+        stages?: FlowStage[];
+    }): Promise<{ runId: string; roomId: string }>;
+    list(taskId: string): FlowSnapshot[];
+    status(runId: string): FlowSnapshot | null;
+    /** bot 交结构化结论（submit_step_result 的接线点） */
+    report(input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }): Promise<void>;
+    advance(runId: string): Promise<void>;
+    back(runId: string, stageId: string, reason?: string): Promise<void>;
+    cancel(runId: string): Promise<void>;
+    setDoc(runId: string, doc: string): void;
+    toggleAcceptance(runId: string, itemId: string, field: 'botDone' | 'humanDone'): void;
+    addAcceptance(runId: string, text: string): void;
+    removeAcceptance(runId: string, itemId: string): void;
+    /** 导出 markdown（需求文档 + 验收清单） */
+    exportDoc(runId: string): string;
+}
+
+export function createFlowHost(deps: FlowHostDeps): FlowHost {
+    const { store } = deps;
+
+    const now = (): number => Date.now();
+
+    function stagesOfTemplate(templateId: string): { name: string; stages: FlowStage[] } {
+        const builtin = BUILTIN_FLOWS[templateId];
+        const saved = store.listWorkflowTemplates().find((item) => item.id === templateId);
+        if (saved !== undefined) {
+            const parsed = parseStages(saved.steps);
+            if (parsed.length > 0) return { name: saved.name, stages: parsed };
+        }
+        return builtin ?? BUILTIN_FLOWS['dev-review']!;
+    }
+
+    /**
+     * 阶段 bot：一个阶段一个 bot（`flow-stage` 领域，名字取阶段名）。
+     *
+     * `ensureBot` 要求该领域有一个 profile 当出生模板 —— 第一次用时从任务 bot 的 profile 复制一份，
+     * 这样模型 / 颜色跟着任务助手走，又不会每次启动都建新 profile。
+     */
+    function ensureStageBot(runId: string, stage: FlowStage, taskId: string): string | undefined {
+        const profiles = store.listBotProfiles();
+        let template = profiles.find((profile) => profile.type === 'flow-stage');
+        if (template === undefined) {
+            const taskBot = store.listBots().find((bot) => bot.domainType === 'task' && bot.domainId === taskId);
+            const base =
+                profiles.find((profile) => profile.id === taskBot?.profileId) ??
+                profiles.find((profile) => profile.type === 'task') ??
+                profiles[0];
+            const stamp = now();
+            store.upsertBotProfile({
+                id: 'profile-flow-stage',
+                type: 'flow-stage',
+                name: '阶段助手',
+                color: base?.color ?? '#a1a1aa',
+                instructions: '',
+                modelKey: base?.modelKey ?? null,
+                reasoningEffort: base?.reasoningEffort ?? null,
+                createdAt: stamp,
+                updatedAt: stamp,
+            });
+            template = store.listBotProfiles().find((profile) => profile.type === 'flow-stage');
+        }
+        if (template === undefined) return undefined;
+        return store.ensureBot('flow-stage', `${runId}:${stage.id}`);
+    }
+
+    function save(run: FlowRun, patch: Partial<FlowRun> & Pick<FlowRun, 'updatedAt'>): FlowRun {
+        const next: FlowRun = { ...run, ...patch };
+        store.saveFlowRun(next);
+        return next;
+    }
+
+    function pushHistory(run: FlowRun, entry: Omit<FlowRun['history'][number], 'at'>): FlowRun['history'] {
+        return [...run.history, { ...entry, at: now() }];
+    }
+
+    function syncRoom(run: FlowRun): void {
+        if (run.roomId === null) return;
+        deps.updateRoomData(run.roomId, {
+            flowRunId: run.id,
+            currentStage: run.currentStage,
+            stageStatus: run.status,
+        });
+    }
+
+    function snapshotOf(run: FlowRun): FlowSnapshot {
+        const steps = store.listFlowStepRuns(run.id);
+        const stages = run.stages;
+        const current = stages.find((stage) => stage.id === run.currentStage) ?? null;
+        const running = steps.some((step) => step.status === 'running');
+        const actions: ('advance' | 'back' | 'cancel' | 'cancel-step')[] = [];
+        if (current !== null) {
+            if (current.actor !== 'bot' || current.advance === 'human') actions.push('advance');
+            if (backTargetsOf(stages, run.currentStage).length > 0) actions.push('back');
+            actions.push('cancel');
+            if (running) actions.push('cancel-step');
+        }
+        return {
+            runId: run.id,
+            taskId: run.taskId,
+            title: run.title,
+            templateId: run.templateId,
+            stages,
+            currentStage: run.currentStage,
+            current,
+            status: run.status,
+            doc: run.doc,
+            acceptance: run.acceptance,
+            history: run.history,
+            roomId: run.roomId,
+            bots: run.bots,
+            round: run.round,
+            stepRuns: steps,
+            backTargets: backTargetsOf(stages, run.currentStage),
+            actions,
+            running,
+            updatedAt: run.updatedAt,
+        };
+    }
+
+    /** 拼这一阶段的提示词：需求文档 + 验收项 + 阶段指令 + 结论要求 */
+    function promptOf(run: FlowRun, stage: FlowStage): string {
+        const lines: string[] = [`你是工作流「${run.title}」的「${stage.name}」阶段。`, ''];
+        if (run.doc.trim() !== '') {
+            lines.push('需求文档：', run.doc.trim(), '');
+        }
+        if (run.acceptance.length > 0) {
+            lines.push('验收项：');
+            for (const item of run.acceptance) {
+                const bot = item.botDone ? 'x' : ' ';
+                const human = item.humanDone ? 'x' : ' ';
+                lines.push(`- [bot ${bot}][人 ${human}] ${item.text}${item.note === '' ? '' : `（备注：${item.note}）`}`);
+            }
+            lines.push('');
+        }
+        if (stage.instruction !== undefined) lines.push(`本阶段职责：${stage.instruction}`, '');
+        lines.push(
+            '结束时**必须**调用 submit_step_result：',
+            '- verdict=pass：这一步做完了；',
+            '- verdict=reject：没通过，打回上一步（reason 写清哪里不对、哪条验收项没满足）。',
+        );
+        return lines.join('\n');
+    }
+
+    /** 启动某个 bot 阶段的一次执行 */
+    async function launch(run: FlowRun, stage: FlowStage): Promise<void> {
+        if (run.roomId === null) return;
+        const botId = run.bots[stage.id];
+        if (botId === undefined) return;
+        const stepRunId = `fs-${run.id}-${stage.id}-${String(now())}`;
+        store.saveFlowStepRun({
+            id: stepRunId,
+            runId: run.id,
+            stage: stage.id,
+            status: 'running',
+            output: null,
+            input: promptOf(run, stage),
+            createdAt: now(),
+            updatedAt: now(),
+            finishedAt: null,
+        });
+        await deps.sayAsBot(run.roomId, botId, promptOf(run, stage), {
+            runId: run.id,
+            nodeId: stage.id,
+            stepRunId,
+        });
+    }
+
+    /** 推进到下一阶段（内部用；不校验人是否有权） */
+    async function moveTo(run: FlowRun, stageId: string | null, action: 'advance' | 'complete'): Promise<void> {
+        if (stageId === null) {
+            const done = save(run, {
+                status: 'completed',
+                currentStage: null,
+                history: pushHistory(run, { action: 'complete', from: run.currentStage ?? undefined, by: 'workflow' }),
+                updatedAt: now(),
+            });
+            syncRoom(done);
+            if (done.roomId !== null) await deps.saySystem(done.roomId, '工作流已完成。');
+            return;
+        }
+        const moved = save(run, {
+            currentStage: stageId,
+            status: 'running',
+            history: pushHistory(run, {
+                action: action === 'complete' ? 'complete' : 'advance',
+                from: run.currentStage ?? undefined,
+                to: stageId,
+                by: 'workflow',
+            }),
+            updatedAt: now(),
+        });
+        syncRoom(moved);
+        await tick(moved.id);
+    }
+
+    /** 当前阶段的下一步：bot 阶段启动执行、人阶段停下等 */
+    async function tick(runId: string): Promise<void> {
+        const run = store.flowRunOf(runId);
+        if (run === undefined) return;
+        if (run.status === 'completed' || run.status === 'cancelled') return;
+        const stage = run.stages.find((item) => item.id === run.currentStage);
+        if (stage === undefined) return;
+        if (stage.actor !== 'bot') {
+            if (run.status !== 'waiting') {
+                save(run, { status: 'waiting', updatedAt: now() });
+                syncRoom(run);
+                if (run.roomId !== null) {
+                    await deps.saySystem(
+                        run.roomId,
+                        `进入「${stage.name}」阶段 —— ${stage.actor === 'human' ? '等人确认' : '动作阶段，等人执行'}`,
+                    );
+                }
+            }
+            return;
+        }
+        const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+        const running = steps.some((step) => step.status === 'running');
+        if (running) return;
+        const passed = steps.some((step) => step.status === 'passed');
+        if (passed) {
+            // 这一步已经做过并通过：按规则推进（auto → 下一段；否则等人）
+            await afterPass(run, stage);
+            return;
+        }
+        const queued = steps.find((step) => step.status === 'queued');
+        if (queued !== undefined) return;
+        await launch(run, stage);
+    }
+
+    async function afterPass(run: FlowRun, stage: FlowStage): Promise<void> {
+        if (stage.advance === 'auto') {
+            const index = stageIndex(run.stages, stage.id);
+            const next = run.stages[index + 1] ?? null;
+            await moveTo(run, next?.id ?? null, 'advance');
+            return;
+        }
+        save(run, { status: 'waiting', updatedAt: now() });
+        syncRoom(run);
+        if (run.roomId !== null) {
+            await deps.saySystem(run.roomId, `「${stage.name}」已通过，等你点下一步。`);
+        }
+    }
+
+    return {
+        async start(input) {
+            const template = input.stages === undefined ? stagesOfTemplate(input.templateId ?? 'dev-review') : null;
+            const stages = input.stages ?? template?.stages ?? [];
+            if (stages.length === 0) throw new Error('模板没有阶段');
+            const runId = `fl-${deps.newEntityId().slice(0, 8)}`;
+            const roomId = `${runId}-room`;
+            const acceptance: FlowAcceptanceItem[] = (input.acceptance ?? []).map((text, index) => ({
+                id: `a${String(index + 1)}`,
+                text,
+                botDone: false,
+                humanDone: false,
+                note: '',
+            }));
+            const bots: Record<string, string> = {};
+            for (const stage of stages) {
+                if (stage.actor !== 'bot') continue;
+                const botId = ensureStageBot(runId, stage, input.taskId);
+                if (botId !== undefined) bots[stage.id] = botId;
+            }
+            const members = Object.values(bots).map((botId) => ({ botId }));
+            // 任务 bot 也在房间里（不推进，只旁听）
+            const taskBot = store.ensureBot('task', input.taskId);
+            if (taskBot !== undefined) members.push({ botId: taskBot });
+            const room: Room = {
+                id: roomId,
+                type: 'workflow',
+                data: { title: input.title, runId, flow: true, currentStage: stages[0]!.id },
+                members,
+            };
+            store.saveRoom(room);
+            store.setMembers(roomId, room.members);
+            deps.actorOf(room);
+            const run: FlowRun = {
+                id: runId,
+                taskId: input.taskId,
+                title: input.title,
+                templateId: input.templateId ?? 'dev-review',
+                stages,
+                currentStage: stages[0]!.id,
+                status: 'running',
+                doc: input.doc ?? '',
+                acceptance,
+                history: [{ at: now(), action: 'start', to: stages[0]!.id, by: 'human' }],
+                roomId,
+                bots,
+                round: 0,
+                createdAt: now(),
+                updatedAt: now(),
+            };
+            store.saveFlowRun(run);
+            await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
+            await tick(runId);
+            return { runId, roomId };
+        },
+
+        list(taskId) {
+            return store.listFlowRuns(taskId).map(snapshotOf);
+        },
+
+        status(runId) {
+            const run = store.flowRunOf(runId);
+            return run === undefined ? null : snapshotOf(run);
+        },
+
+        async report(input) {
+            const run = store.flowRunByRoom(input.roomId);
+            if (run === undefined) return;
+            const stage = run.stages.find((item) => item.id === run.currentStage);
+            if (stage === undefined) return;
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+            const current = [...steps].reverse().find((step) => step.status === 'running') ?? steps[steps.length - 1];
+            if (current !== undefined) {
+                store.saveFlowStepRun({
+                    ...current,
+                    status: input.verdict === 'pass' ? 'passed' : 'rejected',
+                    output: { value: { verdict: input.verdict, reason: input.reason } },
+                    updatedAt: now(),
+                    finishedAt: now(),
+                });
+            }
+            if (input.verdict === 'pass') {
+                await afterPass(run, stage);
+                return;
+            }
+            // 打回：回到上一个 bot 阶段（没有就留在原地重试）
+            const index = stageIndex(run.stages, stage.id);
+            const target = [...run.stages.slice(0, index)].reverse().find((item) => item.actor === 'bot');
+            const next = save(run, {
+                currentStage: target?.id ?? stage.id,
+                status: 'running',
+                round: run.round + 1,
+                history: pushHistory(run, {
+                    action: 'back',
+                    from: stage.id,
+                    to: target?.id ?? stage.id,
+                    by: input.botId,
+                    reason: input.reason,
+                }),
+                updatedAt: now(),
+            });
+            syncRoom(next);
+            if (next.roomId !== null) {
+                await deps.saySystem(
+                    next.roomId,
+                    `「${stage.name}」打回${target === undefined ? '（原地重做）' : ` → 「${target.name}」`}：${input.reason}`,
+                );
+            }
+            await tick(next.id);
+        },
+
+        async advance(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const index = stageIndex(run.stages, run.currentStage);
+            if (index < 0) return;
+            const stage = run.stages[index]!;
+            // 当前阶段还没「通过」：人点推进 = 宣布它通过
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+            const latest = steps[steps.length - 1];
+            if (latest !== undefined && latest.status === 'running') return; // 在跑就别推
+            const next = run.stages[index + 1] ?? null;
+            const marked = save(run, {
+                history: pushHistory(run, { action: 'advance', from: stage.id, to: next?.id ?? 'end', by: 'human' }),
+                updatedAt: now(),
+            });
+            await moveTo(marked, next?.id ?? null, 'advance');
+        },
+
+        async back(runId, stageId, reason) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const targets = backTargetsOf(run.stages, run.currentStage);
+            if (!targets.some((stage) => stage.id === stageId)) throw new Error('只能退回到当前阶段之前的阶段');
+            const next = save(run, {
+                currentStage: stageId,
+                status: 'running',
+                round: run.round + 1,
+                history: pushHistory(run, {
+                    action: 'back',
+                    from: run.currentStage ?? undefined,
+                    to: stageId,
+                    by: 'human',
+                    ...(reason === undefined ? {} : { reason }),
+                }),
+                updatedAt: now(),
+            });
+            syncRoom(next);
+            if (next.roomId !== null) {
+                const stage = next.stages.find((item) => item.id === stageId);
+                await deps.saySystem(next.roomId, `人打回：「${stage?.name ?? stageId}」${reason === undefined ? '' : `（${reason}）`}`);
+            }
+            await tick(next.id);
+        },
+
+        async cancel(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const next = save(run, {
+                status: 'cancelled',
+                history: pushHistory(run, { action: 'cancel', from: run.currentStage ?? undefined, by: 'human' }),
+                updatedAt: now(),
+            });
+            syncRoom(next);
+            if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
+        },
+
+        setDoc(runId, doc) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            save(run, { doc, updatedAt: now() });
+        },
+
+        toggleAcceptance(runId, itemId, field) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const acceptance = run.acceptance.map((item) =>
+                item.id === itemId ? { ...item, [field]: !item[field] } : item,
+            );
+            save(run, { acceptance, updatedAt: now() });
+        },
+
+        addAcceptance(runId, text) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const id = `a${String(run.acceptance.length + 1)}-${String(now()).slice(-4)}`;
+            const acceptance = [...run.acceptance, { id, text, botDone: false, humanDone: false, note: '' }];
+            save(run, { acceptance, updatedAt: now() });
+        },
+
+        removeAcceptance(runId, itemId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            save(run, { acceptance: run.acceptance.filter((item) => item.id !== itemId), updatedAt: now() });
+        },
+
+        exportDoc(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return '';
+            const lines: string[] = [`# ${run.title}`, '', run.doc.trim(), '', '## 验收项', ''];
+            for (const item of run.acceptance) {
+                lines.push(`- [${item.botDone ? 'x' : ' '}] ${item.text}`);
+                if (item.note !== '') lines.push(`  - 备注：${item.note}`);
+            }
+            return lines.join('\n');
+        },
+    };
+}

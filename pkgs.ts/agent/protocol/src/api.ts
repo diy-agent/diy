@@ -135,6 +135,41 @@ export const roomsApi = RpcSchema.group({
  * 改一个角色 ⇒ 该类型的所有房间同时变（成员是派生的，没有「加入/退出房间」这回事）。
  * `modelKey` / `reasoningEffort` 传 null 表示「清空 → 继续继承」。
  */
+/**
+ * 新版工作流（2026-12-04）：一个 run = 一个任务单元 + 模板定义的阶段序列。
+ * 与旧的 `workflow` 组并存 —— 旧 run 只读留档，新 run 走这里。
+ */
+export const flowApi = RpcSchema.group({
+    children: {
+        start: RpcSchema.unary({
+            input: {
+                taskId: Id,
+                title: z.string().min(1),
+                templateId: z.string().optional(),
+                doc: z.string().optional(),
+                acceptance: z.array(z.string()).optional(),
+            },
+            output: Any,
+        }),
+        list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
+        status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        advance: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        back: RpcSchema.unary({
+            input: { runId: Id, stageId: z.string().min(1), reason: z.string().optional() },
+            output: Any,
+        }),
+        cancel: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        setDoc: RpcSchema.unary({ input: { runId: Id, doc: z.string() }, output: Any }),
+        toggleAcceptance: RpcSchema.unary({
+            input: { runId: Id, itemId: z.string().min(1), field: z.enum(['botDone', 'humanDone']) },
+            output: Any,
+        }),
+        addAcceptance: RpcSchema.unary({ input: { runId: Id, text: z.string().min(1) }, output: Any }),
+        removeAcceptance: RpcSchema.unary({ input: { runId: Id, itemId: z.string().min(1) }, output: Any }),
+        exportDoc: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+    },
+});
+
 export const botProfilesApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
@@ -735,6 +770,17 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'links.add': '加一条引用',
     'links.remove': '删一条引用',
     // —— 作业 ——
+    'flow.start': '启动一次新版工作流（单单元 + 阶段序列）',
+    'flow.list': '某个任务下的新版工作流运行',
+    'flow.status': '一次运行的完整快照（阶段 / 需求文档 / 验收项 / 执行记录）',
+    'flow.advance': '人点「下一步」：当前阶段通过，进下一段',
+    'flow.back': '打回到之前的某个阶段（带原因）',
+    'flow.cancel': '取消这次运行',
+    'flow.setDoc': '改需求文档正文（markdown）',
+    'flow.toggleAcceptance': '勾选验收项的 bot 完成 / 人验收',
+    'flow.addAcceptance': '加一条验收项',
+    'flow.removeAcceptance': '删一条验收项',
+    'flow.exportDoc': '导出需求文档 + 验收清单（markdown）',
     'jobs.list': '后台作业账本（在跑 / 已结束）',
     'jobs.tail': '取某个作业的输出尾部',
     'jobs.kill': '停掉某个作业（整组）',
@@ -766,6 +812,7 @@ export const diy2Api = RpcSchema.group({
         usage: usageApi,
         units: unitsApi,
         workflow: workflowApi,
+        flow: flowApi,
         links: linksApi,
         jobs: jobsApi,
         attachment: attachmentApi,

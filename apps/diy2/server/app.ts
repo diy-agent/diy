@@ -23,6 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
+import { createFlowHost } from './flow';
 import { workflowHost } from './workflow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
@@ -412,6 +413,17 @@ function actorOf(spec: Room): RoomActor {
             },
             // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
             stepReport: (input) => {
+                // 新版 flow 的 room 先分派给 flow，否则交给旧 workflob
+                if (store.flowRunByRoom(input.roomId) !== undefined) {
+                    void flowOf()
+                        .report(input)
+                        .catch((error: unknown) => {
+                            console.error(
+                                `[flow] 结论处理失败：${error instanceof Error ? error.message : String(error)}`,
+                            );
+                        });
+                    return;
+                }
                 void workflowOf()
                     .onReport.step(input)
                     .catch((error: unknown) => {
@@ -555,6 +567,63 @@ function workflowOf(): ReturnType<typeof workflowHost> {
         },
     });
     return workflowHostInstance;
+}
+
+/** 新版工作流宿主（单单元 + 阶段序列，2026-12-04）：与旧的并存，写 flow_runs */
+let flowHostInstance: ReturnType<typeof createFlowHost> | undefined;
+function flowOf(): ReturnType<typeof createFlowHost> {
+    flowHostInstance ??= createFlowHost({
+        store,
+        actorOf,
+        newEntityId,
+        sayAsBot: async (roomId, botId, text, meta) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            const bot = actor.member(botId);
+            if (bot === undefined) {
+                console.warn(`[flow] 发不出去：${botId} 不在房间 ${roomId}`);
+                return;
+            }
+            await actor.say({
+                text: `@${bot.name} ${text}`,
+                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
+                kind: 'system',
+                recipients: [bot.id],
+                scope: 'room',
+                ...(meta === undefined ? {} : { workflow: meta }),
+                awaitRecipients: false,
+            });
+        },
+        saySystem: async (roomId, text) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            await actor.say({
+                text,
+                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
+                kind: 'system',
+                scope: 'ui',
+                quiet: true,
+            });
+        },
+        sayHuman: async (roomId, text) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            await actor.say({ text, author: { id: 'human:我', name: '我', color: '#f59e0b' } as never, quiet: true });
+        },
+        updateRoomData: (roomId, data) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            actor.update({ data });
+        },
+        refreshRoom: (roomId) => {
+            const room = store.listRooms().find((item) => item.id === roomId);
+            if (room === undefined) return;
+            rooms.delete(roomId);
+            actorOf(room);
+        },
+        isRoomBusy: (roomId) => rooms.get(roomId)?.busy() === true,
+    });
+    return flowHostInstance;
 }
 
 /**
@@ -1905,6 +1974,48 @@ export async function createDiy2App(opts: {
              *
              * 只有启动是人点的；推进由 `turn.end` 自动触发（见 `actorOf` 的 emit）。
              */
+            // 新版工作流（单单元 + 阶段序列，2026-12-04）
+            flow: {
+                start: async ({ input }) =>
+                    flowOf().start({
+                        taskId: input.taskId,
+                        title: input.title,
+                        ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
+                        ...(input.doc === undefined ? {} : { doc: input.doc }),
+                        ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),
+                    }),
+                list: async ({ input }) => ({ rows: flowOf().list(input.taskId) }),
+                status: async ({ input }) => flowOf().status(input.runId),
+                advance: async ({ input }) => {
+                    await flowOf().advance(input.runId);
+                    return { ok: true };
+                },
+                back: async ({ input }) => {
+                    await flowOf().back(input.runId, input.stageId, input.reason);
+                    return { ok: true };
+                },
+                cancel: async ({ input }) => {
+                    await flowOf().cancel(input.runId);
+                    return { ok: true };
+                },
+                setDoc: async ({ input }) => {
+                    flowOf().setDoc(input.runId, input.doc);
+                    return { ok: true };
+                },
+                toggleAcceptance: async ({ input }) => {
+                    flowOf().toggleAcceptance(input.runId, input.itemId, input.field);
+                    return { ok: true };
+                },
+                addAcceptance: async ({ input }) => {
+                    flowOf().addAcceptance(input.runId, input.text);
+                    return { ok: true };
+                },
+                removeAcceptance: async ({ input }) => {
+                    flowOf().removeAcceptance(input.runId, input.itemId);
+                    return { ok: true };
+                },
+                exportDoc: async ({ input }) => ({ markdown: flowOf().exportDoc(input.runId) }),
+            },
             workflow: {
                 start: async ({ input }) =>
                     workflowOf().start({

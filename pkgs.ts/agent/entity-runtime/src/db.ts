@@ -9,6 +9,13 @@
 //
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
+import {
+    parseAcceptance,
+    parseHistory,
+    parseStages,
+    type FlowRun,
+    type FlowStepRun,
+} from './flow';
 import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
@@ -512,6 +519,13 @@ export interface Store {
     /** 按 room 反查实例（`turn.end` 粘子只知道 roomId） */
     workflowRunByRoom(roomId: string): WorkflowRun | undefined;
     listWorkflowRuns(taskId: string): WorkflowRun[];
+    // ── 新版工作流（flow_runs / flow_step_runs，2026-12-04）──
+    flowRunOf(id: string): FlowRun | undefined;
+    flowRunByRoom(roomId: string): FlowRun | undefined;
+    listFlowRuns(taskId: string): FlowRun[];
+    saveFlowRun(input: FlowRun): void;
+    listFlowStepRuns(runId: string): FlowStepRun[];
+    saveFlowStepRun(input: FlowStepRun): void;
     saveWorkflowRun(input: {
         id: string;
         taskId: string;
@@ -2248,6 +2262,78 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveWorkflowRun(input) {
             return saveWorkflowRunToDb(db, input);
         },
+        flowRunOf(id) {
+            const row = db.prepare('SELECT * FROM flow_runs WHERE id = ?').get(id) as
+                | Record<string, unknown>
+                | undefined;
+            return row === undefined ? undefined : flowRunOfRow(row);
+        },
+        flowRunByRoom(roomId) {
+            const row = db.prepare('SELECT * FROM flow_runs WHERE room_id = ?').get(roomId) as
+                | Record<string, unknown>
+                | undefined;
+            return row === undefined ? undefined : flowRunOfRow(row);
+        },
+        listFlowRuns(taskId) {
+            const rows = db
+                .prepare('SELECT * FROM flow_runs WHERE task_id = ? ORDER BY updated_at DESC')
+                .all(taskId) as Record<string, unknown>[];
+            return rows.map(flowRunOfRow);
+        },
+        saveFlowRun(run) {
+            db.prepare(
+                `INSERT INTO flow_runs
+                   (id, task_id, title, template_id, stages, current_stage, status, doc, acceptance, history,
+                    room_id, bots, round, created_at, updated_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(id) DO UPDATE SET
+                   title=excluded.title, stages=excluded.stages, current_stage=excluded.current_stage,
+                   status=excluded.status, doc=excluded.doc, acceptance=excluded.acceptance,
+                   history=excluded.history, room_id=excluded.room_id, bots=excluded.bots,
+                   round=excluded.round, updated_at=excluded.updated_at`,
+            ).run(
+                run.id,
+                run.taskId,
+                run.title,
+                run.templateId,
+                JSON.stringify(run.stages),
+                run.currentStage,
+                run.status,
+                run.doc,
+                JSON.stringify(run.acceptance),
+                JSON.stringify(run.history),
+                run.roomId,
+                JSON.stringify(run.bots),
+                run.round,
+                run.createdAt,
+                run.updatedAt,
+            );
+        },
+        listFlowStepRuns(runId) {
+            const rows = db
+                .prepare('SELECT * FROM flow_step_runs WHERE run_id = ? ORDER BY created_at ASC')
+                .all(runId) as Record<string, unknown>[];
+            return rows.map(flowStepRunOfRow);
+        },
+        saveFlowStepRun(input) {
+            db.prepare(
+                `INSERT INTO flow_step_runs (id, run_id, stage, status, output, input, created_at, updated_at, finished_at)
+                 VALUES (?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(id) DO UPDATE SET
+                   status=excluded.status, output=excluded.output, input=excluded.input,
+                   updated_at=excluded.updated_at, finished_at=excluded.finished_at`,
+            ).run(
+                input.id,
+                input.runId,
+                input.stage,
+                input.status,
+                input.output === undefined ? null : JSON.stringify(input.output),
+                input.input,
+                input.createdAt,
+                input.updatedAt,
+                input.finishedAt,
+            );
+        },
         ensureWorkflowStepBots(input) {
             return ensureStepBotsInDb(db, input);
         },
@@ -3139,4 +3225,61 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             return Number(result.changes);
         },
     };
+}
+
+// ── flow_runs 行映射（2026-12-04）────────────────────────
+
+function flowRunOfRow(row: Record<string, unknown>): FlowRun {
+    const roomId = row['room_id'];
+    const currentStage = row['current_stage'];
+    let bots: Record<string, string> = {};
+    try {
+        const parsed = JSON.parse(String(row['bots'] ?? '{}')) as unknown;
+        if (typeof parsed === 'object' && parsed !== null) bots = parsed as Record<string, string>;
+    } catch {
+        bots = {};
+    }
+    return {
+        id: String(row['id']),
+        taskId: String(row['task_id']),
+        title: String(row['title']),
+        templateId: String(row['template_id']),
+        stages: parseStages(flowJson(row['stages'])),
+        currentStage: typeof currentStage === 'string' ? currentStage : null,
+        status: String(row['status']) as FlowRun['status'],
+        doc: String(row['doc'] ?? ''),
+        acceptance: parseAcceptance(flowJson(row['acceptance'])),
+        history: parseHistory(flowJson(row['history'])),
+        roomId: typeof roomId === 'string' ? roomId : null,
+        bots,
+        round: Number(row['round'] ?? 0),
+        createdAt: Number(row['created_at']),
+        updatedAt: Number(row['updated_at']),
+    };
+}
+
+function flowStepRunOfRow(row: Record<string, unknown>): FlowStepRun {
+    const output = row['output'];
+    const input = row['input'];
+    const finishedAt = row['finished_at'];
+    return {
+        id: String(row['id']),
+        runId: String(row['run_id']),
+        stage: String(row['stage']),
+        status: String(row['status']) as FlowStepRun['status'],
+        output: output === null || output === undefined ? null : flowJson(output),
+        input: typeof input === 'string' ? input : null,
+        createdAt: Number(row['created_at']),
+        updatedAt: Number(row['updated_at']),
+        finishedAt: typeof finishedAt === 'number' ? finishedAt : null,
+    };
+}
+
+function flowJson(value: unknown): unknown {
+    if (typeof value !== 'string') return value;
+    try {
+        return JSON.parse(value);
+    } catch {
+        return undefined;
+    }
 }

@@ -495,6 +495,31 @@ export class RpcChatClient implements ChatClient {
      * 输入是**一段话语**（2026-12-02 与目标解耦；`goalId` 仍可传，作兼容）。
      * 只有 `start` 是人点的；推进由服务端 `turn.end` 自动触发 —— 所以这里**没有** step/next 之类的手推口。
      */
+    /** 新版工作流（单单元 + 阶段序列，2026-12-04） */
+    readonly flow = {
+        start: (input: {
+            taskId: string;
+            title: string;
+            templateId?: string;
+            doc?: string;
+            acceptance?: string[];
+        }): Promise<unknown> => this.call('flow.start', input),
+        list: (taskId: string): Promise<unknown> => this.call('flow.list', { taskId }),
+        status: (runId: string): Promise<unknown> => this.call('flow.status', { runId }),
+        advance: (runId: string): Promise<unknown> => this.call('flow.advance', { runId }),
+        back: (runId: string, stageId: string, reason?: string): Promise<unknown> =>
+            this.call('flow.back', { runId, stageId, ...(reason === undefined ? {} : { reason }) }),
+        cancel: (runId: string): Promise<unknown> => this.call('flow.cancel', { runId }),
+        setDoc: (runId: string, doc: string): Promise<unknown> => this.call('flow.setDoc', { runId, doc }),
+        toggleAcceptance: (runId: string, itemId: string, field: 'botDone' | 'humanDone'): Promise<unknown> =>
+            this.call('flow.toggleAcceptance', { runId, itemId, field }),
+        addAcceptance: (runId: string, text: string): Promise<unknown> =>
+            this.call('flow.addAcceptance', { runId, text }),
+        removeAcceptance: (runId: string, itemId: string): Promise<unknown> =>
+            this.call('flow.removeAcceptance', { runId, itemId }),
+        exportDoc: (runId: string): Promise<unknown> => this.call('flow.exportDoc', { runId }),
+    };
+
     readonly workflow = {
         start: (input: {
             taskId: string;

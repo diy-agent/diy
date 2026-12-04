@@ -41,9 +41,19 @@ function derivedName(
     bot: { readonly domainType: string; readonly domainId?: string },
     rooms: readonly Room[],
 ): string {
+    if (bot.domainType === 'flow-stage') {
+        // 新版工作流（2026-12-04）：阶段 bot 的名字就是阶段名（domainId = `<runId>:<stage>`）
+        const stageId = (bot.domainId ?? '').split(':').slice(1).join(':');
+        if (stageId !== '') return stageId;
+    }
     if (bot.domainType === 'workflow-step') {
         const stepId = (bot.domainId ?? '').split(':').slice(1).join(':');
         if (stepId !== '') return stepId;
+    }
+    if (bot.domainType === 'flow-stage') {
+        // 新版工作流（2026-12-04）：阶段 bot 的名字就是阶段名（domainId = `<runId>:<stage>`）
+        const stageId = (bot.domainId ?? '').split(':').slice(1).join(':');
+        if (stageId !== '') return stageId;
     }
     const own = rooms.find((room) => room.id === bot.domainId);
     return roomLabel(own);

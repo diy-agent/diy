@@ -52,6 +52,7 @@ import { migration as m46 } from './046-room-status.js';
 import { migration as m47 } from './047-workflow-title.js';
 import { migration as m48 } from './048-workflow-brief.js';
 import { migration as m49 } from './049-bot-model.js';
+import { migration as m50 } from './050-flow-runs.js';
 import type { Migration } from './types.js';
 
 /**
@@ -111,6 +112,7 @@ export const migrations: readonly Migration[] = [
     m47,
     m48,
     m49,
+    m50,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
