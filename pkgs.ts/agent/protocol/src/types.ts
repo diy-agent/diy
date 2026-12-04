@@ -1035,12 +1035,18 @@ export type BotState = 'running' | 'asking' | 'needs-attention' | 'idle';
  */
 export interface BotRow {
     roomId: string;
-    /** 房间标题（任务标题 / 项目名） */
+    /** 房间标题（任务标题 / 项目名 / 工作流短标题） */
     roomTitle: string;
-    roomType: 'task' | 'project';
+    /** 工作流房间也列出来（2026-12-04：左栏 bot 列表要看得见步骤 bot） */
+    roomType: 'task' | 'project' | 'workflow';
     botId: string;
     botName: string;
     botColor: string;
+    /**
+     * 这个 bot 用的模型（role 级；空串 = 继承全局缺省）。
+     * 2026-12-04 加：左栏 bot 列表要「看得见模型参数」，不在界面上自己推。
+     */
+    modelKey?: string;
     state: BotState;
     /** 上一轮结局；从没在这个房间跑过就没有 */
     outcome?: BotOutcome;

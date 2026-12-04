@@ -43,6 +43,7 @@ import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
 import { WORKFLOW_PAGE } from './workflow';
 import { WorkflowAreaBar, WorkflowChatView, WorkflowGraphView } from './WorkflowPage';
+import { TaskBotsView } from './TaskBots';
 import { TaskWorkflowsView } from './TaskWorkflows';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
@@ -542,6 +543,14 @@ export const wbViews = [
     }),
     // 任务左栏的「工作流」：这个任务跑过的 run 卡片，点一张跳到 /workflow/<id>
     // （2026-12-03 用户：「给任务的左栏加一个 viewtab，工作流」）
+    // 任务左栏的「Bot」：这个任务相关的 bot（助手 + 工作流步骤 bot）与它们的模型
+    // （2026-12-04 用户：bot 列表是新东西，列到左栏；组件复用会话面的头像与模型 chip）
+    defineView({
+        id: 'task-bots',
+        title: 'Bot',
+        placement: { task: { area: 'detail' } },
+        render: () => <TaskBotsView />,
+    }),
     defineView({
         id: 'task-workflows',
         title: '工作流',

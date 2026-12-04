@@ -475,8 +475,6 @@ export function WorkflowGraphView(): React.JSX.Element {
     const units = data.snapshot.units;
     /** 进度与标题栏徽标同一个数（`progressOf` 是唯一判据） */
     const { done, total } = progressOf(data.steps, units);
-    /** 根工件 = 这次运行对外的那一件事（Done 栏与进度都按它说，2026-12-03 定） */
-    const root = data.items[0];
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-3">
@@ -484,9 +482,12 @@ export function WorkflowGraphView(): React.JSX.Element {
             <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
                 <span className="truncate">
                     {data.round > 0 ? `第 ${String(data.round)} 轮 · ` : ''}
+                    {/* 行首是 **run 自己的标题**，不是第一个工作项的标题：2026-12-04 起工作项平铺
+                        （没有「根工件」），拿 items[0] 当 run 名会让「加总数显示 · 0/3 完成」读成
+                        「那一项 0/3」。总数仍只来自 `snapshot.units.length`（`progressOf`）。 */}
                     {(() => {
                         if (total === 0) return '还没有工作项';
-                        const title = root === undefined ? '工作项' : root.title;
+                        const title = data.title === '' ? '工作项' : data.title;
                         const short = title.length > 42 ? `${title.slice(0, 42)}…` : title;
                         return `${short} · ${String(done)}/${String(total)} 完成`;
                     })()}

@@ -12,11 +12,34 @@ import { acceptsImages, modelLabel } from '../models';
 import { useProviders } from '../store';
 import { Button } from '@diy-agent/ui-shadcn';
 
-export function ModelChip({ value, onClick }: { value: string; onClick: () => void }) {
+export function ModelChip({
+    value,
+    onClick,
+    readonly = false,
+}: {
+    value: string;
+    onClick?: () => void;
+    /**
+     * 能力参数（2026-12-04）：只读场景（如左栏 bot 列表）只显示、不给改。
+     * 组件保持同一份 —— 而不是在只读处再写一枚「长得像」的纯文本 chip。
+     */
+    readonly?: boolean;
+}) {
     const providers = useProviders();
     const label = modelLabel(providers, value);
     // 收不收图写进 title：贴图前想确认「这个模型看不看得见」，不必去翻模型弹窗
     const vision = acceptsImages(providers, value) ? '收图' : '只收文字';
+    if (readonly || onClick === undefined) {
+        return (
+            <span
+                title={`${label} · ${vision}`}
+                className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+            >
+                <Cpu className="size-3" />
+                {label.split(' · ')[0]}
+            </span>
+        );
+    }
     return (
         <Button
             variant="outline"

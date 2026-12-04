@@ -60,6 +60,10 @@ export { RoomMenu, SurfaceTabs } from './components/ConversationBar';
 // 工作流页要嵌一段「这个 room 的对话」：直接复用同一份 shadcn 面，不另写一套消息流
 export { ShadcnSurface } from './surfaces/shadcn/Surface';
 export { TaskPanel } from './components/TaskPanel';
+// 左栏 bot 列表（2026-12-04）：头像与模型 chip 都复用会话面那一份，
+// readonly 是**能力参数**（只显示、不给改），不是在只读处另画一枚。
+export { BotAvatar } from './components/BotAvatar';
+export { ModelChip } from './components/ModelChip';
 // 作业卡片：两个 surface 共用（判据在 chat-core 的 `jobOf`）。导出是为了让
 // 选择型实验台能直接拿真组件摆样子 —— 别在 demo 里另画一份。
 export { JobCard } from './components/JobCard';

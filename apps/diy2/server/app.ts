@@ -1464,10 +1464,13 @@ export async function createDiy2App(opts: {
                             rows.push({
                                 roomId: spec.id,
                                 roomTitle: roomTitleOf(spec),
-                                roomType: spec.type === 'project' ? 'project' : 'task',
+                                roomType: spec.type === 'project' ? 'project' : spec.type === 'workflow' ? 'workflow' : 'task',
                                 botId: member.botId,
                                 botName: role?.name ?? member.botId,
                                 botColor: role?.color ?? '#8b8b8b',
+                                ...(typeof role?.modelKey !== 'string' || role.modelKey.trim() === ''
+                                    ? {}
+                                    : { modelKey: role.modelKey }),
                                 state,
                                 ...(turn === undefined
                                     ? {}
