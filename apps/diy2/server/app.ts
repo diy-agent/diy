@@ -2016,22 +2016,27 @@ export async function createDiy2App(opts: {
                 exportDoc: async ({ input }) => ({ markdown: flowOf().exportDoc(input.runId) }),
             },
             workflow: {
-                start: async ({ input }) =>
-                    workflowOf().start({
+                // 旧入口（`/workflow/<模板> 一句话`）保留可用，但落到**新版 flow**：
+                // 旧引擎与旧表已删（迁移 051），再走旧路径只会报 no such table。
+                start: async ({ input }) => {
+                    const speech = typeof input.speech === 'string' ? input.speech.trim() : '';
+                    const title =
+                        typeof input.title === 'string' && input.title.trim() !== ''
+                            ? input.title.trim()
+                            : speech === ''
+                              ? '新流程'
+                              : speech.slice(0, 24);
+                    const started = await flowOf().start({
                         taskId: input.taskId,
-                        ...(typeof input.goalId === 'string' && input.goalId !== '' ? { goalId: input.goalId } : {}),
-                        ...(typeof input.speech === 'string' && input.speech !== '' ? { speech: input.speech } : {}),
-                        ...(typeof input.title === 'string' && input.title.trim() !== ''
-                            ? { title: input.title.trim() }
-                            : {}),
-                        ...(Array.isArray(input.units)
-                            ? { units: input.units.filter((item): item is string => typeof item === 'string') }
-                            : {}),
-                        ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
-                        ...(typeof input.originRoomId === 'string' && input.originRoomId !== ''
-                            ? { originRoomId: input.originRoomId }
-                            : {}),
-                    }),
+                        title,
+                        templateId:
+                            typeof input.templateId === 'string' && input.templateId !== ''
+                                ? input.templateId
+                                : 'dev-review',
+                        doc: speech,
+                    });
+                    return { runId: started.runId, roomId: started.roomId };
+                },
                 list: async ({ input }) => ({ runs: workflowOf().list(input.taskId) }),
                 status: async ({ input }) => workflowOf().status(input.runId),
                 pause: async ({ input }) => {

@@ -11,56 +11,62 @@ import * as React from 'react';
 
 import { addressOf, diy2, navigate, useSelectedRoom } from '@diy-agent/entity-chat';
 
-/** `workflow.list` 的一行（server: apps/diy2/server/workflow.ts 的 list） */
+/** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项） */
 interface RunRow {
     runId: string;
-    roomId: string | null;
-    templateId: string;
-    status: string;
-    cursor: string | null;
-    round: number;
-    steps: string[];
-    index: number;
+    taskId: string;
     title: string;
-    total: number;
-    /** 需求进度（有 brief 的 run 才有） */
-    needs?: { met: number; total: number };
-    startedAt: number;
+    templateId: string;
+    stages: { id: string; name: string; actor: string; advance: string }[];
+    currentStage: string | null;
+    status: 'running' | 'waiting' | 'blocked' | 'paused' | 'completed' | 'cancelled';
+    acceptance: { id: string; text: string; botDone: boolean; humanDone: boolean }[];
+    round: number;
     updatedAt: number;
 }
 
-const STATUS_STYLE: Record<string, { text: string; tone: string }> = {
-    running: { text: '运行中', tone: 'border-sky-500/40 bg-sky-500/10 text-sky-500' },
-    paused: { text: '已暂停', tone: 'border-amber-500/40 bg-amber-500/10 text-amber-500' },
-    blocked: { text: '卡住', tone: 'border-destructive/40 bg-destructive/10 text-destructive' },
-    completed: { text: '已完成', tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500' },
-    cancelled: { text: '已终止', tone: 'border-border bg-muted/40 text-muted-foreground' },
+const STATUS_TEXT: Record<RunRow['status'], string> = {
+    running: '进行中',
+    waiting: '等人',
+    blocked: '卡住',
+    paused: '已暂停',
+    completed: '已完成',
+    cancelled: '已取消',
 };
 
-function agoText(at: number): string {
-    const minutes = Math.max(0, Math.round((Date.now() - at) / 60000));
-    if (minutes < 1) return '刚刚';
-    if (minutes < 60) return `${String(minutes)} 分钟前`;
-    const hours = Math.round(minutes / 60);
-    if (hours < 24) return `${String(hours)} 小时前`;
-    return `${String(Math.round(hours / 24))} 天前`;
-}
-
-/** 终态（已完成 / 已终止）收进「历史工作流」：它们不再需要盯着看 */
 function isHistory(run: RunRow): boolean {
     return run.status === 'completed' || run.status === 'cancelled';
 }
 
+function agoText(at: number): string {
+    const minutes = Math.round((Date.now() - at) / 60000);
+    if (minutes < 1) return '刚刚';
+    if (minutes < 60) return `${String(minutes)}m`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${String(hours)}h`;
+    return `${String(Math.round(hours / 24))}d`;
+}
+
+/** 一张流程卡：标题 / 状态 / 当前阶段 / 验收进度 */
 function RunCard({ run }: { run: RunRow }): React.JSX.Element {
-    const style =
-        STATUS_STYLE[run.status] ??
-        ({ text: run.status, tone: 'border-border bg-muted/40 text-muted-foreground' } as const);
-    const stepText =
-        run.steps.length === 0
-            ? '—'
-            : run.index >= 0 && run.index < run.steps.length
-              ? `${run.steps[run.index] ?? ''}（${String(run.index + 1)}/${String(run.steps.length)}）`
-              : `全部走完（${String(run.steps.length)} 步）`;
+    const index = run.stages.findIndex((stage) => stage.id === run.currentStage);
+    const stageText =
+        run.status === 'completed'
+            ? `全部走完（${String(run.stages.length)} 段）`
+            : index >= 0
+              ? `${run.stages[index]?.name ?? ''}（${String(index + 1)}/${String(run.stages.length)}）`
+              : '—';
+    const humanDone = run.acceptance.filter((item) => item.humanDone).length;
+    const tone =
+        run.status === 'blocked'
+            ? 'border-amber-500/40 text-amber-400'
+            : run.status === 'waiting'
+              ? 'border-sky-500/40 text-sky-400'
+              : run.status === 'completed'
+                ? 'border-emerald-500/40 text-emerald-400'
+                : run.status === 'cancelled'
+                  ? 'border-destructive/40 text-destructive'
+                  : 'border-border text-muted-foreground';
     return (
         <button
             type="button"
@@ -73,17 +79,16 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
                 <span className="min-w-0 flex-1 truncate font-medium" title={run.title}>
                     {run.title === '' ? run.runId : run.title}
                 </span>
-                <span className={`shrink-0 rounded-full border px-1.5 text-[10px] ${style.tone}`}>{style.text}</span>
+                <span className={`shrink-0 rounded-full border px-1.5 text-[10px] ${tone}`}>
+                    {STATUS_TEXT[run.status]}
+                </span>
             </div>
             <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="font-mono">{stepText}</span>
-                {/* 需求批次：卡片先说要满足的需求，工作项只在没有需求边界时说 */}
-                {run.needs !== undefined ? (
+                <span className="font-mono">{stageText}</span>
+                {run.acceptance.length > 0 && (
                     <span>
-                        · 需求 {String(run.needs.met)}/{String(run.needs.total)}
+                        · 验收 {String(humanDone)}/{String(run.acceptance.length)}
                     </span>
-                ) : (
-                    run.total > 1 && <span>· {String(run.total)} 个工作项</span>
                 )}
                 <span className="ml-auto shrink-0">{agoText(run.updatedAt)}</span>
             </div>
@@ -94,6 +99,90 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
     );
 }
 
+/** 新建一次流程（新版：一个 run = 一个单元 + 阶段序列） */
+function NewFlowForm({ taskId, onDone }: { taskId: string; onDone: () => void }): React.JSX.Element {
+    const [title, setTitle] = React.useState('');
+    const [doc, setDoc] = React.useState('');
+    const [acceptance, setAcceptance] = React.useState('');
+    const [templateId, setTemplateId] = React.useState('dev-review');
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState('');
+
+    const submit = (): void => {
+        if (title.trim() === '') {
+            setError('先给个短标题');
+            return;
+        }
+        setBusy(true);
+        setError('');
+        void diy2.flow
+            .start({
+                taskId,
+                title: title.trim(),
+                templateId,
+                doc: doc.trim(),
+                acceptance: acceptance
+                    .split('\n')
+                    .map((line) => line.trim())
+                    .filter((line) => line !== ''),
+            })
+            .then((result) => {
+                const run = result as { runId?: string };
+                if (run.runId !== undefined) navigate(addressOf('workflow', run.runId));
+                onDone();
+            })
+            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
+            .finally(() => setBusy(false));
+    };
+
+    return (
+        <div className="mb-2 rounded-lg border border-border bg-card p-2 text-xs">
+            <div className="mb-1.5 flex items-center gap-1.5">
+                <input
+                    value={title}
+                    onChange={(event) => setTitle(event.target.value)}
+                    placeholder="短标题（如：加个负载检查脚本）"
+                    className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-sky-500/50"
+                />
+                <select
+                    value={templateId}
+                    onChange={(event) => setTemplateId(event.target.value)}
+                    className="h-7 rounded-md border border-border bg-background px-1 text-xs outline-none"
+                >
+                    <option value="dev-review">开发评审</option>
+                    <option value="dev-review-pr">开发评审 + PR</option>
+                </select>
+            </div>
+            <textarea
+                value={doc}
+                onChange={(event) => setDoc(event.target.value)}
+                placeholder="要做什么、边界在哪（bot 会读它）"
+                className="mb-1.5 min-h-16 w-full resize-y rounded-md border border-border bg-background p-1.5 text-xs outline-none focus:border-sky-500/50"
+            />
+            <textarea
+                value={acceptance}
+                onChange={(event) => setAcceptance(event.target.value)}
+                placeholder="验收项，一行一条（怎么算做完）"
+                className="mb-1.5 min-h-12 w-full resize-y rounded-md border border-border bg-background p-1.5 text-xs outline-none focus:border-sky-500/50"
+            />
+            {error !== '' && <div className="mb-1 text-destructive">{error}</div>}
+            <div className="flex justify-end gap-1.5">
+                <button type="button" className="rounded-md px-2 py-1 text-muted-foreground hover:bg-accent" onClick={onDone}>
+                    取消
+                </button>
+                <button
+                    type="button"
+                    disabled={busy}
+                    className="rounded-md bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50"
+                    onClick={submit}
+                >
+                    {busy ? '启动中…' : '启动'}
+                </button>
+            </div>
+        </div>
+    );
+}
+
 export function TaskWorkflowsView(): React.JSX.Element {
     const room = useSelectedRoom();
     const taskId = room?.id ?? '';
@@ -101,6 +190,7 @@ export function TaskWorkflowsView(): React.JSX.Element {
     const [error, setError] = React.useState('');
     /** 历史工作流默认收起（2026-12-03 用户：已完成的不该占着列表头部） */
     const [historyOpen, setHistoryOpen] = React.useState(false);
+    const [creating, setCreating] = React.useState(false);
 
     React.useEffect(() => {
         if (taskId === '') return;
@@ -134,13 +224,21 @@ export function TaskWorkflowsView(): React.JSX.Element {
             <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-xs">
                 <span className="font-medium">工作流</span>
                 <span className="text-muted-foreground">{String(rows.length)} 条</span>
+                <button
+                    type="button"
+                    onClick={() => setCreating((value) => !value)}
+                    className="ml-auto rounded-md border border-border px-2 py-0.5 text-xs hover:bg-accent"
+                >
+                    {creating ? '取消' : '+ 新建'}
+                </button>
                 {error !== '' && <span className="truncate text-destructive">{error}</span>}
             </div>
             <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
-                {rows.length === 0 && (
+                {creating && <NewFlowForm taskId={taskId} onDone={() => setCreating(false)} />}
+                {rows.length === 0 && !creating && (
                     <div className="p-2 text-xs text-muted-foreground">
-                        这个任务还没有跑过工作流。
-                        <div className="mt-1">在对话里发 `/workflow/&lt;模板&gt; 一句话需求` 就能起一个。</div>
+                        这个任务还没有跑过流程。
+                        <div className="mt-1">点右上「+ 新建」，或在对话里让助手起一个。</div>
                     </div>
                 )}
                 {rows.filter((run) => !isHistory(run)).map((run) => (
