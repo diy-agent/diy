@@ -79,7 +79,22 @@
   .m.me .body{background:transparent;border-style:dashed}
   .m.focus{outline:2px solid rgba(96,165,250,.55);outline-offset:3px}
   .composer{border-top:1px solid var(--line);padding:10px 12px}
-  .chips{display:flex;gap:6px;margin-bottom:6px;font-size:12px;color:var(--muted)}
+  .chips{display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:12px;color:var(--muted)}
+  /* 当前对话对象：头像 + 名字；@ 了多个 bot 时变成堆叠头像 + 悬停列表（不占空间） */
+  .who-now{position:relative;display:inline-flex;align-items:center;gap:5px;padding-right:2px;cursor:default}
+  .who-now .ava{width:18px;height:18px;border-radius:999px;background:var(--surface-2);border:1px solid var(--ring);
+    display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-family:ui-monospace,Menlo,monospace;color:var(--fg)}
+  .who-now .nm{color:var(--fg);font-family:ui-monospace,Menlo,monospace}
+  .who-now .stack{display:inline-flex;align-items:center}
+  .who-now .stack .ava{margin-left:-6px}
+  .who-now .stack .ava:first-child{margin-left:0}
+  .who-now .plus{font-size:11px;color:var(--muted);margin-left:3px}
+  .who-now .multi-list{display:none;position:absolute;left:0;bottom:calc(100% + 6px);z-index:10;
+    background:var(--surface-2);border:1px solid var(--ring);border-radius:var(--r10);box-shadow:0 8px 24px rgba(0,0,0,.5);
+    padding:4px;min-width:140px}
+  .who-now:hover .multi-list{display:block}
+  .who-now .multi-list div{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:var(--r8);color:var(--muted);font-size:12px}
+  .who-now .multi-list div:hover{background:var(--accent);color:var(--fg)}
   .chip{border:1px solid var(--line);border-radius:var(--r8);padding:1px 6px}
   .inputwrap{display:flex;gap:8px;align-items:flex-end}
   textarea{flex:1;resize:none;height:54px;background:var(--card);border:1px solid var(--line);border-radius:var(--r10);color:var(--fg);padding:8px 10px;font:inherit;outline:none}
@@ -193,7 +208,11 @@
       </div>
 
       <div class="composer">
-        <div class="chips"><span class="chip">上下文 12%</span><span class="chip">$0.0123</span><span class="chip">effort 中</span><span class="chip">作业 0</span></div>
+        <div class="chips">
+          <!-- 当前对话对象：@ 变了就跟着变；@ 多个时堆叠头像，悬停出列表；发送后回到主 bot -->
+          <div class="who-now" id="whoNow"></div>
+          <span class="chip">上下文 12%</span><span class="chip">$0.0123</span><span class="chip">effort 中</span><span class="chip">作业 0</span>
+        </div>
         <div class="inputwrap">
           <textarea id="input" placeholder="和当前节点 bot 说点什么（回车发送）"></textarea>
           <button class="btn primary" onclick="send()">发送</button>
@@ -205,6 +224,32 @@
 
   <script>
     const msgs = document.getElementById('msgs');
+
+    // ── 当前对话 bot：主 bot = dev；输入框里 @ 谁就跟谁；@ 多个 → 堆叠 + 悬停列表 ──
+    const BOTS = { dev: 'dev', review: 'review' };
+    const MAIN_BOT = 'dev';
+    const whoNow = document.getElementById('whoNow');
+    const initials = (name) => name.slice(0, 2);
+    function renderWho() {
+      const names = [...new Set(
+        [...document.getElementById('input').value.matchAll(/@([\w-]+)/g)]
+          .map((m) => m[1])
+          .filter((n) => BOTS[n] !== undefined),
+      )];
+      if (names.length === 0) names.push(MAIN_BOT);           // 没 @ → 默认当前主 bot
+      if (names.length === 1) {
+        whoNow.innerHTML = '<span class="ava">' + initials(names[0]) + '</span><span class="nm">' + names[0] + '</span>';
+        return;
+      }
+      // 多 bot：叠三个头像 + 悬停列表（列表绝对定位，不占空间）
+      const stack = names.slice(0, 3).map((n) => '<span class="ava">' + initials(n) + '</span>').join('');
+      const rest = names.length > 3 ? '<span class="plus">+' + (names.length - 3) + '</span>' : '';
+      const list = names.map((n) => '<div><span class="ava">' + initials(n) + '</span>' + n + '</div>').join('');
+      whoNow.innerHTML =
+        '<span class="stack">' + stack + '</span>' + rest +
+        '<span class="plus">' + names.length + ' 个</span>' +
+        '<div class="multi-list">' + list + '</div>';
+    }
     function focusTurn(unit, card){
       // 左侧卡 → 右侧对应轮次（原型：同 unit 的最后一条；真实实现按 (unit, node, stepRun) 精确定位）
       const targets = msgs.querySelectorAll('[data-turn="' + unit + '"]');
@@ -217,6 +262,7 @@
       card.classList.add('sel');
       document.getElementById('hint').textContent = '已定位到 ' + unit + ' 的当前轮。';
     }
+    renderWho();
     function toggleDone(){ document.getElementById('doneNode').classList.toggle('open'); }
     function send(){
       const input = document.getElementById('input');
@@ -228,7 +274,9 @@
       msgs.appendChild(div);
       input.value = '';
       msgs.scrollTop = msgs.scrollHeight;
+      renderWho();                                            // 发完回撤成主 bot
     }
+    document.getElementById('input').addEventListener('input', renderWho);
     document.getElementById('input').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
     });
