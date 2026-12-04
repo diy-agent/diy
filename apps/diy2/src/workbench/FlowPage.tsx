@@ -118,7 +118,12 @@ export function FlowPage(): React.JSX.Element {
         snap.stepRuns.filter((step) => step.status === 'passed').map((step) => step.stage),
     );
     // 当前阶段之前、且模板里有的，都算「已走过」
-    const doneStages = new Set(snap.stages.slice(0, Math.max(0, stageIndex)).map((stage) => stage.id));
+    // 已完成 = 全部阶段都算走过（否则 verify 这种没执行记录的阶段会显示成灰的）
+    const doneStages = new Set(
+        snap.status === 'completed'
+            ? snap.stages.map((stage) => stage.id)
+            : snap.stages.slice(0, Math.max(0, stageIndex)).map((stage) => stage.id),
+    );
     for (const id of finished) doneStages.add(id);
 
     const saveDoc = (): void => {
