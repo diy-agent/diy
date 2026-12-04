@@ -100,6 +100,7 @@ import { RoomStatusBar } from '../../components/RoomStatusBar';
 import { RetryButton } from '../../components/RetryButton';
 import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
+import { mentionNamesOf, setComposerMentions } from '../../composerMentions';
 import { useMentionCandidates } from '../../mentions';
 import { actions, conversationOf, diy2, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
 import { addressOf } from '../../address';
@@ -882,6 +883,10 @@ function Composer({
     const [slashNote, setSlashNote] = React.useState('');
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
     const candidates = useMentionCandidates(roomId);
+    // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
+    React.useEffect(() => {
+        setComposerMentions(roomId, mentionNamesOf(draft.text, candidates));
+    }, [draft.text, candidates, roomId]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
