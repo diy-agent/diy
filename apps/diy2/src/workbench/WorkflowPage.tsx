@@ -249,7 +249,7 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
             <div className="flex items-center gap-1">
                 <span className="font-mono text-[11px] font-semibold">{label}</span>
                 {Array.isArray(data['covers']) && (data['covers'] as string[]).length > 0 && (
-                    <span className="shrink-0 rounded border border-border/60 px-1 font-mono text-[9px] opacity-70">
+                    <span className="shrink-0 rounded border border-border/60 px-1 font-mono text-xs opacity-70">
                         {(data['covers'] as string[]).join(',')}
                     </span>
                 )}
@@ -514,21 +514,21 @@ export function WorkflowGraphView(): React.JSX.Element {
                             return (
                                 <li key={need.id} className="flex flex-wrap items-center gap-1.5">
                                     <span className={`size-1.5 shrink-0 rounded-full ${style.dot}`} />
-                                    <span className="font-mono text-[10px] text-muted-foreground">{need.id}</span>
+                                    <span className="font-mono text-xs text-muted-foreground">{need.id}</span>
                                     <span className={need.state === 'dropped' ? 'line-through opacity-60' : ''}>
                                         {need.title}
                                     </span>
-                                    <span className="truncate text-[10px] text-muted-foreground">
+                                    <span className="truncate text-xs text-muted-foreground">
                                         验收：{need.accept}
                                     </span>
                                     {need.coveredBy.length > 0 && (
-                                        <span className="rounded border border-border/60 px-1 text-[9px] text-muted-foreground">
+                                        <span className="rounded border border-border/60 px-1 text-xs text-muted-foreground">
                                             {need.coveredBy.map((entry) => `${entry.unitId}·${STATE_TEXT[entry.state] ?? entry.state}`).join(' / ')}
                                         </span>
                                     )}
-                                    <span className={`ml-auto text-[10px] ${style.text}`}>{style.label}</span>
+                                    <span className={`ml-auto text-xs ${style.text}`}>{style.label}</span>
                                     {verdict !== undefined && (
-                                        <span className="text-[10px] text-muted-foreground">已{verdict === 'pass' ? '通过' : '打回'}</span>
+                                        <span className="text-xs text-muted-foreground">已{verdict === 'pass' ? '通过' : '打回'}</span>
                                     )}
                                     {data.status === 'awaiting' && need.state === 'met' && verdict === undefined && (
                                         <span className="flex items-center gap-1">
@@ -536,7 +536,7 @@ export function WorkflowGraphView(): React.JSX.Element {
                                                 type="button"
                                                 disabled={snap.busy}
                                                 onClick={() => acceptNeed(runId, { needId: need.id, verdict: 'pass' })}
-                                                className="rounded border border-emerald-500/50 px-1.5 text-[10px] text-emerald-600 hover:bg-emerald-500/10 disabled:opacity-50"
+                                                className="rounded border border-emerald-500/50 px-1.5 text-xs text-emerald-600 hover:bg-emerald-500/10 disabled:opacity-50"
                                             >
                                                 通过
                                             </button>
@@ -544,7 +544,7 @@ export function WorkflowGraphView(): React.JSX.Element {
                                                 type="button"
                                                 disabled={snap.busy}
                                                 onClick={() => acceptNeed(runId, { needId: need.id, verdict: 'reject' })}
-                                                className="rounded border border-destructive/50 px-1.5 text-[10px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                                                className="rounded border border-destructive/50 px-1.5 text-xs text-destructive hover:bg-destructive/10 disabled:opacity-50"
                                             >
                                                 打回
                                             </button>
