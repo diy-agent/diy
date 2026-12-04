@@ -122,13 +122,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     const now = (): number => Date.now();
 
     function stagesOfTemplate(templateId: string): { name: string; stages: FlowStage[] } {
+        // 内置优先：`dev-review` 这个名字在旧表里也有一条（两段、无 actor），
+        // 那是旧模型的模板 —— 新 flow 不能被它盖掉（2026-12-04 实测踩到：阶段只剩 dev/review）。
         const builtin = BUILTIN_FLOWS[templateId];
+        if (builtin !== undefined) return builtin;
         const saved = store.listWorkflowTemplates().find((item) => item.id === templateId);
         if (saved !== undefined) {
             const parsed = parseStages(saved.steps);
             if (parsed.length > 0) return { name: saved.name, stages: parsed };
         }
-        return builtin ?? BUILTIN_FLOWS['dev-review']!;
+        return BUILTIN_FLOWS['dev-review']!;
     }
 
     /**
