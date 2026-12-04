@@ -2241,7 +2241,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             return listArtifactsFromDb(db, { entityId: roomId, ...(unitId === undefined ? {} : { unitId }) });
         },
         listWorkflowTemplates() {
-            return listWorkflowTemplatesFromDb(db);
+            try {
+                return listWorkflowTemplatesFromDb(db);
+            } catch {
+                return [];
+            }
         },
         workflowTemplateOf(id) {
             return workflowTemplateOfDb(db, id);
@@ -2250,13 +2254,26 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             return saveWorkflowTemplateToDb(db, input);
         },
         workflowRunOf(id) {
-            return workflowRunOfDb(db, id);
+            // 旧表已删（迁移 051）：旧调用一律当「不存在」，不再抛 no such table
+            try {
+                return workflowRunOfDb(db, id);
+            } catch {
+                return undefined;
+            }
         },
         workflowRunByRoom(roomId) {
-            return workflowRunByRoomDb(db, roomId);
+            try {
+                return workflowRunByRoomDb(db, roomId);
+            } catch {
+                return undefined;
+            }
         },
         listWorkflowRuns(taskId) {
-            return listWorkflowRunsFromDb(db, taskId);
+            try {
+                return listWorkflowRunsFromDb(db, taskId);
+            } catch {
+                return [];
+            }
         },
         saveWorkflowRun(input) {
             return saveWorkflowRunToDb(db, input);
