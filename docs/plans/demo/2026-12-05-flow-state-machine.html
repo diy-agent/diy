@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流（flow）当前状态机 · 2026-12-05</title>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({ startOnLoad: true, theme: dark ? 'dark' : 'default', themeVariables: { fontSize: '13px' } });
+</script>
+<style>
+  :root{--bg:#fbfbfd;--fg:#1b1b22;--muted:#6b6b76;--line:#e4e4ec;--card:#fff;--soft:#f3f3f8;--ok:#15a34a;--warn:#d97706;--bad:#dc2626;--run:#4f46e5}
+  @media (prefers-color-scheme: dark){:root{--bg:#0f0f13;--fg:#e9e9ef;--muted:#9a9aa6;--line:#2b2b34;--card:#17171d;--soft:#1e1e26;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--run:#818cf8}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;padding:24px 20px 80px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:30px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  .sub{color:var(--muted);font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:8px}
+  .mermaid{text-align:center}
+  table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:500;background:var(--soft)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--soft);padding:1px 4px;border-radius:4px}
+  .tag{display:inline-block;font-size:11px;border-radius:999px;padding:0 6px;border:1px solid var(--line);color:var(--muted)}
+  .tag.ok{color:var(--ok);border-color:var(--ok)}
+  .tag.warn{color:var(--warn);border-color:var(--warn)}
+  .tag.bad{color:var(--bad);border-color:var(--bad)}
+  .note{color:var(--muted);font-size:12px;margin-top:8px}
+  ul{margin:6px 0;padding-left:20px}
+  li{margin:2px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>工作流（flow）当前状态机</h1>
+  <div class="sub">2026-12-05 · 一个 run = 一个单元 · 阶段序列由模板定义 · 代码：<code>apps/diy2/server/flow.ts</code></div>
+
+  <h2>1. 两层状态</h2>
+  <div class="card">
+    <p><b>run 状态</b>（<code>flow_runs.status</code>）只有一个：当前这次运行整体在干什么。</p>
+    <div class="mermaid">
+stateDiagram-v2
+    [*] --> running: start
+    running --> waiting: 走到人/动作阶段<br/>或 bot 阶段 advance=human
+    waiting --> running: advance（人点下一步）
+    running --> paused: pause（打断当前轮）
+    waiting --> paused: pause
+    paused --> running: resume
+    running --> blocked: 5 分钟无动静<br/>（判死该步）
+    waiting --> blocked: 同上（人工重试前）
+    running --> cancelled: cancel
+    waiting --> cancelled: cancel
+    paused --> cancelled: cancel
+    blocked --> running: retry
+    running --> completed: 走过最后一段
+    waiting --> completed: 走过最后一段
+    completed --> [*]
+    cancelled --> [*]
+    </div>
+    <p class="note">注：<code>blocked</code> 目前只由 <code>status</code> 轮询里的 5 分钟判死产生（不是独立动作）。</p>
+  </div>
+
+  <h2>2. 阶段推进（单个阶段内部）</h2>
+  <div class="card">
+    <div class="mermaid">
+stateDiagram-v2
+    [*] --> pending
+    pending --> current: 成为 currentStage
+    current --> launching: tick（actor=bot）
+    launching --> running: sayAsBot 发出指令<br/>+ 建 step_run(running)
+    running --> passed: report(pass)
+    running --> rejected: report(reject)
+    running --> failed: 5 分钟判死 / pause / back
+    current --> waitingHuman: actor=human/action（tick 直接置 run=waiting）
+    passed --> nextStage: advance=auto
+    passed --> waitingHuman: advance=human
+    rejected --> backTarget: 回到上一个 bot 阶段<br/>（作废目标及之后记录）
+    failed --> relaunch: retry（复用 queued 记录）
+    relaunch --> running
+    nextStage --> [*]
+    </div>
+  </div>
+
+  <h2>3. 命令 → 前置条件 → 效果（当前实现）</h2>
+  <div class="card">
+    <table>
+      <tr><th>命令</th><th>谁触发</th><th>前置 / 校验</th><th>效果</th></tr>
+      <tr>
+        <td><code>start</code></td><td>人（新建表单 / 斜杠命令 / bot 工具）</td>
+        <td>模板存在、title 非空</td>
+        <td>建 room + 阶段 bot → <code>flow_runs</code>（status=running, currentStage=第一段）→ tick</td>
+      </tr>
+      <tr>
+        <td><code>report(pass)</code></td><td>阶段 bot（<code>submit_step_result</code>）</td>
+        <td>是当前阶段在跑的那条执行</td>
+        <td>step_run→passed；写 acceptance（botDone/note）；<code>advance=auto</code> → 下一段，否则 run=waiting</td>
+      </tr>
+      <tr>
+        <td><code>report(reject)</code></td><td>阶段 bot</td>
+        <td>同上</td>
+        <td>step_run→rejected；回到**上一个 bot 阶段**（没有就原地），round+1，作废目标及之后记录</td>
+      </tr>
+      <tr>
+        <td><code>advance</code></td><td>人</td>
+        <td><span class="tag bad">无校验</span> —— bot 阶段在跑也能调（UI 藏了按钮，RPC 没拦）</td>
+        <td>进下一段；若下一段是最后一段 → 直接 <code>completed</code></td>
+      </tr>
+      <tr>
+        <td><code>back(stageId)</code></td><td>人（验证阶段常用）</td>
+        <td>目标必须是**当前之前**的阶段</td>
+        <td>打断当前轮；目标及之后的 passed/running/queued 记录 → <code>cancelled</code>；currentStage=目标；round+1；tick</td>
+      </tr>
+      <tr>
+        <td><code>pause</code></td><td>人</td>
+        <td>非 paused / completed / cancelled</td>
+        <td>打断当前轮；running 记录→failed；run=paused</td>
+      </tr>
+      <tr>
+        <td><code>resume</code></td><td>人</td>
+        <td>必须 paused</td>
+        <td>run=running → tick（**从当前阶段重跑**，不是断点续跑）</td>
+      </tr>
+      <tr>
+        <td><code>retry</code></td><td>人</td>
+        <td>当前阶段是 bot，且最新记录 failed/rejected</td>
+        <td>该记录→queued；run=running；tick → launch 复用这条 queued 记录重新发指令</td>
+      </tr>
+      <tr>
+        <td><code>cancel</code></td><td>人</td>
+        <td>无</td>
+        <td>打断当前轮；running 记录→failed；run=cancelled</td>
+      </tr>
+      <tr>
+        <td><code>status</code>（轮询）</td><td>UI 每 3s</td>
+        <td>—</td>
+        <td>顺带判死：running 且 <code>updatedAt</code> 超 5 分钟 → 该步 failed + run=blocked</td>
+      </tr>
+    </table>
+  </div>
+
+  <h2>4. 数据真源（目标形态 vs 现在）</h2>
+  <div class="card">
+    <table>
+      <tr><th>数据</th><th>谁写</th><th>谁读</th></tr>
+      <tr><td><code>flow_runs</code>（阶段 / 状态 / 文档 / 验收 / history）</td><td>FlowService</td><td>status 快照</td></tr>
+      <tr><td><code>flow_step_runs</code>（每次执行的记录）</td><td>FlowService</td><td>status 快照</td></tr>
+      <tr><td><code>room.data</code></td><td colspan="2">只留 <code>runId / taskId / title</code>（定位用）；<b>阶段与状态不再写在这里</b></td></tr>
+      <tr><td>UI 派生</td><td colspan="2">已删：阶段状态由 core 给（<code>FlowStageView.state</code>）、可执行动作由 core 给（<code>actions</code>）、停在哪由 core 给（<code>stuck</code>）</td></tr>
+    </table>
+  </div>
+
+  <h2>5. 已知缺口（这次 review 出来的）</h2>
+  <div class="card">
+    <ul>
+      <li><span class="tag bad">必须修</span> <code>advance</code> 没有命令校验（bot 阶段在跑也能推）</li>
+      <li><span class="tag warn">语义待定</span> <code>resume</code> = 重跑当前阶段，不是断点续跑</li>
+      <li><span class="tag warn">泄漏</span> 「最后一段=completed」写在 <code>advance</code> 里，UI 也有一份 <code>isEnd</code> 特判 → 应统一由 core 给</li>
+      <li><span class="tag warn">缺事件</span> 推进/打回没有领域事件，UI 靠 3s 轮询 → 应发 <code>flow.changed</code>，UI 订阅</li>
+      <li><span class="tag">验收项</span> 人不能编辑备注（bot 能写）</li>
+      <li><span class="tag">分层</span> domain / repository / application / adapter 还挤在 <code>server/flow.ts</code> 一个文件里</li>
+    </ul>
+  </div>
+</div>
+</body>
+</html>
