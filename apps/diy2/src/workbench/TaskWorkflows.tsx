@@ -106,7 +106,7 @@ export function TaskWorkflowsView(): React.JSX.Element {
         if (taskId === '') return;
         let alive = true;
         const load = (): void => {
-            void diy2.workflow
+            void diy2.flow
                 .list(taskId)
                 .then((result) => {
                     if (!alive) return;

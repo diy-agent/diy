@@ -41,6 +41,7 @@ import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf }
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
+import { FlowPage } from './FlowPage';
 import { WORKFLOW_PAGE } from './workflow';
 import { WorkflowAreaBar, WorkflowChatView, WorkflowGraphView } from './WorkflowPage';
 import { TaskBotsView } from './TaskBots';
@@ -163,7 +164,8 @@ export const workflowPage = definePage({
     // 区域标题栏右端放运行控制（状态 / 暂停 / 继续 / 停止 / 配置）—— 2026-12-03 用户：
     // 「这些都挪到 view 标题栏里，现在太占地方了」。图与对话是两个 view（见 wbViews），
     // 共享这条栏：运行控制是 run 级的，在哪一屏都该点得到。
-    center: area('workflow', { slot: 'center', title: '工作流', size: 'fr', min: 640, bar: <WorkflowAreaBar /> }),
+    // 新版工作流页自带阶段条与动作（FlowPage），区域标题栏不再挂运行控制
+    center: area('workflow', { slot: 'center', title: '工作流', size: 'fr', min: 640 }),
 });
 
 /**
@@ -527,19 +529,13 @@ export const wbViews = [
         },
         render: () => <DetailArea />,
     }),
-    // 工作流页的两个 view（2026-12-03 用户：「让他们变成 2 个 view，分开」）：
-    // 图上放盒流主区，对话放这个 run 的 room。区域 tab 切换，状态放 `WorkflowAreaBar`。
+    // 工作流页（2026-12-04 第三轮简化）：单单元 + 阶段序列，一屏搞定 ——
+    // 阶段条 + 需求文档/验收清单 + 对话（FlowPage）。旧的图/对话两个 view 随旧模型一起下线。
     defineView({
-        id: 'workflow-graph',
-        title: '图',
+        id: 'flow',
+        title: '流程',
         placement: { workflow: { area: 'workflow' } },
-        render: () => <WorkflowGraphView />,
-    }),
-    defineView({
-        id: 'workflow-chat',
-        title: '对话',
-        placement: { workflow: { area: 'workflow' } },
-        render: () => <WorkflowChatView />,
+        render: () => <FlowPage />,
     }),
     // 任务左栏的「工作流」：这个任务跑过的 run 卡片，点一张跳到 /workflow/<id>
     // （2026-12-03 用户：「给任务的左栏加一个 viewtab，工作流」）

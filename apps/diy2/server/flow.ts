@@ -372,7 +372,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const room: Room = {
                 id: roomId,
                 type: 'workflow',
-                data: { title: input.title, runId, flow: true, currentStage: stages[0]!.id },
+                // taskId 必须带上：`cwdOf` 靠它给工作流房间定目录（没有 cwd 就没有 bash / read / edit，
+                // 阶段 bot 一步都干不了 —— 2026-12-01 在旧工作流上踩过同一个坑）
+                data: { title: input.title, runId, flow: true, taskId: input.taskId, currentStage: stages[0]!.id },
                 members,
             };
             store.saveRoom(room);
