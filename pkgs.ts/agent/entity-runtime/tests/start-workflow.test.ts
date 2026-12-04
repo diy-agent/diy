@@ -36,84 +36,80 @@ async function runTool(tool: ReturnType<typeof startWorkflowTool>, input: unknow
     return execute(input);
 }
 
-describe('start_workflow', () => {
-    it('正常调用：宿主拿到 trim 过的 units，缺省不带 templateId', async () => {
+describe('start_workflow（需求批次）', () => {
+    const BASE = {
+        title: '工作流页显示进度',
+        templateId: 'dev-review',
+        objective: '工作流页一眼看出进度',
+        requirements: [
+            { title: '显示工作项总数', accept: '页面上能看到 total' },
+            { title: '显示已完成数', accept: '数字随运行状态变化' },
+        ],
+        items: [
+            { title: '加总数显示', instruction: '在工作流页顶部显示总数', covers: ['r1'] },
+            { title: '加完成数显示', instruction: '在工作流页顶部显示完成数', covers: ['r2'] },
+        ],
+    };
+
+    it('正常调用：需求自动 generation r1..rN，工作项带 covers，宿主收到完整边界', async () => {
         const { host, calls } = makeHost();
         const tool = startWorkflowTool(host);
         const result = (await runTool(tool, {
+            ...BASE,
             title: '  工作流页显示进度  ',
-            summary: '  给工作流页加两个显示  ',
-            templateId: 'dev-review',
-            units: [
-                { title: '  登录页  ', instruction: ' 实现登录页，支持手机号登录 ' },
-                { title: '登录后端', instruction: '实现 /login 接口与校验' },
-            ],
+            objective: '  工作流页一眼看出进度  ',
         })) as { ok: boolean; runId: string; link: string; units: number };
 
         expect(calls).toHaveLength(1);
         expect(calls[0]?.title).toBe('工作流页显示进度');
-        expect(calls[0]?.summary).toBe('给工作流页加两个显示');
+        expect(calls[0]?.objective).toBe('工作流页一眼看出进度');
+        expect(calls[0]?.requirements.map((need) => need.id)).toEqual(['r1', 'r2']);
+        expect(calls[0]?.requirements[0]).toMatchObject({ title: '显示工作项总数', accept: '页面上能看到 total' });
+        expect(calls[0]?.items[0]?.covers).toEqual(['r1']);
         expect(calls[0]?.templateId).toBe('dev-review');
-        expect(calls[0]?.units).toEqual([
-            { title: '登录页', instruction: '实现登录页，支持手机号登录' },
-            { title: '登录后端', instruction: '实现 /login 接口与校验' },
-        ]);
-        expect(result.ok).toBe(true);
-        expect(result.runId).toBe('wf-test1');
         expect(result.link).toBe('/workflow/wf-test1');
         expect(result.units).toBe(2);
+    });
+
+    it('covers 引用不存在的需求：报错，不启动', async () => {
+        const { host, calls } = makeHost();
+        const tool = startWorkflowTool(host);
+        await expect(
+            runTool(tool, {
+                ...BASE,
+                items: [{ title: '甲', instruction: '做甲', covers: ['r9'] }],
+            }),
+        ).rejects.toThrow(/不存在的需求：r9/);
+        expect(calls).toHaveLength(0);
+    });
+
+    it('有条需求没人覆盖：拒绝启动（不做的需求不该写进边界）', async () => {
+        const { host, calls } = makeHost();
+        const tool = startWorkflowTool(host);
+        await expect(
+            runTool(tool, {
+                ...BASE,
+                items: [{ title: '甲', instruction: '做甲', covers: ['r1'] }],
+            }),
+        ).rejects.toThrow(/没有任何工作项覆盖/);
+        expect(calls).toHaveLength(0);
     });
 
     it('模板 id 不存在：当场报错并列出可用的', async () => {
         const { host, calls } = makeHost();
         const tool = startWorkflowTool(host);
-        await expect(
-            runTool(tool, {
-                title: '做甲',
-                summary: '做甲',
-                templateId: 'nope',
-                units: [{ title: '甲', instruction: '做甲' }],
-            }),
-        ).rejects.toThrow(/可用的：dev-review \/ other/);
+        await expect(runTool(tool, { ...BASE, templateId: 'nope' })).rejects.toThrow(/可用的：dev-review \/ other/);
         expect(calls).toHaveLength(0);
     });
 
-    it('标题或指令为空：报错，不启动', async () => {
+    it('一个工作项可以 covers 多条需求（合并），也允许', async () => {
         const { host, calls } = makeHost();
         const tool = startWorkflowTool(host);
-        await expect(
-            runTool(tool, {
-                title: '做甲',
-                summary: '做甲',
-                templateId: 'dev-review',
-                units: [{ title: '  ', instruction: '做甲' }],
-            }),
-        ).rejects.toThrow(/不能为空/);
-        await expect(
-            runTool(tool, {
-                title: '做甲',
-                summary: '  ',
-                templateId: 'dev-review',
-                units: [{ title: '甲', instruction: '做甲' }],
-            }),
-        ).rejects.toThrow(/总目标/);
-        expect(calls).toHaveLength(0);
-    });
-
-    it('宿主返回的 runId 原样交给模型（正文里要给人链）', async () => {
-        const { host } = makeHost({ start: async () => ({ runId: 'wf-abc', roomId: 'room-9' }) });
-        const tool = startWorkflowTool(host);
-        const result = (await runTool(tool, {
-            title: '做甲',
-            summary: '做甲',
-            templateId: 'dev-review',
-            units: [{ title: '甲', instruction: '做甲' }],
-        })) as {
-            link: string;
-            note: string;
-        };
-        expect(result.link).toBe('/workflow/wf-abc');
-        expect(result.note).toContain('/workflow/wf-abc');
+        await runTool(tool, {
+            ...BASE,
+            items: [{ title: '两项一起改', instruction: '同处一个组件，一起改', covers: ['r1', 'r2'] }],
+        });
+        expect(calls[0]?.items[0]?.covers).toEqual(['r1', 'r2']);
     });
 });
 

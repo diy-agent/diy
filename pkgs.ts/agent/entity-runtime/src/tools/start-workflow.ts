@@ -1,38 +1,49 @@
-// tools/start-workflow.ts —— `start_workflow`：**bot 把讨论清楚的一件事拆成工作单元、交给工作流跑**。
+// tools/start-workflow.ts —— `start_workflow`：**bot 把一场讨论定成「需求批次」，交给工作流跑**。
 //
-// ── 为什么要有这个工具（用户 2026-12-04）───────────────────────────
-// 工作流之前只有斜杠命令一个入口（`/workflow/dev-review …`）—— 人得自己拆单元。
-// 但通常的用法是：人先和 bot 把需求聊清楚 → bot 分析该怎么做 → **bot 启动工作流**。
-// 这个工具就是那条「讨论 → 拆分 → 启动」的出口：参数就是工作单元列表，一次调用一步到位。
+// ── 2026-12-04 的模型（用户定）───────────────────────────────────
+// 启动一个 run = 明确界定**需求边界**：目的（objective）+ 需求清单（每条带验收条件）。
+// 流转的**工作项**只是「怎么做的分解」，它通过 `covers` 声明服务哪几条需求。
+// 审（bot 的 review）与验（人对着需求清单）看的都是需求，不是工作项。
 //
-// ── 为什么不复用被删掉的 `submit_units` ──────────────────────────
-// 那个是「plan 节点在运行中途拆任务」的出口，随拆合一起去掉了（2026-12-04）。
-// 这里是**运行开始之前**的拆分：没有 plan 节点、没有中转的 run，直接起一次干净的运行。
+// 所以这个工具的职责不是「列一堆任务」，而是两步：
+//   ① 把人的话**定义成需求边界**（澄清 + 验收口径）—— 这段讨论已经在对话里发生过了；
+//   ② 给出实现分解（工作项），并说清每个工作项服务哪几条需求。
 //
-// ── 只给任务房 ────────────────────────────────────────────────
-// 工作流房不能起工作流（嵌套 run 需要父等子的调度语义，现在没有），项目房没有任务归属。
-// 所以注册条件是「任务房 + 宿主给了这个能力」，别处根本看不到它。
+// ── 为什么 templateId 必填 ─────────────────────────────────────
+// 模板决定跑哪些节点、谁来做。选模板是人的事（人说「用 dev-review 跑」），bot 猜错
+// 就是整批白跑 —— 人没指定就先问，不猜缺省。
+//
+// ── 为什么需求 id 自动生成 ─────────────────────────────────────
+// 让模型编 id 只会多一处出错源。它只写「满足什么 / 怎么算满足」，id 由工具给（r1..rN），
+// covers 引用这些 id。人看到的永远是标题 + 验收口径。
 
 import { tool } from 'ai';
 import { z } from 'zod';
 
-/** 一个工作单元的草稿（id 由宿主生成 w1..wN，模型不用操心） */
-export interface WorkflowUnitDraft {
+/** 一条需求草稿（id 由工具生成 r1..rN） */
+export interface RequirementDraft {
+    readonly title: string;
+    readonly accept: string;
+}
+
+/** 一个工作项草稿：怎么做，服务哪几条需求 */
+export interface WorkItemDraftInput {
     readonly title: string;
     readonly instruction: string;
+    /** 服务哪几条需求（工具生成的需求 id，如 r1） */
+    readonly covers: readonly string[];
+}
+
+export interface StartWorkflowInput {
+    readonly title: string;
+    readonly templateId: string;
+    readonly objective: string;
+    readonly requirements: readonly { readonly id: string; readonly title: string; readonly accept: string }[];
+    readonly items: readonly WorkItemDraftInput[];
 }
 
 export interface StartWorkflowHost {
-    /** 起一次运行；返回 runId 与它的房间（正文里要给人链接） */
-    readonly start: (input: {
-        /** 短标题（工作流列表展示用；一两句太长，20 字以内） */
-        readonly title: string;
-        /** 一句话总目标（会作为这次运行的「目标」写进每一步提示词，评审也对照它） */
-        readonly summary: string;
-        readonly units: readonly WorkflowUnitDraft[];
-        /** 人拍板的模板 id（必填 —— 选模板是人的事，bot 不猜） */
-        readonly templateId: string;
-    }) => Promise<{ readonly runId: string; readonly roomId: string }>;
+    readonly start: (input: StartWorkflowInput) => Promise<{ readonly runId: string; readonly roomId: string }>;
     /** 可用模板（报错时列出来，让模型自己纠正，而不是瞎猜一个 id） */
     readonly templates: () => readonly { readonly id: string; readonly name: string }[];
 }
@@ -40,79 +51,107 @@ export interface StartWorkflowHost {
 export function startWorkflowTool(host: StartWorkflowHost) {
     return tool({
         description:
-            '把一件事拆成若干个**可独立验收**的工作单元，启动一个工作流去自动执行（每个单元依次跑模板的节点）。\n' +
+            '把一场讨论定成**需求批次**并启动工作流：先给需求边界（目的 + 需求清单，每条带验收条件），' +
+            '再给实现分解（工作项，每个声明它服务哪几条需求）。\n' +
             '\n' +
-            '**什么时候用**：人跟你把一件事讨论清楚、你把拆解方案给人看过、人明确说「就按这个开始」之后，用一次。' +
-            '讨论阶段不要调它 —— 它一调，工作流立刻开跑（真模型、真改代码）。\n' +
+            '**什么时候用**：人跟你把一件事讨论清楚、你给人看过「要满足什么 + 怎么拆」，' +
+            '人明确说「就按这个开始，用 <模板> 跑」之后，用一次。讨论阶段不要调它 —— 它一调就真开工。\n' +
             '\n' +
-            '**三个必填参数**：\n' +
-            '  · title：短标题，≤20 字，工作流列表里就靠它认人（例：「工作流页显示进度」）。\n' +
-            '  · summary：这次运行的总目标，一两句（要做什么、怎么算做完）。每一步的 bot 看到的就是它，评审也对照它。\n' +
-            '  · templateId：**人拍板的模板 id**（在同一句里点明，例：「用 dev-review 跑」）。' +
-            '人没指定就先问人，不要自己猜 —— 工作流的模板决定跑几个节点、谁来做，选错了整批都白跑。\n' +
-            '  · units：工作单元（2~4 个为宜，最多 8 个），每个是 { title, instruction }。\n' +
+            '**四个参数**：\n' +
+            '  · title：短标题，≤20 字，工作流列表里靠它认人（例：「工作流页显示进度」）。\n' +
+            '  · templateId：**人拍板的模板 id**（例：dev-review）。人没指定就先问，不要自己猜。\n' +
+            '  · objective：这批的目的，一句话（要达成什么）。\n' +
+            '  · requirements：需求清单（1~6 条），每条 { title（满足什么）, accept（怎么算满足） }。\n' +
+            '    **验收条件必须能由一个工作项独立满足** —— 一条需求做不完就拆成两条，' +
+            '不要让两个工作项分担一条需求（人要能一条一条地验收）。\n' +
+            '  · items：工作项（2~6 个），每条 { title, instruction, covers: [需求 id] }。\n' +
+            '    需求 id 由工具按顺序给（r1、r2…），covers 就填这些。默认一条需求一个工作项；' +
+            '几条小需求挤在同一个改动里时，一个工作项可以 covers 多条。\n' +
             '\n' +
-            '**units 不是需求的镜像**：需求是「人希望做到什么」（可能一次给多条、也可能分几次给），' +
-            '工作单元是「这一次批给执行者的实现批次」。两者不是一一对应：\n' +
-            '  · 一个大需求 → 拆成几个可独立验收的单元（分批做）；\n' +
-            '  · 几个小需求 → 也可以合进一个单元（同处一块、一起评审更省）；\n' +
-            '  · 还没谈定的需求 → 不进入任何单元，留在对话里下次再说。\n' +
-            '每个单元的 instruction 写清「它推进什么、怎么算做完」，评审才有依据。\n' +
+            '**每条需求都必须至少被一个工作项覆盖**（不想做的那条标 dropped 或去掉）。\n' +
             '\n' +
             '调用成功后你会拿到 runId 与链接 —— 在正文里把 `/workflow/<runId>` 给人。',
         inputSchema: z.object({
-            title: z
-                .string()
-                .min(1)
-                .max(20)
-                .describe('短标题（≤20 字），工作流列表里靠它认人，例：工作流页显示进度'),
-            summary: z
-                .string()
-                .min(1)
-                .describe('这次运行的总目标（一两句：要做什么、怎么算做完）。会写进每一步的提示词'),
-            units: z
+            title: z.string().min(1).max(20).describe('短标题（≤20 字），工作流列表里靠它认人'),
+            templateId: z.string().min(1).describe('人拍板的模板 id（例：dev-review）；人没指定就先问'),
+            objective: z.string().min(1).describe('这批的目的，一句话（要达成什么）'),
+            requirements: z
                 .array(
                     z.object({
-                        title: z.string().min(1).describe('一句话标题（人一眼看懂这件事是什么）'),
-                        instruction: z
-                            .string()
-                            .min(1)
-                            .describe('这个单元要做什么（会进入该单元的每一步提示词）；说清范围与完成标志'),
+                        title: z.string().min(1).describe('满足什么（一句话）'),
+                        accept: z.string().min(1).describe('怎么算满足（验收条件）；要能由一个工作项独立满足'),
+                    }),
+                )
+                .min(1)
+                .max(6)
+                .describe('需求清单（默认一条需求一个工作项）'),
+            items: z
+                .array(
+                    z.object({
+                        title: z.string().min(1).describe('工作项标题（怎么做的那一步）'),
+                        instruction: z.string().min(1).describe('这一步具体做什么、怎么算做完'),
+                        covers: z.array(z.string().min(1)).min(1).describe('服务哪几条需求（r1、r2…）'),
                     }),
                 )
                 .min(1)
                 .max(8)
-                .describe('拆出的工作单元（2~4 个为宜；每个都能独立验收）'),
-            templateId: z
-                .string()
-                .min(1)
-                .describe('人拍板的模板 id（例：dev-review）。人没指定就先问人，不要自己猜'),
+                .describe('实现分解：每个工作项走完模板的所有节点'),
         }),
         execute: async (input) => {
-            const units = input.units.map((unit) => ({
-                title: unit.title.trim(),
-                instruction: unit.instruction.trim(),
-            }));
-            if (units.some((unit) => unit.title === '' || unit.instruction === '')) {
-                throw new Error('每个单元的 title 与 instruction 都不能为空');
-            }
-            // 模板先校验：错 id 直接报错并列出可用的，不把它交给 500 行外的 start 去炸
+            // 模板先校验：错 id 直接报错并列出可用的
             const available = host.templates().map((template) => template.id);
             if (!available.includes(input.templateId)) {
                 throw new Error(
                     `没有这个工作流模板：${input.templateId}（可用的：${available.join(' / ')}）—— 模板要人指定`,
                 );
             }
-            const summary = input.summary.trim();
-            if (summary === '') throw new Error('summary（总目标）不能为空 —— 写清这件事要做成什么');
             const title = input.title.trim();
+            const objective = input.objective.trim();
             if (title === '') throw new Error('title（短标题）不能为空');
-            const started = await host.start({ title, summary, units, templateId: input.templateId });
+            if (objective === '') throw new Error('objective（目的）不能为空');
+
+            // 需求 id 由工具给，模型不编
+            const requirements = input.requirements.map((need, index) => ({
+                id: `r${String(index + 1)}`,
+                title: need.title.trim(),
+                accept: need.accept.trim(),
+            }));
+            if (requirements.some((need) => need.title === '' || need.accept === '')) {
+                throw new Error('每条需求的 title 与 accept 都不能为空');
+            }
+            const needIds = new Set(requirements.map((need) => need.id));
+
+            const items = input.items.map((item) => {
+                const covers = [...new Set(item.covers.map((id) => id.trim()))];
+                const bad = covers.filter((id) => !needIds.has(id));
+                if (bad.length > 0) {
+                    throw new Error(
+                        `工作项「${item.title}」covers 了不存在的需求：${bad.join(' / ')}（需求只有 ${[...needIds].join(' / ')}）`,
+                    );
+                }
+                if (covers.length === 0) throw new Error(`工作项「${item.title}」没有 covers（它服务哪条需求？）`);
+                return { title: item.title.trim(), instruction: item.instruction.trim(), covers };
+            });
+            if (items.some((item) => item.title === '' || item.instruction === '')) {
+                throw new Error('每个工作项的 title 与 instruction 都不能为空');
+            }
+
+            // 每条需求都要有人做（不想做的就在 requirements 里去掉，并说明为什么）
+            const covered = new Set(items.flatMap((item) => [...item.covers]));
+            const orphan = requirements.filter((need) => !covered.has(need.id));
+            if (orphan.length > 0) {
+                throw new Error(
+                    `这些需求没有任何工作项覆盖：${orphan.map((need) => `${need.id} ${need.title}`).join('；')} —— ` +
+                        '补上工作项，或把它们从需求清单里去掉（不做的需求不该写进边界）',
+                );
+            }
+
+            const started = await host.start({ title, templateId: input.templateId, objective, requirements, items });
             return {
                 ok: true,
                 runId: started.runId,
                 link: `/workflow/${started.runId}`,
-                units: units.length,
+                units: items.length,
                 note: '工作流已开跑。把这行链接给人：/workflow/' + started.runId,
             };
         },

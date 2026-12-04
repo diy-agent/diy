@@ -48,6 +48,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
     'workflow': '54045aacdefec553', /* 039-workflow.ts */
     'workflow-abilities': '9d1cc6c1122de73d', /* 042-workflow-abilities.ts */
+    'workflow-brief': '02ca2198527842b3', /* 048-workflow-brief.ts */
     'workflow-speech': '51461ec20dd586a0', /* 041-workflow-speech.ts */
     'workflow-status-words': '4b882b6c797d4cc2', /* 044-workflow-status-words.ts */
     'workflow-title': 'e55346d563821657', /* 047-workflow-title.ts */

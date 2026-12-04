@@ -401,9 +401,11 @@ function actorOf(spec: Room): RoomActor {
                 const started = await workflowOf().start({
                     taskId: input.taskId,
                     title: input.title,
-                    speech: input.summary,
-                    units: input.units,
                     templateId: input.templateId,
+                    // speech 存目的（人话），brief 存结构化需求边界
+                    speech: input.objective,
+                    brief: { objective: input.objective, requirements: input.requirements },
+                    units: input.items,
                     originRoomId: input.roomId,
                 });
                 return { runId: started.runId, roomId: started.roomId };

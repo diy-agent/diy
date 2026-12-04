@@ -9,7 +9,7 @@
 // 与新模型统一成「工作项 × 节点」二维表之后没有存在意义了。
 
 import type { Store } from './db';
-import { ensureStepBots, type GoalFacts, type WorkItem } from './workflow';
+import { ensureStepBots, type GoalFacts, type WorkItem, type WorkflowBrief } from './workflow';
 
 /**
  * 从账本读目标与它下面的需求（拼提示词用）。
@@ -48,7 +48,14 @@ function newRunId(): string {
 /**
  * 一个工作项的草稿：字符串 = 「标题即指令」；对象 = 标题与指令分开给（bot 的 `start_workflow` 用这个）。
  */
-export type WorkItemDraft = string | { readonly title: string; readonly instruction: string };
+export type WorkItemDraft =
+    | string
+    | {
+          readonly title: string;
+          readonly instruction: string;
+          /** 服务哪几条需求（`brief.requirements[].id`） */
+          readonly covers?: readonly string[];
+      };
 
 /** 把启动输入拆成工作项：显式 units 优先；否则按**换行**拆 speech（多行 = 多个工作项）。 */
 export function itemsOf(input: {
@@ -59,12 +66,17 @@ export function itemsOf(input: {
         input.units !== undefined && input.units.length > 0 ? [...input.units] : (input.speech ?? '').split(/\r?\n/);
     const drafts = raw
         .map((item) => (typeof item === 'string' ? { title: item, instruction: item } : item))
-        .map((item) => ({ title: item.title.trim(), instruction: item.instruction.trim() }))
+        .map((item) => ({
+            title: item.title.trim(),
+            instruction: item.instruction.trim(),
+            covers: (item.covers ?? []).map((id) => id.trim()).filter((id) => id !== ''),
+        }))
         .filter((item) => item.title !== '' && item.instruction !== '');
     return drafts.map((item, index) => ({
         id: `w${String(index + 1)}`,
         title: item.title.length > 60 ? `${item.title.slice(0, 60)}…` : item.title,
         instruction: item.instruction,
+        ...(item.covers.length === 0 ? {} : { covers: item.covers }),
     }));
 }
 
@@ -86,6 +98,8 @@ export function startRun(
         speech?: string | null;
         /** 显式给的工作项（字符串 = 标题即指令；对象 = 标题/指令分开）；优先于 speech 拆行 */
         units?: readonly WorkItemDraft[];
+        /** 需求边界（目的 + 需求清单）；不传 = 老式 run（只有 speech） */
+        brief?: WorkflowBrief | null;
         templateId: string;
         roomId: string;
     },
@@ -102,6 +116,7 @@ export function startRun(
         id: runId,
         taskId: input.taskId,
         ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.brief === undefined || input.brief === null ? {} : { brief: input.brief }),
         goalId: input.goalId ?? null,
         speech: input.speech ?? null,
         templateId: template.id,

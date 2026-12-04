@@ -48,6 +48,33 @@ export const WORKFLOW_STATUSES = ['running', 'paused', 'blocked', 'completed', '
 export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
 
 /**
+ * 一条需求（2026-12-04 需求批次模型）：**这次运行要满足的一件事**。
+ *
+ * 审（bot 的 review 节点）与验（人对需求清单）看的都是它 —— 工作项只是实现它的零件。
+ * `accept` = 验收条件，评审和验收都对照这一句。
+ */
+export interface Requirement {
+    readonly id: string;
+    /** 满足什么（一句话） */
+    readonly title: string;
+    /** 怎么算满足（验收条件） */
+    readonly accept: string;
+    /**
+     * 人显式放弃这条需求（2026-12-04）。丢弃 ≠ 删除：留在清单里、覆盖它的工作项跟着 dropped，
+     * 记录还在 —— 这样「这条为什么没做」以后查得到，而不是让对应关系悄悄漂移。
+     */
+    readonly dropped?: boolean;
+}
+
+/** 一次运行的需求边界：目的 + 需求清单（启动时定死；要改 = 另起一次 run） */
+export interface WorkflowBrief {
+    /** 目的：一句话说清这批要达成什么 */
+    readonly objective: string;
+    /** 需求清单（至少 1 条；启动时校验每条都有工作项覆盖） */
+    readonly requirements: readonly Requirement[];
+}
+
+/**
  * 一个工作项（2026-12-04 简化后：**平铺，不再是一棵树**）。
  *
  * 拆合逻辑去掉之后，工作项就是「启动时手给的那几条」—— 每条走完模板的所有节点，
@@ -60,6 +87,11 @@ export interface WorkItem {
     readonly title: string;
     /** 给这一步 bot 的指令（与模板步骤的 instruction 同性质） */
     readonly instruction: string;
+    /**
+     * 这个工作项服务哪几条需求（`brief.requirements[].id`；2026-12-04 需求批次模型）。
+     * 空数组 = 纯执行分解（老数据 / 没声明需求来源）。
+     */
+    readonly covers?: readonly string[];
     /**
      * 人裁决「这一项不要了」：卡住后可以选择丢弃它继续做其余的。
      * 丢弃 ≠ 删除：它仍在列表里（记录、清理依据都还在），只是调度跳过它。
@@ -122,6 +154,8 @@ export interface WorkflowRun {
     goalId: string | null;
     /** 启动时人写的那段需求原文（`/workflow/<模板> <这段话>`）；null = 老 run / 从目标启动 */
     speech: string | null;
+    /** 需求边界（目的 + 需求清单，2026-12-04 需求批次模型）；null = 老 run */
+    brief: WorkflowBrief | null;
     templateId: string;
     /** 启动那一刻的步骤（快照）：改模板不动它 */
     steps: WorkflowStep[];
@@ -215,6 +249,7 @@ function toRun(row: Record<string, unknown>): WorkflowRun {
                   : '',
         goalId: typeof row['goal_id'] === 'string' && row['goal_id'] !== '' ? row['goal_id'] : null,
         speech: typeof row['speech'] === 'string' && row['speech'] !== '' ? row['speech'] : null,
+        brief: parseBrief(row['brief']),
         templateId: String(row['template_id']),
         steps: parseSteps(JSON.parse(String(row['template_snapshot']))),
         stepBots: bots,
@@ -241,6 +276,31 @@ function parseItems(raw: unknown): WorkItem[] {
     }
 }
 
+/** `brief` 列 → WorkflowBrief（坏 JSON / 空值都当「没有」） */
+function parseBrief(raw: unknown): WorkflowBrief | null {
+    if (typeof raw !== 'string' || raw === '') return null;
+    try {
+        const data = JSON.parse(raw) as { objective?: unknown; requirements?: unknown };
+        const objective = typeof data.objective === 'string' ? data.objective.trim() : '';
+        if (!Array.isArray(data.requirements)) return null;
+        const requirements: Requirement[] = [];
+        for (const item of data.requirements) {
+            if (typeof item !== 'object' || item === null) continue;
+            const row = item as { id?: unknown; title?: unknown; accept?: unknown; dropped?: unknown };
+            if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.accept !== 'string') continue;
+            requirements.push({
+                id: row.id,
+                title: row.title,
+                accept: row.accept,
+                ...(row.dropped === true ? { dropped: true } : {}),
+            });
+        }
+        return requirements.length === 0 ? null : { objective, requirements };
+    } catch {
+        return null;
+    }
+}
+
 function toItems(raw: unknown): WorkItem[] {
     if (!Array.isArray(raw)) return [];
     const out: WorkItem[] = [];
@@ -251,6 +311,7 @@ function toItems(raw: unknown): WorkItem[] {
             title?: unknown;
             instruction?: unknown;
             dropped?: unknown;
+            covers?: unknown;
             /** 老数据（拆合时代）的 children：平铺时把子项提上来，父项只是一个分组名 */
             children?: unknown;
         };
@@ -261,6 +322,9 @@ function toItems(raw: unknown): WorkItem[] {
             id: row.id,
             title: row.title,
             instruction: row.instruction,
+            ...(Array.isArray(row.covers)
+                ? { covers: row.covers.filter((id): id is string => typeof id === 'string' && id !== '') }
+                : {}),
             ...(row.dropped === true ? { dropped: true } : {}),
         });
         // 兼容：老 run 的 children 直接提为同级（父项本身不执行，只保留它的标题作记录）
@@ -366,6 +430,8 @@ export function saveRun(
         taskId: string;
         /** 短标题（列表展示）；不传 = 从 speech 截 20 字 */
         title?: string;
+        /** 需求边界（目的 + 需求清单）；不传 = 保留原值（老 run 为 null） */
+        brief?: WorkflowBrief | null;
         goalId?: string | null;
         speech?: string | null;
         templateId: string;
@@ -391,10 +457,11 @@ export function saveRun(
     }
     db.prepare(
         'INSERT INTO workflow_runs ' +
-            '(id, task_id, title, goal_id, speech, template_id, template_snapshot, step_bots, cursor, round, status, room_id, work_set, started_at, updated_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+            '(id, task_id, title, goal_id, speech, brief, template_id, template_snapshot, step_bots, cursor, round, status, room_id, work_set, started_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
             'ON CONFLICT(id) DO UPDATE SET cursor = excluded.cursor, round = excluded.round, status = excluded.status, ' +
             'room_id = excluded.room_id, step_bots = excluded.step_bots, ' +
+            'brief = COALESCE(excluded.brief, workflow_runs.brief), ' +
             'work_set = COALESCE(excluded.work_set, workflow_runs.work_set), updated_at = excluded.updated_at',
     ).run(
         input.id,
@@ -402,6 +469,7 @@ export function saveRun(
         (input.title ?? (input.speech ?? '').trim().slice(0, 20)).trim(),
         input.goalId ?? null,
         input.speech ?? null,
+        input.brief === undefined || input.brief === null ? null : JSON.stringify(input.brief),
         input.templateId,
         JSON.stringify(steps),
         JSON.stringify(input.stepBots),

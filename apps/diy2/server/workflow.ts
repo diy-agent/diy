@@ -27,6 +27,27 @@ import {
 } from '@diy-agent/entity-runtime';
 import { snapshotOf } from './workflow-state';
 
+/** 需求边界规范化：id/title/accept 必填非空、id 唯一（结构化启动的第一道闸） */
+function normalizeBrief(input: {
+    readonly objective: string;
+    readonly requirements: readonly { readonly id: string; readonly title: string; readonly accept: string }[];
+}): { objective: string; requirements: { id: string; title: string; accept: string }[] } {
+    const objective = input.objective.trim();
+    if (objective === '') throw new Error('需求边界缺「目的」（objective）');
+    const seen = new Set<string>();
+    const requirements = input.requirements.map((need) => {
+        const id = need.id.trim();
+        const title = need.title.trim();
+        const accept = need.accept.trim();
+        if (id === '' || title === '' || accept === '') throw new Error('每条需求都要有 id / title / accept（验收条件）');
+        if (seen.has(id)) throw new Error(`需求 id 重复：${id}`);
+        seen.add(id);
+        return { id, title, accept };
+    });
+    if (requirements.length === 0) throw new Error('需求边界至少要有 1 条需求');
+    return { objective, requirements };
+}
+
 /** buildUnitPrompt 需要的最小 store 面（goalFactsOf 只读 task/units） */
 type WorkflowDepsStore = Parameters<typeof goalFactsOf>[0];
 
@@ -161,6 +182,11 @@ export interface StartWorkflowInput {
     readonly units?: readonly (string | { readonly title: string; readonly instruction: string })[];
     /** 短标题（工作流列表展示用）；不传 = 从 speech 第一行截 20 字 */
     readonly title?: string;
+    /**
+     * 需求边界（目的 + 需求清单，2026-12-04 需求批次模型）。
+     * 给了它就是「结构化启动」：每条需求必须有工作项 covers，否则直接拒。
+     */
+    readonly brief?: { readonly objective: string; readonly requirements: readonly { readonly id: string; readonly title: string; readonly accept: string }[] };
     readonly templateId?: string;
     /**
      * 发起房间（任务的 room）：启动成功后往这里发一张系统卡（提示进入工作流 + 导航地址）。
@@ -422,6 +448,24 @@ export function workflowHost(deps: WorkflowHostDeps) {
             if (items.length === 0) {
                 throw new Error('工作流需要一个输入：一段描述（多行 = 多个工作项），或工作项列表');
             }
+            // 需求边界（可选）：结构化启动时校验每条需求都有工作项覆盖、covers 不引用不存在的 id
+            const brief = input.brief === undefined ? null : normalizeBrief(input.brief);
+            if (brief !== null) {
+                const needIds = new Set(brief.requirements.map((need) => need.id));
+                const covered = new Set<string>();
+                for (const item of items) {
+                    for (const needId of item.covers ?? []) {
+                        if (!needIds.has(needId)) {
+                            throw new Error(`工作项 ${item.id} covers 了不存在的需求：${needId}（需求只有 ${[...needIds].join(' / ')}）`);
+                        }
+                        covered.add(needId);
+                    }
+                }
+                const orphan = brief.requirements.filter((need) => !covered.has(need.id)).map((need) => `${need.id} ${need.title}`);
+                if (orphan.length > 0) {
+                    throw new Error(`这些需求没有任何工作项覆盖：${orphan.join('；')} —— 补上工作项、或把它们标成 dropped`);
+                }
+            }
             const templateId = input.templateId ?? 'dev-review';
             const template = store.workflowTemplateOf(templateId);
             if (template === undefined) throw new Error(`工作流模板不存在：${templateId}`);
@@ -431,17 +475,17 @@ export function workflowHost(deps: WorkflowHostDeps) {
 
             // 复用判据 = **同一模板 + 同一组工作项**（同 input 重复点才复用）。
             // 按「input 即工作项」的口径，不同 input 必须是不同的一次运行。
-            const signature = items.map((item) => item.instruction).join('\n');
+            const signature = `${items.map((item) => item.instruction).join('\n')}\u0000${brief === null ? '' : JSON.stringify(brief)}`;
             const running = store
                 .listWorkflowRuns(input.taskId)
                 .find(
                     (run) =>
                         run.templateId === templateId &&
                         (run.status === 'running' || run.status === 'paused') &&
-                        run.items
+                        `${run.items
                             .filter((item) => item.dropped !== true)
                             .map((item) => item.instruction)
-                            .join('\n') === signature,
+                            .join('\n')}\u0000${run.brief === null ? '' : JSON.stringify(run.brief)}` === signature,
                 );
             if (running !== undefined && running.roomId !== null) {
                 const stepId = running.cursor ?? '';
@@ -460,6 +504,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const started = startRun(store, {
                 taskId: input.taskId,
                 title: runTitle,
+                ...(brief === null ? {} : { brief }),
                 goalId,
                 speech,
                 ...(input.units === undefined ? {} : { units: input.units }),
