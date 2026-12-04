@@ -17,7 +17,15 @@ import { ReactFlow, Background, NodeToolbar, Position, type Node, type NodeProps
 import '@xyflow/react/dist/style.css';
 import * as React from 'react';
 
-import { ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
+import {
+    ModelChip,
+    ShadcnSurface,
+    contextWindowLabel,
+    diy2,
+    useAddress,
+    useBots,
+    useProviders,
+} from '@diy-agent/entity-chat';
 import { Badge } from '@diy-agent/ui-shadcn';
 
 import { progressLabel, progressOf } from './workflowProgress';
@@ -810,28 +818,74 @@ function StepRunDrawer({
     );
 }
 
-/** 工作流配置抽屉：本次实例**快照**用的模板（改模板不影响已跑的实例） */
+/**
+ * 工作流配置抽屉：本次实例**快照**用的模板（改模板不影响已跑的实例）。
+ *
+ * 2026-12-04 用户：工作流是多 bot，参数要**每个 bot 单独列**（模型 / 上下文窗口 / 花费），
+ * 不能像单 bot 的任务房那样都塞进输入框底栏。头像与模型 chip 复用会话面那份；
+ * 改模型的入口留给下一步（这里的 chip 是只读的）。
+ */
 function ConfigDrawer({ data }: { data: WorkflowStatus }): React.JSX.Element {
+    const bots = useBots();
+    const providers = useProviders();
+    const costs = useBotCosts();
     return (
         <aside className="flex w-80 shrink-0 flex-col overflow-auto rounded-lg border border-border bg-card">
             <div className="flex items-center gap-2 border-b border-border px-3 py-2">
                 <span className="text-xs font-semibold">工作流配置</span>
-                <span className="font-mono text-[11px] text-muted-foreground">{data.templateId}</span>
+                <span className="font-mono text-xs text-muted-foreground">{data.templateId}</span>
             </div>
             <div className="space-y-2 p-3">
-                {data.stepDefs.map((step) => (
-                    <div key={step.id} className="rounded-md border border-border bg-background/40 p-2">
-                        <div className="flex items-center gap-1.5 text-xs">
-                            <span className="font-mono font-semibold">{step.id}</span>
-                            <span className="rounded-full border border-sky-500/40 px-1.5 text-[10px] text-sky-500">
-                                {abilityLabelOf(step.abilities)}
-                            </span>
-
+                {data.stepDefs.map((step) => {
+                    const botId = data.stepBots[step.id] ?? '';
+                    const bot = bots[botId];
+                    const modelKey = bot?.modelKey ?? '';
+                    const cost = costs.get(botId);
+                    return (
+                        <div key={step.id} className="rounded-md border border-border bg-background/40 p-2">
+                            <div className="flex items-center gap-1.5 text-xs">
+                                <span className="font-mono font-semibold">{step.id}</span>
+                                <span className="rounded-full border border-sky-500/40 px-1.5 text-xs text-sky-500">
+                                    {abilityLabelOf(step.abilities)}
+                                </span>
+                            </div>
+                            {/* 这个步骤的 bot 参数：模型 / 上下文窗口 / 已花 */}
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <ModelChip value={modelKey} readonly />
+                                <span className="text-xs text-muted-foreground">
+                                    {modelKey === '' ? '默认模型' : contextWindowLabel(providers, modelKey)}
+                                </span>
+                                {cost !== undefined && (
+                                    <span className="ml-auto text-xs text-muted-foreground">${cost.toFixed(4)}</span>
+                                )}
+                            </div>
+                            <div className="mt-1 text-xs leading-relaxed text-muted-foreground">{step.instruction}</div>
                         </div>
-                        <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{step.instruction}</div>
-                    </div>
-                ))}
+                    );
+                })}
             </div>
         </aside>
     );
+}
+
+/** 每个 bot 的累计花费（usage.summary 按 bot 聚合；bot id 是实例级的，天然对齐到这一次 run） */
+function useBotCosts(): Map<string, number> {
+    const [costs, setCosts] = React.useState<Map<string, number>>(new Map());
+    React.useEffect(() => {
+        let alive = true;
+        void diy2.usage
+            .summary({ groupBy: 'bot' })
+            .then((summary) => {
+                if (!alive) return;
+                const map = new Map<string, number>();
+                const buckets = (summary as { buckets?: { key: string; cost: number }[] }).buckets ?? [];
+                for (const bucket of buckets) map.set(bucket.key, bucket.cost);
+                setCosts(map);
+            })
+            .catch(() => undefined);
+        return () => {
+            alive = false;
+        };
+    }, []);
+    return costs;
 }

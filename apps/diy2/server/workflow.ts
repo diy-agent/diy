@@ -1325,6 +1325,8 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 // 需求边界（目的 + 需求清单）—— 需求批次的主视图直接渲染它
                 brief: run.brief,
                 title: run.title,
+                // 步骤 → bot id（配置抽屉里给每个 bot 单列模型 / 上下文 / 花费）
+                stepBots: run.stepBots,
                 // 配置抽屉：步骤定义（instruction / abilities）—— 快照，改模板不影响本次运行
                 stepDefs: run.steps,
                 templateId: run.templateId,

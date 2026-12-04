@@ -52,7 +52,9 @@ export { ModelPicker } from './components/ModelPicker';
 export { ModelSelectPanel, ModelSelectButton } from './components/ModelSelectPanel';
 // 推理强度：档位来自模型（models.dev reasoning_options），缺省占位符对齐 dsh
 export { EffortButtons, useEffortOptions } from './components/EffortButtons';
-export { modelLabel, modelOfKey } from './models';
+// 模型窗口 / 收图这两件「参数事实」也放出来：宿主（工作流配置抽屉）要按 bot 列参数，
+// 不该自己再写一份 catalog 读法。
+export { acceptsImages, contextWindowLabel, modelLabel, modelOfKey } from './models';
 export { Sidebar } from './components/Sidebar';
 // 对话区那一条的两样（表面切换 / 房间菜单）：宿主可以把它们摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。

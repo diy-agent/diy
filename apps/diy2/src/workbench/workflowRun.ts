@@ -20,6 +20,8 @@ export interface WorkflowStatus {
     readonly steps: readonly string[];
     /** 短标题（列表 / 标题栏用） */
     readonly title: string;
+    /** 步骤 → bot id（配置抽屉：每个 bot 单列参数） */
+    readonly stepBots: Record<string, string>;
     /** 需求边界（目的 + 需求清单）；老 run 为 null */
     readonly brief: {
         readonly objective: string;
