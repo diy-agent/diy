@@ -29,6 +29,7 @@ import {
 import { Badge } from '@diy-agent/ui-shadcn';
 
 import { progressLabel, progressOf } from './workflowProgress';
+import { WorkflowBotsBar, useBotCosts } from './WorkflowBotsBar';
 import {
     acceptNeed,
     act,
@@ -727,6 +728,8 @@ export function WorkflowChatView(): React.JSX.Element {
      */
     return (
         <div className="wb-chat flex flex-col">
+            {/* 多 bot：每个 bot 的模型 / 花费在这里，不挤进单 bot 的底栏（2026-12-04） */}
+            {snap.data !== null && <WorkflowBotsBar stepBots={snap.data.stepBots} />}
             <ShadcnSurface targetId={roomId} />
         </div>
     );
@@ -866,26 +869,4 @@ function ConfigDrawer({ data }: { data: WorkflowStatus }): React.JSX.Element {
             </div>
         </aside>
     );
-}
-
-/** 每个 bot 的累计花费（usage.summary 按 bot 聚合；bot id 是实例级的，天然对齐到这一次 run） */
-function useBotCosts(): Map<string, number> {
-    const [costs, setCosts] = React.useState<Map<string, number>>(new Map());
-    React.useEffect(() => {
-        let alive = true;
-        void diy2.usage
-            .summary({ groupBy: 'bot' })
-            .then((summary) => {
-                if (!alive) return;
-                const map = new Map<string, number>();
-                const buckets = (summary as { buckets?: { key: string; cost: number }[] }).buckets ?? [];
-                for (const bucket of buckets) map.set(bucket.key, bucket.cost);
-                setCosts(map);
-            })
-            .catch(() => undefined);
-        return () => {
-            alive = false;
-        };
-    }, []);
-    return costs;
 }
