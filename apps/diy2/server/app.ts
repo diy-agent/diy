@@ -1448,25 +1448,36 @@ export async function createDiy2App(opts: {
                             }
                         }
                         const queued = actor.queuedByBot();
-                        for (const member of spec.members) {
-                            const role = roleOf(member.botId);
-                            const turn = turnOf(spec.id, member.botId);
-                            const ask = asking.get(member.botId);
+                        /*
+                         * 候选成员：普通房间用 `spec.members`；**工作流房间用 run 的 step_bots**
+                         * （2026-12-04 左栏 bot 列表暴露的问题）——老 run 的 room_members 可能还是
+                         * profile id / 缺步骤 bot（成员自愈只在 tick / 人发言时跑），
+                         * 而 step_bots 是真相，名字（dev / review）也直接在里面。
+                         */
+                        const run = spec.type === 'workflow' ? store.workflowRunByRoom(spec.id) : undefined;
+                        const candidates: { botId: string; stepName: string }[] =
+                            run === undefined
+                                ? spec.members.map((member) => ({ botId: member.botId, stepName: '' }))
+                                : Object.entries(run.stepBots).map(([step, botId]) => ({ botId, stepName: step }));
+                        for (const candidate of candidates) {
+                            const role = roleOf(candidate.botId);
+                            const turn = turnOf(spec.id, candidate.botId);
+                            const ask = asking.get(candidate.botId);
                             // 唯一派生点（`protocol/bot-state.ts`）：running > asking >
                             // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
                             // 这里一条 if 链、`rooms.list` 另一条，两边慢慢走散。
                             const state: BotState = botStateOf({
-                                running: running.has(member.botId),
+                                running: running.has(candidate.botId),
                                 asking: ask !== undefined,
                                 outcome: turn?.outcome,
                             });
-                            const waiting = queued.get(member.botId) ?? 0;
+                            const waiting = queued.get(candidate.botId) ?? 0;
                             rows.push({
                                 roomId: spec.id,
                                 roomTitle: roomTitleOf(spec),
                                 roomType: spec.type === 'project' ? 'project' : spec.type === 'workflow' ? 'workflow' : 'task',
-                                botId: member.botId,
-                                botName: role?.name ?? member.botId,
+                                botId: candidate.botId,
+                                botName: candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
                                 botColor: role?.color ?? '#8b8b8b',
                                 ...(typeof role?.modelKey !== 'string' || role.modelKey.trim() === ''
                                     ? {}
