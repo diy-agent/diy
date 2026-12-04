@@ -491,8 +491,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const latest = steps[steps.length - 1];
             if (latest !== undefined && latest.status === 'running') return; // 在跑就别推
             const next = run.stages[index + 1] ?? null;
-            // 历史由 moveTo 统一记一条（原先这里再记一次 → 一步两条 advance，2026-12-04 实测）
-            await moveTo(run, next?.id ?? null, 'advance', 'human');
+            /*
+             * 「结束」不是要人再点一次的阶段，而是**终态**（2026-12-04 用户：「状态机不对」）。
+             * 走到最后一段（end）就等于完成：人点「下一步」= 这次运行结束，不再多一步空转。
+             */
+            const isLast = next !== null && index + 1 === run.stages.length - 1;
+            await moveTo(run, isLast ? null : (next?.id ?? null), isLast ? 'complete' : 'advance', 'human');
         },
 
         async back(runId, stageId, reason) {
