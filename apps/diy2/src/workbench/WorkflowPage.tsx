@@ -31,8 +31,9 @@ import {
 import { Badge } from '@diy-agent/ui-shadcn';
 
 import { progressLabel, progressOf } from './workflowProgress';
+import { BotParamsCard } from './BotParamsCard';
 import { WorkflowNodesRail } from './WorkflowNodesRail';
-import { WorkflowBotsBar, useBotCosts } from './WorkflowBotsBar';
+import { useBotCosts } from './WorkflowBotsBar';
 import {
     acceptNeed,
     act,
@@ -778,9 +779,11 @@ function WorkflowChatBody({
         <div className="wb-chat flex">
             <WorkflowNodesRail data={data} onFocusRecord={focusRecord} />
             <div className="flex min-w-0 flex-1 flex-col">
-                {/* 多 bot：模型选择入口（左栏已有参数行，这里只留「改模型」） */}
-                <WorkflowBotsBar stepBots={data.stepBots} />
-                <ShadcnSurface targetId={roomId} locate={locate ?? undefined} />
+                <ShadcnSurface
+                    targetId={roomId}
+                    locate={locate ?? undefined}
+                    composerAbove={<BotParamsCard roomId={roomId} stepBots={data.stepBots} />}
+                />
             </div>
         </div>
     );

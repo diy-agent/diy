@@ -31,6 +31,20 @@ export function mentionNamesOf(text: string, candidates: readonly { name: string
     return out;
 }
 
+/** 同上，但返回 **bot id**（界面按 id 取模型 / 花费 / 上下文，名字只是显示用） */
+export function mentionIdsOf(
+    text: string,
+    candidates: readonly { id: string; name: string }[],
+): readonly string[] {
+    const byName = new Map(candidates.map((candidate) => [candidate.name, candidate.id] as const));
+    const out: string[] = [];
+    for (const name of mentionNamesOf(text, candidates)) {
+        const id = byName.get(name);
+        if (id !== undefined && !out.includes(id)) out.push(id);
+    }
+    return out;
+}
+
 /** 输入框内容变了：把解析出的 bot 名记下来（空数组 = 没有 @，回到主 bot） */
 export function setComposerMentions(roomId: string, names: readonly string[]): void {
     const previous = mentions.get(roomId) ?? EMPTY;

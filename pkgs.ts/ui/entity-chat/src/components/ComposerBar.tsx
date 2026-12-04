@@ -48,7 +48,7 @@ function CurrentBot({ room }: { room: Room }) {
     if (candidates.length === 0) return null;
     const main = candidates[0];
     if (main === undefined) return null;
-    const shown = mentioned.length === 0 ? [main] : candidates.filter((item) => mentioned.includes(item.name));
+    const shown = mentioned.length === 0 ? [main] : candidates.filter((item) => mentioned.includes(item.id));
     const list = shown.length === 0 ? [main] : shown;
 
     const face = (candidate: (typeof candidates)[number], index: number): React.JSX.Element => (

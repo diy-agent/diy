@@ -100,7 +100,7 @@ import { RoomStatusBar } from '../../components/RoomStatusBar';
 import { RetryButton } from '../../components/RetryButton';
 import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
-import { mentionNamesOf, setComposerMentions } from '../../composerMentions';
+import { mentionIdsOf, setComposerMentions } from '../../composerMentions';
 import { useMentionCandidates } from '../../mentions';
 import { actions, conversationOf, diy2, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
 import { addressOf } from '../../address';
@@ -870,12 +870,15 @@ function Composer({
     roomId,
     running,
     extras,
+    above,
 }: {
     conversation: ReturnType<typeof conversationOf>;
     roomId: string;
     running: boolean;
     /** 输入框底栏那一行（上下文 / 模型 / 作业）—— 壳层给，surface 只负责摆位置 */
     extras?: React.ReactNode;
+    /** 输入框**上方**的块（工作流的 bot 参数卡）—— 与待发附件同一区域，在这儿最近 */
+    above?: React.ReactNode;
 }) {
     const draft = useDraft(roomId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
@@ -885,7 +888,7 @@ function Composer({
     const candidates = useMentionCandidates(roomId);
     // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
     React.useEffect(() => {
-        setComposerMentions(roomId, mentionNamesOf(draft.text, candidates));
+        setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
     }, [draft.text, candidates, roomId]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
@@ -1073,6 +1076,7 @@ function Composer({
              * 之前是「手写圆角大框 + 里面再套一个 InputGroup + 外面再接一条 ComposerBar」，
              * 于是有两层边框，而工具条其实落在框外，看起来就还是个单行输入框。
              */}
+            {above}
             {/* 待发附件与提示：放在输入框**上方** —— 与「刚贴进来」的动作最近 */}
             <AttachmentsRow items={attachments.items} onRemove={attachments.remove} busy={attachments.busy} />
             {noVision && (
@@ -1415,10 +1419,13 @@ function PlusMenu({
 export function ShadcnSurface({
     targetId,
     composerExtras,
+    composerAbove,
     locate,
 }: {
     targetId: string;
     composerExtras?: React.ReactNode;
+    /** 输入框**上方**的块（工作流：bot 参数卡） */
+    composerAbove?: React.ReactNode;
     /** 外部定位：滚到某条消息并高亮（工作流左栏点工作卡 → 右栏对应轮次） */
     locate?: { itemId: string; seq: number } | undefined;
 }) {
@@ -1518,7 +1525,13 @@ export function ShadcnSurface({
             <div className="px-6">
                 <RoomStatusBar roomId={targetId} surfaceId="shadcn" />
             </div>
-            <Composer conversation={conversation} roomId={targetId} running={state.running} extras={composerExtras} />
+            <Composer
+                conversation={conversation}
+                roomId={targetId}
+                running={state.running}
+                extras={composerExtras}
+                above={composerAbove}
+            />
         </div>
     );
 

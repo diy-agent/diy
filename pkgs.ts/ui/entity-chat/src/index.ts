@@ -16,6 +16,7 @@ export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
 export { conversationOf, navigate, useStore } from './store';
+export { useComposerMentions } from './composerMentions';
 export { setUnitRefOpener, openUnitRef } from './unitRefNav';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
