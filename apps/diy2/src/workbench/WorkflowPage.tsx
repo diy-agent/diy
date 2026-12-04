@@ -18,6 +18,7 @@ import '@xyflow/react/dist/style.css';
 import * as React from 'react';
 
 import { ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
+import { Badge } from '@diy-agent/ui-shadcn';
 
 import {
     act,
@@ -448,6 +449,11 @@ export function WorkflowGraphView(): React.JSX.Element {
                         return `${short} · ${String(passed)}/${String(units.length)} 完成`;
                     })()}
                 </span>
+                {/* 工作项总数（2026-12-04）：直接数 run 的 `snapshot.units`，不新造接口。
+                    0 也照实显示 —— 不能靠「x/y 完成」反推（没单元时那行整句换掉了，数字就没了） */}
+                <Badge variant="outline" className="shrink-0 font-normal">
+                    工作项 {String(units.length)}
+                </Badge>
                 {/* 操作失败（停止/暂停/继续）以前只在「首次读取失败」时显示 —— 页面已有数据时
                     点按钮没反应且没提示（2026-12-03 用户报）。现在常驻在标题下面 */}
                 {snap.error !== '' && <span className="truncate text-destructive">{snap.error}</span>}

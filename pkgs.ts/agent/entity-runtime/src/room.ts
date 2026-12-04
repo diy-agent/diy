@@ -182,6 +182,8 @@ export interface RoomActorDeps {
     startWorkflow?: (input: {
         roomId: string;
         taskId: string;
+        /** 一句话总目标（作为这次运行的 speech：写进每一步提示词、也做房间标题） */
+        summary: string;
         units: readonly { title: string; instruction: string }[];
         templateId?: string;
     }) => Promise<{ runId: string; roomId: string }>;
@@ -1329,12 +1331,14 @@ export class RoomActor {
                                     : {
                                           startWorkflow: {
                                               start: (input: {
+                                                  summary: string;
                                                   units: readonly { title: string; instruction: string }[];
                                                   templateId?: string;
                                               }) =>
                                                   this.deps.startWorkflow!({
                                                       roomId: this.id,
                                                       taskId: this.id,
+                                                      summary: input.summary,
                                                       units: input.units,
                                                       ...(input.templateId === undefined
                                                           ? {}

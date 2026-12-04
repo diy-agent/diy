@@ -400,6 +400,7 @@ function actorOf(spec: Room): RoomActor {
             startWorkflow: async (input) => {
                 const started = await workflowOf().start({
                     taskId: input.taskId,
+                    speech: input.summary,
                     units: input.units,
                     ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
                     originRoomId: input.roomId,

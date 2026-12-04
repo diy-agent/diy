@@ -25,6 +25,8 @@ export interface WorkflowUnitDraft {
 export interface StartWorkflowHost {
     /** 起一次运行；返回 runId 与它的房间（正文里要给人链接） */
     readonly start: (input: {
+        /** 一句话总目标（会作为这次运行的「目标」写进每一步提示词，评审也对照它） */
+        readonly summary: string;
         readonly units: readonly WorkflowUnitDraft[];
         readonly templateId?: string;
     }) => Promise<{ readonly runId: string; readonly roomId: string }>;
@@ -40,6 +42,9 @@ export function startWorkflowTool(host: StartWorkflowHost) {
             '**什么时候用**：人跟你把一件事讨论清楚、你分析完该怎么做、准备真正动手时，用一次。' +
             '讨论阶段不要调它 —— 它一调，工作流立刻开跑（真模型、真改代码）。\n' +
             '\n' +
+            '**summary 是这次运行的目标**：用一两句话说清「这件事要做成什么、怎么算做完」。' +
+            '每一步的 bot 看到的就是它（评审也对照它），所以不要只写标题 —— 写清验收口径。\n' +
+            '\n' +
             '**怎么拆**：2~4 个为宜（最多 8 个）。每个单元一句话标题（title）+ 一句话指令（instruction，' +
             '说清这个单元具体做什么、怎么算做完）。单元之间尽量互不依赖，各自能独立验收。\n' +
             '\n' +
@@ -47,6 +52,10 @@ export function startWorkflowTool(host: StartWorkflowHost) {
             '\n' +
             '调用成功后你会拿到 runId 与链接 —— 在正文里把 `/workflow/<runId>` 给人，让他点进去看进度。',
         inputSchema: z.object({
+            summary: z
+                .string()
+                .min(1)
+                .describe('这次运行的总目标（一两句：要做什么、怎么算做完）。会写进每一步的提示词'),
             units: z
                 .array(
                     z.object({
@@ -82,7 +91,10 @@ export function startWorkflowTool(host: StartWorkflowHost) {
                     );
                 }
             }
+            const summary = input.summary.trim();
+            if (summary === '') throw new Error('summary（总目标）不能为空 —— 写清这件事要做成什么');
             const started = await host.start({
+                summary,
                 units,
                 ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
             });

@@ -41,6 +41,7 @@ describe('start_workflow', () => {
         const { host, calls } = makeHost();
         const tool = startWorkflowTool(host);
         const result = (await runTool(tool, {
+            summary: '  给工作流页加两个显示  ',
             units: [
                 { title: '  登录页  ', instruction: ' 实现登录页，支持手机号登录 ' },
                 { title: '登录后端', instruction: '实现 /login 接口与校验' },
@@ -48,6 +49,7 @@ describe('start_workflow', () => {
         })) as { ok: boolean; runId: string; link: string; units: number };
 
         expect(calls).toHaveLength(1);
+        expect(calls[0]?.summary).toBe('给工作流页加两个显示');
         expect(calls[0]?.units).toEqual([
             { title: '登录页', instruction: '实现登录页，支持手机号登录' },
             { title: '登录后端', instruction: '实现 /login 接口与校验' },
@@ -63,7 +65,7 @@ describe('start_workflow', () => {
         const { host, calls } = makeHost();
         const tool = startWorkflowTool(host);
         await expect(
-            runTool(tool, { units: [{ title: '甲', instruction: '做甲' }], templateId: 'nope' }),
+            runTool(tool, { summary: '做甲', units: [{ title: '甲', instruction: '做甲' }], templateId: 'nope' }),
         ).rejects.toThrow(/可用的：dev-review \/ other/);
         expect(calls).toHaveLength(0);
     });
@@ -71,14 +73,22 @@ describe('start_workflow', () => {
     it('标题或指令为空：报错，不启动', async () => {
         const { host, calls } = makeHost();
         const tool = startWorkflowTool(host);
-        await expect(runTool(tool, { units: [{ title: '  ', instruction: '做甲' }] })).rejects.toThrow(/不能为空/);
+        await expect(
+            runTool(tool, { summary: '做甲', units: [{ title: '  ', instruction: '做甲' }] }),
+        ).rejects.toThrow(/不能为空/);
+        await expect(runTool(tool, { summary: '  ', units: [{ title: '甲', instruction: '做甲' }] })).rejects.toThrow(
+            /总目标/,
+        );
         expect(calls).toHaveLength(0);
     });
 
     it('宿主返回的 runId 原样交给模型（正文里要给人链）', async () => {
         const { host } = makeHost({ start: async () => ({ runId: 'wf-abc', roomId: 'room-9' }) });
         const tool = startWorkflowTool(host);
-        const result = (await runTool(tool, { units: [{ title: '甲', instruction: '做甲' }] })) as {
+        const result = (await runTool(tool, {
+            summary: '做甲',
+            units: [{ title: '甲', instruction: '做甲' }],
+        })) as {
             link: string;
             note: string;
         };
