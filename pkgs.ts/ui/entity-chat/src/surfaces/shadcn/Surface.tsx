@@ -654,10 +654,13 @@ const MessageList = React.memo(function MessageList({
     entries,
     roomId,
     onStopBot,
+    locate,
 }: {
     entries: readonly TimelineEntry[];
     roomId: string;
     onStopBot?: (botId: string) => void;
+    /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
+    locate?: { itemId: string; seq: number } | undefined;
 }) {
     // **只有最后一条用户消息**是锚点。之前写的是「每条 user 都是」，126 条消息的会话里就有
     // 37 个锚点 —— 组件的锚点解析（取可见区内最后一个）在这种密度下会把初始位置定到最上面，
@@ -666,8 +669,14 @@ const MessageList = React.memo(function MessageList({
     // 每条 bot 条目「重发这一轮」要发的那句话（往前最近一条人话）。
     // 一次算全表：retryTextOf 是 O(n)，逐条算就是 O(n²)，长会话里会卡输入。
     // 跨房间跳转：到这边之后滚到来源那条（一次性；找不到就等渲染几帧再试）
+    /** 上一次执行过的外部 locate 序号（同一 seq 不重复滚） */
+    const lastLocateSeq = React.useRef(-1);
     React.useEffect(() => {
-        const itemId = takeLocate(roomId);
+        const pending = takeLocate(roomId);
+        const external =
+            locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
+        if (locate !== undefined) lastLocateSeq.current = locate.seq;
+        const itemId = pending ?? external;
         if (itemId === undefined) return;
         const attempt = (tryCount: number): void => {
             const key = entries.find((entry) => entry.itemIds?.includes(itemId))?.key;
@@ -688,7 +697,7 @@ const MessageList = React.memo(function MessageList({
             }, 1600);
         };
         attempt(0);
-    }, [roomId, entries]);
+    }, [roomId, entries, locate?.seq]);
 
     const retryTexts = React.useMemo(() => {
         const map = new Map<string, string>();
@@ -743,10 +752,13 @@ function ThreadViewport({
     entries,
     roomId,
     onStopBot,
+    locate,
 }: {
     entries: readonly TimelineEntry[];
     roomId: string;
     onStopBot?: (botId: string) => void;
+    /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
+    locate?: { itemId: string; seq: number } | undefined;
 }) {
     const scroller = useMessageScroller();
 
@@ -1395,7 +1407,16 @@ function PlusMenu({
  *     用开头那句「你在跑一个工作流的第 N/M 步」认出来并排除）。
  */
 
-export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; composerExtras?: React.ReactNode }) {
+export function ShadcnSurface({
+    targetId,
+    composerExtras,
+    locate,
+}: {
+    targetId: string;
+    composerExtras?: React.ReactNode;
+    /** 外部定位：滚到某条消息并高亮（工作流左栏点工作卡 → 右栏对应轮次） */
+    locate?: { itemId: string; seq: number } | undefined;
+}) {
     const shell = useStore();
     // 这个房间自己的排队数（`queued` / `delivering`）。聊天窗口是**事实的来源**：
     // 侧栏那颗沙漏、标题栏那颗 queued 胶囊都是它的投影 —— 所以这里也得有，
@@ -1470,7 +1491,7 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
              */}
             <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                 <MessageScroller className="relative min-h-0 flex-1">
-                    <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} />
+                    <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} locate={locate} />
                     {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
                     <MessageScrollerButton className="rounded-full" />
                 </MessageScroller>

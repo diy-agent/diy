@@ -21,6 +21,7 @@ import {
     ModelChip,
     ShadcnSurface,
     contextWindowLabel,
+    conversationOf,
     diy2,
     useAddress,
     useBotRows,
@@ -30,6 +31,7 @@ import {
 import { Badge } from '@diy-agent/ui-shadcn';
 
 import { progressLabel, progressOf } from './workflowProgress';
+import { WorkflowNodesRail } from './WorkflowNodesRail';
 import { WorkflowBotsBar, useBotCosts } from './WorkflowBotsBar';
 import {
     acceptNeed,
@@ -727,11 +729,50 @@ export function WorkflowChatView(): React.JSX.Element {
      * 表现就是「有滚动条，但鼠标/触控板滚不动」（2026-12-03 用户报）。
      * 任务页的对话用的是同一个类（见 pages.tsx 的 ChatBody），所以那条路一直正常。
      */
+    return <WorkflowChatBody data={snap.data} roomId={roomId} />;
+}
+
+/**
+ * 对话 view 的主体：**左栏节点栈 + 右栏 chat**（2026-12-04 设计 D）。
+ *
+ * 为什么左栏按节点：这个页面要回答「每条产线上排了哪些活、谁在做」——
+ * 那是「节点 × 工作项」，不是「bot」。
+ * 点小卡 = 滚到右栏那条工作项的当前轮次：消息带 `workflow.unitId / nodeId` 元信息，
+ * 所以能在 items 里反查到具体那条，不用猜「该滚到哪」。
+ */
+function WorkflowChatBody({
+    data,
+    roomId,
+}: {
+    data: WorkflowStatus;
+    roomId: string;
+}): React.JSX.Element {
+    const conversation = React.useMemo(() => conversationOf(roomId), [roomId]);
+    const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
+    const [locate, setLocate] = React.useState<{ itemId: string; seq: number } | null>(null);
+    const seq = React.useRef(0);
+
+    const focusUnit = React.useCallback(
+        (unitId: string, nodeId: string) => {
+            // 同一工作项同一步会被打回重跑：取**最新**那条（倒序找）
+            const hit = [...state.items]
+                .reverse()
+                .find((item) => item.workflow?.unitId === unitId && item.workflow?.nodeId === nodeId);
+            if (hit === undefined) return;
+            seq.current += 1;
+            setLocate({ itemId: hit.id, seq: seq.current });
+        },
+        [state.items],
+    );
+
     return (
-        <div className="wb-chat flex flex-col">
-            {/* 多 bot：每个 bot 的模型 / 花费在这里，不挤进单 bot 的底栏（2026-12-04） */}
-            {snap.data !== null && <WorkflowBotsBar stepBots={snap.data.stepBots} />}
-            <ShadcnSurface targetId={roomId} />
+        <div className="wb-chat flex">
+            <WorkflowNodesRail data={data} onFocus={focusUnit} />
+            <div className="flex min-w-0 flex-1 flex-col">
+                {/* 多 bot：模型选择入口（左栏已有参数行，这里只留「改模型」） */}
+                <WorkflowBotsBar stepBots={data.stepBots} />
+                <ShadcnSurface targetId={roomId} locate={locate ?? undefined} />
+            </div>
         </div>
     );
 }

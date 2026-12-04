@@ -15,7 +15,7 @@ export { roomTitle } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { navigate } from './store';
+export { conversationOf, navigate, useStore } from './store';
 export { setUnitRefOpener, openUnitRef } from './unitRefNav';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
@@ -54,7 +54,7 @@ export { ModelSelectPanel, ModelSelectButton } from './components/ModelSelectPan
 export { EffortButtons, useEffortOptions } from './components/EffortButtons';
 // 模型窗口 / 收图这两件「参数事实」也放出来：宿主（工作流配置抽屉）要按 bot 列参数，
 // 不该自己再写一份 catalog 读法。
-export { acceptsImages, contextWindowLabel, modelLabel, modelOfKey } from './models';
+export { acceptsImages, contextWindowLabel, contextWindowOf, modelLabel, modelOfKey } from './models';
 export { Sidebar } from './components/Sidebar';
 // 对话区那一条的两样（表面切换 / 房间菜单）：宿主可以把它们摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
