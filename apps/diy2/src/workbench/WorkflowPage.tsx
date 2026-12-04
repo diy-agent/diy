@@ -22,6 +22,7 @@ import { Badge } from '@diy-agent/ui-shadcn';
 
 import { progressLabel, progressOf } from './workflowProgress';
 import {
+    acceptNeed,
     act,
     approve as approveRun,
     getSnapshot,
@@ -132,6 +133,8 @@ function buildNodes(
             data: {
                 label: unit.id,
                 title: unit.title,
+                // 服务哪几条需求（需求批次模型：工作项只是零件，需求才是验收对象）
+                covers: data.items.find((item) => item.id === unit.id)?.covers ?? [],
                 state: unit.state,
                 verdict: unit.verdict,
                 ...(unit.failReason === undefined ? {} : { failReason: unit.failReason }),
@@ -188,6 +191,24 @@ function abilityLabelOf(abilities: Record<string, unknown> | undefined): string 
     return abilities['approval'] === true ? '审批' : '执行';
 }
 
+/** 需求状态 → 色点 / 文字（与工作项状态分开：需求是验收对象，工作项是零件） */
+const NEED_STYLE: Record<string, { dot: string; text: string; label: string }> = {
+    open: { dot: 'bg-muted-foreground/40', text: 'text-muted-foreground', label: '未开始' },
+    doing: { dot: 'bg-sky-500', text: 'text-sky-500', label: '在做' },
+    met: { dot: 'bg-emerald-500', text: 'text-emerald-600', label: '已满足' },
+    rejected: { dot: 'bg-destructive', text: 'text-destructive', label: '打回' },
+    dropped: { dot: 'bg-muted-foreground/30', text: 'text-muted-foreground', label: '已放弃' },
+};
+
+/** 工作项状态 → 短文字（需求行里显示「w1·完成」） */
+const STATE_TEXT: Record<string, string> = {
+    queued: '排队',
+    running: '在做',
+    completed: '完成',
+    failed: '失败',
+    cancelled: '终止',
+};
+
 const STATE_STYLE: Record<string, string> = {
     queued: 'border-border bg-muted/20 text-muted-foreground',
     running: 'border-sky-500/50 bg-sky-500/10 text-sky-500',
@@ -227,6 +248,11 @@ function ChipNode({ data }: NodeProps): React.JSX.Element {
         >
             <div className="flex items-center gap-1">
                 <span className="font-mono text-[11px] font-semibold">{label}</span>
+                {Array.isArray(data['covers']) && (data['covers'] as string[]).length > 0 && (
+                    <span className="shrink-0 rounded border border-border/60 px-1 font-mono text-[9px] opacity-70">
+                        {(data['covers'] as string[]).join(',')}
+                    </span>
+                )}
                 <span className="truncate text-[10px] opacity-80">{title}</span>
             </div>
             <div className="flex items-center gap-1">
@@ -297,6 +323,7 @@ function useRun(runId: string): RunSnapshot {
 /** 状态 → 文字 + 主题色。区域标题栏和图共用这一份，别在别处再写一套 */
 const STATUS_STYLE: Record<string, { text: string; tone: string }> = {
     running: { text: '运行中', tone: 'border-sky-500/40 bg-sky-500/10 text-sky-500' },
+    awaiting: { text: '待人验收', tone: 'border-amber-500/40 bg-amber-500/10 text-amber-600' },
     paused: { text: '已暂停', tone: 'border-amber-500/40 bg-amber-500/10 text-amber-500' },
     blocked: { text: '卡住（待裁决）', tone: 'border-destructive/40 bg-destructive/10 text-destructive' },
     completed: { text: '已完成', tone: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500' },
@@ -468,6 +495,67 @@ export function WorkflowGraphView(): React.JSX.Element {
                     点按钮没反应且没提示（2026-12-03 用户报）。现在常驻在标题下面 */}
                 {snap.error !== '' && <span className="truncate text-destructive">{snap.error}</span>}
             </div>
+
+            {/* 需求清单（需求批次主视图，2026-12-04）：人第一眼看「要满足什么、做到哪」 */}
+            {data.brief !== null && data.snapshot.requirements.length > 0 && (
+                <div className="shrink-0 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+                    <div className="mb-1 flex items-center gap-2">
+                        <span className="font-medium">
+                            需求清单（
+                            {String(data.snapshot.requirements.filter((need) => need.state === 'met').length)}/
+                            {String(data.snapshot.requirements.filter((need) => need.state !== 'dropped').length)}）
+                        </span>
+                        <span className="truncate text-muted-foreground">{data.brief.objective}</span>
+                    </div>
+                    <ul className="space-y-1">
+                        {data.snapshot.requirements.map((need) => {
+                            const style = NEED_STYLE[need.state] ?? NEED_STYLE['open'];
+                            const verdict = data.brief?.requirements.find((item) => item.id === need.id)?.verdict;
+                            return (
+                                <li key={need.id} className="flex flex-wrap items-center gap-1.5">
+                                    <span className={`size-1.5 shrink-0 rounded-full ${style.dot}`} />
+                                    <span className="font-mono text-[10px] text-muted-foreground">{need.id}</span>
+                                    <span className={need.state === 'dropped' ? 'line-through opacity-60' : ''}>
+                                        {need.title}
+                                    </span>
+                                    <span className="truncate text-[10px] text-muted-foreground">
+                                        验收：{need.accept}
+                                    </span>
+                                    {need.coveredBy.length > 0 && (
+                                        <span className="rounded border border-border/60 px-1 text-[9px] text-muted-foreground">
+                                            {need.coveredBy.map((entry) => `${entry.unitId}·${STATE_TEXT[entry.state] ?? entry.state}`).join(' / ')}
+                                        </span>
+                                    )}
+                                    <span className={`ml-auto text-[10px] ${style.text}`}>{style.label}</span>
+                                    {verdict !== undefined && (
+                                        <span className="text-[10px] text-muted-foreground">已{verdict === 'pass' ? '通过' : '打回'}</span>
+                                    )}
+                                    {data.status === 'awaiting' && need.state === 'met' && verdict === undefined && (
+                                        <span className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                disabled={snap.busy}
+                                                onClick={() => acceptNeed(runId, { needId: need.id, verdict: 'pass' })}
+                                                className="rounded border border-emerald-500/50 px-1.5 text-[10px] text-emerald-600 hover:bg-emerald-500/10 disabled:opacity-50"
+                                            >
+                                                通过
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={snap.busy}
+                                                onClick={() => acceptNeed(runId, { needId: need.id, verdict: 'reject' })}
+                                                className="rounded border border-destructive/50 px-1.5 text-[10px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                                            >
+                                                打回
+                                            </button>
+                                        </span>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </div>
+            )}
 
             {blockedUnits.length > 0 && (
                 <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs">

@@ -34,6 +34,7 @@ import {
     saveRun as saveWorkflowRunToDb,
     saveTemplate as saveWorkflowTemplateToDb,
     templateOf as workflowTemplateOfDb,
+    type WorkflowBrief,
     type WorkflowRun,
     type WorkflowRunStatus,
     type WorkflowStep,
@@ -507,6 +508,10 @@ export interface Store {
     saveWorkflowRun(input: {
         id: string;
         taskId: string;
+        /** 短标题（列表展示）；不传 = 从 speech 截 20 字 */
+        title?: string;
+        /** 需求边界（目的 + 需求清单）；不传 = 保留原值 */
+        brief?: WorkflowBrief | null;
         goalId?: string | null;
         speech?: string | null;
         templateId: string;

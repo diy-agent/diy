@@ -18,6 +18,19 @@ export interface WorkflowStatus {
     readonly cursor: string | null;
     readonly round: number;
     readonly steps: readonly string[];
+    /** 短标题（列表 / 标题栏用） */
+    readonly title: string;
+    /** 需求边界（目的 + 需求清单）；老 run 为 null */
+    readonly brief: {
+        readonly objective: string;
+        readonly requirements: readonly {
+            readonly id: string;
+            readonly title: string;
+            readonly accept: string;
+            readonly dropped?: boolean;
+            readonly verdict?: 'pass' | 'reject';
+        }[];
+    } | null;
     /** 步骤定义（配置抽屉用：instruction / abilities） */
     readonly stepDefs: readonly { id: string; instruction: string; abilities?: Record<string, unknown> }[];
     readonly templateId: string;
@@ -51,6 +64,8 @@ export interface WorkItemView {
     readonly id: string;
     readonly title: string;
     readonly instruction: string;
+    /** 服务哪几条需求（brief.requirements id） */
+    readonly covers?: readonly string[];
     readonly dropped?: boolean;
 }
 
@@ -148,6 +163,27 @@ export function approve(
         });
 }
 
+/** 人对着需求清单验收：逐条通过 / 打回（run 在 awaiting 时） */
+export function acceptNeed(
+    runId: string,
+    input: { needId: string; verdict: 'pass' | 'reject'; reason?: string },
+): void {
+    if (entryOf(runId).snapshot.busy) return;
+    emit(runId, { busy: true });
+    void diy2.workflow
+        .accept({ runId, results: [input] })
+        .then(() => {
+            emit(runId, { error: '' });
+            reload(runId);
+        })
+        .catch((reason: unknown) => {
+            emit(runId, { error: reason instanceof Error ? reason.message : String(reason) });
+        })
+        .finally(() => {
+            emit(runId, { busy: false });
+        });
+}
+
 /** 卡住的工作项：重试 / 丢弃（裁决按钮长在工件卡片上） */
 export function resolveBlocked(runId: string, unitId: string, action: 'retry' | 'drop'): void {
     emit(runId, { busy: true });
@@ -198,7 +234,15 @@ export function subscribe(runId: string, listener: () => void): () => void {
 
 /** server 算好的快照（形状与 apps/diy2/server/workflow-state.ts 的 RunSnapshot 一致） */
 export interface WorkflowSnapshot {
-    readonly phase: 'running' | 'paused' | 'blocked' | 'completed' | 'cancelled';
+    readonly phase: 'running' | 'awaiting' | 'paused' | 'blocked' | 'completed' | 'cancelled';
+    /** 需求清单（需求批次主视图读它） */
+    readonly requirements: readonly {
+        readonly id: string;
+        readonly title: string;
+        readonly accept: string;
+        readonly state: 'open' | 'doing' | 'met' | 'rejected' | 'dropped';
+        readonly coveredBy: readonly { readonly unitId: string; readonly state: UnitView2['state'] }[];
+    }[];
     readonly units: readonly UnitView2[];
     readonly blocked: readonly BlockedItem[];
     readonly current: { readonly nodeId: string; readonly unitId: string | null } | null;

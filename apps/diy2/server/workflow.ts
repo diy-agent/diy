@@ -21,6 +21,7 @@ import {
     saveStepRun,
     startRun,
     type StepRun,
+    type WorkflowBrief,
     type WorkflowRun,
     type WorkflowStep,
     type WorkItem,
@@ -988,6 +989,123 @@ export function workflowHost(deps: WorkflowHostDeps) {
         },
 
         /**
+         * 人验收（2026-12-04 需求批次模型）：run 进入 `awaiting` 后，人对着**需求清单**逐条批。
+         *
+         * 与 approve（节点级、对单个工作项的产出批）的区别：这里批的是需求 ——
+         * 工作项只是零件，验收对象是「这批需求满足了没有」。
+         *
+         * 规则：
+         *   · 全部非 dropped 需求 pass → run `completed`；
+         *   · 某条 reject → 该需求 verdict=reject，**覆盖它的工作项全部重做**（其余不动），run 回到 running；
+         *   · 不批到的需求保持原样（人可以分几次批）。
+         */
+        async accept(input: {
+            runId: string;
+            results: readonly { needId: string; verdict: 'pass' | 'reject'; reason?: string }[];
+        }): Promise<void> {
+            const run = store.workflowRunOf(input.runId);
+            if (run === undefined) throw new Error(`实例不存在：${input.runId}`);
+            if (run.brief === null) throw new Error('这次运行没有需求边界（老 run），不能按需求验收');
+            if (run.status !== 'awaiting' && run.status !== 'running' && run.status !== 'paused') {
+                throw new Error(`实例当前是 ${run.status}，不能验收`);
+            }
+            const known = new Map(run.brief.requirements.map((need) => [need.id, need]));
+            for (const result of input.results) {
+                if (!known.has(result.needId)) throw new Error(`需求不存在：${result.needId}`);
+            }
+            const verdicts = new Map(input.results.map((result) => [result.needId, result] as const));
+            const requirements = run.brief.requirements.map((need) => {
+                const result = verdicts.get(need.id);
+                if (result === undefined) return need;
+                return {
+                    ...need,
+                    verdict: result.verdict,
+                    ...(result.reason === undefined ? {} : { reason: result.reason }),
+                };
+            });
+            const brief: WorkflowBrief = { objective: run.brief.objective, requirements };
+            const rejected = requirements.filter((need) => need.dropped !== true && need.verdict === 'reject');
+            const live = requirements.filter((need) => need.dropped !== true);
+
+            // 条打回 → 覆盖它的工作项重做（把每个节点的最新记录重置为 queued）
+            if (rejected.length > 0) {
+                const stepRuns = listStepRuns(store.db, run.id);
+                const redoUnits = new Set(run.items.filter((item) => (item.covers ?? []).some((id) => rejected.some((need) => need.id === id))).map((item) => item.id));
+                for (const unitId of redoUnits) {
+                    for (const step of run.steps) {
+                        const latest = [...stepRuns]
+                            .filter((stepRun) => stepRun.unitId === unitId && stepRun.nodeId === step.id)
+                            .at(-1);
+                        if (latest === undefined) continue;
+                        saveStepRun(store.db, {
+                            id: latest.id,
+                            runId: latest.runId,
+                            nodeId: latest.nodeId,
+                            unitId: latest.unitId,
+                            status: 'queued',
+                            attempts: latest.attempts,
+                            output: null,
+                        });
+                    }
+                }
+                const saved = store.saveWorkflowRun({
+                    id: run.id,
+                    taskId: run.taskId,
+                    title: run.title,
+                    brief,
+                    goalId: run.goalId,
+                    speech: run.speech,
+                    templateId: run.templateId,
+                    steps: run.steps,
+                    stepBots: run.stepBots,
+                    cursor: run.cursor,
+                    round: run.round,
+                    status: 'running',
+                    roomId: run.roomId,
+                    startedAt: run.startedAt,
+                });
+                if (run.roomId !== null) {
+                    deps.updateRoomData(run.roomId, { status: saved.status });
+                    await deps.saySystem(
+                        run.roomId,
+                        `需求打回：${rejected.map((need) => `${need.id} ${need.title}`).join('；')} —— ` +
+                            `覆盖它们的 ${String(redoUnits.size)} 个工作项重做。`,
+                    );
+                }
+                await tick(run.id);
+                return;
+            }
+
+            const allPassed =
+                live.length > 0 && live.every((need) => need.verdict === 'pass');
+            const saved = store.saveWorkflowRun({
+                id: run.id,
+                taskId: run.taskId,
+                title: run.title,
+                brief,
+                goalId: run.goalId,
+                speech: run.speech,
+                templateId: run.templateId,
+                steps: run.steps,
+                stepBots: run.stepBots,
+                cursor: run.cursor,
+                round: run.round,
+                status: allPassed ? 'completed' : run.status,
+                roomId: run.roomId,
+                startedAt: run.startedAt,
+            });
+            if (run.roomId !== null) {
+                deps.updateRoomData(run.roomId, { status: saved.status });
+                await deps.saySystem(
+                    run.roomId,
+                    allPassed
+                        ? '验收通过：所有需求都满足了，工作流完成。'
+                        : `已验收 ${String(input.results.length)} 条需求（还有没批的）。`,
+                );
+            }
+        },
+
+        /**
          * 裁决卡住的工作项（2026-12-03）：重试 或 丢弃该项。
          *
          * 丢弃 ≠ 删除：工件留在树里标 `dropped`（记录与清理依据都还在），调度跳过它继续做其余的。
@@ -1239,6 +1357,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             stop: host.stopRun,
             approve: host.approve,
             approveBatch: host.approveBatch,
+            accept: host.accept,
             resolveBlocked: host.resolveBlocked,
             syncMembers: host.syncMembers,
         },

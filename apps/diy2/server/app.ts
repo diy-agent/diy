@@ -1919,6 +1919,10 @@ export async function createDiy2App(opts: {
                     });
                     return { ok: true };
                 },
+                accept: async ({ input }) => {
+                    await workflowOf().control.accept({ runId: input.runId, results: input.results });
+                    return { ok: true };
+                },
                 approveBatch: async ({ input }) => {
                     const count = await workflowOf().control.approveBatch({
                         runId: input.runId,

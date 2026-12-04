@@ -69,6 +69,11 @@ export interface Requirement {
      * 记录还在 —— 这样「这条为什么没做」以后查得到，而不是让对应关系悄悄漂移。
      */
     readonly dropped?: boolean;
+    /**
+     * 人验收结论（run 进入 awaiting 后，人对着需求清单逐条批）：pass / reject。
+     * reject 的会让覆盖它的工作项重做（见 server 的 accept）。
+     */
+    readonly verdict?: 'pass' | 'reject';
 }
 
 /** 一次运行的需求边界：目的 + 需求清单（启动时定死；要改 = 另起一次 run） */
@@ -291,13 +296,20 @@ function parseBrief(raw: unknown): WorkflowBrief | null {
         const requirements: Requirement[] = [];
         for (const item of data.requirements) {
             if (typeof item !== 'object' || item === null) continue;
-            const row = item as { id?: unknown; title?: unknown; accept?: unknown; dropped?: unknown };
+            const row = item as {
+                id?: unknown;
+                title?: unknown;
+                accept?: unknown;
+                dropped?: unknown;
+                verdict?: unknown;
+            };
             if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.accept !== 'string') continue;
             requirements.push({
                 id: row.id,
                 title: row.title,
                 accept: row.accept,
                 ...(row.dropped === true ? { dropped: true } : {}),
+                ...(row.verdict === 'pass' || row.verdict === 'reject' ? { verdict: row.verdict } : {}),
             });
         }
         return requirements.length === 0 ? null : { objective, requirements };

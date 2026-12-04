@@ -220,6 +220,69 @@ describe('需求批次：需求全满足 → 待人验收', () => {
     });
 });
 
+describe('人对着需求清单验收', () => {
+    /** 起一个 run 并把两个工作项都跑完（进 awaiting） */
+    async function runToAwaiting() {
+        const ctx = makeHost();
+        const taskId = seedTask(ctx.store);
+        const started = await ctx.host.start({
+            taskId,
+            title: '加两个显示',
+            templateId: 'test-dev-review',
+            units: [
+                { title: '加总数', instruction: '显示总数', covers: ['r1'] },
+                { title: '加完成数', instruction: '显示完成数', covers: ['r2'] },
+            ],
+            brief: {
+                objective: '工作流页一眼看出进度',
+                requirements: [
+                    { id: 'r1', title: '显示总数', accept: '能看到 total' },
+                    { id: 'r2', title: '显示完成数', accept: '数字随状态变' },
+                ],
+            },
+        });
+        for (const node of ['dev', 'review', 'dev', 'review']) {
+            const run = ctx.store.workflowRunByRoom(started.roomId);
+            await ctx.host.onReport.step({
+                roomId: started.roomId,
+                botId: run?.stepBots[node] ?? '',
+                verdict: 'pass',
+                reason: 'ok',
+            });
+        }
+        return { ...ctx, started };
+    }
+
+    it('两条需求都通过 → run completed', async () => {
+        const { store, host, started } = await runToAwaiting();
+        expect(store.workflowRunOf(started.runId)?.status).toBe('awaiting');
+        await host.control.accept({
+            runId: started.runId,
+            results: [
+                { needId: 'r1', verdict: 'pass' },
+                { needId: 'r2', verdict: 'pass' },
+            ],
+        });
+        expect(store.workflowRunOf(started.runId)?.status).toBe('completed');
+    });
+
+    it('打回一条 → 只有覆盖它的工作项重做，run 回 running', async () => {
+        const { store, host, started } = await runToAwaiting();
+        await host.control.accept({
+            runId: started.runId,
+            results: [{ needId: 'r1', verdict: 'reject', reason: '总数还是写死的' }],
+        });
+        const run = store.workflowRunOf(started.runId);
+        expect(run?.status).toBe('running');
+        const runs = listStepRuns(store.db, started.runId);
+        // w1（覆盖 r1）的节点被重置成 queued 并已重新启动；w2 不动
+        const w1 = runs.filter((stepRun) => stepRun.unitId === 'w1');
+        expect(w1.some((stepRun) => stepRun.status === 'running')).toBe(true);
+        const w2 = runs.filter((stepRun) => stepRun.unitId === 'w2');
+        expect(w2.every((stepRun) => stepRun.status === 'completed')).toBe(true);
+    });
+});
+
 describe('多工作项（启动时手给 N 条）', () => {
     it('串行：w1.dev → w1.review → w2.dev → w2.review → completed', async () => {
         const { store, host } = makeHost();

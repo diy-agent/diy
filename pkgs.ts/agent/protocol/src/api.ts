@@ -390,6 +390,20 @@ export const workflowApi = RpcSchema.group({
             input: { runId: Id, unitId: Id, action: z.enum(['retry', 'drop']) },
             output: Any,
         }),
+        /** 人对需求清单验收（2026-12-04 需求批次）：run 进 awaiting 后逐条批 */
+        accept: RpcSchema.unary({
+            input: {
+                runId: Id,
+                results: z.array(
+                    z.object({
+                        needId: Id,
+                        verdict: z.enum(['pass', 'reject']),
+                        reason: z.string().optional(),
+                    }),
+                ),
+            },
+            output: Any,
+        }),
         /** 批量审批：一次批掉所有 waiting（同段的审批合并成一张卡） */
         approveBatch: RpcSchema.unary({
             input: { runId: Id, verdict: z.enum(['pass', 'reject']), reason: z.string().optional() },
