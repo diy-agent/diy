@@ -384,40 +384,39 @@ function actorOf(spec: Room): RoomActor {
             },
             budget: config.compact,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
+            flowTemplates: () => Object.entries(FLOW_TEMPLATE_NAMES).map(([id, name]) => ({ id, name })),
             // bot 的「讨论 → 拆分 → 启动工作流」出口（2026-12-04）。
             // 与斜杠命令走同一个 start：units 就是工作项，originRoomId 让任务房留卡。
             startWorkflow: async (input) => {
-                const started = await workflowOf().start({
+                /*
+                 * bot 的「讨论 → 启动」出口（2026-12-04 改到新版 flow）。
+                 *
+                 * 工具参数还是旧形状（title / templateId / objective / requirements / items），
+                 * 这里映射成新模型：**一个 run 一个单元** —— objective + requirements 合成需求正文，
+                 * 每条需求变成一条验收项；items（工作项分解）在新模型里没有位置，忽略。
+                 */
+                const doc = [
+                    input.objective.trim(),
+                    '',
+                    ...input.requirements.map((need) => `- ${need.title}（验收：${need.accept}）`),
+                ].join('\n');
+                const started = await flowOf().start({
                     taskId: input.taskId,
                     title: input.title,
-                    templateId: input.templateId,
-                    // speech 存目的（人话），brief 存结构化需求边界
-                    speech: input.objective,
-                    brief: { objective: input.objective, requirements: input.requirements },
-                    units: input.items,
-                    originRoomId: input.roomId,
+                    templateId: input.templateId in FLOW_TEMPLATE_NAMES ? input.templateId : 'dev-review',
+                    doc,
+                    acceptance: input.requirements.map((need) => `${need.title}（验收：${need.accept}）`),
                 });
                 return { runId: started.runId, roomId: started.roomId };
             },
             // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
             stepReport: (input) => {
-                // 新版 flow 的 room 先分派给 flow，否则交给旧 workflob
-                if (store.flowRunByRoom(input.roomId) !== undefined) {
-                    void flowOf()
-                        .report(input)
-                        .catch((error: unknown) => {
-                            console.error(
-                                `[flow] 结论处理失败：${error instanceof Error ? error.message : String(error)}`,
-                            );
-                        });
-                    return;
-                }
-                void workflowOf()
-                    .onReport.step(input)
+                // 只有新版 flow 的 room 会调这个工具（旧模型已下线）
+                if (store.flowRunByRoom(input.roomId) === undefined) return;
+                void flowOf()
+                    .report(input)
                     .catch((error: unknown) => {
-                        console.error(
-                            `[workflow] 结构化结局处理失败：${error instanceof Error ? error.message : String(error)}`,
-                        );
+                        console.error(`[flow] 结论处理失败：${error instanceof Error ? error.message : String(error)}`);
                     });
             },
             ...(cwd === undefined ? {} : { cwd }),

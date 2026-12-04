@@ -179,6 +179,8 @@ export interface RoomActorDeps {
      *
      * 宿主负责 `taskId`（任务房 id 就是任务 id）与 `originRoomId`（留卡用），这里只传意图。
      */
+    /** 可选的阶段模板清单（新版 flow 用；旧表已删，不给就是空） */
+    flowTemplates?: () => readonly { id: string; name: string }[];
     startWorkflow?: (input: {
         roomId: string;
         taskId: string;
@@ -1344,11 +1346,8 @@ export class RoomActor {
                                                       taskId: this.id,
                                                       ...input,
                                                   }),
-                                              templates: () =>
-                                                  this.deps.store.listWorkflowTemplates().map((template) => ({
-                                                      id: template.id,
-                                                      name: template.name,
-                                                  })),
+                                              // 旧模板表已删（迁移 051）：模板清单由宿主注入（新版内置阶段模板）
+                                              templates: () => this.deps.flowTemplates?.() ?? [],
                                           },
                                       }),
                             }
