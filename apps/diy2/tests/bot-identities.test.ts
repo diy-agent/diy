@@ -76,8 +76,10 @@ describe('工作流步骤 bot 的身份（2026-12-02）', () => {
 
         const bots = botIdentitiesOf(store);
         const dev = bots.find((bot) => bot.id === `bot-${runId}-dev`);
-        // 名字 = 依附对象派生：`<这次工作流是什么事> · <步骤>`
-        expect(dev?.name).toBe('给三个文档写摘要 · dev');
+        // 名字 = 依附对象派生，但**步骤 bot 只取节点名**（2026-12-03 用户裁：带上工作流标题后，
+        // 消息作者 / @补全 / 回执全被那串长标题撑满；是哪次运行靠消息上的工作流归属标签区分）。
+        // 见 server/bot-identities.ts 的 derivedName()。
+        expect(dev?.name).toBe('dev');
         expect(dev?.persona).toContain('dev 步');
         expect(dev?.persona).toContain('读文档写摘要');
         // 任务那个 bot 不受影响（仍叫任务助手）
