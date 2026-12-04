@@ -111,7 +111,13 @@ export interface FlowHost {
     list(taskId: string): FlowSnapshot[];
     status(runId: string): FlowSnapshot | null;
     /** bot 交结构化结论（submit_step_result 的接线点） */
-    report(input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }): Promise<void>;
+    report(input: {
+        roomId: string;
+        botId: string;
+        verdict: 'pass' | 'reject';
+        reason: string;
+        acceptance?: readonly { id: string; done: boolean; note?: string }[];
+    }): Promise<void>;
     advance(runId: string): Promise<void>;
     /** 暂停：不再自动推进；已在跑的那一轮让它跑完（不硬打断） */
     pause(runId: string): Promise<void>;
@@ -272,13 +278,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             for (const item of run.acceptance) {
                 const bot = item.botDone ? 'x' : ' ';
                 const human = item.humanDone ? 'x' : ' ';
-                lines.push(`- [bot ${bot}][人 ${human}] ${item.text}${item.note === '' ? '' : `（备注：${item.note}）`}`);
+                lines.push(
+                    `- id=${item.id} [bot ${bot}][人 ${human}] ${item.text}${item.note === '' ? '' : `（备注：${item.note}）`}`,
+                );
             }
             lines.push('');
         }
         if (stage.instruction !== undefined) lines.push(`本阶段职责：${stage.instruction}`, '');
         lines.push(
             '结束时**必须**调用 submit_step_result：',
+            '- acceptance：把你这一轮已经满足的验收项按 id 标上（done: true + 一句 note 怎么验的）；',
             '- verdict=pass：这一步做完了；',
             '- verdict=reject：没通过，打回上一步（reason 写清哪里不对、哪条验收项没满足）。',
         );
@@ -476,9 +485,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         },
 
         async report(input) {
-            const run = store.flowRunByRoom(input.roomId);
-            if (run === undefined) return;
-            const stage = run.stages.find((item) => item.id === run.currentStage);
+            const found = store.flowRunByRoom(input.roomId);
+            if (found === undefined) return;
+            let run = found;
+            const stageId = found.currentStage;
+            const stage = found.stages.find((item) => item.id === stageId);
             if (stage === undefined) return;
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
             const current = [...steps].reverse().find((step) => step.status === 'running') ?? steps[steps.length - 1];
@@ -490,6 +501,21 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                     updatedAt: now(),
                     finishedAt: now(),
                 });
+            }
+            // bot 自己勾的验收项（不是「人验收」那一个勾）：只动 botDone 与备注
+            if (input.acceptance !== undefined && input.acceptance.length > 0) {
+                const marks = new Map(input.acceptance.map((mark) => [mark.id, mark] as const));
+                const acceptance = run.acceptance.map((item) => {
+                    const mark = marks.get(item.id);
+                    if (mark === undefined) return item;
+                    return {
+                        ...item,
+                        botDone: mark.done,
+                        ...(mark.note === undefined || mark.note === '' ? {} : { note: mark.note }),
+                    };
+                });
+                run = save(run, { acceptance, updatedAt: now() });
+                syncRoom(run);
             }
             if (input.verdict === 'pass') {
                 await afterPass(run, stage);

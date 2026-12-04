@@ -20,11 +20,19 @@ import { z } from 'zod';
 export const STEP_VERDICTS = ['pass', 'reject'] as const;
 export type StepVerdict = (typeof STEP_VERDICTS)[number];
 
+export interface AcceptanceMark {
+    readonly id: string;
+    readonly done: boolean;
+    readonly note?: string;
+}
+
 export interface StepResultInput {
     readonly roomId: string;
     readonly botId: string;
     readonly verdict: StepVerdict;
     readonly reason: string;
+    /** 这一步满足了哪些验收项（bot 自己勾，人再验） */
+    readonly acceptance?: readonly AcceptanceMark[];
 }
 
 export interface StepResultHost {
@@ -42,10 +50,22 @@ export function stepResultTool(host: StepResultHost) {
             '提交**这一步**的结论（工作流中唯一合法的结束方式）。' +
             'verdict=pass 表示这一步做完了、交给下一步；verdict=reject 表示没通过、打回给上一步重新做。' +
             'reason 用一句话写清判据（打回时必须写清哪里不对）。' +
+            'acceptance 可选：把你这一轮**已经满足**的验收项按 id 标上（做了就勾、附一句怎么验的），' +
+            '人在验证阶段会看它 —— 不要替人决定「验收通过」。' +
             '**必须在这轮结束前调用它**；没有调用 = 这一轮不算完成。',
         inputSchema: z.object({
             verdict: z.enum(STEP_VERDICTS).describe('pass=通过、进入下一步；reject=打回上一步'),
             reason: z.string().describe('一句话结论（打回时必须写清问题）'),
+            acceptance: z
+                .array(
+                    z.object({
+                        id: z.string().describe('验收项 id（需求文档里的那一条）'),
+                        done: z.boolean().describe('这一步是否满足了它'),
+                        note: z.string().optional().describe('怎么验的 / 结果如何（写给人看）'),
+                    }),
+                )
+                .optional()
+                .describe('这一步满足了哪些验收项；不传 = 不改动它们'),
         }),
         execute: async (input) => {
             if (!host.isCurrent(host.botId)) {
@@ -56,6 +76,7 @@ export function stepResultTool(host: StepResultHost) {
                 botId: host.botId,
                 verdict: input.verdict,
                 reason: input.reason,
+                ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),
             });
             return { ok: true };
         },
