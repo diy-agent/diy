@@ -43,8 +43,13 @@ export interface WorkflowStep {
     readonly abilities?: WorkflowAbilities;
 }
 
-/** 实例状态。`paused` 目前只在「人叫停」时出现（打回不设上限，所以不会被轮次逼停） */
-export const WORKFLOW_STATUSES = ['running', 'paused', 'blocked', 'completed', 'cancelled'] as const;
+/**
+ * 实例状态。
+ *
+ * `awaiting` = **待人验收**（2026-12-04 需求批次模型）：所有需求都被满足（每条需求被覆盖、
+ * 覆盖它的工作项全部 pass），但人还没对着需求清单批完。批完才 `completed`。
+ */
+export const WORKFLOW_STATUSES = ['running', 'awaiting', 'paused', 'blocked', 'completed', 'cancelled'] as const;
 export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
 
 /**

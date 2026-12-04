@@ -93,7 +93,18 @@ function nextUnitAction(
     return { kind: 'done' };
 }
 
-/** 单元级/汇总节点的提示词（带单元信息；run 级 tail 节点传 undefined） *//** 单元级/汇总节点的提示词（带单元信息；run 级 tail 节点传 undefined） */
+/** 这个工作项在模板每个节点上都 pass 了吗（需求 met 的判据） */
+function unitMetOf(run: WorkflowRun, unitId: string, stepRuns: readonly StepRun[]): boolean {
+    return run.steps.every((step) => {
+        const latest = [...stepRuns]
+            .filter((stepRun) => stepRun.unitId === unitId && stepRun.nodeId === step.id)
+            .at(-1);
+        if (latest === undefined || latest.status !== 'completed') return false;
+        return (latest.output?.value as { verdict?: string } | undefined)?.verdict === 'pass';
+    });
+}
+
+/** 单元级/汇总节点的提示词（带单元信息；run 级 tail 节点传 undefined） */
 function buildUnitPrompt(
     store: WorkflowDepsStore,
     run: WorkflowRun,
@@ -101,22 +112,33 @@ function buildUnitPrompt(
     unit: WorkItem | undefined,
 ): string {
     const goal = goalFactsOf(store, run.taskId, run.goalId, run.speech);
-    const lines: string[] = [
-        `目标：${goal.title}`,
-        `验收口径：${goal.accept.trim() === '' ? '（没写）' : goal.accept}`,
-    ];
-    if (goal.needs.length > 0) {
-        lines.push('', '这个目标下的需求：');
-        for (const need of goal.needs) lines.push(`- ${need.title}`);
+    // 需求批次（2026-12-04）：有 brief 就用它当目标与需求来源，账本只在老 run 上兜底
+    const objective = run.brief?.objective ?? goal.title;
+    const lines: string[] = [`目标：${objective}`];
+    if (run.brief === null) {
+        lines.push(`验收口径：${goal.accept.trim() === '' ? '（没写）' : goal.accept}`);
+        if (goal.needs.length > 0) {
+            lines.push('', '这个目标下的需求：');
+            for (const need of goal.needs) lines.push(`- ${need.title}`);
+        }
     }
     if (unit !== undefined) {
-        lines.push('', `你负责的单元：${unit.id} ${unit.title}`, `单元指令：${unit.instruction}`);
+        lines.push('', `你负责的工作项：${unit.id} ${unit.title}`, `工作项指令：${unit.instruction}`);
+        // 这个工作项服务哪几条需求 —— 评审与验收都对照它们
+        const covered = (run.brief?.requirements ?? []).filter((need) => (unit.covers ?? []).includes(need.id));
+        if (covered.length > 0) {
+            lines.push('', '这个工作项要满足的需求（评审、验收都对照它们）：');
+            for (const need of covered) lines.push(`- ${need.id} ${need.title}（验收：${need.accept}）`);
+        }
     }
     lines.push('', `本步指令：${step.instruction}`);
     lines.push(
         '',
         '**完成后必须调用 submit_step_result 工具**（verdict=pass/reject + reason）；不调用 = 这一步不算完成。',
     );
+    if (run.brief !== null) {
+        lines.push('打回时 reason 说清是哪条需求的验收条件没满足（带需求编号）。');
+    }
     return lines.join('\n');
 }
 
@@ -357,7 +379,43 @@ export function workflowHost(deps: WorkflowHostDeps) {
         }
 
         if (next.kind === 'done') {
-            // 所有工作项的所有节点都过了 → 完成（不再有「汇总节点之后还要人审」的尾巴）
+            /*
+             * 所有工作项的所有节点都过了 —— 但**验收对象是需求**（2026-12-04 需求批次模型）：
+             *   · 有需求边界（brief）→ 检查每条需求是否被满足；全 met → `awaiting`（待人验收），
+             *     人对着需求清单批完才 completed；
+             *   · 老 run（没有 brief）→ 保持原来的行为，直接 completed。
+             */
+            const needs = (run.brief?.requirements ?? []).filter((need) => need.dropped !== true);
+            const unmet =
+                needs.length === 0
+                    ? []
+                    : needs.filter((need) => {
+                          const covering = run.items.filter((item) => (item.covers ?? []).includes(need.id));
+                          return covering.length === 0 || !covering.every((item) => unitMetOf(run, item.id, stepRuns));
+                      });
+            if (needs.length > 0 && unmet.length > 0) {
+                // 覆盖关系在启动时就校验过，走到这里说明数据被外部改坏了 —— 说清、别静默完成
+                const waiting = updateRun(run, { status: 'awaiting' });
+                deps.updateRoomData(run.roomId, { status: waiting.status });
+                await deps.saySystem(
+                    run.roomId,
+                    `工作项都跑完了，但这些需求没有被满足：${unmet.map((need) => `${need.id} ${need.title}`).join('；')} —— 等人看。`,
+                );
+                return;
+            }
+            if (needs.length > 0) {
+                const awaiting = updateRun(run, { status: 'awaiting' });
+                deps.updateRoomData(run.roomId, {
+                    status: awaiting.status,
+                    cursor: awaiting.cursor,
+                    round: awaiting.round,
+                });
+                await deps.saySystem(
+                    run.roomId,
+                    `所有需求都满足了（${String(needs.length)} 条）—— 等人对着需求清单验收（通过 / 打回）。`,
+                );
+                return;
+            }
             const done = updateRun(run, { status: 'completed' });
             deps.updateRoomData(run.roomId, {
                 status: done.status,
@@ -1131,6 +1189,7 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const snapshot = snapshotOf({
                 status: run.status,
                 steps: run.steps.map((step) => step.id),
+                ...(run.brief === null ? {} : { requirements: run.brief.requirements }),
                 items: run.items,
                 stepRuns,
             });
@@ -1142,6 +1201,9 @@ export function workflowHost(deps: WorkflowHostDeps) {
                 cursor: run.cursor,
                 round: run.round,
                 steps: run.steps.map((step) => step.id),
+                // 需求边界（目的 + 需求清单）—— 需求批次的主视图直接渲染它
+                brief: run.brief,
+                title: run.title,
                 // 配置抽屉：步骤定义（instruction / abilities）—— 快照，改模板不影响本次运行
                 stepDefs: run.steps,
                 templateId: run.templateId,

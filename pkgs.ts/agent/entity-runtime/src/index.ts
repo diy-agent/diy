@@ -197,6 +197,8 @@ export {
 } from './workflow';
 export type {
     GoalFacts,
+    Requirement,
+    WorkflowBrief,
     StepRun,
     StepRunStatus,
     WorkItem,

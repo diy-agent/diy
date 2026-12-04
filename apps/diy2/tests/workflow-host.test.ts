@@ -187,6 +187,39 @@ describe('单工作项（dev → review）', () => {
     });
 });
 
+describe('需求批次：需求全满足 → 待人验收', () => {
+    it('两个工作项各自 pass 后，run 进 awaiting（不是直接 completed）', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({
+            taskId,
+            title: '加两个显示',
+            templateId: 'test-dev-review',
+            units: [
+                { title: '加总数', instruction: '显示总数', covers: ['r1'] },
+                { title: '加完成数', instruction: '显示完成数', covers: ['r2'] },
+            ],
+            brief: {
+                objective: '工作流页一眼看出进度',
+                requirements: [
+                    { id: 'r1', title: '显示总数', accept: '能看到 total' },
+                    { id: 'r2', title: '显示完成数', accept: '数字随状态变' },
+                ],
+            },
+        });
+        for (const node of ['dev', 'review', 'dev', 'review']) {
+            const run = store.workflowRunByRoom(started.roomId);
+            await host.onReport.step({
+                roomId: started.roomId,
+                botId: run?.stepBots[node] ?? '',
+                verdict: 'pass',
+                reason: 'ok',
+            });
+        }
+        expect(store.workflowRunOf(started.runId)?.status).toBe('awaiting');
+    });
+});
+
 describe('多工作项（启动时手给 N 条）', () => {
     it('串行：w1.dev → w1.review → w2.dev → w2.review → completed', async () => {
         const { store, host } = makeHost();

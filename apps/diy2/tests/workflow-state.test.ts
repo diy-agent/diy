@@ -76,6 +76,68 @@ describe('snapshotOf：卡住 = 未结的失败', () => {
     });
 });
 
+describe('snapshotOf：需求状态（需求批次）', () => {
+    const requirements = [
+        { id: 'r1', title: '显示总数', accept: '能看到 total' },
+        { id: 'r2', title: '显示完成数', accept: '数字随状态变' },
+    ];
+    const itemsWithCovers = [
+        { id: 'w1', title: '加总数', covers: ['r1'] },
+        { id: 'w2', title: '加完成数', covers: ['r2'] },
+    ];
+
+    it('覆盖它的工作项全部 pass → met；只跑了一半 → doing', () => {
+        const result = snapshotOf({
+            status: 'running',
+            steps,
+            requirements,
+            items: itemsWithCovers,
+            stepRuns: [
+                run({ id: 'r1a', nodeId: 'dev', status: 'completed', createdAt: 1, verdict: 'pass' }),
+                run({ id: 'r1b', nodeId: 'review', status: 'completed', createdAt: 2, verdict: 'pass' }),
+                run({ id: 'r2a', nodeId: 'dev', status: 'completed', createdAt: 3, verdict: 'pass' }),
+            ],
+        });
+        expect(result.requirements.map((need) => [need.id, need.state])).toEqual([
+            ['r1', 'met'],
+            ['r2', 'doing'],
+        ]);
+        expect(result.requirements[0]?.coveredBy).toEqual([{ unitId: 'w1', state: 'completed' }]);
+    });
+
+    it('覆盖项失败 / 人放弃 → rejected / dropped', () => {
+        const result = snapshotOf({
+            status: 'running',
+            steps,
+            requirements: [{ ...requirements[0]!, dropped: true }, requirements[1]!],
+            items: [
+                { id: 'w1', title: '加总数', covers: ['r1'], dropped: true },
+                { id: 'w2', title: '加完成数', covers: ['r2'] },
+            ],
+            stepRuns: [run({ id: 'r1', nodeId: 'dev', status: 'failed', createdAt: 1, unitId: 'w2', reason: '超时' })],
+        });
+        expect(result.requirements.map((need) => [need.id, need.state])).toEqual([
+            ['r1', 'dropped'],
+            ['r2', 'rejected'],
+        ]);
+    });
+
+    it('一个工作项 covers 多条需求：它 pass 时两条一起 met', () => {
+        const result = snapshotOf({
+            status: 'awaiting',
+            steps,
+            requirements,
+            items: [{ id: 'w1', title: '一起改', covers: ['r1', 'r2'] }],
+            stepRuns: [
+                run({ id: 'a', nodeId: 'dev', status: 'completed', createdAt: 1, verdict: 'pass' }),
+                run({ id: 'b', nodeId: 'review', status: 'completed', createdAt: 2, verdict: 'pass' }),
+            ],
+        });
+        expect(result.requirements.every((need) => need.state === 'met')).toBe(true);
+        expect(result.phase).toBe('awaiting');
+    });
+});
+
 describe('snapshotOf：单元状态 = 该单元最后一条执行', () => {
     it('最后一条 completed 且走完全部节点 → 进 Done 栏（lane = steps.length）', () => {
         const result = snap({

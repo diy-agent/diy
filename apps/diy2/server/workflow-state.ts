@@ -35,9 +35,29 @@ export interface BlockedItem {
     readonly at: number;
 }
 
+/** 一条需求在界面上的样子（派生，不是存储） */
+export interface RequirementState {
+    readonly id: string;
+    readonly title: string;
+    /** 验收条件（人对需求清单验收时对照它） */
+    readonly accept: string;
+    /**
+     * open   = 没有工作项覆盖（启动校验会拦，理论上只出现在老数据）
+     * doing  = 覆盖它的工作项还没全部通过
+     * met    = 覆盖项全部通过（待人验收 / 已满足）
+     * rejected = 人验收打回，或覆盖项有失败
+     * dropped = 人显式放弃
+     */
+    readonly state: 'open' | 'doing' | 'met' | 'rejected' | 'dropped';
+    /** 覆盖它的工作项（id + 该工作项的展示状态） */
+    readonly coveredBy: readonly { readonly unitId: string; readonly state: UnitState['state'] }[];
+}
+
 /** 一次运行在某一刻的**全部界面状态** */
 export interface RunSnapshot {
-    readonly phase: 'running' | 'paused' | 'blocked' | 'completed' | 'cancelled';
+    readonly phase: 'running' | 'awaiting' | 'paused' | 'blocked' | 'completed' | 'cancelled';
+    /** 需求清单（需求批次模型：人验收看这个，工作项只是零件） */
+    readonly requirements: readonly RequirementState[];
     readonly units: readonly UnitState[];
     /** 未结的失败（已终态时恒为空） */
     readonly blocked: readonly BlockedItem[];
@@ -59,6 +79,15 @@ export interface StepRunLike {
 export interface WorkItemLike {
     readonly id: string;
     readonly title: string;
+    /** 服务哪几条需求（brief.requirements[].id） */
+    readonly covers?: readonly string[];
+    readonly dropped?: boolean;
+}
+
+export interface RequirementLike {
+    readonly id: string;
+    readonly title: string;
+    readonly accept: string;
     readonly dropped?: boolean;
 }
 
@@ -87,12 +116,18 @@ function runsOfUnit(stepRuns: readonly StepRunLike[], unitId: string): StepRunLi
 export function snapshotOf(input: {
     status: string;
     steps: readonly string[];
+    /** 需求清单（老 run 没有 → 空数组，界面只说工作项） */
+    requirements?: readonly RequirementLike[];
     items: readonly WorkItemLike[];
     stepRuns: readonly StepRunLike[];
 }): RunSnapshot {
     const { status, steps, stepRuns } = input;
     const phase: RunSnapshot['phase'] =
-        status === 'paused' || status === 'blocked' || status === 'completed' || status === 'cancelled'
+        status === 'paused' ||
+        status === 'blocked' ||
+        status === 'completed' ||
+        status === 'cancelled' ||
+        status === 'awaiting'
             ? status
             : 'running';
     const terminal = status === 'completed' || status === 'cancelled';
@@ -141,6 +176,39 @@ export function snapshotOf(input: {
             };
         });
 
+    /*
+     * 需求状态（需求批次模型）：**需求是原件，工作项是零件** ——
+     * 一条需求的状态完全由「覆盖它的工作项」推出来，不单独存（两份状态迟早打架）。
+     */
+    const unitStateById = new Map(units.map((unit) => [unit.id, unit] as const));
+    const requirements = (input.requirements ?? []).map((need): RequirementState => {
+        const covering = input.items.filter((item) => (item.covers ?? []).includes(need.id));
+        const coveredBy = covering.map((item) => ({
+            unitId: item.id,
+            state: unitStateById.get(item.id)?.state ?? 'queued',
+        }));
+        if (need.dropped === true) {
+            return { id: need.id, title: need.title, accept: need.accept, state: 'dropped', coveredBy };
+        }
+        if (coveredBy.length === 0) {
+            return { id: need.id, title: need.title, accept: need.accept, state: 'open', coveredBy };
+        }
+        if (coveredBy.some((entry) => entry.state === 'failed' || entry.state === 'cancelled')) {
+            return { id: need.id, title: need.title, accept: need.accept, state: 'rejected', coveredBy };
+        }
+        const allMet = covering.every((item) => {
+            const state = unitStateById.get(item.id);
+            return state !== undefined && state.lane >= steps.length;
+        });
+        return {
+            id: need.id,
+            title: need.title,
+            accept: need.accept,
+            state: allMet ? 'met' : 'doing',
+            coveredBy,
+        };
+    });
+
     const blocked: BlockedItem[] = [];
     if (!terminal) {
         const latestByKey = new Map<string, StepRunLike>();
@@ -163,7 +231,7 @@ export function snapshotOf(input: {
     const current =
         runningRun === undefined ? null : { nodeId: runningRun.nodeId, unitId: runningRun.unitId };
 
-    return { phase, units, blocked, current };
+    return { phase, requirements, units, blocked, current };
 }
 
 /** 模板每个节点的最新一条都是 completed + pass（= 这个工作项走完了） */
