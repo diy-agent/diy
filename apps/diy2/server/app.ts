@@ -1471,6 +1471,9 @@ export async function createDiy2App(opts: {
                                 : Object.entries(run.stepBots).map(([step, botId]) => ({ botId, stepName: step }));
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);
+                            // 实例级模型覆盖（2026-12-04）优先于 profile
+                            const instance = instances.find((bot) => bot.id === candidate.botId);
+                            const modelKey = instance?.modelKey ?? role?.modelKey;
                             const turn = turnOf(spec.id, candidate.botId);
                             const ask = asking.get(candidate.botId);
                             // 唯一派生点（`protocol/bot-state.ts`）：running > asking >
@@ -1489,9 +1492,7 @@ export async function createDiy2App(opts: {
                                 botId: candidate.botId,
                                 botName: candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
                                 botColor: role?.color ?? '#8b8b8b',
-                                ...(typeof role?.modelKey !== 'string' || role.modelKey.trim() === ''
-                                    ? {}
-                                    : { modelKey: role.modelKey }),
+                                ...(typeof modelKey !== 'string' || modelKey.trim() === '' ? {} : { modelKey }),
                                 state,
                                 ...(turn === undefined
                                     ? {}
