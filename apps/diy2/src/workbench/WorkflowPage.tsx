@@ -20,6 +20,7 @@ import * as React from 'react';
 import { ShadcnSurface, useAddress } from '@diy-agent/entity-chat';
 import { Badge } from '@diy-agent/ui-shadcn';
 
+import { progressLabel, progressOf } from './workflowProgress';
 import {
     act,
     approve as approveRun,
@@ -103,7 +104,8 @@ function buildNodes(
         });
     });
     // Done 虚拟栏（最后一列）：只收走完全部节点的工件；它不是模板节点，不参与调度
-    const doneCount = units.filter((unit) => unit.lane >= data.steps.length).length;
+    // 计数与区域标题栏的进度徽标同源（`progressOf`），不再各数一遍
+    const { done: doneCount } = progressOf(data.steps, units);
     nodes.push({
         id: 'lane-done',
         type: 'lane',
@@ -316,15 +318,20 @@ export function WorkflowAreaBar(): React.JSX.Element | null {
     const data = snap.data;
     if (data === null) return null;
     const style = STATUS_STYLE[data.status] ?? { text: data.status, tone: 'border-border bg-muted/40 text-muted-foreground' };
-    const unitTotal = data.snapshot.units.length;
+    // 进度（已完成/总数，形式如 3/5）：直接读 run 状态里已有的 `snapshot.units` + `steps`，
+    // 不新造接口；判据只有一份（`progressOf`）。放区域标题栏而不是画布里 ——
+    // 图与对话两个 view 都看得到，一眼就知道跑到哪了。
+    // 还没有工作项时写「工作项 0」：数字不该整块消失（人会以为这块没做）
+    const progress = progressOf(data.steps, data.snapshot.units);
     return (
         <div className="flex items-center gap-1.5 text-xs">
             <span className={`rounded-full border px-2 py-0.5 ${style.tone}`}>{style.text}</span>
-            {/* 工作项总数（2026-12-04）：直接数 run 状态里已有的 `snapshot.units`，不新造接口。
-                放标题栏而不是画布里 —— 图与对话两个 view 都看得到，不用先切回图。
-                0 个也照实写「0」：没有单元时不该整块消失（人会以为数字没做） */}
-            <Badge variant="outline" className="shrink-0 font-normal">
-                工作项 {String(unitTotal)}
+            <Badge
+                variant="outline"
+                className="shrink-0 font-normal tabular-nums"
+                title="已完成 / 工作项总数（取自这次运行的工作项，走完全部步骤才算完成）"
+            >
+                {progressLabel(progress)}
             </Badge>
             {data.status === 'running' && (
                 <button
@@ -439,7 +446,8 @@ export function WorkflowGraphView(): React.JSX.Element {
     );
     nodesRef.current = nodes;
     const units = data.snapshot.units;
-    const passed = units.filter((unit) => unit.state === 'completed' && unit.verdict === 'pass').length;
+    /** 进度与标题栏徽标同一个数（`progressOf` 是唯一判据） */
+    const { done, total } = progressOf(data.steps, units);
     /** 根工件 = 这次运行对外的那一件事（Done 栏与进度都按它说，2026-12-03 定） */
     const root = data.items[0];
 
@@ -450,10 +458,10 @@ export function WorkflowGraphView(): React.JSX.Element {
                 <span className="truncate">
                     {data.round > 0 ? `第 ${String(data.round)} 轮 · ` : ''}
                     {(() => {
-                        if (units.length === 0) return '还没有工作项';
+                        if (total === 0) return '还没有工作项';
                         const title = root === undefined ? '工作项' : root.title;
                         const short = title.length > 42 ? `${title.slice(0, 42)}…` : title;
-                        return `${short} · ${String(passed)}/${String(units.length)} 完成`;
+                        return `${short} · ${String(done)}/${String(total)} 完成`;
                     })()}
                 </span>
                 {/* 操作失败（停止/暂停/继续）以前只在「首次读取失败」时显示 —— 页面已有数据时
