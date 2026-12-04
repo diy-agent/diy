@@ -38,6 +38,8 @@ export interface FlowHostDeps {
     readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
     readonly refreshRoom: (roomId: string) => void;
     readonly isRoomBusy: (roomId: string) => boolean;
+    /** 停掉房间里正在跑的那一轮（暂停 / 取消 / 打回都要真停，不能只改状态） */
+    readonly cancelTurn: (roomId: string) => void;
 }
 
 /** 内置阶段模板（可被 store 里的模板覆盖；六段只是范例） */
@@ -572,7 +574,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run.status === 'paused' || run.status === 'completed' || run.status === 'cancelled') return;
             const next = save(run, { status: 'paused', updatedAt: now() });
             syncRoom(next);
-            if (next.roomId !== null) await deps.saySystem(next.roomId, '已暂停：这一轮跑完后不再往下推进。');
+            // **真停**：只改状态的话 bot 还在跑（用户 2026-12-04 实测「暂停阻止不了它」）
+            if (next.roomId !== null) {
+                deps.cancelTurn(next.roomId);
+                await deps.saySystem(next.roomId, '已暂停：正在跑的这一轮被打断，不再往下推进。');
+            }
+            // 被打断的那条执行记录标成中断，界面才知道它没跑完
+            const steps = store.listFlowStepRuns(next.id).filter((step) => step.status === 'running');
+            for (const step of steps) {
+                store.saveFlowStepRun({ ...step, status: 'failed', updatedAt: now(), finishedAt: now() });
+            }
         },
 
         async resume(runId) {
@@ -604,6 +615,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run === undefined) return;
             const targets = backTargetsOf(run.stages, run.currentStage);
             if (!targets.some((stage) => stage.id === stageId)) throw new Error('只能退回到当前阶段之前的阶段');
+            // 打回也要真停：上一步的 bot 还在跑的话，它跑完会覆盖新阶段
+            if (run.roomId !== null) deps.cancelTurn(run.roomId);
+            const runningSteps = store.listFlowStepRuns(run.id).filter((step) => step.status === 'running');
+            for (const step of runningSteps) {
+                store.saveFlowStepRun({ ...step, status: 'failed', updatedAt: now(), finishedAt: now() });
+            }
             const next = save(run, {
                 currentStage: stageId,
                 status: 'running',
@@ -628,6 +645,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async cancel(runId) {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
+            if (run.roomId !== null) deps.cancelTurn(run.roomId);
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.status === 'running');
+            for (const step of steps) {
+                store.saveFlowStepRun({ ...step, status: 'failed', updatedAt: now(), finishedAt: now() });
+            }
             const next = save(run, {
                 status: 'cancelled',
                 history: pushHistory(run, { action: 'cancel', from: run.currentStage ?? undefined, by: 'human' }),

@@ -609,6 +609,9 @@ function flowOf(): ReturnType<typeof createFlowHost> {
             actorOf(room);
         },
         isRoomBusy: (roomId) => rooms.get(roomId)?.busy() === true,
+        cancelTurn: (roomId) => {
+            rooms.get(roomId)?.cancel();
+        },
     });
     return flowHostInstance;
 }
