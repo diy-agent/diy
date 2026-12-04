@@ -116,6 +116,8 @@ export interface WorkflowTemplate {
 export interface WorkflowRun {
     id: string;
     taskId: string;
+    /** 短标题（列表 / 房间标题 / 面包屑用；2026-12-04 起自成一个字段，不再从工作项标题凑） */
+    title: string;
     /** 绑定的目标（`task_units.id` 顶层那条）；null = 2026-12-02 起的解耦 run（输入是 speech） */
     goalId: string | null;
     /** 启动时人写的那段需求原文（`/workflow/<模板> <这段话>`）；null = 老 run / 从目标启动 */
@@ -204,6 +206,13 @@ function toRun(row: Record<string, unknown>): WorkflowRun {
     return {
         id: String(row['id']),
         taskId: String(row['task_id']),
+        // 老数据没有 title：回退到 speech（再不行留空，由调用方用第一条工作项兜）
+        title:
+            typeof row['title'] === 'string' && row['title'].trim() !== ''
+                ? row['title']
+                : typeof row['speech'] === 'string'
+                  ? row['speech'].trim().slice(0, 20)
+                  : '',
         goalId: typeof row['goal_id'] === 'string' && row['goal_id'] !== '' ? row['goal_id'] : null,
         speech: typeof row['speech'] === 'string' && row['speech'] !== '' ? row['speech'] : null,
         templateId: String(row['template_id']),
@@ -355,6 +364,8 @@ export function saveRun(
     input: {
         id: string;
         taskId: string;
+        /** 短标题（列表展示）；不传 = 从 speech 截 20 字 */
+        title?: string;
         goalId?: string | null;
         speech?: string | null;
         templateId: string;
@@ -380,14 +391,15 @@ export function saveRun(
     }
     db.prepare(
         'INSERT INTO workflow_runs ' +
-            '(id, task_id, goal_id, speech, template_id, template_snapshot, step_bots, cursor, round, status, room_id, work_set, started_at, updated_at) ' +
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+            '(id, task_id, title, goal_id, speech, template_id, template_snapshot, step_bots, cursor, round, status, room_id, work_set, started_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
             'ON CONFLICT(id) DO UPDATE SET cursor = excluded.cursor, round = excluded.round, status = excluded.status, ' +
             'room_id = excluded.room_id, step_bots = excluded.step_bots, ' +
             'work_set = COALESCE(excluded.work_set, workflow_runs.work_set), updated_at = excluded.updated_at',
     ).run(
         input.id,
         input.taskId,
+        (input.title ?? (input.speech ?? '').trim().slice(0, 20)).trim(),
         input.goalId ?? null,
         input.speech ?? null,
         input.templateId,

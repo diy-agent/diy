@@ -400,9 +400,10 @@ function actorOf(spec: Room): RoomActor {
             startWorkflow: async (input) => {
                 const started = await workflowOf().start({
                     taskId: input.taskId,
+                    title: input.title,
                     speech: input.summary,
                     units: input.units,
-                    ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
+                    templateId: input.templateId,
                     originRoomId: input.roomId,
                 });
                 return { runId: started.runId, roomId: started.roomId };
@@ -1883,6 +1884,9 @@ export async function createDiy2App(opts: {
                         taskId: input.taskId,
                         ...(typeof input.goalId === 'string' && input.goalId !== '' ? { goalId: input.goalId } : {}),
                         ...(typeof input.speech === 'string' && input.speech !== '' ? { speech: input.speech } : {}),
+                        ...(typeof input.title === 'string' && input.title.trim() !== ''
+                            ? { title: input.title.trim() }
+                            : {}),
                         ...(Array.isArray(input.units)
                             ? { units: input.units.filter((item): item is string => typeof item === 'string') }
                             : {}),

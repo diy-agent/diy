@@ -78,6 +78,8 @@ export function startRun(
     store: Store,
     input: {
         taskId: string;
+        /** 短标题（列表展示）；不传 = 从 speech / 第一条工作项截 20 字 */
+        title?: string;
         /** 绑定的目标；null = 解耦 run（输入是 speech / units） */
         goalId?: string | null;
         /** 启动时人写的那段话（空行分隔 = 多个工作项） */
@@ -99,6 +101,7 @@ export function startRun(
     store.saveWorkflowRun({
         id: runId,
         taskId: input.taskId,
+        ...(input.title === undefined ? {} : { title: input.title }),
         goalId: input.goalId ?? null,
         speech: input.speech ?? null,
         templateId: template.id,

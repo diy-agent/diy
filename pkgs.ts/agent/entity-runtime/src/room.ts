@@ -182,10 +182,12 @@ export interface RoomActorDeps {
     startWorkflow?: (input: {
         roomId: string;
         taskId: string;
-        /** 一句话总目标（作为这次运行的 speech：写进每一步提示词、也做房间标题） */
+        /** 短标题（工作流列表展示用） */
+        title: string;
+        /** 一句话总目标（作为这次运行的 speech：写进每一步提示词） */
         summary: string;
         units: readonly { title: string; instruction: string }[];
-        templateId?: string;
+        templateId: string;
     }) => Promise<{ runId: string; roomId: string }>;
 }
 
@@ -1331,18 +1333,18 @@ export class RoomActor {
                                     : {
                                           startWorkflow: {
                                               start: (input: {
+                                                  title: string;
                                                   summary: string;
                                                   units: readonly { title: string; instruction: string }[];
-                                                  templateId?: string;
+                                                  templateId: string;
                                               }) =>
                                                   this.deps.startWorkflow!({
                                                       roomId: this.id,
                                                       taskId: this.id,
+                                                      title: input.title,
                                                       summary: input.summary,
                                                       units: input.units,
-                                                      ...(input.templateId === undefined
-                                                          ? {}
-                                                          : { templateId: input.templateId }),
+                                                      templateId: input.templateId,
                                                   }),
                                               templates: () =>
                                                   this.deps.store.listWorkflowTemplates().map((template) => ({

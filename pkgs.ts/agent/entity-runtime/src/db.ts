@@ -1281,6 +1281,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         CREATE TABLE IF NOT EXISTS workflow_runs (
             id                TEXT PRIMARY KEY,
             task_id           TEXT NOT NULL,
+            title             TEXT NOT NULL DEFAULT '',
             goal_id           TEXT NOT NULL,
             template_id       TEXT NOT NULL,
             template_snapshot TEXT NOT NULL,

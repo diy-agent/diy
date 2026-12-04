@@ -159,6 +159,8 @@ export interface StartWorkflowInput {
     readonly speech?: string;
     /** 显式给的工作项（字符串 = 标题即指令；对象 = 标题/指令分开）；优先于 speech 拆行 */
     readonly units?: readonly (string | { readonly title: string; readonly instruction: string })[];
+    /** 短标题（工作流列表展示用）；不传 = 从 speech 第一行截 20 字 */
+    readonly title?: string;
     readonly templateId?: string;
     /**
      * 发起房间（任务的 room）：启动成功后往这里发一张系统卡（提示进入工作流 + 导航地址）。
@@ -453,8 +455,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
             }
 
             const roomId = deps.newEntityId();
+            // 短标题：显式给就用，否则取第一行截 20 字（列表里只该有一句话）
+            const runTitle = (input.title ?? items[0]?.title ?? speech).trim().slice(0, 20);
             const started = startRun(store, {
                 taskId: input.taskId,
+                title: runTitle,
                 goalId,
                 speech,
                 ...(input.units === undefined ? {} : { units: input.units }),
@@ -464,12 +469,11 @@ export function workflowHost(deps: WorkflowHostDeps) {
             const run = store.workflowRunOf(started.runId);
             if (run === undefined) throw new Error('实例刚建就找不到了（不该发生）');
 
-            const title = goal?.title ?? (speech.length > 40 ? `${speech.slice(0, 40)}…` : speech);
             const spec: Room = {
                 id: roomId,
                 type: 'workflow',
                 data: {
-                    title: `${title.length > 0 ? title : '工作流'} · ${template.name}`,
+                    title: runTitle !== '' ? runTitle : `工作流 · ${template.name}`,
                     // 工作目录跟着任务走（`tasks.workspace`）：不传的话 room 的 cwd 是 undefined，
                     // 步骤 bot 手里只有 get_time —— 实测「dev 一次都没能动手，只能打回」(2026-12-01)。
                     ...(task.workspace === null || task.workspace === '' ? {} : { dir: task.workspace }),
@@ -966,7 +970,6 @@ export function workflowHost(deps: WorkflowHostDeps) {
         list(taskId: string) {
             return store.listWorkflowRuns(taskId).map((run) => {
                 const position = runPosition(store, run.id);
-                const root = run.items[0];
                 return {
                     runId: run.id,
                     roomId: run.roomId,
@@ -977,8 +980,10 @@ export function workflowHost(deps: WorkflowHostDeps) {
                     round: run.round,
                     steps: run.steps.map((step) => step.id),
                     index: position?.index ?? -1,
-                    /** 这张卡片说的是哪件事（第一条工作项的标题；没有就退回启动那句话） */
-                    title: (root?.title ?? run.speech ?? '').trim(),
+                    /** 短标题（2026-12-04 起自成一列；老数据回退到 speech / 第一条工作项） */
+                    title: (run.title || run.items[0]?.title || run.speech || '').trim(),
+                    /** 第一条工作项的完整标题（列表里 title 很短，悬停看这个） */
+                    firstItem: run.items[0]?.title ?? '',
                     /** 工作项数（启动时手给了几条） */
                     total: run.items.filter((item) => item.dropped !== true).length,
                     startedAt: run.startedAt,

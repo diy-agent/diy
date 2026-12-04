@@ -25,10 +25,13 @@ export interface WorkflowUnitDraft {
 export interface StartWorkflowHost {
     /** 起一次运行；返回 runId 与它的房间（正文里要给人链接） */
     readonly start: (input: {
+        /** 短标题（工作流列表展示用；一两句太长，20 字以内） */
+        readonly title: string;
         /** 一句话总目标（会作为这次运行的「目标」写进每一步提示词，评审也对照它） */
         readonly summary: string;
         readonly units: readonly WorkflowUnitDraft[];
-        readonly templateId?: string;
+        /** 人拍板的模板 id（必填 —— 选模板是人的事，bot 不猜） */
+        readonly templateId: string;
     }) => Promise<{ readonly runId: string; readonly roomId: string }>;
     /** 可用模板（报错时列出来，让模型自己纠正，而不是瞎猜一个 id） */
     readonly templates: () => readonly { readonly id: string; readonly name: string }[];
@@ -37,21 +40,32 @@ export interface StartWorkflowHost {
 export function startWorkflowTool(host: StartWorkflowHost) {
     return tool({
         description:
-            '把一件事拆成若干个**可独立验收**的工作单元，启动一个工作流去自动执行（每个单元依次跑模板的节点：实现 → 评审）。\n' +
+            '把一件事拆成若干个**可独立验收**的工作单元，启动一个工作流去自动执行（每个单元依次跑模板的节点）。\n' +
             '\n' +
-            '**什么时候用**：人跟你把一件事讨论清楚、你分析完该怎么做、准备真正动手时，用一次。' +
+            '**什么时候用**：人跟你把一件事讨论清楚、你把拆解方案给人看过、人明确说「就按这个开始」之后，用一次。' +
             '讨论阶段不要调它 —— 它一调，工作流立刻开跑（真模型、真改代码）。\n' +
             '\n' +
-            '**summary 是这次运行的目标**：用一两句话说清「这件事要做成什么、怎么算做完」。' +
-            '每一步的 bot 看到的就是它（评审也对照它），所以不要只写标题 —— 写清验收口径。\n' +
+            '**三个必填参数**：\n' +
+            '  · title：短标题，≤20 字，工作流列表里就靠它认人（例：「工作流页显示进度」）。\n' +
+            '  · summary：这次运行的总目标，一两句（要做什么、怎么算做完）。每一步的 bot 看到的就是它，评审也对照它。\n' +
+            '  · templateId：**人拍板的模板 id**（在同一句里点明，例：「用 dev-review 跑」）。' +
+            '人没指定就先问人，不要自己猜 —— 工作流的模板决定跑几个节点、谁来做，选错了整批都白跑。\n' +
+            '  · units：工作单元（2~4 个为宜，最多 8 个），每个是 { title, instruction }。\n' +
             '\n' +
-            '**怎么拆**：2~4 个为宜（最多 8 个）。每个单元一句话标题（title）+ 一句话指令（instruction，' +
-            '说清这个单元具体做什么、怎么算做完）。单元之间尽量互不依赖，各自能独立验收。\n' +
+            '**units 不是需求的镜像**：需求是「人希望做到什么」（可能一次给多条、也可能分几次给），' +
+            '工作单元是「这一次批给执行者的实现批次」。两者不是一一对应：\n' +
+            '  · 一个大需求 → 拆成几个可独立验收的单元（分批做）；\n' +
+            '  · 几个小需求 → 也可以合进一个单元（同处一块、一起评审更省）；\n' +
+            '  · 还没谈定的需求 → 不进入任何单元，留在对话里下次再说。\n' +
+            '每个单元的 instruction 写清「它推进什么、怎么算做完」，评审才有依据。\n' +
             '\n' +
-            '**templateId**：可以不填，缺省是 dev-review（实现 → 评审）。只有人明确要求别的模板时才填。\n' +
-            '\n' +
-            '调用成功后你会拿到 runId 与链接 —— 在正文里把 `/workflow/<runId>` 给人，让他点进去看进度。',
+            '调用成功后你会拿到 runId 与链接 —— 在正文里把 `/workflow/<runId>` 给人。',
         inputSchema: z.object({
+            title: z
+                .string()
+                .min(1)
+                .max(20)
+                .describe('短标题（≤20 字），工作流列表里靠它认人，例：工作流页显示进度'),
             summary: z
                 .string()
                 .min(1)
@@ -71,8 +85,8 @@ export function startWorkflowTool(host: StartWorkflowHost) {
                 .describe('拆出的工作单元（2~4 个为宜；每个都能独立验收）'),
             templateId: z
                 .string()
-                .optional()
-                .describe('可选。缺省 dev-review（实现 → 评审）；只有人明确要求别的模板时才填'),
+                .min(1)
+                .describe('人拍板的模板 id（例：dev-review）。人没指定就先问人，不要自己猜'),
         }),
         execute: async (input) => {
             const units = input.units.map((unit) => ({
@@ -83,21 +97,17 @@ export function startWorkflowTool(host: StartWorkflowHost) {
                 throw new Error('每个单元的 title 与 instruction 都不能为空');
             }
             // 模板先校验：错 id 直接报错并列出可用的，不把它交给 500 行外的 start 去炸
-            if (input.templateId !== undefined) {
-                const available = host.templates().map((template) => template.id);
-                if (!available.includes(input.templateId)) {
-                    throw new Error(
-                        `没有这个工作流模板：${input.templateId}（可用的：${available.join(' / ')}）—— 不填就是 dev-review`,
-                    );
-                }
+            const available = host.templates().map((template) => template.id);
+            if (!available.includes(input.templateId)) {
+                throw new Error(
+                    `没有这个工作流模板：${input.templateId}（可用的：${available.join(' / ')}）—— 模板要人指定`,
+                );
             }
             const summary = input.summary.trim();
             if (summary === '') throw new Error('summary（总目标）不能为空 —— 写清这件事要做成什么');
-            const started = await host.start({
-                summary,
-                units,
-                ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
-            });
+            const title = input.title.trim();
+            if (title === '') throw new Error('title（短标题）不能为空');
+            const started = await host.start({ title, summary, units, templateId: input.templateId });
             return {
                 ok: true,
                 runId: started.runId,
