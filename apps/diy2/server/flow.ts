@@ -407,8 +407,26 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         },
 
         status(runId) {
-            const run = store.flowRunOf(runId);
-            return run === undefined ? null : snapshotOf(run);
+            let run = store.flowRunOf(runId);
+            if (run === undefined) return null;
+            // 卡住的执行要判死，否则永远 running（进程重启 / turn 被中断都留下这种记录）：
+            // 界面每 3 秒轮询一次 status，顺手修 —— 和旧工作流同一条判据（5 分钟没动静）。
+            if (run.status === 'running') {
+                const stale = store
+                    .listFlowStepRuns(run.id)
+                    .find((step) => step.status === 'running' && Date.now() - step.updatedAt > 5 * 60 * 1000);
+                if (stale !== undefined) {
+                    store.saveFlowStepRun({
+                        ...stale,
+                        status: 'failed',
+                        updatedAt: Date.now(),
+                        finishedAt: Date.now(),
+                    });
+                    run = save(run, { status: 'blocked', updatedAt: Date.now() });
+                    syncRoom(run);
+                }
+            }
+            return snapshotOf(run);
         },
 
         async report(input) {
