@@ -204,7 +204,7 @@ export function FlowPage(): React.JSX.Element {
 
             <div className="flex min-h-0 flex-1">
                 {/* 左：需求文档 + 验收项 */}
-                <div className="flex w-[46%] min-w-0 flex-col gap-2 overflow-y-auto border-r border-border p-3">
+                <div className="flex w-2/5 min-w-0 flex-col gap-2 overflow-y-auto border-r border-border p-3">
                     <div className="rounded-xl border border-border/60 bg-muted/30 p-2">
                         <div className="flex items-center gap-2 px-1 pb-1 text-xs text-muted-foreground">
                             <span className="text-foreground">需求文档</span>
