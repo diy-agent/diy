@@ -12,6 +12,8 @@ import type { ModelMessage } from 'ai';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
+import type { WorkflowEventMeta } from '@diy-agent/protocol';
+
 import type { Author } from './types';
 
 interface EntryBase {
@@ -20,6 +22,13 @@ interface EntryBase {
     at: number;
     turn?: number;
     turnId?: string;
+    /**
+     * 这一条属于工作流的哪次执行（2026-12-04）。
+     *
+     * 必须落到**公共日志**上：bot 的产出消息要能按 `stepRunId` 反查（左栏点执行记录 →
+     * 滚到聊天里那一条）。只挂在「启动指令」上的话，人点记录只能落到指令，落不到回复。
+     */
+    workflow?: WorkflowEventMeta;
 }
 
 export type RoomEntry =

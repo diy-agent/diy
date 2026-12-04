@@ -552,6 +552,8 @@ export class RoomActor {
             messageId: saved.id,
             turn: turn.turn,
             turnId: turn.turnId,
+            // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
+            ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
         });
 
         // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
