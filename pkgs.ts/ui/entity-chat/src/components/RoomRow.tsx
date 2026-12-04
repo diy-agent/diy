@@ -327,9 +327,9 @@ export function RoomRowView({
             )}
 
             {isWorkflow ? (
-                // 工作流的名字不在这里改：标题是「目标名 · 工作流」，由 `workflow_runs` 推出来
-                // （`listRooms` 拼的），改名写进 `room.data.title` 下次刷新又会被覆盖 —— 一个
-                // 按下去看不出效果的重命名不如不给。行上只写「工作流」，全名 / 步骤进悬停。
+                // 工作流行的标题 = run 的短标题（新版 models 里 `data.title`，由 listRooms 从
+                // `flow_runs.title` 带出来）。以前这里硬编码「工作流」，一排同名分不清谁是谁
+                // （2026-12-04 用户报）。名字仍然不在这里改：真源在 run。
                 <a
                     href={href}
                     onClick={(event) => {
@@ -340,7 +340,7 @@ export function RoomRowView({
                     title={`${roomTitle(room)}${workflowStatus === undefined ? '' : ` · ${workflowStatus}`}${workflowCursor === undefined ? '' : ` · 当前步骤 ${workflowCursor}`}`}
                     className="min-w-0 flex-1 truncate text-left"
                 >
-                    工作流
+                    {roomTitle(room) === '' ? '工作流' : roomTitle(room)}
                 </a>
             ) : (
                 <EditableName
