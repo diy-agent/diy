@@ -378,21 +378,9 @@ function actorOf(spec: Room): RoomActor {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
-                // 工作流：某个步骤 bot 的轮结束了 → 判结论、发下一句（自动接力的唯一钩子）
-                if (event.kind === 'turn.end') {
-                    void workflowOf()
-                        .onTurnEnd({
-                            roomId: spec.id,
-                            botId: event.botId,
-                            turnId: event.turnId,
-                            reasonType: event.reason.type,
-                        })
-                        .catch((error: unknown) => {
-                            console.error(
-                                `[workflow] 推进失败：${error instanceof Error ? error.message : String(error)}`,
-                            );
-                        });
-                }
+                // 旧工作流的 turn.end 接力钩子随旧表一起下线（迁移 051，2026-12-04）。
+                // 新版 flow 的推进由 `submit_step_result` 的 report 驱动（结构化结论），
+                // 不靠「轮结束就猜下一步」—— 这里再查旧表只会每轮报 no such table。
             },
             budget: config.compact,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),

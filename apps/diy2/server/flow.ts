@@ -269,12 +269,17 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     }
 
     /** 推进到下一阶段（内部用；不校验人是否有权） */
-    async function moveTo(run: FlowRun, stageId: string | null, action: 'advance' | 'complete'): Promise<void> {
+    async function moveTo(
+        run: FlowRun,
+        stageId: string | null,
+        action: 'advance' | 'complete',
+        by: 'human' | 'bot' = 'bot',
+    ): Promise<void> {
         if (stageId === null) {
             const done = save(run, {
                 status: 'completed',
                 currentStage: null,
-                history: pushHistory(run, { action: 'complete', from: run.currentStage ?? undefined, by: 'workflow' }),
+                history: pushHistory(run, { action: 'complete', from: run.currentStage ?? undefined, by }),
                 updatedAt: now(),
             });
             syncRoom(done);
@@ -288,7 +293,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 action: action === 'complete' ? 'complete' : 'advance',
                 from: run.currentStage ?? undefined,
                 to: stageId,
-                by: 'workflow',
+                by,
             }),
             updatedAt: now(),
         });
@@ -486,11 +491,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const latest = steps[steps.length - 1];
             if (latest !== undefined && latest.status === 'running') return; // 在跑就别推
             const next = run.stages[index + 1] ?? null;
-            const marked = save(run, {
-                history: pushHistory(run, { action: 'advance', from: stage.id, to: next?.id ?? 'end', by: 'human' }),
-                updatedAt: now(),
-            });
-            await moveTo(marked, next?.id ?? null, 'advance');
+            // 历史由 moveTo 统一记一条（原先这里再记一次 → 一步两条 advance，2026-12-04 实测）
+            await moveTo(run, next?.id ?? null, 'advance', 'human');
         },
 
         async back(runId, stageId, reason) {
