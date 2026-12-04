@@ -405,15 +405,6 @@ function actorOf(spec: Room): RoomActor {
                         );
                     });
             },
-            stepUnits: (input) => {
-                void workflowOf()
-                    .onReport.units(input)
-                    .catch((error: unknown) => {
-                        console.error(
-                            `[workflow] 单元列表处理失败：${error instanceof Error ? error.message : String(error)}`,
-                        );
-                    });
-            },
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂

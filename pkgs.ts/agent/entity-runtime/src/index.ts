@@ -175,26 +175,22 @@ export {
     type UsageSummary,
 } from './usage';
 
-// ── 工作流（定义 / 实例 / 步骤即 bot / 推进规则）────────────────────────
+// ── 工作流（定义 / 实例 / 步骤即 bot）──────────────────────────────────
+// 2026-12-04 简化：拆合去掉，于是 `scopesOf` / `validateStructure` / `leavesOf` /
+// `advanceRun` / `nextStepOf` / `previousStepOf` / `parseConclusion` 一并退役。
 export {
-    advanceRun,
     buildStepPrompt,
     BUILTIN_TEMPLATE,
+    DEFAULT_MAX_ROUNDS,
     ensureStepBots,
     listRuns as listWorkflowRunsFromDb,
     listStepRuns,
     listTemplates as listWorkflowTemplatesFromDb,
     saveStepRun,
     stepRunOf,
-    nextStepOf,
-    parseConclusion,
     parseSteps,
-    previousStepOf,
     runOf as workflowRunOfFromDb,
     saveRun as saveWorkflowRunToDb,
-    leavesOf,
-    scopesOf,
-    validateStructure,
     saveTemplate as saveWorkflowTemplateToDb,
     seedBuiltinTemplate,
     templateOf as workflowTemplateOfFromDb,
@@ -204,14 +200,12 @@ export type {
     StepRun,
     StepRunStatus,
     WorkItem,
-    RunPatch,
-    StepConclusion,
     WorkflowRun,
     WorkflowRunStatus,
     WorkflowStep,
     WorkflowTemplate,
 } from './workflow';
 
-// ── 工作流引擎（启动 / 收结论 / 推进）────────────────────────────────
-export { goalFactsOf, runPosition, startRun, submitStepResult } from './workflow-engine';
-export type { StepAction } from './workflow-engine';
+// ── 工作流引擎（启动）──────────────────────────────────────────────
+export { goalFactsOf, itemsOf, runPosition, startRun } from './workflow-engine';
+export type { StartedRun } from './workflow-engine';

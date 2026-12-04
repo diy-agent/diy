@@ -1,35 +1,19 @@
-// workflow-host.test.ts —— 工作流宿主的状态机回归（2026-12-03）。
+// workflow-host.test.ts —— 工作流宿主的状态机回归（2026-12-04 简化后重写）。
 //
-// 锁住的是一条**已经被踩过两次**的坑：单线模板（dev-review，没有 split）的 run
-// 曾经永远停在 `running` —— `onStepReport` / `onTurnEnd` 拿 `run.items.length > 0`
-// 选路，而「启动即建根项」让它恒真，于是被送进 unit 分支、找不到 running stepRun 就
-// 静默 return；`tick` 用的又是另一个判据（unitNodes 为空就返回）。
-//
-// 这里不起 app、不起 WS：直接构造宿主 + 内存库，按「引擎会怎么调」调它 —— 断言的
-// 是选路之后的**可观察结果**（cursor 前进 / status 收口），不是内部实现。
+// 模型只有一张平铺的表：**每个工作项按顺序走完模板的每个节点**。
+// 不起 app、不起 WS：直接构造宿主 + 内存库，按「引擎会怎么调」调它 —— 断言的
+// 是推进之后的**可观察结果**（cursor / 执行记录 / run 状态），不是内部实现。
 
 import { describe, expect, it } from 'vitest';
 
 import { listStepRuns, openStore, saveStepRun, type RoomActor } from '@diy-agent/entity-runtime';
 import { seedSampleRooms } from '../server/sample-rooms';
-import type { Room } from '@diy-agent/protocol';
 
 import { workflowHost } from '../server/workflow';
 
-/** 单元级模板（plan 拆分 → 逐项 dev/review → 汇总） */
-function seedTaskWithSplit(
-    store: ReturnType<typeof openStore>,
-    templateId: string,
-    steps: { id: string; instruction: string; abilities?: Record<string, unknown> }[],
-): void {
-    // 房间 / bot 角色是 fixture（与 seedTask 共用）：只种模板不够，start 要任务和它的 bot
-    seedSampleRooms(store);
-    store.saveWorkflowTemplate({ id: templateId, name: '拆分开发', steps });
-}
-
 const DEV_REVIEW_STEPS = [
-    { id: 'dev', instruction: '实现。', abilities: {} },
-    { id: 'review', instruction: '评审。', abilities: {} },
+    { id: 'dev', instruction: '实现。' },
+    { id: 'review', instruction: '评审。' },
 ];
 
 function makeHost() {
@@ -71,33 +55,38 @@ function seedTask(store: ReturnType<typeof openStore>): string {
     return 'task:t-001';
 }
 
-describe('单线模板（无逐项节点）的 run', () => {
-    it('start 之后 dev 交结论 → cursor 前进到 review；review 交 → run completed', async () => {
+/** 该 bot 交一次结论（botId 从 run 的 stepBots 取） */
+async function report(
+    host: ReturnType<typeof makeHost>['host'],
+    store: ReturnType<typeof openStore>,
+    roomId: string,
+    node: string,
+    verdict: 'pass' | 'reject' = 'pass',
+): Promise<void> {
+    const run = store.workflowRunByRoom(roomId);
+    const botId = run?.stepBots[node] ?? '';
+    await host.onReport.step({ roomId, botId, verdict, reason: verdict === 'pass' ? 'ok' : '不行' });
+}
+
+describe('单工作项（dev → review）', () => {
+    it('start 之后 dev 交结论 → 轮到 review；review 交 → run completed', async () => {
         const { store, host } = makeHost();
         const taskId = seedTask(store);
 
         const started = await host.start({ taskId, speech: '跑一下', templateId: 'test-dev-review' });
         expect(started.stepId).toBe('dev');
+        expect(store.workflowRunOf(started.runId)?.items.map((item) => item.title)).toEqual(['跑一下']);
 
-        const run = store.workflowRunOf(started.runId);
-        expect(run?.status).toBe('running');
-        expect(run?.cursor).toBe('dev');
-
-        // dev 交结论：走的是「按 cursor 推进」那条路（items 非空但模板没有逐项节点）
-        await host.onReport.step({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: '做完了' });
+        await report(host, store, started.roomId, 'dev');
         const afterDev = store.workflowRunByRoom(started.roomId);
         expect(afterDev?.cursor).toBe('review');
         expect(afterDev?.status).toBe('running');
 
-        // review 交结论：全部步骤走完 → completed
-        const reviewBot = afterDev?.stepBots['review'] ?? '';
-        expect(reviewBot).not.toBe('');
-        await host.onReport.step({ roomId: started.roomId, botId: reviewBot, verdict: 'pass', reason: '通过' });
-        const afterReview = store.workflowRunByRoom(started.roomId);
-        expect(afterReview?.status).toBe('completed');
+        await report(host, store, started.roomId, 'review');
+        expect(store.workflowRunOf(started.runId)?.status).toBe('completed');
     });
 
-    it('一步一条执行记录（详情有内容）：dev 交完 → dev 那条 completed、review 那条 running', async () => {
+    it('每步一条执行记录（详情有内容）：dev 交完 → dev 那条 completed、review 那条 running', async () => {
         const { store, host } = makeHost();
         const taskId = seedTask(store);
         const started = await host.start({ taskId, speech: '记录', templateId: 'test-dev-review' });
@@ -105,10 +94,11 @@ describe('单线模板（无逐项节点）的 run', () => {
         const first = listStepRuns(store.db, started.runId);
         expect(first).toHaveLength(1);
         expect(first[0]?.nodeId).toBe('dev');
+        expect(first[0]?.unitId).toBe('w1');
         expect(first[0]?.status).toBe('running');
         expect(first[0]?.input).toBeTruthy();
 
-        await host.onReport.step({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: '做完了' });
+        await report(host, store, started.roomId, 'dev');
         const after = listStepRuns(store.db, started.runId);
         const dev = after.filter((stepRun) => stepRun.nodeId === 'dev');
         expect(dev.at(-1)?.status).toBe('completed');
@@ -118,136 +108,47 @@ describe('单线模板（无逐项节点）的 run', () => {
         expect(review[0]?.status).toBe('running');
     });
 
-    it('汇总节点停在 queued 时，「继续」会把它启动（2026-12-03 用户报「点继续也没用」）', async () => {
+    it('打回 → 回第一个节点并计一轮（控制流，不是失败）', async () => {
         const { store, host } = makeHost();
-        seedTaskWithSplit(store, 'test-unit-split', [
-            { id: 'plan', instruction: '拆成两项', abilities: { split: true } },
-            { id: 'dev', instruction: '实现', abilities: {} },
-            { id: 'review', instruction: '评审', abilities: {} },
-            { id: 'agg', instruction: '汇总', abilities: { join: true } },
-        ]);
-        const started = await host.start({ taskId: 'task:t-001', speech: '拆分', templateId: 'test-unit-split' });
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '打回', templateId: 'test-dev-review' });
 
-        // plan 拆出两项 → 两个单元各跑 dev/review
-        await host.onReport.units({
-            roomId: started.roomId,
-            units: [
-                { id: 'w1', title: '甲', instruction: '做甲' },
-                { id: 'w2', title: '乙', instruction: '做乙' },
-            ],
-        });
-        for (const node of ['dev', 'review', 'dev', 'review']) {
-            const run = store.workflowRunByRoom(started.roomId);
-            const botId = run?.stepBots[node] ?? '';
-            await host.onReport.step({ roomId: started.roomId, botId, verdict: 'pass', reason: 'ok' });
-        }
-
-        // 汇总节点此时已被启动（running）—— 把它改成 queued，模拟「continue 把 failed 重置」后的状态
-        const aggRun = listStepRuns(store.db, started.runId)
-            .filter((stepRun) => stepRun.nodeId === 'agg')
-            .at(-1);
-        expect(aggRun?.status).toBe('running');
-        saveStepRun(store.db, {
-            id: aggRun!.id,
-            runId: started.runId,
-            nodeId: 'agg',
-            unitId: null,
-            status: 'queued',
-        });
-
-        await host.control.pause(started.runId);
-        await host.control.resume(started.runId);
-
-        const after = listStepRuns(store.db, started.runId)
-            .filter((stepRun) => stepRun.nodeId === 'agg')
-            .at(-1);
+        await report(host, store, started.roomId, 'dev');
+        await report(host, store, started.roomId, 'review', 'reject');
+        const after = store.workflowRunByRoom(started.roomId);
         expect(after?.status).toBe('running');
-        expect(after?.input).toBeTruthy();
+        expect(after?.round).toBe(1);
+        expect(after?.cursor).toBe('dev');
+        // 新一条 dev 执行被派下去
+        const devRuns = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.nodeId === 'dev');
+        expect(devRuns.at(-1)?.status).toBe('running');
     });
 
-    it('打回汇总节点 = 重做它（不是「记一笔然后没人动」）', async () => {
+    it('打回撞熔断（round=20）→ paused，等人继续', async () => {
         const { store, host } = makeHost();
-        seedTaskWithSplit(store, 'test-unit-split-approval', [
-            { id: 'plan', instruction: '拆成两项', abilities: { split: true } },
-            { id: 'dev', instruction: '实现', abilities: {} },
-            { id: 'review', instruction: '评审', abilities: {} },
-            { id: 'agg', instruction: '汇总', abilities: { join: true, approval: true } },
-        ]);
-        const started = await host.start({
-            taskId: 'task:t-001',
-            speech: '拆分+审批',
-            templateId: 'test-unit-split-approval',
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '熔断', templateId: 'test-dev-review' });
+        // 先让 dev 过，好让 review 有一条 running 记录；再把轮次推到 19，下一次打回就该停
+        await report(host, store, started.roomId, 'dev');
+        const run = store.workflowRunOf(started.runId)!;
+        store.saveWorkflowRun({
+            id: run.id,
+            taskId: run.taskId,
+            goalId: run.goalId,
+            speech: run.speech,
+            templateId: run.templateId,
+            steps: run.steps,
+            stepBots: run.stepBots,
+            cursor: 'review',
+            round: 19,
+            status: 'running',
+            roomId: run.roomId,
+            items: run.items,
+            startedAt: run.startedAt,
         });
-        await host.onReport.units({
-            roomId: started.roomId,
-            units: [
-                { id: 'w1', title: '甲', instruction: '做甲' },
-                { id: 'w2', title: '乙', instruction: '做乙' },
-            ],
-        });
-        for (const node of ['dev', 'review', 'dev', 'review']) {
-            const run = store.workflowRunByRoom(started.roomId);
-            await host.onReport.step({
-                roomId: started.roomId,
-                botId: run?.stepBots[node] ?? '',
-                verdict: 'pass',
-                reason: 'ok',
-            });
-        }
-        // 汇总节点交结论 → 因为 abilities.approval 停在 waiting
-        const aggBot = store.workflowRunByRoom(started.roomId)?.stepBots['agg'] ?? '';
-        await host.onReport.step({ roomId: started.roomId, botId: aggBot, verdict: 'pass', reason: '汇总好了' });
-        const waiting = listStepRuns(store.db, started.runId)
-            .filter((stepRun) => stepRun.nodeId === 'agg')
-            .at(-1);
-        expect(waiting?.status).toBe('waiting');
-
-        // 打回 → 应该重置成 queued 并由 tick 立刻启动（running）
-        await host.control.approve({ runId: started.runId, stepRunId: waiting!.id, verdict: 'reject' });
-        const after = listStepRuns(store.db, started.runId)
-            .filter((stepRun) => stepRun.nodeId === 'agg')
-            .at(-1);
-        expect(after?.status).toBe('running');
-    });
-
-    it('审批通过最后一个汇总节点 → run 变 completed（不再「停在人审」）', async () => {
-        const { store, host } = makeHost();
-        seedTaskWithSplit(store, 'test-split-approve', [
-            { id: 'plan', instruction: '拆成两项', abilities: { split: true } },
-            { id: 'dev', instruction: '实现', abilities: {} },
-            { id: 'review', instruction: '评审', abilities: {} },
-            { id: 'agg', instruction: '汇总', abilities: { join: true, approval: true } },
-        ]);
-        const started = await host.start({
-            taskId: 'task:t-001',
-            speech: '审批通过',
-            templateId: 'test-split-approve',
-        });
-        await host.onReport.units({
-            roomId: started.roomId,
-            units: [
-                { id: 'w1', title: '甲', instruction: '做甲' },
-                { id: 'w2', title: '乙', instruction: '做乙' },
-            ],
-        });
-        for (const node of ['dev', 'review', 'dev', 'review']) {
-            const run = store.workflowRunByRoom(started.roomId);
-            await host.onReport.step({
-                roomId: started.roomId,
-                botId: run?.stepBots[node] ?? '',
-                verdict: 'pass',
-                reason: 'ok',
-            });
-        }
-        const aggBot = store.workflowRunByRoom(started.roomId)?.stepBots['agg'] ?? '';
-        await host.onReport.step({ roomId: started.roomId, botId: aggBot, verdict: 'pass', reason: '汇总好了' });
-        const waiting = listStepRuns(store.db, started.runId)
-            .filter((stepRun) => stepRun.nodeId === 'agg')
-            .at(-1);
-        expect(waiting?.status).toBe('waiting');
-
-        await host.control.approve({ runId: started.runId, stepRunId: waiting!.id, verdict: 'pass' });
-        expect(store.workflowRunOf(started.runId)?.status).toBe('completed');
+        await report(host, store, started.roomId, 'review', 'reject');
+        expect(store.workflowRunOf(started.runId)?.status).toBe('paused');
+        expect(store.workflowRunOf(started.runId)?.round).toBe(20);
     });
 
     it('推进时写回 updated_at（界面靠它判断「还在动」）', async () => {
@@ -257,8 +158,141 @@ describe('单线模板（无逐项节点）的 run', () => {
         const before = store.workflowRunOf(started.runId)?.updatedAt ?? 0;
 
         await new Promise((resolve) => setTimeout(resolve, 5));
-        await host.onReport.step({ roomId: started.roomId, botId: started.botId, verdict: 'pass', reason: 'ok' });
+        await report(host, store, started.roomId, 'dev');
         const after = store.workflowRunOf(started.runId)?.updatedAt ?? 0;
         expect(after).toBeGreaterThan(before);
+    });
+});
+
+describe('多工作项（启动时手给 N 条）', () => {
+    it('串行：w1.dev → w1.review → w2.dev → w2.review → completed', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({
+            taskId,
+            units: ['做甲', '做乙'],
+            templateId: 'test-dev-review',
+        });
+        const run0 = store.workflowRunOf(started.runId);
+        expect(run0?.items.map((item) => item.id)).toEqual(['w1', 'w2']);
+
+        const sequence: string[] = [];
+        for (let i = 0; i < 4; i += 1) {
+            const running = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.status === 'running').at(-1);
+            expect(running).toBeDefined();
+            sequence.push(`${running?.unitId}.${running?.nodeId}`);
+            await report(host, store, started.roomId, running!.nodeId);
+        }
+        expect(sequence).toEqual(['w1.dev', 'w1.review', 'w2.dev', 'w2.review']);
+        expect(store.workflowRunOf(started.runId)?.status).toBe('completed');
+    });
+
+    it('speech 多行也拆成多个工作项', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '甲\n乙\n丙', templateId: 'test-dev-review' });
+        expect(store.workflowRunOf(started.runId)?.items.map((item) => item.title)).toEqual(['甲', '乙', '丙']);
+    });
+
+    it('不同输入不会被静默塞进同一个 run（复用判据 = 同一组工作项）', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const a = await host.start({ taskId, units: ['甲'], templateId: 'test-dev-review' });
+        const b = await host.start({ taskId, units: ['乙'], templateId: 'test-dev-review' });
+        expect(a.runId).not.toBe(b.runId);
+    });
+});
+
+describe('没交结论 / 卡住 / 继续', () => {
+    it('turn 结束但没有 submit_step_result → 判失败并进 blocked', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '不交结论', templateId: 'test-dev-review' });
+        const run = store.workflowRunByRoom(started.roomId)!;
+        await host.onTurnEnd({
+            roomId: started.roomId,
+            botId: run.stepBots['dev'] ?? '',
+            turnId: 't-1',
+            reasonType: 'completed',
+        });
+        const after = store.workflowRunOf(started.runId);
+        expect(after?.status).toBe('blocked');
+        const failed = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.status === 'failed');
+        expect(failed).toHaveLength(1);
+        expect(failed[0]?.attempts.at(-1)?.reason).toContain('submit_step_result');
+    });
+
+    it('「继续」把 failed 重置并重新启动（轮次归零）', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '继续', templateId: 'test-dev-review' });
+        const run = store.workflowRunByRoom(started.roomId)!;
+        await host.onTurnEnd({
+            roomId: started.roomId,
+            botId: run.stepBots['dev'] ?? '',
+            turnId: 't-1',
+            reasonType: 'error',
+        });
+        await host.control.resume(started.runId);
+        const after = store.workflowRunOf(started.runId);
+        expect(after?.status).toBe('running');
+        expect(after?.round).toBe(0);
+        const running = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.status === 'running');
+        expect(running.at(-1)?.nodeId).toBe('dev');
+    });
+
+    it('暂停中仍然收尾当前步，但不再派下一步', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: '暂停收尾', templateId: 'test-dev-review' });
+        await host.control.pause(started.runId);
+        await report(host, store, started.roomId, 'dev');
+        const after = store.workflowRunOf(started.runId);
+        expect(after?.status).toBe('paused');
+        // dev 那条已收尾，没有新的 review running
+        const runs = listStepRuns(store.db, started.runId);
+        expect(runs.filter((stepRun) => stepRun.nodeId === 'review')).toHaveLength(0);
+    });
+});
+
+describe('丢弃一项后继续做其余的', () => {
+    it('drop → 该项不再进入调度，其余照常跑完', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, units: ['甲', '乙'], templateId: 'test-dev-review' });
+        const run = store.workflowRunByRoom(started.roomId)!;
+        // 让 w1.dev 失败 → blocked
+        await host.onTurnEnd({
+            roomId: started.roomId,
+            botId: run.stepBots['dev'] ?? '',
+            turnId: 't-1',
+            reasonType: 'completed',
+        });
+        expect(store.workflowRunOf(started.runId)?.status).toBe('blocked');
+        await host.control.resolveBlocked({ runId: started.runId, unitId: 'w1', action: 'drop' });
+        expect(store.workflowRunOf(started.runId)?.items.find((item) => item.id === 'w1')?.dropped).toBe(true);
+        const running = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.status === 'running').at(-1);
+        expect(running?.unitId).toBe('w2');
+    });
+
+    it('saveStepRun 直接写 queued 时「继续」会把它启动（继续的语义）', async () => {
+        const { store, host } = makeHost();
+        const taskId = seedTask(store);
+        const started = await host.start({ taskId, speech: 'queued', templateId: 'test-dev-review' });
+        const run = store.workflowRunByRoom(started.roomId)!;
+        const first = listStepRuns(store.db, started.runId)[0]!;
+        saveStepRun(store.db, {
+            id: first.id,
+            runId: started.runId,
+            nodeId: 'dev',
+            unitId: first.unitId,
+            status: 'queued',
+        });
+        await host.control.pause(started.runId);
+        await host.control.resume(started.runId);
+        const running = listStepRuns(store.db, started.runId).filter((stepRun) => stepRun.status === 'running');
+        expect(running.at(-1)?.nodeId).toBe('dev');
+        expect(running.at(-1)?.input).toBeTruthy();
+        void run;
     });
 });

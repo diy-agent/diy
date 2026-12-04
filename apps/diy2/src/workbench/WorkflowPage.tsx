@@ -94,8 +94,6 @@ function buildNodes(
             position: { x: laneX(index), y: 0 },
             data: {
                 label: step,
-                // 段（整批 / 逐项）由服务端按拆合推导，UI 只读
-                scope: data.scopes[index] === 'item' ? '逐项' : '整批',
                 kind: abilityLabelOf(def?.abilities),
                 counts,
             },
@@ -111,7 +109,6 @@ function buildNodes(
         position: { x: laneX(data.steps.length), y: 0 },
         data: {
             label: 'Done',
-            scope: '—',
             kind: '虚拟栏',
             counts: doneCount > 0 ? { done: doneCount } : {},
             virtual: true,
@@ -149,7 +146,6 @@ function buildNodes(
 /** 栏节点：虚线框 + 标题 */
 function LaneNode({ data }: NodeProps): React.JSX.Element {
     const label = String(data['label'] ?? '');
-    const scope = String(data['scope'] ?? '');
     const virtual = data['virtual'] === true;
     return (
         <div
@@ -163,7 +159,7 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
                 <span className="size-1.5 rounded-full bg-muted-foreground/50" />
                 <span className="font-medium">{label}</span>
                 <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
-                    {String(data['kind'] ?? 'exec')} · {scope}
+                    {String(data['kind'] ?? 'exec')}
                 </span>
             </div>
             {(() => {
@@ -183,14 +179,10 @@ function LaneNode({ data }: NodeProps): React.JSX.Element {
     );
 }
 
-/** 能力 → 一行标签（拆 / 合 / 审批，都没有就是「执行」） */
+/** 能力 → 一行标签（审批；没有就是「执行」） */
 function abilityLabelOf(abilities: Record<string, unknown> | undefined): string {
     if (abilities === undefined) return '执行';
-    const parts: string[] = [];
-    if (abilities['split'] === true) parts.push('拆');
-    if (abilities['join'] === true) parts.push('合');
-    if (abilities['approval'] === true) parts.push('审批');
-    return parts.length === 0 ? '执行' : parts.join(' · ');
+    return abilities['approval'] === true ? '审批' : '执行';
 }
 
 const STATE_STYLE: Record<string, string> = {
@@ -729,11 +721,7 @@ function ConfigDrawer({ data }: { data: WorkflowStatus }): React.JSX.Element {
                             <span className="rounded-full border border-sky-500/40 px-1.5 text-[10px] text-sky-500">
                                 {abilityLabelOf(step.abilities)}
                             </span>
-                            <span className="rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">
-                                {data.scopes.findIndex((scope, i) => data.stepDefs[i]?.id === step.id && scope === 'item') >= 0
-                                    ? '逐项'
-                                    : '整批'}
-                            </span>
+
                         </div>
                         <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{step.instruction}</div>
                     </div>

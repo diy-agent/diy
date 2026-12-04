@@ -1,12 +1,12 @@
-// workflow-engine.test.ts —— 把「定义 / 实例 / 结论 / 推进」接起来跑完整一轮。
+// workflow-engine.test.ts —— 启动一次运行：建实例、建步骤 bot、平铺工作项。
 //
-// 这是**集成测试**：不碰真模型、不碰网络，只把每一步的正文喂给引擎，看它把下一步交给谁。
-// 覆盖用户要的那串动作：开发 → 审批 → 打回 → 修复 → 再审批 → 完成。
+// 2026-12-04 简化后引擎只干这一件事（推进在 server 的 tick 里，见 apps/diy2/tests/workflow-host.test.ts）。
+// 这里钉的是：工作项怎么来（显式 units / speech 按行拆）、空输入报错、快照与 bot 名字对得上。
 
 import { describe, expect, it } from 'vitest';
 
 import { openStore } from '../src/db';
-import { runPosition, startRun, submitStepResult } from '../src/workflow-engine';
+import { goalFactsOf, itemsOf, runPosition, startRun } from '../src/workflow-engine';
 
 /** 一个装了任务 bot + 一个目标 + 两条需求的库 */
 function setup() {
@@ -59,139 +59,68 @@ function setup() {
     return store;
 }
 
-describe('接起来跑一轮（开发 → 审批 → 打回 → 修复 → 通过）', () => {
-    it('每一步都交给正确的 bot，打回带回原因，末步通过即 done', () => {
-        const store = setup();
-        const start = startRun(store, { taskId: 't1', goalId: 'g1', templateId: 'dev-review', roomId: 'room-wf-1' });
-        expect(start.kind).toBe('send');
-        if (start.kind !== 'send') throw new Error('应当先发给 dev');
-        expect(start.stepId).toBe('dev');
-        expect(start.botId).toBe(`bot-${start.runId}-dev`);
-        expect(start.prompt).toContain('目标：工作流 v1');
-        expect(start.prompt).toContain('- 两张表（验收：migration 能跑）');
-
-        // dev 说通过 → 轮到 review
-        const toReview = submitStepResult(store, { runId: start.runId, text: '改完了\n结论：通过' });
-        expect(toReview.kind).toBe('send');
-        if (toReview.kind !== 'send') throw new Error('应当轮到 review');
-        expect(toReview.stepId).toBe('review');
-        expect(toReview.botId).toBe(`bot-${start.runId}-review`);
-
-        // review 打回 → 回到 dev，轮次 1，提示词里带原因
-        const backToDev = submitStepResult(store, {
-            runId: start.runId,
-            text: 'P2 两条\n结论：打回（round 没落库；测试只盖 agent 步）',
-        });
-        expect(backToDev.kind).toBe('send');
-        if (backToDev.kind !== 'send') throw new Error('应当打回给 dev');
-        expect(backToDev.stepId).toBe('dev');
-        expect(backToDev.round).toBe(1);
-        expect(backToDev.prompt).toContain('上一轮被打回，原因：');
-        expect(backToDev.prompt).toContain('- round 没落库');
-
-        // dev 修完 → review；review 通过 → done
-        expect(submitStepResult(store, { runId: start.runId, text: '修好了\n结论：通过' }).kind).toBe('send');
-        const finished = submitStepResult(store, { runId: start.runId, text: '逐条对照\n结论：通过' });
-        expect(finished.kind).toBe('done');
-
-        const run = store.workflowRunOf(start.runId);
-        expect(run?.status).toBe('completed');
-        expect(run?.round).toBe(1);
-        // 步骤 bot 一路都在（没有重复建）
-        expect(store.listBots().filter((bot) => bot.domainType === 'workflow-step')).toHaveLength(2);
+describe('itemsOf（工作项怎么来）', () => {
+    it('speech 按换行拆：多行 = 多个工作项，空行跳过', () => {
+        expect(itemsOf({ speech: '甲\n\n乙\n  ' }).map((item) => item.title)).toEqual(['甲', '乙']);
+        expect(itemsOf({ speech: '甲\n乙' }).map((item) => item.id)).toEqual(['w1', 'w2']);
     });
 
-    it('位置查询：到哪一步、下一跳、上一跳', () => {
-        const store = setup();
-        const start = startRun(store, { taskId: 't1', goalId: 'g1', templateId: 'dev-review', roomId: 'r' });
-        const pos = runPosition(store, start.runId);
-        expect(pos).toEqual({
-            status: 'running',
-            cursor: 'dev',
-            round: 0,
-            index: 0,
-            total: 2,
-            next: 'review',
-            previous: null,
-        });
+    it('显式 units 优先于 speech', () => {
+        expect(itemsOf({ units: ['只有这条'], speech: '被忽略' }).map((item) => item.title)).toEqual(['只有这条']);
+    });
+
+    it('长行标题截断，指令保留原文', () => {
+        const long = 'x'.repeat(80);
+        const [item] = itemsOf({ units: [long] });
+        expect(item?.title.length).toBeLessThan(long.length);
+        expect(item?.instruction).toBe(long);
     });
 });
 
-describe('卡住的情形（不静默吞）', () => {
-    it('没写结论行 → stuck，实例留在原地', () => {
+describe('startRun', () => {
+    it('建实例 + 步骤 bot，游标停在第一步', () => {
         const store = setup();
-        const start = startRun(store, { taskId: 't1', goalId: 'g1', templateId: 'dev-review', roomId: 'r' });
-        const stuck = submitStepResult(store, { runId: start.runId, text: '改完了，但我没说结论' });
-        expect(stuck.kind).toBe('stuck');
-        if (stuck.kind === 'stuck') expect(stuck.reason).toContain('没写结论行');
-        const run = store.workflowRunOf(start.runId);
-        expect(run?.cursor).toBe('dev');
-        expect(run?.status).toBe('running');
-    });
-
-    it('实例已 completed 再提交 → stuck，不再推进', () => {
-        const store = setup();
-        const start = startRun(store, { taskId: 't1', goalId: 'g1', templateId: 'dev-review', roomId: 'r' });
-        submitStepResult(store, { runId: start.runId, text: '结论：通过' });
-        submitStepResult(store, { runId: start.runId, text: '结论：通过' });
-        const again = submitStepResult(store, { runId: start.runId, text: '结论：通过' });
-        expect(again.kind).toBe('stuck');
-        if (again.kind === 'stuck') expect(again.reason).toContain('completed');
-    });
-
-    it('实例不存在 → stuck 而不是抛', () => {
-        const store = setup();
-        expect(submitStepResult(store, { runId: 'wf-nope', text: '结论：通过' }).kind).toBe('stuck');
-    });
-});
-
-describe('打回熔断（实测跑飞过：3 分钟 2138 轮）', () => {
-    it('打回到 20 次 → 实例变 paused，返回 stuck 说清原因', () => {
-        const store = setup();
-        const start = startRun(store, { taskId: 't1', goalId: 'g1', templateId: 'dev-review', roomId: 'r' });
-        let action = submitStepResult(store, { runId: start.runId, text: '结论：通过' }); // → review
-        let steps = 0;
-        while (action.kind !== 'stuck' && steps < 60) {
-            const rejected = submitStepResult(store, { runId: start.runId, text: '结论：打回（还不行）' });
-            steps += 1;
-            if (rejected.kind === 'stuck') {
-                action = rejected;
-                break;
-            }
-            action = submitStepResult(store, { runId: start.runId, text: '结论：通过' }); // dev → review
-            steps += 1;
-        }
-        expect(action.kind).toBe('stuck');
-        const run = store.workflowRunOf(start.runId);
-        expect(run?.status).toBe('paused');
-        expect(run?.round).toBe(20);
-    });
-});
-
-describe('触发即工作单元（2026-12-02）', () => {
-    it('任何模板启动时就建根项 w1，内容 = 启动那句话', () => {
-        const store = setup();
-        const start = startRun(store, {
+        const started = startRun(store, {
             taskId: 't1',
-            speech: '给三个文档各写一段摘要',
+            goalId: 'g1',
+            speech: '做甲',
             templateId: 'dev-review',
-            roomId: 'r-w1',
+            roomId: 'room-wf-1',
         });
-        const run = store.workflowRunOf(start.runId);
-        expect(run?.items).toHaveLength(1);
-        expect(run?.items[0]?.id).toBe('w1');
-        expect(run?.items[0]?.instruction).toBe('给三个文档各写一段摘要');
+        const run = store.workflowRunOf(started.runId);
+        expect(run?.status).toBe('running');
+        expect(run?.cursor).toBe('dev');
+        expect(run?.items.map((item) => item.title)).toEqual(['做甲']);
+        expect(run?.stepBots['dev']).toBe(`bot-${started.runId}-dev`);
+        expect(run?.stepBots['review']).toBe(`bot-${started.runId}-review`);
+
+        const position = runPosition(store, started.runId);
+        expect(position?.index).toBe(0);
+        expect(position?.total).toBe(2);
     });
 
-    it('带 plan 的模板同样先有根项（拆之前不留空白期）', () => {
+    it('多工作项一次建好（启动时手给 N 条）', () => {
         const store = setup();
-        const start = startRun(store, {
+        const started = startRun(store, {
             taskId: 't1',
-            speech: '给三个文档各写一段摘要',
-            templateId: 'unit-split',
-            roomId: 'r-w1b',
+            units: ['甲', '乙', '丙'],
+            templateId: 'dev-review',
+            roomId: 'room-wf-1',
         });
-        // 根项一开始就在；plan 跑完会把它变成父项、children 挂拆出来的子项
-        expect(store.workflowRunOf(start.runId)?.items[0]?.id).toBe('w1');
+        expect(store.workflowRunOf(started.runId)?.items).toHaveLength(3);
+    });
+
+    it('没有输入直接报错（不建一个空跑的实例）', () => {
+        const store = setup();
+        expect(() =>
+            startRun(store, { taskId: 't1', templateId: 'dev-review', roomId: 'room-wf-1' }),
+        ).toThrow(/需要一个输入/);
+    });
+
+    it('目标侧事实（标题 / 验收 / 需求）仍从账本读', () => {
+        const store = setup();
+        const facts = goalFactsOf(store, 't1', 'g1');
+        expect(facts.title).toBe('工作流 v1');
+        expect(facts.needs.map((need) => need.title)).toEqual(['两张表']);
     });
 });

@@ -993,7 +993,9 @@ function Composer({
             const templateId = slash[1] ?? '';
             const speech = (slash[2] ?? '').trim();
             if (speech === '') {
-                setSlashNote('工作流后面写一句需求（例：/workflow/unit-split 给这三个文档各写一段摘要）');
+                setSlashNote(
+                    '工作流后面写一句需求；**多行 = 多个工作项**（例：/workflow/dev-review 甲\n乙\n丙）',
+                );
                 return;
             }
             setSlashNote('');

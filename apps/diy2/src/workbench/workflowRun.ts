@@ -18,13 +18,11 @@ export interface WorkflowStatus {
     readonly cursor: string | null;
     readonly round: number;
     readonly steps: readonly string[];
-    /** 步骤定义（配置抽屉用：instruction / kind / scope） */
+    /** 步骤定义（配置抽屉用：instruction / abilities） */
     readonly stepDefs: readonly { id: string; instruction: string; abilities?: Record<string, unknown> }[];
-    /** 每步在整批段还是逐项段（服务端按拆合推导，不让 UI 猜） */
-    readonly scopes: readonly ('batch' | 'item')[];
     readonly templateId: string;
     readonly index: number;
-    /** 工作项树（2026-12-02：启动即有根项，plan 拆出来的挂成 children；叶子才可执行） */
+    /** 工作项（2026-12-04 简化后平铺：启动时手给的 N 条） */
     readonly items: readonly WorkItemView[];
     /**
      * **派生好的状态快照**（2026-12-03：状态只由 server 算，UI 不派生）。
@@ -53,7 +51,6 @@ export interface WorkItemView {
     readonly id: string;
     readonly title: string;
     readonly instruction: string;
-    readonly children?: readonly WorkItemView[];
     readonly dropped?: boolean;
 }
 

@@ -20,21 +20,17 @@
 import type { DbLike } from './artifacts.js';
 
 /**
- * 一个节点的**能力集合**（2026-12-03 定形）。
+ * 一个节点的**能力集合**（2026-12-04 简化定形）。
  *
  * 为什么不是 kind/type：所有节点都由 bot 执行，人通过 approval 参与、action 是工具不是节点。
- * 剩下真正需要声明的只有三类能力：
+ * 2026-12-04 用户定：**去掉拆合**（`)split` / `join`）—— 模板只描述「每个工作项走一遍」，
+ * 「整批 / 逐项」这两段概念随之消失。剩下真正需要声明的只有两类：
  *   · `tools`    —— 额外工具（跑测试、gh pr、读写文件…）
- *   · `split` / `join` —— **结构能力**：从这里展开 / 到这里收拢（成对出现，保存时校验）
  *   · `approval` —— 完成前要人批一下（发 ask 卡片）
  */
 export interface WorkflowAbilities {
     readonly tools?: readonly string[];
-    /** 拆：本节点产出子工件（自动授予 submit_units）；之后进入「逐项」段 */
-    readonly split?: boolean;
-    /** 合：到这里收拢（无工具，纯结构声明）；之后回到「整批」段 */
-    readonly join?: boolean;
-    /** 完成前等人批（同一 split 段内的审批合并成一张卡） */
+    /** 完成前等人批（发审批卡，人批完才继续） */
     readonly approval?: boolean;
 }
 
@@ -52,25 +48,21 @@ export const WORKFLOW_STATUSES = ['running', 'paused', 'blocked', 'completed', '
 export type WorkflowRunStatus = (typeof WORKFLOW_STATUSES)[number];
 
 /**
- * 一个工作项（2026-12-02 定形：workSet 与 workUnit 合并成这一个可分解实体）。
+ * 一个工作项（2026-12-04 简化后：**平铺，不再是一棵树**）。
  *
- * · **有 children = 可分解**（plan 跑完后根项变成父节点，下面挂拆出来的子项）；
- * · **没有 children = 叶子 = 可执行**（调度只跑叶子）；
+ * 拆合逻辑去掉之后，工作项就是「启动时手给的那几条」—— 每条走完模板的所有节点，
+ * 全部通过 = 完成。没有 children、没有「叶子」概念，调度就是一张平铺的循环表。
+ *
  * · **不存状态**：它走到哪，由它在 step_runs 里的最新一条执行记录推出来 —— 两份状态迟早打架。
- *
- * 之所以不要单独的「WorkSet」概念：一次运行的工作项就是 `run.items` 这棵树，
- * 单条任务 = 只有一个节点的树。多一层容器名字，换来的是「集合为空但已经开跑」的空白期。
  */
 export interface WorkItem {
     readonly id: string;
     readonly title: string;
     /** 给这一步 bot 的指令（与模板步骤的 instruction 同性质） */
     readonly instruction: string;
-    /** 拆出来的子项（有它 = 这一项不可直接执行，只是分组） */
-    readonly children?: readonly WorkItem[];
     /**
-     * 人裁决「这一项不要了」（2026-12-03）：卡住后可以选择丢弃它继续做其余的。
-     * 丢弃 ≠ 删除：它仍在树里（记录、清理依据都还在），只是调度跳过它。
+     * 人裁决「这一项不要了」：卡住后可以选择丢弃它继续做其余的。
+     * 丢弃 ≠ 删除：它仍在列表里（记录、清理依据都还在），只是调度跳过它。
      */
     readonly dropped?: boolean;
 }
@@ -140,8 +132,7 @@ export interface WorkflowRun {
     status: WorkflowRunStatus;
     /** 工作流自己的 room（独立 room 方案）；null = 还没建 */
     roomId: string | null;
-    /** 这次运行拆分出的工作单元（plan 节点产出；null = 还没拆 / 不拆分） */
-    /** 这次运行的工作项树（启动即有一个根项；plan 拆出来的挂成它的 children） */
+    /** 这次运行的工作项（启动时手给的 N 条，平铺） */
     items: readonly WorkItem[];
     startedAt: number;
     updatedAt: number;
@@ -177,60 +168,20 @@ export function parseSteps(value: unknown, path = 'steps'): WorkflowStep[] {
 }
 
 /**
- * 解析能力集合（兼容 2026-12-02 的旧写法：`kind: 'plan'` 等价于 `abilities.split`，
- * `scope` 已由拆合推导，不再单独存）。
+ * 解析能力集合。2026-12-03 之前的老写法（`kind: 'plan'` / `abilities.split` /
+ * `abilities.join`）**一律忽略** —— 拆合已去掉（2026-12-04），旧模板加载时也只是
+ * 少一个能力，不报错。
  */
 function abilitiesOf(item: Record<string, unknown>): WorkflowAbilities | undefined {
     const raw = isObject(item.abilities) ? item.abilities : undefined;
-    const abilities: { tools?: readonly string[]; split?: boolean; join?: boolean; approval?: boolean } = {};
+    const abilities: { tools?: readonly string[]; approval?: boolean } = {};
     const tools = raw?.tools;
     if (Array.isArray(tools)) {
         const list = tools.filter((tool): tool is string => typeof tool === 'string' && tool.trim() !== '');
         if (list.length > 0) abilities.tools = list;
     }
-    if (raw?.split === true || item.kind === 'plan') abilities.split = true;
-    if (raw?.join === true) abilities.join = true;
     if (raw?.approval === true || item.kind === 'hold') abilities.approval = true;
     return Object.keys(abilities).length === 0 ? undefined : abilities;
-}
-
-/**
- * 每个节点处在哪一段（2026-12-03：由拆合推导，不再声明 `scope`）。
- *
- *   · split 之前 → `batch`（整批一次）
- *   · split 之后、join 之前 → `item`（每工件一次）
- *   · join 节点自己 → `batch`（读所有工件的结果，不逐项执行）
- *   · join 之后 → `batch`
- */
-export function scopesOf(steps: readonly WorkflowStep[]): Array<'batch' | 'item'> {
-    let inItem = false;
-    return steps.map((step) => {
-        if (step.abilities?.join === true) {
-            inItem = false;
-            return 'batch';
-        }
-        const scope: 'batch' | 'item' = inItem ? 'item' : 'batch';
-        if (step.abilities?.split === true) inItem = true;
-        return scope;
-    });
-}
-
-/** 结构校验：拆合必须成对（2026-12-03 用户定：强制完整语义，编辑期就拦住） */
-export function validateStructure(steps: readonly WorkflowStep[]): string[] {
-    const errors: string[] = [];
-    let depth = 0;
-    for (const step of steps) {
-        if (step.abilities?.split === true) depth += 1;
-        if (step.abilities?.join === true) {
-            depth -= 1;
-            if (depth < 0) {
-                errors.push(`${step.id}：join 没有对应的 split（拆合必须成对）`);
-                depth = 0;
-            }
-        }
-    }
-    if (depth > 0) errors.push('有 split 没有配对的 join —— 逐项段一直延续到末尾（拆合必须成对）');
-    return errors;
 }
 
 function toTemplate(row: Record<string, unknown>): WorkflowTemplate {
@@ -290,32 +241,21 @@ function toItems(raw: unknown): WorkItem[] {
             id?: unknown;
             title?: unknown;
             instruction?: unknown;
-            children?: unknown;
             dropped?: unknown;
+            /** 老数据（拆合时代）的 children：平铺时把子项提上来，父项只是一个分组名 */
+            children?: unknown;
         };
         if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.instruction !== 'string') {
             continue;
         }
-        const children = row.children === undefined ? undefined : toItems(row.children);
         out.push({
             id: row.id,
             title: row.title,
             instruction: row.instruction,
-            ...(children === undefined || children.length === 0 ? {} : { children }),
             ...(row.dropped === true ? { dropped: true } : {}),
         });
-    }
-    return out;
-}
-
-/** 叶子 = 可执行的项（没有 children） */
-export function leavesOf(items: readonly WorkItem[]): WorkItem[] {
-    const out: WorkItem[] = [];
-    for (const item of items) {
-        // 被人丢弃的项不再进入调度（它还在树里，作为记录与清理依据）
-        if (item.dropped === true) continue;
-        if (item.children === undefined || item.children.length === 0) out.push(item);
-        else out.push(...leavesOf(item.children));
+        // 兼容：老 run 的 children 直接提为同级（父项本身不执行，只保留它的标题作记录）
+        out.push(...toItems(row.children));
     }
     return out;
 }
@@ -347,48 +287,11 @@ export const BUILTIN_TEMPLATE: { id: string; name: string; steps: WorkflowStep[]
     ],
 };
 
-/**
- * 单元级模板「拆分 → 逐单元开发 → 逐单元评审 → 汇总」（2026-12-02）。
- *
- * 与 dev-review 的差别：plan 先把目标拆成 2~4 个单元（WorkSet），dev/review 的 scope=unit
- * （每个单元各执行一次），agg 是 run 级汇总（之后接人审）。
- */
-export const BUILTIN_UNIT_TEMPLATE: { id: string; name: string; steps: WorkflowStep[] } = {
-    id: 'unit-split',
-    name: '拆分开发（单元级）',
-    steps: [
-        {
-            id: 'plan',
-            instruction:
-                '把目标拆成 2~4 个**可独立验收**的工作单元（每单元一句话标题 + 一句指令）。' +
-                '完成后调用 submit_units 工具提交（id: w1/w2/...，title、instruction 都要填）。',
-            abilities: { split: true },
-        },
-        {
-            id: 'dev',
-            instruction: '实现你负责的这个工作单元。完成后调用 submit_step_result（verdict=pass）。',
-        },
-        {
-            id: 'review',
-            instruction: '评审这个工作单元的实现。通过写 submit_step_result(verdict=pass)，否则 reject 并写清原因。',
-        },
-        {
-            id: 'agg',
-            instruction: '汇总所有单元的结果（各自做了什么、有没有打回），写一份结论。',
-            // join + approval：汇总完成 → 停在「等待审批」，人看过再通过（= 验收）
-            abilities: { join: true, approval: true },
-        },
-    ],
-};
-
 /** 幂等插内置模板（已有同 id 就不动 —— 用户可以改它，不该被重启盖回去） */
 export function seedBuiltinTemplate(db: DbLike): void {
     db.prepare(
         'INSERT OR IGNORE INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?,?,?,1,?)',
     ).run(BUILTIN_TEMPLATE.id, BUILTIN_TEMPLATE.name, JSON.stringify(BUILTIN_TEMPLATE.steps), Date.now());
-    db.prepare(
-        'INSERT OR IGNORE INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?,?,?,1,?)',
-    ).run(BUILTIN_UNIT_TEMPLATE.id, BUILTIN_UNIT_TEMPLATE.name, JSON.stringify(BUILTIN_UNIT_TEMPLATE.steps), Date.now());
 }
 
 export function listTemplates(db: DbLike): WorkflowTemplate[] {
@@ -413,12 +316,6 @@ export function saveTemplate(
     const name = input.name.trim();
     if (name === '') throw new Error('模板 name 不能为空');
     const steps = parseSteps(input.steps);
-    // 结构校验：拆合必须成对（2026-12-03 用户定——否则末尾的整批意图节点会被逐项执行，
-    // 例如 restart 跑 N 次）。编辑期就拦住，不等到跑起来才发现。
-    const structureErrors = validateStructure(steps);
-    if (structureErrors.length > 0) {
-        throw new Error(`模板 ${input.id} 结构不合法：${structureErrors.join('；')}`);
-    }
     const createdAt = input.createdAt ?? Date.now();
     db.prepare(
         'INSERT INTO workflow_templates (id, name, steps, builtin, created_at) VALUES (?, ?, ?, ?, ?) ' +
@@ -594,24 +491,6 @@ export function listStepRuns(db: DbLike, runId: string): StepRun[] {
     return rows.map(toStepRun);
 }
 
-/**
- * 下一步：沿着快照里的顺序走，走到底 = 结束（返回 null）。
- *
- * 打回走 `previous`（回到上一步），不新建步骤 —— 与老 flow 的 `bounce` 同义，
- * 但这里没有边，只有数组下标。
- */
-export function nextStepOf(run: Pick<WorkflowRun, 'steps' | 'cursor'>): string | null {
-    const index = run.cursor === null ? -1 : run.steps.findIndex((step) => step.id === run.cursor);
-    const next = index + 1;
-    return next < run.steps.length ? run.steps[next].id : null;
-}
-
-/** 上一步：没有上一步（当前是第一步）返回 null —— 打回无处可退 */
-export function previousStepOf(run: Pick<WorkflowRun, 'steps' | 'cursor'>): string | null {
-    const index = run.cursor === null ? -1 : run.steps.findIndex((step) => step.id === run.cursor);
-    return index > 0 ? run.steps[index - 1].id : null;
-}
-
 /** 目标侧的事实（拼提示词用）：标题 / 验收口径 / 子需求 */
 export interface GoalFacts {
     readonly title: string;
@@ -650,112 +529,18 @@ export function buildStepPrompt(input: {
         for (const reason of rejected) parts.push(`- ${reason}`);
         parts.push('先逐条修完，再写结论。');
     }
-    if (step.abilities?.split === true) {
-        parts.push(
-            '',
-            '**完成这一步时，必须调用 `submit_units` 工具**提交拆分结果（这是唯一合法的结束方式）：',
-            '  · units：2~4 个工作单元，每个要有 id（w1/w2…）、title、instruction；',
-            '  · 每个单元要能独立验收（下一步会逐个执行 + 评审）。',
-            '没有调用这个工具 = 这一轮不算完成，工作流会停下等人。',
-        );
-    } else {
-        parts.push(
-            '',
-            '**完成这一步时，必须调用 `submit_step_result` 工具**（这是唯一合法的结束方式，不要用正文写结论）：',
-            '  · verdict=pass：这一步做完了，交给下一步；',
-            '  · verdict=reject：没通过，打回上一步（reason 必须写清哪里不对）。',
-            '没有调用这个工具 = 这一轮不算完成，工作流会停下等人。',
-        );
-    }
+    parts.push(
+        '',
+        '**完成这一步时，必须调用 `submit_step_result` 工具**（这是唯一合法的结束方式，不要用正文写结论）：',
+        '  · verdict=pass：这一步做完了，交给下一步；',
+        '  · verdict=reject：没通过，打回（reason 必须写清哪里不对）。',
+        '没有调用这个工具 = 这一轮不算完成，工作流会停下等人。',
+    );
     return parts.join('\n');
 }
 
-/**
- * 一步的结果：bot 最后一行说了什么。
- *
- * `unknown` 单独一档而不是默认通过 —— 默认通过等于「没审就放行」，而默认打回会让一步没写结论的
- * 轮次无限循环。到底算哪边由调用方定（v1：按通过，但留一条 warn）；这里只负责如实报。
- */
-export interface StepConclusion {
-    readonly kind: 'pass' | 'reject' | 'unknown';
-    /** 打回原因（一条一行）；`pass` / `unknown` 恒为空 */
-    readonly reasons: readonly string[];
-}
-
-/**
- * 读最后一行结论：`结论：通过` / `结论：打回（原因）`。
- *
- * 为什么只认**最后一行**：正文里出现「打回」二字不能算 —— 评审常会写「上一轮被打回的原因是…」，
- * 那是叙述不是判决。老 flow 的驱动环也是这条判据（`services/flow-runner.ts` 头注），只是那边
- * 只分通过/打回；这里多一档 unknown，让调用方显式处理「没说结论」。
- */
-export function parseConclusion(text: string): StepConclusion {
-    const lines = text
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line !== '');
-    const last = lines.at(-1) ?? '';
-    const matched = /^结论\s*[：:]\s*(通过|打回)\s*(.*)$/.exec(last);
-    if (matched === null) return { kind: 'unknown', reasons: [] };
-    if (matched[1] === '通过') return { kind: 'pass', reasons: [] };
-    // 「打回（原因）」/「打回：原因」/「打回 原因」都认；括号去掉，多原因按换行与分号拆
-    const tail = matched[2].replace(/^[（(\s：:]+/, '').replace(/[)）\s]+$/, '');
-    const reasons = tail
-        .split(/\n|；|;/)
-        .map((item) => item.trim())
-        .filter((item) => item !== '');
-    return { kind: 'reject', reasons };
-}
-
-/** 推进结果（不直接写库：store 层把它 patch 进那一行） */
-export interface RunPatch {
-    readonly cursor: string | null;
-    readonly round: number;
-    readonly status: WorkflowRunStatus;
-}
-
-/**
- * 按一步的结论推进游标 —— **这就是「有特殊规则的 room」全部规则**：
- *
- *   · 通过 → 下一步；没有下一步 = 整个工作流完成（`done`）；
- *   · 打回 → 回上一步，轮次 +1（**不设上限**，用户定的）；
- *   · 第一步就说打回 → 无处可退，留在原地并计一轮（让界面看得见「它在原地打转」）；
- *   · `unknown` / 已完成 / 已中止 → 不动（调用方决定要不要重试或叫人）。
- *
- * 纯函数：同输入同输出，可单测、可重放。
- */
-/** 打回熔断的缺省值（用户 2026-12-01 定：不设上限的意图保留，但必须有硬上限） */
+/** 打回熔断的缺省值（用户 2026-12-01 定：不设上限的意图保留，但必须有硬上限；2026-12-04 熔断由 server 的 tick 判） */
 export const DEFAULT_MAX_ROUNDS = 20;
-
-/**
- * 打回上限到了 → `paused`（停下等人），不是 `aborted`。
- *
- * 为什么必须有上限：实测（2026-12-01）两个 bot 互不认可时 **3 分钟就转 2138 轮**，
- * 每轮都是真实模型调用 —— “不设上限”在真模型上等于无限烧钱。
- * 为什么停在 paused 而不是 aborted：人接手可以开会、继续、或中止，
- * 直接归档就把“还能救”的那部分丢了。
- */
-export function advanceRun(
-    run: Pick<WorkflowRun, 'steps' | 'cursor' | 'round' | 'status'>,
-    conclusion: StepConclusion,
-    limits: { readonly maxRounds?: number } = {},
-): RunPatch {
-    const stay: RunPatch = { cursor: run.cursor, round: run.round, status: run.status };
-    if (run.status !== 'running') return stay;
-    if (conclusion.kind === 'unknown') return stay;
-    if (conclusion.kind === 'reject') {
-        const round = run.round + 1;
-        if (round >= (limits.maxRounds ?? DEFAULT_MAX_ROUNDS)) {
-            return { cursor: run.cursor, round, status: 'paused' };
-        }
-        const back = previousStepOf(run);
-        return { cursor: back ?? run.cursor, round, status: 'running' };
-    }
-    const next = nextStepOf(run);
-    return next === null
-        ? { cursor: run.cursor, round: run.round, status: 'completed' }
-        : { cursor: next, round: run.round, status: 'running' };
-}
 
 /**
  * 为一次运行建「步骤 bot」—— **步骤即 bot**（用户 2026-12-01）。

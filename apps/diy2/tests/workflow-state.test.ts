@@ -29,18 +29,16 @@ const run = (input: {
 
 const items = [{ id: 'w1', title: '改图标' }];
 const steps = ['dev', 'review'];
-const scopes: Array<'batch' | 'item'> = ['item', 'item'];
 
 const snap = (input: {
     status?: string;
     stepRuns?: StepRunLike[];
     items?: typeof items;
-    scopes?: Array<'batch' | 'item'>;
+    steps?: string[];
 }) =>
     snapshotOf({
         status: input.status ?? 'running',
-        steps,
-        scopes: input.scopes ?? scopes,
+        steps: input.steps ?? steps,
         items: input.items ?? items,
         stepRuns: input.stepRuns ?? [],
     });
@@ -92,27 +90,19 @@ describe('snapshotOf：单元状态 = 该单元最后一条执行', () => {
         expect(unit?.lane).toBe(steps.length);
     });
 
-    it('单元在所有「逐项节点」上通过就进 Done 栏（不等 run 级汇总节点）', () => {
-        const result = snapshotOf({
-            status: 'completed',
-            steps: ['plan', 'dev', 'review', 'agg'],
-            scopes: ['batch', 'item', 'item', 'batch'],
-            items,
-            stepRuns: [
-                run({ id: 'r1', nodeId: 'dev', status: 'completed', createdAt: 1, verdict: 'pass' }),
-                run({ id: 'r2', nodeId: 'review', status: 'completed', createdAt: 2, verdict: 'pass' }),
-            ],
+    it('只过了一半节点 → 停在最后一个过的节点，不进 Done', () => {
+        const result = snap({
+            stepRuns: [run({ id: 'r1', nodeId: 'dev', status: 'completed', createdAt: 1, verdict: 'pass' })],
         });
         const unit = result.units[0];
         expect(unit?.state).toBe('completed');
-        // Done 虚拟栏 = steps.length（agg 是 run 级节点，单元永远不会有它的记录）
-        expect(unit?.lane).toBe(4);
+        expect(unit?.lane).toBe(0);
     });
 
-    it('还没开始 → queued，画在第一个逐项栏', () => {
-        const result = snap({ scopes: ['batch', 'item'] });
+    it('还没开始 → queued，画在第一栏', () => {
+        const result = snap({});
         expect(result.units[0]?.state).toBe('queued');
-        expect(result.units[0]?.lane).toBe(1);
+        expect(result.units[0]?.lane).toBe(0);
     });
 
     it('当前步：最近一条 running 的 (节点, 单元)', () => {

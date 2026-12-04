@@ -47,7 +47,6 @@ import { createRoomContext } from './system-context';
 import type { WorktreeFact } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { stepResultTool } from './tools/step-result';
-import { submitUnitsTool } from './tools/submit-units';
 import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from './units';
@@ -172,11 +171,6 @@ export interface RoomActorDeps {
      * 不传 = 普通房间（没有工作流这一步）。
      */
     stepReport?: (input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }) => Promise<void> | void;
-    /**
-     * plan 节点的结构化出口（`submit_units`）：拆分出的工作单元列表。
-     * 只有 workflow 房间、且宿主给了它，步骤 bot 才会多这一个工具（是不是 plan 由宿主动判）。
-     */
-    stepUnits?: (input: { roomId: string; units: { id: string; title: string; instruction: string }[] }) => Promise<void> | void;
 }
 
 /**
@@ -1323,14 +1317,6 @@ export class RoomActor {
                       })(),
                       ...(this.adoptImage === undefined ? {} : { adoptImage: this.adoptImage }),
                   });
-        // plan 节点：拆分出的单元列表（唯一能创建单元的角色）
-        if (tools !== undefined && this.deps.spec.type === 'workflow' && this.deps.stepUnits !== undefined) {
-            const submitUnits = this.deps.stepUnits;
-            tools.submit_units = submitUnitsTool({
-                roomId: this.id,
-                onUnits: (units) => submitUnits({ roomId: this.id, units }),
-            });
-        }
         // 工作流房间：当前步骤的 bot 多一个结构化出口 —— 一步的结局是**工具参数**，不是正文。
         if (tools !== undefined && this.deps.spec.type === 'workflow' && this.deps.stepReport !== undefined) {
             const report = this.deps.stepReport;

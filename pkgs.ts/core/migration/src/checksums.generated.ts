@@ -10,6 +10,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bot-id-semantics': '469334b7812545df', /* 029-bot-id-semantics.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
     'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
+    'builtin-approval': '39eaf005b76938dd', /* 043-builtin-approval.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
@@ -29,10 +30,12 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
+    'room-status': 'c148fc7d05d9da5d', /* 046-room-status.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
     'session-per-bot': 'b7a92130843d37e4', /* 035-session-per-bot.ts */
     'session-storage': 'f68da89bcb555497', /* 024-session-storage.ts */
+    'step-run-input': 'bf326cb1eb6198dd', /* 045-step-run-input.ts */
     'task-units-kind': 'e697d0ea1d3cfc9d', /* 018-task-units-kind.ts */
     'task-units-parent': '81bbcde0e6a6c803', /* 011-task-units-parent.ts */
     'tasks-pinned-at': '35ac03f301c8ebc9', /* 023-tasks-pinned-at.ts */
@@ -43,4 +46,9 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
+    'workflow': '54045aacdefec553', /* 039-workflow.ts */
+    'workflow-abilities': '9d1cc6c1122de73d', /* 042-workflow-abilities.ts */
+    'workflow-speech': '51461ec20dd586a0', /* 041-workflow-speech.ts */
+    'workflow-status-words': '4b882b6c797d4cc2', /* 044-workflow-status-words.ts */
+    'workflow-units': 'ea169dcf58750af1', /* 040-workflow-units.ts */
 };
