@@ -16,7 +16,7 @@
   .sub{color:var(--muted);font-size:13px}
   .common{margin:14px 0 22px;border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--card);font-size:13px}
   .common b{font-weight:500}
-  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
   @media (max-width:1100px){ .grid{grid-template-columns:1fr} }
   .plan{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden;display:flex;flex-direction:column}
   .plan .head{padding:12px 14px 0}
@@ -69,6 +69,20 @@
         </div>
         <div class="frame"><iframe src="2026-12-04-workflow-chat-b-band.html" loading="lazy"></iframe></div>
         <div class="foot"><a href="2026-12-04-workflow-chat-b-band.html" target="_blank">单独打开 B</a> · 点「需求清单」展开</div>
+      </section>
+
+      <section class="plan">
+        <div class="head">
+          <h2>D · 按节点聚合 <span class="badge">按节点看</span></h2>
+          <div class="tag">左：node 栈（bot 参数 + 工作卡）｜ 右：chat</div>
+          <ul>
+            <li><b>最好的地方</b>：以「节点」为第一维 —— 每个 node 下就是它的 bot（上下文/费用）与走到这里的工作卡；点卡右栏直接跳到那张卡的当前轮次。</li>
+            <li><b>代价</b>：同一工作项会在 dev、review 两个节点各出现一次（不是重复，是两次执行片）。</li>
+            <li><b>适合</b>：想知道每条产线（node）上排了哪些活。</li>
+          </ul>
+        </div>
+        <div class="frame"><iframe src="2026-12-04-workflow-chat-d-nodes.html" loading="lazy"></iframe></div>
+        <div class="foot"><a href="2026-12-04-workflow-chat-d-nodes.html" target="_blank">单独打开 D</a> · 点左侧工作卡定位右栏轮次</div>
       </section>
 
       <section class="plan">
