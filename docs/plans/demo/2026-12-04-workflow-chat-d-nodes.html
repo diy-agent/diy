@@ -6,8 +6,14 @@
 <title>D · 按节点聚合的双栏 —— 工作流聊天页重设计（2026-12-04）</title>
 <style>
   :root{
-    --bg:#0a0a0b; --fg:#fafafa; --card:#141416; --muted:#a1a1aa; --soft:#1c1c1f;
-    --line:#27272a; --accent:#27272a; --primary:#fafafa; --primary-fg:#18181b;
+    --bg:#0a0a0b; --fg:#fafafa; --muted:#a1a1aa; --line:#27272a;
+    /* 层次用语义 token 表达（对应 shadcn 的 background / muted / card / accent）：
+       页面 = bg → 大卡（节点）= surface-1 → 小卡（工作项）= surface-2 → hover = accent */
+    --surface-1:#121214;   /* 节点大卡 */
+    --surface-2:#1b1b1f;   /* 工作小卡 */
+    --accent:#26262b;      /* 悬停 / 选中底 */
+    --ring:rgba(255,255,255,.06);
+    --primary:#fafafa; --primary-fg:#18181b;
     --ok:#4ade80; --run:#60a5fa; --warn:#fbbf24; --bad:#f87171;
     --r8:8px; --r10:10px; --r14:14px;
   }
@@ -17,28 +23,34 @@
   .titlebar b{color:var(--fg);font-weight:500;font-size:14px}
   .capsule{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;color:var(--run)}
   .shell{flex:1;display:grid;grid-template-columns:340px 1fr;min-height:0}
-  /* ── 左：节点分组 + 平铺列表项（shadcn SidebarGroup/Menu 的手法：
-        不再「卡中卡中卡」—— 分组只有小标题，项之间用留白与 hover，不用描边） ── */
-  .nodes{background:#0f0f11;border-right:1px solid var(--line);overflow:auto;padding:6px 6px 16px}
-  .group{margin-bottom:4px}
-  .group-label{display:flex;align-items:baseline;gap:6px;padding:10px 8px 4px;font-size:12px;color:var(--muted)}
-  .group-label b{color:var(--fg);font-weight:500;font-family:ui-monospace,Menlo,monospace;font-size:13px}
-  .group-label .counts{margin-left:auto;font-variant-numeric:tabular-nums}
-  .group-label .counts .run{color:var(--run)}
-  /* bot 一行：次级信息，弱到底（12px、muted），不抢工作项的注意力 */
-  .bot-line{display:flex;align-items:center;gap:6px;padding:0 8px 6px;font-size:12px;color:var(--muted)}
+  /* ── 左：节点山大卡，工作项是小卡（kanban-milestone-planner 的做法：
+        大卡一层底色、小卡再亮一层 + 细环 + 微阴影 —— 层次靠语义 token，不靠同色描边） ── */
+  .nodes{background:var(--bg);border-right:1px solid var(--line);overflow:auto;padding:10px 8px 20px}
+  .node{
+    background:var(--surface-1);border:1px solid var(--ring);border-radius:var(--r14);
+    padding:8px;margin-bottom:10px;
+  }
+  .node .head{display:flex;align-items:baseline;gap:6px;padding:2px 4px 8px;font-size:12px;color:var(--muted)}
+  .node .head b{color:var(--fg);font-weight:500;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+  .node .head .counts{margin-left:auto;font-variant-numeric:tabular-nums}
+  .node .head .counts .run{color:var(--run)}
+  /* bot 行：在大卡里是次级，弱一档 */
+  .bot-line{display:flex;align-items:center;gap:6px;padding:0 4px 8px;font-size:12px;color:var(--muted)}
   .bot-line .n{color:var(--fg);opacity:.85;font-family:ui-monospace,Menlo,monospace}
-  .meter{width:40px;height:3px;border-radius:999px;background:var(--line);overflow:hidden}
+  .meter{width:40px;height:3px;border-radius:999px;background:var(--accent);overflow:hidden}
   .meter i{display:block;height:100%;background:var(--muted)}
   .meter i.hot{background:var(--warn)}
   .bot-line .pct{font-variant-numeric:tabular-nums}
   .bot-line .cost{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.75}
-  /* 工作项 = 平铺项：无描边、无卡片底；hover / 选中才出现底色 */
-  .items{display:flex;flex-direction:column}
-  .item{display:block;width:100%;text-align:left;background:transparent;border:0;border-radius:var(--r8);
-        padding:7px 8px;cursor:pointer;color:var(--fg);font:inherit}
+  /* 小卡：工作项 */
+  .items{display:flex;flex-direction:column;gap:6px}
+  .item{
+    display:block;width:100%;text-align:left;cursor:pointer;color:var(--fg);font:inherit;
+    background:var(--surface-2);border:1px solid var(--ring);border-radius:var(--r10);
+    padding:8px 9px;box-shadow:0 1px 2px rgba(0,0,0,.35);
+  }
   .item:hover{background:var(--accent)}
-  .item.sel{background:var(--accent);box-shadow:inset 2px 0 0 var(--run)}
+  .item.sel{box-shadow:0 0 0 1px rgba(96,165,250,.55), 0 1px 2px rgba(0,0,0,.35)}
   .item .t{display:flex;gap:6px;align-items:baseline;font-size:13px}
   .item .t .id{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);min-width:22px}
   .item .t .need{font-size:11px;color:var(--muted);opacity:.8}
@@ -48,10 +60,14 @@
   .st-dot.ok{background:var(--ok)}
   .st-dot.q{background:#52525b}
   .st-dot.bad{background:var(--bad)}
-  /* 只有「需要你看」才给底色：弱底 + 同色字（Badge destructive 的做法） */
-  .badge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;font-size:11px}
-  .badge.warn{background:rgba(251,191,36,.12);color:var(--warn)}
-  .group+.group{border-top:1px solid var(--line);margin-top:2px;padding-top:2px}
+  /* 已完成的虚拟节点：折叠态只留一行 */
+  .node.done{padding:0;overflow:hidden}
+  .node.done .head{padding:9px 10px;cursor:pointer}
+  .node.done .head:hover{background:var(--accent)}
+  .node.done .head .arrow{transition:transform .15s}
+  .node.done.open .head .arrow{transform:rotate(90deg)}
+  .node.done .body{display:none;padding:0 8px 8px}
+  .node.done.open .body{display:block}
   /* ── 右：chat ── */
   .chat{display:flex;flex-direction:column;min-width:0}
   .msgs{flex:1;overflow:auto;padding:14px 16px 24px}
@@ -82,11 +98,11 @@
   </div>
 
   <div class="shell">
-    <!-- 左：节点分组（分组标题 → bot 一行参数 → 平铺的工作项） -->
+    <!-- 左：本次 run 的节点（大卡）+ 每个节点里的工作项（小卡）；已完成的收进折叠节点 -->
     <aside class="nodes">
 
-      <section class="group">
-        <div class="group-label"><b>dev</b><span>实现</span>
+      <section class="node">
+        <div class="head"><b>dev</b><span>实现</span>
           <span class="counts"><span class="run">1 跑</span> · 1 排</span></div>
         <div class="bot-line">
           <span class="st-dot run"></span><span class="n">dev</span>
@@ -105,8 +121,8 @@
         </div>
       </section>
 
-      <section class="group">
-        <div class="group-label"><b>review</b><span>评审</span>
+      <section class="node">
+        <div class="head"><b>review</b><span>评审</span>
           <span class="counts">0 跑 · 2 排</span></div>
         <div class="bot-line">
           <span class="st-dot q"></span><span class="n">review</span>
@@ -125,29 +141,27 @@
         </div>
       </section>
 
-      <section class="group" style="opacity:.7">
-        <div class="group-label"><b>dev</b><span>上一轮</span>
-          <span class="counts">2 完</span></div>
-        <div class="bot-line"><span class="st-dot q"></span><span class="n">dev</span>
-          <span class="cost">$0.0410</span></div>
-        <div class="items">
-          <button class="item" data-unit="w0" onclick="focusTurn('w0', this)">
-            <div class="t"><span class="id">w1</span><span>加总数</span></div>
-            <div class="meta"><span class="st-dot ok"></span>完成 · 验收通过</div>
-          </button>
+      <!-- 已完成的虚拟节点：折叠态，点标题展开 -->
+      <section class="node done" id="doneNode">
+        <div class="head" onclick="toggleDone()">
+          <span class="arrow">▸</span><b>已完成</b><span>(3)</span>
+          <span class="counts">w1 · dev / review</span>
         </div>
-      </section>
-
-      <section class="group" style="opacity:.7">
-        <div class="group-label"><b>review</b><span>上一轮</span>
-          <span class="counts">2 完</span></div>
-        <div class="bot-line"><span class="st-dot q"></span><span class="n">review</span>
-          <span class="cost">$0.0380</span></div>
-        <div class="items">
-          <button class="item" data-unit="w0r" onclick="focusTurn('w0r', this)">
-            <div class="t"><span class="id">w1</span><span>评审「加总数」</span></div>
-            <div class="meta"><span class="st-dot ok"></span>完成 · 结论通过</div>
-          </button>
+        <div class="body">
+          <div class="items">
+            <button class="item" data-unit="w0" onclick="focusTurn('w0', this)">
+              <div class="t"><span class="id">w1</span><span>加总数 · dev</span></div>
+              <div class="meta"><span class="st-dot ok"></span>完成 · 验收通过</div>
+            </button>
+            <button class="item" data-unit="w0r" onclick="focusTurn('w0r', this)">
+              <div class="t"><span class="id">w1</span><span>评审「加总数」</span></div>
+              <div class="meta"><span class="st-dot ok"></span>完成 · 结论通过</div>
+            </button>
+            <button class="item" data-unit="w0b" onclick="focusTurn('w0', this)">
+              <div class="t"><span class="id">w2</span><span>加完成数 · dev</span></div>
+              <div class="meta"><span class="st-dot ok"></span>完成 · 验收通过</div>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -184,7 +198,7 @@
           <textarea id="input" placeholder="和当前节点 bot 说点什么（回车发送）"></textarea>
           <button class="btn primary" onclick="send()">发送</button>
         </div>
-        <div class="hint" id="hint">点左侧任意工作卡 → 右侧滚到那张卡对应的对话轮次并高亮。</div>
+        <div class="hint" id="hint">点左侧工作小卡 → 右侧滚到那张卡对应的对话轮次并高亮；「已完成」节点可折叠展开。</div>
       </div>
     </main>
   </div>
@@ -203,6 +217,7 @@
       card.classList.add('sel');
       document.getElementById('hint').textContent = '已定位到 ' + unit + ' 的当前轮。';
     }
+    function toggleDone(){ document.getElementById('doneNode').classList.toggle('open'); }
     function send(){
       const input = document.getElementById('input');
       if (!input.value.trim()) return;
