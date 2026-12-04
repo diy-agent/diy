@@ -17,37 +17,41 @@
   .titlebar b{color:var(--fg);font-weight:500;font-size:14px}
   .capsule{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;color:var(--run)}
   .shell{flex:1;display:grid;grid-template-columns:340px 1fr;min-height:0}
-  /* ── 左：节点栈（node → bot 参数 → 走到这个节点的工作卡） ── */
-  .nodes{border-right:1px solid var(--line);overflow:auto;padding:8px}
-  .node{border:1px solid var(--line);border-radius:var(--r10);background:var(--card);margin-bottom:8px;overflow:hidden}
-  .node .head{display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--line);font-size:12px}
-  .node .head b{font-weight:500;font-family:ui-monospace,Menlo,monospace;font-size:13px}
-  .node .head .cnt{margin-left:auto;color:var(--muted);display:flex;gap:6px}
-  .cnt .run{color:var(--run)}
-  .cnt .q{color:var(--muted)}
-  /* bot 参数行：名字 + 上下文用量 + 费用 */
-  .botline{display:flex;align-items:center;gap:6px;padding:6px 9px;border-bottom:1px dashed var(--line);font-size:12px;color:var(--muted)}
-  .dot{width:7px;height:7px;border-radius:999px;flex:none}
-  .dot.run{background:var(--run);box-shadow:0 0 0 3px rgba(96,165,250,.15)}
-  .dot.idle{background:#52525b}
-  .botline .n{color:var(--fg);font-family:ui-monospace,Menlo,monospace}
-  .botline .m{color:var(--muted);font-family:ui-monospace,Menlo,monospace;font-size:11px}
-  .meter{width:44px;height:3px;border-radius:999px;background:var(--line);overflow:hidden}
-  .meter i{display:block;height:100%;background:var(--run)}
-  .botline .pct{font-variant-numeric:tabular-nums}
-  .botline .cost{margin-left:auto;font-variant-numeric:tabular-nums}
-  /* 工作卡：点了 → 右栏滚到对应轮次并高亮 */
-  .wc{display:block;width:100%;text-align:left;background:transparent;border:0;border-top:1px solid var(--line);padding:8px 9px;cursor:pointer;color:var(--fg);font:inherit}
-  .wc:hover{background:var(--accent)}
-  .wc .t{font-size:13px;display:flex;gap:6px;align-items:baseline}
-  .wc .t .id{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted)}
-  .wc .t .need{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:var(--r8);padding:0 4px}
-  .wc .meta{display:flex;gap:6px;align-items:center;margin-top:3px;font-size:11px;color:var(--muted)}
-  .pill{font-size:11px;border-radius:999px;padding:0 6px;border:1px solid var(--line);color:var(--muted)}
-  .pill.run{color:var(--run);border-color:rgba(96,165,250,.4)}
-  .pill.ok{color:var(--ok);border-color:rgba(74,222,128,.4)}
-  .pill.bad{color:var(--bad);border-color:rgba(248,113,113,.4)}
-  .wc.flash{background:rgba(96,165,250,.12)}
+  /* ── 左：节点分组 + 平铺列表项（shadcn SidebarGroup/Menu 的手法：
+        不再「卡中卡中卡」—— 分组只有小标题，项之间用留白与 hover，不用描边） ── */
+  .nodes{background:#0f0f11;border-right:1px solid var(--line);overflow:auto;padding:6px 6px 16px}
+  .group{margin-bottom:4px}
+  .group-label{display:flex;align-items:baseline;gap:6px;padding:10px 8px 4px;font-size:12px;color:var(--muted)}
+  .group-label b{color:var(--fg);font-weight:500;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+  .group-label .counts{margin-left:auto;font-variant-numeric:tabular-nums}
+  .group-label .counts .run{color:var(--run)}
+  /* bot 一行：次级信息，弱到底（12px、muted），不抢工作项的注意力 */
+  .bot-line{display:flex;align-items:center;gap:6px;padding:0 8px 6px;font-size:12px;color:var(--muted)}
+  .bot-line .n{color:var(--fg);opacity:.85;font-family:ui-monospace,Menlo,monospace}
+  .meter{width:40px;height:3px;border-radius:999px;background:var(--line);overflow:hidden}
+  .meter i{display:block;height:100%;background:var(--muted)}
+  .meter i.hot{background:var(--warn)}
+  .bot-line .pct{font-variant-numeric:tabular-nums}
+  .bot-line .cost{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.75}
+  /* 工作项 = 平铺项：无描边、无卡片底；hover / 选中才出现底色 */
+  .items{display:flex;flex-direction:column}
+  .item{display:block;width:100%;text-align:left;background:transparent;border:0;border-radius:var(--r8);
+        padding:7px 8px;cursor:pointer;color:var(--fg);font:inherit}
+  .item:hover{background:var(--accent)}
+  .item.sel{background:var(--accent);box-shadow:inset 2px 0 0 var(--run)}
+  .item .t{display:flex;gap:6px;align-items:baseline;font-size:13px}
+  .item .t .id{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);min-width:22px}
+  .item .t .need{font-size:11px;color:var(--muted);opacity:.8}
+  .item .meta{display:flex;gap:6px;align-items:center;margin-top:2px;padding-left:28px;font-size:11px;color:var(--muted)}
+  .st-dot{width:6px;height:6px;border-radius:999px;flex:none}
+  .st-dot.run{background:var(--run)}
+  .st-dot.ok{background:var(--ok)}
+  .st-dot.q{background:#52525b}
+  .st-dot.bad{background:var(--bad)}
+  /* 只有「需要你看」才给底色：弱底 + 同色字（Badge destructive 的做法） */
+  .badge{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:999px;font-size:11px}
+  .badge.warn{background:rgba(251,191,36,.12);color:var(--warn)}
+  .group+.group{border-top:1px solid var(--line);margin-top:2px;padding-top:2px}
   /* ── 右：chat ── */
   .chat{display:flex;flex-direction:column;min-width:0}
   .msgs{flex:1;overflow:auto;padding:14px 16px 24px}
@@ -78,68 +82,74 @@
   </div>
 
   <div class="shell">
-    <!-- 左：node 栈（每个节点：bot 参数 + 走到这个节点的工作卡） -->
+    <!-- 左：节点分组（分组标题 → bot 一行参数 → 平铺的工作项） -->
     <aside class="nodes">
 
-      <div class="node">
-        <div class="head"><b>dev</b><span style="color:var(--muted)">实现</span>
-          <span class="cnt"><span class="run">1 跑</span><span class="q">1 排</span></span></div>
-        <div class="botline">
-          <span class="dot run"></span><span class="n">dev</span>
-          <span class="m">V4.1 Flash</span>
+      <section class="group">
+        <div class="group-label"><b>dev</b><span>实现</span>
+          <span class="counts"><span class="run">1 跑</span> · 1 排</span></div>
+        <div class="bot-line">
+          <span class="st-dot run"></span><span class="n">dev</span>
           <span class="meter"><i style="width:12%"></i></span><span class="pct">12%</span>
           <span class="cost">$0.0123</span>
         </div>
-        <button class="wc" data-unit="w1" onclick="focusTurn('w1', this)">
-          <div class="t"><span class="id">w1</span>显示工作项总数 <span class="need">r1</span></div>
-          <div class="meta"><span class="pill run">在做 3m12s</span><span>dev 正在这一轮</span></div>
-        </button>
-        <button class="wc" data-unit="w2" onclick="focusTurn('w2', this)">
-          <div class="t"><span class="id">w2</span>显示已完成数 <span class="need">r2</span></div>
-          <div class="meta"><span class="pill">排队</span><span>等 w1 过</span></div>
-        </button>
-      </div>
+        <div class="items">
+          <button class="item sel" data-unit="w1" onclick="focusTurn('w1', this)">
+            <div class="t"><span class="id">w1</span><span>显示工作项总数</span><span class="need">r1</span></div>
+            <div class="meta"><span class="st-dot run"></span>在做 3m12s · dev 正在这一轮</div>
+          </button>
+          <button class="item" data-unit="w2" onclick="focusTurn('w2', this)">
+            <div class="t"><span class="id">w2</span><span>显示已完成数</span><span class="need">r2</span></div>
+            <div class="meta"><span class="st-dot q"></span>排队 · 等 w1 过</div>
+          </button>
+        </div>
+      </section>
 
-      <div class="node">
-        <div class="head"><b>review</b><span style="color:var(--muted)">评审</span>
-          <span class="cnt"><span class="run">0 跑</span><span class="q">2 排</span></span></div>
-        <div class="botline">
-          <span class="dot idle"></span><span class="n">review</span>
-          <span class="m">V4.1 Flash</span>
+      <section class="group">
+        <div class="group-label"><b>review</b><span>评审</span>
+          <span class="counts">0 跑 · 2 排</span></div>
+        <div class="bot-line">
+          <span class="st-dot q"></span><span class="n">review</span>
           <span class="meter"><i style="width:3%"></i></span><span class="pct">3%</span>
           <span class="cost">$0.0000</span>
         </div>
-        <button class="wc" data-unit="w1r" onclick="focusTurn('w1r', this)">
-          <div class="t"><span class="id">w1</span>评审「显示工作项总数」<span class="need">r1</span></div>
-          <div class="meta"><span class="pill">排队</span><span>等 dev 过</span></div>
-        </button>
-        <button class="wc" data-unit="w2r" onclick="focusTurn('w2r', this)">
-          <div class="t"><span class="id">w2</span>评审「显示已完成数」<span class="need">r2</span></div>
-          <div class="meta"><span class="pill">排队</span><span>等 w1 全过</span></div>
-        </button>
-      </div>
+        <div class="items">
+          <button class="item" data-unit="w1r" onclick="focusTurn('w1r', this)">
+            <div class="t"><span class="id">w1</span><span>评审「显示工作项总数」</span><span class="need">r1</span></div>
+            <div class="meta"><span class="st-dot q"></span>排队 · 等 dev 过</div>
+          </button>
+          <button class="item" data-unit="w2r" onclick="focusTurn('w2r', this)">
+            <div class="t"><span class="id">w2</span><span>评审「显示已完成数」</span><span class="need">r2</span></div>
+            <div class="meta"><span class="st-dot q"></span>排队 · 等 w1 全过</div>
+          </button>
+        </div>
+      </section>
 
-      <div class="node" style="opacity:.65">
-        <div class="head"><b>上一轮</b><span style="color:var(--muted)">已完成</span>
-          <span class="cnt"><span class="q">2 完</span></span></div>
-        <div class="botline"><span class="dot idle"></span><span class="n">dev</span><span class="m">V4.1 Flash</span>
+      <section class="group" style="opacity:.7">
+        <div class="group-label"><b>dev</b><span>上一轮</span>
+          <span class="counts">2 完</span></div>
+        <div class="bot-line"><span class="st-dot q"></span><span class="n">dev</span>
           <span class="cost">$0.0410</span></div>
-        <button class="wc" data-unit="w0" onclick="focusTurn('w0', this)">
-          <div class="t"><span class="id">w1</span>上次 run 的「加总数」</div>
-          <div class="meta"><span class="pill ok">完成</span><span>验收通过</span></div>
-        </button>
-      </div>
+        <div class="items">
+          <button class="item" data-unit="w0" onclick="focusTurn('w0', this)">
+            <div class="t"><span class="id">w1</span><span>加总数</span></div>
+            <div class="meta"><span class="st-dot ok"></span>完成 · 验收通过</div>
+          </button>
+        </div>
+      </section>
 
-      <div class="node" style="opacity:.65">
-        <div class="head"><b>review</b><span style="color:var(--muted)">已完成</span>
-          <span class="cnt"><span class="q">2 完</span></span></div>
-        <div class="botline"><span class="dot idle"></span><span class="n">review</span><span class="m">V4.1 Flash</span>
+      <section class="group" style="opacity:.7">
+        <div class="group-label"><b>review</b><span>上一轮</span>
+          <span class="counts">2 完</span></div>
+        <div class="bot-line"><span class="st-dot q"></span><span class="n">review</span>
           <span class="cost">$0.0380</span></div>
-        <button class="wc" data-unit="w0r" onclick="focusTurn('w0r', this)">
-          <div class="t"><span class="id">w1</span>上次 run 的「评审」</div>
-          <div class="meta"><span class="pill ok">完成</span><span>结论：通过</span></div>
-        </button>
-      </div>
+        <div class="items">
+          <button class="item" data-unit="w0r" onclick="focusTurn('w0r', this)">
+            <div class="t"><span class="id">w1</span><span>评审「加总数」</span></div>
+            <div class="meta"><span class="st-dot ok"></span>完成 · 结论通过</div>
+          </button>
+        </div>
+      </section>
 
     </aside>
 
@@ -189,9 +199,8 @@
       target.scrollIntoView({ block: 'center', behavior: 'smooth' });
       target.classList.add('focus');
       setTimeout(() => target.classList.remove('focus'), 1800);
-      document.querySelectorAll('.wc.flash').forEach(c => c.classList.remove('flash'));
-      card.classList.add('flash');
-      setTimeout(() => card.classList.remove('flash'), 1800);
+      document.querySelectorAll('.item.sel').forEach(c => c.classList.remove('sel'));
+      card.classList.add('sel');
       document.getElementById('hint').textContent = '已定位到 ' + unit + ' 的当前轮。';
     }
     function send(){
