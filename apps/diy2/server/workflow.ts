@@ -201,7 +201,10 @@ export interface StartWorkflowInput {
     /** 启动输入：一段人话（多行 = 多个工作项；`/workflow/<模板> 甲\n乙`） */
     readonly speech?: string;
     /** 显式给的工作项（字符串 = 标题即指令；对象 = 标题/指令分开）；优先于 speech 拆行 */
-    readonly units?: readonly (string | { readonly title: string; readonly instruction: string })[];
+    readonly units?: readonly (
+        | string
+        | { readonly title: string; readonly instruction: string; readonly covers?: readonly string[] }
+    )[];
     /** 短标题（工作流列表展示用）；不传 = 从 speech 第一行截 20 字 */
     readonly title?: string;
     /**
