@@ -564,7 +564,23 @@ function flowOf(): ReturnType<typeof createFlowHost> {
         actorOf,
         newEntityId,
         sayAsBot: async (roomId, botId, text, meta) => {
-            const actor = rooms.get(roomId);
+            let actor = rooms.get(roomId);
+            // 成员自愈（2026-12-05 实测踩到）：room_members 里没有这个阶段 bot 时，
+            // 指令发不出去，界面就永远显示「bot 在跑这一步」。按 run.bots 重写成员并重建 actor。
+            if (actor === undefined || actor.member(botId) === undefined) {
+                const run = store.flowRunByRoom(roomId);
+                if (run !== null && run !== undefined) {
+                    store.setMembers(
+                        roomId,
+                        Object.values(run.bots).map((id) => ({ botId: id })),
+                    );
+                    const room = store.listRooms().find((item) => item.id === roomId);
+                    if (room !== undefined) {
+                        rooms.delete(roomId);
+                        actor = actorOf(room);
+                    }
+                }
+            }
             if (actor === undefined) return;
             const bot = actor.member(botId);
             if (bot === undefined) {
