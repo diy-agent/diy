@@ -511,9 +511,13 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 humanDone: false,
                 note: '',
             }));
+            /*
+             * **每个阶段都建一个 bot**（2026-12-05 用户：「有几个节点就有几个 bot」）。
+             * 之前只给 actor=bot 的阶段建，于是人阶段（验证 / 结束）在房间里没有对话对象，
+             * @ 列表里也看不到。actor 决定「谁推进」，不决定「这个节点有没有 bot」。
+             */
             const bots: Record<string, string> = {};
             for (const stage of stages) {
-                if (stage.actor !== 'bot') continue;
                 const botId = ensureStageBot(runId, stage, input.taskId);
                 if (botId !== undefined) bots[stage.id] = botId;
             }

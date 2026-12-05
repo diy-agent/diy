@@ -1772,9 +1772,29 @@ export async function createDiy2App(opts: {
                     // 发言前先把成员同步一遍：老 run 的成员是启动那会儿的快照（见 syncMembers）。
                     // 同步会删掉内存里那份 actor 重建（refreshRoom），所以必须重新取一次 ——
                     // 拿着旧引用去 say，路由读的还是旧成员表（实测：成员补上了，回执仍「没有接收人」）。
+                    /*
+                     * 工作流房间的成员自愈（2026-12-05 用户：「@ 不出来，只看到工作流助手」）。
+                     * 原来这里调旧引擎的 `syncMembers` —— 它按**已删的** workflow_runs 重算成员，
+                     * 于是把阶段 bot 全删光、只剩任务 bot。新版按 flow_runs.bots 补齐（只补缺，不动已有）。
+                     */
                     if (actor.spec.type === 'workflow') {
-                        workflowOf().control.syncMembers(input.id);
-                        actor = requireRoom(input.id);
+                        const data = actor.spec.data as { flowRunId?: string };
+                        const run = data.flowRunId === undefined ? undefined : store.flowRunOf(data.flowRunId);
+                        if (run !== undefined) {
+                            const have = new Set(actor.spec.members.map((member) => member.botId));
+                            const missing = Object.values(run.bots).filter((botId) => !have.has(botId));
+                            if (missing.length > 0) {
+                                store.setMembers(input.id, [
+                                    ...actor.spec.members.map((member) => ({
+                                        botId: member.botId,
+                                        ...(member.profileId === undefined ? {} : { profileId: member.profileId }),
+                                    })),
+                                    ...missing.map((botId) => ({ botId })),
+                                ]);
+                                rooms.delete(input.id);
+                                actor = requireRoom(input.id);
+                            }
+                        }
                     }
                     /*
                      * **默认对话对象 = 当前节点的 bot**（用户 2026-12-05：这不是工作流特性，是原来就有的）。
