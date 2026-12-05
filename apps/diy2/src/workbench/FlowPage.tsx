@@ -149,7 +149,23 @@ export function FlowPage(): React.JSX.Element {
     };
 
     return (
-        <div className="wb-chat flex h-full flex-col">
+        <div className="wb-chat relative flex h-full flex-col">
+            {/* 终态印章：盖在整页上（pointer-events-none，不挡操作）。
+                run 与 workitem 合并成一个实体，但界面上仍要能一眼看出「整个 run 结束了」——
+                左栏状态区只说明「当前工作项」，盖不住整体。 */}
+            {(snap.status === 'completed' || snap.status === 'cancelled') && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex items-start justify-end overflow-hidden">
+                    <div
+                        className={`mt-24 mr-6 -rotate-12 select-none rounded-xl border-4 px-6 py-2 text-3xl font-bold tracking-widest opacity-25 ${
+                            snap.status === 'completed'
+                                ? 'border-emerald-500 text-emerald-500'
+                                : 'border-destructive text-destructive'
+                        }`}
+                    >
+                        {snap.status === 'completed' ? '已完成' : '已取消'}
+                    </div>
+                </div>
+            )}
             {/* 阶段条：**同一时刻只有一个「当前」**；走过的打勾、弱化 */}
             <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-3 py-2">
                 {snap.stages.map((stage, index) => {
