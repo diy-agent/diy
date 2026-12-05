@@ -579,8 +579,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 void deps.saySystem(
                     next.roomId,
                     gear === 'manual'
-                        ? '已切手动挡：这一步 bot 干完不会自己提交，等你放行。'
-                        : '已切自动挡：按结论自动推进。',
+                        ? '已进入干预：bot 干完不会自己推进，你可以先看、先改、先讨论。'
+                        : '已恢复自动：bot 自己推进；人阶段视为你确认过。',
                 );
             }
             /*
@@ -589,9 +589,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              */
             if (gear === 'auto') {
                 const from = store.flowRunOf(runId);
-                if (from !== undefined && from.status === 'pending' && from.reason === 'manual') {
+                if (from === undefined) return;
+                if (from.status === 'pending' && from.reason === 'manual') {
+                    // 干预中 → 放手：让 bot 继续（若它没在跑，tick 会重新发指令）
                     const resumed = save(from, { status: 'running', reason: null, updatedAt: now() });
                     void tick(resumed.id);
+                } else if (from.status === 'pending' && from.reason === 'human_stage') {
+                    // 人阶段：切回自动 = 人确认过了 → 推进（不再需要单独的「通过」按钮）
+                    void this.advance(runId);
                 } else {
                     void tick(runId);
                 }

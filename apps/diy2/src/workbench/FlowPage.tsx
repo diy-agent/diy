@@ -91,7 +91,7 @@ const STATUS_TEXT: Record<Snapshot['status'], string> = {
 const REASON_TEXT: Record<string, string> = {
     not_started: '还没开始',
     human_stage: '等你处理',
-    manual: '手动挡：干完等你放行',
+    manual: '干预中：等你处理',
     no_report: '跑完没交结论',
     failed: '这一步失败了',
     interrupted: '你停止了本轮',
@@ -251,7 +251,7 @@ export function FlowPage(): React.JSX.Element {
                 })}
 
                 <span className="ml-auto flex items-center gap-1.5 text-xs">
-                    {/* 自动挡开关：关 = 手动挡（bot 干完不推进，等人放行） */}
+                    {/* 自动 / 干预：干预 = bot 干完不推进，人先看/先改/先讨论，之后切回自动或让它继续 */}
                     <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
                         <Switch
                             size="sm"
@@ -261,7 +261,7 @@ export function FlowPage(): React.JSX.Element {
                                 act(() => diy2.flow.setGear(runId, checked ? 'auto' : 'manual'))
                             }
                         />
-                        <span>{snap.gear === 'manual' ? '手动挡' : '自动挡'}</span>
+                        <span>{snap.gear === 'manual' ? '干预中' : '自动'}</span>
                     </label>
                     {snap.actions.includes('cancel') && (
                         <Button
@@ -571,7 +571,10 @@ export function FlowPage(): React.JSX.Element {
                       自动挡自己进下一阶段，手动挡等人切回自动挡。
                       2026-12-05 用户：「手动挡干预下，为啥还有通过和打回？岂不是和自动挡一样了」
                     */}
-                    {snap.stuck?.kind === 'waiting-human' && current !== null && current.actor !== 'bot' && (
+                    {snap.stuck?.kind === 'waiting-human' &&
+                        current !== null &&
+                        current.actor !== 'bot' &&
+                        snap.gear !== 'manual' && (
                         <div className="m-2 rounded-lg border border-sky-500/40 bg-sky-500/5 p-2.5">
                             <div className="flex items-center gap-2 text-xs">
                                 <span className="font-medium text-foreground">「{current.name}」等你确认</span>
