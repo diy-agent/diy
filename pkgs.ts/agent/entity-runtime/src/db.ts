@@ -414,7 +414,8 @@ export interface Store {
      * 建房时调它 —— 否则新任务的成员只能退回「按类型取模板」的旧口径，
      * 于是同一台机器上老房间用实例 id、新房间用 profile id，两种语义并存。
      */
-    ensureBot(domainType: string, domainId: string): string | undefined;
+    /** 建/取一个 bot。给 `profileId` 就按它建（工作流阶段 bot 靠这个各用各的名字） */
+    ensureBot(domainType: string, domainId: string, profileId?: string): string | undefined;
 
     // ── 类型默认配置（bot_profile_defaults，2026-11-26）────────────────────
     /** 全部类型默认配置 */
@@ -2135,7 +2136,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .all() as Record<string, unknown>[];
             return rows.map(toRole);
         },
-        ensureBot(domainType: string, domainId: string): string | undefined {
+        ensureBot(domainType: string, domainId: string, profileId?: string): string | undefined {
             const exists = db
                 .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
                 .get() as { n: number };
@@ -2144,10 +2145,16 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? LIMIT 1')
                 .get(domainType, domainId) as { id: string } | undefined;
             if (found !== undefined) return found.id;
-            // 2026-11-30 删了 primary_flag：同类型取建得最早的那个当模板
-            const template = db
-                .prepare('SELECT id FROM bot_profiles WHERE type = ? ORDER BY created_at ASC, rowid ASC LIMIT 1')
-                .get(domainType) as { id: string } | undefined;
+            // 给了 profileId 就用它（阶段 bot：每个节点一个 profile，名字 = 节点名）；
+            // 否则同类型取建得最早的那个当模板（2026-11-30 删了 primary_flag）
+            const template =
+                profileId === undefined
+                    ? (db
+                          .prepare('SELECT id FROM bot_profiles WHERE type = ? ORDER BY created_at ASC, rowid ASC LIMIT 1')
+                          .get(domainType) as { id: string } | undefined)
+                    : (db.prepare('SELECT id FROM bot_profiles WHERE id = ?').get(profileId) as
+                          | { id: string }
+                          | undefined);
             if (template === undefined) return undefined;
             const botId = `bot-${domainId}`;
             db.prepare(

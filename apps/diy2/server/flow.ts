@@ -204,7 +204,26 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             template = store.listBotProfiles().find((profile) => profile.type === 'flow-stage');
         }
         if (template === undefined) return undefined;
-        return store.ensureBot('flow-stage', `${runId}:${stage.id}`);
+        /*
+         * **每个阶段一个 profile，名字 = 节点名**（2026-12-05 用户：@ 列表要显示「实现/评审/验证/结束」，
+         * 不能是 5 个「阶段助手」）。profile 决定显示名与颜色，bot 决定实例。
+         */
+        const stageProfileId = `profile-flow-${stage.id}`;
+        if (!store.listBotProfiles().some((profile) => profile.id === stageProfileId)) {
+            const stamp = now();
+            store.upsertBotProfile({
+                id: stageProfileId,
+                type: 'flow-stage',
+                name: stage.name,
+                color: template.color,
+                instructions: stage.instruction ?? '',
+                modelKey: template.modelKey,
+                reasoningEffort: template.reasoningEffort,
+                createdAt: stamp,
+                updatedAt: stamp,
+            });
+        }
+        return store.ensureBot('flow-stage', `${runId}:${stage.id}`, stageProfileId);
     }
 
     function save(run: FlowRun, patch: Partial<FlowRun> & Pick<FlowRun, 'updatedAt'>): FlowRun {
