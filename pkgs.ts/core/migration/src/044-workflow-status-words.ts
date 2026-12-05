@@ -15,13 +15,26 @@ export const migration: Migration = {
         note: '幂等：没有旧词就不动',
     },
     done: (rt) => {
-        const run = rt.db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE status IN ('done','aborted')").get() as { n: number };
-        const step = rt.db.prepare("SELECT COUNT(*) AS n FROM step_runs WHERE status = 'done'").get() as { n: number };
+        // 两张表都可能已被 051 删掉（`plan` 会调每条 done()，与执行顺序无关）
+        if (!rt.hasTable('workflow_runs') && !rt.hasTable('step_runs')) return true;
+        const run = rt.hasTable('workflow_runs')
+            ? (rt.db.prepare("SELECT COUNT(*) AS n FROM workflow_runs WHERE status IN ('done','aborted')").get() as {
+                  n: number;
+              })
+            : { n: 0 };
+        const step = rt.hasTable('step_runs')
+            ? (rt.db.prepare("SELECT COUNT(*) AS n FROM step_runs WHERE status = 'done'").get() as { n: number })
+            : { n: 0 };
         return run.n === 0 && step.n === 0;
     },
     up: (rt) => {
-        rt.db.exec("UPDATE workflow_runs SET status = 'completed' WHERE status = 'done'");
-        rt.db.exec("UPDATE workflow_runs SET status = 'cancelled' WHERE status = 'aborted'");
-        rt.db.exec("UPDATE step_runs SET status = 'completed' WHERE status = 'done'");
+        // 表可能已被 051 删掉：没有旧词要改，直接算完成（别让启动闸门在这里炸）
+        if (rt.hasTable('workflow_runs')) {
+            rt.db.exec("UPDATE workflow_runs SET status = 'completed' WHERE status = 'done'");
+            rt.db.exec("UPDATE workflow_runs SET status = 'cancelled' WHERE status = 'aborted'");
+        }
+        if (rt.hasTable('step_runs')) {
+            rt.db.exec("UPDATE step_runs SET status = 'completed' WHERE status = 'done'");
+        }
     },
 };

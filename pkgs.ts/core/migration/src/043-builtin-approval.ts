@@ -15,12 +15,15 @@ export const migration: Migration = {
         note: '幂等：已经是 approval 的不动；用户自己改过的模板会被覆盖（内置模板以代码为准）',
     },
     done: (rt) => {
+        // 表已被 051 删掉时 = 没有要补的模板（`plan` 会调每条 done()，不管 051 排没排到）
+        if (!rt.hasTable('workflow_templates')) return true;
         const row = rt.db.prepare("SELECT steps FROM workflow_templates WHERE id = 'unit-split'").get() as
             | { steps: string }
             | undefined;
         return row === undefined || row.steps.includes('"approval"');
     },
     up: (rt) => {
+        if (!rt.hasTable('workflow_templates')) return;
         const row = rt.db.prepare("SELECT steps FROM workflow_templates WHERE id = 'unit-split'").get() as
             | { steps: string }
             | undefined;

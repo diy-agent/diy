@@ -20,7 +20,20 @@ export const migration: Migration = {
         note: '幂等：已经是新形态（没有 kind/scope）的模板不动',
     },
     done: (rt) => {
-        const rows = rt.db.prepare("SELECT steps FROM workflow_templates WHERE steps LIKE '%\"scope\"%' OR steps LIKE '%\"kind\"%'").all();
+        /*
+         * 表不在 = 已完成（2026-12-05 修）。
+         *
+         * `042` 处理的是**旧**工作流模板，而 `051` 把那张表整个删了。查询顺序并不
+         * 保证 `051` 先跑：`plan` 会把**每一条**迁移的 `done()` 都调一遍来算哪些待跑，
+         * 于是这条会对着一张不存在的表 prepare → 抛 `no such table: workflow_templates`，
+         * 直接把启动闸门拦死（用户 2026-12-05 报的「读不到库」就是这个）。
+         *
+         * 语义上也没歧义：表都没了，就没有「带 kind/scope 的旧模板」要转。
+         */
+        if (!rt.hasTable('workflow_templates')) return true;
+        const rows = rt.db
+            .prepare("SELECT steps FROM workflow_templates WHERE steps LIKE '%\"scope\"%' OR steps LIKE '%\"kind\"%'")
+            .all();
         return rows.length === 0;
     },
     up: (rt) => {

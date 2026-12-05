@@ -424,3 +424,31 @@ describe('迁移指纹（Flyway 式 checksum）', () => {
         }
     });
 });
+
+describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（2026-12-05 实测）', () => {
+    // 病根：`plan` 会把**每一条**迁移的 `done()` 都调一遍来算「哪些还要跑」，
+    // 而 051 把旧工作流的表（workflow_templates / workflow_runs / step_runs）整个删了。
+    // 039 / 040 / 041 / 042 / 043 / 044 / 045 这些老迁移的 done() 还在查那几张表 →
+    // 一张新库在**首次启动**就抛 `no such table: workflow_templates`，整个库打不开
+    // （用户 2026-12-05 报的「读不到库」）。
+    //
+    // 锁的不只是某一条：所有迁移的 done() 在「旧表已删」的库上都必须跑得通。
+    it('新库（旧工作流表已删）上把全部 done() 调一遍，一条都不许抛', () => {
+        const store = openStore(file);
+        try {
+            const gone = (store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{
+                name: string;
+            }>).map((row) => row.name);
+            // 前提成立：051 真的把旧表删了（删不掉就说明这条回归测的是空气）
+            expect(gone).not.toContain('workflow_templates');
+            expect(gone).not.toContain('workflow_runs');
+            expect(gone).not.toContain('step_runs');
+
+            // 不抛就是通过；顺带确认没有「因为查不到表就把自己算成待迁移」
+            expect(() => migrationPlan(store.db)).not.toThrow();
+            expect(missingMigrations(store.db)).toEqual([]);
+        } finally {
+            store.db.close();
+        }
+    });
+});
