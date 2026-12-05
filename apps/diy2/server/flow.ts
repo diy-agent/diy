@@ -266,7 +266,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (running) actions.push('cancel-step');
             if (run.status === 'running') actions.push('pause');
             if (run.status === 'pending' && run.reason === 'manual') actions.push('resume');
-            if (latest !== undefined && (latest.status === 'failed' || latest.status === 'rejected')) actions.push('retry');
+            // 重试 = 出错后的恢复（类似 500 页的重试）：只有 failed 才给。
+            // rejected 是 bot 交的结论（打回），不是错误 —— 它走的是推进/回上游，不该出现「重试」。
+            if (latest !== undefined && latest.status === 'failed') actions.push('retry');
         }
         return {
             runId: run.id,
