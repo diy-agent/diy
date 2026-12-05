@@ -167,6 +167,8 @@ export function FlowPage(): React.JSX.Element {
     }
 
     const current = snap.stages.find((stage) => stage.id === snap.currentStage) ?? null;
+    /** 终态（完成 / 取消）之后整个 run 只读：不能再改需求、勾验收、加条目（用户 2026-12-05） */
+    const terminal = snap.status === 'completed' || snap.status === 'cancelled';
     const stageIndex = snap.stages.findIndex((stage) => stage.id === snap.currentStage);
     const finished = new Set(
         snap.stepRuns.filter((step) => step.status === 'passed').map((step) => step.stage),
@@ -392,7 +394,7 @@ export function FlowPage(): React.JSX.Element {
                                 </DropdownMenu>
                             </span>
                         </div>
-                        {docEditing ? (
+                        {docEditing && !terminal ? (
                             <textarea
                                 autoFocus
                                 value={doc}
@@ -410,7 +412,11 @@ export function FlowPage(): React.JSX.Element {
                         ) : (
                             <button
                                 type="button"
-                                onClick={() => setDocEditing(true)}
+                                disabled={terminal}
+                                onClick={() => {
+                                    if (terminal) return;
+                                    setDocEditing(true);
+                                }}
                                 className="min-h-24 w-full rounded-lg border border-transparent px-2 py-1.5 text-left text-xs whitespace-pre-wrap hover:border-border/60 hover:bg-card"
                             >
                                 {doc.trim() === '' ? (
@@ -475,7 +481,7 @@ export function FlowPage(): React.JSX.Element {
                                 size="sm"
                                 variant="ghost"
                                 className="ml-auto h-6 px-2 text-xs"
-                                disabled={busy}
+                                disabled={busy || terminal}
                                 onClick={() => setAdding(true)}
                             >
                                 + 加一条
