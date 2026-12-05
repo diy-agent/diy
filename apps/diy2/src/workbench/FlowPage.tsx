@@ -288,15 +288,14 @@ export function FlowPage(): React.JSX.Element {
                                     ? (REASON_TEXT[snap.reason] ?? STATUS_TEXT[snap.status])
                                     : STATUS_TEXT[snap.status]}
                             </span>
-                            <span className="ml-auto tabular-nums text-muted-foreground">
-                                {snap.stages.find((item) => item.id === snap.currentStage)?.name ?? '—'}（第{' '}
-                                {snap.stages.findIndex((item) => item.id === snap.currentStage) + 1}/{snap.stages.length} 段）
-                                {snap.stuck !== undefined &&
+                            {/* 阶段名与「第几段」不再写：顶部阶段条已经在说同一件事（2026-12-05 用户指出重复） */}
+                            {snap.stuck !== undefined &&
                                 snap.status !== 'completed' &&
-                                snap.status !== 'cancelled'
-                                    ? ` · ${String(Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000)))}s`
-                                    : ''}
-                            </span>
+                                snap.status !== 'cancelled' && (
+                                    <span className="ml-auto tabular-nums text-muted-foreground">
+                                        {String(Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000)))}s
+                                    </span>
+                                )}
                         </div>
                         {/* 失败原因：判死 / bot 交的结论都写在这里，不用去猜 */}
                         {snap.latestStep?.output?.value?.reason !== undefined && (
