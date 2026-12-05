@@ -898,6 +898,25 @@ function newRole(input: {
  * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
  */
 function membersOf(roomId: string, type: string): RoomMember[] {
+    /*
+     * **工作流房间的成员 = 这次 run 的全部阶段 bot + 任务 bot**（2026-12-05 实测踩到）。
+     * 原来走下面那条通用路径：`domainId === roomId` 找不到（阶段 bot 的 domainId 是
+     * `<runId>:<stage>`），退回按 profile type 派生出**一个**成员 —— 于是每次
+     * refreshRoomsOf 都把 5 个成员覆盖成 1 个，@ 列表只剩一个人。
+     */
+    if (type === 'workflow') {
+        const run = store.flowRunByRoom(roomId);
+        if (run !== undefined) {
+            const rows = new Map(store.listBots().map((bot) => [bot.id, bot] as const));
+            const ids = [...Object.values(run.bots)];
+            const taskBot = store.ensureBot('task', run.taskId);
+            if (taskBot !== undefined) ids.push(taskBot);
+            return ids.map((botId) => {
+                const row = rows.get(botId);
+                return row === undefined ? { botId } : { botId, profileId: row.profileId };
+            });
+        }
+    }
     const own = store.listBots().find((bot) => bot.domainId === roomId);
     if (own !== undefined) return [{ botId: own.id, profileId: own.profileId }];
     return membersOfType(store.listBotProfiles(), type);
