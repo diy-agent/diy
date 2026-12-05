@@ -11,7 +11,7 @@
 import * as React from 'react';
 
 import { ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
-import { Button } from '@diy-agent/ui-shadcn';
+import { Button, Switch } from '@diy-agent/ui-shadcn';
 
 interface Stage {
     id: string;
@@ -201,20 +201,18 @@ export function FlowPage(): React.JSX.Element {
                 })}
 
                 <span className="ml-auto flex items-center gap-1.5 text-xs">
-                    {/* 手动挡开关：不是状态，是「bot 干完能不能把工作推向下一节点」 */}
-                    <button
-                        type="button"
-                        className={`h-6 rounded-full border px-2 text-xs ${
-                            snap.gear === 'manual'
-                                ? 'border-violet-500/50 text-violet-400'
-                                : 'border-border text-muted-foreground'
-                        }`}
-                        disabled={busy}
-                        onClick={() => act(() => diy2.flow.setGear(runId, snap.gear === 'manual' ? 'auto' : 'manual'))}
-                        title={snap.gear === 'manual' ? '手动挡：bot 干完停下等人放行' : '自动挡：bot 干完自己推进'}
-                    >
-                        {snap.gear === 'manual' ? '手动挡' : '自动挡'}
-                    </button>
+                    {/* 自动挡开关：关 = 手动挡（bot 干完不推进，等人放行） */}
+                    <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                        <Switch
+                            size="sm"
+                            checked={snap.gear !== 'manual'}
+                            disabled={busy}
+                            onCheckedChange={(checked) =>
+                                act(() => diy2.flow.setGear(runId, checked ? 'auto' : 'manual'))
+                            }
+                        />
+                        <span>{snap.gear === 'manual' ? '手动挡' : '自动挡'}</span>
+                    </label>
                     {snap.actions.includes('retry') && (
                         <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
                             重试
