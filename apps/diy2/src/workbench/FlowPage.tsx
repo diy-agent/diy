@@ -19,6 +19,8 @@ import {
     DropdownMenuTrigger,
     Input,
     Switch,
+    ToggleGroup,
+    ToggleGroupItem,
 } from '@diy-agent/ui-shadcn';
 
 interface Stage {
@@ -558,19 +560,17 @@ export function FlowPage(): React.JSX.Element {
                 <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/50">
                     <div className="w-96 rounded-xl border border-border bg-card p-3">
                         <div className="mb-2 text-sm font-medium">打回到哪个阶段？</div>
-                        <div className="mb-2 flex flex-wrap gap-1.5">
+                        <ToggleGroup
+                            className="mb-2"
+                            value={backTarget === '' ? [] : [backTarget]}
+                            onValueChange={(value) => setBackTarget(value[0] ?? '')}
+                        >
                             {snap.backTargets.map((stage) => (
-                                <Button
-                                    key={stage.id}
-                                    size="sm"
-                                    variant={stage.id === backTarget ? 'secondary' : 'outline'}
-                                    className="h-6 px-2 text-xs"
-                                    onClick={() => setBackTarget(stage.id)}
-                                >
+                                <ToggleGroupItem key={stage.id} value={stage.id}>
                                     {stage.name}
-                                </Button>
+                                </ToggleGroupItem>
                             ))}
-                        </div>
+                        </ToggleGroup>
                         <textarea
                             value={backReason}
                             onChange={(event) => setBackReason(event.target.value)}
