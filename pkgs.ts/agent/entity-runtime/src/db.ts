@@ -2299,12 +2299,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveFlowRun(run) {
             db.prepare(
                 `INSERT INTO flow_runs
-                   (id, task_id, title, template_id, stages, current_stage, status, doc, acceptance, history,
-                    room_id, bots, round, created_at, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                   (id, task_id, title, template_id, stages, current_stage, status, reason, gear,
+                    doc, acceptance, history, room_id, bots, round, created_at, updated_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(id) DO UPDATE SET
                    title=excluded.title, stages=excluded.stages, current_stage=excluded.current_stage,
-                   status=excluded.status, doc=excluded.doc, acceptance=excluded.acceptance,
+                   status=excluded.status, reason=excluded.reason, gear=excluded.gear,
+                   doc=excluded.doc, acceptance=excluded.acceptance,
                    history=excluded.history, room_id=excluded.room_id, bots=excluded.bots,
                    round=excluded.round, updated_at=excluded.updated_at`,
             ).run(
@@ -2315,6 +2316,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 JSON.stringify(run.stages),
                 run.currentStage,
                 run.status,
+                run.reason,
+                run.gear,
                 run.doc,
                 JSON.stringify(run.acceptance),
                 JSON.stringify(run.history),
@@ -3232,6 +3235,8 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
         stages: parseStages(flowJson(row['stages'])),
         currentStage: typeof currentStage === 'string' ? currentStage : null,
         status: String(row['status']) as FlowRun['status'],
+        reason: typeof row['reason'] === 'string' ? (row['reason'] as FlowRun['reason']) : null,
+        gear: row['gear'] === 'manual' ? 'manual' : 'auto',
         doc: String(row['doc'] ?? ''),
         acceptance: parseAcceptance(flowJson(row['acceptance'])),
         history: parseHistory(flowJson(row['history'])),

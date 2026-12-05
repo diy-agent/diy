@@ -89,7 +89,7 @@ describe('flow 命令面', () => {
         expect(sent[0]?.botId).toContain(':dev');
     });
 
-    it('人阶段（验证）不启动 bot，run 停在 waiting', async () => {
+    it('人阶段（验证）不启动 bot，run 停在 pending(human_stage)', async () => {
         const { flow, sent } = makeFlow();
         const { runId } = await flow.start(START);
         // 直接把 run 挪到验证阶段（模拟前两步都通过）
@@ -103,7 +103,8 @@ describe('flow 命令面', () => {
         await flow.report({ roomId: run.roomId!, botId: 'bot:review', verdict: 'pass', reason: '审过' });
         const snap = flow.status(runId)!;
         expect(snap.currentStage).toBe('verify');
-        expect(snap.status).toBe('waiting');
+        expect(snap.status).toBe('pending');
+        expect(snap.reason).toBe('human_stage');
         // dev + review 各一条：dev 通过后 afterPass → moveTo(review) → tick 发了 review 的指令
         expect(sent.length).toBe(2);
     });
@@ -138,12 +139,13 @@ describe('flow 命令面', () => {
         await expect(flow.back(runId, 'verify')).rejects.toThrow('只能退回');
     });
 
-    it('pause 真停：执行记录标 failed，run=paused；resume 重新发指令', async () => {
+    it('pause 真停：执行记录标 failed，run=pending(manual)；resume 重新发指令', async () => {
         const { flow, sent } = makeFlow();
         const { runId } = await flow.start(START);
         await flow.pause(runId);
         let snap = flow.status(runId)!;
-        expect(snap.status).toBe('paused');
+        expect(snap.status).toBe('pending');
+        expect(snap.reason).toBe('manual');
         expect(snap.stepRuns.every((s) => s.status !== 'running')).toBe(true);
         await flow.resume(runId);
         snap = flow.status(runId)!;

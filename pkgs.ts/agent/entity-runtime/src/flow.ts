@@ -20,7 +20,35 @@ export interface FlowStage {
     readonly instruction?: string;
 }
 
-export type FlowRunStatus = 'running' | 'waiting' | 'blocked' | 'paused' | 'completed' | 'cancelled';
+/**
+ * run 只有 5 个状态（2026-12-05 用户定的口径）。
+ *
+ * 没有 done（bot 干完是事件不是状态）、没有 held（并进 pending）、没有 waiting / blocked
+ * （都是 pending 的不同原因）。节点状态是派生的，不进这里。
+ */
+export type FlowRunStatus = 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
+
+/**
+ * pending 的原因（只有 status=pending 时有意义）：
+ *   not_started  还没开始
+ *   human_stage  走到了人 / 动作阶段（本来就等人）
+ *   manual       手动挡：bot 干完不能提交，等人放行
+ *   no_report    bot 跑完但没交结论（缺一个 submit_step_result）
+ *   failed       bot 失败（工具挂 / 模型错）
+ *   interrupted  人点了「停止本轮」
+ *   stopped      人停工（不干了）
+ */
+export type FlowReason =
+    | 'not_started'
+    | 'human_stage'
+    | 'manual'
+    | 'no_report'
+    | 'failed'
+    | 'interrupted'
+    | 'stopped';
+
+/** 自动挡 / 手动挡：不是状态，是「bot 干完能不能把工作推向下一节点」的开关 */
+export type FlowGear = 'auto' | 'manual';
 
 /** 一条验收项：两个勾 + 一个备注（bot / 人都能写备注，不强制） */
 export interface FlowAcceptanceItem {
@@ -53,6 +81,9 @@ export interface FlowRun {
     readonly stages: readonly FlowStage[];
     readonly currentStage: string | null;
     readonly status: FlowRunStatus;
+    /** pending 的原因（其余状态为 null） */
+    readonly reason: FlowReason | null;
+    readonly gear: FlowGear;
     /** 需求正文（markdown；bot 与人共编） */
     readonly doc: string;
     readonly acceptance: readonly FlowAcceptanceItem[];

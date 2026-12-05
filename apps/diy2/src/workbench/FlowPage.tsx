@@ -38,7 +38,8 @@ interface Snapshot {
     title: string;
     stages: Stage[];
     currentStage: string | null;
-    status: 'running' | 'waiting' | 'blocked' | 'paused' | 'completed' | 'cancelled';
+    status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
+    reason?: 'not_started' | 'human_stage' | 'manual' | 'no_report' | 'failed' | 'interrupted' | 'stopped' | null;
     doc: string;
     acceptance: AcceptanceItem[];
     roomId: string | null;
@@ -51,12 +52,22 @@ interface Snapshot {
 }
 
 const STATUS_TEXT: Record<Snapshot['status'], string> = {
-    running: '进行中',
-    waiting: '等人',
-    blocked: '卡住',
-    paused: '已暂停',
+    queued: '排队中',
+    running: '处理中',
+    pending: '搁置',
     completed: '已完成',
     cancelled: '已取消',
+};
+
+/** pending 的原因：同一个状态在界面上要说清「为什么停」 */
+const REASON_TEXT: Record<string, string> = {
+    not_started: '还没开始',
+    human_stage: '等你处理',
+    manual: '手动挡：干完等你放行',
+    no_report: '跑完没交结论',
+    failed: '这一步失败了',
+    interrupted: '你停止了本轮',
+    stopped: '已停工',
 };
 
 export function FlowPage(): React.JSX.Element {
@@ -170,9 +181,9 @@ export function FlowPage(): React.JSX.Element {
                                 <span
                                     className={`size-1.5 rounded-full ${
                                         now
-                                            ? snap.status === 'blocked'
+                                            ? snap.reason === 'failed'
                                                 ? 'bg-amber-400'
-                                                : snap.status === 'paused'
+                                                : snap.reason === 'manual'
                                                   ? 'bg-muted-foreground'
                                                   : 'bg-sky-400'
                                             : done
@@ -193,18 +204,18 @@ export function FlowPage(): React.JSX.Element {
                     {snap.status !== 'running' && (
                         <span
                             className={`rounded-full border px-2 py-0.5 ${
-                                snap.status === 'blocked'
+                                snap.reason === 'failed'
                                     ? 'border-amber-500/40 text-amber-400'
-                                    : snap.status === 'waiting'
+                                    : snap.status === 'pending'
                                       ? 'border-sky-500/40 text-sky-400'
-                                      : snap.status === 'paused'
-                                        ? 'border-border text-muted-foreground'
-                                        : snap.status === 'completed'
+                                      : snap.status === 'completed'
                                           ? 'border-emerald-500/40 text-emerald-400'
                                           : 'border-destructive/40 text-destructive'
                             }`}
                         >
-                            {snap.status === 'blocked' ? '卡住' : STATUS_TEXT[snap.status]}
+                            {snap.status === 'pending' && snap.reason != null
+                                ? (REASON_TEXT[snap.reason] ?? STATUS_TEXT[snap.status])
+                                : STATUS_TEXT[snap.status]}
                         </span>
                     )}
                     {snap.actions.includes('advance') && (

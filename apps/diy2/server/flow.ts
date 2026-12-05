@@ -89,6 +89,8 @@ export interface FlowSnapshot {
     readonly currentStage: string | null;
     readonly current: FlowStage | null;
     readonly status: FlowRun['status'];
+    readonly reason: FlowRun['reason'];
+    readonly gear: FlowRun['gear'];
     readonly doc: string;
     readonly acceptance: readonly FlowAcceptanceItem[];
     readonly history: FlowRun['history'];
@@ -258,7 +260,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             actions.push('cancel');
             if (running) actions.push('cancel-step');
             if (run.status === 'running') actions.push('pause');
-            if (run.status === 'paused') actions.push('resume');
+            if (run.status === 'pending' && run.reason === 'manual') actions.push('resume');
             if (latest !== undefined && (latest.status === 'failed' || latest.status === 'rejected')) actions.push('retry');
         }
         return {
@@ -270,6 +272,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             currentStage: run.currentStage,
             current,
             status: run.status,
+            reason: run.reason,
+            gear: run.gear,
             doc: run.doc,
             acceptance: run.acceptance,
             history: run.history,
@@ -394,12 +398,13 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     async function tick(runId: string): Promise<void> {
         const run = store.flowRunOf(runId);
         if (run === undefined) return;
-        if (run.status === 'completed' || run.status === 'cancelled' || run.status === 'paused') return;
+        if (run.status === 'completed' || run.status === 'cancelled') return;
+        if (run.status === 'pending' && run.reason !== 'human_stage') return;
         const stage = run.stages.find((item) => item.id === run.currentStage);
         if (stage === undefined) return;
         if (stage.actor !== 'bot') {
-            if (run.status !== 'waiting') {
-                save(run, { status: 'waiting', updatedAt: now() });
+            if (run.status !== 'pending' || run.reason !== 'human_stage') {
+                save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
                 syncRoom(run);
                 if (run.roomId !== null) {
                     await deps.saySystem(
@@ -430,7 +435,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             await moveTo(run, next?.id ?? null, 'advance');
             return;
         }
-        save(run, { status: 'waiting', updatedAt: now() });
+        save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
         syncRoom(run);
         if (run.roomId !== null) {
             await deps.saySystem(run.roomId, `「${stage.name}」已通过，等你点下一步。`);
@@ -480,6 +485,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 stages,
                 currentStage: stages[0]!.id,
                 status: 'running',
+                reason: null,
+                gear: 'auto',
                 doc: input.doc ?? '',
                 acceptance,
                 history: [{ at: now(), action: 'start', to: stages[0]!.id, by: 'human' }],
@@ -515,7 +522,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                         updatedAt: Date.now(),
                         finishedAt: Date.now(),
                     });
-                    run = save(run, { status: 'blocked', updatedAt: Date.now() });
+                    run = save(run, { status: 'pending', reason: 'failed', updatedAt: Date.now() });
                     syncRoom(run);
                 }
             }
@@ -567,6 +574,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const next = save(run, {
                 currentStage: target?.id ?? stage.id,
                 status: 'running',
+                reason: null,
+                gear: 'auto',
                 round: run.round + 1,
                 history: pushHistory(run, {
                     action: 'back',
@@ -609,8 +618,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async pause(runId) {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
-            if (run.status === 'paused' || run.status === 'completed' || run.status === 'cancelled') return;
-            const next = save(run, { status: 'paused', updatedAt: now() });
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            if (run.status === 'pending' && run.reason === 'manual') return;
+            const next = save(run, { status: 'pending', reason: 'manual', gear: 'manual', updatedAt: now() });
             syncRoom(next);
             // **真停**：只改状态的话 bot 还在跑（用户 2026-12-04 实测「暂停阻止不了它」）
             if (next.roomId !== null) {
@@ -626,8 +636,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
 
         async resume(runId) {
             const run = store.flowRunOf(runId);
-            if (run === undefined || run.status !== 'paused') return;
-            const next = save(run, { status: 'running', updatedAt: now() });
+            if (run === undefined || run.status !== 'pending') return;
+            const next = save(run, { status: 'running', reason: null, updatedAt: now() });
             syncRoom(next);
             if (next.roomId !== null) await deps.saySystem(next.roomId, '已继续。');
             await tick(next.id);
@@ -665,6 +675,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const next = save(run, {
                 currentStage: stageId,
                 status: 'running',
+                reason: null,
+                gear: 'auto',
                 round: run.round + 1,
                 history: pushHistory(run, {
                     action: 'back',

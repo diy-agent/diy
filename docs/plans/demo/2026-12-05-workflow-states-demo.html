@@ -162,6 +162,7 @@
         <button data-act="resume">恢复</button>
       </div>
       <div class="btns">
+        <button class="warn" data-act="stopTurn">停止本轮</button>
         <button class="warn" data-act="stop">停工</button>
         <button class="bad" data-act="cancel">取消</button>
         <button data-act="closeHuman">人设完成</button>
@@ -239,7 +240,7 @@ function log(text) {
 
 function render() {
   const pill = (v, cls) => `<span class="pill ${cls}">${v}</span>`;
-  const reasonText = { not_started: '未开始', manual: '手动挡停', failed: '失败', stopped: '停工' };
+  const reasonText = { not_started: '未开始', manual: '手动挡停', no_report: '跑完没交结论', failed: '失败', interrupted: '人停止本轮', stopped: '停工' };
   document.getElementById('s-run').innerHTML =
     pill(S.run, S.run === 'cancelled' ? 'bad' : S.run === 'completed' ? 'ok' : S.run === 'running' ? 'warn' : '');
   document.getElementById('s-reason').textContent = S.run === 'pending' ? (reasonText[S.reason] ?? S.reason) : '—';
@@ -260,6 +261,7 @@ function render() {
   en('auto', open && S.gear === 'manual');
   en('hold', S.run === 'running' || S.run === 'queued');
   en('resume', S.run === 'pending' && S.reason !== 'not_started');
+  en('stopTurn', S.run === 'running');
   en('stop', open);
   en('cancel', open);
   en('closeHuman', open);
@@ -339,6 +341,11 @@ document.addEventListener('click', (event) => {
     log('恢复 → queued');
     say('我', '恢复这一步。', 'human', 'flow=pending → queued');
     if (S.gear === 'auto') { S.run = 'running'; S.botActive = true; log('自动挡：立刻派发 running'); }
+  } else if (act === 'stopTurn') {
+    S.run = 'pending'; S.reason = 'interrupted'; S.botActive = false;
+    log('停止本轮 → pending(reason=interrupted)：bot 被打断，已做的保留');
+    say('我', '停一下，我先说两句。', 'human', 'flow=running → pending(interrupted)');
+    say('工作流', '本轮已停止（已做的保留，继续时接着做）。', 'sys', 'reason=interrupted');
   } else if (act === 'stop') {
     S.run = 'pending'; S.reason = 'stopped'; S.botActive = false;
     log('停工 → pending(reason=stopped)：不干了，可重新开工');
