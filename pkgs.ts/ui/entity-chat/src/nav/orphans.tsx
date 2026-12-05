@@ -10,7 +10,6 @@ import { RoomRow } from '../components/RoomRow';
 import { visibleInProjectTree } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useRooms } from '../store';
-import { WorkflowChildren } from './children';
 
 function OrphansBlock({ context }: { context: NavContext }) {
     // 只订阅列表本身（见 ProjectsBlock 的同一条理由）
@@ -28,7 +27,8 @@ function OrphansBlock({ context }: { context: NavContext }) {
             room.type !== 'project' &&
             visibleInProjectTree(room) &&
             !projectIds.has(String(room.data['projectId'] ?? '')) &&
-            !(room.type === 'workflow' && shownTaskIds.has(String(room.data['taskId'] ?? ''))),
+            // 工作流不进侧栏（2026-12-05）：只从任务页的「工作流」view 进
+            room.type !== 'workflow',
     );
     if (orphans.length === 0) return null;
 
@@ -38,13 +38,6 @@ function OrphansBlock({ context }: { context: NavContext }) {
             {orphans.map((room) => (
                 <div key={room.id}>
                     <RoomRow room={room} compact={!open} onRequestDelete={host.onRequestDelete} />
-                    {/* 孤儿任务同样有它自己的工作流 room（任务没挂项目，不代表它没跑过工作流） */}
-                    <WorkflowChildren
-                        task={room}
-                        rooms={rooms}
-                        compact={!open}
-                        onRequestDelete={host.onRequestDelete}
-                    />
                 </div>
             ))}
         </div>

@@ -11,7 +11,6 @@ import { RoomRow } from '../components/RoomRow';
 import { roomTitle, visibleInProjectTree, type Room } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useRooms } from '../store';
-import { WorkflowChildren } from './children';
 
 // 只存「收起了哪些」（而不是「展开了哪些」）：新项目默认展开才符合预期，
 // 而且这份名单会自愈 —— 项目删了只是多一个用不到的 id，不用清理。
@@ -126,9 +125,8 @@ const ProjectRow = React.memo(function ProjectRow({
             {shownTasks.map((task) => (
                 <div key={task.id} className={compact ? '' : 'ml-4'}>
                     <RoomRow room={task} compact={compact} onRequestDelete={onRequestDelete} />
-                    {/* 任务下面挂的工作流 room（子节点）：一次跑一个实例一行，最新的在上。
-                        不用再判收起态 —— 项目收起时 `shownTasks` 已经是空的（上面那条分支就把子行一起藏了）。 */}
-                    <WorkflowChildren task={task} rooms={rooms} compact={compact} onRequestDelete={onRequestDelete} />
+                    {/* 工作流不再作为侧栏子行（2026-12-05 用户）：只从任务页的「工作流」view 进。
+                        侧栏只放容器（项目 / 任务），工作流是任务内部的执行，不该在导航上多一层。 */}
                 </div>
             ))}
         </div>
