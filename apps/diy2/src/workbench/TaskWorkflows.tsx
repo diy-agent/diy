@@ -133,6 +133,12 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
     const [templateId, setTemplateId] = React.useState('dev-review');
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState('');
+    /** 跟 `acceptance` 的提交口径一致：按行拆、丢空行，全空 = 没验收项 */
+    const acceptanceItems = acceptance
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
+    const acceptanceEmpty = acceptanceItems.length === 0;
 
     const submit = (): void => {
         if (title.trim() === '') {
@@ -150,10 +156,7 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
                 speech: `/workflow/${templateId} ${title.trim()}${doc.trim() === '' ? '' : `\n\n${doc.trim()}`}`,
                 templateId,
                 doc: doc.trim(),
-                acceptance: acceptance
-                    .split('\n')
-                    .map((line) => line.trim())
-                    .filter((line) => line !== ''),
+                acceptance: acceptanceItems,
             })
             .then((result) => {
                 const run = result as { runId?: string };
@@ -194,8 +197,23 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
                 value={acceptance}
                 onChange={(event) => setAcceptance(event.target.value)}
                 placeholder="验收项，一行一条（怎么算做完）"
-                className="mb-1.5 min-h-12 w-full resize-y rounded-md border border-border bg-background p-1.5 text-xs outline-none focus:border-sky-500/50"
+                className={`min-h-12 w-full resize-y rounded-md border bg-background p-1.5 text-xs outline-none focus:border-sky-500/50 ${
+                    acceptanceEmpty ? 'mb-1 border-amber-500/40' : 'mb-1.5 border-border'
+                }`}
             />
+            {/*
+             * 验收项留空要当场说清后果（2026-12-05 用户：「acceptance 可以补上」）。
+             *
+             * 不阻断启动（很多探索性工作一时说不出验收项），但也不能静默：
+             * 空的时候 bot 收到的提示词里根本没有「验收项」那段，它只被告知
+             * 「必须调用 submit_step_result」，却不知道什么算做完 —— 实测就是
+             * 连做 34 分钟不交结论。所以这里把代价写在眼前。
+             */}
+            {acceptanceEmpty && (
+                <div className="mb-1.5 text-xs text-amber-500/90">
+                    没填验收项：bot 不知道「什么算做完」，很可能一直做却交不出结论。至少写一条。
+                </div>
+            )}
             {error !== '' && <div className="mb-1 text-destructive">{error}</div>}
             <div className="flex justify-end gap-1.5">
                 <button type="button" className="rounded-md px-2 py-1 text-muted-foreground hover:bg-accent" onClick={onDone}>

@@ -23,6 +23,7 @@ function makeFlow(): {
     flow: FlowHost;
     sent: Sent[];
     said: string[];
+    systems: { roomId: string; text: string }[];
     store: ReturnType<typeof openStore>;
     /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
     setBusy: (busy: boolean) => void;
@@ -53,6 +54,8 @@ function makeFlow(): {
         pinnedAt: null,
     });
     const sent: Sent[] = [];
+    /** 系统消息（`saySystem`）：断言「验收项为空时房间里说了话」 */
+    const systems: { roomId: string; text: string }[] = [];
     /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
     let roomBusy = false;
     /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
@@ -71,7 +74,9 @@ function makeFlow(): {
         sayAsBot: async (_roomId, botId, text, meta) => {
             sent.push({ botId, text, ...(meta?.stepRunId === undefined ? {} : { stepRunId: meta.stepRunId }) });
         },
-        saySystem: async () => undefined,
+        saySystem: async (roomId, text) => {
+            systems.push({ roomId, text });
+        },
         sayHuman: async (_roomId, text) => {
             said.push(text);
         },
@@ -84,6 +89,7 @@ function makeFlow(): {
         flow,
         sent,
         said,
+        systems,
         store,
         setBusy: (busy) => {
             roomBusy = busy;
@@ -400,5 +406,33 @@ describe('判死必须看 bot 的真实活动，不看流程自己的记账字�
 
         expect(store.flowRunOf(runId)!.status).toBe(before);
         expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+    });
+});
+
+describe('验收项为空要留痕，不能静默（2026-12-05 用户：「acceptance 可以补上」）', () => {
+    // 后果很具体：`promptOf` 里「验收项」那段以 `run.acceptance.length > 0` 为前提，
+    // 空数组时整段不出现 —— bot 只被告知「必须调 submit_step_result」，却不知道
+    // 「什么算做完」。实测 fl-01a2457a 就这么连做 34 分钟、一次结论都没交。
+    it('没给验收项 → 房间里明确说一句', async () => {
+        const { flow, systems } = makeFlow();
+        const { roomId } = await flow.start({ ...START, acceptance: [] });
+        const said = systems.filter((item) => item.roomId === roomId).map((item) => item.text);
+        expect(said.some((text) => text.includes('没有验收项'))).toBe(true);
+    });
+
+    it('给了验收项 → 不啰嗦（别每一轮都劝一遍）', async () => {
+        const { flow, systems } = makeFlow();
+        const { roomId } = await flow.start(START); // START 自带两条验收项
+        const said = systems.filter((item) => item.roomId === roomId).map((item) => item.text);
+        expect(said.some((text) => text.includes('没有验收项'))).toBe(false);
+    });
+
+    it('验收项真的进了提示词（bot 看得见「怎么算做完」）', async () => {
+        const { flow, sent } = makeFlow();
+        await flow.start(START);
+        // 第一次 sayAsBot 就是给 dev 阶段 bot 的指令
+        expect(sent[0]?.text).toContain('验收项：');
+        expect(sent[0]?.text).toContain('能跑');
+        expect(sent[0]?.text).toContain('输出正确');
     });
 });

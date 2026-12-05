@@ -38,6 +38,12 @@ export interface FlowHostDeps {
     readonly sayHuman: (roomId: string, text: string) => Promise<void>;
     readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
     readonly refreshRoom: (roomId: string) => void;
+    /**
+     * 房间现在有没有人在干活（任一 session 的 `busy()`）。
+     *
+     * 判死的第一道关（2026-12-05）：只要还有人忙，就**绝不**判失败。
+     * 不靠「房间最后一条消息的时刻」—— 模型在思考时不出条，同样不发文消息（如实测那 34 分钟）。
+     */
     readonly isRoomBusy: (roomId: string) => boolean;
     /** 停掉房间里正在跑的那一轮（暂停 / 取消 / 打回都要真停，不能只改状态） */
     readonly cancelTurn: (roomId: string) => void;
@@ -704,6 +710,22 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             };
             store.saveFlowRun(run);
             await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
+            /*
+             * 验收项为空时往房间里明说（2026-12-05）。
+             *
+             * 为什要在房间说而不是只靠界面：事后查「这个 run 为什么跑了 34 分钟不交结论」时，
+             * 人看的是房间记录。而空 acceptance 的含义很具体：`promptOf` 里那段「验收项」
+             * 整个不出现（它把 `run.acceptance.length > 0` 当前提），bot 只被告知「必须调
+             * submit_step_result」，却不知道什么算做完 —— 这是「一直在做、永远交不出结论」
+             * 的直接原因，值得在事发当时就留下痕迹，而不是等事后猜。
+             */
+            if (acceptance.length === 0) {
+                await deps.saySystem(
+                    roomId,
+                    '这个 run **没有验收项**：bot 只知道「要交结论」，不知道「什么算做完」。' +
+                        '要补的话在工作流页的验收清单里加，它会进下一轮提示词。',
+                );
+            }
             // 任务对话留一张卡（带 run 短名，点得进工作流页）
             await deps.saySystem(
                 ownerRoom,
