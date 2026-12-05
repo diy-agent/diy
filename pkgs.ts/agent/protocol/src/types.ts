@@ -740,6 +740,15 @@ export type StreamEvent =
           endedAt?: number;
           /** 本轮实测用量（模型给的，不是估算）：结算行写 tokens 用它 */
           usage?: TurnUsage;
+          /**
+           * 本轮**实际生效**的模型键（例：`gh@commandcode/meta/muse-spark-1.3-contributor`）。
+           *
+           * 为什么独立给、不从 `pricing` 推：报错 / 被中断的轮次没有 `pricing`
+           * （它要求「拿到 usage + 模型在目录里」），但「用的哪个模型」恰恰是排查
+           * 这类轮次时最想知道的第一个事实。2026-12-05 实测：一轮跑了 98 次请求，
+           * 库里一个模型名都查不到，只能去 grep 日志。
+           */
+          modelKey?: string;
           /** 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0） */
           cost?: number;
           /** 本轮按什么价算的（模型 / 价目 / 峰谷倍率快照） */
@@ -881,6 +890,12 @@ export interface TurnSettlement {
     endedAt: number;
     /** 本轮实测用量（上游报的；缺省 = 没拿到，不要用 0 充数） */
     usage?: { inputTokens: number; outputTokens: number };
+    /**
+     * 本轮实际生效的模型键（与 `turn.end` 的 `modelKey` 同一个值）。
+     *
+     * 缺省 = 老数据（那时候没记）。**不要用 defaultModel 充数** —— 那一轮用的可能不是它。
+     */
+    modelKey?: string;
     /**
      * 本轮花费（USD，算好就落盘）。
      *

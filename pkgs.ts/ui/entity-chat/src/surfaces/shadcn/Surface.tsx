@@ -84,7 +84,7 @@ import { takeLocate } from '../../originLocate';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
-import { acceptsImages } from '../../models';
+import { acceptsImages, modelLabel } from '../../models';
 import { CopyButton } from '../../components/CopyButton';
 import { BotAvatar } from '../../components/BotAvatar';
 import { flashAskCardWhenRendered, registerAskJumper } from '../../askJump';
@@ -524,6 +524,8 @@ function EntryView({
     /** 这一轮人说的话（重发用）；没有就不给重试按钮 */
     retryText?: string;
 }) {
+    /** 模型名要查目录（`muse-spark-1.3-contributor` → 「Muse Spark 1.3 (Contributor)」） */
+    const providers = useProviders();
     if (entry.kind === 'notice') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         // 后台作业收口：带结构化事实的画卡片（run id / 状态 / 退出码 / 输出尾部）
@@ -674,6 +676,22 @@ function EntryView({
                         <span className="text-xs text-muted-foreground">
                             <Time at={entry.turn?.startedAt ?? entry.at} />
                         </span>
+                        {/*
+                         * 这一条回复是哪个模型跑的（2026-12-05 用户要求）。
+                         *
+                         * 为什么必须可见：刚出过「换了模型没生效」—— 配置里改了、会话还跑老的，
+                         * 界面上看不出区别，只能事后猜。把**实际生效**的 modelKey 贴在名字这一行，
+                         * 一眼就能对账。数据来自服务端 `turn.end`（不是前端猜的配置值）。
+                         * 老数据没记模型名 → 不画占位，省得让人以为「用的就是未设置」。
+                         */}
+                        {entry.turn?.modelKey !== undefined && entry.turn.modelKey !== '' && (
+                            <span
+                                className="shrink-0 rounded border border-border/60 px-1 font-mono text-[10px] text-muted-foreground"
+                                title={`这一轮实际用的模型：${entry.turn.modelKey}`}
+                            >
+                                {modelLabel(providers, entry.turn.modelKey)}
+                            </span>
+                        )}
                         {copyable !== '' && (
                             // 悬停才浮现：常驻的复制按钮会让每条回复都多一行视觉噪音
                             <CopyButton

@@ -158,6 +158,7 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                         ...(event.startedAt === undefined ? {} : { startedAt: event.startedAt }),
                         ...(event.endedAt === undefined ? {} : { endedAt: event.endedAt }),
                         ...(event.usage === undefined ? {} : { usage: event.usage }),
+                        ...(event.modelKey === undefined ? {} : { modelKey: event.modelKey }),
                         ...(event.cost === undefined ? {} : { cost: event.cost }),
                         ...(event.pricing === undefined ? {} : { pricing: event.pricing }),
                         ...(event.toolCalls === undefined ? {} : { toolCalls: event.toolCalls }),
@@ -226,6 +227,8 @@ export function fromSnapshot(snapshot: {
         startedAt?: number;
         endedAt: number;
         usage?: TurnSettlement['usage'];
+        /** 实际用的模型（2026-12-05）：消息头显示它，老数据没有 */
+        modelKey?: string;
         cost?: number;
         pricing?: TurnSettlement['pricing'];
         toolCalls?: number;
@@ -284,6 +287,7 @@ export function fromSnapshot(snapshot: {
                         ...(fact.startedAt === undefined ? {} : { startedAt: fact.startedAt }),
                         endedAt: fact.endedAt,
                         ...(fact.usage === undefined ? {} : { usage: fact.usage }),
+                        ...(fact.modelKey === undefined ? {} : { modelKey: fact.modelKey }),
                         ...(fact.cost === undefined ? {} : { cost: fact.cost }),
                         ...(fact.pricing === undefined ? {} : { pricing: fact.pricing }),
                         ...(fact.toolCalls === undefined ? {} : { toolCalls: fact.toolCalls }),

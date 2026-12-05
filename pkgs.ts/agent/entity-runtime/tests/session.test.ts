@@ -22,7 +22,15 @@ interface Harness {
     deliveries: string[];
     /** 每次开跑时真正喂给模型的上下文 */
     seen: RunOptions['messages'][];
-    ends: Array<{ turn: number; turnId: string; text: string; failed: boolean; endReason: TurnEndReason }>;
+    ends: Array<{
+        turn: number;
+        turnId: string;
+        text: string;
+        failed: boolean;
+        endReason: TurnEndReason;
+        /** 实际生效的模型（界面「这条回复是哪个模型跑的」就靠它） */
+        modelKey?: string;
+    }>;
     events: SessionEvent[];
 }
 
@@ -47,6 +55,13 @@ function makeSession(
         progressTickMs?: SessionDeps['progressTickMs'];
         /** 增量日志（记录调用；不落盘） */
         journal?: SessionDeps['journal'];
+        /**
+         * 覆盖 session 的 modelKey（缺省 `'m'`）。
+         *
+         * 空串有意义：它表示「这个房间没单独选模型」—— 实际在跑的是数据根的 defaultModel，
+         * 而 `turn.end` 必须记**回退之后**那个（2026-12-05 实测：直接记 this.modelKey 会整列空）。
+         */
+        modelKey?: string;
         /** 模型窗口（token）：不注入时 modelKey 'm' 查不到目录 ⇒ 自动压缩不触发 */
         windowTokens?: number;
         /**
@@ -117,7 +132,7 @@ function makeSession(
 
     const session = new BotSession({
         bot,
-        modelKey: 'm',
+        modelKey: options.modelKey ?? 'm',
         seed: options.seed,
         budget: options.budget,
         compactor: options.compactor,
@@ -684,5 +699,37 @@ describe('BotSession', () => {
         const commit = calls.at(-1)!;
         expect(commit.kind).toBe('commit');
         expect((commit.payload as { entries: unknown[] }).entries).toHaveLength(2);
+    });
+});
+
+describe('turn.end 记下**实际生效**的模型（2026-12-05 用户要求）', () => {
+    // 背景：用户刚踩过「换了模型没生效」，要求随时能看见当前模型、且每个请求单独留痕。
+    // 而第一版实现写的是 `this.modelKey` —— 那是「房间显式选过的模型」，没选时是空串，
+    // 真实在跑的是回退到数据根 defaultModel 的那个。结果整列 model_key 都是空（实测）。
+    it('房间显式选了模型 → 记它', async () => {
+        const h = makeSession({ modelKey: 'gh@commandcode/deepseek/deepseek-v4.1-flash' });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+        expect(h.ends[0]?.modelKey).toBe('gh@commandcode/deepseek/deepseek-v4.1-flash');
+    });
+
+    it('房间没选（空串）→ 取回退之后的那个；回退也取不到时给空串（不编）', async () => {
+        // 这一条锁的是「走的是 effectiveModelKey() 而不是 this.modelKey」：
+        //   · this.modelKey 是「房间显式选过的」，没选时就是空串；
+        //   · 真实在跑的是回退到数据根 defaultModel 之后那个。
+        // 测试环境没有 model.yaml，所以回退结果也是空串 —— **这正好能区分两条路径**：
+        // 若实现写成 this.modelKey，字段会是 undefined（没赋值）；
+        // 走 effectiveModelKey()，字段是空串（赋了、只是没有默认模型可退）。
+        // 生产里数据根有 defaultModel，于是这里得到的就是真正在跑的那个模型。
+        const h = makeSession({ modelKey: '' });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+        expect(h.ends[0]).toHaveProperty('modelKey');
+        expect(h.ends[0]?.modelKey).toBe('');
+    });
+
+    it('失败轮也记（没有 usage / pricing 时照样知道用的哪个模型）', async () => {
+        const h = makeSession({ modelKey: 'gh@commandcode/meta/muse-spark-1.3-contributor', fail: '429' });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+        expect(h.ends[0]?.modelKey).toBe('gh@commandcode/meta/muse-spark-1.3-contributor');
+        expect(h.ends[0]?.usage).toBeUndefined();
     });
 });

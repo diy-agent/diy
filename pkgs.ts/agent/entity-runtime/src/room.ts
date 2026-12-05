@@ -1705,6 +1705,10 @@ export class RoomActor {
                     ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
                     endedAt: result.endedAt ?? Date.now(),
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
+                    // 实际用的模型：**无条件下沉**（不跟在 usage / pricing 后面）——
+                    // 报错与被中断的轮次没有用量，而那些恰好是最该查「它用的什么模型」的
+                    // （2026-12-05 实测：98 次请求一个模型名都没落库，只能去 grep 日志）。
+                    ...(result.modelKey === undefined ? {} : { modelKey: result.modelKey }),
                     ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),

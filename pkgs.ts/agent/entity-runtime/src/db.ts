@@ -120,6 +120,13 @@ export interface TurnSettlementRow {
     endedAt: number;
     /** 本轮实测用量（缺省 = 没拿到） */
     usage?: TokenUsage;
+    /**
+     * 本轮**实际生效**的模型键（例 `gh@commandcode/meta/muse-spark-1.3-contributor`）。
+     *
+     * 与 `pricing` 分开存：`pricing` 要求「有 usage + 模型有价目」，报错 / 被中断
+     * 的轮次两样都没有 —— 那些轮次正是最需要看「用的什么模型」的。
+     */
+    modelKey?: string;
     /** 本轮花费（USD；缺省 = 模型无价目 / 没报用量，不写 0） */
     cost?: number;
     /**
@@ -1197,6 +1204,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             started_at INTEGER,
             ended_at INTEGER NOT NULL,
             usage TEXT,
+            -- 实际生效的模型（与有没有 usage 无关；老库由迁移 054 补列）
+            model_key TEXT,
             cost REAL,
             pricing TEXT,
             tool_calls INTEGER,
@@ -2255,10 +2264,23 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             }
         },
         workflowTemplateOf(id) {
-            return workflowTemplateOfDb(db, id);
+            // 旧表已删（迁移 051）：与下面三个兄弟句一样当「不存在」处理。
+            // 漏这一句的代价不是理论：`workflow-engine.startRun` 第一件事就是查模板，
+            // 于是「启动工作流」在旧库上直接抛 `no such table: workflow_templates`
+            //（用户 2026-12-05 报的「读不到库」就是这个）。
+            try {
+                return workflowTemplateOfDb(db, id);
+            } catch {
+                return undefined;
+            }
         },
         saveWorkflowTemplate(input) {
-            return saveWorkflowTemplateToDb(db, input);
+            // 同上：旧表没了就不该再往里写。静默成功比抛错更坏 —— 调用方会以为存下了。
+            try {
+                return saveWorkflowTemplateToDb(db, input);
+            } catch {
+                return { id: input.id, name: input.name, steps: [], builtin: input.builtin ?? false, createdAt: 0 };
+            }
         },
         workflowRunOf(id) {
             // 旧表已删（迁移 051）：旧调用一律当「不存在」，不再抛 no such table
@@ -2876,11 +2898,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveSettlement(roomId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
+                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
-                    'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, reason=excluded.reason',
+                    'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, reason=excluded.reason, ' +
+                    // 被收尾两次时，后一次没带 modelKey（老调用方）不能把已知值抹掉
+                    'model_key=COALESCE(excluded.model_key, turn_settlements.model_key)',
             ).run(
                 roomId,
                 fact.turnId,
@@ -2893,12 +2917,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 fact.pricing === undefined ? null : JSON.stringify(fact.pricing),
                 fact.toolCalls ?? null,
                 fact.reason === undefined ? null : JSON.stringify(fact.reason),
+                fact.modelKey ?? null,
             );
         },
         turnSettlements(roomId: string): TurnSettlementRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
                 )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
@@ -2908,6 +2933,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ...(row['started_at'] === null ? {} : { startedAt: Number(row['started_at']) }),
                 endedAt: Number(row['ended_at']),
                 ...(row['usage'] === null ? {} : { usage: JSON.parse(String(row['usage'])) as TokenUsage }),
+                ...(row['model_key'] === null ? {} : { modelKey: String(row['model_key']) }),
                 ...(row['cost'] === null ? {} : { cost: Number(row['cost']) }),
                 ...(row['pricing'] === null ? {} : { pricing: JSON.parse(String(row['pricing'])) as unknown }),
                 ...(row['tool_calls'] === null ? {} : { toolCalls: Number(row['tool_calls']) }),

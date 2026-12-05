@@ -109,6 +109,14 @@ export interface TurnResult extends Turn {
     pricing?: TurnPricing;
     /** 这一轮的开始时刻（= `turn.start` 广播的那个值，同一个来源） */
     startedAt?: number;
+    /**
+     * 这一轮**实际生效**的模型键（例 `gh@commandcode/meta/muse-spark-1.3-contributor`）。
+     *
+     * 为什么不复用 `pricing`：后者要求「拿到 usage + 模型有价目」，报错 / 被中断的轮次
+     * 两样都没有 —— 而那些正是最需要看「用的什么模型」的。用户 2026-12-05 因「换了模型
+     * 没生效」要求每一轮都能事后对账，所以这个字段无条件记录。
+     */
+    modelKey?: string;
     /** 这一轮的结束时刻 */
     endedAt?: number;
     /**
@@ -1260,6 +1268,11 @@ export class BotSession {
                     endReason,
                     startedAt,
                     endedAt,
+                    // **实际生效**的模型键 —— 必须走 `effectiveModelKey()`，不能直接写 `this.modelKey`：
+                    // 后者常是空串（房间没单独选模型 = 跟随数据根的 defaultModel），
+                    // 而真正在跑的模型是回退之后那个（实测：写成 this.modelKey 会发现整列都是空）。
+                    // 每步可能被 `getModelKey` 换模型，所以取收尾那一刻的值。
+                    modelKey: this.effectiveModelKey(),
                     ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
                     ...(priced === undefined ? {} : { pricing: priced.pricing }),
                     ...(priced?.cost === undefined ? {} : { cost: priced.cost }),

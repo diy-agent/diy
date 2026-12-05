@@ -56,6 +56,14 @@ import type {
 export interface TurnSettlement {
     startedAt?: number;
     endedAt?: number;
+    /**
+     * 这一轮**实际生效**的模型键（例 `gh@commandcode/meta/muse-spark-1.3-contributor`）。
+     *
+     * 消息头就靠它说「这条回复是哪个模型跑的」（用户 2026-12-05：换模型没生效过，
+     * 必须随时能看见、且能事后对账）。与 `pricing` 分开：报错 / 被中断的轮次没有
+     * pricing，但模型名照样有。老数据（未记）为 undefined —— 不画占位。
+     */
+    modelKey?: string;
     /** 本轮实测用量（上游报的；没有 = 没拿到，不要用 0 充数） */
     usage?: TurnUsage;
     /**
