@@ -15,7 +15,7 @@ export { roomTitle } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { conversationOf, navigate, useStore } from './store';
+export { conversationOf, navigate, openEntity, useStore } from './store';
 export { useComposerMentions } from './composerMentions';
 export { setUnitRefOpener, openUnitRef } from './unitRefNav';
 

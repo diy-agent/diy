@@ -1264,6 +1264,22 @@ export const actions = {
         watchActivity(roomId);
     },
 
+    /**
+     * 打开一个**刚建出来**的实体（工作流 run 起完 / 任务建完）：**先刷新房间列表再导航**。
+     *
+     * 为什么不能直接 `navigate`：它会把地址拿去 `state.rooms` 反查容器（`isKnown`），
+     * 查不到就当坏地址**静默落回第一个房间**。而刚起的 run 的 room 要等服务端列表
+     * 下一次回来才在列表里（慢的时候是 30s 轮询）—— 于是「建完跳过去」的实际观感是
+     * 「命令发出去了，但页面还在原地」（2026-12-05 用户报的就是这个）。
+     *
+     * 刷新失败也照样跳：地址先对，页自己会去查它要的数据（比停在原地让人猜好）。
+     */
+    openEntity(target: NavAddress): Promise<void> {
+        return refresh({ keepError: true })
+            .catch(() => undefined)
+            .then(() => actions.navigate(target));
+    },
+
     /** 兼容旧名：`select(roomId)` == 导航到那个 room 页。调用点有二十多处，先留着 */
     select(id: string): void {
         const room = roomOf(id);
@@ -1415,7 +1431,7 @@ export const actions = {
                 ...modelArg(state.defaultModelKey),
                 data: { dir: input.dir },
             })
-            .then((room) => refresh().then(() => actions.navigate(entityAddressOf(room))))
+            .then((room) => actions.openEntity(entityAddressOf(room)))
             .catch(() => undefined);
     },
 
@@ -1436,7 +1452,7 @@ export const actions = {
                 ...modelArg(state.defaultModelKey),
                 data: { projectId, dir: project?.data['dir'], ...extra },
             })
-            .then((room) => refresh().then(() => actions.navigate(entityAddressOf(room))))
+            .then((room) => actions.openEntity(entityAddressOf(room)))
             .catch((error: unknown) => {
                 emit({ ...state, error: `新建任务失败：${messageOf(error)}` });
                 throw error;
@@ -1486,6 +1502,16 @@ export const actions = {
  */
 export function navigate(target: NavAddress, options: { replace?: boolean } = {}): void {
     actions.navigate(target, options);
+}
+
+/**
+ * 打开一个**刚建出来**的实体（起完工作流 / 建完任务）：先刷新列表再导航。
+ *
+ * 与 `navigate` 的区别只有「先拉一次房间列表」这一件事，但那件事是必须的 ——
+ * 列表里还没有这个容器时，`navigate` 会把它当坏地址静默吞掉（理由见 `openEntity`）。
+ */
+export function openEntity(target: NavAddress): Promise<void> {
+    return actions.openEntity(target);
 }
 
 /**

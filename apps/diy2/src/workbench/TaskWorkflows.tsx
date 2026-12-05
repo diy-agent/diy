@@ -9,7 +9,7 @@
 
 import * as React from 'react';
 
-import { addressOf, diy2, navigate, useSelectedRoom } from '@diy-agent/entity-chat';
+import { addressOf, diy2, navigate, openEntity, useSelectedRoom } from '@diy-agent/entity-chat';
 
 /** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项） */
 interface RunRow {
@@ -130,7 +130,9 @@ function NewFlowForm({ taskId, onDone }: { taskId: string; onDone: () => void })
             })
             .then((result) => {
                 const run = result as { runId?: string };
-                if (run.runId !== undefined) navigate(addressOf('workflow', run.runId));
+                // 先用 `openEntity` 刷一次列表：这间 room 是刚建的，旧列表里没有它，
+                // 直接 `navigate` 会被当坏地址吞成「原地不动」
+                if (run.runId !== undefined) void openEntity(addressOf('workflow', run.runId));
                 onDone();
             })
             .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
