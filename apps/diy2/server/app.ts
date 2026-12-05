@@ -1986,6 +1986,7 @@ export async function createDiy2App(opts: {
                     flowOf().start({
                         taskId: input.taskId,
                         title: input.title,
+                        ...(input.speech === undefined ? {} : { speech: input.speech }),
                         ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
                         ...(input.doc === undefined ? {} : { doc: input.doc }),
                         ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),

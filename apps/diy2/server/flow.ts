@@ -113,6 +113,8 @@ export interface FlowHost {
     start(input: {
         taskId: string;
         title: string;
+        /** 用户发出去的原始文本：先落任务对话，再处理 */
+        speech?: string;
         templateId?: string;
         doc?: string;
         acceptance?: string[];
@@ -444,6 +446,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
 
     return {
         async start(input) {
+            // **先落任务对话再处理**（用户 2026-12-05）：人说的话先进任务 room，
+            // 工作流只是它派生出来的东西 —— 这样任务对话里永远能看到「为什么起了这个工作流」。
+            if (input.speech !== undefined && input.speech !== '') {
+                await deps.sayHuman(input.taskId, input.speech);
+            }
             const template = input.stages === undefined ? stagesOfTemplate(input.templateId ?? 'dev-review') : null;
             const stages = input.stages ?? template?.stages ?? [];
             if (stages.length === 0) throw new Error('模板没有阶段');
@@ -498,6 +505,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             };
             store.saveFlowRun(run);
             await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
+            // 任务对话留一张卡（带 run 短名，点得进工作流页）
+            await deps.saySystem(
+                input.taskId,
+                `已启动工作流「${input.title}」· ${runId} · 当前：${stages[0]!.name}`,
+            );
             await tick(runId);
             return { runId, roomId };
         },

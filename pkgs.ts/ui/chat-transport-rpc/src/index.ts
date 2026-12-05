@@ -500,6 +500,8 @@ export class RpcChatClient implements ChatClient {
         start: (input: {
             taskId: string;
             title: string;
+            /** 用户发出去的原始文本：先落任务对话，再处理 */
+            speech?: string;
             templateId?: string;
             doc?: string;
             acceptance?: string[];

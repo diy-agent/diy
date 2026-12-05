@@ -119,6 +119,8 @@ function NewFlowForm({ taskId, onDone }: { taskId: string; onDone: () => void })
             .start({
                 taskId,
                 title: title.trim(),
+                // 按钮也是「一次发言」：合成一句原始文本先落任务对话（用户 2026-12-05 定的通道）
+                speech: `/workflow/${templateId} ${title.trim()}${doc.trim() === '' ? '' : `\n\n${doc.trim()}`}`,
                 templateId,
                 doc: doc.trim(),
                 acceptance: acceptance
