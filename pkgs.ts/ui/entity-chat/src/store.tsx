@@ -437,6 +437,20 @@ export function useUnreadOf(roomId: string): number {
     );
 }
 
+/**
+ * 只订阅一个房间的**实际生效模型**（`chat.sessions` 里那一条的 modelKey）。
+ *
+ * 与 `useRunningOf` 同理：取单个字符串，别的房间 / 别的字段变化不重渲这一处。
+ * 空串 = 还没建会话（调用方退回配置值）。
+ */
+export function useSessionModelOf(roomId: string): string {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.sessions[roomId]?.[0]?.modelKey ?? '',
+        () => state.sessions[roomId]?.[0]?.modelKey ?? '',
+    );
+}
+
 /** 只订阅一个房间的「上一轮有几个成员出错」（侧栏图标颜色） */
 export function useBrokenOf(roomId: string): number {
     return React.useSyncExternalStore(
