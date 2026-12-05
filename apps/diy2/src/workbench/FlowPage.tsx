@@ -280,20 +280,24 @@ export function FlowPage(): React.JSX.Element {
                                     : 'border-border bg-muted/30'
                         }`}
                     >
+                        {/* 一行说清：状态（pending 用原因代替「搁置」）· 位置 · 停了多久。
+                            stuck 的文字不再单独一行 —— 它和 reason 是同一件事（2026-12-05 用户指出重复）。 */}
                         <div className="flex items-center gap-2">
-                            <span className="font-medium text-foreground">{STATUS_TEXT[snap.status]}</span>
-                            {snap.status === 'pending' && snap.reason != null && (
-                                <span className="text-muted-foreground">· {REASON_TEXT[snap.reason] ?? snap.reason}</span>
-                            )}
-                            <span className="ml-auto text-muted-foreground">
-                                {snap.stages.find((item) => item.id === snap.currentStage)?.name ?? '—'}（第 {(snap.stages.findIndex((item) => item.id === snap.currentStage) + 1)}/{snap.stages.length} 段）
+                            <span className="font-medium text-foreground">
+                                {snap.status === 'pending' && snap.reason != null
+                                    ? (REASON_TEXT[snap.reason] ?? STATUS_TEXT[snap.status])
+                                    : STATUS_TEXT[snap.status]}
+                            </span>
+                            <span className="ml-auto tabular-nums text-muted-foreground">
+                                {snap.stages.find((item) => item.id === snap.currentStage)?.name ?? '—'}（第{' '}
+                                {snap.stages.findIndex((item) => item.id === snap.currentStage) + 1}/{snap.stages.length} 段）
+                                {snap.stuck !== undefined &&
+                                snap.status !== 'completed' &&
+                                snap.status !== 'cancelled'
+                                    ? ` · ${String(Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000)))}s`
+                                    : ''}
                             </span>
                         </div>
-                        {snap.stuck !== undefined && snap.status !== 'completed' && snap.status !== 'cancelled' && (
-                            <div className="mt-1 text-muted-foreground">
-                                {snap.stuck.text} · {Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000))}s
-                            </div>
-                        )}
                         {/* 失败原因：判死 / bot 交的结论都写在这里，不用去猜 */}
                         {snap.latestStep?.output?.value?.reason !== undefined && (
                             <div className="mt-1 rounded-md bg-background/60 px-2 py-1 text-xs leading-relaxed text-muted-foreground">
