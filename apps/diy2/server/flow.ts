@@ -259,7 +259,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             }
         }
         const actions: ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'resume' | 'retry')[] = [];
-        if (current !== null) {
+        /*
+         * **终态没有任何动作**（2026-12-05 用户实测：已取消的 run 上还挂着「重试 / 取消」）。
+         * completed / cancelled 之后，人能做的是「看历史」或「新起一次」——不是继续操作这个 run。
+         */
+        const terminal = run.status === 'completed' || run.status === 'cancelled';
+        if (current !== null && !terminal) {
             if (current.actor !== 'bot' || current.advance === 'human') actions.push('advance');
             if (backTargetsOf(stages, run.currentStage).length > 0) actions.push('back');
             actions.push('cancel');
@@ -567,6 +572,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async report(input) {
             const found = store.flowRunByRoom(input.roomId);
             if (found === undefined) return;
+            if (found.status === 'completed' || found.status === 'cancelled') return;
             let run = found;
             const stageId = found.currentStage;
             const stage = found.stages.find((item) => item.id === stageId);
@@ -634,6 +640,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async advance(runId) {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
             const index = stageIndex(run.stages, run.currentStage);
             if (index < 0) return;
             const stage = run.stages[index]!;
@@ -681,6 +688,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async retry(runId) {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
             const stage = run.stages.find((item) => item.id === run.currentStage);
             if (stage === undefined || stage.actor !== 'bot') return;
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
@@ -696,6 +704,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async back(runId, stageId, reason) {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
             const targets = backTargetsOf(run.stages, run.currentStage);
             if (!targets.some((stage) => stage.id === stageId)) throw new Error('只能退回到当前阶段之前的阶段');
             // 打回也要真停：上一步的 bot 还在跑的话，它跑完会覆盖新阶段
@@ -733,6 +742,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async cancel(runId) {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
             if (run.roomId !== null) deps.cancelTurn(run.roomId);
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.status === 'running');
             for (const step of steps) {

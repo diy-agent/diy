@@ -186,6 +186,27 @@ describe('flow 命令面', () => {
         expect(flow.status(runId)!.status).toBe('cancelled');
     });
 
+    it('终态没有任何动作：已取消的 run 上不该再出现重试 / 取消（2026-12-05 实测踩到）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.cancel(runId);
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('cancelled');
+        expect(snap.actions).toEqual([]);
+        expect(snap.stuck).toBeUndefined();
+    });
+
+    it('终态之后命令一律无效（cancel / advance / retry 都不改状态）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.cancel(runId);
+        await flow.advance(runId);
+        await flow.retry(runId);
+        await flow.cancel(runId);
+        expect(flow.status(runId)!.status).toBe('cancelled');
+        expect(flow.status(runId)!.stepRuns.every((step) => step.status !== 'running')).toBe(true);
+    });
+
     it('文档与验收项：setDoc / toggle / add / export', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
