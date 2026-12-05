@@ -345,6 +345,17 @@ export class BotSession {
         return this.running;
     }
 
+    /**
+     * 这个成员手上还有没有活：「正在跑」**或**「队列里还有没被消费的」。
+     *
+     * 与 `busy` 的区别（2026-12-05）：`busy` 只看 `running`，而 `running` 是 `pump()`
+     * 里才置位的 —— `post()` 之后到 pump 起来之间那一瞬是 `false`。房间拿它判
+     * 「这条消息该并进当前轮还是新开一轮」，用 `busy` 会在那个缝里多开一个轮。
+     */
+    get hasWork(): boolean {
+        return this.running || this.queue.length > 0;
+    }
+
     /** 本轮的 turnId 与开始时刻（没在跑就是 undefined）—— 房间的快照直接读这个 */
     get currentTurn(): { turnId: string; startedAt: number } | undefined {
         return this.activeTurn ?? undefined;

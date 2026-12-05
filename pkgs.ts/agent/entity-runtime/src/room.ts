@@ -228,7 +228,23 @@ export class RoomActor {
     private order = 0;
     /** 回合号 */
     private turnSeq = 0;
-    private currentTurn: Turn | null = null;
+    /**
+     * 每个成员**自己的**当前回合。
+     *
+     * 为何按 bot 存而不是房间一份（2026-12-05 真机踩到）：原来是
+     * `this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn()`，
+     * 而 `busy()` 是「**任一**会话在跑」。工作流房里第一个阶段的 bot 在跑时，
+     * 发给下一个阶段 bot 的指令就复用了上一个 bot 的那个 Turn —— 两个 session
+     * 拿到同一个 `turnId`，后一个的 pump 从没真正跑起来。
+     *
+     * 铁证（run fl-01a246bb）：dev 的 turn.start 在 23:03:10、review 的在 23:03:25，
+     * 两次 `newTurn()` 应该得到 `turn-mxajl6xx` 与 `turn-mxajlia0`，
+     * 而两条 delivery 的 `turn_id` **都是 `turn-mxajl6x7`** —— 只可能是复用了同一个对象。
+     *
+     * 一个 Turn = 一个成员的一轮。多个成员同时被同一条消息叫醒时，
+     * 它们各开各的轮（各自的 `turnId`），只是消息条目 id 相同。
+     */
+    private readonly currentTurnOf = new Map<string, Turn>();
     private initialized = false;
     /** item.id → 展示顺序（同一 id 的流式更新不能换顺序） */
     private readonly orderOf = new Map<string, number>();
@@ -430,6 +446,17 @@ export class RoomActor {
         return false;
     }
 
+    /**
+     * 这个成员手上还有没有活（判「它的回合该复用还是新开」用这个，不是房间级的 `busy()`）。
+     *
+     * 为什么用 `hasWork` 而不是 `busy`：`busy` 只在 `pump()` 里置位，而 `say()` 里
+     * 刚 `post()` 完那一刻 pump 还没起来 —— 拿 `busy` 判会在那个缝里多开一轮
+     * （表现为「同一个人连说两句变成两个 turn」）。
+     */
+    private busyOf(botId: string): boolean {
+        return this.sessions.get(botId)?.hasWork === true;
+    }
+
     // ── 时间线 ─────────────────────────────────────────────────
 
     items(afterSeq = 0): Item[] {
@@ -513,11 +540,26 @@ export class RoomActor {
         // 否则被 @ 的人会把同一条消息收两遍（日志 + steering）
         for (const bot of participants) this.sessionOf(bot);
 
-        const turn = this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn();
-        const now = this.deps.now?.() ?? Date.now();
         // 谁被这条叫醒，先算出来：`route()` 只读正文里的 @ 与成员表（无副作用），
         // 而条目上的 `target.members` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
         const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
+        /*
+         * 每个收件人的这一轮 —— **在这里一次算好，后面只读**（2026-12-05 修）。
+         *
+         * 为什么必须一次算好：`turnFor` 有副作用（没在跑就新开一个轮）。原来这里算一次
+         * 给条目、下面投递循环再算一次给 post，同一个 bot 就拿到两个不同的 turn
+         * （测试 `运行中再发消息：沿用当前 turn` 抓到的就是这个）。
+         *
+         * 语义：一条消息是「房间的一件事」（`item.turnId` 记第一个收件人的轮），
+         * 但**每个成员的这一轮是独立的** —— 各有各的 turnId。以前只有一个房间级 turn，
+         * 于是工作流第一阶段 bot 在跑时，发给第二阶段的指令挂到了第一阶段的轮上，
+         * 后者的 pump 永远跑不起来（run fl-01a246bb 卡 24 分钟零请求）。
+         */
+        const turnOfRecipient = new Map<string, Turn>();
+        for (const bot of recipients) turnOfRecipient.set(bot.id, this.turnFor(bot.id));
+        // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）
+        const turn = turnOfRecipient.get(recipients[0]?.id ?? '') ?? this.newTurn(participants[0]!.id);
+        const now = this.deps.now?.() ?? Date.now();
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -567,8 +609,11 @@ export class RoomActor {
             if (!recipientIds.has(bot.id)) this.sessionOf(bot).ingest(entry);
         }
 
+        // 投递用上面**已经算好**的那份 turn（一个收件人一个轮），不在这里再算一次 ——
+        // `turnFor` 有副作用，重算会多开一个轮（见上面 turnOfRecipient 的说明）。
         for (const bot of participants) {
             if (!recipientIds.has(bot.id)) continue;
+            const own = turnOfRecipient.get(bot.id) ?? turn;
             // 入队信息一起落库：崩溃后靠它重新投递
             const delivery = this.deps.store.setDelivery({
                 roomId: this.id,
@@ -579,8 +624,8 @@ export class RoomActor {
                 text,
                 // db 列名还是 `mode`，值已从 next-step/next-turn 改成 human/system
                 mode: input.kind ?? 'human',
-                turn: turn.turn,
-                turnId: turn.turnId,
+                turn: own.turn,
+                turnId: own.turnId,
             });
             this.deps.emit({ kind: 'delivery', delivery });
         }
@@ -598,7 +643,8 @@ export class RoomActor {
                             messageId: saved.id,
                             text,
                             kind: input.kind ?? 'human',
-                            turn,
+                            // 这个成员自己的轮（见上面 turnOfRecipient 的说明）
+                            turn: turnOfRecipient.get(bot.id) ?? turn,
                             entry,
                         });
                     } finally {
@@ -992,7 +1038,7 @@ export class RoomActor {
                 throw new Error(`压缩执行失败：${message}`);
             }
             if (event === null) {
-                const noneTurn = this.currentTurn ?? this.newTurn();
+                const noneTurn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
                 const now = this.deps.now?.() ?? Date.now();
                 const none: Item = {
                     id: `n-${now.toString(36)}-${this.order + 1}`,
@@ -1012,7 +1058,7 @@ export class RoomActor {
                 // 没压成就不叫醒：这一轮没有要它做的事
                 return { requestId };
             }
-            const turn = this.newTurn();
+            const turn = this.newTurn(botId);
             this.appendCompactResult(botId, event, keepTurns, turn);
             const instruction = selfcheckInstruction(keepTurns, event.dropped);
             const notice = this.appendCompactNotice({
@@ -1032,7 +1078,7 @@ export class RoomActor {
 
         // 摘要开：维持「先叫醒 bot、它写检查点再调工具折叠」的旧时序
         const instruction = compactInstruction(keepTurns);
-        const turn = this.newTurn();
+        const turn = this.newTurn(botId);
         const notice = this.appendCompactNotice({
             botId,
             turn,
@@ -1149,7 +1195,7 @@ export class RoomActor {
                 if (event === null) {
                     return { ok: false, reason: '没有可压缩的内容（历史都在保留轮内，或本来就不长）' };
                 }
-                const turn = this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn();
+                const turn = this.turnFor(botId);
                 this.appendCompactResult(botId, event, keep, turn);
                 return {
                     ok: true,
@@ -1490,13 +1536,25 @@ export class RoomActor {
         return primary === undefined ? [] : [primary];
     }
 
-    /** 开一个新回合（唯一分配点） */
-    private newTurn(): Turn {
+    /** 开一个成员的新回合（唯一分配点） */
+    private newTurn(botId: string): Turn {
         this.ensureInit();
         this.turnSeq += 1;
         const now = this.deps.now?.() ?? Date.now();
-        this.currentTurn = { turn: this.turnSeq, turnId: `turn-${now.toString(36)}` };
-        return this.currentTurn;
+        const turn: Turn = { turn: this.turnSeq, turnId: `turn-${now.toString(36)}` };
+        this.currentTurnOf.set(botId, turn);
+        return turn;
+    }
+
+    /**
+     * 给某个成员取「这一轮的回合」：它自己在跑 = 复用（插话并进当前轮），否则新开一个。
+     *
+     * 为什么不是房间级的 `busy()`（2026-12-05 真机修）：那样第一个阶段的 bot 在跑时，
+     * 发给下一个 bot 的指令会挂到别人的回合上，`turnId` 被两个 session 共用。
+     */
+    private turnFor(botId: string): Turn {
+        const current = this.currentTurnOf.get(botId);
+        return current !== undefined && this.busyOf(botId) ? current : this.newTurn(botId);
     }
 
     private nextOrder(): number {
@@ -1576,7 +1634,7 @@ export class RoomActor {
         session = new BotSession({
             bot,
             modelKey: bot.modelKey,
-            allocateTurn: () => this.newTurn(),
+            allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
             journal,
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
@@ -1810,7 +1868,7 @@ export class RoomActor {
     notifyJobDone(owner: JobOwner, event: JobDoneEvent): boolean {
         const bot = this.members().find((candidate) => candidate.id === owner.botId);
         if (bot === undefined) return false;
-        const turn = this.newTurn();
+        const turn = this.newTurn(bot.id);
         const now = this.deps.now?.() ?? Date.now();
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
