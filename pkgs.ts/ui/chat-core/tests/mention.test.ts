@@ -30,10 +30,13 @@ describe('mentionQuery', () => {
 describe('filterMentionCandidates', () => {
     const candidates = mentionCandidatesOf(['a', 'b'], bots);
 
-    it('空查询返回全部，按实体顺序（第一个是 owner）', () => {
-        expect(filterMentionCandidates(candidates, '').map((c) => c.name)).toEqual(['diy', '小满']);
+    it('空查询返回全部，按实体顺序（第一个是 owner），末尾跟一个 @all 虚拟项', () => {
+        // `all` 是虚拟选项（2026-12-05）：不是成员，路由层单独认（`@all` → 全员），
+        // 所以它排在最后、isOwner 一定为 false —— 它不可能「属于」谁。
+        expect(filterMentionCandidates(candidates, '').map((c) => c.name)).toEqual(['diy', '小满', 'all']);
         expect(candidates[0]?.isOwner).toBe(true);
         expect(candidates[1]?.isOwner).toBe(false);
+        expect(candidates.find((c) => c.name === 'all')?.isOwner).toBe(false);
     });
 
     it('按名字子串过滤，大小写无关', () => {

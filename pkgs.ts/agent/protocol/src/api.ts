@@ -434,35 +434,14 @@ export const workflowApi = RpcSchema.group({
         continue: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         /** 停止：置 aborted，保留已有记录（与控制 view 的「停止」按钮对应） */
         stop: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /** 裁决卡住的工作项：重试 / 丢弃该项（丢弃 ≠ 删除，记录保留供清理） */
-        resolveBlocked: RpcSchema.unary({
-            input: { runId: Id, unitId: Id, action: z.enum(['retry', 'drop']) },
-            output: Any,
-        }),
-        /** 人对需求清单验收（2026-12-04 需求批次）：run 进 awaiting 后逐条批 */
-        accept: RpcSchema.unary({
-            input: {
-                runId: Id,
-                results: z.array(
-                    z.object({
-                        needId: Id,
-                        verdict: z.enum(['pass', 'reject']),
-                        reason: z.string().optional(),
-                    }),
-                ),
-            },
-            output: Any,
-        }),
-        /** 批量审批：一次批掉所有 waiting（同段的审批合并成一张卡） */
-        approveBatch: RpcSchema.unary({
-            input: { runId: Id, verdict: z.enum(['pass', 'reject']), reason: z.string().optional() },
-            output: Any,
-        }),
-        /** 审批一条 waiting 的执行（approval 能力的节点跑完后停在这里） */
-        approve: RpcSchema.unary({
-            input: { runId: Id, stepRunId: Id, verdict: z.enum(['pass', 'reject']), reason: z.string().optional() },
-            output: Any,
-        }),
+        /*
+         * 旧模型（工作项 blocked / waiting / 逐条审批）的四个方法已删（2026-12-05）：
+         * `resolveBlocked` / `accept` / `approveBatch` / `approve`。
+         *
+         * 新版 flow 里它们没有对应概念 —— 一个 run 只有一个单元、推进由
+         * `flow.advance / back / retry / cancel` 表达，人阶段就是「等人点下一步」。
+         * 留着壳子只会让下一个接线的人又把它们接回早就删掉的旧表（迁移 051）。
+         */
         templates: RpcSchema.unary({ input: {}, output: Any }),
     },
 });

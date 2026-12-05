@@ -24,7 +24,6 @@ import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { createFlowHost, FLOW_TEMPLATE_NAMES } from './flow';
-import { workflowHost } from './workflow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
@@ -480,89 +479,6 @@ function actorOf(spec: Room): RoomActor {
     return actor;
 }
 
-/**
- * 工作流宿主（懒创建）：`store` 要到 createApp 里才赋值，模块级直接建会拿到 undefined。
- * 时机上安全：所有入口（房间事件里的 turn.end / RPC）都在建店之后。
- */
-let workflowHostInstance: ReturnType<typeof workflowHost> | undefined;
-function workflowOf(): ReturnType<typeof workflowHost> {
-    workflowHostInstance ??= workflowHost({
-        store,
-        actorOf,
-        newEntityId,
-        sayAsBot: async (roomId, botId, text, meta) => {
-            const actor = rooms.get(roomId);
-            if (actor === undefined) {
-                console.warn(`[workflow] 发不出去：room ${roomId} 不在内存里`);
-                return;
-            }
-            const bot = actor.member(botId);
-            if (bot === undefined) {
-                console.warn(
-                    `[workflow] 发不出去：${botId} 不在房间 ${roomId}（成员：${actor.spec.members.map((m) => m.botId).join(',') || '空'}）`,
-                );
-                return;
-            }
-            // 工作流不驾驶，只负责「@ 下一位」：消息以**工作流身份**落 room、显式点名目标 bot。
-            // 不点名的话 route() 会缺省唤醒 primary（房间主 bot）—— 那样就变成「一个助手
-            // 代全场说话」，dev / review 的 session 永远只是 ingest、从不被激活（2026-12-01 实证）。
-            await actor.say({
-                text: `@${bot.name} ${text}`,
-                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
-                kind: 'system',
-                recipients: [bot.id],
-                // 给 bot 的执行指令：scope=room（它自己读得到；其他人也读得到，符合"同一房间公共事实"）
-                scope: 'room',
-                ...(meta === undefined ? {} : { workflow: meta }),
-                // **受理即返**（2026-12-03 实测「提交工作流要等很久才切页」）：
-                // 默认 awaitRecipients=true 会等收件人把这一轮跑完才返回 —— 于是 start 的 RPC
-                // 要等 plan 跑几十秒，前端拿不到 runId 就一直停在原页面。
-                // 工作流只需要「消息已落库、bot 已被叫醒」，不需要等它说完。
-                awaitRecipients: false,
-            });
-        },
-        sayHuman: async (roomId, text) => {
-            const actor = rooms.get(roomId);
-            if (actor === undefined) return;
-            await actor.say({
-                text,
-                author: HUMAN,
-                // 人自己发的话不该再叫醒 bot 跑一轮（工作流那边已经点名了执行者）
-                quiet: true,
-            });
-        },
-        saySystem: async (roomId, text) => {
-            const actor = rooms.get(roomId);
-            if (actor === undefined) return;
-            await actor.say({
-                text,
-                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
-                kind: 'system',
-                // 系统状态（已暂停 / 卡住 / 等审批）：**只给人看**，模型读不到
-                // —— 它们不改变 bot 的行为，读进去只是噪音（事件信封 scope=ui）
-                scope: 'ui',
-                // **不叫醒任何人**（2026-12-02 实测踩到）：系统卡落在任务 room 时，
-                // 任务 bot 会把它当一条用户消息跑一整轮 —— 既烧钱又答非所问。
-                quiet: true,
-            });
-        },
-        refreshRoom: (roomId) => {
-            const room = store.listRooms().find((item) => item.id === roomId);
-            if (room === undefined) return;
-            // 删掉内存里那份**成员快照**，下次用到时按库里重建（在跑的轮会丢，但这正是
-            // 「成员对不上」时该发生的事：它本来也发不出消息）
-            rooms.delete(roomId);
-            actorOf(room);
-        },
-        isRoomBusy: (roomId) => rooms.get(roomId)?.busy() === true,
-        updateRoomData: (roomId, data) => {
-            const actor = rooms.get(roomId);
-            if (actor === undefined) return;
-            actor.update({ data });
-        },
-    });
-    return workflowHostInstance;
-}
 
 /** 新版工作流宿主（单单元 + 阶段序列，2026-12-04）：与旧的并存，写 flow_runs */
 let flowHostInstance: ReturnType<typeof createFlowHost> | undefined;
@@ -2114,47 +2030,31 @@ export async function createDiy2App(opts: {
                     });
                     return { runId: started.runId, roomId: started.roomId };
                 },
-                list: async ({ input }) => ({ runs: workflowOf().list(input.taskId) }),
-                status: async ({ input }) => workflowOf().status(input.runId),
+                /*
+                 * 这一组**全部走新版 flow**（2026-12-05）。
+                 *
+                 * 以前这里除了 `start` 之外全指旧引擎（`workflowOf()`），而旧表已被
+                 * 迁移 051 删掉 —— 于是 `start` 建的是新 run、`list`/`status` 查的是
+                 * 早已不存在的表。旧引擎的方法各自包了 try/catch 所以不报错，
+                 * 表现为「工作流起来了，但列表里看不到、状态永远空」。
+                 *
+                 * 新旧模型字段不同（`status/cursor/round` vs `currentStage/gear`），
+                 * 所以这里**不做字段搬运**：前端已经在读 flow.list/status 的快照。
+                 */
+                list: async ({ input }) => ({ runs: flowOf().list(input.taskId) }),
+                status: async ({ input }) => flowOf().status(input.runId),
                 pause: async ({ input }) => {
-                    await workflowOf().control.pause(input.runId);
+                    await flowOf().pause(input.runId);
                     return { ok: true };
                 },
+                // 旧「继续」= 新「重试」（人接管后要放行，靠它重新发指令）
                 continue: async ({ input }) => {
-                    await workflowOf().control.resume(input.runId);
+                    await flowOf().retry(input.runId);
                     return { ok: true };
                 },
+                // 旧「停止」= 新「取消」
                 stop: async ({ input }) => {
-                    await workflowOf().control.stop(input.runId);
-                    return { ok: true };
-                },
-                resolveBlocked: async ({ input }) => {
-                    await workflowOf().control.resolveBlocked({
-                        runId: input.runId,
-                        unitId: input.unitId,
-                        action: input.action,
-                    });
-                    return { ok: true };
-                },
-                accept: async ({ input }) => {
-                    await workflowOf().control.accept({ runId: input.runId, results: input.results });
-                    return { ok: true };
-                },
-                approveBatch: async ({ input }) => {
-                    const count = await workflowOf().control.approveBatch({
-                        runId: input.runId,
-                        verdict: input.verdict,
-                        ...(input.reason === undefined ? {} : { reason: input.reason }),
-                    });
-                    return { count };
-                },
-                approve: async ({ input }) => {
-                    await workflowOf().control.approve({
-                        runId: input.runId,
-                        stepRunId: input.stepRunId,
-                        verdict: input.verdict,
-                        ...(input.reason === undefined ? {} : { reason: input.reason }),
-                    });
+                    await flowOf().cancel(input.runId);
                     return { ok: true };
                 },
                 // 旧模板表已删（迁移 051）：给的是新版内置的阶段模板
