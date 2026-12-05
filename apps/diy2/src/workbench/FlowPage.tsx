@@ -315,7 +315,9 @@ export function FlowPage(): React.JSX.Element {
                                     : ''}
                             </div>
                         )}
-                        {(snap.actions.includes('retry') || snap.actions.includes('pause')) && (
+                        {(snap.actions.includes('retry') ||
+                            snap.actions.includes('pause') ||
+                            snap.actions.includes('back')) && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {snap.actions.includes('retry') && (
                                     <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
@@ -325,6 +327,20 @@ export function FlowPage(): React.JSX.Element {
                                 {snap.actions.includes('pause') && (
                                     <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.pause(runId))}>
                                         停一下
+                                    </Button>
+                                )}
+                                {snap.actions.includes('back') && (
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="h-6 px-2 text-xs"
+                                        disabled={busy}
+                                        onClick={() => {
+                                            setBackTarget(snap.backTargets[snap.backTargets.length - 1]?.id ?? '');
+                                            setBackOpen(true);
+                                        }}
+                                    >
+                                        打回
                                     </Button>
                                 )}
                             </div>
