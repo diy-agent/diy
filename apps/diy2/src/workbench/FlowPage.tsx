@@ -11,7 +11,15 @@
 import * as React from 'react';
 
 import { ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
-import { Button, Switch } from '@diy-agent/ui-shadcn';
+import {
+    Button,
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+    Input,
+    Switch,
+} from '@diy-agent/ui-shadcn';
 
 interface Stage {
     id: string;
@@ -88,6 +96,11 @@ export function FlowPage(): React.JSX.Element {
     const [busy, setBusy] = React.useState(false);
     const [doc, setDoc] = React.useState('');
     const [docDirty, setDocDirty] = React.useState(false);
+    /** 需求默认预览，点一下才进编辑（用户 2026-12-05） */
+    const [docEditing, setDocEditing] = React.useState(false);
+    /** 验收项：inline 表单，不再 window.prompt */
+    const [adding, setAdding] = React.useState(false);
+    const [draftItem, setDraftItem] = React.useState('');
     const [backOpen, setBackOpen] = React.useState(false);
     const [backReason, setBackReason] = React.useState('');
     const [backTarget, setBackTarget] = React.useState('');
@@ -314,47 +327,71 @@ export function FlowPage(): React.JSX.Element {
                     </div>
                     <div className="rounded-xl border border-border/60 bg-muted/30 p-2">
                         <div className="flex items-center gap-2 px-1 pb-1 text-xs text-muted-foreground">
-                            <span className="text-foreground">需求文档</span>
-                            <span>bot / 人都能改 · 可导出 md</span>
+                            <span className="text-foreground">需求</span>
                             <span className="ml-auto flex gap-1">
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-6 px-2 text-xs"
-                                    onClick={() => {
-                                        act(async () => {
-                                            const result = (await diy2.flow.exportDoc(runId)) as { markdown?: string };
-                                            const blob = new Blob([result.markdown ?? ''], { type: 'text/markdown' });
-                                            const url = URL.createObjectURL(blob);
-                                            const link = document.createElement('a');
-                                            link.href = url;
-                                            link.download = `${snap.title}.md`;
-                                            link.click();
-                                            URL.revokeObjectURL(url);
-                                        });
-                                    }}
-                                >
-                                    导出 md
-                                </Button>
                                 {docDirty && (
                                     <Button size="sm" className="h-6 px-2 text-xs" onClick={saveDoc} disabled={busy}>
                                         保存
                                     </Button>
                                 )}
+                                {/* 低频动作收进「⋯」：导出 md 不该常驻在标题栏 */}
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger
+                                        render={
+                                            <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-xs">
+                                                ⋯
+                                            </Button>
+                                        }
+                                    />
+                                    <DropdownMenuContent align="end">
+                                        <DropdownMenuItem
+                                            onClick={() => {
+                                                act(async () => {
+                                                    const result = (await diy2.flow.exportDoc(runId)) as { markdown?: string };
+                                                    const blob = new Blob([result.markdown ?? ''], { type: 'text/markdown' });
+                                                    const url = URL.createObjectURL(blob);
+                                                    const link = document.createElement('a');
+                                                    link.href = url;
+                                                    link.download = `${snap.title}.md`;
+                                                    link.click();
+                                                    URL.revokeObjectURL(url);
+                                                });
+                                            }}
+                                        >
+                                            导出 md
+                                        </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
                             </span>
                         </div>
-                        <textarea
-                            value={doc}
-                            onChange={(event) => {
-                                setDoc(event.target.value);
-                                setDocDirty(true);
-                            }}
-                            onBlur={() => {
-                                if (docDirty) saveDoc();
-                            }}
-                            placeholder="写下这次要做什么、边界在哪…（bot 也会读它）"
-                            className="min-h-40 w-full resize-y rounded-lg border border-border/60 bg-card p-2 font-mono text-xs text-foreground outline-none focus:border-sky-500/50"
-                        />
+                        {docEditing ? (
+                            <textarea
+                                autoFocus
+                                value={doc}
+                                onChange={(event) => {
+                                    setDoc(event.target.value);
+                                    setDocDirty(true);
+                                }}
+                                onBlur={() => {
+                                    setDocEditing(false);
+                                    if (docDirty) saveDoc();
+                                }}
+                                placeholder="写下这次要做什么、边界在哪…（bot 也会读它）"
+                                className="min-h-40 w-full resize-y rounded-lg border border-border/60 bg-card p-2 text-xs text-foreground outline-none focus:border-sky-500/50"
+                            />
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => setDocEditing(true)}
+                                className="min-h-24 w-full rounded-lg border border-transparent px-2 py-1.5 text-left text-xs whitespace-pre-wrap hover:border-border/60 hover:bg-card"
+                            >
+                                {doc.trim() === '' ? (
+                                    <span className="text-muted-foreground">写下这次要做什么、边界在哪…（点击编辑）</span>
+                                ) : (
+                                    doc
+                                )}
+                            </button>
+                        )}
                     </div>
 
                     <div className="rounded-xl border border-border/60 bg-muted/30 p-2">
@@ -370,16 +407,45 @@ export function FlowPage(): React.JSX.Element {
                                 variant="ghost"
                                 className="ml-auto h-6 px-2 text-xs"
                                 disabled={busy}
-                                onClick={() => {
-                                    const text = window.prompt('新的验收项（怎么算做完）');
-                                    if (text !== null && text.trim() !== '') {
-                                        act(() => diy2.flow.addAcceptance(runId, text.trim()));
-                                    }
-                                }}
+                                onClick={() => setAdding(true)}
                             >
                                 + 加一条
                             </Button>
                         </div>
+                        {adding && (
+                            <div className="mb-1.5 flex items-center gap-1.5">
+                                <Input
+                                    autoFocus
+                                    value={draftItem}
+                                    placeholder="怎么算做完？"
+                                    onChange={(event) => setDraftItem(event.target.value)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === 'Enter' && draftItem.trim() !== '') {
+                                            act(() => diy2.flow.addAcceptance(runId, draftItem.trim()));
+                                            setDraftItem('');
+                                            setAdding(false);
+                                        }
+                                        if (event.key === 'Escape') {
+                                            setAdding(false);
+                                            setDraftItem('');
+                                        }
+                                    }}
+                                    className="h-7 text-xs"
+                                />
+                                <Button
+                                    size="sm"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={busy || draftItem.trim() === ''}
+                                    onClick={() => {
+                                        act(() => diy2.flow.addAcceptance(runId, draftItem.trim()));
+                                        setDraftItem('');
+                                        setAdding(false);
+                                    }}
+                                >
+                                    加
+                                </Button>
+                            </div>
+                        )}
                         <div className="flex flex-col gap-1.5">
                             {snap.acceptance.length === 0 && (
                                 <div className="px-1 py-2 text-xs text-muted-foreground">还没有验收项</div>

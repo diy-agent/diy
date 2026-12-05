@@ -182,6 +182,20 @@ describe('flow 命令面', () => {
         expect(sent[sent.length - 1]?.stepRunId).toBeTruthy();
     });
 
+    it('手动挡：bot 交结论也不推进，停在 pending(manual)（2026-12-05 实测踩到）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.setGear(runId, 'manual');
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: '做完了' });
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('dev');   // 没有进评审
+        expect(snap.status).toBe('pending');
+        expect(snap.reason).toBe('manual');
+        // 结论仍然记下来了
+        expect(snap.stepRuns.some((step) => step.status === 'passed')).toBe(true);
+    });
+
     it('advance 走过最后一段 = completed', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);

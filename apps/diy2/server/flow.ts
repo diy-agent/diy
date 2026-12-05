@@ -653,6 +653,35 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 run = save(run, { acceptance, updatedAt: now() });
                 syncRoom(run);
             }
+            /*
+             * **手动挡：bot 交了结论也不推进**（2026-12-05 用户实测「手动挡仍然被提交到下一阶段」）。
+             * 之前 gear 只是存了个字段，没人读它 —— 所以手动挡形同虚设。
+             * 现在：手动挡下结论照记（验收项照勾），但停在 pending(manual) 等人放行。
+             */
+            if (run.gear === 'manual') {
+                const held = save(run, {
+                    status: 'pending',
+                    reason: 'manual',
+                    updatedAt: now(),
+                    history: pushHistory(run, {
+                        action: 'advance',
+                        from: stage.id,
+                        to: stage.id,
+                        by: input.botId,
+                        reason: input.verdict === 'pass' ? '手动挡：交结论后等人放行' : '手动挡：打回待确认',
+                    }),
+                });
+                syncRoom(held);
+                if (held.roomId !== null) {
+                    await deps.saySystem(
+                        held.roomId,
+                        input.verdict === 'pass'
+                            ? '手动挡：这一步交结论了，等你放行（切自动挡或激活）。'
+                            : '手动挡：这一步打回了，等你确认。',
+                    );
+                }
+                return;
+            }
             if (input.verdict === 'pass') {
                 await afterPass(run, stage);
                 return;
