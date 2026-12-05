@@ -117,41 +117,46 @@ export function FlowPage(): React.JSX.Element {
     const [backReason, setBackReason] = React.useState('');
     const [backTarget, setBackTarget] = React.useState('');
 
+    /**
+     * 拉一次快照。
+     *
+     * **act 之后要立刻调它**（2026-12-05 用户：「干预和自动为啥这么慢」）——
+     * 之前只有 3 秒轮询，点完开关要等下一跳才看到变化，感觉像「等了半天」。
+     * 服务端 setGear 本身是同步改字段 + 副作用 fire-and-forget，不慢。
+     */
+    const pull = React.useCallback((): void => {
+        if (runId === '') return;
+        void diy2.flow
+            .status(runId)
+            .then((result) => {
+                const next = result as Snapshot | null;
+                if (next === null) {
+                    setError('这次运行不存在');
+                    return;
+                }
+                setSnap(next);
+                setError('');
+                setDoc((prev) => (docDirty ? prev : next.doc));
+            })
+            .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+    }, [runId, docDirty]);
+
     // 轮询（3s）：这一代没有事件流，状态由 flow.status 一次给全
     React.useEffect(() => {
         if (runId === '') return;
-        let alive = true;
-        const pull = (): void => {
-            void diy2.flow
-                .status(runId)
-                .then((result) => {
-                    if (!alive) return;
-                    const next = result as Snapshot | null;
-                    if (next === null) {
-                        setError('这次运行不存在');
-                        return;
-                    }
-                    setSnap(next);
-                    setError('');
-                    if (!docDirty) setDoc(next.doc);
-                })
-                .catch((reason: unknown) => {
-                    if (alive) setError(reason instanceof Error ? reason.message : String(reason));
-                });
-        };
         pull();
         const timer = setInterval(pull, 3000);
-        return () => {
-            alive = false;
-            clearInterval(timer);
-        };
-    }, [runId, docDirty]);
+        return () => clearInterval(timer);
+    }, [pull]);
 
     const act = (run: () => Promise<unknown>): void => {
         setBusy(true);
         void run()
             .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
-            .finally(() => setBusy(false));
+            .finally(() => {
+                setBusy(false);
+                pull();   // ← 动作一返回就刷新，不等 3 秒
+            });
     };
 
     if (error !== '' && snap === null) {
