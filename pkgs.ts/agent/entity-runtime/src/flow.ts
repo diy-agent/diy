@@ -75,6 +75,9 @@ export interface FlowHistoryEntry {
 export interface FlowRun {
     readonly id: string;
     readonly taskId: string;
+    /** 归属：task | project（2026-12-05；`taskId` 继续双写一段时间） */
+    readonly ownerType: 'task' | 'project';
+    readonly ownerId: string;
     readonly title: string;
     readonly templateId: string;
     /** 启动那一刻的模板快照（改模板不动已跑的 run） */

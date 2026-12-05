@@ -2306,9 +2306,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveFlowRun(run) {
             db.prepare(
                 `INSERT INTO flow_runs
-                   (id, task_id, title, template_id, stages, current_stage, status, reason, gear,
+                   (id, task_id, owner_type, owner_id, title, template_id, stages, current_stage, status, reason, gear,
                     doc, acceptance, history, room_id, bots, round, created_at, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(id) DO UPDATE SET
                    title=excluded.title, stages=excluded.stages, current_stage=excluded.current_stage,
                    status=excluded.status, reason=excluded.reason, gear=excluded.gear,
@@ -2318,6 +2318,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             ).run(
                 run.id,
                 run.taskId,
+                run.ownerType,
+                run.ownerId,
                 run.title,
                 run.templateId,
                 JSON.stringify(run.stages),
@@ -3243,6 +3245,8 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
         currentStage: typeof currentStage === 'string' ? currentStage : null,
         status: String(row['status']) as FlowRun['status'],
         reason: typeof row['reason'] === 'string' ? (row['reason'] as FlowRun['reason']) : null,
+        ownerType: row['owner_type'] === 'project' ? 'project' : 'task',
+        ownerId: String(row['owner_id'] ?? row['task_id'] ?? ''),
         gear: row['gear'] === 'manual' ? 'manual' : 'auto',
         doc: String(row['doc'] ?? ''),
         acceptance: parseAcceptance(flowJson(row['acceptance'])),

@@ -124,6 +124,8 @@ export interface FlowSnapshot {
 export interface FlowHost {
     start(input: {
         taskId: string;
+        /** 归属（默认 task = taskId）。project 也想起工作流时传 `{ type:'project', id:'proj:xxx' }` */
+        owner?: { type: 'task' | 'project'; id: string };
         title: string;
         /** 用户发出去的原始文本：先落任务对话，再处理 */
         speech?: string;
@@ -180,11 +182,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * `ensureBot` 要求该领域有一个 profile 当出生模板 —— 第一次用时从任务 bot 的 profile 复制一份，
      * 这样模型 / 颜色跟着任务助手走，又不会每次启动都建新 profile。
      */
-    function ensureStageBot(runId: string, stage: FlowStage, taskId: string): string | undefined {
+    function ensureStageBot(runId: string, stage: FlowStage, ownerId: string): string | undefined {
         const profiles = store.listBotProfiles();
         let template = profiles.find((profile) => profile.type === 'flow-stage');
         if (template === undefined) {
-            const taskBot = store.listBots().find((bot) => bot.domainType === 'task' && bot.domainId === taskId);
+            const taskBot = store.listBots().find((bot) => bot.domainId === ownerId);
             const base =
                 profiles.find((profile) => profile.id === taskBot?.profileId) ??
                 profiles.find((profile) => profile.type === 'task') ??
@@ -515,8 +517,15 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         async start(input) {
             // **先落任务对话再处理**（用户 2026-12-05）：人说的话先进任务 room，
             // 工作流只是它派生出来的东西 —— 这样任务对话里永远能看到「为什么起了这个工作流」。
+            /*
+             * **归属抽象**（2026-12-05）：房间 cwd、基线 bot、对话留痕、列表全按 owner 解析。
+             * 现在只有 task 入口，project 入口加上来时不用再改这些地方。
+             */
+            const ownerType = input.owner?.type ?? 'task';
+            const ownerId = input.owner?.id ?? input.taskId;
+            const ownerRoom = ownerId;
             if (input.speech !== undefined && input.speech !== '') {
-                await deps.sayHuman(input.taskId, input.speech);
+                await deps.sayHuman(ownerRoom, input.speech);
             }
             const template = input.stages === undefined ? stagesOfTemplate(input.templateId ?? 'dev-review') : null;
             const stages = input.stages ?? template?.stages ?? [];
@@ -537,7 +546,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              */
             const bots: Record<string, string> = {};
             for (const stage of stages) {
-                const botId = ensureStageBot(runId, stage, input.taskId);
+                const botId = ensureStageBot(runId, stage, ownerId);
                 if (botId !== undefined) bots[stage.id] = botId;
             }
             /*
@@ -550,9 +559,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 return row === undefined ? { botId } : { botId, profileId: row.profileId };
             };
             // **任务 bot 排第一 = owner**（用户 2026-12-05：flow room 的 owner 是父任务参与者）
-            const taskBot = store.ensureBot('task', input.taskId);
+            const ownerBot = store.ensureBot(ownerType, ownerId);
             const members = [
-                ...(taskBot === undefined ? [] : [memberOf(taskBot)]),
+                ...(ownerBot === undefined ? [] : [memberOf(ownerBot)]),
                 ...Object.values(bots).map((botId) => memberOf(botId)),
             ];
             const room: Room = {
@@ -560,7 +569,15 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 type: 'workflow',
                 // taskId 必须带上：`cwdOf` 靠它给工作流房间定目录（没有 cwd 就没有 bash / read / edit，
                 // 阶段 bot 一步都干不了 —— 2026-12-01 在旧工作流上踩过同一个坑）
-                data: { title: input.title, runId, flow: true, taskId: input.taskId, currentStage: stages[0]!.id },
+                data: {
+                    title: input.title,
+                    runId,
+                    flow: true,
+                    taskId: input.taskId,
+                    ownerType,
+                    ownerId,
+                    currentStage: stages[0]!.id,
+                },
                 members,
             };
             store.saveRoom(room);
@@ -569,6 +586,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const run: FlowRun = {
                 id: runId,
                 taskId: input.taskId,
+                ownerType,
+                ownerId,
                 title: input.title,
                 templateId: input.templateId ?? 'dev-review',
                 stages,
@@ -589,7 +608,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
             // 任务对话留一张卡（带 run 短名，点得进工作流页）
             await deps.saySystem(
-                input.taskId,
+                ownerRoom,
                 `已启动工作流「${input.title}」· ${runId} · 当前：${stages[0]!.name}`,
             );
             await tick(runId);

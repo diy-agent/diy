@@ -316,7 +316,15 @@ function cwdOf(spec: Room): string | undefined {
     // 工作流 room 跟着它绑定的任务走：`workflow_runs` 没有自己的目录，
     // 而步骤 bot 必须有 cwd 才有 bash / read / edit —— 否则一步都干不了（2026-12-01 实测）。
     if (spec.type === 'workflow') {
-        const taskId = spec.data['taskId'];
+        // 归属抽象（2026-12-05）：先看 owner（task | project），再退回老字段 taskId
+        const ownerType = spec.data['ownerType'];
+        const ownerId = spec.data['ownerId'];
+        if (ownerType === 'project' && typeof ownerId === 'string') {
+            const project = store.listRooms().find((room) => room.id === ownerId);
+            const dir = project?.data['dir'];
+            if (typeof dir === 'string' && dir !== '') return expandHome(dir);
+        }
+        const taskId = typeof ownerId === 'string' ? ownerId : spec.data['taskId'];
         const task = typeof taskId === 'string' ? store.taskOf(taskId) : undefined;
         if (task?.workspace !== null && task?.workspace !== undefined && task.workspace !== '') {
             return expandHome(task.workspace);
