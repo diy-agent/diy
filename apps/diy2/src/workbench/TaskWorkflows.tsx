@@ -17,6 +17,7 @@
 // 数据只读 `flow.list(容器 id)`：轻量快照（阶段 / 需求文档 / 验收项），所以敢 5 秒轮一次。
 // 卡片上的进度按「第几步 / 共几步」说 —— 那就是 `index` 与 `steps`，不必再拉 status。
 
+import type { FlowReason } from '@diy-agent/entity-runtime';
 import * as React from 'react';
 
 import { addressOf, diy2, navigate, openEntity, useSelectedRoom } from '@diy-agent/entity-chat';
@@ -36,8 +37,13 @@ interface RunRow {
     stages: { id: string; name: string; actor: string; advance: string }[];
     currentStage: string | null;
     status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
-    /** pending 的原因（`flow_runs.reason`）：卡片上只在失败时点出来，其余去详情页看 */
-    reason?: string | null;
+    /**
+     * pending 的原因（`flow_runs.reason`）。
+     *
+     * 类型用 `FlowReason`（`flowStatus.ts` 从 entity-runtime 转出的那个），不写宽带 `string`：
+     * 宽了就只能瞎塞给 `flowStatusText`（它要枚举值），窄了才知道哪个原因有中文。
+     */
+    reason?: FlowReason | null;
     acceptance: { id: string; text: string; botDone: boolean; humanDone: boolean }[];
     round: number;
     updatedAt: number;
@@ -95,7 +101,12 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
                     {run.title === '' ? run.runId : run.title}
                 </span>
                 <span className={`shrink-0 rounded-full border px-1.5 text-[10px] ${tone}`}>
-                    {failed ? '失败' : flowStatusText(run.status)}
+                    {/*
+                     * **带 reason 一起问**（2026-12-05）：不带的话，`pending + failed` 在卡片上
+                     * 只会显示「搁置」，而详情页显示「这一步失败了」—— 同一份数据两句话说。
+                     * 也不自己拼「失败」二字：那个词属于 `FLOW_REASON_TEXT`，两份写必然漂。
+                     */}
+                    {flowStatusText(run.status, run.reason)}
                 </span>
             </div>
             <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">

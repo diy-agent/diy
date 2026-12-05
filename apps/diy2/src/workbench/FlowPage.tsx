@@ -190,7 +190,12 @@ export function FlowPage(): React.JSX.Element {
                                 : 'border-destructive text-destructive'
                         }`}
                     >
-                        {snap.status === 'completed' ? '已完成' : '已取消'}
+                        {/*
+                         * 用同一个函数：以前这里写的是「不是 completed 就「已取消」」——
+                         * 于是 cancelled / 其它任何终止态都叫「已取消」，而列表卡片说的是它自己的话。
+                         * 水印只在水印这个尺度上写字，但**词得是同一个词**。
+                         */}
+                        {flowStatusText(snap.status, snap.reason)}
                     </div>
                 </div>
             )}
