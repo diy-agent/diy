@@ -89,6 +89,7 @@
 
         <rect class="box" x="20" y="30" width="130" height="46"/>
         <text class="lbl" x="85" y="53">pending</text>
+        <text class="lbl sm" x="85" y="68">搁置：等人</text>
 
         <rect class="box run" x="200" y="30" width="130" height="46"/>
         <text class="lbl" x="265" y="53">queued</text>
@@ -97,9 +98,10 @@
         <text class="lbl" x="445" y="53">running</text>
         <text class="lbl sm" x="445" y="68">bot 在跑 / ask 等回答 / 评审</text>
 
-        <rect class="box bad" x="380" y="140" width="130" height="46"/>
-        <text class="lbl" x="445" y="163">held</text>
-        <text class="lbl sm" x="445" y="178">手动挡停 / 失败 / 停工</text>
+        <rect class="box bad" x="380" y="140" width="130" height="60"/>
+        <text class="lbl" x="445" y="158">pending</text>
+        <text class="lbl sm" x="445" y="174">搁置等人：manual / failed</text>
+        <text class="lbl sm" x="445" y="190">/ stopped / not_started</text>
 
         <rect class="box ok" x="570" y="30" width="130" height="46"/>
         <text class="lbl" x="635" y="53">completed</text>
@@ -121,11 +123,11 @@
         <line class="edge ok" x1="510" y1="53" x2="568" y2="53" marker-end="url(#m2)"/>
         <text class="elbl ok" x="512" y="45">最后节点</text>
 
-        <!-- 手动挡 / 失败 → held -->
+        <!-- 手动挡 / 失败 → pending（搁置） -->
         <line class="edge bad" x1="445" y1="76" x2="445" y2="138" marker-end="url(#m4)"/>
         <text class="elbl bad" x="455" y="108">手动挡停 / 失败</text>
 
-        <!-- held → queued（恢复） -->
+        <!-- pending → queued（恢复） -->
         <path class="edge warn" d="M 380 150 L 340 150 L 340 78" marker-end="url(#m3)"/>
         <text class="elbl warn" x="300" y="150">恢复</text>
 
@@ -133,14 +135,16 @@
         <line class="edge" x1="200" y1="145" x2="152" y2="160" marker-end="url(#m5)"/>
         <text class="elbl" x="140" y="186">取消</text>
 
-        <text class="lbl sm" x="350" y="215">没有 done：bot 干完是<b>事件</b>，不是状态 —— 自动挡立刻转移，手动挡转 held</text>
+        <text class="lbl sm" x="350" y="215">没有 done：bot 干完是<b>事件</b>，不是状态 —— 自动挡立刻转移，手动挡转 pending</text>
         <text class="lbl sm" x="350" y="235">ask 等回答、评审在审，都是 running（bot 没停下）</text>
-        <text class="lbl sm" x="350" y="255">「停工」= held + reason=stopped；终态只有 completed / cancelled</text>
+        <text class="lbl sm" x="350" y="255">pending 的四种来源用 <b>reason</b> 区分：not_started / manual / failed / stopped</text>
+        <text class="lbl sm" x="350" y="275">手动挡的本质：<b>这个阶段 bot 不挂 submit_step_result 工具</b>，能干但推不动</text>
       </svg>
     </div>
 
     <div class="panel">
       <div class="kv"><span>工作（flow）</span><b id="s-run">—</b></div>
+      <div class="kv"><span>搁置原因</span><b id="s-reason">—</b></div>
       <div class="kv"><span>当前节点</span><b id="s-node">—</b></div>
       <div class="kv"><span>自动挡 / 手动挡</span><b id="s-gear">—</b></div>
       <div class="kv"><span>bot 运行态（内部）</span><b id="s-bot">—</b></div>
@@ -182,13 +186,13 @@
     <tr><td>—</td><td>开始工作</td><td>run=open.working / unit=queued</td><td>人</td><td>建 run + 首个工作单元</td></tr>
     <tr><td>queued</td><td>派发</td><td>running</td><td>系统（自动挡）</td><td>自动挡下自动派发</td></tr>
     <tr><td>running</td><td>bot 干完</td><td>done(verdict)</td><td>bot（submit_step_result）</td><td>结论是数据不是状态</td></tr>
-    <tr><td>running</td><td>bot 失败</td><td>held</td><td>系统</td><td>暂不自动重试，等人</td></tr>
+    <tr><td>running</td><td>bot 失败</td><td>pending</td><td>系统</td><td>暂不自动重试，等人</td></tr>
     <tr><td>done(pass)</td><td>自动挡</td><td>下一节点 queued</td><td>系统</td><td>自动推进</td></tr>
     <tr><td>done(pass)</td><td>手动挡</td><td>停在 done</td><td>—</td><td>等人干预</td></tr>
     <tr><td>done(reject)</td><td>自动挡</td><td>上游节点 queued（作废目标之后）</td><td>系统</td><td>打回</td></tr>
     <tr><td>任意</td><td>切手动挡</td><td>（不变）</td><td>人</td><td>只影响「能不能推」</td></tr>
-    <tr><td>held / done</td><td>切自动挡</td><td>按结论推进；bot 不活跃则发激活指令</td><td>人</td><td>赋能开关</td></tr>
-    <tr><td>held / done</td><td>搁置 / 恢复</td><td>held ⇄ queued</td><td>人</td><td>放弃当前推进，等人</td></tr>
+    <tr><td>pending / done</td><td>切自动挡</td><td>按结论推进；bot 不活跃则发激活指令</td><td>人</td><td>赋能开关</td></tr>
+    <tr><td>pending / done</td><td>搁置 / 恢复</td><td>pending ⇄ queued</td><td>人</td><td>放弃当前推进，等人</td></tr>
     <tr><td>任意</td><td>停工</td><td>run=open.stopped</td><td>人</td><td>不干了；内部单元可能未完成</td></tr>
     <tr><td>open.*</td><td>走完所有节点</td><td>run=closed.completed</td><td>系统</td><td>最后一个节点 done(pass)</td></tr>
     <tr><td>open.*</td><td>人设完成</td><td>run=closed.completed_by_human</td><td>人</td><td>流程没走完也认</td></tr>
@@ -198,7 +202,7 @@
   <h2>四、要一起盘的点</h2>
   <ul>
     <li><b>停工 vs 取消</b>：停工是 open 里的（还能重新开工），取消是 closed。两者对内部单元的影响要一致吗？</li>
-    <li><b>「失败」归到哪</b>：你列的五态里没有失败，我暂把它映射到 <code>held</code>（搁置中，等人）。要单独一个 <code>failed</code> 吗？</li>
+    <li><b>「失败」归到哪</b>：你列的五态里没有失败，我暂把它映射到 <code>pending</code>（搁置中，等人）。要单独一个 <code>failed</code> 吗？</li>
     <li><b>手动挡下 bot 干完</b>：unit=done 但人与 bot 还能继续对话改东西 —— 这算「done 返工」还是「继续 running」？</li>
     <li><b>切回自动挡的激活</b>：给当前节点 bot 发的是「继续」还是「重新做这一步」？</li>
     <li><b>节点派生</b>：当前节点 = 最新执行里第一个非 done(pass) 的节点 —— 手动挡停在 done(pass) 时，「当前节点」应该指它还是下一个？</li>
@@ -207,9 +211,9 @@
 
 <script>
 const S = {
-  run: 'none',   // open.working | open.stopped | closed.completed | closed.completed_by_human | closed.cancelled
-  unit: 'none',         // none | queued | running | done | held | cancelled
-  gear: 'auto',         // auto | manual
+  run: 'pending',        // pending | queued | running | completed | cancelled
+  reason: 'not_started', // not_started | manual | failed | stopped
+  gear: 'auto',          // auto | manual
   node: '实现',         // 当前节点（派生，仅展示）
   botActive: false,
 };
@@ -235,9 +239,10 @@ function log(text) {
 
 function render() {
   const pill = (v, cls) => `<span class="pill ${cls}">${v}</span>`;
+  const reasonText = { not_started: '未开始', manual: '手动挡停', failed: '失败', stopped: '停工' };
   document.getElementById('s-run').innerHTML =
-    S.run === 'none' ? pill('未开始', '') :
-    pill(S.run, S.run.startsWith('open') ? 'run' : S.run.includes('cancel') ? 'bad' : 'ok');
+    pill(S.run, S.run === 'cancelled' ? 'bad' : S.run === 'completed' ? 'ok' : S.run === 'running' ? 'warn' : '');
+  document.getElementById('s-reason').textContent = S.run === 'pending' ? (reasonText[S.reason] ?? S.reason) : '—';
 
   document.getElementById('s-gear').innerHTML = pill(S.gear === 'auto' ? '自动挡' : '手动挡', S.gear === 'auto' ? '' : 'manual');
   document.getElementById('s-node').textContent = S.node;
@@ -246,15 +251,15 @@ function render() {
   const en = (act, cond) => {
     document.querySelectorAll(`[data-act="${act}"]`).forEach((b) => { b.disabled = !cond; });
   };
-  const open = S.run === 'pending' || S.run === 'queued' || S.run === 'running' || S.run === 'held';
-  en('start', S.run === 'none' || S.run === 'completed' || S.run === 'cancelled');
+  const open = S.run === 'pending' || S.run === 'queued' || S.run === 'running';
+  en('start', S.reason === 'not_started' && S.run === 'pending');
   en('dispatch', S.run === 'queued');
   en('botDone', S.run === 'running' || S.run === 'queued');
   en('botFail', S.run === 'running' || S.run === 'queued');
   en('manual', open && S.gear === 'auto');
   en('auto', open && S.gear === 'manual');
-  en('hold', open);
-  en('resume', S.run === 'held');
+  en('hold', S.run === 'running' || S.run === 'queued');
+  en('resume', S.run === 'pending' && S.reason !== 'not_started');
   en('stop', open);
   en('cancel', open);
   en('closeHuman', open);
@@ -288,7 +293,7 @@ document.addEventListener('click', (event) => {
   const act = btn.dataset.act;
 
   if (act === 'start') {
-    S.run = 'queued'; S.gear = 'auto'; S.node = '实现'; S.botActive = false;
+    S.run = 'queued'; S.reason = 'not_started'; S.gear = 'auto'; S.node = '实现'; S.botActive = false;
     log('<b>开始工作</b> → run=open.working，unit=queued');
     say('工作流', '开始工作：新工作单元已排队，自动挡开启。', 'sys', 'run=open.working · unit=queued · gear=auto');
   } else if (act === 'dispatch') {
@@ -304,13 +309,13 @@ document.addEventListener('click', (event) => {
       log('自动挡：按结论推进');
       advanceNode();
     } else {
-      S.run = 'held';
-    log('手动挡：<b>不推进</b> → held（等人干预对话）');
+      S.run = 'pending';
+    log('手动挡：<b>不推进</b> → pending（等人干预对话）');
     }
   } else if (act === 'botFail') {
-    S.run = 'held'; S.botActive = false;
-    log('bot 失败 → held（搁置，等人）');
-    say('工作流', 'bot 跑失败，工作单元转为「搁置」，等人处理（不自动重试）。', 'sys', 'flow=running → held');
+    S.run = 'pending'; S.reason = 'failed'; S.botActive = false;
+    log('bot 失败 → pending(reason=failed)：搁置，等人');
+    say('工作流', 'bot 跑失败，工作单元转为「搁置」，等人处理（不自动重试）。', 'sys', 'flow=running → pending');
   } else if (act === 'manual') {
     S.gear = 'manual';
     log('切<b>手动挡</b>：bot 干完不再自动推进');
@@ -319,25 +324,25 @@ document.addEventListener('click', (event) => {
     S.gear = 'auto';
     log('切<b>自动挡</b>');
     say('我', '切自动挡：按结论推进；如果 bot 没在动，叫它继续。', 'human', 'gear=manual → auto');
-    if (S.run === 'held') { advanceNode(); }
+    if (S.run === 'pending' && S.reason === 'manual') { advanceNode(); }
     else if (S.run === 'queued') { S.run = 'running'; S.botActive = true; log('激活：queued → running'); }
-    else if (!S.botActive && (S.run === 'running' || S.run === 'held')) {
+    else if (!S.botActive && S.run === 'running') {
       S.run = 'running'; S.botActive = true;
       log('当前节点 bot 不活跃 → <b>发指令激活</b>，unit=running');
     }
   } else if (act === 'hold') {
-    S.run = 'held'; S.botActive = false;
-    log('搁置 → held');
-    say('我', '先搁置这一步。', 'human', 'flow → held');
+    S.run = 'pending'; S.reason = 'manual'; S.botActive = false;
+    log('搁置 → pending(reason=manual)');
+    say('我', '先搁置这一步。', 'human', 'flow → pending');
   } else if (act === 'resume') {
-    S.run = 'queued';
+    S.run = 'queued'; S.reason = 'not_started';
     log('恢复 → queued');
-    say('我', '恢复这一步。', 'human', 'flow=held → queued');
+    say('我', '恢复这一步。', 'human', 'flow=pending → queued');
     if (S.gear === 'auto') { S.run = 'running'; S.botActive = true; log('自动挡：立刻派发 running'); }
   } else if (act === 'stop') {
-    S.run = 'held'; S.stopReason = true;
-    log('停工 → held(reason=stopped)：不干了，可重新开工');
-    say('我', '停工：这次不干了，内部停在当前节点（可能未完成）。', 'human', 'flow=open → held(reason=stopped)');
+    S.run = 'pending'; S.reason = 'stopped'; S.botActive = false;
+    log('停工 → pending(reason=stopped)：不干了，可重新开工');
+    say('我', '停工：这次不干了，内部停在当前节点（可能未完成）。', 'human', 'flow=open → pending(reason=stopped)');
   } else if (act === 'cancel') {
     S.run = 'cancelled'; S.botActive = false;
     log('取消 → run=closed.cancelled，unit=cancelled（终态）');
@@ -347,7 +352,7 @@ document.addEventListener('click', (event) => {
     log('人设完成 → run=closed.completed_by_human（流程没走完也认）');
     say('我', '人设完成：流程没走完，但我认这次完成了。', 'human', 'flow → completed');
   } else if (act === 'reset') {
-    S.run = 'none'; S.gear = 'auto'; S.node = '实现'; S.botActive = false;
+    S.run = 'pending'; S.reason = 'not_started'; S.gear = 'auto'; S.node = '实现'; S.botActive = false;
     logEl.innerHTML = '';
     log('已重置');
   }
