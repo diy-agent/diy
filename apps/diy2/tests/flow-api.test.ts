@@ -24,6 +24,8 @@ function makeFlow(): {
     sent: Sent[];
     said: string[];
     store: ReturnType<typeof openStore>;
+    /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
+    setBusy: (busy: boolean) => void;
 } {
     const store = openStore(':memory:');
     store.upsertBotProfile({
@@ -51,6 +53,8 @@ function makeFlow(): {
         pinnedAt: null,
     });
     const sent: Sent[] = [];
+    /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
+    let roomBusy = false;
     /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
     const said: string[] = [];
     const flow = createFlowHost({
@@ -73,10 +77,18 @@ function makeFlow(): {
         },
         updateRoomData: () => undefined,
         refreshRoom: () => undefined,
-        isRoomBusy: () => false,
+        isRoomBusy: () => roomBusy,
         cancelTurn: () => undefined,
     });
-    return { flow, sent, said, store };
+    return {
+        flow,
+        sent,
+        said,
+        store,
+        setBusy: (busy) => {
+            roomBusy = busy;
+        },
+    };
 }
 
 const START = {
@@ -321,5 +333,72 @@ describe('归属：项目也能起工作流，且两边都找得到（2026-12-05
         store.saveFlowRun({ ...run, ownerType: 'task' });
         // 项目页仍然看得到 —— 否则用户「以前跑的那条」永远找不回来
         expect(flow.list('proj:1').map((item) => item.runId)).toEqual([runId]);
+    });
+});
+
+describe('判死必须看 bot 的真实活动，不看流程自己的记账字段（2026-12-05）', () => {
+    // 病根：原来判据是 `flow_step_runs.updated_at` 超过 5 分钟 —— 而那个字段只在
+    // `launch()` 写一次、之后永不刷新。实测 fl-01a2457a 的 bot 从 17:13 干到 17:47
+    // （107 次工具调用，每分钟都有），却在 17:19:09 被判「5 分钟没动静」，
+    // 判死之后还白跑 28 分钟。
+    //
+    // 用户口径：「应该以 bot 的轮次结果为准」「状态投影自真实执行结果」。
+    /** 把 step_run 的 updated_at 改成「很久以前」，模拟长时间运行的记录 */
+    const ageStepRun = (store: ReturnType<typeof openStore>, runId: string): void => {
+        const step = store.listFlowStepRuns(runId)[0]!;
+        store.saveFlowStepRun({ ...step, updatedAt: Date.now() - 60 * 60 * 1000 });
+    };
+
+    it('房间还在忙 → 绝不判死（这是本次修复的核心）', async () => {
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId); // 记录很旧了
+        setBusy(true); // 但 bot 正在干活
+
+        flow.reapStalled(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+    });
+
+    it('房间空闲且确实超时 → 才判失败（进程重启 / 轮次结束没交结论）', async () => {
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId);
+        setBusy(false);
+
+        flow.reapStalled(runId);
+
+        const run = store.flowRunOf(runId)!;
+        expect(run.status).toBe('pending');
+        expect(run.reason).toBe('failed');
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('failed');
+    });
+
+    it('房间空闲但还不到窗口 → 不动（launch 之后到开跑之间有缝，不能误判）', async () => {
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        setBusy(false);
+        // step 刚建，updatedAt 就是现在
+
+        flow.reapStalled(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+    });
+
+    it('status() 是纯读的：看一眼不改数据（判死不能挂在读接口上）', async () => {
+        // 旧实现把判死写在 status() 里 —— 于是「失败」取决于有没有人打开那个页面：
+        // 实测另外三条 run 因为没人看，停在 running 十小时没人管。
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId);
+        setBusy(false);
+
+        const before = store.flowRunOf(runId)!.status;
+        flow.status(runId);
+        flow.status(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe(before);
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
     });
 });

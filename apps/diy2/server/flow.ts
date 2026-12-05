@@ -43,6 +43,15 @@ export interface FlowHostDeps {
     readonly cancelTurn: (roomId: string) => void;
 }
 
+/**
+ * 「多久没动静算卡住」的窗口。
+ *
+ * 只在**房间已经不忙**之后才用得上（有人还在干就永不判死）：它兜的是
+ * 「launch 之后到 bot 真正开跑」那段缝，以及「这一轮结束了但没交结论」。
+ * 5 分钟太短 —— 实测 bot 在 34 分钟里每分钟都在调工具，照样被 5 分钟判死。
+ */
+const STALL_MS = 10 * 60 * 1000;
+
 /** 内置阶段模板（可被 store 里的模板覆盖；六段只是范例） */
 export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }> = {
     'dev-review': {
@@ -147,6 +156,25 @@ export interface FlowHost {
      * 而 `task_id` 那个字段是历史遗留（2026-12-05 前项目 run 把它填成了项目 id）。
      */
     list(ownerId: string): FlowSnapshot[];
+
+    /**
+     * 收口卡住的执行（见实现里的判据）。**由 actor 调，不由读接口调。**
+     *
+     * 为什么不放在 `status()` 里：那等于把状态机的推进挂在「有人来看一眼」上 ——
+     * 实测三条 run 因为没人打开页面，停在 running 十小时没人管。
+     */
+    reapStalled(runId: string): FlowSnapshot | null;
+
+    /**
+     * 一轮结束了（bot 的 turn.end 事实广播）。
+     *
+     * 这是「bot 干完了 → 工作流往前走」那条链的**唯一接入口**。
+     * 它不猜「下一步该谁」：只把这一轮的事实交给引擎，由引擎按 run 的状态决定。
+     */
+    onTurnEnd(input: { roomId: string; botId: string; reason: string }): Promise<void>;
+
+    /** 重启后把活跃的 run 重新挂上（常驻 actor 的加载入口） */
+    recoverActive(): void;
     status(runId: string): FlowSnapshot | null;
     /** 自动挡 / 手动挡：不是状态，是「bot 干完能不能把工作推向下一节点」 */
     setGear(runId: string, gear: FlowGear): Promise<void>;
@@ -271,6 +299,48 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         // **只写定位用的字段**：阶段 / 状态的真源在 flow_runs 与 status 快照里，
         // room.data 再存一份就是两个真源（用户 2026-12-04：避免数据/状态分散）。
         deps.updateRoomData(run.roomId, { flowRunId: run.id, title: run.title });
+    }
+
+    /**
+     * 收口「卡住的执行」：**只在不该再有人干活时**才判失败。
+     *
+     * 判据（2026-12-05 用户裁）读的是 bot 的真实活动，不是流程自己的记账字段：
+     *   · 房间还在忙（有 session 在跑）→ 它在干活，**绝不判死**；
+     *   · 房间不忙、且这个 step 已经 running 超过 `STALL_MS` → 真的是没执行主体了
+     *     （进程重启 / 轮次结束了但没交结论），才收口成 failed。
+     *
+     * 为什么 `updated_at` 不能当判据：它只在 `launch()` 写一次，bot 干多久都不动
+     * —— 实测 bot 连续工作 34 分钟（每分钟都有工具调用），却在第 6 分钟被判「没动静」。
+     *
+     * 为什么还要看时长：房间不忙 ≠ 刚开跑。`launch()` 之后到 bot 真正开跑有个缝，
+     * 没有时长兜底会在那个缝里误判。
+     */
+    function reapStalled(runId: string): FlowSnapshot | null {
+        const found = store.flowRunOf(runId);
+        if (found === undefined) return null;
+        if (found.status !== 'running') return snapshotOf(found);
+        const running = store.listFlowStepRuns(found.id).filter((step) => step.status === 'running');
+        if (running.length === 0) return snapshotOf(found);
+        // ① 有人还在干 → 什么都不做（这是本次修复的核心：以前这里根本不看 bot）
+        if (found.roomId !== null && deps.isRoomBusy(found.roomId)) return snapshotOf(found);
+        // ② 没人干、且确实超过一个合理窗口 → 收口
+        const stale = running.find((step) => Date.now() - step.updatedAt > STALL_MS);
+        if (stale === undefined) return snapshotOf(found);
+        store.saveFlowStepRun({
+            ...stale,
+            status: 'failed',
+            output: {
+                value: {
+                    verdict: 'fail',
+                    reason: `没有执行主体了（房间空闲，已 ${String(Math.round(STALL_MS / 60000))} 分钟没收尾）· 可能是进程重启或轮次结束但没交结论`,
+                },
+            },
+            updatedAt: now(),
+            finishedAt: now(),
+        });
+        const run = save(found, { status: 'pending', reason: 'failed', updatedAt: now() });
+        syncRoom(run);
+        return snapshotOf(run);
     }
 
     function snapshotOf(run: FlowRun): FlowSnapshot {
@@ -688,33 +758,76 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         },
 
         status(runId) {
-            let run = store.flowRunOf(runId);
-            if (run === undefined) return null;
-            // 卡住的执行要判死，否则永远 running（进程重启 / turn 被中断都留下这种记录）：
-            // 界面每 3 秒轮询一次 status，顺手修 —— 和旧工作流同一条判据（5 分钟没动静）。
-            if (run.status === 'running') {
-                const stale = store
-                    .listFlowStepRuns(run.id)
-                    .find((step) => step.status === 'running' && Date.now() - step.updatedAt > 5 * 60 * 1000);
-                if (stale !== undefined) {
-                    store.saveFlowStepRun({
-                        ...stale,
-                        status: 'failed',
-                        // 写清「为什么失败」：判死只说「没动静」，具体原因（进程重启 / 轮次中断）看 room 里
-                        output: {
-                            value: {
-                                verdict: 'fail',
-                                reason: `5 分钟没有动静（可能是进程重启或这一轮被中断）· 最后活动 ${new Date(stale.updatedAt).toLocaleString('zh-CN')}`,
-                            },
-                        },
-                        updatedAt: Date.now(),
-                        finishedAt: Date.now(),
+            /*
+             * `status()` **只读**，不再顺手判死（2026-12-05 修）。
+             *
+             * 以前这里有一段「5 分钟没动静就判 failed」，读的是 `flow_step_runs.updated_at`
+             * —— 那个字段只在 `launch()` 写一次、之后永不刷新。于是：
+             *   · fl-01a2457a 的 bot 从 17:13 干到 17:47（107 次工具调用，每分钟都有），
+             *     却在 17:19:09 被判「5 分钟没动静」，判死之后还白跑 28 分钟；
+             *   · 判死挂在 `status()` 上 = **由界面轮询触发** —— 另外三条 run 因为没人
+             *     打开过页面，停在 running 十小时也没人管。
+             *
+             * 现在两条都改了：判据读 bot 的真实活动（`reapStalled`），触发改成 actor 自己跑
+             * （`recoverActive` / `onTurnEnd`）。读接口只读 —— 否则「看一眼」会改数据。
+             */
+            const run = store.flowRunOf(runId);
+            return run === undefined ? null : snapshotOf(run);
+        },
+
+        reapStalled(runId) {
+            return reapStalled(runId);
+        },
+
+        /**
+         * 一轮结束（`turn.end` 事实广播）→ 让引擎看一眼该不该推进。
+         *
+         * 这里**只处理「没人接住」的情况**，不重复推进：
+         *   · bot 交了结论（`submit_step_result`）→ `report()` 已经收尾，这里找不到
+         *     running 的 step，自然什么都不做；
+         *   · bot 没交结论但这一轮正常结束 → 交给 `reapStalled`，它看房间忙不忙
+         *     （刚结束马上要开下一轮的不算卡住）。
+         *
+         * 为什么以前这里是空的：迁移 051 删掉旧工作流的表时，旧的 turn.end 接力钩子
+         * 跟着下线了，注释写着「新版由 submit_step_result 驱动」。但那只覆盖「交过结论」
+         * 那条路 —— bot 不交结论时整条链就断了，run 永远停在原地。
+         */
+        async onTurnEnd(input) {
+            const run = store.flowRunByRoom(input.roomId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            // 只有**当前阶段那个 bot** 的轮次才和工作流有关（房间成员里还有别的 bot）
+            const stageBot = run.currentStage === null ? undefined : run.bots[run.currentStage];
+            if (stageBot === undefined || stageBot !== input.botId) return;
+            reapStalled(run.id);
+        },
+
+        /**
+         * 重启后把活跃的 run 挂回来（常驻 actor 的「加载」）。
+         *
+         * 用户 2026-12-05 定的形态：活跃的工作流应当像 room 一样有个常驻态 ——
+         * 加载出来就是唯一态，自己更新自己，再把状态写回库。所以启动时要做的是
+         * 「把库里 running 的 run 重新接上」，而不是等界面轮询来驱动。
+         *
+         * 顺序有意义：先收口「真的没人管」的，再把还活着的 run 推一把
+         * （`tick` 会重新发指令给当前阶段的 bot）。已经在忙的跳过 —— 它自己会走到头。
+         */
+        recoverActive() {
+            for (const run of store.listActiveFlowRuns()) {
+                try {
+                    reapStalled(run.id);
+                    const after = store.flowRunOf(run.id);
+                    if (after === undefined || after.status !== 'running') continue;
+                    if (after.roomId !== null && deps.isRoomBusy(after.roomId)) continue;
+                    void tick(after.id).catch((error: unknown) => {
+                        console.warn(
+                            `[flow] 恢复 ${after.id} 失败：${error instanceof Error ? error.message : String(error)}`,
+                        );
                     });
-                    run = save(run, { status: 'pending', reason: 'failed', updatedAt: Date.now() });
-                    syncRoom(run);
+                } catch (error) {
+                    console.warn(`[flow] 恢复 ${run.id} 失败：${error instanceof Error ? error.message : String(error)}`);
                 }
             }
-            return snapshotOf(run);
         },
 
         async report(input) {

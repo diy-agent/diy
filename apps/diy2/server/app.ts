@@ -385,9 +385,26 @@ function actorOf(spec: Room): RoomActor {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
-                // 旧工作流的 turn.end 接力钩子随旧表一起下线（迁移 051，2026-12-04）。
-                // 新版 flow 的推进由 `submit_step_result` 的 report 驱动（结构化结论），
-                // 不靠「轮结束就猜下一步」—— 这里再查旧表只会每轮报 no such table。
+                /*
+                 * 工作流的接力钩子（2026-12-05 修回）。
+                 *
+                 * 迁移 051 删旧表时这里被摘掉了，注释写着「新版由 submit_step_result 驱动」。
+                 * 那句话只对「bot 交了结论」的场景成立 —— 不交结论时整条链就断了：
+                 * 实测 fl-01a2457a 的 bot 跑了 34 分钟一直没调 submit_step_result，
+                 * 于是 run 永远停在原地。
+                 *
+                 * 现在把它接回来，但**语义变了**：不猜「下一步该谁」，只把「这一轮结束了」
+                 * 这个事实交给引擎，由引擎看 run 状态决定（见 `onTurnEnd`）。
+                 */
+                if (event.kind === 'turn.end' && spec.type === 'workflow') {
+                    void flowOf()
+                        .onTurnEnd({ roomId: spec.id, botId: event.botId, reason: String(event.reason) })
+                        .catch((error: unknown) => {
+                            console.warn(
+                                `[flow] turn.end 处理失败：${error instanceof Error ? error.message : String(error)}`,
+                            );
+                        });
+                }
             },
             budget: config.compact,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
@@ -762,6 +779,21 @@ async function resume(): Promise<void> {
             log.warn('续跑房间失败，继续下一个', { roomId, error: (error as Error).message });
         }
     }
+    /*
+     * 把活跃的工作流挂回来（2026-12-05）。
+     *
+     * 放在房间续跑之后：`recoverActive` 要问「房间忙不忙」来判该不该推，
+     * 而那个信号来自房间的 session —— 房间没恢复完就问，会得到「都不忙」的错误结论。
+     *
+     * 为什么需要这一步：以前工作流没有任何「加载」入口，推进只发生在
+     * `start` / `report` / 人点按钮这几个瞬间。进程一重启，库里 `running` 的 run
+     * 就再也没人管了 —— 界面看到的是永远「处理中」。
+     *
+     * **注意它在 `resume()` 里面**：`recoverActive` 会重新给 bot 发指令（`tick`），
+     * 和续跑未投递消息是同一类会「动手」的活。lab 拿生产库副本起来时必须一起被
+     * `--resume off` 挡住，否则两个实例各推各的、动同一个分支（`resume.ts` 的由来）。
+     */
+    flowOf().recoverActive();
 }
 
 // 装配动作（bootstrap + 草稿清理）在 `createDiy2App` 里做：顶层语句等于「import 即启动」，

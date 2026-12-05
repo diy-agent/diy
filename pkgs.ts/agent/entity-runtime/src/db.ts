@@ -536,6 +536,14 @@ export interface Store {
      * （历史字段），这个按**归属**——项目页的列表靠它。
      */
     listFlowRunsOfOwner(ownerType: 'task' | 'project', ownerId: string): FlowRun[];
+    /**
+     * 还活着的 run（`running`）。
+     *
+     * 只给「重启后把活跃 run 挂回来」用（`FlowHost.recoverActive`）：常驻 actor 的
+     * 加载入口要知道启动时有哪些东西本来在跑。`pending` 不算 —— 那些在等人或等动作，
+     * 没有 bot 在干活，拉起来只会白烧一轮。
+     */
+    listActiveFlowRuns(): FlowRun[];
     saveFlowRun(input: FlowRun): void;
     listFlowStepRuns(runId: string): FlowStepRun[];
     saveFlowStepRun(input: FlowStepRun): void;
@@ -2328,6 +2336,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const rows = db
                 .prepare('SELECT * FROM flow_runs WHERE task_id = ? ORDER BY updated_at DESC')
                 .all(taskId) as Record<string, unknown>[];
+            return rows.map(flowRunOfRow);
+        },
+        listActiveFlowRuns() {
+            const rows = db
+                .prepare("SELECT * FROM flow_runs WHERE status = 'running' ORDER BY updated_at DESC")
+                .all() as Record<string, unknown>[];
             return rows.map(flowRunOfRow);
         },
         listFlowRunsOfOwner(ownerType, ownerId) {
