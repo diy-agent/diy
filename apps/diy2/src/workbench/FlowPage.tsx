@@ -272,18 +272,11 @@ export function FlowPage(): React.JSX.Element {
                                 {snap.stuck.text} · {Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000))}s
                             </div>
                         )}
-                        {(snap.actions.includes('retry') ||
-                            snap.actions.includes('pause') ||
-                            snap.actions.includes('resume')) && (
+                        {(snap.actions.includes('retry') || snap.actions.includes('pause')) && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {snap.actions.includes('retry') && (
                                     <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
-                                        重试这一步
-                                    </Button>
-                                )}
-                                {snap.actions.includes('resume') && (
-                                    <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.resume(runId))}>
-                                        继续
+                                        激活这一步
                                     </Button>
                                 )}
                                 {snap.actions.includes('pause') && (

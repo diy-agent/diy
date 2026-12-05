@@ -2009,10 +2009,6 @@ export async function createDiy2App(opts: {
                     await flowOf().pause(input.runId);
                     return { ok: true };
                 },
-                resume: async ({ input }) => {
-                    await flowOf().resume(input.runId);
-                    return { ok: true };
-                },
                 retry: async ({ input }) => {
                     await flowOf().retry(input.runId);
                     return { ok: true };

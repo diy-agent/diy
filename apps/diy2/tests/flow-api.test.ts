@@ -139,7 +139,7 @@ describe('flow 命令面', () => {
         await expect(flow.back(runId, 'verify')).rejects.toThrow('只能退回');
     });
 
-    it('pause 真停：执行记录标 failed，run=pending(manual)；resume 重新发指令', async () => {
+    it('pause 真停：run=pending(manual)；激活重新发指令', async () => {
         const { flow, sent } = makeFlow();
         const { runId } = await flow.start(START);
         await flow.pause(runId);
@@ -147,19 +147,19 @@ describe('flow 命令面', () => {
         expect(snap.status).toBe('pending');
         expect(snap.reason).toBe('manual');
         expect(snap.stepRuns.every((s) => s.status !== 'running')).toBe(true);
-        await flow.resume(runId);
+        await flow.retry(runId);   // 激活 = 唯一的恢复动作
         snap = flow.status(runId)!;
         expect(snap.status).toBe('running');
         expect(sent.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('pause 后只有「继续」，不出现「重试」—— 人接管不是出错（2026-12-05 用户问出来的）', async () => {
+    it('人接管后只有一个恢复动作：激活（没有「继续」这个动作了）', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
         await flow.pause(runId);
         const snap = flow.status(runId)!;
-        expect(snap.actions).toContain('resume');
-        expect(snap.actions).not.toContain('retry');
+        expect(snap.actions).toContain('retry');
+        expect(snap.actions).not.toContain('resume');
         // 被打断的记录是 cancelled，不是 failed
         expect(snap.stepRuns.every((step) => step.status !== 'failed')).toBe(true);
     });

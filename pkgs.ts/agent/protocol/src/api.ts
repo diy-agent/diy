@@ -163,7 +163,6 @@ export const flowApi = RpcSchema.group({
         }),
         cancel: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         pause: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        resume: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         retry: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         setGear: RpcSchema.unary({ input: { runId: Id, gear: z.enum(['auto', 'manual']) }, output: Any }),
         setDoc: RpcSchema.unary({ input: { runId: Id, doc: z.string() }, output: Any }),

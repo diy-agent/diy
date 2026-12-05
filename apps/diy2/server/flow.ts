@@ -102,7 +102,7 @@ export interface FlowSnapshot {
     /** 能回退到的阶段（之前的所有阶段） */
     readonly backTargets: readonly FlowStage[];
     /** 当前阶段还能做什么：advance / back / cancel */
-    readonly actions: readonly ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'resume' | 'retry')[];
+    readonly actions: readonly ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'retry')[];
     /** 正在跑的阶段（bot 在干活） */
     readonly running: boolean;
     /** 当前阶段为什么停着（给人看的；没停 = undefined） */
@@ -138,7 +138,7 @@ export interface FlowHost {
     /** 暂停：不再自动推进；已在跑的那一轮让它跑完（不硬打断） */
     pause(runId: string): Promise<void>;
     /** 继续：从暂停恢复，按当前阶段重新 tick */
-    resume(runId: string): Promise<void>;
+
     /** 重试当前阶段：把失败的执行记录标掉，重新启动一次 */
     retry(runId: string): Promise<void>;
     back(runId: string, stageId: string, reason?: string): Promise<void>;
@@ -258,7 +258,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 stuck = { kind: 'no-report', since: run.updatedAt, text: '这一步还没启动' };
             }
         }
-        const actions: ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'resume' | 'retry')[] = [];
+        const actions: ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'retry')[] = [];
         /*
          * **终态没有任何动作**（2026-12-05 用户实测：已取消的 run 上还挂着「重试 / 取消」）。
          * completed / cancelled 之后，人能做的是「看历史」或「新起一次」——不是继续操作这个 run。
@@ -270,10 +270,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             actions.push('cancel');
             if (running) actions.push('cancel-step');
             if (run.status === 'running') actions.push('pause');
-            if (run.status === 'pending' && run.reason === 'manual') actions.push('resume');
-            // 重试 = 出错后的恢复（类似 500 页的重试）：只有 failed 才给。
-            // rejected 是 bot 交的结论（打回），不是错误 —— 它走的是推进/回上游，不该出现「重试」。
-            if (latest !== undefined && latest.status === 'failed') actions.push('retry');
+            /*
+             * **只有一个恢复动作：激活**（2026-12-05 用户定）。
+             * 出错、人停下、手动挡停住 —— 最后都是「让这一步重新跑」，不需要区分。
+             * 前提：当前阶段是 bot 在管，且不是「等人处理」的人阶段。
+             */
+            if (run.status === 'pending' && run.reason !== 'human_stage') actions.push('retry');
         }
         return {
             runId: run.id,
@@ -534,16 +536,32 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run.status === 'completed' || run.status === 'cancelled') return;
             const next = save(run, { gear, updatedAt: now() });
             syncRoom(next);
+            /*
+             * **不阻塞**（2026-12-05 用户实测「按下去等半天」）：
+             * 切挡只是改一个开关，返回后再做副作用。之前 await saySystem + await tick，
+             * 而 tick 会 await launch → sayAsBot（要建 actor / 装配工具），于是按钮一直转。
+             */
             if (next.roomId !== null) {
-                await deps.saySystem(
+                void deps.saySystem(
                     next.roomId,
                     gear === 'manual'
                         ? '已切手动挡：这一步 bot 干完不会自己提交，等你放行。'
                         : '已切自动挡：按结论自动推进。',
                 );
             }
-            // 切回自动挡时，若当前这一步已跑完但没有推进（手动挡下停住的），补一次推进
-            if (gear === 'auto') await tick(runId);
+            /*
+             * 切回自动挡 = 激活（用户 2026-12-05：手动挡不能手工提交，只能切回自动挡让它跑起来）。
+             * pending(manual) 要先转回 running，否则 tick 的守卫会直接 return。
+             */
+            if (gear === 'auto') {
+                const from = store.flowRunOf(runId);
+                if (from !== undefined && from.status === 'pending' && from.reason === 'manual') {
+                    const resumed = save(from, { status: 'running', reason: null, updatedAt: now() });
+                    void tick(resumed.id);
+                } else {
+                    void tick(runId);
+                }
+            }
         },
 
         status(runId) {
@@ -680,15 +698,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             }
         },
 
-        async resume(runId) {
-            const run = store.flowRunOf(runId);
-            if (run === undefined || run.status !== 'pending') return;
-            const next = save(run, { status: 'running', reason: null, updatedAt: now() });
-            syncRoom(next);
-            if (next.roomId !== null) await deps.saySystem(next.roomId, '已继续。');
-            await tick(next.id);
-        },
-
         async retry(runId) {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
@@ -697,10 +706,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (stage === undefined || stage.actor !== 'bot') return;
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
             const latest = steps[steps.length - 1];
-            if (latest !== undefined && (latest.status === 'failed' || latest.status === 'rejected')) {
+            // 复用最新那条（failed / cancelled / 已通过但没推进），标 queued 让 tick 重新发指令
+            if (latest !== undefined && latest.status !== 'running' && latest.status !== 'queued') {
                 store.saveFlowStepRun({ ...latest, status: 'queued', updatedAt: now(), finishedAt: null });
             }
-            const next = save(run, { status: 'running', updatedAt: now() });
+            const next = save(run, { status: 'running', reason: null, updatedAt: now() });
             syncRoom(next);
             await tick(next.id);
         },
