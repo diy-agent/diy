@@ -11,7 +11,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
     'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
-    'builtin-approval': '39eaf005b76938dd', /* 043-builtin-approval.ts */
+    'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
@@ -47,15 +47,16 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'tasks-updated-at': 'e6175f278d22dfe8', /* 010-tasks-updated-at.ts */
     'turn-cost': '36bbf844c2e1666c', /* 031-turn-cost.ts */
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
+    'turn-model': '6043007339b9814e', /* 054-turn-model.ts */
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
     'workflow': '54045aacdefec553', /* 039-workflow.ts */
-    'workflow-abilities': '9d1cc6c1122de73d', /* 042-workflow-abilities.ts */
+    'workflow-abilities': '9b40b19e34753169', /* 042-workflow-abilities.ts */
     'workflow-brief': '02ca2198527842b3', /* 048-workflow-brief.ts */
     'workflow-speech': '51461ec20dd586a0', /* 041-workflow-speech.ts */
-    'workflow-status-words': '4b882b6c797d4cc2', /* 044-workflow-status-words.ts */
+    'workflow-status-words': 'e769cf33124bfc3a', /* 044-workflow-status-words.ts */
     'workflow-title': 'e55346d563821657', /* 047-workflow-title.ts */
     'workflow-units': 'ea169dcf58750af1', /* 040-workflow-units.ts */
 };
