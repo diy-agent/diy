@@ -515,6 +515,8 @@ export class RpcChatClient implements ChatClient {
         pause: (runId: string): Promise<unknown> => this.call('flow.pause', { runId }),
         resume: (runId: string): Promise<unknown> => this.call('flow.resume', { runId }),
         retry: (runId: string): Promise<unknown> => this.call('flow.retry', { runId }),
+        setGear: (runId: string, gear: 'auto' | 'manual'): Promise<unknown> =>
+            this.call('flow.setGear', { runId, gear }),
         setDoc: (runId: string, doc: string): Promise<unknown> => this.call('flow.setDoc', { runId, doc }),
         toggleAcceptance: (runId: string, itemId: string, field: 'botDone' | 'humanDone'): Promise<unknown> =>
             this.call('flow.toggleAcceptance', { runId, itemId, field }),

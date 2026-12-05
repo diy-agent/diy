@@ -18,6 +18,7 @@ import {
     backTargetsOf,
     stageIndex,
     type FlowAcceptanceItem,
+    type FlowGear,
     type FlowRun,
     type FlowStage,
     type FlowStepRun,
@@ -123,6 +124,8 @@ export interface FlowHost {
     }): Promise<{ runId: string; roomId: string }>;
     list(taskId: string): FlowSnapshot[];
     status(runId: string): FlowSnapshot | null;
+    /** 自动挡 / 手动挡：不是状态，是「bot 干完能不能把工作推向下一节点」 */
+    setGear(runId: string, gear: FlowGear): Promise<void>;
     /** bot 交结构化结论（submit_step_result 的接线点） */
     report(input: {
         roomId: string;
@@ -516,6 +519,24 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
 
         list(taskId) {
             return store.listFlowRuns(taskId).map(snapshotOf);
+        },
+
+        async setGear(runId, gear) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            const next = save(run, { gear, updatedAt: now() });
+            syncRoom(next);
+            if (next.roomId !== null) {
+                await deps.saySystem(
+                    next.roomId,
+                    gear === 'manual'
+                        ? '已切手动挡：这一步 bot 干完不会自己提交，等你放行。'
+                        : '已切自动挡：按结论自动推进。',
+                );
+            }
+            // 切回自动挡时，若当前这一步已跑完但没有推进（手动挡下停住的），补一次推进
+            if (gear === 'auto') await tick(runId);
         },
 
         status(runId) {

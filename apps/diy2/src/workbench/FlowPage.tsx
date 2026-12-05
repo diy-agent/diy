@@ -40,6 +40,7 @@ interface Snapshot {
     currentStage: string | null;
     status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
     reason?: 'not_started' | 'human_stage' | 'manual' | 'no_report' | 'failed' | 'interrupted' | 'stopped' | null;
+    gear?: 'auto' | 'manual';
     doc: string;
     acceptance: AcceptanceItem[];
     roomId: string | null;
@@ -200,29 +201,20 @@ export function FlowPage(): React.JSX.Element {
                 })}
 
                 <span className="ml-auto flex items-center gap-1.5 text-xs">
-                    {/* 状态胶囊只在「不跑」的时候出现：跑着的时候阶段条本身已经说明了 */}
-                    {snap.status !== 'running' && (
-                        <span
-                            className={`rounded-full border px-2 py-0.5 ${
-                                snap.reason === 'failed'
-                                    ? 'border-amber-500/40 text-amber-400'
-                                    : snap.status === 'pending'
-                                      ? 'border-sky-500/40 text-sky-400'
-                                      : snap.status === 'completed'
-                                          ? 'border-emerald-500/40 text-emerald-400'
-                                          : 'border-destructive/40 text-destructive'
-                            }`}
-                        >
-                            {snap.status === 'pending' && snap.reason != null
-                                ? (REASON_TEXT[snap.reason] ?? STATUS_TEXT[snap.status])
-                                : STATUS_TEXT[snap.status]}
-                        </span>
-                    )}
-                    {snap.actions.includes('advance') && (
-                        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.advance(runId))}>
-                            下一步
-                        </Button>
-                    )}
+                    {/* 手动挡开关：不是状态，是「bot 干完能不能把工作推向下一节点」 */}
+                    <button
+                        type="button"
+                        className={`h-6 rounded-full border px-2 text-xs ${
+                            snap.gear === 'manual'
+                                ? 'border-violet-500/50 text-violet-400'
+                                : 'border-border text-muted-foreground'
+                        }`}
+                        disabled={busy}
+                        onClick={() => act(() => diy2.flow.setGear(runId, snap.gear === 'manual' ? 'auto' : 'manual'))}
+                        title={snap.gear === 'manual' ? '手动挡：bot 干完停下等人放行' : '自动挡：bot 干完自己推进'}
+                    >
+                        {snap.gear === 'manual' ? '手动挡' : '自动挡'}
+                    </button>
                     {snap.actions.includes('retry') && (
                         <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
                             重试
@@ -236,20 +228,6 @@ export function FlowPage(): React.JSX.Element {
                     {snap.actions.includes('resume') && (
                         <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.resume(runId))}>
                             继续
-                        </Button>
-                    )}
-                    {snap.actions.includes('back') && (
-                        <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 px-2 text-xs text-amber-400"
-                            disabled={busy}
-                            onClick={() => {
-                                setBackTarget(snap.backTargets[snap.backTargets.length - 1]?.id ?? '');
-                                setBackOpen(true);
-                            }}
-                        >
-                            打回
                         </Button>
                     )}
                     {snap.actions.includes('cancel') && (

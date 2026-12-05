@@ -2017,6 +2017,10 @@ export async function createDiy2App(opts: {
                     await flowOf().retry(input.runId);
                     return { ok: true };
                 },
+                setGear: async ({ input }) => {
+                    await flowOf().setGear(input.runId, input.gear);
+                    return { ok: true };
+                },
                 setDoc: async ({ input }) => {
                     flowOf().setDoc(input.runId, input.doc);
                     return { ok: true };
