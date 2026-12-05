@@ -669,10 +669,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 deps.cancelTurn(next.roomId);
                 await deps.saySystem(next.roomId, '已暂停：正在跑的这一轮被打断，不再往下推进。');
             }
-            // 被打断的那条执行记录标成中断，界面才知道它没跑完
+            /*
+             * 被打断的记录标 **cancelled**（不是 failed）—— 2026-12-05 用户问「重试和继续什么区别」时
+             * 暴露出来的：pause 标 failed 会让 pending(manual) 上同时出现「重试」和「继续」两个按钮。
+             * 人是主动接管的，不是出错；failed 只留给真出错（工具挂 / 模型错 / 判死）。
+             */
             const steps = store.listFlowStepRuns(next.id).filter((step) => step.status === 'running');
             for (const step of steps) {
-                store.saveFlowStepRun({ ...step, status: 'failed', updatedAt: now(), finishedAt: now() });
+                store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: now(), finishedAt: now() });
             }
         },
 
@@ -746,7 +750,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run.roomId !== null) deps.cancelTurn(run.roomId);
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.status === 'running');
             for (const step of steps) {
-                store.saveFlowStepRun({ ...step, status: 'failed', updatedAt: now(), finishedAt: now() });
+                store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: now(), finishedAt: now() });
             }
             const next = save(run, {
                 status: 'cancelled',

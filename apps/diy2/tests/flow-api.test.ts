@@ -153,10 +153,25 @@ describe('flow 命令面', () => {
         expect(sent.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('retry 复用 queued 记录并重新发指令（不再留两条）', async () => {
-        const { flow, sent } = makeFlow();
+    it('pause 后只有「继续」，不出现「重试」—— 人接管不是出错（2026-12-05 用户问出来的）', async () => {
+        const { flow } = makeFlow();
         const { runId } = await flow.start(START);
         await flow.pause(runId);
+        const snap = flow.status(runId)!;
+        expect(snap.actions).toContain('resume');
+        expect(snap.actions).not.toContain('retry');
+        // 被打断的记录是 cancelled，不是 failed
+        expect(snap.stepRuns.every((step) => step.status !== 'failed')).toBe(true);
+    });
+
+    it('retry 复用 queued 记录并重新发指令（不再留两条）', async () => {
+        const { flow, sent, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        // 造一次「真失败」：pause 现在标的是 cancelled（人接管），retry 只认 failed
+        const run = store.flowRunOf(runId)!;
+        const steps = store.listFlowStepRuns(runId);
+        store.saveFlowStepRun({ ...steps[steps.length - 1]!, status: 'failed' });
+        store.saveFlowRun({ ...run, status: 'pending', reason: 'failed' });
         const before = flow.status(runId)!.stepRuns.length;
         await flow.retry(runId);
         const snap = flow.status(runId)!;
