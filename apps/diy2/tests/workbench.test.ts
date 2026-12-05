@@ -286,6 +286,7 @@ describe('pageFor：未知类型不许掉进任务页', () => {
         expect(viewsIn(wbViews, 'task', 'detail').map((item) => item.id)).toEqual([
             'units',
             'detail',
+            'task-bots',
             'task-workflows',
         ]);
         // 项目没有内部拆分（unit 是 task 私有的轻实体）

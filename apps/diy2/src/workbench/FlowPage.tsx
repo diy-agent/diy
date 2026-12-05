@@ -113,6 +113,8 @@ export function FlowPage(): React.JSX.Element {
     const [draftItem, setDraftItem] = React.useState('');
     /** 源码（yaml）：直接看这次运行的完整配置 */
     const [sourceOpen, setSourceOpen] = React.useState(false);
+    /** 左栏（需求 / 验收 / 记录）宽度百分比：中间那条可以拖（用户 2026-12-05） */
+    const [leftPct, setLeftPct] = React.useState(42);
     const [backOpen, setBackOpen] = React.useState(false);
     const [backReason, setBackReason] = React.useState('');
     const [backTarget, setBackTarget] = React.useState('');
@@ -286,7 +288,10 @@ export function FlowPage(): React.JSX.Element {
 
             <div className="flex min-h-0 flex-1">
                 {/* 左：需求文档 + 验收项 */}
-                <div className="flex w-2/5 min-w-0 flex-col gap-2 overflow-y-auto border-r border-border p-3">
+                <div
+                    className="flex min-w-0 flex-col gap-2 overflow-y-auto p-3"
+                    style={{ width: `${String(leftPct)}%` }}
+                >
                     {/* 工作项状态区：当前状态 + 为什么停 + 出错时的恢复动作（用户 2026-12-05） */}
                     <div
                         className={`rounded-xl border p-2.5 text-xs ${
@@ -573,6 +578,31 @@ export function FlowPage(): React.JSX.Element {
                 </div>
 
                 {/* 右：这个 run 的房间 */}
+                {/* 可拖的分隔条：pointer 拖拽，双击复位 */}
+                <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    className="w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-primary/40"
+                    onDoubleClick={() => setLeftPct(42)}
+                    onPointerDown={(event) => {
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        const startX = event.clientX;
+                        const startPct = leftPct;
+                        const parent = event.currentTarget.parentElement;
+                        const total = parent === null ? 0 : parent.getBoundingClientRect().width;
+                        const move = (moveEvent: PointerEvent): void => {
+                            if (total === 0) return;
+                            const delta = ((moveEvent.clientX - startX) / total) * 100;
+                            setLeftPct(Math.min(70, Math.max(20, startPct + delta)));
+                        };
+                        const up = (): void => {
+                            window.removeEventListener('pointermove', move);
+                            window.removeEventListener('pointerup', up);
+                        };
+                        window.addEventListener('pointermove', move);
+                        window.addEventListener('pointerup', up);
+                    }}
+                />
                 <div className="flex min-w-0 flex-1 flex-col">
                     {/* 人参与的阶段：在聊天正上方给一张审批卡 —— 用户 2026-12-04：
                         「如果要人参与，应该提供 ask/审批工具到对话 view」 */}

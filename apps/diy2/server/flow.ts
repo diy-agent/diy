@@ -549,10 +549,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 const row = botRows.get(botId);
                 return row === undefined ? { botId } : { botId, profileId: row.profileId };
             };
-            const members = Object.values(bots).map((botId) => memberOf(botId));
-            // 任务 bot 也在房间里（不推进，只旁听）
+            // **任务 bot 排第一 = owner**（用户 2026-12-05：flow room 的 owner 是父任务参与者）
             const taskBot = store.ensureBot('task', input.taskId);
-            if (taskBot !== undefined) members.push(memberOf(taskBot));
+            const members = [
+                ...(taskBot === undefined ? [] : [memberOf(taskBot)]),
+                ...Object.values(bots).map((botId) => memberOf(botId)),
+            ];
             const room: Room = {
                 id: roomId,
                 type: 'workflow',

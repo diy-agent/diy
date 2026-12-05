@@ -908,9 +908,9 @@ function membersOf(roomId: string, type: string): RoomMember[] {
         const run = store.flowRunByRoom(roomId);
         if (run !== undefined) {
             const rows = new Map(store.listBots().map((bot) => [bot.id, bot] as const));
-            const ids = [...Object.values(run.bots)];
+            // 任务 bot 排第一 = owner（2026-12-05 用户定）
             const taskBot = store.ensureBot('task', run.taskId);
-            if (taskBot !== undefined) ids.push(taskBot);
+            const ids = [...(taskBot === undefined ? [] : [taskBot]), ...Object.values(run.bots)];
             return ids.map((botId) => {
                 const row = rows.get(botId);
                 return row === undefined ? { botId } : { botId, profileId: row.profileId };
