@@ -41,20 +41,12 @@ function derivedName(
     bot: { readonly domainType: string; readonly domainId?: string },
     rooms: readonly Room[],
 ): string {
-    if (bot.domainType === 'flow-stage') {
-        // 新版工作流（2026-12-04）：阶段 bot 的名字就是阶段名（domainId = `<runId>:<stage>`）
-        const stageId = (bot.domainId ?? '').split(':').slice(1).join(':');
-        if (stageId !== '') return stageId;
-    }
-    if (bot.domainType === 'workflow-step') {
-        const stepId = (bot.domainId ?? '').split(':').slice(1).join(':');
-        if (stepId !== '') return stepId;
-    }
-    if (bot.domainType === 'flow-stage') {
-        // 新版工作流（2026-12-04）：阶段 bot 的名字就是阶段名（domainId = `<runId>:<stage>`）
-        const stageId = (bot.domainId ?? '').split(':').slice(1).join(':');
-        if (stageId !== '') return stageId;
-    }
+    /*
+     * 阶段 bot 的名字**不能**在这里派生（2026-12-05 用户：「@ 需要的是 bot 的名字，即 node 名字，
+     * 要和节点显示的名字一样」）。原来这里返回 domainId 的后半段（`dev`/`review`），于是
+     * @ 列表里是英文 id、节点上是「实现」—— 两套名字，@ 永远匹配不上。
+     * 现在走 fallback：`profile.name`，而每个阶段一个 profile，名字就是节点名。
+     */
     const own = rooms.find((room) => room.id === bot.domainId);
     return roomLabel(own);
 }
