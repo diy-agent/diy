@@ -4,14 +4,20 @@
 // 点击后跳转」。它与「目标 / 详情」并列在左栏（`area('detail')`），回答的是
 // 「这个任务跑过哪些工作流、各自到哪了」—— 工作流自己的页面在 `/workflow/<id>`。
 //
-// 数据只读 `workflow.list(taskId)`：轻量（不带 stepRuns），所以敢 5 秒轮一次。
+// 数据只读 `flow.list(taskId)`：轻量快照（阶段 / 需求文档 / 验收项），所以敢 5 秒轮一次。
 // 卡片上的进度按「第几步 / 共几步」说 —— 那就是 `index` 与 `steps`，不必再拉 status。
 
 import * as React from 'react';
 
 import { addressOf, diy2, navigate, openEntity, useSelectedRoom } from '@diy-agent/entity-chat';
+import { flowStatusText } from './flowStatus';
 
-/** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项） */
+/** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项）。
+ *
+ * 状态与 `FlowPage` 的 `Snapshot['status']` 同源（真源 `flow_runs.status`）：
+ * `queued | running | pending | completed | cancelled` —— 没有 waiting / blocked / paused
+ *（那是旧工作流模型的残留，写在这里只会让卡片状态永远对不上）。
+ */
 interface RunRow {
     runId: string;
     taskId: string;
@@ -19,20 +25,16 @@ interface RunRow {
     templateId: string;
     stages: { id: string; name: string; actor: string; advance: string }[];
     currentStage: string | null;
-    status: 'running' | 'waiting' | 'blocked' | 'paused' | 'completed' | 'cancelled';
+    status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
+    /** pending 的原因（`flow_runs.reason`）：卡片上只在失败时点出来，其余去详情页看 */
+    reason?: string | null;
     acceptance: { id: string; text: string; botDone: boolean; humanDone: boolean }[];
     round: number;
     updatedAt: number;
 }
 
-const STATUS_TEXT: Record<RunRow['status'], string> = {
-    running: '进行中',
-    waiting: '等人',
-    blocked: '卡住',
-    paused: '已暂停',
-    completed: '已完成',
-    cancelled: '已取消',
-};
+// 状态词与原因文案共用一份（`flowStatus.ts`）。以前这里自己写了一份，漂到
+// `waiting / blocked / paused`（旧模型的残留，运行时永远不会出现）。
 
 function isHistory(run: RunRow): boolean {
     return run.status === 'completed' || run.status === 'cancelled';
@@ -57,10 +59,13 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
               ? `${run.stages[index]?.name ?? ''}（${String(index + 1)}/${String(run.stages.length)}）`
               : '—';
     const humanDone = run.acceptance.filter((item) => item.humanDone).length;
+    // 色调只认新口径：失败（pending + failed）琥珀、搁置天蓝、完成绿、取消红。
+    // 旧 `waiting / blocked / paused` 已没有对应状态，留着只会让分支永远走不到。
+    const failed = run.status === 'pending' && run.reason === 'failed';
     const tone =
-        run.status === 'blocked'
+        failed
             ? 'border-amber-500/40 text-amber-400'
-            : run.status === 'waiting'
+            : run.status === 'pending'
               ? 'border-sky-500/40 text-sky-400'
               : run.status === 'completed'
                 ? 'border-emerald-500/40 text-emerald-400'
@@ -80,7 +85,7 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
                     {run.title === '' ? run.runId : run.title}
                 </span>
                 <span className={`shrink-0 rounded-full border px-1.5 text-[10px] ${tone}`}>
-                    {STATUS_TEXT[run.status]}
+                    {failed ? '失败' : flowStatusText(run.status)}
                 </span>
             </div>
             <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">

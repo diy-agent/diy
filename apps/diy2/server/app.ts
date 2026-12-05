@@ -2103,6 +2103,9 @@ export async function createDiy2App(opts: {
                     const started = await flowOf().start({
                         taskId: input.taskId,
                         title,
+                        // speech 必须透下去：flow.start 靠它「先落任务对话」（用户 2026-12-05），
+                        // 只传 doc 的话任务对话里看不到「为什么起了这个工作流」。
+                        ...(speech === '' ? {} : { speech }),
                         templateId:
                             typeof input.templateId === 'string' && input.templateId !== ''
                                 ? input.templateId

@@ -19,7 +19,12 @@ interface Sent {
 }
 
 /** 一个只有内存库的 flow 宿主：sayAsBot 只记账，不真跑 */
-function makeFlow(): { flow: FlowHost; sent: Sent[]; store: ReturnType<typeof openStore> } {
+function makeFlow(): {
+    flow: FlowHost;
+    sent: Sent[];
+    said: string[];
+    store: ReturnType<typeof openStore>;
+} {
     const store = openStore(':memory:');
     store.upsertBotProfile({
         id: 'profile-task',
@@ -44,6 +49,8 @@ function makeFlow(): { flow: FlowHost; sent: Sent[]; store: ReturnType<typeof op
         pinnedAt: null,
     });
     const sent: Sent[] = [];
+    /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
+    const said: string[] = [];
     const flow = createFlowHost({
         store,
         actorOf: () => ({
@@ -59,13 +66,15 @@ function makeFlow(): { flow: FlowHost; sent: Sent[]; store: ReturnType<typeof op
             sent.push({ botId, text, ...(meta?.stepRunId === undefined ? {} : { stepRunId: meta.stepRunId }) });
         },
         saySystem: async () => undefined,
-        sayHuman: async () => undefined,
+        sayHuman: async (_roomId, text) => {
+            said.push(text);
+        },
         updateRoomData: () => undefined,
         refreshRoom: () => undefined,
         isRoomBusy: () => false,
         cancelTurn: () => undefined,
     });
-    return { flow, sent, store };
+    return { flow, sent, said, store };
 }
 
 const START = {
@@ -77,6 +86,20 @@ const START = {
 };
 
 describe('flow 命令面', () => {
+    it('start：把 speech 落到任务对话（「为什么起这个工作流」要留痕）', async () => {
+        const { flow, said } = makeFlow();
+        // 2026-12-05 用户报：从任务页起的 run，任务对话里看不到那句需求 ——
+        // 因为 app.ts 的 workflow.start 只把 doc 透下去，speech 丢了。
+        await flow.start({ ...START, speech: '/workflow/dev-review 加个负载检查' });
+        expect(said).toEqual(['/workflow/dev-review 加个负载检查']);
+    });
+
+    it('start：没有 speech 就不说话（别凭空造一句用户发言）', async () => {
+        const { flow, said } = makeFlow();
+        await flow.start(START);
+        expect(said).toEqual([]);
+    });
+
     it('start：一个 run + 模板阶段 + 发出第一条指令', async () => {
         const { flow, sent } = makeFlow();
         const { runId } = await flow.start(START);

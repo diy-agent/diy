@@ -11,6 +11,7 @@
 import * as React from 'react';
 
 import { ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
+import { flowStatusText } from './flowStatus';
 import {
     Button,
     DropdownMenu,
@@ -79,24 +80,8 @@ interface Snapshot {
     } | null;
 }
 
-const STATUS_TEXT: Record<Snapshot['status'], string> = {
-    queued: '排队中',
-    running: '处理中',
-    pending: '搁置',
-    completed: '已完成',
-    cancelled: '已取消',
-};
-
-/** pending 的原因：同一个状态在界面上要说清「为什么停」 */
-const REASON_TEXT: Record<string, string> = {
-    not_started: '还没开始',
-    human_stage: '等你处理',
-    manual: '干预中：等你处理',
-    no_report: '跑完没交结论',
-    failed: '这一步失败了',
-    interrupted: '你停止了本轮',
-    stopped: '已停工',
-};
+// 状态词与原因文案共用一份（`flowStatus.ts`）：任务页卡片与本页各写过一份，漂过一次
+// —— 卡片那侧还写着 `waiting / blocked / paused`，那是旧模型的残留。
 
 export function FlowPage(): React.JSX.Element {
     const address = useAddress();
@@ -308,9 +293,7 @@ export function FlowPage(): React.JSX.Element {
                             stuck 的文字不再单独一行 —— 它和 reason 是同一件事（2026-12-05 用户指出重复）。 */}
                         <div className="flex items-center gap-2">
                             <span className="font-medium text-foreground">
-                                {snap.status === 'pending' && snap.reason != null
-                                    ? (REASON_TEXT[snap.reason] ?? STATUS_TEXT[snap.status])
-                                    : STATUS_TEXT[snap.status]}
+                                {flowStatusText(snap.status, snap.reason)}
                             </span>
                             {/* 阶段名与「第几段」不再写：顶部阶段条已经在说同一件事（2026-12-05 用户指出重复） */}
                             {snap.stuck !== undefined &&
