@@ -43,7 +43,6 @@ import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
 import { FlowPage } from './FlowPage';
 import { WORKFLOW_PAGE } from './workflow';
-import { WorkflowAreaBar, WorkflowChatView, WorkflowGraphView } from './WorkflowPage';
 import { TaskBotsView } from './TaskBots';
 import { TaskWorkflowsView } from './TaskWorkflows';
 

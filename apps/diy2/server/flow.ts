@@ -521,10 +521,19 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 const botId = ensureStageBot(runId, stage, input.taskId);
                 if (botId !== undefined) bots[stage.id] = botId;
             }
-            const members = Object.values(bots).map((botId) => ({ botId }));
+            /*
+             * 成员要带 **profileId**：前端靠它解析名字 / 颜色（RoomMember 的注释就写了这点）。
+             * 只写 botId 的话 @ 列表会显示 `bot-fl-xxx:dev` 这种 id（2026-12-05 用户实测）。
+             */
+            const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
+            const memberOf = (botId: string): { botId: string; profileId?: string } => {
+                const row = botRows.get(botId);
+                return row === undefined ? { botId } : { botId, profileId: row.profileId };
+            };
+            const members = Object.values(bots).map((botId) => memberOf(botId));
             // 任务 bot 也在房间里（不推进，只旁听）
             const taskBot = store.ensureBot('task', input.taskId);
-            if (taskBot !== undefined) members.push({ botId: taskBot });
+            if (taskBot !== undefined) members.push(memberOf(taskBot));
             const room: Room = {
                 id: roomId,
                 type: 'workflow',

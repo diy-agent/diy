@@ -1789,7 +1789,10 @@ export async function createDiy2App(opts: {
                                         botId: member.botId,
                                         ...(member.profileId === undefined ? {} : { profileId: member.profileId }),
                                     })),
-                                    ...missing.map((botId) => ({ botId })),
+                                    ...missing.map((botId) => {
+                                        const row = store.listBots().find((item) => item.id === botId);
+                                        return row === undefined ? { botId } : { botId, profileId: row.profileId };
+                                    }),
                                 ]);
                                 rooms.delete(input.id);
                                 actor = requireRoom(input.id);
