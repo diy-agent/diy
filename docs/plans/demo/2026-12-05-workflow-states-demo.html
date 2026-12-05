@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流状态 · 单实体版（flow 一个状态）+ 流转 demo</title>
+<style>
+  :root{
+    --bg:#0b0b0d;--fg:#f4f4f5;--muted:#a1a1aa;--line:#2b2b34;--card:#141418;--soft:#1c1c22;
+    --run:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--idle:#52525b;--manual:#c084fc;
+  }
+  @media (prefers-color-scheme: light){
+    :root{--bg:#fbfbfd;--fg:#1b1b22;--muted:#6b6b76;--line:#e4e4ec;--card:#fff;--soft:#f3f3f8;
+      --run:#4f46e5;--ok:#15a34a;--warn:#d97706;--bad:#dc2626;--idle:#9ca3af;--manual:#7c3aed;}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;padding:22px 20px 60px}
+  .wrap{max-width:1280px;margin:0 auto}
+  h1{font-size:19px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px}
+  h2{font-size:14px;margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--soft);padding:1px 4px;border-radius:4px}
+  .row{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;align-items:start}
+  @media (max-width:1100px){.row{grid-template-columns:1fr}}
+  svg{max-width:100%;height:auto;display:block}
+  .box{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+  .box.run{stroke:var(--run);stroke-width:2}
+  .box.ok{stroke:var(--ok);stroke-width:2}
+  .box.bad{stroke:var(--bad);stroke-width:2}
+  .box.warn{stroke:var(--warn);stroke-width:2}
+  .box.idle{stroke:var(--idle);stroke-dasharray:4 3}
+  .lbl{fill:var(--fg);font-size:13px;text-anchor:middle;dominant-baseline:middle;font-family:-apple-system,"PingFang SC",system-ui,sans-serif}
+  .lbl.sm{font-size:11px;fill:var(--muted)}
+  .edge{stroke:var(--muted);stroke-width:1.4;fill:none}
+  .edge.run{stroke:var(--run)} .edge.ok{stroke:var(--ok)} .edge.bad{stroke:var(--bad)} .edge.warn{stroke:var(--warn)}
+  .elbl{fill:var(--muted);font-size:11px;font-family:-apple-system,"PingFang SC",system-ui,sans-serif}
+  .elbl.warn{fill:var(--warn)} .elbl.ok{fill:var(--ok)} .elbl.bad{fill:var(--bad)}
+
+  .panel{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:12px}
+  .kv{display:flex;justify-content:space-between;gap:8px;padding:3px 0;font-size:13px}
+  .kv b{font-weight:500}
+  .pill{font-size:11px;border-radius:999px;padding:0 8px;border:1px solid var(--line);color:var(--muted)}
+  .pill.run{color:var(--run);border-color:var(--run)}
+  .pill.ok{color:var(--ok);border-color:var(--ok)}
+  .pill.warn{color:var(--warn);border-color:var(--warn)}
+  .pill.bad{color:var(--bad);border-color:var(--bad)}
+  .pill.manual{color:var(--manual);border-color:var(--manual)}
+  .btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  button{font:inherit;font-size:12px;padding:4px 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer}
+  button:hover:not(:disabled){background:var(--soft)}
+  button:disabled{opacity:.35;cursor:not-allowed}
+  button.primary{background:var(--fg);color:var(--bg);border-color:transparent}
+  button.warn{color:var(--warn);border-color:var(--warn)}
+  button.bad{color:var(--bad);border-color:var(--bad)}
+  button.manual{color:var(--manual);border-color:var(--manual)}
+  .chat{margin-top:10px;border-top:1px solid var(--line);padding-top:8px;max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+  .msg{border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px;background:var(--soft)}
+  .msg .who{font-size:11px;color:var(--muted);margin-bottom:2px;display:flex;gap:6px;align-items:center}
+  .msg .who b{color:var(--fg);font-weight:500}
+  .msg.sys{border-left:2px solid var(--run)}
+  .msg.bot{border-left:2px solid var(--warn)}
+  .msg.human{border-left:2px solid var(--ok)}
+  .msg .code{margin-top:3px;font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted)}
+  .log{margin-top:10px;max-height:260px;overflow:auto;font-size:12px;line-height:1.7;color:var(--muted);border-top:1px solid var(--line);padding-top:8px}
+  .log b{color:var(--fg);font-weight:500}
+  table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:500;background:var(--soft)}
+  .q{border-left:3px solid var(--warn);padding:6px 10px;margin:8px 0;background:var(--soft);font-size:13px}
+  ul{margin:6px 0;padding-left:20px} li{margin:3px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>工作流状态 · 单实体版（一个 flow、一个状态、节点是属性）</h1>
+  <div class="sub">2026-12-05 · run 与工作单元合并成一个实体 · 控台可点，聊天区会记录每条指令</div>
+
+  <h2>一、一个实体，一条状态线</h2>
+  <div class="row">
+    <div>
+      <svg viewBox="0 0 700 380" role="img" aria-label="单实体状态机">
+        <defs>
+          <marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#60a5fa"/></marker>
+          <marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#4ade80"/></marker>
+          <marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#fbbf24"/></marker>
+          <marker id="m4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#f87171"/></marker>
+          <marker id="m5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#a1a1aa"/></marker>
+        </defs>
+
+        <rect class="box" x="20" y="30" width="130" height="46"/>
+        <text class="lbl" x="85" y="53">pending</text>
+
+        <rect class="box run" x="200" y="30" width="130" height="46"/>
+        <text class="lbl" x="265" y="53">queued</text>
+
+        <rect class="box warn" x="380" y="30" width="130" height="46"/>
+        <text class="lbl" x="445" y="53">running</text>
+        <text class="lbl sm" x="445" y="68">bot 在跑 / ask 等回答 / 评审</text>
+
+        <rect class="box bad" x="380" y="140" width="130" height="46"/>
+        <text class="lbl" x="445" y="163">held</text>
+        <text class="lbl sm" x="445" y="178">手动挡停 / 失败 / 停工</text>
+
+        <rect class="box ok" x="570" y="30" width="130" height="46"/>
+        <text class="lbl" x="635" y="53">completed</text>
+
+        <rect class="box idle" x="20" y="140" width="130" height="46"/>
+        <text class="lbl" x="85" y="163">cancelled</text>
+
+        <line class="edge run" x1="150" y1="53" x2="198" y2="53" marker-end="url(#m1)"/>
+        <text class="elbl" x="152" y="45">开始</text>
+
+        <line class="edge warn" x1="330" y1="53" x2="378" y2="53" marker-end="url(#m3)"/>
+        <text class="elbl warn" x="332" y="45">派发</text>
+
+        <!-- 推进（自动挡）：换节点 -->
+        <path class="edge ok" d="M 480 76 L 480 100 L 265 100 L 265 78" marker-end="url(#m2)"/>
+        <text class="elbl ok" x="300" y="94">自动挡：换下一节点 → queued</text>
+
+        <!-- 推进（最后节点） -->
+        <line class="edge ok" x1="510" y1="53" x2="568" y2="53" marker-end="url(#m2)"/>
+        <text class="elbl ok" x="512" y="45">最后节点</text>
+
+        <!-- 手动挡 / 失败 → held -->
+        <line class="edge bad" x1="445" y1="76" x2="445" y2="138" marker-end="url(#m4)"/>
+        <text class="elbl bad" x="455" y="108">手动挡停 / 失败</text>
+
+        <!-- held → queued（恢复） -->
+        <path class="edge warn" d="M 380 150 L 340 150 L 340 78" marker-end="url(#m3)"/>
+        <text class="elbl warn" x="300" y="150">恢复</text>
+
+        <!-- 任意 → cancelled -->
+        <line class="edge" x1="200" y1="145" x2="152" y2="160" marker-end="url(#m5)"/>
+        <text class="elbl" x="140" y="186">取消</text>
+
+        <text class="lbl sm" x="350" y="215">没有 done：bot 干完是<b>事件</b>，不是状态 —— 自动挡立刻转移，手动挡转 held</text>
+        <text class="lbl sm" x="350" y="235">ask 等回答、评审在审，都是 running（bot 没停下）</text>
+        <text class="lbl sm" x="350" y="255">「停工」= held + reason=stopped；终态只有 completed / cancelled</text>
+      </svg>
+    </div>
+
+    <div class="panel">
+      <div class="kv"><span>工作（flow）</span><b id="s-run">—</b></div>
+      <div class="kv"><span>当前节点</span><b id="s-node">—</b></div>
+      <div class="kv"><span>自动挡 / 手动挡</span><b id="s-gear">—</b></div>
+      <div class="kv"><span>bot 运行态（内部）</span><b id="s-bot">—</b></div>
+
+      <div class="btns">
+        <button class="primary" data-act="start">开始工作</button>
+        <button data-act="dispatch">派发</button>
+        <button data-act="botDone">bot 干完</button>
+        <button class="bad" data-act="botFail">bot 失败</button>
+      </div>
+      <div class="btns">
+        <button class="manual" data-act="manual">切手动挡</button>
+        <button data-act="auto">切自动挡</button>
+        <button class="warn" data-act="hold">搁置</button>
+        <button data-act="resume">恢复</button>
+      </div>
+      <div class="btns">
+        <button class="warn" data-act="stop">停工</button>
+        <button class="bad" data-act="cancel">取消</button>
+        <button data-act="closeHuman">人设完成</button>
+        <button data-act="reset">重置</button>
+      </div>
+
+      <div class="chat" id="chat"></div>
+      <div class="log" id="log"></div>
+    </div>
+  </div>
+
+  <h2>二、自动挡 / 手动挡（不是状态，是赋能开关）</h2>
+  <div class="q">
+    自动挡：bot 干完 → <b>自动把工作推向下一节点</b>（通过就进下一节点，打回就回上游节点，都由它自己交的结论决定）<br/>
+    手动挡：bot 干完 → <b>不能推</b>，工作单元停在「完成」，人等对话干预（改需求、给指令），说没问题了再切回自动挡<br/>
+    切回自动挡时：当前节点 bot 若已不活动 → <b>发一条指令激活它</b>（否则谁也不会动）
+  </div>
+
+  <h2>三、迁移表（用于逐条盘）</h2>
+  <table>
+    <tr><th>从</th><th>动作</th><th>到</th><th>谁触发</th><th>备注</th></tr>
+    <tr><td>—</td><td>开始工作</td><td>run=open.working / unit=queued</td><td>人</td><td>建 run + 首个工作单元</td></tr>
+    <tr><td>queued</td><td>派发</td><td>running</td><td>系统（自动挡）</td><td>自动挡下自动派发</td></tr>
+    <tr><td>running</td><td>bot 干完</td><td>done(verdict)</td><td>bot（submit_step_result）</td><td>结论是数据不是状态</td></tr>
+    <tr><td>running</td><td>bot 失败</td><td>held</td><td>系统</td><td>暂不自动重试，等人</td></tr>
+    <tr><td>done(pass)</td><td>自动挡</td><td>下一节点 queued</td><td>系统</td><td>自动推进</td></tr>
+    <tr><td>done(pass)</td><td>手动挡</td><td>停在 done</td><td>—</td><td>等人干预</td></tr>
+    <tr><td>done(reject)</td><td>自动挡</td><td>上游节点 queued（作废目标之后）</td><td>系统</td><td>打回</td></tr>
+    <tr><td>任意</td><td>切手动挡</td><td>（不变）</td><td>人</td><td>只影响「能不能推」</td></tr>
+    <tr><td>held / done</td><td>切自动挡</td><td>按结论推进；bot 不活跃则发激活指令</td><td>人</td><td>赋能开关</td></tr>
+    <tr><td>held / done</td><td>搁置 / 恢复</td><td>held ⇄ queued</td><td>人</td><td>放弃当前推进，等人</td></tr>
+    <tr><td>任意</td><td>停工</td><td>run=open.stopped</td><td>人</td><td>不干了；内部单元可能未完成</td></tr>
+    <tr><td>open.*</td><td>走完所有节点</td><td>run=closed.completed</td><td>系统</td><td>最后一个节点 done(pass)</td></tr>
+    <tr><td>open.*</td><td>人设完成</td><td>run=closed.completed_by_human</td><td>人</td><td>流程没走完也认</td></tr>
+    <tr><td>open.*</td><td>取消</td><td>run=closed.cancelled</td><td>人</td><td>内部单元一并取消</td></tr>
+  </table>
+
+  <h2>四、要一起盘的点</h2>
+  <ul>
+    <li><b>停工 vs 取消</b>：停工是 open 里的（还能重新开工），取消是 closed。两者对内部单元的影响要一致吗？</li>
+    <li><b>「失败」归到哪</b>：你列的五态里没有失败，我暂把它映射到 <code>held</code>（搁置中，等人）。要单独一个 <code>failed</code> 吗？</li>
+    <li><b>手动挡下 bot 干完</b>：unit=done 但人与 bot 还能继续对话改东西 —— 这算「done 返工」还是「继续 running」？</li>
+    <li><b>切回自动挡的激活</b>：给当前节点 bot 发的是「继续」还是「重新做这一步」？</li>
+    <li><b>节点派生</b>：当前节点 = 最新执行里第一个非 done(pass) 的节点 —— 手动挡停在 done(pass) 时，「当前节点」应该指它还是下一个？</li>
+  </ul>
+</div>
+
+<script>
+const S = {
+  run: 'none',   // open.working | open.stopped | closed.completed | closed.completed_by_human | closed.cancelled
+  unit: 'none',         // none | queued | running | done | held | cancelled
+  gear: 'auto',         // auto | manual
+  node: '实现',         // 当前节点（派生，仅展示）
+  botActive: false,
+};
+const NODES = ['实现', '评审', '验证', '结束'];
+const logEl = document.getElementById('log');
+const chatEl = document.getElementById('chat');
+const clock = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
+
+/** 每条指令都落到聊天室（用户 2026-12-05：所有指令都要明确发布到聊天室） */
+function say(from, text, kind, code) {
+  const el = document.createElement('div');
+  el.className = `msg ${kind}`;
+  el.innerHTML = `<div class="who"><b>${from}</b><span>${clock()}</span></div>${text}` +
+    (code ? `<div class="code">${code}</div>` : '');
+  chatEl.prepend(el);
+}
+
+function log(text) {
+  const line = document.createElement('div');
+  line.innerHTML = text;
+  logEl.prepend(line);
+}
+
+function render() {
+  const pill = (v, cls) => `<span class="pill ${cls}">${v}</span>`;
+  document.getElementById('s-run').innerHTML =
+    S.run === 'none' ? pill('未开始', '') :
+    pill(S.run, S.run.startsWith('open') ? 'run' : S.run.includes('cancel') ? 'bad' : 'ok');
+
+  document.getElementById('s-gear').innerHTML = pill(S.gear === 'auto' ? '自动挡' : '手动挡', S.gear === 'auto' ? '' : 'manual');
+  document.getElementById('s-node').textContent = S.node;
+  document.getElementById('s-bot').textContent = S.botActive ? '活跃' : '不活跃';
+
+  const en = (act, cond) => {
+    document.querySelectorAll(`[data-act="${act}"]`).forEach((b) => { b.disabled = !cond; });
+  };
+  const open = S.run === 'pending' || S.run === 'queued' || S.run === 'running' || S.run === 'held';
+  en('start', S.run === 'none' || S.run === 'completed' || S.run === 'cancelled');
+  en('dispatch', S.run === 'queued');
+  en('botDone', S.run === 'running' || S.run === 'queued');
+  en('botFail', S.run === 'running' || S.run === 'queued');
+  en('manual', open && S.gear === 'auto');
+  en('auto', open && S.gear === 'manual');
+  en('hold', open);
+  en('resume', S.run === 'held');
+  en('stop', open);
+  en('cancel', open);
+  en('closeHuman', open);
+  en('reset', true);
+}
+
+function advanceNode() {
+  const i = NODES.indexOf(S.node);
+  if (i < 0 || i >= NODES.length - 1) {
+    S.run = 'completed';
+    log('<b>走完所有节点</b> → run = closed.completed');
+    return;
+  }
+  S.node = NODES[i + 1];
+  S.run = 'queued';
+  S.botActive = false;
+  log(`进入下一节点 <b>${S.node}</b>，工作单元 queued`);
+  say('工作流', `按结论推进到「${S.node}」。`, 'sys', 'node → ' + S.node);
+  if (S.gear === 'auto') {
+    S.run = 'running';
+    S.botActive = true;
+    log('自动挡：已派发给 bot（running）');
+  } else {
+    log('手动挡：停在 queued，等人放行');
+  }
+}
+
+document.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-act]');
+  if (!btn || btn.disabled) return;
+  const act = btn.dataset.act;
+
+  if (act === 'start') {
+    S.run = 'queued'; S.gear = 'auto'; S.node = '实现'; S.botActive = false;
+    log('<b>开始工作</b> → run=open.working，unit=queued');
+    say('工作流', '开始工作：新工作单元已排队，自动挡开启。', 'sys', 'run=open.working · unit=queued · gear=auto');
+  } else if (act === 'dispatch') {
+    S.run = 'running'; S.botActive = true;
+    log('派发 → running（bot 活跃）');
+    say('工作流', `把「${S.node}」派给节点 bot。`, 'sys', 'flow=queued → running');
+  } else if (act === 'botDone') {
+    if (S.run === 'queued') { S.run = 'running'; log('派发 → running'); }
+    S.botActive = false;
+    log('bot 干完（事件，不落状态）');
+    say('实现 bot', '这一步做完了，结论：通过。改动与验证都在上面的执行记录里。', 'bot', 'bot 交结论：pass');
+    if (S.gear === 'auto') {
+      log('自动挡：按结论推进');
+      advanceNode();
+    } else {
+      S.run = 'held';
+    log('手动挡：<b>不推进</b> → held（等人干预对话）');
+    }
+  } else if (act === 'botFail') {
+    S.run = 'held'; S.botActive = false;
+    log('bot 失败 → held（搁置，等人）');
+    say('工作流', 'bot 跑失败，工作单元转为「搁置」，等人处理（不自动重试）。', 'sys', 'flow=running → held');
+  } else if (act === 'manual') {
+    S.gear = 'manual';
+    log('切<b>手动挡</b>：bot 干完不再自动推进');
+    say('我', '切手动挡：bot 干完先别推进，我看过再说。', 'human', 'gear=auto → manual');
+  } else if (act === 'auto') {
+    S.gear = 'auto';
+    log('切<b>自动挡</b>');
+    say('我', '切自动挡：按结论推进；如果 bot 没在动，叫它继续。', 'human', 'gear=manual → auto');
+    if (S.run === 'held') { advanceNode(); }
+    else if (S.run === 'queued') { S.run = 'running'; S.botActive = true; log('激活：queued → running'); }
+    else if (!S.botActive && (S.run === 'running' || S.run === 'held')) {
+      S.run = 'running'; S.botActive = true;
+      log('当前节点 bot 不活跃 → <b>发指令激活</b>，unit=running');
+    }
+  } else if (act === 'hold') {
+    S.run = 'held'; S.botActive = false;
+    log('搁置 → held');
+    say('我', '先搁置这一步。', 'human', 'flow → held');
+  } else if (act === 'resume') {
+    S.run = 'queued';
+    log('恢复 → queued');
+    say('我', '恢复这一步。', 'human', 'flow=held → queued');
+    if (S.gear === 'auto') { S.run = 'running'; S.botActive = true; log('自动挡：立刻派发 running'); }
+  } else if (act === 'stop') {
+    S.run = 'held'; S.stopReason = true;
+    log('停工 → held(reason=stopped)：不干了，可重新开工');
+    say('我', '停工：这次不干了，内部停在当前节点（可能未完成）。', 'human', 'flow=open → held(reason=stopped)');
+  } else if (act === 'cancel') {
+    S.run = 'cancelled'; S.botActive = false;
+    log('取消 → run=closed.cancelled，unit=cancelled（终态）');
+    say('我', '取消这次运行。', 'human', 'flow → cancelled');
+  } else if (act === 'closeHuman') {
+    S.run = 'completed';
+    log('人设完成 → run=closed.completed_by_human（流程没走完也认）');
+    say('我', '人设完成：流程没走完，但我认这次完成了。', 'human', 'flow → completed');
+  } else if (act === 'reset') {
+    S.run = 'none'; S.gear = 'auto'; S.node = '实现'; S.botActive = false;
+    logEl.innerHTML = '';
+    log('已重置');
+  }
+  render();
+});
+
+render();
+log('初始：未开始。点「开始工作」。');
+</script>
+</body>
+</html>
