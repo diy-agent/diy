@@ -55,6 +55,16 @@ if (options.exit !== null) process.exit(options.exit);
 
 const config = await resolveConfig({
     moduleDir: import.meta.dirname,
+    /*
+     * 用户敲命令时所在的目录（`sha.sh` 在 `cd` 到脚本目录之前把它存进环境变量）。
+     *
+     * 为什么不能直接用 `process.cwd()`：`sha.sh` 开篇就 `cd "$SCRIPT_DIR"`，
+     * 于是进程的 cwd 是 `apps/diy2` —— 拿它当 bot 的工作目录，bot 就在
+     * 源码子目录里干活（错得很隐蔽，所以留这段注释）。
+     */
+    ...(process.env.LAUNCH_DIR === undefined || process.env.LAUNCH_DIR === ''
+        ? {}
+        : { launchDir: process.env.LAUNCH_DIR }),
     mode: options.input.mode,
     overrides: toOverrides(options.input),
 });
