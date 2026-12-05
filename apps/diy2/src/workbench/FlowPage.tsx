@@ -17,6 +17,11 @@ import {
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuTrigger,
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
     Input,
     Switch,
     ToggleGroup,
@@ -46,6 +51,7 @@ interface Snapshot {
     runId: string;
     taskId: string;
     title: string;
+    templateId: string;
     stages: Stage[];
     currentStage: string | null;
     status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
@@ -103,6 +109,8 @@ export function FlowPage(): React.JSX.Element {
     /** 验收项：inline 表单，不再 window.prompt */
     const [adding, setAdding] = React.useState(false);
     const [draftItem, setDraftItem] = React.useState('');
+    /** 源码（yaml）：直接看这次运行的完整配置 */
+    const [sourceOpen, setSourceOpen] = React.useState(false);
     const [backOpen, setBackOpen] = React.useState(false);
     const [backReason, setBackReason] = React.useState('');
     const [backTarget, setBackTarget] = React.useState('');
@@ -365,6 +373,7 @@ export function FlowPage(): React.JSX.Element {
                                         }
                                     />
                                     <DropdownMenuContent align="end">
+                                        <DropdownMenuItem onClick={() => setSourceOpen(true)}>查看源码（yaml）</DropdownMenuItem>
                                         <DropdownMenuItem
                                             onClick={() => {
                                                 act(async () => {
@@ -570,6 +579,43 @@ export function FlowPage(): React.JSX.Element {
                     )}
                 </div>
             </div>
+
+            {/* 源码：这次运行的完整配置（yaml 文本，只读） */}
+            <Dialog open={sourceOpen} onOpenChange={setSourceOpen}>
+                <DialogContent className="max-w-2xl">
+                    <DialogHeader>
+                        <DialogTitle>工作流配置（yaml）</DialogTitle>
+                        <DialogDescription>这次运行的快照 —— 改模板不影响已跑的 run</DialogDescription>
+                    </DialogHeader>
+                    <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed">
+{`run: ${snap.runId}
+title: ${snap.title}
+template: ${snap.templateId}
+gear: ${snap.gear ?? 'auto'}
+status: ${snap.status}${snap.reason != null ? ` (${snap.reason})` : ''}
+current: ${snap.currentStage ?? '-'}
+stages:
+${snap.stages
+    .map(
+        (stage) =>
+            `  - id: ${stage.id}\n    name: ${stage.name}\n    actor: ${stage.actor}\n    advance: ${stage.advance}${
+                stage.instruction !== undefined && stage.instruction !== ''
+                    ? `\n    instruction: ${JSON.stringify(stage.instruction)}`
+                    : ''
+            }`,
+    )
+    .join('\n')}
+doc: |
+${snap.doc
+    .split('\n')
+    .map((line) => `  ${line}`)
+    .join('\n')}
+acceptance:
+${snap.acceptance.map((item) => `  - id: ${item.id}\n    text: ${JSON.stringify(item.text)}\n    botDone: ${String(item.botDone)}\n    humanDone: ${String(item.humanDone)}`).join('\n') || '  []'}
+`}
+                    </pre>
+                </DialogContent>
+            </Dialog>
 
             {/* 打回浮层：只列之前阶段 */}
             {backOpen && (

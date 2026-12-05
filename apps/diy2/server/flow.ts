@@ -277,7 +277,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         const terminal = run.status === 'completed' || run.status === 'cancelled';
         if (current !== null && !terminal) {
             if (current.actor !== 'bot' || current.advance === 'human') actions.push('advance');
-            if (backTargetsOf(stages, run.currentStage).length > 0) actions.push('back');
+            /*
+             * **打回不是常驻按钮**（2026-12-05 用户：「为啥一运行就有打回按钮」）。
+             * 它属于「这一步已经有结论、等人处置」的场景 —— 判据是当前阶段最新执行
+             * 已 passed / rejected，或 run 停在 pending(human_stage)。
+             * 没有结论（bot 还在跑 / 还没开始）时给打回，等于让人替 bot 做决定。
+             */
+            const hasVerdict =
+                (latest !== undefined && (latest.status === 'passed' || latest.status === 'rejected')) ||
+                (run.status === 'pending' && run.reason === 'human_stage');
+            if (hasVerdict && backTargetsOf(stages, run.currentStage).length > 0) actions.push('back');
             actions.push('cancel');
             if (running) actions.push('cancel-step');
             if (run.status === 'running') actions.push('pause');
