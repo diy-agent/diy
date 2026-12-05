@@ -587,7 +587,7 @@ export function FlowPage(): React.JSX.Element {
                         <DialogTitle>工作流配置（yaml）</DialogTitle>
                         <DialogDescription>这次运行的快照 —— 改模板不影响已跑的 run</DialogDescription>
                     </DialogHeader>
-                    <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed">
+                    <pre className="max-h-96 overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed">
 {`run: ${snap.runId}
 title: ${snap.title}
 template: ${snap.templateId}
