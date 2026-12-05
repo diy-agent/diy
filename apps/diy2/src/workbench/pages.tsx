@@ -77,7 +77,8 @@ const taskPage = definePage({
     // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
     sides: [
         area('detail', { slot: 'left', title: '任务详情', size: 320, min: 240 }),
-        area('assets', { slot: 'right', title: '资产', size: 320, min: 240, initial: 'collapsed' }),
+        // 右侧 viewset：工作流 / 资产 两个 view 住同一区（界面自己长成 tab）
+        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -86,9 +87,15 @@ export const projectPage = definePage({
     type: 'project',
     title: '项目',
     center: conversation(),
-    // 项目页没有 assets：项目没有「这一轮聊出来的东西」这层
     sides: [
         area('detail', { slot: 'left', title: '项目信息', size: 320, min: 240 }),
+        // 右侧 viewset：项目也能起工作流（2026-12-05），列表要有个落点。
+        //
+        // 区域 id 与任务页统一叫 `assets`：标题栏那排区域开关是**跳页不跳按钮**的
+        // 固定清单（`App.tsx` 的 `AREA_SLOTS`），按 id 找区域。叫 `workflows` 的话
+        // 那颗按钮会显示「「资产」不属于这一页」—— 点了没反应，右侧永远打不开
+        // （2026-12-05 真机实测踩到）。名字跟 id 走，标题才是给人看的。
+        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -546,10 +553,23 @@ export const wbViews = [
         placement: { task: { area: 'detail' } },
         render: () => <TaskBotsView />,
     }),
+    // 工作流列表：任务与项目**共用同一个组件** —— 两边回答的是同一个问题
+    //（「这个容器跑过哪些 run、各自到哪了」），差别只在传下去的容器 id。
+    //
+    // 位置（2026-12-05 用户裁，从左侧改成右侧）：放**右侧 viewset**（`slot: 'right'`），
+    // 不跟「目标 / 详情」挤在左栏。左栏回答的是「这个容器是什么」，
+    // 右侧回答的是「它跑出过什么」—— 工作流属于后者。
+    // 项目页以前完全没有这个入口，项目发起的 run 除了一条 `/workflow/<id>` 地址
+    // 就再也找不回来（用户原话：「没有落点」）。
     defineView({
         id: 'task-workflows',
         title: '工作流',
-        placement: { task: { area: 'detail' } },
+        // 两侧都是 `assets`：任务页那里是「工作流 + 资产」同居，项目页只有「工作流」。
+        // 区域 id 必须一致 —— 标题栏的区域开关按 id 找（见 `App.tsx` 的 `AREA_SLOTS`）。
+        placement: {
+            task: { area: 'assets' },
+            project: { area: 'assets' },
+        },
         render: () => <TaskWorkflowsView />,
     }),
     defineView({

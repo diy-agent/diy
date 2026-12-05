@@ -20,6 +20,7 @@ import {
     viewsIn,
     type PageState,
 } from '@diy-agent/workbench-shell';
+import { AREA_SLOTS } from '../src/workbench/App';
 import { genericPage, pageFor, wbViews } from '../src/workbench/pages';
 import { combineWindow } from '@diy-agent/workbench-shell';
 import { GLOBAL_ACTIVITY_IDS, globalContributions } from '../src/workbench/global';
@@ -275,28 +276,70 @@ describe('pageFor：未知类型不许掉进任务页', () => {
         expect(genericPage.center.id).toBe('conversation');
     });
 
-    it('任务页的 detail 区住「目标」「详情」「工作流」= 自然变成 tab（不动骨架）', () => {
+    it('任务页的左栏（detail）只住「这个容器是什么」：目标 / 详情 / Bot', () => {
         // 需求账本树是任务本体的一部分（与正文同级），而「详情」已经在那；
         // 两个 view 同一区域 = 界面自己长 tab，不需要新增区域 / 改模板约束。
         // 「目标」在前（默认选中 = 数组首位）：账本是这一页最常看的东西。
         // 依赖图（units-dag）随「不记执行规划」删掉；「文本」并进了「目标」做成源码开关
         // （2026-11-25 裁：同一份数据的两种读法，不该摆成两个并列 tab）。
-        // 第三个「工作流」是 2026-12-03 用户要的（任务左栏列这个任务的 run 卡片），
-        // view id = task-workflows（apps/diy2/src/workbench/pages.tsx）。
         expect(viewsIn(wbViews, 'task', 'detail').map((item) => item.id)).toEqual([
             'units',
             'detail',
             'task-bots',
-            'task-workflows',
         ]);
         // 项目没有内部拆分（unit 是 task 私有的轻实体）
         expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['detail']);
+    });
+
+    it('工作流列表在**右侧 viewset**（任务与项目都在），不在左栏', () => {
+        // 2026-12-05 用户裁：工作流「放到右侧 viewset」。
+        // 分工是这条的理由：左栏回答「这个容器是什么」，右侧回答「它跑出过什么」——
+        // 工作流属于后者。
+        //
+        // 两侧的区域 id **必须一样**（都叫 `assets`）：标题栏那排区域开关是跨页的
+        // 固定清单（`App.tsx` 的 AREA_SLOTS），按 id 找区域 —— 换成 `workflows`
+        // 那颗按钮就会说「「资产」不属于这一页」，右侧永远打不开（真机实测踩到过）。
+        const rightOf = (type: 'task' | 'project'): string[] =>
+            pageFor(type)
+                .areas.filter((item) => item.slot === 'right')
+                .map((item) => item.id);
+        expect(rightOf('task')).toEqual(['assets']);
+        expect(rightOf('project')).toEqual(['assets']);
+
+        for (const type of ['task', 'project'] as const) {
+            const [areaId] = rightOf(type);
+            expect(viewsIn(wbViews, type, areaId!).map((item) => item.id), type).toContain('task-workflows');
+            // 而且不能又留在左栏（两处都出现 = 用户会在两个地方看到同一份列表）
+            expect(viewsIn(wbViews, type, 'detail').map((item) => item.id), type).not.toContain('task-workflows');
+        }
+        // 任务页右侧是「工作流 + 资产」两个 view 同居 = 自己长成 tab
+        // （`artifacts` 那个是「产物」，仍在对话区，别和「资产」混了）
+        expect(viewsIn(wbViews, 'task', 'assets').map((item) => item.id)).toEqual(['task-workflows', 'assets']);
     });
 
     it('每个模板的每个区域都有 view 落进去（否则那块永远是空白，且单 view 区域不给 ⋯）', () => {
         for (const def of [pageFor('task'), pageFor('project'), genericPage]) {
             for (const side of def.areas) {
                 expect(viewsIn(wbViews, def.type, side.id).length, `${def.type} / ${side.id}`).toBeGreaterThan(0);
+            }
+        }
+    });
+});
+
+describe('区域 id 与标题栏开关对得上（2026-12-05 真机踩到的坑）', () => {
+    // 症状：项目页右侧区域改了 id（`workflows`），而标题栏那排开关是**跨页固定清单**
+    // （`App.tsx` 的 AREA_SLOTS，按 id 找区域）—— 于是那颗按钮显示
+    // 「「资产」不属于这一页」，点了没反应，右侧区域永远打不开。
+    //
+    // 锁法：页模板的**四边**（sides）里每个区域 id，都必须能在标题栏找到同名开关。
+    // center 不算：它永远是中间那块，没有开关。
+    // 反过来不要求（开关可以给「这一页没有」留灰按钮，那是设计好的降级）。
+    it('每个页模板的四边区域都能在 AREA_SLOTS 里找到同名开关', () => {
+        // `Set<string>`：`AREA_SLOTS` 是 as const（字面量联合），而区域 id 来自运行时的页模板
+        const slots = new Set<string>(AREA_SLOTS.map((item) => item.id));
+        for (const type of ['task', 'project', 'generic'] as const) {
+            for (const area of pageFor(type).sides) {
+                expect(slots.has(area.id), `${type} 的区域「${area.id}」在标题栏没有对应开关`).toBe(true);
             }
         }
     });

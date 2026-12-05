@@ -123,8 +123,13 @@ export interface FlowSnapshot {
 
 export interface FlowHost {
     start(input: {
+        /**
+         * 归属容器的 id。`owner` 不给时按它**实际的实体类型**推导归属
+         * （2026-12-05 修：以前无条件当 task，项目页发起的 run 会写成
+         * owner_type='task' + project 的 id，两头都查不到 —— 界面上就「没有落点」）。
+         */
         taskId: string;
-        /** 归属（默认 task = taskId）。project 也想起工作流时传 `{ type:'project', id:'proj:xxx' }` */
+        /** 归属（不给 = 按 `taskId` 对应的实体类型推导） */
         owner?: { type: 'task' | 'project'; id: string };
         title: string;
         /** 用户发出去的原始文本：先落任务对话，再处理 */
@@ -135,7 +140,13 @@ export interface FlowHost {
         /** 直接给阶段序列（跳过模板；调试 / 自定义流程用） */
         stages?: FlowStage[];
     }): Promise<{ runId: string; roomId: string }>;
-    list(taskId: string): FlowSnapshot[];
+    /**
+     * 某个容器的 run 列表。参数传容器 id（task 或 project 都行，按归属查）。
+     *
+     * 为什么按**归属**而不只按 `task_id`：项目页也要能看到自己发起的 run，
+     * 而 `task_id` 那个字段是历史遗留（2026-12-05 前项目 run 把它填成了项目 id）。
+     */
+    list(ownerId: string): FlowSnapshot[];
     status(runId: string): FlowSnapshot | null;
     /** 自动挡 / 手动挡：不是状态，是「bot 干完能不能把工作推向下一节点」 */
     setGear(runId: string, gear: FlowGear): Promise<void>;
@@ -168,6 +179,23 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     const { store } = deps;
 
     const now = (): number => Date.now();
+
+    /**
+     * 一个容器 id 到底是 task 还是 project（`flow.start` 不传 owner 时靠它推导）。
+     *
+     * 为什么不能默认成 `'task'`（2026-12-05 实测）：项目页发起工作流时，调用方只把
+     * 项目 id 塞进 `taskId`、没传 `owner`，于是存成「owner_type='task' +
+     * owner_id=项目 id」——task 表里没这个 id、项目页又只按 owner_type='project' 查，
+     * 两边都不认，这条 run 从此在界面上没有任何入口（用户原话：「没有落点」）。
+     *
+     * 顺序：先问 tasks、再问 projects，都不是就维持旧行为（当作 task）：`ensureBot` /
+     * `cwdOf` 那几处对未知 id 本来就是「退化成默认」，不要在这里改成抛错。
+     */
+    function ownerTypeOf(id: string): 'task' | 'project' {
+        if (store.taskOf(id) !== undefined) return 'task';
+        if (store.projectOf(id) !== undefined) return 'project';
+        return 'task';
+    }
 
     function stagesOfTemplate(templateId: string): { name: string; stages: FlowStage[] } {
         // 内置优先：`dev-review` 这个名字在旧表里也有一条（两段、无 actor），
@@ -521,7 +549,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * **归属抽象**（2026-12-05）：房间 cwd、基线 bot、对话留痕、列表全按 owner 解析。
              * 现在只有 task 入口，project 入口加上来时不用再改这些地方。
              */
-            const ownerType = input.owner?.type ?? 'task';
+            const ownerType = input.owner?.type ?? ownerTypeOf(input.taskId);
             const ownerId = input.owner?.id ?? input.taskId;
             const ownerRoom = ownerId;
             if (input.speech !== undefined && input.speech !== '') {
@@ -615,8 +643,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             return { runId, roomId };
         },
 
-        list(taskId) {
-            return store.listFlowRuns(taskId).map(snapshotOf);
+        list(ownerId) {
+            // 归属类型按实体实际类型推导：任务页传 task id、项目页传 project id，同一个入口
+            return store.listFlowRunsOfOwner(ownerTypeOf(ownerId), ownerId).map(snapshotOf);
         },
 
         async setGear(runId, gear) {

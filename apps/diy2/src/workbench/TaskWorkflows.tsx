@@ -1,10 +1,20 @@
-// TaskWorkflows.tsx —— 任务页左栏的「工作流」view（2026-12-03 用户要的）。
+// TaskWorkflows.tsx —— 右侧 viewset 里的「工作流」view（2026-12-03 用户要；12-05 两次调整）。
 //
-// 用户原话：「给任务的左栏加一个 viewtab，工作流，把任务所属的工作流卡片 list 显示出来，
-// 点击后跳转」。它与「目标 / 详情」并列在左栏（`area('detail')`），回答的是
-// 「这个任务跑过哪些工作流、各自到哪了」—— 工作流自己的页面在 `/workflow/<id>`。
+// 用户原话（12-03）：「给任务的左栏加一个 viewtab，工作流，把任务所属的工作流卡片 list
+// 显示出来，点击后跳转」。当时落在左栏（`area('detail')`），回答的是
+// 「这个容器跑过哪些工作流、各自到哪了」—— 工作流自己的页面在 `/workflow/<id>`。
 //
-// 数据只读 `flow.list(taskId)`：轻量快照（阶段 / 需求文档 / 验收项），所以敢 5 秒轮一次。
+// 2026-12-05 两句，按顺序：
+//   ① 「项目的工作流没有落点，需要显示到项目左侧 view 里，可以考虑组件复用」
+//      → `placement` 同时挂 task 与 project，**同一个组件**、只换传下去的容器 id；
+//   ② 「把工作流 view 放到右侧 viewset」→ 位置从左侧改到右侧（slot=right）。
+// 分工是位置的理由：左栏回答「这个容器是什么」，右侧回答「它跑出过什么」。
+//
+// 区域 id 两边不同（任务 `assets`、项目 `workflows`）：`definePage` 硬校验
+// 「一个 slot 只有一个区域」，而任务页右侧本来就有「资产」，所以工作流与它同居、
+// 界面自己长成 tab —— 是**同一列、同一个 view**，别按区域 id 去猜位置。
+//
+// 数据只读 `flow.list(容器 id)`：轻量快照（阶段 / 需求文档 / 验收项），所以敢 5 秒轮一次。
 // 卡片上的进度按「第几步 / 共几步」说 —— 那就是 `index` 与 `steps`，不必再拉 status。
 
 import * as React from 'react';
@@ -105,7 +115,7 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
 }
 
 /** 新建一次流程（新版：一个 run = 一个单元 + 阶段序列） */
-function NewFlowForm({ taskId, onDone }: { taskId: string; onDone: () => void }): React.JSX.Element {
+function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void }): React.JSX.Element {
     const [title, setTitle] = React.useState('');
     const [doc, setDoc] = React.useState('');
     const [acceptance, setAcceptance] = React.useState('');
@@ -122,7 +132,8 @@ function NewFlowForm({ taskId, onDone }: { taskId: string; onDone: () => void })
         setError('');
         void diy2.flow
             .start({
-                taskId,
+                // 容器 id（任务或项目都行）：`flow.start` 按实体实际类型推导归属
+                taskId: ownerId,
                 title: title.trim(),
                 // 按钮也是「一次发言」：合成一句原始文本先落任务对话（用户 2026-12-05 定的通道）
                 speech: `/workflow/${templateId} ${title.trim()}${doc.trim() === '' ? '' : `\n\n${doc.trim()}`}`,
@@ -194,7 +205,11 @@ function NewFlowForm({ taskId, onDone }: { taskId: string; onDone: () => void })
 
 export function TaskWorkflowsView(): React.JSX.Element {
     const room = useSelectedRoom();
-    const taskId = room?.id ?? '';
+    /**
+     * 归属容器 id（任务或项目）。名字不叫 `taskId`：这个组件已经两边共用了，
+     * 叫 taskId 会让人以为项目那条路径不存在（正是 2026-12-05 那个 bug 的形状）。
+     */
+    const ownerId = room?.id ?? '';
     const [rows, setRows] = React.useState<readonly RunRow[]>([]);
     const [error, setError] = React.useState('');
     /** 历史工作流默认收起（2026-12-03 用户：已完成的不该占着列表头部） */
@@ -202,11 +217,11 @@ export function TaskWorkflowsView(): React.JSX.Element {
     const [creating, setCreating] = React.useState(false);
 
     React.useEffect(() => {
-        if (taskId === '') return;
+        if (ownerId === '') return;
         let alive = true;
         const load = (): void => {
             void diy2.flow
-                .list(taskId)
+                .list(ownerId)
                 .then((result) => {
                     if (!alive) return;
                     // flow.list 的返回是 `{ rows }`（旧 workflow.list 是 `{ runs }`）—— 写错字段列表永远空
@@ -223,10 +238,10 @@ export function TaskWorkflowsView(): React.JSX.Element {
             alive = false;
             clearInterval(timer);
         };
-    }, [taskId]);
+    }, [ownerId]);
 
-    if (taskId === '') {
-        return <div className="p-3 text-xs text-muted-foreground">先选一个任务</div>;
+    if (ownerId === '') {
+        return <div className="p-3 text-xs text-muted-foreground">先选一个任务或项目</div>;
     }
 
     return (
@@ -244,10 +259,10 @@ export function TaskWorkflowsView(): React.JSX.Element {
                 {error !== '' && <span className="truncate text-destructive">{error}</span>}
             </div>
             <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
-                {creating && <NewFlowForm taskId={taskId} onDone={() => setCreating(false)} />}
+                {creating && <NewFlowForm ownerId={ownerId} onDone={() => setCreating(false)} />}
                 {rows.length === 0 && !creating && (
                     <div className="p-2 text-xs text-muted-foreground">
-                        这个任务还没有跑过流程。
+                        这里还没有跑过流程。
                         <div className="mt-1">点右上「+ 新建」，或在对话里让助手起一个。</div>
                     </div>
                 )}

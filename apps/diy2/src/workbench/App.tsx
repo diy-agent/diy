@@ -143,7 +143,9 @@ function NavRail({ nav }: { nav: NavState }) {
  * 为什么在 app 里而不是壳里：任务页 3 块、项目页 2 块，而「切页时按钮不跳」是 diy2 的
  * 产品决定（2026-11-30 用户裁），不是布局层的通则。壳只提供覆盖口，值由 app 给。
  */
-const AREA_SLOTS = [
+// 导出给测试：它和页模板的区域 id 必须对得上 —— 对不上时按钮会说
+// 「「资产」不属于这一页」，点了没反应（2026-12-05 真机踩到过）。
+export const AREA_SLOTS = [
     { id: 'detail', title: '详情' },
     { id: 'assets', title: '资产' },
     { id: 'diag', title: '诊断' },
@@ -171,8 +173,8 @@ function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): 
     const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
     const backToTask = (): void => {
         if (task === undefined) return;
-        // 「工作流」这一级要落到**任务的「工作流」tab**，不是默认的对话
-        api.setActive('detail', 'task-workflows');
+        // 「工作流」这一级要落到**右侧那个「工作流」tab**，不是默认的对话
+        api.setActive('workflows', 'task-workflows');
         navigate(entityAddressOf(task));
     };
     return (

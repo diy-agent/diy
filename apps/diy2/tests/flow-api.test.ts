@@ -37,6 +37,8 @@ function makeFlow(): {
         createdAt: 1,
         updatedAt: 1,
     });
+    // 一个项目（2026-12-05：项目也能起工作流，列表按归属查）
+    store.saveProject({ id: 'proj:1', name: '项目', workspace: '/tmp' });
     store.saveTask({
         id: 'task:1',
         title: '任务',
@@ -281,5 +283,43 @@ describe('flow 命令面', () => {
         expect(snap.acceptance[0]?.humanDone).toBe(true);
         expect(snap.acceptance).toHaveLength(3);
         expect(flow.exportDoc(runId)).toContain('## 验收项');
+    });
+});
+
+describe('归属：项目也能起工作流，且两边都找得到（2026-12-05 用户报「没有落点」）', () => {
+    // 病根：`flow.start` 早先写的是 `ownerType = input.owner?.type ?? 'task'`，
+    // 而项目页调用时只把**项目 id** 塞进 taskId、不传 owner —— 于是落库成
+    // 「owner_type='task' + owner_id=项目 id」。任务页按 task_id 查（tasks 里没这个 id）、
+    // 项目页只认 owner_type='project'，两边都不认，这条 run 在界面上没有任何入口。
+    it('不传 owner 时按实体的实际类型推导：项目 id → owner_type=project', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start({ ...START, taskId: 'proj:1' });
+        const run = store.flowRunOf(runId)!;
+        expect(run.ownerType).toBe('project');
+        expect(run.ownerId).toBe('proj:1');
+    });
+
+    it('任务 id 仍然推成 task（不能为了项目把它反过来弄坏）', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        expect(store.flowRunOf(runId)!.ownerType).toBe('task');
+    });
+
+    it('项目页的 list 查得到自己发起的 run', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start({ ...START, taskId: 'proj:1' });
+        expect(flow.list('proj:1').map((run) => run.runId)).toEqual([runId]);
+        // 而且不会串到任务那边去
+        expect(flow.list('task:1').map((run) => run.runId)).not.toContain(runId);
+    });
+
+    it('历史脏数据（owner_type=task 但 owner_id 是项目）也要能列出来', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start({ ...START, taskId: 'proj:1' });
+        // 手工把它改成 2026-12-05 之前那种写法
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, ownerType: 'task' });
+        // 项目页仍然看得到 —— 否则用户「以前跑的那条」永远找不回来
+        expect(flow.list('proj:1').map((item) => item.runId)).toEqual([runId]);
     });
 });

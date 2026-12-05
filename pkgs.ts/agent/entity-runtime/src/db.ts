@@ -531,6 +531,11 @@ export interface Store {
     flowRunOf(id: string): FlowRun | undefined;
     flowRunByRoom(roomId: string): FlowRun | undefined;
     listFlowRuns(taskId: string): FlowRun[];
+    /**
+     * 某个容器（任务或项目）名下的 run。与 `listFlowRuns` 的区别：那个按 `task_id`
+     * （历史字段），这个按**归属**——项目页的列表靠它。
+     */
+    listFlowRunsOfOwner(ownerType: 'task' | 'project', ownerId: string): FlowRun[];
     saveFlowRun(input: FlowRun): void;
     listFlowStepRuns(runId: string): FlowStepRun[];
     saveFlowStepRun(input: FlowStepRun): void;
@@ -2323,6 +2328,23 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const rows = db
                 .prepare('SELECT * FROM flow_runs WHERE task_id = ? ORDER BY updated_at DESC')
                 .all(taskId) as Record<string, unknown>[];
+            return rows.map(flowRunOfRow);
+        },
+        listFlowRunsOfOwner(ownerType, ownerId) {
+            /*
+             * 按**归属**查（2026-12-05）：项目页也要有工作流列表，不能只按 task_id。
+             *
+             * 为什么带着 `owner_type='task' AND owner_id = ?` 这一支：2026-12-05 之前
+             * `flow.start` 不传 owner 时无条件当成 task，于是**项目发起的 run 存成了
+             * owner_type='task' + 项目 id**。那批历史数据不修就得靠这条兼容读出来
+             * ——否则用户「以前跑的那条」永远在界面上看不到（他正是这么报的）。
+             * 新写入已经按真实实体类型推导（`flow.ts` 的 `ownerTypeOf`），不再产生新的脏行。
+             */
+            const rows = db
+                .prepare(
+                    'SELECT * FROM flow_runs WHERE owner_id = ? AND (owner_type = ? OR owner_type = \'task\') ORDER BY updated_at DESC',
+                )
+                .all(ownerId, ownerType) as Record<string, unknown>[];
             return rows.map(flowRunOfRow);
         },
         saveFlowRun(run) {
