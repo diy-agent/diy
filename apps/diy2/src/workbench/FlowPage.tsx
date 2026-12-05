@@ -565,7 +565,13 @@ export function FlowPage(): React.JSX.Element {
                 <div className="flex min-w-0 flex-1 flex-col">
                     {/* 人参与的阶段：在聊天正上方给一张审批卡 —— 用户 2026-12-04：
                         「如果要人参与，应该提供 ask/审批工具到对话 view」 */}
-                    {snap.stuck?.kind === 'waiting-human' && current !== null && (
+                    {/*
+                      审批卡只属于「人阶段」（actor=human/action）：那一步本来就等人做、等人确认。
+                      bot 阶段跑完（passed）也会落进 waiting-human，但它的推进由挡位决定 ——
+                      自动挡自己进下一阶段，手动挡等人切回自动挡。
+                      2026-12-05 用户：「手动挡干预下，为啥还有通过和打回？岂不是和自动挡一样了」
+                    */}
+                    {snap.stuck?.kind === 'waiting-human' && current !== null && current.actor !== 'bot' && (
                         <div className="m-2 rounded-lg border border-sky-500/40 bg-sky-500/5 p-2.5">
                             <div className="flex items-center gap-2 text-xs">
                                 <span className="font-medium text-foreground">「{current.name}」等你确认</span>
