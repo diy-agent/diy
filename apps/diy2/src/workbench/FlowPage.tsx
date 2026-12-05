@@ -213,21 +213,6 @@ export function FlowPage(): React.JSX.Element {
                         />
                         <span>{snap.gear === 'manual' ? '手动挡' : '自动挡'}</span>
                     </label>
-                    {snap.actions.includes('retry') && (
-                        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
-                            重试
-                        </Button>
-                    )}
-                    {snap.actions.includes('pause') && (
-                        <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.pause(runId))}>
-                            暂停
-                        </Button>
-                    )}
-                    {snap.actions.includes('resume') && (
-                        <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.resume(runId))}>
-                            继续
-                        </Button>
-                    )}
                     {snap.actions.includes('cancel') && (
                         <Button
                             size="sm"
@@ -242,28 +227,57 @@ export function FlowPage(): React.JSX.Element {
                 </span>
             </div>
 
-            {/* 「为什么停在这」：卡住 / 等人 / 在跑多久，一行说清 */}
-            {snap.stuck !== undefined && snap.status !== 'completed' && snap.status !== 'cancelled' && (
-                <div
-                    className={`flex items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs ${
-                        snap.stuck.kind === 'failed'
-                            ? 'bg-amber-500/10 text-amber-400'
-                            : snap.stuck.kind === 'waiting-human'
-                              ? 'bg-sky-500/10 text-sky-400'
-                              : 'bg-muted/20 text-muted-foreground'
-                    }`}
-                >
-                    <span>{snap.stuck.kind === 'failed' ? '⚠' : '·'}</span>
-                    <span>{snap.stuck.text}</span>
-                    <span className="tabular-nums opacity-70">· {Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000))}s</span>
-                    {snap.stuck.kind === 'failed' && <span className="opacity-70">· 点「重试」再跑一次，或「打回」到上一步</span>}
-                    {snap.stuck.kind === 'waiting-human' && <span className="opacity-70">· 就在聊天上方审批</span>}
-                </div>
-            )}
-
             <div className="flex min-h-0 flex-1">
                 {/* 左：需求文档 + 验收项 */}
                 <div className="flex w-2/5 min-w-0 flex-col gap-2 overflow-y-auto border-r border-border p-3">
+                    {/* 工作项状态区：当前状态 + 为什么停 + 出错时的恢复动作（用户 2026-12-05） */}
+                    <div
+                        className={`rounded-xl border p-2.5 text-xs ${
+                            snap.status === 'cancelled'
+                                ? 'border-destructive/40 bg-destructive/5'
+                                : snap.status === 'completed'
+                                  ? 'border-emerald-500/40 bg-emerald-500/5'
+                                  : snap.reason === 'failed'
+                                    ? 'border-amber-500/40 bg-amber-500/5'
+                                    : 'border-border bg-muted/30'
+                        }`}
+                    >
+                        <div className="flex items-center gap-2">
+                            <span className="font-medium text-foreground">{STATUS_TEXT[snap.status]}</span>
+                            {snap.status === 'pending' && snap.reason != null && (
+                                <span className="text-muted-foreground">· {REASON_TEXT[snap.reason] ?? snap.reason}</span>
+                            )}
+                            <span className="ml-auto text-muted-foreground">
+                                {snap.stages.find((item) => item.id === snap.currentStage)?.name ?? '—'}（第 {(snap.stages.findIndex((item) => item.id === snap.currentStage) + 1)}/{snap.stages.length} 段）
+                            </span>
+                        </div>
+                        {snap.stuck !== undefined && snap.status !== 'completed' && snap.status !== 'cancelled' && (
+                            <div className="mt-1 text-muted-foreground">
+                                {snap.stuck.text} · {Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000))}s
+                            </div>
+                        )}
+                        {(snap.actions.includes('retry') ||
+                            snap.actions.includes('pause') ||
+                            snap.actions.includes('resume')) && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                                {snap.actions.includes('retry') && (
+                                    <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
+                                        重试这一步
+                                    </Button>
+                                )}
+                                {snap.actions.includes('resume') && (
+                                    <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.resume(runId))}>
+                                        继续
+                                    </Button>
+                                )}
+                                {snap.actions.includes('pause') && (
+                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.pause(runId))}>
+                                        停一下
+                                    </Button>
+                                )}
+                            </div>
+                        )}
+                    </div>
                     <div className="rounded-xl border border-border/60 bg-muted/30 p-2">
                         <div className="flex items-center gap-2 px-1 pb-1 text-xs text-muted-foreground">
                             <span className="text-foreground">需求文档</span>
