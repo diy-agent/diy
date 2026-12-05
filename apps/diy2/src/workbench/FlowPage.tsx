@@ -50,6 +50,15 @@ interface Snapshot {
     stuck?: { kind: 'running' | 'no-report' | 'failed' | 'waiting-human'; since: number; text: string };
     round: number;
     stepRuns: { id: string; stage: string; status: string; createdAt: number; finishedAt: number | null }[];
+    latestStep?: {
+        id: string;
+        stage: string;
+        status: string;
+        createdAt: number;
+        updatedAt: number;
+        finishedAt: number | null;
+        output?: { value?: { verdict?: string; reason?: string } };
+    } | null;
 }
 
 const STATUS_TEXT: Record<Snapshot['status'], string> = {
@@ -270,6 +279,22 @@ export function FlowPage(): React.JSX.Element {
                         {snap.stuck !== undefined && snap.status !== 'completed' && snap.status !== 'cancelled' && (
                             <div className="mt-1 text-muted-foreground">
                                 {snap.stuck.text} · {Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000))}s
+                            </div>
+                        )}
+                        {/* 失败原因：判死 / bot 交的结论都写在这里，不用去猜 */}
+                        {snap.latestStep?.output?.value?.reason !== undefined && (
+                            <div className="mt-1 rounded-md bg-background/60 px-2 py-1 text-xs leading-relaxed text-muted-foreground">
+                                <span className="text-foreground">原因：</span>
+                                {snap.latestStep.output.value.reason}
+                            </div>
+                        )}
+                        {snap.latestStep !== null && snap.latestStep !== undefined && (
+                            <div className="mt-1 text-xs text-muted-foreground/70">
+                                最近一条执行：{snap.latestStep.status} ·{' '}
+                                {new Date(snap.latestStep.createdAt).toLocaleString('zh-CN', { hour12: false })}
+                                {snap.latestStep.finishedAt !== null
+                                    ? ` → ${new Date(snap.latestStep.finishedAt).toLocaleString('zh-CN', { hour12: false })}`
+                                    : ''}
                             </div>
                         )}
                         {(snap.actions.includes('retry') || snap.actions.includes('pause')) && (

@@ -103,6 +103,17 @@ export interface FlowSnapshot {
     readonly backTargets: readonly FlowStage[];
     /** 当前阶段还能做什么：advance / back / cancel */
     readonly actions: readonly ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'retry')[];
+    /** 当前阶段最新一条执行（界面用它显示「为什么停 / 为什么失败」） */
+    readonly latestStep: {
+        readonly id: string;
+        readonly stage: string;
+        readonly status: string;
+        readonly createdAt: number;
+        readonly updatedAt: number;
+        readonly finishedAt: number | null;
+        /** bot 交的结论或判死原因（`{ value: { verdict, reason } }`） */
+        readonly output?: unknown;
+    } | null;
     /** 正在跑的阶段（bot 在干活） */
     readonly running: boolean;
     /** 当前阶段为什么停着（给人看的；没停 = undefined） */
@@ -299,6 +310,20 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             actions,
             running,
             ...(stuck === undefined ? {} : { stuck }),
+            latestStep:
+                latest === undefined
+                    ? null
+                    : {
+                          id: latest.id,
+                          stage: latest.stage,
+                          status: latest.status,
+                          createdAt: latest.createdAt,
+                          updatedAt: latest.updatedAt,
+                          finishedAt: latest.finishedAt,
+                          ...(latest.output === null || latest.output === undefined
+                              ? {}
+                              : { output: latest.output }),
+                      },
             updatedAt: run.updatedAt,
         };
     }
@@ -577,6 +602,13 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                     store.saveFlowStepRun({
                         ...stale,
                         status: 'failed',
+                        // 写清「为什么失败」：判死只说「没动静」，具体原因（进程重启 / 轮次中断）看 room 里
+                        output: {
+                            value: {
+                                verdict: 'fail',
+                                reason: `5 分钟没有动静（可能是进程重启或这一轮被中断）· 最后活动 ${new Date(stale.updatedAt).toLocaleString('zh-CN')}`,
+                            },
+                        },
                         updatedAt: Date.now(),
                         finishedAt: Date.now(),
                     });
