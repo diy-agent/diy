@@ -1776,15 +1776,19 @@ export async function createDiy2App(opts: {
                         workflowOf().control.syncMembers(input.id);
                         actor = requireRoom(input.id);
                     }
+                    /*
+                     * **默认对话对象 = 当前节点的 bot**（用户 2026-12-05：这不是工作流特性，是原来就有的）。
+                     * 旧版从 room.data 的 cursor/stepBots 取，新版 flow 的状态在 flow_runs 里，
+                     * 所以这段一直取到 undefined —— 人在工作流房间说话没人应答（2026-12-03 踩过）。
+                     * 带「@」= 特指，交回正常路由。
+                     */
                     const stepBot = ((): string | undefined => {
                         if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
-                        const data = actor.spec.data as {
-                            stepBots?: Record<string, string>;
-                            cursor?: string | null;
-                        };
-                        return data.cursor === null || data.cursor === undefined
-                            ? undefined
-                            : data.stepBots?.[data.cursor];
+                        const data = actor.spec.data as { flowRunId?: string };
+                        if (data.flowRunId === undefined) return undefined;
+                        const run = store.flowRunOf(data.flowRunId);
+                        if (run === undefined || run.currentStage === null) return undefined;
+                        return run.bots[run.currentStage];
                     })();
                     void actor
                         .say({

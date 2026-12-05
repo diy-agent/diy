@@ -153,15 +153,25 @@ describe('flow 命令面', () => {
         expect(sent.length).toBeGreaterThanOrEqual(2);
     });
 
-    it('人接管后只有一个恢复动作：激活（没有「继续」这个动作了）', async () => {
+    it('干预中没有「激活/继续」——人直接和当前节点 bot 对话（2026-12-05 用户定）', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
         await flow.pause(runId);
         const snap = flow.status(runId)!;
-        expect(snap.actions).toContain('retry');
+        expect(snap.actions).not.toContain('retry');
         expect(snap.actions).not.toContain('resume');
         // 被打断的记录是 cancelled，不是 failed
         expect(snap.stepRuns.every((step) => step.status !== 'failed')).toBe(true);
+    });
+
+    it('真失败才给「重试」', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        const run = store.flowRunOf(runId)!;
+        const steps = store.listFlowStepRuns(runId);
+        store.saveFlowStepRun({ ...steps[steps.length - 1]!, status: 'failed' });
+        store.saveFlowRun({ ...run, status: 'pending', reason: 'failed' });
+        expect(flow.status(runId)!.actions).toContain('retry');
     });
 
     it('retry 复用 queued 记录并重新发指令（不再留两条）', async () => {

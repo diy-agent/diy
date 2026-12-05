@@ -295,7 +295,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 出错、人停下、手动挡停住 —— 最后都是「让这一步重新跑」，不需要区分。
              * 前提：当前阶段是 bot 在管，且不是「等人处理」的人阶段。
              */
-            if (run.status === 'pending' && run.reason !== 'human_stage') actions.push('retry');
+            // 干预 / 等人 都不需要「激活」：直接和当前节点的 bot 对话就是让它继续（用户 2026-12-05）。
+            // 只有真失败（failed）才给「重试」—— 那时对话也未必救得回来。
+            if (run.status === 'pending' && run.reason === 'failed') actions.push('retry');
         }
         return {
             runId: run.id,
