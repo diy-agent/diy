@@ -52,6 +52,8 @@ interface Snapshot {
     taskId: string;
     title: string;
     templateId: string;
+    templateVersion?: number;
+    templateUpdatedAt?: number;
     stages: Stage[];
     currentStage: string | null;
     status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
@@ -328,20 +330,20 @@ export function FlowPage(): React.JSX.Element {
                             snap.actions.includes('back')) && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {snap.actions.includes('retry') && (
-                                    <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
+                                    <Button size="sm" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
                                         激活这一步
                                     </Button>
                                 )}
                                 {snap.actions.includes('pause') && (
-                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.pause(runId))}>
+                                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.pause(runId))}>
                                         停一下
                                     </Button>
                                 )}
                                 {snap.actions.includes('back') && (
                                     <Button
                                         size="sm"
-                                        variant="ghost"
-                                        className="h-6 px-2 text-xs"
+                                        variant="outline"
+                                        className="h-7 px-2.5 text-xs"
                                         disabled={busy}
                                         onClick={() => {
                                             setBackTarget(snap.backTargets[snap.backTargets.length - 1]?.id ?? '');
@@ -588,30 +590,35 @@ export function FlowPage(): React.JSX.Element {
                         <DialogDescription>这次运行的快照 —— 改模板不影响已跑的 run</DialogDescription>
                     </DialogHeader>
                     <pre className="max-h-96 overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed">
-{`run: ${snap.runId}
-title: ${snap.title}
-template: ${snap.templateId}
-gear: ${snap.gear ?? 'auto'}
-status: ${snap.status}${snap.reason != null ? ` (${snap.reason})` : ''}
-current: ${snap.currentStage ?? '-'}
-stages:
+{`# spec —— 模板：改它会影响所有实例（含已在跑的）
+spec:
+  template: ${snap.templateId}
+  version: ${snap.templateVersion ?? 1}
+  updatedAt: ${snap.templateUpdatedAt === undefined ? '-' : new Date(snap.templateUpdatedAt).toLocaleString('zh-CN', { hour12: false })}
+  stages:
 ${snap.stages
     .map(
         (stage) =>
-            `  - id: ${stage.id}\n    name: ${stage.name}\n    actor: ${stage.actor}\n    advance: ${stage.advance}${
-                stage.instruction !== undefined && stage.instruction !== ''
-                    ? `\n    instruction: ${JSON.stringify(stage.instruction)}`
-                    : ''
-            }`,
+            `    - id: ${stage.id}\n      name: ${stage.name}\n      actor: ${stage.actor}\n      onComplete: ${
+                stage.advance === 'auto' ? 'continue' : 'hold'
+            }${stage.instruction !== undefined && stage.instruction !== '' ? `\n      instruction: ${JSON.stringify(stage.instruction)}` : ''}`,
     )
     .join('\n')}
-doc: |
+
+# instance —— 这一次运行：需求、验收项、状态都是它的数据
+instance:
+  run: ${snap.runId}
+  title: ${snap.title}
+  autoAdvance: ${String(snap.gear !== 'manual')}
+  status: ${snap.status}${snap.reason != null ? ` (${snap.reason})` : ''}
+  current: ${snap.currentStage ?? '-'}
+  requirement: |
 ${snap.doc
     .split('\n')
-    .map((line) => `  ${line}`)
+    .map((line) => `    ${line}`)
     .join('\n')}
-acceptance:
-${snap.acceptance.map((item) => `  - id: ${item.id}\n    text: ${JSON.stringify(item.text)}\n    botDone: ${String(item.botDone)}\n    humanDone: ${String(item.humanDone)}`).join('\n') || '  []'}
+  acceptance:
+${snap.acceptance.map((item) => `    - id: ${item.id}\n      text: ${JSON.stringify(item.text)}\n      botDone: ${String(item.botDone)}\n      humanDone: ${String(item.humanDone)}`).join('\n') || '    []'}
 `}
                     </pre>
                 </DialogContent>
