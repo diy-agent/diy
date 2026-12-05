@@ -341,6 +341,23 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     }
 
     /** 推进到下一阶段（内部用；不校验人是否有权） */
+    /**
+     * 作废「某阶段及之后」的执行记录（标 cancelled，历史保留）。
+     *
+     * 打回（人 back / bot reject）都必须调它：只改 currentStage 的话，目标阶段的旧 passed
+     * 记录会让 tick 立刻 afterPass 又推回去（2026-12-05 实测两次踩到）。
+     */
+    function invalidateFrom(run: FlowRun, stageId: string): void {
+        const targetIndex = stageIndex(run.stages, stageId);
+        for (const step of store.listFlowStepRuns(run.id)) {
+            const index = stageIndex(run.stages, step.stage);
+            if (index < targetIndex) continue;
+            if (step.status === 'passed' || step.status === 'running' || step.status === 'queued') {
+                store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: now(), finishedAt: now() });
+            }
+        }
+    }
+
     async function moveTo(
         run: FlowRun,
         stageId: string | null,
@@ -545,6 +562,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             // 打回：回到上一个 bot 阶段（没有就留在原地重试）
             const index = stageIndex(run.stages, stage.id);
             const target = [...run.stages.slice(0, index)].reverse().find((item) => item.actor === 'bot');
+            // 同人打回：目标及之后的旧 passed 记录必须作废，否则 tick 立刻推回来
+            invalidateFrom(run, target?.id ?? stage.id);
             const next = save(run, {
                 currentStage: target?.id ?? stage.id,
                 status: 'running',
@@ -642,19 +661,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * tick 一看「已经过了」就 afterPass 自动推进回原处（68ms 内打回+推进来回跳）。
              * 标成 cancelled 而不是删：历史要留，但不再算「通过」。
              */
-            const targetIndex = stageIndex(run.stages, stageId);
-            for (const step of store.listFlowStepRuns(run.id)) {
-                const index = stageIndex(run.stages, step.stage);
-                if (index < targetIndex) continue;
-                if (step.status === 'passed' || step.status === 'running' || step.status === 'queued') {
-                    store.saveFlowStepRun({
-                        ...step,
-                        status: 'cancelled',
-                        updatedAt: now(),
-                        finishedAt: now(),
-                    });
-                }
-            }
+            invalidateFrom(run, stageId);
             const next = save(run, {
                 currentStage: stageId,
                 status: 'running',

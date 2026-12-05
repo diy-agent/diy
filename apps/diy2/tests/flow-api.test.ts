@@ -1,0 +1,200 @@
+// flow-api.test.ts —— FlowService 的命令面带（2026-12-05）。
+//
+// 为什么不用真 bot：这些命令的契约是「状态怎么变」，不是「模型会不会写脚本」。
+// 用 fake 的 sayAsBot 记录「有没有发指令、发给谁」，比跑一次真模型快 100 倍、也稳。
+//
+// 分层说明：这里测的是 **application service**（flow.*）；RoomActor 那层
+// 「workflow meta 传到 bot 产出」由 entity-runtime 的 workflow-meta.test.ts 单独测。
+
+import { describe, expect, it } from 'vitest';
+
+import { openStore } from '@diy-agent/entity-runtime';
+
+import { createFlowHost, type FlowHost } from '../server/flow';
+
+interface Sent {
+    botId: string;
+    text: string;
+    stepRunId?: string;
+}
+
+/** 一个只有内存库的 flow 宿主：sayAsBot 只记账，不真跑 */
+function makeFlow(): { flow: FlowHost; sent: Sent[]; store: ReturnType<typeof openStore> } {
+    const store = openStore(':memory:');
+    store.upsertBotProfile({
+        id: 'profile-task',
+        type: 'task',
+        name: '任务助手',
+        color: '#a1a1aa',
+        instructions: '',
+        modelKey: null,
+        reasoningEffort: null,
+        createdAt: 1,
+        updatedAt: 1,
+    });
+    store.saveTask({
+        id: 'task:1',
+        title: '任务',
+        summary: '',
+        body: '',
+        projectId: null,
+        workspace: '/tmp',
+        status: 'open',
+        closedAt: null,
+        pinnedAt: null,
+    });
+    const sent: Sent[] = [];
+    const flow = createFlowHost({
+        store,
+        actorOf: () => ({
+            spec: { id: 'r', type: 'workflow', data: {}, members: [] },
+            member: () => undefined,
+            say: async () => undefined,
+            update: () => undefined,
+            cancel: () => undefined,
+            busy: () => false,
+        }) as never,
+        newEntityId: () => `e${String(Date.now())}`,
+        sayAsBot: async (_roomId, botId, text, meta) => {
+            sent.push({ botId, text, ...(meta?.stepRunId === undefined ? {} : { stepRunId: meta.stepRunId }) });
+        },
+        saySystem: async () => undefined,
+        sayHuman: async () => undefined,
+        updateRoomData: () => undefined,
+        refreshRoom: () => undefined,
+        isRoomBusy: () => false,
+        cancelTurn: () => undefined,
+    });
+    return { flow, sent, store };
+}
+
+const START = {
+    taskId: 'task:1',
+    title: '测试流程',
+    templateId: 'dev-review',
+    doc: '要做什么',
+    acceptance: ['能跑', '输出正确'],
+};
+
+describe('flow 命令面', () => {
+    it('start：一个 run + 模板阶段 + 发出第一条指令', async () => {
+        const { flow, sent } = makeFlow();
+        const { runId } = await flow.start(START);
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('running');
+        expect(snap.currentStage).toBe('dev');
+        expect(snap.stages.map((s) => s.name)).toEqual(['实现', '评审', '验证', '结束']);
+        expect(snap.stages[0]?.state).toBe('current');
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.botId).toContain(':dev');
+    });
+
+    it('人阶段（验证）不启动 bot，run 停在 waiting', async () => {
+        const { flow, sent } = makeFlow();
+        const { runId } = await flow.start(START);
+        // 直接把 run 挪到验证阶段（模拟前两步都通过）
+        const run = flow.status(runId)!;
+        await flow.report({
+            roomId: run.roomId!,
+            botId: 'bot:dev',
+            verdict: 'pass',
+            reason: '做完了',
+        });
+        await flow.report({ roomId: run.roomId!, botId: 'bot:review', verdict: 'pass', reason: '审过' });
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('verify');
+        expect(snap.status).toBe('waiting');
+        // dev + review 各一条：dev 通过后 afterPass → moveTo(review) → tick 发了 review 的指令
+        expect(sent.length).toBe(2);
+    });
+
+    it('bot 打回：回到上一个 bot 阶段并计轮次', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ roomId, botId: 'bot:review', verdict: 'reject', reason: '不达标' });
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('dev');
+        expect(snap.round).toBe(1);
+    });
+
+    it('back：作废目标及之后的执行记录（否则 tick 会立刻推回去）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ roomId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
+        await flow.back(runId, 'dev', '重做');
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('dev');
+        expect(snap.stepRuns.filter((s) => s.status === 'passed')).toHaveLength(0);
+        expect(snap.stepRuns.some((s) => s.status === 'cancelled')).toBe(true);
+    });
+
+    it('back 只能回到之前的阶段', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await expect(flow.back(runId, 'verify')).rejects.toThrow('只能退回');
+    });
+
+    it('pause 真停：执行记录标 failed，run=paused；resume 重新发指令', async () => {
+        const { flow, sent } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.pause(runId);
+        let snap = flow.status(runId)!;
+        expect(snap.status).toBe('paused');
+        expect(snap.stepRuns.every((s) => s.status !== 'running')).toBe(true);
+        await flow.resume(runId);
+        snap = flow.status(runId)!;
+        expect(snap.status).toBe('running');
+        expect(sent.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('retry 复用 queued 记录并重新发指令（不再留两条）', async () => {
+        const { flow, sent } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.pause(runId);
+        const before = flow.status(runId)!.stepRuns.length;
+        await flow.retry(runId);
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('running');
+        // 复用同一条记录（不变多），且它是 running
+        expect(snap.stepRuns.filter((s) => s.stage === 'dev' && s.status === 'running')).toHaveLength(1);
+        expect(snap.stepRuns.length).toBe(before);
+        expect(sent[sent.length - 1]?.stepRunId).toBeTruthy();
+    });
+
+    it('advance 走过最后一段 = completed', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ roomId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
+        await flow.advance(runId); // verify → （最后一段）completed
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('completed');
+        expect(snap.stages.every((s) => s.state === 'done')).toBe(true);
+    });
+
+    it('cancel：终态，之后 tick 不再启动', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.cancel(runId);
+        expect(flow.status(runId)!.status).toBe('cancelled');
+    });
+
+    it('文档与验收项：setDoc / toggle / add / export', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        flow.setDoc(runId, '新文档');
+        const itemId = flow.status(runId)!.acceptance[0]!.id;
+        flow.toggleAcceptance(runId, itemId, 'humanDone');
+        flow.addAcceptance(runId, '第三条');
+        const snap = flow.status(runId)!;
+        expect(snap.doc).toBe('新文档');
+        expect(snap.acceptance[0]?.humanDone).toBe(true);
+        expect(snap.acceptance).toHaveLength(3);
+        expect(flow.exportDoc(runId)).toContain('## 验收项');
+    });
+});

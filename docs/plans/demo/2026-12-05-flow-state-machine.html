@@ -3,166 +3,217 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>工作流（flow）当前状态机 · 2026-12-05</title>
-<script type="module">
-  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
-  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-  mermaid.initialize({ startOnLoad: true, theme: dark ? 'dark' : 'default', themeVariables: { fontSize: '13px' } });
-</script>
+<title>工作流（flow）状态机 · 2026-12-05</title>
 <style>
-  :root{--bg:#fbfbfd;--fg:#1b1b22;--muted:#6b6b76;--line:#e4e4ec;--card:#fff;--soft:#f3f3f8;--ok:#15a34a;--warn:#d97706;--bad:#dc2626;--run:#4f46e5}
-  @media (prefers-color-scheme: dark){:root{--bg:#0f0f13;--fg:#e9e9ef;--muted:#9a9aa6;--line:#2b2b34;--card:#17171d;--soft:#1e1e26;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--run:#818cf8}}
+  :root{
+    --bg:#0b0b0d;--fg:#f4f4f5;--muted:#a1a1aa;--line:#2b2b34;--card:#141418;--soft:#1c1c22;
+    --run:#60a5fa;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171;--idle:#52525b;
+  }
+  @media (prefers-color-scheme: light){
+    :root{--bg:#fbfbfd;--fg:#1b1b22;--muted:#6b6b76;--line:#e4e4ec;--card:#fff;--soft:#f3f3f8;
+      --run:#4f46e5;--ok:#15a34a;--warn:#d97706;--bad:#dc2626;--idle:#9ca3af;}
+  }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;padding:24px 20px 80px}
-  .wrap{max-width:1180px;margin:0 auto}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;padding:26px 20px 80px}
+  .wrap{max-width:1100px;margin:0 auto}
   h1{font-size:20px;margin:0 0 4px}
-  h2{font-size:15px;margin:30px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
   .sub{color:var(--muted);font-size:13px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:8px}
-  .mermaid{text-align:center}
-  table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:8px}
+  h2{font-size:15px;margin:30px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  .note{color:var(--muted);font-size:12px;margin:6px 0 0}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--soft);padding:1px 4px;border-radius:4px}
+  svg{max-width:100%;height:auto;display:block;margin:10px auto}
+  .box{fill:var(--card);stroke:var(--line);stroke-width:1.5;rx:10}
+  .box.run{stroke:var(--run);stroke-width:2}
+  .box.ok{stroke:var(--ok);stroke-width:2}
+  .box.bad{stroke:var(--bad);stroke-width:2}
+  .box.warn{stroke:var(--warn);stroke-width:2}
+  .lbl{fill:var(--fg);font-size:13px;font-family:-apple-system,"PingFang SC",system-ui,sans-serif;text-anchor:middle;dominant-baseline:middle}
+  .lbl.sm{font-size:11px;fill:var(--muted)}
+  .edge{stroke:var(--muted);stroke-width:1.5;fill:none;marker-end:url(#arrow)}
+  .edge.run{stroke:var(--run)}
+  .edge.ok{stroke:var(--ok)}
+  .edge.bad{stroke:var(--bad)}
+  .edge.warn{stroke:var(--warn)}
+  .elbl{fill:var(--muted);font-size:11px;font-family:-apple-system,"PingFang SC",system-ui,sans-serif}
+  .elbl.run{fill:var(--run)}
+  .elbl.warn{fill:var(--warn)}
+  table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:10px}
   th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
   th{color:var(--muted);font-weight:500;background:var(--soft)}
-  code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--soft);padding:1px 4px;border-radius:4px}
   .tag{display:inline-block;font-size:11px;border-radius:999px;padding:0 6px;border:1px solid var(--line);color:var(--muted)}
-  .tag.ok{color:var(--ok);border-color:var(--ok)}
-  .tag.warn{color:var(--warn);border-color:var(--warn)}
-  .tag.bad{color:var(--bad);border-color:var(--bad)}
-  .note{color:var(--muted);font-size:12px;margin-top:8px}
-  ul{margin:6px 0;padding-left:20px}
-  li{margin:2px 0}
+  .tag.ok{color:var(--ok);border-color:var(--ok)} .tag.warn{color:var(--warn);border-color:var(--warn)} .tag.bad{color:var(--bad);border-color:var(--bad)}
+  ul{margin:6px 0;padding-left:20px} li{margin:3px 0}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>工作流（flow）当前状态机</h1>
-  <div class="sub">2026-12-05 · 一个 run = 一个单元 · 阶段序列由模板定义 · 代码：<code>apps/diy2/server/flow.ts</code></div>
+  <h1>工作流（flow）状态机</h1>
+  <div class="sub">2026-12-05 · 纯 SVG（不依赖 CDN）· 代码：<code>apps/diy2/server/flow.ts</code></div>
 
-  <h2>1. 两层状态</h2>
-  <div class="card">
-    <p><b>run 状态</b>（<code>flow_runs.status</code>）只有一个：当前这次运行整体在干什么。</p>
-    <div class="mermaid">
-stateDiagram-v2
-    [*] --> running: start
-    running --> waiting: 走到人/动作阶段<br/>或 bot 阶段 advance=human
-    waiting --> running: advance（人点下一步）
-    running --> paused: pause（打断当前轮）
-    waiting --> paused: pause
-    paused --> running: resume
-    running --> blocked: 5 分钟无动静<br/>（判死该步）
-    waiting --> blocked: 同上（人工重试前）
-    running --> cancelled: cancel
-    waiting --> cancelled: cancel
-    paused --> cancelled: cancel
-    blocked --> running: retry
-    running --> completed: 走过最后一段
-    waiting --> completed: 走过最后一段
-    completed --> [*]
-    cancelled --> [*]
-    </div>
-    <p class="note">注：<code>blocked</code> 目前只由 <code>status</code> 轮询里的 5 分钟判死产生（不是独立动作）。</p>
-  </div>
+  <h2>1. run 状态（<code>flow_runs.status</code>，只有一个）</h2>
+  <svg viewBox="0 0 1000 470" role="img" aria-label="run 状态机">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor" style="color:var(--muted)"/>
+      </marker>
+      <marker id="arrowG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#4ade80"/>
+      </marker>
+      <marker id="arrowR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#f87171"/>
+      </marker>
+      <marker id="arrowY" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 0 L 10 5 L 0 10 z" fill="#fbbf24"/>
+      </marker>
+    </defs>
 
-  <h2>2. 阶段推进（单个阶段内部）</h2>
-  <div class="card">
-    <div class="mermaid">
-stateDiagram-v2
-    [*] --> pending
-    pending --> current: 成为 currentStage
-    current --> launching: tick（actor=bot）
-    launching --> running: sayAsBot 发出指令<br/>+ 建 step_run(running)
-    running --> passed: report(pass)
-    running --> rejected: report(reject)
-    running --> failed: 5 分钟判死 / pause / back
-    current --> waitingHuman: actor=human/action（tick 直接置 run=waiting）
-    passed --> nextStage: advance=auto
-    passed --> waitingHuman: advance=human
-    rejected --> backTarget: 回到上一个 bot 阶段<br/>（作废目标及之后记录）
-    failed --> relaunch: retry（复用 queued 记录）
-    relaunch --> running
-    nextStage --> [*]
-    </div>
-  </div>
+    <!-- 上排：未开始 → running → waiting -->
+    <rect class="box" x="40" y="40" width="150" height="48"/>
+    <text class="lbl" x="115" y="60">未开始</text>
+    <text class="lbl sm" x="115" y="78">start 之前</text>
 
-  <h2>3. 命令 → 前置条件 → 效果（当前实现）</h2>
-  <div class="card">
-    <table>
-      <tr><th>命令</th><th>谁触发</th><th>前置 / 校验</th><th>效果</th></tr>
-      <tr>
-        <td><code>start</code></td><td>人（新建表单 / 斜杠命令 / bot 工具）</td>
-        <td>模板存在、title 非空</td>
-        <td>建 room + 阶段 bot → <code>flow_runs</code>（status=running, currentStage=第一段）→ tick</td>
-      </tr>
-      <tr>
-        <td><code>report(pass)</code></td><td>阶段 bot（<code>submit_step_result</code>）</td>
-        <td>是当前阶段在跑的那条执行</td>
-        <td>step_run→passed；写 acceptance（botDone/note）；<code>advance=auto</code> → 下一段，否则 run=waiting</td>
-      </tr>
-      <tr>
-        <td><code>report(reject)</code></td><td>阶段 bot</td>
-        <td>同上</td>
-        <td>step_run→rejected；回到**上一个 bot 阶段**（没有就原地），round+1，作废目标及之后记录</td>
-      </tr>
-      <tr>
-        <td><code>advance</code></td><td>人</td>
-        <td><span class="tag bad">无校验</span> —— bot 阶段在跑也能调（UI 藏了按钮，RPC 没拦）</td>
-        <td>进下一段；若下一段是最后一段 → 直接 <code>completed</code></td>
-      </tr>
-      <tr>
-        <td><code>back(stageId)</code></td><td>人（验证阶段常用）</td>
-        <td>目标必须是**当前之前**的阶段</td>
-        <td>打断当前轮；目标及之后的 passed/running/queued 记录 → <code>cancelled</code>；currentStage=目标；round+1；tick</td>
-      </tr>
-      <tr>
-        <td><code>pause</code></td><td>人</td>
-        <td>非 paused / completed / cancelled</td>
-        <td>打断当前轮；running 记录→failed；run=paused</td>
-      </tr>
-      <tr>
-        <td><code>resume</code></td><td>人</td>
-        <td>必须 paused</td>
-        <td>run=running → tick（**从当前阶段重跑**，不是断点续跑）</td>
-      </tr>
-      <tr>
-        <td><code>retry</code></td><td>人</td>
-        <td>当前阶段是 bot，且最新记录 failed/rejected</td>
-        <td>该记录→queued；run=running；tick → launch 复用这条 queued 记录重新发指令</td>
-      </tr>
-      <tr>
-        <td><code>cancel</code></td><td>人</td>
-        <td>无</td>
-        <td>打断当前轮；running 记录→failed；run=cancelled</td>
-      </tr>
-      <tr>
-        <td><code>status</code>（轮询）</td><td>UI 每 3s</td>
-        <td>—</td>
-        <td>顺带判死：running 且 <code>updatedAt</code> 超 5 分钟 → 该步 failed + run=blocked</td>
-      </tr>
-    </table>
-  </div>
+    <rect class="box run" x="260" y="40" width="190" height="56"/>
+    <text class="lbl" x="355" y="62">running</text>
+    <text class="lbl sm" x="355" y="80">bot 在跑 / 正在推进</text>
 
-  <h2>4. 数据真源（目标形态 vs 现在）</h2>
-  <div class="card">
-    <table>
-      <tr><th>数据</th><th>谁写</th><th>谁读</th></tr>
-      <tr><td><code>flow_runs</code>（阶段 / 状态 / 文档 / 验收 / history）</td><td>FlowService</td><td>status 快照</td></tr>
-      <tr><td><code>flow_step_runs</code>（每次执行的记录）</td><td>FlowService</td><td>status 快照</td></tr>
-      <tr><td><code>room.data</code></td><td colspan="2">只留 <code>runId / taskId / title</code>（定位用）；<b>阶段与状态不再写在这里</b></td></tr>
-      <tr><td>UI 派生</td><td colspan="2">已删：阶段状态由 core 给（<code>FlowStageView.state</code>）、可执行动作由 core 给（<code>actions</code>）、停在哪由 core 给（<code>stuck</code>）</td></tr>
-    </table>
-  </div>
+    <rect class="box warn" x="560" y="40" width="190" height="56"/>
+    <text class="lbl" x="655" y="62">waiting</text>
+    <text class="lbl sm" x="655" y="80">等人（human / action）</text>
 
-  <h2>5. 已知缺口（这次 review 出来的）</h2>
-  <div class="card">
-    <ul>
-      <li><span class="tag bad">必须修</span> <code>advance</code> 没有命令校验（bot 阶段在跑也能推）</li>
-      <li><span class="tag warn">语义待定</span> <code>resume</code> = 重跑当前阶段，不是断点续跑</li>
-      <li><span class="tag warn">泄漏</span> 「最后一段=completed」写在 <code>advance</code> 里，UI 也有一份 <code>isEnd</code> 特判 → 应统一由 core 给</li>
-      <li><span class="tag warn">缺事件</span> 推进/打回没有领域事件，UI 靠 3s 轮询 → 应发 <code>flow.changed</code>，UI 订阅</li>
-      <li><span class="tag">验收项</span> 人不能编辑备注（bot 能写）</li>
-      <li><span class="tag">分层</span> domain / repository / application / adapter 还挤在 <code>server/flow.ts</code> 一个文件里</li>
-    </ul>
-  </div>
+    <!-- 中排：paused（running 下）、blocked（waiting 下） -->
+    <rect class="box" x="260" y="170" width="190" height="52"/>
+    <text class="lbl" x="355" y="190">paused</text>
+    <text class="lbl sm" x="355" y="208">暂停（已打断当前轮）</text>
+
+    <rect class="box bad" x="560" y="170" width="190" height="52"/>
+    <text class="lbl" x="655" y="190">blocked</text>
+    <text class="lbl sm" x="655" y="208">5 分钟无动静（判死）</text>
+
+    <!-- 下排：cancelled、completed -->
+    <rect class="box bad" x="40" y="300" width="150" height="48"/>
+    <text class="lbl" x="115" y="318">cancelled</text>
+    <text class="lbl sm" x="115" y="336">取消（终态）</text>
+
+    <rect class="box ok" x="560" y="300" width="190" height="52"/>
+    <text class="lbl" x="655" y="320">completed</text>
+    <text class="lbl sm" x="655" y="338">走过最后一段</text>
+
+    <!-- A → B -->
+    <line class="edge" x1="192" y1="64" x2="256" y2="64" style="marker-end:url(#arrow)"/>
+    <text class="elbl" x="196" y="56">start</text>
+
+    <!-- B → C -->
+    <line class="edge warn" x1="452" y1="62" x2="556" y2="62" style="marker-end:url(#arrowY)"/>
+    <text class="elbl warn" x="460" y="54">走到人阶段 / advance=human</text>
+
+    <!-- C → B（上绕） -->
+    <path class="edge warn" d="M 600 40 L 600 16 L 330 16 L 330 38" style="marker-end:url(#arrowY)"/>
+    <text class="elbl warn" x="420" y="12">advance（人点下一步）</text>
+
+    <!-- B → D -->
+    <line class="edge" x1="320" y1="96" x2="320" y2="168" style="marker-end:url(#arrow)"/>
+    <text class="elbl" x="270" y="136">pause</text>
+
+    <!-- D → B -->
+    <line class="edge" x1="392" y1="170" x2="392" y2="98" style="marker-end:url(#arrow)"/>
+    <text class="elbl" x="400" y="136">resume</text>
+
+    <!-- B → E（斜） -->
+    <line class="edge bad" x1="452" y1="84" x2="556" y2="188" style="marker-end:url(#arrowR)"/>
+    <text class="elbl" x="470" y="130">5 分钟无动静</text>
+
+    <!-- E → B（绕回） -->
+    <path class="edge warn" d="M 620 170 L 620 122 L 438 122 L 438 98" style="marker-end:url(#arrowY)"/>
+    <text class="elbl warn" x="640" y="118">retry</text>
+
+    <!-- B → G（左绕下） -->
+    <path class="edge ok" d="M 260 78 L 232 78 L 232 326 L 556 326" style="marker-end:url(#arrowG)"/>
+    <text class="elbl" x="240" y="270">advance 走过最后一段</text>
+
+    <!-- C → G（右绕下） -->
+    <path class="edge ok" d="M 750 78 L 800 78 L 800 326 L 752 326" style="marker-end:url(#arrowG)"/>
+    <text class="elbl" x="760" y="290">advance</text>
+
+    <!-- B → F（cancel） -->
+    <path class="edge bad" d="M 260 90 L 206 90 L 206 310 L 192 310" style="marker-end:url(#arrowR)"/>
+    <text class="elbl" x="150" y="230">cancel</text>
+
+    <text class="lbl sm" x="560" y="440">cancel 可从 running / waiting / paused / blocked 任一非终态到达</text>
+  </svg>
+  <p class="note">说明：<code>blocked</code> 不是主动动作，而是 <code>status</code> 轮询时判死（running 且 <code>updatedAt</code> 超 5 分钟）产生。</p>
+
+  <h2>2. 单个阶段内部（<code>flow_step_runs.status</code>）</h2>
+  <svg viewBox="0 0 980 300" role="img" aria-label="阶段内部状态">
+    <!-- 主线 -->
+    <rect class="box" x="40" y="60" width="130" height="52"/>
+    <text class="lbl" x="105" y="86">pending</text>
+
+    <rect class="box run" x="230" y="60" width="130" height="52"/>
+    <text class="lbl" x="295" y="86">current</text>
+
+    <rect class="box run" x="420" y="60" width="130" height="52"/>
+    <text class="lbl" x="485" y="86">running</text>
+
+    <rect class="box ok" x="610" y="60" width="130" height="52"/>
+    <text class="lbl" x="675" y="86">passed</text>
+
+    <rect class="box ok" x="800" y="60" width="140" height="52"/>
+    <text class="lbl" x="870" y="86">下一段</text>
+
+    <line class="edge" x1="170" y1="86" x2="228" y2="86" style="marker-end:url(#arrow)"/>
+    <text class="elbl" x="172" y="78">成为 currentStage</text>
+
+    <line class="edge run" x1="360" y1="86" x2="418" y2="86" style="marker-end:url(#arrow)"/>
+    <text class="elbl run" x="362" y="78">tick → launch（发指令）</text>
+
+    <line class="edge ok" x1="550" y1="86" x2="608" y2="86" style="marker-end:url(#arrowG)"/>
+    <text class="elbl" x="552" y="78">report(pass)</text>
+
+    <line class="edge ok" x1="740" y1="86" x2="798" y2="86" style="marker-end:url(#arrowG)"/>
+    <text class="elbl" x="742" y="78">advance=auto</text>
+
+    <!-- 失败分支 -->
+    <rect class="box bad" x="420" y="190" width="130" height="52"/>
+    <text class="lbl" x="485" y="216">rejected / failed</text>
+
+    <line class="edge bad" x1="485" y1="112" x2="485" y2="188" style="marker-end:url(#arrowR)"/>
+    <text class="elbl" x="496" y="150">report(reject) / 5 分钟判死 / pause / back</text>
+
+    <rect class="box warn" x="610" y="190" width="180" height="52"/>
+    <text class="lbl" x="700" y="216">回到之前阶段</text>
+
+    <line class="edge warn" x1="550" y1="216" x2="608" y2="216" style="marker-end:url(#arrowY)"/>
+    <text class="elbl warn" x="552" y="208">back / reject</text>
+
+    <path class="edge warn" d="M 760 190 L 760 150 L 540 150 L 540 114" style="marker-end:url(#arrowY)"/>
+    <text class="elbl warn" x="600" y="144">retry（复用 queued 记录，重新发指令）</text>
+
+    <text class="lbl sm" x="120" y="275">人阶段（actor=human/action）不建 step_run：到点直接 run=waiting</text>
+  </svg>
+
+  <h2>3. 命令 → 前置 → 效果</h2>
+  <table>
+    <tr><th>命令</th><th>触发者</th><th>前置 / 校验</th><th>效果</th></tr>
+    <tr><td><code>start</code></td><td>人（新建表单 / 斜杠命令 / bot 工具）</td><td>模板存在、title 非空</td><td>建 room + 阶段 bot → flow_runs(running, 第一段) → tick</td></tr>
+    <tr><td><code>report(pass)</code></td><td>阶段 bot（submit_step_result）</td><td>是当前在跑的那条执行</td><td>step_run→passed；写 acceptance；auto → 下一段，否则 run=waiting</td></tr>
+    <tr><td><code>report(reject)</code></td><td>阶段 bot</td><td>同上</td><td>step_run→rejected；回上一个 bot 阶段；round+1</td></tr>
+    <tr><td><code>advance</code></td><td>人</td><td><span class="tag bad">无校验</span>（bot 在跑也能推）</td><td>进下一段；下一段是最后一段 → completed</td></tr>
+    <tr><td><code>back(stageId)</code></td><td>人</td><td>目标是当前之前的阶段</td><td>打断当前轮；目标及之后记录→cancelled；round+1；tick</td></tr>
+    <tr><td><code>pause</code></td><td>人</td><td>非 paused/completed/cancelled</td><td>打断当前轮；running→failed；run=paused</td></tr>
+    <tr><td><code>resume</code></td><td>人</td><td>必须 paused</td><td>run=running → tick（重跑当前阶段）</td></tr>
+    <tr><td><code>retry</code></td><td>人</td><td>当前阶段是 bot，最新记录 failed/rejected</td><td>该记录→queued；tick 复用这条记录重新发指令</td></tr>
+    <tr><td><code>cancel</code></td><td>人</td><td>无</td><td>打断当前轮；running→failed；run=cancelled</td></tr>
+    <tr><td><code>status</code></td><td>UI 每 3s</td><td>—</td><td>顺带判死：running 超 5 分钟 → 该步 failed + run=blocked</td></tr>
+  </table>
+
+  <h2>4. 已知缺口</h2>
+  <ul>
+    <li><span class="tag bad">必须修</span> <code>advance</code> 无命令校验（bot 阶段在跑也能推）</li>
+    <li><span class="tag warn">语义</span> <code>resume</code> = 重跑当前阶段，不是断点续跑</li>
+    <li><span class="tag warn">泄漏</span> 「最后一段=completed」同时写在 core 与 UI（<code>isEnd</code> 特判）</li>
+    <li><span class="tag warn">缺事件</span> 无领域事件，UI 靠 3s 轮询</li>
+    <li><span class="tag">分层</span> domain / repository / application 仍挤在 <code>server/flow.ts</code></li>
+  </ul>
 </div>
 </body>
 </html>
