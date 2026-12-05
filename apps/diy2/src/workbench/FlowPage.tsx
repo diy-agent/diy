@@ -316,15 +316,6 @@ export function FlowPage(): React.JSX.Element {
                                 {snap.latestStep.output.value.reason}
                             </div>
                         )}
-                        {snap.latestStep !== null && snap.latestStep !== undefined && (
-                            <div className="mt-1 text-xs text-muted-foreground/70">
-                                最近一条执行：{snap.latestStep.status} ·{' '}
-                                {new Date(snap.latestStep.createdAt).toLocaleString('zh-CN', { hour12: false })}
-                                {snap.latestStep.finishedAt !== null
-                                    ? ` → ${new Date(snap.latestStep.finishedAt).toLocaleString('zh-CN', { hour12: false })}`
-                                    : ''}
-                            </div>
-                        )}
                         {(snap.actions.includes('retry') ||
                             snap.actions.includes('pause') ||
                             snap.actions.includes('back')) && (
@@ -425,6 +416,47 @@ export function FlowPage(): React.JSX.Element {
                             </button>
                         )}
                     </div>
+
+                    {/* 执行记录：历史数据，默认折叠（用户 2026-12-05） */}
+                    <details className="rounded-xl border border-border/60 bg-muted/30 p-2">
+                        <summary className="cursor-pointer px-1 text-xs text-muted-foreground select-none">
+                            执行记录 · {snap.stepRuns.length} 条
+                        </summary>
+                        <div className="mt-1.5 flex flex-col gap-1">
+                            {snap.stepRuns.length === 0 && (
+                                <div className="px-1 text-xs text-muted-foreground">还没有执行记录</div>
+                            )}
+                            {[...snap.stepRuns].reverse().map((step) => (
+                                <div
+                                    key={step.id}
+                                    className="flex items-center gap-2 rounded-md bg-card px-2 py-1 text-xs"
+                                >
+                                    <span className="text-muted-foreground">
+                                        {snap.stages.find((item) => item.id === step.stage)?.name ?? step.stage}
+                                    </span>
+                                    <span
+                                        className={
+                                            step.status === 'passed'
+                                                ? 'text-emerald-500'
+                                                : step.status === 'failed'
+                                                  ? 'text-amber-500'
+                                                  : step.status === 'rejected'
+                                                    ? 'text-destructive'
+                                                    : 'text-muted-foreground'
+                                        }
+                                    >
+                                        {step.status}
+                                    </span>
+                                    <span className="ml-auto tabular-nums text-muted-foreground/70">
+                                        {new Date(step.createdAt).toLocaleString('zh-CN', { hour12: false })}
+                                        {step.finishedAt !== null
+                                            ? ` → ${new Date(step.finishedAt).toLocaleString('zh-CN', { hour12: false })}`
+                                            : ''}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </details>
 
                     <div className="rounded-xl border border-border/60 bg-muted/30 p-2">
                         <div className="flex items-center gap-2 px-1 pb-1 text-xs text-muted-foreground">
