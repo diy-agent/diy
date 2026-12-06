@@ -24,8 +24,14 @@ import type { NavAddress } from '@diy-agent/entity-chat';
 import { USAGE_ADDRESS } from './usage';
 import type { WindowContribution } from '@diy-agent/workbench-shell';
 
-/** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
-export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'usage', 'jobs', 'settings'] as const;
+/**
+ * 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。
+ *
+ * `errors` 是 2026-11-30 加的（##31「出错就该是出错的状态」）：它**条件渲染**（没有出错房间
+ * 时整颗不出现），但「入口该有」这件事仍然要在清单里 —— 少了它，重写 App.tsx / global.tsx
+ * 时把出错指示丢掉不会有任何红。所以清单管「有哪些」，`globalContributions` 管「这会儿显示不显示」。
+ */
+export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'usage', 'errors', 'jobs', 'settings'] as const;
 
 export interface GlobalChrome {
     /** 导航开关：左端那颗（标题栏是整宽的一条，导航自己不再挂收起按钮） */
