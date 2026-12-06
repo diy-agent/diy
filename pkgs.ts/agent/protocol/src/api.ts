@@ -143,7 +143,22 @@ export const flowApi = RpcSchema.group({
     children: {
         start: RpcSchema.unary({
             input: {
-                taskId: Id,
+                /**
+                 * 归属容器 id（任务或项目）。
+                 *
+                 * 2026-12-06 从 `taskId` 改名（u149）：它本来就装「归属容器」，
+                 * 项目发起的 run 也塞在这里 —— 叫 taskId 一直在骗人，
+                 * 并且让 `flow_runs.task_id` 那个冗余列有了存在的错觉。
+                 */
+                ownerId: Id,
+                /**
+                 * 工作目录（可选）。给了就落 `room.data.dir`，`cwdOf` 第一优先级读它。
+                 *
+                 * 为什么需要：`task_id` 删掉后，工作流房定目录不能再反查任务 workspace
+                 * （项目发起的 run 没有任务可查）。不给时 `cwdOf` 会按
+                 * config.workDir → 项目 dir → 任务 workspace 依次兜底。
+                 */
+                dir: z.string().optional(),
                 title: z.string().min(1),
                 /** 用户发出去的原始文本（`/workflow/dev-review 输出pwd` 或按钮合成的文本）——
                  *  必须先落任务对话再处理，所以它随 start 一起进来 */

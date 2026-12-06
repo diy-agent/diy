@@ -110,7 +110,6 @@ export interface FlowStageView extends FlowStage {
 
 export interface FlowSnapshot {
     readonly runId: string;
-    readonly taskId: string;
     readonly title: string;
     readonly templateId: string;
     readonly stages: readonly FlowStageView[];
@@ -151,12 +150,22 @@ export interface FlowSnapshot {
 export interface FlowHost {
     start(input: {
         /**
-         * 归属容器的 id。`owner` 不给时按它**实际的实体类型**推导归属
-         * （2026-12-05 修：以前无条件当 task，项目页发起的 run 会写成
-         * owner_type='task' + project 的 id，两头都查不到 —— 界面上就「没有落点」）。
+         * 归属容器的 id（任务或项目）。
+         *
+         * 2026-12-06 改名（u149）：原来叫 `taskId`，但它实际装的是「归属容器」，
+         * 项目发起的 run 也塞在这里 —— `.data.taskId` 这个名字一直在骗人。
+         * 现在归属只有一个说法：`owner`（或由本字段推导出类型）。
          */
-        taskId: string;
-        /** 归属（不给 = 按 `taskId` 对应的实体类型推导） */
+        ownerId: string;
+        /**
+         * 工作目录（可选）。给了就直接落到 `room.data.dir`，`cwdOf` 第一优先级读它。
+         *
+         * 为什么要有它：`task_id` 删除后，工作流房间定目录不能再依赖「归属容器 id」
+         * 去反查任务 workspace（项目发起的 run 没有任务可查）。显式传入最干净。
+         * 不给时 `cwdOf` 仍按原顺序兜底（config.workDir → 项目 dir → 任务 workspace）。
+         */
+        dir?: string;
+        /** 归属（不给 = 按 `ownerId` 对应的实体类型推导） */
         owner?: { type: 'task' | 'project'; id: string };
         title: string;
         /** 用户发出去的原始文本：先落任务对话，再处理 */
@@ -457,7 +466,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         }
         return {
             runId: run.id,
-            taskId: run.taskId,
             title: run.title,
             templateId: run.templateId,
             stages,
@@ -656,8 +664,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * **归属抽象**（2026-12-05）：房间 cwd、基线 bot、对话留痕、列表全按 owner 解析。
              * 现在只有 task 入口，project 入口加上来时不用再改这些地方。
              */
-            const ownerType = input.owner?.type ?? ownerTypeOf(input.taskId);
-            const ownerId = input.owner?.id ?? input.taskId;
+            const ownerType = input.owner?.type ?? ownerTypeOf(input.ownerId);
+            const ownerId = input.owner?.id ?? input.ownerId;
             const ownerRoom = ownerId;
             if (input.speech !== undefined && input.speech !== '') {
                 await deps.sayHuman(ownerRoom, input.speech);
@@ -702,13 +710,21 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const room: Room = {
                 id: roomId,
                 type: 'workflow',
-                // taskId 必须带上：`cwdOf` 靠它给工作流房间定目录（没有 cwd 就没有 bash / read / edit，
-                // 阶段 bot 一步都干不了 —— 2026-12-01 在旧工作流上踩过同一个坑）
+                /*
+                 * 目录与归属分开（2026-12-06，u149）：
+                 *   · `dir` —— 这次干活在哪个目录（`cwdOf` 第一优先级读它）；
+                 *   · `ownerType/ownerId` —— run 属于哪个容器。
+                 *
+                 * 原先靠 `data.taskId` 让 `cwdOf` 反查任务 workspace，那是 `task_id` 存在
+                 * 的唯一理由。现在显式给 dir —— 没有 cwd 就没有 bash / read / edit，
+                 * 阶段 bot 一步都干不了（2026-12-01 在旧工作流上踩过这个坑）。
+                 * 不给 dir 时 `cwdOf` 仍会按 config.workDir → 项目 dir → 任务 workspace 兜底。
+                 */
                 data: {
                     title: input.title,
                     runId,
                     flow: true,
-                    taskId: input.taskId,
+                    ...(input.dir === undefined ? {} : { dir: input.dir }),
                     ownerType,
                     ownerId,
                     currentStage: stages[0]!.id,
@@ -720,7 +736,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             deps.actorOf(room);
             const run: FlowRun = {
                 id: runId,
-                taskId: input.taskId,
                 ownerType,
                 ownerId,
                 title: input.title,

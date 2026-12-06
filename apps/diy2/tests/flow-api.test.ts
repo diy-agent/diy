@@ -109,7 +109,8 @@ function makeFlow(): {
 }
 
 const START = {
-    taskId: 'task:1',
+    /** 归属容器 id（u149 从 `taskId` 改名：它本来就装「归属」，项目也走这里） */
+    ownerId: 'task:1',
     title: '测试流程',
     templateId: 'dev-review',
     doc: '要做什么',
@@ -317,12 +318,13 @@ describe('flow 命令面', () => {
 
 describe('归属：项目也能起工作流，且两边都找得到（2026-12-05 用户报「没有落点」）', () => {
     // 病根：`flow.start` 早先写的是 `ownerType = input.owner?.type ?? 'task'`，
-    // 而项目页调用时只把**项目 id** 塞进 taskId、不传 owner —— 于是落库成
-    // 「owner_type='task' + owner_id=项目 id」。任务页按 task_id 查（tasks 里没这个 id）、
+    // 而项目页调用时只把**项目 id** 塞进归属字段、不传 owner —— 于是落库成
+    // 「owner_type='task' + owner_id=项目 id」。任务页按归属查（tasks 里没这个 id）、
     // 项目页只认 owner_type='project'，两边都不认，这条 run 在界面上没有任何入口。
+    // 2026-12-06（u149）：那个字段已从 `taskId` 改名成 `ownerId` —— 它本来就装归属容器。
     it('不传 owner 时按实体的实际类型推导：项目 id → owner_type=project', async () => {
         const { flow, store } = makeFlow();
-        const { runId } = await flow.start({ ...START, taskId: 'proj:1' });
+        const { runId } = await flow.start({ ...START, ownerId: 'proj:1' });
         const run = store.flowRunOf(runId)!;
         expect(run.ownerType).toBe('project');
         expect(run.ownerId).toBe('proj:1');
@@ -336,7 +338,7 @@ describe('归属：项目也能起工作流，且两边都找得到（2026-12-05
 
     it('项目页的 list 查得到自己发起的 run', async () => {
         const { flow } = makeFlow();
-        const { runId } = await flow.start({ ...START, taskId: 'proj:1' });
+        const { runId } = await flow.start({ ...START, ownerId: 'proj:1' });
         expect(flow.list('proj:1').map((run) => run.runId)).toEqual([runId]);
         // 而且不会串到任务那边去
         expect(flow.list('task:1').map((run) => run.runId)).not.toContain(runId);
@@ -344,7 +346,7 @@ describe('归属：项目也能起工作流，且两边都找得到（2026-12-05
 
     it('历史脏数据（owner_type=task 但 owner_id 是项目）也要能列出来', async () => {
         const { flow, store } = makeFlow();
-        const { runId } = await flow.start({ ...START, taskId: 'proj:1' });
+        const { runId } = await flow.start({ ...START, ownerId: 'proj:1' });
         // 手工把它改成 2026-12-05 之前那种写法
         const run = store.flowRunOf(runId)!;
         store.saveFlowRun({ ...run, ownerType: 'task' });

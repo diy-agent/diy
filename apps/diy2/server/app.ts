@@ -450,7 +450,8 @@ function actorOf(spec: Room): RoomActor {
                     ...input.requirements.map((need) => `- ${need.title}（验收：${need.accept}）`),
                 ].join('\n');
                 const started = await flowOf().start({
-                    taskId: input.taskId,
+                    // 这条入口的输入契约仍叫 taskId（requirements 形状，旧客户端用）
+                    ownerId: input.taskId,
                     title: input.title,
                     templateId: input.templateId in FLOW_TEMPLATE_NAMES ? input.templateId : 'dev-review',
                     doc,
@@ -934,7 +935,9 @@ function membersOf(roomId: string, type: string): RoomMember[] {
         if (run !== undefined) {
             const rows = new Map(store.listBots().map((bot) => [bot.id, bot] as const));
             // 任务 bot 排第一 = owner（2026-12-05 用户定）
-            const taskBot = store.ensureBot('task', run.taskId);
+            // 归属 bot：任务用 'task'、项目用 'project'（原先无条件 'task' + run.taskId，
+            // 项目发起的 run 会拿项目 id 去建一个 task 类型的 bot —— u149 一并修掉）
+            const taskBot = store.ensureBot(run.ownerType, run.ownerId);
             const ids = [...(taskBot === undefined ? [] : [taskBot]), ...Object.values(run.bots)];
             return ids.map((botId) => {
                 const row = rows.get(botId);
@@ -2112,7 +2115,8 @@ export async function createDiy2App(opts: {
             flow: {
                 start: async ({ input }) =>
                     flowOf().start({
-                        taskId: input.taskId,
+                        ownerId: input.ownerId,
+                        ...(input.dir === undefined ? {} : { dir: input.dir }),
                         title: input.title,
                         ...(input.speech === undefined ? {} : { speech: input.speech }),
                         ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
@@ -2175,7 +2179,9 @@ export async function createDiy2App(opts: {
                               ? '新流程'
                               : speech.slice(0, 24);
                     const started = await flowOf().start({
-                        taskId: input.taskId,
+                        // 旧协议仍叫 taskId（它的输入契约没改）；这里映射到新名字。
+                        // 旧入口只留兼容，没人调 —— 前端只用 flow.start。
+                        ownerId: input.taskId,
                         title,
                         // speech 必须透下去：flow.start 靠它「先落任务对话」（用户 2026-12-05），
                         // 只传 doc 的话任务对话里看不到「为什么起了这个工作流」。

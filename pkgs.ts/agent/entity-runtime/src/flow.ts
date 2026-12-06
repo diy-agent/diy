@@ -74,8 +74,15 @@ export interface FlowHistoryEntry {
 
 export interface FlowRun {
     readonly id: string;
-    readonly taskId: string;
-    /** 归属：task | project（2026-12-05；`taskId` 继续双写一段时间） */
+    /**
+     * 归属：task | project —— run 属于哪个容器。
+     *
+     * `taskId` 已于 2026-12-06 删除（u149）。原先它与 `ownerId` 双写：
+     * 默认情况下两者逐字相同（lab 库 9 条 run 实测 100% 一致），
+     * 「项目发起的 run 把项目 id 塞进 taskId」那种老数据也被 `owner_*` 覆盖了。
+     * 它当时唯一还能干的事是给工作流房定目录 —— 而那条路已由 `room.data.dir`
+     * 与 `cwdOf` 的 project 分支接管（见 apps/diy2/server/app.ts 的 cwdOf）。
+     */
     readonly ownerType: 'task' | 'project';
     readonly ownerId: string;
     readonly title: string;

@@ -530,10 +530,11 @@ export interface Store {
     // ── 新版工作流（flow_runs / flow_step_runs，2026-12-04）──
     flowRunOf(id: string): FlowRun | undefined;
     flowRunByRoom(roomId: string): FlowRun | undefined;
-    listFlowRuns(taskId: string): FlowRun[];
     /**
-     * 某个容器（任务或项目）名下的 run。与 `listFlowRuns` 的区别：那个按 `task_id`
-     * （历史字段），这个按**归属**——项目页的列表靠它。
+     * 某个容器（任务或项目）名下的 run —— 按**归属**查。
+     *
+     * 取代了原先的 `listFlowRuns(taskId)`（按 `task_id` 那张历史字段查）：
+     * 那个字段已于 2026-12-06 删除（u149），归属只走 `owner_type/owner_id`。
      */
     listFlowRunsOfOwner(ownerType: 'task' | 'project', ownerId: string): FlowRun[];
     /**
@@ -2332,12 +2333,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 | undefined;
             return row === undefined ? undefined : flowRunOfRow(row);
         },
-        listFlowRuns(taskId) {
-            const rows = db
-                .prepare('SELECT * FROM flow_runs WHERE task_id = ? ORDER BY updated_at DESC')
-                .all(taskId) as Record<string, unknown>[];
-            return rows.map(flowRunOfRow);
-        },
         listActiveFlowRuns() {
             const rows = db
                 .prepare("SELECT * FROM flow_runs WHERE status = 'running' ORDER BY updated_at DESC")
@@ -2364,9 +2359,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveFlowRun(run) {
             db.prepare(
                 `INSERT INTO flow_runs
-                   (id, task_id, owner_type, owner_id, title, template_id, stages, current_stage, status, reason, gear,
+                   (id, owner_type, owner_id, title, template_id, stages, current_stage, status, reason, gear,
                     doc, acceptance, history, room_id, bots, round, created_at, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(id) DO UPDATE SET
                    title=excluded.title, stages=excluded.stages, current_stage=excluded.current_stage,
                    status=excluded.status, reason=excluded.reason, gear=excluded.gear,
@@ -2375,7 +2370,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                    round=excluded.round, updated_at=excluded.updated_at`,
             ).run(
                 run.id,
-                run.taskId,
                 run.ownerType,
                 run.ownerId,
                 run.title,
@@ -3300,7 +3294,6 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
     }
     return {
         id: String(row['id']),
-        taskId: String(row['task_id']),
         title: String(row['title']),
         templateId: String(row['template_id']),
         stages: parseStages(flowJson(row['stages'])),
@@ -3308,7 +3301,7 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
         status: String(row['status']) as FlowRun['status'],
         reason: typeof row['reason'] === 'string' ? (row['reason'] as FlowRun['reason']) : null,
         ownerType: row['owner_type'] === 'project' ? 'project' : 'task',
-        ownerId: String(row['owner_id'] ?? row['task_id'] ?? ''),
+        ownerId: String(row['owner_id'] ?? ''),
         gear: row['gear'] === 'manual' ? 'manual' : 'auto',
         doc: String(row['doc'] ?? ''),
         acceptance: parseAcceptance(flowJson(row['acceptance'])),
