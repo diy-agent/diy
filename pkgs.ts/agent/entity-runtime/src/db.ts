@@ -172,6 +172,30 @@ export interface EntityRecord {
     createdAt: number;
 }
 
+/**
+ * 任务状态：**只有两态**，就是 GitHub issue 的 open / closed
+ * （用户 2026-11-28：closed 的从项目树藏起来）。
+ *
+ * 以前是三态 todo / doing / done，后来降成两态但只靠 UI 侧归一（`LEGACY_STATUS`）。
+ * 2026-12-06 收口：**写入这一层就只认这两个词**。理由很实在 —— 「归一」放在读取侧，
+ * 意味着库里可以有任意脏值而不报错，只是显示时被折一下；脏值一旦写进去就再也
+ * 分不清「这是 todo 折过来的 open」还是「某个脚本手写的乱码」。
+ *
+ * 与 `unit` 的三种状态（open / doing / done）别混：那是需求账本自己的词，
+ * 任务状态里的人手填结论没有「进行中」（真在跑没在跑看会话）。
+ */
+export const TASK_STATUSES = ['open', 'closed'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+const TASK_STATUS_SET = new Set<string>(TASK_STATUSES);
+
+/** 历史三态 → 两态。只给迁移与老库搬家（`rooms.data`）用，写入路径不再认这些词 */
+export const LEGACY_TASK_STATUS: Readonly<Record<string, TaskStatus>> = {
+    todo: 'open',
+    doing: 'open',
+    done: 'closed',
+};
+
 /** 任务域记录（`tasks` 一行）—— 真源。`Room` 只是它的线上投影（给旧 UI 用） */
 export interface TaskRecord {
     id: string;
@@ -182,8 +206,15 @@ export interface TaskRecord {
     summary: string;
     /** 正文（方案 / 边界 / 验收口径） */
     body: string;
-    /** 所属项目：**只是字段**，不产生目录层级，也不做外键（项目删了任务会成为「孤儿」） */
-    projectId: string | null;
+    /**
+     * 所属项目。**必填**（2026-12-02 起）：没有项目就不成一个任务。
+     *
+     * 以前这里是 `string | null`，类型允许「没有归属」，于是一路 `?? null` 落库，
+     * 侧栏只能拿「未归属」分组兜底显示。现在三处一起收紧：建表 NOT NULL + 外键、
+     * `writeTask` 先校验、迁移 039 把存量归到收容项目。类型跟着收，是为了让
+     * 「没归属」这种状态**根本写不出来**，而不是写在注释里靠人记。
+     */
+    projectId: string;
     /** 工具 cwd；与项目解耦，可指向任意 worktree */
     workspace: string | null;
     status: string;
@@ -372,8 +403,10 @@ export interface Store {
      * 全部领域 bot（`bots` 表）。
      *
      * 与 `listBotProfiles` 是两层：profile 是**出生模板**（一类房间共用一份），
-     * bot 是**领域实例**（一个 task/project 一个）。表不存在（老库还没跑 028）时返回空数组 ——
-     * 调用方据此退回「按类型取模板」的旧口径。
+     * bot 是**领域实例**（一个 task/project 一个）。
+     *
+     * 以前这里写着「表不存在（老库还没跑 028）→ 空数组」。028 是启动迁移的一部分，
+     * 走到这个调用时表一定在 —— 那个分支永远不可达，留着只会让人以为「还有没跑 028 的库」。
      */
     listBots(): BotRow[];
     /**
@@ -381,6 +414,9 @@ export interface Store {
      *
      * 建房时调它 —— 否则新任务的成员只能退回「按类型取模板」的旧口径，
      * 于是同一台机器上老房间用实例 id、新房间用 profile id，两种语义并存。
+     *
+     * 返回 `undefined` 只有一个原因：**这个类型还没有出生模板**（`bot_profiles` 里没行）。
+     * 那是真业务情况（调用方要先建角色），不是「老库没跑迁移」。
      */
     ensureBot(domainType: string, domainId: string): string | undefined;
 
@@ -752,6 +788,18 @@ function dataText(room: Room, key: string): string {
     return typeof value === 'string' ? value : '';
 }
 
+/**
+ * Room.data → projectId。空串 / 缺失 / 非字符串一律是**错误**，不是「没有归属」——
+ * 2026-12-02 起任务必须有项目，这一层就该拦住。
+ */
+function projectIdOf(room: Room): string {
+    const value = dataText(room, 'projectId');
+    if (value === '') {
+        throw new Error(`房间「${room.id}」是任务但没有 data.projectId：任务必须有归属（见 039-task-project-required）`);
+    }
+    return value;
+}
+
 function roomToTask(room: Room): TaskInput {
     const closedAt = room.data['closedAt'];
     const pinnedAt = room.data['pinnedAt'];
@@ -760,7 +808,9 @@ function roomToTask(room: Room): TaskInput {
         title: dataText(room, 'title'),
         summary: dataText(room, 'desc'),
         body: dataText(room, 'body'),
-        projectId: dataText(room, 'projectId') || null,
+        // 缺 projectId 在这里就报：这一层知道是哪个 room，报错能指名；
+        // 传个 null 下去只会在 writeTask 里抛一句「任务『』没有所属项目」，看不出是谁。
+        projectId: projectIdOf(room),
         workspace: dataText(room, 'dir') || null,
         status: dataText(room, 'status') || 'open',
         closedAt: typeof closedAt === 'number' ? closedAt : null,
@@ -778,8 +828,11 @@ function roomToProject(room: Room): ProjectInput {
 }
 
 function taskToRoom(task: TaskRecord, members: RoomMember[], taskDir?: string): Room {
-    const data: Record<string, unknown> = { status: task.status, number: task.number };
-    if (task.projectId !== null) data['projectId'] = task.projectId;
+    const data: Record<string, unknown> = {
+        status: task.status,
+        number: task.number,
+        projectId: task.projectId,
+    };
     if (task.workspace !== null) data['dir'] = task.workspace;
     if (task.closedAt !== null) data['closedAt'] = task.closedAt;
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
@@ -1159,7 +1212,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             body TEXT NOT NULL DEFAULT '',
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
             workspace TEXT,
-            status TEXT NOT NULL DEFAULT 'open',
+            -- 只有两态（2026-12-06）：CHECK 与写入校验一起，让脏值根本落不了库
+            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
             closed_at INTEGER,
             pinned_at INTEGER,
             created_at INTEGER NOT NULL,
@@ -1274,16 +1328,15 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /**
-     * `bots` 表全部实例（一个领域对象一个）。表不存在（老库还没跑 028）→ 空。
+     * `bots` 表全部实例（一个领域对象一个）。
      *
      * 抽成局部函数是因为两个读路径都要它：`listBots()` 对外，`readMembers()` 要给成员
      * 回填 `profileId`（实例 id 本身不带人名 / 模型，UI 靠 profileId 反查）。
+     *
+     * 不再查 `sqlite_master` 确认表在不在（2026-12-06）：本函数只被返回的 store 方法调用，
+     * 而 store 是「迁移跑完才交出去」的 —— 那个分支不可达。
      */
     const readBots = (): BotRow[] => {
-        const exists = db
-            .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
-            .get() as { n: number };
-        if (exists.n === 0) return [];
         const rows = db
             .prepare(
                 'SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC',
@@ -1416,14 +1469,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         title: String(row['title']),
         summary: String(row['summary']),
         body: String(row['body']),
-        projectId: row['project_id'] === null ? null : String(row['project_id']),
+        projectId: String(row['project_id']),
         workspace: row['workspace'] === null ? null : String(row['workspace']),
         status: String(row['status']),
         closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
-        // 老库 / 刚迁移过的那一瞬可能没有这一列：`SELECT *` 里就没这个键
+        // `pinned_at` 可空（NULL = 没置顶），不是老库兜底：023 之后这一列一直在
         pinnedAt: typeof row['pinned_at'] === 'number' ? (row['pinned_at'] as number) : null,
         createdAt: Number(row['created_at']),
-        updatedAt: Number(row['updated_at'] ?? 0),
+        updatedAt: Number(row['updated_at']),
     });
 
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
@@ -1608,12 +1661,20 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
         // 校验放在这条写入路径上，而不是 RPC —— 老库搬家 / 迁移回填 / seed / 测试脚本
         // 全都走 writeTask；只放在 rooms.create 里就是只挡了 UI 那一条，其余照样能造出孤儿。
-        const projectId = task.projectId ?? '';
-        if (projectId === '') {
+        // 类型上 projectId 已经不是可空，但**运行时**还有别的入口：老调用方传 undefined、
+        // JSON 里少这个键、JS 调用点绕过类型检查。所以照样判 —— 这里判的是「值对不对」，
+        // 不是「类型对不对」；少了它就会变成 `bind undefined` 那种看不出因果的底层错。
+        const projectId = task.projectId;
+        if (typeof projectId !== 'string' || projectId === '') {
             throw new Error(`任务「${task.title}」没有所属项目：projectId 必填（侧栏按它分组，缺了等于隐身）`);
         }
         if (db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(projectId) === undefined) {
             throw new Error(`任务「${task.title}」的 projectId「${projectId}」不存在：不能挂在已删或不存在的项目下`);
+        }
+        const status = task.status;
+        if (!TASK_STATUS_SET.has(status)) {
+            // 只认 open / closed：归一留给**迁移**（LEGACY_TASK_STATUS），不留给写入
+            throw new Error(`任务「${task.title}」的 status「${status}」不是合法值（只认 ${TASK_STATUSES.join(' / ')}）`);
         }
         const previous = readTask(task.id);
         const createdAt = previous?.createdAt ?? task.createdAt ?? Date.now();
@@ -1622,6 +1683,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const draft: TaskRecord = {
             ...task,
             projectId,
+            status,
             number,
             createdAt,
             // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
@@ -1679,6 +1741,23 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /**
+     * 老库搬家：`rooms.data.status` → 两态。
+     *
+     * 这一趟是**归一唯一的地方**（写入路径只认两态，见 `writeTask`）：历史三态按
+     * `LEGACY_TASK_STATUS` 折，空值当 open —— 这两种都是「有明确答案的转换」。
+     * 折不动的是真脏值（手改库 / 别的脚本写进来的），落 open 但**念出来**：
+     * 静默把一个不认识的词变成 open，等于把数据问题做成常态。
+     */
+    const normalizeLegacyStatus = (id: string, raw: string, name: string): TaskStatus => {
+        if (raw === '') return 'open';
+        const mapped = LEGACY_TASK_STATUS[raw];
+        if (mapped !== undefined) return mapped;
+        if (TASK_STATUS_SET.has(raw)) return raw as TaskStatus;
+        console.error(`[migrate] 任务 ${id}「${name}」的 status「${raw}」不是合法值 → open`);
+        return 'open';
+    };
+
+    /**
      * 收容项目（`proj:unsorted`）：只在老数据没有归属时临时落脚，不是日常兑底。
      * 常量定义在 @diy-agent/migration —— 迁移 039 也用同一个 id，两处不能各拼一份。
      */
@@ -1730,7 +1809,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const createdAt = Number(row['created_at']) || Date.now();
             const data = dataOf(row);
             const text = (key: string): string => (typeof data[key] === 'string' ? (data[key] as string) : '');
-            const legacyStatus: Record<string, string> = { todo: 'open', doing: 'open', done: 'closed' };
             const rawStatus = text('status').trim().toLowerCase();
 
             if (type === 'task') {
@@ -1752,7 +1830,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     body: text('body'),
                     projectId: alive ? declared : ensureRehouseProject(),
                     workspace: text('dir') || null,
-                    status: legacyStatus[rawStatus] ?? (rawStatus === '' ? 'open' : rawStatus),
+                    // 老库的 data.status 可能是三态 / 脏值：搬家的这一趟负责归一，
+                    // 归不了就落 open 并**念出来**（写入路径已经只认两态，脏值进不去）
+                    status: normalizeLegacyStatus(id, rawStatus, String(row['name'])),
                     closedAt: typeof data['closedAt'] === 'number' ? data['closedAt'] : null,
                     pinnedAt: typeof data['pinnedAt'] === 'number' ? data['pinnedAt'] : null,
                     createdAt,
@@ -2061,10 +2141,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             return rows.map(toRole);
         },
         ensureBot(domainType: string, domainId: string): string | undefined {
-            const exists = db
-                .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
-                .get() as { n: number };
-            if (exists.n === 0) return undefined; // 老库还没跑 028
             const found = db
                 .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? LIMIT 1')
                 .get(domainType, domainId) as { id: string } | undefined;

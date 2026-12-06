@@ -508,12 +508,14 @@ describe('RoomActor', () => {
 
     it('改 data：浅合并并落库（重启后任务状态 / 描述还在）', () => {
         const h = makeRoom({ spec: taskSpec() });
-        h.room.update({ data: { status: 'doing', desc: '做到能跑' } });
+        // 2026-12-06 起 status 只认 open / closed（三态的 doing 会被 writeTask 拒掉），
+        // 这条用例本来测的是「data 浅合并 + 落库」，换个合法值即可，语义不变。
+        h.room.update({ data: { status: 'closed', desc: '做到能跑' } });
 
-        expect(h.room.spec.data).toMatchObject({ status: 'doing', desc: '做到能跑' });
+        expect(h.room.spec.data).toMatchObject({ status: 'closed', desc: '做到能跑' });
         // 重启：status / desc 已经是 tasks 的列，拼回 Room 时同名同义
         const again = h.rebuild();
-        expect(again.room.spec.data).toMatchObject({ status: 'doing', desc: '做到能跑' });
+        expect(again.room.spec.data).toMatchObject({ status: 'closed', desc: '做到能跑' });
     });
 
     it('改 data：null = 删掉这个键（列有缺省值，重载后回到 open）', () => {

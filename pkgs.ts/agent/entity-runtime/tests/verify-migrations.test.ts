@@ -115,6 +115,21 @@ describe('迁移后自检（verify-migrations）', () => {
         expect(() => openTestStore(file)).toThrowError(/自检未通过/);
     });
 
+    it('自检自己查不了 = error，而不是静默通过（表被误删 / SQL 写错）', () => {
+        // 2026-12-06：count() 以前 catch 掉返回 0，把「查不了」报成「没问题」。
+        // 这里把一条 check 要读的表删掉，模拟「SQL 跑不动」—— 必须变成一条 error。
+        const store = openTestStore(file);
+        try {
+            store.db.exec('DROP TABLE room_entries');
+            const findings = verifyDatabase(runtimeOf(store));
+            const broken = findings.find((item) => item.check === 'orphan-room-entries');
+            expect(broken?.level).toBe('error');
+            expect(broken?.detail).toMatch(/自检查询失败/);
+        } finally {
+            store.db.close();
+        }
+    });
+
     it('版本表缺一条 = error（迁移器没跑完）', () => {
         const store = openTestStore(file);
         try {

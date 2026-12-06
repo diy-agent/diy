@@ -56,7 +56,7 @@ describe('写入路径：没有有效归属就不落库', () => {
         const store = openTestStore(':memory:');
         expect(() =>
             store.saveRoom({ id: 'task-x', type: 'task', data: { title: 'x', status: 'open' }, members: [] }),
-        ).toThrow(/没有所属项目/);
+        ).toThrow(/没有 data\.projectId/);
         expect(() =>
             store.saveRoom({
                 id: 'task-x',
@@ -164,5 +164,70 @@ describe('收容项目是唯一入口', () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t1', TEST_PROJECT_ID));
         expect(store.taskOf('t1')?.projectId).toBe(TEST_PROJECT_ID);
+    });
+});
+
+describe('任务状态只有两态（2026-12-06）', () => {
+    it('写入只认 open / closed：todo / doing / done 与脏值都被拒', () => {
+        const store = openTestStore(':memory:');
+        for (const status of ['todo', 'doing', 'done', '', 'OPEN']) {
+            expect(() => store.saveTask({ ...taskInput('t1', TEST_PROJECT_ID), status })).toThrow(/不是合法值/);
+        }
+        expect(store.listTasks()).toHaveLength(0);
+    });
+
+    it('表上有 CHECK：绕过 writeTask 直连 SQL 也写不进脏值', () => {
+        const store = openTestStore(':memory:');
+        store.db
+            .prepare("INSERT INTO entities (id, type, created_at) VALUES ('t-sql', 'task', 0)")
+            .run();
+        expect(() =>
+            store.db
+                .prepare(
+                    'INSERT INTO tasks (id, number, title, project_id, status, created_at) VALUES (?,?,?,?,?,?)',
+                )
+                .run('t-sql', 99, 'sql', TEST_PROJECT_ID, 'doing', 0),
+        ).toThrow();
+    });
+
+    it('老库里的三态由迁移 040 归一，认不出的落 open', () => {
+        const file = join(dir, `status-${String(Date.now())}.db`);
+        const legacy = new DatabaseSync(file);
+        legacy.exec(`
+            CREATE TABLE entities (id TEXT PRIMARY KEY, type TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE projects (
+                id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, workspace TEXT, created_at INTEGER NOT NULL
+            );
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+                number INTEGER NOT NULL UNIQUE, title TEXT NOT NULL,
+                summary TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+                project_id TEXT NOT NULL, workspace TEXT,
+                status TEXT NOT NULL DEFAULT 'open', closed_at INTEGER, pinned_at INTEGER,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO entities VALUES ('proj:x','project',1), ('t1','task',2), ('t2','task',3), ('t3','task',4);
+            INSERT INTO projects VALUES ('proj:x','x',NULL,1);
+            INSERT INTO tasks (id, number, title, project_id, status, created_at)
+                VALUES ('t1',1,'todo 态','proj:x','todo',2),
+                       ('t2',2,'done 态','proj:x','done',3),
+                       ('t3',3,'脏值','proj:x','wip',4);
+        `);
+        legacy.close();
+
+        const store = openStore(file);
+        try {
+            const byId = new Map(store.listTasks().map((task) => [task.id, task.status]));
+            expect(byId.get('t1')).toBe('open'); // todo → open
+            expect(byId.get('t2')).toBe('closed'); // done → closed
+            expect(byId.get('t3')).toBe('open'); // 认不出 → open（并打日志）
+            // 约束也落到老库上了
+            expect(() =>
+                store.db.prepare("UPDATE tasks SET status = 'doing' WHERE id = 't1'").run(),
+            ).toThrow();
+        } finally {
+            store.db.close();
+        }
     });
 });

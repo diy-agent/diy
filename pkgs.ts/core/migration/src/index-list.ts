@@ -42,6 +42,7 @@ import { migration as m36 } from './036-artifact-title.js';
 import { migration as m37 } from './037-unit-number.js';
 import { migration as m38 } from './038-unit-id-to-number.js';
 import { migration as m39 } from './039-task-project-required.js';
+import { migration as m40 } from './040-task-status-two-states.js';
 import type { Migration } from './types.js';
 
 /**
@@ -91,6 +92,7 @@ export const migrations: readonly Migration[] = [
     m37,
     m38,
     m39,
+    m40,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

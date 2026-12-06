@@ -1,12 +1,15 @@
-// 任务状态两态（open / closed）的判据：老数据归一、树里该不该出现、已关闭表怎么排。
+// 任务状态两态（open / closed）的判据：树里该不该出现、已关闭表怎么排。
 //
 // 这几个函数是侧栏两处的**同一份真相**（项目树只留 open 的、导航底部「历史任务」按关闭时间倒序），
-// 所以在这里锁行为 —— 三态时代留下的 todo / doing / done 必须在读的时候就归位，
-// 否则用户升级后会发现「以前标过的 done 又回到树里了」。
+// 所以在这里锁行为。
+//
+// **读取侧不再归一**（2026-12-06）：以前这里把 todo/doing/done 折成两态，等于让库里
+// 可以有任意脏值而永远不报错。归一现在在迁移 040（存量）+ `writeTask`（写入只认两态）+
+// 表上的 CHECK。所以这里的用例改成「非法值 = 库/协议坏了：按 open 显示，但有声音」。
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { StatusGlyph } from '../src/components/RoomName';
 import {
@@ -48,11 +51,17 @@ describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () 
     });
 });
 
-describe('taskStatusOf —— 老的三态读的时候归一', () => {
-    it('todo / doing 都是 open，done 是 closed', () => {
-        expect(taskStatusOf(room('a', 'task', { status: 'todo' }))).toBe('open');
-        expect(taskStatusOf(room('b', 'task', { status: 'doing' }))).toBe('open');
-        expect(taskStatusOf(room('c', 'task', { status: 'done' }))).toBe('closed');
+describe('taskStatusOf —— 只认两态，非法值不再静默归一', () => {
+    it('历史三态不再在读取侧折：那不是「已归一」，是库该修（迁移 040）', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            // 三态之一是 done —— 以前会读成 closed，现在按 open 并报警：
+            // 让「库里还有 todo/done」这件事暴露出来，而不是被读取层悄悄抹平。
+            expect(taskStatusOf(room('c', 'task', { status: 'done' }))).toBe('open');
+            expect(warn).toHaveBeenCalled();
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     it('新值原样返回；没有 status / 乱填的都当 open', () => {
@@ -83,7 +92,11 @@ describe('closedAtOf', () => {
 describe('visibleInTree —— closed 的任务不進项目树', () => {
     it('关闭的任务藏起来；open 的、以及非任务类型照旧显示', () => {
         expect(visibleInTree(room('a', 'task', { status: 'open' }))).toBe(true);
-        expect(visibleInTree(room('b', 'task', { status: 'done' }))).toBe(false);
+        // `done` 现在是非法值（读取侧不再归一）：按 open 显示并报警，
+        // 所以它留在树上 —— 真正的 closed 才藏。这条用例锁的是「藏的判据是 closed」。
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        expect(visibleInTree(room('b', 'task', { status: 'done' }))).toBe(true);
+        expect(visibleInTree(room('b2', 'task', { status: 'closed' }))).toBe(false);
         expect(visibleInTree(room('c', 'project'))).toBe(true);
         expect(visibleInTree(room('d', 'stock'))).toBe(true);
     });
@@ -91,8 +104,10 @@ describe('visibleInTree —— closed 的任务不進项目树', () => {
 
 describe('closedTasksOf', () => {
     it('只收已关闭的任务，按关闭时刻倒序，没有 closedAt 的老数据垫底', () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const rooms = [
-            room('old', 'task', { status: 'done' }),
+            // 没有 closedAt 的已关闭老行：垫底（表里时刻那栏显示「—」）
+            room('old', 'task', { status: 'closed' }),
             room('k1', 'task', { status: 'closed', closedAt: 1000 }),
             room('k2', 'task', { status: 'closed', closedAt: 3000 }),
             room('open1', 'task', { status: 'open' }),
