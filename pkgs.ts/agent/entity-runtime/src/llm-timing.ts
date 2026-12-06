@@ -91,13 +91,23 @@ export function wrapFetchWithTiming(fetchImpl: typeof globalThis.fetch, sink: Ti
 
         const headersMs = Date.now() - at;
         const body = res.body;
+        /**
+         * 上游已经用 HTTP 状态拒了这一请求（4xx/5xx）⇒ 不管流读得多完整，结局都是 **error**。
+         *
+         * 旧实现只看「流读完没有」，于是一个 400（“request body did not arrive in time” 之类）
+         * 被记成 `outcome: 'ok'` —— 按日志算失败率会漏掉它们（实测 2026-12-06 一天 7 次全隐形）。
+         * 观测量本身不准，后面所有「卡不卡」的结论就都不作数。
+         */
+        const statusFailed = res.status >= 400;
+        const outcomeOf = (natural: LlmTiming['outcome']): LlmTiming['outcome'] =>
+            statusFailed && natural === 'ok' ? 'error' : natural;
         if (body === null) {
             safeSink(sink, {
                 at,
                 headersMs,
                 totalMs: Date.now() - at,
                 bytes: 0,
-                outcome: 'ok',
+                outcome: outcomeOf('ok'),
                 status: res.status,
                 url,
             });
@@ -109,7 +119,7 @@ export function wrapFetchWithTiming(fetchImpl: typeof globalThis.fetch, sink: Ti
         /** 开头一截（UTF-8 解码，跨块拼；到上限就停） */
         let head = '';
         const decoder = new TextDecoder();
-        const finish = (outcome: LlmTiming['outcome'], code?: string): void => {
+        const finish = (natural: LlmTiming['outcome'], code?: string): void => {
             if (settled) return;
             settled = true;
             safeSink(sink, {
@@ -118,11 +128,12 @@ export function wrapFetchWithTiming(fetchImpl: typeof globalThis.fetch, sink: Ti
                 ...(firstChunkAt === undefined ? {} : { firstChunkMs: firstChunkAt - at }),
                 totalMs: Date.now() - at,
                 bytes,
-                outcome,
+                outcome: outcomeOf(natural),
                 status: res.status,
                 url,
                 ...(head === '' ? {} : { head }),
-                ...(code === undefined ? {} : { code }),
+                // 4xx/5xx 就算流正常读完也要带一个可归因的 code，否则统计里只能看到「有个错」
+                ...(code === undefined && !statusFailed ? {} : { code: code ?? `HTTP_${String(res.status)}` }),
             });
         };
 
