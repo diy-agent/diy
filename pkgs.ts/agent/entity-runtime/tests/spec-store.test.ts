@@ -12,7 +12,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
+    isSpecId,
     latestVersion,
+    listSpecDirs,
     listVersions,
     publishSpecVersion,
     readSpecVersion,
@@ -209,8 +211,8 @@ describe('读回与发布（u166）', () => {
     });
 
     it('读不到时返回 undefined，并把原因说清楚（不抛）', () => {
-        expect(readSpecVersion(home, '没有', 1)).toBeUndefined();
-        const detailed = readSpecVersionDetailed(home, '没有', 1);
+        expect(readSpecVersion(home, 'no-such-spec', 1)).toBeUndefined();
+        const detailed = readSpecVersionDetailed(home, 'no-such-spec', 1);
         expect(detailed.file).toBeUndefined();
         expect(detailed.reason).toContain('没有这个文件');
     });
@@ -254,5 +256,60 @@ describe('读回与发布（u166）', () => {
         expect(readSpecVersion(home, 's', latest)!.stages.map((x) => x.id)).toEqual(['only']);
         // 旧版没被动过（对比差异的基础）
         expect(readSpecVersion(home, 's', 1)!.stages.map((x) => x.id)).toEqual(['dev', 'end']);
+    });
+});
+
+// ── review 时发现的三个漏洞（2026-12-06，u170）─────────────────────────────
+//
+// 都来自「specId 是外部输入、路径是拼出来的、发布是并发的」这三件事叠在一起。
+// 每一条都实测过能触发，不是假想。
+describe('安全与健壮性（review 发现）', () => {
+    it('★ specId 不能穿越出数据根（实测过能写出界，不是理论风险）', () => {
+        // 反例：join(home, 'flow/specs', '../../x') → 落到数据根外面
+        for (const evil of ['../../tmp/evil', '..', '../x', 'a/../../b']) {
+            expect(isSpecId(evil)).toBe(false);
+            expect(() => specVersionDir(home, evil, 1)).toThrow(/specId 不合法/);
+            expect(() => publishSpecVersion(home, evil, SPEC)).toThrow(/specId 不合法/);
+        }
+    });
+
+    it('危险字符一个都不放过，但正常名字（含中文）要能用', () => {
+        for (const bad of ['/etc/passwd', 'a b', 'a.b', 'a\\b', '', '-a', 'x'.repeat(65)]) {
+            expect(isSpecId(bad)).toBe(false);
+        }
+        for (const good of ['dev-review', 'push-test', '我的流程', 'a1', 'A_b-9']) {
+            expect(isSpecId(good)).toBe(true);
+        }
+    });
+
+    it('磁盘上有非法目录名时，列表跳过它而不是整体崩掉', () => {
+        // 手工建的目录 / .DS_Store 之类 —— 不跳过的话调用方拿 id 去 specDir 会抛，
+        // 一个脏目录名能弄死一屏定义
+        mkdirSync(join(specsRoot(home), 'My Spec'), { recursive: true });
+        mkdirSync(join(specsRoot(home), '.DS_Store'), { recursive: true });
+        writeSpecVersion(home, 'good-one', 1, SPEC);
+        expect(listSpecDirs(home)).toEqual(['good-one']);
+    });
+
+    it('读路径对非法 specId 不抛（返回「读不到」，让 specOf 的回落链接住）', () => {
+        expect(listVersions(home, '../../x')).toEqual([]);
+        expect(readSpecVersion(home, '../../x', 1)).toBeUndefined();
+        expect(latestVersion(home, '../../x')).toBe(0);
+    });
+
+    it('★ 写内容失败 → 回滚刚建的目录，不留下「空版本占坑」', () => {
+        // 让 spec.yaml 无法写入：先占位一个同名目录（writeSpecVersion 会 EEXIST 早退）
+        // 这里要测的是**写入过程中**失败，用「assets 里给一个非法路径」来制造
+        expect(() =>
+            writeSpecVersion(home, 'boom', 1, {
+                ...SPEC,
+                assets: { 'ok.txt': 'a', 'bad\u0000name': 'b' }, // NUL 字节在文件名里必然失败
+            }),
+        ).toThrow();
+        // 关键：目录被收掉了，这个版本号没被占住
+        expect(existsSync(specVersionDir(home, 'boom', 1))).toBe(false);
+        expect(listVersions(home, 'boom')).toEqual([]);
+        // 于是可以正常发布 1
+        expect(publishSpecVersion(home, 'boom', SPEC)).toBe(1);
     });
 });

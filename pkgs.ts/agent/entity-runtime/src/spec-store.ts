@@ -27,8 +27,8 @@
 // 与 `flow_specs` 表的关系（过渡期）：表里那份仍然是运行的快照来源，但**真源改成目录**。
 // 这一步（u165）只做「模版 → 目录」的初始化；读回目录、写新版本是 u166 的事。
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
 
@@ -43,14 +43,51 @@ export interface SpecFile {
     readonly assets?: Readonly<Record<string, string>>;
 }
 
+/**
+ * specId 的合法形状：小写字母 / 数字 / `-` / `_`，1~64 字。
+ *
+ * **这是一道安全边界，不是命名洁癖**（2026-12-06 review 实测踩到）：
+ * specId 来自 RPC 入参（`z.string().min(1)`，无格式约束）和磁盘目录名，
+ * 直接 `join()` 会让 `../../x` 逃出数据根。实测 `publishSpecVersion(home, '../../tmp/evil', ...)`
+ * 算出的路径是 `<home>/../../tmp/evil/1` —— 已经在数据根外面了，只是那次撞上 /tmp 权限没写成。
+ * 换成 `../../.diy2/diy2.db` 之类的名字，就是**覆盖真实文件**。
+ *
+ * 内置模版的 id（dev-review / dev-review-pr）正好符合这个形状。
+ */
+/*
+ * 允许中文：specId 会变成目录名，而人很可能想叫「我的流程」。
+ * 但**只允许中文 + 字母数字 + `-` `_`**，且显式排除路径分隔符与点号 ——
+ * 中文本身在文件系统上完全没问题，危险的是 `/` `\` `.`（尤其 `..`）。
+ */
+const SPEC_ID_RE = /^[\p{Script=Han}a-zA-Z0-9][\p{Script=Han}a-zA-Z0-9_-]{0,63}$/u;
+
+export function isSpecId(value: string): boolean {
+    return SPEC_ID_RE.test(value);
+}
+
+/** 不合法就抛。写路径前的最后一道门 —— 让「算路径」本身不可能算出界外的位置 */
+export function assertSpecId(value: string): string {
+    if (!isSpecId(value)) {
+        throw new Error(
+            `specId 不合法：${JSON.stringify(value)}（只允许小写字母 / 数字 / - / _，1~64 字）`,
+        );
+    }
+    return value;
+}
+
 /** spec 根：`<home>/flow/specs` */
 export function specsRoot(home: string): string {
     return join(home, 'flow', 'specs');
 }
 
-/** 某个 spec 的目录（不含版本） */
+/**
+ * 某个 spec 的目录（不含版本）。
+ *
+ * ⚠️ 会校验 specId —— 所有拼接路径的入口都从这里走，所以校验点只需要一处。
+ * 读路径也校验：不合法就当「没有这个 spec」（而不是让 `join` 算出一个界外路径去探测）。
+ */
 export function specDir(home: string, specId: string): string {
-    return join(specsRoot(home), specId);
+    return join(specsRoot(home), assertSpecId(specId));
 }
 
 /** 某个 spec 某一版的目录 */
@@ -82,6 +119,8 @@ export function renderSpecYaml(spec: SpecFile): string {
 
 /** 现有版本号（目录名是数字的那些），升序 */
 export function listVersions(home: string, specId: string): number[] {
+    // 非法 id 当作「没有任何版本」（原因同 readSpecVersionDetailed）
+    if (!isSpecId(specId)) return [];
     const dir = specDir(home, specId);
     if (!existsSync(dir)) return [];
     const versions: number[] = [];
@@ -118,14 +157,44 @@ export function writeSpecVersion(
     spec: SpecFile,
 ): boolean {
     const dir = specVersionDir(home, specId, version);
-    if (existsSync(dir)) return false;
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'spec.yaml'), renderSpecYaml(spec), 'utf8');
-    // 附属资源：一份 spec 可能带提示词模板 / 脚本，写在同目录下（用户：「每个工作流是一个完整的目录」）
-    for (const [relPath, content] of Object.entries(spec.assets ?? {})) {
-        const target = join(dir, relPath);
-        mkdirSync(join(target, '..'), { recursive: true });
-        writeFileSync(target, content, 'utf8');
+    /*
+     * 用「不带 recursive 的 mkdir」当**原子占位**，而不是 `existsSync` 再 `mkdir`。
+     *
+     * 原来那套是 check-then-act：两个并发发布算出同一个版本号时，两边都能通过
+     * `existsSync` 检查，然后后写的那个把先写的静默覆盖掉 —— 而「不覆盖历史」
+     * 正是这套目录结构存在的理由。
+     *
+     * `mkdir`（不带 recursive）在目录已存在时抛 EEXIST，这一步由文件系统保证原子性。
+     * 父目录要先建好（recursive 建父级），所以分两步。
+     */
+    try {
+        mkdirSync(specDir(home, specId), { recursive: true });
+        mkdirSync(dir); // 原子占位：已存在 → EEXIST
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw error;
+    }
+    /*
+     * 写内容这一步失败就把刚建的目录收掉。
+     *
+     * 不收的后果很具体：留下一个**空的版本目录**，而 `latestVersion` 只数目录名 ——
+     * 于是这个版本号被永久占用，之后每次发布都「+1 跳过去」，并且 `readSpecVersion`
+     * 对它永远返回 undefined（目录在、文件不在）。用户看到的是「发布成功了但我改的东西没生效」。
+     *
+     * 用一个 try 包住全部写入（含附属资源）：任何一步失败都算这一版没成，整体回滚。
+     */
+    try {
+        writeFileSync(join(dir, 'spec.yaml'), renderSpecYaml(spec), 'utf8');
+        // 附属资源：一份 spec 可能带提示词模板 / 脚本，写在同目录下
+        //（用户：「每个工作流是一个完整的目录」）
+        for (const [relPath, content] of Object.entries(spec.assets ?? {})) {
+            const target = join(dir, relPath);
+            mkdirSync(dirname(target), { recursive: true });
+            writeFileSync(target, content, 'utf8');
+        }
+    } catch (error) {
+        rmSync(dir, { recursive: true, force: true });
+        throw error;
     }
     return true;
 }
@@ -181,6 +250,9 @@ export function readSpecVersionDetailed(
     specId: string,
     version: number,
 ): { file: SpecFile | undefined; reason?: string } {
+    // 非法 specId 走「读不到」而不是抛：调用方（specOf）有回落链（库 → 内置模版），
+    // 让一次手滑的入参把起 run 的路炸掉不值得。
+    if (!isSpecId(specId)) return { file: undefined, reason: `specId 不合法：${specId}` };
     const file = join(specVersionDir(home, specId, version), 'spec.yaml');
     if (!existsSync(file)) return { file: undefined, reason: `没有这个文件：${file}` };
     let raw: unknown;
@@ -216,6 +288,10 @@ export function listSpecDirs(home: string): string[] {
     if (!existsSync(root)) return [];
     const ids: string[] = [];
     for (const entry of readdirSync(root)) {
+        // 跳过不合法的目录名（手工建的 `My Spec`、编辑器留下的 `.DS_Store` 之类）。
+        // 不跳过的后果不是「少一个 spec」，而是**整个列表崩掉**：调用方拿到 id 就会
+        // 去 `specDir()` 算路径，而那里对非法 id 是抛错。一个脏目录名能弄死一屏定义。
+        if (!isSpecId(entry)) continue;
         try {
             if (statSync(join(root, entry)).isDirectory()) ids.push(entry);
         } catch {
