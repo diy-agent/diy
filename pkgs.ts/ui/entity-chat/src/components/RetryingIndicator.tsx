@@ -25,7 +25,7 @@
 import { RotateCw } from 'lucide-react';
 import * as React from 'react';
 
-import { retryCountdownText, retryRemainMsOf, type TurnRetryState } from '@diy-agent/chat-core';
+import { retryCountdownText, retryLineOf, retryRemainMsOf, type TurnRetryState } from '@diy-agent/chat-core';
 
 import { useNow } from './useNow';
 
@@ -36,14 +36,16 @@ export function RetryingIndicator({ retry }: { retry: TurnRetryState | undefined
     if (retry === undefined) return null;
 
     const remain = retryRemainMsOf(retry, now);
+    // 文案只在 chat-core 拼一处（`retryLineOf`）：悬停的完整句与行内那三段用的是**同一份**，
+    // 不各拼一遍 —— 各拼一遍的下场就是「行内说 上游服务端错误、悬停说 上游限流」那种漂移。
+    const line = retryLineOf(retry, remain);
     const label = `第 ${String(retry.attempt)}/${String(retry.max)} 次重试`;
-    const waitHint = retry.delayMs > 0 ? ` · ${String(Math.round(retry.delayMs / 1000))}s 后重发` : ' · 立刻重发';
 
     return (
         <span
             className="inline-flex min-w-0 items-center gap-1.5 text-xs text-amber-500"
-            // 悬停给完整一句（底行只有一格宽，机器码与总等待放在 title 里）
-            title={`${label} · ${retry.reason}（${retry.code}）${waitHint}`}
+            // 悬停加机器码与总等待（底行只有一格宽，这两样塞不进正文）
+            title={`${line}（${retry.code}）${retry.delayMs > 0 ? ` · 共等 ${String(Math.round(retry.delayMs / 1000))}s` : ''}`}
             aria-live="polite"
             data-retrying={retry.code}
         >

@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { settleFactsOf } from '../src/end-footer';
-import { retryCountdownText, retryRemainMsOf } from '../src/retry';
+import { canManualRetry, retryCountdownText, retryExhaustedText, retryLineOf, retryRemainMsOf } from '../src/retry';
 import { applyEvent, emptyState, fromSnapshot } from '../src/reduce';
 import type { StreamEvent } from '../src/types';
 
@@ -95,6 +95,64 @@ describe('倒计时的算术（界面显示得准不准全看这两个函数）'
         expect(retryCountdownText(2_500)).toBe('3s');
         expect(retryCountdownText(1)).toBe('1s');
         expect(retryCountdownText(0)).toBe('0s');
+    });
+});
+
+describe('失败卡上要不要给「重试」按钮（需求第一句的那半句）', () => {
+    // 需求原话：「无法识别的错误就不要重试了，直接停下报错，**但提供重试按钮供人去点即可**」
+    // 这是两件事：自动重试看 `retryable`，人工重试看「有没有可重发的那句话」。
+
+    it('有可重发的人话 ⇒ 给按钮（与可不可自动重试无关）', () => {
+        expect(canManualRetry('看看这个报错')).toBe(true);
+    });
+
+    it('**不可重试**的错误也照样给**（这条曾经是 bug）**', () => {
+        // 400 / 401 / app-unknown 的 `facts.retryable === false`：
+        // 自动重试确实不该做（重试一百次也不会成功），但人可能有别的判断（刚改了配置、
+        // 刚换了 key、上游真的只是抖了一下）—— 需求要的就是这条路留着。
+        // 判据函数根本不认识 facts，所以「认不出的错误照样有按钮」是结构上成立的，
+        // 不依赖调用方记得别加 retryable 判断。
+        expect(canManualRetry('帮我看下这个 400')).toBe(true);
+    });
+
+    it('没有可重发的原文 ⇒ 不给按钮（点了没反应比没有按钮更糟）', () => {
+        expect(canManualRetry(undefined)).toBe(false);
+        // 只有附件、没有文字的那一轮：重发会把图丢了 —— 宁可不出按钮
+        expect(canManualRetry('   ')).toBe(false);
+    });
+});
+
+describe('「重试中」那一行的排版（界面唯一出处）', () => {
+    function state(overrides: Partial<import('../src/types').TurnRetry> = {}) {
+        return {
+            attempt: 2,
+            max: 5,
+            code: 'gateway/429',
+            reason: '上游限流',
+            delayMs: 4_000,
+            at: 0,
+            ...overrides,
+        };
+    }
+
+    it('三个信息缺一不可：第几次 / 为什么 / 还要等多久', () => {
+        expect(retryLineOf(state(), 4_000)).toBe('第 2/5 次重试 · 上游限流 · 4s 后');
+    });
+
+    it('用**剩余**时间而不是 delayMs（两者刚发起时才相等）', () => {
+        // 同一个 retry，走过 3 秒：同一份事实，显示的等待要跟着走
+        expect(retryLineOf(state(), 1_000)).toBe('第 2/5 次重试 · 上游限流 · 1s 后');
+    });
+
+    it('delayMs=0（超窗那种压完立刻发）说「立刻重发」，不显示「0s 后」', () => {
+        expect(retryLineOf(state({ reason: '上下文超窗（压完重发）', delayMs: 0 }), 0)).toBe(
+            '第 2/5 次重试 · 上下文超窗（压完重发） · 立刻重发',
+        );
+    });
+
+    it('用尽后的话要分清「一次没试」与「试了 N 次」', () => {
+        expect(retryExhaustedText(0)).toBe('没有重试');
+        expect(retryExhaustedText(5)).toBe('已重试 5 次仍未成功');
     });
 });
 

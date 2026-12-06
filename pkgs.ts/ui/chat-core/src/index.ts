@@ -37,7 +37,14 @@ export {
     type TurnSettle,
 } from './end-footer';
 export { sessionCostOf, type SessionCost } from './cost';
-export { retryCountdownText, retryRemainMsOf, retryTextOf } from './retry';
+export {
+    canManualRetry,
+    retryCountdownText,
+    retryExhaustedText,
+    retryLineOf,
+    retryRemainMsOf,
+    retryTextOf,
+} from './retry';
 export {
     buildTimeline,
     type TimelineDelivery,

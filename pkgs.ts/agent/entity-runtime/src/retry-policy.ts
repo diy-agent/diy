@@ -37,10 +37,16 @@ export const BASE_BACKOFF_MS = 2_000;
 /**
  * 单次退避的上限（毫秒）。
  *
- * 5 次按 2s 起翻倍最大才 32s，本用不到；留着是为了「以后调大 MAX_RETRIES」时
- * 不会忽然出现 8 分钟的等待 —— 界面上显示得出来，人也不会干等。
+ * 2026-12-06 评审后改成 32s：原值 30s 把第 5 次从 32s 悄悄截成 30s，
+ * 与用户拍板的「5 次 × 2s 起翻倍，总等待 ≈ 62s」不一致（`backoffMsOf(5)` 返回 30000）。
+ * 改回真正的 32s 之后，5 次的退避就是 2/4/8/16/32 = 62s，与裁定的数字逐个对上 ——
+ * 「封顶」这件事本身留着（防止以后调大 `MAX_RETRIES` 时出现 8 分钟的等待），
+ * 只是不让它去改当前这套预算的实际值。
+ *
+ * 判据：`backoffMsOf(MAX_RETRIES)` 必须等于 `BASE_BACKOFF_MS × 2 ** (MAX_RETRIES - 1)`
+ * （单测 `retry-policy.test.ts` 锁住了这条 —— 否则「预算 5 次 / 总 62s」只是注释里的说法）。
  */
-export const MAX_BACKOFF_MS = 30_000;
+export const MAX_BACKOFF_MS = BASE_BACKOFF_MS * 2 ** (MAX_RETRIES - 1);
 
 /** 这一轮为什么重试（也决定 UI 那句人话，见 `retryReasonText`） */
 export type RetryCause = 'network' | 'gateway' | 'rate-limit' | 'overflow' | 'stall';
@@ -125,24 +131,16 @@ export function retryReasonText(cause: RetryCause): string {
     }
 }
 
-/**
- * 「重试中」那一行的完整文案。
+/*
+ * 这里**不拼「第 N/M 次重试 · …」那一行的完整文案**（2026-12-06 评审后删）。
  *
- * 形状照用户原话（「第 1 次重试...」）：`第 2/5 次重试 · 上游限流 · 4s 后`。
- * 三个信息缺一不可 —— 第几次（还要忍多久）/ 为什么（是不是我配错了）/ 等多久（要不要现在走开）。
+ * 写过一版 `retryProgressText` / `retryExhaustedText`，结果一个调用方都没有 ——
+ * 因为那一行要的是「还剩几秒」而不是「等多久」：界面上秒数每秒自走，
+ * 服务端只能在发起重试那一刻给一个静态的 `delayMs`，拼出来的字符串当场就会过期。
+ * 所以真正的拼接只能发生在客户端（`chat-core/src/retry.ts` 的 `retryLineOf`），
+ * 这里留一份平行实现就是两份真源，迟早漂开（评审实测：界面说「上游服务端错误」，
+ * 这份说「上游限流」—— 因为输入一个是 code 一个是 cause）。
+ *
+ * 服务端只管给**事实**：次数 / 上限 / 机器码 / 人话原因 / 等待时长（`retryReasonText`
+ * 就够，它是 `TurnRetry.reason` 的唯一出处）。怎么排版是界面的决定。
  */
-export function retryProgressText(input: {
-    attempt: number;
-    max?: number;
-    cause: RetryCause;
-    delayMs: number;
-}): string {
-    const max = input.max ?? MAX_RETRIES;
-    const wait = input.delayMs >= 1000 ? `${String(Math.round(input.delayMs / 1000))}s` : `${String(input.delayMs)}ms`;
-    return `第 ${String(input.attempt)}/${String(max)} 次重试 · ${retryReasonText(input.cause)} · ${wait} 后`;
-}
-
-/** 用尽后的一句话（失败卡标题下方 / 结算行） */
-export function retryExhaustedText(used: number): string {
-    return used <= 0 ? '没有重试' : `已重试 ${String(used)} 次仍未成功`;
-}

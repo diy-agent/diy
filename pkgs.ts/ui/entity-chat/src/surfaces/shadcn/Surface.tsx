@@ -42,7 +42,7 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
-import type { ErrorFacts } from '@diy-agent/chat-core';
+import { canManualRetry, type ErrorFacts } from '@diy-agent/chat-core';
 
 import {
     Bubble,
@@ -425,8 +425,9 @@ function RunsView({
                             key={`e${index}`}
                             text={block.message}
                             facts={block.facts}
-                            // 只有「值得重试」的失败给按钮（401 / 上下文超限重试也是同样的错）
-                            {...(block.facts?.retryable === true && retryText !== undefined
+                            // 「重试」按钮只看**有没有可重发的人话**，不看 `retryable`
+                            // （判据在 `canManualRetry`，含「为什么 400/401 也给按钮」的完整理由）
+                            {...(canManualRetry(retryText) && retryText !== undefined
                                 ? { retry: { roomId, text: retryText } }
                                 : {})}
                         />

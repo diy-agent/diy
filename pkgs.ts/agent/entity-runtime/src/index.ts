@@ -10,8 +10,6 @@ export {
     backoffMsOf,
     canRetry,
     retryCauseOf,
-    retryExhaustedText,
-    retryProgressText,
     retryReasonText,
     stallRetryCauseOf,
     type RetryCause,

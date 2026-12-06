@@ -9,7 +9,7 @@
 //   ① **不可识别的错误不重试** —— 这是需求的第一句，也是唯一的硬否定；
 //   ② 可重试的类别齐全（网络 / 429 / 408 / 5xx / 超窗）、且 401/403 不在里面；
 //   ③ 预算 = 5 次、退避 = 2s 起翻倍、单次封顶 30s；
-//   ④ 界面那句「第 N/M 次重试 · 原因 · Xs 后」的措辞只在 `retryProgressText` 一处拼。
+//   ④ 原因的人话只有一份（`retryReasonText`），排版归客户端（`chat-core` 的 `retryLineOf`）。
 
 import { describe, expect, it } from 'vitest';
 
@@ -20,8 +20,6 @@ import {
     backoffMsOf,
     canRetry,
     retryCauseOf,
-    retryExhaustedText,
-    retryProgressText,
     retryReasonText,
     stallRetryCauseOf,
 } from '../src/retry-policy';
@@ -96,11 +94,19 @@ describe('预算与退避（5 次 / 2s 起翻倍 / 单次封顶 30s）', () => {
         expect(canRetry(9)).toBe(false);
     });
 
-    it('退避序列 = 2s / 4s / 8s / 16s / 32s→封顶 30s，总等待 ≈ 60s', () => {
+    it('退避序列 = 2 / 4 / 8 / 16 / 32s，总等待 62s（与用户拍板的数字逐个对上）', () => {
         const delays = [1, 2, 3, 4, 5].map((attempt) => backoffMsOf(attempt));
-        expect(delays).toEqual([2_000, 4_000, 8_000, 16_000, MAX_BACKOFF_MS]);
-        // 人实际要等的总时长（含封顶）：2+4+8+16+30 = 60s，与需求里「5 次指数退避」的量级一致
-        expect(delays.reduce((sum, ms) => sum + ms, 0)).toBe(60_000);
+        expect(delays).toEqual([2_000, 4_000, 8_000, 16_000, 32_000]);
+        // 用户 2026-12-06 选的是「5 次，2s 起翻倍（2,4,8,16,32 ≈ 62s）」——
+        // 这个总数不能被「单次封顶」悄悄改小（曾经是 30s ⇒ 总数变 60s，与裁定不符）
+        expect(delays.reduce((sum, ms) => sum + ms, 0)).toBe(62_000);
+        // 封顶值必须正好落在最后一次上：否则「预算 5 次 / 总 62s」只是注释里的说法
+        expect(MAX_BACKOFF_MS).toBe(delays[delays.length - 1]);
+    });
+
+    it('封顶仍然生效（只是不去改当前这套预算的实际值）', () => {
+        // 以后若调大 MAX_RETRIES，等待不会无限翻倍 —— 封顶挡住上限
+        expect(backoffMsOf(9)).toBe(MAX_BACKOFF_MS);
     });
 
     it('第 0 / 负数次也返回基数（不返回 0 或 NaN）—— 调用方少算一个边界不该炸', () => {
@@ -114,27 +120,14 @@ describe('预算与退避（5 次 / 2s 起翻倍 / 单次封顶 30s）', () => {
     });
 });
 
-describe('人话：界面上那一句只在 `retryProgressText` 一处拼', () => {
-    it('「第 2/5 次重试 · 上游限流 · 4s 后」', () => {
-        expect(retryProgressText({ attempt: 2, cause: 'rate-limit', delayMs: 4_000 })).toBe(
-            '第 2/5 次重试 · 上游限流 · 4s 后',
-        );
-    });
-
-    it('毫秒级等待显示 ms（超窗那种不等的情况不会走到这里，但算法要正确）', () => {
-        expect(retryProgressText({ attempt: 1, cause: 'network', delayMs: 300 })).toBe(
-            '第 1/5 次重试 · 请求没送达 · 300ms 后',
-        );
-    });
-
+describe('人话：原因为界面那块字提供唯一词表', () => {
     it('每一类都有自己的人话（同一个词不能覆盖两种病）', () => {
         const texts = (['network', 'gateway', 'rate-limit', 'overflow', 'stall'] as const).map(retryReasonText);
         expect(new Set(texts).size).toBe(texts.length);
         expect(texts.every((text) => text.trim() !== '')).toBe(true);
     });
 
-    it('用尽后的那一句说得清「试过几次」', () => {
-        expect(retryExhaustedText(0)).toBe('没有重试');
-        expect(retryExhaustedText(5)).toBe('已重试 5 次仍未成功');
-    });
+    // 注意：**不在这里测整行排版**。「第 N/M 次重试 · 原因 · Xs 后」必须在客户端拼 ——
+    // 那一行的秒数每秒自走，服务端拼出来当场就过期（见 `retry-policy.ts` 里那段说明）。
+    // 排版由 `chat-core/tests/retry-event.test.ts` 的 `retryLineOf` 锁。
 });

@@ -58,3 +58,55 @@ export function retryRemainMsOf(retry: TurnRetryState, now: number): number {
 export function retryCountdownText(remainMs: number): string {
     return `${String(Math.ceil(Math.max(0, remainMs) / 1000))}s`;
 }
+
+/**
+ * 「重试中」那一行的**完整文案**（界面唯一出处）。
+ *
+ * 形状照用户原话（「第 1 次重试...」）：`第 2/5 次重试 · 上游限流 · 4s 后`。
+ * 三个信息缺一不可 —— 第几次（还要忍多久）/ 为什么（是不是我配错了）/ 等多久（要不要现在走开）。
+ *
+ * **为什么在客户端拼**（2026-12-06 评审后定的）：这一行里的秒数每秒自走，
+ * 而服务端只在发起重试那一刻给一个静态的 `delayMs`。服务端拼出来的字符串当场就过期，
+ * 所以真正的拼接只能在这里；服务端只给事实（`TurnRetry`：次数 / 上限 / code / reason / delayMs）。
+ *
+ * `remainMs` 传当前还剩多少（`retryRemainMsOf` 算），不是 `delayMs` ——
+ * 两者只在刚发起时相等，之后一个变一个不变。
+ */
+export function retryLineOf(retry: TurnRetryState, remainMs: number): string {
+    const label = `第 ${String(retry.attempt)}/${String(retry.max)} 次重试`;
+    const wait = retry.delayMs > 0 ? `${retryCountdownText(remainMs)} 后` : '立刻重发';
+    return `${label} · ${retry.reason} · ${wait}`;
+}
+
+/**
+ * 失败卡上要不要给「重试」按钮。
+ *
+ * **判据只有一条：有没有可重发的人话**（`retryText !== undefined`）。
+ * 与 `facts.retryable` 无关 —— 那一条管的是**自动**重试。
+ *
+ * 2026-12-06 用户裁（需求原话）：「无法识别的错误就不要重试了，直接停下报错，
+ * **但提供重试按钮供人去点即可**」。自动重试拿不准的事，人可能拿得准：
+ * `app/unknown` 也许只是上游抖了一下，也许是我们没认出来的可自愈错误 ——
+ * 这时给他一个按钮，让他自己决定，比替他关掉这条路好。
+ *
+ * 反过来，没有可重发的原文时（纯附件轮 / 历史被裁到只剩 bot 消息）**不给**：
+ * 一个点了没反应的按钮比没有按钮更糟（`retryTextOf` 已为此返回 undefined）。
+ *
+ * 为什么把它放在这里而不是内联在 JSX 里：这是一条**产品判据**，内联的话
+ * 只能在整棵 Surface 里测（要造 store / 房间 / 条目），实测就被迫靠肉眼。抽出来之后
+ * 两个 surface（现在的 shadcn、以后别的）也必须调它 —— 判据只有一份。
+ */
+export function canManualRetry(retryText: string | undefined): boolean {
+    return retryText !== undefined && retryText.trim() !== '';
+}
+
+/**
+ * 用尽后的那句话（结算行 / 失败卡用的短标签）。
+ *
+ * 为什么界面要它：`retries.used === 0` 与 `used > 0` 是两种处境 —— 前者是「它一次都没试」
+ * （不可重试 / 认不出），后者是「它试了 N 次都不行」。人该做什么完全不同：
+ * 前者可能该检查配置，后者该等上游或换模型。
+ */
+export function retryExhaustedText(used: number): string {
+    return used <= 0 ? '没有重试' : `已重试 ${String(used)} 次仍未成功`;
+}
