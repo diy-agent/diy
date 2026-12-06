@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { settleFactsOf } from '../src/end-footer';
-import { canManualRetry, retryCountdownText, retryExhaustedText, retryLineOf, retryRemainMsOf } from '../src/retry';
+import { canManualRetry, retryCountdownText, retryLineOf, retryRemainMsOf } from '../src/retry';
 import { applyEvent, emptyState, fromSnapshot } from '../src/reduce';
 import type { StreamEvent } from '../src/types';
 
@@ -150,10 +150,6 @@ describe('「重试中」那一行的排版（界面唯一出处）', () => {
         );
     });
 
-    it('用尽后的话要分清「一次没试」与「试了 N 次」', () => {
-        expect(retryExhaustedText(0)).toBe('没有重试');
-        expect(retryExhaustedText(5)).toBe('已重试 5 次仍未成功');
-    });
 });
 
 describe('结算行：重试次数是「为什么这轮这么久」的答案', () => {

@@ -40,7 +40,6 @@ export { sessionCostOf, type SessionCost } from './cost';
 export {
     canManualRetry,
     retryCountdownText,
-    retryExhaustedText,
     retryLineOf,
     retryRemainMsOf,
     retryTextOf,

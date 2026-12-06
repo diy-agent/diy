@@ -100,13 +100,14 @@ export function canManualRetry(retryText: string | undefined): boolean {
     return retryText !== undefined && retryText.trim() !== '';
 }
 
-/**
- * 用尽后的那句话（结算行 / 失败卡用的短标签）。
+/*
+ * 这里**没有**「已重试 N 次仍未成功」那种整句（2026-12-06 评审后删）。
  *
- * 为什么界面要它：`retries.used === 0` 与 `used > 0` 是两种处境 —— 前者是「它一次都没试」
- * （不可重试 / 认不出），后者是「它试了 N 次都不行」。人该做什么完全不同：
- * 前者可能该检查配置，后者该等上游或换模型。
+ * 写过一版 `retryExhaustedText`，只有测试引用 —— 因为界面上**没有一个地方要这句话**：
+ *   · 结算行写的是「重试 N 次」（`settleFactsOf` 的事实片段，不是句子）；
+ *   · 失败卡按用户裁定不列重试史，只有一句人话 + 「重试」按钮；
+ *   · 底行那行「第 N/M 次重试 · …」在成功后就消失了（过程不上墙）。
+ * 留一份没人调的字符串函数，就是等着它和界面漂开 —— 同一类问题这一轮已经踩过一次
+ * （服务端那份 `retryProgressText` 与界面各拼一套、措辞已不一致）。
+ * 真需要「试了 N 次都不行」的那句话时再加，那时它会有调用方。
  */
-export function retryExhaustedText(used: number): string {
-    return used <= 0 ? '没有重试' : `已重试 ${String(used)} 次仍未成功`;
-}
