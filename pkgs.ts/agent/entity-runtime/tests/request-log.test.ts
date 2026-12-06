@@ -128,3 +128,50 @@ describe('diffRequests：表现出变更', () => {
         expect(diff.kind === 'changed' && diff.deltaBytes).toBeLessThan(0);
     });
 });
+
+describe('字节数是真 UTF-8 字节，不是字符数（2026-12-06 修正）', () => {
+    // 为什么单独锁这条：第一版用 `.length`（UTF-16 code unit），中文只算 1 个。
+    // 后果是**只会低估**——越中文越乐观，而且与上游按真字节折算的 token 对不上账。
+    // 34 房要拿这些数做脱敏阈值，所以这条必须有测试钉住。
+    it('中文 4 字 = 12 字节（不是 4）', () => {
+        const record = digestRequest({
+            at: 1,
+            system: '中文测试',
+            messages: [],
+        });
+        const system = record.segments.find((s) => s.kind === 'system')!;
+        expect(system.bytes).toBe(12);
+    });
+
+    it('消息段也是真字节', () => {
+        const record = digestRequest({
+            at: 1,
+            messages: [{ role: 'user', content: '你好' }],
+        });
+        const messages = record.segments.find((s) => s.kind === 'messages')!;
+        // 「你好」6 字节 + JSON 结构（role/content 等），总之远大于字符数
+        expect(messages.bytes).toBeGreaterThan(6);
+        const first = messages.messages![0]!;
+        // 单条消息按 content 内容算真字节（字符串直接量，不加 JSON 引号）
+        expect(first.bytes).toBe(Buffer.byteLength('你好', 'utf8'));
+    });
+
+    it('纯 ASCII 时字节数 == 字符数（对照，证明不是乱翻倍）', () => {
+        const record = digestRequest({ at: 1, system: 'abcdef', messages: [] });
+        expect(record.segments.find((s) => s.kind === 'system')!.bytes).toBe(6);
+    });
+
+    it('system 小节也按真字节', () => {
+        const record = digestRequest({
+            at: 1,
+            system: '# 中文标题\n内容也是中文',
+            messages: [],
+        });
+        const system = record.segments.find((s) => s.kind === 'system')!;
+        const chunks = system.systemChunks!;
+        expect(chunks.length).toBeGreaterThan(0);
+        const total = chunks.reduce((n, c) => n + c.bytes, 0);
+        // 小节加起来 ≈ 整段（含换行分割的边界，允许小差）
+        expect(Math.abs(total - system.bytes)).toBeLessThanOrEqual(chunks.length);
+    });
+});

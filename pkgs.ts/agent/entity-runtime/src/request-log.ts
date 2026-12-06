@@ -67,10 +67,17 @@ function hash(text: string): string {
     return createHash('sha256').update(text).digest('hex').slice(0, 12);
 }
 
+/**
+ * 真实 **UTF-8 字节数**（不是 `.length`）。
+ *
+ * 为什么纠这条：第一版写的是 `text.length` —— 那是 UTF-16 code unit 数，中文只算 1
+ * （`'中文测试'.length` = 4，真字节 = 12）。差 3 倍意味着「脱敏阈值 / 预算判断」全算错，
+ * 而且是**只会低估**的方向：越中文越乐观。上游报的 token 是按真字节折算的，两边对不上账。
+ */
 function bytesOf(value: unknown): { bytes: number; text: string } {
-    if (typeof value === 'string') return { bytes: value.length, text: value };
+    if (typeof value === 'string') return { bytes: Buffer.byteLength(value, 'utf8'), text: value };
     const text = JSON.stringify(value) ?? '';
-    return { bytes: text.length, text };
+    return { bytes: Buffer.byteLength(text, 'utf8'), text };
 }
 
 /** 摘要：去掉换行、压到 80 字（消息预览用） */
@@ -104,7 +111,11 @@ function chunksOfSystem(system: string): { label: string; bytes: number; hash: s
         current.lines.push(line);
     }
     if (current !== undefined) chunks.push({ label: current.label, text: current.lines.join('\n') });
-    return chunks.map((chunk) => ({ label: chunk.label, bytes: chunk.text.length, hash: hash(chunk.text) }));
+    return chunks.map((chunk) => ({
+        label: chunk.label,
+        bytes: Buffer.byteLength(chunk.text, 'utf8'),
+        hash: hash(chunk.text),
+    }));
 }
 
 export interface RequestDigestInput {
@@ -129,7 +140,7 @@ export function digestRequest(input: RequestDigestInput): RequestRecord {
     if (input.system !== undefined && input.system !== '') {
         segments.push({
             kind: 'system',
-            bytes: input.system.length,
+            bytes: Buffer.byteLength(input.system, 'utf8'),
             hash: hash(input.system),
             systemChunks: chunksOfSystem(input.system),
         });
@@ -169,7 +180,7 @@ export function digestRequest(input: RequestDigestInput): RequestRecord {
     const messagesText = JSON.stringify(input.messages) ?? '';
     segments.push({
         kind: 'messages',
-        bytes: messagesText.length,
+        bytes: Buffer.byteLength(messagesText, 'utf8'),
         hash: hash(messagesText),
         messages: digests,
     });
