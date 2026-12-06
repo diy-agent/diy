@@ -145,8 +145,9 @@ const migrator = migration.pending
           }),
           onDone: async () => {
               app = await buildApp();
-              const started = app;
-              resumeIfEnabled(config, () => started.resume());
+              const restarted = app;
+              resumeIfEnabled(config, () => restarted.resume());
+              restarted?.startWatchdog();
           },
       })
     : null;
@@ -217,6 +218,9 @@ const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
 resumeIfEnabled(config, started === null ? undefined : () => started.resume());
+// 看门狗**不随 --resume 关**（见 app.ts 的 startFlowWatchdog 头注）：
+// 它只收口「已经没有执行主体」的执行，不推进任何东西，关掉只会让界面一直显示「在跑」。
+started?.startWatchdog();
 
 // ── 服务端代码变更 → 请看护循环重启 ──────────────────────────────
 // vite 的 HMR 只管浏览器侧模块图；`server/**` 与 `pkgs.ts/**`（工作区包源码）在服务端的

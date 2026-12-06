@@ -147,8 +147,9 @@ const migrator = migration.pending
           info: infoOf,
           onDone: async () => {
               app = await createDiy2App({ config, port: portOf });
-              const started = app;
-              resumeIfEnabled(config, () => started.resume());
+              const restarted = app;
+              resumeIfEnabled(config, () => restarted.resume());
+              restarted?.startWatchdog();
           },
       })
     : null;
@@ -232,6 +233,8 @@ const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
 resumeIfEnabled(config, started === null ? undefined : () => started.resume());
+// 看门狗不随 --resume 关：它只收口「已经没有执行主体」的执行（见 app.ts 的 startFlowWatchdog）
+started?.startWatchdog();
 
 const shutdown = (signal: string): void => {
     boot.info(`${signal} → 关闭`);

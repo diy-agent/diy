@@ -181,6 +181,18 @@ export interface FlowHost {
 
     /** 重启后把活跃的 run 重新挂上（常驻 actor 的加载入口） */
     recoverActive(): void;
+    /**
+     * 起一条**独立定时回路**收口卡住的执行，返回停止函数。
+     *
+     * 为什么必须有它（2026-12-06 实测）：`reapStalled` 原先只在两处被调 ——
+     * `recoverActive`（启动时一次，那时 step 还没到窗口）与 `onTurnEnd`（要等 turn.end）。
+     * 而真正卡死的形态恰恰是「轮开出来了、却没跑起来」：投递停在 `working`，
+     * 永远等不到 turn.end。于是 run fl-01a246dc 的 review step 从 07:57:47 卡到 09:50，
+     * 两小时没有任何人收口它。
+     *
+     * 判据不变（房间忙就绝不判死），只是把「谁来触发」从事件改成时钟。
+     */
+    startWatchdog(options?: { tickMs?: number }): () => void;
     status(runId: string): FlowSnapshot | null;
     /** 自动挡 / 手动挡：不是状态，是「bot 干完能不能把工作推向下一节点」 */
     setGear(runId: string, gear: FlowGear): Promise<void>;
@@ -850,6 +862,60 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                     console.warn(`[flow] 恢复 ${run.id} 失败：${error instanceof Error ? error.message : String(error)}`);
                 }
             }
+        },
+
+        startWatchdog(options) {
+            /*
+             * 独立定时回路：只做「收口卡住的」，不推进任何东西。
+             *
+             * 为什么不顺手 tick：tick 会 `sayAsBot`（建 actor / 装配工具 / 发指令），
+             * 那是重活。混在一个每 60 秒的回路里，一旦某条 run 反复启动失败就会
+             * 每分钟重试一次、把日志刷满。**收口是幂等的、推进不是** —— 这里只做前者；
+             * 收口之后 status 变成 pending，人点「激活」或下一轮 turn.end 才推进。
+             *
+             * 间隔取 60 秒：STALL_MS 是 10 分钟，秒级精度没有意义，密了只是白烧 CPU。
+             */
+            const tickMs = options?.tickMs ?? 60_000;
+            let stopped = false;
+            let timer: ReturnType<typeof setInterval> | undefined;
+
+            const scan = (): void => {
+                if (stopped) return;
+                let runs: readonly { id: string }[];
+                try {
+                    runs = store.listActiveFlowRuns();
+                } catch (error) {
+                    console.warn(`[flow] 看门狗读活跃 run 失败：${error instanceof Error ? error.message : String(error)}`);
+                    return;
+                }
+                for (const run of runs) {
+                    if (stopped) return;
+                    try {
+                        const before = store.flowRunOf(run.id);
+                        if (before === undefined || before.status !== 'running') continue;
+                        const after = reapStalled(run.id);
+                        // 只在真的收口了才说话（平时一声不吭，免得日志被刷）
+                        if (after !== null && before.status === 'running' && after.status !== 'running') {
+                            console.warn(`[flow] 看门狗收口 ${run.id}：${String(after.reason ?? 'unknown')}`);
+                        }
+                    } catch (error) {
+                        console.warn(
+                            `[flow] 看门狗处理 ${run.id} 失败：${error instanceof Error ? error.message : String(error)}`,
+                        );
+                    }
+                }
+            };
+
+            // 立刻扫一次：重启后残留的卡死不必等第一个间隔
+            scan();
+            timer = setInterval(scan, tickMs);
+            // 别让这条定时器把进程钉住（node 里 unref 后不阻止退出）
+            if (typeof timer === 'object' && timer !== null && 'unref' in timer) timer.unref();
+
+            return () => {
+                stopped = true;
+                if (timer !== undefined) clearInterval(timer);
+            };
         },
 
         async report(input) {

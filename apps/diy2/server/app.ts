@@ -783,6 +783,35 @@ async function bootstrapRooms(): Promise<void> {
 const DELIVERY_TEXT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const DELIVERY_ROW_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
+/**
+ * 看门狗的停止函数（`resume()` 里起，重复 resume 时先停旧的再起新的）。
+ *
+ * 为什么要在意重复：`resume()` 不是只调一次的地方（测试、以及将来可能的「热重启续跑」），
+ * 每次起一条新定时器而不停旧的，会变成 N 条回路同时扫同一批 run。
+ */
+let stopWatchdog: (() => void) | undefined;
+
+/**
+ * 起看门狗（**不受 `--resume` 开关控制**，与 `resume()` 平级、由入口无条件调用）。
+ *
+ * 为什么不能塞进 `resume()`：`resumeIfEnabled` 在 `--resume off`（lab 缺省）时整个跳过，
+ * 于是看门狗一起不启动 —— 实测 lab 重启后那条卡了两小时的 run 依旧 `running`，
+ * 代码明明写好了却没跑起来。
+ *
+ * 为什么「收口卡死」不该算续跑：续跑是**替人把没做完的事推下去**（会发指令、会动分支），
+ * 拿生产库副本起来时必须能关掉；而收口是**把已经不存在的执行主体标成事实**
+ * （房间不忙 + 超窗口才动手），它不推进任何东西，关掉只会让界面一直显示「在跑」。
+ * 两者风险不同，不该共用一个开关。
+ */
+function startFlowWatchdog(): void {
+    stopWatchdog?.();
+    try {
+        stopWatchdog = flowOf().startWatchdog();
+    } catch (error) {
+        log.warn('看门狗启动失败（不影响启动）', { error: (error as Error).message });
+    }
+}
+
 async function resume(): Promise<void> {
     // 先收拾已完结的投递（2026-11-28）：deliveries 现在自带正文，不清就是每句都按成员数
     // 永久留一份。只动终态（delivered / failed / cancelled），pending / working 一条不动。
@@ -1152,6 +1181,17 @@ export interface Diy2App {
      */
     /** 串行续跑所有房间（拿到 Promise 是为了测试 / 优雅关闭能等它）；入口不必 await */
     resume: () => Promise<void>;
+    /**
+     * 起看门狗：定时收口「房间不忙且超窗口」的执行。
+     *
+     * **与 `resume` 分开、且不受 `--resume` 开关控制**：`resume` 会发指令、会动分支，
+     * 拿生产库副本起来时必须能关；看门狗只把「已经没有执行主体」这个事实写进库，
+     * 不推进任何东西。两者风险不同，不该共用一个开关（实测：塞在 resume 里时
+     * lab 缺省 `--resume off`，看门狗整个不启动，卡两小时的 run 依旧显示「在跑」）。
+     */
+    startWatchdog: () => void;
+    /** 停看门狗（`close` 时顺手调；测试收尾用） */
+    stopWatchdog: () => void;
     /**
      * 处理一条 HTTP upgrade（`/rpc` 归这里，返回 true；其余返回 false 交给别人 ——
      * dev 里 vite 的 HMR 也走 upgrade 通道，**不要动不是自己的 socket**）。
@@ -2352,5 +2392,19 @@ export async function createDiy2App(opts: {
         log.warn(`[diy2:boot] 启动卡顿主因：${slowest.stage}（${Math.round(slowest.ms)}ms）`);
     }
 
-    return { handle, resume, handleUpgrade: rpc.handleUpgrade, rpcStreams: rpc.streams, info, close };
+    return {
+        handle,
+        resume,
+        /** 起看门狗（入口无条件调，不随 `--resume` 关） */
+        startWatchdog: startFlowWatchdog,
+        /** 停看门狗（close 时顺手调；测试里也用它收尾） */
+        stopWatchdog: () => {
+            stopWatchdog?.();
+            stopWatchdog = undefined;
+        },
+        handleUpgrade: rpc.handleUpgrade,
+        rpcStreams: rpc.streams,
+        info,
+        close,
+    };
 }

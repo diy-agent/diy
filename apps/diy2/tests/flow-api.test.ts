@@ -407,6 +407,79 @@ describe('判死必须看 bot 的真实活动，不看流程自己的记账字�
         expect(store.flowRunOf(runId)!.status).toBe(before);
         expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
     });
+
+    describe('看门狗（startWatchdog）：不靠 turn.end 也能收口', () => {
+        // 为什么需要这一组（2026-12-06 实测）：`reapStalled` 原先只被
+        // `recoverActive`（启动一次）与 `onTurnEnd` 触发，而真正卡死的形态是
+        // 「轮开出来了、却没跑起来」—— 投递停在 working，永远等不到 turn.end。
+        // 实测 run fl-01a246dc 的 review step 从 07:57:47 卡到 09:50 没人管。
+
+        it('startWatchdog 立刻扫一次：已经卡住的 run 不必等第一个间隔', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            ageStepRun(store, runId);
+            setBusy(false);
+
+            const stop = flow.startWatchdog({ tickMs: 60_000 });
+            try {
+                // 同步扫过一次就该生效（不等 60 秒）
+                expect(store.flowRunOf(runId)!.status).toBe('pending');
+                expect(store.listFlowStepRuns(runId)[0]!.status).toBe('failed');
+            } finally {
+                stop();
+            }
+        });
+
+        it('房间还在忙 → 看门狗也不判死（判据与 reapStalled 同一份）', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            ageStepRun(store, runId);
+            setBusy(true);
+
+            const stop = flow.startWatchdog({ tickMs: 60_000 });
+            try {
+                expect(store.flowRunOf(runId)!.status).toBe('running');
+                expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+            } finally {
+                stop();
+            }
+        });
+
+        it('stop() 之后不再扫（幂等：停两次也不抛）', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            setBusy(false); // 此刻还没超窗口，第一次扫什么都不会做
+
+            const stop = flow.startWatchdog({ tickMs: 10 });
+            stop();
+            stop(); // 重复停不抛
+
+            ageStepRun(store, runId); // 停之后才变「旧」
+            await new Promise((resolve) => setTimeout(resolve, 50));
+
+            // 已经停了，所以这条不会被收口
+            expect(store.flowRunOf(runId)!.status).toBe('running');
+            expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+        });
+
+        it('定时回路真的会再扫（interval 生效）', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            setBusy(false);
+
+            const stop = flow.startWatchdog({ tickMs: 10 });
+            try {
+                // 第一次扫时还没超窗口 → running
+                expect(store.flowRunOf(runId)!.status).toBe('running');
+                ageStepRun(store, runId);
+                await new Promise((resolve) => setTimeout(resolve, 60));
+                // 第二次扫把它收口了
+                expect(store.flowRunOf(runId)!.status).toBe('pending');
+            } finally {
+                stop();
+            }
+        });
+    });
 });
 
 describe('验收项为空要留痕，不能静默（2026-12-05 用户：「acceptance 可以补上」）', () => {
