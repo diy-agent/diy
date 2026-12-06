@@ -109,8 +109,14 @@ export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }
             { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '按需求文档与验收项实现；跑测试验证。' },
             { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '对照验收项审这次改动；不通过就 reject。' },
             { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
-            { id: 'pr', name: 'PR', actor: 'action', advance: 'human' },
-            { id: 'merge', name: 'merge', actor: 'action', advance: 'human' },
+            /*
+             * 2026-12-06 用户：把 pr / merge 合成一段。
+             *   「说明一次性用 gh pr 和 merge，省一步」
+             * `gh pr merge <n> --merge` 本身就是一步（建 PR 用 `gh pr create`，合并用 merge），
+             * 拆成两个「人阶段」的意义只是让人点两次确认 —— 而人点第二次时该看的
+             * 早就在 review/verify 看过了。
+             */
+            { id: 'pr-merge', name: 'PR & merge', actor: 'action', advance: 'human' },
             { id: 'end', name: '结束', actor: 'human', advance: 'human' },
         ],
     },
