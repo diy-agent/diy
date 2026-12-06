@@ -18,7 +18,7 @@ import * as React from 'react';
 
 import { Button } from '@diy-agent/ui-shadcn';
 
-import { Code } from 'lucide-react';
+import { Code, Square } from 'lucide-react';
 import { ErrorCard } from './ErrorCard';
 import { RetryButton } from './RetryButton';
 import { formatAtAbsolute, formatClock } from '../model';
@@ -91,14 +91,19 @@ export function TurnFooter({
                 {live || retrying ? (
                     <>
                         {onStopBot !== undefined && entry.author !== undefined && (
+                            /* 图标而不是「停」这个字（2026-12-06 用户要求）。
+                             * 为什么是方块：这是"停止"的通用符号（媒体播放器 / CI / 构建工具都用它），
+                             * 一个汉字在只有 20px 的行高里比图标更抢眼，也读不出"这是个按钮"。
+                             * `aria-label` 保留完整文字：读屏与悬停都要有说法。 */
                             <Button
                                 variant="ghost"
-                                size="xs"
+                                size="icon-xs"
                                 onClick={() => onStopBot(entry.author!.id)}
                                 title="停这一轮"
-                                className="h-5 shrink-0 px-1 text-muted-foreground"
+                                aria-label="停这一轮"
+                                className="size-5 shrink-0 text-muted-foreground"
                             >
-                                停
+                                <Square className="size-3 fill-current" aria-hidden="true" />
                             </Button>
                         )}
                         {/* 重试中优先显示那一句（第 N/M 次 · 为什么 · 还要等多久）：
@@ -166,12 +171,11 @@ export function TurnFooter({
         </div>
         {/* 失败不能只有一行灰红字（用户 2026-11-30：「本轮失联 · 5m23s · 7 次工具」看不出该干嘛）：
             失联 / 不明原因 / 报错统一补一张错误卡，能重试的直接给按钮。
-            卡里带上**这一轮重试过什么**：连着 5 次 500 与 5 次超时是两种病，
-            只说「失败」等于让人从零开始查（2026-12-06）。 */}
+            重试史**不进卡**（2026-12-06 用户裁）：那是过程，底行已经实时说过；
+            卡里只留「什么错 + 要不要重试」。 */}
         {!live && !retrying && failureCard && settle?.tone === 'bad' && (
             <ErrorCard
                 message={settle.detail ?? settle.label}
-                {...(entry.turn?.retries === undefined ? {} : { retries: entry.turn.retries })}
                 {...(retryText === undefined ? {} : { action: <RetryButton roomId={roomId} text={retryText} /> })}
             />
         )}

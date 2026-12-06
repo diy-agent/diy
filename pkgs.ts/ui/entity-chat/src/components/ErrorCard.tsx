@@ -10,11 +10,18 @@
 //
 // 纪律：**「已自愈 / 进行中」不该走这里** —— 那不叫失败，别用 destructive 糊一脸
 // （`retry` / `stall-retry` 那些走 notice，颜色按状态档位来）。
+//
+// **不列重试史**（2026-12-06 用户裁，试过一版又删了）：重试是过程，不是这次失败的组成部分。
+// 卡上写「第 1/5 次 · 2s / 第 2/5 次 · 4s …」五行，人真正要看的（一句人话、什么错、要不要重试）
+// 被顶到看不见。过程已经由轮次底行那一行实时说过（「第 2/5 次重试 · 上游服务端错误 · 3s 后」），
+// 结束后也不该再翻出来复盘 —— 想知道几次，看结算行的「重试 N 次」就够。
+// 仍留在数据里（`turn_settlements.retries`）：它是「这轮为什么花了 3 分钟」的答案，
+// 只是不该出现在**错误卡**这一屏。
 
 import * as React from 'react';
 import { AlertTriangle } from 'lucide-react';
 
-import type { ErrorFacts, TurnRetries } from '@diy-agent/chat-core';
+import type { ErrorFacts } from '@diy-agent/chat-core';
 import { Alert, AlertAction, AlertDescription, AlertTitle, Button } from '@diy-agent/ui-shadcn';
 
 /** 归因 → 人话（和机器码并排显示，扫一眼就知道该找谁） */
@@ -38,7 +45,6 @@ export function ErrorCard({
     message,
     facts,
     modelKey,
-    retries,
     density = 'card',
     action,
 }: {
@@ -46,15 +52,6 @@ export function ErrorCard({
     facts?: ErrorFacts;
     /** 这一轮用的模型（排障时最常被问的一句是「哪个模型出的问题」） */
     modelKey?: string;
-    /**
-     * 这一轮重试过什么（2026-12-06）。
-     *
-     * 为什么要摊在卡上而不是只写「失败」：连着 5 次 `gateway/500` = 上游在炸，
-     * 等就好；5 次 `rate-limit` = 额度/限流，该换模型；一次都没有 = 它压根没被重试
-     * （未知错误 / 401），人点「重试」也没用。这三种人的下一步动作完全不同，
-     * 不给这个列表，人只能靠猜。
-     */
-    retries?: TurnRetries;
     density?: ErrorDensity;
     /** 右侧动作（inline 密度的「重试」之类） */
     action?: React.ReactNode;
@@ -110,26 +107,6 @@ export function ErrorCard({
                         </Button>
                     )}
                 </AlertDescription>
-            )}
-            {retries !== undefined && retries.used > 0 && (
-                // 重试史：一行一次，`第 N 次 · 原因 · 等多久`。用 appendix 而不是折叠区 ——
-                // 5 行以内，且它正是「为什么失败」的答案，不该再点一次才看得见。
-                <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                    {retries.items.map((item) => (
-                        <li key={`${String(item.attempt)}-${item.code}`} className="flex items-center gap-1.5">
-                            <span className="shrink-0 tabular-nums">
-                                第 {item.attempt}/{item.max} 次
-                            </span>
-                            <span className="truncate">{item.reason}</span>
-                            <span className="shrink-0 font-mono opacity-70">{item.code}</span>
-                            {item.delayMs > 0 && (
-                                <span className="shrink-0 tabular-nums opacity-70">
-                                    等 {Math.round(item.delayMs / 1000)}s
-                                </span>
-                            )}
-                        </li>
-                    ))}
-                </ul>
             )}
             {rawText !== undefined && open && (
                 <pre className="col-span-full mt-1 max-h-56 overflow-auto rounded border border-destructive/25 bg-background/60 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">

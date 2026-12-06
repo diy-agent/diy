@@ -783,9 +783,20 @@ function AreaView({
         return bar ? null : <FoldedArea def={def} axis={axis} />;
     }
 
-    // 尺寸：fr 分剩余、px 固定。px 的那几条边可以拖（`Resizer`），拖过的值存在 PageState.sizes
+    /**
+     * 尺寸：fr 分剩余、px 是**基准**宽（`flex-basis`）。
+     *
+     * ⚠️ 这里曾经写的是 `flex: 0 0 <px>`（= 三个值 `0 0 <px>`：不放大、不收缩、基准 px）——
+     * 2026-12-06 修。`0` 收缩因子的意思是「绝不缩小」，于是两侧 320 + 340 + 中间最小 420
+     * + 两条分隔线 = 1082px **硬底**；窗口宽度不够时容器撑破、整页横向出滚动条
+     * （实测 1280 窗口下 `document.scrollWidth = 1338`，多出来正好 58px）。
+     *
+     * 现在收缩因子给 1（空间不够时三条边按比例让），`flex-basis` 仍是要的那个 px ——
+     * 空间够的时候观感与以前一模一样，不够的时候先挤窄、再触发各区域自己的 `min`。
+     * `min` 仍留给区域自己（拖拽的下限），那是它该管的边界。
+     */
     const size = api.sizeOf(def.id);
-    const style: CSSProperties = size === 'fr' ? { flex: '1 1 0px' } : { flex: `0 0 ${String(size)}px` };
+    const style: CSSProperties = size === 'fr' ? { flex: '1 1 0px' } : { flexBasis: size, flexGrow: 0, flexShrink: 1 };
     if (def.min !== undefined) {
         if (axis === 'x') style.minWidth = def.min;
         else style.minHeight = def.min;
