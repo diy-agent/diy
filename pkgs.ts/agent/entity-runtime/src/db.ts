@@ -2307,11 +2307,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 `INSERT INTO flow_runs
                    -- 列名仍叫 template_id：改列名要新开一条迁移，而「名字只给人看」
                    -- 的价值不值得再动一次表结构。语义以 FlowRun.specId 为准。
-                   (id, owner_type, owner_id, title, template_id, stages, current_stage, status, reason, gear,
+                   (id, owner_type, owner_id, title, template_id, spec_version, stages, current_stage, status, reason, gear,
                     doc, acceptance, history, room_id, bots, round, created_at, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 -- ★ 这份 SET 列表是**手写的第二份字段表**：上面 INSERT 的列 +（除 id/created_at 外）
+                 -- 这里都得出现，否则「改了字段但重存后没变」—— 加 spec_version 时就是这么漏的：
+                 -- 推送改了内存里的 run、写库时 SET 里没有它，库里永远停在旧版本。
+                 -- 漏 template_id 同样致命（推送换了 spec 但库里还是旧的）。
                  ON CONFLICT(id) DO UPDATE SET
-                   title=excluded.title, stages=excluded.stages, current_stage=excluded.current_stage,
+                   title=excluded.title, template_id=excluded.template_id,
+                   spec_version=excluded.spec_version,
+                   stages=excluded.stages, current_stage=excluded.current_stage,
                    status=excluded.status, reason=excluded.reason, gear=excluded.gear,
                    doc=excluded.doc, acceptance=excluded.acceptance,
                    history=excluded.history, room_id=excluded.room_id, bots=excluded.bots,
@@ -2322,6 +2328,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 run.ownerId,
                 run.title,
                 run.specId,
+                run.specVersion,
                 JSON.stringify(run.stages),
                 run.currentStage,
                 run.status,
@@ -3241,6 +3248,8 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
         id: String(row['id']),
         title: String(row['title']),
         specId: String(row['template_id']),
+        // 0 = 版本未知（迁移 057 之前起的 run、或从内置模版起步还没落盘的）
+        specVersion: Number(row['spec_version'] ?? 0),
         stages: parseStages(flowJson(row['stages'])),
         currentStage: typeof currentStage === 'string' ? currentStage : null,
         status: String(row['status']) as FlowRun['status'],

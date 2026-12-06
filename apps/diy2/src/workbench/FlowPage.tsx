@@ -54,8 +54,13 @@ interface Snapshot {
     title: string;
     /** 这条 run 用的 spec id（可编辑的流程定义） */
     specId: string;
-    templateVersion?: number;
-    templateUpdatedAt?: number;
+    /**
+     * 快照来自第几版；0 = 不知道（2026-12-06 u168）。
+     * 0 的两种来源：迁移 057 之前起的 run、从内置模版起步但还没落盘的场景。
+     */
+    specVersion: number;
+    /** 定义的最新版本（磁盘上），用来判断「有没有新版可同步」；0 = 读不到 */
+    latestSpecVersion?: number;
     stages: Stage[];
     currentStage: string | null;
     // 2026-12-06 u34：`failed` 是独立状态。这里手写了字面量而不是 import FlowRunStatus，
@@ -158,6 +163,19 @@ export function FlowPage(): React.JSX.Element {
     }
 
     const current = snap.stages.find((stage) => stage.id === snap.currentStage) ?? null;
+    /**
+     * 有没有比这条 run 用的更新的版本（2026-12-06 u168）。
+     *
+     * 判据三条都要：
+     *   · 知道 run 的版本（`specVersion !== 0`）—— 不知道就说不清「同步到哪」，不显示按钮；
+     *   · 读得到最新版（`latestSpecVersion`）—— 目录坏了 / 没种过时为 0；
+     *   · 最新版确实更大。
+     * 用 `>` 而不是 `!==`：理论上不会出现 run 比最新还新，真出现时不该提示「有新版」。
+     */
+    const hasNewer =
+        snap.specVersion !== 0 &&
+        snap.latestSpecVersion !== undefined &&
+        snap.latestSpecVersion > snap.specVersion;
     /** 终态（完成 / 取消）之后整个 run 只读：不能再改需求、勾验收、加条目（用户 2026-12-05） */
     const terminal = snap.status === 'completed' || snap.status === 'cancelled';
     const stageIndex = snap.stages.findIndex((stage) => stage.id === snap.currentStage);
@@ -203,6 +221,42 @@ export function FlowPage(): React.JSX.Element {
                     </div>
                 </div>
             )}
+            {/*
+             * 定义那一行（2026-12-06 u168）：这条 run 用的是哪份 spec、第几版，能点进定义看，
+             * 有新版本时给一个「同步」按钮（用户裁 manual：默认快照，要换得自己点）。
+             */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+                <span>定义</span>
+                <a
+                    href={`/spec/${snap.specId}`}
+                    className="rounded px-1 font-medium text-foreground underline-offset-2 hover:underline"
+                    title="打开这份流程定义（可视化 + 源码）"
+                >
+                    {snap.specId}
+                </a>
+                <span className="tabular-nums">
+                    {snap.specVersion === 0 ? '版本 —' : `v${String(snap.specVersion)}`}
+                </span>
+                {hasNewer && snap.specVersion !== 0 && (
+                    <>
+                        <span className="text-amber-500">最新 v{String(snap.latestSpecVersion ?? 0)}</span>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 px-2 text-xs"
+                            disabled={busy}
+                            title="把这份 run 的快照换成最新版定义；当前阶段若在新版里已移除，会退回上一个阶段重跑"
+                            onClick={() => act(() => diy2.flow.specPush(runId, snap.specId))}
+                        >
+                            同步到最新版
+                        </Button>
+                    </>
+                )}
+                {hasNewer && snap.specVersion === 0 && (
+                    // 版本未知（迁移前起的 run）：不给按钮，因为说不清「同步到哪里」会误导
+                    <span className="text-muted-foreground/70">（这条 run 起得早，没记版本）</span>
+                )}
+            </div>
             {/* 阶段条：**同一时刻只有一个「当前」**；走过的打勾、弱化 */}
             <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-3 py-2">
                 {snap.stages.map((stage, index) => {
@@ -669,8 +723,7 @@ export function FlowPage(): React.JSX.Element {
 {`# spec —— 模板：改它会影响所有实例（含已在跑的）
 spec:
   template: ${snap.specId}
-  version: ${snap.templateVersion ?? 1}
-  updatedAt: ${snap.templateUpdatedAt === undefined ? '-' : new Date(snap.templateUpdatedAt).toLocaleString('zh-CN', { hour12: false })}
+  version: ${snap.specVersion === 0 ? '未知' : `v${String(snap.specVersion)}`}
   stages:
 ${snap.stages
     .map(

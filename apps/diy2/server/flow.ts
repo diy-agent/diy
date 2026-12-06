@@ -134,6 +134,15 @@ export interface FlowSnapshot {
     readonly title: string;
     /** 这条 run 用的 spec id（可编辑的定义；改了不影响它，靠推送生效） */
     readonly specId: string;
+    /** 快照来自第几版；0 = 不知道（存量 run / 内置模版未落盘）。界面显示成 `—` */
+    readonly specVersion: number;
+    /**
+     * 磁盘上这份 spec 的**最新**版本；0 = 读不到（没种过 / 目录坏了）。
+     *
+     * 给界面判「有没有新版可同步」用（u167 的同步按钮）。服务端算而不是界面算：
+     * 界面拿不到磁盘，也不想让它为了一个数字再发一次请求。
+     */
+    readonly latestSpecVersion: number;
     readonly stages: readonly FlowStageView[];
     readonly currentStage: string | null;
     readonly current: FlowStage | null;
@@ -570,6 +579,10 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             runId: run.id,
             title: run.title,
             specId: run.specId,
+            // run 自己记的版本（0 = 不知道）；界面显示 + 判断有无新版都用它
+            specVersion: run.specVersion,
+            // 磁盘上的最新版；没有 home（测试 / 旧调用点）或目录读不到时给 0
+            latestSpecVersion: deps.home === undefined ? 0 : latestVersion(deps.home, run.specId),
             stages,
             currentStage: run.currentStage,
             current,
@@ -845,6 +858,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 ownerId,
                 title: input.title,
                 specId: input.specId ?? 'dev-review',
+                // 快照来源的那一版（u168）：`template` 是刚 specOf 出来的，版本号就在它身上
+                specVersion: template === null ? 0 : template.version,
                 stages,
                 currentStage: stages[0]!.id,
                 status: 'running',
@@ -1358,6 +1373,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const patched = save(run, {
                 stages: next.stages,
                 specId,
+                // 换快照 = 换版本，一起记下来（u168：界面据此判断「有没有新版可同步」）
+                specVersion: next.version,
                 currentStage: targetId,
                 ...(moved ? { status: 'running' as const, reason: null } : {}),
                 history: pushHistory(run, {
