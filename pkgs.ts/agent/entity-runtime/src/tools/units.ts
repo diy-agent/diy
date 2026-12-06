@@ -31,6 +31,17 @@ export interface UnitHost {
      * 所以由房间在「本轮触发消息」上取，`unit_add` 落库时自动带上。
      */
     sourceOf?: () => string | undefined;
+    /**
+     * 账本变了（2026-12-06 events-only）：`unit_add` / `unit_update` / `unit_drop` 落库后回调。
+     *
+     * 为什么要这个回调：用户定的口径是「事件类上下文变化要以消息形式投到房间」——
+     * 人要能看见 room 的变化，而不是只在下一轮请求前静默 diff 一段 user 增量。
+     * 由宿主实现（房间拿它发 `sayEvent`），工具层只负责「说发生了什么」。
+     *
+     * 为什么不让工具直接发消息：工具不该知道房间的存在（它只跟 store 打交道），
+     * 而且 `unit_add` 一次可能建多条，合并成**一条**事件比每建一条发一条更像人话。
+     */
+    onChange?: (event: { verb: 'add' | 'update' | 'drop'; ids: readonly string[]; summary: string }) => void;
 }
 
 /** 事件名（`<type>.<verb>`，与 `task.journal` 同一套命名） */
@@ -83,8 +94,49 @@ function need(host: UnitHost, id: string): UnitRecord {
     return unit;
 }
 
-function emit(host: UnitHost, event: string, data: unknown): void {
+function emit(host: UnitHost, event: string, data: unknown, options?: { quiet?: boolean }): void {
     host.store.appendEvent({ event, subject: host.taskId, data });
+    /*
+     * 账本变了 → 让宿主把它作为**事件消息**投到房间（2026-12-06 events-only）。
+     *
+     * 为什么统一挂在这里而不是每个工具各写一遍：`unit_add` / `unit_update` / `unit_drop`
+     * 都走 `emit`（那是「账本变了」的唯一记账点），挂一处就不会漏。
+     *
+     * `quiet`：批量场景用。`unit_add` 一次能建 N 条（每条都 emit 一次记账），
+     * 若每条都发一条房间消息就是刷屏 —— 那些调用点传 quiet，由工具在**收尾时**
+     * 用下面那个 `notifyChange` 合并成一条。
+     */
+    if (options?.quiet === true) return;
+    if (host.onChange !== undefined) {
+        const verb = event === EVENT.added ? 'add' : event === EVENT.dropped ? 'drop' : 'update';
+        const payload = data as { ids?: readonly string[]; id?: string; title?: string; number?: number } | undefined;
+        const ids = payload?.ids ?? (payload?.id === undefined ? [] : [payload.id]);
+        const label =
+            payload?.number === undefined
+                ? (payload?.title ?? ids.join(' / '))
+                : `#${String(payload.number)} ${payload.title ?? ''}`.trim();
+        host.onChange({ verb, ids, summary: label });
+    }
+}
+
+/**
+ * 把一组变化合并成**一条**房间事件（批量写收尾时调）。
+ *
+ * 为什么需要它：`unit_add` 一次建 N 条，每条都会 `emit(quiet)` 记账，
+ * 但人不需要看 N 条消息 —— 一条「新增 3 条：#7 / #8 / #9」更好读。
+ */
+function notifyChange(
+    host: UnitHost,
+    verb: 'add' | 'update' | 'drop',
+    rows: readonly { id: string; number?: number; title?: string }[],
+): void {
+    if (host.onChange === undefined || rows.length === 0) return;
+    const ids = rows.map((row) => row.id);
+    const label =
+        rows.length === 1
+            ? `#${String(rows[0]!.number ?? '')} ${rows[0]!.title ?? ''}`.replace(/^#\s/, '#').trim()
+            : `${String(rows.length)} 条：${rows.map((row) => (row.number === undefined ? row.id : `#${String(row.number)}`)).join(' / ')}`;
+    host.onChange({ verb, ids, summary: label });
 }
 
 /**
@@ -248,9 +300,11 @@ export function unitTools(host: UnitHost): ToolSet {
                         item.parent === undefined || item.parent === null
                             ? null
                             : (idOfKey.get(item.parent) ?? item.parent);
-                    emit(host, EVENT.added, { id, number, title: item.title, parent: parentId });
+                    // quiet：批量建 N 条时逐条发消息会刷屏，收尾用 notifyChange 合并成一条
+                    emit(host, EVENT.added, { id, number, title: item.title, parent: parentId }, { quiet: true });
                     added.push({ id, number, key: item.key, title: item.title, parent: parentId });
                 }
+                notifyChange(host, 'add', added);
                 const board = boardOf(host);
                 // 全是平铺的顶层 = 没有拆过结构。可能真是几个独立目标，也可能只是没分 —— 提醒一句，不改它的树
                 const flat = board.rows.length > 3 && board.groups.length === 0;

@@ -666,6 +666,32 @@ export class RoomActor {
     }
 
     /**
+     * 记一件**已经发生的事**（账本变了 / 写了日志 / 起了 worktree）。
+     *
+     * 用户 2026-12-06 定的口径：事件类上下文变化要**以消息形式投到房间**，
+     * 而不是只在请求前静默 diff 一段 user 增量插进去 —— 理由是「要能明确知道 room 的变化」。
+     * 环境类（AGENTS.md / 技能 / 知识库）仍旧走注入，不进这里。
+     *
+     * 与 `say` 的区别只有两件，都很关键：
+     *   · `quiet: true` —— 进所有人的上下文（ingest），但**不叫醒任何人**。
+     *     事件通常发生在某个 bot 自己那一轮里（它调 `unit_add` / `journal` 写下的），
+     *     要是走普通投递，等于它自己把自己叫醒再来一轮，直接把这一轮搅乱。
+     *   · `kind: 'system'` —— 界面按系统消息卡片显示，人一眼看出「这是环境变化，不是谁在说话」。
+     *
+     * 为什么不做去重 / 合并：事件本身是被工具显式写下的，一次写一件事；
+     * 真要压缩噪音，应该在**产生端**收敛（比如不把细碎抖动写成事件），这里只忠实转发。
+     */
+    async sayEvent(input: { text: string; author?: Author }): Promise<void> {
+        await this.say({
+            text: input.text,
+            author: input.author ?? { id: 'system', name: '系统', color: '#a1a1aa', role: 'system' },
+            kind: 'system',
+            scope: 'room',
+            quiet: true,
+        });
+    }
+
+    /**
      * 崩溃恢复：把还没送达的投递重新投一遍。
      * `delivering` 视为未送到（进程中途挂了，模型回复也没落盘）。
      *
@@ -1366,7 +1392,23 @@ export class RoomActor {
                           roomId: this.id,
                       }),
                       onJournal: (input) => {
-                          this.deps.store.appendJournal(this.id, input);
+                          const entry = this.deps.store.appendJournal(this.id, input);
+                          /*
+                           * 记进公共日志的同时，也把它作为**事件**投到房间（2026-12-06 events-only）。
+                           *
+                           * 为什么两处都要：journal 是结构化事实（agent 通过工具读它），
+                           * 房间消息是人的可见性 —— 用户的原话是「要能明确知道 room 的变化」。
+                           * 走 `sayEvent`（quiet）而不是普通 say：这条通常写在这个 bot 自己那一轮里，
+                           * 普通投递会把它自己叫醒再来一轮，直接搅乱当前这一轮。
+                           */
+                          void this.sayEvent({
+                              text: `记录 ${input.kind}：${input.text}`,
+                              author: { id: 'system:journal', name: '日志', color: '#a1a1aa', role: 'system' },
+                          }).catch((error: unknown) => {
+                              // 事件消息是旁路：发不出去不能影响 journal 本身已经落库这件事
+                              console.warn('[room] journal 事件消息发送失败：', (error as Error).message);
+                              void entry;
+                          });
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
@@ -1380,6 +1422,28 @@ export class RoomActor {
                                     remind: this.remindMode,
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
+                                    /*
+                                     * 账本变了 → 作为事件消息投到房间（2026-12-06 events-only）。
+                                     *
+                                     * 工具层已经把批量写合并成一条（`notifyChange`），这里只管发。
+                                     * 走 `sayEvent`（quiet）：这类变化发生在**这个 bot 自己那一轮里**，
+                                     * 普通投递会把它自己叫醒再来一轮 —— 那是把「记账」变成「自我唤醒」。
+                                     * 进上下文但不打断：`ingest` 只进 pending 队列，轮末才并进 transcript。
+                                     */
+                                    onChange: (event) => {
+                                        const verb = event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
+                                        void this.sayEvent({
+                                            text: `账本${verb}：${event.summary}`,
+                                            author: {
+                                                id: 'system:units',
+                                                name: '账本',
+                                                color: '#a1a1aa',
+                                                role: 'system',
+                                            },
+                                        }).catch((error: unknown) => {
+                                            console.warn('[room] 账本事件消息发送失败：', (error as Error).message);
+                                        });
+                                    },
                                 },
                                 // 讨论 → 拆分 → 启动：bot 的出口（只有任务房有；工作流房不能嵌套）
                                 ...(this.deps.startWorkflow === undefined
