@@ -529,6 +529,10 @@
         "@diy-agent/rpc": "*",
       },
     },
+    "pkgs.ts/ui/design": {
+      "name": "@diy-agent/ui-design",
+      "version": "0.1.0",
+    },
     "pkgs.ts/ui/devtools-traffic": {
       "name": "@diy-agent/devtools-traffic",
       "version": "0.1.0",
@@ -732,6 +736,8 @@
     "@diy-agent/tools": ["@diy-agent/tools@workspace:pkgs.ts/agent/tools"],
 
     "@diy-agent/traffic": ["@diy-agent/traffic@workspace:pkgs.ts/core/traffic"],
+
+    "@diy-agent/ui-design": ["@diy-agent/ui-design@workspace:pkgs.ts/ui/design"],
 
     "@diy-agent/ui-kit": ["@diy-agent/ui-kit@workspace:pkgs.ts/ui/kit"],
 
