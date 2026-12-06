@@ -45,6 +45,18 @@ export interface FlowHostDeps {
      * 不靠「房间最后一条消息的时刻」—— 模型在思考时不出条，同样不发文消息（如实测那 34 分钟）。
      */
     readonly isRoomBusy: (roomId: string) => boolean;
+    /**
+     * 房间最后一次「出条目」的时刻（心跳）。
+     *
+     * 与 `isRoomBusy` 互补，两者各补对方的漏洞：
+     *   · `isRoomBusy` 只在 session `busy()` 期间为真 —— 两次轮次之间有一瞬不忙；
+     *   · 而模型思考时不出条目、不发文消息，光看消息时刻会误判「没动静」（实测 34 分钟那种）。
+     * 所以判死取**两者较新者**当心跳（见 `heartbeatOf`）。
+     *
+     * 为什么不用 `step.updatedAt`：它只在 `launch()` 写一次，bot 干多久都不动，
+     * 永远比现在早 —— 拿它计时等于「开跑 10 分钟就判死」。
+     */
+    readonly lastActivityOf: (roomId: string) => number | undefined;
     /** 停掉房间里正在跑的那一轮（暂停 / 取消 / 打回都要真停，不能只改状态） */
     readonly cancelTurn: (roomId: string) => void;
 }
@@ -324,11 +336,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      *
      * 判据（2026-12-05 用户裁）读的是 bot 的真实活动，不是流程自己的记账字段：
      *   · 房间还在忙（有 session 在跑）→ 它在干活，**绝不判死**；
-     *   · 房间不忙、且这个 step 已经 running 超过 `STALL_MS` → 真的是没执行主体了
-     *     （进程重启 / 轮次结束了但没交结论），才收口成 failed。
+     *   · 房间不忙 → 计时起点取「**真实心跳**」= max(step 启动时刻, 房间最后一条消息)，
+     *     超过 `STALL_MS` 才收口成 failed（真进程重启 / 轮次结束但没交结论）。
      *
-     * 为什么 `updated_at` 不能当判据：它只在 `launch()` 写一次，bot 干多久都不动
-     * —— 实测 bot 连续工作 34 分钟（每分钟都有工具调用），却在第 6 分钟被判「没动静」。
+     * 为什么 `step.updated_at` 不能单独当计时起点：它只在 `launch()` 写一次，bot 干多久
+     * 都不动 —— 实测 fl-01a2457a 的 bot 从 17:13 一直干到 23:01（306 条消息），却在
+     * 17:19:09 被判「5 分钟没动静」（用户 2026-12-05 报「bot 在工作为啥报错」）。
      *
      * 为什么还要看时长：房间不忙 ≠ 刚开跑。`launch()` 之后到 bot 真正开跑有个缝，
      * 没有时长兜底会在那个缝里误判。
@@ -339,10 +352,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         if (found.status !== 'running') return snapshotOf(found);
         const running = store.listFlowStepRuns(found.id).filter((step) => step.status === 'running');
         if (running.length === 0) return snapshotOf(found);
-        // ① 有人还在干 → 什么都不做（这是本次修复的核心：以前这里根本不看 bot）
+        // ① 有人还在干 → 什么都不做（以前这里根本不看 bot，是误判的直接成因）
         if (found.roomId !== null && deps.isRoomBusy(found.roomId)) return snapshotOf(found);
-        // ② 没人干、且确实超过一个合理窗口 → 收口
-        const stale = running.find((step) => Date.now() - step.updatedAt > STALL_MS);
+        /*
+         * ② 房间眼下不忙：**不能**直接拿 `step.updatedAt` 判死 —— 那是 launch 时刻，
+         * 永远比现在早，于是只要房间在两次轮次之间有一瞬不忙，多轮干活的 bot 立刻被判失败。
+         * 真正的「还在干活」证据是房间里还在出条目：取两者较新者当心跳。
+         */
+        const lastActivity = found.roomId === null ? undefined : deps.lastActivityOf(found.roomId);
+        const heartbeatOf = (step: FlowStepRun): number => Math.max(step.updatedAt, lastActivity ?? 0);
+        const stale = running.find((step) => Date.now() - heartbeatOf(step) > STALL_MS);
         if (stale === undefined) return snapshotOf(found);
         store.saveFlowStepRun({
             ...stale,
@@ -350,7 +369,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             output: {
                 value: {
                     verdict: 'fail',
-                    reason: `没有执行主体了（房间空闲，已 ${String(Math.round(STALL_MS / 60000))} 分钟没收尾）· 可能是进程重启或轮次结束但没交结论`,
+                    reason: `没有执行主体了（房间空闲且 ${String(Math.round(STALL_MS / 60000))} 分钟没有任何动静）· 可能是进程重启或轮次结束但没交结论`,
                 },
             },
             updatedAt: now(),

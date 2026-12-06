@@ -27,6 +27,8 @@ function makeFlow(): {
     store: ReturnType<typeof openStore>;
     /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
     setBusy: (busy: boolean) => void;
+    /** 模拟「房间里刚刚还有条目」= bot 真的在干活（心跳的另一半，见 FlowHostDeps.lastActivityOf） */
+    setLastActivity: (at: number | undefined) => void;
 } {
     const store = openStore(':memory:');
     store.upsertBotProfile({
@@ -60,6 +62,8 @@ function makeFlow(): {
     let roomBusy = false;
     /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
     const said: string[] = [];
+    /** 房间最后一条消息的时刻（真实心跳）；undefined = 这间房从没出过条目 */
+    let lastActivity: number | undefined;
     const flow = createFlowHost({
         store,
         actorOf: () => ({
@@ -83,6 +87,9 @@ function makeFlow(): {
         updateRoomData: () => undefined,
         refreshRoom: () => undefined,
         isRoomBusy: () => roomBusy,
+        // 真实心跳：默认没有（= 房间从未出过条目）。想模拟「bot 一直在干活」就把这个
+        // 改成返回「刚刚」，那时即使 step.updated_at 很旧也不该判死。
+        lastActivityOf: () => lastActivity,
         cancelTurn: () => undefined,
     });
     return {
@@ -93,6 +100,10 @@ function makeFlow(): {
         store,
         setBusy: (busy) => {
             roomBusy = busy;
+        },
+        /** 模拟「房间里刚刚还有条目」= bot 真的在干活 */
+        setLastActivity: (at: number | undefined) => {
+            lastActivity = at;
         },
     };
 }
@@ -379,6 +390,22 @@ describe('判死必须看 bot 的真实活动，不看流程自己的记账字�
         expect(run.status).toBe('pending');
         expect(run.reason).toBe('failed');
         expect(store.listFlowStepRuns(runId)[0]!.status).toBe('failed');
+    });
+
+    it('step 记录很旧但房间刚出过条目 → 仍不判死（2026-12-05 用户报的那一次）', async () => {
+        // 实测现场：fl-01a2457a 的 bot 一直在工作（17:13 → 23:01，300+ 条），
+        // step.updated_at 却停在 launch 那一刻（17:13:30）。只比 step 时间的话，
+        // 房间在两次轮次之间有一瞬不忙就会把他判死（17:19 那次就是这么死的）。
+        const { flow, store, setBusy, setLastActivity } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId); // 记录一小时前
+        setBusy(false); // 那一刻刚好不在跑
+        setLastActivity(Date.now()); // 但房间里刚出过条目 = 真的还在干活
+
+        flow.reapStalled(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
     });
 
     it('房间空闲但还不到窗口 → 不动（launch 之后到开跑之间有缝，不能误判）', async () => {
