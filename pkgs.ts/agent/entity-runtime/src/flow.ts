@@ -315,12 +315,34 @@ export function backTargetsOf(stages: readonly FlowStage[], currentId: string | 
  * 只放**定位与显示**要用的：`flow_runs` 仍是阶段 / 文档 / 验收项的真源，这里不复制正文。
  */
 export function flowRoomData(run: FlowRun): Record<string, unknown> {
-    const index = stageIndex(run.stages, run.currentStage);
-    const current = index < 0 ? undefined : run.stages[index];
+    const known = stageIndex(run.stages, run.currentStage);
+    const current = known < 0 ? undefined : run.stages[known];
+    /**
+     * 跑到第几段。
+     *
+     * `currentStage === null` 有两种处境，**不能都算 0**（2026-12-06 评审实测：完成的那次
+     * 在侧栏上显示成「0/4」，看着像还没开始，与本需求「要完整提示」相悖）：
+     *   · 收尾了（completed / cancelled）→ 全部走完，`stageTotal`；
+     *   · 还没开始（queued）→ 0。
+     * 其余未收尾却没有当前阶段的情况（数据脏了）给 0 —— 宁可说「不知道在哪」，不要谎报走完。
+     */
+    const finished = run.status === 'completed' || run.status === 'cancelled';
+    const index = known >= 0 ? known + 1 : finished ? run.stages.length : 0;
     return {
         title: run.title,
         // 对外地址用 runId（`/workflow/<runId>`，room 自己那个 uuid 不进地址）
         runId: run.id,
+        /**
+         * 同一个 id 的**旧名字**，只给还在读它的两处（`apps/diy2/server/app.ts` 的成员自愈
+         * 与「默认对话对象 = 当前阶段 bot」）。
+         *
+         * 为什么不能只有 `runId`（2026-12-06 评审实测回归）：投影改名之后那两处读到的恒为
+         * `undefined`，于是**在工作流房间不带 @ 说话会退回任务助手**、@ 人的成员自愈也不再跑。
+         * 这正是本提交要治的病「改一个字段漏一处」——手写投影的问题不在字段少，在于**没人
+         * 知道还有谁在读它**。这里两个名字都写，等那两处改成读同一个入口（`runId`）再删旧的；
+         * 删的时候会红在测试上，不会红在用户的房间里。
+         */
+        flowRunId: run.id,
         flow: true,
         // 归属：侧栏靠它把这一行挂到父容器下面（task 或 project）
         ownerType: run.ownerType,
@@ -332,7 +354,7 @@ export function flowRoomData(run: FlowRun): Record<string, unknown> {
         currentStage: run.currentStage,
         // 阶段名与「第几段 / 共几段」：侧栏那行要能说出「卡在哪」，光一个 status 不够
         ...(current === undefined ? {} : { currentStageName: current.name }),
-        stageIndex: index < 0 ? 0 : index + 1,
+        stageIndex: index,
         stageTotal: run.stages.length,
         round: run.round,
         acceptanceTotal: run.acceptance.length,

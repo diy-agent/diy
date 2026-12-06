@@ -55,7 +55,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, RoomEvent, WorktreeFact } from '@diy-agent/entity-runtime';
+import type { CompactEvent, FlowRun, RoomEvent, Store, WorktreeFact } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -708,6 +708,22 @@ function requireRoom(id: string): RoomActor {
     const actor = roomOf(id);
     if (actor === undefined) throw new Error(`房间不存在：${id}`);
     return actor;
+}
+
+/**
+ * 工作流房间 → 它对应的 run（`flow_runs` 那一行）。非工作流房间 / 数据没跟上 → undefined。
+ *
+ * **只在这一个函数里认 `room.data` 的字段名**（2026-12-06 评审的回归根因）：
+ * 原先 chat.send 里两处各写一遍 `actor.spec.data as { flowRunId?: string }`，投影改名成
+ * `runId` 之后它们读到的恒为 `undefined` —— 于是**在工作流房间不带 @ 说话会退回任务助手**、
+ * @ 人的成员自愈也不再跑，而类型系统一声没吭（`as` 断言把不存在的键变成了合法的 `undefined`）。
+ * 现在两个名字都认（投影那边也两个都写），改名只需要改这里一处。
+ */
+export function flowRunOfRoom(store: Pick<Store, 'flowRunOf'>, room: Room): FlowRun | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const id = room.data['runId'] ?? room.data['flowRunId'];
+    if (typeof id !== 'string' || id === '') return undefined;
+    return store.flowRunOf(id);
 }
 
 /** 房间的显示名：任务标题 / 项目名（Room 自己没有 name，见 protocol 里那段注释） */
@@ -1886,8 +1902,7 @@ export async function createDiy2App(opts: {
                      * 于是把阶段 bot 全删光、只剩任务 bot。新版按 flow_runs.bots 补齐（只补缺，不动已有）。
                      */
                     if (actor.spec.type === 'workflow') {
-                        const data = actor.spec.data as { flowRunId?: string };
-                        const run = data.flowRunId === undefined ? undefined : store.flowRunOf(data.flowRunId);
+                        const run = flowRunOfRoom(store, actor.spec);
                         if (run !== undefined) {
                             const have = new Set(actor.spec.members.map((member) => member.botId));
                             const missing = Object.values(run.bots).filter((botId) => !have.has(botId));
@@ -1915,9 +1930,7 @@ export async function createDiy2App(opts: {
                      */
                     const stepBot = ((): string | undefined => {
                         if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
-                        const data = actor.spec.data as { flowRunId?: string };
-                        if (data.flowRunId === undefined) return undefined;
-                        const run = store.flowRunOf(data.flowRunId);
+                        const run = flowRunOfRoom(store, actor.spec);
                         if (run === undefined || run.currentStage === null) return undefined;
                         return run.bots[run.currentStage];
                     })();
