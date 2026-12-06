@@ -295,3 +295,47 @@ export function backTargetsOf(stages: readonly FlowStage[], currentId: string | 
     if (index <= 0) return [];
     return stages.slice(0, index);
 }
+
+/**
+ * 一个 run 投影成**工作流 room 的 `data`** —— 唯一一处这么投影。
+ *
+ * 为什么要有这个函数（2026-12-06，导航树挂回任务下）：`listRooms` 里那份手写的
+ * `data: { title, taskId, runId, flow, currentStage }` 已经腐烂两处：
+ *   · `taskId` —— 该列被迁移 055 删掉了，`String(undefined)` 于是恒为字符串
+ *     `"undefined"`。侧栏按 `data.taskId === task.id` 找子行**永远找不到** →
+ *     「工作流挂不回任务下」（本次需求的直接成因）。
+ *   · 状态 —— 一个字段都没投影（`status / reason / gear / 阶段进度`），侧栏那行只能
+ *     是个没有状态的灰条（用户 2026-12-06：「workflow room 的状态也要提示出来，
+ *     和任务的提示类似，要完整提示」）。
+ *
+ * 所以投影收成一份，三条路共用：启动时 `listRooms` 的全量重建、`flow.start` 建房、
+ * 以及跑起来之后 `FlowHost.syncRoom` 的增量刷新。各写一份的话改一个字段必然漏一处 ——
+ * 这次就是这么漏的。
+ *
+ * 只放**定位与显示**要用的：`flow_runs` 仍是阶段 / 文档 / 验收项的真源，这里不复制正文。
+ */
+export function flowRoomData(run: FlowRun): Record<string, unknown> {
+    const index = stageIndex(run.stages, run.currentStage);
+    const current = index < 0 ? undefined : run.stages[index];
+    return {
+        title: run.title,
+        // 对外地址用 runId（`/workflow/<runId>`，room 自己那个 uuid 不进地址）
+        runId: run.id,
+        flow: true,
+        // 归属：侧栏靠它把这一行挂到父容器下面（task 或 project）
+        ownerType: run.ownerType,
+        ownerId: run.ownerId,
+        // 状态三件套：status 说大态、reason 说「为什么停」、gear 说「bot 能不能自己往下推」
+        status: run.status,
+        reason: run.reason,
+        gear: run.gear,
+        currentStage: run.currentStage,
+        // 阶段名与「第几段 / 共几段」：侧栏那行要能说出「卡在哪」，光一个 status 不够
+        ...(current === undefined ? {} : { currentStageName: current.name }),
+        stageIndex: index < 0 ? 0 : index + 1,
+        stageTotal: run.stages.length,
+        round: run.round,
+        acceptanceTotal: run.acceptance.length,
+        acceptanceDone: run.acceptance.filter((item) => item.humanDone).length,
+    };
+}

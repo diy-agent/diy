@@ -8,7 +8,7 @@
 import { CircleCheck, CircleDot, Folder, Workflow } from 'lucide-react';
 import * as React from 'react';
 
-import { statusMeta, taskStatusOf, workflowStatusLabel, type Room } from '../model';
+import { statusMeta, taskStatusOf, workflowStateInk, workflowStateText, type Room } from '../model';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -193,19 +193,6 @@ const STATUS_ICON = {
 } as const;
 
 /**
- * 工作流实例状态 → 图标颜色（真源 `workflow_runs.status`，中文说法在 `model.ts`）。
- *
- * 沿用任务那套颜色角色：还在跑 = 天蓝（与项目图标同一个蓝）、暂停 = 琥珀、跑完 = 紫
- * （= 任务「收工」的颜色）、中止 = 灰（不是错误，不抢红 —— 红只留给出错）。
- */
-const WORKFLOW_INK: Record<string, string> = {
-    running: 'text-sky-400',
-    paused: 'text-amber-400',
-    done: 'text-violet-400',
-    aborted: 'text-muted-foreground',
-};
-
-/**
  * 只画形状（无交互）：收起态 rail 的行本身就是一个 link，里面不能再嵌 button。
  *
  * 形状 = 容器种类所说的那件事：
@@ -248,12 +235,10 @@ export function StatusGlyph({
     // 颜色：出错一律红（盖掉状态色）；项目平时是自己那颗天蓝，任务按 open / closed，
     // 工作流按实例状态（运行中 = 天蓝、暂停 = 琥珀、跑完 = 紫、中止 = 灰 —— 与任务
     // 「收工是紫」同一套颜色角色，见 DESIGN.md）。
-    const ink = broken
-        ? 'text-rose-400'
-        : workflow
-          ? (WORKFLOW_INK[String(room.data['status'] ?? '')] ?? 'text-muted-foreground')
-          : (meta?.text ?? 'text-sky-400');
-    const workflowLabel = workflowStatusLabel(room);
+    // 工作流的颜色与行尾胶囊用**同一份**（`model.ts` 的 `workflowStateInk`）：
+    // 图标说紫、胶囊说灰那种漂法，根因就是两处各写一份表
+    const ink = broken ? 'text-rose-400' : workflow ? workflowStateInk(room) : (meta?.text ?? 'text-sky-400');
+    const workflowLabel = workflowStateText(room);
     const kindText = isProject
         ? '项目'
         : workflow

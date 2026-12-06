@@ -164,18 +164,22 @@ function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): 
     const address = useAddress();
     const rooms = useRooms();
     if (address.page !== WORKFLOW_PAGE) return fallback;
-    // 工作流页的地址里只有 runId：任务从 room.data 反查（workflow room 记着 taskId）
+    // 工作流页的地址里只有 runId：父容器从 room.data 反查（workflow room 记着 ownerId）。
+    //
+    // 2026-12-06 修：这里原来读 `data.taskId`，而那个列早被迁移 055 删了、投影出来恒为
+    // 字符串 `"undefined"` —— 于是面包屑永远只显示「任务 › 工作流 › run 名」而点不回去。
+    // 归属的唯一口径是 `ownerId`（任务和项目都能起 run，两种都认）。
     const wfRoom = rooms.find(
         (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === address.id,
     );
-    const taskId = String((wfRoom?.data as { taskId?: string } | undefined)?.taskId ?? '');
-    const task = rooms.find((item) => item.id === taskId);
+    const ownerId = String((wfRoom?.data as { ownerId?: string } | undefined)?.ownerId ?? '');
+    const task = rooms.find((item) => item.id === ownerId);
     // room 标题是「<那句话> · <spec 名>」：面包屑最后一级只要前半（spec 名在下一行 / 卡片上有）
     const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
     const backToTask = (): void => {
         if (task === undefined) return;
         // 「工作流」这一级要落到**右侧那个「工作流」tab**，不是默认的对话
-        api.setActive('workflows', 'task-workflows');
+        api.setActive('assets', 'task-workflows');
         navigate(entityAddressOf(task));
     };
     return (

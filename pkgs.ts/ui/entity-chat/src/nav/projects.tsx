@@ -11,6 +11,7 @@ import { RoomRow } from '../components/RoomRow';
 import { roomTitle, visibleInProjectTree, type Room } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useRooms } from '../store';
+import { WorkflowChildren } from './children';
 
 // 只存「收起了哪些」（而不是「展开了哪些」）：新项目默认展开才符合预期，
 // 而且这份名单会自愈 —— 项目删了只是多一个用不到的 id，不用清理。
@@ -122,11 +123,25 @@ const ProjectRow = React.memo(function ProjectRow({
                 onCreateTask={create}
                 onRequestDelete={onRequestDelete}
             />
+            {/* 项目自己名下的 run（2026-12-05 起项目也能起工作流）。只在展开态画：
+                收起态（rail）连任务都不列，子行更没地方摆。任务与项目的子行同级 ——
+                它们都只回答一件事「这个容器跑过哪些 run」，不是新的一层层级。 */}
+            {compact || collapsed ? null : (
+                <WorkflowChildren owner={project} rooms={rooms} compact={compact} onRequestDelete={onRequestDelete} />
+            )}
             {shownTasks.map((task) => (
                 <div key={task.id} className={compact ? '' : 'ml-4'}>
                     <RoomRow room={task} compact={compact} onRequestDelete={onRequestDelete} />
-                    {/* 工作流不再作为侧栏子行（2026-12-05 用户）：只从任务页的「工作流」view 进。
-                        侧栏只放容器（项目 / 任务），工作流是任务内部的执行，不该在导航上多一层。 */}
+                    {/* 任务下面挂的工作流（子节点），一次跑一个实例一行，最新的在上。
+                        2026-12-05 曾摘掉过（「侧栏只放容器」），代价是工作流在导航上没有了入口 ——
+                        用户 2026-12-06 要求挂回来（「现在太深了，很难用」）。
+                        收起态不用再判：项目收起时 `shownTasks` 已经是空的，子行跟着一起藏。 */}
+                    <WorkflowChildren
+                        owner={task}
+                        rooms={rooms}
+                        compact={compact}
+                        onRequestDelete={onRequestDelete}
+                    />
                 </div>
             ))}
         </div>
