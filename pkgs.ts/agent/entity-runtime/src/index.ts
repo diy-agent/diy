@@ -104,7 +104,11 @@ export * from './flow';
 // 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
 export {
     latestVersion,
+    listSpecDirs,
     listVersions,
+    publishSpecVersion,
+    readSpecVersion,
+    readSpecVersionDetailed,
     renderSpecYaml,
     seedBuiltinSpecs,
     specDir,

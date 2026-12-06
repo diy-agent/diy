@@ -23,7 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
+import { publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
@@ -537,6 +537,7 @@ let flowHostInstance: ReturnType<typeof createFlowHost> | undefined;
 function flowOf(): ReturnType<typeof createFlowHost> {
     flowHostInstance ??= createFlowHost({
         store,
+        home: config.home,
         actorOf,
         newEntityId,
         sayAsBot: async (roomId, botId, text, meta) => {
@@ -2206,45 +2207,76 @@ export async function createDiy2App(opts: {
                  * 这几个是**定义侧**：改它不影响任何已在跑的 run（run 用启动快照推进）。
                  * 让别的 run 用上新定义是另一个动作（u152 推送），不在这里。
                  */
-                specList: () => ({
-                    specs: store.listFlowSpecs().map((spec) => ({
-                        id: spec.id,
+                specList: () => {
+                    /*
+                     * 走 `flowOf().specOf` —— 与起 run **同一条路**（磁盘最新版 → 库 → 内置模版）。
+                     *
+                     * 原先这里只列库表 + 内置常量，于是磁盘上落了版本之后界面看不见
+                     * （真机实测：手写 v2 后列表里还是 v0）。定义只有一个真源，
+                     * 读的地方也只该有一处。
+                     */
+                    const specs = flowOf()
+                        .listSpecIds()
+                        .map((id) => {
+                            try {
+                                const spec = flowOf().specOf(id);
+                                return {
+                                    id,
+                                    name: spec.name,
+                                    version: spec.version,
+                                    builtin: spec.builtin,
+                                    stageCount: spec.stages.length,
+                                };
+                            } catch {
+                                return undefined; // 目录坏了 / 解析失败：跳过，不让整个列表炸掉
+                            }
+                        })
+                        .filter((row): row is NonNullable<typeof row> => row !== undefined);
+                    return {
+                        specs,
+                        // 内置模版单列（界面用它做「出厂可选」那一组）
+                        builtin: Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
+                    };
+                },
+                specGet: ({ input }) => {
+                    // 同样走 `specOf`：磁盘改了 yaml 要立刻读得到，不能只看库
+                    const spec = flowOf().specOf(input.specId);
+                    return {
+                        id: input.specId,
                         name: spec.name,
+                        stages: spec.stages,
                         version: spec.version,
                         builtin: spec.builtin,
-                        stageCount: spec.stages.length,
-                        updatedAt: spec.updatedAt,
-                    })),
-                    // 内置的也列出来（库里没有时它们仍然可用）—— 界面选择器要看到全部可选
-                    builtin: Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
-                }),
-                specGet: ({ input }) => {
-                    const stored = store.flowSpecOf(input.specId);
-                    if (stored !== undefined) {
-                        return {
-                            id: stored.id,
-                            name: stored.name,
-                            stages: stored.stages,
-                            version: stored.version,
-                            builtin: stored.builtin,
-                        };
-                    }
-                    const builtin = BUILTIN_FLOWS[input.specId];
-                    if (builtin === undefined) throw new Error(`没有这个 spec：${input.specId}`);
-                    // 库里还没改过它：返回内置定义（version 0 = 从未保存过）
-                    return { id: input.specId, name: builtin.name, stages: builtin.stages, version: 0, builtin: true };
+                    };
                 },
                 specSave: ({ input }) => {
                     const stages = Array.isArray(input.stages) ? (input.stages as never[]) : [];
                     // 校验是唯一一道门：spec 可以经 RPC / 将来的导入进来，不能指望每个入口自己验
                     const errors = validateStages(stages);
                     if (errors.length > 0) return { ok: false, errors };
-                    const saved = store.saveFlowSpec({
-                        id: input.specId,
-                        name: input.name,
-                        stages,
-                    });
-                    return { ok: true, version: saved.version };
+
+                    /*
+                     * 发布 = 新增一个版本目录（2026-12-06 u166）。
+                     *
+                     * 用户：「每次编辑发布后形成新的版本，用以对比差异」—— 所以**不覆盖**旧版本。
+                     * 版本号取目录里现有最大 + 1（不是 db 里那个计数器：目录可能被人删，
+                     * 计数器不知道，用实际目录算才不会撞号）。
+                     *
+                     * 库表仍然写一份：运行的快照来源还是它，且别的地方（specList）按它列。
+                     * 两份真源的过渡期到这里结束 —— 磁盘是**定义**的真源，库是**索引/缓存**。
+                     */
+                    let version: number;
+                    try {
+                        version = publishSpecVersion(config.home, input.specId, {
+                            name: input.name,
+                            stages: stages as never,
+                        });
+                    } catch (error) {
+                        // 目录写不进去时**不假装成功**：库写成功而盘上没版本，用户以为发布了
+                        return { ok: false, errors: [(error as Error).message] };
+                    }
+                    store.saveFlowSpec({ id: input.specId, name: input.name, stages });
+                    return { ok: true, version };
                 },
                 specDrop: ({ input }) => {
                     const dropped = store.dropFlowSpec(input.specId);

@@ -14,6 +14,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
     latestVersion,
     listVersions,
+    publishSpecVersion,
+    readSpecVersion,
+    readSpecVersionDetailed,
     renderSpecYaml,
     seedBuiltinSpecs,
     specDir,
@@ -184,5 +187,72 @@ describe('yaml 渲染', () => {
         // yaml 会把它折成块标量或带引号的形式，两种都行 —— 只要两行都在
         expect(text).toContain('第一行');
         expect(text).toContain('第二行');
+    });
+});
+
+describe('读回与发布（u166）', () => {
+    it('写进去的 yaml 能读回来（往返不丢信息）', () => {
+        writeSpecVersion(home, 's', 1, SPEC);
+        const back = readSpecVersion(home, 's', 1);
+        expect(back).toBeDefined();
+        expect(back!.name).toBe('开发评审');
+        expect(back!.stages.map((s) => s.id)).toEqual(['dev', 'end']);
+        expect(back!.stages[0]!.instruction).toBe('做');
+    });
+
+    it('多行 instruction 往返后换行还在', () => {
+        writeSpecVersion(home, 's', 1, {
+            name: 'x',
+            stages: [{ id: 'a', name: 'A', actor: 'bot', advance: 'auto', instruction: '第一行\n第二行' }],
+        });
+        expect(readSpecVersion(home, 's', 1)!.stages[0]!.instruction).toBe('第一行\n第二行');
+    });
+
+    it('读不到时返回 undefined，并把原因说清楚（不抛）', () => {
+        expect(readSpecVersion(home, '没有', 1)).toBeUndefined();
+        const detailed = readSpecVersionDetailed(home, '没有', 1);
+        expect(detailed.file).toBeUndefined();
+        expect(detailed.reason).toContain('没有这个文件');
+    });
+
+    it('yaml 被人手工改坏 → 返回 undefined + 解析失败原因', () => {
+        mkdirSync(specVersionDir(home, 's', 1), { recursive: true });
+        writeFileSync(join(specVersionDir(home, 's', 1), 'spec.yaml'), 'name: [unclosed\n', 'utf8');
+        const detailed = readSpecVersionDetailed(home, 's', 1);
+        expect(detailed.file).toBeUndefined();
+        expect(detailed.reason).toContain('yaml 解析失败');
+    });
+
+    it('发布：版本号 = 现有最大 + 1', () => {
+        expect(publishSpecVersion(home, 's', SPEC)).toBe(1);
+        expect(publishSpecVersion(home, 's', { ...SPEC, name: '第二版' })).toBe(2);
+        expect(listVersions(home, 's')).toEqual([1, 2]);
+    });
+
+    it('发布前删掉过旧版本 → 仍按实际最大号 +1（不撞号、不留空洞）', () => {
+        publishSpecVersion(home, 's', SPEC); // 1
+        publishSpecVersion(home, 's', SPEC); // 2
+        rmSync(specVersionDir(home, 's', 1), { recursive: true, force: true }); // 删掉 1
+        // 现有最大 = 2 → 下一个是 3（而不是「改成 1」把历史弄乱）
+        expect(publishSpecVersion(home, 's', SPEC)).toBe(3);
+        expect(listVersions(home, 's')).toEqual([2, 3]);
+    });
+
+    it('★ 改 yaml 后读到的是新内容（「不用重构建就生效」的机制）', () => {
+        writeSpecVersion(home, 's', 1, SPEC);
+        expect(readSpecVersion(home, 's', 1)!.stages.map((x) => x.id)).toEqual(['dev', 'end']);
+
+        // 模拟用户/bot 直接改文件（不经任何 API）—— 发布一版新的
+        publishSpecVersion(home, 's', {
+            name: '改过',
+            stages: [{ id: 'only', name: '只剩一段', actor: 'bot', advance: 'auto', instruction: 'x' }],
+        });
+
+        // 读「最新版」拿到的是新的 —— 这就是 specOf 走的那条路
+        const latest = latestVersion(home, 's');
+        expect(latest).toBe(2);
+        expect(readSpecVersion(home, 's', latest)!.stages.map((x) => x.id)).toEqual(['only']);
+        // 旧版没被动过（对比差异的基础）
+        expect(readSpecVersion(home, 's', 1)!.stages.map((x) => x.id)).toEqual(['dev', 'end']);
     });
 });

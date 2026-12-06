@@ -27,10 +27,10 @@
 // 与 `flow_specs` 表的关系（过渡期）：表里那份仍然是运行的快照来源，但**真源改成目录**。
 // 这一步（u165）只做「模版 → 目录」的初始化；读回目录、写新版本是 u166 的事。
 
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { dump as dumpYaml } from 'js-yaml';
+import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
 
 import type { FlowStage } from './flow';
 
@@ -161,4 +161,66 @@ export function seedBuiltinSpecs(
         (ok ? seeded : skipped).push(specId);
     }
     return { seeded, skipped };
+}
+
+/**
+ * 读某一版的定义；读不到（目录 / 文件 / 解析失败）返回 undefined。
+ *
+ * 为什么失败要返回 undefined 而不是抛：调用方（`specOf`）有回落链
+ * （库 → 内置模版），把它变成异常会让「目录被人手改坏了」直接炸掉起 run 的路。
+ * 但**解析错误要能看见**：返回 undefined 时调用方拿不到原因，所以这里额外给一个
+ * `readSpecVersionDetailed` 供需要报错的场合（spec 页、诊断）用。
+ */
+export function readSpecVersion(home: string, specId: string, version: number): SpecFile | undefined {
+    return readSpecVersionDetailed(home, specId, version).file;
+}
+
+/** 同上，但把「为什么读不到」带出来 */
+export function readSpecVersionDetailed(
+    home: string,
+    specId: string,
+    version: number,
+): { file: SpecFile | undefined; reason?: string } {
+    const file = join(specVersionDir(home, specId, version), 'spec.yaml');
+    if (!existsSync(file)) return { file: undefined, reason: `没有这个文件：${file}` };
+    let raw: unknown;
+    try {
+        raw = loadYaml(readFileSync(file, 'utf8'));
+    } catch (error) {
+        return { file: undefined, reason: `yaml 解析失败：${(error as Error).message}` };
+    }
+    if (raw === null || typeof raw !== 'object') return { file: undefined, reason: 'yaml 不是对象' };
+    const row = raw as Record<string, unknown>;
+    const name = typeof row['name'] === 'string' ? row['name'] : specId;
+    const stages = Array.isArray(row['stages']) ? (row['stages'] as FlowStage[]) : [];
+    return { file: { name, stages }, ...(stages.length === 0 ? { reason: 'stages 为空' } : {}) };
+}
+
+/**
+ * 发布一版：版本号 = 现有最大 + 1（**不是** db 里那个计数器）。
+ *
+ * 为什么不用计数器：目录可能被人删（清掉错的初版），计数器不知道；用目录里实际存在的
+ * 最大号 +1，删过也不会撞号、也不会跳出一堆空洞。
+ */
+export function publishSpecVersion(home: string, specId: string, spec: SpecFile): number {
+    const next = latestVersion(home, specId) + 1;
+    if (!writeSpecVersion(home, specId, next, spec)) {
+        throw new Error(`版本目录已存在，拒绝覆盖：${specVersionDir(home, specId, next)}`);
+    }
+    return next;
+}
+
+/** 磁盘上有哪些 spec（目录名）。用于「用户直接建了目录、还没落库」的情形 */
+export function listSpecDirs(home: string): string[] {
+    const root = specsRoot(home);
+    if (!existsSync(root)) return [];
+    const ids: string[] = [];
+    for (const entry of readdirSync(root)) {
+        try {
+            if (statSync(join(root, entry)).isDirectory()) ids.push(entry);
+        } catch {
+            continue;
+        }
+    }
+    return ids.sort();
 }

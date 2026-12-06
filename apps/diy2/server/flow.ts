@@ -16,6 +16,7 @@
 //     真去开 PR / 合并留给后续接 gh（避免把网络与仓库状态塞进这一版）。
 
 import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
+import { latestVersion, listSpecDirs, readSpecVersion } from '@diy-agent/entity-runtime';
 import {
     backTargetsOf,
     stageIndex,
@@ -29,6 +30,13 @@ import {
 
 export interface FlowHostDeps {
     readonly store: Store;
+    /**
+     * 数据根（`~/.diy2` 或 lab 的实例根）—— spec 定义的真源在它下面的 `flow/specs/`。
+     *
+     * 为 undefined 时退回「只用库 + 内置模版」：这保住测试与旧调用点不用改，
+     * 代价是读不到用户改过的 yaml（真机上永远给，`app.ts` 的 `config.home`）。
+     */
+    readonly home?: string;
     readonly actorOf: (spec: Room) => RoomActor;
     readonly newEntityId: () => string;
     readonly sayAsBot: (
@@ -273,6 +281,17 @@ export interface FlowHost {
      * 推送本身只改快照 + 定位，重跑由随后的 `tick` 发起。
      */
     pushSpec(runId: string, specId: string): Promise<{ ok: boolean; reason?: string; movedTo?: string }>;
+    /**
+     * 读一份定义（磁盘最新版 → 库 → 内置模版），**与起 run 用的是同一条路**。
+     *
+     * 为什么必须共用：`app.ts` 的 `specGet` / `specList` 原先各写了一份「先查库、
+     * 查不到回落内置」，于是磁盘落了版本之后，界面看到的仍是库里那份旧定义
+     * （真机实测：手写 v2 后 `specGet` 照样返回 v0 的 4 段）。三处各写一遍 =
+     * 迟早有一处忘记跟着改 —— 这次就是。
+     */
+    specOf(specId: string): { name: string; stages: FlowStage[]; version: number; builtin: boolean };
+    /** 所有可用 spec 的 id（磁盘目录 + 库 + 内置模版），已排序 */
+    listSpecIds(): string[];
 }
 
 export function createFlowHost(deps: FlowHostDeps): FlowHost {
@@ -308,22 +327,46 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * 未知 id 会悄悄跑成 dev-review、不报错 —— 有了可编辑 spec 之后这就是灾难
      * （用户改了自己的 spec，起跑时用的是别人的）。未知 id 直接抛。
      */
-    function specOf(specId: string): { name: string; stages: FlowStage[]; version: number } {
+    function specOf(specId: string): { name: string; stages: FlowStage[]; version: number; builtin: boolean } {
+        /*
+         * 查找顺序（2026-12-06 u166 起）：
+         *   ① **磁盘最新版** —— 真源。用户 / bot 改了 yaml 就该生效，不用重构建、不用重启。
+         *   ② 库表 —— 过渡期兜底（磁盘还没种过、或只经 RPC 存过库的旧数据）。
+         *   ③ 内置模版 —— 出厂可用。
+         *
+         * 为什么磁盘排第一：用户定的模型里目录是**定义的真源**（「导入后就可以编辑了」），
+         * 库只是索引/缓存。顺序反过来的话，改了 yaml 不生效 —— 那正是用户要避免的
+         * 「改了还要重构建」。
+         */
+        if (deps.home !== undefined) {
+            const latest = latestVersion(deps.home, specId);
+            if (latest > 0) {
+                const fromDisk = readSpecVersion(deps.home, specId, latest);
+                if (fromDisk !== undefined && fromDisk.stages.length > 0) {
+                    // builtin 看目录：种子版本（1）来自模版，但用户改过就不是「原样内置」了
+                    return { name: fromDisk.name, stages: [...fromDisk.stages], version: latest, builtin: false };
+                }
+            }
+        }
         const stored = store.flowSpecOf(specId);
         if (stored !== undefined) {
-            return { name: stored.name, stages: [...stored.stages], version: stored.version };
+            return { name: stored.name, stages: [...stored.stages], version: stored.version, builtin: stored.builtin };
         }
         const builtin = BUILTIN_FLOWS[specId];
         if (builtin === undefined) {
             throw new Error(`没有这个 spec：${specId}（可选：${listSpecIds().join(' / ')}）`);
         }
-        return { name: builtin.name, stages: builtin.stages.map((stage) => ({ ...stage })), version: 0 };
+        return { name: builtin.name, stages: builtin.stages.map((stage) => ({ ...stage })), version: 0, builtin: true };
     }
 
     /** 所有可用 spec 的 id（内置 + 库里） */
     function listSpecIds(): string[] {
         const ids = new Set(Object.keys(BUILTIN_FLOWS));
         for (const spec of store.listFlowSpecs()) ids.add(spec.id);
+        // 磁盘上的目录也算（用户可能直接建了一个，还没经 RPC 落库）
+        if (deps.home !== undefined) {
+            for (const specId of listSpecDirs(deps.home)) ids.add(specId);
+        }
         return [...ids].sort();
     }
 
@@ -1254,6 +1297,13 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
             save(run, { acceptance: run.acceptance.filter((item) => item.id !== itemId), updatedAt: now() });
+        },
+
+        specOf(specId) {
+            return specOf(specId);
+        },
+        listSpecIds() {
+            return listSpecIds();
         },
 
         exportDoc(runId) {
