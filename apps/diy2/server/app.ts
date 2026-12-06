@@ -1935,10 +1935,12 @@ export async function createDiy2App(opts: {
                     const records: unknown[] = [];
                     for (const botId of botIds) {
                         const file = sessionJournalPath(home, botId);
-                        if (!existsSync(file)) continue;
                         let text: string;
                         try {
-                            // sync-io-ok: 请求摘要的读端（用户在界面上点开才读，量小；日志文件几十 KB）
+                            // 原来的 `existsSync(file)` 前置判断删掉了：它在同步窗口里多一次
+                            // 文件系统调用，而**不存在时下面这行会抛、被 catch 接住**，结果一样。
+                            //
+                            // sync-io-ok: 请求摘要的读端（用户在界面上点开才读，量小；日志几十 KB）
                             text = readFileSync(file, 'utf8');
                         } catch {
                             continue;

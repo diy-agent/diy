@@ -167,7 +167,7 @@ export function SpecPage() {
                                     <span className="flex w-full items-center gap-1.5">
                                         <span className="truncate font-medium">{row.name}</span>
                                         {row.builtin && (
-                                            <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[10px]">
+                                            <Badge variant="secondary" className="h-4 shrink-0 px-1">
                                                 内置
                                             </Badge>
                                         )}
@@ -194,11 +194,11 @@ export function SpecPage() {
                             <span className="truncate text-sm font-medium">{detail.name}</span>
                             <span className="text-xs text-muted-foreground">{detail.id}</span>
                             {detail.builtin ? (
-                                <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
+                                <Badge variant="secondary" className="h-5 px-1.5">
                                     内置
                                 </Badge>
                             ) : (
-                                <Badge className="h-5 px-1.5 text-[10px]">v{detail.version}</Badge>
+                                <Badge className="h-5 px-1.5">v{detail.version}</Badge>
                             )}
                             <span className="ml-auto text-xs text-muted-foreground">{detail.stages.length} 段</span>
                         </header>
@@ -225,10 +225,10 @@ export function SpecPage() {
                                                 </span>
                                                 <span className="text-sm font-medium">{stage.name}</span>
                                                 <span className="text-xs text-muted-foreground">{stage.id}</span>
-                                                <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                                                <Badge variant="outline" className="h-5 px-1.5">
                                                     {ACTOR_TEXT[stage.actor]}
                                                 </Badge>
-                                                <Badge variant="outline" className="h-5 px-1.5 text-[10px]">
+                                                <Badge variant="outline" className="h-5 px-1.5">
                                                     {ADVANCE_TEXT[stage.advance]}
                                                 </Badge>
                                             </div>
