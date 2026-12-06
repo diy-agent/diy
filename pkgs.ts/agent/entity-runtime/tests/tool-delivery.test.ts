@@ -218,3 +218,37 @@ describe('buildRoomTools：装配即接线', () => {
         expect((tools['read'] as { toModelOutput?: unknown }).toModelOutput).toBeUndefined();
     });
 });
+
+// ── 工具挂在 output 上的**额外字段**不许被投递层剥掉 ──────────────────────
+//
+// 2026-12-06 实证（fl-01a24bb7 超窗 400）：`view_image` 把图片 ref 挂在
+// `output.attachments` 上，而这里是 `return { type, value }` 重建对象 ⇒ 第二轮起
+// `session-images` 找不到 ref ⇒ 图既发不出去、估算与压缩也看不见它（示例：看着 27 万、
+// 真发 134 万 ⇒ 400）。所以「原样带走整条，只换 value」。
+
+describe('capModelOut 不重建输出对象（额外字段要留着）', () => {
+    it('text 型：attachments 等额外键原样保留', async () => {
+        const ref = { id: 'x', kind: 'image', mime: 'image/png', bytes: 2_800_000, displayName: 'a.png' };
+        const capped = capEveryTool({ t: fakeTool(() => 'hi') }, async (t) => t);
+        const out = (await modelOutput(capped, 't', { type: 'text', value: 'short', attachments: [ref] })) as Record<
+            string,
+            unknown
+        >;
+        expect(out['attachments']).toEqual([ref]);
+        expect(out['value']).toBe('short');
+    });
+
+    it('content 型（view_image）：attachments 与媒体块都留着', async () => {
+        const ref = { id: 'y', kind: 'image', mime: 'image/png', bytes: 1000, displayName: 'b.png' };
+        const file = { type: 'file', mediaType: 'image/png', data: { type: 'data', data: new Uint8Array(8) } };
+        const capped = capEveryTool({ v: fakeTool(() => 'x') }, async (t) => t);
+        const out = (await modelOutput(capped, 'v', {
+            type: 'content',
+            value: [{ type: 'text', text: '看一眼' }, file],
+            attachments: [ref],
+        })) as Record<string, unknown>;
+        expect(out['attachments']).toEqual([ref]);
+        const parts = out['value'] as Array<Record<string, unknown>>;
+        expect(parts[1]!['type']).toBe('file');
+    });
+});

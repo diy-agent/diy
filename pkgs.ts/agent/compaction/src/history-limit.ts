@@ -90,6 +90,22 @@ export function estimateTokensOf(text: string): number {
     return Math.ceil(cjk + other / 4);
 }
 
+/**
+ * **图片字节的 token 估算**（压缩判据用）。
+ *
+ * 为什么单独给它一把尺子：`estimateTokensOf` 量的是**字符**，而 transcript 里根本看不见图
+ * ——`media-scrub` 早把 `type:'file'` 换成了一行说明，字节只以 `AttachmentRef.bytes` 的形式
+ * 存在。不算它，就是 2026-12-06 那个 bug：会话显示 27 万 token、真请求 134 万，压缩永远说「没超」。
+ *
+ * 口径是 `bytes / 3`：上游收到的是 base64（4/3 膨胀），而它按 4 字符 1 token 算 ⇒ 恰好
+ * `bytes × 4/3 / 4 = bytes / 3`。实测对得上量级（fl-01a24bb7：2.8 MB 截图 + 25 万文本，
+ * 上游报 131 万）。**宁愿偏高**：高估的代价是早压一次，低估的代价是整轮作废。
+ */
+export function estimateImageTokensOf(bytes: number): number {
+    if (!(bytes > 0)) return 0;
+    return Math.ceil(bytes / 3);
+}
+
 /** 算法只需要这几样（不绑 LocalModelMessage，便于单测与跨层复用） */
 export interface CompactableMessage {
     role: string;

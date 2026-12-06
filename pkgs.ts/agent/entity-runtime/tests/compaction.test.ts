@@ -5,6 +5,7 @@ import { compactBudgetOf } from '@diy-agent/compaction';
 import {
     createSummaryCompactor,
     deriveCompactPosition,
+    estimateTokens,
     retainTokensForTurns,
     simpleCompactor,
     type TranscriptEntry,
@@ -305,5 +306,53 @@ describe('compactBudgetOf：压缩预算要扣掉输出预留', () => {
 
     it('窗口未知（0）⇒ 0，不猜', () => {
         expect(compactBudgetOf(0, 384_000)).toBe(0);
+    });
+});
+
+// ── 图片字节必须进估算（2026-12-06 超窗 400 的第二半根因） ─────────────────
+//
+// transcript 里图早被 media-scrub 换成一行说明，字节只以 `bytes` 存在。不算它，
+// 判据就会在「真请求 134 万 token」时报「才 27 万，没到线」（fl-01a24bb7 实测）。
+
+describe('estimateTokens 把图片字节算进上下文', () => {
+    const shot = (turn: number, bytes: number): TranscriptEntry => ({
+        message: {
+            role: 'tool',
+            content: [
+                {
+                    type: 'tool-result',
+                    toolCallId: `img-${String(turn)}`,
+                    toolName: 'view_image',
+                    // transcript 里的形状：字节已经被 scrub 掉，只剩说明 + ref
+                    output: {
+                        type: 'text',
+                        value: '[a.png（image/png）已交给模型看过；落库不留字节]',
+                        attachments: [{ id: 'x', kind: 'image', mime: 'image/png', bytes, displayName: 'a.png' }],
+                    },
+                },
+            ],
+        } as never,
+        origin: 'self',
+        turn,
+    });
+
+    it('一张 3 MB 的截图 ≈ 100 万 token（不是「一行说明」的几十个 token）', () => {
+        const one = estimateTokens([shot(1, 3_000_000)]);
+        // bytes/3 = 100 万；允许说明文字的零头
+        expect(one).toBeGreaterThan(900_000);
+        expect(one).toBeLessThan(1_100_000);
+        // 不算字节的话只有这一行的几十个 token —— 正是原来那个 bug 的量级
+        const bare: TranscriptEntry = { ...shot(1, 0) };
+        expect(estimateTokens([bare])).toBeLessThan(100);
+    });
+
+    it('人贴的图（entry.attachments）也算', () => {
+        const pasted: TranscriptEntry = {
+            message: { role: 'user', content: '[附图]' },
+            origin: 'public',
+            turn: 1,
+            attachments: [{ id: 'y', kind: 'image', mime: 'image/png', bytes: 2_000_000, displayName: 'b.png' }],
+        };
+        expect(estimateTokens([pasted])).toBeGreaterThan(600_000);
     });
 });
