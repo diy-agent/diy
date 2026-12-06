@@ -192,8 +192,6 @@ export interface RoomActorDeps {
         objective: string;
         /** 需求清单（每条带验收条件） */
         requirements: readonly { id: string; title: string; accept: string }[];
-        /** 实现分解（每个工作项服务哪几条需求） */
-        items: readonly { title: string; instruction: string; covers: readonly string[] }[];
     }) => Promise<{ runId: string; roomId: string }>;
 }
 
