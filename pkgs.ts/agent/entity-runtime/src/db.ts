@@ -10,6 +10,7 @@
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
 import {
+    flowRoomData,
     parseAcceptance,
     parseHistory,
     parseStages,
@@ -2740,6 +2741,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             }
             // 新版工作流 room（2026-12-04）：真源是 `flow_runs`。
             // 旧表已删（迁移 051），旧 run 不再回到侧栏 —— 用户明确不要兼容。
+            //
+            // 投影走 `flowRoomData`（flow.ts）—— 与 `flow.start` / `FlowHost.syncRoom` 同一份。
+            // 这里曾经手写过一份 `{ title, taskId, runId, flow, currentStage }`，两处都烂了：
+            //   · `task_id` 列已被迁移 055 删掉 → `String(undefined)` = 字符串 `"undefined"`，
+            //     侧栏按它找子行永远落空，工作流因此挂不回任务下（本需求的直接成因）；
+            //   · 一个状态字段都没有 → 那一行在侧栏上是个没有状态的灰条。
             const flows = db
                 .prepare('SELECT * FROM flow_runs WHERE room_id IS NOT NULL ORDER BY created_at ASC')
                 .all() as Array<Record<string, unknown>>;
@@ -2750,13 +2757,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     room: {
                         id: roomId,
                         type: 'workflow',
-                        data: {
-                            title: String(row['title'] ?? ''),
-                            taskId: String(row['task_id']),
-                            runId: String(row['id']),
-                            flow: true,
-                            currentStage: row['current_stage'] === null ? null : String(row['current_stage']),
-                        },
+                        data: flowRoomData(flowRunOfRow(row)),
                         members: members[roomId] ?? [],
                     },
                 });

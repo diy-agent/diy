@@ -104,14 +104,34 @@ export function taskNumberOf(room: Room): number | undefined {
 /**
  * 工作流实例状态（`room.data.status`）的说法。
  *
- * 落库的是英文短词（`running` / `paused` / `done` / `aborted`，真源是 `workflow_runs.status`），
- * 中文只在显示这一层出现 —— 与任务状态（`TASK_STATUSES.label`）同一个分工。
+ * 真源是 `flow_runs.status`（`FlowRunStatus`），中文只在显示这一层出现 ——
+ * 与任务状态（`TASK_STATUSES.label`）同一个分工。
+ *
+ * 2026-12-06 修：这里原来写的是**旧模型**的 `running / paused / done / aborted`，
+ * 而那套值在新引擎里已经不存在（迁移 052 收成了五个）—— 于是侧栏上每个工作流行的
+ * 状态字恒为 `undefined`，一行字什么都说明不了。现在按新值来，缺一个键就看得出来。
  */
 export const WORKFLOW_STATUS_LABELS: Record<string, string> = {
-    running: '运行中',
-    paused: '已暂停',
-    done: '已完成',
-    aborted: '已中止',
+    queued: '排队中',
+    running: '处理中',
+    pending: '搁置',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已取消',
+};
+
+/**
+ * `pending` 的原因 → 中文（真源 `FlowReason`）。与 `FLOW_REASON_TEXT`（diy2 的 flowStatus.ts）同一份口径，
+ * 但这份住在 UI 包里 —— 侧栏行不能依赖宿主包。叫不出名字的原因退回状态词。
+ */
+export const WORKFLOW_REASON_LABELS: Record<string, string> = {
+    not_started: '还没开始',
+    human_stage: '等你处理',
+    manual: '干预中：等你处理',
+    no_report: '跑完没交结论',
+    failed: '这一步失败了',
+    interrupted: '你停止了本轮',
+    stopped: '已停工',
 };
 
 /** 工作流实例的状态文字；不是工作流、或状态是没见过的值 → undefined（界面不瞎猜） */
@@ -119,6 +139,48 @@ export function workflowStatusLabel(room: Room): string | undefined {
     if (room.type !== 'workflow') return undefined;
     const raw = room.data['status'];
     return typeof raw === 'string' ? WORKFLOW_STATUS_LABELS[raw] : undefined;
+}
+
+/**
+ * 工作流状态 → 文字色（图标与行尾胶囊共用这一份，2026-12-06 从 `RoomName.tsx` 挪过来）。
+ *
+ * 沿用任务那套颜色角色：在跑 = 天蓝（与项目图标同一个蓝）、等人 / 干预 = 琥珀、
+ * 跑完 = 紫（= 任务「收工」的颜色）、失败 = 红（只留给真出错）、取消 / 排队 = 灰。
+ * 放 model.ts 而不是组件里：`StatusGlyph`（图标）和 `RoomRow`（胶囊）都要用，
+ * 各写一份就会漂成「图标说紫、胶囊说灰」。
+ */
+export const WORKFLOW_STATE_INK: Record<string, string> = {
+    queued: 'text-muted-foreground',
+    running: 'text-sky-400',
+    pending: 'text-amber-400',
+    completed: 'text-violet-400',
+    failed: 'text-rose-400',
+    cancelled: 'text-muted-foreground',
+};
+
+/** 工作流那一行该用的文字色；不认识的状态 → 次要色（不瞎猜、也不抢红） */
+export function workflowStateInk(room: Room): string {
+    const raw = typeof room.data['status'] === 'string' ? room.data['status'] : '';
+    return WORKFLOW_STATE_INK[raw] ?? 'text-muted-foreground';
+}
+
+/**
+ * 这一行的**一句话状态**：有原因就说原因（比「搁置」具体得多），没有就说状态。
+ *
+ * 为什么不止说 status（用户 2026-12-06：「状态也要提示出来，和任务的提示类似，要完整提示」）：
+ * `pending` 一个词盖了五种完全不同的处境 —— 等你点下一步、你自己按了干预、
+ * bot 跑完没交结论、这一步失败了、你把它停了。不说清是哪一种，人就不知道要不要动手。
+ */
+export function workflowStateText(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
+    if (status === '') return undefined;
+    const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
+    if (status === 'pending' && reason !== '') {
+        const named = WORKFLOW_REASON_LABELS[reason];
+        if (named !== undefined) return named;
+    }
+    return WORKFLOW_STATUS_LABELS[status];
 }
 
 /** 工作流当前跑到哪一步（`data.cursor`）；还没开始 / 不是工作流 → undefined */
@@ -129,18 +191,41 @@ export function workflowCursorOf(room: Room): string | undefined {
 }
 
 /**
- * 一个任务下挂的工作流 room（`data.taskId` 指向它的任务），**新的在前**。
+ * 工作流跑到「第几段 / 共几段」的那一段文字（`2/6 · 评审`）；老数据没有这些键 → undefined。
  *
- * 为什么挂在任务下面而不是当独立容器平铺：工作流是「这件事的一次跑法」，不是与任务并列的
- * 另一件事（2026-12-01 用户口径：步骤即 bot、实例绑目标）。侧栏树里它就该是任务的子节点，
+ * 三种旧字段都认：新引擎写 `stageIndex / stageTotal / currentStageName`，
+ * 旧数据库里可能只有 `cursor`（阶段 id）。两种形态都认，界面不必按版本分支。
+ */
+export function workflowStageText(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const index = room.data['stageIndex'];
+    const total = room.data['stageTotal'];
+    const name = room.data['currentStageName'];
+    const label = typeof name === 'string' && name !== '' ? name : workflowCursorOf(room);
+    if (typeof index === 'number' && typeof total === 'number' && total > 0) {
+        return label === undefined ? `${String(index)}/${String(total)}` : `${String(index)}/${String(total)} · ${label}`;
+    }
+    return label;
+}
+
+/**
+ * 一个容器名下挂的工作流 room，**新的在前**。
+ *
+ * 判据是 `data.ownerId`（归属抽象，迁移 053/055 之后的唯一口径）：任务和项目都能起 run，
+ * 两边走同一条路。早先这里读的是 `data.taskId` —— 那个列 2026-12-06 已被删掉，
+ * 投影出来恒为字符串 `"undefined"`，于是子行一个都找不到（工作流挂不回任务下）。
+ *
+ * 为什么挂在父容器下面而不是当独立容器平铺：工作流是「这件事的一次跑法」，不是与父容器
+ * 并列的另一件事（2026-12-01 用户口径：步骤即 bot、实例绑目标）。侧栏树里它该是子节点，
  * 否则一个任务跑三次就有三行同名 room 散在外面，认不出谁是谁的。
  *
- * 顺序取「列表里的倒序」：`rooms.list` 按 `started_at` 升序给（`listRooms`），倒过来正好最新一次
- * 在最上面 —— 人打开侧栏要看的是正在跑的那次。
+ * 顺序取「列表里的倒序」：`rooms.list` 按 `created_at` 升序给，倒过来正好最新一次在最上面。
  */
-export function workflowRunsOf(task: Room, rooms: Room[]): Room[] {
-    if (task.type !== 'task') return [];
-    return rooms.filter((room) => room.type === 'workflow' && room.data['taskId'] === task.id).reverse();
+export function workflowRunsOf(owner: Room, rooms: Room[]): Room[] {
+    if (owner.type !== 'task' && owner.type !== 'project') return [];
+    return rooms
+        .filter((room) => room.type === 'workflow' && room.data['ownerId'] === owner.id)
+        .reverse();
 }
 
 /**
