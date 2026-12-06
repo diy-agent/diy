@@ -37,11 +37,12 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
-import { estimateTokensOf } from '@diy-agent/compaction';
+import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
+import { outputBudgetOf } from './output-budget';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
@@ -968,9 +969,24 @@ export class BotSession {
         let reportedBudget: number | undefined;
         /** 运行时实际生效的步数上限（同上；对账用） */
         let reportedStepCap: number | undefined;
-        const maxOutputTokens = maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens);
-        const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         const windowTokens = this.windowTokensOf();
+        /**
+         * 输出上限按**窗口剩余**算，不照抄模型的 `limit.output`。
+         *
+         * 2026-12-01 实证：deepseek-v4.1-flash 的 limit.output = 384000、窗口 1048576，
+         * 会话到 664947 token 时请求仍写 `max_tokens: 384000` ⇒ 上游 400「combined input and
+         * output 超上限」。压缩判据只量输入，所以「没到压缩线」与「输入+输出超窗」能同时成立。
+         */
+        const outputBudget = outputBudgetOf({
+            limitOutput: maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens),
+            ...(windowTokens === undefined ? {} : { windowTokens }),
+            // 本轮用户消息此刻在 `items` 里（既不在 transcript、也不在 pending：drainPending
+            // 只并「已 ingest 的公共条目」，当前这条要等轮末才进 transcript）。只量 transcript
+            // 会把「粘贴进来的一大段」漏掉，`max_tokens` 照旧按整份 limit.output 发。
+            inputTokens: estimateTokens([...this.transcript, ...this.pending, ...userEntries]),
+        });
+        const maxOutputTokens = outputBudget.maxOutputTokens;
+        const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         /**
          * 超窗自愈：**只重试一次**。
          *
@@ -1363,12 +1379,18 @@ export class BotSession {
         let result: CompactionResult | null;
         try {
             const windowTokens = this.windowTokensOf();
+            // 窗口是 input+output 共享的：压缩预算先扣掉这一轮的输出预留（dsh 的 messageBudget 口径），
+            // 否则按整窗口算触发线，输入早越界了还判「没到线」（2026-12-03 实测 668k 输入被放行）。
+            const budgetWindowTokens =
+                windowTokens === undefined
+                    ? undefined
+                    : compactBudgetOf(windowTokens, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
             result = await compactor.compact({
                 entries: this.transcript,
                 budget,
                 turn: options.turn,
                 turnId: options.turnId,
-                ...(windowTokens === undefined ? {} : { windowTokens }),
+                ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
                 ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),

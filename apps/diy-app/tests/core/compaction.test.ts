@@ -9,7 +9,6 @@ import {
     DEFAULT_HEADTAIL,
     flatPolicyOf,
     clipToolResult,
-    estimateTokens,
     fmtBytes,
     listTurnIds,
     normalizePolicy,
@@ -149,9 +148,6 @@ describe("utf8Bytes / fmtBytes / estimateTokens", () => {
         expect(fmtBytes(512)).toBe("512 B");
         expect(fmtBytes(2048)).toBe("2 KB");
         expect(fmtBytes(2 * 1024 * 1024)).toBe("2.0 MB");
-    });
-    it("estimateTokens = 字节/4（仅估算，不进计费）", () => {
-        expect(estimateTokens(400)).toBe(100);
     });
 });
 

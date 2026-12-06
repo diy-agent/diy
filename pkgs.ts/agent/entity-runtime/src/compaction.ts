@@ -414,8 +414,10 @@ export const SUMMARY_TOOL_NAME = 'submit_summary';
  * 强制工具调用让「格式」成为协议的一部分：拿不到合规参数就是调用失败，判定干净。
  */
 const summaryToolSchema = z.object({
-    conclusions: z.array(z.string()).describe('已经得出、后续仍需要的关键结论（每条一句话）'),
-    changes: z.array(z.object({ path: z.string(), what: z.string() })).describe('改动过的文件及其要点'),
+    conclusions: z
+        .array(z.string())
+        .describe('已得出、后续仍需要的关键结论（含目标与已定决策、已完成事项；每条一句话）'),
+    changes: z.array(z.object({ path: z.string(), what: z.string() })).describe('改动过的文件及其要点（路径原样）'),
     // 自己建的 worktree / 分支 / PR：压缩后最容易被当成「别人的」那类事实（见 #682）
     created: z
         .array(
@@ -426,13 +428,28 @@ const summaryToolSchema = z.object({
             }),
         )
         .describe('你自己建的 worktree / 分支 / PR（不是仓库里存在的全部）'),
-    todos: z.array(z.string()).describe('尚未完成、接下来要做的'),
-    open: z.array(z.string()).describe('尚未决定、需要用户拍板的问题'),
+    todos: z.array(z.string()).describe('尚未完成、紧接着要做的（每步一句）'),
+    open: z.array(z.string()).describe('卡住 / 尚未决定、需要用户拍板的问题（保留原话）'),
 });
 
+/**
+ * 摘要的**系统措辞**（2026-12-03 对齐 dsh / opencode 的压缩提示词，与手动压缩的检查点同口径）。
+ *
+ * 规则来源：dsh（terse bullets / 不提及压缩 / 旧检查点合并）与 opencode（不摘设置类 /
+ * 精确保留路径命令错误串 / 只带未决问题）。结构仍是「强制 tool-call + 五个字段」——
+ * 换自由文本会让校验与渲染回到不可靠的老路，字段本身已覆盖七维度的落位（见下方说明）。
+ */
 const SUMMARY_SYSTEM =
-    '你是会话压缩助手。把用户给出的历史压成「接续工作用的摘要」，只通过 ' +
-    `${SUMMARY_TOOL_NAME} 工具提交；不要输出任何解释、前言或正文。`;
+    '你是会话压缩助手。把「即将被丢弃的会话历史」压成一份交给下一个接手者的检查点，只通过 ' +
+    `${SUMMARY_TOOL_NAME} 工具提交；不要输出任何解释、前言或正文。\n\n` +
+    '写法要求（逐条照做）：\n' +
+    '- 简洁单行要点，不要散文；只保留对继续工作有用的，宁缺毋滥。\n' +
+    '- 不摘设置类内容：AGENTS.md / 环境 / 任务设置 / 工程守则（接手者会单独拿到最新版），不要复述。\n' +
+    '- 路径、命令、错误串、标识符、数字原样保留。\n' +
+    '- 用户明确说过的要求、偏好、纠正保留原话；已被更新历史回答或解决的旧问题不要重复。\n' +
+    '- 工作状态这样放：目标与已定决策、已完成的写 conclusions；卡住 / 等拍板的写 open；接着要做的写 todos。\n' +
+    '- 输入里如果已有 <summary> 块（之前的摘要）：合并它 —— 仍成立的事实保留、过时的丢掉，写一份统一结果，不要照抄也不要无视。\n' +
+    '- 不要提及「压缩」「摘要」这件事本身。';
 
 /** 工具入参（SDK 已按 schema 校验）→ SummaryData；turns 由调用方覆盖 */
 function coerceSummary(input: unknown): SummaryData | null {

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { friendlyError } from '../src/errors';
+import { friendlyError, isContextOverflow } from '../src/errors';
 
 describe('friendlyError', () => {
     it('连接超时：指出主机，提示检查网络', () => {
@@ -46,5 +46,21 @@ describe('friendlyError', () => {
 
     it('认不出来就保留第一行原文（不丢诊断信息）', () => {
         expect(friendlyError(new Error('tool exploded\nstack line 1\nstack line 2'))).toBe('tool exploded');
+    });
+});
+
+describe('isContextOverflow', () => {
+    it('combined input+output 超窗也算超窗（deepseek 一类的文案）', () => {
+        // 2026-12-03 实测原文：窗口是 input+output 合计，输入 668795 + max_tokens 384000 > 1048576
+        const error = new Error(
+            'This model configuration accepts at most 1048576 combined input and output tokens. ' +
+                'However, your request has 668795 input tokens and asks for 384000 output tokens ' +
+                '(1052795 tokens total). Please reduce the input length or requested output length.',
+        );
+        expect(isContextOverflow(error)).toBe(true);
+    });
+
+    it('普通的 400 不认成超窗', () => {
+        expect(isContextOverflow(new Error('reasoning_content is required'))).toBe(false);
     });
 });

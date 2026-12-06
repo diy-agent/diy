@@ -15,7 +15,7 @@
 //
 // 2026-12-02 另一批：摘要开关 + 两笔压缩成本预估（口径与后端 compactEstimate 同源）。
 
-import { Gauge, Scissors } from 'lucide-react';
+import { Scissors } from 'lucide-react';
 import * as React from 'react';
 
 import { moneyText, type CompactEstimate, type Room, type SessionInfo } from '@diy-agent/chat-core';
@@ -209,15 +209,22 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                     <Button
                         variant="outline"
                         size="xs"
-                        title="查看每个 bot 的上下文占用，手动压缩"
+                        title={
+                            windowTokens === undefined
+                                ? `上下文 ${fmt(used)} tok（窗口未知）`
+                                : `上下文 ${fmt(used)} / ${fmt(windowTokens)} tok（${Math.round((ratio ?? 0) * 100)}%）`
+                        }
                         className="gap-1 text-muted-foreground"
                     />
                 }
             >
-                <Gauge className="size-3" />
-                上下文 {fmt(used)}
-                {windowTokens !== undefined && <span className="opacity-60">/ {fmt(windowTokens)}</span>}
-                {ratio !== undefined && <span className="opacity-60">({Math.round(ratio * 100)}%)</span>}
+                {/* 只留圆环 + 百分比（2026-12-03 用户口径：省空间，详情进 hover） */}
+                <RadialProgress
+                    value={ratio === undefined ? null : Math.min(100, Math.round(ratio * 100))}
+                    {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
+                    label={`上下文占用 ${ratio === undefined ? '未知' : `${Math.round(ratio * 100)}%`}`}
+                />
+                {ratio === undefined ? '—' : `${Math.round(ratio * 100)}%`}
             </PopoverTrigger>
 
             {/* 底栏在屏幕底部：默认向上弹（side=up），侧栏里那种向下 */}
