@@ -97,6 +97,7 @@ import {
     saveDefaultModel as writeDefaultModel,
     saveProvider as writeProvider,
 } from '@diy-agent/model-catalog';
+import { recoverAll } from './resume';
 
 /** 装配层（index / dev）已经装好 provider；这里取句柄。未装时是 noop，不报错。 */
 const log = openLog('app');
@@ -590,6 +591,10 @@ function flowOf(): ReturnType<typeof createFlowHost> {
             actorOf(room);
         },
         isRoomBusy: (roomId) => rooms.get(roomId)?.busy() === true,
+        // 判死的「真实心跳」：这个房间最后一条消息的时刻。
+        // 拿 step.updated_at 计时不行 —— 它只在 launch() 写一次，bot 干多久都不动
+        // （2026-12-05 实测：bot 一直在干活，却在第 6 分钟被判「没动静」）。
+        lastActivityOf: (roomId) => store.lastItemAtByRoom([roomId])[roomId],
         cancelTurn: (roomId) => {
             rooms.get(roomId)?.cancel();
         },
@@ -825,13 +830,24 @@ async function resume(): Promise<void> {
     } catch (error) {
         log.warn('清理投递失败（不影响启动）', { error: (error as Error).message });
     }
-    for (const [roomId, actor] of rooms) {
-        try {
-            await actor.recover();
-        } catch (error) {
-            log.warn('续跑房间失败，继续下一个', { roomId, error: (error as Error).message });
-        }
-    }
+    /*
+     * 各房间**并发**续跑，而不是串行等。
+     *
+     * 为什么改（2026-12-06 实测）：`recover()` 的 Promise 要到**整轮对话跑完**才 resolve
+     * （它 `await post()`，而 post 等 bot 把这一轮干完）。串行意味着：
+     * 第一个房间有个待投递 → 真跑一轮几分钟 → 后面 12 个房间全在排队等。
+     * 实测 `fl-01a2457a-room` 重投时卡住，`fl-01a246dc-room` 那条 working 投递
+     * 从头到尾没被碰过 —— 队列被前面堵死，永远轮不到。
+     *
+     * 并发之后每房间各自推进，谁也堵不住谁。原本的「串行是为了避免同时向网关发请求
+     * 导致 429」这条理由仍然成立 —— 所以并发度交给 provider 侧的限流去管，
+     * 而不是用「一个房间卡住全部」这种土办法（那是拿正确性换限流）。
+     *
+     * 单个房间失败/超时不影响其余：recover 内部已逐条兜住，这里再兜一层房间级。
+     */
+    await recoverAll(rooms, (roomId, error) => {
+        log.warn('续跑房间失败', { roomId, error: (error as Error).message });
+    });
     /*
      * 把活跃的工作流挂回来（2026-12-05）。
      *
