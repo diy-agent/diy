@@ -1,0 +1,188 @@
+// spec-store 的落盘规则（2026-12-06 u164/u165）。
+//
+// 钉的是用户定的那三条：
+//   ① 一个 spec = 一个目录（还可能有别的资源），不是单文件
+//   ② 每次发布 = 新增版本目录，旧版本留着 —— 因为「用以对比差异」
+//   ③ 内置是**模版**：初始化时拷一份到生产目录，之后两边没关系（改过就不再盖回去）
+
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+    latestVersion,
+    listVersions,
+    renderSpecYaml,
+    seedBuiltinSpecs,
+    specDir,
+    specsRoot,
+    specVersionDir,
+    writeSpecVersion,
+} from '../src/spec-store';
+
+let home = '';
+
+beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'diy-spec-'));
+});
+
+afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+});
+
+const SPEC = {
+    name: '开发评审',
+    stages: [
+        { id: 'dev', name: '实现', actor: 'bot' as const, advance: 'auto' as const, instruction: '做' },
+        { id: 'end', name: '结束', actor: 'human' as const, advance: 'human' as const },
+    ],
+};
+
+describe('磁盘形状', () => {
+    it('spec 根在 <home>/flow/specs 下（用户指定的位置）', () => {
+        expect(specsRoot('/h')).toBe(join('/h', 'flow', 'specs'));
+        expect(specDir('/h', 'dev-review')).toBe(join('/h', 'flow', 'specs', 'dev-review'));
+        expect(specVersionDir('/h', 'dev-review', 2)).toBe(
+            join('/h', 'flow', 'specs', 'dev-review', '2'),
+        );
+    });
+
+    it('写一版 = 建 <id>/<version>/spec.yaml', () => {
+        expect(writeSpecVersion(home, 'dev-review', 1, SPEC)).toBe(true);
+        const file = join(specVersionDir(home, 'dev-review', 1), 'spec.yaml');
+        expect(existsSync(file)).toBe(true);
+        const text = readFileSync(file, 'utf8');
+        expect(text).toContain('name: 开发评审');
+        expect(text).toContain('id: dev');
+    });
+
+    it('附属资源写在同一个版本目录里（用户：每个工作流是一个完整的目录）', () => {
+        writeSpecVersion(home, 'with-assets', 1, {
+            ...SPEC,
+            assets: { 'prompts/review.md': '你怎么审', 'scripts/check.sh': '#!/bin/sh\necho hi\n' },
+        });
+        const dir = specVersionDir(home, 'with-assets', 1);
+        expect(readFileSync(join(dir, 'prompts/review.md'), 'utf8')).toBe('你怎么审');
+        expect(readFileSync(join(dir, 'scripts/check.sh'), 'utf8')).toContain('echo hi');
+    });
+});
+
+describe('版本目录（用以对比差异）', () => {
+    it('多版并存，旧版不被覆盖', () => {
+        writeSpecVersion(home, 's', 1, SPEC);
+        writeSpecVersion(home, 's', 2, { ...SPEC, name: '改过的' });
+
+        expect(listVersions(home, 's')).toEqual([1, 2]);
+        expect(latestVersion(home, 's')).toBe(2);
+        // 关键：第 1 版还在，而且内容没被第 2 版盖掉 —— 这是「能对比差异」的前提
+        expect(readFileSync(join(specVersionDir(home, 's', 1), 'spec.yaml'), 'utf8')).toContain('name: 开发评审');
+        expect(readFileSync(join(specVersionDir(home, 's', 2), 'spec.yaml'), 'utf8')).toContain('name: 改过的');
+    });
+
+    it('同一个版本号写两次 → 拒绝（静默覆盖会把历史抹掉）', () => {
+        expect(writeSpecVersion(home, 's', 1, SPEC)).toBe(true);
+        expect(writeSpecVersion(home, 's', 1, { ...SPEC, name: '想盖掉' })).toBe(false);
+        // 原内容还在
+        expect(readFileSync(join(specVersionDir(home, 's', 1), 'spec.yaml'), 'utf8')).toContain('name: 开发评审');
+    });
+
+    it('版本号只认数字目录（1.bak / notes 之类不算版本）', () => {
+        writeSpecVersion(home, 's', 1, SPEC);
+        mkdirSync(join(specDir(home, 's'), 'notes'), { recursive: true });
+        writeFileSync(join(specDir(home, 's'), '1.bak'), 'x', 'utf8');
+        expect(listVersions(home, 's')).toEqual([1]);
+    });
+
+    it('没有版本时 latestVersion = 0（而不是 NaN / undefined）', () => {
+        expect(latestVersion(home, '从没初始化过')).toBe(0);
+    });
+});
+
+describe('内置模版初始化（幂等）', () => {
+    const BUILTINS = {
+        'dev-review': SPEC,
+        'dev-review-pr': { ...SPEC, name: '开发评审 + PR' },
+    };
+
+    it('第一次跑：每份模版种到 version 1', () => {
+        const result = seedBuiltinSpecs(home, BUILTINS);
+        expect(result.seeded.sort()).toEqual(['dev-review', 'dev-review-pr']);
+        expect(result.skipped).toEqual([]);
+        expect(latestVersion(home, 'dev-review')).toBe(1);
+    });
+
+    it('第二次跑：全部跳过（幂等，不会种出 2/ 来）', () => {
+        seedBuiltinSpecs(home, BUILTINS);
+        const again = seedBuiltinSpecs(home, BUILTINS);
+        expect(again.seeded).toEqual([]);
+        expect(again.skipped.sort()).toEqual(['dev-review', 'dev-review-pr']);
+        // 关键：没有多出版本目录
+        expect(listVersions(home, 'dev-review')).toEqual([1]);
+    });
+
+    it('用户改过之后（有 2/）不再拿模版盖回去', () => {
+        seedBuiltinSpecs(home, BUILTINS);
+        writeSpecVersion(home, 'dev-review', 2, { ...SPEC, name: '用户改的' });
+
+        seedBuiltinSpecs(home, BUILTINS);
+        expect(listVersions(home, 'dev-review')).toEqual([1, 2]);
+        // 用户那版还在，且是最新 —— 初始化没有回滚它
+        expect(latestVersion(home, 'dev-review')).toBe(2);
+        expect(readFileSync(join(specVersionDir(home, 'dev-review', 2), 'spec.yaml'), 'utf8')).toContain(
+            'name: 用户改的',
+        );
+    });
+
+    // ★ 下面这条才是「有没有版本检查」的**鉴别性**用例。
+    //
+    // 上一条不够：用户有 2/ 时，就算去掉版本检查、盲目去写 1/，`writeSpecVersion` 也会因为
+    // 「1/ 已存在」而拒绝 —— 结果碰巧一样，测试假绿（反向验证时实测过：挖掉检查仍 13 passed）。
+    // 真正区分两者的是「version 1 被删掉」：用户可能是**故意删的**（清掉错的初版）。
+    //   · 有版本检查（现在）：看得到 2/ ⇒ 跳过 ⇒ 不会把 1/ 复活
+    //   · 没版本检查：只问「1/ 在不在」⇒ 不在就写 ⇒ **把用户删掉的初版又种回来**
+    it('用户删掉了 v1、只留 v2 → 不把 v1 复活（版本检查的鉴别性用例）', () => {
+        seedBuiltinSpecs(home, BUILTINS);
+        writeSpecVersion(home, 'dev-review', 2, { ...SPEC, name: '用户改的' });
+        rmSync(specVersionDir(home, 'dev-review', 1), { recursive: true, force: true });
+
+        seedBuiltinSpecs(home, BUILTINS);
+
+        // 没有被复活的 1/
+        expect(listVersions(home, 'dev-review')).toEqual([2]);
+        expect(existsSync(specVersionDir(home, 'dev-review', 1))).toBe(false);
+    });
+});
+
+describe('yaml 渲染', () => {
+    it('不写 version / builtin 这类元信息（版本由目录名表达，避免两份真相）', () => {
+        const text = renderSpecYaml(SPEC);
+        expect(text).not.toContain('version');
+        expect(text).not.toContain('builtin');
+    });
+
+    it('human 阶段没有 instruction 时不写空串（少噪声 diff）', () => {
+        const text = renderSpecYaml(SPEC);
+        const endBlock = text.slice(text.indexOf('id: end'));
+        expect(endBlock).not.toContain('instruction');
+    });
+
+    it('instruction 有多行时保留换行', () => {
+        const text = renderSpecYaml({
+            name: 'x',
+            stages: [
+                {
+                    id: 'a',
+                    name: 'A',
+                    actor: 'bot',
+                    advance: 'auto',
+                    instruction: '第一行\n第二行',
+                },
+            ],
+        });
+        // yaml 会把它折成块标量或带引号的形式，两种都行 —— 只要两行都在
+        expect(text).toContain('第一行');
+        expect(text).toContain('第二行');
+    });
+});

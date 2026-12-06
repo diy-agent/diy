@@ -23,6 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
+import { seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
@@ -1334,6 +1335,28 @@ export async function createDiy2App(opts: {
 
     await mkdir(config.home, { recursive: true });
     store = bootStage('openStore', () => openStore(config.dbPath));
+
+    /*
+     * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
+     *
+     *   「内置流程发布后的app是没办法直接改动git库的，所以内置的才是模版，初始化时把模版
+     *     复制到生产环境目录 …~/.diy2/flow/specs/<每个定义放到一个目录>/版本/yaml文件」
+     *
+     * 幂等：判据是「这个 spec 一个版本目录都没有」——**不是**「目录不存在」。
+     * 用户改过它（于是有 2/、3/）就不能再拿模版盖回去。
+     *
+     * ★ 为什么放在装配段而不是 `resume()` 里：**它不动 bot**，只是把本地文件种上。
+     *   放 resume 里会被 `--resume off` 一起挡住 —— lab 就是这么起的，于是「初始化」
+     *   在 lab 上从来没跑过（第一次接的时候实测：磁盘上什么都没有，日志也没那行）。
+     *   resume 挡的是「两个实例各推各的、动同一个分支」这类动手的活，种文件不属于那类。
+     */
+    bootStage('seedSpecs', () => {
+        const seeded = seedBuiltinSpecs(config.home, BUILTIN_FLOWS);
+        if (seeded.seeded.length > 0) {
+            log.info(`[flow] 内置模版已初始化到 ${specsRoot(config.home)}：${seeded.seeded.join(' / ')}`);
+        }
+        return seeded;
+    });
     // worktree 归属：目录名 = `<房间号>-<主题>`，房间号→标题从 rooms 查（模型不用再猜「这是谁的」）
     worktreeFacts = createWorktreeFacts({
         repoRoot: config.repoRoot,

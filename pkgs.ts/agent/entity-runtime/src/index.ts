@@ -101,6 +101,18 @@ export { Projector, nextId } from './projection';
 export { activeTraceId, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
 export { RoomActor, type RoomActorDeps, type SessionInfo as RoomSessionInfo } from './room';
 export * from './flow';
+// 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
+export {
+    latestVersion,
+    listVersions,
+    renderSpecYaml,
+    seedBuiltinSpecs,
+    specDir,
+    specsRoot,
+    specVersionDir,
+    writeSpecVersion,
+} from './spec-store';
+export type { SeedResult, SpecFile } from './spec-store';
 export type { RoomStatus } from './types';
 export { createRoomContext, type WorktreeFact } from './system-context';
 export { buildRoomTools, type RoomJobs, type RoomToolsOptions, type RunCodeHost } from './tools/index';
