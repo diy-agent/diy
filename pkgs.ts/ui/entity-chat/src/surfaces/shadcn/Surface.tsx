@@ -20,9 +20,11 @@ import {
     Hourglass,
     Loader2,
     Paperclip,
+    Plus,
     Send,
     Square,
     Terminal as TerminalIcon,
+    Workflow as WorkflowIcon,
     X as XIcon,
 } from 'lucide-react';
 import * as React from 'react';
@@ -82,7 +84,7 @@ import { takeLocate } from '../../originLocate';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
-import { acceptsImages } from '../../models';
+import { acceptsImages, modelLabel } from '../../models';
 import { CopyButton } from '../../components/CopyButton';
 import { BotAvatar } from '../../components/BotAvatar';
 import { flashAskCardWhenRendered, registerAskJumper } from '../../askJump';
@@ -98,9 +100,22 @@ import { RoomStatusBar } from '../../components/RoomStatusBar';
 import { RetryButton } from '../../components/RetryButton';
 import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
+import { mentionIdsOf, setComposerMentions } from '../../composerMentions';
 import { useMentionCandidates } from '../../mentions';
-import { actions, conversationOf, useBotProfiles, useProviders, useQueuedOf, useRooms, useStore } from '../../store';
+import {
+    actions,
+    conversationOf,
+    diy2,
+    openEntity,
+    useBotProfiles,
+    useProviders,
+    useQueuedOf,
+    useRooms,
+    useStore,
+} from '../../store';
+import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
+import type { Item } from '../../model';
 
 const TOOL_STATUS = { running: 'running', ok: 'ok', error: 'error' } as const;
 
@@ -447,6 +462,56 @@ function RunsView({
     );
 }
 
+/** 系统消息卡片：图标 + 来源 + 时间 + 正文 + 「源代码」（原始 JSON） */
+function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): React.JSX.Element {
+    const [source, setSource] = React.useState(false);
+    const raw = React.useMemo(
+        () =>
+            JSON.stringify(
+                {
+                    kind: entry.kind,
+                    at: entry.at,
+                    author: entry.author,
+                    visibility: entry.visibility,
+                    workflow: entry.workflow,
+                    parts: entry.parts,
+                    deliveries: entry.deliveries,
+                },
+                null,
+                2,
+            ),
+        [entry],
+    );
+    return (
+        <div className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <TerminalIcon className="size-3 shrink-0" />
+                <span className="text-foreground/80">{entry.author?.name ?? '系统'}</span>
+                <span>
+                    <Time at={entry.at} />
+                </span>
+                <ScopeBadge visibility={entry.visibility} />
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto h-5 px-1 text-xs text-muted-foreground"
+                    onClick={() => setSource((value) => !value)}
+                >
+                    {source ? '收起' : '源代码'}
+                </Button>
+            </div>
+            <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-foreground/90">
+                {text}
+            </div>
+            {source && (
+                <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
+                    {raw}
+                </pre>
+            )}
+        </div>
+    );
+}
+
 function EntryView({
     entry,
     roomId,
@@ -459,6 +524,8 @@ function EntryView({
     /** 这一轮人说的话（重发用）；没有就不给重试按钮 */
     retryText?: string;
 }) {
+    /** 模型名要查目录（`muse-spark-1.3-contributor` → 「Muse Spark 1.3 (Contributor)」） */
+    const providers = useProviders();
     if (entry.kind === 'notice') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         // 后台作业收口：带结构化事实的画卡片（run id / 状态 / 退出码 / 输出尾部）
@@ -466,14 +533,17 @@ function EntryView({
         // 压缩两态：请求（要开始压缩了 + 可点开的指令原文）与结论卡（压了多少 / 摘要可展开）
         if (entry.compact?.kind === 'request') return <CompactRequestCard notice={entry.compact} text={text} />;
         if (entry.compact?.kind === 'result') return <CompactResultCard notice={entry.compact} />;
-        return (
-            <div className="my-1 flex items-center gap-3 text-xs text-muted-foreground">
-                <span className="h-px flex-1 bg-border" />
-                <ScopeBadge visibility={entry.visibility} />
-                <span>{text}</span>
-                <span className="h-px flex-1 bg-border" />
-            </div>
-        );
+        // 系统提示（2026-12-04 用户）：**不要画成 bot 消息**，也不是「一条细横线中间夹一句」
+        // —— 改成系统卡片：谁发的 + 时间 + 「源代码」，正文完整可读。
+        // 工作流的执行指令就落在这里，人要看的是「它到底说了什么」，不是一行灰字。
+        return <SystemNotice entry={entry} text={text} />;
+    }
+
+    // 系统身份发的消息（工作流的执行指令、控制动作）：**不是 bot 说话**，不画头像，
+    // 一律是系统卡片（用户 2026-12-04）
+    if (entry.author?.role === 'system') {
+        const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
+        return <SystemNotice entry={entry} text={text} />;
     }
 
     if (entry.kind === 'error') {
@@ -550,6 +620,15 @@ function EntryView({
                         </Bubble>
                     )}
                     <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
+                        {/* 回执（2026-12-03 用户）：room 能发言就得让人知道话去了哪 ——
+                            「发给：dev」/「没有接收人」都在这一行，不让一句话看起来凭空消失。 */}
+                        {entry.receipt !== undefined && (
+                            <span title={entry.receipt.reason}>
+                                {entry.receipt.names.length > 0
+                                    ? `发给：${entry.receipt.names.join('、')}`
+                                    : (entry.receipt.reason ?? '没有接收人')}
+                            </span>
+                        )}
                         {failed.length > 0 && (
                             <span className="text-destructive">{failed.map((d) => `${d.name} 未送达`).join('、')}</span>
                         )}
@@ -568,26 +647,51 @@ function EntryView({
     // 「说话被打断、接着往下说」。
     const continuation = entry.segment !== undefined && entry.segment > 0;
     return (
-        <Message className="group my-4">
-            <MessageAvatar className="size-[26px]">
-                <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 20 : 26} />
-            </MessageAvatar>
-            <MessageContent>
+        // 版式（2026-12-04 用户）：**头像 + 名字同一行，内容从下一行起**。
+        // 之前用 Message/MessageAvatar/MessageContent 的左右两栏，头像独占 26px 一列、
+        // 正文往里缩 —— 多 bot 的房间里左边缘整片空白，看不出层级。
+        <div className="group my-4">
+            <div className="mb-1 flex items-center gap-1.5 text-xs">
+                <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 16 : 20} />
                 {continuation ? (
-                    <div className="mb-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
                             {entry.author?.name ?? 'bot'}
                         </span>
-                        <span className="opacity-70">↳ 接着上一条继续</span>
-                    </div>
+                        <span className="text-muted-foreground opacity-70">↳ 接着上一条继续</span>
+                    </>
                 ) : (
-                    <MessageHeader className="mb-0.5">
+                    <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
                             {entry.author?.name ?? 'bot'}
                         </span>
+                        {/* 工作流归属（2026-12-03）：这条属于哪个工件、哪一步 —— 对话与 Flow view
+                            的共同语言。没有 workflow 元数据的普通对话不显示。 */}
+                        {entry.workflow !== undefined && (
+                            <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground">
+                                {entry.workflow.unitId ?? 'run'}
+                                {entry.workflow.nodeId === undefined ? '' : ` · ${entry.workflow.nodeId}`}
+                            </span>
+                        )}
                         <span className="text-xs text-muted-foreground">
                             <Time at={entry.turn?.startedAt ?? entry.at} />
                         </span>
+                        {/*
+                         * 这一条回复是哪个模型跑的（2026-12-05 用户要求）。
+                         *
+                         * 为什么必须可见：刚出过「换了模型没生效」—— 配置里改了、会话还跑老的，
+                         * 界面上看不出区别，只能事后猜。把**实际生效**的 modelKey 贴在名字这一行，
+                         * 一眼就能对账。数据来自服务端 `turn.end`（不是前端猜的配置值）。
+                         * 老数据没记模型名 → 不画占位，省得让人以为「用的就是未设置」。
+                         */}
+                        {entry.turn?.modelKey !== undefined && entry.turn.modelKey !== '' && (
+                            <span
+                                className="shrink-0 rounded border border-border/60 px-1 font-mono text-[10px] text-muted-foreground"
+                                title={`这一轮实际用的模型：${entry.turn.modelKey}`}
+                            >
+                                {modelLabel(providers, entry.turn.modelKey)}
+                            </span>
+                        )}
                         {copyable !== '' && (
                             // 悬停才浮现：常驻的复制按钮会让每条回复都多一行视觉噪音
                             <CopyButton
@@ -595,8 +699,10 @@ function EntryView({
                                 className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
                             />
                         )}
-                    </MessageHeader>
+                    </>
                 )}
+            </div>
+            <div className="min-w-0">
                 <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
                 {entry.stopNote !== undefined && (
                     // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
@@ -620,8 +726,8 @@ function EntryView({
                     {...(retryText === undefined ? {} : { retryText })}
                     {...(entry.parts.some((part) => part.kind === 'error') ? { failureCard: false } : {})}
                 />
-            </MessageContent>
-        </Message>
+            </div>
+        </div>
     );
 }
 
@@ -633,10 +739,13 @@ const MessageList = React.memo(function MessageList({
     entries,
     roomId,
     onStopBot,
+    locate,
 }: {
     entries: readonly TimelineEntry[];
     roomId: string;
     onStopBot?: (botId: string) => void;
+    /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
+    locate?: { itemId: string; seq: number } | undefined;
 }) {
     // **只有最后一条用户消息**是锚点。之前写的是「每条 user 都是」，126 条消息的会话里就有
     // 37 个锚点 —— 组件的锚点解析（取可见区内最后一个）在这种密度下会把初始位置定到最上面，
@@ -645,8 +754,14 @@ const MessageList = React.memo(function MessageList({
     // 每条 bot 条目「重发这一轮」要发的那句话（往前最近一条人话）。
     // 一次算全表：retryTextOf 是 O(n)，逐条算就是 O(n²)，长会话里会卡输入。
     // 跨房间跳转：到这边之后滚到来源那条（一次性；找不到就等渲染几帧再试）
+    /** 上一次执行过的外部 locate 序号（同一 seq 不重复滚） */
+    const lastLocateSeq = React.useRef(-1);
     React.useEffect(() => {
-        const itemId = takeLocate(roomId);
+        const pending = takeLocate(roomId);
+        const external =
+            locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
+        if (locate !== undefined) lastLocateSeq.current = locate.seq;
+        const itemId = pending ?? external;
         if (itemId === undefined) return;
         const attempt = (tryCount: number): void => {
             const key = entries.find((entry) => entry.itemIds?.includes(itemId))?.key;
@@ -667,7 +782,7 @@ const MessageList = React.memo(function MessageList({
             }, 1600);
         };
         attempt(0);
-    }, [roomId, entries]);
+    }, [roomId, entries, locate?.seq]);
 
     const retryTexts = React.useMemo(() => {
         const map = new Map<string, string>();
@@ -722,10 +837,13 @@ function ThreadViewport({
     entries,
     roomId,
     onStopBot,
+    locate,
 }: {
     entries: readonly TimelineEntry[];
     roomId: string;
     onStopBot?: (botId: string) => void;
+    /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
+    locate?: { itemId: string; seq: number } | undefined;
 }) {
     const scroller = useMessageScroller();
 
@@ -762,6 +880,27 @@ function ThreadViewport({
 }
 
 /** @ 候选浮层：键盘可达（上下选、Enter/Tab 确认、Esc 关），鼠标也能点 */
+/**
+ * 子序列匹配（对齐 VS Code 命令面板）：输入的每个字符按顺序出现在目标里就算命中。
+ *
+ *   `w`   → workflow ✓
+ *   `wf`  → w…f…workflow ✓
+ *   `wa`  → workflow ✗（没有 a）
+ *
+ * 为什么不是前缀匹配：`/wf` 命中不了 `/workflow` 会让人以为没有这个命令（2026-12-03 用户报）。
+ */
+function fuzzyMatch(query: string, target: string): boolean {
+    const q = query.toLowerCase();
+    if (q === '') return true;
+    const t = target.toLowerCase();
+    let i = 0;
+    for (const ch of t) {
+        if (ch === q[i]) i += 1;
+        if (i === q.length) return true;
+    }
+    return false;
+}
+
 function MentionMenu({
     candidates,
     activeIndex,
@@ -815,17 +954,26 @@ function Composer({
     roomId,
     running,
     extras,
+    above,
 }: {
     conversation: ReturnType<typeof conversationOf>;
     roomId: string;
     running: boolean;
     /** 输入框底栏那一行（上下文 / 模型 / 作业）—— 壳层给，surface 只负责摆位置 */
     extras?: React.ReactNode;
+    /** 输入框**上方**的块（工作流的 bot 参数卡）—— 与待发附件同一区域，在这儿最近 */
+    above?: React.ReactNode;
 }) {
     const draft = useDraft(roomId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
+    /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
+    const [slashNote, setSlashNote] = React.useState('');
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
     const candidates = useMentionCandidates(roomId);
+    // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
+    React.useEffect(() => {
+        setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
+    }, [draft.text, candidates, roomId]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -861,6 +1009,64 @@ function Composer({
         setActive(0);
     }, [query]);
 
+    /**
+     * 斜杠命令（2026-12-03）：输入 `/` 弹命令，选 `/workflow` 后弹模板。
+     *
+     * 为什么不只做斜杠、把工作流按钮删掉：按钮一次点不到（要两级），而斜杠是**顺手**的
+     * —— 但它得能提示，不能让人背模板 id。两者并存：`+` 菜单给发现，斜杠给熟练。
+     */
+    /**
+     * 斜杠命令（2026-12-03 用户定）：**平铺**——每条完整命令就是一个候选，
+     * `/w` 直接列出 `/workflow/dev-review`、`/workflow/unit-split`，不必先选 `/workflow` 再选模板。
+     *
+     * 为什么不分两级：中间那层 `/workflow` 本身不是一个能执行的东西，
+     * 让它占位只会让人多点一次、多一拍（VS Code 的命令面板也是平铺的）。
+     */
+    const slashQuery = React.useMemo(() => {
+        const text = draft.text.trim();
+        if (!text.startsWith('/')) return null;
+        const rest = text.slice(1);
+        // 只允许命令字符（含 `/`）—— 写了空格就说明在写需求，菜单该收起
+        if (!/^[A-Za-z0-9_/-]*$/.test(rest)) return null;
+        return rest.replace(/\//g, ' ');
+    }, [draft.text]);
+    const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
+    React.useEffect(() => {
+        if (slashQuery === null || templates.length > 0) return;
+        void diy2.workflow
+            .templates()
+            .then((result) => {
+                const rows = (result as { rows?: unknown[] }).rows ?? [];
+                setTemplates(rows as { id: string; name: string }[]);
+            })
+            .catch(() => undefined);
+    }, [slashQuery, templates.length]);
+    const slashItems = React.useMemo(() => {
+        if (slashQuery === null) return [];
+        // match 里带 "workflow <模板 id>"：`/w`、`/wf`、`/unit`、`/workflow/unit` 都能命中
+        return templates
+            .map((item) => ({
+                value: `/workflow/${item.id} `,
+                label: `/workflow/${item.id}`,
+                match: `workflow ${item.id}`,
+                hint: item.name,
+            }))
+            .filter((item) => fuzzyMatch(slashQuery, item.match));
+    }, [slashQuery, templates]);
+    const [slashActive, setSlashActive] = React.useState(0);
+    React.useEffect(() => {
+        setSlashActive(0);
+    }, [slashQuery]);
+    const pickSlash = (value: string): void => {
+        draft.setText(value);
+        requestAnimationFrame(() => {
+            const element = textareaRef.current;
+            if (element === null) return;
+            element.focus();
+            element.setSelectionRange(value.length, value.length);
+        });
+    };
+
     const pick = (name: string) => {
         const next = completeMention(draft.text, name);
         draft.setText(next);
@@ -878,6 +1084,43 @@ function Composer({
     const send = () => {
         const text = draft.text.trim();
         if (submitting) return;
+        // 斜杠命令：`/workflow/<模板id> <一段需求>` —— 不起对话轮，直接起一次工作流运行。
+        // 起完在本 room 留一张系统卡（服务端发），这里负责跳转。
+        const slash = /^\/workflow\/([A-Za-z0-9_-]+)\s*([\s\S]*)$/.exec(text);
+        if (slash !== null && room?.type === 'workflow') {
+            // 工作流 room 里不再起工作流（2026-12-03 用户定）：嵌套 run 需要父等子的调度语义，
+            // 现在没有。留一句提示，别让命令静默失败。
+            setSlashNote('工作流里不能再起工作流 —— 请到任务房发起');
+            return;
+        }
+        if (slash !== null) {
+            const templateId = slash[1] ?? '';
+            const speech = (slash[2] ?? '').trim();
+            if (speech === '') {
+                setSlashNote(
+                    '工作流后面写一句需求；**多行 = 多个工作项**（例：/workflow/dev-review 甲\n乙\n丙）',
+                );
+                return;
+            }
+            setSlashNote('');
+            setSubmitting(true);
+            void diy2.workflow
+                .start({ taskId: roomId, templateId, speech, originRoomId: roomId })
+                .then((result) => {
+                    draft.clearIfMatches(text);
+                    const runId = (result as { runId?: string }).runId ?? '';
+                    // **SPA 内导航 + 先刷新列表**，不整页刷新（2026-12-02 用户：应和从侧栏进去是同一个
+                    // view；整页刷新会重新挂一遍壳，观感就是「另一个页面、另一种色调」）。
+                    // 必须先刷：run 的 room 是**这一刻刚建的**，不刷的话 `navigate` 会在旧列表里
+                    // 反查不到它 → 当坏地址静默落回第一个房间（2026-12-05 用户实测）。
+                    if (runId !== '') void openEntity(addressOf('workflow', runId));
+                })
+                .catch((reason: unknown) =>
+                    setSlashNote(`工作流没起来：${reason instanceof Error ? reason.message : String(reason)}`),
+                )
+                .finally(() => setSubmitting(false));
+            return;
+        }
         // 图还在上传（refs 仍是 undefined）：这时候发出去 = **静默丢图**。
         // 用户实测报过「第一次发出去 bot 没收到图，重发才收到」—— 就是这一瞬间按了发送。
         // 不直接拦住不吭声，也不假装发成功：说清楚，让他等缩略图出来。
@@ -912,12 +1155,14 @@ function Composer({
                     草稿未保存：{draft.error ?? '网络错误'}（重试中，内容还在）
                 </div>
             )}
+            {slashNote !== '' && <div className="pb-1 text-xs text-destructive">{slashNote}</div>}
             {/*
              * 官方 prompt-input 的形状（2026-11-26 对齐 docs/ai-elements/base/prompt-input）：
              * 一个 InputGroup 就是整个输入区 —— 文本域 + 底栏（工具与发送都在框内）。
              * 之前是「手写圆角大框 + 里面再套一个 InputGroup + 外面再接一条 ComposerBar」，
              * 于是有两层边框，而工具条其实落在框外，看起来就还是个单行输入框。
              */}
+            {above}
             {/* 待发附件与提示：放在输入框**上方** —— 与「刚贴进来」的动作最近 */}
             <AttachmentsRow items={attachments.items} onRemove={attachments.remove} busy={attachments.busy} />
             {noVision && (
@@ -943,6 +1188,32 @@ function Composer({
             >
                 {menuOpen && (
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
+                )}
+                {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
+                    <ul
+                        role="listbox"
+                        className="absolute bottom-full left-0 mb-1 max-h-56 w-72 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
+                    >
+                        {slashItems.map((item, index) => (
+                            <li key={item.value}>
+                                <button
+                                    role="option"
+                                    aria-selected={index === slashActive}
+                                    onMouseEnter={() => setSlashActive(index)}
+                                    onMouseDown={(event) => {
+                                        event.preventDefault();
+                                        pickSlash(item.value);
+                                    }}
+                                    className={`flex w-full items-baseline gap-2 px-2.5 py-1.5 text-left text-xs ${
+                                        index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
+                                    }`}
+                                >
+                                    <span className="font-mono">{item.label}</span>
+                                    <span className="truncate text-muted-foreground">{item.hint}</span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
                 )}
                 <InputGroup>
                     <InputGroupTextarea
@@ -981,6 +1252,33 @@ function Composer({
                         onKeyDown={(event) => {
                             // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
                             if (event.nativeEvent.isComposing) return;
+                            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不然 `/` 一按回车就发出去了）
+                            if (!menuOpen && slashItems.length > 0) {
+                                if (event.key === 'Escape') {
+                                    event.preventDefault();
+                                    draft.setText('');
+                                    return;
+                                }
+                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                                    event.preventDefault();
+                                    const delta = event.key === 'ArrowDown' ? 1 : -1;
+                                    setSlashActive((current) => {
+                                        const next = current + delta;
+                                        if (next < 0) return slashItems.length - 1;
+                                        if (next >= slashItems.length) return 0;
+                                        return next;
+                                    });
+                                    return;
+                                }
+                                if (event.key === 'Enter' || event.key === 'Tab') {
+                                    const picked = slashItems[slashActive];
+                                    if (picked !== undefined) {
+                                        event.preventDefault();
+                                        pickSlash(picked.value);
+                                        return;
+                                    }
+                                }
+                            }
                             // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
                             if (menuOpen) {
                                 if (event.key === 'Escape') {
@@ -1019,6 +1317,23 @@ function Composer({
                     工具条原先在框外单独一行，现在回到框内 —— 这也是用户 2026-11-24 的原话。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
                         {extras}
+                        {/* 一个 **+** 收掉附件与工作流（2026-12-03 用户：保持输入区干净）。
+                            二级菜单：添加附件 / 启动工作流（展开模板）。
+                            斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
+                        <PlusMenu
+                            allowWorkflow={room?.type !== 'workflow'}
+                            attachDisabled={!attachments.supported || submitting}
+                            onAttach={() => fileInputRef.current?.click()}
+                            onInsert={(text) => {
+                                draft.setText(text);
+                                requestAnimationFrame(() => {
+                                    const element = textareaRef.current;
+                                    if (element === null) return;
+                                    element.focus();
+                                    element.setSelectionRange(text.length, text.length);
+                                });
+                            }}
+                        />
                         {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
                         <input
@@ -1033,15 +1348,7 @@ function Composer({
                                 event.target.value = '';
                             }}
                         />
-                        <InputGroupButton
-                            size="icon-sm"
-                            className={running ? undefined : 'ml-auto'}
-                            disabled={!attachments.supported || submitting}
-                            title={attachments.supported ? '添加附件（也可以直接粘贴 / 拖进来）' : '当前后端不支持附件'}
-                            onClick={() => fileInputRef.current?.click()}
-                        >
-                            <Paperclip className="size-4" />
-                        </InputGroupButton>
+
                         {running ? (
                             <InputGroupButton
                                 size="icon-sm"
@@ -1069,7 +1376,145 @@ function Composer({
     );
 }
 
-export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; composerExtras?: React.ReactNode }) {
+/**
+ * 输入框里的「启动工作流」（2026-12-02）。
+ *
+ * 用户定的入口位置：**就在输入窗口**，不再在房间顶部挂一条横幅。
+ * 按钮 → 弹出模板选择器（`workflow.templates`）→ 选中即启动（绑定任务账本的第一个顶层目标），
+ * 然后跳到 `/workflow/<runId>` 看盒流进度。
+ *
+ * 只在任务房出现：工作流绑的是 goal，项目房 / 工作流房没有这个锚点。
+ */
+/**
+ * 输入区左边那颗 **+**：附件与工作流的二级菜单（2026-12-03）。
+ *
+ * 为什么合成一个：两个独立按钮把输入区挤满，而它们都是「往这次对话里加东西」——
+ * 一个入口、点开再分，是这一排该有的密度。
+ */
+function PlusMenu({
+    onAttach,
+    attachDisabled,
+    onInsert,
+    allowWorkflow = true,
+}: {
+    onAttach: () => void;
+    attachDisabled: boolean;
+    onInsert: (text: string) => void;
+    /** 工作流 room 里不给「启动工作流」入口（2026-12-03 用户：工作流里不能再起工作流） */
+    allowWorkflow?: boolean;
+}): React.JSX.Element {
+    const [open, setOpen] = React.useState(false);
+    const [stage, setStage] = React.useState<'main' | 'workflow'>('main');
+    const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
+
+    React.useEffect(() => {
+        if (!open || stage !== 'workflow' || templates.length > 0) return;
+        void diy2.workflow
+            .templates()
+            .then((result) => {
+                const rows = (result as { rows?: unknown[] }).rows ?? [];
+                setTemplates(rows as { id: string; name: string }[]);
+            })
+            .catch(() => undefined);
+    }, [open, stage, templates.length]);
+
+    return (
+        <div className="relative">
+            <InputGroupButton
+                size="icon-sm"
+                title="添加（附件 / 工作流）"
+                onClick={() => {
+                    setOpen((value) => !value);
+                    setStage('main');
+                }}
+            >
+                <Plus className="size-4" />
+            </InputGroupButton>
+            {open && (
+                <div className="absolute bottom-full left-0 z-30 mb-1 w-60 rounded-lg border bg-popover p-1 shadow-md">
+                    {stage === 'main' ? (
+                        <>
+                            <button
+                                type="button"
+                                disabled={attachDisabled}
+                                onClick={() => {
+                                    onAttach();
+                                    setOpen(false);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60 disabled:opacity-50"
+                            >
+                                <Paperclip className="size-3.5" />
+                                添加附件
+                            </button>
+                            {allowWorkflow && (
+                                <button
+                                    type="button"
+                                    onClick={() => setStage('workflow')}
+                                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                >
+                                    <WorkflowIcon className="size-3.5" />
+                                    启动工作流
+                                    <span className="ml-auto text-muted-foreground">›</span>
+                                </button>
+                            )}
+                        </>
+                    ) : (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setStage('main')}
+                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-muted/60"
+                            >
+                                ‹ 返回
+                            </button>
+                            {templates.length === 0 ? (
+                                <div className="px-2 py-1.5 text-xs text-muted-foreground">没有可用模板</div>
+                            ) : (
+                                templates.map((template) => (
+                                    <button
+                                        key={template.id}
+                                        type="button"
+                                        onClick={() => {
+                                            onInsert(`/workflow/${template.id} `);
+                                            setOpen(false);
+                                        }}
+                                        className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                    >
+                                        {template.name}
+                                        <span className="ml-2 font-mono text-muted-foreground">{template.id}</span>
+                                    </button>
+                                ))
+                            )}
+                        </>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+/**
+ * 工作流控制 view（2026-12-01）：顺序条 + 时间序列 + 继续/停止。
+ *
+ * 数据两源、都不新开 RPC：
+ *   · `room.data`（server 每次推进都写回）：steps / stepBots / cursor / round / status；
+ *   · `items`（本房间的消息流）：步骤 bot 说的话 = 节点事件（提示词由宿主以 bot 身份发，
+ *     用开头那句「你在跑一个工作流的第 N/M 步」认出来并排除）。
+ */
+
+export function ShadcnSurface({
+    targetId,
+    composerExtras,
+    composerAbove,
+    locate,
+}: {
+    targetId: string;
+    composerExtras?: React.ReactNode;
+    /** 输入框**上方**的块（工作流：bot 参数卡） */
+    composerAbove?: React.ReactNode;
+    /** 外部定位：滚到某条消息并高亮（工作流左栏点工作卡 → 右栏对应轮次） */
+    locate?: { itemId: string; seq: number } | undefined;
+}) {
     const shell = useStore();
     // 这个房间自己的排队数（`queued` / `delivering`）。聊天窗口是**事实的来源**：
     // 侧栏那颗沙漏、标题栏那颗 queued 胶囊都是它的投影 —— 所以这里也得有，
@@ -1109,7 +1554,7 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
         actions.refreshSessions(targetId);
     }, [targetId, running]);
 
-    return (
+    const inner = (
         <div className="flex min-h-0 flex-1 flex-col">
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
@@ -1144,7 +1589,7 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
              */}
             <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                 <MessageScroller className="relative min-h-0 flex-1">
-                    <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} />
+                    <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} locate={locate} />
                     {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
                     <MessageScrollerButton className="rounded-full" />
                 </MessageScroller>
@@ -1166,7 +1611,15 @@ export function ShadcnSurface({ targetId, composerExtras }: { targetId: string; 
             <div className="px-6">
                 <RoomStatusBar roomId={targetId} surfaceId="shadcn" />
             </div>
-            <Composer conversation={conversation} roomId={targetId} running={state.running} extras={composerExtras} />
+            <Composer
+                conversation={conversation}
+                roomId={targetId}
+                running={state.running}
+                extras={composerExtras}
+                above={composerAbove}
+            />
         </div>
     );
+
+    return inner;
 }

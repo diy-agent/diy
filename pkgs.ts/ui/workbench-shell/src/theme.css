@@ -763,7 +763,9 @@ body.wb-resizing-y * {
     flex: 1 1 auto;
     display: flex;
     align-items: center;
-    justify-content: center;
+    /* 靠左（2026-12-03 用户：「面包屑菜单靠左对齐」）——原来居中，长面包屑会压着右侧那排
+       计数按钮，且起点随标题长度漂移，扫视时找不到固定的落点 */
+    justify-content: flex-start;
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;

@@ -43,6 +43,16 @@ export interface RoomMember {
  * 会话容器（原 Entity）。type 开放：project / task / stock / 任意自定义；
  * 类型特有的字段进 data，容器本身只保留跨类型通用的部分。
  */
+/**
+ * 房间的生命周期状态（2026-12-03）。
+ *
+ * 暂停 / 停止是**房间自己**的能力：它是容器的属性，不属于任何一种房间类型。
+ * 唯一当前的消费者是启动续跑（`recover()`）—— paused / stopped 的房间不重投
+ * 未投递消息。工作流只是把房间设成 paused（见 server/workflow.ts 的 pauseRun），
+ * 通用层不认识工作流。
+ */
+export type RoomStatus = 'active' | 'paused' | 'stopped';
+
 export interface Room {
     id: string;
     /** 开放字符串，不做枚举 */
@@ -179,6 +189,30 @@ export type EventSource =
 export type EventScope = 'trace' | 'self' | 'room' | 'ui';
 
 /**
+ * 工作流元数据（2026-12-03）：这条消息属于哪次运行的**哪个工件、哪一步**。
+ *
+ * 为什么留**父字段**而不是平铺 `runId/unitId/nodeId`：以后还会有别的 module 往消息上挂
+ * 结构化上下文（issue / email / cron 触发、作业归属…）。平铺的结果是一堆前缀散字段，
+ * 读的人不知道哪些是一组；收在 `workflow: {...}` 下，一眼看出「这是工作流那一组」，
+ * 加新 module 也只是多一个同级键。
+ */
+export interface WorkflowEventMeta {
+    readonly runId: string;
+    /** 这条是哪个工件（工件 × 节点的执行）—— 没有就是 run 级（plan / agg / 验收） */
+    readonly unitId?: string | null;
+    /** 哪一步（模板里的节点 id） */
+    readonly nodeId?: string;
+    /**
+     * 哪一次执行（`step_runs.id`）。
+     *
+     * 为什么必须有：同一工件同一步会被打回重跑，`(unitId, nodeId)` 两次完全一样 ——
+     * 只有执行记录 id 能区分「这是第 1 次还是第 2 次」。卡片展开、成本归集都靠它。
+     * （轮次用 Item 顶级的 `turnId`，不在这里重复。）
+     */
+    readonly stepRunId?: string;
+}
+
+/**
  * 跨房间消息的来源（2026-12-01）。**必须带 botId**：没有它，接收方没法回给发起者
  * （只知道“来自某个房间”是不够的）。
  */
@@ -235,6 +269,8 @@ interface ItemBase {
     source?: EventSource;
     scope?: EventScope;
     target?: EventTarget;
+    /** 工作流元数据（父字段，见 `WorkflowEventMeta`）。非工作流的消息没有它。 */
+    workflow?: WorkflowEventMeta;
     /**
      * 跨房间消息的来源（2026-12-01）：这条是从**哪个房间的哪条**转过来的。
      *
@@ -704,6 +740,15 @@ export type StreamEvent =
           endedAt?: number;
           /** 本轮实测用量（模型给的，不是估算）：结算行写 tokens 用它 */
           usage?: TurnUsage;
+          /**
+           * 本轮**实际生效**的模型键（例：`gh@commandcode/meta/muse-spark-1.3-contributor`）。
+           *
+           * 为什么独立给、不从 `pricing` 推：报错 / 被中断的轮次没有 `pricing`
+           * （它要求「拿到 usage + 模型在目录里」），但「用的哪个模型」恰恰是排查
+           * 这类轮次时最想知道的第一个事实。2026-12-05 实测：一轮跑了 98 次请求，
+           * 库里一个模型名都查不到，只能去 grep 日志。
+           */
+          modelKey?: string;
           /** 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0） */
           cost?: number;
           /** 本轮按什么价算的（模型 / 价目 / 峰谷倍率快照） */
@@ -845,6 +890,12 @@ export interface TurnSettlement {
     endedAt: number;
     /** 本轮实测用量（上游报的；缺省 = 没拿到，不要用 0 充数） */
     usage?: { inputTokens: number; outputTokens: number };
+    /**
+     * 本轮实际生效的模型键（与 `turn.end` 的 `modelKey` 同一个值）。
+     *
+     * 缺省 = 老数据（那时候没记）。**不要用 defaultModel 充数** —— 那一轮用的可能不是它。
+     */
+    modelKey?: string;
     /**
      * 本轮花费（USD，算好就落盘）。
      *
@@ -999,12 +1050,18 @@ export type BotState = 'running' | 'asking' | 'needs-attention' | 'idle';
  */
 export interface BotRow {
     roomId: string;
-    /** 房间标题（任务标题 / 项目名） */
+    /** 房间标题（任务标题 / 项目名 / 工作流短标题） */
     roomTitle: string;
-    roomType: 'task' | 'project';
+    /** 工作流房间也列出来（2026-12-04：左栏 bot 列表要看得见步骤 bot） */
+    roomType: 'task' | 'project' | 'workflow';
     botId: string;
     botName: string;
     botColor: string;
+    /**
+     * 这个 bot 用的模型（role 级；空串 = 继承全局缺省）。
+     * 2026-12-04 加：左栏 bot 列表要「看得见模型参数」，不在界面上自己推。
+     */
+    modelKey?: string;
     state: BotState;
     /** 上一轮结局；从没在这个房间跑过就没有 */
     outcome?: BotOutcome;

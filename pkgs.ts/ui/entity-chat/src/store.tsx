@@ -23,14 +23,17 @@ import {
     formatAddress,
     isCanonicalPath,
     knownPage,
+    ENTITY_PAGES,
+    entityAddressOf,
     parseAddress,
     pickAddress,
     roomAddressOf,
+    roomOfEntityAddress,
     sameAddress,
 } from './address';
 import type { NavAddress } from './address';
 import { drafts, type DraftsTransport } from './drafts';
-import { isClosed, type TaskStatus } from './model';
+import { isClosed, roomTitle, type TaskStatus } from './model';
 import type { ModelCatalogPayload, ModelSetup, Provider } from './models';
 import { mergePendingAsks } from './pendingAsk';
 
@@ -366,11 +369,15 @@ export function useSelectedRoom(): Room | undefined {
  * 只剩一个 true/false，没翻转的行不会被通知。
  */
 export function useIsCurrentRoom(roomId: string): boolean {
+    const matches = (): boolean => {
+        const room = roomOf(roomId);
+        return room === undefined ? false : isCurrentRoom(state.address, room);
+    };
     return React.useSyncExternalStore(
         subscribeShell,
-        () => isCurrentRoom(state.address, { id: roomId }),
+        matches,
         // 服务端渲染时按已有快照算，而不是一律 false：SSR 出来的第一屏也要有高亮
-        () => isCurrentRoom(state.address, { id: roomId }),
+        matches,
     );
 }
 
@@ -712,8 +719,11 @@ export function roomOf(id: string): Room | undefined {
  * 只比 id 早晚要错：将来 `task-run` 页同样在看 `task:t-001`，那时 selectedId 是空字符串，
  * 侧栏这一行的高亮就会消失。地址是位置的真相，selectedId 只是它在 room 页上的投影。
  */
-export function isCurrentRoom(address: NavAddress, room: { id: string }): boolean {
-    return sameAddress(address, roomAddressOf(room));
+export function isCurrentRoom(
+    address: NavAddress,
+    room: { id: string; type: string; data?: Record<string, unknown> },
+): boolean {
+    return sameAddress(address, entityAddressOf(room));
 }
 
 // ─── 地址栏同步（只在这里碰 window）───────────────────────────────
@@ -765,13 +775,23 @@ function writeAddress(target: NavAddress, replace: boolean): void {
  */
 function isKnown(address: NavAddress, rooms: Room[]): boolean {
     if (!knownPage(address.page)) return false;
-    return address.page !== DEFAULT_PAGE || rooms.some((room) => room.id === address.id);
+    // 房间还没加载完：先认这个地址，等 refresh 拿到列表再校正（否则首屏直接贴
+    // `/task/xxx` 会被当成坏地址、落到空态）
+    if (rooms.length === 0) return true;
+    // 实体页（task / project / workflow）：要能在房间列表里反查到容器
+    if ((ENTITY_PAGES as readonly string[]).includes(address.page)) {
+        return roomOfEntityAddress(address, rooms) !== undefined;
+    }
+    // 其余是**工具页**（settings / status / usage …）：注册过就合法 —— 它们不对应任何房间，
+    // 拿「反查房间」去判会把标题栏的配置 / 花费 / 所有房间全判成坏地址、点了没反应（2026-12-02 实测）
+    if (address.page !== DEFAULT_PAGE) return true;
+    return rooms.some((room) => room.id === address.id);
 }
 
 /** 一个房间都没有时的空地址（首屏还在加载，或后端一个房间都没建） */
 function fallbackAddress(rooms: Room[]): NavAddress {
     const first = rooms[0];
-    return first === undefined ? addressOf(DEFAULT_PAGE, '') : roomAddressOf(first);
+    return first === undefined ? addressOf(DEFAULT_PAGE, '') : entityAddressOf(first);
 }
 
 function resolveAddress(rooms: Room[]): NavAddress {
@@ -911,11 +931,32 @@ function botsOf(
     for (const room of rooms) {
         // 老测试 / 老客户端给的 Room 可能没有 members（侧栏只需要 botIds）：缺就当没有实例
         for (const member of room.members ?? []) {
-            if (member.profileId === undefined || out[member.botId] !== undefined) continue;
-            const profile = botProfiles.find((item) => item.id === member.profileId);
-            if (profile !== undefined) {
-                out[member.botId] = botOfInstance(profile, member.botId, defaultsOf(profile.type));
+            if (out[member.botId] !== undefined) continue;
+            const profile =
+                member.profileId === undefined ? undefined : botProfiles.find((item) => item.id === member.profileId);
+            /*
+             * 找不到出生模板（成员没带 profileId，或那个模板已删）也要有身份行：
+             * 之前直接 `continue` 跳过 —— 结果是侧栏活动条 / @ 补全 / 回执里全是裸 id
+             * （实测「发给：bot-wf-mx7hq0e1kpmm-dev」）。名字下面按实例 id 派生，照样认得出。
+             */
+            const bot: Bot =
+                profile === undefined
+                    ? { id: member.botId, name: member.botId, color: '#9ca3af', persona: '', modelKey: '' }
+                    : botOfInstance(profile, member.botId, defaultsOf(profile.type));
+            /*
+             * 工作流步骤 bot（2026-12-03）：名字 = **节点名**（`dev` / `review`），与服务端
+             * `botIdentitiesOf` 的派生规则对齐。
+             *
+             * 不拼「<工作流标题> · dev」：标题是启动时那句话，动辄三四十字，消息作者、
+             * @ 补全、回执全被它撑满（用户实测「名字太长了」）。是哪个 run 靠消息上的
+             * 工作流归属标签（`w1.1 · dev`）区分，名字只需要说「哪一步」。
+             */
+            const parsed = /^bot-(wf-[a-z0-9]+)-([a-z0-9_-]+)$/i.exec(member.botId);
+            if (parsed === null) {
+                out[member.botId] = bot;
+                continue;
             }
+            out[member.botId] = { ...bot, name: parsed[2] ?? bot.name };
         }
     }
     return out;
@@ -1072,7 +1113,8 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         // 发一次「变了」的信号。`pickAddress` 多数分支会给旧对象，但 fallback / 首屏那条
         // 每次都新建，所以在这里兜住。
         address: sameAddress(state.address, address) ? state.address : address,
-        selectedId: address.page === DEFAULT_PAGE ? address.id : '',
+        // 实体页的地址里是**实体 id**（任务 id / runId / 项目名），要反解成容器 id
+        selectedId: roomOfEntityAddress(address, rooms)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
         // 轮询成功不该抹掉用户还没看到的错误（改名失败这类和「服务端在不在」无关）
         error: opts.keepError === true ? state.error : undefined,
     });
@@ -1217,12 +1259,14 @@ export const actions = {
         // 首屏 rooms 还没加载时不判 —— 那时「不存在」只是因为还没拉回来。
         const knownEmpty = state.rooms.length === 0;
         const next =
-            !knownPage(target.page) || (target.page === DEFAULT_PAGE && !knownEmpty && !isKnown(target, state.rooms))
+            !knownPage(target.page) || (!knownEmpty && !isKnown(target, state.rooms))
                 ? fallbackAddress(state.rooms)
                 : target;
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
-        const roomId = next.page === DEFAULT_PAGE ? next.id : '';
+        // 地址里的 id 是**实体 id**（任务 id / runId / 项目名），要反解成容器 id 才能订话题
+        const roomId =
+            roomOfEntityAddress(next, state.rooms)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
         void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
         // 只让当前房间订着话题，其余退订。连接是共用的（一条就够），这里省的是**事件**：
@@ -1234,9 +1278,26 @@ export const actions = {
         watchActivity(roomId);
     },
 
+    /**
+     * 打开一个**刚建出来**的实体（工作流 run 起完 / 任务建完）：**先刷新房间列表再导航**。
+     *
+     * 为什么不能直接 `navigate`：它会把地址拿去 `state.rooms` 反查容器（`isKnown`），
+     * 查不到就当坏地址**静默落回第一个房间**。而刚起的 run 的 room 要等服务端列表
+     * 下一次回来才在列表里（慢的时候是 30s 轮询）—— 于是「建完跳过去」的实际观感是
+     * 「命令发出去了，但页面还在原地」（2026-12-05 用户报的就是这个）。
+     *
+     * 刷新失败也照样跳：地址先对，页自己会去查它要的数据（比停在原地让人猜好）。
+     */
+    openEntity(target: NavAddress): Promise<void> {
+        return refresh({ keepError: true })
+            .catch(() => undefined)
+            .then(() => actions.navigate(target));
+    },
+
     /** 兼容旧名：`select(roomId)` == 导航到那个 room 页。调用点有二十多处，先留着 */
     select(id: string): void {
-        actions.navigate(roomAddressOf({ id }));
+        const room = roomOf(id);
+        actions.navigate(room === undefined ? roomAddressOf({ id }) : entityAddressOf(room));
     },
 
     /** 改名。空名字 = 不提交（名字是侧栏唯一能认出容器的东西）；失败把原因亮出来，别静默 */
@@ -1384,7 +1445,7 @@ export const actions = {
                 ...modelArg(state.defaultModelKey),
                 data: { dir: input.dir },
             })
-            .then((room) => refresh().then(() => actions.navigate(roomAddressOf(room))))
+            .then((room) => actions.openEntity(entityAddressOf(room)))
             .catch(() => undefined);
     },
 
@@ -1405,7 +1466,7 @@ export const actions = {
                 ...modelArg(state.defaultModelKey),
                 data: { projectId, dir: project?.data['dir'], ...extra },
             })
-            .then((room) => refresh().then(() => actions.navigate(roomAddressOf(room))))
+            .then((room) => actions.openEntity(entityAddressOf(room)))
             .catch((error: unknown) => {
                 emit({ ...state, error: `新建任务失败：${messageOf(error)}` });
                 throw error;
@@ -1455,6 +1516,16 @@ export const actions = {
  */
 export function navigate(target: NavAddress, options: { replace?: boolean } = {}): void {
     actions.navigate(target, options);
+}
+
+/**
+ * 打开一个**刚建出来**的实体（起完工作流 / 建完任务）：先刷新列表再导航。
+ *
+ * 与 `navigate` 的区别只有「先拉一次房间列表」这一件事，但那件事是必须的 ——
+ * 列表里还没有这个容器时，`navigate` 会把它当坏地址静默吞掉（理由见 `openEntity`）。
+ */
+export function openEntity(target: NavAddress): Promise<void> {
+    return actions.openEntity(target);
 }
 
 /**

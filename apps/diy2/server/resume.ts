@@ -29,3 +29,32 @@ export function resumeIfEnabled(config: Diy2Config, resume: (() => Promise<void>
     if (config.resume === 'off' || resume === undefined) return;
     void resume();
 }
+
+/**
+ * 并发续跑一批房间，**一个卡住不堵后面的**。
+ *
+ * 为什么不是 `for (const …) await`（2026-12-06 实测）：`recover()` 的 Promise 要到
+ * **整轮对话跑完**才 resolve（它 `await post()`，post 等 bot 把这一轮干完）。
+ * 串行意味着第一个房间有待投递 → 真跑一轮几分钟 → 后面 12 个房间全排队等。
+ * 实测 `fl-01a2457a-room` 重投时卡住，`fl-01a246dc-room` 那条 working 投递
+ * 从头到尾没被碰过 —— 队列被前面堵死，永远轮不到。
+ *
+ * 「串行是为了避免同时向网关发请求导致 429」这条理由仍然成立，但不该用
+ * 「一个房间卡住全部」来换 —— 并发度该交给 provider 侧限流。
+ *
+ * 单个房间抛错只记一行，不影响其余。
+ */
+export async function recoverAll(
+    entries: Iterable<readonly [string, { recover: () => Promise<void> }]>,
+    onError: (roomId: string, error: unknown) => void,
+): Promise<void> {
+    await Promise.all(
+        [...entries].map(async ([roomId, actor]) => {
+            try {
+                await actor.recover();
+            } catch (error) {
+                onError(roomId, error);
+            }
+        }),
+    );
+}

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { formatAddress, roomAddressOf } from '../address';
+import { addressOf, formatAddress, roomAddressOf } from '../address';
 import { useHasDraft } from '../drafts';
 import {
     formatActivityAgo,
@@ -28,6 +28,8 @@ import {
     roomTitle,
     taskNumberOf,
     taskStatusOf,
+    workflowCursorOf,
+    workflowStatusLabel,
     type Room,
 } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -35,6 +37,7 @@ import { Button } from '@diy-agent/ui-shadcn';
 import { pendingAskHintOf } from '../pendingAsk';
 import {
     actions,
+    navigate,
     useIsCurrentRoom,
     useLastActivityOf,
     usePendingAskOf,
@@ -100,6 +103,21 @@ export interface RoomRowProps {
  * 包装如果再套一层 `memo(RoomRow)`，行的内层渲染就数不到了 —— 量到的永远是“父级穿透”
  * 那一半，而真正要证的恰恰是「这一行自己该不该进 render」。
  */
+/**
+ * 工作流 room 点进去是**盒流页**（`/workflow/:runId`），不是聊天页（2026-12-02 用户：
+ * 「按理说进去后就应该是一个运行中的工作流」）。其它容器照旧走房间。
+ */
+function openRoom(room: Room): void {
+    if (room.type === 'workflow') {
+        const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
+        if (runId !== '') {
+            navigate(addressOf('workflow', runId));
+            return;
+        }
+    }
+    actions.select(room.id);
+}
+
 export function RoomRowView({
     room,
     compact,
@@ -142,6 +160,15 @@ export function RoomRowView({
     // **聚合子任务**的运行态（子行自己会亮，同一个状态在树上出现两次，还被读成“项目在跑”）；
     // 这里只看这个项目房间自己的状态。
     const isProject = room.type === 'project';
+    /**
+     * 工作流 room：它是**任务下面的一行**（见 `nav/children.tsx`），不是与任务并列的容器。
+     * 行上的东西因此要按「一次运行」说话：名字固定「工作流」（目标名在父行上，不重复），
+     * 行尾说状态（运行中 / 已暂停 / 已完成 / 已中止）。
+     */
+    const isWorkflow = room.type === 'workflow';
+    const isTask = room.type === 'task';
+    const workflowStatus = workflowStatusLabel(room);
+    const workflowCursor = workflowCursorOf(room);
     const running = useRunningOf(room.id) > 0;
     /**
      * 排队中的投递（含重启后的待续跑）。与 `running` 同一个口径：项目房间自己的投递也算。
@@ -157,14 +184,26 @@ export function RoomRowView({
     /** 上一轮出错的成员数：图标变红（与三级表格同一份事实，见 `StatusGlyph` 的 `broken`） */
     const broken = useBrokenOf(room.id);
     const [renaming, setRenaming] = React.useState(false);
-    /** 任务当前是 open（行尾显「关闭」还是「打开」—— 状态只有这一个判据） */
-    const openTask = !isProject && taskStatusOf(room) === 'open';
+    /**
+     * 任务当前是 open（行尾显「关闭」还是「打开」—— 状态只有这一个判据）。
+     *
+     * 判据从 `!isProject` 收到 `isTask`：open / closed 是**任务**的两态，项目和
+     * 工作流 room 都没有这件事（`model.ts::isClosed` 早就是这个口径）—— 以前给工作流行
+     * 画了「关闭」按钮，点了会把 `data.status` 写成 closed，而它根本不是任务状态。
+     */
+    const openTask = isTask && taskStatusOf(room) === 'open';
     /** 置顶中（`data.pinnedAt` 有效）：行尾那颗按钮据此显示 📌 / 📌̸（`Pin` / `PinOff`） */
-    const pinned = isPinned(room);
+    const pinned = isTask && isPinned(room);
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
     const number = taskNumberOf(room);
-    // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装
-    const href = formatAddress(roomAddressOf(room));
+    // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
+    // 工作流 room 的地址是盒流页（`/workflow/:runId`），不是 `/room/:id`。
+    const workflowRunId =
+        room.type === 'workflow' && typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
+    const href =
+        workflowRunId === ''
+            ? formatAddress(roomAddressOf(room))
+            : formatAddress(addressOf('workflow', workflowRunId));
 
     // 收起态（rail 56px）：**只留一个图标**。形状 = 容器种类（任务 open/closed，项目 =
     // 文件夹），状态装饰（出错红 / 在跑呼吸）两种容器一样有。行本身是链接，所以状态只能
@@ -176,9 +215,9 @@ export function RoomRowView({
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
-                    actions.select(room.id);
+                    openRoom(room);
                 }}
-                title={`${room.type}：${roomTitle(room)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
+                title={`${room.type}：${roomTitle(room)}${workflowStatus === undefined ? '' : `（${workflowStatus}）`}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
                     active
                         ? 'bg-sidebar-accent text-sidebar-accent-foreground'
@@ -287,15 +326,33 @@ export function RoomRowView({
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">#{number}</span>
             )}
 
-            <EditableName
-                value={roomTitle(room)}
-                mode="double"
-                editing={renaming}
-                onEditingChange={setRenaming}
-                onClick={() => actions.select(room.id)}
-                href={href}
-                onCommit={(next) => void actions.renameRoom(room.id, next)}
-            />
+            {isWorkflow ? (
+                // 工作流行的标题 = run 的短标题（新版 models 里 `data.title`，由 listRooms 从
+                // `flow_runs.title` 带出来）。以前这里硬编码「工作流」，一排同名分不清谁是谁
+                // （2026-12-04 用户报）。名字仍然不在这里改：真源在 run。
+                <a
+                    href={href}
+                    onClick={(event) => {
+                        if (!isPlainLeftClick(event)) return;
+                        event.preventDefault();
+                        actions.select(room.id);
+                    }}
+                    title={`${roomTitle(room)}${workflowStatus === undefined ? '' : ` · ${workflowStatus}`}${workflowCursor === undefined ? '' : ` · 当前步骤 ${workflowCursor}`}`}
+                    className="min-w-0 flex-1 truncate text-left"
+                >
+                    {roomTitle(room) === '' ? '工作流' : roomTitle(room)}
+                </a>
+            ) : (
+                <EditableName
+                    value={roomTitle(room)}
+                    mode="double"
+                    editing={renaming}
+                    onEditingChange={setRenaming}
+                    onClick={() => openRoom(room)}
+                    href={href}
+                    onCommit={(next) => void actions.renameRoom(room.id, next)}
+                />
+            )}
 
             {/* 归属 tag（现在只有置顶区传）：任务从项目树挪进置顶区之后，项目名是它唯一定位不了的
                 信息 —— 跨项目列表里两个项目下都叫「修个 bug」的任务光看名字分不清。
@@ -306,6 +363,18 @@ export function RoomRowView({
                     className="max-w-[45%] shrink-0 truncate rounded border px-1.5 text-xs text-sidebar-foreground/70"
                 >
                     {tag}
+                </span>
+            )}
+
+            {/* 工作流实例的状态（运行中 / 已暂停 / 已完成 / 已中止）：
+                这一行名字固定叫「工作流」，光看名字分不出哪次跑完了、哪次被中止了 ——
+                唯一能区分的就是它。运行中的那几次还有图标上的呼吸点。 */}
+            {isWorkflow && workflowStatus !== undefined && (
+                <span
+                    title={`工作流 ${workflowStatus}${workflowCursor === undefined ? '' : ` · 当前步骤 ${workflowCursor}`}`}
+                    className="shrink-0 rounded-full border px-1.5 text-xs text-muted-foreground"
+                >
+                    {workflowStatus}
                 </span>
             )}
 
@@ -364,83 +433,88 @@ export function RoomRowView({
              * 绝对定位同时满足两件：**不参与布局**（标题永远拿到全宽、hover 前后行高行宽都不变），
              * 也不占常驻空间。代价只在 hover 时浮在标题尾部几个字上 —— 加一层左侧渐隐过渡。
              */}
-            <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0 rounded-r-lg bg-gradient-to-l from-background via-background pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-                {isProject && onCreateTask !== undefined && (
-                    <Button
-                        variant="ghost"
-                        size="icon-2xs"
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onCreateTask();
-                        }}
-                        title={`在「${roomTitle(room)}」下新建任务`}
-                        aria-label={`在「${roomTitle(room)}」下新建任务`}
-                        className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
-                    >
-                        <ListPlus className="size-3.5" />
-                    </Button>
-                )}
+            {/* 工作流行没有行尾动作：置顶 / 关闭 / 重命名 / 删除对它都不成立（它不是任务，
+                也不是能单独删的容器 —— `rooms.delete` 只删 entity 行，`workflow_runs.room_id`
+                还指着它，重启后会被 `listRooms` 重新读成一个幽灵房间）。 */}
+            {!isWorkflow && (
+                <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0 rounded-r-lg bg-gradient-to-l from-background via-background pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+                    {isProject && onCreateTask !== undefined && (
+                        <Button
+                            variant="ghost"
+                            size="icon-2xs"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onCreateTask();
+                            }}
+                            title={`在「${roomTitle(room)}」下新建任务`}
+                            aria-label={`在「${roomTitle(room)}」下新建任务`}
+                            className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
+                        >
+                            <ListPlus className="size-3.5" />
+                        </Button>
+                    )}
 
-                {/* 置顶：**行上的显式按钮**，不藏在 ⋮ 里（用户 2026-11-28：“放到外面，用的很频繁”）。
+                    {/* 置顶：**行上的显式按钮**，不藏在 ⋮ 里（用户 2026-11-28：“放到外面，用的很频繁”）。
                     放在动作区最左（最靠近标题）：它是这颗行上最常点的一颗；关闭/打开是
                     完成时才点一次的（低频），排在它右边。只对任务 —— 项目本来就在树顶。 */}
-                {!isProject && (
-                    <Button
-                        variant="ghost"
-                        size="icon-2xs"
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            void actions.setPinned(room.id, !pinned);
-                        }}
-                        title={pinned ? '取消置顶（回到项目树里）' : '置顶到侧栏顶部'}
-                        aria-label={pinned ? '取消置顶' : '置顶'}
-                        aria-pressed={pinned}
-                        className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
-                    >
-                        {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-                    </Button>
-                )}
+                    {isTask && (
+                        <Button
+                            variant="ghost"
+                            size="icon-2xs"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                void actions.setPinned(room.id, !pinned);
+                            }}
+                            title={pinned ? '取消置顶（回到项目树里）' : '置顶到侧栏顶部'}
+                            aria-label={pinned ? '取消置顶' : '置顶'}
+                            aria-pressed={pinned}
+                            className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
+                        >
+                            {pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+                        </Button>
+                    )}
 
-                {!isProject && (
-                    <Button
-                        variant="ghost"
-                        size="icon-2xs"
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            void actions.setRoomStatus(room.id, openTask ? 'closed' : 'open');
-                        }}
-                        title={openTask ? '关闭这个任务（收进历史，不再挂在项目树下）' : '重新打开这个任务'}
-                        aria-label={openTask ? '关闭任务' : '打开任务'}
-                        className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
-                    >
-                        {openTask ? <CheckCircle2 className="size-3.5" /> : <RotateCcw className="size-3.5" />}
-                    </Button>
-                )}
+                    {isTask && (
+                        <Button
+                            variant="ghost"
+                            size="icon-2xs"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                void actions.setRoomStatus(room.id, openTask ? 'closed' : 'open');
+                            }}
+                            title={openTask ? '关闭这个任务（收进历史，不再挂在项目树下）' : '重新打开这个任务'}
+                            aria-label={openTask ? '关闭任务' : '打开任务'}
+                            className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
+                        >
+                            {openTask ? <CheckCircle2 className="size-3.5" /> : <RotateCcw className="size-3.5" />}
+                        </Button>
+                    )}
 
-                <MenuButton
-                    // 显隐由外层绝对定位容器统一管（见上），这里不再各自切 display
-                    className="shrink-0 text-muted-foreground"
-                    // 与旁边三颗行内动作同高（20px）：这一排是密集动作，24px 那档并排会过宽
-                    size="icon-2xs"
-                    items={[
-                        {
-                            key: 'rename',
-                            label: '重命名',
-                            icon: <Pencil className="size-3.5" />,
-                            onClick: () => setRenaming(true),
-                        },
-                        // 「置顶」不在这里：它常用，已经提到行尾的显式按钮（同上）。菜单里再放一份
-                        // 就是同一个动作两个入口 —— 一处改了另一处忘了，用户还得猜点哪个。
-                        {
-                            key: 'delete',
-                            label: isProject ? '删除项目' : '删除任务',
-                            icon: <Trash2 className="size-3.5" />,
-                            onClick: () => onRequestDelete(room),
-                            danger: true,
-                        },
-                    ]}
-                />
-            </div>
+                    <MenuButton
+                        // 显隐由外层绝对定位容器统一管（见上），这里不再各自切 display
+                        className="shrink-0 text-muted-foreground"
+                        // 与旁边三颗行内动作同高（20px）：这一排是密集动作，24px 那档并排会过宽
+                        size="icon-2xs"
+                        items={[
+                            {
+                                key: 'rename',
+                                label: '重命名',
+                                icon: <Pencil className="size-3.5" />,
+                                onClick: () => setRenaming(true),
+                            },
+                            // 「置顶」不在这里：它常用，已经提到行尾的显式按钮（同上）。菜单里再放一份
+                            // 就是同一个动作两个入口 —— 一处改了另一处忘了，用户还得猜点哪个。
+                            {
+                                key: 'delete',
+                                label: isProject ? '删除项目' : '删除任务',
+                                icon: <Trash2 className="size-3.5" />,
+                                onClick: () => onRequestDelete(room),
+                                danger: true,
+                            },
+                        ]}
+                    />
+                </div>
+            )}
         </div>
     );
 }

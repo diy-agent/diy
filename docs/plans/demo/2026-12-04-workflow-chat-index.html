@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流聊天页重设计 · 三个方案（2026-12-04）</title>
+<style>
+  :root{
+    --bg:#0a0a0b; --fg:#fafafa; --card:#141416; --muted:#a1a1aa; --soft:#1c1c1f;
+    --line:#27272a; --ok:#4ade80; --run:#60a5fa; --warn:#fbbf24; --bad:#f87171;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"PingFang SC",system-ui,sans-serif;padding:24px 20px 60px}
+  .wrap{max-width:1240px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px}
+  .common{margin:14px 0 22px;border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--card);font-size:13px}
+  .common b{font-weight:500}
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+  @media (max-width:1100px){ .grid{grid-template-columns:1fr} }
+  .plan{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden;display:flex;flex-direction:column}
+  .plan .head{padding:12px 14px 0}
+  .plan h2{font-size:15px;margin:0 0 2px}
+  .plan .tag{font-size:12px;color:var(--muted)}
+  .plan ul{margin:8px 0 0;padding-left:18px;font-size:12.5px;color:var(--muted)}
+  .plan ul b{color:var(--fg);font-weight:500}
+  .plan .frame{margin:12px 0 0;border-top:1px solid var(--line)}
+  .plan iframe{width:100%;height:380px;border:0;display:block;background:var(--bg)}
+  .plan .foot{padding:10px 14px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
+  .plan .foot a{color:var(--run);text-decoration:none}
+  .badge{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 6px;font-size:11px;color:var(--muted);margin-left:6px}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>工作流聊天页：三个重设计方案</h1>
+    <div class="sub">2026-12-04 · 目标：在 chat 页就能看见工作流在转、并能操作它。三份都是可点开的原型（点 bot → 输入框自动 @ 它；发送会在本地插一条消息）。</div>
+
+    <div class="common">
+      <b>三个方案的共同点</b>（无论选哪个，这些都是必须的）：
+      左栏 / 坞里列出 <b>bot 与其当前工作项</b>（w1 → r1）· 点 bot 自动 <b>@它</b> · 需求清单（含验收按钮）· 运行控制（暂停 / 停止 / 待验收）· 状态与轮次。
+      差别只在<b>信息密度与占位</b>：三栏、两栏 + 进度带、单栏 + 坞。
+    </div>
+
+    <div class="grid">
+      <section class="plan">
+        <div class="head">
+          <h2>A · 三栏控制台 <span class="badge">信息最多</span></h2>
+          <div class="tag">左 bots ｜ 中 chat ｜ 右 运行控制 + 需求清单</div>
+          <ul>
+            <li><b>最好的地方</b>：运转与操作全在同一屏，不用点开任何东西就知道「谁在做、需求到哪、能点什么」。</li>
+            <li><b>代价</b>：1440 以下三栏挤压 chat；右侧栏与「图视图」的需求清单重复一份。</li>
+            <li><b>适合</b>：把工作流当仪表盘盯着看的人。</li>
+          </ul>
+        </div>
+        <div class="frame"><iframe src="2026-12-04-workflow-chat-a-console.html" loading="lazy"></iframe></div>
+        <div class="foot"><a href="2026-12-04-workflow-chat-a-console.html" target="_blank">单独打开 A</a> · 浏览器缩放 150% 看细节</div>
+      </section>
+
+      <section class="plan">
+        <div class="head">
+          <h2>B · 两栏 + 顶部进度带 <span class="badge">推荐</span></h2>
+          <div class="tag">左 bots ｜ 中 chat（顶栏一条：状态 · 需求 1/2 · 当前 dev·w1 · 暂停/停止）</div>
+          <ul>
+            <li><b>最好的地方</b>：chat 是主角；一条进度带 + 消息内联操作（卡住 / 审批长在消息下面）已经够感知运转；需求清单点一下才展开。</li>
+            <li><b>代价</b>：操作分散在「进度带 / 消息内联」两处，找审批要去对应消息。</li>
+            <li><b>适合</b>：大部分时间在对话、偶尔瞄一眼进度。</li>
+          </ul>
+        </div>
+        <div class="frame"><iframe src="2026-12-04-workflow-chat-b-band.html" loading="lazy"></iframe></div>
+        <div class="foot"><a href="2026-12-04-workflow-chat-b-band.html" target="_blank">单独打开 B</a> · 点「需求清单」展开</div>
+      </section>
+
+      <section class="plan">
+        <div class="head">
+          <h2>D · 按节点聚合 <span class="badge">按节点看</span></h2>
+          <div class="tag">左：node 栈（bot 参数 + 工作卡）｜ 右：chat</div>
+          <ul>
+            <li><b>最好的地方</b>：以「节点」为第一维 —— 每个 node 下就是它的 bot（上下文/费用）与走到这里的工作卡；点卡右栏直接跳到那张卡的当前轮次。</li>
+            <li><b>代价</b>：同一工作项会在 dev、review 两个节点各出现一次（不是重复，是两次执行片）。</li>
+            <li><b>适合</b>：想知道每条产线（node）上排了哪些活。</li>
+          </ul>
+        </div>
+        <div class="frame"><iframe src="2026-12-04-workflow-chat-d-nodes.html" loading="lazy"></iframe></div>
+        <div class="foot"><a href="2026-12-04-workflow-chat-d-nodes.html" target="_blank">单独打开 D</a> · 点左侧工作卡定位右栏轮次</div>
+      </section>
+
+      <section class="plan">
+        <div class="head">
+          <h2>C · 单栏 + bot 坞 <span class="badge">最轻</span></h2>
+          <div class="tag">chat 占满 ｜ 右下角头像坞 → 抽屉里是 bot / 工作项 / 需求验收</div>
+          <ul>
+            <li><b>最好的地方</b>：聊天面积最大；状态点常驻在坞上（谁在跑一眼看得见）。</li>
+            <li><b>代价</b>：操作都要开抽屉，感知靠顶栏一行；「正在运转」的存在感最弱。</li>
+            <li><b>适合</b>：聊天为主、工作流当后台任务。</li>
+          </ul>
+        </div>
+        <div class="frame"><iframe src="2026-12-04-workflow-chat-c-dock.html" loading="lazy"></iframe></div>
+        <div class="foot"><a href="2026-12-04-workflow-chat-c-dock.html" target="_blank">单独打开 C</a> · 点右下角坞展开</div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>

@@ -479,6 +479,15 @@ function AreaBar({ def, list }: { def: AreaDef; list: ViewDef[] }) {
     const gesture = useBarGesture(def, foldable);
     const mode = list.length === 1 ? undefined : api.modeOf(def.id);
 
+    /*
+     * 区域名不画了（2026-12-03 用户：「任务详情」「工作流」「对话」这些标题都删掉）。
+     *
+     * 单 view 时它只是把 tab 名再念一遍（截图里就是「对话 对话」）；多 view 时 tab 本身
+     * 就是标识。于是 center 的单 view 且没有宿主扩展（`bar`）时，**整条也不渲染** ——
+     * 那一行高度还给内容。非 center 区域仍要这条：它是折叠 / 最大化的命中面。
+     */
+    if (!foldable && list.length === 1 && def.bar === undefined) return null;
+
     return (
         <div
             className="wb-area-bar"
@@ -486,7 +495,6 @@ function AreaBar({ def, list }: { def: AreaDef; list: ViewDef[] }) {
             title={foldable ? '单击折叠 / 展开，双击最大化' : '双击最大化'}
             onClick={gesture}
         >
-            <span className="wb-area-name">{def.title}</span>
             {mode === 'tab' ? (
                 <AreaTabs areaId={def.id} list={list} />
             ) : mode === undefined ? null : (

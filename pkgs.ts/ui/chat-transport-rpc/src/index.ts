@@ -370,6 +370,9 @@ export class RpcChatClient implements ChatClient {
      */
     readonly botProfiles = {
         list: (): Promise<BotProfile[]> => this.call('botProfiles.list', {}),
+        /** 单个 bot 实例的模型覆盖（工作流步骤 bot 各用各的；null = 回到继承） */
+        setBotModel: (input: { botId: string; modelKey: string | null }): Promise<unknown> =>
+            this.call('botProfiles.setBotModel', input),
         /** 每个席位一行状态（在跑 / 等你回答 / 上一轮出错 / 空闲）；L2 与 L3 读同一份 */
         rows: (): Promise<{ rows: BotRow[] }> => this.call('botProfiles.rows', {}),
         /** 批量「继续」：给选中的 (房间, 席位) 各发一条；已在跑的跳过 */
@@ -484,6 +487,102 @@ export class RpcChatClient implements ChatClient {
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
+    };
+
+    /**
+     * 工作流（2026-12-01）：启动一次运行 / 查实例。
+     *
+     * 输入是**一段话语**（2026-12-02 与目标解耦；`goalId` 仍可传，作兼容）。
+     * 只有 `start` 是人点的；推进由服务端 `turn.end` 自动触发 —— 所以这里**没有** step/next 之类的手推口。
+     */
+    /** 新版工作流（单单元 + 阶段序列，2026-12-04） */
+    readonly flow = {
+        start: (input: {
+            taskId: string;
+            title: string;
+            /** 用户发出去的原始文本：先落任务对话，再处理 */
+            speech?: string;
+            /** 用哪份 spec 起步（u153 从 templateId 改名：它本来就是可编辑的定义） */
+            specId?: string;
+            doc?: string;
+            acceptance?: string[];
+        }): Promise<unknown> => this.call('flow.start', input),
+        list: (taskId: string): Promise<unknown> => this.call('flow.list', { taskId }),
+        status: (runId: string): Promise<unknown> => this.call('flow.status', { runId }),
+        advance: (runId: string): Promise<unknown> => this.call('flow.advance', { runId }),
+        back: (runId: string, stageId: string, reason?: string): Promise<unknown> =>
+            this.call('flow.back', { runId, stageId, ...(reason === undefined ? {} : { reason }) }),
+        cancel: (runId: string): Promise<unknown> => this.call('flow.cancel', { runId }),
+        pause: (runId: string): Promise<unknown> => this.call('flow.pause', { runId }),
+        retry: (runId: string): Promise<unknown> => this.call('flow.retry', { runId }),
+        setGear: (runId: string, gear: 'auto' | 'manual'): Promise<unknown> =>
+            this.call('flow.setGear', { runId, gear }),
+        setDoc: (runId: string, doc: string): Promise<unknown> => this.call('flow.setDoc', { runId, doc }),
+        toggleAcceptance: (runId: string, itemId: string, field: 'botDone' | 'humanDone'): Promise<unknown> =>
+            this.call('flow.toggleAcceptance', { runId, itemId, field }),
+        addAcceptance: (runId: string, text: string): Promise<unknown> =>
+            this.call('flow.addAcceptance', { runId, text }),
+        removeAcceptance: (runId: string, itemId: string): Promise<unknown> =>
+            this.call('flow.removeAcceptance', { runId, itemId }),
+        exportDoc: (runId: string): Promise<unknown> => this.call('flow.exportDoc', { runId }),
+        /*
+         * ── 可编辑的流程定义 spec（2026-12-06 u151/u152）──
+         *
+         * 这张表是**手写**的（不像服务端 handler 有 api 表约束），所以加 RPC 时
+         * 这边**必须同步加**，否则前端调用会报「不存在这个方法」—— 实测踩到过
+         * （SpecPage 写完了，tsc 报 `Property 'specList' does not exist`）。
+         */
+        specList: (): Promise<unknown> => this.call('flow.specList', {}),
+        specGet: (specId: string): Promise<unknown> => this.call('flow.specGet', { specId }),
+        specSave: (input: { specId: string; name: string; stages: unknown[] }): Promise<unknown> =>
+            this.call('flow.specSave', input),
+        specDrop: (specId: string): Promise<unknown> => this.call('flow.specDrop', { specId }),
+        specPush: (runId: string, specId: string): Promise<unknown> =>
+            this.call('flow.specPush', { runId, specId }),
+    };
+
+    readonly workflow = {
+        start: (input: {
+            taskId: string;
+            /** 目标（可选：2026-12-02 起工作流与目标解耦） */
+            goalId?: string;
+            /** 启动输入：一段人话（多行 = 多个工作项） */
+            speech?: string;
+            /** 显式给的工作项（优先于 speech 拆行） */
+            units?: readonly string[];
+            templateId?: string;
+            /** 发起房间：启动后往这里发一张系统卡（带 /workflow/:id 链接） */
+            originRoomId?: string;
+        }): Promise<{
+            roomId: string;
+            runId: string;
+            stepId: string;
+            botId: string;
+        }> => this.call('workflow.start', input),
+        list: (taskId: string): Promise<{ runs: unknown[] }> => this.call('workflow.list', { taskId }),
+        status: (runId: string): Promise<unknown> => this.call('workflow.status', { runId }),
+        pause: (runId: string): Promise<unknown> => this.call('workflow.pause', { runId }),
+        continue: (runId: string): Promise<unknown> => this.call('workflow.continue', { runId }),
+        stop: (runId: string): Promise<unknown> => this.call('workflow.stop', { runId }),
+        /** 裁决卡住的工作项：重试 / 丢弃该项 */
+        resolveBlocked: (input: { runId: string; unitId: string; action: 'retry' | 'drop' }): Promise<unknown> =>
+            this.call('workflow.resolveBlocked', input),
+        /** 批量审批（同段多条 waiting 一次批完） */
+        /** 人对需求清单验收（run 在 awaiting 时可用） */
+        accept: (input: {
+            runId: string;
+            results: ReadonlyArray<{ needId: string; verdict: 'pass' | 'reject'; reason?: string }>;
+        }): Promise<unknown> => this.call('workflow.accept', input),
+        approveBatch: (input: { runId: string; verdict: 'pass' | 'reject'; reason?: string }): Promise<unknown> =>
+            this.call('workflow.approveBatch', input),
+        /** 审批（approval 节点跑完后落 waiting，人点通过/打回） */
+        approve: (input: {
+            runId: string;
+            stepRunId: string;
+            verdict: 'pass' | 'reject';
+            reason?: string;
+        }): Promise<unknown> => this.call('workflow.approve', input),
+        templates: (): Promise<{ rows: unknown[] }> => this.call('workflow.templates', {}),
     };
 
     readonly links = {

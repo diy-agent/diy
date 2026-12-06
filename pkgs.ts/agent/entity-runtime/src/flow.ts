@@ -1,0 +1,297 @@
+// flow.ts —— 新版工作流的类型与行映射（2026-12-04 第三轮简化）。
+//
+// 模型：**一个 run = 一个任务单元 + 模板定义的阶段序列**。
+// 没有工作项矩阵、没有拆合、没有「节点 × 单元」；一个阶段一次执行，推进看阶段。
+//
+// 两张表（迁移 050）：flow_runs / flow_step_runs。旧表（workflow_runs / step_runs）只读留档。
+
+/** 谁执行这个阶段 */
+export type FlowActor = 'bot' | 'human' | 'action';
+/** 这个阶段跑完后：auto = 自动进下一段；human = 停下等人点 */
+export type FlowAdvance = 'auto' | 'human';
+
+export interface FlowStage {
+    readonly id: string;
+    /** 展示名（实现 / 评审 / 验证 / PR / merge / 结束） */
+    readonly name: string;
+    readonly actor: FlowActor;
+    readonly advance: FlowAdvance;
+    /** bot 阶段的提示词（会拼进这一轮）；human / action 阶段可省 */
+    readonly instruction?: string;
+}
+
+/**
+ * run 只有 5 个状态（2026-12-05 用户定的口径）。
+ *
+ * 没有 done（bot 干完是事件不是状态）、没有 held（并进 pending）、没有 waiting / blocked
+ * （都是 pending 的不同原因）。节点状态是派生的，不进这里。
+ */
+/**
+ * run 的生命周期状态。
+ *
+ * 2026-12-06（u34）对齐业界：把 `failed` 从「pending 的一个原因」提升为**独立状态**。
+ * 原先是 `status='pending' && reason='failed'` 两处一起看才判得出「失败了」——
+ * 每个调用方都得知道这个组合（库里 4 处读取点各写一遍），而业界（GitHub Actions /
+ * Argo / Temporal）都是 `failed` 独立成一档。
+ *
+ * 于是：
+ *   queued    建好了还没轮到
+ *   running   在跑
+ *   pending   停住等人（原因见 FlowReason：走到人阶段 / 手动挡 / 没交结论 / 干了活还没收尾）
+ *   completed 走完所有阶段
+ *   failed    某一步失败（工具挂 / 模型错 / 超时），需要人决定重试还是放弃
+ *   cancelled 人取消
+ *
+ * 没有 done（bot 干完是事件不是状态）、没有 held / waiting / blocked（并进 pending）。
+ * 阶段级状态是派生的，不进这里。
+ */
+export type FlowRunStatus = 'queued' | 'running' | 'pending' | 'completed' | 'failed' | 'cancelled';
+
+/**
+ * pending 的原因（只有 status=pending 时有意义）。
+ *
+ * 注意 `failed` **不在**这里了（u34）：失败已经是一个独立状态。
+ * 但 `failed` 仍留在 `FlowReason` 里，因为它还用来标**阶段级**的失败原因
+ * （`FlowStepRun.status === 'failed'`）—— 那是另一层，见 flow_step_runs.status。
+ *
+ *   not_started  还没开始
+ *   human_stage  走到了人 / 动作阶段（本来就等人）
+ *   manual       手动挡：bot 干完不能提交，等人放行
+ *   no_report    bot 跑完但没交结论（缺一个 submit_step_result）
+ *   failed       失败（保留：run 级已提成 status，这里仍给阶段级用）
+ *   interrupted  人点了「停止本轮」
+ *   stopped      人停工（不干了）
+ */
+export type FlowReason =
+    | 'not_started'
+    | 'human_stage'
+    | 'manual'
+    | 'no_report'
+    | 'failed'
+    | 'interrupted'
+    | 'stopped';
+
+/** 自动挡 / 手动挡：不是状态，是「bot 干完能不能把工作推向下一节点」的开关 */
+export type FlowGear = 'auto' | 'manual';
+
+/** 一条验收项：两个勾 + 一个备注（bot / 人都能写备注，不强制） */
+export interface FlowAcceptanceItem {
+    readonly id: string;
+    readonly text: string;
+    /** bot 勾的「完成」 */
+    readonly botDone: boolean;
+    /** 人勾的「验收」 */
+    readonly humanDone: boolean;
+    readonly note: string;
+}
+
+export interface FlowHistoryEntry {
+    readonly at: number;
+    /**
+     * start / advance / back / cancel / complete / **push-spec**
+     *
+     * `push-spec` = 人把新的流程定义推给了这条 run（2026-12-06 u152）：
+     * 它的 `stages` 快照被替换成新 spec，历史要留痕 —— 否则事后看「为什么这一步重跑了」
+     * 找不到原因（看起来像凭空回到上一个阶段）。
+     */
+    readonly action: 'start' | 'advance' | 'back' | 'cancel' | 'complete' | 'push-spec';
+    readonly from?: string;
+    readonly to?: string;
+    /** 谁做的：human / bot / workflow */
+    readonly by: string;
+    readonly reason?: string;
+}
+
+export interface FlowRun {
+    readonly id: string;
+    /**
+     * 归属：task | project —— run 属于哪个容器。
+     *
+     * `taskId` 已于 2026-12-06 删除（u149）。原先它与 `ownerId` 双写：
+     * 默认情况下两者逐字相同（lab 库 9 条 run 实测 100% 一致），
+     * 「项目发起的 run 把项目 id 塞进 taskId」那种老数据也被 `owner_*` 覆盖了。
+     * 它当时唯一还能干的事是给工作流房定目录 —— 而那条路已由 `room.data.dir`
+     * 与 `cwdOf` 的 project 分支接管（见 apps/diy2/server/app.ts 的 cwdOf）。
+     */
+    readonly ownerType: 'task' | 'project';
+    readonly ownerId: string;
+    readonly title: string;
+    /**
+     * 这条 run 用的是哪份 **spec**（可编辑的流程定义）。
+     *
+     * 2026-12-06 从 `templateId` 改名（u153）。用户原话：
+     *   「不是模版，应该叫 spec。模版的意思是套出来就和模版没关系了吧？」
+     * 两者语义完全不同 —— 模版套出来就断开了，而 spec 改了可以**推送**回在跑的 run。
+     * 名字叫模版会让人以为「改了不影响」，那正是我们要避免的误解。
+     */
+    readonly specId: string;
+    /**
+     * 起点用的第几版定义；0 = 不知道（2026-12-06 u168）。
+     *
+     * 为什么要有它：定义改成「目录 + 版本」后，「这条 run 用哪一版」**从快照反推不出来**
+     * （两版可能只差一个字，也可能被手改回原样）。用户要求「运行时显示所用 spec 的版本」，
+     * 所以起 run / 推送时把版本号明确写下来。存量 run 一律 0，界面显示成 `—` ——
+     * 回填一个假版本号比写 0 更坏。
+     */
+    readonly specVersion: number;
+    /**
+     * 启动那一刻的 **spec 快照**。
+     *
+     * 为什么是快照而不是引用（用户 2026-12-06）：
+     *   「快照的目的是给调测 flow 留出空间，不要改一下、改错了，影响现有流程。」
+     * 改 spec 不动这里；**推送**（`FlowHost.pushSpec`）才替换它。
+     */
+    readonly stages: readonly FlowStage[];
+    readonly currentStage: string | null;
+    readonly status: FlowRunStatus;
+    /** pending 的原因（其余状态为 null） */
+    readonly reason: FlowReason | null;
+    readonly gear: FlowGear;
+    /** 需求正文（markdown；bot 与人共编） */
+    readonly doc: string;
+    readonly acceptance: readonly FlowAcceptanceItem[];
+    readonly history: readonly FlowHistoryEntry[];
+    readonly roomId: string | null;
+    /** 阶段 → bot id（bot 阶段才有） */
+    readonly bots: Record<string, string>;
+    /** 打回次数 */
+    readonly round: number;
+    readonly createdAt: number;
+    readonly updatedAt: number;
+}
+
+export type FlowStepStatus = 'queued' | 'running' | 'passed' | 'rejected' | 'failed' | 'cancelled';
+
+export interface FlowStepRun {
+    readonly id: string;
+    readonly runId: string;
+    readonly stage: string;
+    readonly status: FlowStepStatus;
+    readonly output: unknown;
+    readonly input: string | null;
+    readonly createdAt: number;
+    readonly updatedAt: number;
+    readonly finishedAt: number | null;
+}
+
+// ── 行 ↔ 对象 ───────────────────────────────────────────
+
+/** 一条 spec：可编辑的阶段序列 + 版本号 */
+export interface FlowSpec {
+    readonly id: string;
+    readonly name: string;
+    readonly stages: readonly FlowStage[];
+    /** 内置的不能删（可以改阶段 —— 「以库里为准」正是改的意义） */
+    readonly builtin: boolean;
+    /** 每次保存 +1；推送时用来比对「对方是不是已经最新」（u152） */
+    readonly version: number;
+    readonly createdAt: number;
+    readonly updatedAt: number;
+}
+
+export interface FlowSpecInput {
+    readonly id: string;
+    readonly name: string;
+    readonly stages: readonly FlowStage[];
+}
+
+const ACTORS = new Set(['bot', 'human', 'action']);
+const ADVANCES = new Set(['auto', 'human']);
+
+/**
+ * 校验一份阶段序列，返回人话错误列表（空数组 = 合法）。
+ *
+ * 为什么在存储层校验而不是界面层：spec 可以经 RPC 改、将来也能从文件导入，
+ * 每个入口自己校验一遍必然漏。**这是唯一一道门。**
+ */
+export function validateStages(stages: readonly FlowStage[]): string[] {
+    const errors: string[] = [];
+    if (stages.length === 0) {
+        errors.push('阶段序列不能为空');
+        return errors;
+    }
+    const seen = new Set<string>();
+    for (const [index, stage] of stages.entries()) {
+        const at = `第 ${String(index + 1)} 段`;
+        if (typeof stage.id !== 'string' || stage.id.trim() === '') {
+            errors.push(`${at}：id 不能为空`);
+        } else if (!/^[a-z][a-z0-9_-]{0,23}$/.test(stage.id)) {
+            errors.push(`${at}：id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字），当前是「${stage.id}」`);
+        } else if (seen.has(stage.id)) {
+            errors.push(`${at}：id「${stage.id}」重复了（阶段 id 必须唯一，推进靠它认阶段）`);
+        } else {
+            seen.add(stage.id);
+        }
+        if (typeof stage.name !== 'string' || stage.name.trim() === '') {
+            errors.push(`${at}：名字不能为空`);
+        }
+        if (!ACTORS.has(stage.actor)) {
+            errors.push(`${at}：actor 只能是 bot / human / action，当前是「${String(stage.actor)}」`);
+        }
+        if (!ADVANCES.has(stage.advance)) {
+            errors.push(`${at}：advance 只能是 auto / human，当前是「${String(stage.advance)}」`);
+        }
+        // bot 阶段没有提示词 = 它不知道要干什么，起跑才发现就晚了
+        if (stage.actor === 'bot' && (stage.instruction ?? '').trim() === '') {
+            errors.push(`${at}：bot 阶段必须写 instruction（否则这一步的 bot 不知道要干什么）`);
+        }
+    }
+    return errors;
+}
+
+export function parseStages(value: unknown): FlowStage[] {
+    if (!Array.isArray(value)) return [];
+    const out: FlowStage[] = [];
+    for (const raw of value) {
+        if (typeof raw !== 'object' || raw === null) continue;
+        const item = raw as Record<string, unknown>;
+        if (typeof item['id'] !== 'string' || item['id'] === '') continue;
+        const actor = item['actor'] === 'human' || item['actor'] === 'action' ? item['actor'] : 'bot';
+        out.push({
+            id: item['id'],
+            name: typeof item['name'] === 'string' && item['name'] !== '' ? item['name'] : item['id'],
+            actor,
+            advance: item['advance'] === 'human' ? 'human' : 'auto',
+            ...(typeof item['instruction'] === 'string' && item['instruction'] !== ''
+                ? { instruction: item['instruction'] }
+                : {}),
+        });
+    }
+    return out;
+}
+
+export function parseAcceptance(value: unknown): FlowAcceptanceItem[] {
+    if (!Array.isArray(value)) return [];
+    const out: FlowAcceptanceItem[] = [];
+    for (const raw of value) {
+        if (typeof raw !== 'object' || raw === null) continue;
+        const item = raw as Record<string, unknown>;
+        if (typeof item['id'] !== 'string' || item['id'] === '') continue;
+        out.push({
+            id: item['id'],
+            text: typeof item['text'] === 'string' ? item['text'] : '',
+            botDone: item['botDone'] === true,
+            humanDone: item['humanDone'] === true,
+            note: typeof item['note'] === 'string' ? item['note'] : '',
+        });
+    }
+    return out;
+}
+
+export function parseHistory(value: unknown): FlowHistoryEntry[] {
+    if (!Array.isArray(value)) return [];
+    return value.filter((item): item is FlowHistoryEntry => typeof item === 'object' && item !== null);
+}
+
+/** 阶段的下标（找不到 = -1） */
+export function stageIndex(stages: readonly FlowStage[], id: string | null): number {
+    if (id === null) return -1;
+    return stages.findIndex((stage) => stage.id === id);
+}
+
+/** 给定阶段，能回退到哪些阶段（模板声明的 back；没声明 = 之前所有阶段） */
+export function backTargetsOf(stages: readonly FlowStage[], currentId: string | null): FlowStage[] {
+    const index = stageIndex(stages, currentId);
+    if (index <= 0) return [];
+    return stages.slice(0, index);
+}

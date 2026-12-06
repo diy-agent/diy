@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>A · 三栏控制台 —— 工作流聊天页重设计（2026-12-04）</title>
+<style>
+  /* 与 DESIGN.md 对齐的语义色（dark-first，neutral） */
+  :root{
+    --bg:#0a0a0b; --fg:#fafafa; --card:#141416; --muted:#a1a1aa; --soft:#1c1c1f;
+    --line:#27272a; --accent:#27272a; --primary:#fafafa; --primary-fg:#18181b;
+    --ok:#4ade80; --run:#60a5fa; --warn:#fbbf24; --bad:#f87171;
+    --r8:8px; --r10:10px; --r14:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  .titlebar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .titlebar b{color:var(--fg);font-weight:500;font-size:14px}
+  .capsule{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;color:var(--run)}
+  .capsule.warn{color:var(--warn);border-color:rgba(251,191,36,.4)}
+  .shell{flex:1;display:grid;grid-template-columns:260px 1fr 300px;min-height:0}
+  /* ── 左栏：bots ── */
+  .bots{border-right:1px solid var(--line);overflow:auto;padding:8px}
+  .bots h3{margin:4px 6px 8px;font-size:12px;color:var(--muted);font-weight:500}
+  .bot{border:1px solid var(--line);border-radius:var(--r10);padding:8px;margin-bottom:6px;cursor:pointer;background:var(--card)}
+  .bot:hover{background:var(--accent)}
+  .bot.sel{border-color:rgba(96,165,250,.6);box-shadow:0 0 0 1px rgba(96,165,250,.3) inset}
+  .bot .row{display:flex;align-items:center;gap:6px}
+  .dot{width:8px;height:8px;border-radius:999px;flex:none}
+  .dot.run{background:var(--run);box-shadow:0 0 0 3px rgba(96,165,250,.18)}
+  .dot.idle{background:#52525b}
+  .dot.warn{background:var(--warn)}
+  .name{font-weight:500}
+  .model{font-size:12px;color:var(--muted);margin-left:auto;font-family:ui-monospace,Menlo,monospace}
+  .item{margin-top:6px;border-left:2px solid var(--line);padding-left:8px;font-size:12px;color:var(--muted)}
+  .item b{color:var(--fg);font-weight:500;font-family:ui-monospace,Menlo,monospace}
+  .item .need{color:var(--muted)}
+  /* ── 中栏：chat ── */
+  .chat{display:flex;flex-direction:column;min-width:0}
+  .msgs{flex:1;overflow:auto;padding:16px}
+  .m{max-width:640px;margin-bottom:14px}
+  .m .who{font-size:12px;color:var(--muted);margin-bottom:4px;display:flex;gap:6px;align-items:center}
+  .m .who .tag{font-family:ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:var(--r8);padding:0 4px;font-size:11px}
+  .m .body{background:var(--card);border:1px solid var(--line);border-radius:var(--r10);padding:8px 10px;font-size:14px}
+  .m.me .body{background:transparent;border-style:dashed}
+  .m .foot{font-size:12px;color:var(--muted);margin-top:4px}
+  .m .foot .ok{color:var(--ok)}
+  .composer{border-top:1px solid var(--line);padding:10px 12px}
+  .chips{display:flex;gap:6px;margin-bottom:6px;font-size:12px;color:var(--muted)}
+  .chip{border:1px solid var(--line);border-radius:var(--r8);padding:1px 6px}
+  .inputwrap{display:flex;gap:8px;align-items:flex-end}
+  textarea{flex:1;resize:none;height:56px;background:var(--card);border:1px solid var(--line);border-radius:var(--r10);color:var(--fg);padding:8px 10px;font:inherit;outline:none}
+  textarea:focus{border-color:rgba(96,165,250,.6)}
+  .btn{height:32px;padding:0 12px;border-radius:var(--r10);border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
+  .btn:hover{background:var(--accent)}
+  .btn.primary{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+  .btn.sm{height:26px;padding:0 8px;font-size:12px;border-radius:var(--r8)}
+  .btn.ghost{background:transparent}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+  /* ── 右栏：运行控制 ── */
+  .rail{border-left:1px solid var(--line);overflow:auto;padding:10px;font-size:12px}
+  .rail h3{margin:2px 0 8px;font-size:12px;color:var(--muted);font-weight:500}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r10);padding:10px;margin-bottom:8px}
+  .kv{display:flex;justify-content:space-between;margin:3px 0}
+  .kv span:last-child{color:var(--fg);font-family:ui-monospace,Menlo,monospace}
+  .need{display:flex;gap:6px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)}
+  .need:first-of-type{border-top:0}
+  .need .t{flex:1;min-width:0}
+  .need .t b{font-weight:500}
+  .need .acc{color:var(--muted);font-size:12px}
+  .need .act{display:flex;gap:4px;margin-top:4px}
+  .pill{font-size:11px;border-radius:999px;padding:0 6px;border:1px solid var(--line);color:var(--muted)}
+  .pill.met{color:var(--ok);border-color:rgba(74,222,128,.4)}
+  .pill.doing{color:var(--run);border-color:rgba(96,165,250,.4)}
+  .controls{display:flex;gap:6px;flex-wrap:wrap}
+  .note{color:var(--muted);font-size:12px;margin-top:8px}
+</style>
+</head>
+<body>
+  <div class="titlebar">
+    <span>任务 › 工作流 ›</span><b>工作流页显示进度</b>
+    <span class="capsule">运行中</span>
+    <span style="margin-left:auto">wf-mx8g31fzsiox · dev-review</span>
+  </div>
+
+  <div class="shell">
+    <!-- 左：bots（每个 bot 下列它当前的工作项） -->
+    <aside class="bots">
+      <h3>Bot（2）· 点一个开始对话</h3>
+
+      <div class="bot sel" data-bot="dev" onclick="pick(this)">
+        <div class="row"><span class="dot run"></span><span class="name">dev</span>
+          <span class="model">V4.1 Flash</span></div>
+        <div class="item">
+          <div><b>w1</b> 显示工作项总数 <span class="need">→ r1</span></div>
+          <div>在做 · 已 3m12s · 第 0 轮</div>
+        </div>
+      </div>
+
+      <div class="bot" data-bot="review" onclick="pick(this)">
+        <div class="row"><span class="dot idle"></span><span class="name">review</span>
+          <span class="model">V4.1 Flash</span></div>
+        <div class="item">
+          <div><b>w2</b> 显示已完成数 <span class="need">→ r2</span></div>
+          <div>排队 · 等 w1 过</div>
+        </div>
+      </div>
+
+      <h3 style="margin-top:14px">本 run 之前</h3>
+      <div class="bot" style="opacity:.6">
+        <div class="row"><span class="dot idle"></span><span class="name">dev</span>
+          <span class="model">V4.1 Flash</span></div>
+        <div class="item"><div>上次 run · 已完成</div></div>
+      </div>
+    </aside>
+
+    <!-- 中：chat -->
+    <main class="chat">
+      <div class="msgs" id="msgs">
+        <div class="m me"><div class="who">我</div>
+          <div class="body">这轮我定了：工作流页要一眼看出进度，按 dev-review 跑。</div></div>
+
+        <div class="m"><div class="who"><span class="tag" style="color:var(--run)">dev</span>· w1 · dev 步</div>
+          <div class="body">收到。先读工作流页组件与 run 状态的形状，再决定数字放哪。</div>
+          <div class="foot">工具：read ×3 · grep ×1 <span class="ok">· 进行中</span></div></div>
+
+        <div class="m"><div class="who"><span class="tag">review</span>· 等待</div>
+          <div class="body">（排队中：等 w1 的 dev 步通过后接评审）</div></div>
+      </div>
+
+      <div class="composer">
+        <div class="chips">
+          <span class="chip">上下文 12%</span>
+          <span class="chip">$0.0123</span>
+          <span class="chip">effort 中</span>
+          <span class="chip">作业 0</span>
+        </div>
+        <div class="inputwrap">
+          <textarea id="input" placeholder="和 dev 说点什么（回车发送，Shift+回车换行）"></textarea>
+          <button class="btn primary" onclick="send()">发送</button>
+        </div>
+        <div class="hint" id="hint">已选中 dev —— 输入框会自动 @dev；换成 review 就 @review。人插话默认 steer 进当前轮。</div>
+      </div>
+    </main>
+
+    <!-- 右：运行控制（需求清单 + 控制） -->
+    <aside class="rail">
+      <h3>运行</h3>
+      <div class="card">
+        <div class="kv"><span>状态</span><span style="color:var(--run)">运行中</span></div>
+        <div class="kv"><span>轮次</span><span>0</span></div>
+        <div class="kv"><span>需求</span><span>1 / 2 满足</span></div>
+        <div class="kv"><span>工作项</span><span>w1 在做 · w2 排队</span></div>
+        <div class="controls" style="margin-top:8px">
+          <button class="btn sm">暂停</button>
+          <button class="btn sm ghost" style="color:var(--bad)">停止</button>
+          <button class="btn sm ghost">配置</button>
+        </div>
+      </div>
+
+      <h3>需求清单（1/2）</h3>
+      <div class="card" style="padding:4px 10px">
+        <div class="need">
+          <div class="t"><b>r1 · 显示工作项总数</b>
+            <div class="acc">验收：页面上能看到 total，不是写死的</div>
+            <div class="act"><span class="pill met">已满足</span><span class="pill">w1 · 完成</span></div></div>
+        </div>
+        <div class="need">
+          <div class="t"><b>r2 · 显示已完成数</b>
+            <div class="acc">验收：数字随运行状态变化</div>
+            <div class="act"><span class="pill doing">在做</span><span class="pill">w2 · 排队</span>
+              <button class="btn sm" style="margin-left:auto">通过</button>
+              <button class="btn sm ghost" style="color:var(--bad)">打回</button></div></div>
+        </div>
+      </div>
+      <div class="note">所有需求满足后 run 进「待人验收」——这里逐条批，打回只重做覆盖它的工作项。</div>
+    </aside>
+  </div>
+
+  <script>
+    const input = document.getElementById('input');
+    const hint = document.getElementById('hint');
+    function pick(el){
+      document.querySelectorAll('.bot.sel').forEach(b=>b.classList.remove('sel'));
+      el.classList.add('sel');
+      const bot = el.dataset.bot;
+      const text = input.value;
+      // 点 bot = 把它 @ 进输入框（已有的 @ 换掉）
+      input.value = '@' + bot + ' ' + text.replace(/^@[\w-]+\s*/, '');
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      hint.textContent = '已选中 ' + bot + ' —— 输入框已 @ 它，直接说就行。';
+    }
+    function send(){
+      if (!input.value.trim()) return;
+      const msgs = document.getElementById('msgs');
+      const div = document.createElement('div');
+      div.className = 'm me';
+      div.innerHTML = '<div class="who">我</div><div class="body"></div>';
+      div.querySelector('.body').textContent = input.value;
+      msgs.appendChild(div);
+      input.value = '';
+      msgs.scrollTop = msgs.scrollHeight;
+      hint.textContent = '已发出（原型：不会真的叫醒 bot）。人插话默认 steer 进当前轮。';
+    }
+    input.addEventListener('keydown', (e)=>{ if (e.key==='Enter' && !e.shiftKey){ e.preventDefault(); send(); } });
+    // 打开就演示一次「点 bot → 自动 @」
+    pick(document.querySelector('.bot.sel'));
+  </script>
+</body>
+</html>

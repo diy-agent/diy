@@ -12,7 +12,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 RoomActor。
 
-import type { CompactEstimate, TurnPricing } from '@diy-agent/protocol';
+import type { CompactEstimate, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -110,6 +110,14 @@ export interface TurnResult extends Turn {
     pricing?: TurnPricing;
     /** 这一轮的开始时刻（= `turn.start` 广播的那个值，同一个来源） */
     startedAt?: number;
+    /**
+     * 这一轮**实际生效**的模型键（例 `gh@commandcode/meta/muse-spark-1.3-contributor`）。
+     *
+     * 为什么不复用 `pricing`：后者要求「拿到 usage + 模型有价目」，报错 / 被中断的轮次
+     * 两样都没有 —— 而那些正是最需要看「用的什么模型」的。用户 2026-12-05 因「换了模型
+     * 没生效」要求每一轮都能事后对账，所以这个字段无条件记录。
+     */
+    modelKey?: string;
     /** 这一轮的结束时刻 */
     endedAt?: number;
     /**
@@ -261,6 +269,8 @@ interface QueueItem {
     entry?: RoomEntry;
     /** 已经在上下文里（崩溃恢复的日志回放）：本轮不再追加一条 user 消息 */
     alreadyInContext?: boolean;
+    /** 这条消息带来的工作流归属：本轮产出**全部**继承它（见 turnMeta） */
+    workflow?: WorkflowEventMeta;
     resolve: () => void;
 }
 
@@ -286,6 +296,12 @@ export class BotSession {
      * 于是「谁在跑、跑了多久」有两个真源，谁都可能晚一拍。现在只留这一份，房间问它要。
      */
     private activeTurn: { turnId: string; startedAt: number } | null = null;
+    /**
+     * 本轮要带的 workflow 归属（2026-12-04）：从唤醒这一轮的 QueueItem 上取，
+     * 本轮产出的 assistant / notice / error 条目都附上它 —— 工作流左栏点执行记录
+     * 才能按 `stepRunId` 反查到 bot 自己的回复，而不是只落到那条启动指令。
+     */
+    private turnMeta: WorkflowEventMeta | undefined;
     private steering: Experimental_Steering | null = null;
     private abort: AbortController | null = null;
     /** 已被压缩掉的早期消息条数 */
@@ -328,6 +344,17 @@ export class BotSession {
 
     get busy(): boolean {
         return this.running;
+    }
+
+    /**
+     * 这个成员手上还有没有活：「正在跑」**或**「队列里还有没被消费的」。
+     *
+     * 与 `busy` 的区别（2026-12-05）：`busy` 只看 `running`，而 `running` 是 `pump()`
+     * 里才置位的 —— `post()` 之后到 pump 起来之间那一瞬是 `false`。房间拿它判
+     * 「这条消息该并进当前轮还是新开一轮」，用 `busy` 会在那个缝里多开一个轮。
+     */
+    get hasWork(): boolean {
+        return this.running || this.queue.length > 0;
     }
 
     /** 本轮的 turnId 与开始时刻（没在跑就是 undefined）—— 房间的快照直接读这个 */
@@ -616,6 +643,7 @@ export class BotSession {
                     turn: input.turn,
                     entry: input.entry,
                     alreadyInContext,
+                    ...(input.entry?.workflow === undefined ? {} : { workflow: input.entry.workflow }),
                     resolve,
                 });
                 this.emit({ type: 'delivery', messageId: input.messageId, state: 'pending' });
@@ -648,10 +676,24 @@ export class BotSession {
             turn: input.turn,
             entry: input.entry,
             alreadyInContext,
+            ...(input.entry?.workflow === undefined ? {} : { workflow: input.entry.workflow }),
             resolve,
         });
         void this.pump();
         return promise;
+    }
+
+    /**
+     * 发一条 item 事件，并把本轮的 workflow 归属附上（2026-12-04）。
+     *
+     * 为什么在这一层统一做：item 由 projector / 工具回填等多处产生，逐处加 meta 漏一个
+     * 就有一条消息点不到。入口只有一个，漏不掉。
+     */
+    private emitItem(item: Item): void {
+        this.emit({
+            type: 'item',
+            item: this.turnMeta === undefined || item.workflow !== undefined ? item : { ...item, workflow: this.turnMeta },
+        });
     }
 
     /**
@@ -814,6 +856,8 @@ export class BotSession {
     /** `runTurn` 的本体（拆出来只为把「开 trace」放在最外层；错误处理 / 收尾都在这里） */
     private async runTurnBody(items: QueueItem[], turn: Turn, span: Span): Promise<void> {
         this.turnNow = turn.turn;
+        // 这一轮的归属（工作流）：唤醒它的那条消息带什么，本轮产出就带什么
+        this.turnMeta = items.find((item) => item.workflow !== undefined)?.workflow;
         // 这一轮的起止时刻：**一个来源**（广播、turn.end、界面消息头 / 结算行全从这里来）。
         // 不让客户端各自 `Date.now()`：跨刷新、跨 surface 的两个数字必须说的是同一件事。
         const startedAt = Date.now();
@@ -1034,6 +1078,23 @@ export class BotSession {
                 ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                 ...(windowTokens === undefined ? {} : { windowTokens }),
                 ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
+                // 每次请求的三段摘要（u142）→ 会话日志一行。
+                // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
+                // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。
+                ...(this.deps.journal === undefined
+                    ? {}
+                    : {
+                          onRequestDigest: (record) => {
+                              this.deps.journal?.request({
+                                  turn: turn.turn,
+                                  turnId: turn.turnId,
+                                  segments: record.segments,
+                                  bytes: record.bytes,
+                                  at: record.at,
+                                  ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+                              });
+                          },
+                      }),
                 onToolStart: (call) =>
                     this.deps.journal?.toolStart({
                         turn: turn.turn,
@@ -1134,7 +1195,7 @@ export class BotSession {
                     // 失败原文已经由 Projector 落成条目了（`run.failed` 那条）：
                     // 记下来，免得下面 `endItems` 再补一条一模一样的错误
                     if (item.type === 'error') errorReported = true;
-                    this.emit({ type: 'item', item });
+                    this.emitItem(item);
                 }
             }
             if (!retry) break;
@@ -1199,7 +1260,7 @@ export class BotSession {
 
             // 还在 streaming 的条目（典型：ask 挂着时被取消 → 工具拿到「未回答」返回、
             // 模型正常收尾 → 走不到 run.failed）在这里一次性收尾，否则 UI 一直转圈。
-            for (const item of projector.finalize()) this.emit({ type: 'item', item });
+            for (const item of projector.finalize()) this.emitItem(item);
 
             // 为什么结束：判定只在 end-reason.ts（session / 房间 / 测试 / lab 页共用一份）。
             const verdict = endReasonOf({
@@ -1234,7 +1295,7 @@ export class BotSession {
                 },
                 { errorAlreadyReported: errorReported },
             )) {
-                this.emit({ type: 'item', item });
+                this.emitItem(item);
             }
 
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
@@ -1251,6 +1312,11 @@ export class BotSession {
                     endReason,
                     startedAt,
                     endedAt,
+                    // **实际生效**的模型键 —— 必须走 `effectiveModelKey()`，不能直接写 `this.modelKey`：
+                    // 后者常是空串（房间没单独选模型 = 跟随数据根的 defaultModel），
+                    // 而真正在跑的模型是回退之后那个（实测：写成 this.modelKey 会发现整列都是空）。
+                    // 每步可能被 `getModelKey` 换模型，所以取收尾那一刻的值。
+                    modelKey: this.effectiveModelKey(),
                     ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
                     ...(priced === undefined ? {} : { pricing: priced.pricing }),
                     ...(priced?.cost === undefined ? {} : { cost: priced.cost }),

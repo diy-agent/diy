@@ -41,6 +41,25 @@ import { migration as m35 } from './035-session-per-bot.js';
 import { migration as m36 } from './036-artifact-title.js';
 import { migration as m37 } from './037-unit-number.js';
 import { migration as m38 } from './038-unit-id-to-number.js';
+import { migration as m39 } from './039-workflow.js';
+import { migration as m40 } from './040-workflow-units.js';
+import { migration as m41 } from './041-workflow-speech.js';
+import { migration as m42 } from './042-workflow-abilities.js';
+import { migration as m43 } from './043-builtin-approval.js';
+import { migration as m44 } from './044-workflow-status-words.js';
+import { migration as m45 } from './045-step-run-input.js';
+import { migration as m46 } from './046-room-status.js';
+import { migration as m47 } from './047-workflow-title.js';
+import { migration as m48 } from './048-workflow-brief.js';
+import { migration as m49 } from './049-bot-model.js';
+import { migration as m50 } from './050-flow-runs.js';
+import { migration as m51 } from './051-drop-old-workflow.js';
+import { migration as m52 } from './052-flow-state.js';
+import { migration as m53 } from './053-flow-owner.js';
+import { migration as m54 } from './054-turn-model.js';
+import { migration as m55 } from './055-flow-drop-task-id.js';
+import { migration as m56 } from './056-flow-specs.js';
+import { migration as m57 } from './057-flow-run-spec-version.js';
 import type { Migration } from './types.js';
 
 /**
@@ -89,6 +108,25 @@ export const migrations: readonly Migration[] = [
     m36,
     m37,
     m38,
+    m39,
+    m40,
+    m41,
+    m42,
+    m43,
+    m44,
+    m45,
+    m46,
+    m47,
+    m48,
+    m49,
+    m50,
+    m51,
+    m52,
+    m53,
+    m54,
+    m55,
+    m56,
+    m57,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

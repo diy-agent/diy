@@ -1,0 +1,1482 @@
+// flow.ts —— 新版工作流宿主（2026-12-04 第三轮简化）。
+//
+// 模型：**一个 run = 一个任务单元 + spec 定义的阶段序列**。
+// 与旧 `workflow.ts` 并存：旧的（工作项 × 节点矩阵）只读留档；新的写 `flow_runs`。
+//
+// 一次运行的完整寿命：
+//   start（建 room + 阶段 bot）→ tick（启动当前 bot 阶段）→ report（bot 交结构化结论）
+//   → 按阶段的 advance 规则自动推进或停下等人 → 人 advance / back / cancel → completed
+//
+// 几个刻意的取舍：
+//   · **没有拆合**：一个 run 一个单元，阶段之间不并行（2026-12-04 用户定）。
+//   · **阶段来自 spec**：六段只是范例，spec 写几段就跑几段（`actor` = bot / human / action）。
+//   · **spec ≠ 模版**（2026-12-06 u153）：「模版」套出来就与模版无关了，而 spec 改了
+//     可以**推送**回在跑的 run。名字必须区分，否则人会以为「改了就影响老 run」。
+//   · **PR / merge 是动作阶段**：spec 里放了才走；本版先做成「人点确认即完成」，
+//     真去开 PR / 合并留给后续接 gh（避免把网络与仓库状态塞进这一版）。
+
+import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
+import { latestVersion, listSpecDirs, readSpecVersion } from '@diy-agent/entity-runtime';
+import {
+    backTargetsOf,
+    stageIndex,
+    validateStages,
+    type FlowAcceptanceItem,
+    type FlowGear,
+    type FlowRun,
+    type FlowStage,
+    type FlowStepRun,
+} from '@diy-agent/entity-runtime';
+
+export interface FlowHostDeps {
+    readonly store: Store;
+    /**
+     * 数据根（`~/.diy2` 或 lab 的实例根）—— spec 定义的真源在它下面的 `flow/specs/`。
+     *
+     * 为 undefined 时退回「只用库 + 内置模版」：这保住测试与旧调用点不用改，
+     * 代价是读不到用户改过的 yaml（真机上永远给，`app.ts` 的 `config.home`）。
+     */
+    readonly home?: string;
+    readonly actorOf: (spec: Room) => RoomActor;
+    readonly newEntityId: () => string;
+    readonly sayAsBot: (
+        roomId: string,
+        botId: string,
+        text: string,
+        meta?: { runId: string; nodeId?: string; stepRunId?: string },
+    ) => Promise<void>;
+    readonly saySystem: (roomId: string, text: string) => Promise<void>;
+    /**
+     * 发一条**事件**消息（进上下文但不叫醒任何人）—— 与账本/journal 事件同一条通道。
+     *
+     * 与 `saySystem` 的区别：那个是「给人在界面看的通知」，这个是「环境变了」，
+     * 要能被模型在下一轮读到。用户在 2026-12-06 为 spec 推送选了这条路
+     * （「room 系统消息，和账本事件一致」）。
+     *
+     * 可选：没接时退回 `saySystem`（保住可见性，丢掉「进上下文」这一半）。
+     */
+    readonly saySystemEvent?: (roomId: string, text: string) => Promise<void>;
+    readonly sayHuman: (roomId: string, text: string) => Promise<void>;
+    readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
+    readonly refreshRoom: (roomId: string) => void;
+    /**
+     * 房间现在有没有人在干活（任一 session 的 `busy()`）。
+     *
+     * 判死的第一道关（2026-12-05）：只要还有人忙，就**绝不**判失败。
+     * 不靠「房间最后一条消息的时刻」—— 模型在思考时不出条，同样不发文消息（如实测那 34 分钟）。
+     */
+    readonly isRoomBusy: (roomId: string) => boolean;
+    /**
+     * 房间最后一次「出条目」的时刻（心跳）。
+     *
+     * 与 `isRoomBusy` 互补，两者各补对方的漏洞：
+     *   · `isRoomBusy` 只在 session `busy()` 期间为真 —— 两次轮次之间有一瞬不忙；
+     *   · 而模型思考时不出条目、不发文消息，光看消息时刻会误判「没动静」（实测 34 分钟那种）。
+     * 所以判死取**两者较新者**当心跳（见 `heartbeatOf`）。
+     *
+     * 为什么不用 `step.updatedAt`：它只在 `launch()` 写一次，bot 干多久都不动，
+     * 永远比现在早 —— 拿它计时等于「开跑 10 分钟就判死」。
+     */
+    readonly lastActivityOf: (roomId: string) => number | undefined;
+    /** 停掉房间里正在跑的那一轮（暂停 / 取消 / 打回都要真停，不能只改状态） */
+    readonly cancelTurn: (roomId: string) => void;
+}
+
+/**
+ * 「多久没动静算卡住」的窗口。
+ *
+ * 只在**房间已经不忙**之后才用得上（有人还在干就永不判死）：它兜的是
+ * 「launch 之后到 bot 真正开跑」那段缝，以及「这一轮结束了但没交结论」。
+ * 5 分钟太短 —— 实测 bot 在 34 分钟里每分钟都在调工具，照样被 5 分钟判死。
+ */
+const STALL_MS = 10 * 60 * 1000;
+
+/** 内置 spec（库里改过的优先；查不到才回落到这里） */
+export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }> = {
+    'dev-review': {
+        name: '开发评审',
+        stages: [
+            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '按需求文档与验收项实现；跑测试验证。' },
+            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '对照验收项审这次改动（看 diff、跑测试）；不通过就 reject 并写清哪条没满足。' },
+            { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+            { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+        ],
+    },
+    'dev-review-pr': {
+        name: '开发评审 + PR',
+        stages: [
+            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '按需求文档与验收项实现；跑测试验证。' },
+            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '对照验收项审这次改动；不通过就 reject。' },
+            { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+            { id: 'pr', name: 'PR', actor: 'action', advance: 'human' },
+            { id: 'merge', name: 'merge', actor: 'action', advance: 'human' },
+            { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+        ],
+    },
+};
+
+/** spec id → 显示名（界面选择器用；阶段定义在内置表或 flow_specs 里） */
+export const BUILTIN_SPEC_NAMES: Record<string, string> = {
+    'dev-review': '开发评审',
+    'dev-review-pr': '开发评审 + PR',
+};
+
+/** 界面快照（status RPC 的返回形状） */
+/** 一个阶段在界面上的状态（由 core 算好，UI 只渲染） */
+export interface FlowStageView extends FlowStage {
+    readonly state: 'done' | 'current' | 'pending' | 'rejected';
+    /** 这一阶段的最新执行（没有 = 还没跑过） */
+    readonly latestStatus?: FlowStepRun['status'];
+}
+
+export interface FlowSnapshot {
+    readonly runId: string;
+    readonly title: string;
+    /** 这条 run 用的 spec id（可编辑的定义；改了不影响它，靠推送生效） */
+    readonly specId: string;
+    /** 快照来自第几版；0 = 不知道（存量 run / 内置模版未落盘）。界面显示成 `—` */
+    readonly specVersion: number;
+    /**
+     * 这份 spec 的**最新**版本（与 `pushSpec` 读书的那一条路一致：磁盘 → 库 → 内置）；
+     * 0 = 读不到 / 没有版本概念。
+     *
+     * 给界面判「有没有新版可同步」用（u167 的同步按钮）。服务端算而不是界面算：
+     * 界面拿不到磁盘，也不想让它为了一个数字再发一次请求。
+     *
+     * 为什么不直接 `latestVersion(home, specId)` 只读磁盘：那与 `pushSpec` 的读书路径
+     * 不一致 —— 只在库里、还没落盘的 spec（如测试期手存的）磁盘版是 0，于是界面永远
+     * 不提示「有新版」，而这个 spec 其实是可以推的。两处对「最新版」必须是同一个定义。
+     */
+    readonly latestSpecVersion: number;
+    readonly stages: readonly FlowStageView[];
+    readonly currentStage: string | null;
+    readonly current: FlowStage | null;
+    readonly status: FlowRun['status'];
+    readonly reason: FlowRun['reason'];
+    readonly gear: FlowRun['gear'];
+    readonly doc: string;
+    readonly acceptance: readonly FlowAcceptanceItem[];
+    readonly history: FlowRun['history'];
+    readonly roomId: string | null;
+    readonly bots: Record<string, string>;
+    readonly round: number;
+    readonly stepRuns: readonly FlowStepRun[];
+    /** 能回退到的阶段（之前的所有阶段） */
+    readonly backTargets: readonly FlowStage[];
+    /** 当前阶段还能做什么：advance / back / cancel */
+    readonly actions: readonly ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'retry')[];
+    /** 当前阶段最新一条执行（界面用它显示「为什么停 / 为什么失败」） */
+    readonly latestStep: {
+        readonly id: string;
+        readonly stage: string;
+        readonly status: string;
+        readonly createdAt: number;
+        readonly updatedAt: number;
+        readonly finishedAt: number | null;
+        /** bot 交的结论或判死原因（`{ value: { verdict, reason } }`） */
+        readonly output?: unknown;
+    } | null;
+    /** 正在跑的阶段（bot 在干活） */
+    readonly running: boolean;
+    /** 当前阶段为什么停着（给人看的；没停 = undefined） */
+    readonly stuck?: { kind: 'running' | 'no-report' | 'failed' | 'waiting-human'; since: number; text: string };
+    readonly updatedAt: number;
+}
+
+export interface FlowHost {
+    start(input: {
+        /**
+         * 归属容器的 id（任务或项目）。
+         *
+         * 2026-12-06 改名（u149）：原来叫 `taskId`，但它实际装的是「归属容器」，
+         * 项目发起的 run 也塞在这里 —— `.data.taskId` 这个名字一直在骗人。
+         * 现在归属只有一个说法：`owner`（或由本字段推导出类型）。
+         */
+        ownerId: string;
+        /**
+         * 工作目录（可选）。给了就直接落到 `room.data.dir`，`cwdOf` 第一优先级读它。
+         *
+         * 为什么要有它：`task_id` 删除后，工作流房间定目录不能再依赖「归属容器 id」
+         * 去反查任务 workspace（项目发起的 run 没有任务可查）。显式传入最干净。
+         * 不给时 `cwdOf` 仍按原顺序兜底（config.workDir → 项目 dir → 任务 workspace）。
+         */
+        dir?: string;
+        /** 归属（不给 = 按 `ownerId` 对应的实体类型推导） */
+        owner?: { type: 'task' | 'project'; id: string };
+        title: string;
+        /** 用户发出去的原始文本：先落任务对话，再处理 */
+        speech?: string;
+        /** 用哪份 spec 起步（缺省 dev-review）；未知 id 会抛，不静默回落 */
+        specId?: string;
+        doc?: string;
+        acceptance?: string[];
+        /** 直接给阶段序列（跳过 spec；调试 / 一次性自定义流程用） */
+        stages?: FlowStage[];
+    }): Promise<{ runId: string; roomId: string }>;
+    /**
+     * 某个容器的 run 列表。参数传容器 id（task 或 project 都行，按归属查）。
+     *
+     * 为什么按**归属**而不只按 `task_id`：项目页也要能看到自己发起的 run，
+     * 而 `task_id` 那个字段是历史遗留（2026-12-05 前项目 run 把它填成了项目 id）。
+     */
+    list(ownerId: string): FlowSnapshot[];
+
+    /**
+     * 收口卡住的执行（见实现里的判据）。**由 actor 调，不由读接口调。**
+     *
+     * 为什么不放在 `status()` 里：那等于把状态机的推进挂在「有人来看一眼」上 ——
+     * 实测三条 run 因为没人打开页面，停在 running 十小时没人管。
+     */
+    reapStalled(runId: string): FlowSnapshot | null;
+
+    /**
+     * 一轮结束了（bot 的 turn.end 事实广播）。
+     *
+     * 这是「bot 干完了 → 工作流往前走」那条链的**唯一接入口**。
+     * 它不猜「下一步该谁」：只把这一轮的事实交给引擎，由引擎按 run 的状态决定。
+     */
+    onTurnEnd(input: { roomId: string; botId: string; reason: string }): Promise<void>;
+
+    /** 重启后把活跃的 run 重新挂上（常驻 actor 的加载入口） */
+    recoverActive(): void;
+    /**
+     * 起一条**独立定时回路**收口卡住的执行，返回停止函数。
+     *
+     * 为什么必须有它（2026-12-06 实测）：`reapStalled` 原先只在两处被调 ——
+     * `recoverActive`（启动时一次，那时 step 还没到窗口）与 `onTurnEnd`（要等 turn.end）。
+     * 而真正卡死的形态恰恰是「轮开出来了、却没跑起来」：投递停在 `working`，
+     * 永远等不到 turn.end。于是 run fl-01a246dc 的 review step 从 07:57:47 卡到 09:50，
+     * 两小时没有任何人收口它。
+     *
+     * 判据不变（房间忙就绝不判死），只是把「谁来触发」从事件改成时钟。
+     */
+    startWatchdog(options?: { tickMs?: number }): () => void;
+    status(runId: string): FlowSnapshot | null;
+    /** 自动挡 / 手动挡：不是状态，是「bot 干完能不能把工作推向下一节点」 */
+    setGear(runId: string, gear: FlowGear): Promise<void>;
+    /** bot 交结构化结论（submit_step_result 的接线点） */
+    report(input: {
+        roomId: string;
+        botId: string;
+        verdict: 'pass' | 'reject';
+        reason: string;
+        acceptance?: readonly { id: string; done: boolean; note?: string }[];
+    }): Promise<void>;
+    advance(runId: string): Promise<void>;
+    /** 暂停：不再自动推进；已在跑的那一轮让它跑完（不硬打断） */
+    pause(runId: string): Promise<void>;
+    /** 继续：从暂停恢复，按当前阶段重新 tick */
+
+    /** 重试当前阶段：把失败的执行记录标掉，重新启动一次 */
+    retry(runId: string): Promise<void>;
+    back(runId: string, stageId: string, reason?: string): Promise<void>;
+    cancel(runId: string): Promise<void>;
+    setDoc(runId: string, doc: string): void;
+    toggleAcceptance(runId: string, itemId: string, field: 'botDone' | 'humanDone'): void;
+    addAcceptance(runId: string, text: string): void;
+    removeAcceptance(runId: string, itemId: string): void;
+    /** 导出 markdown（需求文档 + 验收清单） */
+    exportDoc(runId: string): string;
+    /**
+     * 把一份 spec 推给仍在跑的 run：替换它的 `stages` 快照，并按新定义重新定位当前阶段。
+     *
+     * 为什么是显式动作而不是自动跟随（用户 2026-12-06）：
+     *   「快照的目的是给调测 flow 留出空间，不要改一下、改错了，影响现有流程。」
+     * 所以改 spec 只改库；**推**才影到这条 run。
+     *
+     * 定位规则（用户 2026-12-06 裁「无条件重跑上一个」）：
+     *   · 当前阶段在新 spec 里还在 → 只换快照，阶段不动；
+     *   · 当前阶段被删 → 退到新 spec 里**它原来位置的前一个阶段**，并把它标成未通过
+     *     （= 重跑）。无条件重跑，不看它之前是否 passed —— 理由是改了定义就说明
+     *     那一步的产出要按新规则重做；
+     *   · 前面没有阶段 → 进新序列的第一个；空 spec 不可能（validateStages 拦了）。
+     *
+     * 只在阶段边界生效：正在跑的那一轮**不打断**（`launch` 会在轮末照常收尾），
+     * 推送本身只改快照 + 定位，重跑由随后的 `tick` 发起。
+     */
+    pushSpec(runId: string, specId: string): Promise<{ ok: boolean; reason?: string; movedTo?: string }>;
+    /**
+     * 读一份定义（磁盘最新版 → 库 → 内置模版），**与起 run 用的是同一条路**。
+     *
+     * 为什么必须共用：`app.ts` 的 `specGet` / `specList` 原先各写了一份「先查库、
+     * 查不到回落内置」，于是磁盘落了版本之后，界面看到的仍是库里那份旧定义
+     * （真机实测：手写 v2 后 `specGet` 照样返回 v0 的 4 段）。三处各写一遍 =
+     * 迟早有一处忘记跟着改 —— 这次就是。
+     */
+    specOf(specId: string): { name: string; stages: FlowStage[]; version: number; builtin: boolean };
+    /** 所有可用 spec 的 id（磁盘目录 + 库 + 内置模版），已排序 */
+    listSpecIds(): string[];
+}
+
+export function createFlowHost(deps: FlowHostDeps): FlowHost {
+    const { store } = deps;
+
+    const now = (): number => Date.now();
+
+    /**
+     * 一个容器 id 到底是 task 还是 project（`flow.start` 不传 owner 时靠它推导）。
+     *
+     * 为什么不能默认成 `'task'`（2026-12-05 实测）：项目页发起工作流时，调用方只把
+     * 项目 id 塞进 `taskId`、没传 `owner`，于是存成「owner_type='task' +
+     * owner_id=项目 id」——task 表里没这个 id、项目页又只按 owner_type='project' 查，
+     * 两边都不认，这条 run 从此在界面上没有任何入口（用户原话：「没有落点」）。
+     *
+     * 顺序：先问 tasks、再问 projects，都不是就维持旧行为（当作 task）：`ensureBot` /
+     * `cwdOf` 那几处对未知 id 本来就是「退化成默认」，不要在这里改成抛错。
+     */
+    function ownerTypeOf(id: string): 'task' | 'project' {
+        if (store.taskOf(id) !== undefined) return 'task';
+        if (store.projectOf(id) !== undefined) return 'project';
+        return 'task';
+    }
+
+    /**
+     * 取一份 spec 的阶段序列：**先查库、查不到回落内置常量**（2026-12-06 u151）。
+     *
+     * 为什么是这个顺序：出厂要能直接用（dev-review / dev-review-pr 来自代码常量），
+     * 但一旦有人在库里改过，就得以库里的为准 —— 否则「改 spec」这件事永远不生效。
+     *
+     * 查不到时**不再静默回落成 dev-review**：早先 `app.ts` 的做法是
+     * `input.templateId in FLOW_TEMPLATE_NAMES ? input.templateId : 'dev-review'`，
+     * 未知 id 会悄悄跑成 dev-review、不报错 —— 有了可编辑 spec 之后这就是灾难
+     * （用户改了自己的 spec，起跑时用的是别人的）。未知 id 直接抛。
+     */
+    /**
+     * 这份 spec 的**最新版号**，走 `specOf` 那同一条读书路（磁盘 → 库 → 内置）。
+     *
+     * 为什么不用 `latestVersion(home, specId)` 只读磁盘（补完时的说明，2026-12-06）：
+     * 只在库里、还没落盘的 spec（测试期手存的、或从旧版本升上来的）磁盘版是 0 ——
+     * 界面就永远不提示「有新版」，而这个 spec 其实推得动。两处对「最新版」必须同一个定义，
+     * 否则会出现「按钮不出、但推送能成」这种自相矛盾。
+     */
+    function latestSpecVersionOf(specId: string): number {
+        try {
+            return specOf(specId).version;
+        } catch {
+            // spec 已不存在（目录被删、库里也没了）：没有「最新版」可言，给 0
+            return 0;
+        }
+    }
+
+    function specOf(specId: string): { name: string; stages: FlowStage[]; version: number; builtin: boolean } {
+        /*
+         * 查找顺序（2026-12-06 u166 起）：
+         *   ① **磁盘最新版** —— 真源。用户 / bot 改了 yaml 就该生效，不用重构建、不用重启。
+         *   ② 库表 —— 过渡期兜底（磁盘还没种过、或只经 RPC 存过库的旧数据）。
+         *   ③ 内置模版 —— 出厂可用。
+         *
+         * 为什么磁盘排第一：用户定的模型里目录是**定义的真源**（「导入后就可以编辑了」），
+         * 库只是索引/缓存。顺序反过来的话，改了 yaml 不生效 —— 那正是用户要避免的
+         * 「改了还要重构建」。
+         */
+        if (deps.home !== undefined) {
+            const latest = latestVersion(deps.home, specId);
+            if (latest > 0) {
+                const fromDisk = readSpecVersion(deps.home, specId, latest);
+                if (fromDisk !== undefined && fromDisk.stages.length > 0) {
+                    // builtin 看目录：种子版本（1）来自模版，但用户改过就不是「原样内置」了
+                    return { name: fromDisk.name, stages: [...fromDisk.stages], version: latest, builtin: false };
+                }
+            }
+        }
+        const stored = store.flowSpecOf(specId);
+        if (stored !== undefined) {
+            return { name: stored.name, stages: [...stored.stages], version: stored.version, builtin: stored.builtin };
+        }
+        const builtin = BUILTIN_FLOWS[specId];
+        if (builtin === undefined) {
+            throw new Error(`没有这个 spec：${specId}（可选：${listSpecIds().join(' / ')}）`);
+        }
+        return { name: builtin.name, stages: builtin.stages.map((stage) => ({ ...stage })), version: 0, builtin: true };
+    }
+
+    /** 所有可用 spec 的 id（内置 + 库里） */
+    function listSpecIds(): string[] {
+        const ids = new Set(Object.keys(BUILTIN_FLOWS));
+        for (const spec of store.listFlowSpecs()) ids.add(spec.id);
+        // 磁盘上的目录也算（用户可能直接建了一个，还没经 RPC 落库）
+        if (deps.home !== undefined) {
+            for (const specId of listSpecDirs(deps.home)) ids.add(specId);
+        }
+        return [...ids].sort();
+    }
+
+    /**
+     * 阶段 bot：一个阶段一个 bot（`flow-stage` 领域，名字取阶段名）。
+     *
+     * `ensureBot` 要求该领域有一个 profile 当出生模板 —— 第一次用时从任务 bot 的 profile 复制一份，
+     * 这样模型 / 颜色跟着任务助手走，又不会每次启动都建新 profile。
+     */
+    function ensureStageBot(runId: string, stage: FlowStage, ownerId: string): string | undefined {
+        const profiles = store.listBotProfiles();
+        let template = profiles.find((profile) => profile.type === 'flow-stage');
+        if (template === undefined) {
+            const taskBot = store.listBots().find((bot) => bot.domainId === ownerId);
+            const base =
+                profiles.find((profile) => profile.id === taskBot?.profileId) ??
+                profiles.find((profile) => profile.type === 'task') ??
+                profiles[0];
+            const stamp = now();
+            store.upsertBotProfile({
+                id: 'profile-flow-stage',
+                type: 'flow-stage',
+                name: '阶段助手',
+                color: base?.color ?? '#a1a1aa',
+                instructions: '',
+                modelKey: base?.modelKey ?? null,
+                reasoningEffort: base?.reasoningEffort ?? null,
+                createdAt: stamp,
+                updatedAt: stamp,
+            });
+            template = store.listBotProfiles().find((profile) => profile.type === 'flow-stage');
+        }
+        if (template === undefined) return undefined;
+        /*
+         * **每个阶段一个 profile，名字 = 节点名**（2026-12-05 用户：@ 列表要显示「实现/评审/验证/结束」，
+         * 不能是 5 个「阶段助手」）。profile 决定显示名与颜色，bot 决定实例。
+         */
+        const stageProfileId = `profile-flow-${stage.id}`;
+        if (!store.listBotProfiles().some((profile) => profile.id === stageProfileId)) {
+            const stamp = now();
+            store.upsertBotProfile({
+                id: stageProfileId,
+                type: 'flow-stage',
+                name: stage.name,
+                color: template.color,
+                instructions: stage.instruction ?? '',
+                modelKey: template.modelKey,
+                reasoningEffort: template.reasoningEffort,
+                createdAt: stamp,
+                updatedAt: stamp,
+            });
+        }
+        return store.ensureBot('flow-stage', `${runId}:${stage.id}`, stageProfileId);
+    }
+
+    function save(run: FlowRun, patch: Partial<FlowRun> & Pick<FlowRun, 'updatedAt'>): FlowRun {
+        const next: FlowRun = { ...run, ...patch };
+        store.saveFlowRun(next);
+        return next;
+    }
+
+    function pushHistory(run: FlowRun, entry: Omit<FlowRun['history'][number], 'at'>): FlowRun['history'] {
+        return [...run.history, { ...entry, at: now() }];
+    }
+
+    function syncRoom(run: FlowRun): void {
+        if (run.roomId === null) return;
+        // **只写定位用的字段**：阶段 / 状态的真源在 flow_runs 与 status 快照里，
+        // room.data 再存一份就是两个真源（用户 2026-12-04：避免数据/状态分散）。
+        deps.updateRoomData(run.roomId, { flowRunId: run.id, title: run.title });
+    }
+
+    /**
+     * 收口「卡住的执行」：**只在不该再有人干活时**才判失败。
+     *
+     * 判据（2026-12-05 用户裁）读的是 bot 的真实活动，不是流程自己的记账字段：
+     *   · 房间还在忙（有 session 在跑）→ 它在干活，**绝不判死**；
+     *   · 房间不忙 → 计时起点取「**真实心跳**」= max(step 启动时刻, 房间最后一条消息)，
+     *     超过 `STALL_MS` 才收口成 failed（真进程重启 / 轮次结束但没交结论）。
+     *
+     * 为什么 `step.updated_at` 不能单独当计时起点：它只在 `launch()` 写一次，bot 干多久
+     * 都不动 —— 实测 fl-01a2457a 的 bot 从 17:13 一直干到 23:01（306 条消息），却在
+     * 17:19:09 被判「5 分钟没动静」（用户 2026-12-05 报「bot 在工作为啥报错」）。
+     *
+     * 为什么还要看时长：房间不忙 ≠ 刚开跑。`launch()` 之后到 bot 真正开跑有个缝，
+     * 没有时长兜底会在那个缝里误判。
+     */
+    function reapStalled(runId: string): FlowSnapshot | null {
+        const found = store.flowRunOf(runId);
+        if (found === undefined) return null;
+        if (found.status !== 'running') return snapshotOf(found);
+        const running = store.listFlowStepRuns(found.id).filter((step) => step.status === 'running');
+        if (running.length === 0) return snapshotOf(found);
+        // ① 有人还在干 → 什么都不做（以前这里根本不看 bot，是误判的直接成因）
+        if (found.roomId !== null && deps.isRoomBusy(found.roomId)) return snapshotOf(found);
+        /*
+         * ② 房间眼下不忙：**不能**直接拿 `step.updatedAt` 判死 —— 那是 launch 时刻，
+         * 永远比现在早，于是只要房间在两次轮次之间有一瞬不忙，多轮干活的 bot 立刻被判失败。
+         * 真正的「还在干活」证据是房间里还在出条目：取两者较新者当心跳。
+         */
+        const lastActivity = found.roomId === null ? undefined : deps.lastActivityOf(found.roomId);
+        const heartbeatOf = (step: FlowStepRun): number => Math.max(step.updatedAt, lastActivity ?? 0);
+        const stale = running.find((step) => Date.now() - heartbeatOf(step) > STALL_MS);
+        if (stale === undefined) return snapshotOf(found);
+        store.saveFlowStepRun({
+            ...stale,
+            status: 'failed',
+            output: {
+                value: {
+                    verdict: 'fail',
+                    reason: `没有执行主体了（房间空闲且 ${String(Math.round(STALL_MS / 60000))} 分钟没有任何动静）· 可能是进程重启或轮次结束但没交结论`,
+                },
+            },
+            updatedAt: now(),
+            finishedAt: now(),
+        });
+        // u34（2026-12-06）：失败是**独立状态**，不再是 pending 的一个原因。
+        // 原先调用方得写 `status === 'pending' && reason === 'failed'` 才判得出失败，
+        // 库里 4 处读取点各写一遍；业界（Actions / Argo / Temporal）都是独立一档。
+        const run = save(found, { status: 'failed', reason: 'failed', updatedAt: now() });
+        syncRoom(run);
+        return snapshotOf(run);
+    }
+
+    function snapshotOf(run: FlowRun): FlowSnapshot {
+        const steps = store.listFlowStepRuns(run.id);
+        const rawStages = run.stages;
+        const currentIndex = stageIndex(rawStages, run.currentStage);
+        // 阶段状态只在这里算一次：走过的 = 下标在 current 之前，或被标过 passed
+        const passedStages = new Set(steps.filter((step) => step.status === 'passed').map((step) => step.stage));
+        const stages: FlowStageView[] = rawStages.map((stage, index) => {
+            const latest = [...steps].reverse().find((step) => step.stage === stage.id);
+            const done = run.status === 'completed' || index < currentIndex || (passedStages.has(stage.id) && stage.id !== run.currentStage);
+            const rejected = latest?.status === 'rejected';
+            const state: FlowStageView['state'] =
+                stage.id === run.currentStage ? (rejected ? 'rejected' : 'current') : done ? 'done' : 'pending';
+            return { ...stage, state, ...(latest === undefined ? {} : { latestStatus: latest.status }) };
+        });
+        const current = stages.find((stage) => stage.id === run.currentStage) ?? null;
+        const running = steps.some((step) => step.status === 'running');
+        // 当前阶段的那条执行（最新一条）：界面靠它说「在跑多久 / 为什么停了」
+        const stageSteps = current === null ? [] : steps.filter((step) => step.stage === current.id);
+        const latest = stageSteps[stageSteps.length - 1];
+        let stuck: FlowSnapshot['stuck'];
+        if (current !== null && run.status !== 'completed' && run.status !== 'cancelled') {
+            if (current.actor !== 'bot') {
+                stuck = {
+                    kind: 'waiting-human',
+                    since: latest?.createdAt ?? run.updatedAt,
+                    text: current.actor === 'human' ? '等你确认' : '等动作执行',
+                };
+            } else if (latest !== undefined && latest.status === 'running') {
+                stuck = {
+                    kind: 'running',
+                    since: latest.createdAt,
+                    text: 'bot 在跑这一步',
+                };
+            } else if (latest !== undefined && (latest.status === 'failed' || latest.status === 'rejected')) {
+                stuck = {
+                    kind: 'failed',
+                    since: latest.updatedAt,
+                    text: latest.status === 'failed' ? '这一步失败了（超时 / 中断）' : '这一步被打回',
+                };
+            } else if (latest !== undefined && latest.status === 'passed') {
+                stuck = { kind: 'waiting-human', since: latest.updatedAt, text: '这一步已通过，等你点下一步' };
+            } else if (latest === undefined) {
+                stuck = { kind: 'no-report', since: run.updatedAt, text: '这一步还没启动' };
+            }
+        }
+        const actions: ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'retry')[] = [];
+        /*
+         * **终态没有任何动作**（2026-12-05 用户实测：已取消的 run 上还挂着「重试 / 取消」）。
+         * completed / cancelled 之后，人能做的是「看历史」或「新起一次」——不是继续操作这个 run。
+         */
+        const terminal = run.status === 'completed' || run.status === 'cancelled';
+        if (current !== null && !terminal) {
+            if (current.actor !== 'bot' || current.advance === 'human') actions.push('advance');
+            /*
+             * **打回不是常驻按钮**（2026-12-05 用户：「为啥一运行就有打回按钮」）。
+             * 它属于「这一步已经有结论、等人处置」的场景 —— 判据是当前阶段最新执行
+             * 已 passed / rejected，或 run 停在 pending(human_stage)。
+             * 没有结论（bot 还在跑 / 还没开始）时给打回，等于让人替 bot 做决定。
+             */
+            const hasVerdict =
+                (latest !== undefined && (latest.status === 'passed' || latest.status === 'rejected')) ||
+                (run.status === 'pending' && run.reason === 'human_stage');
+            if (hasVerdict && backTargetsOf(stages, run.currentStage).length > 0) actions.push('back');
+            actions.push('cancel');
+            if (running) actions.push('cancel-step');
+            if (run.status === 'running') actions.push('pause');
+            /*
+             * **只有一个恢复动作：激活**（2026-12-05 用户定）。
+             * 出错、人停下、手动挡停住 —— 最后都是「让这一步重新跑」，不需要区分。
+             * 前提：当前阶段是 bot 在管，且不是「等人处理」的人阶段。
+             */
+            // 干预 / 等人 都不需要「激活」：直接和当前节点的 bot 对话就是让它继续（用户 2026-12-05）。
+            // 只有真失败（failed）才给「重试」—— 那时对话也未必救得回来。
+            if (run.status === 'failed') actions.push('retry');
+        }
+        return {
+            runId: run.id,
+            title: run.title,
+            specId: run.specId,
+            // run 自己记的版本（0 = 不知道）；界面显示 + 判断有无新版都用它
+            specVersion: run.specVersion,
+            // 这份 spec 的最新版（与 pushSpec 同一条读书路）；spec 已不存在 / 读不到时给 0
+            latestSpecVersion: latestSpecVersionOf(run.specId),
+            stages,
+            currentStage: run.currentStage,
+            current,
+            status: run.status,
+            reason: run.reason,
+            gear: run.gear,
+            doc: run.doc,
+            acceptance: run.acceptance,
+            history: run.history,
+            roomId: run.roomId,
+            bots: run.bots,
+            round: run.round,
+            stepRuns: steps,
+            backTargets: backTargetsOf(stages, run.currentStage),
+            actions,
+            running,
+            ...(stuck === undefined ? {} : { stuck }),
+            latestStep:
+                latest === undefined
+                    ? null
+                    : {
+                          id: latest.id,
+                          stage: latest.stage,
+                          status: latest.status,
+                          createdAt: latest.createdAt,
+                          updatedAt: latest.updatedAt,
+                          finishedAt: latest.finishedAt,
+                          ...(latest.output === null || latest.output === undefined
+                              ? {}
+                              : { output: latest.output }),
+                      },
+            updatedAt: run.updatedAt,
+        };
+    }
+
+    /** 拼这一阶段的提示词：需求文档 + 验收项 + 阶段指令 + 结论要求 */
+    function promptOf(run: FlowRun, stage: FlowStage): string {
+        const lines: string[] = [`你是工作流「${run.title}」的「${stage.name}」阶段。`, ''];
+        if (run.doc.trim() !== '') {
+            lines.push('需求文档：', run.doc.trim(), '');
+        }
+        if (run.acceptance.length > 0) {
+            lines.push('验收项：');
+            for (const item of run.acceptance) {
+                const bot = item.botDone ? 'x' : ' ';
+                const human = item.humanDone ? 'x' : ' ';
+                lines.push(
+                    `- id=${item.id} [bot ${bot}][人 ${human}] ${item.text}${item.note === '' ? '' : `（备注：${item.note}）`}`,
+                );
+            }
+            lines.push('');
+        }
+        if (stage.instruction !== undefined) lines.push(`本阶段职责：${stage.instruction}`, '');
+        lines.push(
+            '结束时**必须**调用 submit_step_result：',
+            '- acceptance：把你这一轮已经满足的验收项按 id 标上（done: true + 一句 note 怎么验的）；',
+            '- verdict=pass：这一步做完了；',
+            '- verdict=reject：没通过，打回上一步（reason 写清哪里不对、哪条验收项没满足）。',
+        );
+        return lines.join('\n');
+    }
+
+    /** 启动某个 bot 阶段的一次执行 */
+    async function launch(run: FlowRun, stage: FlowStage): Promise<void> {
+        if (run.roomId === null) return;
+        const botId = run.bots[stage.id];
+        if (botId === undefined) return;
+        // 复用已有的 queued 记录（retry 会把失败那条标成 queued）—— 否则一次重试留两条记录
+        const queued = store
+            .listFlowStepRuns(run.id)
+            .find((step) => step.stage === stage.id && step.status === 'queued');
+        const stepRunId = queued?.id ?? `fs-${run.id}-${stage.id}-${String(now())}`;
+        store.saveFlowStepRun({
+            id: stepRunId,
+            runId: run.id,
+            stage: stage.id,
+            status: 'running',
+            output: null,
+            input: promptOf(run, stage),
+            createdAt: now(),
+            updatedAt: now(),
+            finishedAt: null,
+        });
+        await deps.sayAsBot(run.roomId, botId, promptOf(run, stage), {
+            runId: run.id,
+            nodeId: stage.id,
+            stepRunId,
+        });
+    }
+
+    /** 推进到下一阶段（内部用；不校验人是否有权） */
+    /**
+     * 作废「某阶段及之后」的执行记录（标 cancelled，历史保留）。
+     *
+     * 打回（人 back / bot reject）都必须调它：只改 currentStage 的话，目标阶段的旧 passed
+     * 记录会让 tick 立刻 afterPass 又推回去（2026-12-05 实测两次踩到）。
+     */
+    function invalidateFrom(run: FlowRun, stageId: string): void {
+        const targetIndex = stageIndex(run.stages, stageId);
+        for (const step of store.listFlowStepRuns(run.id)) {
+            const index = stageIndex(run.stages, step.stage);
+            if (index < targetIndex) continue;
+            if (step.status === 'passed' || step.status === 'running' || step.status === 'queued') {
+                store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: now(), finishedAt: now() });
+            }
+        }
+    }
+
+    async function moveTo(
+        run: FlowRun,
+        stageId: string | null,
+        action: 'advance' | 'complete',
+        by: 'human' | 'bot' = 'bot',
+    ): Promise<void> {
+        if (stageId === null) {
+            const done = save(run, {
+                status: 'completed',
+                currentStage: null,
+                history: pushHistory(run, { action: 'complete', from: run.currentStage ?? undefined, by }),
+                updatedAt: now(),
+            });
+            syncRoom(done);
+            if (done.roomId !== null) await deps.saySystem(done.roomId, '工作流已完成。');
+            return;
+        }
+        const moved = save(run, {
+            currentStage: stageId,
+            status: 'running',
+            history: pushHistory(run, {
+                action: action === 'complete' ? 'complete' : 'advance',
+                from: run.currentStage ?? undefined,
+                to: stageId,
+                by,
+            }),
+            updatedAt: now(),
+        });
+        syncRoom(moved);
+        await tick(moved.id);
+    }
+
+    /** 当前阶段的下一步：bot 阶段启动执行、人阶段停下等 */
+    async function tick(runId: string): Promise<void> {
+        const run = store.flowRunOf(runId);
+        if (run === undefined) return;
+        if (run.status === 'completed' || run.status === 'cancelled') return;
+        if (run.status === 'pending' && run.reason !== 'human_stage') return;
+        const stage = run.stages.find((item) => item.id === run.currentStage);
+        if (stage === undefined) return;
+        if (stage.actor !== 'bot') {
+            if (run.status !== 'pending' || run.reason !== 'human_stage') {
+                save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
+                syncRoom(run);
+                if (run.roomId !== null) {
+                    await deps.saySystem(
+                        run.roomId,
+                        `进入「${stage.name}」阶段 —— ${stage.actor === 'human' ? '等人确认' : '动作阶段，等人执行'}`,
+                    );
+                }
+            }
+            return;
+        }
+        const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+        const running = steps.some((step) => step.status === 'running');
+        if (running) return;
+        const passed = steps.some((step) => step.status === 'passed');
+        if (passed) {
+            // 这一步已经做过并通过：按规则推进（auto → 下一段；否则等人）
+            await afterPass(run, stage);
+            return;
+        }
+        // queued = 已建记录但还没发指令：**直接启动它**（原来这里 return，retry 永远不发指令）
+        await launch(run, stage);
+    }
+
+    async function afterPass(run: FlowRun, stage: FlowStage): Promise<void> {
+        if (stage.advance === 'auto') {
+            const index = stageIndex(run.stages, stage.id);
+            const next = run.stages[index + 1] ?? null;
+            await moveTo(run, next?.id ?? null, 'advance');
+            return;
+        }
+        save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
+        syncRoom(run);
+        if (run.roomId !== null) {
+            await deps.saySystem(run.roomId, `「${stage.name}」已通过，等你点下一步。`);
+        }
+    }
+
+    return {
+        async start(input) {
+            // **先落任务对话再处理**（用户 2026-12-05）：人说的话先进任务 room，
+            // 工作流只是它派生出来的东西 —— 这样任务对话里永远能看到「为什么起了这个工作流」。
+            /*
+             * **归属抽象**（2026-12-05）：房间 cwd、基线 bot、对话留痕、列表全按 owner 解析。
+             * 现在只有 task 入口，project 入口加上来时不用再改这些地方。
+             */
+            const ownerType = input.owner?.type ?? ownerTypeOf(input.ownerId);
+            const ownerId = input.owner?.id ?? input.ownerId;
+            const ownerRoom = ownerId;
+            if (input.speech !== undefined && input.speech !== '') {
+                await deps.sayHuman(ownerRoom, input.speech);
+            }
+            const template = input.stages === undefined ? specOf(input.specId ?? 'dev-review') : null;
+            const stages = input.stages ?? template?.stages ?? [];
+            // 显式给的 stages 也要过校验：它是「一次性 spec」，同样不能有重复 id / 空 instruction
+            const stageErrors = validateStages(stages);
+            if (stageErrors.length > 0) throw new Error(`阶段序列不合法：${stageErrors.join('；')}`);
+            if (stages.length === 0) throw new Error('spec 没有阶段');
+            const runId = `fl-${deps.newEntityId().slice(0, 8)}`;
+            const roomId = `${runId}-room`;
+            const acceptance: FlowAcceptanceItem[] = (input.acceptance ?? []).map((text, index) => ({
+                id: `a${String(index + 1)}`,
+                text,
+                botDone: false,
+                humanDone: false,
+                note: '',
+            }));
+            /*
+             * **每个阶段都建一个 bot**（2026-12-05 用户：「有几个节点就有几个 bot」）。
+             * 之前只给 actor=bot 的阶段建，于是人阶段（验证 / 结束）在房间里没有对话对象，
+             * @ 列表里也看不到。actor 决定「谁推进」，不决定「这个节点有没有 bot」。
+             */
+            const bots: Record<string, string> = {};
+            for (const stage of stages) {
+                const botId = ensureStageBot(runId, stage, ownerId);
+                if (botId !== undefined) bots[stage.id] = botId;
+            }
+            /*
+             * 成员要带 **profileId**：前端靠它解析名字 / 颜色（RoomMember 的注释就写了这点）。
+             * 只写 botId 的话 @ 列表会显示 `bot-fl-xxx:dev` 这种 id（2026-12-05 用户实测）。
+             */
+            const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
+            const memberOf = (botId: string): { botId: string; profileId?: string } => {
+                const row = botRows.get(botId);
+                return row === undefined ? { botId } : { botId, profileId: row.profileId };
+            };
+            // **任务 bot 排第一 = owner**（用户 2026-12-05：flow room 的 owner 是父任务参与者）
+            const ownerBot = store.ensureBot(ownerType, ownerId);
+            const members = [
+                ...(ownerBot === undefined ? [] : [memberOf(ownerBot)]),
+                ...Object.values(bots).map((botId) => memberOf(botId)),
+            ];
+            const room: Room = {
+                id: roomId,
+                type: 'workflow',
+                /*
+                 * 目录与归属分开（2026-12-06，u149）：
+                 *   · `dir` —— 这次干活在哪个目录（`cwdOf` 第一优先级读它）；
+                 *   · `ownerType/ownerId` —— run 属于哪个容器。
+                 *
+                 * 原先靠 `data.taskId` 让 `cwdOf` 反查任务 workspace，那是 `task_id` 存在
+                 * 的唯一理由。现在显式给 dir —— 没有 cwd 就没有 bash / read / edit，
+                 * 阶段 bot 一步都干不了（2026-12-01 在旧工作流上踩过这个坑）。
+                 * 不给 dir 时 `cwdOf` 仍会按 config.workDir → 项目 dir → 任务 workspace 兜底。
+                 */
+                data: {
+                    title: input.title,
+                    runId,
+                    flow: true,
+                    ...(input.dir === undefined ? {} : { dir: input.dir }),
+                    ownerType,
+                    ownerId,
+                    currentStage: stages[0]!.id,
+                },
+                members,
+            };
+            store.saveRoom(room);
+            store.setMembers(roomId, room.members);
+            deps.actorOf(room);
+            const run: FlowRun = {
+                id: runId,
+                ownerType,
+                ownerId,
+                title: input.title,
+                specId: input.specId ?? 'dev-review',
+                // 快照来源的那一版（u168）：`template` 是刚 specOf 出来的，版本号就在它身上
+                specVersion: template === null ? 0 : template.version,
+                stages,
+                currentStage: stages[0]!.id,
+                status: 'running',
+                reason: null,
+                gear: 'auto',
+                doc: input.doc ?? '',
+                acceptance,
+                history: [{ at: now(), action: 'start', to: stages[0]!.id, by: 'human' }],
+                roomId,
+                bots,
+                round: 0,
+                createdAt: now(),
+                updatedAt: now(),
+            };
+            store.saveFlowRun(run);
+            await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
+            /*
+             * 验收项为空时往房间里明说（2026-12-05）。
+             *
+             * 为什要在房间说而不是只靠界面：事后查「这个 run 为什么跑了 34 分钟不交结论」时，
+             * 人看的是房间记录。而空 acceptance 的含义很具体：`promptOf` 里那段「验收项」
+             * 整个不出现（它把 `run.acceptance.length > 0` 当前提），bot 只被告知「必须调
+             * submit_step_result」，却不知道什么算做完 —— 这是「一直在做、永远交不出结论」
+             * 的直接原因，值得在事发当时就留下痕迹，而不是等事后猜。
+             */
+            if (acceptance.length === 0) {
+                await deps.saySystem(
+                    roomId,
+                    '这个 run **没有验收项**：bot 只知道「要交结论」，不知道「什么算做完」。' +
+                        '要补的话在工作流页的验收清单里加，它会进下一轮提示词。',
+                );
+            }
+            // 任务对话留一张卡（带 run 短名，点得进工作流页）
+            await deps.saySystem(
+                ownerRoom,
+                `已启动工作流「${input.title}」· ${runId} · 当前：${stages[0]!.name}`,
+            );
+            await tick(runId);
+            return { runId, roomId };
+        },
+
+        list(ownerId) {
+            // 归属类型按实体实际类型推导：任务页传 task id、项目页传 project id，同一个入口
+            return store.listFlowRunsOfOwner(ownerTypeOf(ownerId), ownerId).map(snapshotOf);
+        },
+
+        async setGear(runId, gear) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            const next = save(run, { gear, updatedAt: now() });
+            syncRoom(next);
+            /*
+             * **不阻塞**（2026-12-05 用户实测「按下去等半天」）：
+             * 切挡只是改一个开关，返回后再做副作用。之前 await saySystem + await tick，
+             * 而 tick 会 await launch → sayAsBot（要建 actor / 装配工具），于是按钮一直转。
+             */
+            if (next.roomId !== null) {
+                void deps.saySystem(
+                    next.roomId,
+                    gear === 'manual'
+                        ? '已进入干预：bot 干完不会自己推进，你可以先看、先改、先讨论。'
+                        : '已恢复自动：bot 自己推进；人阶段视为你确认过。',
+                );
+            }
+            /*
+             * 切回自动挡 = 激活（用户 2026-12-05：手动挡不能手工提交，只能切回自动挡让它跑起来）。
+             * pending(manual) 要先转回 running，否则 tick 的守卫会直接 return。
+             */
+            if (gear === 'auto') {
+                const from = store.flowRunOf(runId);
+                if (from === undefined) return;
+                if (from.status === 'pending' && from.reason === 'manual') {
+                    // 干预中 → 放手：让 bot 继续（若它没在跑，tick 会重新发指令）
+                    const resumed = save(from, { status: 'running', reason: null, updatedAt: now() });
+                    void tick(resumed.id);
+                } else if (from.status === 'pending' && from.reason === 'human_stage') {
+                    // 人阶段：切回自动 = 人确认过了 → 推进（不再需要单独的「通过」按钮）
+                    void this.advance(runId);
+                } else {
+                    void tick(runId);
+                }
+            }
+        },
+
+        status(runId) {
+            /*
+             * `status()` **只读**，不再顺手判死（2026-12-05 修）。
+             *
+             * 以前这里有一段「5 分钟没动静就判 failed」，读的是 `flow_step_runs.updated_at`
+             * —— 那个字段只在 `launch()` 写一次、之后永不刷新。于是：
+             *   · fl-01a2457a 的 bot 从 17:13 干到 17:47（107 次工具调用，每分钟都有），
+             *     却在 17:19:09 被判「5 分钟没动静」，判死之后还白跑 28 分钟；
+             *   · 判死挂在 `status()` 上 = **由界面轮询触发** —— 另外三条 run 因为没人
+             *     打开过页面，停在 running 十小时也没人管。
+             *
+             * 现在两条都改了：判据读 bot 的真实活动（`reapStalled`），触发改成 actor 自己跑
+             * （`recoverActive` / `onTurnEnd`）。读接口只读 —— 否则「看一眼」会改数据。
+             */
+            const run = store.flowRunOf(runId);
+            return run === undefined ? null : snapshotOf(run);
+        },
+
+        reapStalled(runId) {
+            return reapStalled(runId);
+        },
+
+        /**
+         * 一轮结束（`turn.end` 事实广播）→ 让引擎看一眼该不该推进。
+         *
+         * 这里**只处理「没人接住」的情况**，不重复推进：
+         *   · bot 交了结论（`submit_step_result`）→ `report()` 已经收尾，这里找不到
+         *     running 的 step，自然什么都不做；
+         *   · bot 没交结论但这一轮正常结束 → 交给 `reapStalled`，它看房间忙不忙
+         *     （刚结束马上要开下一轮的不算卡住）。
+         *
+         * 为什么以前这里是空的：迁移 051 删掉旧工作流的表时，旧的 turn.end 接力钩子
+         * 跟着下线了，注释写着「新版由 submit_step_result 驱动」。但那只覆盖「交过结论」
+         * 那条路 —— bot 不交结论时整条链就断了，run 永远停在原地。
+         */
+        async onTurnEnd(input) {
+            const run = store.flowRunByRoom(input.roomId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            // 只有**当前阶段那个 bot** 的轮次才和工作流有关（房间成员里还有别的 bot）
+            const stageBot = run.currentStage === null ? undefined : run.bots[run.currentStage];
+            if (stageBot === undefined || stageBot !== input.botId) return;
+            reapStalled(run.id);
+        },
+
+        /**
+         * 重启后把活跃的 run 挂回来（常驻 actor 的「加载」）。
+         *
+         * 用户 2026-12-05 定的形态：活跃的工作流应当像 room 一样有个常驻态 ——
+         * 加载出来就是唯一态，自己更新自己，再把状态写回库。所以启动时要做的是
+         * 「把库里 running 的 run 重新接上」，而不是等界面轮询来驱动。
+         *
+         * 顺序有意义：先收口「真的没人管」的，再把还活着的 run 推一把
+         * （`tick` 会重新发指令给当前阶段的 bot）。已经在忙的跳过 —— 它自己会走到头。
+         */
+        recoverActive() {
+            for (const run of store.listActiveFlowRuns()) {
+                try {
+                    reapStalled(run.id);
+                    const after = store.flowRunOf(run.id);
+                    if (after === undefined || after.status !== 'running') continue;
+                    if (after.roomId !== null && deps.isRoomBusy(after.roomId)) continue;
+                    void tick(after.id).catch((error: unknown) => {
+                        console.warn(
+                            `[flow] 恢复 ${after.id} 失败：${error instanceof Error ? error.message : String(error)}`,
+                        );
+                    });
+                } catch (error) {
+                    console.warn(`[flow] 恢复 ${run.id} 失败：${error instanceof Error ? error.message : String(error)}`);
+                }
+            }
+        },
+
+        startWatchdog(options) {
+            /*
+             * 独立定时回路：只做「收口卡住的」，不推进任何东西。
+             *
+             * 为什么不顺手 tick：tick 会 `sayAsBot`（建 actor / 装配工具 / 发指令），
+             * 那是重活。混在一个每 60 秒的回路里，一旦某条 run 反复启动失败就会
+             * 每分钟重试一次、把日志刷满。**收口是幂等的、推进不是** —— 这里只做前者；
+             * 收口之后 status 变成 pending，人点「激活」或下一轮 turn.end 才推进。
+             *
+             * 间隔取 60 秒：STALL_MS 是 10 分钟，秒级精度没有意义，密了只是白烧 CPU。
+             */
+            const tickMs = options?.tickMs ?? 60_000;
+            let stopped = false;
+            let timer: ReturnType<typeof setInterval> | undefined;
+
+            const scan = (): void => {
+                if (stopped) return;
+                let runs: readonly { id: string }[];
+                try {
+                    runs = store.listActiveFlowRuns();
+                } catch (error) {
+                    console.warn(`[flow] 看门狗读活跃 run 失败：${error instanceof Error ? error.message : String(error)}`);
+                    return;
+                }
+                for (const run of runs) {
+                    if (stopped) return;
+                    try {
+                        const before = store.flowRunOf(run.id);
+                        if (before === undefined || before.status !== 'running') continue;
+                        const after = reapStalled(run.id);
+                        // 只在真的收口了才说话（平时一声不吭，免得日志被刷）
+                        if (after !== null && before.status === 'running' && after.status !== 'running') {
+                            console.warn(`[flow] 看门狗收口 ${run.id}：${String(after.reason ?? 'unknown')}`);
+                        }
+                    } catch (error) {
+                        console.warn(
+                            `[flow] 看门狗处理 ${run.id} 失败：${error instanceof Error ? error.message : String(error)}`,
+                        );
+                    }
+                }
+            };
+
+            // 立刻扫一次：重启后残留的卡死不必等第一个间隔
+            scan();
+            timer = setInterval(scan, tickMs);
+            // 别让这条定时器把进程钉住（node 里 unref 后不阻止退出）
+            if (typeof timer === 'object' && timer !== null && 'unref' in timer) timer.unref();
+
+            return () => {
+                stopped = true;
+                if (timer !== undefined) clearInterval(timer);
+            };
+        },
+
+        async report(input) {
+            const found = store.flowRunByRoom(input.roomId);
+            if (found === undefined) return;
+            if (found.status === 'completed' || found.status === 'cancelled') return;
+            let run = found;
+            const stageId = found.currentStage;
+            const stage = found.stages.find((item) => item.id === stageId);
+            if (stage === undefined) return;
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+            const current = [...steps].reverse().find((step) => step.status === 'running') ?? steps[steps.length - 1];
+            if (current !== undefined) {
+                store.saveFlowStepRun({
+                    ...current,
+                    status: input.verdict === 'pass' ? 'passed' : 'rejected',
+                    output: { value: { verdict: input.verdict, reason: input.reason } },
+                    updatedAt: now(),
+                    finishedAt: now(),
+                });
+            }
+            // bot 自己勾的验收项（不是「人验收」那一个勾）：只动 botDone 与备注
+            if (input.acceptance !== undefined && input.acceptance.length > 0) {
+                const marks = new Map(input.acceptance.map((mark) => [mark.id, mark] as const));
+                const acceptance = run.acceptance.map((item) => {
+                    const mark = marks.get(item.id);
+                    if (mark === undefined) return item;
+                    return {
+                        ...item,
+                        botDone: mark.done,
+                        ...(mark.note === undefined || mark.note === '' ? {} : { note: mark.note }),
+                    };
+                });
+                run = save(run, { acceptance, updatedAt: now() });
+                syncRoom(run);
+            }
+            /*
+             * **手动挡：bot 交了结论也不推进**（2026-12-05 用户实测「手动挡仍然被提交到下一阶段」）。
+             * 之前 gear 只是存了个字段，没人读它 —— 所以手动挡形同虚设。
+             * 现在：手动挡下结论照记（验收项照勾），但停在 pending(manual) 等人放行。
+             */
+            if (run.gear === 'manual') {
+                const held = save(run, {
+                    status: 'pending',
+                    reason: 'manual',
+                    updatedAt: now(),
+                    history: pushHistory(run, {
+                        action: 'advance',
+                        from: stage.id,
+                        to: stage.id,
+                        by: input.botId,
+                        reason: input.verdict === 'pass' ? '手动挡：交结论后等人放行' : '手动挡：打回待确认',
+                    }),
+                });
+                syncRoom(held);
+                if (held.roomId !== null) {
+                    await deps.saySystem(
+                        held.roomId,
+                        input.verdict === 'pass'
+                            ? '手动挡：这一步交结论了，等你放行（切自动挡或激活）。'
+                            : '手动挡：这一步打回了，等你确认。',
+                    );
+                }
+                return;
+            }
+            if (input.verdict === 'pass') {
+                await afterPass(run, stage);
+                return;
+            }
+            // 打回：回到上一个 bot 阶段（没有就留在原地重试）
+            const index = stageIndex(run.stages, stage.id);
+            const target = [...run.stages.slice(0, index)].reverse().find((item) => item.actor === 'bot');
+            // 同人打回：目标及之后的旧 passed 记录必须作废，否则 tick 立刻推回来
+            invalidateFrom(run, target?.id ?? stage.id);
+            const next = save(run, {
+                currentStage: target?.id ?? stage.id,
+                status: 'running',
+                reason: null,
+                gear: 'auto',
+                round: run.round + 1,
+                history: pushHistory(run, {
+                    action: 'back',
+                    from: stage.id,
+                    to: target?.id ?? stage.id,
+                    by: input.botId,
+                    reason: input.reason,
+                }),
+                updatedAt: now(),
+            });
+            syncRoom(next);
+            if (next.roomId !== null) {
+                await deps.saySystem(
+                    next.roomId,
+                    `「${stage.name}」打回${target === undefined ? '（原地重做）' : ` → 「${target.name}」`}：${input.reason}`,
+                );
+            }
+            await tick(next.id);
+        },
+
+        async advance(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            const index = stageIndex(run.stages, run.currentStage);
+            if (index < 0) return;
+            const stage = run.stages[index]!;
+            // 当前阶段还没「通过」：人点推进 = 宣布它通过
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+            const latest = steps[steps.length - 1];
+            if (latest !== undefined && latest.status === 'running') return; // 在跑就别推
+            const next = run.stages[index + 1] ?? null;
+            /*
+             * 「结束」不是要人再点一次的阶段，而是**终态**（2026-12-04 用户：「状态机不对」）。
+             * 走到最后一段（end）就等于完成：人点「下一步」= 这次运行结束，不再多一步空转。
+             */
+            const isLast = next !== null && index + 1 === run.stages.length - 1;
+            await moveTo(run, isLast ? null : (next?.id ?? null), isLast ? 'complete' : 'advance', 'human');
+        },
+
+        async pause(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            if (run.status === 'pending' && run.reason === 'manual') return;
+            const next = save(run, { status: 'pending', reason: 'manual', gear: 'manual', updatedAt: now() });
+            syncRoom(next);
+            // **真停**：只改状态的话 bot 还在跑（用户 2026-12-04 实测「暂停阻止不了它」）
+            if (next.roomId !== null) {
+                deps.cancelTurn(next.roomId);
+                await deps.saySystem(next.roomId, '已暂停：正在跑的这一轮被打断，不再往下推进。');
+            }
+            /*
+             * 被打断的记录标 **cancelled**（不是 failed）—— 2026-12-05 用户问「重试和继续什么区别」时
+             * 暴露出来的：pause 标 failed 会让 pending(manual) 上同时出现「重试」和「继续」两个按钮。
+             * 人是主动接管的，不是出错；failed 只留给真出错（工具挂 / 模型错 / 判死）。
+             */
+            const steps = store.listFlowStepRuns(next.id).filter((step) => step.status === 'running');
+            for (const step of steps) {
+                store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: now(), finishedAt: now() });
+            }
+        },
+
+        async retry(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            const stage = run.stages.find((item) => item.id === run.currentStage);
+            if (stage === undefined || stage.actor !== 'bot') return;
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
+            const latest = steps[steps.length - 1];
+            // 复用最新那条（failed / cancelled / 已通过但没推进），标 queued 让 tick 重新发指令
+            if (latest !== undefined && latest.status !== 'running' && latest.status !== 'queued') {
+                store.saveFlowStepRun({ ...latest, status: 'queued', updatedAt: now(), finishedAt: null });
+            }
+            const next = save(run, { status: 'running', reason: null, updatedAt: now() });
+            syncRoom(next);
+            await tick(next.id);
+        },
+
+        async back(runId, stageId, reason) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            const targets = backTargetsOf(run.stages, run.currentStage);
+            if (!targets.some((stage) => stage.id === stageId)) throw new Error('只能退回到当前阶段之前的阶段');
+            // 打回也要真停：上一步的 bot 还在跑的话，它跑完会覆盖新阶段
+            if (run.roomId !== null) deps.cancelTurn(run.roomId);
+            /*
+             * **作废目标阶段及其之后的执行记录**（2026-12-05 实测踩到）：
+             * 只把 currentStage 改回目标是不够的 —— 那条 stage 早先有过 passed 记录，
+             * tick 一看「已经过了」就 afterPass 自动推进回原处（68ms 内打回+推进来回跳）。
+             * 标成 cancelled 而不是删：历史要留，但不再算「通过」。
+             */
+            invalidateFrom(run, stageId);
+            const next = save(run, {
+                currentStage: stageId,
+                status: 'running',
+                reason: null,
+                gear: 'auto',
+                round: run.round + 1,
+                history: pushHistory(run, {
+                    action: 'back',
+                    from: run.currentStage ?? undefined,
+                    to: stageId,
+                    by: 'human',
+                    ...(reason === undefined ? {} : { reason }),
+                }),
+                updatedAt: now(),
+            });
+            syncRoom(next);
+            if (next.roomId !== null) {
+                const stage = next.stages.find((item) => item.id === stageId);
+                await deps.saySystem(next.roomId, `人打回：「${stage?.name ?? stageId}」${reason === undefined ? '' : `（${reason}）`}`);
+            }
+            await tick(next.id);
+        },
+
+        async cancel(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            if (run.status === 'completed' || run.status === 'cancelled') return;
+            if (run.roomId !== null) deps.cancelTurn(run.roomId);
+            const steps = store.listFlowStepRuns(run.id).filter((step) => step.status === 'running');
+            for (const step of steps) {
+                store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: now(), finishedAt: now() });
+            }
+            const next = save(run, {
+                status: 'cancelled',
+                history: pushHistory(run, { action: 'cancel', from: run.currentStage ?? undefined, by: 'human' }),
+                updatedAt: now(),
+            });
+            syncRoom(next);
+            if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
+        },
+
+        setDoc(runId, doc) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            save(run, { doc, updatedAt: now() });
+        },
+
+        toggleAcceptance(runId, itemId, field) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const acceptance = run.acceptance.map((item) =>
+                item.id === itemId ? { ...item, [field]: !item[field] } : item,
+            );
+            save(run, { acceptance, updatedAt: now() });
+        },
+
+        addAcceptance(runId, text) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const id = `a${String(run.acceptance.length + 1)}-${String(now()).slice(-4)}`;
+            const acceptance = [...run.acceptance, { id, text, botDone: false, humanDone: false, note: '' }];
+            save(run, { acceptance, updatedAt: now() });
+        },
+
+        removeAcceptance(runId, itemId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            save(run, { acceptance: run.acceptance.filter((item) => item.id !== itemId), updatedAt: now() });
+        },
+
+        specOf(specId) {
+            return specOf(specId);
+        },
+        listSpecIds() {
+            return listSpecIds();
+        },
+
+        exportDoc(runId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return '';
+            const lines: string[] = [`# ${run.title}`, '', run.doc.trim(), '', '## 验收项', ''];
+            for (const item of run.acceptance) {
+                lines.push(`- [${item.botDone ? 'x' : ' '}] ${item.text}`);
+                if (item.note !== '') lines.push(`  - 备注：${item.note}`);
+            }
+            return lines.join('\n');
+        },
+
+        async pushSpec(runId, specId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return { ok: false, reason: '没有这条 run' };
+            if (run.status === 'completed' || run.status === 'cancelled') {
+                return { ok: false, reason: `run 已 ${run.status}，推送没有意义` };
+            }
+
+            // 取新 spec（找不到会抛，信息里带可选列表）
+            let next: { name: string; stages: FlowStage[]; version: number };
+            try {
+                next = specOf(specId);
+            } catch (error) {
+                return { ok: false, reason: (error as Error).message };
+            }
+            if (next.stages.length === 0) return { ok: false, reason: 'spec 没有阶段' };
+
+            const oldIds = run.stages.map((stage) => stage.id);
+            const newIds = next.stages.map((stage) => stage.id);
+            const currentId = run.currentStage;
+
+            /*
+             * 定位当前阶段（用户 2026-12-06 裁「无条件重跑上一个」）：
+             *   ① 还在新 spec 里 → 原地不动，只换快照；
+             *   ② 被删了 → 退到新 spec 里「它原来位置的前一个」；无条件重跑，不看它是否 passed
+             *      （改定义就说明那一步要按新规则重做）；
+             *   ③ 前面没有 → 进新序列第一个。
+             */
+            let targetId: string | null = currentId;
+            let moved = false;
+            if (currentId !== null && !newIds.includes(currentId)) {
+                const oldIndex = oldIds.indexOf(currentId);
+                // 找「新 spec 里位于原位置之前的最后一个阶段」：把老序列前段投影到新序列上
+                const before = oldIds.slice(0, oldIndex < 0 ? 0 : oldIndex).filter((id) => newIds.includes(id));
+                targetId = before.length > 0 ? before[before.length - 1]! : (newIds[0] ?? null);
+                moved = true;
+            }
+
+            // 换快照 + 记历史（历史里要能看出「这不是凭空退回去，是推了新定义」）
+            const patched = save(run, {
+                stages: next.stages,
+                specId,
+                // 换快照 = 换版本，一起记下来（u168：界面据此判断「有没有新版可同步」）
+                specVersion: next.version,
+                currentStage: targetId,
+                /*
+                 * 只有「本来就在等推进」的 run 才因为推送重新跑起来。
+                 *
+                 * ★ 实测踩到（2026-12-06 review）：原来这里无条件写 `status: 'running'`，
+                 * 于是**人主动停下**（`pending / manual`）或**失败等人决定**（`failed`）的 run，
+                 * 一点同步就自己跑起来了 —— 用户停下的东西被悄悄启动，是最坏的一类意外。
+                 * （实测：pending/manual 的 run 推送后变成 running 并开始跑 dev 阶段。）
+                 *
+                 * 判据：`failed` 与 `pending + manual` 都是「人按下的刹车」，不许别人一脚油门盖掉；
+                 * 其余（running / queued / pending 的其它原因）本来就在等继续，可以激活。
+                 */
+                ...(moved && canBeLaunchedByPush(run) ? { status: 'running' as const, reason: null } : {}),
+                history: pushHistory(run, {
+                    action: 'push-spec',
+                    from: currentId ?? undefined,
+                    ...(targetId === null ? {} : { to: targetId }),
+                    by: 'human',
+                    reason: moved
+                        ? `推送 ${specId} v${String(next.version)}：原阶段「${currentId ?? '?'}」已从新定义移除，退回重跑「${targetId ?? '首段'}」`
+                        : `推送 ${specId} v${String(next.version)}：阶段序列已更新，当前阶段保留`,
+                }),
+                updatedAt: now(),
+            });
+            syncRoom(patched);
+
+            /*
+             * 让 bot 知道「我的定义换了」（用户 2026-12-06 选 room-event）。
+             *
+             * 走 `sayEvent`（quiet）：进所有人上下文、轮末并入 transcript，但不叫醒任何人 ——
+             * 重跑由下面那个 `tick` 按正常流程发起，不能让「通知」变成第二次唤醒。
+             */
+            if (patched.roomId !== null) {
+                const diff = describeStageDiff(oldIds, newIds);
+                await deps.saySystemEvent?.(
+                    patched.roomId,
+                    `流程定义已更新：${specId} v${String(next.version)}${diff === '' ? '' : `（${diff}）`}` +
+                        (moved ? `·当前阶段「${currentId ?? '?'}」已移除，退回「${targetId ?? '首段'}」重跑` : ''),
+                );
+            }
+
+            /*
+             * 重跑前先把「目标阶段及其之后」的执行记录作废。
+             *
+             * 为什么必须做（测试抓到的真 bug）：退到 `dev` 后若不作废，`dev` 那条 `passed`
+             * 还在库里 —— `tick` 一看「当前阶段已通过」，立刻按 afterPass 推到下一阶段，
+             * 用户看到的就是「点推送 → 直接跳到 done」，根本不会重跑。
+             *
+             * 与打回（`back`）同一个动作、同一份判据：**重做 = 旧结论作废**。
+             */
+            if (moved && targetId !== null) invalidateFrom(patched, targetId);
+
+            // 阶段边界才重跑：正在跑的那一轮不打断，`tick` 自己会等它收尾
+            if (moved) await tick(patched.id);
+            return { ok: true, ...(targetId === null ? {} : { movedTo: targetId }) };
+        },
+    };
+}
+
+/**
+ * 推送引发「退回重跑」时，这条 run 该不该被激活。
+ *
+ * 不该的两种都是人按下去的刹车，不能被一次推送盖掉：
+ *   · `failed`            —— 失败，等人决定重试还是放弃；
+ *   · `pending + manual`  —— 手动挡，等着人放行。
+ * 其余（running / queued / pending 的其它原因）本来就在等继续，可以激活。
+ */
+function canBeLaunchedByPush(run: FlowRun): boolean {
+    if (run.status === 'failed') return false;
+    if (run.status === 'pending' && run.reason === 'manual') return false;
+    return true;
+}
+
+/** 新旧阶段序列的差异，一句话（给事件消息用） */
+function describeStageDiff(oldIds: readonly string[], newIds: readonly string[]): string {
+    const added = newIds.filter((id) => !oldIds.includes(id));
+    const removed = oldIds.filter((id) => !newIds.includes(id));
+    const parts: string[] = [];
+    if (added.length > 0) parts.push(`新增 ${added.join(' / ')}`);
+    if (removed.length > 0) parts.push(`移除 ${removed.join(' / ')}`);
+    if (parts.length === 0) parts.push('阶段未变，仅指令或顺序调整');
+    return parts.join('，');
+}

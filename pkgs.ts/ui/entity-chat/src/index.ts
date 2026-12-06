@@ -15,13 +15,25 @@ export { roomTitle } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
 // ── 导航 ──────────────────────────────────────────────────────
-export { navigate } from './store';
+export { conversationOf, navigate, openEntity, useStore } from './store';
+export { useComposerMentions } from './composerMentions';
 export { setUnitRefOpener, openUnitRef } from './unitRefNav';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
 // 生产路径永远不调 —— 入口在 apps/diy2 的 `?mock=1` 后面。
 export { diy2, setDiy2Client } from './store';
-export { addressOf, formatAddress, knownPage, parseAddress, registerPage, roomAddressOf, sameAddress } from './address';
+export {
+    addressOf,
+    ENTITY_PAGES,
+    entityAddressOf,
+    formatAddress,
+    knownPage,
+    parseAddress,
+    registerPage,
+    roomAddressOf,
+    roomOfEntityAddress,
+    sameAddress,
+} from './address';
 export type { NavAddress } from './address';
 
 // ── 侧栏插槽 ──────────────────────────────────────────────────
@@ -41,12 +53,20 @@ export { ModelPicker } from './components/ModelPicker';
 export { ModelSelectPanel, ModelSelectButton } from './components/ModelSelectPanel';
 // 推理强度：档位来自模型（models.dev reasoning_options），缺省占位符对齐 dsh
 export { EffortButtons, useEffortOptions } from './components/EffortButtons';
-export { modelLabel, modelOfKey } from './models';
+// 模型窗口 / 收图这两件「参数事实」也放出来：宿主（工作流配置抽屉）要按 bot 列参数，
+// 不该自己再写一份 catalog 读法。
+export { acceptsImages, contextWindowLabel, contextWindowOf, modelLabel, modelOfKey } from './models';
 export { Sidebar } from './components/Sidebar';
 // 对话区那一条的两样（表面切换 / 房间菜单）：宿主可以把它们摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
 export { RoomMenu, SurfaceTabs } from './components/ConversationBar';
+// 工作流页要嵌一段「这个 room 的对话」：直接复用同一份 shadcn 面，不另写一套消息流
+export { ShadcnSurface } from './surfaces/shadcn/Surface';
 export { TaskPanel } from './components/TaskPanel';
+// 左栏 bot 列表（2026-12-04）：头像与模型 chip 都复用会话面那一份，
+// readonly 是**能力参数**（只显示、不给改），不是在只读处另画一枚。
+export { BotAvatar } from './components/BotAvatar';
+export { ModelChip } from './components/ModelChip';
 // 作业卡片：两个 surface 共用（判据在 chat-core 的 `jobOf`）。导出是为了让
 // 选择型实验台能直接拿真组件摆样子 —— 别在 demo 里另画一份。
 export { JobCard } from './components/JobCard';
@@ -68,7 +88,7 @@ export { roomsOfStatus, useRoomStatusCounts, type RoomStatusCounts, type RoomSta
 export { needsYou, outcomeTextOf, sortRows, STATE_TEXT, useBotRows } from './bots';
 // 全局作业面板：房间内入口是输入框底栏的 `JobsChip`（抽屉），而「结局无人接」发生在
 // 房间被删之后 —— 那时没有会话面，只能从标题栏那颗「作业 N」打开这一份。
-export { JobsPanel } from './components/JobsChip';
+export { JobsChip, JobsPanel } from './components/JobsChip';
 export { RoomDialogsProvider, useRoomDialogs, useRoomDialogsContext } from './useRoomDialogs';
 export type { RoomDialogs } from './useRoomDialogs';
 

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>B · 两栏 + 顶部进度带 —— 工作流聊天页重设计（2026-12-04）</title>
+<style>
+  :root{
+    --bg:#0a0a0b; --fg:#fafafa; --card:#141416; --muted:#a1a1aa; --soft:#1c1c1f;
+    --line:#27272a; --accent:#27272a; --primary:#fafafa; --primary-fg:#18181b;
+    --ok:#4ade80; --run:#60a5fa; --warn:#fbbf24; --bad:#f87171;
+    --r8:8px; --r10:10px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  .shell{flex:1;display:grid;grid-template-columns:230px 1fr;min-height:0}
+  /* 左：bot 栈（紧凑：一颗 bot 两行） */
+  .bots{border-right:1px solid var(--line);overflow:auto;padding:8px}
+  .bots h3{margin:4px 6px 8px;font-size:12px;color:var(--muted);font-weight:500}
+  .bot{display:flex;gap:8px;padding:7px 6px;border-radius:var(--r8);cursor:pointer;align-items:flex-start}
+  .bot:hover{background:var(--accent)}
+  .bot.sel{background:var(--accent)}
+  .dot{width:8px;height:8px;border-radius:999px;flex:none;margin-top:5px}
+  .dot.run{background:var(--run);box-shadow:0 0 0 3px rgba(96,165,250,.18)}
+  .dot.idle{background:#52525b}
+  .bot .t{min-width:0;flex:1}
+  .bot .t .n{display:flex;gap:6px;align-items:baseline}
+  .bot .t .n b{font-weight:500}
+  .bot .t .n .m{font-size:11px;color:var(--muted);font-family:ui-monospace,Menlo,monospace;margin-left:auto}
+  .bot .t .w{font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bot .t .w b{color:var(--fg);font-weight:500;font-family:ui-monospace,Menlo,monospace}
+  /* 中：进度带 + chat */
+  .main{display:flex;flex-direction:column;min-width:0}
+  .band{display:flex;align-items:center;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);background:var(--card)}
+  .band b{color:var(--fg);font-weight:500}
+  .band .st{color:var(--run)}
+  .band .sep{color:var(--line)}
+  .band .right{margin-left:auto;display:flex;gap:6px}
+  .progress{height:3px;background:var(--line);flex:1;border-radius:999px;overflow:hidden;max-width:200px}
+  .progress i{display:block;height:100%;width:50%;background:var(--run)}
+  .btn{height:26px;padding:0 8px;border-radius:var(--r8);border:1px solid var(--line);background:transparent;color:var(--fg);font-size:12px;cursor:pointer}
+  .btn:hover{background:var(--accent)}
+  .btn.primary{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+  .btn.danger{color:var(--bad)}
+  .msgs{flex:1;overflow:auto;padding:14px 16px}
+  .m{max-width:680px;margin-bottom:12px}
+  .m .who{font-size:12px;color:var(--muted);margin-bottom:3px;display:flex;gap:6px;align-items:center}
+  .m .who .tag{font-family:ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:var(--r8);padding:0 4px;font-size:11px}
+  .m .body{background:var(--card);border:1px solid var(--line);border-radius:var(--r10);padding:8px 10px}
+  .m.me .body{background:transparent;border-style:dashed}
+  /* 内联操作卡：审批 / 卡住 / 需求验收都长在消息里 */
+  .inline{margin-top:6px;border:1px solid rgba(251,191,36,.4);background:rgba(251,191,36,.08);border-radius:var(--r10);padding:8px 10px;font-size:12px}
+  .inline .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .inline b{font-weight:500}
+  .inline .acts{margin-left:auto;display:flex;gap:6px}
+  /* 需求抽屉（点进度带展开） */
+  .drawer{display:none;border-bottom:1px solid var(--line);background:var(--soft);padding:8px 12px;font-size:12px}
+  .drawer.open{display:block}
+  .need{display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-top:1px solid var(--line)}
+  .need:first-child{border-top:0}
+  .need .t{flex:1;min-width:0}
+  .need .acc{color:var(--muted)}
+  .pill{font-size:11px;border-radius:999px;padding:0 6px;border:1px solid var(--line);color:var(--muted)}
+  .pill.met{color:var(--ok);border-color:rgba(74,222,128,.4)}
+  .pill.doing{color:var(--run);border-color:rgba(96,165,250,.4)}
+  .composer{border-top:1px solid var(--line);padding:10px 12px}
+  .chips{display:flex;gap:6px;margin-bottom:6px;font-size:12px;color:var(--muted)}
+  .chip{border:1px solid var(--line);border-radius:var(--r8);padding:1px 6px}
+  .inputwrap{display:flex;gap:8px;align-items:flex-end}
+  textarea{flex:1;resize:none;height:54px;background:var(--card);border:1px solid var(--line);border-radius:var(--r10);color:var(--fg);padding:8px 10px;font:inherit;outline:none}
+  textarea:focus{border-color:rgba(96,165,250,.6)}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+</style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="bots">
+      <h3>Bot（点一个开始对话）</h3>
+      <div class="bot sel" data-bot="dev" onclick="pick(this)">
+        <span class="dot run"></span>
+        <div class="t">
+          <div class="n"><b>dev</b><span class="m">V4.1 Flash</span></div>
+          <div class="w"><b>w1</b> 显示工作项总数 · 在做 3m12s</div>
+        </div>
+      </div>
+      <div class="bot" data-bot="review" onclick="pick(this)">
+        <span class="dot idle"></span>
+        <div class="t">
+          <div class="n"><b>review</b><span class="m">V4.1 Flash</span></div>
+          <div class="w"><b>w2</b> 显示已完成数 · 排队</div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- 顶部进度带：一行说完「在跑什么、到哪了」，点需求展开清单 -->
+      <div class="band">
+        <span class="st">● 运行中</span>
+        <span class="sep">|</span>
+        <span>需求 <b>1/2</b></span>
+        <div class="progress"><i style="width:50%"></i></div>
+        <span>当前 <b>dev · w1</b></span>
+        <span class="sep">|</span>
+        <span>第 <b>0</b> 轮</span>
+        <button class="btn" onclick="toggleDrawer()">需求清单</button>
+        <span class="right">
+          <button class="btn">暂停</button>
+          <button class="btn danger">停止</button>
+        </span>
+      </div>
+
+      <div class="drawer" id="drawer">
+        <div class="need"><div class="t"><b>r1 显示工作项总数</b><div class="acc">验收：页面上能看到 total，不是写死的</div></div>
+          <span class="pill met">已满足</span><span class="pill">w1 · 完成</span></div>
+        <div class="need"><div class="t"><b>r2 显示已完成数</b><div class="acc">验收：数字随运行状态变化</div></div>
+          <span class="pill doing">在做</span><span class="pill">w2 · 排队</span>
+          <span style="display:flex;gap:6px"><button class="btn">通过</button><button class="btn danger">打回</button></span></div>
+      </div>
+
+      <div class="msgs" id="msgs">
+        <div class="m me"><div class="who">我</div>
+          <div class="body">这轮我定了：工作流页要一眼看出进度，按 dev-review 跑。</div></div>
+
+        <div class="m"><div class="who"><span class="tag" style="color:var(--run)">dev</span>· w1</div>
+          <div class="body">收到。先读工作流页组件与 run 状态的形状。</div></div>
+
+        <!-- 消息内联操作：卡住/审批直接长在这条消息下面，不用去别的页面找 -->
+        <div class="m"><div class="who"><span class="tag">review</span>· w2</div>
+          <div class="body">（排队中，等 w1 通过）</div>
+          <div class="inline">
+            <div class="row">
+              <b>w2 卡住了</b><span>评审调用超时（5 分钟没有收尾）</span>
+              <span class="acts"><button class="btn">重试</button><button class="btn danger">丢弃这一项</button></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer">
+        <div class="chips"><span class="chip">上下文 12%</span><span class="chip">$0.0123</span><span class="chip">effort 中</span><span class="chip">作业 0</span></div>
+        <div class="inputwrap">
+          <textarea id="input" placeholder="和 dev 说点什么（回车发送，Shift+回车换行）"></textarea>
+          <button class="btn primary" style="height:32px;padding:0 12px" onclick="send()">发送</button>
+        </div>
+        <div class="hint" id="hint">已 @dev。点左栏别的 bot 会换成 @它。</div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const input = document.getElementById('input');
+    const hint = document.getElementById('hint');
+    function pick(el){
+      document.querySelectorAll('.bot.sel').forEach(b=>b.classList.remove('sel'));
+      el.classList.add('sel');
+      const bot = el.dataset.bot;
+      input.value = '@' + bot + ' ' + input.value.replace(/^@[\w-]+\s*/, '');
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      hint.textContent = '已 @' + bot + '。';
+    }
+    function toggleDrawer(){ document.getElementById('drawer').classList.toggle('open'); }
+    function send(){
+      if (!input.value.trim()) return;
+      const msgs = document.getElementById('msgs');
+      const div = document.createElement('div');
+      div.className = 'm me';
+      div.innerHTML = '<div class="who">我</div><div class="body"></div>';
+      div.querySelector('.body').textContent = input.value;
+      msgs.appendChild(div);
+      input.value = '';
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+    input.addEventListener('keydown', (e)=>{ if (e.key==='Enter' && !e.shiftKey){ e.preventDefault(); send(); } });
+    pick(document.querySelector('.bot.sel'));
+  </script>
+</body>
+</html>

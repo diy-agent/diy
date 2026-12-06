@@ -69,3 +69,50 @@ describe('turn_settlements.cost', () => {
         expect(store.turnSettlements(ROOM)[0]?.cost).toBeCloseTo(0.2, 12);
     });
 });
+
+describe('turn_settlements.model_key —— 每轮实际用的模型（2026-12-05 用户要求）', () => {
+    // 病根：模型名以前只跟在 `pricing` 里，而 `pricing` 要求「拿到 usage + 模型有价目」。
+    // 报错 / 被中断的轮次两样都没有 → 模型名跟着丢。实测一次工作流 98 个请求，
+    // `usage/cost/pricing` 全 NULL，一个模型名都查不到，只能去 grep 进程日志 ——
+    // 而用户刚踩过「换模型没生效」，正是最需要对账的时候。
+    it('没有 usage（报错轮）也照样记下模型名', () => {
+        const store = openStore(':memory:');
+        store.saveSettlement(ROOM, {
+            botId: 'bot-1',
+            turnId: 'turn-err',
+            turn: 2,
+            endedAt: 1_700_000_003_000,
+            modelKey: 'gh@commandcode/meta/muse-spark-1.3-contributor',
+            // 故意不给 usage / cost / pricing —— 就是报错轮的样子
+            reason: { type: 'error' },
+        });
+        const [fact] = store.turnSettlements(ROOM);
+        expect(fact?.modelKey).toBe('gh@commandcode/meta/muse-spark-1.3-contributor');
+        expect(fact?.usage).toBeUndefined();
+        expect(fact?.pricing).toBeUndefined();
+    });
+
+    it('老数据没有模型名 → 读回来是 undefined（不是空串，也不拿默认模型顶替）', () => {
+        const store = openStore(':memory:');
+        store.saveSettlement(ROOM, {
+            botId: 'bot-1',
+            turnId: 'turn-old',
+            turn: 1,
+            endedAt: 1_700_000_003_000,
+        });
+        const [fact] = store.turnSettlements(ROOM);
+        // 空串会被界面上当成「有个名字但显示不出来」；undefined 才是「那时候没记」
+        expect(fact?.modelKey).toBeUndefined();
+    });
+
+    it('同一轮被收尾两次：后一次没带模型名，不能把已知值抹掉', () => {
+        const store = openStore(':memory:');
+        const base = { botId: 'bot-1', turnId: 'turn-x', turn: 3, endedAt: 1_700_000_003_000 };
+        store.saveSettlement(ROOM, { ...base, modelKey: 'gh@commandcode/deepseek/deepseek-v4.1-flash' });
+        // 续跑后的第二次收尾：老调用方不带 modelKey
+        store.saveSettlement(ROOM, { ...base, endedAt: 1_700_000_009_000 });
+        const [fact] = store.turnSettlements(ROOM);
+        expect(fact?.modelKey).toBe('gh@commandcode/deepseek/deepseek-v4.1-flash');
+        expect(fact?.endedAt).toBe(1_700_000_009_000);
+    });
+});

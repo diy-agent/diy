@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>工作流跑在哪：本 room 群聊 / 折叠面板 / 独立 room</title>
+<style>
+:root{
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --popover: oklch(0.245 0.006 285.9);
+  --primary: oklch(0.92 0.004 286.32);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --secondary: oklch(0.274 0.006 286.033);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --sidebar: oklch(0.205 0 0);
+  --sky: oklch(0.68 0.15 240);
+  --emerald: oklch(0.72 0.16 160);
+  --amber: oklch(0.78 0.14 80);
+  --radius: 0.625rem;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;color:var(--foreground);background:var(--background);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted-foreground)}
+.xs{font-size:12px}
+.shell{display:flex;height:100vh}
+
+/* 左栏 */
+.rail{width:196px;flex:none;background:var(--sidebar);border-right:1px solid var(--border);padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.rail .brand{font-size:12px;color:var(--muted-foreground);padding:2px 6px 10px}
+.rail .room{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:var(--radius);font-size:14px;color:var(--muted-foreground);text-align:left}
+.rail .room.hot{background:var(--accent);color:var(--foreground)}
+.rail .room .dot{width:2px;height:14px;border-radius:2px;background:transparent;flex:none}
+.rail .room.hot .dot{background:var(--sky)}
+.rail .sub{font-size:12px;color:var(--muted-foreground);padding:10px 8px 4px}
+.rail .goal{font-size:12px;padding:6px 8px;border-radius:8px;color:var(--muted-foreground);line-height:1.4}
+
+/* 主区 */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{height:48px;flex:none;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--border)}
+.top .title{font-size:14px;font-weight:500}
+.tabs{display:flex;gap:2px;background:var(--secondary);padding:2px;border-radius:var(--radius)}
+.tab{height:32px;padding:0 10px;border-radius:8px;font-size:12px;color:var(--muted-foreground)}
+.tab.on{background:var(--card);color:var(--foreground)}
+.spacer{flex:1}
+.btn{height:32px;padding:0 12px;border-radius:var(--radius);font-size:14px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);white-space:nowrap}
+.btn:hover{background:var(--accent)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:transparent}
+.btn.sm{height:28px;padding:0 8px;font-size:12px}
+.btn.ghost{border-color:transparent;color:var(--muted-foreground)}
+.banner{flex:none;padding:8px 16px;font-size:12px;color:var(--muted-foreground);background:oklch(1 0 0 / 3%);border-bottom:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap}
+.banner b{color:var(--foreground);font-weight:500}
+.chatwrap{flex:1;min-height:0;display:flex}
+.chat{flex:1;min-width:0;overflow:auto;padding:18px 20px 40px}
+.stream{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+
+/* 消息 */
+.msg{display:flex;gap:10px}
+.msg .who{width:24px;height:24px;flex:none;border-radius:999px;font-size:12px;display:grid;place-items:center;background:var(--secondary);color:var(--muted-foreground)}
+.msg .body{min-width:0;flex:1;padding-top:1px}
+.msg.me{justify-content:flex-end}
+.msg.me .body{flex:0 1 auto;max-width:80%;background:var(--secondary);border-radius:18px;padding:8px 12px}
+.msg.me .who{display:none}
+.msg .nm{font-size:12px;color:var(--muted-foreground);margin-bottom:3px;display:flex;gap:6px;align-items:center}
+.tool{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted-foreground);background:oklch(1 0 0 / 4%);border:1px solid var(--border);border-radius:8px;padding:4px 8px;width:fit-content}
+.card{border:1px solid var(--border);border-radius:14px;background:var(--card);padding:12px}
+.card .hd{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted-foreground)}
+.card .tt{font-size:14px;font-weight:500;color:var(--foreground);margin-top:6px}
+.card .meta{font-size:12px;color:var(--muted-foreground);margin-top:4px}
+.card.done{border-color:oklch(0.72 0.16 160 / 35%);background:oklch(0.72 0.16 160 / 7%)}
+.card.rej{border-color:oklch(0.704 0.191 22.216 / 35%);background:oklch(0.704 0.191 22.216 / 7%)}
+.bar{height:4px;background:oklch(1 0 0 / 10%);border-radius:999px;overflow:hidden;margin-top:10px}
+.bar>i{display:block;height:100%;background:var(--sky);border-radius:999px}
+.bar>i.done{background:var(--emerald)}
+
+/* 右栏 */
+.right{width:300px;flex:none;border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.right .hd{flex:none;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-foreground);display:flex;align-items:center;gap:8px}
+.right .bd{flex:1;min-height:0;overflow:auto;padding:10px 12px 30px}
+.mem{display:flex;align-items:center;gap:8px;padding:6px 4px;font-size:14px}
+.mem .av{width:24px;height:24px;border-radius:999px;display:grid;place-items:center;font-size:12px;background:var(--secondary);color:var(--muted-foreground)}
+.mem .tag{margin-left:auto;font-size:12px;color:var(--muted-foreground)}
+.steps{display:flex;flex-direction:column;gap:2px}
+.st{display:flex;gap:8px;padding:8px;border-radius:10px;font-size:14px}
+.st.cur{background:oklch(0.68 0.15 240 / 10%);box-shadow:inset 0 0 0 1px oklch(0.68 0.15 240 / 30%)}
+.st .txt{min-width:0;flex:1}
+.st .t2{font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.sdot{width:8px;height:8px;border-radius:999px;flex:none;margin-top:7px;background:oklch(1 0 0 / 28%)}
+.sdot.doing{background:var(--sky);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 20%);animation:breathe 1.6s infinite}
+.sdot.done{background:var(--emerald)}
+.sdot.rej{background:var(--destructive)}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 12%)}50%{box-shadow:0 0 0 5px oklch(0.68 0.15 240 / 24%)}}
+.fold{border-top:1px dashed var(--border);margin-top:8px;padding-top:8px}
+.fold summary{font-size:12px;color:var(--muted-foreground);cursor:pointer;list-style:none}
+.fold summary::-webkit-details-marker{display:none}
+.fold .li{font-size:12px;color:var(--muted-foreground);padding:4px 0 0 10px;border-left:1px solid var(--border);margin-left:4px}
+.empty{padding:18px;font-size:12px;color:var(--muted-foreground);text-align:center;line-height:1.8}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--popover);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--muted-foreground);box-shadow:0 8px 24px rgb(0 0 0/.45);opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1}
+@media(max-width:1000px){.right{display:none}.rail{display:none}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">房间</div>
+    <button class="room hot"><span class="dot"></span>workflow</button>
+    <button class="room">压缩问题</button>
+    <button class="room">任务卡死bug</button>
+    <div class="sub">外观</div>
+    <button class="room" id="croom" style="display:none"><span class="dot"></span>#7 开发→审批</button>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <span class="title" id="roomTitle">workflow</span>
+      <span class="spacer"></span>
+      <div class="tabs">
+        <button class="tab on" data-mode="A">A 本 room 群聊</button>
+        <button class="tab" data-mode="B">B 折叠面板</button>
+        <button class="tab" data-mode="C">C 独立 room</button>
+      </div>
+    </div>
+    <div class="banner" id="banner"></div>
+    <div class="chatwrap">
+      <div class="chat"><div class="stream" id="stream"></div></div>
+      <div class="right" id="right"></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const state = { mode: (location.hash || '#A').slice(1) || 'A', inFlowRoom: false }
+const $ = (id) => document.getElementById(id)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]))
+function toast(m){ const el=$('toast'); el.textContent=m; el.classList.add('on'); clearTimeout(toast.t); toast.t=setTimeout(()=>el.classList.remove('on'),1900) }
+
+/* ── 同一轮工作流的全过程（A 全铺，B 只留 3 条，C 搬进独立 room） ── */
+const FLOW = {
+  id: 7, title: '工作流 v1：goal 上挂一条可增删的步骤', template: '开发 → 审批', done: 3, total: 5,
+  messages: [
+    { who:'任', name:'任务助手', text:'先看下现状：goal_steps 表已有，缺 tick 接口。' },
+    { tool:'bash · 12 次调用 · read 6 个文件' },
+    { who:'任', name:'任务助手', text:'改完了：3 文件 +84 −12（store 方法 + run 驱动 + 3 个测试）。' },
+    { who:'审', name:'评审', kind:'rej', text:'P2 两条：① 打回后 round 没落库，重放会从 0 开始；② 测试只覆盖 agent 步。结论：打回（P2 两条）' },
+    { tool:'bash · 4 次调用 · edit 3 处' },
+    { who:'任', name:'任务助手', text:'已修：round 落库；补了 job / ask / human 三个测试。' },
+    { who:'审', name:'评审', kind:'ok', text:'逐条对照验收口径，都过。结论：通过' },
+  ],
+}
+
+function msgHtml(m){
+  if (m.tool) return `<div class="msg"><div class="who">任</div><div class="body"><span class="tool">▸ ${esc(m.tool)}</span></div></div>`
+  const tag = m.kind === 'rej' ? ' <span class="xs" style="color:var(--destructive)">打回</span>' : m.kind === 'ok' ? ' <span class="xs" style="color:var(--emerald)">通过</span>' : ''
+  return `<div class="msg"><div class="who">${esc(m.who)}</div><div class="body">
+    <div class="nm">${esc(m.name)}${tag}</div>${esc(m.text)}</div></div>`
+}
+
+const startCard = (withEnter) => `<div class="card">
+  <div class="hd"><span class="sdot doing"></span>工作流 #${FLOW.id} · ${esc(FLOW.template)} · 运行中</div>
+  <div class="tt">${esc(FLOW.title)}</div>
+  <div class="meta">${FLOW.done}/${FLOW.total} 步 · 开发由任务 bot、审批由评审 bot 自动接力</div>
+  <div class="bar"><i style="width:${Math.round(100*FLOW.done/FLOW.total)}%"></i></div>
+  ${withEnter ? `<div style="margin-top:10px"><button class="btn sm" data-act="enter">进入工作流 room →</button></div>` : ''}
+</div>`
+
+const rejCard = `<div class="card rej">
+  <div class="hd"><span class="sdot rej"></span>第 1 轮审批 · 打回</div>
+  <div class="meta">P2 两条：① 打回后 round 没落库 ② 测试只覆盖 agent 步</div>
+  <div style="margin-top:8px"><button class="btn sm ghost" data-act="expand">看过程 ▸</button></div>
+</div>`
+
+const doneCard = `<div class="card done">
+  <div class="hd"><span class="sdot done"></span>工作流 #${FLOW.id} · 完成</div>
+  <div class="meta">开发 → 审批（1 次打回）· 用时 18 分钟 · 产物：3 文件改动 + 3 个测试</div>
+  <div class="bar"><i class="done" style="width:100%"></i></div>
+  <div style="margin-top:10px;display:flex;gap:6px"><button class="btn sm" data-act="merge">提交并合并</button><button class="btn sm ghost" data-act="close">结束并归档</button></div>
+</div>`
+
+const humanStart = `<div class="msg me"><div class="body">按这个目标跑一下工作流</div></div>`
+
+/* ── 三种渲染 ── */
+function renderA(){
+  const body = FLOW.messages.map(msgHtml).join('')
+  return humanStart + startCard(false) + body + doneCard
+}
+
+function renderB(){
+  return `${humanStart}
+    ${startCard(false)}
+    ${rejCard}
+    ${doneCard}`
+}
+
+function renderC(){
+  return `${humanStart}
+    ${startCard(true)}
+    <div class="xs muted" style="text-align:left">这个任务 room 里只留这一张卡。全过程在独立 room <span class="mono">#7</span> 里，点进去看。</div>`
+}
+
+function renderFlowRoom(){
+  const body = FLOW.messages.map(msgHtml).join('')
+  return `<div class="card" style="border-style:dashed">
+      <div class="hd"><span class="sdot doing"></span>独立 room #${FLOW.id} · ${esc(FLOW.template)}</div>
+      <div class="meta">成员：任务助手 · 评审 · 我（旁观）　·　跑完归档，不删消息</div>
+      <div style="margin-top:10px"><button class="btn sm" data-act="leave">← 返回任务 room</button></div>
+    </div>` + body + doneCard
+}
+
+/* ── 右栏 ── */
+function rightPanel(inFlow = false){
+  if (state.mode === 'A') {
+    return `<div class="hd">成员 · 3</div><div class="bd">
+      <div class="mem"><span class="av">任</span>任务助手<span class="tag">开发</span></div>
+      <div class="mem"><span class="av">审</span>评审<span class="tag">审批</span></div>
+      <div class="mem"><span class="av">我</span>我<span class="tag">旁观</span></div>
+      <div class="fold" style="margin-top:14px"><div class="xs" style="line-height:1.8">
+        代价：一轮工作流往主聊天里灌 ${FLOW.messages.length} 条消息 + 工具行；<br>
+        两个 bot 的 session 都会读到对方的过程。
+      </div></div>
+    </div>`
+  }
+  const steps = [
+    { t:'开发', s:'done', d:'改完 3 文件' },
+    { t:'审批', s:'rej', d:'第 1 轮：P2 两条 → 打回' },
+    { t:'开发（修复）', s:'done', d:'round 落库 + 3 个测试' },
+    { t:'审批（第 2 轮）', s:'done', d:'结论：通过' },
+    { t:'收尾', s:'doing', d:'提交并合并' },
+  ]
+  if (state.mode === 'B') {
+    return `<div class="hd">工作流 #${FLOW.id} · ${esc(FLOW.template)}<span class="spacer" style="flex:1"></span><span class="xs">${FLOW.done}/${FLOW.total}</span></div>
+      <div class="bd"><div class="steps">${steps.map((x) => `<div class="st ${x.s === 'doing' ? 'cur' : ''}">
+        <span class="sdot ${x.s}"></span><div class="txt"><div>${esc(x.t)}</div><div class="t2">${esc(x.d)}</div></div></div>`).join('')}</div>
+      <details class="fold"><summary>过程消息（${String(FLOW.messages.length)} 条）▸</summary>
+        ${FLOW.messages.map((m) => `<div class="li">${esc(m.tool ? '▸ ' + m.tool : m.name + '：' + m.text.slice(0, 46) + '…')}</div>`).join('')}
+      </details></div>`
+  }
+  if (!inFlow) {
+    return `<div class="hd">成员 · 2</div><div class="bd">
+      <div class="mem"><span class="av">任</span>任务助手<span class="tag">本任务</span></div>
+      <div class="mem"><span class="av">我</span>我</div>
+      <div class="fold" style="margin-top:14px"><div class="xs" style="line-height:1.8">
+        工作流在另一个 room：<span class="mono">#7</span>（开发→审批），成员是任务助手 + 评审。<br>
+        跑完回一条「已归档」，本 room 不受影响。
+      </div></div></div>`
+  }
+  return `<div class="hd">工作流 room #${FLOW.id}</div><div class="bd">
+    <div class="mem"><span class="av">任</span>任务助手<span class="tag">开发</span></div>
+    <div class="mem"><span class="av">审</span>评审<span class="tag">审批</span></div>
+    <div class="mem"><span class="av">我</span>我<span class="tag">旁观</span></div>
+    <div class="fold" style="margin-top:14px"><div class="xs" style="line-height:1.8">
+      上下文干净：这两个 bot 在这个 room 里只看到工作流的事。<br>
+      代价：任务 room 与工作流 room 要来回切；通知要聚合。
+    </div></div></div>`
+}
+
+const BANNER = {
+  A: '<span><b>A 本 room 群聊</b>：消息照常落本 room，参与 bot 加入成员。</span><span class="muted">优：实现最省、人全程可见、随时插话　劣：噪声大、上下文互相污染、结束后没有视觉边界</span>',
+  B: '<span><b>B 折叠面板</b>：消息仍落本 room，主聊天只留「起跑 / 打回 / 完成」，全过程收进右侧面板。</span><span class="muted">优：主聊天干净，数据与 A 完全相同　劣：面板是新的渲染面，折叠规则要定</span>',
+  C: '<span><b>C 独立 room</b>：工作流有自己的 room，主 room 只留一张卡。</span><span class="muted">优：上下文最干净、可并行多个、结束=归档边界清楚　劣：多一个概念、要切 room、通知要聚合</span>',
+}
+
+function render(){
+  if (state.inFlowRoom) {
+    $('roomTitle').textContent = '#7 开发→审批'
+    $('stream').innerHTML = renderFlowRoom()
+    $('banner').innerHTML = BANNER.C
+    $('right').innerHTML = rightPanel(true)
+    $('croom').style.display = 'flex'
+    return
+  }
+  $('roomTitle').textContent = 'workflow'
+  $('croom').style.display = 'none'
+  $('stream').innerHTML = state.mode === 'A' ? renderA() : state.mode === 'B' ? renderB() : renderC()
+  $('banner').innerHTML = BANNER[state.mode]
+  $('right').innerHTML = rightPanel()
+}
+
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab')
+  if (tab) {
+    state.mode = tab.dataset.mode; state.inFlowRoom = false
+    history.replaceState(null, '', '#' + state.mode)
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === tab))
+    render(); return
+  }
+  const el = e.target.closest('[data-act]')
+  if (el) {
+    const a = el.dataset.act
+    if (a === 'enter') { state.inFlowRoom = true; render(); toast('已进入工作流 room（C 方案）'); return }
+    if (a === 'leave') { state.inFlowRoom = false; render(); return }
+    if (a === 'expand') { toast('展开 = 右侧面板里的「过程消息」（B 方案就是这个）'); return }
+    if (a === 'merge') { toast('合并 = 任务 bot 自己跑 ./sha.sh check + 提交，流程的最后一步'); return }
+    if (a === 'close') { toast('结束并归档：发结束卡、成员离场，消息不删（append-only）'); return }
+  }
+})
+
+/* ?room=1：直接打开 C 方案的工作流 room 视图（截图 / 分享用） */
+if (new URLSearchParams(location.search).get('room') === '1') { state.mode = 'C'; state.inFlowRoom = true }
+render()
+</script>
+</body>
+</html>

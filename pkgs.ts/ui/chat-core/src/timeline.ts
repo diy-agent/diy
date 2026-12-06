@@ -26,7 +26,7 @@
 //
 // surface 只做「时间线 → 自己的组件」，不再各写一遍分组，语义差异从结构上消失。
 
-import { eventScopeOf, eventTargetOf, type EventScope } from '@diy-agent/protocol';
+import { eventScopeOf, eventTargetOf, type EventScope, type WorkflowEventMeta } from '@diy-agent/protocol';
 
 import type {
     AnsweredAsk,
@@ -56,6 +56,14 @@ import type {
 export interface TurnSettlement {
     startedAt?: number;
     endedAt?: number;
+    /**
+     * 这一轮**实际生效**的模型键（例 `gh@commandcode/meta/muse-spark-1.3-contributor`）。
+     *
+     * 消息头就靠它说「这条回复是哪个模型跑的」（用户 2026-12-05：换模型没生效过，
+     * 必须随时能看见、且能事后对账）。与 `pricing` 分开：报错 / 被中断的轮次没有
+     * pricing，但模型名照样有。老数据（未记）为 undefined —— 不画占位。
+     */
+    modelKey?: string;
     /** 本轮实测用量（上游报的；没有 = 没拿到，不要用 0 充数） */
     usage?: TurnUsage;
     /**
@@ -168,8 +176,22 @@ export interface TimelineEntry {
      * 否则看起来像 bot 说了两遍。缺省 / 0 = 首段。
      */
     segment?: number;
+    /**
+     * 工作流元数据（2026-12-03）：这条属于哪次运行的哪个工件 / 哪一步。
+     * UI 用它显示归属标签（`w1.1 · dev`）并跳回 Flow view。非工作流消息没有它。
+     */
+    workflow?: WorkflowEventMeta;
     /** 仅 user 条目：这条消息投给了谁、到没到 */
     deliveries: TimelineDelivery[];
+    /**
+     * 仅 user 条目：落库时的**接收名单**（`item.target`）—— 谁被叫醒、为什么是这批。
+     *
+     * 与 `deliveries` 的区别：deliveries 只有真投递过的 bot 才有（投递还可能 failed），
+     * 而 receipt 是「产生那一刻的意图」，quiet / 无人接收的也在里面（names 空 + reason）。
+     * 用户 2026-12-03：「room 既然能发言，就要对发言有反馈」—— 界面靠它说清
+     * 「发给谁了 / 没发给谁」，而不是让人对着一句无人应答的话猜。
+     */
+    receipt?: { names: readonly string[]; reason?: string };
     /**
      * 可见性（2026-11-30）：这条**谁读得到** + 定向名单。
      *
@@ -404,8 +426,13 @@ export function buildTimeline(
                 parts: [{ kind: 'text', text: item.type === 'chat' ? item.data.text : '' }],
                 streaming: false,
                 deliveries: chipsOf(deliveries, bots, item.id),
+                receipt: {
+                    names: (item.target?.members ?? []).map((id) => bots[id]?.name ?? id),
+                    ...(item.target?.reason === undefined ? {} : { reason: item.target.reason }),
+                },
                 visibility: visibilityOf(item),
                 ...(item.origin === undefined ? {} : { origin: item.origin }),
+                ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
                 itemIds: [item.id],
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
@@ -435,6 +462,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 ...(item.origin === undefined ? {} : { origin: item.origin }),
+                ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
                 itemIds: [],
                 ...(seg === 0 ? {} : { segment: seg }),
                 // 位置 = 首次出现的时刻。之后追加的条目**不改**它：这就是"位置定了就定了"。

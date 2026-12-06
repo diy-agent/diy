@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流状态机 · 定稿（2026-12-03）</title>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: dark ? 'dark' : 'default',
+    themeVariables: { fontSize: '13px' },
+    stateDiagram: { useMaxWidth: true },
+  });
+</script>
+<style>
+  :root {
+    --bg:#fbfbfd; --fg:#1b1b22; --muted:#6b6b76; --line:#e4e4ec; --card:#fff; --soft:#f2f2f7;
+    --run:#4f46e5; --item:#0891b2; --exec:#7c3aed; --ok:#15a34a; --warn:#d97706; --bad:#dc2626; --done:#0d9488;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#0f0f13; --fg:#e9e9ef; --muted:#9a9aa6; --line:#2b2b34; --card:#17171d; --soft:#1e1e26;
+      --run:#818cf8; --item:#22d3ee; --exec:#c4b5fd; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --done:#2dd4bf;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.65 -apple-system,"PingFang SC",system-ui,sans-serif;padding:26px 20px 80px}
+  .wrap{max-width:1180px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:34px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+  .sub{color:var(--muted);font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .mermaid{text-align:center}
+  .note{color:var(--muted);font-size:12px;margin-top:10px}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+
+  /* 概念表 */
+  table{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:8px}
+  th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+  th{color:var(--muted);font-weight:500;background:var(--soft)}
+  td b{font-weight:600}
+
+  /* ── 看板 ── */
+  .board-card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:12px;overflow:hidden}
+  .board-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .cmd{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:color-mix(in srgb,var(--run) 10%,transparent);color:var(--run);padding:2px 8px;border-radius:6px}
+  .btns{margin-left:auto;display:flex;gap:6px}
+  button{font:inherit;font-size:12px;padding:4px 11px;border-radius:7px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer}
+  button:hover{background:color-mix(in srgb,var(--run) 10%,transparent)}
+  button.primary{background:var(--run);color:#fff;border-color:transparent}
+  .stage{padding:14px}
+  .runbar{display:flex;align-items:center;gap:10px;font-size:13px;margin-bottom:14px;flex-wrap:wrap}
+  .badge{border-radius:6px;padding:1px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace;border:1px solid}
+  .badge.open{color:var(--run);border-color:color-mix(in srgb,var(--run) 45%,transparent)}
+  .badge.closed{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+  .badge.blocked{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+  .badge.cancel{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+
+  .board{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;align-items:start}
+  .col{border:1px dashed var(--line);border-radius:9px;padding:8px 7px;min-height:132px;display:flex;flex-direction:column;gap:6px;background:color-mix(in srgb,var(--fg) 2%,transparent)}
+  .col.virtual{border-style:solid;border-color:color-mix(in srgb,var(--done) 45%,transparent);background:color-mix(in srgb,var(--done) 5%,transparent)}
+  .col h4{margin:0 0 2px;font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;align-items:baseline;font-weight:500}
+  .col h4 small{font-size:10px;opacity:.7;font-family:ui-monospace,Menlo,monospace}
+  .col.virtual h4{color:var(--done)}
+  .chip{border:1px solid var(--line);border-radius:7px;padding:5px 7px;font-size:11.5px;line-height:1.35;background:var(--card)}
+  .chip .id{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--item)}
+  .chip .st{display:block;font-size:10.5px;color:var(--muted)}
+  .chip.running{border-color:var(--run);background:color-mix(in srgb,var(--run) 10%,var(--card))}
+  .chip.running .st{color:var(--run)}
+  .chip.queued{border-color:color-mix(in srgb,var(--item) 40%,var(--line))}
+  .chip.queued .st{color:var(--item)}
+  .chip.blocked{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--card))}
+  .chip.blocked .st{color:var(--warn)}
+  .chip.completed{border-color:color-mix(in srgb,var(--done) 50%,var(--line));background:color-mix(in srgb,var(--done) 8%,var(--card))}
+  .chip.completed .st{color:var(--done)}
+  .chip.cancelled{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,var(--card))}
+  .chip.cancelled .st{color:var(--bad)}
+  .chip.waiting{border-color:var(--warn);background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--warn) 12%,transparent) 0 6px,transparent 6px 12px)}
+  .chip.waiting .st{color:var(--warn)}
+  .chip.container{border-style:dashed;background:var(--soft)}
+  .log{margin-top:14px;border-top:1px dashed var(--line);padding-top:10px;font-size:12px;color:var(--muted);min-height:44px}
+  .log b{color:var(--fg)}
+  .legend{display:flex;gap:13px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-top:10px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>工作流状态机 · 定稿</h1>
+  <div class="sub">2026-12-03 · 节点类型按「谁执行」分 · 等待是执行状态 · 完成是 UI 投影（Done 栏不是节点）</div>
+
+  <h2>① 五个概念，各管一件事</h2>
+  <table>
+    <tr><th style="width:120px">概念</th><th style="width:190px">回答什么</th><th>关键字段</th></tr>
+    <tr>
+      <td><b style="color:var(--run)">WorkflowRun</b></td>
+      <td>整件事结束没有</td>
+      <td><code>status</code>：open(running / pausing / paused / blocked / cancelling) · closed(completed / cancelled)</td>
+    </tr>
+    <tr>
+      <td><b style="color:var(--item)">WorkItem</b></td>
+      <td>这活走到哪</td>
+      <td>投影出来的：<code>currentNodeId</code> + <code>status</code>（queued / running / waiting / completed / failed / cancelled）。<b>不存独立状态</b>，完成 = <code>currentNodeId=null &amp; completed</code></td>
+    </tr>
+    <tr>
+      <td><b style="color:var(--exec)">NodeExecution</b></td>
+      <td>（工件 × 节点）这一次跑成没成</td>
+      <td><code>status</code>：queued / running / <b>waiting</b> / completed(verdict) / failed。<b>一个 (item,node) 只有一个</b></td>
+    </tr>
+    <tr>
+      <td><b>Attempt</b></td>
+      <td>一次真实执行</td>
+      <td>谁跑的、什么时候、结果。并行/重试产生多条；串行阶段与 NodeExecution 1:1</td>
+    </tr>
+    <tr>
+      <td><b>Node</b>（模板里的）</td>
+      <td>这一步怎么干</td>
+      <td><code>kind</code>：<b>agent</b>｜<b>action</b>｜<b>human</b> · <code>scope</code>：run｜unit · <code>splits?</code>（会拆出子工件）</td>
+    </tr>
+  </table>
+  <div class="note">
+    节点<b>没有</b> plan / exec / hold / join / condition 这些类型：<br />
+    · <code>plan</code> 是 <b>agent + splits</b>（职责叫 plan，类型仍是 agent）·
+    <code>review</code> 是普通 agent ·
+    <code>accept</code> 是 <b>human</b>（等人在 waiting）· <code>agg</code> 是 agent（run 级，所有工件完成后自然启动）
+  </div>
+
+  <h2>② WorkflowRun 状态机</h2>
+  <div class="card">
+    <pre class="mermaid">
+stateDiagram-v2
+    direction LR
+    state "open · 还有下文" as O {
+        [*] --> running
+        running --> pausing: 人暂停（等本轮）
+        pausing --> paused
+        running --> paused: 人暂停（立即）
+        paused --> running: 人继续
+        running --> blocked: 系统卡住
+        blocked --> running: 人继续
+    }
+    state "closed · 不回头" as C {
+        completed
+        cancelled
+    }
+    O --> C: 所有工件完成 + human 验收通过
+    O --> C: 人取消（任意 open 状态）
+    C --> [*]
+    </pre>
+    <div class="note">没有 <code>awaiting</code>：验收是一个 <b>human 节点在 waiting</b>，run 此刻仍是 running。</div>
+  </div>
+
+  <h2>③ 执行状态机（NodeExecution + Attempts）</h2>
+  <div class="card">
+    <pre class="mermaid">
+stateDiagram-v2
+    direction LR
+    [*] --> queued
+    queued --> running: 调度派活
+    running --> waiting: human 节点（等人）
+    waiting --> running: 人提交后收尾
+    running --> completed: 跑完（带 verdict）
+    running --> failed: 执行出错
+    failed --> queued: 人重试
+    completed --> [*]
+    note right of waiting
+        并行时 NodeExecution 仍是 1 个，
+        由多条 Attempt（botA / botB / 管线1…）
+        聚合出状态：任一 running → running
+    end note
+    </pre>
+  </div>
+
+  <h2>④ 看板演示：unit-split 跑「三个文档各写一段摘要」</h2>
+  <div class="sub">列 = 节点 + 一个<b>虚拟 Done 栏</b>（不是节点，只收 completed 的叶子工件）。点「下一步」看它怎么流。</div>
+
+  <div class="board-card">
+    <div class="board-head">
+      <span class="cmd">/workflow/unit-split 给这三个文档各写一段摘要</span>
+      <div class="btns">
+        <button id="prev">上一步</button>
+        <button id="next" class="primary">下一步</button>
+        <button id="play">播放</button>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="runbar">
+        <span>run</span><span id="runBadge" class="badge open">running</span>
+        <span id="runNote" class="sub"></span>
+        <span id="stepLabel" class="sub" style="margin-left:auto"></span>
+      </div>
+      <div class="board" id="board"></div>
+      <div class="log" id="log"></div>
+      <div class="legend">
+        <span><i style="background:var(--item)"></i>排队</span>
+        <span><i style="background:var(--run)"></i>执行中</span>
+        <span><i style="background:var(--warn)"></i>卡住 / 等人</span>
+        <span><i style="background:var(--done)"></i>完成（Done 栏）</span>
+        <span><i style="background:var(--bad)"></i>取消</span>
+      </div>
+    </div>
+  </div>
+
+  <h2>⑤ 特殊场景</h2>
+  <table>
+    <tr><th style="width:150px">场景</th><th style="width:220px">run</th><th>工件 / 执行</th></tr>
+    <tr><td>人暂停（等本轮）</td><td><code>pausing</code> → <code>paused</code></td><td>当前执行跑完那一步 → 工件回 queued（等恢复）</td></tr>
+    <tr><td>人暂停（立即）</td><td><code>paused</code></td><td>当前执行 → failed（被中断）；副作用不退</td></tr>
+    <tr><td>执行挂了</td><td><code>blocked</code></td><td>工件 failed（界面：卡住）；人重试 → queued</td></tr>
+    <tr><td>打回超上限</td><td><code>blocked</code></td><td>工件停在 review，verdict=reject；可改判 / 继续 / 取消</td></tr>
+    <tr><td>验收等人</td><td><code>running</code></td><td>全部工件在 Done 栏；accept（human）在执行记录里 waiting</td></tr>
+    <tr><td>验收打回</td><td><code>running</code></td><td>指定工件从 Done 栏退回 dev（Done 不是终点，能退出来）</td></tr>
+    <tr><td>人取消</td><td><code>cancelled</code>（closed）</td><td>未完成的工件 → cancelled；已完成的保留</td></tr>
+  </table>
+
+  <div class="note" style="margin-top:20px">讨论材料（草稿）。定稿后以代码与 <code>diy2 facts</code> 为准。</div>
+</div>
+
+<script>
+const COLS = [
+  { id: 'plan', label: 'plan', kind: 'agent · run · splits' },
+  { id: 'dev', label: 'dev', kind: 'agent · unit' },
+  { id: 'review', label: 'review', kind: 'agent · unit' },
+  { id: 'agg', label: 'agg', kind: 'agent · run' },
+  { id: 'accept', label: 'accept', kind: 'human · run', },
+  { id: 'done', label: 'Done', kind: '虚拟栏 · 不是节点', virtual: true },
+];
+
+// 每帧：run 状态 + 每个工件 / 节点的卡片
+const frames = [
+  {
+    run: ['running', 'start：根工件 w1 在 plan 拆'],
+    cards: [{ col: 'plan', id: 'w1', st: 'running', text: '拆分中' }],
+    log: '<b>start</b>：w1 一开始就有位置（plan）——没有「待办」这个空档',
+  },
+  {
+    run: ['running', 'plan 拆出 4 个子工件'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 4 子项' },
+      { col: 'dev', id: 'w1.1', st: 'running', text: '开发中' },
+      { col: 'dev', id: 'w1.2', st: 'queued', text: '排队 2' },
+      { col: 'dev', id: 'w1.3', st: 'queued', text: '排队 3' },
+      { col: 'dev', id: 'w1.4', st: 'queued', text: '排队 4' },
+    ],
+    log: '<b>plan 完成</b>：w1 变容器；4 个子工件都在 dev 栏，只有 1 个拿到执行位（串行）',
+  },
+  {
+    run: ['running', 'w1.1 dev 通过 → 进 review'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 4 子项' },
+      { col: 'review', id: 'w1.1', st: 'running', text: '评审中' },
+      { col: 'dev', id: 'w1.2', st: 'queued', text: '排队 1' },
+      { col: 'dev', id: 'w1.3', st: 'queued', text: '排队 2' },
+      { col: 'dev', id: 'w1.4', st: 'queued', text: '排队 3' },
+    ],
+    log: '<b>工件换列</b>：w1.1 从 dev 走到 review —— 工件没有自己的「开发完成」，只有位置',
+  },
+  {
+    run: ['running', 'w1.1 完成 → Done 栏；w1.2 开发'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 1/4 完成' },
+      { col: 'dev', id: 'w1.2', st: 'running', text: '开发中' },
+      { col: 'dev', id: 'w1.3', st: 'queued', text: '排队 1' },
+      { col: 'dev', id: 'w1.4', st: 'queued', text: '排队 2' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+    ],
+    log: '<b>Done 是投影</b>：w1.1 全部节点通过 → <code>currentNodeId=null, completed</code> → UI 放进 Done 栏。它不参与调度',
+  },
+  {
+    run: ['running', 'w1.2 review 打回 → 回 dev（第 2 次）'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 1/4 完成' },
+      { col: 'dev', id: 'w1.2', st: 'running', text: '第 2 次' },
+      { col: 'dev', id: 'w1.3', st: 'queued', text: '排队 1' },
+      { col: 'dev', id: 'w1.4', st: 'queued', text: '排队 2' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+    ],
+    log: '<b>reject 是控制流</b>：review 那条执行仍是 completed(verdict=reject)，工件被挪回 dev 再来一次',
+  },
+  {
+    run: ['blocked', '打回 3 次超上限 → 等人裁决'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 1/4 完成' },
+      { col: 'review', id: 'w1.2', st: 'blocked', text: '卡住（打回 3 次）' },
+      { col: 'dev', id: 'w1.3', st: 'queued', text: '排队 1' },
+      { col: 'dev', id: 'w1.4', st: 'queued', text: '排队 2' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+    ],
+    log: '<b>run=blocked</b>：不是终态。人看着：继续（重置重跑）/ 改判 / 取消',
+  },
+  {
+    run: ['running', '人点继续 → w1.2 回 dev 重跑'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 1/4 完成' },
+      { col: 'dev', id: 'w1.2', st: 'running', text: '第 4 次' },
+      { col: 'dev', id: 'w1.3', st: 'queued', text: '排队 1' },
+      { col: 'dev', id: 'w1.4', st: 'queued', text: '排队 2' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+    ],
+    log: '<b>blocked → running</b>：failed 的执行记录重置成 queued，重新派给 dev',
+  },
+  {
+    run: ['running', '4 个工件全部完成 → agg 汇总'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 4/4 完成' },
+      { col: 'agg', id: 'agg', st: 'running', text: '汇总中（run 级）' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.2', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.3', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.4', st: 'completed', text: '完成' },
+    ],
+    log: '<b>agg</b> 是 agent（run 级）：所有工件完成后才启动——它不给任何一个工件干活，所以不在 Done 栏出现',
+  },
+  {
+    run: ['running', 'accept（human）开始等人验收'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 4/4 完成' },
+      { col: 'accept', id: 'accept', st: 'waiting', text: '等你验收（waiting）' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.2', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.3', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.4', st: 'completed', text: '完成' },
+    ],
+    log: '<b>run 仍是 running</b>：accept 在 waiting，等人。工件都在 Done 栏，但 Done ≠ 结束',
+  },
+  {
+    run: ['completed', '人点「验收通过」'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 4/4 完成' },
+      { col: 'accept', id: 'accept', st: 'completed', text: '通过' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.2', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.3', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.4', st: 'completed', text: '完成' },
+    ],
+    log: '<b>closed(completed)</b>：accept completed(verdict=pass) → 所有工件完成 → run 关闭',
+  },
+  {
+    run: ['cancelled', '（另一条路）验收时点取消'],
+    cards: [
+      { col: 'plan', id: 'w1', st: 'container', text: '容器 · 4/4 完成' },
+      { col: 'accept', id: 'accept', st: 'cancelled', text: '取消' },
+      { col: 'done', id: 'w1.1', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.2', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.3', st: 'completed', text: '完成' },
+      { col: 'done', id: 'w1.4', st: 'completed', text: '完成' },
+    ],
+    log: '<b>closed(cancelled)</b>：人放弃 → run 关闭；已完成的工件保留（它们真的做完了）',
+  },
+];
+
+let at = 0;
+const el = (id) => document.getElementById(id);
+const badgeClass = (s) => (s === 'completed' ? 'closed' : s === 'cancelled' ? 'cancel' : s === 'blocked' ? 'blocked' : 'open');
+
+function render() {
+  const f = frames[at];
+  el('stepLabel').textContent = `${at + 1} / ${frames.length}`;
+  const badge = el('runBadge');
+  badge.textContent = f.run[0];
+  badge.className = 'badge ' + badgeClass(f.run[0]);
+  el('runNote').textContent = f.run[1];
+
+  el('board').innerHTML = COLS.map((c) => {
+    const cards = f.cards.filter((card) => card.col === c.id);
+    const body = cards
+      .map(
+        (card) => `<div class="chip ${card.st}">
+          <span class="id">${card.id}</span>
+          <span class="st">${card.text}</span>
+        </div>`,
+      )
+      .join('');
+    return `<div class="col ${c.virtual ? 'virtual' : ''}">
+      <h4>${c.label}${c.virtual ? '' : `<small>${c.kind}</small>`}</h4>
+      ${body}
+    </div>`;
+  }).join('');
+
+  el('log').innerHTML = f.log;
+  el('prev').disabled = at === 0;
+  el('next').disabled = at === frames.length - 1;
+}
+
+el('next').onclick = () => { if (at < frames.length - 1) { at += 1; render(); } };
+el('prev').onclick = () => { if (at > 0) { at -= 1; render(); } };
+let timer = null;
+el('play').onclick = () => {
+  if (timer !== null) { clearInterval(timer); timer = null; el('play').textContent = '播放'; return; }
+  at = 0; render(); el('play').textContent = '暂停播放';
+  timer = setInterval(() => {
+    if (at >= frames.length - 1) { clearInterval(timer); timer = null; el('play').textContent = '播放'; return; }
+    at += 1; render();
+  }, 1500);
+};
+render();
+</script>
+</body>
+</html>

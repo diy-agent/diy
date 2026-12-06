@@ -55,6 +55,16 @@ if (options.exit !== null) process.exit(options.exit);
 
 const config = await resolveConfig({
     moduleDir: import.meta.dirname,
+    /*
+     * 用户敲命令时所在的目录（`sha.sh` 在 `cd` 到脚本目录之前把它存进环境变量）。
+     *
+     * 为什么不能直接用 `process.cwd()`：`sha.sh` 开篇就 `cd "$SCRIPT_DIR"`，
+     * 于是进程的 cwd 是 `apps/diy2` —— 拿它当 bot 的工作目录，bot 就在
+     * 源码子目录里干活（错得很隐蔽，所以留这段注释）。
+     */
+    ...(process.env.LAUNCH_DIR === undefined || process.env.LAUNCH_DIR === ''
+        ? {}
+        : { launchDir: process.env.LAUNCH_DIR }),
     mode: options.input.mode,
     overrides: toOverrides(options.input),
 });
@@ -135,8 +145,9 @@ const migrator = migration.pending
           }),
           onDone: async () => {
               app = await buildApp();
-              const started = app;
-              resumeIfEnabled(config, () => started.resume());
+              const restarted = app;
+              resumeIfEnabled(config, () => restarted.resume());
+              restarted?.startWatchdog();
           },
       })
     : null;
@@ -207,6 +218,9 @@ const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
 resumeIfEnabled(config, started === null ? undefined : () => started.resume());
+// 看门狗**不随 --resume 关**（见 app.ts 的 startFlowWatchdog 头注）：
+// 它只收口「已经没有执行主体」的执行，不推进任何东西，关掉只会让界面一直显示「在跑」。
+started?.startWatchdog();
 
 // ── 服务端代码变更 → 请看护循环重启 ──────────────────────────────
 // vite 的 HMR 只管浏览器侧模块图；`server/**` 与 `pkgs.ts/**`（工作区包源码）在服务端的

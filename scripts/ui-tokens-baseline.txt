@@ -46,6 +46,8 @@ apps/diy2/src/workbench/BotProfilesView.tsx 10
 apps/diy2/src/workbench/DefaultModelCard.tsx 4
 apps/diy2/src/workbench/MigrationScreen.tsx 1
 apps/diy2/src/workbench/ModelConfigView.tsx 37
+apps/diy2/src/workbench/TaskWorkflows.tsx 4
+apps/diy2/src/workbench/WorkflowPage.tsx 23
 pkgs.ts/ui/entity-chat/src/App.tsx 3
 pkgs.ts/ui/entity-chat/src/components/ActiveGlyphs.tsx 2
 pkgs.ts/ui/entity-chat/src/components/ArtifactRow.tsx 6
@@ -59,7 +61,6 @@ pkgs.ts/ui/entity-chat/src/components/EffortButtons.tsx 1
 pkgs.ts/ui/entity-chat/src/components/ErrorCard.tsx 2
 pkgs.ts/ui/entity-chat/src/components/JobsChip.tsx 6
 pkgs.ts/ui/entity-chat/src/components/ListRow.tsx 3
-pkgs.ts/ui/entity-chat/src/components/Markdown.tsx 3
 pkgs.ts/ui/entity-chat/src/components/MessageAttachments.tsx 1
 pkgs.ts/ui/entity-chat/src/components/ModelSelectPanel.tsx 17
 pkgs.ts/ui/entity-chat/src/components/RoomRow.tsx 2
@@ -73,4 +74,5 @@ pkgs.ts/ui/entity-chat/src/components/unitStatus.ts 1
 pkgs.ts/ui/entity-chat/src/nav/history.tsx 1
 pkgs.ts/ui/entity-chat/src/nav/orphans.tsx 1
 pkgs.ts/ui/entity-chat/src/nav/projects.tsx 1
-pkgs.ts/ui/entity-chat/src/surfaces/shadcn/Surface.tsx 1
+pkgs.ts/ui/entity-chat/src/store.tsx 1
+pkgs.ts/ui/entity-chat/src/surfaces/shadcn/Surface.tsx 3

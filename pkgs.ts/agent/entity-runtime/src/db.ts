@@ -9,6 +9,16 @@
 //
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
+import {
+    parseAcceptance,
+    parseHistory,
+    parseStages,
+    type FlowRun,
+    type FlowStage,
+    type FlowSpec,
+    type FlowSpecInput,
+    type FlowStepRun,
+} from './flow';
 import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
@@ -61,6 +71,7 @@ import type {
     MessageKind,
     Room,
     RoomMember,
+    RoomStatus,
 } from './types';
 
 /**
@@ -95,6 +106,13 @@ export interface TurnSettlementRow {
     endedAt: number;
     /** 本轮实测用量（缺省 = 没拿到） */
     usage?: TokenUsage;
+    /**
+     * 本轮**实际生效**的模型键（例 `gh@commandcode/meta/muse-spark-1.3-contributor`）。
+     *
+     * 与 `pricing` 分开存：`pricing` 要求「有 usage + 模型有价目」，报错 / 被中断
+     * 的轮次两样都没有 —— 那些轮次正是最需要看「用的什么模型」的。
+     */
+    modelKey?: string;
     /** 本轮花费（USD；缺省 = 模型无价目 / 没报用量，不写 0） */
     cost?: number;
     /**
@@ -356,6 +374,8 @@ export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
 export interface BotRow {
     readonly id: string;
     readonly profileId: string;
+    /** 实例级模型覆盖（2026-12-04）；空 = 继承出生模板 */
+    readonly modelKey?: string;
     /** task / project / global */
     readonly domainType: string;
     /** global 没有领域 id */
@@ -377,12 +397,18 @@ export interface Store {
      */
     listBots(): BotRow[];
     /**
+     * 写某个 bot 实例的模型覆盖（2026-12-04）：`null` = 清掉覆盖、回到继承出生模板。
+     * 只改这一行；调用方负责让它生效（重建房间 actor，session 才会用新模型）。
+     */
+    setBotModel(botId: string, modelKey: string | null): void;
+    /**
      * 保证某个领域对象有自己的 bot：有就返回它，没有就按该类型模板建一个。
      *
      * 建房时调它 —— 否则新任务的成员只能退回「按类型取模板」的旧口径，
      * 于是同一台机器上老房间用实例 id、新房间用 profile id，两种语义并存。
      */
-    ensureBot(domainType: string, domainId: string): string | undefined;
+    /** 建/取一个 bot。给 `profileId` 就按它建（工作流阶段 bot 靠这个各用各的名字） */
+    ensureBot(domainType: string, domainId: string, profileId?: string): string | undefined;
 
     // ── 类型默认配置（bot_profile_defaults，2026-11-26）────────────────────
     /** 全部类型默认配置 */
@@ -455,6 +481,9 @@ export interface Store {
      */
     saveRoom(room: Room): void;
     listRooms(): Room[];
+    /** 房间的生命周期状态；没有行 = active（老库 / 普通房间） */
+    roomStatusOf(roomId: string): RoomStatus;
+    setRoomStatus(roomId: string, status: RoomStatus): void;
     /**
      * 删除容器及其**全部从属数据**（消息 / 公共日志 / 成员 / 会话快照 / 投递 / 域行）。
      * 只删一个 id：项目下任务的级联由调用方（server）决定，库里不懂项目/任务。
@@ -470,6 +499,38 @@ export interface Store {
      * 「整个任务共用的东西」（任务文档、扫尾脚本），看哪条需求时都该在。
      */
     listArtifacts(roomId: string, unitId?: string): Artifact[];
+    // ── 新版工作流（flow_runs / flow_step_runs，2026-12-04）──
+    flowRunOf(id: string): FlowRun | undefined;
+    flowRunByRoom(roomId: string): FlowRun | undefined;
+    /**
+     * 某个容器（任务或项目）名下的 run —— 按**归属**查。
+     *
+     * 取代了原先的 `listFlowRuns(taskId)`（按 `task_id` 那张历史字段查）：
+     * 那个字段已于 2026-12-06 删除（u149），归属只走 `owner_type/owner_id`。
+     */
+    listFlowRunsOfOwner(ownerType: 'task' | 'project', ownerId: string): FlowRun[];
+    // ── 可编辑的流程定义（spec，2026-12-06 u150/u151）──
+    //
+    // spec ≠ run.stages：前者可改（改它不影响在跑的 run），后者是启动快照。
+    // 读的时候 **先查库、查不到回落内置常量** —— 出厂就有 dev-review 可用，
+    // 改过之后以库里的为准。
+    listFlowSpecs(): FlowSpec[];
+    flowSpecOf(id: string): FlowSpec | undefined;
+    /** 保存（新建或更新，version 自增）；调用方负责先 `validateStages` */
+    saveFlowSpec(input: FlowSpecInput, options?: { builtin?: boolean }): FlowSpec;
+    /** 删掉非内置的 spec；内置返回 false（内置可改不可删） */
+    dropFlowSpec(id: string): boolean;
+    /**
+     * 还活着的 run（`running`）。
+     *
+     * 只给「重启后把活跃 run 挂回来」用（`FlowHost.recoverActive`）：常驻 actor 的
+     * 加载入口要知道启动时有哪些东西本来在跑。`pending` 不算 —— 那些在等人或等动作，
+     * 没有 bot 在干活，拉起来只会白烧一轮。
+     */
+    listActiveFlowRuns(): FlowRun[];
+    saveFlowRun(input: FlowRun): void;
+    listFlowStepRuns(runId: string): FlowStepRun[];
+    saveFlowStepRun(input: FlowStepRun): void;
     /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
     setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void;
     /**
@@ -1113,6 +1174,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             started_at INTEGER,
             ended_at INTEGER NOT NULL,
             usage TEXT,
+            -- 实际生效的模型（与有没有 usage 无关；老库由迁移 054 补列）
+            model_key TEXT,
             cost REAL,
             pricing TEXT,
             tool_calls INTEGER,
@@ -1211,6 +1274,34 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             UNIQUE (entity_id, url)
         );
         CREATE INDEX IF NOT EXISTS artifacts_unit ON artifacts(entity_id, unit_id);
+        -- 工作流（2026-12-01）：定义是共享模板（steps = 每步 { id, instruction }，id 即 bot 名），
+        -- 实例绑一个目标 + 模板快照 + 每步的 bot（步骤即 bot ⇒ 删/重建同名步骤不能把历史指向错人）。
+        -- 建表语句与 migration 038 保持一致；新库走这里，老库走 038。
+        CREATE TABLE IF NOT EXISTS workflow_templates (
+            id         TEXT PRIMARY KEY,
+            name       TEXT NOT NULL,
+            steps      TEXT NOT NULL,
+            builtin    INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS workflow_runs (
+            id                TEXT PRIMARY KEY,
+            task_id           TEXT NOT NULL,
+            title             TEXT NOT NULL DEFAULT '',
+            brief             TEXT,
+            goal_id           TEXT NOT NULL,
+            template_id       TEXT NOT NULL,
+            template_snapshot TEXT NOT NULL,
+            step_bots         TEXT NOT NULL,
+            cursor            TEXT,
+            round             INTEGER NOT NULL DEFAULT 0,
+            status            TEXT NOT NULL DEFAULT 'running',
+            room_id           TEXT,
+            started_at        INTEGER NOT NULL,
+            updated_at        INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS workflow_runs_goal ON workflow_runs(goal_id, status);
+        CREATE INDEX IF NOT EXISTS workflow_runs_task ON workflow_runs(task_id, started_at DESC);
         CREATE TABLE IF NOT EXISTS room_members (
             entity_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
@@ -1245,6 +1336,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         CREATE TABLE IF NOT EXISTS room_read (
             entity_id TEXT PRIMARY KEY,
             last_read_seq INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        -- 房间的生命周期（2026-12-03）：active（缺省，没有行）/ paused / stopped。
+        -- 暂停、停止是**房间自己**的能力：重启续跑时 room 按它决定要不要重投，
+        -- 工作流只是把房间设成 paused —— 通用层不认识工作流。
+        CREATE TABLE IF NOT EXISTS room_status (
+            entity_id TEXT PRIMARY KEY,
+            status TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
         -- 实体关系：core kind（related / blocks / duplicate）或插件 kind（<plugin_id>/<kind>）
@@ -1283,16 +1382,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         if (exists.n === 0) return [];
         const rows = db
             .prepare(
-                'SELECT id, profile_id, domain_type, domain_id, created_at FROM bots ORDER BY domain_type ASC, id ASC',
+                'SELECT id, profile_id, domain_type, domain_id, model_key, created_at FROM bots ORDER BY domain_type ASC, id ASC',
             )
             .all() as Record<string, unknown>[];
         return rows.map((row) => {
             const domainId = row['domain_id'];
+            const modelKey = row['model_key'];
             return {
                 id: String(row['id']),
                 profileId: String(row['profile_id']),
                 domainType: String(row['domain_type']),
                 ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
+                ...(typeof modelKey === 'string' && modelKey.trim() !== '' ? { modelKey } : {}),
                 createdAt: Number(row['created_at']),
             };
         });
@@ -2004,6 +2105,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // 会话存储迁移（024）在 applyMigrations 里跑：文件 IO 由本 runtime 提供。
     // 这里**不再**隐式迁移 —— 迁移页负责备份 / 校验 / 失败回滚，启动路径不再偷跑。
 
+    // 旧工作流模板表已删（迁移 051）：新版 flow 用内置阶段模板（`server/flow.ts` 的 BUILTIN_FLOWS）
+
     return {
         db,
         listBotProfiles(): BotProfile[] {
@@ -2012,7 +2115,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .all() as Record<string, unknown>[];
             return rows.map(toRole);
         },
-        ensureBot(domainType: string, domainId: string): string | undefined {
+        ensureBot(domainType: string, domainId: string, profileId?: string): string | undefined {
             const exists = db
                 .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
                 .get() as { n: number };
@@ -2021,10 +2124,16 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? LIMIT 1')
                 .get(domainType, domainId) as { id: string } | undefined;
             if (found !== undefined) return found.id;
-            // 2026-11-30 删了 primary_flag：同类型取建得最早的那个当模板
-            const template = db
-                .prepare('SELECT id FROM bot_profiles WHERE type = ? ORDER BY created_at ASC, rowid ASC LIMIT 1')
-                .get(domainType) as { id: string } | undefined;
+            // 给了 profileId 就用它（阶段 bot：每个节点一个 profile，名字 = 节点名）；
+            // 否则同类型取建得最早的那个当模板（2026-11-30 删了 primary_flag）
+            const template =
+                profileId === undefined
+                    ? (db
+                          .prepare('SELECT id FROM bot_profiles WHERE type = ? ORDER BY created_at ASC, rowid ASC LIMIT 1')
+                          .get(domainType) as { id: string } | undefined)
+                    : (db.prepare('SELECT id FROM bot_profiles WHERE id = ?').get(profileId) as
+                          | { id: string }
+                          | undefined);
             if (template === undefined) return undefined;
             const botId = `bot-${domainId}`;
             db.prepare(
@@ -2034,6 +2143,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         listBots(): BotRow[] {
             return readBots();
+        },
+        setBotModel(botId: string, modelKey: string | null): void {
+            db.prepare('UPDATE bots SET model_key = ? WHERE id = ?').run(
+                modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
+                botId,
+            );
         },
         upsertBotProfile(role: BotProfile): void {
             db.exec('BEGIN IMMEDIATE');
@@ -2110,6 +2225,149 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         listArtifacts(roomId: string, unitId?: string): Artifact[] {
             return listArtifactsFromDb(db, { entityId: roomId, ...(unitId === undefined ? {} : { unitId }) });
+        },
+        flowRunOf(id) {
+            const row = db.prepare('SELECT * FROM flow_runs WHERE id = ?').get(id) as
+                | Record<string, unknown>
+                | undefined;
+            return row === undefined ? undefined : flowRunOfRow(row);
+        },
+        flowRunByRoom(roomId) {
+            const row = db.prepare('SELECT * FROM flow_runs WHERE room_id = ?').get(roomId) as
+                | Record<string, unknown>
+                | undefined;
+            return row === undefined ? undefined : flowRunOfRow(row);
+        },
+        listActiveFlowRuns() {
+            const rows = db
+                .prepare("SELECT * FROM flow_runs WHERE status = 'running' ORDER BY updated_at DESC")
+                .all() as Record<string, unknown>[];
+            return rows.map(flowRunOfRow);
+        },
+        listFlowRunsOfOwner(ownerType, ownerId) {
+            /*
+             * 按**归属**查（2026-12-05）：项目页也要有工作流列表，不能只按 task_id。
+             *
+             * 为什么带着 `owner_type='task' AND owner_id = ?` 这一支：2026-12-05 之前
+             * `flow.start` 不传 owner 时无条件当成 task，于是**项目发起的 run 存成了
+             * owner_type='task' + 项目 id**。那批历史数据不修就得靠这条兼容读出来
+             * ——否则用户「以前跑的那条」永远在界面上看不到（他正是这么报的）。
+             * 新写入已经按真实实体类型推导（`flow.ts` 的 `ownerTypeOf`），不再产生新的脏行。
+             */
+            const rows = db
+                .prepare(
+                    'SELECT * FROM flow_runs WHERE owner_id = ? AND (owner_type = ? OR owner_type = \'task\') ORDER BY updated_at DESC',
+                )
+                .all(ownerId, ownerType) as Record<string, unknown>[];
+            return rows.map(flowRunOfRow);
+        },
+        listFlowSpecs() {
+            const rows = db
+                .prepare('SELECT * FROM flow_specs ORDER BY builtin DESC, id ASC')
+                .all() as Record<string, unknown>[];
+            return rows.map(flowSpecOfRow);
+        },
+        flowSpecOf(id) {
+            const row = db.prepare('SELECT * FROM flow_specs WHERE id = ?').get(id) as
+                | Record<string, unknown>
+                | undefined;
+            return row === undefined ? undefined : flowSpecOfRow(row);
+        },
+        saveFlowSpec(input, options) {
+            const now = Date.now();
+            const before = this.flowSpecOf(input.id);
+            const builtin = options?.builtin ?? before?.builtin ?? false;
+            if (before === undefined) {
+                db.prepare(
+                    `INSERT INTO flow_specs (id, name, stages, builtin, version, created_at, updated_at)
+                     VALUES (?,?,?,?,1,?,?)`,
+                ).run(input.id, input.name, JSON.stringify(input.stages), builtin ? 1 : 0, now, now);
+            } else {
+                // version 自增：推送时用它比对「对方是不是已经最新」（u152）
+                db.prepare('UPDATE flow_specs SET name=?, stages=?, version=version+1, updated_at=? WHERE id=?').run(
+                    input.name,
+                    JSON.stringify(input.stages),
+                    now,
+                    input.id,
+                );
+            }
+            const saved = this.flowSpecOf(input.id);
+            if (saved === undefined) throw new Error(`spec ${input.id} 保存后读不回来`);
+            return saved;
+        },
+        dropFlowSpec(id) {
+            const existing = this.flowSpecOf(id);
+            if (existing === undefined) return false;
+            if (existing.builtin) return false; // 内置的能改不能删
+            db.prepare('DELETE FROM flow_specs WHERE id = ?').run(id);
+            return true;
+        },
+        saveFlowRun(run) {
+            db.prepare(
+                `INSERT INTO flow_runs
+                   -- 列名仍叫 template_id：改列名要新开一条迁移，而「名字只给人看」
+                   -- 的价值不值得再动一次表结构。语义以 FlowRun.specId 为准。
+                   (id, owner_type, owner_id, title, template_id, spec_version, stages, current_stage, status, reason, gear,
+                    doc, acceptance, history, room_id, bots, round, created_at, updated_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 -- ★ 这份 SET 列表是**手写的第二份字段表**：上面 INSERT 的列 +（除 id/created_at 外）
+                 -- 这里都得出现，否则「改了字段但重存后没变」—— 加 spec_version 时就是这么漏的：
+                 -- 推送改了内存里的 run、写库时 SET 里没有它，库里永远停在旧版本。
+                 -- 漏 template_id 同样致命（推送换了 spec 但库里还是旧的）。
+                 ON CONFLICT(id) DO UPDATE SET
+                   title=excluded.title, template_id=excluded.template_id,
+                   spec_version=excluded.spec_version,
+                   stages=excluded.stages, current_stage=excluded.current_stage,
+                   status=excluded.status, reason=excluded.reason, gear=excluded.gear,
+                   doc=excluded.doc, acceptance=excluded.acceptance,
+                   history=excluded.history, room_id=excluded.room_id, bots=excluded.bots,
+                   round=excluded.round, updated_at=excluded.updated_at`,
+            ).run(
+                run.id,
+                run.ownerType,
+                run.ownerId,
+                run.title,
+                run.specId,
+                run.specVersion,
+                JSON.stringify(run.stages),
+                run.currentStage,
+                run.status,
+                run.reason,
+                run.gear,
+                run.doc,
+                JSON.stringify(run.acceptance),
+                JSON.stringify(run.history),
+                run.roomId,
+                JSON.stringify(run.bots),
+                run.round,
+                run.createdAt,
+                run.updatedAt,
+            );
+        },
+        listFlowStepRuns(runId) {
+            const rows = db
+                .prepare('SELECT * FROM flow_step_runs WHERE run_id = ? ORDER BY created_at ASC')
+                .all(runId) as Record<string, unknown>[];
+            return rows.map(flowStepRunOfRow);
+        },
+        saveFlowStepRun(input) {
+            db.prepare(
+                `INSERT INTO flow_step_runs (id, run_id, stage, status, output, input, created_at, updated_at, finished_at)
+                 VALUES (?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT(id) DO UPDATE SET
+                   status=excluded.status, output=excluded.output, input=excluded.input,
+                   updated_at=excluded.updated_at, finished_at=excluded.finished_at`,
+            ).run(
+                input.id,
+                input.runId,
+                input.stage,
+                input.status,
+                input.output === undefined ? null : JSON.stringify(input.output),
+                input.input,
+                input.createdAt,
+                input.updatedAt,
+                input.finishedAt,
+            );
         },
         attachArtifact(roomId, input) {
             return attachArtifactInDb(db, {
@@ -2417,6 +2675,19 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             });
             return { out: outRows.map(toLink), in: inRows.map(toLink) };
         },
+        roomStatusOf(roomId: string): RoomStatus {
+            const row = db.prepare('SELECT status FROM room_status WHERE entity_id = ?').get(roomId) as
+                | { status?: string }
+                | undefined;
+            const value = row?.status;
+            return value === 'paused' || value === 'stopped' ? value : 'active';
+        },
+        setRoomStatus(roomId: string, status: RoomStatus): void {
+            db.prepare(
+                'INSERT INTO room_status (entity_id, status, updated_at) VALUES (?, ?, ?) ' +
+                    'ON CONFLICT(entity_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at',
+            ).run(roomId, status, Date.now());
+        },
         saveRoom(room: Room): void {
             if (room.type === 'project') {
                 writeProject(roomToProject(room));
@@ -2424,6 +2695,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             }
             if (room.type === 'task') {
                 writeTask(roomToTask(room));
+                return;
+            }
+            if (room.type === 'workflow') {
+                // 工作流 room：只建身份行，不落 tasks / projects 两张域表 ——
+                // 它的真源是 `workflow_runs`（标题 / 步骤 / 游标都在那里），这里只保证
+                // entities 有它（成员与消息都挂 entity_id 上），`listRooms` 再从 runs 读回来。
+                transaction(() => writeEntity(room.id, 'workflow', Date.now()));
                 return;
             }
             throw new Error(
@@ -2452,6 +2730,29 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                         members[task.id] ?? [],
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
+                });
+            }
+            // 新版工作流 room（2026-12-04）：真源是 `flow_runs`。
+            // 旧表已删（迁移 051），旧 run 不再回到侧栏 —— 用户明确不要兼容。
+            const flows = db
+                .prepare('SELECT * FROM flow_runs WHERE room_id IS NOT NULL ORDER BY created_at ASC')
+                .all() as Array<Record<string, unknown>>;
+            for (const row of flows) {
+                const roomId = String(row['room_id']);
+                out.push({
+                    createdAt: Number(row['created_at']),
+                    room: {
+                        id: roomId,
+                        type: 'workflow',
+                        data: {
+                            title: String(row['title'] ?? ''),
+                            taskId: String(row['task_id']),
+                            runId: String(row['id']),
+                            flow: true,
+                            currentStage: row['current_stage'] === null ? null : String(row['current_stage']),
+                        },
+                        members: members[roomId] ?? [],
+                    },
                 });
             }
             return out.sort((a, b) => a.createdAt - b.createdAt).map((entry) => entry.room);
@@ -2579,11 +2880,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveSettlement(roomId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
+                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
-                    'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, reason=excluded.reason',
+                    'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, reason=excluded.reason, ' +
+                    // 被收尾两次时，后一次没带 modelKey（老调用方）不能把已知值抹掉
+                    'model_key=COALESCE(excluded.model_key, turn_settlements.model_key)',
             ).run(
                 roomId,
                 fact.turnId,
@@ -2596,12 +2899,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 fact.pricing === undefined ? null : JSON.stringify(fact.pricing),
                 fact.toolCalls ?? null,
                 fact.reason === undefined ? null : JSON.stringify(fact.reason),
+                fact.modelKey ?? null,
             );
         },
         turnSettlements(roomId: string): TurnSettlementRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
                 )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
@@ -2611,6 +2915,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ...(row['started_at'] === null ? {} : { startedAt: Number(row['started_at']) }),
                 endedAt: Number(row['ended_at']),
                 ...(row['usage'] === null ? {} : { usage: JSON.parse(String(row['usage'])) as TokenUsage }),
+                ...(row['model_key'] === null ? {} : { modelKey: String(row['model_key']) }),
                 ...(row['cost'] === null ? {} : { cost: Number(row['cost']) }),
                 ...(row['pricing'] === null ? {} : { pricing: JSON.parse(String(row['pricing'])) as unknown }),
                 ...(row['tool_calls'] === null ? {} : { toolCalls: Number(row['tool_calls']) }),
@@ -2925,4 +3230,85 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             return Number(result.changes);
         },
     };
+}
+
+// ── flow_runs 行映射（2026-12-04）────────────────────────
+
+function flowRunOfRow(row: Record<string, unknown>): FlowRun {
+    const roomId = row['room_id'];
+    const currentStage = row['current_stage'];
+    let bots: Record<string, string> = {};
+    try {
+        const parsed = JSON.parse(String(row['bots'] ?? '{}')) as unknown;
+        if (typeof parsed === 'object' && parsed !== null) bots = parsed as Record<string, string>;
+    } catch {
+        bots = {};
+    }
+    return {
+        id: String(row['id']),
+        title: String(row['title']),
+        specId: String(row['template_id']),
+        // 0 = 版本未知（迁移 057 之前起的 run、或从内置模版起步还没落盘的）
+        specVersion: Number(row['spec_version'] ?? 0),
+        stages: parseStages(flowJson(row['stages'])),
+        currentStage: typeof currentStage === 'string' ? currentStage : null,
+        status: String(row['status']) as FlowRun['status'],
+        reason: typeof row['reason'] === 'string' ? (row['reason'] as FlowRun['reason']) : null,
+        ownerType: row['owner_type'] === 'project' ? 'project' : 'task',
+        ownerId: String(row['owner_id'] ?? ''),
+        gear: row['gear'] === 'manual' ? 'manual' : 'auto',
+        doc: String(row['doc'] ?? ''),
+        acceptance: parseAcceptance(flowJson(row['acceptance'])),
+        history: parseHistory(flowJson(row['history'])),
+        roomId: typeof roomId === 'string' ? roomId : null,
+        bots,
+        round: Number(row['round'] ?? 0),
+        createdAt: Number(row['created_at']),
+        updatedAt: Number(row['updated_at']),
+    };
+}
+
+/** flow_specs 一行 → FlowSpec（stages 存的是 JSON 文本） */
+function flowSpecOfRow(row: Record<string, unknown>): FlowSpec {
+    let stages: FlowStage[] = [];
+    try {
+        stages = parseStages(JSON.parse(String(row['stages'] ?? '[]')));
+    } catch {
+        stages = [];
+    }
+    return {
+        id: String(row['id']),
+        name: String(row['name'] ?? row['id']),
+        stages,
+        builtin: Number(row['builtin'] ?? 0) === 1,
+        version: Number(row['version'] ?? 1),
+        createdAt: Number(row['created_at'] ?? 0),
+        updatedAt: Number(row['updated_at'] ?? 0),
+    };
+}
+
+function flowStepRunOfRow(row: Record<string, unknown>): FlowStepRun {
+    const output = row['output'];
+    const input = row['input'];
+    const finishedAt = row['finished_at'];
+    return {
+        id: String(row['id']),
+        runId: String(row['run_id']),
+        stage: String(row['stage']),
+        status: String(row['status']) as FlowStepRun['status'],
+        output: output === null || output === undefined ? null : flowJson(output),
+        input: typeof input === 'string' ? input : null,
+        createdAt: Number(row['created_at']),
+        updatedAt: Number(row['updated_at']),
+        finishedAt: typeof finishedAt === 'number' ? finishedAt : null,
+    };
+}
+
+function flowJson(value: unknown): unknown {
+    if (typeof value !== 'string') return value;
+    try {
+        return JSON.parse(value);
+    } catch {
+        return undefined;
+    }
 }

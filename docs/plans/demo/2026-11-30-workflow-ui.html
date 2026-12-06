@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<title>工作流 UI 原型：三种形态</title>
+<style>
+/* 色彩/圆角/控件高度对齐仓根 DESIGN.md（shadcn neutral dark，oklch） */
+:root{
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --popover: oklch(0.24 0.006 285.9);
+  --primary: oklch(0.92 0.004 286.32);
+  --primary-foreground: oklch(0.21 0.006 285.885);
+  --secondary: oklch(0.274 0.006 286.033);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --sidebar: oklch(0.205 0 0);
+  --radius: 0.625rem;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif;
+  color:var(--foreground);background:var(--background);overflow:hidden;
+}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.muted{color:var(--muted-foreground)}
+.xs{font-size:12px}
+
+/* ── 外壳 ── */
+.shell{display:flex;height:100vh}
+.rail{width:212px;flex:none;background:var(--sidebar);border-right:1px solid var(--border);padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.rail .brand{font-size:12px;color:var(--muted-foreground);padding:2px 6px 10px}
+.rail .room{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:var(--radius);font-size:14px;color:var(--muted-foreground)}
+.rail .room.hot{background:var(--accent);color:var(--foreground)}
+.rail .dot{width:2px;height:14px;border-radius:2px;background:transparent}
+.rail .room.hot .dot{background:oklch(0.68 0.15 240)}
+.rail .sec{font-size:12px;color:var(--muted-foreground);padding:14px 8px 4px}
+.rail .goal{font-size:12px;padding:6px 8px;border-radius:8px;color:var(--muted-foreground);line-height:1.4}
+.rail .goal.on{background:var(--accent);color:var(--foreground)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+
+/* ── 顶栏 ── */
+.top{height:48px;flex:none;display:flex;align-items:center;gap:6px;padding:0 14px;border-bottom:1px solid var(--border)}
+.tabs{display:flex;gap:2px;background:var(--secondary);padding:2px;border-radius:var(--radius)}
+.tab{height:32px;padding:0 12px;border-radius:8px;font-size:14px;color:var(--muted-foreground)}
+.tab.on{background:var(--card);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0/.3)}
+.spacer{flex:1}
+.btn{height:32px;padding:0 12px;border-radius:var(--radius);font-size:14px;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border)}
+.btn:hover{background:var(--accent)}
+.btn.primary{background:var(--primary);color:var(--primary-foreground);border-color:transparent}
+.btn.primary:hover{opacity:.9}
+.btn.ghost{border-color:transparent;color:var(--muted-foreground)}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+
+/* ── 视图容器 ── */
+.view{flex:1;min-height:0;overflow:auto;padding:18px}
+.note{max-width:760px;margin:0 auto 14px;font-size:12px;color:var(--muted-foreground)}
+
+/* ── 对话流 ── */
+.chat{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.msg{display:flex;gap:10px}
+.msg .who{width:24px;height:24px;flex:none;border-radius:999px;background:var(--secondary);font-size:12px;display:grid;place-items:center;color:var(--muted-foreground)}
+.msg .body{min-width:0;flex:1;padding-top:1px}
+.msg.me{justify-content:flex-end}
+.msg.me .body{flex:0 1 auto;max-width:78%;background:var(--secondary);border-radius:18px;padding:8px 12px}
+.msg.me .who{display:none}
+
+/* ── 工作流卡（形态 A） ── */
+.wf{border:1px solid var(--border);border-radius:14px;background:var(--card);overflow:hidden}
+.wf-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border)}
+.wf-head .title{font-size:14px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wf-head .count{margin-left:auto;font-size:12px;color:var(--muted-foreground);font-family:ui-monospace,Menlo,monospace}
+.bar{height:4px;background:var(--foreground)/10;border-radius:999px;overflow:hidden;background:oklch(1 0 0 / 10%)}
+.bar>i{display:block;height:100%;background:oklch(0.68 0.15 240);border-radius:999px;transition:width .4s}
+.bar>i.done{background:oklch(0.72 0.16 160)}
+.progress{display:flex;align-items:center;gap:8px;padding:8px 12px 0}
+.progress .bar{flex:1}
+
+.wf-body{padding:12px}
+.kind{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:6px;border:1px solid var(--border);background:oklch(1 0 0 / 5%);font-size:12px;color:var(--muted-foreground);font-family:ui-monospace,Menlo,monospace}
+.step-title{font-size:14px;font-weight:500;display:flex;align-items:center;gap:8px}
+.step-hint{font-size:12px;color:var(--muted-foreground);margin-top:4px}
+.wf-actions{display:flex;align-items:center;gap:6px;margin-top:12px}
+.wf-actions .right{margin-left:auto;display:flex;gap:4px}
+.icon-btn{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;color:var(--muted-foreground)}
+.icon-btn:hover{background:var(--accent);color:var(--foreground)}
+
+/* 状态点 */
+.sdot{width:8px;height:8px;border-radius:999px;flex:none}
+.sdot.open{background:oklch(1 0 0 / 30%)}
+.sdot.doing{background:oklch(0.68 0.15 240);box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 20%);animation:breathe 1.6s ease-in-out infinite}
+.sdot.done{background:oklch(0.72 0.16 160)}
+.sdot.blocked{background:var(--destructive)}
+@keyframes breathe{0%,100%{box-shadow:0 0 0 3px oklch(0.68 0.15 240 / 12%)}50%{box-shadow:0 0 0 5px oklch(0.68 0.15 240 / 24%)}}
+
+/* 结论 / 日志 / 问题 / 确认 */
+.outcome{margin-top:10px;border-left:2px solid oklch(0.72 0.16 160 / 60%);padding:2px 0 2px 10px;font-size:12px;color:var(--muted-foreground)}
+.outcome.bad{border-left-color:var(--destructive)}
+.log{margin-top:10px;background:oklch(0.16 0.005 285);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted-foreground);line-height:1.6;white-space:pre-wrap}
+.q{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.q .opt{height:32px;display:flex;align-items:center;gap:8px;padding:0 10px;border:1px solid var(--border);border-radius:var(--radius);font-size:14px;text-align:left}
+.q .opt:hover{background:var(--accent);border-color:oklch(0.68 0.15 240 / 40%)}
+.typing{display:inline-flex;gap:4px;align-items:center}
+.typing i{width:5px;height:5px;border-radius:999px;background:var(--muted-foreground);animation:bounce 1s infinite}
+.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+@keyframes bounce{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+
+/* ── 形态 B：目标页 ── */
+.two{max-width:900px;margin:0 auto;display:grid;grid-template-columns:1fr 372px;gap:16px;align-items:start}
+.panel{border:1px solid var(--border);border-radius:14px;background:var(--card)}
+.panel>header{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-foreground)}
+.needs{padding:6px 8px}
+.need{display:flex;gap:8px;padding:8px;border-radius:10px}
+.need:hover{background:oklch(1 0 0 / 4%)}
+.need .t{font-size:14px}
+.need .a{font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.need .a.miss{color:oklch(0.78 0.14 80)}
+.steps{padding:8px}
+.st{position:relative;display:flex;gap:8px;padding:8px;border-radius:10px;align-items:flex-start}
+.st:hover{background:oklch(1 0 0 / 4%)}
+.st.current{background:oklch(0.68 0.15 240 / 10%);box-shadow:inset 0 0 0 1px oklch(0.68 0.15 240 / 30%)}
+.st .rail-line{position:absolute;left:15px;top:26px;bottom:-6px;width:1px;background:var(--border)}
+.st:last-child .rail-line{display:none}
+.st .txt{min-width:0;flex:1}
+.st .row{display:flex;align-items:center;gap:6px}
+.st .row .ttl{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st .menu{opacity:0;display:flex;gap:2px}
+.st:hover .menu{opacity:1}
+/* 当前步在列表行里已经显示了标题（.row），展开块里不再重复一次 */
+.st.current .step-title{display:none}
+.st .hint{font-size:12px;color:var(--muted-foreground);margin-top:2px}
+.add{width:100%;height:32px;border:1px dashed var(--input);border-radius:10px;color:var(--muted-foreground);font-size:12px;margin-top:4px}
+.add:hover{background:var(--accent);color:var(--foreground)}
+.dockpad{padding:8px 12px 12px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px}
+.switch{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground)}
+.switch .track{width:28px;height:16px;border-radius:999px;background:var(--secondary);position:relative;transition:.15s}
+.switch .track.on{background:oklch(0.68 0.15 240)}
+.switch .knob{position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:999px;background:var(--foreground);transition:.15s}
+.switch .track.on .knob{left:14px;background:var(--primary-foreground)}
+
+/* ── 形态 C：顶部阶段条 + 底部动作坞 ── */
+.cview{height:100%;display:flex;flex-direction:column;min-height:0}
+.stepper{flex:none;display:flex;align-items:center;gap:0;padding:10px 16px;border-bottom:1px solid var(--border)}
+.stepper .node{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.stepper .node.cur{color:var(--foreground)}
+.stepper .link{flex:1;height:1px;background:var(--border);margin:0 8px;min-width:8px}
+.stepper .link.done{background:oklch(0.72 0.16 160 / 50%)}
+.cbody{flex:1;min-height:0;overflow:auto;padding:18px}
+.dock{flex:none;border-top:1px solid var(--border);background:var(--card);padding:10px 16px;display:flex;align-items:center;gap:10px}
+.dock .txt{min-width:0;flex:1}
+.dock .ttl{font-size:14px;display:flex;align-items:center;gap:8px}
+.dock .hint{font-size:12px;color:var(--muted-foreground);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--popover);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--muted-foreground);box-shadow:0 8px 24px rgb(0 0 0/.4);opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1}
+@media(max-width:900px){.two{grid-template-columns:1fr}.rail{display:none}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">房间</div>
+    <div class="room hot"><span class="dot"></span>workflow</div>
+    <div class="room">压缩问题</div>
+    <div class="room">任务卡死bug</div>
+    <div class="room">app监控</div>
+    <div class="sec">这个工作里的目标</div>
+    <div class="goal on">工作流 v1：goal 上挂一条可增删的步骤</div>
+    <div class="goal">压缩：把折掉的原文仍可看</div>
+    <div class="goal">产物清单：lab 死活能查</div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <div class="tabs">
+        <button class="tab on" data-view="a">A · 对话里</button>
+        <button class="tab" data-view="b">B · 目标页</button>
+        <button class="tab" data-view="c">C · 顶部阶段条</button>
+      </div>
+      <div class="spacer"></div>
+      <button class="btn ghost sm" data-act="reset">重放 ↺</button>
+    </div>
+    <div class="view" id="host"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ── 一份数据：goal + 需求 + 步骤（全部是假的演示数据） ───────────────── */
+const GOAL = { title: '工作流 v1：goal 上能挂一条可增删的步骤' }
+const NEEDS = [
+  { t: '步骤表与账本分表，混表不污染', a: 'schema 里 goal_steps 与 task_units 无外键耦合', s: 'done' },
+  { t: '四类步骤都能推：agent / job / ask / human', a: '四类各点一次都能走到下一步', s: 'doing' },
+  { t: '随时插入 / 删除步骤，刷新不丢', a: '游标之后插一步、删一步，界面当场生效', s: 'open' },
+  { t: '打回能说明原因，且停住不自动回退', a: '', s: 'open' },
+]
+
+const SEED = () => ([
+  { id:'clarify', kind:'agent', title:'需求澄清', hint:'问清楚：谁触发、状态存哪、增删怎么处理。', status:'done',
+    outcome:'结论：通过 —— 三条已定：步骤不进账本 / 一 goal 一实例 / 增删只动游标。' },
+  { id:'design', kind:'agent', title:'定数据形状', hint:'goal_flows(goal_id, status, cursor) + goal_steps(…, seq, kind, hint, check)', status:'done',
+    outcome:'结论：通过 —— 见文档 §5.2。' },
+  { id:'impl', kind:'agent', title:'落地表 + 推进接口', hint:'写 migration、store 方法、tick(goalId)，四类步骤各留一条测试。', status:'doing' },
+  { id:'review', kind:'agent', title:'自查 + 一次打回演练', hint:'按验收口径逐条自查；故意打回一次，看界面停不停。', status:'pending' },
+  { id:'ci', kind:'job', title:'跑 ./sha.sh check', hint:'全量类型检查 + lint。第一次跑故意失败（演示卡住）。', status:'pending', cmd:'./sha.sh check', failOnce:true },
+  { id:'approve', kind:'ask', title:'问人：默认自动推进吗', hint:'自动推进 = agent / job 步自己走，遇到 ask / human 停下。', status:'pending',
+    question:'自动推进默认开吗？', options:['默认开（agent / job 自动走）','默认关（每步都要点）','只对 job 自动，agent 不自动'] },
+  { id:'sign', kind:'human', title:'人看一屏再放行', hint:'打开 lab 看一眼步骤带，没问题点「确认放行」。', status:'pending' },
+])
+
+const state = {
+  steps: SEED(),
+  cursor: 2,          // 当前步 = impl
+  running: null,      // { i, kind, pct }
+  blocked: null,      // { i, reason }
+  auto: false,
+  views: (location.hash || '#a').slice(1),
+  logLines: [],
+}
+const host = document.getElementById('host')
+
+const cur = () => state.steps[state.cursor]
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]))
+const doneCount = () => state.steps.filter((s) => s.status === 'done').length
+const pct = () => Math.round(100 * doneCount() / state.steps.length)
+const dotCls = (s, i) => (state.blocked && state.blocked.i === i ? 'blocked' : s.status === 'done' ? 'done' : s.status === 'doing' || i === state.cursor ? 'doing' : 'open')
+
+function toast(msg) {
+  const el = document.getElementById('toast')
+  el.textContent = msg; el.classList.add('on')
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 1800)
+}
+
+/* ── 状态机（与文档 §5.3 的 tick 一一对应） ─────────────────────────── */
+function enterStep(i) {
+  const s = state.steps[i]
+  if (!s) return finish()
+  s.status = 'doing'
+  state.blocked = null
+  if (s.kind === 'job') runJob(i)
+  render()
+}
+
+function runJob(i) {
+  const s = state.steps[i]
+  state.running = { i, kind: 'job', pct: 0 }
+  state.logLines = [ '$ ' + (s.cmd || 'run'), '' ]
+  let p = 0
+  const timer = setInterval(() => {
+    p += 12
+    state.running = { i, kind: 'job', pct: Math.min(100, p) }
+    if (p === 36) state.logLines.push('▸ tsc --noEmit … 14s')
+    if (p === 72) state.logLines.push('▸ oxlint … 3 warnings')
+    if (p >= 100) {
+      clearInterval(timer)
+      const failed = s.failOnce
+      state.running = null
+      if (failed) {
+        s.failOnce = false
+        s.status = 'blocked'
+        state.blocked = { i, reason: '退出码 1：src/db.ts 里 goal_steps 少了一列 seq —— 修完点「重跑」' }
+        state.logLines.push('✗ exit 1')
+        render(); setTimeout(() => toast('job 失败 ⇒ 停在这一步，不自动往前走'), 60)
+      } else {
+        state.logLines.push('✓ exit 0')
+        s.status = 'done'; s.outcome = '结论：通过 —— 退出码 0'
+        advance()
+      }
+    }
+    render()
+  }, 260)
+}
+
+function advance() {
+  state.cursor += 1
+  state.blocked = null
+  state.logLines = []
+  const s = state.steps[state.cursor]
+  if (!s) { render(); setTimeout(() => toast('流程走完了 ⇒ 提示「目标可以结了」，但不自动改账本'), 60); return }
+  // 自动推进：只对 agent / job 走；ask / human 一定停
+  if (state.auto && (s.kind === 'agent' || s.kind === 'job')) enterStep(state.cursor)
+  else render()
+}
+
+function startAgent(i) {
+  const s = state.steps[i]
+  s.status = 'doing'
+  state.running = { i, kind: 'agent' }
+  render()
+  setTimeout(() => {
+    state.running = null
+    s.outcome = s.outcome || '结论：通过 —— 四类步骤的 tick 都跑通了，打回也停得住。'
+    render()
+    setTimeout(() => toast('agent 给结论了 ⇒ 人核对「判过 / 打回」'), 60)
+  }, 1200)
+}
+
+function percentForBar() {
+  if (state.running && state.running.kind === 'job') return Math.max(4, state.running.pct)
+  return Math.max(4, pct())
+}
+
+/* ── 复用片段 ───────────────────────────────────────────────────── */
+function kindBadge(kind) { return `<span class="kind">${esc(kind)}</span>` }
+
+function currentBlock() {
+  const i = state.cursor
+  const s = state.steps[i]
+  if (!s) return `<div class="step-title"><span class="sdot done"></span>流程走完了</div>
+    <div class="step-hint">这个目标可以结了 —— 界面提示，不改 <span class="mono">unit.status</span></div>`
+  if (state.running && state.running.i === i) {
+    if (state.running.kind === 'agent') {
+      return `<div class="step-title"><span class="sdot doing"></span>${esc(s.title)} ${kindBadge(s.kind)}</div>
+        <div class="step-hint">agent 正在跑这一轮…</div>
+        <div class="outcome"><span class="typing"><i></i><i></i><i></i></span> 起 turn，把 hint + 上游产物 + 交付约定一起塞进去</div>`
+    }
+    return `<div class="step-title"><span class="sdot doing"></span>${esc(s.title)} ${kindBadge(s.kind)}</div>
+      <div class="progress" style="padding:8px 0 0"><div class="bar"><i style="width:${String(state.running.pct)}%"></i></div><span class="xs mono muted">${String(state.running.pct)}%</span></div>
+      <div class="log">${esc(state.logLines.join('\n'))}</div>`
+  }
+  if (state.blocked && state.blocked.i === i) {
+    return `<div class="step-title"><span class="sdot blocked"></span>${esc(s.title)} ${kindBadge(s.kind)}</div>
+      <div class="outcome bad">卡住了：${esc(state.blocked.reason)}</div>
+      <div class="wf-actions"><button class="btn primary" data-act="next">重跑</button>
+        <button class="btn" data-act="skip">跳过这一步</button>
+        <button class="btn ghost" data-act="bounce">记一笔打回</button></div>`
+  }
+  let extra = ''
+  if (s.kind === 'agent' && s.outcome) {
+    extra = `<div class="outcome">${esc(s.outcome)}</div>
+      <div class="wf-actions"><button class="btn primary" data-act="next">判过 ✓</button>
+        <button class="btn" data-act="bounce">打回</button></div>`
+  } else if (s.kind === 'ask') {
+    extra = `<div class="q">${s.options.map((o, k) => `<button class="opt" data-act="answer" data-opt="${String(k)}"><span class="sdot doing"></span>${esc(o)}</button>`).join('')}</div>`
+  } else if (s.kind === 'human') {
+    extra = `<div class="wf-actions"><button class="btn primary" data-act="next">确认放行</button><button class="btn" data-act="bounce">不对，退回</button></div>`
+  } else {
+    extra = `<div class="wf-actions"><button class="btn primary" data-act="next">下一步</button><button class="btn" data-act="bounce">打回</button></div>`
+  }
+  return `<div class="step-title"><span class="sdot ${dotCls(s, i)}"></span>${esc(s.title)} ${kindBadge(s.kind)}</div>
+    <div class="step-hint">${esc(s.hint)}</div>${extra}`
+}
+
+function wfCard() {
+  const s = cur()
+  return `<div class="wf">
+    <div class="wf-head"><span class="muted xs mono">◷ workflow</span><span class="title">${esc(GOAL.title)}</span>
+      <span class="count">${String(doneCount())}/${String(state.steps.length)}</span></div>
+    <div class="progress"><div class="bar"><i class="${doneCount() === state.steps.length ? 'done' : ''}" style="width:${String(percentForBar())}%"></i></div></div>
+    <div class="wf-body">${currentBlock()}
+      <div class="wf-actions" style="border-top:1px solid var(--border);padding-top:10px;margin-top:12px">
+        <span class="xs muted">${state.auto ? '自动推进：开' : '自动推进：关'}${s ? ' · 停因 ' + (state.blocked ? 'stuck' : state.running ? 'running' : s.kind === 'human' ? 'human' : s.kind === 'ask' ? 'waiting' : '等你点下一步') : ''}</span>
+        <span class="right">
+          <button class="icon-btn" title="在这一步后面插一步" data-act="insert">＋</button>
+          <button class="icon-btn" title="删掉这一步（游标之后才可删）" data-act="remove">🗑</button>
+        </span>
+      </div>
+    </div>
+  </div>`
+}
+
+const MESSAGES = [
+  { me: true, text: '准备 flow 能力了…我希望能建立一个随时可以增加去除工作流节点的动态工作流能力' },
+  { who: '任', text: '先落账本：1 个目标 + 4 条需求，步骤另立一张表（不进账本）。' },
+  { flow: true },
+  { me: true, text: '没有 UI 啊？我要看新 UI 的可能性，不要分析' },
+  { who: '任', text: '三个形态都在这一页，左上角切：A 对话里 / B 目标页 / C 顶部阶段条。都能点。' },
+]
+
+function chatBody(flowAsLine = false) {
+  return MESSAGES.map((m) => {
+    if (m.flow) return flowAsLine
+      ? `<div class="msg"><div class="who">任</div><div class="body"><span class="xs muted">◷ 工作流在顶部那条阶段条上，底部是「该谁动」。</span></div></div>`
+      : `<div class="msg"><div class="who">任</div><div class="body">${wfCard()}</div></div>`
+    if (m.me) return `<div class="msg me"><div class="body">${esc(m.text)}</div></div>`
+    return `<div class="msg"><div class="who">${esc(m.who)}</div><div class="body">${esc(m.text)}</div></div>`
+  }).join('')
+}
+
+/* ── A：对话里 ─────────────────────────────────────────────────── */
+function viewA() {
+  return `<div class="note">形态 A —— 工作流<b>就长在对话里</b>：一张卡跟着当前步走，人在同一个位置看到「到哪了 / 该谁动 / 下一步」。不需要另开页面。</div>
+    <div class="chat">${chatBody()}</div>`
+}
+
+/* ── B：目标页右栏步骤带 ───────────────────────────────────────── */
+function viewB() {
+  const needs = NEEDS.map((n) => `<div class="need"><span class="sdot ${n.s === 'done' ? 'done' : n.s === 'doing' ? 'doing' : 'open'}" style="margin-top:6px"></span>
+    <div><div class="t">${esc(n.t)}</div><div class="a ${n.a ? '' : 'miss'}">${n.a ? '验收：' + esc(n.a) : '未写验收'}</div></div></div>`).join('')
+  const steps = state.steps.map((s, i) => {
+    const mine = i === state.cursor
+    const locked = i < state.cursor
+    return `<div class="st ${mine ? 'current' : ''}">
+      <span class="rail-line"></span>
+      <span class="sdot ${mine ? 'doing' : s.status === 'done' ? 'done' : s.status === 'blocked' ? 'blocked' : 'open'}" style="margin-top:6px"></span>
+      <div class="txt">
+        <div class="row"><span class="ttl">${esc(s.title)}</span>${kindBadge(s.kind)}
+          <span class="menu">
+            <button class="icon-btn" title="${locked ? '已经走过的步骤不能删' : '在这一步前面插一步'}" data-act="insert" data-i="${String(i)}">＋</button>
+            <button class="icon-btn" title="${locked ? '已经走过的步骤不能删' : '删除'}" data-act="remove" data-i="${String(i)}" ${locked ? 'disabled' : ''}>🗑</button>
+          </span>
+        </div>
+        ${mine ? currentBlock() : state.blocked && state.blocked.i === i ? `<div class="hint" style="color:var(--destructive)">${esc(state.blocked.reason)}</div>` : ''}
+      </div></div>`
+  }).join('')
+  return `<div class="note">形态 B —— 目标页：左边是<b>需求</b>（验收口径），右边是<b>步骤</b>（怎么做到）。改结构就在这一栏里：插一步、删一步、上移。游标之前的锁住。</div>
+  <div class="two">
+    <div class="panel"><header>目标 · ${esc(GOAL.title)} <span class="spacer" style="flex:1"></span>${String(doneCount())}/${String(state.steps.length)} 步</header>
+      <div class="needs">${needs}</div></div>
+    <div class="panel"><header>流程 <span class="spacer" style="flex:1"></span>
+        <button class="btn sm ghost" data-act="toggle-auto">${state.auto ? '自动推进 开' : '自动推进 关'}</button></header>
+      <div class="steps">${steps}
+        <button class="add" data-act="insert">＋ 加一步</button></div>
+      <div class="dockpad">
+        <span class="switch"><span class="track ${state.auto ? 'on' : ''}"><span class="knob"></span></span>agent / job 自动走，ask / human 停</span>
+      </div>
+    </div>
+  </div>`
+}
+
+/* ── C：顶部阶段条 + 底部动作坞 ────────────────────────────────── */
+function viewC() {
+  const nodes = state.steps.map((s, i) => {
+    const cur = i === state.cursor
+    return `<span class="node ${cur ? 'cur' : ''}" title="${esc(s.title)}">
+      <span class="sdot ${s.status === 'done' ? 'done' : cur ? 'doing' : 'open'}"></span>${esc(s.title)}</span>`
+  })
+  const withLinks = nodes.map((n, i) => (i === 0 ? n : `<span class="link ${state.steps[i - 1].status === 'done' ? 'done' : ''}"></span>` + n)).join('')
+  const s = cur()
+  return `<div class="cview">
+    <div class="stepper">${withLinks}<span class="spacer" style="flex:1"></span><span class="xs mono muted">${String(doneCount())}/${String(state.steps.length)}</span></div>
+    <div class="cbody"><div class="chat">${chatBody(true)}</div></div>
+    <div class="dock">
+      <span class="sdot ${state.blocked ? 'blocked' : state.running ? 'doing' : 'doing'}"></span>
+      <div class="txt"><div class="ttl">${s ? esc(s.title) : '流程走完'} ${s ? kindBadge(s.kind) : ''}</div>
+        <div class="hint">${s ? esc(state.blocked ? state.blocked.reason : s.hint) : '目标可以结了'}</div></div>
+      <button class="btn" data-act="insert">＋ 插一步</button>
+      <button class="btn primary" data-act="next">${s && s.kind === 'ask' ? '回答' : s && s.kind === 'human' ? '确认' : state.blocked ? '重跑' : '下一步'}</button>
+    </div>
+  </div>`
+}
+
+function render() {
+  const v = state.views
+  host.innerHTML = v === 'a' ? viewA() : v === 'b' ? viewB() : viewC()
+  host.style.padding = v === 'c' ? '0' : '18px'
+  host.style.overflow = v === 'c' ? 'hidden' : 'auto'
+}
+
+/* ── 事件 ──────────────────────────────────────────────────────── */
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('.tab')
+  if (tab) {
+    state.views = tab.dataset.view; history.replaceState(null, '', '#' + state.views)
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t === tab))
+    render(); return
+  }
+  const el = e.target.closest('[data-act]')
+  if (!el || el.disabled) return
+  const act = el.dataset.act
+  const i = state.cursor
+  const s = state.steps[i]
+
+  if (act === 'reset') { Object.assign(state, { steps: SEED(), cursor: 2, running: null, blocked: null, logLines: [] }); render(); toast('回到初始：impl 进行中'); return }
+  if (act === 'toggle-auto') { state.auto = !state.auto; render(); return }
+  if (act === 'insert') {
+    const at = el.dataset.i === undefined ? i + 1 : Number(el.dataset.i) + 1
+    if (at <= i && el.dataset.i !== undefined && Number(el.dataset.i) < i) { toast('已经走过的步骤不能插（历史只读）'); return }
+    const id = 'step-' + String(Date.now()).slice(-4)
+    state.steps.splice(at, 0, { id, kind: 'human', title: '我加的一步：人看一屏', hint: '插进去就能点「确认」，不用重启、不用迁移。', status: 'pending' })
+    render(); toast('插入成功：游标之后随便加，不需要迁移状态'); return
+  }
+  if (act === 'remove') {
+    const at = el.dataset.i === undefined ? state.cursor : Number(el.dataset.i)
+    if (at < state.cursor) { toast('已经走过的步骤不能删（折线要能解释）'); return }
+    if (at === state.cursor) { toast('删当前步必须三选一：跳过 / 判过 / 取消流程'); return }
+    state.steps.splice(at, 1); render(); return
+  }
+  if (!s) return
+  if (act === 'answer') { state.steps[i].status = 'done'; state.steps[i].outcome = '人的回答：' + s.options[Number(el.dataset.opt)]; advance(); return }
+  if (act === 'skip') { state.steps[i].status = 'done'; state.steps[i].outcome = '跳过（人决定）'; advance(); return }
+  if (act === 'bounce') {
+    state.steps[i].status = 'blocked'
+    state.blocked = { i, reason: '打回：验收口径第 3 条没做到（插一步之后刷新进度丢了）' }
+    render(); toast('打回 ≠ 自动回退：停在这一步，原因进 journal'); return
+  }
+  if (act === 'next') {
+    if (state.running) return
+    if (state.blocked && state.blocked.i === i) { state.blocked = null; state.steps[i].status = 'doing'; if (s.kind === 'job') runJob(i); else { startAgent(i) } ; return }
+    if (s.kind === 'agent' && s.outcome) { state.steps[i].status = 'done'; advance(); return }
+    if (s.kind === 'agent') { startAgent(i); return }
+    if (s.kind === 'job') { runJob(i); return }
+    if (s.kind === 'ask') { toast('先选一个答案'); return }
+    if (s.kind === 'human' || s.kind === 'manual') { state.steps[i].status = 'done'; state.steps[i].outcome = '人确认放行'; advance(); return }
+  }
+})
+
+render()
+/* ?demo=run：打开后自动点一次「下一步」，方便看「跑起来」的样子（截图 / 录屏用） */
+if (new URLSearchParams(location.search).get('demo') === 'run') {
+  setTimeout(() => document.querySelector('[data-act="next"]')?.click(), 500)
+}
+</script>
+</body>
+</html>

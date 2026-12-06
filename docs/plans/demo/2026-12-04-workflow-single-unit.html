@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工作流 = 一个任务单元 + 模板阶段（2026-12-04 新版）</title>
+<style>
+  :root{
+    --bg:#0a0a0b; --fg:#fafafa; --muted:#a1a1aa; --line:#27272a;
+    --surface-1:#121214;   /* 大卡 */
+    --surface-2:#1b1b1f;   /* 小卡 */
+    --accent:#26262b;      /* hover */
+    --ring:rgba(255,255,255,.06);
+    --ok:#4ade80; --run:#60a5fa; --warn:#fbbf24; --bad:#f87171;
+    --primary:#fafafa; --primary-fg:#18181b;
+    --r8:8px; --r10:10px; --r14:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  /* 顶栏 */
+  .top{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .top b{color:var(--fg);font-weight:500;font-size:14px}
+  .top .right{margin-left:auto;display:flex;gap:6px;align-items:center}
+  .btn{height:28px;padding:0 10px;border-radius:var(--r8);border:1px solid var(--line);background:transparent;color:var(--fg);font-size:12px;cursor:pointer}
+  .btn:hover{background:var(--accent)}
+  .btn.primary{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+  .btn.danger{color:var(--bad)}
+  .btn:disabled{opacity:.45;cursor:default}
+  /* 阶段条 */
+  .stages{display:flex;align-items:center;gap:4px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--surface-1)}
+  .stage{display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;color:var(--muted);border:1px solid transparent;cursor:pointer}
+  .stage .dot{width:8px;height:8px;border-radius:999px;background:#3f3f46}
+  .stage.done{color:var(--fg)}
+  .stage.done .dot{background:var(--ok)}
+  .stage.now{color:var(--fg);border-color:rgba(96,165,250,.5);background:rgba(96,165,250,.1)}
+  .stage.now .dot{background:var(--run);box-shadow:0 0 0 3px rgba(96,165,250,.18)}
+  .stage.rejected .dot{background:var(--warn)}
+  .sep{color:var(--line)}
+  .stages .hint{margin-left:auto;font-size:12px;color:var(--muted)}
+  /* 主体两栏 */
+  .body{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}
+  .left,.right{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .left{border-right:1px solid var(--line);overflow:auto;padding:12px 14px}
+  /* 需求正文 */
+  .card{background:var(--surface-1);border:1px solid var(--ring);border-radius:var(--r14);padding:10px 12px;margin-bottom:10px}
+  .card h3{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:500;display:flex;gap:6px;align-items:center}
+  .doc{font-size:13px;line-height:1.65;color:var(--fg)}
+  .doc h4{margin:8px 0 2px;font-size:13px}
+  .doc p{margin:3px 0;color:var(--fg)}
+  .doc .q{color:var(--muted)}
+  .doc ol{margin:4px 0;padding-left:18px;color:var(--muted)}
+  /* 验收项 */
+  .acc{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+  .row{background:var(--surface-2);border:1px solid var(--ring);border-radius:var(--r10);padding:8px 9px;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+  .row .line{display:flex;align-items:flex-start;gap:8px}
+  .row .text{flex:1;min-width:0;font-size:13px}
+  .tick{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);cursor:pointer;user-select:none;border:1px solid var(--line);border-radius:999px;padding:1px 7px}
+  .tick.on{color:var(--ok);border-color:rgba(74,222,128,.4)}
+  .tick.bot.on{color:var(--run);border-color:rgba(96,165,250,.4)}
+  .row .note{margin-top:5px;font-size:11px;color:var(--muted);padding-left:2px;border-top:1px dashed var(--line);padding-top:4px}
+  .row .note b{color:var(--fg);font-weight:500}
+  /* 右侧聊天 */
+  .msgs{flex:1;overflow:auto;padding:12px 14px}
+  .m{max-width:640px;margin-bottom:10px}
+  .m .who{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:3px}
+  .ava{width:18px;height:18px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-family:ui-monospace,Menlo,monospace;color:#0a0a0b;background:var(--run)}
+  .m .body{background:var(--surface-1);border:1px solid var(--ring);border-radius:var(--r10);padding:8px 10px;font-size:13px}
+  .m.me .body{background:transparent;border-style:dashed}
+  .sys{border:1px solid var(--ring);background:var(--surface-1);border-radius:var(--r10);padding:7px 10px;font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center;margin-bottom:10px}
+  .sys .tag{font-family:ui-monospace,Menlo,monospace;color:var(--fg)}
+  .composer{border-top:1px solid var(--line);padding:10px 14px}
+  .chips{display:flex;gap:6px;margin-bottom:6px;font-size:12px;color:var(--muted);align-items:center}
+  .chip{border:1px solid var(--line);border-radius:var(--r8);padding:1px 6px}
+  .inputwrap{display:flex;gap:8px;align-items:flex-end}
+  textarea{flex:1;resize:none;height:52px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r10);color:var(--fg);padding:8px 10px;font:inherit;outline:none}
+  textarea:focus{border-color:rgba(96,165,250,.6)}
+  /* 打回浮层 */
+  .pop{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:20}
+  .pop.open{display:flex}
+  .pop .panel{width:420px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r14);padding:14px}
+  .pop h4{margin:0 0 8px;font-size:14px;font-weight:500}
+  .pop .pick{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .pop .pick button{font-size:12px}
+  .pop .pick button.on{border-color:rgba(96,165,250,.6);background:rgba(96,165,250,.12)}
+  .pop textarea{width:100%;height:70px;margin-bottom:10px}
+  .pop .acts{display:flex;gap:8px;justify-content:flex-end}
+  .note-line{font-size:12px;color:var(--muted);margin-top:6px}
+</style>
+</head>
+<body>
+  <div class="top">
+    <span>任务 › 工作流 ›</span><b id="runTitle">加总数显示</b>
+    <span class="chip" id="tplChip">模板：开发评审</span>
+    <span class="right">
+      <button class="btn" onclick="switchTemplate()">换成「带 PR」模板看</button>
+      <button class="btn">暂停</button>
+      <button class="btn danger" onclick="backstep()">打回</button>
+      <button class="btn primary" id="advanceBtn" onclick="advance()">下一步</button>
+    </span>
+  </div>
+
+  <!-- 阶段条：由模板定义，不写死六段 -->
+  <div class="stages" id="stages"></div>
+
+  <div class="body">
+    <!-- 左：需求正文 + 验收项 -->
+    <div class="left">
+      <div class="card">
+        <h3>需求文档 <span style="margin-left:auto;font-weight:400">bot / 人都能改 · 可导出 md</span></h3>
+        <div class="doc">
+          <h4>目标</h4>
+          <p>工作流页头部显示这个 run 的工作项总数，数字取自真实数据，不写死。</p>
+          <h4>背景</h4>
+          <p class="q">用户 2026-12-04：页面上只看得到「在做」，看不出总共几项、完成几项。</p>
+          <h4>边界</h4>
+          <ol>
+            <li>只改工作流页头部，不动图视图</li>
+            <li>数字要在两个不同的 run 上分别验</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>验收项 <span style="margin-left:auto;font-weight:400" id="accCount">bot 2/3 · 人 1/3</span></h3>
+        <div class="acc" id="accList"></div>
+        <div class="note-line">备注由 bot 自己决定写不写（不强制证据、不阻塞推进）；人也可以补。</div>
+      </div>
+    </div>
+
+    <!-- 右：聊天 -->
+    <div class="right">
+      <div class="msgs" id="msgs">
+        <div class="sys"><span class="tag">工作流</span>阶段：实现 → 已提交「完成」（附测试输出 3 行）<span style="margin-left:auto">12:52</span></div>
+        <div class="m"><div class="who"><span class="ava">d</span>dev <span>12:52</span></div>
+          <div class="body">头部加了「工作项 N / 完成 M」，数字取 snapshot.units，没写死。跑了两个 run 对过。</div></div>
+        <div class="m me"><div class="who">我 <span>13:04</span></div>
+          <div class="body">打回后数字会重置吗</div></div>
+        <div class="m"><div class="who"><span class="ava">r</span>review <span>13:06</span></div>
+          <div class="body">评审通过。补一条：打回后重置没有验证。</div></div>
+        <div class="m me"><div class="who">我 <span>13:10</span></div>
+          <div class="body">@dev 补上这条验收，然后再进验证</div></div>
+      </div>
+      <div class="composer">
+        <div class="chips">
+          <span class="ava" style="background:var(--ok)">d</span><span>dev</span>
+          <span class="chip">上下文 12%</span><span class="chip">$0.0123</span><span class="chip">effort low</span>
+        </div>
+        <div class="inputwrap">
+          <textarea placeholder="和 dev 说话（@ 换人）"></textarea>
+          <button class="btn primary" style="height:32px">发送</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 打回浮层 -->
+  <div class="pop" id="backPop">
+    <div class="panel">
+      <h4>打回到哪个阶段？</h4>
+      <div class="pick" id="backTargets"></div>
+      <textarea placeholder="原因（会记在阶段历史上；评审打回时 bot 会读）"></textarea>
+      <div class="acts">
+        <button class="btn" onclick="closeBack()">取消</button>
+        <button class="btn danger" onclick="confirmBack()">确认打回</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  // 模板 = 阶段序列（这里放两条，证明「六段只是范例」）
+  const TEMPLATES = {
+    devReview: {
+      name: '开发评审',
+      stages: [
+        { id: 'dev',    name: '实现', actor: 'bot',  advance: 'auto' },
+        { id: 'review', name: '评审', actor: 'bot',  advance: 'auto' },
+        { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+        { id: 'end',    name: '结束', actor: 'none', advance: 'human' },
+      ],
+    },
+    withPr: {
+      name: '带 PR',
+      stages: [
+        { id: 'dev',    name: '实现',  actor: 'bot',  advance: 'auto' },
+        { id: 'review', name: '评审',  actor: 'bot',  advance: 'auto' },
+        { id: 'verify', name: '验证',  actor: 'human', advance: 'human' },
+        { id: 'pr',     name: 'PR',    actor: 'action', advance: 'human' },
+        { id: 'merge',  name: 'merge', actor: 'action', advance: 'human' },
+        { id: 'end',    name: '结束',  actor: 'none', advance: 'human' },
+      ],
+    },
+  };
+
+  let tplKey = 'devReview';
+  let cursor = 'verify';       // 当前阶段
+  let backTarget = 'dev';
+  const state = { passed: new Set(['dev', 'review']) };  // 已完成的阶段
+
+  function stagesOf() { return TEMPLATES[tplKey].stages; }
+
+  function renderStages() {
+    const list = stagesOf();
+    const box = document.getElementById('stages');
+    box.innerHTML = '';
+    list.forEach((stage, index) => {
+      const now = stage.id === cursor;
+      const done = state.passed.has(stage.id);
+      const el = document.createElement('div');
+      el.className = 'stage' + (now ? ' now' : done ? ' done' : '');
+      el.innerHTML = '<span class="dot"></span>' + stage.name + (stage.actor === 'human' ? ' · 人' : '');
+      el.title = 'actor=' + stage.actor + ' · advance=' + stage.advance;
+      el.onclick = () => { cursor = stage.id; renderAll(); };
+      box.appendChild(el);
+      if (index < list.length - 1) {
+        const sep = document.createElement('span');
+        sep.className = 'sep';
+        sep.textContent = '→';
+        box.appendChild(sep);
+      }
+    });
+    const hint = document.createElement('span');
+    hint.className = 'hint';
+    const cur = list.find((s) => s.id === cursor);
+    hint.textContent = cur ? '当前：' + cur.name + '（' + (cur.actor === 'human' ? '人决定' : cur.actor === 'bot' ? 'bot 跑完自动进下一段' : '动作') + '）' : '';
+    box.appendChild(hint);
+    document.getElementById('tplChip').textContent = '模板：' + TEMPLATES[tplKey].name;
+    document.getElementById('advanceBtn').textContent =
+      cur && cur.advance === 'human' ? '通过并进下一段' : '推进（自动）';
+  }
+
+  // 验收项：文字 + bot 勾 + 人勾 + 备注
+  const items = [
+    { text: '打开工作流页能看到工作项总数', bot: true, human: true, note: '跑了 run A / run B，数字与真实 units 数一致' },
+    { text: '数字随运行状态变化（不是静态）', bot: true, human: false, note: '用 run A 验过；run B 打回场景没验' },
+    { text: '打回后数字重置', bot: false, human: false, note: '' },
+  ];
+
+  function renderAcc() {
+    const list = document.getElementById('accList');
+    list.innerHTML = '';
+    items.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.innerHTML =
+        '<div class="line">' +
+          '<span class="text">' + item.text + '</span>' +
+          '<span class="tick bot ' + (item.bot ? 'on' : '') + '" data-k="bot" data-i="' + index + '">bot ✓</span>' +
+          '<span class="tick ' + (item.human ? 'on' : '') + '" data-k="human" data-i="' + index + '">人 ✓</span>' +
+        '</div>' +
+        (item.note !== '' ? '<div class="note"><b>备注</b> ' + item.note + '</div>' : '');
+      list.appendChild(row);
+    });
+    list.querySelectorAll('.tick').forEach((el) => {
+      el.onclick = () => {
+        const index = Number(el.dataset.i);
+        const key = el.dataset.k;
+        const item = items[index];
+        if (key === 'bot') item.bot = !item.bot;
+        else item.human = !item.human;
+        renderAcc();
+      };
+    });
+    const botDone = items.filter((i) => i.bot).length;
+    const humanDone = items.filter((i) => i.human).length;
+    document.getElementById('accCount').textContent =
+      'bot ' + botDone + '/' + items.length + ' · 人 ' + humanDone + '/' + items.length;
+  }
+
+  function renderAll() { renderStages(); renderAcc(); }
+
+  function advance() {
+    const list = stagesOf();
+    const index = list.findIndex((s) => s.id === cursor);
+    if (index < 0 || index >= list.length - 1) return;
+    state.passed.add(cursor);
+    cursor = list[index + 1].id;
+    renderAll();
+  }
+
+  function switchTemplate() {
+    tplKey = tplKey === 'devReview' ? 'withPr' : 'devReview';
+    const ids = stagesOf().map((s) => s.id);
+    if (!ids.includes(cursor)) cursor = ids[0];
+    state.passed = new Set(['dev', 'review']);
+    renderAll();
+  }
+
+  // 打回：只能回到**之前**的阶段；这里演示在验证阶段回退
+  function backstep() {
+    const list = stagesOf();
+    const index = list.findIndex((s) => s.id === cursor);
+    const targets = list.slice(0, index).filter((s) => s.id !== 'end');
+    const box = document.getElementById('backTargets');
+    box.innerHTML = '';
+    if (targets.length === 0) {
+      box.innerHTML = '<span style="font-size:12px;color:var(--muted)">当前是第一个阶段，没有可回退的目标</span>';
+    }
+    targets.forEach((stage) => {
+      const b = document.createElement('button');
+      b.className = 'btn' + (stage.id === backTarget ? ' on' : '');
+      b.textContent = stage.name;
+      b.onclick = () => { backTarget = stage.id; backstep(); };
+      box.appendChild(b);
+    });
+    document.getElementById('backPop').classList.add('open');
+  }
+  function closeBack() { document.getElementById('backPop').classList.remove('open'); }
+  function confirmBack() {
+    // 回到目标阶段：它**之后**的都算没通过
+    const list = stagesOf();
+    const targetIndex = list.findIndex((s) => s.id === backTarget);
+    state.passed = new Set(list.slice(0, targetIndex).map((s) => s.id));
+    cursor = backTarget;
+    closeBack();
+    const msgs = document.getElementById('msgs');
+    const div = document.createElement('div');
+    div.className = 'sys';
+    div.innerHTML = '<span class="tag">工作流</span>人打回：回到「' + list[targetIndex].name + '」——原因会写进阶段历史';
+    msgs.appendChild(div);
+    msgs.scrollTop = msgs.scrollHeight;
+    renderAll();
+  }
+
+  document.querySelector('.pop .panel textarea').style.font = 'inherit';
+  renderAll();
+</script>
+</body>
+</html>

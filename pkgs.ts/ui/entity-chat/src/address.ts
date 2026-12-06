@@ -49,7 +49,9 @@ export const DEFAULT_PAGE = 'room';
  * 现在只有 `room`；将来插件贡献页面时调 `registerPage` 加进来 —— 这跟侧栏插槽是同
  * 一个原则：**壳认得的位置才有位置**，而不是地址里写什么就认什么。
  */
-const knownPages = new Set<string>([DEFAULT_PAGE]);
+// task / project 是 entity-chat 自己的实体页（2026-12-02 起 room 不再是对外地址）；
+// workflow 等业务页仍由宿主 registerPage 注册。
+const knownPages = new Set<string>([DEFAULT_PAGE, 'task', 'project']);
 
 export function registerPage(page: string): void {
     if (page !== '') knownPages.add(page);
@@ -209,4 +211,45 @@ export function pickAddress(input: {
  */
 export function roomAddressOf(room: { id: string }): NavAddress {
     return addressOf(DEFAULT_PAGE, room.id);
+}
+
+/** 对外暴露的实体页（用户 2026-12-02：「只有 task/workflow/project 等，room 不是地址」） */
+export const ENTITY_PAGES = ['task', 'project', 'workflow'] as const;
+
+type RoomLike = {
+    readonly id: string;
+    readonly type: string;
+    readonly data?: Record<string, unknown>;
+};
+
+/**
+ * 一个容器**对外**的地址（地址栏、链接、侧栏入口都指它）。
+ *
+ * 映射：
+ *   · `task`     → `/task/<任务 id>`（task room 的 id 就是任务 id）
+ *   · `project`  → `/project/<local>`（内部 id 是 `proj:<local>`，`proj:` 不进地址）
+ *   · `workflow` → `/workflow/<runId>`（room 自己那个 uuid 不进地址）
+ *   · 其他       → 退回 `/room/<id>`（没有实体身份的老容器，兜底）
+ */
+export function entityAddressOf(room: RoomLike): NavAddress {
+    if (room.type === 'workflow') {
+        const runId = typeof room.data?.['runId'] === 'string' ? room.data['runId'] : '';
+        if (runId !== '') return addressOf('workflow', runId);
+    }
+    if (room.type === 'task') return addressOf('task', room.id);
+    if (room.type === 'project') return addressOf('project', room.id.replace(/^proj:/, ''));
+    return addressOf(DEFAULT_PAGE, room.id);
+}
+
+/**
+ * 反向：实体地址 → 后台那个容器（用 room 列表当映射）。
+ *
+ * 找不到返回 undefined —— 地址是用户能改的输入，指错地方要静默落回，不能抛。
+ */
+export function roomOfEntityAddress(address: NavAddress, rooms: readonly RoomLike[]): RoomLike | undefined {
+    for (const room of rooms) {
+        const mapped = entityAddressOf(room);
+        if (mapped.page === address.page && mapped.id === address.id) return room;
+    }
+    return undefined;
 }

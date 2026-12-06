@@ -41,6 +41,12 @@ import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf }
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
+import { FlowPage } from './FlowPage';
+import { SpecPage } from './SpecPage';
+import { SPEC_PAGE } from './spec';
+import { WORKFLOW_PAGE } from './workflow';
+import { TaskBotsView } from './TaskBots';
+import { TaskWorkflowsView } from './TaskWorkflows';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
 //
@@ -73,7 +79,8 @@ const taskPage = definePage({
     // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
     sides: [
         area('detail', { slot: 'left', title: '任务详情', size: 320, min: 240 }),
-        area('assets', { slot: 'right', title: '资产', size: 320, min: 240, initial: 'collapsed' }),
+        // 右侧 viewset：工作流 / 资产 两个 view 住同一区（界面自己长成 tab）
+        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -82,9 +89,15 @@ export const projectPage = definePage({
     type: 'project',
     title: '项目',
     center: conversation(),
-    // 项目页没有 assets：项目没有「这一轮聊出来的东西」这层
     sides: [
         area('detail', { slot: 'left', title: '项目信息', size: 320, min: 240 }),
+        // 右侧 viewset：项目也能起工作流（2026-12-05），列表要有个落点。
+        //
+        // 区域 id 与任务页统一叫 `assets`：标题栏那排区域开关是**跳页不跳按钮**的
+        // 固定清单（`App.tsx` 的 `AREA_SLOTS`），按 id 找区域。叫 `workflows` 的话
+        // 那颗按钮会显示「「资产」不属于这一页」—— 点了没反应，右侧永远打不开
+        // （2026-12-05 真机实测踩到）。名字跟 id 走，标题才是给人看的。
+        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -145,6 +158,40 @@ export const usagePage = definePage({
     type: USAGE_PAGE,
     title: '用量花费',
     center: area('usage', { slot: 'center', title: '用量花费', size: 'fr', min: 480 }),
+});
+
+/**
+ * 「工作流」页（2026-12-02）：独立路由 `/workflow/:id`，盒流形态。
+ *
+ * 用户定的方向：不塞进任务房 —— 工作流有自己的页面（可寻址、可刷新、可开第二个），
+ * 任务房只留入口。单区域页：主内容就是盒流 + 单元列表 + 执行记录。
+ */
+export const workflowPage = definePage({
+    type: WORKFLOW_PAGE,
+    title: '工作流',
+    // 区域标题栏右端放运行控制（状态 / 暂停 / 继续 / 停止 / 配置）—— 2026-12-03 用户：
+    // 「这些都挪到 view 标题栏里，现在太占地方了」。图与对话是两个 view（见 wbViews），
+    // 共享这条栏：运行控制是 run 级的，在哪一屏都该点得到。
+    // 新版工作流页自带阶段条与动作（FlowPage），区域标题栏不再挂运行控制
+    center: area('workflow', { slot: 'center', title: '工作流', size: 'fr', min: 640 }),
+});
+
+/**
+ * 房间类型 → 页模板。**唯一一处**这个判断，别在别处再抄一份。
+ *
+ * `Room.type` 是开放字符串（见 agent/protocol 的 Room），所以必须有兜底：只认
+ * `task` / `project`，其余一律 generic。
+ */
+/**
+ * 「工作流定义」页（2026-12-06，u154/u155）：独立路由 `/spec[/<id>]`。
+ *
+ * 为什么单独一页而不是塞进工作流 run 页：spec 是**定义**、run 是**实例**；
+ * 看定义不该先进某条 run 再找入口。可寻址、可刷新回来、可开第二个（对照两份 spec）。
+ */
+export const specPage = definePage({
+    type: SPEC_PAGE,
+    title: '工作流定义',
+    center: area('spec', { slot: 'center', title: '工作流定义', size: 'fr', min: 640 }),
 });
 
 /**
@@ -508,6 +555,43 @@ export const wbViews = [
         },
         render: () => <DetailArea />,
     }),
+    // 工作流页（2026-12-04 第三轮简化）：单单元 + 阶段序列，一屏搞定 ——
+    // 阶段条 + 需求文档/验收清单 + 对话（FlowPage）。旧的图/对话两个 view 随旧模型一起下线。
+    defineView({
+        id: 'flow',
+        title: '流程',
+        placement: { workflow: { area: 'workflow' } },
+        render: () => <FlowPage />,
+    }),
+    // 任务左栏的「工作流」：这个任务跑过的 run 卡片，点一张跳到 /workflow/<id>
+    // （2026-12-03 用户：「给任务的左栏加一个 viewtab，工作流」）
+    // 任务左栏的「Bot」：这个任务相关的 bot（助手 + 工作流步骤 bot）与它们的模型
+    // （2026-12-04 用户：bot 列表是新东西，列到左栏；组件复用会话面的头像与模型 chip）
+    defineView({
+        id: 'task-bots',
+        title: 'Bot',
+        placement: { task: { area: 'detail' } },
+        render: () => <TaskBotsView />,
+    }),
+    // 工作流列表：任务与项目**共用同一个组件** —— 两边回答的是同一个问题
+    //（「这个容器跑过哪些 run、各自到哪了」），差别只在传下去的容器 id。
+    //
+    // 位置（2026-12-05 用户裁，从左侧改成右侧）：放**右侧 viewset**（`slot: 'right'`），
+    // 不跟「目标 / 详情」挤在左栏。左栏回答的是「这个容器是什么」，
+    // 右侧回答的是「它跑出过什么」—— 工作流属于后者。
+    // 项目页以前完全没有这个入口，项目发起的 run 除了一条 `/workflow/<id>` 地址
+    // 就再也找不回来（用户原话：「没有落点」）。
+    defineView({
+        id: 'task-workflows',
+        title: '工作流',
+        // 两侧都是 `assets`：任务页那里是「工作流 + 资产」同居，项目页只有「工作流」。
+        // 区域 id 必须一致 —— 标题栏的区域开关按 id 找（见 `App.tsx` 的 `AREA_SLOTS`）。
+        placement: {
+            task: { area: 'assets' },
+            project: { area: 'assets' },
+        },
+        render: () => <TaskWorkflowsView />,
+    }),
     defineView({
         id: 'chat',
         title: '对话',
@@ -567,6 +651,13 @@ export const wbViews = [
         title: '用量花费',
         placement: { [USAGE_PAGE]: { area: 'usage' } },
         render: () => <UsageView />,
+    }),
+    // 工作流定义（2026-12-06 u155）：列出所有 spec，可视化 + 源码两种形式看同一份定义
+    defineView({
+        id: 'spec',
+        title: '工作流定义',
+        placement: { [SPEC_PAGE]: { area: 'spec' } },
+        render: () => <SpecPage />,
     }),
     defineView({
         id: 'guide',

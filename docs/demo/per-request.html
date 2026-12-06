@@ -1,0 +1,297 @@
+<!doctype html>
+<!--
+  per-request.html —— 「每请求实际发了什么」的真数据版（u143 + u144）
+
+  ★ 这一版的数字**全部来自真实录制**，没有一个是估算：
+    源 = run/diy2/lab/sessions/bot-task_t-001.jsonl 里的 request 记录（u142 落地后第一批）。
+    turn=29，共 4 次请求，最后一次 90774 字节。
+
+  为什么重写：上一版我用「checkpoint 里 8 条消息」外推整段历史，得出 messages 只占 3.7%
+  —— 实际 51%，是最大的一块。差 60 倍。这一版只放量出来的数。
+
+  三个发现（都与我先前的猜测相反）：
+    1. messages 是最大的一块（51%），不是 system；
+    2. system 里 92% 是那一条 persona/约定（23.4k），后面 7 个小节加起来才 2k；
+    3. 相邻两次请求只有 messages 在长（system/tools 指纹完全没变）—— diff 一跑就看出来了。
+-->
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>每请求上下文 · 真数据</title>
+<style>
+:root {
+  --background:#0a0a0a; --foreground:#fafafa; --card:#171717; --muted:#262626;
+  --muted-foreground:#a1a1aa; --border:#2e2e2e; --accent:#262626; --ring:#525252;
+  --sky:#38bdf8; --violet:#a78bfa; --emerald:#34d399; --amber:#fbbf24; --radius:10px;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--background); color:var(--foreground);
+  font-family:system-ui,-apple-system,'Segoe UI',sans-serif; font-size:13px; line-height:1.5; }
+.layout { display:grid; grid-template-columns:1fr 520px; gap:1px; min-height:100vh; background:var(--border); }
+.chat { background:var(--background); padding:20px 24px; color:var(--muted-foreground); }
+.bubble { background:var(--card); border:1px solid var(--border); border-radius:var(--radius);
+  padding:10px 12px; margin-bottom:10px; max-width:540px; }
+.bubble b { color:var(--foreground); }
+.panel { background:var(--background); display:flex; flex-direction:column; overflow:hidden; }
+.hd { display:flex; align-items:center; gap:8px; padding:8px 12px;
+  border-bottom:1px solid var(--border); font-weight:600; }
+.hd .sub { color:var(--muted-foreground); font-weight:400; font-size:11px; }
+.bd { padding:12px; display:flex; flex-direction:column; gap:12px; overflow:auto; flex:1; }
+.lbl { font-size:11px; color:var(--muted-foreground); text-transform:uppercase;
+  letter-spacing:.04em; margin-bottom:6px; display:flex; align-items:center; gap:6px; }
+.reqs { display:flex; flex-direction:column; gap:1px; border:1px solid var(--border);
+  border-radius:var(--radius); overflow:hidden; }
+.req { background:var(--card); padding:7px 10px; display:grid;
+  grid-template-columns:28px 1fr auto; gap:2px 8px; align-items:center; cursor:pointer;
+  border:0; color:inherit; font:inherit; text-align:left; width:100%; }
+.req:hover { background:var(--accent); }
+.req.on { box-shadow:inset 2px 0 0 var(--sky); }
+.req .idx { color:var(--muted-foreground); font-variant-numeric:tabular-nums; font-size:11px; }
+.req .info { font-size:11px; color:var(--muted-foreground); }
+.req .sz { font-variant-numeric:tabular-nums; font-weight:600; }
+.chg { font-size:10px; padding:0 4px; border-radius:3px; margin-left:4px; border:1px solid; font-weight:400; }
+.chg.sys { color:var(--sky); border-color:var(--sky); }
+.chg.add { color:var(--emerald); border-color:var(--emerald); }
+.tree { border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; }
+.node { display:grid; grid-template-columns:14px 1fr auto auto; gap:6px; align-items:center;
+  padding:6px 10px; cursor:pointer; border:0; background:var(--card); color:inherit;
+  font:inherit; text-align:left; width:100%; border-bottom:1px solid var(--border); }
+.node:last-child { border-bottom:0; }
+.node:hover { background:var(--accent); }
+.node .caret { color:var(--muted-foreground); font-size:9px; width:10px; }
+.node .label { display:flex; align-items:center; gap:5px; overflow:hidden;
+  text-overflow:ellipsis; white-space:nowrap; }
+.dot { width:7px; height:7px; border-radius:2px; flex:none; }
+.node .num { font-variant-numeric:tabular-nums; font-size:11px; color:var(--muted-foreground); }
+.node .pct { font-variant-numeric:tabular-nums; font-size:11px; width:34px; text-align:right;
+  color:var(--muted-foreground); }
+.kids { background:color-mix(in oklab, var(--card) 60%, var(--background)); }
+.kid { display:grid; grid-template-columns:1fr auto auto; gap:6px; align-items:center;
+  padding:4px 10px 4px 30px; font-size:12px; }
+.kid.changed { box-shadow:inset 2px 0 0 var(--emerald); }
+.kid .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex;
+  align-items:center; gap:5px; }
+.kid .role { font-size:10px; color:var(--muted-foreground); border:1px solid var(--border);
+  border-radius:3px; padding:0 3px; flex:none; }
+.kid .num { font-variant-numeric:tabular-nums; color:var(--muted-foreground); font-size:11px; }
+.preview { grid-column:1/-1; padding:0 0 4px 30px; font-size:11px; color:var(--muted-foreground);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,monospace; }
+.note { font-size:11px; color:var(--muted-foreground); display:flex; gap:6px;
+  align-items:flex-start; padding:8px 10px; background:var(--muted); border-radius:var(--radius); line-height:1.45; }
+.note b { color:var(--foreground); font-weight:600; }
+.bar { display:flex; height:6px; border-radius:3px; overflow:hidden; margin:6px 0 4px; }
+.bar i { display:block; height:100%; }
+.legend { display:flex; gap:12px; font-size:11px; color:var(--muted-foreground); flex-wrap:wrap; }
+.legend span { display:flex; align-items:center; gap:4px; }
+code { font-family:ui-monospace,monospace; font-size:11px; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="chat">
+    <div class="bubble"><b>我</b><br />收到吗？只回一个字。</div>
+    <div class="bubble" style="box-shadow:inset 2px 0 0 var(--emerald)">
+      <b>任务树与多会话</b> <span style="font-size:10px">deepseek-v4.1-flash</span><br />
+      收到。
+    </div>
+    <div style="margin-top:24px;font-size:12px">
+      ← 对话区。右侧「上下文」与「工作流」「资产」同列。<br /><br />
+      这一轮发了 <b>4 次请求</b>（每步全量重发），所以右栏按<b>请求</b>排。
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="hd">上下文 <span class="sub">turn 29 · 4 次请求 · 88.6k</span></div>
+    <div class="bd">
+      <div>
+        <div class="lbl">
+          请求
+          <span class="legend" style="margin-left:auto">
+            <span><i class="dot" style="background:var(--emerald)"></i>消息增长</span>
+          </span>
+        </div>
+        <div class="reqs">
+                            <button class="req" onclick="pick(0)">
+                                <span class="idx">#1</span>
+                                <span class="info">64 条消息</span>
+                                <span class="sz">83.2k</span>
+                            </button>
+                            <button class="req" onclick="pick(1)">
+                                <span class="idx">#2</span>
+                                <span class="info">66 条消息<span class="chg add">+2030B</span></span>
+                                <span class="sz">85.2k</span>
+                            </button>
+                            <button class="req" onclick="pick(2)">
+                                <span class="idx">#3</span>
+                                <span class="info">68 条消息<span class="chg add">+2030B</span></span>
+                                <span class="sz">87.2k</span>
+                            </button>
+                            <button class="req on" onclick="pick(3)">
+                                <span class="idx">#4</span>
+                                <span class="info">70 条消息<span class="chg add">+1513B</span></span>
+                                <span class="sz">88.6k</span>
+                            </button>
+        </div>
+      </div>
+
+      <div>
+        <div class="lbl">最后一次请求 · 三段占比</div>
+        <div class="bar">
+          <i style="width:28.7%;background:var(--sky)"></i>
+          <i style="width:20.4%;background:var(--violet)"></i>
+          <i style="width:51.0%;background:var(--emerald)"></i>
+        </div>
+        <div class="legend">
+          <span><i class="dot" style="background:var(--sky)"></i>system 25.4k (29%)</span>
+          <span><i class="dot" style="background:var(--violet)"></i>tools 18.0k (20%)</span>
+          <span><i class="dot" style="background:var(--emerald)"></i>messages 45.2k (51%)</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="lbl">把它展开（点一行）</div>
+        <div class="tree">
+          <button class="node" onclick="toggle('sys')">
+            <span class="caret" id="c-sys">▶</span>
+            <span class="label"><i class="dot" style="background:var(--sky)"></i>system · 8 小节</span>
+            <span class="num">25.4k</span><span class="pct">29%</span>
+          </button>
+          <div class="kids" id="sys" hidden>
+                                <div class="kid changed">
+                                    <span class="name">你是「任务树与多会话」，这个实体的专属 bot。<span class="chg sys">最大</span></span>
+                                    <span class="num">23.3k</span><span class="num">26.3%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">**人说话的当轮，先看账本再回答**：用户每句话先问一遍「这要我做点</span>
+                                    <span class="num">128B</span><span class="num">0.1%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">**落条目先定形状**：数这句话里有几件「做完能被人验收的产出」——</span>
+                                    <span class="num">160B</span><span class="num">0.2%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">**账本只有两层：目标（顶层）→ 需求（挂在目标下）**，不再往下嵌</span>
+                                    <span class="num">237B</span><span class="num">0.3%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">**产物要给地址、用途、寿命**（起服务 / 写文档 / 出报告之后</span>
+                                    <span class="num">550B</span><span class="num">0.6%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">**worktree / 分支的归属：先查，再判断，别默认「别人」*</span>
+                                    <span class="num">330B</span><span class="num">0.4%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">**每轮从账本里挑活**：上下文 units 节的 ready 就是</span>
+                                    <span class="num">461B</span><span class="num">0.5%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">**看图用 view_image，不要自己调模型 API**：要分析</span>
+                                    <span class="num">328B</span><span class="num">0.4%</span>
+                                </div>
+          </div>
+
+          <button class="node" onclick="toggle('tools')">
+            <span class="caret" id="c-tools">▶</span>
+            <span class="label"><i class="dot" style="background:var(--violet)"></i>tools · 19 个</span>
+            <span class="num">18.0k</span><span class="pct">20%</span>
+          </button>
+          <div class="kids" id="tools" hidden>
+                                <div class="kid">
+                                    <span class="name">工具 #[4]</span>
+                                    <span class="num">3.0k</span><span class="num">3.4%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">工具 #[13]</span>
+                                    <span class="num">2.0k</span><span class="num">2.2%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">工具 #[7]</span>
+                                    <span class="num">2.0k</span><span class="num">2.2%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">工具 #[2]</span>
+                                    <span class="num">1.7k</span><span class="num">1.9%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">工具 #[12]</span>
+                                    <span class="num">1.3k</span><span class="num">1.4%</span>
+                                </div>
+                                <div class="kid">
+                                    <span class="name">工具 #[14]</span>
+                                    <span class="num">1011B</span><span class="num">1.1%</span>
+                                </div>
+          </div>
+
+          <button class="node changed" onclick="toggle('msgs')">
+            <span class="caret" id="c-msgs">▶</span>
+            <span class="label"><i class="dot" style="background:var(--emerald)"></i>messages · 70 条</span>
+            <span class="num">45.2k</span><span class="pct">51%</span>
+          </button>
+          <div class="kids" id="msgs" hidden>
+                                <div class="kid">
+                                    <span class="name"><span class="role">user</span></span>
+                                    <span class="num">4B</span><span class="num">‑</span>
+                                    <div class="preview">!pwd</div>
+                                </div>
+                                <div class="kid">
+                                    <span class="name"><span class="role">assistant</span></span>
+                                    <span class="num">277B</span><span class="num">‑</span>
+                                    <div class="preview">{"role":"assistant","content":null,"reasoning_content":"用户只发</div>
+                                </div>
+                                <div class="kid">
+                                    <span class="name"><span class="role">tool</span></span>
+                                    <span class="num">192B</span><span class="num">‑</span>
+                                    <div class="preview">--- ok: true exit_code: 0 duration_ms: 21 timeout_ms: 0 time</div>
+                                </div>
+                                <div class="kid">
+                                    <span class="name"><span class="role">assistant</span></span>
+                                    <span class="num">51B</span><span class="num">‑</span>
+                                    <div class="preview">当前目录：`/Users/ccc/git/diy/diy`（主仓工作树，branch `main`）。</div>
+                                </div>
+                                <div class="kid">
+                                    <span class="name"><span class="role">user</span></span>
+                                    <span class="num">36B</span><span class="num">‑</span>
+                                    <div class="preview">修改输入框和标题栏的'后台任务'为图标形式后台任务，任务数标数字到图标上</div>
+                                </div>
+                                <div class="kid"><span class="name" style="color:var(--muted-foreground)">… 中间 63 条</span><span class="num">‑</span><span class="num">‑</span></div>
+                                <div class="kid">
+                                    <span class="name"><span class="role">assistant</span></span>
+                                    <span class="num">455B</span><span class="num">‑</span>
+                                    <div class="preview">{"role":"assistant","content":null,"tool_calls":[{"id":"call</div>
+                                </div>
+                                <div class="kid">
+                                    <span class="name"><span class="role">tool</span></span>
+                                    <span class="num">714B</span><span class="num">‑</span>
+                                    <div class="preview">--- ok: true exit_code: 0 duration_ms: 4298 timeout_ms: 2400</div>
+                                </div>
+          </div>
+        </div>
+
+        <div class="note" style="margin-top:8px">
+          <span>ⓘ</span>
+          <span>
+            <b>这些数字全部来自真实录制</b>（u142：在 fetch 层读 ai-sdk 实际发出的请求体），不是估算。<br />
+            相邻请求一比：<b>system 与 tools 的指纹完全没变</b>，只有 messages 在增长
+            （+2030 / +2030 / +1513 字节）—— 这正是「表现出变更」要回答的问题。<br />
+            system 里 <b>92% 是那一条 persona</b>（23.8k），后面 7 个小节加起来才 2k。
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+function toggle(id) {
+  const el = document.getElementById(id);
+  el.hidden = !el.hidden;
+  const c = document.getElementById('c-' + id);
+  if (c) c.textContent = el.hidden ? '▶' : '▼';
+}
+function pick(i) {
+  document.querySelectorAll('.req').forEach((el, k) => el.classList.toggle('on', k === i));
+}
+</script>
+</body>
+</html>

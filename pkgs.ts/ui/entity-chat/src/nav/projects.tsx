@@ -125,6 +125,8 @@ const ProjectRow = React.memo(function ProjectRow({
             {shownTasks.map((task) => (
                 <div key={task.id} className={compact ? '' : 'ml-4'}>
                     <RoomRow room={task} compact={compact} onRequestDelete={onRequestDelete} />
+                    {/* 工作流不再作为侧栏子行（2026-12-05 用户）：只从任务页的「工作流」view 进。
+                        侧栏只放容器（项目 / 任务），工作流是任务内部的执行，不该在导航上多一层。 */}
                 </div>
             ))}
         </div>

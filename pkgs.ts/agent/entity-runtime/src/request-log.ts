@@ -1,0 +1,300 @@
+// request-log.ts —— 每次 LLM 请求真正发出去的是什么（u142）。
+//
+// ── 为什么要它（用户 2026-12-06）──
+//   「需要一个完整的每请求实际上下文内容的树形 UI，表现出系统和 user 消息内的变更」
+//   「揣摩一下如何能更好的观测上下文实际发了啥，做到心中有底」
+//
+// 上下文树（context-tree.ts）只能看**估算**，因为产品里从没留过请求体。
+// 这个模块补那一步：在真正发请求的地方旁路记一份，于是「实际发了什么」不再是推理。
+//
+// ── 记什么、不记什么（这三条决定它能不能长期开着）──
+//   · **记结构，不记全文**：每次请求按段（system / tools / messages）记字节数与指纹，
+//     消息按条记 role + 长度 + 前 80 字摘要。一次 20 万 token 的请求 ≈ 800KB 原文，
+//     全存下来一天就是几个 G —— 而且里面有用户原话与工具输出，属于会话数据，
+//     不该抄第二份（这条纪律沿用 `case-capture.ts`）。
+//   · **全文可选**：`fullText` 打开才存原文，且只留最近 N 次（默认 20），用于「我要看这一次到底发了啥」。
+//   · **永不抛**：它在 HTTP 热路径上。写失败只丢一条诊断，不能让请求失败。
+//
+// ── 指纹怎么算（这是 diff 功能的基础，u144）──
+//   `hash()` 对每段内容取一个短哈希。两次请求同一段哈希相同 = 没变，
+//   变了就能立刻定位到「是哪一段变了」，不用逐字节比。这比存两份全文再 diff 便宜两个数量级。
+
+import { createHash } from 'node:crypto';
+
+/** 一条消息的摘要（不是全文） */
+export interface RequestMessageDigest {
+    readonly role: string;
+    /** 参与请求的字节数（JSON 长度） */
+    readonly bytes: number;
+    /** 内容指纹：变了说明这条消息变了 */
+    readonly hash: string;
+    /** 前 80 字（给人扫一眼用的上下文；不含全文） */
+    readonly preview: string;
+    /** 有几个 part（多模态 / 工具调用时 > 1） */
+    readonly parts?: number;
+}
+
+/** 一次请求里的一段（system / tools / messages 之一） */
+export interface RequestSegmentDigest {
+    readonly kind: 'system' | 'tools' | 'messages';
+    readonly bytes: number;
+    readonly hash: string;
+    /** 消息段才有：逐条摘要 */
+    readonly messages?: readonly RequestMessageDigest[];
+    /** 工具段才有：每个工具的名字与大小 */
+    readonly tools?: readonly { readonly name: string; readonly bytes: number; readonly hash: string }[];
+    /** system 段才有：每行的指纹（用于「system 里哪一节变了」） */
+    readonly systemChunks?: readonly { readonly label: string; readonly bytes: number; readonly hash: string }[];
+}
+
+export interface RequestRecord {
+    /** 毫秒时间戳 */
+    readonly at: number;
+    /** 归属（钩子处天然有，代理方案拿不到） */
+    readonly turnId?: string;
+    readonly botId?: string;
+    readonly modelKey?: string;
+    /** 这次请求的三段（顺序固定 system → tools → messages） */
+    readonly segments: readonly RequestSegmentDigest[];
+    /** 合计字节（三段之和；用来对账「上游报的 token 涨了，是哪里涨的」） */
+    readonly bytes: number;
+    /** 可选的全文（只有 `fullText` 打开且未超上限时才有） */
+    readonly fullText?: { readonly system?: string; readonly messages: unknown; readonly tools?: unknown };
+}
+
+function hash(text: string): string {
+    // 8 字节足够区分「变没变」；不用全长 64 位十六进制，日志里太吵
+    return createHash('sha256').update(text).digest('hex').slice(0, 12);
+}
+
+/**
+ * 真实 **UTF-8 字节数**（不是 `.length`）。
+ *
+ * 为什么纠这条：第一版写的是 `text.length` —— 那是 UTF-16 code unit 数，中文只算 1
+ * （`'中文测试'.length` = 4，真字节 = 12）。差 3 倍意味着「脱敏阈值 / 预算判断」全算错，
+ * 而且是**只会低估**的方向：越中文越乐观。上游报的 token 是按真字节折算的，两边对不上账。
+ */
+function bytesOf(value: unknown): { bytes: number; text: string } {
+    if (typeof value === 'string') return { bytes: Buffer.byteLength(value, 'utf8'), text: value };
+    const text = JSON.stringify(value) ?? '';
+    return { bytes: Buffer.byteLength(text, 'utf8'), text };
+}
+
+/** 摘要：去掉换行、压到 80 字（消息预览用） */
+function previewOf(value: unknown): string {
+    const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
+    return text.replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+/**
+ * 把 system 文本按**小节**切开，每节一个指纹。
+ *
+ * 为什么按行切而不是按字符：system 是「产品约定 + persona + 上下文变量树 + 工具提示」
+ * 拼起来的，每节几乎都以 `#` 或 `**` 开头。按行切能定位到「是 worktrees 那节变了」
+ * 而不是干巴巴一句「system 变了」。
+ */
+function chunksOfSystem(system: string): { label: string; bytes: number; hash: string }[] {
+    if (system === '') return [];
+    const lines = system.split('\n');
+    const chunks: { label: string; text: string }[] = [];
+    let current: { label: string; lines: string[] } | undefined;
+    for (const line of lines) {
+        // 小节起点：markdown 标题 / 加粗开头的独立行 / 空行之后的新段
+        const isHeading = /^#{1,6}\s/.test(line) || /^\*\*[^*]{1,40}\*\*/.test(line);
+        if (isHeading || current === undefined) {
+            if (current !== undefined) {
+                chunks.push({ label: current.label, text: current.lines.join('\n') });
+            }
+            current = { label: line.replace(/^#+\s*/, '').slice(0, 40) || '(开头)', lines: [line] };
+            continue;
+        }
+        current.lines.push(line);
+    }
+    if (current !== undefined) chunks.push({ label: current.label, text: current.lines.join('\n') });
+    return chunks.map((chunk) => ({
+        label: chunk.label,
+        bytes: Buffer.byteLength(chunk.text, 'utf8'),
+        hash: hash(chunk.text),
+    }));
+}
+
+export interface RequestDigestInput {
+    readonly system?: string | undefined;
+    readonly messages: readonly unknown[];
+    readonly tools?: unknown;
+    readonly at?: number;
+    readonly turnId?: string;
+    readonly botId?: string;
+    readonly modelKey?: string;
+}
+
+/**
+ * 把「即将发出去的请求」算成一份摘要。
+ *
+ * 调用点必须放在**所有改写之后**（`ensureReasoningReplay` 会补 reasoning_content），
+ * 否则记的是改写前的样子 —— 而那恰好不是上游收到的。
+ */
+export function digestRequest(input: RequestDigestInput): RequestRecord {
+    const segments: RequestSegmentDigest[] = [];
+
+    if (input.system !== undefined && input.system !== '') {
+        segments.push({
+            kind: 'system',
+            bytes: Buffer.byteLength(input.system, 'utf8'),
+            hash: hash(input.system),
+            systemChunks: chunksOfSystem(input.system),
+        });
+    }
+
+    if (input.tools !== undefined && input.tools !== null) {
+        const { bytes, text } = bytesOf(input.tools);
+        const list: { name: string; bytes: number; hash: string }[] = [];
+        // 工具通常是 `{ name: {...definition} }` 或数组；两种都兜住
+        const entries: [string, unknown][] = Array.isArray(input.tools)
+            ? (input.tools as unknown[]).map((tool, i) => {
+                  const name = (tool as { name?: string } | null)?.name ?? `[${String(i)}]`;
+                  return [name, tool];
+              })
+            : Object.entries(input.tools as Record<string, unknown>);
+        for (const [name, def] of entries) {
+            const d = bytesOf(def);
+            list.push({ name, bytes: d.bytes, hash: hash(d.text) });
+        }
+        list.sort((a, b) => b.bytes - a.bytes);
+        segments.push({ kind: 'tools', bytes, hash: hash(text), tools: list });
+    }
+
+    const digests: RequestMessageDigest[] = input.messages.map((message) => {
+        const m = message as { role?: string; content?: unknown } | null;
+        const content = m?.content;
+        const { bytes, text } = bytesOf(content ?? message);
+        const parts = Array.isArray(content) ? content.length : undefined;
+        return {
+            role: typeof m?.role === 'string' ? m.role : '(unknown)',
+            bytes,
+            hash: hash(text),
+            preview: previewOf(content ?? message),
+            ...(parts === undefined ? {} : { parts }),
+        };
+    });
+    const messagesText = JSON.stringify(input.messages) ?? '';
+    segments.push({
+        kind: 'messages',
+        bytes: Buffer.byteLength(messagesText, 'utf8'),
+        hash: hash(messagesText),
+        messages: digests,
+    });
+
+    return {
+        at: input.at ?? Date.now(),
+        ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
+        ...(input.botId === undefined ? {} : { botId: input.botId }),
+        ...(input.modelKey === undefined ? {} : { modelKey: input.modelKey }),
+        segments,
+        bytes: segments.reduce((sum, segment) => sum + segment.bytes, 0),
+    };
+}
+
+/**
+ * 两次请求的差异（u144）：人说「表现出系统和 user 消息内的变更」，答案在这里。
+ *
+ * 三档：
+ *   · `same`     —— 这一段指纹相同，完全没变（最常见：system 一般不变）
+ *   · `changed`  —— 变了，且能指出子项（哪条消息 / 哪个工具 / 哪节 system）
+ *   · `added` / `removed` —— 段本身出现或消失（如这次没带 tools）
+ */
+export type SegmentDiff =
+    | { readonly kind: 'same'; readonly segment: RequestSegmentDigest['kind']; readonly bytes: number }
+    | {
+          readonly kind: 'changed';
+          readonly segment: RequestSegmentDigest['kind'];
+          readonly bytes: number;
+          readonly deltaBytes: number;
+          /** 子项变化：消息按 `role#index` 对齐，system 按 label，工具按 name */
+          readonly items: readonly {
+              readonly label: string;
+              readonly change: 'added' | 'removed' | 'modified';
+              readonly deltaBytes: number;
+              readonly preview?: string;
+          }[];
+      }
+    | { readonly kind: 'added' | 'removed'; readonly segment: RequestSegmentDigest['kind']; readonly bytes: number };
+
+function itemsOf(segment: RequestSegmentDigest): { label: string; hash: string; bytes: number; preview?: string }[] {
+    if (segment.messages !== undefined) {
+        // 消息按位置对齐：多步轮次里消息**只追加**，位置对齐是最省的比对方式
+        return segment.messages.map((m, i) => ({
+            label: `${m.role}#${String(i)}`,
+            hash: m.hash,
+            bytes: m.bytes,
+            preview: m.preview,
+        }));
+    }
+    if (segment.tools !== undefined) {
+        return segment.tools.map((t) => ({ label: t.name, hash: t.hash, bytes: t.bytes }));
+    }
+    if (segment.systemChunks !== undefined) {
+        return segment.systemChunks.map((c) => ({ label: c.label, hash: c.hash, bytes: c.bytes }));
+    }
+    return [];
+}
+
+/** 比两次请求：返回每段的变化（顺序与 `segments` 一致） */
+export function diffRequests(prev: RequestRecord, next: RequestRecord): SegmentDiff[] {
+    const kinds: RequestSegmentDigest['kind'][] = ['system', 'tools', 'messages'];
+    const byKind = (record: RequestRecord, kind: RequestSegmentDigest['kind']): RequestSegmentDigest | undefined =>
+        record.segments.find((s) => s.kind === kind);
+    return kinds.map((kind) => {
+        const a = byKind(prev, kind);
+        const b = byKind(next, kind);
+        if (a === undefined && b === undefined) {
+            return { kind: 'same' as const, segment: kind, bytes: 0 };
+        }
+        if (a === undefined && b !== undefined) {
+            return { kind: 'added' as const, segment: kind, bytes: b.bytes };
+        }
+        if (a !== undefined && b === undefined) {
+            return { kind: 'removed' as const, segment: kind, bytes: a.bytes };
+        }
+        if (a!.hash === b!.hash) {
+            return { kind: 'same' as const, segment: kind, bytes: b!.bytes };
+        }
+        const before = itemsOf(a!);
+        const after = itemsOf(b!);
+        const items: {
+            label: string;
+            change: 'added' | 'removed' | 'modified';
+            deltaBytes: number;
+            preview?: string;
+        }[] = [];
+        const max = Math.max(before.length, after.length);
+        for (let i = 0; i < max; i += 1) {
+            const x = before[i];
+            const y = after[i];
+            if (x === undefined && y !== undefined) {
+                items.push({
+                    label: y.label,
+                    change: 'added',
+                    deltaBytes: y.bytes,
+                    ...(y.preview === undefined ? {} : { preview: y.preview }),
+                });
+            } else if (x !== undefined && y === undefined) {
+                items.push({ label: x.label, change: 'removed', deltaBytes: -x.bytes });
+            } else if (x !== undefined && y !== undefined && x.hash !== y.hash) {
+                items.push({
+                    label: y.label,
+                    change: 'modified',
+                    deltaBytes: y.bytes - x.bytes,
+                    ...(y.preview === undefined ? {} : { preview: y.preview }),
+                });
+            }
+        }
+        return {
+            kind: 'changed' as const,
+            segment: kind,
+            bytes: b!.bytes,
+            deltaBytes: b!.bytes - a!.bytes,
+            items,
+        };
+    });
+}
