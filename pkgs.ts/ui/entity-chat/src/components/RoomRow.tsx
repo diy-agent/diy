@@ -28,8 +28,9 @@ import {
     roomTitle,
     taskNumberOf,
     taskStatusOf,
-    workflowCursorOf,
-    workflowStatusLabel,
+    workflowStageText,
+    workflowStateInk,
+    workflowStateText,
     type Room,
 } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -167,8 +168,16 @@ export function RoomRowView({
      */
     const isWorkflow = room.type === 'workflow';
     const isTask = room.type === 'task';
-    const workflowStatus = workflowStatusLabel(room);
-    const workflowCursor = workflowCursorOf(room);
+    /**
+     * 工作流行要说的三件事（2026-12-06 用户：「workflow room 的状态也要提示出来，
+     * 和任务的提示类似，要完整提示」）：
+     *   · `workflowStateLabel` —— 一句话状态（`pending` 时换成原因：「等你处理」/「这一步失败了」…）；
+     *   · `workflowStage` —— 跑到第几段 / 共几段 + 段名（`2/6 · 评审`）；
+     *   · `workflowAgo` —— 多久没动了（下面那颗时间走的是通用的 `activityAgo`，同一个源）。
+     * 三个都进 `title`（悬停看全文）与行尾那枚胶囊（扫一眼看重点）。
+     */
+    const workflowStateLabel = workflowStateText(room);
+    const workflowStage = workflowStageText(room);
     const running = useRunningOf(room.id) > 0;
     /**
      * 排队中的投递（含重启后的待续跑）。与 `running` 同一个口径：项目房间自己的投递也算。
@@ -204,6 +213,30 @@ export function RoomRowView({
         workflowRunId === ''
             ? formatAddress(roomAddressOf(room))
             : formatAddress(addressOf('workflow', workflowRunId));
+    /**
+     * 工作流行的悬停全文：状态 + 阶段 + 验收进度 + 打回次数。
+     *
+     * 与任务行的悬停同一个用途（「完整提示」）：任务说「几个成员出错 / 在跑 / 排队 / 未读」，
+     * 工作流该说的是**这次跑到哪、卡在等谁** —— 它没有 bot 席位那一套，硬套任务的字段只会胡写。
+     */
+    const workflowTitleSuffix = isWorkflow
+        ? [
+              workflowStateLabel === undefined ? '' : `（${workflowStateLabel}）`,
+              workflowStage === undefined ? '' : `（${workflowStage}）`,
+              (() => {
+                  const total = room.data['acceptanceTotal'];
+                  const done = room.data['acceptanceDone'];
+                  return typeof total === 'number' && total > 0
+                      ? `（验收 ${String(typeof done === 'number' ? done : 0)}/${String(total)}）`
+                      : '';
+              })(),
+              (() => {
+                  const round = room.data['round'];
+                  return typeof round === 'number' && round > 0 ? `（打回 ${String(round)} 次）` : '';
+              })(),
+              room.data['gear'] === 'manual' ? '（干预中：bot 不会自己推进）' : '',
+          ].join('')
+        : '';
 
     // 收起态（rail 56px）：**只留一个图标**。形状 = 容器种类（任务 open/closed，项目 =
     // 文件夹），状态装饰（出错红 / 在跑呼吸）两种容器一样有。行本身是链接，所以状态只能
@@ -217,7 +250,7 @@ export function RoomRowView({
                     event.preventDefault();
                     openRoom(room);
                 }}
-                title={`${room.type}：${roomTitle(room)}${workflowStatus === undefined ? '' : `（${workflowStatus}）`}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
+                title={`${room.type}：${roomTitle(room)}${workflowTitleSuffix}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
                     active
                         ? 'bg-sidebar-accent text-sidebar-accent-foreground'
@@ -337,7 +370,7 @@ export function RoomRowView({
                         event.preventDefault();
                         actions.select(room.id);
                     }}
-                    title={`${roomTitle(room)}${workflowStatus === undefined ? '' : ` · ${workflowStatus}`}${workflowCursor === undefined ? '' : ` · 当前步骤 ${workflowCursor}`}`}
+                    title={`${roomTitle(room)}${workflowTitleSuffix}`}
                     className="min-w-0 flex-1 truncate text-left"
                 >
                     {roomTitle(room) === '' ? '工作流' : roomTitle(room)}
@@ -366,15 +399,28 @@ export function RoomRowView({
                 </span>
             )}
 
-            {/* 工作流实例的状态（运行中 / 已暂停 / 已完成 / 已中止）：
-                这一行名字固定叫「工作流」，光看名字分不出哪次跑完了、哪次被中止了 ——
-                唯一能区分的就是它。运行中的那几次还有图标上的呼吸点。 */}
-            {isWorkflow && workflowStatus !== undefined && (
+            {/* 工作流的状态与进度（2026-12-06 用户：「workflow room 的状态也要提示出来，
+                和任务的提示类似，要完整提示」）。
+                两枚小胶囊，各说一件事 —— 与侧栏那条「一个形状只说一件事」的规矩一致：
+                  · 状态：pending 时说的是**原因**（等你处理 / 这一步失败了 / 已停工…），
+                    因为「搁置」一个词盖了五种完全不同的处境；
+                  · 阶段：`2/6 · 评审`，回答「跑到哪了」。
+                颜色跟状态图标（`StatusGlyph` 的 `WORKFLOW_INK`）同一个色系；
+                运行中的那几次还有图标上的呼吸点，这里不重复画。 */}
+            {isWorkflow && workflowStateLabel !== undefined && (
                 <span
-                    title={`工作流 ${workflowStatus}${workflowCursor === undefined ? '' : ` · 当前步骤 ${workflowCursor}`}`}
-                    className="shrink-0 rounded-full border px-1.5 text-xs text-muted-foreground"
+                    title={`工作流${workflowTitleSuffix}`}
+                    className={`shrink-0 rounded-full border px-1.5 text-xs ${workflowStateInk(room)}`}
                 >
-                    {workflowStatus}
+                    {workflowStateLabel}
+                </span>
+            )}
+            {isWorkflow && workflowStage !== undefined && (
+                <span
+                    title={`跑到第 ${workflowStage} 段`}
+                    className="shrink-0 rounded-full border px-1.5 text-xs tabular-nums text-muted-foreground"
+                >
+                    {workflowStage}
                 </span>
             )}
 

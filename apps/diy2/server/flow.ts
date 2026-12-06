@@ -19,6 +19,7 @@ import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
 import { latestVersion, listSpecDirs, readSpecVersion } from '@diy-agent/entity-runtime';
 import {
     backTargetsOf,
+    flowRoomData,
     stageIndex,
     validateStages,
     type FlowAcceptanceItem,
@@ -463,11 +464,19 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         return [...run.history, { ...entry, at: now() }];
     }
 
+    /**
+     * 把 run 的最新状态推到它那间房的 `data`（侧栏 / 面包屑 / 房间列表读的就是这份）。
+     *
+     * 写的是**完整投影** `flowRoomData(run)`，不是零星几个字段 —— 原先这里只写
+     * `flowRunId / title`，于是侧栏上那条工作流行永远是个没有状态、也挂不回父任务的灰条：
+     *   · 归属（`ownerType/ownerId`）没推过 → 侧栏找子行落空；
+     *   · 状态 / 阶段 / 进度没推过 → 那一行说不清「跑到哪了」。
+     *
+     * 真源仍是 `flow_runs`（`room.data` 只是淡投影），所以这里不写 `doc / acceptance` 正文。
+     */
     function syncRoom(run: FlowRun): void {
         if (run.roomId === null) return;
-        // **只写定位用的字段**：阶段 / 状态的真源在 flow_runs 与 status 快照里，
-        // room.data 再存一份就是两个真源（用户 2026-12-04：避免数据/状态分散）。
-        deps.updateRoomData(run.roomId, { flowRunId: run.id, title: run.title });
+        deps.updateRoomData(run.roomId, flowRoomData(run));
     }
 
     /**
@@ -847,33 +856,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 ...(ownerBot === undefined ? [] : [memberOf(ownerBot)]),
                 ...Object.values(bots).map((botId) => memberOf(botId)),
             ];
-            const room: Room = {
-                id: roomId,
-                type: 'workflow',
-                /*
-                 * 目录与归属分开（2026-12-06，u149）：
-                 *   · `dir` —— 这次干活在哪个目录（`cwdOf` 第一优先级读它）；
-                 *   · `ownerType/ownerId` —— run 属于哪个容器。
-                 *
-                 * 原先靠 `data.taskId` 让 `cwdOf` 反查任务 workspace，那是 `task_id` 存在
-                 * 的唯一理由。现在显式给 dir —— 没有 cwd 就没有 bash / read / edit，
-                 * 阶段 bot 一步都干不了（2026-12-01 在旧工作流上踩过这个坑）。
-                 * 不给 dir 时 `cwdOf` 仍会按 config.workDir → 项目 dir → 任务 workspace 兜底。
-                 */
-                data: {
-                    title: input.title,
-                    runId,
-                    flow: true,
-                    ...(input.dir === undefined ? {} : { dir: input.dir }),
-                    ownerType,
-                    ownerId,
-                    currentStage: stages[0]!.id,
-                },
-                members,
-            };
-            store.saveRoom(room);
-            store.setMembers(roomId, room.members);
-            deps.actorOf(room);
             const run: FlowRun = {
                 id: runId,
                 ownerType,
@@ -896,6 +878,31 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 createdAt: now(),
                 updatedAt: now(),
             };
+            const room: Room = {
+                id: roomId,
+                type: 'workflow',
+                /*
+                 * 目录与归属分开（2026-12-06，u149）：
+                 *   · `dir` —— 这次干活在哪个目录（`cwdOf` 第一优先级读它）；
+                 *   · `ownerType/ownerId` —— run 属于哪个容器。
+                 *
+                 * 原先靠 `data.taskId` 让 `cwdOf` 反查任务 workspace，那是 `task_id` 存在
+                 * 的唯一理由。现在显式给 dir —— 没有 cwd 就没有 bash / read / edit，
+                 * 阶段 bot 一步都干不了（2026-12-01 在旧工作流上踩过这个坑）。
+                 * 不给 dir 时 `cwdOf` 仍会按 config.workDir → 项目 dir → 任务 workspace 兜底。
+                 *
+                 * 投影走 `flowRoomData(run)`（与 `listRooms` / `syncRoom` 同一份）——
+                 * 手写一份的下场就是 `taskId` 恒为字符串 "undefined"、状态字段一个都没有。
+                 */
+                data: {
+                    ...flowRoomData(run),
+                    ...(input.dir === undefined ? {} : { dir: input.dir }),
+                },
+                members,
+            };
+            store.saveRoom(room);
+            store.setMembers(roomId, room.members);
+            deps.actorOf(room);
             store.saveFlowRun(run);
             await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
             /*
