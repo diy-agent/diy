@@ -1062,6 +1062,23 @@ export class BotSession {
                 ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                 ...(windowTokens === undefined ? {} : { windowTokens }),
                 ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
+                // 每次请求的三段摘要（u142）→ 会话日志一行。
+                // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
+                // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。
+                ...(this.deps.journal === undefined
+                    ? {}
+                    : {
+                          onRequestDigest: (record) => {
+                              this.deps.journal?.request({
+                                  turn: turn.turn,
+                                  turnId: turn.turnId,
+                                  segments: record.segments,
+                                  bytes: record.bytes,
+                                  at: record.at,
+                                  ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+                              });
+                          },
+                      }),
                 onToolStart: (call) =>
                     this.deps.journal?.toolStart({
                         turn: turn.turn,

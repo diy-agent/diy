@@ -161,6 +161,7 @@ export {
     createMemorySessionJournal,
     createSessionJournal,
     migrateLegacySessionState,
+    parseJournal,
     sessionJournalPath,
     verifySessionStorage,
     type JournalRecord,
@@ -168,6 +169,7 @@ export {
     type LegacySessionMigration,
     type SessionJournal,
 } from './session-journal';
+export { diffRequests, digestRequest, type RequestRecord, type SegmentDiff } from './request-log';
 export {
     usageSummary,
     type UsageBucket,

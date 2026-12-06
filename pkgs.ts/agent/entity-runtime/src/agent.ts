@@ -22,7 +22,8 @@ import { estimateMessagesTokens, guardMessages } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { endChildSpan, startChildSpan } from './tracing';
 import { captureCase } from './case-capture';
-import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf } from './providers';
+import { digestRequest, type RequestRecord } from './request-log';
+import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, type RequestDigestSink } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
 import type { LlmTiming, TimingSink } from './llm-timing';
@@ -82,6 +83,16 @@ export interface RunOptions {
      *   本步被插入的 steering 用户消息 + 模型产出的 assistant / tool 消息。
      */
     onStepTranscript?: (messages: ModelMessage[]) => void;
+    /**
+     * 每次模型请求的摘要（u142）。给会话层落盘用（`<home>/requests/<turnId>.jsonl`）。
+     * 不传 = 照常在内存里算但不落盘（测试 / 一次性调用）。
+     */
+    onRequestDigest?: (record: RequestRecord) => void;
+    /**
+     * 关掉请求摘要（缺省开）。为什么缺省开：上下文里「实际发了什么」是长期盲区，
+     * 而摘要只有几百字节一格 —— 一直开着才可能事后查（关掉的时候什么都没留下）。
+     */
+    recordRequests?: boolean;
     /**
      * 顶层工具**真正执行之前**回传这次调用（`onToolExecutionStart`）。
      *
@@ -309,9 +320,42 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             },
         });
     };
+    /**
+     * 每次请求的**三段摘要**（u142）：system / tools / messages 各多大、指纹是什么。
+     *
+     * 为什么记摘要而不是全文：一次 800KB、一天几个 G，而且里面有用户原话与工具输出。
+     * 摘要够回答「哪里胖、哪次变了」，要看全文另有开关（`DIY2_REQUEST_FULL=1`）。
+     *
+     * 落点：`<home>/requests/<turnId>.jsonl`，一行一次请求 —— 按轮次分文件，
+     * 因为人问的永远是「这一轮」，不是「今天所有请求」。
+     */
+    const requestSink: RequestDigestSink | undefined =
+        options.recordRequests === false
+            ? undefined
+            : (body) => {
+                  try {
+                      const record = digestRequest({
+                          at: body.at,
+                          ...(body.system === undefined ? {} : { system: body.system }),
+                          messages: body.messages,
+                          ...(body.tools === undefined ? {} : { tools: body.tools }),
+                          turnId,
+                          botId: options.bot.id,
+                          modelKey: effectiveModelKeyOf(currentModelKey),
+                      });
+                      options.onRequestDigest?.(record);
+                  } catch {
+                      /* 诊断是旁路：永不抛（见 request-log.ts 头注） */
+                  }
+              };
     const resolveModel =
         options.resolveModel ??
-        ((key: string) => modelOf(key, { sessionId: options.sessionId ?? turnId, onTiming: timingSink }));
+        ((key: string) =>
+            modelOf(key, {
+                sessionId: options.sessionId ?? turnId,
+                onTiming: timingSink,
+                ...(requestSink === undefined ? {} : { onRequest: requestSink }),
+            }));
     const result = streamText({
         model: options.model ?? resolveModel(currentModelKey),
         abortSignal: stall.signal,
