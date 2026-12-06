@@ -27,6 +27,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'flow-drop-task-id': '982b46dbb83ed92c', /* 055-flow-drop-task-id.ts */
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
     'flow-runs': 'd20a073cc83705b3', /* 050-flow-runs.ts */
+    'flow-specs': '1ca814e782130a19', /* 056-flow-specs.ts */
     'flow-state': '30fafddbb4135011', /* 052-flow-state.ts */
     'fold-bots': 'c2da4d530e84a40c', /* 014-fold-bots.ts */
     'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */

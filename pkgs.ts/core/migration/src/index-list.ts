@@ -58,6 +58,7 @@ import { migration as m52 } from './052-flow-state.js';
 import { migration as m53 } from './053-flow-owner.js';
 import { migration as m54 } from './054-turn-model.js';
 import { migration as m55 } from './055-flow-drop-task-id.js';
+import { migration as m56 } from './056-flow-specs.js';
 import type { Migration } from './types.js';
 
 /**
@@ -123,6 +124,7 @@ export const migrations: readonly Migration[] = [
     m53,
     m54,
     m55,
+    m56,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

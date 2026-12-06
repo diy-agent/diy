@@ -172,6 +172,27 @@ export const flowApi = RpcSchema.group({
         list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
         status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         advance: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /*
+         * ── 可编辑的流程定义 spec（2026-12-06 u150/u151）──
+         *
+         * spec 改了**不影响任何已在跑的 run**（run 用启动快照推进）——
+         * 用户原话：「快照的目的是给调测 flow 留出空间，不要改一下、改错了，影响现有流程」。
+         * 让别的 run 用上新定义是另一个动作（u152 的「推送」），不是保存就生效。
+         */
+        specList: RpcSchema.unary({ input: {}, output: Any }),
+        specGet: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
+        specSave: RpcSchema.unary({
+            input: {
+                specId: z
+                    .string()
+                    .regex(/^[a-z][a-z0-9_-]{0,23}$/, 'id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字）'),
+                name: z.string().min(1),
+                /** 阶段序列；合法性由服务端 validateStages 统一判（空 / 重复 id / bot 无 instruction…） */
+                stages: z.array(z.unknown()),
+            },
+            output: Any,
+        }),
+        specDrop: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
         back: RpcSchema.unary({
             input: { runId: Id, stageId: z.string().min(1), reason: z.string().optional() },
             output: Any,

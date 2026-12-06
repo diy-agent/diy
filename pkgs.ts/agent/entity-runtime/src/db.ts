@@ -14,6 +14,9 @@ import {
     parseHistory,
     parseStages,
     type FlowRun,
+    type FlowStage,
+    type FlowSpec,
+    type FlowSpecInput,
     type FlowStepRun,
 } from './flow';
 import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
@@ -537,6 +540,17 @@ export interface Store {
      * 那个字段已于 2026-12-06 删除（u149），归属只走 `owner_type/owner_id`。
      */
     listFlowRunsOfOwner(ownerType: 'task' | 'project', ownerId: string): FlowRun[];
+    // ── 可编辑的流程定义（spec，2026-12-06 u150/u151）──
+    //
+    // spec ≠ run.stages：前者可改（改它不影响在跑的 run），后者是启动快照。
+    // 读的时候 **先查库、查不到回落内置常量** —— 出厂就有 dev-review 可用，
+    // 改过之后以库里的为准。
+    listFlowSpecs(): FlowSpec[];
+    flowSpecOf(id: string): FlowSpec | undefined;
+    /** 保存（新建或更新，version 自增）；调用方负责先 `validateStages` */
+    saveFlowSpec(input: FlowSpecInput, options?: { builtin?: boolean }): FlowSpec;
+    /** 删掉非内置的 spec；内置返回 false（内置可改不可删） */
+    dropFlowSpec(id: string): boolean;
     /**
      * 还活着的 run（`running`）。
      *
@@ -2356,6 +2370,47 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .all(ownerId, ownerType) as Record<string, unknown>[];
             return rows.map(flowRunOfRow);
         },
+        listFlowSpecs() {
+            const rows = db
+                .prepare('SELECT * FROM flow_specs ORDER BY builtin DESC, id ASC')
+                .all() as Record<string, unknown>[];
+            return rows.map(flowSpecOfRow);
+        },
+        flowSpecOf(id) {
+            const row = db.prepare('SELECT * FROM flow_specs WHERE id = ?').get(id) as
+                | Record<string, unknown>
+                | undefined;
+            return row === undefined ? undefined : flowSpecOfRow(row);
+        },
+        saveFlowSpec(input, options) {
+            const now = Date.now();
+            const before = this.flowSpecOf(input.id);
+            const builtin = options?.builtin ?? before?.builtin ?? false;
+            if (before === undefined) {
+                db.prepare(
+                    `INSERT INTO flow_specs (id, name, stages, builtin, version, created_at, updated_at)
+                     VALUES (?,?,?,?,1,?,?)`,
+                ).run(input.id, input.name, JSON.stringify(input.stages), builtin ? 1 : 0, now, now);
+            } else {
+                // version 自增：推送时用它比对「对方是不是已经最新」（u152）
+                db.prepare('UPDATE flow_specs SET name=?, stages=?, version=version+1, updated_at=? WHERE id=?').run(
+                    input.name,
+                    JSON.stringify(input.stages),
+                    now,
+                    input.id,
+                );
+            }
+            const saved = this.flowSpecOf(input.id);
+            if (saved === undefined) throw new Error(`spec ${input.id} 保存后读不回来`);
+            return saved;
+        },
+        dropFlowSpec(id) {
+            const existing = this.flowSpecOf(id);
+            if (existing === undefined) return false;
+            if (existing.builtin) return false; // 内置的能改不能删
+            db.prepare('DELETE FROM flow_specs WHERE id = ?').run(id);
+            return true;
+        },
         saveFlowRun(run) {
             db.prepare(
                 `INSERT INTO flow_runs
@@ -3311,6 +3366,25 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
         round: Number(row['round'] ?? 0),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
+    };
+}
+
+/** flow_specs 一行 → FlowSpec（stages 存的是 JSON 文本） */
+function flowSpecOfRow(row: Record<string, unknown>): FlowSpec {
+    let stages: FlowStage[] = [];
+    try {
+        stages = parseStages(JSON.parse(String(row['stages'] ?? '[]')));
+    } catch {
+        stages = [];
+    }
+    return {
+        id: String(row['id']),
+        name: String(row['name'] ?? row['id']),
+        stages,
+        builtin: Number(row['builtin'] ?? 0) === 1,
+        version: Number(row['version'] ?? 1),
+        createdAt: Number(row['created_at'] ?? 0),
+        updatedAt: Number(row['updated_at'] ?? 0),
     };
 }
 

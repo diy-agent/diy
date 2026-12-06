@@ -123,6 +123,69 @@ export interface FlowStepRun {
 
 // ── 行 ↔ 对象 ───────────────────────────────────────────
 
+/** 一条 spec：可编辑的阶段序列 + 版本号 */
+export interface FlowSpec {
+    readonly id: string;
+    readonly name: string;
+    readonly stages: readonly FlowStage[];
+    /** 内置的不能删（可以改阶段 —— 「以库里为准」正是改的意义） */
+    readonly builtin: boolean;
+    /** 每次保存 +1；推送时用来比对「对方是不是已经最新」（u152） */
+    readonly version: number;
+    readonly createdAt: number;
+    readonly updatedAt: number;
+}
+
+export interface FlowSpecInput {
+    readonly id: string;
+    readonly name: string;
+    readonly stages: readonly FlowStage[];
+}
+
+const ACTORS = new Set(['bot', 'human', 'action']);
+const ADVANCES = new Set(['auto', 'human']);
+
+/**
+ * 校验一份阶段序列，返回人话错误列表（空数组 = 合法）。
+ *
+ * 为什么在存储层校验而不是界面层：spec 可以经 RPC 改、将来也能从文件导入，
+ * 每个入口自己校验一遍必然漏。**这是唯一一道门。**
+ */
+export function validateStages(stages: readonly FlowStage[]): string[] {
+    const errors: string[] = [];
+    if (stages.length === 0) {
+        errors.push('阶段序列不能为空');
+        return errors;
+    }
+    const seen = new Set<string>();
+    for (const [index, stage] of stages.entries()) {
+        const at = `第 ${String(index + 1)} 段`;
+        if (typeof stage.id !== 'string' || stage.id.trim() === '') {
+            errors.push(`${at}：id 不能为空`);
+        } else if (!/^[a-z][a-z0-9_-]{0,23}$/.test(stage.id)) {
+            errors.push(`${at}：id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字），当前是「${stage.id}」`);
+        } else if (seen.has(stage.id)) {
+            errors.push(`${at}：id「${stage.id}」重复了（阶段 id 必须唯一，推进靠它认阶段）`);
+        } else {
+            seen.add(stage.id);
+        }
+        if (typeof stage.name !== 'string' || stage.name.trim() === '') {
+            errors.push(`${at}：名字不能为空`);
+        }
+        if (!ACTORS.has(stage.actor)) {
+            errors.push(`${at}：actor 只能是 bot / human / action，当前是「${String(stage.actor)}」`);
+        }
+        if (!ADVANCES.has(stage.advance)) {
+            errors.push(`${at}：advance 只能是 auto / human，当前是「${String(stage.advance)}」`);
+        }
+        // bot 阶段没有提示词 = 它不知道要干什么，起跑才发现就晚了
+        if (stage.actor === 'bot' && (stage.instruction ?? '').trim() === '') {
+            errors.push(`${at}：bot 阶段必须写 instruction（否则这一步的 bot 不知道要干什么）`);
+        }
+    }
+    return errors;
+}
+
 export function parseStages(value: unknown): FlowStage[] {
     if (!Array.isArray(value)) return [];
     const out: FlowStage[] = [];

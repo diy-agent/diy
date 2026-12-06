@@ -23,7 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { createFlowHost, FLOW_TEMPLATE_NAMES } from './flow';
+import { BUILTIN_FLOWS, createFlowHost, FLOW_TEMPLATE_NAMES } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
@@ -48,6 +48,7 @@ import {
     snapshotAvailable,
     sourceQuotesOf,
     unitBoard,
+    validateStages,
     unitsContextText,
     usageSummary,
     type RunCodeHost,
@@ -453,7 +454,14 @@ function actorOf(spec: Room): RoomActor {
                     // 这条入口的输入契约仍叫 taskId（requirements 形状，旧客户端用）
                     ownerId: input.taskId,
                     title: input.title,
-                    templateId: input.templateId in FLOW_TEMPLATE_NAMES ? input.templateId : 'dev-review',
+                    /*
+                     * 未知 spec **不静默回落**（2026-12-06 u151 修）。
+                     *
+                     * 早先写的是 `input.templateId in FLOW_TEMPLATE_NAMES ? input.templateId : 'dev-review'`
+                     * —— 只在两个内置 id 里验，用户改过自己的 spec 之后就等于「传谁的都跑 dev-review」，
+                     * 而且一声不吭。校验交给 flow.start（它知道库里有哪几条），这里原样透传。
+                     */
+                    templateId: input.templateId,
                     doc,
                     acceptance: input.requirements.map((need) => `${need.title}（验收：${need.accept}）`),
                 });
@@ -2148,6 +2156,56 @@ export async function createDiy2App(opts: {
                 setGear: async ({ input }) => {
                     await flowOf().setGear(input.runId, input.gear);
                     return { ok: true };
+                },
+                /*
+                 * ── 可编辑的流程定义 spec（2026-12-06 u150/u151）──
+                 *
+                 * 这几个是**定义侧**：改它不影响任何已在跑的 run（run 用启动快照推进）。
+                 * 让别的 run 用上新定义是另一个动作（u152 推送），不在这里。
+                 */
+                specList: () => ({
+                    specs: store.listFlowSpecs().map((spec) => ({
+                        id: spec.id,
+                        name: spec.name,
+                        version: spec.version,
+                        builtin: spec.builtin,
+                        stageCount: spec.stages.length,
+                        updatedAt: spec.updatedAt,
+                    })),
+                    // 内置的也列出来（库里没有时它们仍然可用）—— 界面选择器要看到全部可选
+                    builtin: Object.entries(FLOW_TEMPLATE_NAMES).map(([id, name]) => ({ id, name })),
+                }),
+                specGet: ({ input }) => {
+                    const stored = store.flowSpecOf(input.specId);
+                    if (stored !== undefined) {
+                        return {
+                            id: stored.id,
+                            name: stored.name,
+                            stages: stored.stages,
+                            version: stored.version,
+                            builtin: stored.builtin,
+                        };
+                    }
+                    const builtin = BUILTIN_FLOWS[input.specId];
+                    if (builtin === undefined) throw new Error(`没有这个 spec：${input.specId}`);
+                    // 库里还没改过它：返回内置定义（version 0 = 从未保存过）
+                    return { id: input.specId, name: builtin.name, stages: builtin.stages, version: 0, builtin: true };
+                },
+                specSave: ({ input }) => {
+                    const stages = Array.isArray(input.stages) ? (input.stages as never[]) : [];
+                    // 校验是唯一一道门：spec 可以经 RPC / 将来的导入进来，不能指望每个入口自己验
+                    const errors = validateStages(stages);
+                    if (errors.length > 0) return { ok: false, errors };
+                    const saved = store.saveFlowSpec({
+                        id: input.specId,
+                        name: input.name,
+                        stages,
+                    });
+                    return { ok: true, version: saved.version };
+                },
+                specDrop: ({ input }) => {
+                    const dropped = store.dropFlowSpec(input.specId);
+                    return { ok: dropped, reason: dropped ? undefined : '内置 spec 能改不能删（或它不存在）' };
                 },
                 setDoc: async ({ input }) => {
                     flowOf().setDoc(input.runId, input.doc);

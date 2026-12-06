@@ -17,6 +17,7 @@ import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
 import {
     backTargetsOf,
     stageIndex,
+    validateStages,
     type FlowAcceptanceItem,
     type FlowGear,
     type FlowRun,
@@ -264,11 +265,34 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         return 'task';
     }
 
-    function stagesOfTemplate(templateId: string): { name: string; stages: FlowStage[] } {
-        // 内置优先：`dev-review` 这个名字在旧表里也有一条（两段、无 actor），
-        // 那是旧模型的模板 —— 新 flow 不能被它盖掉（2026-12-04 实测踩到：阶段只剩 dev/review）。
-        // 旧模板表已删（迁移 051）：阶段只来自内置模板与启动时显式给的 stages
-        return BUILTIN_FLOWS[templateId] ?? BUILTIN_FLOWS['dev-review']!;
+    /**
+     * 取一份 spec 的阶段序列：**先查库、查不到回落内置常量**（2026-12-06 u151）。
+     *
+     * 为什么是这个顺序：出厂要能直接用（dev-review / dev-review-pr 来自代码常量），
+     * 但一旦有人在库里改过，就得以库里的为准 —— 否则「改 spec」这件事永远不生效。
+     *
+     * 查不到时**不再静默回落成 dev-review**：早先 `app.ts` 的做法是
+     * `input.templateId in FLOW_TEMPLATE_NAMES ? input.templateId : 'dev-review'`，
+     * 未知 id 会悄悄跑成 dev-review、不报错 —— 有了可编辑 spec 之后这就是灾难
+     * （用户改了自己的 spec，起跑时用的是别人的）。未知 id 直接抛。
+     */
+    function specOf(templateId: string): { name: string; stages: FlowStage[]; version: number } {
+        const stored = store.flowSpecOf(templateId);
+        if (stored !== undefined) {
+            return { name: stored.name, stages: [...stored.stages], version: stored.version };
+        }
+        const builtin = BUILTIN_FLOWS[templateId];
+        if (builtin === undefined) {
+            throw new Error(`没有这个 spec：${templateId}（可选：${listSpecIds().join(' / ')}）`);
+        }
+        return { name: builtin.name, stages: builtin.stages.map((stage) => ({ ...stage })), version: 0 };
+    }
+
+    /** 所有可用 spec 的 id（内置 + 库里） */
+    function listSpecIds(): string[] {
+        const ids = new Set(Object.keys(BUILTIN_FLOWS));
+        for (const spec of store.listFlowSpecs()) ids.add(spec.id);
+        return [...ids].sort();
     }
 
     /**
@@ -670,8 +694,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (input.speech !== undefined && input.speech !== '') {
                 await deps.sayHuman(ownerRoom, input.speech);
             }
-            const template = input.stages === undefined ? stagesOfTemplate(input.templateId ?? 'dev-review') : null;
+            const template = input.stages === undefined ? specOf(input.templateId ?? 'dev-review') : null;
             const stages = input.stages ?? template?.stages ?? [];
+            // 显式给的 stages 也要过校验：它是「一次性 spec」，同样不能有重复 id / 空 instruction
+            const stageErrors = validateStages(stages);
+            if (stageErrors.length > 0) throw new Error(`阶段序列不合法：${stageErrors.join('；')}`);
             if (stages.length === 0) throw new Error('模板没有阶段');
             const runId = `fl-${deps.newEntityId().slice(0, 8)}`;
             const roomId = `${runId}-room`;
