@@ -1,0 +1,617 @@
+<!doctype html>
+<!--
+  工作流页面：**怎么列出 bot 及各自的上下文窗口 / 压缩点 / 模型 / 作业 / 花费** —— UI 草稿（可点）。
+
+  数据全部来自真实房间 fl-01a24a6c-room（2026-12-06，「无法识别的错误就不要重试了…」那一次 run）：
+    · 每 bot 的 轮次 / tokens / 窗口 = `chat.sessions()` 的 stats（tokens 与压缩判据同一口径）
+    · 压缩预估 = `chat.compactEstimate()`（fold / retained / summary / 两笔成本 / 下个请求）
+    · 花费 = `turn_settlements`（`diy2 usage` 同一份数）—— 只有 dev 有账，其余 unpriced ⇒ 显示 `—`
+    · 作业 = `jobs.list`（这个房间当时 0 条）
+  没有一个数字是编的；「示例数据」只在标注处出现。
+
+  这一份是**一次性草稿**：不进产品代码。定了之后按同样结构改写进 apps/diy2（走 @diy-agent/ui-shadcn）。
+-->
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作流 · bot 列表与上下文窗口（草稿）</title>
+<style>
+    /* 只用语义变量（DESIGN.md §1）：真源是 pkgs.ts/ui/shadcn/src/styles.css，
+       这里照抄 dark 那套 oklch 的近似值 —— 草稿不求像素级一致，但**不许用任意色值骗自己**。 */
+    :root {
+        --background: #0a0a0a;
+        --foreground: #fafafa;
+        --card: #171717;
+        --muted: #262626;
+        --muted-foreground: #a1a1aa;
+        --border: #2e2e2e;
+        --primary: #fafafa;
+        --primary-foreground: #171717;
+        --accent: #262626;
+        --ring: #525252;
+        --sky: #38bdf8;
+        --emerald: #34d399;
+        --amber: #fbbf24;
+        --violet: #a78bfa;
+        --destructive: #f87171;
+        --radius: 10px;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        background: var(--background);
+        color: var(--foreground);
+        font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+        padding: 28px 24px 72px;
+    }
+    .wrap { max-width: 1240px; margin: 0 auto; }
+    h1 { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+    h2 { font-size: 15px; font-weight: 600; margin: 34px 0 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+    h3 { font-size: 14px; font-weight: 600; margin: 20px 0 8px; }
+    p { margin: 8px 0; }
+    .lead { color: var(--muted-foreground); margin-bottom: 14px; }
+    code { font-family: var(--mono); font-size: 12px; background: var(--muted); padding: 1px 5px; border-radius: 6px; }
+    .src {
+        border: 1px solid var(--border); background: var(--card); border-radius: var(--radius);
+        padding: 12px 14px; font-size: 12px; color: var(--muted-foreground);
+    }
+    .src b { color: var(--foreground); font-weight: 500; }
+    .src ul { margin: 6px 0 0; padding-left: 18px; }
+
+    /* ── 变体切换 ───────────────────────────────────────── */
+    .tabs { display: flex; gap: 6px; margin: 16px 0 10px; }
+    .tabs button {
+        height: 32px; padding: 0 12px; border-radius: var(--radius); cursor: pointer;
+        border: 1px solid var(--border); background: transparent; color: var(--muted-foreground);
+        font: inherit; font-size: 13px;
+    }
+    .tabs button:hover { background: var(--accent); color: var(--foreground); }
+    .tabs button[aria-selected="true"] {
+        background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); font-weight: 500;
+    }
+    .tabs button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+    /* ── 模拟的工作流页面外壳（1200×720 的画布） ─────────── */
+    .frame {
+        display: grid; grid-template-rows: auto 1fr;
+        height: 720px; border: 1px solid var(--border); border-radius: var(--radius);
+        background: var(--background); overflow: hidden;
+    }
+    .frame-bar {
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+        padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12px;
+    }
+    .badge {
+        display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+        border-radius: 6px; border: 1px solid var(--border); color: var(--muted-foreground); font-size: 12px;
+        white-space: nowrap;
+    }
+    .badge.on { border-color: color-mix(in oklab, var(--sky) 45%, transparent); color: var(--sky); background: color-mix(in oklab, var(--sky) 10%, transparent); }
+    .badge.ok { border-color: color-mix(in oklab, var(--emerald) 45%, transparent); color: var(--emerald); background: color-mix(in oklab, var(--emerald) 10%, transparent); }
+    .badge.warn { border-color: color-mix(in oklab, var(--amber) 45%, transparent); color: var(--amber); background: color-mix(in oklab, var(--amber) 10%, transparent); }
+    .spacer { flex: 1; }
+
+    .frame-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; overflow: hidden; }
+    .doc {
+        border-right: 1px solid var(--border); padding: 12px; overflow: auto; font-size: 12px; color: var(--muted-foreground);
+    }
+    .doc .t { color: var(--foreground); font-weight: 500; margin-bottom: 6px; font-size: 12px; }
+    .doc .acc { display: flex; gap: 6px; align-items: flex-start; margin-top: 4px; }
+    .chat { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; }
+    .stream { overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 8px 10px; font-size: 12px; }
+    .msg .who { color: var(--muted-foreground); margin-bottom: 4px; font-size: 11px; }
+    .msg .who b { color: var(--foreground); font-weight: 500; }
+    .composer-zone { border-top: 1px solid var(--border); padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+    .composer-box {
+        border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px;
+        color: var(--muted-foreground); font-size: 12px; min-height: 56px;
+    }
+    .composer-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+
+    /* chip 一族（底栏一排） */
+    .chip {
+        display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px;
+        border: 1px solid var(--border); border-radius: 6px; font-size: 12px; color: var(--muted-foreground);
+        background: transparent; cursor: default; white-space: nowrap;
+    }
+    .chip:hover { background: var(--accent); }
+    .chip .num { font-family: var(--mono); color: var(--foreground); }
+    .chip .btn { color: var(--foreground); }
+
+    /* 占用条 */
+    .bar { display: flex; height: 6px; border-radius: 999px; background: var(--muted); overflow: hidden; width: 100%; }
+    .bar > i { display: block; height: 100%; background: var(--muted-foreground); }
+    .bar.sky > i { background: var(--sky); }
+    .bar.amber > i { background: var(--amber); }
+    .bar.red > i { background: var(--destructive); }
+    .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .dim { color: var(--muted-foreground); }
+
+    /* 主按钮 / 次按钮（组件层那套的替身：只求形状对） */
+    .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 26px; padding: 0 10px;
+        border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--foreground);
+        font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover { background: var(--accent); }
+    .btn.solid { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+    .btn.solid:hover { opacity: .9; }
+    .btn.cut { border-color: color-mix(in oklab, var(--sky) 50%, transparent); color: var(--sky); }
+    .btn.cut:hover { background: color-mix(in oklab, var(--sky) 12%, transparent); }
+    .btn:focus-visible, .row:focus-visible, .chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+    .btn.ghost { border-color: transparent; color: var(--muted-foreground); }
+
+    /* ── 变体 A：输入框上方的「bot 参数卡」 ───────────────── */
+    .panel {
+        border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
+        display: flex; flex-direction: column; overflow: hidden;
+    }
+    .panel-head {
+        display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--border);
+        font-size: 12px; color: var(--muted-foreground);
+    }
+    .panel-head .t { color: var(--foreground); font-weight: 500; }
+    .panel-body { overflow: auto; }
+
+    table.rows { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.rows th {
+        text-align: left; font-weight: 400; color: var(--muted-foreground); font-size: 11px;
+        padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    table.rows th.r, table.rows td.r { text-align: right; }
+    table.rows td { padding: 6px 8px; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); vertical-align: middle; }
+    table.rows tr:last-child td { border-bottom: 0; }
+    table.rows tr.sel { background: color-mix(in oklab, var(--sky) 8%, transparent); }
+    table.rows tr:hover { background: var(--accent); }
+    .bot { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .avatar {
+        width: 18px; height: 18px; border-radius: 999px; flex: none;
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 10px; color: var(--background); background: var(--violet);
+    }
+    .dot { width: 6px; height: 6px; border-radius: 999px; flex: none; background: var(--muted-foreground); }
+    .dot.run { background: var(--sky); }
+    .dot.idle { background: color-mix(in oklab, var(--muted-foreground) 50%, transparent); }
+    .win { display: flex; align-items: center; gap: 6px; min-width: 132px; }
+    .win .bar { width: 54px; flex: none; }
+    .model { font-family: var(--mono); color: var(--muted-foreground); font-size: 11px; }
+    .panel-foot {
+        display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-top: 1px solid var(--border);
+        font-size: 12px; color: var(--muted-foreground);
+    }
+
+    /* ── 变体 B：底栏 chip + 向上的弹层 ─────────────────── */
+    .popover {
+        width: 380px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card);
+        box-shadow: 0 12px 28px -12px #000; overflow: hidden; font-size: 12px;
+    }
+    .popover .pv-head { padding: 8px 10px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: center; }
+    .pv-row { display: grid; grid-template-columns: minmax(0,1fr) 92px auto auto; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent); }
+    .pv-row .name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .pv-row .name .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pv-cfg { padding: 8px 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+    .switch { width: 28px; height: 16px; border-radius: 999px; background: var(--sky); position: relative; flex: none; }
+    .switch::after { content: ""; position: absolute; right: 2px; top: 2px; width: 12px; height: 12px; border-radius: 999px; background: var(--background); }
+    .slider { flex: 1; height: 4px; border-radius: 999px; background: var(--muted); position: relative; }
+    .slider > b { position: absolute; left: 22%; top: -4px; width: 12px; height: 12px; border-radius: 999px; background: var(--foreground); }
+    .popover .pv-foot { padding: 8px 10px; display: flex; gap: 8px; align-items: center; }
+
+    /* ── 变体 C：左栏 roster（竖排，可展开） ─────────────── */
+    .roster { border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+    .roster-head { padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted-foreground); display: flex; align-items: center; gap: 6px; }
+    .row {
+        display: grid; grid-template-columns: 18px minmax(0,1fr) auto; gap: 8px; align-items: center;
+        padding: 8px 10px; border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+        background: transparent; border-left: 2px solid transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; width: 100%;
+    }
+    .row:hover { background: var(--accent); }
+    .row.sel { background: color-mix(in oklab, var(--sky) 8%, transparent); border-left-color: var(--sky); }
+    .row .meta { min-width: 0; }
+    .row .top { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+    .row .sub { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--muted-foreground); }
+    .row .sub .bar { width: 48px; flex: none; }
+    .row-detail {
+        grid-column: 1 / -1; display: grid; gap: 6px; padding: 8px 10px 10px;
+        border-left: 2px solid color-mix(in oklab, var(--sky) 35%, transparent);
+        background: color-mix(in oklab, var(--sky) 5%, transparent); font-size: 11px; color: var(--muted-foreground);
+    }
+    .kv { display: grid; grid-template-columns: 64px minmax(0,1fr); gap: 8px; }
+    .kv .k { color: color-mix(in oklab, var(--muted-foreground) 80%, transparent); }
+    .kv .v { color: var(--foreground); }
+
+    /* 变体可见性 */
+    .frame[data-variant="A"] .slot-C { display: none; }
+    .frame[data-variant="A"] .slot-B { display: none; }
+    .frame[data-variant="B"] .slot-A { display: none; }
+    .frame[data-variant="B"] .slot-C { display: none; }
+    .frame[data-variant="C"] .slot-A { display: none; }
+    /* 变体 C 是**第三栏**：列定义挂在 frame-body 上（挂在 .frame 上不生效，曾经因此横向溢出） */
+    .frame[data-variant="C"] .frame-body { grid-template-columns: 300px minmax(0, 1fr) 316px; }
+    .frame[data-variant="B"] .slot-B-pop { position: absolute; right: 12px; bottom: 12px; }
+    .frame[data-variant="B"] .chat { position: relative; }
+
+    /* ── 结论表 ─────────────────────────────────────────── */
+    table.matrix { width: 100%; border-collapse: collapse; font-size: 12px; }
+    table.matrix th, table.matrix td { border: 1px solid var(--border); padding: 7px 9px; text-align: left; vertical-align: top; }
+    table.matrix th { background: var(--card); font-weight: 500; color: var(--foreground); font-size: 12px; }
+    table.matrix td { color: var(--muted-foreground); }
+    table.matrix td b { color: var(--foreground); font-weight: 500; }
+    .note { font-size: 12px; color: var(--muted-foreground); }
+    .note li { margin: 4px 0; }
+    .tag { display: inline-block; padding: 0 6px; border-radius: 6px; font-size: 11px; border: 1px solid var(--border); color: var(--muted-foreground); }
+    .tag.pick { border-color: color-mix(in oklab, var(--emerald) 45%, transparent); color: var(--emerald); }
+    .tag.no { border-color: color-mix(in oklab, var(--destructive) 40%, transparent); color: var(--destructive); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+    <h1>工作流页面：bot 列表 · 上下文窗口 · 压缩 · 模型 · 作业 · 花费</h1>
+    <p class="lead">
+        用户的抱怨是一句话：「工作流页面没有压缩按钮，需要先设计如何列出 bot 及各自的上下文窗口，压缩按钮放哪里，
+        模型配置放哪里，后台任务，花费都没有」。下面三个变体回答的是**同一件事的三个落点**：
+        这五样东西（bot 列表 / 窗口 / 压缩 / 模型 / 作业+花费）在工作流页面上摆在哪儿。
+    </p>
+
+    <div class="src">
+        <b>数据来源（全部真实，取自房间 fl-01a24a6c-room）</b>
+        <ul>
+            <li>每 bot 的轮次 / tokens / 窗口 ← <code>chat.sessions()</code> 的 <code>stats</code>（tokens 与压缩判据同一口径）</li>
+            <li>压缩预估（折叠 / 保留 / 摘要 / 两笔成本 / 下个请求） ← <code>chat.compactEstimate()</code></li>
+            <li>花费 ← <code>turn_settlements</code>（<code>diy2 usage</code> 同一份数）。**只有 dev 有账、且其中 2 轮无价**，所以其它 bot 的金额画 <code>—</code> 而不是 <code>$0</code></li>
+            <li>后台作业 ← <code>jobs.list</code>（这个房间当时 0 条，所以三个变体里作业那格都是空态）</li>
+        </ul>
+    </div>
+
+    <h2>三个变体（点上面切换，同一份数据三种摆法）</h2>
+    <div class="tabs" role="tablist" aria-label="变体">
+        <button role="tab" aria-selected="true" data-v="A">A · 参数卡列表（输入框上方）</button>
+        <button role="tab" aria-selected="false" data-v="B">B · 底栏 chip + 弹层（现状延伸）</button>
+        <button role="tab" aria-selected="false" data-v="C">C · 左栏 bot 名册（竖排）</button>
+    </div>
+
+    <div class="frame" id="frame" data-variant="A">
+        <!-- 阶段条：工作流页原有的顶栏，这里只示意「页面是哪一个」 -->
+        <div class="frame-bar">
+            <span class="badge">🛤 fl-01a24a6c</span>
+            <span class="dim">无法识别的错误就不要重试了…</span>
+            <span class="badge on">当前 <b>实现</b></span>
+            <span class="badge">评审</span><span class="badge">验证</span><span class="badge">PR</span><span class="badge">merge</span><span class="badge">结束</span>
+            <span class="spacer"></span>
+            <span class="badge">7 bot · 1 在跑</span>
+            <span class="badge">上下文 351k / 1.0M</span>
+            <span class="badge">花费 $0.23<sup>†</sup></span>
+            <span class="badge">◔ 作业 0</span>
+        </div>
+
+        <div class="frame-body">
+            <!-- 左：需求文档（工作流页原有） -->
+            <aside class="doc">
+                <div class="t">需求文档</div>
+                <div>工作流页面没有压缩按钮，需要先设计如何列出 bot 及各自的上下文窗口，压缩按钮放哪里，模型配置放哪里，后台任务，花费都没有，都需要设计，先设计一个 html，弄几个表现形式看下</div>
+                <div class="t" style="margin-top:12px">验收项</div>
+                <div class="acc"><span class="badge ok" style="height:18px">bot ✓</span><span>设计稿可点，三个变体</span></div>
+            </aside>
+
+            <!-- 中：对话区（真产品里是 ShadcnSurface） -->
+            <main class="chat">
+                <div class="stream">
+                    <div class="msg"><div class="who"><b>human:ccc</b> · 14:02</div>先设计一个 html，弄几个表现形式看下</div>
+                    <div class="msg"><div class="who"><b>agent:实现</b> · 14:20 · 6 轮 / 349k</div>摸清了现状：<code>ComposerBar</code> 里其实有 <code>ContextPanel</code>（按 bot 列 + 压缩），但它藏在底栏一粒圆环 chip 的弹层里 —— 多 bot 的房间要「点开 → 找行 → 点压缩」三步，工作流上就是「看不见」。</div>
+                    <div class="msg"><div class="who"><b>agent:评审</b> · 14:31 · 7 轮 / 2.4k</div>同意。另外 <code>WorkflowBotsBar</code> / <code>BotParamsCard</code> 写了但没挂进 FlowPage（死代码），所以工作流页现在连「每个 bot 用哪个模型」都没地方看。</div>
+                </div>
+
+                <!-- 变体 A：输入框上方的参数卡（composerAbove 那个位置） -->
+                <div class="composer-zone slot-A">
+                    <div class="panel">
+                        <div class="panel-head">
+                            <span class="t">Bot 参数</span>
+                            <span>7 个席位 · 一屏并排比（模型 / 窗口 / 花费各归各）</span>
+                            <span class="spacer"></span>
+                            <button class="btn ghost">只看在跑</button>
+                        </div>
+                        <div class="panel-body">
+                            <table class="rows">
+                                <thead>
+                                    <tr>
+                                        <th>bot</th><th>状态</th><th>模型</th><th>上下文窗口</th><th class="r">轮次</th><th class="r">花费</th><th class="r">作业</th><th class="r">压缩</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="sel">
+                                        <td><div class="bot"><span class="avatar">实</span>实现</div></td>
+                                        <td><span class="badge on" style="height:20px">在跑</span></td>
+                                        <td><span class="model">deepseek-v4.1-flash</span></td>
+                                        <td>
+                                            <div class="win">
+                                                <span class="bar sky"><i style="width:35%"></i></span>
+                                                <span class="num">349.2k</span><span class="dim">/ 1.0M · 35%</span>
+                                            </div>
+                                        </td>
+                                        <td class="r num">6</td>
+                                        <td class="r num">$0.2325<sup>†</sup></td>
+                                        <td class="r dim">—</td>
+                                        <td class="r"><button class="btn cut">✂ 压缩</button></td>
+                                    </tr>
+                                    <tr>
+                                        <td><div class="bot"><span class="avatar" style="background:#7cc4ff">任</span>任务树与多会话</div></td>
+                                        <td><span class="dot idle" title="空闲"></span></td>
+                                        <td><span class="model">deepseek-v4.1-flash</span></td>
+                                        <td><div class="win"><span class="bar"><i style="width:38%"></i></span><span class="num">376.1k</span><span class="dim">/ 1.0M · 38%</span></div></td>
+                                        <td class="r num">14</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r"><button class="btn cut">✂ 压缩</button></td>
+                                    </tr>
+                                    <tr>
+                                        <td><div class="bot"><span class="avatar">评</span>评审</div></td>
+                                        <td><span class="dot idle"></span></td>
+                                        <td><span class="model">deepseek-v4.1-flash</span></td>
+                                        <td><div class="win"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span class="dim">/ 1.0M · 0%</span></div></td>
+                                        <td class="r num">7</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r"><button class="btn ghost">压缩</button></td>
+                                    </tr>
+                                    <tr>
+                                        <td><div class="bot"><span class="avatar">验</span>验证</div></td>
+                                        <td><span class="dot idle"></span></td>
+                                        <td><span class="model">deepseek-v4.1-flash</span></td>
+                                        <td><div class="win"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span class="dim">/ 1.0M · 0%</span></div></td>
+                                        <td class="r num">7</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r"><button class="btn ghost">压缩</button></td>
+                                    </tr>
+                                    <tr>
+                                        <td><div class="bot"><span class="avatar">PR</span>PR</div></td>
+                                        <td><span class="dot idle"></span></td>
+                                        <td><span class="model">deepseek-v4.1-flash</span></td>
+                                        <td><div class="win"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span class="dim">/ 1.0M · 0%</span></div></td>
+                                        <td class="r num">7</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r"><button class="btn ghost">压缩</button></td>
+                                    </tr>
+                                    <tr>
+                                        <td><div class="bot"><span class="avatar">me</span>merge</div></td>
+                                        <td><span class="dot idle"></span></td>
+                                        <td><span class="model">deepseek-v4.1-flash</span></td>
+                                        <td><div class="win"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span class="dim">/ 1.0M · 0%</span></div></td>
+                                        <td class="r num">7</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r"><button class="btn ghost">压缩</button></td>
+                                    </tr>
+                                    <tr>
+                                        <td><div class="bot"><span class="avatar">束</span>结束</div></td>
+                                        <td><span class="dot idle"></span></td>
+                                        <td><span class="model">deepseek-v4.1-flash</span></td>
+                                        <td><div class="win"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span class="dim">/ 1.0M · 0%</span></div></td>
+                                        <td class="r num">7</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r dim">—</td>
+                                        <td class="r"><button class="btn ghost">压缩</button></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="panel-foot">
+                            <span>合计 <span class="num">738.5k</span> / 7M（10%）</span>
+                            <span class="dim">· 花费 <span class="num">$0.2325</span>（5/11 轮无价，标 †）</span>
+                            <span class="spacer"></span>
+                            <button class="btn">保留 2 轮 ▾</button>
+                            <button class="btn cut">✂ 全部压缩</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 输入框（B 变体的弹层挂在这上面） -->
+                <div class="composer-zone">
+                    <div class="composer-box">说点什么…（@ 谁就发给谁）</div>
+                    <div class="composer-bar">
+                        <span class="chip"><span class="avatar">实</span><span class="btn">实现</span><span class="dot run"></span></span>
+                        <span class="chip" title="点开 = 每个 bot 的窗口占用与压缩"><span class="num">◎ 35%</span></span>
+                        <span class="chip"><span class="model">deepseek-v4.1-flash ▾</span></span>
+                        <span class="chip"><span class="num">$0.2325</span></span>
+                        <span class="chip"><span class="num">◔ 作业</span></span>
+                        <span class="chip"><span class="btn">■ 全停</span></span>
+                    </div>
+                </div>
+
+                <!-- 变体 B：向上弹层（草稿里常显，真产品是点 chip 才开） -->
+                <div class="slot-B slot-B-pop">
+                    <div class="popover">
+                        <div class="pv-head">
+                            <span class="bar sky" style="width:auto;flex:1"><i style="width:10%"></i></span>
+                            <span class="num">738.5k / 7.0M · 10%</span>
+                        </div>
+                        <div class="pv-row">
+                            <div class="name"><span class="avatar">实</span><span class="n">实现</span><span class="dot run"></span></div>
+                            <span class="bar sky"><i style="width:35%"></i></span>
+                            <span class="num">349.2k · 35%</span>
+                            <button class="btn cut">✂ 压缩</button>
+                        </div>
+                        <div class="pv-row">
+                            <div class="name"><span class="avatar" style="background:#7cc4ff">任</span><span class="n">任务树与多会话</span></div>
+                            <span class="bar"><i style="width:38%"></i></span>
+                            <span class="num">376.1k · 38%</span>
+                            <button class="btn cut">✂ 压缩</button>
+                        </div>
+                        <div class="pv-row">
+                            <div class="name"><span class="avatar">评</span><span class="n">评审</span></div>
+                            <span class="bar"><i style="width:.2%"></i></span>
+                            <span class="num">2.4k · 0%</span>
+                            <button class="btn ghost">压缩</button>
+                        </div>
+                        <div class="pv-row">
+                            <div class="name"><span class="avatar">验</span><span class="n">验证</span></div>
+                            <span class="bar"><i style="width:.2%"></i></span>
+                            <span class="num">2.4k · 0%</span>
+                            <button class="btn ghost">压缩</button>
+                        </div>
+                        <div class="pv-cfg">
+                            <span class="dim">摘要</span><span class="switch"></span>
+                            <span class="dim">保留 <span class="num">2</span> 轮 / 共 14</span>
+                            <span class="slider"><b></b></span>
+                        </div>
+                        <div class="pv-foot">
+                            <span class="dim">预估：实现 折叠 100.6k + 保留 248.7k → 摘要 $0.0012<span style="opacity:.6">（缓存）</span> / $0.0161</span>
+                            <span class="spacer"></span>
+                            <button class="btn cut">✂ 全部压缩</button>
+                        </div>
+                    </div>
+                </div>
+            </main>
+
+            <!-- 变体 C：左栏名册（在对话区右侧） -->
+            <aside class="roster slot-C">
+                <div class="roster-head">
+                    <span>Bot</span><span class="dim">7 个席位</span><span class="spacer"></span><span class="dim">上下文</span>
+                </div>
+                <div class="row sel" role="button" tabindex="0" aria-expanded="true">
+                    <span class="avatar">实</span>
+                    <span class="meta">
+                        <span class="top"><b>实现</b><span class="dot run"></span><span class="dim">在跑</span></span>
+                        <span class="sub"><span class="bar sky"><i style="width:35%"></i></span><span class="num">349.2k</span><span>35%</span></span>
+                    </span>
+                    <button class="btn cut" title="压缩这个 bot">✂</button>
+                </div>
+                <div class="row-detail" style="display:grid">
+                    <div class="kv"><span class="k">模型</span><span class="v"><span class="model">deepseek-v4.1-flash</span> <span class="dim">（点开可换，实例级）</span></span></div>
+                    <div class="kv"><span class="k">窗口</span><span class="v num">349.2k / 1.0M · 6 轮 · 折叠 0 条</span></div>
+                    <div class="kv"><span class="k">花费</span><span class="v num">$0.2325 <span class="dim">（4 轮账，2 轮无价）</span></span></div>
+                    <div class="kv"><span class="k">作业</span><span class="v dim">没有在跑的作业</span></div>
+                    <div class="kv"><span class="k">压缩</span><span class="v">保留 <span class="num">2</span>/6 轮 · 摘要开 · 预估 折叠 100.6k → 下个请求 250.2k（$0.0375）</span></div>
+                    <div style="display:flex;gap:6px"><button class="btn cut">✂ 压缩这个 bot</button><button class="btn">看压缩历史</button></div>
+                </div>
+
+                <button class="row">
+                    <span class="avatar" style="background:#7cc4ff">任</span>
+                    <span class="meta">
+                        <span class="top">任务树与多会话<span class="dot idle"></span></span>
+                        <span class="sub"><span class="bar"><i style="width:38%"></i></span><span class="num">376.1k</span><span>38%</span></span>
+                    </span>
+                    <span class="btn ghost">压缩</span>
+                </button>
+                <button class="row">
+                    <span class="avatar">评</span>
+                    <span class="meta">
+                        <span class="top">评审<span class="dot idle"></span></span>
+                        <span class="sub"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span>0%</span></span>
+                    </span>
+                    <span class="btn ghost">压缩</span>
+                </button>
+                <button class="row">
+                    <span class="avatar">验</span>
+                    <span class="meta">
+                        <span class="top">验证<span class="dot idle"></span></span>
+                        <span class="sub"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span>0%</span></span>
+                    </span>
+                    <span class="btn ghost">压缩</span>
+                </button>
+                <button class="row">
+                    <span class="avatar">PR</span>
+                    <span class="meta">
+                        <span class="top">PR<span class="dot idle"></span></span>
+                        <span class="sub"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span>0%</span></span>
+                    </span>
+                    <span class="btn ghost">压缩</span>
+                </button>
+                <button class="row">
+                    <span class="avatar">me</span>
+                    <span class="meta">
+                        <span class="top">merge<span class="dot idle"></span></span>
+                        <span class="sub"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span>0%</span></span>
+                    </span>
+                    <span class="btn ghost">压缩</span>
+                </button>
+                <button class="row">
+                    <span class="avatar">束</span>
+                    <span class="meta">
+                        <span class="top">结束<span class="dot idle"></span></span>
+                        <span class="sub"><span class="bar"><i style="width:.2%"></i></span><span class="num">2.4k</span><span>0%</span></span>
+                    </span>
+                    <span class="btn ghost">压缩</span>
+                </button>
+                <div class="roster-head" style="border-top:1px solid var(--border);border-bottom:0;margin-top:auto">
+                    <span class="dim">合计 738.5k · 花费 $0.2325†</span><span class="spacer"></span><button class="btn cut">✂ 全部压缩</button>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <h2>三个变体的取舍（判断依据：DESIGN.md §6.5 的「三级披露」+ 工作流是多 bot）</h2>
+    <table class="matrix">
+        <thead>
+            <tr><th style="width:150px">变体</th><th>① 一眼能看到什么</th><th>② 悬停 / 展开</th><th>③ 专页</th><th>代价</th><th style="width:80px">判断</th></tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><b>A · 参数卡列表</b></td>
+                <td>7 个 bot 的<b>模型 / 窗口 / 花费 / 作业</b>一屏并排，每行一个<b>压缩键就在右边</b></td>
+                <td>行内展开「保留几轮 + 摘要开关 + 预估」</td>
+                <td>点 bot 名 → 该 bot 的会话页（已有）</td>
+                <td>吃掉输入框上方约 250px；只在多 bot 时值得（单 bot 房间应整块不出现）</td>
+                <td><span class="tag pick">推荐</span></td>
+            </tr>
+            <tr>
+                <td><b>B · 底栏 chip + 弹层</b></td>
+                <td>只有一粒 <code>◎ 35%</code>；<b>压缩要两步</b>（点开弹层 → 找行 → 点压缩）</td>
+                <td>弹层里按 bot 列（就是现在的 <code>ContextPanel</code>）</td>
+                <td>—</td>
+                <td><b>这正是用户说「没有压缩按钮」的原因</b>：位置没错，披露层数错了</td>
+                <td><span class="tag no">不选</span></td>
+            </tr>
+            <tr>
+                <td><b>C · 左栏名册</b></td>
+                <td>竖排 + 选中行展开（模型 / 花费 / 作业 / 压缩全在展开区）</td>
+                <td>选中 = 展开（不是 hover）</td>
+                <td>同上</td>
+                <td>再挤一栏：工作流页已有「需求文档 + 对话」两栏，第三栏把对话挤到 ~570px</td>
+                <td><span class="tag">备选</span></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>四个落点的结论（按变体 A 定）</h3>
+    <table class="matrix">
+        <thead><tr><th style="width:120px">东西</th><th style="width:220px">落点</th><th>口径 / 理由</th></tr></thead>
+        <tbody>
+            <tr><td><b>bot 列表</b></td><td>输入框上方的参数卡（<code>composerAbove</code>）</td><td>工作流是<b>多 bot</b>，列表必须能并排比；顺序 = spec 里阶段顺序（dev→review→…），不按名字排 —— 名字排序会把「实现」排到末尾。</td></tr>
+            <tr><td><b>上下文窗口</b></td><td>每行一根条 + <code>349.2k / 1.0M · 35%</code></td><td>tokens = <code>stats.tokens</code>（与压缩判据同口径，不是估算）；窗口 = <code>stats.windowTokens</code>，未知就画空轨写 <code>—</code>，<b>不猜</b>。三档色：&lt;80% 常规 / ≥80% amber / ≥95% destructive。</td></tr>
+            <tr><td><b>压缩</b></td><td>每行右侧一个键（<code>✂ 压缩</code>），表尾 <code>✂ 全部压缩</code>；点键**就地展开**那行的「保留轮次滑条 + 摘要开关 + 预估」，不再开弹层</td><td>压缩是<b>受理即返</b>（只叫醒 bot 自己压），所以不需要确认框；点后 5s 冷冻期显示倒计时。轮数上限 = 该 bot 当前轮数（不到 10 不给 10）。</td></tr>
+            <tr><td><b>模型配置</b></td><td>每行的模型名本身是一个 chip，点开 = <code>ModelSelectPanel</code>（写 <code>botProfiles.setBotModel</code>，实例级覆盖）</td><td>数据读 <code>bots.rows()</code>（带实例覆盖），不读 <code>shell.bots</code>（那只有 profile 的模型，改过就显示旧的 —— 2026-12-04 审计踩过）。角色级默认值仍在配置页，这里只做<b>本 run 的覆盖</b>。</td></tr>
+            <tr><td><b>后台作业</b></td><td>每行一格（该 bot 起的作业数 + 最长时长），点开 = 该 bot 的作业列表</td><td>判据用 <code>belongsToBot(row, botId)</code>（归属串 <code>&lt;房间&gt;#&lt;bot&gt;</code>）。工作流 7 个 bot 混在一起数就等于没数。</td></tr>
+            <tr><td><b>花费</b></td><td>每行一格 + 表尾合计</td><td>源 = <code>usage.summary({groupBy:'bot'})</code>。**<code>unpricedTurns &gt; 0</code> 时要标 †**：这次 run 11 轮里 5 轮无价，合计 $0.2325 是下界而非真值 —— 画 <code>$0</code> 或省略 † 都是在骗人。</td></tr>
+        </tbody>
+    </table>
+
+    <h3>草稿里刻意没画的</h3>
+    <ul class="note">
+        <li><b>压缩历史 / 压缩结论卡</b> —— 已有（时间线的压缩结论卡 + <code>CompactHistoryPanel</code>），这里只给入口。</li>
+        <li><b>effort / reasoning</b> —— 归配置页；本 run 覆盖只做模型（和现在 <code>WorkflowBotsBar</code> 的边界一致）。</li>
+        <li><b>顶栏那三颗总量</b>（<code>7 bot · 1 在跑</code> / <code>上下文 351k</code> / <code>花费</code>）—— 只是示意「总量在 ③ 全局层」，<b>不新增事实</b>：它们全部由参数卡那张表求和而来，不另算一份。</li>
+    </ul>
+
+    <p class="note" style="margin-top:24px">
+        † 花费口径：<code>turn_settlements.cost</code> 里 <code>cost</code> 为空的轮（模型目录无价 / 老数据）计入 <code>unpricedTurns</code>。
+        本房间：dev 4 轮有账、其中 2 轮无价；其余 6 个 bot 没有账 ⇒ 显示 <code>—</code>。
+    </p>
+</div>
+
+<script>
+    const frame = document.getElementById('frame');
+    const tabs = [...document.querySelectorAll('.tabs button')];
+    for (const tab of tabs) {
+        tab.addEventListener('click', () => {
+            for (const other of tabs) other.setAttribute('aria-selected', String(other === tab));
+            frame.dataset.variant = tab.dataset.v;
+        });
+    }
+</script>
+</body>
+</html>
