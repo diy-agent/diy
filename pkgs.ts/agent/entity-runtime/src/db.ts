@@ -124,6 +124,12 @@ export interface TurnSettlementRow {
     /** 本轮工具调用数（缺省 = 没报） */
     toolCalls?: number;
     /**
+     * 本轮的重试记录（`TurnRetries` 整包；缺省 = 这一轮没重试）。
+     *
+     * 与 `reason` 同理用 `unknown`：db 只搬运（存 JSON），不解析次数与原因。
+     */
+    retries?: unknown;
+    /**
      * 怎么结束的（`TurnEndReason` 整包）。
      *
      * 用 `unknown` 而不是 import 协议类型：db 层只负责搬运（存 JSON、读出来还回去），
@@ -2880,11 +2886,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveSettlement(roomId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
+                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, retries, reason, model_key) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
-                    'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, reason=excluded.reason, ' +
+                    'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, ' +
+                    // 续跑收尾时没带 retries（老调用方）不能把已知值抹掉 —— 与 model_key 同一个理由
+                    'retries=COALESCE(excluded.retries, turn_settlements.retries), reason=excluded.reason, ' +
                     // 被收尾两次时，后一次没带 modelKey（老调用方）不能把已知值抹掉
                     'model_key=COALESCE(excluded.model_key, turn_settlements.model_key)',
             ).run(
@@ -2898,6 +2906,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 fact.cost ?? null,
                 fact.pricing === undefined ? null : JSON.stringify(fact.pricing),
                 fact.toolCalls ?? null,
+                fact.retries === undefined ? null : JSON.stringify(fact.retries),
                 fact.reason === undefined ? null : JSON.stringify(fact.reason),
                 fact.modelKey ?? null,
             );
@@ -2905,7 +2914,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         turnSettlements(roomId: string): TurnSettlementRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key, retries FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
                 )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
@@ -2919,6 +2928,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ...(row['cost'] === null ? {} : { cost: Number(row['cost']) }),
                 ...(row['pricing'] === null ? {} : { pricing: JSON.parse(String(row['pricing'])) as unknown }),
                 ...(row['tool_calls'] === null ? {} : { toolCalls: Number(row['tool_calls']) }),
+                ...(row['retries'] === null ? {} : { retries: JSON.parse(String(row['retries'])) as unknown }),
                 ...(row['reason'] === null ? {} : { reason: JSON.parse(String(row['reason'])) as unknown }),
             }));
         },

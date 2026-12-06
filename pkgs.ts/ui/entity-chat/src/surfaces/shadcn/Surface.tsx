@@ -42,7 +42,7 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
-import type { ErrorFacts } from '@diy-agent/chat-core';
+import type { ErrorFacts, TurnRetries } from '@diy-agent/chat-core';
 
 import {
     Bubble,
@@ -395,8 +395,32 @@ function written(verb: string, name: string, target: string | undefined): string
 }
 
 /** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
-function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; retry?: RetrySpec }) {
-    return <ErrorCard message={text} facts={facts} {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })} />;
+function ErrorBox({
+    text,
+    facts,
+    retry,
+    retries,
+}: {
+    text: string;
+    facts?: ErrorFacts;
+    retry?: RetrySpec;
+    /**
+     * 这一轮重试过什么（2026-12-06）。
+     *
+     * 为什么正文里的错误卡也要它：生效的失败卡**在这里**（`RunsView` 的 error 块）——
+     * 关闭轮末那张补充卡之后（`failureCard=false`），人看到的唯一一张就是它。
+     * 不传的话「重试 5 次全失败」和「一次没重试」在界面上长得一模一样。
+     */
+    retries?: TurnRetries;
+}) {
+    return (
+        <ErrorCard
+            message={text}
+            facts={facts}
+            {...(retries === undefined ? {} : { retries })}
+            {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })}
+        />
+    );
 }
 
 /** 「重发这一轮」需要的东西：房间 + 人说的那句话（`retryTextOf` 给的） */
@@ -408,11 +432,14 @@ function RunsView({
     roomId,
     live,
     retryText,
+    retries,
 }: {
     runs: Run[];
     roomId: string;
     live?: boolean;
     retryText?: string;
+    /** 这一轮的重试记录（结算事实）：错误卡要把每次的原因列出来 */
+    retries?: TurnRetries;
 }) {
     // 一轮回复按 displayOf 切成「过程折叠组 / 答复正文 / 提问 / 失败」：
     // 过程（中间叙述 + 全部工具）收进一个 Trace 折叠组，避免「说一句 + 跑一个工具」碎成一片。
@@ -425,6 +452,7 @@ function RunsView({
                             key={`e${index}`}
                             text={block.message}
                             facts={block.facts}
+                            {...(retries === undefined ? {} : { retries })}
                             // 只有「值得重试」的失败给按钮（401 / 上下文超限重试也是同样的错）
                             {...(block.facts?.retryable === true && retryText !== undefined
                                 ? { retry: { roomId, text: retryText } }
@@ -703,7 +731,13 @@ function EntryView({
                 )}
             </div>
             <div className="min-w-0">
-                <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
+                <RunsView
+                    runs={runs}
+                    roomId={roomId}
+                    live={entry.waiting === true}
+                    {...(retryText === undefined ? {} : { retryText })}
+                    {...(entry.turn?.retries === undefined ? {} : { retries: entry.turn.retries })}
+                />
                 {entry.stopNote !== undefined && (
                     // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
                     // 就贴在发言下面一行（微信「发送失败」那种位置感）。详情（对上游的影响）放 title。

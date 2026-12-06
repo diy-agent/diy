@@ -144,17 +144,34 @@ describe('超窗自愈', () => {
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
     });
 
-    it('两次都超 ⇒ 只重试一次，报中文结论', async () => {
-        const h = makeSession(2);
+    it('一直超且压不动 ⇒ 自己刹车（压不出东西就不再试）', async () => {
+        // SEED 只有两轮：第一次 force 压缩能丢掉早期那轮，第二次就没得可丢了
+        // ⇒ `dropped === 0` 是「再发也是同一个超窗」的判据，此时**必须**停手，
+        // 否则会把同一份压不动的历史连发 5 次，白烧 5 次摘要调用。
+        const h = makeSession(6);
         await h.session.post({ messageId: 'm1', text: '继续干活' });
 
-        expect(h.runs).toHaveLength(2);
         const errors = h.items.filter((item) => item.type === 'error');
         expect(errors).toHaveLength(1);
         expect(JSON.stringify(errors[0])).toContain('超过了模型窗口');
         expect(JSON.stringify(errors[0])).not.toContain('maximum context length');
-        // 只重试了一次：第一次超窗、第二次也超 ⇒ 停手（不会无限转）
-        expect(h.runs).toHaveLength(2);
+        // 压到压不动为止：远小于「预算是 5 次」的 6 次重发
+        expect(h.runs.length).toBeLessThan(6);
+        // 但确实试过不止一次（第一次压成功、第二次才发现压不动）
+        expect(h.runs.length).toBeGreaterThan(1);
+    });
+
+    it('超窗重试也记进 retries（与网络错同一套可见机制，2026-12-06）', async () => {
+        const h = makeSession(1);
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+
+        const retries = h.events.filter((event) => event.type === 'retry');
+        expect(retries).toHaveLength(1);
+        expect(retries[0]!.type === 'retry' && retries[0]!.retry.code).toBe('context/overflow');
+        // 超窗不等（等待对「请求太大」毫无帮助）：delayMs = 0，UI 上不显示倒计时
+        expect(retries[0]!.type === 'retry' && retries[0]!.retry.delayMs).toBe(0);
+        const end = h.events.find((event) => event.type === 'turn.end');
+        expect(end !== undefined && end.type === 'turn.end' && end.result.retries?.used).toBe(1);
     });
 
     it('没有 overflow 事实的 400 ⇒ 不压缩、不重试（别的 400 不该走这条路）', async () => {

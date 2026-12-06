@@ -79,6 +79,14 @@ export interface RunOptions {
     /** 测试注入：modelKey → 模型实例（缺省走目录 `modelOf`；per-step 换模型也走它） */
     resolveModel?: (modelKey: string) => LanguageModel;
     /**
+     * 包在最底层 fetch 外面的装饰器（缺省不装）。
+     *
+     * 唯一的生产外用途是 **dev 的故障注入**（`apps/diy2/server/dev-chaos.ts`）：它要按剧本
+     * 造 HTTP 级故障（断流 / 429 / 首包长尾），而这一层是唯一「刚好在真 fetch 上面」的位置。
+     * 产品路径永远不传 —— 不传时传给 `modelOf` 的也是 `undefined`，行为与改动前逐字节相同。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
+    /**
      * 每一步结束时回传"本步新增的消息"，按 step 顺序拼接就是这一轮的完整增量：
      *   本步被插入的 steering 用户消息 + 模型产出的 assistant / tool 消息。
      */
@@ -359,6 +367,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 sessionId: options.sessionId ?? turnId,
                 onTiming: timingSink,
                 ...(requestSink === undefined ? {} : { onRequest: requestSink }),
+                ...(options.decorateFetch === undefined ? {} : { decorateFetch: options.decorateFetch }),
             }));
     const result = streamText({
         model: options.model ?? resolveModel(currentModelKey),

@@ -1,0 +1,140 @@
+// retry-policy.test.ts —— 重试判据 / 预算 / 退避 / 人话（2026-12-06 用户需求的那三条）。
+//
+// 需求原话：
+//   「无法识别的错误就不要重试了，直接停下报错，但提供重试按钮供人去点即可，
+//     重试策略可以指数退避策略重试 5 次，但需要显性化 UI 体现，比如『第 1 次重试...』这种，
+//     并且显示特殊标志，代表并未出错退出，还在重试」
+//
+// 这里锁四件事（全部是纯函数，不碰网络、不碰 DB）：
+//   ① **不可识别的错误不重试** —— 这是需求的第一句，也是唯一的硬否定；
+//   ② 可重试的类别齐全（网络 / 429 / 408 / 5xx / 超窗）、且 401/403 不在里面；
+//   ③ 预算 = 5 次、退避 = 2s 起翻倍、单次封顶 30s；
+//   ④ 界面那句「第 N/M 次重试 · 原因 · Xs 后」的措辞只在 `retryProgressText` 一处拼。
+
+import { describe, expect, it } from 'vitest';
+
+import {
+    BASE_BACKOFF_MS,
+    MAX_BACKOFF_MS,
+    MAX_RETRIES,
+    backoffMsOf,
+    canRetry,
+    retryCauseOf,
+    retryExhaustedText,
+    retryProgressText,
+    retryReasonText,
+    stallRetryCauseOf,
+} from '../src/retry-policy';
+import type { ErrorFacts } from '../src/types';
+
+/** 一份最小事实（只填判据要看的那两个字段） */
+function facts(over: Partial<ErrorFacts>): ErrorFacts {
+    return { code: 'x/y', origin: 'gateway', retryable: false, ...over };
+}
+
+describe('判据：认识的重试，不认识的不重试', () => {
+    it('网络层（EPIPE / ECONNRESET 一类）⇒ 重试，归因 network', () => {
+        const decision = retryCauseOf(facts({ code: 'network/EPIPE', origin: 'network', retryable: true }));
+        expect(decision).toEqual({ cause: 'network', code: 'network/EPIPE' });
+    });
+
+    it('429 ⇒ rate-limit；408 / 5xx ⇒ gateway', () => {
+        expect(retryCauseOf(facts({ code: 'gateway/429', retryable: true, httpStatus: 429 }))?.cause).toBe('rate-limit');
+        expect(retryCauseOf(facts({ code: 'gateway/408', retryable: true, httpStatus: 408 }))?.cause).toBe('gateway');
+        expect(retryCauseOf(facts({ code: 'gateway/500', retryable: true, httpStatus: 500 }))?.cause).toBe('gateway');
+        expect(retryCauseOf(facts({ code: 'gateway/503', retryable: true, httpStatus: 503 }))?.cause).toBe('gateway');
+    });
+
+    it('上下文超窗 ⇒ overflow（`retryable` 是 false，但压完再发是有效的）', () => {
+        expect(retryCauseOf(facts({ code: 'context/overflow', origin: 'context', retryable: false }))).toEqual({
+            cause: 'overflow',
+            code: 'context/overflow',
+        });
+    });
+
+    it('**无法识别的错误不重试**（需求第一句）', () => {
+        // 这一条是 `errors.ts::errorFactsOf` 的兜底分支：没有 HTTP 状态、也不是网络类
+        expect(retryCauseOf(facts({ code: 'app/unknown', origin: 'app', retryable: false }))).toBeUndefined();
+    });
+
+    it('401 / 403 不重试（重试一百次也不会成功，只是白等 62 秒再报同一个错）', () => {
+        expect(retryCauseOf(facts({ code: 'provider/401', origin: 'provider', retryable: false, httpStatus: 401 }))).toBeUndefined();
+        expect(retryCauseOf(facts({ code: 'provider/403', origin: 'provider', retryable: false, httpStatus: 403 }))).toBeUndefined();
+    });
+
+    it('没有事实（老服务端 / 没带 facts）⇒ 不重试（宁可少试，也别乱试）', () => {
+        expect(retryCauseOf(undefined)).toBeUndefined();
+    });
+});
+
+describe('停摆：只有「本次调用一个字都没吐」才重试', () => {
+    it('首包没吐字 ⇒ 重试', () => {
+        expect(stallRetryCauseOf({ phase: 'first', emittedInCall: false })).toEqual({
+            cause: 'stall',
+            code: 'stall/first',
+        });
+    });
+
+    it('已经吐过字 ⇒ 不重试（会出现两遍话）', () => {
+        expect(stallRetryCauseOf({ phase: 'stream', emittedInCall: true })).toBeUndefined();
+        // 缺省推导（没带这个字段）= 当作吐过，保守
+        expect(stallRetryCauseOf({ phase: 'first' })).toBeUndefined();
+    });
+
+    it('工具时段 ⇒ 不重试（重跑工具会重复副作用）', () => {
+        expect(stallRetryCauseOf({ phase: 'tool', emittedInCall: false })).toBeUndefined();
+    });
+});
+
+describe('预算与退避（5 次 / 2s 起翻倍 / 单次封顶 30s）', () => {
+    it('预算是 5 次（用户原话「重试 5 次」）', () => {
+        expect(MAX_RETRIES).toBe(5);
+        expect(BASE_BACKOFF_MS).toBe(2_000);
+        expect(canRetry(0)).toBe(true);
+        expect(canRetry(4)).toBe(true);
+        expect(canRetry(5)).toBe(false);
+        expect(canRetry(9)).toBe(false);
+    });
+
+    it('退避序列 = 2s / 4s / 8s / 16s / 32s→封顶 30s，总等待 ≈ 60s', () => {
+        const delays = [1, 2, 3, 4, 5].map((attempt) => backoffMsOf(attempt));
+        expect(delays).toEqual([2_000, 4_000, 8_000, 16_000, MAX_BACKOFF_MS]);
+        // 人实际要等的总时长（含封顶）：2+4+8+16+30 = 60s，与需求里「5 次指数退避」的量级一致
+        expect(delays.reduce((sum, ms) => sum + ms, 0)).toBe(60_000);
+    });
+
+    it('第 0 / 负数次也返回基数（不返回 0 或 NaN）—— 调用方少算一个边界不该炸', () => {
+        expect(backoffMsOf(0)).toBe(BASE_BACKOFF_MS);
+        expect(backoffMsOf(-3)).toBe(BASE_BACKOFF_MS);
+    });
+
+    it('测试可把基数压到 0（不真等），封顶逻辑仍然成立', () => {
+        expect(backoffMsOf(1, 0)).toBe(0);
+        expect(backoffMsOf(9, 0)).toBe(0);
+    });
+});
+
+describe('人话：界面上那一句只在 `retryProgressText` 一处拼', () => {
+    it('「第 2/5 次重试 · 上游限流 · 4s 后」', () => {
+        expect(retryProgressText({ attempt: 2, cause: 'rate-limit', delayMs: 4_000 })).toBe(
+            '第 2/5 次重试 · 上游限流 · 4s 后',
+        );
+    });
+
+    it('毫秒级等待显示 ms（超窗那种不等的情况不会走到这里，但算法要正确）', () => {
+        expect(retryProgressText({ attempt: 1, cause: 'network', delayMs: 300 })).toBe(
+            '第 1/5 次重试 · 请求没送达 · 300ms 后',
+        );
+    });
+
+    it('每一类都有自己的人话（同一个词不能覆盖两种病）', () => {
+        const texts = (['network', 'gateway', 'rate-limit', 'overflow', 'stall'] as const).map(retryReasonText);
+        expect(new Set(texts).size).toBe(texts.length);
+        expect(texts.every((text) => text.trim() !== '')).toBe(true);
+    });
+
+    it('用尽后的那一句说得清「试过几次」', () => {
+        expect(retryExhaustedText(0)).toBe('没有重试');
+        expect(retryExhaustedText(5)).toBe('已重试 5 次仍未成功');
+    });
+});

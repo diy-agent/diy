@@ -848,8 +848,41 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
+    // dev 专用（生产实例不绑；见 devApi 的注释）
+    'dev.state': '当前注入剧本（生效中 / 命中次数 / 最近一次触发）',
+    'dev.apply': '换注入剧本（`status=500` / `epipe` / `mid-stream-reset@5`；空数组 = 关掉）',
+    'dev.off': '关掉注入，继续纯转发',
+    'dev.presets': '面板上能点的预设（一条 = 一次 apply）',
     info: '这个实例是谁：端口 / 数据根 / 版本',
 };
+
+/**
+ * dev 专用的故障注入（`diy2 dev` 才有；生产实例上这几个方法**不绑**）。
+ *
+ * 为什么要进协议层而不是各写一份：界面（设置页那块面板）与 CLI 说的是同一套动作，
+ * 形状不一致就会出现「面板能点、命令不认」。但它们在**语义上只属于开发期** ——
+ * 所以单独一个 group、名字带 `dev.`，生产入口不绑（调用会回 `Unknown method`），
+ * 界面也只在 `import.meta.env.DEV` 下渲染那块面板。
+ *
+ * 真源仍是 `@diy-agent/test-llm` 的 `scenario.ts`（与自动测试共用一份故障语义，
+ * 见 `apps/diy2/server/dev-chaos.ts` 的文件头）。
+ */
+export const devApi = RpcSchema.group({
+    desc: 'dev 专用：模型请求的故障注入（造 429 / 断流 / 首包长尾，验重试与「重试中」）',
+    children: {
+        /** 当前剧本（生效中 / 命中次数 / 最近一次触发） */
+        state: RpcSchema.unary({ input: {}, output: Any }),
+        /** 换剧本：逗号写法与 CLI 同一套（`status=500` / `epipe` / `mid-stream-reset@5`） */
+        apply: RpcSchema.unary({
+            input: { faults: z.array(z.string()).describe('剧本行，空数组 = 关掉注入') },
+            output: Any,
+        }),
+        /** 关掉注入（继续纯转发） */
+        off: RpcSchema.unary({ input: {}, output: Any }),
+        /** 面板上能点的预设（一条 = 一次 apply；文案与观察点由服务端给，界面不猜） */
+        presets: RpcSchema.unary({ input: {}, output: Any }),
+    },
+});
 
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
@@ -869,5 +902,6 @@ export const diy2Api = RpcSchema.group({
         links: linksApi,
         jobs: jobsApi,
         attachment: attachmentApi,
+        dev: devApi,
     },
 });

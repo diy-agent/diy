@@ -23,7 +23,9 @@ import { ErrorCard } from './ErrorCard';
 import { RetryButton } from './RetryButton';
 import { formatAtAbsolute, formatClock } from '../model';
 import { CopyButton } from './CopyButton';
+import { RetryingIndicator } from './RetryingIndicator';
 import { RunningIndicator } from './RunningIndicator';
+import { useBotRetry } from './useBotRetry';
 import { useNow } from './useNow';
 
 const TONE_CLASS: Record<'muted' | 'warn' | 'bad', string> = {
@@ -55,6 +57,10 @@ export function TurnFooter({
 }) {
     // 还在跑：typing（一个字没吐）/ 有一段在流 / 工具跑完等下一段 —— 三者都算「这一轮没结束」
     const live = entry.streaming === true || entry.waiting === true;
+    // 「正在重试」是**这一轮还在继续**的一种形态（用户原话：「并未出错退出，还在重试」）——
+    // 所以它也算 live：底行要给进度而不是结算，失败卡也不能画（那会与「还在重试」打架）。
+    const retry = useBotRetry(roomId, entry.author?.id);
+    const retrying = retry !== undefined;
     const settle = turnSettleOf(entry.turn);
     const startedAt = entry.turn?.startedAt ?? entry.at;
     const now = useNow(live);
@@ -72,7 +78,7 @@ export function TurnFooter({
     const [showConclusion, setShowConclusion] = React.useState(false);
 
     // 既没在跑、也没有结算事实（老数据 / 快照重放）：这一行不出现 —— 空行比假数据更吵
-    if (!live && settle === undefined) return null;
+    if (!live && !retrying && settle === undefined) return null;
 
     const facts = settleFactsOf(entry.turn);
 
@@ -82,7 +88,7 @@ export function TurnFooter({
             <div
                 className={`flex min-w-0 items-center gap-1.5 ${live ? 'text-muted-foreground' : TONE_CLASS[settle?.tone ?? 'muted']}`}
             >
-                {live ? (
+                {live || retrying ? (
                     <>
                         {onStopBot !== undefined && entry.author !== undefined && (
                             <Button
@@ -95,14 +101,20 @@ export function TurnFooter({
                                 停
                             </Button>
                         )}
-                        {/* `since` / `stallable`：没有 progress 事实时（刚刷新）退到 180s 兜底；
-                            waiting 不给 stallable —— 它的起点含已推进的内容，会误报（见 stuckHintOf） */}
-                        <RunningIndicator
-                            roomId={roomId}
-                            botId={entry.author?.id}
-                            since={startedAt}
-                            stallable={entry.waiting !== true}
-                        />
+                        {/* 重试中优先显示那一句（第 N/M 次 · 为什么 · 还要等多久）：
+                            「正在等模型… 12s」在重试期间是废话 —— 人真正想知道的是「它还要不要我管」 */}
+                        {retrying ? (
+                            <RetryingIndicator retry={retry} />
+                        ) : (
+                            /* `since` / `stallable`：没有 progress 事实时（刚刷新）退到 180s 兜底；
+                                waiting 不给 stallable —— 它的起点含已推进的内容，会误报（见 stuckHintOf） */
+                            <RunningIndicator
+                                roomId={roomId}
+                                botId={entry.author?.id}
+                                since={startedAt}
+                                stallable={entry.waiting !== true}
+                            />
+                        )}
                     </>
                 ) : (
                     <>
@@ -153,10 +165,13 @@ export function TurnFooter({
             </div>
         </div>
         {/* 失败不能只有一行灰红字（用户 2026-11-30：「本轮失联 · 5m23s · 7 次工具」看不出该干嘛）：
-            失联 / 不明原因 / 报错统一补一张错误卡，能重试的直接给按钮。 */}
-        {!live && failureCard && settle?.tone === 'bad' && (
+            失联 / 不明原因 / 报错统一补一张错误卡，能重试的直接给按钮。
+            卡里带上**这一轮重试过什么**：连着 5 次 500 与 5 次超时是两种病，
+            只说「失败」等于让人从零开始查（2026-12-06）。 */}
+        {!live && !retrying && failureCard && settle?.tone === 'bad' && (
             <ErrorCard
                 message={settle.detail ?? settle.label}
+                {...(entry.turn?.retries === undefined ? {} : { retries: entry.turn.retries })}
                 {...(retryText === undefined ? {} : { action: <RetryButton roomId={roomId} text={retryText} /> })}
             />
         )}

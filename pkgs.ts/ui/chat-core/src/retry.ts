@@ -31,3 +31,30 @@ export function retryTextOf(entries: readonly TimelineEntry[], key: string): str
     }
     return undefined;
 }
+
+// ── 「还在重试」的显示算术（2026-12-06）─────────────────────────────
+//
+// 放在 chat-core 而不是组件里：这两个函数是「界面显示得准不准」的**全部依据**，
+// 它们要能被直测（不挂 React、不挂假时钟）。组件只负责画。
+
+import type { TurnRetryState } from './reduce';
+
+/**
+ * 还剩多少毫秒到下一次重发。
+ *
+ * 为 0 = 已经该重发了（可能服务端正在发请求，下一条事实还没到）；负数夹到 0 ——
+ * 界面上出现「-3s 后」比不显示更糟。
+ */
+export function retryRemainMsOf(retry: TurnRetryState, now: number): number {
+    return Math.max(0, retry.at + retry.delayMs - now);
+}
+
+/**
+ * 倒计时的文案：`4s` / `1s` / `0s`。
+ *
+ * **向上取整**：还剩 200ms 时显示「1s」而不是「0s」—— 后者看起来像卡住了。
+ * 也只有秒级：重试的等待是 2~32s 量级，用 `elapsedText` 那套 `1m03s` 档位是杀鸡用牛刀。
+ */
+export function retryCountdownText(remainMs: number): string {
+    return `${String(Math.ceil(Math.max(0, remainMs) / 1000))}s`;
+}
