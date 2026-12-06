@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
-import { wrapFetchWithTiming, type TimingSink } from './llm-timing';
+import { wrapFetchWithRequest, wrapFetchWithTiming, type TimingSink } from './llm-timing';
 
 import { openAiCompatibleSettingsFor } from '@diy-agent/llm-provider/strategies';
 import {
@@ -222,6 +222,19 @@ function accountKey(home: string, key: ParsedModelKey, env: NodeJS.ProcessEnv): 
     }
 }
 
+/**
+ * 收到一次请求体的三段（u142 的入口）。
+ *
+ * 只给**原文三段**，摘要（指纹 / 逐条 / 分节）由 `request-log.ts` 的 `digestRequest` 算 ——
+ * 保持「provider 只交原料、诊断逻辑在诊断模块」这条分工（与 `onTiming` 一致）。
+ */
+export type RequestDigestSink = (body: {
+    readonly at: number;
+    readonly system?: string | undefined;
+    readonly messages: readonly unknown[];
+    readonly tools?: unknown;
+}) => void;
+
 export interface ModelOptions {
     /**
      * 会话 id（provider 的会话路由 / 亲和键；opencode 网关缺了它直接 400 `MissingSessionID`）。
@@ -237,6 +250,16 @@ export interface ModelOptions {
      * 不传 = 不量（测试 / 一次性调用不该被观测逻辑拖累）。
      */
     onTiming?: TimingSink;
+    /**
+     * 每次模型请求的三段摘要（system / tools / messages 的字节数与指纹）—— u142。
+     *
+     * 与 `onTiming` 同一个模式：agent 层知道这是哪一轮哪个人，provider 层只负责记。
+     * **不传 = 不记**（测试 / 一次性调用不该被观测逻辑拖累）。
+     *
+     * 为什么记摘要而不是全文：一次请求 800KB，一天几个 G，而且里面有用户原话与工具输出
+     * —— 属于会话数据，不该抄第二份（`case-capture.ts` 同一纪律）。要看全文另有开关。
+     */
+    onRequest?: RequestDigestSink;
 }
 
 /**
@@ -278,15 +301,35 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
         entry.baseURL,
         options.sessionId === undefined ? {} : { sessionId: options.sessionId },
     );
+    /**
+     * 请求体摘要（u142）：在 **fetch 层**读请求体。
+     *
+     * ⚠️ 这里踩过一个坑，写下来免得再犯：`providers.ts` 用的是
+     * **`@ai-sdk/openai-compatible`** 的 `createOpenAICompatible`，它**没有 `traffic` 参数**。
+     * 我先照着 `@diy-agent/llm-provider` 的同名函数加了 `traffic: {...}` —— TS 没报错
+     * （多传的属性被静默丢掉），于是 `push` 永远不会被调用，真机几次一条记录都没有。
+     * 探针打出 P0=1（modelOf 收到）/ P1=1（sink 建了）/ **P2=0（sink 从没被调）** 才定位到。
+     *
+     * 正确做法与本文件已有的 `onTiming` 一致：**包 fetch**。ai-sdk 真正调用的就是它。
+     */
+    const timingFetch =
+        options.onTiming === undefined ? undefined : wrapFetchWithTiming(globalThis.fetch, options.onTiming);
+
+    /**
+     * 两层包装都挂在 `fetch` 上（`createOpenAiCompatible` 只接受一个 fetch 实现）。
+     * 先包 timing，再在外层包请求摘要 —— 两者都是旁路，顺序不影响结果。
+     */
+    const finalFetch =
+        options.onRequest === undefined
+            ? timingFetch
+            : wrapFetchWithRequest(timingFetch ?? globalThis.fetch, options.onRequest);
+
     const provider = createOpenAICompatible({
         name: key.provider,
         baseURL: entry.baseURL,
         apiKey,
         ...settings,
-        // 四个时刻：不配就完全不挂（零开销、零行为差异）
-        ...(options.onTiming === undefined
-            ? {}
-            : { fetch: wrapFetchWithTiming(globalThis.fetch, options.onTiming) }),
+        ...(finalFetch === undefined ? {} : { fetch: finalFetch }),
     });
     return provider(key.model) as unknown as LanguageModel;
 }
