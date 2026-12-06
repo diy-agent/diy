@@ -163,7 +163,8 @@ export const flowApi = RpcSchema.group({
                 /** 用户发出去的原始文本（`/workflow/dev-review 输出pwd` 或按钮合成的文本）——
                  *  必须先落任务对话再处理，所以它随 start 一起进来 */
                 speech: z.string().optional(),
-                templateId: z.string().optional(),
+                /** 用哪份 **spec** 起步（可编辑的流程定义；改它不影响在跑的 run，推送才生效） */
+                specId: z.string().optional(),
                 doc: z.string().optional(),
                 acceptance: z.array(z.string()).optional(),
             },

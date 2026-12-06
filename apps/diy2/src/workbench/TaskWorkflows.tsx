@@ -33,7 +33,8 @@ interface RunRow {
     runId: string;
     taskId: string;
     title: string;
-    templateId: string;
+    /** 这条 run 用的 spec id */
+    specId: string;
     stages: { id: string; name: string; actor: string; advance: string }[];
     currentStage: string | null;
     status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
@@ -119,7 +120,7 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
                 <span className="ml-auto shrink-0">{agoText(run.updatedAt)}</span>
             </div>
             <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/70">
-                {run.templateId} · {run.runId}
+                {run.specId} · {run.runId}
             </div>
         </button>
     );
@@ -130,7 +131,7 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
     const [title, setTitle] = React.useState('');
     const [doc, setDoc] = React.useState('');
     const [acceptance, setAcceptance] = React.useState('');
-    const [templateId, setTemplateId] = React.useState('dev-review');
+    const [specId, setSpecId] = React.useState('dev-review');
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState('');
     /** 跟 `acceptance` 的提交口径一致：按行拆、丢空行，全空 = 没验收项 */
@@ -153,8 +154,10 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
                 taskId: ownerId,
                 title: title.trim(),
                 // 按钮也是「一次发言」：合成一句原始文本先落任务对话（用户 2026-12-05 定的通道）
-                speech: `/workflow/${templateId} ${title.trim()}${doc.trim() === '' ? '' : `\n\n${doc.trim()}`}`,
-                templateId,
+                speech: `/workflow/${specId} ${title.trim()}${doc.trim() === '' ? '' : `\n\n${doc.trim()}`}`,
+                // 走的是旧 workflow.start 协议（入参名是历史包袱，仍叫 templateId）；
+                // flow 侧统一叫 spec —— 服务端负责映射。
+                templateId: specId,
                 doc: doc.trim(),
                 acceptance: acceptanceItems,
             })
@@ -179,8 +182,8 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
                     className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus:border-sky-500/50"
                 />
                 <select
-                    value={templateId}
-                    onChange={(event) => setTemplateId(event.target.value)}
+                    value={specId}
+                    onChange={(event) => setSpecId(event.target.value)}
                     className="h-7 rounded-md border border-border bg-background px-1 text-xs outline-none"
                 >
                     <option value="dev-review">开发评审</option>

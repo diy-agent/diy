@@ -52,7 +52,8 @@ interface Snapshot {
     runId: string;
     taskId: string;
     title: string;
-    templateId: string;
+    /** 这条 run 用的 spec id（可编辑的流程定义） */
+    specId: string;
     templateVersion?: number;
     templateUpdatedAt?: number;
     stages: Stage[];
@@ -662,7 +663,7 @@ export function FlowPage(): React.JSX.Element {
                     <pre className="max-h-96 overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed">
 {`# spec —— 模板：改它会影响所有实例（含已在跑的）
 spec:
-  template: ${snap.templateId}
+  template: ${snap.specId}
   version: ${snap.templateVersion ?? 1}
   updatedAt: ${snap.templateUpdatedAt === undefined ? '-' : new Date(snap.templateUpdatedAt).toLocaleString('zh-CN', { hour12: false })}
   stages:

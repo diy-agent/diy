@@ -169,7 +169,7 @@ function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): 
     );
     const taskId = String((wfRoom?.data as { taskId?: string } | undefined)?.taskId ?? '');
     const task = rooms.find((item) => item.id === taskId);
-    // room 标题是「<那句话> · <模板名>」：面包屑最后一级只要前半（模板名在下一行 / 卡片上有）
+    // room 标题是「<那句话> · <spec 名>」：面包屑最后一级只要前半（spec 名在下一行 / 卡片上有）
     const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
     const backToTask = (): void => {
         if (task === undefined) return;

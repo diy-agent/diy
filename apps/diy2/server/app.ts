@@ -23,7 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { BUILTIN_FLOWS, createFlowHost, FLOW_TEMPLATE_NAMES } from './flow';
+import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
@@ -434,7 +434,7 @@ function actorOf(spec: Room): RoomActor {
             },
             budget: config.compact,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
-            flowTemplates: () => Object.entries(FLOW_TEMPLATE_NAMES).map(([id, name]) => ({ id, name })),
+            flowTemplates: () => Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
             // bot 的「讨论 → 拆分 → 启动工作流」出口（2026-12-04）。
             // 与斜杠命令走同一个 start：units 就是工作项，originRoomId 让任务房留卡。
             startWorkflow: async (input) => {
@@ -461,7 +461,7 @@ function actorOf(spec: Room): RoomActor {
                      * —— 只在两个内置 id 里验，用户改过自己的 spec 之后就等于「传谁的都跑 dev-review」，
                      * 而且一声不吭。校验交给 flow.start（它知道库里有哪几条），这里原样透传。
                      */
-                    templateId: input.templateId,
+                    specId: input.templateId,
                     doc,
                     acceptance: input.requirements.map((need) => `${need.title}（验收：${need.accept}）`),
                 });
@@ -2141,7 +2141,7 @@ export async function createDiy2App(opts: {
                         ...(input.dir === undefined ? {} : { dir: input.dir }),
                         title: input.title,
                         ...(input.speech === undefined ? {} : { speech: input.speech }),
-                        ...(input.templateId === undefined ? {} : { templateId: input.templateId }),
+                        ...(input.specId === undefined ? {} : { specId: input.specId }),
                         ...(input.doc === undefined ? {} : { doc: input.doc }),
                         ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),
                     }),
@@ -2187,7 +2187,7 @@ export async function createDiy2App(opts: {
                         updatedAt: spec.updatedAt,
                     })),
                     // 内置的也列出来（库里没有时它们仍然可用）—— 界面选择器要看到全部可选
-                    builtin: Object.entries(FLOW_TEMPLATE_NAMES).map(([id, name]) => ({ id, name })),
+                    builtin: Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
                 }),
                 specGet: ({ input }) => {
                     const stored = store.flowSpecOf(input.specId);
@@ -2241,7 +2241,7 @@ export async function createDiy2App(opts: {
                 exportDoc: async ({ input }) => ({ markdown: flowOf().exportDoc(input.runId) }),
             },
             workflow: {
-                // 旧入口（`/workflow/<模板> 一句话`）保留可用，但落到**新版 flow**：
+                // 旧入口（`/workflow/<spec> 一句话`）保留可用，但落到**新版 flow**：
                 // 旧引擎与旧表已删（迁移 051），再走旧路径只会报 no such table。
                 start: async ({ input }) => {
                     const speech = typeof input.speech === 'string' ? input.speech.trim() : '';
@@ -2259,7 +2259,10 @@ export async function createDiy2App(opts: {
                         // speech 必须透下去：flow.start 靠它「先落任务对话」（用户 2026-12-05），
                         // 只传 doc 的话任务对话里看不到「为什么起了这个工作流」。
                         ...(speech === '' ? {} : { speech }),
-                        templateId:
+                        // 旧协议字段仍叫 templateId（输入契约不改），这里映射到 specId。
+                        // u153：flow 这边的「可编辑定义」统一叫 spec —— 模版套出来就断开了，
+                        // 而 spec 改了能推送回在跑的 run，两者语义不同。
+                        specId:
                             typeof input.templateId === 'string' && input.templateId !== ''
                                 ? input.templateId
                                 : 'dev-review',
@@ -2294,9 +2297,9 @@ export async function createDiy2App(opts: {
                     await flowOf().cancel(input.runId);
                     return { ok: true };
                 },
-                // 旧模板表已删（迁移 051）：给的是新版内置的阶段模板
+                // 旧模板表已删（迁移 051）：给的是内置 spec（BUILTIN_FLOWS）
                 templates: async () => ({
-                    rows: Object.entries(FLOW_TEMPLATE_NAMES).map(([id, name]) => ({ id, name })),
+                    rows: Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
                 }),
             },
             units: {

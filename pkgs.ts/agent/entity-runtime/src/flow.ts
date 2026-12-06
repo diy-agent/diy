@@ -92,8 +92,22 @@ export interface FlowRun {
     readonly ownerType: 'task' | 'project';
     readonly ownerId: string;
     readonly title: string;
-    readonly templateId: string;
-    /** 启动那一刻的模板快照（改模板不动已跑的 run） */
+    /**
+     * 这条 run 用的是哪份 **spec**（可编辑的流程定义）。
+     *
+     * 2026-12-06 从 `templateId` 改名（u153）。用户原话：
+     *   「不是模版，应该叫 spec。模版的意思是套出来就和模版没关系了吧？」
+     * 两者语义完全不同 —— 模版套出来就断开了，而 spec 改了可以**推送**回在跑的 run。
+     * 名字叫模版会让人以为「改了不影响」，那正是我们要避免的误解。
+     */
+    readonly specId: string;
+    /**
+     * 启动那一刻的 **spec 快照**。
+     *
+     * 为什么是快照而不是引用（用户 2026-12-06）：
+     *   「快照的目的是给调测 flow 留出空间，不要改一下、改错了，影响现有流程。」
+     * 改 spec 不动这里；**推送**（`FlowHost.pushSpec`）才替换它。
+     */
     readonly stages: readonly FlowStage[];
     readonly currentStage: string | null;
     readonly status: FlowRunStatus;

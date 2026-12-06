@@ -2414,6 +2414,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveFlowRun(run) {
             db.prepare(
                 `INSERT INTO flow_runs
+                   -- 列名仍叫 template_id：改列名要新开一条迁移，而「名字只给人看」
+                   -- 的价值不值得再动一次表结构。语义以 FlowRun.specId 为准。
                    (id, owner_type, owner_id, title, template_id, stages, current_stage, status, reason, gear,
                     doc, acceptance, history, room_id, bots, round, created_at, updated_at)
                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -2428,7 +2430,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 run.ownerType,
                 run.ownerId,
                 run.title,
-                run.templateId,
+                run.specId,
                 JSON.stringify(run.stages),
                 run.currentStage,
                 run.status,
@@ -3350,7 +3352,7 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
     return {
         id: String(row['id']),
         title: String(row['title']),
-        templateId: String(row['template_id']),
+        specId: String(row['template_id']),
         stages: parseStages(flowJson(row['stages'])),
         currentStage: typeof currentStage === 'string' ? currentStage : null,
         status: String(row['status']) as FlowRun['status'],

@@ -1,6 +1,6 @@
 // flow.ts —— 新版工作流宿主（2026-12-04 第三轮简化）。
 //
-// 模型：**一个 run = 一个任务单元 + 模板定义的阶段序列**。
+// 模型：**一个 run = 一个任务单元 + spec 定义的阶段序列**。
 // 与旧 `workflow.ts` 并存：旧的（工作项 × 节点矩阵）只读留档；新的写 `flow_runs`。
 //
 // 一次运行的完整寿命：
@@ -9,8 +9,10 @@
 //
 // 几个刻意的取舍：
 //   · **没有拆合**：一个 run 一个单元，阶段之间不并行（2026-12-04 用户定）。
-//   · **阶段来自模板**：六段只是范例，模板写几段就跑几段（`actor` = bot / human / action）。
-//   · **PR / merge 是动作阶段**：模板里放了才走；本版先做成「人点确认即完成」，
+//   · **阶段来自 spec**：六段只是范例，spec 写几段就跑几段（`actor` = bot / human / action）。
+//   · **spec ≠ 模版**（2026-12-06 u153）：「模版」套出来就与模版无关了，而 spec 改了
+//     可以**推送**回在跑的 run。名字必须区分，否则人会以为「改了就影响老 run」。
+//   · **PR / merge 是动作阶段**：spec 里放了才走；本版先做成「人点确认即完成」，
 //     真去开 PR / 合并留给后续接 gh（避免把网络与仓库状态塞进这一版）。
 
 import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
@@ -81,7 +83,7 @@ export interface FlowHostDeps {
  */
 const STALL_MS = 10 * 60 * 1000;
 
-/** 内置阶段模板（可被 store 里的模板覆盖；六段只是范例） */
+/** 内置 spec（库里改过的优先；查不到才回落到这里） */
 export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }> = {
     'dev-review': {
         name: '开发评审',
@@ -105,8 +107,8 @@ export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }
     },
 };
 
-/** 模板 id → 显示名（界面选择模板用；阶段定义在内置表里） */
-export const FLOW_TEMPLATE_NAMES: Record<string, string> = {
+/** spec id → 显示名（界面选择器用；阶段定义在内置表或 flow_specs 里） */
+export const BUILTIN_SPEC_NAMES: Record<string, string> = {
     'dev-review': '开发评审',
     'dev-review-pr': '开发评审 + PR',
 };
@@ -122,7 +124,8 @@ export interface FlowStageView extends FlowStage {
 export interface FlowSnapshot {
     readonly runId: string;
     readonly title: string;
-    readonly templateId: string;
+    /** 这条 run 用的 spec id（可编辑的定义；改了不影响它，靠推送生效） */
+    readonly specId: string;
     readonly stages: readonly FlowStageView[];
     readonly currentStage: string | null;
     readonly current: FlowStage | null;
@@ -181,10 +184,11 @@ export interface FlowHost {
         title: string;
         /** 用户发出去的原始文本：先落任务对话，再处理 */
         speech?: string;
-        templateId?: string;
+        /** 用哪份 spec 起步（缺省 dev-review）；未知 id 会抛，不静默回落 */
+        specId?: string;
         doc?: string;
         acceptance?: string[];
-        /** 直接给阶段序列（跳过模板；调试 / 自定义流程用） */
+        /** 直接给阶段序列（跳过 spec；调试 / 一次性自定义流程用） */
         stages?: FlowStage[];
     }): Promise<{ runId: string; roomId: string }>;
     /**
@@ -304,14 +308,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * 未知 id 会悄悄跑成 dev-review、不报错 —— 有了可编辑 spec 之后这就是灾难
      * （用户改了自己的 spec，起跑时用的是别人的）。未知 id 直接抛。
      */
-    function specOf(templateId: string): { name: string; stages: FlowStage[]; version: number } {
-        const stored = store.flowSpecOf(templateId);
+    function specOf(specId: string): { name: string; stages: FlowStage[]; version: number } {
+        const stored = store.flowSpecOf(specId);
         if (stored !== undefined) {
             return { name: stored.name, stages: [...stored.stages], version: stored.version };
         }
-        const builtin = BUILTIN_FLOWS[templateId];
+        const builtin = BUILTIN_FLOWS[specId];
         if (builtin === undefined) {
-            throw new Error(`没有这个 spec：${templateId}（可选：${listSpecIds().join(' / ')}）`);
+            throw new Error(`没有这个 spec：${specId}（可选：${listSpecIds().join(' / ')}）`);
         }
         return { name: builtin.name, stages: builtin.stages.map((stage) => ({ ...stage })), version: 0 };
     }
@@ -519,7 +523,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         return {
             runId: run.id,
             title: run.title,
-            templateId: run.templateId,
+            specId: run.specId,
             stages,
             currentStage: run.currentStage,
             current,
@@ -722,12 +726,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (input.speech !== undefined && input.speech !== '') {
                 await deps.sayHuman(ownerRoom, input.speech);
             }
-            const template = input.stages === undefined ? specOf(input.templateId ?? 'dev-review') : null;
+            const template = input.stages === undefined ? specOf(input.specId ?? 'dev-review') : null;
             const stages = input.stages ?? template?.stages ?? [];
             // 显式给的 stages 也要过校验：它是「一次性 spec」，同样不能有重复 id / 空 instruction
             const stageErrors = validateStages(stages);
             if (stageErrors.length > 0) throw new Error(`阶段序列不合法：${stageErrors.join('；')}`);
-            if (stages.length === 0) throw new Error('模板没有阶段');
+            if (stages.length === 0) throw new Error('spec 没有阶段');
             const runId = `fl-${deps.newEntityId().slice(0, 8)}`;
             const roomId = `${runId}-room`;
             const acceptance: FlowAcceptanceItem[] = (input.acceptance ?? []).map((text, index) => ({
@@ -794,7 +798,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 ownerType,
                 ownerId,
                 title: input.title,
-                templateId: input.templateId ?? 'dev-review',
+                specId: input.specId ?? 'dev-review',
                 stages,
                 currentStage: stages[0]!.id,
                 status: 'running',
@@ -1300,7 +1304,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             // 换快照 + 记历史（历史里要能看出「这不是凭空退回去，是推了新定义」）
             const patched = save(run, {
                 stages: next.stages,
-                templateId: specId,
+                specId,
                 currentStage: targetId,
                 ...(moved ? { status: 'running' as const, reason: null } : {}),
                 history: pushHistory(run, {
