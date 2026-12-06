@@ -48,6 +48,19 @@ export type JournalRecord =
     | { type: 'step'; at: string; turn: number; turnId: string; step: string; text?: string }
     | { type: 'append'; at: string; entries: TranscriptEntry[] }
     /**
+     * 一次模型请求的三段摘要（u142）。**必须进 SIDECAR_TYPES** ——
+     * 否则 `commit()` 重写日志时会被丢掉（压缩一次，请求历史就没了）。
+     */
+    | {
+          type: 'request';
+          at: string;
+          turn: number;
+          turnId: string;
+          segments: unknown;
+          bytes: number;
+          modelKey?: string;
+      }
+    /**
      * 一次压缩（**会话级**：这份日志就是 `<房间>__<bot>` 这一条会话的）。
      *
      * 为什么记在这里而不是房间的 `events` 表：压缩只与「这个 bot 的这段会话」相关，
@@ -130,6 +143,21 @@ export interface SessionJournal {
     toolStart(call: { turn: number; toolCallId: string; toolName: string; input: unknown }): void;
     /** 过程事件：只留档（trace），既不落房间条目也不进上下文 */
     step(record: JournalStep): void;
+    /**
+     * 记一次模型请求的三段摘要（u142）。
+     *
+     * 与 `step()` 分开的理由：`step` 是「这一轮发生了什么」的过程流水，
+     * 而请求摘要要按请求逐条留、体积也不在一个量级（一次几百字节 × 十几步）。
+     * 混在一起会让「读一轮的过程」变成翻十几屏。
+     */
+    request(record: {
+        turn: number;
+        turnId: string;
+        segments: unknown;
+        bytes: number;
+        at: number;
+        modelKey?: string;
+    }): void;
     /** 收尾 / 压缩 / 迁移：用整份快照原子重写日志（同时清掉「未闭合轮」标记） */
     commit(snapshot: JournalSnapshot): void;
     /**
@@ -169,7 +197,8 @@ function safeName(value: string): string {
  * 重试 / 超窗是当场写 `step()`，同样活不到轮末。不保留的话，它们最多活到这一轮结束 ——
  * 合并后 `grep '"type":"compact"'` / `'"type":"step"'` 永远查不到，「过程只留档」就等于只留一轮。
  */
-const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step']);
+// `request` 必须在这里：它和 step 一样是「过程留档」，commit() 重写时不能丢
+const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step', 'request']);
 
 function sidecarLinesOf(file: string): string[] {
     try {
@@ -229,6 +258,18 @@ export function parseJournal(text: string): JournalRecord[] {
             }
         } else if (record['type'] === 'step') {
             if (typeof record['step'] === 'string' && typeof record['turn'] === 'number') {
+                out.push(parsed as JournalRecord);
+            }
+        } else if (record['type'] === 'request') {
+            // 请求摘要（u142）：写端在 `SessionJournal.request()`，读端在这里。
+            // ⚠️ 这个解析器是**白名单** —— 加了写入却不加这条，数据就在文件里但永远读不出来
+            // （实测踩到：journal.request() 写成功、parseJournal 返回 []，界面拿不到任何记录）。
+            if (
+                typeof record['turn'] === 'number' &&
+                typeof record['turnId'] === 'string' &&
+                typeof record['bytes'] === 'number' &&
+                Array.isArray(record['segments'])
+            ) {
                 out.push(parsed as JournalRecord);
             }
         }
@@ -494,6 +535,18 @@ export function createSessionJournal(file: string): SessionJournal {
             if (entries.length === 0) return;
             write({ type: 'append', at: localISOString(), entries: [...entries] });
         },
+        request(record) {
+            write({
+                type: 'request',
+                at: localISOString(),
+                turn: record.turn,
+                turnId: record.turnId,
+                // 摘要按原样落（review 时人只看结构，不看原文）
+                segments: record.segments,
+                bytes: record.bytes,
+                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+            });
+        },
         toolStart(call) {
             write({
                 type: 'tool.start',
@@ -549,6 +602,17 @@ export function createMemorySessionJournal(): SessionJournal {
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) records = [checkpointOf(fixed)];
             return fixed;
+        },
+        request(record) {
+            records.push({
+                type: 'request',
+                at: localISOString(),
+                turn: record.turn,
+                turnId: record.turnId,
+                segments: record.segments,
+                bytes: record.bytes,
+                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+            });
         },
         begin(turn) {
             records.push({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });
