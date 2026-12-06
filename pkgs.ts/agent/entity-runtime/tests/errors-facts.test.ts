@@ -33,9 +33,26 @@ describe('errorFactsOf', () => {
         expect(facts.retryable).toBe(false);
     });
 
-    it('5xx：可重试；其余 4xx：不可', () => {
+    it('5xx / 429 可重试；**参数类 400 不可**（2026-12-06 口径反转）', () => {
+        // 背景：旧实现是 `status === 429 || 408 || >= 500`，于是 “The request body did not
+        // arrive in time” 这类**上游一时的脾气**被判死 —— 一天 7 次整轮作废，用户得手打「继续」。
+        // 现在的口径：默认重试，只有「重发也不可能变」的才不重。
         expect(errorFactsOf(apiError(503, 'boom')).retryable).toBe(true);
-        expect(errorFactsOf(apiError(400, 'bad request')).retryable).toBe(false);
+        // 参数真错：重发一百次也一样
+        expect(errorFactsOf(apiError(400, 'unsupported parameter: foo')).retryable).toBe(false);
+        expect(errorFactsOf(apiError(400, 'invalid parameter: temperature')).retryable).toBe(false);
+        // 上游一时的脾气：必须重试
+        expect(errorFactsOf(apiError(400, 'The request body did not arrive in time.')).retryable).toBe(true);
+        expect(errorFactsOf(apiError(400, 'bad request')).retryable).toBe(true);
+    });
+
+    it('“did not arrive in time”不被当成参数错（它是偶发，要重试）', () => {
+        // 反例保护：`invalid_request_error` 这类字样也出现在**偶发**错误体里（上游统一信封），
+        // 所以判据必须先排除「明确偶发」的措辞再说参数错。
+        const facts = errorFactsOf(
+            apiError(400, 'x', '{"error":{"message":"The request body did not arrive in time.","type":"invalid_request_error"}}'),
+        );
+        expect(facts.retryable).toBe(true);
     });
 
     it('请求没送达（EPIPE）：归因 network、可重试、码里带出 errno', () => {
