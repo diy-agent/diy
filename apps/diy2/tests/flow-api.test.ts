@@ -233,7 +233,8 @@ describe('flow 命令面', () => {
         const run = store.flowRunOf(runId)!;
         const steps = store.listFlowStepRuns(runId);
         store.saveFlowStepRun({ ...steps[steps.length - 1]!, status: 'failed' });
-        store.saveFlowRun({ ...run, status: 'pending', reason: 'failed' });
+        // u34：失败是独立状态（原来是 pending + reason='failed' 组合判）
+        store.saveFlowRun({ ...run, status: 'failed', reason: 'failed' });
         expect(flow.status(runId)!.actions).toContain('retry');
     });
 
@@ -397,7 +398,8 @@ describe('判死必须看 bot 的真实活动，不看流程自己的记账字�
         flow.reapStalled(runId);
 
         const run = store.flowRunOf(runId)!;
-        expect(run.status).toBe('pending');
+        // u34：判死直接落成独立状态 failed（不再是 pending + reason）
+        expect(run.status).toBe('failed');
         expect(run.reason).toBe('failed');
         expect(store.listFlowStepRuns(runId)[0]!.status).toBe('failed');
     });
@@ -460,7 +462,7 @@ describe('判死必须看 bot 的真实活动，不看流程自己的记账字�
             const stop = flow.startWatchdog({ tickMs: 60_000 });
             try {
                 // 同步扫过一次就该生效（不等 60 秒）
-                expect(store.flowRunOf(runId)!.status).toBe('pending');
+                expect(store.flowRunOf(runId)!.status).toBe('failed');
                 expect(store.listFlowStepRuns(runId)[0]!.status).toBe('failed');
             } finally {
                 stop();
@@ -511,7 +513,7 @@ describe('判死必须看 bot 的真实活动，不看流程自己的记账字�
                 ageStepRun(store, runId);
                 await new Promise((resolve) => setTimeout(resolve, 60));
                 // 第二次扫把它收口了
-                expect(store.flowRunOf(runId)!.status).toBe('pending');
+                expect(store.flowRunOf(runId)!.status).toBe('failed');
             } finally {
                 stop();
             }

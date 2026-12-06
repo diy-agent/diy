@@ -440,7 +440,10 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             updatedAt: now(),
             finishedAt: now(),
         });
-        const run = save(found, { status: 'pending', reason: 'failed', updatedAt: now() });
+        // u34（2026-12-06）：失败是**独立状态**，不再是 pending 的一个原因。
+        // 原先调用方得写 `status === 'pending' && reason === 'failed'` 才判得出失败，
+        // 库里 4 处读取点各写一遍；业界（Actions / Argo / Temporal）都是独立一档。
+        const run = save(found, { status: 'failed', reason: 'failed', updatedAt: now() });
         syncRoom(run);
         return snapshotOf(run);
     }
@@ -518,7 +521,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              */
             // 干预 / 等人 都不需要「激活」：直接和当前节点的 bot 对话就是让它继续（用户 2026-12-05）。
             // 只有真失败（failed）才给「重试」—— 那时对话也未必救得回来。
-            if (run.status === 'pending' && run.reason === 'failed') actions.push('retry');
+            if (run.status === 'failed') actions.push('retry');
         }
         return {
             runId: run.id,

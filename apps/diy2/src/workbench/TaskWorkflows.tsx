@@ -26,7 +26,7 @@ import { flowStatusText } from './flowStatus';
 /** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项）。
  *
  * 状态与 `FlowPage` 的 `Snapshot['status']` 同源（真源 `flow_runs.status`）：
- * `queued | running | pending | completed | cancelled` —— 没有 waiting / blocked / paused
+ * `queued | running | pending | completed | failed | cancelled` —— 没有 waiting / blocked / paused
  *（那是旧工作流模型的残留，写在这里只会让卡片状态永远对不上）。
  */
 interface RunRow {
@@ -37,7 +37,8 @@ interface RunRow {
     specId: string;
     stages: { id: string; name: string; actor: string; advance: string }[];
     currentStage: string | null;
-    status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
+    // u34：`failed` 已从「pending 的一个原因」提成独立状态，这里必须一起加
+    status: 'queued' | 'running' | 'pending' | 'completed' | 'failed' | 'cancelled';
     /**
      * pending 的原因（`flow_runs.reason`）。
      *
@@ -76,9 +77,10 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
               ? `${run.stages[index]?.name ?? ''}（${String(index + 1)}/${String(run.stages.length)}）`
               : '—';
     const humanDone = run.acceptance.filter((item) => item.humanDone).length;
-    // 色调只认新口径：失败（pending + failed）琥珀、搁置天蓝、完成绿、取消红。
+    // 色调只认新口径（u34 起 failed 是独立状态，不再靠 `pending + reason` 组合判）：
+    // 失败琥珀、搁置天蓝、完成绿、取消红。
     // 旧 `waiting / blocked / paused` 已没有对应状态，留着只会让分支永远走不到。
-    const failed = run.status === 'pending' && run.reason === 'failed';
+    const failed = run.status === 'failed';
     const tone =
         failed
             ? 'border-amber-500/40 text-amber-400'

@@ -58,7 +58,10 @@ interface Snapshot {
     templateUpdatedAt?: number;
     stages: Stage[];
     currentStage: string | null;
-    status: 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
+    // 2026-12-06 u34：`failed` 是独立状态。这里手写了字面量而不是 import FlowRunStatus，
+    // 结果加状态时编译不报错、只是界面上那一档永远走不到（这次就是这样发现的）。
+    // 先用 `satisfies` 式的显式清单锁住，加状态时这里必须一起改。
+    status: 'queued' | 'running' | 'pending' | 'completed' | 'failed' | 'cancelled';
     reason?: 'not_started' | 'human_stage' | 'manual' | 'no_report' | 'failed' | 'interrupted' | 'stopped' | null;
     gear?: 'auto' | 'manual';
     doc: string;
@@ -232,7 +235,7 @@ export function FlowPage(): React.JSX.Element {
                                 <span
                                     className={`size-1.5 rounded-full ${
                                         now
-                                            ? snap.reason === 'failed'
+                                            ? snap.status === 'failed' || snap.reason === 'failed'
                                                 ? 'bg-amber-400'
                                                 : snap.reason === 'manual'
                                                   ? 'bg-muted-foreground'
@@ -290,7 +293,7 @@ export function FlowPage(): React.JSX.Element {
                                 ? 'border-destructive/40 bg-destructive/5'
                                 : snap.status === 'completed'
                                   ? 'border-emerald-500/40 bg-emerald-500/5'
-                                  : snap.reason === 'failed'
+                                  : snap.status === 'failed' || snap.reason === 'failed'
                                     ? 'border-amber-500/40 bg-amber-500/5'
                                     : 'border-border bg-muted/30'
                         }`}
@@ -321,9 +324,11 @@ export function FlowPage(): React.JSX.Element {
                             snap.actions.includes('pause') ||
                             snap.actions.includes('back')) && (
                             <div className="mt-2 flex flex-wrap gap-1.5">
+                                {/* u34：失败成独立状态后，这个动作就是业界说的「重试」；
+                                    「激活这一步」是旧说法（那时失败藏在 pending 里，看着像没启动）。 */}
                                 {snap.actions.includes('retry') && (
                                     <Button size="sm" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
-                                        激活这一步
+                                        重试
                                     </Button>
                                 )}
                                 {snap.actions.includes('pause') && (

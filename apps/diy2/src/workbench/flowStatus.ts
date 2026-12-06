@@ -16,6 +16,7 @@ export const FLOW_STATUS_TEXT: Record<FlowRunStatus, string> = {
     running: '处理中',
     pending: '搁置',
     completed: '已完成',
+    failed: '失败',
     cancelled: '已取消',
 };
 

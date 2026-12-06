@@ -21,6 +21,8 @@ describe('工作流状态文案', () => {
         expect(Object.keys(FLOW_STATUS_TEXT).sort()).toEqual([
             'cancelled',
             'completed',
+            // u34（2026-12-06）：failed 从「pending 的一个原因」提成独立状态
+            'failed',
             'pending',
             'queued',
             'running',

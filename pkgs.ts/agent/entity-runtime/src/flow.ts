@@ -26,15 +26,39 @@ export interface FlowStage {
  * 没有 done（bot 干完是事件不是状态）、没有 held（并进 pending）、没有 waiting / blocked
  * （都是 pending 的不同原因）。节点状态是派生的，不进这里。
  */
-export type FlowRunStatus = 'queued' | 'running' | 'pending' | 'completed' | 'cancelled';
+/**
+ * run 的生命周期状态。
+ *
+ * 2026-12-06（u34）对齐业界：把 `failed` 从「pending 的一个原因」提升为**独立状态**。
+ * 原先是 `status='pending' && reason='failed'` 两处一起看才判得出「失败了」——
+ * 每个调用方都得知道这个组合（库里 4 处读取点各写一遍），而业界（GitHub Actions /
+ * Argo / Temporal）都是 `failed` 独立成一档。
+ *
+ * 于是：
+ *   queued    建好了还没轮到
+ *   running   在跑
+ *   pending   停住等人（原因见 FlowReason：走到人阶段 / 手动挡 / 没交结论 / 干了活还没收尾）
+ *   completed 走完所有阶段
+ *   failed    某一步失败（工具挂 / 模型错 / 超时），需要人决定重试还是放弃
+ *   cancelled 人取消
+ *
+ * 没有 done（bot 干完是事件不是状态）、没有 held / waiting / blocked（并进 pending）。
+ * 阶段级状态是派生的，不进这里。
+ */
+export type FlowRunStatus = 'queued' | 'running' | 'pending' | 'completed' | 'failed' | 'cancelled';
 
 /**
- * pending 的原因（只有 status=pending 时有意义）：
+ * pending 的原因（只有 status=pending 时有意义）。
+ *
+ * 注意 `failed` **不在**这里了（u34）：失败已经是一个独立状态。
+ * 但 `failed` 仍留在 `FlowReason` 里，因为它还用来标**阶段级**的失败原因
+ * （`FlowStepRun.status === 'failed'`）—— 那是另一层，见 flow_step_runs.status。
+ *
  *   not_started  还没开始
  *   human_stage  走到了人 / 动作阶段（本来就等人）
  *   manual       手动挡：bot 干完不能提交，等人放行
  *   no_report    bot 跑完但没交结论（缺一个 submit_step_result）
- *   failed       bot 失败（工具挂 / 模型错）
+ *   failed       失败（保留：run 级已提成 status，这里仍给阶段级用）
  *   interrupted  人点了「停止本轮」
  *   stopped      人停工（不干了）
  */
