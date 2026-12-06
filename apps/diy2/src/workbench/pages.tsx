@@ -42,6 +42,8 @@ import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
 import { FlowPage } from './FlowPage';
+import { SpecPage } from './SpecPage';
+import { SPEC_PAGE } from './spec';
 import { WORKFLOW_PAGE } from './workflow';
 import { TaskBotsView } from './TaskBots';
 import { TaskWorkflowsView } from './TaskWorkflows';
@@ -172,6 +174,24 @@ export const workflowPage = definePage({
     // 共享这条栏：运行控制是 run 级的，在哪一屏都该点得到。
     // 新版工作流页自带阶段条与动作（FlowPage），区域标题栏不再挂运行控制
     center: area('workflow', { slot: 'center', title: '工作流', size: 'fr', min: 640 }),
+});
+
+/**
+ * 房间类型 → 页模板。**唯一一处**这个判断，别在别处再抄一份。
+ *
+ * `Room.type` 是开放字符串（见 agent/protocol 的 Room），所以必须有兜底：只认
+ * `task` / `project`，其余一律 generic。
+ */
+/**
+ * 「工作流定义」页（2026-12-06，u154/u155）：独立路由 `/spec[/<id>]`。
+ *
+ * 为什么单独一页而不是塞进工作流 run 页：spec 是**定义**、run 是**实例**；
+ * 看定义不该先进某条 run 再找入口。可寻址、可刷新回来、可开第二个（对照两份 spec）。
+ */
+export const specPage = definePage({
+    type: SPEC_PAGE,
+    title: '工作流定义',
+    center: area('spec', { slot: 'center', title: '工作流定义', size: 'fr', min: 640 }),
 });
 
 /**
@@ -631,6 +651,13 @@ export const wbViews = [
         title: '用量花费',
         placement: { [USAGE_PAGE]: { area: 'usage' } },
         render: () => <UsageView />,
+    }),
+    // 工作流定义（2026-12-06 u155）：列出所有 spec，可视化 + 源码两种形式看同一份定义
+    defineView({
+        id: 'spec',
+        title: '工作流定义',
+        placement: { [SPEC_PAGE]: { area: 'spec' } },
+        render: () => <SpecPage />,
     }),
     defineView({
         id: 'guide',

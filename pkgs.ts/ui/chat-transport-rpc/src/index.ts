@@ -502,7 +502,8 @@ export class RpcChatClient implements ChatClient {
             title: string;
             /** 用户发出去的原始文本：先落任务对话，再处理 */
             speech?: string;
-            templateId?: string;
+            /** 用哪份 spec 起步（u153 从 templateId 改名：它本来就是可编辑的定义） */
+            specId?: string;
             doc?: string;
             acceptance?: string[];
         }): Promise<unknown> => this.call('flow.start', input),
@@ -524,6 +525,20 @@ export class RpcChatClient implements ChatClient {
         removeAcceptance: (runId: string, itemId: string): Promise<unknown> =>
             this.call('flow.removeAcceptance', { runId, itemId }),
         exportDoc: (runId: string): Promise<unknown> => this.call('flow.exportDoc', { runId }),
+        /*
+         * ── 可编辑的流程定义 spec（2026-12-06 u151/u152）──
+         *
+         * 这张表是**手写**的（不像服务端 handler 有 api 表约束），所以加 RPC 时
+         * 这边**必须同步加**，否则前端调用会报「不存在这个方法」—— 实测踩到过
+         * （SpecPage 写完了，tsc 报 `Property 'specList' does not exist`）。
+         */
+        specList: (): Promise<unknown> => this.call('flow.specList', {}),
+        specGet: (specId: string): Promise<unknown> => this.call('flow.specGet', { specId }),
+        specSave: (input: { specId: string; name: string; stages: unknown[] }): Promise<unknown> =>
+            this.call('flow.specSave', input),
+        specDrop: (specId: string): Promise<unknown> => this.call('flow.specDrop', { specId }),
+        specPush: (runId: string, specId: string): Promise<unknown> =>
+            this.call('flow.specPush', { runId, specId }),
     };
 
     readonly workflow = {

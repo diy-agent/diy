@@ -155,9 +155,8 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
                 title: title.trim(),
                 // 按钮也是「一次发言」：合成一句原始文本先落任务对话（用户 2026-12-05 定的通道）
                 speech: `/workflow/${specId} ${title.trim()}${doc.trim() === '' ? '' : `\n\n${doc.trim()}`}`,
-                // 走的是旧 workflow.start 协议（入参名是历史包袱，仍叫 templateId）；
-                // flow 侧统一叫 spec —— 服务端负责映射。
-                templateId: specId,
+                // flow.start 的入参（u153 起统一叫 specId）
+                specId,
                 doc: doc.trim(),
                 acceptance: acceptanceItems,
             })

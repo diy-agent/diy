@@ -47,11 +47,12 @@ import {
 } from '@diy-agent/workbench-shell';
 
 import { globalContributions } from './global';
-import { materializeView, pageFor, settingsPage, statusPage, usagePage, wbViews, workflowPage } from './pages';
+import { materializeView, pageFor, settingsPage, specPage, statusPage, usagePage, wbViews, workflowPage } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { WORKFLOW_PAGE } from './workflow';
+import { SPEC_PAGE } from './spec';
 import { useThemeBootstrap } from './ThemePicker';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
@@ -250,6 +251,8 @@ function Host() {
     const isUsage = address.page === USAGE_PAGE;
     /** 「工作流」页（2026-12-02）：独立路由 `/workflow/:id`，盒流形态 */
     const isWorkflow = address.page === WORKFLOW_PAGE;
+    /** 「工作流定义」页（2026-12-06 u155）：独立路由 `/spec[/<id>]`，看/改 spec */
+    const isSpec = address.page === SPEC_PAGE;
 
     /** 在设置页时 `useSelectedRoom()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
     // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
@@ -360,6 +363,27 @@ function Host() {
                     <PageShell
                         key={usagePage.type}
                         page={usagePage}
+                        nav={nav}
+                        global={global}
+                        chrome={chrome}
+                        onChromeChange={setChrome}
+                    />
+                </ShellFrame>
+                {dialogs.element}
+                {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+            </RoomDialogsProvider>
+        );
+    }
+
+    // 「工作流定义」页（2026-12-06 u155）：单区域页，不需要房间上下文 —— 地址里的 id 是 specId
+    if (isSpec) {
+        return (
+            <RoomDialogsProvider value={dialogs}>
+                <ShellFrame>
+                    <ModelConfigBanner onConfigure={openSettings} />
+                    <PageShell
+                        key={specPage.type}
+                        page={specPage}
                         nav={nav}
                         global={global}
                         chrome={chrome}
