@@ -178,39 +178,9 @@ export {
     type UsageSummary,
 } from './usage';
 
-// ── 工作流（定义 / 实例 / 步骤即 bot）──────────────────────────────────
-// 2026-12-04 简化：拆合去掉，于是 `scopesOf` / `validateStructure` / `leavesOf` /
-// `advanceRun` / `nextStepOf` / `previousStepOf` / `parseConclusion` 一并退役。
-export {
-    buildStepPrompt,
-    BUILTIN_TEMPLATE,
-    DEFAULT_MAX_ROUNDS,
-    ensureStepBots,
-    listRuns as listWorkflowRunsFromDb,
-    listStepRuns,
-    listTemplates as listWorkflowTemplatesFromDb,
-    saveStepRun,
-    stepRunOf,
-    parseSteps,
-    runOf as workflowRunOfFromDb,
-    saveRun as saveWorkflowRunToDb,
-    saveTemplate as saveWorkflowTemplateToDb,
-    seedBuiltinTemplate,
-    templateOf as workflowTemplateOfFromDb,
-} from './workflow';
-export type {
-    GoalFacts,
-    Requirement,
-    WorkflowBrief,
-    StepRun,
-    StepRunStatus,
-    WorkItem,
-    WorkflowRun,
-    WorkflowRunStatus,
-    WorkflowStep,
-    WorkflowTemplate,
-} from './workflow';
-
-// ── 工作流引擎（启动）──────────────────────────────────────────────
-export { goalFactsOf, itemsOf, runPosition, startRun } from './workflow-engine';
-export type { StartedRun } from './workflow-engine';
+// ── 工作流 ────────────────────────────────────────────────────────
+// 2026-12-06（u158）：旧引擎（`workflow.ts` / `workflow-engine.ts`）已整体删除。
+// 那套模型是「run = 定义 + 实例 + step_bots」，与现在的 flow 模型（spec 定义 + 快照 +
+// 阶段执行）是两套东西；旧表早在迁移 051 就删了，代码留着只让后来人以为那些概念还在。
+//
+// 现在工作流的入口只有 flow：见下方 / `server/flow.ts`。

@@ -34,23 +34,6 @@ import {
     setArtifactStatus as setArtifactStatusInDb,
     type Artifact,
 } from './artifacts';
-import {
-    ensureStepBots as ensureStepBotsInDb,
-    runByRoom as workflowRunByRoomDb,
-    seedBuiltinTemplate,
-    listRuns as listWorkflowRunsFromDb,
-    listTemplates as listWorkflowTemplatesFromDb,
-    runOf as workflowRunOfDb,
-    saveRun as saveWorkflowRunToDb,
-    saveTemplate as saveWorkflowTemplateToDb,
-    templateOf as workflowTemplateOfDb,
-    type WorkflowBrief,
-    type WorkflowRun,
-    type WorkflowRunStatus,
-    type WorkflowStep,
-    type WorkflowTemplate,
-    type WorkItem,
-} from './workflow';
 import { isLinkKind, newEntityId } from './id';
 import type { RoomEntry } from './room-log';
 import {
@@ -516,20 +499,6 @@ export interface Store {
      * 「整个任务共用的东西」（任务文档、扫尾脚本），看哪条需求时都该在。
      */
     listArtifacts(roomId: string, unitId?: string): Artifact[];
-    /** 工作流定义（共享模板）：内置 `dev-review` 优先，其余按创建序 */
-    listWorkflowTemplates(): WorkflowTemplate[];
-    workflowTemplateOf(id: string): WorkflowTemplate | undefined;
-    saveWorkflowTemplate(input: {
-        id: string;
-        name: string;
-        steps: unknown;
-        builtin?: boolean;
-    }): WorkflowTemplate;
-    /** 工作流实例（绑定一个目标的一次运行）—— 导航里「任务下挂子节点」读 `listWorkflowRuns` */
-    workflowRunOf(id: string): WorkflowRun | undefined;
-    /** 按 room 反查实例（`turn.end` 粘子只知道 roomId） */
-    workflowRunByRoom(roomId: string): WorkflowRun | undefined;
-    listWorkflowRuns(taskId: string): WorkflowRun[];
     // ── 新版工作流（flow_runs / flow_step_runs，2026-12-04）──
     flowRunOf(id: string): FlowRun | undefined;
     flowRunByRoom(roomId: string): FlowRun | undefined;
@@ -562,33 +531,6 @@ export interface Store {
     saveFlowRun(input: FlowRun): void;
     listFlowStepRuns(runId: string): FlowStepRun[];
     saveFlowStepRun(input: FlowStepRun): void;
-    saveWorkflowRun(input: {
-        id: string;
-        taskId: string;
-        /** 短标题（列表展示）；不传 = 从 speech 截 20 字 */
-        title?: string;
-        /** 需求边界（目的 + 需求清单）；不传 = 保留原值 */
-        brief?: WorkflowBrief | null;
-        goalId?: string | null;
-        speech?: string | null;
-        templateId: string;
-        steps: WorkflowStep[];
-        stepBots: Record<string, string>;
-        cursor?: string | null;
-        round?: number;
-        status?: WorkflowRunStatus;
-        roomId?: string | null;
-        /** 拆分出的工作单元（plan 节点写；不传 = 保留原值） */
-        items?: readonly WorkItem[];
-        startedAt?: number;
-        updatedAt?: number;
-    }): WorkflowRun;
-    /** 为一次运行建「步骤 bot」（步骤即 bot，id = `bot-<runId>-<step>`）；幂等 */
-    ensureWorkflowStepBots(input: {
-        taskId: string;
-        runId: string;
-        steps: readonly WorkflowStep[];
-    }): Record<string, string>;
     /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
     setArtifactStatus(roomId: string, url: string, status: 'live' | 'gone'): void;
     /**
@@ -2284,57 +2226,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         listArtifacts(roomId: string, unitId?: string): Artifact[] {
             return listArtifactsFromDb(db, { entityId: roomId, ...(unitId === undefined ? {} : { unitId }) });
         },
-        listWorkflowTemplates() {
-            try {
-                return listWorkflowTemplatesFromDb(db);
-            } catch {
-                return [];
-            }
-        },
-        workflowTemplateOf(id) {
-            // 旧表已删（迁移 051）：与下面三个兄弟句一样当「不存在」处理。
-            // 漏这一句的代价不是理论：`workflow-engine.startRun` 第一件事就是查模板，
-            // 于是「启动工作流」在旧库上直接抛 `no such table: workflow_templates`
-            //（用户 2026-12-05 报的「读不到库」就是这个）。
-            try {
-                return workflowTemplateOfDb(db, id);
-            } catch {
-                return undefined;
-            }
-        },
-        saveWorkflowTemplate(input) {
-            // 同上：旧表没了就不该再往里写。静默成功比抛错更坏 —— 调用方会以为存下了。
-            try {
-                return saveWorkflowTemplateToDb(db, input);
-            } catch {
-                return { id: input.id, name: input.name, steps: [], builtin: input.builtin ?? false, createdAt: 0 };
-            }
-        },
-        workflowRunOf(id) {
-            // 旧表已删（迁移 051）：旧调用一律当「不存在」，不再抛 no such table
-            try {
-                return workflowRunOfDb(db, id);
-            } catch {
-                return undefined;
-            }
-        },
-        workflowRunByRoom(roomId) {
-            try {
-                return workflowRunByRoomDb(db, roomId);
-            } catch {
-                return undefined;
-            }
-        },
-        listWorkflowRuns(taskId) {
-            try {
-                return listWorkflowRunsFromDb(db, taskId);
-            } catch {
-                return [];
-            }
-        },
-        saveWorkflowRun(input) {
-            return saveWorkflowRunToDb(db, input);
-        },
         flowRunOf(id) {
             const row = db.prepare('SELECT * FROM flow_runs WHERE id = ?').get(id) as
                 | Record<string, unknown>
@@ -2470,9 +2361,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 input.updatedAt,
                 input.finishedAt,
             );
-        },
-        ensureWorkflowStepBots(input) {
-            return ensureStepBotsInDb(db, input);
         },
         attachArtifact(roomId, input) {
             return attachArtifactInDb(db, {

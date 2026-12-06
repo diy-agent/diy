@@ -1614,16 +1614,20 @@ export async function createDiy2App(opts: {
                         }
                         const queued = actor.queuedByBot();
                         /*
-                         * 候选成员：普通房间用 `spec.members`；**工作流房间用 run 的 step_bots**
-                         * （2026-12-04 左栏 bot 列表暴露的问题）——老 run 的 room_members 可能还是
-                         * profile id / 缺步骤 bot（成员自愈只在 tick / 人发言时跑），
-                         * 而 step_bots 是真相，名字（dev / review）也直接在里面。
+                         * 候选成员 = 房间成员。
+                         *
+                         * 2026-12-06（u158/u163）：原来这里分两支 —— 普通房间用 `spec.members`，
+                         * 工作流房间用「run 的 step_bots」。后半支**从未生效过**：
+                         *   · `workflow_runs` 表已在迁移 051 删除，`workflowRunByRoom` 包着
+                         *     try/catch 永远返回 undefined；
+                         *   · 就算不删表，新的 `flow_runs` 也没有 `step_bots` 这列 ——
+                         *     步骤 bot 在 flow 模型里是按 `spec` 的阶段现建的，不存在 run 上。
+                         * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
+                         * 旧引擎整体删除时一并收掉，现在只有一份真相。
                          */
-                        const run = spec.type === 'workflow' ? store.workflowRunByRoom(spec.id) : undefined;
-                        const candidates: { botId: string; stepName: string }[] =
-                            run === undefined
-                                ? spec.members.map((member) => ({ botId: member.botId, stepName: '' }))
-                                : Object.entries(run.stepBots).map(([step, botId]) => ({ botId, stepName: step }));
+                        const candidates: { botId: string; stepName: string }[] = spec.members.map(
+                            (member) => ({ botId: member.botId, stepName: '' }),
+                        );
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);
                             // 实例级模型覆盖（2026-12-04）优先于 profile
