@@ -22,6 +22,8 @@ interface Harness {
     deliveries: string[];
     /** 每次开跑时真正喂给模型的上下文 */
     seen: RunOptions['messages'][];
+    /** 每次开跑时实际发出的输出上限（输出预算用例） */
+    budgets: number[];
     ends: Array<{ turn: number; turnId: string; text: string; failed: boolean; endReason: TurnEndReason }>;
     events: SessionEvent[];
 }
@@ -64,6 +66,8 @@ function makeSession(
     const items: Item[] = [];
     const deliveries: string[] = [];
     const seen: RunOptions['messages'][] = [];
+    /** 每次 run 实际拿到的输出上限（输出预算相关用例用） */
+    const budgets: number[] = [];
     const ends: Harness['ends'] = [];
     const events: SessionEvent[] = [];
     let turn = 0;
@@ -72,6 +76,7 @@ function makeSession(
         const turnId = input.turnId ?? 'turn';
         runs.push(turnId);
         seen.push(input.messages);
+        budgets.push(input.maxOutputTokens ?? 0);
         yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
         await sleep(5);
         if (options.fail !== undefined && runs.length === 1) {
@@ -135,7 +140,7 @@ function makeSession(
         if (event.type === 'turn.end') ends.push(event.result);
     });
 
-    return { session, runs, items, deliveries, seen, ends, events };
+    return { session, runs, items, deliveries, seen, budgets, ends, events };
 }
 
 /** 一份“确实能压出东西”的种子：早期一轮里有工具调用 + 大输出，压缩时会被拓掉 */
@@ -526,6 +531,30 @@ describe('BotSession', () => {
         expect(h.session.stats().summary).toContain('bot 自写的摘要');
     });
 
+    it('noSummary：只折叠、不调摘要策略（一次 LLM 都不走）', async () => {
+        let llmCalls = 0;
+        const compactor = createSummaryCompactor({
+            modelKey: () => 'm',
+            sessionId: 'bot:test',
+            generateSummary: async () => {
+                llmCalls += 1;
+                return JSON.stringify({ conclusions: ['不该被调'], changes: [], todos: [], open: [] });
+            },
+        });
+        const h = makeSession({ seed: compressibleSeed, compactor });
+
+        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: true });
+
+        expect(event).not.toBeNull();
+        expect(event?.summarized).toBe(false);
+        expect(event?.summary).toBeUndefined();
+        expect(event?.summaryError).toBeUndefined();
+        // 摘要关 = 边界判据还是同一份 simpleCompactor，只是不生成摘要
+        expect(event?.strategy).toBe('simple-drop');
+        expect(llmCalls).toBe(0);
+        expect(h.session.stats().summary).toBeUndefined();
+    });
+
     it('取消手动压缩：上下文原样、不产生压缩事件', async () => {
         const controller = new AbortController();
         const compactor = createSummaryCompactor({
@@ -660,5 +689,21 @@ describe('BotSession', () => {
         const commit = calls.at(-1)!;
         expect(commit.kind).toBe('commit');
         expect((commit.payload as { entries: unknown[] }).entries).toHaveLength(2);
+    });
+});
+
+describe('输出预算：本轮用户消息（pending）要算进去（#751 修补）', () => {
+    it('粘贴 2 万字：max_tokens 被收窄，而不是照发模型上限', async () => {
+        // 窗口 30k、模型上限按缺省 16k：粘贴 20k 字后「窗口 − 输入 − 余量」不够 16k
+        const h = makeSession({ windowTokens: 30_000 });
+        await h.session.post({ messageId: 'm1', text: '长'.repeat(20_000) });
+        expect(h.budgets[0]).toBeGreaterThan(0);
+        expect(h.budgets[0]).toBeLessThan(16_384);
+    });
+
+    it('对照：短消息 + 大窗口 ⇒ 一个数都不缩（原样 16k）', async () => {
+        const h = makeSession({ windowTokens: 100_000 });
+        await h.session.post({ messageId: 'm1', text: '短消息' });
+        expect(h.budgets[0]).toBe(16_384);
     });
 });

@@ -12,8 +12,8 @@ import * as React from 'react';
 
 import type { Room } from '../model';
 import { modelOfKey } from '../models';
-import { botProfiles } from '../botProfiles';
-import { useBotProfiles, useDefaultModelKey, useProviders } from '../store';
+import { botProfiles, type BotProfile } from '../botProfiles';
+import { actions, useBotProfiles, useDefaultModelKey, useProviders, useSessionModelOf } from '../store';
 import { EffortButtons, useEffortOptions } from './EffortButtons';
 import { Modal } from './Dialogs';
 import { ModelSelectPanel } from './ModelSelectPanel';
@@ -22,15 +22,34 @@ function typeLabel(type: string): string {
     return type === 'task' ? '任务' : type === 'project' ? '项目' : type;
 }
 
+/**
+ * 房间的 bot 对应的 profile —— **必须按成员反查，不能按类型取第一个**。
+ *
+ * 2026-11-30 删 primary_flag 时这里退化成「同类型的第一个 profile」，可老库里一个类型
+ * 有多个 profile（任务：任务助手 / 任务树与多会话…），第一个不一定属于本房间 —— 改了它，
+ * 当前房间的 bot 纹丝不动（用户 2026-12-05 报的「改了模型不生效」）。
+ * 成员带着 `profileId`（实例 id 时由它反查出生模板），与 Composer 里 `modelKeyOfRoom`
+ * 的口径一致；老库成员只有 profile id 时也能直接命中。
+ * 只有房间没有成员（无 bot 的通用容器）时才退回类型模板。
+ */
+export function profileOfRoom(room: Room, roles: readonly BotProfile[]): BotProfile | undefined {
+    const member = room.members[0];
+    return (
+        roles.find((item) => item.id === (member?.profileId ?? member?.botId)) ??
+        roles.find((item) => item.type === room.type)
+    );
+}
+
 export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRoles?: () => void }) {
     const allRoles = useBotProfiles();
     const defaultKey = useDefaultModelKey();
-    // 该类型的模板角色 —— chip 改的是「这类 bot 的全局」，不是某个房间私有 bot
-    // （2026-11-30 删 primary_flag：一个类型只剩一个模板，直接取第一个）
-    const role = allRoles.find((item) => item.type === room.type);
+    const role = profileOfRoom(room, allRoles);
     const modelValue = role?.modelKey?.trim() ?? '';
     const effort = role?.reasoningEffort?.trim() ?? '';
     const effective = modelValue === '' ? (defaultKey ?? '') : modelValue;
+    // 实际生效的模型（服务端 session 现算；房间没定 → 数据根 defaultModel）。chip 显示它，
+    // 而不是「配置里写了什么」—— 配置没推到会话时，一眼就能看出两者不一致。
+    const actual = useSessionModelOf(room.id);
     const { efforts } = useEffortOptions(modelValue);
     const providers = useProviders();
 
@@ -46,15 +65,23 @@ export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRol
             setError(undefined);
             // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（组件会退优化）
             await botProfiles.update({ id: role.id, ...patch }).then(
-                () => undefined,
+                // 保存成功后重拉会话：服务端已经把新模型推给已建 session，
+                // 这里同步 UI 的「实际模型」（否则 chip 要等下一次面板刷新才变）
+                () => actions.refreshSessions(room.id),
                 (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
             );
             setBusy(false);
         },
-        [role],
+        [role, room.id],
     );
 
-    const modelLabel = effective === '' ? '未配置模型' : effective;
+    const configuredLabel = effective === '' ? '未配置模型' : effective;
+    // 有会话就以它**实际生效**的模型为准；还没建会话时退回配置值
+    const modelLabel = actual === '' ? configuredLabel : actual;
+    const modelTitle =
+        actual === '' || actual === effective
+            ? `模型：${configuredLabel} · 点击直接选`
+            : `实际发送：${actual} · 配置：${configuredLabel} · 点击直接选`;
     const effortLabel = effort === '' ? '缺省' : effort;
 
     return (
@@ -62,7 +89,7 @@ export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRol
             <div className="flex items-center gap-1">
                 <button
                     onClick={() => setModelOpen(true)}
-                    title={`模型：${modelLabel} · 点击直接选`}
+                    title={modelTitle}
                     className="flex max-w-[240px] items-center gap-1 truncate rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted"
                 >
                     <Cpu className="size-3 shrink-0" />

@@ -8,6 +8,7 @@ import {
     type AskAnswer,
     type Bot,
     type ChatClient,
+    type CompactEstimate,
     type CompactOutcome,
     type Room,
     type SessionInfo,
@@ -433,6 +434,20 @@ export function useUnreadOf(roomId: string): number {
         subscribeShell,
         () => state.unread[roomId] ?? 0,
         () => state.unread[roomId] ?? 0,
+    );
+}
+
+/**
+ * 只订阅一个房间的**实际生效模型**（`chat.sessions` 里那一条的 modelKey）。
+ *
+ * 与 `useRunningOf` 同理：取单个字符串，别的房间 / 别的字段变化不重渲这一处。
+ * 空串 = 还没建会话（调用方退回配置值）。
+ */
+export function useSessionModelOf(roomId: string): string {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.sessions[roomId]?.[0]?.modelKey ?? '',
+        () => state.sessions[roomId]?.[0]?.modelKey ?? '',
     );
 }
 
@@ -1415,10 +1430,20 @@ export const actions = {
     compactSession(
         roomId: string,
         botId: string,
-        options: { keepTurns?: number } = {},
+        options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<CompactOutcome | null> {
         if (client.compact === undefined) return Promise.resolve(null);
         return client.compact(roomId, botId, options).catch(() => null);
+    },
+
+    /** 压缩成本预估（只读，不产生状态）：面板点压缩前显示「这次大概花多少」 */
+    estimateCompact(
+        roomId: string,
+        botId: string,
+        options: { keepTurns?: number; summarize?: boolean } = {},
+    ): Promise<CompactEstimate | null> {
+        if (client.compactEstimate === undefined) return Promise.resolve(null);
+        return client.compactEstimate(roomId, botId, options).catch(() => null);
     },
 };
 

@@ -54,34 +54,12 @@ export interface StepRequest {
 /** tool-result / tool-call 参数在正文里的预览长度 */
 const PREVIEW = 160;
 
-/**
- * token 估算：CJK 字符按 1 token、其余按 4 字符 1 token 折算。
- *
- * 为什么不用 `bytes/4` 一刀切：本系统提示词里中文占大头，`bytes/4` 会把中文**低估 3 倍**
- * （UTF-8 下一个汉字 3 字节，实际约 1 token）—— 上下文预算的判断全靠这个数，低估比没有更坏。
- * 它仍然是**估算**：上游 tokenizer 不同会有偏差，所以 UI 上标注「≈」。
- */
-export function estimateTokens(text: string): number {
-    let cjk = 0;
-    let other = 0;
-    for (const ch of text) {
-        const cp = ch.codePointAt(0) ?? 0;
-        // CJK 统一表意 / 扩展 A / 兼容 / 假名 / 谚文 / 全角标点
-        if (
-            (cp >= 0x4e00 && cp <= 0x9fff) ||
-            (cp >= 0x3400 && cp <= 0x4dbf) ||
-            (cp >= 0xf900 && cp <= 0xfaff) ||
-            (cp >= 0x3040 && cp <= 0x30ff) ||
-            (cp >= 0xac00 && cp <= 0xd7af) ||
-            (cp >= 0xff00 && cp <= 0xffef)
-        ) {
-            cjk++;
-        } else {
-            other++;
-        }
-    }
-    return Math.ceil(cjk + other / 4);
-}
+// token 估算：**唯一实现**在 `@diy-agent/compaction/history-limit`（CJK 1 token/字、其余 4 字符 1 token）。
+// 2026-12-03 清理：这里原先自带一份同样的实现（第三份副本）；现在只是薄别名，调用点不动。
+import { estimateTokensOf } from "@diy-agent/compaction/history-limit";
+import { estimateTokensOf } from "@diy-agent/compaction/history-limit";
+
+export const estimateTokens = estimateTokensOf;
 
 /** 字节数（UTF-8；渲染层没有 TextEncoder 之外的依赖，直接用它） */
 function bytesOf(s: string): number {

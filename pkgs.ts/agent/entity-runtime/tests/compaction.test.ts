@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { compactBudgetOf } from '@diy-agent/compaction';
+
 import {
     createSummaryCompactor,
     deriveCompactPosition,
@@ -289,5 +291,19 @@ describe('summary compactor', () => {
 
         expect(result?.summary).toContain('旧摘要内容');
         expect(result?.summarized).toBe(false);
+    });
+});
+
+describe('compactBudgetOf：压缩预算要扣掉输出预留', () => {
+    it('1,048,576 窗口、384k 输出预留 ⇒ 664,576（2026-12-03 实测那组数）', () => {
+        expect(compactBudgetOf(1_048_576, 384_000)).toBe(664_576);
+    });
+
+    it('小窗口扣完连固定余量都放不下 ⇒ 退回整窗口（请求侧 max_tokens 收窄兜底）', () => {
+        expect(compactBudgetOf(20_000, 16_384)).toBe(20_000);
+    });
+
+    it('窗口未知（0）⇒ 0，不猜', () => {
+        expect(compactBudgetOf(0, 384_000)).toBe(0);
     });
 });

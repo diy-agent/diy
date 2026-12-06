@@ -1,0 +1,150 @@
+// otlp.ts —— 外部 OTLP 出口的**来源裁决**（trace 与 log 共用一页）。
+//
+// 为什么单独一页：`trace.ts` 与 `log.ts` 都要「给个 endpoint 就多一条外部出口」，
+// 认证头的来源规则必须只有一处 —— 否则两条出口各读一套来源，
+// 就会出现「trace 进了、log 401」这种查起来最费劲的偏差。
+//
+// 只回答两个问题，不判断「要不要开出口」（那是各自开关的事）：
+//   1. endpoint 是谁 —— 标准 `OTEL_EXPORTER_OTLP_ENDPOINT`
+//   2. 认证头是什么 —— 三级优先：
+//        a. `OTEL_EXPORTER_OTLP_HEADERS`（标准 OTel 写法，`k=v,k2=v2`）：CI / 临时实验
+//        b. `<home>/logfire.json` 的 `{ "token": "…" }`：长期实例
+//           —— 与 `model.yaml` 同根，不进仓、不进 shell history、不进 argv（`ps` 看不见）
+//        c. 都没有 ⇒ 不带认证头（自建 collector 通常不需要）
+//
+// 为什么走文件而不是自有 `LOGFIRE_TOKEN` 之类的环境变量：diy2 的配置面是 argv
+// （见 `./config` 的文件头），观测这类「这次怎么看」的开关才走环境；而 token 是**凭证**，
+// 落在数据根里与 `model.yaml` 同级，才符合「数据根说了算」和「清 home 就清干净」。
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** 凭证文件名（在数据根下；与 `model.yaml` / `diy2.db` 同级） */
+export const CREDENTIALS_FILE = 'logfire.json';
+
+/** 认出头从哪来 —— 只用于启动行里说一句人话，别让「为什么没认证」变成猜谜 */
+export type OtlpAuthSource = 'env' | 'home' | 'none' | 'invalid';
+
+export interface OtlpAuth {
+    /** 直接交给 exporter 的头表；空对象 = 不带认证头 */
+    readonly headers: Record<string, string>;
+    readonly source: OtlpAuthSource;
+    /** `source = invalid` 时的一句话原因（其余为空） */
+    readonly problem?: string;
+}
+
+const NO_AUTH: OtlpAuth = { headers: {}, source: 'none' };
+
+/**
+ * 解析标准写法 `k=v,k2="v 2"`。
+ *
+ * 按 OTel 规范：逗号分隔、`=` 分键值、值可带双引号（引号内允许逗号）。
+ * 解析不了的对**跳过而不是抛错** —— 观测是旁路，一个手抖的空格不该让 app 起不来。
+ */
+export function parseHeaderString(raw: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    let rest = raw;
+    while (rest.length > 0) {
+        const eq = rest.indexOf('=');
+        const comma = rest.indexOf(',');
+        // 还没有 `=` 就先遇到 `,` ⇒ 这一对本身是坏的，丢掉继续
+        if (eq === -1 || (comma !== -1 && comma < eq)) {
+            rest = comma === -1 ? '' : rest.slice(comma + 1);
+            continue;
+        }
+        const key = rest.slice(0, eq).trim();
+        let value = rest.slice(eq + 1);
+        if (value.startsWith('"')) {
+            const close = value.indexOf('"', 1);
+            if (close === -1) value = value.slice(1);
+            else {
+                const quoted = value.slice(1, close);
+                rest = value.slice(close + 1);
+                if (key !== '') out[key] = quoted;
+                rest = rest.startsWith(',') ? rest.slice(1) : rest;
+                continue;
+            }
+        }
+        const nextComma = value.indexOf(',');
+        const head = nextComma === -1 ? value : value.slice(0, nextComma);
+        rest = nextComma === -1 ? '' : value.slice(nextComma + 1);
+        if (key !== '') out[key] = head.trim();
+    }
+    return out;
+}
+
+/**
+ * endpoint 规整：去掉尾部斜杠。没有就给 `undefined`（= 不开外部出口）。
+ *
+ * 不做校验（不要求 https，不猜区域）—— diy2 只管「用户给了就推过去」，
+ * 认哪个后端是用户的事；替人猜后端比不推更坏。
+ */
+export function otlpEndpointOf(env: NodeJS.ProcessEnv): string | undefined {
+    const raw = env['OTEL_EXPORTER_OTLP_ENDPOINT']?.trim();
+    if (raw === undefined || raw === '') return undefined;
+    return raw.replace(/\/+$/, '');
+}
+
+/** 按 OTel 的「每个信号可单独覆盖」补齐：`…_TRACES_ENDPOINT` / `…_LOGS_ENDPOINT` 优先于总 endpoint */
+export function signalEndpointOf(env: NodeJS.ProcessEnv, signal: 'traces' | 'logs'): string | undefined {
+    const specific = env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`]?.trim();
+    if (specific !== undefined && specific !== '') return specific.replace(/\/+$/, '');
+    const base = otlpEndpointOf(env);
+    return base === undefined ? undefined : `${base}/v1/${signal}`;
+}
+
+/** 读 `<home>/logfire.json` 的 `token` 字段；读不了 / 没有 / 形状不对都给 `undefined` */
+function tokenFromHome(home: string): string | undefined {
+    let raw: string;
+    try {
+        // sync-io-ok: 进程装配窗口（任何请求之前）一次性读凭证；改 async 要把 installAppLog / installTracing 变 async 并波及两个入口与测试
+        raw = readFileSync(join(home, CREDENTIALS_FILE), 'utf8');
+    } catch {
+        return undefined; // 没这个文件是正常状态（大多数人不接外部后端）
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== 'object' || parsed === null) return undefined;
+        const token = (parsed as Record<string, unknown>)['token'];
+        return typeof token === 'string' && token.trim() !== '' ? token.trim() : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * 认证头裁决。
+ *
+ * @param opts.home 数据根（凭证文件位置）
+ * @param opts.env  环境快照（测试注入；缺省 `process.env`）
+ */
+export function resolveOtlpAuth(opts: {
+    home: string;
+    env?: NodeJS.ProcessEnv;
+    /** 单信号头优先（OTel 规范）：`OTEL_EXPORTER_OTLP_TRACES_HEADERS` / `_LOGS_HEADERS` */
+    signal?: 'traces' | 'logs';
+}): OtlpAuth {
+    const env = opts.env ?? process.env;
+
+    const perSignalVar =
+        opts.signal === undefined ? undefined : `OTEL_EXPORTER_OTLP_${opts.signal.toUpperCase()}_HEADERS`;
+    const perSignal = perSignalVar === undefined ? undefined : env[perSignalVar];
+    const fromEnv = perSignal?.trim() ?? env['OTEL_EXPORTER_OTLP_HEADERS']?.trim();
+    if (fromEnv !== undefined && fromEnv !== '') {
+        const headers = parseHeaderString(fromEnv);
+        // 写了但一个键都没解析出来 = 手抖；明说，不静默退回 home 文件（否则人会以为 env 生效了）
+        if (Object.keys(headers).length === 0) {
+            return {
+                headers: {},
+                source: 'invalid',
+                problem: `${perSignalVar ?? 'OTEL_EXPORTER_OTLP_HEADERS'} 解析不出任何键值`,
+            };
+        }
+        return { headers, source: 'env' };
+    }
+
+    const token = tokenFromHome(opts.home);
+    if (token !== undefined) return { headers: { Authorization: token }, source: 'home' };
+
+    return NO_AUTH;
+}

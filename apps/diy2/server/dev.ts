@@ -60,12 +60,25 @@ const config = await resolveConfig({
 });
 // dev 入口也装配日志：agent 的 onError 走 OTel 接口（默认 noop），不装就只有文件里看得见
 // —— 开发时反而更要看终端。装配在 config 之后（要 home）。
-const appLog = installAppLog({ home: config.home, level: process.env['DIY_LOG_LEVEL'] });
+const appLog = installAppLog({
+    home: config.home,
+    level: process.env['DIY_LOG_LEVEL'],
+    env: config.env,
+    launch: config.launch,
+});
 const boot = appLog.open('dev');
 // 调用链与生产入口同一处裁决（./trace）：dev 的 env 是 development ⇒ 全采。
 // 缺省就落 <home>/log/trace/（自包含）；给了 OTEL_EXPORTER_OTLP_ENDPOINT 再加一条 OTLP。
 const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
 if (tracing.enabled && tracing.dir !== undefined) boot.info('调用链落本地文件', { dir: tracing.dir });
+// 与生产入口同一句话：推了外部后端就得让人一眼看见，否则「有没有上行」只能靠猜
+if (tracing.enabled && tracing.otlp !== undefined) {
+    boot.info('调用链外送已开', { otlp: tracing.otlp, auth: tracing.authSource });
+}
+if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp, auth: appLog.authSource });
+if (appLog.authSource === 'invalid') {
+    boot.warn('OTLP 认证头没解析出任何键值：OTEL_EXPORTER_OTLP_HEADERS 应是 k=v,k2=v2');
+}
 
 for (const note of config.notes) boot.warn(note);
 

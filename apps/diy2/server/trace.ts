@@ -38,6 +38,7 @@ import {
 import { FileSpanExporter } from '@diy-agent/log';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
 
 /** 生产环境缺省采样率（10% 够看分布；出错那条另有 AlwaysRecord 兜底） */
 const PROD_SAMPLE_RATE = 0.1;
@@ -61,12 +62,22 @@ export interface Tracing {
     readonly enabled: boolean;
     /** 本地 trace 目录（人读 / grep 用；启动行里说出来，省得每次找） */
     readonly dir: string | undefined;
+    /** 外部 OTLP 出口地址（没开 = undefined）；启动行里说一句，省得人猜「有没有推出去」 */
+    readonly otlp: string | undefined;
+    /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
+    readonly authSource: OtlpAuthSource;
     /** 退出前 flush（BatchSpanProcessor 有缓冲） */
     shutdown(): Promise<void>;
 }
 
 /** 不装 provider 时的空实现（调用方不用到处判空） */
-const DISABLED: Tracing = { enabled: false, dir: undefined, shutdown: () => Promise.resolve() };
+const DISABLED: Tracing = {
+    enabled: false,
+    dir: undefined,
+    otlp: undefined,
+    authSource: 'none',
+    shutdown: () => Promise.resolve(),
+};
 
 /**
  * 从环境变量裁决「这次要不要开、怎么开」。
@@ -110,7 +121,8 @@ export function tracingPlanOf(env: NodeJS.ProcessEnv): {
  * 白占内存（2026-12-01 读 SDK 源码后确认）。
  */
 export function samplerOf(opts: { env: string; sampleRate: number }): Sampler {
-    const root = opts.env === 'production' && opts.sampleRate < 1 ? new TraceIdRatioBasedSampler(opts.sampleRate) : ALWAYS_ON;
+    const root =
+        opts.env === 'production' && opts.sampleRate < 1 ? new TraceIdRatioBasedSampler(opts.sampleRate) : ALWAYS_ON;
     return new ParentBasedSampler({ root });
 }
 
@@ -121,7 +133,8 @@ export function samplerOf(opts: { env: string; sampleRate: number }): Sampler {
  * 日志总要落文件，trace 没接收端就只是白白分配 id。
  */
 export function installTracing(opts: TracingOptions): Tracing {
-    const plan = tracingPlanOf(opts.envVars ?? process.env);
+    const env = opts.envVars ?? process.env;
+    const plan = tracingPlanOf(env);
     if (!plan.enabled) return DISABLED;
 
     // context manager 必须在任何 span 之前装：AsyncLocalStorage 让 span 跨 await 传播。
@@ -151,12 +164,17 @@ export function installTracing(opts: TracingOptions): Tracing {
             exporter: new FileSpanExporter({ dir: join(opts.home, 'log', 'trace') }),
         }),
     ];
-    if (plan.endpoint !== undefined) {
+    // 外部出口：URL 与认证头都走 ./otlp 的同一条裁决（与 log.ts 共用，免得两条出口各读一套）
+    const otlpUrl = signalEndpointOf(env, 'traces');
+    const auth = resolveOtlpAuth({ home: opts.home, env, signal: 'traces' });
+    // 开关看**算出来的 URL**：只给了 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`、没给总 endpoint
+    // 也是合法的 OTel 配置，不能因为 plan.endpoint 空着就当没开。
+    if (otlpUrl !== undefined) {
         // 外部出口（可选）：本地文件照写，两条互不影响
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
-                exporter: new OTLPTraceExporter({ url: `${plan.endpoint.replace(/\/$/, '')}/v1/traces` }),
+                exporter: new OTLPTraceExporter({ url: otlpUrl, headers: auth.headers }),
             }),
         );
     }
@@ -171,6 +189,8 @@ export function installTracing(opts: TracingOptions): Tracing {
     return {
         enabled: true,
         dir: plan.file ? join(opts.home, 'log', 'trace') : undefined,
+        otlp: otlpUrl,
+        authSource: auth.source,
         shutdown: () => provider.shutdown(),
     };
 }

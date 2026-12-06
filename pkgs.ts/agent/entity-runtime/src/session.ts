@@ -12,7 +12,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 RoomActor。
 
-import type { TurnPricing } from '@diy-agent/protocol';
+import type { CompactEstimate, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -28,6 +28,8 @@ import {
     estimateChars,
     estimateTokens,
     createSummaryCompactor,
+    retainTokensForTurns,
+    simpleCompactor,
     type CompactEvent,
     type CompactionBudget,
     type CompactionResult,
@@ -35,10 +37,12 @@ import {
     type TokenUsage,
     type TranscriptEntry,
 } from './compaction';
+import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
-import { contextWindowOf, maxOutputTokensOf, modelRatesOf } from './providers';
+import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
+import { outputBudgetOf } from './output-budget';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
@@ -50,6 +54,13 @@ import type { AgentEvent, Author, Bot, DeliveryState, Item, MessageKind, Progres
 export interface CompactOptions {
     /** 压缩保留最近几轮（0 = 压到头，与 diy1 的 keepRounds 同语义） */
     keepTurns?: number;
+    /**
+     * 不生成摘要，只折叠（省掉总结那次 LLM 调用）。
+     *
+     * 从手动压缩的「摘要」开关关时走这条：`compact()` 不调摘要策略，直接用 `simpleCompactor`
+     * 算边界并丢弃 —— 与自动压缩的边界判据是同一份，只是不做摘要。
+     */
+    noSummary?: boolean;
     /** 本次压缩的 id（结论卡 / 账本用它对上号）；缺省自己生成一个 */
     compactId?: string;
     /**
@@ -137,6 +148,8 @@ export type SessionEvent =
 
 export interface SessionStats {
     entries: number;
+    /** 当前历史轮次数（transcript 里不同 turn 的个数；压缩后会变小） */
+    turns: number;
     chars: number;
     /** 上下文 token 估算（压缩判据的同一口径；真实用量看 usage） */
     tokens: number;
@@ -339,6 +352,11 @@ export class BotSession {
         this.modelKey = modelKey;
     }
 
+    /** 实际生效的模型键（房间没定 → 数据根 defaultModel）；面板按它算窗口 */
+    effectiveModelKey(): string {
+        return effectiveModelKeyOf(this.modelKey);
+    }
+
     /**
      * 房间改名：bot 跟着姓容器的名字（专属 bot 与容器 1:1）。
      *
@@ -389,8 +407,11 @@ export class BotSession {
         const entries = [...this.transcript, ...this.pending];
         const summary = this.currentSummary();
         const windowTokens = this.windowTokensOf();
+        // 「当前历史轮次数」= transcript/pending 里出现过的不同 turn（note 没 turn，不计）
+        const turns = new Set(entries.flatMap((entry) => (entry.turn === undefined ? [] : [entry.turn]))).size;
         return {
             entries: entries.length,
+            turns,
             chars: estimateChars(entries),
             tokens: estimateTokens(entries),
             budget: this.budgetWith({}),
@@ -416,6 +437,65 @@ export class BotSession {
 
     compactions(): readonly CompactEvent[] {
         return this.events;
+    }
+
+    /**
+     * 压缩成本预估（面板显示用，**零副作用**）。
+     *
+     * 口径与真压缩同源，不另算一份：
+     *   · `tokens` / `retainedTokens` 走 `estimateTokens` + `retainTokensForTurns` ——
+     *     就是手动压缩算切点用的那两个数，所以「保 2 轮后约多大」与真压后一致；
+     *   · 摘要成本的**两笔**：命中 prompt cache（被折叠的历史正是上一请求的前缀，
+     *     按 cacheRead 价）/ 缓存过期（input 全价）。价目走 `modelRatesOf`（USD / 1M tokens），
+     *     与计费同一份，不另编；无价目就不给数字（UI 显示「—」）；
+     *   · 下个请求 = 保留区 + 摘要（两者都留在上下文里），按输入价（无缓存档）。
+     *
+     * 输入用 CJK 粗估（与压缩判据同源），不是 provider 账单；用途是「点下去之前心里有数」。
+     */
+    compactEstimate(options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
+        const keepTurns = options.keepTurns ?? this.budgetWith({}).keepTurns;
+        const summarize = options.summarize !== false;
+        const tokens = estimateTokens(this.transcript);
+        const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
+        const foldTokens = Math.max(0, tokens - retainedTokens);
+        const summaryText = summarize ? this.currentSummary() : undefined;
+        // 没有既有摘要时按一份典型 7 节检查点的长度估（实测 1.2k~2.3k 字，取 1.5k tok）
+        const summaryTokens = summarize
+            ? summaryText === undefined
+                ? SUMMARY_DRAFT_TOKENS
+                : estimateTokensOf(summaryText)
+            : 0;
+        // 摘要请求的输入 = 被折叠区 + 指令本身（模板 + 分节要求；常量估算）
+        const promptTokens = foldTokens + SUMMARY_PROMPT_TOKENS;
+        // 房间没定模型时实际用的是数据根的 defaultModel —— 价目也按「真正会用到的那个模型」查
+        const rates = modelRatesOf(effectiveModelKeyOf(this.modelKey))?.cost;
+        const cachedCost =
+            rates === undefined
+                ? undefined
+                : costOf(rates, {
+                      inputTokens: promptTokens,
+                      cacheReadTokens: promptTokens,
+                      outputTokens: summaryTokens,
+                  });
+        const uncachedCost =
+            rates === undefined
+                ? undefined
+                : costOf(rates, { inputTokens: promptTokens, outputTokens: summaryTokens });
+        const nextTokens = retainedTokens + summaryTokens;
+        const nextCost =
+            rates === undefined
+                ? undefined
+                : costOf(rates, { inputTokens: nextTokens, outputTokens: 0 });
+        return {
+            tokens,
+            retainedTokens,
+            foldTokens,
+            summaryTokens,
+            ...(cachedCost === undefined ? {} : { summaryCostCached: cachedCost }),
+            ...(uncachedCost === undefined ? {} : { summaryCostUncached: uncachedCost }),
+            nextTokens,
+            ...(nextCost === undefined ? {} : { nextCost }),
+        };
     }
 
     /** 持久化快照（房间在每轮结束 / 压缩后落盘） */
@@ -484,6 +564,7 @@ export class BotSession {
             budget,
             compactId: options.compactId ?? `c-${now.toString(36)}`,
             ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
+            ...(options.noSummary === true ? { noSummary: true } : {}),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
     }
@@ -622,7 +703,9 @@ export class BotSession {
      * 未知 = 自动压缩不触发 —— 猜一个窗口的代价是「要么永不压、要么一压到底」。
      */
     private windowTokensOf(): number | undefined {
-        return this.deps.windowTokens ?? contextWindowOf(this.modelKey);
+        // 按「真正会用的模型」查：房间没单独定模型时实际用的是数据根 defaultModel
+        // （按空串查会得到 undefined → 面板显示「窗口未知」、自动压缩也不触发）
+        return this.deps.windowTokens ?? contextWindowOf(effectiveModelKeyOf(this.modelKey));
     }
 
     /**
@@ -717,6 +800,8 @@ export class BotSession {
         const span = startTurnSpan({
             turnId: turn.turnId,
             botId: this.deps.bot.id,
+            // 显示名给 `gen_ai.agent.name`：页面上按 agent 分组时能认人（缺省退回 id）
+            botName: this.deps.bot.name,
             ...(this.deps.roomId === undefined ? {} : { roomId: this.deps.roomId }),
             modelKey: this.modelKey,
         });
@@ -840,9 +925,24 @@ export class BotSession {
         let reportedBudget: number | undefined;
         /** 运行时实际生效的步数上限（同上；对账用） */
         let reportedStepCap: number | undefined;
-        const maxOutputTokens = maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens);
-        const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         const windowTokens = this.windowTokensOf();
+        /**
+         * 输出上限按**窗口剩余**算，不照抄模型的 `limit.output`。
+         *
+         * 2026-12-01 实证：deepseek-v4.1-flash 的 limit.output = 384000、窗口 1048576，
+         * 会话到 664947 token 时请求仍写 `max_tokens: 384000` ⇒ 上游 400「combined input and
+         * output 超上限」。压缩判据只量输入，所以「没到压缩线」与「输入+输出超窗」能同时成立。
+         */
+        const outputBudget = outputBudgetOf({
+            limitOutput: maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens),
+            ...(windowTokens === undefined ? {} : { windowTokens }),
+            // 本轮用户消息此刻在 `items` 里（既不在 transcript、也不在 pending：drainPending
+            // 只并「已 ingest 的公共条目」，当前这条要等轮末才进 transcript）。只量 transcript
+            // 会把「粘贴进来的一大段」漏掉，`max_tokens` 照旧按整份 limit.output 发。
+            inputTokens: estimateTokens([...this.transcript, ...this.pending, ...userEntries]),
+        });
+        const maxOutputTokens = outputBudget.maxOutputTokens;
+        const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         /**
          * 超窗自愈：**只重试一次**。
          *
@@ -1186,6 +1286,8 @@ export class BotSession {
         compactId?: string;
         /** 摘要不调 LLM，用这个现成的（compress 工具传入） */
         providedSummary?: string;
+        /** 不生成摘要：直接用 simpleCompactor（只算边界、不调 LLM） */
+        noSummary?: boolean;
         signal?: AbortSignal;
     }): Promise<CompactEvent | null> {
         const budget = options.budget ?? this.budgetWith({});
@@ -1196,6 +1298,8 @@ export class BotSession {
         };
         const startedAt = Date.now();
         const compactId = options.compactId ?? `c-${startedAt.toString(36)}`;
+        // 摘要关 = 不调摘要策略（边界判据仍是同一份 simpleCompactor，只是不生成摘要）
+        const compactor = options.noSummary === true ? simpleCompactor : this.compactor;
 
         // 压缩 = 一条子 span（`diy2.compact`）：它常常是「这一轮为什么慢」的答案 ——
         // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy2:compact]` 日志里。
@@ -1209,12 +1313,18 @@ export class BotSession {
         let result: CompactionResult | null;
         try {
             const windowTokens = this.windowTokensOf();
-            result = await this.compactor.compact({
+            // 窗口是 input+output 共享的：压缩预算先扣掉这一轮的输出预留（dsh 的 messageBudget 口径），
+            // 否则按整窗口算触发线，输入早越界了还判「没到线」（2026-12-03 实测 668k 输入被放行）。
+            const budgetWindowTokens =
+                windowTokens === undefined
+                    ? undefined
+                    : compactBudgetOf(windowTokens, maxOutputTokensOf(this.modelKey, this.deps.maxOutputTokens));
+            result = await compactor.compact({
                 entries: this.transcript,
                 budget,
                 turn: options.turn,
                 turnId: options.turnId,
-                ...(windowTokens === undefined ? {} : { windowTokens }),
+                ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
                 ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
@@ -1243,7 +1353,7 @@ export class BotSession {
 
         const event: CompactEvent = {
             at: Date.now(),
-            strategy: this.compactor.name,
+            strategy: compactor.name,
             turn: options.turn,
             turnId: options.turnId,
             durationMs: Date.now() - startedAt,
@@ -1341,6 +1451,11 @@ function basicRatesOf(cost: ModelCatalogCost): ModelRates {
 }
 
 const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
+
+/** 摘要草稿量（token）：没有既有摘要时，按 7 节检查点的典型长度估（实测 1.2k~2.3k 字） */
+const SUMMARY_DRAFT_TOKENS = 1_500;
+/** 摘要请求里除历史以外的开销（指令模板 + 分节要求 ≈ 500 tok） */
+const SUMMARY_PROMPT_TOKENS = 500;
 
 function collapsedLabel(count: number): string {
     return `[更早的 ${String(count)} 条消息已折叠]`;
