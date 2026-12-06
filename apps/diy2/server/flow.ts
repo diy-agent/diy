@@ -137,10 +137,15 @@ export interface FlowSnapshot {
     /** 快照来自第几版；0 = 不知道（存量 run / 内置模版未落盘）。界面显示成 `—` */
     readonly specVersion: number;
     /**
-     * 磁盘上这份 spec 的**最新**版本；0 = 读不到（没种过 / 目录坏了）。
+     * 这份 spec 的**最新**版本（与 `pushSpec` 读书的那一条路一致：磁盘 → 库 → 内置）；
+     * 0 = 读不到 / 没有版本概念。
      *
      * 给界面判「有没有新版可同步」用（u167 的同步按钮）。服务端算而不是界面算：
      * 界面拿不到磁盘，也不想让它为了一个数字再发一次请求。
+     *
+     * 为什么不直接 `latestVersion(home, specId)` 只读磁盘：那与 `pushSpec` 的读书路径
+     * 不一致 —— 只在库里、还没落盘的 spec（如测试期手存的）磁盘版是 0，于是界面永远
+     * 不提示「有新版」，而这个 spec 其实是可以推的。两处对「最新版」必须是同一个定义。
      */
     readonly latestSpecVersion: number;
     readonly stages: readonly FlowStageView[];
@@ -336,6 +341,23 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * 未知 id 会悄悄跑成 dev-review、不报错 —— 有了可编辑 spec 之后这就是灾难
      * （用户改了自己的 spec，起跑时用的是别人的）。未知 id 直接抛。
      */
+    /**
+     * 这份 spec 的**最新版号**，走 `specOf` 那同一条读书路（磁盘 → 库 → 内置）。
+     *
+     * 为什么不用 `latestVersion(home, specId)` 只读磁盘（补完时的说明，2026-12-06）：
+     * 只在库里、还没落盘的 spec（测试期手存的、或从旧版本升上来的）磁盘版是 0 ——
+     * 界面就永远不提示「有新版」，而这个 spec 其实推得动。两处对「最新版」必须同一个定义，
+     * 否则会出现「按钮不出、但推送能成」这种自相矛盾。
+     */
+    function latestSpecVersionOf(specId: string): number {
+        try {
+            return specOf(specId).version;
+        } catch {
+            // spec 已不存在（目录被删、库里也没了）：没有「最新版」可言，给 0
+            return 0;
+        }
+    }
+
     function specOf(specId: string): { name: string; stages: FlowStage[]; version: number; builtin: boolean } {
         /*
          * 查找顺序（2026-12-06 u166 起）：
@@ -581,8 +603,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             specId: run.specId,
             // run 自己记的版本（0 = 不知道）；界面显示 + 判断有无新版都用它
             specVersion: run.specVersion,
-            // 磁盘上的最新版；没有 home（测试 / 旧调用点）或目录读不到时给 0
-            latestSpecVersion: deps.home === undefined ? 0 : latestVersion(deps.home, run.specId),
+            // 这份 spec 的最新版（与 pushSpec 同一条读书路）；spec 已不存在 / 读不到时给 0
+            latestSpecVersion: latestSpecVersionOf(run.specId),
             stages,
             currentStage: run.currentStage,
             current,
@@ -1376,7 +1398,18 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 // 换快照 = 换版本，一起记下来（u168：界面据此判断「有没有新版可同步」）
                 specVersion: next.version,
                 currentStage: targetId,
-                ...(moved ? { status: 'running' as const, reason: null } : {}),
+                /*
+                 * 只有「本来就在等推进」的 run 才因为推送重新跑起来。
+                 *
+                 * ★ 实测踩到（2026-12-06 review）：原来这里无条件写 `status: 'running'`，
+                 * 于是**人主动停下**（`pending / manual`）或**失败等人决定**（`failed`）的 run，
+                 * 一点同步就自己跑起来了 —— 用户停下的东西被悄悄启动，是最坏的一类意外。
+                 * （实测：pending/manual 的 run 推送后变成 running 并开始跑 dev 阶段。）
+                 *
+                 * 判据：`failed` 与 `pending + manual` 都是「人按下的刹车」，不许别人一脚油门盖掉；
+                 * 其余（running / queued / pending 的其它原因）本来就在等继续，可以激活。
+                 */
+                ...(moved && canBeLaunchedByPush(run) ? { status: 'running' as const, reason: null } : {}),
                 history: pushHistory(run, {
                     action: 'push-spec',
                     from: currentId ?? undefined,
@@ -1421,6 +1454,20 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             return { ok: true, ...(targetId === null ? {} : { movedTo: targetId }) };
         },
     };
+}
+
+/**
+ * 推送引发「退回重跑」时，这条 run 该不该被激活。
+ *
+ * 不该的两种都是人按下去的刹车，不能被一次推送盖掉：
+ *   · `failed`            —— 失败，等人决定重试还是放弃；
+ *   · `pending + manual`  —— 手动挡，等着人放行。
+ * 其余（running / queued / pending 的其它原因）本来就在等继续，可以激活。
+ */
+function canBeLaunchedByPush(run: FlowRun): boolean {
+    if (run.status === 'failed') return false;
+    if (run.status === 'pending' && run.reason === 'manual') return false;
+    return true;
 }
 
 /** 新旧阶段序列的差异，一句话（给事件消息用） */

@@ -652,3 +652,74 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
         expect(store.flowRunOf(runId)!.stages.map((s) => s.id)).toEqual(before);
     });
 });
+
+describe('推送不能把人按下的刹车盖掉（review 实测发现）', () => {
+    // 实测经过：pending/manual 的 run 点「同步到最新版」后变成 running 并开始跑 dev 阶段。
+    // 用户主动停下的东西被悄悄启动，是最坏的一类意外。
+    async function started() {
+        const h = makeFlow();
+        const { runId } = await h.flow.start({ ...START });
+        return { ...h, runId };
+    }
+
+    it('pending/manual（手动挡等人放行）→ 推送只换快照，不激活', async () => {
+        const { flow, store, runId } = await started();
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, status: 'pending', reason: 'manual' });
+
+        // 推一个删掉当前阶段的 spec，必然触发「退回重跑」
+        store.saveFlowSpec({
+            id: 'other-flow',
+            name: '别的流程',
+            stages: [
+                { id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' },
+                { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+            ],
+        });
+        const result = await flow.pushSpec(runId, 'other-flow');
+
+        expect(result.ok).toBe(true);
+        // 位置换了（快照确实更新了）
+        expect(store.flowRunOf(runId)!.currentStage).toBe('elsewhere');
+        // 但状态没被点着：还是 pending + manual
+        expect(store.flowRunOf(runId)!.status).toBe('pending');
+        expect(store.flowRunOf(runId)!.reason).toBe('manual');
+    });
+
+    it('failed（等人决定重试还是放弃）→ 推送不激活', async () => {
+        const { flow, store, runId } = await started();
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, status: 'failed', reason: 'failed' });
+
+        store.saveFlowSpec({
+            id: 'other-flow-2',
+            name: '别的流程',
+            stages: [{ id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' }],
+        });
+        const result = await flow.pushSpec(runId, 'other-flow-2');
+
+        expect(result.ok).toBe(true);
+        expect(store.flowRunOf(runId)!.status).toBe('failed');
+    });
+
+    it('running 的 run → 推送照常换快照并保持跑着（不能被上面两条误伤）', async () => {
+        const { flow, store, runId } = await started();
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+
+        store.saveFlowSpec({
+            id: 'other-flow-3',
+            name: '别的流程',
+            stages: [{ id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' }],
+        });
+        const result = await flow.pushSpec(runId, 'other-flow-3');
+
+        // 这两种 run 该受的影响都在：位置变了、还在跑
+        expect(result.ok).toBe(true);
+        expect(result.movedTo).toBe('elsewhere');
+        const after = store.flowRunOf(runId)!;
+        expect(after.status).toBe('running');
+        expect(after.currentStage).toBe('elsewhere');
+        // 断言「有没有再发指令」不可靠：`tick` 看到当前阶段已经在跑（有未完成的
+        // 执行记录）就不会重复投递，这是**正确**行为，不该在这里要求它多发一条。
+    });
+});

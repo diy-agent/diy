@@ -12,6 +12,7 @@ import * as React from 'react';
 
 import { ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
 import { flowStatusText } from './flowStatus';
+import { specSyncView } from './flowSync';
 import {
     Button,
     DropdownMenu,
@@ -164,18 +165,14 @@ export function FlowPage(): React.JSX.Element {
 
     const current = snap.stages.find((stage) => stage.id === snap.currentStage) ?? null;
     /**
-     * 有没有比这条 run 用的更新的版本（2026-12-06 u168）。
-     *
-     * 判据三条都要：
-     *   · 知道 run 的版本（`specVersion !== 0`）—— 不知道就说不清「同步到哪」，不显示按钮；
-     *   · 读得到最新版（`latestSpecVersion`）—— 目录坏了 / 没种过时为 0；
-     *   · 最新版确实更大。
-     * 用 `>` 而不是 `!==`：理论上不会出现 run 比最新还新，真出现时不该提示「有新版」。
+     * 同步按钮该不该出（2026-12-06 u167）。判据抽在 `flowSync.ts` —— 那里有三条边角
+     * （版本未知 / 读不到最新版 / run 已结束），写成纯函数才有用例钉住。
      */
-    const hasNewer =
-        snap.specVersion !== 0 &&
-        snap.latestSpecVersion !== undefined &&
-        snap.latestSpecVersion > snap.specVersion;
+    const sync = specSyncView({
+        specVersion: snap.specVersion,
+        ...(snap.latestSpecVersion === undefined ? {} : { latestSpecVersion: snap.latestSpecVersion }),
+        status: snap.status,
+    });
     /** 终态（完成 / 取消）之后整个 run 只读：不能再改需求、勾验收、加条目（用户 2026-12-05） */
     const terminal = snap.status === 'completed' || snap.status === 'cancelled';
     const stageIndex = snap.stages.findIndex((stage) => stage.id === snap.currentStage);
@@ -237,22 +234,38 @@ export function FlowPage(): React.JSX.Element {
                 <span className="tabular-nums">
                     {snap.specVersion === 0 ? '版本 —' : `v${String(snap.specVersion)}`}
                 </span>
-                {hasNewer && snap.specVersion !== 0 && (
+                {sync.kind === 'newer' && (
                     <>
-                        <span className="text-amber-500">最新 v{String(snap.latestSpecVersion ?? 0)}</span>
+                        <span className="text-amber-500">最新 v{String(sync.latest)}</span>
                         <Button
                             size="sm"
                             variant="outline"
                             className="h-6 px-2 text-xs"
                             disabled={busy}
                             title="把这份 run 的快照换成最新版定义；当前阶段若在新版里已移除，会退回上一个阶段重跑"
-                            onClick={() => act(() => diy2.flow.specPush(runId, snap.specId))}
+                            onClick={() => {
+                                /*
+                                 * 推送失败要**说清为什么**（2026-12-06 u167）：服务端会拒
+                                 * 「已结束的 run」和「不存在的 spec」，返回 `{ok:false, reason}`
+                                 * 而不是抛错 —— 早先这里直接把返回值丢掉，界面表现是「点了没反应」。
+                                 */
+                                act(async () => {
+                                    const result = (await diy2.flow.specPush(runId, snap.specId)) as
+                                        | { ok?: boolean; reason?: string }
+                                        | null;
+                                    if (result !== null && result.ok === false) {
+                                        setError(result.reason ?? '同步失败');
+                                    } else {
+                                        setError('');
+                                    }
+                                });
+                            }}
                         >
                             同步到最新版
                         </Button>
                     </>
                 )}
-                {hasNewer && snap.specVersion === 0 && (
+                {sync.kind === 'unknown' && (
                     // 版本未知（迁移前起的 run）：不给按钮，因为说不清「同步到哪里」会误导
                     <span className="text-muted-foreground/70">（这条 run 起得早，没记版本）</span>
                 )}
