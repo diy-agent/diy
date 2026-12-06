@@ -572,6 +572,20 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 awaitRecipients: false,
             });
         },
+        /*
+         * 事件消息（进上下文但不叫醒）—— 与账本 / journal 事件同一条通道 `sayEvent`。
+         *
+         * 与 `saySystem` 分开的理由见 FlowHostDeps 的注释：`saySystem` 是「给界面看的通知」，
+         * 这个是「环境变了，模型下一轮要看到」。workflow 的 spec 推送用它（用户 2026-12-06 选）。
+         */
+        saySystemEvent: async (roomId, text) => {
+            const actor = rooms.get(roomId);
+            if (actor === undefined) return;
+            await actor.sayEvent({
+                text,
+                author: { id: 'system:workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
+            });
+        },
         saySystem: async (roomId, text) => {
             const actor = rooms.get(roomId);
             if (actor === undefined) return;
@@ -2207,6 +2221,7 @@ export async function createDiy2App(opts: {
                     const dropped = store.dropFlowSpec(input.specId);
                     return { ok: dropped, reason: dropped ? undefined : '内置 spec 能改不能删（或它不存在）' };
                 },
+                specPush: async ({ input }) => flowOf().pushSpec(input.runId, input.specId),
                 setDoc: async ({ input }) => {
                     flowOf().setDoc(input.runId, input.doc);
                     return { ok: true };

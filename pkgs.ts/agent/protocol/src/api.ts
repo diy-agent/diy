@@ -193,6 +193,18 @@ export const flowApi = RpcSchema.group({
             output: Any,
         }),
         specDrop: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
+        /**
+         * 把一份 spec **推给**这条 run：替换它的阶段快照并按新定义重新定位当前阶段。
+         *
+         * 为什么单独一个动作：改 spec 只改库、不影响在跑的 run（快照隔离是调测空间）；
+         * 「推」才是让某条 run 换定义的那一下。用户 2026-12-06 定。
+         *
+         * 当前阶段在新定义里被删 → 退回它的前一个阶段并**重跑**（无条件，不看是否 passed）。
+         */
+        specPush: RpcSchema.unary({
+            input: { runId: z.string().min(1), specId: z.string().min(1) },
+            output: Any,
+        }),
         back: RpcSchema.unary({
             input: { runId: Id, stageId: z.string().min(1), reason: z.string().optional() },
             output: Any,

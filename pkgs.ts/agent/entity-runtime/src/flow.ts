@@ -63,8 +63,14 @@ export interface FlowAcceptanceItem {
 
 export interface FlowHistoryEntry {
     readonly at: number;
-    /** start / advance / back / cancel / complete */
-    readonly action: 'start' | 'advance' | 'back' | 'cancel' | 'complete';
+    /**
+     * start / advance / back / cancel / complete / **push-spec**
+     *
+     * `push-spec` = 人把新的流程定义推给了这条 run（2026-12-06 u152）：
+     * 它的 `stages` 快照被替换成新 spec，历史要留痕 —— 否则事后看「为什么这一步重跑了」
+     * 找不到原因（看起来像凭空回到上一个阶段）。
+     */
+    readonly action: 'start' | 'advance' | 'back' | 'cancel' | 'complete' | 'push-spec';
     readonly from?: string;
     readonly to?: string;
     /** 谁做的：human / bot / workflow */

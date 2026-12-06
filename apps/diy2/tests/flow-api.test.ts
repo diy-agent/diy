@@ -24,6 +24,8 @@ function makeFlow(): {
     sent: Sent[];
     said: string[];
     systems: { roomId: string; text: string }[];
+    /** 事件消息（进上下文、不叫醒）：spec 推送用它 */
+    events: { roomId: string; text: string }[];
     store: ReturnType<typeof openStore>;
     /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
     setBusy: (busy: boolean) => void;
@@ -58,6 +60,8 @@ function makeFlow(): {
     const sent: Sent[] = [];
     /** 系统消息（`saySystem`）：断言「验收项为空时房间里说了话」 */
     const systems: { roomId: string; text: string }[] = [];
+    /** 事件消息（进上下文、不叫醒）—— spec 推送用它 */
+    const events: { roomId: string; text: string }[] = [];
     /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
     let roomBusy = false;
     /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
@@ -81,6 +85,9 @@ function makeFlow(): {
         saySystem: async (roomId, text) => {
             systems.push({ roomId, text });
         },
+        saySystemEvent: async (roomId, text) => {
+            events.push({ roomId, text });
+        },
         sayHuman: async (_roomId, text) => {
             said.push(text);
         },
@@ -97,6 +104,7 @@ function makeFlow(): {
         sent,
         said,
         systems,
+        events,
         store,
         setBusy: (busy) => {
             roomBusy = busy;
@@ -536,5 +544,109 @@ describe('验收项为空要留痕，不能静默（2026-12-05 用户：「accep
         expect(sent[0]?.text).toContain('验收项：');
         expect(sent[0]?.text).toContain('能跑');
         expect(sent[0]?.text).toContain('输出正确');
+    });
+});
+
+describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
+    // 用户 2026-12-06 裁的三条：
+    //   ① 改 spec 不影响在跑的 run（快照隔离 = 调测空间）
+    //   ② 「推」才让某条 run 换定义
+    //   ③ 当前阶段被删 → 无条件重跑上一个（不看它是否 passed）
+
+    /** 用自定义阶段起一条 run（不依赖内置 spec，便于构造「已 passed 的阶段」） */
+    async function started(stages?: readonly { id: string; name: string; actor: string; advance: string; instruction?: string }[]) {
+        const h = makeFlow();
+        const custom = stages ?? [
+            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '审' },
+            { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+        ];
+        const { runId } = await h.flow.start({ ...START, stages: custom as never });
+        return { ...h, runId };
+    }
+
+    it('推送同阶段序列 → 只换快照，当前阶段不动', async () => {
+        const { flow, store, runId, events } = await started();
+        // 造一份新 spec（阶段 id 全一样，只是多了个说明）
+        store.saveFlowSpec({
+            id: 'mine',
+            name: '我的流程',
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做（改过）' },
+                { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '审' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ],
+        });
+
+        const before = store.flowRunOf(runId)!;
+        const result = await flow.pushSpec(runId, 'mine');
+
+        expect(result.ok).toBe(true);
+        const after = store.flowRunOf(runId)!;
+        // 快照换了（instruction 是新版）
+        expect(after.stages.find((s) => s.id === 'dev')!.instruction).toBe('做（改过）');
+        // 当前阶段没动
+        expect(after.currentStage).toBe(before.currentStage);
+        // 事件说清楚了
+        expect(events.some((e) => e.text.includes('流程定义已更新'))).toBe(true);
+    });
+
+    it('当前阶段被删 → 退回前一个阶段并**重跑**（无条件，不看是否 passed）', async () => {
+        const { flow, store, runId, sent } = await started();
+        // 让它推进到 review：先报 dev 通过
+        await flow.report({ roomId: String(store.flowRunOf(runId)!.roomId), botId: 'x', verdict: 'pass', reason: '好了' });
+        expect(store.flowRunOf(runId)!.currentStage).toBe('review');
+        const beforeSent = sent.length;
+
+        // 新 spec 删掉 review
+        store.saveFlowSpec({
+            id: 'noreview',
+            name: '去掉评审',
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ],
+        });
+        const result = await flow.pushSpec(runId, 'noreview');
+
+        expect(result.ok).toBe(true);
+        expect(result.movedTo).toBe('dev');
+        const after = store.flowRunOf(runId)!;
+        expect(after.currentStage).toBe('dev');
+        // 重跑：又给 dev 发了一次指令（即使 dev 之前 passed 过）
+        expect(sent.length).toBeGreaterThan(beforeSent);
+        expect(after.history.some((h) => h.action === 'push-spec')).toBe(true);
+    });
+
+    it('已完成的 run 不接受推送（推了也没意义）', async () => {
+        const { flow, store, runId, events } = await started();
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, status: 'completed' });
+        events.length = 0;
+
+        const result = await flow.pushSpec(runId, 'mine');
+        expect(result.ok).toBe(false);
+        expect(result.reason).toContain('completed');
+    });
+
+    it('推一个不存在的 spec → 明确报错（不静默用别的）', async () => {
+        const { flow, runId } = await started();
+        const result = await flow.pushSpec(runId, '不存在的spec');
+        expect(result.ok).toBe(false);
+        expect(result.reason).toContain('没有这个 spec');
+    });
+
+    it('改 spec 本身不影响在跑的 run（快照隔离）', async () => {
+        const { flow, store, runId } = await started();
+        const before = store.flowRunOf(runId)!.stages.map((s) => s.id);
+
+        // 只改 spec，不推送
+        store.saveFlowSpec({
+            id: 'dev-review',
+            name: '改过的',
+            stages: [{ id: 'only', name: '只剩一段', actor: 'bot', advance: 'auto', instruction: 'x' }],
+        });
+
+        expect(store.flowRunOf(runId)!.stages.map((s) => s.id)).toEqual(before);
     });
 });

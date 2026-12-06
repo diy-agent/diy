@@ -36,6 +36,16 @@ export interface FlowHostDeps {
         meta?: { runId: string; nodeId?: string; stepRunId?: string },
     ) => Promise<void>;
     readonly saySystem: (roomId: string, text: string) => Promise<void>;
+    /**
+     * 发一条**事件**消息（进上下文但不叫醒任何人）—— 与账本/journal 事件同一条通道。
+     *
+     * 与 `saySystem` 的区别：那个是「给人在界面看的通知」，这个是「环境变了」，
+     * 要能被模型在下一轮读到。用户在 2026-12-06 为 spec 推送选了这条路
+     * （「room 系统消息，和账本事件一致」）。
+     *
+     * 可选：没接时退回 `saySystem`（保住可见性，丢掉「进上下文」这一半）。
+     */
+    readonly saySystemEvent?: (roomId: string, text: string) => Promise<void>;
     readonly sayHuman: (roomId: string, text: string) => Promise<void>;
     readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
     readonly refreshRoom: (roomId: string) => void;
@@ -241,6 +251,24 @@ export interface FlowHost {
     removeAcceptance(runId: string, itemId: string): void;
     /** 导出 markdown（需求文档 + 验收清单） */
     exportDoc(runId: string): string;
+    /**
+     * 把一份 spec 推给仍在跑的 run：替换它的 `stages` 快照，并按新定义重新定位当前阶段。
+     *
+     * 为什么是显式动作而不是自动跟随（用户 2026-12-06）：
+     *   「快照的目的是给调测 flow 留出空间，不要改一下、改错了，影响现有流程。」
+     * 所以改 spec 只改库；**推**才影到这条 run。
+     *
+     * 定位规则（用户 2026-12-06 裁「无条件重跑上一个」）：
+     *   · 当前阶段在新 spec 里还在 → 只换快照，阶段不动；
+     *   · 当前阶段被删 → 退到新 spec 里**它原来位置的前一个阶段**，并把它标成未通过
+     *     （= 重跑）。无条件重跑，不看它之前是否 passed —— 理由是改了定义就说明
+     *     那一步的产出要按新规则重做；
+     *   · 前面没有阶段 → 进新序列的第一个；空 spec 不可能（validateStages 拦了）。
+     *
+     * 只在阶段边界生效：正在跑的那一轮**不打断**（`launch` 会在轮末照常收尾），
+     * 推送本身只改快照 + 定位，重跑由随后的 `tick` 发起。
+     */
+    pushSpec(runId: string, specId: string): Promise<{ ok: boolean; reason?: string; movedTo?: string }>;
 }
 
 export function createFlowHost(deps: FlowHostDeps): FlowHost {
@@ -1231,5 +1259,103 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             }
             return lines.join('\n');
         },
+
+        async pushSpec(runId, specId) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return { ok: false, reason: '没有这条 run' };
+            if (run.status === 'completed' || run.status === 'cancelled') {
+                return { ok: false, reason: `run 已 ${run.status}，推送没有意义` };
+            }
+
+            // 取新 spec（找不到会抛，信息里带可选列表）
+            let next: { name: string; stages: FlowStage[]; version: number };
+            try {
+                next = specOf(specId);
+            } catch (error) {
+                return { ok: false, reason: (error as Error).message };
+            }
+            if (next.stages.length === 0) return { ok: false, reason: 'spec 没有阶段' };
+
+            const oldIds = run.stages.map((stage) => stage.id);
+            const newIds = next.stages.map((stage) => stage.id);
+            const currentId = run.currentStage;
+
+            /*
+             * 定位当前阶段（用户 2026-12-06 裁「无条件重跑上一个」）：
+             *   ① 还在新 spec 里 → 原地不动，只换快照；
+             *   ② 被删了 → 退到新 spec 里「它原来位置的前一个」；无条件重跑，不看它是否 passed
+             *      （改定义就说明那一步要按新规则重做）；
+             *   ③ 前面没有 → 进新序列第一个。
+             */
+            let targetId: string | null = currentId;
+            let moved = false;
+            if (currentId !== null && !newIds.includes(currentId)) {
+                const oldIndex = oldIds.indexOf(currentId);
+                // 找「新 spec 里位于原位置之前的最后一个阶段」：把老序列前段投影到新序列上
+                const before = oldIds.slice(0, oldIndex < 0 ? 0 : oldIndex).filter((id) => newIds.includes(id));
+                targetId = before.length > 0 ? before[before.length - 1]! : (newIds[0] ?? null);
+                moved = true;
+            }
+
+            // 换快照 + 记历史（历史里要能看出「这不是凭空退回去，是推了新定义」）
+            const patched = save(run, {
+                stages: next.stages,
+                templateId: specId,
+                currentStage: targetId,
+                ...(moved ? { status: 'running' as const, reason: null } : {}),
+                history: pushHistory(run, {
+                    action: 'push-spec',
+                    from: currentId ?? undefined,
+                    ...(targetId === null ? {} : { to: targetId }),
+                    by: 'human',
+                    reason: moved
+                        ? `推送 ${specId} v${String(next.version)}：原阶段「${currentId ?? '?'}」已从新定义移除，退回重跑「${targetId ?? '首段'}」`
+                        : `推送 ${specId} v${String(next.version)}：阶段序列已更新，当前阶段保留`,
+                }),
+                updatedAt: now(),
+            });
+            syncRoom(patched);
+
+            /*
+             * 让 bot 知道「我的定义换了」（用户 2026-12-06 选 room-event）。
+             *
+             * 走 `sayEvent`（quiet）：进所有人上下文、轮末并入 transcript，但不叫醒任何人 ——
+             * 重跑由下面那个 `tick` 按正常流程发起，不能让「通知」变成第二次唤醒。
+             */
+            if (patched.roomId !== null) {
+                const diff = describeStageDiff(oldIds, newIds);
+                await deps.saySystemEvent?.(
+                    patched.roomId,
+                    `流程定义已更新：${specId} v${String(next.version)}${diff === '' ? '' : `（${diff}）`}` +
+                        (moved ? `·当前阶段「${currentId ?? '?'}」已移除，退回「${targetId ?? '首段'}」重跑` : ''),
+                );
+            }
+
+            /*
+             * 重跑前先把「目标阶段及其之后」的执行记录作废。
+             *
+             * 为什么必须做（测试抓到的真 bug）：退到 `dev` 后若不作废，`dev` 那条 `passed`
+             * 还在库里 —— `tick` 一看「当前阶段已通过」，立刻按 afterPass 推到下一阶段，
+             * 用户看到的就是「点推送 → 直接跳到 done」，根本不会重跑。
+             *
+             * 与打回（`back`）同一个动作、同一份判据：**重做 = 旧结论作废**。
+             */
+            if (moved && targetId !== null) invalidateFrom(patched, targetId);
+
+            // 阶段边界才重跑：正在跑的那一轮不打断，`tick` 自己会等它收尾
+            if (moved) await tick(patched.id);
+            return { ok: true, ...(targetId === null ? {} : { movedTo: targetId }) };
+        },
     };
+}
+
+/** 新旧阶段序列的差异，一句话（给事件消息用） */
+function describeStageDiff(oldIds: readonly string[], newIds: readonly string[]): string {
+    const added = newIds.filter((id) => !oldIds.includes(id));
+    const removed = oldIds.filter((id) => !newIds.includes(id));
+    const parts: string[] = [];
+    if (added.length > 0) parts.push(`新增 ${added.join(' / ')}`);
+    if (removed.length > 0) parts.push(`移除 ${removed.join(' / ')}`);
+    if (parts.length === 0) parts.push('阶段未变，仅指令或顺序调整');
+    return parts.join('，');
 }
