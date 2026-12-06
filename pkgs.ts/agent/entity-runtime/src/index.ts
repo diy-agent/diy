@@ -2,6 +2,20 @@
 
 export { runAgent, type RunOptions } from './agent';
 
+// 重试策略（判据 / 预算 / 人话的唯一出处，见该文件头）
+export {
+    BASE_BACKOFF_MS,
+    MAX_BACKOFF_MS,
+    MAX_RETRIES,
+    backoffMsOf,
+    canRetry,
+    retryCauseOf,
+    retryReasonText,
+    stallRetryCauseOf,
+    type RetryCause,
+    type RetryDecision,
+} from './retry-policy';
+
 // 迁移体系（实现全在 @diy-agent/migration；这里转手是为了老调用方不用改 import）
 export {
     migrations,

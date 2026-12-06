@@ -42,6 +42,7 @@ import type {
     JobNotice,
     TurnEndReason,
     TurnPricing,
+    TurnRetries,
     TurnUsage,
     ToolOutputRef,
 } from './types';
@@ -80,6 +81,13 @@ export interface TurnSettlement {
     pricing?: TurnPricing;
     /** 本轮工具调用数（缺省 = 一次也没调） */
     toolCalls?: number;
+    /**
+     * 本轮重试记录（2026-12-06；缺省 = 一次也没重试）。
+     *
+     * 两个消费点：结算行的事实片段写「重试 2 次」，失败卡把每次的原因列出来
+     * （连着 5 次 500 与 5 次超时是两种病，都只说「失败」就没法查了）。
+     */
+    retries?: TurnRetries;
     /** 这一轮为什么结束（运行中为 undefined，页脚 / 结算行靠它换档） */
     reason?: TurnEndReason;
 }

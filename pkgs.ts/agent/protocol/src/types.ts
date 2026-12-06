@@ -755,6 +755,39 @@ export type StreamEvent =
           pricing?: TurnPricing;
           /** 本轮发起的工具调用数（结算行的「N 次工具」；缺省 = 这一轮没调工具） */
           toolCalls?: number;
+          /**
+           * 本轮的重试记录（缺省 = 一次也没重试）。
+           *
+           * 为什么要它（2026-12-06）：重试是**过程**，但它改变「这一轮花了多久 / 会怎样结束」，
+           * 所以结算行要说「重试 2 次」、失败卡要列出每次的原因。
+           * 实时的那一份走 `kind: 'retry'` 事件，这个只负责「事后还查得到」。
+           */
+          retries?: TurnRetries;
+      }
+    /**
+     * 这一轮**正在重试**（ephemeral，实时）。
+     *
+     * 为什么单开一个事件而不复用 `progress`：`progress` 说的是「这一轮还在等吗」（秒数 / 档位），
+     * 而「第 2/5 次重试，4 秒后重发」是另一类事实 —— 它的语义是「没出错、别管我，我马上再来」，
+     * 恰好与失败相反。混进 progress 的 stage 档位里，`stalled` 那句「疑似卡住」就会和
+     * 「正在重试」同时出现，自相矛盾。
+     *
+     * 与 `progress` 同纪律：**不进 items、不进快照**（过程不上墙），刷新即失 ——
+     * 下一秒要么重试成功（什么都没发生过）、要么失败（落一条错误条目 + 结算行里的 retries）。
+     */
+    | {
+          kind: 'retry';
+          botId: string;
+          turnId: string;
+          attempt: number;
+          max: number;
+          code: string;
+          /** 人话原因（服务端用 `retryReasonText` 拼） */
+          reason: string;
+          /** 这次重试前等多久（0 = 不等，例如压完上下文立刻重发） */
+          delayMs: number;
+          /** 等待的起点（epoch ms） */
+          at: number;
       }
     /**
      * 一轮**开始**了（ephemeral）：带着服务端认定的开始时刻，供消息头与「已用 Ns」走字。
@@ -1159,6 +1192,48 @@ export type AgentEvent =
 
 /** 停摆看门狗的时段（`first` / `stream` / `tool`；三段的判据与时长各不同） */
 export type StallPhase = 'first' | 'stream' | 'tool';
+
+/**
+ * 一次重试的事实（实时事件与结算行共用同一形状）。
+ *
+ * 为什么按「一次一条」给而不是只给个计数：界面要说「第 2/5 次重试 · 上游限流 · 4s 后」，
+ * 三个数都得有；而且失败卡里要把每一次的**原因**列出来（连着 5 次 500 与 5 次超时是两回事）。
+ *
+ * 2026-12-06 用户要求（原话）：「重试策略可以指数退避策略重试 5 次，但需要显性化 UI 体现，
+ * 比如『第 1 次重试...』这种」—— 所以这个形状的第一职责就是「能被说成一句话」。
+ */
+export interface TurnRetry {
+    /** 第几次（1 起，对应「第 N/M 次重试」） */
+    attempt: number;
+    /** 上限（同一轮里恒定） */
+    max: number;
+    /** 机器码：`gateway/500` / `network/EPIPE` / `stall/first` / `context/overflow` */
+    code: string;
+    /** 人话原因（服务端拼好，UI 不自己映射） */
+    reason: string;
+    /** 这次重试前等多久（毫秒；0 = 不用等，例如压完上下文立刻重发） */
+    delayMs: number;
+    /** 这次等待的起点（epoch ms；客户端拿它自走倒计时，不依赖每秒钟效） */
+    at: number;
+}
+
+/**
+ * 一轮的重试汇总（落 `turn_settlements` 后刷新也还在）。
+ *
+ * `exhausted` 是**给界面判断要不要引导人点重试**的那个位：预算用尽 / 判据说不可重试
+ * 都算「它自己不会再试了」。不用界面拿 `used === max` 自己推 —— 不可重试那一类
+ * used 是 0 但同样不会再试。
+ */
+export interface TurnRetries {
+    /** 一共重试了几次 */
+    used: number;
+    /** 预算（缺省 5，见 entity-runtime/retry-policy.ts） */
+    max: number;
+    /** 它自己不会再试了（预算用尽 / 这一类不可重试） */
+    exhausted: boolean;
+    /** 每一次（顺序即发生顺序） */
+    items: readonly TurnRetry[];
+}
 
 /**
  * 一次失败的「机器可读事实」—— 界面靠它决定长什么样，日志/统计靠它聚合。

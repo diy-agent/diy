@@ -1,0 +1,56 @@
+// devChaos.ts —— 设置页那块「故障注入」面板的服务端面（**只在 dev 渲染**）。
+//
+// 为什么它长在设置页而不是单独的 dev 面板：用户 2026-12-06 的原话是「开两个 app 验证很麻烦」。
+// 那一跳（注入模型请求）现在落在 diy2 自己的进程里，控制的入口就必须在**同一个窗口**里 ——
+// 再开一个页面/进程去开关注入，等于换个地方继续麻烦。
+//
+// 三件纪律：
+//   · 生产实例上这几个方法没绑（`diy2.dev.*` 回 Unknown method）—— 界面也只在
+//     `import.meta.env.DEV` 下渲染这块面板，两者是同一件事的两个面；
+//   · 文案与观察点由**服务端给**（`dev.presets` 的 `note`）：写在前端就会与后端的剧本解析漂开；
+//   · 命中次数要显示：那是「注入真的生效了吗」的唯一证据。没有它，人会对着一个没生效的
+//     注入怀疑产品坏了（dev 仓那版代理踩过同样的坑）。
+
+import { diy2 } from './store';
+
+export interface ChaosPreset {
+    id: string;
+    label: string;
+    faults: readonly string[];
+    /** 该观察什么（服务端文案，前端不另写一份） */
+    note: string;
+}
+
+export interface ChaosState {
+    enabled: boolean;
+    /** 生效中的剧本（原样，可读） */
+    cites: readonly string[];
+    /** 人话描述（每行一条） */
+    description: readonly string[];
+    /** 到目前为止命中了几次 */
+    hits: number;
+    /** 最近一次触发 */
+    last?: { at: number; fault: string; path: string };
+}
+
+export interface ChaosApplyResult {
+    state: ChaosState;
+    /** 认不出、被忽略的行（命令行 / 手输时给回显） */
+    rejected: readonly string[];
+}
+
+export const devChaos = {
+    state(): Promise<ChaosState> {
+        return diy2.dev.state() as Promise<ChaosState>;
+    },
+    apply(faults: readonly string[]): Promise<ChaosApplyResult> {
+        return diy2.dev.apply({ faults: [...faults] }) as Promise<ChaosApplyResult>;
+    },
+    off(): Promise<ChaosState> {
+        return diy2.dev.off() as Promise<ChaosState>;
+    },
+    async presets(): Promise<readonly ChaosPreset[]> {
+        const payload = (await diy2.dev.presets()) as { presets?: readonly ChaosPreset[] };
+        return payload.presets ?? [];
+    },
+};

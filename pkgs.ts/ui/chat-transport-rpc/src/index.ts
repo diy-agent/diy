@@ -443,6 +443,19 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
+     * **dev 专用**：模型请求的故障注入（生产实例上没绑 ⇒ 调用会回 `Unknown method`）。
+     *
+     * 界面只在 `import.meta.env.DEV` 下渲染那块面板 —— 两头是同一件事的两个面：
+     * 生产实例不该有任何「造故障」的入口，用户也不该在发布版里看见它。
+     */
+    readonly dev = {
+        state: (): Promise<unknown> => this.call('dev.state', {}),
+        apply: (input: { faults: string[] }): Promise<unknown> => this.call('dev.apply', input),
+        off: (): Promise<unknown> => this.call('dev.off', {}),
+        presets: (): Promise<unknown> => this.call('dev.presets', {}),
+    };
+
+    /**
      * 用量花费：看板与 `diy2 usage summary` **同一份数**（都读 `turn_settlements.cost`）。
      *
      * 无价轮不参与金额合计（`cost` 为空），单独计在 `unpricedTurns` —— 别把二者相加再除。

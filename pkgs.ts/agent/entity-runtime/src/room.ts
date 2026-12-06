@@ -158,6 +158,13 @@ export interface RoomActorDeps {
 
     /** 压缩事件（日志 / 监控） */
     onCompact?: (bot: Bot, event: CompactEvent) => void;
+    /**
+     * 包在最底层 fetch 外面的装饰器（缺省不装）—— dev 的故障注入用的唯一入口。
+     *
+     * 为什么这条链要从宿主一路透传到 `modelOf`：故障必须落在**真的 fetch** 上才对，
+     * 而 diy2 里唯一能既看见请求、又不碰业务代码的位置就是那里（详见 providers.ts 的同名参数）。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     now?: () => number;
     /** 「用户」在时间线上的身份（回答提问时以它投递）；缺省就是「我」 */
     human?: Author;
@@ -1703,6 +1710,7 @@ export class RoomActor {
             journal,
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
+            ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
@@ -1783,6 +1791,16 @@ export class RoomActor {
                     at: this.deps.now?.() ?? Date.now(),
                 });
                 return;
+            case 'retry':
+                // 「第 2/5 次重试 · 上游限流 · 4s 后」——**只广播、不落库**（与 progress 同纪律：
+                // 过程不上墙）。成功之后什么都不留；失败时结算行 + 错误卡负责说清发生过什么。
+                this.deps.emit({
+                    kind: 'retry',
+                    botId: bot.id,
+                    turnId: event.turnId,
+                    ...event.retry,
+                });
+                return;
             case 'progress':
                 // 即时事实只广播、不落库：刷新后它本来也会被新的 tick 重新刷回来（turn 还在跑），
                 // 而"卡过"这件事的持久说法在 notice 条目里（end-reason.ts 的 progressNotice）。
@@ -1815,6 +1833,7 @@ export class RoomActor {
                     ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
+                    ...(result.retries === undefined ? {} : { retries: result.retries }),
                 });
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
@@ -1834,6 +1853,7 @@ export class RoomActor {
                     ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),
+                    ...(result.retries === undefined ? {} : { retries: result.retries }),
                     reason: result.endReason,
                 });
                 // 快照落了才算收尾：销掉「开了没收尾」的标记再发结论

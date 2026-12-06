@@ -45,6 +45,25 @@ export interface ConversationState {
      * 那一小段空白里 UI 退回旧的「执行中 Ns」（条目的 at 还在），不会更差。
      */
     progress: Record<string, BotProgress>;
+    /**
+     * 每个成员此刻的重试（`retry` 事件给的事实：第几次 / 为什么 / 还要等多久）。
+     *
+     * 与 `progress` 同样是 ephemeral（快照里没有）：它是「我马上再来」的宣告，不是历史。
+     * 收尾（`turn.end`）时清掉 —— 那一行「重试中」必须跟着这一轮一起消失，
+     * 否则「还在重试」会挂在一条已经失败的轮子下面，比不显示更误导。
+     */
+    retrying: Record<string, TurnRetryState>;
+}
+
+/** 客户端版的重试事实（比协议事件多一个 `at` = 收到时刻，用来自走倒计时） */
+export interface TurnRetryState {
+    attempt: number;
+    max: number;
+    code: string;
+    reason: string;
+    delayMs: number;
+    /** 服务端发出的时刻（epoch ms）；客户端拿 `Date.now()` 减它算「还剩几秒」 */
+    at: number;
 }
 
 export function emptyState(): ConversationState {
@@ -58,6 +77,7 @@ export function emptyState(): ConversationState {
         speaking: [],
         turns: {},
         progress: {},
+        retrying: {},
     };
 }
 
@@ -129,6 +149,26 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                     },
                 },
             };
+        case 'retry':
+            // 「第 2/5 次重试 · 上游限流 · 4s 后」——按 **bot** 存（不按轮）：
+            // 一个成员同一时刻只有一轮在跑，而 UI 只知道「这个成员在重试」。
+            // 覆盖式写入：下一次重试的 attempt 更大，天然是「最新那条」。
+            return {
+                ...state,
+                retrying: {
+                    ...state.retrying,
+                    [event.botId]: {
+                        attempt: event.attempt,
+                        max: event.max,
+                        code: event.code,
+                        reason: event.reason,
+                        delayMs: event.delayMs,
+                        // **客户端收到时刻**，不是服务端的 `event.at`：倒计时用本地时钟算，
+                        // 与服务端差几百毫秒会让「还要等 4s」跳一下（与 progress 同一条纪律）
+                        at: Date.now(),
+                    },
+                },
+            };
         case 'turn.start':
             // 开轮：先只记开始时刻。消息头与「已用 Ns」立刻有值，不必等第一条内容。
             // key 必须带 botId：同一轮里多个 bot 各跑各的，只按 turnId 存会互相覆盖。
@@ -146,10 +186,14 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
             // 收尾后这一轮的进展事实就作废（不清的话，下一轮开始前 indicator 会闪一下旧文案）
             const progress = { ...state.progress };
             delete progress[event.botId];
+            // 「重试中」也一起收：「还在重试」挂在一条已经失败的轮子下面是最误导的形态
+            const retrying = { ...state.retrying };
+            delete retrying[event.botId];
             const key = `${event.turnId}\u0000${event.botId}`;
             return {
                 ...state,
                 progress,
+                retrying,
                 turns: {
                     ...state.turns,
                     [key]: {
@@ -162,6 +206,7 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                         ...(event.cost === undefined ? {} : { cost: event.cost }),
                         ...(event.pricing === undefined ? {} : { pricing: event.pricing }),
                         ...(event.toolCalls === undefined ? {} : { toolCalls: event.toolCalls }),
+                        ...(event.retries === undefined ? {} : { retries: event.retries }),
                         reason: event.reason,
                     },
                 },
@@ -233,6 +278,8 @@ export function fromSnapshot(snapshot: {
         pricing?: TurnSettlement['pricing'];
         toolCalls?: number;
         reason?: TurnSettlement['reason'];
+        /** 这一轮重试了几次（2026-12-06）：结算行说「重试 N 次」、失败卡列原因 */
+        retries?: TurnSettlement['retries'];
     }>;
     /** 这个房间一共多少条（分页提示用；缺省 = 老服务端 / 已全量） */
     totalItems?: number;
@@ -291,6 +338,7 @@ export function fromSnapshot(snapshot: {
                         ...(fact.cost === undefined ? {} : { cost: fact.cost }),
                         ...(fact.pricing === undefined ? {} : { pricing: fact.pricing }),
                         ...(fact.toolCalls === undefined ? {} : { toolCalls: fact.toolCalls }),
+                        ...(fact.retries === undefined ? {} : { retries: fact.retries }),
                         ...(fact.reason === undefined ? {} : { reason: fact.reason }),
                     } satisfies TurnSettlement,
                 ]),
@@ -304,5 +352,7 @@ export function fromSnapshot(snapshot: {
         },
         // 同理：进展事实也只在连接里活，刷完等第一条 tick（≤5s）再回来
         progress: {},
+        // 重试更是一次性宣告：刷新后要么它还活着（下一次 retry 事件会到）、要么已经结束
+        retrying: {},
     };
 }

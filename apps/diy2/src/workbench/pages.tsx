@@ -29,6 +29,7 @@ import {
     UnitNeedDetail,
     useAddress,
     useSelectedRoom,
+    ChaosPanel,
     type Room,
 } from '@diy-agent/entity-chat';
 
@@ -37,7 +38,7 @@ import { ConversationAreaBar } from './ConversationAreaBar';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
 import { BotProfilesView } from './BotProfilesView';
-import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf } from './settings';
+import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
@@ -260,18 +261,22 @@ function SettingsBody() {
     return (
         <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
             <div className="flex items-center gap-1 border-b border-border px-3 py-1.5 text-xs">
-                {Object.values(SETTINGS_SECTIONS).map((item) => (
-                    <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => navigate(addressOf(SETTINGS_PAGE, item.id))}
-                        className={`rounded-md px-2 py-1 ${
-                            section === item.id ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
-                        }`}
-                    >
-                        {item.label}
-                    </button>
-                ))}
+                {/* 只列这一构建里真有内容的段（生产包没有 `dev`，见 visibleSettingsSections） */}
+                {visibleSettingsSections().map((id) => {
+                    const item = SETTINGS_SECTIONS[id];
+                    return (
+                        <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => navigate(addressOf(SETTINGS_PAGE, item.id))}
+                            className={`rounded-md px-2 py-1 ${
+                                section === item.id ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
+                            }`}
+                        >
+                            {item.label}
+                        </button>
+                    );
+                })}
             </div>
             <div className="min-h-0 flex-1">
                 {section === 'bots' ? (
@@ -279,6 +284,10 @@ function SettingsBody() {
                     // 时组件类型不变、state 会留下 —— 不加 key 就会「进了 project 还选着 task 的机器人」。
                     // 同一地址（用户自己在左栏点选）不重挂载，选中不被地址抢回去。
                     <BotProfilesView key={address.id} initialType={botTypeOf(address.id)} />
+                ) : section === 'dev' ? (
+                    // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
+                    // 只在 dev 构建可达（tab 栏由 visibleSettingsSections 过滤；生产实例连 RPC 都没绑）
+                    <ChaosPanel />
                 ) : (
                     <ModelConfigView />
                 )}
