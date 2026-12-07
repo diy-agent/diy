@@ -416,6 +416,23 @@ export interface Store {
      */
     /** 建/取一个 bot。给 `profileId` 就按它建（工作流阶段 bot 靠这个各用各的名字） */
     ensureBot(domainType: string, domainId: string, profileId?: string): string | undefined;
+    /**
+     * 软删一个 bot（2026-12-06，059）：打 `deleted_at` 戳，记录留着。
+     *
+     * 为什么软删而不是硬删（用户 2026-12-06 原话）：「bot 应该被软删除，即不再 room 里出现，
+     * 也许恢复的时候还能用得上」—— spec 把某个阶段删了又要加回来时，同一个 bot 能接着用，
+     * 它的 session 历史（按 botId 索引）也不断。
+     *
+     * 幂等：已删的再删一次不报错（不动原来的时间戳），返回 false 表示「本来就不存在或已删」。
+     */
+    softDeleteBot(botId: string): boolean;
+    /**
+     * 把软删的 bot 复活（清 `deleted_at`）。
+     *
+     * 返回 true = 真的从死变活；false = 没这个 bot 或它本来就活。
+     * 成员关系不在这里恢复 —— 调用方要自己把它加回 `room_members`（不同房间不一样）。
+     */
+    restoreBot(botId: string): boolean;
 
     // ── 类型默认配置（bot_profile_defaults，2026-11-26）────────────────────
     /** 全部类型默认配置 */
@@ -1382,14 +1399,22 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 抽成局部函数是因为两个读路径都要它：`listBots()` 对外，`readMembers()` 要给成员
      * 回填 `profileId`（实例 id 本身不带人名 / 模型，UI 靠 profileId 反查）。
      */
-    const readBots = (): BotRow[] => {
+    const readBots = (opts?: { includeDeleted?: boolean }): BotRow[] => {
         const exists = db
             .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'bots'")
             .get() as { n: number };
         if (exists.n === 0) return [];
+        /*
+         * 软删除（059，2026-12-06）：默认只看活的。
+         *
+         * 为什么要默认过滤而不是让调用方自己挑：spec 删掉一个阶段后，那个 bot 必须从
+         * 「房间成员 / @ 列表 / 能派活的对象」里消失 —— 默认读存活才是安全的那一边，
+         * 忘记过滤的代价远比多写一个 includeDeleted 参数大（反面：它仍会被叫醒并作答）。
+         */
+        const where = opts?.includeDeleted === true ? '' : ' WHERE deleted_at IS NULL';
         const rows = db
             .prepare(
-                'SELECT id, profile_id, domain_type, domain_id, model_key, created_at FROM bots ORDER BY domain_type ASC, id ASC',
+                `SELECT id, profile_id, domain_type, domain_id, model_key, created_at FROM bots${where} ORDER BY domain_type ASC, id ASC`,
             )
             .all() as Record<string, unknown>[];
         return rows.map((row) => {
@@ -2128,7 +2153,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .get() as { n: number };
             if (exists.n === 0) return undefined; // 老库还没跑 028
             const found = db
-                .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? LIMIT 1')
+                /*
+                 * 只找活的（059）：软删过的 bot 不能因为「同 domain 又需要一个」就被神秘地复活 ——
+                 * 复活是显式动作（`restoreBot`），由知道房间成员该怎么恢复的调用方发起。
+                 */
+                .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? AND deleted_at IS NULL LIMIT 1')
                 .get(domainType, domainId) as { id: string } | undefined;
             if (found !== undefined) return found.id;
             // 给了 profileId 就用它（阶段 bot：每个节点一个 profile，名字 = 节点名）；
@@ -2143,13 +2172,40 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                           | undefined);
             if (template === undefined) return undefined;
             const botId = `bot-${domainId}`;
+            /*
+             * 建 bot 时可能撞上一条**软删的老记录**（`id` = `bot-<domainId>` 是拼出来的，同一个
+             * domain 永远拼出同一个 id）。单纯 `INSERT OR IGNORE` 会把它忽略，然后 `return botId`
+             * 返回一个**仍然 deleted_at 非空**的 id —— 调用方拿到一个死的 bot 还以为捡到了。
+             *
+             * 所以两条都做：有旧记录就复活（清 deleted_at），没有就插。复活而不是换 id，是为了
+             * 接回它的 session 历史（那是按 botId 索引的）。
+             */
             db.prepare(
                 'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
             ).run(botId, template.id, domainType, domainId, Date.now());
+            db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return botId;
         },
         listBots(): BotRow[] {
             return readBots();
+        },
+        softDeleteBot(botId: string): boolean {
+            const result = db
+                .prepare('UPDATE bots SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
+                .run(Date.now(), botId);
+            /*
+             * 同步移出房间成员（059 注释里的第二条）。
+             *
+             * 只打 `deleted_at` 而把 `room_members` 留着的话，@ 列表 / 「能叫醒的人」
+             * 仍然包含这个 bot —— 用户要的正是「不再 room 里出现」。放在同一个同步动作里，
+             * 不依赖调用方记得再调一次 `setMembers`（那种「记得」正是幽灵成员的来源）。
+             */
+            db.prepare('DELETE FROM room_members WHERE bot_id = ?').run(botId);
+            return result.changes > 0;
+        },
+        restoreBot(botId: string): boolean {
+            const result = db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
+            return result.changes > 0;
         },
         setBotModel(botId: string, modelKey: string | null): void {
             db.prepare('UPDATE bots SET model_key = ? WHERE id = ?').run(
