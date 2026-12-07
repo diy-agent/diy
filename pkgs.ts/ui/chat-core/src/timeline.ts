@@ -115,7 +115,7 @@ export type TimelinePart =
            */
           error?: { message: string };
           /**
-           * 工具产出的附件 ref（`view_image` 看过的图）—— UI 在工具卡片里画出来，
+           * 工具产出的附件 ref（`read_image` 看过的图）—— UI 在工具卡片里画出来，
            * 让人看得见 bot 看过的图（2026-11-28）。只存 ref，不存字节。
            */
           attachments?: readonly AttachmentRef[];

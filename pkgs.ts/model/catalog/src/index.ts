@@ -13,6 +13,7 @@
 //   removeAccount(home, providerId, name) / renameAccount(home, providerId, from, to)
 //   removeProvider(home, providerId)
 //   readDefaultModel(home) / saveDefaultModel(home, key) // model.yaml 顶层 defaultModel
+//   readVisionModel(home) / saveVisionModel(home, key)   // model.yaml 顶层 visionModel（全局视觉模型）
 //
 // 边界（##465）：
 //   · 不含 key 值（目录 / 账号列表都只有名字）
@@ -38,11 +39,13 @@ export {
 } from "./catalog.js";
 export {
     readDefaultModel,
+    readVisionModel,
     removeAccount,
     removeProvider,
     renameAccount,
     saveAccount,
     saveDefaultModel,
+    saveVisionModel,
     saveProvider,
 } from "./write.js";
 export type {

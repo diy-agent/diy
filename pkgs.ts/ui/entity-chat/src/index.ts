@@ -89,6 +89,9 @@ export { needsYou, outcomeTextOf, sortRows, STATE_TEXT, useBotRows } from './bot
 // 全局作业面板：房间内入口是输入框底栏的 `JobsChip`（抽屉），而「结局无人接」发生在
 // 房间被删之后 —— 那时没有会话面，只能从标题栏那颗「作业 N」打开这一份。
 export { JobsChip, JobsPanel } from './components/JobsChip';
+// 判据也放出来：工作流页的「每席位一行」要自己按 bot 收窄作业（`origin.taskUri` 的
+// `<房间>#<bot>`），那份切分只该有一处实现 —— 各页各写一遍必然漂。
+export { belongsToBot, belongsToRoom } from './components/JobsChip';
 export { RoomDialogsProvider, useRoomDialogs, useRoomDialogsContext } from './useRoomDialogs';
 export type { RoomDialogs } from './useRoomDialogs';
 
@@ -137,6 +140,7 @@ export {
     useAddress,
     useBots,
     useDefaultModelKey,
+    useVisionModelKey,
     useIsCurrentRoom,
     useLastActivityOf,
     useLoaded,

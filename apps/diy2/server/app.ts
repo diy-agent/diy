@@ -23,7 +23,7 @@ import type { Duplex } from 'node:stream';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
+import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
@@ -98,6 +98,8 @@ import {
     renameAccount as relabelAccount,
     saveAccount as writeAccount,
     saveDefaultModel as writeDefaultModel,
+    readVisionModel,
+    saveVisionModel as writeVisionModel,
     saveProvider as writeProvider,
 } from '@diy-agent/model-catalog';
 import { recoverAll } from './resume';
@@ -127,11 +129,13 @@ function persistedDefaultModelKey(): string {
  */
 function modelConfigView(): ModelConfigSnapshot {
     const defaultModelKey = defaultModelKeyOf();
+    const visionModelKey = readVisionModel(config.home) ?? undefined;
     return {
         home: config.home,
         modelConfigPath: config.modelConfigPath,
         snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 用户文件或包内快照，任一在就算有
         ...(defaultModelKey === undefined ? {} : { defaultModelKey }),
+        ...(visionModelKey === undefined ? {} : { visionModelKey }),
         providers: availableProviders(config.home).map((provider) => ({
             id: provider.providerId,
             name: provider.name,
@@ -2170,13 +2174,17 @@ export async function createDiy2App(opts: {
                 }),
                 // `configured` / `snapshotMissing` 不是兼容字段，是**状态**：没有 model.yaml 的
                 // 实例是一个明确形态（模型面不可用），界面顶部据此挂横幅 —— 不靠「目录恰好是空的」去猜。
-                list: async () => ({
-                    providers: modelProviders(),
-                    defaultModelKey: defaultModelKeyOf(),
-                    configured: existsSync(config.modelConfigPath), // sync-io-ok: 模型配置状态自报，只判文件存在与否；与启动期 modelConfigHint 同源
-                    modelConfigPath: config.modelConfigPath,
-                    snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 同上，用户文件或包内快照任一在
-                }),
+                list: async () => {
+                    const visionModelKey = readVisionModel(config.home) ?? undefined;
+                    return {
+                        providers: modelProviders(),
+                        defaultModelKey: defaultModelKeyOf(),
+                        ...(visionModelKey === undefined ? {} : { visionModelKey }),
+                        configured: existsSync(config.modelConfigPath), // sync-io-ok: 模型配置状态自报，只判文件存在与否；与启动期 modelConfigHint 同源
+                        modelConfigPath: config.modelConfigPath,
+                        snapshotMissing: !snapshotAvailable(config.home), // sync-io-ok: 同上，用户文件或包内快照任一在
+                    };
+                },
                 // ── 配置页（写侧）──────────────────────────────────────────
                 //
                 // 每个写方法都回一整页新快照：界面不必自己拼第二份状态，也就不会出现
@@ -2249,6 +2257,17 @@ export async function createDiy2App(opts: {
                         throw new Error('modelKey 必须是字符串或 null');
                     }
                     writeDefaultModel(config.home, modelKey);
+                    return modelConfigView();
+                },
+                saveVisionModel: async ({ input }) => {
+                    const modelKey = argsOf(input)['modelKey'];
+                    if (modelKey !== null && typeof modelKey !== 'string') {
+                        throw new Error('modelKey 必须是字符串或 null');
+                    }
+                    if (modelKey !== null && !acceptsImagesOf(modelKey)) {
+                        throw new Error(`视觉模型必须支持 image 输入：${modelKey}`);
+                    }
+                    writeVisionModel(config.home, modelKey);
                     return modelConfigView();
                 },
             },

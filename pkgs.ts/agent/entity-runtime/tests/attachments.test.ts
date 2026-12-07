@@ -98,45 +98,47 @@ describe('附件随消息进房间', () => {
         expect(human?.data.attachments).toEqual([SHOT, REPORT]);
     });
 
-    it('图真的到模型眼前：这一轮的 user message 里出现 file part', async () => {
+    it('用户图只进描述 + path，不进 file part；模型调 read_image 再读', async () => {
         const seen: ModelMessage[][] = [];
+        const path = '/tmp/diy-test/shot.png';
         const h = makeRoom({
             readAttachment: async () => PNG,
-            // 假 modelKey 在真目录里查不到 ⇒ 缺省当「不收图」；要验送图这条路就把判据定成 true
-            acceptsImages: () => true,
+            hasVision: () => true,
+            attachmentPath: () => path,
             run: captureRun(seen),
         });
         await h.room.say({ text: '看这张', author: HUMAN, attachments: [SHOT] });
 
         const user = seen[0]?.find((message) => message.role === 'user');
-        expect(Array.isArray(user?.content)).toBe(true);
-        expect(user?.content).toEqual([
-            { type: 'text', text: '看这张' },
-            { type: 'file', mediaType: 'image/png', data: PNG, filename: 'shot.png' },
-        ]);
+        const text = String(user?.content);
+        expect(text).toContain('看这张');
+        expect(text).toContain('[图片附件]');
+        expect(text).toContain(path);
+        expect(text).toContain('read_image');
+        expect(text).not.toContain('"type":"file"');
     });
 
-    it('模型不收图 ⇒ 不送 image part，但正文里留一句「未送达」', async () => {
+    it('没有视觉模型 ⇒ 明说无法读取，不诱导调工具', async () => {
         const seen: ModelMessage[][] = [];
         const h = makeRoom({
             readAttachment: async () => PNG,
-            acceptsImages: () => false,
+            hasVision: () => false,
             run: captureRun(seen),
         });
         await h.room.say({ text: '看这张', author: HUMAN, attachments: [SHOT] });
 
-        const user = seen[0]?.find((message) => message.role === 'user');
-        expect(JSON.stringify(user?.content)).toMatch(/附图未送达.*不收图/);
-        expect(JSON.stringify(user?.content)).not.toContain('"type":"file"');
+        const text = String(seen[0]?.find((message) => message.role === 'user')?.content);
+        expect(text).toContain('当前没有可用视觉模型');
+        expect(text).not.toContain('"type":"file"');
     });
 
-    it('没有附件读法时（测试 / 无 blobs 宿主）不静默丢图：正文后补一行说明', async () => {
+    it('没有路径时明说路径不可用，不编一个路径', async () => {
         const seen: ModelMessage[][] = [];
-        const h = makeRoom({ run: captureRun(seen) });
+        const h = makeRoom({ readAttachment: async () => PNG, hasVision: () => true, run: captureRun(seen) });
         await h.room.say({ text: '看这张', author: HUMAN, attachments: [SHOT] });
 
-        const user = seen[0]?.find((message) => message.role === 'user');
-        expect(JSON.stringify(user?.content)).toMatch(/附图未送达/);
+        const text = String(seen[0]?.find((message) => message.role === 'user')?.content);
+        expect(text).toContain('路径不可用');
     });
 
     it('不带附件的老消息形状不变（`attachments` 缺省而不是空数组）', async () => {

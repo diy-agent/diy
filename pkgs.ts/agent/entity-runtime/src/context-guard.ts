@@ -113,26 +113,36 @@ export function guardMessages(
     return { messages: next, collapsed, before, after: total };
 }
 
-/** 把一条消息里的 tool-result 输出换成一行说明；没有可折的返回 null */
+/**
+ * 把一条 tool 消息里的文本输出换成一行说明；没有可折的返回 null。
+ *
+ * 2026-12-07 起只处理文本：图片不再进主请求（read_image 走独立无历史子请求），
+ * tool result 里的 file/content 图片由 `tools/delivery.ts` 直接拒绝，不在这里折。
+ */
 function foldToolOutputs(message: ModelMessage): { message: ModelMessage; count: number; saved: number } | null {
     if (message.role !== 'tool' || !Array.isArray(message.content)) return null;
     let count = 0;
-    let saved = 0;
     const content = message.content.map((part) => {
         if (part.type !== 'tool-result') return part;
         const output = part.output;
-        // 只折文本输出：json / 媒体没有「原文在哪」可指，折了模型更没法自救
         if (output === undefined || output.type !== 'text') return part;
         const value = output.value;
         if (typeof value !== 'string' || value.length < MIN_COLLAPSIBLE_CHARS) return part;
-        const marker =
-            `[已折叠：这次 ${part.toolName} 的输出约 ${Math.round(value.length / 1000)} 千字符，` +
-            '为了给本轮后面的步骤腾出窗口而没有随本次请求发出。需要时重新调用工具取回，' +
-            '或在 toolout 目录下按 toolCallId 找原文。]';
         count += 1;
-        saved += estimateTokensOf(value) - estimateTokensOf(marker);
-        return { ...part, output: { type: 'text' as const, value: marker } };
+        return { ...part, output: { type: 'text' as const, value: foldTextMarker(part.toolName, value.length) } };
     });
     if (count === 0) return null;
-    return { message: { ...message, content }, count, saved };
+    const folded: ModelMessage = { ...message, content };
+    // saved 用同一个估算函数量前后两份；文本与 marker 是同一把尺子，不自己拼字符口径。
+    const saved = estimateMessagesTokens([message]) - estimateMessagesTokens([folded]);
+    return { message: folded, count, saved };
+}
+
+/** 文本输出被折时替换成的那行说明 */
+function foldTextMarker(toolName: string, chars: number): string {
+    return (
+        `[已折叠：这次 ${toolName} 的输出约 ${String(Math.round(chars / 1000))} 千字符，` +
+        '为了给本轮后面的步骤腾出窗口而没有随本次请求发出。需要时重新调用工具取回，' +
+        '或在 toolout 目录下按 toolCallId 找原文。]'
+    );
 }
