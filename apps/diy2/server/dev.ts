@@ -30,6 +30,7 @@ import { resumeIfEnabled, resumeNotice } from './resume';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { listenWithStickyPort } from './listen';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
+import { createDevChaos } from './dev-chaos';
 
 /** 看护循环约定的「请重启」退出码（`sysexits.h` 的 EX_TEMPFAIL） */
 export const RESTART_CODE = 75;
@@ -110,12 +111,36 @@ const portOf = (): number | null => {
     const address = httpServer.address();
     return typeof address === 'object' && address !== null ? address.port : null;
 };
+/**
+ * 故障注入器 —— **dev 入口才建**（2026-12-06）。
+ *
+ * 原来是 dev 仓的一个独立代理进程：起代理 → 把 lab 的 `model.yaml` baseURL 指到 4517 → 才有故障。
+ * 两个代价都很实在：验证要开两个 app；代理没起时那个 lab 的模型请求全挂（实测踩过）。
+ * 现在这一跳落在本进程的 fetch 上，一个 app、一个端口、一个窗口就能验重试。
+ * 语义（剧本解析 / 匹配 / 预算）不另写一份 —— 它就是 `@diy-agent/test-llm` 的 scenario 契约，
+ * 与自动测试共用同一份（见 ./dev-chaos 文件头）。
+ */
+const chaos = createDevChaos({ log: (line) => boot.info(line) });
+/** 命令行给的剧本（`--chaos status=500,epipe`）：逗号分隔，与面板上的 apply 同一套解析 */
+const chaosInput = (options.input.chaos ?? '')
+    .split(',')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+// 剧本可以从命令行起（`--chaos status=500`），也可以起来后在设置页那块面板上换
+if (chaosInput.length > 0) {
+    const applied = chaos.apply(chaosInput);
+    if (applied.rejected.length > 0) boot.warn(`chaos：认不出这几条剧本，已忽略`, { rejected: applied.rejected });
+    boot.info(`chaos：注入已开（${chaos.state().cites.join(',')}）—— 关掉用面板或 dev.off`);
+}
+
 const buildApp = () =>
     createDiy2App({
         config,
         // dev 的页面来自 vite，不来自 build/prod/web（null = 明确不要，不是「按配置来」）
         webDir: null,
         port: portOf,
+        decorateFetch: chaos.decorate,
+        devChaos: chaos,
     });
 
 // ── 启动闸门（与生产入口 server/index.ts 同一套，2026-11-27）───────────────

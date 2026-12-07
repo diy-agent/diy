@@ -89,6 +89,9 @@ export { needsYou, outcomeTextOf, sortRows, STATE_TEXT, useBotRows } from './bot
 // 全局作业面板：房间内入口是输入框底栏的 `JobsChip`（抽屉），而「结局无人接」发生在
 // 房间被删之后 —— 那时没有会话面，只能从标题栏那颗「作业 N」打开这一份。
 export { JobsChip, JobsPanel } from './components/JobsChip';
+// 判据也放出来：工作流页的「每席位一行」要自己按 bot 收窄作业（`origin.taskUri` 的
+// `<房间>#<bot>`），那份切分只该有一处实现 —— 各页各写一遍必然漂。
+export { belongsToBot, belongsToRoom } from './components/JobsChip';
 export { RoomDialogsProvider, useRoomDialogs, useRoomDialogsContext } from './useRoomDialogs';
 export type { RoomDialogs } from './useRoomDialogs';
 
@@ -105,6 +108,15 @@ export type { RoomDialogs } from './useRoomDialogs';
  * 模型配置是这一轮的核心能力（没配置就发不出去），它需要一个写入口；别的写路径仍然不放。
  */
 export { modelConfig } from './modelConfig';
+/**
+ * dev 专用的故障注入面板（**只在 dev 渲染**）。
+ *
+ * 为什么从 entity-chat 出而不从 diy2 出：它说的话是「模型请求怎么坏」，与 chat 是同一层关注；
+ * 而 diy2 那边只负责决定「要不要把这一页显示出来」（`import.meta.env.DEV`）。
+ * 生产实例上 `diy2.dev.*` 根本没绑 —— 两个面是同一件事。
+ */
+export { ChaosPanel } from './components/ChaosPanel';
+export { devChaos, type ChaosPreset, type ChaosState } from './devChaos';
 
 /**
  * 机器人配置的写面（设置页「机器人」那一段专用）—— 与 `modelConfig` 同一个理由：
@@ -128,6 +140,7 @@ export {
     useAddress,
     useBots,
     useDefaultModelKey,
+    useVisionModelKey,
     useIsCurrentRoom,
     useLastActivityOf,
     useLoaded,

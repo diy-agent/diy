@@ -117,6 +117,8 @@ interface ShellState {
      * 以前是界面里一个写死的常量 —— 与 `model.yaml` 各自演进，换机器就莫名变了。
      */
     defaultModelKey: string;
+    /** `model.yaml` 顶层 `visionModel`（read_image 用它）；空串 = 未配置，走当前模型 */
+    visionModelKey: string;
     /**
      * 模型目录（`diy2.models.list`；真源 `model.yaml`）。页面不再自带 provider 表：
      * 选模型器 / 上下文窗口 / 模型名全部从这里取，界面只认形状。
@@ -193,6 +195,7 @@ let state: ShellState = {
     selectedId: '',
     // 空串 = 「还不知道」：首屏 refresh 会从服务端（model.yaml）补上
     defaultModelKey: loadDefaultModelOverride() ?? '',
+    visionModelKey: '',
     providers: [],
     // 首屏之前不指控：没问过服务端就说「你没配置」会在每次刷新时闪一下横幅
     modelSetup: { configured: true, modelConfigPath: '', snapshotMissing: false },
@@ -331,6 +334,15 @@ export function useDefaultModelKey(): string {
         subscribeShell,
         () => state.defaultModelKey,
         () => state.defaultModelKey,
+    );
+}
+
+/** 全局视觉模型（read_image 优先用它）；空串 = 未配置，走当前模型 */
+export function useVisionModelKey(): string {
+    return React.useSyncExternalStore(
+        subscribeShell,
+        () => state.visionModelKey,
+        () => state.visionModelKey,
     );
 }
 
@@ -901,9 +913,11 @@ export async function refreshCatalog(): Promise<void> {
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
     const defaultModelKey = loadDefaultModelOverride() ?? catalog.defaultModelKey ?? '';
+    const visionModelKey = catalog.visionModelKey ?? '';
     emit({
         ...state,
         providers: catalog.providers,
+        visionModelKey,
         modelSetup: {
             configured: catalog.configured,
             modelConfigPath: catalog.modelConfigPath,
@@ -1087,9 +1101,11 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
     const defaultModelKey = loadDefaultModelOverride() ?? catalog.defaultModelKey ?? '';
+    const visionModelKey = catalog.visionModelKey ?? '';
     emit({
         ...state,
         providers: catalog.providers,
+        visionModelKey,
         modelSetup: {
             configured: catalog.configured,
             modelConfigPath: catalog.modelConfigPath,
@@ -1306,6 +1322,25 @@ export const actions = {
         if (next === '') return Promise.resolve();
         return client.rooms
             .update({ id, name: next })
+            .then(() => refresh())
+            .catch((error: unknown) => {
+                emit({ ...state, error: `改名失败：${messageOf(error)}` });
+            });
+    },
+
+    /**
+     * 改一次工作流运行的短标题（侧栏那一行 / 面包屑读它）。
+     *
+     * 为何不直接 `renameRoom(roomId, …)`：run 的标题真源在 `flow_runs.title`，
+     * `room.data.title` 只是它的**投影**（`flowRoomData`）。写 room.data 会被下一次
+     * `syncRoom` 盖回去，而且 flow 自己的提示词 / 导出文档读的也是 `run.title` ——
+     * 两边一起写才是两份真源。
+     */
+    renameWorkflowRun(runId: string, title: string): Promise<void> {
+        const next = title.trim();
+        if (next === '' || runId === '') return Promise.resolve();
+        return client.flow
+            .rename(runId, next)
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `改名失败：${messageOf(error)}` });

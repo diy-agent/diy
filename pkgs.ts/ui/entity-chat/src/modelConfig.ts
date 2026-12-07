@@ -87,4 +87,11 @@ export const modelConfig = {
         await refreshCatalog();
         return next;
     },
+
+    /** `null` = 清掉全局 `visionModel`（回落到「当前模型 image-capable 才用」） */
+    async saveVisionModel(modelKey: string | null): Promise<ModelConfigSnapshot> {
+        const next = await diy2.models.saveVisionModel(modelKey);
+        await refreshCatalog();
+        return next;
+    },
 };

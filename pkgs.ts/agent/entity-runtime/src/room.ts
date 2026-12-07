@@ -17,7 +17,7 @@
 //   5. 同一房间运行中再发消息 → 沿用当前 turn（时间线不乱）
 
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
 
@@ -40,9 +40,9 @@ import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type Ask
 import { DEFAULT_BUDGET, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
-import { acceptsImagesOf } from './providers';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
 import { RoomLog, type RoomEntry } from './room-log';
-import type { AttachmentReader } from './session-images';
+import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import { createRoomContext } from './system-context';
 import type { WorktreeFact } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
@@ -97,6 +97,12 @@ function defaultAttachmentReader(home: string | undefined): AttachmentReader | u
     const blobs = createBlobStore({ root: join(home, 'blobs') });
     return async (ref: AttachmentRef) =>
         ref.type === 'linked' ? new Uint8Array(await readFile(ref.path)) : blobs.read(ref);
+}
+
+/** 缺省路径：stored 在 `<home>/blobs/<relPath>`；linked 用原路径 */
+function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | undefined {
+    if (home === undefined) return undefined;
+    return (ref) => (ref.type === 'linked' ? ref.path : join(home, 'blobs', ref.relPath));
 }
 
 export interface RoomActorDeps {
@@ -158,19 +164,33 @@ export interface RoomActorDeps {
 
     /** 压缩事件（日志 / 监控） */
     onCompact?: (bot: Bot, event: CompactEvent) => void;
+    /**
+     * 包在最底层 fetch 外面的装饰器（缺省不装）—— dev 的故障注入用的唯一入口。
+     *
+     * 为什么这条链要从宿主一路透传到 `modelOf`：故障必须落在**真的 fetch** 上才对，
+     * 而 diy2 里唯一能既看见请求、又不碰业务代码的位置就是那里（详见 providers.ts 的同名参数）。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     now?: () => number;
     /** 「用户」在时间线上的身份（回答提问时以它投递）；缺省就是「我」 */
     human?: Author;
     /** 覆盖附件读法（缺省从 `home` 推 blobs；测试注入内存表） */
     readAttachment?: AttachmentReader;
-    /** 覆盖「这个模型收不收图」的判据（缺省查模型目录的能力位；测试注入常量） */
-    acceptsImages?: (modelKey: string) => boolean;
+    /** 覆盖「当前有没有可用视觉模型」的判据（缺省 `effectiveVisionModelKeyOf`；测试注入常量） */
+    hasVision?: (modelKey: string) => boolean;
+    /** 覆盖附件路径推导（缺省 stored → `<home>/blobs/<relPath>`，linked → 原路径） */
+    attachmentPath?: AttachmentPathOf;
     /**
      * 工作流步骤的结构化出口（`submit_step_result`）：
      * 只有 workflow 房间、且房间声明了它，当前步骤的 bot 才会多这一个工具。
      * 不传 = 普通房间（没有工作流这一步）。
      */
-    stepReport?: (input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }) => Promise<void> | void;
+    stepReport?: (input: {
+        roomId: string;
+        botId: string;
+        verdict: 'pass' | 'reject';
+        reason: string;
+    }) => Promise<void> | void;
     /**
      * 起一次工作流（`start_workflow` 工具；2026-12-04）。
      *
@@ -273,12 +293,14 @@ export class RoomActor {
      */
     private readonly readAttachment: AttachmentReader | undefined;
     /**
-     * `view_image` 看过的图拷进 blobs 的入口（与 reader 共用同一个 `<home>/blobs`）。
+     * `read_image` 看过的图拷进 blobs 的入口（与 reader 共用同一个 `<home>/blobs`）。
      * 没有 home ⇒ undefined（测试 / 无 app 宿主：图只给模型看，人不进图库）。
      */
     private readonly adoptImage: AdoptImage | undefined;
-    /** 「这个模型收不收图」—— 缺省查模型目录，注入时按注入的来 */
-    private readonly acceptsImages: (modelKey: string) => boolean;
+    /** 当前是否有可用视觉模型（决定是否注册 read_image / 附件描述怎么写） */
+    private readonly hasVision: (modelKey: string) => boolean;
+    /** ref → 本地绝对路径（用户附件描述给 read_image 用） */
+    private readonly attachmentPath: AttachmentPathOf | undefined;
     /**
      * 工具输出外置（2026-11-28）：数据根 = `home`；没有 home（测试 / 无 app 宿主）⇒ 不外置，全留在条目里。
      *
@@ -297,8 +319,15 @@ export class RoomActor {
         this.adoptImage =
             blobs === undefined
                 ? undefined
-                : async ({ bytes, name, mime }) => blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
-        this.acceptsImages = deps.acceptsImages ?? ((modelKey) => acceptsImagesOf(modelKey));
+                : async ({ bytes, name, mime, path }) => {
+                      // 用户附件本来就在 `<home>/blobs` 里：read_image 不要复制第二份。
+                      // 只有 agent 自己截的 /tmp 图才需要拷进图库给人看。
+                      if (path.startsWith(join(deps.home!, 'blobs') + sep)) return undefined;
+                      return blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
+                  };
+        this.hasVision =
+            deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
+        this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new RoomLog(this.deps.store.roomEntries(this.id));
         this.gate = new AskGate({
@@ -1145,12 +1174,7 @@ export class RoomActor {
     }
 
     /** 落一张压缩结论卡（摘要 / 无摘要两种模式共用；界面把它嵌回所属轮次的 trace 里） */
-    private appendCompactResult(
-        botId: string,
-        event: CompactEvent,
-        keepTurns: number,
-        turn: Turn,
-    ): Item {
+    private appendCompactResult(botId: string, event: CompactEvent, keepTurns: number, turn: Turn): Item {
         const at = Date.now();
         const summaryChars = event.summary?.length ?? 0;
         const text =
@@ -1429,7 +1453,8 @@ export class RoomActor {
                                      * 进上下文但不打断：`ingest` 只进 pending 队列，轮末才并进 transcript。
                                      */
                                     onChange: (event) => {
-                                        const verb = event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
+                                        const verb =
+                                            event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
                                         void this.sayEvent({
                                             text: `账本${verb}：${event.summary}`,
                                             author: {
@@ -1464,7 +1489,27 @@ export class RoomActor {
                           const host = this.deps.code?.();
                           return host === undefined ? {} : { code: host };
                       })(),
-                      ...(this.adoptImage === undefined ? {} : { adoptImage: this.adoptImage }),
+                      // 视觉模型：全局 visionModel 优先，否则当前 image-capable 模型。
+                      // 两者都没有 ⇒ 不注册 read_image（不是注册后再报错）。
+                      ...(() => {
+                          const bot = this.deps.bots().find((item) => item.id === botId);
+                          const modelKey = effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? ''));
+                          return modelKey === undefined
+                              ? {}
+                              : {
+                                    readImage: {
+                                        modelKey,
+                                        sessionId: `${botId}:vision`,
+                                        ...(this.adoptImage === undefined ? {} : { adopt: this.adoptImage }),
+                                        // 视觉子请求的 usage / 请求摘要回收到 bot 自己的这一轮：
+                                        // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
+                                        onUsage: (usage) =>
+                                            this.sessions.get(botId)?.recordVisionUsage(usage, modelKey),
+                                        onRequest: (body) =>
+                                            this.sessions.get(botId)?.recordVisionRequest(body, modelKey),
+                                    },
+                                };
+                      })(),
                   });
         // 工作流房间：当前步骤的 bot 多一个结构化出口 —— 一步的结局是**工具参数**，不是正文。
         if (tools !== undefined && this.deps.spec.type === 'workflow' && this.deps.stepReport !== undefined) {
@@ -1534,7 +1579,7 @@ export class RoomActor {
         return { empty: false, humanSince: lastHuman > lastUnitAt };
     }
 
-    private toolsHint(): string {
+    private toolsHint(botId: string): string {
         // 任务房间才有账本树。三处提醒的开关在 `units-remind.ts`（实验用 `DIY2_UNITS_REMIND`
         // 或 `<home>/units-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
         const unitHint = this.deps.spec.type === 'task' ? promptReminder(this.remindMode) : '';
@@ -1542,12 +1587,18 @@ export class RoomActor {
         // 图片能力必须**明写**：不给这段，模型的反应是自己用 bash+curl 拼一份 raw API 调用
         // 去看图（2026-11-26 实测：它跑了 6 条 bash、写了两份 payload，链路完全绕开本实例）。
         const imageHint =
-            '\n**看图用 view_image，不要自己调模型 API**：要分析图片（截图 / 照片 / 图表）就把路径交给它 —— ' +
-            '「自己截图自己看」就是 `screencapture -x /tmp/x.png` 之后 `view_image({path:"/tmp/x.png"})`。' +
-            '绝不可以用 bash + curl 去请求模型端点看图：那条路绕开对话上下文，既白花 token，人也不知道你看了什么。';
+            effectiveVisionModelKeyOf(
+                effectiveModelKeyOf(this.deps.bots().find((bot) => bot.id === botId)?.modelKey ?? ''),
+            ) === undefined
+                ? '\n当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
+                  '让对方用文字描述或配置 visionModel。'
+                : '\n**看图用 read_image，不要自己调模型 API**：用户消息里出现 [图片附件] 时，' +
+                  '回答前必须先调用 `read_image({path, question})`，question 写清用户要你看什么；' +
+                  '「自己截图自己看」就是 `screencapture -x /tmp/x.png` 之后 `read_image({path:"/tmp/x.png", question:"..."})`。' +
+                  '绝不可以用 bash + curl 去请求模型端点看图：那条路绕开对话上下文，既白花 token，人也不知道你看了什么。';
         // 代码能力同样必须**明写**：不给这段，模型会一直用 bash 拼 CLI / 读源码猜形状
         // （2026-11-27 实测 task-mwjddcy0：400 条历史里 251 次 bash、`run_code` 只 1 次，
-        //  而那 1 次成功了它也没再用）。`view_image` 有专门一段，`run_code` 当时一个字没有。
+        //  而那 1 次成功了它也没再用）。`read_image` 有专门一段，`run_code` 当时一个字没有。
         const codeHint =
             this.deps.code?.() === undefined
                 ? ''
@@ -1701,15 +1752,17 @@ export class RoomActor {
             journal,
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
+            ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
-            ...(this.hasTools ? { toolsHint: this.toolsHint() } : {}),
+            ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
             ...(systemContext === '' ? {} : { systemContext }),
             ...(context === null ? {} : { takeDelta: () => context.step().user, commitDelta: () => context.commit() }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
             ...(this.output === undefined ? {} : { roomId: this.id, output: this.output }),
-            acceptsImages: this.acceptsImages,
+            hasVision: this.hasVision,
+            ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
         // 房间订阅 session 的输出：编号、落库、广播都在这一侧
         session.subscribe((event) => this.onSessionEvent(bot, event));
@@ -1781,6 +1834,16 @@ export class RoomActor {
                     at: this.deps.now?.() ?? Date.now(),
                 });
                 return;
+            case 'retry':
+                // 「第 2/5 次重试 · 上游限流 · 4s 后」——**只广播、不落库**（与 progress 同纪律：
+                // 过程不上墙）。成功之后什么都不留；失败时结算行 + 错误卡负责说清发生过什么。
+                this.deps.emit({
+                    kind: 'retry',
+                    botId: bot.id,
+                    turnId: event.turnId,
+                    ...event.retry,
+                });
+                return;
             case 'progress':
                 // 即时事实只广播、不落库：刷新后它本来也会被新的 tick 重新刷回来（turn 还在跑），
                 // 而"卡过"这件事的持久说法在 notice 条目里（end-reason.ts 的 progressNotice）。
@@ -1813,6 +1876,7 @@ export class RoomActor {
                     ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
+                    ...(result.retries === undefined ? {} : { retries: result.retries }),
                 });
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
@@ -1832,6 +1896,7 @@ export class RoomActor {
                     ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),
+                    ...(result.retries === undefined ? {} : { retries: result.retries }),
                     reason: result.endReason,
                 });
                 // 快照落了才算收尾：销掉「开了没收尾」的标记再发结论

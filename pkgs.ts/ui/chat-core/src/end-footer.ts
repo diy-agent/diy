@@ -130,6 +130,8 @@ export function settleFactsOf(
               /** 计价快照：有它就能区分「未定价」与「这轮没记」 */
               pricing?: { readonly rates?: unknown };
               toolCalls?: number;
+              /** 本轮重试记录（缺省 = 没重试过；`used > 0` 才写进事实片段） */
+              retries?: { readonly used: number };
               reason?: TurnEndReason;
           }
         | undefined,
@@ -151,6 +153,10 @@ export function settleFactsOf(
     if (steps !== undefined && steps > 0) facts.push(`${steps} 步`);
     const calls = turn.toolCalls ?? turn.reason?.toolCalls;
     if (calls !== undefined && calls > 0) facts.push(`${calls} 次工具`);
+    // 重试次数放在最后：它是「为什么这轮这么久」的解释，不是这一轮干了什么。
+    // 只在真重试过时出现 —— 写「重试 0 次」等于给每轮加一行噪音。
+    const retries = turn.retries?.used ?? 0;
+    if (retries > 0) facts.push(`重试 ${String(retries)} 次`);
     return facts;
 }
 

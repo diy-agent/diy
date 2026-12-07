@@ -440,6 +440,21 @@ export class RpcChatClient implements ChatClient {
             this.call('models.removeAccount', input),
         saveDefaultModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>
             this.call('models.saveDefaultModel', { modelKey }),
+        saveVisionModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>
+            this.call('models.saveVisionModel', { modelKey }),
+    };
+
+    /**
+     * **dev 专用**：模型请求的故障注入（生产实例上没绑 ⇒ 调用会回 `Unknown method`）。
+     *
+     * 界面只在 `import.meta.env.DEV` 下渲染那块面板 —— 两头是同一件事的两个面：
+     * 生产实例不该有任何「造故障」的入口，用户也不该在发布版里看见它。
+     */
+    readonly dev = {
+        state: (): Promise<unknown> => this.call('dev.state', {}),
+        apply: (input: { faults: string[] }): Promise<unknown> => this.call('dev.apply', input),
+        off: (): Promise<unknown> => this.call('dev.off', {}),
+        presets: (): Promise<unknown> => this.call('dev.presets', {}),
     };
 
     /**
@@ -518,6 +533,8 @@ export class RpcChatClient implements ChatClient {
         setGear: (runId: string, gear: 'auto' | 'manual'): Promise<unknown> =>
             this.call('flow.setGear', { runId, gear }),
         setDoc: (runId: string, doc: string): Promise<unknown> => this.call('flow.setDoc', { runId, doc }),
+        /** 改这次运行的短标题（侧栏那一行 / 面包屑读它） */
+        rename: (runId: string, title: string): Promise<unknown> => this.call('flow.rename', { runId, title }),
         toggleAcceptance: (runId: string, itemId: string, field: 'botDone' | 'humanDone'): Promise<unknown> =>
             this.call('flow.toggleAcceptance', { runId, itemId, field }),
         addAcceptance: (runId: string, text: string): Promise<unknown> =>

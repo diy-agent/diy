@@ -42,7 +42,7 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
-import type { ErrorFacts } from '@diy-agent/chat-core';
+import { canManualRetry, type ErrorFacts } from '@diy-agent/chat-core';
 
 import {
     Bubble,
@@ -111,6 +111,7 @@ import {
     useProviders,
     useQueuedOf,
     useRooms,
+    useVisionModelKey,
     useStore,
 } from '../../store';
 import { addressOf } from '../../address';
@@ -296,7 +297,7 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     const target = toolTargetOf(tool);
     const status = TOOL_STATUS[tool.state];
     const failed = status === 'error';
-    // 工具产出的图（view_image 看过的）：像人贴的图那样画出来，让人看得见 bot 看的是什么。
+    // 工具产出的图（read_image 看过的）：像人贴的图那样画出来，让人看得见 bot 看的是什么。
     // 有图时默认展开，否则藏在折叠里跟没显示一样。
     const refs = tool.attachments;
     const hasAttachments = refs !== undefined && refs.length > 0;
@@ -425,8 +426,9 @@ function RunsView({
                             key={`e${index}`}
                             text={block.message}
                             facts={block.facts}
-                            // 只有「值得重试」的失败给按钮（401 / 上下文超限重试也是同样的错）
-                            {...(block.facts?.retryable === true && retryText !== undefined
+                            // 「重试」按钮只看**有没有可重发的人话**，不看 `retryable`
+                            // （判据在 `canManualRetry`，含「为什么 400/401 也给按钮」的完整理由）
+                            {...(canManualRetry(retryText) && retryText !== undefined
                                 ? { retry: { roomId, text: retryText } }
                                 : {})}
                         />
@@ -980,6 +982,7 @@ function Composer({
     // 贴了图、但当前模型不收图 —— 发之前就说清楚，别等上游 400（服务端也会兜一层）
     const rooms = useRooms();
     const providers = useProviders();
+    const visionModelKey = useVisionModelKey();
     // 模型键在**角色**上（房间级 modelKey 已于 2026-11-27 退役）：
     // 取这个房间主成员对应的机器人配置，没有就空串（= 跟随默认模型）
     const botProfiles = useBotProfiles();
@@ -988,7 +991,10 @@ function Composer({
         // 成员可能是实例 id（`bot-<领域>`）：优先用它带的 profileId，老库没有就退回 botId
         botProfiles.find((profile) => profile.id === (room?.members[0]?.profileId ?? room?.members[0]?.botId))
             ?.modelKey ?? '';
-    const noVision = attachments.items.length > 0 && !acceptsImages(providers, modelKeyOfRoom);
+    // read_image 优先用全局 visionModel；没配置才看当前模型。当前模型只收文字
+    // 不再等于「图不可读」—— 只要 visionModel 是 image-capable 就仍然能读。
+    const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfRoom;
+    const noVision = attachments.items.length > 0 && !acceptsImages(providers, visionKey);
 
     /**
      * @ 补全的规则全在 chat-core（`mentionQuery` / `filterMentionCandidates` / `completeMention` /
@@ -1167,7 +1173,7 @@ function Composer({
             <AttachmentsRow items={attachments.items} onRemove={attachments.remove} busy={attachments.busy} />
             {noVision && (
                 <div className="pb-1 text-xs text-destructive">
-                    当前模型不收图：这张图不会送进模型（想让它看，到底栏切一个带 🖼 的模型）
+                    没有可用视觉模型：这张图不会被读取（设置 visionModel，或切到带 🖼 的模型）
                 </div>
             )}
             {attachments.error !== undefined && (

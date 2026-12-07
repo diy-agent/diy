@@ -28,9 +28,9 @@ import { postRoomTool, type RoomPoster } from './post-room';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
 import { unitTools, type UnitHost } from './units';
-import { viewImageTool, type AdoptImage } from './view-image';
+import { readImageTool, type ReadImageOptions } from './read-image';
 
-export type { AdoptImage } from './view-image';
+export type { AdoptImage, ReadImageOptions } from './read-image';
 export type { RoomsHost, RoomPoster, RoomBrief } from './post-room';
 export type { UnitHost } from './units';
 export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
@@ -90,10 +90,12 @@ export interface RoomToolsOptions {
      */
     code?: RunCodeHost;
     /**
-     * `view_image` 看过的图拷进 blobs 的入口（不传 = 图只给模型看，人看不到）。
-     * 由 room 用 `<home>/blobs` 的约定注入。
+     * `read_image` 的配置；不传 = 不注册这个工具（没有可用视觉模型）。
+     *
+     * 模型选择在 room 里完成：全局 `visionModel` 优先，否则当前 image-capable 模型；
+     * 两者都没有就不给工具，而不是给一个调用必错的工具。
      */
-    adoptImage?: AdoptImage;
+    readImage?: ReadImageOptions;
     /**
      * 跨房间发消息（`post_room`）；不传 = 没这个工具。
      *
@@ -185,8 +187,9 @@ export function buildRoomTools(options: RoomToolsOptions): ToolSet {
     if (options.artifacts !== undefined) extra['work_artifact'] = workArtifactTool(options.artifacts);
     if (options.startWorkflow !== undefined) extra['start_workflow'] = startWorkflowTool(options.startWorkflow);
     if (options.code !== undefined) extra['run_code'] = runCodeTool(options.code);
-    // 「自己截图自己看」：不给它这个入口，它会去 bash+curl 拼 raw API（实测过）
-    extra['view_image'] = viewImageTool(options.adoptImage);
+    // 「自己截图自己看」：不给它这个入口，它会去 bash+curl 拼 raw API（实测过）。
+    // 没有可用视觉模型时**不注册**；用户附件在主消息里只有描述 + path。
+    if (options.readImage !== undefined) extra['read_image'] = readImageTool(options.readImage);
 
     const tools = buildTools({ cwd, extraTools: extra });
     // 投递层的唯一接线点：每个工具都挂同一个截断器（未超限时逐字符原样，不碰缓存）

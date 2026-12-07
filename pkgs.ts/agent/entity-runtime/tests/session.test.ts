@@ -237,6 +237,45 @@ describe('BotSession', () => {
         expect(h.runs).toEqual(['turn-1', 'turn-2']);
     });
 
+    it('vision 子请求的 usage 计入 turn.end（即使主 run 没有 usage）', async () => {
+        const h = makeSession({ hangOnAbort: true });
+        const running = h.session.post({ messageId: 'm1', text: '看下图' });
+        await sleep(5);
+        h.session.recordVisionUsage({ inputTokens: 100, outputTokens: 20 }, 'vision/model');
+        h.session.cancel();
+        await running;
+
+        const end = h.events.find((event) => event.type === 'turn.end');
+        expect(end?.type).toBe('turn.end');
+        if (end?.type !== 'turn.end') return;
+        expect(end.result.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+    });
+
+    it('vision 子请求的请求摘要写进 requests 日志', async () => {
+        const requests: Array<{ turn: number; modelKey?: string }> = [];
+        const journal = {
+            load: () => undefined,
+            begin: () => {},
+            append: () => {},
+            toolStart: () => {},
+            step: () => {},
+            request: (record: { turn: number; modelKey?: string }) => requests.push(record),
+            commit: () => {},
+            recordCompact: () => {},
+        } as unknown as Parameters<typeof makeSession>[0]['journal'];
+        const h = makeSession({ hangOnAbort: true, journal });
+        const running = h.session.post({ messageId: 'm1', text: '看下图' });
+        await sleep(5);
+        h.session.recordVisionRequest({
+            at: Date.now(),
+            messages: [{ role: 'user', content: 'vision body' }],
+        });
+        h.session.cancel();
+        await running;
+
+        expect(requests.some((record) => record.turn === 1)).toBe(true);
+    });
+
     it('cancel：中止在跑的 turn，并丢弃排队', async () => {
         const h = makeSession({ hangOnAbort: true });
         const running = h.session.post({ messageId: 'm1', text: '会被取消' });
@@ -507,6 +546,23 @@ describe('BotSession', () => {
         expect(event?.dropped ?? 0).toBeGreaterThan(0);
         expect(h.session.stats().collapsed).toBe(event?.dropped);
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
+    });
+
+    it('手动 forceCompact：历史很小、压完没有净收益 ⇒ 不压（不丢附件/上下文）', async () => {
+        const seed = () => ({
+            entries: [
+                { message: { role: 'user' as const, content: '很短的一句需求' }, origin: 'public' as const, turn: 1 },
+                {
+                    message: { role: 'assistant' as const, content: '很短的一句回复' },
+                    origin: 'self' as const,
+                    turn: 1,
+                },
+            ],
+        });
+        const h = makeSession({ seed });
+        const event = await h.session.forceCompact({ keepTurns: 0 });
+        expect(event).toBeNull();
+        expect(h.session.stats().entries).toBe(2);
     });
 
     it('手动压缩只留账本事件（compact），不再广播进度（状态机已拆）', async () => {

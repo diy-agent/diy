@@ -8,7 +8,13 @@ import { describe, expect, it } from 'vitest';
 import { wrapFetchWithTiming, type LlmTiming } from '../src/llm-timing';
 
 /** 假 fetch：`headersDelayMs` 之后给头，然后按 `chunks` 逐块吐 */
-function fakeFetch(options: { headersDelayMs?: number; chunks?: string[]; fail?: NodeJS.ErrnoException }): typeof globalThis.fetch {
+function fakeFetch(options: {
+    headersDelayMs?: number;
+    chunks?: string[];
+    fail?: NodeJS.ErrnoException;
+    /** 上游直接回一个错误状态（带一小段错误体，与真实的 400 一致） */
+    status?: number;
+}): typeof globalThis.fetch {
     return (async () => {
         if (options.fail !== undefined) throw options.fail;
         if (options.headersDelayMs !== undefined) await new Promise((done) => setTimeout(done, options.headersDelayMs));
@@ -20,7 +26,10 @@ function fakeFetch(options: { headersDelayMs?: number; chunks?: string[]; fail?:
                 controller.close();
             },
         });
-        return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+        return new Response(body, {
+            status: options.status ?? 200,
+            headers: { 'content-type': 'text/event-stream' },
+        });
     }) as unknown as typeof globalThis.fetch;
 }
 
@@ -74,5 +83,35 @@ describe('四个时刻', () => {
         });
         const res = await wrapped('https://gw.example.com/v1/chat/completions');
         await expect(drain(res)).resolves.toBeUndefined();
+    });
+
+    it('上游 4xx ⇒ 记 outcome=error 而不是 ok（否则失败率统计漏掉它们）', async () => {
+        // 2026-12-06 实测：一天 7 次 400 “request body did not arrive in time” 全被记成 ok ——
+        // 因为旧实现只看「流读完没有」。观测本身不准，后面所有「卡不卡」的结论就都不作数。
+        const seen: LlmTiming[] = [];
+        const wrapped = wrapFetchWithTiming(
+            fakeFetch({ status: 400, chunks: ['{"error":{"message":"did not arrive in time"}}'] }),
+            (timing) => seen.push(timing),
+        );
+        const res = await wrapped('https://gw.example.com/v1/chat/completions');
+        await drain(res);
+        expect(seen[0]!.status).toBe(400);
+        expect(seen[0]!.outcome).toBe('error');
+        expect(seen[0]!.code).toBe('HTTP_400');
+        // 错误体要留住（回放「上游到底说了什么」只能靠它）
+        expect(seen[0]!.head).toContain('did not arrive in time');
+    });
+
+    it('5xx 同样是 error；200 不受影响', async () => {
+        for (const status of [500, 503]) {
+            const seen: LlmTiming[] = [];
+            const wrapped = wrapFetchWithTiming(fakeFetch({ status, chunks: ['boom'] }), (t) => seen.push(t));
+            await drain(await wrapped('https://gw.example.com/v1/chat/completions'));
+            expect(seen[0]!.outcome, `status ${String(status)} 必须记 error`).toBe('error');
+        }
+        const ok: LlmTiming[] = [];
+        await drain(await wrapFetchWithTiming(fakeFetch({}), (t) => ok.push(t))('https://gw.example.com/v1/chat/completions'));
+        expect(ok[0]!.outcome).toBe('ok');
+        expect(ok[0]!.code).toBeUndefined();
     });
 });

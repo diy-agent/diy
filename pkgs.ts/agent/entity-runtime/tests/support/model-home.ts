@@ -23,9 +23,9 @@ customProviders:
         name: main
         data:
           value: sk-other-5678
-  # 认领了 provider 私有约定的端点（host 是 opencode.ai ⇒ strategies 会补 retention / 会话头）。
-  # 单测不出网：测试自己替换 globalThis.fetch，这里只需要一个「真会被认领」的 host。
-  gateway:
+  # opencode-go：provider strategy 只补 session header（不再有 prompt_cache_retention）。
+  # 单测不出网：测试自己替换 globalThis.fetch，这里只需要一个「真会被认领」的 provider id。
+  opencode-go:
     accounts:
       - type: apiKey
         name: main
@@ -55,8 +55,8 @@ other:
       limit:
         context: 8000
         output: 512
-gateway:
-  id: gateway
+opencode-go:
+  id: opencode-go
   npm: '@ai-sdk/openai-compatible'
   api: https://opencode.ai/zen/v1
   models:

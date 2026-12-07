@@ -29,6 +29,7 @@ import {
     UnitNeedDetail,
     useAddress,
     useSelectedRoom,
+    ChaosPanel,
     type Room,
 } from '@diy-agent/entity-chat';
 
@@ -37,7 +38,7 @@ import { ConversationAreaBar } from './ConversationAreaBar';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
 import { BotProfilesView } from './BotProfilesView';
-import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf } from './settings';
+import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
@@ -79,7 +80,7 @@ const taskPage = definePage({
     // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
     sides: [
         area('detail', { slot: 'left', title: '任务详情', size: 320, min: 240 }),
-        // 右侧 viewset：工作流 / 资产 两个 view 住同一区（界面自己长成 tab）
+        // 右侧 viewset：只放资产（工作流列表 2026-12-06 挪回左栏，见 `task-workflows` 的注释）
         area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
@@ -91,13 +92,15 @@ export const projectPage = definePage({
     center: conversation(),
     sides: [
         area('detail', { slot: 'left', title: '项目信息', size: 320, min: 240 }),
-        // 右侧 viewset：项目也能起工作流（2026-12-05），列表要有个落点。
-        //
-        // 区域 id 与任务页统一叫 `assets`：标题栏那排区域开关是**跳页不跳按钮**的
-        // 固定清单（`App.tsx` 的 `AREA_SLOTS`），按 id 找区域。叫 `workflows` 的话
-        // 那颗按钮会显示「「资产」不属于这一页」—— 点了没反应，右侧永远打不开
-        // （2026-12-05 真机实测踩到）。名字跟 id 走，标题才是给人看的。
-        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
+        /*
+         * 项目页**没有** `assets` 区（2026-12-06）。
+         *
+         * 它原先存在的唯一理由就是装工作流列表（2026-12-05 项目也能起 run，「没有落点」）；
+         * 那个 view 现在住左栏（`task-workflows` 在两个页里都是 `detail`），右侧就空了 ——
+         * 一块**没有任何 view 的区域**会渲染成永远的空白列，还会白占宽度。
+         * 项目页将来真有「产出」类的东西，再把这块加回来（`AREA_SLOTS` 里那颗开关本来
+         * 就允许给「这一页没有」留灰按钮）。
+         */
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -260,18 +263,22 @@ function SettingsBody() {
     return (
         <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
             <div className="flex items-center gap-1 border-b border-border px-3 py-1.5 text-xs">
-                {Object.values(SETTINGS_SECTIONS).map((item) => (
-                    <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => navigate(addressOf(SETTINGS_PAGE, item.id))}
-                        className={`rounded-md px-2 py-1 ${
-                            section === item.id ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
-                        }`}
-                    >
-                        {item.label}
-                    </button>
-                ))}
+                {/* 只列这一构建里真有内容的段（生产包没有 `dev`，见 visibleSettingsSections） */}
+                {visibleSettingsSections().map((id) => {
+                    const item = SETTINGS_SECTIONS[id];
+                    return (
+                        <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => navigate(addressOf(SETTINGS_PAGE, item.id))}
+                            className={`rounded-md px-2 py-1 ${
+                                section === item.id ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
+                            }`}
+                        >
+                            {item.label}
+                        </button>
+                    );
+                })}
             </div>
             <div className="min-h-0 flex-1">
                 {section === 'bots' ? (
@@ -279,6 +286,10 @@ function SettingsBody() {
                     // 时组件类型不变、state 会留下 —— 不加 key 就会「进了 project 还选着 task 的机器人」。
                     // 同一地址（用户自己在左栏点选）不重挂载，选中不被地址抢回去。
                     <BotProfilesView key={address.id} initialType={botTypeOf(address.id)} />
+                ) : section === 'dev' ? (
+                    // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
+                    // 只在 dev 构建可达（tab 栏由 visibleSettingsSections 过滤；生产实例连 RPC 都没绑）
+                    <ChaosPanel />
                 ) : (
                     <ModelConfigView />
                 )}
@@ -563,8 +574,7 @@ export const wbViews = [
         placement: { workflow: { area: 'workflow' } },
         render: () => <FlowPage />,
     }),
-    // 任务左栏的「工作流」：这个任务跑过的 run 卡片，点一张跳到 /workflow/<id>
-    // （2026-12-03 用户：「给任务的左栏加一个 viewtab，工作流」）
+    // 任务左栏的「工作流」：这个任务跑过的 run 卡片（点一张 → 宿主的子 URL + 中间对话 tab）
     // 任务左栏的「Bot」：这个任务相关的 bot（助手 + 工作流步骤 bot）与它们的模型
     // （2026-12-04 用户：bot 列表是新东西，列到左栏；组件复用会话面的头像与模型 chip）
     defineView({
@@ -576,19 +586,18 @@ export const wbViews = [
     // 工作流列表：任务与项目**共用同一个组件** —— 两边回答的是同一个问题
     //（「这个容器跑过哪些 run、各自到哪了」），差别只在传下去的容器 id。
     //
-    // 位置（2026-12-05 用户裁，从左侧改成右侧）：放**右侧 viewset**（`slot: 'right'`），
-    // 不跟「目标 / 详情」挤在左栏。左栏回答的是「这个容器是什么」，
-    // 右侧回答的是「它跑出过什么」—— 工作流属于后者。
-    // 项目页以前完全没有这个入口，项目发起的 run 除了一条 `/workflow/<id>` 地址
-    // 就再也找不回来（用户原话：「没有落点」）。
+    // 位置（2026-12-06 用户第五条）：**左栏**（与「目标 / 详情 / Bot」同居）。
+    // 12-05 曾把它挪到右侧（理由「左栏答容器是什么、右侧答它跑出过什么」），12-06 改回左栏。
+    //
+    // 2026-12-07 用户又裁了落点：点 run 进**独立的 `/workflow/<runId>` 页**，不包含在任务页里。
+    // 列表仍留在左栏 —— 它只是索引，不是对话；任务页不再开工作流 tab。
+    // 项目页以前完全没有这个入口，项目发起的 run 除了一条地址就再也找不回来（用户：「没有落点」）。
     defineView({
         id: 'task-workflows',
         title: '工作流',
-        // 两侧都是 `assets`：任务页那里是「工作流 + 资产」同居，项目页只有「工作流」。
-        // 区域 id 必须一致 —— 标题栏的区域开关按 id 找（见 `App.tsx` 的 `AREA_SLOTS`）。
         placement: {
-            task: { area: 'assets' },
-            project: { area: 'assets' },
+            task: { area: 'detail' },
+            project: { area: 'detail' },
         },
         render: () => <TaskWorkflowsView />,
     }),

@@ -151,16 +151,14 @@ describe('首包停摆自愈', () => {
         expect(h.items.some((item) => noticeKind(item) === 'stalled')).toBe(true);
     });
 
-    it('首包一直超时 ⇒ 只重试两次就停手（总长 = 300s × 3 封顶）', async () => {
-        const h = makeSession([
-            { phase: 'first', waitedMs: 300_000 },
-            { phase: 'first', waitedMs: 300_000 },
-            { phase: 'first', waitedMs: 300_000 },
-        ]);
+    it('首包一直超时 ⇒ 用满重试预算就停手（5 次，2026-12-06 统一预算）', async () => {
+        // 每跑一次都停摆：1 次首跑 + 5 次重试 = 6 次，然后就停手
+        const h = makeSession(
+            Array.from({ length: 6 }, () => ({ phase: 'first' as const, waitedMs: 300_000 })),
+        );
         await h.session.post({ messageId: 'm1', text: '继续干活' });
 
-        // 1 次 + 2 次重试 = 3 次，然后就停手
-        expect(h.runs).toHaveLength(3);
+        expect(h.runs).toHaveLength(6);
         // 两次重试只留档（journal 的 step），不落房间条目；最后一次落成 `stalled` 的结论
         expect(h.items.filter((item) => noticeKind(item) === 'stall-retry')).toHaveLength(0);
         const stalled = h.items.filter((item) => noticeKind(item) === 'stalled');
@@ -204,11 +202,12 @@ describe('传输失败自愈（EPIPE / ECONNRESET）', () => {
         expect(h.items.some((item) => item.type === 'error')).toBe(true);
     });
 
-    it('一直送达不了 ⇒ 重试两次就停手，最后只报一条结论', async () => {
-        const h = makeSession([{ transport: true }, { transport: true }, { transport: true }]);
+    it('一直送达不了 ⇒ 用满重试预算就停手，最后只报一条结论', async () => {
+        const h = makeSession(Array.from({ length: 6 }, () => ({ transport: true }) as const).map((b) => ({ ...b })));
         await h.session.post({ messageId: 'm1', text: '继续干活' });
 
-        expect(h.runs).toHaveLength(3);
+        // 1 次首跑 + 5 次重试（与 stall 共用同一套预算，见 retry-policy.ts）
+        expect(h.runs).toHaveLength(6);
         // 两次重试只留档（journal step）；房间里只出现最后那条失败结论
         expect(h.items.filter((item) => noticeKind(item) === 'retry')).toHaveLength(0);
         // 最后一次失败如实报出来（带改过的中文话术，不再直接刷英文原句）

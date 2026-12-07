@@ -287,6 +287,28 @@ export function saveDefaultModel(home: string, modelKey: string | null): void {
     writeDoc(path, doc);
 }
 
+/** 读 `model.yaml` 顶层的视觉模型（`account@provider/model`）；没设 = null */
+export function readVisionModel(home: string): string | null {
+    const value = readDoc(join(home, 'model.yaml'))['visionModel'];
+    return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/** 写 / 清空视觉模型（null 或空串 = 删除该字段） */
+export function saveVisionModel(home: string, modelKey: string | null): void {
+    const path = join(home, 'model.yaml');
+    const doc = readDoc(path);
+    if (modelKey === null || modelKey.trim() === '') {
+        delete doc['visionModel'];
+    } else {
+        const key = modelKey.trim();
+        if (!key.includes('/')) {
+            throw new CatalogError('catalog/invalid-options', `视觉模型必须写成 account@provider/model：${key}`, key);
+        }
+        doc['visionModel'] = key;
+    }
+    writeDoc(path, doc);
+}
+
 // ── 内部 ─────────────────────────────────────────
 
 function requireProviderId(providerId: string): string {

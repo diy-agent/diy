@@ -118,6 +118,42 @@ function chunksOfSystem(system: string): { label: string; bytes: number; hash: s
     }));
 }
 
+/**
+ * 摘要用的脱敏副本：`file` part 的 `data` 可能是几 MB 的 base64 / Uint8Array，
+ * 对摘要没有价值，却会让 JSON.stringify / hash 在热路径上把图片再复制一遍。
+ * 只留长度标记，形状与 role/parts 不变。
+ */
+function digestable(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(digestable);
+    if (value === null || typeof value !== 'object') return value;
+    const record = value as Record<string, unknown>;
+    if (record['type'] === 'file' && 'data' in record) {
+        const data = record['data'];
+        const size =
+            data instanceof Uint8Array
+                ? data.byteLength
+                : typeof data === 'string'
+                  ? Buffer.byteLength(data, 'utf8')
+                  : undefined;
+        return { ...record, data: `[binary ${size === undefined ? '?' : String(size)} bytes omitted]` };
+    }
+    // OpenAI-compatible 会先把 file 转成 image_url data URL；这层也要脱敏。
+    if (record['type'] === 'image_url' && 'image_url' in record) {
+        return { ...record, image_url: '[data-url omitted]' };
+    }
+    if (typeof record['image_url'] === 'string' && record['image_url'].startsWith('data:')) {
+        return { ...record, image_url: '[data-url omitted]' };
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(record)) {
+        out[key] =
+            key === 'url' && typeof item === 'string' && item.startsWith('data:')
+                ? '[data-url omitted]'
+                : digestable(item);
+    }
+    return out;
+}
+
 export interface RequestDigestInput {
     readonly system?: string | undefined;
     readonly messages: readonly unknown[];
@@ -164,7 +200,8 @@ export function digestRequest(input: RequestDigestInput): RequestRecord {
         segments.push({ kind: 'tools', bytes, hash: hash(text), tools: list });
     }
 
-    const digests: RequestMessageDigest[] = input.messages.map((message) => {
+    const messages = input.messages.map(digestable);
+    const digests: RequestMessageDigest[] = messages.map((message) => {
         const m = message as { role?: string; content?: unknown } | null;
         const content = m?.content;
         const { bytes, text } = bytesOf(content ?? message);
@@ -177,7 +214,7 @@ export function digestRequest(input: RequestDigestInput): RequestRecord {
             ...(parts === undefined ? {} : { parts }),
         };
     });
-    const messagesText = JSON.stringify(input.messages) ?? '';
+    const messagesText = JSON.stringify(messages) ?? '';
     segments.push({
         kind: 'messages',
         bytes: Buffer.byteLength(messagesText, 'utf8'),

@@ -10,9 +10,11 @@ import {
     loadCatalog,
     readAccountValue,
     readDefaultModel,
+    readVisionModel,
     removeProvider,
     saveAccount,
     saveDefaultModel,
+    saveVisionModel,
     saveProvider,
 } from '../src/index.js';
 
@@ -176,6 +178,17 @@ describe('默认模型 / 原子写', () => {
         saveDefaultModel(home, null);
         expect(readDefaultModel(home)).toBeNull();
         expect(() => saveDefaultModel(home, 'no-slash')).toThrow(/provider\/model/);
+    });
+
+    it('读写全局 visionModel（与 defaultModel 分开）', () => {
+        const home = makeHome({ model: MODEL });
+        expect(readVisionModel(home)).toBeNull();
+        saveVisionModel(home, 'acme/vision-1');
+        expect(readVisionModel(home)).toBe('acme/vision-1');
+        expect(readDefaultModel(home)).toBeNull();
+        saveVisionModel(home, null);
+        expect(readVisionModel(home)).toBeNull();
+        expect(() => saveVisionModel(home, 'no-slash')).toThrow(/provider\/model/);
     });
 
     it('写入不留 tmp 残留；原有其它字段不丢', () => {

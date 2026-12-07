@@ -23,6 +23,16 @@ import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
 import { friendlyError } from './errors';
 import {
+    BASE_BACKOFF_MS,
+    MAX_RETRIES,
+    backoffMsOf,
+    canRetry,
+    retryCauseOf,
+    retryReasonText,
+    stallRetryCauseOf,
+    type RetryCause,
+} from './retry-policy';
+import {
     DEFAULT_BUDGET,
     deriveCompactPosition,
     estimateChars,
@@ -41,15 +51,33 @@ import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
-import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
+import {
+    contextWindowOf,
+    effectiveModelKeyOf,
+    maxOutputTokensOf,
+    modelRatesOf,
+    type RequestDigestSink,
+} from './providers';
+import { digestRequest } from './request-log';
 import { outputBudgetOf } from './output-budget';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
 import { toMessage, type RoomEntry } from './room-log';
-import { AttachmentBytesCache, messageWithAttachments, type AttachmentReader } from './session-images';
+import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import type { SessionJournal } from './session-journal';
-import type { AgentEvent, Author, Bot, DeliveryState, Item, MessageKind, ProgressStage, TurnEndReason } from './types';
+import type {
+    AgentEvent,
+    Author,
+    Bot,
+    DeliveryState,
+    Item,
+    MessageKind,
+    ProgressStage,
+    TurnEndReason,
+    TurnRetries,
+    TurnRetry,
+} from './types';
 
 export interface CompactOptions {
     /** 压缩保留最近几轮（0 = 压到头，与 diy1 的 keepRounds 同语义） */
@@ -108,6 +136,13 @@ export interface TurnResult extends Turn {
      * 用的哪个模型」—— 而用户质疑账目时问的正是这两件。价目可能后天被改，快照才能解释旧账。
      */
     pricing?: TurnPricing;
+    /**
+     * 这一轮的重试记录（缺省 = 一次也没重试）。
+     *
+     * 结算行说「重试 2 次」、失败卡把每次的因由摊开；落进 `turn_settlements.retries`，
+     * 刷新后还查得到（实时那份走 `retry` 事件，ephemeral）。
+     */
+    retries?: TurnRetries;
     /** 这一轮的开始时刻（= `turn.start` 广播的那个值，同一个来源） */
     startedAt?: number;
     /**
@@ -152,7 +187,14 @@ export type SessionEvent =
      */
     | { type: 'progress'; turnId: string; awaiting: string; idleMs: number; alive: boolean; stage: ProgressStage }
     /** 开始 / 结束一轮（房间据此维护"谁在说话"） */
-    | { type: 'busy'; busy: boolean };
+    | { type: 'busy'; busy: boolean }
+    /**
+     * 这一轮**正在重试**（ephemeral，实时）。
+     *
+     * 与 `progress` 同纪律：房间只负责补 botId 后广播，**不落库**。它是「没出错，我马上再来」
+     * 的宣告，不是一条历史 —— 成功之后什么痕迹都不该留（失败会落错误条目 + 结算行里的 retries）。
+     */
+    | { type: 'retry'; turnId: string; retry: TurnRetry };
 
 export interface SessionStats {
     entries: number;
@@ -206,6 +248,13 @@ export interface SessionDeps {
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /** 压缩策略；默认 simpleCompactor */
     compactor?: Compactor;
+    /**
+     * 包在最底层 fetch 外面的装饰器（缺省不装）。
+     *
+     * 只为 dev 的故障注入存在（见 `agent.ts` 的 `RunOptions.decorateFetch`）：
+     * 房间把它从宿主一路透传下来，产品路径永远是 undefined。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     budget?: CompactOptions;
     /**
      * 覆盖模型窗口（token）。缺省按 modelKey 去模型目录查；测试注入用 ——
@@ -230,11 +279,19 @@ export interface SessionDeps {
     /** 看门狗判定间隔（缺省 5000ms）；测试可调小 */
     progressTickMs?: number;
     /**
-     * 首包停摆重试的**首次**退避（缺省 1000ms，每次翻倍）；测试传 0 跳过等待。
+     * 重试的**首次**退避（缺省 `BASE_BACKOFF_MS` = 2s，每次翻倍，单次封顶 30s）；
+     * 测试传 0 跳过等待。
      *
-     * 生产别调大：这个等待只是「别在网关排队时连打」，真正的时间预算在上游那侧（firstMs）。
+     * 名字留着 `stallRetryBackoffMs`：它历史上只管首包停摆，现在三类重试共用一套退避
+     * （见 `retry-policy.ts`）—— 改名要动一堆测试，收益只是好听。
      */
     stallRetryBackoffMs?: number;
+    /**
+     * 一轮最多重试几次（缺省 `MAX_RETRIES` = 5）。测试用小数字验「用尽」那条路。
+     *
+     * 为什么不叫 `maxAttempts`：它**不含**第一次尝试 —— `5` 的意思就是用户说的「重试 5 次」。
+     */
+    maxRetries?: number;
     /**
      * 把附件 ref 读成字节（宿主注入：diy2 读 `<home>/blobs`，测试用内存表）。
      *
@@ -242,11 +299,14 @@ export interface SessionDeps {
      */
     readAttachment?: AttachmentReader;
     /**
-     * 这个模型收不收图（由房间按模型目录回答）。不传 = 当收（老行为 / 测试）。
+     * 当前模型是否**有可用视觉模型**（全局 visionModel，或当前模型 image-capable）。
      *
-     * 判据在 entity-runtime 的 `providers.acceptsImagesOf`：目录里没标能力位 ⇒ 当**不收**。
+     * 不传 = false：没有视觉能力时不诱导模型调用 read_image、也不声称看过图。
+     * 判据在 room：`effectiveVisionModelKeyOf(modelKey) !== undefined`。
      */
-    acceptsImages?: (modelKey: string) => boolean;
+    hasVision?: (modelKey: string) => boolean;
+    /** ref → 本地绝对路径（用户附件描述里给 read_image 用）；不传 = 只描述、不给路径 */
+    attachmentPath?: AttachmentPathOf;
     /**
      * 会话所在房间（工具输出外置按房间分目录）。不传 = 不外置，工具结果全留在条目里。
      * 与 `output` 成对出现：只给一个不起作用。
@@ -277,11 +337,6 @@ interface QueueItem {
 export class BotSession {
     private readonly queue: QueueItem[] = [];
     private readonly listeners = new Set<(event: SessionEvent) => void>();
-    /**
-     * 已读过的附件字节（按 sha256 缓存）：同一张图在会话生命周期里只读一次盘。
-     * 会话级而非轮级 —— 历史里的图每天都要重发，每轮重读盘是纯浪费。
-     */
-    private readonly imageCache = new AttachmentBytesCache();
     /** 自己的原生对话（本轮之前的全部内容） */
     private transcript: TranscriptEntry[];
     /** 已 ingest、还没并进 transcript 的公共条目（运行中到达的要排在本轮产出之后） */
@@ -312,6 +367,8 @@ export class BotSession {
     private lastUsage: TokenUsage | undefined;
     /** **本轮**实测用量（各步之和，计费口径）：结算行（tokens）只用它，与本轮生命周期同起同落 */
     private turnUsage: TokenUsage | undefined;
+    /** 本轮 vision 子请求（read_image）：不进上下文水位，但进结算/花费；模型可能不同于主模型 */
+    private visionCalls: Array<{ modelKey: string; usage: TokenUsage }> = [];
     /** 最近一次运行的轮次号（手动压缩时用它，不额外消耗轮次） */
     private turnNow = 0;
     /** 当前使用的模型：房间改模型时要能推下来（构造时的 deps.modelKey 只是初值） */
@@ -429,6 +486,74 @@ export class BotSession {
         return [...this.transcript, ...this.pending].map((entry) => entry.message);
     }
 
+    /**
+     * 记一次 vision 子请求的 usage（read_image 内部 generateText 回传）。
+     *
+     * 它**不进上下文水位**（图片不在主 transcript 里），但必须进本轮结算/花费：
+     * 否则界面上的 tokens / 金额只算主请求，读图那次调用完全不可见。
+     */
+    recordVisionUsage(usage: TokenUsage, modelKey: string = this.effectiveModelKey()): void {
+        this.visionCalls.push({ modelKey, usage });
+    }
+
+    /** 视觉子请求的请求摘要 → 会话 journal 的 requests（与主请求同一份日志） */
+    recordVisionRequest(body: Parameters<RequestDigestSink>[0], modelKey: string = this.effectiveModelKey()): void {
+        const active = this.activeTurn;
+        if (active === null) return;
+        const record = digestRequest({
+            at: body.at,
+            ...(body.system === undefined ? {} : { system: body.system }),
+            messages: body.messages,
+            ...(body.tools === undefined ? {} : { tools: body.tools }),
+            turnId: active.turnId,
+            botId: this.deps.bot.id,
+            modelKey,
+        });
+        try {
+            this.deps.journal?.request({
+                turn: this.turnNow,
+                turnId: active.turnId,
+                segments: record.segments,
+                bytes: record.bytes,
+                at: record.at,
+                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+            });
+        } catch {
+            // 请求摘要诊断不能影响读图本身
+        }
+    }
+
+    /** 主请求 + vision 子请求的总 usage；两边都没有 = undefined */
+    private totalTurnUsage(): TokenUsage | undefined {
+        let total = this.turnUsage;
+        for (const call of this.visionCalls) total = addTokenUsage(total, call.usage);
+        return total;
+    }
+
+    /** 主请求 + 各 vision 子请求分别按各自模型的价目结算；金额相加 */
+    private turnCosts(endedAt: number): { pricing?: TurnPricing; cost?: number } {
+        const main = this.turnCostOf(this.turnUsage, endedAt, this.effectiveModelKey());
+        const vision = this.visionCalls
+            .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey))
+            .filter((item): item is NonNullable<typeof item> => item !== undefined);
+        if (main === undefined && vision.length === 0) return {};
+        const pricing = main?.pricing ?? vision[0]?.pricing;
+        const costs = [main?.cost, ...vision.map((item) => item.cost)].filter(
+            (cost): cost is number => cost !== undefined,
+        );
+        return {
+            ...(pricing === undefined
+                ? {}
+                : {
+                      pricing: {
+                          ...pricing,
+                          ...(vision.length === 0 ? {} : { vision: vision.map((item) => item.pricing) }),
+                      },
+                  }),
+            ...(costs.length === 0 ? {} : { cost: costs.reduce((sum, cost) => sum + cost, 0) }),
+        };
+    }
+
     stats(): SessionStats {
         // 待并入的公共条目也算"当前上下文"，否则长时间没跑的 bot 看起来是空的
         const entries = [...this.transcript, ...this.pending];
@@ -505,14 +630,9 @@ export class BotSession {
                       outputTokens: summaryTokens,
                   });
         const uncachedCost =
-            rates === undefined
-                ? undefined
-                : costOf(rates, { inputTokens: promptTokens, outputTokens: summaryTokens });
+            rates === undefined ? undefined : costOf(rates, { inputTokens: promptTokens, outputTokens: summaryTokens });
         const nextTokens = retainedTokens + summaryTokens;
-        const nextCost =
-            rates === undefined
-                ? undefined
-                : costOf(rates, { inputTokens: nextTokens, outputTokens: 0 });
+        const nextCost = rates === undefined ? undefined : costOf(rates, { inputTokens: nextTokens, outputTokens: 0 });
         return {
             tokens,
             retainedTokens,
@@ -692,7 +812,10 @@ export class BotSession {
     private emitItem(item: Item): void {
         this.emit({
             type: 'item',
-            item: this.turnMeta === undefined || item.workflow !== undefined ? item : { ...item, workflow: this.turnMeta },
+            item:
+                this.turnMeta === undefined || item.workflow !== undefined
+                    ? item
+                    : { ...item, workflow: this.turnMeta },
         });
     }
 
@@ -762,9 +885,10 @@ export class BotSession {
     private turnCostOf(
         usage: TokenUsage | undefined,
         at: number,
+        modelKey: string,
     ): { pricing: TurnPricing; cost?: number } | undefined {
         if (usage === undefined) return undefined;
-        const rates = modelRatesOf(this.modelKey);
+        const rates = modelRatesOf(modelKey);
         if (rates === undefined) return undefined;
         const when = new Date(at);
         const multiplier = priceMultiplierOf({ providerId: rates.providerId, modelId: rates.modelId }, when);
@@ -783,7 +907,13 @@ export class BotSession {
             },
             ...(rates.cost === undefined
                 ? {}
-                : { cost: costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at: when }) }),
+                : {
+                      cost: costOf(rates.cost, usage, {
+                          providerId: rates.providerId,
+                          modelId: rates.modelId,
+                          at: when,
+                      }),
+                  }),
         };
     }
 
@@ -863,6 +993,7 @@ export class BotSession {
         const startedAt = Date.now();
         this.activeTurn = { turnId: turn.turnId, startedAt };
         this.turnUsage = undefined;
+        this.visionCalls = [];
         // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
         this.emit({ type: 'turn.start', turn, startedAt });
         // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。
@@ -947,7 +1078,7 @@ export class BotSession {
         // 无附件的条目原样返回（不建数组），常规路径不多付一分钱。
         // 本模型收不收图：不收就只留一句说明（塞 image part 会被上游 400）。
         // 每轮算一次（模型可能刚被换过），代价与 maxOutputTokensOf 同一量级。
-        const acceptsImages = this.deps.acceptsImages?.(this.modelKey) ?? true;
+        const hasVision = this.deps.hasVision?.(this.modelKey) ?? false;
         // 注意：投递状态的 `working` 由上面 `post()` 那一侧发（main 上已合并过去），这里不再重发一遍
 
         const produced: TranscriptEntry[] = [];
@@ -988,254 +1119,268 @@ export class BotSession {
         const maxOutputTokens = outputBudget.maxOutputTokens;
         const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         /**
-         * 超窗自愈：**只重试一次**。
+         * 重试预算与记录 —— **一套**，不分原因各算一份（2026-12-06 用户裁）。
          *
-         * 判据来自上游（`run.failed.overflow`，`agent.ts` 认的是 `context_length_exceeded` 一类
-         * 明确信号）：只有它才走这条路 —— 其它 400（reasoning_content 缺失、模型不在套餐里）
-         * 压一次是白花钱，还会把真错误盖掉。
+         * 以前是三个独立的 if：transport 2 次、stall 2 次、overflow 1 次，各带各的常量。
+         * 合并的理由见 `retry-policy.ts` 的文件头：人只需要记住一个数，界面也只有一种
+         * 「重试中」。判据（能不能重试）仍然只在 `retry-policy.ts` 里，这里只做计数与广播。
          *
-         * 为什么需要：压缩判据只看**轮首**（上面那次 `this.compact()`），而轮内 200 步每步全量
-         * 重发、单条工具输出 50KB，几十步就能把请求从 20 万堆到 100 万（2026-11-27 task-mwlxxv3u
-         * 实证）。这一轮已经跑了大半，直接整轮作废是最坏的结果 —— 压掉一段历史从头再发就好。
+         * `retryLog` 记每一次（落进 `turn.end` 的 `retries`）：结算行说「重试 2 次」、
+         * 失败卡把每次的原因列出来 —— 两处读的是同一份数据。
          */
-        let overflowRetried = false;
-        /**
-         * 首包停摆重试：**只重试「一个字节都还没来」的那种**（`phase === 'first'` 且本轮尚无产出）。
-         *
-         * 为什么它能重试而其它两种不能：首包超时意味着模型一个字都没发出去 ⇒ 重发不会让用户看到
-         * 两遍话、也不会把已发生的工具调用再跑一次。而 `stream`（已吐字）与 `tool`（工具在跑）超时
-         * 重试都会造成重复副作用，只能判死 —— 这也是 `idleMs` 要**紧**的原因（宁早勿晚）。
-         *
-         * 为什么需要：`firstMs` 量的是排队 + 冷启，而 opencode-go 实测 ttfb 能到 96.5s / 120.3s
-         * （2026-11-29，见 `stall-watchdog.ts` 顶部）—— 这种长尾当作「这一轮废了」是把钱和白聊的量
-         * 一起丢掉，重发一次就好了。dsh 也是这么干的（`llm-retry`：TIMEOUT 进可重试白名单，5 次退避）。
-         *
-         * 总长的界：`firstMs × (1 + MAX_STALL_RETRIES)` = 300s × 3 = 15 分钟封顶。
-         * **不另设一个「总时长」参数** —— 多一个数就多一处能配错，而这个界是结构性的。
-         */
-        const MAX_STALL_RETRIES = 2;
-        let stallRetries = 0;
-        /**
-         * 传输失败重试（`run.failed.transport`：`EPIPE` / `ECONNRESET` 一类，请求根本没送达）。
-         *
-         * 为什么自己重试而不用 SDK 的：ai-sdk 的 `maxRetries` 确实会重试这种错（`handleFetchError`
-         * 把网络错标了 `isRetryable: true`），但它的重试循环**没有任何回调**（
-         * `retryWithExponentialBackoff` 只有 maxRetries / shouldRetry / getDelayInMs），
-         * 过程完全不可见、后果还被包成 `RetryError`：界面看不到「重试中」，日志也数不出第几次。
-         * 可见的那两个钩子（`onLanguageModelCallStart/End`）每次尝试会再触发一次，能数，
-         * 但那就变成了「让它重试、我们在旁边数」—— 不如直接自己重。
-         * dsh 也是自己重（`llm-retry`：TRANSPORT / TIMEOUT 进白名单，5 次退避）。
-         *
-         * 安全边界：只有「本次尝试一个字都没发出去」才重试（`attemptEmitted` 守卫）——
-         * `EPIPE` 停在该阶段，但若它发生在多步轮次的第 N 步、前面已经吐过字，就不能重发。
-         */
-        const MAX_TRANSPORT_RETRIES = 2;
-        let transportRetries = 0;
+        const maxRetries = this.deps.maxRetries ?? MAX_RETRIES;
+        /** 已经重试过几次（**不含**第一次尝试） */
+        let retriesUsed = 0;
+        const retryLog: TurnRetry[] = [];
+        /** 上一次退避等了多少（测试里用 0 跳过真等；生产按 `MAX_BACKOFF_MS` 封顶） */
+        const backoffBaseMs = this.deps.stallRetryBackoffMs ?? BASE_BACKOFF_MS;
+        /** 本轮会不会再有下一次重试（收尾时写 `exhausted`：让界面知道要不要引导人点重试） */
+        let retryExhausted = false;
         /** 这次重试是为了什么（`overflow` 要压缩，其余只退避） */
-        let retryCause: 'overflow' | 'stall' | 'transport' | undefined;
+        let retryCause: RetryCause | undefined;
+        /**
+         * 记账 + 广播一次重试。
+         *
+         * 顺序刻意是「先广播再等」：界面上那句「第 2/5 次 · 4s 后」的倒计时从广播那一刻起跳，
+         * 人看到的等待与实际等待是同一段时间。反过来（等完再报）会让人先看到 4 秒空白。
+         */
+        const noteRetry = (decision: { cause: RetryCause; code: string }, delayMs: number, at: number): void => {
+            retriesUsed += 1;
+            const retry: TurnRetry = {
+                attempt: retriesUsed,
+                max: maxRetries,
+                code: decision.code,
+                reason: retryReasonText(decision.cause),
+                delayMs,
+                at,
+            };
+            retryLog.push(retry);
+            // 过程事实（ephemeral）：房间补 botId 后广播，不落库（见 SessionEvent 的 `retry`）
+            this.emit({ type: 'retry', turnId: turn.turnId, retry });
+        };
         try {
             const run = this.deps.run ?? runAgent;
             while (true) {
-            /** 本次尝试有没有往外交过东西（文本 / 推理 / 工具结果）：首包停摆重试的安全性就靠它 */
-            let attemptEmitted = false;
-            // 本次尝试的上下文：**从当前 transcript + 本轮已发生的产出重建**。
-            //
-            // 第一次尝试的文本 / 工具结果已经广播过、也落库了：重试不把它们撤回去，
-            // 而是让模型**接着看**（下一轮的 prompt 里它们就是已发生的事实）。
-            // 若清空重跑，时间线上会出现同一段话两遍、且白烧一遍推理。
-            const messages: ModelMessage[] = await Promise.all(
-                [...this.transcript, ...userEntries, ...produced].map((entry) =>
-                    messageWithAttachments(entry, this.deps.readAttachment, this.imageCache, { acceptsImages }),
-                ),
-            );
-            const steering = experimental_createSteering();
-            this.steering = steering;
-            // 只回退**结局**（失败事实 / 收尾原因）；产出、文本、步数、工具次数是**本轮已经发生的**，
-            // 累加才是真的（重试后 steps 会把两次加在一起，撞步数上限也会更早到顶 —— 那是对的）。
-            failed = false;
-            failureMessage = undefined;
-            errorReported = false;
-            finished = false;
-            finishReason = undefined;
-            let retry = false;
-            for await (const event of run({
-                bot: this.deps.bot,
-                modelKey: this.modelKey,
-                // 每步读一次：切模型后当前轮的下一次 LLM 请求就生效（不等下一轮）
-                getModelKey: () => this.modelKey,
-                messages,
-                turnId: turn.turnId,
-                // provider 的会话亲和键 = **bot**（不是轮次）：同一实体跨轮复用同一会话，
-                // 网关侧的提示词缓存才留得住。opencode 那些网关缺这个 id 直接 400。
-                sessionId: this.deps.bot.id,
-                signal: abort.signal,
-                steering,
-                maxOutputTokens,
-                maxSteps,
-                ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
-                ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
-                ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
-                ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
-                ...(windowTokens === undefined ? {} : { windowTokens }),
-                ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
-                // 每次请求的三段摘要（u142）→ 会话日志一行。
-                // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
-                // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。
-                ...(this.deps.journal === undefined
-                    ? {}
-                    : {
-                          onRequestDigest: (record) => {
-                              this.deps.journal?.request({
-                                  turn: turn.turn,
-                                  turnId: turn.turnId,
-                                  segments: record.segments,
-                                  bytes: record.bytes,
-                                  at: record.at,
-                                  ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
-                              });
-                          },
-                      }),
-                onToolStart: (call) =>
-                    this.deps.journal?.toolStart({
-                        turn: turn.turn,
-                        toolCallId: call.toolCallId,
-                        toolName: call.toolName,
-                        input: call.input,
-                    }),
-                onStepTranscript: (added) => {
-                    // transcript 会进快照落 db：媒体字节在模型那侧已经用过了，这里只留说明
-                    const entries: TranscriptEntry[] = added.map((message) => ({
-                        message: scrubMedia(message),
-                        origin: 'self',
-                        turn: turn.turn,
-                    }));
-                    produced.push(...entries);
-                    // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
-                    this.deps.journal?.append(entries);
-                },
-                onUsage: (usage) => {
-                    // 结算 / 计费口径：整轮各步之和
-                    this.turnUsage = usage;
-                },
-                onContextUsage: (usage) => {
-                    // 压缩水位口径：最后一步的上下文占用（不是整轮之和）
-                    this.lastUsage = usage;
-                },
-            })) {
-                // 超窗**不进 Projector**：这一轮马上要重跑，错误条目得扣住 ——
-                // 落了条目用户就会看到一条「超窗失败」，而它其实马上自愈了
-                if (event.type === 'run.failed' && event.overflow === true && !overflowRetried) {
-                    retry = true;
-                    retryCause = 'overflow';
-                    break;
-                }
-                // 停摆：**本次模型调用**一个字都没吐 ⇒ 退避后重发（工具时段除外：重跑工具会重复副作用）
+                /** 本次尝试有没有往外交过东西（文本 / 推理 / 工具结果）：首包停摆重试的安全性就靠它 */
+                let attemptEmitted = false;
+                // 本次尝试的上下文：**从当前 transcript + 本轮已发生的产出重建**。
                 //
-                // 判据从「整轮」改成「本次调用」（2026-11-30）：多步轮次的第 N 步同样要排队 / 冷启，
-                // 用整轮的 `attemptEmitted` 会把「第 1 步说过话」当成「第 2 步不能重试」，
-                // 于是任务类房间（几乎每步都调工具）一停摆就整轮作废 —— 这就是高频「失联」的由来。
-                if (
-                    event.type === 'run.failed' &&
-                    event.stall !== undefined &&
-                    event.stall.phase !== 'tool' &&
-                    event.stall.emittedInCall === false &&
-                    stallRetries < MAX_STALL_RETRIES
-                ) {
-                    stallRetries += 1;
-                    retry = true;
-                    retryCause = 'stall';
-                    break;
-                }
-                // 请求没送达（EPIPE 一类）：同一条安全边界 —— 本次尝试还没交过任何东西
-                if (
-                    event.type === 'run.failed' &&
-                    event.transport === true &&
-                    !attemptEmitted &&
-                    transportRetries < MAX_TRANSPORT_RETRIES
-                ) {
-                    transportRetries += 1;
-                    retry = true;
-                    retryCause = 'transport';
-                    break;
-                }
-                watch.apply(event);
-                if (event.type === 'run.failed') {
-                    failed = true;
-                    failureMessage = event.message;
-                    // agent 层看门狗杀的这一轮：把「在等谁 / 空了多久」拿过来（中止的事实只有它知道，
-                    // 见上面 `stallFact` 的注释）。有这个就是 `stalled`，不是一般失败。
-                    if (event.stall !== undefined) {
-                        stallFact = {
-                            awaiting: event.stall.phase === 'tool' ? 'tool' : 'model-stream',
-                            idleMs: event.stall.waitedMs,
-                        };
+                // 第一次尝试的文本 / 工具结果已经广播过、也落库了：重试不把它们撤回去，
+                // 而是让模型**接着看**（下一轮的 prompt 里它们就是已发生的事实）。
+                // 若清空重跑，时间线上会出现同一段话两遍、且白烧一遍推理。
+                const messages: ModelMessage[] = await Promise.all(
+                    [...this.transcript, ...userEntries, ...produced].map((entry) =>
+                        messageWithAttachments(entry, {
+                            hasVision,
+                            ...(this.deps.attachmentPath === undefined ? {} : { pathOf: this.deps.attachmentPath }),
+                        }),
+                    ),
+                );
+                const steering = experimental_createSteering();
+                this.steering = steering;
+                // 只回退**结局**（失败事实 / 收尾原因）；产出、文本、步数、工具次数是**本轮已经发生的**，
+                // 累加才是真的（重试后 steps 会把两次加在一起，撞步数上限也会更早到顶 —— 那是对的）。
+                failed = false;
+                failureMessage = undefined;
+                errorReported = false;
+                finished = false;
+                finishReason = undefined;
+                let retry = false;
+                for await (const event of run({
+                    bot: this.deps.bot,
+                    modelKey: this.modelKey,
+                    // 每步读一次：切模型后当前轮的下一次 LLM 请求就生效（不等下一轮）
+                    getModelKey: () => this.modelKey,
+                    messages,
+                    turnId: turn.turnId,
+                    // provider 的会话亲和键 = **bot**（不是轮次）：同一实体跨轮复用同一会话，
+                    // 网关侧的提示词缓存才留得住。opencode 那些网关缺这个 id 直接 400。
+                    sessionId: this.deps.bot.id,
+                    signal: abort.signal,
+                    steering,
+                    maxOutputTokens,
+                    maxSteps,
+                    ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
+                    ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
+                    ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
+                    ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
+                    ...(windowTokens === undefined ? {} : { windowTokens }),
+                    ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
+                    ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
+                    // 每次请求的三段摘要（u142）→ 会话日志一行。
+                    // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
+                    // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。
+                    ...(this.deps.journal === undefined
+                        ? {}
+                        : {
+                              onRequestDigest: (record) => {
+                                  this.deps.journal?.request({
+                                      turn: turn.turn,
+                                      turnId: turn.turnId,
+                                      segments: record.segments,
+                                      bytes: record.bytes,
+                                      at: record.at,
+                                      ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+                                  });
+                              },
+                          }),
+                    onToolStart: (call) =>
+                        this.deps.journal?.toolStart({
+                            turn: turn.turn,
+                            toolCallId: call.toolCallId,
+                            toolName: call.toolName,
+                            input: call.input,
+                        }),
+                    onStepTranscript: (added) => {
+                        // transcript 会进快照落 db：媒体字节在模型那侧已经用过了，这里只留说明
+                        const entries: TranscriptEntry[] = added.map((message) => ({
+                            message: scrubMedia(message),
+                            origin: 'self',
+                            turn: turn.turn,
+                        }));
+                        produced.push(...entries);
+                        // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
+                        this.deps.journal?.append(entries);
+                    },
+                    onUsage: (usage) => {
+                        // 结算 / 计费口径：整轮各步之和
+                        this.turnUsage = usage;
+                    },
+                    onContextUsage: (usage) => {
+                        // 压缩水位口径：最后一步的上下文占用（不是整轮之和）
+                        this.lastUsage = usage;
+                    },
+                })) {
+                    /**
+                     * 一次失败 → 要不要再来一次。**判据只有 `retry-policy.ts` 那一份**。
+                     *
+                     * 三件事按顺序判，任一成立就重试（预算与记录共用一套）：
+                     *   ① 停摆：本次模型调用一个字都没吐（`emittedInCall === false`）—— 重发安全；
+                     *   ② 失败事实可重试（网络 / 429 / 408 / 5xx）且本次尝试还没交过东西；
+                     *   ③ 上下文超窗：压一段历史再发（它本身就是「交过东西」的例外 —— 请求被拒了，
+                     *      没有产出，所以不看 `attemptEmitted`）。
+                     *
+                     * **不认识的一律不重试**（`facts.retryable === false`）：401/403、`app/unknown`、
+                     * 模型不在套餐里 —— 那些重试一百次也不会成功，只是白等 62 秒再报同一个错。
+                     */
+                    if (event.type === 'run.failed') {
+                        // 判据来源排优先级：停摆事实（它知道是哪个 await）→ 超窗标志（agent 层认出的
+                        // 明确信号）→ `facts` 那一份（网络 / 429 / 5xx）→ 老的 `transport` 布尔（兼容）。
+                        // 前三者都是 agent 层给的**事实**，这里不自己看错误文案。
+                        const decision =
+                            stallRetryCauseOf(event.stall) ??
+                            (event.overflow === true
+                                ? ({ cause: 'overflow', code: 'context/overflow' } as const)
+                                : undefined) ??
+                            retryCauseOf(event.facts) ??
+                            (event.transport === true && !attemptEmitted
+                                ? ({ cause: 'network', code: 'network/unknown' } as const)
+                                : undefined);
+                        // 安全性：只有「本次尝试一个字都没发出去」才重发（超窗除外 —— 请求被拒了，
+                        // 没有产出可重复）。已经吐过字还重发，时间线上会出现同一段话两遍。
+                        const safeToResend = decision === undefined || decision.cause === 'overflow' || !attemptEmitted;
+                        let canGo = decision !== undefined && safeToResend && canRetry(retriesUsed, maxRetries);
+                        if (canGo && decision?.cause === 'overflow') {
+                            /**
+                             * 超窗：**先压再决定**。压不动（上下文一点没变小）就不重试 ——
+                             * 再发还是同一个超窗，连发 5 次只会白烧 5 次摘要调用，而人看到的
+                             * 却是「它在努力」。这种情况走下面的正常失败路径（错误条目 + 结算）。
+                             *
+                             * 为什么判据看 token 而不是 `dropped`：折叠一条早期条目、再补一条压缩说明，
+                             * 条目数变了而 token 预估可能一点没降 —— 那正是「压了也没用」。
+                             */
+                            watch.enter('compact');
+                            let compressed: CompactEvent | null;
+                            try {
+                                compressed = await this.compact({ turn: turn.turn, turnId: turn.turnId, force: true });
+                            } finally {
+                                watch.settle('compact');
+                            }
+                            canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
+                        }
+                        if (canGo && decision !== undefined) {
+                            retryCause = decision.cause;
+                            // 超窗不等：压已经花掉时间了，等待对「请求太大」毫无帮助，只是白让人坐着
+                            const delayMs =
+                                decision.cause === 'overflow' ? 0 : backoffMsOf(retriesUsed + 1, backoffBaseMs);
+                            noteRetry(decision, delayMs, Date.now());
+                            // 失败原文仍由 Projector 落成条目，但**这一条**要扣住 ——
+                            // 一轮马上要重跑，人现在看到「本轮失败」是假的。
+                            retry = true;
+                            break;
+                        }
+                        // 到这里 = 不会再重试：预算用尽 / 这一类不可重试 / 压不动 / 安全边界不满足
+                        retryExhausted = true;
+                        retryCause = decision?.cause;
+                    }
+                    watch.apply(event);
+                    if (event.type === 'run.failed') {
+                        failed = true;
+                        failureMessage = event.message;
+                        // agent 层看门狗杀的这一轮：把「在等谁 / 空了多久」拿过来（中止的事实只有它知道，
+                        // 见上面 `stallFact` 的注释）。有这个就是 `stalled`，不是一般失败。
+                        if (event.stall !== undefined) {
+                            stallFact = {
+                                awaiting: event.stall.phase === 'tool' ? 'tool' : 'model-stream',
+                                idleMs: event.stall.waitedMs,
+                            };
+                        }
+                    }
+                    if (event.type === 'run.finished') {
+                        finished = true;
+                        finishReason = event.finishReason;
+                        steps = event.steps;
+                        // 事实上限以**运行时实际发出去的**为准（`run.finished` 带回来的那个）：
+                        // session 在开跑前算的是"打算发多少"，两者不一致时（换模型 / 网关改写）
+                        // 对账要信实际值，否则页脚会报一个没发生过的数字。
+                        if (typeof event.maxOutputTokens === 'number') reportedBudget = event.maxOutputTokens;
+                        if (typeof event.maxSteps === 'number') reportedStepCap = event.maxSteps;
+                    }
+                    if (event.type === 'tool.started') {
+                        toolCalls += 1;
+                        attemptEmitted = true;
+                    }
+                    if (event.type === 'text.delta') {
+                        text += event.delta;
+                        attemptEmitted = true;
+                    }
+                    // 推理也算「交过东西」：它已经流进 UI 了，重发会让同一段思考出现两遍
+                    if (event.type === 'reasoning.delta') attemptEmitted = true;
+                    for (const item of projector.apply(event)) {
+                        // 失败原文已经由 Projector 落成条目了（`run.failed` 那条）：
+                        // 记下来，免得下面 `endItems` 再补一条一模一样的错误
+                        if (item.type === 'error') errorReported = true;
+                        this.emitItem(item);
                     }
                 }
-                if (event.type === 'run.finished') {
-                    finished = true;
-                    finishReason = event.finishReason;
-                    steps = event.steps;
-                    // 事实上限以**运行时实际发出去的**为准（`run.finished` 带回来的那个）：
-                    // session 在开跑前算的是"打算发多少"，两者不一致时（换模型 / 网关改写）
-                    // 对账要信实际值，否则页脚会报一个没发生过的数字。
-                    if (typeof event.maxOutputTokens === 'number') reportedBudget = event.maxOutputTokens;
-                    if (typeof event.maxSteps === 'number') reportedStepCap = event.maxSteps;
+                if (!retry) break;
+                // 重试前的那段等待：**超窗不等**（压完立刻重发），其余按退避
+                // （等待时长已经在 `noteRetry` 里广播给界面了，这里只是真等）。
+                const retryAt = retryLog[retryLog.length - 1];
+                if (retryAt !== undefined && retryAt.delayMs > 0) {
+                    await sleepUnlessAborted(retryAt.delayMs, abort.signal);
                 }
-                if (event.type === 'tool.started') {
-                    toolCalls += 1;
-                    attemptEmitted = true;
-                }
-                if (event.type === 'text.delta') {
-                    text += event.delta;
-                    attemptEmitted = true;
-                }
-                // 推理也算「交过东西」：它已经流进 UI 了，重发会让同一段思考出现两遍
-                if (event.type === 'reasoning.delta') attemptEmitted = true;
-                for (const item of projector.apply(event)) {
-                    // 失败原文已经由 Projector 落成条目了（`run.failed` 那条）：
-                    // 记下来，免得下面 `endItems` 再补一条一模一样的错误
-                    if (item.type === 'error') errorReported = true;
-                    this.emitItem(item);
-                }
-            }
-            if (!retry) break;
-            if (retryCause === 'stall' || retryCause === 'transport') {
-                const transport = retryCause === 'transport';
-                // 首包停摆：**不压缩、不动上下文** —— 问题在上游没回，不是请求太大。
-                // `attemptEmitted` 为假才走到这里，所以时间线上不会出现同一段话两遍。
-                await sleepUnlessAborted(
-                    (this.deps.stallRetryBackoffMs ?? 1000) * 2 ** ((transport ? transportRetries : stallRetries) - 1),
-                    abort.signal,
-                );
                 // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
                 stallFact = undefined;
-                // 过程事件（`scope: trace`）：**只留档**。以前它落成一条房间 notice，
-                // 结果人得从一串「已重新发起（第 2/3 次）」里找真正的结论（2026-11-30 裁）。
+                // 超窗的压缩已经在判定那一刻做完了（见上面「先压再决定」）——
+                // 这里不再压一遍：那会把刚压好的上下文再压一次，白烧一次摘要调用。
+                // 过程事件（`scope: trace`）：**只留档、不上时间线**（2026-11-30 裁）。
+                // 人看的那份在 `retry` 事件里（轮次底行实时那一行），这里留档是给排障用的。
+                const last = retryLog[retryLog.length - 1];
                 this.deps.journal?.step({
                     turn: turn.turn,
                     turnId: turn.turnId,
-                    step: transport ? 'retry' : 'stall-retry',
-                    text: transport
-                        ? `请求没能送达（连接被对端关掉了）：已重新发起（第 ${String(transportRetries)}/${String(MAX_TRANSPORT_RETRIES)} 次）。`
-                        : `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
+                    step:
+                        retryCause === 'overflow'
+                            ? 'context-overflow'
+                            : retryCause === 'stall'
+                              ? 'stall-retry'
+                              : 'retry',
+                    text:
+                        last === undefined
+                            ? '重新发起这一轮'
+                            : `${last.reason}：已重新发起（第 ${String(last.attempt)}/${String(last.max)} 次）。`,
                 });
-                continue;
-            }
-            // 超窗：压掉一段历史再从头发一次（**只此一次**，压完还超就老实报错）
-            overflowRetried = true;
-            watch.enter('compact');
-            try {
-                await this.compact({ turn: turn.turn, turnId: turn.turnId, force: true });
-            } finally {
-                watch.settle('compact');
-            }
-            // 过程事件（`scope: trace`）：只留档，不进房间时间线（同上）
-            this.deps.journal?.step({
-                turn: turn.turn,
-                turnId: turn.turnId,
-                step: 'context-overflow',
-                text: '上一份请求超过了模型窗口：已压掉一段历史，这一轮从头再跑一次。',
-            });
             }
         } catch (error) {
             failed = true;
@@ -1301,7 +1446,8 @@ export class BotSession {
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
             // 「能不能当结论发出去」由 room.publishConclusion 看 publishable() 拦。
             const endedAt = Date.now();
-            const priced = this.turnCostOf(this.turnUsage, endedAt);
+            const totalUsage = this.totalTurnUsage();
+            const priced = this.turnCosts(endedAt);
             this.emit({
                 type: 'turn.end',
                 result: {
@@ -1317,9 +1463,21 @@ export class BotSession {
                     // 而真正在跑的模型是回退之后那个（实测：写成 this.modelKey 会发现整列都是空）。
                     // 每步可能被 `getModelKey` 换模型，所以取收尾那一刻的值。
                     modelKey: this.effectiveModelKey(),
-                    ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
-                    ...(priced === undefined ? {} : { pricing: priced.pricing }),
-                    ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+                    ...(totalUsage === undefined ? {} : { usage: totalUsage }),
+                    ...(priced.pricing === undefined ? {} : { pricing: priced.pricing }),
+                    ...(priced.cost === undefined ? {} : { cost: priced.cost }),
+                    // 重试记录（没有就不带）：结算行说「重试 2 次」、失败卡列每次的原因。
+                    // `exhausted` 让界面知道「它自己不会再试了」→ 该把「重试」按钮给人。
+                    ...(retryLog.length === 0
+                        ? {}
+                        : {
+                              retries: {
+                                  used: retryLog.length,
+                                  max: maxRetries,
+                                  exhausted: retryExhausted,
+                                  items: retryLog,
+                              },
+                          }),
                 },
             });
 
@@ -1413,6 +1571,30 @@ export class BotSession {
             return null;
         }
 
+        // 被折叠掉的附件不能跟着历史一起消失：把 path/read_image 说明补进折叠说明，
+        // 否则「用户刚贴的图 + 图片任务」一压缩就丢了，bot 只能回头问用户要路径。
+        const attachmentNote = this.removedAttachmentNote(result.removedEntries);
+        if (attachmentNote !== undefined) {
+            result.summary = [result.summary, attachmentNote]
+                .filter((text): text is string => text !== undefined && text !== '')
+                .join('\n\n');
+        }
+
+        // 手动 force + **摘要**的保护：历史很小、压完几乎没省下 token 时不要动。
+        // 实测 2119 字历史压成 2028 字（只省 91 字），却把图片附件折叠没了；
+        // 这种压缩净收益为负。纯折叠（summarize=false，summary 为空）仍允许，
+        // 因为它本来就不生成摘要，是显式的「只丢旧轮」。
+        if (options.force === true && result.dropped > 0 && result.summary !== undefined) {
+            const afterTokens =
+                estimateTokens(result.entries) +
+                (result.summary === undefined ? 0 : estimateTokensOf(result.summary) + 32);
+            if (before.tokens - afterTokens < MIN_FORCE_SAVED_TOKENS) {
+                span.setAttribute('diy2.compact.outcome', 'skipped-no-gain');
+                endChildSpan(span);
+                return null;
+            }
+        }
+
         this.transcript = result.entries;
         this.collapsed += result.dropped;
         this.applyCollapsedNote(result.summary);
@@ -1469,6 +1651,30 @@ export class BotSession {
         return event;
     }
 
+    /**
+     * 被折叠条目里的附件 → 一行可执行的说明。
+     *
+     * 图片只留 ref；path 由 room 注入。压缩后模型仍能调 read_image 继续读，
+     * 而不是只拿到一份「之前有张图」的摘要。
+     */
+    private removedAttachmentNote(removed: readonly TranscriptEntry[] | undefined): string | undefined {
+        const refs = (removed ?? []).flatMap((entry) => entry.attachments ?? []);
+        if (refs.length === 0) return undefined;
+        const lines = refs.map((ref) => {
+            if (ref.kind !== 'image') {
+                return `[已折叠附件] ${ref.displayName}（${ref.mime}）—— 未自动发送`;
+            }
+            const path = this.deps.attachmentPath?.(ref);
+            return [
+                `[已折叠图片附件] ${ref.displayName}（${ref.mime}${ref.image === undefined ? '' : `，${ref.image.width}×${ref.image.height}`}）`,
+                ...(path === undefined
+                    ? ['路径不可用；需要时请让用户重新贴图。']
+                    : [`path: ${path}`, '需要读取时调用 read_image({ path, question })。']),
+            ].join('\n');
+        });
+        return ['[已折叠的附件（仍可继续读取）]', ...lines].join('\n\n');
+    }
+
     /** 压缩说明只保留一条，且始终在最前面；后续摘要由策略基于旧说明重新生成 */
     private applyCollapsedNote(summary?: string): void {
         if (this.collapsed === 0 && summary === undefined) return;
@@ -1516,6 +1722,10 @@ function basicRatesOf(cost: ModelCatalogCost): ModelRates {
     };
 }
 
+// 手动压缩的最小净收益：低于这个数就当作「没什么可压的」，避免把 2 千字的小历史
+// 折叠成一份几乎同样长的摘要（还会丢掉附件引用）。
+const MIN_FORCE_SAVED_TOKENS = 256;
+
 const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
 
 /** 摘要草稿量（token）：没有既有摘要时，按 7 节检查点的典型长度估（实测 1.2k~2.3k 字） */
@@ -1551,4 +1761,23 @@ function withResolve(): { promise: Promise<void>; resolve: () => void } {
         resolve = res;
     });
     return { promise, resolve };
+}
+
+function addTokenUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
+    if (a === undefined) return b;
+    if (b === undefined) return a;
+    const cacheReadTokens =
+        a.cacheReadTokens === undefined && b.cacheReadTokens === undefined
+            ? undefined
+            : (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0);
+    const cacheWriteTokens =
+        a.cacheWriteTokens === undefined && b.cacheWriteTokens === undefined
+            ? undefined
+            : (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0);
+    return {
+        inputTokens: a.inputTokens + b.inputTokens,
+        outputTokens: a.outputTokens + b.outputTokens,
+        ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+        ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    };
 }

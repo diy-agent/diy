@@ -13,6 +13,7 @@ import * as React from 'react';
 import { ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
 import { flowStatusText } from './flowStatus';
 import { specSyncView } from './flowSync';
+import { WorkflowBotsRoster } from './WorkflowBotsRoster';
 import {
     Button,
     DropdownMenu,
@@ -73,6 +74,13 @@ interface Snapshot {
     doc: string;
     acceptance: AcceptanceItem[];
     roomId: string | null;
+    /**
+     * 阶段 id → bot id（`flow.status` 的 `bots`）。
+     *
+     * 右栏名册（`WorkflowBotsRoster`）要靠它知道「这个阶段派了谁」——
+     * 以前只在前端从 `botProfiles.rows` 猜（按房间过滤），猜不出「哪个 bot 是哪个阶段」。
+     */
+    bots: Record<string, string>;
     backTargets: Stage[];
     actions: string[];
     running: boolean;
@@ -723,6 +731,21 @@ export function FlowPage(): React.JSX.Element {
                         </div>
                     )}
                 </div>
+                {/*
+                 * 右：bot 名册（2026-12-06 用户拍板 C）。
+                 *
+                 * 为什么在这里而不是输入框上方：七行表格要吃掉约 250px 纵向；名册是竖排一列，
+                 * 每个席位还带自己的压缩键 —— 「压缩按钮在哪里」这个问题的答案在**那一行的右边**。
+                 * 对话区被挤窄是选 C 时就知道的代价（1200 宽下聊天气泡还有 ~590px）。
+                 */}
+                {snap.roomId !== null && (
+                    <WorkflowBotsRoster
+                        roomId={snap.roomId}
+                        stages={snap.stages.map((stage) => ({ id: stage.id, name: stage.name }))}
+                        bots={snap.bots ?? {}}
+                        currentStage={snap.currentStage}
+                    />
+                )}
             </div>
 
             {/* 源码：这次运行的完整配置（yaml 文本，只读） */}

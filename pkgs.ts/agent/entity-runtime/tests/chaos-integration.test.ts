@@ -120,12 +120,53 @@ describe('同一份场景驱动真链路', () => {
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
     });
 
-    it('上游一直 429 ⇒ 不重试（不是可自愈的那类），直接落失败并说清楚', async () => {
+    it('上游一直 429 ⇒ 按预算重试 5 次后才落失败（2026-12-06：可重试）', async () => {
         const h = makeSession([{ name: '限流', action: { kind: 'status', status: 429 } }]);
         await h.session.post({ messageId: 'm1', text: '干活' });
 
+        // 1 次首跑 + 5 次重试（同一个预算，见 retry-policy.ts）
+        expect(h.attempts()).toBe(6);
+        // 每次重试都广播一条「第 N 次」（界面靠它显示那行茶色标志）
+        const retries = h.events.filter((event) => event.type === 'retry');
+        expect(retries.map((event) => (event.type === 'retry' ? event.retry.attempt : 0))).toEqual([1, 2, 3, 4, 5]);
+        expect(retries.every((event) => event.type === 'retry' && event.retry.code === 'gateway/429')).toBe(true);
+
         const end = h.events.find((event) => event.type === 'turn.end');
         expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(true);
+        expect(end !== undefined && end.type === 'turn.end' && end.result.retries).toMatchObject({
+            used: 5,
+            max: 5,
+            exhausted: true,
+        });
+        // 房间里只出现**最后那条**失败（重试过程中的失败被扣住了）
+        expect(h.items.filter((item) => item.type === 'error')).toHaveLength(1);
+    });
+
+    it('401 ⇒ **一次都不重试**（需求第一句：不认识 / 不会成功的别重试）', async () => {
+        const h = makeSession([{ name: 'key 失效', action: { kind: 'status', status: 401 } }]);
+        await h.session.post({ messageId: 'm1', text: '干活' });
+
+        // 只打了 1 次：401 重试一百次也还是 401，白等 60 秒再报同一个错
+        expect(h.attempts()).toBe(1);
+        expect(h.events.some((event) => event.type === 'retry')).toBe(false);
+        const end = h.events.find((event) => event.type === 'turn.end');
+        expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(true);
+        // 没有重试记录 = 界面不会说「重试 0 次」这种噪音，但错误卡与「重试」按钮照常给
+        expect(end !== undefined && end.type === 'turn.end' && end.result.retries).toBeUndefined();
         expect(h.items.some((item) => item.type === 'error')).toBe(true);
+    });
+
+    it('第 2 次就恢复 ⇒ 只有一条重试记录，整轮成功', async () => {
+        const h = makeSession([{ name: '偶发 500', action: { kind: 'status', status: 500 }, budget: { maxHits: 1 } }]);
+        await h.session.post({ messageId: 'm1', text: '干活' });
+
+        expect(h.attempts()).toBe(1);
+        const retries = h.events.filter((event) => event.type === 'retry');
+        expect(retries).toHaveLength(1);
+        const end = h.events.find((event) => event.type === 'turn.end');
+        expect(end !== undefined && end.type === 'turn.end' && end.result.failed).toBe(false);
+        // 成功也留档：结算行要写「重试 1 次」（这是「这轮为什么用了 N 秒」的答案）
+        expect(end !== undefined && end.type === 'turn.end' && end.result.retries?.used).toBe(1);
+        expect(end !== undefined && end.type === 'turn.end' && end.result.retries?.exhausted).toBe(false);
     });
 });
