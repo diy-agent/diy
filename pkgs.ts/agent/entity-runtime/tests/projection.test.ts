@@ -48,7 +48,7 @@ describe('Projector', () => {
         expect(ordered[2]?.status).toBe('done');
     });
 
-    it('工具产出的附件 ref 写进 item.data.attachments（view_image 的图给人看）', () => {
+    it('工具产出的附件 ref 写进 item.data.attachments（read_image 的图给人看）', () => {
         const ref = {
             type: 'stored' as const,
             id: 'ref-img-1',
@@ -67,7 +67,7 @@ describe('Projector', () => {
                 type: 'tool.started',
                 turnId: 't1',
                 toolCallId: 'c1',
-                name: 'view_image',
+                name: 'read_image',
                 args: { path: '/tmp/shot.png' },
             },
             {
@@ -75,7 +75,7 @@ describe('Projector', () => {
                 type: 'tool.completed',
                 turnId: 't1',
                 toolCallId: 'c1',
-                name: 'view_image',
+                name: 'read_image',
                 result: '看一眼',
                 attachments: [ref],
             },

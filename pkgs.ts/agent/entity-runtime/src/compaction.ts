@@ -235,7 +235,13 @@ export function estimateChars(entries: readonly TranscriptEntry[]): number {
     return total;
 }
 
-/** 当前上下文的 token 估算（与判据同一口径：CJK 感知的粗估） */
+/**
+ * 当前**主请求**的 token 估算（与判据同一口径：CJK 感知的粗估）。
+ *
+ * 2026-12-07 起图片不再进入主请求：用户附件只留描述 + path，模型要看图走 read_image 的
+ * 独立、无历史 vision 子请求。因此这里**不再按 bytes 估算图片**；图片 token 只发生在
+ * read_image 那一次调用里，不计入主上下文水位。
+ */
 export function estimateTokens(entries: readonly TranscriptEntry[]): number {
     let total = 0;
     for (const entry of entries) total += estimateTokensOf(JSON.stringify(entry.message.content ?? ''));
@@ -268,6 +274,9 @@ export const simpleCompactor: Compactor = {
         }
         // ② 压到哪：判据全在 `selectCompactableRange`（保留量 / 吸附 user + 轮首 / 空转判据）。
         //    手工 force 时把「留最近几轮」换成 token 覆盖同一个判据 —— 切点仍由它吸，不另算。
+        // 每条的成本交进判据；主请求里只有文本，图片已移到 read_image 的独立请求。
+        const costOf = (entry: TranscriptEntry): number =>
+            estimateTokensOf(JSON.stringify(entry.message.content ?? ''));
         const messages: CompactableMessage[] = entries.map((entry) => ({
             role: entry.message.role,
             content: entry.message.content,
@@ -276,6 +285,7 @@ export const simpleCompactor: Compactor = {
         const range = selectCompactableRange(messages, {
             windowTokens: windowTokens ?? 0,
             force,
+            costOf: (_message, index) => costOf(entries[index]!),
             ...(force ? { retainTokens: retainTokensForTurns(entries, budget.keepTurns) } : {}),
         });
         if (range === null || range.cut <= 0) return null;

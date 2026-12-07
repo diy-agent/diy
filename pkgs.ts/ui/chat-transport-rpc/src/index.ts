@@ -440,6 +440,8 @@ export class RpcChatClient implements ChatClient {
             this.call('models.removeAccount', input),
         saveDefaultModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>
             this.call('models.saveDefaultModel', { modelKey }),
+        saveVisionModel: (modelKey: string | null): Promise<ModelConfigSnapshot> =>
+            this.call('models.saveVisionModel', { modelKey }),
     };
 
     /**

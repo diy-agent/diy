@@ -641,7 +641,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     };
                     break;
                 case 'tool-result': {
-                    // 工具产出的附件 ref（如 view_image 看过的图）：单独提取、原样放进事件，
+                    // 工具产出的附件 ref（如 read_image 看过的图）：单独提取、原样放进事件，
                     // 让 UI 能画出来。它只是几百字节的 ref，没有字节 —— 字节仍已从 result 里剥掉。
                     const output = part.output as { attachments?: unknown } | undefined;
                     const raw = output?.attachments;
