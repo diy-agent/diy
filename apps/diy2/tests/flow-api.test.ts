@@ -750,6 +750,92 @@ describe('launch 找不到 bot 时不再静默（u185）', () => {
     });
 });
 
+describe('状态不自相矛盾（u186）', () => {
+    it('bot 阶段被人阶段的状态污染时，启动前被归一成 running + 无原因', async () => {
+        /*
+         * 实测坏状态：status=running + reason=human_stage，而 current 是 bot 阶段。
+         * 三个字段互相矛盾：人看不出在等谁，而且「下一步」会把 bot 阶段整个跳过。
+         * 归一的时机是「即将启动这个 bot 阶段之前」（tick 里），所以用 retry 触发。
+         */
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        // 把执行记录全部作废，并涂料上人阶段的坐牌
+        for (const step of h.store.listFlowStepRuns(runId)) {
+            h.store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: Date.now(), finishedAt: Date.now() });
+        }
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, status: 'running', reason: 'human_stage' });
+
+        await h.flow.retry(runId);
+
+        const after = h.store.flowRunOf(runId)!;
+        // 不能同时是 running 和 human_stage
+        expect(after.status === 'running' && after.reason === 'human_stage').toBe(false);
+        expect(after.status).toBe('running');
+        expect(after.reason).toBeNull();
+        // 且真的启动了（不是停在「在跑」却没人动）
+        expect(h.store.listFlowStepRuns(runId).some((step) => step.stage === 'dev' && step.status === 'running')).toBe(
+            true,
+        );
+    });
+
+    it('bot 阶段没有任何执行记录时，快照说「这一步还没启动」而不是「在跑」', async () => {
+        const h = makeFlow();
+        /*
+         * 真「没启动」= 库里一条执行记录都没有。用「起了一个起不来的 run」造不出来（那个会写 failed 记录），
+         * 所以直接把记录作废并删掉 —— 模拟「launch 从未被调到」（老版本静默 return 的样子）。
+         */
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        h.store.db.exec(`DELETE FROM flow_step_runs WHERE run_id = '${runId}'`);
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, status: 'running', reason: null });
+
+        const snap = h.flow.status(runId)!;
+
+        // 卡在哪、为什么，要看得出依据 —— 而不是笼统的「在跑」
+        expect(snap.stuck?.kind).toBe('no-report');
+        expect(snap.stuck?.text).toContain('还没启动');
+    });
+
+    it('执行记录被作废（cancelled）时也有说法，不是空白', async () => {
+        /*
+         * 2026-12-07 自查发现：cancelled / queued 两种状态本来没有任何分支，
+         * `stuck` 停在 undefined —— 界面「卡在哪」整块是空的。而 cancelled 恰好是
+         * 推送 spec 退回重跑时的中间态，人正需要知道「它在等重试」。
+         */
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        for (const step of h.store.listFlowStepRuns(runId)) {
+            h.store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: Date.now(), finishedAt: Date.now() });
+        }
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, status: 'running', reason: null });
+
+        const snap = h.flow.status(runId)!;
+
+        expect(snap.stuck).toBeDefined();
+        expect(snap.stuck?.text).toContain('等重试');
+    });
+});
+
 describe('推送不能把人按下的刹车盖掉（review 实测发现）', () => {
     // 实测经过：pending/manual 的 run 点「同步到最新版」后变成 running 并开始跑 dev 阶段。
     // 用户主动停下的东西被悄悄启动，是最坏的一类意外。
