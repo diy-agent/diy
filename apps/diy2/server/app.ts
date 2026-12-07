@@ -2346,6 +2346,10 @@ export async function createDiy2App(opts: {
                     flowOf().setDoc(input.runId, input.doc);
                     return { ok: true };
                 },
+                rename: async ({ input }) => {
+                    await flowOf().rename(input.runId, input.title);
+                    return { ok: true };
+                },
                 toggleAcceptance: async ({ input }) => {
                     flowOf().toggleAcceptance(input.runId, input.itemId, input.field);
                     return { ok: true };

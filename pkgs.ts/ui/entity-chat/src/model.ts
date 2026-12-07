@@ -158,10 +158,44 @@ export const WORKFLOW_STATE_INK: Record<string, string> = {
     cancelled: 'text-muted-foreground',
 };
 
-/** 工作流那一行该用的文字色；不认识的状态 → 次要色（不瞎猜、也不抢红） */
+/**
+ * 工作流那一行该用的文字色；不认识的状态 → 次要色（不瞎猜、也不抢红）。
+ *
+ * ⚠️ **导航行不用它了**（2026-12-06 用户：「导航上项目图标、任务图标和工作流图标颜色改为一致，
+ * 同构……默认都显示为无色的本色状态，只有对应状态才应该改颜色」）。工作流行与任务行走同一套
+ * `navInkOf`（见下），否则一列图标里「天蓝 / 琥珀 / 紫」看不出哪个是状态、哪个只是种类。
+ * 它还留着，是因为「这条 run 自己什么状态」仍是详情页 / 卡片要的——只是不再靠图标颜色说。
+ */
 export function workflowStateInk(room: Room): string {
     const raw = typeof room.data['status'] === 'string' ? room.data['status'] : '';
     return WORKFLOW_STATE_INK[raw] ?? 'text-muted-foreground';
+}
+
+/**
+ * **导航行的图标颜色口径——全部容器共用这一个函数**（2026-12-06 用户裁）。
+ *
+ * 用户原话：「项目图标、任务图标和工作流图标颜色改为一致，同构，现在五颜六色无法知道哪个是状态、
+ * 哪个是已有颜色，默认都显示为无色的本色状态，只有对应状态才应该改颜色，比如问题色」。
+ *
+ * 所以：
+ *   · 种类（项目 / 任务 open / closed / 工作流）**不改颜色** —— 形状已经说清了，`text-muted-foreground` 是本色；
+ *   · 只有「要人管」的事实才上色：出错 = rose（问题色）、等你处理 = amber；
+ *   · `running` 也不上色 —— 它已经有那颗呼吸点（DESIGN §6.5「运行态只画在图标那颗点上」）。
+ *
+ * 放在 model.ts 而不是组件里：`StatusGlyph` 与胶囊 / 行尾标记都要用同一份，各写一份就会漂。
+ */
+export function navInkOf(room: Room, broken: boolean): string {
+    if (broken) return 'text-rose-400';
+    if (room.type === 'workflow') {
+        const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
+        if (status === 'failed') return 'text-rose-400';
+        // 「等你处理」类的原因：那不是失败，但确实卡在人这儿
+        if (status === 'pending') {
+            const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
+            if (reason === 'human_stage' || reason === 'manual') return 'text-amber-400';
+        }
+    }
+    return 'text-muted-foreground';
 }
 
 /**
@@ -219,13 +253,28 @@ export function workflowStageText(room: Room): string | undefined {
  * 并列的另一件事（2026-12-01 用户口径：步骤即 bot、实例绑目标）。侧栏树里它该是子节点，
  * 否则一个任务跑三次就有三行同名 room 散在外面，认不出谁是谁的。
  *
+ * **已完成的不列**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」）：
+ * 跑完的 run 不再需要盯，平铺在树里只会把「还在跑的」挤下去。它们仍然找得到 ——
+ * 进任务页的工作流 view（那里按「历史工作流」折叠），或者直接开 `/task/<id>/workflow/<runId>`。
+ * 只过滤 `completed`：`cancelled` / `failed` 留着，那是「它停在那儿、可能要救」的信息。
+ *
  * 顺序取「列表里的倒序」：`rooms.list` 按 `created_at` 升序给，倒过来正好最新一次在最上面。
  */
 export function workflowRunsOf(owner: Room, rooms: Room[]): Room[] {
     if (owner.type !== 'task' && owner.type !== 'project') return [];
     return rooms
-        .filter((room) => room.type === 'workflow' && room.data['ownerId'] === owner.id)
+        .filter((room) => room.type === 'workflow' && room.data['ownerId'] === owner.id && !isFinishedRun(room))
         .reverse();
+}
+
+/** 这一次运行已经跑完（`completed`）：导航不收它，见 `workflowRunsOf` */
+export function isFinishedRun(room: Room): boolean {
+    return room.type === 'workflow' && room.data['status'] === 'completed';
+}
+
+/** 导航那一行要不要在**跑完**时自动隐掉（现在只有工作流有这回事） */
+export function isHiddenFromNav(room: Room): boolean {
+    return isFinishedRun(room);
 }
 
 /**

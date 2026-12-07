@@ -215,6 +215,13 @@ export const flowApi = RpcSchema.group({
         retry: RpcSchema.unary({ input: { runId: Id }, output: Any }),
         setGear: RpcSchema.unary({ input: { runId: Id, gear: z.enum(['auto', 'manual']) }, output: Any }),
         setDoc: RpcSchema.unary({ input: { runId: Id, doc: z.string() }, output: Any }),
+        /**
+         * 改这次运行的短标题（2026-12-06 用户：「可以像任务标题一样双击修改」）。
+         *
+         * 真源是 `flow_runs.title`；`room.data.title` 是它的投影，因此**不能**走 `rooms.update`
+         * （那条路只改 room.data，下一次 `syncRoom` 就盖回去了）。
+         */
+        rename: RpcSchema.unary({ input: { runId: Id, title: z.string().min(1) }, output: Any }),
         toggleAcceptance: RpcSchema.unary({
             input: { runId: Id, itemId: z.string().min(1), field: z.enum(['botDone', 'humanDone']) },
             output: Any,
@@ -830,6 +837,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'flow.resume': '从暂停继续',
     'flow.retry': '重试当前阶段（把失败的执行记录重开一次）',
     'flow.setDoc': '改需求文档正文（markdown）',
+    'flow.rename': '改这次运行的短标题（侧栏 / 面包屑读它）',
     'flow.toggleAcceptance': '勾选验收项的 bot 完成 / 人验收',
     'flow.addAcceptance': '加一条验收项',
     'flow.removeAcceptance': '删一条验收项',

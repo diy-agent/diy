@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { addressOf, formatAddress, roomAddressOf } from '../address';
+import { entityAddressOf, formatAddress, roomAddressOf } from '../address';
 import { useHasDraft } from '../drafts';
 import {
     formatActivityAgo,
@@ -29,7 +29,6 @@ import {
     taskNumberOf,
     taskStatusOf,
     workflowStageText,
-    workflowStateInk,
     workflowStateText,
     type Room,
 } from '../model';
@@ -45,6 +44,7 @@ import {
     usePendingAskTitlesOf,
     useQueuedOf,
     useBrokenOf,
+    useRooms,
     useRunningOf,
     useUnreadOf,
 } from '../store';
@@ -105,14 +105,21 @@ export interface RoomRowProps {
  * 那一半，而真正要证的恰恰是「这一行自己该不该进 render」。
  */
 /**
- * 工作流 room 点进去是**盒流页**（`/workflow/:runId`），不是聊天页（2026-12-02 用户：
- * 「按理说进去后就应该是一个运行中的工作流」）。其它容器照旧走房间。
+ * 点一行去哪。
+ *
+ * 工作流 room 的落点是**它宿主容器的那一页 + 子位置**（2026-12-06 用户：「工作流的 URL 仍然独立，
+ * 但需要定位到任务 page 并打开并聚焦工作流 view 的对应工作流」）—— 也就是
+ * `/task/<id>/workflow/<runId>`，到了那边由页面自己把「工作流」view 打开、把中间 viewset
+ * 切到这条 run 的对话。以前是跳到独立的 `/workflow/:runId` 页，代价是一进去就离开了任务
+ * （看不到任务的对话和别的 run，也没法在同一个骨架里对照）。
+ *
+ * 要拼出那个地址需要 rooms 列表（宿主那一行），所以在调用处传进来。
  */
-function openRoom(room: Room): void {
+function openRoom(room: Room, rooms: Room[]): void {
     if (room.type === 'workflow') {
         const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
         if (runId !== '') {
-            navigate(addressOf('workflow', runId));
+            navigate(entityAddressOf(room, rooms));
             return;
         }
     }
@@ -174,7 +181,8 @@ export function RoomRowView({
      *   · `workflowStateLabel` —— 一句话状态（`pending` 时换成原因：「等你处理」/「这一步失败了」…）；
      *   · `workflowStage` —— 跑到第几段 / 共几段 + 段名（`2/6 · 评审`）；
      *   · `workflowAgo` —— 多久没动了（下面那颗时间走的是通用的 `activityAgo`，同一个源）。
-     * 三个都进 `title`（悬停看全文）与行尾那枚胶囊（扫一眼看重点）。
+     * 三个都**只进 `title`**（悬停看全文）：导航行不再挂状态胶囊（2026-12-06 用户第二条），
+     * 行内只留「错误 / 未读 / ask 等」这些要人管的核心标记，与任务行同构。
      */
     const workflowStateLabel = workflowStateText(room);
     const workflowStage = workflowStageText(room);
@@ -206,13 +214,16 @@ export function RoomRowView({
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
     const number = taskNumberOf(room);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
-    // 工作流 room 的地址是盒流页（`/workflow/:runId`），不是 `/room/:id`。
-    const workflowRunId =
-        room.type === 'workflow' && typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
-    const href =
-        workflowRunId === ''
-            ? formatAddress(roomAddressOf(room))
-            : formatAddress(addressOf('workflow', workflowRunId));
+    //
+    // 工作流 room 现在是**宿主容器的子 URL**（`/task/<id>/workflow/<runId>`，见 `entityAddressOf`）：
+    // 点一条 run 应该回到任务页并聚焦它，而不是离开任务页去一个独立的 `/workflow/<id>`。
+    // 要拼出那个地址就得知道 rooms 列表（宿主那一行），所以行内订阅一次列表 ——
+    // 它只在列表真变时换引用，不会因为「别的房间来了一条消息」重渲这一行。
+    //
+    // **只有工作流行走实体地址**：其余行保持 `/room/<id>` 的老写法。它们是同一处位置，
+    // 换写法会牵动一批断言与「复制出去的链接」形态 —— 那是另一个决定，不夹在这条需求里做。
+    const rooms = useRooms();
+    const href = isWorkflow ? formatAddress(entityAddressOf(room, rooms)) : formatAddress(roomAddressOf(room));
     /**
      * 工作流行的悬停全文：状态 + 阶段 + 验收进度 + 打回次数。
      *
@@ -248,7 +259,7 @@ export function RoomRowView({
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
-                    openRoom(room);
+                    openRoom(room, rooms);
                 }}
                 title={`${room.type}：${roomTitle(room)}${workflowTitleSuffix}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
@@ -360,28 +371,37 @@ export function RoomRowView({
             )}
 
             {isWorkflow ? (
-                // 工作流行的标题 = run 的短标题（新版 models 里 `data.title`，由 listRooms 从
-                // `flow_runs.title` 带出来）。以前这里硬编码「工作流」，一排同名分不清谁是谁
-                // （2026-12-04 用户报）。名字仍然不在这里改：真源在 run。
-                <a
+                /*
+                 * 工作流行的标题（2026-12-06 用户）：**双击可改**，与任务行同一个交互。
+                 *
+                 * 以前这里是个只读的 `<a>`，名字只能由起跑那句需求原话自动派生 —— 于是
+                 * 侧栏上几条 run 分不出谁是谁（标题都是需求前缀，截断后全一样）。
+                 * 真源是 `flow_runs.title`，改名走 `flow.rename`（不写 room.data：那是投影）。
+                 *
+                 * `mode="double"` + `href`：单击照旧导航（新标签页 / 复制链接交给浏览器），
+                 * 双击进入编辑 —— 与 `EditableName` 在任务行上的行为完全一致。
+                 */
+                <EditableName
+                    value={roomTitle(room)}
+                    mode="double"
+                    editing={renaming}
+                    onEditingChange={setRenaming}
+                    onClick={() => openRoom(room, rooms)}
                     href={href}
-                    onClick={(event) => {
-                        if (!isPlainLeftClick(event)) return;
-                        event.preventDefault();
-                        actions.select(room.id);
+                    title={`${roomTitle(room) === '' ? '工作流' : roomTitle(room)}${workflowTitleSuffix}（双击改名）`}
+                    onCommit={(next) => {
+                        const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
+                        if (runId === '') return;
+                        void actions.renameWorkflowRun(runId, next);
                     }}
-                    title={`${roomTitle(room)}${workflowTitleSuffix}`}
-                    className="min-w-0 flex-1 truncate text-left"
-                >
-                    {roomTitle(room) === '' ? '工作流' : roomTitle(room)}
-                </a>
+                />
             ) : (
                 <EditableName
                     value={roomTitle(room)}
                     mode="double"
                     editing={renaming}
                     onEditingChange={setRenaming}
-                    onClick={() => openRoom(room)}
+                    onClick={() => openRoom(room, rooms)}
                     href={href}
                     onCommit={(next) => void actions.renameRoom(room.id, next)}
                 />
@@ -407,22 +427,16 @@ export function RoomRowView({
                   · 阶段：`2/6 · 评审`，回答「跑到哪了」。
                 颜色跟状态图标（`StatusGlyph` 的 `WORKFLOW_INK`）同一个色系；
                 运行中的那几次还有图标上的呼吸点，这里不重复画。 */}
-            {isWorkflow && workflowStateLabel !== undefined && (
-                <span
-                    title={`工作流${workflowTitleSuffix}`}
-                    className={`shrink-0 rounded-full border px-1.5 text-xs ${workflowStateInk(room)}`}
-                >
-                    {workflowStateLabel}
-                </span>
-            )}
-            {isWorkflow && workflowStage !== undefined && (
-                <span
-                    title={`跑到第 ${workflowStage} 段`}
-                    className="shrink-0 rounded-full border px-1.5 text-xs tabular-nums text-muted-foreground"
-                >
-                    {workflowStage}
-                </span>
-            )}
+            {/*
+             * **导航行不显示状态文字**（2026-12-06 用户：「导航栏 flow 不要显示文字状态，
+             * 只显示当前错误/未读/ask 审批等核心信息，和任务同构，不要乱显示其他信息」）。
+             *
+             * 以前这里挂两枚胶囊（状态词 + `1/5 · 实现`），而状态词在 `pending` 时还说原因
+             * （「干预中：等你处理」）—— 一列里同一段字反复出现，把标题挤成省略号，
+             * 而它想说的「要不要我动手」完全可以用图标颜色 / 标记说清。
+             * 完整状态（第几段 / 验收 / 打回次数）全部留在 title 悬停里（`workflowTitleSuffix`）
+             * 与工作流页头上 —— 导航只回答「哪一条、有没有事」。
+             */}
 
             {isProject && collapsed && (openTaskCount ?? 0) > 0 && (
                 <span
@@ -454,8 +468,10 @@ export function RoomRowView({
 
             {/* 最后活动：紧贴行尾，这样列表里的时间是一列对齐的。
                 **紧凑相对式**（用户 2026-11-26：“改回 1m / 1d 这种”）—— 绝对时刻进悬停。
-                没聊过的任务显示「—」。 */}
-            {!isProject && (
+                没聊过的任务显示「—」。
+                工作流行**不显示**：它行尾已经够挤（状态要进悬停），而这个时间对「要不要现在点进去」
+                没有帮助（run 的活跃度看那颗呼吸点就够了）。 */}
+            {!isProject && !isWorkflow && (
                 <span
                     title={
                         activityAt === undefined

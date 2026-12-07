@@ -8,7 +8,7 @@
 import { CircleCheck, CircleDot, Folder, Workflow } from 'lucide-react';
 import * as React from 'react';
 
-import { statusMeta, taskStatusOf, workflowStateInk, workflowStateText, type Room } from '../model';
+import { navInkOf, statusMeta, taskStatusOf, workflowStateText, type Room } from '../model';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -226,18 +226,20 @@ export function StatusGlyph({
 }) {
     const isProject = room.type === 'project';
     // 工作流 room（2026-12-01）：形状说的是“这是一个流程”，不是 open / closed ——
-    // 任务的那两个状态对它没有意义（它有自己的 running / paused / done / aborted）。
+    // 任务的那两个状态对它没有意义（它有自己的 running / failed / completed …）。
     // 之前这里对它返回 null，结果是任务下面挂了一行没有图标、看不出是什么的东西。
     const workflow = room.type === 'workflow';
     if (!isProject && !workflow && room.type !== 'task') return null;
     const meta = isProject || workflow ? undefined : statusMeta(taskStatusOf(room));
     const Icon = isProject ? Folder : workflow ? Workflow : STATUS_ICON[taskStatusOf(room)];
-    // 颜色：出错一律红（盖掉状态色）；项目平时是自己那颗天蓝，任务按 open / closed，
-    // 工作流按实例状态（运行中 = 天蓝、暂停 = 琥珀、跑完 = 紫、中止 = 灰 —— 与任务
-    // 「收工是紫」同一套颜色角色，见 DESIGN.md）。
-    // 工作流的颜色与行尾胶囊用**同一份**（`model.ts` 的 `workflowStateInk`）：
-    // 图标说紫、胶囊说灰那种漂法，根因就是两处各写一份表
-    const ink = broken ? 'text-rose-400' : workflow ? workflowStateInk(room) : (meta?.text ?? 'text-sky-400');
+    /*
+     * 颜色：**三种容器共用一套口径**（`navInkOf`）—— 本色是次要色，只有「要人管」才上色。
+     *
+     * 2026-12-06 用户裁：以前项目天蓝 / 任务绿或紫 / 工作流按实例状态五颜六色，看一列图标
+     * 分不出「哪个是状态、哪个只是种类」。现在种类只靠**形状**说（文件夹 / 圆点 / 流程），
+     * 颜色只留给两种事：出错（rose）与等你处理（amber）。
+     */
+    const ink = navInkOf(room, broken);
     const workflowLabel = workflowStateText(room);
     const kindText = isProject
         ? '项目'

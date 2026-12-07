@@ -1,9 +1,13 @@
 // navWorkflow.test.tsx —— 「侧栏里怎么对待工作流 room」（2026-12-01 起，改过两次口径）。
 //
-// **现在的口径（2026-12-06 用户：「重新把工作流挂到导航树上任务下，现在太深了，很难用」
-// +「workflow room 的状态也要提示出来，和任务的提示类似，要完整提示」）：**
+// **现在的口径（2026-12-06 晚，用户七条一起裁）：**
 //   · 工作流是**父容器（任务 / 项目）下面的一层子行**，在树里挂得住、点得进；
-//   · 那一行要说得清状态：一行文字（`pending` 时说原因）+ 阶段进度 `2/6 · 评审`；
+//   · 点进去是**宿主的子 URL**（`/task/<id>/workflow/<runId>`），不是独立的 `/workflow/<runId>`
+//     —— 旧地址仍然解析得到（老链接不烂），但界面不再生成它；
+//   · **导航行不显示状态文字**（用户：「导航栏 flow 不要显示文字状态，只显示当前错误/未读/ask
+//     审批等核心信息，和任务同构」）—— 状态 / 阶段进 `title` 悬停，不占行内空间；
+//   · **已完成的 run 不列**（用户：「导航栏请过滤掉已完成的工作流」）：`completed` 不进树，
+//     `failed` / `cancelled` 留着（那是「停在那儿、可能要救」的信息）；
 //   · 父容器没被画出来时（已关闭 / 已置顶）它落进「未归属」，入口不凭空消失。
 //
 // 与两次旧口径的对照（都在这份文件里被推翻过，写下来免得再走回头路）：
@@ -97,6 +101,22 @@ const rooms: Room[] = [
         },
         members: [],
     },
+    // 父任务已关闭、run 也已完成：哪一块都不该再列（2026-12-06 用户：导航过滤已完成）
+    {
+        id: 'wf-closed-done',
+        type: 'workflow',
+        data: {
+            title: '收工的任务 · 已完成的运行',
+            runId: 'fl-closed-done',
+            ownerType: 'task',
+            ownerId: 'task:closed',
+            status: 'completed',
+            stageIndex: 4,
+            stageTotal: 5,
+            currentStageName: '结束',
+        },
+        members: [],
+    },
 ] as never;
 
 const HOST = {
@@ -128,9 +148,10 @@ afterEach(() => {
 });
 
 describe('侧栏与工作流 room', () => {
-    it('按 data.ownerId 取子行，新的在前（任务页的工作流 view 也用它）', () => {
+    it('按 data.ownerId 取子行，新的在前；已完成的 run 不列（任务页的工作流 view 不走这个函数）', () => {
         const task = rooms.find((room) => room.id === 'task:with-project')!;
-        expect(workflowRunsOf(task, rooms).map((room) => room.id)).toEqual(['wf-live', 'wf-old']);
+        // `wf-old` 是 completed：导航不收（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」）
+        expect(workflowRunsOf(task, rooms).map((room) => room.id)).toEqual(['wf-live']);
         // 不是任务也不是项目 → 没有子行（工作流不能再挂工作流）
         expect(workflowRunsOf(rooms.find((room) => room.id === 'wf-live')!, rooms)).toEqual([]);
     });
@@ -145,29 +166,38 @@ describe('侧栏与工作流 room', () => {
         expect(workflowStageText(rooms.find((room) => room.id === 'wf-live')!)).toBe('2/4 · 评审');
     });
 
-    it('工作流挂在任务下面（点得进 /workflow/<runId>），任务挂在项目下面', () => {
+    it('点一条 run 进的是宿主的子 URL（/task/<id>/workflow/<runId>）', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} />);
-        expect(html).toContain('href="/workflow/fl-live"');
-        expect(html).toContain('href="/workflow/fl-old"');
-        expect(html).toContain('href="/workflow/fl-orphan"');
-        // 父任务已关闭：子行落到「未归属」，而不是消失
-        expect(html).toContain('href="/workflow/fl-closed"');
+        // 父任务在项目树里：run 挂在它下面，地址是任务的子页
+        expect(html).toContain('href="/task/task/with-project/workflow/fl-live"');
+        // 父任务已关闭（树里不画）：子行落到「未归属」，地址仍然指回那个任务的子页
+        expect(html).toContain('href="/task/task/closed/workflow/fl-closed"');
+        // 孤儿任务的 run 同理
+        expect(html).toContain('href="/task/task/orphan/workflow/fl-orphan"');
+        // 已完成的 run 不再出现在导航里
+        expect(html).not.toContain('/workflow/fl-old');
+        // 父容器已关闭（落在「未归属」）的已完成 run 同样不列 —— 两处是同一口径
+        expect(html).not.toContain('/workflow/fl-closed-done');
         // 容器照常在：加子行不该把任务 / 项目挤掉
         expect(html).toContain('href="/room/task/with-project"');
     });
 
-    it('工作流行带状态与阶段：状态字 + 进度都上屏（用户：要完整提示）', () => {
+    it('导航行不放状态文字：状态与阶段只进 title 悬停（用户：和任务同构，别乱显示）', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} />);
-        expect(html).toContain('等你处理');
-        expect(html).toContain('2/4 · 评审');
-        expect(html).toContain('1/4 · 实现');
-        expect(html).toContain('失败');
+        // 行内不再有那两枚胶囊：正文里找不到裸的阶段文字（只可能出现在属性 / 悬停里）
+        expect(html).not.toContain('>2/4 · 评审<');
+        expect(html).not.toContain('>1/4 · 实现<');
+        expect(html).not.toContain('>等你处理<');
+        // 但完整提示还在：悬停的 title 上说得清「跑到哪、卡在等谁」
+        expect(html).toContain('（等你处理）');
+        expect(html).toContain('（2/4 · 评审）');
+        expect(html).toContain('（1/4 · 实现）');
     });
 
     it('工作流不落进「未归属」两次 —— 父行下面有它，未归属就该没有', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} />);
         // `fl-live` 的父任务在项目树里；它出现在树里一次，不该再被孤儿块画一次
-        expect(html.split('href="/workflow/fl-live"')).toHaveLength(2);
+        expect(html.split('href="/task/task/with-project/workflow/fl-live"')).toHaveLength(2);
     });
 });
 
@@ -224,6 +254,6 @@ describe('置顶任务的子行跟着它到置顶区', () => {
     it('置顶任务下面画得出它的 run，且不重复落在「未归属」', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} />);
         // 出现且只出现一次（置顶区里那次），没被孤儿块再画一遍
-        expect(html.split('href="/workflow/fl-pinned"')).toHaveLength(2);
+        expect(html.split('href="/task/task/pinned/workflow/fl-pinned"')).toHaveLength(2);
     });
 });

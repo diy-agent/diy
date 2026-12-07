@@ -531,6 +531,8 @@ export class RpcChatClient implements ChatClient {
         setGear: (runId: string, gear: 'auto' | 'manual'): Promise<unknown> =>
             this.call('flow.setGear', { runId, gear }),
         setDoc: (runId: string, doc: string): Promise<unknown> => this.call('flow.setDoc', { runId, doc }),
+        /** 改这次运行的短标题（侧栏那一行 / 面包屑读它） */
+        rename: (runId: string, title: string): Promise<unknown> => this.call('flow.rename', { runId, title }),
         toggleAcceptance: (runId: string, itemId: string, field: 'botDone' | 'humanDone'): Promise<unknown> =>
             this.call('flow.toggleAcceptance', { runId, itemId, field }),
         addAcceptance: (runId: string, text: string): Promise<unknown> =>

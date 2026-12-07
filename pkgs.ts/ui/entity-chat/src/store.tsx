@@ -29,6 +29,7 @@ import {
     pickAddress,
     roomAddressOf,
     roomOfEntityAddress,
+    roomOfSubAddress,
     sameAddress,
 } from './address';
 import type { NavAddress } from './address';
@@ -778,6 +779,19 @@ function isKnown(address: NavAddress, rooms: Room[]): boolean {
     // 房间还没加载完：先认这个地址，等 refresh 拿到列表再校正（否则首屏直接贴
     // `/task/xxx` 会被当成坏地址、落到空态）
     if (rooms.length === 0) return true;
+    /*
+     * 子页地址（`/task/<id>/workflow/<runId>`）：两段都要在。
+     *
+     * 分开判的理由：`roomOfEntityAddress` 现在比的是**含子页的完整地址**，所以它一次就能
+     * 答完；但父容器在、子 run 被删了的那种半坏地址也该落回 —— 那种情况下人贴的链接
+     * 指的是“那个任务里已经没有了的那条 run”，停在任务页比停在一个空白 tab 上更合理。
+     */
+    const parent = roomOfEntityAddress({ page: address.page, id: address.id }, rooms);
+    if (parent === undefined) {
+        if (address.sub !== undefined) return false;
+    } else if (address.sub !== undefined) {
+        return roomOfSubAddress(address, rooms) !== undefined;
+    }
     // 实体页（task / project / workflow）：要能在房间列表里反查到容器
     if ((ENTITY_PAGES as readonly string[]).includes(address.page)) {
         return roomOfEntityAddress(address, rooms) !== undefined;
@@ -1264,9 +1278,23 @@ export const actions = {
                 : target;
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
-        // 地址里的 id 是**实体 id**（任务 id / runId / 项目名），要反解成容器 id 才能订话题
+        /*
+         * 地址里的 id 是**实体 id**（任务 id / runId / 项目名），要反解成容器 id 才能订话题。
+         *
+         * 带子页时那个话题是**子页那一条**（`/task/x/workflow/fl-1` 订的是那条 run 的房间）：
+         * 页面中间放的就是它的会话，订错了就收不到它的消息。
+         */
+        /*
+         * **容器的房间**优先于子页的房间：`/task/x/workflow/fl-1` 这一页的骨架属于任务
+         * （`selectedId` 决定页模板与左栏内容），子页那条 run 只是中间 viewset 的一个 tab。
+         *
+         * 2026-12-06 实测：先取子页的房间会让整页按 `workflow` 选模板，任务骨架整个消失
+         * （渲染出一张 room data 的信息卡）。所以这里的顺序不能反。
+         */
         const roomId =
-            roomOfEntityAddress(next, state.rooms)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
+            roomOfEntityAddress(next, state.rooms)?.id ??
+            roomOfSubAddress(next, state.rooms)?.id ??
+            (next.page === DEFAULT_PAGE ? next.id : '');
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
         void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
         // 只让当前房间订着话题，其余退订。连接是共用的（一条就够），这里省的是**事件**：
@@ -1306,6 +1334,25 @@ export const actions = {
         if (next === '') return Promise.resolve();
         return client.rooms
             .update({ id, name: next })
+            .then(() => refresh())
+            .catch((error: unknown) => {
+                emit({ ...state, error: `改名失败：${messageOf(error)}` });
+            });
+    },
+
+    /**
+     * 改一次工作流运行的短标题（侧栏那一行 / 面包屑读它）。
+     *
+     * 为何不直接 `renameRoom(roomId, …)`：run 的标题真源在 `flow_runs.title`，
+     * `room.data.title` 只是它的**投影**（`flowRoomData`）。写 room.data 会被下一次
+     * `syncRoom` 盖回去，而且 flow 自己的提示词 / 导出文档读的也是 `run.title` ——
+     * 两边一起写才是两份真源。
+     */
+    renameWorkflowRun(runId: string, title: string): Promise<void> {
+        const next = title.trim();
+        if (next === '' || runId === '') return Promise.resolve();
+        return client.flow
+            .rename(runId, next)
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `改名失败：${messageOf(error)}` });
