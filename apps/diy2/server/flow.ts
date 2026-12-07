@@ -715,6 +715,19 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 stuck = { kind: 'waiting-human', since: latest.updatedAt, text: '这一步已通过，等你点下一步' };
             } else if (latest === undefined) {
                 stuck = { kind: 'no-report', since: run.updatedAt, text: '这一步还没启动' };
+            } else {
+                /*
+                 * 剩下两种：`cancelled`（被作废、等人重试）与 `queued`（建了记录还没发指令）。
+                 *
+                 * 2026-12-07 补：以前这两种没有任何分支 —— `stuck` 就停在 `undefined`，
+                 * 界面上「卡在哪、为什么」整块是空的，而这恰好是 u186 要治的「说不清状态」。
+                 * 它们的语义也不一样：cancelled 是「被人/推送作废了，要人决定重不重跑」，
+                 * queued 是「已排队、马上就会发指令」，不该混成一句话。
+                 */
+                stuck =
+                    latest.status === 'queued'
+                        ? { kind: 'no-report', since: latest.updatedAt, text: '这一步已排队，马上会启动' }
+                        : { kind: 'no-report', since: latest.updatedAt, text: '这一步还没跑（记录已作废，等重试）' };
             }
         }
         const actions: ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'retry')[] = [];
