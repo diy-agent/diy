@@ -301,12 +301,17 @@ describe('BotSession', () => {
         expect(h.ends).toHaveLength(1);
         expect(h.ends[0]?.endReason.type).toBe('stalled');
         // 「在等谁 / 空了多久」由杀它的那一层带上来（session 自己不知道）
+        // `phase=stream` ⇒ 这一档已吐过字，与「首包没来」分开（`model-stream-first`）
         expect(h.ends[0]?.endReason.awaiting).toBe('model-stream');
         expect(h.ends[0]?.endReason.idleMs).toBe(60_000);
         const notice = h.items.find((item) => item.type === 'notice');
         expect(notice?.type === 'notice' ? notice.data.kind : undefined).toBe('stalled');
+        const text = String(notice?.type === 'notice' ? notice.data.text : '');
         // 机器码在文案里被翻成人话（不能把 `model-stream` 直接甩给用户）
-        expect(String(notice?.type === 'notice' ? notice.data.text : '')).toContain('等模型回话时');
+        expect(text).toContain('等模型回话');
+        expect(text).not.toContain('model-stream');
+        // 并且要说清「这一档不自动重试」—— 否则人分不清是 bug 还是故意（2026-12-07）
+        expect(text).toContain('不自动重试');
         // 超时不是「出错」：同一件事不能既落 error 又落 stalled notice
         expect(h.items.some((item) => item.type === 'error')).toBe(false);
     });

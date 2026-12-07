@@ -273,6 +273,32 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         onStall: (info) => {
             stallInfo = info;
             emittedAtStall = emittedInCall;
+            /**
+             * 停摆必须留一行日志（2026-12-07 补）。
+             *
+             * 以前这条路径**一个字都不落**：UI 上只有「等模型回话 60s 没进展，已中止」，
+             * 而 `log/app/*.log` 里 grep 不到任何 stall / 停摆 / 失联 —— 排查时
+             * 「哪次调用、哪个相位、等了多久、这次调用吐没吐过字」全都拿不到，
+             * 只能靠人回忆界面上一句话。四时刻那条已经证明「有个时刻表就能量」，停摆同理。
+             *
+             * `emittedInCall` 是判断「能不能重发」的唯一依据，所以必须和相位一起落下来：
+             * 同一句「等模型回话」，`phase=first` + false（可重试）与
+             * `phase=stream` + true（已吐过字，不能重试）在现场是两回事。
+             */
+            agentLog.emit({
+                severityNumber: SeverityNumber.WARN,
+                body: '上游停摆（看门狗中止本轮）',
+                attributes: {
+                    turnId,
+                    botId: options.bot.id,
+                    modelKey: effectiveModelKeyOf(currentModelKey),
+                    phase: info.phase,
+                    waitedMs: info.waitedMs,
+                    emittedInCall: emittedInCall,
+                    ...(info.toolName === undefined ? {} : { toolName: info.toolName }),
+                    ...(lastTiming === undefined ? {} : { headersMs: lastTiming.headersMs, totalMs: lastTiming.totalMs }),
+                },
+            });
             stall.abort();
         },
     });

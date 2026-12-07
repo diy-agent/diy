@@ -277,12 +277,27 @@ function interruptedText(reason: TurnEndReason): string {
 function stalledText(reason: TurnEndReason): string {
     const what = reason.awaiting === undefined ? '' : awaitText(reason.awaiting);
     const idle = reason.idleMs === undefined ? '很久' : formatIdle(reason.idleMs);
-    return `这一轮失联了：${what}${idle}没有进展，已中止 —— 说「继续」重试；总在这一步断就查网关超时`;
+    /**
+     * 两档要说成两句话（2026-12-07）：人看这条字是为了决定「要不要再点一次」，
+     * 而这两档的答案不同 ——
+     *
+     *   · 首包没来（这次调用零产出）：重发安全，**能**自动重试；
+     *   · 吐过字后哑了：重发会出现同一段话两遍，**不能**自动重试。
+     *
+     * 以前两档都写「说「继续」重试」，于是「说好有自动重试，为什么这次没重试」
+     * 变成一个从界面上无解的疑问（用户 2026-12-07 就是这么问的）。
+     */
+    const tail =
+        reason.awaiting === 'model-stream-first'
+            ? '会自动重发；反复如此就查网关超时'
+            : '这一段已经出过内容，重发会把同一段话再说一遍，所以不自动重试 —— 要说「继续」的话我接着来；总在这一步断就查网关超时';
+    return `这一轮失联了：${what}${idle}没有进展，已中止 —— ${tail}`;
 }
 
 /** 机器码 → 人话（与 progress.ts 的 `what` 一一对应） */
 function awaitText(awaiting: string): string {
-    if (awaiting === 'model-stream') return '等模型回话时 ';
+    if (awaiting === 'model-stream-first') return '等模型开头（首包还没来）时 ';
+    if (awaiting === 'model-stream') return '等模型回话（已经出过内容）时 ';
     if (awaiting === 'tool') return '工具执行时 ';
     if (awaiting === 'compact') return '压缩上下文时 ';
     if (awaiting.startsWith('tool:')) return `${awaiting.slice('tool:'.length)} 在跑时 `;

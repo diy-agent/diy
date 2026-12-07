@@ -298,3 +298,38 @@ describe('多步轮次里后一步撞上网络错（2026-12-07 实测复现）',
         return { session, runs, items, events };
     }
 });
+
+describe('两档停摆必须在文案上分得开（2026-12-07）', () => {
+    /**
+     * 现场触发：用户看到「等模型回话 60s 没进展，已中止」，问「这个好像也没有自动重试」。
+     *
+     * 60s 只可能是 `stream` 档（首包是 300s）⇒ 那一次调用**已经吐过字** ⇒ 不自动重试是对的。
+     * 但旧的文案两档都写「说「继续」重试」，界面上完全没法判断「这次为什么没自动重试」。
+     */
+    it('首包没来（零产出）⇒ 说「会自动重发」', async () => {
+        const h = makeSession(
+            Array.from({ length: 6 }, () => ({ phase: 'first' as const, waitedMs: 300_000 })),
+        );
+        await h.session.post({ messageId: 'm1', text: '干活' });
+
+        const stalled = h.items.filter((item) => noticeKind(item) === 'stalled');
+        expect(stalled).toHaveLength(1);
+        const text = JSON.stringify(stalled[0]);
+        expect(text).toContain('首包');
+        expect(text).toContain('会自动重发');
+    });
+
+    it('吐过字后哑了 ⇒ 明说「不自动重试」以及为什么', async () => {
+        const h = makeSession([{ phase: 'stream', waitedMs: 60_000 }]);
+        await h.session.post({ messageId: 'm1', text: '干活' });
+
+        const stalled = h.items.filter((item) => noticeKind(item) === 'stalled');
+        expect(stalled).toHaveLength(1);
+        const text = JSON.stringify(stalled[0]);
+        // 必须说清「已经出过内容」+「所以不自动重试」—— 这两件事才能让人不再怀疑是 bug
+        expect(text).toContain('已经出过内容');
+        expect(text).toContain('不自动重试');
+        // 而且不能反过来承诺「会自动重发」
+        expect(text).not.toContain('会自动重发');
+    });
+});

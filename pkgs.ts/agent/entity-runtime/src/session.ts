@@ -1329,7 +1329,7 @@ export class BotSession {
                         // 见上面 `stallFact` 的注释）。有这个就是 `stalled`，不是一般失败。
                         if (event.stall !== undefined) {
                             stallFact = {
-                                awaiting: event.stall.phase === 'tool' ? 'tool' : 'model-stream',
+                                awaiting: awaitingOfStallPhase(event.stall.phase, event.stall.emittedInCall),
                                 idleMs: event.stall.waitedMs,
                             };
                         }
@@ -1788,4 +1788,23 @@ function addTokenUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): To
         ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
         ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
     };
+}
+
+/**
+ * 停摆的相位 → 给人和日志看的 `awaiting` 机器码。
+ *
+ * **为什么不再把 `first` 和 `stream` 压成同一个 `model-stream`**（2026-12-07）：
+ * 这两档在现场是**两回事**，而文案上完全一样，人因此没法判断「这次为什么没自动重试」。
+ *
+ *   · `first`  = 首包还没来（这次调用零产出）⇒ 重发安全，会自动重试；
+ *   · `stream` = 已经吐过字又哑了 ⇒ 重发会重复输出，只能判死。
+ *
+ * 用户看到「等模型回话 60s 没进展」时，60s 只可能是 `stream` 那一档（首包是 300s），
+ * 但提示里看不出来 —— 于是「说好有自动重试，为什么没重试」变成一个无解的疑问。
+ */
+function awaitingOfStallPhase(phase: string, emittedInCall: boolean | undefined): string {
+    if (phase === 'tool') return 'tool';
+    // 一档字都没出 ⇒ 实际上等价于首包停摆（可按首包那套重试与文案）
+    if (emittedInCall === false) return 'model-stream-first';
+    return phase === 'first' ? 'model-stream-first' : 'model-stream';
 }
