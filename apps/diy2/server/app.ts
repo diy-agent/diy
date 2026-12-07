@@ -31,6 +31,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { createWorktreeFacts } from './worktrees';
+import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
 import { openLog } from './log';
@@ -55,7 +56,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, RoomEvent, WorktreeFact } from '@diy-agent/entity-runtime';
+import type { CompactEvent, FlowRun, RoomEvent, Store, WorktreeFact } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -207,6 +208,29 @@ let store: ReturnType<typeof openStore>;
  * undefined = 还没装配完（那时 actor 也还没建，不会读到）。
  */
 let worktreeFacts: (() => readonly WorktreeFact[] | undefined) | undefined;
+/**
+ * 模型请求最底层 fetch 的装饰器（dev 的故障注入；生产恒为 undefined）。
+ *
+ * 与 `worktreeFacts` 同一个理由放模块级：`actorOf()` 是模块级函数，房间是**惰性**装配的
+ * （第一次跑 turn 才建 session），而这一个值在 `createDiy2App` 一开头就定了 —— 之后建的
+ * 房间都能读到。dev 关掉注入后新起的房间拿到的就是原样 fetch。
+ */
+let decorateFetch: ((next: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined;
+/**
+ * dev 的故障注入器（生产恒为 undefined）。
+ *
+ * 与 `decorateFetch` 分开：装饰器进房间装配（稳态），注入器只挂在 RPC 上（运行时可变）。
+ * 见 `./dev-chaos` 文件头。
+ */
+let devChaos: DevChaos | undefined;
+
+/** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
+function devChaosOrThrow(): DevChaos {
+    if (devChaos === undefined) {
+        throw new Error('这个实例没有故障注入（只有 `./sha.sh dev` / `lab` 起的 dev 实例才有）');
+    }
+    return devChaos;
+}
 let serveStatic: StaticHandler | undefined;
 /** 仓库文档（`/repo/docs/plans/x.md`）：产物里那些**仓库相对路径**要有个能点的 URL */
 let serveRepoFile: RepoFileHandler | undefined;
@@ -408,6 +432,8 @@ function actorOf(spec: Room): RoomActor {
         actor = new RoomActor({
             spec,
             store,
+            // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
+            ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 身份表 = 出生模板（老库 / 还没跑 028 时成员仍用 profile id）+ 领域实例
             // （`bot-<领域>`，2026-11-29 起房间成员的默认口径）。两个 id 空间并存：
             // 实例只覆盖 identity，名字 / 颜色 / 人格 / 模型仍从它的 profile 继承。
@@ -627,6 +653,45 @@ function flowOf(): ReturnType<typeof createFlowHost> {
         cancelTurn: (roomId) => {
             rooms.get(roomId)?.cancel();
         },
+        /**
+         * 把房间成员整体设成这一批（2026-12-06，u184）。
+         *
+         * 推送 spec 后阶段变了，房间里的人也要跟着变：新阶段的 bot 要进来、
+         * 被删阶段的 bot 要退出去（用户原话：「如果删了 node，但 bot 还留在 room，也不对」）。
+         *
+         * 三个细节：
+         * · 成员要带 **profileId**，否则 @ 列表显示成 `bot-fl-xxx:dev` 这种 id（2026-12-05 实测）；
+         * · 位置按传入顺序（任务 bot 在第一，后面按阶段顺序），@ 列表才跟阶段顺序一致；
+         * · `persona` 保留原有值 —— 它是人在界面上给这个 bot 设的人格覆盖，
+         *   重算成员不该把人设的东西抹掉。
+         */
+        setRoomMembers: (roomId, botIds) => {
+            const room = store.listRooms().find((item) => item.id === roomId);
+            if (room === undefined) return;
+            const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
+            const personaOf = new Map(room.members.map((member) => [member.botId, member.persona] as const));
+            const members = botIds.flatMap((botId, index) => {
+                const row = botRows.get(botId);
+                // 拿不到行 = 这个 bot 已被软删 / 不存在，不进成员（否则会多一个叫不出名字的幽灵）
+                if (row === undefined) return [];
+                const persona = personaOf.get(botId);
+                return [
+                    {
+                        botId,
+                        profileId: row.profileId,
+                        position: index,
+                        ...(persona === undefined ? {} : { persona }),
+                    },
+                ];
+            });
+            /*
+             * 房间在内存里就交给 actor：它会把同一份写库，并同步换掉内存里的成员
+             * （@ 列表 / 能叫醒的人立刻生效）；不在内存里才直接写库，下次加载时读到的就是新的。
+             */
+            const actor = rooms.get(roomId);
+            if (actor === undefined) store.setMembers(roomId, members);
+            else actor.setMembers(members);
+        },
     });
     return flowHostInstance;
 }
@@ -712,6 +777,22 @@ function requireRoom(id: string): RoomActor {
     const actor = roomOf(id);
     if (actor === undefined) throw new Error(`房间不存在：${id}`);
     return actor;
+}
+
+/**
+ * 工作流房间 → 它对应的 run（`flow_runs` 那一行）。非工作流房间 / 数据没跟上 → undefined。
+ *
+ * **只在这一个函数里认 `room.data` 的字段名**（2026-12-06 评审的回归根因）：
+ * 原先 chat.send 里两处各写一遍 `actor.spec.data as { flowRunId?: string }`，投影改名成
+ * `runId` 之后它们读到的恒为 `undefined` —— 于是**在工作流房间不带 @ 说话会退回任务助手**、
+ * @ 人的成员自愈也不再跑，而类型系统一声没吭（`as` 断言把不存在的键变成了合法的 `undefined`）。
+ * 现在两个名字都认（投影那边也两个都写），改名只需要改这里一处。
+ */
+export function flowRunOfRoom(store: Pick<Store, 'flowRunOf'>, room: Room): FlowRun | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const id = room.data['runId'] ?? room.data['flowRunId'];
+    if (typeof id !== 'string' || id === '') return undefined;
+    return store.flowRunOf(id);
 }
 
 /** 房间的显示名：任务标题 / 项目名（Room 自己没有 name，见 protocol 里那段注释） */
@@ -1267,8 +1348,28 @@ export async function createDiy2App(opts: {
     config: Diy2Config;
     webDir?: string | null | undefined;
     port?: () => number | null;
+    /**
+     * 包在模型请求最底层 fetch 外面的装饰器（缺省不装）—— **只给 dev 的故障注入用**
+     * （`./dev-chaos`：造 429 / 断流 / 首包长尾，验重试与「重试中」那一行）。
+     *
+     * 生产入口永远不传：不传时一条 `decorateFetch` 都不会进到 `RoomActorDeps`，
+     * 与改动前逐字节相同（见 `providers.ts::modelOf` 的同名参数）。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
+    /**
+     * dev 的故障注入器本身（只给 RPC 面用：`diy2.dev.chaos.*`）。
+     *
+     * 为什么把「注入器」和「装饰器」分开传：装饰器是**稳态**（每个房间构造时读一次），
+     * 而注入器的剧本是**运行时可变**的（面板上一点就换）。两个都从 dev 入口来，
+     * 但一个进了房间装配、一个只挂在 RPC 上 —— 混成一个参数会让「谁依赖谁」看不出来。
+     */
+    devChaos?: DevChaos;
 }): Promise<Diy2App> {
     config = opts.config;
+    // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
+    // 房间是惰性装配的，而 `actorOf` 在 `seed()` 里就会跑（比 handlers 还早）。
+    decorateFetch = opts.decorateFetch;
+    devChaos = opts.devChaos;
     // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
     // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
     // 拿到上一轮的旧壳子 —— 那种 bug 只能靠肉眼分辨「为什么改了 UI 没变」。
@@ -1890,8 +1991,7 @@ export async function createDiy2App(opts: {
                      * 于是把阶段 bot 全删光、只剩任务 bot。新版按 flow_runs.bots 补齐（只补缺，不动已有）。
                      */
                     if (actor.spec.type === 'workflow') {
-                        const data = actor.spec.data as { flowRunId?: string };
-                        const run = data.flowRunId === undefined ? undefined : store.flowRunOf(data.flowRunId);
+                        const run = flowRunOfRoom(store, actor.spec);
                         if (run !== undefined) {
                             const have = new Set(actor.spec.members.map((member) => member.botId));
                             const missing = Object.values(run.bots).filter((botId) => !have.has(botId));
@@ -1919,9 +2019,7 @@ export async function createDiy2App(opts: {
                      */
                     const stepBot = ((): string | undefined => {
                         if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
-                        const data = actor.spec.data as { flowRunId?: string };
-                        if (data.flowRunId === undefined) return undefined;
-                        const run = store.flowRunOf(data.flowRunId);
+                        const run = flowRunOfRoom(store, actor.spec);
                         if (run === undefined || run.currentStage === null) return undefined;
                         return run.bots[run.currentStage];
                     })();
@@ -2306,6 +2404,10 @@ export async function createDiy2App(opts: {
                     flowOf().setDoc(input.runId, input.doc);
                     return { ok: true };
                 },
+                rename: async ({ input }) => {
+                    await flowOf().rename(input.runId, input.title);
+                    return { ok: true };
+                },
                 toggleAcceptance: async ({ input }) => {
                     flowOf().toggleAcceptance(input.runId, input.itemId, input.field);
                     return { ok: true };
@@ -2495,6 +2597,16 @@ export async function createDiy2App(opts: {
                     const bytes = ref.type === 'stored' ? await blobs().read(ref) : await readFile(ref.path);
                     return { base64: Buffer.from(bytes).toString('base64'), mime: ref.mime };
                 },
+            },
+            /**
+             * dev 专用（生产实例上 `devChaos` 是 undefined ⇒ 这几个 handler 直接报错，
+             * 等于没绑）。界面只在 `import.meta.env.DEV` 下渲染那块面板，CLI 也只在 dev 用。
+             */
+            dev: {
+                state: async () => devChaosOrThrow().state(),
+                apply: async ({ input }) => devChaosOrThrow().apply(input.faults),
+                off: async () => devChaosOrThrow().off(),
+                presets: async () => ({ presets: CHAOS_PRESETS }),
             },
             jobs: {
                 list: async () => ({ rows: jobs.list().map(jobRowOf) }),

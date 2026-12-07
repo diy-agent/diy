@@ -36,18 +36,27 @@ import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
 
 import {
+    setActivePreference,
     ShellFrame,
     useChrome,
     usePageWorkbench,
     Window,
     Workbench,
     type PageDef,
-    type WbApi,
     type WindowContribution,
 } from '@diy-agent/workbench-shell';
 
 import { globalContributions } from './global';
-import { materializeView, pageFor, settingsPage, specPage, statusPage, usagePage, wbViews, workflowPage } from './pages';
+import {
+    materializeView,
+    pageFor,
+    settingsPage,
+    specPage,
+    statusPage,
+    usagePage,
+    wbViews,
+    workflowPage,
+} from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
@@ -156,35 +165,52 @@ export const AREA_SLOTS = [
  * 标题栏中间的文字：普通房间就是房间名；**工作流页换成面包屑**（2026-12-03 用户：
  * 「在总标题栏加面包屑形式导航」）。
  *
- * 为什么是「任务 › 工作流 › run 名」而不是别的：工作流 run 属于某个任务（`workflow_runs.task_id`），
- * 人从任务房发 `/workflow/...` 起它，回头该能按原路回去 —— 一条能点回去的路径，
- * 比一串只读的 id 有用。
+ * 为什么是「任务 › 工作流 › run 名」而不是别的：一条 run 属于某个任务（`ownerId`），
+ * 人从任务页起它，回头该能按原路回去 —— 一条能点回去的路径，比一串只读的 id 有用。
+ *
+ * 工作流 run 有**自己独立的页面**（`/workflow/<runId>`），不进任务页；面包屑的「工作流」
+ * 那一级落回任务页左栏的「工作流」列表（2026-12-06 列表搬到左栏）。
+ * 归属从 room.data 的 `ownerId` 反查 —— 那个列才是唯一口径（`taskId` 早删了）。
  */
-function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): React.ReactNode {
+function PageTitle({ fallback }: { fallback: string | null }): React.ReactNode {
     const address = useAddress();
     const rooms = useRooms();
     if (address.page !== WORKFLOW_PAGE) return fallback;
-    // 工作流页的地址里只有 runId：任务从 room.data 反查（workflow room 记着 taskId）
+    // 工作流页的地址里只有 runId：父容器从 room.data 反查（workflow room 记着 ownerId）。
+    //
+    // 2026-12-06 修：这里原来读 `data.taskId`，而那个列早被迁移 055 删了、投影出来恒为
+    // 字符串 `"undefined"` —— 于是面包屑永远只显示「任务 › 工作流 › run 名」而点不回去。
+    // 归属的唯一口径是 `ownerId`（任务和项目都能起 run，两种都认）。
     const wfRoom = rooms.find(
         (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === address.id,
     );
-    const taskId = String((wfRoom?.data as { taskId?: string } | undefined)?.taskId ?? '');
-    const task = rooms.find((item) => item.id === taskId);
+    const ownerId = String((wfRoom?.data as { ownerId?: string } | undefined)?.ownerId ?? '');
+    const owner = rooms.find((item) => item.id === ownerId);
+    const ownerType = typeof wfRoom?.data['ownerType'] === 'string' ? wfRoom.data['ownerType'] : 'task';
     // room 标题是「<那句话> · <spec 名>」：面包屑最后一级只要前半（spec 名在下一行 / 卡片上有）
     const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
-    const backToTask = (): void => {
-        if (task === undefined) return;
-        // 「工作流」这一级要落到**右侧那个「工作流」tab**，不是默认的对话
-        api.setActive('workflows', 'task-workflows');
-        navigate(entityAddressOf(task));
+    /**
+     * 回宿主容器页。`selectWorkflows = true` 是「工作流」那一级：目标页要停在左栏的
+     * 工作流列表，而不是默认的「目标」tab。
+     *
+     * 为什么写目标页的 localStorage 偏好而不是 `api.setActive`：`api` 属于**当前**
+     * （工作流）页，`setActive` 只会写 `workbench:workflow`，对马上挂载的任务页无效
+     * —— 那行代码以前是死的（2026-12-07 复核发现，面包屑点了落在「目标」）。
+     */
+    const backToOwner = (selectWorkflows: boolean): void => {
+        if (owner === undefined) return;
+        if (selectWorkflows && typeof window !== 'undefined') {
+            setActivePreference(pageFor(owner.type).type, 'detail', 'task-workflows', window.localStorage);
+        }
+        navigate(entityAddressOf(owner));
     };
     return (
         <nav className="flex min-w-0 items-center gap-1 text-xs">
-            <button type="button" onClick={backToTask} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
-                {task === undefined ? '任务' : roomTitle(task)}
+            <button type="button" onClick={() => backToOwner(false)} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+                {owner === undefined ? (ownerType === 'project' ? '项目' : '任务') : roomTitle(owner)}
             </button>
             <span className="shrink-0 text-muted-foreground/60">›</span>
-            <button type="button" onClick={backToTask} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+            <button type="button" onClick={() => backToOwner(true)} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
                 工作流
             </button>
             <span className="shrink-0 text-muted-foreground/60">›</span>
@@ -217,6 +243,23 @@ function PageShell({
     const api = usePageWorkbench(page, wbViews, materializeView);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
     const room = useSelectedRoom();
+    /*
+     * 清掉**上一版留下的** `flow-chat` 运行时 tab（2026-12-07 用户把工作流改回独立页）。
+     *
+     * 布局偏好是持久化的（`workbench:<pageType>.opened`）：用户上一版在任务页开过工作流对话，
+     * 这版 `materializeView` 已经不认识那个 kind —— 不清的话，刷新后会在中间回来一个
+     * 标题还在、内容写「这个视图没有实现」的空壳 tab。只清一次，之后由用户正常开关。
+     */
+    const cleanedFlowTabs = useRef(false);
+    useEffect(() => {
+        if (cleanedFlowTabs.current) return;
+        cleanedFlowTabs.current = true;
+        for (const def of [page.center, ...page.sides]) {
+            for (const view of api.viewsOf(def.id)) {
+                if (view.id.startsWith('flow-chat:')) api.closeView(view.id);
+            }
+        }
+    }, [api, page]);
     return (
         <Workbench
             api={api}
@@ -225,7 +268,7 @@ function PageShell({
             global={global}
             chrome={chrome}
             onChromeChange={onChromeChange}
-            title={<PageTitle api={api} fallback={room === undefined ? null : roomTitle(room)} />}
+            title={<PageTitle fallback={room === undefined ? null : roomTitle(room)} />}
             areaSlots={AREA_SLOTS}
         />
     );

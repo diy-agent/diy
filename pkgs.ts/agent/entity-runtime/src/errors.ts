@@ -64,7 +64,12 @@ export function isTransportFailure(error: unknown): boolean {
  * 一次失败 → **机器可读的事实**（给界面渲染错误卡、给日志聚合用）。
  *
  * 判据顺序刻意是「先确定的、后模糊的」：超窗 → 传输 → HTTP 状态 → 兜底 unknown。
- * 宁可说「不认识」，也不要把 401 说成可重试 —— 那会让用户对着一个永远不会成功的请求反复重试。
+ *
+ * ── `retryable` 的口径（2026-12-06 用户裁）──
+ * 只给「重发就对了」的算可重试；**认不出来的不算** —— 停下来报错，由 UI 给人工重试按钮。
+ * 旧实现是 `status === 429 || 408 || >= 500`，于是 “The request body did not arrive in time”
+ * 这种**上游忙一下就回的 400** 被判死，一轮直接作废、用户得手打「继续」
+ * （实测 2026-12-06 一天 7 次、5 个不同会话）。那根本不是「请求有问题」，是「没按时送到」。
  */
 export function errorFactsOf(error: unknown): ErrorFacts {
     const raw = rawOf(error);
@@ -80,11 +85,30 @@ export function errorFactsOf(error: unknown): ErrorFacts {
         if (status === 401 || status === 403) {
             return { code: `provider/${String(status)}`, origin: 'provider', retryable: false, httpStatus: status, raw };
         }
-        // 429 / 5xx 是「等一下可能就好」，4xx 其余不是
-        const retryable = status === 429 || status === 408 || status >= 500;
-        return { code: `gateway/${String(status)}`, origin: 'gateway', retryable, httpStatus: status, raw };
+        // 400 里分两种：**参数真错**（重发没用）与**上游一时的脾气**（重发就好）
+        if (status === 400 && looksLikeRequestShapeError(errorTextOf(error))) {
+            return { code: 'gateway/400', origin: 'gateway', retryable: false, httpStatus: status, raw };
+        }
+        // 其余 4xx/5xx 一律可重试：429 / 408 / 5xx 是等一会就好，别的 4xx 多半是上游一时的毛病
+        return { code: `gateway/${String(status)}`, origin: 'gateway', retryable: true, httpStatus: status, raw };
     }
+    // 认不出来的错误：**不自动重试**（用户 2026-12-06 裁）。
+    // 理由：「不知道原因」时自动重发既可能白花钱，也会把真因掩盖在一串重试后面；
+    // 正确做法是停下来报错，并在 UI 上给一个**人工点**的重试按钮。
     return { code: 'app/unknown', origin: 'app', retryable: false, raw };
+}
+
+/**
+ * 这个 400 是不是「请求本身构造错了」（重发也不可能变）。
+ *
+ * 判据只看上游的**机器码/固定话术**，不看自由文本 —— 宁可多试一次，也别把偶发失败判死。
+ * “did not arrive in time” / “try again” 这类**明确是偶发**的话术要优先排除（反例保护）。
+ */
+function looksLikeRequestShapeError(text: string): boolean {
+    if (/did not arrive in time|try again|temporar|overloaded|rate.?limit|timeout/i.test(text)) return false;
+    return /context_length_exceeded|maximum context length|max_tokens|model_not_found|does not exist|unsupported (?:parameter|value|model)|invalid (?:parameter|schema|type)/i.test(
+        text,
+    );
 }
 
 /** 沿错误链找 HTTP 状态（ai-sdk 把 statusCode 放在 APICallError 上，也可能被包在 cause 里） */

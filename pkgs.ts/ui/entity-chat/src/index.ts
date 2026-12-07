@@ -108,6 +108,15 @@ export type { RoomDialogs } from './useRoomDialogs';
  * 模型配置是这一轮的核心能力（没配置就发不出去），它需要一个写入口；别的写路径仍然不放。
  */
 export { modelConfig } from './modelConfig';
+/**
+ * dev 专用的故障注入面板（**只在 dev 渲染**）。
+ *
+ * 为什么从 entity-chat 出而不从 diy2 出：它说的话是「模型请求怎么坏」，与 chat 是同一层关注；
+ * 而 diy2 那边只负责决定「要不要把这一页显示出来」（`import.meta.env.DEV`）。
+ * 生产实例上 `diy2.dev.*` 根本没绑 —— 两个面是同一件事。
+ */
+export { ChaosPanel } from './components/ChaosPanel';
+export { devChaos, type ChaosPreset, type ChaosState } from './devChaos';
 
 /**
  * 机器人配置的写面（设置页「机器人」那一段专用）—— 与 `modelConfig` 同一个理由：

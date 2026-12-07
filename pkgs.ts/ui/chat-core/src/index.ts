@@ -12,7 +12,7 @@ export {
     type MentionCandidate,
 } from './mention';
 export { MockChatClient, type MockOptions, type MockStep } from './mock';
-export { applyEvent, emptyState, fromSnapshot, type ConversationState } from './reduce';
+export { applyEvent, emptyState, fromSnapshot, type ConversationState, type TurnRetryState } from './reduce';
 export { jobOf, jobViewOfNotice, stripAnsi, type JobRow, type JobState, type JobView } from './job';
 export {
     awaitingText,
@@ -37,7 +37,13 @@ export {
     type TurnSettle,
 } from './end-footer';
 export { sessionCostOf, type SessionCost } from './cost';
-export { retryTextOf } from './retry';
+export {
+    canManualRetry,
+    retryCountdownText,
+    retryLineOf,
+    retryRemainMsOf,
+    retryTextOf,
+} from './retry';
 export {
     buildTimeline,
     type TimelineDelivery,
@@ -69,6 +75,8 @@ export {
     type Snapshot,
     type StreamEvent,
     type TurnEndReason,
+    type TurnRetries,
+    type TurnRetry,
     type TurnUsage,
     type ToolOutputRef,
 } from './types';

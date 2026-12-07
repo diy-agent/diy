@@ -15,6 +15,7 @@ import {
     MODES,
     modeOf,
     saveState,
+    setActivePreference,
     sizeOf,
     stateKey,
     viewsIn,
@@ -207,6 +208,26 @@ describe('偏好载入：坏数据不许把布局带歪', () => {
         }).not.toThrow();
     });
 
+    it('setActivePreference 只改目标页那份偏好的 active，其余字段保留（面包屑「工作流」用）', () => {
+        const storage = fakeStorage({
+            'workbench:task': JSON.stringify({ collapsed: { assets: true }, active: { detail: 'detail' }, opened: [] }),
+        });
+        setActivePreference('task', 'detail', 'task-workflows', storage);
+        const raw = JSON.parse(storage.getItem('workbench:task') ?? '{}') as Record<string, unknown>;
+        expect(raw['active']).toEqual({ detail: 'task-workflows' });
+        // 别的偏好不能被这次写覆盖
+        expect(raw['collapsed']).toEqual({ assets: true });
+        // 目标页挂载时读到的就是它
+        expect(loadState('task', storage)?.active).toEqual({ detail: 'task-workflows' });
+        // 坏数据 / 存储不可用不抛（导航照常，只是不预选 tab）
+        expect(() => {
+            setActivePreference('task', 'detail', 'x', fakeStorage({ 'workbench:task': '[1]' }));
+        }).not.toThrow();
+        expect(() => {
+            setActivePreference('task', 'detail', 'x', fakeStorage({}, 'set'));
+        }).not.toThrow();
+    });
+
     it('initialState 只收模板标记了 collapsed 的四边（center 收不起来）', () => {
         expect(initialState(page).collapsed).toEqual({ assets: true });
     });
@@ -276,7 +297,7 @@ describe('pageFor：未知类型不许掉进任务页', () => {
         expect(genericPage.center.id).toBe('conversation');
     });
 
-    it('任务页的左栏（detail）只住「这个容器是什么」：目标 / 详情 / Bot', () => {
+    it('任务页的左栏（detail）：目标 / 详情 / Bot / 工作流', () => {
         // 需求账本树是任务本体的一部分（与正文同级），而「详情」已经在那；
         // 两个 view 同一区域 = 界面自己长 tab，不需要新增区域 / 改模板约束。
         // 「目标」在前（默认选中 = 数组首位）：账本是这一页最常看的东西。
@@ -286,35 +307,41 @@ describe('pageFor：未知类型不许掉进任务页', () => {
             'units',
             'detail',
             'task-bots',
+            'task-workflows',
         ]);
-        // 项目没有内部拆分（unit 是 task 私有的轻实体）
-        expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['detail']);
+        // 项目没有内部拆分（unit 是 task 私有的轻实体），但有工作流列表
+        expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual([
+            'detail',
+            'task-workflows',
+        ]);
     });
 
-    it('工作流列表在**右侧 viewset**（任务与项目都在），不在左栏', () => {
-        // 2026-12-05 用户裁：工作流「放到右侧 viewset」。
-        // 分工是这条的理由：左栏回答「这个容器是什么」，右侧回答「它跑出过什么」——
-        // 工作流属于后者。
+    it('工作流列表在**左栏**（任务与项目都在），右侧只剩资产', () => {
+        // 2026-12-06 用户第五、六条：列表挪回左栏、对话开在中间。
         //
-        // 两侧的区域 id **必须一样**（都叫 `assets`）：标题栏那排区域开关是跨页的
-        // 固定清单（`App.tsx` 的 AREA_SLOTS），按 id 找区域 —— 换成 `workflows`
-        // 那颗按钮就会说「「资产」不属于这一页」，右侧永远打不开（真机实测踩到过）。
-        const rightOf = (type: 'task' | 'project'): string[] =>
-            pageFor(type)
+        // 这条与 12-05 的方向相反，写清为什么改：12-05 的判据是「左栏答容器是什么、
+        // 右侧答它跑出过什么」；但工作流**对话**要开在中间 viewset，入口（列表）必须就在
+        // 旁边 —— 左右各一边时点一条 run 得横跨整页，而右侧那一列同时还要放资产。
+        //
+        // 区域 id 仍然要对得上（`assets` / `detail` 都在 AREA_SLOTS 里）：标题栏那排开关
+        // 按 id 找区域，改了 id 就会说「「资产」不属于这一页」、右侧永远打不开（真机踩过）。
+        const sidesOf = (type: 'task' | 'project'): { right: string[] } => ({
+            right: pageFor(type)
                 .areas.filter((item) => item.slot === 'right')
-                .map((item) => item.id);
-        expect(rightOf('task')).toEqual(['assets']);
-        expect(rightOf('project')).toEqual(['assets']);
+                .map((item) => item.id),
+        });
+        // 任务页右侧是「资产」；项目页**没有右侧**了 —— 它那块唯一的内容（工作流列表）
+        // 搬去了左栏，空区域会渲染成永远的空白列（2026-12-06）
+        expect(sidesOf('task').right).toEqual(['assets']);
+        expect(sidesOf('project').right).toEqual([]);
 
         for (const type of ['task', 'project'] as const) {
-            const [areaId] = rightOf(type);
-            expect(viewsIn(wbViews, type, areaId!).map((item) => item.id), type).toContain('task-workflows');
-            // 而且不能又留在左栏（两处都出现 = 用户会在两个地方看到同一份列表）
-            expect(viewsIn(wbViews, type, 'detail').map((item) => item.id), type).not.toContain('task-workflows');
+            expect(viewsIn(wbViews, type, 'detail').map((item) => item.id), type).toContain('task-workflows');
+            // 而且不能还留在右侧（两处都出现 = 用户会在两个地方看到同一份列表）
+            expect(viewsIn(wbViews, type, 'assets').map((item) => item.id), type).not.toContain('task-workflows');
         }
-        // 任务页右侧是「工作流 + 资产」两个 view 同居 = 自己长成 tab
-        // （`artifacts` 那个是「产物」，仍在对话区，别和「资产」混了）
-        expect(viewsIn(wbViews, 'task', 'assets').map((item) => item.id)).toEqual(['task-workflows', 'assets']);
+        // 任务页右侧只剩「资产」一个 view（`artifacts` 那个是「产物」，仍在对话区，别混了）
+        expect(viewsIn(wbViews, 'task', 'assets').map((item) => item.id)).toEqual(['assets']);
     });
 
     it('每个模板的每个区域都有 view 落进去（否则那块永远是空白，且单 view 区域不给 ⋯）', () => {

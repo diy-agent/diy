@@ -23,6 +23,16 @@ import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
 import { friendlyError } from './errors';
 import {
+    BASE_BACKOFF_MS,
+    MAX_RETRIES,
+    backoffMsOf,
+    canRetry,
+    retryCauseOf,
+    retryReasonText,
+    stallRetryCauseOf,
+    type RetryCause,
+} from './retry-policy';
+import {
     DEFAULT_BUDGET,
     deriveCompactPosition,
     estimateChars,
@@ -49,7 +59,18 @@ import { nextId, Projector } from './projection';
 import { toMessage, type RoomEntry } from './room-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import type { SessionJournal } from './session-journal';
-import type { AgentEvent, Author, Bot, DeliveryState, Item, MessageKind, ProgressStage, TurnEndReason } from './types';
+import type {
+    AgentEvent,
+    Author,
+    Bot,
+    DeliveryState,
+    Item,
+    MessageKind,
+    ProgressStage,
+    TurnEndReason,
+    TurnRetries,
+    TurnRetry,
+} from './types';
 
 export interface CompactOptions {
     /** 压缩保留最近几轮（0 = 压到头，与 diy1 的 keepRounds 同语义） */
@@ -108,6 +129,13 @@ export interface TurnResult extends Turn {
      * 用的哪个模型」—— 而用户质疑账目时问的正是这两件。价目可能后天被改，快照才能解释旧账。
      */
     pricing?: TurnPricing;
+    /**
+     * 这一轮的重试记录（缺省 = 一次也没重试）。
+     *
+     * 结算行说「重试 2 次」、失败卡把每次的因由摊开；落进 `turn_settlements.retries`，
+     * 刷新后还查得到（实时那份走 `retry` 事件，ephemeral）。
+     */
+    retries?: TurnRetries;
     /** 这一轮的开始时刻（= `turn.start` 广播的那个值，同一个来源） */
     startedAt?: number;
     /**
@@ -152,7 +180,14 @@ export type SessionEvent =
      */
     | { type: 'progress'; turnId: string; awaiting: string; idleMs: number; alive: boolean; stage: ProgressStage }
     /** 开始 / 结束一轮（房间据此维护"谁在说话"） */
-    | { type: 'busy'; busy: boolean };
+    | { type: 'busy'; busy: boolean }
+    /**
+     * 这一轮**正在重试**（ephemeral，实时）。
+     *
+     * 与 `progress` 同纪律：房间只负责补 botId 后广播，**不落库**。它是「没出错，我马上再来」
+     * 的宣告，不是一条历史 —— 成功之后什么痕迹都不该留（失败会落错误条目 + 结算行里的 retries）。
+     */
+    | { type: 'retry'; turnId: string; retry: TurnRetry };
 
 export interface SessionStats {
     entries: number;
@@ -206,6 +241,13 @@ export interface SessionDeps {
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /** 压缩策略；默认 simpleCompactor */
     compactor?: Compactor;
+    /**
+     * 包在最底层 fetch 外面的装饰器（缺省不装）。
+     *
+     * 只为 dev 的故障注入存在（见 `agent.ts` 的 `RunOptions.decorateFetch`）：
+     * 房间把它从宿主一路透传下来，产品路径永远是 undefined。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     budget?: CompactOptions;
     /**
      * 覆盖模型窗口（token）。缺省按 modelKey 去模型目录查；测试注入用 ——
@@ -230,11 +272,19 @@ export interface SessionDeps {
     /** 看门狗判定间隔（缺省 5000ms）；测试可调小 */
     progressTickMs?: number;
     /**
-     * 首包停摆重试的**首次**退避（缺省 1000ms，每次翻倍）；测试传 0 跳过等待。
+     * 重试的**首次**退避（缺省 `BASE_BACKOFF_MS` = 2s，每次翻倍，单次封顶 30s）；
+     * 测试传 0 跳过等待。
      *
-     * 生产别调大：这个等待只是「别在网关排队时连打」，真正的时间预算在上游那侧（firstMs）。
+     * 名字留着 `stallRetryBackoffMs`：它历史上只管首包停摆，现在三类重试共用一套退避
+     * （见 `retry-policy.ts`）—— 改名要动一堆测试，收益只是好听。
      */
     stallRetryBackoffMs?: number;
+    /**
+     * 一轮最多重试几次（缺省 `MAX_RETRIES` = 5）。测试用小数字验「用尽」那条路。
+     *
+     * 为什么不叫 `maxAttempts`：它**不含**第一次尝试 —— `5` 的意思就是用户说的「重试 5 次」。
+     */
+    maxRetries?: number;
     /**
      * 把附件 ref 读成字节（宿主注入：diy2 读 `<home>/blobs`，测试用内存表）。
      *
@@ -987,51 +1037,45 @@ export class BotSession {
         const maxOutputTokens = outputBudget.maxOutputTokens;
         const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
         /**
-         * 超窗自愈：**只重试一次**。
+         * 重试预算与记录 —— **一套**，不分原因各算一份（2026-12-06 用户裁）。
          *
-         * 判据来自上游（`run.failed.overflow`，`agent.ts` 认的是 `context_length_exceeded` 一类
-         * 明确信号）：只有它才走这条路 —— 其它 400（reasoning_content 缺失、模型不在套餐里）
-         * 压一次是白花钱，还会把真错误盖掉。
+         * 以前是三个独立的 if：transport 2 次、stall 2 次、overflow 1 次，各带各的常量。
+         * 合并的理由见 `retry-policy.ts` 的文件头：人只需要记住一个数，界面也只有一种
+         * 「重试中」。判据（能不能重试）仍然只在 `retry-policy.ts` 里，这里只做计数与广播。
          *
-         * 为什么需要：压缩判据只看**轮首**（上面那次 `this.compact()`），而轮内 200 步每步全量
-         * 重发、单条工具输出 50KB，几十步就能把请求从 20 万堆到 100 万（2026-11-27 task-mwlxxv3u
-         * 实证）。这一轮已经跑了大半，直接整轮作废是最坏的结果 —— 压掉一段历史从头再发就好。
+         * `retryLog` 记每一次（落进 `turn.end` 的 `retries`）：结算行说「重试 2 次」、
+         * 失败卡把每次的原因列出来 —— 两处读的是同一份数据。
          */
-        let overflowRetried = false;
-        /**
-         * 首包停摆重试：**只重试「一个字节都还没来」的那种**（`phase === 'first'` 且本轮尚无产出）。
-         *
-         * 为什么它能重试而其它两种不能：首包超时意味着模型一个字都没发出去 ⇒ 重发不会让用户看到
-         * 两遍话、也不会把已发生的工具调用再跑一次。而 `stream`（已吐字）与 `tool`（工具在跑）超时
-         * 重试都会造成重复副作用，只能判死 —— 这也是 `idleMs` 要**紧**的原因（宁早勿晚）。
-         *
-         * 为什么需要：`firstMs` 量的是排队 + 冷启，而 opencode-go 实测 ttfb 能到 96.5s / 120.3s
-         * （2026-11-29，见 `stall-watchdog.ts` 顶部）—— 这种长尾当作「这一轮废了」是把钱和白聊的量
-         * 一起丢掉，重发一次就好了。dsh 也是这么干的（`llm-retry`：TIMEOUT 进可重试白名单，5 次退避）。
-         *
-         * 总长的界：`firstMs × (1 + MAX_STALL_RETRIES)` = 300s × 3 = 15 分钟封顶。
-         * **不另设一个「总时长」参数** —— 多一个数就多一处能配错，而这个界是结构性的。
-         */
-        const MAX_STALL_RETRIES = 2;
-        let stallRetries = 0;
-        /**
-         * 传输失败重试（`run.failed.transport`：`EPIPE` / `ECONNRESET` 一类，请求根本没送达）。
-         *
-         * 为什么自己重试而不用 SDK 的：ai-sdk 的 `maxRetries` 确实会重试这种错（`handleFetchError`
-         * 把网络错标了 `isRetryable: true`），但它的重试循环**没有任何回调**（
-         * `retryWithExponentialBackoff` 只有 maxRetries / shouldRetry / getDelayInMs），
-         * 过程完全不可见、后果还被包成 `RetryError`：界面看不到「重试中」，日志也数不出第几次。
-         * 可见的那两个钩子（`onLanguageModelCallStart/End`）每次尝试会再触发一次，能数，
-         * 但那就变成了「让它重试、我们在旁边数」—— 不如直接自己重。
-         * dsh 也是自己重（`llm-retry`：TRANSPORT / TIMEOUT 进白名单，5 次退避）。
-         *
-         * 安全边界：只有「本次尝试一个字都没发出去」才重试（`attemptEmitted` 守卫）——
-         * `EPIPE` 停在该阶段，但若它发生在多步轮次的第 N 步、前面已经吐过字，就不能重发。
-         */
-        const MAX_TRANSPORT_RETRIES = 2;
-        let transportRetries = 0;
+        const maxRetries = this.deps.maxRetries ?? MAX_RETRIES;
+        /** 已经重试过几次（**不含**第一次尝试） */
+        let retriesUsed = 0;
+        const retryLog: TurnRetry[] = [];
+        /** 上一次退避等了多少（测试里用 0 跳过真等；生产按 `MAX_BACKOFF_MS` 封顶） */
+        const backoffBaseMs = this.deps.stallRetryBackoffMs ?? BASE_BACKOFF_MS;
+        /** 本轮会不会再有下一次重试（收尾时写 `exhausted`：让界面知道要不要引导人点重试） */
+        let retryExhausted = false;
         /** 这次重试是为了什么（`overflow` 要压缩，其余只退避） */
-        let retryCause: 'overflow' | 'stall' | 'transport' | undefined;
+        let retryCause: RetryCause | undefined;
+        /**
+         * 记账 + 广播一次重试。
+         *
+         * 顺序刻意是「先广播再等」：界面上那句「第 2/5 次 · 4s 后」的倒计时从广播那一刻起跳，
+         * 人看到的等待与实际等待是同一段时间。反过来（等完再报）会让人先看到 4 秒空白。
+         */
+        const noteRetry = (decision: { cause: RetryCause; code: string }, delayMs: number, at: number): void => {
+            retriesUsed += 1;
+            const retry: TurnRetry = {
+                attempt: retriesUsed,
+                max: maxRetries,
+                code: decision.code,
+                reason: retryReasonText(decision.cause),
+                delayMs,
+                at,
+            };
+            retryLog.push(retry);
+            // 过程事实（ephemeral）：房间补 botId 后广播，不落库（见 SessionEvent 的 `retry`）
+            this.emit({ type: 'retry', turnId: turn.turnId, retry });
+        };
         try {
             const run = this.deps.run ?? runAgent;
             while (true) {
@@ -1080,6 +1124,7 @@ export class BotSession {
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
+                    ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
                     // 每次请求的三段摘要（u142）→ 会话日志一行。
                     // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
                     // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。
@@ -1124,41 +1169,67 @@ export class BotSession {
                         this.lastUsage = usage;
                     },
                 })) {
-                    // 超窗**不进 Projector**：这一轮马上要重跑，错误条目得扣住 ——
-                    // 落了条目用户就会看到一条「超窗失败」，而它其实马上自愈了
-                    if (event.type === 'run.failed' && event.overflow === true && !overflowRetried) {
-                        retry = true;
-                        retryCause = 'overflow';
-                        break;
-                    }
-                    // 停摆：**本次模型调用**一个字都没吐 ⇒ 退避后重发（工具时段除外：重跑工具会重复副作用）
-                    //
-                    // 判据从「整轮」改成「本次调用」（2026-11-30）：多步轮次的第 N 步同样要排队 / 冷启，
-                    // 用整轮的 `attemptEmitted` 会把「第 1 步说过话」当成「第 2 步不能重试」，
-                    // 于是任务类房间（几乎每步都调工具）一停摆就整轮作废 —— 这就是高频「失联」的由来。
-                    if (
-                        event.type === 'run.failed' &&
-                        event.stall !== undefined &&
-                        event.stall.phase !== 'tool' &&
-                        event.stall.emittedInCall === false &&
-                        stallRetries < MAX_STALL_RETRIES
-                    ) {
-                        stallRetries += 1;
-                        retry = true;
-                        retryCause = 'stall';
-                        break;
-                    }
-                    // 请求没送达（EPIPE 一类）：同一条安全边界 —— 本次尝试还没交过任何东西
-                    if (
-                        event.type === 'run.failed' &&
-                        event.transport === true &&
-                        !attemptEmitted &&
-                        transportRetries < MAX_TRANSPORT_RETRIES
-                    ) {
-                        transportRetries += 1;
-                        retry = true;
-                        retryCause = 'transport';
-                        break;
+                    /**
+                     * 一次失败 → 要不要再来一次。**判据只有 `retry-policy.ts` 那一份**。
+                     *
+                     * 三件事按顺序判，任一成立就重试（预算与记录共用一套）：
+                     *   ① 停摆：本次模型调用一个字都没吐（`emittedInCall === false`）—— 重发安全；
+                     *   ② 失败事实可重试（网络 / 429 / 408 / 5xx）且本次尝试还没交过东西；
+                     *   ③ 上下文超窗：压一段历史再发（它本身就是「交过东西」的例外 —— 请求被拒了，
+                     *      没有产出，所以不看 `attemptEmitted`）。
+                     *
+                     * **不认识的一律不重试**（`facts.retryable === false`）：401/403、`app/unknown`、
+                     * 模型不在套餐里 —— 那些重试一百次也不会成功，只是白等 62 秒再报同一个错。
+                     */
+                    if (event.type === 'run.failed') {
+                        // 判据来源排优先级：停摆事实（它知道是哪个 await）→ 超窗标志（agent 层认出的
+                        // 明确信号）→ `facts` 那一份（网络 / 429 / 5xx）→ 老的 `transport` 布尔（兼容）。
+                        // 前三者都是 agent 层给的**事实**，这里不自己看错误文案。
+                        const decision =
+                            stallRetryCauseOf(event.stall) ??
+                            (event.overflow === true
+                                ? ({ cause: 'overflow', code: 'context/overflow' } as const)
+                                : undefined) ??
+                            retryCauseOf(event.facts) ??
+                            (event.transport === true && !attemptEmitted
+                                ? ({ cause: 'network', code: 'network/unknown' } as const)
+                                : undefined);
+                        // 安全性：只有「本次尝试一个字都没发出去」才重发（超窗除外 —— 请求被拒了，
+                        // 没有产出可重复）。已经吐过字还重发，时间线上会出现同一段话两遍。
+                        const safeToResend = decision === undefined || decision.cause === 'overflow' || !attemptEmitted;
+                        let canGo = decision !== undefined && safeToResend && canRetry(retriesUsed, maxRetries);
+                        if (canGo && decision?.cause === 'overflow') {
+                            /**
+                             * 超窗：**先压再决定**。压不动（上下文一点没变小）就不重试 ——
+                             * 再发还是同一个超窗，连发 5 次只会白烧 5 次摘要调用，而人看到的
+                             * 却是「它在努力」。这种情况走下面的正常失败路径（错误条目 + 结算）。
+                             *
+                             * 为什么判据看 token 而不是 `dropped`：折叠一条早期条目、再补一条压缩说明，
+                             * 条目数变了而 token 预估可能一点没降 —— 那正是「压了也没用」。
+                             */
+                            watch.enter('compact');
+                            let compressed: CompactEvent | null;
+                            try {
+                                compressed = await this.compact({ turn: turn.turn, turnId: turn.turnId, force: true });
+                            } finally {
+                                watch.settle('compact');
+                            }
+                            canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
+                        }
+                        if (canGo && decision !== undefined) {
+                            retryCause = decision.cause;
+                            // 超窗不等：压已经花掉时间了，等待对「请求太大」毫无帮助，只是白让人坐着
+                            const delayMs =
+                                decision.cause === 'overflow' ? 0 : backoffMsOf(retriesUsed + 1, backoffBaseMs);
+                            noteRetry(decision, delayMs, Date.now());
+                            // 失败原文仍由 Projector 落成条目，但**这一条**要扣住 ——
+                            // 一轮马上要重跑，人现在看到「本轮失败」是假的。
+                            retry = true;
+                            break;
+                        }
+                        // 到这里 = 不会再重试：预算用尽 / 这一类不可重试 / 压不动 / 安全边界不满足
+                        retryExhausted = true;
+                        retryCause = decision?.cause;
                     }
                     watch.apply(event);
                     if (event.type === 'run.failed') {
@@ -1201,43 +1272,32 @@ export class BotSession {
                     }
                 }
                 if (!retry) break;
-                if (retryCause === 'stall' || retryCause === 'transport') {
-                    const transport = retryCause === 'transport';
-                    // 首包停摆：**不压缩、不动上下文** —— 问题在上游没回，不是请求太大。
-                    // `attemptEmitted` 为假才走到这里，所以时间线上不会出现同一段话两遍。
-                    await sleepUnlessAborted(
-                        (this.deps.stallRetryBackoffMs ?? 1000) *
-                            2 ** ((transport ? transportRetries : stallRetries) - 1),
-                        abort.signal,
-                    );
-                    // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
-                    stallFact = undefined;
-                    // 过程事件（`scope: trace`）：**只留档**。以前它落成一条房间 notice，
-                    // 结果人得从一串「已重新发起（第 2/3 次）」里找真正的结论（2026-11-30 裁）。
-                    this.deps.journal?.step({
-                        turn: turn.turn,
-                        turnId: turn.turnId,
-                        step: transport ? 'retry' : 'stall-retry',
-                        text: transport
-                            ? `请求没能送达（连接被对端关掉了）：已重新发起（第 ${String(transportRetries)}/${String(MAX_TRANSPORT_RETRIES)} 次）。`
-                            : `上游首包一直没有回应：已重新发起（第 ${String(stallRetries)}/${String(MAX_STALL_RETRIES)} 次）。还没吐出任何内容，不会重复。`,
-                    });
-                    continue;
+                // 重试前的那段等待：**超窗不等**（压完立刻重发），其余按退避
+                // （等待时长已经在 `noteRetry` 里广播给界面了，这里只是真等）。
+                const retryAt = retryLog[retryLog.length - 1];
+                if (retryAt !== undefined && retryAt.delayMs > 0) {
+                    await sleepUnlessAborted(retryAt.delayMs, abort.signal);
                 }
-                // 超窗：压掉一段历史再从头发一次（**只此一次**，压完还超就老实报错）
-                overflowRetried = true;
-                watch.enter('compact');
-                try {
-                    await this.compact({ turn: turn.turn, turnId: turn.turnId, force: true });
-                } finally {
-                    watch.settle('compact');
-                }
-                // 过程事件（`scope: trace`）：只留档，不进房间时间线（同上）
+                // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
+                stallFact = undefined;
+                // 超窗的压缩已经在判定那一刻做完了（见上面「先压再决定」）——
+                // 这里不再压一遍：那会把刚压好的上下文再压一次，白烧一次摘要调用。
+                // 过程事件（`scope: trace`）：**只留档、不上时间线**（2026-11-30 裁）。
+                // 人看的那份在 `retry` 事件里（轮次底行实时那一行），这里留档是给排障用的。
+                const last = retryLog[retryLog.length - 1];
                 this.deps.journal?.step({
                     turn: turn.turn,
                     turnId: turn.turnId,
-                    step: 'context-overflow',
-                    text: '上一份请求超过了模型窗口：已压掉一段历史，这一轮从头再跑一次。',
+                    step:
+                        retryCause === 'overflow'
+                            ? 'context-overflow'
+                            : retryCause === 'stall'
+                              ? 'stall-retry'
+                              : 'retry',
+                    text:
+                        last === undefined
+                            ? '重新发起这一轮'
+                            : `${last.reason}：已重新发起（第 ${String(last.attempt)}/${String(last.max)} 次）。`,
                 });
             }
         } catch (error) {
@@ -1323,6 +1383,18 @@ export class BotSession {
                     ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
                     ...(priced === undefined ? {} : { pricing: priced.pricing }),
                     ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+                    // 重试记录（没有就不带）：结算行说「重试 2 次」、失败卡列每次的原因。
+                    // `exhausted` 让界面知道「它自己不会再试了」→ 该把「重试」按钮给人。
+                    ...(retryLog.length === 0
+                        ? {}
+                        : {
+                              retries: {
+                                  used: retryLog.length,
+                                  max: maxRetries,
+                                  exhausted: retryExhausted,
+                                  items: retryLog,
+                              },
+                          }),
                 },
             });
 

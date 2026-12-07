@@ -18,12 +18,14 @@ import * as React from 'react';
 
 import { Button } from '@diy-agent/ui-shadcn';
 
-import { Code } from 'lucide-react';
+import { Code, Square } from 'lucide-react';
 import { ErrorCard } from './ErrorCard';
 import { RetryButton } from './RetryButton';
 import { formatAtAbsolute, formatClock } from '../model';
 import { CopyButton } from './CopyButton';
+import { RetryingIndicator } from './RetryingIndicator';
 import { RunningIndicator } from './RunningIndicator';
+import { useBotRetry } from './useBotRetry';
 import { useNow } from './useNow';
 
 const TONE_CLASS: Record<'muted' | 'warn' | 'bad', string> = {
@@ -55,6 +57,10 @@ export function TurnFooter({
 }) {
     // 还在跑：typing（一个字没吐）/ 有一段在流 / 工具跑完等下一段 —— 三者都算「这一轮没结束」
     const live = entry.streaming === true || entry.waiting === true;
+    // 「正在重试」是**这一轮还在继续**的一种形态（用户原话：「并未出错退出，还在重试」）——
+    // 所以它也算 live：底行要给进度而不是结算，失败卡也不能画（那会与「还在重试」打架）。
+    const retry = useBotRetry(roomId, entry.author?.id);
+    const retrying = retry !== undefined;
     const settle = turnSettleOf(entry.turn);
     const startedAt = entry.turn?.startedAt ?? entry.at;
     const now = useNow(live);
@@ -72,7 +78,7 @@ export function TurnFooter({
     const [showConclusion, setShowConclusion] = React.useState(false);
 
     // 既没在跑、也没有结算事实（老数据 / 快照重放）：这一行不出现 —— 空行比假数据更吵
-    if (!live && settle === undefined) return null;
+    if (!live && !retrying && settle === undefined) return null;
 
     const facts = settleFactsOf(entry.turn);
 
@@ -82,27 +88,38 @@ export function TurnFooter({
             <div
                 className={`flex min-w-0 items-center gap-1.5 ${live ? 'text-muted-foreground' : TONE_CLASS[settle?.tone ?? 'muted']}`}
             >
-                {live ? (
+                {live || retrying ? (
                     <>
                         {onStopBot !== undefined && entry.author !== undefined && (
+                            /* 图标而不是「停」这个字（2026-12-06 用户要求）。
+                             * 为什么是方块：这是"停止"的通用符号（媒体播放器 / CI / 构建工具都用它），
+                             * 一个汉字在只有 20px 的行高里比图标更抢眼，也读不出"这是个按钮"。
+                             * `aria-label` 保留完整文字：读屏与悬停都要有说法。 */
                             <Button
                                 variant="ghost"
-                                size="xs"
+                                size="icon-xs"
                                 onClick={() => onStopBot(entry.author!.id)}
                                 title="停这一轮"
-                                className="h-5 shrink-0 px-1 text-muted-foreground"
+                                aria-label="停这一轮"
+                                className="size-5 shrink-0 text-muted-foreground"
                             >
-                                停
+                                <Square className="size-3 fill-current" aria-hidden="true" />
                             </Button>
                         )}
-                        {/* `since` / `stallable`：没有 progress 事实时（刚刷新）退到 180s 兜底；
-                            waiting 不给 stallable —— 它的起点含已推进的内容，会误报（见 stuckHintOf） */}
-                        <RunningIndicator
-                            roomId={roomId}
-                            botId={entry.author?.id}
-                            since={startedAt}
-                            stallable={entry.waiting !== true}
-                        />
+                        {/* 重试中优先显示那一句（第 N/M 次 · 为什么 · 还要等多久）：
+                            「正在等模型… 12s」在重试期间是废话 —— 人真正想知道的是「它还要不要我管」 */}
+                        {retrying ? (
+                            <RetryingIndicator retry={retry} />
+                        ) : (
+                            /* `since` / `stallable`：没有 progress 事实时（刚刷新）退到 180s 兜底；
+                                waiting 不给 stallable —— 它的起点含已推进的内容，会误报（见 stuckHintOf） */
+                            <RunningIndicator
+                                roomId={roomId}
+                                botId={entry.author?.id}
+                                since={startedAt}
+                                stallable={entry.waiting !== true}
+                            />
+                        )}
                     </>
                 ) : (
                     <>
@@ -153,8 +170,10 @@ export function TurnFooter({
             </div>
         </div>
         {/* 失败不能只有一行灰红字（用户 2026-11-30：「本轮失联 · 5m23s · 7 次工具」看不出该干嘛）：
-            失联 / 不明原因 / 报错统一补一张错误卡，能重试的直接给按钮。 */}
-        {!live && failureCard && settle?.tone === 'bad' && (
+            失联 / 不明原因 / 报错统一补一张错误卡，能重试的直接给按钮。
+            重试史**不进卡**（2026-12-06 用户裁）：那是过程，底行已经实时说过；
+            卡里只留「什么错 + 要不要重试」。 */}
+        {!live && !retrying && failureCard && settle?.tone === 'bad' && (
             <ErrorCard
                 message={settle.detail ?? settle.label}
                 {...(retryText === undefined ? {} : { action: <RetryButton roomId={roomId} text={retryText} /> })}

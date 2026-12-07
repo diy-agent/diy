@@ -1,26 +1,24 @@
-// TaskWorkflows.tsx —— 右侧 viewset 里的「工作流」view（2026-12-03 用户要；12-05 两次调整）。
+// TaskWorkflows.tsx —— 「这个容器跑过哪些工作流」的列表（任务页 / 项目页左栏的「工作流」view）。
 //
-// 用户原话（12-03）：「给任务的左栏加一个 viewtab，工作流，把任务所属的工作流卡片 list
-// 显示出来，点击后跳转」。当时落在左栏（`area('detail')`），回答的是
-// 「这个容器跑过哪些工作流、各自到哪了」—— 工作流自己的页面在 `/workflow/<id>`。
+// 位置史（都被用户推翻过，写下来免得再走回头路）：
+//   · 12-03 用户要在任务左栏加 view；12-05 挪到右侧（理由「左栏答容器是什么、右侧答它跑出过什么」）；
+//   · 12-06 用户第五、六条又改回左栏 —— 当时工作流**对话**要开在中间 viewset，入口（列表）
+//     必须就在旁边；左右各一边时点一条 run 得横跨整页，而右侧那一列还要放资产。
+//   · 12-07 用户把 run 的落点改回**独立页** `/workflow/<runId>`（「不要包含在 task 页面里了」）：
+//     任务页不再开工作流对话 tab，但列表仍留在左栏 —— 它只是「这个容器跑过哪些 run」的索引。
+//   现在：同一份组件同时挂 task 与 project，只换容器 id；点卡片进独立页。
 //
-// 2026-12-05 两句，按顺序：
-//   ① 「项目的工作流没有落点，需要显示到项目左侧 view 里，可以考虑组件复用」
-//      → `placement` 同时挂 task 与 project，**同一个组件**、只换传下去的容器 id；
-//   ② 「把工作流 view 放到右侧 viewset」→ 位置从左侧改到右侧（slot=right）。
-// 分工是位置的理由：左栏回答「这个容器是什么」，右侧回答「它跑出过什么」。
-//
-// 区域 id 两边不同（任务 `assets`、项目 `workflows`）：`definePage` 硬校验
-// 「一个 slot 只有一个区域」，而任务页右侧本来就有「资产」，所以工作流与它同居、
-// 界面自己长成 tab —— 是**同一列、同一个 view**，别按区域 id 去猜位置。
+// 每条卡片的落点是**它自己的独立页** `/workflow/<runId>`：点一下离开容器页，
+// 工作流页自己带阶段条 / 需求文档 / 验收 / 对话。任务页只负责「列出这个容器跑过哪些 run」。
 //
 // 数据只读 `flow.list(容器 id)`：轻量快照（阶段 / 需求文档 / 验收项），所以敢 5 秒轮一次。
 // 卡片上的进度按「第几步 / 共几步」说 —— 那就是 `index` 与 `steps`，不必再拉 status。
+// 历史（completed / cancelled）仍在**这里**列（折叠），导航栏才过滤 —— 这里就是它的入口。
 
 import type { FlowReason } from '@diy-agent/entity-runtime';
 import * as React from 'react';
 
-import { addressOf, diy2, navigate, openEntity, useSelectedRoom } from '@diy-agent/entity-chat';
+import { addressOf, diy2, openEntity, useSelectedRoom } from '@diy-agent/entity-chat';
 import { flowStatusText } from './flowStatus';
 
 /** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项）。
@@ -68,7 +66,7 @@ function agoText(at: number): string {
 }
 
 /** 一张流程卡：标题 / 状态 / 当前阶段 / 验收进度 */
-function RunCard({ run }: { run: RunRow }): React.JSX.Element {
+function RunCard({ run, onOpen }: { run: RunRow; onOpen: (runId: string) => void }): React.JSX.Element {
     const index = run.stages.findIndex((stage) => stage.id === run.currentStage);
     const stageText =
         run.status === 'completed'
@@ -94,8 +92,13 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
     return (
         <button
             type="button"
+            /*
+             * 点一张卡 = 进这条 run 的**独立页** `/workflow/<runId>`（2026-12-07 用户：
+             * 「挂在的 flow 链接改回显示独立 flow 页面，不要包含在 task 页面里了」）。
+             * 任务页只保留列表；run 的阶段条 / 需求文档 / 验收 / 对话都在它自己的页面里。
+             */
             onClick={() => {
-                navigate(addressOf('workflow', run.runId));
+                onOpen(run.runId);
             }}
             className="block w-full rounded-lg border border-border bg-card p-2.5 text-left text-xs hover:bg-accent/40"
         >
@@ -129,7 +132,15 @@ function RunCard({ run }: { run: RunRow }): React.JSX.Element {
 }
 
 /** 新建一次流程（新版：一个 run = 一个单元 + 阶段序列） */
-function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void }): React.JSX.Element {
+function NewFlowForm({
+    ownerId,
+    onDone,
+    onStarted,
+}: {
+    ownerId: string;
+    onDone: () => void;
+    onStarted: (runId: string) => void;
+}): React.JSX.Element {
     const [title, setTitle] = React.useState('');
     const [doc, setDoc] = React.useState('');
     const [acceptance, setAcceptance] = React.useState('');
@@ -164,9 +175,9 @@ function NewFlowForm({ ownerId, onDone }: { ownerId: string; onDone: () => void 
             })
             .then((result) => {
                 const run = result as { runId?: string };
-                // 先用 `openEntity` 刷一次列表：这间 room 是刚建的，旧列表里没有它，
-                // 直接 `navigate` 会被当坏地址吞成「原地不动」
-                if (run.runId !== undefined) void openEntity(addressOf('workflow', run.runId));
+                // 刚建出来的 run 还不在 rooms 列表里：`onStarted` 走 `openEntity`（先刷新再导航），
+                // 否则地址会被当成坏地址静默落回原地（2026-12-05 踩过）
+                if (run.runId !== undefined) onStarted(run.runId);
                 onDone();
             })
             .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
@@ -243,6 +254,16 @@ export function TaskWorkflowsView(): React.JSX.Element {
      * 叫 taskId 会让人以为项目那条路径不存在（正是 2026-12-05 那个 bug 的形状）。
      */
     const ownerId = room?.id ?? '';
+    /*
+     * 点一条 run = 打开**它自己的独立页** `/workflow/<runId>`（2026-12-07 用户：
+     * 「挂在的 flow 链接改回显示独立 flow 页面，不要包含在 task 页面里了」）。
+     *
+     * 走 `openEntity` 而不是 `navigate`：刚起出来的 run 还不在 rooms 列表里，
+     * 直接导航会被当坏地址静默落回原地（2026-12-05 踩过）；已存在的 run 只是多一次刷新。
+     */
+    const openRun = React.useCallback((runId: string) => {
+        void openEntity(addressOf('workflow', runId));
+    }, []);
     const [rows, setRows] = React.useState<readonly RunRow[]>([]);
     const [error, setError] = React.useState('');
     /** 历史工作流默认收起（2026-12-03 用户：已完成的不该占着列表头部） */
@@ -292,7 +313,9 @@ export function TaskWorkflowsView(): React.JSX.Element {
                 {error !== '' && <span className="truncate text-destructive">{error}</span>}
             </div>
             <div className="min-h-0 flex-1 space-y-2 overflow-auto p-2">
-                {creating && <NewFlowForm ownerId={ownerId} onDone={() => setCreating(false)} />}
+                {creating && (
+                    <NewFlowForm ownerId={ownerId} onDone={() => setCreating(false)} onStarted={openRun} />
+                )}
                 {rows.length === 0 && !creating && (
                     <div className="p-2 text-xs text-muted-foreground">
                         这里还没有跑过流程。
@@ -300,7 +323,7 @@ export function TaskWorkflowsView(): React.JSX.Element {
                     </div>
                 )}
                 {rows.filter((run) => !isHistory(run)).map((run) => (
-                    <RunCard key={run.runId} run={run} />
+                    <RunCard key={run.runId} run={run} onOpen={openRun} />
                 ))}
                 {(() => {
                     const history = rows.filter(isHistory);
@@ -321,7 +344,7 @@ export function TaskWorkflowsView(): React.JSX.Element {
                             {historyOpen && (
                                 <div className="mt-1 space-y-2">
                                     {history.map((run) => (
-                                        <RunCard key={run.runId} run={run} />
+                                        <RunCard key={run.runId} run={run} onOpen={openRun} />
                                     ))}
                                 </div>
                             )}

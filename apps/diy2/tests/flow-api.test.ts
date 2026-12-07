@@ -26,6 +26,8 @@ function makeFlow(): {
     systems: { roomId: string; text: string }[];
     /** 事件消息（进上下文、不叫醒）：spec 推送用它 */
     events: { roomId: string; text: string }[];
+    /** `setRoomMembers` 的调用记录：推送 spec 后成员要整体换掉（u184） */
+    members: { roomId: string; botIds: string[] }[];
     store: ReturnType<typeof openStore>;
     /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
     setBusy: (busy: boolean) => void;
@@ -62,6 +64,8 @@ function makeFlow(): {
     const systems: { roomId: string; text: string }[] = [];
     /** 事件消息（进上下文、不叫醒）—— spec 推送用它 */
     const events: { roomId: string; text: string }[] = [];
+    /** 推送 spec 后「房间成员整体设成这批」的调用记录（u184） */
+    const members: { roomId: string; botIds: string[] }[] = [];
     /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
     let roomBusy = false;
     /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
@@ -98,6 +102,9 @@ function makeFlow(): {
         // 改成返回「刚刚」，那时即使 step.updated_at 很旧也不该判死。
         lastActivityOf: () => lastActivity,
         cancelTurn: () => undefined,
+        setRoomMembers: (roomId, botIds) => {
+            members.push({ roomId, botIds: [...botIds] });
+        },
     });
     return {
         flow,
@@ -105,6 +112,7 @@ function makeFlow(): {
         said,
         systems,
         events,
+        members,
         store,
         setBusy: (busy) => {
             roomBusy = busy;
@@ -322,6 +330,18 @@ describe('flow 命令面', () => {
         expect(snap.acceptance[0]?.humanDone).toBe(true);
         expect(snap.acceptance).toHaveLength(3);
         expect(flow.exportDoc(runId)).toContain('## 验收项');
+    });
+
+    it('改名写进 flow_runs.title（侧栏那一行读的就是它）', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.rename(runId, '  短一点的标题  ');
+        // 真源：run 自己的 title（不是 room.data —— 那是投影）
+        expect(store.flowRunOf(runId)?.title).toBe('短一点的标题');
+        expect(flow.status(runId)?.title).toBe('短一点的标题');
+        // 空标题 / 没变的标题都不写（空标题会让侧栏那一行变成一行 id）
+        await flow.rename(runId, '   ');
+        expect(store.flowRunOf(runId)?.title).toBe('短一点的标题');
     });
 });
 
@@ -650,6 +670,83 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
         });
 
         expect(store.flowRunOf(runId)!.stages.map((s) => s.id)).toEqual(before);
+    });
+});
+
+describe('推送 spec 后 bots / 房间成员跟着换（u184）', () => {
+    it('阶段 id 变了：新 bot 建出来、旧 bot 软删、成员整体换掉', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'pr', name: 'PR', actor: 'bot', advance: 'auto', instruction: '开 PR' },
+                { id: 'merge', name: 'merge', actor: 'bot', advance: 'auto', instruction: '合并' },
+            ] as never,
+        });
+        const before = h.store.flowRunOf(runId)!;
+        const oldPr = before.bots['pr'];
+        const oldMerge = before.bots['merge'];
+        expect(oldPr).toBeTruthy();
+        expect(oldMerge).toBeTruthy();
+
+        // 新 spec 把 pr + merge 合成 pr-merge（正是 fl-01a24a6c 的形状）
+        h.store.saveFlowSpec({
+            id: 'merged',
+            name: '合并 PR 段',
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'pr-merge', name: 'PR & merge', actor: 'bot', advance: 'auto', instruction: '开并合并' },
+            ],
+        });
+        const result = await h.flow.pushSpec(runId, 'merged');
+        expect(result.ok).toBe(true);
+
+        const after = h.store.flowRunOf(runId)!;
+        // key 集合与新 stages 完全相等
+        expect(Object.keys(after.bots).sort()).toEqual(['dev', 'pr-merge']);
+        const alive = new Set(h.store.listBots().map((row) => row.id));
+        expect(alive.has(after.bots['dev']!)).toBe(true);
+        expect(alive.has(after.bots['pr-merge']!)).toBe(true);
+        // 旧阶段的 bot 软删：listBots 里看不见，但记录还在（阶段加回来能复用）
+        expect(alive.has(oldPr!)).toBe(false);
+        expect(alive.has(oldMerge!)).toBe(false);
+
+        // 房间成员整体设成「任务 bot + 新阶段 bot（按阶段顺序）」
+        const last = h.members.at(-1)!;
+        expect(last.roomId).toBe(after.roomId);
+        expect(last.botIds.indexOf(after.bots['dev']!)).toBeLessThan(last.botIds.indexOf(after.bots['pr-merge']!));
+        expect(last.botIds).toContain(after.bots['pr-merge']!);
+        expect(last.botIds).not.toContain(oldPr);
+        expect(last.botIds).not.toContain(oldMerge);
+    });
+});
+
+describe('launch 找不到 bot 时不再静默（u185）', () => {
+    it('写失败记录 + 房间系统消息，并把 run 收口成 failed（不停在 running）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        // 模拟「推送后 bot 表对不上」：清空 run.bots，并把已有执行记录作废
+        for (const step of h.store.listFlowStepRuns(runId)) {
+            h.store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: Date.now(), finishedAt: Date.now() });
+        }
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, bots: {}, status: 'running', reason: null });
+
+        await h.flow.retry(runId);
+
+        const after = h.store.flowRunOf(runId)!;
+        expect(after.status).toBe('failed');
+        expect(after.reason).toBe('failed');
+        expect(h.systems.some((item) => item.text.includes('起不了') && item.text.includes('dev'))).toBe(true);
+        const devSteps = h.store.listFlowStepRuns(runId).filter((step) => step.stage === 'dev');
+        expect(devSteps.at(-1)?.status).toBe('failed');
     });
 });
 

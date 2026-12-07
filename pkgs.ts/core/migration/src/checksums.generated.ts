@@ -10,6 +10,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bot-id-semantics': '469334b7812545df', /* 029-bot-id-semantics.ts */
     'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
+    'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
     'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
@@ -52,6 +53,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
     'turn-model': '6043007339b9814e', /* 054-turn-model.ts */
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
+    'turn-retries': '0712351d686e6776', /* 058-turn-retries.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */

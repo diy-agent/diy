@@ -48,6 +48,52 @@ describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () 
     });
 });
 
+describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁）', () => {
+    it('默认都是本色（次要色）：项目 / 任务 open / 任务 closed / 运行中的工作流都不上色', () => {
+        const project = renderToStaticMarkup(createElement(StatusGlyph, { room: room('p', 'project') }));
+        const open = renderToStaticMarkup(createElement(StatusGlyph, { room: room('o', 'task', { status: 'open' }) }));
+        const closed = renderToStaticMarkup(
+            createElement(StatusGlyph, { room: room('c', 'task', { status: 'closed' }) }),
+        );
+        const running = renderToStaticMarkup(
+            createElement(StatusGlyph, {
+                room: room('w', 'workflow', { status: 'running' }),
+                running: true,
+            }),
+        );
+        for (const html of [project, open, closed, running]) {
+            expect(html).toContain('text-muted-foreground');
+            // 老的四色（天蓝 / 紫 / 琥珀 / 灰绿）一个都不该再出现
+            expect(html).not.toMatch(/text-(sky|violet|amber|emerald|green)-/u);
+        }
+    });
+
+    it('只有「要人管」才上色：出错 = 问题色；等你处理 / 失败也各有自己的色', () => {
+        const broken = renderToStaticMarkup(
+            createElement(StatusGlyph, { room: room('b', 'task', { status: 'open' }), broken: true }),
+        );
+        expect(broken).toContain('text-rose-400');
+
+        const failed = renderToStaticMarkup(createElement(StatusGlyph, { room: room('f', 'workflow', { status: 'failed' }) }));
+        expect(failed).toContain('text-rose-400');
+
+        const waiting = renderToStaticMarkup(
+            createElement(StatusGlyph, {
+                room: room('h', 'workflow', { status: 'pending', reason: 'human_stage' }),
+            }),
+        );
+        expect(waiting).toContain('text-amber-400');
+
+        // 「在处理中」不是要人管：本色
+        const busy = renderToStaticMarkup(
+            createElement(StatusGlyph, {
+                room: room('r', 'workflow', { status: 'pending', reason: 'bot_running' }),
+            }),
+        );
+        expect(busy).toContain('text-muted-foreground');
+    });
+});
+
 describe('taskStatusOf —— 老的三态读的时候归一', () => {
     it('todo / doing 都是 open，done 是 closed', () => {
         expect(taskStatusOf(room('a', 'task', { status: 'todo' }))).toBe('open');

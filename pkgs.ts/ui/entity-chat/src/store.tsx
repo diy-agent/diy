@@ -1329,6 +1329,25 @@ export const actions = {
     },
 
     /**
+     * 改一次工作流运行的短标题（侧栏那一行 / 面包屑读它）。
+     *
+     * 为何不直接 `renameRoom(roomId, …)`：run 的标题真源在 `flow_runs.title`，
+     * `room.data.title` 只是它的**投影**（`flowRoomData`）。写 room.data 会被下一次
+     * `syncRoom` 盖回去，而且 flow 自己的提示词 / 导出文档读的也是 `run.title` ——
+     * 两边一起写才是两份真源。
+     */
+    renameWorkflowRun(runId: string, title: string): Promise<void> {
+        const next = title.trim();
+        if (next === '' || runId === '') return Promise.resolve();
+        return client.flow
+            .rename(runId, next)
+            .then(() => refresh())
+            .catch((error: unknown) => {
+                emit({ ...state, error: `改名失败：${messageOf(error)}` });
+            });
+    },
+
+    /**
      * 任务状态（room.data.status）：只改这一个键，别的 data 不动。
      *
      * 关闭时顺手盖 `closedAt`：「已关闭」表按它倒序。重开时传 `null` ——

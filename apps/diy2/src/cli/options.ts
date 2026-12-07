@@ -83,6 +83,19 @@ export const serverOptions = z.object({
 export const devOptions = z.object({
     ...configShape,
     mode: z.enum(ENV_VALUES).default('development').cliOption({ desc: '运行环境（缺省 development）' }),
+    /**
+     * 故障注入剧本（只管 dev 入口；逗号分隔）。
+     *
+     * 为什么不叫 `--fault`：dev 仓那个独立代理用它，而这里注入的是**本进程的 fetch**，
+     * 换名字才不会让人以为「还要先起那个代理」。也支持起来后在设置页那块面板上换。
+     */
+    chaos: z
+        .string()
+        .optional()
+        .cliOption({
+            placeholder: '剧本',
+            desc: '起实例就开故障注入（逗号分隔：status=500 / epipe / mid-stream-reset@5 / headers-delay=30s）',
+        }),
 });
 
 /** argv 选项值 → 配置对象（`undefined` 一律不写进 overrides，免得分不清「没给」和「给了空」） */

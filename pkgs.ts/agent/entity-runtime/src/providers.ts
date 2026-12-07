@@ -268,6 +268,17 @@ export interface ModelOptions {
      * —— 属于会话数据，不该抄第二份（`case-capture.ts` 同一纪律）。要看全文另有开关。
      */
     onRequest?: RequestDigestSink;
+    /**
+     * 包在**最底层** fetch 外面的装饰器（缺省不装 = 产品路径零行为变化）。
+     *
+     * 为什么留这个槽：dev 的混沌注入（`apps/diy2/server/dev-chaos.ts`）要造 HTTP 级故障，
+     * 而它只能从 fetch 这一层下手 —— provider 这一层是唯一同时被 diy2 与测试共用、
+     * 又刚好在「真正的 fetch」正上方的位置。装着它的人只有 dev 入口；生产入口永远不传。
+     *
+     * 签名收 `next` 收 `next` 再返回一个新 fetch：这样装饰器可以**选择不包**
+     * （返回原 fetch），而不用关心本次请求要不要注入 —— 判定在装饰器内部。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
 }
 
 /**
@@ -320,8 +331,9 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
      *
      * 正确做法与本文件已有的 `onTiming` 一致：**包 fetch**。ai-sdk 真正调用的就是它。
      */
-    const timingFetch =
-        options.onTiming === undefined ? undefined : wrapFetchWithTiming(globalThis.fetch, options.onTiming);
+    // 最底层：dev 的故障注入（不传就还是 `globalThis.fetch` 本身，逐字节同一个引用）
+    const baseFetch = options.decorateFetch === undefined ? globalThis.fetch : options.decorateFetch(globalThis.fetch);
+    const timingFetch = options.onTiming === undefined ? undefined : wrapFetchWithTiming(baseFetch, options.onTiming);
 
     /**
      * 两层包装都挂在 `fetch` 上（`createOpenAiCompatible` 只接受一个 fetch 实现）。
@@ -330,7 +342,7 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
     const finalFetch =
         options.onRequest === undefined
             ? timingFetch
-            : wrapFetchWithRequest(timingFetch ?? globalThis.fetch, options.onRequest);
+            : wrapFetchWithRequest(timingFetch ?? baseFetch, options.onRequest);
 
     const provider = createOpenAICompatible({
         name: key.provider,
