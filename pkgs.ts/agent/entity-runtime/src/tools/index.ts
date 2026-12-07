@@ -33,7 +33,7 @@ import { readImageTool, type ReadImageOptions } from './read-image';
 export type { AdoptImage, ReadImageOptions } from './read-image';
 export type { RoomsHost, RoomPoster, RoomBrief } from './post-room';
 export type { UnitHost } from './units';
-export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft, WorkItemDraftInput } from './start-workflow';
+export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
 export type { RunCodeHost } from './run-code';
 export type { CompressHost, CompressOutcome } from './compress';
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';

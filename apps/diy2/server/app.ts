@@ -472,9 +472,13 @@ function actorOf(spec: Room): RoomActor {
                 /*
                  * bot 的「讨论 → 启动」出口（2026-12-04 改到新版 flow）。
                  *
-                 * 工具参数还是旧形状（title / templateId / objective / requirements / items），
-                 * 这里映射成新模型：**一个 run 一个单元** —— objective + requirements 合成需求正文，
-                 * 每条需求变成一条验收项；items（工作项分解）在新模型里没有位置，忽略。
+                 * 输入形状是需求边界（title / templateId / objective / requirements），映射成新模型：
+                 * **一个 run 一个单元** —— objective + requirements 合成需求正文 `doc`，
+                 * 每条需求变成一条验收项 `acceptance`。
+                 *
+                 * 工具原本还有一个 `items`（工作项分解，带 covers）。它在 2026-12-06 已从工具上删掉：
+                 * 新模型没有工作项矩阵（表在迁移 051 删了，`flow_step_runs` 也没 unit_id），
+                 * 收到也只能丢 —— 留着它只会让模型白想一遍分解。见 docs/plans/2026-12-06-workitem-vs-goal.md。
                  */
                 const doc = [
                     input.objective.trim(),
