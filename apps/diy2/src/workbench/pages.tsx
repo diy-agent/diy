@@ -22,12 +22,15 @@ import {
     EntityChatApp,
     navigate,
     RoomStatusBoard,
+    ShadcnSurface,
     TaskPanel,
     ArtifactsView,
     setUnitRefOpener,
     UnitBoardView,
     UnitNeedDetail,
     useAddress,
+    useRooms,
+    roomTitle,
     useSelectedRoom,
     ChaosPanel,
     type Room,
@@ -80,7 +83,7 @@ const taskPage = definePage({
     // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
     sides: [
         area('detail', { slot: 'left', title: '任务详情', size: 320, min: 240 }),
-        // 右侧 viewset：工作流 / 资产 两个 view 住同一区（界面自己长成 tab）
+        // 右侧 viewset：只放资产（工作流列表 2026-12-06 挪回左栏，见 `task-workflows` 的注释）
         area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
@@ -92,13 +95,15 @@ export const projectPage = definePage({
     center: conversation(),
     sides: [
         area('detail', { slot: 'left', title: '项目信息', size: 320, min: 240 }),
-        // 右侧 viewset：项目也能起工作流（2026-12-05），列表要有个落点。
-        //
-        // 区域 id 与任务页统一叫 `assets`：标题栏那排区域开关是**跳页不跳按钮**的
-        // 固定清单（`App.tsx` 的 `AREA_SLOTS`），按 id 找区域。叫 `workflows` 的话
-        // 那颗按钮会显示「「资产」不属于这一页」—— 点了没反应，右侧永远打不开
-        // （2026-12-05 真机实测踩到）。名字跟 id 走，标题才是给人看的。
-        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
+        /*
+         * 项目页**没有** `assets` 区（2026-12-06）。
+         *
+         * 它原先存在的唯一理由就是装工作流列表（2026-12-05 项目也能起 run，「没有落点」）；
+         * 那个 view 现在住左栏（`task-workflows` 在两个页里都是 `detail`），右侧就空了 ——
+         * 一块**没有任何 view 的区域**会渲染成永远的空白列，还会白占宽度。
+         * 项目页将来真有「产出」类的东西，再把这块加回来（`AREA_SLOTS` 里那颗开关本来
+         * 就允许给「这一页没有」留灰按钮）。
+         */
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -486,6 +491,15 @@ function Empty({ children }: { children: string }) {
  * 布局层多认一类「可关、带参数」的视图（见 model.ts 的 `OpenedView`）。
  */
 export function materializeView(opened: OpenedView, close: () => void): ViewDef {
+    if (opened.kind === 'flow-chat') {
+        return {
+            id: opened.id,
+            title: opened.title,
+            placement: {},
+            close,
+            render: () => <FlowChatBody runId={opened.params['runId'] ?? ''} />,
+        };
+    }
     if (opened.kind === 'unit-detail') {
         return {
             id: opened.id,
@@ -506,6 +520,28 @@ export function materializeView(opened: OpenedView, close: () => void): ViewDef 
         close,
         render: () => <Empty>{`这个视图（${opened.kind}）没有实现`}</Empty>,
     };
+}
+
+/**
+ * 一条工作流的对话（2026-12-06 用户第六条：它只是中间 viewset 的一个 view）。
+ *
+ * 为什么它与 `TaskWorkflowsView` 分开：那个是**选哪一条**（列表，在左栏），
+ * 这个是**看这一条**（会话，在中间）—— 两件事、两个区域，不混在一个组件里。
+ *
+ * 直接复用 `ShadcnSurface`（工作流页也是这么干的）：run 的房间 id **就是**那个 room 的 id，
+ * 不需要再转发一次 `flow.status` 去取 `roomId` —— 少一次往返，也少一个“取不到就空白”的形态。
+ */
+function FlowChatBody({ runId }: { runId: string }) {
+    const rooms = useRooms();
+    const room = rooms.find(
+        (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === runId,
+    );
+    if (room === undefined) return <Empty>{`找不到这条工作流（${runId}）`}</Empty>;
+    return (
+        <div className="wb-chat">
+            <ShadcnSurface targetId={room.id} />
+        </div>
+    );
 }
 
 /** 一条需求的详情（独立 tab）：与「目标」页右栏是**同一个组件**，不派生第二份 */
@@ -547,6 +583,72 @@ function ArtifactsBody() {
     );
 }
 
+/**
+ * 把**地址里的子页**落实成界面状态（2026-12-06 用户第七条：「工作流的 URL 仍然独立，
+ * 但需要定位到任务 page 并需要打开并聚焦工作流 view 的对应工作流」）。
+ *
+ * 这里统一三件事，而且只在**子页变了**时做（不跟着地址里别的字段跑）：
+ *   1. 在中间 viewset（`conversation`）里打开一个 `flow-chat` tab（同一条 run 只开一个）；
+ *   2. 把它设为该区域当前 tab（“聚焦”就是这个意思）；
+ *   3. 左栏切到「工作流」view（入口与内容互相指得上，否则用户看不到列表与选中态）。
+ *
+ * 反向不做（选一条 run → 改地址）由 `TaskWorkflowsView` 自己调 `navigate`：
+ * 地址是真相，它才是那个动作的发起点。
+ */
+export function useSubPageFocus(api: {
+    openView: (spec: {
+        kind: string;
+        title: string;
+        area: string;
+        params?: Record<string, string>;
+        replaceKind?: boolean;
+    }) => void;
+    setActive: (areaId: string, viewId: string) => void;
+}): void {
+    const address = useAddress();
+    const rooms = useRooms();
+    const runId = address.sub?.page === 'workflow' ? address.sub.id : '';
+
+    /*
+     * 三处刻意的写法，都是为了**不引发更新循环**（2026-12-06 实测踩到
+     * `Maximum update depth exceeded`）：
+     *
+     *   1. `api` / `rooms` 走 ref。`usePageWorkbench` 每次渲染给的是新对象、`rooms` 每次
+     *      轮询也可能是新数组 —— 一进依赖数组，effect 就跟着它们重跑，而 effect 里又
+     *      `openView` + `setActive`（改布局状态 → 重渲染）→ 死循环。
+     *   2. 依赖只有 `runId` 这个**字符串**：子页变了才做一次，别的一概不重做。
+     *   3. 已经开过的 run 记住（`done.current`）：同一地址从别处再进来（例如 popstate
+     *      回到这一页）不该再 openView 一次 —— 那会重置那个 tab 的滚动与参数。
+     */
+    const apiRef = React.useRef(api);
+    apiRef.current = api;
+    const roomsRef = React.useRef(rooms);
+    roomsRef.current = rooms;
+    const done = React.useRef<string>('');
+
+    React.useEffect(() => {
+        if (runId === '') {
+            done.current = '';
+            return;
+        }
+        if (done.current === runId) return;
+        done.current = runId;
+        const list = roomsRef.current;
+        const room = list.find(
+            (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === runId,
+        );
+        const title = room === undefined ? runId : roomTitle(room);
+        const short = title.length > 12 ? `${title.slice(0, 12)}…` : title;
+        const id = `flow-chat:${runId}`;
+        apiRef.current.openView({ kind: 'flow-chat', title: short, area: 'conversation', params: { runId } });
+        // `openView` 已经会切过去，但地址拉动这条路径可能发生在首屏（区域还没占位）——
+        // 再明确设一次，代价是一次 setState，好处是刷新 / 贴链接一定能落在那个 tab 上
+        apiRef.current.setActive('conversation', id);
+        // 左栏切到工作流列表：否则中间在放工作流对话、左边还停在「目标」，两边对不上
+        apiRef.current.setActive('detail', 'task-workflows');
+    }, [runId]);
+}
+
 export const wbViews = [
     defineView({
         id: 'units',
@@ -572,8 +674,7 @@ export const wbViews = [
         placement: { workflow: { area: 'workflow' } },
         render: () => <FlowPage />,
     }),
-    // 任务左栏的「工作流」：这个任务跑过的 run 卡片，点一张跳到 /workflow/<id>
-    // （2026-12-03 用户：「给任务的左栏加一个 viewtab，工作流」）
+    // 任务左栏的「工作流」：这个任务跑过的 run 卡片（点一张 → 宿主的子 URL + 中间对话 tab）
     // 任务左栏的「Bot」：这个任务相关的 bot（助手 + 工作流步骤 bot）与它们的模型
     // （2026-12-04 用户：bot 列表是新东西，列到左栏；组件复用会话面的头像与模型 chip）
     defineView({
@@ -585,19 +686,19 @@ export const wbViews = [
     // 工作流列表：任务与项目**共用同一个组件** —— 两边回答的是同一个问题
     //（「这个容器跑过哪些 run、各自到哪了」），差别只在传下去的容器 id。
     //
-    // 位置（2026-12-05 用户裁，从左侧改成右侧）：放**右侧 viewset**（`slot: 'right'`），
-    // 不跟「目标 / 详情」挤在左栏。左栏回答的是「这个容器是什么」，
-    // 右侧回答的是「它跑出过什么」—— 工作流属于后者。
-    // 项目页以前完全没有这个入口，项目发起的 run 除了一条 `/workflow/<id>` 地址
-    // 就再也找不回来（用户原话：「没有落点」）。
+    // 位置（2026-12-06 用户第五、六条）：**左栏**（与「目标 / 详情 / Bot」同居）。
+    //
+    // 这条要求改过一次方向，改回来是有原因的：12-05 曾把它挪到右侧（理由是「左栏回答容器是什么、
+    // 右侧回答它跑出过什么」），但工作流**对话**要开在中间、而入口（列表）必须就在旁边 ——
+    // 左右各一边时，点一条 run 得横跨整页才能看到结果，而且右侧那一列同时还要放资产。
+    // 现在两件都在左手边：列表在左栏选，对话在中间看。
+    // 项目页以前完全没有这个入口，项目发起的 run 除了一条地址就再也找不回来（用户：「没有落点」）。
     defineView({
         id: 'task-workflows',
         title: '工作流',
-        // 两侧都是 `assets`：任务页那里是「工作流 + 资产」同居，项目页只有「工作流」。
-        // 区域 id 必须一致 —— 标题栏的区域开关按 id 找（见 `App.tsx` 的 `AREA_SLOTS`）。
         placement: {
-            task: { area: 'assets' },
-            project: { area: 'assets' },
+            task: { area: 'detail' },
+            project: { area: 'detail' },
         },
         render: () => <TaskWorkflowsView />,
     }),

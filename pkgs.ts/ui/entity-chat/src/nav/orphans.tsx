@@ -7,7 +7,7 @@
 // 只有「父容器没被画出来」（已关闭 / 被置顶到顶部 / 数据丢了）时才落到这里 —— 入口不能凭空消失。
 
 import { RoomRow } from '../components/RoomRow';
-import { visibleInProjectTree, visibleInTree } from '../model';
+import { isHiddenFromNav, visibleInProjectTree, visibleInTree } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useRooms } from '../store';
 import { WorkflowChildren } from './children';
@@ -43,6 +43,15 @@ function OrphansBlock({ context }: { context: NavContext }) {
         (room) =>
             room.type !== 'project' &&
             visibleInProjectTree(room) &&
+            /*
+             * **已完成的工作流哪里都不进导航**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」）。
+             *
+             * 父容器还在时 `workflowRunsOf` 就把它滤掉了；落到这里的是「父容器没被画出来」
+             * 的那一批（任务已关闭 / 已置顶）—— 同一条口径要在两处都成立，否则一个已关任务
+             * 的旧 run 会以「未归属」的身份重新出现在侧栏上，正是用户要求去掉的那类噪音。
+             * `cancelled` / `failed` 仍然留着：它们不是「跑完了」，是「停在那儿、可能要救」。
+             */
+            !isHiddenFromNav(room) &&
             !projectIds.has(String(room.data['projectId'] ?? '')) &&
             !(room.type === 'workflow' && shownContainerIds.has(String(room.data['ownerId'] ?? ''))),
     );

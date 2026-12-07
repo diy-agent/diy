@@ -323,6 +323,18 @@ describe('flow 命令面', () => {
         expect(snap.acceptance).toHaveLength(3);
         expect(flow.exportDoc(runId)).toContain('## 验收项');
     });
+
+    it('改名写进 flow_runs.title（侧栏那一行读的就是它）', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.rename(runId, '  短一点的标题  ');
+        // 真源：run 自己的 title（不是 room.data —— 那是投影）
+        expect(store.flowRunOf(runId)?.title).toBe('短一点的标题');
+        expect(flow.status(runId)?.title).toBe('短一点的标题');
+        // 空标题 / 没变的标题都不写（空标题会让侧栏那一行变成一行 id）
+        await flow.rename(runId, '   ');
+        expect(store.flowRunOf(runId)?.title).toBe('短一点的标题');
+    });
 });
 
 describe('归属：项目也能起工作流，且两边都找得到（2026-12-05 用户报「没有落点」）', () => {

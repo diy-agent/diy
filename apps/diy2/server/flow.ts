@@ -272,6 +272,14 @@ export interface FlowHost {
     retry(runId: string): Promise<void>;
     back(runId: string, stageId: string, reason?: string): Promise<void>;
     cancel(runId: string): Promise<void>;
+    /**
+     * 改这次运行的短标题（带路那一行显示的就是它）。
+     *
+     * 为什么要有（2026-12-06 用户：「应该有剪短标题显示内容，且可以像任务标题一样双击修改」）：
+     * run 的标题一直是起跑时那句需求原话的前缀，人改不了。而导航上区分两条 run 只能靠标题，
+     * 改不了就只能认 id。真源是 `flow_runs.title`（room.data 只是投影）。
+     */
+    rename(runId: string, title: string): Promise<void>;
     setDoc(runId: string, doc: string): void;
     toggleAcceptance(runId: string, itemId: string, field: 'botDone' | 'humanDone'): void;
     addAcceptance(runId: string, text: string): void;
@@ -1312,6 +1320,17 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             });
             syncRoom(next);
             if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
+        },
+
+        async rename(runId, title) {
+            const run = store.flowRunOf(runId);
+            if (run === undefined) return;
+            const next = title.trim();
+            // 空标题不写：侧栏那一行靠标题认人，空下去就变成一行 id（比不改更糟）
+            if (next === '' || next === run.title) return;
+            const saved = save(run, { title: next, updatedAt: now() });
+            // 标题是 `flowRoomData` 的一部分 —— 不推的话侧栏那一行要等下一次 `status` 才变
+            syncRoom(saved);
         },
 
         setDoc(runId, doc) {

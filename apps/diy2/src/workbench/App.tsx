@@ -47,7 +47,17 @@ import {
 } from '@diy-agent/workbench-shell';
 
 import { globalContributions } from './global';
-import { materializeView, pageFor, settingsPage, specPage, statusPage, usagePage, wbViews, workflowPage } from './pages';
+import {
+    materializeView,
+    pageFor,
+    settingsPage,
+    specPage,
+    statusPage,
+    usagePage,
+    useSubPageFocus,
+    wbViews,
+    workflowPage,
+} from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
@@ -153,42 +163,43 @@ export const AREA_SLOTS = [
 ] as const;
 
 /**
- * 标题栏中间的文字：普通房间就是房间名；**工作流页换成面包屑**（2026-12-03 用户：
- * 「在总标题栏加面包屑形式导航」）。
+ * 标题栏中间的文字：普通房间就是房间名；**工作流换成分面包屑**（2026-12-03 用户：
+ * 「在总标题栏加面包屑形式导航」，12-06 随子 URL 一起重写）。
  *
- * 为什么是「任务 › 工作流 › run 名」而不是别的：工作流 run 属于某个任务（`workflow_runs.task_id`），
- * 人从任务房发 `/workflow/...` 起它，回头该能按原路回去 —— 一条能点回去的路径，
- * 比一串只读的 id 有用。
+ * 为什么是「任务 › 工作流 › run 名」而不是别的：一条 run 属于某个任务（`ownerId`），
+ * 人从任务页起它，回头该能按原路回去 —— 一条能点回去的路径，比一串只读的 id 有用。
+ *
+ * 2026-12-06 起两种地址都走这一份面包屑：
+ *   · `?page=task` + `sub=workflow/<runId>`（新形态，点侧栏 / 列表进的那条）；
+ *   · `?page=workflow` + `id=<runId>`（旧的独立页，老链接还认得）。
+ * 两边的归属都从 room.data 的 `ownerId` 反查 —— 那个列才是唯一口径（`taskId` 早删了）。
  */
 function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): React.ReactNode {
     const address = useAddress();
     const rooms = useRooms();
-    if (address.page !== WORKFLOW_PAGE) return fallback;
-    // 工作流页的地址里只有 runId：父容器从 room.data 反查（workflow room 记着 ownerId）。
-    //
-    // 2026-12-06 修：这里原来读 `data.taskId`，而那个列早被迁移 055 删了、投影出来恒为
-    // 字符串 `"undefined"` —— 于是面包屑永远只显示「任务 › 工作流 › run 名」而点不回去。
-    // 归属的唯一口径是 `ownerId`（任务和项目都能起 run，两种都认）。
+    const runId = address.sub?.page === 'workflow' ? address.sub.id : address.page === WORKFLOW_PAGE ? address.id : '';
+    if (runId === '') return fallback;
     const wfRoom = rooms.find(
-        (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === address.id,
+        (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === runId,
     );
     const ownerId = String((wfRoom?.data as { ownerId?: string } | undefined)?.ownerId ?? '');
-    const task = rooms.find((item) => item.id === ownerId);
+    const owner = rooms.find((item) => item.id === ownerId);
+    const ownerLabel = owner === undefined ? (address.page === 'task' ? '任务' : '工作流') : roomTitle(owner);
     // room 标题是「<那句话> · <spec 名>」：面包屑最后一级只要前半（spec 名在下一行 / 卡片上有）
-    const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
-    const backToTask = (): void => {
-        if (task === undefined) return;
-        // 「工作流」这一级要落到**右侧那个「工作流」tab**，不是默认的对话
-        api.setActive('assets', 'task-workflows');
-        navigate(entityAddressOf(task));
+    const runTitle = wfRoom === undefined ? runId : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
+    const backToOwner = (): void => {
+        if (owner === undefined) return;
+        // 「工作流」这一级要落到**左栏那个「工作流」tab**（列表），不是默认的对话
+        api.setActive('detail', 'task-workflows');
+        navigate(entityAddressOf(owner, rooms));
     };
     return (
         <nav className="flex min-w-0 items-center gap-1 text-xs">
-            <button type="button" onClick={backToTask} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
-                {task === undefined ? '任务' : roomTitle(task)}
+            <button type="button" onClick={backToOwner} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+                {ownerLabel}
             </button>
             <span className="shrink-0 text-muted-foreground/60">›</span>
-            <button type="button" onClick={backToTask} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+            <button type="button" onClick={backToOwner} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
                 工作流
             </button>
             <span className="shrink-0 text-muted-foreground/60">›</span>
@@ -221,6 +232,14 @@ function PageShell({
     const api = usePageWorkbench(page, wbViews, materializeView);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
     const room = useSelectedRoom();
+    /*
+     * 地址里带子页（`/task/<id>/workflow/<runId>`）时把它落实成界面状态：打开并聚焦那个
+     * 工作流对话 tab、左栏切到工作流列表（2026-12-06 用户第七条）。
+     *
+     * 为什么挂在这里而不是某个 view 里：子页是**页级**的定位（它决定「这一页聚焦哪一条」），
+     * 而 view 只有在自己被渲染时才有机会跑副作用 —— 地址指向的那个 tab 初始时恰恰还没打开。
+     */
+    useSubPageFocus(api);
     return (
         <Workbench
             api={api}
