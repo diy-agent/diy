@@ -1177,6 +1177,15 @@ export type AgentEvent =
           /** 机器可读的失败事实（见 `ErrorFacts`）；UI 用它渲染「错误卡」而不是一句话 */
           facts?: ErrorFacts;
           /**
+           * **本次模型调用**有没有吐出过东西（不是整轮）。
+           *
+           * 与 `stall.emittedInCall` 同一件事，但这条给**非停摆的失败**（最主要是 `transport`）：
+           * `connect ECONNRESET` 这种错发生在第 N 步时，整轮早就出过字了，但**这一次调用**
+           * 一个 token 都没产 —— 重发安全。不带这个事实的话，上层只能拿整轮的标志去判，
+           * 于是多步轮次的网络错永远重试不了（2026-12-07 实测：说「会重发一次」却一次没重发）。
+           */
+          emittedInCall?: boolean;
+          /**
            * 上游以「上下文超窗」为由拒了这次请求（`context_length_exceeded` 一类的 400）。
            *
            * 有这个字段 = **可以自愈**：压缩一次把历史降下来再发，通常就过了。

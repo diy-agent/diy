@@ -1276,9 +1276,17 @@ export class BotSession {
                             (event.transport === true && !attemptEmitted
                                 ? ({ cause: 'network', code: 'network/unknown' } as const)
                                 : undefined);
-                        // 安全性：只有「本次尝试一个字都没发出去」才重发（超窗除外 —— 请求被拒了，
+                        // 安全性：只有「**本次模型调用**一个字都没发出去」才重发（超窗除外 —— 请求被拒了，
                         // 没有产出可重复）。已经吐过字还重发，时间线上会出现同一段话两遍。
-                        const safeToResend = decision === undefined || decision.cause === 'overflow' || !attemptEmitted;
+                        //
+                        // 为什么优先用 `event.emittedInCall`（2026-12-07 实测修）：`attemptEmitted` 是**每轮
+                        // 只初始化一次**的，它要挡的是「本轮前面说过话 ⇒ 重发会让同一段话出现两遍」。
+                        // 但多步轮次的第 N 步断网时，前面几步必然已经出过字 —— 那个标志早已是 true，
+                        // 于是「本次调用一个 token 都没产」这个**真正决定安全性的东西**被掩盖了：
+                        // 用户看到「会重发一次」，实际一次都没重发（生产日志 turn-mxbmbfye）。
+                        // agent 层现在把 per-call 的事实带上来（`run.failed.emittedInCall`），有它就以它为准。
+                        const emittedThisCall = event.emittedInCall ?? attemptEmitted;
+                        const safeToResend = decision === undefined || decision.cause === 'overflow' || !emittedThisCall;
                         let canGo = decision !== undefined && safeToResend && canRetry(retriesUsed, maxRetries);
                         if (canGo && decision?.cause === 'overflow') {
                             /**

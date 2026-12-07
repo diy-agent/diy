@@ -731,6 +731,20 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             message: friendlyError(error),
             ...(isContextOverflow(error) ? { overflow: true as const } : {}),
             ...(isTransportFailure(error) ? { transport: true as const } : {}),
+            /**
+             * **本次模型调用**吐没吐过字（不是整轮）。
+             *
+             * 为什么 transport 也必须带上它（2026-12-07 实测修）：session 那边的安全边界
+             * `!attemptEmitted` 里那个标志是**每轮只初始化一次**的（它还要挡「前半轮说过话
+             * ⇒ 后半轮重发会重复输出」），而多步轮次里第 1 步必然出过字 —— 于是第 N 步真的
+             * 断网时（`connect ECONNRESET`，一个 token 都没产出）被判成「不安全，不重发」，
+             * 用户看到「会重发一次」却一次都没重发。
+             *
+             * 停摆那条早就带了这个事实（`stall.emittedInCall`），transport 这条一直没带 ——
+             * 同一件事两处口径，少的这边就成了静默丢重试的那个。
+             * `onLanguageModelCallStart` 每次模型调用都会重置它，所以这里的值天然是 per-call 的。
+             */
+            emittedInCall,
             facts: errorFactsOf(error),
         };
         return;

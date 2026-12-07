@@ -216,3 +216,85 @@ describe('传输失败自愈（EPIPE / ECONNRESET）', () => {
         expect(JSON.stringify(errors[0])).toContain('没能送达');
     });
 });
+
+describe('多步轮次里后一步撞上网络错（2026-12-07 实测复现）', () => {
+    /**
+     * 现场（生产日志 turn-mxbmbfye / turn-mxc05eaa，`log/app/2026-12-06.log`）：
+     * 一轮多步跑了几十秒，中间若干步正常出字 + 调工具，第 N 步才 `connect ECONNRESET`。
+     * 期望：这一步**没交过东西**（这次调用零 token），重发是安全的。
+     *
+     * 这里用两个 run 调用模拟同一条 run 连续两次模型调用：
+     * 第 1 次正常出字（step 1），第 2 次撞上传输失败（step 2）。
+     * 注意 Session 的 `attemptEmitted` 是**每轮只初始化一次**的（session.ts:1165 在 while 外），
+     * 所以第 1 次出的字会把第 2 次的「可以重发」判死 —— 这条用例要证明的正是这个。
+     */
+    it('前面步骤出过字、后一步才断网 ⇒ 应当重发这一步（当前实现不重发）', async () => {
+        const h = makeSessionTwoCalls();
+        await h.session.post({ messageId: 'm1', text: '干活' });
+
+        // 断网那一次调用一个字都没出（per-call），重发是安全的 ⇒ 应该有第 2 次尝试
+        expect(h.runs).toHaveLength(2);
+        expect(h.items.some((item) => item.type === 'error')).toBe(false);
+    });
+
+    /**
+     * **同一个 run 里跑多步**（这才是真实形状：一轮内 step1 出字 → step2 断网）。
+     *
+     * 关键：`attemptEmitted` 是 session 按**一整个 run** 算的（run 里所有 step 的产出都算），
+     * 所以 step1 出的字会把它置 true，到 step2 断网时那只标志早就不干净了 ——
+     * 真正决定「重发安不安全」的是**这一次模型调用**有没有产出（`emittedInCall`）。
+     */
+    function makeSessionTwoCalls(): Harness {
+        const runs: RunOptions['messages'][] = [];
+        const items: Item[] = [];
+        const events: SessionEvent[] = [];
+        let turn = 0;
+
+        const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
+            const turnId = input.turnId ?? 'turn';
+            runs.push(input.messages);
+            const first = runs.length === 1;
+            yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
+            if (first) {
+                // step 1：正常出字（同一个 run 内，这会把整轮的 attemptEmitted 置 true）
+                yield { seq: 2, type: 'step.started', turnId, stepNumber: 1 };
+                yield { seq: 3, type: 'text.delta', messageId: 'msg-1', delta: '我来看一下。' };
+                yield { seq: 4, type: 'tool.started', turnId, toolCallId: 'c1', name: 'bash', args: {} };
+                // step 2：一个字没出就断网（等价于 connect ECONNRESET）
+                yield { seq: 5, type: 'step.started', turnId, stepNumber: 2 };
+                yield {
+                    seq: 6,
+                    type: 'run.failed',
+                    turnId,
+                    message: TRANSPORT,
+                    transport: true as const,
+                    // 真实路径下 agent.ts 一定会带 facts（`errorFactsOf` 把 ECONNRESET 认成
+                    // `network/ECONNRESET` + retryable:true）；漏了它就会走 legacy 分支。
+                    facts: { code: 'network/ECONNRESET', origin: 'network', retryable: true, raw: 'connect ECONNRESET' },
+                    // agent.ts 在 onLanguageModelCallStart 重置、出错时带上来的 per-call 事实
+                    emittedInCall: false,
+                };
+                return;
+            }
+            // 重发那次 run：一次调用就把活干完
+            yield { seq: 2, type: 'step.started', turnId, stepNumber: 2 };
+            yield { seq: 3, type: 'text.delta', messageId: 'msg-2', delta: '好了。' };
+            yield { seq: 4, type: 'run.finished', turnId, finishReason: 'stop', steps: 2, maxOutputTokens: 1000 };
+            yield { seq: 5, type: 'run.completed', turnId };
+        } as (input: RunOptions) => AsyncIterable<AgentEvent>;
+
+        const session = new BotSession({
+            bot: BOT,
+            modelKey: 'm',
+            windowTokens: 1_000_000,
+            allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+            stallRetryBackoffMs: 0,
+            run,
+        } satisfies SessionDeps);
+        session.subscribe((event) => {
+            events.push(event);
+            if (event.type === 'item') items.push(event.item);
+        });
+        return { session, runs, items, events };
+    }
+});
