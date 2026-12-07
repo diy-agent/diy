@@ -2,8 +2,8 @@
 //
 // **现在的口径（2026-12-06 晚，用户七条一起裁）：**
 //   · 工作流是**父容器（任务 / 项目）下面的一层子行**，在树里挂得住、点得进；
-//   · 点进去是**宿主的子 URL**（`/task/<id>/workflow/<runId>`），不是独立的 `/workflow/<runId>`
-//     —— 旧地址仍然解析得到（老链接不烂），但界面不再生成它；
+//   · 点进去是**它自己的独立页** `/workflow/<runId>`（2026-12-07 用户：「挂在的 flow 链接改回
+//     显示独立 flow 页面，不要包含在 task 页面里了」）；不再生成任务页的子 URL；
 //   · **导航行不显示状态文字**（用户：「导航栏 flow 不要显示文字状态，只显示当前错误/未读/ask
 //     审批等核心信息，和任务同构」）—— 状态 / 阶段进 `title` 悬停，不占行内空间；
 //   · **已完成的 run 不列**（用户：「导航栏请过滤掉已完成的工作流」）：`completed` 不进树，
@@ -166,14 +166,14 @@ describe('侧栏与工作流 room', () => {
         expect(workflowStageText(rooms.find((room) => room.id === 'wf-live')!)).toBe('2/4 · 评审');
     });
 
-    it('点一条 run 进的是宿主的子 URL（/task/<id>/workflow/<runId>）', () => {
+    it('点一条 run 进的是它自己的独立页（/workflow/<runId>）', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} />);
-        // 父任务在项目树里：run 挂在它下面，地址是任务的子页
-        expect(html).toContain('href="/task/task/with-project/workflow/fl-live"');
-        // 父任务已关闭（树里不画）：子行落到「未归属」，地址仍然指回那个任务的子页
-        expect(html).toContain('href="/task/task/closed/workflow/fl-closed"');
+        // 父任务在项目树里：run 挂在它下面，点进去仍是独立的工作流页
+        expect(html).toContain('href="/workflow/fl-live"');
+        // 父任务已关闭（树里不画）：子行落到「未归属」，入口照样指到独立页
+        expect(html).toContain('href="/workflow/fl-closed"');
         // 孤儿任务的 run 同理
-        expect(html).toContain('href="/task/task/orphan/workflow/fl-orphan"');
+        expect(html).toContain('href="/workflow/fl-orphan"');
         // 已完成的 run 不再出现在导航里
         expect(html).not.toContain('/workflow/fl-old');
         // 父容器已关闭（落在「未归属」）的已完成 run 同样不列 —— 两处是同一口径
@@ -197,7 +197,7 @@ describe('侧栏与工作流 room', () => {
     it('工作流不落进「未归属」两次 —— 父行下面有它，未归属就该没有', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} />);
         // `fl-live` 的父任务在项目树里；它出现在树里一次，不该再被孤儿块画一次
-        expect(html.split('href="/task/task/with-project/workflow/fl-live"')).toHaveLength(2);
+        expect(html.split('href="/workflow/fl-live"')).toHaveLength(2);
     });
 });
 
@@ -254,6 +254,6 @@ describe('置顶任务的子行跟着它到置顶区', () => {
     it('置顶任务下面画得出它的 run，且不重复落在「未归属」', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} />);
         // 出现且只出现一次（置顶区里那次），没被孤儿块再画一遍
-        expect(html.split('href="/task/task/pinned/workflow/fl-pinned"')).toHaveLength(2);
+        expect(html.split('href="/workflow/fl-pinned"')).toHaveLength(2);
     });
 });

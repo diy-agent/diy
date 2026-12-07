@@ -2,13 +2,14 @@
 //
 // 位置史（都被用户推翻过，写下来免得再走回头路）：
 //   · 12-03 用户要在任务左栏加 view；12-05 挪到右侧（理由「左栏答容器是什么、右侧答它跑出过什么」）；
-//   · 12-06 用户第五、六条又改回左栏 —— 因为工作流**对话**要开在中间 viewset，入口（列表）
+//   · 12-06 用户第五、六条又改回左栏 —— 当时工作流**对话**要开在中间 viewset，入口（列表）
 //     必须就在旁边；左右各一边时点一条 run 得横跨整页，而右侧那一列还要放资产。
-//   现在：列表在左栏选，对话在中间看；同一份组件同时挂 task 与 project，只换容器 id。
+//   · 12-07 用户把 run 的落点改回**独立页** `/workflow/<runId>`（「不要包含在 task 页面里了」）：
+//     任务页不再开工作流对话 tab，但列表仍留在左栏 —— 它只是「这个容器跑过哪些 run」的索引。
+//   现在：同一份组件同时挂 task 与 project，只换容器 id；点卡片进独立页。
 //
-// 每条卡片的落点是**宿主容器的子 URL**（`/task/<id>/workflow/<runId>` /
-// `/project/<local>/workflow/<runId>`）：点一下不离开容器页，中间那个「工作流对话」tab
-// 由 `pages.tsx` 的 `useSubPageFocus` 打开并聚焦。旧的独立页 `/workflow/<id>` 仍然打得开（老链接）。
+// 每条卡片的落点是**它自己的独立页** `/workflow/<runId>`：点一下离开容器页，
+// 工作流页自己带阶段条 / 需求文档 / 验收 / 对话。任务页只负责「列出这个容器跑过哪些 run」。
 //
 // 数据只读 `flow.list(容器 id)`：轻量快照（阶段 / 需求文档 / 验收项），所以敢 5 秒轮一次。
 // 卡片上的进度按「第几步 / 共几步」说 —— 那就是 `index` 与 `steps`，不必再拉 status。
@@ -17,7 +18,7 @@
 import type { FlowReason } from '@diy-agent/entity-runtime';
 import * as React from 'react';
 
-import { addressOf, diy2, openEntity, useAddress, useSelectedRoom, withSub } from '@diy-agent/entity-chat';
+import { addressOf, diy2, openEntity, useSelectedRoom } from '@diy-agent/entity-chat';
 import { flowStatusText } from './flowStatus';
 
 /** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项）。
@@ -92,11 +93,9 @@ function RunCard({ run, onOpen }: { run: RunRow; onOpen: (runId: string) => void
         <button
             type="button"
             /*
-             * 点一张卡 = **在任务页里聚焦这条 run**（2026-12-06 用户第七条的落点）：
-             * 地址变成 `/task/<id>/workflow/<runId>`，页面自己会把中间切开到「工作流对话」。
-             *
-             * 以前这里跳 `/workflow/<runId>`（一个独立页），代价是一进去就离开了任务 ——
-             * 看不到任务的对话、也看不到别的 run。旧页仍然在（旧链接不烂），但不再从这里进。
+             * 点一张卡 = 进这条 run 的**独立页** `/workflow/<runId>`（2026-12-07 用户：
+             * 「挂在的 flow 链接改回显示独立 flow 页面，不要包含在 task 页面里了」）。
+             * 任务页只保留列表；run 的阶段条 / 需求文档 / 验收 / 对话都在它自己的页面里。
              */
             onClick={() => {
                 onOpen(run.runId);
@@ -256,18 +255,15 @@ export function TaskWorkflowsView(): React.JSX.Element {
      */
     const ownerId = room?.id ?? '';
     /*
-     * 点一条 run = 把**当前这一页的地址**换成「它 + 子页」（2026-12-06 用户第七条）。
+     * 点一条 run = 打开**它自己的独立页** `/workflow/<runId>`（2026-12-07 用户：
+     * 「挂在的 flow 链接改回显示独立 flow 页面，不要包含在 task 页面里了」）。
      *
-     * 为什么要基于 `address` 而不是自己拼 `/task/<id>`：这一列在任务页与项目页都用
-     * （项目发起的 run 走 `/project/<local>/workflow/<runId>`），拿地址加子页两边都自动对。
+     * 走 `openEntity` 而不是 `navigate`：刚起出来的 run 还不在 rooms 列表里，
+     * 直接导航会被当坏地址静默落回原地（2026-12-05 踩过）；已存在的 run 只是多一次刷新。
      */
-    const address = useAddress();
-    const openRun = React.useCallback(
-        (runId: string) => {
-            void openEntity(withSub(address, addressOf('workflow', runId)));
-        },
-        [address],
-    );
+    const openRun = React.useCallback((runId: string) => {
+        void openEntity(addressOf('workflow', runId));
+    }, []);
     const [rows, setRows] = React.useState<readonly RunRow[]>([]);
     const [error, setError] = React.useState('');
     /** 历史工作流默认收起（2026-12-03 用户：已完成的不该占着列表头部） */

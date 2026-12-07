@@ -38,32 +38,6 @@ export interface NavAddress {
     page: string;
     /** 该领域内的稳定 id（就是 room id；**不再单存 kind**，见下） */
     id: string;
-    /**
-     * 这一页里**聚焦的那一条**（2026-12-06 用户：「工作流 run 作为任务的一个子 url」）。
-     *
-     * 为什么不是另一个 page：`/task/<id>/workflow/<runId>` 的左边那一半决定「看哪个容器、
-     * 用哪套骨架」（任务页），右边那一半只说「中间 viewset 聚焦哪条 run」。所以它是**同一页**
-     * 的附加定位，不是第二个页面 —— 拆成 page 会让「回到任务」变成一次页面切换，
-     * 侧栏高亮、区域偏好、对话连接全都要重建。
-     */
-    sub?: NavAddress;
-}
-
-/**
- * 允许出现在地址第三段之下的**子页名**。
- *
- * 为什么要有白名单：`/a/b/c` 在旧规则里是 id `b:c`（`kind:local` 的展开形态，见文件头），
- * 一律按「第三段就是子页」解析会把一批老地址读成别的东西。只认登记过的名字，
- * 其余照旧拼回 id —— 解析规则仍然唯一（同一个路径只有一个解释）。
- */
-const subPages = new Set<string>(['workflow']);
-
-export function registerSubPage(page: string): void {
-    if (page !== '') subPages.add(page);
-}
-
-export function knownSubPage(page: string): boolean {
-    return subPages.has(page);
 }
 
 /** 当前唯一的页类型 */
@@ -162,10 +136,7 @@ function decodeSegment(raw: string): string {
 
 /** `/room/task/t-001` —— 直接给 `history.pushState` 和 `<a href>` 用 */
 export function formatAddress(address: NavAddress): string {
-    const own = `/${encodeSegment(address.page)}/${formatId(address.id)}`;
-    if (address.sub === undefined) return own;
-    // 子页尾段的 id 里可能带 `/`（runId 不会，但子页是通用机制）：与上半段同一条 encode 规则
-    return `${own}/${encodeSegment(address.sub.page)}/${encodeSegment(address.sub.id)}`;
+    return `/${encodeSegment(address.page)}/${formatId(address.id)}`;
 }
 
 /**
@@ -181,14 +152,6 @@ export function parseAddress(pathname: string): NavAddress | undefined {
     // 至少两段：page + id。只有 `/room` 不构成位置（没有 id 不知道该看哪个）
     if (parts.length < 2) return undefined;
     const page = decodeSegment(parts[0]!);
-    // 子页（`/task/<id>/workflow/<runId>`）：四段、第三段是登记过的子页名 → 拆成 sub。
-    // 判据刻意写成「四段 + 登记过」而不是「第三段像不像页名」：见 `subPages` 的注释。
-    if (parts.length === 4 && knownSubPage(decodeSegment(parts[2]!))) {
-        const owner = decodeSegment(parts[1]!);
-        const child = decodeSegment(parts[3]!);
-        if (page === '' || owner === '' || child === '') return undefined;
-        return { page, id: owner, sub: { page: decodeSegment(parts[2]!), id: child } };
-    }
     const segments = parts.slice(1).map((part) => decodeSegment(part));
     // 两段以上 = `kind/local`，用冒号拼回 id；单段 = 整个 id（`task-mf3k2ab`、老地址
     // `/room/task:t-001`）。三段以上时后面全是 local —— 它内部的 `/` 在 encode 侧已被
@@ -213,27 +176,10 @@ export function isCanonicalPath(pathname: string, address: NavAddress): boolean 
     return pathname === canonical || pathname === encodeURI(canonical);
 }
 
-/**
- * 同一页的**另一个子位置**（保留 page / id，只换 `sub`）。`sub = undefined` = 回到这页本身。
- *
- * 为什么要这个包装：调用方（侧栏 / 工作流列表）手上只有「一条 run」的信息，
- * 让它自己拼 `{ page, id, sub }` 就等于把「子页叫什么」这个知识又写一遍。
- */
-export function withSub(address: NavAddress, sub: NavAddress | undefined): NavAddress {
-    return sub === undefined ? { page: address.page, id: address.id } : { page: address.page, id: address.id, sub };
-}
-
-/**
- * 两段地址是不是同一个位置（用于「已经在这儿了就别再导航」，否则 pushState 会堆历史）。
- *
- * **子页也算位置**：`/task/x/workflow/r1` 与 `/task/x/workflow/r2` 是同一页的两个位置 ——
- * 不比 `sub` 的话，点另一条 run 会被判成「已经在这儿了」直接不动（点了没反应）。
- */
+/** 两段地址是不是同一个位置（用于「已经在这儿了就别再导航」，否则 pushState 会堆历史） */
 export function sameAddress(a: NavAddress | undefined, b: NavAddress | undefined): boolean {
     if (a === undefined || b === undefined) return a === b;
-    if (a.page !== b.page || a.id !== b.id) return false;
-    if (a.sub === undefined || b.sub === undefined) return a.sub === b.sub;
-    return a.sub.page === b.sub.page && a.sub.id === b.sub.id;
+    return a.page === b.page && a.id === b.id;
 }
 
 /**
@@ -282,44 +228,17 @@ type RoomLike = {
  * 映射：
  *   · `task`     → `/task/<任务 id>`（task room 的 id 就是任务 id）
  *   · `project`  → `/project/<local>`（内部 id 是 `proj:<local>`，`proj:` 不进地址）
- *   · `workflow` → 归到**它所属容器的子 URL**：`/task/<id>/workflow/<runId>`
- *     （2026-12-06 用户：「工作流的 URL 仍然独立，但需要定位到任务 page 并打开聚焦对应工作流，
- *      工作流 run 作为任务的一个子 url」）。以前是 `/workflow/<runId>` 这样的独立页 ——
- *      代价是点一条 run 就**离开了任务页**，看不到那个任务的对话与其它 run。
- *      项目起的 run 同理：`/project/<local>/workflow/<runId>`。
- *      归属（`data.ownerId`）找不到时不编地址：退回自己的独立页（老数据 / 孤立 run 的兜底）。
+ *   · `workflow` → `/workflow/<runId>`（room 自己那个 uuid 不进地址）
  *   · 其他       → 退回 `/room/<id>`（没有实体身份的老容器，兜底）
  */
-export function entityAddressOf(room: RoomLike, rooms?: readonly RoomLike[]): NavAddress {
+export function entityAddressOf(room: RoomLike): NavAddress {
     if (room.type === 'workflow') {
         const runId = typeof room.data?.['runId'] === 'string' ? room.data['runId'] : '';
-        if (runId === '') return addressOf(DEFAULT_PAGE, room.id);
-        const owner = ownerAddressOf(room, rooms);
-        return owner === undefined ? addressOf('workflow', runId) : withSub(owner, addressOf('workflow', runId));
+        if (runId !== '') return addressOf('workflow', runId);
     }
     if (room.type === 'task') return addressOf('task', room.id);
     if (room.type === 'project') return addressOf('project', room.id.replace(/^proj:/, ''));
     return addressOf(DEFAULT_PAGE, room.id);
-}
-
-/**
- * 工作流 room 的**宿主**（那个任务 / 项目）的地址；找不到 / 不是工作流 → undefined。
- *
- * 归属的**唯一口径**是 `data.ownerId`（迁移 053/055 之后的抽象，任务与项目都能起 run）——
- * 早先这里读 `data.taskId`，那个列早被删了、投影出来恒为字符串 `"undefined"`，
- * 于是「挂回父容器」那条路一直走不通。**不经传入 rooms 也能用**：room 自己就能反推
- * 出容器类型（`data.ownerType`）。
- */
-function ownerAddressOf(room: RoomLike, rooms?: readonly RoomLike[]): NavAddress | undefined {
-    const ownerId = typeof room.data?.['ownerId'] === 'string' ? room.data['ownerId'] : '';
-    if (ownerId === '') return undefined;
-    const ownerRoom = rooms?.find((item) => item.id === ownerId);
-    if (ownerRoom !== undefined) return entityAddressOf(ownerRoom, rooms);
-    // 列表里没有那个容器（删了 / 还没拉回来）：只能靠 ownerType 重拼一个容器 id
-    const ownerType = typeof room.data?.['ownerType'] === 'string' ? room.data['ownerType'] : '';
-    if (ownerType === 'project') return addressOf('project', ownerId.replace(/^proj:/, ''));
-    if (ownerType === 'task') return addressOf('task', ownerId);
-    return undefined;
 }
 
 /**
@@ -329,43 +248,8 @@ function ownerAddressOf(room: RoomLike, rooms?: readonly RoomLike[]): NavAddress
  */
 export function roomOfEntityAddress(address: NavAddress, rooms: readonly RoomLike[]): RoomLike | undefined {
     for (const room of rooms) {
-        const mapped = entityAddressOf(room, rooms);
-        /*
-         * **子页不是容器，跳过**（2026-12-06 踩到）：工作流 room 现在映射成
-         * `{ page: 'task', id: <任务>, sub: { workflow, <runId> } }` —— 它的 page/id 与
-         * 宿主**一模一样**。拿它去和 `/task/<id>`（不带 sub）比，会先命中这条 run，
-         * 于是「看的是哪个容器」反解成了那个 run 的房间 → 页模板按 `workflow` 选、
-         * 整页渲染成一张信息卡（任务页的骨架全没了）。
-         */
-        if (mapped.sub !== undefined) continue;
+        const mapped = entityAddressOf(room);
         if (mapped.page === address.page && mapped.id === address.id) return room;
-    }
-    /*
-     * 旧地址 `/workflow/<runId>`（2026-12-06 之前分享出去的链接）：那批链接仍然要能打开。
-     * 它们不属于任何容器页，所以不在上面那圈里 —— 单独按 runId 认一次。
-     */
-    if (address.page === 'workflow') {
-        for (const room of rooms) {
-            if (room.type !== 'workflow') continue;
-            const runId = typeof room.data?.['runId'] === 'string' ? room.data['runId'] : '';
-            if (runId === address.id) return room;
-        }
-    }
-    return undefined;
-}
-
-/**
- * 子地址→ 容器：`/task/x/workflow/fl-1` 的 `sub` 反查到那条 run 的 room。
- *
- * 它在 store 里的用途与 `roomOfEntityAddress` 对称：导航 / 订阅话题需要知道
- * 「这一个地址到底要订哪个房间」—— 带子页时那个房间是**子页那一个**。
- */
-export function roomOfSubAddress(address: NavAddress, rooms: readonly RoomLike[]): RoomLike | undefined {
-    if (address.sub === undefined) return undefined;
-    for (const room of rooms) {
-        if (room.type !== address.sub.page) continue;
-        const runId = typeof room.data?.['runId'] === 'string' ? room.data['runId'] : '';
-        if (runId === address.sub.id) return room;
     }
     return undefined;
 }

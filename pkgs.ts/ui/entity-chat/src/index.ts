@@ -32,9 +32,7 @@ export {
     registerPage,
     roomAddressOf,
     roomOfEntityAddress,
-    roomOfSubAddress,
     sameAddress,
-    withSub,
 } from './address';
 export type { NavAddress } from './address';
 
