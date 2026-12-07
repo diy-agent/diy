@@ -36,13 +36,13 @@ import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
 
 import {
+    setActivePreference,
     ShellFrame,
     useChrome,
     usePageWorkbench,
     Window,
     Workbench,
     type PageDef,
-    type WbApi,
     type WindowContribution,
 } from '@diy-agent/workbench-shell';
 
@@ -172,7 +172,7 @@ export const AREA_SLOTS = [
  * 那一级落回任务页左栏的「工作流」列表（2026-12-06 列表搬到左栏）。
  * 归属从 room.data 的 `ownerId` 反查 —— 那个列才是唯一口径（`taskId` 早删了）。
  */
-function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): React.ReactNode {
+function PageTitle({ fallback }: { fallback: string | null }): React.ReactNode {
     const address = useAddress();
     const rooms = useRooms();
     if (address.page !== WORKFLOW_PAGE) return fallback;
@@ -186,21 +186,31 @@ function PageTitle({ api, fallback }: { api: WbApi; fallback: string | null }): 
     );
     const ownerId = String((wfRoom?.data as { ownerId?: string } | undefined)?.ownerId ?? '');
     const owner = rooms.find((item) => item.id === ownerId);
+    const ownerType = typeof wfRoom?.data['ownerType'] === 'string' ? wfRoom.data['ownerType'] : 'task';
     // room 标题是「<那句话> · <spec 名>」：面包屑最后一级只要前半（spec 名在下一行 / 卡片上有）
     const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
-    const backToOwner = (): void => {
+    /**
+     * 回宿主容器页。`selectWorkflows = true` 是「工作流」那一级：目标页要停在左栏的
+     * 工作流列表，而不是默认的「目标」tab。
+     *
+     * 为什么写目标页的 localStorage 偏好而不是 `api.setActive`：`api` 属于**当前**
+     * （工作流）页，`setActive` 只会写 `workbench:workflow`，对马上挂载的任务页无效
+     * —— 那行代码以前是死的（2026-12-07 复核发现，面包屑点了落在「目标」）。
+     */
+    const backToOwner = (selectWorkflows: boolean): void => {
         if (owner === undefined) return;
-        // 「工作流」这一级要落到**左栏那个「工作流」tab**（列表），不是默认的对话
-        api.setActive('detail', 'task-workflows');
+        if (selectWorkflows && typeof window !== 'undefined') {
+            setActivePreference(pageFor(owner.type).type, 'detail', 'task-workflows', window.localStorage);
+        }
         navigate(entityAddressOf(owner));
     };
     return (
         <nav className="flex min-w-0 items-center gap-1 text-xs">
-            <button type="button" onClick={backToOwner} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
-                {owner === undefined ? '任务' : roomTitle(owner)}
+            <button type="button" onClick={() => backToOwner(false)} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+                {owner === undefined ? (ownerType === 'project' ? '项目' : '任务') : roomTitle(owner)}
             </button>
             <span className="shrink-0 text-muted-foreground/60">›</span>
-            <button type="button" onClick={backToOwner} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+            <button type="button" onClick={() => backToOwner(true)} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
                 工作流
             </button>
             <span className="shrink-0 text-muted-foreground/60">›</span>
@@ -258,7 +268,7 @@ function PageShell({
             global={global}
             chrome={chrome}
             onChromeChange={onChromeChange}
-            title={<PageTitle api={api} fallback={room === undefined ? null : roomTitle(room)} />}
+            title={<PageTitle fallback={room === undefined ? null : roomTitle(room)} />}
             areaSlots={AREA_SLOTS}
         />
     );

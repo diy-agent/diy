@@ -15,6 +15,7 @@ import {
     MODES,
     modeOf,
     saveState,
+    setActivePreference,
     sizeOf,
     stateKey,
     viewsIn,
@@ -204,6 +205,26 @@ describe('偏好载入：坏数据不许把布局带歪', () => {
         expect(loadState('task', fakeStorage({}, 'get'))).toBeNull();
         expect(() => {
             saveState('task', initialState(page), fakeStorage({}, 'set'));
+        }).not.toThrow();
+    });
+
+    it('setActivePreference 只改目标页那份偏好的 active，其余字段保留（面包屑「工作流」用）', () => {
+        const storage = fakeStorage({
+            'workbench:task': JSON.stringify({ collapsed: { assets: true }, active: { detail: 'detail' }, opened: [] }),
+        });
+        setActivePreference('task', 'detail', 'task-workflows', storage);
+        const raw = JSON.parse(storage.getItem('workbench:task') ?? '{}') as Record<string, unknown>;
+        expect(raw['active']).toEqual({ detail: 'task-workflows' });
+        // 别的偏好不能被这次写覆盖
+        expect(raw['collapsed']).toEqual({ assets: true });
+        // 目标页挂载时读到的就是它
+        expect(loadState('task', storage)?.active).toEqual({ detail: 'task-workflows' });
+        // 坏数据 / 存储不可用不抛（导航照常，只是不预选 tab）
+        expect(() => {
+            setActivePreference('task', 'detail', 'x', fakeStorage({ 'workbench:task': '[1]' }));
+        }).not.toThrow();
+        expect(() => {
+            setActivePreference('task', 'detail', 'x', fakeStorage({}, 'set'));
         }).not.toThrow();
     });
 

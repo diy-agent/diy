@@ -142,36 +142,6 @@ export function workflowStatusLabel(room: Room): string | undefined {
 }
 
 /**
- * 工作流状态 → 文字色（图标与行尾胶囊共用这一份，2026-12-06 从 `RoomName.tsx` 挪过来）。
- *
- * 沿用任务那套颜色角色：在跑 = 天蓝（与项目图标同一个蓝）、等人 / 干预 = 琥珀、
- * 跑完 = 紫（= 任务「收工」的颜色）、失败 = 红（只留给真出错）、取消 / 排队 = 灰。
- * 放 model.ts 而不是组件里：`StatusGlyph`（图标）和 `RoomRow`（胶囊）都要用，
- * 各写一份就会漂成「图标说紫、胶囊说灰」。
- */
-export const WORKFLOW_STATE_INK: Record<string, string> = {
-    queued: 'text-muted-foreground',
-    running: 'text-sky-400',
-    pending: 'text-amber-400',
-    completed: 'text-violet-400',
-    failed: 'text-rose-400',
-    cancelled: 'text-muted-foreground',
-};
-
-/**
- * 工作流那一行该用的文字色；不认识的状态 → 次要色（不瞎猜、也不抢红）。
- *
- * ⚠️ **导航行不用它了**（2026-12-06 用户：「导航上项目图标、任务图标和工作流图标颜色改为一致，
- * 同构……默认都显示为无色的本色状态，只有对应状态才应该改颜色」）。工作流行与任务行走同一套
- * `navInkOf`（见下），否则一列图标里「天蓝 / 琥珀 / 紫」看不出哪个是状态、哪个只是种类。
- * 它还留着，是因为「这条 run 自己什么状态」仍是详情页 / 卡片要的——只是不再靠图标颜色说。
- */
-export function workflowStateInk(room: Room): string {
-    const raw = typeof room.data['status'] === 'string' ? room.data['status'] : '';
-    return WORKFLOW_STATE_INK[raw] ?? 'text-muted-foreground';
-}
-
-/**
  * **导航行的图标颜色口径——全部容器共用这一个函数**（2026-12-06 用户裁）。
  *
  * 用户原话：「项目图标、任务图标和工作流图标颜色改为一致，同构，现在五颜六色无法知道哪个是状态、
