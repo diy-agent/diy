@@ -4,9 +4,11 @@
 // 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
 import { botOfProfile } from '@diy-agent/protocol';
+import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../../src/agent';
+import { runAgent, type RunOptions } from '../../src/agent';
 import type { Compactor } from '../../src/compaction';
 import { openStore, type Store } from '../../src/db';
 import { RoomActor } from '../../src/room';
@@ -50,6 +52,11 @@ export interface Harness {
     seen: RunOptions['messages'][];
     /** 每个 session 跑一轮时实际拿到的 modelKey（验证"换模型生效"） */
     models: string[];
+    /**
+     * `realAgent: true` 时每次真实模型调用（**拼好的请求**在 `doStreamCalls[0].prompt`）。
+     * 与 `runs` / `seen` 同序。
+     */
+    modelCalls: MockLanguageModelV3[];
     items(): Item[];
     /** 直接订阅房间事件（无网络传输用） */
     subscribe(listener: (event: RoomEvent) => void): () => void;
@@ -67,6 +74,20 @@ export function makeRoom(
         spec?: Room;
         /** 自定义 run（要调工具的场景用：ask 挂起 / 取消） */
         run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
+        /**
+         * 走**真 `runAgent`**，只把底层模型换成 mock。
+         *
+         * 为什么需要它：脚本化的 `run` 在 `RunOptions.messages` 处就把上下文截下来了，
+         * 而那还是「session 交给 agent 的东西」，不是**拼好的请求**（system / 工具提示 /
+         * 变量增量 / ai-sdk 的消息归一都还没发生）。要断言「模型真收到的那份 prompt」，
+         * 就得让真 agent 跑完 `streamText`，只把 model 换成 mock ——
+         * 断言点 = `mock.doStreamCalls[i].prompt`，零真实网络。
+         *
+         * 给了它就忽略 `reply` / `hang`：mock 一律回一句话（`mockReply`）后收尾。
+         */
+        realAgent?: boolean;
+        /** `realAgent` 时 mock 回的正文（缺省「ok」） */
+        mockReply?: string;
         /** 给了才有工具集（ask 工具需要在工具集里） */
         cwd?: string;
         /** 压缩策略（测手动压缩的并发 / 取消用，缺省走真摘要策略） */
@@ -118,6 +139,45 @@ export function makeRoom(
     const models: string[] = [];
     /** 每次 run 拿到的上下文（信封判据就取在它上面，见 room-envelope.test.ts） */
     const seen: RunOptions['messages'][] = [];
+    /** `realAgent` 模式下每次真实的模型调用（断言点：拼好的请求就在这） */
+    const modelCalls: MockLanguageModelV3[] = [];
+
+    const mockUsage: LanguageModelV3Usage = {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: 0 },
+    };
+    /** 一次「只说一句话然后收尾」的模型响应（ai-sdk v3 stream parts） */
+    const textReply = (text: string): LanguageModelV3StreamResult => ({
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            start(controller) {
+                controller.enqueue({ type: 'stream-start', warnings: [] });
+                controller.enqueue({ type: 'text-start', id: 't' });
+                controller.enqueue({ type: 'text-delta', id: 't', delta: text });
+                controller.enqueue({ type: 'text-end', id: 't' });
+                controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage: mockUsage });
+                controller.close();
+            },
+        }),
+    });
+
+    /**
+     * 真 `runAgent` + mock 模型：把 `run` 换成它，断言点就从
+     * `RunOptions.messages`（session 交出来的东西）前移到 `doStreamCalls[i].prompt`
+     * （**真正拼好的、上游收到的**那份请求）。
+     */
+    const realRun = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
+        runs.push(input.bot.name);
+        models.push(input.modelKey);
+        seen.push(input.messages);
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: input.modelKey,
+            doStream: () => Promise.resolve(textReply(options.mockReply ?? 'ok')),
+        });
+        modelCalls.push(model);
+        // 只换 model；其余（system / 工具 / 变量增量 / steering）全走真路径
+        yield* runAgent({ ...input, model });
+    } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
     const scripted = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
         runs.push(input.bot.name);
@@ -148,7 +208,7 @@ export function makeRoom(
         yield { seq: 4, type: 'message.completed', messageId: `msg-${runs.length}` };
         yield { seq: 5, type: 'run.completed', turnId };
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
-    const run = options.run ?? scripted;
+    const run = options.run ?? (options.realAgent === true ? realRun : scripted);
 
     const room = new RoomActor({
         spec,
@@ -175,6 +235,7 @@ export function makeRoom(
         runs,
         seen,
         models,
+        modelCalls,
         // 模拟进程重启：同一个 store 重新装配一个 RoomActor（房间元数据也从库里读）
         rebuild: () =>
             makeRoom({ ...options, store, spec: store.listRooms().find((room) => room.id === spec.id) ?? spec }),

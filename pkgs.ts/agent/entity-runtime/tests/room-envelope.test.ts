@@ -9,6 +9,11 @@
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { JobDoneEvent } from '@diy-agent/jobs/node';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { MockLanguageModelV3 } from 'ai/test';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
@@ -291,4 +296,148 @@ describe('a1/a3 回归：非收件人 ingest / 崩溃重投 也要是合法信�
             .find((item) => item?.['text'] === '那边跑完了');
         expect(chat).toMatchObject({ from: `agent:${BOT_B.name}`, room: '别的任务' });
     });
+});
+
+/**
+ * 观测点校正（用户指正）：上面那些用例的判据取在 `RunOptions.messages` —— 那是
+ * **session 交给 agent 的东西**，还没经过 system / 工具提示 / 变量增量 / ai-sdk 归一。
+ * 真正「模型收到的请求」在 `doStreamCalls[i].prompt`。
+ *
+ * 这一组让真 `runAgent` 跑完 `streamText`，只把 model 换成 mock（零真实网络），
+ * 断言点 = 拼好的那份 prompt。带附件 / 跨房间两条缺陷路径都在这里再验一遍。
+ */
+describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真实请求）', () => {
+    const SHOT: AttachmentRef = {
+        type: 'linked',
+        id: 'ref-shot',
+        path: '/Users/me/shot.png',
+        kind: 'image',
+        mime: 'image/png',
+        bytes: 2048,
+        displayName: 'shot.png',
+        source: 'path',
+        createdAt: 1_764_120_000_000,
+    };
+
+    /** 从 mock 的某次调用里取出所有 user 消息文本 */
+    function promptUserTexts(call: MockLanguageModelV3): string[] {
+        const prompt = call.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;
+        return prompt
+            .filter((message) => message.role === 'user')
+            .map((message) => {
+                const content = message.content;
+                if (typeof content === 'string') return content;
+                if (!Array.isArray(content)) return '';
+                return (content as Array<{ type?: string; text?: string }>)
+                    .filter((part) => part.type === 'text' && typeof part.text === 'string')
+                    .map((part) => part.text as string)
+                    .join('');
+            });
+    }
+
+    it('带附件被非收件人 ingest：**拼好的请求**里那条仍是合法 YAML（附件说明在 chat 正文内）', async () => {
+        const h = makeRoom({ realAgent: true, hasVision: () => true, attachmentPath: (ref) => ref.type === 'linked' ? ref.path : undefined });
+        // 只 @cops → diy 走 ingest；然后叫醒 diy，让它那一轮的真请求带上这条
+        await h.room.say({ text: '@cops 看这张图', author: HUMAN, attachments: [SHOT] });
+        await waitFor(() => h.runs.length > 0, 5000);
+        await waitFor(() => !h.room.busy(), 5000);
+        await h.room.say({ text: '@diy 你接着说', author: HUMAN });
+        await waitFor(() => h.modelCalls.length >= 2, 5000);
+
+        // diy 那次真实调用
+        const diyIndex = h.runs.lastIndexOf(BOT_A.name);
+        const call = h.modelCalls[diyIndex]!;
+        const texts = promptUserTexts(call).filter((text) => text.includes('看这张图'));
+        expect(texts.length).toBeGreaterThan(0);
+        for (const text of texts) {
+            const parsed = asEnvelope(text) as { chat: Array<{ from: string; text: string }> };
+            expect(Object.keys(parsed)).toEqual(['chat']);
+            expect(parsed.chat[0]!.from).toBe('human:我');
+            // 附件说明确实进到了 chat 项的正文里（不是接在 YAML 后面）
+            expect(parsed.chat[0]!.text).toContain('看这张图');
+            expect(parsed.chat[0]!.text).toContain('shot.png');
+        }
+    });
+
+    it('跨房间 + 非收件人：**拼好的请求**里 chat 项仍带 room', async () => {
+        const h = makeRoom({ realAgent: true });
+        await h.room.say({
+            text: '那边跑完了',
+            author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
+            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+            recipients: [BOT_A.id],
+        });
+        await waitFor(() => h.modelCalls.length > 0, 5000);
+        // A 的真请求里那条跨房消息
+        const call = h.modelCalls[0]!;
+        const chat = promptUserTexts(call)
+            .map((text) => asEnvelope(text))
+            .map((parsed) => (parsed as { chat?: Array<Record<string, unknown>> }).chat?.[0])
+            .find((item) => item?.['text'] === '那边跑完了');
+        expect(chat).toMatchObject({ from: `agent:${BOT_B.name}`, room: '别的任务' });
+    });
+
+    it('a4 最外层：job-done 在**拼好的请求**里是 notify 段，无 chat', async () => {
+        const h = makeRoom({ realAgent: true });
+        const event = {
+            taskUri: `${h.room.id}#${BOT_A.id}`,
+            text: 'sha.sh check 结束',
+            notify: {
+                kind: 'job-done',
+                text: '[后台进程结束] run-1 · exited 0',
+                run: 'run-1',
+                state: 'exited',
+                exitCode: 0,
+                signal: null,
+                durationMs: 1000,
+                command: 'sha.sh check',
+                tail: 'all green',
+            },
+            run: { id: 'run-1' },
+        } as unknown as JobDoneEvent;
+        expect(h.room.notifyJobDone({ roomId: h.room.id, botId: BOT_A.id }, event)).toBe(true);
+        await waitFor(() => h.modelCalls.length > 0, 5000);
+
+        const texts = promptUserTexts(h.modelCalls[0]!).filter((text) => text.includes('job-done'));
+        expect(texts.length).toBeGreaterThan(0);
+        const parsed = asEnvelope(texts[0]!) as { notify: Array<Record<string, unknown>>; chat?: unknown };
+        expect(parsed.chat).toBeUndefined();
+        expect(parsed.notify[0]).toMatchObject({ kind: 'job-done', run: 'run-1', state: 'exited' });
+        expect(parsed.notify[0]!['tail']).toBe('all green');
+    });
+
+    it('a2 最外层：改库里的值后，**拼好的请求**里出现该 path 的新值（没变化则不注入）', async () => {
+        // 真任务房 + 真 cwd：只有这样 `takeDelta` 才接得上（房间对 task 才建 ContextSession）
+        const repo = mkdtempSync(join(tmpdir(), 'env-room-'));
+        writeFileSync(join(repo, 'AGENTS.md'), '仓库规则');
+        const spec = {
+            id: 'task:t-env',
+            type: 'task' as const,
+            data: { title: '信封验证', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+            members: [{ botId: BOT_A.id, primary: true }],
+        };
+        const h = makeRoom({
+            realAgent: true,
+            cwd: repo,
+            spec: spec as never,
+        } as never);
+
+        // 第一轮：system 里已是全量，首个 step 不该注入增量
+        await h.room.say({ text: '开始', author: HUMAN });
+        await waitFor(() => h.modelCalls.length > 0, 5000);
+        await waitFor(() => !h.room.busy(), 5000);
+
+        // 改库里的值（任务正文）→ 下一轮该 step 的请求体里要有 vars.task.body 新值
+        h.room.update({ data: { body: '第二版正文' } });
+        await h.room.say({ text: '继续', author: HUMAN });
+        await waitFor(() => h.modelCalls.length >= 2, 5000);
+
+        const texts = promptUserTexts(h.modelCalls.at(-1)!);
+        const delta = texts.find((text) => text.includes('第二版正文'));
+        expect(delta).toBeDefined();
+        const parsed = asEnvelope(delta!) as { vars?: { task?: { body?: string } } };
+        expect(parsed.vars?.task?.body).toBe('第二版正文');
+        expect(delta).not.toContain('第一版正文');
+    });
+
 });
