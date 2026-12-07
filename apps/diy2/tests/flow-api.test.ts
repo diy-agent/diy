@@ -278,6 +278,41 @@ describe('flow 命令面', () => {
         expect(snap.stepRuns.some((step) => step.status === 'passed')).toBe(true);
     });
 
+    it('人阶段点「下一步」会留一条「人已确认」的记录（而不是把这个阶段凭空跳过）', async () => {
+        /*
+         * 真现场 `fl-01a25065`（2026-12-07）：
+         *   1796652618 advance dev→review  by bot
+         *   1796654754 advance review→verify by human
+         *   而 `flow_step_runs` 里 review **零条记录**
+         * 于是那个阶段在界面上永远显示「这一步还没启动」，人点一下它就消失了。
+         * 用户报的「人工节点同意后也会被 bot 执行」，本质是**人的阶段被无声跳过**。
+         */
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+                { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        // 此时停在 verify（人阶段），且它压根没有执行记录
+        expect(flow.status(runId)!.currentStage).toBe('verify');
+        expect(store.listFlowStepRuns(runId).filter((s) => s.stage === 'verify')).toHaveLength(0);
+
+        await flow.advance(runId);
+
+        // 关键断言：人确认这件事被记下来了
+        const verifySteps = store.listFlowStepRuns(runId).filter((s) => s.stage === 'verify');
+        expect(verifySteps).toHaveLength(1);
+        expect(verifySteps[0]!.status).toBe('passed');
+        expect(JSON.stringify(verifySteps[0]!.output)).toContain('human');
+        // 且确实推进到了下一段（这里 end 是最后一段，所以推进即完成）
+        expect(flow.status(runId)!.status).toBe('completed');
+    });
+
     it('advance 走过最后一段 = completed', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
