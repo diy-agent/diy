@@ -786,21 +786,26 @@ function AreaView({
     /**
      * 尺寸：fr 分剩余、px 是**基准**宽（`flex-basis`）。
      *
-     * ⚠️ 这里曾经写的是 `flex: 0 0 <px>`（= 三个值 `0 0 <px>`：不放大、不收缩、基准 px）——
-     * 2026-12-06 修。`0` 收缩因子的意思是「绝不缩小」，于是两侧 320 + 340 + 中间最小 420
-     * + 两条分隔线 = 1082px **硬底**；窗口宽度不够时容器撑破、整页横向出滚动条
-     * （实测 1280 窗口下 `document.scrollWidth = 1338`，多出来正好 58px）。
+     * **所有块都必须能收缩，横向没有硬下限**（2026-12-07 用户：「聊天窗口任何都不出滚动条」）。
      *
-     * 现在收缩因子给 1（空间不够时三条边按比例让），`flex-basis` 仍是要的那个 px ——
-     * 空间够的时候观感与以前一模一样，不够的时候先挤窄、再触发各区域自己的 `min`。
-     * `min` 仍留给区域自己（拖拽的下限），那是它该管的边界。
+     * 演进：
+     *   · 初版 `flex: 0 0 <px>`（shrink=0）→ 1280 窗口撑出 1338，整页横向滚动；
+     *   · 12-06 一版：shrink 给 1，但仍把模板 `min` 写成 `min-width` —— 1200/1280 够用，
+     *     可窗口再窄（< ~1178）三块 min（240+420+260 + 导航 256）又把页面撑破；
+     *   · 现在：固定 px 区 `flex: 0 1 Npx`（不放大、可收缩、基准 N），fr 区
+     *     `flex: 1 1 <min>px` + `minWidth: 0`（基准取模板 min，但可继续缩）。
+     *     收缩量按 `shrink × basis` 加权分给各块，任何宽度都不会出现整页横向滚动。
+     *
+     * `min` 不再是 CSS 硬下限，只作为**拖拽 / 点击时的意图下限**（`Resizer` 仍用它）。
+     * 区域本来就 `overflow: hidden`：缩到很窄时先少看见几个字，不会把页面撑破。
+     * 纵向仍保留 fr 区的 `minHeight`：高度没有「窗口变窄」这条压力线。
      */
     const size = api.sizeOf(def.id);
-    const style: CSSProperties = size === 'fr' ? { flex: '1 1 0px' } : { flexBasis: size, flexGrow: 0, flexShrink: 1 };
-    if (def.min !== undefined) {
-        if (axis === 'x') style.minWidth = def.min;
-        else style.minHeight = def.min;
-    }
+    const style: CSSProperties =
+        size === 'fr'
+            ? { flex: `1 1 ${String(def.min ?? 0)}px`, minWidth: axis === 'x' ? 0 : undefined }
+            : { flex: `0 1 ${String(size)}px` };
+    if (size === 'fr' && axis === 'y' && def.min !== undefined) style.minHeight = def.min;
 
     // 收起入口只有一处：**区域自己的头部**（单击 / 双击），不再另放一颗右上角的按钮
     return (
