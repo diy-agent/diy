@@ -896,3 +896,35 @@ describe('作业收口（notifyJobDone）', () => {
         expect(h.runs).toEqual(['diy']);
     });
 });
+
+describe('每个成员各开各的轮（2026-12-05 工作流卡死的根因）', () => {
+    // 病根：`say()` 里用的是**房间级**一个 turn，而 `busy()` 是「任一会话在跑」。
+    // 于是工作流第一个阶段的 bot 在跑时，发给下一个阶段 bot 的指令挂到了前者的轮上，
+    // 两个 session 共用同一个 turnId，后者的 pump 永远跑不起来。
+    //
+    // 实测（run fl-01a246bb）：dev 和 review 两条 delivery 的 turn_id 都是 turn-mxajl6x7，
+    // 而它们的 turn.start 分别在 23:03:10 和 23:03:25 —— 两次 newTurn 不可能给同一个 id。
+    // 后果：review 卡了 24 分钟，一次 LLM 请求都没发。
+    it('**A 还在跑时**给 B 发消息：B 必须拿到自己的 turn，不能挂到 A 的轮上', async () => {
+        // 这是真正能暴露 bug 的场景（2026-12-05 工作流卡死就是它）：
+        // 先让 A 跑起来并**保持跑着**（假 run 每轮 sleep(5)，中间只等 2ms），
+        // 这时房间是 busy 的 —— 旧代码 `busy()` 为真就复用 A 的 turn，于是 B 拿到 A 的 turnId。
+        const h = makeRoom();
+        const first = h.room.say({ text: '给 A 的', author: HUMAN, recipients: [BOT_A.id] });
+        await sleep(2);
+        const second = h.room.say({ text: '给 B 的', author: HUMAN, recipients: [BOT_B.id] });
+        await Promise.all([first, second]);
+
+        const chats = h.items().filter((item) => item.type === 'chat' && item.author?.role === 'human');
+        expect(chats).toHaveLength(2);
+        // **核心断言**：A 在跑不能影响 B 的轮 —— 两条 turnId 必须不同
+        expect(chats[0]?.turnId).not.toBe(chats[1]?.turnId);
+    });
+
+    it('同一条消息点名两个 bot：两人各跑各的，互不吞并', async () => {
+        // 注意：不带 recipients 时 `route()` 只选 owner（第一个成员），所以这里必须显式点名
+        const h = makeRoom();
+        await h.room.say({ text: '一起看', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });
+        expect(new Set(h.runs)).toEqual(new Set(['diy', 'cops']));
+    });
+});

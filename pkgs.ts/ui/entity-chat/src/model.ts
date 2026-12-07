@@ -11,6 +11,7 @@ export const DIR_SUGGESTIONS = ['~/git/diy/diy', '~/git/diy/diy-research', '~/gi
 export function roomTypeLabel(type: string): string {
     if (type === 'project') return '项目';
     if (type === 'task') return '任务';
+    if (type === 'workflow') return '工作流';
     return type;
 }
 
@@ -34,6 +35,12 @@ export function roomTitle(room: Room, bots?: Record<string, Bot>): string {
     // `desc` 是合并前老任务的一句话说描述 —— 老房间没 title 时它就是标题
     const own = text('title') || text('name') || text('desc');
     if (own !== '') return own;
+    // 工作流：名字就是「这次要做什么」（run.data.title = <需求那句话> · <模板名>）。
+    // 老数据没写 title 时退回 runId —— 别再落成「工作流」（侧栏一排同名，谁也分不清谁，2026-12-03 用户报）
+    if (room.type === 'workflow') {
+        const runId = text('runId');
+        return runId === '' ? '工作流（未命名）' : runId;
+    }
     const primary = bots === undefined ? undefined : answeringBotOf(room, bots);
     return primary?.name ?? room.id;
 }
@@ -100,6 +107,152 @@ export function taskNumberOf(room: Room): number | undefined {
     if (room.type !== 'task') return undefined;
     const raw = room.data['number'];
     return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+}
+
+/**
+ * 工作流实例状态（`room.data.status`）的说法。
+ *
+ * 真源是 `flow_runs.status`（`FlowRunStatus`），中文只在显示这一层出现 ——
+ * 与任务状态（`TASK_STATUSES.label`）同一个分工。
+ *
+ * 2026-12-06 修：这里原来写的是**旧模型**的 `running / paused / done / aborted`，
+ * 而那套值在新引擎里已经不存在（迁移 052 收成了五个）—— 于是侧栏上每个工作流行的
+ * 状态字恒为 `undefined`，一行字什么都说明不了。现在按新值来，缺一个键就看得出来。
+ */
+export const WORKFLOW_STATUS_LABELS: Record<string, string> = {
+    queued: '排队中',
+    running: '处理中',
+    pending: '搁置',
+    completed: '已完成',
+    failed: '失败',
+    cancelled: '已取消',
+};
+
+/**
+ * `pending` 的原因 → 中文（真源 `FlowReason`）。与 `FLOW_REASON_TEXT`（diy2 的 flowStatus.ts）同一份口径，
+ * 但这份住在 UI 包里 —— 侧栏行不能依赖宿主包。叫不出名字的原因退回状态词。
+ */
+export const WORKFLOW_REASON_LABELS: Record<string, string> = {
+    not_started: '还没开始',
+    human_stage: '等你处理',
+    manual: '干预中：等你处理',
+    no_report: '跑完没交结论',
+    failed: '这一步失败了',
+    interrupted: '你停止了本轮',
+    stopped: '已停工',
+};
+
+/** 工作流实例的状态文字；不是工作流、或状态是没见过的值 → undefined（界面不瞎猜） */
+export function workflowStatusLabel(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const raw = room.data['status'];
+    return typeof raw === 'string' ? WORKFLOW_STATUS_LABELS[raw] : undefined;
+}
+
+/**
+ * **导航行的图标颜色口径——全部容器共用这一个函数**（2026-12-06 用户裁）。
+ *
+ * 用户原话：「项目图标、任务图标和工作流图标颜色改为一致，同构，现在五颜六色无法知道哪个是状态、
+ * 哪个是已有颜色，默认都显示为无色的本色状态，只有对应状态才应该改颜色，比如问题色」。
+ *
+ * 所以：
+ *   · 种类（项目 / 任务 open / closed / 工作流）**不改颜色** —— 形状已经说清了，`text-muted-foreground` 是本色；
+ *   · 只有「要人管」的事实才上色：出错 = rose（问题色）、等你处理 = amber；
+ *   · `running` 也不上色 —— 它已经有那颗呼吸点（DESIGN §6.5「运行态只画在图标那颗点上」）。
+ *
+ * 放在 model.ts 而不是组件里：`StatusGlyph` 与胶囊 / 行尾标记都要用同一份，各写一份就会漂。
+ */
+export function navInkOf(room: Room, broken: boolean): string {
+    if (broken) return 'text-rose-400';
+    if (room.type === 'workflow') {
+        const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
+        if (status === 'failed') return 'text-rose-400';
+        // 「等你处理」类的原因：那不是失败，但确实卡在人这儿
+        if (status === 'pending') {
+            const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
+            if (reason === 'human_stage' || reason === 'manual') return 'text-amber-400';
+        }
+    }
+    return 'text-muted-foreground';
+}
+
+/**
+ * 这一行的**一句话状态**：有原因就说原因（比「搁置」具体得多），没有就说状态。
+ *
+ * 为什么不止说 status（用户 2026-12-06：「状态也要提示出来，和任务的提示类似，要完整提示」）：
+ * `pending` 一个词盖了五种完全不同的处境 —— 等你点下一步、你自己按了干预、
+ * bot 跑完没交结论、这一步失败了、你把它停了。不说清是哪一种，人就不知道要不要动手。
+ */
+export function workflowStateText(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
+    if (status === '') return undefined;
+    const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
+    if (status === 'pending' && reason !== '') {
+        const named = WORKFLOW_REASON_LABELS[reason];
+        if (named !== undefined) return named;
+    }
+    return WORKFLOW_STATUS_LABELS[status];
+}
+
+/** 工作流当前跑到哪一步（`data.cursor`）；还没开始 / 不是工作流 → undefined */
+export function workflowCursorOf(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const raw = room.data['cursor'];
+    return typeof raw === 'string' && raw !== '' ? raw : undefined;
+}
+
+/**
+ * 工作流跑到「第几段 / 共几段」的那一段文字（`2/6 · 评审`）；老数据没有这些键 → undefined。
+ *
+ * 三种旧字段都认：新引擎写 `stageIndex / stageTotal / currentStageName`，
+ * 旧数据库里可能只有 `cursor`（阶段 id）。两种形态都认，界面不必按版本分支。
+ */
+export function workflowStageText(room: Room): string | undefined {
+    if (room.type !== 'workflow') return undefined;
+    const index = room.data['stageIndex'];
+    const total = room.data['stageTotal'];
+    const name = room.data['currentStageName'];
+    const label = typeof name === 'string' && name !== '' ? name : workflowCursorOf(room);
+    if (typeof index === 'number' && typeof total === 'number' && total > 0) {
+        return label === undefined ? `${String(index)}/${String(total)}` : `${String(index)}/${String(total)} · ${label}`;
+    }
+    return label;
+}
+
+/**
+ * 一个容器名下挂的工作流 room，**新的在前**。
+ *
+ * 判据是 `data.ownerId`（归属抽象，迁移 053/055 之后的唯一口径）：任务和项目都能起 run，
+ * 两边走同一条路。早先这里读的是 `data.taskId` —— 那个列 2026-12-06 已被删掉，
+ * 投影出来恒为字符串 `"undefined"`，于是子行一个都找不到（工作流挂不回任务下）。
+ *
+ * 为什么挂在父容器下面而不是当独立容器平铺：工作流是「这件事的一次跑法」，不是与父容器
+ * 并列的另一件事（2026-12-01 用户口径：步骤即 bot、实例绑目标）。侧栏树里它该是子节点，
+ * 否则一个任务跑三次就有三行同名 room 散在外面，认不出谁是谁的。
+ *
+ * **已完成的不列**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」）：
+ * 跑完的 run 不再需要盯，平铺在树里只会把「还在跑的」挤下去。它们仍然找得到 ——
+ * 进任务页的工作流 view（那里按「历史工作流」折叠），或者直接开 `/task/<id>/workflow/<runId>`。
+ * 只过滤 `completed`：`cancelled` / `failed` 留着，那是「它停在那儿、可能要救」的信息。
+ *
+ * 顺序取「列表里的倒序」：`rooms.list` 按 `created_at` 升序给，倒过来正好最新一次在最上面。
+ */
+export function workflowRunsOf(owner: Room, rooms: Room[]): Room[] {
+    if (owner.type !== 'task' && owner.type !== 'project') return [];
+    return rooms
+        .filter((room) => room.type === 'workflow' && room.data['ownerId'] === owner.id && !isFinishedRun(room))
+        .reverse();
+}
+
+/** 这一次运行已经跑完（`completed`）：导航不收它，见 `workflowRunsOf` */
+export function isFinishedRun(room: Room): boolean {
+    return room.type === 'workflow' && room.data['status'] === 'completed';
+}
+
+/** 导航那一行要不要在**跑完**时自动隐掉（现在只有工作流有这回事） */
+export function isHiddenFromNav(room: Room): boolean {
+    return isFinishedRun(room);
 }
 
 /**

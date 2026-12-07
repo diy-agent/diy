@@ -56,6 +56,7 @@
 | `doc-status` | 草稿自称「唯一口径」把三个错数字当事实（真事故） | `docs.md#doc-status` | 棘轮存量 | `scripts/check-docs.mjs` |
 | `doc-numbers` | 手抄库表数字必然过期，且没人知道它是哪一刻的 | `docs.md#doc-numbers` | 棘轮存量 | `scripts/check-docs.mjs` |
 | `spec-index` | 同一条规范在两处写法不同，review 时判不出「是不是已经有了」 | `docs.md#spec-index` | 棘轮存量 | `scripts/check-specs.mts` |
+| `interaction-kinds` | 控制入口分散在 UI 与对话两处，状态就必然有两个真源；「bot 能做到」≠「对话指令」 | `interaction.md#判据` | 靠 review | `scripts/check-standards.mjs` |
 
 ## 怎么跑
 

@@ -30,6 +30,14 @@
 set -o errtrace -o errexit -o functrace -o pipefail
 shopt -s globstar extglob
 
+# **用户敲命令时所在的目录**（在 `cd` 之前抓，之后就拿不回来了）。
+#
+# 用途：工作流房间的工作目录跟它走（2026-12-05）—— 人在 worktree 里起 lab，
+# bot 就该在 worktree 里干活，而不是 `tasks.workspace` 指的 prod main。
+# 实测过代价：不改这个，fl-01a2457a 的 107 次工具调用全落在主仓，
+# 于是「在 worktree 里改代码」这件事从头到尾没发生。
+LAUNCH_DIR="$PWD"
+export LAUNCH_DIR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 source "../../sha.common.sh"

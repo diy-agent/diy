@@ -15,23 +15,27 @@
 // 两个数字口径不同（房间里的轮次 vs 实例级进程），合并成一个数之后「为什么亮」说不清，
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
-import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate, roomAddressOf } from '@diy-agent/entity-chat';
-import { CircleDollarSign, LayoutList, Menu, Settings } from 'lucide-react';
+import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate } from '@diy-agent/entity-chat';
+import { CircleDollarSign, LayoutList, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
+import { ThemePicker } from './ThemePicker';
 import { STATUS_ADDRESS } from './status';
 import type { NavAddress } from '@diy-agent/entity-chat';
 import { USAGE_ADDRESS } from './usage';
 import type { WindowContribution } from '@diy-agent/workbench-shell';
 
-/**
- * 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。
- *
- * `errors` 是 2026-11-30 加的（##31「出错就该是出错的状态」）：它**条件渲染**（没有出错房间
- * 时整颗不出现），但「入口该有」这件事仍然要在清单里 —— 少了它，重写 App.tsx / global.tsx
- * 时把出错指示丢掉不会有任何红。所以清单管「有哪些」，`globalContributions` 管「这会儿显示不显示」。
- */
-export const GLOBAL_ACTIVITY_IDS = ['room-status', 'status', 'usage', 'errors', 'jobs', 'settings'] as const;
+/** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
+/** 顺序 = 渲染顺序。`errors` 恒占位（glyph 自己决定显不显），所以也在清单里。 */
+export const GLOBAL_ACTIVITY_IDS = [
+    'room-status',
+    'status',
+    'usage',
+    'errors',
+    'jobs',
+    'theme',
+    'settings',
+] as const;
 
 export interface GlobalChrome {
     /** 导航开关：左端那颗（标题栏是整宽的一条，导航自己不再挂收起按钮） */
@@ -49,13 +53,15 @@ export interface GlobalChrome {
      * 另外两颗按下去只能进、回不去，用户得自己找房间（2026-11-30 用户裁）。
      */
     backToRoomId?: string | undefined;
+    /** 「回到刚才那间房」的目标地址（实体地址：/task /project /workflow —— room 不对外暴露 URL） */
+    backToAddress?: NavAddress | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
 }
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { nav, settings, status, usage, backToRoomId, onOpenJobs } = input;
+    const { nav, settings, status, usage, backToRoomId, backToAddress, onOpenJobs } = input;
 
     /**
      * 「整页」按钮的共同行为：没在这一页 → 进去；已经在这一页 → 回到进来之前那间房。
@@ -67,21 +73,9 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
             navigate(target);
             return;
         }
-        if (backToRoomId !== undefined) navigate(roomAddressOf({ id: backToRoomId }));
+        if (backToAddress !== undefined) navigate(backToAddress);
     };
     return [
-        {
-            id: 'nav',
-            leading: [
-                {
-                    id: 'nav',
-                    label: nav.open ? '收起导航' : '展开导航',
-                    glyph: <Menu className="wb-glyph" />,
-                    on: nav.open,
-                    onClick: nav.onToggle,
-                },
-            ],
-        },
         {
             id: 'activity',
             activity: [
@@ -135,6 +129,15 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     label: '后台任务（本实例全部）：有任务在跑时呼吸，点击打开面板',
                     glyph: <ActiveJobsGlyph />,
                     onClick: onOpenJobs,
+                },
+                {
+                    // 主题与明暗（2026-12-02 用户）：**公共按钮**，从对话区工具条移到标题栏最右端 ——
+                    // 任何页（含没有对话区的 /workflow/:id）都该能改主题，它不属于聊天。
+                    id: 'theme',
+                    label: '主题与明暗',
+                    glyph: <ThemePicker inBar />,
+                    // 自带 DropdownMenu（内部有 button），不能再套一层壳的按钮
+                    standalone: true,
                 },
                 {
                     id: 'settings',

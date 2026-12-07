@@ -1,0 +1,908 @@
+// flow-api.test.ts —— FlowService 的命令面带（2026-12-05）。
+//
+// 为什么不用真 bot：这些命令的契约是「状态怎么变」，不是「模型会不会写脚本」。
+// 用 fake 的 sayAsBot 记录「有没有发指令、发给谁」，比跑一次真模型快 100 倍、也稳。
+//
+// 分层说明：这里测的是 **application service**（flow.*）；RoomActor 那层
+// 「workflow meta 传到 bot 产出」由 entity-runtime 的 workflow-meta.test.ts 单独测。
+
+import { describe, expect, it } from 'vitest';
+
+import { openStore } from '@diy-agent/entity-runtime';
+
+import { createFlowHost, type FlowHost } from '../server/flow';
+
+interface Sent {
+    botId: string;
+    text: string;
+    stepRunId?: string;
+}
+
+/** 一个只有内存库的 flow 宿主：sayAsBot 只记账，不真跑 */
+function makeFlow(): {
+    flow: FlowHost;
+    sent: Sent[];
+    said: string[];
+    systems: { roomId: string; text: string }[];
+    /** 事件消息（进上下文、不叫醒）：spec 推送用它 */
+    events: { roomId: string; text: string }[];
+    /** `setRoomMembers` 的调用记录：推送 spec 后成员要整体换掉（u184） */
+    members: { roomId: string; botIds: string[] }[];
+    store: ReturnType<typeof openStore>;
+    /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
+    setBusy: (busy: boolean) => void;
+    /** 模拟「房间里刚刚还有条目」= bot 真的在干活（心跳的另一半，见 FlowHostDeps.lastActivityOf） */
+    setLastActivity: (at: number | undefined) => void;
+} {
+    const store = openStore(':memory:');
+    store.upsertBotProfile({
+        id: 'profile-task',
+        type: 'task',
+        name: '任务助手',
+        color: '#a1a1aa',
+        instructions: '',
+        modelKey: null,
+        reasoningEffort: null,
+        createdAt: 1,
+        updatedAt: 1,
+    });
+    // 一个项目（2026-12-05：项目也能起工作流，列表按归属查）
+    store.saveProject({ id: 'proj:1', name: '项目', workspace: '/tmp' });
+    store.saveTask({
+        id: 'task:1',
+        title: '任务',
+        summary: '',
+        body: '',
+        projectId: 'proj:1',   // 任务必须有归属（060）：造任务就得挂上面那个项目
+        workspace: '/tmp',
+        status: 'open',
+        closedAt: null,
+        pinnedAt: null,
+    });
+    const sent: Sent[] = [];
+    /** 系统消息（`saySystem`）：断言「验收项为空时房间里说了话」 */
+    const systems: { roomId: string; text: string }[] = [];
+    /** 事件消息（进上下文、不叫醒）—— spec 推送用它 */
+    const events: { roomId: string; text: string }[] = [];
+    /** 推送 spec 后「房间成员整体设成这批」的调用记录（u184） */
+    const members: { roomId: string; botIds: string[] }[] = [];
+    /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
+    let roomBusy = false;
+    /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
+    const said: string[] = [];
+    /** 房间最后一条消息的时刻（真实心跳）；undefined = 这间房从没出过条目 */
+    let lastActivity: number | undefined;
+    const flow = createFlowHost({
+        store,
+        actorOf: () => ({
+            spec: { id: 'r', type: 'workflow', data: {}, members: [] },
+            member: () => undefined,
+            say: async () => undefined,
+            update: () => undefined,
+            cancel: () => undefined,
+            busy: () => false,
+        }) as never,
+        newEntityId: () => `e${String(Date.now())}`,
+        sayAsBot: async (_roomId, botId, text, meta) => {
+            sent.push({ botId, text, ...(meta?.stepRunId === undefined ? {} : { stepRunId: meta.stepRunId }) });
+        },
+        saySystem: async (roomId, text) => {
+            systems.push({ roomId, text });
+        },
+        saySystemEvent: async (roomId, text) => {
+            events.push({ roomId, text });
+        },
+        sayHuman: async (_roomId, text) => {
+            said.push(text);
+        },
+        updateRoomData: () => undefined,
+        refreshRoom: () => undefined,
+        isRoomBusy: () => roomBusy,
+        // 真实心跳：默认没有（= 房间从未出过条目）。想模拟「bot 一直在干活」就把这个
+        // 改成返回「刚刚」，那时即使 step.updated_at 很旧也不该判死。
+        lastActivityOf: () => lastActivity,
+        cancelTurn: () => undefined,
+        setRoomMembers: (roomId, botIds) => {
+            members.push({ roomId, botIds: [...botIds] });
+        },
+    });
+    return {
+        flow,
+        sent,
+        said,
+        systems,
+        events,
+        members,
+        store,
+        setBusy: (busy) => {
+            roomBusy = busy;
+        },
+        /** 模拟「房间里刚刚还有条目」= bot 真的在干活 */
+        setLastActivity: (at: number | undefined) => {
+            lastActivity = at;
+        },
+    };
+}
+
+const START = {
+    /** 归属容器 id（u149 从 `taskId` 改名：它本来就装「归属」，项目也走这里） */
+    ownerId: 'task:1',
+    title: '测试流程',
+    templateId: 'dev-review',
+    doc: '要做什么',
+    acceptance: ['能跑', '输出正确'],
+};
+
+describe('flow 命令面', () => {
+    it('start：把 speech 落到任务对话（「为什么起这个工作流」要留痕）', async () => {
+        const { flow, said } = makeFlow();
+        // 2026-12-05 用户报：从任务页起的 run，任务对话里看不到那句需求 ——
+        // 因为 app.ts 的 workflow.start 只把 doc 透下去，speech 丢了。
+        await flow.start({ ...START, speech: '/workflow/dev-review 加个负载检查' });
+        expect(said).toEqual(['/workflow/dev-review 加个负载检查']);
+    });
+
+    it('start：没有 speech 就不说话（别凭空造一句用户发言）', async () => {
+        const { flow, said } = makeFlow();
+        await flow.start(START);
+        expect(said).toEqual([]);
+    });
+
+    it('start：一个 run + 模板阶段 + 发出第一条指令', async () => {
+        const { flow, sent } = makeFlow();
+        const { runId } = await flow.start(START);
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('running');
+        expect(snap.currentStage).toBe('dev');
+        expect(snap.stages.map((s) => s.name)).toEqual(['实现', '评审', '验证', '结束']);
+        expect(snap.stages[0]?.state).toBe('current');
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.botId).toContain(':dev');
+    });
+
+    it('人阶段（验证）不启动 bot，run 停在 pending(human_stage)', async () => {
+        const { flow, sent } = makeFlow();
+        const { runId } = await flow.start(START);
+        // 直接把 run 挪到验证阶段（模拟前两步都通过）
+        const run = flow.status(runId)!;
+        await flow.report({
+            roomId: run.roomId!,
+            botId: 'bot:dev',
+            verdict: 'pass',
+            reason: '做完了',
+        });
+        await flow.report({ roomId: run.roomId!, botId: 'bot:review', verdict: 'pass', reason: '审过' });
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('verify');
+        expect(snap.status).toBe('pending');
+        expect(snap.reason).toBe('human_stage');
+        // dev + review 各一条：dev 通过后 afterPass → moveTo(review) → tick 发了 review 的指令
+        expect(sent.length).toBe(2);
+    });
+
+    it('bot 打回：回到上一个 bot 阶段并计轮次', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ roomId, botId: 'bot:review', verdict: 'reject', reason: '不达标' });
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('dev');
+        expect(snap.round).toBe(1);
+    });
+
+    it('back：作废目标及之后的执行记录（否则 tick 会立刻推回去）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ roomId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
+        await flow.back(runId, 'dev', '重做');
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('dev');
+        expect(snap.stepRuns.filter((s) => s.status === 'passed')).toHaveLength(0);
+        expect(snap.stepRuns.some((s) => s.status === 'cancelled')).toBe(true);
+    });
+
+    it('back 只能回到之前的阶段', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await expect(flow.back(runId, 'verify')).rejects.toThrow('只能退回');
+    });
+
+    it('pause 真停：run=pending(manual)；激活重新发指令', async () => {
+        const { flow, sent } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.pause(runId);
+        let snap = flow.status(runId)!;
+        expect(snap.status).toBe('pending');
+        expect(snap.reason).toBe('manual');
+        expect(snap.stepRuns.every((s) => s.status !== 'running')).toBe(true);
+        await flow.retry(runId);   // 激活 = 唯一的恢复动作
+        snap = flow.status(runId)!;
+        expect(snap.status).toBe('running');
+        expect(sent.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('干预中没有「激活/继续」——人直接和当前节点 bot 对话（2026-12-05 用户定）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.pause(runId);
+        const snap = flow.status(runId)!;
+        expect(snap.actions).not.toContain('retry');
+        expect(snap.actions).not.toContain('resume');
+        // 被打断的记录是 cancelled，不是 failed
+        expect(snap.stepRuns.every((step) => step.status !== 'failed')).toBe(true);
+    });
+
+    it('真失败才给「重试」', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        const run = store.flowRunOf(runId)!;
+        const steps = store.listFlowStepRuns(runId);
+        store.saveFlowStepRun({ ...steps[steps.length - 1]!, status: 'failed' });
+        // u34：失败是独立状态（原来是 pending + reason='failed' 组合判）
+        store.saveFlowRun({ ...run, status: 'failed', reason: 'failed' });
+        expect(flow.status(runId)!.actions).toContain('retry');
+    });
+
+    it('retry 复用 queued 记录并重新发指令（不再留两条）', async () => {
+        const { flow, sent, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        // 造一次「真失败」：pause 现在标的是 cancelled（人接管），retry 只认 failed
+        const run = store.flowRunOf(runId)!;
+        const steps = store.listFlowStepRuns(runId);
+        store.saveFlowStepRun({ ...steps[steps.length - 1]!, status: 'failed' });
+        store.saveFlowRun({ ...run, status: 'pending', reason: 'failed' });
+        const before = flow.status(runId)!.stepRuns.length;
+        await flow.retry(runId);
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('running');
+        // 复用同一条记录（不变多），且它是 running
+        expect(snap.stepRuns.filter((s) => s.stage === 'dev' && s.status === 'running')).toHaveLength(1);
+        expect(snap.stepRuns.length).toBe(before);
+        expect(sent[sent.length - 1]?.stepRunId).toBeTruthy();
+    });
+
+    it('手动挡：bot 交结论也不推进，停在 pending(manual)（2026-12-05 实测踩到）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.setGear(runId, 'manual');
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: '做完了' });
+        const snap = flow.status(runId)!;
+        expect(snap.currentStage).toBe('dev');   // 没有进评审
+        expect(snap.status).toBe('pending');
+        expect(snap.reason).toBe('manual');
+        // 结论仍然记下来了
+        expect(snap.stepRuns.some((step) => step.status === 'passed')).toBe(true);
+    });
+
+    it('advance 走过最后一段 = completed', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        const roomId = flow.status(runId)!.roomId!;
+        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ roomId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
+        await flow.advance(runId); // verify → （最后一段）completed
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('completed');
+        expect(snap.stages.every((s) => s.state === 'done')).toBe(true);
+    });
+
+    it('cancel：终态，之后 tick 不再启动', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.cancel(runId);
+        expect(flow.status(runId)!.status).toBe('cancelled');
+    });
+
+    it('终态没有任何动作：已取消的 run 上不该再出现重试 / 取消（2026-12-05 实测踩到）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.cancel(runId);
+        const snap = flow.status(runId)!;
+        expect(snap.status).toBe('cancelled');
+        expect(snap.actions).toEqual([]);
+        expect(snap.stuck).toBeUndefined();
+    });
+
+    it('终态之后命令一律无效（cancel / advance / retry 都不改状态）', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.cancel(runId);
+        await flow.advance(runId);
+        await flow.retry(runId);
+        await flow.cancel(runId);
+        expect(flow.status(runId)!.status).toBe('cancelled');
+        expect(flow.status(runId)!.stepRuns.every((step) => step.status !== 'running')).toBe(true);
+    });
+
+    it('文档与验收项：setDoc / toggle / add / export', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start(START);
+        flow.setDoc(runId, '新文档');
+        const itemId = flow.status(runId)!.acceptance[0]!.id;
+        flow.toggleAcceptance(runId, itemId, 'humanDone');
+        flow.addAcceptance(runId, '第三条');
+        const snap = flow.status(runId)!;
+        expect(snap.doc).toBe('新文档');
+        expect(snap.acceptance[0]?.humanDone).toBe(true);
+        expect(snap.acceptance).toHaveLength(3);
+        expect(flow.exportDoc(runId)).toContain('## 验收项');
+    });
+
+    it('改名写进 flow_runs.title（侧栏那一行读的就是它）', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        await flow.rename(runId, '  短一点的标题  ');
+        // 真源：run 自己的 title（不是 room.data —— 那是投影）
+        expect(store.flowRunOf(runId)?.title).toBe('短一点的标题');
+        expect(flow.status(runId)?.title).toBe('短一点的标题');
+        // 空标题 / 没变的标题都不写（空标题会让侧栏那一行变成一行 id）
+        await flow.rename(runId, '   ');
+        expect(store.flowRunOf(runId)?.title).toBe('短一点的标题');
+    });
+});
+
+describe('归属：项目也能起工作流，且两边都找得到（2026-12-05 用户报「没有落点」）', () => {
+    // 病根：`flow.start` 早先写的是 `ownerType = input.owner?.type ?? 'task'`，
+    // 而项目页调用时只把**项目 id** 塞进归属字段、不传 owner —— 于是落库成
+    // 「owner_type='task' + owner_id=项目 id」。任务页按归属查（tasks 里没这个 id）、
+    // 项目页只认 owner_type='project'，两边都不认，这条 run 在界面上没有任何入口。
+    // 2026-12-06（u149）：那个字段已从 `taskId` 改名成 `ownerId` —— 它本来就装归属容器。
+    it('不传 owner 时按实体的实际类型推导：项目 id → owner_type=project', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start({ ...START, ownerId: 'proj:1' });
+        const run = store.flowRunOf(runId)!;
+        expect(run.ownerType).toBe('project');
+        expect(run.ownerId).toBe('proj:1');
+    });
+
+    it('任务 id 仍然推成 task（不能为了项目把它反过来弄坏）', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start(START);
+        expect(store.flowRunOf(runId)!.ownerType).toBe('task');
+    });
+
+    it('项目页的 list 查得到自己发起的 run', async () => {
+        const { flow } = makeFlow();
+        const { runId } = await flow.start({ ...START, ownerId: 'proj:1' });
+        expect(flow.list('proj:1').map((run) => run.runId)).toEqual([runId]);
+        // 而且不会串到任务那边去
+        expect(flow.list('task:1').map((run) => run.runId)).not.toContain(runId);
+    });
+
+    it('历史脏数据（owner_type=task 但 owner_id 是项目）也要能列出来', async () => {
+        const { flow, store } = makeFlow();
+        const { runId } = await flow.start({ ...START, ownerId: 'proj:1' });
+        // 手工把它改成 2026-12-05 之前那种写法
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, ownerType: 'task' });
+        // 项目页仍然看得到 —— 否则用户「以前跑的那条」永远找不回来
+        expect(flow.list('proj:1').map((item) => item.runId)).toEqual([runId]);
+    });
+});
+
+describe('判死必须看 bot 的真实活动，不看流程自己的记账字段（2026-12-05）', () => {
+    // 病根：原来判据是 `flow_step_runs.updated_at` 超过 5 分钟 —— 而那个字段只在
+    // `launch()` 写一次、之后永不刷新。实测 fl-01a2457a 的 bot 从 17:13 干到 17:47
+    // （107 次工具调用，每分钟都有），却在 17:19:09 被判「5 分钟没动静」，
+    // 判死之后还白跑 28 分钟。
+    //
+    // 用户口径：「应该以 bot 的轮次结果为准」「状态投影自真实执行结果」。
+    /** 把 step_run 的 updated_at 改成「很久以前」，模拟长时间运行的记录 */
+    const ageStepRun = (store: ReturnType<typeof openStore>, runId: string): void => {
+        const step = store.listFlowStepRuns(runId)[0]!;
+        store.saveFlowStepRun({ ...step, updatedAt: Date.now() - 60 * 60 * 1000 });
+    };
+
+    it('房间还在忙 → 绝不判死（这是本次修复的核心）', async () => {
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId); // 记录很旧了
+        setBusy(true); // 但 bot 正在干活
+
+        flow.reapStalled(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+    });
+
+    it('房间空闲且确实超时 → 才判失败（进程重启 / 轮次结束没交结论）', async () => {
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId);
+        setBusy(false);
+
+        flow.reapStalled(runId);
+
+        const run = store.flowRunOf(runId)!;
+        // u34：判死直接落成独立状态 failed（不再是 pending + reason）
+        expect(run.status).toBe('failed');
+        expect(run.reason).toBe('failed');
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('failed');
+    });
+
+    it('step 记录很旧但房间刚出过条目 → 仍不判死（2026-12-05 用户报的那一次）', async () => {
+        // 实测现场：fl-01a2457a 的 bot 一直在工作（17:13 → 23:01，300+ 条），
+        // step.updated_at 却停在 launch 那一刻（17:13:30）。只比 step 时间的话，
+        // 房间在两次轮次之间有一瞬不忙就会把他判死（17:19 那次就是这么死的）。
+        const { flow, store, setBusy, setLastActivity } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId); // 记录一小时前
+        setBusy(false); // 那一刻刚好不在跑
+        setLastActivity(Date.now()); // 但房间里刚出过条目 = 真的还在干活
+
+        flow.reapStalled(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+    });
+
+    it('房间空闲但还不到窗口 → 不动（launch 之后到开跑之间有缝，不能误判）', async () => {
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        setBusy(false);
+        // step 刚建，updatedAt 就是现在
+
+        flow.reapStalled(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+    });
+
+    it('status() 是纯读的：看一眼不改数据（判死不能挂在读接口上）', async () => {
+        // 旧实现把判死写在 status() 里 —— 于是「失败」取决于有没有人打开那个页面：
+        // 实测另外三条 run 因为没人看，停在 running 十小时没人管。
+        const { flow, store, setBusy } = makeFlow();
+        const { runId } = await flow.start(START);
+        ageStepRun(store, runId);
+        setBusy(false);
+
+        const before = store.flowRunOf(runId)!.status;
+        flow.status(runId);
+        flow.status(runId);
+
+        expect(store.flowRunOf(runId)!.status).toBe(before);
+        expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+    });
+
+    describe('看门狗（startWatchdog）：不靠 turn.end 也能收口', () => {
+        // 为什么需要这一组（2026-12-06 实测）：`reapStalled` 原先只被
+        // `recoverActive`（启动一次）与 `onTurnEnd` 触发，而真正卡死的形态是
+        // 「轮开出来了、却没跑起来」—— 投递停在 working，永远等不到 turn.end。
+        // 实测 run fl-01a246dc 的 review step 从 07:57:47 卡到 09:50 没人管。
+
+        it('startWatchdog 立刻扫一次：已经卡住的 run 不必等第一个间隔', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            ageStepRun(store, runId);
+            setBusy(false);
+
+            const stop = flow.startWatchdog({ tickMs: 60_000 });
+            try {
+                // 同步扫过一次就该生效（不等 60 秒）
+                expect(store.flowRunOf(runId)!.status).toBe('failed');
+                expect(store.listFlowStepRuns(runId)[0]!.status).toBe('failed');
+            } finally {
+                stop();
+            }
+        });
+
+        it('房间还在忙 → 看门狗也不判死（判据与 reapStalled 同一份）', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            ageStepRun(store, runId);
+            setBusy(true);
+
+            const stop = flow.startWatchdog({ tickMs: 60_000 });
+            try {
+                expect(store.flowRunOf(runId)!.status).toBe('running');
+                expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+            } finally {
+                stop();
+            }
+        });
+
+        it('stop() 之后不再扫（幂等：停两次也不抛）', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            setBusy(false); // 此刻还没超窗口，第一次扫什么都不会做
+
+            const stop = flow.startWatchdog({ tickMs: 10 });
+            stop();
+            stop(); // 重复停不抛
+
+            ageStepRun(store, runId); // 停之后才变「旧」
+            await new Promise((resolve) => setTimeout(resolve, 50));
+
+            // 已经停了，所以这条不会被收口
+            expect(store.flowRunOf(runId)!.status).toBe('running');
+            expect(store.listFlowStepRuns(runId)[0]!.status).toBe('running');
+        });
+
+        it('定时回路真的会再扫（interval 生效）', async () => {
+            const { flow, store, setBusy } = makeFlow();
+            const { runId } = await flow.start(START);
+            setBusy(false);
+
+            const stop = flow.startWatchdog({ tickMs: 10 });
+            try {
+                // 第一次扫时还没超窗口 → running
+                expect(store.flowRunOf(runId)!.status).toBe('running');
+                ageStepRun(store, runId);
+                await new Promise((resolve) => setTimeout(resolve, 60));
+                // 第二次扫把它收口了
+                expect(store.flowRunOf(runId)!.status).toBe('failed');
+            } finally {
+                stop();
+            }
+        });
+    });
+});
+
+describe('验收项为空要留痕，不能静默（2026-12-05 用户：「acceptance 可以补上」）', () => {
+    // 后果很具体：`promptOf` 里「验收项」那段以 `run.acceptance.length > 0` 为前提，
+    // 空数组时整段不出现 —— bot 只被告知「必须调 submit_step_result」，却不知道
+    // 「什么算做完」。实测 fl-01a2457a 就这么连做 34 分钟、一次结论都没交。
+    it('没给验收项 → 房间里明确说一句', async () => {
+        const { flow, systems } = makeFlow();
+        const { roomId } = await flow.start({ ...START, acceptance: [] });
+        const said = systems.filter((item) => item.roomId === roomId).map((item) => item.text);
+        expect(said.some((text) => text.includes('没有验收项'))).toBe(true);
+    });
+
+    it('给了验收项 → 不啰嗦（别每一轮都劝一遍）', async () => {
+        const { flow, systems } = makeFlow();
+        const { roomId } = await flow.start(START); // START 自带两条验收项
+        const said = systems.filter((item) => item.roomId === roomId).map((item) => item.text);
+        expect(said.some((text) => text.includes('没有验收项'))).toBe(false);
+    });
+
+    it('验收项真的进了提示词（bot 看得见「怎么算做完」）', async () => {
+        const { flow, sent } = makeFlow();
+        await flow.start(START);
+        // 第一次 sayAsBot 就是给 dev 阶段 bot 的指令
+        expect(sent[0]?.text).toContain('验收项：');
+        expect(sent[0]?.text).toContain('能跑');
+        expect(sent[0]?.text).toContain('输出正确');
+    });
+});
+
+describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
+    // 用户 2026-12-06 裁的三条：
+    //   ① 改 spec 不影响在跑的 run（快照隔离 = 调测空间）
+    //   ② 「推」才让某条 run 换定义
+    //   ③ 当前阶段被删 → 无条件重跑上一个（不看它是否 passed）
+
+    /** 用自定义阶段起一条 run（不依赖内置 spec，便于构造「已 passed 的阶段」） */
+    async function started(stages?: readonly { id: string; name: string; actor: string; advance: string; instruction?: string }[]) {
+        const h = makeFlow();
+        const custom = stages ?? [
+            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '审' },
+            { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+        ];
+        const { runId } = await h.flow.start({ ...START, stages: custom as never });
+        return { ...h, runId };
+    }
+
+    it('推送同阶段序列 → 只换快照，当前阶段不动', async () => {
+        const { flow, store, runId, events } = await started();
+        // 造一份新 spec（阶段 id 全一样，只是多了个说明）
+        store.saveFlowSpec({
+            id: 'mine',
+            name: '我的流程',
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做（改过）' },
+                { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '审' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ],
+        });
+
+        const before = store.flowRunOf(runId)!;
+        const result = await flow.pushSpec(runId, 'mine');
+
+        expect(result.ok).toBe(true);
+        const after = store.flowRunOf(runId)!;
+        // 快照换了（instruction 是新版）
+        expect(after.stages.find((s) => s.id === 'dev')!.instruction).toBe('做（改过）');
+        // 当前阶段没动
+        expect(after.currentStage).toBe(before.currentStage);
+        // 事件说清楚了
+        expect(events.some((e) => e.text.includes('流程定义已更新'))).toBe(true);
+    });
+
+    it('当前阶段被删 → 退回前一个阶段并**重跑**（无条件，不看是否 passed）', async () => {
+        const { flow, store, runId, sent } = await started();
+        // 让它推进到 review：先报 dev 通过
+        await flow.report({ roomId: String(store.flowRunOf(runId)!.roomId), botId: 'x', verdict: 'pass', reason: '好了' });
+        expect(store.flowRunOf(runId)!.currentStage).toBe('review');
+        const beforeSent = sent.length;
+
+        // 新 spec 删掉 review
+        store.saveFlowSpec({
+            id: 'noreview',
+            name: '去掉评审',
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ],
+        });
+        const result = await flow.pushSpec(runId, 'noreview');
+
+        expect(result.ok).toBe(true);
+        expect(result.movedTo).toBe('dev');
+        const after = store.flowRunOf(runId)!;
+        expect(after.currentStage).toBe('dev');
+        // 重跑：又给 dev 发了一次指令（即使 dev 之前 passed 过）
+        expect(sent.length).toBeGreaterThan(beforeSent);
+        expect(after.history.some((h) => h.action === 'push-spec')).toBe(true);
+    });
+
+    it('已完成的 run 不接受推送（推了也没意义）', async () => {
+        const { flow, store, runId, events } = await started();
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, status: 'completed' });
+        events.length = 0;
+
+        const result = await flow.pushSpec(runId, 'mine');
+        expect(result.ok).toBe(false);
+        expect(result.reason).toContain('completed');
+    });
+
+    it('推一个不存在的 spec → 明确报错（不静默用别的）', async () => {
+        const { flow, runId } = await started();
+        const result = await flow.pushSpec(runId, '不存在的spec');
+        expect(result.ok).toBe(false);
+        expect(result.reason).toContain('没有这个 spec');
+    });
+
+    it('改 spec 本身不影响在跑的 run（快照隔离）', async () => {
+        const { flow, store, runId } = await started();
+        const before = store.flowRunOf(runId)!.stages.map((s) => s.id);
+
+        // 只改 spec，不推送
+        store.saveFlowSpec({
+            id: 'dev-review',
+            name: '改过的',
+            stages: [{ id: 'only', name: '只剩一段', actor: 'bot', advance: 'auto', instruction: 'x' }],
+        });
+
+        expect(store.flowRunOf(runId)!.stages.map((s) => s.id)).toEqual(before);
+    });
+});
+
+describe('推送 spec 后 bots / 房间成员跟着换（u184）', () => {
+    it('阶段 id 变了：新 bot 建出来、旧 bot 软删、成员整体换掉', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'pr', name: 'PR', actor: 'bot', advance: 'auto', instruction: '开 PR' },
+                { id: 'merge', name: 'merge', actor: 'bot', advance: 'auto', instruction: '合并' },
+            ] as never,
+        });
+        const before = h.store.flowRunOf(runId)!;
+        const oldPr = before.bots['pr'];
+        const oldMerge = before.bots['merge'];
+        expect(oldPr).toBeTruthy();
+        expect(oldMerge).toBeTruthy();
+
+        // 新 spec 把 pr + merge 合成 pr-merge（正是 fl-01a24a6c 的形状）
+        h.store.saveFlowSpec({
+            id: 'merged',
+            name: '合并 PR 段',
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'pr-merge', name: 'PR & merge', actor: 'bot', advance: 'auto', instruction: '开并合并' },
+            ],
+        });
+        const result = await h.flow.pushSpec(runId, 'merged');
+        expect(result.ok).toBe(true);
+
+        const after = h.store.flowRunOf(runId)!;
+        // key 集合与新 stages 完全相等
+        expect(Object.keys(after.bots).sort()).toEqual(['dev', 'pr-merge']);
+        const alive = new Set(h.store.listBots().map((row) => row.id));
+        expect(alive.has(after.bots['dev']!)).toBe(true);
+        expect(alive.has(after.bots['pr-merge']!)).toBe(true);
+        // 旧阶段的 bot 软删：listBots 里看不见，但记录还在（阶段加回来能复用）
+        expect(alive.has(oldPr!)).toBe(false);
+        expect(alive.has(oldMerge!)).toBe(false);
+
+        // 房间成员整体设成「任务 bot + 新阶段 bot（按阶段顺序）」
+        const last = h.members.at(-1)!;
+        expect(last.roomId).toBe(after.roomId);
+        expect(last.botIds.indexOf(after.bots['dev']!)).toBeLessThan(last.botIds.indexOf(after.bots['pr-merge']!));
+        expect(last.botIds).toContain(after.bots['pr-merge']!);
+        expect(last.botIds).not.toContain(oldPr);
+        expect(last.botIds).not.toContain(oldMerge);
+    });
+});
+
+describe('launch 找不到 bot 时不再静默（u185）', () => {
+    it('写失败记录 + 房间系统消息，并把 run 收口成 failed（不停在 running）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        // 模拟「推送后 bot 表对不上」：清空 run.bots，并把已有执行记录作废
+        for (const step of h.store.listFlowStepRuns(runId)) {
+            h.store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: Date.now(), finishedAt: Date.now() });
+        }
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, bots: {}, status: 'running', reason: null });
+
+        await h.flow.retry(runId);
+
+        const after = h.store.flowRunOf(runId)!;
+        expect(after.status).toBe('failed');
+        expect(after.reason).toBe('failed');
+        expect(h.systems.some((item) => item.text.includes('起不了') && item.text.includes('dev'))).toBe(true);
+        const devSteps = h.store.listFlowStepRuns(runId).filter((step) => step.stage === 'dev');
+        expect(devSteps.at(-1)?.status).toBe('failed');
+    });
+});
+
+describe('状态不自相矛盾（u186）', () => {
+    it('bot 阶段被人阶段的状态污染时，启动前被归一成 running + 无原因', async () => {
+        /*
+         * 实测坏状态：status=running + reason=human_stage，而 current 是 bot 阶段。
+         * 三个字段互相矛盾：人看不出在等谁，而且「下一步」会把 bot 阶段整个跳过。
+         * 归一的时机是「即将启动这个 bot 阶段之前」（tick 里），所以用 retry 触发。
+         */
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        // 把执行记录全部作废，并涂料上人阶段的坐牌
+        for (const step of h.store.listFlowStepRuns(runId)) {
+            h.store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: Date.now(), finishedAt: Date.now() });
+        }
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, status: 'running', reason: 'human_stage' });
+
+        await h.flow.retry(runId);
+
+        const after = h.store.flowRunOf(runId)!;
+        // 不能同时是 running 和 human_stage
+        expect(after.status === 'running' && after.reason === 'human_stage').toBe(false);
+        expect(after.status).toBe('running');
+        expect(after.reason).toBeNull();
+        // 且真的启动了（不是停在「在跑」却没人动）
+        expect(h.store.listFlowStepRuns(runId).some((step) => step.stage === 'dev' && step.status === 'running')).toBe(
+            true,
+        );
+    });
+
+    it('bot 阶段没有任何执行记录时，快照说「这一步还没启动」而不是「在跑」', async () => {
+        const h = makeFlow();
+        /*
+         * 真「没启动」= 库里一条执行记录都没有。用「起了一个起不来的 run」造不出来（那个会写 failed 记录），
+         * 所以直接把记录作废并删掉 —— 模拟「launch 从未被调到」（老版本静默 return 的样子）。
+         */
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        h.store.db.exec(`DELETE FROM flow_step_runs WHERE run_id = '${runId}'`);
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, status: 'running', reason: null });
+
+        const snap = h.flow.status(runId)!;
+
+        // 卡在哪、为什么，要看得出依据 —— 而不是笼统的「在跑」
+        expect(snap.stuck?.kind).toBe('no-report');
+        expect(snap.stuck?.text).toContain('还没启动');
+    });
+
+    it('执行记录被作废（cancelled）时也有说法，不是空白', async () => {
+        /*
+         * 2026-12-07 自查发现：cancelled / queued 两种状态本来没有任何分支，
+         * `stuck` 停在 undefined —— 界面「卡在哪」整块是空的。而 cancelled 恰好是
+         * 推送 spec 退回重跑时的中间态，人正需要知道「它在等重试」。
+         */
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
+                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            ] as never,
+        });
+        for (const step of h.store.listFlowStepRuns(runId)) {
+            h.store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: Date.now(), finishedAt: Date.now() });
+        }
+        const run = h.store.flowRunOf(runId)!;
+        h.store.saveFlowRun({ ...run, status: 'running', reason: null });
+
+        const snap = h.flow.status(runId)!;
+
+        expect(snap.stuck).toBeDefined();
+        expect(snap.stuck?.text).toContain('等重试');
+    });
+});
+
+describe('推送不能把人按下的刹车盖掉（review 实测发现）', () => {
+    // 实测经过：pending/manual 的 run 点「同步到最新版」后变成 running 并开始跑 dev 阶段。
+    // 用户主动停下的东西被悄悄启动，是最坏的一类意外。
+    async function started() {
+        const h = makeFlow();
+        const { runId } = await h.flow.start({ ...START });
+        return { ...h, runId };
+    }
+
+    it('pending/manual（手动挡等人放行）→ 推送只换快照，不激活', async () => {
+        const { flow, store, runId } = await started();
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, status: 'pending', reason: 'manual' });
+
+        // 推一个删掉当前阶段的 spec，必然触发「退回重跑」
+        store.saveFlowSpec({
+            id: 'other-flow',
+            name: '别的流程',
+            stages: [
+                { id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' },
+                { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+            ],
+        });
+        const result = await flow.pushSpec(runId, 'other-flow');
+
+        expect(result.ok).toBe(true);
+        // 位置换了（快照确实更新了）
+        expect(store.flowRunOf(runId)!.currentStage).toBe('elsewhere');
+        // 但状态没被点着：还是 pending + manual
+        expect(store.flowRunOf(runId)!.status).toBe('pending');
+        expect(store.flowRunOf(runId)!.reason).toBe('manual');
+    });
+
+    it('failed（等人决定重试还是放弃）→ 推送不激活', async () => {
+        const { flow, store, runId } = await started();
+        const run = store.flowRunOf(runId)!;
+        store.saveFlowRun({ ...run, status: 'failed', reason: 'failed' });
+
+        store.saveFlowSpec({
+            id: 'other-flow-2',
+            name: '别的流程',
+            stages: [{ id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' }],
+        });
+        const result = await flow.pushSpec(runId, 'other-flow-2');
+
+        expect(result.ok).toBe(true);
+        expect(store.flowRunOf(runId)!.status).toBe('failed');
+    });
+
+    it('running 的 run → 推送照常换快照并保持跑着（不能被上面两条误伤）', async () => {
+        const { flow, store, runId } = await started();
+        expect(store.flowRunOf(runId)!.status).toBe('running');
+
+        store.saveFlowSpec({
+            id: 'other-flow-3',
+            name: '别的流程',
+            stages: [{ id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' }],
+        });
+        const result = await flow.pushSpec(runId, 'other-flow-3');
+
+        // 这两种 run 该受的影响都在：位置变了、还在跑
+        expect(result.ok).toBe(true);
+        expect(result.movedTo).toBe('elsewhere');
+        const after = store.flowRunOf(runId)!;
+        expect(after.status).toBe('running');
+        expect(after.currentStage).toBe('elsewhere');
+        // 断言「有没有再发指令」不可靠：`tick` 看到当前阶段已经在跑（有未完成的
+        // 执行记录）就不会重复投递，这是**正确**行为，不该在这里要求它多发一条。
+    });
+});

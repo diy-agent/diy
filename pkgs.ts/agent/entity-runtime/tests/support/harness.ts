@@ -72,8 +72,10 @@ export function makeRoom(
         compactor?: Compactor;
         /** 附件读法（缺省没有 —— 图上不了模型，正文后会带一行「未送达」） */
         readAttachment?: AttachmentReader;
-        /** 「这个模型收不收图」（缺省查模型目录；测试里给常量，免得依赖真目录） */
-        acceptsImages?: (modelKey: string) => boolean;
+        /** 当前有没有可用视觉模型（缺省查真实目录；测试里给常量，免得依赖真目录） */
+        hasVision?: (modelKey: string) => boolean;
+        /** ref → 路径；用户附件描述里给 read_image 用 */
+        attachmentPath?: (ref: import('@diy-agent/attachment/types').AttachmentRef) => string | undefined;
         /**
          * 身份表来源（缺省 = 角色表派生）。测**实例 id**（`bot-<领域>`）时传
          * `bots` 表那套 —— 与 server 的 `botIdentities()` 同口径。
@@ -157,7 +159,8 @@ export function makeRoom(
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.compactor === undefined ? {} : { compactor: options.compactor }),
         ...(options.readAttachment === undefined ? {} : { readAttachment: options.readAttachment }),
-        ...(options.acceptsImages === undefined ? {} : { acceptsImages: options.acceptsImages }),
+        ...(options.hasVision === undefined ? {} : { hasVision: options.hasVision }),
+        ...(options.attachmentPath === undefined ? {} : { attachmentPath: options.attachmentPath }),
     });
 
     return {

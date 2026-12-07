@@ -2,6 +2,20 @@
 
 export { runAgent, type RunOptions } from './agent';
 
+// 重试策略（判据 / 预算 / 人话的唯一出处，见该文件头）
+export {
+    BASE_BACKOFF_MS,
+    MAX_BACKOFF_MS,
+    MAX_RETRIES,
+    backoffMsOf,
+    canRetry,
+    retryCauseOf,
+    retryReasonText,
+    stallRetryCauseOf,
+    type RetryCause,
+    type RetryDecision,
+} from './retry-policy';
+
 // 迁移体系（实现全在 @diy-agent/migration；这里转手是为了老调用方不用改 import）
 export {
     migrations,
@@ -100,6 +114,24 @@ export {
 export { Projector, nextId } from './projection';
 export { activeTraceId, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
 export { RoomActor, type RoomActorDeps, type SessionInfo as RoomSessionInfo } from './room';
+export * from './flow';
+// 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
+export {
+    latestVersion,
+    listSpecDirs,
+    listVersions,
+    publishSpecVersion,
+    readSpecVersion,
+    readSpecVersionDetailed,
+    renderSpecYaml,
+    seedBuiltinSpecs,
+    specDir,
+    specsRoot,
+    specVersionDir,
+    writeSpecVersion,
+} from './spec-store';
+export type { SeedResult, SpecFile } from './spec-store';
+export type { RoomStatus } from './types';
 export { createRoomContext, type WorktreeFact } from './system-context';
 export { buildRoomTools, type RoomJobs, type RoomToolsOptions, type RunCodeHost } from './tools/index';
 export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type RoomJobsHost } from './jobs';
@@ -117,7 +149,9 @@ export {
 } from './session';
 export {
     DEFAULT_MAX_OUTPUT_TOKENS,
+    acceptsImagesOf,
     defaultModelKeyOf,
+    effectiveVisionModelKeyOf,
     maxOutputTokensOf,
     modelConfigPath,
     modelHome,
@@ -159,6 +193,7 @@ export {
     createMemorySessionJournal,
     createSessionJournal,
     migrateLegacySessionState,
+    parseJournal,
     sessionJournalPath,
     verifySessionStorage,
     type JournalRecord,
@@ -166,6 +201,7 @@ export {
     type LegacySessionMigration,
     type SessionJournal,
 } from './session-journal';
+export { diffRequests, digestRequest, type RequestRecord, type SegmentDiff } from './request-log';
 export {
     usageSummary,
     type UsageBucket,
@@ -173,3 +209,10 @@ export {
     type UsageQuery,
     type UsageSummary,
 } from './usage';
+
+// ── 工作流 ────────────────────────────────────────────────────────
+// 2026-12-06（u158）：旧引擎（`workflow.ts` / `workflow-engine.ts`）已整体删除。
+// 那套模型是「run = 定义 + 实例 + step_bots」，与现在的 flow 模型（spec 定义 + 快照 +
+// 阶段执行）是两套东西；旧表早在迁移 051 就删了，代码留着只让后来人以为那些概念还在。
+//
+// 现在工作流的入口只有 flow：见下方 / `server/flow.ts`。

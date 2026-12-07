@@ -1,0 +1,469 @@
+<!doctype html>
+<!--
+  context-tree demo —— 上下文树可见性（u136）的 UI 草稿，可点。
+
+  数据全部来自真实 run fl-01a246dc（2026-12-05）：
+    · 轮次数字 = turn_settlements.usage + reason.steps（上游报的，精确）
+    · 分段结构 = 真实 checkpoint 的条目（按轮次分组）
+    · 工具定义大小 = 真实 buildRoomTools 量出来的描述 + schema 长度
+  只有「估算 token」那一栏是算出来的，所以它在界面上每处都标了「估」。
+
+  这一份是**一次性草稿**：不进产品代码，只为把形状定下来。
+  定了之后按同样结构改写进 apps/diy2 的 view（走 @diy-agent/ui-shadcn 组件）。
+-->
+<html lang="zh-CN" class="dark">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>上下文 · 草稿</title>
+        <style>
+            /* 只用语义变量（DESIGN.md §1）：不与产品真实的 oklch 值对齐也不要紧，
+               这一份是形状草稿，但**不能**用任意色值骗自己「看起来像」。 */
+            :root {
+                --background: #0a0a0a;
+                --foreground: #fafafa;
+                --card: #171717;
+                --muted: #262626;
+                --muted-foreground: #a1a1aa;
+                --border: #2e2e2e;
+                --primary: #fafafa;
+                --primary-foreground: #171717;
+                --accent: #262626;
+                --ring: #525252;
+                --sky: #38bdf8;
+                --emerald: #34d399;
+                --amber: #fbbf24;
+                --violet: #a78bfa;
+                --destructive: #f87171;
+                --radius: 10px;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: var(--background);
+                color: var(--foreground);
+                font-family:
+                    system-ui,
+                    -apple-system,
+                    'Segoe UI',
+                    sans-serif;
+                font-size: 13px;
+                line-height: 1.5;
+            }
+            .layout {
+                display: grid;
+                grid-template-columns: 1fr 400px;
+                gap: 1px;
+                min-height: 100vh;
+                background: var(--border);
+            }
+            /* 左：假装是对话区，说明这一栏长在页面哪一侧 */
+            .fake-chat {
+                background: var(--background);
+                padding: 20px 24px;
+                color: var(--muted-foreground);
+            }
+            .fake-chat .bubble {
+                background: var(--card);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                padding: 10px 12px;
+                margin-bottom: 10px;
+                max-width: 560px;
+            }
+            .fake-chat .bubble b {
+                color: var(--foreground);
+            }
+            .panel {
+                background: var(--background);
+                display: flex;
+                flex-direction: column;
+            }
+            .panel-head {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                padding: 8px 12px;
+                border-bottom: 1px solid var(--border);
+                font-weight: 600;
+            }
+            .panel-head .count {
+                color: var(--muted-foreground);
+                font-weight: 400;
+            }
+            .panel-body {
+                padding: 12px;
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
+                overflow: auto;
+            }
+            .section-label {
+                font-size: 11px;
+                color: var(--muted-foreground);
+                text-transform: uppercase;
+                letter-spacing: 0.04em;
+                margin-bottom: 6px;
+            }
+            /* 主位：单次请求 */
+            .hero {
+                background: var(--card);
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                padding: 12px;
+            }
+            .hero-top {
+                display: flex;
+                align-items: baseline;
+                gap: 8px;
+                margin-bottom: 10px;
+            }
+            .hero-num {
+                font-size: 26px;
+                font-weight: 650;
+                letter-spacing: -0.02em;
+                font-variant-numeric: tabular-nums;
+            }
+            .hero-unit {
+                color: var(--muted-foreground);
+            }
+            .hero-pct {
+                margin-left: auto;
+                font-size: 11px;
+                color: var(--muted-foreground);
+                font-variant-numeric: tabular-nums;
+            }
+            /* 堆叠条 */
+            .bar {
+                display: flex;
+                height: 8px;
+                border-radius: 999px;
+                overflow: hidden;
+                background: var(--muted);
+                margin-bottom: 10px;
+            }
+            .bar > i {
+                display: block;
+                height: 100%;
+            }
+            .legend {
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+            }
+            .legend-row {
+                display: grid;
+                grid-template-columns: 10px 1fr auto auto;
+                align-items: center;
+                gap: 8px;
+                padding: 4px 6px;
+                border-radius: 6px;
+                cursor: pointer;
+                border: 0;
+                background: transparent;
+                color: inherit;
+                font: inherit;
+                text-align: left;
+                width: 100%;
+            }
+            .legend-row:hover {
+                background: var(--accent);
+            }
+            .legend-row:focus-visible {
+                outline: 2px solid var(--ring);
+                outline-offset: -2px;
+            }
+            .dot {
+                width: 8px;
+                height: 8px;
+                border-radius: 2px;
+            }
+            .legend-row .num {
+                font-variant-numeric: tabular-nums;
+                color: var(--muted-foreground);
+                font-size: 12px;
+            }
+            .legend-row .pct {
+                font-variant-numeric: tabular-nums;
+                font-size: 12px;
+                width: 38px;
+                text-align: right;
+            }
+            /* 展开的细节 */
+            .detail {
+                margin: 2px 0 6px 18px;
+                padding-left: 10px;
+                border-left: 1px solid var(--border);
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+            }
+            .detail-row {
+                display: grid;
+                grid-template-columns: 1fr auto auto;
+                gap: 8px;
+                align-items: center;
+                font-size: 12px;
+                color: var(--muted-foreground);
+                padding: 2px 0;
+            }
+            .detail-row .name {
+                color: var(--foreground);
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .detail-row .num {
+                font-variant-numeric: tabular-nums;
+            }
+            .biggest {
+                font-size: 10px;
+                color: var(--amber);
+                margin-left: 6px;
+            }
+            /* 轮次对比 */
+            .turns {
+                display: flex;
+                flex-direction: column;
+                gap: 1px;
+                border: 1px solid var(--border);
+                border-radius: var(--radius);
+                overflow: hidden;
+            }
+            .turn-row {
+                background: var(--card);
+                padding: 8px 10px;
+                display: grid;
+                grid-template-columns: 1fr auto;
+                gap: 2px 8px;
+            }
+            .turn-row.current {
+                box-shadow: inset 2px 0 0 var(--sky);
+            }
+            .turn-who {
+                font-weight: 600;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .tag {
+                font-size: 10px;
+                padding: 0 5px;
+                border-radius: 999px;
+                border: 1px solid var(--border);
+                color: var(--muted-foreground);
+                font-weight: 400;
+            }
+            .turn-num {
+                font-variant-numeric: tabular-nums;
+                font-weight: 600;
+                text-align: right;
+            }
+            .turn-meta {
+                grid-column: 1 / -1;
+                display: flex;
+                gap: 10px;
+                font-size: 11px;
+                color: var(--muted-foreground);
+                font-variant-numeric: tabular-nums;
+            }
+            .delta {
+                color: var(--amber);
+            }
+            .note {
+                font-size: 11px;
+                color: var(--muted-foreground);
+                display: flex;
+                gap: 6px;
+                align-items: flex-start;
+                padding: 8px 10px;
+                background: var(--muted);
+                border-radius: var(--radius);
+                line-height: 1.45;
+            }
+            .note b {
+                color: var(--foreground);
+                font-weight: 600;
+            }
+            .est {
+                font-size: 10px;
+                color: var(--muted-foreground);
+                border: 1px solid var(--border);
+                border-radius: 3px;
+                padding: 0 3px;
+                margin-left: 4px;
+                vertical-align: 1px;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="layout">
+            <!-- 左侧：占位，说明这一栏长在对话的右边（真实页面里就是右栏 viewset） -->
+            <div class="fake-chat">
+                <div class="bubble">
+                    <b>实现</b><br />bash 执行 pwd 输出 /Users/ccc/git/diy/diy.worktrees/46-dynamic-workflow，未改任何文件。<br />
+                    <span style="font-size: 11px">完成 · 3 步 · 52.6k tokens</span>
+                </div>
+                <div class="bubble">
+                    <b>评审</b><br />a1 满足：dev 步的 bash 工具结果为 stdout=/Users/ccc/git/diy/diy.worktrees/46-dynamic-workflow<br />
+                    <span style="font-size: 11px">完成 · 13 步 · 284.8k tokens</span>
+                </div>
+                <div style="margin-top: 24px; font-size: 12px">
+                    ← 这是真实的对话区。右侧那块就是本设计要加的「上下文」view（与「工作流」「资产」同列）。
+                </div>
+            </div>
+
+            <!-- 右侧：上下文面板 -->
+            <div class="panel">
+                <div class="panel-head">
+                    上下文
+                    <span class="count">turn 9 · review</span>
+                </div>
+                <div class="panel-body">
+                    <!-- ══ L1 主位：单次请求 ══ -->
+                    <div>
+                        <div class="section-label">单次请求</div>
+                        <div class="hero">
+                            <div class="hero-top">
+                                <span class="hero-num">21.9k</span>
+                                <span class="hero-unit">tok</span>
+                                <span class="hero-pct">/ 1.0M 窗口 · 2.2%</span>
+                            </div>
+                            <div class="bar">
+                                <i style="width: 37.5%; background: var(--sky)" title="系统上下文（facts 树）"></i>
+                                <i style="width: 14.6%; background: var(--violet)" title="工具定义"></i>
+                                <i style="width: 3.8%; background: var(--emerald)" title="历史 + 增量"></i>
+                                <i style="width: 44.1%; background: var(--muted-foreground); opacity: 0.35" title="未归因"></i>
+                            </div>
+                            <div class="legend">
+                                <!-- 可点：展开工具明细 -->
+                                <button class="legend-row" onclick="toggle('tools')">
+                                    <span class="dot" style="background: var(--violet)"></span>
+                                    <span>工具定义 14 个</span>
+                                    <span class="num">3.2k<span class="est">估</span></span>
+                                    <span class="pct">15%</span>
+                                </button>
+                                <div class="detail" id="tools" hidden>
+                                    <div class="detail-row">
+                                        <span class="name">unit_add<span class="biggest">最大</span></span>
+                                        <span class="num">1.8k</span><span class="num">8.2%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">bash</span><span class="num">1.5k</span><span class="num">6.8%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">unit_update</span><span class="num">1.0k</span
+                                        ><span class="num">4.6%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">job</span><span class="num">0.9k</span><span class="num">4.1%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">run_code</span><span class="num">0.8k</span
+                                        ><span class="num">3.8%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">… 其余 9 个</span><span class="num">‑</span><span class="num">‑</span>
+                                    </div>
+                                </div>
+
+                                <button class="legend-row" onclick="toggle('system')">
+                                    <span class="dot" style="background: var(--sky)"></span>
+                                    <span>系统上下文（facts 树 + 成员 + 知识）</span>
+                                    <span class="num">8.2k<span class="est">估</span></span>
+                                    <span class="pct">37%</span>
+                                </button>
+                                <div class="detail" id="system" hidden>
+                                    <div class="detail-row">
+                                        <span class="name">整块 system 实测 24,637 B</span><span class="num">8.2k</span
+                                        ><span class="num">37%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">← 这就是「上下文树」本体，单次请求最大的一块</span
+                                        ><span class="num">‑</span><span class="num">‑</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">产品级输出约定 + persona + 阶段指令</span
+                                        ><span class="num">含在内</span><span class="num">‑</span>
+                                    </div>
+                                </div>
+
+                                <button class="legend-row" onclick="toggle('hist')">
+                                    <span class="dot" style="background: var(--emerald)"></span>
+                                    <span>历史消息 8 条 / 3 轮</span>
+                                    <span class="num">830<span class="est">估</span></span>
+                                    <span class="pct">4%</span>
+                                </button>
+                                <div class="detail" id="hist" hidden>
+                                    <div class="detail-row">
+                                        <span class="name">第 8 轮（6 条）</span><span class="num">570</span
+                                        ><span class="num">2.6%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">第 9 轮（1 条）</span><span class="num">247</span
+                                        ><span class="num">1.1%</span>
+                                    </div>
+                                    <div class="detail-row">
+                                        <span class="name">第 7 轮（1 条）</span><span class="num">28</span
+                                        ><span class="num">0.1%</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="note" style="margin-top: 8px">
+                            <span>ⓘ</span>
+                            <span>
+                                <b>系统上下文 37% 是最大的一块</b>（8.2k），比全部工具定义加起来还大；
+                                历史只占 4%。<br />
+                                灰色那段 <b>9.6k（44%）还没归因</b>：现在拿不到请求体，量不出它是什么 ——
+                                这是 A 方案的天花板，要精确就得埋点。<br />
+                                token 按字符估算（标「估」的），不是上游报的精确值。
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- ══ 轮次对比 ══ -->
+                    <div>
+                        <div class="section-label">各轮对比（整轮 = 各步之和）</div>
+                        <div class="turns">
+                            <div class="turn-row current">
+                                <span class="turn-who">评审 <span class="tag">turn 9</span></span>
+                                <span class="turn-num">284.8k</span>
+                                <div class="turn-meta">
+                                    <span>13 步</span>
+                                    <span>单次 21.9k</span>
+                                    <span>输出 4.1k</span>
+                                    <span class="delta">环比 +232.2k</span>
+                                </div>
+                            </div>
+                            <div class="turn-row">
+                                <span class="turn-who">实现 <span class="tag">turn 8</span></span>
+                                <span class="turn-num">52.6k</span>
+                                <div class="turn-meta">
+                                    <span>3 步</span>
+                                    <span>单次 17.5k</span>
+                                    <span>输出 283</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="note" style="margin-top: 8px">
+                            <span>ⓘ</span>
+                            <span>
+                                整轮数字随步数涨（每步都全量重发），<b>不代表上下文有多大</b>；
+                                单次请求才是。两条口径分开看，别混。
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <script>
+            function toggle(id) {
+                const el = document.getElementById(id);
+                el.hidden = !el.hidden;
+            }
+        </script>
+    </body>
+</html>

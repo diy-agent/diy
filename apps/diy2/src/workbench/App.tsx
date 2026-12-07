@@ -21,6 +21,7 @@ import {
     Sidebar,
     navigate,
     roomTitle,
+    entityAddressOf,
     useAddress,
     useLoaded,
     useModelSetup,
@@ -35,6 +36,7 @@ import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
 
 import {
+    setActivePreference,
     ShellFrame,
     useChrome,
     usePageWorkbench,
@@ -45,10 +47,22 @@ import {
 } from '@diy-agent/workbench-shell';
 
 import { globalContributions } from './global';
-import { materializeView, pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
+import {
+    materializeView,
+    pageFor,
+    settingsPage,
+    specPage,
+    statusPage,
+    usagePage,
+    wbViews,
+    workflowPage,
+} from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
+import { WORKFLOW_PAGE } from './workflow';
+import { SPEC_PAGE } from './spec';
+import { useThemeBootstrap } from './ThemePicker';
 
 // ── 全局层：导航 ───────────────────────────────────────────────────────────────
 
@@ -118,9 +132,10 @@ function NavRail({ nav }: { nav: NavState }) {
         <Sidebar
             open={nav.open}
             onToggle={nav.toggle}
-            // 侧栏自己的收起按钮「退休」：标题栏左端那颗做同一件事，
-            // 两个入口挨着、却各管一摊（一个管导航宽度、一个管它显不显），只会让人分不清
-            showToggle={false}
+            // 收起 / 展开按钮长在**导航自己的标题栏右端**（2026-12-03 用户：从主标题栏挪过来）——
+            // 收回它原来的位置：动作属于导航，离操作对象近一点。侧栏收起后这颗居中显示，
+            // 仍然是展开的唯一入口。
+            showToggle
             onCreateProject={dialogs.openProject}
             onCreateTask={dialogs.openTask}
             onRequestDelete={dialogs.requestDelete}
@@ -138,11 +153,73 @@ function NavRail({ nav }: { nav: NavState }) {
  * 为什么在 app 里而不是壳里：任务页 3 块、项目页 2 块，而「切页时按钮不跳」是 diy2 的
  * 产品决定（2026-11-30 用户裁），不是布局层的通则。壳只提供覆盖口，值由 app 给。
  */
-const AREA_SLOTS = [
+// 导出给测试：它和页模板的区域 id 必须对得上 —— 对不上时按钮会说
+// 「「资产」不属于这一页」，点了没反应（2026-12-05 真机踩到过）。
+export const AREA_SLOTS = [
     { id: 'detail', title: '详情' },
     { id: 'assets', title: '资产' },
     { id: 'diag', title: '诊断' },
 ] as const;
+
+/**
+ * 标题栏中间的文字：普通房间就是房间名；**工作流页换成面包屑**（2026-12-03 用户：
+ * 「在总标题栏加面包屑形式导航」）。
+ *
+ * 为什么是「任务 › 工作流 › run 名」而不是别的：一条 run 属于某个任务（`ownerId`），
+ * 人从任务页起它，回头该能按原路回去 —— 一条能点回去的路径，比一串只读的 id 有用。
+ *
+ * 工作流 run 有**自己独立的页面**（`/workflow/<runId>`），不进任务页；面包屑的「工作流」
+ * 那一级落回任务页左栏的「工作流」列表（2026-12-06 列表搬到左栏）。
+ * 归属从 room.data 的 `ownerId` 反查 —— 那个列才是唯一口径（`taskId` 早删了）。
+ */
+function PageTitle({ fallback }: { fallback: string | null }): React.ReactNode {
+    const address = useAddress();
+    const rooms = useRooms();
+    if (address.page !== WORKFLOW_PAGE) return fallback;
+    // 工作流页的地址里只有 runId：父容器从 room.data 反查（workflow room 记着 ownerId）。
+    //
+    // 2026-12-06 修：这里原来读 `data.taskId`，而那个列早被迁移 055 删了、投影出来恒为
+    // 字符串 `"undefined"` —— 于是面包屑永远只显示「任务 › 工作流 › run 名」而点不回去。
+    // 归属的唯一口径是 `ownerId`（任务和项目都能起 run，两种都认）。
+    const wfRoom = rooms.find(
+        (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === address.id,
+    );
+    const ownerId = String((wfRoom?.data as { ownerId?: string } | undefined)?.ownerId ?? '');
+    const owner = rooms.find((item) => item.id === ownerId);
+    const ownerType = typeof wfRoom?.data['ownerType'] === 'string' ? wfRoom.data['ownerType'] : 'task';
+    // room 标题是「<那句话> · <spec 名>」：面包屑最后一级只要前半（spec 名在下一行 / 卡片上有）
+    const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
+    /**
+     * 回宿主容器页。`selectWorkflows = true` 是「工作流」那一级：目标页要停在左栏的
+     * 工作流列表，而不是默认的「目标」tab。
+     *
+     * 为什么写目标页的 localStorage 偏好而不是 `api.setActive`：`api` 属于**当前**
+     * （工作流）页，`setActive` 只会写 `workbench:workflow`，对马上挂载的任务页无效
+     * —— 那行代码以前是死的（2026-12-07 复核发现，面包屑点了落在「目标」）。
+     */
+    const backToOwner = (selectWorkflows: boolean): void => {
+        if (owner === undefined) return;
+        if (selectWorkflows && typeof window !== 'undefined') {
+            setActivePreference(pageFor(owner.type).type, 'detail', 'task-workflows', window.localStorage);
+        }
+        navigate(entityAddressOf(owner));
+    };
+    return (
+        <nav className="flex min-w-0 items-center gap-1 text-xs">
+            <button type="button" onClick={() => backToOwner(false)} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+                {owner === undefined ? (ownerType === 'project' ? '项目' : '任务') : roomTitle(owner)}
+            </button>
+            <span className="shrink-0 text-muted-foreground/60">›</span>
+            <button type="button" onClick={() => backToOwner(true)} className="shrink-0 text-muted-foreground hover:text-foreground hover:underline">
+                工作流
+            </button>
+            <span className="shrink-0 text-muted-foreground/60">›</span>
+            <span className="min-w-0 truncate font-medium" title={runTitle}>
+                {runTitle}
+            </span>
+        </nav>
+    );
+}
 
 /**
  * 一页 = 标题栏 + 导航 + 固定骨架。`key` 由外部按 page.type 给 —— 换页类型 = 换一份偏好。
@@ -166,6 +243,23 @@ function PageShell({
     const api = usePageWorkbench(page, wbViews, materializeView);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
     const room = useSelectedRoom();
+    /*
+     * 清掉**上一版留下的** `flow-chat` 运行时 tab（2026-12-07 用户把工作流改回独立页）。
+     *
+     * 布局偏好是持久化的（`workbench:<pageType>.opened`）：用户上一版在任务页开过工作流对话，
+     * 这版 `materializeView` 已经不认识那个 kind —— 不清的话，刷新后会在中间回来一个
+     * 标题还在、内容写「这个视图没有实现」的空壳 tab。只清一次，之后由用户正常开关。
+     */
+    const cleanedFlowTabs = useRef(false);
+    useEffect(() => {
+        if (cleanedFlowTabs.current) return;
+        cleanedFlowTabs.current = true;
+        for (const def of [page.center, ...page.sides]) {
+            for (const view of api.viewsOf(def.id)) {
+                if (view.id.startsWith('flow-chat:')) api.closeView(view.id);
+            }
+        }
+    }, [api, page]);
     return (
         <Workbench
             api={api}
@@ -174,7 +268,7 @@ function PageShell({
             global={global}
             chrome={chrome}
             onChromeChange={onChromeChange}
-            title={room ? roomTitle(room) : null}
+            title={<PageTitle fallback={room === undefined ? null : roomTitle(room)} />}
             areaSlots={AREA_SLOTS}
         />
     );
@@ -198,6 +292,10 @@ function Host() {
     const isStatus = address.page === STATUS_PAGE;
     /** 「用量花费」页（##49）：标题栏那颗按钮据此高亮，与「所有房间」同一套表达 */
     const isUsage = address.page === USAGE_PAGE;
+    /** 「工作流」页（2026-12-02）：独立路由 `/workflow/:id`，盒流形态 */
+    const isWorkflow = address.page === WORKFLOW_PAGE;
+    /** 「工作流定义」页（2026-12-06 u155）：独立路由 `/spec[/<id>]`，看/改 spec */
+    const isSpec = address.page === SPEC_PAGE;
 
     /** 在设置页时 `useSelectedRoom()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
     // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
@@ -242,6 +340,7 @@ function Host() {
                 nav: { open, onToggle: toggle },
                 settings: { on: isSettings },
                 backToRoomId: backTo?.id,
+                ...(backTo === undefined ? {} : { backToAddress: entityAddressOf(backTo) }),
                 status: { on: isStatus },
                 usage: { on: isUsage },
                 onOpenJobs: () => {
@@ -319,6 +418,48 @@ function Host() {
         );
     }
 
+    // 「工作流定义」页（2026-12-06 u155）：单区域页，不需要房间上下文 —— 地址里的 id 是 specId
+    if (isSpec) {
+        return (
+            <RoomDialogsProvider value={dialogs}>
+                <ShellFrame>
+                    <ModelConfigBanner onConfigure={openSettings} />
+                    <PageShell
+                        key={specPage.type}
+                        page={specPage}
+                        nav={nav}
+                        global={global}
+                        chrome={chrome}
+                        onChromeChange={setChrome}
+                    />
+                </ShellFrame>
+                {dialogs.element}
+                {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+            </RoomDialogsProvider>
+        );
+    }
+
+    // 「工作流」页（2026-12-02）：单区域页，不需要房间上下文 —— 地址里的 id 就是 runId
+    if (isWorkflow) {
+        return (
+            <RoomDialogsProvider value={dialogs}>
+                <ShellFrame>
+                    <ModelConfigBanner onConfigure={openSettings} />
+                    <PageShell
+                        key={workflowPage.type}
+                        page={workflowPage}
+                        nav={nav}
+                        global={global}
+                        chrome={chrome}
+                        onChromeChange={setChrome}
+                    />
+                </ShellFrame>
+                {dialogs.element}
+                {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
+            </RoomDialogsProvider>
+        );
+    }
+
     // 没有房间时**也要**有导航：新建第一个房间的入口就在左栏，把它藏起来等于没法开工
     if (!room) {
         return (
@@ -362,6 +503,8 @@ function Host() {
 
 /** 工作台 = 主题壳 + 标题栏 + 全局导航 + 一页区域树 */
 export function WorkbenchApp() {
+    // 主题应用在最外层：任何页（含没有标题栏的 /workflow/:id）都拿到同一套明暗与配色
+    useThemeBootstrap();
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
     // 主题现在是 shadcn 的 `.dark` 变量（styles.css 的 `:root.dark` 段）+ workbench 自己的
     // `--wb-*`；两者都是 CSS 变量，不需要 React 侧的 provider。

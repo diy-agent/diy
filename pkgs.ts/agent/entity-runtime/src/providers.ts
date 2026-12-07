@@ -8,8 +8,8 @@
 // 三件事分家（与两个包各自的边界一致）：
 //   · **数据**（端点 / 模型 id / 上限 / 价目 / 账号名）：`@diy-agent/model-catalog`（不含 key 值）；
 //   · **key 值**：单独一条 `readAccountValue()`，用完不打印；
-//   · **provider 私有约定**（会话 header、缓存保留期 `prompt_cache_retention`）：
-//     `@diy-agent/llm-provider/strategies`，按 **host** 认领，不按 provider 名分支。
+//   · **provider 私有约定**（目前只有 opencode 的 session header）：
+//     `@diy-agent/llm-provider/strategies`，按 **provider id** 查表。
 //
 // 唯一留在本文件里的常量是「场景缺省输出上限」—— 那是**我们的策略**，不是上游的事实。
 
@@ -19,9 +19,9 @@ import { dirname, join } from 'node:path';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
-import { wrapFetchWithTiming, type TimingSink } from './llm-timing';
+import { wrapFetchWithRequest, wrapFetchWithTiming, type TimingSink } from './llm-timing';
 
-import { openAiCompatibleSettingsFor } from '@diy-agent/llm-provider/strategies';
+import { providerStrategyFor } from '@diy-agent/llm-provider/strategies';
 import {
     availableProviders,
     canSeeImages,
@@ -30,6 +30,7 @@ import {
     loadCatalog,
     readAccountValue,
     readDefaultModel,
+    readVisionModel,
     type ModelCatalogCost,
     type ModelCatalogEntry,
 } from '@diy-agent/model-catalog';
@@ -212,6 +213,13 @@ export function acceptsImagesOf(modelKey: string, env: NodeJS.ProcessEnv = proce
     return canSeeImages(catalogEntry(key, env));
 }
 
+/** 这个模型可选的 reasoning effort 档位（models.dev `reasoning_options`；没有 = []） */
+export function reasoningEffortsOf(modelKey: string, env: NodeJS.ProcessEnv = process.env): readonly string[] {
+    const key = maybeParseModelKey(modelKey);
+    if (key === undefined) return [];
+    return catalogEntry(key, env)?.reasoning?.efforts ?? [];
+}
+
 /** 取某账号的 key；失败时把「数据根在哪」带进错误（否则只看到「没有这个账号」） */
 function accountKey(home: string, key: ParsedModelKey, env: NodeJS.ProcessEnv): string {
     try {
@@ -221,6 +229,19 @@ function accountKey(home: string, key: ParsedModelKey, env: NodeJS.ProcessEnv): 
         throw new Error(`取不到 ${key.provider}/${key.account} 的 key：${message}（数据根 ${home}）`);
     }
 }
+
+/**
+ * 收到一次请求体的三段（u142 的入口）。
+ *
+ * 只给**原文三段**，摘要（指纹 / 逐条 / 分节）由 `request-log.ts` 的 `digestRequest` 算 ——
+ * 保持「provider 只交原料、诊断逻辑在诊断模块」这条分工（与 `onTiming` 一致）。
+ */
+export type RequestDigestSink = (body: {
+    readonly at: number;
+    readonly system?: string | undefined;
+    readonly messages: readonly unknown[];
+    readonly tools?: unknown;
+}) => void;
 
 export interface ModelOptions {
     /**
@@ -237,6 +258,27 @@ export interface ModelOptions {
      * 不传 = 不量（测试 / 一次性调用不该被观测逻辑拖累）。
      */
     onTiming?: TimingSink;
+    /**
+     * 每次模型请求的三段摘要（system / tools / messages 的字节数与指纹）—— u142。
+     *
+     * 与 `onTiming` 同一个模式：agent 层知道这是哪一轮哪个人，provider 层只负责记。
+     * **不传 = 不记**（测试 / 一次性调用不该被观测逻辑拖累）。
+     *
+     * 为什么记摘要而不是全文：一次请求 800KB，一天几个 G，而且里面有用户原话与工具输出
+     * —— 属于会话数据，不该抄第二份（`case-capture.ts` 同一纪律）。要看全文另有开关。
+     */
+    onRequest?: RequestDigestSink;
+    /**
+     * 包在**最底层** fetch 外面的装饰器（缺省不装 = 产品路径零行为变化）。
+     *
+     * 为什么留这个槽：dev 的混沌注入（`apps/diy2/server/dev-chaos.ts`）要造 HTTP 级故障，
+     * 而它只能从 fetch 这一层下手 —— provider 这一层是唯一同时被 diy2 与测试共用、
+     * 又刚好在「真正的 fetch」正上方的位置。装着它的人只有 dev 入口；生产入口永远不传。
+     *
+     * 签名收 `next` 收 `next` 再返回一个新 fetch：这样装饰器可以**选择不包**
+     * （返回原 fetch），而不用关心本次请求要不要注入 —— 判定在装饰器内部。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
 }
 
 /**
@@ -270,23 +312,44 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
         );
     }
     const apiKey = accountKey(home, key, env);
-    // 端点 / 私有 header / 请求体补字段 / tool 结果多段内容**全按 host 认领**
-    // （真源在 `@diy-agent/llm-provider/strategies`：opencode 的 `x-opencode-session`、
-    // `prompt_cache_retention`、`supportsMultiPartToolContent` 都在那里）。
-    // 这里只 spread 策略给的设置，不认识任何具体字段 —— 加网关不改这个文件。
-    const settings = openAiCompatibleSettingsFor(
-        entry.baseURL,
-        options.sessionId === undefined ? {} : { sessionId: options.sessionId },
-    );
+    // 只有网关**强制**的 header 走 provider strategy（目前只有 opencode 的
+    // `x-opencode-session`）。按 provider id 查表，未知 provider = 标准 OpenAI-compatible。
+    const strategy = providerStrategyFor(key.provider);
+    const headers =
+        strategy?.transformHeaders?.(
+            {},
+            options.sessionId === undefined ? {} : { sessionId: options.sessionId },
+        ) ?? {};
+    /**
+     * 请求体摘要（u142）：在 **fetch 层**读请求体。
+     *
+     * ⚠️ 这里踩过一个坑，写下来免得再犯：`providers.ts` 用的是
+     * **`@ai-sdk/openai-compatible`** 的 `createOpenAICompatible`，它**没有 `traffic` 参数**。
+     * 我先照着 `@diy-agent/llm-provider` 的同名函数加了 `traffic: {...}` —— TS 没报错
+     * （多传的属性被静默丢掉），于是 `push` 永远不会被调用，真机几次一条记录都没有。
+     * 探针打出 P0=1（modelOf 收到）/ P1=1（sink 建了）/ **P2=0（sink 从没被调）** 才定位到。
+     *
+     * 正确做法与本文件已有的 `onTiming` 一致：**包 fetch**。ai-sdk 真正调用的就是它。
+     */
+    // 最底层：dev 的故障注入（不传就还是 `globalThis.fetch` 本身，逐字节同一个引用）
+    const baseFetch = options.decorateFetch === undefined ? globalThis.fetch : options.decorateFetch(globalThis.fetch);
+    const timingFetch = options.onTiming === undefined ? undefined : wrapFetchWithTiming(baseFetch, options.onTiming);
+
+    /**
+     * 两层包装都挂在 `fetch` 上（`createOpenAiCompatible` 只接受一个 fetch 实现）。
+     * 先包 timing，再在外层包请求摘要 —— 两者都是旁路，顺序不影响结果。
+     */
+    const finalFetch =
+        options.onRequest === undefined
+            ? timingFetch
+            : wrapFetchWithRequest(timingFetch ?? baseFetch, options.onRequest);
+
     const provider = createOpenAICompatible({
         name: key.provider,
         baseURL: entry.baseURL,
         apiKey,
-        ...settings,
-        // 四个时刻：不配就完全不挂（零开销、零行为差异）
-        ...(options.onTiming === undefined
-            ? {}
-            : { fetch: wrapFetchWithTiming(globalThis.fetch, options.onTiming) }),
+        ...(Object.keys(headers).length === 0 ? {} : { headers }),
+        ...(finalFetch === undefined ? {} : { fetch: finalFetch }),
     });
     return provider(key.model) as unknown as LanguageModel;
 }
@@ -366,4 +429,32 @@ export function effectiveModelKeyOf(modelKey: string, env: NodeJS.ProcessEnv = p
 export function defaultModelKeyOf(env: NodeJS.ProcessEnv = process.env): string | undefined {
     const home = modelHome(env);
     return home === undefined ? undefined : (readDefaultModel(home) ?? undefined);
+}
+
+/** `model.yaml` 顶层的全局视觉模型；没配 = undefined（**不猜**） */
+export function visionModelKeyOf(env: NodeJS.ProcessEnv = process.env): string | undefined {
+    const home = modelHome(env);
+    return home === undefined ? undefined : (readVisionModel(home) ?? undefined);
+}
+
+/**
+ * 这次读图实际用哪个模型。
+ *
+ * 优先级（2026-12-07 用户定）：
+ *   ① `model.yaml` 的 `visionModel`（全局唯一）；
+ *   ② 当前模型，如果它 `attachment: true`；
+ *   ③ 都没有 ⇒ undefined（调用方**不注册 read_image**，不是注册后再报错）。
+ *
+ * 配置了 `visionModel` 但它不是 image-capable ⇒ 也不回退当前模型：配置错误必须
+ * 显式暴露；调用方据此不注册工具。
+ */
+export function effectiveVisionModelKeyOf(
+    currentModelKey: string,
+    env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+    const configured = visionModelKeyOf(env);
+    if (configured !== undefined) {
+        return acceptsImagesOf(configured, env) ? configured : undefined;
+    }
+    return acceptsImagesOf(currentModelKey, env) ? currentModelKey : undefined;
 }

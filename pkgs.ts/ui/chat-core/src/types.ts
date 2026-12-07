@@ -30,6 +30,8 @@ export type {
     StreamEvent,
     TurnEndReason,
     TurnPricing,
+    TurnRetries,
+    TurnRetry,
     TurnUsage,
     ToolOutputRef,
 } from '@diy-agent/protocol';

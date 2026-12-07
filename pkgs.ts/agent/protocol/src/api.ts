@@ -135,6 +135,103 @@ export const roomsApi = RpcSchema.group({
  * 改一个角色 ⇒ 该类型的所有房间同时变（成员是派生的，没有「加入/退出房间」这回事）。
  * `modelKey` / `reasoningEffort` 传 null 表示「清空 → 继续继承」。
  */
+/**
+ * 新版工作流（2026-12-04）：一个 run = 一个任务单元 + 模板定义的阶段序列。
+ * 与旧的 `workflow` 组并存 —— 旧 run 只读留档，新 run 走这里。
+ */
+export const flowApi = RpcSchema.group({
+    children: {
+        start: RpcSchema.unary({
+            input: {
+                /**
+                 * 归属容器 id（任务或项目）。
+                 *
+                 * 2026-12-06 从 `taskId` 改名（u149）：它本来就装「归属容器」，
+                 * 项目发起的 run 也塞在这里 —— 叫 taskId 一直在骗人，
+                 * 并且让 `flow_runs.task_id` 那个冗余列有了存在的错觉。
+                 */
+                ownerId: Id,
+                /**
+                 * 工作目录（可选）。给了就落 `room.data.dir`，`cwdOf` 第一优先级读它。
+                 *
+                 * 为什么需要：`task_id` 删掉后，工作流房定目录不能再反查任务 workspace
+                 * （项目发起的 run 没有任务可查）。不给时 `cwdOf` 会按
+                 * config.workDir → 项目 dir → 任务 workspace 依次兜底。
+                 */
+                dir: z.string().optional(),
+                title: z.string().min(1),
+                /** 用户发出去的原始文本（`/workflow/dev-review 输出pwd` 或按钮合成的文本）——
+                 *  必须先落任务对话再处理，所以它随 start 一起进来 */
+                speech: z.string().optional(),
+                /** 用哪份 **spec** 起步（可编辑的流程定义；改它不影响在跑的 run，推送才生效） */
+                specId: z.string().optional(),
+                doc: z.string().optional(),
+                acceptance: z.array(z.string()).optional(),
+            },
+            output: Any,
+        }),
+        list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
+        status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        advance: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /*
+         * ── 可编辑的流程定义 spec（2026-12-06 u150/u151）──
+         *
+         * spec 改了**不影响任何已在跑的 run**（run 用启动快照推进）——
+         * 用户原话：「快照的目的是给调测 flow 留出空间，不要改一下、改错了，影响现有流程」。
+         * 让别的 run 用上新定义是另一个动作（u152 的「推送」），不是保存就生效。
+         */
+        specList: RpcSchema.unary({ input: {}, output: Any }),
+        specGet: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
+        specSave: RpcSchema.unary({
+            input: {
+                specId: z
+                    .string()
+                    .regex(/^[a-z][a-z0-9_-]{0,23}$/, 'id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字）'),
+                name: z.string().min(1),
+                /** 阶段序列；合法性由服务端 validateStages 统一判（空 / 重复 id / bot 无 instruction…） */
+                stages: z.array(z.unknown()),
+            },
+            output: Any,
+        }),
+        specDrop: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
+        /**
+         * 把一份 spec **推给**这条 run：替换它的阶段快照并按新定义重新定位当前阶段。
+         *
+         * 为什么单独一个动作：改 spec 只改库、不影响在跑的 run（快照隔离是调测空间）；
+         * 「推」才是让某条 run 换定义的那一下。用户 2026-12-06 定。
+         *
+         * 当前阶段在新定义里被删 → 退回它的前一个阶段并**重跑**（无条件，不看是否 passed）。
+         */
+        specPush: RpcSchema.unary({
+            input: { runId: z.string().min(1), specId: z.string().min(1) },
+            output: Any,
+        }),
+        back: RpcSchema.unary({
+            input: { runId: Id, stageId: z.string().min(1), reason: z.string().optional() },
+            output: Any,
+        }),
+        cancel: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        pause: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        retry: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        setGear: RpcSchema.unary({ input: { runId: Id, gear: z.enum(['auto', 'manual']) }, output: Any }),
+        setDoc: RpcSchema.unary({ input: { runId: Id, doc: z.string() }, output: Any }),
+        /**
+         * 改这次运行的短标题（2026-12-06 用户：「可以像任务标题一样双击修改」）。
+         *
+         * 真源是 `flow_runs.title`；`room.data.title` 是它的投影，因此**不能**走 `rooms.update`
+         * （那条路只改 room.data，下一次 `syncRoom` 就盖回去了）。
+         */
+        rename: RpcSchema.unary({ input: { runId: Id, title: z.string().min(1) }, output: Any }),
+        toggleAcceptance: RpcSchema.unary({
+            input: { runId: Id, itemId: z.string().min(1), field: z.enum(['botDone', 'humanDone']) },
+            output: Any,
+        }),
+        addAcceptance: RpcSchema.unary({ input: { runId: Id, text: z.string().min(1) }, output: Any }),
+        removeAcceptance: RpcSchema.unary({ input: { runId: Id, itemId: z.string().min(1) }, output: Any }),
+        exportDoc: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+    },
+});
+
 export const botProfilesApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: {}, output: Any }),
@@ -145,6 +242,14 @@ export const botProfilesApi = RpcSchema.group({
          * 全量表读同一份 —— 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
          */
         rows: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 给**单个 bot 实例**设模型覆盖（2026-12-04）：工作流步骤 bot 各用各的。
+         * `modelKey: null` = 清掉覆盖、回到继承出生模板。
+         */
+        setBotModel: RpcSchema.unary({
+            input: { botId: Id, modelKey: z.string().nullable() },
+            output: Any,
+        }),
         /** 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过） */
         retry: RpcSchema.unary({
             input: {
@@ -266,6 +371,21 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
+         * 每次模型请求实际发了什么（u142）—— 树形 UI 的数据源。
+         *
+         * 数据来自会话日志里的 `request` 记录（每请求一行，只有结构与指纹，没有全文）。
+         * 按 `turn` 分组返回，因为人问的永远是「这一轮的第几次请求」，不是「今天所有请求」。
+         */
+        requests: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                botId: z.string().optional().describe('只看某个 bot（缺省 = 房间内全部）'),
+                turn: z.number().optional().describe('只看某一轮（缺省 = 最近几轮）'),
+                limit: z.number().optional().describe('最多返回多少条记录（缺省 200，按时间正序）'),
+            },
+            output: Any,
+        }),
+        /**
          * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
          *
          * 房间落一条「要开始压缩了」的普通消息（含给 bot 的指令原文 + keepTurns），
@@ -347,6 +467,53 @@ export const journalApi = RpcSchema.group({
             },
             output: Any,
         }),
+    },
+});
+
+/**
+ * 工作流（2026-12-01）：从目标启动一次运行、查实例与当前位置。
+ *
+ * 只有三个口：启动（从目标出发，宿主建 room 并发出第一句）、列表（导航子节点用）、
+ * 当前状态（界面顶部顺序条用）。类结论/推进不在这里开口 —— 它由 `turn.end` 自动触发，
+ * 人不需要也不应该手动推一步。
+ */
+export const workflowApi = RpcSchema.group({
+    children: {
+        /**
+         * 起一次运行。输入是**一段话语**（`/workflow/<模板> 给这三个文档写摘要`）；
+         * `goalId` 仍可传（兼容从目标启动），与目标解耦后不再是必填。
+         */
+        start: RpcSchema.unary({
+            input: {
+                taskId: Id,
+                goalId: Id.optional(),
+                speech: z.string().min(1).optional(),
+                /** 短标题（工作流列表展示用）；不传 = 从 speech / 第一条工作项截 */
+                title: z.string().min(1).optional(),
+                /** 显式给的工作项（优先于 speech 拆行；2026-12-04 起多工作项的唯一入口） */
+                units: z.array(z.string().min(1)).optional(),
+                templateId: Id.optional(),
+                originRoomId: Id.optional(),
+            },
+            output: Any,
+        }),
+        list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
+        status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /** 运行中暂停（不打断当前轮，本轮结束即停） */
+        pause: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /** 暂停后继续：轮次归零 + 给当前步的 bot 重发提示词 */
+        continue: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /** 停止：置 aborted，保留已有记录（与控制 view 的「停止」按钮对应） */
+        stop: RpcSchema.unary({ input: { runId: Id }, output: Any }),
+        /*
+         * 旧模型（工作项 blocked / waiting / 逐条审批）的四个方法已删（2026-12-05）：
+         * `resolveBlocked` / `accept` / `approveBatch` / `approve`。
+         *
+         * 新版 flow 里它们没有对应概念 —— 一个 run 只有一个单元、推进由
+         * `flow.advance / back / retry / cancel` 表达，人阶段就是「等人点下一步」。
+         * 留着壳子只会让下一个接线的人又把它们接回早就删掉的旧表（迁移 051）。
+         */
+        templates: RpcSchema.unary({ input: {}, output: Any }),
     },
 });
 
@@ -528,6 +695,11 @@ export const modelsApi = RpcSchema.group({
             input: { modelKey: z.string().nullable().describe('默认模型 key（null = 清掉，回落「没设」）') },
             output: Any,
         }),
+        /** `null` = 清掉 `visionModel`（回落到「当前模型 image-capable 才用」） */
+        saveVisionModel: RpcSchema.unary({
+            input: { modelKey: z.string().nullable().describe('视觉模型 key（null = 清掉）') },
+            output: Any,
+        }),
     },
 });
 
@@ -621,6 +793,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 角色（原 bot）——
     'botProfiles.list': '所有角色：名字 / 颜色 / 人格 / 模型 / 归哪类房间',
     'botProfiles.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
+    'botProfiles.setBotModel': '给单个 bot 实例设模型覆盖（null = 回到继承）',
     'botProfiles.create': '造一个角色（= 那类房间里多一个席位）',
     'botProfiles.update': '改角色的名字 / 颜色 / 人格 / 模型 / 默认应答',
     'botProfiles.remove': '删角色（每类至少留一个）',
@@ -633,6 +806,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
+    'chat.requests': '每次模型请求实际发了什么（三段结构 + 指纹，可逐请求对比差异）',
     'chat.compact': '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩成本预估：两笔摘要成本（有缓存/无缓存）+ 下个请求规模',
     // —— 提问 ——
@@ -658,6 +832,21 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'links.add': '加一条引用',
     'links.remove': '删一条引用',
     // —— 作业 ——
+    'flow.start': '启动一次新版工作流（单单元 + 阶段序列）',
+    'flow.list': '某个任务下的新版工作流运行',
+    'flow.status': '一次运行的完整快照（阶段 / 需求文档 / 验收项 / 执行记录）',
+    'flow.advance': '人点「下一步」：当前阶段通过，进下一段',
+    'flow.back': '打回到之前的某个阶段（带原因）',
+    'flow.cancel': '取消这次运行',
+    'flow.pause': '暂停（这一轮跑完后不再推进）',
+    'flow.resume': '从暂停继续',
+    'flow.retry': '重试当前阶段（把失败的执行记录重开一次）',
+    'flow.setDoc': '改需求文档正文（markdown）',
+    'flow.rename': '改这次运行的短标题（侧栏 / 面包屑读它）',
+    'flow.toggleAcceptance': '勾选验收项的 bot 完成 / 人验收',
+    'flow.addAcceptance': '加一条验收项',
+    'flow.removeAcceptance': '删一条验收项',
+    'flow.exportDoc': '导出需求文档 + 验收清单（markdown）',
     'jobs.list': '后台作业账本（在跑 / 已结束）',
     'jobs.tail': '取某个作业的输出尾部',
     'jobs.kill': '停掉某个作业（整组）',
@@ -670,10 +859,44 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.renameAccount': '改账号名，回整页快照',
     'models.removeAccount': '删一个账号，回整页快照',
     'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
+    'models.saveVisionModel': '设 / 清全局视觉模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
+    // dev 专用（生产实例不绑；见 devApi 的注释）
+    'dev.state': '当前注入剧本（生效中 / 命中次数 / 最近一次触发）',
+    'dev.apply': '换注入剧本（`status=500` / `epipe` / `mid-stream-reset@5`；空数组 = 关掉）',
+    'dev.off': '关掉注入，继续纯转发',
+    'dev.presets': '面板上能点的预设（一条 = 一次 apply）',
     info: '这个实例是谁：端口 / 数据根 / 版本',
 };
+
+/**
+ * dev 专用的故障注入（`diy2 dev` 才有；生产实例上这几个方法**不绑**）。
+ *
+ * 为什么要进协议层而不是各写一份：界面（设置页那块面板）与 CLI 说的是同一套动作，
+ * 形状不一致就会出现「面板能点、命令不认」。但它们在**语义上只属于开发期** ——
+ * 所以单独一个 group、名字带 `dev.`，生产入口不绑（调用会回 `Unknown method`），
+ * 界面也只在 `import.meta.env.DEV` 下渲染那块面板。
+ *
+ * 真源仍是 `@diy-agent/test-llm` 的 `scenario.ts`（与自动测试共用一份故障语义，
+ * 见 `apps/diy2/server/dev-chaos.ts` 的文件头）。
+ */
+export const devApi = RpcSchema.group({
+    desc: 'dev 专用：模型请求的故障注入（造 429 / 断流 / 首包长尾，验重试与「重试中」）',
+    children: {
+        /** 当前剧本（生效中 / 命中次数 / 最近一次触发） */
+        state: RpcSchema.unary({ input: {}, output: Any }),
+        /** 换剧本：逗号写法与 CLI 同一套（`status=500` / `epipe` / `mid-stream-reset@5`） */
+        apply: RpcSchema.unary({
+            input: { faults: z.array(z.string()).describe('剧本行，空数组 = 关掉注入') },
+            output: Any,
+        }),
+        /** 关掉注入（继续纯转发） */
+        off: RpcSchema.unary({ input: {}, output: Any }),
+        /** 面板上能点的预设（一条 = 一次 apply；文案与观察点由服务端给，界面不猜） */
+        presets: RpcSchema.unary({ input: {}, output: Any }),
+    },
+});
 
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
@@ -688,8 +911,11 @@ export const diy2Api = RpcSchema.group({
         models: modelsApi,
         usage: usageApi,
         units: unitsApi,
+        workflow: workflowApi,
+        flow: flowApi,
         links: linksApi,
         jobs: jobsApi,
         attachment: attachmentApi,
+        dev: devApi,
     },
 });

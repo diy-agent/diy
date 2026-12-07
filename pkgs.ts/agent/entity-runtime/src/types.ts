@@ -17,6 +17,7 @@ export type {
     Delivery,
     DeliveryState,
     Room,
+    RoomStatus,
     RoomMember,
     RoomEvent,
     Item,
@@ -27,6 +28,9 @@ export type {
     ProgressStage,
     StallPhase,
     TurnEndReason,
+    TurnRetries,
+    TurnRetry,
+    ErrorFacts,
 } from '@diy-agent/protocol';
 
 /** 插话时机：下一步边界 / 下一轮开头（原来在 protocol，main 把它并进了别处） */

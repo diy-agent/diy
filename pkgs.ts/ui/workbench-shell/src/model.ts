@@ -299,6 +299,31 @@ export function saveState(pageType: string, state: PageState, storage: Storage):
     }
 }
 
+/**
+ * 跨页导航前，先把**目标页**的当前 tab 记下来。
+ *
+ * 地址只带「哪一页 / 哪个容器」，带不了页内 tab；而面包屑的「工作流」这一级语义是
+ * 「回到任务页、并停在左栏的工作流列表」。页状态本来就按 pageType 存在 localStorage，
+ * 这里直接改目标页那份偏好 —— 目标页挂载时读到的就是它，不需要 URL 参数或全局意图变量。
+ *
+ * 读不到 / 坏数据从空对象起步（与 `loadState` 的宽容一致）；存储不可用时静默 ——
+ * 面包屑仍然导航，只是不预选那个 tab。
+ */
+export function setActivePreference(pageType: string, areaId: string, viewId: string, storage: Storage): void {
+    try {
+        const raw = storage.getItem(stateKey(pageType));
+        const parsed: Record<string, unknown> =
+            raw === null ? {} : (JSON.parse(raw) as Record<string, unknown>);
+        const base =
+            typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {};
+        const active = recordOf<string>(base['active']);
+        active[areaId] = viewId;
+        storage.setItem(stateKey(pageType), JSON.stringify({ ...base, active }));
+    } catch {
+        // 隐私模式 / 配额满 / 坏数据：不影响导航，只是不预选那个 tab
+    }
+}
+
 /** 模板给的初始状态（没有任何用户偏好时） */
 export function initialState(page: PageDef): PageState {
     const collapsed: Record<string, true> = {};

@@ -24,7 +24,15 @@ interface Harness {
     seen: RunOptions['messages'][];
     /** 每次开跑时实际发出的输出上限（输出预算用例） */
     budgets: number[];
-    ends: Array<{ turn: number; turnId: string; text: string; failed: boolean; endReason: TurnEndReason }>;
+    ends: Array<{
+        turn: number;
+        turnId: string;
+        text: string;
+        failed: boolean;
+        endReason: TurnEndReason;
+        /** 实际生效的模型（界面「这条回复是哪个模型跑的」就靠它） */
+        modelKey?: string;
+    }>;
     events: SessionEvent[];
 }
 
@@ -49,6 +57,13 @@ function makeSession(
         progressTickMs?: SessionDeps['progressTickMs'];
         /** 增量日志（记录调用；不落盘） */
         journal?: SessionDeps['journal'];
+        /**
+         * 覆盖 session 的 modelKey（缺省 `'m'`）。
+         *
+         * 空串有意义：它表示「这个房间没单独选模型」—— 实际在跑的是数据根的 defaultModel，
+         * 而 `turn.end` 必须记**回退之后**那个（2026-12-05 实测：直接记 this.modelKey 会整列空）。
+         */
+        modelKey?: string;
         /** 模型窗口（token）：不注入时 modelKey 'm' 查不到目录 ⇒ 自动压缩不触发 */
         windowTokens?: number;
         /**
@@ -122,7 +137,7 @@ function makeSession(
 
     const session = new BotSession({
         bot,
-        modelKey: 'm',
+        modelKey: options.modelKey ?? 'm',
         seed: options.seed,
         budget: options.budget,
         compactor: options.compactor,
@@ -220,6 +235,45 @@ describe('BotSession', () => {
         await Promise.all([first, later]);
 
         expect(h.runs).toEqual(['turn-1', 'turn-2']);
+    });
+
+    it('vision 子请求的 usage 计入 turn.end（即使主 run 没有 usage）', async () => {
+        const h = makeSession({ hangOnAbort: true });
+        const running = h.session.post({ messageId: 'm1', text: '看下图' });
+        await sleep(5);
+        h.session.recordVisionUsage({ inputTokens: 100, outputTokens: 20 }, 'vision/model');
+        h.session.cancel();
+        await running;
+
+        const end = h.events.find((event) => event.type === 'turn.end');
+        expect(end?.type).toBe('turn.end');
+        if (end?.type !== 'turn.end') return;
+        expect(end.result.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+    });
+
+    it('vision 子请求的请求摘要写进 requests 日志', async () => {
+        const requests: Array<{ turn: number; modelKey?: string }> = [];
+        const journal = {
+            load: () => undefined,
+            begin: () => {},
+            append: () => {},
+            toolStart: () => {},
+            step: () => {},
+            request: (record: { turn: number; modelKey?: string }) => requests.push(record),
+            commit: () => {},
+            recordCompact: () => {},
+        } as unknown as Parameters<typeof makeSession>[0]['journal'];
+        const h = makeSession({ hangOnAbort: true, journal });
+        const running = h.session.post({ messageId: 'm1', text: '看下图' });
+        await sleep(5);
+        h.session.recordVisionRequest({
+            at: Date.now(),
+            messages: [{ role: 'user', content: 'vision body' }],
+        });
+        h.session.cancel();
+        await running;
+
+        expect(requests.some((record) => record.turn === 1)).toBe(true);
     });
 
     it('cancel：中止在跑的 turn，并丢弃排队', async () => {
@@ -494,6 +548,23 @@ describe('BotSession', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
+    it('手动 forceCompact：历史很小、压完没有净收益 ⇒ 不压（不丢附件/上下文）', async () => {
+        const seed = () => ({
+            entries: [
+                { message: { role: 'user' as const, content: '很短的一句需求' }, origin: 'public' as const, turn: 1 },
+                {
+                    message: { role: 'assistant' as const, content: '很短的一句回复' },
+                    origin: 'self' as const,
+                    turn: 1,
+                },
+            ],
+        });
+        const h = makeSession({ seed });
+        const event = await h.session.forceCompact({ keepTurns: 0 });
+        expect(event).toBeNull();
+        expect(h.session.stats().entries).toBe(2);
+    });
+
     it('手动压缩只留账本事件（compact），不再广播进度（状态机已拆）', async () => {
         const compactor = createSummaryCompactor({
             modelKey: () => 'm',
@@ -689,6 +760,38 @@ describe('BotSession', () => {
         const commit = calls.at(-1)!;
         expect(commit.kind).toBe('commit');
         expect((commit.payload as { entries: unknown[] }).entries).toHaveLength(2);
+    });
+});
+
+describe('turn.end 记下**实际生效**的模型（2026-12-05 用户要求）', () => {
+    // 背景：用户刚踩过「换了模型没生效」，要求随时能看见当前模型、且每个请求单独留痕。
+    // 而第一版实现写的是 `this.modelKey` —— 那是「房间显式选过的模型」，没选时是空串，
+    // 真实在跑的是回退到数据根 defaultModel 的那个。结果整列 model_key 都是空（实测）。
+    it('房间显式选了模型 → 记它', async () => {
+        const h = makeSession({ modelKey: 'gh@commandcode/deepseek/deepseek-v4.1-flash' });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+        expect(h.ends[0]?.modelKey).toBe('gh@commandcode/deepseek/deepseek-v4.1-flash');
+    });
+
+    it('房间没选（空串）→ 取回退之后的那个；回退也取不到时给空串（不编）', async () => {
+        // 这一条锁的是「走的是 effectiveModelKey() 而不是 this.modelKey」：
+        //   · this.modelKey 是「房间显式选过的」，没选时就是空串；
+        //   · 真实在跑的是回退到数据根 defaultModel 之后那个。
+        // 测试环境没有 model.yaml，所以回退结果也是空串 —— **这正好能区分两条路径**：
+        // 若实现写成 this.modelKey，字段会是 undefined（没赋值）；
+        // 走 effectiveModelKey()，字段是空串（赋了、只是没有默认模型可退）。
+        // 生产里数据根有 defaultModel，于是这里得到的就是真正在跑的那个模型。
+        const h = makeSession({ modelKey: '' });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+        expect(h.ends[0]).toHaveProperty('modelKey');
+        expect(h.ends[0]?.modelKey).toBe('');
+    });
+
+    it('失败轮也记（没有 usage / pricing 时照样知道用的哪个模型）', async () => {
+        const h = makeSession({ modelKey: 'gh@commandcode/meta/muse-spark-1.3-contributor', fail: '429' });
+        await h.session.post({ messageId: 'm1', text: '你好' });
+        expect(h.ends[0]?.modelKey).toBe('gh@commandcode/meta/muse-spark-1.3-contributor');
+        expect(h.ends[0]?.usage).toBeUndefined();
     });
 });
 

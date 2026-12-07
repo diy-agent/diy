@@ -43,6 +43,16 @@ export interface RoomMember {
  * 会话容器（原 Entity）。type 开放：project / task / stock / 任意自定义；
  * 类型特有的字段进 data，容器本身只保留跨类型通用的部分。
  */
+/**
+ * 房间的生命周期状态（2026-12-03）。
+ *
+ * 暂停 / 停止是**房间自己**的能力：它是容器的属性，不属于任何一种房间类型。
+ * 唯一当前的消费者是启动续跑（`recover()`）—— paused / stopped 的房间不重投
+ * 未投递消息。工作流只是把房间设成 paused（见 server/workflow.ts 的 pauseRun），
+ * 通用层不认识工作流。
+ */
+export type RoomStatus = 'active' | 'paused' | 'stopped';
+
 export interface Room {
     id: string;
     /** 开放字符串，不做枚举 */
@@ -179,6 +189,30 @@ export type EventSource =
 export type EventScope = 'trace' | 'self' | 'room' | 'ui';
 
 /**
+ * 工作流元数据（2026-12-03）：这条消息属于哪次运行的**哪个工件、哪一步**。
+ *
+ * 为什么留**父字段**而不是平铺 `runId/unitId/nodeId`：以后还会有别的 module 往消息上挂
+ * 结构化上下文（issue / email / cron 触发、作业归属…）。平铺的结果是一堆前缀散字段，
+ * 读的人不知道哪些是一组；收在 `workflow: {...}` 下，一眼看出「这是工作流那一组」，
+ * 加新 module 也只是多一个同级键。
+ */
+export interface WorkflowEventMeta {
+    readonly runId: string;
+    /** 这条是哪个工件（工件 × 节点的执行）—— 没有就是 run 级（plan / agg / 验收） */
+    readonly unitId?: string | null;
+    /** 哪一步（模板里的节点 id） */
+    readonly nodeId?: string;
+    /**
+     * 哪一次执行（`step_runs.id`）。
+     *
+     * 为什么必须有：同一工件同一步会被打回重跑，`(unitId, nodeId)` 两次完全一样 ——
+     * 只有执行记录 id 能区分「这是第 1 次还是第 2 次」。卡片展开、成本归集都靠它。
+     * （轮次用 Item 顶级的 `turnId`，不在这里重复。）
+     */
+    readonly stepRunId?: string;
+}
+
+/**
  * 跨房间消息的来源（2026-12-01）。**必须带 botId**：没有它，接收方没法回给发起者
  * （只知道“来自某个房间”是不够的）。
  */
@@ -235,6 +269,8 @@ interface ItemBase {
     source?: EventSource;
     scope?: EventScope;
     target?: EventTarget;
+    /** 工作流元数据（父字段，见 `WorkflowEventMeta`）。非工作流的消息没有它。 */
+    workflow?: WorkflowEventMeta;
     /**
      * 跨房间消息的来源（2026-12-01）：这条是从**哪个房间的哪条**转过来的。
      *
@@ -418,7 +454,7 @@ export type Item =
                */
               error?: { message: string };
               /**
-               * 工具产出的附件（如 `view_image` 看过的图）—— 只存 ref，不存字节。
+               * 工具产出的附件（如 `read_image` 看过的图）—— 只存 ref，不存字节。
                * UI 在工具卡片里据此画出来，让人看得见 bot 看过的图（2026-11-28）。
                */
               attachments?: readonly AttachmentRef[];
@@ -704,12 +740,54 @@ export type StreamEvent =
           endedAt?: number;
           /** 本轮实测用量（模型给的，不是估算）：结算行写 tokens 用它 */
           usage?: TurnUsage;
+          /**
+           * 本轮**实际生效**的模型键（例：`gh@commandcode/meta/muse-spark-1.3-contributor`）。
+           *
+           * 为什么独立给、不从 `pricing` 推：报错 / 被中断的轮次没有 `pricing`
+           * （它要求「拿到 usage + 模型在目录里」），但「用的哪个模型」恰恰是排查
+           * 这类轮次时最想知道的第一个事实。2026-12-05 实测：一轮跑了 98 次请求，
+           * 库里一个模型名都查不到，只能去 grep 日志。
+           */
+          modelKey?: string;
           /** 本轮花费（USD；模型无价目 ⇒ 缺席，不写 0） */
           cost?: number;
           /** 本轮按什么价算的（模型 / 价目 / 峰谷倍率快照） */
           pricing?: TurnPricing;
           /** 本轮发起的工具调用数（结算行的「N 次工具」；缺省 = 这一轮没调工具） */
           toolCalls?: number;
+          /**
+           * 本轮的重试记录（缺省 = 一次也没重试）。
+           *
+           * 为什么要它（2026-12-06）：重试是**过程**，但它改变「这一轮花了多久 / 会怎样结束」，
+           * 所以结算行要说「重试 2 次」、失败卡要列出每次的原因。
+           * 实时的那一份走 `kind: 'retry'` 事件，这个只负责「事后还查得到」。
+           */
+          retries?: TurnRetries;
+      }
+    /**
+     * 这一轮**正在重试**（ephemeral，实时）。
+     *
+     * 为什么单开一个事件而不复用 `progress`：`progress` 说的是「这一轮还在等吗」（秒数 / 档位），
+     * 而「第 2/5 次重试，4 秒后重发」是另一类事实 —— 它的语义是「没出错、别管我，我马上再来」，
+     * 恰好与失败相反。混进 progress 的 stage 档位里，`stalled` 那句「疑似卡住」就会和
+     * 「正在重试」同时出现，自相矛盾。
+     *
+     * 与 `progress` 同纪律：**不进 items、不进快照**（过程不上墙），刷新即失 ——
+     * 下一秒要么重试成功（什么都没发生过）、要么失败（落一条错误条目 + 结算行里的 retries）。
+     */
+    | {
+          kind: 'retry';
+          botId: string;
+          turnId: string;
+          attempt: number;
+          max: number;
+          code: string;
+          /** 人话原因（服务端用 `retryReasonText` 拼） */
+          reason: string;
+          /** 这次重试前等多久（0 = 不等，例如压完上下文立刻重发） */
+          delayMs: number;
+          /** 等待的起点（epoch ms） */
+          at: number;
       }
     /**
      * 一轮**开始**了（ephemeral）：带着服务端认定的开始时刻，供消息头与「已用 Ns」走字。
@@ -846,6 +924,12 @@ export interface TurnSettlement {
     /** 本轮实测用量（上游报的；缺省 = 没拿到，不要用 0 充数） */
     usage?: { inputTokens: number; outputTokens: number };
     /**
+     * 本轮实际生效的模型键（与 `turn.end` 的 `modelKey` 同一个值）。
+     *
+     * 缺省 = 老数据（那时候没记）。**不要用 defaultModel 充数** —— 那一轮用的可能不是它。
+     */
+    modelKey?: string;
+    /**
      * 本轮花费（USD，算好就落盘）。
      *
      * 为什么存金额而不是只存「模型 + 用量」事后重算：改一次价目，历史账全变 ——
@@ -903,6 +987,12 @@ export interface TurnPricing {
     multiplier: { factor: number; label?: string };
     /** 当时生效的价目（USD / 1M tokens；缺省 = 未定价） */
     rates?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+    /**
+     * 视觉子请求（read_image）的计价快照：它可能跑在与主模型不同的模型上。
+     *
+     * 金额已并进 turn 的 `cost`；这里只是说明「哪几段旁路调用、按什么价」。
+     */
+    vision?: readonly TurnPricing[];
 }
 
 /**
@@ -999,12 +1089,18 @@ export type BotState = 'running' | 'asking' | 'needs-attention' | 'idle';
  */
 export interface BotRow {
     roomId: string;
-    /** 房间标题（任务标题 / 项目名） */
+    /** 房间标题（任务标题 / 项目名 / 工作流短标题） */
     roomTitle: string;
-    roomType: 'task' | 'project';
+    /** 工作流房间也列出来（2026-12-04：左栏 bot 列表要看得见步骤 bot） */
+    roomType: 'task' | 'project' | 'workflow';
     botId: string;
     botName: string;
     botColor: string;
+    /**
+     * 这个 bot 用的模型（role 级；空串 = 继承全局缺省）。
+     * 2026-12-04 加：左栏 bot 列表要「看得见模型参数」，不在界面上自己推。
+     */
+    modelKey?: string;
     state: BotState;
     /** 上一轮结局；从没在这个房间跑过就没有 */
     outcome?: BotOutcome;
@@ -1102,6 +1198,48 @@ export type AgentEvent =
 
 /** 停摆看门狗的时段（`first` / `stream` / `tool`；三段的判据与时长各不同） */
 export type StallPhase = 'first' | 'stream' | 'tool';
+
+/**
+ * 一次重试的事实（实时事件与结算行共用同一形状）。
+ *
+ * 为什么按「一次一条」给而不是只给个计数：界面要说「第 2/5 次重试 · 上游限流 · 4s 后」，
+ * 三个数都得有；而且失败卡里要把每一次的**原因**列出来（连着 5 次 500 与 5 次超时是两回事）。
+ *
+ * 2026-12-06 用户要求（原话）：「重试策略可以指数退避策略重试 5 次，但需要显性化 UI 体现，
+ * 比如『第 1 次重试...』这种」—— 所以这个形状的第一职责就是「能被说成一句话」。
+ */
+export interface TurnRetry {
+    /** 第几次（1 起，对应「第 N/M 次重试」） */
+    attempt: number;
+    /** 上限（同一轮里恒定） */
+    max: number;
+    /** 机器码：`gateway/500` / `network/EPIPE` / `stall/first` / `context/overflow` */
+    code: string;
+    /** 人话原因（服务端拼好，UI 不自己映射） */
+    reason: string;
+    /** 这次重试前等多久（毫秒；0 = 不用等，例如压完上下文立刻重发） */
+    delayMs: number;
+    /** 这次等待的起点（epoch ms；客户端拿它自走倒计时，不依赖每秒钟效） */
+    at: number;
+}
+
+/**
+ * 一轮的重试汇总（落 `turn_settlements` 后刷新也还在）。
+ *
+ * `exhausted` 是**给界面判断要不要引导人点重试**的那个位：预算用尽 / 判据说不可重试
+ * 都算「它自己不会再试了」。不用界面拿 `used === max` 自己推 —— 不可重试那一类
+ * used 是 0 但同样不会再试。
+ */
+export interface TurnRetries {
+    /** 一共重试了几次 */
+    used: number;
+    /** 预算（缺省 5，见 entity-runtime/retry-policy.ts） */
+    max: number;
+    /** 它自己不会再试了（预算用尽 / 这一类不可重试） */
+    exhausted: boolean;
+    /** 每一次（顺序即发生顺序） */
+    items: readonly TurnRetry[];
+}
 
 /**
  * 一次失败的「机器可读事实」—— 界面靠它决定长什么样，日志/统计靠它聚合。
@@ -1207,6 +1345,8 @@ export interface ModelCatalogSnapshot {
     providers: ModelCatalogProvider[];
     /** `model.yaml` 的 `defaultModel`；缺省 = 这个实例还没配（界面不猜一个） */
     defaultModelKey?: string;
+    /** `model.yaml` 的 `visionModel`；缺省 = 用当前模型（若 image-capable），否则没有视觉工具 */
+    visionModelKey?: string;
     /**
      * 数据根里有没有 `model.yaml`。
      *
@@ -1274,6 +1414,8 @@ export interface ModelConfigSnapshot {
     snapshotMissing: boolean;
     /** `model.yaml` 顶层 `defaultModel`；没设 = 缺省（界面不猜） */
     defaultModelKey?: string;
+    /** `model.yaml` 顶层 `visionModel`；没设 = 当前模型 image-capable 时用它 */
+    visionModelKey?: string;
     providers: ModelConfigProvider[];
 }
 

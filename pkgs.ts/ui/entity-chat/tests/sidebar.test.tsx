@@ -3,7 +3,7 @@
 // 为什么值得一个「渲染冒烟」：插槽这种改动，类型检查和纯函数测试都盖不到「来源到底
 // 有没有被铺出来」—— 忘了 registerBuiltinNav 也能通过 tsc，表现只是侧栏安静地空着。
 // 这里用 renderToStaticMarkup 断言三类事实：
-//   1. 有数据时内建两块都在（项目树 / 历史任务）；
+//   1. 有数据时内建三块都在（项目 / 历史 / 未归属）；
 //   2. 外部注册一个来源，它的输出真的出现在侧栏里（插槽是通的）；
 //   3. 反注册之后它消失（热更新 / 插件卸载的路径）。
 //   4. 底部设置入口是可选的（宿主自己已有入口时不传，如工作台的标题栏）。
@@ -88,22 +88,14 @@ afterEach(() => {
 });
 
 describe('侧栏按注册表渲染', () => {
-    it('内建两块都在：项目树 / 历史任务', () => {
+    it('内建三块都在：项目树 / 历史任务 / 未归属', () => {
         const html = render();
         expect(html).toContain('项目');
         expect(html).toContain('diy');
         expect(html).toContain('data-sidebar-history');
         expect(html).toContain('收工的任务');
-    });
-
-    it('没有归属的非任务房间不铺进侧栏（2026-12-06 删了「未归属」兜底块）', () => {
-        // 以前这里有一个「未归属」分组，专门收「没有 projectId 的容器」—— 理由是
-        // 「老数据丢过 projectId，以后还会有别的类型」。任务那条已经不可能了
-        // （数据层 NOT NULL + 写入校验 + 迁移收容），剩下的只有「将来的新类型」，
-        // 而新类型该做的是**显式给一个来源**（registerNavSource），不是靠兜底分组蒙住。
-        const html = render();
-        expect(html).not.toContain('未归属');
-        expect(html).not.toContain('孤儿容器');
+        expect(html).toContain('未归属');
+        expect(html).toContain('孤儿容器');
     });
 
     it('运行态画在状态图标上：项目行不聚合子任务，行底色只表选中', async () => {

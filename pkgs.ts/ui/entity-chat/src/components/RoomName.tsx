@@ -5,10 +5,10 @@
 //  用户报的就是「项目/任务无法修改名称」）。
 // 行为统一在这里：回车提交、Esc 取消、失焦提交，提交失败由 store 亮错误。
 
-import { CircleCheck, CircleDot, Folder } from 'lucide-react';
+import { CircleCheck, CircleDot, Folder, Workflow } from 'lucide-react';
 import * as React from 'react';
 
-import { statusMeta, taskStatusOf, type Room } from '../model';
+import { navInkOf, statusMeta, taskStatusOf, workflowStateText, type Room } from '../model';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -225,15 +225,31 @@ export function StatusGlyph({
     broken?: boolean;
 }) {
     const isProject = room.type === 'project';
-    if (!isProject && room.type !== 'task') return null;
-    const meta = isProject ? undefined : statusMeta(taskStatusOf(room));
-    const Icon = isProject ? Folder : STATUS_ICON[taskStatusOf(room)];
-    // 颜色：出错一律红（盖掉状态色）；项目平时是自己那颗天蓝，任务按 open / closed
-    const ink = broken ? 'text-rose-400' : (meta?.text ?? 'text-sky-400');
+    // 工作流 room（2026-12-01）：形状说的是“这是一个流程”，不是 open / closed ——
+    // 任务的那两个状态对它没有意义（它有自己的 running / failed / completed …）。
+    // 之前这里对它返回 null，结果是任务下面挂了一行没有图标、看不出是什么的东西。
+    const workflow = room.type === 'workflow';
+    if (!isProject && !workflow && room.type !== 'task') return null;
+    const meta = isProject || workflow ? undefined : statusMeta(taskStatusOf(room));
+    const Icon = isProject ? Folder : workflow ? Workflow : STATUS_ICON[taskStatusOf(room)];
+    /*
+     * 颜色：**三种容器共用一套口径**（`navInkOf`）—— 本色是次要色，只有「要人管」才上色。
+     *
+     * 2026-12-06 用户裁：以前项目天蓝 / 任务绿或紫 / 工作流按实例状态五颜六色，看一列图标
+     * 分不出「哪个是状态、哪个只是种类」。现在种类只靠**形状**说（文件夹 / 圆点 / 流程），
+     * 颜色只留给两种事：出错（rose）与等你处理（amber）。
+     */
+    const ink = navInkOf(room, broken);
+    const workflowLabel = workflowStateText(room);
+    const kindText = isProject
+        ? '项目'
+        : workflow
+          ? `工作流${workflowLabel === undefined ? '' : ` · ${workflowLabel}`}`
+          : `状态：${meta?.label ?? 'open'}`;
     return (
         <span
             className={`relative inline-flex shrink-0 ${ink} ${className}`}
-            title={`${broken ? '上一轮出错 · ' : ''}${running ? '正在运行 · ' : ''}${isProject ? '项目' : `状态：${meta?.label ?? 'open'}`}`}
+            title={`${broken ? '上一轮出错 · ' : ''}${running ? '正在运行 · ' : ''}${kindText}`}
         >
             <Icon className={iconClass} strokeWidth={2.4} />
             {running && (

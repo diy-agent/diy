@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { diy2, navigate, roomAddressOf, roomTitle, useRooms } from '@diy-agent/entity-chat';
+import { diy2, entityAddressOf, navigate, roomTitle, useRooms } from '@diy-agent/entity-chat';
 import type { UsageBucketPayload, UsageSummaryPayload } from '@diy-agent/chat-transport-rpc';
 import {
     Table,
@@ -132,7 +132,8 @@ export function UsageView() {
 
     const total = summary.total;
     const openRoom = (id: string): void => {
-        if (roomOf(id).exists) navigate(roomAddressOf({ id }));
+        const room = rooms.find((item) => item.id === id);
+        if (room !== undefined) navigate(entityAddressOf(room));
     };
 
     return (

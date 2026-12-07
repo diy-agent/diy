@@ -101,6 +101,18 @@ export interface Diy2Config {
     buildRoot: string;
     /** git worktree 根（不在仓库里 = null，例如 npm 安装的发布形态） */
     repoRoot: string | null;
+    /**
+     * 启动时所在的目录（`./sha.sh lab` 跑在哪个目录里，就是哪个）。
+     *
+     * 用途：房间没自己的 dir、任务也没有 workspace 时，bot 干活的地方。
+     * 2026-12-05 用户定：「worktree 工作目录的事先按 sha lab 的启动目录」——
+     * 在 `~/git/diy/diy.worktrees/46-dynamic-workflow` 里起 lab，bot 就该在这儿干活，
+     * 而不是 `tasks.workspace` 指的 prod main。
+     *
+     * **注意它是进程级的**：同一个 lab 服务多个房间时，没法按 run 区分「我这次在哪」。
+     * 需要那样的时候要升级成显式参数（`flow.start({ dir })`），不是改这里。
+     */
+    workDir: string;
     /** UI 产物目录；undefined = 不提供静态服务（开发期交给 vite） */
     webDir: string | undefined;
     /** 启动时自动恢复未投递消息：auto = 恢复（生产缺省）；off = 不恢复（沙箱缺省） */
@@ -374,6 +386,15 @@ export async function writePortFile(file: string, port: number): Promise<void> {
 export async function resolveConfig(opts?: {
     /** 调用方所在目录（用来向上找 appRoot / repoRoot）；发布形态给 bin 目录即可 */
     moduleDir?: string;
+    /**
+     * **用户启动时所在的目录**（`./sha.sh lab` 跑在哪个目录）。
+     *
+     * 为什么不复用 `moduleDir`：dev 入口传的是 `import.meta.dirname`
+     * （`apps/diy2/server` 那个源文件目录），用来找 appRoot 是对的，
+     * 但拿它当 bot 的工作目录就等于让 bot 在源码子目录里干活 —— 错得很隐蔽。
+     * 不给就退回 `process.cwd()`（那正是人敲命令的地方）。
+     */
+    launchDir?: string;
     /** 入口声明的环境（生产入口 production，dev 入口 development，测试 test） */
     mode?: Diy2Env;
     /** argv 解析后的参数（声明在 src/cli/options.ts） */
@@ -434,6 +455,8 @@ export async function resolveConfig(opts?: {
         appRoot,
         buildRoot,
         repoRoot,
+        // 启动目录 = 人敲命令的地方（**不是** moduleDir：dev 那个传的是源码目录）
+        workDir: opts?.launchDir ?? process.cwd(),
         webDir,
         resume: resolveResume({ mode, home, explicit: overrides.resume }),
         modelConfigPath,

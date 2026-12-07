@@ -1,58 +1,62 @@
 {
-  "name": "@diy-agent/entity-runtime",
-  "version": "0.0.1",
-  "private": true,
-  "description": "实体对话运行时（切片）：Inbox(sqlite) + Agent 事件 + Projection + 消息持久化",
-  "type": "module",
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
-  "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
+    "name": "@diy-agent/entity-runtime",
+    "version": "0.0.1",
+    "private": true,
+    "description": "实体对话运行时（切片）：Inbox(sqlite) + Agent 事件 + Projection + 消息持久化",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        },
+        "./end-reason": {
+            "types": "./src/end-reason.ts",
+            "default": "./src/end-reason.ts"
+        },
+        "./stop-scenarios": {
+            "types": "./src/stop-scenarios.ts",
+            "default": "./src/stop-scenarios.ts"
+        },
+        "./room-scenarios": {
+            "types": "./src/room-scenarios.ts",
+            "default": "./src/room-scenarios.ts"
+        }
     },
-    "./end-reason": {
-      "types": "./src/end-reason.ts",
-      "default": "./src/end-reason.ts"
+    "scripts": {
+        "test": "vitest run"
     },
-    "./stop-scenarios": {
-      "types": "./src/stop-scenarios.ts",
-      "default": "./src/stop-scenarios.ts"
+    "dependencies": {
+        "@ai-sdk/openai-compatible": "^3.0.92",
+        "@diy-agent/agents-chain": "*",
+        "@diy-agent/attachment": "*",
+        "@diy-agent/code-runtime": "*",
+        "@diy-agent/compaction": "*",
+        "@diy-agent/context": "*",
+        "@diy-agent/jobs": "*",
+        "@diy-agent/kb": "*",
+        "@diy-agent/llm-provider": "*",
+        "@diy-agent/migration": "*",
+        "@diy-agent/model-catalog": "*",
+        "@diy-agent/protocol": "*",
+        "@diy-agent/skills": "*",
+        "@diy-agent/time": "*",
+        "@diy-agent/tools": "*",
+        "@opentelemetry/api": "^1.10.0",
+        "@opentelemetry/api-logs": "^0.223.0",
+        "ai": "^7.0.173",
+        "js-yaml": "^5.5.0",
+        "zod": "^4.2.0"
     },
-    "./room-scenarios": {
-      "types": "./src/room-scenarios.ts",
-      "default": "./src/room-scenarios.ts"
+    "devDependencies": {
+        "@ai-sdk/provider": "^4.0.38",
+        "@diy-agent/test-llm": "0.1.0",
+        "@types/node": "^26.1.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    },
+    "optionalDependencies": {
+        "sharp": "^0.35.6"
     }
-  },
-  "scripts": {
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "@ai-sdk/openai-compatible": "^3.0.92",
-    "@diy-agent/agents-chain": "*",
-    "@diy-agent/attachment": "*",
-    "@diy-agent/code-runtime": "*",
-    "@diy-agent/compaction": "*",
-    "@diy-agent/context": "*",
-    "@diy-agent/jobs": "*",
-    "@diy-agent/kb": "*",
-    "@diy-agent/llm-provider": "*",
-    "@diy-agent/migration": "*",
-    "@diy-agent/model-catalog": "*",
-    "@diy-agent/protocol": "*",
-    "@diy-agent/skills": "*",
-    "@diy-agent/time": "*",
-    "@diy-agent/tools": "*",
-    "@opentelemetry/api": "^1.10.0",
-    "@opentelemetry/api-logs": "^0.223.0",
-    "ai": "^7.0.173",
-    "zod": "^4.2.0"
-  },
-  "devDependencies": {
-    "@ai-sdk/provider": "^4.0.38",
-    "@types/node": "^26.1.0",
-    "typescript": "^7.0.2",
-    "vitest": "^4.1.10",
-    "@diy-agent/test-llm": "0.1.0"
-  }
 }

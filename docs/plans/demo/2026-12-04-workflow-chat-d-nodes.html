@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>D · 按节点聚合的双栏 —— 工作流聊天页重设计（2026-12-04）</title>
+<style>
+  :root{
+    --bg:#0a0a0b; --fg:#fafafa; --muted:#a1a1aa; --line:#27272a;
+    /* 层次用语义 token 表达（对应 shadcn 的 background / muted / card / accent）：
+       页面 = bg → 大卡（节点）= surface-1 → 小卡（工作项）= surface-2 → hover = accent */
+    --surface-1:#121214;   /* 节点大卡 */
+    --surface-2:#1b1b1f;   /* 工作小卡 */
+    --accent:#26262b;      /* 悬停 / 选中底 */
+    --ring:rgba(255,255,255,.06);
+    --primary:#fafafa; --primary-fg:#18181b;
+    --ok:#4ade80; --run:#60a5fa; --warn:#fbbf24; --bad:#f87171;
+    --r8:8px; --r10:10px; --r14:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"PingFang SC",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  .titlebar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .titlebar b{color:var(--fg);font-weight:500;font-size:14px}
+  .capsule{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:12px;color:var(--run)}
+  .shell{flex:1;display:grid;grid-template-columns:340px 1fr;min-height:0}
+  /* ── 左：节点山大卡，工作项是小卡（kanban-milestone-planner 的做法：
+        大卡一层底色、小卡再亮一层 + 细环 + 微阴影 —— 层次靠语义 token，不靠同色描边） ── */
+  .nodes{background:var(--bg);border-right:1px solid var(--line);overflow:auto;padding:10px 8px 20px}
+  .node{
+    background:var(--surface-1);border:1px solid var(--ring);border-radius:var(--r14);
+    padding:8px;margin-bottom:10px;
+  }
+  .node .head{display:flex;align-items:baseline;gap:6px;padding:2px 4px 8px;font-size:12px;color:var(--muted)}
+  .node .head b{color:var(--fg);font-weight:500;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+  .node .head .counts{margin-left:auto;font-variant-numeric:tabular-nums}
+  .node .head .counts .run{color:var(--run)}
+  /* bot 行：在大卡里是次级，弱一档 */
+  .bot-line{display:flex;align-items:center;gap:6px;padding:0 4px 8px;font-size:12px;color:var(--muted)}
+  .bot-line .n{color:var(--fg);opacity:.85;font-family:ui-monospace,Menlo,monospace}
+  .meter{width:40px;height:3px;border-radius:999px;background:var(--accent);overflow:hidden}
+  .meter i{display:block;height:100%;background:var(--muted)}
+  .meter i.hot{background:var(--warn)}
+  .bot-line .pct{font-variant-numeric:tabular-nums}
+  .bot-line .cost{margin-left:auto;font-variant-numeric:tabular-nums;opacity:.75}
+  /* 小卡：工作项 */
+  .items{display:flex;flex-direction:column;gap:6px}
+  .item{
+    display:block;width:100%;text-align:left;cursor:pointer;color:var(--fg);font:inherit;
+    background:var(--surface-2);border:1px solid var(--ring);border-radius:var(--r10);
+    padding:8px 9px;box-shadow:0 1px 2px rgba(0,0,0,.35);
+  }
+  .item:hover{background:var(--accent)}
+  .item.sel{box-shadow:0 0 0 1px rgba(96,165,250,.55), 0 1px 2px rgba(0,0,0,.35)}
+  .item .t{display:flex;gap:6px;align-items:baseline;font-size:13px}
+  .item .t .id{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);min-width:22px}
+  .item .t .need{font-size:11px;color:var(--muted);opacity:.8}
+  .item .meta{display:flex;gap:6px;align-items:center;margin-top:2px;padding-left:28px;font-size:11px;color:var(--muted)}
+  .st-dot{width:6px;height:6px;border-radius:999px;flex:none}
+  .st-dot.run{background:var(--run)}
+  .st-dot.ok{background:var(--ok)}
+  .st-dot.q{background:#52525b}
+  .st-dot.bad{background:var(--bad)}
+  /* 已完成的虚拟节点：折叠态只留一行 */
+  .node.done{padding:0;overflow:hidden}
+  .node.done .head{padding:9px 10px;cursor:pointer}
+  .node.done .head:hover{background:var(--accent)}
+  .node.done .head .arrow{transition:transform .15s}
+  .node.done.open .head .arrow{transform:rotate(90deg)}
+  .node.done .body{display:none;padding:0 8px 8px}
+  .node.done.open .body{display:block}
+  /* ── 右：chat ── */
+  .chat{display:flex;flex-direction:column;min-width:0}
+  .msgs{flex:1;overflow:auto;padding:14px 16px 24px}
+  .m{max-width:700px;margin-bottom:12px;border-radius:var(--r10);padding:2px 4px}
+  .m .who{font-size:12px;color:var(--muted);margin-bottom:3px;display:flex;gap:6px;align-items:center}
+  .m .who .tag{font-family:ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:var(--r8);padding:0 4px;font-size:11px}
+  .m .who .unit{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted)}
+  .m .body{background:var(--card);border:1px solid var(--line);border-radius:var(--r10);padding:8px 10px}
+  .m.me .body{background:transparent;border-style:dashed}
+  .m.focus{outline:2px solid rgba(96,165,250,.55);outline-offset:3px}
+  .composer{border-top:1px solid var(--line);padding:10px 12px}
+  .chips{display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:12px;color:var(--muted)}
+  /* 当前对话对象：头像 + 名字；@ 了多个 bot 时变成堆叠头像 + 悬停列表（不占空间） */
+  .who-now{position:relative;display:inline-flex;align-items:center;gap:5px;padding-right:2px;cursor:default}
+  .who-now .ava{width:18px;height:18px;border-radius:999px;background:var(--surface-2);border:1px solid var(--ring);
+    display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-family:ui-monospace,Menlo,monospace;color:var(--fg)}
+  .who-now .nm{color:var(--fg);font-family:ui-monospace,Menlo,monospace}
+  .who-now .stack{display:inline-flex;align-items:center}
+  .who-now .stack .ava{margin-left:-6px}
+  .who-now .stack .ava:first-child{margin-left:0}
+  .who-now .plus{font-size:11px;color:var(--muted);margin-left:3px}
+  .who-now .multi-list{display:none;position:absolute;left:0;bottom:calc(100% + 6px);z-index:10;
+    background:var(--surface-2);border:1px solid var(--ring);border-radius:var(--r10);box-shadow:0 8px 24px rgba(0,0,0,.5);
+    padding:4px;min-width:140px}
+  .who-now:hover .multi-list{display:block}
+  .who-now .multi-list div{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:var(--r8);color:var(--muted);font-size:12px}
+  .who-now .multi-list div:hover{background:var(--accent);color:var(--fg)}
+  .chip{border:1px solid var(--line);border-radius:var(--r8);padding:1px 6px}
+  .inputwrap{display:flex;gap:8px;align-items:flex-end}
+  textarea{flex:1;resize:none;height:54px;background:var(--card);border:1px solid var(--line);border-radius:var(--r10);color:var(--fg);padding:8px 10px;font:inherit;outline:none}
+  textarea:focus{border-color:rgba(96,165,250,.6)}
+  .btn{height:32px;padding:0 12px;border-radius:var(--r10);border:1px solid var(--line);background:var(--card);color:var(--fg);font:inherit;cursor:pointer}
+  .btn:hover{background:var(--accent)}
+  .btn.primary{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+  .hint{font-size:12px;color:var(--muted);margin-top:6px}
+</style>
+</head>
+<body>
+  <div class="titlebar">
+    <span>任务 › 工作流 ›</span><b>工作流页显示进度</b>
+    <span class="capsule">运行中</span>
+    <span style="margin-left:auto">wf-mx8g31fzsiox · 需求 1/2 · 第 0 轮</span>
+  </div>
+
+  <div class="shell">
+    <!-- 左：本次 run 的节点（大卡）+ 每个节点里的工作项（小卡）；已完成的收进折叠节点 -->
+    <aside class="nodes">
+
+      <section class="node">
+        <div class="head"><b>dev</b><span>实现</span>
+          <span class="counts"><span class="run">1 跑</span> · 1 排</span></div>
+        <div class="bot-line">
+          <span class="st-dot run"></span><span class="n">dev</span>
+          <span class="meter"><i style="width:12%"></i></span><span class="pct">12%</span>
+          <span class="cost">$0.0123</span>
+        </div>
+        <div class="items">
+          <button class="item sel" data-unit="w1" onclick="focusTurn('w1', this)">
+            <div class="t"><span class="id">w1</span><span>显示工作项总数</span><span class="need">r1</span></div>
+            <div class="meta"><span class="st-dot run"></span>在做 3m12s · dev 正在这一轮</div>
+          </button>
+          <button class="item" data-unit="w2" onclick="focusTurn('w2', this)">
+            <div class="t"><span class="id">w2</span><span>显示已完成数</span><span class="need">r2</span></div>
+            <div class="meta"><span class="st-dot q"></span>排队 · 等 w1 过</div>
+          </button>
+        </div>
+      </section>
+
+      <section class="node">
+        <div class="head"><b>review</b><span>评审</span>
+          <span class="counts">0 跑 · 2 排</span></div>
+        <div class="bot-line">
+          <span class="st-dot q"></span><span class="n">review</span>
+          <span class="meter"><i style="width:3%"></i></span><span class="pct">3%</span>
+          <span class="cost">$0.0000</span>
+        </div>
+        <div class="items">
+          <button class="item" data-unit="w1r" onclick="focusTurn('w1r', this)">
+            <div class="t"><span class="id">w1</span><span>评审「显示工作项总数」</span><span class="need">r1</span></div>
+            <div class="meta"><span class="st-dot q"></span>排队 · 等 dev 过</div>
+          </button>
+          <button class="item" data-unit="w2r" onclick="focusTurn('w2r', this)">
+            <div class="t"><span class="id">w2</span><span>评审「显示已完成数」</span><span class="need">r2</span></div>
+            <div class="meta"><span class="st-dot q"></span>排队 · 等 w1 全过</div>
+          </button>
+        </div>
+      </section>
+
+      <!-- 已完成的虚拟节点：折叠态，点标题展开 -->
+      <section class="node done" id="doneNode">
+        <div class="head" onclick="toggleDone()">
+          <span class="arrow">▸</span><b>已完成</b><span>(3)</span>
+          <span class="counts">w1 · dev / review</span>
+        </div>
+        <div class="body">
+          <div class="items">
+            <button class="item" data-unit="w0" onclick="focusTurn('w0', this)">
+              <div class="t"><span class="id">w1</span><span>加总数 · dev</span></div>
+              <div class="meta"><span class="st-dot ok"></span>完成 · 验收通过</div>
+            </button>
+            <button class="item" data-unit="w0r" onclick="focusTurn('w0r', this)">
+              <div class="t"><span class="id">w1</span><span>评审「加总数」</span></div>
+              <div class="meta"><span class="st-dot ok"></span>完成 · 结论通过</div>
+            </button>
+            <button class="item" data-unit="w0b" onclick="focusTurn('w0', this)">
+              <div class="t"><span class="id">w2</span><span>加完成数 · dev</span></div>
+              <div class="meta"><span class="st-dot ok"></span>完成 · 验收通过</div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+    </aside>
+
+    <!-- 右：chat（每条 bot 消息带它属于哪个工作项，左侧卡点了就滚到这里） -->
+    <main class="chat">
+      <div class="msgs" id="msgs">
+        <div class="m me"><div class="who">我</div>
+          <div class="body">这轮我定了：工作流页要一眼看出进度，按 dev-review 跑。</div></div>
+
+        <div class="m" data-turn="w1"><div class="who"><span class="tag" style="color:var(--run)">dev</span><span class="unit">w1 · dev 步</span></div>
+          <div class="body">收到。先读工作流页组件与 run 状态的形状，再决定数字放哪。</div></div>
+
+        <div class="m" data-turn="w1"><div class="who"><span class="tag" style="color:var(--run)">dev</span><span class="unit">w1 · 工具调用</span></div>
+          <div class="body">grep "workflow" apps/diy2/src/workbench → 找到 3 处进度相关。</div></div>
+
+        <div class="m" data-turn="w2"><div class="who"><span class="tag">review</span><span class="unit">w2 · 等待</span></div>
+          <div class="body">（排队中：等 w1 的 dev 步通过后接评审）</div></div>
+
+        <div class="m" data-turn="w1r"><div class="who"><span class="tag">review</span><span class="unit">w1 · review 步（排队）</span></div>
+          <div class="body">（还没轮到评审 w1）</div></div>
+
+        <div class="m" data-turn="w0"><div class="who"><span class="tag">dev</span><span class="unit">上一轮 · w1</span></div>
+          <div class="body">上次 run：在页面头部加了总数列，验收通过。</div></div>
+
+        <div class="m" data-turn="w0r"><div class="who"><span class="tag">review</span><span class="unit">上一轮 · w1 评审</span></div>
+          <div class="body">结论：通过（数字取值与 units 长度一致）。</div></div>
+      </div>
+
+      <div class="composer">
+        <div class="chips">
+          <!-- 当前对话对象：@ 变了就跟着变；@ 多个时堆叠头像，悬停出列表；发送后回到主 bot -->
+          <div class="who-now" id="whoNow"></div>
+          <span class="chip">上下文 12%</span><span class="chip">$0.0123</span><span class="chip">effort 中</span><span class="chip">作业 0</span>
+        </div>
+        <div class="inputwrap">
+          <textarea id="input" placeholder="和当前节点 bot 说点什么（回车发送）"></textarea>
+          <button class="btn primary" onclick="send()">发送</button>
+        </div>
+        <div class="hint" id="hint">点左侧工作小卡 → 右侧滚到那张卡对应的对话轮次并高亮；「已完成」节点可折叠展开。</div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const msgs = document.getElementById('msgs');
+
+    // ── 当前对话 bot：主 bot = dev；输入框里 @ 谁就跟谁；@ 多个 → 堆叠 + 悬停列表 ──
+    const BOTS = { dev: 'dev', review: 'review' };
+    const MAIN_BOT = 'dev';
+    const whoNow = document.getElementById('whoNow');
+    const initials = (name) => name.slice(0, 2);
+    function renderWho() {
+      const names = [...new Set(
+        [...document.getElementById('input').value.matchAll(/@([\w-]+)/g)]
+          .map((m) => m[1])
+          .filter((n) => BOTS[n] !== undefined),
+      )];
+      if (names.length === 0) names.push(MAIN_BOT);           // 没 @ → 默认当前主 bot
+      if (names.length === 1) {
+        whoNow.innerHTML = '<span class="ava">' + initials(names[0]) + '</span><span class="nm">' + names[0] + '</span>';
+        return;
+      }
+      // 多 bot：叠三个头像 + 悬停列表（列表绝对定位，不占空间）
+      const stack = names.slice(0, 3).map((n) => '<span class="ava">' + initials(n) + '</span>').join('');
+      const rest = names.length > 3 ? '<span class="plus">+' + (names.length - 3) + '</span>' : '';
+      const list = names.map((n) => '<div><span class="ava">' + initials(n) + '</span>' + n + '</div>').join('');
+      whoNow.innerHTML =
+        '<span class="stack">' + stack + '</span>' + rest +
+        '<span class="plus">' + names.length + ' 个</span>' +
+        '<div class="multi-list">' + list + '</div>';
+    }
+    function focusTurn(unit, card){
+      // 左侧卡 → 右侧对应轮次（原型：同 unit 的最后一条；真实实现按 (unit, node, stepRun) 精确定位）
+      const targets = msgs.querySelectorAll('[data-turn="' + unit + '"]');
+      if (targets.length === 0) return;
+      const target = targets[targets.length - 1];
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      target.classList.add('focus');
+      setTimeout(() => target.classList.remove('focus'), 1800);
+      document.querySelectorAll('.item.sel').forEach(c => c.classList.remove('sel'));
+      card.classList.add('sel');
+      document.getElementById('hint').textContent = '已定位到 ' + unit + ' 的当前轮。';
+    }
+    renderWho();
+    function toggleDone(){ document.getElementById('doneNode').classList.toggle('open'); }
+    function send(){
+      const input = document.getElementById('input');
+      if (!input.value.trim()) return;
+      const div = document.createElement('div');
+      div.className = 'm me';
+      div.innerHTML = '<div class="who">我</div><div class="body"></div>';
+      div.querySelector('.body').textContent = input.value;
+      msgs.appendChild(div);
+      input.value = '';
+      msgs.scrollTop = msgs.scrollHeight;
+      renderWho();                                            // 发完回撤成主 bot
+    }
+    document.getElementById('input').addEventListener('input', renderWho);
+    document.getElementById('input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    });
+  </script>
+</body>
+</html>

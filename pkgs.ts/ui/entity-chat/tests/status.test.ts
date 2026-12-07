@@ -51,12 +51,58 @@ describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () 
     });
 });
 
+describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁）', () => {
+    it('默认都是本色（次要色）：项目 / 任务 open / 任务 closed / 运行中的工作流都不上色', () => {
+        const project = renderToStaticMarkup(createElement(StatusGlyph, { room: room('p', 'project') }));
+        const open = renderToStaticMarkup(createElement(StatusGlyph, { room: room('o', 'task', { status: 'open' }) }));
+        const closed = renderToStaticMarkup(
+            createElement(StatusGlyph, { room: room('c', 'task', { status: 'closed' }) }),
+        );
+        const running = renderToStaticMarkup(
+            createElement(StatusGlyph, {
+                room: room('w', 'workflow', { status: 'running' }),
+                running: true,
+            }),
+        );
+        for (const html of [project, open, closed, running]) {
+            expect(html).toContain('text-muted-foreground');
+            // 老的四色（天蓝 / 紫 / 琥珀 / 灰绿）一个都不该再出现
+            expect(html).not.toMatch(/text-(sky|violet|amber|emerald|green)-/u);
+        }
+    });
+
+    it('只有「要人管」才上色：出错 = 问题色；等你处理 / 失败也各有自己的色', () => {
+        const broken = renderToStaticMarkup(
+            createElement(StatusGlyph, { room: room('b', 'task', { status: 'open' }), broken: true }),
+        );
+        expect(broken).toContain('text-rose-400');
+
+        const failed = renderToStaticMarkup(createElement(StatusGlyph, { room: room('f', 'workflow', { status: 'failed' }) }));
+        expect(failed).toContain('text-rose-400');
+
+        const waiting = renderToStaticMarkup(
+            createElement(StatusGlyph, {
+                room: room('h', 'workflow', { status: 'pending', reason: 'human_stage' }),
+            }),
+        );
+        expect(waiting).toContain('text-amber-400');
+
+        // 「在处理中」不是要人管：本色
+        const busy = renderToStaticMarkup(
+            createElement(StatusGlyph, {
+                room: room('r', 'workflow', { status: 'pending', reason: 'bot_running' }),
+            }),
+        );
+        expect(busy).toContain('text-muted-foreground');
+    });
+});
+
 describe('taskStatusOf —— 只认两态，非法值不再静默归一', () => {
     it('历史三态不再在读取侧折：那不是「已归一」，是库该修（迁移 040）', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         try {
-            // 三态之一是 done —— 以前会读成 closed，现在按 open 并报警：
-            // 让「库里还有 todo/done」这件事暴露出来，而不是被读取层悄悄抹平。
+            // 以前这里会读成 closed（done）/ open（todo、doing）而不出声 —— 那让「库里还有
+            // 三态」这件事看不出来。现在读到非法值就按 open 显示，但必须留一声警告。
             expect(taskStatusOf(room('c', 'task', { status: 'done' }))).toBe('open');
             expect(warn).toHaveBeenCalled();
         } finally {

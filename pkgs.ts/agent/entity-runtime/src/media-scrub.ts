@@ -1,6 +1,6 @@
 // media-scrub.ts —— 落库前把「文件字节」换成一行说明。
 //
-// 为什么需要它（2026-11-26）：`view_image` 这类工具会把图片**交给模型看**
+// 为什么需要它（2026-11-26）：`read_image` 这类工具会把图片**交给模型看**
 // （`{ type:'content', value:[text, file] }`，ai-sdk 原生支持）。但同一份结果还会：
 //   ① 变成 `tool.completed` 事件 → `item.data` → 进 db；
 //   ② 进 `onStepTranscript` 的那批 messages → transcript → 进快照 db。

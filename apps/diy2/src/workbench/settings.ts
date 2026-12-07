@@ -23,6 +23,13 @@ export const SETTINGS_PAGE = 'settings';
 export const SETTINGS_SECTIONS = {
     model: { id: 'model', label: '模型', address: addressOf(SETTINGS_PAGE, 'model') },
     bots: { id: 'bots', label: '机器人', address: addressOf(SETTINGS_PAGE, 'bots') },
+    /**
+     * 故障注入（**只在 dev 构建里出现在 tab 栏**，见 `visibleSettingsSections()`）。
+     *
+     * 为什么放进设置页而不是另开一个 dev 面板：验重试必须「造故障 → 回房间发一句话 → 看结果」，
+     * 三段在同一个窗口里才谈得上快。另开一个入口等于换个地方继续开两个 app（用户 2026-12-06）。
+     */
+    dev: { id: 'dev', label: '故障注入', address: addressOf(SETTINGS_PAGE, 'dev') },
 } as const;
 
 export type SettingsSection = keyof typeof SETTINGS_SECTIONS;
@@ -69,6 +76,17 @@ export function botTypeOf(id: string): ProfileType | undefined {
 /**
  * 地址的 `id` → 段。不认识的段（手改的地址、旧链接）落到缺省段，不报错也不落白屏。
  */
+/**
+ * tab 栏上真正要显示的段。
+ *
+ * `dev` 段只在 dev 构建里出现：生产实例上 `diy2.dev.*` 没绑，露出一个点了报错的 tab 比没有更糟。
+ * 判据用 `import.meta.env.DEV`（vite 在构建期就把它折成常量，生产包里这一段会被摇掉）。
+ */
+export function visibleSettingsSections(): SettingsSection[] {
+    const all = Object.keys(SETTINGS_SECTIONS) as SettingsSection[];
+    return import.meta.env.DEV ? all : all.filter((section) => section !== 'dev');
+}
+
 export function sectionOf(id: string): SettingsSection {
     // 机器人段带深链后缀（`bots:task`）时也算机器人段 —— 否则贴进来 / 刷新的深链会静默
     // 掉到「模型」段，表现成「从任务房间点机器人，打开的是模型配置」

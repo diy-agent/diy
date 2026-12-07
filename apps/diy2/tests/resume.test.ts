@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Diy2Config } from '../server/config';
-import { resumeIfEnabled, resumeNotice } from '../server/resume';
+import { recoverAll, resumeIfEnabled, resumeNotice } from '../server/resume';
 
 const configOf = (resume: 'auto' | 'off'): Diy2Config => ({ resume }) as Diy2Config;
 
@@ -36,5 +36,60 @@ describe('resumeNotice', () => {
 
     it('auto：没什么好说的', () => {
         expect(resumeNotice(configOf('auto'))).toBeNull();
+    });
+});
+
+describe('recoverAll：一个房间卡住不堵后面的', () => {
+    const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('慢房间还没跑完，快房间已经跑完了（并发，不是排队）', async () => {
+        // 实测由来：fl-01a2457a-room 重投时卡住，fl-01a246dc-room 的 working 投递
+        // 从头到尾没被碰过 —— 串行 for-await 让队列被前面堵死。
+        const order: string[] = [];
+        const rooms = new Map<string, { recover: () => Promise<void> }>([
+            ['slow', { recover: async () => { order.push('slow-start'); await sleep(120); order.push('slow-done'); } }],
+            ['fast', { recover: async () => { order.push('fast-start'); await sleep(5); order.push('fast-done'); } }],
+        ]);
+
+        await recoverAll(rooms, () => undefined);
+
+        // 关键断言：fast 在 slow 结束**之前**就开始了
+        expect(order.indexOf('fast-start')).toBeLessThan(order.indexOf('slow-done'));
+        expect(order).toContain('slow-done');
+        expect(order).toContain('fast-done');
+    });
+
+    it('一个房间抛错，其余照跑，且错误被报到 onError', async () => {
+        const done: string[] = [];
+        const failures: string[] = [];
+        const rooms: [string, { recover: () => Promise<void> }][] = [
+            ['boom', { recover: async () => { throw new Error('炸了'); } }],
+            ['ok-1', { recover: async () => { done.push('ok-1'); } }],
+            ['ok-2', { recover: async () => { done.push('ok-2'); } }],
+        ];
+
+        await expect(
+            recoverAll(rooms, (roomId) => {
+                failures.push(roomId);
+            }),
+        ).resolves.toBeUndefined();
+
+        expect(done.sort()).toEqual(['ok-1', 'ok-2']);
+        expect(failures).toEqual(['boom']);
+    });
+
+    it('空名单不炸（新实例一个房间都没有时）', async () => {
+        await expect(recoverAll(new Map(), () => undefined)).resolves.toBeUndefined();
+    });
+
+    it('全部跑完才 resolve（recoverActive 要等它们都排上）', async () => {
+        let finished = 0;
+        const rooms = new Map<string, { recover: () => Promise<void> }>([
+            ['a', { recover: async () => { await sleep(20); finished += 1; } }],
+            ['b', { recover: async () => { await sleep(10); finished += 1; } }],
+        ]);
+
+        await recoverAll(rooms, () => undefined);
+        expect(finished).toBe(2);
     });
 });

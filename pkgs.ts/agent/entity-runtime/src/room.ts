@@ -17,7 +17,7 @@
 //   5. 同一房间运行中再发消息 → 沿用当前 turn（时间线不乱）
 
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
 
@@ -29,6 +29,8 @@ import {
     type CompactEstimate,
     type CompactNotice,
     type EventOrigin,
+    type EventScope,
+    type WorkflowEventMeta,
 } from '@diy-agent/protocol';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -38,12 +40,13 @@ import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type Ask
 import { DEFAULT_BUDGET, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
-import { acceptsImagesOf } from './providers';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
 import { RoomLog, type RoomEntry } from './room-log';
-import type { AttachmentReader } from './session-images';
+import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import { createRoomContext } from './system-context';
 import type { WorktreeFact } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
+import { stepResultTool } from './tools/step-result';
 import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from './units';
@@ -94,6 +97,12 @@ function defaultAttachmentReader(home: string | undefined): AttachmentReader | u
     const blobs = createBlobStore({ root: join(home, 'blobs') });
     return async (ref: AttachmentRef) =>
         ref.type === 'linked' ? new Uint8Array(await readFile(ref.path)) : blobs.read(ref);
+}
+
+/** 缺省路径：stored 在 `<home>/blobs/<relPath>`；linked 用原路径 */
+function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | undefined {
+    if (home === undefined) return undefined;
+    return (ref) => (ref.type === 'linked' ? ref.path : join(home, 'blobs', ref.relPath));
 }
 
 export interface RoomActorDeps {
@@ -155,13 +164,55 @@ export interface RoomActorDeps {
 
     /** 压缩事件（日志 / 监控） */
     onCompact?: (bot: Bot, event: CompactEvent) => void;
+    /**
+     * 包在最底层 fetch 外面的装饰器（缺省不装）—— dev 的故障注入用的唯一入口。
+     *
+     * 为什么这条链要从宿主一路透传到 `modelOf`：故障必须落在**真的 fetch** 上才对，
+     * 而 diy2 里唯一能既看见请求、又不碰业务代码的位置就是那里（详见 providers.ts 的同名参数）。
+     */
+    decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     now?: () => number;
     /** 「用户」在时间线上的身份（回答提问时以它投递）；缺省就是「我」 */
     human?: Author;
     /** 覆盖附件读法（缺省从 `home` 推 blobs；测试注入内存表） */
     readAttachment?: AttachmentReader;
-    /** 覆盖「这个模型收不收图」的判据（缺省查模型目录的能力位；测试注入常量） */
-    acceptsImages?: (modelKey: string) => boolean;
+    /** 覆盖「当前有没有可用视觉模型」的判据（缺省 `effectiveVisionModelKeyOf`；测试注入常量） */
+    hasVision?: (modelKey: string) => boolean;
+    /** 覆盖附件路径推导（缺省 stored → `<home>/blobs/<relPath>`，linked → 原路径） */
+    attachmentPath?: AttachmentPathOf;
+    /**
+     * 工作流步骤的结构化出口（`submit_step_result`）：
+     * 只有 workflow 房间、且房间声明了它，当前步骤的 bot 才会多这一个工具。
+     * 不传 = 普通房间（没有工作流这一步）。
+     */
+    stepReport?: (input: {
+        roomId: string;
+        botId: string;
+        verdict: 'pass' | 'reject';
+        reason: string;
+    }) => Promise<void> | void;
+    /**
+     * 起一次工作流（`start_workflow` 工具；2026-12-04）。
+     *
+     * 只有**任务房**注册它：人跟 bot 讨论清楚一件事之后，bot 把工作拆成 N 个单元、
+     * 一次调用就把工作流起起来。工作流房 / 项目房不给（前者不能嵌套，后者没有任务归属）。
+     *
+     * 宿主负责 `taskId`（任务房 id 就是任务 id）与 `originRoomId`（留卡用），这里只传意图。
+     */
+    /** 可选的阶段模板清单（新版 flow 用；旧表已删，不给就是空） */
+    flowTemplates?: () => readonly { id: string; name: string }[];
+    startWorkflow?: (input: {
+        roomId: string;
+        taskId: string;
+        /** 短标题（工作流列表展示用） */
+        title: string;
+        /** 人拍板的模板 id */
+        templateId: string;
+        /** 这批的目的（一句话） */
+        objective: string;
+        /** 需求清单（每条带验收条件） */
+        requirements: readonly { id: string; title: string; accept: string }[];
+    }) => Promise<{ runId: string; roomId: string }>;
 }
 
 /**
@@ -195,7 +246,23 @@ export class RoomActor {
     private order = 0;
     /** 回合号 */
     private turnSeq = 0;
-    private currentTurn: Turn | null = null;
+    /**
+     * 每个成员**自己的**当前回合。
+     *
+     * 为何按 bot 存而不是房间一份（2026-12-05 真机踩到）：原来是
+     * `this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn()`，
+     * 而 `busy()` 是「**任一**会话在跑」。工作流房里第一个阶段的 bot 在跑时，
+     * 发给下一个阶段 bot 的指令就复用了上一个 bot 的那个 Turn —— 两个 session
+     * 拿到同一个 `turnId`，后一个的 pump 从没真正跑起来。
+     *
+     * 铁证（run fl-01a246bb）：dev 的 turn.start 在 23:03:10、review 的在 23:03:25，
+     * 两次 `newTurn()` 应该得到 `turn-mxajl6xx` 与 `turn-mxajlia0`，
+     * 而两条 delivery 的 `turn_id` **都是 `turn-mxajl6x7`** —— 只可能是复用了同一个对象。
+     *
+     * 一个 Turn = 一个成员的一轮。多个成员同时被同一条消息叫醒时，
+     * 它们各开各的轮（各自的 `turnId`），只是消息条目 id 相同。
+     */
+    private readonly currentTurnOf = new Map<string, Turn>();
     private initialized = false;
     /** item.id → 展示顺序（同一 id 的流式更新不能换顺序） */
     private readonly orderOf = new Map<string, number>();
@@ -226,12 +293,14 @@ export class RoomActor {
      */
     private readonly readAttachment: AttachmentReader | undefined;
     /**
-     * `view_image` 看过的图拷进 blobs 的入口（与 reader 共用同一个 `<home>/blobs`）。
+     * `read_image` 看过的图拷进 blobs 的入口（与 reader 共用同一个 `<home>/blobs`）。
      * 没有 home ⇒ undefined（测试 / 无 app 宿主：图只给模型看，人不进图库）。
      */
     private readonly adoptImage: AdoptImage | undefined;
-    /** 「这个模型收不收图」—— 缺省查模型目录，注入时按注入的来 */
-    private readonly acceptsImages: (modelKey: string) => boolean;
+    /** 当前是否有可用视觉模型（决定是否注册 read_image / 附件描述怎么写） */
+    private readonly hasVision: (modelKey: string) => boolean;
+    /** ref → 本地绝对路径（用户附件描述给 read_image 用） */
+    private readonly attachmentPath: AttachmentPathOf | undefined;
     /**
      * 工具输出外置（2026-11-28）：数据根 = `home`；没有 home（测试 / 无 app 宿主）⇒ 不外置，全留在条目里。
      *
@@ -250,8 +319,15 @@ export class RoomActor {
         this.adoptImage =
             blobs === undefined
                 ? undefined
-                : async ({ bytes, name, mime }) => blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
-        this.acceptsImages = deps.acceptsImages ?? ((modelKey) => acceptsImagesOf(modelKey));
+                : async ({ bytes, name, mime, path }) => {
+                      // 用户附件本来就在 `<home>/blobs` 里：read_image 不要复制第二份。
+                      // 只有 agent 自己截的 /tmp 图才需要拷进图库给人看。
+                      if (path.startsWith(join(deps.home!, 'blobs') + sep)) return undefined;
+                      return blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
+                  };
+        this.hasVision =
+            deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
+        this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new RoomLog(this.deps.store.roomEntries(this.id));
         this.gate = new AskGate({
@@ -397,6 +473,17 @@ export class RoomActor {
         return false;
     }
 
+    /**
+     * 这个成员手上还有没有活（判「它的回合该复用还是新开」用这个，不是房间级的 `busy()`）。
+     *
+     * 为什么用 `hasWork` 而不是 `busy`：`busy` 只在 `pump()` 里置位，而 `say()` 里
+     * 刚 `post()` 完那一刻 pump 还没起来 —— 拿 `busy` 判会在那个缝里多开一轮
+     * （表现为「同一个人连说两句变成两个 turn」）。
+     */
+    private busyOf(botId: string): boolean {
+        return this.sessions.get(botId)?.hasWork === true;
+    }
+
     // ── 时间线 ─────────────────────────────────────────────────
 
     items(afterSeq = 0): Item[] {
@@ -458,6 +545,16 @@ export class RoomActor {
          * 「跑完了」这个信号，对方的结论并不在这里 —— 这种阻塞没有价值。
          */
         awaitRecipients?: boolean;
+        /**
+         * 工作流元数据（父字段，2026-12-03）：这条属于哪次运行的哪个工件 / 哪一步。
+         * 非工作流的消息不传。
+         */
+        workflow?: WorkflowEventMeta;
+        /**
+         * 谁读得到（事件信封，2026-11-30）：缺省按消息类型推导（`sourceOf` 那边的兼容表）。
+         * 工作流要显式给：给 bot 的指令是 `room`（它自己读得到），系统状态是 `ui`（只给人看）。
+         */
+        scope?: EventScope;
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
@@ -470,11 +567,26 @@ export class RoomActor {
         // 否则被 @ 的人会把同一条消息收两遍（日志 + steering）
         for (const bot of participants) this.sessionOf(bot);
 
-        const turn = this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn();
-        const now = this.deps.now?.() ?? Date.now();
         // 谁被这条叫醒，先算出来：`route()` 只读正文里的 @ 与成员表（无副作用），
         // 而条目上的 `target.members` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
         const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
+        /*
+         * 每个收件人的这一轮 —— **在这里一次算好，后面只读**（2026-12-05 修）。
+         *
+         * 为什么必须一次算好：`turnFor` 有副作用（没在跑就新开一个轮）。原来这里算一次
+         * 给条目、下面投递循环再算一次给 post，同一个 bot 就拿到两个不同的 turn
+         * （测试 `运行中再发消息：沿用当前 turn` 抓到的就是这个）。
+         *
+         * 语义：一条消息是「房间的一件事」（`item.turnId` 记第一个收件人的轮），
+         * 但**每个成员的这一轮是独立的** —— 各有各的 turnId。以前只有一个房间级 turn，
+         * 于是工作流第一阶段 bot 在跑时，发给第二阶段的指令挂到了第一阶段的轮上，
+         * 后者的 pump 永远跑不起来（run fl-01a246bb 卡 24 分钟零请求）。
+         */
+        const turnOfRecipient = new Map<string, Turn>();
+        for (const bot of recipients) turnOfRecipient.set(bot.id, this.turnFor(bot.id));
+        // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）
+        const turn = turnOfRecipient.get(recipients[0]?.id ?? '') ?? this.newTurn(participants[0]!.id);
+        const now = this.deps.now?.() ?? Date.now();
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -487,7 +599,8 @@ export class RoomActor {
             type: 'chat',
             // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
             source: sourceOf(input.author),
-            scope: 'room',
+            scope: input.scope ?? 'room',
+            ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
             target: {
                 how: 'mention',
                 text,
@@ -510,6 +623,8 @@ export class RoomActor {
             messageId: saved.id,
             turn: turn.turn,
             turnId: turn.turnId,
+            // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
+            ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
         });
 
         // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
@@ -521,8 +636,11 @@ export class RoomActor {
             if (!recipientIds.has(bot.id)) this.sessionOf(bot).ingest(entry);
         }
 
+        // 投递用上面**已经算好**的那份 turn（一个收件人一个轮），不在这里再算一次 ——
+        // `turnFor` 有副作用，重算会多开一个轮（见上面 turnOfRecipient 的说明）。
         for (const bot of participants) {
             if (!recipientIds.has(bot.id)) continue;
+            const own = turnOfRecipient.get(bot.id) ?? turn;
             // 入队信息一起落库：崩溃后靠它重新投递
             const delivery = this.deps.store.setDelivery({
                 roomId: this.id,
@@ -533,8 +651,8 @@ export class RoomActor {
                 text,
                 // db 列名还是 `mode`，值已从 next-step/next-turn 改成 human/system
                 mode: input.kind ?? 'human',
-                turn: turn.turn,
-                turnId: turn.turnId,
+                turn: own.turn,
+                turnId: own.turnId,
             });
             this.deps.emit({ kind: 'delivery', delivery });
         }
@@ -552,7 +670,8 @@ export class RoomActor {
                             messageId: saved.id,
                             text,
                             kind: input.kind ?? 'human',
-                            turn,
+                            // 这个成员自己的轮（见上面 turnOfRecipient 的说明）
+                            turn: turnOfRecipient.get(bot.id) ?? turn,
                             entry,
                         });
                     } finally {
@@ -574,6 +693,32 @@ export class RoomActor {
     }
 
     /**
+     * 记一件**已经发生的事**（账本变了 / 写了日志 / 起了 worktree）。
+     *
+     * 用户 2026-12-06 定的口径：事件类上下文变化要**以消息形式投到房间**，
+     * 而不是只在请求前静默 diff 一段 user 增量插进去 —— 理由是「要能明确知道 room 的变化」。
+     * 环境类（AGENTS.md / 技能 / 知识库）仍旧走注入，不进这里。
+     *
+     * 与 `say` 的区别只有两件，都很关键：
+     *   · `quiet: true` —— 进所有人的上下文（ingest），但**不叫醒任何人**。
+     *     事件通常发生在某个 bot 自己那一轮里（它调 `unit_add` / `journal` 写下的），
+     *     要是走普通投递，等于它自己把自己叫醒再来一轮，直接把这一轮搅乱。
+     *   · `kind: 'system'` —— 界面按系统消息卡片显示，人一眼看出「这是环境变化，不是谁在说话」。
+     *
+     * 为什么不做去重 / 合并：事件本身是被工具显式写下的，一次写一件事；
+     * 真要压缩噪音，应该在**产生端**收敛（比如不把细碎抖动写成事件），这里只忠实转发。
+     */
+    async sayEvent(input: { text: string; author?: Author }): Promise<void> {
+        await this.say({
+            text: input.text,
+            author: input.author ?? { id: 'system', name: '系统', color: '#a1a1aa', role: 'system' },
+            kind: 'system',
+            scope: 'room',
+            quiet: true,
+        });
+    }
+
+    /**
      * 崩溃恢复：把还没送达的投递重新投一遍。
      * `delivering` 视为未送到（进程中途挂了，模型回复也没落盘）。
      *
@@ -585,6 +730,27 @@ export class RoomActor {
      * 单个投递失败不中断其余：失败已经在 session 里落成事实，这里只记一行。
      */
     async recover(): Promise<void> {
+        /*
+         * 房间自己的生命周期（2026-12-03）：paused / stopped 的房间**不续跑**。
+         *
+         * 这条判据属于 room 自己，不属于任何房间类型 —— 「暂停了就别再动」是容器的属性，
+         * 谁把房间设成 paused 是它的事（工作流只是调用 `setRoomStatus` 的其中一个消费者）。
+         * 不收口的话：重启时会把没投完的消息重投一遍，于是「已暂停」的工作流又跑起一轮，
+         * 严重的还会把下一步的指令当真执行（用户 2026-12-03 报的就是这个担忧）。
+         */
+        const lifecycle = this.deps.store.roomStatusOf(this.id);
+        if (lifecycle !== 'active') {
+            for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+                this.deps.store.setDelivery({
+                    roomId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: 'cancelled',
+                });
+            }
+            console.warn(`[room] ${this.id} 是 ${lifecycle}，启动时不续跑未投递消息`);
+            return;
+        }
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
             const bot = this.member(delivery.botId);
             if (bot === undefined) {
@@ -925,7 +1091,7 @@ export class RoomActor {
                 throw new Error(`压缩执行失败：${message}`);
             }
             if (event === null) {
-                const noneTurn = this.currentTurn ?? this.newTurn();
+                const noneTurn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
                 const now = this.deps.now?.() ?? Date.now();
                 const none: Item = {
                     id: `n-${now.toString(36)}-${this.order + 1}`,
@@ -945,7 +1111,7 @@ export class RoomActor {
                 // 没压成就不叫醒：这一轮没有要它做的事
                 return { requestId };
             }
-            const turn = this.newTurn();
+            const turn = this.newTurn(botId);
             this.appendCompactResult(botId, event, keepTurns, turn);
             const instruction = selfcheckInstruction(keepTurns, event.dropped);
             const notice = this.appendCompactNotice({
@@ -965,7 +1131,7 @@ export class RoomActor {
 
         // 摘要开：维持「先叫醒 bot、它写检查点再调工具折叠」的旧时序
         const instruction = compactInstruction(keepTurns);
-        const turn = this.newTurn();
+        const turn = this.newTurn(botId);
         const notice = this.appendCompactNotice({
             botId,
             turn,
@@ -1008,12 +1174,7 @@ export class RoomActor {
     }
 
     /** 落一张压缩结论卡（摘要 / 无摘要两种模式共用；界面把它嵌回所属轮次的 trace 里） */
-    private appendCompactResult(
-        botId: string,
-        event: CompactEvent,
-        keepTurns: number,
-        turn: Turn,
-    ): Item {
+    private appendCompactResult(botId: string, event: CompactEvent, keepTurns: number, turn: Turn): Item {
         const at = Date.now();
         const summaryChars = event.summary?.length ?? 0;
         const text =
@@ -1082,7 +1243,7 @@ export class RoomActor {
                 if (event === null) {
                     return { ok: false, reason: '没有可压缩的内容（历史都在保留轮内，或本来就不长）' };
                 }
-                const turn = this.currentTurn !== null && this.busy() ? this.currentTurn : this.newTurn();
+                const turn = this.turnFor(botId);
                 this.appendCompactResult(botId, event, keep, turn);
                 return {
                     ok: true,
@@ -1253,7 +1414,23 @@ export class RoomActor {
                           roomId: this.id,
                       }),
                       onJournal: (input) => {
-                          this.deps.store.appendJournal(this.id, input);
+                          const entry = this.deps.store.appendJournal(this.id, input);
+                          /*
+                           * 记进公共日志的同时，也把它作为**事件**投到房间（2026-12-06 events-only）。
+                           *
+                           * 为什么两处都要：journal 是结构化事实（agent 通过工具读它），
+                           * 房间消息是人的可见性 —— 用户的原话是「要能明确知道 room 的变化」。
+                           * 走 `sayEvent`（quiet）而不是普通 say：这条通常写在这个 bot 自己那一轮里，
+                           * 普通投递会把它自己叫醒再来一轮，直接搅乱当前这一轮。
+                           */
+                          void this.sayEvent({
+                              text: `记录 ${input.kind}：${input.text}`,
+                              author: { id: 'system:journal', name: '日志', color: '#a1a1aa', role: 'system' },
+                          }).catch((error: unknown) => {
+                              // 事件消息是旁路：发不出去不能影响 journal 本身已经落库这件事
+                              console.warn('[room] journal 事件消息发送失败：', (error as Error).message);
+                              void entry;
+                          });
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
@@ -1267,15 +1444,92 @@ export class RoomActor {
                                     remind: this.remindMode,
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
+                                    /*
+                                     * 账本变了 → 作为事件消息投到房间（2026-12-06 events-only）。
+                                     *
+                                     * 工具层已经把批量写合并成一条（`notifyChange`），这里只管发。
+                                     * 走 `sayEvent`（quiet）：这类变化发生在**这个 bot 自己那一轮里**，
+                                     * 普通投递会把它自己叫醒再来一轮 —— 那是把「记账」变成「自我唤醒」。
+                                     * 进上下文但不打断：`ingest` 只进 pending 队列，轮末才并进 transcript。
+                                     */
+                                    onChange: (event) => {
+                                        const verb =
+                                            event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
+                                        void this.sayEvent({
+                                            text: `账本${verb}：${event.summary}`,
+                                            author: {
+                                                id: 'system:units',
+                                                name: '账本',
+                                                color: '#a1a1aa',
+                                                role: 'system',
+                                            },
+                                        }).catch((error: unknown) => {
+                                            console.warn('[room] 账本事件消息发送失败：', (error as Error).message);
+                                        });
+                                    },
                                 },
+                                // 讨论 → 拆分 → 启动：bot 的出口（只有任务房有；工作流房不能嵌套）
+                                ...(this.deps.startWorkflow === undefined
+                                    ? {}
+                                    : {
+                                          startWorkflow: {
+                                              start: (input) =>
+                                                  this.deps.startWorkflow!({
+                                                      roomId: this.id,
+                                                      taskId: this.id,
+                                                      ...input,
+                                                  }),
+                                              // 旧模板表已删（迁移 051）：模板清单由宿主注入（新版内置阶段模板）
+                                              templates: () => this.deps.flowTemplates?.() ?? [],
+                                          },
+                                      }),
                             }
                           : {}),
                       ...(() => {
                           const host = this.deps.code?.();
                           return host === undefined ? {} : { code: host };
                       })(),
-                      ...(this.adoptImage === undefined ? {} : { adoptImage: this.adoptImage }),
+                      // 视觉模型：全局 visionModel 优先，否则当前 image-capable 模型。
+                      // 两者都没有 ⇒ 不注册 read_image（不是注册后再报错）。
+                      ...(() => {
+                          const bot = this.deps.bots().find((item) => item.id === botId);
+                          const modelKey = effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? ''));
+                          return modelKey === undefined
+                              ? {}
+                              : {
+                                    readImage: {
+                                        modelKey,
+                                        sessionId: `${botId}:vision`,
+                                        ...(this.adoptImage === undefined ? {} : { adopt: this.adoptImage }),
+                                        // 视觉子请求的 usage / 请求摘要回收到 bot 自己的这一轮：
+                                        // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
+                                        onUsage: (usage) =>
+                                            this.sessions.get(botId)?.recordVisionUsage(usage, modelKey),
+                                        onRequest: (body) =>
+                                            this.sessions.get(botId)?.recordVisionRequest(body, modelKey),
+                                    },
+                                };
+                      })(),
                   });
+        // 工作流房间：当前步骤的 bot 多一个结构化出口 —— 一步的结局是**工具参数**，不是正文。
+        if (tools !== undefined && this.deps.spec.type === 'workflow' && this.deps.stepReport !== undefined) {
+            const report = this.deps.stepReport;
+            const data = this.deps.spec.data;
+            const currentStep = typeof data['cursor'] === 'string' ? data['cursor'] : '';
+            const stepBots = (data['stepBots'] ?? {}) as Record<string, string>;
+            tools.submit_step_result = stepResultTool({
+                roomId: this.id,
+                botId,
+                // 宽松：只要是本 run 的某个步骤 bot 就放行 —— 严格校验在服务端 onStepReport
+                // （那里查 step_runs 这个真相）。这里卡死过一次：room.data 是投影，
+                // 进程重启后 stepBots 丢了 → 永远报「当前步骤不是 xxx」（2026-12-03）。
+                isCurrent: (candidate: string) =>
+                    stepBots[currentStep] === candidate ||
+                    Object.values(stepBots).includes(candidate) ||
+                    Object.values(stepBots).length === 0,
+                onResult: (input) => report(input),
+            });
+        }
         return tools;
     }
 
@@ -1325,7 +1579,7 @@ export class RoomActor {
         return { empty: false, humanSince: lastHuman > lastUnitAt };
     }
 
-    private toolsHint(): string {
+    private toolsHint(botId: string): string {
         // 任务房间才有账本树。三处提醒的开关在 `units-remind.ts`（实验用 `DIY2_UNITS_REMIND`
         // 或 `<home>/units-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
         const unitHint = this.deps.spec.type === 'task' ? promptReminder(this.remindMode) : '';
@@ -1333,12 +1587,18 @@ export class RoomActor {
         // 图片能力必须**明写**：不给这段，模型的反应是自己用 bash+curl 拼一份 raw API 调用
         // 去看图（2026-11-26 实测：它跑了 6 条 bash、写了两份 payload，链路完全绕开本实例）。
         const imageHint =
-            '\n**看图用 view_image，不要自己调模型 API**：要分析图片（截图 / 照片 / 图表）就把路径交给它 —— ' +
-            '「自己截图自己看」就是 `screencapture -x /tmp/x.png` 之后 `view_image({path:"/tmp/x.png"})`。' +
-            '绝不可以用 bash + curl 去请求模型端点看图：那条路绕开对话上下文，既白花 token，人也不知道你看了什么。';
+            effectiveVisionModelKeyOf(
+                effectiveModelKeyOf(this.deps.bots().find((bot) => bot.id === botId)?.modelKey ?? ''),
+            ) === undefined
+                ? '\n当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
+                  '让对方用文字描述或配置 visionModel。'
+                : '\n**看图用 read_image，不要自己调模型 API**：用户消息里出现 [图片附件] 时，' +
+                  '回答前必须先调用 `read_image({path, question})`，question 写清用户要你看什么；' +
+                  '「自己截图自己看」就是 `screencapture -x /tmp/x.png` 之后 `read_image({path:"/tmp/x.png", question:"..."})`。' +
+                  '绝不可以用 bash + curl 去请求模型端点看图：那条路绕开对话上下文，既白花 token，人也不知道你看了什么。';
         // 代码能力同样必须**明写**：不给这段，模型会一直用 bash 拼 CLI / 读源码猜形状
         // （2026-11-27 实测 task-mwjddcy0：400 条历史里 251 次 bash、`run_code` 只 1 次，
-        //  而那 1 次成功了它也没再用）。`view_image` 有专门一段，`run_code` 当时一个字没有。
+        //  而那 1 次成功了它也没再用）。`read_image` 有专门一段，`run_code` 当时一个字没有。
         const codeHint =
             this.deps.code?.() === undefined
                 ? ''
@@ -1376,19 +1636,38 @@ export class RoomActor {
         }
         const names = mentionsOf(text);
         if (names.includes('all')) return participants;
+        // 名字**可以带空格**（2026-12-02 起 bot 名从归属派生：任务名 / 「<工作流> · dev」），
+        // 而 `mentionsOf` 只取 @ 后第一段 —— 于是 `@工作流 demo` 会变成 `工作流`，点名落空。
+        // 先按完整名字做包含匹配（最长优先），再退回分词口径。
+        const whole = participants
+            .filter((bot) => bot.name !== '' && text.includes(`@${bot.name}`))
+            .sort((left, right) => right.name.length - left.name.length);
+        if (whole.length > 0) return whole;
         const picked = participants.filter((bot) => names.includes(bot.name));
         if (picked.length > 0) return picked;
         const primary = this.primary();
         return primary === undefined ? [] : [primary];
     }
 
-    /** 开一个新回合（唯一分配点） */
-    private newTurn(): Turn {
+    /** 开一个成员的新回合（唯一分配点） */
+    private newTurn(botId: string): Turn {
         this.ensureInit();
         this.turnSeq += 1;
         const now = this.deps.now?.() ?? Date.now();
-        this.currentTurn = { turn: this.turnSeq, turnId: `turn-${now.toString(36)}` };
-        return this.currentTurn;
+        const turn: Turn = { turn: this.turnSeq, turnId: `turn-${now.toString(36)}` };
+        this.currentTurnOf.set(botId, turn);
+        return turn;
+    }
+
+    /**
+     * 给某个成员取「这一轮的回合」：它自己在跑 = 复用（插话并进当前轮），否则新开一个。
+     *
+     * 为什么不是房间级的 `busy()`（2026-12-05 真机修）：那样第一个阶段的 bot 在跑时，
+     * 发给下一个 bot 的指令会挂到别人的回合上，`turnId` 被两个 session 共用。
+     */
+    private turnFor(botId: string): Turn {
+        const current = this.currentTurnOf.get(botId);
+        return current !== undefined && this.busyOf(botId) ? current : this.newTurn(botId);
     }
 
     private nextOrder(): number {
@@ -1468,20 +1747,22 @@ export class RoomActor {
         session = new BotSession({
             bot,
             modelKey: bot.modelKey,
-            allocateTurn: () => this.newTurn(),
+            allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
             journal,
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
+            ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
-            ...(this.hasTools ? { toolsHint: this.toolsHint() } : {}),
+            ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
             ...(systemContext === '' ? {} : { systemContext }),
             ...(context === null ? {} : { takeDelta: () => context.step().user, commitDelta: () => context.commit() }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
             ...(this.output === undefined ? {} : { roomId: this.id, output: this.output }),
-            acceptsImages: this.acceptsImages,
+            hasVision: this.hasVision,
+            ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
         // 房间订阅 session 的输出：编号、落库、广播都在这一侧
         session.subscribe((event) => this.onSessionEvent(bot, event));
@@ -1553,6 +1834,16 @@ export class RoomActor {
                     at: this.deps.now?.() ?? Date.now(),
                 });
                 return;
+            case 'retry':
+                // 「第 2/5 次重试 · 上游限流 · 4s 后」——**只广播、不落库**（与 progress 同纪律：
+                // 过程不上墙）。成功之后什么都不留；失败时结算行 + 错误卡负责说清发生过什么。
+                this.deps.emit({
+                    kind: 'retry',
+                    botId: bot.id,
+                    turnId: event.turnId,
+                    ...event.retry,
+                });
+                return;
             case 'progress':
                 // 即时事实只广播、不落库：刷新后它本来也会被新的 tick 重新刷回来（turn 还在跑），
                 // 而"卡过"这件事的持久说法在 notice 条目里（end-reason.ts 的 progressNotice）。
@@ -1585,6 +1876,7 @@ export class RoomActor {
                     ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(turnCalls === undefined ? {} : { toolCalls: turnCalls }),
+                    ...(result.retries === undefined ? {} : { retries: result.retries }),
                 });
                 // 结算事实**落盘**：`turn.end` 只是广播，刷新后就没了 —— 不存这一行的话
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
@@ -1597,9 +1889,14 @@ export class RoomActor {
                     ...(result.startedAt === undefined ? {} : { startedAt: result.startedAt }),
                     endedAt: result.endedAt ?? Date.now(),
                     ...(result.usage === undefined ? {} : { usage: result.usage }),
+                    // 实际用的模型：**无条件下沉**（不跟在 usage / pricing 后面）——
+                    // 报错与被中断的轮次没有用量，而那些恰好是最该查「它用的什么模型」的
+                    // （2026-12-05 实测：98 次请求一个模型名都没落库，只能去 grep 日志）。
+                    ...(result.modelKey === undefined ? {} : { modelKey: result.modelKey }),
                     ...(result.cost === undefined ? {} : { cost: result.cost }),
                     ...(result.pricing === undefined ? {} : { pricing: result.pricing }),
                     ...(result.endReason.toolCalls === undefined ? {} : { toolCalls: result.endReason.toolCalls }),
+                    ...(result.retries === undefined ? {} : { retries: result.retries }),
                     reason: result.endReason,
                 });
                 // 快照落了才算收尾：销掉「开了没收尾」的标记再发结论
@@ -1698,7 +1995,7 @@ export class RoomActor {
     notifyJobDone(owner: JobOwner, event: JobDoneEvent): boolean {
         const bot = this.members().find((candidate) => candidate.id === owner.botId);
         if (bot === undefined) return false;
-        const turn = this.newTurn();
+        const turn = this.newTurn(bot.id);
         const now = this.deps.now?.() ?? Date.now();
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,

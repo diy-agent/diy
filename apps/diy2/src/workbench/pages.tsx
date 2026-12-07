@@ -29,6 +29,7 @@ import {
     UnitNeedDetail,
     useAddress,
     useSelectedRoom,
+    ChaosPanel,
     type Room,
 } from '@diy-agent/entity-chat';
 
@@ -37,10 +38,16 @@ import { ConversationAreaBar } from './ConversationAreaBar';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
 import { BotProfilesView } from './BotProfilesView';
-import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf } from './settings';
+import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
+import { FlowPage } from './FlowPage';
+import { SpecPage } from './SpecPage';
+import { SPEC_PAGE } from './spec';
+import { WORKFLOW_PAGE } from './workflow';
+import { TaskBotsView } from './TaskBots';
+import { TaskWorkflowsView } from './TaskWorkflows';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
 //
@@ -73,7 +80,8 @@ const taskPage = definePage({
     // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
     sides: [
         area('detail', { slot: 'left', title: '任务详情', size: 320, min: 240 }),
-        area('assets', { slot: 'right', title: '资产', size: 320, min: 240, initial: 'collapsed' }),
+        // 右侧 viewset：只放资产（工作流列表 2026-12-06 挪回左栏，见 `task-workflows` 的注释）
+        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -82,9 +90,17 @@ export const projectPage = definePage({
     type: 'project',
     title: '项目',
     center: conversation(),
-    // 项目页没有 assets：项目没有「这一轮聊出来的东西」这层
     sides: [
         area('detail', { slot: 'left', title: '项目信息', size: 320, min: 240 }),
+        /*
+         * 项目页**没有** `assets` 区（2026-12-06）。
+         *
+         * 它原先存在的唯一理由就是装工作流列表（2026-12-05 项目也能起 run，「没有落点」）；
+         * 那个 view 现在住左栏（`task-workflows` 在两个页里都是 `detail`），右侧就空了 ——
+         * 一块**没有任何 view 的区域**会渲染成永远的空白列，还会白占宽度。
+         * 项目页将来真有「产出」类的东西，再把这块加回来（`AREA_SLOTS` 里那颗开关本来
+         * 就允许给「这一页没有」留灰按钮）。
+         */
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -145,6 +161,40 @@ export const usagePage = definePage({
     type: USAGE_PAGE,
     title: '用量花费',
     center: area('usage', { slot: 'center', title: '用量花费', size: 'fr', min: 480 }),
+});
+
+/**
+ * 「工作流」页（2026-12-02）：独立路由 `/workflow/:id`，盒流形态。
+ *
+ * 用户定的方向：不塞进任务房 —— 工作流有自己的页面（可寻址、可刷新、可开第二个），
+ * 任务房只留入口。单区域页：主内容就是盒流 + 单元列表 + 执行记录。
+ */
+export const workflowPage = definePage({
+    type: WORKFLOW_PAGE,
+    title: '工作流',
+    // 区域标题栏右端放运行控制（状态 / 暂停 / 继续 / 停止 / 配置）—— 2026-12-03 用户：
+    // 「这些都挪到 view 标题栏里，现在太占地方了」。图与对话是两个 view（见 wbViews），
+    // 共享这条栏：运行控制是 run 级的，在哪一屏都该点得到。
+    // 新版工作流页自带阶段条与动作（FlowPage），区域标题栏不再挂运行控制
+    center: area('workflow', { slot: 'center', title: '工作流', size: 'fr', min: 640 }),
+});
+
+/**
+ * 房间类型 → 页模板。**唯一一处**这个判断，别在别处再抄一份。
+ *
+ * `Room.type` 是开放字符串（见 agent/protocol 的 Room），所以必须有兜底：只认
+ * `task` / `project`，其余一律 generic。
+ */
+/**
+ * 「工作流定义」页（2026-12-06，u154/u155）：独立路由 `/spec[/<id>]`。
+ *
+ * 为什么单独一页而不是塞进工作流 run 页：spec 是**定义**、run 是**实例**；
+ * 看定义不该先进某条 run 再找入口。可寻址、可刷新回来、可开第二个（对照两份 spec）。
+ */
+export const specPage = definePage({
+    type: SPEC_PAGE,
+    title: '工作流定义',
+    center: area('spec', { slot: 'center', title: '工作流定义', size: 'fr', min: 640 }),
 });
 
 /**
@@ -213,18 +263,22 @@ function SettingsBody() {
     return (
         <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
             <div className="flex items-center gap-1 border-b border-border px-3 py-1.5 text-xs">
-                {Object.values(SETTINGS_SECTIONS).map((item) => (
-                    <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => navigate(addressOf(SETTINGS_PAGE, item.id))}
-                        className={`rounded-md px-2 py-1 ${
-                            section === item.id ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
-                        }`}
-                    >
-                        {item.label}
-                    </button>
-                ))}
+                {/* 只列这一构建里真有内容的段（生产包没有 `dev`，见 visibleSettingsSections） */}
+                {visibleSettingsSections().map((id) => {
+                    const item = SETTINGS_SECTIONS[id];
+                    return (
+                        <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => navigate(addressOf(SETTINGS_PAGE, item.id))}
+                            className={`rounded-md px-2 py-1 ${
+                                section === item.id ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'
+                            }`}
+                        >
+                            {item.label}
+                        </button>
+                    );
+                })}
             </div>
             <div className="min-h-0 flex-1">
                 {section === 'bots' ? (
@@ -232,6 +286,10 @@ function SettingsBody() {
                     // 时组件类型不变、state 会留下 —— 不加 key 就会「进了 project 还选着 task 的机器人」。
                     // 同一地址（用户自己在左栏点选）不重挂载，选中不被地址抢回去。
                     <BotProfilesView key={address.id} initialType={botTypeOf(address.id)} />
+                ) : section === 'dev' ? (
+                    // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
+                    // 只在 dev 构建可达（tab 栏由 visibleSettingsSections 过滤；生产实例连 RPC 都没绑）
+                    <ChaosPanel />
                 ) : (
                     <ModelConfigView />
                 )}
@@ -508,6 +566,41 @@ export const wbViews = [
         },
         render: () => <DetailArea />,
     }),
+    // 工作流页（2026-12-04 第三轮简化）：单单元 + 阶段序列，一屏搞定 ——
+    // 阶段条 + 需求文档/验收清单 + 对话（FlowPage）。旧的图/对话两个 view 随旧模型一起下线。
+    defineView({
+        id: 'flow',
+        title: '流程',
+        placement: { workflow: { area: 'workflow' } },
+        render: () => <FlowPage />,
+    }),
+    // 任务左栏的「工作流」：这个任务跑过的 run 卡片（点一张 → 宿主的子 URL + 中间对话 tab）
+    // 任务左栏的「Bot」：这个任务相关的 bot（助手 + 工作流步骤 bot）与它们的模型
+    // （2026-12-04 用户：bot 列表是新东西，列到左栏；组件复用会话面的头像与模型 chip）
+    defineView({
+        id: 'task-bots',
+        title: 'Bot',
+        placement: { task: { area: 'detail' } },
+        render: () => <TaskBotsView />,
+    }),
+    // 工作流列表：任务与项目**共用同一个组件** —— 两边回答的是同一个问题
+    //（「这个容器跑过哪些 run、各自到哪了」），差别只在传下去的容器 id。
+    //
+    // 位置（2026-12-06 用户第五条）：**左栏**（与「目标 / 详情 / Bot」同居）。
+    // 12-05 曾把它挪到右侧（理由「左栏答容器是什么、右侧答它跑出过什么」），12-06 改回左栏。
+    //
+    // 2026-12-07 用户又裁了落点：点 run 进**独立的 `/workflow/<runId>` 页**，不包含在任务页里。
+    // 列表仍留在左栏 —— 它只是索引，不是对话；任务页不再开工作流 tab。
+    // 项目页以前完全没有这个入口，项目发起的 run 除了一条地址就再也找不回来（用户：「没有落点」）。
+    defineView({
+        id: 'task-workflows',
+        title: '工作流',
+        placement: {
+            task: { area: 'detail' },
+            project: { area: 'detail' },
+        },
+        render: () => <TaskWorkflowsView />,
+    }),
     defineView({
         id: 'chat',
         title: '对话',
@@ -567,6 +660,13 @@ export const wbViews = [
         title: '用量花费',
         placement: { [USAGE_PAGE]: { area: 'usage' } },
         render: () => <UsageView />,
+    }),
+    // 工作流定义（2026-12-06 u155）：列出所有 spec，可视化 + 源码两种形式看同一份定义
+    defineView({
+        id: 'spec',
+        title: '工作流定义',
+        placement: { [SPEC_PAGE]: { area: 'spec' } },
+        render: () => <SpecPage />,
     }),
     defineView({
         id: 'guide',
