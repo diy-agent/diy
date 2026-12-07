@@ -18,6 +18,7 @@ import type { ModelMessage } from 'ai';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import type { TranscriptEntry } from './compaction';
+import { renderParts } from './user-envelope';
 
 /** 读一个附件的字节（由宿主注入；read_image / UI 用，不再用于主请求组装） */
 export type AttachmentReader = (ref: AttachmentRef) => Promise<Uint8Array>;
@@ -60,6 +61,9 @@ function textOf(content: ModelMessage['content']): string {
  *
  * 无附件（99% 的消息）原样返回，一个字符串都不建 —— 常规路径不为附件付代价。
  * tool 消息原样返回：旧图片由 `media-scrub` 换成说明，不再重建。
+ *
+ * ⚠️ 有附件且条目带信封（`entry.envelope`）时，说明必须**并进 chat 项的正文**：
+ * 接在整份 YAML 后面会让它不再是合法 YAML（信封移植后这条是硬约束，a1 直接破）。
  */
 export async function messageWithAttachments(
     entry: TranscriptEntry,
@@ -69,11 +73,14 @@ export async function messageWithAttachments(
     const refs = entry.attachments ?? [];
     if (refs.length === 0) return entry.message;
 
+    const notes = refs.map((ref) => noteOf(ref, options)).join('\n\n');
+    if (entry.envelope !== undefined) {
+        return { role: 'user', content: renderParts(entry.envelope, notes) };
+    }
     const base = textOf(entry.message.content);
-    const notes = refs.map((ref) => noteOf(ref, options));
     return {
         role: 'user',
-        content: [base, ...notes].filter((text) => text.trim() !== '').join('\n\n'),
+        content: [base, notes].filter((text) => text.trim() !== '').join('\n\n'),
     };
 }
 

@@ -80,7 +80,10 @@ describe('RoomActor', () => {
         // B 的上下文里有 A 的结论，而且是 user 角色（不是 assistant）
         const context = h.room.contextOf(BOT_B.id) ?? [];
         const text = JSON.stringify(context);
-        expect(text).toContain('[diy 的结论] diy 的结论');
+        // 结论以 chat 信封进别人的上下文：发言人写在 from（a3），不是正文前缀
+        expect(text).toContain('from: agent:diy');
+        expect(text).toContain('diy 的结论');
+        expect(text).not.toContain('[diy 的结论]');
         expect(context.every((message) => message.role !== 'assistant')).toBe(true);
     });
 
@@ -542,7 +545,7 @@ describe('RoomActor', () => {
         await sleep(0);
 
         // B 在第一次 say 时就建了 session 并 ingest 过，这里验证结论确实进去了
-        expect(JSON.stringify(h.room.contextOf(BOT_B.id) ?? [])).toContain('[diy 的结论]');
+        expect(JSON.stringify(h.room.contextOf(BOT_B.id) ?? [])).toContain('from: agent:diy');
     });
 
     describe('压缩受理（点「压缩」只发消息）', () => {

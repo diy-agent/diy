@@ -12,8 +12,9 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 RoomActor。
 
-import type { CompactEstimate, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
+import type { CompactEstimate, EventOrigin, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
+import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
 import { runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
@@ -65,6 +66,7 @@ import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
 import { toMessage, type RoomEntry } from './room-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
+import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import type { SessionJournal } from './session-journal';
 import type {
     AgentEvent,
@@ -318,7 +320,21 @@ export interface SessionDeps {
 
 interface QueueItem {
     messageId: string;
+    /** 正文（裸文本；由 `prompt` 包成信封里 chat 项的 text） */
     text: string;
+    /**
+     * 这条消息 → 模型看到的**那份 user 信封**（已定稿的字节）。
+     *
+     * 为什么在入队时就定稿、而不是组装 prompt 时现拼：`post()` 的调用方（房间）
+     * 知道「这句话是谁说的」（author / origin / notify），而队列只会在轮首被消费 ——
+     * 到那时再回头查 author，查到的可能是**改过名的**成员（信封是事实，不该被事后改写）。
+     */
+    prompt?: string;
+    /**
+     * 同一份信封的**结构化形态**（附件说明要追加到正文里时用它重建）。
+     * 与 `prompt` 二选一：只给 `notify` 时 `prompt` 就够了。
+     */
+    parts?: EnvelopeParts;
     /** 本条消息带的附件（已落 blobs 的 ref）；本轮组装 prompt 时展开成 image part */
     attachments?: readonly AttachmentRef[];
     /** 谁发的：`human` 能并进当前轮就并，`system` 永远等下一轮 */
@@ -581,6 +597,9 @@ export class BotSession {
     private currentSummary(): string | undefined {
         const head = this.transcript[0];
         if (head?.origin !== 'note') return undefined;
+        // 新条目从结构里取（说明条本身是信封，剥不了 YAML 前缀）；
+        // 老快照只有正文 —— 退回旧的前缀剪法，兼容已落盘的会话。
+        if (head.summary !== undefined) return head.summary.trim() === '' ? undefined : head.summary;
         const content = head.message.content;
         const text = typeof content === 'string' ? content : '';
         const body = text.replace(COLLAPSED_PREFIX, '').trim();
@@ -720,6 +739,20 @@ export class BotSession {
     post(input: {
         messageId: string;
         text: string;
+        /**
+         * 这句话**是谁说的** → 信封的 `chat[].from`（`human:<名>` / `agent:<名>`）。
+         *
+         * 不给（或给了非 human/bot/system）就按 `kind` 兜底：`system` = `agent:system`、
+         * 其余当人。兜底只在测试 / 无房间身份的一性次调用上发生 —— 生产路径由房间给。
+         */
+        author?: Author;
+        /**
+         * 这条投递其实是一件**机器事件**（job-done / compact / 账本变更）：
+         * 给它就只产 `notify:` 段，**不进 chat**（见 user-envelope.ts 头注）。
+         */
+        notify?: NotifyItem;
+        /** 这条从别的房间转过来的：chat 项带 `room`，模型才知道属于哪边 */
+        origin?: EventOrigin | undefined;
         kind?: MessageKind;
         turn?: Turn;
         entry?: RoomEntry;
@@ -735,6 +768,20 @@ export class BotSession {
         const kind = input.kind ?? 'human';
         const alreadyInContext = input.alreadyInContext ?? this.hasInContext(input.entry?.seq);
         const { promise, resolve } = withResolve();
+        // 信封在这里定稿：`text` 是人的原话（UI 也看这个），模型看到的是包好壳的那份
+        const author: Author = input.author ?? {
+            id: kind === 'system' ? 'agent:system' : 'human',
+            name: kind === 'system' ? 'system' : 'human',
+            color: '',
+            role: kind === 'system' ? 'system' : 'human',
+        };
+        const parts = envelopeOf({
+            text: input.text,
+            author,
+            notify: input.notify,
+            origin: input.origin,
+        });
+        const prompt = renderParts(parts);
         // 附件从条目自己取：`say` 与「崩溃恢复重投」两条路都不用改调用点
         const attachments =
             input.entry?.kind === 'say' && input.entry.attachments !== undefined && input.entry.attachments.length > 0
@@ -759,6 +806,8 @@ export class BotSession {
                 this.queue.push({
                     messageId: input.messageId,
                     text: input.text,
+                    prompt,
+                    parts,
                     kind,
                     turn: input.turn,
                     entry: input.entry,
@@ -772,7 +821,8 @@ export class BotSession {
                 void this.pump();
             };
             void this.steering
-                .steer(input.text, { id: input.messageId })
+                // 插进本轮的是**信封**（与队列那条同字节）：模型在同一个地方读到同一种形状
+                .steer(prompt, { id: input.messageId })
                 .then((outcome) => {
                     if (outcome.type === 'delivered') {
                         // 注意**不推水位**：它插进的是 SDK 在跑的那轮上下文，没进 transcript、
@@ -791,6 +841,8 @@ export class BotSession {
         this.queue.push({
             messageId: input.messageId,
             text: input.text,
+            prompt,
+            parts,
             ...(attachments === undefined ? {} : { attachments }),
             kind,
             turn: input.turn,
@@ -1062,12 +1114,16 @@ export class BotSession {
             watch.settle('compact');
         }
 
-        // 本轮要处理的用户消息直接作为 prompt 的一部分（不出现在别处，避免重复记账）
+        // 本轮要处理的用户消息直接作为 prompt 的一部分（不出现在别处，避免重复记账）。
+        //
+        // `content` 用**入队时定稿的信封**（`item.prompt`）：块里存的就是模型真正看到的那份字节。
+        // 没给（老队列 / 兜底路径）才退回裸文本 —— 那也就等于「这条没有发言人信息」。
         const userEntries: TranscriptEntry[] = items
             .filter((item) => item.alreadyInContext !== true)
             .map((item) => ({
-                message: { role: 'user', content: item.text },
+                message: { role: 'user', content: item.prompt ?? item.text },
                 origin: 'public',
+                ...(item.parts === undefined ? {} : { envelope: item.parts }),
                 ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
                 ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
                 ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
@@ -1675,19 +1731,33 @@ export class BotSession {
         return ['[已折叠的附件（仍可继续读取）]', ...lines].join('\n\n');
     }
 
-    /** 压缩说明只保留一条，且始终在最前面；后续摘要由策略基于旧说明重新生成 */
+    /**
+     * 压缩说明只保留一条，且始终在最前面；后续摘要由策略基于旧说明重新生成。
+     *
+     * 说明条**也是信封**（a1：模型收到的每条 user 消息都是合法 YAML）：
+     * 它是一起机器事件（`notify.kind = 'compact'`），所以走 `notify:` 而不是 `chat:` ——
+     * 这些自动生成的元数据不能伪装成“用户说的话”（##310 那条硬规则）。
+     */
     private applyCollapsedNote(summary?: string): void {
         if (this.collapsed === 0 && summary === undefined) return;
         let previousSummary = '';
         if (this.transcript[0]?.origin === 'note') {
-            const content = this.transcript.shift()!.message.content;
-            const text = typeof content === 'string' ? content : '';
-            previousSummary = text.replace(COLLAPSED_PREFIX, '').trim();
+            previousSummary = this.currentSummary() ?? '';
+            this.transcript.shift();
         }
-        const content = [...(this.collapsed > 0 ? [collapsedLabel(this.collapsed)] : []), summary ?? previousSummary]
+        const body = summary ?? previousSummary;
+        const text = [this.collapsed > 0 ? collapsedLabel(this.collapsed) : '', body]
             .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
             .join('\n\n');
-        this.transcript.unshift({ message: { role: 'user', content }, origin: 'note' });
+        this.transcript.unshift({
+            message: {
+                role: 'user',
+                content: userEnvelope({ notify: [{ kind: 'compact', summary: text }] }),
+            },
+            origin: 'note',
+            // **总是**写（空串也算“这条说明里没有摘要”）：缺键表示老快照，那才走正文剪裁。
+            summary: body,
+        });
     }
 
     private drainPending(): void {

@@ -46,6 +46,8 @@ export interface Harness {
     spec: Room;
     events: RoomEvent[];
     runs: string[];
+    /** 每次 run 收到的上下文（与 `runs` 同序） */
+    seen: RunOptions['messages'][];
     /** 每个 session 跑一轮时实际拿到的 modelKey（验证"换模型生效"） */
     models: string[];
     items(): Item[];
@@ -114,10 +116,13 @@ export function makeRoom(
     const listeners = new Set<(event: RoomEvent) => void>();
     const runs: string[] = [];
     const models: string[] = [];
+    /** 每次 run 拿到的上下文（信封判据就取在它上面，见 room-envelope.test.ts） */
+    const seen: RunOptions['messages'][] = [];
 
     const scripted = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
         runs.push(input.bot.name);
         models.push(input.modelKey);
+        seen.push(input.messages);
         const turnId = input.turnId ?? 'turn';
         yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
         await sleep(5);
@@ -168,6 +173,7 @@ export function makeRoom(
         spec,
         events,
         runs,
+        seen,
         models,
         // 模拟进程重启：同一个 store 重新装配一个 RoomActor（房间元数据也从库里读）
         rebuild: () =>

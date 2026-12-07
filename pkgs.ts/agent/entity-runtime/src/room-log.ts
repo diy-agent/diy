@@ -11,9 +11,11 @@
 import type { ModelMessage } from 'ai';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
+import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import type { WorkflowEventMeta } from '@diy-agent/protocol';
 
+import { promptOf } from './user-envelope';
 import type { Author } from './types';
 
 interface EntryBase {
@@ -48,6 +50,13 @@ export type RoomEntry =
            * 而它读不到发送者的 blobs —— 所以 ref 必须跟着条目走，不能只活在发送者的 session 里。
            */
           attachments?: readonly AttachmentRef[];
+          /**
+           * 这条“发言”其实是一件**机器事件**（账本变更 / 写日志 / 压缩完成…）。
+           *
+           * 给了它就**不进 chat 段**，而是落进 `notify:`（与 diy-app 同一口径：
+           * 机器事件不能伪装成人话，否则模型会把“账本新增了一条需求”当成谁在跟它说话）。
+           */
+          notify?: NotifyItem;
       })
     | (EntryBase & { kind: 'conclusion'; botId: string; name: string; color?: string; text: string })
     | (EntryBase & { kind: 'notice'; text: string });
@@ -59,6 +68,7 @@ export type RoomEntryInput =
           text: string;
           messageId?: string;
           attachments?: readonly AttachmentRef[];
+          notify?: NotifyItem;
           turn?: number;
           turnId?: string;
       }
@@ -98,19 +108,27 @@ export class RoomLog {
  * 公共条目 → 某个 bot 视角的一条消息。
  *
  *   · 自己的结论返回 null：它已经作为 assistant 产出在自己的 session 里，再塞一次就重复了；
- *   · 别人的结论按 user 角色 + 发言人标签：模型不能以为自己说过；
- *   · 通知不进 session（它是 UI 事件，进上下文只是噪音）。
+ *   · 别人的结论 / 任何人说的话 → `chat: [{ from, text }]` 信封（**谁是发言人写在 from 里**，
+ *     而不是糊在正文前面 —— `[cops 的结论] …` 那种前缀模型会当成用户原话复述）；
+ *   · 机器事件（`notify`）→ `notify:` 段，一律不进 chat；
+ *   · notice 不进 session（它是 UI 事件，进上下文只是噪音）。
  */
 export function toMessage(entry: RoomEntry, selfId: string): ModelMessage | null {
     switch (entry.kind) {
         case 'say':
-            return {
-                role: 'user',
-                content: entry.author.role === 'human' ? entry.text : `[${entry.author.name}] ${entry.text}`,
-            };
+            // 机器事件：结构化给它，不进 chat（见 `RoomEntry.notify`）
+            if (entry.notify !== undefined) return { role: 'user', content: promptOf({ notify: entry.notify, text: '', author: entry.author }) };
+            return { role: 'user', content: promptOf({ text: entry.text, author: entry.author }) };
         case 'conclusion':
             if (entry.botId === selfId) return null;
-            return { role: 'user', content: `[${entry.name} 的结论] ${entry.text}` };
+            // 结论是那个 bot 说的话，不是“系统通知”：from 写它，正文只留它说的内容
+            return {
+                role: 'user',
+                content: promptOf({
+                    text: entry.text,
+                    author: { id: entry.botId, name: entry.name, color: entry.color ?? '', role: 'bot' },
+                }),
+            };
         case 'notice':
             return null;
     }

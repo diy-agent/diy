@@ -1,0 +1,329 @@
+// tests/user-envelope.test.ts —— 结构化信封移植（a1 / a3 / a4 / a2）。
+//
+// 判据一律取在**模型真正收到的 prompt** 上（`MockLanguageModelV3` 的 `doStreamCalls[i].prompt`），
+// 不是内部函数 —— 与 diy-app 那边同一把尺（`apps/diy-app/tests/core/envelope-v2.test.ts`
+// 是它们的字节级 golden，本文件是 diy2 侧的等价断言）。
+//
+// 锁四件事：
+//   a1 · 每条 user 消息都是**合法 YAML**，键序固定 vars → notify → chat
+//   a3 · chat 项带 `from`（human:<名> / agent:<名>），跨房间带 `room`
+//   a4 · 机器事件（job-done / compact / 账本）走 notify，**不进 chat**
+//   a2 · 变量增量真的到得了请求体（有变化才注入、没变化不注入空段）
+
+import { userEnvelope } from '@diy-agent/context/envelope';
+import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import { MockLanguageModelV3 } from 'ai/test';
+import { load } from 'js-yaml';
+import { describe, expect, it } from 'vitest';
+
+import { runAgent } from '../src/agent';
+import { chatItemOf, memberIdOf, promptOf } from '../src/user-envelope';
+import type { Bot } from '../src/types';
+
+const usage: LanguageModelV3Usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 5, text: 5, reasoning: 0 },
+};
+
+const HUMAN = { id: 'human:我', name: '我', color: '#999', role: 'human' as const };
+const BOT_A = { id: 'bot:a', name: 'diy', color: '#111', role: 'bot' as const };
+
+function textReply(text: string): LanguageModelV3StreamResult {
+    return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            start(controller) {
+                controller.enqueue({ type: 'stream-start', warnings: [] });
+                controller.enqueue({ type: 'text-start', id: 't' });
+                controller.enqueue({ type: 'text-delta', id: 't', delta: text });
+                controller.enqueue({ type: 'text-end', id: 't' });
+                controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage });
+                controller.close();
+            },
+        }),
+    };
+}
+
+const bot: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'stub/m' };
+
+/**
+ * 一条 prompt 消息的**文本**。
+ *
+ * ai-sdk 把 `content: string` 归一成 `[{type:'text',text}]` parts —— 所以断言口径取
+ * part 里的文本，不是 `content` 本身（`reasoning` / 文件 part 不参与）。
+ */
+function textOfMessage(message: unknown): string {
+    const content = (message as { content?: unknown }).content;
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return '';
+    return content
+        .map((part) => (part as { type?: string; text?: string }) as { type?: string; text?: string })
+        .filter((part) => part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text as string)
+        .join('');
+}
+
+/** 该 prompt 里所有 **user** 消息的文本（按顺序） */
+function userTexts(prompt: readonly unknown[]): string[] {
+    return prompt
+        .filter((message) => (message as { role?: string }).role === 'user')
+        .map((message) => textOfMessage(message));
+}
+
+/** 跑一轮，返回模型实际收到的 prompt（system + 其余消息） */
+async function promptOfRun(messages: Parameters<typeof runAgent>[0]['messages']): Promise<unknown[]> {
+    const model = new MockLanguageModelV3({
+        provider: 'stub',
+        modelId: 'm',
+        doStream: () => Promise.resolve(textReply('ok')),
+    });
+    for await (const _event of runAgent({
+        bot,
+        modelKey: 'stub/m',
+        model,
+        messages,
+        signal: new AbortController().signal,
+    })) {
+        /* 吃完 */
+    }
+    return model.doStreamCalls[0]!.prompt as unknown[];
+}
+
+/**
+ * 把模型看到的一条 user 消息解析成对象。
+ *
+ * **解析成功本身就是 a1 的判据**：不是 YAML 就直接抛（测试变红）。
+ * `load` 用的是 js-yaml（仓内 devDependency，diy-app 的 golden 也用它）。
+ */
+function asEnvelope(content: unknown): Record<string, unknown> {
+    expect(typeof content).toBe('string');
+    const parsed = load(content as string);
+    expect(parsed).toBeTypeOf('object');
+    return parsed as Record<string, unknown>;
+}
+
+/** 顶层键出现顺序（只认文档顶格的键） */
+function topKeyOrder(content: string): string[] {
+    return content
+        .split('\n')
+        .map((line) => /^([A-Za-z][A-Za-z0-9_]*):(?:\s|$)/.exec(line)?.[1])
+        .filter((key): key is string => key !== undefined);
+}
+
+describe('a1：每条 user 消息都是合法 YAML，键序固定', () => {
+    it('chat 段：人说的话能被解析，只有 chat 一个顶层键', async () => {
+        const prompt = await promptOfRun([
+            { role: 'user', content: promptOf({ text: '看下这个', author: HUMAN }) },
+        ]);
+        const [first] = userTexts(prompt);
+        const parsed = asEnvelope(first);
+        expect(Object.keys(parsed)).toEqual(['chat']);
+        expect(topKeyOrder(first!)).toEqual(['chat']);
+    });
+
+    it('多行正文 / 特殊字符（冒号、引号、中文）也解析得回来，内容逐字一致', async () => {
+        const text = '第一行：有冒号\n第二行 "带引号" 和 #井号\n\t缩进行\n';
+        const out = promptOf({ text, author: HUMAN });
+        const parsed = asEnvelope(out) as { chat: Array<{ from: string; text: string }> };
+        expect(parsed.chat[0]!.text).toBe(text);
+        expect(parsed.chat[0]!.from).toBe('human:我');
+    });
+
+    it('vars 与 chat 同时存在时，键序是 vars → notify → chat', async () => {
+        // 变量增量（vars）由 ContextSession 单独产；这里直接钉它们的拼装顺序口径
+        const out = userEnvelope({
+            vars: { 'task.body': '新版正文' },
+            notify: [{ kind: 'job-done', run: 'r-1', state: 'exited' }],
+            chat: [{ from: 'human:我', text: '说一句' }],
+        });
+        expect(topKeyOrder(out)).toEqual(['vars', 'notify', 'chat']);
+        const parsed = asEnvelope(out);
+        expect(Object.keys(parsed)).toEqual(['vars', 'notify', 'chat']);
+    });
+
+    it('只有 notify 时不出 chat 段（不是空数组）', async () => {
+        const out = promptOf({ text: '', author: HUMAN, notify: { kind: 'event', text: '账本新增 1 条' } });
+        const parsed = asEnvelope(out);
+        expect(Object.keys(parsed)).toEqual(['notify']);
+        expect(out).not.toContain('chat:');
+    });
+});
+
+describe('a3：chat 每条带 from，跨房间带 room', () => {
+    it('人的 id / bot 的 id 分得出（human:<名> / agent:<名>）', () => {
+        expect(memberIdOf(HUMAN)).toBe('human:我');
+        expect(memberIdOf(BOT_A)).toBe('agent:diy');
+        // 系统来源也用 agent 词表（工作流 / 平台指令不是"人"）
+        expect(memberIdOf({ id: 'workflow', name: '工作流', color: '', role: 'system' })).toBe('agent:工作流');
+        // `role` 缺失（老数据 / 调用点漏写）**不能**兜成 human：把某个 bot 的话当成
+        // 用户原话先去执行，比少一次署名危险得多。
+        expect(memberIdOf({ id: 'x', name: '某人', color: '' } as never)).toBe('agent:某人');
+    });
+
+    it('跨房间：chat 项带 room（看得出属于哪个房间）', () => {
+        const item = chatItemOf({
+            author: BOT_A,
+            text: '那边跑完了',
+            origin: { roomId: 'room:other', botId: 'bot:b', name: '别的任务' },
+        });
+        expect(item).toEqual({ from: 'agent:diy', text: '那边跑完了', room: '别的任务' });
+    });
+
+    it('同房间（没有 origin）不写 room 键', () => {
+        expect(chatItemOf({ author: HUMAN, text: '你好' })).toEqual({ from: 'human:我', text: '你好' });
+    });
+
+    it('真实请求里：chat[0].from 就是发言人（不是只有 text）', async () => {
+        const prompt = await promptOfRun([
+            { role: 'user', content: promptOf({ text: '帮我改一下', author: HUMAN }) },
+        ]);
+        const [first] = userTexts(prompt);
+        const parsed = asEnvelope(first) as { chat: Array<{ from: string; text: string }> };
+        expect(parsed.chat).toHaveLength(1);
+        expect(parsed.chat[0]!.from).toBe('human:我');
+        expect(parsed.chat[0]!.text).toBe('帮我改一下');
+    });
+});
+
+describe('a4：机器事件走 notify，不混进 chat', () => {
+    it('job-done：带 run / state / tail，且没有 chat 段', async () => {
+        const notify = {
+            kind: 'job-done',
+            text: '[后台进程结束] r-1 · exited 0',
+            run: 'r-1',
+            state: 'exited',
+            exitCode: 0,
+            signal: null,
+            durationMs: 83_000,
+            command: 'sleep 60',
+            tail: 'done\n第二行',
+            truncatedBytes: 0,
+        };
+        const prompt = await promptOfRun([
+            { role: 'user', content: promptOf({ text: '', author: HUMAN, notify }) },
+        ]);
+        const [first] = userTexts(prompt);
+        const parsed = asEnvelope(first) as {
+            notify: Array<Record<string, unknown>>;
+            chat?: unknown;
+        };
+        expect(parsed.chat).toBeUndefined();
+        expect(parsed.notify).toHaveLength(1);
+        expect(parsed.notify[0]).toMatchObject({ kind: 'job-done', run: 'r-1', state: 'exited', exitCode: 0 });
+        expect(parsed.notify[0]!['tail']).toBe('done\n第二行');
+        // 它没有被渲染成一条「人话」：正文里没有 from，也没有 chat 段
+        expect(first).not.toContain('from:');
+    });
+
+    it('compact：只有 kind + summary（工具输出用 summary 里查）', async () => {
+        const out = promptOf({
+            text: '',
+            author: HUMAN,
+            notify: { kind: 'compact', source: '/l/llm.jsonl', summary: '结论：已经修好 A' },
+        });
+        const parsed = asEnvelope(out) as { notify: Array<Record<string, unknown>> };
+        expect(parsed.notify[0]).toMatchObject({ kind: 'compact', source: '/l/llm.jsonl' });
+    });
+});
+
+describe('a2：变量增量到得了请求体（有变化才注入）', () => {
+    it('takeDelta 的文本原样成为一条独立 user 消息；空串不注入', async () => {
+        const deltas = ['vars:\n  task:\n    body: 新正文', '', 'vars:\n  task:\n    body: 又改了'];
+        let at = 0;
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'm',
+            doStream: () => Promise.resolve(textReply('ok')),
+        });
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/m',
+            model,
+            messages: [{ role: 'user', content: promptOf({ text: '开始', author: HUMAN }) }],
+            signal: new AbortController().signal,
+            takeDelta: () => deltas[Math.min(at++, deltas.length - 1)]!,
+            commitDelta: () => {},
+        })) {
+            /* 吃完 */
+        }
+        const texts = userTexts(model.doStreamCalls[0]!.prompt as unknown[]);
+        // 第 1 条 = 本轮输入（chat 信封），第 2 条 = 变量增量（vars 信封）
+        expect(texts).toHaveLength(2);
+        expect(asEnvelope(texts[1])).toEqual({ vars: { task: { body: '新正文' } } });
+    });
+
+    it('没有变化 ⇒ 不追加消息（不加空段、不砸前缀缓存）', async () => {
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'm',
+            doStream: () => Promise.resolve(textReply('ok')),
+        });
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/m',
+            model,
+            messages: [{ role: 'user', content: promptOf({ text: '开始', author: HUMAN }) }],
+            signal: new AbortController().signal,
+            takeDelta: () => '',
+            commitDelta: () => {},
+        })) {
+            /* 吃完 */
+        }
+        const prompt = model.doStreamCalls[0]!.prompt as Array<{ role: string }>;
+        // 只有 system + 那一条 user
+        expect(prompt).toHaveLength(2);
+    });
+});
+
+describe('a2：改一条能被 provider 投影出来的值，下一个 step 的请求体带得出来', () => {
+    it('任务正文改写 ⇒ user 消息里出现该 path 的新值；没变化则不注入', async () => {
+        const { createRoomContext } = await import('../src/system-context');
+        const { mkdtempSync, writeFileSync } = await import('node:fs');
+        const { tmpdir } = await import('node:os');
+        const { join } = await import('node:path');
+
+        const repo = mkdtempSync(join(tmpdir(), 'env-delta-'));
+        writeFileSync(join(repo, 'AGENTS.md'), '仓库规则');
+        const spec = {
+            id: 'task:t-1',
+            type: 'task',
+            data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+        };
+        const ctx = createRoomContext({ spec, cwd: repo, skillsRoot: join(repo, '__no_skills__') });
+        ctx.open();
+        ctx.step(); // 首步（无变化，基准=system 全量）
+        ctx.commit();
+
+        // 改一条 provider 真的会投影出来的值（任务正文随文件/库里那份变）
+        spec.data['body'] = '第二版正文';
+        const step = ctx.step();
+
+        // 拿它当 takeDelta 喂进真实 run —— 请求体里必须出现该 path 的新值
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'm',
+            doStream: () => Promise.resolve(textReply('ok')),
+        });
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/m',
+            model,
+            messages: [{ role: 'user', content: promptOf({ text: '继续', author: HUMAN }) }],
+            signal: new AbortController().signal,
+            takeDelta: () => step.user,
+            commitDelta: () => {},
+        })) {
+            /* 吃完 */
+        }
+        const texts = userTexts(model.doStreamCalls[0]!.prompt as unknown[]);
+        const delta = texts.find((text) => text.includes('第二版正文'));
+        expect(delta).toBeDefined();
+        const parsed = asEnvelope(delta!) as { vars?: { task?: { body?: string } } };
+        expect(parsed.vars?.task?.body).toBe('第二版正文');
+        // 新值就位，旧值不再以「当前值」的形态出现（同一段里不该同时有两个正文）
+        expect(delta).not.toContain('第一版正文');
+
+        // 再走一步、什么都不改 ⇒ 空串（调用方不注入；a2 的「不该出现时不注入空段」）
+        ctx.commit();
+        expect(ctx.step().user).toBe('');
+    });
+});

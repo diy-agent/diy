@@ -1,0 +1,202 @@
+// tests/room-envelope.test.ts —— 房间这一层投出去的 user 消息是什么（a1 / a3 / a4 的端到端判据）。
+//
+// 与 `user-envelope.test.ts` 的分工：那边钉「信封构造器」本身，这边钉**所有投递路径**——
+// 人说话、别人的结论、账本/日志事件、作业收口、跨房间消息、重启回投 ——
+// 每一条都必须以合法 YAML 进模型，且分得出 who / 什么事件。
+//
+// 断言口径 = `RunOptions.messages`（房间交给 run 的那份上下文），也就是 agent 层
+// 原样送进 streamText 的东西。不碰真模型。
+
+import type { JobDoneEvent } from '@diy-agent/jobs/node';
+import { load } from 'js-yaml';
+import { describe, expect, it } from 'vitest';
+
+import type { RunOptions } from '../src/agent';
+import type { AgentEvent } from '../src/types';
+import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
+
+/** 每次 run 收到的上下文（按轮次追加） */
+function captureRuns(h: Harness): RunOptions['messages'][] {
+    return h.seen;
+}
+
+/** 一条 prompt 消息的文本（ai-sdk 把 string content 归一成 text part） */
+function textOf(message: { content: unknown }): string {
+    if (typeof message.content === 'string') return message.content;
+    if (!Array.isArray(message.content)) return '';
+    return (message.content as Array<{ type?: string; text?: string }>)
+        .filter((part) => part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text as string)
+        .join('');
+}
+
+/** prompt 里所有 user 文本 */
+function userTexts(messages: RunOptions['messages']): string[] {
+    return messages.filter((message) => message.role === 'user').map((message) => textOf(message));
+}
+
+/** 解析成对象 —— 解析失败即 a1 失败（抛错 = 测试红） */
+function asEnvelope(text: string): Record<string, unknown> {
+    const parsed = load(text);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(`不是 YAML 映射（a1 失败）：\n${text}`);
+    }
+    return parsed as Record<string, unknown>;
+}
+
+/** 顶层键顺序 */
+function topKeys(text: string): string[] {
+    return text
+        .split('\n')
+        .map((line) => /^([A-Za-z][A-Za-z0-9_]*):(?:\s|$)/.exec(line)?.[1])
+        .filter((key): key is string => key !== undefined);
+}
+
+describe('a1/a3：房间投出去的每条 user 消息都是合法 YAML 且带 from', () => {
+    it('人说话 + 别人的结论：都能解析，from 分别是 human:我 / agent:<名>', async () => {
+        const h = makeRoom({ reply: () => 'cops 的结论正文' });
+        await h.room.say({ text: '@cops 看下这个设计', author: HUMAN });
+        // B 被叫醒那一轮看到的是「人说的那句话」
+        const bRuns = captureRuns(h).filter((_m, index) => h.runs[index] === BOT_B.name);
+        expect(bRuns.length).toBeGreaterThan(0);
+        const userText = userTexts(bRuns[0]!);
+        expect(userText.length).toBeGreaterThan(0);
+        for (const text of userText) {
+            expect(topKeys(text)).toEqual(['chat']);
+            const parsed = asEnvelope(text) as { chat: Array<{ from: string; text: string }> };
+            expect(parsed.chat.every((item) => typeof item.from === 'string' && item.from !== '')).toBe(true);
+        }
+        const first = asEnvelope(userText[0]!) as { chat: Array<{ from: string; text: string }> };
+        expect(first.chat[0]!.from).toBe('human:我');
+        expect(first.chat[0]!.text).toBe('@cops 看下这个设计');
+    });
+
+    it('A 的结论进 B 的上下文：走 chat 信封，from = agent:diy（不是正文前缀）', async () => {
+        const h = makeRoom({ reply: (bot) => `${bot.name} 的结论` });
+        await h.room.say({ text: '你先说', author: HUMAN });
+        await waitFor(() => !h.room.busy());
+
+        // 再让 B 跑一轮，看它的上下文里 A 的结论长什么样
+        await h.room.say({ text: '@cops 你怎么看', author: HUMAN });
+        const bRuns = captureRuns(h).filter((_m, index) => h.runs[index] === BOT_B.name);
+        const last = userTexts(bRuns.at(-1)!);
+        const conclusion = last.map((text) => asEnvelope(text)).find((parsed) =>
+            JSON.stringify(parsed).includes('diy 的结论'),
+        ) as { chat: Array<{ from: string; text: string }> } | undefined;
+        expect(conclusion).toBeDefined();
+        expect(conclusion!.chat[0]!.from).toBe('agent:diy');
+        expect(conclusion!.chat[0]!.text).toBe('diy 的结论');
+        // 不是旧形态（方括号前缀当正文）
+        expect(JSON.stringify(conclusion)).not.toContain('[diy 的结论]');
+    });
+});
+
+describe('a4：机器事件进 notify，不进 chat', () => {
+    it('账本 / 日志事件（sayEvent）：模型看到 notify 段，没有 chat', async () => {
+        const h = makeRoom();
+        await h.room.sayEvent({ text: '账本新增：把 X 做完', kind: 'units' });
+        // 事件是 quiet 的：不叫醒任何人，但会进上下文（ingest）
+        await waitFor(() => !h.room.busy());
+        const context = h.room.contextOf(BOT_A.id) ?? [];
+        const event = userTexts(context as RunOptions['messages'])
+            .map((text) => ({ text, parsed: asEnvelope(text) }))
+            .find((item) => JSON.stringify(item.parsed).includes('账本新增'));
+        expect(event).toBeDefined();
+        expect(Object.keys(event!.parsed)).toEqual(['notify']);
+        expect(event!.parsed).not.toHaveProperty('chat');
+        expect((event!.parsed as { notify: Array<Record<string, unknown>> }).notify[0]).toMatchObject({
+            kind: 'units',
+            text: '账本新增：把 X 做完',
+        });
+    });
+
+    it('作业收口（job-done）：请求体里是 notify 段，带 run / state / tail，且不是一条「人话」', async () => {
+        const h = makeRoom();
+        const event = {
+            taskUri: `${h.room.id}#${BOT_A.id}`,
+            text: 'sha.sh check 结束（退出码 0）',
+            notify: {
+                kind: 'job-done',
+                text: '[后台进程结束] run-1 · exited 0',
+                run: 'run-1',
+                state: 'exited',
+                exitCode: 0,
+                signal: null,
+                durationMs: 12_000,
+                command: 'sha.sh check',
+                tail: 'all green',
+            },
+            run: { id: 'run-1' },
+        } as unknown as JobDoneEvent;
+
+        expect(h.room.notifyJobDone({ roomId: h.room.id, botId: BOT_A.id }, event)).toBe(true);
+        await waitFor(() => h.runs.length > 0);
+
+        const run = captureRuns(h).at(-1)!;
+        const job = userTexts(run)
+            .map((text) => ({ text, parsed: asEnvelope(text) }))
+            .find((item) => JSON.stringify(item.parsed).includes('job-done')) as
+            | { text: string; parsed: Record<string, unknown> }
+            | undefined;
+        expect(job).toBeDefined();
+        expect(Object.keys(job!.parsed)).toEqual(['notify']);
+        const notify = (job!.parsed as { notify: Array<Record<string, unknown>> }).notify;
+        expect(notify[0]).toMatchObject({ kind: 'job-done', run: 'run-1', state: 'exited', exitCode: 0 });
+        expect(notify[0]!['tail']).toBe('all green');
+        // 没有被渲染成一条「人话」：整份里没有 chat 段，也没有 from
+        expect(job!.text).not.toContain('chat:');
+        expect(job!.text).not.toContain('from:');
+    });
+
+    it('压缩受理指令：notify.kind = compact（不是一条 user 人话）', async () => {
+        const h = makeRoom();
+        await h.room.compact(BOT_A.id, { keepTurns: 5 });
+        await waitFor(() => h.runs.length > 0);
+        const run = captureRuns(h).at(-1)!;
+        const compact = userTexts(run)
+            .map((text) => ({ text, parsed: asEnvelope(text) }))
+            .find((item) => JSON.stringify(item.parsed).includes('compact'));
+        expect(compact).toBeDefined();
+        expect(Object.keys(compact!.parsed)).toEqual(['notify']);
+        expect((compact!.parsed as { notify: Array<Record<string, unknown>> }).notify[0]!['kind']).toBe('compact');
+        expect(compact!.text).not.toContain('chat:');
+    });
+});
+
+describe('a3：跨房间消息看得出属于哪个房间', () => {
+    it('say(origin) → chat 项带 room', async () => {
+        const h = makeRoom();
+        await h.room.say({
+            text: '那边跑完了，你接着看',
+            author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
+            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+        });
+        const run = captureRuns(h).at(-1)!;
+        const item = userTexts(run)
+            .map((text) => asEnvelope(text))
+            .map((parsed) => (parsed as { chat?: Array<Record<string, unknown>> }).chat?.[0])
+            .find((chat) => chat?.['text'] === '那边跑完了，你接着看');
+        expect(item).toMatchObject({ from: `agent:${BOT_B.name}`, room: '别的任务' });
+    });
+});
+
+describe('a1：重启回投（recover）也走信封', () => {
+    it('崩溃后重投的那条同样是合法 chat 信封，且 from 还是原来那个人', async () => {
+        const h = makeRoom({ hang: true });
+        // 发一条、让它在跑（hang 住），然后模拟崩溃：直接丢掉这个 RoomActor，
+        // 用同一个 store 重新装配（投递还停在 pending/working）
+        void h.room.say({ text: '崩溃前的一句话', author: HUMAN });
+        await waitFor(() => h.runs.length > 0);
+        await sleep(5);
+
+        const revived = makeRoom({ store: h.store, spec: h.spec, reply: () => '恢复后回复' });
+        await revived.room.recover();
+        await waitFor(() => revived.runs.length > 0, 3000);
+
+        const run = captureRuns(revived).at(-1)!;
+        const texts = userTexts(run).filter((text) => text.includes('崩溃前的一句话'));
+        expect(texts.length).toBeGreaterThan(0);
+        const parsed = asEnvelope(texts[0]!) as { chat: Array<{ from: string; text: string }> };
+        expect(parsed.chat[0]!.from).toBe('human:我');
+    });
+});

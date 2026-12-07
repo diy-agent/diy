@@ -636,7 +636,13 @@ function flowOf(): ReturnType<typeof createFlowHost> {
         sayHuman: async (roomId, text) => {
             const actor = rooms.get(roomId);
             if (actor === undefined) return;
-            await actor.say({ text, author: { id: 'human:我', name: '我', color: '#f59e0b' } as never, quiet: true });
+            // `role` **必须显式给 human**：信封的 `chat[].from` 就靠它（缺了会被当成 agent，
+            // 于是模型把工作流代发的人类指令看成“另一个 bot 说的”）。原先这里是 `as never` 敷衍掉的。
+            await actor.say({
+                text,
+                author: { id: 'human:我', name: '我', color: '#f59e0b', role: 'human' },
+                quiet: true,
+            });
         },
         updateRoomData: (roomId, data) => {
             const actor = rooms.get(roomId);
