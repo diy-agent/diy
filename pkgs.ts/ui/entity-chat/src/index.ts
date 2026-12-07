@@ -131,6 +131,7 @@ export {
     useAddress,
     useBots,
     useDefaultModelKey,
+    useVisionModelKey,
     useIsCurrentRoom,
     useLastActivityOf,
     useLoaded,

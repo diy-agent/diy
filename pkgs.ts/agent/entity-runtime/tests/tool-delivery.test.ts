@@ -109,17 +109,10 @@ describe('capEveryTool：非文本内容不许被 JSON 化', () => {
         value: [{ type: 'text' as const, text: `看一眼这张图：x.png` }, png],
     };
 
-    it('view_image 的图片块原样过，只有文本块可能被裁', async () => {
+    it('tool 返回 file content ⇒ 直接拒绝（不再交给 ai-sdk 做 JSON stringify）', async () => {
         const home = await homeOf();
-        const capped = capEveryTool({ view_image: fakeTool(() => content) }, createToolOutputCapper({ home }));
-        const out = (await modelOutput(capped, 'view_image', content, 'call_img')) as {
-            type: string;
-            value: { type: string; text?: string; data?: unknown }[];
-        };
-
-        expect(out.type).toBe('content');
-        expect(out.value[1]).toEqual(png); // 图片逐字段不变
-        expect(out.value[0]?.['text']).toBe('看一眼这张图：x.png');
+        const capped = capEveryTool({ read_image: fakeTool(() => content) }, createToolOutputCapper({ home }));
+        await expect(modelOutput(capped, 'read_image', content, 'call_img')).rejects.toThrow(/file content/);
     });
 
     it('多个文本块各自落盘，resume 不互相覆盖', async () => {
@@ -203,7 +196,7 @@ describe('read 的输出不会被投递层裁第二遍', () => {
 });
 
 describe('buildRoomTools：装配即接线', () => {
-    it('装配出来的每个工具都带 toModelOutput（read / write / edit / view_image 一个不漏）', async () => {
+    it('装配出来的每个工具都带 toModelOutput（read / write / edit / read_image 一个不漏）', async () => {
         const cwd = await homeOf();
         const tools = buildRoomTools({ cwd, toModelOutput: async (text) => text });
         expect(Object.keys(tools).length).toBeGreaterThanOrEqual(4);
@@ -221,7 +214,7 @@ describe('buildRoomTools：装配即接线', () => {
 
 // ── 工具挂在 output 上的**额外字段**不许被投递层剥掉 ──────────────────────
 //
-// 2026-12-06 实证（fl-01a24bb7 超窗 400）：`view_image` 把图片 ref 挂在
+// 2026-12-06 实证（fl-01a24bb7 超窗 400）：`read_image` 把图片 ref 挂在
 // `output.attachments` 上，而这里是 `return { type, value }` 重建对象 ⇒ 第二轮起
 // `session-images` 找不到 ref ⇒ 图既发不出去、估算与压缩也看不见它（示例：看着 27 万、
 // 真发 134 万 ⇒ 400）。所以「原样带走整条，只换 value」。
@@ -238,17 +231,14 @@ describe('capModelOut 不重建输出对象（额外字段要留着）', () => {
         expect(out['value']).toBe('short');
     });
 
-    it('content 型（view_image）：attachments 与媒体块都留着', async () => {
-        const ref = { id: 'y', kind: 'image', mime: 'image/png', bytes: 1000, displayName: 'b.png' };
+    it('content 型里带 file ⇒ 拒绝，不重建', async () => {
         const file = { type: 'file', mediaType: 'image/png', data: { type: 'data', data: new Uint8Array(8) } };
         const capped = capEveryTool({ v: fakeTool(() => 'x') }, async (t) => t);
-        const out = (await modelOutput(capped, 'v', {
-            type: 'content',
-            value: [{ type: 'text', text: '看一眼' }, file],
-            attachments: [ref],
-        })) as Record<string, unknown>;
-        expect(out['attachments']).toEqual([ref]);
-        const parts = out['value'] as Array<Record<string, unknown>>;
-        expect(parts[1]!['type']).toBe('file');
+        await expect(
+            modelOutput(capped, 'v', {
+                type: 'content',
+                value: [{ type: 'text', text: '看一眼' }, file],
+            }),
+        ).rejects.toThrow(/file content/);
     });
 });

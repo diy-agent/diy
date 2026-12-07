@@ -16,7 +16,6 @@ import { generateText, tool, type ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import {
-    estimateImageTokensOf,
     estimateTokensOf,
     parseSummary,
     renderSummaryFallback,
@@ -237,49 +236,16 @@ export function estimateChars(entries: readonly TranscriptEntry[]): number {
 }
 
 /**
- * 当前上下文的 token 估算（与判据同一口径：CJK 感知的粗估）。
+ * 当前**主请求**的 token 估算（与判据同一口径：CJK 感知的粗估）。
  *
- * **图片字节也要算**（2026-12-06 修的超窗根因）：transcript 里图早被 `media-scrub` 换成一行
- * 说明，字节只以 `entry.attachments` / `output.attachments` 的 `bytes` 形式存在。不算它，
- * 压缩判据就会在「真请求 134 万 token」时报「才 27 万，没到线」—— 那一整轮必然 400。
+ * 2026-12-07 起图片不再进入主请求：用户附件只留描述 + path，模型要看图走 read_image 的
+ * 独立、无历史 vision 子请求。因此这里**不再按 bytes 估算图片**；图片 token 只发生在
+ * read_image 那一次调用里，不计入主上下文水位。
  */
 export function estimateTokens(entries: readonly TranscriptEntry[]): number {
     let total = 0;
-    for (const entry of entries) total += estimateTokensOf(JSON.stringify(entry.message.content ?? '')) + imageTokensOfEntry(entry);
+    for (const entry of entries) total += estimateTokensOf(JSON.stringify(entry.message.content ?? ''));
     return total;
-}
-
-/**
- * 一条条目里图片占多少 token。
- *
- * 两个来源都要看（`view_image` 写的 ref 在 **part 自己的 output.attachments** 上，
- * 人贴的图在 `entry.attachments` 上）：漏掉哪一边，那边就是估算里的一个黑洞。
- */
-export function imageTokensOfEntry(entry: TranscriptEntry): number {
-    let bytes = 0;
-    for (const ref of entry.attachments ?? []) bytes += ref.bytes;
-    for (const ref of attachmentsOfMessage(entry.message)) bytes += ref.bytes;
-    return estimateImageTokensOf(bytes);
-}
-
-/**
- * 从 message 里扒出 `output.attachments`（形状见 `session-images.attachmentsOf`，
- * 但那边是不导出的内部函数；这里只认 `bytes`，不认整个 AttachmentRef 结构）。
- */
-function attachmentsOfMessage(message: ModelMessage): readonly { bytes: number }[] {
-    if (message.role !== 'tool' || !Array.isArray(message.content)) return [];
-    const out: { bytes: number }[] = [];
-    for (const part of message.content) {
-        if (part.type !== 'tool-result') continue;
-        const raw = (part.output as { attachments?: unknown } | undefined)?.attachments;
-        if (!Array.isArray(raw)) continue;
-        for (const item of raw) {
-            if (item !== null && typeof item === 'object' && typeof (item as { bytes?: unknown }).bytes === 'number') {
-                out.push(item as { bytes: number });
-            }
-        }
-    }
-    return out;
 }
 
 /**
@@ -308,10 +274,9 @@ export const simpleCompactor: Compactor = {
         }
         // ② 压到哪：判据全在 `selectCompactableRange`（保留量 / 吸附 user + 轮首 / 空转判据）。
         //    手工 force 时把「留最近几轮」换成 token 覆盖同一个判据 —— 切点仍由它吸，不另算。
-        // 每条的成本**交进判据**（`costOf`），不让它自己按 JSON 字符估 —— 那样图片字节的
-        // 估算（`imageTokensOfEntry`）就白算了，切点会落在一个「看着才 27 万」的位置上。
+        // 每条的成本交进判据；主请求里只有文本，图片已移到 read_image 的独立请求。
         const costOf = (entry: TranscriptEntry): number =>
-            estimateTokensOf(JSON.stringify(entry.message.content ?? '')) + imageTokensOfEntry(entry);
+            estimateTokensOf(JSON.stringify(entry.message.content ?? ''));
         const messages: CompactableMessage[] = entries.map((entry) => ({
             role: entry.message.role,
             content: entry.message.content,

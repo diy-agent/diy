@@ -135,7 +135,9 @@ export {
 } from './session';
 export {
     DEFAULT_MAX_OUTPUT_TOKENS,
+    acceptsImagesOf,
     defaultModelKeyOf,
+    effectiveVisionModelKeyOf,
     maxOutputTokensOf,
     modelConfigPath,
     modelHome,

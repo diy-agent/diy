@@ -454,7 +454,7 @@ export type Item =
                */
               error?: { message: string };
               /**
-               * 工具产出的附件（如 `view_image` 看过的图）—— 只存 ref，不存字节。
+               * 工具产出的附件（如 `read_image` 看过的图）—— 只存 ref，不存字节。
                * UI 在工具卡片里据此画出来，让人看得见 bot 看过的图（2026-11-28）。
                */
               attachments?: readonly AttachmentRef[];
@@ -1264,6 +1264,8 @@ export interface ModelCatalogSnapshot {
     providers: ModelCatalogProvider[];
     /** `model.yaml` 的 `defaultModel`；缺省 = 这个实例还没配（界面不猜一个） */
     defaultModelKey?: string;
+    /** `model.yaml` 的 `visionModel`；缺省 = 用当前模型（若 image-capable），否则没有视觉工具 */
+    visionModelKey?: string;
     /**
      * 数据根里有没有 `model.yaml`。
      *
@@ -1331,6 +1333,8 @@ export interface ModelConfigSnapshot {
     snapshotMissing: boolean;
     /** `model.yaml` 顶层 `defaultModel`；没设 = 缺省（界面不猜） */
     defaultModelKey?: string;
+    /** `model.yaml` 顶层 `visionModel`；没设 = 当前模型 image-capable 时用它 */
+    visionModelKey?: string;
     providers: ModelConfigProvider[];
 }
 

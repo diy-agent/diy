@@ -688,6 +688,11 @@ export const modelsApi = RpcSchema.group({
             input: { modelKey: z.string().nullable().describe('默认模型 key（null = 清掉，回落「没设」）') },
             output: Any,
         }),
+        /** `null` = 清掉 `visionModel`（回落到「当前模型 image-capable 才用」） */
+        saveVisionModel: RpcSchema.unary({
+            input: { modelKey: z.string().nullable().describe('视觉模型 key（null = 清掉）') },
+            output: Any,
+        }),
     },
 });
 
@@ -846,6 +851,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.renameAccount': '改账号名，回整页快照',
     'models.removeAccount': '删一个账号，回整页快照',
     'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
+    'models.saveVisionModel': '设 / 清全局视觉模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     info: '这个实例是谁：端口 / 数据根 / 版本',

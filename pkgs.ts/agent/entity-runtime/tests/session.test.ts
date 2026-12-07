@@ -509,6 +509,19 @@ describe('BotSession', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
+    it('手动 forceCompact：历史很小、压完没有净收益 ⇒ 不压（不丢附件/上下文）', async () => {
+        const seed = () => ({
+            entries: [
+                { message: { role: 'user' as const, content: '很短的一句需求' }, origin: 'public' as const, turn: 1 },
+                { message: { role: 'assistant' as const, content: '很短的一句回复' }, origin: 'self' as const, turn: 1 },
+            ],
+        });
+        const h = makeSession({ seed });
+        const event = await h.session.forceCompact({ keepTurns: 0 });
+        expect(event).toBeNull();
+        expect(h.session.stats().entries).toBe(2);
+    });
+
     it('手动压缩只留账本事件（compact），不再广播进度（状态机已拆）', async () => {
         const compactor = createSummaryCompactor({
             modelKey: () => 'm',

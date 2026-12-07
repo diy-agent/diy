@@ -114,22 +114,10 @@ export function guardMessages(
 }
 
 /**
- * 把一条消息里的 tool-result 输出换成一行说明；没有可折的返回 null。
+ * 把一条 tool 消息里的文本输出换成一行说明；没有可折的返回 null。
  *
- * 两种形状都要能折（2026-12-06 补第二种，超窗 400 的根因）：
- *   · `{type:'text'}`：普通工具的文本输出；
- *   · `{type:'content'}`：**`view_image` 这种带媒体的结果** —— `[text, file]`。
- *     之前只认 text，图片这条一路 `return part` ⇒ `collapsed === 0` ⇒ 本函数返回 null ⇒
- *     整份原样发出去。实测一轮 `view_image` 看了张 2.8 MB 截图，估算早超线却一条都折不动，
- *     请求当场 `context_length_exceeded`（fl-01a24bb7）。
- *
- * 折媒体**只折字节**：文本块留着（它才是「这张图是什么」），`file` 块换成一行说明。
- * 模型这轮看不到那张图了 —— 但它在**同一个 step** 里已经看过，而且 marker 指明了重取的办法。
- * 这比整轮作废便宜得多。
- *
- * `saved` 用「序列化前后长度差」算，**不自己拼口径**：图片字节序列化出来是
- * `{"type":"Buffer","data":[137,…]}`（约 4 字符/字节），文本是 1 字符/字节 ——
- * 各算各的必然与 `estimateMessagesTokens` 漂开，`after` 就掉不下来。
+ * 2026-12-07 起只处理文本：图片不再进主请求（read_image 走独立无历史子请求），
+ * tool result 里的 file/content 图片由 `tools/delivery.ts` 直接拒绝，不在这里折。
  */
 function foldToolOutputs(message: ModelMessage): { message: ModelMessage; count: number; saved: number } | null {
     if (message.role !== 'tool' || !Array.isArray(message.content)) return null;
@@ -137,43 +125,20 @@ function foldToolOutputs(message: ModelMessage): { message: ModelMessage; count:
     const content = message.content.map((part) => {
         if (part.type !== 'tool-result') return part;
         const output = part.output;
-        if (output === undefined) return part;
-        if (output.type === 'text') {
-            const value = output.value;
-            if (typeof value !== 'string' || value.length < MIN_COLLAPSIBLE_CHARS) return part;
-            count += 1;
-            return { ...part, output: { type: 'text' as const, value: foldTextMarker(part.toolName, value.length) } };
-        }
-        if (output.type !== 'content') return part;
-        // content 型：只换 file 块，文本块原样
-        let folded = 0;
-        const kept = output.value.map((block) => {
-            if (block === null || typeof block !== 'object') return block;
-            const item = block as { type?: unknown; mediaType?: unknown; filename?: unknown };
-            if (item.type !== 'file') return block;
-            folded += 1;
-            return {
-                type: 'text' as const,
-                text:
-                    `[一张图（${typeof item.mediaType === 'string' ? item.mediaType : '二进制'}）` +
-                    `${typeof item.filename === 'string' ? `：${item.filename}` : ''} 已经在这个步骤里看过，` +
-                    '为了给本轮后面的步骤腾出窗口而没有随本次请求重发。需要再看一次就重新调用工具。]',
-            };
-        });
-        if (folded === 0) return part;
-        count += folded;
-        return { ...part, output: { type: 'content' as const, value: kept } };
+        if (output === undefined || output.type !== 'text') return part;
+        const value = output.value;
+        if (typeof value !== 'string' || value.length < MIN_COLLAPSIBLE_CHARS) return part;
+        count += 1;
+        return { ...part, output: { type: 'text' as const, value: foldTextMarker(part.toolName, value.length) } };
     });
     if (count === 0) return null;
     const folded: ModelMessage = { ...message, content };
-    // saved 用**同一个函数**量前后两份（不按字符数自己估）：字符数差只能近似 ——
-    // 图片字节序列化出来是 `{"type":"Buffer","data":[137,…]}`，全走 other 分支（4 字符 1 token），
-    // 而 marker 里全是中文（1 字符 1 token），混着算必然与 `estimateMessagesTokens` 漂开。
+    // saved 用同一个估算函数量前后两份；文本与 marker 是同一把尺子，不自己拼字符口径。
     const saved = estimateMessagesTokens([message]) - estimateMessagesTokens([folded]);
     return { message: folded, count, saved };
 }
 
-/** 文本输出被折时替换成的那行说明（`view_image` 之外的所有工具都走这条） */
+/** 文本输出被折时替换成的那行说明 */
 function foldTextMarker(toolName: string, chars: number): string {
     return (
         `[已折叠：这次 ${toolName} 的输出约 ${String(Math.round(chars / 1000))} 千字符，` +

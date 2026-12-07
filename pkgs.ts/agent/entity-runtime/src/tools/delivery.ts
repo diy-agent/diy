@@ -11,7 +11,7 @@
 //
 // 三条不能踩的边界：
 //   1. **已有 `toModelOutput` 的工具（bash）不被顶掉** —— 先跑它，再裁它给出的文本。
-//   2. **带非文本内容的工具（view_image 的图片）不许变成 JSON** —— 图片一旦变成字符串，
+//   2. **带非文本内容的工具（read_image 的图片）不许变成 JSON** —— 图片一旦变成字符串，
 //      模型就再也看不见它了。所以这里按「文本 / 内容块」分流：只裁文本，媒体块原样过。
 //   3. **自己已经有行窗口的工具（read）不裁单行** —— 见 `KEEP_LONG_LINES`。
 
@@ -72,7 +72,7 @@ function isTextPart(v: unknown): v is { type: 'text'; text: string } {
  *
  * 三条分支各有理由：
  *   · 字符串（read / write / edit / bash 的 execute 返回值）⇒ 原样，逐字符不动；
- *   · `{type:'text'|'content'}`（bash 自己的 toModelOutput / view_image 的图片）⇒ 原样；
+ *   · `{type:'text'|'content'}`（bash 自己的 toModelOutput / read_image 的图片）⇒ 原样；
  *   · 结构化对象（run_code / job / unit_* / ask / journal）⇒ JSON，且用 `indent 2`：
  *     紧凑 JSON 是**一整行**，会被投递层的「单行 2000 字符」上限切掉中段 ——
  *     而那正是 `file-read.ts` 头注里警告过的「一行就是一条记录」。
@@ -92,9 +92,17 @@ export function renderToolOutput(output: unknown): ModelOut {
  * 不互相覆盖 —— 否则 marker 里的 `resume` 会指向别人。
  */
 async function capModelOut(out: ModelOut, cap: DeliveryCap, toolCallId: string, toolName: string): Promise<ModelOut> {
+    // 2026-12-07：tool result 里**不允许**再出现 file/image part。
+    // OpenAI-compatible chat 没有标准 tool-image；ai-sdk 默认会 JSON.stringify 成数字文本，
+    // 模型看不懂且请求体/token 爆炸。read_image 走独立 user message，不经过这里。
+    if (out.type === 'content' && out.value.some((part) => isRecord(part) && part['type'] === 'file')) {
+        throw new Error(
+            `tool "${toolName}" 返回了 file content；当前 OpenAI-compatible 链路不支持 tool 图片，已拒绝发送`,
+        );
+    }
     const keepLongLines = KEEP_LONG_LINES.has(toolName);
     if (out.type === 'text') {
-        // ⚠️ 整条带着走（不重建形状）：工具可能在 `output` 上挂**额外字段**（`view_image` 的
+        // ⚠️ 整条带着走（不重建形状）：工具可能在 `output` 上挂**额外字段**（`read_image` 的
         // `attachments` 就是——它是「这张图存在哪」的唯一指针，也是字节数的唯一来源）。
         // 2026-12-06 实证：这里原来返回 `{type, value}` 新对象，把 `attachments` 剥掉了 ⇒
         // 第二轮起 `session-images` 找不到 ref ⇒ **图再也发不出去，估算与压缩也看不见它**；
