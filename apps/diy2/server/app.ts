@@ -649,6 +649,45 @@ function flowOf(): ReturnType<typeof createFlowHost> {
         cancelTurn: (roomId) => {
             rooms.get(roomId)?.cancel();
         },
+        /**
+         * 把房间成员整体设成这一批（2026-12-06，u184）。
+         *
+         * 推送 spec 后阶段变了，房间里的人也要跟着变：新阶段的 bot 要进来、
+         * 被删阶段的 bot 要退出去（用户原话：「如果删了 node，但 bot 还留在 room，也不对」）。
+         *
+         * 三个细节：
+         * · 成员要带 **profileId**，否则 @ 列表显示成 `bot-fl-xxx:dev` 这种 id（2026-12-05 实测）；
+         * · 位置按传入顺序（任务 bot 在第一，后面按阶段顺序），@ 列表才跟阶段顺序一致；
+         * · `persona` 保留原有值 —— 它是人在界面上给这个 bot 设的人格覆盖，
+         *   重算成员不该把人设的东西抹掉。
+         */
+        setRoomMembers: (roomId, botIds) => {
+            const room = store.listRooms().find((item) => item.id === roomId);
+            if (room === undefined) return;
+            const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
+            const personaOf = new Map(room.members.map((member) => [member.botId, member.persona] as const));
+            const members = botIds.flatMap((botId, index) => {
+                const row = botRows.get(botId);
+                // 拿不到行 = 这个 bot 已被软删 / 不存在，不进成员（否则会多一个叫不出名字的幽灵）
+                if (row === undefined) return [];
+                const persona = personaOf.get(botId);
+                return [
+                    {
+                        botId,
+                        profileId: row.profileId,
+                        position: index,
+                        ...(persona === undefined ? {} : { persona }),
+                    },
+                ];
+            });
+            /*
+             * 房间在内存里就交给 actor：它会把同一份写库，并同步换掉内存里的成员
+             * （@ 列表 / 能叫醒的人立刻生效）；不在内存里才直接写库，下次加载时读到的就是新的。
+             */
+            const actor = rooms.get(roomId);
+            if (actor === undefined) store.setMembers(roomId, members);
+            else actor.setMembers(members);
+        },
     });
     return flowHostInstance;
 }
