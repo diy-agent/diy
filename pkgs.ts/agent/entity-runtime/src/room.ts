@@ -185,7 +185,12 @@ export interface RoomActorDeps {
      * 只有 workflow 房间、且房间声明了它，当前步骤的 bot 才会多这一个工具。
      * 不传 = 普通房间（没有工作流这一步）。
      */
-    stepReport?: (input: { roomId: string; botId: string; verdict: 'pass' | 'reject'; reason: string }) => Promise<void> | void;
+    stepReport?: (input: {
+        roomId: string;
+        botId: string;
+        verdict: 'pass' | 'reject';
+        reason: string;
+    }) => Promise<void> | void;
     /**
      * 起一次工作流（`start_workflow` 工具；2026-12-04）。
      *
@@ -323,8 +328,7 @@ export class RoomActor {
                       return blobs.putBytes({ bytes, name, mime, source: 'tool', kind: 'image' });
                   };
         this.hasVision =
-            deps.hasVision ??
-            ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
+            deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
         this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new RoomLog(this.deps.store.roomEntries(this.id));
@@ -1172,12 +1176,7 @@ export class RoomActor {
     }
 
     /** 落一张压缩结论卡（摘要 / 无摘要两种模式共用；界面把它嵌回所属轮次的 trace 里） */
-    private appendCompactResult(
-        botId: string,
-        event: CompactEvent,
-        keepTurns: number,
-        turn: Turn,
-    ): Item {
+    private appendCompactResult(botId: string, event: CompactEvent, keepTurns: number, turn: Turn): Item {
         const at = Date.now();
         const summaryChars = event.summary?.length ?? 0;
         const text =
@@ -1456,7 +1455,8 @@ export class RoomActor {
                                      * 进上下文但不打断：`ingest` 只进 pending 队列，轮末才并进 transcript。
                                      */
                                     onChange: (event) => {
-                                        const verb = event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
+                                        const verb =
+                                            event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
                                         void this.sayEvent({
                                             text: `账本${verb}：${event.summary}`,
                                             author: {
@@ -1503,6 +1503,12 @@ export class RoomActor {
                                         modelKey,
                                         sessionId: `${botId}:vision`,
                                         ...(this.adoptImage === undefined ? {} : { adopt: this.adoptImage }),
+                                        // 视觉子请求的 usage / 请求摘要回收到 bot 自己的这一轮：
+                                        // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
+                                        onUsage: (usage) =>
+                                            this.sessions.get(botId)?.recordVisionUsage(usage, modelKey),
+                                        onRequest: (body) =>
+                                            this.sessions.get(botId)?.recordVisionRequest(body, modelKey),
                                     },
                                 };
                       })(),
@@ -1583,7 +1589,9 @@ export class RoomActor {
         // 图片能力必须**明写**：不给这段，模型的反应是自己用 bash+curl 拼一份 raw API 调用
         // 去看图（2026-11-26 实测：它跑了 6 条 bash、写了两份 payload，链路完全绕开本实例）。
         const imageHint =
-            effectiveVisionModelKeyOf(effectiveModelKeyOf(this.deps.bots().find((bot) => bot.id === botId)?.modelKey ?? '')) === undefined
+            effectiveVisionModelKeyOf(
+                effectiveModelKeyOf(this.deps.bots().find((bot) => bot.id === botId)?.modelKey ?? ''),
+            ) === undefined
                 ? '\n当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
                   '让对方用文字描述或配置 visionModel。'
                 : '\n**看图用 read_image，不要自己调模型 API**：用户消息里出现 [图片附件] 时，' +

@@ -51,7 +51,14 @@ import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
-import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
+import {
+    contextWindowOf,
+    effectiveModelKeyOf,
+    maxOutputTokensOf,
+    modelRatesOf,
+    type RequestDigestSink,
+} from './providers';
+import { digestRequest } from './request-log';
 import { outputBudgetOf } from './output-budget';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
@@ -360,6 +367,8 @@ export class BotSession {
     private lastUsage: TokenUsage | undefined;
     /** **本轮**实测用量（各步之和，计费口径）：结算行（tokens）只用它，与本轮生命周期同起同落 */
     private turnUsage: TokenUsage | undefined;
+    /** 本轮 vision 子请求（read_image）：不进上下文水位，但进结算/花费；模型可能不同于主模型 */
+    private visionCalls: Array<{ modelKey: string; usage: TokenUsage }> = [];
     /** 最近一次运行的轮次号（手动压缩时用它，不额外消耗轮次） */
     private turnNow = 0;
     /** 当前使用的模型：房间改模型时要能推下来（构造时的 deps.modelKey 只是初值） */
@@ -475,6 +484,74 @@ export class BotSession {
     /** 当前上下文快照（调试 / 测试用）：已并入的 + 待并入的 */
     context(): readonly ModelMessage[] {
         return [...this.transcript, ...this.pending].map((entry) => entry.message);
+    }
+
+    /**
+     * 记一次 vision 子请求的 usage（read_image 内部 generateText 回传）。
+     *
+     * 它**不进上下文水位**（图片不在主 transcript 里），但必须进本轮结算/花费：
+     * 否则界面上的 tokens / 金额只算主请求，读图那次调用完全不可见。
+     */
+    recordVisionUsage(usage: TokenUsage, modelKey: string = this.effectiveModelKey()): void {
+        this.visionCalls.push({ modelKey, usage });
+    }
+
+    /** 视觉子请求的请求摘要 → 会话 journal 的 requests（与主请求同一份日志） */
+    recordVisionRequest(body: Parameters<RequestDigestSink>[0], modelKey: string = this.effectiveModelKey()): void {
+        const active = this.activeTurn;
+        if (active === null) return;
+        const record = digestRequest({
+            at: body.at,
+            ...(body.system === undefined ? {} : { system: body.system }),
+            messages: body.messages,
+            ...(body.tools === undefined ? {} : { tools: body.tools }),
+            turnId: active.turnId,
+            botId: this.deps.bot.id,
+            modelKey,
+        });
+        try {
+            this.deps.journal?.request({
+                turn: this.turnNow,
+                turnId: active.turnId,
+                segments: record.segments,
+                bytes: record.bytes,
+                at: record.at,
+                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+            });
+        } catch {
+            // 请求摘要诊断不能影响读图本身
+        }
+    }
+
+    /** 主请求 + vision 子请求的总 usage；两边都没有 = undefined */
+    private totalTurnUsage(): TokenUsage | undefined {
+        let total = this.turnUsage;
+        for (const call of this.visionCalls) total = addTokenUsage(total, call.usage);
+        return total;
+    }
+
+    /** 主请求 + 各 vision 子请求分别按各自模型的价目结算；金额相加 */
+    private turnCosts(endedAt: number): { pricing?: TurnPricing; cost?: number } {
+        const main = this.turnCostOf(this.turnUsage, endedAt, this.effectiveModelKey());
+        const vision = this.visionCalls
+            .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey))
+            .filter((item): item is NonNullable<typeof item> => item !== undefined);
+        if (main === undefined && vision.length === 0) return {};
+        const pricing = main?.pricing ?? vision[0]?.pricing;
+        const costs = [main?.cost, ...vision.map((item) => item.cost)].filter(
+            (cost): cost is number => cost !== undefined,
+        );
+        return {
+            ...(pricing === undefined
+                ? {}
+                : {
+                      pricing: {
+                          ...pricing,
+                          ...(vision.length === 0 ? {} : { vision: vision.map((item) => item.pricing) }),
+                      },
+                  }),
+            ...(costs.length === 0 ? {} : { cost: costs.reduce((sum, cost) => sum + cost, 0) }),
+        };
     }
 
     stats(): SessionStats {
@@ -805,9 +882,13 @@ export class BotSession {
      * 拿不到（模型不在目录 / 没配价目 / 本轮没报 usage）⇒ `undefined`，**不写 0**：
      * 0 是「免费」，缺席是「不知道」，界面上一个显示 $0.0000、一个显示「—」。
      */
-    private turnCostOf(usage: TokenUsage | undefined, at: number): { pricing: TurnPricing; cost?: number } | undefined {
+    private turnCostOf(
+        usage: TokenUsage | undefined,
+        at: number,
+        modelKey: string,
+    ): { pricing: TurnPricing; cost?: number } | undefined {
         if (usage === undefined) return undefined;
-        const rates = modelRatesOf(this.modelKey);
+        const rates = modelRatesOf(modelKey);
         if (rates === undefined) return undefined;
         const when = new Date(at);
         const multiplier = priceMultiplierOf({ providerId: rates.providerId, modelId: rates.modelId }, when);
@@ -912,6 +993,7 @@ export class BotSession {
         const startedAt = Date.now();
         this.activeTurn = { turnId: turn.turnId, startedAt };
         this.turnUsage = undefined;
+        this.visionCalls = [];
         // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
         this.emit({ type: 'turn.start', turn, startedAt });
         // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。
@@ -1364,7 +1446,8 @@ export class BotSession {
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
             // 「能不能当结论发出去」由 room.publishConclusion 看 publishable() 拦。
             const endedAt = Date.now();
-            const priced = this.turnCostOf(this.turnUsage, endedAt);
+            const totalUsage = this.totalTurnUsage();
+            const priced = this.turnCosts(endedAt);
             this.emit({
                 type: 'turn.end',
                 result: {
@@ -1380,9 +1463,9 @@ export class BotSession {
                     // 而真正在跑的模型是回退之后那个（实测：写成 this.modelKey 会发现整列都是空）。
                     // 每步可能被 `getModelKey` 换模型，所以取收尾那一刻的值。
                     modelKey: this.effectiveModelKey(),
-                    ...(this.turnUsage === undefined ? {} : { usage: this.turnUsage }),
-                    ...(priced === undefined ? {} : { pricing: priced.pricing }),
-                    ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+                    ...(totalUsage === undefined ? {} : { usage: totalUsage }),
+                    ...(priced.pricing === undefined ? {} : { pricing: priced.pricing }),
+                    ...(priced.cost === undefined ? {} : { cost: priced.cost }),
                     // 重试记录（没有就不带）：结算行说「重试 2 次」、失败卡列每次的原因。
                     // `exhausted` 让界面知道「它自己不会再试了」→ 该把「重试」按钮给人。
                     ...(retryLog.length === 0
@@ -1678,4 +1761,23 @@ function withResolve(): { promise: Promise<void>; resolve: () => void } {
         resolve = res;
     });
     return { promise, resolve };
+}
+
+function addTokenUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
+    if (a === undefined) return b;
+    if (b === undefined) return a;
+    const cacheReadTokens =
+        a.cacheReadTokens === undefined && b.cacheReadTokens === undefined
+            ? undefined
+            : (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0);
+    const cacheWriteTokens =
+        a.cacheWriteTokens === undefined && b.cacheWriteTokens === undefined
+            ? undefined
+            : (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0);
+    return {
+        inputTokens: a.inputTokens + b.inputTokens,
+        outputTokens: a.outputTokens + b.outputTokens,
+        ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+        ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+    };
 }

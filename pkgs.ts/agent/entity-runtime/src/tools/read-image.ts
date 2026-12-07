@@ -17,6 +17,7 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -25,7 +26,8 @@ import { z } from 'zod';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
-import { modelOf, parseModelKey, reasoningEffortsOf } from '../providers';
+import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '../providers';
+import type { TokenUsage } from '../compaction';
 import { imageSizeOf, sniffMime } from '@diy-agent/attachment';
 
 /** 单张图送进 vision 请求前的上限（不落 transcript，但仍是一次请求体） */
@@ -67,6 +69,13 @@ export interface VisionReadInput {
     readonly mime: string;
     readonly filename: string;
     readonly signal?: AbortSignal;
+    /** 请求体摘要（u142）：视觉子请求也要进 requests 日志 */
+    readonly onRequest?: RequestDigestSink;
+}
+
+export interface VisionReadResult {
+    readonly text: string;
+    readonly usage?: TokenUsage;
 }
 
 export interface ReadImageOptions {
@@ -78,6 +87,10 @@ export interface ReadImageOptions {
     readonly adopt?: AdoptImage;
     /** 测试 / 自定义装配注入；缺省走一次无历史的 generateText */
     readonly runVision?: (input: VisionReadInput) => Promise<string>;
+    /** 视觉子请求的 usage：计入本轮结算 / 花费 */
+    readonly onUsage?: (usage: TokenUsage) => void;
+    /** 视觉子请求的请求摘要：进 requests 日志 */
+    readonly onRequest?: RequestDigestSink;
 }
 
 interface PreparedVisionImage {
@@ -88,35 +101,100 @@ interface PreparedVisionImage {
 }
 
 /**
- * 送 vision 前的归一化：长边 > 1024 时用 macOS `sips` 缩一张临时图。
+ * 送 vision 前的归一化：长边 > 1024 时缩一张临时图。
  *
- * 为什么在这里做：这是唯一会把图片交给模型的入口；不缩图时大截图会让视觉模型把输出
- * 预算耗在 reasoning 上（正文为空），而且请求体更大。非 macOS / sips 失败 ⇒ 原图兜底。
+ * 跨平台顺序：
+ *   ① macOS `sips`（系统自带，不引入依赖）；
+ *   ② 可选 `sharp`（require 动态取，未安装则跳过）；
+ *   ③ 可选 `ffmpeg`（有就用作最后兜底）。
+ * 都不行 ⇒ 原图；不会因为缩图失败让读图直接挂掉。
  */
 async function prepareVisionImage(path: string, mime: string): Promise<PreparedVisionImage> {
     const original = new Uint8Array(await readFile(path));
     const size = imageSizeOf(original);
-    if (process.platform !== 'darwin' || size === undefined || Math.max(size.width, size.height) <= MAX_VISION_EDGE) {
+    if (size === undefined || Math.max(size.width, size.height) <= MAX_VISION_EDGE) {
         return { bytes: original, mime, filename: basename(path), cleanup: async () => {} };
     }
 
     const dir = await mkdtemp(join(tmpdir(), 'diy-vision-'));
-    const ext = mime.split('/')[1] ?? 'png';
-    const out = join(dir, `image.${ext}`);
     try {
-        await execFileAsync('sips', ['-Z', String(MAX_VISION_EDGE), path, '--out', out], { timeout: 5_000 });
-        const bytes = new Uint8Array(await readFile(out));
-        const normalizedMime = sniffMime(bytes);
-        if (!normalizedMime.startsWith('image/')) throw new Error('sips 输出不是图片');
-        return {
-            bytes,
-            mime: normalizedMime,
-            filename: basename(path),
-            cleanup: () => rm(dir, { recursive: true, force: true }),
-        };
+        const resized = await resizeForVision(path, size, dir);
+        if (resized !== undefined) {
+            return {
+                bytes: resized.bytes,
+                mime: resized.mime,
+                filename: basename(path),
+                cleanup: () => rm(dir, { recursive: true, force: true }),
+            };
+        }
     } catch {
-        await rm(dir, { recursive: true, force: true });
-        return { bytes: original, mime, filename: basename(path), cleanup: async () => {} };
+        /* 下面统一清理并回退原图 */
+    }
+    await rm(dir, { recursive: true, force: true });
+    return { bytes: original, mime, filename: basename(path), cleanup: async () => {} };
+}
+
+interface ResizeSize {
+    width: number;
+    height: number;
+}
+
+/** 把临时目录里的输出读成图片字节；格式以嗅探为准。 */
+async function readResized(out: string): Promise<{ bytes: Uint8Array; mime: string } | undefined> {
+    const bytes = new Uint8Array(await readFile(out));
+    const mime = sniffMime(bytes);
+    return mime.startsWith('image/') ? { bytes, mime } : undefined;
+}
+
+async function resizeForVision(
+    path: string,
+    size: ResizeSize,
+    dir: string,
+): Promise<{ bytes: Uint8Array; mime: string } | undefined> {
+    const landscape = size.width >= size.height;
+    const out = join(dir, 'image.png');
+
+    // ① macOS sips
+    if (process.platform === 'darwin') {
+        try {
+            await execFileAsync('sips', ['-Z', String(MAX_VISION_EDGE), path, '--out', out], { timeout: 5_000 });
+            const bytes = await readResized(out);
+            if (bytes !== undefined) return bytes;
+        } catch {
+            /* 依次尝试后面的 */
+        }
+    }
+
+    // ② sharp（可选依赖；没有就跳过）
+    try {
+        const require = createRequire(import.meta.url);
+        const sharp = require('sharp') as {
+            (input: Uint8Array): {
+                resize: (options: { width?: number; height?: number; fit: 'inside' }) => {
+                    png: () => { toBuffer: () => Promise<Uint8Array> };
+                };
+            };
+        };
+        const raw = await sharp(new Uint8Array(await readFile(path)))
+            .resize({ width: MAX_VISION_EDGE, height: MAX_VISION_EDGE, fit: 'inside' })
+            .png()
+            .toBuffer();
+        const bytes = new Uint8Array(raw);
+        const mime = sniffMime(bytes);
+        if (mime.startsWith('image/')) return { bytes, mime };
+    } catch {
+        /* 没装 sharp / native 加载失败 */
+    }
+
+    // ③ ffmpeg（可选；`scale=长边:-2` 保持宽高比）
+    try {
+        const filter = landscape ? `scale=${MAX_VISION_EDGE}:-2` : `scale=-2:${MAX_VISION_EDGE}`;
+        await execFileAsync('ffmpeg', ['-y', '-loglevel', 'error', '-i', path, '-vf', filter, '-frames:v', '1', out], {
+            timeout: 8_000,
+        });
+        return await readResized(out);
+    } catch {
+        return undefined;
     }
 }
 
@@ -154,25 +232,31 @@ export function readImageTool(options: ReadImageOptions) {
             const prepared = await prepareVisionImage(path, mime);
             try {
                 // ★ 唯一一次图片进入模型请求：无 system / tools / 主历史，只有这一条 user message。
-                const text = await (options.runVision === undefined
-                    ? defaultVisionRead({
-                          modelKey: options.modelKey,
-                          sessionId: options.sessionId,
-                          question,
-                          bytes: prepared.bytes,
-                          mime: prepared.mime,
-                          filename: prepared.filename,
-                          ...(abortSignal === undefined ? {} : { signal: abortSignal }),
-                      })
-                    : options.runVision({
-                          modelKey: options.modelKey,
-                          sessionId: options.sessionId,
-                          question,
-                          bytes: prepared.bytes,
-                          mime: prepared.mime,
-                          filename: prepared.filename,
-                          ...(abortSignal === undefined ? {} : { signal: abortSignal }),
-                      }));
+                let text: string;
+                if (options.runVision === undefined) {
+                    const vision = await defaultVisionRead({
+                        modelKey: options.modelKey,
+                        sessionId: options.sessionId,
+                        question,
+                        bytes: prepared.bytes,
+                        mime: prepared.mime,
+                        filename: prepared.filename,
+                        ...(abortSignal === undefined ? {} : { signal: abortSignal }),
+                        ...(options.onRequest === undefined ? {} : { onRequest: options.onRequest }),
+                    });
+                    text = vision.text;
+                    if (vision.usage !== undefined) options.onUsage?.(vision.usage);
+                } else {
+                    text = await options.runVision({
+                        modelKey: options.modelKey,
+                        sessionId: options.sessionId,
+                        question,
+                        bytes: prepared.bytes,
+                        mime: prepared.mime,
+                        filename: prepared.filename,
+                        ...(abortSignal === undefined ? {} : { signal: abortSignal }),
+                    });
+                }
 
                 const conclusion = text.trim();
                 if (conclusion === '') {
@@ -195,14 +279,17 @@ export function readImageTool(options: ReadImageOptions) {
 }
 
 /** 缺省 vision 调用：一条 user message，无 system / tools / 主历史 */
-async function defaultVisionRead(input: VisionReadInput): Promise<string> {
+async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResult> {
     const provider = parseModelKey(input.modelKey).provider;
     // 先查 models.dev 的 effort 档位：没有 off/none 就不要发 reasoning_effort（xiaomi 实测会 400）。
     // 没 off 的模型用默认档；把 maxOutputTokens 放宽，让默认 reasoning 也有机会把正文写出来。
     const efforts = reasoningEffortsOf(input.modelKey);
     const canDisableReasoning = efforts.includes('off') || efforts.includes('none');
     const result = await generateText({
-        model: modelOf(input.modelKey, { sessionId: input.sessionId }),
+        model: modelOf(input.modelKey, {
+            sessionId: input.sessionId,
+            ...(input.onRequest === undefined ? {} : { onRequest: input.onRequest }),
+        }),
         messages: [
             {
                 role: 'user',
@@ -222,5 +309,16 @@ async function defaultVisionRead(input: VisionReadInput): Promise<string> {
         ...(canDisableReasoning ? { providerOptions: { [provider]: { reasoningEffort: 'off' } } } : {}),
         ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
     });
-    return result.text;
+    const usage = result.usage;
+    const tokenUsage: TokenUsage = {
+        inputTokens: usage.inputTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        ...(usage.inputTokenDetails.cacheReadTokens === undefined
+            ? {}
+            : { cacheReadTokens: usage.inputTokenDetails.cacheReadTokens }),
+        ...(usage.inputTokenDetails.cacheWriteTokens === undefined
+            ? {}
+            : { cacheWriteTokens: usage.inputTokenDetails.cacheWriteTokens }),
+    };
+    return { text: result.text, usage: tokenUsage };
 }
