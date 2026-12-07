@@ -1444,6 +1444,38 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
             const latest = steps[steps.length - 1];
             if (latest !== undefined && latest.status === 'running') return; // 在跑就别推
+            /*
+             * **谁确认了这一段，要留一条记录**（2026-12-07 修，真现场 `fl-01a25065`）。
+             *
+             * 原来这里直接 `moveTo(下一段)` —— 对 bot 阶段无所谓（它自己有 passed 记录），
+             * 但**人阶段压根没有执行记录**（`latest` = undefined，拦不住），于是：
+             *
+             *   1796652618 advance dev→review  by bot     （进入 review，`actor: human`）
+             *   1796654754 advance review→verify by human  （人点了一下）
+             *   `flow_step_runs` 里 review **零条记录**
+             *
+             * 人看到的是「这一步还没启动」（`stuck: no-report`），点一下它就直接消失了，
+             * 下一个 bot 阶段立刻被拉起 —— 用户报的「人工节点同意后也会被 bot 执行」，
+             * 本质是**人的阶段被无声跳过**，不是 bot 抢活。
+             *
+             * 所以人点「下一步」= 人**宣布这一段通过**，得先写一条 `passed`（`by: human`），
+             * 再按 `afterPass` 的规则继续。这与 bot 阶段「先有结论再推进」同一份语义。
+             */
+            const decided = latest !== undefined && (latest.status === 'passed' || latest.status === 'rejected');
+            if (!decided) {
+                store.saveFlowStepRun({
+                    id: `fs-${run.id}-${stage.id}-${String(now())}`,
+                    runId: run.id,
+                    stage: stage.id,
+                    status: 'passed',
+                    // 人阶段没有「结论正文」，但要有“谁、何时、以什么方式通过”可查
+                    output: { value: { verdict: 'pass', by: 'human', via: 'advance' } },
+                    input: promptOf(run, stage),
+                    createdAt: now(),
+                    updatedAt: now(),
+                    finishedAt: now(),
+                });
+            }
             const next = run.stages[index + 1] ?? null;
             /*
              * 「结束」不是要人再点一次的阶段，而是**终态**（2026-12-04 用户：「状态机不对」）。
