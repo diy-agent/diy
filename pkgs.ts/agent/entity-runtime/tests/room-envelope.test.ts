@@ -7,6 +7,7 @@
 // 断言口径 = `RunOptions.messages`（房间交给 run 的那份上下文），也就是 agent 层
 // 原样送进 streamText 的东西。不碰真模型。
 
+import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { JobDoneEvent } from '@diy-agent/jobs/node';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
@@ -198,5 +199,96 @@ describe('a1：重启回投（recover）也走信封', () => {
         expect(texts.length).toBeGreaterThan(0);
         const parsed = asEnvelope(texts[0]!) as { chat: Array<{ from: string; text: string }> };
         expect(parsed.chat[0]!.from).toBe('human:我');
+    });
+});
+
+/**
+ * 回归（评审打回的两条）：信封的结构必须**存在条目上**，不能只活在首投的参数里。
+ *
+ * 两条都是「另外两条投递路径」—— 非收件人 ingest、重启后重投。
+ * 首投那条一直是对的，所以只在首投上断言会让缺陷全绿。
+ */
+describe('a1/a3 回归：非收件人 ingest / 崩溃重投 也要是合法信封、也带得出 from 与 room', () => {
+    const SHOT: AttachmentRef = {
+        type: 'linked',
+        id: 'ref-0123456789ab',
+        path: '/Users/me/shot.png',
+        kind: 'image',
+        mime: 'image/png',
+        bytes: 2048,
+        displayName: 'shot.png',
+        source: 'path',
+        createdAt: 1_764_120_000_000,
+    };
+
+    it('a1：带附件的消息被**非收件人** ingest 时，附件说明并进 chat 正文（不是接在 YAML 后面）', async () => {
+        const h = makeRoom({ reply: () => 'ok', hasVision: () => true });
+        // 只 @cops（B 是收件人走直投），diy（A）是非收件人 → 只能走 ingest
+        await h.room.say({ text: '@cops 看这张图', author: HUMAN, attachments: [SHOT] });
+        await waitFor(() => h.runs.length > 0);
+
+        // 再叫醒 A 跑一轮：它这一轮的请求体里就会出现那条 ingest 进来的消息
+        // （`contextOf` 拿到的是未展开附件的原始 message，口径不对 —— 要看真请求）
+        await h.room.say({ text: '@diy 你接着说', author: HUMAN });
+        await waitFor(() => h.runs.includes(BOT_A.name));
+
+        const aRun = captureRuns(h).filter((_m, index) => h.runs[index] === BOT_A.name).at(-1)!;
+        const ingested = userTexts(aRun).filter((text) => text.includes('看这张图'));
+        expect(ingested.length).toBeGreaterThan(0);
+        for (const text of ingested) {
+            // 整份必须仍是合法 YAML（附件说明若接在外面，这里就抛）
+            const parsed = asEnvelope(text) as { chat: Array<{ from: string; text: string }> };
+            expect(Object.keys(parsed)).toEqual(['chat']);
+            expect(parsed.chat[0]!.from).toBe('human:我');
+            // 附件说明在正文里（在 chat 项的 text 内），所以照样能读回原文
+            expect(parsed.chat[0]!.text).toContain('看这张图');
+            expect(parsed.chat[0]!.text).toContain('shot.png');
+        }
+    });
+
+    it('a3：跨房间消息被**非收件人** ingest 时，chat 项仍带 room', async () => {
+        const h = makeRoom({ reply: () => 'ok' });
+        // 只投给 A；B 不是收件人 → 走 ingest
+        await h.room.say({
+            text: '那边跑完了',
+            author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
+            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+            recipients: [BOT_A.id],
+        });
+        await waitFor(() => h.runs.length > 0);
+
+        const bContext = (h.room.contextOf(BOT_B.id) ?? []) as RunOptions['messages'];
+        const ingested = userTexts(bContext)
+            .map((text) => asEnvelope(text))
+            .map((parsed) => (parsed as { chat?: Array<Record<string, unknown>> }).chat?.[0])
+            .find((chat) => chat?.['text'] === '那边跑完了');
+        expect(ingested).toMatchObject({ from: `agent:${BOT_B.name}`, room: '别的任务' });
+    });
+
+    it('a3：跨房间消息**崩溃重投**时，chat 项仍带 room（不是只有首投有）', async () => {
+        const h = makeRoom({ hang: true });
+        void h.room.say({
+            text: '那边跑完了',
+            author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
+            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+            recipients: [BOT_A.id],
+        });
+        await waitFor(() => h.runs.length > 0);
+        await sleep(5);
+
+        const revived = makeRoom({
+            store: h.store,
+            spec: h.spec,
+            reply: () => '恢复后回复',
+        });
+        await revived.room.recover();
+        await waitFor(() => revived.runs.length > 0, 3000);
+
+        const run = captureRuns(revived).at(-1)!;
+        const chat = userTexts(run)
+            .map((text) => asEnvelope(text))
+            .map((parsed) => (parsed as { chat?: Array<Record<string, unknown>> }).chat?.[0])
+            .find((item) => item?.['text'] === '那边跑完了');
+        expect(chat).toMatchObject({ from: `agent:${BOT_B.name}`, room: '别的任务' });
     });
 });

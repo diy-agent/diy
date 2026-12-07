@@ -633,6 +633,8 @@ export class RoomActor {
             ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
             // 机器事件：回放 / ingest 时同样只产 notify 段，不变成一条“人话”（a4）
             ...(input.notify === undefined ? {} : { notify: input.notify }),
+            // 跨房间来源：落在条目上，非收件人 ingest / 重启重投也读得到（a3）
+            ...(input.origin === undefined ? {} : { origin: input.origin }),
         });
 
         // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
@@ -677,10 +679,10 @@ export class RoomActor {
                         await this.sessionOf(bot).post({
                             messageId: saved.id,
                             text,
-                            // 「谁说的」：信封的 chat[].from 靠它（人 = human:<名>，bot = agent:<名>）
-                            author: input.author,
-                            ...(input.notify === undefined ? {} : { notify: input.notify }),
-                            ...(input.origin === undefined ? {} : { origin: input.origin }),
+                            /*
+                             * 发言人 / 机器事件 / 来源房间**不再在这里重传**：`entry` 带着它们，
+                             * `post` 以条目为准。多传一份就是又一个会与条目漂移的真相。
+                             */
                             kind: input.kind ?? 'human',
                             // 这个成员自己的轮（见上面 turnOfRecipient 的说明）
                             turn: turnOfRecipient.get(bot.id) ?? turn,
@@ -860,8 +862,8 @@ export class RoomActor {
             await this.sessionOf(bot).post({
                 messageId: delivery.messageId,
                 text,
-                // 发言人从公共条目上取（投递行只存正文）：重启后重投也要知道「这句话是谁说的」（a3）
-                ...(entry?.kind === 'say' ? { author: entry.author } : {}),
+                // 发言人 / 来源 / 事件类型全部从公共条目上取（投递行只存正文）：
+                // 重启后重投也一样带得出「谁说的、从哪个房间来」（a3）
                 // db 列名还是 `mode`，值已从 next-step/next-turn 改成 human/system
                 kind: delivery.mode ?? 'human',
                 // 不写 alreadyInContext：由 session 按序号自己判断（回放带了就带上它，

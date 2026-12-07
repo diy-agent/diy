@@ -6,13 +6,17 @@
 //   ③ 没有视觉模型 ⇒ 明说无法读取，不诱导调工具；
 //   ④ 非图片 ⇒ 一行说明；
 //   ⑤ tool 消息原样返回（旧图片由 media-scrub 处理，不再重建）。
+//   ⑥ **有信封的条目**：附件说明并进 chat 正文，整份仍是合法 YAML
+//      （信封移植后这是硬约束 —— 接在 YAML 后面就不再是 YAML 了，评审打回过一次）。
 
 import { describe, expect, it } from 'vitest';
+import { load } from 'js-yaml';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import type { TranscriptEntry } from '../src/compaction';
 import { messageWithAttachments } from '../src/session-images';
+import { envelopeOf, renderParts } from '../src/user-envelope';
 
 const SHOT: AttachmentRef = {
     type: 'stored',
@@ -116,5 +120,72 @@ describe('messageWithAttachments', () => {
             origin: 'self',
         };
         expect(await messageWithAttachments(source, { hasVision: true })).toBe(source.message);
+    });
+});
+
+
+describe('有信封的条目（信封移植后的硬约束）', () => {
+    /** 房间投递那条路径产出的条目：结构 + 已渲染文本都在 */
+    function envelopedEntry(attachments: AttachmentRef[]): TranscriptEntry {
+        const parts = envelopeOf({
+            text: '看这张图',
+            author: { id: 'human:我', name: '我', color: '', role: 'human' },
+        });
+        return {
+            message: { role: 'user', content: renderParts(parts) },
+            envelope: parts,
+            origin: 'public',
+            attachments,
+        };
+    }
+
+    it('附件说明并进 chat 正文 ⇒ 整份仍是合法 YAML，from 与正文都在', async () => {
+        const message = await messageWithAttachments(envelopedEntry([SHOT]), { hasVision: true });
+        expect(typeof message.content).toBe('string');
+        const parsed = load(message.content as string) as {
+            chat: Array<{ from: string; text: string }>;
+        };
+        expect(Object.keys(parsed)).toEqual(['chat']);
+        expect(parsed.chat[0]!.from).toBe('human:我');
+        expect(parsed.chat[0]!.text).toContain('看这张图');
+        expect(parsed.chat[0]!.text).toContain('shot.png');
+        // 说明不能出现在 YAML 之后（那会让整份不是 YAML）
+        expect(parsed.chat[0]!.text).toContain('read_image');
+    });
+
+    it('多行正文 + 附件也解析得回来（块标量里含附件说明）', async () => {
+        const parts = envelopeOf({
+            text: '第一行\n\n第二段',
+            author: { id: 'human:我', name: '我', color: '', role: 'human' },
+        });
+        const entry: TranscriptEntry = {
+            message: { role: 'user', content: renderParts(parts) },
+            envelope: parts,
+            origin: 'public',
+            attachments: [REPORT],
+        };
+        const message = await messageWithAttachments(entry, { hasVision: true });
+        const parsed = load(message.content as string) as { chat: Array<{ text: string }> };
+        expect(parsed.chat[0]!.text).toContain('第一行');
+        expect(parsed.chat[0]!.text).toContain('第二段');
+        expect(parsed.chat[0]!.text).toContain('report.pdf');
+    });
+
+    it('notify 段（机器事件）带附件说明 ⇒ 仍只产 notify，不冒出 chat', async () => {
+        const parts = envelopeOf({
+            text: '',
+            author: { id: 'system:units', name: '账本', color: '', role: 'system' },
+            notify: { kind: 'units', text: '账本新增' },
+        });
+        const entry: TranscriptEntry = {
+            message: { role: 'user', content: renderParts(parts) },
+            envelope: parts,
+            origin: 'public',
+            attachments: [REPORT],
+        };
+        const message = await messageWithAttachments(entry, { hasVision: true });
+        const parsed = load(message.content as string) as { notify: Array<Record<string, unknown>>; chat?: unknown };
+        expect(parsed.chat).toBeUndefined();
+        expect(parsed.notify.some((item) => JSON.stringify(item).includes('report.pdf'))).toBe(true);
     });
 });

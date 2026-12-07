@@ -64,7 +64,7 @@ import { outputBudgetOf } from './output-budget';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
-import { toMessage, type RoomEntry } from './room-log';
+import { envelopePartsOf, type RoomEntry } from './room-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import type { SessionJournal } from './session-journal';
@@ -701,10 +701,13 @@ export class BotSession {
 
     /** 房间公共条目 → 自己这一侧的一条消息；不触发任何运行 */
     ingest(entry: RoomEntry): void {
-        const message = toMessage(entry, this.deps.bot.id);
-        if (message === null) return;
+        const parts = envelopePartsOf(entry, this.deps.bot.id);
+        if (parts === null) return;
         this.pending.push({
-            message,
+            message: { role: 'user', content: renderParts(parts) },
+            // **结构跟着走**：带附件的条目在组装请求时要把附件说明并进 chat 正文
+            //（`session-images`），没有它就只能接在 YAML 后面 —— 整份不再是合法 YAML。
+            envelope: parts,
             origin: 'public',
             seq: entry.seq,
             ...(entry.turn === undefined ? {} : { turn: entry.turn }),
@@ -768,19 +771,27 @@ export class BotSession {
         const kind = input.kind ?? 'human';
         const alreadyInContext = input.alreadyInContext ?? this.hasInContext(input.entry?.seq);
         const { promise, resolve } = withResolve();
-        // 信封在这里定稿：`text` 是人的原话（UI 也看这个），模型看到的是包好壳的那份
-        const author: Author = input.author ?? {
-            id: kind === 'system' ? 'agent:system' : 'human',
-            name: kind === 'system' ? 'system' : 'human',
-            color: '',
-            role: kind === 'system' ? 'system' : 'human',
-        };
-        const parts = envelopeOf({
-            text: input.text,
-            author,
-            notify: input.notify,
-            origin: input.origin,
-        });
+        /*
+         * 信封的**结构来源**：有公共条目就以条目为准。
+         *
+         * 为什么不全靠调用方传参：一条消息有三条投递路径 —— 首投、崩溃重投、非收件人 ingest
+         * —— 只有「条目」是三路共用的事实。直接从条目取，三条路径就不可能再分叉
+         * （上一版重投只从条目捞了 author，于是 `chat[].room` / notify 在重启后全丢）。
+         */
+        const parts =
+            (input.entry === undefined ? null : envelopePartsOf(input.entry, this.deps.bot.id)) ??
+            envelopeOf({
+                text: input.text,
+                author:
+                    input.author ?? {
+                        id: kind === 'system' ? 'agent:system' : 'human',
+                        name: kind === 'system' ? 'system' : 'human',
+                        color: '',
+                        role: kind === 'system' ? 'system' : 'human',
+                    },
+                notify: input.notify,
+                origin: input.origin,
+            });
         const prompt = renderParts(parts);
         // 附件从条目自己取：`say` 与「崩溃恢复重投」两条路都不用改调用点
         const attachments =
