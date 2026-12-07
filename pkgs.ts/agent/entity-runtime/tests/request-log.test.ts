@@ -15,6 +15,41 @@ const messages = [
 ];
 
 describe('digestRequest：记结构不记全文', () => {
+    it('OpenAI image_url data URL 也不进摘要', () => {
+        const record = digestRequest({
+            messages: [
+                {
+                    role: 'user',
+                    content: [
+                        { type: 'text', text: '看图' },
+                        {
+                            type: 'image_url',
+                            image_url: { url: `data:image/png;base64,${'A'.repeat(2_000_000)}` },
+                        },
+                    ],
+                },
+            ],
+        });
+        expect(record.bytes).toBeLessThan(10_000);
+        expect(JSON.stringify(record)).not.toContain('data:image/png;base64');
+    });
+
+    it('file part 的二进制不进摘要/预览（避免把图片再序列化一遍）', () => {
+        const record = digestRequest({
+            messages: [
+                {
+                    role: 'user',
+                    content: [
+                        { type: 'text', text: '看图' },
+                        { type: 'file', mediaType: 'image/png', filename: 'x.png', data: 'A'.repeat(2_000_000) },
+                    ],
+                },
+            ],
+        });
+        expect(record.bytes).toBeLessThan(10_000);
+        expect(JSON.stringify(record)).not.toContain('AAAAAAAAAAAAAAAA');
+    });
+
     it('三段齐全，顺序固定 system → tools → messages', () => {
         const record = digestRequest({
             system: '你是助手',
