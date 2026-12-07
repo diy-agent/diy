@@ -987,6 +987,12 @@ export interface TurnPricing {
     multiplier: { factor: number; label?: string };
     /** 当时生效的价目（USD / 1M tokens；缺省 = 未定价） */
     rates?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+    /**
+     * 视觉子请求（read_image）的计价快照：它可能跑在与主模型不同的模型上。
+     *
+     * 金额已并进 turn 的 `cost`；这里只是说明「哪几段旁路调用、按什么价」。
+     */
+    vision?: readonly TurnPricing[];
 }
 
 /**
