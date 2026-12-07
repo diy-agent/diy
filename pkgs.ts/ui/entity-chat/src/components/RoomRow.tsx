@@ -44,7 +44,6 @@ import {
     usePendingAskTitlesOf,
     useQueuedOf,
     useBrokenOf,
-    useRooms,
     useRunningOf,
     useUnreadOf,
 } from '../store';
@@ -107,19 +106,16 @@ export interface RoomRowProps {
 /**
  * 点一行去哪。
  *
- * 工作流 room 的落点是**它宿主容器的那一页 + 子位置**（2026-12-06 用户：「工作流的 URL 仍然独立，
- * 但需要定位到任务 page 并打开并聚焦工作流 view 的对应工作流」）—— 也就是
- * `/task/<id>/workflow/<runId>`，到了那边由页面自己把「工作流」view 打开、把中间 viewset
- * 切到这条 run 的对话。以前是跳到独立的 `/workflow/:runId` 页，代价是一进去就离开了任务
- * （看不到任务的对话和别的 run，也没法在同一个骨架里对照）。
- *
- * 要拼出那个地址需要 rooms 列表（宿主那一行），所以在调用处传进来。
+ * 工作流 room 的落点是**它自己独立的页** `/workflow/<runId>`（2026-12-07 用户：
+ * 「挂在的 flow 链接改回显示独立 flow 页面，不要包含在 task 页面里了」）。
+ * 它不打开任务页里的 tab —— 工作流有自己的页面（阶段条 / 需求文档 / 验收 / 对话），
+ * 任务页只保留「这个容器跑过哪些 run」的列表入口。
  */
-function openRoom(room: Room, rooms: Room[]): void {
+function openRoom(room: Room): void {
     if (room.type === 'workflow') {
         const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
         if (runId !== '') {
-            navigate(entityAddressOf(room, rooms));
+            navigate(entityAddressOf(room));
             return;
         }
     }
@@ -215,15 +211,9 @@ export function RoomRowView({
     const number = taskNumberOf(room);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
     //
-    // 工作流 room 现在是**宿主容器的子 URL**（`/task/<id>/workflow/<runId>`，见 `entityAddressOf`）：
-    // 点一条 run 应该回到任务页并聚焦它，而不是离开任务页去一个独立的 `/workflow/<id>`。
-    // 要拼出那个地址就得知道 rooms 列表（宿主那一行），所以行内订阅一次列表 ——
-    // 它只在列表真变时换引用，不会因为「别的房间来了一条消息」重渲这一行。
-    //
-    // **只有工作流行走实体地址**：其余行保持 `/room/<id>` 的老写法。它们是同一处位置，
-    // 换写法会牵动一批断言与「复制出去的链接」形态 —— 那是另一个决定，不夹在这条需求里做。
-    const rooms = useRooms();
-    const href = isWorkflow ? formatAddress(entityAddressOf(room, rooms)) : formatAddress(roomAddressOf(room));
+    // 工作流 room 的地址是**它自己的独立页**（`/workflow/<runId>`，见 `entityAddressOf`）；
+    // 其余行保持 `/room/<id>` 的老写法（同一处位置，换写法会牵动一批断言与复制出去的链接）。
+    const href = isWorkflow ? formatAddress(entityAddressOf(room)) : formatAddress(roomAddressOf(room));
     /**
      * 工作流行的悬停全文：状态 + 阶段 + 验收进度 + 打回次数。
      *
@@ -259,7 +249,7 @@ export function RoomRowView({
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
-                    openRoom(room, rooms);
+                    openRoom(room);
                 }}
                 title={`${room.type}：${roomTitle(room)}${workflowTitleSuffix}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
@@ -386,7 +376,7 @@ export function RoomRowView({
                     mode="double"
                     editing={renaming}
                     onEditingChange={setRenaming}
-                    onClick={() => openRoom(room, rooms)}
+                    onClick={() => openRoom(room)}
                     href={href}
                     title={`${roomTitle(room) === '' ? '工作流' : roomTitle(room)}${workflowTitleSuffix}（双击改名）`}
                     onCommit={(next) => {
@@ -401,7 +391,7 @@ export function RoomRowView({
                     mode="double"
                     editing={renaming}
                     onEditingChange={setRenaming}
-                    onClick={() => openRoom(room, rooms)}
+                    onClick={() => openRoom(room)}
                     href={href}
                     onCommit={(next) => void actions.renameRoom(room.id, next)}
                 />

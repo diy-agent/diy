@@ -11,7 +11,6 @@ import { describe, expect, it } from 'vitest';
 import {
     addressOf,
     DEFAULT_PAGE,
-    entityAddressOf,
     formatAddress,
     isCanonicalPath,
     knownPage,
@@ -19,89 +18,9 @@ import {
     pickAddress,
     registerPage,
     roomAddressOf,
-    roomOfEntityAddress,
-    roomOfSubAddress,
     sameAddress,
-    withSub,
     type NavAddress,
 } from '../src/address';
-
-describe('子页地址（工作流 run 作为任务的子 url，2026-12-06）', () => {
-    it('格式化成 `/task/<id>/workflow/<runId>`，解析回来一样', () => {
-        const address = withSub(addressOf('task', 't-001'), addressOf('workflow', 'fl-1'));
-        expect(formatAddress(address)).toBe('/task/t-001/workflow/fl-1');
-        expect(parseAddress('/task/t-001/workflow/fl-1')).toEqual(address);
-    });
-
-    it('没有 sub 时写法不变（老地址一个字符都不多）', () => {
-        expect(formatAddress(addressOf('task', 't-001'))).toBe('/task/t-001');
-        expect(parseAddress('/task/t-001')).toEqual({ page: 'task', id: 't-001' });
-    });
-
-    it('第三段不是登记过的子页名 → 仍按 `kind:local` 拼回 id（老规则不变）', () => {
-        // `/room/a/b/c` 里的 `b` / `c` 是 local 的一部分，不是子页（老规则：只把第一个分隔换成 `:`，
-        // 后面的仍拼成 `/` —— 这是既有行为，子页解析不能碰它）
-        expect(parseAddress('/room/a/b/c')).toEqual({ page: 'room', id: 'a:b/c' });
-        expect(parseAddress('/task-run/task/t-001')).toEqual({ page: 'task-run', id: 'task:t-001' });
-        expect(formatAddress(addressOf('room', 'a:b:c'))).toBe('/room/a/b:c');
-    });
-
-    it('五段 / 子页名不在第三段 → 不当子页解析', () => {
-        expect(parseAddress('/task/t-1/workflow/fl-1/extra')).toEqual({
-            page: 'task',
-            id: 't-1:workflow/fl-1/extra',
-        });
-    });
-
-    it('sameAddress 把 sub 也算位置 —— 否则点另一条 run 会「点了没反应」', () => {
-        const owner = addressOf('task', 't-001');
-        const r1 = withSub(owner, addressOf('workflow', 'fl-1'));
-        const r2 = withSub(owner, addressOf('workflow', 'fl-2'));
-        expect(sameAddress(r1, r2)).toBe(false);
-        expect(sameAddress(r1, { ...r1 })).toBe(true);
-        expect(sameAddress(owner, r1)).toBe(false);
-    });
-
-    it('withSub(addr, undefined) 回到这页本身', () => {
-        const owner = withSub(addressOf('task', 't-001'), addressOf('workflow', 'fl-1'));
-        expect(withSub(owner, undefined)).toEqual({ page: 'task', id: 't-001' });
-    });
-
-    it('工作流房间归到宿主的子页；找不到宿主时退回自己的独立页（老链接不烂）', () => {
-        const task = { id: 't-001', type: 'task', data: {} };
-        const run = { id: 'wf-1', type: 'workflow', data: { runId: 'fl-1', ownerType: 'task', ownerId: 't-001' } };
-        expect(entityAddressOf(run, [task, run])).toEqual({
-            page: 'task',
-            id: 't-001',
-            sub: { page: 'workflow', id: 'fl-1' },
-        });
-        // 宿主不在列表里：靠 ownerType 重拼容器地址，仍然是子 URL
-        expect(entityAddressOf(run, [run])).toEqual({
-            page: 'task',
-            id: 't-001',
-            sub: { page: 'workflow', id: 'fl-1' },
-        });
-        // 连归属都没有：编不出子 URL，退回独立页
-        expect(entityAddressOf({ id: 'wf-2', type: 'workflow', data: { runId: 'fl-2' } })).toEqual({
-            page: 'workflow',
-            id: 'fl-2',
-        });
-    });
-
-    it('roomOfEntityAddress：容器反查跳过子页那条（否则整页按 workflow 选模板）', () => {
-        const task = { id: 't-001', type: 'task', data: {} };
-        const run = { id: 'wf-1', type: 'workflow', data: { runId: 'fl-1', ownerType: 'task', ownerId: 't-001' } };
-        const rooms = [task, run];
-        // `/task/t-001`（不带 sub）必须命中**任务**，不是那条 run
-        expect(roomOfEntityAddress(addressOf('task', 't-001'), rooms)).toEqual(task);
-        // 旧地址 `/workflow/fl-1` 仍然认得出那条 run
-        expect(roomOfEntityAddress(addressOf('workflow', 'fl-1'), rooms)).toEqual(run);
-        // 子页反查走另一个函数
-        expect(roomOfSubAddress(withSub(addressOf('task', 't-001'), addressOf('workflow', 'fl-1')), rooms)).toEqual(
-            run,
-        );
-    });
-});
 
 describe('formatAddress / parseAddress —— 往返', () => {
     it('kind:local 拆成两段（冒号不进地址栏）', () => {
