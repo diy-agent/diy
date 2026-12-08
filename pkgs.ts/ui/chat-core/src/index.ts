@@ -29,6 +29,7 @@ export {
 export { ConversationStore, type ConversationModel } from './store';
 export {
     endFooterOf,
+    liveUsageFactsOf,
     moneyText,
     settleFactsOf,
     tokenText,

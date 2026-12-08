@@ -112,6 +112,22 @@ export {
     type TurnFactSource,
 } from './bot-status';
 export { Projector, nextId } from './projection';
+// 心跳 / 判死（##46）：判据只此一份，看门狗 / 界面 / 单测共用
+export {
+    ACTIVITY_SOURCE_TEXT,
+    ActivityTracker,
+    activityOf,
+    activitySourceOf,
+    forgetActivity,
+    judgeStall,
+    stallReasonText,
+    touchActivity,
+    waitedText,
+    type ActivitySource,
+    type BotActivity,
+    type StallInput,
+    type StallVerdict,
+} from './activity';
 export { activeTraceId, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
 export { RoomActor, type RoomActorDeps, type SessionInfo as RoomSessionInfo } from './room';
 export * from './flow';

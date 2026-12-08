@@ -18,7 +18,7 @@ function base(): FlowRun {
         title: '原标题',
         specId: 'dev-review',
         specVersion: 1,
-        stages: [{ id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' }],
+        stages: [{ id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } }],
         currentStage: 'dev',
         status: 'running',
         reason: null,
@@ -80,9 +80,9 @@ describe('flowRoomData —— 工作流 room 的投影', () => {
     const run = (): FlowRun => ({
         ...base(),
         stages: [
-            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto' },
-            { id: 'review', name: '评审', actor: 'bot', advance: 'auto' },
-            { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+            { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+            { id: 'review', name: '评审', executor: { type: 'bot', data: { instruction: '审' } } },
+            { id: 'verify', name: '验证', executor: { type: 'human' } },
         ],
         currentStage: 'review',
         status: 'pending',

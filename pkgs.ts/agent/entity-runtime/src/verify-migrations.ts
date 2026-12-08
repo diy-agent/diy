@@ -64,6 +64,15 @@ const CHECKS: Check[] = [
         detail: 'tasks.project_id 指向不存在的项目',
     },
     {
+        // 2026-12-02：归属从「可缺省字段」改成硬约束。列已经 NOT NULL 了，这条对新建的库
+        // 永远返回 0；它挡的是**别的途径**弄出来的空值（手工建表 / 从旧备份恢复 / 绕过
+        // 建表语句写进来的行）—— 那种库不该静默启动。
+        id: 'task-without-project',
+        level: 'error',
+        sql: 'SELECT COUNT(*) AS n FROM tasks WHERE project_id IS NULL OR length(project_id) = 0',
+        detail: '任务没有所属项目（任务必须有归属：project_id NOT NULL，见 039-task-project-required）',
+    },
+    {
         id: 'orphan-task-units',
         level: 'error',
         sql: 'SELECT COUNT(*) AS n FROM task_units u LEFT JOIN tasks t ON t.id = u.task_id WHERE t.id IS NULL',
@@ -112,14 +121,32 @@ const CHECKS: Check[] = [
         sql: "SELECT COUNT(*) AS n FROM projects p JOIN entities e ON e.id = p.id WHERE e.type <> 'project'",
         detail: 'projects 的身份行类型不是 project',
     },
+    {
+        // 2026-12-06：状态从「读取时归一」改成「写入时只认两态」。CHECK 已经在表上，
+        // 这条对新建的库永远 0；它挡的是「旧备份恢复 / 手工建表 / 直连 SQL 写进来」的库
+        // —— 那种库里留着 todo / doing，UI 一改状态就会把老值当成内容变化写回并被拒。
+        id: 'task-status-legacy',
+        level: 'error',
+        sql: "SELECT COUNT(*) AS n FROM tasks WHERE status NOT IN ('open','closed')",
+        detail: "任务状态不是 open / closed（历史三态见 040-task-status-two-states）",
+    },
 ];
 
-function count(db: MigrationRuntime['db'], sql: string): number {
+/**
+ * 跑一条计数 SQL。
+ *
+ * **查不了 ≠ 通过**（2026-12-06 改）：这里以前 catch 掉返回 0，注释写的是「表还不存在 →
+ * 这一项不适用」。可这个函数只在 `applyMigrations` **之后**被调用 —— 那时表一定在，
+ * 能抛错的只剩「SQL 写错 / 表被误删 / 库损坏」，而 0 会把它们全部报成「没问题」。
+ * 自检的意义就是不信「应该没事」，它自己吞错等于没有自检。
+ *
+ * 所以改成把错误**抛回去**，由 `verifyDatabase` 记成一条 error（`count` 记 0、原因写 detail）。
+ */
+function count(db: MigrationRuntime['db'], sql: string): number | { failed: string } {
     try {
         return (db.prepare(sql).get() as { n: number }).n;
-    } catch {
-        // 表还不存在（迁移前的库）→ 这一项不适用，不算问题
-        return 0;
+    } catch (error) {
+        return { failed: (error as Error).message };
     }
 }
 
@@ -132,6 +159,11 @@ export function verifyDatabase(runtime: MigrationRuntime): VerifyFinding[] {
     const findings: VerifyFinding[] = [];
     for (const check of CHECKS) {
         const n = check.id === 'version-table' ? missingMigrations(runtime.db).length : count(runtime.db, check.sql);
+        if (typeof n !== 'number') {
+            // 自检自己没跑成：按 error 报，别让它悄悄通过（理由见 `count` 的注释）
+            findings.push({ check: check.id, level: 'error', count: 0, detail: `${check.detail}（自检查询失败：${n.failed}）` });
+            continue;
+        }
         if (n > 0) findings.push({ check: check.id, level: check.level, count: n, detail: check.detail });
     }
     return findings;

@@ -154,6 +154,24 @@ function digestable(value: unknown): unknown {
     return out;
 }
 
+/**
+ * 一个工具定义的名字（观测用）。
+ *
+ * **必须认 wire 形**：`@ai-sdk/openai-compatible` 发出去的是
+ * `{ type: 'function', function: { name, description, parameters } }`，名字在 `function.name` 上 ——
+ * 只读顶层 `name` 会全线退回下标（实测 2026-12-07：工具清单显示成 `[0]` `[1]`，看不到是谁在花字节）。
+ * 内部形（`{ name, description }`）留着兼容；两样都没有才退回下标，至少能看出「这里有个工具」。
+ */
+function toolNameOf(tool: unknown, index: number): string {
+    const record = typeof tool === 'object' && tool !== null ? (tool as Record<string, unknown>) : undefined;
+    const fn = record?.['function'];
+    const fnName = typeof fn === 'object' && fn !== null ? (fn as Record<string, unknown>)['name'] : undefined;
+    if (typeof fnName === 'string' && fnName !== '') return fnName;
+    const name = record?.['name'];
+    if (typeof name === 'string' && name !== '') return name;
+    return `[${String(index)}]`;
+}
+
 export interface RequestDigestInput {
     readonly system?: string | undefined;
     readonly messages: readonly unknown[];
@@ -185,12 +203,9 @@ export function digestRequest(input: RequestDigestInput): RequestRecord {
     if (input.tools !== undefined && input.tools !== null) {
         const { bytes, text } = bytesOf(input.tools);
         const list: { name: string; bytes: number; hash: string }[] = [];
-        // 工具通常是 `{ name: {...definition} }` 或数组；两种都兜住
+        // 三种形状都要兜住：`{ name: {...definition} }`（内部形）、`{type:'function', function:{name}}`（wire 形）、数组
         const entries: [string, unknown][] = Array.isArray(input.tools)
-            ? (input.tools as unknown[]).map((tool, i) => {
-                  const name = (tool as { name?: string } | null)?.name ?? `[${String(i)}]`;
-                  return [name, tool];
-              })
+            ? (input.tools as unknown[]).map((tool, i) => [toolNameOf(tool, i), tool])
             : Object.entries(input.tools as Record<string, unknown>);
         for (const [name, def] of entries) {
             const d = bytesOf(def);

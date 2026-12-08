@@ -36,6 +36,7 @@ import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
 
+import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { DEFAULT_BUDGET, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
@@ -436,6 +437,28 @@ export class RoomActor {
                 },
             };
             this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+            // 这一轮**已经花掉的量**给回一条结算行：journal 里每步一条 `usage`，恢复时求和
+            // （`JournalSnapshot.openTurnUsage`）。不补的话，崩溃 / 中断的轮在花费统计里
+            // 等于免费 —— 用户 2026-12-08 报的「出错后没有花费」就是这个形状。
+            // 拿不到（还没有 usage 记录：死在第一个请求之前）⇒ 不写，绝不用 0 冒充。
+            const spend = this.deps.store.sessionJournal(bot.id).load()?.openTurnUsage;
+            if (spend !== undefined && spend.turnId === open.turnId) {
+                this.deps.store.saveSettlement(this.id, {
+                    botId: open.botId,
+                    turnId: open.turnId,
+                    turn: open.turn,
+                    ...(open.at === undefined ? {} : { startedAt: open.at }),
+                    endedAt: Date.now(),
+                    usage: spend.usage,
+                    ...(spend.cost === undefined ? {} : { cost: spend.cost }),
+                    ...(spend.modelKey === undefined ? {} : { modelKey: spend.modelKey }),
+                    reason: {
+                        type: 'interrupted',
+                        note: 'crashed',
+                        steps: spend.requests,
+                    },
+                });
+            }
             this.deps.store.closeTurn(this.id, open.botId);
         }
     }
@@ -1779,6 +1802,19 @@ export class RoomActor {
      * session 的唯一出口：序号与持久化都在这里补齐。
      */
     private onSessionEvent(bot: Bot, event: SessionEvent): void {
+        /*
+         * 心跳：**每一个** session 出口事件都算一次「这个 bot 还在动」（##46）。
+         *
+         * 放在这里而不是各 case 里，是因为判死的维一要求是「不漏任何一类活动」：
+         * 漏一类就是一个新的误判（条目漏了 → 只跑工具的死；turn.start 漏了 →
+         * 刚开跑就被判）。单一入口 = 不会漏；来源拆分集中在 `activitySourceOf`。
+         */
+        const activity = activitySourceOf(event);
+        if (activity !== undefined) {
+            touchActivity(this.id, bot.id, activity.source, {
+                ...(activity.detail === undefined ? {} : { detail: activity.detail }),
+            });
+        }
         switch (event.type) {
             case 'item': {
                 const order = this.orderOf.get(event.item.id) ?? this.nextOrder();
@@ -1832,6 +1868,21 @@ export class RoomActor {
                     turn: event.turn.turn,
                     turnId: event.turn.turnId,
                     at: this.deps.now?.() ?? Date.now(),
+                });
+                return;
+            case 'usage':
+                // 一步的用量与金额：**只广播、不落库**（持久的那一份已经在 session 侧同步写进 journal）。
+                // 广播的作用是「轮次没跑完就能看见花费在涨」——刷新后由结算行 + journal 重放补齐。
+                this.deps.emit({
+                    kind: 'turn.usage',
+                    botId: bot.id,
+                    turnId: event.turnId,
+                    step: event.step,
+                    modelKey: event.modelKey,
+                    usage: event.usage,
+                    ...(event.cost === undefined ? {} : { cost: event.cost }),
+                    running: event.running,
+                    ...(event.kind === undefined ? {} : { source: event.kind }),
                 });
                 return;
             case 'retry':

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { openStore } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { buildRoomTools } from '../src/tools/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown> };
@@ -33,14 +33,14 @@ afterAll(async () => {
 
 /** 一个挂在上面的任务房间工具集（taskId = 任务房间 id） */
 function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {}) {
-    const store = openStore(':memory:');
+    const store = openTestStore(':memory:');
     // events.subject 有外键到 entities：任务必须先是实体（生产里房间本来就有身份行）
     store.saveTask({
         id: taskId,
         title: '任务',
         summary: '',
         body: '',
-        projectId: null,
+        projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',
         closedAt: null,
