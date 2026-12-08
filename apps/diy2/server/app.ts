@@ -15,11 +15,11 @@
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
+import { cwdOfRoom } from './cwd';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
@@ -340,63 +340,16 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
     };
 }
 
-/** 房间的工作目录：自己的 data.dir，工作流则跟着**启动目录**走
- *
- * 回退链的顺序是有讲究的：
- *   ① 房间自己的 `data.dir`（人显式指定的）
- *   ② 工作流房间 → 启动目录（`config.workDir`）
- *   ③ 工作流房间 → 所属项目 / 任务的 workspace（老数据兼容）
- *   ④ 其它房间 → 父项目目录
- */
+/** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
 function cwdOf(spec: Room): string | undefined {
-    const own = spec.data['dir'];
-    if (typeof own === 'string' && own !== '') return expandHome(own);
-    /*
-     * **工作流房间跟启动目录走**（2026-12-05 用户裁）。
-     *
-     * 为什么放在 task.workspace 之前：那个字段装的是任务的「源码在哪」，
-     * 而不是「这次的活该在哪个分支/目录做」。实测 fl-01a2457a 的 107 次工具调用
-     * 全部落在 `~/git/diy/diy`（主仓），因为它读的是 `tasks.workspace` ——
-     * 而那次工作的意图是在 worktree 里改代码，worktree 是 lab 的启动目录。
-     *
-     * 这就是用户那句「先按 sha lab 的启动目录」的落点：在哪个目录起的 lab，
-     * bot 就在哪个目录干活，跟任务挂在哪无关。
-     *
-     * 局限（已与用户确认）：进程级 —— 同一个 lab 服务多个 run 时无法按 run 区分。
-     * 需要那样的时候，升级成 `flow.start({ dir })` 显式传入，而不是改这里。
-     */
-    if (spec.type === 'workflow' && config.workDir !== '') return config.workDir;
-    // 工作流 room 的兜底：老数据 / 没启动目录时，跟着它绑定的任务走
-    // （`workflow_runs` 没有自己的目录，而步骤 bot 必须有 cwd 才有 bash / read / edit）。
-    if (spec.type === 'workflow') {
-        // 归属抽象（2026-12-05）：先看 owner（task | project），再退回老字段 taskId
-        const ownerType = spec.data['ownerType'];
-        const ownerId = spec.data['ownerId'];
-        if (ownerType === 'project' && typeof ownerId === 'string') {
-            const project = store.listRooms().find((room) => room.id === ownerId);
-            const dir = project?.data['dir'];
-            if (typeof dir === 'string' && dir !== '') return expandHome(dir);
-        }
-        const taskId = typeof ownerId === 'string' ? ownerId : spec.data['taskId'];
-        const task = typeof taskId === 'string' ? store.taskOf(taskId) : undefined;
-        if (task?.workspace !== null && task?.workspace !== undefined && task.workspace !== '') {
-            return expandHome(task.workspace);
-        }
-    }
-    const projectId = spec.data['projectId'];
-    /*
-     * 查库而不是查 `rooms`（2026-12-08 懒建后必须改）：父项目可能没被激活，
-     * 那时 `rooms` 里没有它 —— 旧写法会让任务丢掉 cwd（没有 cwd 就没有 bash / read / edit）。
-     * `projectOf` 是一次主键点查，比「遍历已激活的 actor」还便宜。
-     */
-    const parentDir = typeof projectId === 'string' ? store.projectOf(projectId)?.workspace : undefined;
-    return parentDir !== null && parentDir !== undefined && parentDir !== ''
-        ? expandHome(parentDir)
-        : undefined;
-}
-
-function expandHome(dir: string): string {
-    return dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir;
+    return cwdOfRoom(spec, {
+        launchDir: config.workDir,
+        // 查库而不是查 `rooms`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
+        roomData: (roomId) => store.listRooms().find((room) => room.id === roomId),
+        // `workspace` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
+        projectDir: (projectId) => store.projectOf(projectId)?.workspace ?? undefined,
+        taskDir: (taskId) => store.taskOf(taskId)?.workspace ?? undefined,
+    });
 }
 
 /** 关系里「另一边」怎么显示：任务 `#12 标题`、项目名字、其它实体（未来的插件类型）退回 id */
