@@ -72,9 +72,7 @@ const messages: ModelMessage[] = [
     },
     {
         role: 'tool',
-        content: [
-            { type: 'tool-result', toolCallId: 'old', toolName: 'echo', output: { type: 'text', value: HUGE } },
-        ],
+        content: [{ type: 'tool-result', toolCallId: 'old', toolName: 'echo', output: { type: 'text', value: HUGE } }],
     },
 ];
 
@@ -105,6 +103,56 @@ describe('runAgent：轮内水位', () => {
         expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('已折叠');
         // 折叠只在这一步的请求里：原 messages 一个字节都没动（下一轮 / 界面照旧）
         expect((messages[2] as { content: Array<{ output: { value: string } }> }).content[0]!.output.value).toBe(HUGE);
+    });
+
+    /**
+     * content 型工具结果（`{type:'content', value:[{type:'text'},…]}`）在真跑起来的循环里也要折。
+     *
+     * 2026-12-07 fl-01a24bb7 那轮 1.38M token 超窗：水位量到了 4MB，但那条 tool 消息是 content 型，
+     * 只认 text 型的折叠器一条都折不动 ⇒ 原样发 ⇒ 上游 400。这条用例锁死「不许再只认 text」。
+     */
+    it('content 型的工具结果也折（2026-12-07 超窗的那条形状）', async () => {
+        let call = 0;
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: () => Promise.resolve(call++ === 0 ? toolCallReply('c1') : textReply()),
+        });
+
+        const withContent: ModelMessage[] = [
+            { role: 'user', content: '开始' },
+            {
+                role: 'assistant',
+                content: [{ type: 'tool-call', toolCallId: 'old', toolName: 'read_image', input: {} }],
+            },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolCallId: 'old',
+                        toolName: 'read_image',
+                        output: { type: 'content', value: [{ type: 'text', text: HUGE }] },
+                    },
+                ] as never,
+            },
+        ];
+
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/model',
+            model,
+            messages: withContent,
+            signal: new AbortController().signal,
+            tools,
+            windowTokens: 80_000,
+        })) {
+            /* 吃完 */
+        }
+
+        expect(model.doStreamCalls.length).toBe(2);
+        expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).not.toContain('已折叠');
+        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('已折叠');
     });
 
     it('窗口未知 ⇒ 不折（不猜窗口）', async () => {
