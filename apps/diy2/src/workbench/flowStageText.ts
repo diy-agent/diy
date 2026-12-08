@@ -3,18 +3,18 @@
 // ── 为什么要有它 ──
 // 用户报的原话：「review / verify 在界面上看不出是人还是 bot，以为是 bug」。
 // 实际原因是 **spec 可以改**（`~/.diy2/flow/specs/<id>/<版本>/spec.yaml`），不同版本的
-// `dev-review*` 真的把 review / verify 的 actor 换过 —— 于是「上一轮 review 要我点通过、
+// `dev-review*` 真的把 review / verify 的执行者换过 —— 于是「上一轮 review 要我点通过、
 // 这一轮 review 自己就跑过去了」看着像 bug，其实是两份定义。
 //
 // 所以界面上必须**说清这一版到底是谁在做**。话不能写死成「评审等人」（换回 bot 就骗人），
-// 只能从 `actor` + `advance` 两个事实派生 —— 这也是它做成纯函数的原因：能单测每一条。
+// 只能从 `executor` 这一个事实派生 —— 这也是它做成纯函数的原因：能单测每一条。
 //
-// 两个事实各说一件事，别混：
-//   · `actor`   谁干活：bot（跑一轮）/ human（人自己看）/ action（人执行一个动作，如开 PR）；
-//   · `advance` 要不要人点：auto（干完自己往下走）/ human（停下等人点）。
+// ── 2026-12-08 改入参：actor + advance → executor ──
+// 阶段形状收敛成判别式联合 `executor: { type: 'bot' | 'human' | 'end', data? }`，
+// `advance` 这个字段被删掉了（它可由 `type` 完全推导：bot → 自动进下一段，
+// 人 / 终点 → 等人点）。所以这里的入参也跟着变成一个 `executor`，不再是两个散字段。
 
-export type StageActor = 'bot' | 'human' | 'action';
-export type StageAdvance = 'auto' | 'human';
+import type { StageExecutor } from '@diy-agent/entity-runtime';
 
 export interface StageSemantics {
     /** 谁在做（界面左栏那行加粗的前缀）：「bot 自动」「等你动手」 */
@@ -25,13 +25,21 @@ export interface StageSemantics {
     readonly sentence: string;
 }
 
-/** `actor` + `advance` → 人话。**唯一一处**这么派生（阶段条 / 提示行 / 测试共用）。 */
-export function stageSemantics(actor: StageActor, advance: StageAdvance): StageSemantics {
-    const who =
-        actor === 'bot' ? 'bot 自动' : actor === 'human' ? '等你动手' : '等你执行动作';
-    const advanceText =
-        advance === 'auto' ? '干完自己进下一段' : '你不点它就不动';
-    return { who, advanceText, sentence: `${who} · ${advanceText}` };
+/** `executor` → 人话。**唯一一处**这么派生（阶段条 / 提示行 / 测试共用）。 */
+export function stageSemantics(executor: StageExecutor): StageSemantics {
+    if (executor.type === 'bot') {
+        // `use: new` = 这个节点专建了一个 bot（独立 session，不知道前面节点干了什么）
+        const who = executor.data.use === 'new' ? 'bot（专属）' : 'bot 自动';
+        const advanceText = '干完自己进下一段';
+        return { who, advanceText, sentence: `${who} · ${advanceText}` };
+    }
+    if (executor.type === 'human') {
+        const who = '等你动手';
+        const advanceText = '你不点它就不动';
+        return { who, advanceText, sentence: `${who} · ${advanceText}` };
+    }
+    // 终点：虚拟节点，不执行、不建 bot，走到这里就算完成
+    return { who: '终点', advanceText: '走到这里就完成', sentence: '终点 · 走到这里就完成' };
 }
 
 /**
@@ -42,22 +50,22 @@ export function stageSemantics(actor: StageActor, advance: StageAdvance): StageS
  */
 export function stageNowText(input: {
     readonly name: string;
-    readonly actor: StageActor;
-    readonly advance: StageAdvance;
+    readonly executor: StageExecutor;
     /** 当前阶段这一步的最新执行状态（没跑过 = undefined） */
     readonly latestStatus?: string;
     /** 整条 run 的状态 */
     readonly status: string;
 }): string {
-    const { who, advanceText } = stageSemantics(input.actor, input.advance);
+    const { who, advanceText } = stageSemantics(input.executor);
     if (input.status === 'completed') return `「${input.name}」已完成`;
     if (input.status === 'cancelled') return `「${input.name}」已取消`;
     if (input.latestStatus === 'failed') return `「${input.name}」失败了 —— ${who}，${advanceText}`;
     if (input.latestStatus === 'rejected') return `「${input.name}」被打回 —— 处理完才能往下走`;
-    if (input.actor !== 'bot') {
-        // 人 / 动作阶段：无论 advance 是什么，此刻都停在这里等人
-        return `「${input.name}」${who} —— ${input.actor === 'human' ? '看完点「通过并继续」或者打回' : '执行完点「通过并继续」'}`;
+    if (input.executor.type === 'human') {
+        // 人阶段：无论什么时候都停在这里等人
+        return `「${input.name}」${who} —— 看完点「通过并继续」或者打回`;
     }
+    if (input.executor.type === 'end') return `「${input.name}」${who} —— ${advanceText}`;
     if (input.latestStatus === 'running') return `「${input.name}」${who} 正在做 —— ${advanceText}`;
     if (input.latestStatus === 'passed') return `「${input.name}」已通过，等你点下一步`;
     return `「${input.name}」${who} —— ${advanceText}`;

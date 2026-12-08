@@ -40,8 +40,8 @@ afterEach(() => {
 const SPEC = {
     name: '开发评审',
     stages: [
-        { id: 'dev', name: '实现', actor: 'bot' as const, advance: 'auto' as const, instruction: '做' },
-        { id: 'end', name: '结束', actor: 'human' as const, advance: 'human' as const },
+        { id: 'dev', name: '实现', executor: { type: 'bot' as const, data: { instruction: '做' } } },
+        { id: 'end', name: '结束', executor: { type: 'end' as const } },
     ],
 };
 
@@ -180,9 +180,7 @@ describe('yaml 渲染', () => {
                 {
                     id: 'a',
                     name: 'A',
-                    actor: 'bot',
-                    advance: 'auto',
-                    instruction: '第一行\n第二行',
+                    executor: { type: 'bot', data: { instruction: '第一行\n第二行' } },
                 },
             ],
         });
@@ -199,15 +197,16 @@ describe('读回与发布（u166）', () => {
         expect(back).toBeDefined();
         expect(back!.name).toBe('开发评审');
         expect(back!.stages.map((s) => s.id)).toEqual(['dev', 'end']);
-        expect(back!.stages[0]!.instruction).toBe('做');
+        expect(back!.stages[0]!.executor).toEqual({ type: 'bot', data: { instruction: '做' } });
     });
 
     it('多行 instruction 往返后换行还在', () => {
         writeSpecVersion(home, 's', 1, {
             name: 'x',
-            stages: [{ id: 'a', name: 'A', actor: 'bot', advance: 'auto', instruction: '第一行\n第二行' }],
+            stages: [{ id: 'a', name: 'A', executor: { type: 'bot', data: { instruction: '第一行\n第二行' } } }],
         });
-        expect(readSpecVersion(home, 's', 1)!.stages[0]!.instruction).toBe('第一行\n第二行');
+        const back = readSpecVersion(home, 's', 1)!.stages[0]!;
+        expect(back.executor).toEqual({ type: 'bot', data: { instruction: '第一行\n第二行' } });
     });
 
     it('读不到时返回 undefined，并把原因说清楚（不抛）', () => {
@@ -247,7 +246,7 @@ describe('读回与发布（u166）', () => {
         // 模拟用户/bot 直接改文件（不经任何 API）—— 发布一版新的
         publishSpecVersion(home, 's', {
             name: '改过',
-            stages: [{ id: 'only', name: '只剩一段', actor: 'bot', advance: 'auto', instruction: 'x' }],
+            stages: [{ id: 'only', name: '只剩一段', executor: { type: 'bot', data: { instruction: 'x' } } }],
         });
 
         // 读「最新版」拿到的是新的 —— 这就是 specOf 走的那条路

@@ -1,68 +1,87 @@
 // flowStageText.test.ts —— 阶段语义的人话（##46 a4，2026-12-07）。
 //
 // 锁的是用户报的那件事：「review / verify 在界面上看不出是人还是 bot，以为是 bug」。
-// 根因是 spec 可改 —— 不同版本真的把 review / verify 的 actor 换过（`~/.diy2/flow/specs`
-// 的 v1/v2/v3 三份都在盘上）。所以那两句话**不能写死**，只能从 actor + advance 派生。
+// 根因是 spec 可改 —— 不同版本真的把 review / verify 的执行者换过（`~/.diy2/flow/specs`
+// 的 v1/v2/v3 三份都在盘上）。所以那两句话**不能写死**，只能从 `executor` 派生。
 //
 // 验收判据（用户原话）：不看 spec 源码，从 run 页就能说出
 //   「review 等人评审 / verify 是 bot 自动验证」。
+//
+// 2026-12-08 改：入参从 `actor + advance` 两个散字段收敛成一个 `executor`
+// 判别式联合（`action` 并入 `human`，`advance` 由 `type` 推导，两个都不再有）。
 
 import { describe, expect, it } from 'vitest';
 
+import type { StageExecutor } from '@diy-agent/entity-runtime';
+
 import { relativeTimeText, stageNowText, stageSemantics } from '../src/workbench/flowStageText';
 
+/** 缺省 `use` 不写 = owner（复用 room 的工作流助手） */
+const bot: StageExecutor = { type: 'bot', data: { instruction: '做' } };
+const botNew: StageExecutor = { type: 'bot', data: { use: 'new', instruction: '做' } };
+const human: StageExecutor = { type: 'human' };
+const end: StageExecutor = { type: 'end' };
+
 describe('阶段语义：谁在做 · 要不要等你（a4）', () => {
-    it('bot + auto → 说清是 bot 自己跑，不用人点', () => {
-        const s = stageSemantics('bot', 'auto');
+    it('bot → 说清是 bot 自己跑，不用人点', () => {
+        const s = stageSemantics(bot);
         expect(s.sentence).toContain('bot');
         expect(s.sentence).toContain('自己');
         expect(s.advanceText).toBe('干完自己进下一段');
     });
 
-    it('human + human → 说清是人来做、人点才走（「review 等人评审」）', () => {
-        const s = stageSemantics('human', 'human');
+    it('bot 且 use: new → 说得出这是专建的（不是复用 owner）', () => {
+        expect(stageSemantics(botNew).who).toBe('bot（专属）');
+        expect(stageSemantics(bot).who).toBe('bot 自动');
+    });
+
+    it('human → 说清是人来做、人点才走（「review 等人评审」）', () => {
+        const s = stageSemantics(human);
         expect(s.who).toBe('等你动手');
         expect(s.advanceText).toBe('你不点它就不动');
         expect(s.sentence).toContain('等你动手');
     });
 
-    it('action + human → 动作阶段（开 PR 这类）也说得清', () => {
-        const s = stageSemantics('action', 'human');
-        expect(s.who).toBe('等你执行动作');
-    });
-
-    it('actor 与 advance 是两件事：bot 阶段也可以「等人点」', () => {
-        const s = stageSemantics('bot', 'human');
-        expect(s.who).toContain('bot');
-        expect(s.advanceText).toBe('你不点它就不动');
+    it('end → 终点：不装成一段要执行的工作', () => {
+        const s = stageSemantics(end);
+        expect(s.who).toBe('终点');
+        expect(s.sentence).toContain('完成');
     });
 });
 
 describe('当前这一步在等什么（run 页那两句话）', () => {
-    const base = { name: '评审', status: 'running', advance: 'human' as const };
-
     it('review 是人阶段 → 「等你动手 + 看完点通过」', () => {
-        const text = stageNowText({ ...base, actor: 'human' });
+        const text = stageNowText({ name: '评审', executor: human, status: 'running' });
         expect(text).toContain('评审');
         expect(text).toContain('等你动手');
         expect(text).toContain('通过并继续');
     });
 
     it('verify 是 bot 阶段 → 「bot 自动在做」，不出现「等你」', () => {
-        const text = stageNowText({ name: '验证', actor: 'bot', advance: 'auto', status: 'running', latestStatus: 'running' });
+        const text = stageNowText({ name: '验证', executor: bot, status: 'running', latestStatus: 'running' });
         expect(text).toContain('验证');
         expect(text).toContain('bot 自动');
         expect(text).not.toContain('等你');
     });
 
     it('失败 / 被打回要说清（别让人以为还在跑）', () => {
-        expect(stageNowText({ ...base, actor: 'bot', latestStatus: 'failed' })).toContain('失败');
-        expect(stageNowText({ ...base, actor: 'bot', latestStatus: 'rejected' })).toContain('打回');
+        expect(stageNowText({ name: '评审', executor: bot, status: 'running', latestStatus: 'failed' })).toContain(
+            '失败',
+        );
+        expect(stageNowText({ name: '评审', executor: bot, status: 'running', latestStatus: 'rejected' })).toContain(
+            '打回',
+        );
     });
 
     it('终态不撒谎：完成 / 取消不写成「等你处理」', () => {
-        expect(stageNowText({ ...base, actor: 'human', status: 'completed' })).toContain('已完成');
-        expect(stageNowText({ ...base, actor: 'human', status: 'cancelled' })).toContain('已取消');
+        expect(stageNowText({ name: '评审', executor: human, status: 'completed' })).toContain('已完成');
+        expect(stageNowText({ name: '评审', executor: human, status: 'cancelled' })).toContain('已取消');
+    });
+
+    it('终点说得清「走到这里就完成」，不说「等人点下一步」', () => {
+        const text = stageNowText({ name: '结束', executor: end, status: 'running' });
+        expect(text).toContain('终点');
+        expect(text).not.toContain('下一步');
     });
 });
 

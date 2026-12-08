@@ -5,20 +5,51 @@
 //
 // 两张表（迁移 050）：flow_runs / flow_step_runs。旧表（workflow_runs / step_runs）只读留档。
 
-/** 谁执行这个阶段 */
-export type FlowActor = 'bot' | 'human' | 'action';
-/** 这个阶段跑完后：auto = 自动进下一段；human = 停下等人点 */
-export type FlowAdvance = 'auto' | 'human';
+// ── 阶段执行者（executor）────────────────────────────────
+//
+// `executor: { type, data }` 是**判别式联合**，与仓里另外三处同一形状
+// （`compaction.ts` 的 `mode` / `modeData`、`ToolResultPolicySchema` 的 `render` / `renderData`）：
+// **公共字段与 `type` 平级，该 type 私有的整包装进 `data`**（换 type 就换一整包）。
+// 归属在结构里，不靠注释：`type: human` 时压根没有 `data` 这个位置，
+// 于是「人阶段配了 instruction，永不生效」这类错**在 schema 层就写不出来**。
+//
+// 定稿见 `docs/plans/2026-12-08-stage-executor.md`（u208 / u211 / u212）。
+
+/** `type: bot` 的用哪个 bot：`owner` = 复用 room 的 owner bot（它记得整个 run）；`new` = 为这段专建一个 */
+export type StageBotUse = 'owner' | 'new';
+
+/** bot 阶段私有的那一包 */
+export interface StageBotData {
+    /** 缺省 `owner`（读时归一成 owner）。给了就落进 yaml，因为「这个节点是不是专建 bot」得看得见 */
+    readonly use?: StageBotUse;
+    /** **必填** —— 没有它 bot 不知道干什么，而起跑前校验不出来就是「起跑才发现」 */
+    readonly instruction: string;
+}
+
+/**
+ * 阶段由谁执行。**只有三种**（`type` 是唯一判别键）。
+ *
+ * · `bot`   —— 机器人干，干完自动进下一段；
+ * · `human` —— 人审批（提交 / 打回固定套路），**没有 data**：人没有可指令的东西；
+ * · `end`   —— 终态，**虚拟节点**：不建 bot、不执行，只是「这条序列走完了」的落点。
+ */
+export type StageExecutor =
+    | { readonly type: 'bot'; readonly data: StageBotData }
+    | { readonly type: 'human' }
+    | { readonly type: 'end' };
+
+export type StageExecutorType = StageExecutor['type'];
 
 export interface FlowStage {
     readonly id: string;
-    /** 展示名（实现 / 评审 / 验证 / PR / merge / 结束） */
+    /** 展示名（实现 / 评审 / 验证 / 结束） */
     readonly name: string;
-    readonly actor: FlowActor;
-    readonly advance: FlowAdvance;
-    /** bot 阶段的提示词（会拼进这一轮）；human / action 阶段可省 */
-    readonly instruction?: string;
+    /** 谁执行这段（判别式联合；缺省 / 漏写由 `validateStages` 拦住） */
+    readonly executor: StageExecutor;
 }
+
+/** 三种 type 的取值（校验用；也是「归一出 type」的唯一判据） */
+export const STAGE_EXECUTOR_TYPES: readonly StageExecutorType[] = ['bot', 'human', 'end'];
 
 /**
  * run 只有 5 个状态（2026-12-05 用户定的口径）。
@@ -195,50 +226,203 @@ export interface FlowSpecInput {
     readonly stages: readonly FlowStage[];
 }
 
-const ACTORS = new Set(['bot', 'human', 'action']);
-const ADVANCES = new Set(['auto', 'human']);
+/**
+ * 把一个「阶段形状的东西」归一成 `StageExecutor`（纯函数、永不抛）。
+ *
+ * 认两种形状：
+ *   ① 新形状 `{ executor: { type, data } }`；
+ *   ② **旧形状**（存量 spec.yaml / 存量 `flow_runs.stages` 快照）：`actor` / `advance` /
+ *      `instruction` 三个平铺字段 —— `actor: bot` → bot、`actor: human|action` → human
+ *      （`action` 并入 human：代码里两者走完全同一个分支，只差一句提示文案）。
+ *
+ * 返回 `undefined` = **什么可辨的东西都没有**（连 `executor` 与 `actor` 都缺）：
+ * 校验层拿它报「这一阶段没写 executor」，读侧拿它兑底成 human（不静默造一个没指令的 bot）。
+ *
+ * 为什么归一只有一个入口：读快照 / 读 spec 文件 / 读 RPC 入参三条路都要它，
+ * 各自写一份的下场与这次治的病一样（改一处漏一处）。
+ */
+export function stageExecutorOf(raw: unknown): StageExecutor | undefined {
+    if (typeof raw !== 'object' || raw === null) return undefined;
+    const item = raw as Record<string, unknown>;
+    /*
+     * ① 新形状：`executor` 在。
+     *
+     * `type` 不合法 / `data` 缺失时只取 `type`，**不在读侧悄悄纠成别的 type** ——
+     * 读侧静默纠错的话，人在 yaml 里写错的东西永远不会被校验层说出来（校验层读的是同一份
+     * `stageExecutorOf`，它就再也看不到「原本是什么」了）。差的那部分交给 `validateStages` 报。
+     */
+    const rawExecutor = item['executor'];
+    if (typeof rawExecutor === 'object' && rawExecutor !== null) {
+        const exec = rawExecutor as Record<string, unknown>;
+        const type = exec['type'];
+        if (type === 'end') return { type: 'end' };
+        if (type === 'human') return { type: 'human' };
+        if (type === 'bot') {
+            const data = exec['data'];
+            const bag = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
+            const use = bag['use'];
+            const instruction = bag['instruction'];
+            return {
+                type: 'bot',
+                data: {
+                    ...(use === 'owner' || use === 'new' ? { use } : {}),
+                    instruction: typeof instruction === 'string' ? instruction : '',
+                },
+            };
+        }
+        // `type` 写错（如 `action` / 空）：**当人阶段**收着，不造一个没指令的 bot
+        return { type: 'human' };
+    }
+    /*
+     * ② 旧形状（存量 spec.yaml 与存量 run 快照）：三个平铺字段。
+     *
+     * `actor: human` 与 `actor: action` 走同一个分支（见 `docs/plans/2026-12-08-stage-executor.md` §3.1），
+     * `advance` 不再读：它一直是「type 的第二份真源」，旧数据里零反例。
+     */
+    const rawActor = item['actor'];
+    if (rawActor === 'bot') {
+        return {
+            type: 'bot',
+            data: { instruction: typeof item['instruction'] === 'string' ? item['instruction'] : '' },
+        };
+    }
+    if (rawActor === 'human' || rawActor === 'action') return { type: 'human' };
+    return undefined;
+}
+
+/** 这一阶段是不是机器人干（唯一判据；别处不要再写 `actor === 'bot'` 那种第二份真源） */
+export function isBotStage(stage: FlowStage): boolean {
+    return stage.executor.type === 'bot';
+}
+
+/** 终态（虚拟节点）：不建 bot、不启动、不占席位 */
+export function isEndStage(stage: FlowStage): boolean {
+    return stage.executor.type === 'end';
+}
+
+/** bot 阶段要用的那个 bot 是复用 room 的 owner，还是为这段专建一个（缺省 owner） */
+export function stageBotUse(stage: FlowStage): StageBotUse {
+    return stage.executor.type === 'bot' ? (stage.executor.data.use ?? 'owner') : 'owner';
+}
+
+/** bot 阶段的提示词（人 / 终态阶段没有；调用方不必自己判 type） */
+export function stageInstruction(stage: FlowStage): string {
+    return stage.executor.type === 'bot' ? stage.executor.data.instruction : '';
+}
 
 /**
  * 校验一份阶段序列，返回人话错误列表（空数组 = 合法）。
  *
  * 为什么在存储层校验而不是界面层：spec 可以经 RPC 改、将来也能从文件导入，
  * 每个入口自己校验一遍必然漏。**这是唯一一道门。**
+ *
+ * 入参是**原始形状**（可能是新形状、也可能是旧形状）：校验必须看得见人真正写下的东西
+ * —— 先归一成 `executor` 再校验的话，「人阶段配了 data」这种错就被归一吞掉了（u211）。
  */
-export function validateStages(stages: readonly FlowStage[]): string[] {
+export function validateStages(stages: readonly unknown[]): string[] {
     const errors: string[] = [];
     if (stages.length === 0) {
         errors.push('阶段序列不能为空');
         return errors;
     }
     const seen = new Set<string>();
-    for (const [index, stage] of stages.entries()) {
+    for (const [index, raw] of stages.entries()) {
         const at = `第 ${String(index + 1)} 段`;
-        if (typeof stage.id !== 'string' || stage.id.trim() === '') {
+        const item = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+        const id = item['id'];
+        if (typeof id !== 'string' || id.trim() === '') {
             errors.push(`${at}：id 不能为空`);
-        } else if (!/^[a-z][a-z0-9_-]{0,23}$/.test(stage.id)) {
-            errors.push(`${at}：id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字），当前是「${stage.id}」`);
-        } else if (seen.has(stage.id)) {
-            errors.push(`${at}：id「${stage.id}」重复了（阶段 id 必须唯一，推进靠它认阶段）`);
+        } else if (!/^[a-z][a-z0-9_-]{0,23}$/.test(id)) {
+            errors.push(`${at}：id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字），当前是「${id}」`);
+        } else if (seen.has(id)) {
+            errors.push(`${at}：id「${id}」重复了（阶段 id 必须唯一，推进靠它认阶段）`);
         } else {
-            seen.add(stage.id);
+            seen.add(id);
         }
-        if (typeof stage.name !== 'string' || stage.name.trim() === '') {
+        const name = item['name'];
+        if (typeof name !== 'string' || name.trim() === '') {
             errors.push(`${at}：名字不能为空`);
         }
-        if (!ACTORS.has(stage.actor)) {
-            errors.push(`${at}：actor 只能是 bot / human / action，当前是「${String(stage.actor)}」`);
+        const label = typeof id === 'string' && id !== '' ? `「${id}」` : '';
+        const executor = item['executor'];
+        /*
+         * 旧形状（`actor` 平铺）**照样收**：存量 spec.yaml 与存量 run 快照都是它，
+         * 迁移策略是「读时兼容、不改人的文件」（定稿 §4.1）。所以这里只有在
+         * **两种形状都没写**时才报「没配 executor」。
+         */
+        if (typeof executor !== 'object' || executor === null) {
+            if (item['actor'] === undefined) {
+                errors.push(
+                    `${at}${label}：没配 executor —— 要写 \`executor: { type: bot | human | end }\`` +
+                        '（省略与「终点」分不开，所以必须显式写）',
+                );
+                continue;
+            }
+            // 旧形状：类型与提示词的判据与下面同一份，只是取值位置不同
+            const legacyBot = item['actor'] === 'bot';
+            if (legacyBot && (typeof item['instruction'] !== 'string' || item['instruction'].trim() === '')) {
+                errors.push(`${at}${label}：bot 阶段必须写 instruction（否则这一步的 bot 不知道要干什么）`);
+            }
+            if (!legacyBot && item['instruction'] !== undefined) {
+                errors.push(
+                    `${at}${label}：人阶段没有可指令的东西 —— \`instruction\` 只是 bot 阶段的字段，` +
+                        '写在这里永不生效；要留说明请写进需求文档或验收项',
+                );
+            }
+            continue;
         }
-        if (!ADVANCES.has(stage.advance)) {
-            errors.push(`${at}：advance 只能是 auto / human，当前是「${String(stage.advance)}」`);
+        const exec = executor as Record<string, unknown>;
+        const type = exec['type'];
+        if (type !== 'bot' && type !== 'human' && type !== 'end') {
+            errors.push(`${at}${label}：executor.type 只能是 bot / human / end，当前是「${String(type)}」`);
+            continue;
         }
-        // bot 阶段没有提示词 = 它不知道要干什么，起跑才发现就晚了
-        if (stage.actor === 'bot' && (stage.instruction ?? '').trim() === '') {
-            errors.push(`${at}：bot 阶段必须写 instruction（否则这一步的 bot 不知道要干什么）`);
+        const data = exec['data'];
+        const hasData = data !== undefined && data !== null;
+        if (type !== 'bot') {
+            /*
+             * 人 / 终态阶段**不许有 data**。
+             *
+             * 这正是 type+data 形状要治的病：全平铺时「人阶段配了 instruction」schema 能过、
+             * YAML 能读，语义是错的，要到运行时才发现「永不生效」。多一层嵌套后这个位置
+             * 根本不存在 —— schema 层就写不出来，校验层再说一遍人话。
+             */
+            if (hasData) {
+                errors.push(
+                    `${at}${label}：${type === 'human' ? '人阶段没有可指令的东西' : '终态阶段不执行任何东西'}` +
+                        ' —— 不能配 `executor.data`',
+                );
+            }
+            if (type === 'end') {
+                if (index !== stages.length - 1) {
+                    errors.push(`${at}${label}：end 是走完的落点，只能是最后一段`);
+                }
+            }
+            continue;
+        }
+        // ── type: bot ──
+        if (!hasData || typeof data !== 'object') {
+            errors.push(`${at}${label}：bot 阶段必须写 \`executor.data.instruction\`（否则这一步的 bot 不知道要干什么）`);
+            continue;
+        }
+        const bag = data as Record<string, unknown>;
+        if (typeof bag['instruction'] !== 'string' || bag['instruction'].trim() === '') {
+            errors.push(`${at}${label}：bot 阶段必须写 instruction（否则这一步的 bot 不知道要干什么）`);
+        }
+        const use = bag['use'];
+        if (use !== undefined && use !== 'owner' && use !== 'new') {
+            errors.push(`${at}${label}：executor.data.use 只能是 owner / new（缺省 owner），当前是「${String(use)}」`);
         }
     }
     return errors;
 }
 
+/**
+ * 把任意来源的阶段序列归一成**新形状**（纯函数、永不抛）。
+ *
+ * 三个来源都要它：`flow_specs.stages`（库里）、`flow_runs.stages`（存量 run 快照）、
+ * spec.yaml（磁盘）。旧形状由 `stageExecutorOf` 认，于是「旧文件不改也能推进」。
+ */
 export function parseStages(value: unknown): FlowStage[] {
     if (!Array.isArray(value)) return [];
     const out: FlowStage[] = [];
@@ -246,15 +430,15 @@ export function parseStages(value: unknown): FlowStage[] {
         if (typeof raw !== 'object' || raw === null) continue;
         const item = raw as Record<string, unknown>;
         if (typeof item['id'] !== 'string' || item['id'] === '') continue;
-        const actor = item['actor'] === 'human' || item['actor'] === 'action' ? item['actor'] : 'bot';
         out.push({
             id: item['id'],
             name: typeof item['name'] === 'string' && item['name'] !== '' ? item['name'] : item['id'],
-            actor,
-            advance: item['advance'] === 'human' ? 'human' : 'auto',
-            ...(typeof item['instruction'] === 'string' && item['instruction'] !== ''
-                ? { instruction: item['instruction'] }
-                : {}),
+            /*
+             * 两种形状都认不出来时兑底成 `human`：**不静默造一个没指令的 bot** ——
+             * 那种兑底会让一条坏数据变成「一个永远在等人、但看着像在跑的节点」（u186 那类病）。
+             * 人阶段至少停下来、界面说「等你」。
+             */
+            executor: stageExecutorOf(item) ?? { type: 'human' },
         });
     }
     return out;
