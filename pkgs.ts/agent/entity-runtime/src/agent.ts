@@ -858,27 +858,34 @@ function captureFailedTurn(input: {
 /**
  * 轮内水位的一行诊断（只在**真的到线**时写，平常一步都不记）。
  *
- * 两种结局必须分得清：
- *   · 折掉了 ⇒ INFO「折了几条」，证明门真的关上了；
+ * 三种结局必须分得清（`stuck` / `partial` 都是真正的危险状态，不是「一切正常」）：
+ *   · 折够了 ⇒ INFO「折了几条」，证明门真的关上了；
  *   · 折不动 ⇒ WARN「超线了但一条都折不动」，带 `foldableChars` —— 0 就意味着
- *     这一轮涨的东西不在工具输出里（模型自己写的长文 / 参数里的长 content），
- *     下一步就是上游 400，而错误卡上那行英文不会告诉你这件事。
+ *     这一轮涨的东西不在工具输出里（模型自己写的长文 / 参数里的长 content）；
+ *   · 折了但还是超线（长文本不够多 / 大头在别处）⇒ WARN `partial`：请求照样会超，
+ *     但至少日志里说得出「我们试过、只减了这么多」。
  */
 function logWatermark(diagnosis: WatermarkDiagnosis, result: WatermarkResult | null): void {
     const trigger = diagnosis.trigger;
     if (trigger === undefined || diagnosis.before < trigger) return;
+    const stillOver = result !== null && result.after >= trigger;
+    const outcome = result === null ? 'stuck' : stillOver ? 'partial' : 'collapsed';
     const attributes = {
         before: diagnosis.before,
         trigger,
         ...(diagnosis.target === undefined ? {} : { target: diagnosis.target }),
         foldableChars: diagnosis.foldableChars,
-        ...(result === null
-            ? { outcome: 'stuck' }
-            : { outcome: 'collapsed', collapsed: result.collapsed, after: result.after }),
+        ...(result === null ? {} : { collapsed: result.collapsed, after: result.after }),
+        outcome,
     };
     agentLog.emit({
-        severityNumber: result === null ? SeverityNumber.WARN : SeverityNumber.INFO,
-        body: result === null ? '轮内水位：超线但一条都折不动' : '轮内水位：已折叠早期工具输出',
+        severityNumber: outcome === 'collapsed' ? SeverityNumber.INFO : SeverityNumber.WARN,
+        body:
+            outcome === 'stuck'
+                ? '轮内水位：超线但一条都折不动'
+                : outcome === 'partial'
+                  ? '轮内水位：折了仍超线'
+                  : '轮内水位：已折叠早期工具输出',
         attributes,
     });
 }
