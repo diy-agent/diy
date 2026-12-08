@@ -106,6 +106,26 @@ describe('digestRequest：记结构不记全文', () => {
         expect(tools[0]!.name).toBe('big');
     });
 
+    it('wire 形的工具取 `function.name`（不是下标）', () => {
+        // 上游收到的形状就长这样（`@ai-sdk/openai-compatible` 实测）：名字在 `function.name`。
+        // 旧实现只读顶层 `name` ⇒ 整张清单退回 `[0]` `[1]`，等于看不到哪个工具在吃字节。
+        const record = digestRequest({
+            messages,
+            tools: [
+                { type: 'function', function: { name: 'unit_add', parameters: { type: 'object' } } },
+                { type: 'function', function: { name: 'bash', parameters: { type: 'object' } } },
+            ],
+        });
+        const tools = record.segments.find((s) => s.kind === 'tools')!.tools!;
+        expect(tools.map((t) => t.name).sort()).toEqual(['bash', 'unit_add']);
+    });
+
+    it('认不出的工具形状退回下标（至少能看出这里有个工具）', () => {
+        const record = digestRequest({ messages, tools: [{}, { name: '' }] });
+        const tools = record.segments.find((s) => s.kind === 'tools')!.tools!;
+        expect(tools.map((t) => t.name).sort()).toEqual(['[0]', '[1]']);
+    });
+
     it('没有 system / tools 就不占段（别画空段）', () => {
         const record = digestRequest({ messages });
         expect(record.segments.map((s) => s.kind)).toEqual(['messages']);
