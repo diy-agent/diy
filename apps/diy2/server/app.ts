@@ -72,7 +72,14 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botOfInstance, botStateOf, membersOfType, needsAttentionOutcome, profileOfBot } from '@diy-agent/protocol';
+import {
+    botOfInstance,
+    botStateOf,
+    derivedBotNameOf,
+    membersOfType,
+    needsAttentionOutcome,
+    profileOfBot,
+} from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -1890,7 +1897,24 @@ export async function createDiy2App(opts: {
                                 roomTitle: roomTitleOf(spec),
                                 roomType: spec.type === 'project' ? 'project' : spec.type === 'workflow' ? 'workflow' : 'task',
                                 botId: candidate.botId,
-                                botName: candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
+                                /*
+                                 * 名字规则的**唯一一处**（protocol 的 `derivedBotNameOf`）：
+                                 * 实例 bot 取依附对象的名字（任务标题 / 项目名），拿不到才回落出生模板名。
+                                 *
+                                 * 以前这里是 `role?.name`（纯模板名），于是这张表和 `rooms.list` 里的
+                                 * 名字对不上（前者「任务树与多会话」、后者「workflow接续工作」）——
+                                 * 用户看到的就是「发言人名字不断切换」（2026-12-08）。
+                                 * 阶段 bot 走 `stepName`（节点名），那是另一条来源，保持不动。
+                                 */
+                                botName:
+                                    candidate.stepName !== ''
+                                        ? candidate.stepName
+                                        : derivedBotNameOf(
+                                              instance === undefined
+                                                  ? { domainType: spec.type }
+                                                  : { domainType: instance.domainType, ...(instance.domainId === undefined ? {} : { domainId: instance.domainId }) },
+                                              store.listRooms(),
+                                          ) || (role?.name ?? candidate.botId),
                                 botColor: role?.color ?? '#8b8b8b',
                                 ...(typeof modelKey !== 'string' || modelKey.trim() === '' ? {} : { modelKey }),
                                 state,

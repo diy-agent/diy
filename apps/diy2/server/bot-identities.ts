@@ -8,48 +8,12 @@
 // 所有成员都会被过滤掉（症状：`room has no bot`）。实例只换 identity：名字 / 颜色 /
 // 人格 / 模型仍从它的出生模板继承（`botOfInstance`）。
 
-import { botOfInstance, botOfProfile } from '@diy-agent/protocol';
+import { botOfInstance, botOfProfile, derivedBotNameOf } from '@diy-agent/protocol';
 import type { Bot, Room, Store } from '@diy-agent/entity-runtime';
 
-/** 容器自己持有的名字（Room 没有 name：任务在 `data.title`、项目在 `data.name`） */
-function roomLabel(room: Room | undefined): string {
-    if (room === undefined) return '';
-    const title = room.data['title'];
-    if (typeof title === 'string' && title.trim() !== '') return title.trim();
-    const name = room.data['name'];
-    if (typeof name === 'string' && name.trim() !== '') return name.trim();
-    return '';
-}
 
-/**
- * 实例 bot 的显示名：**从依附对象派生**，不来自模板（用户 2026-12-02：
- * 「bot 本身不应该有 name 字段，name 属于依附的对象 —— 任务 bot 依附任务名，
- * 工作流 bot 依附工作流和步骤」）。
- *
- * 为什么必须派生而不是存一份：存了就永远是出生那一刻的快照 —— 任务改名、工作流换标题，
- * bot 还叫旧名字，历史消息与 session 里的自称跟着一起错。
- *
- * 派生规则：
- *   · task         → 任务标题
- *   · project      → 项目名
- *   · workflow-step→ **只取步骤名**（`dev` / `review`：2026-12-03 用户裁 ——
- *     之前是「<工作流标题> · dev」，标题一长就成了 `修改输入框和标题栏的'后台任务'… · dev`，
- *     消息作者、@ 补全、回执全被这串字撑满。区分哪次运行靠消息上的工作流归属标签）
- *   · 无归属       → 出生模板名（全局助手 / 老数据兜底）
- */
-function derivedName(
-    bot: { readonly domainType: string; readonly domainId?: string },
-    rooms: readonly Room[],
-): string {
-    /*
-     * 阶段 bot 的名字**不能**在这里派生（2026-12-05 用户：「@ 需要的是 bot 的名字，即 node 名字，
-     * 要和节点显示的名字一样」）。原来这里返回 domainId 的后半段（`dev`/`review`），于是
-     * @ 列表里是英文 id、节点上是「实现」—— 两套名字，@ 永远匹配不上。
-     * 现在走 fallback：`profile.name`，而每个阶段一个 profile，名字就是节点名。
-     */
-    const own = rooms.find((room) => room.id === bot.domainId);
-    return roomLabel(own);
-}
+
+
 
 /**
  * 现算身份表（不做缓存）：角色改名 / 新建实例都该立刻可见，缓存反而要维护失效点。
@@ -67,7 +31,12 @@ export function botIdentitiesOf(store: Store): Bot[] {
         // 实例级模型覆盖（2026-12-04）：工作流步骤 bot 可以各用各的模型，不跟着 profile 走
         const overridden =
             bot.modelKey === undefined ? identity : { ...identity, modelKey: bot.modelKey };
-        const name = derivedName(bot, rooms) || profile.name;
+        /*
+         * 名字规则**只有一份**（protocol 的 `derivedBotNameOf`）：前端 `botsOf` 用的是同一个，
+         * 两边各写一套就是 2026-12-08「发言人名字不断切换」那个 bug。
+         * 空串 = 拿不到依附对象 ⇒ 回落出生模板名。
+         */
+        const name = derivedBotNameOf(bot, rooms) || profile.name;
         // 工作流步骤 bot：人格也换成「这一步的职责」，不沿用任务那个「任务视角：…」
         // （2026-12-02 用户：「上下文也需要一致，不然 bot 会无法识别或称呼混乱」）
         // 旧模型（workflow-step）的 persona 定制随旧表一起下线（迁移 051）：

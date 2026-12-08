@@ -576,9 +576,17 @@ function EntryView({
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="mb-0.5 flex items-center gap-2 text-xs">
-                        <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
-                        </span>
+                        {/*
+                         * 名字走 `AuthorName`（**不要**直接读 `entry.author.name`）：
+                         * 那是写消息那一刻的快照，任务改名之后历史消息会一直显示旧名 ——
+                         * 同一个会话里新旧两个名字并列，用户看到的就是「发言人不断切换」
+                         * （2026-12-08 实测）。`AuthorName` 读身份表，改名下一帧就一致。
+                         */}
+                        {entry.author === undefined ? (
+                            <span className="font-medium">bot</span>
+                        ) : (
+                            <AuthorName author={entry.author} />
+                        )}
                         <span className="text-xs text-muted-foreground">
                             <Time at={entry.turn?.startedAt ?? entry.at} />
                         </span>
@@ -656,16 +664,32 @@ function EntryView({
                 <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 16 : 20} />
                 {continuation ? (
                     <>
-                        <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
-                        </span>
+                        {/*
+                         * 名字走 `AuthorName`（**不要**直接读 `entry.author.name`）：
+                         * 那是写消息那一刻的快照，任务改名之后历史消息会一直显示旧名 ——
+                         * 同一个会话里新旧两个名字并列，用户看到的就是「发言人不断切换」
+                         * （2026-12-08 实测）。`AuthorName` 读身份表，改名下一帧就一致。
+                         */}
+                        {entry.author === undefined ? (
+                            <span className="font-medium">bot</span>
+                        ) : (
+                            <AuthorName author={entry.author} />
+                        )}
                         <span className="text-muted-foreground opacity-70">↳ 接着上一条继续</span>
                     </>
                 ) : (
                     <>
-                        <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
-                        </span>
+                        {/*
+                         * 名字走 `AuthorName`（**不要**直接读 `entry.author.name`）：
+                         * 那是写消息那一刻的快照，任务改名之后历史消息会一直显示旧名 ——
+                         * 同一个会话里新旧两个名字并列，用户看到的就是「发言人不断切换」
+                         * （2026-12-08 实测）。`AuthorName` 读身份表，改名下一帧就一致。
+                         */}
+                        {entry.author === undefined ? (
+                            <span className="font-medium">bot</span>
+                        ) : (
+                            <AuthorName author={entry.author} />
+                        )}
                         {/* 工作流归属（2026-12-03）：这条属于哪个工件、哪一步 —— 对话与 Flow view
                             的共同语言。没有 workflow 元数据的普通对话不显示。 */}
                         {entry.workflow !== undefined && (

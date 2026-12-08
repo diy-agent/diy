@@ -14,7 +14,13 @@ import {
     type SessionInfo,
 } from '@diy-agent/chat-core';
 import { RpcChatClient } from '@diy-agent/chat-transport-rpc';
-import { botOfInstance, botOfProfile, type BotProfile, type BotProfileDefaults } from '@diy-agent/protocol';
+import {
+    botOfInstance,
+    botOfProfile,
+    derivedBotNameOf,
+    type BotProfile,
+    type BotProfileDefaults,
+} from '@diy-agent/protocol';
 import * as React from 'react';
 
 import {
@@ -935,6 +941,16 @@ export async function refreshCatalog(): Promise<void> {
  * 实例只换 identity，名字 / 颜色 / 人格 / 模型仍取它的出生模板（成员带的 `profileId`）。
  * 从前只按 profile 建这张表，实例 id 一个都查不到：活动条显示裸 id、@ 补全漏人。
  */
+/**
+ * 实例 id → 它依附的领域 id。拼法是 `bot-<domainId>`（`db.ts::ensureBot`），
+ * 反推就是去掉前缀。不是这个形状（老库成员直接用 profile id）⇒ undefined。
+ */
+function botIdDomainOf(botId: string): string | undefined {
+    if (!botId.startsWith('bot-')) return undefined;
+    const domain = botId.slice('bot-'.length);
+    return domain === '' ? undefined : domain;
+}
+
 function botsOf(
     botProfiles: readonly BotProfile[],
     defaultsOf: (type: string) => BotProfileDefaults | undefined,
@@ -958,6 +974,27 @@ function botsOf(
                     ? { id: member.botId, name: member.botId, color: '#9ca3af', persona: '', modelKey: '' }
                     : botOfInstance(profile, member.botId, defaultsOf(profile.type));
             /*
+             * 名字 = **依附对象的名字**，与服务端 `derivedBotNameOf` 同一条规则
+             * （2026-12-08 修「发言人名字不断切换」）。
+             *
+             * 之前这里直接用 `profile.name`（出生模板名），而服务端用的是任务标题 /
+             * 项目名 —— 同一个 bot 同一时刻两个名字：
+             *   服务端 → 「workflow接续工作」（任务改过的标题）
+             *   前端   → 「任务树与多会话」（出生模板名）
+             * 界面 `AuthorName` 优先读前端这份、取不到再回落消息里的 `author.name` 快照，
+             * 三套来源混着用，看起来就是名字在切换。
+             *
+             * 归属判据：实例 id 就是 `bot-<domainId>`（`db.ts::ensureBot` 拼的），
+             * 所以能从 `member.botId` 反推出它依附的房间，再用那个房间的标题 / 名字。
+             * 反推不出来（老库成员就是 profile id）⇒ 保持 `profile.name`。
+             */
+            const domainId = botIdDomainOf(member.botId);
+            const ownRoom = domainId === undefined ? undefined : rooms.find((item) => item.id === domainId);
+            const derivedName = derivedBotNameOf(
+                { domainType: room.type, ...(domainId === undefined ? {} : { domainId }) },
+                ownRoom === undefined ? [] : [ownRoom],
+            );
+            /*
              * 工作流步骤 bot（2026-12-03）：名字 = **节点名**（`dev` / `review`），与服务端
              * `botIdentitiesOf` 的派生规则对齐。
              *
@@ -967,7 +1004,7 @@ function botsOf(
              */
             const parsed = /^bot-(wf-[a-z0-9]+)-([a-z0-9_-]+)$/i.exec(member.botId);
             if (parsed === null) {
-                out[member.botId] = bot;
+                out[member.botId] = derivedName === '' ? bot : { ...bot, name: derivedName };
                 continue;
             }
             out[member.botId] = { ...bot, name: parsed[2] ?? bot.name };

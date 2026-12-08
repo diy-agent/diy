@@ -73,6 +73,52 @@ export function botOfInstance(
     return { ...botOfProfile(role, config), id: instanceId, ...(domainId === undefined ? {} : { homeRoomId: domainId }) };
 }
 
+/**
+ * 实例 bot 的显示名：**从依附对象派生**，不来自出生模板（2026-12-02 用户：
+ * 「bot 本身不应该有 name 字段，name 属于依附的对象 —— 任务 bot 依附任务名，
+ * 工作流 bot 依附工作流和步骤」）。
+ *
+ * 为什么必须派生而不是存一份：存了就永远是出生那一刻的快照 —— 任务改名之后 bot 还叫旧名字，
+ * 历史消息与 session 里的自称跟着一起错。
+ *
+ * ## 为什么放在 protocol（2026-12-08 修「发言人名字不断切换」）
+ *
+ * 这条规则原来**在服务端有、前端没有**：`apps/diy2/server/bot-identities.ts` 用
+ * 「依附对象标题」派生，而前端 `store.tsx::botsOf` 用 `profile.name`（出生模板名）。
+ * 于是同一个 bot 同一时刻有两个名字 ——
+ *
+ *   服务端（`derivedName`）→ 任务标题「workflow接续工作」
+ *   前端（`botsOf`）      → 模板名「任务树与多会话」
+ *
+ * 界面 `AuthorName` 优先读前端那份、取不到再回落消息里的 `author.name` 快照，
+ * 三套来源混着用，看起来就是「发言人名字不断切换」。
+ *
+ * 收敛到 protocol 之后两边只剩一份规则：谁要展示 bot 名，就调这个函数。
+ *
+ * 派生规则：
+ *   · task / project → 容器自己的名字（任务标题 / 项目名）
+ *   · 拿不到容器    → 返回 `''`（**调用方回落到 `profile.name`**：全局助手 / 老数据兜底）
+ *
+ * ⚠️ 工作流阶段 bot **不要**走这里：它的名字是节点名（`实现` / `评审`），
+ * 来自它自己的 profile（每个阶段一个 profile）。它没有 domainId 指向的房间，
+ * 或者指向的是 run 房间 —— 拿房间标题当名字会变成「<工作流标题> · dev」那种长串
+ * （2026-12-03 用户裁过：太长了，消息作者 / @ 补全全被撑满）。
+ */
+export function derivedBotNameOf(
+    bot: { readonly domainType: string; readonly domainId?: string },
+    rooms: readonly { readonly id: string; readonly data: Record<string, unknown> }[],
+): string {
+    // 阶段 bot（`domain_type = 'flow-stage'`）：名字由它自己的 profile 说了算
+    if (bot.domainType === 'flow-stage') return '';
+    const own = rooms.find((room) => room.id === bot.domainId);
+    if (own === undefined) return '';
+    const title = own.data['title'];
+    if (typeof title === 'string' && title.trim() !== '') return title.trim();
+    const name = own.data['name'];
+    if (typeof name === 'string' && name.trim() !== '') return name.trim();
+    return '';
+}
+
 // ── 成员 ──────────────────────────────────────────────────────
 
 export function membersOf(room: Room): readonly RoomMember[] {
