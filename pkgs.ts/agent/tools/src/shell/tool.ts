@@ -10,6 +10,10 @@
 //   effectiveArgs（与聊天里显示的「工具实际收到」共用同一份）
 // 工具语义（前台执行 / 抛错判据 / 结果头）全在这里，宿主改不了。
 
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
+
 import { tool } from 'ai';
 import { z } from 'zod';
 import { renderFieldDocs } from '@diy-agent/context/schema/schema-doc';
@@ -40,6 +44,8 @@ export interface ShellEffectiveArgs {
     readonly command: string;
     readonly timeout: number;
     readonly background: boolean;
+    /** 这条命令实际在哪个目录跑（`cwd` 参数解析后的绝对路径；省略 = 房间目录） */
+    readonly cwd?: string;
 }
 
 /**
@@ -71,7 +77,12 @@ export interface ShellToolHost {
      * 「生效参数」补缺省。diy-app 传 `shared/tool-args::effectiveBashArgs`——
      * 聊天里显示「工具实际收到」用的是**同一份**，两处各补一次必然漂成"界面说前台、实际跑后台"。
      */
-    readonly effectiveArgs?: (raw: { command: string; timeout?: number; background?: boolean }) => ShellEffectiveArgs;
+    readonly effectiveArgs?: (raw: {
+        command: string;
+        timeout?: number;
+        background?: boolean;
+        cwd?: string;
+    }) => ShellEffectiveArgs;
     /** 子进程起来了（宿主登记进程组归属 / 面板 pid） */
     readonly onSpawn?: (pid: number, call: ShellCallInfo) => void;
     /** 前台调用的「转后台」句柄（宿主登记到自己的表；不登记 = UI 没有按钮） */
@@ -85,8 +96,38 @@ export interface ShellToolHost {
     /**
      * 后台模式（##408 刀 8）：**不传 = 本宿主没有 job 账本 ⇒ 不开放 `background`**
      * （参数与描述里那一句一起消失，免得告诉模型一个必然失败的选择）。
+     *
+     * 2026-12-08：多了 `cwd`（与前台同一个语义）—— 后台命令也要能指定在哪个目录跑，
+     * 否则「起服务」这类命令依旧得写 `cd xx && …`。
      */
-    readonly background?: (input: { command: string; timeoutMs: number; toolCallId?: string }) => Promise<string>;
+    readonly background?: (input: {
+        command: string;
+        timeoutMs: number;
+        toolCallId?: string;
+        cwd?: string;
+    }) => Promise<string>;
+}
+
+/**
+ * 把 `cwd` 参数解成绝对路径。相对路径按房间目录（`base`）解析，`~/x` 展开 home。
+ *
+ * 为什么不在命令里让模型自己 `cd`（2026-12-08 用户口径：「目录更像是一种备注……执行 bash 时
+ * 设置 cwd，就不需要 `cd xx`」）：`cd … && …` 每多一层就多一次拼错的机会，而且失败时到底是
+ * 「目录不对」还是「命令不对」看不出。把它提成参数：解析一次、结果头里也带它。
+ */
+export function resolveCommandCwd(input: string, base: string): string {
+    const text = input.trim();
+    const expanded = text === '~' ? homedir() : text.startsWith('~/') ? resolve(homedir(), text.slice(2)) : text;
+    return resolve(base, expanded);
+}
+
+/** 工作目录能不能用：不能用就返回一句人话（`undefined` = 可用） */
+function dirProblemOf(dir: string): string | undefined {
+    try {
+        return statSync(dir).isDirectory() ? undefined : '是个文件，不是目录';
+    } catch {
+        return '目录不存在';
+    }
 }
 
 /** 审计里的结果摘要上限（与宿主 appendAudit 的口径一致） */
@@ -101,10 +142,20 @@ function clip(s: string, n = 500): string {
  * `timeout` 省略 / 0 = 不设超时；负数 / 小数夹到 0 / 向下取整；非数字当没给；`background` 只认严格 true。
  * ⚠️ 宿主要有自己的「同一份」实现（聊天显示要用）就传 `effectiveArgs` —— 别让两处各补一次。
  */
-function defaultEffectiveArgs(raw: { command: string; timeout?: number; background?: boolean }): ShellEffectiveArgs {
+function defaultEffectiveArgs(raw: {
+    command: string;
+    timeout?: number;
+    background?: boolean;
+    cwd?: string;
+}): ShellEffectiveArgs {
     const t =
         typeof raw.timeout === 'number' && Number.isFinite(raw.timeout) ? Math.max(0, Math.floor(raw.timeout)) : 0;
-    return { command: raw.command, timeout: t, background: raw.background === true };
+    return {
+        command: raw.command,
+        timeout: t,
+        background: raw.background === true,
+        ...(raw.cwd === undefined ? {} : { cwd: raw.cwd }),
+    };
 }
 
 /**
@@ -129,7 +180,8 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                         ]
                       : []),
                   '长任务写法：`nohup <命令> > /tmp/x.log 2>&1 < /dev/null & disown` 立刻返回，然后用**另一条**命令 `tail /tmp/x.log` 取增量；不要在同一条命令里 sleep 等它跑完。',
-                  'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。相对路径一律按 cwd（项目目录）解析。',
+                  'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。',
+                  '相对路径一律按 `cwd` 参数（省略 = 房间目录）解析；**要换目录就给 `cwd`，不要写 `cd xx && …`** —— 结果头里会带实际的工作目录，目录不存在会当场说清。',
                   '结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
               ]
@@ -149,6 +201,13 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
         ).join('\n'),
         inputSchema: z.object({
             command: z.string().describe(isBash ? '要执行的 bash 命令' : '要执行的 PowerShell 命令'), // os-boundary-ok: 用户可见文案
+            cwd: z
+                .string()
+                .optional()
+                .describe(
+                    '这条命令在哪个目录跑：绝对路径，或相对房间目录的相对路径（`~/x` 会展开）。' +
+                        '省略 = 房间目录。**要换目录就用它，不要写 `cd xx && …`**；目录不存在会当场报错并说清按什么解析。',
+                ),
             timeout: z
                 .number()
                 .optional()
@@ -174,13 +233,42 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
             const value = host.toModelOutput === undefined ? text : await host.toModelOutput(text, toolCallId);
             return { type: 'text' as const, value };
         },
-        execute: async ({ command, timeout, background }, opts) => {
+        execute: async ({ command, timeout, background, cwd: rawCwd }, opts) => {
             const execOpts = opts as { abortSignal?: AbortSignal; toolCallId?: string } | undefined;
             const call: ShellCallInfo = {
                 command,
                 ...(execOpts?.toolCallId ? { toolCallId: execOpts.toolCallId } : {}),
             };
             const t0 = Date.now();
+            /*
+             * 工作目录：`cwd` 参数（2026-12-08 用户口径「执行 bash 时设置 cwd，就不需要 cd xx」）。
+             *
+             * 解析规则：绝对路径照用，相对路径按房间目录解析，`~/x` 展开 home。
+             * 不存在 / 不是目录时**当场说清**（带上按什么解析出来的绝对路径）——
+             * 让 spawn 去报 `ENOENT` 的话，模型分不清是「目录不对」还是「命令不对」。
+             */
+            const requested = typeof rawCwd === 'string' && rawCwd.trim() !== '' ? rawCwd : undefined;
+            const dir = requested === undefined ? cwd : resolveCommandCwd(requested, cwd);
+            if (requested !== undefined) {
+                const problem = dirProblemOf(dir);
+                if (problem !== undefined) {
+                    return (
+                        renderBashHead({
+                            ok: false,
+                            duration_ms: 0,
+                            timeout_ms: 0,
+                            timed_out: false,
+                            killed: false,
+                            truncated: false,
+                            stdout_bytes: 0,
+                            stderr_bytes: 0,
+                            cwd: dir,
+                        }) +
+                        `[工作目录不可用] ${dir}：${problem}。\n` +
+                        `（这条 cwd 按房间目录 ${cwd} 解析；要给绝对路径或用 ~/…）`
+                    );
+                }
+            }
             // 自杀护栏（2026-11-05 恢复，判据改由宿主注入）：
             // 以前写死在这里的判据是「命令文本 + main/index.mjs」，分不清宿主与 agent 自建实例。
             // 现在只留**钩子位**，判据归宿主（它知道自己的数据根）——
@@ -197,17 +285,18 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                         truncated: false,
                         stdout_bytes: 0,
                         stderr_bytes: 0,
-                        cwd,
+                        cwd: dir,
                     }) + `[已拦截] ${verdict.reason}`
                 );
             }
             // write-ahead 审计：先落盘再执行，保证最后一幕不丢
-            host.audit?.({ phase: 'bash-start', cwd, command });
+            host.audit?.({ phase: 'bash-start', cwd: dir, command });
             // **生效参数**：缺省值只在这里补一次（宿主传 effectiveArgs 时与聊天显示同源）。
             const eff = (host.effectiveArgs ?? defaultEffectiveArgs)({
                 command,
                 ...(typeof timeout === 'number' ? { timeout } : {}),
                 ...(typeof background === 'boolean' ? { background } : {}),
+                ...(requested === undefined ? {} : { cwd: dir }),
             });
             // ── 后台模式（##408 刀 8）──
             // 与前台共用**同一个** bash 工具和同一套入参，只由 `background` 一位分叉：
@@ -223,6 +312,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                 return host.background({
                     command,
                     timeoutMs: eff.timeout,
+                    ...(requested === undefined ? {} : { cwd: dir }),
                     ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
                 });
             }
@@ -237,7 +327,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
             try {
                 run = await runBash(
                     command,
-                    cwd,
+                    dir,
                     host.limits,
                     execOpts?.abortSignal,
                     {
@@ -259,7 +349,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
             }
             host.audit?.({
                 phase: 'bash-end',
-                cwd,
+                cwd: dir,
                 command,
                 ms: Date.now() - t0,
                 result: clip(run.text, 500),

@@ -7,6 +7,10 @@
 //   ③ 宿主没给 background 时：**参数与描述里那一句都不出现**（不告诉模型一个必然失败的选择）
 //   ④ 宿主切面按顺序被调：audit(bash-start) → onSpawn → audit(bash-end) → onEnd
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, it, expect } from 'vitest';
 import { makeShellTool, FALLBACK_SHELL, type ShellAuditEvent, type ShellCallInfo } from '../src/index.js';
 
@@ -45,7 +49,7 @@ describe('makeShellTool（搬包后的工具语义，##515）', () => {
             limits: { bashTimeoutMs: 1_000 },
         }) as unknown as Executable;
 
-        expect(Object.keys(tool.inputSchema.shape)).toEqual(['command', 'timeout']);
+        expect(Object.keys(tool.inputSchema.shape)).toEqual(['command', 'cwd', 'timeout']);
         expect(tool.description).not.toContain('background: true');
     });
 
@@ -93,5 +97,75 @@ describe('makeShellTool（搬包后的工具语义，##515）', () => {
 
         await tool.execute({ command: 'true', timeout: 1500 });
         expect(seen).toEqual({ command: 'true', timeout: 1500 });
+    });
+});
+
+describe('`cwd` 参数（2026-12-08）：换目录不用写 `cd xx && …`', () => {
+    it('给了 cwd：命令就在那个目录里跑，结果头里的 cwd 是它', async () => {
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: process.cwd(),
+            limits: { bashTimeoutMs: 5_000 },
+        }) as unknown as Executable;
+
+        const out = String(await tool.execute({ command: 'pwd', cwd: '/tmp' }));
+        expect(out).toContain('cwd: /tmp');
+        // macOS 的 /tmp 是 /private/tmp 的符号链接：pwd 可能给任一个，两种都认
+        expect(out).toMatch(/(^|\n)(\/tmp|\/private\/tmp)\s*$/m);
+    });
+
+    it('相对路径按房间目录解析（`~/` 也认）', async () => {
+        const base = mkdtempSync(join(tmpdir(), 'shell-cwd-'));
+        mkdirSync(join(base, 'sub'));
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: base,
+            limits: { bashTimeoutMs: 5_000 },
+        }) as unknown as Executable;
+
+        const out = String(await tool.execute({ command: 'pwd', cwd: 'sub' }));
+        expect(out).toContain(`cwd: ${join(base, 'sub')}`);
+        rmSync(base, { recursive: true, force: true });
+    });
+
+    it('cwd 不存在：当场说清（不交给 spawn 报 ENOENT），且不改用别的目录跑', async () => {
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: process.cwd(),
+            limits: { bashTimeoutMs: 5_000 },
+        }) as unknown as Executable;
+
+        const out = String(await tool.execute({ command: 'pwd', cwd: '/definitely/not/here' }));
+        expect(out).toContain('ok: false');
+        expect(out).toContain('[工作目录不可用]');
+        expect(out).toContain('/definitely/not/here');
+        expect(out).toContain('目录不存在');
+    });
+
+    it('cwd 是个文件：也说清是「不是目录」', async () => {
+        const base = mkdtempSync(join(tmpdir(), 'shell-cwd-'));
+        const file = join(base, 'a.txt');
+        writeFileSync(file, 'x');
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: base,
+            limits: { bashTimeoutMs: 5_000 },
+        }) as unknown as Executable;
+
+        const out = String(await tool.execute({ command: 'pwd', cwd: 'a.txt' }));
+        expect(out).toContain('[工作目录不可用]');
+        expect(out).toContain('不是目录');
+        rmSync(base, { recursive: true, force: true });
+    });
+
+    it('后台模式把解析后的 cwd 交给宿主', async () => {
+        const seen: Array<{ command: string; cwd?: string }> = [];
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: '/tmp',
+            limits: { bashTimeoutMs: 5_000 },
+            background: async (input) => {
+                seen.push({ command: input.command, ...(input.cwd === undefined ? {} : { cwd: input.cwd }) });
+                return '已转到后台：r-1';
+            },
+        }) as unknown as Executable;
+
+        await tool.execute({ command: 'npm run dev', background: true, cwd: '/var' });
+        expect(seen).toEqual([{ command: 'npm run dev', cwd: '/var' }]);
     });
 });

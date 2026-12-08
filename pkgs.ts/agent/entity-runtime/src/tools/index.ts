@@ -149,10 +149,16 @@ export function buildRoomTools(options: RoomToolsOptions): ToolSet {
             ...(jobs === undefined
                 ? {}
                 : {
-                      background: async (input: { command: string; timeoutMs: number; toolCallId?: string }) => {
+                      background: async (input: {
+                          command: string;
+                          timeoutMs: number;
+                          toolCallId?: string;
+                          cwd?: string;
+                      }) => {
                           const run = await jobs.registry.spawn({
                               command: input.command,
-                              cwd,
+                              // 后台命令也认 `cwd`（与前台同一语义；解析与校验已在 shell 工具里做完）
+                              cwd: input.cwd ?? cwd,
                               title: input.command.split('\n')[0]?.slice(0, 120) ?? input.command.slice(0, 120),
                               origin: {
                                   taskUri: jobs.owner,
