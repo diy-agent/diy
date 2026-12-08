@@ -213,6 +213,77 @@ describe('createSessionJournal（真文件）', () => {
         expect(journal.load()?.entries).toHaveLength(4);
     });
 
+    /**
+     * **进程内缓存不能短路掉悬空修复**（2026-12-08，本轮事故的回归网）。
+     *
+     * 背景：启动提速给 `load()` 加了进程内缓存（同一 bot 在 7 个房间只重放一次）。
+     * 而另一条线（f9b92354）在 `load()` 里加「不论轮是否闭合都补悬空 tool-call」。
+     * 两者合在一起时，第一版是**先看缓存、命中就直接返回** —— 于是修好的那份从未被算出来，
+     * 悬空调用留在内存里，之后每一轮发请求都抛 `AI_MissingToolResultsError`。
+     *
+     * 真正致命的是这个组合的**形态**：缓存命中在第二次 load 才发生，所以单看「第一次 load
+     * 修没修」的测试是绿的，而线上每轮都挂。这条测试专门按「同一句柄 load 两次」写，
+     * 第二次就是线上那个命中缓存的路径。
+     */
+    it('缓存命中时也要是修好的那份（不能把悬空调用带回来）', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        // 已闭合的轮 + 悬空调用：正是线上那种「不在 openTurn 里」的形状
+        journal.commit({
+            turn: 457,
+            collapsed: 0,
+            entries: [user('开始'), toolCall('orphan-cached'), user('下一轮')],
+            logSeq: 9,
+            closedTurnId: 't458',
+        });
+
+        const first = journal.load();
+        // 第一次：补上了
+        expect(first?.entries).toHaveLength(4);
+        // 第二次走缓存路径：**仍然**是补好的那份，且不会少、不会多
+        const second = journal.load();
+        expect(second?.entries).toHaveLength(4);
+        expect(second?.entries[2]!.message.role).toBe('tool');
+        const content = second!.entries[2]!.message.content as Array<{ toolCallId: string; output: { type: string } }>;
+        expect(content[0]!.toolCallId).toBe('orphan-cached');
+        expect(content[0]!.output.type).toBe('error-text');
+
+        // 缓存的是修好的那份：拿它当 transcript 发请求时**没有悬空调用**
+        // （判据与 AI SDK 的 convertToLanguageModelPrompt 一致：user/system 出现时不该有未配对的 call）
+        const open = new Set<string>();
+        for (const entry of second!.entries) {
+            const message = entry.message;
+            const parts = Array.isArray(message.content) ? message.content : [];
+            if (message.role === 'assistant') {
+                for (const part of parts) {
+                    if ((part as { type?: string }).type === 'tool-call') {
+                        open.add((part as { toolCallId: string }).toolCallId);
+                    }
+                }
+            } else if (message.role === 'tool') {
+                for (const part of parts) {
+                    if ((part as { type?: string }).type === 'tool-result') {
+                        open.delete((part as { toolCallId: string }).toolCallId);
+                    }
+                }
+            } else if (message.role === 'user' || message.role === 'system') {
+                expect(open.size).toBe(0);
+            }
+        }
+        expect(open.size).toBe(0);
+    });
+
+    it('写盘之后缓存立刻失效（不会把旧快照当成当前会话）', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.commit({ turn: 1, collapsed: 0, entries: [user('第一版')], logSeq: 1 });
+        expect(journal.load()?.entries).toHaveLength(1);
+
+        // 再写一轮：缓存必须作废，否则读回来是「第一版」
+        journal.commit({ turn: 2, collapsed: 0, entries: [user('第一版'), user('第二版')], logSeq: 2 });
+        expect(journal.load()?.entries).toHaveLength(2);
+    });
+
     it('未闭合轮 + 悬空 tool-call ⇒ load 自动补 error-text 并原子重写', async () => {
         const file = await tempFile();
         const journal = createSessionJournal(file);
