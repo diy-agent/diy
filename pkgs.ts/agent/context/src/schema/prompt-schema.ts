@@ -131,6 +131,17 @@ export const AssembleGlobalsSchema = z.object({
             isAppDir: z.boolean().describe('是否 diy 仓库'),
         })
         .describe('工作目录与回退'),
+    dirs: z
+        .object({
+            project: z.string().optional().describe('项目目录（稳定）：这条工作所属项目在哪个仓'),
+            home: z.string().optional().describe('专属目录：这个任务自己的记录 / 产物的家'),
+            workdir: z.string().optional().describe('本次干活目录（流动）：这次真在哪个目录动手'),
+        })
+        .optional()
+        .describe(
+            '目录三层（2026-12-08）：**项目目录 / 专属目录 / 工作目录**。' +
+                '只有这三项，**没有「全机 worktree 一览」**——目录名不是归属证据，未登记的目录不是你的',
+        ),
     chain: z.array(ChainItemSchema).describe('AGENTS.md 链（逐层，用 :for 迭代）'),
     skills: z.array(SkillSchema).describe('技能清单（空则整节跳过）'),
     /**

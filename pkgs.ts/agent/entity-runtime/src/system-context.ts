@@ -74,6 +74,14 @@ export interface RoomContextOptions {
     readonly unitsHint?: () => string | undefined;
     /** 房间成员（@ 键 / 是否主人格）：不传 = 不投 room 节 */
     readonly members?: () => readonly { id: string; name: string; key: string; main: boolean }[];
+    /**
+     * 目录三层的头两项（`workdir` 就是 `cwd`）：**项目目录 / 专属目录**。
+     *
+     * 为什么要它（2026-12-08 用户裁）：`worktrees` 节删掉之后，模型连「这次该在哪个目录动手」
+     * 都只能从 `cwd` 一处推；而「项目在哪」「这个任务自己的记录放哪」是两件不同的事：
+     * 前者稳定、后者是产物的家。三样分开投，模型才不用猜（##213/214）。
+     */
+    readonly dirs?: { readonly project?: string; readonly home?: string };
 }
 
 /** 知识库索引（项目优先、设备兜底；形状与 `AssembleGlobalsSchema.kb` 一致） */
@@ -257,6 +265,62 @@ function unitsProvider(get?: () => UnitBoard, hint?: () => string | undefined): 
     };
 }
 
+/**
+ * 目录三层里的前两项（##213/214）：**项目目录 / 专属目录**。
+ *
+ * 为什么不从 `cwd` 推：cwd 是「这次在哪儿动手」（流动），而「所属项目在哪个仓」与
+ * 「这个任务自己的记录放哪」是另两件事 —— 拿 cwd 代表它们，模型就会把「我在主仓」
+ * 当成「这个任务的唯一目录」（就是 2026-12-08 误删 worktree 那个根的上一级）。
+ *
+ * 取数：任务房的 `data.dir` / `data.taskDir` 在创建时就快照好了（不跨聚合读）；
+ * 工作流房自己没有这两个字段，归属在 owner 上（project | task），查一次。
+ */
+export function dirsOfRoom(input: {
+    spec: RoomContextSpec;
+    /** 查一个房间（工作流房查 owner 用） */
+    roomOf: (id: string) => { readonly data: Record<string, unknown> } | undefined;
+}): { project?: string; home?: string } {
+    const read = (data: Record<string, unknown>, key: string): string => {
+        const value = data[key];
+        return typeof value === 'string' ? value.trim() : '';
+    };
+    const pair = (project: string, home: string): { project?: string; home?: string } => ({
+        ...(project === '' ? {} : { project }),
+        ...(home === '' ? {} : { home }),
+    });
+    const { spec } = input;
+    if (spec.type !== 'workflow') return pair(read(spec.data, 'dir'), read(spec.data, 'taskDir'));
+    const ownerId = read(spec.data, 'ownerId');
+    if (ownerId === '') return {};
+    const owner = input.roomOf(ownerId);
+    if (owner === undefined) return {};
+    return pair(read(owner.data, 'dir'), read(owner.data, 'taskDir'));
+}
+
+/**
+ * 目录三层：项目目录 / 专属目录 / 工作目录（`workdir` = 房间的 cwd）。
+ *
+ * **只给这三项**，不给「全机 worktree 一览」：后者的 `room` / `title` 是从目录名数字前缀猜的、
+ * `ago` 是 mtime —— 对「另一个房间里的我」同样成立，于是「内容已合入 ⇒ 可以删」有了错误支撑
+ * （2026-12-08 真事，见 `DIR_OWNERSHIP`）。归属只能靠登记，不能靠扫盘。
+ */
+function dirsProvider(opts: RoomContextOptions): ContextProvider {
+    return {
+        key: 'dirs',
+        provide: () => {
+            const out: { project?: string; home?: string; workdir?: string } = {};
+            const project = opts.dirs?.project?.trim() ?? '';
+            if (project !== '') out.project = project;
+            const home = opts.dirs?.home?.trim() ?? '';
+            if (home !== '') out.home = home;
+            const workdir = opts.cwd.trim();
+            if (workdir !== '') out.workdir = workdir;
+            // 三项全空（没有 cwd 的房间）= 整节省略，不造空串冒充
+            return out.workdir === undefined && out.project === undefined && out.home === undefined ? undefined : out;
+        },
+    };
+}
+
 /** 房间成员（低频）：模型要 @ 谁，得先知道房里有什么名字 */
 function roomProvider(opts: RoomContextOptions): ContextProvider {
     return {
@@ -374,6 +438,7 @@ export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),
         roomProvider(opts),
+        dirsProvider(opts),
         journalProvider(opts.journal),
         unitsProvider(opts.units, opts.unitsHint),
         taskProvider(opts.spec, opts.cwd),

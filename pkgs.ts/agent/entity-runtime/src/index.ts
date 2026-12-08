@@ -148,7 +148,7 @@ export {
 } from './spec-store';
 export type { SeedResult, SpecFile } from './spec-store';
 export type { RoomStatus } from './types';
-export { createRoomContext } from './system-context';
+export { createRoomContext, dirsOfRoom } from './system-context';
 export { buildRoomTools, type RoomJobs, type RoomToolsOptions, type RunCodeHost } from './tools/index';
 export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type RoomJobsHost } from './jobs';
 export { RoomLog, toMessage, type RoomEntry, type RoomEntryInput } from './room-log';
