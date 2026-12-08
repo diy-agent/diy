@@ -127,6 +127,8 @@ export interface JournalSnapshot {
 
 /** 一次请求的用量与金额（journal `usage` 记录的正身） */
 export interface JournalUsageRecord {
+    /** 记录时刻（写端 `usage()` 自己补；调用方不用给） */
+    at?: string;
     turn: number;
     turnId: string;
     /** 本轮内的步序号（0 起） */

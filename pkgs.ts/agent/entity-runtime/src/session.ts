@@ -394,7 +394,7 @@ export class BotSession {
      */
     private stepUsages: Array<{ modelKey: string; usage: TokenUsage; cost?: number; pricing?: TurnPricing }> = [];
     /** 本轮 vision 子请求（read_image）：不进上下文水位，但进结算/花费；模型可能不同于主模型 */
-    private visionCalls: Array<{ modelKey: string; usage: TokenUsage }> = [];
+    private visionCalls: Array<{ modelKey: string; usage: TokenUsage; cost?: number }> = [];
     /** 最近一次运行的轮次号（手动压缩时用它，不额外消耗轮次） */
     private turnNow = 0;
     /** 当前使用的模型：房间改模型时要能推下来（构造时的 deps.modelKey 只是初值） */
@@ -520,25 +520,30 @@ export class BotSession {
      */
     recordVisionUsage(usage: TokenUsage, modelKey: string = this.effectiveModelKey()): void {
         const key = effectiveModelKeyOf(modelKey);
-        this.visionCalls.push({ modelKey: key, usage });
-        // 视觉子请求也是真花钱的一次请求：照主请求的规矩落 journal + 实时广播，
-        // 否则「读图那次」在崩溃恢复与轮中显示里都不存在（只在轮末结算行里露面）。
         const priced = this.turnCostOf(usage, Date.now(), key);
         const active = this.activeTurn;
-        if (active !== null) {
-            this.deps.journal?.usage({
-                turn: this.turnNow,
-                turnId: active.turnId,
-                step: this.stepUsages.length,
-                modelKey: key,
-                usage,
-                kind: 'vision',
-                ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
-            });
+        // 轮外（没有归属的轮）：只记在内存里给下一轮的结算求和，**不落盘也不广播** ——
+        // 没有 turnId 的事件到不了任何一条轮次下，硬发一个空 turnId 只会在界面状态里
+        // 造出一条无主的轮（`\u0000<botId>` 键），永远不消失。
+        if (active === null) {
+            this.visionCalls.push({ modelKey: key, usage, ...(priced?.cost === undefined ? {} : { cost: priced.cost }) });
+            return;
         }
+        this.visionCalls.push({ modelKey: key, usage, ...(priced?.cost === undefined ? {} : { cost: priced.cost }) });
+        // 视觉子请求也是真花钱的一次请求：照主请求的规矩落 journal + 实时广播，
+        // 否则「读图那次」在崩溃恢复与轮中显示里都不存在（只在轮末结算行里露面）。
+        this.deps.journal?.usage({
+            turn: this.turnNow,
+            turnId: active.turnId,
+            step: this.stepUsages.length,
+            modelKey: key,
+            usage,
+            kind: 'vision',
+            ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+        });
         this.emit({
             type: 'usage',
-            turnId: active?.turnId ?? '',
+            turnId: active.turnId,
             step: this.stepUsages.length,
             modelKey: key,
             usage,
@@ -548,7 +553,12 @@ export class BotSession {
         });
     }
 
-    /** 本轮到现在为止的累计（主请求各步 + 视觉子请求）：界面实时显示与 journal 求和同一口径 */
+    /**
+     * 本轮到现在为止的累计（主请求各步 + 视觉子请求）：界面实时显示与 journal 求和同一口径。
+     *
+     * 金额必须把 vision 也算上 —— 否则 tokens 含读图、金额不含，两个数说的不是同一件事
+     * （轮末 `turnCosts()` 会把 vision 加回来，于是「进行中比结算少一截」，看着像金额回退）。
+     */
     private usageRunning(): { usage: TokenUsage; cost?: number; requests: number } {
         let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
         let cost: number | undefined;
@@ -560,6 +570,7 @@ export class BotSession {
         }
         for (const call of this.visionCalls) {
             usage = addTokenUsage(usage, call.usage) ?? usage;
+            if (call.cost !== undefined) cost = (cost ?? 0) + call.cost;
             requests += 1;
         }
         return { usage, ...(cost === undefined ? {} : { cost }), requests };
@@ -608,15 +619,31 @@ export class BotSession {
         // 有**请求级明细**时只做求和：金额在每步那一刻就按**当时的价目**算好并落盘了，
         // 这里重算一遍会拿到「现在」的价 —— 与 journal 里写下的账打架。
         if (this.stepUsages.length > 0) {
-            const priced = this.stepUsages.filter(
-                (step): step is typeof step & { cost: number } => step.cost !== undefined,
-            );
-            const pricing = this.stepUsages.find((step) => step.pricing !== undefined)?.pricing;
+            // 主请求：直接用每步落盘前算好的金额（与 journal 里写的账一致）
+            const mainCosts = this.stepUsages
+                .map((step) => step.cost)
+                .filter((cost): cost is number => cost !== undefined);
+            const mainPricing = this.stepUsages.find((step) => step.pricing !== undefined)?.pricing;
+            // vision：它们不在 `stepUsages` 里（不进上下文），但钱要算。
+            // 注意不能「主请求无价目就直接返回 {}」—— 那样会把 vision 那部分也吞掉。
+            const vision = this.visionCalls
+                .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey))
+                .filter((item): item is NonNullable<typeof item> => item !== undefined);
+            const costs = [
+                ...mainCosts,
+                ...vision.map((item) => item.cost).filter((cost): cost is number => cost !== undefined),
+            ];
+            const pricing = mainPricing ?? vision[0]?.pricing;
             return {
-                ...(pricing === undefined ? {} : { pricing }),
-                ...(priced.length === 0
+                ...(pricing === undefined
                     ? {}
-                    : { cost: priced.reduce((sum, step) => sum + step.cost, 0) + (this.visionCostOf(endedAt) ?? 0) }),
+                    : {
+                          pricing: {
+                              ...pricing,
+                              ...(vision.length === 0 ? {} : { vision: vision.map((item) => item.pricing) }),
+                          },
+                      }),
+                ...(costs.length === 0 ? {} : { cost: costs.reduce((sum, cost) => sum + cost, 0) }),
             };
         }
         const main = this.turnCostOf(this.turnUsage, endedAt, this.effectiveModelKey());
@@ -639,14 +666,6 @@ export class BotSession {
                   }),
             ...(costs.length === 0 ? {} : { cost: costs.reduce((sum, cost) => sum + cost, 0) }),
         };
-    }
-
-    /** vision 子请求按各自模型的价目结算后求和（明细里只存了主请求的金额） */
-    private visionCostOf(endedAt: number): number | undefined {
-        const costs = this.visionCalls
-            .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey)?.cost)
-            .filter((cost): cost is number => cost !== undefined);
-        return costs.length === 0 ? undefined : costs.reduce((sum, cost) => sum + cost, 0);
     }
 
     stats(): SessionStats {

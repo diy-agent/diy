@@ -196,8 +196,9 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                         ...current,
                         usage: event.running.usage,
                         ...(event.running.cost === undefined ? {} : { cost: event.running.cost }),
-                        // 模型名跟着最新那一步走：换过模型的轮次，实时那一行也要对得上
-                        modelKey: event.modelKey,
+                        // 模型名跟着最新那一步走：换过模型的轮次，实时那一行也要对得上。
+                        // 空串（房间没选模型且数据根也没有缺省）不覆盖已有值，免得把轮末将写的模型名冲掉。
+                        ...(event.modelKey === '' ? {} : { modelKey: event.modelKey }),
                     },
                 },
             };
