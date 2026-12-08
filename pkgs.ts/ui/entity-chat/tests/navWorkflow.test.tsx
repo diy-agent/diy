@@ -182,20 +182,31 @@ describe('侧栏与工作流 room', () => {
         expect(workflowStateText(rooms.find((room) => room.id === 'wf-closed-parent')!)).toBe('失败');
     });
 
-    it('图标颜色只上两种：出错 rose、卡在人这儿 amber（含「跑完没交结论」）', () => {
+    it('图标颜色只上两种：出错 rose、卡在人这儿 amber', () => {
         const wf = (data: Record<string, unknown>): Room =>
-            ({ id: 'x', type: 'workflow', data: { ownerType: 'task', ownerId: 'task:with-project', ...data }, members: [] }) as never;
+            ({
+                id: 'x',
+                type: 'workflow',
+                data: { ownerType: 'task', ownerId: 'task:with-project', ...data },
+                members: [],
+            }) as never;
         // 失败 = 问题色
         expect(navInkOf(wf({ status: 'failed' }), false)).toContain('rose');
         // 上一轮出错（broken）与流程状态无关也上色
         expect(navInkOf(wf({ status: 'running' }), true)).toContain('rose');
-        // 三种「卡在人这儿」都要 amber：走到人阶段 / 手动挡放行 / **跑完没交结论**
+        // 「卡在人这儿」的两种都要 amber —— 这两个是 `reason` 的**全部生产者**
+        // （flow.ts 的 tick / afterPass；见 model.ts 那张清单的 ②）
         expect(navInkOf(wf({ status: 'pending', reason: 'human_stage' }), false)).toContain('amber');
         expect(navInkOf(wf({ status: 'pending', reason: 'manual' }), false)).toContain('amber');
-        expect(navInkOf(wf({ status: 'pending', reason: 'no_report' }), false)).toContain('amber');
         // 人自己按的暂停 / 停工不上色（再催一遍就是噪音）
         expect(navInkOf(wf({ status: 'pending', reason: 'interrupted' }), false)).toBe('text-muted-foreground');
         expect(navInkOf(wf({ status: 'pending', reason: 'stopped' }), false)).toBe('text-muted-foreground');
+        /*
+         * `no_report` **不在**上色名单里（2026-12-08 评审打回）：全仓没有任何代码写这个
+         * reason，给它上色等于一条永不生效的分支。钉住它，是防止有人凭「类型里有这个值」
+         * 又把它加回去 —— 要加先给它一个生产者。
+         */
+        expect(navInkOf(wf({ status: 'pending', reason: 'no_report' }), false)).toBe('text-muted-foreground');
         // 在跑不上色（它有自己的呼吸点）
         expect(navInkOf(wf({ status: 'running' }), false)).toBe('text-muted-foreground');
     });

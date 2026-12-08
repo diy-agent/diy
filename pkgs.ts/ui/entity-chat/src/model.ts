@@ -142,28 +142,49 @@ export function workflowStatusLabel(room: Room): string | undefined {
 }
 
 /**
- * 一个 room 在导航行上**能说的事**的完整清单（2026-12-08 用户第 2 条要求列出 room 级别状态）。
+ * 一个 room 在导航行上**能说的事**的完整清单（2026-12-08 用户第 2 条：列一下 room 级状态）。
  *
- * 用户在问「工作流的状态是不是大多都是投影、和任务同构」。核对结论：**是**，而且能说的
- * 一共就下面这些格子 —— 任务的每一格工作流都有，因为它们走的是**同一批 hook**（不是各算一份）：
+ * 用户的判断是「工作流的状态大多是投影、和任务同构」。**六格确实同构**（下面表格第一段），
+ * 因为它们走的是**同一批 hook**，不是各算一份。但**有两点必须说清**，否则这张表会骗人：
  *
- * | 格子 | 任务 / 项目的来源 | 工作流那一格的来源 | 画在哪 |
- * |---|---|---|---|
- * | 在跑 | `useRunningOf(room.id)`（全实例活动流） | 同左 —— 房间里有席位在跑 | 状态图标上的绿点呼吸 |
- * | 排队 | `useQueuedOf(room.id)` | 同左 | 灰沙漏（**不用转圈**：与在跑同形） |
- * | 等你回答 | `usePendingAskOf(room.id)` | 同左 | 天蓝 `?` |
- * | 未读 | `useUnreadOf(room.id)` | 同左 | 蓝点 / 图标角标 |
- * | 上一轮出错 | `useBrokenOf(room.id)`（按席位算） | 同左 —— 工作流房 5 个席位，任一上轮出错即红 | 图标 rose |
- * | 有草稿 | `useHasDraft(room.id)` | 同左 | ✎ |
- * | 跑长跑 | —（任务没有「流程状态」这一格） | `data.status` / `data.reason` | 图标 amber（等你处理类）|
+ * ### ① 同构的六格（同一批 hook，工作流没有自己的实现）
  *
- * 工作流**多出来**的只有最后一格：它有「这次跑到哪、卡在等谁」这种**流程态**，任务没有。
- * 反过来任务多一格 open / closed（形状，不改色）—— 工作流没有「关闭」这个动作，
- * 它的收工由 `isFinishedRun` 表达（收工的 run 直接离开导航，见 `workflowRunsOf`）。
+ * | 格子 | 来源 | 画在哪 |
+ * |---|---|---|
+ * | 在跑 | `useRunningOf(room.id)`（全实例活动流） | 状态图标上的绿点呼吸 |
+ * | 排队 | `useQueuedOf(room.id)` | 灰沙漏（**不用转圈**：与在跑同形） |
+ * | 等你回答（bot 主动提问） | `usePendingAskOf(room.id)` | 天蓝 `?` |
+ * | 未读 | `useUnreadOf(room.id)` | 蓝点 / 图标角标 |
+ * | 上一轮出错（按席位） | `useBrokenOf(room.id)` | 图标 rose |
+ * | 有草稿 | `useHasDraft(room.id)` | ✎ |
  *
- * 至于「等人回复 / 审批」：它就是**等你回答**那一格（`?` 天蓝）—— 工作流的人阶段会发
- * `ask`，于是自动落到同一个 hook 上，没有第二套「审批中」。这一条是用户第 2 条的答案：
- * 不需要新增状态，需要的是**别在别处另造一个**。
+ * ### ② 工作流**多出来**的一格：流程态（`data.status` + `data.reason`）
+ *
+ * 它回答「这次跑到哪、卡在等谁」，任务没有这个概念。生产者在 `apps/diy2/server/flow.ts`：
+ *   · `status: 'running'` / `'failed'` / `'completed'` / `'cancelled'` —— 由 tick / afterPass / 人点按钮写；
+ *   · `status: 'pending' + reason: 'human_stage'` —— `tick()` 走到人 / 动作阶段（**只是停下 + `saySystem`**）；
+ *   · `status: 'pending' + reason: 'manual'` —— `afterPass()` 手动挡下 bot 干完不推进。
+ *
+ * **就这两个 reason 有生产者**。`FlowReason` 类型里还有 `not_started` / `no_report` /
+ * `failed` / `interrupted` / `stopped`，但仓里没有任何代码写它们（`failed` 已提成独立
+ * `status`，`reapStalled` 写的是 `status:'failed' + reason:'failed'`）。**别在这里给它们
+ * 上色** —— 改了也不会生效，还会让后来人以为有那条路径。
+ *
+ * ### ③「等人审批」落在哪一格 —— 不是 `?`
+ *
+ * 这里曾经写错（2026-12-08 评审打回）：说「人阶段会发 `ask`，所以审批 = `?`」。
+ * **不成立**：`tick()` 在人阶段只 `save(pending/human_stage)` + `saySystem('进入「X」阶段 ——
+ * 等人确认')`，全程**不调 ask**；审批界面是 `FlowPage` 那张「等你确认」卡
+ * （`diy2.flow.advance`），不是对话里的 AskCard。
+ *
+ * 所以正确归属是**流程态那一格**（amber，见 `navInkOf` 的 `human_stage` 分支）；
+ * `?` 严格只表示「bot 主动提了个问题、等你回答」，两件事不能混 —— 混了之后
+ * 用户看到 `?` 会去找一张并不存在的提问卡。
+ *
+ * ### ④ 任务多出来的一格：open / closed
+ *
+ * 那是**形状**（`STATUS_ICON`），不改色。工作流没有「关闭」这个动作：它的收工由
+ * `isFinishedRun` 表达 —— 已关闭（完成 / 取消）的 run 直接离开导航，见 `workflowRunsOf`。
  *
  * ----
  *
@@ -185,21 +206,26 @@ export function navInkOf(room: Room, broken: boolean): string {
         const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
         if (status === 'failed') return 'text-rose-400';
         /*
-         * 「卡在人这儿」的三种（不是失败，但确实要人动一下）：
-         *   human_stage —— 走到人阶段，本来就等他；
-         *   manual      —— 手动挡，bot 干完了等他放行；
-         *   no_report   —— **跑完了却没交结论**，得他看一眼重试还是收尾。
+         * 「卡在人这儿」的两种（不是失败，但确实要人动一下）：
+         *   human_stage —— 走到人阶段 / 动作阶段，本来就等他；
+         *   manual      —— 手动挡，bot 干完了等他放行。
          *
-         * `no_report` 是 2026-12-08 补进来的：以前只有前两种上色，于是「bot 跑完没交结论」
-         * 这条**最需要人管**的处境在侧栏上是全灰的 —— 与「同构」正好相反（任务的出货红、
-         * 等答天蓝都看得见）。`interrupted` / `stopped` 仍然不上色：那是**人自己**按的暂停/停工，
+         * 这两个是 `reason` 的**全部生产者**（`apps/diy2/server/flow.ts` 的 `tick` 与
+         * `afterPass` 各写一处，`save(run, { status: 'pending', reason })` 只有这两处）。
+         *
+         * 曾经在这里加过 `no_report`（「跑完没交结论」）——2026-12-08 评审打回后撤掉了：
+         * 全仓**没有任何地方写这个 reason**（`reapStalled` 那条路写的是
+         * `status:'failed' + reason:'failed'`，同文件注释还明说「失败是独立状态，
+         * 不再是 pending 的一个原因」）。加它等于改了一条永不生效的分支，而注释还会
+         * 拿它当「与任务同构」的论据 —— 后来人照着查会查到一个不存在的生产者。
+         * `FlowReason` 类型里留着它是历史（迁移 052 的说法），不是这里该上色的理由。
+         *
+         * `interrupted` / `stopped` 同样不上色：那是**人自己**按的暂停 / 停工，
          * 再催他一遍就是噪音（与「取消不算失败」同一个道理）。
          */
         if (status === 'pending') {
             const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
-            if (reason === 'human_stage' || reason === 'manual' || reason === 'no_report') {
-                return 'text-amber-400';
-            }
+            if (reason === 'human_stage' || reason === 'manual') return 'text-amber-400';
         }
     }
     return 'text-muted-foreground';
