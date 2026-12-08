@@ -67,6 +67,10 @@ export { TaskPanel } from './components/TaskPanel';
 // readonly 是**能力参数**（只显示、不给改），不是在只读处另画一枚。
 export { BotAvatar } from './components/BotAvatar';
 export { ModelChip } from './components/ModelChip';
+// markdown 渲染（react-markdown + gfm，行内 code / 表格 / 代码块高亮都在里面）：
+// 工作流页的「需求」是 md 正文（用户 2026-12-08 第 4 条），它要的是**同一份**渲染，
+// 不是宿主再写一遍 —— 两处各一份，代码块高亮 / 链接 target / 排版刻度迟早各走一路。
+export { Markdown } from './components/Markdown';
 // 作业卡片：两个 surface 共用（判据在 chat-core 的 `jobOf`）。导出是为了让
 // 选择型实验台能直接拿真组件摆样子 —— 别在 demo 里另画一份。
 export { JobCard } from './components/JobCard';

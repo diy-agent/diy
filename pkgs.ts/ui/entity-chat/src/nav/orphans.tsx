@@ -44,12 +44,15 @@ function OrphansBlock({ context }: { context: NavContext }) {
             room.type !== 'project' &&
             visibleInProjectTree(room) &&
             /*
-             * **已完成的工作流哪里都不进导航**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」）。
+             * **已关闭的工作流哪里都不进导航**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」；
+             * 2026-12-08 补齐口径：关闭 = 完成 + 取消）。
              *
              * 父容器还在时 `workflowRunsOf` 就把它滤掉了；落到这里的是「父容器没被画出来」
              * 的那一批（任务已关闭 / 已置顶）—— 同一条口径要在两处都成立，否则一个已关任务
              * 的旧 run 会以「未归属」的身份重新出现在侧栏上，正是用户要求去掉的那类噪音。
-             * `cancelled` / `failed` 仍然留着：它们不是「跑完了」，是「停在那儿、可能要救」。
+             * 判据只在 `isHiddenFromNav` 里写一份（它走 `isFinishedRun`）：这里再列一遍
+             * 状态名，就是第二次维护同一个口径的机会（先前 cancel 漏掉正是这么发生的）。
+             * `failed` 仍然留着：它不是「结束了」，是「停在那儿、可能要救」。
              */
             !isHiddenFromNav(room) &&
             !projectIds.has(String(room.data['projectId'] ?? '')) &&
@@ -65,7 +68,12 @@ function OrphansBlock({ context }: { context: NavContext }) {
                     <RoomRow room={room} compact={!open} onRequestDelete={host.onRequestDelete} />
                     {/* 父容器没被画出来（已关闭 / 已置顶）的工作流落在这里 —— 它名下的 run 也要有行，
                         否则「任务关了，工作流就再也点不进去」。 */}
-                    <WorkflowChildren owner={room} rooms={rooms} compact={!open} onRequestDelete={host.onRequestDelete} />
+                    <WorkflowChildren
+                        owner={room}
+                        rooms={rooms}
+                        compact={!open}
+                        onRequestDelete={host.onRequestDelete}
+                    />
                 </div>
             ))}
         </div>

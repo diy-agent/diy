@@ -33,7 +33,8 @@ interface RunRow {
     title: string;
     /** 这条 run 用的 spec id */
     specId: string;
-    stages: { id: string; name: string; actor: string; advance: string }[];
+    /** 只要 id / name（卡片上显示「走到第几段」）；执行者形状见 `executor.ts` */
+    stages: { id: string; name: string }[];
     currentStage: string | null;
     // u34：`failed` 已从「pending 的一个原因」提成独立状态，这里必须一起加
     status: 'queued' | 'running' | 'pending' | 'completed' | 'failed' | 'cancelled';
