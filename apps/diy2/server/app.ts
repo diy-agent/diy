@@ -1045,29 +1045,30 @@ function membersOf(roomId: string, type: string): RoomMember[] {
      *     那就会返回一批只有 id、没有 profileId 的成员，@ 列表显示 `bot-fl-xxx:dev` 这种原名；
      *   · 判据应当取自**现实**：这个 room 现在到底还活哪个 bot。
      *
-     * 所以只看 `run.bots` 里那些**仍有活体、且属于本次 run 的** bot，全指向同一人就归一；
-     * 真出现多个不同的活 bot（旧数据 `use: new`）就照实列，不隐瞞。
+     * 所以这里**只给 owner 一个** —— 与 `start()` / `reconcileStageBots()` 写入的那一份
+     * 必须完全一致，否则两边各算一套：`start()` 存 1 个、这里现拼 2 个，`rooms.list`
+     * 就会变回多 bot（`spec.members` 正是用它覆盖的）。
      */
     if (type === 'workflow') {
         const run = store.flowRunByRoom(roomId);
         if (run !== undefined) {
             const rows = new Map(store.listBots().map((bot) => [bot.id, bot] as const));
-            // 只留**活着的**：软删 / 硬删过的阶段 bot 不该再出现在成员里
-            const alive = [...new Set(Object.values(run.bots))].filter((botId) => rows.has(botId));
-            const ids = alive.length > 0 ? alive : [store.ensureBot(run.ownerType, run.ownerId)].filter(isString);
-            return ids.map((botId) => {
-                const row = rows.get(botId);
-                return row === undefined ? { botId } : { botId, profileId: row.profileId };
-            });
+            const owner = store.ensureBot(run.ownerType, run.ownerId);
+            // owner 都拿不到（归属被删了）→ 退回「还活着的阶段 bot」，别把房间变成没人
+            if (owner === undefined) {
+                const alive = [...new Set(Object.values(run.bots))].filter((botId) => rows.has(botId));
+                return alive.slice(0, 1).map((botId) => {
+                    const row = rows.get(botId);
+                    return row === undefined ? { botId } : { botId, profileId: row.profileId };
+                });
+            }
+            const row = rows.get(owner);
+            return [row === undefined ? { botId: owner } : { botId: owner, profileId: row.profileId }];
         }
     }
     const own = store.listBots().find((bot) => bot.domainId === roomId);
     if (own !== undefined) return [{ botId: own.id, profileId: own.profileId }];
     return membersOfType(store.listBotProfiles(), type);
-}
-
-function isString(value: string | undefined): value is string {
-    return value !== undefined;
 }
 
 /**
