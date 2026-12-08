@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
     ARTIFACT_REPORT,
     LEDGER_SHAPE,
-    WORKTREE_OWNERSHIP,
+    DIR_OWNERSHIP,
     envelopeHint,
     parseRemindMode,
     promptReminder,
@@ -64,7 +64,7 @@ describe('三档措辞', () => {
 
     it('常驻提示词给目录归属口径：目录名不是证据、已合入≠没人用、禁断言「另一个 bot」', () => {
         const prompt = promptReminder(ALL);
-        expect(prompt).toContain(WORKTREE_OWNERSHIP);
+        expect(prompt).toContain(DIR_OWNERSHIP);
         // 实证过的三处：猜「别人」→ 写进 journal → 后面每轮当事实引用
         expect(prompt).toContain('不是归属证据');
         expect(prompt).toContain('不要断言「另一个 bot 正在写」');
