@@ -79,6 +79,7 @@ interface SpanLine {
 function readSpans(traceDir: string): SpanLine[] {
     let names: string[];
     try {
+        // sync-io-ok: 一次性命令（`diy2 traces inspect`），列几十个文件名，不在请求热路径
         names = readdirSync(traceDir).filter((name) => name.endsWith('.jsonl'));
     } catch {
         return [];
@@ -176,6 +177,7 @@ interface JournalRequest {
 function journalRequestsOf(dir: string, turnId: string, botId: string | undefined): JournalRequest[] {
     let names: string[];
     try {
+        // sync-io-ok: 与 readSpans 同一处（一次性命令）
         names = readdirSync(dir);
     } catch {
         return [];

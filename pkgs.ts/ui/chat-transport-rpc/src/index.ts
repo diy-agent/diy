@@ -16,6 +16,7 @@ import type {
     CompactOutcome,
     Delivery,
     Item,
+    RequestRecord,
     Room,
     SessionInfo,
     Snapshot,
@@ -659,6 +660,23 @@ export class RpcChatClient implements ChatClient {
     async sessions(entityId: string): Promise<SessionInfo[]> {
         const data = await this.call<{ sessions: SessionInfo[] }>('chat.sessions', { id: entityId });
         return data.sessions;
+    }
+
+    /**
+     * 每次模型请求实际发了什么（u142 的结构摘要）。
+     *
+     * 后端 `chat.requests` 早就有（读会话日志的 `request` 记录），这里只是把通路接上 ——
+     * 之前它**一次都没被前端调用过**（后端有、肉眼看不到）。
+     */
+    async requests(
+        entityId: string,
+        options: { botId?: string; turn?: number; limit?: number } = {},
+    ): Promise<RequestRecord[]> {
+        const data = await this.call<{ requests: RequestRecord[] }>('chat.requests', {
+            id: entityId,
+            ...options,
+        });
+        return data.requests;
     }
 
     async compact(

@@ -55,6 +55,30 @@ export interface SessionStats {
     usage?: TokenUsage;
 }
 
+/**
+ * 一次模型请求「实际发了什么」的摘要（`chat.requests` 一条）。
+ *
+ * 形状与后端 `request-log.ts` 的 `RequestRecord` 一致：**只有结构，没有全文**
+ * （逐条消息只留 80 字 preview + 指纹）。要看正文走 `traces inspect` / 观测后端。
+ */
+export interface RequestRecord {
+    botId: string;
+    turn: number;
+    turnId: string;
+    at: number;
+    /** 三段合计字节（UTF-8 真字节） */
+    bytes: number;
+    modelKey?: string;
+    segments: {
+        kind: 'system' | 'tools' | 'messages';
+        bytes: number;
+        hash: string;
+        messages?: { role: string; bytes: number; hash: string; preview: string; parts?: number }[];
+        tools?: { name: string; bytes: number; hash: string }[];
+        systemChunks?: { label: string; bytes: number; hash: string }[];
+    }[];
+}
+
 /** 一个 bot 在这个 room 里的会话概况 */
 export interface SessionInfo {
     botId: string;
@@ -111,6 +135,14 @@ export interface ChatClient {
 
     /** 可选：上下文观测（后端支持才有） */
     sessions?(entityId: string): Promise<SessionInfo[]>;
+
+    /**
+     * 可选：**每次模型请求实际发了什么**（u142 的结构摘要 + u7 的正文）。
+     *
+     * 返回的每一条按轮次分好（`turnId`），界面上「这一轮为什么这么大」直接查它。
+     * 后端缺这个方法 = 老服务端，界面据此隐藏入口（而不是点开一个空面板）。
+     */
+    requests?(entityId: string, options?: { botId?: string; turn?: number; limit?: number }): Promise<RequestRecord[]>;
 
     /**
      * 可选：发起一次压缩 —— **只发消息、不跑压缩**（受理即返）。
