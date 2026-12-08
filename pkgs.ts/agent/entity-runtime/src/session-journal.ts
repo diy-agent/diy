@@ -603,6 +603,21 @@ export function createSessionJournal(file: string): SessionJournal {
     let warned = false;
     /** 第一次写之前补换行：上一进程可能死在一次 append 的中间 */
     let prepared = false;
+    /**
+     * 上一次 `load()` 的结果（进程内缓存，2026-12-08 启动慢的主因）。
+     *
+     * 为什么要缓存：`load()` 要**读整个文件 + 解析每一行 + 重放**。真库实测
+     * `bot-01a2227a-…jsonl` 有 **101MB**，而它出现在 7 个工作流房间里 ——
+     * 每个房间构造 actor 都各读一遍，启动时就是 7 × 101MB 的重放
+     * （CPU profile 里 `journal.load()` 占 RoomActor 构造的 32.6%）。
+     *
+     * 为什么不直接返回同一份对象：`entries` 数组会被 `BotSession` 原地 push
+     * （`session.ts` 里 `this.transcript.push(...)`，而 `this.transcript = seed.entries`）——
+     * 同一份对象给两个房间，它们会往同一个数组里写，等于会话串台。
+     * 所以缓存的是**解析结果**，每次给出去的 `entries` 是新的浅拷贝：
+     * 省掉的是读盘 + JSON.parse + 重放（贵的那部分），复制一个数组可以忽略。
+     */
+    let cached: JournalSnapshot | undefined;
 
     const warn = (error: unknown): void => {
         if (warned) return;
@@ -625,6 +640,8 @@ export function createSessionJournal(file: string): SessionJournal {
     };
 
     const write = (record: JournalRecord): void => {
+        // 写了就不是刚才那份快照了：下一次 load 必须重新读（否则读到陈旧的会话）
+        cached = undefined;
         prepare();
         try {
             appendFileSync(file, line(record), 'utf8');
@@ -638,6 +655,11 @@ export function createSessionJournal(file: string): SessionJournal {
             write({ type: 'compact', ...detail });
         },
         load() {
+            /*
+             * 命中缓存就直接给（见上面 `cached` 的注释）：省掉读盘 + 解析 + 重放，
+             * 但 `entries` 必须**复制一份** —— 调用方（BotSession）会原地 push 它。
+             */
+            if (cached !== undefined) return { ...cached, entries: [...cached.entries] };
             repairTornTail(file);
             let text: string;
             try {
@@ -648,9 +670,20 @@ export function createSessionJournal(file: string): SessionJournal {
             const records = parseJournal(text);
             if (records.length === 0) return undefined;
             const { snapshot, openTurn } = replayJournal(records);
-            // 补工具结果（结局未知）——**不论最后一轮是否闭合**都要扫：
-            // 悬空调用落进已闭合的轮里时，只修 openTurn 那条路永远碰不到它，
-            // 之后每一轮都会带着它发请求 ⇒ 每轮都抛 `AI_MissingToolResultsError`（2026-12-08）。
+            /*
+             * 补工具结果（结局未知）——**不论最后一轮是否闭合**都要扫：
+             * 悬空调用落进已闭合的轮里时，只修 openTurn 那条路永远碰不到它，
+             * 之后每一轮都会带着它发请求 ⇒ 每轮都抛 `AI_MissingToolResultsError`（f9b92354）。
+             *
+             * ⚠️ 这一段与进程内缓存**必须同时保留**（两者合进同一次 load）：
+             *   · 缓存省的是「读盘 + 解析 + 重放」（101MB × 7 个房间的那笔钱）；
+             *   · 修复扫的是「结构对不对」。
+             * 拿缓存短路掉修复 → 悬空调用永远补不上，每轮都挂（这正是 rebase 前那个组合的事故）；
+             * 拿修复短路掉缓存 → 启动又回到每房重放一遍。
+             *
+             * 次序也必须是「先修复、再把修复后的结果缓存起来」：缓存的是**修好的那份**，
+             * 否则命中缓存时又把悬空调用带回来。
+             */
             const repaired = repairDanglingToolCalls(snapshot.entries, openTurn?.turn);
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) {
@@ -660,7 +693,8 @@ export function createSessionJournal(file: string): SessionJournal {
                     warn(error);
                 }
             }
-            return fixed;
+            cached = fixed;
+            return { ...fixed, entries: [...fixed.entries] };
         },
         begin(turn) {
             write({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });
@@ -699,6 +733,8 @@ export function createSessionJournal(file: string): SessionJournal {
             write({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
         },
         commit(snapshot) {
+            // 整份重写了：缓存立刻作废（下一次 load 必须读这份新的）
+            cached = undefined;
             try {
                 mkdirSync(dirname(file), { recursive: true });
                 // 压缩账是旁证不是状态：重写时保留（见 sidecarLinesOf 的注释）

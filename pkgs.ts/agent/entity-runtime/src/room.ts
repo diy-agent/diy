@@ -385,11 +385,22 @@ export class RoomActor {
      * 所以：还挂着待重放投递的轮，一句都不报、标记也不销。
      */
     private reportOpenTurns(): void {
-        // 先把「未闭合轮已花掉的量」接进内存表：续跑时 session 每轮都要问一次（`resumeUsage`），
-        // 让它读 journal 全文就变成每轮一次 27MB 的代价 —— 这里只在启动 / 恢复时算一次。
-        this.primeResumeSpend();
+        /*
+         * **先查有没有残轮，再决定要不要读 journal**（2026-12-08 启动慢的主因之一）。
+         *
+         * 以前这两句是反的：`primeResumeSpend()` 在 `openTurns()` **之前**无条件跑，
+         * 而它要对房间的**每一个成员** `journal.load()` —— 也就是把整个 `.jsonl` 重放一遍。
+         * 实测（真库 CPU profile，cpu-2026-12-08T18-47-59）：`primeResumeSpend` 占
+         * RoomActor 构造的 **33.5%**，而这些钱在绝大多数房间上是**纯浪费**：
+         * 没有残轮的房间，`resumeSpend` 一次都不会被读到（只有续跑才会问 `resumeUsage`）。
+         *
+         * 顺序换过来之后语义不变：有残轮时照样先预读再处理；没残轮时一次 SQL 就返回。
+         */
         const opens = this.deps.store.openTurns(this.id);
         if (opens.length === 0) return;
+        // 有残轮了才付这笔钱：把「未闭合轮已花掉的量」接进内存表，供续跑时 `resumeUsage` 查
+        // （不预读的话，续跑一轮要重读 27MB 的会话文件）。
+        this.primeResumeSpend();
         // botId → 他名下会被续跑的 turnId（turnId 是房间级的，@all 时必须按 bot 分开认）
         const replaying = new Map<string, Set<string>>();
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {

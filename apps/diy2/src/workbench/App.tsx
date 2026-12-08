@@ -58,6 +58,7 @@ import {
     workflowPage,
 } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
+import { RecoveryNotice } from './RecoveryNotice';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { WORKFLOW_PAGE } from './workflow';
@@ -270,6 +271,8 @@ function PageShell({
             onChromeChange={onChromeChange}
             title={<PageTitle fallback={room === undefined ? null : roomTitle(room)} />}
             areaSlots={AREA_SLOTS}
+            // 标题栏正下方的提示卡（2026-12-08）：壳负责位置，内容由它自己算
+            notice={<RecoveryNotice />}
         />
     );
 }
@@ -467,6 +470,8 @@ function Host() {
                 <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <Window contributions={global} chrome={chrome} onChromeChange={setChrome} />
+                    {/* 没房间时也要有这条（与 `Workbench` 的 notice 同一位置：标题栏下、导航上） */}
+                    <RecoveryNotice />
                     <div className="wb-body">
                         <NavRail nav={nav} />
                         <div className="wb-splash">
