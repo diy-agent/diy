@@ -39,6 +39,7 @@ import { FileSpanExporter } from '@diy-agent/log';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
+import { redactingSpanExporter } from './redact';
 
 /** 生产环境缺省采样率（10% 够看分布；出错那条另有 AlwaysRecord 兜底） */
 const PROD_SAMPLE_RATE = 0.1;
@@ -170,11 +171,15 @@ export function installTracing(opts: TracingOptions): Tracing {
     // 开关看**算出来的 URL**：只给了 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`、没给总 endpoint
     // 也是合法的 OTel 配置，不能因为 plan.endpoint 空着就当没开。
     if (otlpUrl !== undefined) {
-        // 外部出口（可选）：本地文件照写，两条互不影响
+        // 外部出口（可选）：本地文件照写，两条互不影响。
+        // **出本机之前必须削绝对路径**（见 ./redact）：这一条是唯一的漏斗 —— 埋点那边
+        // 不用记得每处都削，文件出口也不受影响（它仍留着全路径，排障用）。
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
-                exporter: new OTLPTraceExporter({ url: otlpUrl, headers: auth.headers }),
+                exporter: redactingSpanExporter(
+                    new OTLPTraceExporter({ url: otlpUrl, headers: auth.headers }),
+                ),
             }),
         );
     }

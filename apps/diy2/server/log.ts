@@ -34,6 +34,7 @@ import {
     type ExportedLogRecord,
 } from '@diy-agent/log';
 import { resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
+import { redactingLogExporter } from './redact';
 
 export type { ChildLogger };
 
@@ -124,8 +125,11 @@ export function installAppLog(opts: {
         new SimpleLogRecordProcessor({ exporter: new TerminalLogRecordExporter() }),
     ];
     if (otlpUrl !== undefined) {
+        // 与 ./trace 同一条纪律：出本机之前削掉绝对路径（见 ./redact）
         processors.push(
-            new BatchLogRecordProcessor({ exporter: new OTLPLogExporter({ url: otlpUrl, headers: auth.headers }) }),
+            new BatchLogRecordProcessor({
+                exporter: redactingLogExporter(new OTLPLogExporter({ url: otlpUrl, headers: auth.headers })),
+            }),
         );
     }
     const provider = new LoggerProvider({
