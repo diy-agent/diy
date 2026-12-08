@@ -1,18 +1,20 @@
-// src/cli/traces.ts —— 调用链的**运维命令**：看出口状态、把离线留下的批次补发出去。
+// src/cli/traces.ts —— 调用链的**运维命令**：看出口状态 / 补发离线批次 / 看某一轮发了什么。
 //
-// 为什么要有（u4）：装配层在启动时会自动补一次，但人还需要两个动作 ——
-//   · `status`：现在推不推、推到哪、盘上还欠多少（「有没有在上行」不该靠猜）
-//   · `replay`：不重启进程也能补（后端刚恢复，而实例已经跑了几小时）
-//
-// 与实例无关（不改库、不连实例）：它只读 `<home>/log/trace/` 与同样的环境裁决
+// 与实例无关（不改库、不连实例）：只读 `<home>/` 下的文件与同样的环境裁决
 // （`signalEndpointOf` / `resolveOtlpAuth`，与 `server/trace.ts` 共用一处）——
-// 所以 `diy2 stop` 之后照样能补发。
+// 所以 `diy2 stop` 之后照样能用。
+//
+// 三个子命令各回答一个问题：
+//   · `status`  —— 现在推不推、推到哪、盘上还欠多少（「有没有在上行」不该靠猜）
+//   · `inspect` —— **这一轮到底发了什么**（system 全文 / 逐条消息 / tools / 三段字节）
+//   · `replay`  —— 后端刚恢复，不重启进程也能把没送出去的补上
 
 import { join } from 'node:path';
 
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
+import { describeRequest, inspectTurn, type InspectReport } from '../../server/inspect';
 import { resolveOtlpAuth, signalEndpointOf } from '../../server/otlp';
 import { listSpool, replaySpool, sendTraceBatch } from '../../server/spool';
 
@@ -27,7 +29,7 @@ export const tracesApi = RpcSchema.group({
     children: {
         traces: RpcSchema.group({
             desc:
-                'diy2 的调用链出口：看状态 / 把离线留下的批次补发出去。' +
+                'diy2 的调用链：看出口状态 / 看某一轮发了什么 / 补发离线批次。' +
                 '\n\n' +
                 '**离线不丢**：开了外部出口（`OTEL_EXPORTER_OTLP_ENDPOINT`）时，发不出去的批次会留在' +
                 '`<home>/log/trace/spool/`；实例启动时会自动补一次，也可以在这里手动补。',
@@ -50,6 +52,29 @@ export const tracesApi = RpcSchema.group({
                         /** 待补发的字节数 */
                         bytes: z.number(),
                     }),
+                }),
+                /**
+                 * 「这一轮到底发了什么」（u20）：system 全文 + 逐条消息 + tools + 三段字节。
+                 *
+                 * 数据由 `<home>/sessions` 的 request 摘要与 `<home>/log/trace` 的 span 正文合成 ——
+                 * 两边各有缺口，见 `server/inspect.ts` 文件头。
+                 */
+                inspect: RpcSchema.unary({
+                    desc:
+                        '看某一轮实际发出去的上下文：每次请求的三段字节、system 分节、逐条消息' +
+                        '（有全文时带全文，没有时说清为什么没有）',
+                    input: {
+                        home: z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        turnId: z.string().cliOption({ desc: '轮次 id（turn-xxxx，房间消息里能看到）' }),
+                        botId: z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'id', desc: '只看某个 bot（缺省 = 扫全部会话日志）' }),
+                    },
+                    output: z.any(),
                 }),
                 replay: RpcSchema.unary({
                     desc: '把 spool 里的批次按产生顺序补发；成功即删，失败留着下次再试（失败即停）',
@@ -75,21 +100,39 @@ export const tracesApi = RpcSchema.group({
     },
 });
 
+interface StatusResult {
+    home: string;
+    otlp: string | null;
+    auth: string;
+    spoolDir: string;
+    pending: number;
+    bytes: number;
+}
+
+async function statusOf(home: string | undefined): Promise<StatusResult> {
+    const root = homeOf(home);
+    const spoolDir = join(root, 'log', 'trace', 'spool');
+    const batches = await listSpool(spoolDir);
+    return {
+        home: root,
+        otlp: signalEndpointOf(process.env, 'traces') ?? null,
+        auth: resolveOtlpAuth({ home: root, env: process.env, signal: 'traces' }).source,
+        spoolDir,
+        pending: batches.length,
+        bytes: batches.reduce((sum, batch) => sum + batch.bytes, 0),
+    };
+}
+
 /**
  * handlers（与 `usage` / `runs` 同一形状：schema 只声明**参数与回包**，逻辑在这里）。
  *
- * 不连实例、不改库：只读 `<home>/log/trace/` 与同样的环境裁决 —— 所以 `diy2 stop` 之后照样能补。
+ * `inspect` 的回包就是 `InspectReport` 本身 —— 它已经是「给人看」的形状（`describeRequest`
+ * 是同一份说法），UI / 命令都用它，不再各写一份。
  */
 export function tracesHandlers(): {
     traces: {
-        status: (req: { input: { home?: string } }) => Promise<{
-            home: string;
-            otlp: string | null;
-            auth: string;
-            spoolDir: string;
-            pending: number;
-            bytes: number;
-        }>;
+        status: (req: { input: { home?: string } }) => Promise<StatusResult>;
+        inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
         replay: (req: { input: { home?: string; endpoint?: string } }) => Promise<{
             sent: number;
             kept: number;
@@ -100,21 +143,13 @@ export function tracesHandlers(): {
 } {
     return {
         traces: {
-            async status({ input }) {
-                const home = homeOf(input.home);
-                const otlp = signalEndpointOf(process.env, 'traces') ?? null;
-                const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
-                const spoolDir = join(home, 'log', 'trace', 'spool');
-                const batches = await listSpool(spoolDir);
-                return {
-                    home,
-                    otlp,
-                    auth: auth.source,
-                    spoolDir,
-                    pending: batches.length,
-                    bytes: batches.reduce((sum, batch) => sum + batch.bytes, 0),
-                };
-            },
+            status: ({ input }) => statusOf(input.home),
+            inspect: async ({ input }) =>
+                inspectTurn({
+                    home: homeOf(input.home),
+                    turnId: input.turnId,
+                    ...(input.botId === undefined ? {} : { botId: input.botId }),
+                }),
             async replay({ input }) {
                 const home = homeOf(input.home);
                 const endpoint = input.endpoint ?? signalEndpointOf(process.env, 'traces');
@@ -132,4 +167,34 @@ export function tracesHandlers(): {
             },
         },
     };
+}
+
+/** 命令行的默认输出：一行摘要 + 可选的逐条（`--json` 时不用它） */
+export function renderInspect(report: InspectReport, options: { full?: boolean } = {}): string {
+    const lines: string[] = [`轮次 ${report.turnId} · ${String(report.requests.length)} 次请求 · 正文来源 ${report.contentSource}`];
+    if (report.note !== undefined) lines.push(`⚠ ${report.note}`);
+    for (const [index, request] of report.requests.entries()) {
+        lines.push('', `#${String(index + 1)} ${describeRequest(request)}`);
+        if (request.systemChunks !== undefined) {
+            lines.push('  system 分节（字节 / 首句）：');
+            for (const chunk of request.systemChunks) {
+                lines.push(`    ${String(chunk.bytes).padStart(7)}  ${chunk.label}`);
+            }
+        }
+        if (request.tools !== undefined) {
+            lines.push(`  tools（${String(request.tools.length)} 个）：${request.tools.map((tool) => tool.name).join(', ')}`);
+        }
+        lines.push(`  messages（${String(request.messages.length)} 条）：`);
+        for (const message of request.messages) {
+            const text = options.full === true ? (message.content ?? message.preview ?? '') : (message.preview ?? firstLine(message.content));
+            lines.push(`    ${String(message.bytes).padStart(7)}  ${message.role.padEnd(9)} ${text.replace(/\n/g, ' ⏎ ').slice(0, options.full === true ? 100_000 : 160)}`);
+        }
+    }
+    return lines.join('\n');
+}
+
+function firstLine(text: string | undefined): string {
+    if (text === undefined) return '(无正文)';
+    const line = text.split('\n')[0] ?? '';
+    return line.length > 0 ? line : text.slice(0, 120);
 }

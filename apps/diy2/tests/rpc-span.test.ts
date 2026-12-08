@@ -70,7 +70,7 @@ describe('R3 抛错 ⇒ 记异常并置 ERROR', () => {
     it('失败的方法看得出是哪一层炸的', async () => {
         const handlers = wrapHandlers({
             bots: {
-                update: async () => {
+                update: async (_req: { input: Record<string, unknown> }): Promise<never> => {
                     throw new Error('boom');
                 },
             },
@@ -88,15 +88,15 @@ describe('R3 抛错 ⇒ 记异常并置 ERROR', () => {
 
 describe('R4 同步返回的函数也有 span', () => {
     it('不返回 Promise 也照样记（别只覆盖一半）', () => {
-        const handlers = wrapHandlers({ util: { ping: () => 'pong' } });
-        expect(handlers.util.ping()).toBe('pong');
+        const handlers = wrapHandlers({ util: { ping: (_req: { input: Record<string, unknown> }) => 'pong' } });
+        expect(handlers.util.ping({ input: {} })).toBe('pong');
         expect(rpcSpanOf()['diy2.rpc.method']).toBe('util.ping');
     });
 });
 
 describe('R5 父子：在 turn 里调 ⇒ 挂在 turn 下', () => {
     it('不是所有 rpc 都平级挂在根上', async () => {
-        const handlers = wrapHandlers({ rooms: { list: async () => [] } });
+        const handlers = wrapHandlers({ rooms: { list: async (_req: { input: Record<string, unknown> }) => [] } });
         // `withTurnSpan` = startTurnSpan + context.with + end（公开出口给的组合版）
         await withTurnSpan({ turnId: 'turn-rpc', botId: 'bot-1' }, async () => {
             await handlers.rooms.list({ input: {} });
