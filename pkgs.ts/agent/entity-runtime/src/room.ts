@@ -46,7 +46,7 @@ import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
 import { RoomLog, type RoomEntry } from './room-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';
-import { createRoomContext } from './system-context';
+import { createRoomContext, dirsOfRoom } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { stepResultTool } from './tools/step-result';
 import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
@@ -1798,6 +1798,11 @@ export class RoomActor {
         const ctx = createRoomContext({
             spec: this.deps.spec,
             cwd,
+            // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data，工作流房查 owner
+            dirs: dirsOfRoom({
+                spec: this.deps.spec,
+                roomOf: (id) => this.deps.store.listRooms().find((room) => room.id === id),
+            }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
             journal: () => this.deps.store.journalOf(this.id),
