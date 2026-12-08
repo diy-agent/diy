@@ -182,6 +182,27 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                     },
                 },
             };
+        case 'turn.usage': {
+            // 进行中的轮：服务端每步推一次用量（同一份事实也落了 journal，刷新后由结算行补齐）。
+            // 已经收尾的轮不再接受 —— 晚到的 usage 事件不能把终值改小（那是回退，比不显示更糟）。
+            const key = `${event.turnId}\u0000${event.botId}`;
+            const current = state.turns[key];
+            if (current?.endedAt !== undefined) return state;
+            return {
+                ...state,
+                turns: {
+                    ...state.turns,
+                    [key]: {
+                        ...current,
+                        usage: event.running.usage,
+                        ...(event.running.cost === undefined ? {} : { cost: event.running.cost }),
+                        // 模型名跟着最新那一步走：换过模型的轮次，实时那一行也要对得上。
+                        // 空串（房间没选模型且数据根也没有缺省）不覆盖已有值，免得把轮末将写的模型名冲掉。
+                        ...(event.modelKey === '' ? {} : { modelKey: event.modelKey }),
+                    },
+                },
+            };
+        }
         case 'turn.end': {
             // 收尾后这一轮的进展事实就作废（不清的话，下一轮开始前 indicator 会闪一下旧文案）
             const progress = { ...state.progress };

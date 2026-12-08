@@ -1,0 +1,172 @@
+// cost-per-request.test.ts —— 花费按**请求**落账（2026-12-08 用户要求）。
+//
+// 锁四件事：
+//   1. 每步一条 `usage` 记录：同步 append，**不用等轮末**（进程被杀也不丢这一步的账）；
+//   2. 轮末 `commit()` 重写日志时 `usage` 不被丢掉（SIDECAR）—— 否则压缩一次
+//      「这一轮花了多少」就查不到了；
+//   3. 没走到 checkpoint 的轮（崩溃 / 中断）：`load()` 把各请求求和成 `openTurnUsage`，
+//      恢复侧靠它补结算行 —— 这正是「出错后没有花费」要修的那条；
+//   4. 一个价目都没有 ⇒ 不带 `cost`（缺省 = 不知道，不写 0）。
+
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+    createMemorySessionJournal,
+    createSessionJournal,
+    mergeTokenUsage,
+    parseJournal,
+    type JournalUsageRecord,
+} from '../src/session-journal';
+
+const dirs: string[] = [];
+
+async function tmpFile(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'diy-cost-'));
+    dirs.push(dir);
+    return join(dir, 'bot-a.jsonl');
+}
+
+afterEach(async () => {
+    await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+const step = (index: number, cost?: number): JournalUsageRecord => ({
+    turn: 1,
+    turnId: 't1',
+    step: index,
+    modelKey: 'gh@test/model',
+    usage: { inputTokens: 100 * (index + 1), outputTokens: 10 },
+    ...(cost === undefined ? {} : { cost }),
+});
+
+describe('journal usage 记录', () => {
+    it('每步一条同步落盘，不用等轮末', async () => {
+        const file = await tmpFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage(step(0, 0.001));
+        journal.usage(step(1, 0.002));
+
+        // 还没 commit：磁盘上就已经有两条 usage（= 进程此刻被 kill 也丢不了）
+        const records = parseJournal(await readFile(file, 'utf8'));
+        const usages = records.filter((record) => record.type === 'usage');
+        expect(usages).toHaveLength(2);
+    });
+
+    it('没走 checkpoint 的轮：各请求求和成 openTurnUsage', async () => {
+        const file = await tmpFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage(step(0, 0.001));
+        journal.usage(step(1, 0.002));
+
+        const snapshot = journal.load();
+        expect(snapshot?.openTurnUsage?.turnId).toBe('t1');
+        expect(snapshot?.openTurnUsage?.requests).toBe(2);
+        expect(snapshot?.openTurnUsage?.usage).toEqual({ inputTokens: 300, outputTokens: 20 });
+        expect(snapshot?.openTurnUsage?.cost).toBeCloseTo(0.003, 12);
+        expect(snapshot?.openTurnUsage?.modelKey).toBe('gh@test/model');
+    });
+
+    it('轮末 commit 重写日志后 usage 还在（压缩 / 收尾都不能吞账）', async () => {
+        const file = await tmpFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage(step(0, 0.001));
+        journal.commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0, closedTurnId: 't1' });
+
+        const records = parseJournal(await readFile(file, 'utf8'));
+        expect(records.filter((record) => record.type === 'usage')).toHaveLength(1);
+        // 收尾之后 openTurnUsage 归零：这一轮的账已经由结算行带走
+        expect(journal.load()?.openTurnUsage).toBeUndefined();
+    });
+
+    it('一个价目都没有 ⇒ 不带 cost（不写 0）', async () => {
+        const file = await tmpFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage(step(0));
+        const snapshot = journal.load();
+        expect(snapshot?.openTurnUsage?.cost).toBeUndefined();
+        expect(snapshot?.openTurnUsage?.usage.inputTokens).toBe(100);
+    });
+
+    it('内存实现与文件版同语义', () => {
+        const journal = createMemorySessionJournal();
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage(step(0, 0.5));
+        expect(journal.load()?.openTurnUsage?.cost).toBeCloseTo(0.5, 12);
+    });
+
+    it('缓存桶「有一边没说」就不带，不补 0', () => {
+        const merged = mergeTokenUsage({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3 }, {
+            inputTokens: 10,
+            outputTokens: 20,
+        });
+        expect(merged).toEqual({ inputTokens: 11, outputTokens: 22 });
+    });
+});
+
+// ── 房间级：失败轮也留下花费（用户 2026-12-08：「当前出错后是没有花费的，不合理」）──
+describe('失败轮的花费', () => {
+    it('跑到一半 429：结算行仍带已花掉的 tokens（不再空白）', async () => {
+        const { makeRoom, HUMAN, waitFor } = await import('./support/harness');
+        const h = makeRoom({
+            run: ((input) => {
+                const turnId = input.turnId ?? 'turn';
+                return (async function* () {
+                    yield { seq: 1, type: 'run.started', turnId, messageId: 'm-1' };
+                    // 第一步正常跑完（这一步的钱已经花了）
+                    input.onStepUsage?.({
+                        step: 0,
+                        modelKey: 'm-default',
+                        usage: { inputTokens: 1200, outputTokens: 80 },
+                    });
+                    // 第二步上游 429：整轮以失败收尾，收尾代码根本走不到 onUsage
+                    yield { seq: 2, type: 'run.failed', turnId, message: '上游返回 429' };
+                })();
+            }) as never,
+        });
+        await h.room.say({ text: '干点活', author: HUMAN });
+        await waitFor(() => !h.room.busy(), 2000);
+
+        const [fact] = h.store.turnSettlements('room:1');
+        // 失败轮也有账：tokens 是那一步真花掉的量，不是 0、也不是空
+        expect(fact?.usage).toEqual({ inputTokens: 1200, outputTokens: 80 });
+        expect(fact?.reason).toMatchObject({ type: 'error' });
+        // 实时那一侧也推过（界面不必等轮末）
+        expect(h.events.some((event) => event.kind === 'turn.usage')).toBe(true);
+    });
+});
+
+describe('崩溃恢复的花费', () => {
+    it('进程被杀：重启后给中断轮补一条结算行（已花掉的量不再消失）', async () => {
+        const { makeRoom } = await import('./support/harness');
+        const { openTestStore } = await import('./test-store');
+        const store = openTestStore(':memory:');
+        const first = makeRoom({ store });
+        // 模拟「这一轮跑到一半进程被杀」：journal 里开了轮、记了一步用量，但没有 checkpoint；
+        // sqlite 里留下 open_turns 标记（真进程崩在这里就是这个形状）
+        const journal = store.sessionJournal('bot:a');
+        journal.begin({ turn: 1, turnId: 't-crash' });
+        journal.usage({
+            turn: 1,
+            turnId: 't-crash',
+            step: 0,
+            modelKey: 'm-default',
+            usage: { inputTokens: 900, outputTokens: 40 },
+        });
+        store.openTurn('room:1', { botId: 'bot:a', turn: 1, turnId: 't-crash', at: 1_700_000_000_000 });
+
+        // 「重启」：同一个库重装配房间 —— 构造时 reportOpenTurns 收口未闭合的轮
+        makeRoom({ store, spec: first.spec });
+
+        const facts = store.turnSettlements('room:1');
+        const crashed = facts.find((fact) => fact.turnId === 't-crash');
+        expect(crashed?.usage).toEqual({ inputTokens: 900, outputTokens: 40 });
+        expect(crashed?.reason).toMatchObject({ type: 'interrupted', note: 'crashed' });
+    });
+});

@@ -6,6 +6,9 @@
 //
 // 口径：只累加**有金额**的轮。模型没价目 / 老数据（cost 列上线前）的轮不计入，也不当 0 ——
 // 把不知道的当 0 会让总额静默少算，而少算的钱没人会来纠正。
+//
+// 进行中的轮也计入（2026-12-08）：它已经花掉的钱是真花了 —— 服务端每步推 `turn.usage`，
+// 这一轮的 `cost` 是到目前为止的**实际值**。只算已收尾的轮会让底栏「花了多少」在长轮次里落后几十分钟。
 
 import type { TurnSettlement } from './timeline';
 
@@ -29,7 +32,8 @@ export function sessionCostOf(turns: Record<string, TurnSettlement>): SessionCos
     let pricedTurns = 0;
     let allTurns = 0;
     for (const turn of Object.values(turns)) {
-        if (turn.endedAt === undefined) continue;
+        // 进行中的轮：有实时金额就算（没金额 = 还没拿到价目 / 还没跑完一步，当它不存在）
+        if (turn.endedAt === undefined && turn.cost === undefined) continue;
         allTurns += 1;
         if (turn.cost === undefined) continue;
         total += turn.cost;

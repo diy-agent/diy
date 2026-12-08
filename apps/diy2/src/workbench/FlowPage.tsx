@@ -8,11 +8,13 @@
 // 为什么文档用 textarea 而不是富文本编辑器：第一版先把事实跑通 —— 编辑体验可以后换，
 // 但「正文是一份文本、验收项是一列清单」这个结构是这一轮定的（用户 2026-12-04）。
 
-import { Bot as BotIcon, Play, User } from 'lucide-react';
+import { Bot as BotIcon, Flag, User } from 'lucide-react';
 import * as React from 'react';
 
-import { Markdown, ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
+import { Markdown, ShadcnSurface, diy2, useAddress, useBotRows } from '@diy-agent/entity-chat';
+import { executorChipOf, executorLabelOf, type StageExecutor } from './executor';
 import { flowStatusText } from './flowStatus';
+import { relativeTimeText, stageNowText, stageSemantics } from './flowStageText';
 import { specSyncView } from './flowSync';
 import { WorkflowBotsRoster } from './WorkflowBotsRoster';
 import {
@@ -35,9 +37,8 @@ import {
 interface Stage {
     id: string;
     name: string;
-    actor: 'bot' | 'human' | 'action';
-    advance: 'auto' | 'human';
-    instruction?: string;
+    /** 谁执行这一段（`{ type, data }` 判别式联合；`actor` / `advance` 已于 2026-12-08 删除） */
+    executor: StageExecutor;
     /** core 算好的阶段状态：UI 只渲染，不自己推 */
     state: 'done' | 'current' | 'pending' | 'rejected';
     latestStatus?: string;
@@ -86,6 +87,13 @@ interface Snapshot {
     actions: string[];
     running: boolean;
     stuck?: { kind: 'running' | 'no-report' | 'failed' | 'waiting-human'; since: number; text: string };
+    /**
+     * 当前这一步的心跳（##46 a3）：最后一次活动是什么、多久前。
+     *
+     * 服务端给的（`flow.status` 的投影），**不在这里自己算** ——
+     * 前后端各算一次「多久前」必然走散（时钟不齐 + 轮询延迟）。
+     */
+    activity?: { at: number; sourceText: string; detail?: string; idleMs: number; stale: boolean };
     round: number;
     stepRuns: { id: string; stage: string; status: string; createdAt: number; finishedAt: number | null }[];
     latestStep?: {
@@ -116,14 +124,18 @@ interface Snapshot {
  *   · 人 —— `text-sky-400`（「等你」是 sky，与待答卡同一个语义）；
  *   · 动作 —— `text-muted-foreground/70`（自动化脚本，视觉上最轻）。
  */
-const ACTOR_GLYPH: Record<Stage['actor'], { Icon: typeof BotIcon; ink: string; label: string }> = {
+/*
+ * 头像按 `executor.type` 分（`actor` 已于 2026-12-08 删除）：bot / human / end。
+ * 原来的 `action` 并入 human，`end` 是新的一档（虚拟终态节点，不建 bot）。
+ */
+const EXECUTOR_GLYPH: Record<StageExecutor['type'], { Icon: typeof BotIcon; ink: string; label: string }> = {
     bot: { Icon: BotIcon, ink: 'text-muted-foreground', label: 'bot 执行' },
     human: { Icon: User, ink: 'text-sky-400', label: '人执行' },
-    action: { Icon: Play, ink: 'text-muted-foreground/70', label: '动作（脚本）执行' },
+    end: { Icon: Flag, ink: 'text-muted-foreground/70', label: '终点' },
 };
 
-function ActorGlyph({ actor, className }: { actor: Stage['actor']; className?: string }): React.JSX.Element {
-    const { Icon, ink, label } = ACTOR_GLYPH[actor];
+function ActorGlyph({ type, className }: { type: StageExecutor['type']; className?: string }): React.JSX.Element {
+    const { Icon, ink, label } = EXECUTOR_GLYPH[type];
     return (
         <span
             className={`inline-flex shrink-0 items-center ${ink} ${className ?? ''}`}
@@ -324,7 +336,7 @@ export function FlowPage(): React.JSX.Element {
                                 {/* 终态展示位：形状照旧是「结束」那一段的执行人（所以头像照画），
                                     颜色只说「走完了没有」—— 完成绿点、其它灰点挂在这个头像上。 */}
                                 <span className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-muted-foreground/60">
-                                    <ActorGlyph actor={stage.actor} />
+                                    <ActorGlyph type={stage.executor.type} />
                                     <span
                                         className={`size-1.5 rounded-full ${
                                             snap.status === 'completed' ? 'bg-emerald-400' : 'bg-muted-foreground/30'
@@ -338,7 +350,9 @@ export function FlowPage(): React.JSX.Element {
                     return (
                         <React.Fragment key={stage.id}>
                             <span
-                                title={`${stage.id} · ${ACTOR_GLYPH[stage.actor].label} · ${stage.advance === 'auto' ? '自动进下一段' : '等人点'}`}
+                                // 语义从 executor 派生（`flowStageText`）：写死「评审等人」
+                                // 会在 spec 换回 bot 时骗人 —— 那正是 a4 要治的误解
+                                title={`${stage.id} · ${stageSemantics(stage.executor).sentence}`}
                                 className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
                                     now
                                         ? 'border-sky-500/60 bg-sky-500/15 font-medium text-foreground'
@@ -350,7 +364,7 @@ export function FlowPage(): React.JSX.Element {
                                 {/* 执行人头像（谁是这一步的干活人）+ 状态点（这一步现在怎么样）。
                                     两件事分两个形状说：以前只有一个彩色圆点，于是「这一段等人」
                                     和「这一段是自动化」共用同一种点，读不出区别。 */}
-                                <ActorGlyph actor={stage.actor} />
+                                <ActorGlyph type={stage.executor.type} />
                                 <span
                                     className={`size-1.5 rounded-full ${
                                         now
@@ -430,6 +444,47 @@ export function FlowPage(): React.JSX.Element {
                                 </span>
                             )}
                         </div>
+                        {/*
+                         * 这一步在等什么（a4）：**「谁在做、要不要等你」两句话**。
+                         *
+                         * 用户 2026-12-07 报的误解是「review / verify 看不出是人还是 bot，
+                         * 像 bug」—— 而 spec 真的把这两个阶段的 actor 换过。所以这句话只能
+                         * 从 actor + advance 派生（`flowStageText.ts`），不能写死成「评审等人」。
+                         */}
+                        {current !== null && (
+                            <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                {stageNowText({
+                                    name: current.name,
+                                    executor: current.executor,
+                                    ...(snap.latestStep === null || snap.latestStep === undefined
+                                        ? {}
+                                        : { latestStatus: snap.latestStep.status }),
+                                    status: snap.status,
+                                })}
+                            </div>
+                        )}
+                        {/*
+                         * 心跳（a3）：最后活动 + 多久没进展。
+                         *
+                         * 以前这里只有一个「在跑」—— 「跑了 40 分钟」与「卡死 40 分钟」在界面上
+                         * 长得一模一样（用户原话：「跑着的看不出在跑、停住的收不了口」）。
+                         * 数字由服务端算（`snap.activity.idleMs`），免得前后端两个时钟各说一套。
+                         */}
+                        {snap.activity !== undefined && (
+                            <div
+                                className={`mt-1 flex flex-wrap items-center gap-1.5 text-xs ${
+                                    snap.activity.stale ? 'text-amber-500' : 'text-muted-foreground'
+                                }`}
+                            >
+                                <span className="tabular-nums">上次活动 {relativeTimeText(snap.activity.idleMs)}前</span>
+                                <span className="text-border">·</span>
+                                <span>
+                                    {snap.activity.sourceText}
+                                    {snap.activity.detail === undefined ? '' : `（${snap.activity.detail}）`}
+                                </span>
+                                {snap.activity.stale && <span className="font-medium">· 超过卡住窗口，看门狗会收口</span>}
+                            </div>
+                        )}
                         {/* 失败原因：判死 / bot 交的结论都写在这里，不用去猜 */}
                         {snap.latestStep?.output?.value?.reason !== undefined && (
                             <div className="mt-1 rounded-md bg-background/60 px-2 py-1 text-xs leading-relaxed text-muted-foreground">
@@ -606,7 +661,7 @@ export function FlowPage(): React.JSX.Element {
                                         key={step.id}
                                         className="flex items-center gap-2 rounded-md bg-card px-2 py-1 text-xs"
                                     >
-                                        {stepStage !== undefined && <ActorGlyph actor={stepStage.actor} />}
+                                        {stepStage !== undefined && <ActorGlyph type={stepStage.executor.type} />}
                                         <span className="text-muted-foreground">{stepStage?.name ?? step.stage}</span>
                                         <span
                                             className={
@@ -772,7 +827,7 @@ export function FlowPage(): React.JSX.Element {
                     */}
                     {snap.stuck?.kind === 'waiting-human' &&
                         current !== null &&
-                        current.actor !== 'bot' &&
+                        current.executor.type !== 'bot' &&
                         snap.gear !== 'manual' && (
                             <div className="m-2 rounded-lg border border-sky-500/40 bg-sky-500/5 p-2.5">
                                 <div className="flex items-center gap-2 text-xs">
@@ -854,12 +909,14 @@ spec:
   version: ${snap.specVersion === 0 ? '未知' : `v${String(snap.specVersion)}`}
   stages:
 ${snap.stages
-    .map(
-        (stage) =>
-            `    - id: ${stage.id}\n      name: ${stage.name}\n      actor: ${stage.actor}\n      onComplete: ${
-                stage.advance === 'auto' ? 'continue' : 'hold'
-            }${stage.instruction !== undefined && stage.instruction !== '' ? `\n      instruction: ${JSON.stringify(stage.instruction)}` : ''}`,
-    )
+    .map((stage) => {
+        const exec = stage.executor;
+        const head = `    - id: ${stage.id}\n      name: ${stage.name}\n      executor:\n        type: ${exec.type}`;
+        if (exec.type !== 'bot') return head;
+        // 只有 bot 有 data：use（缺省 owner 就不写）+ instruction
+        const use = exec.data.use === undefined || exec.data.use === 'owner' ? '' : `\n        use: ${exec.data.use}`;
+        return `${head}${use}\n        data:\n          instruction: ${JSON.stringify(exec.data.instruction)}`;
+    })
     .join('\n')}
 
 # instance —— 这一次运行：需求、验收项、状态都是它的数据

@@ -8,7 +8,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { openStore, type Store } from '../src/db';
+import { type Store } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { verifyDatabase } from '../src/verify-migrations';
 
 let dir = '';
@@ -44,7 +45,7 @@ describe('迁移后自检（verify-migrations）', () => {
     }
 
     it('健康的库：没有任何结论', () => {
-        const store = openStore(file);
+        const store = openTestStore(file);
         try {
             expect(verifyDatabase(runtimeOf(store))).toEqual([]);
         } finally {
@@ -53,7 +54,7 @@ describe('迁移后自检（verify-migrations）', () => {
     });
 
     it('成员是实例 id（bots 表）不算孤儿：028 之后 room_members 存的就是它', () => {
-        const first = openStore(file);
+        const first = openTestStore(file);
         first.upsertBotProfile({
             id: 'bot-profile-task',
             type: 'task',
@@ -68,12 +69,17 @@ describe('迁移后自检（verify-migrations）', () => {
         });
         const instanceId = first.ensureBot('task', 'task-demo');
         if (instanceId === undefined) throw new Error('ensureBot 没建出实例');
-        first.saveRoom({ id: 'task-demo', type: 'task', data: { title: 'demo', status: 'open' }, members: [] });
+        first.saveRoom({
+            id: 'task-demo',
+            type: 'task',
+            data: { title: 'demo', status: 'open', projectId: TEST_PROJECT_ID },
+            members: [],
+        });
         first.setMembers('task-demo', [{ botId: instanceId, profileId: 'bot-profile-task', primary: true }]);
         first.db.close();
 
         // 重开不抛：实例成员是合法指向
-        const second = openStore(file);
+        const second = openTestStore(file);
         try {
             expect(verifyDatabase(runtimeOf(second))).toEqual([]);
         } finally {
@@ -82,14 +88,14 @@ describe('迁移后自检（verify-migrations）', () => {
     });
 
     it('记录表孤儿行只报 warn，不拦启动', () => {
-        const first = openStore(file);
+        const first = openTestStore(file);
         first.db
             .prepare('INSERT INTO entity_items (entity_id, seq, at, item) VALUES (?,?,?,?)')
             .run('proj:nowhere', 1, 1, JSON.stringify({ type: 'chat' }));
         first.db.close();
 
         // 重开：error 级为空 → 不抛
-        const second = openStore(file);
+        const second = openTestStore(file);
         try {
             const findings = verifyDatabase(runtimeOf(second));
             expect(findings.map((item) => item.check)).toEqual(['orphan-entity-items']);
@@ -100,17 +106,32 @@ describe('迁移后自检（verify-migrations）', () => {
     });
 
     it('域表孤儿行是 error：重开库直接拒绝', () => {
-        const first = openStore(file);
+        const first = openTestStore(file);
         first.db
             .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')
             .run('nobody', 1, 1, '{}');
         first.db.close();
 
-        expect(() => openStore(file)).toThrowError(/自检未通过/);
+        expect(() => openTestStore(file)).toThrowError(/自检未通过/);
+    });
+
+    it('自检自己查不了 = error，而不是静默通过（表被误删 / SQL 写错）', () => {
+        // 2026-12-06：count() 以前 catch 掉返回 0，把「查不了」报成「没问题」。
+        // 这里把一条 check 要读的表删掉，模拟「SQL 跑不动」—— 必须变成一条 error。
+        const store = openTestStore(file);
+        try {
+            store.db.exec('DROP TABLE room_entries');
+            const findings = verifyDatabase(runtimeOf(store));
+            const broken = findings.find((item) => item.check === 'orphan-room-entries');
+            expect(broken?.level).toBe('error');
+            expect(broken?.detail).toMatch(/自检查询失败/);
+        } finally {
+            store.db.close();
+        }
     });
 
     it('版本表缺一条 = error（迁移器没跑完）', () => {
-        const store = openStore(file);
+        const store = openTestStore(file);
         try {
             // 直接看自检判据：重开库会被迁移器补上，测不到这一项
             store.db.prepare("DELETE FROM schema_migrations WHERE id = 'create-tables'").run();

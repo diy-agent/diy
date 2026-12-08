@@ -46,15 +46,19 @@ export function roomTitle(room: Room, bots?: Record<string, Bot>): string {
 }
 
 /**
- * 任务状态：落 `room.data.status`，枚举是 UI 的决定（后端只负责存）。
- * 值用英文短词 —— 它是落库字段，不是给人看的（label 才是）。
+ * 任务状态：落 `room.data.status`，值用英文短词 —— 它是落库字段，不是给人看的（label 才是）。
  *
  * **只有两态**，就是 GitHub issue 的 open / closed（用户：跟 GitHub 一样，closed 的就从项目树藏起来）：
  *   open = 绿圈（还在手上）· closed = 紫勾（收工，进「已关闭」表）。
  * 形状在 `components/RoomName.tsx::STATUS_ICON`（图标唯一实现），这里只给文字色。
  *
- * 原先的三态 todo / doing / done 已废：「进行中」不是状态 —— 真在跑没在跑看的是会话（running），
- * 而这个字段是人手填的结论。老数据不迁移，读的时候归一（`LEGACY_STATUS`），下次写回才变新值。
+ * 三态 todo / doing / done 早已废：「进行中」不是状态 —— 真在跑没在跑看的是会话（running），
+ * 而这个字段是人手填的结论。
+ *
+ * **读取侧不再归一**（2026-12-06）：以前这里有个 `LEGACY_STATUS`，把 todo/doing/done 与
+ * 认不出的脏值一起折成 open —— 那意味着库里可以有任意脏值而永远不报错。现在归一挪到了
+ * 该在的地方：迁移 040 折存量、`writeTask` 只认两态、表上有 CHECK。所以这里遇到
+ * 非两态的值就是「库/协议坏了」，按 open 显示但**留警告**，别再把它当成正常情况。
  *
  * 已没有 `dot`（彩色圆点）字段：状态改成一个**形状**之后，圆点那套颜色就是第二份真相，
  * 留着早晚与图标对不上（这也是先前「同一个状态两处画法不同」的成因）。
@@ -66,17 +70,21 @@ export const TASK_STATUSES = [
 
 export type TaskStatus = (typeof TASK_STATUSES)[number]['value'];
 
-/** 老的三态怎么归一：todo / doing 都是 open，done 是 closed */
-const LEGACY_STATUS: Record<string, TaskStatus> = { todo: 'open', doing: 'open', done: 'closed' };
-
 const STATUS_VALUES = new Set<string>(TASK_STATUSES.map((item) => item.value));
 
-/** 容器上的状态；不是合法值（老数据 / 手改错）都当 open */
+/**
+ * 容器上的状态。**不归一**：合法值原样用，其余按 open 显示并报警。
+ *
+ * 以前这里会默默把 todo/doing/done 与各种脏值折成 open —— 那让「库里出现了不该有的值」
+ * 变成一个看不出来的状态。归一的责任已经交给迁移（040）、写入校验（`writeTask`）与表约束；
+ * 走到这里的非法值只可能是协议/库真的坏了，所以要有声音（`console.warn`），
+ * 而不是假装它一直是 open。
+ */
 export function taskStatusOf(room: Room): TaskStatus {
     const raw = room.data['status'];
-    if (typeof raw !== 'string') return 'open';
-    if (STATUS_VALUES.has(raw)) return raw as TaskStatus;
-    return LEGACY_STATUS[raw] ?? 'open';
+    if (typeof raw === 'string' && STATUS_VALUES.has(raw)) return raw as TaskStatus;
+    console.warn(`[task-status] 房间 ${room.id} 的 status「${String(raw)}」不是 open / closed，按 open 显示`);
+    return 'open';
 }
 
 /**

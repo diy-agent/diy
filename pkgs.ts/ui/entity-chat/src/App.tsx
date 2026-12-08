@@ -3,7 +3,6 @@ import * as React from 'react';
 
 import { SURFACES } from './surfaces/registry';
 import { RoomMenu, SurfaceTabs } from './components/ConversationBar';
-import { RoomStatusBar } from './components/RoomStatusBar';
 import { ComposerBar } from './components/ComposerBar';
 import { TaskPanel } from './components/TaskPanel';
 import { Sidebar } from './components/Sidebar';
@@ -214,7 +213,12 @@ export function App({
                                 onToggleTaskPanel={onToggleTaskPanel}
                             />
                             )}
-                            <RoomStatusBar roomId={room.id} surfaceId={surfaceId} />
+                            {/*
+                             * 房间状态条（谁在等你 / 谁没动）**只在 surface 里那一处**渲染（贴输入框上沿）。
+                             * 这里原来也挂了一份，于是同一个 ask 提示在页面上下各出现一次
+                             * （2026-12-06 用户：「ask 提示占满了上下两处重复了」）。留下面那份的理由：
+                             * 它离输入框最近，跳过去答完就能继续打字。
+                             */}
                             <SurfaceViews surfaceId={surfaceId} targetId={room.id} composerExtras={composerExtras} />
                         </>
                     )}

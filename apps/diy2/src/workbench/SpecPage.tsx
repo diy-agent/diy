@@ -1,7 +1,7 @@
 // SpecPage.tsx —— 「工作流定义」页（2026-12-06，u155）。
 //
 // 用户要的两种形式：
-//   · **可视化**：阶段序列一眼看懂（每段的 actor / advance / instruction）
+//   · **可视化**：阶段序列一眼看懂（每段的 executor：谁执行、要不要等你）
 //   · **源码**：同一份定义的 yaml 原文，可看可改
 //
 // 为什么两种都要、而不是只留一种：
@@ -16,12 +16,14 @@ import * as React from 'react';
 import { diy2, useAddress } from '@diy-agent/entity-chat';
 import { Badge, Button, ScrollArea, Separator, Tabs, TabsContent, TabsList, TabsTrigger } from '@diy-agent/ui-shadcn';
 
+import type { StageExecutor } from './executor';
+import { stageSemantics } from './flowStageText';
+
 interface Stage {
     id: string;
     name: string;
-    actor: 'bot' | 'human' | 'action';
-    advance: 'auto' | 'human';
-    instruction?: string;
+    /** 谁执行（`{ type, data }` 判别式联合；`actor` / `advance` 已于 2026-12-08 删除） */
+    executor: StageExecutor;
 }
 
 interface SpecDetail {
@@ -41,17 +43,6 @@ interface SpecRow {
     updatedAt: number;
 }
 
-const ACTOR_TEXT: Record<Stage['actor'], string> = {
-    bot: 'bot 执行',
-    human: '人等确认',
-    action: '动作',
-};
-
-const ADVANCE_TEXT: Record<Stage['advance'], string> = {
-    auto: '自动推进',
-    human: '等人点',
-};
-
 /**
  * 把 spec 渲染成 yaml。
  *
@@ -65,12 +56,23 @@ function toYaml(spec: SpecDetail): string {
     for (const stage of spec.stages) {
         lines.push(`  - id: ${stage.id}`);
         lines.push(`    name: ${stage.name}`);
-        lines.push(`    actor: ${stage.actor}`);
-        lines.push(`    advance: ${stage.advance}`);
-        if (stage.instruction !== undefined && stage.instruction !== '') {
-            // 指令里可能有换行：yaml 的 `|` 块标量能原样保留
-            lines.push('    instruction: |');
-            for (const line of stage.instruction.split('\n')) lines.push(`      ${line}`);
+        lines.push('    executor:');
+        lines.push(`      type: ${stage.executor.type}`);
+        /*
+         * 只有 bot 有 `data`（人阶段没有可指令的东西、终点根本不执行）。
+         * `use` 一律写出来：缺省值是 owner，但「这个节点是专建 bot 还是复用工作流助手」
+         * 正是人读这份 yaml 时最想知道的一件事，不该靠「没写 = 缺省」去推。
+         */
+        if (stage.executor.type === 'bot') {
+            lines.push('      data:');
+            lines.push(`        use: ${stage.executor.data.use ?? 'owner'}`);
+            if (stage.executor.data.instruction !== '') {
+                // 指令里可能有换行：yaml 的 `|` 块标量能原样保留
+                lines.push('        instruction: |');
+                for (const line of stage.executor.data.instruction.split('\n')) {
+                    lines.push(`          ${line}`);
+                }
+            }
         }
     }
     return lines.join('\n');
@@ -225,18 +227,25 @@ export function SpecPage() {
                                                 </span>
                                                 <span className="text-sm font-medium">{stage.name}</span>
                                                 <span className="text-xs text-muted-foreground">{stage.id}</span>
+                                                {/*
+                                                 * 语义与 run 页**同一份派生**（`stageSemantics`）：
+                                                 * 这里原先各写了一张 ACTOR_TEXT / ADVANCE_TEXT 表，
+                                                 * 字段一改名（actor → executor）就静默读到 undefined，
+                                                 * 界面上只剩两个空 badge。
+                                                 */}
                                                 <Badge variant="outline" className="h-5 px-1.5">
-                                                    {ACTOR_TEXT[stage.actor]}
+                                                    {stageSemantics(stage.executor).who}
                                                 </Badge>
                                                 <Badge variant="outline" className="h-5 px-1.5">
-                                                    {ADVANCE_TEXT[stage.advance]}
+                                                    {stageSemantics(stage.executor).advanceText}
                                                 </Badge>
                                             </div>
-                                            {stage.instruction !== undefined && stage.instruction !== '' && (
-                                                <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
-                                                    {stage.instruction}
-                                                </p>
-                                            )}
+                                            {stage.executor.type === 'bot' &&
+                                                stage.executor.data.instruction !== '' && (
+                                                    <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+                                                        {stage.executor.data.instruction}
+                                                    </p>
+                                                )}
                                         </li>
                                     ))}
                                 </ol>
