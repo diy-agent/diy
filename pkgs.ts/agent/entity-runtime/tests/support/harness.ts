@@ -8,7 +8,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../../src/agent';
 import type { Compactor } from '../../src/compaction';
-import { openStore, type Store } from '../../src/db';
+import type { Store } from '../../src/db';
+import { openTestStore } from '../test-store';
 import { RoomActor } from '../../src/room';
 import type { AttachmentReader } from '../../src/session-images';
 import type { AgentEvent, Bot, Item, Room, RoomEvent } from '../../src/types';
@@ -82,7 +83,7 @@ export function makeRoom(
         bots?: (store: Store) => Bot[];
     } = {},
 ): Harness {
-    const store = options.store ?? openStore(':memory:');
+    const store = options.store ?? openTestStore(':memory:');
     // 角色是类型级的（2026-11-24）：测试里两个 fixture 就是 project 类型的两个席位
     const roles = [BOT_A, BOT_B];
     for (const [index, bot] of roles.entries()) {

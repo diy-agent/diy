@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { artifactLabel, detectArtifacts } from '../src/artifacts';
-import { openStore } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { workArtifactTool } from '../src/tools/artifacts';
 
 /** 建任务的最小输入（字段与 store.saveTask 的 TaskInput 一致） */
@@ -18,7 +18,7 @@ function task(id: string) {
         title: id,
         summary: '',
         body: '',
-        projectId: null,
+        projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',
         closedAt: null,
@@ -73,7 +73,7 @@ describe('artifactLabel', () => {
 
 describe('落库 + 归属', () => {
     it('落消息时自动认产物，挂到「正在做」的那条需求上', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-a'));
         store.saveUnit(unit('task-a', 'goal-1', null));
         store.saveUnit(unit('task-a', 'need-1', 'goal-1'));
@@ -102,7 +102,7 @@ describe('落库 + 归属', () => {
     it('外置条目（没有 result，只有 output.preview）也能认产物', () => {
         // 2026-11-30 起 >120 字的工具结果直接外置，条目里没有 result ——
         // 不拿 preview 兑底的话，`lab` 打印的地址就再也不会被认成产物。
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-out'));
         // 2026-11-30 起：没有 doing 的需求就不记产物（不再有「任务级」），所以先铺一条在做的
         store.saveUnit(unit('task-out', 'doing-1', null, 'doing'));
@@ -134,7 +134,7 @@ describe('落库 + 归属', () => {
     });
 
     it('没有正在做的需求时**不记**（2026-11-30 裁：不再有全局产物），而不是随便挂一条', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-b'));
         store.appendItem('task-b', {
             id: 'u-2',
@@ -154,7 +154,7 @@ describe('落库 + 归属', () => {
     });
 
     it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-c'));
         store.saveUnit(unit('task-c', 'doing-1', null, 'doing'));
         const item = (id: string, at: number) =>
@@ -178,7 +178,7 @@ describe('落库 + 归属', () => {
     it('按需求查时**不**附上任务级（任务级只在任务概览出现一次）', () => {
         // 2026-11-29 用户报：每个 goal 的详情里都有一样的产物 —— 因为按需求查时把
         // 房间级（unit_id = ''）的那些也带上了。共用 ≠ 复制。
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-d'));
         store.saveUnit(unit('task-d', 'goal-1', null));
         const push = (id: string, text: string, at: number): void =>
@@ -208,7 +208,7 @@ describe('落库 + 归属', () => {
 
 describe('显式维护（artifact 工具的三个动作）', () => {
     const setup = () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-e'));
         store.saveUnit(unit('task-e', 'goal-1', null));
         return store;
@@ -266,7 +266,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
 
 describe('work_artifact（工作产物：模型的那条出口）', () => {
     const setup = () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-f'));
         const tool = workArtifactTool({ store, roomId: 'task-f' });
         return { store, tool };
@@ -294,7 +294,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
     });
 
     it('title / 归属标题：写进去能读出来，读时 join 出需求标题与状态', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-g'));
         store.saveUnit(unit('task-g', 'goal-1', null));
         store.saveUnit(unit('task-g', 'need-1', 'goal-1', 'doing'));
@@ -313,7 +313,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
     });
 
     it('update 只改 title 时不动地址与归属', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveTask(task('task-h'));
         store.attachArtifact('task-h', { url: 'http://127.0.0.1:7000/', unitId: '', label: 'lab' });
         store.updateArtifact('task-h', { url: 'http://127.0.0.1:7000/', title: '这个 lab 是四状态 demo' });

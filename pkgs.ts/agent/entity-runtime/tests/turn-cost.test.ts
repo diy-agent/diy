@@ -6,13 +6,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { openStore } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 
 const ROOM = 'task-cost';
 
 describe('turn_settlements.cost', () => {
     it('saveSettlement 落金额，turnSettlements 原样读回', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-1',
@@ -28,7 +28,7 @@ describe('turn_settlements.cost', () => {
     });
 
     it('计价快照一起落：模型 / 价目 / 峰谷倍率都能读回来（解释旧账的依据）', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         const pricing = {
             providerId: 'deepseek',
             modelId: 'deepseek-v4-flash',
@@ -49,7 +49,7 @@ describe('turn_settlements.cost', () => {
     });
 
     it('没金额（模型无价目）⇒ 读回来是缺席，不是 0', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-1',
@@ -62,7 +62,7 @@ describe('turn_settlements.cost', () => {
     });
 
     it('同一轮重收（续跑后再收一次）后写的金额覆盖前一次', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         const base = { botId: 'bot-1', turnId: 'turn-1', turn: 1, endedAt: 1 };
         store.saveSettlement(ROOM, { ...base, cost: 0.1 });
         store.saveSettlement(ROOM, { ...base, cost: 0.2 });
@@ -76,7 +76,7 @@ describe('turn_settlements.model_key —— 每轮实际用的模型（2026-12-0
     // `usage/cost/pricing` 全 NULL，一个模型名都查不到，只能去 grep 进程日志 ——
     // 而用户刚踩过「换模型没生效」，正是最需要对账的时候。
     it('没有 usage（报错轮）也照样记下模型名', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-err',
@@ -93,7 +93,7 @@ describe('turn_settlements.model_key —— 每轮实际用的模型（2026-12-0
     });
 
     it('老数据没有模型名 → 读回来是 undefined（不是空串，也不拿默认模型顶替）', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.saveSettlement(ROOM, {
             botId: 'bot-1',
             turnId: 'turn-old',
@@ -106,7 +106,7 @@ describe('turn_settlements.model_key —— 每轮实际用的模型（2026-12-0
     });
 
     it('同一轮被收尾两次：后一次没带模型名，不能把已知值抹掉', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         const base = { botId: 'bot-1', turnId: 'turn-x', turn: 3, endedAt: 1_700_000_003_000 };
         store.saveSettlement(ROOM, { ...base, modelKey: 'gh@commandcode/deepseek/deepseek-v4.1-flash' });
         // 续跑后的第二次收尾：老调用方不带 modelKey

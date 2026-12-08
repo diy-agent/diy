@@ -62,6 +62,9 @@ import { migration as m56 } from './056-flow-specs.js';
 import { migration as m57 } from './057-flow-run-spec-version.js';
 import { migration as m58 } from './058-turn-retries.js';
 import { migration as m59 } from './059-bots-soft-delete.js';
+// 我的两条（##59）：重编号到 060 / 061 —— main 已经把 039～059 全部占走（workflow 系列）。
+import { migration as m60 } from './060-task-project-required.js';
+import { migration as m61 } from './061-task-status-two-states.js';
 import type { Migration } from './types.js';
 
 /**
@@ -131,6 +134,8 @@ export const migrations: readonly Migration[] = [
     m57,
     m58,
     m59,
+    m60,
+    m61,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

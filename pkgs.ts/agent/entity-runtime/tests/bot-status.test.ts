@@ -9,7 +9,7 @@ import {
     withTurnFact,
 } from '../src/bot-status';
 import { endItems } from '../src/end-reason';
-import { openStore } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import type { Item } from '../src/types';
 
 let counter = 0;
@@ -35,7 +35,7 @@ const errorItem = (message: string, author?: string): Item => item({ type: 'erro
 
 describe('lastItemPerBot', () => {
     it('每个 bot 各取最后一条，不串房间', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', chat('a'));
         store.appendItem('r1', chat('b'));
         store.appendItem('r1', notice('max-tokens', 'a'));
@@ -52,7 +52,7 @@ describe('lastItemPerBot', () => {
     });
 
     it('不给房间 = 全实例一张表', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', chat('a'));
         store.appendItem('r2', chat('b'));
         const rooms = store.lastItemPerBot().map((row) => row.roomId);
@@ -60,13 +60,13 @@ describe('lastItemPerBot', () => {
     });
 
     it('没有 author 的条目不参与分组', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', item({ type: 'chat', data: { text: 'system' } }));
         expect(store.lastItemPerBot()).toHaveLength(0);
     });
 
     it('seq 是入库后的真值，不是入参里的 0', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', chat('a'));
         store.appendItem('r1', chat('a'));
         const [row] = store.lastItemPerBot();
@@ -154,7 +154,7 @@ describe('lastItemOfBot / lastFactOfOwner —— 点查版（2026-11-28 性能�
     // 为什么单独钉：`createTurnLookup` 现在是「逐 (房间, bot) 一条 seek」，
     // 判据全压在这两个方法身上 —— 它们一旦串房间 / 串 bot，红图标整个就错了。
     it('只取这一个 bot 的最后一条：不串房间、不串 bot', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', chat('a'));
         store.appendItem('r1', chat('b'));
         const lastA = store.appendItem('r1', chat('a'));
@@ -169,7 +169,7 @@ describe('lastItemOfBot / lastFactOfOwner —— 点查版（2026-11-28 性能�
     });
 
     it('轮级事实按 owner 点查：botId 与老数据的 turnId 都命中，且只在该房间', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', item({ type: 'notice', data: { text: 'A 截断', kind: 'max-tokens', botId: 'a' } }));
         store.appendItem('r1', notice('max-steps')); // 老数据：没有 botId，owner = turn-1
 
@@ -186,7 +186,7 @@ describe('lastFactPerTurn', () => {
     // 轮级事实（endItems 落的 notice / error）不带 author —— 这正是它进不了
     // `lastItemPerBot` 的原因，也是这里必须按 turnId 单独查一圈的原因。
     it('同一轮多条只取最后一条', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', notice('max-tokens'));
         store.appendItem('r1', item({ type: 'notice', data: { text: 'later', kind: 'job-done' } }));
         const rows = store.lastFactPerTurn(['r1']);
@@ -195,7 +195,7 @@ describe('lastFactPerTurn', () => {
     });
 
     it('按 turnId 分开，不跨轮', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', notice('max-tokens'));
         store.appendItem('r1', item({ type: 'error', data: { message: 'boom' }, turnId: 'turn-2' }));
         const rows = store.lastFactPerTurn(['r1']).sort((x, y) => x.item.seq - y.item.seq);
@@ -203,13 +203,13 @@ describe('lastFactPerTurn', () => {
     });
 
     it('带 author 的 notice 不算轮级事实（那是 bot 自己的话）', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', notice('max-tokens', 'a'));
         expect(store.lastFactPerTurn(['r1'])).toHaveLength(0);
     });
 
     it('不给房间 = 全实例一张表', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', notice('max-tokens'));
         store.appendItem('r2', notice('interrupted'));
         expect(new Set(store.lastFactPerTurn().map((row) => row.roomId))).toEqual(new Set(['r1', 'r2']));
@@ -217,7 +217,7 @@ describe('lastFactPerTurn', () => {
 
     // turnId 是**房间级**的（@all 的各 bot 共享一个），所以归属不能只靠它。
     it('带 botId 时按 bot 分组：同一轮的两个 bot 各认各的', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', item({ type: 'notice', data: { text: 'A 截断', kind: 'max-tokens', botId: 'a' } }));
         store.appendItem('r1', item({ type: 'notice', data: { text: 'B 步数', kind: 'max-steps', botId: 'b' } }));
         const rows = store.lastFactPerTurn(['r1']).sort((x, y) => x.owner.localeCompare(y.owner));
@@ -227,7 +227,7 @@ describe('lastFactPerTurn', () => {
     });
 
     it('老数据没有 botId：owner 退回 turnId', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', notice('max-tokens'));
         expect(store.lastFactPerTurn(['r1'])[0]?.owner).toBe('turn-1');
     });
@@ -265,7 +265,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // 却被几轮之前 seq 更小的 interrupted 盖成了「出错」——
         // 因为 `lastFactPerTurn` 按 owner（COALESCE(botId, turnId)）分组，
         // 一个 bot 在它那里只留一条，那条是旧轮的。
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem(room, item({ type: 'chat', data: { text: '结论' }, turnId: 'turn-new', turn: 95 }, bot));
         store.appendItem(
             room,
@@ -287,7 +287,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
     });
 
     it('当前轮自己的 interrupted 仍然算（红图标要有据）', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem(room, item({ type: 'chat', data: { text: '说了一半' }, turnId: 'turn-1', turn: 1 }, bot));
         store.appendItem(
             room,
@@ -309,7 +309,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // 是进程被杀后补写的 `interrupted`（带 botId → 落在 botId 键上）。
         // 旧实现先命中 `job-done`、`withTurnFact` 因为「不是结局」原样返回 done ——
         // 时间线上明明写着「上一轮没跑完」，导航图标却什么事都没有。
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem(room, item({ type: 'chat', data: { text: '开工' }, turnId: 'turn-7', turn: 7 }, bot));
         store.appendItem(
             room,
@@ -332,7 +332,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // 进程死在 bot 还什么都没写的时候：那一轮在磁盘上只有 `turn_open` 补的
         // `interrupted`（turn 8），bot 自己最后一条还停在 turn 7 ——
         // 旧实现要求 `fact.turnId === own.turnId`，永远对不上，导航条就一直当成「正常」。
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem(room, item({ type: 'chat', data: { text: '上一轮' }, turnId: 'turn-7', turn: 7 }, bot));
         store.appendItem(
             room,
@@ -351,7 +351,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
 
     it('从没说过话的 bot：只靠轮级事实也能标出“上一轮没跑完”', () => {
         // 新任务的第一轮就挂掉：没有 chat / 没有 tool，`lastItemPerBot` 里根本没有这个 bot
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem(
             room,
             item({
@@ -369,7 +369,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
 
     it('末轮正常结束的 bot：不因为有旧 interrupted 事实就变红', () => {
         // 反面：轮次更早的 interrupted 一律不许盖到后面正常结束的轮上
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem(
             room,
             item({
@@ -390,7 +390,7 @@ describe('createCachedTurnLookup —— 单个 (房间, bot) 的 TTL 缓存', ()
     // 三个 agent 在跑时它们几乎不停地在跑，同连接的其它请求只能排队。
     // 2026-11-28：底层已换成点查（一条 seek，26µs），缓存也跟着从「整张投影」缩到「单点结果」。
     it('TTL 内同一个 (房间, bot) 只查一次；过期后重查', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', {
             id: 'i1',
             seq: 0,
@@ -420,7 +420,7 @@ describe('createCachedTurnLookup —— 单个 (房间, bot) 的 TTL 缓存', ()
     });
 
     it('过期后能看到新落盘的数据', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('r1', {
             id: 'i1',
             seq: 0,
