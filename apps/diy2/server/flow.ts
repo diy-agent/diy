@@ -655,10 +655,20 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         }
         // 房间成员 = 任务 bot + 存活阶段 bot（顺序按 stages，@ 列表跟阶段顺序一致）
         if (opts?.syncMembers === true && run.roomId !== null) {
-            // 用 Set 去重：`use: owner` 的多个阶段指向同一个 bot
+            /*
+             * **整串去重，不是只去重阶段那一段**（2026-12-08 启动崩溃同源）。
+             *
+             * `stageBotUse` 的缺省是 `owner` ⇒ 第一阶段（以及任何没写 `use` 的 bot 阶段）指向的
+             * 就是这个 `ownerBot`。只在阶段那一段上套 Set 的话，ownerBot 仍会以两个元素进
+             * `setRoomMembers` → 撞 `room_members` 的 `PRIMARY KEY (entity_id, bot_id)`。
+             *
+             * 顺序保持不变（owner 在最前 = @ 列表第一），符合「成员位置跟阶段顺序一致」的口径。
+             */
             const ids = [
-                ...(ownerBot === undefined ? [] : [ownerBot]),
-                ...new Set(stages.map((stage) => bots[stage.id]).filter((id): id is string => id !== undefined)),
+                ...new Set([
+                    ...(ownerBot === undefined ? [] : [ownerBot]),
+                    ...stages.map((stage) => bots[stage.id]).filter((id): id is string => id !== undefined),
+                ]),
             ];
             deps.setRoomMembers(run.roomId, ids);
         }

@@ -581,9 +581,10 @@ function flowOf(): ReturnType<typeof createFlowHost> {
             if (actor === undefined || actor.member(botId) === undefined) {
                 const run = store.flowRunByRoom(roomId);
                 if (run !== null && run !== undefined) {
+                    // Set 去重：`use: owner` 的多个阶段指向同一个 bot（见 membersOf 的注释）
                     store.setMembers(
                         roomId,
-                        Object.values(run.bots).map((id) => ({ botId: id })),
+                        [...new Set(Object.values(run.bots))].map((id) => ({ botId: id })),
                     );
                     const room = store.listRooms().find((item) => item.id === roomId);
                     if (room !== undefined) {
@@ -1057,7 +1058,18 @@ function membersOf(roomId: string, type: string): RoomMember[] {
             // 归属 bot：任务用 'task'、项目用 'project'（原先无条件 'task' + run.taskId，
             // 项目发起的 run 会拿项目 id 去建一个 task 类型的 bot —— u149 一并修掉）
             const taskBot = store.ensureBot(run.ownerType, run.ownerId);
-            const ids = [...(taskBot === undefined ? [] : [taskBot]), ...Object.values(run.bots)];
+            /*
+             * **必须去重**（2026-12-08 启动崩溃的根因）。
+             *
+             * `stageBotUse` 的缺省值是 `owner` —— 于是「默认模板里的每个 bot 阶段」都指向同一个
+             * 任务助手 bot，`Object.values(run.bots)` 里同一个 id 会重复出现多次。而
+             * `room_members` 主键是 `(entity_id, bot_id)`，启动装配的 `setMembers` 直接撞
+             * `UNIQUE constraint failed` → 整个 diy2 起不来（真库 fl-01a25500 实测）。
+             *
+             * 去重的语义与 `flow.ts` 的 `reconcileStageBots` 一致：owner 排第一，其余按阶段顺序。
+             * 顺序有意义（`position` 就是 @ 列表的次序），所以用 Set 保留首次出现而不是 sort。
+             */
+            const ids = [...new Set([...(taskBot === undefined ? [] : [taskBot]), ...Object.values(run.bots)])];
             return ids.map((botId) => {
                 const row = rows.get(botId);
                 return row === undefined ? { botId } : { botId, profileId: row.profileId };
@@ -2007,7 +2019,9 @@ export async function createDiy2App(opts: {
                         const run = flowRunOfRoom(store, actor.spec);
                         if (run !== undefined) {
                             const have = new Set(actor.spec.members.map((member) => member.botId));
-                            const missing = Object.values(run.bots).filter((botId) => !have.has(botId));
+                            // Set 去重：`run.bots` 的多个阶段可能指向同一个 bot（`use: owner` 是默认值），
+                            // 不去重就会把同一个 id 算成两条「缺的成员」（2026-12-08 启动崩溃同源）
+                            const missing = [...new Set(Object.values(run.bots))].filter((botId) => !have.has(botId));
                             if (missing.length > 0) {
                                 store.setMembers(input.id, [
                                     ...actor.spec.members.map((member) => ({

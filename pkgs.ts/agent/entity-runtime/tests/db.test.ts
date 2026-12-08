@@ -108,6 +108,26 @@ describe('rooms 持久化', () => {
         expect(saved?.data).not.toHaveProperty('parent');
         expect(saved?.data).not.toHaveProperty('legacy');
     });
+
+    it('setMembers 收到重复 botId 不炸（保留首次出现，位置按它算）', () => {
+        /*
+         * 真库崩溃现场（2026-12-08，fl-01a25500）：工作流房间的 `run.bots` 里多个阶段指向
+         * 同一个 bot（`use: owner` 是默认值），`membersOf()` 原样拼成成员名单，启动装配
+         * `bootstrapRooms()` 一调 setMembers 就撞 `room_members` 的
+         * `PRIMARY KEY (entity_id, bot_id)` → `ERR_SQLITE_ERROR`（errcode 1555）→ 服务起不来。
+         *
+         * 判据写在这里而不是只修调用方：写入点有 8 处（启动 / 自愈 / 推送 spec / 删角色…），
+         * 唯一入口兜住才不会再从别的调用点复发。
+         */
+        const store = openTestStore(':memory:');
+        store.saveRoom(room);
+        expect(() =>
+            store.setMembers(room.id, [{ botId: 'b1' }, { botId: 'b1' }, { botId: 'b2', persona: '人格' }]),
+        ).not.toThrow();
+
+        // 首次出现保留：顺序 = b1, b2；persona 跟着它自己那条走
+        expect(store.members()[room.id]).toEqual([{ botId: 'b1' }, { botId: 'b2', persona: '人格' }]);
+    });
 });
 
 describe('删除容器', () => {

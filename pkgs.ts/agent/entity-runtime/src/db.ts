@@ -2724,9 +2724,27 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const insert = db.prepare(
                 'INSERT INTO room_members (entity_id, bot_id, position, persona) VALUES (?,?,?,?)',
             );
-            members.forEach((member, index) => {
-                insert.run(roomId, member.botId, index, member.persona ?? null);
-            });
+            /*
+             * 入参**必须允许重复**（2026-12-08 崩溃修复）。
+             *
+             * `room_members` 的主键是 `(entity_id, bot_id)`，同一个 bot 只能占一个席位；
+             * 但上层算出成员名单的地方都可能给出重复 id —— 尤其是 `use: owner` 的工作流：
+             * 多个阶段都指向 owner bot，`Object.values(run.bots)` 就是同一个 id 出现多次。
+             *
+             * 以前这里直接 forEach 插，重复就抛 `UNIQUE constraint failed` —— 而那正好发生在
+             * `bootstrapRooms()` 里，于是**整个进程启动失败**（真库 fl-01a25500 实测：起不来）。
+             * 一个「列表里有重复」的数据问题不该能把服务打死，所以在**唯一写入口**兜住：
+             * 按 botId 去重、保留首次出现（= 上层给的顺序，成员位置就是 @ 列表顺序）。
+             *
+             * 去重放在这层而不是只靠调用方修：调用点有 8 处（启动装配 / 自愈 / 删角色 / 推送 spec…），
+             * 每处都要记得去重的话，漏一处就是又一次崩溃。
+             */
+            const seen = new Set<string>();
+            for (const member of members) {
+                if (seen.has(member.botId)) continue;
+                seen.add(member.botId);
+                insert.run(roomId, member.botId, seen.size - 1, member.persona ?? null);
+            }
         },
         deleteRoom(roomId: string): void {
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
