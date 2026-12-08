@@ -1,5 +1,7 @@
 import { performance } from 'node:perf_hooks';
 
+import { SpanStatusCode, trace } from '@opentelemetry/api';
+
 // metrics-registry.ts —— op / RPC 耗时的进程内 histogram（零依赖，避免跨包循环）。
 //
 // 为什么单独一个模块而不塞进 prom-metrics.ts：`loop-lag.ts` 的 `timed` 要往里记 op，
@@ -9,6 +11,13 @@ import { performance } from 'node:perf_hooks';
 // 为什么不用 OTel SDK：规格见 docs/plans/2026-11-28-observability-metrics-export.md，
 // 第一版只服务本机观察，指标名按 OTel 约定（秒），将来换 OTLP 导出时格式不变。
 // 这里只提供 histogram 的累加与 Prometheus 文本渲染，采样器在别处。
+//
+// 2026-12-08 起它还叠一层 **span**（u9）：`wrapHandlers` 是所有 RPC 方法的唯一入口，
+// 在这里打一根 `diy2.rpc` 比在每个 handler 里各写一遍强（新方法天然被覆盖）。
+// 两件事记在一起是因为**同一处**（`wrapHandlers`）—— 不是因为它俩同类。
+
+/** 取一次 tracer（没装 provider 时拿到的是 noop，零成本） */
+const tracer = trace.getTracer('diy2:runtime');
 
 /** 耗时 bucket（秒）；op / rpc 共用一套，覆盖 5ms ~ 10s */
 const DURATION_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const;
@@ -64,6 +73,11 @@ export function wrapHandlers<T>(handlers: T, prefix = ''): T {
         const method = prefix === '' ? 'anonymous' : prefix;
         return ((...args: unknown[]) => {
             const started = performance.now();
+            // 一次 RPC 调用一根 span（u9）：父 = 当前 active（通常是 turn，也可能是 UI 触发的
+            // 裸调用）。**方法名进属性、参数不进** —— 参数里有用户原话与 id，属于高基数 + 敏感。
+            const span = tracer.startSpan('diy2.rpc', {
+                attributes: { 'diy2.rpc.method': method, 'diy2.rpc.kind': 'unary' },
+            });
             const result = (handlers as (...a: unknown[]) => unknown)(...args);
             const finish = (status: string): void => {
                 recordDuration(
@@ -71,6 +85,9 @@ export function wrapHandlers<T>(handlers: T, prefix = ''): T {
                     [method, status],
                     (performance.now() - started) / 1000,
                 );
+                span.setAttribute('diy2.rpc.status', status);
+                span.setAttribute('diy2.rpc.ms', Math.round(performance.now() - started));
+                if (status === 'ok') span.end();
             };
             if (result !== null && typeof result === 'object' && typeof (result as Promise<unknown>).then === 'function') {
                 return (result as Promise<unknown>).then(
@@ -80,6 +97,10 @@ export function wrapHandlers<T>(handlers: T, prefix = ''): T {
                     },
                     (error: unknown) => {
                         finish('error');
+                        // 失败要看得出「哪一层报的」：异常进 span（与日志同一口径的 exception.*）
+                        span.recordException(error instanceof Error ? error : String(error));
+                        span.setStatus({ code: SpanStatusCode.ERROR });
+                        span.end();
                         throw error;
                     },
                 ) as T;
