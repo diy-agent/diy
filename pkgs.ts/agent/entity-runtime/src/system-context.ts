@@ -74,31 +74,6 @@ export interface RoomContextOptions {
     readonly unitsHint?: () => string | undefined;
     /** 房间成员（@ 键 / 是否主人格）：不传 = 不投 room 节 */
     readonly members?: () => readonly { id: string; name: string; key: string; main: boolean }[];
-    /**
-     * 本机 worktree 一览（宿主扫好给）：不传 = 不投 worktrees 节。
-     *
-     * 为什么需要这一节（2026-11-29）：会话按房间分开、互相看不见，git 又不存「谁建的
-     * worktree」，所有 bot 共用一个 git 身份 —— 于是「这个 worktree 是谁的」只能靠目录号
-     * 和 mtime 猜，猜错的代价是一条错结论被后面每轮当事实引用（房间 29 的 `seq 948`）。
-     * 宿主把归属算好放这儿，模型就不用猜。
-     *
-     * 是 thunk 不是值：worktree 会被建/删，而 system 只在变量变化时重投。
-     */
-    readonly worktrees?: () => readonly WorktreeFact[] | undefined;
-}
-
-/** 一条 worktree 归属事实（宿主扫出来的；这里只负责投递，不做 IO） */
-export interface WorktreeFact {
-    /** 目录名 = `<房间号>-<主题>` */
-    name: string;
-    /** 分支名；分离 HEAD 时为空串 */
-    branch: string;
-    /** 目录名前缀解析出的房间号（没有数字前缀 = undefined） */
-    room?: number;
-    /** 那个房间的标题（宿主查表；查不到就不给） */
-    title?: string;
-    /** 最近改动的人类可读时间：「3 分钟前」「2 天前」 */
-    ago: string;
 }
 
 /** 知识库索引（项目优先、设备兜底；形状与 `AssembleGlobalsSchema.kb` 一致） */
@@ -306,33 +281,15 @@ function roomProvider(opts: RoomContextOptions): ContextProvider {
 }
 
 /**
- * 本机 worktree 一览：**谁在用哪个目录**。
+ * 目录（2026-12-08 用户裁：`worktrees` 段删掉）。
  *
- * 只列「不是本房间号」的那些就够了？不 —— 本房间的也要列（模型才能看出「这个是我建的」）。
- * 上限 20 条：再多说明机器上并行太多，宁可让模型去查，也别把 system 撑爆（每个 worktree 三个词）。
+ * 为什么删：扫盘只能拿到「目录名 + mtime」，而这**不是归属证据** —— 一个 bot 在另一个
+ * 房间里也会得出同样的结论。2026-12-08 的真事：bot 看到 `68-workflow-nav` 内容已合入 main，
+ * 把它当死料删了，而那条 run 的 pr-merge 阶段正要在这个目录里干活（用户：“以前没有的时候
+ * 很少删错”）。根因不是模型不够小心，是**这个变量把「猜出来的归属」伪装成了事实**。
+ *
+ * 归属要由人 / 工具登记（见 `dirs`），而不是从目录名推。
  */
-function worktreesProvider(opts: RoomContextOptions): ContextProvider {
-    return {
-        key: 'worktrees',
-        provide: () => {
-            const list = opts.worktrees?.();
-            if (list === undefined || list.length === 0) return undefined;
-            const raw = opts.spec.type === 'task' ? opts.spec.data['number'] : undefined;
-            const self = typeof raw === 'number' && Number.isInteger(raw) ? raw : undefined;
-            return {
-                ...(self === undefined ? {} : { self }),
-                list: list.slice(0, 20).map((w) => ({
-                    name: w.name,
-                    branch: w.branch,
-                    ...(w.room === undefined ? {} : { room: w.room }),
-                    ...(w.title === undefined ? {} : { title: w.title }),
-                    ago: w.ago,
-                })),
-            };
-        },
-    };
-}
-
 function taskProvider(spec: RoomContextSpec, cwd: string): ContextProvider {
     return {
         key: 'task',
@@ -419,7 +376,6 @@ export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
         roomProvider(opts),
         journalProvider(opts.journal),
         unitsProvider(opts.units, opts.unitsHint),
-        worktreesProvider(opts),
         taskProvider(opts.spec, opts.cwd),
     ];
 }
