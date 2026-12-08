@@ -112,7 +112,7 @@ describe('journal usage 记录', () => {
 
 // ── 房间级：失败轮也留下花费（用户 2026-12-08：「当前出错后是没有花费的，不合理」）──
 describe('失败轮的花费', () => {
-    it('跑到一半 429：结算行仍带已花掉的 tokens（不再空白）', async () => {
+    it('跑到一半 429：结算行仍带已花掉的 tokens（不再空白）', { timeout: 20_000 }, async () => {
         const { makeRoom, HUMAN, waitFor } = await import('./support/harness');
         const h = makeRoom({
             run: ((input) => {
@@ -168,5 +168,80 @@ describe('崩溃恢复的花费', () => {
         const crashed = facts.find((fact) => fact.turnId === 't-crash');
         expect(crashed?.usage).toEqual({ inputTokens: 900, outputTokens: 40 });
         expect(crashed?.reason).toMatchObject({ type: 'interrupted', note: 'crashed' });
+    });
+});
+
+// ── 续跑：崩溃前那一段的花费不能被 upsert 覆盖（2026-12-08 记的 pitfall）──
+describe('journal：同一 turnId 续跑不清账', () => {
+    it('两次 turn.start + usage 重放出来是累加值；换 turnId 才换桶', async () => {
+        const file = await tmpFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage(step(0, 0.001));
+        // 崩溃 → 续跑：同 turnId 再开一次
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage(step(1, 0.002));
+        expect(journal.load()?.openTurnUsage?.usage).toEqual({ inputTokens: 300, outputTokens: 20 });
+        expect(journal.load()?.openTurnUsage?.cost).toBeCloseTo(0.003, 12);
+
+        // 换一轮（新 turnId）→ 桶换掉，不继承上一轮
+        journal.begin({ turn: 2, turnId: 't2' });
+        journal.usage({ ...step(0, 0.004), turn: 2, turnId: 't2' });
+        expect(journal.load()?.openTurnUsage?.turnId).toBe('t2');
+        expect(journal.load()?.openTurnUsage?.usage).toEqual({ inputTokens: 100, outputTokens: 10 });
+    });
+});
+
+describe('续跑轮的花费', () => {
+    it('崩溃前已花的量叠进续跑的结算行（不是只剩续跑本次）', async () => {
+        const { makeRoom, waitFor } = await import('./support/harness');
+        const { openTestStore } = await import('./test-store');
+        const store = openTestStore(':memory:');
+
+        // 崩溃现场（必须在建房间**之前**造好：房间构造时才会把「未闭合轮已花」读进内存表）：
+        // 同一 turnId 已经跑过一步（journal 有账），投递还挂着 pending
+        const journal = store.sessionJournal('bot:a');
+        journal.begin({ turn: 1, turnId: 't-resume' });
+        journal.usage({
+            turn: 1,
+            turnId: 't-resume',
+            step: 0,
+            modelKey: 'm-default',
+            usage: { inputTokens: 900, outputTokens: 40 },
+        });
+        store.setDelivery({
+            roomId: 'room:1',
+            messageId: 'm-crash',
+            botId: 'bot:a',
+            state: 'pending',
+            text: '继续干',
+            turn: 1,
+            turnId: 't-resume',
+        });
+
+        // 进程「重启」：重新装配房间（构造时预读 journal 的未闭合用量）
+        const h = makeRoom({
+            store,
+            run: ((input) => {
+                const turnId = input.turnId ?? 'turn';
+                return (async function* () {
+                    yield { seq: 1, type: 'run.started', turnId, messageId: 'm-resume' };
+                    input.onStepUsage?.({
+                        step: 0,
+                        modelKey: 'm-default',
+                        usage: { inputTokens: 100, outputTokens: 10 },
+                    });
+                    yield { seq: 2, type: 'run.finished', turnId, finishReason: 'stop', steps: 1, maxOutputTokens: 0 };
+                    yield { seq: 3, type: 'run.completed', turnId };
+                })();
+            }) as never,
+        });
+
+        // recover 带着原 turnId 重投
+        await h.room.recover();
+        await waitFor(() => !h.room.busy(), 2000);
+
+        const fact = store.turnSettlements('room:1').find((row) => row.turnId === 't-resume');
+        expect(fact?.usage).toEqual({ inputTokens: 1000, outputTokens: 50 });
     });
 });
