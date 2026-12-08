@@ -1094,3 +1094,50 @@ describe('旧会话格式迁移（session_state / .json → .jsonl）', () => {
         }
     });
 });
+
+describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 actor 存在）', () => {
+    /*
+     * 为什么这两条必须有：启动不再给每个房间预建 `RoomActor`（那是启动慢的根因），
+     * 于是「侧栏要显示的状态」不能再从 actor 内存里读 —— 没打开过的房间根本没有 actor。
+     * 这两个查询就是那批状态的库侧真源。判据写在「有/没有」两种房间上，
+     * 而不是钉具体实现，因为调用方的取舍（未激活时用哪个数）会变。
+     */
+    it('queuedByRoom 只数还在排队的（pending），working / 已完结不算', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom(room);
+        store.saveRoom({ id: 'task-quiet', type: 'task', data: { ...room.data }, members: [] });
+        store.setDelivery({ roomId: room.id, messageId: 'm-pending-1', botId: 'b1', state: 'pending' });
+        store.setDelivery({ roomId: room.id, messageId: 'm-pending-2', botId: 'b2', state: 'pending' });
+        // working = 正在处理，不是「还在排队」
+        store.setDelivery({ roomId: room.id, messageId: 'm-working', botId: 'b1', state: 'working' });
+        store.setDelivery({ roomId: room.id, messageId: 'm-done', botId: 'b1', state: 'delivered' });
+
+        const queued = store.queuedByRoom();
+        expect(queued[room.id]).toBe(2);
+        // 没有排队的房间不占键（调用方 `?? 0` 拿缺省）
+        expect(queued['task-quiet']).toBeUndefined();
+    });
+
+    it('pendingAsksByRoom 只收待答的，并带第一题题干', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom(room);
+        const request = {
+            askId: 'ask-pending',
+            questions: [{ id: 'q1', question: '发布到哪个环境？', kind: 'choice' as const }],
+            at: 100,
+        };
+        store.putAsk({ askId: 'ask-pending', entityId: room.id, at: 100, request, state: 'pending' });
+        // 已收尾的不算「在等你回答」
+        store.putAsk({
+            askId: 'ask-answered',
+            entityId: room.id,
+            at: 200,
+            request: { ...request, askId: 'ask-answered' },
+            state: 'answered',
+            answer: { answers: [] },
+            settledAt: 300,
+        });
+
+        expect(store.pendingAsksByRoom()[room.id]).toEqual(['发布到哪个环境？']);
+    });
+});

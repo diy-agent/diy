@@ -780,6 +780,28 @@ export interface Store {
      */
     unreadByRoom(): Record<string, number>;
     /**
+     * 房间 id → 「还在排队、没被开始处理」的投递条数（`state='pending'`）。0 不占键。
+     *
+     * 为什么要有（2026-12-08）：侧栏的「N 条消息等着」以前是读 `RoomActor.queuedByBot()`
+     * —— 而那要求**这个房间的 actor 已经建出来**。问题在于启动不再预建 actor（房间可能
+     * 从没被打开过），于是「看起来没事、其实排着队」这件事就看不见了。
+     *
+     * 库里本来就是真源（`queuedByBot` 内部也只是数这张表），所以直接一条 SQL 全查，
+     * 比「按房间逐个问 actor」还便宜。`working` 不算：那是「正在处理」，不是「还在排队」。
+     */
+    queuedByRoom(): Record<string, number>;
+    /**
+     * 房间 id → 待答提问的题干（按提问先后）。没有待答的房间不占键。
+     *
+     * 与 `queuedByRoom` 同一个理由（2026-12-08）：侧栏的 `?` 角标以前读
+     * `actor.pendingAskRequests()`，绑定了「actor 已存在」。而待答状态本来就落在
+     * `asks` 表里（`AskGate` 构造时正是从这张表恢复的），所以库侧直接可查。
+     *
+     * 只取题干（`questions[0].question`）：侧栏 tooltip 要说清「问的是什么」，
+     * 说个数进房间还得自己翻。题目取不到时给空串（不丢这一条，只是没标题）。
+     */
+    pendingAsksByRoom(): Record<string, string[]>;
+    /**
      * 每个 bot 在给定房间里的**最后一条 item**（「上一轮怎么结束的」的唯一来源）。
      *
      * 一轮收尾时 `endItems()` 产出的 notice / error 就是该轮最后落盘的条目，
@@ -2724,9 +2746,27 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const insert = db.prepare(
                 'INSERT INTO room_members (entity_id, bot_id, position, persona) VALUES (?,?,?,?)',
             );
-            members.forEach((member, index) => {
-                insert.run(roomId, member.botId, index, member.persona ?? null);
-            });
+            /*
+             * 入参**必须允许重复**（2026-12-08 崩溃修复，同 PR #781）。
+             *
+             * `room_members` 的主键是 `(entity_id, bot_id)`，同一个 bot 只能占一个席位；
+             * 但上层算出成员名单的地方都可能给出重复 id —— 尤其是 `use: owner` 的工作流：
+             * 多个阶段都指向 owner bot，`Object.values(run.bots)` 就是同一个 id 出现多次。
+             *
+             * 以前这里直接 forEach 插，重复就抛 `UNIQUE constraint failed` —— 而那正好发生在
+             * `bootstrapRooms()` 里，于是**整个进程启动失败**（真库 fl-01a25500 实测：起不来）。
+             * 一个「列表里有重复」的数据问题不该能把服务打死，所以在**唯一写入口**兜住：
+             * 按 botId 去重、保留首次出现（= 上层给的顺序，成员位置就是 @ 列表顺序）。
+             *
+             * 去重放在这层而不是只靠调用方修：调用点有 8 处（启动装配 / 自愈 / 删角色 / 推送 spec…），
+             * 每处都要记得去重的话，漏一处就是又一次崩溃。
+             */
+            const seen = new Set<string>();
+            for (const member of members) {
+                if (seen.has(member.botId)) continue;
+                seen.add(member.botId);
+                insert.run(roomId, member.botId, seen.size - 1, member.persona ?? null);
+            }
         },
         deleteRoom(roomId: string): void {
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
@@ -3046,7 +3086,24 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 }
                 return journal;
             }
-            return createSessionJournal(sessionJournalPath(dataRoot, botId));
+            /*
+             * 文件版也**按 bot 复用同一个句柄**（2026-12-08）。
+             *
+             * 以前每次调用都 `createSessionJournal(path)` 新建一个：句柄本身不需要初始化、
+             * 看着无害，但把 `load()` 的进程内缓存（见 session-journal.ts 的 `cached`）废掉了 ——
+             * 同一个 bot 在 7 个工作流房间里被 `sessionOf` / `primeResumeSpend` 各取一次，
+             * 就是 7 次「读 101MB + 解析 + 重放」。
+             *
+             * 复用句柄之后：同一 bot 全进程只重放一次，之后每次 `load()` 只是复制一个数组。
+             * 语义没变 —— 句柄无状态（除了那个缓存，而写盘会立刻让它失效）。
+             */
+            const key = journalKey(botId);
+            let journal = memoryJournals.get(key);
+            if (journal === undefined) {
+                journal = createSessionJournal(sessionJournalPath(dataRoot, botId));
+                memoryJournals.set(key, journal);
+            }
+            return journal;
         },
         openTurn(roomId: string, record: OpenTurn): void {
             db.prepare(
@@ -3302,6 +3359,53 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 const row = stmts.unreadOfRoom.get(roomId, water) as { n: number } | undefined;
                 const n = row === undefined ? 0 : Number(row.n);
                 if (Number.isFinite(n) && n > 0) out[roomId] = n;
+            }
+            return out;
+        },
+        queuedByRoom(): Record<string, number> {
+            /*
+             * 一条 GROUP BY 查完（不是逐房间循环）：`deliveries` 只在未完结时才留行
+             * （完结的由 `pruneDeliveries` 清），所以这张候选集天然很小 ——
+             * 真库实测远小于 `entity_items`，值得直接整表聚合。
+             *
+             * 只数 `pending`：`working` 是「正在处理」，不是「还在排队」。
+             */
+            const rows = db
+                .prepare(
+                    "SELECT entity_id, COUNT(*) AS n FROM deliveries WHERE state = 'pending' GROUP BY entity_id",
+                )
+                .all() as Array<Record<string, unknown>>;
+            const out: Record<string, number> = {};
+            for (const row of rows) {
+                const n = Number(row['n']);
+                if (Number.isFinite(n) && n > 0) out[String(row['entity_id'])] = n;
+            }
+            return out;
+        },
+        pendingAsksByRoom(): Record<string, string[]> {
+            /*
+             * `state = 'pending'` 的就是「还在等你回答」。`request` 是整份 AskRequest 的 JSON，
+             * 这里只解出第一题的题干 —— 侧栏 tooltip 要的就是它。
+             *
+             * 解析失败不丢这一条（给空串）：数量本身有意义（角标），标题只是锦上添花。
+             */
+            const rows = db
+                .prepare(
+                    "SELECT entity_id, request FROM asks WHERE state = 'pending' ORDER BY at ASC, ask_id ASC",
+                )
+                .all() as Array<Record<string, unknown>>;
+            const out: Record<string, string[]> = {};
+            for (const row of rows) {
+                const id = String(row['entity_id']);
+                let title = '';
+                try {
+                    const parsed = JSON.parse(String(row['request'])) as { questions?: Array<{ question?: unknown }> };
+                    const first = parsed.questions?.[0]?.question;
+                    if (typeof first === 'string') title = first;
+                } catch {
+                    // 坏行只丢标题，不丢这一条（见上）
+                }
+                (out[id] ??= []).push(title);
             }
             return out;
         },
