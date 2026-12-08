@@ -21,6 +21,7 @@ import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
 import { installTracing } from './trace';
 import { declareRuntimeEnv } from './runtime-env';
+import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { announce, retract } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
@@ -58,6 +59,11 @@ const config = await resolveConfig({
 });
 // 日志装配要在一切要说的话之前：此后本进程不再直接碰 console（一处写日志、两处落地）。
 // 级别只看 `DIY_LOG_LEVEL`（不是配置项，不进 argv —— 它是「这次怎么看日志」不是「应用怎么跑」）。
+// 下游包的身份信号**必须在一切读 env 的装配之前**写完（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）
+// —— 顺序不是洁癖：`installTracing` 之后的启动行要报告「正文捕获开没开」，那条裁决读的正是
+// `process.env.DIY_ENV`；晚一步就会读到外层 shell 继承来的值（见 ./runtime-env）。
+declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
+
 const appLog = installAppLog({
     home: config.home,
     level: process.env['DIY_LOG_LEVEL'],
@@ -71,10 +77,15 @@ const boot = appLog.open('boot');
 const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
 // 自包含：缺省就落本地文件（不需要任何环境变量 / 外部 collector）；给了 endpoint 再加一条 OTLP。
 if (tracing.enabled) {
+    // 正文捕获的状态**必须在这里说一句**（u12）：它是「dev 缺省开、生产缺省关」的三级裁决结果，
+    // 而人问的第一个问题永远是「我这次看到的 span 里到底有没有正文」。不说就等于让人去猜环境变量。
+    const content = contentCapturePlanOf();
     boot.info('调用链已开', {
         dir: tracing.dir ?? null,
         otlp: tracing.otlp ?? null,
         auth: tracing.authSource,
+        // 正文捕获：开着才有 `gen_ai.input/output.messages`
+        content: content.enabled ? `on (≤${String(content.maxChars)} 字/条)` : 'off',
     });
 }
 // 应用日志同样只多不少：给了 endpoint 就把日志也推出去（本地 jsonl 照写，见 ./otlp）。
@@ -90,8 +101,6 @@ for (const note of config.notes) boot.warn(note);
 // entity-runtime 读 model.yaml 的路径（懒读：只在真发请求时用，所以此处设置即生效）。
 // 这是**出**：给它一个信号，不是我们自己读环境。
 // `DIY_HOME` 也一并交给它 —— 否则它拿不到数据根，只能回落 `~/.diy`（= 测试实例用了生产配置）。
-// 下游包的身份信号（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）一处写，两个入口共用 —— 见 ./runtime-env
-declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
 const hint = modelConfigHint(config);
 if (hint !== null) boot.warn(hint);
 

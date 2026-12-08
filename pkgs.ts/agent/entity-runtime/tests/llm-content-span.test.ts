@@ -88,6 +88,7 @@ afterEach(() => {
     globalThis.fetch = realFetch;
     delete process.env['DIY2_OTEL_CONTENT'];
     delete process.env['OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT'];
+    delete process.env['DIY_ENV'];
 });
 
 /** 跑一轮真请求，返回 llm span 的属性 */
@@ -141,6 +142,26 @@ describe('正文进 span（开关开着）', () => {
         // session 没传 systemContext 时 system 仍非空（身份 + 输出约定）
         expect(Number(attrs['diy2.request.system_bytes'])).toBeGreaterThan(0);
         expect(Number(attrs['diy2.request.system_chunks'])).toBeGreaterThan(0);
+    });
+});
+
+describe('dev 缺省全开（u12：不设任何开关，正文照样进 span）', () => {
+    it('只把模式说成 development ⇒ gen_ai.input/output.messages 都在', async () => {
+        // 注意：这里**不设** `DIY2_OTEL_CONTENT`，也不设标准 semconv 变量 —— 只交代模式。
+        // 这就是 lab / dev 实例启动后的真实环境面（入口负责写 DIY_ENV，见 server/runtime-env）。
+        process.env['DIY_ENV'] = 'development';
+        const attrs = await runOnce('默认就该带正文');
+        expect(typeof attrs['gen_ai.input.messages']).toBe('string');
+        expect(String(attrs['gen_ai.output.messages'])).toContain('默认就该带正文');
+    });
+
+    it('模式说成 production ⇒ 同名键缺席（生产仍受控）', async () => {
+        process.env['DIY_ENV'] = 'production';
+        const attrs = await runOnce();
+        expect(attrs['gen_ai.input.messages']).toBeUndefined();
+        expect(attrs['gen_ai.output.messages']).toBeUndefined();
+        // 构成仍在：生产也能对账「token 涨在哪一段」
+        expect(Number(attrs['diy2.request.bytes'])).toBeGreaterThan(0);
     });
 });
 
