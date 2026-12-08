@@ -65,7 +65,7 @@ import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
 import { toMessage, type RoomEntry } from './room-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
-import type { SessionJournal } from './session-journal';
+import type { SessionJournal, TurnUsageTotal } from './session-journal';
 import type {
     AgentEvent,
     Author,
@@ -257,6 +257,15 @@ export interface SessionDeps {
     /** 从持久化恢复（重启 / 后加入） */
     seed?: () => SessionSeed;
     /**
+     * 续跑时「同一个 turnId 之前已经花掉的量」（崩溃前那一段）。
+     *
+     * 崩溃后的 recover 会带着原 turnId 重投这一轮，而 journal 里那一段 `usage` 记录还在 ——
+     * 那些钱已经真花掉了，必须叠进这一轮的结算行与实时累计，否则续跑一次就少算一次
+     * （2026-12-08 记为 pitfall：结算行被 upsert 覆盖，旧钱只剩在 journal 里）。
+     * 返回 undefined = 这一轮没有前账（正常的新一轮）。
+     */
+    resumeUsage?: (turnId: string) => TurnUsageTotal | undefined;
+    /**
      * 增量日志：轮内每条即追加，轮末写检查点。
      *
      * 不给 = 纯内存（单元测试 / 无数据根宿主）；生产与房间测试都从 Store 注入。
@@ -395,6 +404,11 @@ export class BotSession {
     private stepUsages: Array<{ modelKey: string; usage: TokenUsage; cost?: number; pricing?: TurnPricing }> = [];
     /** 本轮 vision 子请求（read_image）：不进上下文水位，但进结算/花费；模型可能不同于主模型 */
     private visionCalls: Array<{ modelKey: string; usage: TokenUsage; cost?: number }> = [];
+    /**
+     * 本轮「崩溃前已经花掉的量」（续跑才有）：`totalTurnUsage` / `turnCosts` / `usageRunning`
+     * 都从它起步 —— 一个来源，三处不会各算各的（否则结算行比实时累计少一截）。
+     */
+    private resumedUsage: TurnUsageTotal | undefined;
     /** 最近一次运行的轮次号（手动压缩时用它，不额外消耗轮次） */
     private turnNow = 0;
     /** 当前使用的模型：房间改模型时要能推下来（构造时的 deps.modelKey 只是初值） */
@@ -560,9 +574,10 @@ export class BotSession {
      * （轮末 `turnCosts()` 会把 vision 加回来，于是「进行中比结算少一截」，看着像金额回退）。
      */
     private usageRunning(): { usage: TokenUsage; cost?: number; requests: number } {
-        let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
-        let cost: number | undefined;
-        let requests = 0;
+        // 续跑时从崩溃前那一段起步：界面上的数字不该在续跑开始那一刻「跌回 0」
+        let usage: TokenUsage = this.resumedUsage?.usage ?? { inputTokens: 0, outputTokens: 0 };
+        let cost: number | undefined = this.resumedUsage?.cost;
+        let requests = this.resumedUsage?.requests ?? 0;
         for (const step of this.stepUsages) {
             usage = addTokenUsage(usage, step.usage) ?? usage;
             if (step.cost !== undefined) cost = (cost ?? 0) + step.cost;
@@ -607,7 +622,8 @@ export class BotSession {
     private totalTurnUsage(): TokenUsage | undefined {
         // 优先用**请求级明细**求和：它是每步当场落盘的那份（失败轮、崩溃恢复都靠它），
         // `turnUsage`（onUsage 的整轮值）只在没有明细时兜底（老路径 / 直接喂 onUsage 的测试）。
-        let total: TokenUsage | undefined;
+        // 续跑的轮从「崩溃前已花」起步（`resumedUsage`）—— 那些 token 真花过，不能不算。
+        let total: TokenUsage | undefined = this.resumedUsage?.usage;
         for (const step of this.stepUsages) total = addTokenUsage(total, step.usage);
         if (total === undefined) total = this.turnUsage;
         for (const call of this.visionCalls) total = addTokenUsage(total, call.usage);
@@ -624,6 +640,8 @@ export class BotSession {
                 .map((step) => step.cost)
                 .filter((cost): cost is number => cost !== undefined);
             const mainPricing = this.stepUsages.find((step) => step.pricing !== undefined)?.pricing;
+            // 崩溃前那一段的金额（已按当时价目算好并落盘）
+            const resumedCost = this.resumedUsage?.cost;
             // vision：它们不在 `stepUsages` 里（不进上下文），但钱要算。
             // 注意不能「主请求无价目就直接返回 {}」—— 那样会把 vision 那部分也吞掉。
             const vision = this.visionCalls
@@ -632,6 +650,7 @@ export class BotSession {
             const costs = [
                 ...mainCosts,
                 ...vision.map((item) => item.cost).filter((cost): cost is number => cost !== undefined),
+                ...(resumedCost === undefined ? [] : [resumedCost]),
             ];
             const pricing = mainPricing ?? vision[0]?.pricing;
             return {
@@ -650,9 +669,9 @@ export class BotSession {
         const vision = this.visionCalls
             .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey))
             .filter((item): item is NonNullable<typeof item> => item !== undefined);
-        if (main === undefined && vision.length === 0) return {};
+        if (main === undefined && vision.length === 0 && this.resumedUsage?.cost === undefined) return {};
         const pricing = main?.pricing ?? vision[0]?.pricing;
-        const costs = [main?.cost, ...vision.map((item) => item.cost)].filter(
+        const costs = [main?.cost, ...vision.map((item) => item.cost), this.resumedUsage?.cost].filter(
             (cost): cost is number => cost !== undefined,
         );
         return {
@@ -1109,6 +1128,10 @@ export class BotSession {
         this.turnUsage = undefined;
         this.stepUsages = [];
         this.visionCalls = [];
+        // 续跑的轮：拿「同 turnId 已经花掉的量」作底。**必须在 journal.begin() 之前取** ——
+        // 写完新一条 turn.start 后，重放看到的就是新的一段了（旧的那段只能靠 turnId 相同拼回来，
+        // 但拿它的时机越早越不容易被别的写入干扰）。
+        this.resumedUsage = this.deps.resumeUsage?.(turn.turnId);
         // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
         this.emit({ type: 'turn.start', turn, startedAt });
         // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。

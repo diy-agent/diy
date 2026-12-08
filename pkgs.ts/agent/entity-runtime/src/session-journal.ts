@@ -438,8 +438,12 @@ export function replayJournal(records: readonly JournalRecord[]): {
                 openUsage = undefined;
                 break;
             case 'turn.start':
+                // **同一 turnId 的 turn.start 不清账**（2026-12-08）：崩溃后被 recover 重投的轮
+                // 会带着原 turnId 再开一次 —— 它前面那一段已经花掉的量必须接着算，否则续跑一次
+                // 就丢一次（结算行被 upsert 覆盖，旧钱只剩在 journal 里、不进 usage summary）。
+                // 只有「换了一轮」（turnId 变了）才换桶；已结算的清空在 checkpoint 那一支。
+                if (openUsage !== undefined && openUsage.turnId !== record.turnId) openUsage = undefined;
                 openTurn = { turn: record.turn, turnId: record.turnId };
-                openUsage = undefined;
                 pendingTools.clear();
                 break;
             case 'usage':

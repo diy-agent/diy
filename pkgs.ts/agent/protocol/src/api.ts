@@ -184,9 +184,7 @@ export const flowApi = RpcSchema.group({
         specGet: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
         specSave: RpcSchema.unary({
             input: {
-                specId: z
-                    .string()
-                    .regex(/^[a-z][a-z0-9_-]{0,23}$/, 'id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字）'),
+                specId: z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/, 'id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字）'),
                 name: z.string().min(1),
                 /** 阶段序列；合法性由服务端 validateStages 统一判（空 / 重复 id / bot 无 instruction…） */
                 stages: z.array(z.unknown()),
@@ -622,6 +620,7 @@ export const usageApi = RpcSchema.group({
                 from: z.number().int().nonnegative().optional().describe('起始时间戳（毫秒，含）'),
                 to: z.number().int().nonnegative().optional().describe('结束时间戳（毫秒，含）'),
                 groupBy: z.enum(['day', 'model', 'room', 'bot']).default('day').describe('按什么维度聚合'),
+                roomId: z.string().optional().describe('只看这一个房间（按 bot 聚合时用它收窄到某个 run）'),
             },
             output: Any,
         }),
@@ -807,7 +806,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.requests': '每次模型请求实际发了什么（三段结构 + 指纹，可逐请求对比差异）',
-    'chat.compact': '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
+    'chat.compact':
+        '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩成本预估：两笔摘要成本（有缓存/无缓存）+ 下个请求规模',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
