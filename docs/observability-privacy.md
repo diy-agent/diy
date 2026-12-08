@@ -93,6 +93,21 @@
 **本地文件出口不脱敏**：`<home>/log/{trace,app}` 就在本机，全路径留着更好排障。
 这是有意的差异，`apps/diy2/tests/redact.test.ts` 的 R5 就是钉这一条（别顺手把本地也削了）。
 
+## 3.5 dev 缺省全开（`DIY_ENV` 由入口交代）
+
+B 档的第三级裁决是「按模式推」：`development` / `test` **缺省开**，`production`（含没设）**缺省关**。
+这条能成立的前提是**入口把 `DIY_ENV` 交代下去** —— 2026-12-08 实测发现**没人交代**：
+两个入口都写了 `DIY_HOME` / `DIY_MODEL_CONFIG`，唯独漏了 `DIY_ENV`，于是每个 lab 实例都被
+当成生产，观测正文**缺省是关的**（与「dev 下不设任何变量就有正文」相反）。
+
+修法：`apps/diy2/server/runtime-env.ts` 的 `declareRuntimeEnv`，两个入口共用一处。
+判据：`apps/diy2/tests/runtime-env.test.ts` 的 E4 ——「只保留入口会写的那三个变量，`development`
+下 `contentCapturePlanOf().enabled === true`」。
+
+`DIY_ENV` 是**覆盖**（不是补缺）：继承来的 `DIY_ENV=production` 会让 lab 实例关掉 dev 专属能力
+却自认为在跑开发态 —— 这类偏差最难查，所以数据根与模式都由本进程说话。
+`DIY2_OTEL_CONTENT=1` 仍能强制开（生产排障不受模式挡）。
+
 ## 4. 永不出本机（不论开关）
 
 - **绝对路径**（§3）

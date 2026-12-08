@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { createServer as createViteServer } from 'vite';
 
 import { describeConfig, isProdHome, modelConfigHint, resolveConfig } from './config';
+import { declareRuntimeEnv } from './runtime-env';
 import { installAppLog } from './log';
 import { installTracing } from './trace';
 import { announce, retract } from './registry';
@@ -100,9 +101,8 @@ if (isProdHome(config.home) && options.input.allowProdHome !== true) {
     boot.error('请用 `./sha.sh dev`（数据根 run/diy2/lab），或加 --allow-prod-home');
     process.exit(1);
 }
-process.env['DIY_HOME'] ??= config.home;
-// 同生产入口：环境变量不许劫持数据根的模型配置（见 server/index.ts）
-process.env['DIY_MODEL_CONFIG'] = config.modelConfigPath;
+// 下游包的身份信号（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）一处写，两个入口共用 —— 见 ./runtime-env
+declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
 const hint = modelConfigHint(config);
 if (hint !== null) boot.warn(hint);
 

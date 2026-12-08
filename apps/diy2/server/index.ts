@@ -20,6 +20,7 @@ import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
 import { installTracing } from './trace';
+import { declareRuntimeEnv } from './runtime-env';
 import { announce, retract } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
@@ -89,10 +90,8 @@ for (const note of config.notes) boot.warn(note);
 // entity-runtime 读 model.yaml 的路径（懒读：只在真发请求时用，所以此处设置即生效）。
 // 这是**出**：给它一个信号，不是我们自己读环境。
 // `DIY_HOME` 也一并交给它 —— 否则它拿不到数据根，只能回落 `~/.diy`（= 测试实例用了生产配置）。
-process.env['DIY_HOME'] ??= config.home;
-// `=` 不是 `??=`：外层 shell / agent 里漏出来的 `DIY_MODEL_CONFIG`（常指向 diy1 的
-// `~/.diy/model.yaml`）一旦被继承，实例就“用自己的库、别人的 key”。数据根说话。
-process.env['DIY_MODEL_CONFIG'] = config.modelConfigPath;
+// 下游包的身份信号（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）一处写，两个入口共用 —— 见 ./runtime-env
+declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
 const hint = modelConfigHint(config);
 if (hint !== null) boot.warn(hint);
 
