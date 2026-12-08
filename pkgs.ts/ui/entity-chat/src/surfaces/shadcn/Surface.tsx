@@ -92,7 +92,6 @@ import { openLinkInNewWindow } from '../../links';
 import { formatAtAbsolute, formatClock } from '../../model';
 import { ErrorBar } from '../../components/ErrorBar';
 import { ErrorCard } from '../../components/ErrorCard';
-import { CompactCutBar } from '../../components/CompactCutBar';
 import { JobCard } from '../../components/JobCard';
 import { CompactRequestCard, CompactResultCard } from '../../components/CompactCard';
 import { Markdown } from '../../components/Markdown';
@@ -1552,29 +1551,27 @@ export function ShadcnSurface({
         ],
     );
 
-    // 上下文概况：时间线顶部那条「已压缩」框要的折叠数 / 摘要正文。
-    // 只在一轮跑完时拉一次（自动压缩发生在那一步），不开轮询。
-    const sessions = shell.sessions[targetId] ?? [];
-    const running = state.running;
-    React.useEffect(() => {
-        actions.refreshSessions(targetId);
-    }, [targetId, running]);
-
+    // 形状沿用 main 的 `inner`（不是直接 return JSX）：合并时这里长过一次东西，
+    // 留着这个变量名下次再长出「return 之前还要做点什么」时不用再改一遍缩进。
+    // 原来的 `sessions` / `refreshSessions` 随 `CompactCutBar` 一起去掉了（2026-12-06）。
     const inner = (
         <div className="flex min-h-0 flex-1 flex-col">
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
             )}
-            {/* 顶部常驻：描述的是「更早」，不跟消息一起滚走 —— 也免得干扰“滑到顶补一窗”的边界 */}
-            <div className="px-6 pt-2">
-                {/*
-                 * 历史分页（2026-11-26）：服务端默认只发最近 400 条 —— 6000+ 条的房间里
-                 * 全量回包 5.7 MB，JSON.parse + 渲染就是 2~5 秒的长任务（切任务/点输入框卡）。
-                 *
-                 * 点它**不要再一次全量**（那是给“几百兆的会话”留的最大一个坑）：`loadMore`
-                 * 每次把窗口翻一倍，回包永远可控；真要看到头就多点几下。
-                 */}
-                {state.truncated === true && (
+            {/*
+             * 历史分页（2026-11-26）：服务端默认只发最近 400 条 —— 6000+ 条的房间里
+             * 全量回包 5.7 MB，JSON.parse + 渲染就是 2~5 秒的长任务（切任务/点输入框卡）。
+             *
+             * 点它**不要再一次全量**（那是给“几百兆的会话”留的最大一个坑）：`loadMore`
+             * 每次把窗口翻一倍，回包永远可控；真要看到头就多点几下。
+             *
+             * 外面那层「顶部常驻」容器随 `CompactCutBar` 一起删了（2026-12-06）：那条
+             * 「更早的内容已压缩」常驻横幅每进一次房间都占掉两行，而压缩状态在**压缩结论卡**
+             * 与**上下文面板**里都查得到 —— 一条常驻横幅不是唯一的入口。
+             */}
+            {state.truncated === true && (
+                <div className="px-6 pt-2">
                     <button
                         onClick={() => conversation.loadMore()}
                         title="每次加载当前的再一倍（不是一次全量）"
@@ -1583,9 +1580,8 @@ export function ShadcnSurface({
                         上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
                         点此再加载一倍
                     </button>
-                )}
-                <CompactCutBar sessions={sessions} />
-            </div>
+                </div>
+            )}
             {/*
              * 滚动的「谁说了算」交给 MessageScroller：
              *   · autoScroll —— 人在底部时跟随新内容，上翻就不打扰；

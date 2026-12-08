@@ -53,7 +53,7 @@ function makeFlow(): {
         title: '任务',
         summary: '',
         body: '',
-        projectId: null,
+        projectId: 'proj:1',   // 任务必须有归属（060）：造任务就得挂上面那个项目
         workspace: '/tmp',
         status: 'open',
         closedAt: null,
