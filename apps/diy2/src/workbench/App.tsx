@@ -58,7 +58,7 @@ import {
     workflowPage,
 } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
-import { RecoverySheet } from './RecoverySheet';
+import { RecoveryNotice } from './RecoveryNotice';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { WORKFLOW_PAGE } from './workflow';
@@ -271,6 +271,8 @@ function PageShell({
             onChromeChange={onChromeChange}
             title={<PageTitle fallback={room === undefined ? null : roomTitle(room)} />}
             areaSlots={AREA_SLOTS}
+            // 标题栏正下方的提示卡（2026-12-08）：壳负责位置，内容由它自己算
+            notice={<RecoveryNotice />}
         />
     );
 }
@@ -468,6 +470,8 @@ function Host() {
                 <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <Window contributions={global} chrome={chrome} onChromeChange={setChrome} />
+                    {/* 没房间时也要有这条（与 `Workbench` 的 notice 同一位置：标题栏下、导航上） */}
+                    <RecoveryNotice />
                     <div className="wb-body">
                         <NavRail nav={nav} />
                         <div className="wb-splash">
@@ -509,16 +513,5 @@ export function WorkbenchApp() {
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
     // 主题现在是 shadcn 的 `.dark` 变量（styles.css 的 `:root.dark` 段）+ workbench 自己的
     // `--wb-*`；两者都是 CSS 变量，不需要 React 侧的 provider。
-    return (
-        <>
-            <Host />
-            {/*
-             * 启动恢复清单（2026-12-08）：挂最外层，**不阻塞**工作台 ——
-             * 它自己拉一次 `recovery.list`，没有可恢复的东西就什么都不渲染。
-             * 放在这里而不是某个页里：用户可能启动后直接去设置 / 用量页，
-             * 而「上次没跑完」跟他在哪一页无关。
-             */}
-            <RecoverySheet />
-        </>
-    );
+    return <Host />;
 }

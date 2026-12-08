@@ -116,6 +116,40 @@ body {
 .wb-banner-action:hover {
     background: color-mix(in oklch, var(--color-amber-500, #f59e0b) 30%, transparent);
 }
+.wb-banner-action:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/*
+ * 可展开的提示卡（2026-12-08）。
+ *
+ * 与普通横幅的区别只有一条：**展开区长在条内**，而不是另开浮层。
+ * 用户原话要的就是这个 —— 不阻碍导航到对应 room 去观测。所以这里不给 max-height /
+ * 不滚动：条目通常个位数（一次启动能积压的未投递房间），让它自然撑开比套一层滚动更直观；
+ * 真要长到几十条，那时才该分页，而不是先猜。
+ */
+.wb-banner-notice {
+    /* 展开区独占一整行：上面那行按钮还在，列表换行显示 */
+    flex-direction: row;
+    align-items: flex-start;
+}
+.wb-banner-notice-body {
+    /* 长列表按列排，宽度跟着横幅走（横幅本身已 flex-wrap） */
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    /*
+     * `flex-basis: 100%` = 强制换行、独占整行。
+     * 不写它的话，展开区会与上面那行的按钮挤在同一行（横幅是 `flex-wrap` 的横向 flex 容器），
+     * 列表被压成一条细缝。
+     */
+    flex-basis: 100%;
+    width: 100%;
+    gap: 8px;
+    padding-top: 4px;
+    color: var(--wb-fg);
+}
 
 .wb-body {
     /* 导航（全局层，自带宽度）+ 页层骨架（铺满剩余） */

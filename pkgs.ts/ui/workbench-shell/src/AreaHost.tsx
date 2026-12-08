@@ -886,6 +886,7 @@ export function Workbench({
     onChromeChange,
     title = null,
     areaSlots,
+    notice = null,
 }: {
     api: WbApi;
     views: readonly ViewDef[];
@@ -908,6 +909,17 @@ export function Workbench({
      * 也可以给 `{ id, title }` —— 宿主自己填中文名（本页没有这块时置灰按钮也读得懂）。
      */
     areaSlots?: readonly AreaSlot[];
+    /**
+     * 标题栏**正下方**的一条通知（2026-12-08）。
+     *
+     * 为什么要一个位置而不是让 app 自己往 `wb-body` 里塞：提示卡必须横在**标题栏和导航之间**
+     * —— 在标题栏下面（用户原话「横在标题栏下方」），又在导航之上，展开后不挤压导航。
+     * 而这层结构（Window → 通知 → wb-body）只有壳知道；app 自己拼就得复制这两个 className，
+     * 迟早有一个 app 拼错（`ShellFrame` 的文件头记的正是这个教训）。
+     *
+     * 语义上是「壳的第四条线」，与 title（标题栏中间的字）同级：内容与判据由宿主决定。
+     */
+    notice?: ReactNode;
 }) {
     const slots = useMemo<readonly AreaSlotSpec[]>(
         () =>
@@ -947,6 +959,7 @@ export function Workbench({
     return (
         <Ctx.Provider value={api}>
             <Window contributions={contributions} chrome={chrome} onChromeChange={onChromeChange} />
+            {notice}
             <div className="wb-body">
                 {navRail}
                 <Skeleton api={api} views={views} chrome={chrome} />
