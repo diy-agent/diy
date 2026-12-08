@@ -44,6 +44,7 @@ import { sourceOf } from './envelope';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
 import { RoomLog, type RoomEntry } from './room-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
+import type { TurnUsageTotal } from './session-journal';
 import { createRoomContext } from './system-context';
 import type { WorktreeFact } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
@@ -236,6 +237,14 @@ export class RoomActor {
     private readonly log: RoomLog;
     private readonly sessions = new Map<string, BotSession>();
     /**
+     * 未闭合轮已经花掉的量（turnId → 累计），由 `primeResumeSpend()` 从 journal 预读。
+     *
+     * 为什么不每轮直接问 journal：`load()` 要重放整个会话文件（实测有 27MB 的），
+     * 而「这一轮是不是续跑」每轮都要判一次。预读只发生在启动 / 恢复，
+     * `resumeUsage` 只查表（取走即删 —— 同一个 turnId 只会续跑一次）。
+     */
+    private readonly resumeSpend = new Map<string, TurnUsageTotal>();
+    /**
      * 每个成员最近一次压缩请求的 keepTurns（botId → 轮数）。
      *
      * 为什么留一份：上面板上的「保留最近 N 轮」随指令发给 bot，但工具参数是可选的 ——
@@ -381,6 +390,9 @@ export class RoomActor {
      * 所以：还挂着待重放投递的轮，一句都不报、标记也不销。
      */
     private reportOpenTurns(): void {
+        // 先把「未闭合轮已花掉的量」接进内存表：续跑时 session 每轮都要问一次（`resumeUsage`），
+        // 让它读 journal 全文就变成每轮一次 27MB 的代价 —— 这里只在启动 / 恢复时算一次。
+        this.primeResumeSpend();
         const opens = this.deps.store.openTurns(this.id);
         if (opens.length === 0) return;
         // botId → 他名下会被续跑的 turnId（turnId 是房间级的，@all 时必须按 bot 分开认）
@@ -441,8 +453,8 @@ export class RoomActor {
             // （`JournalSnapshot.openTurnUsage`）。不补的话，崩溃 / 中断的轮在花费统计里
             // 等于免费 —— 用户 2026-12-08 报的「出错后没有花费」就是这个形状。
             // 拿不到（还没有 usage 记录：死在第一个请求之前）⇒ 不写，绝不用 0 冒充。
-            const spend = this.deps.store.sessionJournal(bot.id).load()?.openTurnUsage;
-            if (spend !== undefined && spend.turnId === open.turnId) {
+            const spend = this.resumeSpend.get(open.turnId);
+            if (spend !== undefined) {
                 this.deps.store.saveSettlement(this.id, {
                     botId: open.botId,
                     turnId: open.turnId,
@@ -460,6 +472,20 @@ export class RoomActor {
                 });
             }
             this.deps.store.closeTurn(this.id, open.botId);
+        }
+    }
+
+    /**
+     * 把「未闭合轮已花掉的量」从 journal 接进 `resumeSpend`（每个成员读一次日志）。
+     *
+     * 只跑在构造 / 恢复那一下：`journal.load()` 要重放整个会话文件（实测有 27MB 的），
+     * 不能变成每轮一次的代价。
+     */
+    private primeResumeSpend(): void {
+        this.resumeSpend.clear();
+        for (const bot of this.members()) {
+            const spend = this.deps.store.sessionJournal(bot.id).load()?.openTurnUsage;
+            if (spend !== undefined) this.resumeSpend.set(spend.turnId, spend);
         }
     }
 
@@ -753,6 +779,9 @@ export class RoomActor {
      * 单个投递失败不中断其余：失败已经在 session 里落成事实，这里只记一行。
      */
     async recover(): Promise<void> {
+        // 续跑要用的「崩溃前已花」随重启那一刻的 journal 重算一次：构造早于崩溃写入时
+        // （同一个进程里多次 recover / 测试直接造现场）光靠构造时的快照会拿到空值。
+        this.primeResumeSpend();
         /*
          * 房间自己的生命周期（2026-12-03）：paused / stopped 的房间**不续跑**。
          *
@@ -1773,6 +1802,14 @@ export class RoomActor {
             allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
             journal,
+            // 续跑：同一个 turnId 崩溃前已经花掉的量（journal 里那些 `usage` 记录还在）。
+            // 不叠加的话，recover 重投会把结算行 upsert 成「只剩续跑这次」，旧钱只活在 journal 里。
+            resumeUsage: (turnId) => {
+                const spend = this.resumeSpend.get(turnId);
+                // 取走即删：同一 turnId 只会续跑一次；删掉后下一轮若再问到，就说明不是续跑。
+                if (spend !== undefined) this.resumeSpend.delete(turnId);
+                return spend;
+            },
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
