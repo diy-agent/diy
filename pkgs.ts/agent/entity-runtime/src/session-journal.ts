@@ -343,33 +343,46 @@ export function parseJournal(text: string): JournalRecord[] {
 }
 
 /**
- * 未闭合的 tool-call：扫一遍条目，给**有调用、没有结果**的调用补一条 `error-text`。
+ * 悬空的 tool-call：扫一遍条目，给**有调用、没有结果**的调用补一条 `error-text`。
  *
  * 插入位置 = 该 assistant 消息后面连续的 tool 消息之后（尽量贴近调用本身；AI SDK
  * 要求 tool-call 后跟 tool-result，补在文件末尾在多数 provider 上也能过，但位置越准越好）。
+ *
+ * ⚠️ **必须是全量修复，不能只看「最后一轮」**（2026-12-08 实证，房间 46 被永久卡死）：
+ * 这个函数原来只在 `openTurn !== undefined`（最后一轮未闭合）时才被调。可悬空调用一旦
+ * 落进一个**已经闭合**的轮里，就再也不会被碰 —— 于是之后每一轮都带着它去发请求，
+ * 每一轮都在 `convertToLanguageModelPrompt` 抛 `AI_MissingToolResultsError`。
+ * 现场（`~/.diy2/sessions/bot-01a2227a…jsonl`，checkpoint turn 459）：turn 457 的一条
+ * `bash` tool-call 没有结果，而那一轮的 checkpoint 已经写了 `closedTurnId`。
+ * 所以：**任何一次 load 都全量扫**，与「最后一轮是否闭合」无关。
+ *
+ * 幂等：已经有结果的调用一个字节都不改，所以重复 load 不会越补越多。
  */
 export function repairDanglingToolCalls(
     entries: readonly TranscriptEntry[],
     turn?: number,
 ): TranscriptEntry[] {
+    /** 全表已有的结果（一次扫完）：
+     * 为什么不用「assistant 后面连续 role==='tool' 的那几条」——
+     * 一个 tool-call 的结果可能被下一轮的公共条目（user）隔开（现场就是这样：
+     * idx 93 assistant、idx 94 已经是 user 了）。按相邻判会漏掉**其实配上了**的调用，
+     * 然后给它补一条假的 error-text，等于把真结果盖掉。 */
+    const resolved = new Set<string>();
+    for (const entry of entries) for (const id of toolResultsOf(entry)) resolved.add(id);
+
     const out: TranscriptEntry[] = [];
     for (let i = 0; i < entries.length; i++) {
         const entry = entries[i]!;
         out.push(entry);
         const calls = toolCallsOf(entry);
         if (calls.length === 0) continue;
-        // 这个 assistant 后面连续的 tool 消息里已经回答了哪些
-        const resolved = new Set<string>();
-        let end = i + 1;
-        while (end < entries.length && entries[end]!.message.role === 'tool') {
-            for (const id of toolResultsOf(entries[end]!)) resolved.add(id);
-            end += 1;
-        }
         const missing = calls.filter((call) => !resolved.has(call.id));
         if (missing.length === 0) continue;
+        // 补上之后算「已解决」，免得同一条被后面的循环再补一次
+        for (const call of missing) resolved.add(call.id);
         out.push({
             origin: 'self',
-            ...(turn === undefined ? {} : { turn }),
+            ...(turn === undefined ? {} : { turn: (entry.turn ?? turn) }),
             message: {
                 role: 'tool',
                 content: missing.map((call) => ({
@@ -378,7 +391,7 @@ export function repairDanglingToolCalls(
                     toolName: call.name,
                     output: {
                         type: 'error-text',
-                        value: '进程在工具执行期间重启：这次调用没有返回结果，结局未知。不要自动重试有副作用的操作，先确认现场。',
+                        value: '这次工具调用没有返回结果（进程在它执行期间退出过）：结局未知。不要自动重试有副作用的操作，先确认现场。',
                     },
                 })),
             },
@@ -635,9 +648,10 @@ export function createSessionJournal(file: string): SessionJournal {
             const records = parseJournal(text);
             if (records.length === 0) return undefined;
             const { snapshot, openTurn } = replayJournal(records);
-            if (openTurn === undefined) return snapshot;
-            // 未闭合的轮：补工具结果（结局未知），并立刻落一份修复后的 checkpoint
-            const repaired = repairDanglingToolCalls(snapshot.entries, openTurn.turn);
+            // 补工具结果（结局未知）——**不论最后一轮是否闭合**都要扫：
+            // 悬空调用落进已闭合的轮里时，只修 openTurn 那条路永远碰不到它，
+            // 之后每一轮都会带着它发请求 ⇒ 每轮都抛 `AI_MissingToolResultsError`（2026-12-08）。
+            const repaired = repairDanglingToolCalls(snapshot.entries, openTurn?.turn);
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) {
                 try {
@@ -721,8 +735,8 @@ export function createMemorySessionJournal(): SessionJournal {
         load() {
             if (records.length === 0) return undefined;
             const { snapshot, openTurn } = replayJournal(records);
-            if (openTurn === undefined) return snapshot;
-            const repaired = repairDanglingToolCalls(snapshot.entries, openTurn.turn);
+            // 同文件版：**不论开没开轮都修**（理由见 `repairDanglingToolCalls` 的注释）
+            const repaired = repairDanglingToolCalls(snapshot.entries, openTurn?.turn);
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) records = [checkpointOf(fixed)];
             return fixed;

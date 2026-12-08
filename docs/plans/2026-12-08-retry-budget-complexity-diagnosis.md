@@ -40,12 +40,12 @@
 | 2 | 同上 `isContextOverflow` / `isTransportFailure` | 两个独立正则 | 同时又被 `agent.ts` 拿去设 `overflow` / `transport` 布尔 |
 | 3 | `entity-runtime/src/agent.ts::stallFactsOf` | `retryable: true`（**硬编码**） | 停摆没有「上游的错误」，只能自己编事实 |
 | 4 | `entity-runtime/src/retry-policy.ts::retryCauseOf` / `stallRetryCauseOf` | `RetryDecision` | 声称是「唯一判据」，实际只读前 1/3 的结论 |
-| 5 | `model/provider/src/errors.ts::LlmProviderError.retryable` | 另一套 `retryable` | **entity-runtime 一次都没 import**（grep 0 处）—— 同名的第二个真源 |
+| 5 | `model/provider/src/errors.ts::LlmProviderError.retryable` | 另一套 `retryable` | **全仓 0 个消费者**（`rg LlmProviderError` 在 `model/provider/` 之外为空）—— 同名的第二个真源，且已死 |
 | 6 | `ui/chat-core/src/retry.ts::retryTextOf` / `canManualRetry` | 人工重试要不要给按钮 | 与上面全部无关，判据是「找不找得到人可以重发的那句话」 |
 
 ### 真问题（不是必要分层）
 
-**A. `run.failed` 一条事件带三个冗余字段。**
+**A. `run.failed` 一条事件带两个冗余字段。**
 `overflow?: true` / `transport?: true` / `facts: ErrorFacts` —— 前两个是 `facts.code` 的投影。`session.ts` 的判据链是四段 fallback：
 
 ```ts
@@ -55,7 +55,11 @@ stallRetryCauseOf(event.stall)
   ?? (event.transport && !attemptEmitted ? {cause:'network'} : undefined)
 ```
 
-`transport` 那一档在 main 上**永远走不到**：`facts.retryable === true` 时 `retryCauseOf` 已经先返回了；`retryable === false` 时它不该重试。留着它只让人以为「还有一条路」。
+**已实测（探针跑了 8 种错误形状 + 3 种停摆时段）**：
+
+- `overflow` 字段**冗余**：`errorFactsOf` 对同一份错误已给出 `context/overflow`，`retryCauseOf` 也认它 —— 两边结论逐字相同。
+- `transport` 那一档**永远走不到**：`EPIPE` / `ECONNRESET` 一类，`facts.retryable === true` 时 `retryCauseOf` 已先返回 `network/EPIPE`；`retryable === false` 时它不该重试。8 种形状里**需要它才判对的：0 种**。
+- 反过来，**`stall` 那一档不可省**：停摆的 facts 是 `timeout/first-byte + retryable:true`，只靠 facts 会判成 `network` —— 3 种时段里全都要它。
 
 **B. 三个「交没交过东西」的标志。**
 - `agent.ts::emittedInCall` —— 每次模型调用重置（`onLanguageModelCallStart`）；
@@ -89,12 +93,19 @@ stallRetryCauseOf(event.stall)
 
 ### 真问题
 
-**E. 压缩预留的是 `limit.output`，实际发出去的是缩过的 `max_tokens`。**
-`compactBudgetOf(W, maxOutputTokensOf(...))` 用**模型的** `limit.output`（384k）当输出预留；而真正写进请求的 `max_tokens` 是 `outputBudgetOf` 算的（输入 90 万时只剩 8 万）。⇒ 压缩按「要留 384k」保守地砍历史，实际只需留 8 万 —— **过度压缩，白丢历史**。两处必须用同一个数。
+**E. 压缩预留 `limit.output`、请求用缩后的 `max_tokens` —— 两套数（但实测**不是**过度压缩）。**
+`compactBudgetOf(W, maxOutputTokensOf(...))` 用模型的 `limit.output`（384k）当输出预留（触发线 554_400）；真正写进请求的 `max_tokens` 由 `outputBudgetOf` 算。
 
-**F. 轮内水位用整窗口，与压缩用的 616k 差 345_600 token。**
-后果是：轮内可以合法地把请求堆到 90 万（水位线），而轮首压缩在 55.4 万就动手了。这两条线同时成立时，人看到的现象是「压缩明明说超了，为什么轮内还在往里堆」。
-水位不跟着扣输出预算，还有一个更硬的后果：**水位允许的 90 万输入 + 模型要的 384k 输出 = 128 万 > 100 万窗口** —— #751 之前的那个 400 形状，在水位这一侧依然可复现（只是被 `outputBudgetOf` 事后压到了 8 万输出，模型话被截短）。
+**实测（探针）**：在压缩触发点 `input = 554_400` 那一刻，`outputBudgetOf` 仍给 `max_tokens = 384_000`（`fits`）—— 合计 938_400 ≤ 1_000_000，**不压也发得下**；按「实际输出预留」反算的触发线**也是 554_400，差 0**。
+
+⇒ 这里是**两处对同一个窗口用了两个预留数**（两套脑、维护风险），**不是**当前的过度压缩。改成同一个数收益是「只有一处真源」，不是「少压历史」。原判断写狠了，此处更正。
+
+**F. 轮内水位用整窗口（触发线 90 万），与压缩的 554_400 差 345_600。**
+后果是：轮内可以合法地把请求堆到 90 万，而轮首压缩在 55.4 万就动手了。两条线同时成立时，人看到的现象是「压缩说超了，为什么轮内还在往里堆」。
+
+水位不扣输出的后果要分两段看（实测）：
+- `outputBudgetOf` 在 input ≤ 596_000 时给满额 384k，合计 ≤ 980_000 —— **它自己在兜底**；`input + max_tokens ≤ W` 在 input ≤ 990_000 时都成立，只有 input 直接顶到 100 万才破（`too-tight` 硬发 1_024，合计 1_001_024）。
+- 所以输入端**不会**重演 #751 的 400；真正会输的是**输出** —— 水位线附近可用输出被压到 8 万，长回答被静默截短，而没有任何一处提示「这轮输出被截了」。这是阈值不一致的直接代价。
 
 **G. 三处对「同一条消息多少 token」估的口径不同。**
 
