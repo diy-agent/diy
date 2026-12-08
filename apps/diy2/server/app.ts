@@ -1034,20 +1034,27 @@ function newRole(input: {
  */
 function membersOf(roomId: string, type: string): RoomMember[] {
     /*
-     * **工作流房间的成员 = 这次 run 的全部阶段 bot + 任务 bot**（2026-12-05 实测踩到）。
-     * 原来走下面那条通用路径：`domainId === roomId` 找不到（阶段 bot 的 domainId 是
-     * `<runId>:<stage>`），退回按 profile type 派生出**一个**成员 —— 于是每次
-     * refreshRoomsOf 都把 5 个成员覆盖成 1 个，@ 列表只剩一个人。
+     * **工作流房间 = 单 bot（2026-12-08 用户裁：保持默认为单一 bot 形式）**。
+     *
+     * 旧口径（2026-12-05）是「阶段 bot 各占一个席位 + 任务 bot 当 owner」，那来自当时
+     * 「一个节点一个 bot」的设计。u198 已裁定「一 room 一 bot：节点只是同一个 bot 的不同要求」
+     * （`use: owner` 默认），于是阶段之间**没有区分执行者的必要**，成员表也就不该再按阶段展开：
+     *
+     *   · `run.bots` 里那些 id 可能全指向同一个 bot（默认），展开只会重复；
+     *   · 旧 run 的快照里还是「每阶段一个 bot」，bot 行删了之后 `rows.get()` 拿不到 —— 
+     *     那就会返回一批只有 id、没有 profileId 的成员，@ 列表显示 `bot-fl-xxx:dev` 这种原名；
+     *   · 判据应当取自**现实**：这个 room 现在到底还活哪个 bot。
+     *
+     * 所以只看 `run.bots` 里那些**仍有活体、且属于本次 run 的** bot，全指向同一人就归一；
+     * 真出现多个不同的活 bot（旧数据 `use: new`）就照实列，不隐瞞。
      */
     if (type === 'workflow') {
         const run = store.flowRunByRoom(roomId);
         if (run !== undefined) {
             const rows = new Map(store.listBots().map((bot) => [bot.id, bot] as const));
-            // 任务 bot 排第一 = owner（2026-12-05 用户定）
-            // 归属 bot：任务用 'task'、项目用 'project'（原先无条件 'task' + run.taskId，
-            // 项目发起的 run 会拿项目 id 去建一个 task 类型的 bot —— u149 一并修掉）
-            const taskBot = store.ensureBot(run.ownerType, run.ownerId);
-            const ids = [...(taskBot === undefined ? [] : [taskBot]), ...Object.values(run.bots)];
+            // 只留**活着的**：软删 / 硬删过的阶段 bot 不该再出现在成员里
+            const alive = [...new Set(Object.values(run.bots))].filter((botId) => rows.has(botId));
+            const ids = alive.length > 0 ? alive : [store.ensureBot(run.ownerType, run.ownerId)].filter(isString);
             return ids.map((botId) => {
                 const row = rows.get(botId);
                 return row === undefined ? { botId } : { botId, profileId: row.profileId };
@@ -1057,6 +1064,10 @@ function membersOf(roomId: string, type: string): RoomMember[] {
     const own = store.listBots().find((bot) => bot.domainId === roomId);
     if (own !== undefined) return [{ botId: own.id, profileId: own.profileId }];
     return membersOfType(store.listBotProfiles(), type);
+}
+
+function isString(value: string | undefined): value is string {
+    return value !== undefined;
 }
 
 /**
