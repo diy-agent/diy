@@ -23,6 +23,14 @@ import { scrubMedia } from './media-scrub';
 import { endChildSpan, startChildSpan } from './tracing';
 import { captureCase } from './case-capture';
 import { digestRequest, type RequestRecord } from './request-log';
+import {
+    contentCapturePlanOf,
+    digestRequest as contentDigestOf,
+    outputAttributesOf,
+    requestAttributesOf,
+    type ContentCapturePlan,
+    type RequestDigest,
+} from './llm-content';
 import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, type RequestDigestSink } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
@@ -362,32 +370,62 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 落点：`<home>/requests/<turnId>.jsonl`，一行一次请求 —— 按轮次分文件，
      * 因为人问的永远是「这一轮」，不是「今天所有请求」。
      */
-    const requestSink: RequestDigestSink | undefined =
-        options.recordRequests === false
-            ? undefined
-            : (body) => {
-                  try {
-                      const record = digestRequest({
-                          at: body.at,
-                          ...(body.system === undefined ? {} : { system: body.system }),
-                          messages: body.messages,
-                          ...(body.tools === undefined ? {} : { tools: body.tools }),
-                          turnId,
-                          botId: options.bot.id,
-                          modelKey: effectiveModelKeyOf(currentModelKey),
-                      });
-                      options.onRequestDigest?.(record);
-                  } catch {
-                      /* 诊断是旁路：永不抛（见 request-log.ts 头注） */
-                  }
-              };
+    /**
+     * 正文捕获的裁决（一次 run 算一次）：开关三级优先见 `contentCapturePlanOf`。
+     *
+     * ⚠️ 开关只管**正文**，不管**构成**：字节 / 条数 / 小节数这类元数据不敏感、也不吃额度，
+     * 关着正文时它们照旧要有一一判据是「关了同名正文键消失、但 `diy2.request.bytes` 还在」。
+     */
+    const contentPlan: ContentCapturePlan = contentCapturePlanOf();
+    /**
+     * 最近一次请求的构成 + 正文（**只记最近一次**）。
+     *
+     * 为什么是「最近一次」而不是队列：`onRequest` 在 `fetch` 之前异步解析完，而
+     * `onLanguageModelCallStart` 同步就建好了 span —— 两者不保证谁先。放在 span 外面，
+     * 收尾时把它打上去；重试会覆盖成最新那份，正好是上游最后一次收到的。
+     */
+    let lastContentDigest: RequestDigest | undefined;
+    /** 本次调用攒下的正文（`gen_ai.output.messages` 用）；每次调用开始时清空 */
+    let callOutputText = '';
+    /** 本次调用攒下的推理文本（不写正文，只记字节数） */
+    let callOutputBody = '';
+    const requestSink: RequestDigestSink = (body) => {
+        try {
+            // 构成 + 可选正文：**恒定算**（开关只决定正文那一段出不出）
+            lastContentDigest = contentDigestOf(
+                {
+                    ...(body.system === undefined ? {} : { system: body.system }),
+                    messages: body.messages,
+                    ...(body.tools === undefined ? {} : { tools: body.tools }),
+                },
+                contentPlan,
+            );
+        } catch {
+            /* 观测是旁路：永不抛 */
+        }
+        if (options.recordRequests === false) return;
+        try {
+            const record = digestRequest({
+                at: body.at,
+                ...(body.system === undefined ? {} : { system: body.system }),
+                messages: body.messages,
+                ...(body.tools === undefined ? {} : { tools: body.tools }),
+                turnId,
+                botId: options.bot.id,
+                modelKey: effectiveModelKeyOf(currentModelKey),
+            });
+            options.onRequestDigest?.(record);
+        } catch {
+            /* 诊断是旁路：永不抛（见 request-log.ts 头注） */
+        }
+    };
     const resolveModel =
         options.resolveModel ??
         ((key: string) =>
             modelOf(key, {
                 sessionId: options.sessionId ?? turnId,
                 onTiming: timingSink,
-                ...(requestSink === undefined ? {} : { onRequest: requestSink }),
+                onRequest: requestSink,
                 ...(options.decorateFetch === undefined ? {} : { decorateFetch: options.decorateFetch }),
             }));
     const result = streamText({
@@ -467,6 +505,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         onLanguageModelCallStart: (event: { provider?: string; modelId?: string }) => {
             emittedInCall = false;
             watchdog.beginFirst();
+            // 新一次调用（含重试）：输出资源清空。重试不该把上一次的半截文本当成这次的输出
+            callOutputText = '';
+            callOutputBody = '';
             // 一次模型请求（重试各算一次）：ttfb 与总时长是「慢在哪」的第一手证据
             llmSpan = startChildSpan(
                 'diy2.llm.request',
@@ -563,8 +604,33 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 llmSpan.setAttribute('diy2.llm.output_tokens', event.usage.outputTokens);
                 llmSpan.setAttribute('gen_ai.usage.output_tokens', event.usage.outputTokens);
             }
+            // 请求构成（字节 / 计数）：**永远有** —— 开关关着也能对账「token 涨在哪一段」。
+            // 正文 `gen_ai.input.messages` 包在 digest 里（开关关着就没这个字段）。
+            const digest = lastContentDigest;
+            if (digest !== undefined) {
+                for (const [key, value] of Object.entries(requestAttributesOf(digest))) {
+                    llmSpan.setAttribute(key, value);
+                }
+            }
+            // 输出正文：semconv 的 `gen_ai.output.messages`（开关关着时返回空对象）
+            if (callOutputText !== '') {
+                for (const [key, value] of Object.entries(
+                    outputAttributesOf(callOutputText, event.finishReason, contentPlan),
+                )) {
+                    llmSpan.setAttribute(key, value);
+                }
+            }
+            // 推理量（不管开关：不写正文，只写字节数 —— 思维链也是真花出去的 token）。
+            // ⚠ 字节必须用 UTF-8 真字节：本文件的纪律就是「`.length` 不是字节」（中文差 3 倍）。
+            if (callOutputBody !== '') {
+                llmSpan.setAttribute('diy2.llm.reasoning_chars', callOutputBody.length);
+                llmSpan.setAttribute('diy2.llm.reasoning_bytes', Buffer.byteLength(callOutputBody, 'utf8'));
+            }
             endChildSpan(llmSpan);
             llmSpan = undefined;
+            // 一次调用结束了：输出资源归零，重试会重新攒（各算一次，与 ttfb 的口径一致）
+            callOutputText = '';
+            callOutputBody = '';
         },
         onStepFinish: (step) => {
             // 最后一步的用量 = 这一轮结束时的上下文占用（压缩水位）。多步之和是计费口径，
@@ -588,6 +654,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (llmSpan !== undefined) {
                 endChildSpan(llmSpan);
                 llmSpan = undefined;
+                callOutputText = '';
+                callOutputBody = '';
             }
             // 这一步成功收尾 ⇒ 快照前移（失败 / 重试不进这里，下一轮会重新算同一份增量）
             options.commitDelta?.();
@@ -669,10 +737,15 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     finishReason = 'aborted';
                     break;
                 case 'text-delta':
+                    // 正文只攒到上限为止：再长也不进 span（单条 record 超 5 KB 会提醒/计费）
+                    if (contentPlan.enabled && callOutputText.length < contentPlan.maxChars) {
+                        callOutputText += part.text;
+                    }
                     // 不占新号：同一个条目的每一次追加都是它的同一个版本（见函数头的 `seq`）
                     yield { seq, type: 'text.delta', messageId, delta: part.text };
                     break;
                 case 'reasoning-delta':
+                    callOutputBody += part.text;
                     yield { seq, type: 'reasoning.delta', messageId, delta: part.text };
                     break;
                 case 'tool-call':
