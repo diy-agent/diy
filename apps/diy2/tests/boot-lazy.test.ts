@@ -136,4 +136,35 @@ describe('启动不构造房间 actor（懒建）', () => {
             transport.close();
         }
     });
+
+    it('未激活房间的排队数只挂在第一个席位（不重复显示成 N 份）', async () => {
+        /*
+         * `bots.rows` 是「房间 × 席位」的展开表。未激活的房间没有 actor，只能拿到
+         * 「这房间一共几条排队」（`store.queuedByRoom`）—— 那份数**分不出是谁**。
+         * 第一版把它挂给了每个席位，于是一个 6 席位的房间会把同一批消息显示成 6 份，
+         * 比不显示更误导。现在只挂第一个席位。
+         */
+        const db = openStore(join(home, 'diy2.db'));
+        const task = db.listTasks().find((row) => row.title === '懒建验证用任务');
+        if (task === undefined) throw new Error('测试任务没建出来');
+        db.setDelivery({ roomId: task.id, messageId: 'p-1', botId: 'b-never', state: 'pending' });
+        db.setDelivery({ roomId: task.id, messageId: 'p-2', botId: 'b-never', state: 'pending' });
+        db.db.close();
+
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const payload = await binding.invoke<unknown, { rows: Array<{ roomId: string; queued?: number }> }>(
+                'diy2.botProfiles.rows',
+                { input: {} },
+            );
+            const mine = payload.rows.filter((row) => row.roomId === task.id);
+            expect(mine.length).toBeGreaterThan(0);
+            // 只有一行带 queued，且值 = 房间总数（不是 每行 × 2）
+            expect(mine.filter((row) => row.queued !== undefined)).toHaveLength(1);
+            expect(mine.find((row) => row.queued !== undefined)?.queued).toBe(2);
+        } finally {
+            transport.close();
+        }
+    });
 });

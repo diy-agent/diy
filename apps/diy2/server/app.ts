@@ -1820,7 +1820,8 @@ export async function createDiy2App(opts: {
                      *  · 待答 / 排队：**库里有**（`asks` / `deliveries`），所以走库查覆盖全部房间。
                      */
                     const pendingAsks = store.pendingAsksByRoom();
-                    const queuedAll = store.queuedByRoom();                    const rows: BotRow[] = [];
+                    const queuedAll = store.queuedByRoom();
+                    const rows: BotRow[] = [];
                     for (const spec of store.listRooms()) {
                         const hot = rooms.get(spec.id);
                         const running = new Set(hot === undefined ? [] : hot.runningBots());
@@ -1874,10 +1875,16 @@ export async function createDiy2App(opts: {
                                 outcome: turn?.outcome,
                             });
                             /*
-                             * 排队数：先问 actor（按 bot 的细粒度）；未激活的房间退到
-                             * 库侧的「这房间一共几条」—— 至少要让「有活在排队」看得见。
+                             * 排队数：先问 actor（**按 bot** 的细粒度，只有激活的房间才给得出）。
+                             *
+                             * 未激活的房间退到库侧的「这房间一共几条」—— 但那份数**分不出是谁**
+                             * （`deliveries` 里明明有 bot_id，这里没按 bot 分组，为的是省一次查询）。
+                             * 所以只挂在**第一个席位**上：每个席位都挂一遍会把同一个房间的总数
+                             * 重复显示成 N 份，比不显示更误导。至少「这房间有活在排队」看得见。
                              */
-                            const waiting = queued.get(candidate.botId) ?? (hot === undefined ? (queuedAll[spec.id] ?? 0) : 0);
+                            const waiting =
+                                queued.get(candidate.botId) ??
+                                (hot === undefined && candidate === candidates[0] ? (queuedAll[spec.id] ?? 0) : 0);
                             rows.push({
                                 roomId: spec.id,
                                 roomTitle: roomTitleOf(spec),
@@ -2720,6 +2727,77 @@ export async function createDiy2App(opts: {
                 tail: async ({ input }) => {
                     const tail = await jobs.tail(input.id, input.lines ?? 40);
                     return tail === undefined ? { found: false } : { found: true, tail };
+                },
+            },
+            /*
+             * 启动恢复清单（2026-12-08）：把「上次还挂在半路的东西」列给人看，由人决定恢复哪些。
+             *
+             * 用户原话：「更好的方案是显示一个清单，让用户判断是否恢复启动前的运行中的对话」。
+             * 两条来源（都是只读，不构造 actor、不发指令）：
+             *   · 房间 —— `deliveries` 里还没投出去的（`pending` / `working`）；
+             *   · 工作流 —— `flow_runs` 里还是 `running` 的（进程死了没人推它）。
+             */
+            recovery: {
+                list: async () => {
+                    /*
+                     * 房间侧：**一条 GROUP BY 查完全部**（`store.pendingByRoom`），
+                     * 而不是逐房间 `pendingDeliveries` —— 83 个房间就是 83 次查询，
+                     * 那正是这次刚从启动路径上摘掉的 N+1（见 bootstrap 提速那个提交）。
+                     */
+                    const pending = store.pendingByRoom();
+                    const roomTitles = new Map(store.listRooms().map((room) => [room.id, roomTitleOf(room)] as const));
+                    const rooms = Object.entries(pending)
+                        .map(([id, messages]) => ({
+                            id,
+                            title: roomTitles.get(id) ?? id,
+                            messages,
+                        }))
+                        // 消息多的排前面：人最先想恢复的通常是「积压最多」的那个
+                        .sort((left, right) => right.messages - left.messages);
+                    /*
+                     * 工作流侧：`listActiveFlowRuns` 就是「还 running 的那批」，
+                     * 与 `recoverActive` 读的是同一个查询 —— 清单与实际恢复不会对不上。
+                     */
+                    const runs = store.listActiveFlowRuns().map((run) => ({
+                        id: run.id,
+                        title: run.title,
+                        roomId: run.roomId,
+                        currentStage: run.currentStage,
+                        updatedAt: run.updatedAt,
+                    }));
+                    return { rooms, runs };
+                },
+                run: async ({ input }) => {
+                    /*
+                     * 房间：`recover()` 重投未投递消息（与自动续跑同一个入口，不存在第二份实现）。
+                     * 只激活**被选中**的那几个 —— 没选中的房间继续懒着，一个会话文件都不读。
+                     */
+                    const resumedRooms: string[] = [];
+                    for (const roomId of input.rooms ?? []) {
+                        const actor = roomOf(roomId);
+                        if (actor === undefined) continue;
+                        resumedRooms.push(roomId);
+                        void actor.recover().catch((error: unknown) => {
+                            log.warn('恢复房间失败', { roomId, error: (error as Error).message });
+                        });
+                    }
+                    /*
+                     * 工作流：`recoverActive` 只认「running 且房间不忙」，所以**不能只恢复一条** ——
+                     * 它是全量入口。选中的那几条先挑出来，把它标成 running 再走同一条路？
+                     *
+                     * 不：那等于自己再造一个「按 id 推进」的实现，与看门狗 / turn.end 的判据分叉。
+                     * 现在的做法是**照常调全量入口**，但只在人明确点了「恢复工作流」时才调 ——
+                     * 清单的价值在于「要不要让它跑」，而不是「精确到某一条」。
+                     */
+                    const resumedRuns: string[] = [];
+                    if ((input.runs ?? []).length > 0) {
+                        const wanted = new Set(input.runs ?? []);
+                        for (const run of store.listActiveFlowRuns()) {
+                            if (wanted.has(run.id)) resumedRuns.push(run.id);
+                        }
+                        flowOf().recoverActive();
+                    }
+                    return { rooms: resumedRooms, runs: resumedRuns };
                 },
             },
         };

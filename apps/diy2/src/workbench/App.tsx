@@ -58,6 +58,7 @@ import {
     workflowPage,
 } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
+import { RecoverySheet } from './RecoverySheet';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { WORKFLOW_PAGE } from './workflow';
@@ -508,5 +509,16 @@ export function WorkbenchApp() {
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
     // 主题现在是 shadcn 的 `.dark` 变量（styles.css 的 `:root.dark` 段）+ workbench 自己的
     // `--wb-*`；两者都是 CSS 变量，不需要 React 侧的 provider。
-    return <Host />;
+    return (
+        <>
+            <Host />
+            {/*
+             * 启动恢复清单（2026-12-08）：挂最外层，**不阻塞**工作台 ——
+             * 它自己拉一次 `recovery.list`，没有可恢复的东西就什么都不渲染。
+             * 放在这里而不是某个页里：用户可能启动后直接去设置 / 用量页，
+             * 而「上次没跑完」跟他在哪一页无关。
+             */}
+            <RecoverySheet />
+        </>
+    );
 }

@@ -639,6 +639,15 @@ export interface Store {
     /** 崩溃恢复：还没送达的投递（queued / delivering） */
     pendingDeliveries(roomId: string): Array<DeliveryInput & { messageId: string }>;
     /**
+     * **全实例**还没送达的投递，按房间分组（房间 id → 条数）。
+     *
+     * 为什么要有（2026-12-08「恢复清单」）：启动时该不该恢复某个房间，得先知道
+     * 「谁还有活在排队」。以前只能逐房间 `pendingDeliveries`，那对一个 83 个房间的库
+     * 就是 83 次查询 —— 而它正是我们刚花力气从启动路径上摘掉的那种 N+1。
+     * 一条 GROUP BY 就够：这张表只留未完结的行，候选集本来就小。
+     */
+    pendingByRoom(): Record<string, number>;
+    /**
      * 消息正文（按 messageId）。
      *
      * **只给老数据兜底**：2026-11-28 起投递自己带正文（`DeliveryInput.text`），恢复投递
@@ -3028,6 +3037,24 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 state: row['state'] as Delivery['state'],
                 updatedAt: Number(row['updated_at']),
             }));
+        },
+        pendingByRoom(): Record<string, number> {
+            /*
+             * 未完成的两种都算（`pending` 还没轮到、`working` 是「上次跑时正在处理」——
+             * 进程重启后它是孤儿，`recover()` 要把它重投一遍）—— 与 `pendingDeliveries`
+             * 的判据必须一致，否则「清单说有活」与「recover 实际重投」会对不上。
+             */
+            const rows = db
+                .prepare(
+                    "SELECT entity_id, COUNT(*) AS n FROM deliveries WHERE state IN ('pending','working') GROUP BY entity_id",
+                )
+                .all() as Array<Record<string, unknown>>;
+            const out: Record<string, number> = {};
+            for (const row of rows) {
+                const n = Number(row['n']);
+                if (Number.isFinite(n) && n > 0) out[String(row['entity_id'])] = n;
+            }
+            return out;
         },
         pendingDeliveries(roomId: string): Array<DeliveryInput & { messageId: string }> {
             const rows = db

@@ -587,6 +587,45 @@ export const linksApi = RpcSchema.group({
 });
 
 /**
+ * 启动恢复：**上次进程退出时还有活在跑的东西**，让人决定要不要接着推。
+ *
+ * 为什么要有这一组（2026-12-08，用户原话：「更好的方案是显示一个清单，让用户判断
+ * 是否恢复启动前的运行中的对话」）：
+ *
+ * 启动自动续跑的风险不在技术上，在**判断上** —— 那个房间的工作目录可能已经不在了、
+ * 那次 run 的前提可能已经变了，而 `recover()` / `recoverActive()` 一进就真发指令
+ * （会动分支、会花配额）。所以「谁该恢复」这件事该由人看一眼再点，而不是默认全推。
+ *
+ * 与自动续跑的关系：`--resume auto`（真生产缺省）仍然是自动的 —— 这一组是**另一条路**，
+ * 由 `--resume off` + 界面上勾选来替代它。两条路都用 `RoomActor.recover()` 与
+ * `FlowHost.recoverActive()`，不存在第二份实现。
+ */
+export const recoveryApi = RpcSchema.group({
+    children: {
+        /**
+         * 可恢复清单：每个「还有活在排队」的房间 + 每条还 `running` 的工作流。
+         *
+         * 只读（不构造 actor、不发指令）—— 判据全在库里，所以拿生产库副本起来也安全。
+         */
+        list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 恢复选中的那几条。
+         *
+         * `rooms` / `runs` 分开传：房间里恢复的是「未投递消息」，工作流里恢复的是
+         * 「把 run 接着推下去」—— 两件事的后果不同（后者会真发指令让 bot 干活），
+         * 合成一个 id 列表就没法只挑其中一类。
+         */
+        run: RpcSchema.unary({
+            input: {
+                rooms: z.array(Id).optional().describe('要续跑未投递消息的房间 id'),
+                runs: z.array(Id).optional().describe('要接着推的工作流 run id'),
+            },
+            output: Any,
+        }),
+    },
+});
+
+/**
  * 模型目录：真源是 `model.yaml`（`~/.diy/model.yaml` → `@diy-agent/model-catalog`）。
  *
  * 为什么由服务端答、而不是界面自带一张表：界面那份 `PROVIDERS`（端点 / 价目 / 上下文窗口）
@@ -850,6 +889,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'jobs.list': '后台作业账本（在跑 / 已结束）',
     'jobs.tail': '取某个作业的输出尾部',
     'jobs.kill': '停掉某个作业（整组）',
+    'recovery.list': '启动时可恢复的清单（还有活在排队的房间 + 还 running 的工作流）',
+    'recovery.run': '恢复选中的房间 / 工作流',
     // —— 其它 ——
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
     'models.config': '配置页整页快照（含目录里还没接的 provider）',
@@ -915,6 +956,7 @@ export const diy2Api = RpcSchema.group({
         flow: flowApi,
         links: linksApi,
         jobs: jobsApi,
+        recovery: recoveryApi,
         attachment: attachmentApi,
         dev: devApi,
     },

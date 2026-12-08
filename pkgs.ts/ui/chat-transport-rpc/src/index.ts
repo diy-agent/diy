@@ -490,6 +490,24 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
+     * 启动恢复清单（2026-12-08）：上次退出时还挂在半路的东西。
+     *
+     * `list` 只读（不构造房间 actor、不发指令），所以拿生产库副本起来时看一眼也安全；
+     * `run` 才会真动手（发指令 / 推工作流）—— 那是人在清单上勾选之后的事。
+     */
+    readonly recovery = {
+        list: (): Promise<{
+            rooms: Array<{ id: string; title: string; messages: number }>;
+            runs: Array<{ id: string; title: string; roomId: string | null; currentStage: string | null; updatedAt: number }>;
+        }> => this.call('recovery.list', {}),
+        /** 恢复选中的那几条（房间 = 续跑未投递消息；runs = 把工作流接着推） */
+        run: (input: {
+            rooms?: string[];
+            runs?: string[];
+        }): Promise<{ rooms: string[]; runs: string[] }> => this.call('recovery.run', input),
+    };
+
+    /**
      * 任务的需求账本树。**只读**：writer 只有 agent 的 `unit_*` 工具，
      * 界面是旁观窗口 —— 想改就在聊天里说。
      */
