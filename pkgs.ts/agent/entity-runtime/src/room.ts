@@ -437,6 +437,28 @@ export class RoomActor {
                 },
             };
             this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+            // 这一轮**已经花掉的量**给回一条结算行：journal 里每步一条 `usage`，恢复时求和
+            // （`JournalSnapshot.openTurnUsage`）。不补的话，崩溃 / 中断的轮在花费统计里
+            // 等于免费 —— 用户 2026-12-08 报的「出错后没有花费」就是这个形状。
+            // 拿不到（还没有 usage 记录：死在第一个请求之前）⇒ 不写，绝不用 0 冒充。
+            const spend = this.deps.store.sessionJournal(bot.id).load()?.openTurnUsage;
+            if (spend !== undefined && spend.turnId === open.turnId) {
+                this.deps.store.saveSettlement(this.id, {
+                    botId: open.botId,
+                    turnId: open.turnId,
+                    turn: open.turn,
+                    ...(open.at === undefined ? {} : { startedAt: open.at }),
+                    endedAt: Date.now(),
+                    usage: spend.usage,
+                    ...(spend.cost === undefined ? {} : { cost: spend.cost }),
+                    ...(spend.modelKey === undefined ? {} : { modelKey: spend.modelKey }),
+                    reason: {
+                        type: 'interrupted',
+                        note: 'crashed',
+                        steps: spend.requests,
+                    },
+                });
+            }
             this.deps.store.closeTurn(this.id, open.botId);
         }
     }
@@ -1846,6 +1868,21 @@ export class RoomActor {
                     turn: event.turn.turn,
                     turnId: event.turn.turnId,
                     at: this.deps.now?.() ?? Date.now(),
+                });
+                return;
+            case 'usage':
+                // 一步的用量与金额：**只广播、不落库**（持久的那一份已经在 session 侧同步写进 journal）。
+                // 广播的作用是「轮次没跑完就能看见花费在涨」——刷新后由结算行 + journal 重放补齐。
+                this.deps.emit({
+                    kind: 'turn.usage',
+                    botId: bot.id,
+                    turnId: event.turnId,
+                    step: event.step,
+                    modelKey: event.modelKey,
+                    usage: event.usage,
+                    ...(event.cost === undefined ? {} : { cost: event.cost }),
+                    running: event.running,
+                    ...(event.kind === undefined ? {} : { source: event.kind }),
                 });
                 return;
             case 'retry':

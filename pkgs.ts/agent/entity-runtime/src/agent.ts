@@ -109,6 +109,27 @@ export interface RunOptions {
      */
     onToolStart?: (call: { toolCallId: string; toolName: string; input: unknown }) => void;
     /**
+     * **每一步**的真实用量（token）—— 请求级计费口径，一产生就回传。
+     *
+     * 与 `onUsage` 的分工（2026-12-08 定）：
+     *   · 本钩子 = 单步、每步都调（含失败 / 中断前已经跑完的步）—— 会话层据此**每步落盘**，
+     *     于是进程中途死掉、或这一轮以失败收尾，已花掉的 token 也不会凭空消失；
+     *   · `onUsage` = 整轮之和、只在正常收尾调一次 —— 保留给不需要逐请求明细的调用方。
+     *     **它拿不到失败轮的量**（收尾代码根本走不到），所以不能拿它当计费唯一来源。
+     */
+    onStepUsage?: (usage: {
+        /** 本轮内的步序号（0 起，与 ai-sdk 的 stepNumber 同口径） */
+        step: number;
+        /** 这一步实际用的模型键（每步可能被 getModelKey 换掉；空串 = 跟随数据根缺省） */
+        modelKey: string;
+        usage: {
+            inputTokens: number;
+            outputTokens: number;
+            cacheReadTokens?: number;
+            cacheWriteTokens?: number;
+        };
+    }) => void;
+    /**
      * 本轮**全部步**的真实用量（token）—— 计费口径（多步时是各步之和）。
      * 不要拿它当上下文水位：40 步 × 20 万会把「20 万上下文」报成 800 万，
      * 压缩判据会因此误触发（2026-11-28 实证：turn=102 一启动就压）。
@@ -535,6 +556,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // 最后一步的用量 = 这一轮结束时的上下文占用（压缩水位）。多步之和是计费口径，
             // 见 RunOptions.onContextUsage —— 两者不能混。
             lastStepUsage = step.usage;
+            // 本步用量当场回传：会话层每步落盘 + 实时广播。**放在收尾之前** ——
+            // 这一轮后面以失败 / 中断结束也照样已经报过，失败轮的花费不再凭空为 0。
+            options.onStepUsage?.({
+                step: stepIndex,
+                modelKey: currentModelKey,
+                usage: tokenUsageOf(step.usage),
+            });
+            stepIndex += 1;
             if (stepSpan !== undefined) {
                 stepSpan.setAttribute('diy2.step.tool_calls', step.toolCalls?.length ?? 0);
                 stepSpan.setAttribute('diy2.step.text_chars', step.text?.length ?? 0);
@@ -579,6 +608,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 「当前上下文多大」—— 那是计费口径，会随步数线性膨胀。
      */
     let lastStepUsage: LanguageModelUsage | undefined;
+    /** 本轮的步序号：`onStepFinish` 拿到的 step 对象不保证带序号，这里自己数（0 起） */
+    let stepIndex = 0;
     /** 是否撞到步数上限（只在「还想继续调工具」时改写收尾原因，见循环后那段） */
     let hitStepCap = false;
     /**

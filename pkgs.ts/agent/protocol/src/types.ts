@@ -798,6 +798,32 @@ export type StreamEvent =
      */
     | { kind: 'turn.start'; botId: string; turnId: string; startedAt: number }
     /**
+     * 这一轮**某一步**的真实用量与金额（ephemeral，实时）。
+     *
+     * 为什么要有（2026-12-08 用户报）：轮末的 `turn.end` 才带 usage / cost，于是
+     *   · 「跑到第 5 步花了多少」在会话里看不到，只能干等这一轮结束；
+     *   · 以失败 / 中断收尾的轮拿不到 `turn.end` 里的用量 —— 历史里那一轮的花费永远空白。
+     * 现在每步一推（同一份事实同时同步落进会话 journal，崩溃也不丢），界面实时累加；
+     * 刷新后由 journal 重放 + 结算行补齐，不靠这条 ephemeral 事件。
+     */
+    | {
+          kind: 'turn.usage';
+          botId: string;
+          turnId: string;
+          /** 本轮内的步序号（0 起） */
+          step: number;
+          /** 这一步实际用的模型键 */
+          modelKey: string;
+          /** **这一步**的用量（不是累计） */
+          usage: TurnUsage;
+          /** 这一步的金额（USD；模型无价目 ⇒ 缺席，不写 0） */
+          cost?: number;
+          /** 到这一步为止这一轮的累计（界面直接显示，不用自己再累） */
+          running: { usage: TurnUsage; cost?: number; requests: number };
+          /** 缺席 = 主请求；`vision` = read_image 这类子请求 */
+          source?: 'vision';
+      }
+    /**
      * 这一轮**此刻在等什么、有多久没动**（即时事实，UI 的"还活着吗"用它）。
      *
      * 与 `running` 的分工：`running` 回答"谁在跑"（布尔级），这里回答"卡在哪"（诊断级）。
