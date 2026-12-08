@@ -5,11 +5,11 @@
 //
 // 一次运行的完整寿命：
 //   start（建 room + 阶段 bot）→ tick（启动当前 bot 阶段）→ report（bot 交结构化结论）
-//   → 按阶段的 advance 规则自动推进或停下等人 → 人 advance / back / cancel → completed
+//   → 按阶段的 executor 决定自动推进还是停下等人 → 人 advance / back / cancel → completed
 //
 // 几个刻意的取舍：
 //   · **没有拆合**：一个 run 一个单元，阶段之间不并行（2026-12-04 用户定）。
-//   · **阶段来自 spec**：六段只是范例，spec 写几段就跑几段（`actor` = bot / human / action）。
+//   · **阶段来自 spec**：六段只是范例，spec 写几段就跑几段（每段的 `executor.type` = bot / human / end）。
 //   · **spec ≠ 模版**（2026-12-06 u153）：「模版」套出来就与模版无关了，而 spec 改了
 //     可以**推送**回在跑的 run。名字必须区分，否则人会以为「改了就影响老 run」。
 //   · **PR / merge 是动作阶段**：spec 里放了才走；本版先做成「人点确认即完成」，
@@ -30,7 +30,11 @@ import {
 import {
     backTargetsOf,
     flowRoomData,
+    isBotStage,
+    isEndStage,
+    stageBotUse,
     stageIndex,
+    stageInstruction,
     validateStages,
     type FlowAcceptanceItem,
     type FlowGear,
@@ -117,18 +121,37 @@ export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }
     'dev-review': {
         name: '开发评审',
         stages: [
-            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '按需求文档与验收项实现；跑测试验证。' },
-            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '对照验收项审这次改动（看 diff、跑测试）；不通过就 reject 并写清哪条没满足。' },
-            { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
-            { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+            {
+                id: 'dev',
+                name: '实现',
+                executor: { type: 'bot', data: { instruction: '按需求文档与验收项实现；跑测试验证。' } },
+            },
+            {
+                id: 'review',
+                name: '评审',
+                executor: {
+                    type: 'bot',
+                    data: { instruction: '对照验收项审这次改动（看 diff、跑测试）；不通过就 reject 并写清哪条没满足。' },
+                },
+            },
+            { id: 'verify', name: '验证', executor: { type: 'human' } },
+            { id: 'end', name: '结束', executor: { type: 'end' } },
         ],
     },
     'dev-review-pr': {
         name: '开发评审 + PR',
         stages: [
-            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '按需求文档与验收项实现；跑测试验证。' },
-            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '对照验收项审这次改动；不通过就 reject。' },
-            { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
+            {
+                id: 'dev',
+                name: '实现',
+                executor: { type: 'bot', data: { instruction: '按需求文档与验收项实现；跑测试验证。' } },
+            },
+            {
+                id: 'review',
+                name: '评审',
+                executor: { type: 'bot', data: { instruction: '对照验收项审这次改动；不通过就 reject。' } },
+            },
+            { id: 'verify', name: '验证', executor: { type: 'human' } },
             /*
              * 2026-12-06 用户：把 pr / merge 合成一段。
              *   「说明一次性用 gh pr 和 merge，省一步」
@@ -136,8 +159,13 @@ export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }
              * 拆成两个「人阶段」的意义只是让人点两次确认 —— 而人点第二次时该看的
              * 早就在 review/verify 看过了。
              */
-            { id: 'pr-merge', name: 'PR & merge', actor: 'action', advance: 'human' },
-            { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+            /*
+             * 旧写法是 `actor: action` —— 已并入 `human`（u211）：代码里两者走完全同一个分支，
+             * 只差一句提示文案，而库里唯一那条 action 阶段（`pr-merge`）的执行记录是 failed
+             * （「没有对应的 bot」），既没被执行过、也没带来任何额外能力。
+             */
+            { id: 'pr-merge', name: 'PR & merge', executor: { type: 'human' } },
+            { id: 'end', name: '结束', executor: { type: 'end' } },
         ],
     },
 };
@@ -458,7 +486,10 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     }
 
     /**
-     * 阶段 bot：一个阶段一个 bot（`flow-stage` 领域，名字取阶段名）。
+     * 阶段 bot：一个**专建**的阶段 bot（`flow-stage` 领域，名字取阶段名）。
+     *
+     * 只给 `executor: { type: bot, data: { use: new } }` 的阶段调 —— `use: owner` 的阶段
+     * 直接用 room 的 owner bot（工作流助手），不建 profile 也不建实例。
      *
      * `ensureBot` 要求该领域有一个 profile 当出生模板 —— 第一次用时从任务 bot 的 profile 复制一份，
      * 这样模型 / 颜色跟着任务助手走，又不会每次启动都建新 profile。
@@ -499,7 +530,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 type: 'flow-stage',
                 name: stage.name,
                 color: template.color,
-                instructions: stage.instruction ?? '',
+                instructions: stageInstruction(stage),
                 modelKey: template.modelKey,
                 reasoningEffort: template.reasoningEffort,
                 createdAt: stamp,
@@ -552,9 +583,28 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         ownerId: string,
         opts?: { syncMembers?: boolean },
     ): Record<string, string> {
+        const ownerBot = store.ensureBot(run.ownerType, ownerId);
         const bots: Record<string, string> = {};
         const alive = new Set<string>();
         for (const stage of stages) {
+            /*
+             * **只有「会执行」的阶段才有 bot**（2026-12-08，u211/u212）：
+             *   · `type: human` —— 人审批，没有可指令的东西，@ 列表里也不需要多一个人；
+             *   · `type: end`   —— 终态是**虚拟节点**：没有 bot，不执行，只是「走完了」的落点。
+             * 旧口径是「有几个节点就有几个 bot」，那让 end 也占一个席位、还让 `pr-merge`
+             * 这种动作阶段留下一条 failed 记录（「没有对应的 bot」）。
+             */
+            if (!isBotStage(stage)) continue;
+            /*
+             * `use: owner` —— 复用 room 的 owner bot（工作流助手），它记得整个 run。
+             * 这一段不建 profile、不建实例，`run.bots` 里只是**指过去**。
+             */
+            if (stageBotUse(stage) === 'owner') {
+                if (ownerBot === undefined) continue;
+                bots[stage.id] = ownerBot;
+                alive.add(ownerBot);
+                continue;
+            }
             const existing = run.bots[stage.id];
             /*
              * 阶段还在且已经有 bot → 复用，**不再拼 domain 去建新的**。
@@ -595,14 +645,20 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         // 用 Set 去重：两个阶段理论上可能指向同一个 bot，重复 softDelete 虽幂等但没必要
         for (const botId of new Set(Object.values(run.bots))) {
             if (alive.has(botId)) continue;
+            /*
+             * **owner bot 不在阶段建的**：它是 `store.ensureBot(ownerType, ownerId)` 给任务 / 项目建的那个
+             * （工作流助手）。旧快照里某个阶段用过 owner、新定义里不用了，这里就会把它列进「没人用了」
+             * —— 软删它等于把任务助手删掉。
+             */
+            if (botId === ownerBot) continue;
             store.softDeleteBot(botId);
         }
         // 房间成员 = 任务 bot + 存活阶段 bot（顺序按 stages，@ 列表跟阶段顺序一致）
         if (opts?.syncMembers === true && run.roomId !== null) {
-            const ownerBot = store.ensureBot(run.ownerType, ownerId);
+            // 用 Set 去重：`use: owner` 的多个阶段指向同一个 bot
             const ids = [
                 ...(ownerBot === undefined ? [] : [ownerBot]),
-                ...stages.map((stage) => bots[stage.id]).filter((id): id is string => id !== undefined),
+                ...new Set(stages.map((stage) => bots[stage.id]).filter((id): id is string => id !== undefined)),
             ];
             deps.setRoomMembers(run.roomId, ids);
         }
@@ -611,14 +667,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
 
     /** 阶段还在但名字 / 提示词改了：同步它的 profile（bot 不重建，session 接着用） */
     function syncStageProfile(stage: FlowStage): void {
+        // 人 / 终态阶段没有 bot（也就没有阶段 profile）—— 别为一个不存在的行造 profile
+        if (!isBotStage(stage) || stageBotUse(stage) === 'owner') return;
         const profileId = `profile-flow-${stage.id}`;
         const profile = store.listBotProfiles().find((item) => item.id === profileId);
         if (profile === undefined) return;
-        if (profile.name === stage.name && profile.instructions === (stage.instruction ?? '')) return;
+        if (profile.name === stage.name && profile.instructions === stageInstruction(stage)) return;
         store.upsertBotProfile({
             ...profile,
             name: stage.name,
-            instructions: stage.instruction ?? '',
+            instructions: stageInstruction(stage),
             updatedAt: now(),
         });
     }
@@ -790,11 +848,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         const latest = stageSteps[stageSteps.length - 1];
         let stuck: FlowSnapshot['stuck'];
         if (current !== null && run.status !== 'completed' && run.status !== 'cancelled') {
-            if (current.actor !== 'bot') {
+            if (!isBotStage(current)) {
                 stuck = {
                     kind: 'waiting-human',
                     since: latest?.createdAt ?? run.updatedAt,
-                    text: current.actor === 'human' ? '等你确认' : '等动作执行',
+                    text: isEndStage(current) ? '终态（等这条序列收尾）' : '等你确认',
                 };
             } else if (latest !== undefined && latest.status === 'running') {
                 stuck = {
@@ -842,7 +900,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
          */
         const terminal = run.status === 'completed' || run.status === 'cancelled';
         if (current !== null && !terminal) {
-            if (current.actor !== 'bot' || current.advance === 'human') actions.push('advance');
+            /*
+             * 「下一步」按钮 = **只有人 / 终态阶段才给**。
+             *
+             * 旧条件还带 `|| current.advance === 'human'`（bot 阶段也能配成等人点）。`advance`
+             * 删掉后这条由 `executor.type` 推导（定稿 §3.2）：bot 干完自动推、人等人点 ——
+             * 库里零反例（23 条 bot+auto / 16 条 human+human / 2 条 action+human）。
+             */
+            if (!isBotStage(current)) actions.push('advance');
             /*
              * **打回不是常驻按钮**（2026-12-05 用户：「为啥一运行就有打回按钮」）。
              * 它属于「这一步已经有结论、等人处置」的场景 —— 判据是当前阶段最新执行
@@ -926,7 +991,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             }
             lines.push('');
         }
-        if (stage.instruction !== undefined) lines.push(`本阶段职责：${stage.instruction}`, '');
+        const instruction = stageInstruction(stage);
+        if (instruction !== '') lines.push(`本阶段职责：${instruction}`, '');
         lines.push(
             '结束时**必须**调用 submit_step_result：',
             '- acceptance：把你这一轮已经满足的验收项按 id 标上（done: true + 一句 note 怎么验的）；',
@@ -1021,17 +1087,31 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         }
     }
 
+    /**
+     * 推进到 `stageId`；`null` = 这条序列走完。
+     *
+     * **落点是终态（`executor.type: end`）时直接完成**（2026-12-08 u212）：终态是**虚拟节点** ——
+     * 不建 bot、不执行、也不该让人再点一次「下一步」。旧实现在 `advance()` 里靠
+     * `isLast` 特判最后一段，而「最后一段是什么 type」两处各算一遍；现在只认 type。
+     */
     async function moveTo(
         run: FlowRun,
         stageId: string | null,
         action: 'advance' | 'complete',
         by: 'human' | 'bot' = 'bot',
     ): Promise<void> {
-        if (stageId === null) {
+        const target = stageId === null ? null : (run.stages.find((item) => item.id === stageId) ?? null);
+        if (stageId === null || (target !== null && isEndStage(target))) {
             const done = save(run, {
                 status: 'completed',
-                currentStage: null,
-                history: pushHistory(run, { action: 'complete', from: run.currentStage ?? undefined, by }),
+                // 落到终态时保留它当「走到哪」：阶段条要能标出终点，而不是整条序列消失
+                currentStage: stageId,
+                history: pushHistory(run, {
+                    action: 'complete',
+                    from: run.currentStage ?? undefined,
+                    ...(stageId === null ? {} : { to: stageId }),
+                    by,
+                }),
                 updatedAt: now(),
             });
             syncRoom(done);
@@ -1068,14 +1148,23 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         const currentStageId = run.currentStage;
         const stage = run.stages.find((item) => item.id === currentStageId);
         if (stage === undefined) return;
-        if (stage.actor !== 'bot') {
+        if (isEndStage(stage)) {
+            /*
+             * 兜底：终态上没有执行者，走到它就只能算走完。正常路径由 `moveTo` 直接完成，
+             * 但存量快照（或推送后当前阶段改成 end）会带着 `currentStage: 'end'` 进这里 ——
+             * 不给这条分支的话它会停在 pending(human_stage)，而「已经到最后一段却等人点否认」说不通。
+             */
+            await moveTo(run, stage.id, 'complete', 'human');
+            return;
+        }
+        if (!isBotStage(stage)) {
             if (run.status !== 'pending' || run.reason !== 'human_stage') {
                 save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
                 syncRoom(run);
                 if (run.roomId !== null) {
                     await deps.saySystem(
                         run.roomId,
-                        `进入「${stage.name}」阶段 —— ${stage.actor === 'human' ? '等人确认' : '动作阶段，等人执行'}`,
+                        isEndStage(stage) ? `走到「${stage.name}」—— 这条序列走完了。` : `进入「${stage.name}」阶段 —— 等人确认。`,
                     );
                 }
             }
@@ -1106,7 +1195,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     }
 
     async function afterPass(run: FlowRun, stage: FlowStage): Promise<void> {
-        if (stage.advance === 'auto') {
+        /*
+         * **bot 干完自动推进；人阶段等人点**（`advance` 删掉，由 `executor.type` 推导）。
+         * 两种 type 走完之后是同一条落点：走到最后一段就是完成（`end` 只是个展示位）。
+         */
+        if (isBotStage(stage)) {
             const index = stageIndex(run.stages, stage.id);
             const next = run.stages[index + 1] ?? null;
             await moveTo(run, next?.id ?? null, 'advance');
@@ -1149,11 +1242,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 note: '',
             }));
             /*
-             * **每个阶段都建一个 bot**（2026-12-05 用户：「有几个节点就有几个 bot」）。
-             * 之前只给 actor=bot 的阶段建，于是人阶段（验证 / 结束）在房间里没有对话对象，
-             * @ 列表里也看不到。actor 决定「谁推进」，不决定「这个节点有没有 bot」。
-             */
-            /*
              * 走**与推送同一份** reconcile（2026-12-06）：之前这里自己写了一遍
              * 「逐阶段 ensureStageBot」，而 pushSpec 一遍 bot 都不建 —— 两套装法就是
              * 这次故障（fl-01a24a6c）的根源。现在只留一份，谁改都不会再两边不一致。
@@ -1193,10 +1281,23 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             };
             // **任务 bot 排第一 = owner**（用户 2026-12-05：flow room 的 owner 是父任务参与者）
             const ownerBot = store.ensureBot(ownerType, ownerId);
-            const members = [
-                ...(ownerBot === undefined ? [] : [memberOf(ownerBot)]),
-                ...Object.values(bots).map((botId) => memberOf(botId)),
+            /*
+             * 成员去重：**整串去重，不是只去重阶段那一段**。
+             *
+             * 两条重复源：
+             *   ① `use: owner` 的多个阶段指向同一个 bot（工作流助手），`Object.values` 会重复列出；
+             *   ② **owner bot 本身**：默认 `use` 就是 owner，于是第一阶段那个 bot 与上面
+             *      `ownerBot` 是同一个 id —— 只在 ① 处去重的话，它仍会以两个元素进
+             *      `setMembers`，撞 `PRIMARY KEY (entity_id, bot_id)`。
+             *
+             * 人 / 终态阶段**不在 bots 里**，也就不占席位（u212）。
+             */
+            const memberIds = [
+                ...(ownerBot === undefined ? [] : [ownerBot]),
+                ...Object.values(bots),
             ];
+            // Set 去重后顺序仍是「首次出现」= owner 在最前，其余跟阶段顺序一致
+            const members = [...new Set(memberIds)].map((botId) => memberOf(botId));
             const run: FlowRun = {
                 id: runId,
                 ownerType,
@@ -1511,7 +1612,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             }
             // 打回：回到上一个 bot 阶段（没有就留在原地重试）
             const index = stageIndex(run.stages, stage.id);
-            const target = [...run.stages.slice(0, index)].reverse().find((item) => item.actor === 'bot');
+            const target = [...run.stages.slice(0, index)].reverse().find((item) => isBotStage(item));
             // 同人打回：目标及之后的旧 passed 记录必须作废，否则 tick 立刻推回来
             invalidateFrom(run, target?.id ?? stage.id);
             const next = save(run, {
@@ -1585,10 +1686,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const next = run.stages[index + 1] ?? null;
             /*
              * 「结束」不是要人再点一次的阶段，而是**终态**（2026-12-04 用户：「状态机不对」）。
-             * 走到最后一段（end）就等于完成：人点「下一步」= 这次运行结束，不再多一步空转。
+             *
+             * 判据不在这里：`moveTo` 看目标的 `executor.type` —— 是 `end` 就直接完成。
+             * 原先这里写 `index + 1 === length - 1`，等于「最后一段 = 终点」，那是**第二份真源**，
+             * 与 spec 里写不写 `type: end` 可以对不上（比如末尾留了一个 bot 阶段）。
              */
-            const isLast = next !== null && index + 1 === run.stages.length - 1;
-            await moveTo(run, isLast ? null : (next?.id ?? null), isLast ? 'complete' : 'advance', 'human');
+            await moveTo(run, next?.id ?? null, next === null ? 'complete' : 'advance', 'human');
         },
 
         async pause(runId) {
@@ -1619,7 +1722,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run === undefined) return;
             if (run.status === 'completed' || run.status === 'cancelled') return;
             const stage = run.stages.find((item) => item.id === run.currentStage);
-            if (stage === undefined || stage.actor !== 'bot') return;
+            if (stage === undefined || !isBotStage(stage)) return;
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
             const latest = steps[steps.length - 1];
             // 复用最新那条（failed / cancelled / 已通过但没推进），标 queued 让 tick 重新发指令

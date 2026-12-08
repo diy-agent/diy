@@ -8,7 +8,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { forgetActivity, openStore, touchActivity } from '@diy-agent/entity-runtime';
+import {
+    forgetActivity,
+    openStore,
+    stageInstruction as stageInstructionOf,
+    touchActivity,
+} from '@diy-agent/entity-runtime';
 
 import { createFlowHost, type FlowHost } from '../server/flow';
 
@@ -163,7 +168,13 @@ describe('flow 命令面', () => {
         expect(snap.stages.map((s) => s.name)).toEqual(['实现', '评审', '验证', '结束']);
         expect(snap.stages[0]?.state).toBe('current');
         expect(sent).toHaveLength(1);
-        expect(sent[0]?.botId).toContain(':dev');
+        /*
+         * 内置 `dev-review` 的阶段不写 `use` ⇒ 默认 `owner`：**由 owner bot 干**
+         * （工作流助手 / 任务助手），不再是「每个阶段一个 `bot-fl-xxx:dev`」。
+         * 这正是 u198「一 room 一 bot」的落点 —— 阶段只是同一个 bot 的不同要求。
+         */
+        expect(sent[0]?.botId).toBe(snap.bots['dev']);
+        expect(sent[0]?.botId).not.toContain(':dev');
     });
 
     it('人阶段（验证）不启动 bot，run 停在 pending(human_stage)', async () => {
@@ -297,9 +308,10 @@ describe('flow 命令面', () => {
         const { runId } = await flow.start({
             ...START,
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'verify', name: '验证', actor: 'human', advance: 'human' },
-                { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+                { id: 'verify', name: '验证', executor: { type: 'human' } },
+                // 终点必须显式写 type: 'end' —— 它不再靠「是最后一段」推出来
+                { id: 'end', name: '结束', executor: { type: 'end' } },
             ] as never,
         });
         const roomId = flow.status(runId)!.roomId!;
@@ -325,10 +337,18 @@ describe('flow 命令面', () => {
         const roomId = flow.status(runId)!.roomId!;
         await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
         await flow.report({ roomId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
-        await flow.advance(runId); // verify → （最后一段）completed
+        await flow.advance(runId); // verify → end（type: end）= completed
         const snap = flow.status(runId)!;
         expect(snap.status).toBe('completed');
-        expect(snap.stages.every((s) => s.state === 'done')).toBe(true);
+        /*
+         * 终点**保留为 current**（`moveTo` 落终态时写 `currentStage: 'end'`）：
+         * 阶段条要能标出「走到哪」，而不是整条序列一起变灰。所以这里不是 `every done` ——
+         * 除终点外都 done，终点是 current。
+         */
+        const last = snap.stages.at(-1)!;
+        expect(last.executor.type).toBe('end');
+        expect(last.state).toBe('current');
+        expect(snap.stages.slice(0, -1).every((s) => s.state === 'done')).toBe(true);
     });
 
     it('cancel：终态，之后 tick 不再启动', async () => {
@@ -617,12 +637,12 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
     //   ③ 当前阶段被删 → 无条件重跑上一个（不看它是否 passed）
 
     /** 用自定义阶段起一条 run（不依赖内置 spec，便于构造「已 passed 的阶段」） */
-    async function started(stages?: readonly { id: string; name: string; actor: string; advance: string; instruction?: string }[]) {
+    async function started(stages?: readonly unknown[]) {
         const h = makeFlow();
         const custom = stages ?? [
-            { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-            { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '审' },
-            { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+            { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+            { id: 'review', name: '评审', executor: { type: 'bot', data: { instruction: '审' } } },
+            { id: 'done', name: '结束', executor: { type: 'human' } },
         ];
         const { runId } = await h.flow.start({ ...START, stages: custom as never });
         return { ...h, runId };
@@ -635,9 +655,9 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
             id: 'mine',
             name: '我的流程',
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做（改过）' },
-                { id: 'review', name: '评审', actor: 'bot', advance: 'auto', instruction: '审' },
-                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做（改过）' } } },
+                { id: 'review', name: '评审', executor: { type: 'bot', data: { instruction: '审' } } },
+                { id: 'done', name: '结束', executor: { type: 'human' } },
             ],
         });
 
@@ -647,7 +667,7 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
         expect(result.ok).toBe(true);
         const after = store.flowRunOf(runId)!;
         // 快照换了（instruction 是新版）
-        expect(after.stages.find((s) => s.id === 'dev')!.instruction).toBe('做（改过）');
+        expect(stageInstructionOf(after.stages.find((s) => s.id === 'dev')!)).toBe('做（改过）');
         // 当前阶段没动
         expect(after.currentStage).toBe(before.currentStage);
         // 事件说清楚了
@@ -666,8 +686,8 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
             id: 'noreview',
             name: '去掉评审',
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+                { id: 'done', name: '结束', executor: { type: 'human' } },
             ],
         });
         const result = await flow.pushSpec(runId, 'noreview');
@@ -707,7 +727,7 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
         store.saveFlowSpec({
             id: 'dev-review',
             name: '改过的',
-            stages: [{ id: 'only', name: '只剩一段', actor: 'bot', advance: 'auto', instruction: 'x' }],
+            stages: [{ id: 'only', name: '只剩一段', executor: { type: 'bot', data: { instruction: 'x' } } }],
         });
 
         expect(store.flowRunOf(runId)!.stages.map((s) => s.id)).toEqual(before);
@@ -720,9 +740,14 @@ describe('推送 spec 后 bots / 房间成员跟着换（u184）', () => {
         const { runId } = await h.flow.start({
             ...START,
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'pr', name: 'PR', actor: 'bot', advance: 'auto', instruction: '开 PR' },
-                { id: 'merge', name: 'merge', actor: 'bot', advance: 'auto', instruction: '合并' },
+                /*
+                 * 三条都显式 `use: 'new'`：默认 `use: owner` 时各阶段共用 owner bot，
+                 * 「阶段删了 → 它的 bot 软删」就无从观察（根本没有专属 bot）。
+                 * 这条用例测的正是「专属 bot 的生命周期」。
+                 */
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { use: 'new', instruction: '做' } } },
+                { id: 'pr', name: 'PR', executor: { type: 'bot', data: { use: 'new', instruction: '开 PR' } } },
+                { id: 'merge', name: 'merge', executor: { type: 'bot', data: { use: 'new', instruction: '合并' } } },
             ] as never,
         });
         const before = h.store.flowRunOf(runId)!;
@@ -736,8 +761,8 @@ describe('推送 spec 后 bots / 房间成员跟着换（u184）', () => {
             id: 'merged',
             name: '合并 PR 段',
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'pr-merge', name: 'PR & merge', actor: 'bot', advance: 'auto', instruction: '开并合并' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { use: 'new', instruction: '做' } } },
+                { id: 'pr-merge', name: 'PR & merge', executor: { type: 'bot', data: { use: 'new', instruction: '开并合并' } } },
             ],
         });
         const result = await h.flow.pushSpec(runId, 'merged');
@@ -769,8 +794,8 @@ describe('launch 找不到 bot 时不再静默（u185）', () => {
         const { runId } = await h.flow.start({
             ...START,
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+                { id: 'done', name: '结束', executor: { type: 'human' } },
             ] as never,
         });
         // 模拟「推送后 bot 表对不上」：清空 run.bots，并把已有执行记录作废
@@ -802,8 +827,8 @@ describe('状态不自相矛盾（u186）', () => {
         const { runId } = await h.flow.start({
             ...START,
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+                { id: 'done', name: '结束', executor: { type: 'human' } },
             ] as never,
         });
         // 把执行记录全部作废，并涂料上人阶段的坐牌
@@ -835,8 +860,8 @@ describe('状态不自相矛盾（u186）', () => {
         const { runId } = await h.flow.start({
             ...START,
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+                { id: 'done', name: '结束', executor: { type: 'human' } },
             ] as never,
         });
         h.store.db.exec(`DELETE FROM flow_step_runs WHERE run_id = '${runId}'`);
@@ -860,8 +885,8 @@ describe('状态不自相矛盾（u186）', () => {
         const { runId } = await h.flow.start({
             ...START,
             stages: [
-                { id: 'dev', name: '实现', actor: 'bot', advance: 'auto', instruction: '做' },
-                { id: 'done', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+                { id: 'done', name: '结束', executor: { type: 'human' } },
             ] as never,
         });
         for (const step of h.store.listFlowStepRuns(runId)) {
@@ -896,8 +921,8 @@ describe('推送不能把人按下的刹车盖掉（review 实测发现）', () 
             id: 'other-flow',
             name: '别的流程',
             stages: [
-                { id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' },
-                { id: 'end', name: '结束', actor: 'human', advance: 'human' },
+                { id: 'elsewhere', name: '别处', executor: { type: 'bot', data: { instruction: 'x' } } },
+                { id: 'end', name: '结束', executor: { type: 'human' } },
             ],
         });
         const result = await flow.pushSpec(runId, 'other-flow');
@@ -918,7 +943,7 @@ describe('推送不能把人按下的刹车盖掉（review 实测发现）', () 
         store.saveFlowSpec({
             id: 'other-flow-2',
             name: '别的流程',
-            stages: [{ id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' }],
+            stages: [{ id: 'elsewhere', name: '别处', executor: { type: 'bot', data: { instruction: 'x' } } }],
         });
         const result = await flow.pushSpec(runId, 'other-flow-2');
 
@@ -933,7 +958,7 @@ describe('推送不能把人按下的刹车盖掉（review 实测发现）', () 
         store.saveFlowSpec({
             id: 'other-flow-3',
             name: '别的流程',
-            stages: [{ id: 'elsewhere', name: '别处', actor: 'bot', advance: 'auto', instruction: 'x' }],
+            stages: [{ id: 'elsewhere', name: '别处', executor: { type: 'bot', data: { instruction: 'x' } } }],
         });
         const result = await flow.pushSpec(runId, 'other-flow-3');
 

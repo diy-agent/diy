@@ -10,7 +10,8 @@
 
 import * as React from 'react';
 
-import { ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
+import { ShadcnSurface, diy2, useAddress, useBotRows } from '@diy-agent/entity-chat';
+import { executorChipOf, executorLabelOf, type StageExecutor } from './executor';
 import { flowStatusText } from './flowStatus';
 import { relativeTimeText, stageNowText, stageSemantics } from './flowStageText';
 import { specSyncView } from './flowSync';
@@ -35,9 +36,8 @@ import {
 interface Stage {
     id: string;
     name: string;
-    actor: 'bot' | 'human' | 'action';
-    advance: 'auto' | 'human';
-    instruction?: string;
+    /** 谁执行这一段（`{ type, data }` 判别式联合；`actor` / `advance` 已于 2026-12-08 删除） */
+    executor: StageExecutor;
     /** core 算好的阶段状态：UI 只渲染，不自己推 */
     state: 'done' | 'current' | 'pending' | 'rejected';
     latestStatus?: string;
@@ -308,7 +308,7 @@ export function FlowPage(): React.JSX.Element {
                             <span
                                 // 语义从 actor + advance 派生（`flowStageText`）：写死「评审等人」
                                 // 会在 spec 换回 bot 时骗人 —— 那正是 a4 要治的误解
-                                title={`${stage.id} · ${stageSemantics(stage.actor, stage.advance).sentence}`}
+                                title={`${stage.id} · ${stageSemantics(stage.executor).sentence}`}
                                 className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
                                     now
                                         ? 'border-sky-500/60 bg-sky-500/15 font-medium text-foreground'
@@ -409,8 +409,7 @@ export function FlowPage(): React.JSX.Element {
                             <div className="mt-1 text-xs leading-relaxed text-muted-foreground">
                                 {stageNowText({
                                     name: current.name,
-                                    actor: current.actor,
-                                    advance: current.advance,
+                                    executor: current.executor,
                                     ...(snap.latestStep === null || snap.latestStep === undefined
                                         ? {}
                                         : { latestStatus: snap.latestStep.status }),
@@ -735,7 +734,7 @@ export function FlowPage(): React.JSX.Element {
                     */}
                     {snap.stuck?.kind === 'waiting-human' &&
                         current !== null &&
-                        current.actor !== 'bot' &&
+                        current.executor.type !== 'bot' &&
                         snap.gear !== 'manual' && (
                         <div className="m-2 rounded-lg border border-sky-500/40 bg-sky-500/5 p-2.5">
                             <div className="flex items-center gap-2 text-xs">
@@ -814,12 +813,14 @@ spec:
   version: ${snap.specVersion === 0 ? '未知' : `v${String(snap.specVersion)}`}
   stages:
 ${snap.stages
-    .map(
-        (stage) =>
-            `    - id: ${stage.id}\n      name: ${stage.name}\n      actor: ${stage.actor}\n      onComplete: ${
-                stage.advance === 'auto' ? 'continue' : 'hold'
-            }${stage.instruction !== undefined && stage.instruction !== '' ? `\n      instruction: ${JSON.stringify(stage.instruction)}` : ''}`,
-    )
+    .map((stage) => {
+        const exec = stage.executor;
+        const head = `    - id: ${stage.id}\n      name: ${stage.name}\n      executor:\n        type: ${exec.type}`;
+        if (exec.type !== 'bot') return head;
+        // 只有 bot 有 data：use（缺省 owner 就不写）+ instruction
+        const use = exec.data.use === undefined || exec.data.use === 'owner' ? '' : `\n        use: ${exec.data.use}`;
+        return `${head}${use}\n        data:\n          instruction: ${JSON.stringify(exec.data.instruction)}`;
+    })
     .join('\n')}
 
 # instance —— 这一次运行：需求、验收项、状态都是它的数据
