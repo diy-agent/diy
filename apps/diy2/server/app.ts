@@ -881,6 +881,19 @@ const DELIVERY_TEXT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const DELIVERY_ROW_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
+ * 「这条未投递还算不算**上次遗留**」的窗口（2026-12-08）。
+ *
+ * 判据：房间最近一次产出（`entity_items` 最后一条的时刻）距今超过这个窗口，才把它算成
+ * 「上次没跑完」。窗口内还有产出 ⇒ 它**此刻正在跑**，那条 `working` 是正常的在途状态，
+ * 不该拿它去打扰人。
+ *
+ * 为什么是 2 分钟：正常一轮里工具执行、模型流式输出都可能安静一阵（长命令跑 60~90 秒很常见），
+ * 而「进程死了」的特征是**再也不会有产出**。2 分钟既不会把「正在跑一条慢命令」误判成孤儿，
+ * 又能在真孤儿出现后很快提示人。宁可晚 2 分钟提示，也别在正常干活时一直弹。
+ */
+const RECOVERY_STALE_MS = 2 * 60 * 1000;
+
+/**
  * 看门狗的停止函数（`resume()` 里起，重复 resume 时先停旧的再起新的）。
  *
  * 为什么要在意重复：`resume()` 不是只调一次的地方（测试、以及将来可能的「热重启续跑」），
@@ -2841,25 +2854,67 @@ export async function createDiy2App(opts: {
                      */
                     const pending = store.pendingByRoom();
                     const roomTitles = new Map(store.listRooms().map((room) => [room.id, roomTitleOf(room)] as const));
+                    /*
+                     * **「正在跑」不算「上次没跑完」**（2026-12-08 用户报的）。
+                     *
+                     * 现场：房间里有一条 `working` 投递，看着像「没跑完」，于是这条提示每次
+                     * 开新页面都弹一次 —— 而那个 bot 其实正在正常干活（日志里每十几秒一条
+                     * LLM 请求、items 一直在长）。`working` 的语义就是「**正在处理**」，
+                     * 它本来就该在跑的时候存在。
+                     *
+                     * 判据：这条投递所在的**房间最近还有产出**（`lastItemAt` 在窗口内）⇒ 在跑，
+                     * 不算待恢复；只有在窗口内**一条产出都没有**，才可能是「进程死了留下的孤儿」。
+                     * 不这么判的话，只要有一个长跑的房间，这条提示就永远挂在标题栏下面。
+                     *
+                     * 为什么用「产出时刻」而不是「投递自己的 updated_at」：`working` 是取走那
+                     * 一刻写的，之后跑多久它都不再更新 —— 真跑 20 分钟的房间会看起来「20 分钟没动」。
+                     * 而 items 是持续产的，用它才问得出「它到底还活着吗」。
+                     */
+                    const lastItemAt = store.lastItemAtByRoom(Object.keys(pending));
+                    const now = Date.now();
                     const rooms = Object.entries(pending)
-                        .map(([id, messages]) => ({
-                            id,
-                            title: roomTitles.get(id) ?? id,
-                            messages,
-                        }))
+                        .filter(([id]) => {
+                            const at = lastItemAt[id];
+                            // 从没产出过 ⇒ 留着（可能是刚建就崩的）
+                            if (at === undefined) return true;
+                            return now - at > RECOVERY_STALE_MS;
+                        })
+                        .map(([id, messages]) => {
+                            const at = lastItemAt[id];
+                            return {
+                                id,
+                                title: roomTitles.get(id) ?? id,
+                                messages,
+                                // 「多久没动静」：让人自己判断是真死了还是在跑（界面上显示成人话）
+                                ...(at === undefined ? {} : { idleMs: now - at }),
+                            };
+                        })
                         // 消息多的排前面：人最先想恢复的通常是「积压最多」的那个
                         .sort((left, right) => right.messages - left.messages);
                     /*
                      * 工作流侧：`listActiveFlowRuns` 就是「还 running 的那批」，
                      * 与 `recoverActive` 读的是同一个查询 —— 清单与实际恢复不会对不上。
                      */
-                    const runs = store.listActiveFlowRuns().map((run) => ({
-                        id: run.id,
-                        title: run.title,
-                        roomId: run.roomId,
-                        currentStage: run.currentStage,
-                        updatedAt: run.updatedAt,
-                    }));
+                    /*
+                     * 工作流侧同理：`running` 只是「没人把它收口」，**不等于僵死**。
+                     * 房间还在产出 ⇒ 那条 run 正在被推进（工作流的 tick 由房间事件驱动），
+                     * 拿它去问人「要不要恢复」等于每次开页面都问一遍「要继续跑吗」。
+                     */
+                    const runs = store
+                        .listActiveFlowRuns()
+                        .filter((run) => {
+                            if (run.roomId === null) return true;
+                            const at = lastItemAt[run.roomId];
+                            if (at === undefined) return true;
+                            return now - at > RECOVERY_STALE_MS;
+                        })
+                        .map((run) => ({
+                            id: run.id,
+                            title: run.title,
+                            roomId: run.roomId,
+                            currentStage: run.currentStage,
+                            updatedAt: run.updatedAt,
+                        }));
                     // 交出去这一刻就算给过了：之后同实例内不再重复提示（用户 2026-12-09）
                     recoveryServed = true;
                     return { rooms, runs };
