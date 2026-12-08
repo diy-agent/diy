@@ -67,6 +67,7 @@ import { nextId, Projector } from './projection';
 import { envelopePartsOf, type RoomEntry } from './room-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
+import { repairDanglingToolCalls } from './session-journal';
 import type { SessionJournal, TurnUsageTotal } from './session-journal';
 import type {
     AgentEvent,
@@ -1373,14 +1374,39 @@ export class BotSession {
                 // 第一次尝试的文本 / 工具结果已经广播过、也落库了：重试不把它们撤回去，
                 // 而是让模型**接着看**（下一轮的 prompt 里它们就是已发生的事实）。
                 // 若清空重跑，时间线上会出现同一段话两遍、且白烧一遍推理。
+                /**
+                 * 发请求前补一次悬空 tool-call（**第二道防线**，2026-12-08）。
+                 *
+                 * 第一道在 `session-journal::repairDanglingToolCalls`（load 时全量扫）。但如果
+                 * 悬空调用是在**同一次进程存活期间**产生的（工具执行中抛错 / 被 abort，而
+                 * `onStepTranscript` 没来得及带上结果），journal 那条路要等下次重启才生效 ——
+                 * 这一轮就已经发不出去了：`convertToLanguageModelPrompt` 抛
+                 * `AI_MissingToolResultsError`，而它**不是上游的错、也不是可重试的错**，
+                 * 于是每一轮都白挂一次。
+                 *
+                 * 为什么在这里而不是在 agent 里：只有这一层同时看得见「本轮已产出的条目」
+                 * 与「上轮回来的 transcript」，而且 AI SDK 要的形状是 ModelMessage。
+                 * 补出来的结果只进这一次请求（`produced` / transcript 不动），
+                 * 它说的是实话：「结局未知」，不假装成功。
+                 */
+                const pendingMessages = [...this.transcript, ...userEntries, ...produced];
+                const repairedMessages = repairDanglingToolCalls(pendingMessages);
                 const messages: ModelMessage[] = await Promise.all(
-                    [...this.transcript, ...userEntries, ...produced].map((entry) =>
+                    repairedMessages.map((entry) =>
                         messageWithAttachments(entry, {
                             hasVision,
                             ...(this.deps.attachmentPath === undefined ? {} : { pathOf: this.deps.attachmentPath }),
                         }),
                     ),
                 );
+                if (repairedMessages.length !== pendingMessages.length) {
+                    this.deps.journal?.step({
+                        turn: turn.turn,
+                        turnId: turn.turnId,
+                        step: 'dangling-tool-call',
+                        text: `发请求前补了 ${String(repairedMessages.length - pendingMessages.length)} 条「结局未知」的工具结果（否则 AI SDK 会拒绝拼请求）。`,
+                    });
+                }
                 const steering = experimental_createSteering();
                 this.steering = steering;
                 // 只回退**结局**（失败事实 / 收尾原因）；产出、文本、步数、工具次数是**本轮已经发生的**，
