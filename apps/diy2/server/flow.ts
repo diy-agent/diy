@@ -16,7 +16,17 @@
 //     真去开 PR / 合并留给后续接 gh（避免把网络与仓库状态塞进这一版）。
 
 import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
-import { latestVersion, listSpecDirs, readSpecVersion } from '@diy-agent/entity-runtime';
+import {
+    ACTIVITY_SOURCE_TEXT,
+    activityOf,
+    judgeStall,
+    latestVersion,
+    listSpecDirs,
+    readSpecVersion,
+    waitedText,
+    type BotActivity,
+    type StallVerdict,
+} from '@diy-agent/entity-runtime';
 import {
     backTargetsOf,
     flowRoomData,
@@ -68,15 +78,12 @@ export interface FlowHostDeps {
      */
     readonly isRoomBusy: (roomId: string) => boolean;
     /**
-     * 房间最后一次「出条目」的时刻（心跳）。
+     * 房间最后一次「出条目」的时刻（落库那一层）。
      *
-     * 与 `isRoomBusy` 互补，两者各补对方的漏洞：
-     *   · `isRoomBusy` 只在 session `busy()` 期间为真 —— 两次轮次之间有一瞬不忙；
-     *   · 而模型思考时不出条目、不发文消息，光看消息时刻会误判「没动静」（实测 34 分钟那种）。
-     * 所以判死取**两者较新者**当心跳（见 `heartbeatOf`）。
-     *
-     * 为什么不用 `step.updatedAt`：它只在 `launch()` 写一次，bot 干多久都不动，
-     * 永远比现在早 —— 拿它计时等于「开跑 10 分钟就判死」。
+     * **只是心跳的第三档**（进程重启后内存活动轨是空的，靠它兜底）。
+     * 单靠它判死是错的 —— 只跑工具的 bot 中途不出条目（工具条目在 `trace` 作用域、
+     * 完成才落库），于是「在干活」和「没动静」在磁盘上长得一模一样。
+     * 完整判据见 `activity.ts` 的 `judgeStall`（三档：忙 / 内存轨 / 条目时刻）。
      */
     readonly lastActivityOf: (roomId: string) => number | undefined;
     /** 停掉房间里正在跑的那一轮（暂停 / 取消 / 打回都要真停，不能只改状态） */
@@ -200,6 +207,27 @@ export interface FlowSnapshot {
     readonly running: boolean;
     /** 当前阶段为什么停着（给人看的；没停 = undefined） */
     readonly stuck?: { kind: 'running' | 'no-report' | 'failed' | 'waiting-human'; since: number; text: string };
+    /**
+     * 当前这一步的**心跳**：最后一次活动是什么时候、来自什么（##46 a3）。
+     *
+     * 为什么单开一个字段而不把时间塞进 `stuck.since`：`stuck.since` 是「这一步开跑 / 停下的
+     * 时刻」，而这里要回答的是「它在动吗」。两者在有活动时**不相等**（开跑 40 分钟、
+     * 最后一次工具调用 20 秒前）—— 挤进一个字段，界面上就只能二选一地说。
+     *
+     * 不在跑 / 没任何活动 = undefined（界面就不说「上次活动」）。
+     */
+    readonly activity?: {
+        /** 最后一次活动的时刻（毫秒） */
+        readonly at: number;
+        /** 人话来源：模型请求 / 工具调用 / 条目 / 轮次 */
+        readonly sourceText: string;
+        /** 补充（工具名 / 条目类型）；没有就不带 */
+        readonly detail?: string;
+        /** 离现在多久（毫秒）—— 服务端算，免得前后端两个时钟 */
+        readonly idleMs: number;
+        /** 有没有超过卡住窗口（界面据这个把词变成橙色） */
+        readonly stale: boolean;
+    };
     readonly updatedAt: number;
 }
 
@@ -621,16 +649,45 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     }
 
     /**
+     * 当前阶段这一步的「还活着吗」——**判据只此一份**（`activity.ts` 的 `judgeStall`）。
+     *
+     * 三档输入全交给它算，这里只负责把快照里那几样东西拼好：
+     *   · 房间忙不忙（`isRoomBusy`）；
+     *   · bot 的真实活动（`activityOf`，内存轨：轮次 / 模型请求 / 工具调用 / 条目）；
+     *   · 房间最后一条落库条目的时刻（重启后内存轨为空，靠它兜底）。
+     *
+     * 为什么不再直接看「房间最后一条消息」：**只跑工具的 bot 不出条目** ——
+     * 工具条目落在 `trace` 作用域、完成才落库，于是「在调工具」和「死掉了」在磁盘上
+     * 长得一模一样。实测 fl-01a25142 就是这么被判死的（那一步跑了 1.4 小时、调了
+     * 几十次工具，窗口一过就被标成「没有执行主体」）。
+     */
+    function stallOfStep(run: FlowRun, step: FlowStepRun): StallVerdict {
+        const roomId = run.roomId;
+        const botId = run.bots[step.stage];
+        const activity: BotActivity | undefined =
+            roomId === null || botId === undefined ? undefined : activityOf(roomId, botId);
+        return judgeStall({
+            now: now(),
+            busy: roomId !== null && deps.isRoomBusy(roomId),
+            startedAt: step.updatedAt,
+            ...(activity === undefined ? {} : { activity }),
+            ...(roomId === null ? {} : { lastItemAt: deps.lastActivityOf(roomId) }),
+            stallMs: STALL_MS,
+        });
+    }
+
+    /**
      * 收口「卡住的执行」：**只在不该再有人干活时**才判失败。
      *
-     * 判据（2026-12-05 用户裁）读的是 bot 的真实活动，不是流程自己的记账字段：
+     * 判据全在 `judgeStall`（依一一份，看门狗 / 快照 / 单测共用）：
      *   · 房间还在忙（有 session 在跑）→ 它在干活，**绝不判死**；
-     *   · 房间不忙 → 计时起点取「**真实心跳**」= max(step 启动时刻, 房间最后一条消息)，
-     *     超过 `STALL_MS` 才收口成 failed（真进程重启 / 轮次结束但没交结论）。
+     *   · 不忙 → 计时起点 = max(开跑时刻, bot 真实活动, 房间最后一条条目)，
+     *     超过 `STALL_MS` 才收口成 failed。
      *
-     * 为什么 `step.updated_at` 不能单独当计时起点：它只在 `launch()` 写一次，bot 干多久
-     * 都不动 —— 实测 fl-01a2457a 的 bot 从 17:13 一直干到 23:01（306 条消息），却在
-     * 17:19:09 被判「5 分钟没动静」（用户 2026-12-05 报「bot 在工作为啥报错」）。
+     * 两个历史坑（改之前先看）：
+     *   · `step.updated_at` 只在 `launch()` 写一次，bot 干多久都不动 —— 单看它等于
+     *     「开跑 10 分钟就判死」（实测 fl-01a2457a：干了 5 小时，第 6 分钟就被杀）；
+     *   · 只看「房间最后一条消息」会错杀**只跑工具的 bot**（工具中途不出条目）。
      *
      * 为什么还要看时长：房间不忙 ≠ 刚开跑。`launch()` 之后到 bot 真正开跑有个缝，
      * 没有时长兜底会在那个缝里误判。
@@ -641,26 +698,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         if (found.status !== 'running') return snapshotOf(found);
         const running = store.listFlowStepRuns(found.id).filter((step) => step.status === 'running');
         if (running.length === 0) return snapshotOf(found);
-        // ① 有人还在干 → 什么都不做（以前这里根本不看 bot，是误判的直接成因）
-        if (found.roomId !== null && deps.isRoomBusy(found.roomId)) return snapshotOf(found);
-        /*
-         * ② 房间眼下不忙：**不能**直接拿 `step.updatedAt` 判死 —— 那是 launch 时刻，
-         * 永远比现在早，于是只要房间在两次轮次之间有一瞬不忙，多轮干活的 bot 立刻被判失败。
-         * 真正的「还在干活」证据是房间里还在出条目：取两者较新者当心跳。
-         */
-        const lastActivity = found.roomId === null ? undefined : deps.lastActivityOf(found.roomId);
-        const heartbeatOf = (step: FlowStepRun): number => Math.max(step.updatedAt, lastActivity ?? 0);
-        const stale = running.find((step) => Date.now() - heartbeatOf(step) > STALL_MS);
+        const stale = running
+            .map((step) => ({ step, verdict: stallOfStep(found, step) }))
+            .find((item) => item.verdict.stale);
         if (stale === undefined) return snapshotOf(found);
         store.saveFlowStepRun({
-            ...stale,
+            ...stale.step,
             status: 'failed',
-            output: {
-                value: {
-                    verdict: 'fail',
-                    reason: `没有执行主体了（房间空闲且 ${String(Math.round(STALL_MS / 60000))} 分钟没有任何动静）· 可能是进程重启或轮次结束但没交结论`,
-                },
-            },
+            // 原因写清楚「最后一次活动是什么 / 多久前」（`stallReasonText`）—— 只写「没人了」
+            // 等于让人回去猜是“没开始”还是“跑着跑着没了”（2026-12-07 用户报的原话）。
+            output: { value: { verdict: 'fail', reason: stale.verdict.reason ?? '没有执行主体了' } },
             updatedAt: now(),
             finishedAt: now(),
         });
@@ -670,6 +717,56 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         const run = save(found, { status: 'failed', reason: 'failed', updatedAt: now() });
         syncRoom(run);
         return snapshotOf(run);
+    }
+
+    /**
+     * 心跳投影给界面用的那一份（a3）。与判死**同源**（都走 `stallOfStep`）——
+     * 界面说「上次活动 12 分钟前」而看门狗说「没事」，那一定是两边各算了一份。
+     */
+    function activityOfStep(run: FlowRun, step: FlowStepRun): FlowSnapshot['activity'] {
+        const verdict = stallOfStep(run, step);
+        /*
+         * 「上次活动」= **最新的那个活动证据**，三档里谁新用谁：
+         *   · 内存轨（轮次 / 请求 / 工具 / 条目）—— 只跑工具的 bot 只有这个；
+         *   · 落库条目时刻 —— 进程重启后内存轨是空的，靠它兜底。
+         *
+         * 两个时刻不同源，**不能共用同一个数**：
+         *   · `at`     = **那个证据自己**的时刻（界面说「上次活动 4 分钟前」）；
+         *   · `idleMs` = `now - at`，也就是“多久没进展”。
+         *
+         * 为什么不用判死用的 `verdict.waitedMs`（它取的是三者 max）：刚 launch 时
+         * `step.updatedAt` 是“现在”，于是 waitedMs = 0 —— 界面会说「上次活动 0 秒前」，
+         * 而最后一次工具调用其实在 4 分钟前。那正是本需求要治的「看不出多久没动」。
+         * 判死仍用 max（“开跑多久 + 之后有没有动静”），两件事各取所需。
+         */
+        const fromMemory = verdict.last;
+        const fromItems = run.roomId === null ? undefined : deps.lastActivityOf(run.roomId);
+        const memoryAt = fromMemory?.at ?? 0;
+        const itemsAt = fromItems ?? 0;
+        const idleSince = (at: number): number => Math.max(0, now() - at);
+        if (memoryAt <= 0 && itemsAt <= step.updatedAt) {
+            // 内存轨为空、条目也不新：只能退回「这一步开跑时刻」
+            return {
+                at: step.updatedAt,
+                sourceText: '开始执行',
+                idleMs: idleSince(step.updatedAt),
+                stale: verdict.stale,
+            };
+        }
+        /*
+         * 条目比内存轨新时先报条目（典型：人刚在房里说了句话，而 bot 还没开始动 ——
+         * 那是“等它接话”，不是“在干”）。两个时刻相等时优先报内存轨（更具体）。
+         */
+        if (fromMemory === undefined || itemsAt > memoryAt) {
+            return { at: itemsAt, sourceText: ACTIVITY_SOURCE_TEXT.item, idleMs: idleSince(itemsAt), stale: verdict.stale };
+        }
+        return {
+            at: memoryAt,
+            sourceText: ACTIVITY_SOURCE_TEXT[fromMemory.source],
+            ...(fromMemory.detail === undefined ? {} : { detail: fromMemory.detail }),
+            idleMs: idleSince(memoryAt),
+            stale: verdict.stale,
+        };
     }
 
     function snapshotOf(run: FlowRun): FlowSnapshot {
@@ -717,6 +814,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 stuck = { kind: 'no-report', since: run.updatedAt, text: '这一步还没启动' };
             }
         }
+        /*
+         * 心跳投影（a3）：「最后一次活动是什么、多久前」。
+         *
+         * 只在这一步真的在跑时给 —— 已通过 / 失败 / 人阶段都没在动，
+         * 给一个「上次活动 3 小时前」只会让人以为它还活着。
+         */
+        const activityView =
+            latest === undefined || latest.status !== 'running' ? undefined : activityOfStep(run, latest);
         const actions: ('advance' | 'back' | 'cancel' | 'cancel-step' | 'pause' | 'retry')[] = [];
         /*
          * **终态没有任何动作**（2026-12-05 用户实测：已取消的 run 上还挂着「重试 / 取消」）。
@@ -772,6 +877,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             actions,
             running,
             ...(stuck === undefined ? {} : { stuck }),
+            ...(activityView === undefined ? {} : { activity: activityView }),
             latestStep:
                 latest === undefined
                     ? null

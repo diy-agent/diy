@@ -36,6 +36,7 @@ import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
 
+import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { DEFAULT_BUDGET, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
@@ -1781,6 +1782,19 @@ export class RoomActor {
      * session 的唯一出口：序号与持久化都在这里补齐。
      */
     private onSessionEvent(bot: Bot, event: SessionEvent): void {
+        /*
+         * 心跳：**每一个** session 出口事件都算一次「这个 bot 还在动」（##46）。
+         *
+         * 放在这里而不是各 case 里，是因为判死的维一要求是「不漏任何一类活动」：
+         * 漏一类就是一个新的误判（条目漏了 → 只跑工具的死；turn.start 漏了 →
+         * 刚开跑就被判）。单一入口 = 不会漏；来源拆分集中在 `activitySourceOf`。
+         */
+        const activity = activitySourceOf(event);
+        if (activity !== undefined) {
+            touchActivity(this.id, bot.id, activity.source, {
+                ...(activity.detail === undefined ? {} : { detail: activity.detail }),
+            });
+        }
         switch (event.type) {
             case 'item': {
                 const order = this.orderOf.get(event.item.id) ?? this.nextOrder();
