@@ -158,6 +158,12 @@ export function workflowStatusLabel(room: Room): string | undefined {
  * | 上一轮出错（按席位） | `useBrokenOf(room.id)` | 图标 rose |
  * | 有草稿 | `useHasDraft(room.id)` | ✎ |
  *
+ * 行上还有两个**不是状态**的东西，列全是为了别让人以为漏了格子：
+ *   · **最后活动时间**（`useLastActivityOf`）—— 一个时刻，不是状态；工作流行不显示它
+ *     （它行尾已经够挤，run 活不活跃看那颗呼吸点），任务 / 项目行显示；
+ *   · **当前选中高亮**（`useIsCurrentRoom`）—— 那是「我在看哪一行」，与房间自身状态无关
+ *     （DESIGN §6.5：底色只表选中，运行态不碰底色）。
+ *
  * ### ② 工作流**多出来**的一格：流程态（`data.status` + `data.reason`）
  *
  * 它回答「这次跑到哪、卡在等谁」，任务没有这个概念。生产者在 `apps/diy2/server/flow.ts`：
