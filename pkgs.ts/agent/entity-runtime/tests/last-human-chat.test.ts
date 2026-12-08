@@ -8,7 +8,7 @@
 //     （真库 9.6 万行 / 96MB，且**不会报错**，只是慢回启动期）
 import { describe, expect, it } from 'vitest';
 
-import { openStore } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import type { Item } from '../src/types';
 
 const ROOM = 'task-abc';
@@ -47,7 +47,7 @@ function tool(id: string, at: number): Item {
 
 describe('lastHumanChatAt', () => {
     it('取最后一条「人说的 chat」的时刻；bot / tool / notice 都不算', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem(ROOM, chat('u1', 1_000, HUMAN));
         store.appendItem(ROOM, chat('u2', 2_000, BOT));
         store.appendItem(ROOM, tool('call-1', 3_000));
@@ -58,14 +58,14 @@ describe('lastHumanChatAt', () => {
     });
 
     it('一条人话都没有 = 0（不是 -1、不是 undefined）', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         expect(store.lastHumanChatAt('task-empty')).toBe(0);
         store.appendItem(ROOM, chat('u1', 1_000, BOT));
         expect(store.lastHumanChatAt(ROOM)).toBe(0);
     });
 
     it('别的房间的发言串不过来', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         store.appendItem('task-a', chat('u1', 1_000, HUMAN));
         store.appendItem('task-b', chat('u2', 2_000, HUMAN));
         expect(store.lastHumanChatAt('task-a')).toBe(1_000);
@@ -73,7 +73,7 @@ describe('lastHumanChatAt', () => {
     });
 
     it('查询计划走 items_chat_role 的 seek（退化成全表扫 = 启动期慢回 4 秒，且不报错）', () => {
-        const store = openStore(':memory:');
+        const store = openTestStore(':memory:');
         const plan = (
             store.db
                 .prepare(

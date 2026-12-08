@@ -413,7 +413,13 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
         const spec = {
             id: 'task:t-env',
             type: 'task' as const,
-            data: { title: '信封验证', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+            data: {
+                title: '信封验证',
+                status: 'open',
+                // 039 起任务必须有归属：缺 projectId 会在 saveRoom 里直接抛
+                projectId: 'proj:test',
+                body: '第一版正文',
+            } as Record<string, unknown>,
             members: [{ botId: BOT_A.id, primary: true }],
         };
         const h = makeRoom({

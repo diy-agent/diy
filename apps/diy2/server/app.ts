@@ -1644,8 +1644,11 @@ export async function createDiy2App(opts: {
                 create: async ({ input }) => {
                     const type = input.type ?? 'project';
                     const projectId = input.data?.['projectId'];
-                    if (type === 'task' && (typeof projectId !== 'string' || roomOf(projectId) === undefined)) {
-                        throw new Error('task 需要有效的 data.projectId');
+                    // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
+                    // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
+                    // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
+                    if (type === 'task' && (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)) {
+                        throw new Error('task 需要有效的 data.projectId（任务必须有归属）');
                     }
                     const id = newEntityId();
                     // 成员是从角色表**派生**的：新任务建出来就自动有「任务助手」这类角色。

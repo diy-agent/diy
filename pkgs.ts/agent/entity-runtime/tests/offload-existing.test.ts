@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Item } from '@diy-agent/protocol';
 
-import { openStore } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { OUTPUT_OFFLOAD_BYTES } from '../src/output-store';
 import { offloadExistingToolOutputs, toolOutputOffloadPlan } from '../src/offload-existing';
 
@@ -51,7 +51,7 @@ describe('offload-existing', () => {
     it('超阈值外置、小结果与非字符串不动', () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
-        const store = openStore(file);
+        const store = openTestStore(file);
         store.appendItem('task-a', toolItem('tool-call_big', big));
         store.appendItem('task-a', toolItem('tool-call_small', 'ok'));
         store.appendItem('task-a', toolItem('tool-call_obj', { mode: 'image' }));
@@ -79,7 +79,7 @@ describe('offload-existing', () => {
     it('幂等：已有 output 的不再搬', () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
-        const store = openStore(file);
+        const store = openTestStore(file);
         store.appendItem('task-a', toolItem('tool-call_big', big));
         (store as unknown as { close?: () => void }).close?.();
 
@@ -97,7 +97,7 @@ describe('offload-existing', () => {
     it('dryRun 只统计、不改库', () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
-        const store = openStore(file);
+        const store = openTestStore(file);
         store.appendItem('task-a', toolItem('tool-call_big', big));
         (store as unknown as { close?: () => void }).close?.();
 
@@ -114,7 +114,7 @@ describe('offload-existing', () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
         // 第一次开库（空库）：迁移按基线记账，没有东西可搬
-        const store = openStore(file);
+        const store = openTestStore(file);
         expect(toolOutputOffloadPlan(store.db).rows).toBe(0);
         store.appendItem('task-a', toolItem('tool-call_big', big));
         // 模拟「存量库」：条目在、迁移还没记账
@@ -122,7 +122,7 @@ describe('offload-existing', () => {
         store.db.close();
 
         // 第二次开库：迁移器看见这条没记账 → 在事务里把正文搬出去
-        const again = openStore(file);
+        const again = openTestStore(file);
         try {
             expect(toolOutputOffloadPlan(again.db).rows).toBe(0);
             const recorded = again.db
@@ -142,7 +142,7 @@ describe('offload-existing', () => {
         }
 
         // 再开一次：不重复搬（不新增文件、条目不动）
-        const third = openStore(file);
+        const third = openTestStore(file);
         try {
             expect(toolOutputOffloadPlan(third.db).rows).toBe(0);
             const row = third.db

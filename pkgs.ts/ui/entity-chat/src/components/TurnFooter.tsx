@@ -13,7 +13,7 @@
 // 数据全部来自服务端成对给出的 `turn.start` / `turn.end`（见 chat-core 的 `TurnSettlement`）：
 // 前端自己不估开始时刻、不事后算耗时 —— 两处各算一次，界面上就会有两个时间。
 
-import { elapsedText, settleFactsOf, turnSettleOf, type TimelineEntry } from '@diy-agent/chat-core';
+import { elapsedText, liveUsageFactsOf, settleFactsOf, turnSettleOf, type TimelineEntry } from '@diy-agent/chat-core';
 import * as React from 'react';
 
 import { Button } from '@diy-agent/ui-shadcn';
@@ -81,6 +81,9 @@ export function TurnFooter({
     if (!live && !retrying && settle === undefined) return null;
 
     const facts = settleFactsOf(entry.turn);
+    // 运行中的用量（2026-12-08 用户要求：「会话中就要显示花费 / tokens」）：
+    // 服务端每步推 `turn.usage`，所以这里是**已经花掉的**（不是估算），只是还没到结算那一刻。
+    const liveFacts = live ? liveUsageFactsOf(entry.turn) : [];
 
     return (
         <>
@@ -159,7 +162,7 @@ export function TurnFooter({
             <div className="ml-auto flex shrink-0 items-center gap-0.5 tabular-nums text-muted-foreground">
                 <span title={endTitleOf(entry)}>
                     {live
-                        ? `已用 ${elapsedText(Math.max(0, now - startedAt))}`
+                        ? `已用 ${elapsedText(Math.max(0, now - startedAt))}${liveFacts.length === 0 ? '' : ` · ${liveFacts.join(' · ')}`}`
                         : entry.turn?.endedAt === undefined
                           ? ''
                           : // 基准时间就用 `endedAt` 自己：`useNow(false)` 不起定时器、`now` 是

@@ -11,7 +11,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { openStore, type Store } from '../src/db';
+import { type Store } from '../src/db';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { dayOf } from '../src/task-dir';
 
 let root = '';
@@ -23,7 +24,7 @@ function input(id: string, extra: Record<string, unknown> = {}) {
         title: id,
         summary: '',
         body: '',
-        projectId: null,
+        projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',
         closedAt: null,
@@ -34,7 +35,7 @@ function input(id: string, extra: Record<string, unknown> = {}) {
 
 beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'diy2-taskdir-'));
-    store = openStore(join(root, 'diy2.db'));
+    store = openTestStore(join(root, 'diy2.db'));
 });
 
 afterEach(() => {
@@ -118,12 +119,12 @@ describe('任务目录', () => {
                 'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, created_at) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?,?)',
             )
-            .run('ghost', 99, 'ghost', '', '', null, null, 'open', null, createdAt);
+            .run('ghost', 99, 'ghost', '', '', TEST_PROJECT_ID, null, 'open', null, createdAt);
         expect(() => store.deleteRoom('ghost')).not.toThrow();
     });
 
     it(':memory: 没有磁盘产物，也不去碰文件系统', () => {
-        const memory = openStore(':memory:');
+        const memory = openTestStore(':memory:');
         try {
             const task = memory.saveTask(input('t-1'));
             expect(memory.taskDirOf(task.id)).toBeUndefined();

@@ -15,6 +15,7 @@ export {
     type ToolOutputOffloadPlan,
 } from './tool-output.js';
 export { migrations, MIGRATION_STEPS } from './index-list.js';
+export { REHOUSE_PROJECT, ensureRehouseProject } from './rehouse.js';
 export { checksumDrift, checksumOf, type ChecksumDrift } from './checksums.js';
 export {
     migrationPlan,

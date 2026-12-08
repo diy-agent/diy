@@ -161,6 +161,27 @@ export function settleFactsOf(
 }
 
 /**
+ * 轮次**还在跑**时的用量事实：tokens 与金额（2026-12-08 用户要求）。
+ *
+ * 与 `settleFactsOf` 的区别：那个要求 `endedAt` 已到（结算才能写耗时 / 步数），
+ * 这里只报「到现在已经花了多少」—— 每一刻都是一个已经发生的真数（服务端每步推一次），
+ * 所以它可以在轮次没跑完时显示。
+ */
+export function liveUsageFactsOf(
+    turn: { usage?: { inputTokens: number; outputTokens: number }; cost?: number } | undefined,
+): string[] {
+    const facts: string[] = [];
+    const usage = turn?.usage;
+    if (usage !== undefined) {
+        const total = usage.inputTokens + usage.outputTokens;
+        // 全 0 = 网关没报（不是「没用」）——别写「0 tokens」冒充事实（与 settleFactsOf 同一判据）
+        if (total > 0) facts.push(`${tokenText(total)} tokens`);
+    }
+    if (turn?.cost !== undefined) facts.push(moneyText(turn.cost));
+    return facts;
+}
+
+/**
  * 金额文本（USD，models.dev 原生币种，不换汇）。
  *
  * 按量级换档（结算行只有一格宽）：

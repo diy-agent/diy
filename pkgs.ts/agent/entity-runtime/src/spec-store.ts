@@ -32,7 +32,7 @@ import { dirname, join } from 'node:path';
 
 import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
 
-import type { FlowStage } from './flow';
+import { parseStages, type FlowStage } from './flow';
 
 /** 一份 spec 的磁盘内容（`spec.yaml` 的形状） */
 export interface SpecFile {
@@ -104,14 +104,25 @@ export function specVersionDir(home: string, specId: string, version: number): s
 export function renderSpecYaml(spec: SpecFile): string {
     const body: Record<string, unknown> = { name: spec.name };
     body['stages'] = spec.stages.map((stage) => {
-        // 只有存在的字段才写出来：`instruction` 缺省（human 阶段）时写空串会产生噪声 diff
-        const row: Record<string, unknown> = {
-            id: stage.id,
-            name: stage.name,
-            actor: stage.actor,
-            advance: stage.advance,
-        };
-        if (stage.instruction !== undefined && stage.instruction !== '') row['instruction'] = stage.instruction;
+        /*
+         * 写的是 `executor: { type, data }`（与读侧的 `stageExecutorOf` 对称）——
+         * 一份定义只有一种形状，不写「同一个字段既能拼在这里也能拼在那里」的旧形状。
+         * 旧形状文件照样能读（读时兼容），只是重新发布时落成新形状。
+         *
+         * `data.use` 只在**确实是 new** 时写：`owner` 是缺省值，写出来只是噪声 diff。
+         */
+        const row: Record<string, unknown> = { id: stage.id, name: stage.name };
+        if (stage.executor.type === 'bot') {
+            row['executor'] = {
+                type: 'bot',
+                data: {
+                    ...(stage.executor.data.use === 'new' ? { use: 'new' } : {}),
+                    instruction: stage.executor.data.instruction,
+                },
+            };
+        } else {
+            row['executor'] = { type: stage.executor.type };
+        }
         return row;
     });
     return dumpYaml(body, { lineWidth: 120, noRefs: true });
@@ -264,7 +275,7 @@ export function readSpecVersionDetailed(
     if (raw === null || typeof raw !== 'object') return { file: undefined, reason: 'yaml 不是对象' };
     const row = raw as Record<string, unknown>;
     const name = typeof row['name'] === 'string' ? row['name'] : specId;
-    const stages = Array.isArray(row['stages']) ? (row['stages'] as FlowStage[]) : [];
+    const stages = parseStages(row['stages']);
     return { file: { name, stages }, ...(stages.length === 0 ? { reason: 'stages 为空' } : {}) };
 }
 

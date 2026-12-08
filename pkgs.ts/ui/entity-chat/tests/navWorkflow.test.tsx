@@ -1,13 +1,14 @@
 // navWorkflow.test.tsx —— 「侧栏里怎么对待工作流 room」（2026-12-01 起，改过两次口径）。
 //
-// **现在的口径（2026-12-06 晚，用户七条一起裁）：**
+// **现在的口径（2026-12-06 晚用户七条一起裁；2026-12-08 补第二句「包括完成和取消的」）：**
 //   · 工作流是**父容器（任务 / 项目）下面的一层子行**，在树里挂得住、点得进；
 //   · 点进去是**它自己的独立页** `/workflow/<runId>`（2026-12-07 用户：「挂在的 flow 链接改回
 //     显示独立 flow 页面，不要包含在 task 页面里了」）；不再生成任务页的子 URL；
 //   · **导航行不显示状态文字**（用户：「导航栏 flow 不要显示文字状态，只显示当前错误/未读/ask
 //     审批等核心信息，和任务同构」）—— 状态 / 阶段进 `title` 悬停，不占行内空间；
-//   · **已完成的 run 不列**（用户：「导航栏请过滤掉已完成的工作流」）：`completed` 不进树，
-//     `failed` / `cancelled` 留着（那是「停在那儿、可能要救」的信息）；
+//   · **已关闭的 run 不列**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」；
+//     2026-12-08 补齐：「应隐藏已关闭的包括完成和取消的」）——`completed` **和** `cancelled`
+//     都不进树；`failed` 留着（那是「停在那儿、可能要救」的信息）；
 //   · 父容器没被画出来时（已关闭 / 已置顶）它落进「未归属」，入口不凭空消失。
 //
 // 与两次旧口径的对照（都在这份文件里被推翻过，写下来免得再走回头路）：
@@ -19,7 +20,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Sidebar } from '../src/components/Sidebar';
-import { workflowRunsOf, workflowStageText, workflowStateText, type Room } from '../src/model';
+import { navInkOf, workflowRunsOf, workflowStageText, workflowStateText, type Room } from '../src/model';
 import { actions, setDiy2Client } from '../src/store';
 
 const rooms: Room[] = [
@@ -117,6 +118,24 @@ const rooms: Room[] = [
         },
         members: [],
     },
+    // 取消同样算「关闭」（2026-12-08 用户：「包括完成和取消的」）。
+    // 父任务**还开着**，所以这一条走的是 `workflowRunsOf` 那条路（上一条走的是「未归属」）。
+    {
+        id: 'wf-cancelled',
+        type: 'workflow',
+        data: {
+            title: '挂在项目下的任务 · 已取消的运行',
+            runId: 'fl-cancelled',
+            ownerType: 'task',
+            ownerId: 'task:with-project',
+            status: 'cancelled',
+            reason: 'manual',
+            stageIndex: 1,
+            stageTotal: 4,
+            currentStageName: '实现',
+        },
+        members: [],
+    },
 ] as never;
 
 const HOST = {
@@ -148,9 +167,10 @@ afterEach(() => {
 });
 
 describe('侧栏与工作流 room', () => {
-    it('按 data.ownerId 取子行，新的在前；已完成的 run 不列（任务页的工作流 view 不走这个函数）', () => {
+    it('按 data.ownerId 取子行，新的在前；已关闭（完成 / 取消）的 run 不列', () => {
         const task = rooms.find((room) => room.id === 'task:with-project')!;
-        // `wf-old` 是 completed：导航不收（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」）
+        // `wf-old` 是 completed、`wf-cancelled` 是 cancelled：两个都不进导航
+        //（2026-12-06「过滤已完成」+ 2026-12-08「包括完成和取消的」）
         expect(workflowRunsOf(task, rooms).map((room) => room.id)).toEqual(['wf-live']);
         // 不是任务也不是项目 → 没有子行（工作流不能再挂工作流）
         expect(workflowRunsOf(rooms.find((room) => room.id === 'wf-live')!, rooms)).toEqual([]);
@@ -160,6 +180,35 @@ describe('侧栏与工作流 room', () => {
         expect(workflowStateText(rooms.find((room) => room.id === 'wf-live')!)).toBe('等你处理');
         expect(workflowStateText(rooms.find((room) => room.id === 'wf-orphan')!)).toBe('处理中');
         expect(workflowStateText(rooms.find((room) => room.id === 'wf-closed-parent')!)).toBe('失败');
+    });
+
+    it('图标颜色只上两种：出错 rose、卡在人这儿 amber', () => {
+        const wf = (data: Record<string, unknown>): Room =>
+            ({
+                id: 'x',
+                type: 'workflow',
+                data: { ownerType: 'task', ownerId: 'task:with-project', ...data },
+                members: [],
+            }) as never;
+        // 失败 = 问题色
+        expect(navInkOf(wf({ status: 'failed' }), false)).toContain('rose');
+        // 上一轮出错（broken）与流程状态无关也上色
+        expect(navInkOf(wf({ status: 'running' }), true)).toContain('rose');
+        // 「卡在人这儿」的两种都要 amber —— 这两个是 `reason` 的**全部生产者**
+        // （flow.ts 的 tick / afterPass；见 model.ts 那张清单的 ②）
+        expect(navInkOf(wf({ status: 'pending', reason: 'human_stage' }), false)).toContain('amber');
+        expect(navInkOf(wf({ status: 'pending', reason: 'manual' }), false)).toContain('amber');
+        // 人自己按的暂停 / 停工不上色（再催一遍就是噪音）
+        expect(navInkOf(wf({ status: 'pending', reason: 'interrupted' }), false)).toBe('text-muted-foreground');
+        expect(navInkOf(wf({ status: 'pending', reason: 'stopped' }), false)).toBe('text-muted-foreground');
+        /*
+         * `no_report` **不在**上色名单里（2026-12-08 评审打回）：全仓没有任何代码写这个
+         * reason，给它上色等于一条永不生效的分支。钉住它，是防止有人凭「类型里有这个值」
+         * 又把它加回去 —— 要加先给它一个生产者。
+         */
+        expect(navInkOf(wf({ status: 'pending', reason: 'no_report' }), false)).toBe('text-muted-foreground');
+        // 在跑不上色（它有自己的呼吸点）
+        expect(navInkOf(wf({ status: 'running' }), false)).toBe('text-muted-foreground');
     });
 
     it('阶段进度：「第几段 / 共几段 · 段名」', () => {
@@ -176,6 +225,8 @@ describe('侧栏与工作流 room', () => {
         expect(html).toContain('href="/workflow/fl-orphan"');
         // 已完成的 run 不再出现在导航里
         expect(html).not.toContain('/workflow/fl-old');
+        // 取消的同样不出现（用户 2026-12-08：「包括完成和取消的」）
+        expect(html).not.toContain('/workflow/fl-cancelled');
         // 父容器已关闭（落在「未归属」）的已完成 run 同样不列 —— 两处是同一口径
         expect(html).not.toContain('/workflow/fl-closed-done');
         // 容器照常在：加子行不该把任务 / 项目挤掉

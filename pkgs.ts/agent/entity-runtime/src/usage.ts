@@ -59,6 +59,16 @@ export interface UsageQuery {
     from?: number;
     /** 终点（不含），epoch 毫秒 */
     to?: number;
+    /**
+     * 只看这一个房间（`turn_settlements.entity_id`）。
+     *
+     * 为什么需要它（2026-12-08 用户报「bot 的消费统计有问题」）：`groupBy: 'bot'` 是
+     * **全实例**按 bot 合，而一个 bot id 会出现在**多个房间**（任务房的主 bot 会被借到
+     * 它名下每个工作流房里跑）。于是工作流页右栏名册拿到的那个数，其实是「这个 bot 在所有
+     * 房间的总花费」——实测主 bot 在 fl-01a25142 名下显示 $14.5，而那 358 轮里只有 4 轮发生在
+     * 工作流房。按房间收窄才能答「**这个 run** 花了多少」。
+     */
+    roomId?: string;
     groupBy?: UsageGroup;
 }
 
@@ -147,7 +157,8 @@ function bucketOf(row: Row, withRoom: boolean): UsageBucket {
 export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSummary {
     const groupBy = query.groupBy ?? 'day';
     const where = ['ended_at IS NOT NULL'];
-    const params: number[] = [];
+    // 时间范围是数字、`roomId` 是字符串 —— 都进同一组占位符，所以类型是两者的联合
+    const params: Array<number | string> = [];
     if (query.from !== undefined) {
         where.push('ended_at >= ?');
         params.push(query.from);
@@ -155,6 +166,10 @@ export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSum
     if (query.to !== undefined) {
         where.push('ended_at < ?');
         params.push(query.to);
+    }
+    if (query.roomId !== undefined) {
+        where.push('entity_id = ?');
+        params.push(query.roomId);
     }
     const whereSql = where.join(' AND ');
 
