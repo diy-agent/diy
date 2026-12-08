@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModelMessage } from 'ai';
 
-import { estimateMessagesTokens, guardMessages } from '../src/context-guard';
+import { diagnoseWatermark, estimateMessagesTokens, guardMessages, watermarkOf } from '../src/context-guard';
 
 const big = (chars: number): string => 'x'.repeat(chars);
 
@@ -92,5 +92,79 @@ describe('guardMessages', () => {
 
     it('估算口径与压缩判据同源（CJK 1 字 1 token）', () => {
         expect(estimateMessagesTokens([{ role: 'user', content: '中文中文' }])).toBeGreaterThanOrEqual(4);
+    });
+
+    /**
+     * content 型工具结果（`{type:'content', value:[{type:'text',text}, …]}`）同样要能折。
+     *
+     * 2026-12-07 那次 1.38M token 超窗就是死在这里：水位量到了 4MB，但只认 text 型，
+     * 一条都折不动 ⇒ 返回 null ⇒ 原样发 ⇒ 上游 400。
+     */
+    it('content 型的文本块也折，tool-result 结构保留', () => {
+        const messages: ModelMessage[] = [
+            { role: 'user', content: '开始' },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolCallId: 'c1',
+                        toolName: 'read_image',
+                        output: { type: 'content', value: [{ type: 'text', text: big(400_000) }] },
+                    },
+                ],
+            },
+        ];
+        const guard = guardMessages(messages, { windowTokens: 100_000 });
+        expect(guard).not.toBeNull();
+        expect(guard!.collapsed).toBe(1);
+        expect(guard!.after).toBeLessThan(guard!.before);
+        const part = (guard!.messages[1] as { content: Array<Record<string, unknown>> }).content[0]!;
+        expect(part['toolCallId']).toBe('c1');
+        const output = part['output'] as { type: string; value: Array<{ type: string; text: string }> };
+        expect(output.type).toBe('content');
+        expect(output.value[0]!.text).toContain('已折叠');
+    });
+
+    it('超线但一条都折不动 ⇒ result 为 null，但诊断说得出「量到了」「没东西可折」', () => {
+        const messages: ModelMessage[] = [{ role: 'user', content: big(400_000) }];
+        const { result, diagnosis } = watermarkOf(messages, { windowTokens: 100_000 });
+        expect(result).toBeNull();
+        expect(diagnosis.before).toBeGreaterThanOrEqual(diagnosis.trigger!);
+        expect(diagnosis.foldableChars).toBe(0);
+    });
+
+    it('诊断与折叠同口径（折得动时 foldableChars > 0）', () => {
+        const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 400_000)];
+        expect(diagnoseWatermark(messages, { windowTokens: 100_000 }).foldableChars).toBe(400_000);
+        expect(diagnoseWatermark(messages, { windowTokens: 100_000 }).trigger).toBe(84_000);
+    });
+
+    it('content 型里只有媒体块（没有长文本）⇒ 不假装折了', () => {
+        const messages: ModelMessage[] = [
+            { role: 'user', content: '开始' },
+            {
+                role: 'tool',
+                content: [
+                    {
+                        type: 'tool-result',
+                        toolCallId: 'c1',
+                        toolName: 'read_image',
+                        output: {
+                            type: 'content',
+                            value: [
+                                { type: 'text', text: '看图' },
+                                {
+                                    type: 'file',
+                                    mediaType: 'image/png',
+                                    data: { type: 'data', data: new Uint8Array(8) },
+                                },
+                            ],
+                        },
+                    },
+                ] as never,
+            },
+        ];
+        expect(guardMessages(messages, { windowTokens: 10 })).toBeNull();
     });
 });

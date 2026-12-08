@@ -17,7 +17,7 @@
 //   · **不动工具调用参数**（`write` 的 content 也是大块，但那是一次写的原始意图，删了工具就白跑了）；
 //   · **不猜窗口**：`windowTokens` 未知 ⇒ 返回 null（与压缩判据同一条规矩）。
 
-import type { ModelMessage } from 'ai';
+import type { ModelMessage, ToolResultPart } from 'ai';
 
 import { estimateTokensOf, retainTokensOf, triggerTokensOf } from '@diy-agent/compaction';
 
@@ -56,6 +56,26 @@ export interface WatermarkResult {
 }
 
 /**
+ * 水位的**诊断**（不论有没有折东西都给一份）。
+ *
+ * 为什么需要它：`guardMessages` 返回 null 有两种完全不同的意思 ——
+ *   · 「没超线」（正常，不必管）；
+ *   · 「**超线了，但一条都折不动**」（危险：原样发出去就是上游 400）。
+ * 第二种以前在日志 / 事件里没有任何痕迹，于是人看到的只有一句英文报错，
+ * 连「我们量到了吗」都答不上来（2026-12-07 那次就是这样，查了一整轮）。
+ */
+export interface WatermarkDiagnosis {
+    /** 触发线（窗口未知 = undefined） */
+    trigger?: number;
+    /** 折到（同上） */
+    target?: number;
+    /** 本步要发的估算（system + tools + messages） */
+    before: number;
+    /** 里面**能折**的字符数（tool-result 里的长文本）；0 = 涨的东西不在工具输出里 */
+    foldableChars: number;
+}
+
+/**
  * 本步要发的消息估算（token）。
  *
  * 用 `estimateTokensOf`（CJK 1 字 1 token、其余 4 字符 1 token）：与压缩判据同一口径，
@@ -72,23 +92,27 @@ export function estimateMessagesTokens(messages: readonly ModelMessage[]): numbe
  *
  * 从**最早**的开始折：越早的工具结果越可能已经被模型消化、越后面的步骤还在用。
  */
-export function guardMessages(
+export function guardMessages(messages: readonly ModelMessage[], options: WatermarkOptions): WatermarkResult | null {
+    return watermarkOf(messages, options).result;
+}
+
+/**
+ * 水位一次算完：折过的消息（可能为 null）+ 诊断。
+ *
+ * 两件事共用**一次**估算 —— 调用方要知道「没折是因为没超线，还是因为折不动」，
+ * 而重算一遍就是再对几 MB 消息做一次 `JSON.stringify`。
+ */
+export function watermarkOf(
     messages: readonly ModelMessage[],
     options: WatermarkOptions,
-): WatermarkResult | null {
-    const window = options.windowTokens;
-    if (!(window > 0)) return null;
-    const fixed = Math.max(0, options.fixedTokens ?? 0);
-    // 与压缩同一把尺子（见函数头：这两个数不许自己拍）
-    const trigger = triggerTokensOf(window);
-    // ⚠️ 与下面的 `total` **同口径**：total 含 fixed（真发出去的量），所以 target 也得是总量。
-    // 若写成 `retain − fixed` 再跟含 fixed 的 total 比，system 会被扣两次 —— 折得过狠。
-    const target = retainTokensOf(window);
-    if (!(trigger > 0)) return null;
-
+): { result: WatermarkResult | null; diagnosis: WatermarkDiagnosis } {
+    const diagnosis = diagnoseWatermark(messages, options);
+    const { trigger, target } = diagnosis;
+    if (trigger === undefined || target === undefined) return { result: null, diagnosis };
+    if (!(trigger > 0)) return { result: null, diagnosis };
     // 量的是**真发出去的量**：system + tools + messages，不是只有 transcript
-    const before = fixed + estimateMessagesTokens(messages);
-    if (before < trigger) return null;
+    const before = diagnosis.before;
+    if (before < trigger) return { result: null, diagnosis };
 
     let total = before;
     let collapsed = 0;
@@ -109,33 +133,115 @@ export function guardMessages(
     }
     // 一条都折不动（本轮的增长不在工具输出里，比如全是模型自己写的大段文本）：
     // 不假装收过 —— 让调用方按原样发，由超窗 400 的自愈路径兜底
-    if (collapsed === 0) return null;
-    return { messages: next, collapsed, before, after: total };
+    if (collapsed === 0) return { result: null, diagnosis };
+    return { result: { messages: next, collapsed, before, after: total }, diagnosis };
+}
+
+/** 只算诊断（不发请求、不改任何东西） */
+export function diagnoseWatermark(messages: readonly ModelMessage[], options: WatermarkOptions): WatermarkDiagnosis {
+    const window = options.windowTokens;
+    const fixed = Math.max(0, options.fixedTokens ?? 0);
+    const before = fixed + estimateMessagesTokens(messages);
+    const foldableChars = countFoldableChars(messages);
+    if (!(window > 0)) return { before, foldableChars };
+    return {
+        // 与压缩同一把尺子（见函数头：这两个数不许自己拍）
+        trigger: triggerTokensOf(window),
+        // ⚠️ 与 `before` **同口径**：before 含 fixed（真发出去的量），所以 target 也得是总量。
+        // 若写成 `retain − fixed` 再跟含 fixed 的 before 比，system 会被扣两次 —— 折得过狠。
+        target: retainTokensOf(window),
+        before,
+        foldableChars,
+    };
+}
+
+/** 消息里**可折**的字符数（工具结果的长文本 + content 型里的长文本块） */
+function countFoldableChars(messages: readonly ModelMessage[]): number {
+    let total = 0;
+    for (const message of messages) {
+        if (message.role !== 'tool' || !Array.isArray(message.content)) continue;
+        for (const part of message.content) {
+            if (part.type !== 'tool-result') continue;
+            const output = part.output as { type?: unknown; value?: unknown } | undefined;
+            if (output === undefined || typeof output !== 'object') continue;
+            if (output.type === 'text') {
+                if (typeof output.value === 'string' && output.value.length >= MIN_COLLAPSIBLE_CHARS) {
+                    total += output.value.length;
+                }
+                continue;
+            }
+            if (output.type !== 'content' || !Array.isArray(output.value)) continue;
+            for (const block of output.value) {
+                const text = (block as { type?: unknown; text?: unknown } | null)?.text;
+                if (typeof text === 'string' && text.length >= MIN_COLLAPSIBLE_CHARS) total += text.length;
+            }
+        }
+    }
+    return total;
 }
 
 /**
  * 把一条 tool 消息里的文本输出换成一行说明；没有可折的返回 null。
  *
- * 2026-12-07 起只处理文本：图片不再进主请求（read_image 走独立无历史子请求），
- * tool result 里的 file/content 图片由 `tools/delivery.ts` 直接拒绝，不在这里折。
+ * 两种 output 形状都要能折（2026-12-08 补的第二条）：
+ *   · `{type:'text', value}` —— 绝大多数工具；
+ *   · `{type:'content', value:[{type:'text',text}, …]}` —— 自己拼 `toModelOutput` 的工具
+ *     （历史上有 `view_image`，今天是任何多段输出的工具）。**只折里面的文本块**，
+ *     媒体 / 非文本块原样留着：它们不该在这一层被删（2026-12-07 裁）。
+ *
+ * 为什么必须补 content 这条 —— 2026-12-07 那次 1.38M token 超窗的直接原因：
+ * 水位**量到了**（4MB 请求），但那条 tool 结果是 content 型，`foldToolOutputs` 一条都折不动
+ * ⇒ `collapsed === 0` ⇒ 返回 null「什么都不做」⇒ 原样发出去 ⇒ 上游 400。
+ * 「量到了但折不动」与「没量到」在界面上长得一样（都是超窗报错），值得单独钉住。
  */
 function foldToolOutputs(message: ModelMessage): { message: ModelMessage; count: number; saved: number } | null {
     if (message.role !== 'tool' || !Array.isArray(message.content)) return null;
     let count = 0;
     const content = message.content.map((part) => {
         if (part.type !== 'tool-result') return part;
-        const output = part.output;
-        if (output === undefined || output.type !== 'text') return part;
-        const value = output.value;
-        if (typeof value !== 'string' || value.length < MIN_COLLAPSIBLE_CHARS) return part;
-        count += 1;
-        return { ...part, output: { type: 'text' as const, value: foldTextMarker(part.toolName, value.length) } };
+        const folded = foldToolResultOutput(part);
+        if (folded === null) return part;
+        count += folded.folded;
+        return folded.part;
     });
     if (count === 0) return null;
     const folded: ModelMessage = { ...message, content };
     // saved 用同一个估算函数量前后两份；文本与 marker 是同一把尺子，不自己拼字符口径。
     const saved = estimateMessagesTokens([message]) - estimateMessagesTokens([folded]);
     return { message: folded, count, saved };
+}
+
+/**
+ * 一条工具结果的 output → 折过的 tool-result part（没折动返回 null）。
+ *
+ * 结构（toolCallId / toolName / output.type / providerOptions）全部保留，只把长文本换 marker ——
+ * 上游对 tool-result 的形状很挑，改形状换回来的是 400。
+ */
+function foldToolResultOutput(part: ToolResultPart): { part: ToolResultPart; folded: number } | null {
+    const output = part.output as { type?: unknown; value?: unknown } | undefined;
+    if (output === undefined || typeof output !== 'object') return null;
+    if (output.type !== 'text' && output.type !== 'content') return null;
+    if (output.type === 'text') {
+        const value = output.value;
+        if (typeof value !== 'string' || value.length < MIN_COLLAPSIBLE_CHARS) return null;
+        return {
+            part: { ...part, output: { type: 'text', value: foldTextMarker(part.toolName, value.length) } },
+            folded: 1,
+        };
+    }
+    const blocks = output.value;
+    if (!Array.isArray(blocks)) return null;
+    let folded = 0;
+    const next = blocks.map((block: unknown) => {
+        if (block === null || typeof block !== 'object') return block;
+        const textBlock = block as { type?: unknown; text?: unknown };
+        if (textBlock.type !== 'text' || typeof textBlock.text !== 'string') return block;
+        if (textBlock.text.length < MIN_COLLAPSIBLE_CHARS) return block;
+        folded += 1;
+        return { ...textBlock, text: foldTextMarker(part.toolName, textBlock.text.length) };
+    });
+    if (folded === 0) return null;
+    return { part: { ...part, output: { ...output, value: next } as ToolResultPart['output'] }, folded };
 }
 
 /** 文本输出被折时替换成的那行说明 */

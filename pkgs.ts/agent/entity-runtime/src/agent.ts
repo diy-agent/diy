@@ -18,7 +18,7 @@ import type { Span } from '@opentelemetry/api';
 import { z } from 'zod';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
-import { estimateMessagesTokens, guardMessages } from './context-guard';
+import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { endChildSpan, startChildSpan } from './tracing';
 import { captureCase } from './case-capture';
@@ -400,10 +400,16 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
              * ① 轮内水位（每一步都看）：把最早的工具输出折掉，免得 200 步的轮次把请求堆过窗口。
              *    第 0 步不折 —— 那时一条工具结果都还没产生，折的只可能是历史（那是压缩的活）。
              */
-            const guarded =
+            //
+            // 每一步都留一行诊断（不管有没有折）：**超线但一条都折不动**是一个真实的状态
+            // （2026-12-07 fl-01a24bb7：水位量到了 4MB，那条 content 型工具结果折不动，
+            // 原样发出去 ⇒ 上游 400。当时日志里一个字都没有，只能靠事后翻 session 摘要猜）。
+            const watermarked =
                 options.windowTokens === undefined || stepNumber === 0
                     ? null
-                    : guardMessages(messages, { windowTokens: options.windowTokens, fixedTokens: systemTokens });
+                    : watermarkOf(messages, { windowTokens: options.windowTokens, fixedTokens: systemTokens });
+            const guarded = watermarked?.result ?? null;
+            if (watermarked !== null) logWatermark(watermarked.diagnosis, watermarked.result);
             const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
             const delta = options.takeDelta?.() ?? '';
@@ -473,7 +479,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             });
         },
         ...(options.steering === undefined ? {} : { experimental_steering: options.steering }),
-        onToolExecutionStart: ({ toolCall }: { toolCall: { toolCallId: string; toolName: string; input: unknown } }) => {
+        onToolExecutionStart: ({
+            toolCall,
+        }: {
+            toolCall: { toolCallId: string; toolName: string; input: unknown };
+        }) => {
             // 工具可并发（同一 step 里多个 tool-call）：按 toolCallId 各存一条 span
             toolSpans.set(
                 toolCall.toolCallId,
@@ -489,7 +499,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     stepSpan,
                 ),
             );
-            options.onToolStart?.({ toolCallId: toolCall.toolCallId, toolName: toolCall.toolName, input: toolCall.input });
+            options.onToolStart?.({
+                toolCallId: toolCall.toolCallId,
+                toolName: toolCall.toolName,
+                input: toolCall.input,
+            });
         },
         onToolExecutionEnd: (event: {
             toolCall: { toolCallId: string; toolName: string };
@@ -645,7 +659,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     // 让 UI 能画出来。它只是几百字节的 ref，没有字节 —— 字节仍已从 result 里剥掉。
                     const output = part.output as { attachments?: unknown } | undefined;
                     const raw = output?.attachments;
-                    const refs = Array.isArray(raw) ? (raw as import('@diy-agent/attachment/types').AttachmentRef[]) : undefined;
+                    const refs = Array.isArray(raw)
+                        ? (raw as import('@diy-agent/attachment/types').AttachmentRef[])
+                        : undefined;
                     yield {
                         seq: ++seq,
                         type: 'tool.completed',
@@ -836,6 +852,34 @@ function captureFailedTurn(input: {
         facts: input.facts,
         ...(input.timing === undefined ? {} : { timing: input.timing }),
         ...(input.producedChars === undefined ? {} : { producedChars: input.producedChars }),
+    });
+}
+
+/**
+ * 轮内水位的一行诊断（只在**真的到线**时写，平常一步都不记）。
+ *
+ * 两种结局必须分得清：
+ *   · 折掉了 ⇒ INFO「折了几条」，证明门真的关上了；
+ *   · 折不动 ⇒ WARN「超线了但一条都折不动」，带 `foldableChars` —— 0 就意味着
+ *     这一轮涨的东西不在工具输出里（模型自己写的长文 / 参数里的长 content），
+ *     下一步就是上游 400，而错误卡上那行英文不会告诉你这件事。
+ */
+function logWatermark(diagnosis: WatermarkDiagnosis, result: WatermarkResult | null): void {
+    const trigger = diagnosis.trigger;
+    if (trigger === undefined || diagnosis.before < trigger) return;
+    const attributes = {
+        before: diagnosis.before,
+        trigger,
+        ...(diagnosis.target === undefined ? {} : { target: diagnosis.target }),
+        foldableChars: diagnosis.foldableChars,
+        ...(result === null
+            ? { outcome: 'stuck' }
+            : { outcome: 'collapsed', collapsed: result.collapsed, after: result.after }),
+    };
+    agentLog.emit({
+        severityNumber: result === null ? SeverityNumber.WARN : SeverityNumber.INFO,
+        body: result === null ? '轮内水位：超线但一条都折不动' : '轮内水位：已折叠早期工具输出',
+        attributes,
     });
 }
 
