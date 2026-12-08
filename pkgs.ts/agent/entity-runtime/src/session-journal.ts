@@ -61,6 +61,17 @@ export type JournalRecord =
           modelKey?: string;
       }
     /**
+     * **一次模型请求**的真实用量与当场算出的金额（请求级计费事实）。
+     *
+     * 为什么按请求记而不是只靠轮末结算（2026-12-08 用户报）：
+     *   · 轮末才结算 ⇒ 进程中途死掉，这一轮已经花掉的 token 一个数都不剩；
+     *   · 轮末才结算 ⇒ 以失败收尾的轮拿不到收尾代码里的 usage，结算行是空的（0 / —）；
+     *   · 轮末才结算 ⇒ 会话里没法在轮次跑完前显示花费，只能干等。
+     * 每步一落（同步 append、且进 SIDECAR_TYPES 不会被 commit 重写丢掉）三样一起解决：
+     * 恢复时能求和，失败轮有数，实时有推送。轮末的结算行退化成「这些记录的投影」。
+     */
+    | ({ type: 'usage' } & JournalUsageRecord)
+    /**
      * 一次压缩（**会话级**：这份日志就是 `<房间>__<bot>` 这一条会话的）。
      *
      * 为什么记在这里而不是房间的 `events` 表：压缩只与「这个 bot 的这段会话」相关，
@@ -107,6 +118,39 @@ export interface JournalSnapshot {
     logSeq: number;
     /** 最后一个已收尾的 turnId（见 checkpoint 注释） */
     closedTurnId?: string;
+    /**
+     * **没有走到 checkpoint 的那一轮**已经花掉的量（从 `usage` 记录求和）。
+     * 恢复侧靠它给中断轮补一条结算行 —— 否则崩溃的轮在花费统计里等于免费。
+     */
+    openTurnUsage?: TurnUsageTotal;
+}
+
+/** 一次请求的用量与金额（journal `usage` 记录的正身） */
+export interface JournalUsageRecord {
+    turn: number;
+    turnId: string;
+    /** 本轮内的步序号（0 起） */
+    step: number;
+    /** 这一步实际用的模型（视觉子请求与主模型可能不同） */
+    modelKey: string;
+    usage: TokenUsage;
+    /** 按当时的价目算出的金额（USD）；模型没价目 ⇒ 不带，**不写 0** */
+    cost?: number;
+    /** 缺省 = 主请求；`vision` = read_image 这类子请求 */
+    kind?: 'vision';
+}
+
+/** 一轮的累计用量（请求求和） */
+export interface TurnUsageTotal {
+    turnId: string;
+    turn: number;
+    usage: TokenUsage;
+    /** 各请求金额之和；一个都没价目 ⇒ 不带 */
+    cost?: number;
+    /** 计入的请求数 */
+    requests: number;
+    /** 最后一步实际用的模型键（恢复侧补结算行时能说「用的什么模型」） */
+    modelKey?: string;
 }
 
 export interface JournalTurn {
@@ -158,6 +202,8 @@ export interface SessionJournal {
         at: number;
         modelKey?: string;
     }): void;
+    /** 记一次请求的真实用量与金额（**每步一条，同步落盘**：崩溃也不丢这一轮的账） */
+    usage(record: JournalUsageRecord): void;
     /** 收尾 / 压缩 / 迁移：用整份快照原子重写日志（同时清掉「未闭合轮」标记） */
     commit(snapshot: JournalSnapshot): void;
     /**
@@ -198,7 +244,8 @@ function safeName(value: string): string {
  * 合并后 `grep '"type":"compact"'` / `'"type":"step"'` 永远查不到，「过程只留档」就等于只留一轮。
  */
 // `request` 必须在这里：它和 step 一样是「过程留档」，commit() 重写时不能丢
-const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step', 'request']);
+// `usage` 必须在这里：它是**花费的唯一事实来源**，被 commit 重写掉 = 这一轮的钱白花了（还查不到）
+const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step', 'request', 'usage']);
 
 function sidecarLinesOf(file: string): string[] {
     try {
@@ -269,6 +316,22 @@ export function parseJournal(text: string): JournalRecord[] {
                 typeof record['turnId'] === 'string' &&
                 typeof record['bytes'] === 'number' &&
                 Array.isArray(record['segments'])
+            ) {
+                out.push(parsed as JournalRecord);
+            }
+        } else if (record['type'] === 'usage') {
+            // 请求级用量与金额：恢复时靠它求和（见 replayJournal 的 openTurnUsage）。
+            // 校验只钉「算账必需的三样」（哪一轮、多少 token、什么模型）—— 金额可以缺（无价目）。
+            const usage = record['usage'];
+            if (
+                typeof record['turn'] === 'number' &&
+                typeof record['turnId'] === 'string' &&
+                typeof record['step'] === 'number' &&
+                typeof record['modelKey'] === 'string' &&
+                usage !== null &&
+                typeof usage === 'object' &&
+                typeof (usage as Record<string, unknown>)['inputTokens'] === 'number' &&
+                typeof (usage as Record<string, unknown>)['outputTokens'] === 'number'
             ) {
                 out.push(parsed as JournalRecord);
             }
@@ -349,6 +412,8 @@ export function replayJournal(records: readonly JournalRecord[]): {
 } {
     let snapshot: JournalSnapshot = { turn: 0, collapsed: 0, entries: [], logSeq: 0 };
     let openTurn: JournalTurn | undefined;
+    /** 尚未被 checkpoint 收走的请求用量（按 turnId 累加）：恢复侧靠它给中断轮补账 */
+    let openUsage: TurnUsageTotal | undefined;
     /** 工具执行前就落盘的调用：本步还没收尾，条目里还没有它 */
     const pendingTools = new Map<string, { turn: number; toolCallId: string; toolName: string; input: unknown }>();
     const settleTool = (id: string): void => {
@@ -367,10 +432,16 @@ export function replayJournal(records: readonly JournalRecord[]): {
                 };
                 openTurn = undefined;
                 pendingTools.clear();
+                // checkpoint = 上一轮已经结算过了：新一轮的用量从零开始计
+                openUsage = undefined;
                 break;
             case 'turn.start':
                 openTurn = { turn: record.turn, turnId: record.turnId };
+                openUsage = undefined;
                 pendingTools.clear();
+                break;
+            case 'usage':
+                openUsage = addUsage(openUsage, record);
                 break;
             case 'tool.start':
                 pendingTools.set(record.toolCallId, {
@@ -425,8 +496,51 @@ export function replayJournal(records: readonly JournalRecord[]): {
     // 水位至少到「transcript 里出现过的最大公共序号」：轮内 append 的用户消息可能早于
     // 轮末快照的 logSeq 落盘，崩溃后若水位停在上一个 checkpoint，回放会把同一句再塞一遍。
     const maxSeq = snapshot.entries.reduce((max, entry) => Math.max(max, entry.seq ?? 0), snapshot.logSeq);
-    snapshot = { ...snapshot, logSeq: maxSeq };
+    snapshot = { ...snapshot, logSeq: maxSeq, ...(openUsage === undefined ? {} : { openTurnUsage: openUsage }) };
     return { snapshot, ...(openTurn === undefined ? {} : { openTurn }) };
+}
+
+/** 把一条请求的用量累加进「未闭合轮」的账（纯函数） */
+function addUsage(
+    total: TurnUsageTotal | undefined,
+    record: JournalUsageRecord,
+): TurnUsageTotal {
+    const base: TurnUsageTotal = total ?? {
+        turnId: record.turnId,
+        turn: record.turn,
+        usage: { inputTokens: 0, outputTokens: 0 },
+        requests: 0,
+    };
+    const merged = mergeTokenUsage(base.usage, record.usage);
+    return {
+        ...base,
+        usage: merged,
+        // 一个价目都没有 ⇒ 继续不带 cost（缺省 = 「不知道」，不写 0）
+        ...(record.cost === undefined && base.cost === undefined
+            ? {}
+            : { cost: (base.cost ?? 0) + (record.cost ?? 0) }),
+        requests: base.requests + 1,
+        modelKey: record.modelKey,
+    };
+}
+
+/** 两段用量的逐桶相加；缓存桶「有一个没说」就不带（不补 0，见 TokenUsage 注释） */
+export function mergeTokenUsage(a: TokenUsage, b: TokenUsage | undefined): TokenUsage {
+    if (b === undefined) return a;
+    const cacheRead =
+        a.cacheReadTokens === undefined || b.cacheReadTokens === undefined
+            ? undefined
+            : a.cacheReadTokens + b.cacheReadTokens;
+    const cacheWrite =
+        a.cacheWriteTokens === undefined || b.cacheWriteTokens === undefined
+            ? undefined
+            : a.cacheWriteTokens + b.cacheWriteTokens;
+    return {
+        inputTokens: a.inputTokens + b.inputTokens,
+        outputTokens: a.outputTokens + b.outputTokens,
+        ...(cacheRead === undefined ? {} : { cacheReadTokens: cacheRead }),
+        ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
+    };
 }
 
 /** 原子重写：先写 `.tmp` 再 rename（读侧永远看到完整的一份） */
@@ -547,6 +661,10 @@ export function createSessionJournal(file: string): SessionJournal {
                 ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
             });
         },
+        usage(record) {
+            // 同步 append：写完才算「这一步的钱已经记下了」—— 正是进程被杀也不丢的前提
+            write({ type: 'usage', at: localISOString(), ...record });
+        },
         toolStart(call) {
             write({
                 type: 'tool.start',
@@ -620,6 +738,9 @@ export function createMemorySessionJournal(): SessionJournal {
         append(entries) {
             if (entries.length === 0) return;
             records.push({ type: 'append', at: localISOString(), entries: [...entries] });
+        },
+        usage(record) {
+            records.push({ type: 'usage', at: localISOString(), ...record });
         },
         toolStart(call) {
             records.push({

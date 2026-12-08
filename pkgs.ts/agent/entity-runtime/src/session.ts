@@ -194,7 +194,25 @@ export type SessionEvent =
      * 与 `progress` 同纪律：房间只负责补 botId 后广播，**不落库**。它是「没出错，我马上再来」
      * 的宣告，不是一条历史 —— 成功之后什么痕迹都不该留（失败会落错误条目 + 结算行里的 retries）。
      */
-    | { type: 'retry'; turnId: string; retry: TurnRetry };
+    | { type: 'retry'; turnId: string; retry: TurnRetry }
+    /**
+     * **一步**的用量与金额（ephemeral，实时）：房间补 botId 后广播给界面。
+     *
+     * 为什么不落成条目：它是结算行的「进行中版本」，落成条目会和轮末那一行重复；
+     * 持久化在 journal 的 `usage` 记录里（那条才是崩溃恢复用的账）。
+     */
+    | {
+          type: 'usage';
+          turnId: string;
+          /** 本轮内的步序号（0 起） */
+          step: number;
+          modelKey: string;
+          usage: TokenUsage;
+          cost?: number;
+          /** 到目前为止这一轮累计（界面直接显示它，不用自己再累） */
+          running: { usage: TokenUsage; cost?: number; requests: number };
+          kind?: 'vision';
+      };
 
 export interface SessionStats {
     entries: number;
@@ -367,6 +385,14 @@ export class BotSession {
     private lastUsage: TokenUsage | undefined;
     /** **本轮**实测用量（各步之和，计费口径）：结算行（tokens）只用它，与本轮生命周期同起同落 */
     private turnUsage: TokenUsage | undefined;
+    /**
+     * 本轮**每一步**的用量与**当场**算出的金额（请求级明细）。
+     *
+     * 与 `turnUsage` 的关系：后者是整轮求和（`onUsage` 只给这个，且失败轮拿不到），
+     * 这里才是唯一事实 —— 每步一产生就 push + 落 journal（同步 append），
+     * 于是进程中途死掉、或这轮以失败收尾，已花掉的 token / 金额都不会丢。
+     */
+    private stepUsages: Array<{ modelKey: string; usage: TokenUsage; cost?: number; pricing?: TurnPricing }> = [];
     /** 本轮 vision 子请求（read_image）：不进上下文水位，但进结算/花费；模型可能不同于主模型 */
     private visionCalls: Array<{ modelKey: string; usage: TokenUsage }> = [];
     /** 最近一次运行的轮次号（手动压缩时用它，不额外消耗轮次） */
@@ -493,7 +519,50 @@ export class BotSession {
      * 否则界面上的 tokens / 金额只算主请求，读图那次调用完全不可见。
      */
     recordVisionUsage(usage: TokenUsage, modelKey: string = this.effectiveModelKey()): void {
-        this.visionCalls.push({ modelKey, usage });
+        const key = effectiveModelKeyOf(modelKey);
+        this.visionCalls.push({ modelKey: key, usage });
+        // 视觉子请求也是真花钱的一次请求：照主请求的规矩落 journal + 实时广播，
+        // 否则「读图那次」在崩溃恢复与轮中显示里都不存在（只在轮末结算行里露面）。
+        const priced = this.turnCostOf(usage, Date.now(), key);
+        const active = this.activeTurn;
+        if (active !== null) {
+            this.deps.journal?.usage({
+                turn: this.turnNow,
+                turnId: active.turnId,
+                step: this.stepUsages.length,
+                modelKey: key,
+                usage,
+                kind: 'vision',
+                ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+            });
+        }
+        this.emit({
+            type: 'usage',
+            turnId: active?.turnId ?? '',
+            step: this.stepUsages.length,
+            modelKey: key,
+            usage,
+            kind: 'vision',
+            ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+            running: this.usageRunning(),
+        });
+    }
+
+    /** 本轮到现在为止的累计（主请求各步 + 视觉子请求）：界面实时显示与 journal 求和同一口径 */
+    private usageRunning(): { usage: TokenUsage; cost?: number; requests: number } {
+        let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+        let cost: number | undefined;
+        let requests = 0;
+        for (const step of this.stepUsages) {
+            usage = addTokenUsage(usage, step.usage) ?? usage;
+            if (step.cost !== undefined) cost = (cost ?? 0) + step.cost;
+            requests += 1;
+        }
+        for (const call of this.visionCalls) {
+            usage = addTokenUsage(usage, call.usage) ?? usage;
+            requests += 1;
+        }
+        return { usage, ...(cost === undefined ? {} : { cost }), requests };
     }
 
     /** 视觉子请求的请求摘要 → 会话 journal 的 requests（与主请求同一份日志） */
@@ -525,13 +594,31 @@ export class BotSession {
 
     /** 主请求 + vision 子请求的总 usage；两边都没有 = undefined */
     private totalTurnUsage(): TokenUsage | undefined {
-        let total = this.turnUsage;
+        // 优先用**请求级明细**求和：它是每步当场落盘的那份（失败轮、崩溃恢复都靠它），
+        // `turnUsage`（onUsage 的整轮值）只在没有明细时兜底（老路径 / 直接喂 onUsage 的测试）。
+        let total: TokenUsage | undefined;
+        for (const step of this.stepUsages) total = addTokenUsage(total, step.usage);
+        if (total === undefined) total = this.turnUsage;
         for (const call of this.visionCalls) total = addTokenUsage(total, call.usage);
         return total;
     }
 
     /** 主请求 + 各 vision 子请求分别按各自模型的价目结算；金额相加 */
     private turnCosts(endedAt: number): { pricing?: TurnPricing; cost?: number } {
+        // 有**请求级明细**时只做求和：金额在每步那一刻就按**当时的价目**算好并落盘了，
+        // 这里重算一遍会拿到「现在」的价 —— 与 journal 里写下的账打架。
+        if (this.stepUsages.length > 0) {
+            const priced = this.stepUsages.filter(
+                (step): step is typeof step & { cost: number } => step.cost !== undefined,
+            );
+            const pricing = this.stepUsages.find((step) => step.pricing !== undefined)?.pricing;
+            return {
+                ...(pricing === undefined ? {} : { pricing }),
+                ...(priced.length === 0
+                    ? {}
+                    : { cost: priced.reduce((sum, step) => sum + step.cost, 0) + (this.visionCostOf(endedAt) ?? 0) }),
+            };
+        }
         const main = this.turnCostOf(this.turnUsage, endedAt, this.effectiveModelKey());
         const vision = this.visionCalls
             .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey))
@@ -552,6 +639,14 @@ export class BotSession {
                   }),
             ...(costs.length === 0 ? {} : { cost: costs.reduce((sum, cost) => sum + cost, 0) }),
         };
+    }
+
+    /** vision 子请求按各自模型的价目结算后求和（明细里只存了主请求的金额） */
+    private visionCostOf(endedAt: number): number | undefined {
+        const costs = this.visionCalls
+            .map((call) => this.turnCostOf(call.usage, endedAt, call.modelKey)?.cost)
+            .filter((cost): cost is number => cost !== undefined);
+        return costs.length === 0 ? undefined : costs.reduce((sum, cost) => sum + cost, 0);
     }
 
     stats(): SessionStats {
@@ -993,6 +1088,7 @@ export class BotSession {
         const startedAt = Date.now();
         this.activeTurn = { turnId: turn.turnId, startedAt };
         this.turnUsage = undefined;
+        this.stepUsages = [];
         this.visionCalls = [];
         // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
         this.emit({ type: 'turn.start', turn, startedAt });
@@ -1242,8 +1338,38 @@ export class BotSession {
                         // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
                         this.deps.journal?.append(entries);
                     },
+                    // 每步的用量与金额：**当场**算钱、当场落 journal、当场广播。
+                    // 三件事都在这里发生，所以「进程被杀」「以失败收尾」都带不走已经花掉的那部分。
+                    onStepUsage: (info) => {
+                        const modelKey = effectiveModelKeyOf(info.modelKey);
+                        const usage: TokenUsage = info.usage;
+                        const priced = this.turnCostOf(usage, Date.now(), modelKey);
+                        this.stepUsages.push({
+                            modelKey,
+                            usage,
+                            ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+                            ...(priced?.pricing === undefined ? {} : { pricing: priced.pricing }),
+                        });
+                        this.deps.journal?.usage({
+                            turn: turn.turn,
+                            turnId: turn.turnId,
+                            step: info.step,
+                            modelKey,
+                            usage,
+                            ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+                        });
+                        this.emit({
+                            type: 'usage',
+                            turnId: turn.turnId,
+                            step: info.step,
+                            modelKey,
+                            usage,
+                            ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+                            running: this.usageRunning(),
+                        });
+                    },
                     onUsage: (usage) => {
-                        // 结算 / 计费口径：整轮各步之和
+                        // 结算 / 计费口径：整轮各步之和（兜底：明细不在时结算行拿它用）
                         this.turnUsage = usage;
                     },
                     onContextUsage: (usage) => {
