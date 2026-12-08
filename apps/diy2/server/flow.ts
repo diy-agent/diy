@@ -653,14 +653,19 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (botId === ownerBot) continue;
             store.softDeleteBot(botId);
         }
-        // 房间成员 = 任务 bot + 存活阶段 bot（顺序按 stages，@ 列表跟阶段顺序一致）
-        if (opts?.syncMembers === true && run.roomId !== null) {
-            // 用 Set 去重：`use: owner` 的多个阶段指向同一个 bot
-            const ids = [
-                ...(ownerBot === undefined ? [] : [ownerBot]),
-                ...new Set(stages.map((stage) => bots[stage.id]).filter((id): id is string => id !== undefined)),
-            ];
-            deps.setRoomMembers(run.roomId, ids);
+        /*
+         * 房间成员 = **单 bot**（2026-12-08 用户裁：「保持默认为单一 bot 形式」）。
+         *
+         * 旧口径是「任务 bot + 每个存活阶段 bot」，来自「一个节点一个 bot」。u198 之后阶段
+         * 默认 `use: owner`，本质上就是同一个 bot，摊开只会把同一个 id 写多行；而默认
+         * `use: new` 的旧 spec 推送一次就会把一堆阶段 bot 又塞回成员表 —— 那正好是用户
+         * 这次要求改掉的行为。所以这里只写 owner 那一个。
+         *
+         * 旧 spec（`use: new`）仍会建专建 bot、仍会记在 `run.bots` 里 —— 只是**不给席位**；
+         * 执行时直接用它，不需要它是房间成员（成员表决定的是「@ 列表与投递对象」）。
+         */
+        if (opts?.syncMembers === true && run.roomId !== null && ownerBot !== undefined) {
+            deps.setRoomMembers(run.roomId, [ownerBot]);
         }
         return bots;
     }
@@ -1279,25 +1284,18 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 const row = botRows.get(botId);
                 return row === undefined ? { botId } : { botId, profileId: row.profileId };
             };
-            // **任务 bot 排第一 = owner**（用户 2026-12-05：flow room 的 owner 是父任务参与者）
-            const ownerBot = store.ensureBot(ownerType, ownerId);
             /*
-             * 成员去重：**整串去重，不是只去重阶段那一段**。
+             * **房间只有一个 bot**（2026-12-08 用户裁：「保持默认为单一 bot 形式」）。
              *
-             * 两条重复源：
-             *   ① `use: owner` 的多个阶段指向同一个 bot（工作流助手），`Object.values` 会重复列出；
-             *   ② **owner bot 本身**：默认 `use` 就是 owner，于是第一阶段那个 bot 与上面
-             *      `ownerBot` 是同一个 id —— 只在 ① 处去重的话，它仍会以两个元素进
-             *      `setMembers`，撞 `PRIMARY KEY (entity_id, bot_id)`。
+             * 旧代码这里是「owner bot + 每个阶段 bot」，且注释还写着「任务 bot 排第一 = owner」
+             * —— 那来自「一个节点一个 bot」（u198 已废除）。现在阶段默认 `use: owner`，
+             * 阶段之间就是同一个 bot，摊开只会写出重复行；而**旧口径下真建出来的阶段 bot
+             * 也不该再占席位**（用户明确要求：不要再把别的 bot 自动加进 flow room）。
              *
-             * 人 / 终态阶段**不在 bots 里**，也就不占席位（u212）。
+             * `use: new` 的专建 bot 仍会建、仍记在 `run.bots`，但不给席位。
              */
-            const memberIds = [
-                ...(ownerBot === undefined ? [] : [ownerBot]),
-                ...Object.values(bots),
-            ];
-            // Set 去重后顺序仍是「首次出现」= owner 在最前，其余跟阶段顺序一致
-            const members = [...new Set(memberIds)].map((botId) => memberOf(botId));
+            const ownerBot = store.ensureBot(ownerType, ownerId);
+            const members = (ownerBot === undefined ? [] : [ownerBot]).map((botId) => memberOf(botId));
             const run: FlowRun = {
                 id: runId,
                 ownerType,

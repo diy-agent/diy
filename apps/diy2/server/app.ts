@@ -30,7 +30,6 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
-import { createWorktreeFacts } from './worktrees';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
@@ -56,7 +55,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, FlowRun, RoomEvent, Store, WorktreeFact } from '@diy-agent/entity-runtime';
+import type { CompactEvent, FlowRun, RoomEvent, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -202,16 +201,9 @@ const COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8'
 let config: Diy2Config;
 let store: ReturnType<typeof openStore>;
 /**
- * 本机 worktree 一览的取数函数（store 就绪后创建）。
- *
- * 模块级而不是局部：`actorOf()` 是模块级函数，而它在 `seed()` 里就被调用了。
- * undefined = 还没装配完（那时 actor 也还没建，不会读到）。
- */
-let worktreeFacts: (() => readonly WorktreeFact[] | undefined) | undefined;
-/**
  * 模型请求最底层 fetch 的装饰器（dev 的故障注入；生产恒为 undefined）。
  *
- * 与 `worktreeFacts` 同一个理由放模块级：`actorOf()` 是模块级函数，房间是**惰性**装配的
+ * 为什么放模块级：`actorOf()` 是模块级函数，房间是**惰性**装配的
  * （第一次跑 turn 才建 session），而这一个值在 `createDiy2App` 一开头就定了 —— 之后建的
  * 房间都能读到。dev 关掉注入后新起的房间拿到的就是原样 fetch。
  */
@@ -516,8 +508,6 @@ function actorOf(spec: Room): RoomActor {
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
             deviceHome: config.deviceHome,
-            // 本机 worktree 归属（每轮一次快照）：不注入的话只能靠目录名 + mtime 猜「这是谁的」
-            ...(worktreeFacts === undefined ? {} : { worktrees: worktreeFacts }),
             // 传 thunk 不传值：`bootstrapRooms()` 建 actor 时 `codeHost` 还没赋值（见 `RoomActorDeps.code`）
             code: () => codeHost,
             shell: config.tools !== 'files',
@@ -1044,20 +1034,27 @@ function newRole(input: {
  */
 function membersOf(roomId: string, type: string): RoomMember[] {
     /*
-     * **工作流房间的成员 = 这次 run 的全部阶段 bot + 任务 bot**（2026-12-05 实测踩到）。
-     * 原来走下面那条通用路径：`domainId === roomId` 找不到（阶段 bot 的 domainId 是
-     * `<runId>:<stage>`），退回按 profile type 派生出**一个**成员 —— 于是每次
-     * refreshRoomsOf 都把 5 个成员覆盖成 1 个，@ 列表只剩一个人。
+     * **工作流房间 = 单 bot（2026-12-08 用户裁：保持默认为单一 bot 形式）**。
+     *
+     * 旧口径（2026-12-05）是「阶段 bot 各占一个席位 + 任务 bot 当 owner」，那来自当时
+     * 「一个节点一个 bot」的设计。u198 已裁定「一 room 一 bot：节点只是同一个 bot 的不同要求」
+     * （`use: owner` 默认），于是阶段之间**没有区分执行者的必要**，成员表也就不该再按阶段展开：
+     *
+     *   · `run.bots` 里那些 id 可能全指向同一个 bot（默认），展开只会重复；
+     *   · 旧 run 的快照里还是「每阶段一个 bot」，bot 行删了之后 `rows.get()` 拿不到 —— 
+     *     那就会返回一批只有 id、没有 profileId 的成员，@ 列表显示 `bot-fl-xxx:dev` 这种原名；
+     *   · 判据应当取自**现实**：这个 room 现在到底还活哪个 bot。
+     *
+     * 所以只看 `run.bots` 里那些**仍有活体、且属于本次 run 的** bot，全指向同一人就归一；
+     * 真出现多个不同的活 bot（旧数据 `use: new`）就照实列，不隐瞞。
      */
     if (type === 'workflow') {
         const run = store.flowRunByRoom(roomId);
         if (run !== undefined) {
             const rows = new Map(store.listBots().map((bot) => [bot.id, bot] as const));
-            // 任务 bot 排第一 = owner（2026-12-05 用户定）
-            // 归属 bot：任务用 'task'、项目用 'project'（原先无条件 'task' + run.taskId，
-            // 项目发起的 run 会拿项目 id 去建一个 task 类型的 bot —— u149 一并修掉）
-            const taskBot = store.ensureBot(run.ownerType, run.ownerId);
-            const ids = [...(taskBot === undefined ? [] : [taskBot]), ...Object.values(run.bots)];
+            // 只留**活着的**：软删 / 硬删过的阶段 bot 不该再出现在成员里
+            const alive = [...new Set(Object.values(run.bots))].filter((botId) => rows.has(botId));
+            const ids = alive.length > 0 ? alive : [store.ensureBot(run.ownerType, run.ownerId)].filter(isString);
             return ids.map((botId) => {
                 const row = rows.get(botId);
                 return row === undefined ? { botId } : { botId, profileId: row.profileId };
@@ -1067,6 +1064,10 @@ function membersOf(roomId: string, type: string): RoomMember[] {
     const own = store.listBots().find((bot) => bot.domainId === roomId);
     if (own !== undefined) return [{ botId: own.id, profileId: own.profileId }];
     return membersOfType(store.listBotProfiles(), type);
+}
+
+function isString(value: string | undefined): value is string {
+    return value !== undefined;
 }
 
 /**
@@ -1472,17 +1473,6 @@ export async function createDiy2App(opts: {
             log.info(`[flow] 内置模版已初始化到 ${specsRoot(config.home)}：${seeded.seeded.join(' / ')}`);
         }
         return seeded;
-    });
-    // worktree 归属：目录名 = `<房间号>-<主题>`，房间号→标题从 rooms 查（模型不用再猜「这是谁的」）
-    worktreeFacts = createWorktreeFacts({
-        repoRoot: config.repoRoot,
-        rooms: () =>
-            store.listRooms().flatMap((room) => {
-                const number = room.data['number'];
-                return typeof number === 'number' && Number.isInteger(number)
-                    ? [{ number, title: roomTitleOf(room) }]
-                    : [];
-            }),
     });
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。

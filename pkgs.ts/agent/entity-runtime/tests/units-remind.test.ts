@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
     ARTIFACT_REPORT,
     LEDGER_SHAPE,
-    WORKTREE_OWNERSHIP,
+    DIR_OWNERSHIP,
     envelopeHint,
     parseRemindMode,
     promptReminder,
@@ -62,13 +62,16 @@ describe('三档措辞', () => {
         expect(prompt).toContain('file://');
     });
 
-    it('常驻提示词给 worktree 归属口径：先查、默认「别的房间里的我」、禁断言「另一个 bot」', () => {
+    it('常驻提示词给目录归属口径：目录名不是证据、已合入≠没人用、禁断言「另一个 bot」', () => {
         const prompt = promptReminder(ALL);
-        expect(prompt).toContain(WORKTREE_OWNERSHIP);
+        expect(prompt).toContain(DIR_OWNERSHIP);
         // 实证过的三处：猜「别人」→ 写进 journal → 后面每轮当事实引用
-        expect(prompt).toContain('别的房间里的你');
+        expect(prompt).toContain('不是归属证据');
         expect(prompt).toContain('不要断言「另一个 bot 正在写」');
         expect(prompt).toContain('每个房间一条独立会话');
+        // 2026-12-08 的真事：内容合入了一分支就被当死料删掉，而 run 正要在这目录干活
+        expect(prompt).toContain('不等于');
+        expect(prompt).toContain('不删');
     });
 
     it('关掉的档位产出空串（不是缺省文案 —— 否则「关」等于没关）', () => {

@@ -90,7 +90,7 @@ function previewOf(value: unknown): string {
  * 把 system 文本按**小节**切开，每节一个指纹。
  *
  * 为什么按行切而不是按字符：system 是「产品约定 + persona + 上下文变量树 + 工具提示」
- * 拼起来的，每节几乎都以 `#` 或 `**` 开头。按行切能定位到「是 worktrees 那节变了」
+ * 拼起来的，每节几乎都以 `#` 或 `**` 开头。按行切能定位到「是 units 那节变了」
  * 而不是干巴巴一句「system 变了」。
  */
 function chunksOfSystem(system: string): { label: string; bytes: number; hash: string }[] {

@@ -734,6 +734,46 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
     });
 });
 
+describe('工作流房间只有单 bot（u219）', () => {
+    it('起 run：成员只有 owner 一个，不把任务 bot 之外的东西加进来', async () => {
+        const h = makeFlow();
+        await h.flow.start({
+            ...START,
+            // 默认 `use: owner`：三个阶段指向同一个 bot，成员不该摊成三行
+            stages: [
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { instruction: '做' } } },
+                { id: 'review', name: '评审', executor: { type: 'human' } },
+                { id: 'verify', name: '验证', executor: { type: 'bot', data: { instruction: '验' } } },
+            ] as never,
+        });
+        // start() 走 saveRoom 一次性存成员（不经 setRoomMembers），所以读库里那个房间
+        const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
+        expect(room.members).toHaveLength(1);
+    });
+
+    it('显式 use: new 的多个阶段也不占席位（只建 bot，不进成员表）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start({
+            ...START,
+            stages: [
+                { id: 'dev', name: '实现', executor: { type: 'bot', data: { use: 'new', instruction: '做' } } },
+                { id: 'pr', name: 'PR', executor: { type: 'bot', data: { use: 'new', instruction: '开 PR' } } },
+            ] as never,
+        });
+        const run = h.store.flowRunOf(runId)!;
+        // 两个专建 bot 都真的建出来了（阶段执行要用）
+        expect(run.bots['dev']).toBeTruthy();
+        expect(run.bots['pr']).toBeTruthy();
+        expect(run.bots['dev']).not.toBe(run.bots['pr']);
+        // 但它们都不占席位
+        const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
+        expect(room.members).toHaveLength(1);
+        const memberIds = room.members.map((m) => m.botId);
+        expect(memberIds).not.toContain(run.bots['dev']);
+        expect(memberIds).not.toContain(run.bots['pr']);
+    });
+});
+
 describe('推送 spec 后 bots / 房间成员跟着换（u184）', () => {
     it('阶段 id 变了：新 bot 建出来、旧 bot 软删、成员整体换掉', async () => {
         const h = makeFlow();
@@ -778,11 +818,18 @@ describe('推送 spec 后 bots / 房间成员跟着换（u184）', () => {
         expect(alive.has(oldPr!)).toBe(false);
         expect(alive.has(oldMerge!)).toBe(false);
 
-        // 房间成员整体设成「任务 bot + 新阶段 bot（按阶段顺序）」
+        /*
+         * 房间成员只有 owner 一个（2026-12-08 用户裁：保持默认为单一 bot 形式）。
+         *
+         * 旧断言是「成员 = 任务 bot + 新阶段 bot（按阶段顺序）」—— 那是「一个节点一个 bot」
+         * 的口径。现在阶段 bot 即使存在（`use: new`）也**不占席位**：成员表决定的是
+         * 「@ 列表与投递对象」，而阶段执行用得到的 bot 已经在 `run.bots` 里存着。
+         */
         const last = h.members.at(-1)!;
         expect(last.roomId).toBe(after.roomId);
-        expect(last.botIds.indexOf(after.bots['dev']!)).toBeLessThan(last.botIds.indexOf(after.bots['pr-merge']!));
-        expect(last.botIds).toContain(after.bots['pr-merge']!);
+        expect(last.botIds).toHaveLength(1);
+        expect(last.botIds).not.toContain(after.bots['dev']!);
+        expect(last.botIds).not.toContain(after.bots['pr-merge']!);
         expect(last.botIds).not.toContain(oldPr);
         expect(last.botIds).not.toContain(oldMerge);
     });

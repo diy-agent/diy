@@ -90,11 +90,11 @@ describe('digestRequest：记结构不记全文', () => {
         );
     });
 
-    it('system 按小节切开（才能说清「是 worktrees 那节变了」）', () => {
-        const system = ['# 指令', '你是助手', '# worktrees', '46-dynamic-workflow', '# units', 'u136'].join('\n');
+    it('system 按小节切开（才能说清「是 units 那节变了」）', () => {
+        const system = ['# 指令', '你是助手', '# dirs', '~/git/diy/diy', '# units', 'u136'].join('\n');
         const record = digestRequest({ system, messages });
         const chunks = record.segments.find((s) => s.kind === 'system')!.systemChunks!;
-        expect(chunks.map((c) => c.label)).toEqual(['指令', 'worktrees', 'units']);
+        expect(chunks.map((c) => c.label)).toEqual(['指令', 'dirs', 'units']);
     });
 
     it('工具按大小排序（最大的排前面，人才知道该瘦哪个）', () => {
