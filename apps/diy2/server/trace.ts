@@ -40,6 +40,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
 import { redactingSpanExporter } from './redact';
+import { sendTraceBatch, spoolingSpanExporter } from './spool';
 
 /** 生产环境缺省采样率（10% 够看分布；出错那条另有 AlwaysRecord 兜底） */
 const PROD_SAMPLE_RATE = 0.1;
@@ -67,6 +68,11 @@ export interface Tracing {
     readonly otlp: string | undefined;
     /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
     readonly authSource: OtlpAuthSource;
+    /**
+     * 离线补发目录（只有开了外部出口才有）：发不出去的批次留在这里，恢复后可补发。
+     * `undefined` = 没有外部出口 ⇒ 没有可补发的东西。
+     */
+    readonly spoolDir: string | undefined;
     /** 退出前 flush（BatchSpanProcessor 有缓冲） */
     shutdown(): Promise<void>;
 }
@@ -77,6 +83,7 @@ const DISABLED: Tracing = {
     dir: undefined,
     otlp: undefined,
     authSource: 'none',
+    spoolDir: undefined,
     shutdown: () => Promise.resolve(),
 };
 
@@ -174,11 +181,19 @@ export function installTracing(opts: TracingOptions): Tracing {
         // 外部出口（可选）：本地文件照写，两条互不影响。
         // **出本机之前必须削绝对路径**（见 ./redact）：这一条是唯一的漏斗 —— 埋点那边
         // 不用记得每处都削，文件出口也不受影响（它仍留着全路径，排障用）。
+        // 装配顺序**不能反**：`redact(spool(otlp))` —— redact 在外。
+        // 因为 spool 序列化的是「它下游实际收到的那一份」：redact 在内时它拿到的是原始 span，
+        // 盘上就会留一份未脱敏的正文，而「补发」绕过脱敏（实测踩到，见 server/spool.ts 文件头）。
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
                 exporter: redactingSpanExporter(
-                    new OTLPTraceExporter({ url: otlpUrl, headers: auth.headers }),
+                    spoolingSpanExporter({
+                        dir: join(opts.home, 'log', 'trace', 'spool'),
+                        // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
+                        // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
+                        send: (body) => sendTraceBatch(otlpUrl, auth.headers, body),
+                    }),
                 ),
             }),
         );
@@ -196,6 +211,19 @@ export function installTracing(opts: TracingOptions): Tracing {
         dir: plan.file ? join(opts.home, 'log', 'trace') : undefined,
         otlp: otlpUrl,
         authSource: auth.source,
-        shutdown: () => provider.shutdown(),
+        // 只有开了外部出口才有可补发的东西（本地文件出口是同步写，没有「发不出去」这回事）
+        spoolDir: otlpUrl === undefined ? undefined : join(opts.home, 'log', 'trace', 'spool'),
+        /**
+         * **永不抛**（实测踩到）：出口连不上时 `BatchSpanProcessor` 的 export 回调报失败 ⇒
+         * `provider.shutdown()` 会把这个 rejection **抛出来**。而 shutdown 在退出路径上 ——
+         * 后端不在就退不掉进程，这条比丢 span 严重得多（观测是旁路，永不许挡主流程）。
+         */
+        shutdown: async () => {
+            try {
+                await provider.shutdown();
+            } catch (error) {
+                process.stderr.write(`[diy2] 调用链 shutdown 未完全成功（不影响退出）：${String(error)}\n`);
+            }
+        },
     };
 }

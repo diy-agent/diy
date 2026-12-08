@@ -129,6 +129,20 @@ cd apps/diy2 && npx vitest run tests/redact.test.ts
 rg '"gen_ai.input.messages"' ~/.diy2/log/trace/$(date +%F).jsonl | head -1
 ```
 
+## 5.5 离线不丢（与脱敏的交界）
+
+开了外部出口时，**发不出去的批次不会丢**（`apps/diy2/server/spool.ts`）：
+
+- 每次 export 先把**真实的 OTLP 请求体**写到 `<home>/log/trace/spool/`，下游报成功就删、报失败就留；
+- 实例启动时自动补一次；也可以手动 `diy2 traces replay`（不必重启）；
+- `diy2 traces status` 看「推不推 / 推到哪 / 盘上还欠多少批」。
+
+**装配顺序是隐私边界**：`redact(spool(send))` —— redact 在外。反过来（spool 在外）spool 拿到的
+是**原始** span，盘上就会留一份未脱敏的正文，而「补发」绕过脱敏（实测踩到，
+`apps/diy2/tests/spool.test.ts` 的 S5 钉住）。判据一句话：**spool 序列化的是它下游实际收到的那一份**。
+
+已知取舍：OTLP 没有去重语义，同一批重发会在后端看到重复 span —— 这是「宁可重、不可丢」。
+
 ## 6. 已知不做（写清边界，免得被当成漏了）
 
 - **日志不上行时的采集端**：dev 的 Jaeger v2 只收 traces（`POST /v1/logs` 返回 404），

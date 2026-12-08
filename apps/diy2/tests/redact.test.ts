@@ -115,8 +115,10 @@ describe('trace 出口：绝对路径不出本机', () => {
 
         // R5：本地文件出口不脱敏（它就在本机，全路径更好排障）
         const dir = join(home, 'log', 'trace');
-        const lines = readdirSync(dir)
-            .map((name) => readFileSync(join(dir, name), 'utf8'))
+        // 只读文件：同目录下现在还有 `spool/`（离线补发目录，见 server/spool.ts）
+        const lines = readdirSync(dir, { withFileTypes: true })
+            .filter((entry) => entry.isFile())
+            .map((entry) => readFileSync(join(dir, entry.name), 'utf8'))
             .join('\n');
         expect(lines).toContain(ABS_FILE);
     });

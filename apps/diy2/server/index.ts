@@ -20,6 +20,8 @@ import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
 import { installTracing } from './trace';
+import { replaySpool, sendTraceBatch } from './spool';
+import { resolveOtlpAuth } from './otlp';
 import { declareRuntimeEnv } from './runtime-env';
 import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { announce, retract } from './registry';
@@ -86,6 +88,22 @@ if (tracing.enabled) {
         auth: tracing.authSource,
         // 正文捕获：开着才有 `gen_ai.input/output.messages`
         content: content.enabled ? `on (≤${String(content.maxChars)} 字/条)` : 'off',
+    });
+}
+// 离线补发（u4）：上次没发出去、留在 spool 里的批次，endpoint 恢复后**启动即补**。
+// 放在这里而不是定时器：diy2 是单机应用，「重连」实际上就是「重启/换网后重开」，
+// 启动这一刻最接近「网络刚恢复」。失败不阻塞启动（它就是旁路）。
+if (tracing.spoolDir !== undefined) {
+    const spoolAuth = resolveOtlpAuth({ home: config.home, env: process.env, signal: 'traces' });
+    void replaySpool(
+        tracing.spoolDir,
+        (body) => sendTraceBatch(tracing.otlp as string, spoolAuth.headers, body),
+        (message, detail) => boot.info(message, { ...detail, spool: tracing.spoolDir }),
+    ).then((result) => {
+        // 一句话说清「补了多少、还剩多少」—— 剩下的会在下次启动或 `diy2 traces replay` 时再试
+        if (result.sent > 0 || result.kept > 0) {
+            boot.info('离线 span 补发', { sent: result.sent, kept: result.kept, bytes: result.bytes });
+        }
     });
 }
 // 应用日志同样只多不少：给了 endpoint 就把日志也推出去（本地 jsonl 照写，见 ./otlp）。

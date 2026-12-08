@@ -153,8 +153,16 @@ export function installAppLog(opts: {
         open: (source: string) => child(`diy2:${source}`, provider),
         otlp: otlpUrl,
         authSource: auth.source,
-        flush: () => provider.forceFlush(),
-        shutdown: () => provider.shutdown(),
+        flush: () => provider.forceFlush().catch(() => undefined),
+        // 与 ./trace 同一条纪律：出口连不上时 SDK 会把失败 reject 出来，而这是退出路径 ——
+        // 观测是旁路，永不许因为「后端不在」就退不掉进程（实测踩到）。
+        shutdown: async () => {
+            try {
+                await provider.shutdown();
+            } catch (error) {
+                process.stderr.write(`[diy2] 应用日志 shutdown 未完全成功（不影响退出）：${String(error)}\n`);
+            }
+        },
     };
 }
 
