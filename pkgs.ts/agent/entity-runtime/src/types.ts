@@ -16,6 +16,7 @@ export type {
     BotProfileDefaults,
     Delivery,
     DeliveryState,
+    EventOrigin,
     Room,
     RoomStatus,
     RoomMember,

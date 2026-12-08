@@ -11,12 +11,16 @@
 #
 # 内容（**只有 model.yaml 是必需的**，2026-11-23 实测：空数据根只放它就能起服务）：
 #   model.yaml（provider + key，缺了模型全部不可用）
+#   providers.custom.yaml（自定义 provider 的模型规格：**没有它，自定义 provider 一个模型都没有**）
 #   data/models.dev.json（目录快照：**标准 provider 的模型规格全在这里**。2026-11-24 删掉
 #   「catalog 上跳读本仓 diy-app 快照」那一档之后，缺了它 = 配了账号也发不出去）
-#   personas.yaml / providers.custom.yaml（可选：缺 personas 走内置人物；customProviders 为空时
-#   providers.custom.yaml 根本没人读）
+#   personas.yaml（可选：缺 personas 走内置人物）
 #   input-limit / auto-compact / cache-hint / context / tools-surface —— 都有默认值且是
 #   **运行时写入式**，不种子（`~/.diy` 里本来也没有 input-limit.yaml）
+#
+# 另有一条**生成**（不是拷贝）：`DIY_TEST_LLM_*` 三件套给了就写一份 `diy-test` 自定义 provider
+# 进 `model.yaml` + `providers.custom.yaml`（见下方 `seed_test_llm`）。用来让 lab 实例能直接
+# 发真请求（验「模型真正收到的请求」这类事），而不必拿生产账号、也不必手改 yaml。
 #
 # 语义：
 #   · 无参数 → 扫 `run/<app>/<label>` 里**已存在的数据根**（有 diy2.db / electron_user_data /
@@ -151,3 +155,49 @@ if ((copied == 0)); then
 else
   echo "⚠️  真配置（含 API key）已填充到 run/ —— gitignore 内，勿提交、勿外传；已跑的实例要重启才生效"
 fi
+
+###############################################################################
+# 测试用真模型（`DIY_TEST_LLM_*`）→ 写一份 `diy-test` 自定义 provider
+#
+# 为什么要它：lab 实例验「模型真正收到的请求」时需要能真发出去，但两个现实障碍：
+#   · 生产账号不该拿来跑 lab（写了自己的账、也怕配额）；
+#   · 手写 model.yaml + providers.custom.yaml 才能建自定义 provider，而 providers.custom.yaml
+#     不齐时**自定义 provider 一个模型都没有**（不是配置错，是目录空）——人很容易漏一半。
+#
+# 所以这里接 `pkgs.ts/test/llm` 那套入口（同一组变量名，同一套语义）：
+#   DIY_TEST_LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
+#   DIY_TEST_LLM_KEY=$OPENCODE_API_KEY     ← 允许 `$VAR` 形式（与 test/llm 一致）
+#   DIY_TEST_LLM_MODEL=deepseek-v4.1-flash
+# 三者缺一 ⇒ 整段跳过（不影响原 seed 行为）。
+#
+# 落点：
+#   providers.custom.yaml  写 provider 规格（api 地址 + 模型名 + 上下文窗口），这是目录里
+#                          「有哪些模型」的唯一来源
+#   model.yaml             写账号（名字 `diy-test` + 解析好的 key）
+#   两个文件都是**空/无本块时新建，已有同名键时整块替换**（重跑幂等）；不碰其它 provider。
+seed_test_llm() {
+  local home="$1"
+  local base="${DIY_TEST_LLM_BASE_URL:-}"
+  local raw_key="${DIY_TEST_LLM_KEY:-}"
+  local model="${DIY_TEST_LLM_MODEL:-}"
+  if [[ -z "$base" || -z "$raw_key" || -z "$model" ]]; then
+    return 0
+  fi
+  # `$VAR` 形式：与 pkgs.ts/test/llm/src/env.ts 同一规则（那里在装配时才展开）
+  local key="$raw_key"
+  if [[ "$raw_key" == \$* ]]; then
+    local var_name="${raw_key#\$}"
+    key="${!var_name:-}"
+    if [[ -z "$key" ]]; then
+      echo "warn: DIY_TEST_LLM_KEY 指向 \$${var_name}，但它没值 → 跳过测试模型" >&2
+      return 0
+    fi
+  fi
+
+  mkdir -p "$home"
+  node "$ROOT_DIR/scripts/seed-test-llm.mjs" --home "$home" --base-url "$base" --api-key "$key" --model "$model"
+}
+
+for home in "${HOMES[@]}"; do
+  seed_test_llm "$home"
+done

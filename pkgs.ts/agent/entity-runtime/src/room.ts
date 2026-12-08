@@ -35,6 +35,7 @@ import {
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
+import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
@@ -604,6 +605,11 @@ export class RoomActor {
          * 工作流要显式给：给 bot 的指令是 `room`（它自己读得到），系统状态是 `ui`（只给人看）。
          */
         scope?: EventScope;
+        /**
+         * 这条内容其实是一件**机器事件**（账本变更 / 日志 / 压缩完成…）：
+         * 进了模型的上下文也不会混进 `chat`，而是落在 `notify:` 段（见 user-envelope.ts）。
+         */
+        notify?: NotifyItem;
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
@@ -674,6 +680,10 @@ export class RoomActor {
             turnId: turn.turnId,
             // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
             ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
+            // 机器事件：回放 / ingest 时同样只产 notify 段，不变成一条“人话”（a4）
+            ...(input.notify === undefined ? {} : { notify: input.notify }),
+            // 跨房间来源：落在条目上，非收件人 ingest / 重启重投也读得到（a3）
+            ...(input.origin === undefined ? {} : { origin: input.origin }),
         });
 
         // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
@@ -718,6 +728,10 @@ export class RoomActor {
                         await this.sessionOf(bot).post({
                             messageId: saved.id,
                             text,
+                            /*
+                             * 发言人 / 机器事件 / 来源房间**不再在这里重传**：`entry` 带着它们，
+                             * `post` 以条目为准。多传一份就是又一个会与条目漂移的真相。
+                             */
                             kind: input.kind ?? 'human',
                             // 这个成员自己的轮（见上面 turnOfRecipient 的说明）
                             turn: turnOfRecipient.get(bot.id) ?? turn,
@@ -757,13 +771,19 @@ export class RoomActor {
      * 为什么不做去重 / 合并：事件本身是被工具显式写下的，一次写一件事；
      * 真要压缩噪音，应该在**产生端**收敛（比如不把细碎抖动写成事件），这里只忠实转发。
      */
-    async sayEvent(input: { text: string; author?: Author }): Promise<void> {
+    async sayEvent(input: { text: string; author?: Author; kind?: string }): Promise<void> {
         await this.say({
             text: input.text,
             author: input.author ?? { id: 'system', name: '系统', color: '#a1a1aa', role: 'system' },
             kind: 'system',
             scope: 'room',
             quiet: true,
+            /*
+             * 交给模型的形态是 **notify**（a4）：它是环境变化，不是谁在跟它说话。
+             * 以前它作为一条 user 人话进上下文，模型分不清「账本新增了一条需求」和
+             * 「用户叫我加一条需求」—— 后者是要开工的活，前者只是背景。
+             */
+            notify: { kind: input.kind ?? 'event', text: input.text },
         });
     }
 
@@ -894,6 +914,8 @@ export class RoomActor {
             await this.sessionOf(bot).post({
                 messageId: delivery.messageId,
                 text,
+                // 发言人 / 来源 / 事件类型全部从公共条目上取（投递行只存正文）：
+                // 重启后重投也一样带得出「谁说的、从哪个房间来」（a3）
                 // db 列名还是 `mode`，值已从 next-step/next-turn 改成 human/system
                 kind: delivery.mode ?? 'human',
                 // 不写 alreadyInContext：由 session 按序号自己判断（回放带了就带上它，
@@ -1174,7 +1196,13 @@ export class RoomActor {
             });
             // 投递失败必须出声（同 notifyJobDone 的教训：裸 void 会把失败吞成零日志）
             void this.sessionOf(bot)
-                .post({ messageId: notice.id, turn, kind: 'system', text: instruction })
+                .post({
+                    messageId: notice.id,
+                    turn,
+                    kind: 'system',
+                    text: instruction,
+                    notify: compactNotifyOf(instruction),
+                })
                 .catch((e: unknown) => {
                     console.warn(`[compact] 自查指令投递失败 requestId=${requestId} turn=${turn.turnId}:`, e);
                 });
@@ -1191,7 +1219,13 @@ export class RoomActor {
             compact: { kind: 'request', requestId, keepTurns },
         });
         void this.sessionOf(bot)
-            .post({ messageId: notice.id, turn, kind: 'system', text: instruction })
+            .post({
+                messageId: notice.id,
+                turn,
+                kind: 'system',
+                text: instruction,
+                notify: compactNotifyOf(instruction),
+            })
             .catch((e: unknown) => {
                 console.warn(`[compact] 指令投递失败 requestId=${requestId} turn=${turn.turnId}:`, e);
             });
@@ -1477,6 +1511,8 @@ export class RoomActor {
                            */
                           void this.sayEvent({
                               text: `记录 ${input.kind}：${input.text}`,
+                              // 事件类型给模型看（notify.kind）：journal 是「记了一笔」，不是有人说话
+                              kind: 'journal',
                               author: { id: 'system:journal', name: '日志', color: '#a1a1aa', role: 'system' },
                           }).catch((error: unknown) => {
                               // 事件消息是旁路：发不出去不能影响 journal 本身已经落库这件事
@@ -1509,6 +1545,9 @@ export class RoomActor {
                                             event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
                                         void this.sayEvent({
                                             text: `账本${verb}：${event.summary}`,
+                                            // 给模型的事件类型（notify.kind）：它据此区分
+                                            // 「账本变了」与「有人在跟我说话」
+                                            kind: 'units',
                                             author: {
                                                 id: 'system:units',
                                                 name: '账本',
@@ -2064,9 +2103,12 @@ export class RoomActor {
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
 
+        // 被 @ 的人读到的应该是「**<那个人>说的那句话**」，不是「一条系统通知说某人说了话」：
+        // 信封的 chat[].from 写那个 bot，正文只留它真说的内容（a3）。
         void this.sessionOf(target).post({
             messageId: notice.id,
-            text: `[${name} 的结论] ${result.text}`,
+            text: result.text,
+            author: { id: bot.id, name, color: bot.color, role: 'bot' },
             kind: 'system',
             turn: { turn: result.turn, turnId: result.turnId },
         });
@@ -2112,6 +2154,15 @@ export class RoomActor {
                 turn,
                 kind: 'system',
                 text: `[后台作业结束] ${event.text}`,
+                /*
+                 * **a4 的落点**：作业收口是机器事件，进 `notify:` 段（带 run / state / tail 等
+                 * 排障字段），**不进 chat**。
+                 *
+                 * 以前这里把 `event.text`（命令 + 输出尾部的长散文）作为一条 user 人话投进去，
+                 * 模型既分不清“这是谁在跟我说话”，也拿不到 `run`、退出码这些它下一步要用的参数
+                 * （只能从散文里正则捞）。
+                 */
+                notify: event.notify,
             })
             .catch((e: unknown) => {
                 console.warn(`[job] 结束通知投递失败 run=${event.run.id} turn=${turn.turnId}:`, e);
@@ -2165,6 +2216,18 @@ function selfcheckInstruction(keepTurns: number, dropped: number): string {
         '',
         '**不要调用 compress 工具**（压缩已经完成）。这一轮只做「恢复状态」这一件事：查完、记一笔、回一句就收尾。',
     ].join('\n');
+}
+
+/**
+ * 压缩指令 → 模型看到的 `notify` 项（`kind: compact`）。
+ *
+ * 为什不是 chat（a4）：这条指令**不是谁在说话**，是平台要求它做一件维护动作；
+ * 与 diy-app / diy-app 旧版同一口径（`notify.kind=compact`，带 source + summary）。
+ * `summary` 字段放的是“要它做的事”，与 diy-app 的“已生成的结论”不同 —— 但两种都是
+ * “给模型的压缩上下文”，共用一个字段比另开一个只在本仓出现的键好。
+ */
+function compactNotifyOf(instruction: string): { kind: string; summary: string } {
+    return { kind: 'compact', summary: instruction };
 }
 
 function compactInstruction(keepTurns: number): string {

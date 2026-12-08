@@ -11,10 +11,12 @@
 import type { ModelMessage } from 'ai';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
+import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import type { WorkflowEventMeta } from '@diy-agent/protocol';
 
-import type { Author } from './types';
+import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
+import type { Author, EventOrigin } from './types';
 
 interface EntryBase {
     /** 单调递增，房间内唯一 */
@@ -48,6 +50,20 @@ export type RoomEntry =
            * 而它读不到发送者的 blobs —— 所以 ref 必须跟着条目走，不能只活在发送者的 session 里。
            */
           attachments?: readonly AttachmentRef[];
+          /**
+           * 这条“发言”其实是一件**机器事件**（账本变更 / 写日志 / 压缩完成…）。
+           *
+           * 给了它就**不进 chat 段**，而是落进 `notify:`（与 diy-app 同一口径：
+           * 机器事件不能伪装成人话，否则模型会把“账本新增了一条需求”当成谁在跟它说话）。
+           */
+          notify?: NotifyItem;
+          /**
+           * 这句是从**别的房间**转过来的（`post_room`）。
+           *
+           * 必须落在条目上（而不是只在投递参数里）：非收件人的 `ingest`、崩溃后的重投
+           * 都只能看到条目 —— 只放投递参数，那些路径上 `chat[].room` 就丢了。
+           */
+          origin?: EventOrigin;
       })
     | (EntryBase & { kind: 'conclusion'; botId: string; name: string; color?: string; text: string })
     | (EntryBase & { kind: 'notice'; text: string });
@@ -59,6 +75,8 @@ export type RoomEntryInput =
           text: string;
           messageId?: string;
           attachments?: readonly AttachmentRef[];
+          notify?: NotifyItem;
+          origin?: EventOrigin;
           turn?: number;
           turnId?: string;
       }
@@ -95,23 +113,46 @@ export class RoomLog {
 }
 
 /**
- * 公共条目 → 某个 bot 视角的一条消息。
+ * 公共条目 → 这份 user 消息的**信封结构**（`null` = 不产消息：自己的结论 / 纯通知）。
  *
- *   · 自己的结论返回 null：它已经作为 assistant 产出在自己的 session 里，再塞一次就重复了；
- *   · 别人的结论按 user 角色 + 发言人标签：模型不能以为自己说过；
- *   · 通知不进 session（它是 UI 事件，进上下文只是噪音）。
+ * 这是「条目长什么样 → 模型看到什么」的**唯一出口**：
+ *   · `toMessage`（ingest / 回放）与 `session.post`（直投 / 重投）都经它；
+ *   · 给出的是**结构化形态**而不是成品文本 —— 附件说明要并进 chat 正文时
+ *     （`session-images.renderParts`）还能重新渲染成合法 YAML。
+ *     上一版的缺陷就是这个：直接给文本，于是附件说明只能接在 YAML 后面。
+ *
+ * 发言人 / 来源房间都从条目上取（`author` / `origin`），不从投递参数取：
+ * 一条消息可能走「直投」「非收件人 ingest」「重启重投」三条路，只有条目是三者共用的事实。
  */
-export function toMessage(entry: RoomEntry, selfId: string): ModelMessage | null {
+export function envelopePartsOf(entry: RoomEntry, selfId: string): EnvelopeParts | null {
     switch (entry.kind) {
         case 'say':
-            return {
-                role: 'user',
-                content: entry.author.role === 'human' ? entry.text : `[${entry.author.name}] ${entry.text}`,
-            };
+            return envelopeOf({
+                text: entry.text,
+                author: entry.author,
+                notify: entry.notify,
+                origin: entry.origin,
+            });
         case 'conclusion':
+            // 自己的结论已经在 assistant 产出里，再塞一次就重复了
             if (entry.botId === selfId) return null;
-            return { role: 'user', content: `[${entry.name} 的结论] ${entry.text}` };
+            // 结论是那个 bot 说的话，不是“系统通知”：from 写它，正文只留它说的内容
+            return envelopeOf({
+                text: entry.text,
+                author: { id: entry.botId, name: entry.name, color: entry.color ?? '', role: 'bot' },
+            });
         case 'notice':
+            // 通知不进 session（它是 UI 事件，进上下文只是噪音）
             return null;
     }
+}
+
+/**
+ * 公共条目 → 某个 bot 视角的一条消息。
+ *
+ * 内容全由 `envelopePartsOf` 决定（本函数只负责渲染），于是 ingest 与直投不会分叉。
+ */
+export function toMessage(entry: RoomEntry, selfId: string): ModelMessage | null {
+    const parts = envelopePartsOf(entry, selfId);
+    return parts === null ? null : { role: 'user', content: renderParts(parts) };
 }

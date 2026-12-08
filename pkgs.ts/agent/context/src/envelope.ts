@@ -98,6 +98,10 @@ export const ChatItemSchema = z
     .object({
         from: z.string().describe('发言者：human:<名> / agent:<名>（沿用成员 id 词表）'),
         text: z.string().describe('原话（原样，未加工；多行也照原样）'),
+        room: z
+            .string()
+            .optional()
+            .describe('这条是从**别的房间**转过来的：来源房间名（缺省 = 本房间）—— 据此才分得清这句话属于哪边'),
     })
     .describe('一条可见发言');
 

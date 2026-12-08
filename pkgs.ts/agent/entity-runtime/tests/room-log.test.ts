@@ -20,13 +20,20 @@ describe('RoomLog', () => {
         expect(log.all()).toHaveLength(3);
     });
 
-    it('人话按 user 角色进来，别人的结论带发言人标签', () => {
+    it('人话按 user 角色进来，别人的结论带 from（chat 信封）', () => {
         const log = new RoomLog();
         const say = log.append({ kind: 'say', author: HUMAN, text: '麻烦修改 bug' });
         const other = log.append({ kind: 'conclusion', botId: 'bot:b', name: 'cops', text: '缺锁' });
 
-        expect(toMessage(say, 'bot:a')).toEqual({ role: 'user', content: '麻烦修改 bug' });
-        expect(toMessage(other, 'bot:a')).toEqual({ role: 'user', content: '[cops 的结论] 缺锁' });
+        // 每条 user 消息都是合法 YAML，发言人写在 chat[].from（不是正文前缀）
+        expect(toMessage(say, 'bot:a')).toEqual({
+            role: 'user',
+            content: 'chat:\n  - from: "human:我"\n    text: "麻烦修改 bug"',
+        });
+        expect(toMessage(other, 'bot:a')).toEqual({
+            role: 'user',
+            content: 'chat:\n  - from: agent:cops\n    text: "缺锁"',
+        });
     });
 
     it('自己的结论不进自己的上下文（已在 assistant 产出里），通知不进上下文', () => {
@@ -38,9 +45,12 @@ describe('RoomLog', () => {
         expect(toMessage(notice, 'bot:a')).toBeNull();
     });
 
-    it('bot 的发言带方括号标签，便于模型区分谁说的', () => {
+    it('bot 的发言带 agent:<名>，模型分得出是谁说的', () => {
         const log = new RoomLog();
         const say = log.append({ kind: 'say', author: BOT_A, text: '我看过了' });
-        expect(toMessage(say, 'bot:b')).toEqual({ role: 'user', content: '[diy] 我看过了' });
+        expect(toMessage(say, 'bot:b')).toEqual({
+            role: 'user',
+            content: 'chat:\n  - from: agent:diy\n    text: "我看过了"',
+        });
     });
 });

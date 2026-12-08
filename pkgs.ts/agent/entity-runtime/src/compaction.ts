@@ -15,6 +15,7 @@
 import { generateText, tool, type ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
+import type { EnvelopeParts } from './user-envelope';
 import {
     estimateTokensOf,
     parseSummary,
@@ -44,6 +45,21 @@ export interface TranscriptEntry {
      * note   = 压缩留下的占位说明
      */
     origin: 'public' | 'self' | 'note';
+    /**
+     * 这条 user 消息的**信封三段**（chat / notify）：附件说明要追加进 chat 正文时靠它重建。
+     *
+     * 只在能重建的场合才带（房间投递那条路径）；`message.content` 就是它渲染出的字节。
+     * 为什么不直接改 `message.content` 字串：那样只能改出「YAML + 裸文本」，整份就不是合法
+     * YAML 了（a1 直接破 —— 看 `user-envelope.ts::renderParts`）。
+     */
+    envelope?: EnvelopeParts;
+    /**
+     * 压缩说明条（`origin: 'note'`）里的**摘要正文**（已去掉「更早的 N 条」那行标签）。
+     *
+     * 为什么要单独存一份：说明条现在也是信封（`notify:` 一段，a1 要求每条 user 消息
+     * 都是合法 YAML），正文不再能从 `message.content` 直接剥前缀拿到。
+     */
+    summary?: string;
     /**
      * 这条消息带的附件（只存 ref，**不存字节**）。
      *
