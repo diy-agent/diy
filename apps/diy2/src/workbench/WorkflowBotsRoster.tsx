@@ -13,7 +13,9 @@
 // 数据各归各的源（**不新算一份**）：
 //   · 席位名单 ← `flow.status` 的 `bots`（阶段 id → bot id）+ 阶段顺序（用户名就是阶段名）
 //   · 窗口占用 ← `chat.sessions` 的 `stats`（tokens 与压缩判据同一口径）
-//   · 花费 ← `usage.summary({groupBy:'bot'})`；`unpricedTurns > 0` 标 †（无价轮不算 0）
+//   · 花费 ← `usage.summary({groupBy:'bot', roomId})`；`unpricedTurns > 0` 标 †（无价轮不算 0）
+//     —— **必须带 roomId**：不带时是全实例按 bot 合，房间里的主 bot 会把它在所有房间的
+//     花费都算到这一格上（2026-12-08 用户报的「bot 的消费统计有问题」就是这个）
 //   · 作业 ← `jobs.list`，按 `origin.taskUri` 的 `#<botId>` 收窄（工作流 7 个 bot 混着数等于没数）
 //
 // 与 `ContextPanel`（底栏那枚圆环 chip 的弹层）的关系：那个留着给**单 bot / 任务房**用；
@@ -143,8 +145,7 @@ export function WorkflowBotsRoster({
         return [...others, ...stageSeats];
     }, [stages, bots, botRows, roomId]);
 
-    const sessionOf = (botId: string): SessionInfo | undefined =>
-        sessions.find((session) => session.botId === botId);
+    const sessionOf = (botId: string): SessionInfo | undefined => sessions.find((session) => session.botId === botId);
     const rowOf = (botId: string) => botRows.find((row) => row.botId === botId && row.roomId === roomId);
     const jobsOf = (botId: string): JobRunRow[] =>
         jobs.filter((job) => belongsToBot(job, botId) && job.origin?.taskUri?.split('#')[0] === roomId);
@@ -169,8 +170,15 @@ export function WorkflowBotsRoster({
                 .catch(() => undefined);
         };
         const pullCosts = (): void => {
+            /*
+             * **必须带 roomId**（2026-12-08 用户报「bot 的消费统计有问题」）。
+             *
+             * `groupBy:'bot'` 不带范围时是**全实例**按 bot 合，而房间里的主 bot（任务助手）
+             * 会被借到它名下每个工作流房跑 —— 名册上那个数字于是成了「它这辈子花过多少」。
+             * 实测 fl-01a25142 的 dev 席位显示 $14.5，而该 bot 那 358 轮里只有 4 轮发生在这间。
+             */
             void diy2.usage
-                .summary({ groupBy: 'bot' })
+                .summary({ groupBy: 'bot', roomId })
                 .then((summary) => {
                     if (!alive) return;
                     const map = new Map<string, { cost: number; unpriced: number }>();
@@ -201,8 +209,7 @@ export function WorkflowBotsRoster({
         const timer = setInterval(() => setTick(Date.now()), 250);
         return () => clearInterval(timer);
     }, [anyCooling]);
-    const cooldownLeftOf = (botId: string): number =>
-        Math.max(0, Math.ceil(((cooldowns[botId] ?? 0) - tick) / 1000));
+    const cooldownLeftOf = (botId: string): number => Math.max(0, Math.ceil(((cooldowns[botId] ?? 0) - tick) / 1000));
 
     const openSession = open === null ? undefined : sessionOf(open);
     const maxKeep = Math.max(1, openSession?.stats.turns ?? 1);
@@ -334,7 +341,12 @@ export function WorkflowBotsRoster({
                                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                                 >
                                     <BotAvatar
-                                        author={{ id: seat.botId, name: seat.name, color: row?.botColor ?? '#9ca3af', role: 'bot' }}
+                                        author={{
+                                            id: seat.botId,
+                                            name: seat.name,
+                                            color: row?.botColor ?? '#9ca3af',
+                                            role: 'bot',
+                                        }}
                                         roomId={roomId}
                                         size={18}
                                     />
@@ -343,7 +355,9 @@ export function WorkflowBotsRoster({
                                             <span className="truncate text-xs font-medium" title={seat.name}>
                                                 {seat.name}
                                             </span>
-                                            {isCurrent && <span className="size-1.5 shrink-0 rounded-full bg-sky-400" />}
+                                            {isCurrent && (
+                                                <span className="size-1.5 shrink-0 rounded-full bg-sky-400" />
+                                            )}
                                             <span className="truncate text-xs text-muted-foreground">
                                                 {row === undefined ? '' : (STATE_TEXT[row.state] ?? row.state)}
                                             </span>
@@ -406,7 +420,12 @@ export function WorkflowBotsRoster({
                                         </span>
                                     </div>
                                     <div className="flex items-baseline gap-1">
-                                        <span className="w-8 shrink-0 text-muted-foreground">花费</span>
+                                        <span
+                                            className="w-8 shrink-0 text-muted-foreground"
+                                            title="**本 run** 的花费（按这个房间收窄，不是这个 bot 在所有房间的总计）"
+                                        >
+                                            花费
+                                        </span>
                                         <span className="min-w-0 tabular-nums text-muted-foreground">
                                             {cost === undefined ? '—' : moneyText(cost.cost)}
                                             {cost !== undefined && cost.unpriced > 0 && (
@@ -488,7 +507,10 @@ export function WorkflowBotsRoster({
             </div>
 
             <div className="flex items-center gap-2 border-t border-border px-2.5 py-1.5 text-xs text-muted-foreground">
-                <span className="tabular-nums" title="所有席位的花费合计（无价轮不计入金额，只标 †）">
+                <span
+                    className="tabular-nums"
+                    title="本 run 所有席位的花费合计（按这个房间收窄；无价轮不计入金额，只标 †）"
+                >
                     合计 {anyPriced ? moneyText(totalCost) : '—'}
                     {totalUnpriced > 0 && <span className="text-amber-500">†</span>}
                 </span>
@@ -508,9 +530,7 @@ export function WorkflowBotsRoster({
                 )}
             </div>
 
-            {note !== null && (
-                <p className="border-t border-border px-2.5 py-1.5 text-xs text-destructive">{note}</p>
-            )}
+            {note !== null && <p className="border-t border-border px-2.5 py-1.5 text-xs text-destructive">{note}</p>}
 
             {picking !== null && (
                 <Modal title={`${pickingSeat?.name ?? ''} 的模型`} onClose={() => setPicking(null)}>

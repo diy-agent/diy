@@ -467,6 +467,8 @@ export class RpcChatClient implements ChatClient {
             from?: number;
             to?: number;
             groupBy?: 'day' | 'model' | 'room' | 'bot';
+            /** 只看这一个房间：`groupBy:'bot'` 是全实例按 bot 合，要答「**这次 run** 花了多少」必须收窄 */
+            roomId?: string;
         }): Promise<UsageSummaryPayload> => this.call('usage.summary', input),
     };
 
@@ -554,8 +556,7 @@ export class RpcChatClient implements ChatClient {
         specSave: (input: { specId: string; name: string; stages: unknown[] }): Promise<unknown> =>
             this.call('flow.specSave', input),
         specDrop: (specId: string): Promise<unknown> => this.call('flow.specDrop', { specId }),
-        specPush: (runId: string, specId: string): Promise<unknown> =>
-            this.call('flow.specPush', { runId, specId }),
+        specPush: (runId: string, specId: string): Promise<unknown> => this.call('flow.specPush', { runId, specId }),
     };
 
     readonly workflow = {

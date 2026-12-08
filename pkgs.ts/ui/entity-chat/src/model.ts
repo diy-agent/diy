@@ -142,6 +142,31 @@ export function workflowStatusLabel(room: Room): string | undefined {
 }
 
 /**
+ * 一个 room 在导航行上**能说的事**的完整清单（2026-12-08 用户第 2 条要求列出 room 级别状态）。
+ *
+ * 用户在问「工作流的状态是不是大多都是投影、和任务同构」。核对结论：**是**，而且能说的
+ * 一共就下面这些格子 —— 任务的每一格工作流都有，因为它们走的是**同一批 hook**（不是各算一份）：
+ *
+ * | 格子 | 任务 / 项目的来源 | 工作流那一格的来源 | 画在哪 |
+ * |---|---|---|---|
+ * | 在跑 | `useRunningOf(room.id)`（全实例活动流） | 同左 —— 房间里有席位在跑 | 状态图标上的绿点呼吸 |
+ * | 排队 | `useQueuedOf(room.id)` | 同左 | 灰沙漏（**不用转圈**：与在跑同形） |
+ * | 等你回答 | `usePendingAskOf(room.id)` | 同左 | 天蓝 `?` |
+ * | 未读 | `useUnreadOf(room.id)` | 同左 | 蓝点 / 图标角标 |
+ * | 上一轮出错 | `useBrokenOf(room.id)`（按席位算） | 同左 —— 工作流房 5 个席位，任一上轮出错即红 | 图标 rose |
+ * | 有草稿 | `useHasDraft(room.id)` | 同左 | ✎ |
+ * | 跑长跑 | —（任务没有「流程状态」这一格） | `data.status` / `data.reason` | 图标 amber（等你处理类）|
+ *
+ * 工作流**多出来**的只有最后一格：它有「这次跑到哪、卡在等谁」这种**流程态**，任务没有。
+ * 反过来任务多一格 open / closed（形状，不改色）—— 工作流没有「关闭」这个动作，
+ * 它的收工由 `isFinishedRun` 表达（收工的 run 直接离开导航，见 `workflowRunsOf`）。
+ *
+ * 至于「等人回复 / 审批」：它就是**等你回答**那一格（`?` 天蓝）—— 工作流的人阶段会发
+ * `ask`，于是自动落到同一个 hook 上，没有第二套「审批中」。这一条是用户第 2 条的答案：
+ * 不需要新增状态，需要的是**别在别处另造一个**。
+ *
+ * ----
+ *
  * **导航行的图标颜色口径——全部容器共用这一个函数**（2026-12-06 用户裁）。
  *
  * 用户原话：「项目图标、任务图标和工作流图标颜色改为一致，同构，现在五颜六色无法知道哪个是状态、
@@ -159,10 +184,22 @@ export function navInkOf(room: Room, broken: boolean): string {
     if (room.type === 'workflow') {
         const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
         if (status === 'failed') return 'text-rose-400';
-        // 「等你处理」类的原因：那不是失败，但确实卡在人这儿
+        /*
+         * 「卡在人这儿」的三种（不是失败，但确实要人动一下）：
+         *   human_stage —— 走到人阶段，本来就等他；
+         *   manual      —— 手动挡，bot 干完了等他放行；
+         *   no_report   —— **跑完了却没交结论**，得他看一眼重试还是收尾。
+         *
+         * `no_report` 是 2026-12-08 补进来的：以前只有前两种上色，于是「bot 跑完没交结论」
+         * 这条**最需要人管**的处境在侧栏上是全灰的 —— 与「同构」正好相反（任务的出货红、
+         * 等答天蓝都看得见）。`interrupted` / `stopped` 仍然不上色：那是**人自己**按的暂停/停工，
+         * 再催他一遍就是噪音（与「取消不算失败」同一个道理）。
+         */
         if (status === 'pending') {
             const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
-            if (reason === 'human_stage' || reason === 'manual') return 'text-amber-400';
+            if (reason === 'human_stage' || reason === 'manual' || reason === 'no_report') {
+                return 'text-amber-400';
+            }
         }
     }
     return 'text-muted-foreground';
@@ -207,7 +244,9 @@ export function workflowStageText(room: Room): string | undefined {
     const name = room.data['currentStageName'];
     const label = typeof name === 'string' && name !== '' ? name : workflowCursorOf(room);
     if (typeof index === 'number' && typeof total === 'number' && total > 0) {
-        return label === undefined ? `${String(index)}/${String(total)}` : `${String(index)}/${String(total)} · ${label}`;
+        return label === undefined
+            ? `${String(index)}/${String(total)}`
+            : `${String(index)}/${String(total)} · ${label}`;
     }
     return label;
 }
@@ -223,10 +262,15 @@ export function workflowStageText(room: Room): string | undefined {
  * 并列的另一件事（2026-12-01 用户口径：步骤即 bot、实例绑目标）。侧栏树里它该是子节点，
  * 否则一个任务跑三次就有三行同名 room 散在外面，认不出谁是谁的。
  *
- * **已完成的不列**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」）：
- * 跑完的 run 不再需要盯，平铺在树里只会把「还在跑的」挤下去。它们仍然找得到 ——
- * 进任务页的工作流 view（那里按「历史工作流」折叠），或者直接开 `/task/<id>/workflow/<runId>`。
- * 只过滤 `completed`：`cancelled` / `failed` 留着，那是「它停在那儿、可能要救」的信息。
+ * **已关闭的不列**（2026-12-06 用户：「导航栏请过滤掉已完成的工作流」；
+ * 2026-12-08 用户补齐第二句：「应隐藏**已关闭**的，包括完成和取消的」）：
+ * 「关闭」= `completed` **和** `cancelled`，两个都是收工，跑完的 run 不再需要盯，平铺在树里
+ * 只会把「还在跑的」挤下去。它们仍然找得到 —— 进任务页的工作流 view（那里按
+ * 「历史工作流」折叠），或者直接开 `/workflow/<runId>`。
+ *
+ * `failed` **不算关闭**，照样列：那是「它停在那儿、可能要救」的信息，藏起来等于让人丢了一条卡住的活。
+ * 这一条口径只在 `isFinishedRun` 里写一遍 —— 父容器下面（`workflowRunsOf`）与「未归属」
+ * （`isHiddenFromNav`）两处都走它，各写一份的话迟早只有一处跟上（这次就是 cancel 漏了）。
  *
  * 顺序取「列表里的倒序」：`rooms.list` 按 `created_at` 升序给，倒过来正好最新一次在最上面。
  */
@@ -237,12 +281,19 @@ export function workflowRunsOf(owner: Room, rooms: Room[]): Room[] {
         .reverse();
 }
 
-/** 这一次运行已经跑完（`completed`）：导航不收它，见 `workflowRunsOf` */
+/**
+ * 这一次运行**已关闭**（`completed` / `cancelled`）：导航不收它，见 `workflowRunsOf`。
+ *
+ * 两个状态合成一件事，因为对「还要不要盯」来说它们没有区别 —— 都是一次跑法结束了。
+ * 界面上的区别（已完成 / 已取消）由 `workflowStateText` 说，不在这里分叉。
+ */
 export function isFinishedRun(room: Room): boolean {
-    return room.type === 'workflow' && room.data['status'] === 'completed';
+    if (room.type !== 'workflow') return false;
+    const status = room.data['status'];
+    return status === 'completed' || status === 'cancelled';
 }
 
-/** 导航那一行要不要在**跑完**时自动隐掉（现在只有工作流有这回事） */
+/** 导航那一行要不要在**关闭**时自动隐掉（现在只有工作流有这回事） */
 export function isHiddenFromNav(room: Room): boolean {
     return isFinishedRun(room);
 }

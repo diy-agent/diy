@@ -52,9 +52,7 @@ function insert(db: DatabaseSync, row: Row): void {
         row.at,
         row.usage === undefined ? null : JSON.stringify(row.usage),
         row.cost ?? null,
-        row.cost === undefined
-            ? null
-            : JSON.stringify(row.pricing ?? { modelId: row.model ?? 'm1' }),
+        row.cost === undefined ? null : JSON.stringify(row.pricing ?? { modelId: row.model ?? 'm1' }),
     );
 }
 
@@ -63,7 +61,13 @@ const at = (day: number, hour: number): number => new Date(2026, 10, day, hour).
 describe('usageSummary', () => {
     it('按天分桶：金额、轮数、四个 token 桶各自求和', () => {
         const db = freshDb();
-        insert(db, { entity: 'r1', turn: 1, at: at(29, 10), usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 40 }, cost: 0.5 });
+        insert(db, {
+            entity: 'r1',
+            turn: 1,
+            at: at(29, 10),
+            usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 40 },
+            cost: 0.5,
+        });
         insert(db, { entity: 'r1', turn: 2, at: at(29, 22), usage: { inputTokens: 200, outputTokens: 20 }, cost: 1.5 });
         insert(db, { entity: 'r2', turn: 1, at: at(30, 9), usage: { inputTokens: 50, outputTokens: 5 }, cost: 0.25 });
 
@@ -106,8 +110,22 @@ describe('usageSummary', () => {
 
     it('按模型分桶：pricing 里没有 modelId 的归「(未定价)」，且与无价轮是两件事', () => {
         const db = freshDb();
-        insert(db, { entity: 'r1', turn: 1, at: at(30, 9), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.1, model: 'm1' });
-        insert(db, { entity: 'r1', turn: 2, at: at(30, 10), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.3, model: 'm2' });
+        insert(db, {
+            entity: 'r1',
+            turn: 1,
+            at: at(30, 9),
+            usage: { inputTokens: 1, outputTokens: 1 },
+            cost: 0.1,
+            model: 'm1',
+        });
+        insert(db, {
+            entity: 'r1',
+            turn: 2,
+            at: at(30, 10),
+            usage: { inputTokens: 1, outputTokens: 1 },
+            cost: 0.3,
+            model: 'm2',
+        });
         insert(db, { entity: 'r1', turn: 3, at: at(30, 11), usage: { inputTokens: 1, outputTokens: 1 } });
 
         const summary = usageSummary(db, { groupBy: 'model' });
@@ -127,7 +145,11 @@ describe('usageSummary', () => {
             at: at(30, 9),
             usage: { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 400_000 },
             cost: 0.4,
-            pricing: { modelId: 'm1', multiplier: { factor: 2, label: 'peak' }, rates: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
+            pricing: {
+                modelId: 'm1',
+                multiplier: { factor: 2, label: 'peak' },
+                rates: { input: 0.15, output: 0.6, cacheRead: 0.003 },
+            },
         });
 
         const total = usageSummary(db, { groupBy: 'day' }).total;
@@ -142,13 +164,55 @@ describe('usageSummary', () => {
     it('按 bot 分桶时带上所属房间（最近出现的那间）', () => {
         const db = freshDb();
         insert(db, { entity: 'room-a', turn: 1, at: at(30, 9), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.1 });
-        insert(db, { entity: 'room-b', turn: 2, at: at(30, 10), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.2 });
+        insert(db, {
+            entity: 'room-b',
+            turn: 2,
+            at: at(30, 10),
+            usage: { inputTokens: 1, outputTokens: 1 },
+            cost: 0.2,
+        });
 
         const summary = usageSummary(db, { groupBy: 'bot' });
         const bucket = summary.buckets[0];
         expect(bucket?.roomId).toBeDefined();
         // 同一个 bot 在两间房都跑过 → 取最近出现的那间
         expect(bucket?.roomId).toBe('room-b');
+    });
+
+    it('roomId 收窄：同一个 bot 在两个房间的数字不能串（工作流名册那个 bug）', () => {
+        const db = freshDb();
+        // 同一个 bot（任务助手被借到工作流房）：任务房 360 轮、工作流房 4 轮
+        const shared = 'bot-shared';
+        const put = (entity: string, turn: number, cost: number): void => {
+            db.prepare(
+                'INSERT INTO turn_settlements (entity_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
+            ).run(
+                entity,
+                shared,
+                turn,
+                at(30, 9),
+                at(30, 9),
+                JSON.stringify({ inputTokens: 10, outputTokens: 1 }),
+                cost,
+                JSON.stringify({ modelId: 'm1' }),
+            );
+        };
+        for (let turn = 1; turn <= 3; turn += 1) put('task-room', turn, 10);
+        put('flow-room', 1, 0.5);
+
+        // 不收窄 = 全实例按 bot 合（名册以前拿的就是这个数）
+        const whole = usageSummary(db, { groupBy: 'bot' }).buckets.find((bucket) => bucket.key === shared);
+        expect(whole?.turns).toBe(4);
+        expect(whole?.cost).toBeCloseTo(30.5, 10);
+
+        // 收窄到工作流房：只有那 1 轮
+        const scoped = usageSummary(db, { groupBy: 'bot', roomId: 'flow-room' });
+        expect(scoped.buckets).toHaveLength(1);
+        expect(scoped.buckets[0]?.turns).toBe(1);
+        expect(scoped.buckets[0]?.cost).toBeCloseTo(0.5, 10);
+        // 合计也跟着收窄（`total` 与 `buckets` 必须同范围，否则「合计 ≠ 各行之和」）
+        expect(scoped.total.turns).toBe(1);
+        expect(scoped.total.cost).toBeCloseTo(0.5, 10);
     });
 
     it('没跑过任何轮：buckets 空、total.turns = 0（与「有轮但没价」区分）', () => {

@@ -8,9 +8,10 @@
 // 为什么文档用 textarea 而不是富文本编辑器：第一版先把事实跑通 —— 编辑体验可以后换，
 // 但「正文是一份文本、验收项是一列清单」这个结构是这一轮定的（用户 2026-12-04）。
 
+import { Bot as BotIcon, Play, User } from 'lucide-react';
 import * as React from 'react';
 
-import { ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
+import { Markdown, ShadcnSurface, diy2, useAddress } from '@diy-agent/entity-chat';
 import { flowStatusText } from './flowStatus';
 import { specSyncView } from './flowSync';
 import { WorkflowBotsRoster } from './WorkflowBotsRoster';
@@ -101,6 +102,39 @@ interface Snapshot {
 // 状态词与原因文案共用一份（`flowStatus.ts`）：任务页卡片与本页各写过一份，漂过一次
 // —— 卡片那侧还写着 `waiting / blocked / paused`，那是旧模型的残留。
 
+/**
+ * 阶段的**执行人头像**（2026-12-08 用户第 3 条：「flow 节点根据不同的节点处理执行人给予
+ * 不同的头像图标，方便识别」）。
+ *
+ * 为什么是图标而不是文字标签：阶段条是横向的一排 chip，写「bot」/「人」/「动作」三个字
+ * 每段多 2 个字宽，六段就吃掉 200px，而这三个词**一辈子不变**（它们是 spec 的结构，不是状态）——
+ * 变化的只有「现在卡在哪一段」。图标占 14px，且形状能一眼扫过去（同 DESIGN §6.5 的读法：
+ * 种类靠形状，颜色只留给「要人管」）。
+ *
+ * 颜色只用来区分「谁干活」，不上状态色：
+ *   · bot —— 本色（`text-muted-foreground`），它是常态；
+ *   · 人 —— `text-sky-400`（「等你」是 sky，与待答卡同一个语义）；
+ *   · 动作 —— `text-muted-foreground/70`（自动化脚本，视觉上最轻）。
+ */
+const ACTOR_GLYPH: Record<Stage['actor'], { Icon: typeof BotIcon; ink: string; label: string }> = {
+    bot: { Icon: BotIcon, ink: 'text-muted-foreground', label: 'bot 执行' },
+    human: { Icon: User, ink: 'text-sky-400', label: '人执行' },
+    action: { Icon: Play, ink: 'text-muted-foreground/70', label: '动作（脚本）执行' },
+};
+
+function ActorGlyph({ actor, className }: { actor: Stage['actor']; className?: string }): React.JSX.Element {
+    const { Icon, ink, label } = ACTOR_GLYPH[actor];
+    return (
+        <span
+            className={`inline-flex shrink-0 items-center ${ink} ${className ?? ''}`}
+            title={label}
+            aria-label={label}
+        >
+            <Icon className="size-3" strokeWidth={2.4} />
+        </span>
+    );
+}
+
 export function FlowPage(): React.JSX.Element {
     const address = useAddress();
     const runId = address.id;
@@ -160,7 +194,7 @@ export function FlowPage(): React.JSX.Element {
             .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)))
             .finally(() => {
                 setBusy(false);
-                pull();   // ← 动作一返回就刷新，不等 3 秒
+                pull(); // ← 动作一返回就刷新，不等 3 秒
             });
     };
 
@@ -184,9 +218,7 @@ export function FlowPage(): React.JSX.Element {
     /** 终态（完成 / 取消）之后整个 run 只读：不能再改需求、勾验收、加条目（用户 2026-12-05） */
     const terminal = snap.status === 'completed' || snap.status === 'cancelled';
     const stageIndex = snap.stages.findIndex((stage) => stage.id === snap.currentStage);
-    const finished = new Set(
-        snap.stepRuns.filter((step) => step.status === 'passed').map((step) => step.stage),
-    );
+    const finished = new Set(snap.stepRuns.filter((step) => step.status === 'passed').map((step) => step.stage));
     // 当前阶段之前、且模板里有的，都算「已走过」
     // 已完成 = 全部阶段都算走过（否则 verify 这种没执行记录的阶段会显示成灰的）
     const doneStages = new Set(
@@ -258,9 +290,10 @@ export function FlowPage(): React.JSX.Element {
                                  * 而不是抛错 —— 早先这里直接把返回值丢掉，界面表现是「点了没反应」。
                                  */
                                 act(async () => {
-                                    const result = (await diy2.flow.specPush(runId, snap.specId)) as
-                                        | { ok?: boolean; reason?: string }
-                                        | null;
+                                    const result = (await diy2.flow.specPush(runId, snap.specId)) as {
+                                        ok?: boolean;
+                                        reason?: string;
+                                    } | null;
                                     if (result !== null && result.ok === false) {
                                         setError(result.reason ?? '同步失败');
                                     } else {
@@ -288,8 +321,15 @@ export function FlowPage(): React.JSX.Element {
                     if (isEnd && !now) {
                         return (
                             <React.Fragment key={stage.id}>
+                                {/* 终态展示位：形状照旧是「结束」那一段的执行人（所以头像照画），
+                                    颜色只说「走完了没有」—— 完成绿点、其它灰点挂在这个头像上。 */}
                                 <span className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-muted-foreground/60">
-                                    <span className={`size-1.5 rounded-full ${snap.status === 'completed' ? 'bg-emerald-400' : 'bg-muted-foreground/30'}`} />
+                                    <ActorGlyph actor={stage.actor} />
+                                    <span
+                                        className={`size-1.5 rounded-full ${
+                                            snap.status === 'completed' ? 'bg-emerald-400' : 'bg-muted-foreground/30'
+                                        }`}
+                                    />
                                     {stage.name}
                                 </span>
                             </React.Fragment>
@@ -298,7 +338,7 @@ export function FlowPage(): React.JSX.Element {
                     return (
                         <React.Fragment key={stage.id}>
                             <span
-                                title={`${stage.id} · ${stage.actor === 'bot' ? 'bot' : stage.actor === 'human' ? '人' : '动作'} · ${stage.advance === 'auto' ? '自动进下一段' : '等人点'}`}
+                                title={`${stage.id} · ${ACTOR_GLYPH[stage.actor].label} · ${stage.advance === 'auto' ? '自动进下一段' : '等人点'}`}
                                 className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
                                     now
                                         ? 'border-sky-500/60 bg-sky-500/15 font-medium text-foreground'
@@ -307,6 +347,10 @@ export function FlowPage(): React.JSX.Element {
                                           : 'border-transparent text-muted-foreground/50'
                                 }`}
                             >
+                                {/* 执行人头像（谁是这一步的干活人）+ 状态点（这一步现在怎么样）。
+                                    两件事分两个形状说：以前只有一个彩色圆点，于是「这一段等人」
+                                    和「这一段是自动化」共用同一种点，读不出区别。 */}
+                                <ActorGlyph actor={stage.actor} />
                                 <span
                                     className={`size-1.5 rounded-full ${
                                         now
@@ -380,13 +424,11 @@ export function FlowPage(): React.JSX.Element {
                                 {flowStatusText(snap.status, snap.reason)}
                             </span>
                             {/* 阶段名与「第几段」不再写：顶部阶段条已经在说同一件事（2026-12-05 用户指出重复） */}
-                            {snap.stuck !== undefined &&
-                                snap.status !== 'completed' &&
-                                snap.status !== 'cancelled' && (
-                                    <span className="ml-auto tabular-nums text-muted-foreground">
-                                        {String(Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000)))}s
-                                    </span>
-                                )}
+                            {snap.stuck !== undefined && snap.status !== 'completed' && snap.status !== 'cancelled' && (
+                                <span className="ml-auto tabular-nums text-muted-foreground">
+                                    {String(Math.max(0, Math.round((Date.now() - snap.stuck.since) / 1000)))}s
+                                </span>
+                            )}
                         </div>
                         {/* 失败原因：判死 / bot 交的结论都写在这里，不用去猜 */}
                         {snap.latestStep?.output?.value?.reason !== undefined && (
@@ -402,12 +444,23 @@ export function FlowPage(): React.JSX.Element {
                                 {/* u34：失败成独立状态后，这个动作就是业界说的「重试」；
                                     「激活这一步」是旧说法（那时失败藏在 pending 里，看着像没启动）。 */}
                                 {snap.actions.includes('retry') && (
-                                    <Button size="sm" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.retry(runId))}>
+                                    <Button
+                                        size="sm"
+                                        className="h-7 px-2.5 text-xs"
+                                        disabled={busy}
+                                        onClick={() => act(() => diy2.flow.retry(runId))}
+                                    >
                                         重试
                                     </Button>
                                 )}
                                 {snap.actions.includes('pause') && (
-                                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={busy} onClick={() => act(() => diy2.flow.pause(runId))}>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 px-2.5 text-xs"
+                                        disabled={busy}
+                                        onClick={() => act(() => diy2.flow.pause(runId))}
+                                    >
                                         停一下
                                     </Button>
                                 )}
@@ -447,12 +500,18 @@ export function FlowPage(): React.JSX.Element {
                                         }
                                     />
                                     <DropdownMenuContent align="end">
-                                        <DropdownMenuItem onClick={() => setSourceOpen(true)}>查看源码（yaml）</DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => setSourceOpen(true)}>
+                                            查看源码（yaml）
+                                        </DropdownMenuItem>
                                         <DropdownMenuItem
                                             onClick={() => {
                                                 act(async () => {
-                                                    const result = (await diy2.flow.exportDoc(runId)) as { markdown?: string };
-                                                    const blob = new Blob([result.markdown ?? ''], { type: 'text/markdown' });
+                                                    const result = (await diy2.flow.exportDoc(runId)) as {
+                                                        markdown?: string;
+                                                    };
+                                                    const blob = new Blob([result.markdown ?? ''], {
+                                                        type: 'text/markdown',
+                                                    });
                                                     const url = URL.createObjectURL(blob);
                                                     const link = document.createElement('a');
                                                     link.href = url;
@@ -484,21 +543,48 @@ export function FlowPage(): React.JSX.Element {
                                 className="min-h-40 w-full resize-y rounded-lg border border-border/60 bg-card p-2 text-xs text-foreground outline-none focus:border-sky-500/50"
                             />
                         ) : (
-                            <button
-                                type="button"
-                                disabled={terminal}
-                                onClick={() => {
+                            /*
+                             * **预览态渲染 md**（2026-12-08 用户第 4 条：「需求是 md 格式的 UI」）。
+                             *
+                             * 以前这里把正文原样当纯文本吐出来（`whitespace-pre-wrap`）：需求是
+                             * markdown 写的（列表 / 表格 / 行内 code 全在里面），于是用户看到的是
+                             * 一堆 `1.` `**` `|`；而 bot 交回来的执行记录在对话里是被渲染过的 ——
+                             * 同一份正文两处两种样子。
+                             *
+                             * 编辑态仍是 textarea（改的是**文本**，不是富文本）：
+                             * 渲染是只读视图，点它就进编辑。
+                             *
+                             * 链接不抢点击：md 里的 `<a>` 点下去要能打开，不能顺手把人拽进编辑态
+                             * （`onClick` 里判 `closest('a')`）。
+                             */
+                            <div
+                                role="button"
+                                tabIndex={terminal ? -1 : 0}
+                                aria-label="编辑需求"
+                                onClick={(event) => {
                                     if (terminal) return;
+                                    if ((event.target as HTMLElement).closest('a') !== null) return;
                                     setDocEditing(true);
                                 }}
-                                className="min-h-24 w-full rounded-lg border border-transparent px-2 py-1.5 text-left text-xs whitespace-pre-wrap hover:border-border/60 hover:bg-card"
+                                onKeyDown={(event) => {
+                                    if (terminal) return;
+                                    if (event.key === 'Enter' || event.key === ' ') {
+                                        event.preventDefault();
+                                        setDocEditing(true);
+                                    }
+                                }}
+                                className={`min-h-24 w-full cursor-text rounded-lg border border-transparent px-2 py-1.5 text-left text-xs hover:border-border/60 hover:bg-card ${
+                                    terminal ? 'cursor-default' : ''
+                                }`}
                             >
                                 {doc.trim() === '' ? (
-                                    <span className="text-muted-foreground">写下这次要做什么、边界在哪…（点击编辑）</span>
+                                    <span className="text-muted-foreground">
+                                        写下这次要做什么、边界在哪…（点击编辑）
+                                    </span>
                                 ) : (
-                                    doc
+                                    <Markdown text={doc} />
                                 )}
-                            </button>
+                            </div>
                         )}
                     </div>
 
@@ -511,35 +597,39 @@ export function FlowPage(): React.JSX.Element {
                             {snap.stepRuns.length === 0 && (
                                 <div className="px-1 text-xs text-muted-foreground">还没有执行记录</div>
                             )}
-                            {[...snap.stepRuns].reverse().map((step) => (
-                                <div
-                                    key={step.id}
-                                    className="flex items-center gap-2 rounded-md bg-card px-2 py-1 text-xs"
-                                >
-                                    <span className="text-muted-foreground">
-                                        {snap.stages.find((item) => item.id === step.stage)?.name ?? step.stage}
-                                    </span>
-                                    <span
-                                        className={
-                                            step.status === 'passed'
-                                                ? 'text-emerald-500'
-                                                : step.status === 'failed'
-                                                  ? 'text-amber-500'
-                                                  : step.status === 'rejected'
-                                                    ? 'text-destructive'
-                                                    : 'text-muted-foreground'
-                                        }
+                            {[...snap.stepRuns].reverse().map((step) => {
+                                // 执行记录也带执行人头像：一行一条「谁跑的这次」，扫一眼就知道
+                                // 这条是人点的还是 bot 交的（与阶段条同一个形状、同一份映射）。
+                                const stepStage = snap.stages.find((item) => item.id === step.stage);
+                                return (
+                                    <div
+                                        key={step.id}
+                                        className="flex items-center gap-2 rounded-md bg-card px-2 py-1 text-xs"
                                     >
-                                        {step.status}
-                                    </span>
-                                    <span className="ml-auto tabular-nums text-muted-foreground/70">
-                                        {new Date(step.createdAt).toLocaleString('zh-CN', { hour12: false })}
-                                        {step.finishedAt !== null
-                                            ? ` → ${new Date(step.finishedAt).toLocaleString('zh-CN', { hour12: false })}`
-                                            : ''}
-                                    </span>
-                                </div>
-                            ))}
+                                        {stepStage !== undefined && <ActorGlyph actor={stepStage.actor} />}
+                                        <span className="text-muted-foreground">{stepStage?.name ?? step.stage}</span>
+                                        <span
+                                            className={
+                                                step.status === 'passed'
+                                                    ? 'text-emerald-500'
+                                                    : step.status === 'failed'
+                                                      ? 'text-amber-500'
+                                                      : step.status === 'rejected'
+                                                        ? 'text-destructive'
+                                                        : 'text-muted-foreground'
+                                            }
+                                        >
+                                            {step.status}
+                                        </span>
+                                        <span className="ml-auto tabular-nums text-muted-foreground/70">
+                                            {new Date(step.createdAt).toLocaleString('zh-CN', { hour12: false })}
+                                            {step.finishedAt !== null
+                                                ? ` → ${new Date(step.finishedAt).toLocaleString('zh-CN', { hour12: false })}`
+                                                : ''}
+                                        </span>
+                                    </div>
+                                );
+                            })}
                         </div>
                     </details>
 
@@ -547,9 +637,8 @@ export function FlowPage(): React.JSX.Element {
                         <div className="flex items-center gap-2 px-1 pb-1 text-xs text-muted-foreground">
                             <span className="text-foreground">验收项</span>
                             <span className="tabular-nums">
-                                bot {snap.acceptance.filter((item) => item.botDone).length}/
-                                {snap.acceptance.length} · 人 {snap.acceptance.filter((item) => item.humanDone).length}/
-                                {snap.acceptance.length}
+                                bot {snap.acceptance.filter((item) => item.botDone).length}/{snap.acceptance.length} ·
+                                人 {snap.acceptance.filter((item) => item.humanDone).length}/{snap.acceptance.length}
                             </span>
                             <Button
                                 size="sm"
@@ -685,44 +774,47 @@ export function FlowPage(): React.JSX.Element {
                         current !== null &&
                         current.actor !== 'bot' &&
                         snap.gear !== 'manual' && (
-                        <div className="m-2 rounded-lg border border-sky-500/40 bg-sky-500/5 p-2.5">
-                            <div className="flex items-center gap-2 text-xs">
-                                <span className="font-medium text-foreground">「{current.name}」等你确认</span>
-                                <span className="text-muted-foreground">
-                                    验收项 bot {snap.acceptance.filter((item) => item.botDone).length}/
-                                    {snap.acceptance.length} · 人 {snap.acceptance.filter((item) => item.humanDone).length}/
-                                    {snap.acceptance.length}
-                                </span>
-                                <span className="ml-auto flex gap-1.5">
-                                    <Button
-                                        size="sm"
-                                        className="h-6 px-2 text-xs"
-                                        disabled={busy}
-                                        onClick={() => act(() => diy2.flow.advance(runId))}
-                                    >
-                                        通过并继续
-                                    </Button>
-                                    {snap.backTargets.length > 0 && (
+                            <div className="m-2 rounded-lg border border-sky-500/40 bg-sky-500/5 p-2.5">
+                                <div className="flex items-center gap-2 text-xs">
+                                    <span className="font-medium text-foreground">「{current.name}」等你确认</span>
+                                    <span className="text-muted-foreground">
+                                        验收项 bot {snap.acceptance.filter((item) => item.botDone).length}/
+                                        {snap.acceptance.length} · 人{' '}
+                                        {snap.acceptance.filter((item) => item.humanDone).length}/
+                                        {snap.acceptance.length}
+                                    </span>
+                                    <span className="ml-auto flex gap-1.5">
                                         <Button
                                             size="sm"
-                                            variant="outline"
-                                            className="h-6 px-2 text-xs text-amber-400"
+                                            className="h-6 px-2 text-xs"
                                             disabled={busy}
-                                            onClick={() => {
-                                                setBackTarget(snap.backTargets[snap.backTargets.length - 1]?.id ?? '');
-                                                setBackOpen(true);
-                                            }}
+                                            onClick={() => act(() => diy2.flow.advance(runId))}
                                         >
-                                            打回
+                                            通过并继续
                                         </Button>
-                                    )}
-                                </span>
+                                        {snap.backTargets.length > 0 && (
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                className="h-6 px-2 text-xs text-amber-400"
+                                                disabled={busy}
+                                                onClick={() => {
+                                                    setBackTarget(
+                                                        snap.backTargets[snap.backTargets.length - 1]?.id ?? '',
+                                                    );
+                                                    setBackOpen(true);
+                                                }}
+                                            >
+                                                打回
+                                            </Button>
+                                        )}
+                                    </span>
+                                </div>
+                                <div className="mt-1 text-xs text-muted-foreground">
+                                    左边可以逐条勾「人 ✓」；也可以直接在聊天里说清问题再打回。
+                                </div>
                             </div>
-                            <div className="mt-1 text-xs text-muted-foreground">
-                                左边可以逐条勾「人 ✓」；也可以直接在聊天里说清问题再打回。
-                            </div>
-                        </div>
-                    )}
+                        )}
                     {snap.roomId !== null ? (
                         <ShadcnSurface targetId={snap.roomId} />
                     ) : (
@@ -756,7 +848,7 @@ export function FlowPage(): React.JSX.Element {
                         <DialogDescription>这次运行的快照 —— 改模板不影响已跑的 run</DialogDescription>
                     </DialogHeader>
                     <pre className="max-h-96 overflow-auto rounded-lg border border-border bg-muted/30 p-3 text-xs leading-relaxed">
-{`# spec —— 模板：改它会影响所有实例（含已在跑的）
+                        {`# spec —— 模板：改它会影响所有实例（含已在跑的）
 spec:
   template: ${snap.specId}
   version: ${snap.specVersion === 0 ? '未知' : `v${String(snap.specVersion)}`}
@@ -812,7 +904,12 @@ ${snap.acceptance.map((item) => `    - id: ${item.id}\n      text: ${JSON.string
                             className="mb-2 min-h-16 w-full resize-y rounded-lg border border-border/60 bg-background p-2 text-xs outline-none"
                         />
                         <div className="flex justify-end gap-2">
-                            <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setBackOpen(false)}>
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 px-2 text-xs"
+                                onClick={() => setBackOpen(false)}
+                            >
                                 取消
                             </Button>
                             <Button
