@@ -24,53 +24,34 @@ import type { Bot, BotProfile, BotProfileDefaults, Room, RoomMember } from './ty
  * 一旦切成 `bots.id`（`bot-<领域>`），这里再走 bots 表反查它的出生模板。
  * 两段并存是故意的：切语义那天，只要这个函数不变，UI / session / 投递都不用跟着改。
  */
-export function profileOfBot(
-    bots: readonly { readonly id: string; readonly profileId: string }[],
-    profiles: readonly BotProfile[],
-    botId: string,
-): BotProfile | undefined {
-    const direct = profiles.find((profile) => profile.id === botId);
-    if (direct !== undefined) return direct;
-    const bot = bots.find((item) => item.id === botId);
-    return bot === undefined ? undefined : profiles.find((profile) => profile.id === bot.profileId);
-}
-
-export function membersOfType(roles: readonly BotProfile[], type: string): RoomMember[] {
-    const ofType = roles
-        .filter((role) => role.type === type)
-        // 没有「主/次」了（2026-11-30 删 primary_flag）：同类型取建得最早的那个当模板
-        .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
-    const main = ofType[0];
-    return main === undefined ? [] : [{ botId: main.id, profileId: main.id }];
-}
-
-/** 角色 → 房间里的化身（`persona` / `modelKey` 的落点，唯一转换处） */
-export function botOfProfile(role: BotProfile, config?: BotProfileDefaults): Bot {
-    return {
-        id: role.id,
-        name: role.name,
-        color: role.color,
-        persona: role.instructions,
-        // 空串与 null 同义（没填）：先走 bot 的 override，再走类型默认，房间侧靠 `||` 继续往下继承
-        modelKey: role.modelKey || config?.modelKey || '',
-    };
-}
-
 /**
- * 领域实例（`bots` 表一行）→ 房间里的化身：**身份换实例 id，其余照抄出生模板**。
+ * `bots` 表一行 → 房间里的化身（**唯一转换处**，2026-12-09 起没有出生模板了）。
  *
- * 2026-11-29 起房间成员默认是实例 id（`bot-<领域>`），而名字 / 颜色 / 人格 / 模型
- * 仍然只有 profile 上有。少了这一步，`members()` 拿实例 id 去身份表里反查就一个都找不到
- * （症状：`room has no bot`）。老库还没跑 028 时实例为空，退回纯 profile 口径。
+ * 之后的一切（名字 / 颜色 / 人格 / 模型）都直接来自这一行 —— 不再有「按类型找模板再继承」
+ * 那一层。名字仍然**不存**：它从依附对象派生（用户 2026-12-02：「name 属于依附的对象」），
+ * 由 `bot-identities.ts::derivedName` 算好后传进来。
+ *
+ * `fallback` 只给老数据用：迁移之前建的 bot 行可能没有 color / instructions。
  */
-export function botOfInstance(
-    role: BotProfile,
-    instanceId: string,
-    config?: BotProfileDefaults,
-    /** 归属领域（= 它那个房间的 id）；有了它 UI 才能显示成「任务图标 + 任务名」 */
-    domainId?: string,
+export function botOf(
+    row: {
+        readonly id: string;
+        readonly domainId?: string;
+        readonly modelKey?: string;
+        readonly color?: string;
+        readonly instructions?: string;
+    },
+    name: string,
+    fallback?: { readonly color?: string; readonly instructions?: string },
 ): Bot {
-    return { ...botOfProfile(role, config), id: instanceId, ...(domainId === undefined ? {} : { homeRoomId: domainId }) };
+    return {
+        id: row.id,
+        name,
+        color: row.color ?? fallback?.color ?? '',
+        persona: row.instructions ?? fallback?.instructions ?? '',
+        modelKey: row.modelKey ?? '',
+        ...(row.domainId === undefined ? {} : { homeRoomId: row.domainId }),
+    };
 }
 
 // ── 成员 ──────────────────────────────────────────────────────

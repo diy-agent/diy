@@ -9,6 +9,7 @@
 //
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
+import { defaultBotTraitsOf } from './bot-defaults.js';
 import {
     flowRoomData,
     parseAcceptance,
@@ -64,11 +65,9 @@ import type {
     AskAnswer,
     AskRequest,
     Bot,
-    BotProfile,
     Delivery,
     InboxMode,
     Item,
-    BotProfileDefaults,
     MessageKind,
     Room,
     RoomMember,
@@ -411,9 +410,14 @@ export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
 /** `bots` 表的一行：**领域实例**（一个任务/项目一个），profile 只是它的出生模板 */
 export interface BotRow {
     readonly id: string;
-    readonly profileId: string;
-    /** 实例级模型覆盖（2026-12-04）；空 = 继承出生模板 */
+    /** 模型（2026-12-09 起直接长在 bot 上：出生模板已删，这里是唯一一处） */
     readonly modelKey?: string;
+    /** 界面标记色（2026-12-09 从出生模板搬来；「彻底去掉」是下一步） */
+    readonly color?: string;
+    /** 人格段（同上，从 `instructions` 搬来） */
+    readonly instructions?: string;
+    /** 推理强度（同上） */
+    readonly reasoningEffort?: string;
     /** task / project / global */
     readonly domainType: string;
     /** global 没有领域 id */
@@ -423,9 +427,6 @@ export interface BotRow {
 
 export interface Store {
     readonly db: DatabaseSync;
-    /** 全部角色（按 type、建得早排序；房间成员由它们派生，见 protocol 的 membersOfType） */
-    listBotProfiles(): BotProfile[];
-    upsertBotProfile(role: BotProfile): void;
     /**
      * 全部领域 bot（`bots` 表）。
      *
@@ -447,11 +448,10 @@ export interface Store {
      * 建房时调它 —— 否则新任务的成员只能退回「按类型取模板」的旧口径，
      * 于是同一台机器上老房间用实例 id、新房间用 profile id，两种语义并存。
      *
-     * 返回 `undefined` 只有一个原因：**这个类型还没有出生模板**（`bot_profiles` 里没行）。
-     * 那是真业务情况（调用方要先建角色），不是「老库没跑迁移」。
+     * 2026-12-09 起**不再需要出生模板**：`bot_profiles` 已删，公共字段（颜色 / 人格 /
+     * 模型 / 推理强度）就长在 `bots` 这一行上，名字仍从依附对象派生（`derivedName`）。
      */
-    /** 建/取一个 bot。给 `profileId` 就按它建（工作流阶段 bot 靠这个各用各的名字） */
-    ensureBot(domainType: string, domainId: string, profileId?: string): string | undefined;
+    ensureBot(domainType: string, domainId: string): string;
     /**
      * 软删一个 bot（2026-12-06，059）：打 `deleted_at` 戳，记录留着。
      *
@@ -470,13 +470,6 @@ export interface Store {
      */
     restoreBot(botId: string): boolean;
 
-    // ── 类型默认配置（bot_profile_defaults，2026-11-26）────────────────────
-    /** 全部类型默认配置 */
-    listBotProfileDefaults(): BotProfileDefaults[];
-    /** 某类型的默认配置；没配过返回 undefined */
-    getBotProfileDefaults(type: string): BotProfileDefaults | undefined;
-    /** 写某类型的默认配置（upsert） */
-    setBotProfileDefaults(config: BotProfileDefaults): void;
 
     // ── 提问（ask 不阻塞，待答状态必须落库）──────────────────
     /** 写一条提问：新建 pending / 收尾时改成 answered | cancelled（幂等） */
@@ -549,9 +542,6 @@ export interface Store {
      * 只删一个 id：项目下任务的级联由调用方（server）决定，库里不懂项目/任务。
      */
     deleteRoom(roomId: string): void;
-    /** 删角色 + 它的会话/投递（成员是派生的，房间表不用清；每类最后一个角色的护栏在 server） */
-    deleteBotProfile(roleId: string): void;
-    appendItem(roomId: string, item: Item): Item;
     /**
      * 这个房的产物清单（新→旧）。
      *
@@ -575,6 +565,18 @@ export interface Store {
     // 读的时候 **先查库、查不到回落内置常量** —— 出厂就有 dev-review 可用，
     // 改过之后以库里的为准。
     listFlowSpecs(): FlowSpec[];
+    /**
+     * 阶段 bot 的「名字 + 人设」——从它所属那次 run 的 `stages` 快照里取（2026-12-09）。
+     *
+     * 为什么需要：阶段 bot 的 `domain_id` 形如 `${runId}:${stageId}`，它**不是一个房间**，
+     * 所以 `derivedName` 那条「从依附对象取名」的路走不通。这两样原先存在 `bot_profiles` 上
+     * （每个阶段一份模板），模板删掉后必须换个地方拿。
+     *
+     * 为什么读 `flow_runs.stages` 而不是给 `bots` 加 name 列：用户 2026-12-02 明确否过
+     * 「把名字存快照」——存了之后阶段改名，bot 还叫旧名。`stages` 是**那次 run 自己的**序列，
+     * 本来就该跟着那个 run 走，改名只影响新 run，语义正确。
+     */
+    flowStageTraitsOf(domainId: string): { name: string; instruction: string } | undefined;
     flowSpecOf(id: string): FlowSpec | undefined;
     /** 保存（新建或更新，version 自增）；调用方负责先 `validateStages` */
     saveFlowSpec(input: FlowSpecInput, options?: { builtin?: boolean }): FlowSpec;
@@ -1505,18 +1507,26 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const where = opts?.includeDeleted === true ? '' : ' WHERE deleted_at IS NULL';
         const rows = db
             .prepare(
-                `SELECT id, profile_id, domain_type, domain_id, model_key, created_at FROM bots${where} ORDER BY domain_type ASC, id ASC`,
+                `SELECT id, domain_type, domain_id, model_key, color, instructions, reasoning_effort, created_at
+                 FROM bots${where} ORDER BY domain_type ASC, id ASC`,
             )
             .all() as Record<string, unknown>[];
+        const text = (value: unknown): string | undefined =>
+            typeof value === 'string' && value.trim() !== '' ? value : undefined;
         return rows.map((row) => {
             const domainId = row['domain_id'];
-            const modelKey = row['model_key'];
+            const modelKey = text(row['model_key']);
+            const color = text(row['color']);
+            const instructions = text(row['instructions']);
+            const reasoningEffort = text(row['reasoning_effort']);
             return {
                 id: String(row['id']),
-                profileId: String(row['profile_id']),
                 domainType: String(row['domain_type']),
                 ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
-                ...(typeof modelKey === 'string' && modelKey.trim() !== '' ? { modelKey } : {}),
+                ...(modelKey === undefined ? {} : { modelKey }),
+                ...(color === undefined ? {} : { color }),
+                ...(instructions === undefined ? {} : { instructions }),
+                ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
                 createdAt: Number(row['created_at']),
             };
         });
@@ -1528,40 +1538,19 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             Record<string, unknown>
         >;
         // 实例 id → 出生模板：`room_members` 只存 bot_id，重启后没有 profileId 就解析不出名字 / 模型
-        const profileOf = new Map(readBots().map((bot) => [bot.id, bot.profileId]));
+
         const out: Record<string, RoomMember[]> = {};
         for (const row of rows) {
             const id = String(row['entity_id']);
             const botId = String(row['bot_id']);
-            const profileId = profileOf.get(botId);
             const member: RoomMember = {
                 botId,
-                ...(profileId === undefined ? {} : { profileId }),
                 ...(row['persona'] === null ? {} : { persona: String(row['persona']) }),
             };
             (out[id] ??= []).push(member);
         }
         return out;
     };
-
-    const toRole = (row: Record<string, unknown>): BotProfile => ({
-        id: String(row['id']),
-        type: String(row['type']),
-        name: String(row['name']),
-        color: String(row['color']),
-        instructions: String(row['instructions']),
-        modelKey: row['model_key'] === null ? null : String(row['model_key']),
-        reasoningEffort: row['reasoning_effort'] === null ? null : String(row['reasoning_effort']),
-        createdAt: Number(row['created_at']),
-        updatedAt: Number(row['updated_at']),
-    });
-
-    const toBotProfileDefaults = (row: Record<string, unknown>): BotProfileDefaults => ({
-        type: String(row['type']),
-        modelKey: row['model_key'] === null ? null : String(row['model_key']),
-        reasoningEffort: row['reasoning_effort'] === null ? null : String(row['reasoning_effort']),
-        updatedAt: Number(row['updated_at']),
-    });
 
     // ── 域表读写（saveTask / saveProject 与老库迁移共用）─────────────────
 
@@ -2304,13 +2293,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
 
     return {
         db,
-        listBotProfiles(): BotProfile[] {
-            const rows = db
-                .prepare('SELECT * FROM bot_profiles ORDER BY type ASC, created_at ASC, rowid ASC')
-                .all() as Record<string, unknown>[];
-            return rows.map(toRole);
-        },
-        ensureBot(domainType: string, domainId: string, profileId?: string): string | undefined {
+        ensureBot(domainType: string, domainId: string): string {
             const found = db
                 /*
                  * 只找活的（059）：软删过的 bot 不能因为「同 domain 又需要一个」就被神秘地复活 ——
@@ -2319,17 +2302,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? AND deleted_at IS NULL LIMIT 1')
                 .get(domainType, domainId) as { id: string } | undefined;
             if (found !== undefined) return found.id;
-            // 给了 profileId 就用它（阶段 bot：每个节点一个 profile，名字 = 节点名）；
-            // 否则同类型取建得最早的那个当模板（2026-11-30 删了 primary_flag）
-            const template =
-                profileId === undefined
-                    ? (db
-                          .prepare('SELECT id FROM bot_profiles WHERE type = ? ORDER BY created_at ASC, rowid ASC LIMIT 1')
-                          .get(domainType) as { id: string } | undefined)
-                    : (db.prepare('SELECT id FROM bot_profiles WHERE id = ?').get(profileId) as
-                          | { id: string }
-                          | undefined);
-            if (template === undefined) return undefined;
+
             const botId = `bot-${domainId}`;
             /*
              * 建 bot 时可能撞上一条**软删的老记录**（`id` = `bot-<domainId>` 是拼出来的，同一个
@@ -2338,10 +2311,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
              *
              * 所以两条都做：有旧记录就复活（清 deleted_at），没有就插。复活而不是换 id，是为了
              * 接回它的 session 历史（那是按 botId 索引的）。
+             *
+             * 2026-12-09：出厂值（颜色 / 人格）在建这一刻就写进本行 —— 没有模板可继承了。
              */
+            const traits = defaultBotTraitsOf(domainType);
             db.prepare(
-                'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
-            ).run(botId, template.id, domainType, domainId, Date.now());
+                'INSERT OR IGNORE INTO bots (id, domain_type, domain_id, created_at, color, instructions) VALUES (?,?,?,?,?,?)',
+            ).run(botId, domainType, domainId, Date.now(), traits.color, traits.instructions);
             db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return botId;
         },
@@ -2371,51 +2347,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
                 botId,
             );
-        },
-        upsertBotProfile(role: BotProfile): void {
-            db.exec('BEGIN IMMEDIATE');
-            try {
-                db.prepare(
-                    'INSERT INTO bot_profiles (id, type, name, color, instructions, model_key, reasoning_effort, created_at, updated_at) ' +
-                        'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
-                        'name=excluded.name, color=excluded.color, instructions=excluded.instructions, ' +
-                        'model_key=excluded.model_key, reasoning_effort=excluded.reasoning_effort, ' +
-                        'updated_at=excluded.updated_at',
-                ).run(
-                    role.id,
-                    role.type,
-                    role.name,
-                    role.color,
-                    role.instructions,
-                    role.modelKey === null || role.modelKey === '' ? null : role.modelKey,
-                    role.reasoningEffort,
-                    role.createdAt,
-                    role.updatedAt,
-                );
-                db.exec('COMMIT');
-            } catch (error) {
-                db.exec('ROLLBACK');
-                throw error;
-            }
-        },
-        listBotProfileDefaults(): BotProfileDefaults[] {
-            const rows = db.prepare('SELECT * FROM bot_profile_defaults ORDER BY type ASC').all() as Record<
-                string,
-                unknown
-            >[];
-            return rows.map(toBotProfileDefaults);
-        },
-        getBotProfileDefaults(type: string): BotProfileDefaults | undefined {
-            const row = db.prepare('SELECT * FROM bot_profile_defaults WHERE type = ?').get(type) as
-                | Record<string, unknown>
-                | undefined;
-            return row === undefined ? undefined : toBotProfileDefaults(row);
-        },
-        setBotProfileDefaults(config: BotProfileDefaults): void {
-            db.prepare(
-                'INSERT INTO bot_profile_defaults (type, model_key, reasoning_effort, updated_at) VALUES (?,?,?,?) ' +
-                    'ON CONFLICT(type) DO UPDATE SET model_key=excluded.model_key, reasoning_effort=excluded.reasoning_effort, updated_at=excluded.updated_at',
-            ).run(config.type, config.modelKey, config.reasoningEffort, config.updatedAt);
         },
         appendItem(roomId: string, item: Item): Item {
             const result = db
@@ -2488,6 +2419,26 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .prepare('SELECT * FROM flow_specs ORDER BY builtin DESC, id ASC')
                 .all() as Record<string, unknown>[];
             return rows.map(flowSpecOfRow);
+        },
+        flowStageTraitsOf(domainId: string) {
+            const [runId, stageId] = domainId.split(':');
+            if (runId === undefined || stageId === undefined) return undefined;
+            const row = db.prepare('SELECT stages FROM flow_runs WHERE id = ?').get(runId) as
+                | { stages: string }
+                | undefined;
+            if (row === undefined) return undefined;
+            let stages: Array<{ id?: string; name?: string; executor?: { data?: { instruction?: string } } }>;
+            try {
+                stages = JSON.parse(row.stages) as typeof stages;
+            } catch {
+                return undefined;
+            }
+            const stage = stages.find((item) => item.id === stageId);
+            if (stage === undefined) return undefined;
+            return {
+                name: typeof stage.name === 'string' ? stage.name : stageId,
+                instruction: stage.executor?.data?.instruction ?? '',
+            };
         },
         flowSpecOf(id) {
             const row = db.prepare('SELECT * FROM flow_specs WHERE id = ?').get(id) as
@@ -2808,16 +2759,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 而且按房间分目录，房间没了它就再没有入口能发现（账本 read-path 的验收之一）。
             // 不用 mirror 包：removeRoomOutputs 自己吞掉所有失败（删不掉不让删房间失败）
             if (dataRoot !== undefined) removeRoomOutputs(dataRoot, roomId);
-        },
-        deleteBotProfile(roleId: string): void {
-            // 成员是从角色表派生的：删了角色，各房间的成员名单下一次派生时就少一个，
-            // 但那间房的会话/投递还挂着这个 id，不清就是永久孤儿。
-            db.prepare('DELETE FROM deliveries WHERE bot_id = ?').run(roleId);
-            db.prepare('DELETE FROM bot_profiles WHERE id = ?').run(roleId);
-            // 老库里 bot 都是实体：身份行只在确实属于 bot 时删（防 id 撞到房间）
-            db.prepare("DELETE FROM entities WHERE id = ? AND type = 'bot'").run(roleId);
-            // 库删干净后再清会话文件（`.jsonl`）：失败只是残留文件，不会把库和文件弄成半截
-            removeJournalsOfBot(roleId);
         },
         members(): Record<string, RoomMember[]> {
             return readMembers();

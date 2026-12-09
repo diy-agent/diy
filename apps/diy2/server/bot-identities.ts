@@ -8,7 +8,8 @@
 // 所有成员都会被过滤掉（症状：`room has no bot`）。实例只换 identity：名字 / 颜色 /
 // 人格 / 模型仍从它的出生模板继承（`botOfInstance`）。
 
-import { botOfInstance, botOfProfile } from '@diy-agent/protocol';
+import { botOf } from '@diy-agent/protocol';
+import { defaultBotTraitsOf } from '@diy-agent/entity-runtime';
 import type { Bot, Room, Store } from '@diy-agent/entity-runtime';
 
 /** 容器自己持有的名字（Room 没有 name：任务在 `data.title`、项目在 `data.name`） */
@@ -52,27 +53,27 @@ function derivedName(
 }
 
 /**
- * 现算身份表（不做缓存）：角色改名 / 新建实例都该立刻可见，缓存反而要维护失效点。
- * 行数很少（角色十几个、实例几十个），每次成员解析多一条小查询可以接受。
+ * 现算身份表（不做缓存）：改名 / 新建实例都该立刻可见，缓存反而要维护失效点。
+ * 行数很少（实例几十个），每次成员解析多一条小查询可以接受。
+ *
+ * **2026-12-09 起没有出生模板了**：身份直接从 `bots` 那一行来（颜色 / 人格 / 模型都在行上），
+ * 名字仍然现算 —— 任务 / 项目 bot 从依附对象取，阶段 bot 从它那次 run 的 `stages` 取。
  */
 export function botIdentitiesOf(store: Store): Bot[] {
-    const profiles = store.listBotProfiles();
-    const identities = profiles.map((role) => botOfProfile(role, store.getBotProfileDefaults(role.type)));
-    const byProfile = new Map(profiles.map((role) => [role.id, role]));
     const rooms = store.listRooms();
-    for (const bot of store.listBots()) {
-        const profile = byProfile.get(bot.profileId);
-        if (profile === undefined) continue;
-        const identity = botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId);
-        // 实例级模型覆盖（2026-12-04）：工作流步骤 bot 可以各用各的模型，不跟着 profile 走
-        const overridden =
-            bot.modelKey === undefined ? identity : { ...identity, modelKey: bot.modelKey };
-        const name = derivedName(bot, rooms) || profile.name;
-        // 工作流步骤 bot：人格也换成「这一步的职责」，不沿用任务那个「任务视角：…」
-        // （2026-12-02 用户：「上下文也需要一致，不然 bot 会无法识别或称呼混乱」）
-        // 旧模型（workflow-step）的 persona 定制随旧表一起下线（迁移 051）：
-        // 老库里可能还留着这类 bot 行，按普通 bot 处理即可。
-        identities.push({ ...overridden, name });
-    }
-    return identities;
+    return store.listBots().map((row) => {
+        const fallback = defaultBotTraitsOf(row.domainType);
+        if (row.domainType === 'flow-stage') {
+            // 阶段 bot 的 domainId 是 `${runId}:${stageId}`，不是房间 —— 名字与人设得从
+            // 那次 run 的 stages 快照里取（见 `Store.flowStageTraitsOf` 的说明）
+            const stage = store.flowStageTraitsOf(row.domainId ?? '');
+            return botOf(
+                row,
+                stage?.name ?? row.domainId ?? row.id,
+                { color: fallback.color, instructions: stage?.instruction ?? fallback.instructions },
+            );
+        }
+        const name = derivedName(row, rooms) || fallback.label;
+        return botOf(row, name, fallback);
+    });
 }
