@@ -54,7 +54,9 @@ beforeEach(async () => {
                 calls.push(`markRead:${id}`);
             },
         },
-        botProfiles: {
+        // 2026-12-09：这组接口从 `botProfiles` 改名到 `bots`（bot_profiles 表已删）；
+        // 测试还 mock 着旧名 ⇒ rows 永远是空、批量动作没有目标，两条用例一直红。
+        bots: {
             list: async () => [],
             rows: async () => ({ rows: botRows }),
             retry: async (targets: Array<{ roomId: string; botId: string }>) => {

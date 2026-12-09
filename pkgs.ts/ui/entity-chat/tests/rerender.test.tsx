@@ -160,7 +160,7 @@ beforeEach(async () => {
     // store 是**模块级单例**：上一个用例可能把「在看哪儿」留在别处。每个用例都从
     // 「第一个房间」出发，否则 navigate 会早退（同一位置不动），计数永远是 0。
     await act(async () => {
-        actions.navigate({ page: 'room', id: 'proj:diy' });
+        actions.select('proj:diy');
     });
 });
 
@@ -186,7 +186,7 @@ describe('父级重渲不穿透到行', () => {
     it('换高亮时侧栏确实重渲了（探针作证），但一行都没被穿透', async () => {
         const mark = tally.mark();
         await act(async () => {
-            actions.navigate({ page: 'room', id: 'task:t-open' });
+            actions.select('task:t-open');
         });
         const count = tally.since(mark);
         // 父级重渲的证据：navContext 变了，注册来源的 render 被再调一次
@@ -211,7 +211,7 @@ describe('行内那一格变了：单值订阅只通知该通知的', () => {
         // 首屏地址落在第一个房间（proj:diy）→ 切到它下面的任务
         const mark = tally.mark();
         await act(async () => {
-            actions.navigate({ page: 'room', id: 'task:t-open' });
+            actions.select('task:t-open');
         });
         const count = tally.since(mark);
         expect(count('probe:current:proj:diy')).toBe(1);
@@ -224,11 +224,11 @@ describe('行内那一格变了：单值订阅只通知该通知的', () => {
 
     it('切到同一行是空操作（不发任何重渲）', async () => {
         await act(async () => {
-            actions.navigate({ page: 'room', id: 'task:t-open' });
+            actions.select('task:t-open');
         });
         const mark = tally.mark();
         await act(async () => {
-            actions.navigate({ page: 'room', id: 'task:t-open' });
+            actions.select('task:t-open');
         });
         const count = tally.since(mark);
         expect(count('probe:current:proj:diy')).toBe(0);
@@ -239,7 +239,7 @@ describe('行内那一格变了：单值订阅只通知该通知的', () => {
     it('列表本身没换（只是高亮变了）时，订阅 rooms 的探针不动', async () => {
         const mark = tally.mark();
         await act(async () => {
-            actions.navigate({ page: 'room', id: 'task:t-open' });
+            actions.select('task:t-open');
         });
         expect(tally.since(mark)('probe:rooms')).toBe(0);
     });
