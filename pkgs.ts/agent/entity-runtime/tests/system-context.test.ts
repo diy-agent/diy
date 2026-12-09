@@ -296,6 +296,40 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         expect(step.user).toContain('diy');
         expect(ctx.system).toBe(open.system);
     });
+
+    it('self：开段那一刻缺席（system 里没有它），有了用量只走 self 增量', () => {
+        const repo = tmp();
+        // 模拟 session 那边的取数：先没有（一步都没跑），再给一个
+        let self: { window?: { used: number; limit: number; ratio: number } } | undefined;
+        const ctx = createRoomContext({
+            spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
+            cwd: repo,
+            skillsRoot: join(tmp(), 'skills'),
+            self: () => self as never,
+        });
+        const open = ctx.open();
+        // ★ 关键：self 是「每步都变」的单元，**绝不能冻进 system 快照** —— 否则每步都要
+        //   发一条增量去纠正那个过期的值。它只在 user 增量里出现。
+        expect(varsOf(open.system)).not.toContain('  self:');
+
+        // 首步：一步还没跑过 ⇒ 空增量（与未接入前逐字一致）
+        expect(ctx.step().user).toBe('');
+        ctx.commit();
+
+        self = { window: { used: 52000, limit: 200000, ratio: 26 } };
+        const step = ctx.step();
+        expect(step.delta?.paths).toEqual(['self']);
+        expect(step.user).toContain('ratio: 26');
+        expect(ctx.system).toBe(open.system);
+        ctx.commit();
+
+        // 再变一次 → 再一条；system 依旧逐字不动（前缀缓存不破）
+        self = { window: { used: 61000, limit: 200000, ratio: 30.5 } };
+        const again = ctx.step();
+        expect(again.delta?.paths).toEqual(['self']);
+        expect(again.user).toContain('30.5');
+        expect(ctx.system).toBe(open.system);
+    });
 });
 
 describe('instructionsOf', () => {

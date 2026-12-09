@@ -393,9 +393,11 @@ export const AssembleGlobalsSchema = z.object({
     /**
      * **自量**（##404 / ##9 提案）：agent 自己的钱与窗口 —— 三个**能改变行为**的数。
      *
-     * 为什么进 runtime 而不是 system：这些数**每步都变**（`window` 随本步 token、`last` 随上一步、
-     * `turn` 随本轮累计），进 system ⇒ 前缀缓存每步作废（实测 cacheRead 占 92~99%，一改就是几十倍
-     * 输入成本）。故 `PLACE_CANDIDATES` 里 `system: false`。
+     * 为什么**只走 user 增量**、绝不出现在 system 里：这些数**每步都变**（`window` 随本步 token、
+     * `last` 随上一步、`turn` 随本轮累计），进了 system 段首快照 ⇒ 每步都要重建它，
+     * 前缀缓存每步作废（实测 cacheRead 占 92~99%，一改就是几十倍输入成本）。
+     * ##520 之后没有 system/runtime 两容器了，这条约束改由**开段时它缺席**实现
+     * （`room.ts::contextSessionOf` 拿不到 session 就没有 self）—— 它只会以 `vars:` 增量出现。
      *
      * 为什么只这三个：别的（tok/s、per-tool 耗时、chunk 间隔）看得到但无法据此改变决定 ——
      * 纯占字节且稀释注意力（判据在 `shared/context/self.ts` 头注）。
@@ -431,7 +433,7 @@ export const AssembleGlobalsSchema = z.object({
                 .describe('本轮累计（进程重启不影响：来自本轮现场）'),
         })
         .optional()
-        .describe('自量：窗口占用 / 上一步消耗 / 本轮累计（每步都变，故归 runtime；量不到的子项缺席）'),
+        .describe('自量：窗口占用 / 上一步消耗 / 本轮累计（每步都变，只走 user 增量；量不到的子项缺席）'),
 });
 export type AssembleGlobals = z.infer<typeof AssembleGlobalsSchema>;
 
