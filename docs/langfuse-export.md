@@ -157,15 +157,44 @@ diy2 traces replay                    # 手动补（启动时也会自动补一�
    `Authorization`」—— 把云端凭证发给本机 Jaeger，是这类配置漂移里最难被发现的一种。
    现在两个 HEADERS 与端点同进同出。
 
-## 6. 与 Jaeger / Logfire 的关系
+## 6. 与 Jaeger / Logfire 的关系：**可以同时推**
 
-三条出口**互不排斥**：
+三条出口互不排斥，而且**外部那几条可以同时开**（2026-12-09 用户裁「改 diy2 支持多出口」）：
 
-| 出口 | 开法 | 用途 |
+| 出口 | 开法 | 走哪条配置 |
 |---|---|---|
-| 本地文件（`<home>/log/trace/*.jsonl`） | 缺省就开，`DIY2_TRACES=0` 才关 | 自包含、`grep` 用、离线可补 |
-| Jaeger（本机 UI） | dev 启动器自动拉起；手工起给 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` | 瀑布图、按 trace_id 检索 |
-| Langfuse / Logfire（云） | 上面 §2 | 会话聚合、花费、跨天对比、团队共享 |
+| 本地文件（`<home>/log/trace/*.jsonl`） | 缺省就开，`DIY2_TRACES=0` 才关 | — |
+| Jaeger（本机 UI） | dev 启动器自动拉起；手工起给 `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` | `OTEL_EXPORTER_OTLP_ENDPOINT` |
+| Langfuse（云） | §2 | `<home>/langfuse.json` 或 `LANGFUSE_*` |
+| Logfire（云） | `<home>/logfire.json` 里**同时**给 `token` 与 `endpoint` | `<home>/logfire.json` |
 
-**同时指两个云后端**：OTel 的单个 exporter 只能配一个 endpoint。要同时推，要么中间放一个
-Collector，要么起两个实例。diy2 不做「多出口编排」—— 那是 collector 的活。
+规则（`apps/diy2/server/otlp.ts` 的 `otlpExportsOf`）：
+
+- **配了几个就推几个**，去重按 endpoint（同地址不重复推）
+- 每条出口**各自一个队列、各自一个 spool 目录**（`spool/<名字>/`）—— 这是「一个后端挂了
+  不能拖累另一个」的关键：共用队列的话，一个后端卡住会把批次积压到所有人的队列里
+- `diy2 traces status` 逐条列出（端点 + 认证来源 + **各自的**待补发数）
+- `diy2 traces replay` 各补各的；一个后端恢复不会去动别的后端的积压
+
+真机验证过（lab，一个真 Langfuse + 一个故意不可达的端点）：跑一轮后进程没崩，
+`spool/langfuse/` 空、`spool/logfire/` 积压 2 批；把后者改成可达地址后 `replay`
+补发成功（2 批 / 17491 字节）。
+
+`logfire.json` **只有 token、没有 endpoint** 时不算独立出口 —— 那是老语义
+（token 是显式出口的认证头），当独立出口等于凭空多推一个地方。
+
+## 7. 花费为什么不靠 Langfuse 的模型定价
+
+Langfuse 的花费 = 它自己的 model definition × 我们上报的 usage。而 `/api/public/models`
+需要 `models:CUD` 权限 —— 用 project key 实测回 **403**（`Access denied. The "models:CUD"
+permission is required`）。所以改走官方支持的「埋点直接给」：
+
+- `gen_ai.usage.cost`（总额）
+- `langfuse.observation.cost_details`（输入 / 输出 / 合计分项）
+
+价目来自 diy2 自己的目录（`modelRatesOf`，USD / 1M tokens）+ 同一套峰谷倍率 ——
+好处是 **Langfuse 上的钱与 diy2 界面上的钱是同一份口径**，不会两个数。
+真机实测：`totalCost = 0.00266805`，与 `17648 × 0.15/1e6 + 4 × 0.6/1e6` 对得上。
+
+`diy2.cost.basis` 会标出口径（一次调用 · 输入全价 · 不含 cache 折扣）——
+usage 里只有 total input，扣不了 cache 折扣，别把这个数当「精确账」。
