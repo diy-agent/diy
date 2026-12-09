@@ -353,6 +353,112 @@ describe('占位模型键 none@none/none', () => {
     });
 });
 
+describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
+    /*
+     * `asks` 是唯一「删了不能从事件流重建」的表。第 1 步（双写）只覆盖新写入，
+     * 存量那 448 行还是只有表 —— 不补这一刀，第 4 步删表就等于把历史提问扔掉。
+     */
+    function seedAsks(): { db: DatabaseSync; runtime: never; close: () => void } {
+        const db = new DatabaseSync(file);
+        db.exec(`
+            CREATE TABLE entities (id TEXT PRIMARY KEY, type TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, event TEXT NOT NULL,
+                subject TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+                actor TEXT, data TEXT NOT NULL
+            );
+            CREATE TABLE asks (
+                ask_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, at INTEGER NOT NULL,
+                request TEXT NOT NULL, state TEXT NOT NULL, answer TEXT, reason TEXT, settled_at INTEGER
+            );
+        `);
+        db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?)').run('room-1', 'task', 1);
+        const insert = db.prepare(
+            'INSERT INTO asks (ask_id, entity_id, at, request, state, answer, reason, settled_at) VALUES (?,?,?,?,?,?,?,?)',
+        );
+        const request = JSON.stringify({ askId: 'x', questions: [{ id: 'q1', question: '选？', kind: 'choice' }] });
+        // 三种终态 + 一条 pending
+        insert.run('a-answered', 'room-1', 100, request, 'answered', JSON.stringify({ answers: [] }), null, 250);
+        insert.run('a-expired', 'room-1', 200, request, 'expired', null, '被新提问顶掉', 350);
+        insert.run('a-cancelled', 'room-1', 300, request, 'cancelled', null, '人撤回了', 450);
+        insert.run('a-pending', 'room-1', 400, request, 'pending', null, null, null);
+
+        const runtime = {
+            db,
+            transaction: (fn: () => unknown) => fn(),
+            hasTable: (name: string) =>
+                db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined,
+            columns: (table: string) =>
+                new Set((db.prepare(`pragma table_info("${table}")`).all() as Array<{ name: string }>).map((r) => r.name)),
+            log: () => undefined,
+        } as never;
+        return { db, runtime, close: () => db.close() };
+    }
+
+    it('每行产出 asked + 终态；pending 只有 asked', () => {
+        const { db, runtime, close } = seedAsks();
+        migrations.find((item) => item.id === 'asks-into-events')?.up(runtime);
+        const rows = db
+            .prepare("SELECT event, json_extract(data, '$.askId') AS askId FROM events ORDER BY seq ASC")
+            .all() as Array<{ event: string; askId: string }>;
+        close();
+
+        expect(rows.filter((row) => row.event === 'ask.asked')).toHaveLength(4);
+        expect(rows.filter((row) => row.event === 'ask.answered').map((row) => row.askId)).toEqual(['a-answered']);
+        // expired 与 cancelled 都是终态，但**状态写进 data.state**：
+        // 派生时少了它，「过期」会被误判成「撤回」，界面上两种卡片长得不一样
+        expect(rows.filter((row) => row.event === 'ask.cancelled').map((row) => row.askId).sort()).toEqual([
+            'a-cancelled',
+            'a-expired',
+        ]);
+    });
+
+    it('派生出的状态与表逐行一致（含 expired / cancelled 的区分）', () => {
+        const { db, runtime, close } = seedAsks();
+        migrations.find((item) => item.id === 'asks-into-events')?.up(runtime);
+        const bad = db
+            .prepare(
+                `WITH asked AS (SELECT json_extract(data,'$.askId') id FROM events WHERE event='ask.asked'),
+                      ans   AS (SELECT json_extract(data,'$.askId') id FROM events WHERE event='ask.answered'),
+                      can   AS (SELECT json_extract(data,'$.askId') id,
+                                       COALESCE(json_extract(data,'$.state'),'cancelled') st
+                                  FROM events WHERE event='ask.cancelled')
+                 SELECT COUNT(*) AS n FROM asks a
+                  LEFT JOIN asked q ON q.id = a.ask_id
+                  LEFT JOIN ans   n ON n.id = a.ask_id
+                  LEFT JOIN can   c ON c.id = a.ask_id
+                  WHERE q.id IS NULL
+                     OR a.state <> CASE
+                          WHEN n.id IS NOT NULL THEN 'answered'
+                          WHEN c.id IS NOT NULL THEN c.st
+                          ELSE 'pending' END`,
+            )
+            .get() as { n: number };
+        close();
+        expect(Number(bad.n)).toBe(0);
+    });
+
+    it('幂等：已经回填过的 askId 不再重复写', () => {
+        const { db, runtime, close } = seedAsks();
+        const migration = migrations.find((item) => item.id === 'asks-into-events');
+        migration?.up(runtime);
+        const first = (db.prepare("SELECT COUNT(*) AS n FROM events WHERE event LIKE 'ask.%'").get() as { n: number }).n;
+        migration?.up(runtime);
+        const second = (db.prepare("SELECT COUNT(*) AS n FROM events WHERE event LIKE 'ask.%'").get() as { n: number }).n;
+        close();
+        expect(second).toBe(first);
+    });
+
+    it('实体不存在的 ask 写不进事件（外键），跳过而不是让迁移失败', () => {
+        const { db, runtime, close } = seedAsks();
+        db.prepare(
+            'INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)',
+        ).run('a-orphan', 'room-gone', 500, JSON.stringify({ askId: 'orphan' }), 'pending');
+        expect(() => migrations.find((item) => item.id === 'asks-into-events')?.up(runtime)).not.toThrow();
+        close();
+    });
+});
+
 function input(id: string) {
     return {
         id,

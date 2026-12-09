@@ -7,6 +7,7 @@
 export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifact-title': '9c86f97d50b0c762', /* 036-artifact-title.ts */
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
+    'asks-into-events': '3ae73b50cf054720', /* 070-asks-into-events.ts */
     'bot-id-semantics': 'ddcd0339e8653290', /* 029-bot-id-semantics.ts */
     'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */

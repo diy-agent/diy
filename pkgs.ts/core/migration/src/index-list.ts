@@ -75,6 +75,7 @@ import { migration as m66 } from './066-unit-requirement.js';
 import { migration as m67 } from './067-unit-single-level.js';
 import { migration as m68 } from './068-unit-focus-and-closed.js';
 import { migration as m69 } from './069-unit-requirement-from-title.js';
+import { migration as m70 } from './070-asks-into-events.js';
 import type { Migration } from './types.js';
 
 /**
@@ -154,6 +155,7 @@ export const migrations: readonly Migration[] = [
     m67,
     m68,
     m69,
+    m70,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

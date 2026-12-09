@@ -1719,6 +1719,51 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /** 事件名 = `<type>.<verb>`：插件事件因此自动带上自己的命名空间 */
+
+/**
+ * `asks` 的一次写入 → 该落成哪条事件（2026-12-09，u233）。
+ *
+ * 三种状态转换各一条：
+ *   · `pending`                     → `ask.asked`     （谁问、问什么）
+ *   · `answered`                    → `ask.answered`  （答了什么）
+ *   · `cancelled` / `expired`       → `ask.cancelled` （为什么作废：人撤回 / 被新提问顶掉）
+ *
+ * 为什么 `expired` 也归 cancelled：「过期」是业务上的作废，不是第四种生命周期终点。
+ * 派生「已回答的历史卡片」时两者都是终态，分得太细只会让读端多一个分支。
+ * 真要区分，`data.reason` 里已经写得清清楚楚。
+ *
+ * `at` 用**转换发生的那一刻**（settledAt），不是提问发起时 —— 事件流按时间读，
+ * 用提问时刻排会把「今天答的」摆到「三天前问的」位置。
+ *
+ * 返回 undefined 表示这次写入没有产生新事实（重复写同一个状态），不该再记一条。
+ */
+function askEventOf(record: AskRecord): { at: number; event: string; data: Record<string, unknown> } | undefined {
+    if (record.state === 'pending') {
+        return {
+            at: record.at,
+            event: 'ask.asked',
+            data: { askId: record.askId, request: record.request },
+        };
+    }
+    const at = record.settledAt ?? record.at;
+    if (record.state === 'answered') {
+        return {
+            at,
+            event: 'ask.answered',
+            data: { askId: record.askId, ...(record.answer === undefined ? {} : { answer: record.answer }) },
+        };
+    }
+    return {
+        at,
+        event: 'ask.cancelled',
+        data: {
+            askId: record.askId,
+            state: record.state,
+            ...(record.reason === undefined ? {} : { reason: record.reason }),
+        },
+    };
+}
+
     const journalEventOf = (id: string): string => `${readEntity(id)?.type ?? 'task'}.journal`;
 
     /**
@@ -2825,20 +2870,53 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .reverse();
         },
         putAsk(record: AskRecord): void {
-            db.prepare(
-                'INSERT INTO asks (ask_id, entity_id, at, request, state, answer, reason, settled_at) VALUES (?,?,?,?,?,?,?,?) ' +
-                    'ON CONFLICT(ask_id) DO UPDATE SET state=excluded.state, answer=excluded.answer, ' +
-                    'reason=excluded.reason, settled_at=excluded.settled_at',
-            ).run(
-                record.askId,
-                record.entityId,
-                record.at,
-                JSON.stringify(record.request),
-                record.state,
-                record.answer === undefined ? null : JSON.stringify(record.answer),
-                record.reason ?? null,
-                record.settledAt ?? null,
-            );
+            /*
+             * 双写（2026-12-09，u233 第 1 步）：表照旧是唯一真源，**同时**把这次状态转换
+             * 记成一条事件 —— 为第 4 步「表退役、从事件派生」先把档案攒齐。
+             *
+             * 为什么要攒而不是直接切：`asks` 是唯一「删了就不能从事件流重建」的表
+             * （提问的生命周期只住在它里面）。存量还有 448 行要回填，而回填要拿**历史上
+             * 每次状态转换**的时刻与理由 —— 表里只留最终态（pending 的那 1 条），
+             * 「什么时候答的、为什么作废」都已经丢了。从这一版起不再丢。
+             *
+             * 事件名用 `<域>.<事>`：`ask.asked` / `ask.answered` / `ask.cancelled`。
+             * 与 `journalEventOf()` 的 `<type>.journal` 同一套写法（`events` 表本来就是
+             * 「subject + event + data」的通用流，不另造一张）。
+             */
+            const event = askEventOf(record);
+            transaction(() => {
+                db.prepare(
+                    'INSERT INTO asks (ask_id, entity_id, at, request, state, answer, reason, settled_at) VALUES (?,?,?,?,?,?,?,?) ' +
+                        'ON CONFLICT(ask_id) DO UPDATE SET state=excluded.state, answer=excluded.answer, ' +
+                        'reason=excluded.reason, settled_at=excluded.settled_at',
+                ).run(
+                    record.askId,
+                    record.entityId,
+                    record.at,
+                    JSON.stringify(record.request),
+                    record.state,
+                    record.answer === undefined ? null : JSON.stringify(record.answer),
+                    record.reason ?? null,
+                    record.settledAt ?? null,
+                );
+                /*
+                 * `events.subject` 外键指向 `entities` —— 实体不存在的库（老测试 / 极端情况）
+                 * 不该因为「顺手记的一条档案」而让 putAsk 抛错：这条路径以前不依赖实体存在，
+                 * 而它跑在一轮对话里，抛出去就是「提问失败」。
+                 * 所以先探一下实体在不在，不在就**跳过事件**（表照写）。真实库里 448 条 ask
+                 * 全部有对应实体（实测），跳过这条分支只会在「库本身不一致」时发生。
+                 */
+                const hasEntity =
+                    db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(record.entityId) !== undefined;
+                if (event !== undefined && hasEntity) {
+                    db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
+                        event.at,
+                        event.event,
+                        record.entityId,
+                        JSON.stringify(event.data),
+                    );
+                }
+            });
         },
         asksOf(entityId: string): AskRecord[] {
             const rows = db
