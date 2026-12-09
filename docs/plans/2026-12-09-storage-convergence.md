@@ -1,0 +1,170 @@
+# 存储收敛：从九张表到「一份事件流 + 派生表」
+
+> 状态：草稿（迁移路线，待用户拍第一步是否开工）
+>
+> 承接：`docs/demo/2026-12-09-dsh-simplified.html`（目标态）、
+> `docs/plans/2026-12-09-agui-review.md`（AG-UI 佐证）。
+> 本文只回答一件事：**怎么从现状走到目标态，每步能单独上线**。
+
+---
+
+## 0. 目标模型（一张表 + 若干派生表）
+
+```
+events(entity_id, seq, type, time, data)     ← 唯一真源，append-only
+  ├─ 房间公共层：user/message · conclusion · notice
+  ├─ bot 私有层：assistant/message（含 reasoning）· tool/call · tool/result · step/start · step/end
+  └─ 系统层：job/registered · job/settled · ask/asked · ask/answered · turn/start · turn/end
+
+派生表（都可丢弃重建）
+  ├─ llm_calls        ← assistant/message（turn, step, provider, model, tokens…）
+  ├─ tool_calls       ← tool/call
+  └─ turn_settlements ← turn/end（用量、金额、reason）
+
+固定大小投影（每 session 一份，O(1)）
+  └─ latestTurn: 'none' | 'open' | 'interrupted' | 'ended'
+```
+
+**判据（唯一一条）**：这张表丢了能不能从 `events` 完整重建？
+- 能 → 必须建（派生表 / 投影）
+- 不能 → 不许建（说明业务数据住在事件流之外，那是「两份对齐」的源头）
+
+---
+
+## 1. 现状：九张表，多数是重复的
+
+> 下面行数全部来自 **2026-12-09 对生产库 `~/.diy2/diy2.db` 的 `COUNT(*)`**（一次性盘点，
+> 不是活的指标；要看当前值请直接查库）。
+
+| 表 | 行数 | 是什么 | 判定 |
+|---|---|---|---|
+| `entity_items` | **81523** | 房间事件流（chat 15020 / tool 65200 / notice 785 / error 291） | ✅ **就是 events 的雏形** |
+| `room_entries` | 5297 | 房间公共条目（say 3207 / conclusion 2090） | ❌ **100% 可从 entity_items 重建**（见 §2） |
+| `deliveries` | 3029 | 投递状态机 | ❌ 进事件流就没这个概念 |
+| `asks` | 429 | 提问与回答 | ❌ 改成 `ask/asked` + `ask/answered` 事件 |
+| `turn_settlements` | 1209 | 每轮用量与金额 | ✅ 派生表（`llm_calls` 同构） |
+| `turn_open` | 1 | 哪个轮没结束 | ✅ 缩成 `latestTurn` 投影 |
+| `rooms_v0` | 24 | 容器（19 task + 5 project） | ✅ 保留（是身份，不是事件） |
+| `room_members` | 87 | 成员（每房 avg 1.0） | ❌ 房间一 bot，等于外键 |
+| `bots` | 79 | 身份 | ✅ 保留（扶正成父类） |
+| `bot_profiles` | 15 | 出生模板（8 行已死） | ❌ 删（color/instructions 用户已定删） |
+
+### 会话文件
+
+- 65 个 `.jsonl`，共 **454MB**，最大单个 **147MB**（`bot-01a2227a`，挂 9 个房）<!-- numbers-ok: 一次性盘点，2026-12-09 `du -sh ~/.diy2/sessions` / `ls -l` -->
+- 内容：`checkpoint` / `append` / `request` / `usage` / `compact` / `step` / `turn.start`
+- ⚠️ `reasoning` **只在这里**，DB 一条都没有（实测某会话 34/121 = 28%）
+
+---
+
+## 2. 关键实测：`room_entries` 是纯副本
+
+用 `entity_items` 反查 `room_entries` 的 5297 条：
+
+| 类型 | 条数 | 匹配方式 | 对不上的 |
+|---|---|---|---|
+| `conclusion` | 2090 | 按 `turnId` 关联 `entity_items` 的 `chat` 项 | **0** |
+| `say`（带 messageId） | 2545 | 按 `messageId` = `entity_items.id` | **0** |
+| `say`（老数据无 messageId） | 662 | 按 `text` + `at`（±5s） | **0** |
+| **合计** | 5297 | | **0** |
+
+**结论：`room_entries` 整张表可以删，读端改成 `itemsOf()` 过滤。**
+
+注意 `entity_items.seq` 是**全局自增**，而 `room_entries.seq` 是**房间内自增**——
+迁移时要按 `entity_id` 分组重编 seq（或直接用 `entity_items` 的 `(entity_id, seq)`）。
+
+---
+
+## 3. 分四步走（每步能单独上线）
+
+### 第 1 步：`room_entries` 降级成派生视图
+
+**改什么**
+- 写路径：删掉 `appendRoomEntry()` 的调用（`room.ts:1456`），改由 `appendItem()` 一处写
+- 读路径：`store.roomEntries(id)` 改成「`itemsOf(id)` 过滤出 say/conclusion 并重编 seq」
+- 表本身**先别删**（留着对照，出问题能回滚）
+
+**中间态是否自洽**：是。`RoomActor` 的 `log` 从「读表」变成「读 items 过滤」，其余不变。
+
+**风险**：`RoomLog.seq` 是房间内序号，用来做 `ingest`/水位。若直接从 `entity_items` 取，
+seq 会跳（因为混杂了 tool/notice）。**所以保留一张 `room_entries` 式的投影表更稳**，
+只是不再由业务代码写，而是由「写 items 时顺带派生」。
+
+**这一步实际产出**：一个写入口、两个读者（`RoomLog` 与水位的 seq 空间统一）。
+
+---
+
+### 第 2 步：`deliveries` 与 `asks` 并入事件流
+
+**deliveries（3029 行）**
+- 现状：每条消息 × 每个收件人一行，维护 `pending → working → delivered` 状态机
+- 改成：投递不再落表；消息进 `events` 就算送达。要「投递中」这个 UI 状态，
+  从 `latestTurn === 'open'` 推导
+- 崩溃恢复：`pendingDeliveries()` 改成「扫 events 找没有对应响应的 `user/message`」
+
+**asks（429 行）**
+- 现状：`putAsk` / `asksOf` / `pruneAsks` 一张表
+- 改成两个事件：`ask/asked{askId, request}` + `ask/answered{askId, answer}` 或 `ask/cancelled{askId, reason}`
+- 当前待答状态 = 投影（固定大小：pending 的 askId 集合）
+
+**中间态**：可先「双写」（既写表又写事件），比照读完一致后再删表。
+这是三处里唯一需要双写的，因为 asks 有「pending 必须落库」的硬要求。
+
+---
+
+### 第 3 步：`bot_profiles` 删除，`bots` 扶正
+
+**改什么**
+- `bots` 表加 `instructions` / `color`（按领域类型给常量默认，不再可配）
+- 迁移：每个 bot 行的 `profile_id` → 把 profile 的 `model_key` 落到 bot 行（已有该列）
+- 删 `bot_profiles`（15 行）与 `bot_profile_defaults`
+- `bot-identities.ts::botIdentitiesOf` 简化成「读 bots + 派生名字」
+
+**为什么能单独上线**：`derivedName` 早就从任务/项目名派生（2026-12-02 定的），
+profile 只剩 color / instructions / model_key 三样。用户已定删前两样。
+
+**风险**：设置页「机器人」那一段会消失。需要同时给出替代（按领域类型的默认模型）。
+
+---
+
+### 第 4 步：session 按房间分文件 + 事件流合一
+
+**这是最大的一步，也是唯一碰「数据搬家」的一步。**
+
+- 文件键：`sessions/<bot>.jsonl` → `sessions/<room>__<bot>.jsonl`（用户已裁 u192 = A）
+- **不复制旧文件**（147MB × 9 房 = 1.3GB）：旧文件原样留存并改名 `.pre-split`，
+  新文件从「按房间重建」生成
+- 重建源：`room_entries`（= 该房公共层）+ `entity_items`（= 工具调用与结果）
+- ⚠️ **reasoning 会丢**（34/121 = 28%），这是明知的代价，记在文档里
+
+**中间态**：新文件建好前，旧文件仍是唯一真源 → 需要一个「双读」窗口期。
+
+---
+
+## 4. 每步的收益与代价
+
+| 步 | 收益 | 代价 | 能单独上线 |
+|---|---|---|---|
+| 1 | 写入口从 2 个变 1 个；`room_entries` 不再会与 items 不一致 | 读路径多一层过滤（可缓存） | ✅ |
+| 2 | 删掉 3458 行状态机；「投递中」这个中间态消失 | asks 需要双写窗口；崩溃恢复改成扫事件 | ✅ |
+| 3 | 身份模型干净（一个领域一个 bot，父类只有 model） | 设置页机器人段消失，需替代 | ✅ |
+| 4 | 覆盖与 seq 撞号从根上消失；跨房间不再串味 | **reasoning 丢失 28%**；UI 读路径要改 | ✅（但最大） |
+
+---
+
+## 5. 不建议做的事
+
+1. **不要一步删表** —— 数据、服务端、UI 三层同时动，出事无法定位
+2. **不要用继承表（class table inheritance）代替派生表** —— 子表一旦是数据唯一居所，
+   事件流就不再是真源，等于把「两份对齐」换个地方重演
+3. **不要给 turn/step 建实体表** —— 只需要 `latestTurn` 一个枚举（O(1)），
+   历史轮次从事件流扫；建表就要 UPDATE，与 append-only 冲突
+4. **不要把 `reasoning` 丢掉再从 DB 重建** —— DB 里根本没有，重建不出来
+
+---
+
+## 6. 待用户拍的三件事
+
+1. **从第几步开始**（建议 1 → 2 → 3 → 4，但可以先只做 1 验证）
+2. **设置页「机器人」那段怎么替代**（按领域类型给默认 / 只留默认模型 / 整段删）
+3. **第 4 步的旧会话文件留多久**（永久归档 / 30 天后删 / 用户手动清）
