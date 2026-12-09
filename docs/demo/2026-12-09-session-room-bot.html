@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>session / room / bot 数据结构与消息流程</title>
+<style>
+  :root{
+    --bg:#0b0b0c; --panel:#121214; --panel-2:#17171a; --panel-3:#1c1c20;
+    --border:#27272a; --border-soft:#1f1f22;
+    --fg:#e4e4e7; --fg-muted:#a1a1aa; --fg-dim:#71717a;
+    --blue:#38bdf8; --green:#4ade80; --amber:#f59e0b; --violet:#a78bfa; --rose:#fb7185; --cyan:#22d3ee;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg); color:var(--fg); font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif; padding:0 0 60px}
+  header{position:sticky; top:0; z-index:10; display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--border); background:var(--panel)}
+  .h-title{font-weight:600; font-size:14px}
+  .h-sub{color:var(--fg-dim); font-size:12px}
+  .spacer{flex:1}
+  nav{display:flex; gap:6px; flex-wrap:wrap}
+  nav a{color:var(--fg-muted); text-decoration:none; font-size:12px; padding:3px 9px; border:1px solid var(--border); border-radius:999px}
+  nav a:hover{color:var(--blue); border-color:var(--blue)}
+  main{max-width:1180px; margin:0 auto; padding:0 20px}
+  section{margin-top:34px}
+  h2{font-size:15px; margin:0 0 4px; display:flex; align-items:center; gap:8px}
+  h2 .n{display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:6px; background:var(--panel-3); color:var(--blue); font-size:12px; font-weight:600}
+  h3{font-size:13px; margin:22px 0 8px; color:var(--fg); font-weight:600}
+  .lead{color:var(--fg-muted); font-size:12.5px; margin:2px 0 14px; max-width:900px}
+  .card{background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px 16px; margin-bottom:14px}
+  pre{background:#0e0e10; border:1px solid var(--border-soft); border-radius:8px; padding:12px 14px; overflow:auto; margin:0; font:12px/1.55 "SF Mono",ui-monospace,Menlo,monospace; color:#d4d4d8; max-height:520px}
+  code{font-family:"SF Mono",ui-monospace,Menlo,monospace; font-size:12px}
+  .k{color:var(--cyan)} .s{color:var(--green)} .n2{color:var(--amber)} .c{color:var(--fg-dim); font-style:italic}
+  table{width:100%; border-collapse:collapse; font-size:12.5px; margin:8px 0 4px}
+  th,td{text-align:left; padding:7px 10px; border-bottom:1px solid var(--border-soft); vertical-align:top}
+  th{color:var(--fg-muted); font-weight:500; font-size:11.5px; text-transform:none}
+  td code{background:var(--panel-3); padding:1px 5px; border-radius:4px; color:var(--cyan)}
+  .tag{display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px; border:1px solid}
+  .tag.db{color:var(--blue); border-color:#1e3a4d; background:#0d1b22}
+  .tag.file{color:var(--violet); border-color:#38284d; background:#170f22}
+  .tag.calc{color:var(--amber); border-color:#4d3a12; background:#221a0a}
+  .flow{display:flex; gap:10px; flex-wrap:wrap; align-items:stretch; margin:10px 0}
+  .step{flex:1 1 160px; background:var(--panel-2); border:1px solid var(--border); border-radius:8px; padding:10px 12px; position:relative}
+  .step b{display:block; font-size:12px; color:var(--blue); margin-bottom:4px}
+  .step span{font-size:11.5px; color:var(--fg-muted)}
+  .step .where{display:block; margin-top:6px; font-size:11px; color:var(--fg-dim)}
+  .note{border-left:3px solid var(--amber); background:#1a1608; padding:10px 14px; border-radius:0 8px 8px 0; font-size:12.5px; color:#e8d9b0; margin:12px 0}
+  .bad{border-left-color:var(--rose); background:#1c1013; color:#f5c3cc}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  @media (max-width:860px){ .grid2{grid-template-columns:1fr} }
+  .muted{color:var(--fg-dim)}
+  .pill{font-size:11px; color:var(--fg-dim); border:1px solid var(--border); border-radius:999px; padding:1px 8px; margin-left:6px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="h-title">session / room / bot —— 数据结构与消息流程</div>
+    <div class="h-sub">全部样本取自生产库 <code>~/.diy2</code>（2026-12-09），非示意</div>
+  </div>
+  <div class="spacer"></div>
+  <nav>
+    <a href="#overview">总览</a>
+    <a href="#tables">表</a>
+    <a href="#sessionfile">session 文件</a>
+    <a href="#envelope">信封</a>
+    <a href="#request">请求三段</a>
+    <a href="#flow">一次投递</a>
+    <a href="#issues">已知问题</a>
+  </nav>
+</header>
+
+<main>
+
+<section id="overview">
+  <h2><span class="n">0</span>三层各存什么</h2>
+  <p class="lead">
+    一句话：<b>房间是公共事件流</b>（谁在哪个房间说过什么，永远可查）；<b>session 是某个 bot 自己看见过的东西</b>（含它自己的思考与工具输出）；
+    <b>bot 是身份</b>（谁在说）。三者不是一份数据的三种视图 —— 房间记「发生过什么」，session 记「我看过什么」。
+  </p>
+  <div class="flow">
+    <div class="step"><b>room（房间）</b><span>公共层。人话、别人的结论、投递状态。</span><span class="where">DB：<code>room_entries</code> · <code>entity_items</code> · <code>deliveries</code></span></div>
+    <div class="step"><b>bot（身份）</b><span>谁在说。一个领域实体一个 bot，名字从任务/项目派生。</span><span class="where">DB：<code>bots</code> · <code>bot_profiles</code>（出生模板）</span></div>
+    <div class="step"><b>session（记忆）</b><span>这个 bot 的完整对话：人话 + 自己的思考 + 工具调用与结果。</span><span class="where">文件：<code>~/.diy2/sessions/&lt;bot&gt;.jsonl</code></span></div>
+  </div>
+  <div class="note">
+    <b>关键分工</b>：DB 里<b>没有</b>模型产出的思考（reasoning）与 assistant 正文 —— 它们只在 session 文件里。
+    DB 里能重建的是「房间公共层」：人话、结论、工具调用与结果（<code>entity_items</code> 的 tool 项带 args 与 output）。
+  </div>
+</section>
+
+<section id="tables">
+  <h2><span class="n">1</span>表结构<span class="pill">生产库实测</span></h2>
+  <p class="lead">只列这套模型相关的九张。字段名与约束逐字取自 <code>.schema</code>。</p>
+
+  <h3>bots —— 身份（一个领域实体一行）</h3>
+  <div class="card">
+<pre><span class="c">-- 归属：task / project / global（global 的 domain_id 为 NULL）</span>
+CREATE TABLE bots (
+    id          TEXT PRIMARY KEY,        <span class="c">-- bot-<领域 id>，如 bot-01a2511e-...</span>
+    profile_id  TEXT NOT NULL,           <span class="c">-- 出生模板（名字/颜色/人格/模型都从它继承）</span>
+    domain_type TEXT NOT NULL,           <span class="c">-- task | project | global | flow-stage</span>
+    domain_id   TEXT,                    <span class="c">-- 指向 tasks.id / projects.id</span>
+    created_at  INTEGER NOT NULL,
+    model_key   TEXT,                    <span class="c">-- 实例级模型覆盖（NULL = 跟模板）</span>
+    deleted_at  INTEGER                  <span class="c">-- 软删（2026-12-06）</span>
+);
+CREATE UNIQUE INDEX bots_domain ON bots(domain_type, domain_id);  <span class="c">-- 一个领域一个 bot</span></pre>
+  </div>
+  <p class="lead">实测：<b>79 行</b>（1 个 global，其余 task/project）；<code>bots_domain</code> 这个唯一索引就是「一个领域实体 = 一个 bot」的约束。</p>
+
+  <h3>bot_profiles —— 出生模板（15 行，其中 8 行已死）</h3>
+  <div class="card">
+<pre>CREATE TABLE bot_profiles (
+    id TEXT PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL,
+    color TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '',
+    model_key TEXT, reasoning_effort TEXT,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);</pre>
+  </div>
+  <table>
+    <tr><th>模板</th><th>类型</th><th>挂了多少 bot</th><th>状态</th></tr>
+    <tr><td><code>bot-mwh80b5n</code></td><td>task</td><td>49</td><td>服役中</td></tr>
+    <tr><td><code>bot-mwec50t5-1</code></td><td>task</td><td>23</td><td>服役中</td></tr>
+    <tr><td><code>bot-mwjurd40</code></td><td>project</td><td>5</td><td>服役中</td></tr>
+    <tr><td><code>bot-mwec50t2-1</code></td><td>project</td><td>2</td><td>服役中</td></tr>
+    <tr><td class="muted">profile-flow-*（8 个）</td><td>flow-stage</td><td>0</td><td class="muted">死数据（u219/u220 单 bot 后）</td></tr>
+  </table>
+  <div class="note">
+    <b>名字早就不来自 profile 了</b>：<code>bot-identities.ts::derivedName</code> 从任务标题 / 项目名派生
+    （用户 2026-12-02：「bot 本身不应该有 name 字段」）。profile 现在只剩 <code>color</code> / <code>instructions</code> / <code>model_key</code> 还在被继承。
+  </div>
+
+  <h3>rooms_v0 —— 容器（24 行）</h3>
+  <div class="card">
+<pre>CREATE TABLE rooms_v0 (
+    id TEXT PRIMARY KEY, type TEXT NOT NULL,   <span class="c">-- project | task（flow 房不在这张表）</span>
+    name TEXT NOT NULL, data TEXT NOT NULL,    <span class="c">-- JSON：dir / projectId / status / title…</span>
+    created_at INTEGER NOT NULL
+);</pre>
+  </div>
+  <p class="lead">实测：24 行（19 task + 5 project）。<b>12 个 flow 房不在这里</b> —— 它们是 <code>flow_runs</code> 的投影，<code>flowRoomData()</code> 现算出来的虚拟房间。</p>
+
+  <h3>room_members —— 成员（87 行，每个房间平均 1.0 个 bot）</h3>
+  <div class="card">
+<pre>CREATE TABLE room_members (
+    entity_id TEXT NOT NULL,     <span class="c">-- 房间</span>
+    bot_id    TEXT NOT NULL,
+    position  INTEGER NOT NULL,
+    persona   TEXT,
+    PRIMARY KEY (entity_id, bot_id)
+);</pre>
+  </div>
+  <div class="note bad">
+    <b>实测：avg 1.0 / max 1</b> —— 87 个 bot×room 对里没有一个多 bot 房。
+    也就是说 room 事实上<b>已经退化成 DM</b>，多人会话只剩 <code>route()</code> 那套没人用的代码。
+  </div>
+
+  <h3>room_entries —— 房间公共条目（人话 / 结论）</h3>
+  <div class="card">
+<pre>CREATE TABLE room_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_id TEXT NOT NULL,
+    seq    INTEGER NOT NULL,   <span class="c">-- ⚠ 房间自己的计数器，每个房都从 1 开始</span>
+    at     INTEGER NOT NULL,
+    entry  TEXT NOT NULL       <span class="c">-- JSON（kind / author / text / seq / at）</span>
+);</pre>
+  </div>
+  <p class="lead">实测全库：<code>say</code> 3189 条、<code>conclusion</code> 2082 条。</p>
+
+  <h3>entity_items —— 房间事件流（含工具调用）</h3>
+  <div class="card">
+<pre>CREATE TABLE entity_items (
+    seq       INTEGER PRIMARY KEY AUTOINCREMENT,   <span class="c">-- 全局自增（不是房间内序号）</span>
+    entity_id TEXT NOT NULL,
+    item      TEXT NOT NULL,    <span class="c">-- JSON：type = chat | tool | notice | error</span>
+    at        INTEGER NOT NULL
+);</pre>
+  </div>
+  <p class="lead">实测全库：<code>tool</code> 65200 · <code>chat</code> 14950 · <code>notice</code> 785 · <code>error</code> 291。</p>
+
+  <h3>flow_runs / deliveries / asks</h3>
+  <div class="grid2">
+    <div class="card">
+<pre>CREATE TABLE flow_runs (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+    template_id TEXT NOT NULL, stages TEXT NOT NULL,
+    current_stage TEXT, status TEXT NOT NULL DEFAULT 'running',
+    doc TEXT DEFAULT '', acceptance TEXT DEFAULT '[]',
+    history TEXT DEFAULT '[]', room_id TEXT,
+    bots TEXT DEFAULT '{}',   <span class="c">-- stage → botId 映射</span>
+    round INTEGER DEFAULT 0, reason TEXT,
+    gear TEXT DEFAULT 'auto',
+    owner_type TEXT DEFAULT 'task', owner_id TEXT,
+    spec_version INTEGER DEFAULT 0, ...
+);</pre>
+    </div>
+    <div class="card">
+<pre>CREATE TABLE deliveries (
+    entity_id TEXT NOT NULL, message_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    state TEXT NOT NULL,      <span class="c">-- pending | working | delivered | failed | cancelled</span>
+    updated_at INTEGER NOT NULL,
+    mode, turn, turn_id, text TEXT,
+    PRIMARY KEY (entity_id, message_id, bot_id)
+);
+
+CREATE TABLE asks (
+    ask_id TEXT PRIMARY KEY, entity_id TEXT NOT NULL,
+    request TEXT NOT NULL, state TEXT NOT NULL,
+    answer TEXT, reason TEXT, settled_at INTEGER, ...
+);</pre>
+    </div>
+  </div>
+</section>
+
+<section id="sessionfile">
+  <h2><span class="n">2</span>session 文件<span class="pill">~/.diy2/sessions/&lt;bot&gt;.jsonl</span></h2>
+  <p class="lead">
+    一个 bot 一个文件（<code>sessionJournalPath(dataRoot, botId)</code>）。<b>只追加</b>，行 = 一条记录，判别键是 <code>type</code>。
+    实测 65 个文件、共 454MB，最大单个 147MB。
+  </p>
+
+  <h3>五种记录</h3>
+  <table>
+    <tr><th>type</th><th>何时写</th><th>内容</th></tr>
+    <tr><td><code>checkpoint</code></td><td>轮末 / 压缩后</td><td><b>整份 transcript 快照</b>（entries）+ 水位 + 未闭合轮标记</td></tr>
+    <tr><td><code>append</code></td><td>轮内每一步</td><td>本步新增的 transcript 条目（崩溃不丢）</td></tr>
+    <tr><td><code>request</code></td><td>每次模型请求</td><td>三段摘要（system / tools / messages 的 bytes + hash）</td></tr>
+    <tr><td><code>usage</code></td><td>每步结束</td><td>该步 token 与当场算出的金额</td></tr>
+    <tr><td><code>compact</code> / <code>step</code> / <code>turn.start</code></td><td>各自发生时</td><td>压缩账 / 过程事件 / 轮开始</td></tr>
+  </table>
+
+  <h3>实际样本（房间「傻了：workflow UI优化」的 bot）</h3>
+  <div class="grid2">
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px">checkpoint（轮末快照）</div>
+<pre>{
+  <span class="k">"type"</span>: <span class="s">"checkpoint"</span>,
+  <span class="k">"at"</span>: <span class="s">"2026-12-09T08:15:49.365+0800"</span>,
+  <span class="k">"turn"</span>: <span class="n2">50</span>,
+  <span class="k">"collapsed"</span>: <span class="n2">0</span>,          <span class="c">// 已折叠条数</span>
+  <span class="k">"logSeq"</span>: <span class="n2">39</span>,            <span class="c">// ⚠ 已读水位（单值）</span>
+  <span class="k">"usage"</span>: { <span class="k">"inputTokens"</span>: <span class="n2">67915</span>, <span class="k">"outputTokens"</span>: <span class="n2">219</span> },
+  <span class="k">"closedTurnId"</span>: <span class="s">"turn-mxfdn8zi"</span>,   <span class="c">// 最后一轮已收尾</span>
+  <span class="k">"entries"</span>: [ <span class="c">/* 121 条 transcript 条目 */</span> ]
+}</pre>
+    </div>
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px">request（每次请求的三段摘要）</div>
+<pre>{
+  <span class="k">"type"</span>: <span class="s">"request"</span>,
+  <span class="k">"at"</span>: <span class="s">"2026-12-08T17:37:20.030+0800"</span>,
+  <span class="k">"turn"</span>: <span class="n2">34</span>, <span class="k">"turnId"</span>: <span class="s">"turn-mxei9osv"</span>,
+  <span class="k">"segments"</span>: [
+    { <span class="k">"kind"</span>: <span class="s">"system"</span>,   <span class="k">"bytes"</span>: <span class="n2">41203</span>, <span class="k">"hash"</span>: <span class="s">"a41a2e1cd8ad"</span> },
+    { <span class="k">"kind"</span>: <span class="s">"tools"</span>,    <span class="k">"bytes"</span>: <span class="n2">20040</span>, <span class="k">"hash"</span>: <span class="s">"2b8a5d4d1da8"</span> },
+    { <span class="k">"kind"</span>: <span class="s">"messages"</span>, <span class="k">"bytes"</span>: <span class="n2">37127</span>, <span class="k">"hash"</span>: <span class="s">"9e199920dcd6"</span> }
+  ],
+  <span class="k">"bytes"</span>: <span class="n2">98370</span>,
+  <span class="k">"modelKey"</span>: <span class="s">"chen56@opencode-go/deepseek-v4.1-flash"</span>
+}</pre>
+    </div>
+  </div>
+
+  <h3>transcript 条目（checkpoint.entries 的元素）</h3>
+  <p class="lead">两类：<code>origin: "public"</code>（房间公共层，人话与别人的结论）与 <code>origin: "self"</code>（自己这轮的产出：思考、工具调用、工具结果、正文）。</p>
+  <div class="grid2">
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px"><code>origin: "public"</code> —— 信封文本 + 结构副本</div>
+<pre>{
+  <span class="k">"message"</span>: {
+    <span class="k">"role"</span>: <span class="s">"user"</span>,
+    <span class="k">"content"</span>: <span class="s">"chat:\n  - from: \"agent:系统\"\n    text: \"提问「这条 run（fl-01a2514a）怎么收尾？」已经作废…\""</span>
+  },
+  <span class="k">"envelope"</span>: {                <span class="c">// 结构跟着走：附件要并进正文时重建</span>
+    <span class="k">"chat"</span>: [
+      { <span class="k">"from"</span>: <span class="s">"agent:系统"</span>, <span class="k">"text"</span>: <span class="s">"提问「…」已经作废：提问已被撤回。…"</span> }
+    ]
+  },
+  <span class="k">"origin"</span>: <span class="s">"public"</span>,
+  <span class="k">"seq"</span>: <span class="n2">22</span>,        <span class="c">// ⚠ 房间自己的 seq</span>
+  <span class="k">"turn"</span>: <span class="n2">48</span>
+}</pre>
+    </div>
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px"><code>origin: "self"</code> —— 思考（DB 里没有）</div>
+<pre>{
+  <span class="k">"message"</span>: {
+    <span class="k">"role"</span>: <span class="s">"assistant"</span>,
+    <span class="k">"content"</span>: [
+      {
+        <span class="k">"type"</span>: <span class="s">"reasoning"</span>,
+        <span class="k">"text"</span>: <span class="s">"Let me understand the situation. I'm the bot for room \"对齐所有room的bot 头像/压缩/windo\" — wait, actually my role is \"workflow UI优化\"…"</span>
+      }
+    ]
+  },
+  <span class="k">"origin"</span>: <span class="s">"self"</span>,
+  <span class="k">"turn"</span>: <span class="n2">38</span>
+}</pre>
+    </div>
+  </div>
+  <div class="note">
+    <b>reasoning 只在这里</b>：实测这份会话 121 条里 <b>34 条</b>是 reasoning（28%），而
+    <code>entity_items</code> 里 <code>reasoning</code> 计数 = <b>0</b>。它<b>会随请求发给模型</b>
+    （重启后 turn 49/50 的请求里有 24 条 assistant 带 <code>reasoning_content</code>，而进程 08:10 才重启）。
+  </div>
+</section>
+
+<section id="envelope">
+  <h2><span class="n">3</span>user 信封 —— 模型看到的每条消息长什么样</h2>
+  <p class="lead">
+    所有 <code>role:user</code> 消息都由 <code>user-envelope.ts</code> 产出，是<b>合法 YAML</b>，
+    键序固定 <code>vars → notify → chat</code>。空段不注入（<code>chat: []</code> 会让模型去读空数组）。
+  </p>
+  <div class="card">
+<pre><span class="k">vars:</span>                    <span class="c"># 变量增量（只有变化的原子单元；空 = 这步什么都没变，不注入）</span>
+  dirs:
+    project: ~/git/diy/diy
+    home: ~/.diy2/tasks/2026-11-28/01a2227a-…
+    workdir: ~/git/diy/diy
+
+<span class="k">notify:</span>                  <span class="c"># 机器事件：job-done / compact / 账本 / 日志 —— 不混进 chat</span>
+  - kind: journal
+    text: "记录 progress：PR #792 合入 main…"
+
+<span class="k">chat:</span>                    <span class="c"># 人 / agent 发言</span>
+  - from: "human:我"       <span class="c"># 词表：human:&lt;名&gt; / agent:&lt;名&gt;</span>
+    text: "表和文件都要"
+  - from: "agent:系统"
+    text: "提问「…」已经作废"
+    room: "workflow"       <span class="c"># 只有跨房间转发才带（本房间 ingest 的不带）</span></pre>
+  </div>
+  <table>
+    <tr><th>段</th><th>什么时候出现</th><th>谁产</th></tr>
+    <tr><td><code>vars</code></td><td>变量树有变化时（<code>ContextSession.step()</code>）</td><td><code>@diy-agent/context</code></td></tr>
+    <tr><td><code>notify</code></td><td>机器事件（<code>notify</code> 字段有值时）</td><td><code>room-log.ts::envelopePartsOf</code></td></tr>
+    <tr><td><code>chat</code></td><td>人话 / 别人的结论</td><td>同上</td></tr>
+  </table>
+  <div class="note">
+    <b>vars 与 chat/notify 是两条路</b>：信封里的 <code>vars</code> 由 <code>agent.ts</code> 每步 <code>takeDelta()</code> 后<b>单独作为一条 user 消息</b>追加；
+    <code>chat</code>/<code>notify</code> 则来自房间条目。二者在 transcript 里都是独立的 user 条目。
+  </div>
+</section>
+
+<section id="request">
+  <h2><span class="n">4</span>一次请求的三段<span class="pill">system / tools / messages</span></h2>
+  <p class="lead">实测一次真实请求（房间「傻了」的 bot，turn 34）：</p>
+  <div class="flow">
+    <div class="step"><b>system · 41,203 B</b><span>身份 + AGENTS.md 链 + 规则，<b>段内逐字复用</b>（缓存靠它）</span><span class="where">3 个 chunk：身份 37,942 B / read_image 460 B / run_code 885 B</span></div>
+    <div class="step"><b>tools · 20,040 B</b><span>12 个：ask / bash / work_artifact / run_code / submit_step_result / edit / compress / job / journal / post_room / write / read_image</span><span class="where">工具表按房间能力现算</span></div>
+    <div class="step"><b>messages · 37,127 B</b><span>transcript 全量（public + self）+ 本轮 user</span><span class="where">这份会话 121 条</span></div>
+  </div>
+  <div class="card">
+    <div class="muted" style="margin-bottom:6px">messages 段（前三条，实测）</div>
+<pre>[
+  { <span class="k">"role"</span>: <span class="s">"user"</span>, <span class="k">"bytes"</span>: <span class="n2">123</span>,  <span class="k">"preview"</span>: <span class="s">"[工作流] 工作流「需求：1.导航栏的工作流图标应隐藏已关闭的包括」已启动，共 5 个阶段。"</span> },
+  { <span class="k">"role"</span>: <span class="s">"user"</span>, <span class="k">"bytes"</span>: <span class="n2">193</span>,  <span class="k">"preview"</span>: <span class="s">"[工作流] 这个 run 没有验收项：…"</span> },
+  { <span class="k">"role"</span>: <span class="s">"user"</span>, <span class="k">"bytes"</span>: <span class="n2">1199</span>, <span class="k">"preview"</span>: <span class="s">"[工作流] @实现 你是工作流「…」的「实现」阶段。需求文档：…"</span> }
+]</pre>
+  </div>
+  <div class="note bad">
+    <b>注意上面前三条是裸文本</b>（<code>[工作流] …</code>）—— 它们写于信封移植（#771）之前，是老 transcript。
+    新建的消息才是 YAML 信封（见第 3 节）。同一个 session 里两种形态并存，正是因为历史条目不会被重写。
+  </div>
+</section>
+
+<section id="flow">
+  <h2><span class="n">5</span>一次投递的完整流程</h2>
+  <p class="lead">人打一句话 → 落到房间 → 分发给 bot → 进它的 transcript → 组装请求 → 模型回话 → 落回房间。逐段标了<b>写在哪</b>。</p>
+
+  <div class="flow">
+    <div class="step"><b>① 人发言</b><span><code>room.say()</code></span><span class="where"><span class="tag db">DB</span> <code>entity_items</code>（chat）+ <code>room_entries</code>（say）</span></div>
+    <div class="step"><b>② 算收件人</b><span><code>route()</code>：@ 规则 → 房间唯一 bot</span><span class="where"><span class="tag db">DB</span> <code>deliveries</code>（pending）</span></div>
+    <div class="step"><b>③ 投递入上下文</b><span><code>session.post()</code> → 定稿信封</span><span class="where"><span class="tag calc">内存</span> queue / pending</span></div>
+    <div class="step"><b>④ 组装请求</b><span>system + tools + messages(+vars 增量)</span><span class="where"><span class="tag file">文件</span> <code>request</code> 记录</span></div>
+    <div class="step"><b>⑤ 模型跑</b><span>每步产出 → <code>onStepTranscript</code></span><span class="where"><span class="tag file">文件</span> <code>append</code>（含 reasoning）<br><span class="tag db">DB</span> <code>entity_items</code>（tool）</span></div>
+    <div class="step"><b>⑥ 轮末收尾</b><span>结论落房间 + 快照</span><span class="where"><span class="tag db">DB</span> <code>room_entries</code>（conclusion）<br><span class="tag file">文件</span> <code>checkpoint</code></span></div>
+  </div>
+
+  <h3>同一件事在库里长什么样</h3>
+  <div class="grid2">
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px">room_entries · <code>kind: "say"</code>（人话）</div>
+<pre>{
+  <span class="k">"kind"</span>: <span class="s">"say"</span>,
+  <span class="k">"author"</span>: { <span class="k">"id"</span>: <span class="s">"human:我"</span>, <span class="k">"name"</span>: <span class="s">"我"</span>, <span class="k">"color"</span>: <span class="s">"#f59e0b"</span> },
+  <span class="k">"text"</span>: <span class="s">"需求：\n1.导航栏的工作流图标应隐藏…"</span>,
+  <span class="k">"messageId"</span>: <span class="s">"u-mxdh3668-1"</span>,
+  <span class="k">"turn"</span>: <span class="n2">1</span>, <span class="k">"turnId"</span>: <span class="s">"turn-mxdh3668"</span>,
+  <span class="k">"seq"</span>: <span class="n2">1</span>, <span class="k">"at"</span>: <span class="n2">1796660188937</span>
+}</pre>
+    </div>
+    <div class="card">
+      <div class="muted" style="margin-bottom:6px">room_entries · <code>kind: "conclusion"</code>（bot 结论）</div>
+<pre>{
+  <span class="k">"kind"</span>: <span class="s">"conclusion"</span>,
+  <span class="k">"botId"</span>: <span class="s">"bot-01a2511e-1a35-7570-b29d-8e0e112164b7"</span>,
+  <span class="k">"name"</span>: <span class="s">"workflow UI优化"</span>,
+  <span class="k">"color"</span>: <span class="s">"#7cc4ff"</span>,
+  <span class="k">"text"</span>: <span class="s">"**已查清，两件事分开说。**\n\n## 1. 是谁清理了…"</span>,
+  <span class="k">"turn"</span>: <span class="n2">38</span>, <span class="k">"turnId"</span>: <span class="s">"turn-mxev3w47"</span>,
+  <span class="k">"seq"</span>: <span class="n2">6</span>, <span class="k">"at"</span>: <span class="n2">1796744229236</span>
+}</pre>
+    </div>
+  </div>
+
+  <h3>entity_items · 工具调用（DB 里能重建的那部分）</h3>
+  <div class="card">
+<pre>{
+  <span class="k">"id"</span>: <span class="s">"tool-call_9b94dc4210a144ba9e52e716"</span>,
+  <span class="k">"seq"</span>: <span class="n2">3</span>, <span class="k">"turn"</span>: <span class="n2">38</span>, <span class="k">"turnId"</span>: <span class="s">"turn-mxev3w47"</span>,
+  <span class="k">"status"</span>: <span class="s">"done"</span>,
+  <span class="k">"author"</span>: { <span class="k">"id"</span>: <span class="s">"bot-01a2511e-…"</span>, <span class="k">"name"</span>: <span class="s">"workflow UI优化"</span>, <span class="k">"role"</span>: <span class="s">"bot"</span> },
+  <span class="k">"type"</span>: <span class="s">"tool"</span>,
+  <span class="k">"source"</span>: { <span class="k">"kind"</span>: <span class="s">"bot"</span>, <span class="k">"botId"</span>: <span class="s">"bot-01a2511e-…"</span>, <span class="k">"label"</span>: <span class="s">"workflow UI优化"</span> },
+  <span class="k">"scope"</span>: <span class="s">"trace"</span>,
+  <span class="k">"target"</span>: { <span class="k">"how"</span>: <span class="s">"explicit"</span>, <span class="k">"members"</span>: [] },
+  <span class="k">"data"</span>: {
+    <span class="k">"name"</span>: <span class="s">"ask"</span>,
+    <span class="k">"args"</span>: { <span class="k">"question"</span>: <span class="s">"残留的 68-workflow-nav 分支怎么处理？"</span>, <span class="k">"options"</span>: [ … ] },
+    <span class="k">"output"</span>: { <span class="k">"ref"</span>: <span class="s">"runs/tool/2026-12-08/01a2511e-…/call_9b94dc…"</span> }
+  }
+}</pre>
+  </div>
+  <p class="lead muted">工具输出超过阈值时外置成文件（<code>output.ref</code>），原文不再塞进条目 —— 这也是为什么「重建 session」得去 <code>runs/tool/</code> 捞。</p>
+</section>
+
+<section id="issues">
+  <h2><span class="n">6</span>已知问题（这次查出来的，影响上面这套模型）</h2>
+
+  <div class="note bad">
+    <b>① session 是「一 bot 一份」，但 bot 会同时挂在多个房间。</b><br>
+    实测 <code>bot-01a2227a</code> 挂了 <b>9 个</b>房、<code>bot-01a2511e</code> 挂 <b>3 个</b>。
+    而 <code>checkpoint.logSeq</code> 是<b>单个数字</b>、<code>TranscriptEntry.seq</code> 也<b>不带房间</b> ——
+    于是 A 房读到 39 之后，B 房的 1~24 全被判成「已经读过」。<b>已修</b>（PR #793：来源改成 <code>(房间, 序号)</code>，水位改成 <code>logSeqs: Record&lt;room, seq&gt;</code>）。
+  </div>
+
+  <div class="note bad">
+    <b>② 更要命的：多个 RoomActor 各自持一个 BotSession，都写同一份 .jsonl。</b><br>
+    轮末 <code>journal.commit()</code> <b>整份重写</b>文件。同一个 bot 挂在 N 个房间 → N 个写者 → 谁最后写谁赢。<br>
+    实测：A 房说 A1 → B 房说 B1 → A 房再说 A2 → 文件里 <b>B1 没了</b>。<br>
+    生产实证：这份会话 121 条里 flow 房的「导航栏的工作流图标」「对齐所有room的bot」全在，而任务房那三句人话一条都没有。
+  </div>
+
+  <div class="note">
+    <b>③ 已定方向（用户 2026-12-09）：两人都改。</b>
+    session 粒度改成「一 bot 一房一份」（<code>sessions/&lt;room&gt;__&lt;bot&gt;.jsonl</code>）；
+    bot 表扶正成父类（去掉 <code>bot_profile</code>，<code>color</code>/<code>instructions</code> 一并去掉，父类只剩 model + 归属）；
+    room 退化为 DM（数据上已经是了）。
+  </div>
+
+  <div class="note">
+    <b>④ 拆 session 时 reasoning 会丢</b>：它只在 .jsonl 里，DB 重建不出来（实测这份 34/121 = 28%）。
+    建议「按房间重建 + 旧文件原样留存」，不复制（避免 147MB × 9 房）。
+  </div>
+</section>
+
+</main>
+</body>
+</html>
