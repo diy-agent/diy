@@ -121,22 +121,39 @@ UI 侧过滤掉 —— 或者干脆等第 ④ 步一起做。
 
 ---
 
-### 第 1b 步：`room_entries` 降级成派生视图
+### 第 1b 步：`room_entries` 降级成派生视图 —— ⚠️ 实测风险比预想大，需要单独设计
 
-**前提**：第 1 步已上线且回填完成。
+**前提**：第 1 步已上线且回填完成（✅ #801 / #802 / #803）。
 
-**改什么**
-- 写路径：删掉 `appendRoomEntry()` 的调用（`room.ts:1456`）与 `publishConclusion` 里那次
-- 读路径：`store.roomEntries(id)` 改成「`itemsOf(id)` 过滤出 say/conclusion 并重编 seq」
-- 表本身**先别删**（留着对照，出问题能回滚）
+**原本想做**：`store.roomEntries(id)` 改成「`itemsOf(id)` 过滤出 say/conclusion 并重编 seq」。
 
-**中间态是否自洽**：是。`RoomActor` 的 `log` 从「读表」变成「读 items 过滤」，其余不变。
+**2026-12-09 实测后发现的三个障碍**
 
-**风险**：`RoomLog.seq` 是房间内序号，用来做 `ingest`/水位。若直接从 `entity_items` 取，
-seq 会跳（因为混杂了 tool/notice）。**所以保留一张 `room_entries` 式的投影表更稳**，
-只是不再由业务代码写，而是由「写 items 时顺带派生」。
+1. **717 条 item 从来没有进过 `room_entries`**（2026-11-17 ~ 11-23 的早期数据，25 个房间，包括 `proj:diy` 的 134 条）。<!-- numbers-ok: 2026-12-09 对 ~/.diy2/diy2.db 的一次性查询（entity_items 里 id like 'u-%' 且无对应 room_entries 的 messageId） -->
+   派生会把它们**插到时间线最前面** ⇒ 该房间所有 seq 整体后移 134。
+2. **seq 后移会打断水位**。`room.ts` 回放用 `from = saved.logSeqs[roomId]`，
+   `hasInContext(room, seq)` 也是按 `(房间, seq)` 精确比对 —— seq 一变，
+   已有 transcript 里的旧 seq 就全对不上 ⇒ **重复进上下文**。
+   实测 `sessions/bot-proj_diy.jsonl` 的 checkpoint 里 `logSeqs = None`（老格式，走 `logSeqs['']` 兜底），
+   这个数就是那条被打破的水位。
+3. **`room_entries` 的 seq 是房间内自增，`entity_items.seq` 是全局自增** —— 派生要先按 `at` 重排再编号，
+   而「重排后的编号」与存量编号只在「没有那 717 条」时才相等（已验：现有 5290 条里
+   `at` 严格随 seq 递增，0 倒退 0 并列）。
 
-**这一步实际产出**：一个写入口、两个读者（`RoomLog` 与水位的 seq 空间统一）。
+**所以 1b 不是「换个实现」那么简单，它要么先解决 seq 重编号，要么承认 `room_entries` 是长期存在的派生表。**
+
+### 建议的替代做法（更接近 dsh 的模型，风险也小）
+
+dsh 的派生表**本来就允许存在**（`derive.ts` 原话：「a derived table can be dropped and
+refilled at any time」）。所以「降级」的正确含义不是「让读端每次现算」，而是：
+
+- **`room_entries` 保留**，但明确规定它是**可丢弃、可从 items 重建的派生表**
+- 新增 `rebuildRoomEntries(roomId)`：按 `at` 重排 → 重编 seq → 覆盖写
+- 新增一致性自检（`verify-migrations` 或启动自检）：`room_entries` 与「从 items 派生」的差异为 0
+- 那样「写两份会不会漂」这个问题就变成**可检测的**，而不是靠约定
+
+**要拍板的点**：那 717 条早期 item 要不要补进 `room_entries`
+（补 = 老房间的 bot 会看到 11 月中旬那批人话；不补 = 派生规则要显式排除「没有对应 entry 的早期 item」）。
 
 ---
 
