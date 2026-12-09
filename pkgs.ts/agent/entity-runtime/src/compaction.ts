@@ -451,6 +451,12 @@ export const SUMMARY_TOOL_NAME = 'submit_summary';
  * 强制工具调用让「格式」成为协议的一部分：拿不到合规参数就是调用失败，判定干净。
  */
 const summaryToolSchema = z.object({
+    focus: z
+        .string()
+        .describe(
+            '现在聚焦的那一条 + 为什么是它 + 停在哪种判断上（一句话带编号/标题；没有就空串）。' +
+                '不要复述整张需求清单 —— 它每轮都会单独给到手',
+        ),
     conclusions: z
         .array(z.string())
         .describe('已得出、后续仍需要的关键结论（含目标与已定决策、已完成事项；每条一句话）'),
@@ -484,7 +490,9 @@ const SUMMARY_SYSTEM =
     '- 不摘设置类内容：AGENTS.md / 环境 / 任务设置 / 工程守则（接手者会单独拿到最新版），不要复述。\n' +
     '- 路径、命令、错误串、标识符、数字原样保留。\n' +
     '- 用户明确说过的要求、偏好、纠正保留原话；已被更新历史回答或解决的旧问题不要重复。\n' +
-    '- 工作状态这样放：目标与已定决策、已完成的写 conclusions；卡住 / 等拍板的写 open；接着要做的写 todos。\n' +
+    '- 工作状态这样放：**此刻在做哪一条、为什么是它**写 focus（一句话）；目标与已定决策、已完成的写 conclusions；' +
+        '卡住 / 等拍板的写 open；接着要做的写 todos。\n' +
+    '- 任务的需求清单（账本）每轮都会重新给你，**不要在摘要里复述整张清单** —— 只写「为什么是这一条、停在哪」。\n' +
     '- 输入里如果已有 <summary> 块（之前的摘要）：合并它 —— 仍成立的事实保留、过时的丢掉，写一份统一结果，不要照抄也不要无视。\n' +
     '- 不要提及「压缩」「摘要」这件事本身。';
 
@@ -513,6 +521,7 @@ function coerceSummary(input: unknown): SummaryData | null {
         : [];
     return {
         turns: 0,
+        focus: typeof raw['focus'] === 'string' ? raw['focus'].trim() : '',
         conclusions: strings(raw['conclusions']),
         changes,
         created,

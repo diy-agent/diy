@@ -13,6 +13,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
     'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
+    'c1': '30868446ff5d0951', /* 065-unit-plan-checks.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
@@ -60,8 +61,12 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
     'turn-retries': '0712351d686e6776', /* 058-turn-retries.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
+    'unit-focus-and-closed': '8912e4ee70940785', /* 068-unit-focus-and-closed.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
+    'unit-requirement': 'f0b2f3384072f667', /* 066-unit-requirement.ts */
+    'unit-requirement-from-title': '32463dfbe2cdd4c3', /* 069-unit-requirement-from-title.ts */
+    'unit-single-level': '00bfe8f57df19dc5', /* 067-unit-single-level.ts */
     'workflow': '54045aacdefec553', /* 039-workflow.ts */
     'workflow-abilities': '9b40b19e34753169', /* 042-workflow-abilities.ts */
     'workflow-brief': '02ca2198527842b3', /* 048-workflow-brief.ts */

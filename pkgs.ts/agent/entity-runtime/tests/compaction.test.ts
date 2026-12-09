@@ -267,6 +267,31 @@ describe('summary compactor', () => {
         expect(result?.summary).not.toContain('turns="0"');
     });
 
+    it('当前聚焦（focus）：有就排在摘要最前面；没有就不出这一节', async () => {
+        // 2026-12-09 用户：「看下是否需要增加其他字段，帮助 bot 了解任务需求」——
+        // 结论是加 focus（此刻做哪一条、为什么、停在哪），**不加需求清单**（它每轮都单独注入）。
+        const withFocus = createSummaryCompactor({
+            modelKey: () => 'unused-in-test',
+            sessionId: 'bot:test',
+            generateSummary: async () =>
+                JSON.stringify({ focus: '#26 验收按钮可点 —— 写库通了，界面刷新还没验', conclusions: ['C'], changes: [], todos: [], open: [] }),
+        });
+        const entries = [entry(1, '旧消息甲'), entry(2, '旧消息乙'), entry(3, '最新消息')];
+        const done = await withFocus.compact({ entries, budget: { keepTurns: 1 }, turn: 4, turnId: 'turn-4', force: true });
+        expect(done?.summary).toContain('当前聚焦：');
+        expect(done?.summary).toContain('#26 验收按钮可点');
+        // 排在「关键结论」之前：接手者第一眼要看的是「现在在做什么」
+        expect(done?.summary!.indexOf('当前聚焦：')).toBeLessThan(done?.summary!.indexOf('关键结论：'));
+
+        const without = createSummaryCompactor({
+            modelKey: () => 'unused-in-test',
+            sessionId: 'bot:test',
+            generateSummary: async () => JSON.stringify({ conclusions: ['C'], changes: [], todos: [], open: [] }),
+        });
+        const bare = await without.compact({ entries, budget: { keepTurns: 1 }, turn: 4, turnId: 'turn-4', force: true });
+        expect(bare?.summary).not.toContain('当前聚焦：');
+    });
+
     it('keeps the old summary when summary generation fails', async () => {
         const oldNote: TranscriptEntry = {
             message: { role: 'user', content: '[更早的 1 条消息已折叠]\n\n旧摘要内容' },

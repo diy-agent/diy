@@ -13,10 +13,16 @@ import { useSelectedRoom } from '../store';
 import { openUnitRef } from '../unitRefNav';
 import { unitStatusMeta } from './unitStatus';
 
+/** 需求首行截断 —— 没有 title 字段之后，指代用的短形态一律现截（2026-12-09） */
+function shortRequirement(text: string, max = 24): string {
+    const firstLine = (text.trim().split('\n')[0] ?? '').trim();
+    return firstLine.length > max ? `${firstLine.slice(0, max)}…` : firstLine;
+}
+
 interface Detail {
-    title: string;
+    requirement: string;
     number: number;
-    status: 'open' | 'doing' | 'done';
+    status: 'open' | 'closed';
     accept: string;
 }
 
@@ -33,7 +39,7 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
             .then((view) => {
                 const need = view.need;
                 setDetail({
-                    title: need.title,
+                    requirement: need.requirement,
                     number: need.number,
                     status: need.status,
                     accept: need.accept,
@@ -42,7 +48,7 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
             .catch(() => setFailed(true));
     };
 
-    const shown = detail === null ? label : `#${detail.number} ${detail.title}`;
+    const shown = detail === null ? label : `#${detail.number} ${shortRequirement(detail.requirement)}`;
 
     // 悬停卡片自己画（不引 HoverCard：这版的 shadcn 面接的是 Base UI 的 PreviewCard，
     // 它的 Trigger 不接受 asChild —— 为一个 chip 去迁就那套 API 不值）。点击穿透：卡片本身可点。
@@ -75,7 +81,9 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
                         <span className="text-muted-foreground">{failed ? `没有这条需求：${unitId}` : '读取中…'}</span>
                     ) : (
                         <span className="flex flex-col gap-1.5">
-                            <span className="font-medium">{`#${detail.number} ${detail.title}`}</span>
+                            <span className="font-medium">
+                                {`#${detail.number} ${shortRequirement(detail.requirement, 40)}`}
+                            </span>
                             <span className="text-xs text-muted-foreground">
                                 {unitStatusMeta(detail.status).label} · {unitId}
                             </span>

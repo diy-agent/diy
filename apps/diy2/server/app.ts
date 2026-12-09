@@ -1509,6 +1509,15 @@ export async function createDiy2App(opts: {
         openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
     );
 
+    /**
+     * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。
+     *
+     * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
+     * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
+     */
+    const boardOf = (taskId: string) =>
+        unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
+
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
      *
@@ -2525,23 +2534,18 @@ export async function createDiy2App(opts: {
                  * 决策只在点开某条时才看 —— 一次全给等于每 5 秒轮询几百条详情。
                  */
                 get: async ({ input }) => {
-                    const units = store.listUnits(input.id);
-                    const board = unitBoard(units);
+                    const board = boardOf(input.id);
                     const row = board.rows.find((item) => item.id === input.unit);
                     if (row === undefined) throw new Error(`没有这条需求：${input.unit}`);
                     const quotes = sourceQuotesOf(store.itemsByIds([row.source]));
                     const [withQuote] = withSourceQuotes({ ...board, rows: [row] }, quotes).rows;
                     // 决策 / 其它日志：journal 上是 append-only 的，按 unit 过滤就是这条需求的决策清单
                     const journal = store.journalOf(input.id, 400).filter((entry) => entry.unit === input.unit);
-                    // 小目标（子需求）：左栏拍平后只在**点开这条**时出现 —— 用户 2026-11-27
-                    //「外面是目标，里面是小目标」。子需求都是 need（step 在 steps 里），
-                    // 所以这里直接按 parent 过滤，不用再分 kind。
-                    const children = board.rows
-                        .filter((item) => item.parent === input.unit)
-                        .map((item) => ({ id: item.id, title: item.title, status: item.status, accept: item.accept }));
+                    // 2026-12-09 一级账本：没有「子项」这回事了（子项文字已并进父条），
+                    // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/unitBoardList 钉着）。
                     return {
                         need: withQuote ?? row,
-                        children,
+                        children: [] as Array<{ id: string; title: string; status: string; accept: string }>,
                         decisions: journal.filter((entry) => entry.kind === 'decision'),
                         notes: journal.filter((entry) => entry.kind !== 'decision'),
                     };
@@ -2571,7 +2575,7 @@ export async function createDiy2App(opts: {
                     return { table: 'task_units', row, events: journal };
                 },
                 list: async ({ input }) => {
-                    const board = unitBoard(store.listUnits(input.id));
+                    const board = boardOf(input.id);
                     // 「来自哪句话」要能当场核对：光有 message id，人还得自己点进去看是谁说的。
                     // 所以这里把 source 解开成「发言人 + 原话」贴上（纯函数 `withSourceQuotes`），
                     // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
@@ -2585,7 +2589,70 @@ export async function createDiy2App(opts: {
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
-                text: async ({ input }) => unitsContextText(unitBoard(store.listUnits(input.id))),
+                text: async ({ input }) => unitsContextText(boardOf(input.id)),
+                /**
+                 * 人给自己的那条验收勾一下（`done: false` = 取消）。
+                 *
+                 * 只改 `humanDone` 一格：文本、bot 的勾、状态一概不碰 —— 界面在账本上的
+                 * 写权限就这一处，收窄到这个粒度才不会有「顺手把需求改掉」的路。
+                 * 事件照发（`onChange` 那条链不动）：人验收了，模型下一轮该看见。
+                 */
+                check: async ({ input }) => {
+                    const unit = store.unitOf(input.id, input.unit);
+                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const checks = unit.checks.map((item) =>
+                        item.id === input.check ? { ...item, humanDone: input.done } : item,
+                    );
+                    if (!checks.some((item) => item.id === input.check)) {
+                        throw new Error(`没有这条验收：${input.check}`);
+                    }
+                    store.saveUnit({
+                        taskId: input.id,
+                        id: input.unit,
+                        requirement: unit.requirement,
+                        plan: unit.plan,
+                        checks,
+                        status: unit.status,
+                        owner: unit.owner,
+                    });
+                    const accepted = checks.filter((item) => item.humanDone).length;
+                    return { ok: true, accepted, total: checks.length };
+                },
+                /**
+                 * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构，「在做」= 任务级的一条聚焦）。
+                 *
+                 * 人的点与 agent 的 `unit_focus` 写同一列（`tasks.focus_unit`）—— 「人的点覆盖它」
+                 * 不需要另一套优先权，谁后写就是最新意图。指到已关闭 / 不存在的条由 store 拒掉。
+                 */
+                focus: async ({ input }) => {
+                    store.setUnitFocus(input.id, input.unit);
+                    const board = boardOf(input.id);
+                    return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
+                },
+                /**
+                 * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
+                 *
+                 * 与 agent 的 `unit_update` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
+                 * 人关掉一条没完成的条目，语义就是取消（用户原话：「关闭没有完成的任务本质应该
+                 * 就是取消了」），所以不另设 cancelled 状态。
+                 */
+                close: async ({ input }) => {
+                    const unit = store.unitOf(input.id, input.unit);
+                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const closed = input.closed !== false;
+                    store.saveUnit({
+                        taskId: input.id,
+                        id: unit.id,
+                        requirement: unit.requirement,
+                        plan: unit.plan,
+                        checks: unit.checks,
+                        status: closed ? 'closed' : 'open',
+                        owner: unit.owner,
+                    });
+                    // 关掉的同时清聚焦：界面上「现在」不该指着一条已收口的卡
+                    if (closed && store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
+                    return { ok: true, status: closed ? 'closed' : 'open' };
+                },
             },
             links: {
                 list: async ({ input }) => {

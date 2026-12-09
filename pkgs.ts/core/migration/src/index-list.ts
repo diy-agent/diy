@@ -68,6 +68,13 @@ import { migration as m61 } from './061-task-status-two-states.js';
 import { migration as m62 } from './062-conclusion-items.js';
 import { migration as m63 } from './063-notify-into-items.js';
 import { migration as m64 } from './064-drop-bot-profiles.js';
+// 账本四连（##73）：main 已把 062～064 占走（conclusion / notify / drop-bot-profiles），
+// 所以这一组顺延成 065～068 —— `id` 不变（版本表按 id 记，改名不影响已迁过的库）。
+import { migration as m65 } from './065-unit-plan-checks.js';
+import { migration as m66 } from './066-unit-requirement.js';
+import { migration as m67 } from './067-unit-single-level.js';
+import { migration as m68 } from './068-unit-focus-and-closed.js';
+import { migration as m69 } from './069-unit-requirement-from-title.js';
 import type { Migration } from './types.js';
 
 /**
@@ -142,6 +149,11 @@ export const migrations: readonly Migration[] = [
     m62,
     m63,
     m64,
+    m65,
+    m66,
+    m67,
+    m68,
+    m69,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
