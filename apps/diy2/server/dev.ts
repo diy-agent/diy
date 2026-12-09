@@ -150,6 +150,7 @@ if (chaosInput.length > 0) {
 const buildApp = () =>
     createDiy2App({
         config,
+        tracing,
         // dev 的页面来自 vite，不来自 build/prod/web（null = 明确不要，不是「按配置来」）
         webDir: null,
         port: portOf,

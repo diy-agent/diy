@@ -33,12 +33,14 @@ import {
     TracerProvider,
     TraceIdRatioBasedSampler,
     type Sampler,
+    type SpanProcessor,
 } from '@opentelemetry/sdk-trace';
 import { FileSpanExporter } from '@diy-agent/log';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';
 import { redactingSpanExporter } from './redact';
+import { ringSpanProcessor, SpanRing } from './span-ring';
 import { sendTraceBatch, spoolingSpanExporter } from './spool';
 
 /** 生产环境缺省采样率（10% 够看分布；出错那条另有 AlwaysRecord 兜底） */
@@ -79,6 +81,13 @@ export interface Tracing {
      * `undefined` = 没有外部出口 ⇒ 没有可补发的东西。
      */
     readonly spoolDir: string | undefined;
+    /**
+     * 内存里最近的 span（u10）；`enabled = false` 时是空实现。
+     *
+     * 给本机界面 / CLI 直接读：**不经过文件、不经过外部后端**，所以后端没配、连不上、
+     * 或者只是「刚发生还没到批处理时间」时，这条路径照样有数据。
+     */
+    readonly recentSpans: SpanRing;
     /** 退出前 flush（BatchSpanProcessor 有缓冲） */
     shutdown(): Promise<void>;
 }
@@ -91,6 +100,8 @@ const DISABLED: Tracing = {
     authSource: 'none',
     exports: [],
     spoolDir: undefined,
+    // 未装配时给一个空 ring（调用方不用到处判空；容量为 1、永远空）
+    recentSpans: new SpanRing({ capacity: 1 }),
     shutdown: () => Promise.resolve(),
 };
 
@@ -172,7 +183,8 @@ export function installTracing(opts: TracingOptions): Tracing {
         scheduledDelayMillis: 5_000,
         exportTimeoutMillis: 30_000,
     } as const;
-    const processors: BatchSpanProcessor[] = [
+    // 类型用基类 `SpanProcessor`：内存 outlet 是同步 processor（不是批处理），与 Batch* 并列
+    const processors: SpanProcessor[] = [
         // 本地文件出口（自包含）：与日志同一数据根、同一套轮转口径
         new BatchSpanProcessor({
             ...batchOptions,
@@ -206,6 +218,10 @@ export function installTracing(opts: TracingOptions): Tracing {
             }),
         );
     }
+    // 内存出口（u10）：最近 N 条留在进程里，界面/CLI 立刻能读 —— 不必等落盘那 5s 一批，
+    // 也不必读 jsonl。**有界**（容量 500 / 单条属性 4KB），见 ./span-ring 的三条约束。
+    const spanRing = new SpanRing();
+    processors.push(ringSpanProcessor(spanRing));
     if (plan.console) processors.push(new BatchSpanProcessor({ ...batchOptions, exporter: new ConsoleSpanExporter() }));
 
     const provider = new TracerProvider({
@@ -221,6 +237,7 @@ export function installTracing(opts: TracingOptions): Tracing {
         otlp: exports[0]?.endpoint,
         authSource: exports[0]?.authSource ?? 'none',
         exports: exports.map((item) => ({ name: item.name, endpoint: item.endpoint, authSource: item.authSource })),
+        recentSpans: spanRing,
         // 只有开了外部出口才有可补发的东西（本地文件出口是同步写，没有「发不出去」这回事）
         spoolDir: exports.length === 0 ? undefined : join(opts.home, 'log', 'trace', 'spool'),
         /**

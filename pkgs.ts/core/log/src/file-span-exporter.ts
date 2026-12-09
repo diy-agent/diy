@@ -90,12 +90,29 @@ function statusOf(code: number | undefined): string {
     return 'unset';
 }
 
-/** 一条 span → 落盘 entry（trace 三件套 + 名字 + 时长 + 状态 + 属性） */
-function toEntry(span: ExportedSpan, maxAttrsBytes: number): FileSpanEntry {
+/**
+ * 一条 span → entry（trace 三件套 + 名字 + 时长 + 状态 + 属性）。
+ *
+ * 导出给**内存级存储**用：落盘与「内存里最近 N 条」必须是同一个形状，
+ * 否则读的人要按来源分两套解析（而它们说的是同一件事）。
+ */
+export function spanEntryOf(
+    span: ExportedSpan,
+    maxAttrsBytes: number,
+    /**
+     * 用这份属性代替 `span.attributes`（内存出口要「压大留小」，见 `span-ring`）。
+     *
+     * 为什么不直接传一个 `{ ...span, attributes }` 的浅拷贝：`spanContext()` / `duration`
+     * 在**原型**上，展开就没了 —— 拿到的是 `undefined`，一调就抛（实测：内存出口里
+     * 带正文的 llm span 一条都进不去，其它的都在）。这条坑 2026-12-08 在 OTel 的
+     * span 替身上踩过一次，这次是同一个。
+     */
+    attributes?: Readonly<Record<string, unknown>>,
+): FileSpanEntry {
     const start = hrTimeToDate(span.startTime);
     const ctx = span.spanContext();
     const parent = span.parentSpanContext;
-    const attrs = sanitizeData(span.attributes ?? {}, maxAttrsBytes);
+    const attrs = sanitizeData(attributes ?? span.attributes ?? {}, maxAttrsBytes);
     const durationMs = span.duration[0] * 1000 + Math.round(span.duration[1] / 1_000_000);
     return {
         at: localISOString(start),
@@ -196,7 +213,7 @@ export class FileSpanExporter {
     }
 
     private async write(span: ExportedSpan): Promise<void> {
-        const entry = toEntry(span, this.options.maxAttrsBytes);
+        const entry = spanEntryOf(span, this.options.maxAttrsBytes);
         const at = hrTimeToDate(span.startTime);
         const day = dayKey(at);
         const file = join(this.options.dir, `${day}.jsonl`);
