@@ -78,7 +78,10 @@ export function LiveStatusLine({
                     />
                 )}
             </div>
-            <div className="ml-auto flex shrink-0 items-center gap-0.5 tabular-nums">
+            {/* 右端是**纯视觉**读数：消息流外层是 `role="log" aria-live="polite" aria-relevant="text"`，
+                「已用 3m33s」每秒都变 ⇒ 读屏会每秒播报一次。统计数字不进可访问树
+                （真需要时读屏用户追问即可；行本身由左边的 `执行中` + hint 表达）。 */}
+            <div className="ml-auto flex shrink-0 items-center gap-0.5 tabular-nums" aria-hidden="true">
                 <span title={titleOf(entry, startedAt)}>
                     {`已用 ${elapsedText(Math.max(0, now - startedAt))}${liveFacts.length === 0 ? '' : ` · ${liveFacts.join(' · ')}`}`}
                 </span>
