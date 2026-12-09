@@ -213,12 +213,8 @@ export function pageFor(type: string): PageDef {
 /**
  * 对话：只留主区。导航 / 详情 / 资产各归自己的区域 —— 一个布局只该有一个真源。
  *
- * 房间头模型胶囊 /「机器人」按钮点开的是二级配置面板（实体聊天包内），面板最后一步
- * 「全部设置 →」需要一个「去机器人页」的动作：实体聊天包不认识设置页的地址，
- * 所以由宿主（这一层）给 —— 这也让 `entity-chat` 保持「不知道自己被装在哪」。
- *
- * 深链带**房间类型**（`/settings/bots/task`）：从任务房间的面板点进去就落在那类机器人上，
- * 项目房间落 `project`，其余类型由 `botsAddressOf` 回落整表。
+ * 以前还给 `EntityChatApp` 传 `onManageRoles`（面板底「全部设置 →」去机器人页）：
+ * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
  */
 function ChatBody() {
     const room = useSelectedRoom();
@@ -269,7 +265,6 @@ function TraceBody() {
                 taskPanel={false}
                 bar="host"
                 view="trace"
-                onManageRoles={() => navigate(botsAddressOf(room?.type ?? ''))}
             />
         </div>
     );
