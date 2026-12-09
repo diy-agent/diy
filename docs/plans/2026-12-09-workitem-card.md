@@ -62,7 +62,7 @@ bot:  { plan: 怎么做的 }
   plan: |                      # ② 计划：怎么做（步骤 / 文件 / 命令），可推翻重写
     1. 在 userEnvelope 里加 room 段
     2. 从 transcript 任取一条验证
-  status: doing                # ③ 状态：open / doing / done / dropped
+  status: open                 # ③ 状态：只有 open / closed（「在做」是任务级聚焦，见 §4.0）
   checks:                      # ④ 验收：bot 勾完成 / 人勾验收，两个勾分开
     - { text: 任取一条读得到 room id, botDone: true,  humanDone: false, note: "" }
     - { text: 不靠「当前房间」去猜,   botDone: false, humanDone: false, note: "" }
@@ -75,7 +75,7 @@ bot:  { plan: 怎么做的 }
 |---|---|---|---|
 | `title` | **要成什么**（一句话，可验收） | bot 起草 / 人改 | 不允许空 |
 | `plan` | **怎么做**（可推翻） | 只有 bot | 还没想好 |
-| `status` | 做到哪了 | bot 推 / 人改 | 默认 `open` |
+| `status` | 做完没有（`open` / `closed`） | bot 推 / 人改 | 默认 `open` |
 | `checks` | **怎么算完**（逐条打勾） | bot 勾 botDone / 人勾 humanDone | 没有验收口径 = 未定义，不是「已完成」 |
 | `owner` | 谁在干 | bot 认领 / 人改 | 待认领 |
 
@@ -144,6 +144,22 @@ bot:  { plan: 怎么做的 }
 - **同一句话只出现一次**（§1.2）：标题 / 状态 / 需求全文都不在展开区重复。
 - 独立 tab（`unit-detail`）里没有卡面，才用 `head` 自报家门。
 - 待定小件：`owner` 为空时在正面挂一个 `待认领` 灰标 —— 这是唯一例外，理由是本轮的关键动作就是「认领」，藏进详情等于藏起入口。**需人确认**。
+
+### 4.0 状态只剩两档 + 任务级聚焦（2026-12-09 用户裁）
+
+用户原话：「卡和任务同构，open/closed 状态」「理论上我们同时只能聚焦一个卡」。
+
+- **卡的状态只有 `open` / `closed`**（和任务同构）。`doing` 从状态里撤掉 —— 生产库里实测
+  2~3 条同时 `doing`，说不清谁在做。迁移 `068-unit-focus-and-closed` 把
+  老的 `done → closed`、`doing → open`，多条 `doing` 时取最后更新的那条当聚焦。
+- **「在做」= 任务上的一列**（`tasks.focus_unit`），任务级**单值** —— 「同时只聚焦一张」由
+  数据库保证，不靠提醒词。读 `section` 的「现在」块就是它。
+- **谁能切**：bot（`unit_focus` 工具）和人（卡上「开始做 / 停」→ RPC `units.focus`）写的是
+  **同一列**，「人的点覆盖它」不需要另一套优先权 —— 谁后写谁最新。
+- **界面上**：聚焦卡钉在最上面单独一块「现在」（蓝点 + 「在做」），其余 `open` 列在下面
+  （卡上带「开始做」），`closed` 收进「历史 N」。
+- **上下文里**：`units` 节加 `focus: {id, number, title}`，`ready` 仍列（但不再包含聚焦那条），
+  `doing` 整个撤掉；每轮提醒改成「一次只做一条，做完标 closed、再换聚焦」。
 
 ## 5. 与 `flow_runs` 的对齐
 

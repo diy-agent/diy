@@ -3012,7 +3012,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 return;
             }
             if (room.type === 'task') {
-                writeTask(roomToTask(room));
+                /*
+                 * 聚焦指针要**续着走**：`saveRoom` 在启动 bootstrap / 改名 / 改状态时都会被叫，
+                 * 而 `roomToTask` 是从 Room 的 data 拼的（老 rooms 里根本没有「聚焦」这一维）——
+                 * 直接写会把 `tasks.focus_unit` 写成 null，于是「重启一次聚焦就没了」。
+                 * 所以这里的口径是：这行任务已存在就沿用它的聚焦，新任务才是「没聚焦」。
+                 */
+                const existing = readTask(room.id);
+                writeTask({ ...roomToTask(room), focusUnit: existing?.focusUnit ?? null });
                 return;
             }
             if (room.type === 'workflow') {

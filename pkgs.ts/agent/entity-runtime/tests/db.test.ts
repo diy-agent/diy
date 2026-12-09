@@ -667,6 +667,19 @@ describe('unit（需求账本树的节点）', () => {
         );
     });
 
+    it('saveRoom 不会抹掉聚焦：启动 bootstrap 重存一遍，`tasks.focus_unit` 还在', () => {
+        // 2026-12-09 实测：lab 启动后「现在」块空了 —— bootstrapRooms 会 saveRoom 重存任务，
+        // 而 roomToTask 从 Room.data 拼（老 rooms 没有聚焦这一维），不续着走就会写成 null。
+        const store = openTestStore(':memory:');
+        store.saveRoom(room);
+        const unit = store.saveUnit({ taskId: room.id, title: '要做的事', body: '', status: 'open' });
+        store.setUnitFocus(room.id, unit.id);
+        expect(store.unitFocusOf(room.id)).toBe(unit.id);
+
+        store.saveRoom(room); // 等价于重启时那一次重存
+        expect(store.unitFocusOf(room.id)).toBe(unit.id);
+    });
+
     it('换字段不换身份：改 title / status / owner 之后 id、seq、createdAt 都不动', () => {
         // 2026-12-09 一级账本之后没有「换挂点」这回事了（parent 退役），
         // 但「搬动不是新建」这条判据还在别的形态上：改字段不该让条目换号。
