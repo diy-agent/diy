@@ -490,6 +490,42 @@ describe('BotSession', () => {
         expect(JSON.stringify(b.session.context())).toContain('工具输出');
     });
 
+    it('自动压缩（轮首水位）压完：本轮请求里带自查指令，且不生成摘要（2026-12-09）', async () => {
+        // 用户：「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」——
+        // 手动那条会发一条自查指令让 bot 拿工具找回状态；自动压缩这一轮本来就要跑，
+        // 所以指令挂在**本次请求**上（不落 transcript）。
+        const long = '工具输出'.repeat(200);
+        const seed = () => ({
+            entries: [
+                { message: { role: 'user', content: '麻烦修改 bug 并提交' }, origin: 'public' as const, turn: 1 },
+                {
+                    message: { role: 'assistant', content: [{ type: 'text', text: long }] },
+                    origin: 'self' as const,
+                    turn: 1,
+                },
+                {
+                    message: { role: 'user', content: '人: '.concat('最新一句'.repeat(900)) },
+                    origin: 'public' as const,
+                    turn: 2,
+                },
+            ],
+        });
+        const h = makeSession({ seed, windowTokens: 20_000 });
+        await h.session.post({ messageId: 'm1', text: '继续' });
+
+        const text = JSON.stringify(h.seen[0]!);
+        // 与手动同一份文案：压完要求按七维自查
+        expect(text).toContain('压缩已完成');
+        expect(text).toContain('- 目标');
+        expect(text).toContain('不要调用 compress 工具');
+        // 自动触发措辞（不是「用户点了压缩」）
+        expect(text).toContain('系统自动压了一次');
+        // 且默认不摘要：压缩事件如实标 summarized=false
+        expect(h.session.compactions()[0]?.summarized).toBe(false);
+        // 指令不进 transcript：下一轮上下文里不再有它
+        expect(JSON.stringify(h.session.context())).not.toContain('系统自动压了一次');
+    });
+
     it('只靠事件观察输出：条目 / 投递 / 回合结束，且不自己分配展示顺序', async () => {
         const h = makeSession();
         await h.session.post({ messageId: 'm1', text: '你好' });
@@ -803,14 +839,27 @@ describe('turn.end 记下**实际生效**的模型（2026-12-05 用户要求）'
         // 这一条锁的是「走的是 effectiveModelKey() 而不是 this.modelKey」：
         //   · this.modelKey 是「房间显式选过的」，没选时就是空串；
         //   · 真实在跑的是回退到数据根 defaultModel 之后那个。
-        // 测试环境没有 model.yaml，所以回退结果也是空串 —— **这正好能区分两条路径**：
+        // 测试环境必须**真的没有** model.yaml，这条才成立（2026-12-09 修）：
+        // 以前假设「环境没配置」，但开发机 shell 里通常有 DIY_MODEL_CONFIG / DIY_HOME
+        // （agent 自己就跑在 ~/.diy2 数据根上），于是回退到了一个真模型 —— 测试在别的机器上绿、
+        // 在这台机器上红。现在显式清掉两个变量，断言不变：
         // 若实现写成 this.modelKey，字段会是 undefined（没赋值）；
         // 走 effectiveModelKey()，字段是空串（赋了、只是没有默认模型可退）。
-        // 生产里数据根有 defaultModel，于是这里得到的就是真正在跑的那个模型。
-        const h = makeSession({ modelKey: '' });
-        await h.session.post({ messageId: 'm1', text: '你好' });
-        expect(h.ends[0]).toHaveProperty('modelKey');
-        expect(h.ends[0]?.modelKey).toBe('');
+        const savedConfig = process.env['DIY_MODEL_CONFIG'];
+        const savedHome = process.env['DIY_HOME'];
+        delete process.env['DIY_MODEL_CONFIG'];
+        delete process.env['DIY_HOME'];
+        try {
+            const h = makeSession({ modelKey: '' });
+            await h.session.post({ messageId: 'm1', text: '你好' });
+            expect(h.ends[0]).toHaveProperty('modelKey');
+            expect(h.ends[0]?.modelKey).toBe('');
+        } finally {
+            if (savedConfig === undefined) delete process.env['DIY_MODEL_CONFIG'];
+            else process.env['DIY_MODEL_CONFIG'] = savedConfig;
+            if (savedHome === undefined) delete process.env['DIY_HOME'];
+            else process.env['DIY_HOME'] = savedHome;
+        }
     });
 
     it('失败轮也记（没有 usage / pricing 时照样知道用的哪个模型）', async () => {

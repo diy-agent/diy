@@ -41,6 +41,7 @@ import {
     estimateTokens,
     createSummaryCompactor,
     retainTokensForTurns,
+    selfcheckInstruction,
     simpleCompactor,
     type CompactEvent,
     type CompactionBudget,
@@ -1222,6 +1223,11 @@ export class BotSession {
 
     /** `runTurn` 的本体（拆出来只为把「开 trace」放在最外层；错误处理 / 收尾都在这里） */
     private async runTurnBody(items: QueueItem[], turn: Turn, span: Span): Promise<void> {
+        /**
+         * 自动压缩（轮首水位 / 超窗自救）刚压完、还没让模型自查 —— 这条指令只进**请求**：
+         * 不写 transcript、不落 journal（否则下次回放会当成人说过的话）。
+         */
+        let postCompactInstruction: string | undefined;
         this.turnNow = turn.turn;
         // 这一轮的归属（工作流）：唤醒它的那条消息带什么，本轮产出就带什么
         this.turnMeta = items.find((item) => item.workflow !== undefined)?.workflow;
@@ -1299,7 +1305,18 @@ export class BotSession {
         this.drainPending();
         watch.enter('compact');
         try {
-            await this.compact({ turn: turn.turn, turnId: turn.turnId });
+            const compacted = await this.compact({ turn: turn.turn, turnId: turn.turnId });
+            /*
+             * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
+             * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
+             *
+             * 手动那条是「压完发一条自查指令、单独叫醒一轮」；自动压缩时这一轮本来就要跑，
+             * 所以把同一份指令挂到**本次请求**上（`postCompactEntries`，只进请求、不进 transcript、
+             * 也不落 journal）—— 模型先按七维把状态找回来，再答这一轮的话。
+             */
+            if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
+                postCompactInstruction = selfcheckInstruction(this.budgetWith({}).keepTurns, compacted.dropped, 'auto');
+            }
         } finally {
             watch.settle('compact');
         }
@@ -1431,7 +1448,25 @@ export class BotSession {
                  * 补出来的结果只进这一次请求（`produced` / transcript 不动），
                  * 它说的是实话：「结局未知」，不假装成功。
                  */
-                const pendingMessages = [...this.transcript, ...userEntries, ...produced];
+                /**
+                 * 刚自动压完的那一轮：把自查指令作为一条 `notify.compact` 信封插在本轮用户消息**之前**。
+                 * 它是平台要求（不是谁在说话），与手动那条同一个文案函数。
+                 */
+                const postCompactEntries: TranscriptEntry[] =
+                    postCompactInstruction === undefined
+                        ? []
+                        : [
+                              {
+                                  message: {
+                                      role: 'user',
+                                      content: userEnvelope({
+                                          notify: [{ kind: 'compact', summary: postCompactInstruction }],
+                                      }),
+                                  },
+                                  origin: 'note',
+                              },
+                          ];
+                const pendingMessages = [...this.transcript, ...postCompactEntries, ...userEntries, ...produced];
                 const repairedMessages = repairDanglingToolCalls(pendingMessages);
                 const messages: ModelMessage[] = await Promise.all(
                     repairedMessages.map((entry) =>
@@ -1600,6 +1635,13 @@ export class BotSession {
                                 watch.settle('compact');
                             }
                             canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
+                            if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
+                                postCompactInstruction = selfcheckInstruction(
+                                    this.budgetWith({}).keepTurns,
+                                    compressed.dropped,
+                                    'auto',
+                                );
+                            }
                         }
                         if (canGo && decision !== undefined) {
                             retryCause = decision.cause;
