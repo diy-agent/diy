@@ -69,6 +69,10 @@ export const SYSTEM_VARS: VarSpec[] = flattenVars(AssembleGlobalsSchema);
 const SUMMARY_VARS: VarSpec[] = [
   { path: "summary", type: "object" },
   { path: "summary.turns", type: "number" },
+  // 2026-12-09 补：默认 summary.md 早就在用它（`<template :if={{summary.focus}}>`），
+  // 契约里漏一条 → 提示词页对默认模版报「契约里没有这个变量：summary.focus」。
+  // 这条正是「每加一个字段要四处接一次」里最容易漏的那处（docs/plans/2026-11-29-compaction-redesign.md §62）。
+  { path: "summary.focus", type: "string" },
   { path: "summary.conclusions", type: "array" },
   { path: "summary.changes", type: "array" },
   { path: "summary.created", type: "array" },

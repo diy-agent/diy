@@ -213,12 +213,8 @@ export function pageFor(type: string): PageDef {
 /**
  * 对话：只留主区。导航 / 详情 / 资产各归自己的区域 —— 一个布局只该有一个真源。
  *
- * 房间头模型胶囊 /「机器人」按钮点开的是二级配置面板（实体聊天包内），面板最后一步
- * 「全部设置 →」需要一个「去机器人页」的动作：实体聊天包不认识设置页的地址，
- * 所以由宿主（这一层）给 —— 这也让 `entity-chat` 保持「不知道自己被装在哪」。
- *
- * 深链带**房间类型**（`/settings/bots/task`）：从任务房间的面板点进去就落在那类机器人上，
- * 项目房间落 `project`，其余类型由 `botsAddressOf` 回落整表。
+ * 以前还给 `EntityChatApp` 传 `onManageRoles`（面板底「全部设置 →」去机器人页）：
+ * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
  */
 function ChatBody() {
     const room = useSelectedRoom();
@@ -244,6 +240,31 @@ function ChatBody() {
                 sidebar={false}
                 taskPanel={false}
                 bar="host"
+            />
+        </div>
+    );
+}
+
+/**
+ * 执行视图（u30）：同一份会话的另一种看法——按轮的事件账本。
+ *
+ * 它和「对话」「产物」一样是**区域视图**（`defineView({ area: 'conversation' })`），
+ * 所以标题栏自动出 tab，切 tab = 导航（后退 / 刷新 / 贴链接都免费）。
+ *
+ * 第一版不是这么做的：在手写的 `ViewTabs` 里存了一份模块 store，结果标题栏出现
+ * 两组「对话」—— `对话|产物` + `对话|执行`（用户 2026-12-09 当场指出）。
+ *
+ * 不注册 `setUnitRefOpener`：账本里的内容是 span 属性，不是正文引用。
+ */
+function TraceBody() {
+    const room = useSelectedRoom();
+    return (
+        <div className="wb-chat">
+            <EntityChatApp
+                sidebar={false}
+                taskPanel={false}
+                bar="host"
+                view="trace"
             />
         </div>
     );
@@ -313,26 +334,13 @@ function TaskDetail({ room }: { room: Room }) {
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 function UnitsBody() {
-    const api = useWb();
     const room = useSelectedRoom();
     if (!room) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill">
-            {/* 点一条需求 = 在**对话旁**开一个 tab（`conversation` 区域）：需求详情是与对话
-                平行的内容，不该挤在左侧窄栏里，也不该让左栏在列表 / 详情之间来回切 */}
-            <UnitBoardView
-                room={room}
-                onOpenUnit={(unitId, title) =>
-                    api.openView({
-                        kind: 'unit-detail',
-                        title: title.length > 14 ? `${title.slice(0, 14)}…` : title,
-                        area: 'conversation',
-                        params: { roomId: room.id, unitId },
-                        // 每次替换掉当前那条：详情是「看的那一条在变」，不是并排比较
-                        replaceKind: true,
-                    })
-                }
-            />
+            {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenUnit ——
+                详情只跟卡片走；`unit-detail` tab 只剩「正文里的 unit: 链接」这一个入口。 */}
+            <UnitBoardView room={room} />
         </div>
     );
 }
@@ -508,20 +516,9 @@ function UnitDetailTab({ roomId, unitId }: { roomId: string; unitId: string }) {
     const api = useWb();
     return (
         <div className="wb-fill">
-            {/* 小目标点开 = 同一条路径（`replaceKind`：详情是「看的那一条在变」，不并排比较） */}
-            <UnitNeedDetail
-                roomId={roomId}
-                unitId={unitId}
-                onOpenUnit={(next, title) =>
-                    api.openView({
-                        kind: 'unit-detail',
-                        title: title.length > 14 ? `${title.slice(0, 14)}…` : title,
-                        area: 'conversation',
-                        params: { roomId, unitId: next },
-                        replaceKind: true,
-                    })
-                }
-            />
+            {/* 小目标点开 = 同一条路径（`replaceKind`：详情是「看的那一条在变」，不并排比较）。
+                `head`：独立 tab 里没有卡面，得自己说清「这是哪一条」（卡片展开时不传）。 */}
+            <UnitNeedDetail roomId={roomId} unitId={unitId} head />
         </div>
     );
 }
@@ -615,6 +612,17 @@ export const wbViews = [
             project: { area: 'conversation' },
         },
         render: () => <ArtifactsBody />,
+    }),
+    // 执行：同一份会话的「运行机制」看法（u30）。排行末位：对话仍是打开房间时选中的那个。
+    defineView({
+        id: 'trace',
+        title: '执行',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+            generic: { area: 'conversation' },
+        },
+        render: () => <TraceBody />,
     }),
     defineView({
         id: 'assets',

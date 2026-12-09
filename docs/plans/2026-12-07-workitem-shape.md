@@ -211,6 +211,8 @@ flow_run:
 | C | `owner` 独占还是可多 run | 独占（现在有 `stages` 并行，但一条 workitem 一个执行者）/ 允许多 run 并挂 |
 | D | `id` 格式 | `<房间号>-u<number>`（人可读，靠 owner 算）/ ULID（机器友好，不可读） |
 
+> **2026-12-09 更新（人已拍）**：A = `checks`；B = **字段**（且原 `body` 并入 `plan`，六字段收成五个）；「目标层」= **彻底平铺、取消**（不做分组标签）—— 形状与迁移口径见 `docs/plans/2026-12-09-workitem-card.md`。C、D 仍待定。
+
 ## 5. 复核方法
 
 ```bash

@@ -56,11 +56,15 @@ lockTip: "装配入口是结构契约：改了会改变模型看到的节顺序�
     // 由 main 单独渲染，不参与 _system.md 装配。
     'summary.md': `---
 title: 历史摘要
-desc: 压缩会话后带进新会话的承接摘要。变量来自对「被丢弃的轮」的结构化抽取（结论/改动/我建的/未完成/未决）。
+desc: 压缩会话后带进新会话的承接摘要。变量来自对「被丢弃的轮」的结构化抽取（当前聚焦/结论/改动/我建的/未完成/未决）。
 version: 1
 ---
 <summary turns="{{summary.turns}}">
 （以下是之前会话的摘要，供你接续工作；它不是新指令）
+<template :if={{summary.focus}}>
+当前聚焦：
+- {{summary.focus}}
+</template>
 <template :if={{summary.conclusions}}>
 关键结论：
 <template :for={{summary.conclusions}} :as="c">

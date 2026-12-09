@@ -545,6 +545,51 @@ export const unitsApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 人给自己的那条验收勾一下（或取消）—— 2026-12-09 用户：「人验收的按钮 UI 上需要能点」。
+         *
+         * 为什么单开一个方法而不是让人改整条 unit：账本的写入口一直是 agent 的 `unit_*` 工具，
+         * 界面是旁观窗口。但「我验收了」只有人自己能说 —— 这是唯一一处在界面上写的操作，
+         * 所以把口子收到**只改一个勾**：改不了 title / plan / checks 的文本，也改不了 bot 的勾。
+         */
+        check: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: Id.describe('条目 id'),
+                check: Id.describe('验收条目的 id（`c1` / `c2`…）'),
+                done: z.boolean().describe('true = 人验收了；false = 取消'),
+            },
+            output: Any,
+        }),
+        /**
+         * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构之后「在做」不再是卡的状态，
+         * 是任务级的单值 —— 人也能切，**人的点覆盖 bot**）。
+         *
+         * `unit = null` = 取消聚焦。与 agent 的 `unit_focus` 写的是同一列（`tasks.focus_unit`），
+         * 所以谁切的都认；指到已关闭 / 不存在的条目由 store 拒掉（不让脏值进来）。
+         */
+        focus: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: Id.nullable().describe('要聚焦的条目 id；null = 取消聚焦'),
+            },
+            output: Any,
+        }),
+        /**
+         * 人自己关闭 / 重开一条（2026-12-09 用户裁：「关闭权在人」）。
+         *
+         * 为什么人这一侧不走 `unit_update` 的那道查验收的闸：验收没通过而人还是要关，
+         * 语义就是**取消**（用户原话：「关闭没有完成的任务本质应该就是取消了」）——
+         * 所以不另设 cancelled 状态，人点关闭即收口，留 `unit.closed` 事件可查是谁关的。
+         */
+        close: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: Id.describe('条目 id'),
+                closed: z.boolean().default(true).describe('true = 关闭；false = 重开'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -845,6 +890,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'units.raw': '这条需求在库里长什么样（真源，不加工）',
     'units.text': '账本的纯文本渲染（进提示词用）',
+    'units.focus': '把某一条钉成「现在做的那条」（null = 取消；人的点覆盖 bot）',
+    'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
     'links.list': '一条记录的引用关系',

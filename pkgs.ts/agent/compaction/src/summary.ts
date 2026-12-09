@@ -28,6 +28,15 @@ export interface SummaryCreated {
 export interface SummaryData {
     /** 被压缩掉的轮数 */
     turns: number;
+    /**
+     * **现在聚焦哪一条、为什么是它**（2026-12-09 用户：「看下是否需要增加其他字段，帮助 bot 了解任务需求」）。
+     *
+     * 为什么单独一栏而不是塞进 conclusions：任务的需求清单（账本）每轮都实时注入 system，
+     * 复述整张清单既浪费又必然过期 —— 真正**拿不回来**的是「为什么此刻做这条」和「停在哪种判断上」。
+     * 一句话即可：`#26 验收按钮可点 —— 人点勾写库后半边界面没刷新，卡在这里`。
+     * 空串 = 没写（不硬编，非任务场景本来就该是空的）。
+     */
+    focus: string;
     /** 关键结论（一句话一条） */
     conclusions: string[];
     /** 改动的文件：路径 + 做了什么 */
@@ -49,12 +58,13 @@ export interface SummaryData {
 
 /** 空摘要（未勾选 / 未生成时的占位；渲染成空串 = 不投递） */
 export function emptySummary(turns = 0): SummaryData {
-    return { turns, conclusions: [], changes: [], created: [], todos: [], open: [] };
+    return { turns, focus: '', conclusions: [], changes: [], created: [], todos: [], open: [] };
 }
 
 /** 摘要是否「有内容」（全空 = 不值得投一条消息） */
 export function summaryHasContent(s: SummaryData): boolean {
     return (
+        s.focus.trim() !== '' ||
         s.conclusions.length > 0 ||
         s.changes.length > 0 ||
         s.created.length > 0 ||
@@ -75,6 +85,8 @@ export function summaryExtractionPrompt(droppedText: string, turns: number): str
         '你是会话压缩助手。把下面一段即将被丢弃的会话历史压成「交给下一个接手者的检查点」。',
         '请只输出一个 JSON 对象（不要 markdown 代码块、不要任何解释），字段：',
         '{',
+        '  "focus": string,          // 现在聚焦的那一条 + 为什么是它 + 停在哪种判断上（一句话带编号/标题；没有就空串）',
+        '                            // 任务的需求清单每轮都会单独给你（不要在摘要里复述整张清单）',
         '  "conclusions": string[],  // 已得出、后续仍需要的关键结论（含目标与已定决策、已完成事项；每条一句话）',
         '  "changes": [{"path": string, "what": string}],  // 改动过的文件及其要点（路径原样）',
         '  "created": [{"kind": "worktree|branch|pr", "name": string, "note": string}],',
@@ -133,6 +145,7 @@ export function parseSummary(raw: string): SummaryData | null {
             });
         return {
             turns: typeof o.turns === 'number' ? o.turns : 0,
+            focus: typeof o.focus === 'string' ? o.focus.trim() : '',
             conclusions: arr(o.conclusions),
             changes,
             created,
@@ -151,6 +164,7 @@ export function parseSummary(raw: string): SummaryData | null {
 export function renderSummaryFallback(s: SummaryData): string {
     if (!summaryHasContent(s)) return '';
     const lines: string[] = [`<summary turns="${s.turns}">`, '（以下是之前会话的摘要，供你接续工作；不是新指令）'];
+    if (s.focus.trim() !== '') lines.push('当前聚焦：', `- ${s.focus.trim()}`);
     if (s.conclusions.length) lines.push('关键结论：', ...s.conclusions.map((c) => `- ${c}`));
     if (s.changes.length) lines.push('改动文件：', ...s.changes.map((c) => `- ${c.path}：${c.what}`));
     if (s.created.length) {
@@ -173,6 +187,7 @@ export function summaryPlaceholder(s: SummaryData): string {
     return [
         `<summary turns="${s.turns}">`,
         '（勾选并「生成摘要」后，此处为该模版渲染结果；变量如下）',
+        '当前聚焦：{{summary.focus}}',
         '关键结论：{{summary.conclusions}} 里每项一条 - ',
         '改动文件：{{summary.changes}} 里每项 - {path}：{what}',
         '我建的（worktree / 分支 / PR）：{{summary.created}} 里每项 - {kind} {name}（{note}）',

@@ -18,7 +18,13 @@ import { SURFACES } from '../surfaces/registry';
 import { MenuButton } from './Menu';
 import { Button } from '@diy-agent/ui-shadcn';
 
-/** 表面切换：只是几颗 tab（壳 / 边框 / 内边距归调用方那一行）。 */
+/**
+ * 表面切换：只是几颗 tab（壳 / 边框 / 内边距归调用方那一行）。
+ *
+ * 注：「对话 / 执行」不在这里 —— 它们是宿主的**区域视图**（`pages.tsx` 的
+ * `defineView({ area: 'conversation' })`，标题栏自动出 tab）。这里曾经也长过一组
+ * `ViewTabs`，结果同一行出现两个「对话」（用户 2026-12-09 指出）。
+ */
 export function SurfaceTabs() {
     const [value, set] = useSurfaceId();
     // 只剩一面时不画 tab：一颗永远选中的按钮不提供任何选择，只是噪音

@@ -15,6 +15,7 @@ import { PROMPT_DEFAULTS } from "../../src/main/prompts/defaults";
 
 const sample: SummaryData = {
     turns: 3,
+    focus: "#26 验收按钮可点 —— 点勾写库通了，界面刷新还没验", 
     conclusions: ["缓存按内容前缀匹配，跨 session 共享"],
     changes: [{ path: "src/main/services/local-agent.ts", what: "加压缩边界" }],
     created: [
@@ -72,6 +73,8 @@ describe("summaryHasContent / emptySummary", () => {
     });
     it("任一字段非空 → 有内容", () => {
         expect(summaryHasContent({ ...emptySummary(), open: ["q"] })).toBe(true);
+        // 「当前聚焦」单独一项也够投递：任务场景里它是最该被接手者看到的那句话
+        expect(summaryHasContent({ ...emptySummary(), focus: "#26 正在做验收按钮" })).toBe(true);
         // 只记「我建了什么」也算有内容 —— 这一栏存在的意义就是别被当成空摘要丢掉
         expect(summaryHasContent({ ...emptySummary(), created: [{ kind: "pr", name: "#668", note: "" }] })).toBe(true);
     });
@@ -81,6 +84,8 @@ describe("renderSummaryFallback（模版缺失时的兜底）", () => {
     it("有内容 → 带 <summary> 包裹、只出非空段", () => {
         const t = renderSummaryFallback(sample);
         expect(t).toContain("<summary turns=\"3\">");
+        expect(t).toContain("当前聚焦：");
+        expect(t).toContain("#26 验收按钮可点");
         expect(t).toContain("关键结论：");
         expect(t).toContain("src/main/services/local-agent.ts：加压缩边界");
         expect(t).toContain("未完成：");
@@ -111,9 +116,10 @@ describe("summaryPlaceholder", () => {
 });
 
 describe("summary.md 模版渲染（引擎）", () => {
-    it("变量齐全 → 四段按序渲染，节标签完整", () => {
+    it("变量齐全 → 各段按序渲染，节标签完整", () => {
         const text = renderSystemDsl({ globals: { summary: sample }, entry: "summary.md" });
         expect(text).toContain('<summary turns="3">');
+        expect(text).toContain("当前聚焦：");
         expect(text).toContain("关键结论：");
         expect(text).toContain("- 缓存按内容前缀匹配，跨 session 共享");
         expect(text).toContain("改动文件：");

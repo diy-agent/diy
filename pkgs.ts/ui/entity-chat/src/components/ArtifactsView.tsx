@@ -176,8 +176,8 @@ export function ArtifactsView({ room }: { room: Room }): React.JSX.Element {
     // 2026-11-30 用户裁：**没有全局产物了** —— 必须有归属（挂在某条目标/需求下）。
     // 存量里 `unitId === ''` 的是旧规则留下的（自动捕获只认「当时有 doing」），只当历史，不再铺。
     const owned = rows.filter((artifact) => artifact.unitId !== '');
-    // 完成即隐藏：所属需求/目标 done 的产物默认不铺（开关可找回）
-    const visible = owned.filter((artifact) => showDone || artifact.unitStatus !== 'done').sort(byNewest);
+    // 完成即隐藏：所属需求 closed 的产物默认不铺（开关可找回）
+    const visible = owned.filter((artifact) => showDone || artifact.unitStatus !== 'closed').sort(byNewest);
     const hiddenCount = owned.length - visible.length;
 
     return (

@@ -26,9 +26,11 @@ import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
+import type { RecentSpanEntry } from './span-ring';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
+import { inspectTurn } from './inspect';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
@@ -252,12 +254,16 @@ let jobs: ReturnType<typeof createJobRegistry>;
  */
 let codeHost: RunCodeHost | undefined;
 /**
- * 话题上推的帧：房间领域事件 + 传输层的收尾帧。
+ * 话题上推的帧：房间领域事件 + 传输层的收尾帧 + 观测的 span。
  *
  * `done` 不属于房间（`RoomEvent` 里剔除它），它是「这条话题到头了」的传输层信号 ——
  * 以前「一条流一个房间」时靠关连接表达，现在连接是共用的，只能靠帧说。
+ *
+ * `trace` 也不进 `RoomEvent`：那是房间的**领域**事件（消息 / 投递 / 提问），而 span 是观测
+ * （外部后端、CLI、内存环都在读）。它只是**借用**这条按房间分好的订阅通道
+ * —— 用户 2026-12-09：「那个会话就观测哪个会话的 session 事件」。
  */
-type RoomFrame = RoomEvent | { kind: 'done' };
+type RoomFrame = RoomEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpanEntry };
 
 /**
  * 一条房间事件的去向。以前它就是「一个 ServerResponse = 一条连接」，于是
@@ -1246,6 +1252,31 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // GET /api/traces/inspect?turn=<turnId> —— **某一轮到底发了什么**（u31 的数据源）。
+        //
+        // 为什么不在内存 span 上做：内存环单条属性预算 4 KB（`span-ring.ts`），真机上一轮
+        // 的 system 是 38 KB，读出来是 `<省略 4196 字节>` —— 界面上「点开看全文」就永远看
+        // 不到正文。所以配比是：**指标看内存（即时、已压过），全文看这里（落盘、按需点开）**。
+        //
+        // 为什么不走 `traces.inspect` 那条 RPC：那个 handler 的 `home` 缺省是 `~/.diy2`
+        // （CLI 视角），从实例内调用会读到**另一个数据根**；这里 `config.home` 才是本实例的。
+        if (req.method === 'GET' && url.pathname === '/api/traces/inspect') {
+            const turnId = url.searchParams.get('turn');
+            if (turnId === null || turnId === '') {
+                json(res, 400, { error: '需要 turn 参数（turn-xxxx）' });
+                return;
+            }
+            const botId = url.searchParams.get('bot') ?? undefined;
+            try {
+                // sync-io-ok: 人在界面上点开某一行才读一次，量是当天 trace 文件（几十 MB 内）；
+                // 不在请求热路径上，也不在流式循环里。真要更细再改异步。
+                json(res, 200, inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
         // GET /metrics —— Prometheus 文本（VictoriaMetrics / promtop / 外部监控读它）。
         // 与 /api/metrics 同源，但多给累计 counter 与进程/机器水位；UI 人读仍用 /api/metrics。
         if (req.method === 'GET' && url.pathname === '/metrics') {
@@ -1380,6 +1411,23 @@ export async function createDiy2App(opts: {
 }): Promise<Diy2App> {
     config = opts.config;
     tracing = opts.tracing;
+    /*
+     * span 一结束就推给它所属的会话（u32）——界面订阅那条房间流即可，**不必每 2 秒轮询**。
+     *
+     * 为什么推：轮询有 2 秒延迟（监控要实时），而每次轮询自己又带一条 rpc span ——
+     * 既是噪音又是上一轮「把要看的挤出去」的元凶（`span-ring.ts` 的 `keep` 只是挡灾，
+     * 根治是不再制造那批请求）。
+     *
+     * 路由用 `gen_ai.conversation.id`：它就是房间 id（`proj:diy` 那种）。没有会话身份的
+     * span（rpc / 后台作业）不推——它们本来也不进账本。`keep` 已经先挡过一次，这里再判
+     * 一次是因为**这条通道有别人在听**（聊天界面）：多余的帧都算打扰。
+     */
+    if (tracing !== undefined) {
+        tracing.recentSpans.setOnEntry((entry) => {
+            const roomId = entry.attrs?.['gen_ai.conversation.id'];
+            if (typeof roomId === 'string' && roomId !== '') broadcast(roomId, { kind: 'trace', span: entry });
+        });
+    }
     // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `actorOf` 在 `seed()` 里就会跑（比 handlers 还早）。
     decorateFetch = opts.decorateFetch;
@@ -1454,7 +1502,21 @@ export async function createDiy2App(opts: {
     lastActivityKey = '';
 
     await mkdir(config.home, { recursive: true });
-    store = bootStage('openStore', () => openStore(config.dbPath));
+    // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY2_DB_SLOW_MS=0` 让每条查询都出 span）。
+    // 缺省 10ms —— 一次请求里几百条点查都在 1ms 内，全开会把 trace 淹掉。
+    const slowDbMs = Number.parseInt(process.env.DIY2_DB_SLOW_MS ?? '', 10);
+    store = bootStage('openStore', () =>
+        openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
+    );
+
+    /**
+     * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。
+     *
+     * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
+     * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
+     */
+    const boardOf = (taskId: string) =>
+        unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
 
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
@@ -2472,23 +2534,18 @@ export async function createDiy2App(opts: {
                  * 决策只在点开某条时才看 —— 一次全给等于每 5 秒轮询几百条详情。
                  */
                 get: async ({ input }) => {
-                    const units = store.listUnits(input.id);
-                    const board = unitBoard(units);
+                    const board = boardOf(input.id);
                     const row = board.rows.find((item) => item.id === input.unit);
                     if (row === undefined) throw new Error(`没有这条需求：${input.unit}`);
                     const quotes = sourceQuotesOf(store.itemsByIds([row.source]));
                     const [withQuote] = withSourceQuotes({ ...board, rows: [row] }, quotes).rows;
                     // 决策 / 其它日志：journal 上是 append-only 的，按 unit 过滤就是这条需求的决策清单
                     const journal = store.journalOf(input.id, 400).filter((entry) => entry.unit === input.unit);
-                    // 小目标（子需求）：左栏拍平后只在**点开这条**时出现 —— 用户 2026-11-27
-                    //「外面是目标，里面是小目标」。子需求都是 need（step 在 steps 里），
-                    // 所以这里直接按 parent 过滤，不用再分 kind。
-                    const children = board.rows
-                        .filter((item) => item.parent === input.unit)
-                        .map((item) => ({ id: item.id, title: item.title, status: item.status, accept: item.accept }));
+                    // 2026-12-09 一级账本：没有「子项」这回事了（子项文字已并进父条），
+                    // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/unitBoardList 钉着）。
                     return {
                         need: withQuote ?? row,
-                        children,
+                        children: [] as Array<{ id: string; title: string; status: string; accept: string }>,
                         decisions: journal.filter((entry) => entry.kind === 'decision'),
                         notes: journal.filter((entry) => entry.kind !== 'decision'),
                     };
@@ -2518,7 +2575,7 @@ export async function createDiy2App(opts: {
                     return { table: 'task_units', row, events: journal };
                 },
                 list: async ({ input }) => {
-                    const board = unitBoard(store.listUnits(input.id));
+                    const board = boardOf(input.id);
                     // 「来自哪句话」要能当场核对：光有 message id，人还得自己点进去看是谁说的。
                     // 所以这里把 source 解开成「发言人 + 原话」贴上（纯函数 `withSourceQuotes`），
                     // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
@@ -2532,7 +2589,70 @@ export async function createDiy2App(opts: {
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
-                text: async ({ input }) => unitsContextText(unitBoard(store.listUnits(input.id))),
+                text: async ({ input }) => unitsContextText(boardOf(input.id)),
+                /**
+                 * 人给自己的那条验收勾一下（`done: false` = 取消）。
+                 *
+                 * 只改 `humanDone` 一格：文本、bot 的勾、状态一概不碰 —— 界面在账本上的
+                 * 写权限就这一处，收窄到这个粒度才不会有「顺手把需求改掉」的路。
+                 * 事件照发（`onChange` 那条链不动）：人验收了，模型下一轮该看见。
+                 */
+                check: async ({ input }) => {
+                    const unit = store.unitOf(input.id, input.unit);
+                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const checks = unit.checks.map((item) =>
+                        item.id === input.check ? { ...item, humanDone: input.done } : item,
+                    );
+                    if (!checks.some((item) => item.id === input.check)) {
+                        throw new Error(`没有这条验收：${input.check}`);
+                    }
+                    store.saveUnit({
+                        taskId: input.id,
+                        id: input.unit,
+                        requirement: unit.requirement,
+                        plan: unit.plan,
+                        checks,
+                        status: unit.status,
+                        owner: unit.owner,
+                    });
+                    const accepted = checks.filter((item) => item.humanDone).length;
+                    return { ok: true, accepted, total: checks.length };
+                },
+                /**
+                 * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构，「在做」= 任务级的一条聚焦）。
+                 *
+                 * 人的点与 agent 的 `unit_focus` 写同一列（`tasks.focus_unit`）—— 「人的点覆盖它」
+                 * 不需要另一套优先权，谁后写就是最新意图。指到已关闭 / 不存在的条由 store 拒掉。
+                 */
+                focus: async ({ input }) => {
+                    store.setUnitFocus(input.id, input.unit);
+                    const board = boardOf(input.id);
+                    return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
+                },
+                /**
+                 * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
+                 *
+                 * 与 agent 的 `unit_update` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
+                 * 人关掉一条没完成的条目，语义就是取消（用户原话：「关闭没有完成的任务本质应该
+                 * 就是取消了」），所以不另设 cancelled 状态。
+                 */
+                close: async ({ input }) => {
+                    const unit = store.unitOf(input.id, input.unit);
+                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const closed = input.closed !== false;
+                    store.saveUnit({
+                        taskId: input.id,
+                        id: unit.id,
+                        requirement: unit.requirement,
+                        plan: unit.plan,
+                        checks: unit.checks,
+                        status: closed ? 'closed' : 'open',
+                        owner: unit.owner,
+                    });
+                    // 关掉的同时清聚焦：界面上「现在」不该指着一条已收口的卡
+                    if (closed && store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
+                    return { ok: true, status: closed ? 'closed' : 'open' };
+                },
             },
             links: {
                 list: async ({ input }) => {

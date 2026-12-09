@@ -78,11 +78,51 @@ describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () 
         // I1：逐条 + 全文
         expect(request.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
         expect(request.messages[0]!.content).toBe('你好世界');
-        // 中文按 UTF-8 真字节算（4 个字 = 12 字节）
-        expect(request.messages[0]!.bytes).toBe(12);
+        // 字节是**整条消息**（含 parts 结构），与 `diy2.request.messages_bytes` 同口径。
+        // 不能只算文本：助手只调工具时一个 text part 都没有，整条却有几百字节 ——
+        // 按文本算会得到 0 字节，界面上就是「有字节数但点开一片空白」。
+        expect(request.messages[0]!.bytes).toBe(
+            Buffer.byteLength(JSON.stringify({ role: 'user', parts: [{ type: 'text', content: '你好世界' }] }), 'utf8'),
+        );
         // tools 名字来自 `diy2.request.tool_names`
         expect(request.tools?.map((t) => t.name)).toEqual(['bash', 'read']);
         expect(request.modelKey).toBe('gh@commandcode/deepseek/deepseek-v4.1-flash');
+    });
+
+    it('助手只调工具那条：文本为空但 tool_call / 思维链都在，字节数不为 0', () => {
+        // 真机上的形状（2026-12-09 实测）：assistant 那条 `content` 是空串，内容全在 parts 里。
+        // 旧实现只取 text part，于是这条变成「272 字节 / 点开空白」—— 排查时最想看的反而看不到。
+        writeSpans([
+            {
+                trace_id: TRACE,
+                name: 'diy2.turn',
+                attrs: { 'diy2.turn.id': TURN },
+            },
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                attrs: {
+                    'diy2.request.system_bytes': 10,
+                    'diy2.request.tools_bytes': 20,
+                    'diy2.request.messages_bytes': 30,
+                    'gen_ai.input.messages': JSON.stringify([
+                        {
+                            role: 'assistant',
+                            parts: [
+                                { type: 'tool_call', name: 'bash', id: 'call_1', arguments: '{"command":"ls"}' },
+                                { type: 'reasoning', content: '先看看目录' },
+                            ],
+                        },
+                    ]),
+                },
+            },
+        ]);
+        const message = inspectTurn({ home, turnId: TURN }).requests[0]!.messages[0]!;
+        expect(message.role).toBe('assistant');
+        expect(message.content).toBe('');
+        expect(message.toolCalls).toEqual([{ name: 'bash', id: 'call_1', arguments: '{"command":"ls"}' }]);
+        expect(message.reasoning).toBe('先看看目录');
+        expect(message.bytes).toBeGreaterThan(0);
     });
 
     it('只挑这一轮：同 trace 的其他 span、别的 trace 的请求都不算进来', () => {
