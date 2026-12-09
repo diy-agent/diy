@@ -4,7 +4,7 @@
 // 要么把一堆没用的链接塞满详情，要么漏掉真正要给的 lab 地址。两个方向都得钉住：
 //   · 认得出：localhost 带端口 = 服务，docs/plans/*.md = 文档，PR = 证据，截图 = 图
 //   · 不误认：普通句子里的数字 / 半个括号 / 结尾标点不该被当成地址的一部分
-//   · 归属对：标了 doing 的那条需求拿到产物；没有 doing 就是房间级（宁缺勿错）
+//   · 归属对：聚焦（`tasks.focus_unit`）的那条需求拿到产物；没聚焦就不记（宁缺勿错）
 import { describe, expect, it } from 'vitest';
 
 import { artifactLabel, detectArtifacts } from '../src/artifacts';
@@ -27,7 +27,7 @@ function task(id: string) {
 }
 
 /** 建/改一条 unit（`saveUnit` 是 upsert） */
-function unit(taskId: string, id: string, parent: string | null, status: 'open' | 'doing' | 'done' = 'open') {
+function unit(taskId: string, id: string, parent: string | null, status: 'open' | 'closed' = 'open') {
     // allowNewId：测试要固定 id（真实写入由 unit_add 走 counters 分配）
     return { taskId, id, title: id, body: '', status, parent, allowNewId: true };
 }
@@ -77,7 +77,9 @@ describe('落库 + 归属', () => {
         store.saveTask(task('task-a'));
         store.saveUnit(unit('task-a', 'goal-1', null));
         store.saveUnit(unit('task-a', 'need-1', 'goal-1'));
-        store.saveUnit(unit('task-a', 'need-1', 'goal-1', 'doing'));
+        store.saveUnit(unit('task-a', 'need-1', 'goal-1'));
+
+        store.setUnitFocus('task-a', 'need-1');
 
         store.appendItem('task-a', {
             id: 'u-1',
@@ -104,8 +106,10 @@ describe('落库 + 归属', () => {
         // 不拿 preview 兑底的话，`lab` 打印的地址就再也不会被认成产物。
         const store = openTestStore(':memory:');
         store.saveTask(task('task-out'));
-        // 2026-11-30 起：没有 doing 的需求就不记产物（不再有「任务级」），所以先铺一条在做的
-        store.saveUnit(unit('task-out', 'doing-1', null, 'doing'));
+        // 2026-11-30 起：没有「在做」的需求就不记产物（不再有「任务级」），所以先把聚焦钉到一条上
+        store.saveUnit(unit('task-out', 'doing-1', null));
+
+        store.setUnitFocus('task-out', 'doing-1');
         store.appendItem('task-out', {
             id: 'u-tool',
             seq: 0,
@@ -156,7 +160,9 @@ describe('落库 + 归属', () => {
     it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-c'));
-        store.saveUnit(unit('task-c', 'doing-1', null, 'doing'));
+        store.saveUnit(unit('task-c', 'doing-1', null));
+
+        store.setUnitFocus('task-c', 'doing-1');
         const item = (id: string, at: number) =>
             ({
                 id,
@@ -196,7 +202,9 @@ describe('落库 + 归属', () => {
             } as never);
 
         store.attachArtifact('task-d', { url: 'docs/plans/task.md' }); // 存量形态：老数据里还有任务级
-        store.saveUnit(unit('task-d', 'goal-1', null, 'doing'));
+        store.saveUnit(unit('task-d', 'goal-1', null));
+
+        store.setUnitFocus('task-d', 'goal-1');
         push('u-6', 'lab http://127.0.0.1:7000/', 2); // doing → 挂到 goal-1
 
         expect(store.listArtifacts('task-d')).toHaveLength(2);
@@ -297,7 +305,9 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-g'));
         store.saveUnit(unit('task-g', 'goal-1', null));
-        store.saveUnit(unit('task-g', 'need-1', 'goal-1', 'doing'));
+        store.saveUnit(unit('task-g', 'need-1', 'goal-1'));
+
+        store.setUnitFocus('task-g', 'need-1');
 
         store.attachArtifact('task-g', {
             url: 'docs/plans/x.md',
@@ -309,7 +319,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         expect(row?.title).toBe('四状态 UI：执行中 / 暂停 / 会议 / 完成');
         // 归属的标题与状态是**读时 join** 出来的（需求改名/改状态，这里立刻跟上，不用回填）
         expect(row?.unitTitle).toBe('need-1'); // 测试里的 unit 标题就是 id
-        expect(row?.unitStatus).toBe('doing');
+        expect(row?.unitStatus).toBe('open');
     });
 
     it('update 只改 title 时不动地址与归属', () => {

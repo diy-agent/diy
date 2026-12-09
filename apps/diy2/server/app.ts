@@ -1461,6 +1461,15 @@ export async function createDiy2App(opts: {
     await mkdir(config.home, { recursive: true });
     store = bootStage('openStore', () => openStore(config.dbPath));
 
+    /**
+     * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。
+     *
+     * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
+     * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
+     */
+    const boardOf = (taskId: string) =>
+        unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
+
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
      *
@@ -2557,8 +2566,7 @@ export async function createDiy2App(opts: {
                  * 决策只在点开某条时才看 —— 一次全给等于每 5 秒轮询几百条详情。
                  */
                 get: async ({ input }) => {
-                    const units = store.listUnits(input.id);
-                    const board = unitBoard(units);
+                    const board = boardOf(input.id);
                     const row = board.rows.find((item) => item.id === input.unit);
                     if (row === undefined) throw new Error(`没有这条需求：${input.unit}`);
                     const quotes = sourceQuotesOf(store.itemsByIds([row.source]));
@@ -2599,7 +2607,7 @@ export async function createDiy2App(opts: {
                     return { table: 'task_units', row, events: journal };
                 },
                 list: async ({ input }) => {
-                    const board = unitBoard(store.listUnits(input.id));
+                    const board = boardOf(input.id);
                     // 「来自哪句话」要能当场核对：光有 message id，人还得自己点进去看是谁说的。
                     // 所以这里把 source 解开成「发言人 + 原话」贴上（纯函数 `withSourceQuotes`），
                     // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
@@ -2613,7 +2621,7 @@ export async function createDiy2App(opts: {
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
-                text: async ({ input }) => unitsContextText(unitBoard(store.listUnits(input.id))),
+                text: async ({ input }) => unitsContextText(boardOf(input.id)),
                 /**
                  * 人给自己的那条验收勾一下（`done: false` = 取消）。
                  *
@@ -2642,6 +2650,17 @@ export async function createDiy2App(opts: {
                     });
                     const accepted = checks.filter((item) => item.humanDone).length;
                     return { ok: true, accepted, total: checks.length };
+                },
+                /**
+                 * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构，「在做」= 任务级的一条聚焦）。
+                 *
+                 * 人的点与 agent 的 `unit_focus` 写同一列（`tasks.focus_unit`）—— 「人的点覆盖它」
+                 * 不需要另一套优先权，谁后写就是最新意图。指到已关闭 / 不存在的条由 store 拒掉。
+                 */
+                focus: async ({ input }) => {
+                    store.setUnitFocus(input.id, input.unit);
+                    const board = boardOf(input.id);
+                    return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
                 },
             },
             links: {

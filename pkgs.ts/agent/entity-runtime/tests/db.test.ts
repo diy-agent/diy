@@ -530,12 +530,12 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
-        const updated = store.saveUnit({ taskId: 't1', id: first.id, title: 'a2', body: '说明', status: 'doing' });
+        const updated = store.saveUnit({ taskId: 't1', id: first.id, title: 'a2', body: '说明', status: 'closed' });
         expect(updated.id).toBe('u1');
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
         expect(store.listUnits('t1').map((unit) => unit.title)).toEqual(['a2', 'b']);
-        expect(store.unitOf('t1', 'u1')?.status).toBe('doing');
+        expect(store.unitOf('t1', 'u1')?.status).toBe('closed');
     });
 
     it('老库没有 task_units.kind：开库时迁移补上，写入不再炸「no column named kind」', () => {
@@ -661,8 +661,8 @@ describe('unit（需求账本树的节点）', () => {
         });
         expect(unit.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
-        const done = store.saveUnit({ taskId: 't1', id: unit.id, title: unit.title, body: '', status: 'done' });
-        expect(done.source).toBe('u-mwwtvgiy-1');
+        const closed = store.saveUnit({ taskId: 't1', id: unit.id, title: unit.title, body: '', status: 'closed' });
+        expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
         const bare = store.saveUnit({ taskId: 't1', title: 'b', body: '', status: 'open' });
         expect(bare.source).toBe('');
@@ -685,14 +685,14 @@ describe('unit（需求账本树的节点）', () => {
             id: first.id,
             title: 'a2',
             body: '',
-            status: 'doing',
+            status: 'closed',
             owner: 'bot:运维',
         });
         expect(updated.id).toBe('u1');
         expect(updated.number).toBe(first.number);
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
-        expect(updated.status).toBe('doing');
+        expect(updated.status).toBe('closed');
         expect(updated.owner).toBe('bot:运维');
         // 删得幂等
         expect(store.removeUnit('t1', first.id)).toBe(true);

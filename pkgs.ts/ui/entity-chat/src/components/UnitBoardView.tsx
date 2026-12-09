@@ -7,7 +7,12 @@
 // 人早就不看了。于是这里**不再有层级**：rows 按书写顺序平铺，历史（done）折叠。
 //
 // 为什么仍然只读：writer 只有 agent 的 `unit_*` / `journal` 工具。界面直接改会引出
-// 「两边同时改、谁赢」的语义，目前没有这个需求。
+// 「两边同时改、谁赢」的语义。
+//
+// **两处例外**（都是人自己的律，2026-12-09）：
+//   · 验收勾（`units.check`）：只有人自己知道「这条我验完了」；
+//   · 聚焦（`units.focus`）：卡和任务同构之后「在做」是任务级的一条指针，人和 bot 写同一列
+//     （人裁「bot 能切，人也能切；人的点覆盖它」—— 谁后写谁最新）。
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text` = 注入 system 的那一节），核对上下文预算时离不开它。
@@ -44,16 +49,22 @@ function WorkCard({
     roomId,
     unit,
     expanded,
+    focused,
     onToggle,
+    onFocus,
 }: {
     roomId: string;
     unit: UnitItem;
     expanded: boolean;
+    /** 它是不是任务**现在**做的那条（`tasks.focus_unit`） */
+    focused: boolean;
     onToggle: () => void;
+    /** 人点「开始做 / 停」：人的点覆盖 bot（两边写同一列） */
+    onFocus: (next: boolean) => void;
 }): React.JSX.Element {
     const accepted = unit.checks.filter((check) => check.humanDone).length;
     const requirement = unit.requirement === '' ? unit.title : unit.requirement;
-    const meta = unitStatusMeta(unit.status);
+    const meta = unitStatusMeta(unit.status, focused);
     return (
         // 层次（2026-12-09 人报「卡片间层次要有」）：
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
@@ -76,10 +87,36 @@ function WorkCard({
                 aria-expanded={expanded}
                 className="flex w-full cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left"
             >
-                {/* 状态栏：状态点 + 状态词（按状态染色）+ 号 + 验收进度 */}
+                {/* 状态栏：状态点 + 状态词（按状态染色）+ 聚焦开关 + 号 + 验收进度 */}
                 <span className="flex items-center gap-2 text-xs">
                     <span className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
                     <span className={`font-medium ${meta.text}`}>{meta.label}</span>
+                    {/*
+                     * 聚焦开关（2026-12-09 人裁「人能切，人的点覆盖它」）。
+                     * 只给 open 的卡：已关闭的条聚焦没有意义（store 也会拒）。
+                     * stopPropagation：这卡整面是「展开」的点击区，点开关不该顺手展开。
+                     */}
+                    {unit.status === 'open' && (
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onFocus(!focused);
+                            }}
+                            title={
+                                focused
+                                    ? '取消聚焦（这张不再占「现在」那一块）'
+                                    : '钉成「现在做的那条」—— 与 bot 的 unit_focus 是同一列'
+                            }
+                            className={`shrink-0 rounded-sm border px-1.5 py-0.5 ${
+                                focused
+                                    ? 'border-sky-500/40 bg-sky-500/10 text-sky-600 hover:bg-sky-500/20'
+                                    : 'border-border text-muted-foreground/70 hover:bg-muted hover:text-foreground'
+                            }`}
+                        >
+                            {focused ? '停' : '开始做'}
+                        </button>
+                    )}
                     {unit.number > 0 && (
                         <span className="font-mono text-foreground/60">#{unit.number}</span>
                     )}
@@ -115,7 +152,7 @@ function WorkCard({
                 {/* 内容：两行（展开时放开截断 —— 全文就在这里看，展开区不再重复一遍） */}
                 <div
                     className={`${expanded ? '' : 'line-clamp-2'} text-sm leading-relaxed ${
-                        unit.status === 'done' ? 'text-muted-foreground' : 'text-foreground/90'
+                        unit.status === 'closed' ? 'text-muted-foreground' : 'text-foreground/90'
                     }`}
                 >
                     <Markdown text={requirement} />
@@ -132,36 +169,63 @@ function WorkCard({
     );
 }
 
-/** 清单（左栏的主体）：**平铺**的工作卡列表 —— 没有层级，历史折叠，点一张原地展开。 */
+/**
+ * 清单（左栏的主体）：**平铺**的工作卡列表 —— 没有层级，点一张原地展开。
+ *
+ * 三块（2026-12-09 人裁「聚焦卡钉在最上面单独一块『现在』，其余列在下面」）：
+ *   1. 现在 —— 任务级聚焦的那一条（最多一张）；没有就不画这一块
+ *   2. 其余 open —— 等挑的（书写顺序）
+ *   3. 历史 —— closed，默认折起来（原来用 `done`，同构之后叫 closed）
+ */
 function WorkList({
     roomId,
     units,
+    focus,
     expanded,
     onToggle,
+    onFocus,
 }: {
     roomId: string;
     units: readonly UnitItem[];
+    /** 现在做的那条（`tasks.focus_unit`）；null = 没聚焦 */
+    focus: string | null;
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
+    onFocus: (id: string, next: boolean) => void;
 }): React.JSX.Element {
-    const current = units.filter((unit) => unit.status !== 'done');
-    const history = units.filter((unit) => unit.status === 'done');
+    const focused = focus === null ? undefined : units.find((unit) => unit.id === focus);
+    const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed');
+    const history = units.filter((unit) => unit.status === 'closed');
     const [historyOpen, setHistoryOpen] = React.useState(false);
 
-    const cards = (rows: readonly UnitItem[]): React.JSX.Element[] =>
-        rows.map((unit) => (
-            <WorkCard
-                key={unit.id}
-                roomId={roomId}
-                unit={unit}
-                expanded={expanded.has(unit.id)}
-                onToggle={() => onToggle(unit.id)}
-            />
-        ));
+    const card = (unit: UnitItem): React.JSX.Element => (
+        <WorkCard
+            key={unit.id}
+            roomId={roomId}
+            unit={unit}
+            expanded={expanded.has(unit.id)}
+            focused={unit.id === focus}
+            onToggle={() => onToggle(unit.id)}
+            onFocus={(next) => onFocus(unit.id, next)}
+        />
+    );
 
     return (
         <>
-            <div className="flex flex-col gap-2">{cards(current)}</div>
+            {focused !== undefined && (
+                <section className="mb-2 flex flex-col gap-1.5">
+                    {/* 这一块的标题必须自己说清楚它是什么：卡片本身长得与下面一样，靠这块位置在说话 */}
+                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-sky-600">
+                        <span className="size-1.5 rounded-full bg-sky-500" />
+                        现在
+                        <span className="font-normal text-muted-foreground">
+                            一次只做这一条（人和 bot 写的是同一个指针）
+                        </span>
+                    </div>
+                    {card(focused)}
+                </section>
+            )}
+            <div className="flex flex-col gap-2">{current.map(card)}</div>
             {history.length > 0 && (
                 <>
                     <button
@@ -173,7 +237,7 @@ function WorkList({
                         <span className={`text-xs transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
                         历史 {history.length}
                     </button>
-                    {historyOpen && <div className="flex flex-col gap-2">{cards(history)}</div>}
+                    {historyOpen && <div className="flex flex-col gap-2">{history.map(card)}</div>}
                 </>
             )}
         </>
@@ -196,7 +260,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error } = useUnitBoard(room.id);
+    const { board, error, setFocus } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
 
@@ -206,6 +270,8 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
 
     const loading = board === null;
     const units = board?.rows ?? [];
+    // 头部「在做 #N」与「现在」块读的是同一条 —— 行在 board 里现找，不在别处再存一份标题
+    const focusRow = board?.focus == null ? undefined : units.find((unit) => unit.id === board.focus);
     // 「缺验收」按**一条工作**算（平铺之后没有容器）：`checks` 为空 = 这条没有验收口径
     const missingAccept = units.filter((row) => row.checks.length === 0).length;
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
@@ -222,15 +288,15 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">
                             工作 <span className="tabular-nums text-foreground">{units.length}</span>
                         </span>
-                        <span
-                            className={`rounded-sm px-1.5 py-0.5 ${
-                                board.doing.length > 0
-                                    ? 'bg-sky-500/10 text-sky-500'
-                                    : 'bg-muted text-muted-foreground'
-                            }`}
-                        >
-                            在做 <span className="tabular-nums">{board.doing.length}</span>
-                        </span>
+                        {/*
+                            现在做的那条（`board.focus`；没有就不染色）——
+                            这里不再数「在做 N」：同构之后最多一条，数出来只能是 0/1，不如直接标号。
+                        */}
+                        {focusRow !== undefined && (
+                            <span className="rounded-sm bg-sky-500/10 px-1.5 py-0.5 text-sky-600">
+                                在做 <span className="font-mono">#{focusRow.number}</span>
+                            </span>
+                        )}
                         {missingAccept > 0 && (
                             <span className="rounded-sm bg-amber-500/10 px-1.5 py-0.5 text-amber-500">
                                 缺验收 <span className="tabular-nums">{missingAccept}</span>
@@ -315,7 +381,14 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
             ) : (
                 // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
                 <div className="min-h-0 flex-1 overflow-auto bg-muted p-2">
-                    <WorkList roomId={room.id} units={units} expanded={expanded} onToggle={toggleExpanded} />
+                    <WorkList
+                        roomId={room.id}
+                        units={units}
+                        focus={board?.focus ?? null}
+                        expanded={expanded}
+                        onToggle={toggleExpanded}
+                        onFocus={(id, next) => setFocus(next ? id : null)}
+                    />
                 </div>
             )}
 

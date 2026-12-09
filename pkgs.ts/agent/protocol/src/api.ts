@@ -581,6 +581,20 @@ export const unitsApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构之后「在做」不再是卡的状态，
+         * 是任务级的单值 —— 人也能切，**人的点覆盖 bot**）。
+         *
+         * `unit = null` = 取消聚焦。与 agent 的 `unit_focus` 写的是同一列（`tasks.focus_unit`），
+         * 所以谁切的都认；指到已关闭 / 不存在的条目由 store 拒掉（不让脏值进来）。
+         */
+        focus: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: Id.nullable().describe('要聚焦的条目 id；null = 取消聚焦'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -881,6 +895,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'units.raw': '这条需求在库里长什么样（真源，不加工）',
     'units.text': '账本的纯文本渲染（进提示词用）',
+    'units.focus': '把某一条钉成「现在做的那条」（null = 取消；人的点覆盖 bot）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
     'links.list': '一条记录的引用关系',

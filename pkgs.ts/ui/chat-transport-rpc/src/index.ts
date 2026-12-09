@@ -153,8 +153,8 @@ export interface UnitItem {
      * 只把 ↩ 跳转留着。原话是服务端截断过的（`…` 结尾还有下文）。
      */
     sourceQuote?: SourceQuoteView;
-    /** 状态：落库值就是有效值（2026-12-09 一级账本之后没有「由子派生」这回事） */
-    status: 'open' | 'doing' | 'done';
+    /** 状态：`open` / `closed`（2026-12-09 与任务同构；「在做」不是状态，见 `UnitBoardView.focus`） */
+    status: 'open' | 'closed';
     /** 谁认领；空串 = 待认领 */
     owner: string;
     /** 书写顺序（账本只有一级，整个任务一把序） */
@@ -203,7 +203,7 @@ export interface UnitArtifact {
     title: string;
     /** 归属的那条目标/需求叫什么（`unitId` 空时为空串） */
     unitTitle: string;
-    /** 归属的状态：`open` / `doing` / `done`（空 = 任务级） */
+    /** 归属的状态：`open` / `closed`（空 = 任务级） */
     unitStatus: string;
     /** `gone` = 服务停了 / 文件被删了（由检查或人手动标） */
     status: 'live' | 'gone';
@@ -217,7 +217,7 @@ export interface UnitDetailView {
      * @deprecated 一级账本（2026-12-09）之后没有子项了：服务端固定给空数组，
      * 保留这个键只为不让老前端崩。新代码别读它。
      */
-    children: Array<{ id: string; title: string; status: 'open' | 'doing' | 'done'; accept: string }>;
+    children: Array<{ id: string; title: string; status: 'open' | 'closed'; accept: string }>;
     /** 决策（journal 里 kind=decision 且挂在这条需求上的）：谁定的、为什么 */
     decisions: JournalLineView[];
     /** 其它日志（progress / pitfall / review / learn）—— 当成「过程记录」 */
@@ -244,7 +244,7 @@ export interface JournalLineView {
 }
 
 /**
- * 需求账本的视图快照：平铺清单 + ready/doing（现在能挑的）。
+ * 需求账本的视图快照：平铺清单 + 现在这一轮做的那条 + ready / closed。
  *
  * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
  * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
@@ -252,10 +252,17 @@ export interface JournalLineView {
 export interface UnitBoardView {
     /** 全部条目，按书写顺序（seq） */
     rows: UnitItem[];
-    /** 现在能挑的：open */
+    /**
+     * **现在做的那一条**（`tasks.focus_unit`，任务级单值）；`null` = 没聚焦。
+     *
+     * 「在做」不再是卡的状态（2026-12-09 用户裁）：一个任务同时只做一件事，把它写成每张卡
+     * 各带一个状态时，多张卡同时 doing 就说不清谁在做。界面把这条钉在最上面的「现在」块。
+     */
+    focus: string | null;
+    /** 现在能挑的：open 且不是 `focus` */
     ready: string[];
-    doing: string[];
-    done: string[];
+    /** 已经关闭的（界面上叫「历史」） */
+    closed: string[];
 }
 
 /**
@@ -537,6 +544,14 @@ export class RpcChatClient implements ChatClient {
          */
         check: (id: string, unit: string, check: string, done: boolean): Promise<{ ok: boolean; accepted: number; total: number }> =>
             this.call('units.check', { id, unit, check, done }),
+        /**
+         * 人点「开始做 / 停」：把某一条钉成（或取消）现在做的那条。
+         *
+         * 与 agent 的 `unit_focus` 写同一列 —— **人的点覆盖 bot**（谁后写谁最新），
+         * 也所以它不走任何额外优先级机制。
+         */
+        focus: (id: string, unit: string | null): Promise<{ focus: string | null; focusRow: UnitItem | null }> =>
+            this.call('units.focus', { id, unit }),
     };
 
     /**

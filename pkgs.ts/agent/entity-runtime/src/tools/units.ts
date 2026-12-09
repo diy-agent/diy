@@ -75,20 +75,23 @@ const KEY_PATTERN = /^[a-z][a-z0-9_-]{0,23}$/;
 function briefBoard(host: UnitHost) {
     const board = boardOf(host);
     const titleOf = (id: string): string => board.rows.find((row) => row.id === id)?.title ?? '';
+    const number = board.focus === null ? 0 : (board.rows.find((row) => row.id === board.focus)?.number ?? 0);
     return {
+        ...(board.focus === null
+            ? {}
+            : { focus: { id: board.focus, number, title: titleOf(board.focus) } }),
         ready: board.ready.map((id) => ({ id, title: titleOf(id) })),
-        doing: board.doing.map((id) => ({ id, title: titleOf(id) })),
         counts: {
             open: board.rows.filter((row) => row.status === 'open').length,
-            doing: board.rows.filter((row) => row.status === 'doing').length,
-            done: board.done.length,
+            closed: board.rows.filter((row) => row.status === 'closed').length,
         },
         tree: unitTreeLines(board),
     };
 }
 
 function boardOf(host: UnitHost): UnitBoard {
-    return unitBoard(host.store.listUnits(host.taskId));
+    // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 一级账本里它是任务级的单值
+    return unitBoard(host.store.listUnits(host.taskId), host.store.taskOf(host.taskId)?.focusUnit ?? null);
 }
 
 function need(host: UnitHost, id: string): UnitRecord {
@@ -294,9 +297,36 @@ export function unitTools(host: UnitHost): ToolSet {
             },
         }),
 
+        unit_focus: tool({
+            description:
+                '把**这一轮要做的那一条**钉住（任务级单值，同一时刻只有一条）；传 null = 清空。' +
+                '换任务时就换它 —— 上下文 `units.focus` 跟着变，人也能在界面上点同一件事。' +
+                '一条都还没挑时先用它选一条，再开做；**别同时标好几条**（账本里没有「在做」这个状态了）。',
+            inputSchema: z.object({
+                id: z.string().nullable().describe('要聚焦的 unit id；null = 取消聚焦'),
+            }),
+            execute: async ({ id }) => {
+                if (id !== null) need(host, id);
+                host.store.setUnitFocus(host.taskId, id);
+                const unit = id === null ? undefined : host.store.unitOf(host.taskId, id);
+                emit(host, EVENT.updated, {
+                    id: id ?? '',
+                    fields: { focus: id },
+                });
+                return {
+                    ok: true,
+                    focus:
+                        id === null || unit === undefined
+                            ? null
+                            : { id, number: unit.number, title: unit.title },
+                    ready: boardOf(host).ready,
+                };
+            },
+        }),
+
         unit_update: tool({
             description:
-                '改一条 unit：title / requirement / plan / checks / owner，或推状态（doing=开始做、done=做完、open=退回去重做）。' +
+                '改一条 unit：title / requirement / plan / checks / owner，或推状态（closed=做完、open=退回去重做）。' +
                 '**字段分工**：title = 要成什么（一句话）；requirement = 人的需求全文；plan = 怎么做；checks = 怎么算完（逐条）。' +
                 '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
@@ -325,7 +355,7 @@ export function unitTools(host: UnitHost): ToolSet {
                 owner: z.string().optional().describe('谁认领；空串 = 待认领'),
                 body: z.string().optional().describe('@deprecated 改用 plan'),
                 accept: z.string().optional().describe('@deprecated 改用 checks（给了会变成第一条）'),
-                status: z.enum(UNIT_STATUSES).optional().describe('open / doing / done'),
+                status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
             execute: async ({ id, title, requirement, plan, checks, owner, body, accept, status }) => {
                 const current = need(host, id);
@@ -360,6 +390,10 @@ export function unitTools(host: UnitHost): ToolSet {
                     ...(accept === undefined ? {} : { accept }),
                     ...(status === undefined ? {} : { status }),
                 };
+                // 关闭的正是聚焦的那条 ⇒ 聚焦自动清掉（不做这一步的话，界面上「现在」会指着一条已关闭的卡）
+                if (next.status === 'closed' && host.store.unitFocusOf(host.taskId) === id) {
+                    host.store.setUnitFocus(host.taskId, null);
+                }
                 emit(host, EVENT.updated, { id, fields });
                 // 回给模型的每一句都带上「号 + 标题」：它接下来对人复述时就不用去猜 slug 是什么
                 return {
@@ -383,6 +417,7 @@ export function unitTools(host: UnitHost): ToolSet {
             }),
             execute: async ({ id, reason }) => {
                 const current = need(host, id);
+                if (host.store.unitFocusOf(host.taskId) === id) host.store.setUnitFocus(host.taskId, null);
                 host.store.removeUnit(host.taskId, id);
                 emit(host, EVENT.dropped, { id, title: current.title, reason });
                 return {

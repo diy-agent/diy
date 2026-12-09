@@ -20,13 +20,13 @@ function unit(
 
 describe('unitsContextText：给模型看的那段文本', () => {
     it('空树 → 整节缺席（empty，text 为空串）', () => {
-        const board = unitBoard([], []);
+        const board = unitBoard([]);
         const out = unitsContextText(board);
         expect(out).toEqual({ text: '', chars: 0, mode: 'empty', treeLines: 0 });
     });
 
     it('正常树 → YAML 的 units 节，行数与字符数对得上', () => {
-        const board = unitBoard([unit('u1'), unit('u2')], []);
+        const board = unitBoard([unit('u1'), unit('u2')]);
         const out = unitsContextText(board);
         expect(out.mode).toBe('full');
         expect(out.treeLines).toBe(2);
@@ -42,9 +42,24 @@ describe('unitsContextText：给模型看的那段文本', () => {
         expect(value?.ready.map((head) => head.id)).toEqual(['u1', 'u2']);
     });
 
+    it('有聚焦 ⇒ 值里出 focus（id / number / title），且它从 ready 里让开', () => {
+        const board = unitBoard([{ ...unit('u1'), number: 7 }, unit('u2', 'open', 2)], 'u1');
+        const value = unitsContextValue(board);
+        expect(value?.focus).toEqual({ id: 'u1', number: 7, title: '标题 u1' });
+        expect(value?.ready.map((head) => head.id)).toEqual(['u2']);
+        // 文本里也是同一份：模型看得到「这一轮就做这条」
+        expect(unitsContextText(board).text).toContain('focus:');
+        expect(unitsContextText(board).text).toContain('- [~] #7 标题 u1 (u1)');
+    });
+
+    it('没有聚焦 ⇒ 不出 `focus` 这个键（不造空壳：模型会把 null 当「有但空」）', () => {
+        const value = unitsContextValue(unitBoard([unit('u1')]));
+        expect(value !== undefined && 'focus' in value).toBe(false);
+    });
+
     it('超过 40 行 → 退化成摘要，mode 说得出来', () => {
         const rows = Array.from({ length: 45 }, (_, index) => unit(`u${index + 1}`, 'open', index + 1));
-        const board = unitBoard(rows, []);
+        const board = unitBoard(rows);
         const out = unitsContextText(board);
         expect(out.mode).toBe('summary');
         expect(out.treeLines).toBe(0);

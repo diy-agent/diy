@@ -99,7 +99,7 @@ describe('B 档的触发条件', () => {
 describe('units 节对 hint 的处理', () => {
     it('空树 + 有 hint ⇒ 整节仍在（内容就是那条 hint）', () => {
         const value = unitsContextValue(unitBoard([]), '先把这句话拆成需求');
-        expect(value).toEqual({ ready: [], doing: [], hint: '先把这句话拆成需求' });
+        expect(value).toEqual({ ready: [], hint: '先把这句话拆成需求' });
     });
 
     it('空树 + 没 hint ⇒ 整节缺席（不造空壳）', () => {

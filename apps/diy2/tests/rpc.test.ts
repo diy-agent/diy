@@ -212,7 +212,7 @@ describe('/rpc 房间事件流', () => {
             let second = '';
             try {
                 first = seed.saveUnit({ taskId: 'task:t-001', title: '一条需求', body: '', status: 'open' }).id;
-                second = seed.saveUnit({ taskId: 'task:t-001', title: '另一条', body: '', status: 'done' }).id;
+                second = seed.saveUnit({ taskId: 'task:t-001', title: '另一条', body: '', status: 'closed' }).id;
             } finally {
                 seed.db.close();
             }
@@ -224,8 +224,27 @@ describe('/rpc 房间事件流', () => {
             });
             // 2026-12-09 一级账本：一行一条，没有 depth / group，也没有「母项不进 ready」
             expect(board.rows.map((row) => row.id)).toEqual([first, second]);
-            expect(board.done).toEqual([second]);
+            expect(board.closed).toEqual([second]);
             expect(board.ready).toEqual([first]);
+            expect(board.focus).toBeNull();
+
+            // 人点「开始做」：与 agent 的 unit_focus 写同一列（`tasks.focus_unit`），谁后写谁最新
+            const focused = await binding.invoke<unknown, { focus: string | null }>('diy2.units.focus', {
+                input: { id: 'task:t-001', unit: first },
+            });
+            expect(focused.focus).toBe(first);
+            const afterFocus = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterFocus.focus).toBe(first);
+            // 聚焦的那条从 ready 里让开（这一轮就做它，不用再挑）
+            expect(afterFocus.ready).toEqual([]);
+
+            // null = 取消聚焦
+            const cleared = await binding.invoke<unknown, { focus: string | null }>('diy2.units.focus', {
+                input: { id: 'task:t-001', unit: null },
+            });
+            expect(cleared.focus).toBeNull();
         } finally {
             transport.close();
         }

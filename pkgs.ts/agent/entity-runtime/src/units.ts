@@ -8,17 +8,17 @@
  *   · **只有一级**（2026-12-09 用户裁「子项需求和验收这一层级去掉，只有一级了」）：
  *     一条工作就是一个条目。父子那套（`parent` / 容器 / 由子派生状态）全部退役 ——
  *     子项文字并进父条（迁移 `064-unit-single-level`），之后不可能再产生层级。
- *   · 只有**状态**：open / doing / done。
+ *   · 只有**状态**：open / closed（2026-12-09 与任务同构；「在做」= 任务级的一条聚焦指针）。
  *   · **没有执行规划**：谁先谁后、一次做几个、怎么并行 —— 那是 bot 自己每轮决定的，
  *     不进这个账本。
  *
- * # 三条派生（一级之后简单到没有分支）
+ * # 派生（一级之后简单到没有分支）
  *
- *   · `ready`  = open（没有前置判定：账本里「还没做的」就是可以挑的）
- *   · `doing`  = doing
- *   · `done`   = done
+ *   · `focus` = **现在这一轮做的那一条**（任务级单值；不在这里算，由调用方给）
+ *   · `ready` = open 且**不是 focus**（已经聚焦的那条不用再「挑」）
+ *   · `closed` = closed（界面上叫「历史」）
  *
- * 以前这三条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
+ * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
  */
 import { toYaml } from '@diy-agent/context';
 
@@ -65,7 +65,7 @@ export interface UnitBoardRow {
      * 由服务端拼好后经 `withSourceQuotes` 附上。
      */
     sourceQuote?: SourceQuote;
-    /** 状态：落库值就是有效值（一级之后没有「由子派生」这回事） */
+    /** 状态：open / closed（落库值就是有效值） */
     status: UnitStatus;
     /** 谁认领；空串 = 待认领（2026-12-09 加的第五个字段） */
     owner: string;
@@ -76,12 +76,17 @@ export interface UnitBoardRow {
 export interface UnitBoard {
     /** 全部条目，按 `seq`（书写顺序）—— 视图照这个顺序平铺即可 */
     rows: UnitBoardRow[];
-    /** 现在能做的：open */
+    /**
+     * **现在这一轮做的那一条**（`tasks.focus_unit` 解开之后）；`null` = 没聚焦。
+     *
+     * 为什么单独一个字段而不是再塞一条状态：卡和任务同构之后「在做」不是卡的状态，
+     * 是任务级的**单值**；它决定界面上「现在」那一块显示谁、也决定上下文里让模型做哪条。
+     */
+    focus: string | null;
+    /** 现在能挑的：open 且不是 focus */
     ready: string[];
-    /** 正在做的 */
-    doing: string[];
-    /** 已经做完的 */
-    done: string[];
+    /** 已经关闭的（界面上叫「历史」） */
+    closed: string[];
 }
 
 /** 只取算 board 要用的字段（测试里可以直接造这几项，不用凑齐 UnitRecord） */
@@ -94,17 +99,19 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq' | 'nu
     >;
 
 /**
- * 算一张 board。输入顺序不敏感；输出顺序稳定（树的先序 → 创建序 → id）。
+ * 算一张 board。输入顺序不敏感；输出顺序稳定（书写顺序 → id）。
  *
- * 脏数据一律**降级而不是崩**：父不存在 / 父链成环 → 当根，并在 `danglingParents` 里点名。
+ * `focus` 由调用方（store / 工具宿主）给：它在任务上，不在 unit 行上。
+ * 指向不存在 / 已关闭的 unit 时**当没聚焦**（脏数据不制造幽灵条目）。
  */
-export function unitBoard(allUnits: readonly UnitFacts[]): UnitBoard {
+export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null = null): UnitBoard {
     // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
     const sorted = [...allUnits].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
     const rows: UnitBoardRow[] = sorted.map((unit) => ({
         id: unit.id,
-        number: unit.number,
+        // 老数据 / 测试只给了 id 时按 0（「没有号」）：schema 里 number 是必填的整数
+        number: unit.number ?? 0,
         title: unit.title,
         // 需求全文：老数据 / 测试只给 title 时回落到它（一句话也是需求）
         requirement: unit.requirement ?? unit.title,
@@ -125,11 +132,12 @@ export function unitBoard(allUnits: readonly UnitFacts[]): UnitBoard {
         seq: unit.seq,
     }));
 
+    const focused = focus !== null && rows.some((row) => row.id === focus && row.status === 'open') ? focus : null;
     return {
         rows,
-        ready: rows.filter((row) => row.status === 'open').map((row) => row.id),
-        doing: rows.filter((row) => row.status === 'doing').map((row) => row.id),
-        done: rows.filter((row) => row.status === 'done').map((row) => row.id),
+        focus: focused,
+        ready: rows.filter((row) => row.status === 'open' && row.id !== focused).map((row) => row.id),
+        closed: rows.filter((row) => row.status === 'closed').map((row) => row.id),
     };
 }
 
@@ -198,13 +206,13 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  *
  * 一级账本之后没有缩进这回事（2026-12-09）：所有条目同一层，行首的号就是身份。
  *
- * 每行：`- [状态] #号 title (id)`，后面按需接 `plan:` / `缺验收` / `验收 x/y`。
+ * 每行：`- [标记] #号 title (id)`，后面按需接 `plan:` / `缺验收` / `验收 x/y`。
+ * 标记：`x` = closed，`~` = 现在聚焦的那条，`>` = 还能挑的，空格 = 别的。
  */
 export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }): string[] {
     const ready = new Set(board.ready);
-    const doing = new Set(board.doing);
     return board.rows.map((row) => {
-        const mark = row.status === 'done' ? 'x' : ready.has(row.id) ? '>' : doing.has(row.id) ? '~' : ' ';
+        const mark = row.status === 'closed' ? 'x' : row.id === board.focus ? '~' : ready.has(row.id) ? '>' : ' ';
         const tail: string[] = [];
         if (options?.withBody === true && row.plan !== '') tail.push(`plan: ${row.plan}`);
         // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
@@ -240,12 +248,22 @@ export interface UnitHead {
     title: string;
 }
 
+/** `units` 节里的**聚焦**：这一轮就做它（任务级单值） */
+export interface UnitFocusHead extends UnitHead {
+    /** 给人看的号（`#3`），模型复述时用「标题（#3）」 */
+    number: number;
+}
+
 /** `units` 节的**值**（= 模型在上下文树里看到的那一节） */
 export interface UnitsContextValue {
+    /**
+     * **这一轮就做它**（2026-12-09 用户裁：「units 节加 focus: {id, number, title}，ready 仍列，doing 撤掉」）。
+     * 没有聚焦就不出这个键 —— 不造一个 `focus: null` 的空壳，模型会当它「有但空」。
+     */
+    focus?: UnitFocusHead;
     ready: UnitHead[];
-    doing: UnitHead[];
     tree?: string[];
-    counts?: { open: number; doing: number; done: number };
+    counts?: { open: number; closed: number };
     note?: string;
     /**
      * 提醒（`units-remind.ts` 的 B 档）：只在**有触发条件**时出现 ——
@@ -267,19 +285,22 @@ export interface UnitsContextValue {
  */
 export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContextValue | undefined {
     // 空树：没有 hint 就是整节缺席（不造空壳）；有 hint 时它就是这一节的**唯一**内容
-    if (board.rows.length === 0) return hint === undefined ? undefined : { ready: [], doing: [], hint };
+    if (board.rows.length === 0) return hint === undefined ? undefined : { ready: [], hint };
     const rowOf = new Map(board.rows.map((row) => [row.id, row] as const));
     const head = (ids: string[]): UnitHead[] => ids.map((id) => ({ id, title: rowOf.get(id)?.title ?? '' }));
+    const focusedRow = board.focus === null ? undefined : rowOf.get(board.focus);
+    const focus =
+        focusedRow === undefined ? {} : { focus: { id: focusedRow.id, number: focusedRow.number, title: focusedRow.title } };
     const tree = unitTreeLines(board);
     const tooBig = tree.length > UNITS_FULL_MAX_LINES || tree.join('\n').length > UNITS_FULL_MAX_BYTES;
     const extra = hint === undefined ? {} : { hint };
-    if (!tooBig) return { ready: head(board.ready), doing: head(board.doing), tree, ...extra };
+    if (!tooBig) return { ...focus, ready: head(board.ready), tree, ...extra };
     const count = (status: UnitStatus): number => board.rows.filter((row) => row.status === status).length;
     return {
+        ...focus,
         ready: head(board.ready),
-        doing: head(board.doing),
-        counts: { open: count('open'), doing: count('doing'), done: count('done') },
-        note: `账本树较大（${board.rows.length} 条），只给现在能挑的；全树用 unit_list`,
+        counts: { open: count('open'), closed: count('closed') },
+        note: `账本较大（${board.rows.length} 条），只给现在能挑的；全量用 unit_list`,
         ...extra,
     };
 }

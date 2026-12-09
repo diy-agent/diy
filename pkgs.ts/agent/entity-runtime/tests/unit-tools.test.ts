@@ -60,7 +60,15 @@ describe('unit 工具', () => {
     it('工具面只剩账本读写：没有 link / batch 这类排期工具', () => {
         const { tools } = setup();
         const names = Object.keys(tools).filter((name) => name.startsWith('unit_') || name.startsWith('batch_'));
-        expect(names.sort()).toEqual(['unit_add', 'unit_drop', 'unit_get', 'unit_history', 'unit_list', 'unit_update']);
+        expect(names.sort()).toEqual([
+            'unit_add',
+            'unit_drop',
+            'unit_focus',
+            'unit_get',
+            'unit_history',
+            'unit_list',
+            'unit_update',
+        ]);
     });
 
     it('unit_add：key 只是**本批别名**，真 id 由系统分配（u1 / u2…）', async () => {
@@ -169,8 +177,8 @@ describe('unit 工具', () => {
         expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u1', 'u2', 'u3']);
     });
 
-    it('update 推状态：doing / done 只影响自己那一格', async () => {
-        const { tools } = setup();
+    it('update 推状态：open / closed 只影响自己那一格；聚焦是任务级的另一件事', async () => {
+        const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
                 { key: 'a', title: 'a' },
@@ -178,17 +186,22 @@ describe('unit 工具', () => {
             ],
         });
 
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'doing' });
+        // 2026-12-09 同构：状态只剩 open / closed，「在做」由 unit_focus 表达（任务级单值）
+        await toolOf(tools, 'unit_focus').execute({ id: 'u1' });
         const listing = (await toolOf(tools, 'unit_list').execute({})) as {
-            doing: Array<{ id: string }>;
+            focus?: { id: string };
             ready: Array<{ id: string }>;
         };
-        expect(listing.doing.map((item) => item.id)).toEqual(['u1']);
-        // b 一直都能挑：账本里没有「a 没做完所以 b 不能做」
+        expect(listing.focus?.id).toBe('u1');
+        // 聚焦的那条不再出现在 ready 里（这一轮就做它，不用再挑）；b 仍然能挑
         expect(listing.ready.map((item) => item.id)).toEqual(['u2']);
 
-        const done = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' })) as { ready: string[] };
-        expect(done.ready).toEqual(['u2']);
+        const closed = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })) as {
+            ready: string[];
+        };
+        expect(closed.ready).toEqual(['u2']);
+        // 关掉的正是聚焦的那条 ⇒ 聚焦自动清掉（不然界面上「现在」指着一条已关闭的卡）
+        expect(store.unitFocusOf('t1')).toBeNull();
     });
 
     it('unit_drop 真删（不牵连别的条目）；事件里留下 title + reason', async () => {
@@ -216,7 +229,7 @@ describe('unit 工具', () => {
         await toolOf(tools, 'unit_add').execute({
             items: [{ key: 'a', title: 'a', requirement: '用户原话：导出得能用', plan: '先改导出，再补测试' }],
         });
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' });
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' });
 
         const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as {
             requirement: string;
@@ -225,7 +238,7 @@ describe('unit 工具', () => {
         };
         expect(got.requirement).toBe('用户原话：导出得能用');
         expect(got.plan).toBe('先改导出，再补测试');
-        expect(got.status).toBe('done');
+        expect(got.status).toBe('closed');
 
         const history = (await toolOf(tools, 'unit_history').execute({ limit: 10 })) as {
             events: Array<{ event: string }>;
@@ -294,7 +307,7 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
         })) as { added: { id: string }[] };
         events.length = 0; // 清掉 add 那条，只看 update
 
-        await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, status: 'done' });
+        await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, status: 'closed' });
 
         expect(events).toHaveLength(1);
         expect(events[0]!.verb).toBe('update');

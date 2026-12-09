@@ -104,6 +104,8 @@ export const LEDGER_SHAPE =
     '一条 = 一件能被人验收的产出，五个字段：' +
     '`title`（**要成什么**，一句话）/ `plan`（**怎么做**，步骤，可推翻重写）/ `status` / ' +
     '`checks`（**怎么算完**，逐条 + bot 勾与人勾分开）/ `owner`（谁认领，空 = 待认领）。' +
+    '**状态只有 open / closed**（与任务同构）；「在做」不是状态，是**任务级的一条聚焦**：' +
+    '上下文 `units.focus` 就是这一轮要做的那条，换它用 `unit_focus`。' +
     '**写错格子就是把需求当记事本**：`title` 里出现第二个句号或编号列表 = 该拆、或该写进 `plan`；' +
     '步骤 / 改哪个文件 / 跑什么命令一律进 `plan`，不进 `title`。' +
     '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
@@ -177,8 +179,9 @@ export function promptReminder(mode: RemindMode): string {
         ARTIFACT_REPORT +
         '\n' +
         DIR_OWNERSHIP +
-        '\n**每轮从账本里挑活**：上下文 units 节的 ready 就是现在能挑的（不必先 unit_list），挑 1~3 条做；' +
-        '开做标 doing、做完标 done，需求变了就让账本跟着变（unit_update / unit_drop）。'
+        '\n**每轮从账本里挑活**：上下文 units 节的 `focus` 是这一轮要做的那条（没有就先用 `unit_focus` 挑一条，' +
+        'ready 里能挑的不必先 unit_list）；**一次只做一条**，做完标 closed、再换聚焦；' +
+        '需求变了就让账本跟着变（unit_update / unit_drop）。'
     );
 }
 

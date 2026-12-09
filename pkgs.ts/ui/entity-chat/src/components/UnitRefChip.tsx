@@ -16,7 +16,7 @@ import { unitStatusMeta } from './unitStatus';
 interface Detail {
     title: string;
     number: number;
-    status: 'open' | 'doing' | 'done';
+    status: 'open' | 'closed';
     accept: string;
 }
 

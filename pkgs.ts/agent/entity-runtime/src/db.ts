@@ -253,20 +253,36 @@ export interface TaskRecord {
      * 留一个看不见的 pin 会让「重开后突然又回到顶上」。
      */
     pinnedAt: number | null;
+    /**
+     * 这个任务**现在做的那一条**（`task_units.id`）；`null` = 没聚焦。
+     *
+     * 为什么放在任务上而不是卡上的状态位（2026-12-09 用户裁）：卡和任务同构，只剩 open / closed，
+     * 「在做」是任务级的**单值** —— 数据库这一列保证「同时只聚焦一张」，而不是靠提醒词劝。
+     * 人点「开始做」和 bot 的 `unit_focus` 写的是同一列，所以谁切的都认。
+     */
+    focusUnit: string | null;
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
-export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt'> & {
+export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'focusUnit'> & {
     number?: number;
     createdAt?: number;
     updatedAt?: number;
+    /** 现在聚焦的那条需求；缺省 = 没聚焦（`null`）—— 建任务时还没有账本，逼人传它没有意义 */
+    focusUnit?: string | null;
 };
 
-/** unit 的三种状态。**没有 cancelled** —— 取消就是真删（痕迹留在 `unit.dropped` 事件里） */
-export const UNIT_STATUSES = ['open', 'doing', 'done'] as const;
+/**
+ * unit 的两种状态（2026-12-09 用户裁：「卡和任务同构，open/closed」）。
+ *
+ * 「在做」不再是一种状态 —— 它是**任务级的一条聚焦指针**（`tasks.focus_unit`）：
+ * 一个任务同一时刻只做一件事，写成每张卡各带一个 `doing` 的话，多张卡同时 doing 就说不清谁在做
+ * （生产库里实测有 2~3 条同时 doing）。**没有 cancelled** —— 取消仍是真删（痕迹在 `unit.dropped` 事件里）。
+ */
+export const UNIT_STATUSES = ['open', 'closed'] as const;
 export type UnitStatus = (typeof UNIT_STATUSES)[number];
 
 function isUnitStatus(value: string): value is UnitStatus {
@@ -574,6 +590,15 @@ export interface Store {
     saveProject(project: ProjectInput): ProjectRecord;
 
     // ── 任务的需求账本（task 私有；2026-12-09 起只有一级：一个条目就是一条工作）──────
+    /**
+     * 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）；`null` = 没聚焦。
+     *
+     * 为什么读写走这两个方法而不是让调用方自己去改 task 行：聚焦是任务级单值，
+     * 校验（存在 / 未关闭）必须和写在同一处，否则「聚焦到一条已删的卡」这种脏值会漏进去。
+     */
+    unitFocusOf(taskId: string): string | null;
+    /** 设/清聚焦（`unitId = null` 清空）。指向已关闭或不存在的条目直接报错 */
+    setUnitFocus(taskId: string, unitId: string | null): void;
     /** 某任务的全部 unit（创建序）。**不是实体**：没有 number / 不进侧栏 */
     listUnits(taskId: string): UnitRecord[];
     /**
@@ -999,6 +1024,8 @@ function roomToTask(room: Room): TaskInput {
         closedAt: typeof closedAt === 'number' ? closedAt : null,
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
         pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
+        // 老 rooms 里没有「聚焦」这个概念：搬家时一律没有（065 会把老库的 doing 折成聚焦）
+        focusUnit: null,
     };
 }
 
@@ -1074,16 +1101,19 @@ function safeJson(value: unknown): string {
 }
 
 /**
- * 「这一轮在做哪条需求」—— 产物归属的盖章依据（最近一次标 doing 的那条）。
+ * 「这一轮在做哪条需求」—— 产物归属的盖章依据（任务的聚焦指针 `tasks.focus_unit`）。
  *
- * 为什么用 doing 而不是「最近改过的那条」：改标题 / 补验收也会更新账本，
- * 那些不意味着「现在在干这条」。没有 doing 就留空 → 房间级，宁缺勿错。
+ * 为什么用聚焦而不是「最近改过的那条」：改标题 / 补验收也会更新账本，
+ * 那些不意味着「现在在干这条」。没有聚焦就留空 → 不记产物，宁缺勿错。
+ *
+ * 2026-12-09：原来查的是「最近一条 doing」，状态收成 open/closed 之后那条路没了 ——
+ * 聚焦是任务级的单值，语义正好是「这一轮在干这条」，而且在库里只有一行，不必再排序。
  */
-function doingUnitOf(db: DatabaseSync, roomId: string): string {
-    const row = db
-        .prepare("SELECT id FROM task_units WHERE task_id = ? AND status = 'doing' ORDER BY updated_at DESC LIMIT 1")
-        .get(roomId) as { id: string } | undefined;
-    return row?.id ?? '';
+function focusedUnitOf(db: DatabaseSync, roomId: string): string {
+    const row = db.prepare('SELECT focus_unit FROM tasks WHERE id = ?').get(roomId) as
+        | { focus_unit: string | null }
+        | undefined;
+    return row?.focus_unit ?? '';
 }
 
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
@@ -1401,6 +1431,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
             closed_at INTEGER,
             pinned_at INTEGER,
+            -- 现在聚焦的那条需求（task_units.id）；NULL = 没聚焦（2026-12-09）
+            focus_unit TEXT,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL DEFAULT 0
         );
@@ -1716,6 +1748,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
         // `pinned_at` 可空（NULL = 没置顶），不是老库兜底：023 之后这一列一直在
         pinnedAt: typeof row['pinned_at'] === 'number' ? (row['pinned_at'] as number) : null,
+        focusUnit:
+            row['focus_unit'] === null || row['focus_unit'] === undefined || String(row['focus_unit']) === ''
+                ? null
+                : String(row['focus_unit']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
     });
@@ -1902,7 +1938,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         a.closedAt === b.closedAt &&
         // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
         // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
-        a.pinnedAt === b.pinnedAt;
+        a.pinnedAt === b.pinnedAt &&
+        // 聚焦同理：换聚焦是这一轮真正发生的事，不该被「内容没变」吞掉
+        a.focusUnit === b.focusUnit;
 
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -1936,6 +1974,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
             // 不归一的话 `sameTaskContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
             pinnedAt: task.pinnedAt ?? null,
+            focusUnit: task.focusUnit ?? null,
             updatedAt: task.updatedAt ?? Date.now(),
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
@@ -1946,11 +1985,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         transaction(() => {
             writeEntity(task.id, 'task', createdAt);
             db.prepare(
-                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, focus_unit, created_at, updated_at) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
                     'title=excluded.title, summary=excluded.summary, body=excluded.body, project_id=excluded.project_id, ' +
                     'workspace=excluded.workspace, status=excluded.status, closed_at=excluded.closed_at, ' +
-                    'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
+                    'pinned_at=excluded.pinned_at, focus_unit=excluded.focus_unit, updated_at=excluded.updated_at',
             ).run(
                 task.id,
                 number,
@@ -1962,6 +2001,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 task.status,
                 task.closedAt ?? null,
                 task.pinnedAt ?? null,
+                task.focusUnit ?? null,
                 createdAt,
                 updatedAt,
             );
@@ -2082,6 +2122,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     status: normalizeLegacyStatus(id, rawStatus, String(row['name'])),
                     closedAt: typeof data['closedAt'] === 'number' ? data['closedAt'] : null,
                     pinnedAt: typeof data['pinnedAt'] === 'number' ? data['pinnedAt'] : null,
+                    // 老 rooms 没有聚焦这一维；老库里的「doing」由 065 折算成聚焦指针
+                    focusUnit: null,
                     createdAt,
                     // 历史任务没有「最后改动」概念：用创建时刻兜，别让迁移当天变成全员更新
                     updatedAt: createdAt,
@@ -2507,8 +2549,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 const text = textOfItem(item);
                 // 2026-11-30 用户裁：「全局产物是不是考虑去掉，必须属于一个目标，不然越来越多」——
                 // 所以**定不出归属就不记**：一批没有主人的地址只会把清单撑大，谁也不会去清理。
-                // 归属 = 当轮 doing 的那条需求；没有就跳过（agent 可以事后用 `work_artifact` 显式挂）。
-                const unitId = text === '' ? '' : doingUnitOf(db, roomId);
+                // 归属 = 任务的聚焦指针（`focus_unit`）；没有就跳过（agent 可以事后用 `work_artifact` 显式挂）。
+                const unitId = text === '' ? '' : focusedUnitOf(db, roomId);
                 if (unitId !== '') {
                     recordArtifacts(db, {
                         entityId: roomId,
@@ -2976,6 +3018,22 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         },
         saveUnit(unit: UnitInput): UnitRecord {
             return writeUnit(unit);
+        },
+        unitFocusOf(taskId: string): string | null {
+            const row = db.prepare('SELECT focus_unit FROM tasks WHERE id = ?').get(taskId) as
+                | { focus_unit: string | null }
+                | undefined;
+            return row === undefined || row.focus_unit === null ? null : String(row.focus_unit);
+        },
+        setUnitFocus(taskId: string, unitId: string | null): void {
+            const task = readTask(taskId);
+            if (task === undefined) throw new Error(`任务不存在：${taskId}`);
+            if (unitId !== null) {
+                const unit = readUnit(taskId, unitId);
+                if (unit === undefined) throw new Error(`没有这条需求：${unitId}（先 unit_list 看现在的账本）`);
+                if (unit.status !== 'open') throw new Error(`${unitId} 已经关闭，不能再聚焦（重开它再说）`);
+            }
+            writeTask({ ...task, focusUnit: unitId });
         },
         removeUnit(taskId: string, unitId: string): boolean {
             return dropUnit(taskId, unitId);

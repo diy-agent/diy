@@ -195,7 +195,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         // 用真的纯函数算 board：注入与视图 / 工具是同一份派生量，别在测试里手捏形状
         const facts = [
             { id: 'dom', title: '取消语义', status: 'open' as const, seq: 1 },
-            { id: 'a', title: '读现状', status: 'done' as const, seq: 2 },
+            { id: 'a', title: '读现状', status: 'closed' as const, seq: 2 },
             { id: 'b', title: '写领域函数', status: 'open' as const, seq: 3 },
             { id: 'view', title: '视图', status: 'open' as const, seq: 4 },
             { id: 'c', title: '注入上下文', status: 'open' as const, seq: 5 },
@@ -230,7 +230,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard([], []),
+            units: () => unitBoard([]),
         });
         // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nunits:` 永远为真 = 白测）
         expect(ctx.open().system).not.toContain('  units:');
@@ -246,17 +246,17 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard(facts, [{ taskId: 'x', from: 'u1', to: 'u2' }]),
+            units: () => unitBoard(facts, 'u1'),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
 
         ctx.step();
         ctx.commit();
-        facts[0]!.status = 'done';
+        facts[1]!.status = 'closed';
         const step = ctx.step();
         expect(step.delta?.paths).toContain('units');
-        // u1 做完 ⇒ u2 从 blocked 挪到 ready：增量里就该看得见这个转变
+        // u2 收口：增量里就该看得见这个转变（ready 少一条、closed 多一条）
         expect(step.user).toContain('u2');
         expect(ctx.system).toBe(open.system);
     });

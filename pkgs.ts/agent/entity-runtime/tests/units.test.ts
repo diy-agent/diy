@@ -3,7 +3,7 @@
 // 2026-12-09 用户裁「只有一级」：父子（`parent` / 容器 / 由子派生状态 / 悬空父 / 成环）整体退役，
 // 于是这一层没有分支可测了 —— 只钉三件事：
 //   · 顺序 = 书写顺序（seq，同 seq 用 id 兜底保证稳定）
-//   · ready / doing / done 三档按 status 直接分流（一级之后没有「叶子 / 容器」之分）
+//   · ready / closed 两档按 status 分流 + 任务级聚焦（`focus`）把它们错开（一级之后没有「叶子 / 容器」之分）
 //   · 行文本：状态标记 + 号 + 标题 + 行尾注释（plan / 缺验收 / 验收进度）
 import { describe, expect, it } from 'vitest';
 
@@ -22,22 +22,28 @@ describe('unitBoard：一本平铺的账本', () => {
         expect(board.rows.map((row) => row.id)).toEqual(['u1', 'u2', 'u3']);
     });
 
-    it('ready = open：账本里没有前置判定，还没做的就能挑', () => {
+    it('ready = open 且不是聚焦：账本里没有前置判定，还没做的就能挑', () => {
         const board = unitBoard([unit('u1'), unit('u2')]);
         expect(board.ready).toEqual(['u1', 'u2']);
-        expect(board.done).toEqual([]);
+        expect(board.closed).toEqual([]);
+        expect(board.focus).toBeNull();
     });
 
-    it('doing 是独立一档：只出现在 doing 里，不混进 ready', () => {
-        const board = unitBoard([unit('u1', 'doing'), unit('u2', 'open', 2)]);
-        expect(board.doing).toEqual(['u1']);
+    it('聚焦是任务级单值：它从 ready 里让开，其余一条不动', () => {
+        const board = unitBoard([unit('u1'), unit('u2', 'open', 2)], 'u1');
+        expect(board.focus).toBe('u1');
         expect(board.ready).toEqual(['u2']);
     });
 
-    it('done 自己说了算：没有「由子派生」—— 落库什么就是什么', () => {
-        const board = unitBoard([unit('u1', 'done'), unit('u2', 'open', 2)]);
-        expect(board.done).toEqual(['u1']);
-        expect(board.rows[0]!.status).toBe('done');
+    it('聚焦指向已关闭 / 不存在的条 ⇒ 当没聚焦（脏数据不制造幽灵条目）', () => {
+        expect(unitBoard([unit('u1', 'closed'), unit('u2', 'open', 2)], 'u1').focus).toBeNull();
+        expect(unitBoard([unit('u1')], 'nope').focus).toBeNull();
+    });
+
+    it('closed 自己说了算：没有「由子派生」—— 落库什么就是什么', () => {
+        const board = unitBoard([unit('u1', 'closed'), unit('u2', 'open', 2)]);
+        expect(board.closed).toEqual(['u1']);
+        expect(board.rows[0]!.status).toBe('closed');
     });
 
     it('老数据只给 `accept` 字符串时折算成第一条 check（不出现「缺验收」的假窟窿）', () => {
@@ -49,8 +55,8 @@ describe('unitBoard：一本平铺的账本', () => {
 });
 
 describe('unitTreeLines：模型读到的那份清单', () => {
-    it('一行一条：标记 x / > / ~，没有缩进', () => {
-        const board = unitBoard([unit('a', 'done'), unit('b', 'doing'), unit('c', 'open')]);
+    it('一行一条：标记 x / ~ / >，没有缩进', () => {
+        const board = unitBoard([unit('a', 'closed'), unit('b', 'open', 2), unit('c', 'open', 3)], 'b');
         expect(unitTreeLines(board)).toEqual(['- [x] 标题 a (a)', '- [~] 标题 b (b)', '- [>] 标题 c (c)']);
     });
 
@@ -81,7 +87,7 @@ describe('unitTreeLines：模型读到的那份清单', () => {
             {
                 id: 'a',
                 title: 'A',
-                status: 'doing',
+                status: 'open',
                 seq: 1,
                 checks: [
                     { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
@@ -89,6 +95,6 @@ describe('unitTreeLines：模型读到的那份清单', () => {
                 ],
             },
         ]);
-        expect(unitTreeLines(board)).toEqual(['- [~] A (a)  验收 0/2']);
+        expect(unitTreeLines(board)).toEqual(['- [>] A (a)  验收 0/2']);
     });
 });

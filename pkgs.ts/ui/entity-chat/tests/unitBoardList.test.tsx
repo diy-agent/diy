@@ -2,7 +2,7 @@
 //
 // 要钉住的（都是真渲一遍才看得见的）：
 //   1. **卡片平铺**：没有缩进层级、没有折叠箭头（目标层已取消，子项文字并进父条）
-//   2. **当前 / 历史分开**：done 默认不列，收在一行「历史 N」后面，展开才出来
+//   2. **现在 / 其余 / 历史分开**：聚焦的那条钉在最上面「现在」块；closed 默认不列，收在「历史 N」后面
 //   3. **左栏不带来源引用**：↩ 某人：原话 只在详情里出现（左栏要能一眼扫完标题 + 状态）
 //   4. **展开区只放卡面上没有的字段**：不重复标题 / 状态 / 验收进度
 //
@@ -50,8 +50,8 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
     };
 }
 
-function boardOf(rows: UnitItem[]): Board {
-    return { rows, ready: [], doing: [], done: [] };
+function boardOf(rows: UnitItem[], focus: string | null = null): Board {
+    return { rows, focus, ready: [], closed: [] };
 }
 
 const room = { id: 'task-1', type: 'task', name: '任务', data: {} } as never;
@@ -100,16 +100,35 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).not.toContain('这句话原样');
     });
 
-    it('done 的根需求默认收在「历史 N」里，open/doing 直接列', () => {
+    it('closed 的需求默认收在「历史 N」里，open 直接列', () => {
         board.value = boardOf([
-            unit('live', { status: 'doing' }),
-            unit('done-one', { status: 'done' }),
-            unit('done-two', { status: 'done' }),
+            unit('live'),
+            unit('done-one', { status: 'closed' }),
+            unit('done-two', { status: 'closed' }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html).toContain('需求 live');
         expect(html).not.toContain('需求 done-one');
         expect(html).toContain('历史 2');
+    });
+
+    it('聚焦的那条钉在最上面的「现在」块里，下面不重复列一遍', () => {
+        board.value = boardOf([unit('one', { number: 1 }), unit('two', { number: 2 })], 'two');
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('现在');
+        // 只出现一次：钉在「现在」就不在挑单里再画一遍
+        expect(html.split('需求 two').length - 1).toBe(1);
+        expect(html).toContain('需求 one');
+    });
+
+    it('人也能切聚焦：普通卡上有「开始做」，聚焦卡上是「停」', () => {
+        board.value = boardOf([unit('one'), unit('two')], 'two');
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('开始做');
+        expect(html).toContain('>停<');
+        // 已关闭的卡不给聚焦开关（聚焦一条收口的工作没有意义）
+        board.value = boardOf([unit('old', { status: 'closed' })]);
+        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('开始做');
     });
 });
 
@@ -127,7 +146,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         detail.value = {
             need: unit('solo'),
             // 老前端 / 老响应里可能还带着 children：界面必须当它不存在
-            children: [{ id: 'child-goal', title: '小目标 A', status: 'doing', accept: '' }],
+            children: [{ id: 'child-goal', title: '小目标 A', status: 'closed', accept: '' }],
             decisions: [],
             notes: [],
         };
