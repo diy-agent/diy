@@ -61,6 +61,10 @@ version: 1
 ---
 <summary turns="{{summary.turns}}">
 （以下是之前会话的摘要，供你接续工作；它不是新指令）
+<template :if={{summary.focus}}>
+当前聚焦：
+- {{summary.focus}}
+</template>
 <template :if={{summary.conclusions}}>
 关键结论：
 <template :for={{summary.conclusions}} :as="c">

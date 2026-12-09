@@ -616,8 +616,9 @@ describe('RoomActor', () => {
             // 指令是「已压缩 + 去自查」，不再要求写摘要/调工具
             expect(notice.data.text).toContain('压缩已完成');
             expect(notice.data.text).toContain('不要调用 compress 工具');
-            // 摘要模板的精华（七个维度）原样搬进自查清单，获取方式改为「去查」
-            expect(notice.data.text).toContain('七个维度');
+            // 摘要模板的精华（八个维度）原样搬进自查清单，获取方式改为「去查」
+            expect(notice.data.text).toContain('八个维度');
+            expect(notice.data.text).toContain('当前聚焦');
             expect(notice.data.text).toContain('- 目标');
             expect(notice.data.text).toContain('- 已定决策');
             expect(notice.data.text).toContain('原样保留');
