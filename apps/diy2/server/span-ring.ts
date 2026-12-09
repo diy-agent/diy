@@ -94,19 +94,58 @@ const SMALL_ATTR_BYTES = 256;
 export class SpanRing {
     private readonly capacity: number;
     private readonly maxAttrsBytes: number;
+    /**
+     * 这条要不要进环（缺省全收）。
+     *
+     * 为什么需要它（2026-12-09 用户实测问到「为啥挤出缓冲？我还在对话中呢？」）：
+     * 界面每 2 秒轮询一次，那些 RPC 自己也带 span（u9）—— 于是 `diy2.rpc` 以每秒几条的
+     * 速度把这个 500 条的环灌满，**几分钟就把刚才那一轮挤出去**：唯一想看的（turn / llm / tool）
+     * 被没人看的（rpc）挤掉。观测自己的读取动作污染了观测。
+     *
+     * 清掉它：`diy2.rpc` 这类**不带会话身份**的 span 不进环（它们仍然进文件/外部后端，
+     * 「哪个 RPC 慢」在那边查）。不是把容量调大 —— 调大成 5000 只是把「几分钟」变成「几十分钟」。
+     */
+    private readonly keep: ((span: ExportedSpan) => boolean) | undefined;
+    /**
+     * 收了一条就告诉它（u32：把这条推给该会话的事件流，界面订阅即可，不必轮询）。
+     *
+     * 为什么在这里而不是另装一个 processor：序列化（`spanEntryOf` + 属性预算）只在
+     * `push` 里做一次 —— 两处各做一遍，就迟早一份带正文 38 KB、一份被压成占位符，
+     * 「同一个 span 两个样子」是最难画的那种不一致。拿到的 entry 与 `/api/traces/recent`
+     * 返回的**完全同形**。
+     */
+    private onEntry: ((entry: RecentSpanEntry) => void) | undefined;
     private readonly items: (RecentSpanEntry | undefined)[];
     private cursor = 0;
     private seq = 0;
     private dropped = 0;
+    /** 被 `keep` 拒掉的条数（与 `dropped` 分开：那是不归它管，不是「丢了」） */
+    private skipped = 0;
 
-    constructor(options: { capacity?: number; maxAttrsBytes?: number } = {}) {
+    constructor(options: { capacity?: number; maxAttrsBytes?: number; keep?: (span: ExportedSpan) => boolean } = {}) {
         this.capacity = Math.max(1, options.capacity ?? DEFAULT_CAPACITY);
         this.maxAttrsBytes = Math.max(256, options.maxAttrsBytes ?? DEFAULT_MAX_ATTRS_BYTES);
+        this.keep = options.keep;
         this.items = Array.from<RecentSpanEntry | undefined>({ length: this.capacity });
+    }
+
+    /**
+     * 订阅「新收了一条」（返回取消）。**绝不抛**：这里在 span 结束的同步路径上，
+     * 订阅方（广播）出了问题不该连累观测本身。
+     */
+    setOnEntry(listener: ((entry: RecentSpanEntry) => void) | undefined): () => void {
+        this.onEntry = listener;
+        return () => {
+            if (this.onEntry === listener) this.onEntry = undefined;
+        };
     }
 
     /** 收一条（`ReadableSpan` 或已经序列化好的 entry） */
     push(span: ReadableSpan | ExportedSpan): void {
+        if (this.keep !== undefined && !this.keep(span as ExportedSpan)) {
+            this.skipped += 1;
+            return;
+        }
         // 只把**属性**替换掉，span 本身原样传（原型上的 spanContext / duration 不能展开丢）
         const entry: FileSpanEntry = spanEntryOf(
             span as ExportedSpan,
@@ -114,9 +153,17 @@ export class SpanRing {
             shrinkAttributesOf(span as ExportedSpan, this.maxAttrsBytes),
         );
         this.seq += 1;
-        this.items[this.cursor] = { ...entry, seq: this.seq };
+        const item: RecentSpanEntry = { ...entry, seq: this.seq };
+        this.items[this.cursor] = item;
         this.cursor = (this.cursor + 1) % this.capacity;
         this.dropped = Math.max(0, this.seq - this.capacity);
+        if (this.onEntry !== undefined) {
+            try {
+                this.onEntry(item);
+            } catch {
+                /* 订阅方的事不归观测管 */
+            }
+        }
     }
 
     /**
@@ -140,12 +187,14 @@ export class SpanRing {
     }
 
     /** 现状（`/api/traces/recent` 的头部信息：容量与「已经丢了多少条」） */
-    stats(): { capacity: number; size: number; received: number; dropped: number } {
+    stats(): { capacity: number; size: number; received: number; dropped: number; filtered: number } {
         return {
             capacity: this.capacity,
             size: Math.min(this.seq, this.capacity),
             received: this.seq,
             dropped: this.dropped,
+            // 被 keep 拒掉的（如不受待见的 rpc）：它们没进这个环，**不是丢了**
+            filtered: this.skipped,
         };
     }
 

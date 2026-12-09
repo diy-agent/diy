@@ -1,17 +1,22 @@
-// UnitBoardView —— 任务页「目标」视图：**只列需求**的左侧清单。
+// UnitBoardView —— 任务页「目标」视图：**一条工作一张卡**的左侧清单。
 //
-// 2026-11-27 用户裁（demo v2 → 实装）：
-//   · 这里只回答「这件事要做成哪些东西」—— 一条需求一行，带进度与缺口标记。
-//   · 点一条**不在原地展开**，而是由宿主打开一个并列的 view tab（`onOpenUnit`）：
-//     需求详情是「和对话平行的一块内容」，不该挤在左侧窄栏里，也不该让左栏在
-//     「列表 / 详情」两种形态间来回切（看列表和看详情是两件同时想做的事）。
+// 2026-12-09 用户裁（这条覆盖 2026-11-27 的「目标 → 需求 两级可折叠」）：
+//   「goal 简化为卡片式，留简单的需求 / 计划等字段」+「彻底平铺，取消目标层」
+//   +「卡片正面只露 需求那一句话 + 状态」。
+// 判据来自实测：363 个目标里 230 个（63.4%）一条子需求都没有 —— 树画出来六成是单节点，
+// 人早就不看了。于是这里**不再有层级**：rows 按书写顺序平铺，历史（done）折叠。
+//
+// 为什么仍然只读：writer 只有 agent 的 `unit_*` / `journal` 工具。界面直接改会引出
+// 「两边同时改、谁赢」的语义。
+//
+// **两处例外**（都是人自己的律，2026-12-09）：
+//   · 验收勾（`units.check`）：只有人自己知道「这条我验完了」；
+//   · 聚焦（`units.focus`）：卡和任务同构之后「在做」是任务级的一条指针，人和 bot 写同一列
+//     （人裁「bot 能切，人也能切；人的点覆盖它」—— 谁后写谁最新）。
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text` = 注入 system 的那一节），核对上下文预算时离不开它。
-//
-// 为什么只读：writer 只有 agent 的 `unit_*` / `journal` 工具。界面直接改会引出
-// 「两边同时改、谁赢」的语义，目前没有这个需求。
-import { Code2, ListTree } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Code2, ListTree, Play, RotateCcw } from 'lucide-react';
 import * as React from 'react';
 
 import type { UnitItem } from '@diy-agent/chat-transport-rpc';
@@ -19,6 +24,7 @@ import { roomTitle, type Room } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
 import { ArtifactRow } from './ArtifactRow';
+import { Markdown } from './Markdown';
 import { UnitNeedDetail } from './UnitNeedDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
@@ -28,146 +34,278 @@ import { useUnitText } from '../useUnitText';
 const TOKENS_PER_CHAR = 0.78;
 
 /**
- * 清单（左栏的主体）：**目标 → 需求** 两级，目标那行可折叠。
+ * 一张工作卡（2026-12-09 第二轮）：**状态栏 + 需求两行**，点一下**原地展开**。
  *
- * 2026-11-27 晚 用户改口（这条覆盖前一版的「左栏只列根 + 子项只在详情里」）：
- * 「需求应该显示在左侧目标下面，形成层级、可折叠结构，不然点起来很麻烦；需求和目标都是
- * 人关注的核心，因为已完成目标已经折叠，条目理论上不会过多。」
+ * 用户原话：「把卡片再大一些，显示状态栏，和内容 2 行，展开可以展开看到全貌，
+ * 不需要单独打开对话框旁的一个 view」—— 所以点卡面就地展开：
+ * 详情就长在卡片下面（`UnitNeedDetail` 同一份组件，不再派生第二版）。
  *
- * 两版要解决的问题不一样，所以两条都留着：
- *   · **拍平**那一刀解决的是「缩进树 + 步骤挤进来 → 一屏 125 条扫不出重点」；
- *   · **层级**这一刀解决的是「看一个目标得挨个点开才知道它下面有什么」。
- * 于是：只画两层（账本也只有两层）、默认展开、done 的目标仍收进「历史 N」——
- * 折叠的是**历史**，不是层级。
+ * 卡片边框而不是纯行：平铺之后行与行之间没有缩进参照，靠边框分段比靠留白清楚。
  *
- * 来源引用（↩ 某人：原话）**不在这一栏出现**（用户：「把引用从左边目标树里去掉，放到内部」）：
- * 左栏要能一眼扫完标题 + 状态，引用属于详情。
+ * 需求正文用 `Markdown` 渲染（2026-12-09 人裁「需要 md 格式显示」）—— 所以卡面不是 `button`：
+ * button 里只装行内元素，而 markdown 出的是 `<p>` / `<ul>` / 代码块。改成 `div` + role/键盘事件。
  */
-function NeedsList({
-    needs,
-    ready,
-    selected,
-    onSelect,
+function WorkCard({
+    roomId,
+    unit,
+    expanded,
+    focused,
+    onToggle,
+    onFocus,
+    onClose,
 }: {
-    needs: readonly UnitItem[];
-    ready: Set<string>;
-    selected: string | null;
-    onSelect: (unit: UnitItem) => void;
+    roomId: string;
+    unit: UnitItem;
+    expanded: boolean;
+    /** 它是不是任务**现在**做的那条（`tasks.focus_unit`） */
+    focused: boolean;
+    onToggle: () => void;
+    /** 人点「开始做 / 停」：人的点覆盖 bot（两边写同一列） */
+    onFocus: (next: boolean) => void;
+    /** 人点「关闭 / 重开」：关闭权在人（关掉未完成的条目 = 取消） */
+    onClose: (closed: boolean) => void;
 }): React.JSX.Element {
-    const byId = new Map(needs.map((unit) => [unit.id, unit]));
-    const roots = needs.filter((unit) => unit.parent === null);
-    const current = roots.filter((unit) => unit.status !== 'done');
-    const history = roots.filter((unit) => unit.status === 'done');
-    const [historyOpen, setHistoryOpen] = React.useState(false);
-    // 记**收起的**而不是展开的：默认全展开（新目标一出现就能看见它的需求），
-    // 这样后加的目标不会因为「不在展开集合里」而默认藏起来。
-    const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(new Set());
-    const toggle = (id: string): void =>
-        setCollapsed((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
-
-    const row = (unit: UnitItem, indent: number): React.JSX.Element => {
-        const children = unit.children.map((id) => byId.get(id)).filter((child) => child !== undefined);
-        const total = children.length;
-        const done = children.filter((child) => child.status === 'done').length;
-        const pct = total === 0 ? 0 : Math.round((100 * done) / total);
-        const expanded = total > 0 && !collapsed.has(unit.id);
-        return (
-            <ListRow
-                key={unit.id}
-                indent={indent}
-                leading={<span className={`size-2 rounded-full ${unitStatusMeta(unit.status).dot}`} />}
-                // 行首带号（`#3`）：这是人话里的指代，与任务 `#52` 同一套写法（任务内唯一）
-                title={unit.number > 0 ? `#${unit.number} ${unit.title}` : unit.title}
-                active={unit.id === selected}
-                onSelect={() => onSelect(unit)}
-                {...(total === 0 ? {} : { expanded, onToggle: () => toggle(unit.id) })}
-                trailing={
-                    total === 0 ? undefined : (
-                        <span className="flex items-center gap-1">
-                            <span className="h-[3px] w-10 overflow-hidden rounded bg-border">
-                                <span
-                                    className={`block h-full ${unit.status === 'done' ? 'bg-emerald-500' : 'bg-sky-500'}`}
-                                    style={{ width: `${pct}%` }}
-                                />
-                            </span>
-                            <span className="text-[10px] tabular-nums text-muted-foreground">
-                                {done}/{total}
-                            </span>
+    const accepted = unit.checks.filter((check) => check.humanDone).length;
+    // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
+    const requirement = unit.requirement;
+    const meta = unitStatusMeta(unit.status, focused);
+    return (
+        // 层次（2026-12-09 人报「卡片间层次要有」）：
+        //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
+        //   hover 只提描边与一描白（`foreground/5`），不再整张换底  —— 换底会跟展开状态搞混。
+        <div
+            className={`overflow-hidden rounded-lg border bg-card shadow-sm transition-colors ${
+                expanded ? 'border-sky-500/40' : 'border-border hover:border-muted-foreground/30'
+            }`}
+        >
+            <div
+                role="button"
+                tabIndex={0}
+                onClick={onToggle}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onToggle();
+                    }
+                }}
+                aria-expanded={expanded}
+                className="flex w-full cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left"
+            >
+                {/*
+                 * 状态栏（2026-12-09 用户定顺序）：`#N` → 聚焦开关 → 验收进度 →（靠右）关闭 → 折叠。
+                 *
+                 * 「未开始 / 开始做」原来是两个东西（一个词 + 一个按钮），现在合成**一个箭头 toggle**：
+                 * 它只有两态（这条是不是现在做的那条），所以只该有一个控件。
+                 */}
+                <span className="flex items-center gap-2 text-xs">
+                    {unit.number > 0 && <span className="shrink-0 font-mono text-foreground/60">#{unit.number}</span>}
+                    {unit.status === 'open' ? (
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onFocus(!focused);
+                            }}
+                            title={
+                                focused
+                                    ? '取消聚焦（这张不再占「现在」那一块）'
+                                    : '钉成「现在做的那条」—— 与 bot 的 unit_focus 是同一列'
+                            }
+                            aria-pressed={focused}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0.5 ${
+                                focused
+                                    ? 'border-sky-500/40 bg-sky-500/10 font-medium text-sky-600 hover:bg-sky-500/20'
+                                    : 'border-border text-muted-foreground/80 hover:bg-muted hover:text-foreground'
+                            }`}
+                        >
+                            <Play className={`size-3 ${focused ? 'fill-current' : ''}`} aria-hidden />
+                            {meta.label}
+                        </button>
+                    ) : (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                            <span className={`size-2 rounded-full ${meta.dot}`} />
+                            {meta.label}
                         </span>
-                    )
-                }
-                meta={
-                    <>
-                        {/* 目标行收起时点一句「下面有几条」，展开时那些行就在眼前，不再重复 */}
-                        {total > 0 && !expanded && <span>{total} 条需求</span>}
-                        {total === 0 && unit.accept.trim() === '' && (
-                            <span className="rounded border border-amber-500/30 px-1 text-amber-600">未写验收</span>
+                    )}
+                    {/* 谁在实现（空 = 还没人领，就不画）：需求是公共的，也可能被别的 run 领去干 */}
+                    {unit.owner !== '' && (
+                        <span
+                            title={`在实现：${unit.owner}`}
+                            className="max-w-24 shrink-0 truncate rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground/70"
+                        >
+                            {unit.owner}
+                        </span>
+                    )}
+                    {unit.checks.length > 0 && (
+                        <span
+                            title={`人已验收 ${String(accepted)} / 共 ${String(unit.checks.length)} 条`}
+                            className={`rounded-sm px-1.5 py-0.5 tabular-nums ${
+                                accepted === unit.checks.length
+                                    ? 'bg-emerald-500/15 font-medium text-emerald-600'
+                                    : 'bg-foreground/10 font-medium text-foreground/80'
+                            }`}
+                        >
+                            {accepted}/{unit.checks.length}
+                        </span>
+                    )}
+                    {/*
+                     * 关闭 / 重开：与任务那一层的关闭按钮**同构**（同一个图标、同一种语义）——
+                     * 关掉一条没完成的条目就是取消（2026-12-09 用户裁「关闭权在人」）。
+                     */}
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onClose(unit.status !== 'closed');
+                        }}
+                        title={
+                            unit.status === 'closed'
+                                ? '重开这条（回到待办）'
+                                : '关闭这条：验收没全过就等于取消（只有人能关）'
+                        }
+                        className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+                    >
+                        {unit.status === 'closed' ? (
+                            <RotateCcw className="size-3.5" aria-hidden />
+                        ) : (
+                            <CheckCircle2 className="size-3.5" aria-hidden />
                         )}
-                    </>
-                }
-            />
-        );
-    };
+                        {unit.status === 'closed' ? '重开' : '关闭'}
+                    </button>
+                    {/* 折叠箭头永远在最右 */}
+                    <ChevronDown
+                        aria-hidden
+                        className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${
+                            expanded ? 'rotate-180' : ''
+                        }`}
+                    />
+                </span>
+                {/* 内容：两行（展开时放开截断 —— 全文就在这里看，展开区不再重复一遍） */}
+                <div
+                    className={`${expanded ? '' : 'line-clamp-2'} text-sm leading-relaxed ${
+                        unit.status === 'closed' ? 'text-muted-foreground' : 'text-foreground/90'
+                    }`}
+                >
+                    <Markdown text={requirement} />
+                </div>
+            </div>
+            {expanded && (
+                // 展开区是**下沉的面**：浅色主题里 `background` 与 `card` 同为白，只有 `muted` 沉得下去；
+                // 深色主题里 muted 比 card 略亮，读作「同一张卡里换了一层」—— 两个方向都对。
+                <div className="border-t border-border bg-muted/40">
+                    <UnitNeedDetail roomId={roomId} unitId={unit.id} />
+                </div>
+            )}
+        </div>
+    );
+}
 
-    /** 一个目标 + 它展开时的需求行（需求不再往下嵌套：账本只有两层） */
-    const block = (unit: UnitItem): React.JSX.Element => (
-        <React.Fragment key={unit.id}>
-            {row(unit, 0)}
-            {!collapsed.has(unit.id) &&
-                unit.children
-                    .map((id) => byId.get(id))
-                    .filter((child) => child !== undefined)
-                    .map((child) => row(child, 1))}
-        </React.Fragment>
+/**
+ * 清单（左栏的主体）：**平铺**的工作卡列表 —— 没有层级，点一张原地展开。
+ *
+ * 三块（2026-12-09 人裁「聚焦卡钉在最上面单独一块『现在』，其余列在下面」）：
+ *   1. 现在 —— 任务级聚焦的那一条（最多一张）；没有就不画这一块
+ *   2. 其余 open —— 等挑的（书写顺序）
+ *   3. 历史 —— closed，默认折起来（原来用 `done`，同构之后叫 closed）
+ */
+function WorkList({
+    roomId,
+    units,
+    focus,
+    expanded,
+    onToggle,
+    onFocus,
+    onClose,
+}: {
+    roomId: string;
+    units: readonly UnitItem[];
+    /** 现在做的那条（`tasks.focus_unit`）；null = 没聚焦 */
+    focus: string | null;
+    expanded: ReadonlySet<string>;
+    onToggle: (id: string) => void;
+    onFocus: (id: string, next: boolean) => void;
+    onClose: (id: string, closed: boolean) => void;
+}): React.JSX.Element {
+    const focused = focus === null ? undefined : units.find((unit) => unit.id === focus);
+    const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed');
+    const history = units.filter((unit) => unit.status === 'closed');
+    const [historyOpen, setHistoryOpen] = React.useState(false);
+
+    const card = (unit: UnitItem): React.JSX.Element => (
+        <WorkCard
+            key={unit.id}
+            roomId={roomId}
+            unit={unit}
+            expanded={expanded.has(unit.id)}
+            focused={unit.id === focus}
+            onToggle={() => onToggle(unit.id)}
+            onFocus={(next) => onFocus(unit.id, next)}
+            onClose={(closed) => onClose(unit.id, closed)}
+        />
     );
 
     return (
         <>
-            {current.map(block)}
+            {/*
+             * 没聚焦、却有可做的：不空着（2026-12-09 实测：bot 建完条目就往下干，界面上看不出
+             * 「现在做哪条」，人也以为它在做清单里的第一件）。这一行是**人能看到的状态**，
+             * 也是给 bot 的同一件事在界面上的镜像 —— 两侧读的是同一列 `tasks.focus_unit`。
+             */}
+            {focused === undefined && current.length > 0 && (
+                <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground">
+                    <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                    还没聚焦 —— 点卡片上的「开始做」（bot 也会用 `unit_focus` 钉，同一列）
+                </div>
+            )}
+            {focused !== undefined && (
+                <section className="mb-2 flex flex-col gap-1.5">
+                    {/* 这一块的标题必须自己说清楚它是什么：卡片本身长得与下面一样，靠这块位置在说话 */}
+                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-sky-600">
+                        <span className="size-1.5 rounded-full bg-sky-500" />
+                        现在
+                        <span className="font-normal text-muted-foreground">
+                            一次只做这一条（人和 bot 写的是同一个指针）
+                        </span>
+                    </div>
+                    {card(focused)}
+                </section>
+            )}
+            <div className="flex flex-col gap-2">{current.map(card)}</div>
             {history.length > 0 && (
                 <>
                     <button
                         type="button"
                         onClick={() => setHistoryOpen((prev) => !prev)}
                         aria-expanded={historyOpen}
-                        className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-[10px] text-muted-foreground hover:bg-muted"
+                        className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
                     >
-                        <span className={`transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
+                        <span className={`text-xs transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
                         历史 {history.length}
                     </button>
-                    {historyOpen && history.map(block)}
+                    {historyOpen && <div className="flex flex-col gap-2">{history.map(card)}</div>}
                 </>
             )}
         </>
     );
 }
 
-export function UnitBoardView({
-    room,
-    onOpenUnit,
-}: {
-    room: Room;
-    /**
-     * 点一条需求时交给宿主 —— 由它开一个并列的 view tab 放详情。
-     * 不传就退化成「原地展开右栏」（单视图场景 / 测试里方便）。
-     */
-    onOpenUnit?: (unitId: string, title: string) => void;
-}): React.JSX.Element {
+export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
-    const [selected, setSelected] = React.useState<string | null>(null);
+    // 展开的是**哪几张卡**（可以同时展开多张：比较两条需求是常见动作，强制单开只会让人来回点）
+    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
+    const toggleExpanded = (id: string): void =>
+        setExpanded((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
     // 任务级产物（`unit_id = ''`）：整个任务共用的东西，**只在这一处列一次**。
-    // 以前它们会出现在每条需求的详情里（2026-11-29 用户报「每个 goal 里都有一样的产物」）。
+    // 以前它们会出现在每一条需求的详情里（2026-11-29 用户报「每个 goal 里都有一样的产物」）。
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
-    // **任务级** = 没有挂到具体需求/目标上的（`unit_id = ''`）。挂到某条目标的产物属于那条，
-    // 不在这一栏重复（否则同一条 lab 地址会在目标页顶部和它自己详情里各出现一次）。
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error } = useUnitBoard(room.id);
+    const { board, error, setFocus, setClosed } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
 
@@ -176,24 +314,39 @@ export function UnitBoardView({
     }
 
     const loading = board === null;
-    const ready = new Set(board?.ready ?? []);
-    const needs = board?.rows ?? [];
-    const missingAccept = needs.filter((row) => !row.group && row.accept.trim() === '').length;
+    const units = board?.rows ?? [];
+    // 头部「在做 #N」与「现在」块读的是同一条 —— 行在 board 里现找，不在别处再存一份标题
+    const focusRow = board?.focus == null ? undefined : units.find((unit) => unit.id === board.focus);
+    // 「缺验收」按**一条工作**算（平铺之后没有容器）：`checks` 为空 = 这条没有验收口径
+    const missingAccept = units.filter((row) => row.checks.length === 0).length;
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     return (
         <div className="flex h-full min-w-0 flex-col">
             {/* 标题栏：任务名 + 计数 + 源码开关（这一页的「头」只该有一个） */}
-            <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
-                <span className="min-w-0 truncate text-[12px] font-medium text-foreground">{roomTitle(room)}</span>
+            <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-3 py-2">
+                <span className="min-w-0 truncate text-sm font-medium text-foreground">{roomTitle(room)}</span>
                 {board !== null && (
-                    <span className="flex shrink-0 items-baseline gap-x-2 text-[11px] text-muted-foreground">
-                        {/* 口径写清：左边是**目标**（这一栏列的是它），需求数是它下面的条目。
-                            原先只写「需求 N」= 把父子两级混成一个数，人问「那到底几件事」答不上来。 */}
-                        <span>目标 {needs.filter((unit) => unit.parent === null).length}</span>
-                        <span>需求 {needs.length}</span>
-                        <span className="text-sky-500">在做 {board.doing.length}</span>
-                        {missingAccept > 0 && <span className="text-amber-500">缺验收 {missingAccept}</span>}
+                    <span className="flex shrink-0 items-center gap-1.5 text-xs">
+                        {/* 平铺之后只有一种计数：「工作 N」 —— 目标/需求两级已经没有了。
+                            有值的才染色（在做 0 不染蓝、缺验收 0 不染黄）：颜色只标“有事”。 */}
+                        <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">
+                            工作 <span className="tabular-nums text-foreground">{units.length}</span>
+                        </span>
+                        {/*
+                            现在做的那条（`board.focus`；没有就不染色）——
+                            这里不再数「在做 N」：同构之后最多一条，数出来只能是 0/1，不如直接标号。
+                        */}
+                        {focusRow !== undefined && (
+                            <span className="rounded-sm bg-sky-500/10 px-1.5 py-0.5 text-sky-600">
+                                在做 <span className="font-mono">#{focusRow.number}</span>
+                            </span>
+                        )}
+                        {missingAccept > 0 && (
+                            <span className="rounded-sm bg-amber-500/10 px-1.5 py-0.5 text-amber-500">
+                                缺验收 <span className="tabular-nums">{missingAccept}</span>
+                            </span>
+                        )}
                     </span>
                 )}
                 {roomArtifacts.length > 0 && (
@@ -202,7 +355,7 @@ export function UnitBoardView({
                         onClick={() => setArtifactsOpen((prev) => !prev)}
                         aria-pressed={artifactsOpen}
                         title="任务级产物（lab 地址 / 阶段文档 / PR）—— 整个任务共用，只在这里列一次"
-                        className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                        className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                             artifactsOpen
                                 ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                                 : 'border-border text-muted-foreground hover:bg-muted'
@@ -214,24 +367,24 @@ export function UnitBoardView({
                 <button
                     type="button"
                     onClick={() => setSource((prev) => !prev)}
-                    title={source ? '回到目标（需求列表）' : '看源码（模型读到的 YAML 原文）'}
+                    title={source ? '回到工作列表' : '看源码（模型读到的 YAML 原文）'}
                     aria-pressed={source}
-                    className={`${roomArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                    className={`${roomArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         source
                             ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                             : 'border-border text-muted-foreground hover:bg-muted'
                     }`}
                 >
                     {source ? <ListTree className="size-3" /> : <Code2 className="size-3" />}
-                    {source ? '目标' : '源码'}
+                    {source ? '工作' : '源码'}
                 </button>
             </div>
 
             {/* 任务级产物面板：整个任务共用的 lab 地址 / 阶段文档 / PR，只在这一处列 */}
             {artifactsOpen && !source && (
                 <div className="flex max-h-48 min-h-0 shrink-0 flex-col gap-0.5 overflow-auto border-b border-border bg-muted/20 px-3 py-1.5">
-                    <div className="text-[10px] text-muted-foreground">
-                        任务级产物 {roomArtifacts.length} 条（整个任务共用；需求自己的产物在它详情里）
+                    <div className="text-xs text-muted-foreground">
+                        任务级产物 {roomArtifacts.length} 条（整个任务共用；每条自己的产物在它详情里）
                     </div>
                     {roomArtifacts.map((artifact) => (
                         <ArtifactRow key={artifact.id} artifact={artifact} />
@@ -241,7 +394,7 @@ export function UnitBoardView({
 
             {source ? (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2 text-xs">
-                    <div className="flex flex-wrap items-baseline gap-x-2 text-[10px] text-muted-foreground">
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
                         <span>注入 system 的 units 节原文</span>
                         {textView !== null && (
                             <span>
@@ -253,7 +406,7 @@ export function UnitBoardView({
                     {textView === null ? (
                         <div className="text-muted-foreground">读取中…</div>
                     ) : textView.text === '' ? (
-                        <div className="text-muted-foreground">还没有拆分：这一节不注入（整段缺席，不是空节）。</div>
+                        <div className="text-muted-foreground">还没有工作：这一节不注入（整段缺席，不是空节）。</div>
                     ) : (
                         <pre className="min-h-0 flex-1 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed whitespace-pre text-foreground">
                             {textView.text}
@@ -262,38 +415,25 @@ export function UnitBoardView({
                 </div>
             ) : loading ? (
                 <div className="p-3 text-xs text-muted-foreground">读取中…</div>
-            ) : needs.length === 0 ? (
+            ) : units.length === 0 ? (
                 <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
-                    <div className="font-medium text-foreground">还没有目标</div>
+                    <div className="font-medium text-foreground">还没有工作</div>
                     <p className="leading-relaxed">
-                        跟 agent 说一句「这件事要解决成什么样」，目标会长在这里：一个目标一行，
-                        点开能看到它的需求、决策与验收口径。
+                        跟 agent 说一句「这件事要解决成什么样」，工作卡会长在这里：一张卡一行，
+                        点开能看到它的计划、验收与决策。
                     </p>
                 </div>
-            ) : onOpenUnit === undefined ? (
-                // 没有宿主（单视图场景）：左边列表 + 右栏详情，两栏原地并排
-                <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-2">
-                    <NeedsList
-                        needs={needs}
-                        ready={ready}
-                        selected={selected}
-                        onSelect={(unit) => setSelected(unit.id)}
-                    />
-                    <div className="min-h-0 overflow-auto border-t border-border md:border-t-0 md:border-l">
-                        {selected === null ? (
-                            <div className="p-2.5 text-xs text-muted-foreground">点左边任一条需求看详情。</div>
-                        ) : (
-                            <UnitNeedDetail roomId={room.id} unitId={selected} />
-                        )}
-                    </div>
-                </div>
             ) : (
-                <div className="min-h-0 flex-1 overflow-auto p-1.5">
-                    <NeedsList
-                        needs={needs}
-                        ready={ready}
-                        selected={null}
-                        onSelect={(unit) => onOpenUnit(unit.id, unit.title)}
+                // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
+                <div className="min-h-0 flex-1 overflow-auto bg-muted p-2">
+                    <WorkList
+                        roomId={room.id}
+                        units={units}
+                        focus={board?.focus ?? null}
+                        expanded={expanded}
+                        onToggle={toggleExpanded}
+                        onFocus={(id, next) => setFocus(next ? id : null)}
+                        onClose={(id, closed) => setClosed(id, closed)}
                     />
                 </div>
             )}

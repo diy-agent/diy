@@ -24,6 +24,7 @@
 
 import type { FC, ReactNode } from 'react';
 
+import type { ConversationView } from '../view';
 import { ShadcnSurface } from './shadcn/Surface';
 
 export interface ChatSurface {
@@ -36,7 +37,7 @@ export interface ChatSurface {
      * 它由**壳层**渲染（`ComposerBar`：模型弹窗、上下文压缩都在壳里），surface 只把它摆进
      * 自己 composer 的底栏 —— 两面各长一份就必然漂移，而这三个 chip 与「哪个 surface」无关。
      */
-    Component: FC<{ targetId: string; composerExtras?: ReactNode }>;
+    Component: FC<{ targetId: string; composerExtras?: ReactNode; view?: ConversationView }>;
 }
 
 export const SURFACES: ChatSurface[] = [

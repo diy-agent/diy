@@ -154,8 +154,18 @@ gen-models()  {
     esac
     if (( force == 0 )) && [[ -f "$target" ]]; then
         # bash 层先挡一道：gen 里也有 24h 判断，但那是起一个 node 进程
+        #
+        # 取 mtime **不用 `stat`**（2026-12-09，CI 换 Linux 时踩到）：原先写的是
+        #   stat -f %m || stat -c %Y
+        # 以为「macOS 用 -f、GNU 用 -c」。但 GNU 的 `stat -f` **不是失败**，它含义是
+        # 「文件系统状态」（输出 ID/Namelen/Block Size…），退 0 —— 于是 `||` 的兜底永远不
+        # 触发，mtime 拿到一坨多行文本，`$(( ))` 当场 `arithmetic syntax error`
+        # （Linux CI 上 gen-models 必红）。macOS 上一直跑对，是因为 BSD 的 -f 才是 format。
+        # 换成 node 一行：平台无关，且本函数下面本来就要 node（npm），不算新依赖。
         local mtime age
-        mtime=$(stat -f %m "$target" 2>/dev/null || stat -c %Y "$target" 2>/dev/null || echo 0)
+        mtime=$(node -e 'try{console.log(Math.floor(require("fs").statSync(process.argv[1]).mtimeMs/1000))}catch{console.log(0)}' "$target")
+        # 拿到非数字就当 0（= 不新鲜，走重建）：宁愿多跑一次，也不让算术炸在 CI 里
+        [[ "$mtime" =~ ^[0-9]+$ ]] || mtime=0
         age=$(( $(date +%s) - mtime ))
         if (( age < 86400 )); then
             echo "${info}模型规格快照在一天内 → 跳过（要重拉加 --force）${reset}"

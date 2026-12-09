@@ -220,7 +220,14 @@ export function installTracing(opts: TracingOptions): Tracing {
     }
     // 内存出口（u10）：最近 N 条留在进程里，界面/CLI 立刻能读 —— 不必等落盘那 5s 一批，
     // 也不必读 jsonl。**有界**（容量 500 / 单条属性 4KB），见 ./span-ring 的三条约束。
-    const spanRing = new SpanRing();
+    //
+    // `keep`：**纯调用级埋点（`diy2.rpc`）不进这个环**。
+    // 用户 2026-12-09 问到「为啥挤出缓冲？我还在对话中呢？」—— 真因就是界面每 2 秒轮询，
+    // 那些 RPC 自己也有 span，几分钟把 500 条灌满，把唯一想看的 turn/llm/tool 挤掉。
+    // 那类 span 仍然进文件与外部后端（u9 的口径），只是不占「这一轮」的窗口。
+    const spanRing = new SpanRing({
+        keep: (span) => !String(span.name ?? '').startsWith('diy2.rpc'),
+    });
     processors.push(ringSpanProcessor(spanRing));
     if (plan.console) processors.push(new BatchSpanProcessor({ ...batchOptions, exporter: new ConsoleSpanExporter() }));
 

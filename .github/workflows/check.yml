@@ -3,9 +3,17 @@ name: check
 # 唯一门禁：`./sha.sh check all`（tsc 全量 + 全仓 lint + 一串护栏，清单见 sha.sh 的 _check_full_body）。
 # 2026-12-01 起 check / test 是父子命令：check {all|std|fast}，不带组只打印用法（会退 2），
 # 所以 CI 里必须写 `check all`。
-# 为什么 runs-on 用 macOS：本仓的脚本与护栏大量按 macOS 开发机写（stat -f 系、可执行位、
-# Electron store 路径、seed 脚本），Linux 上会引入与本次改动无关的噪音；将来要换 ubuntu
-# 需先逐条收拾这些脚本，不是改一行 runs-on 的事。
+#
+# 为什么 runs-on 是 ubuntu（2026-12-09 换掉 macOS）：
+#   ① 速度 —— macOS runner 排队拿不到机器（实测 `main` 上 48322630861 卡 15 分钟报
+#      "not acquired by Runner of type hosted"），hosted macOS 配额也远少于 Linux；
+#      日常 CI 要跑得动才有人跑。
+#   ② 本仓已经没有 macOS 专属的构建前提 —— 原先担心的 stat -f / 可执行位 / Electron store
+#      几条，代码里本来就是双分支或降级（stat -f 后面跟 stat -c；exec-bit 护栏只查 git 索引；
+#      electron 那步是 --no-download --soft，Linux 上缺二进制只告警）。缺 Bash 4.3+ 的兜底
+#      也随 macOS 一并去掉 —— Ubuntu 24.04 自带 bash 5.2。
+#   只有在**真**需要 macOS 二进制的地方才回退 macOS（例如要给 darwin 出产物），那时请单独加
+#   一个 matrix 分支，不要把整个 check 拖回 macOS。
 on:
   pull_request:
   push:
@@ -20,7 +28,7 @@ concurrency:
 
 jobs:
   check:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -35,17 +43,6 @@ jobs:
         with:
           bun-version: latest
 
-      # macOS runner 自带的 /bin/bash 是 3.2 —— 本仓脚本用 `shopt -s globstar`，而 vendor/sha 的硬
-      # 门禁也要求 Bash 4.3+（nameref），3.2 直接 `shopt: globstar: invalid shell option name` 就退出了。
-      # 把 brew 的 bash 5 提到 PATH 前面（镜像通常已预装，没有就现装一次）。
-      - name: 备好 bash 5（macOS 自带的 3.2 不够用）
-        run: |
-          if [ -x /opt/homebrew/bin/bash ]; then BASH5=/opt/homebrew/bin/bash
-          elif [ -x /usr/local/bin/bash ]; then BASH5=/usr/local/bin/bash
-          else brew install bash && BASH5="$(brew --prefix)/bin/bash"; fi
-          "$BASH5" --version | head -1
-          echo "$(dirname "$BASH5")" >> "$GITHUB_PATH"
-
       # 只装依赖，不建 dev 数据根（那一步会往 run/<app>/lab 填配置，CI 用不到）
       - name: 装依赖（sync-deps → bun install）
         run: ./sha.sh sync-deps
@@ -53,6 +50,14 @@ jobs:
       # check 里的 check-dist-fresh 要看 pkgs.ts 的 dist；新 checkout 里没有，先编出来
       - name: 编译能力包 dist
         run: ./sha.sh build-pkgs
+
+      # 产物态迁移闸门 e2e（check all 里的 check-migration-gate.mjs）要 apps/diy2/build/prod/{server,web}，
+      # 产物不在时它**自己 skip** 并打印「产物未构建…」。原先 CI 没建产物 ⇒ 这条判据在 CI 上从未生效过
+      # （2026-12-09 换 Linux 时发现）。建一次 ~30s，换来「产物态 spawn 不了 migrate-worker」这类
+      # 只在新产物里出现的事故能被 CI 拦住（2026-11-27 事故的形状）。
+      # `build prod` = 各 apps/ 的完整产物（diy-app 已废弃、不在默认集合里，故实际只建 diy2）。
+      - name: 构建 diy2 产物（迁移闸门 e2e 要用）
+        run: ./sha.sh build prod
 
       - name: 全量检查
         run: ./sha.sh check all

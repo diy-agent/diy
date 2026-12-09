@@ -109,6 +109,20 @@ export interface RoleInput {
  * 2026-11-25 裁：账本只记「要做什么」，所以这里没有 deps / layer —— 谁先做、一次做几条
  * 是执行时的判断，不进账本（模型每轮自己从 `ready` 里挑）。
  */
+/**
+ * 一条验收（与工作流 `FlowAcceptanceItem` **同构**，2026-12-09 用户裁）。
+ *
+ * 两个勾分开是这条形状的全部意义：`botDone` = 我做完了，`humanDone` = 人验收了。
+ * 只留一个勾就分不出「我说完成」与「人真的验了」。
+ */
+export interface UnitCheckView {
+    id: string;
+    text: string;
+    botDone: boolean;
+    humanDone: boolean;
+    note: string;
+}
+
 export interface UnitItem {
     id: string;
     /**
@@ -116,15 +130,19 @@ export interface UnitItem {
      * `id` 是机器键（工具/父引用/URL），`number` 是人话里念的那个号 —— 两者别混。
      */
     number: number;
-    title: string;
+    /** @deprecated 旧字段，现为 `plan` 的镜像（老界面还在读） */
     body: string;
-    /**
-     * 「怎么算做完」：一句话能判断完/未完的判据。空串 = 还没写（界面上标「未写验收」）。
-     *
-     * 为什么与 body 分开（2026-11-26 用户裁）：body 里既装背景又装口径时，模型经常忘、
-     * 人也没法一眼核对；拆成字段之后「没写」是**看得见**的。
-     */
+    /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
     accept: string;
+    /**
+     * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
+     * 需要短形态（chip / 指代）时现截（`shortRequirement()`），不存第二份。
+     */
+    requirement: string;
+    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09） */
+    plan: string;
+    /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */
+    checks: UnitCheckView[];
     /**
      * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。
@@ -137,17 +155,11 @@ export interface UnitItem {
      * 只把 ↩ 跳转留着。原话是服务端截断过的（`…` 结尾还有下文）。
      */
     sourceQuote?: SourceQuoteView;
-    /** **有效**状态：叶子 = 落库值；目标（有子）= 由子派生（全 done → done） */
-    status: 'open' | 'doing' | 'done';
-    /** 树上的父（目标）；null = 根 */
-    parent: string | null;
-    /** 子节点（按书写顺序排） */
-    children: string[];
-    /** 有子 = 目标（两层里的上层，本身不执行） */
-    group: boolean;
-    /** 树深（根 = 0）：视图按它缩进 */
-    depth: number;
-    /** 书写顺序（同一父下的稳定次序） */
+    /** 状态：`open` / `closed`（2026-12-09 与任务同构；「在做」不是状态，见 `UnitBoardView.focus`） */
+    status: 'open' | 'closed';
+    /** 谁在实现（bot / 工作流实例）；空串 = 还没人领 */
+    owner: string;
+    /** 书写顺序（账本只有一级，整个任务一把序） */
     seq: number;
 }
 
@@ -193,7 +205,7 @@ export interface UnitArtifact {
     title: string;
     /** 归属的那条目标/需求叫什么（`unitId` 空时为空串） */
     unitTitle: string;
-    /** 归属的状态：`open` / `doing` / `done`（空 = 任务级） */
+    /** 归属的状态：`open` / `closed`（空 = 任务级） */
     unitStatus: string;
     /** `gone` = 服务停了 / 文件被删了（由检查或人手动标） */
     status: 'live' | 'gone';
@@ -204,10 +216,10 @@ export interface UnitArtifact {
 export interface UnitDetailView {
     need: UnitItem;
     /**
-     * 小目标（子需求）：左栏拍平后只在点开这条时出现（2026-11-27「外面是目标，里面是小目标」）。
-     * 步骤在 `need.steps` 里；这里只放仍是 need 的子条目。
+     * @deprecated 一级账本（2026-12-09）之后没有子项了：服务端固定给空数组，
+     * 保留这个键只为不让老前端崩。新代码别读它。
      */
-    children: Array<{ id: string; title: string; status: 'open' | 'doing' | 'done'; accept: string }>;
+    children: Array<{ id: string; requirement: string; status: 'open' | 'closed'; accept: string }>;
     /** 决策（journal 里 kind=decision 且挂在这条需求上的）：谁定的、为什么 */
     decisions: JournalLineView[];
     /** 其它日志（progress / pitfall / review / learn）—— 当成「过程记录」 */
@@ -233,21 +245,26 @@ export interface JournalLineView {
     unit?: string;
 }
 
-/** 需求账本树的视图快照：树 + ready/doing（现在能挑的） */
+/**
+ * 需求账本的视图快照：平铺清单 + 现在这一轮做的那条 + ready / closed。
+ *
+ * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
+ * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
+ */
 export interface UnitBoardView {
-    /** **树的先序**（根按创建序，子同）：视图照这个顺序缩进就是树 */
+    /** 全部条目，按书写顺序（seq） */
     rows: UnitItem[];
-    /** 根节点 id（树的先序） */
-    roots: string[];
-    /** 现在能挑的：只有叶子（母项不进这里） */
+    /**
+     * **现在做的那一条**（`tasks.focus_unit`，任务级单值）；`null` = 没聚焦。
+     *
+     * 「在做」不再是卡的状态（2026-12-09 用户裁）：一个任务同时只做一件事，把它写成每张卡
+     * 各带一个状态时，多张卡同时 doing 就说不清谁在做。界面把这条钉在最上面的「现在」块。
+     */
+    focus: string | null;
+    /** 现在能挑的：open 且不是 `focus` */
     ready: string[];
-    doing: string[];
-    /** 派生状态为 done 的全部节点（含子都做完的母项） */
-    done: string[];
-    /** 母项（有子）的 id */
-    groups: string[];
-    /** 父指向一个不存在的 id（脏数据 / 先建子后建父的中间态）：这些节点当根处理并报出来 */
-    danglingParents: string[];
+    /** 已经关闭的（界面上叫「历史」） */
+    closed: string[];
 }
 
 /**
@@ -511,6 +528,28 @@ export class RpcChatClient implements ChatClient {
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
+        /**
+         * 人给自己的那条验收勾一下（`done: false` = 取消）。
+         *
+         * 这是账本在界面上的**唯一写口**：只能改「人」的勾，改不了文本、也改不了 bot 的勾。
+         */
+        check: (id: string, unit: string, check: string, done: boolean): Promise<{ ok: boolean; accepted: number; total: number }> =>
+            this.call('units.check', { id, unit, check, done }),
+        /**
+         * 人点「开始做 / 停」：把某一条钉成（或取消）现在做的那条。
+         *
+         * 与 agent 的 `unit_focus` 写同一列 —— **人的点覆盖 bot**（谁后写谁最新），
+         * 也所以它不走任何额外优先级机制。
+         */
+        focus: (id: string, unit: string | null): Promise<{ focus: string | null; focusRow: UnitItem | null }> =>
+            this.call('units.focus', { id, unit }),
+        /**
+         * 人自己关闭 / 重开一条（**关闭权在人**）。`closed: false` = 重开。
+         *
+         * 与 agent 的 `unit_update` 不同：人关一条没完成的条目就是**取消**，不查验收。
+         */
+        close: (id: string, unit: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
+            this.call('units.close', { id, unit, closed }),
     };
 
     /**

@@ -21,7 +21,7 @@ import { instanceApi, instanceHandlers } from './instance';
 import { factsApi, factsHandlers } from './facts';
 import { runsApi, runsHandlers } from './runs';
 import { usageApi, usageHandlers } from './usage';
-import { renderInspect, tracesApi, tracesHandlers } from './traces';
+import { renderInspect, renderSlow, tracesApi, tracesHandlers } from './traces';
 
 /** 全局选项（只在 CLI 进程里消费；与 diy-app 的 `--json` 同形） */
 const globalOptions = z.object({
@@ -83,13 +83,24 @@ process.exit(code);
  */
 function renderHumanOutput(argv: readonly string[], out: string[]): string[] {
     if (argv.includes('--json') || argv.includes('-j')) return out;
-    const isInspect = argv[0] === 'traces' && argv[1] === 'inspect';
-    if (!isInspect || out.length === 0) return out;
+    const isTraces = argv[0] === 'traces';
+    const sub = isTraces ? argv[1] : undefined;
+    if ((sub !== 'inspect' && sub !== 'slow') || out.length === 0) return out;
     let report: unknown;
     try {
         report = JSON.parse(out.join('\n'));
     } catch {
         return out;
+    }
+    // `slow`：按耗时排序的清单（u35）—— 人要看的是排名，不是原始 JSON
+    if (sub === 'slow') {
+        if (typeof report !== 'object' || report === null) return out;
+        const slow = report as { ok?: boolean; error?: string; totalMs?: number; calls?: [] };
+        if (slow.ok === false) return [`读不到 span：${slow.error ?? '未知原因'}`];
+        if (!Array.isArray(slow.calls)) return out;
+        return [
+            renderSlow({ totalMs: slow.totalMs ?? 0, calls: slow.calls }),
+        ];
     }
     // 回包就是结果本身（`CliApp.inProcess` 走 `JSON.stringify(result)`，不套 `{ok,data}` ——
     // 那个壳只在 `--json` 分支里才有）
