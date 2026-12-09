@@ -86,6 +86,17 @@ describe('启动恢复清单', () => {
         expect(list.rooms[0]!.title).toBe('diy');
     });
 
+    it('每个实例只给一次：再拉一次就是空的（刷新页面不会又弹出来）', async () => {
+        // 用户 2026-12-09：「点击跳过刷新后又出现……应该在启动后显示一次，点击后即消除」。
+        // 判据在实例内存（`recoveryServed`），不靠前端也不落盘 —— 所以直接拉两次就能钉住。
+        const first = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
+        expect(first.rooms.length + first.runs.length).toBeGreaterThan(0);
+
+        const second = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
+        expect(second.rooms).toEqual([]);
+        expect(second.runs).toEqual([]);
+    });
+
     it('清单是只读的：看一眼不会把 bot 点着', async () => {
         /*
          * 这条是清单能用在生产库副本上的前提。

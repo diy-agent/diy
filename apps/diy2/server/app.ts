@@ -1428,6 +1428,17 @@ export async function createDiy2App(opts: {
             if (typeof roomId === 'string' && roomId !== '') broadcast(roomId, { kind: 'trace', span: entry });
         });
     }
+    /*
+     * 「上次还有没跑完的」清单**每个实例只给一次**（2026-12-09 用户）。
+     *
+     * 用户原话：「点击跳过刷新后又出现……这个请求应该在启动后显示一次，点击后即消除，
+     * 不应该多次显示，甚至不需要持久化存储状态就可以保证」。
+     * 所以判据只存内存：交出去一次后就置位，之后（同实例内）一律给空；实例重启才重新提示。
+     *
+     * **放在这里不放在模块级**：模块级是“进程”，而一个进程里可能起多个 app
+     * （测试就是如此，前一个实例把标记吃掉、后一个就永远看不到清单）。
+     */
+    let recoveryServed = false;
     // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `actorOf` 在 `seed()` 里就会跑（比 handlers 还早）。
     decorateFetch = opts.decorateFetch;
@@ -2727,6 +2738,8 @@ export async function createDiy2App(opts: {
              */
             recovery: {
                 list: async () => {
+                    // 本实例已经给过一次了（刷新 / 换窗口 / 重挂载一律给空，见文件里的 `recoveryServed`）
+                    if (recoveryServed) return { rooms: [], runs: [] };
                     /*
                      * 房间侧：**一条 GROUP BY 查完全部**（`store.pendingByRoom`），
                      * 而不是逐房间 `pendingDeliveries` —— 83 个房间就是 83 次查询，
@@ -2753,6 +2766,8 @@ export async function createDiy2App(opts: {
                         currentStage: run.currentStage,
                         updatedAt: run.updatedAt,
                     }));
+                    // 交出去这一刻就算给过了：之后同实例内不再重复提示（用户 2026-12-09）
+                    recoveryServed = true;
                     return { rooms, runs };
                 },
                 run: async ({ input }) => {

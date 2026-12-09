@@ -17,7 +17,8 @@
 //
 // 数据全在服务端（`diy2.recovery.list`，只读、不构造 actor）；没有可恢复项时整条不渲染。
 
-import { Badge, Checkbox } from '@diy-agent/ui-shadcn';
+import { Badge, Button, Checkbox } from '@diy-agent/ui-shadcn';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { diy2, navigate, roomAddressOf } from '@diy-agent/entity-chat';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -61,7 +62,7 @@ const view: {
     expanded: boolean;
     /** 清单是「启动那一刻的快照」：拉过一次就复用，重新挂载不重拉 */
     cached: RecoveryList | null;
-    /** 用户跳过：本进程内不再显示 */
+    /** 用户跳过 / 恢复完：本进程内不再显示 */
     dismissed: boolean;
     /** 勾选：`null` = 还没初始化（缺省全选，最常见的选择是「接着上次继续」） */
     checkedRooms: Set<string> | null;
@@ -88,11 +89,16 @@ export function RecoveryNotice() {
             try {
                 const list = await diy2.recovery.list();
                 if (cancelled) return;
-                view.cached = list;
+                /*
+                 * 服务端**每个实例只给一次**（`recoveryServed`，见 apps/diy2/server/app.ts）。
+                 * 所以重复请求（StrictMode 双跑 / 重新挂载）拿回来的可能是空清单 ——
+                 * 那不能覆盖已经拿到的那份，否则提示会“闪一下就没了”。
+                 */
+                view.cached ??= list;
                 // 缺省全选
-                view.checkedRooms ??= new Set(list.rooms.map((room) => room.id));
-                view.checkedRuns ??= new Set(list.runs.map((run) => run.id));
-                setData(list);
+                view.checkedRooms ??= new Set(view.cached.rooms.map((room) => room.id));
+                view.checkedRuns ??= new Set(view.cached.runs.map((run) => run.id));
+                setData(view.cached);
             } catch {
                 // 拉不到就当没有可恢复的（这条不该为它挡住工作台）
             } finally {
@@ -143,15 +149,22 @@ export function RecoveryNotice() {
         <div className="wb-banner wb-banner-notice" role="status">
             {/* 收起态也要能一眼看出「有几项」—— 那是决定要不要展开的唯一依据 */}
             <span className="wb-banner-title">上次还有 {String(total)} 项没跑完</span>
-            <button
-                className="wb-banner-action"
+            {/* 展开 / 收起用仓里那一套折叠按钮（ghost + 箭头 + aria-expanded），
+                不再是一个裸的文字按钮（用户 2026-12-09：「改为统一的可折叠按钮」）。 */}
+            <Button
+                variant="ghost"
+                size="xs"
                 onClick={() => {
                     view.expanded = !view.expanded;
                     redraw();
                 }}
+                aria-expanded={view.expanded}
+                title={view.expanded ? '收起清单' : '展开看看上次哪些东西没跑完'}
+                className="gap-1 px-1.5 text-xs font-normal text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
             >
+                {view.expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
                 {view.expanded ? '收起' : '看看是哪些'}
-            </button>
+            </Button>
             <button
                 className="wb-banner-action"
                 disabled={phase === 'running' || selected === 0}
