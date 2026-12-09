@@ -48,6 +48,7 @@ export function startTurnSpan(attrs: TurnSpanAttrs): Span {
     // 记下这一轮的会话身份，供子 span 继承（见 `startChildSpan`）
     identities.set(span, {
         conversation: attrs.roomId ?? attrs.turnId,
+        turn: attrs.turnId,
         ...(attrs.roomId === undefined ? {} : { room: attrs.roomId }),
         bot: attrs.botId,
     });
@@ -69,6 +70,8 @@ export function startTurnSpan(attrs: TurnSpanAttrs): Span {
 interface TurnIdentity {
     /** `gen_ai.conversation.id`：跨多轮的那条线（房间优先，没房间退回 turnId） */
     readonly conversation: string;
+    /** 这一轮的 id —— 界面手里有的是它（不是 traceId），要能「按轮筛」 */
+    readonly turn: string;
     readonly room?: string;
     readonly bot: string;
 }
@@ -87,6 +90,10 @@ function identityAttrsOf(parent: Span | undefined): Record<string, string> {
         'session.id': identity.conversation,
         'langfuse.session.id': identity.conversation,
         'gen_ai.agent.id': identity.bot,
+        // 这一轮的 id 也要传播（2026-12-09）：界面上手里是 turnId，不是 traceId ——
+        // 不传的话「按这一轮筛 span」只能先找 turn span 再拿 trace_id 两跳，
+        // 而子 span 本身说不出自己属于哪一轮（读的人只能靠时间猜）。
+        'diy2.turn.id': identity.turn,
     };
 }
 
