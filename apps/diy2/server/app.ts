@@ -29,6 +29,7 @@ import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
+import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
@@ -1267,6 +1268,33 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             }
         }
 
+        // GET /api/traces/recent —— **内存里**最近的 span（u10）。
+        //
+        // 为什么要有这条：文件出口是批处理 + 按天轮转（刚发生的要等 5s 那一批才落盘），
+        // 外部后端可能没配 / 连不上 / 只采样一部分。而「刚刚这一轮跑了什么」应当立刻能读。
+        //
+        // ⚠️ 这些数据**不出本机**（内存 → 本机 HTTP → 本机界面），所以保留完整路径；
+        // 谁要往外发，必须自己过一遍 `./redact`（见 `./span-ring` 文件头的脱敏边界）。
+        if (req.method === 'GET' && url.pathname === '/api/traces/recent') {
+            const limitRaw = url.searchParams.get('limit');
+            const limit = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);
+            const traceId = url.searchParams.get('trace_id') ?? undefined;
+            const ring = tracing?.recentSpans;
+            if (ring === undefined) {
+                json(res, 200, { enabled: false, stats: null, spans: [] });
+                return;
+            }
+            json(res, 200, {
+                enabled: true,
+                stats: ring.stats(),
+                spans: ring.recent(
+                    limit === undefined || Number.isNaN(limit) ? undefined : Math.max(1, Math.min(limit, 1000)),
+                    traceId,
+                ),
+            });
+            return;
+        }
+
         // GET /metrics —— Prometheus 文本（VictoriaMetrics / promtop / 外部监控读它）。
         // 与 /api/metrics 同源，但多给累计 counter 与进程/机器水位；UI 人读仍用 /api/metrics。
         if (req.method === 'GET' && url.pathname === '/metrics') {
@@ -1363,6 +1391,13 @@ export interface Diy2App {
  * @param opts.webDir 静态服务目录：`null` = 明确不要（dev 交给 vite）；`undefined` = 用 config 的
  * @param opts.port   实际监听端口（`() => server.address().port`；dev 单端口时由调用方给）
  */
+/**
+ * 调用链句柄（模块级，与 `decorateFetch` 同一种写法：装配期写入、请求期只读）。
+ *
+ * 只在 `/api/traces/recent` 里读 —— 别的地方要观测数据请走 `./trace` 的返回值。
+ */
+let tracing: Tracing | undefined;
+
 export async function createDiy2App(opts: {
     config: Diy2Config;
     webDir?: string | null | undefined;
@@ -1383,8 +1418,17 @@ export async function createDiy2App(opts: {
      * 但一个进了房间装配、一个只挂在 RPC 上 —— 混成一个参数会让「谁依赖谁」看不出来。
      */
     devChaos?: DevChaos;
+    /**
+     * 调用链句柄（缺省 = 没装 tracing）。
+     *
+     * 为什么要传进来（u10）：`/api/traces/recent` 要读**内存里**最近那些 span。
+     * 入口在 `createDiy2App` 之前就装好了 tracing（日志的 trace_id 靠它），
+     * 所以句柄在那时已经存在 —— 与其在 app 里再造一个模块级单例，不如显式传。
+     */
+    tracing?: Tracing;
 }): Promise<Diy2App> {
     config = opts.config;
+    tracing = opts.tracing;
     // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `actorOf` 在 `seed()` 里就会跑（比 handlers 还早）。
     decorateFetch = opts.decorateFetch;

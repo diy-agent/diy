@@ -165,14 +165,14 @@ if (migration.drift.length > 0) {
     boot.warn('迁移文件在跑过之后被改过（已迁的库不会重放，改动不生效）', { drift: migration.drift });
 }
 
-let app = migration.pending ? null : await createDiy2App({ config, port: portOf });
+let app = migration.pending ? null : await createDiy2App({ config, port: portOf, tracing });
 const migrator = migration.pending
     ? await createMigrateModeApp({
           config,
           port: portOf,
           info: infoOf,
           onDone: async () => {
-              app = await createDiy2App({ config, port: portOf });
+              app = await createDiy2App({ config, port: portOf, tracing });
               const restarted = app;
               resumeIfEnabled(config, () => restarted.resume());
               restarted?.startWatchdog();

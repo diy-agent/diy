@@ -9,6 +9,7 @@
 //   · `inspect` —— **这一轮到底发了什么**（system 全文 / 逐条消息 / tools / 三段字节）
 //   · `replay`  —— 后端刚恢复，不重启进程也能把没送出去的补上
 
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { z } from 'zod';
@@ -100,6 +101,27 @@ export const tracesApi = RpcSchema.group({
                  * 不定价 ⇒ `costDetails` 恒空（界面上有 token 数但没有钱），而手动在
                  * Settings → Models 里一个个填几十个模型，没人会做。
                  */
+                /**
+                 * 看**内存里**最近的 span（u10）。要连正在跑的实例 —— 那条数据在进程内存里。
+                 *
+                 * 与 `inspect` 的分工：`recent` 回答「刚刚发生了什么」（不用知道 turnId、
+                 * 不用等落盘），`inspect` 回答「某一轮具体发了什么」（全文口径）。
+                 */
+                recent: RpcSchema.unary({
+                    desc: '从正在跑的实例读内存里最近的 span（不读文件、不等落盘）',
+                    input: {
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        limit: z
+                            .number()
+                            .optional()
+                            .cliOption({ placeholder: 'n', desc: '最多几条（缺省 20）' }),
+                        'trace-id': z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'id', desc: '只看某一条 trace' }),
+                    },
+                    output: z.any(),
+                }),
                 'sync-models': RpcSchema.unary({
                     desc: '把 diy2 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
                     input: {
@@ -192,6 +214,13 @@ export function tracesHandlers(): {
     traces: {
         status: (req: { input: { home?: string } }) => Promise<StatusResult>;
         inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
+        recent: (req: { input: { home?: string; limit?: number; 'trace-id'?: string } }) => Promise<{
+            ok: boolean;
+            port: number | null;
+            stats: unknown;
+            spans: readonly { name: string; duration_ms?: number; trace_id: string; attrs?: Record<string, unknown> }[];
+            error?: string;
+        }>;
         'sync-models': (req: { input: { home?: string; 'dry-run'?: boolean } }) => Promise<{
             scanned: number;
             pushed: number;
@@ -224,6 +253,33 @@ export function tracesHandlers(): {
                     turnId: input.turnId,
                     ...(input.botId === undefined ? {} : { botId: input.botId }),
                 }),
+            async recent({ input }) {
+                const home = homeOf(input.home);
+                // 端口从 `app.port` 读（实例自己写的）；读不到说明它没在跑
+                let port: number | null = null;
+                try {
+                    const raw = readFileSync(join(home, 'app.port'), 'utf8').trim();
+                    const parsed = Number.parseInt(raw, 10);
+                    if (!Number.isNaN(parsed) && parsed > 0) port = parsed;
+                } catch {
+                    return { ok: false, port: null, stats: null, spans: [], error: `${home}/app.port 读不到 —— 实例没在跑？` };
+                }
+                const query = new URLSearchParams();
+                query.set('limit', String(input.limit ?? 20));
+                if (input['trace-id'] !== undefined) query.set('trace_id', input['trace-id']);
+                try {
+                    const res = await fetch(`http://127.0.0.1:${String(port)}/api/traces/recent?${query.toString()}`, {
+                        signal: AbortSignal.timeout(5_000),
+                    });
+                    if (!res.ok) {
+                        return { ok: false, port, stats: null, spans: [], error: `HTTP ${String(res.status)}` };
+                    }
+                    const body = (await res.json()) as { stats?: unknown; spans?: [] };
+                    return { ok: true, port, stats: body.stats ?? null, spans: body.spans ?? [] };
+                } catch (error) {
+                    return { ok: false, port, stats: null, spans: [], error: String(error) };
+                }
+            },
             async 'sync-models'({ input }) {
                 const home = homeOf(input.home);
                 const creds = langfuseCredsOf(home, process.env);
