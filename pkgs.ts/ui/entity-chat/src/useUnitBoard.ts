@@ -22,6 +22,8 @@ export function useUnitBoard(roomId: string): {
     error: string | null;
     /** 把某一条钉成（或取消）现在做的那条；`null` = 取消 */
     setFocus: (unit: string | null) => void;
+    /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
+    setClosed: (unit: string, closed: boolean) => void;
 } {
     const [board, setBoard] = React.useState<UnitBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
@@ -73,5 +75,18 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
-    return { board, error, setFocus };
+    const setClosed = React.useCallback(
+        (unit: string, closed: boolean): void => {
+            // 与聚焦同理：写完立刻重拉，别本地猜（关掉聚焦那条时服务端会顺手清聚焦）
+            void diy2.units
+                .close(roomId, unit, closed)
+                .then(load)
+                .catch((cause: unknown) => {
+                    setError(cause instanceof Error ? cause.message : String(cause));
+                });
+        },
+        [roomId, load],
+    );
+
+    return { board, error, setFocus, setClosed };
 }

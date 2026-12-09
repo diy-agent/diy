@@ -52,6 +52,7 @@ function WorkCard({
     focused,
     onToggle,
     onFocus,
+    onClose,
 }: {
     roomId: string;
     unit: UnitItem;
@@ -61,6 +62,8 @@ function WorkCard({
     onToggle: () => void;
     /** 人点「开始做 / 停」：人的点覆盖 bot（两边写同一列） */
     onFocus: (next: boolean) => void;
+    /** 人点「关闭 / 重开」：关闭权在人（关掉未完成的条目 = 取消） */
+    onClose: (closed: boolean) => void;
 }): React.JSX.Element {
     const accepted = unit.checks.filter((check) => check.humanDone).length;
     const requirement = unit.requirement === '' ? unit.title : unit.requirement;
@@ -117,6 +120,25 @@ function WorkCard({
                             {focused ? '停' : '开始做'}
                         </button>
                     )}
+                    {/*
+                     * 关闭权在人（2026-12-09 用户裁）：bot 得等验收全过才能关，人随时能关 ——
+                     * 关掉一条没完成的条目，语义就是**取消**（所以没有单独的 cancelled 状态）。
+                     */}
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onClose(unit.status !== 'closed');
+                        }}
+                        title={
+                            unit.status === 'closed'
+                                ? '重开这条（回到待办）'
+                                : '关闭这条：验收没全过就等于取消（只有人能关）'
+                        }
+                        className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+                    >
+                        {unit.status === 'closed' ? '重开' : '关闭'}
+                    </button>
                     {unit.number > 0 && (
                         <span className="font-mono text-foreground/60">#{unit.number}</span>
                     )}
@@ -184,6 +206,7 @@ function WorkList({
     expanded,
     onToggle,
     onFocus,
+    onClose,
 }: {
     roomId: string;
     units: readonly UnitItem[];
@@ -192,6 +215,7 @@ function WorkList({
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
     onFocus: (id: string, next: boolean) => void;
+    onClose: (id: string, closed: boolean) => void;
 }): React.JSX.Element {
     const focused = focus === null ? undefined : units.find((unit) => unit.id === focus);
     const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed');
@@ -207,6 +231,7 @@ function WorkList({
             focused={unit.id === focus}
             onToggle={() => onToggle(unit.id)}
             onFocus={(next) => onFocus(unit.id, next)}
+            onClose={(closed) => onClose(unit.id, closed)}
         />
     );
 
@@ -271,7 +296,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error, setFocus } = useUnitBoard(room.id);
+    const { board, error, setFocus, setClosed } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
 
@@ -399,6 +424,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         expanded={expanded}
                         onToggle={toggleExpanded}
                         onFocus={(id, next) => setFocus(next ? id : null)}
+                        onClose={(id, closed) => setClosed(id, closed)}
                     />
                 </div>
             )}

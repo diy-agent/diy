@@ -371,25 +371,67 @@ export function unitTools(host: UnitHost): ToolSet {
             }),
             execute: async ({ id, title, requirement, plan, checks, owner, body, accept, status }) => {
                 const current = need(host, id);
+                /*
+                 * 重写验收时 **人那个勾原样保留**（2026-12-09 用户裁「关闭权在人」）：
+                 * bot 写 checks 只能改文本与 botDone —— 不然 model 随手把 `humanDone: true` 塞进参数
+                 * 就等于替人验收了，这条规矩形同虚设。
+                 */
+                const nextChecks =
+                    checks === undefined
+                        ? accept === undefined
+                            ? current.checks
+                            : [{ id: 'c1', text: accept, botDone: false, humanDone: false, note: '' }]
+                        : checks.map((check, index) => {
+                              /*
+                               * 人的勾按**同一条验收**继承：先看成文本一样的那条，再退回同下标。
+                               * 只按整列覆盖的话，「加一条验收 / 改个措辞」会把人对已有条目的勾清零
+                               * （RPC 的 `units.check` 只改一格，两条写路权限不对等 —— 2026-12-09 复审）。
+                               */
+                              const same = current.checks.find((item) => item.text === check.text);
+                              return {
+                                  id: `c${String(index + 1)}`,
+                                  text: check.text,
+                                  botDone: check.botDone === true,
+                                  humanDone: same?.humanDone ?? current.checks[index]?.humanDone ?? false,
+                                  note: check.note ?? '',
+                              };
+                          });
+                const nextStatus = status ?? current.status;
+                /*
+                 * **关闭权在人**（2026-12-09 用户：「在验收没有被全部通过时，bot 不能关闭需求，
+                 * 只有 user 可以自己关闭，因为需求是为用户服务的」）。
+                 * 关闭未完成的条目 = 取消 —— 那也归人，不归 bot（bot 要取消用 unit_drop，留 reason）。
+                 */
+                if (nextStatus === 'closed' && current.status !== 'closed') {
+                    if (nextChecks.length === 0) {
+                        throw new Error(
+                            `${id} 还没有验收口径（checks），不能关闭 —— 先补上「怎么算完」；` +
+                                '关闭权在人：bot 只能勾 botDone 等人验收',
+                        );
+                    }
+                    const pending = nextChecks.filter((check) => !check.humanDone);
+                    if (pending.length > 0) {
+                        throw new Error(
+                            `${id} 还有 ${String(pending.length)} 条验收没被人勾通过（${pending
+                                .map((check) => check.text)
+                                .join(' / ')}）：关闭权在人 —— ` +
+                                'bot 只能把 botDone 勾上、然后等人验收；人也可以自己关（关掉未完成的条目 = 取消）',
+                        );
+                    }
+                }
                 const next = host.store.saveUnit({
                     taskId: host.taskId,
                     id,
                     title: title ?? current.title,
-                    requirement: requirement ?? (title === undefined ? current.requirement : title),
+                    /*
+                     * 只改标题**不许覆盖需求全文**（2026-12-09 复审：`title` 一调，人写的多行需求
+                     * 就被替换成那句短名 —— lab 里 158 条 requirement ≠ title，其中 37 条超 200 字）。
+                     * 新条目的 requirement 由 unit_add 给（缺省回落 title）；这里只认显式传的值。
+                     */
+                    requirement: requirement ?? current.requirement,
                     plan: plan ?? body ?? current.plan,
-                    checks:
-                        checks === undefined
-                            ? accept === undefined
-                                ? current.checks
-                                : [{ id: 'c1', text: accept, botDone: false, humanDone: false, note: '' }]
-                            : checks.map((check, index) => ({
-                                  id: `c${String(index + 1)}`,
-                                  text: check.text,
-                                  botDone: check.botDone === true,
-                                  humanDone: check.humanDone === true,
-                                  note: check.note ?? '',
-                              })),
-                    status: status ?? current.status,
+                    checks: nextChecks,
+                    status: nextStatus,
                     ...(owner === undefined ? {} : { owner }),
                 });
                 const fields = {

@@ -245,6 +245,23 @@ describe('/rpc 房间事件流', () => {
                 input: { id: 'task:t-001', unit: null },
             });
             expect(cleared.focus).toBeNull();
+
+            // 人自己关闭（关闭权在人）：不查验收，关掉未完成的就是取消
+            const closedByHuman = await binding.invoke<unknown, { status: string }>('diy2.units.close', {
+                input: { id: 'task:t-001', unit: first },
+            });
+            expect(closedByHuman.status).toBe('closed');
+            const afterClose = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterClose.closed).toContain(first);
+
+            // 也能重开
+            await binding.invoke('diy2.units.close', { input: { id: 'task:t-001', unit: first, closed: false } });
+            const afterReopen = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterReopen.ready).toContain(first);
         } finally {
             transport.close();
         }

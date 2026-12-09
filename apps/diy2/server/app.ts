@@ -2577,6 +2577,31 @@ export async function createDiy2App(opts: {
                     const board = boardOf(input.id);
                     return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
                 },
+                /**
+                 * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
+                 *
+                 * 与 agent 的 `unit_update` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
+                 * 人关掉一条没完成的条目，语义就是取消（用户原话：「关闭没有完成的任务本质应该
+                 * 就是取消了」），所以不另设 cancelled 状态。
+                 */
+                close: async ({ input }) => {
+                    const unit = store.unitOf(input.id, input.unit);
+                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const closed = input.closed !== false;
+                    store.saveUnit({
+                        taskId: input.id,
+                        id: unit.id,
+                        title: unit.title,
+                        requirement: unit.requirement,
+                        plan: unit.plan,
+                        checks: unit.checks,
+                        status: closed ? 'closed' : 'open',
+                        owner: unit.owner,
+                    });
+                    // 关掉的同时清聚焦：界面上「现在」不该指着一条已收口的卡
+                    if (closed && store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
+                    return { ok: true, status: closed ? 'closed' : 'open' };
+                },
             },
             links: {
                 list: async ({ input }) => {

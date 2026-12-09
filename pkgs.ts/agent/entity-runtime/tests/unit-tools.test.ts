@@ -50,6 +50,25 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
     return { store, tools };
 }
 
+/**
+ * 等价于「人在界面上把这条的验收都勾了」（界面走 `units.check`，最终也是写 humanDone）。
+ *
+ * 2026-12-09 起 bot 关条目要过这道闸（关闭权在人），所以凡是要关条目的用例都得先摆好它。
+ */
+function humanAcceptAll(store: ReturnType<typeof setup>['store'], taskId: string, unitId: string): void {
+    const unit = store.unitOf(taskId, unitId)!;
+    store.saveUnit({
+        taskId,
+        id: unitId,
+        title: unit.title,
+        requirement: unit.requirement,
+        plan: unit.plan,
+        checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
+        status: unit.status,
+        owner: unit.owner,
+    });
+}
+
 describe('unit 工具', () => {
     it('没有 units 落点就没有 unit_* 工具（非任务房间）', () => {
         const tools = buildRoomTools({ cwd: dir, shell: false });
@@ -181,7 +200,7 @@ describe('unit 工具', () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: 'a' },
+                { key: 'a', title: 'a', checks: [{ text: '验收一' }] },
                 { key: 'b', title: 'b' },
             ],
         });
@@ -196,12 +215,92 @@ describe('unit 工具', () => {
         // 聚焦的那条不再出现在 ready 里（这一轮就做它，不用再挑）；b 仍然能挑
         expect(listing.ready.map((item) => item.id)).toEqual(['u2']);
 
+        humanAcceptAll(store, 't1', 'u1');
         const closed = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })) as {
             ready: string[];
         };
         expect(closed.ready).toEqual(['u2']);
         // 关掉的正是聚焦的那条 ⇒ 聚焦自动清掉（不然界面上「现在」指着一条已关闭的卡）
         expect(store.unitFocusOf('t1')).toBeNull();
+    });
+
+    it('关闭权在人：验收没全过 ⇒ bot 关不掉；人不那个勾 bot 也改不动', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({
+            items: [{ key: 'a', title: '导出可用', checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }] }],
+        });
+
+        // ① bot 把验收写了 humanDone: true 也无效（人那个勾只能由人勾）
+        await toolOf(tools, 'unit_update').execute({
+            id: 'u1',
+            checks: [
+                { text: '点一下真落文件', humanDone: true },
+                { text: '首末轮都在', humanDone: true },
+            ],
+        });
+        expect(store.unitOf('t1', 'u1')?.checks.every((check) => !check.humanDone)).toBe(true);
+
+        // ② 验收没全过 → 关不掉，报错说清该等谁
+        await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })).rejects.toThrow(
+            /关闭权在人/,
+        );
+        expect(store.unitOf('t1', 'u1')?.status).toBe('open');
+
+        // ③ 人验收（store 写 humanDone，等价于界面上的勾）之后才允许 bot 关
+        const unit = store.unitOf('t1', 'u1')!;
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            title: unit.title,
+            requirement: unit.requirement,
+            plan: unit.plan,
+            checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
+            status: 'open',
+            owner: unit.owner,
+        });
+        const closed = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })) as {
+            status: string;
+        };
+        expect(closed.status).toBe('closed');
+    });
+
+    it('只改 title 不覆盖需求全文；重发验收时人的勾按文本继承', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({
+            items: [
+                {
+                    key: 'a',
+                    title: '导出',
+                    requirement: '用户原话：导出得能用，英文名不要丢，首末轮都在',
+                    checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }],
+                },
+            ],
+        });
+        // 人勾了第一条
+        const unit = store.unitOf('t1', 'u1')!;
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            title: unit.title,
+            requirement: unit.requirement,
+            plan: unit.plan,
+            checks: unit.checks.map((check, index) => ({ ...check, humanDone: index === 0 })),
+            status: 'open',
+            owner: unit.owner,
+        });
+
+        // ① 只改短名：需求全文原样
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', title: '导出可用' });
+        expect(store.unitOf('t1', 'u1')?.requirement).toContain('英文名不要丢');
+
+        // ② 重发整列验收（模型补一条）：人对「点一下真落文件」那个勾还在
+        await toolOf(tools, 'unit_update').execute({
+            id: 'u1',
+            checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }, { text: '英文名不丢' }],
+        });
+        const checks = store.unitOf('t1', 'u1')!.checks;
+        expect(checks.find((check) => check.text === '点一下真落文件')?.humanDone).toBe(true);
+        expect(checks.find((check) => check.text === '英文名不丢')?.humanDone).toBe(false);
     });
 
     it('unit_drop 真删（不牵连别的条目）；事件里留下 title + reason', async () => {
@@ -225,10 +324,19 @@ describe('unit 工具', () => {
     });
 
     it('unit_get 给全文；unit_history 按新→旧列事件', async () => {
-        const { tools } = setup();
+        const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'a', title: 'a', requirement: '用户原话：导出得能用', plan: '先改导出，再补测试' }],
+            items: [
+                {
+                    key: 'a',
+                    title: 'a',
+                    requirement: '用户原话：导出得能用',
+                    plan: '先改导出，再补测试',
+                    checks: [{ text: '导出真落文件' }],
+                },
+            ],
         });
+        humanAcceptAll(store, 't1', 'u1');
         await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' });
 
         const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as {
@@ -315,11 +423,12 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
     });
 
     it('unit_update 改状态 → 发 update 事件', async () => {
-        const { tools, events } = withEvents();
+        const { store, tools, events } = withEvents();
         const added = (await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'x', title: '要做的事' }],
+            items: [{ key: 'x', title: '要做的事', checks: [{ text: '验收一' }] }],
         })) as { added: { id: string }[] };
         events.length = 0; // 清掉 add 那条，只看 update
+        humanAcceptAll(store, 't1', added.added[0]!.id);
 
         await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, status: 'closed' });
 

@@ -121,6 +121,15 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).toContain('需求 one');
     });
 
+    it('卡上有人自己的「关闭」（关闭权在人）', () => {
+        board.value = boardOf([unit('one')]);
+        const open = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(open).toContain('关闭');
+        // 已关闭的卡收在「历史」里，默认不渲染 → 看不到「重开」（展开历史才有）
+        board.value = boardOf([unit('old', { status: 'closed' })]);
+        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('历史 1');
+    });
+
     it('没聚焦但有可做的 ⇒ 顶部一句「还没聚焦」（不空着）', () => {
         board.value = boardOf([unit('one'), unit('two')]);
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('还没聚焦');

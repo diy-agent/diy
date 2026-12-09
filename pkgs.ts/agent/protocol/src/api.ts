@@ -575,6 +575,21 @@ export const unitsApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 人自己关闭 / 重开一条（2026-12-09 用户裁：「关闭权在人」）。
+         *
+         * 为什么人这一侧不走 `unit_update` 的那道查验收的闸：验收没通过而人还是要关，
+         * 语义就是**取消**（用户原话：「关闭没有完成的任务本质应该就是取消了」）——
+         * 所以不另设 cancelled 状态，人点关闭即收口，留 `unit.closed` 事件可查是谁关的。
+         */
+        close: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: Id.describe('条目 id'),
+                closed: z.boolean().default(true).describe('true = 关闭；false = 重开'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -876,6 +891,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.raw': '这条需求在库里长什么样（真源，不加工）',
     'units.text': '账本的纯文本渲染（进提示词用）',
     'units.focus': '把某一条钉成「现在做的那条」（null = 取消；人的点覆盖 bot）',
+    'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
     'links.list': '一条记录的引用关系',

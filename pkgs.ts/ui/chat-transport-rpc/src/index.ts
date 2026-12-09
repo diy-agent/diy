@@ -541,6 +541,13 @@ export class RpcChatClient implements ChatClient {
          */
         focus: (id: string, unit: string | null): Promise<{ focus: string | null; focusRow: UnitItem | null }> =>
             this.call('units.focus', { id, unit }),
+        /**
+         * 人自己关闭 / 重开一条（**关闭权在人**）。`closed: false` = 重开。
+         *
+         * 与 agent 的 `unit_update` 不同：人关一条没完成的条目就是**取消**，不查验收。
+         */
+        close: (id: string, unit: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
+            this.call('units.close', { id, unit, closed }),
     };
 
     /**
