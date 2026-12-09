@@ -92,8 +92,9 @@
   <span class="k">一句话</span>
   <span class="v">
     diy2 有 <b>30 个原子单元</b>的名单，但任务房真发只出现 <b>22 个</b>；<code>help</code> 补上之后（今日），
-    头号问题是 <b>docs / chain 两项吃掉 system 的一半</b>，而 <b>self / 在跑作业 / 待答提问 / 产物</b>这几类
-    —— 工具全都支持，变量树里<b>一个都没有</b>。
+    头号问题是 <b>docs / chain 两项吃掉 system 的一半</b>。
+    <code>self</code> <b>今日已补</b>（u7）；还空着的是 <b>在跑作业 / 待答提问 / 产物</b>这几类 ——
+    工具全都支持，变量树里<b>一个都没有</b>。
   </span>
 </div>
 
@@ -103,13 +104,15 @@
 <script>
 const STATS = [
   { n:'30', l:'原子单元（候选名单）', s:'PLACE_CANDIDATES · 单位 = 增量粒度' },
-  { n:'22 / 30', l:'任务房真发出现', s:'project 房只有 7 / 30' },
+  { n:'23 / 30', l:'任务房真发出现（含 self）', s:'project 房仍是 7 / 30' },
   { n:'44.5 KB', l:'任务房 system', s:'其中 help 11.3 KB、docs+chain 24.5 KB' },
   { n:'64%', l:'真发步数带变量增量', s:'10251 步里 6544 步有增量' },
 ];
 
 /* ── ① 已支持：任务房真发时在场的 22 个单元 ───────────────────── */
 const SUPPORTED = [
+  { path:'self', bytes:192, freq:'**每步都变**（唯一一个）', src:'session.ts::selfValue() → self-value.ts::buildSelfValue',
+    note:'窗口占用 / 上一步缓存命中率 / 本轮花费。**只在 user 增量里出现**：开段那一刻 session 还没建 ⇒ open() 拿不到 ⇒ system 快照里天然没有它（否则每步都要发一条增量去纠正一份过期值）。实测单条增量 192 B。' },
   { path:'docs', bytes:12471, freq:'低频（改文档标题 / 增删篇）', src:'system-context.ts::docsProvider → mdFiles(docs/plans) 扫盘',
     note:'逐篇索引（path + title）。**本仓 89 篇 / 12.4 KB** —— 单项吃掉 system 的 27%。INFO：这是「目录 → 全部标题」，随文档数线性涨。' },
   { path:'chain', bytes:12001, freq:'低频（改 AGENTS.md）', src:'agents-chain::agentsChain(cwd) 逐层读 AGENTS.md',
@@ -136,9 +139,6 @@ const SUPPORTED = [
 
 /* ── ② 缺席：名单里有、diy2 一个都没投 ─────────────────────────── */
 const MISSING = [
-  { path:'self', cost:'每个 provider 都没有', diyApp:'diy-app 有（self-usage.ts，每步现算）',
-    why:'diy2 的 usage 数据**已经存在**：`onStepUsage` → `stepUsages[]` + journal `usage` 记录 + `turnCosts()`。只是没人把它接成 provider。',
-    need:'roomProviders 加 selfProvider；数据源 = 当前 session 的 stepUsages 末条 + 本轮累计。**注意它是唯一 `changelog:false` 的单元**（不进变更历史，但必须进投递）。' },
   { path:'room.recent', cost:'房间近期发言', diyApp:'diy-app 有（roomRuntimeFact：条数上限 + omitted 计数）',
     why:'diy2 有 `RoomLog.since(seq)`，但 ContextSession 里**没挂它**。后果：模型看不到「刚才别人说了什么」，只能靠 user 信封里一条条 ingest 的 chat 累积。',
     need:'roomProviders 加第二段（`members` + `recent` 是两个原子单元，别合成一个）；水位 = 每个 bot 的 `logSeqs[roomId]`，已经有了。' },
@@ -191,8 +191,8 @@ const TOTAL = 45589;
 
 const SECTIONS = [
   { id:'overview', name:'① 一眼看清', desc:'4 个数字 + 尺寸构成' },
-  { id:'supported', name:'② 已支持（22）', desc:'每个单元：数据源 / 频率 / 实测字节' },
-  { id:'missing',   name:'③ 缺席（8）', desc:'名单有、diy2 一个都没投' },
+  { id:'supported', name:'② 已支持（23）', desc:'每个单元：数据源 / 频率 / 实测字节' },
+  { id:'missing',   name:'③ 缺席（7）', desc:'名单有、diy2 还没投' },
   { id:'tools',     name:'④ 工具 ↔ 变量对账', desc:'18 个工具，谁没进 vars' },
   { id:'next',      name:'⑤ 建议顺序', desc:'先补哪几个、为什么' },
 ];
@@ -225,7 +225,7 @@ function pageOverview(){
     <h2>四个数字</h2>
     <div class="stats">${stats}</div>
     <p>单元名单是<b>常量</b>（<code>delivery.ts::PLACE_CANDIDATES</code>），出现与否看 provider 返回值 ——
-      于是同一份名单在「任务房」是 22 个、「项目房」只有 7 个。这<b>不是 bug</b>：空节不投是为了省字节、也让「没人说话」不产生高频 diff。
+      于是同一份名单在「任务房」见到 22 个（<code>self</code> 今日补上后是 23 个）、「项目房」只有 7 个。这<b>不是 bug</b>：空节不投是为了省字节、也让「没人说话」不产生高频 diff。
       问题在于<b>名单外的那些（§③）永远不可能出现</b>，因为根本没有 provider。</p>
 
     <h2>system 到底被谁吃掉（实测 ${fmt(TOTAL)}，任务房同款装配）</h2>
@@ -276,7 +276,7 @@ function pageSupported(){
     r => `<span class="mono" style="color:var(--fg-dim);font-size:11px">${esc(r.src)}</span>`,
   ]);
   return `<div class="page">
-    <h2>任务房真发时在场的 22 个单元</h2>
+    <h2>任务房真发时在场的 23 个单元</h2>
     <p>点任意一行看「为什么这么切 / 数据从哪来」。字节数来自本房间同款装配的实际渲染（<code>buildDelivery</code> 的行号映射），不是估算。</p>
     <table><thead><tr><th>单元</th><th>状态</th><th>实测</th><th>变化频率</th><th>数据源</th></tr></thead>
       <tbody>${rows}</tbody></table>
@@ -298,12 +298,12 @@ function pageMissing(){
     r => `<span style="color:var(--fg-dim);font-size:11px">${esc(r.cost)}</span>`,
   ]);
   return `<div class="page">
-    <h2>名单里有、diy2 一个都没投的 8 个</h2>
+    <h2>名单里有、diy2 还没投的 7 个</h2>
     <p>按「补它的代价」从低到高排。每行点开有「现状」与「怎么办」。</p>
     <table><thead><tr><th>单元</th><th>状态</th><th>diy-app 那边</th><th>是什么</th></tr></thead><tbody>${rows}</tbody></table>
-    <div class="warn"><b><code>self</code> 是最该先补的</b>：它的数据源（<code>stepUsages[]</code> / <code>turnCosts()</code>）
-      已经在跑，只是没接成 provider。而它是<b>唯一每步都变的单元</b>（窗口占用 / 上一步花费 / 本轮累计）——
-      模型看不到它，就永远不知道自己离窗口上限多远，也不会主动收尾。</div>
+    <div class="ok"><b><code>self</code> 已于 2026-12-09 补上（u7）</b>，所以从这张表里移走了 ——
+      它现在在「② 已支持」的第一行。做法与本表其余几条不同：<b>只在 user 增量里出现</b>，
+      system 快照里天然没有它（否则每步都得发一条增量去纠正一份过期值）。</div>
     <div class="note"><b><code>facts</code> 不要补</b>：项目级 yaml 事实库 2026-11-19 已退役。
       它留在 schema 里只是契约兼容 —— 这也是今天那条「help 只补本宿主真有的 provider key」判据的实例。</div>
   </div>`;
@@ -331,19 +331,21 @@ function pageTools(){
 function pageNext(){
   return `<div class="page">
     <h2>建议顺序（每步能单独上线、单独验）</h2>
-    <div class="card"><div class="ct">1. <code>self</code> —— 最便宜、收益最直接</div>
-      <div class="cd">数据源全在（<code>onStepUsage</code> → <code>stepUsages[]</code>、<code>turnCosts()</code>）。
-      加一个 provider + 一个 zod 节。判据：改一个 window 数字只走 user 增量、system 逐字不变（今天那条不变量已能守）。</div></div>
-    <div class="card"><div class="ct">2. <code>jobs</code> / <code>asks</code> —— 让模型看得见自己造的状态</div>
+    <div class="card" style="border-color:#14532d"><div class="ct">✔ <code>self</code> —— <b>今日已落地</b>（u7）</div>
+      <div class="cd">取数在 <code>session.ts::selfValue()</code>（只有它同时知道「上一步多大」与「本轮花了多少」），
+      值组装在 <code>self-value.ts::buildSelfValue</code>（纯函数，8 条单测钉「缺席 ≠ 0」）。
+      判据已过：真 runAgent + mock 模型下，第二轮 system 与第一轮逐字相同、里面没有 <code>self:</code>，
+      同时出现一条 <code>vars: self</code> 的 user 增量。</div></div>
+    <div class="card"><div class="ct">1. <code>jobs</code> / <code>asks</code> —— 让模型看得见自己造的状态</div>
       <div class="cd">两个都是低频（起停 / 问答才变），<code>RunRegistry.list()</code> 与 <code>gate.list()</code> 现成。
       判据：起一个后台作业后，下一步的增量里出现它的 run id；作业结束 notify 到达后该单元消失。</div></div>
-    <div class="card"><div class="ct">3. <code>room.recent</code> —— 对齐 diy-app 的房间上下文</div>
+    <div class="card"><div class="ct">2. <code>room.recent</code> —— 对齐 diy-app 的房间上下文</div>
       <div class="cd"><code>RoomLog.since(seq)</code> 现成，水位 <code>logSeqs[roomId]</code> 也现成。
       必须做成<b>两个原子单元</b>（<code>room.members</code> / <code>room.recent</code>），合成一个会让「改个成员名」重发整段发言。</div></div>
-    <div class="card"><div class="ct">4. <code>artifacts</code> / <code>flow</code> —— 产物与 run 级状态</div>
+    <div class="card"><div class="ct">3. <code>artifacts</code> / <code>flow</code> —— 产物与 run 级状态</div>
       <div class="cd">两者数据都已算好（<code>listArtifacts</code> / <code>flowRoomData()</code>），但口径要先定：
       产物是「我挂的」还是「本房间全部」？flow 的 stage 进度给不给 index/total？</div></div>
-    <div class="card"><div class="ct">5. <code>identity</code> / <code>rules</code> / <code>guard</code> —— 把手拼 prelude 拆成变量</div>
+    <div class="card"><div class="ct">4. <code>identity</code> / <code>rules</code> / <code>guard</code> —— 把手拼 prelude 拆成变量</div>
       <div class="cd">现在 <code>instructionsOf()</code> 把「你是 X + persona + 工具提示 + 输出约定」拼成一段裸文本塞在信封前面。
       拆成变量单元 = 改人物指令不再重建 system。代价：要搬 @diy-agent/template 与三份模版（或先只拆 persona）。</div></div>
 
