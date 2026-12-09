@@ -20,7 +20,21 @@
 
 ## 2. 怎么开
 
-### 2.1 推荐：只给 `LANGFUSE_*`（三个变量，不用手拼 base64）
+### 2.0 最省事：写 `<home>/langfuse.json`（推荐，key 不进 shell history / 聊天记录）
+
+```json
+// ~/.diy2/langfuse.json   （chmod 600）
+{ "publicKey": "pk-lf-…", "secretKey": "sk-lf-…", "host": "https://jp.cloud.langfuse.com" }
+```
+
+填完直接 `diy2 traces probe`。**为什么还要这一档**：环境变量只对「自己 export 过的那棵
+进程树」可见 —— 换个 shell、别的终端、一个已经跑着的实例就都没了；而 secret 又不该进
+argv / shell history。文件是第三个位置：改一次全局生效（与 `<home>/logfire.json` 同体例）。
+
+三个字段都可以省，缺的从环境变量补；**环境变量优先于文件**（更近的一层）。
+文件形状不对 / 缺 key ⇒ 当没配，不抛。
+
+### 2.1 也可以只给 `LANGFUSE_*`（官方那套，不用手拼 base64）
 
 ```bash
 export LANGFUSE_PUBLIC_KEY=pk-lf-...

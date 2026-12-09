@@ -21,6 +21,8 @@ import { join } from 'node:path';
 
 /** 凭证文件名（在数据根下；与 `model.yaml` / `diy2.db` 同级） */
 export const CREDENTIALS_FILE = 'logfire.json';
+/** Langfuse 凭证文件（与 logfire.json 同体例：不进 argv / 不进 shell history） */
+const LANGFUSE_FILE = 'langfuse.json';
 
 /** 认出头从哪来 —— 只用于启动行里说一句人话，别让「为什么没认证」变成猜谜 */
 export type OtlpAuthSource = 'env' | 'home' | 'langfuse' | 'none' | 'invalid';
@@ -79,15 +81,15 @@ export function parseHeaderString(raw: string): Record<string, string> {
  * 不做校验（不要求 https，不猜区域）—— diy2 只管「用户给了就推过去」，
  * 认哪个后端是用户的事；替人猜后端比不推更坏。
  */
-export function otlpEndpointOf(env: NodeJS.ProcessEnv): string | undefined {
+export function otlpEndpointOf(env: NodeJS.ProcessEnv, opts: { home?: string } = {}): string | undefined {
     const raw = env['OTEL_EXPORTER_OTLP_ENDPOINT']?.trim();
     if (raw !== undefined && raw !== '') return raw.replace(/\/+$/, '');
     // 没给标准变量，但给了 Langfuse 的账号 ⇒ 用它的 OTLP 端点（见 `langfuseEndpointOf`）
-    return langfuseEndpointOf(env);
+    return langfuseEndpointOf(env, opts.home);
 }
 
 /**
- * Langfuse 的 OTLP 端点，从 `LANGFUSE_*` 推出来。
+ * Langfuse 的 OTLP 端点，从 `LANGFUSE_*`（或 `<home>/langfuse.json`）推出来。
  *
  * 为什么要这一层：Langfuse 官方推荐的就是**这套环境变量**（它自己的 SDK 也读它们），
  * 多数人机器上早就配好了。要求人额外再手拼 `OTEL_EXPORTER_OTLP_ENDPOINT` + 一个 base64
@@ -98,11 +100,63 @@ export function otlpEndpointOf(env: NodeJS.ProcessEnv): string | undefined {
  * （`cloud` / `us.cloud` / `jp.cloud` / `hipaa.cloud`）。`LANGFUSE_HOST` 与 `LANGFUSE_BASE_URL`
  * 两个名字都认（官方 skill 里两个都在用）。
  */
-function langfuseEndpointOf(env: NodeJS.ProcessEnv): string | undefined {
-    if (langfuseKeysOf(env) === undefined) return undefined;
-    const base = langfuseBaseOf(env);
-    if (base === undefined) return undefined;
-    return `${base}/api/public/otel`;
+function langfuseEndpointOf(env: NodeJS.ProcessEnv, home?: string): string | undefined {
+    const creds = langfuseCredsOf(home ?? '', env);
+    if (creds === undefined) return undefined;
+    return `${creds.base}/api/public/otel`;
+}
+
+/**
+ * Langfuse 凭证的来源：**环境变量**（官方那套）或 `<home>/langfuse.json`。
+ *
+ * 为什么还要文件：环境变量只对「自己 export 过的那棵进程树」可见 —— 别人的终端、
+ * 一个已经跑着的实例、换个 shell 就都没了。而 secret 又不该进 shell history / 聊天记录。
+ * 文件是第三个位置：不进 argv、不进 history，改一次全局生效（与 `<home>/logfire.json` 同体例）。
+ *
+ * 文件形状（三个都可以省，缺的从 env 补）：
+ *   { "publicKey": "pk-lf-…", "secretKey": "sk-lf-…", "host": "https://jp.cloud.langfuse.com" }
+ */
+export function langfuseCredsOf(
+    home: string,
+    env: NodeJS.ProcessEnv = process.env,
+): { publicKey: string; secretKey: string; base: string } | undefined {
+    const fromFile = langfuseFileOf(home);
+    const publicKey = env['LANGFUSE_PUBLIC_KEY']?.trim() ?? fromFile?.publicKey;
+    const secretKey = env['LANGFUSE_SECRET_KEY']?.trim() ?? fromFile?.secretKey;
+    const base = langfuseBaseOf(env) ?? fromFile?.host;
+    if (publicKey === undefined || publicKey === '' || secretKey === undefined || secretKey === '') return undefined;
+    if (base === undefined || base === '') return undefined;
+    return { publicKey, secretKey, base };
+}
+
+/** 读 `<home>/langfuse.json`（读不了 / 形状不对都给 undefined —— 那都是正常状态） */
+function langfuseFileOf(home: string): { publicKey?: string; secretKey?: string; host?: string } | undefined {
+    let raw: string;
+    try {
+        // sync-io-ok: 进程装配窗口一次性读凭证（与 tokenFromHome 同一处、同一理由）
+        raw = readFileSync(join(home, LANGFUSE_FILE), 'utf8');
+    } catch {
+        return undefined;
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== 'object' || parsed === null) return undefined;
+        const record = parsed as Record<string, unknown>;
+        const pick = (key: string): string | undefined => {
+            const value = record[key];
+            return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+        };
+        const out: { publicKey?: string; secretKey?: string; host?: string } = {};
+        const publicKey = pick('publicKey');
+        const secretKey = pick('secretKey');
+        const host = pick('host');
+        if (publicKey !== undefined) out.publicKey = publicKey;
+        if (secretKey !== undefined) out.secretKey = secretKey;
+        if (host !== undefined) out.host = host;
+        return out;
+    } catch {
+        return undefined;
+    }
 }
 
 /** Langfuse 的 base（去尾部斜杠）；两个变量名都认 */
@@ -111,19 +165,21 @@ function langfuseBaseOf(env: NodeJS.ProcessEnv): string | undefined {
     return raw === undefined || raw === '' ? undefined : raw.replace(/\/+$/, '');
 }
 
-/** 一对 key；缺任何一个都算没配（半对 credentials 只会换来 401，不如当没配） */
-function langfuseKeysOf(env: NodeJS.ProcessEnv): { publicKey: string; secretKey: string } | undefined {
-    const publicKey = env['LANGFUSE_PUBLIC_KEY']?.trim();
-    const secretKey = env['LANGFUSE_SECRET_KEY']?.trim();
-    if (publicKey === undefined || publicKey === '' || secretKey === undefined || secretKey === '') return undefined;
-    return { publicKey, secretKey };
-}
 
-/** 按 OTel 的「每个信号可单独覆盖」补齐：`…_TRACES_ENDPOINT` / `…_LOGS_ENDPOINT` 优先于总 endpoint */
-export function signalEndpointOf(env: NodeJS.ProcessEnv, signal: 'traces' | 'logs'): string | undefined {
+
+/**
+ * 按 OTel 的「每个信号可单独覆盖」补齐：`…_TRACES_ENDPOINT` / `…_LOGS_ENDPOINT` 优先于总 endpoint
+ *
+ * @param opts.home 数据根；给了就读 `<home>/langfuse.json`（凭证只写文件、不 export 的场景）
+ */
+export function signalEndpointOf(
+    env: NodeJS.ProcessEnv,
+    signal: 'traces' | 'logs',
+    opts: { home?: string } = {},
+): string | undefined {
     const specific = env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`]?.trim();
     if (specific !== undefined && specific !== '') return specific.replace(/\/+$/, '');
-    const base = otlpEndpointOf(env);
+    const base = otlpEndpointOf(env, opts);
     return base === undefined ? undefined : `${base}/v1/${signal}`;
 }
 
@@ -182,8 +238,8 @@ export function resolveOtlpAuth(opts: {
 
     // Langfuse 的 Basic 头（HTTP Basic：base64("<publicKey>:<secretKey>")）。
     // 放在最后：显式的 OTEL_*_HEADERS 永远优先 —— 那才是标准变量，人写了就是要它生效。
-    const langfuse = langfuseKeysOf(env);
-    if (langfuse !== undefined && langfuseBaseOf(env) !== undefined) {
+    const langfuse = langfuseCredsOf(opts.home, env);
+    if (langfuse !== undefined) {
         return {
             headers: {
                 Authorization: `Basic ${Buffer.from(`${langfuse.publicKey}:${langfuse.secretKey}`, 'utf8').toString('base64')}`,

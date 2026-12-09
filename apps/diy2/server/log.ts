@@ -109,7 +109,7 @@ export function installAppLog(opts: {
     const level = opts.level !== undefined && isLogLevel(opts.level) ? opts.level : 'info';
     const env = opts.envVars ?? process.env;
     // 外部出口：给了 endpoint 就多一条（本地文件照写，两条互不影响 —— 与 ./trace 同一口径）
-    const otlpUrl = signalEndpointOf(env, 'logs');
+    const otlpUrl = signalEndpointOf(env, 'logs', { home: opts.home });
     const auth = resolveOtlpAuth({ home: opts.home, env, signal: 'logs' });
     const processors: LogRecordProcessor[] = [
         new BatchLogRecordProcessor({

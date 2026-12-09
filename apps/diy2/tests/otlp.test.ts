@@ -200,3 +200,45 @@ describe('Langfuse：从 LANGFUSE_* 自动推端点与 Basic 头（2026-12-09）
         expect(signalEndpointOf(noBase, 'traces')).toBeUndefined();
     });
 });
+
+describe('Langfuse 凭证也能放文件（不进 shell history / 聊天记录）', () => {
+    /**
+     * 为什么要有文件这条路：环境变量只对「自己 export 过的那棵进程树」可见 ——
+     * 换个 shell、别人的终端、一个已经跑着的实例就都没了；而 secret 又不该进 argv / history。
+     */
+    it('<home>/langfuse.json 里的三个字段都能生效', () => {
+        const home = mkdtempSync(join(tmpdir(), 'lf-file-'));
+        writeFileSync(
+            join(home, 'langfuse.json'),
+            JSON.stringify({ publicKey: 'pk-lf-f', secretKey: 'sk-lf-f', host: 'https://jp.cloud.langfuse.com' }),
+        );
+        expect(signalEndpointOf({}, 'traces', { home })).toBe('https://jp.cloud.langfuse.com/api/public/otel/v1/traces');
+        const auth = resolveOtlpAuth({ home, env: {}, signal: 'traces' });
+        expect(auth.source).toBe('langfuse');
+        const encoded = auth.headers['Authorization']?.replace('Basic ', '') ?? '';
+        expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe('pk-lf-f:sk-lf-f');
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('环境变量优先于文件（env 是更近的一层）', () => {
+        const home = mkdtempSync(join(tmpdir(), 'lf-mix-'));
+        writeFileSync(
+            join(home, 'langfuse.json'),
+            JSON.stringify({ publicKey: 'pk-file', secretKey: 'sk-file', host: 'https://jp.cloud.langfuse.com' }),
+        );
+        const env = { LANGFUSE_PUBLIC_KEY: 'pk-env', LANGFUSE_SECRET_KEY: 'sk-env' };
+        const auth = resolveOtlpAuth({ home, env, signal: 'traces' });
+        const encoded = auth.headers['Authorization']?.replace('Basic ', '') ?? '';
+        expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe('pk-env:sk-env');
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('文件形状不对 / 缺字段 ⇒ 当没配，不抛', () => {
+        const home = mkdtempSync(join(tmpdir(), 'lf-bad-'));
+        writeFileSync(join(home, 'langfuse.json'), '{"publicKey":"pk-only"}');
+        expect(signalEndpointOf({}, 'traces', { home })).toBeUndefined();
+        writeFileSync(join(home, 'langfuse.json'), 'not json');
+        expect(resolveOtlpAuth({ home, env: {} }).source).toBe('none');
+        rmSync(home, { recursive: true, force: true });
+    });
+});

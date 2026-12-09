@@ -173,7 +173,7 @@ export function installTracing(opts: TracingOptions): Tracing {
         }),
     ];
     // 外部出口：URL 与认证头都走 ./otlp 的同一条裁决（与 log.ts 共用，免得两条出口各读一套）
-    const otlpUrl = signalEndpointOf(env, 'traces');
+    const otlpUrl = signalEndpointOf(env, 'traces', { home: opts.home });
     const auth = resolveOtlpAuth({ home: opts.home, env, signal: 'traces' });
     // 开关看**算出来的 URL**：只给了 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`、没给总 endpoint
     // 也是合法的 OTel 配置，不能因为 plan.endpoint 空着就当没开。

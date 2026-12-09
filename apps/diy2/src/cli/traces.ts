@@ -131,7 +131,7 @@ async function statusOf(home: string | undefined): Promise<StatusResult> {
     const batches = await listSpool(spoolDir);
     return {
         home: root,
-        otlp: signalEndpointOf(process.env, 'traces') ?? null,
+        otlp: signalEndpointOf(process.env, 'traces', { home: root }) ?? null,
         auth: resolveOtlpAuth({ home: root, env: process.env, signal: 'traces' }).source,
         spoolDir,
         pending: batches.length,
@@ -175,13 +175,14 @@ export function tracesHandlers(): {
                 }),
             async probe({ input }) {
                 const home = homeOf(input.home);
-                const endpoint = signalEndpointOf(process.env, 'traces');
+                const endpoint = signalEndpointOf(process.env, 'traces', { home });
                 if (endpoint === undefined) {
                     return {
                         endpoint: '',
                         auth: 'none',
                         verdict:
-                            '没配外部出口：既没有 OTEL_EXPORTER_OTLP_ENDPOINT，也没有 LANGFUSE_PUBLIC_KEY / SECRET_KEY / BASE_URL',
+                            '没配外部出口：既没有 OTEL_EXPORTER_OTLP_ENDPOINT，也没有 LANGFUSE_PUBLIC_KEY / SECRET_KEY / BASE_URL，' +
+                            `也没有 <home>/langfuse.json（缺省位置 ${join(home, 'langfuse.json')}）`,
                     };
                 }
                 const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
@@ -189,7 +190,7 @@ export function tracesHandlers(): {
             },
             async replay({ input }) {
                 const home = homeOf(input.home);
-                const endpoint = input.endpoint ?? signalEndpointOf(process.env, 'traces');
+                const endpoint = input.endpoint ?? signalEndpointOf(process.env, 'traces', { home: homeOf(input.home) });
                 if (endpoint === undefined) {
                     throw new Error('没有出口可补发：设 OTEL_EXPORTER_OTLP_ENDPOINT（或用 --endpoint 显式给）');
                 }
