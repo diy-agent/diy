@@ -25,7 +25,7 @@
  */
 import { toYaml } from '@diy-agent/context';
 
-import type { UnitRecord, UnitStatus } from './db';
+import type { UnitCheck, UnitRecord, UnitStatus } from './db';
 import type { Item } from './types';
 
 /**
@@ -49,9 +49,14 @@ export interface UnitBoardRow {
     /** 给人看的任务内编号（`#3`，创建时分配、永不复用）；0 = 老数据没回填 */
     number: number;
     title: string;
+    /** @deprecated 旧字段，现为 `plan` 的镜像（老界面 / 老导出还在读它） */
     body: string;
-    /** 「怎么算做完」（空串 = 还没写；界面与上下文都靠它标出来，别拿 body 兜底） */
+    /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
     accept: string;
+    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（可推翻重写）—— 与 title（要成什么）分工 */
+    plan: string;
+    /** 「怎么算完」的逐条形态：每条两个勾（bot 勾完成 / 人勾验收）；空数组 = 还没写 */
+    checks: UnitCheck[];
     /** 来自哪句人话（`entity_items.id`；空串 = 不知道 —— 不编造来源） */
     source: string;
     /**
@@ -97,7 +102,12 @@ export interface UnitBoard {
 
 /** 只取算 board 要用的字段（测试里可以直接造这几项，不用凑齐 UnitRecord） */
 export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq' | 'number'> &
-    Partial<Pick<UnitRecord, 'body' | 'accept' | 'source' | 'parent' | 'taskId' | 'createdAt' | 'updatedAt'>>;
+    Partial<
+        Pick<
+            UnitRecord,
+            'body' | 'accept' | 'plan' | 'checks' | 'source' | 'parent' | 'taskId' | 'createdAt' | 'updatedAt'
+        >
+    >;
 
 /**
  * 算一张 board。输入顺序不敏感；输出顺序稳定（树的先序 → 创建序 → id）。
@@ -195,8 +205,17 @@ export function unitBoard(allUnits: readonly UnitFacts[]): UnitBoard {
             id,
             number: unit.number,
             title: unit.title,
-            body: unit.body ?? '',
+            // plan 为真源；老数据 / 测试只给 body 时回落到它（不丢话）
+            body: unit.plan ?? unit.body ?? '',
             accept: unit.accept ?? '',
+            plan: unit.plan ?? unit.body ?? '',
+            // checks 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
+            // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
+            checks:
+                unit.checks ??
+                (typeof unit.accept === 'string' && unit.accept.trim() !== ''
+                    ? [{ id: 'c1', text: unit.accept, botDone: false, humanDone: false, note: '' }]
+                    : []),
             source: unit.source ?? '',
             status: statusOf.get(id)!,
             parent: parentOf.get(id) ?? null,
@@ -293,10 +312,17 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
         const indent = '  '.repeat(row.depth);
         const mark = row.status === 'done' ? 'x' : ready.has(row.id) ? '>' : doing.has(row.id) ? '~' : ' ';
         const tail: string[] = [];
-        if (options?.withBody === true && row.body !== '') tail.push(`body: ${row.body}`);
+        if (options?.withBody === true && row.plan !== '') tail.push(`plan: ${row.plan}`);
         // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
         // 看到自己欠着什么 —— 用户 2026-11-26：「需求是可以验收的，步骤很难验收」。
-        if (!row.group && row.accept.trim() === '') tail.push('缺验收');
+        if (!row.group && row.checks.length === 0) tail.push('缺验收');
+        // 验收进度：**只在有人推进过时**才写（0/5 是缺省态，每行都写就是噪音 ——
+        // 而「人验收了几条」是模型该知道的事实：bot 自己勾完不等于这条完）
+        if (row.checks.length > 0) {
+            const accepted = row.checks.filter((check) => check.humanDone).length;
+            const botClaimed = row.checks.filter((check) => check.botDone).length;
+            if (accepted > 0 || botClaimed > 0) tail.push(`验收 ${accepted}/${row.checks.length}`);
+        }
         // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
         const num = row.number > 0 ? `#${row.number} ` : '';
         return `${indent}- [${mark}] ${num}${row.title} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;

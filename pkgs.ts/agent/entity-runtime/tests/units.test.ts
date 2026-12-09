@@ -104,7 +104,7 @@ describe('unitTreeLines：模型读到的缩进树', () => {
         ]);
     });
 
-    it('withBody 时把 body 接在行尾（不进上下文，只给需要看的人）', () => {
+    it('withBody 时把 plan 接在行尾（2026-12-09：body 并入 plan）', () => {
         const board = unitBoard([
             {
                 id: 'a',
@@ -115,7 +115,9 @@ describe('unitTreeLines：模型读到的缩进树', () => {
                 accept: '导出点一下真落文件',
             },
         ]);
-        expect(unitTreeLines(board, { withBody: true })).toEqual(['- [>] A (a)  body: 背景：用户报的导出缺失']);
+        expect(unitTreeLines(board, { withBody: true })).toEqual([
+            '- [>] A (a)  plan: 背景：用户报的导出缺失',
+        ]);
     });
 
     it('叶子缺验收口径 ⇒ 行尾标「缺验收」（母项不标）', () => {
@@ -124,6 +126,10 @@ describe('unitTreeLines：模型读到的缩进树', () => {
             { id: 'a', title: 'A', status: 'open', seq: 2, parent: 'g', accept: '' },
             { id: 'b', title: 'B', status: 'open', seq: 3, parent: 'g', accept: '有单测' },
         ]);
-        expect(unitTreeLines(board)).toEqual(['- [ ] 母项 (g)', '  - [>] A (a)  缺验收', '  - [>] B (b)']);
+        expect(unitTreeLines(board)).toEqual([
+            '- [ ] 母项 (g)',
+            '  - [>] A (a)  缺验收',
+            '  - [>] B (b)',
+        ]);
     });
 });

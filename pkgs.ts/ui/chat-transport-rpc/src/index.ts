@@ -109,6 +109,20 @@ export interface RoleInput {
  * 2026-11-25 裁：账本只记「要做什么」，所以这里没有 deps / layer —— 谁先做、一次做几条
  * 是执行时的判断，不进账本（模型每轮自己从 `ready` 里挑）。
  */
+/**
+ * 一条验收（与工作流 `FlowAcceptanceItem` **同构**，2026-12-09 用户裁）。
+ *
+ * 两个勾分开是这条形状的全部意义：`botDone` = 我做完了，`humanDone` = 人验收了。
+ * 只留一个勾就分不出「我说完成」与「人真的验了」。
+ */
+export interface UnitCheckView {
+    id: string;
+    text: string;
+    botDone: boolean;
+    humanDone: boolean;
+    note: string;
+}
+
 export interface UnitItem {
     id: string;
     /**
@@ -117,14 +131,14 @@ export interface UnitItem {
      */
     number: number;
     title: string;
+    /** @deprecated 旧字段，现为 `plan` 的镜像（老界面还在读） */
     body: string;
-    /**
-     * 「怎么算做完」：一句话能判断完/未完的判据。空串 = 还没写（界面上标「未写验收」）。
-     *
-     * 为什么与 body 分开（2026-11-26 用户裁）：body 里既装背景又装口径时，模型经常忘、
-     * 人也没法一眼核对；拆成字段之后「没写」是**看得见**的。
-     */
+    /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
     accept: string;
+    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09，与 title 分工） */
+    plan: string;
+    /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */
+    checks: UnitCheckView[];
     /**
      * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。

@@ -14,6 +14,7 @@ import {
     parseAcceptance,
     parseHistory,
     parseStages,
+    type FlowAcceptanceItem,
     type FlowRun,
     type FlowStage,
     type FlowSpec,
@@ -295,6 +296,54 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 为什么：人的对齐只到「要做哪些事」，而「先做哪个、一次做几条」是执行时的判断，写进账本
  * 反而要人提前排一遍序，排完还得维护。bot 每次自己从树里挑（见 `units.ts` 的 `ready`）。
  */
+/**
+ * 一条工作项的一条验收（与工作流的 `FlowAcceptanceItem` **同构**）。
+ *
+ * 为什么用同一个形状（2026-12-09 用户裁）：账本与工作流是同一件事的两种执行者，
+ * 一边一个验收字段就要两边翻译；同构之后 `checks` 可以整段搬给 run。
+ * 两个勾分开：`botDone` = 我做完了，`humanDone` = 人验收了 —— 谁勾的都认得出来。
+ */
+export type UnitCheck = FlowAcceptanceItem;
+
+/**
+ * 解析 `task_units.checks` 列（JSON 数组）。
+ *
+ * 比 `parseAcceptance` 宽松一档：账本的 check 允许**没有 id**（bot 写时常常只给 `text`），
+ * 缺了按序号补 `c1` / `c2` —— 形状对齐，但不因为少个机器键就整条丢掉。
+ */
+export function parseUnitChecks(value: unknown): UnitCheck[] {
+    const raw = typeof value === 'string' ? unitChecksJson(value) : value;
+    if (!Array.isArray(raw)) return [];
+    const out: UnitCheck[] = [];
+    for (const [index, item] of raw.entries()) {
+        if (typeof item === 'string') {
+            // 容错：直接给一句文本也认（bot 手写 YAML 时最常见）
+            if (item.trim() !== '') out.push({ id: `c${index + 1}`, text: item.trim(), botDone: false, humanDone: false, note: '' });
+            continue;
+        }
+        if (typeof item !== 'object' || item === null) continue;
+        const row = item as Record<string, unknown>;
+        const text = typeof row['text'] === 'string' ? row['text'] : '';
+        if (text.trim() === '') continue;
+        out.push({
+            id: typeof row['id'] === 'string' && row['id'] !== '' ? row['id'] : `c${index + 1}`,
+            text,
+            botDone: row['botDone'] === true,
+            humanDone: row['humanDone'] === true,
+            note: typeof row['note'] === 'string' ? row['note'] : '',
+        });
+    }
+    return out;
+}
+
+function unitChecksJson(text: string): unknown {
+    try {
+        return JSON.parse(text) as unknown;
+    } catch {
+        return undefined;
+    }
+}
+
 export interface UnitRecord {
     taskId: string;
     /**
@@ -318,6 +367,19 @@ export interface UnitRecord {
      * 空串 = 还没写（不假装有）。
      */
     accept: string;
+    /**
+     * 「怎么做」—— 工作步骤 / 想改哪里 / 想跑什么命令（2026-12-09 用户裁：给 bot 留专门的计划字段）。
+     *
+     * 与 `title` 的分工是硬判据：title 写「要成什么」（一句话、可验收），plan 写「怎么做」
+     * （可长、可推翻、可重写）。`body` 这个老字段就是没有这条分工时被当成的垃圾桶 ——
+     * 迁移时它的内容整体搬进 plan（见 `062-unit-plan-checks`）。
+     */
+    plan: string;
+    /**
+     * 「怎么算完」的**逐条**形态（2026-12-09）：每条两个勾（bot 勾完成 / 人勾验收）。
+     * 空数组 = 还没写验收口径（界面标「缺验收」）。旧 `accept` 字符串在迁移时变成第一条。
+     */
+    checks: UnitCheck[];
     /**
      * 这条需求来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
      * （老数据 / 非人类触发）。
@@ -344,9 +406,18 @@ export interface UnitRecord {
 /** 写 unit：`id` / `seq` / 时间戳缺省由 store 补（新 unit 的 id 走 counters，永不回收） */
 export type UnitInput = Omit<
     UnitRecord,
-    'id' | 'number' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source'
+    'id' | 'number' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source' | 'plan' | 'checks' | 'body'
 > & {
     id?: string;
+    /** @deprecated 改用 plan；老调用方传它时自动兼作 plan */
+    body?: string;
+    /**
+     * 「怎么做」（2026-12-09）：步骤 / 改哪里 / 跑什么命令，可推翻重写。
+     * 缺省 = 沿用库里已有的；新建缺省空串。老调用方传 `body` 时自动兼作 plan（迁移期兼容）。
+     */
+    plan?: string;
+    /** “怎么算完”的逐条形态（与工作流 `FlowAcceptanceItem` 同构）；缺省 = 沿用库里已有的 */
+    checks?: UnitCheck[];
     /**
      * 「怎么算做完」。缺省 = 沿用库里已有的（更新时）；新建缺省就是空串 = 还没写。
      * **不做成必填**：老代码 / 老数据里没有这一栏，逼着所有调用点补一遍只会让人随手写个占位串。
@@ -1355,8 +1426,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             kind       TEXT NOT NULL DEFAULT 'need',
             title      TEXT NOT NULL,
             body       TEXT NOT NULL DEFAULT '',
-            -- 「怎么算做完」：空串 = 还没写（界面会标出来）
+            -- 怎么算完（逐条）：空串 = 旧形态没迁过 / 没写
             accept     TEXT NOT NULL DEFAULT '',
+            -- 计划（怎么做）：与 title（要成什么）分工，2026-12-09 新增
+            plan       TEXT NOT NULL DEFAULT '',
+            -- 验收（逐条 + 两个勾）：JSON 数组，形状 = FlowAcceptanceItem
+            checks     TEXT NOT NULL DEFAULT '[]',
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
@@ -1671,6 +1746,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         title: String(row['title']),
         body: String(row['body']),
         accept: row['accept'] === null || row['accept'] === undefined ? '' : String(row['accept']),
+        // 老库没有 plan 列时回落到 body：字段换了位置，**话不能丢**（063 之前写的行都走这条）
+        plan:
+            row['plan'] === null || row['plan'] === undefined || String(row['plan']) === ''
+                ? row['body'] === null || row['body'] === undefined
+                    ? ''
+                    : String(row['body'])
+                : String(row['plan']),
+        checks: parseUnitChecks(row['checks']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
@@ -1756,9 +1839,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? unit.id ?? '',
             title,
-            body: unit.body,
+            // body 继续镜像 plan（老调用方读 body 时不是空的）；新写入一律以 plan 为准
+            body: unit.plan ?? previous?.plan ?? unit.body ?? '',
             // 缺省沿用（改标题不该把已写好的验收口径抹掉）
             accept: unit.accept ?? previous?.accept ?? '',
+            plan: unit.plan ?? previous?.plan ?? unit.body ?? '',
+            checks: unit.checks ?? previous?.checks ?? [],
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
             status: unit.status,
@@ -1771,10 +1857,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         record.id = record.id === '' ? `u${record.number}` : record.id;
         if (record.parent === record.id) throw new Error(`unit 不能是自己的父：${record.id}`);
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, title, body, accept, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, checks, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, source_message_id=?, status=?, parent_id=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, checks=?, source_message_id=?, status=?, parent_id=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -1782,6 +1868,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             record.title,
             record.body,
             record.accept,
+            record.plan,
+            JSON.stringify(record.checks),
             record.source,
             record.status,
             record.parent,
@@ -1791,6 +1879,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             record.title,
             record.body,
             record.accept,
+            record.plan,
+            JSON.stringify(record.checks),
             record.source,
             record.status,
             record.parent,

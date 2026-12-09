@@ -40,6 +40,8 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         title: `需求 ${id}`,
         body: '',
         accept: '有验收',
+        plan: '',
+        checks: [{ id: 'c1', text: '有验收', botDone: false, humanDone: false, note: '' }],
         source: '',
         status: 'open',
         parent: null,
@@ -57,8 +59,8 @@ function boardOf(rows: UnitItem[]): Board {
 
 const room = { id: 'task-1', type: 'task', name: '任务', data: {} } as never;
 
-describe('目标左栏：两级层级 + 当前/历史分开', () => {
-    it('目标下面直接列它的需求（默认展开），目标行有折叠箭头', () => {
+describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消层级）', () => {
+    it('父子都平铺成卡片：没有缩进层级，也没有折叠箭头', () => {
         board.value = boardOf([
             unit('parent-goal', { children: ['child-goal'], group: true }),
             unit('child-goal', { parent: 'parent-goal', depth: 1 }),
@@ -66,7 +68,9 @@ describe('目标左栏：两级层级 + 当前/历史分开', () => {
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html).toContain('需求 parent-goal');
         expect(html).toContain('需求 child-goal');
-        expect(html).toContain('收起子项');
+        // 平铺之后没有「展开 / 收起」这回事：卡片列表里不该出现折叠按钮
+        expect(html).not.toContain('收起子项');
+        expect(html).not.toContain('展开子项');
     });
 
     it('左栏不出现来源引用（↩ 原话只在详情里）', () => {

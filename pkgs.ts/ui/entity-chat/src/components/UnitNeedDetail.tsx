@@ -234,16 +234,9 @@ export function UnitNeedDetail({
                                                     >
                                                         {child.title}
                                                     </span>
-                                                    {/* 验收口径就摆在行内：这是「怎么算做完」的唯一出处，
-                                                        藏进详情等于让人逐条点开才敢判（体检：48% 的条目根本没写）。 */}
-                                                    <span
-                                                        className={`min-w-0 truncate text-[10px] ${
-                                                            child.accept.trim() === ''
-                                                                ? 'text-amber-600'
-                                                                : 'text-muted-foreground'
-                                                        }`}
-                                                        title={child.accept.trim() === '' ? undefined : child.accept}
-                                                    >
+                                                    {/* 验收口径就摆在行内：这是「怎么算完」的唯一出处，
+                                                        藏进详情等于让人逐条点开才敢判。 */}
+                                                    <span className="min-w-0 truncate text-[10px] text-muted-foreground">
                                                         {child.accept.trim() === '' ? '缺验收' : child.accept}
                                                     </span>
                                                 </span>
@@ -254,24 +247,64 @@ export function UnitNeedDetail({
                             </Block>
                         )}
 
-                        <Block title="做得好不好">
+                        {/* 计划（2026-12-09）：bot 的步骤落在这里，不挤进标题、不混进验收 */}
+                        <Block title="计划（怎么做）">
+                            {need.plan.trim() === '' ? (
+                                <div className="text-[11px] text-muted-foreground">还没写计划。</div>
+                            ) : (
+                                <pre className="overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground">
+                                    {need.plan}
+                                </pre>
+                            )}
+                        </Block>
+
+                        <Block
+                            title="验收（怎么算完）"
+                            right={
+                                need.checks.length === 0
+                                    ? undefined
+                                    : `${need.checks.filter((check) => check.humanDone).length}/${need.checks.length} 已验收`
+                            }
+                        >
                             <div className="flex flex-col gap-1.5">
-                                <div
-                                    className={`text-[11px] ${
-                                        need.accept.trim() === '' ? 'text-amber-600' : 'text-foreground'
-                                    }`}
-                                >
-                                    {need.accept.trim() === '' ? '还没写「怎么算做完」' : need.accept}
-                                </div>
-                                {notes.length > 0 && (
+                                {need.checks.length === 0 ? (
+                                    <div className="text-xs text-amber-600">还没写「怎么算完」</div>
+                                ) : (
                                     <ul className="flex flex-col gap-1">
+                                        {need.checks.map((check) => (
+                                            <li key={check.id} className="flex items-start gap-1.5 text-xs">
+                                                {/* 两个勾分开：bot 说做完 ≠ 人验收了 */}
+                                                <span
+                                                    title={check.botDone ? 'bot 说做完了' : 'bot 还没说完成'}
+                                                    className={`mt-px shrink-0 rounded border px-1 ${
+                                                        check.botDone
+                                                            ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                                                            : 'border-border text-muted-foreground/60'
+                                                    }`}
+                                                >
+                                                    bot
+                                                </span>
+                                                <span
+                                                    title={check.humanDone ? '人已验收' : '人还没验收'}
+                                                    className={`mt-px shrink-0 rounded border px-1 ${
+                                                        check.humanDone
+                                                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600'
+                                                            : 'border-border text-muted-foreground/60'
+                                                    }`}
+                                                >
+                                                    人
+                                                </span>
+                                                <span className="min-w-0 text-foreground">{check.text}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {notes.length > 0 && (
+                                    <ul className="flex flex-col gap-1 border-t border-border pt-1">
                                         {notes.slice(-6).map((line) => (
                                             <Line key={line.seq} line={line} />
                                         ))}
                                     </ul>
-                                )}
-                                {need.body.trim() !== '' && (
-                                    <div className="text-[10px] text-muted-foreground">背景：{need.body}</div>
                                 )}
                             </div>
                         </Block>

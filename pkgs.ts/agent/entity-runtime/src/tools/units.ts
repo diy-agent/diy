@@ -173,6 +173,11 @@ export function unitTools(host: UnitHost): ToolSet {
                     '那些是**执行步骤**，不进账本（决策写 journal，进度与输出留在工具记录里）。',
                 '· 正例：「deleteRoom 事务化（中途失败不留半个删）」「unit 取消后下游不再引用它，且给得出原因」。',
                 '',
+                '**字段分工（写错格子就是「把需求当记事本」的根源）**：',
+                '· `title` = 要成什么：**一句话**，人能验收的产出。出现第二个句号 / 编号列表 = 该拆或该写进 plan。',
+                '· `plan`  = 怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 可长、可推翻、可重写，**不污染 title**。',
+                '· `checks`= 怎么算完：逐条验收，每条两个勾（bot 勾完成 / 人勾验收）。空 = 人一眼看得见的窟窿。',
+                '',
                 '粒度参考：一个目标下 2~7 条需求；再多就看看它们是不是其实是几个独立目标。',
                 '`key` 必填：**它就是这条 unit 的 id**，也是以后 parent 引用它的名字 —— ' +
                     '起短名（`state`、`cancel-tool`，小写英文 / 数字 / - _，≤24）。同批任意项的 key 都能引用（在它后面也行）。',
@@ -194,19 +199,35 @@ export function unitTools(host: UnitHost): ToolSet {
                                 .string()
                                 .min(1)
                                 .describe('一件能被验收的产出（不是动作：写「什么改好了」，不是「改哪个文件」）'),
+                            plan: z
+                                .string()
+                                .optional()
+                                .describe(
+                                    '怎么做：步骤 / 改哪个文件 / 跑什么命令。**步骤写这里，不写进 title**；可推翻重写。' +
+                                        '（老参数名 body 仍可用，会当作 plan）',
+                                ),
+                            checks: z
+                                .array(
+                                    z.object({
+                                        text: z.string().describe('一条能判断完/未完的验收条件'),
+                                        botDone: z.boolean().optional().describe('bot 勾的「我做完了」（缺省未勾）'),
+                                        humanDone: z.boolean().optional().describe('人勾的「我验收了」（缺省未勾，别替人签收）'),
+                                        note: z.string().optional(),
+                                    }),
+                                )
+                                .optional()
+                                .describe(
+                                    '怎么算完：逐条验收（如「点导出真的落文件，且首末轮都在」）。**尽量写**：' +
+                                        '空数组的人一眼看得见，会回来问你。（老参数 accept 仍可用，会变成第一条）',
+                                ),
                             body: z
                                 .string()
                                 .optional()
-                                .describe(
-                                    '可选：这条需求要解决什么（背景 / 范围 / 注意点）——**验收口径不写这里**，写 accept',
-                                ),
+                                .describe('@deprecated 改用 plan（步骤 / 怎么做）；两者都给时以 plan 为准'),
                             accept: z
                                 .string()
                                 .optional()
-                                .describe(
-                                    '怎么算做完：一句话能判断完/未完的判据（如「点导出真的落文件，且首末轮都在」）。' +
-                                        '**尽量写**：没写的人一眼看得见，会回来问你',
-                                ),
+                                .describe('@deprecated 改用 checks（逐条验收）；给了会变成 checks 的第一条'),
                             parent: z
                                 .string()
                                 .optional()
@@ -263,8 +284,14 @@ export function unitTools(host: UnitHost): ToolSet {
                     const saved = host.store.saveUnit({
                         taskId: host.taskId,
                         title: item.title,
-                        body: item.body ?? '',
-                        accept: item.accept ?? '',
+                        plan: item.plan ?? item.body ?? '',
+                        checks: (item.checks ?? []).map((check, index) => ({
+                            id: `c${String(index + 1)}`,
+                            text: check.text,
+                            botDone: check.botDone === true,
+                            humanDone: check.humanDone === true,
+                            note: check.note ?? '',
+                        })),
                         // 来源自动盖章：只认宿主给的「本轮触发消息」，模型填不了也没必要填
                         ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                         status: 'open',
@@ -284,8 +311,8 @@ export function unitTools(host: UnitHost): ToolSet {
                         id,
                         allowNewId: true,
                         title: saved.title,
-                        body: saved.body,
-                        accept: saved.accept,
+                        plan: saved.plan,
+                        checks: saved.checks,
                         status: saved.status,
                         parent: idOfKey.get(parentKey) ?? parentKey,
                     });
@@ -338,18 +365,31 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_update: tool({
             description:
-                '改一条 unit：title / body / parent，或推状态（doing=开始做、done=做完、open=退回去重做）。' +
+                '改一条 unit：title / plan / checks / parent，或推状态（doing=开始做、done=做完、open=退回去重做）。' +
+                '**字段分工**：title = 要成什么（一句话）；plan = 怎么做（步骤）；checks = 怎么算完（逐条）。' +
                 '**只有叶子能推状态**：目标（有子）的状态由子派生，改它会被拒。' +
                 '**换挂点只能挂到顶层**（账本只有两层）；有子的条目不能再往上挂。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
             inputSchema: z.object({
                 id: z.string(),
                 title: z.string().min(1).optional(),
-                body: z
+                plan: z
                     .string()
                     .optional()
-                    .describe('这条需求要解决什么（背景 / 范围）—— 进展不要写这里（进展用 journal）'),
-                accept: z.string().optional().describe('怎么算做完：一句话能判断完/未完的判据'),
+                    .describe('怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 进展不要写这里（进展用 journal）'),
+                checks: z
+                    .array(
+                        z.object({
+                            text: z.string(),
+                            botDone: z.boolean().optional(),
+                            humanDone: z.boolean().optional(),
+                            note: z.string().optional(),
+                        }),
+                    )
+                    .optional()
+                    .describe('怎么算完：整列替换（逐条，两个勾分开）'),
+                body: z.string().optional().describe('@deprecated 改用 plan'),
+                accept: z.string().optional().describe('@deprecated 改用 checks（给了会变成第一条）'),
                 parent: z
                     .string()
                     .nullable()
@@ -357,7 +397,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     .describe('换挂点：给**目标**（顶层条目）的 key；传 null = 提到顶层'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / doing / done（只有叶子能改）'),
             }),
-            execute: async ({ id, title, body, accept, parent, status }) => {
+            execute: async ({ id, title, plan, checks, body, accept, parent, status }) => {
                 const current = need(host, id);
                 const board = boardOf(host);
                 const row = board.rows.find((item) => item.id === id);
@@ -390,8 +430,19 @@ export function unitTools(host: UnitHost): ToolSet {
                     taskId: host.taskId,
                     id,
                     title: title ?? current.title,
-                    body: body ?? current.body,
-                    accept: accept ?? current.accept,
+                    plan: plan ?? body ?? current.plan,
+                    checks:
+                        checks === undefined
+                            ? accept === undefined
+                                ? current.checks
+                                : [{ id: 'c1', text: accept, botDone: false, humanDone: false, note: '' }]
+                            : checks.map((check, index) => ({
+                                  id: `c${String(index + 1)}`,
+                                  text: check.text,
+                                  botDone: check.botDone === true,
+                                  humanDone: check.humanDone === true,
+                                  note: check.note ?? '',
+                              })),
                     status: status ?? current.status,
                     ...(parent === undefined ? {} : { parent }),
                 });
@@ -436,8 +487,8 @@ export function unitTools(host: UnitHost): ToolSet {
                         taskId: host.taskId,
                         id: child,
                         title: record.title,
-                        body: record.body,
-                        accept: record.accept,
+                        plan: record.plan,
+                        checks: record.checks,
                         status: record.status,
                         parent: current.parent,
                     });
@@ -455,23 +506,22 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（title / body / accept / source / 状态 / 子项）。' +
-                '`accept` = 怎么算做完（空串 = 还没写，该补）；`source` = 这条需求来自哪句人话；' +
-                '`children` = 挂在它下面的需求（只有目标会有）。',
+                '看一条 unit 的全文（title / plan / checks / source / 状态）。' +
+                '`title` = 要成什么（一句话）；`plan` = 怎么做（步骤）；`checks` = 怎么算完（逐条，两个勾分开；' +
+                '空数组 = 还没写，该补）；`source` = 这条需求来自哪句人话。',
             inputSchema: z.object({ id: z.string() }),
             execute: async ({ id }) => {
                 const unit = need(host, id);
                 const row = boardOf(host).rows.find((item) => item.id === id);
                 return {
                     id: unit.id,
+                    number: unit.number,
                     title: unit.title,
-                    body: unit.body,
-                    accept: unit.accept,
+                    plan: unit.plan,
+                    checks: unit.checks,
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,
                     status: row?.status ?? unit.status,
-                    parent: row?.parent ?? null,
-                    children: row?.children ?? [],
                 };
             },
         }),
