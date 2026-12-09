@@ -203,7 +203,144 @@ bot { id, domain: {type: task|project|flowrun, id}, model }   <span class="c">//
 </section>
 
 <section>
-  <h2><span class="n">5</span>和当前这份文档的关系</h2>
+  <h2><span class="n">5</span>子 agent 是什么 —— 工具，不是 team</h2>
+  <p class="lead">
+    三个东西别混：<b>subagent</b> = 把活派给子 agent（工具）；<b>team</b> = 给已有的 subagent 树加一块共享任务板（不创建 agent）；
+    <b>room</b> = 我们独有的概念，dsh 里没有对应物。
+  </p>
+  <table>
+    <tr><th>provider</th><th>怎么跑</th><th>独立 session 文件</th></tr>
+    <tr><td><code>spawn</code></td><td>进程内，<b>空对话</b>起手（任务提示必须自包含）</td><td>✅ 有，可续聊</td></tr>
+    <tr><td><code>fork</code></td><td>进程内，<b>继承父级已完成的轮次</b>（进行中的那轮不给）</td><td>✅ 有，可续聊</td></tr>
+    <tr><td><code>acp</code> / <code>codex</code> / <code>claude-code</code> / <code>dsh-sdk</code></td><td>独立进程或外部 agent</td><td>❌ <b>一次一跑</b>，不可续</td></tr>
+  </table>
+  <div class="card">
+    <div class="muted" style="margin-bottom:6px">本机实测：<code>~/.dsh/sessions/--Users-ccc-git-diy-diy--/</code> 下 30 个目录</div>
+<pre><span class="c">// 9 个是子 agent（各自一个目录、各自一个文件）</span>
+{<span class="k">"type"</span>:<span class="s">"session"</span>, <span class="k">"version"</span>:4, <span class="k">"id"</span>:<span class="s">"06511b67-…"</span>,
+ <span class="k">"cwd"</span>:<span class="s">"/Users/ccc/git/diy/diy"</span>,
+ <span class="k">"parentSession"</span>:<span class="s">"session-fa138f80-…"</span>,   <span class="c">// ← 父子关系就这两个字段</span>
+ <span class="k">"origin"</span>:<span class="s">"subagent"</span>, <span class="k">"delegationDepth"</span>:1, <span class="k">"agentPreset"</span>:<span class="s">"cordis"</span>}
+<span class="c">// 17 个是根会话：origin 缺省、delegationDepth=0、无 parentSession</span></pre>
+  </div>
+  <div class="note">
+    <b>对我们的价值</b>：我们的「派活给另一个 bot」用了 <code>post_room</code> + <code>deliveries</code> 状态机（3029 行）。
+    照 dsh 是 <b>两个头字段</b>：<code>parentSession</code> + <code>delegationDepth</code>。
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">6</span>turn / step 要不要建表 —— 不建，除非有派生字段</h2>
+  <p class="lead">
+    dsh 的 sqlite 后端确实建了派生表，但<b>只建 4 张，而且没有 turn 表、没有 step 表</b>。
+  </p>
+  <div class="card">
+<pre><span class="c">// session-persistence-sqlite/src/derivations.ts 里写死的 4 张</span>
+llm_calls     ← assistant/message（turn, step, provider, model, 四种 token…）
+tool_calls    ← tool/call（turn, step, name）
+tool_results  ← tool/result（call_seq, is_error, error_code）
+compactions   ← compaction/prune | compaction/summary
+
+<span class="c">// 主表只有一张，一行一个事件</span>
+events(segment_id, seq, type, time, surface_op, source_seqs, ignorable, codec, data)</pre>
+  </div>
+  <p class="lead"><code>turn</code> / <code>step</code> 只是 <code>llm_calls</code> 和 <code>tool_calls</code> 上的两个 int 列，<b>不是表</b>。</p>
+  <h3>为什么不建</h3>
+  <table>
+    <tr><th>理由</th><th>说明</th></tr>
+    <tr><td>没有内容</td><td><code>step/start{step:1}</code> + <code>step/end{step:1}</code> 合起来的信息量 = 「第 1 步发生过」。建表要用 3 行（行号 + turn 外键 + step 外键）存 1 个整数</td></tr>
+    <tr><td>不能 UPDATE</td><td>dsh 的 <code>events</code> 表有 <code>events_no_update</code> 触发器，<b>禁止改行</b>。建 turn 表就要「开始插一行、结束改那一行」—— 和 append-only 直接冲突</td></tr>
+    <tr><td>收尾可推出</td><td><code>turn/end</code> 在它所有事件之后，扫一遍就知道最后那个 turn 有没有收尾，不需要 <code>closed_at</code> 列</td></tr>
+  </table>
+  <h3>判据（这条比结论更有用）</h3>
+  <table>
+    <tr><th>场景</th><th>建不建</th></tr>
+    <tr><td>只是配对（turn / step / session 的生死）</td><td>❌ 不建，seq 顺序就够</td></tr>
+    <tr><td>有额外字段或要统计、索引（计费、工具耗时）</td><td>✅ 建，作为事件流的派生表</td></tr>
+    <tr><td>是事件的「当前状态」（todo 列表、goal）</td><td>✅ 建，但用 projection，不用表</td></tr>
+  </table>
+  <div class="note">
+    我们的 <code>turn_settlements</code>（1209 行）其实就是 dsh 的 <code>llm_calls</code>，方向对。
+    缺的是把它<b>明确定义成「事件流的派生表」</b>，而不是自成一体的账本 —— 现在两边各算一份，那又是「三份对齐」。
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">7</span>UI 该看到「状态变了」，不是「turn stop」</h2>
+  <p class="lead">这块是 dsh 最值得抄的一处：<b>UI 订阅投影，不订阅事件流。</b></p>
+  <div class="card">
+<pre><span class="c">// session-projection 的机制（源码原话）</span>
+A changed state reference computes the next client view;
+the change feed is notified <span class="k">only when its raw result changes by Object.is</span>.
+
+<span class="c">// turn-outline 的注释（源码原话）</span>
+draft-only applies keep the `turns` array's identity, so the identity-gated
+change feed pushes <span class="k">at most three times per turn</span>
+(boundary, prompt, response).</pre>
+  </div>
+  <p class="lead">一个 77 步、400 多条事件的 turn，推给侧栏的只有 <b>3 次</b>：</p>
+  <table>
+    <tr><th>时刻</th><th>推什么</th></tr>
+    <tr><td><code>turn/start</code></td><td>侧栏多一行（编号 + 空预览）</td></tr>
+    <tr><td>第一条人话</td><td>那行的 prompt 文字补上</td></tr>
+    <tr><td><code>turn/end</code></td><td>response 预览补上</td></tr>
+  </table>
+  <p class="lead">中间 77 步的流式 token、工具调用与结果，<b>完全不推给侧栏</b> —— 它不需要知道。</p>
+  <div class="note">
+    <b>关键机制：值没变就不推</b>。dsh 用「引用相等」判断 —— <code>draft</code>（流式文本）在 fold 时会变，
+    但 <code>turns</code> 数组<b>引用不变</b>，于是 <code>Object.is</code> 判定为没变，change feed 保持安静。
+  </div>
+  <h3>dsh 留了两个订阅层级</h3>
+  <div class="card">
+<pre>onChanged(listener)       <span class="c">// 投影值变了（粗粒度，UI 层用）</span>
+onEventChanged(listener)  <span class="c">// 某条事件改变了至少一个投影时才触发（细粒度）</span>
+<span class="c">// 注意后者也是「改变了投影才算」，不是「每条事件都触发」</span></pre>
+  </div>
+  <h3>落到我们的规则</h3>
+  <table>
+    <tr><th>界面</th><th>该订阅什么</th><th>频率</th></tr>
+    <tr><td>侧栏 turn 列表</td><td><code>turnOutline</code> 投影</td><td>每 turn ≤3 次</td></tr>
+    <tr><td>房间状态图标</td><td><code>roomStatus</code> 投影</td><td>状态跃迁时</td></tr>
+    <tr><td>工作流进度</td><td><code>flowProgress</code> 投影</td><td>阶段变化时</td></tr>
+    <tr><td><b>正文流式</b></td><td><b>这个必须走事件流</b></td><td>逐 token</td></tr>
+    <tr><td>工具卡片</td><td><code>items</code> 投影（已完成项）</td><td>逐条完成</td></tr>
+  </table>
+  <div class="note bad">
+    我们现在的 <code>text.delta</code> / <code>reasoning.delta</code> / <code>tool.started</code> 逐条 SSE 推、让前端自己拼，
+    正是「看事件流」的旧口径。代价：漏一条（重连 / 压缩）本地状态就和服务器不一致。
+    <b>只有「正文正在打字」这一件必须走 delta 流</b> —— 那是体验本身。
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">8</span>另一个佐证：AG-UI 1.0</h2>
+  <p class="lead">
+    <code>github.com/ag-ui-protocol/ag-ui</code> 是 agent ↔ 前端的开放事件协议（1.0 已冻结，
+    33 个事件类型由 JSON Schema 生成 TS / Python / .NET SDK）。它<b>独立地撞上了同样的结论</b>：
+  </p>
+  <table>
+    <tr><th>我们 / dsh 的结论</th><th>AG-UI 怎么做的</th></tr>
+    <tr><td>turn / step 不建表，靠顺序</td><td><code>STEP_STARTED{stepName}</code> / <code>STEP_FINISHED{stepName}</code> 也是事件</td></tr>
+    <tr><td>子 agent 用字段，不用表</td><td><code>subagentRunId</code> + <code>parentSubagentRunId</code></td></tr>
+    <tr><td>没有「投递状态机」</td><td>协议里没有这个概念</td></tr>
+    <tr><td>UI 看状态不看事件流</td><td><b>状态是一等公民</b>：<code>STATE_SNAPSHOT</code> / <code>STATE_DELTA</code></td></tr>
+  </table>
+  <div class="note">
+    <b>它的 <code>STATE_DELTA</code> 比 dsh 的投影更省事</b>：delta 是 <b>RFC 6902 JSON Patch</b>，
+    服务端只要维护「房间状态」一个 JSON 对象、diff 出 patch，前端用现成库 apply ——
+    不必为每种投影写一个 TS 类型 + change feed。
+  </div>
+  <div class="note bad">
+    但它<b>不能替掉我们的 session 存储</b>：AG-UI 描述的是「一次 run 的实时流」，不持久化。
+    而且它的 <code>MESSAGES_SNAPSHOT</code> 是 <b>conversation-wide</b>（生产者拥有的全部消息），
+    不是「这个 agent 看见过什么」—— 我们踩过的坑正是混淆这两个
+    （<code>room_entries</code> vs <code>transcript</code>）。
+    详细对照见 <code>docs/plans/2026-12-09-agui-review.md</code>。
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">9</span>和当前这份文档的关系</h2>
   <p class="lead muted">
     <code>docs/demo/2026-12-09-session-room-bot.html</code> 描述的是<b>现状</b>（九张表 + 三层）。
     本页是<b>目标态</b>（一张身份表 + 一份事件流）。
