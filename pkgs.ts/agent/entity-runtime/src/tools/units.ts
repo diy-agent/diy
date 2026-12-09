@@ -199,6 +199,13 @@ export function unitTools(host: UnitHost): ToolSet {
                                 .string()
                                 .min(1)
                                 .describe('一件能被验收的产出（不是动作：写「什么改好了」，不是「改哪个文件」）'),
+                            requirement: z
+                                .string()
+                                .optional()
+                                .describe(
+                                    '用户需求全文（人写的那段话，可多行）：卡片正面两行、展开看全。' +
+                                        '不填就用 title；填了 title 仍作短名（列表/指代用）',
+                                ),
                             plan: z
                                 .string()
                                 .optional()
@@ -284,6 +291,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     const saved = host.store.saveUnit({
                         taskId: host.taskId,
                         title: item.title,
+                        requirement: item.requirement ?? item.title,
                         plan: item.plan ?? item.body ?? '',
                         checks: (item.checks ?? []).map((check, index) => ({
                             id: `c${String(index + 1)}`,
@@ -311,6 +319,7 @@ export function unitTools(host: UnitHost): ToolSet {
                         id,
                         allowNewId: true,
                         title: saved.title,
+                        requirement: saved.requirement,
                         plan: saved.plan,
                         checks: saved.checks,
                         status: saved.status,
@@ -373,6 +382,10 @@ export function unitTools(host: UnitHost): ToolSet {
             inputSchema: z.object({
                 id: z.string(),
                 title: z.string().min(1).optional(),
+                requirement: z
+                    .string()
+                    .optional()
+                    .describe('用户需求全文（可多行）—— 用户改口时整段替换，卡片正面显示两行'),
                 plan: z
                     .string()
                     .optional()
@@ -397,7 +410,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     .describe('换挂点：给**目标**（顶层条目）的 key；传 null = 提到顶层'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / doing / done（只有叶子能改）'),
             }),
-            execute: async ({ id, title, plan, checks, body, accept, parent, status }) => {
+            execute: async ({ id, title, requirement, plan, checks, body, accept, parent, status }) => {
                 const current = need(host, id);
                 const board = boardOf(host);
                 const row = board.rows.find((item) => item.id === id);
@@ -430,6 +443,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     taskId: host.taskId,
                     id,
                     title: title ?? current.title,
+                    requirement: requirement ?? (title === undefined ? current.requirement : title),
                     plan: plan ?? body ?? current.plan,
                     checks:
                         checks === undefined
@@ -487,6 +501,7 @@ export function unitTools(host: UnitHost): ToolSet {
                         taskId: host.taskId,
                         id: child,
                         title: record.title,
+                        requirement: record.requirement,
                         plan: record.plan,
                         checks: record.checks,
                         status: record.status,
@@ -517,6 +532,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     id: unit.id,
                     number: unit.number,
                     title: unit.title,
+                    requirement: unit.requirement,
                     plan: unit.plan,
                     checks: unit.checks,
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）

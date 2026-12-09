@@ -376,6 +376,13 @@ export interface UnitRecord {
      */
     plan: string;
     /**
+     * **用户需求**全文（2026-12-09）：人写的那段话，卡片正面两行、展开看全。
+     *
+     * 与 `title` 分工：`title` 是短名（列表 / 指代 / 工具输出），requirement 是需求本身。
+     * 合成一个字段的后果实测过 —— 短名要能扫，需求要能读，两者挤在一列就只能互相将就。
+     */
+    requirement: string;
+    /**
      * 「怎么算完」的**逐条**形态（2026-12-09）：每条两个勾（bot 勾完成 / 人勾验收）。
      * 空数组 = 还没写验收口径（界面标「缺验收」）。旧 `accept` 字符串在迁移时变成第一条。
      */
@@ -406,9 +413,11 @@ export interface UnitRecord {
 /** 写 unit：`id` / `seq` / 时间戳缺省由 store 补（新 unit 的 id 走 counters，永不回收） */
 export type UnitInput = Omit<
     UnitRecord,
-    'id' | 'number' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source' | 'plan' | 'checks' | 'body'
+    'id' | 'number' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source' | 'plan' | 'checks' | 'body' | 'requirement'
 > & {
     id?: string;
+    /** 用户需求全文；缺省 = 用 `title`（一句话也算一条需求） */
+    requirement?: string;
     /** @deprecated 改用 plan；老调用方传它时自动兼作 plan */
     body?: string;
     /**
@@ -1430,6 +1439,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             accept     TEXT NOT NULL DEFAULT '',
             -- 计划（怎么做）：与 title（要成什么）分工，2026-12-09 新增
             plan       TEXT NOT NULL DEFAULT '',
+            -- 用户需求全文（2026-12-09）：卡片正面两行、展开看全；title 只是短名
+            requirement TEXT NOT NULL DEFAULT '',
             -- 验收（逐条 + 两个勾）：JSON 数组，形状 = FlowAcceptanceItem
             checks     TEXT NOT NULL DEFAULT '[]',
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
@@ -1753,6 +1764,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     ? ''
                     : String(row['body'])
                 : String(row['plan']),
+        // requirement 是最新一版才有：老库 / 老行回落到 title（一句话也是需求）
+        requirement:
+            row['requirement'] === null || row['requirement'] === undefined || String(row['requirement']) === ''
+                ? String(row['title'] ?? '')
+                : String(row['requirement']),
         checks: parseUnitChecks(row['checks']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
@@ -1844,6 +1860,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 缺省沿用（改标题不该把已写好的验收口径抹掉）
             accept: unit.accept ?? previous?.accept ?? '',
             plan: unit.plan ?? previous?.plan ?? unit.body ?? '',
+            // 需求全文：只给 title 的老调用方（工具 / 测试）就让它当作需求本身
+            requirement: unit.requirement ?? previous?.requirement ?? unit.title,
             checks: unit.checks ?? previous?.checks ?? [],
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
@@ -1857,10 +1875,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         record.id = record.id === '' ? `u${record.number}` : record.id;
         if (record.parent === record.id) throw new Error(`unit 不能是自己的父：${record.id}`);
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, checks, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, requirement, checks, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, checks=?, source_message_id=?, status=?, parent_id=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, requirement=?, checks=?, source_message_id=?, status=?, parent_id=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -1869,6 +1887,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             record.body,
             record.accept,
             record.plan,
+            record.requirement,
             JSON.stringify(record.checks),
             record.source,
             record.status,
@@ -1880,6 +1899,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             record.body,
             record.accept,
             record.plan,
+            record.requirement,
             JSON.stringify(record.checks),
             record.source,
             record.status,

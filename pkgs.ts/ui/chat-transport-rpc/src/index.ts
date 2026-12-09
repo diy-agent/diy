@@ -135,6 +135,8 @@ export interface UnitItem {
     body: string;
     /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
     accept: string;
+    /** 用户需求全文（2026-12-09）：卡片正面两行、展开看全；`title` 只是短名 */
+    requirement: string;
     /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09，与 title 分工） */
     plan: string;
     /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */

@@ -53,6 +53,8 @@ export interface UnitBoardRow {
     body: string;
     /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
     accept: string;
+    /** 用户需求全文（2026-12-09）：卡片正面两行、展开看全；`title` 只是短名 */
+    requirement: string;
     /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（可推翻重写）—— 与 title（要成什么）分工 */
     plan: string;
     /** 「怎么算完」的逐条形态：每条两个勾（bot 勾完成 / 人勾验收）；空数组 = 还没写 */
@@ -105,7 +107,16 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq' | 'nu
     Partial<
         Pick<
             UnitRecord,
-            'body' | 'accept' | 'plan' | 'checks' | 'source' | 'parent' | 'taskId' | 'createdAt' | 'updatedAt'
+            | 'body'
+            | 'accept'
+            | 'plan'
+            | 'requirement'
+            | 'checks'
+            | 'source'
+            | 'parent'
+            | 'taskId'
+            | 'createdAt'
+            | 'updatedAt'
         >
     >;
 
@@ -205,6 +216,8 @@ export function unitBoard(allUnits: readonly UnitFacts[]): UnitBoard {
             id,
             number: unit.number,
             title: unit.title,
+            // 需求全文：老数据 / 测试只给 title 时回落到它（一句话也是需求）
+            requirement: unit.requirement ?? unit.title,
             // plan 为真源；老数据 / 测试只给 body 时回落到它（不丢话）
             body: unit.plan ?? unit.body ?? '',
             accept: unit.accept ?? '',

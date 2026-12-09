@@ -38,6 +38,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         id,
         number: 0,
         title: `需求 ${id}`,
+        requirement: `需求 ${id}`,
         body: '',
         accept: '有验收',
         plan: '',
@@ -127,7 +128,9 @@ describe('行首带号（2026-12-01）', () => {
             unit('need-1', { number: 2, title: '点一下真落文件', parent: 'goal-1', depth: 1 }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toContain('#1 导出能用');
-        expect(html).toContain('#2 点一下真落文件');
+        // 2026-12-09 起号单独在状态栏里（正文是两行需求），不再拼成「#1 标题」一行
+        expect(html).toContain('#1');
+        expect(html).toContain('#2');
+        expect(html).toContain('需求 need-1');
     });
 });

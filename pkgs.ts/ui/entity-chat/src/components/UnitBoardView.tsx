@@ -28,83 +28,110 @@ import { useUnitText } from '../useUnitText';
 const TOKENS_PER_CHAR = 0.78;
 
 /**
- * 一张工作卡：**正面只有 状态 + 号 + title**（2026-12-09 用户裁）。
+ * 一张工作卡（2026-12-09 第二轮）：**状态栏 + 需求两行**，点一下**原地展开**。
  *
- * `plan` / `checks` 不进正面：那一栏是「扫一眼知道有哪些事、哪些在做」，
- * 详情（点开右侧 view）才回答「怎么做、怎么算完」。
+ * 用户原话：「把卡片再大一些，显示状态栏，和内容 2 行，展开可以展开看到全貌，
+ * 不需要单独打开对话框旁的一个 view」—— 所以这里不再调 `onOpenUnit`：
+ * 详情就长在卡片下面（`UnitNeedDetail` 同一份组件，不再派生第二版）。
+ *
  * 卡片边框而不是纯行：平铺之后行与行之间没有缩进参照，靠边框分段比靠留白清楚。
  */
 function WorkCard({
+    roomId,
     unit,
-    selected,
-    onSelect,
+    expanded,
+    onToggle,
 }: {
+    roomId: string;
     unit: UnitItem;
-    selected: boolean;
-    onSelect: (unit: UnitItem) => void;
+    expanded: boolean;
+    onToggle: () => void;
 }): React.JSX.Element {
+    const accepted = unit.checks.filter((check) => check.humanDone).length;
+    const requirement = unit.requirement === '' ? unit.title : unit.requirement;
     return (
         <div
             className={`rounded-lg border bg-card shadow-sm transition-colors ${
-                selected ? 'border-sky-500/50 bg-sky-500/5' : 'border-border hover:bg-muted/40'
+                expanded ? 'border-sky-500/40' : 'border-border hover:bg-muted/40'
             }`}
         >
-            <ListRow
-                leading={<span className={`size-2 rounded-full ${unitStatusMeta(unit.status).dot}`} />}
-                // 行首带号（`#3`）：这是人话里的指代，与任务 `#52` 同一套写法（任务内唯一）
-                title={unit.number > 0 ? `#${unit.number} ${unit.title}` : unit.title}
-                titleText={unit.title}
-                active={selected}
-                onSelect={() => onSelect(unit)}
-            />
+            <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={expanded}
+                className="flex w-full flex-col gap-1 px-3 py-2 text-left"
+            >
+                {/* 状态栏：状态点 + 状态词 + 号（+ 验收进度） */}
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className={`size-2 shrink-0 rounded-full ${unitStatusMeta(unit.status).dot}`} />
+                    <span>{unitStatusMeta(unit.status).label}</span>
+                    {unit.number > 0 && <span className="tabular-nums">#{unit.number}</span>}
+                    {unit.checks.length > 0 && (
+                        <span className="ml-auto tabular-nums">
+                            {accepted}/{unit.checks.length}
+                        </span>
+                    )}
+                </span>
+                {/* 内容：两行（用户需求全文，展开看剩下的） */}
+                <span
+                    className={`line-clamp-2 text-sm leading-snug ${
+                        unit.status === 'done' ? 'text-muted-foreground' : 'text-foreground'
+                    }`}
+                >
+                    {requirement}
+                </span>
+            </button>
+            {expanded && (
+                <div className="border-t border-border">
+                    <UnitNeedDetail roomId={roomId} unitId={unit.id} />
+                </div>
+            )}
         </div>
     );
 }
 
-/** 清单（左栏的主体）：**平铺**的工作卡列表 —— 没有层级、没有折叠树，只有历史折叠。 */
+/** 清单（左栏的主体）：**平铺**的工作卡列表 —— 没有层级，历史折叠，点一张原地展开。 */
 function WorkList({
+    roomId,
     units,
-    selected,
-    onSelect,
+    expanded,
+    onToggle,
 }: {
+    roomId: string;
     units: readonly UnitItem[];
-    selected: string | null;
-    onSelect: (unit: UnitItem) => void;
+    expanded: ReadonlySet<string>;
+    onToggle: (id: string) => void;
 }): React.JSX.Element {
     const current = units.filter((unit) => unit.status !== 'done');
     const history = units.filter((unit) => unit.status === 'done');
     const [historyOpen, setHistoryOpen] = React.useState(false);
 
+    const cards = (rows: readonly UnitItem[]): React.JSX.Element[] =>
+        rows.map((unit) => (
+            <WorkCard
+                key={unit.id}
+                roomId={roomId}
+                unit={unit}
+                expanded={expanded.has(unit.id)}
+                onToggle={() => onToggle(unit.id)}
+            />
+        ));
+
     return (
         <>
-            <div className="flex flex-col gap-1">
-                {current.map((unit) => (
-                    <WorkCard key={unit.id} unit={unit} selected={unit.id === selected} onSelect={onSelect} />
-                ))}
-            </div>
+            <div className="flex flex-col gap-1.5">{cards(current)}</div>
             {history.length > 0 && (
                 <>
                     <button
                         type="button"
                         onClick={() => setHistoryOpen((prev) => !prev)}
                         aria-expanded={historyOpen}
-                        className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-[10px] text-muted-foreground hover:bg-muted"
+                        className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
                     >
                         <span className={`transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
                         历史 {history.length}
                     </button>
-                    {historyOpen && (
-                        <div className="flex flex-col gap-1">
-                            {history.map((unit) => (
-                                <WorkCard
-                                    key={unit.id}
-                                    unit={unit}
-                                    selected={unit.id === selected}
-                                    onSelect={onSelect}
-                                />
-                            ))}
-                        </div>
-                    )}
+                    {historyOpen && <div className="flex flex-col gap-1.5">{cards(history)}</div>}
                 </>
             )}
         </>
@@ -123,7 +150,15 @@ export function UnitBoardView({
     onOpenUnit?: (unitId: string, title: string) => void;
 }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
-    const [selected, setSelected] = React.useState<string | null>(null);
+    // 展开的是**哪几张卡**（可以同时展开多张：比较两条需求是常见动作，强制单开只会让人来回点）
+    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
+    const toggleExpanded = (id: string): void =>
+        setExpanded((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
     // 任务级产物（`unit_id = ''`）：整个任务共用的东西，**只在这一处列一次**。
     // 以前它们会出现在每一条需求的详情里（2026-11-29 用户报「每个 goal 里都有一样的产物」）。
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
@@ -230,27 +265,10 @@ export function UnitBoardView({
                         点开能看到它的计划、验收与决策。
                     </p>
                 </div>
-            ) : onOpenUnit === undefined ? (
-                // 没有宿主（单视图场景）：左边列表 + 右栏详情，两栏原地并排
-                <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-2">
-                    <div className="flex min-h-0 flex-col gap-1 overflow-auto p-1.5">
-                        <WorkList units={units} selected={selected} onSelect={(unit) => setSelected(unit.id)} />
-                    </div>
-                    <div className="min-h-0 overflow-auto border-t border-border md:border-t-0 md:border-l">
-                        {selected === null ? (
-                            <div className="p-2.5 text-xs text-muted-foreground">点左边任一张卡看详情。</div>
-                        ) : (
-                            <UnitNeedDetail roomId={room.id} unitId={selected} />
-                        )}
-                    </div>
-                </div>
             ) : (
+                // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
                 <div className="min-h-0 flex-1 overflow-auto p-1.5">
-                    <WorkList
-                        units={units}
-                        selected={null}
-                        onSelect={(unit) => onOpenUnit(unit.id, unit.title)}
-                    />
+                    <WorkList roomId={room.id} units={units} expanded={expanded} onToggle={toggleExpanded} />
                 </div>
             )}
 

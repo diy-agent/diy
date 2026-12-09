@@ -151,110 +151,38 @@ export function UnitNeedDetail({
             ) : (
                 (({ need, decisions, notes }: UnitDetailView) => (
                     <>
-                        <Block title="做什么（人的原话）">
+                        {/* 用户那一段（2026-12-09 用户裁）：需求全文 + 原话引用 + 决策，放在**一起** ——
+                            它们回答的是同一个问题「我要的是什么、当时怎么定的」，拆成三块只是让人来回滚。 */}
+                        <Block
+                            title="用户需求"
+                            right={
+                                need.sourceQuote === undefined ? undefined : `来自 ${need.sourceQuote.author || '有人'}`
+                            }
+                        >
+                            <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+                                {need.requirement === '' ? need.title : need.requirement}
+                            </div>
                             {need.sourceQuote === undefined ? (
-                                <div className="text-[11px] text-muted-foreground">
+                                <div className="mt-2 text-xs text-muted-foreground">
                                     不知道是哪句话提的（老数据 / 消息已被剪 / 非人类触发）
                                 </div>
                             ) : (
-                                <>
-                                    <div className="text-[10px] text-sky-500">{need.sourceQuote.author || '有人'}</div>
-                                    <div className="text-[11px] text-foreground">{need.sourceQuote.text}</div>
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToMessage(need.source)}
-                                        className="mt-1 text-[10px] text-sky-500 hover:underline"
-                                    >
-                                        跳到那条消息 →
-                                    </button>
-                                </>
+                                <button
+                                    type="button"
+                                    onClick={() => jumpToMessage(need.source)}
+                                    className="mt-2 block w-full rounded border-l-2 border-sky-500/40 pl-2 text-left text-xs text-muted-foreground hover:text-foreground"
+                                >
+                                    <span className="mr-1 text-sky-500">↩</span>
+                                    {need.sourceQuote.text}
+                                    <span className="ml-1 text-sky-500">跳到那条消息 →</span>
+                                </button>
                             )}
-                        </Block>
-
-                        <Block title="决策" right="谁定的 · 为什么">
-                            {decisions.length === 0 ? (
-                                <div className="text-[11px] text-muted-foreground">
-                                    还没有决策 —— 这条还停在「要做什么」。
-                                </div>
-                            ) : (
-                                <ul className="flex flex-col gap-1.5">
+                            {decisions.length > 0 && (
+                                <ul className="mt-2 flex flex-col gap-1 border-t border-border pt-1.5">
                                     {decisions.map((line) => (
                                         <Line key={line.seq} line={line} />
                                     ))}
                                 </ul>
-                            )}
-                        </Block>
-
-                        {/* 产物（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图 —— 由宿主从消息里自动认，
-                            这里只列，不给手动搬（人若要改，在聊天里说，或让 agent 用 `work_artifact`）。 */}
-                        {artifacts.length > 0 && (
-                            <Block title="产物" right={`${artifacts.length} 项 · 点开看`}>
-                                <ul className="flex flex-col">
-                                    {artifacts.map((artifact) => (
-                                        <li key={artifact.id}>
-                                            <ArtifactRow artifact={artifact} />
-                                        </li>
-                                    ))}
-                                </ul>
-                            </Block>
-                        )}
-
-                        {/* 任务级产物只在**一处**出现（「目标」页顶部），这里给个指路就行 ——
-                            2026-11-29 用户报「每个 goal 里都有一样的产物」，就是把它抄进了每一条。 */}
-                        {roomLevelCount > 0 && (
-                            <div className="text-[10px] text-muted-foreground">
-                                另有 {roomLevelCount} 条任务级产物（整个任务共用）—— 在「目标」页顶部「产物」里看
-                            </div>
-                        )}
-
-                        {detail.children.length > 0 && (
-                            <Block title="需求" right={`${detail.children.length} 条 · 点开看`}>
-                                <ul className="flex flex-col">
-                                    {detail.children.map((child) => (
-                                        <li key={child.id}>
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    onOpenUnit === undefined
-                                                        ? undefined
-                                                        : onOpenUnit(child.id, child.title)
-                                                }
-                                                className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-muted"
-                                            >
-                                                <span
-                                                    className={`size-1.5 shrink-0 rounded-full ${unitStatusMeta(child.status).dot}`}
-                                                />
-                                                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                                    <span
-                                                        className={`min-w-0 truncate text-[11px] ${
-                                                            child.status === 'done'
-                                                                ? 'text-muted-foreground'
-                                                                : 'text-foreground'
-                                                        }`}
-                                                    >
-                                                        {child.title}
-                                                    </span>
-                                                    {/* 验收口径就摆在行内：这是「怎么算完」的唯一出处，
-                                                        藏进详情等于让人逐条点开才敢判。 */}
-                                                    <span className="min-w-0 truncate text-[10px] text-muted-foreground">
-                                                        {child.accept.trim() === '' ? '缺验收' : child.accept}
-                                                    </span>
-                                                </span>
-                                            </button>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </Block>
-                        )}
-
-                        {/* 计划（2026-12-09）：bot 的步骤落在这里，不挤进标题、不混进验收 */}
-                        <Block title="计划（怎么做）">
-                            {need.plan.trim() === '' ? (
-                                <div className="text-[11px] text-muted-foreground">还没写计划。</div>
-                            ) : (
-                                <pre className="overflow-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-foreground">
-                                    {need.plan}
-                                </pre>
                             )}
                         </Block>
 
@@ -308,6 +236,65 @@ export function UnitNeedDetail({
                                 )}
                             </div>
                         </Block>
+
+                        {/* bot 那一段：只有计划。一段文本，不分步骤结构 —— 它随时可被整段推翻。 */}
+                        <Block title="计划（bot）">
+                            {need.plan.trim() === '' ? (
+                                <div className="text-xs text-muted-foreground">bot 还没写计划。</div>
+                            ) : (
+                                <pre className="overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+                                    {need.plan}
+                                </pre>
+                            )}
+                        </Block>
+
+                        {artifacts.length > 0 && (
+                            <Block title="产物" right={`${artifacts.length} 项 · 点开看`}>
+                                <ul className="flex flex-col">
+                                    {artifacts.map((artifact) => (
+                                        <li key={artifact.id}>
+                                            <ArtifactRow artifact={artifact} />
+                                        </li>
+                                    ))}
+                                </ul>
+                            </Block>
+                        )}
+
+                        {roomLevelCount > 0 && (
+                            <div className="text-xs text-muted-foreground">
+                                另有 {roomLevelCount} 条任务级产物（整个任务共用）—— 在「目标」页顶部「产物」里看
+                            </div>
+                        )}
+
+                        {detail.children.length > 0 && (
+                            <Block title="子项" right={`${detail.children.length} 条`}>
+                                <ul className="flex flex-col">
+                                    {detail.children.map((child) => (
+                                        <li key={child.id}>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    onOpenUnit === undefined
+                                                        ? undefined
+                                                        : onOpenUnit(child.id, child.title)
+                                                }
+                                                className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-muted"
+                                            >
+                                                <span
+                                                    className={`size-1.5 shrink-0 rounded-full ${unitStatusMeta(child.status).dot}`}
+                                                />
+                                                <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                                                    {child.title}
+                                                </span>
+                                                <span className="shrink-0 text-xs text-muted-foreground">
+                                                    {child.accept.trim() === '' ? '缺验收' : child.accept}
+                                                </span>
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </Block>
+                        )}
                     </>
                 ))(detail)
             )}
