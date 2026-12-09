@@ -1,12 +1,16 @@
-// UnitNeedDetail —— 一条需求（或一个目标）的**全貌**：做什么 / 决策 / 需求清单 / 做得好不好 / 源码。
+// UnitNeedDetail —— 一张卡片**展开之后**的那几块：来源与决策 / 验收 / 计划 / 产物 / 子项。
 //
-// 用户 2026-11-27：「把需求的右边列做成单独的一个 view，放到对话平行的 view tab 里」——
-// 所以它既要能当「目标」页的右栏，也要能独立成一个 tab。两种用法共用这一个组件：
-// 派生两份就会出现「tab 里少了某一块」这种说不清的分叉。
+// 用户 2026-12-09：「一个需求卡太复杂了，字段还没合并，要简化掉」+「那一句就显示 3 次」——
+// 于是这里**不再有头**（标题 / 状态 / 号都在卡片正面上），也**不再重复需求全文**
+// （展开时卡面那两行的截断已放开，全文就在正上方）。这里只放「卡面上没有的那些字段」。
+// 六块压成三块 + 两个折叠行：「产物」「子项」各占一行，点开才铺列表。
+//
+// 2026-11-27 那版曾把它当「目标页右栏 / 独立 tab」共用的全貌 —— 那条用法已随拍平取消，
+// 现在它只有「卡片展开区」这一个落点（`pnpm -r` 里没有别的调用点）。
 //
 // 「源码」开关给的是**库里的原始存储**（`units.raw`：`task_units` 那几行 + 挂它的 journal 事件），
 // 不是视图投影 —— 投影会补缺省值、换字段名，拿它当「原文」等于让人以为库里就长这样。
-import { Code2, ListTree } from 'lucide-react';
+import { ChevronRight, Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
 import type { JournalLineView, UnitArtifact, UnitDetailView, UnitRawView } from '@diy-agent/chat-transport-rpc';
@@ -57,6 +61,41 @@ function Block({
     );
 }
 
+/**
+ * 折叠行：**一行**说清「这里有一批东西」+ 数量，点开才铺（产物 / 子项）。
+ * 2026-12-09 用户裁：它们不该各占一个带框的块 —— 那是把详情做成了一张表。
+ */
+function FoldRow({
+    label,
+    meta,
+    children,
+}: {
+    label: string;
+    meta: string;
+    children: React.ReactNode;
+}): React.JSX.Element {
+    const [open, setOpen] = React.useState(false);
+    return (
+        <div className="rounded border border-border">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((prev) => !prev)}
+                className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-[11px] hover:bg-muted/40"
+            >
+                <ChevronRight
+                    className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`}
+                />
+                <span className="text-foreground">{label}</span>
+                <span className="ml-auto tabular-nums text-muted-foreground">{meta}</span>
+            </button>
+            {/* 收起时只隐藏、不卸 —— 两个理由：切来切去不丢滚动位置；
+                静态渲染的测试（renderToStaticMarkup）也能断言里面到底有没有东西。 */}
+            <div className={`border-t border-border px-1 py-1 ${open ? '' : 'hidden'}`}>{children}</div>
+        </div>
+    );
+}
+
 /** 源码：库里存的东西原样（JSON）—— 一行一字段，长文本不换行好复制 */
 function RawPanel({ raw, error }: { raw: UnitRawView | null; error: string | null }): React.JSX.Element {
     if (error !== null) return <div className="text-[11px] text-red-500">{error}</div>;
@@ -89,11 +128,20 @@ export function UnitNeedDetail({
     unitId,
     initialSource = false,
     onOpenUnit,
+    head = false,
 }: {
     roomId: string;
     unitId: string;
     /** 打开时直接看源码（tab 形态默认看内容；这一条留给「我想核对库里的值」的场景） */
     initialSource?: boolean;
+    /**
+     * 要不要自报「这是哪一条」（状态 / #号 / 标题 / 需求全文）。
+     *
+     * 两种落点不一样：**卡片展开**时不要（卡面就在上方，再画一遍就是显示两次）；
+     * **独立 tab** 时要（那里没有卡面，不知是哪一条的详情）。
+     * 2026-12-09 用户报「同一句话显示 3 次」，多的那两处就是错把 tab 的头用到了卡面上。
+     */
+    head?: boolean;
     /**
      * 点一条「需求」时换一个 tab 看它 —— 拍平之后，需求只能从目标里点进去，
      * 没有这一条就只能是死文本（用户 2026-11-27：外面是目标，里面是小目标）。
@@ -108,30 +156,17 @@ export function UnitNeedDetail({
     const artifacts = allArtifacts.filter((artifact) => artifact.unitId === unitId);
     const roomLevelCount = allArtifacts.filter((artifact) => artifact.unitId === '').length;
 
-    const need = detail?.need ?? null;
-
     return (
         <div className="flex min-h-0 flex-col gap-2 overflow-auto p-2.5">
-            <div className="flex items-start gap-2">
-                <div className="min-w-0">
-                    <div className="text-[10px] text-muted-foreground">
-                        {/* 顶层条目是「目标」，挂在它下面的才是「需求」—— 账本只有这两层 */}
-                        {need === null || need.parent === null ? '目标' : '需求'} ·{' '}
-                        {/* 词表只有一份（unitStatus.ts）：这里不再自己写「在做 / 已完成」 */}
-                        {need === null ? '读取中…' : unitStatusMeta(need.status).label}
-                    </div>
-                    <div className="text-[13px] leading-snug font-medium text-foreground">
-                        {/* 号在标题前：`#3 删得比改得快` —— 与任务 `#52` 同一套写法 */}
-                        {need !== null && need.number > 0 ? `#${need.number} ` : ''}
-                        {need?.title ?? unitId}
-                    </div>
-                </div>
+            {/* 头只剩一个「源码」开关：标题 / 状态 / 号都在卡片正面上 —— 这里再打一遍
+                就是用户 2026-12-09 报的「同一句话显示三次」的其中一处。 */}
+            <div className="flex justify-end">
                 <button
                     type="button"
                     onClick={() => setSource((prev) => !prev)}
                     title={source ? '回到内容（做了什么 / 决策 / 步骤）' : '看源码（库里存的原样 JSON）'}
                     aria-pressed={source}
-                    className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                    className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
                         source
                             ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                             : 'border-border text-muted-foreground hover:bg-muted'
@@ -151,40 +186,51 @@ export function UnitNeedDetail({
             ) : (
                 (({ need, decisions, notes }: UnitDetailView) => (
                     <>
-                        {/* 用户那一段（2026-12-09 用户裁）：需求全文 + 原话引用 + 决策，放在**一起** ——
-                            它们回答的是同一个问题「我要的是什么、当时怎么定的」，拆成三块只是让人来回滚。 */}
-                        <Block
-                            title="用户需求"
-                            right={
-                                need.sourceQuote === undefined ? undefined : `来自 ${need.sourceQuote.author || '有人'}`
-                            }
-                        >
-                            <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                                {need.requirement === '' ? need.title : need.requirement}
-                            </div>
-                            {need.sourceQuote === undefined ? (
-                                <div className="mt-2 text-xs text-muted-foreground">
-                                    不知道是哪句话提的（老数据 / 消息已被剪 / 非人类触发）
+                        {/* 独立 tab 才自报：状态 / 号 / 标题一行，需求全文一行（与标题相同就不再来一遍） */}
+                        {head && (
+                            <div className="flex flex-col gap-1">
+                                <div className="text-[10px] text-muted-foreground">
+                                    {need.parent === null ? '目标' : '需求'} · {unitStatusMeta(need.status).label}
                                 </div>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => jumpToMessage(need.source)}
-                                    className="mt-2 block w-full rounded border-l-2 border-sky-500/40 pl-2 text-left text-xs text-muted-foreground hover:text-foreground"
-                                >
-                                    <span className="mr-1 text-sky-500">↩</span>
-                                    {need.sourceQuote.text}
-                                    <span className="ml-1 text-sky-500">跳到那条消息 →</span>
-                                </button>
-                            )}
-                            {decisions.length > 0 && (
-                                <ul className="mt-2 flex flex-col gap-1 border-t border-border pt-1.5">
-                                    {decisions.map((line) => (
-                                        <Line key={line.seq} line={line} />
-                                    ))}
-                                </ul>
-                            )}
-                        </Block>
+                                <div className="text-[13px] leading-snug font-medium text-foreground">
+                                    {need.number > 0 ? `#${need.number} ` : ''}
+                                    {need.title}
+                                </div>
+                                {need.requirement !== '' && need.requirement !== need.title && (
+                                    <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+                                        {need.requirement}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* 卡片展开时需求全文**不在这里重复**：卡面那两行已放开截断，全文就在上面。
+                            这里只放卡面上没有的：「当时是谁哪句话提的」「当时定了什么」。 */}
+                        {(need.sourceQuote !== undefined || decisions.length > 0) && (
+                            <div className="flex flex-col gap-1">
+                                {need.sourceQuote !== undefined && (
+                                    <button
+                                        type="button"
+                                        onClick={() => jumpToMessage(need.source)}
+                                        className="block w-full rounded border-l-2 border-sky-500/40 pl-2 text-left text-xs text-muted-foreground hover:text-foreground"
+                                    >
+                                        <span className="mr-1 text-sky-500">↩</span>
+                                        {need.sourceQuote.author || '有人'}：{need.sourceQuote.text}
+                                        <span className="ml-1 text-sky-500">跳到那条消息 →</span>
+                                    </button>
+                                )}
+                                {decisions.length > 0 && (
+                                    <>
+                                        <div className="text-[10px] text-muted-foreground">决策</div>
+                                        <ul className="flex flex-col gap-1">
+                                            {decisions.map((line) => (
+                                                <Line key={line.seq} line={line} />
+                                            ))}
+                                        </ul>
+                                    </>
+                                )}
+                            </div>
+                        )}
 
                         <Block
                             title="验收（怎么算完）"
@@ -249,7 +295,7 @@ export function UnitNeedDetail({
                         </Block>
 
                         {artifacts.length > 0 && (
-                            <Block title="产物" right={`${artifacts.length} 项 · 点开看`}>
+                            <FoldRow label="产物" meta={`${artifacts.length} 项`}>
                                 <ul className="flex flex-col">
                                     {artifacts.map((artifact) => (
                                         <li key={artifact.id}>
@@ -257,7 +303,7 @@ export function UnitNeedDetail({
                                         </li>
                                     ))}
                                 </ul>
-                            </Block>
+                            </FoldRow>
                         )}
 
                         {roomLevelCount > 0 && (
@@ -267,7 +313,7 @@ export function UnitNeedDetail({
                         )}
 
                         {detail.children.length > 0 && (
-                            <Block title="子项" right={`${detail.children.length} 条`}>
+                            <FoldRow label="子项" meta={`${detail.children.length} 条`}>
                                 <ul className="flex flex-col">
                                     {detail.children.map((child) => (
                                         <li key={child.id}>
@@ -293,7 +339,7 @@ export function UnitNeedDetail({
                                         </li>
                                     ))}
                                 </ul>
-                            </Block>
+                            </FoldRow>
                         )}
                     </>
                 ))(detail)

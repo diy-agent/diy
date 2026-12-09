@@ -515,10 +515,12 @@ function UnitDetailTab({ roomId, unitId }: { roomId: string; unitId: string }) {
     const api = useWb();
     return (
         <div className="wb-fill">
-            {/* 小目标点开 = 同一条路径（`replaceKind`：详情是「看的那一条在变」，不并排比较） */}
+            {/* 小目标点开 = 同一条路径（`replaceKind`：详情是「看的那一条在变」，不并排比较）。
+                `head`：独立 tab 里没有卡面，得自己说清「这是哪一条」（卡片展开时不传）。 */}
             <UnitNeedDetail
                 roomId={roomId}
                 unitId={unitId}
+                head
                 onOpenUnit={(next, title) =>
                     api.openView({
                         kind: 'unit-detail',

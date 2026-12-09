@@ -31,8 +31,9 @@ const TOKENS_PER_CHAR = 0.78;
  * 一张工作卡（2026-12-09 第二轮）：**状态栏 + 需求两行**，点一下**原地展开**。
  *
  * 用户原话：「把卡片再大一些，显示状态栏，和内容 2 行，展开可以展开看到全貌，
- * 不需要单独打开对话框旁的一个 view」—— 所以这里不再调 `onOpenUnit`：
+ * 不需要单独打开对话框旁的一个 view」—— 所以点卡面不调 `onOpenUnit`：
  * 详情就长在卡片下面（`UnitNeedDetail` 同一份组件，不再派生第二版）。
+ * `onOpenUnit` 只留给卡片里那张折叠「子项」列表（点一条去看那一条）。
  *
  * 卡片边框而不是纯行：平铺之后行与行之间没有缩进参照，靠边框分段比靠留白清楚。
  */
@@ -41,11 +42,14 @@ function WorkCard({
     unit,
     expanded,
     onToggle,
+    onOpenUnit,
 }: {
     roomId: string;
     unit: UnitItem;
     expanded: boolean;
     onToggle: () => void;
+    /** 点展开区里的「子项」一行时去看那一条（不传 = 那些行点了没反应） */
+    onOpenUnit?: (unitId: string, title: string) => void;
 }): React.JSX.Element {
     const accepted = unit.checks.filter((check) => check.humanDone).length;
     const requirement = unit.requirement === '' ? unit.title : unit.requirement;
@@ -72,9 +76,9 @@ function WorkCard({
                         </span>
                     )}
                 </span>
-                {/* 内容：两行（用户需求全文，展开看剩下的） */}
+                {/* 内容：两行（展开时放开截断 —— 全文就在这里看，展开区不再重复一遍） */}
                 <span
-                    className={`line-clamp-2 text-sm leading-snug ${
+                    className={`${expanded ? '' : 'line-clamp-2'} text-sm leading-snug ${
                         unit.status === 'done' ? 'text-muted-foreground' : 'text-foreground'
                     }`}
                 >
@@ -83,7 +87,7 @@ function WorkCard({
             </button>
             {expanded && (
                 <div className="border-t border-border">
-                    <UnitNeedDetail roomId={roomId} unitId={unit.id} />
+                    <UnitNeedDetail roomId={roomId} unitId={unit.id} onOpenUnit={onOpenUnit} />
                 </div>
             )}
         </div>
@@ -96,11 +100,13 @@ function WorkList({
     units,
     expanded,
     onToggle,
+    onOpenUnit,
 }: {
     roomId: string;
     units: readonly UnitItem[];
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
+    onOpenUnit?: (unitId: string, title: string) => void;
 }): React.JSX.Element {
     const current = units.filter((unit) => unit.status !== 'done');
     const history = units.filter((unit) => unit.status === 'done');
@@ -114,6 +120,7 @@ function WorkList({
                 unit={unit}
                 expanded={expanded.has(unit.id)}
                 onToggle={() => onToggle(unit.id)}
+                onOpenUnit={onOpenUnit}
             />
         ));
 
@@ -268,7 +275,13 @@ export function UnitBoardView({
             ) : (
                 // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
                 <div className="min-h-0 flex-1 overflow-auto p-1.5">
-                    <WorkList roomId={room.id} units={units} expanded={expanded} onToggle={toggleExpanded} />
+                    <WorkList
+                        roomId={room.id}
+                        units={units}
+                        expanded={expanded}
+                        onToggle={toggleExpanded}
+                        onOpenUnit={onOpenUnit}
+                    />
                 </div>
             )}
 
