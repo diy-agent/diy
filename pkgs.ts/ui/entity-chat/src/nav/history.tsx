@@ -14,6 +14,7 @@ import {
     formatClock,
     formatCompactAgo,
     roomTitle,
+    taskNumberOf,
     type Room,
 } from '../model';
 import type { NavContext, NavSource } from '../nav';
@@ -52,6 +53,8 @@ function HistoryRowView({ room, projectName }: { room: Room; projectName?: strin
     const closedAt = closedAtOf(room);
     const activityAt = useLastActivityOf(room.id);
     const running = useRunningOf(room.id) > 0;
+    /** 任务编号（非 task / 没编号 = undefined）：与项目树的行同一个字段、同一套显示规则 */
+    const number = taskNumberOf(room);
     // 已关闭的任务一样可能「上一轮出错」：三处（项目树 / 历史 / 三级表格）读同一份
     // 服务端投影，别只在前两处画红色、把这里落下
     const broken = useBrokenOf(room.id);
@@ -70,6 +73,11 @@ function HistoryRowView({ room, projectName }: { room: Room; projectName?: strin
             }`}
         >
             <StatusGlyph room={room} iconClass="size-3.5" running={running} broken={broken > 0} />
+            {/* 任务编号（#14）：与项目树的任务行同一位置、同一样式 —— 编号是这一行除了标题
+                之外唯一的**身份**（标题会重名 / 被改），翻旧账时靠它认人（用户 2026-12-09）。 */}
+            {number !== undefined && (
+                <span className="shrink-0 text-xs tabular-nums text-sidebar-foreground/70">#{number}</span>
+            )}
             <a
                 href={formatAddress(roomAddressOf(room))}
                 onClick={(event) => {
@@ -77,7 +85,7 @@ function HistoryRowView({ room, projectName }: { room: Room; projectName?: strin
                     event.preventDefault();
                     actions.select(room.id);
                 }}
-                title={`${projectName === undefined ? '' : `${projectName} / `}${roomTitle(room)}`}
+                title={`${number === undefined ? '' : `#${String(number)} `}${projectName === undefined ? '' : `${projectName} / `}${roomTitle(room)}`}
                 // 房间名是**列表主标题**，用主文本色（官方：muted-foreground 是辅助信息，不用于主标题）——
                 // 之前用 muted-foreground 白底只有 4.6:1 且小字，看着费劲（用户反馈对比度不够）。
                 className="min-w-0 flex-1 truncate text-left text-sidebar-accent-foreground"
