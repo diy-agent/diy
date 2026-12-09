@@ -12,10 +12,10 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { checksumDrift, checksumOf, migrationPlan, migrationVersion, missingMigrations } from '@diy-agent/migration';
+import { checksumDrift, checksumOf, migrationPlan, migrationVersion, migrations, missingMigrations } from '@diy-agent/migration';
 
 import { openStore, type Store } from '../src/db';
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
 
 let dir = '';
 let file = '';
@@ -187,11 +187,11 @@ describe('rooms → entities + tasks / projects', () => {
         try {
             // 单行组：id / 名字原样，类型取归属容器的类型（task-a 是任务 → task），
             // persona 落进 instructions，model_key 落成角色自己的模型
-            expect(store.listBotProfiles()).toEqual([
+            // 2026-12-09：折进的去处是 `bots` 本身（出生模板已删）。名字不存 —— 现算。
+            expect(store.listBots()).toEqual([
                 expect.objectContaining({
                     id: 'bot-1',
-                    type: 'task',
-                    name: 'diy',
+                    domainType: 'task',
                     instructions: 'p',
                     modelKey: 'm',
                 }),
@@ -280,17 +280,16 @@ describe('rooms → entities + tasks / projects', () => {
 
         const store = openTestStore(file);
         try {
-            const roles = store.listBotProfiles();
+            const roles = store.listBots();
             expect(roles).toHaveLength(1);
-            // id 复用组内最早那行（会话键因此能原地改过去），名字用类型名
+            // id 复用组内最早那行（会话键因此能原地改过去）
             expect(roles[0]).toMatchObject({
                 id: 'bot-task:t1',
-                type: 'task',
-                name: '任务助手',
+                domainType: 'task',
                 instructions: '任务视角：做完要能自己验',
-                // 当年的占位键 `none@none/none` 不该变成角色的模型：它必须落成 null（= 继续继承）
-                modelKey: null,
             });
+            // 当年的占位键 `none@none/none` 不该变成模型（空 = 继续继承，所以读出来是缺省）
+            expect(roles[0]?.modelKey).toBeUndefined();
             // 会话键从 bot-task:t2 改成了它合并后的角色 id（文件也一起改名，见 renameSessionJournals）
             expect(store.sessionJournal('bot-task:t1').load()?.turn).toBe(3);
             // 历史消息的 author.id 也要跟着换成合并后的角色 id（否则 UI 对不上成员、整段隐藏）
@@ -315,32 +314,42 @@ describe('rooms → entities + tasks / projects', () => {
 });
 
 describe('占位模型键 none@none/none', () => {
-    // 当年拿它表示「没配模型」，却被写进了库：界面上会拼成「none · none@none」看着像配好了，
-    // 发出去必失败。房间级 model_key 已退役（2026-11-27），现在只清角色级的存量。
-    it('角色级存量行被清成 null', () => {
-        const first = openTestStore(file);
-        first.upsertBotProfile({
-            id: 'bot-x',
-            type: 'project',
-            name: 'x',
-            color: '#000',
-            instructions: '',
-            modelKey: 'none@none/none',
-            reasoningEffort: null,
-            createdAt: 1,
-            updatedAt: 1,
-        });
-        first.db.close();
-
-        const second = openTestStore(file);
-        try {
-            const row = second.db.prepare("SELECT model_key FROM bot_profiles WHERE id = 'bot-x'").get() as {
-                model_key: string | null;
-            };
-            expect(row.model_key).toBeNull();
-        } finally {
-            second.db.close();
-        }
+    /*
+     * 当年拿它表示「没配模型」，却被写进了库：界面上会拼成「none · none@none」看着像配好了，
+     * 发出去必失败。
+     *
+     * 2026-12-09 起这条清理并进 064（值的落点从 `bot_profiles.model_key` 搬到 `bots.model_key`），
+     * 所以直接打那条迁移，而不是靠「重开库时再跑一遍」—— 迁移是一次性的，重开不会再跑。
+     */
+    it('存量占位值被 064 清成 null', () => {
+        const raw = new DatabaseSync(file);
+        raw.exec(`
+            CREATE TABLE bots (
+                id TEXT PRIMARY KEY, profile_id TEXT, domain_type TEXT NOT NULL, domain_id TEXT,
+                created_at INTEGER NOT NULL, model_key TEXT, deleted_at INTEGER,
+                color TEXT, instructions TEXT, reasoning_effort TEXT
+            );
+        `);
+        raw.prepare('INSERT INTO bots (id, domain_type, created_at, model_key) VALUES (?,?,?,?)').run(
+            'bot-x',
+            'project',
+            1,
+            'none@none/none',
+        );
+        const runtime = {
+            db: raw,
+            hasTable: (name: string) =>
+                raw.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined,
+            columns: (table: string) =>
+                new Set((raw.prepare(`pragma table_info("${table}")`).all() as Array<{ name: string }>).map((r) => r.name)),
+            log: () => undefined,
+        } as never;
+        const migration = migrations.find((item) => item.id === 'drop-bot-profiles');
+        expect(migration).toBeDefined();
+        migration?.up(runtime);
+        const row = raw.prepare("SELECT model_key FROM bots WHERE id = 'bot-x'").get() as { model_key: string | null };
+        raw.close();
+        expect(row.model_key).toBeNull();
     });
 });
 
@@ -375,10 +384,10 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
         const first = openTestStore(file);
         first.db.close();
 
-        // 造一条「已记账、但数据体检不过」的状态：把 bot_profiles 改名，
+        // 造一条「已记账、但数据体检不过」的状态：把 bots 改名，
         // 003-create-tables 的 done() 就会认为「表不在」→ 旧闸门判 pending。
         const raw = new DatabaseSync(file);
-        raw.exec('ALTER TABLE bot_profiles RENAME TO bot_profiles_moved');
+        raw.exec('ALTER TABLE bots RENAME TO bots_moved');
         const recorded = new Set(
             (raw.prepare('SELECT id FROM schema_migrations').all() as Array<{ id: string }>).map((row) => row.id),
         );

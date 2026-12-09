@@ -965,7 +965,7 @@ function projectionOf(rows: readonly BotListRow[]): { bots: Record<string, Bot>;
  * `bots`，所以两个字段必须同一笔 emit —— 分开写会有一帧「角色新了、名字还是旧的」。
  */
 export async function refreshBotProfiles(): Promise<void> {
-    const rows = (await client.bots.list()) as BotListRow[];
+    const rows = (client.bots?.list === undefined ? [] : await client.bots.list()) as BotListRow[];
     const { bots, profiles } = projectionOf(rows);
     emit({ ...state, botProfiles: profiles, bots });
 }
@@ -1009,7 +1009,8 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 走 `diy2.models.list`，与 rooms / bots 共用同一条 RPC 连接
     const [rooms, botRows, catalog] = await Promise.all([
         client.rooms.list(),
-        client.bots.list(),
+        // 老客户端 / 测试的假客户端可能还没有这条通道 —— 没有就当空表（房间照样列得出来）
+        client.bots?.list === undefined ? Promise.resolve([]) : client.bots.list(),
         client.models.list(),
     ]);
     // 化身由服务端现算（名字从依附对象来，前端算不出来）——

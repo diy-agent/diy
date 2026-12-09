@@ -8,7 +8,7 @@ import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, RunOptions } from '../src/agent';
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
 import type { Item, Room } from '../src/types';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
 
@@ -33,11 +33,9 @@ describe('RoomActor', () => {
         // `members()` 全部落空 → 发消息抛 `room has no bot`。
         const instanceId = 'bot-room:1';
         const h = makeRoom({
-            members: [{ botId: instanceId, profileId: BOT_A.id, primary: true }],
-            bots: (store) => {
-                const profile = store.listBotProfiles().find((role) => role.id === BOT_A.id);
-                return profile === undefined ? [] : [botOfInstance(profile, instanceId)];
-            },
+            members: [{ botId: instanceId }],
+            // 2026-12-09：身份就是 `bots` 行（没有出生模板了），这里直接给一行
+            bots: () => [{ ...BOT_A, id: instanceId }],
         });
 
         expect(h.room.members().map((bot) => bot.id)).toEqual([instanceId]);
@@ -163,18 +161,7 @@ describe('RoomActor', () => {
         // 重启后的待续跑尤其 —— 房间看着没事，其实排着队
         const store = openTestStore(':memory:');
         for (const [index, bot] of [BOT_A, BOT_B].entries()) {
-            store.upsertBotProfile({
-                id: bot.id,
-                type: 'project',
-                name: bot.name,
-                color: bot.color,
-                instructions: bot.persona,
-                primary: index === 0,
-                modelKey: bot.modelKey,
-                reasoningEffort: null,
-                createdAt: index,
-                updatedAt: index,
-            });
+            seedBot(store, { id: bot.id, type: 'project', color: bot.color, instructions: bot.persona, modelKey: bot.modelKey, reasoningEffort: null });
         }
         const item = (id: string, seq: number): Item => ({
             id,
@@ -257,18 +244,7 @@ describe('RoomActor', () => {
     it('崩溃恢复：未送达的投递重新投一遍', async () => {
         const store = openTestStore(':memory:');
         for (const [index, bot] of [BOT_A, BOT_B].entries()) {
-            store.upsertBotProfile({
-                id: bot.id,
-                type: 'project',
-                name: bot.name,
-                color: bot.color,
-                instructions: bot.persona,
-                primary: index === 0,
-                modelKey: bot.modelKey,
-                reasoningEffort: null,
-                createdAt: index,
-                updatedAt: index,
-            });
+            seedBot(store, { id: bot.id, type: 'project', color: bot.color, instructions: bot.persona, modelKey: bot.modelKey, reasoningEffort: null });
         }
         const userItem: Item = {
             id: 'u-crash-1',
@@ -302,18 +278,7 @@ describe('RoomActor', () => {
 
     it('崩溃恢复：投递自带正文时，不用回 items 也能重投（2026-11-28）', async () => {
         const store = openTestStore(':memory:');
-        store.upsertBotProfile({
-            id: BOT_A.id,
-            type: 'project',
-            name: BOT_A.name,
-            color: BOT_A.color,
-            instructions: BOT_A.persona,
-            primary: true,
-            modelKey: BOT_A.modelKey,
-            reasoningEffort: null,
-            createdAt: 0,
-            updatedAt: 0,
-        });
+        seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
         // **故意不 appendItem**：正文只在投递行里。以前这条路必判「取不到正文」
         store.setDelivery({
             roomId: 'room:1',
@@ -337,18 +302,7 @@ describe('RoomActor', () => {
         // 会在第一个还没收尾时就 push 进 started，这一条就红了（2026-11-25 的那次一屏 429）。
         const store = openTestStore(':memory:');
         for (const [index, bot] of [BOT_A, BOT_B].entries()) {
-            store.upsertBotProfile({
-                id: bot.id,
-                type: 'project',
-                name: bot.name,
-                color: bot.color,
-                instructions: bot.persona,
-                primary: index === 0,
-                modelKey: bot.modelKey,
-                reasoningEffort: null,
-                createdAt: index,
-                updatedAt: index,
-            });
+            seedBot(store, { id: bot.id, type: 'project', color: bot.color, instructions: bot.persona, modelKey: bot.modelKey, reasoningEffort: null });
         }
         const item = (id: string, seq: number, text: string): Item => ({
             id,

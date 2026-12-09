@@ -130,7 +130,16 @@ export const migration: Migration = {
             CREATE UNIQUE INDEX IF NOT EXISTS bots_domain ON bots(domain_type, domain_id);
         `);
 
-        // ③ 模板表消失
+        /*
+         * ③ 占位模型键清空（2026-12-09）
+         *
+         * 老库里 `none@none/none` 是「没配模型」的占位值。以前有专门一条迁移清它，但那条
+         * 清的是 `bot_profiles.model_key` —— 现在值的落点搬到 `bots` 了，这里补清一遍，
+         * 否则界面上会显示成一个「配置好了」的假模型，点发送必失败。
+         */
+        rt.db.prepare("UPDATE bots SET model_key = NULL WHERE model_key = 'none@none/none'").run();
+
+        // ④ 模板表消失
         rt.db.exec('DROP TABLE IF EXISTS bot_profile_defaults; DROP TABLE IF EXISTS bot_profiles;');
     },
 };

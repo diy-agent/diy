@@ -2064,10 +2064,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                   ORDER BY b.rowid ASC`,
             )
             .all() as Array<Record<string, unknown>>;
-        if (rows.length === 0) {
-            renameToBackup('bots', 'bots_v0');
-            return;
-        }
+        if (rows.length === 0) return;
 
         const defaultName = (type: string): string =>
             ({ project: '项目助手', task: '任务助手' })[type] ?? `${type} 助手`;
@@ -2100,8 +2097,36 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         }
 
         const remap = new Map<string, string>();
+        /*
+         * 2026-12-09：`bot_profiles` 删了，老 bots 折进的去处改成 `bots` 本身
+         * （只剩一张身份表）。
+         *
+         * ⚠️ 这一步跑在 014，**早于** 028（028 才建新 `bots` 表）—— 所以必须先把老表
+         * 改名留档，再自己把新表建出来，否则插进去的列老表没有（`no column named domain_type`）。
+         * 028 那边 `CREATE TABLE IF NOT EXISTS` 见到表已在就跳过，不会打架。
+         *
+         * `domain_id` 留空：这一层搬的是**身份**，归属由 `ensureBot` 按需补上。
+         */
+        renameToBackup('bots', 'bots_v0');
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS bots (
+                id               TEXT PRIMARY KEY,
+                -- 028 会在这张表上建 profile_id 索引（它跑在 014 之后）；064 再把它去掉。
+                -- 留着这一列只为让中间那几步过得去，不是「模板还在」。
+                profile_id       TEXT,
+                domain_type      TEXT NOT NULL,
+                domain_id        TEXT,
+                created_at       INTEGER NOT NULL,
+                model_key        TEXT,
+                deleted_at       INTEGER,
+                color            TEXT,
+                instructions     TEXT,
+                reasoning_effort TEXT
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS bots_domain ON bots(domain_type, domain_id);
+        `);
         const insert = db.prepare(
-            'INSERT OR REPLACE INTO bot_profiles (id, type, name, color, instructions, model_key, reasoning_effort, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO bots (id, profile_id, domain_type, domain_id, color, instructions, model_key, reasoning_effort, created_at) VALUES (?,NULL,?,NULL,?,?,?,?,?)',
         );
         // primary 每类型一个：先按组算胜出者
         const primaryOf = new Map<string, Group>();
@@ -2116,7 +2141,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             insert.run(
                 id,
                 group.type,
-                group.ids.length === 1 ? String(group.first['name']) : defaultName(group.type),
                 String(group.first['color']),
                 group.persona,
                 // 老库里有 `none@none/none` 这种占位值（当年拿它表示「没配」）：迁移时落成 null，
@@ -2127,7 +2151,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 null,
                 // 组内相对次序要稳定：主选按「建得早」排，这里就得给出单调的 createdAt
                 now - (rows.length - seq) * 60_000,
-                now,
             );
             seq += 1;
             for (const oldId of group.ids) remap.set(oldId, id);
@@ -2187,7 +2210,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                         "WHERE json_extract(request, '$.owner') IN (SELECT from_id FROM _bot_remap)",
                 ).run();
             }
-            renameToBackup('bots', 'bots_v0');
+            // 老表已经在函数开头改名留档了（那时还没建新表），这里不再动
         });
         // 事务提交后再动文件：库是回滚得回来的，文件挪走就回不来了。
         for (const [from, to] of fileRenames) renameJournalsOfBot(from, to);
