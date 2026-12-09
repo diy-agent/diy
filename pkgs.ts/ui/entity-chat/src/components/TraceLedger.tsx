@@ -692,7 +692,8 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                 <span>·</span>
                 <span>{spans.length} 条 span</span>
                 <span>·</span>
-                <span>来自内存，每 2 秒刷新（不用等落盘）</span>
+                {/* 说清数据怎么来的 —— 改成推送后这里还写着「每 2 秒刷新」（u32 的遗留文案） */}
+                <span>来自内存，实时推送（不用等落盘）</span>
             </div>
             {turns.map((turn, index) => (
                 <LedgerTurnView key={turn.turnId} turn={turn} index={index} total={turns.length} />
