@@ -83,6 +83,15 @@ function WorkCard({
                     {unit.number > 0 && (
                         <span className="font-mono text-foreground/60">#{unit.number}</span>
                     )}
+                    {/* 谁认领（空 = 待认领，就不画）：一级账本里 owner 是唯一说「谁在干」的字段 */}
+                    {unit.owner !== '' && (
+                        <span
+                            title={`认领：${unit.owner}`}
+                            className="max-w-24 truncate rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground/70"
+                        >
+                            {unit.owner}
+                        </span>
+                    )}
                     {unit.checks.length > 0 && (
                         <span
                             title={`人已验收 ${accepted} / 共 ${unit.checks.length} 条`}

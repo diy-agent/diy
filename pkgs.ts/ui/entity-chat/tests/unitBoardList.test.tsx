@@ -83,6 +83,13 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).not.toContain('展开子项');
     });
 
+    it('认领人写在状态栏里；没人认领就不画（不造一个空的「待认领」标签）', () => {
+        board.value = boardOf([unit('owned', { owner: 'bot:运维' }), unit('free')]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('bot:运维');
+        expect(html).not.toContain('待认领');
+    });
+
     it('左栏不出现来源引用（↩ 原话只在详情里）', () => {
         board.value = boardOf([
             unit('with-quote', { sourceQuote: { author: '我', role: 'human', text: '这句话原样' } }),
