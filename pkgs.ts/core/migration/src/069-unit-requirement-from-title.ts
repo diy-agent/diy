@@ -23,6 +23,14 @@ export const migration: Migration = {
         note: '只搬空 requirement 的行；已有 requirement 的一律不动',
         rows: (rt) => {
             if (!rt.hasTable('task_units')) return -1;
+            /*
+             * 老库（064 形状）还没有 `requirement` 列 —— 066 会给它加上，这条迁移只可能在 066
+             * **之后**才查它。但迁移页/启动探针会把**每一条** `plan.rows()` 都调一遍来算「旧资源
+             * 还剩多少」，直接查就会抛 `no such column: requirement`，整页变成「读不到库」，
+             * 人连「开始迁移」都点不到（2026-12-10 实测：生产库 64/69 卡在这一句）。
+             * 列不在 = 这一条没有可搬的源（066 跑完 requirement 已经等于 title）。
+             */
+            if (!rt.columns('task_units').has('requirement')) return -1;
             return (
                 rt.db
                     .prepare(

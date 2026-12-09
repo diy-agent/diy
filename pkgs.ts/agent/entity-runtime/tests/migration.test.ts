@@ -468,3 +468,49 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
         }
     });
 });
+
+describe('迁移的 plan.rows() 也不能因为列还没加就抛错（2026-12-10 实测）', () => {
+    // 病根：064 形状的老库还没有 `task_units.requirement`，而 069 的 `plan.rows()` 直接
+    // `SELECT ... WHERE requirement ...`。迁移页会把**每一条**迁移的 `rows()` / `done()`
+    // 都调一遍，只要一条抛错，`/api/migrate/state` 就整包返回 error，页面只剩
+    // 「读不到库：no such column: requirement」—— 连「开始迁移」按钮都点不到
+    // （用户 2026-12-10 的 64/69 生产库就卡在这里）。
+    it('老库（没有 requirement / plan / checks / owner）上 migrationPlan 不抛', () => {
+        const raw = new DatabaseSync(file);
+        raw.exec(`
+            CREATE TABLE task_units (
+                task_id    TEXT NOT NULL,
+                id         TEXT NOT NULL,
+                title      TEXT NOT NULL,
+                body       TEXT NOT NULL DEFAULT '',
+                status     TEXT NOT NULL DEFAULT 'open',
+                parent_id  TEXT,
+                seq        INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                accept TEXT NOT NULL DEFAULT '',
+                source_message_id TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL DEFAULT 'need',
+                number INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (task_id, id)
+            );
+        `);
+        const insert = raw.prepare(
+            'INSERT INTO task_units (task_id, id, title, parent_id, seq, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
+        );
+        insert.run('t1', 'u1', '要导出', null, 1, 1, 1);
+        insert.run('t1', 'u2', '子项', 'u1', 2, 2, 2);
+
+        try {
+            // 不抛就是通过：这条库里跑不跑得通，决定人能不能看到迁移页
+            const plan = migrationPlan(raw);
+            const item = plan.find((entry) => entry.step === 'unit-requirement-from-title');
+            // 列不在 = 「没有可搬的源」，用 -1 表达；0 会被读成「查过了，一条都不用搬」
+            expect(item?.rows).toBe(-1);
+            expect(item?.recorded).toBe(false);
+            expect(missingMigrations(raw)).toContain('unit-requirement-from-title');
+        } finally {
+            raw.close();
+        }
+    });
+});
