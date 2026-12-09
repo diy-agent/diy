@@ -182,10 +182,16 @@ export function startChildSpan(
     name: string,
     attrs: Record<string, string | number | boolean> = {},
     parent?: Span,
+    /** 起点回拨（见 `db-tracing.ts` 的用法）：`[秒, 纳秒]`，缺省 = 现在 */
+    startTime?: [number, number],
 ): Span {
     const ctx = parent === undefined ? context.active() : trace.setSpan(context.active(), parent);
     // 会话身份先铺底，调用方给的 attrs 覆盖它（同名以调用方为准）
-    const span = tracer.startSpan(name, { attributes: { ...identityAttrsOf(parent), ...attrs } }, ctx);
+    const span = tracer.startSpan(
+        name,
+        { attributes: { ...identityAttrsOf(parent), ...attrs }, ...(startTime === undefined ? {} : { startTime }) },
+        ctx,
+    );
     const identity = identities.get(parent ?? (trace.getSpan(ctx) as Span));
     if (identity !== undefined) identities.set(span, identity);
     return span;
