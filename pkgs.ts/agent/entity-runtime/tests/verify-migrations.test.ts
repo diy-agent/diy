@@ -130,6 +130,101 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
+    it('结论没有对应 item = warn（room_entries 不再可重建）', () => {
+        const store = openTestStore(file);
+        try {
+            store.db
+                .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')
+                .run(
+                    TEST_PROJECT_ID,
+                    1,
+                    1000,
+                    JSON.stringify({
+                        kind: 'conclusion',
+                        botId: 'bot-x',
+                        name: 'x',
+                        text: '一条没有 item 的结论',
+                        turn: 1,
+                        turnId: 'turn-x',
+                        at: 1000,
+                    }),
+                );
+            const found = verifyDatabase(runtimeOf(store)).find((item) => item.check === 'conclusion-without-item');
+            expect(found?.level).toBe('warn');
+            expect(found?.count).toBe(1);
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('补上对应 item 之后这条就不报了（派生关系成立）', () => {
+        const store = openTestStore(file);
+        try {
+            const at = 1000;
+            store.db
+                .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')
+                .run(
+                    TEST_PROJECT_ID,
+                    1,
+                    at,
+                    JSON.stringify({
+                        kind: 'conclusion',
+                        botId: 'bot-x',
+                        name: 'x',
+                        text: '有 item 了',
+                        turn: 1,
+                        turnId: 'turn-x',
+                        at,
+                    }),
+                );
+            store.db
+                .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
+                .run(
+                    TEST_PROJECT_ID,
+                    JSON.stringify({ id: 'c-turn-x-bot-x', type: 'chat', scope: 'trace', data: { text: '有 item 了' } }),
+                    at,
+                );
+            const found = verifyDatabase(runtimeOf(store)).find((item) => item.check === 'conclusion-without-item');
+            expect(found).toBeUndefined();
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('机器事件没落到 item 上 = warn（模型会把它读成人话）', () => {
+        const store = openTestStore(file);
+        try {
+            const at = 2000;
+            store.db
+                .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')
+                .run(
+                    TEST_PROJECT_ID,
+                    1,
+                    at,
+                    JSON.stringify({
+                        kind: 'say',
+                        author: { id: 'system', name: '系统', color: '#fff', role: 'system' },
+                        text: '账本新增了一条需求',
+                        messageId: 'u-notify-1',
+                        notify: { kind: 'units', text: '账本新增了一条需求' },
+                        at,
+                    }),
+                );
+            store.db
+                .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
+                .run(
+                    TEST_PROJECT_ID,
+                    JSON.stringify({ id: 'u-notify-1', type: 'chat', data: { text: '账本新增了一条需求' } }),
+                    at,
+                );
+            const found = verifyDatabase(runtimeOf(store)).find((item) => item.check === 'notify-not-on-item');
+            expect(found?.level).toBe('warn');
+            expect(found?.count).toBe(1);
+        } finally {
+            store.db.close();
+        }
+    });
+
     it('版本表缺一条 = error（迁移器没跑完）', () => {
         const store = openTestStore(file);
         try {

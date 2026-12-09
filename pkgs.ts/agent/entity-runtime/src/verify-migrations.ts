@@ -122,6 +122,33 @@ const CHECKS: Check[] = [
         detail: 'projects 的身份行类型不是 project',
     },
     {
+        id: 'conclusion-without-item',
+        level: 'warn',
+        sql: `SELECT COUNT(*) AS n FROM room_entries re
+              WHERE json_extract(re.entry,'$.kind') = 'conclusion'
+                AND NOT EXISTS (
+                  SELECT 1 FROM entity_items ei
+                  WHERE ei.entity_id = re.entity_id
+                    AND json_extract(ei.item,'$.id') =
+                        'c-' || json_extract(re.entry,'$.turnId') || '-' || json_extract(re.entry,'$.botId')
+                )`,
+        detail: '结论在 entity_items 里没有对应 item（room_entries 将不再是可重建的派生表；跑 062-conclusion-items）',
+    },
+    {
+        id: 'notify-not-on-item',
+        level: 'warn',
+        sql: `SELECT COUNT(*) AS n FROM room_entries re
+              WHERE json_extract(re.entry,'$.notify') IS NOT NULL
+                AND json_extract(re.entry,'$.messageId') IS NOT NULL
+                AND EXISTS (
+                  SELECT 1 FROM entity_items ei
+                  WHERE ei.entity_id = re.entity_id
+                    AND json_extract(ei.item,'$.id') = json_extract(re.entry,'$.messageId')
+                    AND json_extract(ei.item,'$.notify') IS NULL
+                )`,
+        detail: '机器事件（notify）没落到 item 上（模型会把它读成「用户说的话」；跑 063-notify-into-items）',
+    },
+    {
         // 2026-12-06：状态从「读取时归一」改成「写入时只认两态」。CHECK 已经在表上，
         // 这条对新建的库永远 0；它挡的是「旧备份恢复 / 手工建表 / 直连 SQL 写进来」的库
         // —— 那种库里留着 todo / doing，UI 一改状态就会把老值当成内容变化写回并被拒。
