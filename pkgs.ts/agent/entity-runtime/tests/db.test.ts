@@ -477,6 +477,77 @@ describe('提问（asks）持久化', () => {
         expect(store.asksOf(room.id)[0]).toMatchObject({ state: 'answered', answer, settledAt: 200 });
     });
 
+    it('双写：每次状态转换都留一条事件（表仍是唯一真源）', () => {
+        /*
+         * u233 第 1 步：`asks` 是唯一「删了不能从事件流重建」的表 —— 表里只留最终态，
+         * 「什么时候答的、为什么作废」都丢了。从这一版起每次转换留一条事件。
+         */
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        const request = askOf('ask-1', 100);
+
+        store.putAsk({ askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' });
+        store.putAsk({
+            askId: 'ask-1',
+            entityId: room.id,
+            at: 100,
+            request,
+            state: 'answered',
+            answer: { answers: [{ id: 'q1', values: ['a'] }] },
+            settledAt: 200,
+        });
+
+        const rows = store.db
+            .prepare('SELECT at, event, subject, data FROM events WHERE subject = ? ORDER BY seq ASC')
+            .all(room.id) as Array<{ at: number; event: string; subject: string; data: string }>;
+
+        expect(rows.map((row) => row.event)).toEqual(['ask.asked', 'ask.answered']);
+        expect(rows[0]).toMatchObject({ at: 100, subject: room.id });
+        expect(JSON.parse(rows[0]!.data)).toMatchObject({ askId: 'ask-1' });
+        // `at` 用**转换发生的那一刻**：事件流按时间读，用提问时刻会把今天答的摆到三天前
+        expect(rows[1]).toMatchObject({ at: 200 });
+        expect(JSON.parse(rows[1]!.data)).toMatchObject({
+            askId: 'ask-1',
+            answer: { answers: [{ id: 'q1', values: ['a'] }] },
+        });
+    });
+
+    it('双写：作废也留事件，且带着「为什么」（撤回 vs 过期分得清）', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        const request = askOf('ask-2', 100);
+        store.putAsk({ askId: 'ask-2', entityId: room.id, at: 100, request, state: 'pending' });
+        store.putAsk({
+            askId: 'ask-2',
+            entityId: room.id,
+            at: 100,
+            request,
+            state: 'expired',
+            reason: '被新提问顶掉',
+            settledAt: 300,
+        });
+
+        const row = store.db
+            .prepare("SELECT data FROM events WHERE subject = ? AND event = 'ask.cancelled'")
+            .get(room.id) as { data: string } | undefined;
+        expect(row).toBeDefined();
+        expect(JSON.parse(row!.data)).toMatchObject({
+            askId: 'ask-2',
+            state: 'expired',
+            reason: '被新提问顶掉',
+        });
+    });
+
+    it('双写不改表的真源地位：asksOf 读回来跟以前一模一样', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        const request = askOf('ask-3', 100);
+        store.putAsk({ askId: 'ask-3', entityId: room.id, at: 100, request, state: 'pending' });
+        expect(store.asksOf(room.id)).toEqual([
+            { askId: 'ask-3', entityId: room.id, at: 100, request, state: 'pending' },
+        ]);
+    });
+
     it('pruneAsks 只剪已收尾的，pending 永不剪', () => {
         const store = openTestStore(':memory:');
         for (let index = 0; index < 4; index += 1) {
