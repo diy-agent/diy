@@ -153,7 +153,12 @@ export const migration: Migration = {
 
         // 剩下来的（只有父链成环这种脏数据才会走到）：**不删**，只把挂点归零
         // —— 它们的文字还在自己身上，拍平成顶层，人还能看见。
-        const orphaned = rows.filter((row) => row.parent_id !== null).length;
+        //
+        // 数**库里的现状**，不是 `rows` 快照：快照里的 `parent_id` 不会跟着删除而变，
+        // 拿它数会把每一条正常并入的行也算成「成环」（第一版就这么误报了 485 行）。
+        const orphaned = (
+            rt.db.prepare('SELECT COUNT(*) AS n FROM task_units WHERE parent_id IS NOT NULL').get() as { n: number }
+        ).n;
         rt.db.exec('UPDATE task_units SET parent_id = NULL WHERE parent_id IS NOT NULL');
         rt.log(
             `账本并成一级：${String(rows.length)} 条子项并进父条，新增 owner 列` +

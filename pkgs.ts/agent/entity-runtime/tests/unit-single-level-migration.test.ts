@@ -157,6 +157,25 @@ describe('064 unit-single-level', () => {
         expect(columns).toContain('owner');
     });
 
+    it('父链成环的脏数据：不删行，拍平成顶层，且日志只点这一条（不误报正常并入的）', () => {
+        seed([
+            { id: 'g', title: '正常的父' },
+            { id: 'a', title: '正常的子', parent: 'g' },
+            { id: 'x', title: '环上的一', parent: 'y' },
+            { id: 'y', title: '环上的二', parent: 'x' },
+        ]);
+        const logs: string[] = [];
+        const rt = runtime();
+        m64!.up({ ...rt, log: (message) => logs.push(message) });
+
+        const left = rows();
+        // 正常的并掉了；环上那两条留着（文字没丢），只是挂点归零
+        expect(left.map((row) => row.id).sort()).toEqual(['g', 'x', 'y']);
+        expect(left.every((row) => row.parent_id === null)).toBe(true);
+        expect(left.find((row) => row.id === 'g')?.requirement).toBe('正常的父\n\n- 正常的子');
+        expect(logs.join('\n')).toMatch(/2 行父链成环/);
+    });
+
     it('新库（没有 parent_id 列）什么都不做：done 直接成立', () => {
         db.exec('DROP TABLE task_units; CREATE TABLE task_units (task_id TEXT, id TEXT, title TEXT, owner TEXT)');
         expect(m64!.done(runtime())).toBe(true);
