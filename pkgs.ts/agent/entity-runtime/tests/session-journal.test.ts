@@ -57,7 +57,7 @@ describe('replayJournal', () => {
                 at: '2026-11-29T10:00:00.000+0800',
                 turn: 3,
                 collapsed: 0,
-                logSeq: 10,
+                logSeqs: {},
                 entries: [user('旧')],
             },
             { type: 'turn.start', at: '2026-11-29T10:00:01.000+0800', turn: 4, turnId: 't4' },
@@ -69,7 +69,9 @@ describe('replayJournal', () => {
         ]);
         expect(state.snapshot.entries.map((entry) => entry.message.role)).toEqual(['user', 'user']);
         // 水位抬到 transcript 里最大的公共序号：崩溃后回放不会把这句再塞一遍
-        expect(state.snapshot.logSeq).toBe(12);
+        // 夹具里的条目没有 `room`（老形态 / session 自己的产出）→ 水位落在空键下，
+        // 读回时由 session 落到「当前房间」上（见 session.ts 构造函数的兼容分支）
+        expect(state.snapshot.logSeqs['']).toBe(12);
         expect(state.openTurn).toEqual({ turn: 4, turnId: 't4' });
     });
 
@@ -81,7 +83,7 @@ describe('replayJournal', () => {
                 at: '2026-11-29T10:00:03.000+0800',
                 turn: 4,
                 collapsed: 0,
-                logSeq: 11,
+                logSeqs: {},
                 closedTurnId: 't4',
                 entries: [user('完成')],
             },
@@ -95,7 +97,7 @@ describe('compaction 账（type: compact）', () => {
     it('落一行压缩账，且不参与快照还原', async () => {
         const file = await tempFile();
         const journal = createSessionJournal(file);
-        journal.commit({ turn: 3, collapsed: 0, entries: [{ origin: 'public', message: { role: 'user', content: 'hi' } }], logSeq: 1 });
+        journal.commit({ turn: 3, collapsed: 0, entries: [{ origin: 'public', message: { role: 'user', content: 'hi' } }], logSeqs: {} });
         journal.recordCompact({
             at: new Date().toISOString(),
             turn: 3,
@@ -199,7 +201,7 @@ describe('createSessionJournal（真文件）', () => {
             turn: 457,
             collapsed: 0,
             entries: [user('开始'), toolCall('orphan'), user('下一轮')],
-            logSeq: 9,
+            logSeqs: {},
             closedTurnId: 't458',
         });
         const loaded = journal.load();
@@ -233,7 +235,7 @@ describe('createSessionJournal（真文件）', () => {
             turn: 457,
             collapsed: 0,
             entries: [user('开始'), toolCall('orphan-cached'), user('下一轮')],
-            logSeq: 9,
+            logSeqs: {},
             closedTurnId: 't458',
         });
 
@@ -276,11 +278,11 @@ describe('createSessionJournal（真文件）', () => {
     it('写盘之后缓存立刻失效（不会把旧快照当成当前会话）', async () => {
         const file = await tempFile();
         const journal = createSessionJournal(file);
-        journal.commit({ turn: 1, collapsed: 0, entries: [user('第一版')], logSeq: 1 });
+        journal.commit({ turn: 1, collapsed: 0, entries: [user('第一版')], logSeqs: {} });
         expect(journal.load()?.entries).toHaveLength(1);
 
         // 再写一轮：缓存必须作废，否则读回来是「第一版」
-        journal.commit({ turn: 2, collapsed: 0, entries: [user('第一版'), user('第二版')], logSeq: 2 });
+        journal.commit({ turn: 2, collapsed: 0, entries: [user('第一版'), user('第二版')], logSeqs: {} });
         expect(journal.load()?.entries).toHaveLength(2);
     });
 
@@ -300,7 +302,7 @@ describe('createSessionJournal（真文件）', () => {
     it('轮末 commit 不会抹掉已写的压缩账（真实顺序：先 recordCompact 再 commit）', async () => {
         const file = await tempFile();
         const journal = createSessionJournal(file);
-        journal.commit({ turn: 1, collapsed: 0, entries: [user('甲')], logSeq: 1 });
+        journal.commit({ turn: 1, collapsed: 0, entries: [user('甲')], logSeqs: {} });
         journal.recordCompact({
             at: new Date().toISOString(),
             turn: 1,
@@ -317,7 +319,7 @@ describe('createSessionJournal（真文件）', () => {
             turnTo: 4,
         });
         // 轮末：commit 会「原子重写整份日志」，不保留就再也查不到那条账
-        journal.commit({ turn: 2, collapsed: 5, entries: [user('乙')], logSeq: 2 });
+        journal.commit({ turn: 2, collapsed: 5, entries: [user('乙')], logSeqs: {} });
         const records = parseJournal(await readFile(file, 'utf8'));
         const compact = records.filter((record) => record.type === 'compact');
         expect(compact).toHaveLength(1);
@@ -349,7 +351,7 @@ describe('createSessionJournal（真文件）', () => {
 
         // 轮末：commit 会「原子重写整份日志，只留一条 checkpoint」—— step 必须活过这一下，
         // 否则「过程只留档」实际只活到这一轮结束。
-        journal.commit({ turn: 3, collapsed: 0, logSeq: 5, entries: [user('问题')] });
+        journal.commit({ turn: 3, collapsed: 0, logSeqs: { '': 5 }, entries: [user('问题')] });
 
         const records = parseJournal(await readFile(file, 'utf8'));
         expect(records.filter((record) => record.type === 'step')).toHaveLength(1);
@@ -363,12 +365,12 @@ describe('createSessionJournal（真文件）', () => {
         const journal = createSessionJournal(file);
         journal.begin({ turn: 7, turnId: 't7' });
         journal.append([user('问题')]);
-        journal.commit({ turn: 7, collapsed: 0, logSeq: 21, entries: [user('问题'), user('回答')] });
+        journal.commit({ turn: 7, collapsed: 0, logSeqs: { '': 21 }, entries: [user('问题'), user('回答')] });
         const raw = await readFile(file, 'utf8');
         expect(raw.trim().split('\n')).toHaveLength(1);
         const loaded = journal.load();
         expect(loaded?.entries).toHaveLength(2);
-        expect(loaded?.logSeq).toBe(21);
+        expect(loaded?.logSeqs['']).toBe(21);
     });
 
     it('工具执行前落盘的调用（tool.start）在崩溃后不丢：补 assistant + error-text 结果', async () => {
@@ -425,13 +427,13 @@ describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
         createSessionJournal(sessionJournalPath(dir, 'bot:a')).commit({
             turn: 9,
             collapsed: 0,
-            logSeq: 0,
+            logSeqs: {},
             entries: [user('a 新')],
         });
         createSessionJournal(sessionJournalPath(dir, 'bot:b')).commit({
             turn: 3,
             collapsed: 0,
-            logSeq: 0,
+            logSeqs: {},
             entries: [user('b 旧')],
         });
 
@@ -451,7 +453,7 @@ describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
             createSessionJournal(sessionJournalPath(dir, bot)).commit({
                 turn: 1,
                 collapsed: 0,
-                logSeq: 0,
+                logSeqs: {},
                 entries: [user(text)],
             });
         }

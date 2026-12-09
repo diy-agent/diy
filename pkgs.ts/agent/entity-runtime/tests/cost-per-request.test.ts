@@ -76,7 +76,7 @@ describe('journal usage 记录', () => {
         const journal = createSessionJournal(file);
         journal.begin({ turn: 1, turnId: 't1' });
         journal.usage(step(0, 0.001));
-        journal.commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0, closedTurnId: 't1' });
+        journal.commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {}, closedTurnId: 't1' });
 
         const records = parseJournal(await readFile(file, 'utf8'));
         expect(records.filter((record) => record.type === 'usage')).toHaveLength(1);

@@ -36,7 +36,13 @@ export type JournalRecord =
           at: string;
           turn: number;
           collapsed: number;
-          logSeq: number;
+          /**
+           * 已读水位，**按房间分开**（2026-12-09）。
+           *
+           * 以前是单个数字 `logSeq`：一个 bot 挂三个房时，一个数记不下「各房读到哪」，
+           * 于是水位越过去就把别的房的消息永久判成「读过」—— 人说的话整句进不了上下文。
+           */
+          logSeqs: Record<string, number>;
           usage?: TokenUsage;
           /** 最后一个**已收尾**的 turnId：恢复时据此跳过「已跑完但投递没标 done」的重投 */
           closedTurnId?: string;
@@ -115,7 +121,8 @@ export interface JournalSnapshot {
     collapsed: number;
     entries: TranscriptEntry[];
     usage?: TokenUsage;
-    logSeq: number;
+    /** 已读水位，按房间分开（`roomId → 该房读到哪`；2026-12-09 从单个 `logSeq` 改来） */
+    logSeqs: Record<string, number>;
     /** 最后一个已收尾的 turnId（见 checkpoint 注释） */
     closedTurnId?: string;
     /**
@@ -281,7 +288,7 @@ export function parseJournal(text: string): JournalRecord[] {
             if (
                 typeof record['turn'] === 'number' &&
                 typeof record['collapsed'] === 'number' &&
-                typeof record['logSeq'] === 'number' &&
+                (typeof record['logSeqs'] === 'object' || typeof record['logSeq'] === 'number') &&
                 Array.isArray(record['entries'])
             ) {
                 out.push(parsed as JournalRecord);
@@ -425,7 +432,7 @@ export function replayJournal(records: readonly JournalRecord[]): {
     snapshot: JournalSnapshot;
     openTurn?: JournalTurn;
 } {
-    let snapshot: JournalSnapshot = { turn: 0, collapsed: 0, entries: [], logSeq: 0 };
+    let snapshot: JournalSnapshot = { turn: 0, collapsed: 0, entries: [], logSeqs: {} };
     let openTurn: JournalTurn | undefined;
     /** 尚未被 checkpoint 收走的请求用量（按 turnId 累加）：恢复侧靠它给中断轮补账 */
     let openUsage: TurnUsageTotal | undefined;
@@ -441,7 +448,12 @@ export function replayJournal(records: readonly JournalRecord[]): {
                     turn: record.turn,
                     collapsed: record.collapsed,
                     entries: record.entries,
-                    logSeq: record.logSeq,
+                    logSeqs:
+                        record.logSeqs !== null && typeof record.logSeqs === 'object'
+                            ? (record.logSeqs as Record<string, number>)
+                            : // 老快照只有一个数字：房间未知，用一个**不可能撞**的键存着，
+                              // 加载侧查不到自己那个房间就当「从没读过」（宁可重复也不能少）
+                              { '': Number((record as { logSeq?: number }).logSeq ?? 0) },
                     ...(record.usage === undefined ? {} : { usage: record.usage }),
                     ...(record.closedTurnId === undefined ? {} : { closedTurnId: record.closedTurnId }),
                 };
@@ -512,10 +524,20 @@ export function replayJournal(records: readonly JournalRecord[]): {
             ],
         };
     }
-    // 水位至少到「transcript 里出现过的最大公共序号」：轮内 append 的用户消息可能早于
-    // 轮末快照的 logSeq 落盘，崩溃后若水位停在上一个 checkpoint，回放会把同一句再塞一遍。
-    const maxSeq = snapshot.entries.reduce((max, entry) => Math.max(max, entry.seq ?? 0), snapshot.logSeq);
-    snapshot = { ...snapshot, logSeq: maxSeq, ...(openUsage === undefined ? {} : { openTurnUsage: openUsage }) };
+    // 水位至少到「transcript 里出现过的、该房间的最大序号」：轮内 append 的用户消息可能早于
+    // 轮末快照落盘，崩溃后若水位停在上一个 checkpoint，回放会把同一句再塞一遍。
+    //
+    // 按房间分组（2026-12-09）：`seq` 是各房自己的计数，混在一起取最大值会让某房的
+    // 大序号把别的房的小序号一律判成「读过」。
+    const seqs: Record<string, number> = { ...snapshot.logSeqs };
+    for (const entry of snapshot.entries) {
+        if (entry.seq === undefined) continue;
+        // 没有 `room` 的是老条目（或本 session 自己的产出）→ 记在空键下：
+        // 读回时落到「当前房间」上，单房间 bot 的老库由此保持原语义。
+        const key = entry.room ?? '';
+        if (entry.seq > (seqs[key] ?? 0)) seqs[key] = entry.seq;
+    }
+    snapshot = { ...snapshot, logSeqs: seqs, ...(openUsage === undefined ? {} : { openTurnUsage: openUsage }) };
     return { snapshot, ...(openTurn === undefined ? {} : { openTurn }) };
 }
 
@@ -752,7 +774,7 @@ function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
         at: localISOString(),
         turn: snapshot.turn,
         collapsed: snapshot.collapsed,
-        logSeq: snapshot.logSeq,
+        logSeqs: snapshot.logSeqs,
         ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
         ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
         entries: snapshot.entries,
@@ -1223,7 +1245,9 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
                 turn: Number(row.turn),
                 collapsed: Number(row.collapsed),
                 entries,
-                logSeq: Number(row.log_seq ?? 0),
+                // 这里是**旧表迁移**：roomId 就在手上，所以能直接落成「按房间」的水位
+                // （老语义 `log_seq` 本来就是「这个房间读到哪」）
+                logSeqs: { [roomId]: Number(row.log_seq ?? 0) },
                 ...(row.usage === null || row.usage === undefined ? {} : { usage: JSON.parse(String(row.usage)) as TokenUsage }),
             })));
             const legacy = legacySnapshotPath(dataRoot, roomId, botId);
