@@ -252,3 +252,129 @@ export function resolveOtlpAuth(opts: {
 
     return NO_AUTH;
 }
+
+/**
+ * 一个**具体的出口**：算好的地址 + 算好的头。
+ *
+ * 为什么需要这个类型（2026-12-09 用户裁「改 diy2 支持多出口」）：以前所有裁决都收敛成
+ * 「一个 endpoint + 一组头」，于是「同时推 Langfuse 和 Logfire」在结构上就表达不出来。
+ * OTel SDK 那边本来就支持多个 `spanProcessors`（本地文件 / console 早就各占一条），
+ * 所以缺的只是配置层不会**收集**。
+ */
+export interface OtlpExport {
+    /** 人认得的名字，进启动行与 `traces status`：`explicit` / `langfuse` / `logfire` */
+    readonly name: string;
+    /** 完整信号地址（已拼 `/v1/traces` 那一段） */
+    readonly endpoint: string;
+    readonly headers: Record<string, string>;
+    readonly authSource: OtlpAuthSource;
+}
+
+/** `<home>/logfire.json` 里除 `token` 之外还认哪些键 */
+interface LogfireFile {
+    token?: string;
+    /** 可选：Logfire 的端点。给了它才能与别的后端**同时**推（否则端点取自 OTEL_*，只能有一个） */
+    endpoint?: string;
+}
+
+function logfireFileOf(home: string): LogfireFile | undefined {
+    let raw: string;
+    try {
+        // sync-io-ok: 进程装配窗口一次性读凭证（与 tokenFromHome 同一处、同一理由）
+        raw = readFileSync(join(home, CREDENTIALS_FILE), 'utf8');
+    } catch {
+        return undefined;
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== 'object' || parsed === null) return undefined;
+        const record = parsed as Record<string, unknown>;
+        const out: LogfireFile = {};
+        const token = record['token'];
+        const endpoint = record['endpoint'];
+        if (typeof token === 'string' && token.trim() !== '') out.token = token.trim();
+        if (typeof endpoint === 'string' && endpoint.trim() !== '') out.endpoint = endpoint.trim();
+        return out;
+    } catch {
+        return undefined;
+    }
+}
+
+/**
+ * 把**所有配好了的**出口收齐（而不是像 `signalEndpointOf` 那样择一）。
+ *
+ * 三条来源，各自独立：
+ *   1. `explicit` —— 标准的 `OTEL_EXPORTER_OTLP[_<SIGNAL>]_ENDPOINT`（+ 同名 HEADERS）
+ *   2. `langfuse` —— `<home>/langfuse.json`（端点由 host 推出来，头是 Basic）
+ *   3. `logfire`  —— `<home>/logfire.json` 里**同时有** `token` 与 `endpoint` 时才算一条独立出口
+ *
+ * ⚠️ 向后兼容的那个坑：老配置是「`OTEL_EXPORTER_OTLP_ENDPOINT` 给端点 +
+ * `logfire.json` 只给 token」—— 那时 token 是**显式出口的头**。所以 logfire.json
+ * 没有 `endpoint` 字段时**不当独立出口**，仍按老语义（见 `resolveOtlpAuth`）。
+ *
+ * 顺序 = 优先级（显式 > langfuse > logfire）；去重按 endpoint（同地址不重复推）。
+ */
+export function otlpExportsOf(opts: {
+    home: string;
+    env?: NodeJS.ProcessEnv;
+    signal: 'traces' | 'logs';
+}): OtlpExport[] {
+    const env = opts.env ?? process.env;
+    const signal = opts.signal;
+    const out: OtlpExport[] = [];
+    const seen = new Set<string>();
+    const push = (item: OtlpExport): void => {
+        if (item.endpoint === '' || seen.has(item.endpoint)) return;
+        seen.add(item.endpoint);
+        out.push(item);
+    };
+
+    // ① 显式（标准变量）。**必须真的是显式**：`signalEndpointOf` 在没有 OTEL_* 时会
+    //    fallback 到 Langfuse 的端点，直接用它会把「langfuse 那条」误标成 explicit，
+    //    而且显式变量存在时又会把 langfuse 那条吞掉（实测两种都踩到）。
+    const explicitSpecific = env[`OTEL_EXPORTER_OTLP_${signal.toUpperCase()}_ENDPOINT`]?.trim();
+    const explicitBase = env['OTEL_EXPORTER_OTLP_ENDPOINT']?.trim();
+    const explicitEndpoint = (() => {
+        if (explicitSpecific !== undefined && explicitSpecific !== '') return explicitSpecific.replace(/\/+$/, '');
+        if (explicitBase !== undefined && explicitBase !== '') {
+            const base = explicitBase.replace(/\/+$/, '');
+            return `${base}/v1/${signal}`;
+        }
+        return undefined;
+    })();
+    if (explicitEndpoint !== undefined) {
+        const auth = resolveOtlpAuth({ home: opts.home, env, signal });
+        push({ name: 'explicit', endpoint: explicitEndpoint, headers: auth.headers, authSource: auth.source });
+    }
+
+    // ② Langfuse（自己一套凭证 ⇒ 自己一条出口）。**无条件尝试** —— 显式变量指向别处时
+    //    它照样要推（「显式给了 Jaeger 就不能推 Langfuse」是错的）；同地址的重复由 `push` 去重。
+    const langfuse = langfuseCredsOf(opts.home, env);
+    if (langfuse !== undefined) {
+        push({
+            name: 'langfuse',
+            // 端点固定按官方规则推（`<base>/api/public/otel`）；**不**吃
+            // `OTEL_EXPORTER_OTLP_<信号>_ENDPOINT` —— 那是给显式出口的，借过来会把两个后端搞混
+            endpoint: `${langfuse.base}/api/public/otel/v1/${signal}`,
+            headers: {
+                Authorization: `Basic ${Buffer.from(`${langfuse.publicKey}:${langfuse.secretKey}`, 'utf8').toString('base64')}`,
+                'x-langfuse-ingestion-version': '4',
+            },
+            authSource: 'langfuse',
+        });
+    }
+
+    // ③ Logfire（只有**自带 endpoint** 时才算独立出口）
+    const logfire = logfireFileOf(opts.home);
+    if (logfire?.token !== undefined && logfire.endpoint !== undefined) {
+        const base = logfire.endpoint.replace(/\/+$/, '');
+        push({
+            name: 'logfire',
+            endpoint: `${base}/v1/${signal}`,
+            headers: { Authorization: logfire.token },
+            authSource: 'home',
+        });
+    }
+
+    return out;
+}

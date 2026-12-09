@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { installAppLog } from '../server/log';
-import { CREDENTIALS_FILE, otlpEndpointOf, parseHeaderString, resolveOtlpAuth, signalEndpointOf } from '../server/otlp';
+import { CREDENTIALS_FILE, otlpEndpointOf, otlpExportsOf, parseHeaderString, resolveOtlpAuth, signalEndpointOf } from '../server/otlp';
 
 describe('parseHeaderString（标准 `k=v,k2=v2`）', () => {
     it('两对键值', () => {
@@ -239,6 +239,91 @@ describe('Langfuse 凭证也能放文件（不进 shell history / 聊天记录�
         expect(signalEndpointOf({}, 'traces', { home })).toBeUndefined();
         writeFileSync(join(home, 'langfuse.json'), 'not json');
         expect(resolveOtlpAuth({ home, env: {} }).source).toBe('none');
+        rmSync(home, { recursive: true, force: true });
+    });
+});
+
+describe('多出口：配几个就推几个（2026-12-09 用户裁「改 diy2 支持多出口」）', () => {
+    /**
+     * 以前的裁决收敛成「一个 endpoint + 一组头」，「同时推 Langfuse 和 Logfire」在结构上
+     * 就表达不出来。OTel SDK 那边本来就支持多个 `spanProcessors`（本地文件 / console 早就各占一条），
+     * 缺的只是配置层不会**收集**。
+     */
+    function homeWith(files: Record<string, unknown>): string {
+        const home = mkdtempSync(join(tmpdir(), 'multi-'));
+        for (const [name, body] of Object.entries(files)) {
+            writeFileSync(join(home, name), JSON.stringify(body));
+        }
+        return home;
+    }
+
+    it('langfuse + logfire 两个文件 ⇒ 两条出口，各自端点与头', () => {
+        const home = homeWith({
+            'langfuse.json': { publicKey: 'pk-lf-x', secretKey: 'sk-lf-x', host: 'https://jp.cloud.langfuse.com' },
+            'logfire.json': { token: 'lf-token', endpoint: 'https://logfire-us.pydantic.dev' },
+        });
+        const list = otlpExportsOf({ home, env: {}, signal: 'traces' });
+        expect(list.map((item) => item.name)).toEqual(['langfuse', 'logfire']);
+        expect(list[0]!.endpoint).toBe('https://jp.cloud.langfuse.com/api/public/otel/v1/traces');
+        expect(list[1]!.endpoint).toBe('https://logfire-us.pydantic.dev/v1/traces');
+        expect(list[1]!.headers['Authorization']).toBe('lf-token');
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('显式 OTEL 指向别处时，两个文件出口**照样都在**（三条）', () => {
+        const home = homeWith({
+            'langfuse.json': { publicKey: 'pk-lf-x', secretKey: 'sk-lf-x', host: 'https://jp.cloud.langfuse.com' },
+            'logfire.json': { token: 'lf-token', endpoint: 'https://logfire-us.pydantic.dev' },
+        });
+        const list = otlpExportsOf({
+            home,
+            env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318' },
+            signal: 'traces',
+        });
+        expect(list.map((item) => item.name)).toEqual(['explicit', 'langfuse', 'logfire']);
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('同地址不重复推（去重按 endpoint）', () => {
+        const home = homeWith({
+            'langfuse.json': { publicKey: 'pk-lf-x', secretKey: 'sk-lf-x', host: 'https://jp.cloud.langfuse.com' },
+        });
+        const list = otlpExportsOf({
+            home,
+            env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://jp.cloud.langfuse.com/api/public/otel' },
+            signal: 'traces',
+        });
+        expect(list).toHaveLength(1);
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('logfire.json 只有 token、没有 endpoint ⇒ **不算独立出口**（老配置的语义不变）', () => {
+        // 老配置是「OTEL_EXPORTER_OTLP_ENDPOINT 给端点 + logfire.json 只给 token」，
+        // 那时 token 是显式出口的**头**。若把它当独立出口，就等于凭空多推一个地方。
+        const home = homeWith({ 'logfire.json': { token: 'lf-token' } });
+        const list = otlpExportsOf({ home, env: {}, signal: 'traces' });
+        expect(list).toHaveLength(0);
+        // 但它作为显式出口的头照旧生效
+        const auth = resolveOtlpAuth({ home, env: {}, signal: 'traces' });
+        expect(auth.headers['Authorization']).toBe('lf-token');
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('logs 信号条目一样收（trace/log 不能各推一套，否则会出现「trace 进了两个、日志只进一个」）', () => {
+        const home = homeWith({
+            'langfuse.json': { publicKey: 'pk-lf-x', secretKey: 'sk-lf-x', host: 'https://jp.cloud.langfuse.com' },
+            'logfire.json': { token: 'lf-token', endpoint: 'https://logfire-us.pydantic.dev' },
+        });
+        const traces = otlpExportsOf({ home, env: {}, signal: 'traces' });
+        const logs = otlpExportsOf({ home, env: {}, signal: 'logs' });
+        expect(logs.map((item) => item.name)).toEqual(traces.map((item) => item.name));
+        expect(logs[0]!.endpoint).toContain('/v1/logs');
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it('什么都没配 ⇒ 空数组（不是一条空端点）', () => {
+        const home = homeWith({});
+        expect(otlpExportsOf({ home, env: {}, signal: 'traces' })).toEqual([]);
         rmSync(home, { recursive: true, force: true });
     });
 });

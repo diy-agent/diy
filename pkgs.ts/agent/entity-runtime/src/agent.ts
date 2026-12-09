@@ -21,6 +21,7 @@ import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } fr
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { endChildSpan, startChildSpan } from './tracing';
+import { costOf } from '@diy-agent/llm-provider/cost';
 import { captureCase } from './case-capture';
 import { digestRequest, type RequestRecord } from './request-log';
 import {
@@ -31,7 +32,7 @@ import {
     type ContentCapturePlan,
     type RequestDigest,
 } from './llm-content';
-import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, type RequestDigestSink } from './providers';
+import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, modelRatesOf, type RequestDigestSink } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
 import type { LlmTiming, TimingSink } from './llm-timing';
@@ -651,6 +652,34 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (event.usage?.outputTokens !== undefined) {
                 llmSpan.setAttribute('diy2.llm.output_tokens', event.usage.outputTokens);
                 llmSpan.setAttribute('gen_ai.usage.output_tokens', event.usage.outputTokens);
+            }
+            // 这一次调用的**钱**：Langfuse 的花费 = 它自己的 model definition × usage，
+            // 而它默认不认识我们的模型（实测 `costDetails` 恒空）。官方支持「由埋点直接给」：
+            // `gen_ai.usage.cost`（总额）/ `langfuse.observation.cost_details`（分项）。
+            // 自己算的好处：与 diy2 界面上的数字**同一份价目、同一套峰谷倍率**，不会两个数。
+            if (event.usage?.inputTokens !== undefined && event.usage.outputTokens !== undefined) {
+                const rates = modelRatesOf(effectiveModelKeyOf(currentModelKey))?.cost;
+                const cost =
+                    rates === undefined
+                        ? undefined
+                        : costOf(rates, {
+                              inputTokens: event.usage.inputTokens,
+                              outputTokens: event.usage.outputTokens,
+                          });
+                if (cost !== undefined) {
+                    // 拆成输入 / 输出两份（Langfuse 的 cost_details 是分项结构，写死 output:0
+                    // 会让「输出贵」的模型看起来免费）。两次 `costOf` 共用同一个价目与倍率。
+                    const inputCost = costOf(rates!, { inputTokens: event.usage.inputTokens, outputTokens: 0 });
+                    const outputCost = costOf(rates!, { inputTokens: 0, outputTokens: event.usage.outputTokens });
+                    llmSpan.setAttribute('gen_ai.usage.cost', cost);
+                    llmSpan.setAttribute(
+                        'langfuse.observation.cost_details',
+                        JSON.stringify({ input: inputCost ?? 0, output: outputCost ?? 0, total: cost }),
+                    );
+                    // 口径标出来：这一步没扣 cache 折扣（usage 里只有 total input），
+                    // 也不含「一轮里其它调用」—— 别让人把它当整轮花费
+                    llmSpan.setAttribute('diy2.cost.basis', '一次调用 · 输入全价 + 输出 · 不含 cache 折扣');
+                }
             }
             // 请求构成（字节 / 计数）：**永远有** —— 开关关着也能对账「token 涨在哪一段」。
             // 正文 `gen_ai.input.messages` 包在 digest 里（开关关着就没这个字段）。

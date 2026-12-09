@@ -296,3 +296,89 @@ export async function probeOtlpEndpoint(opts: {
     }
     return { ...base, status: res.status, verdict: `后端回了 ${String(res.status)}`, ...(detail === undefined ? {} : { detail }) };
 }
+
+export interface ModelSyncResult {
+    /** 目录里带价目的模型数 */
+    readonly scanned: number;
+    /** 推到 Langfuse 的（新建或更新） */
+    readonly pushed: number;
+    /** 跳过（没价目） */
+    readonly skipped: number;
+    /** 后端没接 / 不是 Langfuse 时为 false */
+    readonly ok: boolean;
+    /** 一句话结论 */
+    readonly verdict: string;
+    /** 失败明细（最多几条） */
+    readonly problems?: readonly string[];
+}
+
+/** Langfuse 的 model definition 里我们关心的那几项（单位 = USD / token） */
+export interface LangfuseModelDef {
+    readonly modelName: string;
+    readonly matchPattern: string;
+    readonly unit: 'TOKENS';
+    readonly inputPrice?: number;
+    readonly outputPrice?: number;
+}
+
+/**
+ * diy2 的价目（USD / **1M** tokens）→ Langfuse 的价目（USD / **1 token**）。
+ *
+ * 为什么必须转：Langfuse 的 `inputPrice` 是**每 token** 的美元价（实测它内置的
+ * `babbage-002` 是 `4e-07`，即 $0.4/1M）。差 1e6 —— 直接抄过去会算出一百万倍的花费，
+ * 而那个数字看起来「有点大但也不是不可能」，很难被发现。
+ */
+export function langfuseModelDefOf(input: {
+    modelKey: string;
+    cost: { input: number; output: number };
+}): LangfuseModelDef {
+    // matchPattern 用**精确匹配**：diy2 的 modelKey 已经带 provider 前缀（`gh@commandcode/…`），
+    // 而 Langfuse 拿 span 上的 `gen_ai.request.model` 去比。两者不完全相等时就靠 pattern 兜。
+    const escaped = input.modelKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return {
+        modelName: input.modelKey,
+        matchPattern: `(?i)^(${escaped})$`,
+        unit: 'TOKENS',
+        inputPrice: input.cost.input / 1_000_000,
+        outputPrice: input.cost.output / 1_000_000,
+    };
+}
+
+/**
+ * 把模型价目推到 Langfuse（`POST /api/public/models`）。
+ *
+ * 为什么要它：Langfuse 的花费 = 它自己的 model definition × 我们上报的 usage。
+ * 不定价 ⇒ `costDetails` 恒空，界面上看到 token 数但没有钱。而手动在
+ * Settings → Models 里一个个填几十个模型的价格，没人会做。
+ */
+export async function pushLangfuseModels(opts: {
+    baseUrl: string;
+    headers: Record<string, string>;
+    defs: readonly LangfuseModelDef[];
+    fetchImpl?: typeof globalThis.fetch;
+}): Promise<{ pushed: number; problems: readonly string[] }> {
+    const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+    const problems: string[] = [];
+    let pushed = 0;
+    for (const def of opts.defs) {
+        try {
+            const res = await fetchImpl(`${opts.baseUrl.replace(/\/+$/, '')}/api/public/models`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', ...opts.headers },
+                body: JSON.stringify(def),
+                signal: AbortSignal.timeout(15_000),
+            });
+            if (res.ok) {
+                pushed += 1;
+                continue;
+            }
+            const text = await res.text().catch(() => '');
+            // 已存在时 Langfuse 回 400/409；那不算失败（价格已经在里面了）
+            if (res.status === 400 || res.status === 409) continue;
+            problems.push(`${def.modelName}: HTTP ${String(res.status)} ${text.slice(0, 120)}`);
+        } catch (error) {
+            problems.push(`${def.modelName}: ${String(error)}`);
+        }
+    }
+    return { pushed, problems };
+}

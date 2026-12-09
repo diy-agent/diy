@@ -13,10 +13,11 @@ import { join } from 'node:path';
 
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
+import { loadCatalog } from '@diy-agent/model-catalog';
 
 import { describeRequest, inspectTurn, type InspectReport } from '../../server/inspect';
-import { resolveOtlpAuth, signalEndpointOf } from '../../server/otlp';
-import { listSpool, probeOtlpEndpoint, replaySpool, sendTraceBatch } from '../../server/spool';
+import { langfuseCredsOf, otlpExportsOf, resolveOtlpAuth, signalEndpointOf } from '../../server/otlp';
+import { langfuseModelDefOf, listSpool, probeOtlpEndpoint, pushLangfuseModels, replaySpool, sendTraceBatch } from '../../server/spool';
 
 /** 数据根裁决：与其余本地命令同一条（缺省生产根，与 `diy2 runs` 一致） */
 function homeOf(home: string | undefined): string {
@@ -92,6 +93,24 @@ export const tracesApi = RpcSchema.group({
                     },
                     output: z.any(),
                 }),
+                /**
+                 * 把 diy2 的模型价目推到 Langfuse，让**花费**能算出来。
+                 *
+                 * Langfuse 的花费 = 它自己的 model definition × 我们上报的 usage。
+                 * 不定价 ⇒ `costDetails` 恒空（界面上有 token 数但没有钱），而手动在
+                 * Settings → Models 里一个个填几十个模型，没人会做。
+                 */
+                'sync-models': RpcSchema.unary({
+                    desc: '把 diy2 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
+                    input: {
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        'dry-run': z
+                            .boolean()
+                            .optional()
+                            .cliOption({ desc: '只算不推：打印会发出去的价目' }),
+                    },
+                    output: z.any(),
+                }),
                 replay: RpcSchema.unary({
                     desc: '把 spool 里的批次按产生顺序补发；成功即删，失败留着下次再试（失败即停）',
                     input: {
@@ -118,9 +137,18 @@ export const tracesApi = RpcSchema.group({
 
 interface StatusResult {
     home: string;
+    /** 第一条出口（老字段；多出口时看 `exports`） */
     otlp: string | null;
     auth: string;
+    /**
+     * **全部**出口，各带自己的待补发量。
+     *
+     * 为什么要按出口分开数：每个后端一个 spool 子目录（`spool/<名字>/`），
+     * 一个后端挂了只积压它自己那一份 —— 报一个总数会让人以为「整个观测都堵了」。
+     */
+    exports: { name: string; endpoint: string; auth: string; pending: number; bytes: number }[];
     spoolDir: string;
+    /** 全部出口的待补发合计 */
     pending: number;
     bytes: number;
 }
@@ -128,14 +156,29 @@ interface StatusResult {
 async function statusOf(home: string | undefined): Promise<StatusResult> {
     const root = homeOf(home);
     const spoolDir = join(root, 'log', 'trace', 'spool');
-    const batches = await listSpool(spoolDir);
+    const exports = otlpExportsOf({ home: root, env: process.env, signal: 'traces' });
+    const withSpool = await Promise.all(
+        exports.map(async (item) => {
+            // 新布局 `spool/<名字>/`；老的平铺文件（升级前留下的）算进第一条，免得不显示
+            const batches = await listSpool(join(spoolDir, item.name));
+            return {
+                name: item.name,
+                endpoint: item.endpoint,
+                auth: item.authSource,
+                pending: batches.length,
+                bytes: batches.reduce((sum, batch) => sum + batch.bytes, 0),
+            };
+        }),
+    );
+    const legacy = await listSpool(spoolDir);
     return {
         home: root,
-        otlp: signalEndpointOf(process.env, 'traces', { home: root }) ?? null,
-        auth: resolveOtlpAuth({ home: root, env: process.env, signal: 'traces' }).source,
+        otlp: exports[0]?.endpoint ?? null,
+        auth: exports[0]?.authSource ?? 'none',
+        exports: withSpool,
         spoolDir,
-        pending: batches.length,
-        bytes: batches.reduce((sum, batch) => sum + batch.bytes, 0),
+        pending: withSpool.reduce((sum, item) => sum + item.pending, 0) + legacy.length,
+        bytes: withSpool.reduce((sum, item) => sum + item.bytes, 0) + legacy.reduce((sum, b) => sum + b.bytes, 0),
     };
 }
 
@@ -149,6 +192,14 @@ export function tracesHandlers(): {
     traces: {
         status: (req: { input: { home?: string } }) => Promise<StatusResult>;
         inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
+        'sync-models': (req: { input: { home?: string; 'dry-run'?: boolean } }) => Promise<{
+            scanned: number;
+            pushed: number;
+            skipped: number;
+            ok: boolean;
+            verdict: string;
+            problems?: readonly string[];
+        }>;
         probe: (req: { input: { home?: string } }) => Promise<{
             endpoint: string;
             auth: string;
@@ -173,6 +224,58 @@ export function tracesHandlers(): {
                     turnId: input.turnId,
                     ...(input.botId === undefined ? {} : { botId: input.botId }),
                 }),
+            async 'sync-models'({ input }) {
+                const home = homeOf(input.home);
+                const creds = langfuseCredsOf(home, process.env);
+                if (creds === undefined) {
+                    return {
+                        scanned: 0,
+                        pushed: 0,
+                        skipped: 0,
+                        ok: false,
+                        verdict: '没配 Langfuse 凭证（`<home>/langfuse.json` 或 LANGFUSE_* 都没有）—— 价格无处可推',
+                    };
+                }
+                // 目录的 `modelId` 正好等于 span 上的 `gen_ai.request.model`
+                // （实测 `deepseek/deepseek-v4.1-flash`）—— Langfuse 就是拿那个值来比的，
+                // 所以这里不能用 `diy2.model.key`（那是 `gh@commandcode/…`，带账号前缀，匹配不上）
+                const entries = loadCatalog(home);
+                const defs = [];
+                let skipped = 0;
+                for (const entry of entries) {
+                    const cost = entry.cost;
+                    if (cost?.input === undefined || cost.output === undefined) {
+                        skipped += 1;
+                        continue;
+                    }
+                    defs.push(langfuseModelDefOf({ modelKey: entry.modelId, cost: { input: cost.input, output: cost.output } }));
+                }
+                if (input['dry-run'] === true) {
+                    return {
+                        scanned: defs.length + skipped,
+                        pushed: 0,
+                        skipped,
+                        ok: true,
+                        verdict: `dry-run：会推 ${String(defs.length)} 个模型（示例 ${JSON.stringify(defs[0] ?? null)}）`,
+                    };
+                }
+                const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
+                const { pushed, problems } = await pushLangfuseModels({
+                    baseUrl: creds.base,
+                    headers: auth.headers,
+                    defs,
+                });
+                return {
+                    scanned: defs.length + skipped,
+                    pushed,
+                    skipped,
+                    ok: problems.length === 0,
+                    verdict:
+                        `推了 ${String(pushed)} 个模型的价目（跳过 ${String(skipped)} 个没价目的）` +
+                        (problems.length === 0 ? '' : `；${String(problems.length)} 个失败`),
+                    ...(problems.length === 0 ? {} : { problems: problems.slice(0, 5) }),
+                };
+            },
             async probe({ input }) {
                 const home = homeOf(input.home);
                 const endpoint = signalEndpointOf(process.env, 'traces', { home });
@@ -190,18 +293,40 @@ export function tracesHandlers(): {
             },
             async replay({ input }) {
                 const home = homeOf(input.home);
-                const endpoint = input.endpoint ?? signalEndpointOf(process.env, 'traces', { home: homeOf(input.home) });
-                if (endpoint === undefined) {
-                    throw new Error('没有出口可补发：设 OTEL_EXPORTER_OTLP_ENDPOINT（或用 --endpoint 显式给）');
+                const exports = otlpExportsOf({ home, env: process.env, signal: 'traces' });
+                if (input.endpoint !== undefined) {
+                    // 显式给一个端点：只补到那里（临时排障用），头仍按优先级链取
+                    const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
+                    const result = await replaySpool(
+                        join(home, 'log', 'trace', 'spool'),
+                        (body) => sendTraceBatch(input.endpoint as string, auth.headers, body),
+                        (message, detail) =>
+                            process.stderr.write(`[traces] ${message} ${JSON.stringify(detail ?? {})}\n`),
+                    );
+                    return { ...result, error: result.error ?? null };
                 }
-                const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
-                const result = await replaySpool(
-                    join(home, 'log', 'trace', 'spool'),
-                    (body) => sendTraceBatch(endpoint, auth.headers, body),
-                    (message, detail) =>
-                        process.stderr.write(`[traces] ${message} ${JSON.stringify(detail ?? {})}\n`),
-                );
-                return { ...result, error: result.error ?? null };
+                if (exports.length === 0) {
+                    throw new Error('没有出口可补发：配 `OTEL_EXPORTER_OTLP_ENDPOINT` 或 `<home>/langfuse.json`（也可以用 --endpoint 显式给）');
+                }
+                // **每个出口补自己那一份**（`spool/<名字>/`）。一个后端恢复不该把别的
+                // 后端的积压也发过来 —— 那会把「谁欠着」这件事弄混。
+                let total = { sent: 0, kept: 0, bytes: 0 };
+                const problems: string[] = [];
+                for (const item of exports) {
+                    const result = await replaySpool(
+                        join(home, 'log', 'trace', 'spool', item.name),
+                        (body) => sendTraceBatch(item.endpoint, item.headers, body),
+                        (message, detail) =>
+                            process.stderr.write(`[traces/${item.name}] ${message} ${JSON.stringify(detail ?? {})}\n`),
+                    );
+                    total = {
+                        sent: total.sent + result.sent,
+                        kept: total.kept + result.kept,
+                        bytes: total.bytes + result.bytes,
+                    };
+                    if (result.error !== undefined) problems.push(`${item.name}: ${result.error}`);
+                }
+                return { ...total, error: problems.length === 0 ? null : problems.join('; ') };
             },
         },
     };

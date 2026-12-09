@@ -97,8 +97,11 @@ if (tracing.enabled && tracing.dir !== undefined) {
     });
 }
 // 与生产入口同一句话：推了外部后端就得让人一眼看见，否则「有没有上行」只能靠猜
-if (tracing.enabled && tracing.otlp !== undefined) {
-    boot.info('调用链外送已开', { otlp: tracing.otlp, auth: tracing.authSource });
+if (tracing.enabled && tracing.exports.length > 0) {
+    // 多出口时逐条列出来 —— 只说第一条会让人以为「另一个后端没推」
+    for (const item of tracing.exports) {
+        boot.info('调用链外送已开', { name: item.name, otlp: item.endpoint, auth: item.authSource });
+    }
 }
 if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp, auth: appLog.authSource });
 if (appLog.authSource === 'invalid') {
