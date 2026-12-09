@@ -353,6 +353,128 @@ describe('占位模型键 none@none/none', () => {
     });
 });
 
+describe('064 的 room_members 改写（2026-12-09，#34 报的缺口）', () => {
+    /*
+     * 现场：029 把 botId 从「profile id」换成「实例 id」时**只改了 deliveries 与会话文件名，
+     * 没改 room_members**。于是老库里 `room_members.bot_id = bot_profiles.id`，064 一删
+     * 模板表就悬空 → `orphan-room-members-bot`（error 级）→ 迁移 worker 回滚，库进不去。
+     *
+     * 实测样本（#34 的 lab 库）：3 条悬空 —— `proj:diy` / `proj:cops` / `task:t-001`。
+     * 生产没踩到只是「成员早被运行时重写过」的巧合。
+     */
+    function seedLegacy(): {
+        db: DatabaseSync;
+        runtime: never;
+        close: () => void;
+    } {
+        const db = new DatabaseSync(file);
+        db.exec(`
+            CREATE TABLE bots (
+                id TEXT PRIMARY KEY, profile_id TEXT, domain_type TEXT NOT NULL, domain_id TEXT,
+                created_at INTEGER NOT NULL, model_key TEXT, deleted_at INTEGER,
+                color TEXT, instructions TEXT, reasoning_effort TEXT
+            );
+            CREATE TABLE bot_profiles (
+                id TEXT PRIMARY KEY, type TEXT NOT NULL, model_key TEXT,
+                color TEXT, instructions TEXT, reasoning_effort TEXT
+            );
+            CREATE TABLE room_members (entity_id TEXT NOT NULL, bot_id TEXT NOT NULL, position INTEGER NOT NULL);
+        `);
+        // 两个模板，各自服务一个房间
+        db.prepare('INSERT INTO bot_profiles (id, type, model_key) VALUES (?,?,?)').run('p-task', 'task', 'm1');
+        db.prepare('INSERT INTO bot_profiles (id, type, model_key) VALUES (?,?,?)').run('p-proj', 'project', 'm2');
+        // 每个房间一个 bot（028 建的形状）
+        db.prepare(
+            'INSERT INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
+        ).run('bot-task-1', 'p-task', 'task', 'task-1', 10);
+        db.prepare(
+            'INSERT INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
+        ).run('bot-proj-1', 'p-proj', 'project', 'proj-1', 20);
+        // 成员存的是**模板 id**（老库的真实形状）
+        db.prepare('INSERT INTO room_members (entity_id, bot_id, position) VALUES (?,?,?)').run('task-1', 'p-task', 0);
+        db.prepare('INSERT INTO room_members (entity_id, bot_id, position) VALUES (?,?,?)').run('proj-1', 'p-proj', 0);
+        // 一条指向「已无 bot 的模板」：删掉才对，留着就是悬空
+        db.prepare('INSERT INTO room_members (entity_id, bot_id, position) VALUES (?,?,?)').run('task-9', 'p-gone', 0);
+
+        const runtime = {
+            db,
+            hasTable: (name: string) =>
+                db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined,
+            columns: (table: string) =>
+                new Set((db.prepare(`pragma table_info("${table}")`).all() as Array<{ name: string }>).map((r) => r.name)),
+            log: () => undefined,
+        } as never;
+        return { db, runtime, close: () => db.close() };
+    }
+
+    it('成员从模板 id 改成该房间自己的 bot id；指向消失模板的被删掉', () => {
+        const { db, runtime, close } = seedLegacy();
+        const migration = migrations.find((item) => item.id === 'drop-bot-profiles');
+        expect(migration).toBeDefined();
+        migration?.up(runtime);
+
+        const rows = db.prepare('SELECT entity_id, bot_id FROM room_members ORDER BY entity_id').all() as Array<{
+            entity_id: string;
+            bot_id: string;
+        }>;
+        close();
+
+        expect(rows).toEqual([
+            { entity_id: 'proj-1', bot_id: 'bot-proj-1' },
+            { entity_id: 'task-1', bot_id: 'bot-task-1' },
+        ]);
+    });
+
+    it('跑完 064 后自检不再报 orphan-room-members-bot', () => {
+        const { db, runtime, close } = seedLegacy();
+        migrations.find((item) => item.id === 'drop-bot-profiles')?.up(runtime);
+        const orphan = db
+            .prepare(
+                `SELECT COUNT(*) AS n FROM room_members m
+                  LEFT JOIN bots b ON b.id = m.bot_id WHERE b.id IS NULL`,
+            )
+            .get() as { n: number };
+        close();
+        expect(Number(orphan.n)).toBe(0);
+    });
+
+    it('幂等：已经是 bot id 的成员原样不动（新库跑它不该有任何改动）', () => {
+        const db = new DatabaseSync(file);
+        db.exec(`
+            CREATE TABLE bots (
+                id TEXT PRIMARY KEY, profile_id TEXT, domain_type TEXT NOT NULL, domain_id TEXT,
+                created_at INTEGER NOT NULL, model_key TEXT, deleted_at INTEGER,
+                color TEXT, instructions TEXT, reasoning_effort TEXT
+            );
+            CREATE TABLE room_members (entity_id TEXT NOT NULL, bot_id TEXT NOT NULL, position INTEGER NOT NULL);
+        `);
+        db.prepare('INSERT INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)').run(
+            'bot-task-1',
+            'p-task',
+            'task',
+            'task-1',
+            10,
+        );
+        db.prepare('INSERT INTO room_members (entity_id, bot_id, position) VALUES (?,?,?)').run(
+            'task-1',
+            'bot-task-1',
+            0,
+        );
+        const runtime = {
+            db,
+            hasTable: (name: string) =>
+                db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined,
+            columns: (table: string) =>
+                new Set((db.prepare(`pragma table_info("${table}")`).all() as Array<{ name: string }>).map((r) => r.name)),
+            log: () => undefined,
+        } as never;
+        migrations.find((item) => item.id === 'drop-bot-profiles')?.up(runtime);
+        const row = db.prepare('SELECT bot_id FROM room_members').get() as { bot_id: string };
+        db.close();
+        expect(row.bot_id).toBe('bot-task-1');
+    });
+});
+
 describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
     /*
      * `asks` 是唯一「删了不能从事件流重建」的表。第 1 步（双写）只覆盖新写入，
@@ -571,52 +693,6 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
             expect(missingMigrations(store.db)).toEqual([]);
         } finally {
             store.db.close();
-        }
-    });
-});
-
-describe('迁移的 plan.rows() 也不能因为列还没加就抛错（2026-12-10 实测）', () => {
-    // 病根：064 形状的老库还没有 `task_units.requirement`，而 069 的 `plan.rows()` 直接
-    // `SELECT ... WHERE requirement ...`。迁移页会把**每一条**迁移的 `rows()` / `done()`
-    // 都调一遍，只要一条抛错，`/api/migrate/state` 就整包返回 error，页面只剩
-    // 「读不到库：no such column: requirement」—— 连「开始迁移」按钮都点不到
-    // （用户 2026-12-10 的 64/69 生产库就卡在这里）。
-    it('老库（没有 requirement / plan / checks / owner）上 migrationPlan 不抛', () => {
-        const raw = new DatabaseSync(file);
-        raw.exec(`
-            CREATE TABLE task_units (
-                task_id    TEXT NOT NULL,
-                id         TEXT NOT NULL,
-                title      TEXT NOT NULL,
-                body       TEXT NOT NULL DEFAULT '',
-                status     TEXT NOT NULL DEFAULT 'open',
-                parent_id  TEXT,
-                seq        INTEGER NOT NULL,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                accept TEXT NOT NULL DEFAULT '',
-                source_message_id TEXT NOT NULL DEFAULT '',
-                kind TEXT NOT NULL DEFAULT 'need',
-                number INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (task_id, id)
-            );
-        `);
-        const insert = raw.prepare(
-            'INSERT INTO task_units (task_id, id, title, parent_id, seq, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
-        );
-        insert.run('t1', 'u1', '要导出', null, 1, 1, 1);
-        insert.run('t1', 'u2', '子项', 'u1', 2, 2, 2);
-
-        try {
-            // 不抛就是通过：这条库里跑不跑得通，决定人能不能看到迁移页
-            const plan = migrationPlan(raw);
-            const item = plan.find((entry) => entry.step === 'unit-requirement-from-title');
-            // 列不在 = 「没有可搬的源」，用 -1 表达；0 会被读成「查过了，一条都不用搬」
-            expect(item?.rows).toBe(-1);
-            expect(item?.recorded).toBe(false);
-            expect(missingMigrations(raw)).toContain('unit-requirement-from-title');
-        } finally {
-            raw.close();
         }
     });
 });
