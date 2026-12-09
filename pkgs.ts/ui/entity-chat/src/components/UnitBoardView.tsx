@@ -11,7 +11,7 @@
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text` = 注入 system 的那一节），核对上下文预算时离不开它。
-import { Code2, ListTree } from 'lucide-react';
+import { ChevronDown, Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
 import type { UnitItem } from '@diy-agent/chat-transport-rpc';
@@ -53,10 +53,14 @@ function WorkCard({
 }): React.JSX.Element {
     const accepted = unit.checks.filter((check) => check.humanDone).length;
     const requirement = unit.requirement === '' ? unit.title : unit.requirement;
+    const meta = unitStatusMeta(unit.status);
     return (
+        // 层次（2026-12-09 人报「卡片间层次要有」）：
+        //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
+        //   hover 只提描边与一描白（`foreground/5`），不再整张换底  —— 换底会跟展开状态搞混。
         <div
-            className={`rounded-lg border bg-card shadow-sm transition-colors ${
-                expanded ? 'border-sky-500/40' : 'border-border hover:bg-muted/40'
+            className={`overflow-hidden rounded-lg border bg-card shadow-sm transition-colors ${
+                expanded ? 'border-sky-500/40' : 'border-border hover:border-muted-foreground/30'
             }`}
         >
             <div
@@ -70,30 +74,48 @@ function WorkCard({
                     }
                 }}
                 aria-expanded={expanded}
-                className="flex w-full cursor-pointer flex-col gap-1 px-3 py-2 text-left"
+                className="flex w-full cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left"
             >
-                {/* 状态栏：状态点 + 状态词 + 号（+ 验收进度） */}
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className={`size-2 shrink-0 rounded-full ${unitStatusMeta(unit.status).dot}`} />
-                    <span>{unitStatusMeta(unit.status).label}</span>
-                    {unit.number > 0 && <span className="tabular-nums">#{unit.number}</span>}
+                {/* 状态栏：状态点 + 状态词（按状态染色）+ 号 + 验收进度 */}
+                <span className="flex items-center gap-2 text-xs">
+                    <span className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
+                    <span className={`font-medium ${meta.text}`}>{meta.label}</span>
+                    {unit.number > 0 && (
+                        <span className="font-mono text-foreground/60">#{unit.number}</span>
+                    )}
                     {unit.checks.length > 0 && (
-                        <span className="ml-auto tabular-nums">
+                        <span
+                            title={`人已验收 ${accepted} / 共 ${unit.checks.length} 条`}
+                            className={`rounded-sm px-1.5 py-0.5 tabular-nums ${
+                                accepted === unit.checks.length
+                                    ? 'bg-emerald-500/15 font-medium text-emerald-600'
+                                    : 'bg-foreground/10 font-medium text-foreground/80'
+                            }`}
+                        >
                             {accepted}/{unit.checks.length}
                         </span>
                     )}
+                    {/* 展开箭头永远在最右（当按钮用）：前面的进度胶囊不跟它抢位置 */}
+                    <ChevronDown
+                        aria-hidden
+                        className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${
+                            unit.checks.length > 0 ? '' : 'ml-auto'
+                        } ${expanded ? 'rotate-180' : ''}`}
+                    />
                 </span>
                 {/* 内容：两行（展开时放开截断 —— 全文就在这里看，展开区不再重复一遍） */}
                 <div
-                    className={`${expanded ? '' : 'line-clamp-2'} text-sm leading-snug ${
-                        unit.status === 'done' ? 'text-muted-foreground' : 'text-foreground'
+                    className={`${expanded ? '' : 'line-clamp-2'} text-sm leading-relaxed ${
+                        unit.status === 'done' ? 'text-muted-foreground' : 'text-foreground/90'
                     }`}
                 >
                     <Markdown text={requirement} />
                 </div>
             </div>
             {expanded && (
-                <div className="border-t border-border">
+                // 展开区是**下沉的面**：浅色主题里 `background` 与 `card` 同为白，只有 `muted` 沉得下去；
+                // 深色主题里 muted 比 card 略亮，读作「同一张卡里换了一层」—— 两个方向都对。
+                <div className="border-t border-border bg-muted/40">
                     <UnitNeedDetail roomId={roomId} unitId={unit.id} />
                 </div>
             )}
@@ -130,7 +152,7 @@ function WorkList({
 
     return (
         <>
-            <div className="flex flex-col gap-1.5">{cards(current)}</div>
+            <div className="flex flex-col gap-2">{cards(current)}</div>
             {history.length > 0 && (
                 <>
                     <button
@@ -139,10 +161,10 @@ function WorkList({
                         aria-expanded={historyOpen}
                         className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
                     >
-                        <span className={`transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
+                        <span className={`text-xs transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
                         历史 {history.length}
                     </button>
-                    {historyOpen && <div className="flex flex-col gap-1.5">{cards(history)}</div>}
+                    {historyOpen && <div className="flex flex-col gap-2">{cards(history)}</div>}
                 </>
             )}
         </>
@@ -182,14 +204,29 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     return (
         <div className="flex h-full min-w-0 flex-col">
             {/* 标题栏：任务名 + 计数 + 源码开关（这一页的「头」只该有一个） */}
-            <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
-                <span className="min-w-0 truncate text-[12px] font-medium text-foreground">{roomTitle(room)}</span>
+            <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-3 py-2">
+                <span className="min-w-0 truncate text-sm font-medium text-foreground">{roomTitle(room)}</span>
                 {board !== null && (
-                    <span className="flex shrink-0 items-baseline gap-x-2 text-[11px] text-muted-foreground">
-                        {/* 平铺之后只有一种计数：「工作 N」 —— 目标/需求两级已经没有了 */}
-                        <span>工作 {units.length}</span>
-                        <span className="text-sky-500">在做 {board.doing.length}</span>
-                        {missingAccept > 0 && <span className="text-amber-500">缺验收 {missingAccept}</span>}
+                    <span className="flex shrink-0 items-center gap-1.5 text-xs">
+                        {/* 平铺之后只有一种计数：「工作 N」 —— 目标/需求两级已经没有了。
+                            有值的才染色（在做 0 不染蓝、缺验收 0 不染黄）：颜色只标“有事”。 */}
+                        <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">
+                            工作 <span className="tabular-nums text-foreground">{units.length}</span>
+                        </span>
+                        <span
+                            className={`rounded-sm px-1.5 py-0.5 ${
+                                board.doing.length > 0
+                                    ? 'bg-sky-500/10 text-sky-500'
+                                    : 'bg-muted text-muted-foreground'
+                            }`}
+                        >
+                            在做 <span className="tabular-nums">{board.doing.length}</span>
+                        </span>
+                        {missingAccept > 0 && (
+                            <span className="rounded-sm bg-amber-500/10 px-1.5 py-0.5 text-amber-500">
+                                缺验收 <span className="tabular-nums">{missingAccept}</span>
+                            </span>
+                        )}
                     </span>
                 )}
                 {roomArtifacts.length > 0 && (
@@ -198,7 +235,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         onClick={() => setArtifactsOpen((prev) => !prev)}
                         aria-pressed={artifactsOpen}
                         title="任务级产物（lab 地址 / 阶段文档 / PR）—— 整个任务共用，只在这里列一次"
-                        className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                        className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                             artifactsOpen
                                 ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                                 : 'border-border text-muted-foreground hover:bg-muted'
@@ -212,7 +249,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                     onClick={() => setSource((prev) => !prev)}
                     title={source ? '回到工作列表' : '看源码（模型读到的 YAML 原文）'}
                     aria-pressed={source}
-                    className={`${roomArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                    className={`${roomArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         source
                             ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                             : 'border-border text-muted-foreground hover:bg-muted'
@@ -226,7 +263,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
             {/* 任务级产物面板：整个任务共用的 lab 地址 / 阶段文档 / PR，只在这一处列 */}
             {artifactsOpen && !source && (
                 <div className="flex max-h-48 min-h-0 shrink-0 flex-col gap-0.5 overflow-auto border-b border-border bg-muted/20 px-3 py-1.5">
-                    <div className="text-[10px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                         任务级产物 {roomArtifacts.length} 条（整个任务共用；每条自己的产物在它详情里）
                     </div>
                     {roomArtifacts.map((artifact) => (
@@ -237,7 +274,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
 
             {source ? (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2 text-xs">
-                    <div className="flex flex-wrap items-baseline gap-x-2 text-[10px] text-muted-foreground">
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
                         <span>注入 system 的 units 节原文</span>
                         {textView !== null && (
                             <span>
@@ -268,7 +305,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                 </div>
             ) : (
                 // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
-                <div className="min-h-0 flex-1 overflow-auto p-1.5">
+                <div className="min-h-0 flex-1 overflow-auto bg-muted p-2">
                     <WorkList roomId={room.id} units={units} expanded={expanded} onToggle={toggleExpanded} />
                 </div>
             )}

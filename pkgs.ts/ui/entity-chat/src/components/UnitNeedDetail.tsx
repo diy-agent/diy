@@ -29,9 +29,9 @@ function fmtTime(at: number): string {
 function Line({ line }: { line: JournalLineView }): React.JSX.Element {
     return (
         <li className="flex gap-2 border-l border-border pl-2">
-            <span className="shrink-0 text-[10px] text-muted-foreground/70">{fmtTime(line.at)}</span>
+            <span className="shrink-0 text-xs text-muted-foreground/70">{fmtTime(line.at)}</span>
             <span className="min-w-0">
-                <span className="mr-1 rounded border border-border px-1 text-[10px] text-muted-foreground">
+                <span className="mr-1 rounded border border-border px-1 text-xs text-muted-foreground">
                     {line.kind}
                 </span>
                 <span className="text-[11px] text-foreground">{line.text}</span>
@@ -40,6 +40,10 @@ function Line({ line }: { line: JournalLineView }): React.JSX.Element {
     );
 }
 
+/**
+ * 一段（验收 / 计划 …）：**只画标题行 + 内容**，不再套一个带框的盒子（2026-12-09 人评
+ * 「框中框，线越来越多，层级越来越平」）—— 展开区本身就是下沉的面，盒子再框一层只剩噪音。
+ */
 function Block({
     title,
     right,
@@ -50,12 +54,12 @@ function Block({
     children: React.ReactNode;
 }): React.JSX.Element {
     return (
-        <div className="rounded border border-border">
-            <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-2 py-1 text-[10px] text-muted-foreground">
-                {title}
-                {right !== undefined && <span className="ml-auto">{right}</span>}
+        <div className="flex flex-col gap-1.5 border-t border-border pt-3">
+            <div className="flex items-baseline gap-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground/80">{title}</span>
+                {right !== undefined && <span className="ml-auto tabular-nums">{right}</span>}
             </div>
-            <div className="px-2 py-1.5">{children}</div>
+            <div className="pl-0.5">{children}</div>
         </div>
     );
 }
@@ -101,19 +105,19 @@ function RawPanel({ raw, error }: { raw: UnitRawView | null; error: string | nul
     if (raw === null) return <div className="text-[11px] text-muted-foreground">读取中…</div>;
     return (
         <div className="flex flex-col gap-1.5">
-            <div className="text-[10px] text-muted-foreground">
+            <div className="text-xs text-muted-foreground">
                 表 <code className="text-foreground">{raw.table}</code>（列名 → 值，NULL 也在）
             </div>
-            <pre className="max-h-64 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-foreground">
+            <pre className="max-h-64 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
                 {JSON.stringify(raw.row, null, 2)}
             </pre>
             // 服务端这个键叫 `events`（`journal` 在传输层已经是任务日志列表，同名会打架）
             {raw.events.length > 0 && (
                 <>
-                    <div className="text-[10px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                         挂它的 journal 事件（<code className="text-foreground">events</code> 表）
                     </div>
-                    <pre className="max-h-64 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-foreground">
+                    <pre className="max-h-64 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
                         {JSON.stringify(raw.events, null, 2)}
                     </pre>
                 </>
@@ -152,7 +156,7 @@ export function UnitNeedDetail({
     const roomLevelCount = allArtifacts.filter((artifact) => artifact.unitId === '').length;
 
     return (
-        <div className="flex min-h-0 flex-col gap-2 overflow-auto p-2.5">
+        <div className="flex min-h-0 flex-col gap-3 overflow-auto p-3">
             {/* 头只剩一个「源码」开关：标题 / 状态 / 号都在卡片正面上 —— 这里再打一遍
                 就是用户 2026-12-09 报的「同一句话显示三次」的其中一处。 */}
             <div className="flex justify-end">
@@ -161,7 +165,7 @@ export function UnitNeedDetail({
                     onClick={() => setSource((prev) => !prev)}
                     title={source ? '回到内容（做了什么 / 决策 / 步骤）' : '看源码（库里存的原样 JSON）'}
                     aria-pressed={source}
-                    className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] ${
+                    className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         source
                             ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
                             : 'border-border text-muted-foreground hover:bg-muted'
@@ -184,7 +188,7 @@ export function UnitNeedDetail({
                         {/* 独立 tab 才自报：状态 / 号 / 标题一行，需求全文一行（与标题相同就不再来一遍） */}
                         {head && (
                             <div className="flex flex-col gap-1">
-                                <div className="text-[10px] text-muted-foreground">
+                                <div className="text-xs text-muted-foreground">
                                     {need.parent === null ? '目标' : '需求'} · {unitStatusMeta(need.status).label}
                                 </div>
                                 <div className="text-[13px] leading-snug font-medium text-foreground">
@@ -203,7 +207,7 @@ export function UnitNeedDetail({
                             原话引用（↩ … 跳到那条消息）已删 —— 人已看过那条消息，卡上再挂一次只占地方。 */}
                         {decisions.length > 0 && (
                             <div className="flex flex-col gap-1">
-                                <div className="text-[10px] text-muted-foreground">决策</div>
+                                <div className="text-xs text-muted-foreground">决策</div>
                                 <ul className="flex flex-col gap-1">
                                     {decisions.map((line) => (
                                         <Line key={line.seq} line={line} />
@@ -212,14 +216,8 @@ export function UnitNeedDetail({
                             </div>
                         )}
 
-                        <Block
-                            title="验收（怎么算完）"
-                            right={
-                                need.checks.length === 0
-                                    ? undefined
-                                    : `${need.checks.filter((check) => check.humanDone).length}/${need.checks.length} 已验收`
-                            }
-                        >
+                        {/* 右侧不再重复「x/y 已验收」：卡面右上那颗胶囊就是它（2026-12-09 人评「同一个 0/1 出现两次」） */}
+                        <Block title="验收（怎么算完）">
                             <div className="flex flex-col gap-1.5">
                                 {need.checks.length === 0 ? (
                                     <div className="text-xs text-amber-600">还没写「怎么算完」</div>
@@ -261,9 +259,11 @@ export function UnitNeedDetail({
                         {/* bot 那一段：只有计划。一段文本，不分步骤结构 —— 它随时可被整段推翻。 */}
                         <Block title="计划（bot）">
                             {need.plan.trim() === '' ? (
-                                <div className="text-xs text-muted-foreground">bot 还没写计划。</div>
+                                <div className="rounded-md bg-card px-2 py-1.5 text-xs text-muted-foreground">
+                                    bot 还没写计划。
+                                </div>
                             ) : (
-                                <pre className="overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+                                <pre className="overflow-auto rounded-md border border-border/60 bg-card p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
                                     {need.plan}
                                 </pre>
                             )}

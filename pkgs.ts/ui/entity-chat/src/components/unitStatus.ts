@@ -27,7 +27,7 @@ export interface UnitStatusMeta {
 }
 
 export const UNIT_STATUS_META: Record<UnitStatusKey, UnitStatusMeta> = {
-    open: { label: '未开始', dot: 'bg-muted-foreground/40', text: 'text-muted-foreground' },
+    open: { label: '未开始', dot: 'bg-muted-foreground/60', text: 'text-muted-foreground' },
     doing: { label: '在做', dot: 'bg-sky-500 shadow-[0_0_0_3px] shadow-sky-500/20', text: 'text-sky-500' },
     done: { label: '已完成', dot: 'bg-emerald-500', text: 'text-emerald-500' },
 };
