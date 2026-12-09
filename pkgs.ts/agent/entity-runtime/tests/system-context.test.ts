@@ -19,6 +19,18 @@ afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * 只取 `vars:` 之后的部分（变量树本体）。
+ *
+ * 为什么要剥（2026-12-09）：`help:` 段由 zod 派生，**描述的是可能出现的字段**，
+ * 而不是本轮真出现了什么 —— 它里面必然写着 `AGENTS.md 链` / `task` / `units` 这些键名。
+ * 断言「本轮没投某一节」只能看变量树；拿整份 system 判会永远为真（或永远为假）。
+ */
+function varsOf(system: string): string {
+    const at = system.indexOf('\nvars:');
+    return at < 0 ? system : system.slice(at);
+}
+
 function seedAgents(repo: string, text: string): void {
     writeFileSync(join(repo, 'AGENTS.md'), text);
 }
@@ -102,7 +114,8 @@ describe('buildRoomSystemContext', () => {
     it('空目录：没有链/知识库，但 diy / cwd 仍在信封里', () => {
         const text = buildRoomSystemContext({ cwd: tmp() });
         expect(text).toContain('vars:');
-        expect(text).not.toContain('AGENTS.md');
+        // help 里一定有 `AGENTS.md 链` 这类字段说明（见 varsOf 的注释），所以剥掉再判
+        expect(varsOf(text)).not.toContain('AGENTS.md');
     });
 });
 
@@ -153,8 +166,9 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
         });
-        // 同上：顶层键在 `vars:` 下缩进两格；写 `\ntask:` 永远为真 = 白测
-        expect(ctx.open().system).not.toContain('  task:');
+        // 同上：顶层键在 `vars:` 下缩进两格；写 `\ntask:` 永远为真 = 白测。
+        // 再剥掉 help 段：那里**必然**有 `task` 的字段说明，不剥就是「测 help 有没有写全」而不是「投没投值」
+        expect(varsOf(ctx.open().system)).not.toContain('  task:');
     });
 
     it('docs 索引：docs/plans 的篇数进 vars', () => {
@@ -233,7 +247,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             units: () => unitBoard([]),
         });
         // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nunits:` 永远为真 = 白测）
-        expect(ctx.open().system).not.toContain('  units:');
+        expect(varsOf(ctx.open().system)).not.toContain('  units:');
     });
 
     it('units：推状态只走 units 增量，system 逐字不动（不破前缀缓存）', () => {

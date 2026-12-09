@@ -22,7 +22,39 @@ import type { z } from 'zod';
 import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { AssembleGlobalsSchema } from './schema/prompt-schema.js';
+import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
+
+/**
+ * 每个 provider 的**结构说明**：声明的优先，缺的按 schema 补。
+ *
+ * 为什么必须在门面里补（2026-12-09 实测）：`buildHelpDoc` 的写法是
+ * `opts.helps ?? describeSchema(...)` —— 而宿主没挂 help 时 `helpsOf()` 返回的是
+ * **空对象**，空对象不是 nullish ⇒ zod 退路永远走不到，`help.vars` 底下只剩一句 `desc`
+ * （diy2 实测 2828 B 里 2/3 是 notify/chat 的字段说明，变量树自己的字段一个都没解释）。
+ *
+ * 两条判据：
+ *   · **只补本宿主真有的 key**（provider 名单），不按 schema 全量写 —— 写进去却永不出现的节
+ *     等于对模型说谎（`facts` 在 diy2 就没有）；
+ *   · **声明优先**：provider 自己给了 help 就用它（它可能比 zod 更准，或它的值不是 zod 形状）。
+ */
+function resolveHelps(
+    providers: readonly ContextProvider[],
+    schema: z.ZodObject<z.ZodRawShape>,
+): Record<string, SchemaDoc> {
+    const declared = helpsOf(providers);
+    const missing = providers.filter((provider) => declared[provider.key] === undefined);
+    // 全都声明了就别碰 zod（describeSchema 单次约 3ms，且它只是退路）
+    if (missing.length === 0) return declared;
+    const doc = describeSchema(schema);
+    const out: Record<string, SchemaDoc> = { ...declared };
+    for (const provider of missing) {
+        const help = doc[provider.key];
+        // `Record<string, unknown>` 的读出来是 `unknown`（可能是 null / 标量）：只有对象才是合法 `SchemaDoc`
+        if (help !== null && typeof help === 'object') out[provider.key] = help as SchemaDoc;
+    }
+    return out;
+}
 
 export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape> = typeof AssembleGlobalsSchema> {
     /** 无状态提供器：每次 `provide()` 都给当前全量值 */
@@ -70,11 +102,18 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = type
     let system = '';
     let cursor: DeltaSnapshot | null = opts.initialSnapshot ?? null;
     let pending: DeltaSnapshot | null = null;
+    /**
+     * help 是**常量**（provider 名单 + schema 都不变）：算一次就锁住。
+     *
+     * 必须锁住而不是每步现算：它是 system 段首的一部分，`step` 一旦算出不同的 help，
+     * 就等于「组装这一步的 system 和真发出去那份不一样」。
+     */
+    const helps = resolveHelps(opts.providers, opts.schema ?? AssembleGlobalsSchema);
 
     /** 现算一次全量（provider 无状态，值便宜；贵的只有 system 渲染，只发生在 open） */
     function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot } {
         const globals = assembleFromProviders(opts.providers, opts.schema as T);
-        const delivery = buildDelivery(globals as unknown as Record<string, unknown>, helpsOf(opts.providers));
+        const delivery = buildDelivery(globals as unknown as Record<string, unknown>, helps);
         return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes } };
     }
 
