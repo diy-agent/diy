@@ -19,6 +19,7 @@ import { roomTitle, type Room } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
 import { ArtifactRow } from './ArtifactRow';
+import { Markdown } from './Markdown';
 import { UnitNeedDetail } from './UnitNeedDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
@@ -31,25 +32,24 @@ const TOKENS_PER_CHAR = 0.78;
  * 一张工作卡（2026-12-09 第二轮）：**状态栏 + 需求两行**，点一下**原地展开**。
  *
  * 用户原话：「把卡片再大一些，显示状态栏，和内容 2 行，展开可以展开看到全貌，
- * 不需要单独打开对话框旁的一个 view」—— 所以点卡面不调 `onOpenUnit`：
+ * 不需要单独打开对话框旁的一个 view」—— 所以点卡面就地展开：
  * 详情就长在卡片下面（`UnitNeedDetail` 同一份组件，不再派生第二版）。
- * `onOpenUnit` 只留给卡片里那张折叠「子项」列表（点一条去看那一条）。
  *
  * 卡片边框而不是纯行：平铺之后行与行之间没有缩进参照，靠边框分段比靠留白清楚。
+ *
+ * 需求正文用 `Markdown` 渲染（2026-12-09 人裁「需要 md 格式显示」）—— 所以卡面不是 `button`：
+ * button 里只装行内元素，而 markdown 出的是 `<p>` / `<ul>` / 代码块。改成 `div` + role/键盘事件。
  */
 function WorkCard({
     roomId,
     unit,
     expanded,
     onToggle,
-    onOpenUnit,
 }: {
     roomId: string;
     unit: UnitItem;
     expanded: boolean;
     onToggle: () => void;
-    /** 点展开区里的「子项」一行时去看那一条（不传 = 那些行点了没反应） */
-    onOpenUnit?: (unitId: string, title: string) => void;
 }): React.JSX.Element {
     const accepted = unit.checks.filter((check) => check.humanDone).length;
     const requirement = unit.requirement === '' ? unit.title : unit.requirement;
@@ -59,11 +59,18 @@ function WorkCard({
                 expanded ? 'border-sky-500/40' : 'border-border hover:bg-muted/40'
             }`}
         >
-            <button
-                type="button"
+            <div
+                role="button"
+                tabIndex={0}
                 onClick={onToggle}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onToggle();
+                    }
+                }}
                 aria-expanded={expanded}
-                className="flex w-full flex-col gap-1 px-3 py-2 text-left"
+                className="flex w-full cursor-pointer flex-col gap-1 px-3 py-2 text-left"
             >
                 {/* 状态栏：状态点 + 状态词 + 号（+ 验收进度） */}
                 <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -77,17 +84,17 @@ function WorkCard({
                     )}
                 </span>
                 {/* 内容：两行（展开时放开截断 —— 全文就在这里看，展开区不再重复一遍） */}
-                <span
+                <div
                     className={`${expanded ? '' : 'line-clamp-2'} text-sm leading-snug ${
                         unit.status === 'done' ? 'text-muted-foreground' : 'text-foreground'
                     }`}
                 >
-                    {requirement}
-                </span>
-            </button>
+                    <Markdown text={requirement} />
+                </div>
+            </div>
             {expanded && (
                 <div className="border-t border-border">
-                    <UnitNeedDetail roomId={roomId} unitId={unit.id} onOpenUnit={onOpenUnit} />
+                    <UnitNeedDetail roomId={roomId} unitId={unit.id} />
                 </div>
             )}
         </div>
@@ -100,13 +107,11 @@ function WorkList({
     units,
     expanded,
     onToggle,
-    onOpenUnit,
 }: {
     roomId: string;
     units: readonly UnitItem[];
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
-    onOpenUnit?: (unitId: string, title: string) => void;
 }): React.JSX.Element {
     const current = units.filter((unit) => unit.status !== 'done');
     const history = units.filter((unit) => unit.status === 'done');
@@ -120,7 +125,6 @@ function WorkList({
                 unit={unit}
                 expanded={expanded.has(unit.id)}
                 onToggle={() => onToggle(unit.id)}
-                onOpenUnit={onOpenUnit}
             />
         ));
 
@@ -145,17 +149,7 @@ function WorkList({
     );
 }
 
-export function UnitBoardView({
-    room,
-    onOpenUnit,
-}: {
-    room: Room;
-    /**
-     * 点一条工作时交给宿主 —— 由它开一个并列的 view tab 放详情。
-     * 不传就退化成「原地展开右栏」（单视图场景 / 测试里方便）。
-     */
-    onOpenUnit?: (unitId: string, title: string) => void;
-}): React.JSX.Element {
+export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
     // 展开的是**哪几张卡**（可以同时展开多张：比较两条需求是常见动作，强制单开只会让人来回点）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
@@ -275,13 +269,7 @@ export function UnitBoardView({
             ) : (
                 // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
                 <div className="min-h-0 flex-1 overflow-auto p-1.5">
-                    <WorkList
-                        roomId={room.id}
-                        units={units}
-                        expanded={expanded}
-                        onToggle={toggleExpanded}
-                        onOpenUnit={onOpenUnit}
-                    />
+                    <WorkList roomId={room.id} units={units} expanded={expanded} onToggle={toggleExpanded} />
                 </div>
             )}
 

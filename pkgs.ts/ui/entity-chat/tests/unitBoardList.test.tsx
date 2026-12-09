@@ -61,6 +61,15 @@ function boardOf(rows: UnitItem[]): Board {
 const room = { id: 'task-1', type: 'task', name: '任务', data: {} } as never;
 
 describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消层级）', () => {
+    it('卡片正文按 markdown 渲染（`## 标题` / `- 条目` 出真结构，不是原样字符）', () => {
+        board.value = boardOf([unit('md', { requirement: '## 小节\n\n- 第一条\n- 第二条' })]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('<h2');
+        expect(html).toContain('<li');
+        expect(html).toContain('第一条');
+        expect(html).not.toContain('## 小节');
+    });
+
     it('卡片正文两行截断；展开时放开（全文只在卡面上出现一次）', () => {
         board.value = boardOf([unit('long', { requirement: '长需求' })]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
@@ -114,7 +123,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).toContain('验收（怎么算完）');
     });
 
-    it('子项压成一行（带条数）；列表默认收起，点开才铺', () => {
+    it('子项一律不画（2026-12-09：账本只要一级，子项这一层去掉了）', () => {
         detail.value = {
             need: unit('parent-goal'),
             children: [{ id: 'child-goal', title: '小目标 A', status: 'doing', accept: '' }],
@@ -122,12 +131,32 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             notes: [],
         };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="parent-goal" />);
-        expect(html).toContain('子项');
-        expect(html).toContain('1 条');
-        // 折叠行之外不再有独立的一块（旧版是 <Block title="子项">）
-        expect(html).not.toContain('aria-expanded="true"');
-        expect(html).toContain('小目标 A');
-        expect(html).toContain('缺验收');
+        expect(html).not.toContain('子项');
+        expect(html).not.toContain('小目标 A');
+    });
+
+    it('来源引用（↩ 原话 / 跳到那条消息）不再出现', () => {
+        detail.value = {
+            need: unit('quoted', { sourceQuote: { author: '我', role: 'human', text: '这句话原样' } }),
+            children: [],
+            decisions: [],
+            notes: [],
+        };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="quoted" />);
+        expect(html).not.toContain('↩');
+        expect(html).not.toContain('跳到那条消息');
+        expect(html).not.toContain('这句话原样');
+    });
+
+    it('验收块只放 checks：journal 的 progress 行不混进来', () => {
+        detail.value = {
+            need: unit('logged'),
+            children: [],
+            decisions: [],
+            notes: [{ seq: 1, at: Date.now(), kind: 'progress', text: '定案落成文档' }],
+        };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="logged" />);
+        expect(html).not.toContain('定案落成文档');
     });
 
     it('没有子条目 / 产物时不画空行', () => {

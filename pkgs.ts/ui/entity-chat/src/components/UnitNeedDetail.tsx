@@ -14,7 +14,6 @@ import { ChevronRight, Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
 import type { JournalLineView, UnitArtifact, UnitDetailView, UnitRawView } from '@diy-agent/chat-transport-rpc';
-import { jumpToMessage } from '../askJump';
 import { useUnitDetail } from '../useUnitDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { ArtifactRow } from './ArtifactRow';
@@ -127,7 +126,6 @@ export function UnitNeedDetail({
     roomId,
     unitId,
     initialSource = false,
-    onOpenUnit,
     head = false,
 }: {
     roomId: string;
@@ -142,11 +140,8 @@ export function UnitNeedDetail({
      * 2026-12-09 用户报「同一句话显示 3 次」，多的那两处就是错把 tab 的头用到了卡面上。
      */
     head?: boolean;
-    /**
-     * 点一条「需求」时换一个 tab 看它 —— 拍平之后，需求只能从目标里点进去，
-     * 没有这一条就只能是死文本（用户 2026-11-27：外面是目标，里面是小目标）。
-     */
-    onOpenUnit?: (unitId: string, title: string) => void;
+    // 2026-12-09 第三轮删了「子项」一行，于是 `onOpenUnit`（点子项换 tab）整条路也跟着没了：
+    // 卡片原地展开，没必要再从详情里跳第二条。
 }): React.JSX.Element {
     const [source, setSource] = React.useState(initialSource);
     const { detail, error } = useUnitDetail(roomId, unitId);
@@ -184,7 +179,7 @@ export function UnitNeedDetail({
             ) : detail === null ? (
                 <div className="text-[11px] text-muted-foreground">读取中…</div>
             ) : (
-                (({ need, decisions, notes }: UnitDetailView) => (
+                (({ need, decisions }: UnitDetailView) => (
                     <>
                         {/* 独立 tab 才自报：状态 / 号 / 标题一行，需求全文一行（与标题相同就不再来一遍） */}
                         {head && (
@@ -204,31 +199,16 @@ export function UnitNeedDetail({
                             </div>
                         )}
 
-                        {/* 卡片展开时需求全文**不在这里重复**：卡面那两行已放开截断，全文就在上面。
-                            这里只放卡面上没有的：「当时是谁哪句话提的」「当时定了什么」。 */}
-                        {(need.sourceQuote !== undefined || decisions.length > 0) && (
+                        {/* 2026-12-09 第三轮：卡面上没有的只剩「当时定了什么」（决策）。
+                            原话引用（↩ … 跳到那条消息）已删 —— 人已看过那条消息，卡上再挂一次只占地方。 */}
+                        {decisions.length > 0 && (
                             <div className="flex flex-col gap-1">
-                                {need.sourceQuote !== undefined && (
-                                    <button
-                                        type="button"
-                                        onClick={() => jumpToMessage(need.source)}
-                                        className="block w-full rounded border-l-2 border-sky-500/40 pl-2 text-left text-xs text-muted-foreground hover:text-foreground"
-                                    >
-                                        <span className="mr-1 text-sky-500">↩</span>
-                                        {need.sourceQuote.author || '有人'}：{need.sourceQuote.text}
-                                        <span className="ml-1 text-sky-500">跳到那条消息 →</span>
-                                    </button>
-                                )}
-                                {decisions.length > 0 && (
-                                    <>
-                                        <div className="text-[10px] text-muted-foreground">决策</div>
-                                        <ul className="flex flex-col gap-1">
-                                            {decisions.map((line) => (
-                                                <Line key={line.seq} line={line} />
-                                            ))}
-                                        </ul>
-                                    </>
-                                )}
+                                <div className="text-[10px] text-muted-foreground">决策</div>
+                                <ul className="flex flex-col gap-1">
+                                    {decisions.map((line) => (
+                                        <Line key={line.seq} line={line} />
+                                    ))}
+                                </ul>
                             </div>
                         )}
 
@@ -273,13 +253,8 @@ export function UnitNeedDetail({
                                         ))}
                                     </ul>
                                 )}
-                                {notes.length > 0 && (
-                                    <ul className="flex flex-col gap-1 border-t border-border pt-1">
-                                        {notes.slice(-6).map((line) => (
-                                            <Line key={line.seq} line={line} />
-                                        ))}
-                                    </ul>
-                                )}
+                                {/* journal 的 progress 行不再混进来（2026-12-09 人问「这个算 checks？算 log 吧」）：
+                                    验收块只放验收项；进展日志在会话流里已有一条，这里再来一遍是两份。 */}
                             </div>
                         </Block>
 
@@ -312,35 +287,6 @@ export function UnitNeedDetail({
                             </div>
                         )}
 
-                        {detail.children.length > 0 && (
-                            <FoldRow label="子项" meta={`${detail.children.length} 条`}>
-                                <ul className="flex flex-col">
-                                    {detail.children.map((child) => (
-                                        <li key={child.id}>
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    onOpenUnit === undefined
-                                                        ? undefined
-                                                        : onOpenUnit(child.id, child.title)
-                                                }
-                                                className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-muted"
-                                            >
-                                                <span
-                                                    className={`size-1.5 shrink-0 rounded-full ${unitStatusMeta(child.status).dot}`}
-                                                />
-                                                <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                                                    {child.title}
-                                                </span>
-                                                <span className="shrink-0 text-xs text-muted-foreground">
-                                                    {child.accept.trim() === '' ? '缺验收' : child.accept}
-                                                </span>
-                                            </button>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </FoldRow>
-                        )}
                     </>
                 ))(detail)
             )}

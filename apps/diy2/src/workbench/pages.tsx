@@ -320,26 +320,13 @@ function TaskDetail({ room }: { room: Room }) {
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 function UnitsBody() {
-    const api = useWb();
     const room = useSelectedRoom();
     if (!room) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill">
-            {/* 点一条需求 = 在**对话旁**开一个 tab（`conversation` 区域）：需求详情是与对话
-                平行的内容，不该挤在左侧窄栏里，也不该让左栏在列表 / 详情之间来回切 */}
-            <UnitBoardView
-                room={room}
-                onOpenUnit={(unitId, title) =>
-                    api.openView({
-                        kind: 'unit-detail',
-                        title: title.length > 14 ? `${title.slice(0, 14)}…` : title,
-                        area: 'conversation',
-                        params: { roomId: room.id, unitId },
-                        // 每次替换掉当前那条：详情是「看的那一条在变」，不是并排比较
-                        replaceKind: true,
-                    })
-                }
-            />
+            {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenUnit ——
+                详情只跟卡片走；`unit-detail` tab 只剩「正文里的 unit: 链接」这一个入口。 */}
+            <UnitBoardView room={room} />
         </div>
     );
 }
@@ -517,20 +504,7 @@ function UnitDetailTab({ roomId, unitId }: { roomId: string; unitId: string }) {
         <div className="wb-fill">
             {/* 小目标点开 = 同一条路径（`replaceKind`：详情是「看的那一条在变」，不并排比较）。
                 `head`：独立 tab 里没有卡面，得自己说清「这是哪一条」（卡片展开时不传）。 */}
-            <UnitNeedDetail
-                roomId={roomId}
-                unitId={unitId}
-                head
-                onOpenUnit={(next, title) =>
-                    api.openView({
-                        kind: 'unit-detail',
-                        title: title.length > 14 ? `${title.slice(0, 14)}…` : title,
-                        area: 'conversation',
-                        params: { roomId, unitId: next },
-                        replaceKind: true,
-                    })
-                }
-            />
+            <UnitNeedDetail roomId={roomId} unitId={unitId} head />
         </div>
     );
 }
