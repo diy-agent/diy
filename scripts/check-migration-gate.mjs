@@ -180,21 +180,41 @@ try {
         // 这段时间**必须**报「已经迁完 + switching」，绝不能还是开始前的快照（26/27）——
         // 页面据此会显示「开始迁移」，点了打在一个已迁完的库上（=「点了没反应」）。
         let sawSwitching = false;
+        let sawWindow = false;
         let stale = null;
-        for (let i = 0; i < 600; i++) {
+        // 预算按**墙钟**封顶而不是采样次数（2026-12-09 换 Linux CI 时踩到）：原先写
+        //   `for (let i = 0; i < 600; i++) { …; if (body.running === true) continue; … }
+        // 而 `continue` 那条**不 sleep** —— 于是一圈就等于一次 HTTP 往返，预算实际是「600 个往返」。
+        // 本机（macOS）一圈 ~3.8ms、迁移跑 1.3s，刚好在 600 圈内看到空窗；Linux CI 上往返更快、
+        // 迁移更慢，600 圈在迁移**还没跑完**时就烧完了 ⇒ 循环退出，sawSwitching 永远 false，
+        // 而 `stale === null` 同时变成**假通过**（根本没采到空窗的样，不是「没除旧快照」）。
+        // 所以：① 按时间封顶；② running 期间也要 sleep（别拿 HTTP 当忙轮询）；
+        //        ③ 采不到空窗时要说出来（sawWindow），不能默默当成通过。
+        const deadline = Date.now() + 120_000;
+        while (Date.now() < deadline) {
             const { body } = await getJson(`${serverA.base}/api/migrate/state`);
             if (body?.mode !== 'migrate') break;
-            if (body.running === true) continue;
-            // 子进程已结束、真 app 还没换好
+            if (body.running === true) {
+                await sleep(20);
+                continue;
+            }
+            // 子进程已结束、真 app 还没换好 —— 这才是那条「空窗」
+            sawWindow = true;
             if (body.version?.applied !== body.version?.total) {
                 stale = body.version;
                 break;
             }
             if (body.switching === true) sawSwitching = true;
-            await sleep(100);
+            await sleep(20);
         }
-        check('空窗里不返回陈旧快照', stale === null, `applied/total = ${JSON.stringify(stale)}`);
-        check('空窗里明确报 switching', sawSwitching, '迁移完成后到换 app 之间没出现过 switching=true');
+        check('空窗里不返回陈旧快照', stale === null && sawWindow, sawWindow ? `applied/total = ${JSON.stringify(stale)}` : '没采到空窗样本，本条无从判定');
+        check(
+            '空窗里明确报 switching',
+            sawSwitching,
+            sawWindow
+                ? '空窗内没报过 switching=true'
+                : '没采到「已迁完、还没换好」的样本（窗口短于 20ms 采样间隔？）—— 量不到不等于通过',
+        );
 
         const ready = await waitMode(serverA.base, 'ready');
         check('迁完自动换成真 app', ready.mode === 'ready');
