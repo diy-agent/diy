@@ -23,10 +23,20 @@ import type { ExportResultCallback, FileExporterOptions, FileSpanEntry, RotateOp
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 5;
 const DEFAULT_MAX_DAYS = 14;
-/** attrs 的字节上限（span 属性通常是几个短键值，超了说明有人塞了大对象） */
-const DEFAULT_MAX_ATTRS_BYTES = 2048;
-/** 单行兜底上限 */
-const MAX_RECORD_BYTES = 16 * 1024;
+/**
+ * attrs 的字节上限。
+ *
+ * **从 2048 提到 16 KB**（2026-12-06）：以前这个数假设「span 属性就是几个短键值」，
+ * 但观测正文落地后 `gen_ai.input.messages` 一个键就能有 8 KB（已被上游预算卡过）。
+ * 2048 会让这类 span 整个被丢成 `{truncated:true}` —— 实测一条 7746 字节的 llm span 属性
+ * 直接只剩截断标记，等于「埋点做了、文件里没有」。
+ *
+ * 为什么不需要担心无限大：上游（`llm-content.ts`）已经把正文总字节预算卡在 8 KB，
+ * 这里只是让出口不比入口更严。
+ */
+const DEFAULT_MAX_ATTRS_BYTES = 16 * 1024;
+/** 单行兜底上限（比 attrs 预算宽：还要装 trace 三件套 / 名字 / 时长等外壳） */
+const MAX_RECORD_BYTES = 32 * 1024;
 const EXPORT_SUCCESS = 0;
 const EXPORT_FAILED = 1;
 
@@ -80,12 +90,29 @@ function statusOf(code: number | undefined): string {
     return 'unset';
 }
 
-/** 一条 span → 落盘 entry（trace 三件套 + 名字 + 时长 + 状态 + 属性） */
-function toEntry(span: ExportedSpan, maxAttrsBytes: number): FileSpanEntry {
+/**
+ * 一条 span → entry（trace 三件套 + 名字 + 时长 + 状态 + 属性）。
+ *
+ * 导出给**内存级存储**用：落盘与「内存里最近 N 条」必须是同一个形状，
+ * 否则读的人要按来源分两套解析（而它们说的是同一件事）。
+ */
+export function spanEntryOf(
+    span: ExportedSpan,
+    maxAttrsBytes: number,
+    /**
+     * 用这份属性代替 `span.attributes`（内存出口要「压大留小」，见 `span-ring`）。
+     *
+     * 为什么不直接传一个 `{ ...span, attributes }` 的浅拷贝：`spanContext()` / `duration`
+     * 在**原型**上，展开就没了 —— 拿到的是 `undefined`，一调就抛（实测：内存出口里
+     * 带正文的 llm span 一条都进不去，其它的都在）。这条坑 2026-12-08 在 OTel 的
+     * span 替身上踩过一次，这次是同一个。
+     */
+    attributes?: Readonly<Record<string, unknown>>,
+): FileSpanEntry {
     const start = hrTimeToDate(span.startTime);
     const ctx = span.spanContext();
     const parent = span.parentSpanContext;
-    const attrs = sanitizeData(span.attributes ?? {}, maxAttrsBytes);
+    const attrs = sanitizeData(attributes ?? span.attributes ?? {}, maxAttrsBytes);
     const durationMs = span.duration[0] * 1000 + Math.round(span.duration[1] / 1_000_000);
     return {
         at: localISOString(start),
@@ -102,7 +129,7 @@ function toEntry(span: ExportedSpan, maxAttrsBytes: number): FileSpanEntry {
 function buildLine(entry: FileSpanEntry): string {
     const line = `${JSON.stringify(entry)}\n`;
     if (Buffer.byteLength(line, 'utf8') <= MAX_RECORD_BYTES) return line;
-    // 兜底：保结构、丢属性（正常路径到不了这里）
+    // 兜底：保结构、丢属性（正常路径到不了这里：attrs 预算 ≤ MAX_RECORD_BYTES 的一大半）
     return `${JSON.stringify({ ...entry, attrs: { truncated: true } })}\n`;
 }
 
@@ -186,7 +213,7 @@ export class FileSpanExporter {
     }
 
     private async write(span: ExportedSpan): Promise<void> {
-        const entry = toEntry(span, this.options.maxAttrsBytes);
+        const entry = spanEntryOf(span, this.options.maxAttrsBytes);
         const at = hrTimeToDate(span.startTime);
         const day = dayKey(at);
         const file = join(this.options.dir, `${day}.jsonl`);

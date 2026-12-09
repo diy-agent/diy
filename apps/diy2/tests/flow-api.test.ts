@@ -42,17 +42,6 @@ function makeFlow(): {
     setLastActivity: (at: number | undefined) => void;
 } {
     const store = openStore(':memory:');
-    store.upsertBotProfile({
-        id: 'profile-task',
-        type: 'task',
-        name: '任务助手',
-        color: '#a1a1aa',
-        instructions: '',
-        modelKey: null,
-        reasoningEffort: null,
-        createdAt: 1,
-        updatedAt: 1,
-    });
     // 一个项目（2026-12-05：项目也能起工作流，列表按归属查）
     store.saveProject({ id: 'proj:1', name: '项目', workspace: '/tmp' });
     store.saveTask({

@@ -7,18 +7,20 @@
 export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifact-title': '9c86f97d50b0c762', /* 036-artifact-title.ts */
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
-    'bot-id-semantics': '469334b7812545df', /* 029-bot-id-semantics.ts */
+    'bot-id-semantics': 'ddcd0339e8653290', /* 029-bot-id-semantics.ts */
     'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
     'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
     'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
-    'c1': '30868446ff5d0951', /* 062-unit-plan-checks.ts */
+    'c1': '30868446ff5d0951', /* 065-unit-plan-checks.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
+    'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
     'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
     'delivery-text': '24364cd872d248a9', /* 026-delivery-text.ts */
+    'drop-bot-profiles': 'ca53f7e470555739', /* 064-drop-bot-profiles.ts */
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
     'drop-old-workflow': '4ac9fc89c7f232b8', /* 051-drop-old-workflow.ts */
     'drop-primary-and-persona-ref': 'c4346d505be65721', /* 034-drop-primary-and-persona-ref.ts */
@@ -36,6 +38,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */
     'legacy-journal': '7d3603fb5ed0f719', /* 015-legacy-journal.ts */
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
+    'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
     'offload-tool-outputs': '351bacd7c29e61ca', /* 021-offload-tool-outputs.ts */
     'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
@@ -58,11 +61,11 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
     'turn-retries': '0712351d686e6776', /* 058-turn-retries.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
-    'unit-focus-and-closed': '8912e4ee70940785', /* 065-unit-focus-and-closed.ts */
+    'unit-focus-and-closed': '8912e4ee70940785', /* 068-unit-focus-and-closed.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
-    'unit-requirement': 'f0b2f3384072f667', /* 063-unit-requirement.ts */
-    'unit-single-level': '46a343b9a2d4be82', /* 064-unit-single-level.ts */
+    'unit-requirement': 'f0b2f3384072f667', /* 066-unit-requirement.ts */
+    'unit-single-level': '46a343b9a2d4be82', /* 067-unit-single-level.ts */
     'workflow': '54045aacdefec553', /* 039-workflow.ts */
     'workflow-abilities': '9b40b19e34753169', /* 042-workflow-abilities.ts */
     'workflow-brief': '02ca2198527842b3', /* 048-workflow-brief.ts */

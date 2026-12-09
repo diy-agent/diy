@@ -173,6 +173,18 @@ describe('P2 子 span', () => {
         expect(tool.attributes['gen_ai.tool.call.id']).toBe('c1');
     });
 
+    it('工具调用的入参 / 出参进 span（Langfuse 的 TOOL 面板靠它，否则只剩一个名字）', async () => {
+        // 正文开关第三级看 `DIY_ENV`（非 test/development 就关）；vitest 里没人帮我们设
+        process.env['DIY_ENV'] = 'test';
+        const { spans: exported } = await runTurn([() => toolCallReply('c1'), () => textReply()]);
+        delete process.env['DIY_ENV'];
+        const tool = exported.find((s) => s.name === 'diy2.tool.echo')!;
+        // 入参：工具收到的那个值（关掉正文开关时这两个键不该出现，见下一条）
+        expect(tool.attributes['langfuse.observation.input']).toBeDefined();
+        // 出参：工具返回的值
+        expect(tool.attributes['langfuse.observation.output']).toBeDefined();
+    });
+
     it('所有 span 都 ended（没有漏 end 的悬空 span）', async () => {
         const { spans: exported } = await runTurn([() => toolCallReply('c1'), () => textReply()]);
         for (const span of exported) expect(span.ended).toBe(true);

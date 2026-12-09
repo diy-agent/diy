@@ -14,7 +14,23 @@ import {
     type SessionInfo,
 } from '@diy-agent/chat-core';
 import { RpcChatClient } from '@diy-agent/chat-transport-rpc';
-import { botOfInstance, botOfProfile, type BotProfile, type BotProfileDefaults } from '@diy-agent/protocol';
+/**
+ * 界面上「一个 bot 行」的形状。
+ *
+ * 类型定义在 UI 这边（2026-12-09）：`BotProfile` 已经从协议里删掉了（数据库里也没有
+ * 模板表），这里只是为了不改模型 chip 那一圈代码而保留的同形视图。
+ */
+export interface BotProfile {
+    readonly id: string;
+    readonly type: string;
+    readonly name: string;
+    readonly color: string;
+    readonly instructions: string;
+    readonly modelKey: string | null;
+    readonly reasoningEffort: string | null;
+    readonly createdAt: number;
+    readonly updatedAt: number;
+}
 import * as React from 'react';
 
 import {
@@ -95,11 +111,12 @@ export function conversationOf(roomId: string): ConversationStore {
 
 interface ShellState {
     rooms: Room[];
-    /** 机器人配置表（真源 `bot_profiles`）：成员由它与房间类型派生，界面上「谁在这个房间」靠它 */
+    /**
+     * bot 行（真源 `bots`，2026-12-09 起没有出生模板）：名字 / 颜色 / 人格 / 模型都由
+     * 服务端现算后一次给全（`bots.list`）。界面按 id 反查。
+     */
     botProfiles: BotProfile[];
-    /** 类型默认设置（`bot_profile_defaults`）：机器人的 modelKey 走 override ?? 类型默认 */
-    botProfileDefaults: BotProfileDefaults[];
-    /** 角色 id → 房间里的化身。派生的投影，让老代码（按 bot 查名字/颜色）不用改 */
+    /** bot id → 房间里的化身（同上，按 id 索引的投影，老代码不用改） */
     bots: Record<string, Bot>;
     /**
      * 「在看哪儿」的真相 —— 一个能写进地址栏的位置（`/room/task/t-001`）。
@@ -188,7 +205,6 @@ interface ShellState {
 let state: ShellState = {
     rooms: [],
     botProfiles: [],
-    botProfileDefaults: [],
     bots: {},
     // id 为空 = 「还没定」，首屏由 resolveAddress 从地址栏或第一个房间补上
     address: addressOf(DEFAULT_PAGE, ''),
@@ -270,21 +286,12 @@ export function useRooms(): Room[] {
     );
 }
 
-/** 只订阅机器人配置表（设置页「机器人」那一段用）。成员名单由它与房间类型派生。 */
+/** 只订阅 bot 行（模型 chip 按房间反查它自己那一个）。 */
 export function useBotProfiles(): BotProfile[] {
     return React.useSyncExternalStore(
         subscribeShell,
         () => state.botProfiles,
         () => state.botProfiles,
-    );
-}
-
-/** 只订阅类型默认设置（`bot_profile_defaults`）。 */
-export function useBotProfileDefaults(): BotProfileDefaults[] {
-    return React.useSyncExternalStore(
-        subscribeShell,
-        () => state.botProfileDefaults,
-        () => state.botProfileDefaults,
     );
 }
 
@@ -927,53 +934,28 @@ export async function refreshCatalog(): Promise<void> {
     });
 }
 
-/**
- * botId → 化身。两段 id 空间并存：
- *   · profile id —— 老库成员 / 角色页
- *   · 实例 id `bot-<领域>` —— 2026-11-29 起房间成员的默认口径
- *
- * 实例只换 identity，名字 / 颜色 / 人格 / 模型仍取它的出生模板（成员带的 `profileId`）。
- * 从前只按 profile 建这张表，实例 id 一个都查不到：活动条显示裸 id、@ 补全漏人。
- */
-function botsOf(
-    botProfiles: readonly BotProfile[],
-    defaultsOf: (type: string) => BotProfileDefaults | undefined,
-    rooms: readonly Room[],
-): Record<string, Bot> {
-    const out: Record<string, Bot> = {};
-    for (const profile of botProfiles) out[profile.id] = botOfProfile(profile, defaultsOf(profile.type));
-    for (const room of rooms) {
-        // 老测试 / 老客户端给的 Room 可能没有 members（侧栏只需要 botIds）：缺就当没有实例
-        for (const member of room.members ?? []) {
-            if (out[member.botId] !== undefined) continue;
-            const profile =
-                member.profileId === undefined ? undefined : botProfiles.find((item) => item.id === member.profileId);
-            /*
-             * 找不到出生模板（成员没带 profileId，或那个模板已删）也要有身份行：
-             * 之前直接 `continue` 跳过 —— 结果是侧栏活动条 / @ 补全 / 回执里全是裸 id
-             * （实测「发给：bot-wf-mx7hq0e1kpmm-dev」）。名字下面按实例 id 派生，照样认得出。
-             */
-            const bot: Bot =
-                profile === undefined
-                    ? { id: member.botId, name: member.botId, color: '#9ca3af', persona: '', modelKey: '' }
-                    : botOfInstance(profile, member.botId, defaultsOf(profile.type));
-            /*
-             * 工作流步骤 bot（2026-12-03）：名字 = **节点名**（`dev` / `review`），与服务端
-             * `botIdentitiesOf` 的派生规则对齐。
-             *
-             * 不拼「<工作流标题> · dev」：标题是启动时那句话，动辄三四十字，消息作者、
-             * @ 补全、回执全被它撑满（用户实测「名字太长了」）。是哪个 run 靠消息上的
-             * 工作流归属标签（`w1.1 · dev`）区分，名字只需要说「哪一步」。
-             */
-            const parsed = /^bot-(wf-[a-z0-9]+)-([a-z0-9_-]+)$/i.exec(member.botId);
-            if (parsed === null) {
-                out[member.botId] = bot;
-                continue;
-            }
-            out[member.botId] = { ...bot, name: parsed[2] ?? bot.name };
-        }
+/** `bots.list` 的返回 → 化身表 + 给模型 chip 用的「行」视图 */
+type BotListRow = Bot & { type?: string; reasoningEffort?: string };
+
+function projectionOf(rows: readonly BotListRow[]): { bots: Record<string, Bot>; profiles: BotProfile[] } {
+    const bots: Record<string, Bot> = {};
+    const profiles: BotProfile[] = [];
+    for (const row of rows) {
+        bots[row.id] = row;
+        profiles.push({
+            id: row.id,
+            type: row.type ?? '',
+            // 用户 2026-12-09：「名字在本 room 统一为 bot」—— 界面上不再有可编辑的角色名
+            name: row.name,
+            color: row.color,
+            instructions: row.persona,
+            modelKey: row.modelKey === '' ? null : row.modelKey,
+            reasoningEffort: row.reasoningEffort ?? null,
+            createdAt: 0,
+            updatedAt: 0,
+        });
     }
-    return out;
+    return { bots, profiles };
 }
 
 /**
@@ -983,16 +965,9 @@ function botsOf(
  * `bots`，所以两个字段必须同一笔 emit —— 分开写会有一帧「角色新了、名字还是旧的」。
  */
 export async function refreshBotProfiles(): Promise<void> {
-    const botProfiles = await client.botProfiles.list();
-    // 类型默认设置：老客户端 / 测试的假客户端可能没有这个通道，容错成空
-    const botProfileDefaults: BotProfileDefaults[] = (await client.botProfiles.config?.list?.()) ?? [];
-    const defaultsOf = (type: string) => botProfileDefaults.find((config) => config.type === type);
-    emit({
-        ...state,
-        botProfiles,
-        botProfileDefaults,
-        bots: botsOf(botProfiles, defaultsOf, state.rooms),
-    });
+    const rows = (client.bots?.list === undefined ? [] : await client.bots.list()) as BotListRow[];
+    const { bots, profiles } = projectionOf(rows);
+    emit({ ...state, botProfiles: profiles, bots });
 }
 
 /** 活动流已经报过帧（含首帧）⇒ 此后 `running` 以它为准，不再看 `rooms.list` 的初值 */
@@ -1032,13 +1007,15 @@ function watchActivityFeed(): void {
 async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 模型目录跟着同一趟回来（真源 model.yaml；界面不再自带 provider 表）：
     // 走 `diy2.models.list`，与 rooms / bots 共用同一条 RPC 连接
-    const [rooms, botProfiles, catalog] = await Promise.all([
+    const [rooms, botRows, catalog] = await Promise.all([
         client.rooms.list(),
-        client.botProfiles.list(),
+        // 老客户端 / 测试的假客户端可能还没有这条通道 —— 没有就当空表（房间照样列得出来）
+        client.bots?.list === undefined ? Promise.resolve([]) : client.bots.list(),
         client.models.list(),
     ]);
-    // 类型默认配置：老客户端 / 测试的假客户端可能没有这个通道，容错成空（role_config 空时行为不变）
-    const botProfileDefaults: BotProfileDefaults[] = (await client.botProfiles.config?.list?.()) ?? [];
+    // 化身由服务端现算（名字从依附对象来，前端算不出来）——
+    // 老客户端 / 测试的假客户端没有这条通道时容错成空表
+    const { bots, profiles: botProfiles } = projectionOf((botRows ?? []) as BotListRow[]);
     // 侧栏 ✎ 的初始值：不用打开过房间；本端改过的 owner 由 drafts 自己说了算
     drafts.seed(rooms);
     // 「最后活动」跟着同一次列表请求回来，不逐房间查（那会是 N+1）
@@ -1121,9 +1098,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         unread,
         broken,
         botProfiles,
-        botProfileDefaults,
-        // 化身从配置派生（名字 / 颜色 / 指令 / 模型唯一的转换点）：成员名单仍然按房间的 spec 过滤
-        bots: botsOf(botProfiles, (type) => botProfileDefaults.find((c) => c.type === type), rooms),
+        bots,
         loaded: true,
         // 地址没变就沿用旧引用：`useAddress()` 的快照就是它，同值换新对象等于给整张侧栏
         // 发一次「变了」的信号。`pickAddress` 多数分支会给旧对象，但 fallback / 首屏那条
@@ -1255,6 +1230,26 @@ function modelArg(modelKey: string): { modelKey?: string } {
 }
 
 export const actions = {
+    /**
+     * 改某个 bot 的模型 / 推理强度（2026-12-09：`bots` 行就是它的全部配置）。
+     *
+     * 写完重拉会话 —— 服务端已经把新模型推给已建 session，这里同步界面上的「实际模型」
+     * （否则 chip 要等下一次面板刷新才变）。
+     */
+    async setBotModel(
+        botId: string,
+        patch: { modelKey?: string | null; reasoningEffort?: string | null },
+    ): Promise<void> {
+        await client.bots.setModel({
+            botId,
+            modelKey: patch.modelKey === undefined ? null : patch.modelKey,
+            ...(patch.reasoningEffort === undefined ? {} : { reasoningEffort: patch.reasoningEffort }),
+        });
+        const roomId = state.bots[botId]?.homeRoomId;
+        if (roomId !== undefined) await actions.refreshSessions(roomId);
+        await refreshBotProfiles();
+    },
+
     bootstrap(): void {
         // 首屏：连不上后端就一直退避重试，直到成功（见 runBootstrap）
         if (bootTimer !== undefined) return;

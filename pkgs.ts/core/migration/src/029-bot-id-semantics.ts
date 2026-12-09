@@ -58,6 +58,12 @@ export const migration: Migration = {
     },
     done: (rt) => {
         if (!rt.hasTable('bots') || !rt.hasTable('deliveries')) return true;
+        /*
+         * 2026-12-09：`profile_id` 列被 064 删掉了 —— 那之后这条判据无从查起，
+         * 而且**语义上已经完成**（没有 profile 就没有「投递仍写 profile id」这回事）。
+         * 不判列在不在的话，每次启动调一遍 done() 都会抛 `no such column: b.profile_id`。
+         */
+        if (!rt.columns('bots').has('profile_id')) return true;
         // 还有「投递收件人仍写着 profile id」的就说明没改完
         const row = rt.db
             .prepare(
@@ -70,6 +76,7 @@ export const migration: Migration = {
     },
     up: (rt) => {
         if (!rt.hasTable('bots')) return;
+        if (!rt.columns('bots').has('profile_id')) return; // 064 之后没有这一列，也就没什么可搬的
         const bots = rt.db
             .prepare(
                 `SELECT id, profile_id, domain_id FROM bots

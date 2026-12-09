@@ -20,6 +20,10 @@ import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
 import { installTracing } from './trace';
+import { replaySpool, sendTraceBatch } from './spool';
+import { resolveOtlpAuth } from './otlp';
+import { declareRuntimeEnv } from './runtime-env';
+import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { announce, retract } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
@@ -57,6 +61,11 @@ const config = await resolveConfig({
 });
 // 日志装配要在一切要说的话之前：此后本进程不再直接碰 console（一处写日志、两处落地）。
 // 级别只看 `DIY_LOG_LEVEL`（不是配置项，不进 argv —— 它是「这次怎么看日志」不是「应用怎么跑」）。
+// 下游包的身份信号**必须在一切读 env 的装配之前**写完（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）
+// —— 顺序不是洁癖：`installTracing` 之后的启动行要报告「正文捕获开没开」，那条裁决读的正是
+// `process.env.DIY_ENV`；晚一步就会读到外层 shell 继承来的值（见 ./runtime-env）。
+declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
+
 const appLog = installAppLog({
     home: config.home,
     level: process.env['DIY_LOG_LEVEL'],
@@ -70,10 +79,31 @@ const boot = appLog.open('boot');
 const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
 // 自包含：缺省就落本地文件（不需要任何环境变量 / 外部 collector）；给了 endpoint 再加一条 OTLP。
 if (tracing.enabled) {
+    // 正文捕获的状态**必须在这里说一句**（u12）：它是「dev 缺省开、生产缺省关」的三级裁决结果，
+    // 而人问的第一个问题永远是「我这次看到的 span 里到底有没有正文」。不说就等于让人去猜环境变量。
+    const content = contentCapturePlanOf();
     boot.info('调用链已开', {
         dir: tracing.dir ?? null,
         otlp: tracing.otlp ?? null,
         auth: tracing.authSource,
+        // 正文捕获：开着才有 `gen_ai.input/output.messages`
+        content: content.enabled ? `on (≤${String(content.maxChars)} 字/条)` : 'off',
+    });
+}
+// 离线补发（u4）：上次没发出去、留在 spool 里的批次，endpoint 恢复后**启动即补**。
+// 放在这里而不是定时器：diy2 是单机应用，「重连」实际上就是「重启/换网后重开」，
+// 启动这一刻最接近「网络刚恢复」。失败不阻塞启动（它就是旁路）。
+if (tracing.spoolDir !== undefined) {
+    const spoolAuth = resolveOtlpAuth({ home: config.home, env: process.env, signal: 'traces' });
+    void replaySpool(
+        tracing.spoolDir,
+        (body) => sendTraceBatch(tracing.otlp as string, spoolAuth.headers, body),
+        (message, detail) => boot.info(message, { ...detail, spool: tracing.spoolDir }),
+    ).then((result) => {
+        // 一句话说清「补了多少、还剩多少」—— 剩下的会在下次启动或 `diy2 traces replay` 时再试
+        if (result.sent > 0 || result.kept > 0) {
+            boot.info('离线 span 补发', { sent: result.sent, kept: result.kept, bytes: result.bytes });
+        }
     });
 }
 // 应用日志同样只多不少：给了 endpoint 就把日志也推出去（本地 jsonl 照写，见 ./otlp）。
@@ -89,10 +119,6 @@ for (const note of config.notes) boot.warn(note);
 // entity-runtime 读 model.yaml 的路径（懒读：只在真发请求时用，所以此处设置即生效）。
 // 这是**出**：给它一个信号，不是我们自己读环境。
 // `DIY_HOME` 也一并交给它 —— 否则它拿不到数据根，只能回落 `~/.diy`（= 测试实例用了生产配置）。
-process.env['DIY_HOME'] ??= config.home;
-// `=` 不是 `??=`：外层 shell / agent 里漏出来的 `DIY_MODEL_CONFIG`（常指向 diy1 的
-// `~/.diy/model.yaml`）一旦被继承，实例就“用自己的库、别人的 key”。数据根说话。
-process.env['DIY_MODEL_CONFIG'] = config.modelConfigPath;
 const hint = modelConfigHint(config);
 if (hint !== null) boot.warn(hint);
 
@@ -139,14 +165,14 @@ if (migration.drift.length > 0) {
     boot.warn('迁移文件在跑过之后被改过（已迁的库不会重放，改动不生效）', { drift: migration.drift });
 }
 
-let app = migration.pending ? null : await createDiy2App({ config, port: portOf });
+let app = migration.pending ? null : await createDiy2App({ config, port: portOf, tracing });
 const migrator = migration.pending
     ? await createMigrateModeApp({
           config,
           port: portOf,
           info: infoOf,
           onDone: async () => {
-              app = await createDiy2App({ config, port: portOf });
+              app = await createDiy2App({ config, port: portOf, tracing });
               const restarted = app;
               resumeIfEnabled(config, () => restarted.resume());
               restarted?.startWatchdog();

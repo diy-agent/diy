@@ -65,10 +65,15 @@ import { migration as m59 } from './059-bots-soft-delete.js';
 // 我的两条（##59）：重编号到 060 / 061 —— main 已经把 039～059 全部占走（workflow 系列）。
 import { migration as m60 } from './060-task-project-required.js';
 import { migration as m61 } from './061-task-status-two-states.js';
-import { migration as m62 } from './062-unit-plan-checks.js';
-import { migration as m63 } from './063-unit-requirement.js';
-import { migration as m64 } from './064-unit-single-level.js';
-import { migration as m65 } from './065-unit-focus-and-closed.js';
+import { migration as m62 } from './062-conclusion-items.js';
+import { migration as m63 } from './063-notify-into-items.js';
+import { migration as m64 } from './064-drop-bot-profiles.js';
+// 账本四连（##73）：main 已把 062～064 占走（conclusion / notify / drop-bot-profiles），
+// 所以这一组顺延成 065～068 —— `id` 不变（版本表按 id 记，改名不影响已迁过的库）。
+import { migration as m65 } from './065-unit-plan-checks.js';
+import { migration as m66 } from './066-unit-requirement.js';
+import { migration as m67 } from './067-unit-single-level.js';
+import { migration as m68 } from './068-unit-focus-and-closed.js';
 import type { Migration } from './types.js';
 
 /**
@@ -144,6 +149,9 @@ export const migrations: readonly Migration[] = [
     m63,
     m64,
     m65,
+    m66,
+    m67,
+    m68,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

@@ -22,6 +22,8 @@ import { join } from 'node:path';
 import { createServer as createViteServer } from 'vite';
 
 import { describeConfig, isProdHome, modelConfigHint, resolveConfig } from './config';
+import { declareRuntimeEnv } from './runtime-env';
+import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { installAppLog } from './log';
 import { installTracing } from './trace';
 import { announce, retract } from './registry';
@@ -69,6 +71,11 @@ const config = await resolveConfig({
     mode: options.input.mode,
     overrides: toOverrides(options.input),
 });
+// 下游包的身份信号**必须在一切读 env 的装配之前**写完（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）
+// —— 顺序不是洁癖：`installTracing` 之后的启动行要报告「正文捕获开没开」，那条裁决读的正是
+// `process.env.DIY_ENV`；晚一步就会读到外层 shell 继承来的值（见 ./runtime-env）。
+declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
+
 // dev 入口也装配日志：agent 的 onError 走 OTel 接口（默认 noop），不装就只有文件里看得见
 // —— 开发时反而更要看终端。装配在 config 之后（要 home）。
 const appLog = installAppLog({
@@ -81,10 +88,20 @@ const boot = appLog.open('dev');
 // 调用链与生产入口同一处裁决（./trace）：dev 的 env 是 development ⇒ 全采。
 // 缺省就落 <home>/log/trace/（自包含）；给了 OTEL_EXPORTER_OTLP_ENDPOINT 再加一条 OTLP。
 const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
-if (tracing.enabled && tracing.dir !== undefined) boot.info('调用链落本地文件', { dir: tracing.dir });
+if (tracing.enabled && tracing.dir !== undefined) {
+    // 与生产入口同一句话：正文捕获开没开（u12）—— dev 下缺省开，但值得人人看见
+    const content = contentCapturePlanOf();
+    boot.info('调用链落本地文件', {
+        dir: tracing.dir,
+        content: content.enabled ? `on (≤${String(content.maxChars)} 字/条)` : 'off',
+    });
+}
 // 与生产入口同一句话：推了外部后端就得让人一眼看见，否则「有没有上行」只能靠猜
-if (tracing.enabled && tracing.otlp !== undefined) {
-    boot.info('调用链外送已开', { otlp: tracing.otlp, auth: tracing.authSource });
+if (tracing.enabled && tracing.exports.length > 0) {
+    // 多出口时逐条列出来 —— 只说第一条会让人以为「另一个后端没推」
+    for (const item of tracing.exports) {
+        boot.info('调用链外送已开', { name: item.name, otlp: item.endpoint, auth: item.authSource });
+    }
 }
 if (appLog.otlp !== undefined) boot.info('应用日志外送已开', { otlp: appLog.otlp, auth: appLog.authSource });
 if (appLog.authSource === 'invalid') {
@@ -100,9 +117,6 @@ if (isProdHome(config.home) && options.input.allowProdHome !== true) {
     boot.error('请用 `./sha.sh dev`（数据根 run/diy2/lab），或加 --allow-prod-home');
     process.exit(1);
 }
-process.env['DIY_HOME'] ??= config.home;
-// 同生产入口：环境变量不许劫持数据根的模型配置（见 server/index.ts）
-process.env['DIY_MODEL_CONFIG'] = config.modelConfigPath;
 const hint = modelConfigHint(config);
 if (hint !== null) boot.warn(hint);
 
@@ -136,6 +150,7 @@ if (chaosInput.length > 0) {
 const buildApp = () =>
     createDiy2App({
         config,
+        tracing,
         // dev 的页面来自 vite，不来自 build/prod/web（null = 明确不要，不是「按配置来」）
         webDir: null,
         port: portOf,

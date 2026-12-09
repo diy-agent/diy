@@ -12,8 +12,6 @@ export type {
     Author,
     Bot,
     BotOutcome,
-    BotProfile,
-    BotProfileDefaults,
     Delivery,
     DeliveryState,
     EventOrigin,

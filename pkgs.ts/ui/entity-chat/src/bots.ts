@@ -1,4 +1,4 @@
-// bots.ts —— 「每个席位一行状态」的界面副本（`botProfiles.rows` 的轮询 + 派生口径）。
+// bots.ts —— 「每个席位一行状态」的界面副本（`bots.rows` 的轮询 + 派生口径）。
 //
 // 二级浮层（只列要你看的）与三级全量表**读同一份数据、同一套口径**：数字与行都从这里的
 // `needsYou` / `sortRows` 出来。两处各算一遍的话，「弹层说有 3 个、表格说有 4 个」这种
@@ -92,11 +92,11 @@ export interface BotRowsState {
 }
 
 /**
- * 行数据的界面副本。**可能是空的**：老服务端没有 `botProfiles.rows`，测试里的假客户端
+ * 行数据的界面副本。**可能是空的**：老服务端没有 `bots.rows`，测试里的假客户端
  * 也只实现实际用到的那几项 —— 缺了就当「这台实例没有这份表」，不抛错、不白屏。
  */
 function rowsApi(): { rows: () => Promise<{ rows: BotRow[] }> } | undefined {
-    return (diy2.botProfiles as { rows?: () => Promise<{ rows: BotRow[] }> } | undefined) as
+    return (diy2.bots as { rows?: () => Promise<{ rows: BotRow[] }> } | undefined) as
         | { rows: () => Promise<{ rows: BotRow[] }> }
         | undefined;
 }
@@ -108,7 +108,7 @@ export interface RetryResult {
 
 /** 批量「继续」（老客户端没有这条 API 时返回空结果，不抛） */
 export async function retryRows(targets: ReadonlyArray<{ roomId: string; botId: string }>): Promise<RetryResult> {
-    const api = diy2.botProfiles as unknown as {
+    const api = diy2.bots as unknown as {
         retry?: (t: ReadonlyArray<{ roomId: string; botId: string }>) => Promise<RetryResult>;
     };
     if (api.retry === undefined) return { started: [], skipped: [] };

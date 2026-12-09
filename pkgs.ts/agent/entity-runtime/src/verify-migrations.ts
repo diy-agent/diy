@@ -85,15 +85,17 @@ const CHECKS: Check[] = [
         detail: 'room_members 挂在不存在的实体上',
     },
     {
+        /*
+         * 2026-12-09：`bot_profiles` 删了，只剩 `bots` 一张身份表 ——
+         * 这条 SQL 以前还 join `bot_profiles`（老库成员存的是 profile id），
+         * 现在那张表不存在，join 会直接抛（`count()` 把它记成 error×0）。
+         */
         id: 'orphan-room-members-bot',
         level: 'error',
-        // 成员 id 有两段语义（2026-11-29）：老库是 profile id，028 之后是这个领域自己的
-        // 实例 id（`bot-<领域>`，在 `bots` 表）。只查 bot_profiles 会把实例成员全判成孤儿。
         sql: `SELECT COUNT(*) AS n FROM room_members m
-              LEFT JOIN bot_profiles p ON p.id = m.bot_id
               LEFT JOIN bots b ON b.id = m.bot_id
-              WHERE p.id IS NULL AND b.id IS NULL`,
-        detail: 'room_members.bot_id 指向不存在的角色 / 实例（会渲染出空成员）',
+              WHERE b.id IS NULL`,
+        detail: 'room_members.bot_id 指向不存在的 bot（会渲染出空成员）',
     },
     {
         id: 'orphan-room-entries',
@@ -120,6 +122,33 @@ const CHECKS: Check[] = [
         level: 'error',
         sql: "SELECT COUNT(*) AS n FROM projects p JOIN entities e ON e.id = p.id WHERE e.type <> 'project'",
         detail: 'projects 的身份行类型不是 project',
+    },
+    {
+        id: 'conclusion-without-item',
+        level: 'warn',
+        sql: `SELECT COUNT(*) AS n FROM room_entries re
+              WHERE json_extract(re.entry,'$.kind') = 'conclusion'
+                AND NOT EXISTS (
+                  SELECT 1 FROM entity_items ei
+                  WHERE ei.entity_id = re.entity_id
+                    AND json_extract(ei.item,'$.id') =
+                        'c-' || json_extract(re.entry,'$.turnId') || '-' || json_extract(re.entry,'$.botId')
+                )`,
+        detail: '结论在 entity_items 里没有对应 item（room_entries 将不再是可重建的派生表；跑 062-conclusion-items）',
+    },
+    {
+        id: 'notify-not-on-item',
+        level: 'warn',
+        sql: `SELECT COUNT(*) AS n FROM room_entries re
+              WHERE json_extract(re.entry,'$.notify') IS NOT NULL
+                AND json_extract(re.entry,'$.messageId') IS NOT NULL
+                AND EXISTS (
+                  SELECT 1 FROM entity_items ei
+                  WHERE ei.entity_id = re.entity_id
+                    AND json_extract(ei.item,'$.id') = json_extract(re.entry,'$.messageId')
+                    AND json_extract(ei.item,'$.notify') IS NULL
+                )`,
+        detail: '机器事件（notify）没落到 item 上（模型会把它读成「用户说的话」；跑 063-notify-into-items）',
     },
     {
         // 2026-12-06：状态从「读取时归一」改成「写入时只认两态」。CHECK 已经在表上，

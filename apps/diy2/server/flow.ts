@@ -494,50 +494,15 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * `ensureBot` 要求该领域有一个 profile 当出生模板 —— 第一次用时从任务 bot 的 profile 复制一份，
      * 这样模型 / 颜色跟着任务助手走，又不会每次启动都建新 profile。
      */
-    function ensureStageBot(runId: string, stage: FlowStage, ownerId: string): string | undefined {
-        const profiles = store.listBotProfiles();
-        let template = profiles.find((profile) => profile.type === 'flow-stage');
-        if (template === undefined) {
-            const taskBot = store.listBots().find((bot) => bot.domainId === ownerId);
-            const base =
-                profiles.find((profile) => profile.id === taskBot?.profileId) ??
-                profiles.find((profile) => profile.type === 'task') ??
-                profiles[0];
-            const stamp = now();
-            store.upsertBotProfile({
-                id: 'profile-flow-stage',
-                type: 'flow-stage',
-                name: '阶段助手',
-                color: base?.color ?? '#a1a1aa',
-                instructions: '',
-                modelKey: base?.modelKey ?? null,
-                reasoningEffort: base?.reasoningEffort ?? null,
-                createdAt: stamp,
-                updatedAt: stamp,
-            });
-            template = store.listBotProfiles().find((profile) => profile.type === 'flow-stage');
-        }
-        if (template === undefined) return undefined;
+    function ensureStageBot(runId: string, stage: FlowStage): string {
         /*
-         * **每个阶段一个 profile，名字 = 节点名**（2026-12-05 用户：@ 列表要显示「实现/评审/验证/结束」，
-         * 不能是 5 个「阶段助手」）。profile 决定显示名与颜色，bot 决定实例。
+         * 2026-12-09：出生模板没了，阶段 bot 就是一个普通 bot 行。
+         *
+         * 名字不用在这里定 —— 用户 2026-12-09 裁：「名字在本 room 统一为 bot，相对其他 room
+         * 就是实体名」；阶段职责本来就已经由 `本阶段职责：…` 那行进 prompt（见 `promptOf`），
+         * 不再靠 profile.instructions 带一份。
          */
-        const stageProfileId = `profile-flow-${stage.id}`;
-        if (!store.listBotProfiles().some((profile) => profile.id === stageProfileId)) {
-            const stamp = now();
-            store.upsertBotProfile({
-                id: stageProfileId,
-                type: 'flow-stage',
-                name: stage.name,
-                color: template.color,
-                instructions: stageInstruction(stage),
-                modelKey: template.modelKey,
-                reasoningEffort: template.reasoningEffort,
-                createdAt: stamp,
-                updatedAt: stamp,
-            });
-        }
-        return store.ensureBot('flow-stage', `${runId}:${stage.id}`, stageProfileId);
+        return store.ensureBot('flow-stage', `${runId}:${stage.id}`);
     }
 
     /**
@@ -626,12 +591,10 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 if (store.listBots().some((row) => row.id === existing)) {
                     bots[stage.id] = existing;
                     alive.add(existing);
-                    syncStageProfile(stage);
                     continue;
                 }
             }
-            const botId = ensureStageBot(run.id, stage, ownerId);
-            if (botId === undefined) continue;
+            const botId = ensureStageBot(run.id, stage);
             bots[stage.id] = botId;
             alive.add(botId);
         }
@@ -670,21 +633,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         return bots;
     }
 
-    /** 阶段还在但名字 / 提示词改了：同步它的 profile（bot 不重建，session 接着用） */
-    function syncStageProfile(stage: FlowStage): void {
-        // 人 / 终态阶段没有 bot（也就没有阶段 profile）—— 别为一个不存在的行造 profile
-        if (!isBotStage(stage) || stageBotUse(stage) === 'owner') return;
-        const profileId = `profile-flow-${stage.id}`;
-        const profile = store.listBotProfiles().find((item) => item.id === profileId);
-        if (profile === undefined) return;
-        if (profile.name === stage.name && profile.instructions === stageInstruction(stage)) return;
-        store.upsertBotProfile({
-            ...profile,
-            name: stage.name,
-            instructions: stageInstruction(stage),
-            updatedAt: now(),
-        });
-    }
 
     function save(run: FlowRun, patch: Partial<FlowRun> & Pick<FlowRun, 'updatedAt'>): FlowRun {
         const next: FlowRun = { ...run, ...patch };
@@ -1251,7 +1199,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 「逐阶段 ensureStageBot」，而 pushSpec 一遍 bot 都不建 —— 两套装法就是
              * 这次故障（fl-01a24a6c）的根源。现在只留一份，谁改都不会再两边不一致。
              *
-             * 传 `syncMembers: false`：房间还没 saveRoom，成员由下面那段自己拼（要带 profileId）。
+             * 传 `syncMembers: false`：房间还没 saveRoom，成员由下面那段自己拼。
              */
             const draftRun: FlowRun = {
                 id: runId,
@@ -1276,14 +1224,10 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             };
             const bots = reconcileStageBots(draftRun, stages, ownerId, { syncMembers: false });
             /*
-             * 成员要带 **profileId**：前端靠它解析名字 / 颜色（RoomMember 的注释就写了这点）。
-             * 只写 botId 的话 @ 列表会显示 `bot-fl-xxx:dev` 这种 id（2026-12-05 用户实测）。
+             * 成员只写 botId（2026-12-09）：身份表直接从 `bots` 行现算名字 / 颜色，
+             * 不再需要 `profileId` 这个反查键。
              */
-            const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
-            const memberOf = (botId: string): { botId: string; profileId?: string } => {
-                const row = botRows.get(botId);
-                return row === undefined ? { botId } : { botId, profileId: row.profileId };
-            };
+            const memberOf = (botId: string): { botId: string } => ({ botId });
             /*
              * **房间只有一个 bot**（2026-12-08 用户裁：「保持默认为单一 bot 形式」）。
              *

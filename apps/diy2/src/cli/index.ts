@@ -21,6 +21,7 @@ import { instanceApi, instanceHandlers } from './instance';
 import { factsApi, factsHandlers } from './facts';
 import { runsApi, runsHandlers } from './runs';
 import { usageApi, usageHandlers } from './usage';
+import { renderInspect, tracesApi, tracesHandlers } from './traces';
 
 /** 全局选项（只在 CLI 进程里消费；与 diy-app 的 `--json` 同形） */
 const globalOptions = z.object({
@@ -54,16 +55,46 @@ const cli = CliApp.inProcess({
         { prefix: 'diy2', api: factsApi, handlers: factsHandlers() },
         { prefix: 'diy2', api: runsApi, handlers: runsHandlers() },
         { prefix: 'diy2', api: usageApi, handlers: usageHandlers() },
+        // 只是本机文件与环境裁决（不连实例）：所以 handlers 直接内联，不走实例域
+        { prefix: 'diy2', api: tracesApi, handlers: tracesHandlers() },
     ],
     // `instance` 摊平（`diy2 list` / `diy2 web` / `diy2 stop`）；`facts` 保留域层（`diy2 facts brief`），
     // 免得 brief/get/find/status 与实例命令抢顶层、也免得和将来的域撞名
-    cliRootPath: ['instance', '!facts', '!runs', '!usage'],
+    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!traces'],
     globalOptions,
     cwd: process.cwd(),
 });
 
 const { code, out, err } = await cli.run(argv);
-for (const line of out) console.log(line);
+// 有些命令的回包是**给人看的**（不是给脚本消费的），默认的 `JSON.stringify(result, null, 2)`
+// 会把「这一轮发了什么」打成 19 万字节的花括号。命令层补一次改写：命令树 / 参数 / 退出码
+// 仍由 RPC 生成，只有「怎么打印」在这一层 —— 不去改 RPC 的通用输出契约。
+const rendered = renderHumanOutput(argv, out);
+for (const line of rendered) console.log(line);
 for (const line of err) console.error(line);
 cli.dispose();
 process.exit(code);
+
+/**
+ * 少数命令的人类可读输出。
+ *
+ * 判据：**只有**在没给 `--json` / `-j` 时才改写 —— 脚本消费要的永远是机器形状，
+ * 那一份原样不动（`JSON.stringify` 产出的单行）。
+ */
+function renderHumanOutput(argv: readonly string[], out: string[]): string[] {
+    if (argv.includes('--json') || argv.includes('-j')) return out;
+    const isInspect = argv[0] === 'traces' && argv[1] === 'inspect';
+    if (!isInspect || out.length === 0) return out;
+    let report: unknown;
+    try {
+        report = JSON.parse(out.join('\n'));
+    } catch {
+        return out;
+    }
+    // 回包就是结果本身（`CliApp.inProcess` 走 `JSON.stringify(result)`，不套 `{ok,data}` ——
+    // 那个壳只在 `--json` 分支里才有）
+    if (typeof report !== 'object' || report === null) return out;
+    const report0 = report as Parameters<typeof renderInspect>[0];
+    if (!Array.isArray(report0.requests)) return out;
+    return [renderInspect(report0)];
+}

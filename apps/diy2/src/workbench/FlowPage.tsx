@@ -80,7 +80,7 @@ interface Snapshot {
      * 阶段 id → bot id（`flow.status` 的 `bots`）。
      *
      * 右栏名册（`WorkflowBotsRoster`）要靠它知道「这个阶段派了谁」——
-     * 以前只在前端从 `botProfiles.rows` 猜（按房间过滤），猜不出「哪个 bot 是哪个阶段」。
+     * 以前只在前端从 `bots.rows` 猜（按房间过滤），猜不出「哪个 bot 是哪个阶段」。
      */
     bots: Record<string, string>;
     backTargets: Stage[];

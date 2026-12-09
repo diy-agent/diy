@@ -669,6 +669,10 @@ export class RoomActor {
             },
             data: attachments.length === 0 ? { text } : { text, attachments },
             ...(input.origin === undefined ? {} : { origin: input.origin }),
+            // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
+            // 而 `notify` 原先只落在条目上 —— 缺了它，账本/日志这类事件会被当成「人说的话」
+            // 进 `chat:` 段，模型会把「账本新增了一条需求」读成「用户叫我加一条需求」。
+            ...(input.notify === undefined ? {} : { notify: input.notify }),
         };
         const saved = this.deps.store.appendItem(this.id, item);
         this.deps.emit({ kind: 'item', item: saved });
@@ -2065,6 +2069,37 @@ export class RoomActor {
     }
 
     /**
+     * 结论对应的那条 item（`scope: 'trace'`，见 {@link publishConclusion} 的说明）。
+     *
+     * id 形如 `c-<turnId>-<botId>`：**幂等** —— 同一轮同一个 bot 的结论只会有一条，
+     * 崩溃恢复 / 重复发布不会积出两条（存量回填迁移也用同一个构造规则，见
+     * `packages/migration` 的 `conclusion-items`）。
+     */
+    private conclusionItem(
+        bot: Bot,
+        name: string,
+        result: { turn: number; turnId: string; text: string },
+    ): Item {
+        return {
+            id: `c-${result.turnId}-${bot.id}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order: this.nextOrder(),
+            turn: result.turn,
+            turnId: result.turnId,
+            at: this.deps.now?.() ?? Date.now(),
+            status: 'done',
+            // **不给 author**：有 author 就等于「这是它说的话」，UI 会把它并进 bot 的回复段
+            // （chat-core/timeline.ts 的判据），于是同一段话显示两遍。
+            // 归属写在 source 里，读的人仍然知道是谁的结论。
+            type: 'chat',
+            source: { kind: 'bot', botId: bot.id, label: name },
+            scope: 'trace',
+            target: { how: 'explicit', members: [] },
+            data: { text: result.text },
+        };
+    }
+
+    /**
      * 结论进公共日志，并复制给其他 session —— 不唤醒任何人。
      * 唯一例外：结论里显式 @ 了某个 bot（单人），那是点名。
      */
@@ -2079,6 +2114,22 @@ export class RoomActor {
         // 名字取**当前**的（deps.bots 实时读）：传进来的 bot 是 session 建好时的快照，
         // 角色改名后它会一直以旧名署名。
         const name = this.member(bot.id)?.name ?? bot.name;
+        /*
+         * 结论**同时**落一条 item（2026-12-09，storage-convergence 第 1 步）。
+         *
+         * 为什么：`room_entries` 要降级成派生视图，而 `say` 能从 entity_items 100% 重建、
+         * 结论不能 —— 实测 2096 条里 856 条在 items 里连一个 `msg-*` 段都没有
+         * （2026-11-28 之前的老数据），其余也不是逐字相等（续写轮 / 中途插话会把
+         * assistant 文本切成多段，拼出来与最终发布那版不同）。
+         * 不补这条 item，删表就等于丢这些结论。
+         *
+         * 为什么 `scope: 'trace'`（只留档）：这条 item 目前**不承担任何投递**
+         * —— 别人读结论仍走 room_entries（`session.ingest(entry)`）。
+         * 给它 room / ui 会让界面把同一段话显示两遍（流式各段已经在时间线上了）。
+         * 等第 1b 步读端改成「从 items 派生」时，它才转正。
+         */
+        this.deps.store.appendItem(this.id, this.conclusionItem(bot, name, result));
+
         const entry = this.appendEntry({
             kind: 'conclusion',
             botId: bot.id,
