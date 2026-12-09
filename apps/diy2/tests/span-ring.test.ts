@@ -60,7 +60,7 @@ describe('R3 按 traceId 筛', () => {
         ring.push(fakeSpan({ traceId: 'a'.repeat(32), name: 'diy2.turn' }));
         ring.push(fakeSpan({ traceId: 'b'.repeat(32), name: 'diy2.step' }));
         ring.push(fakeSpan({ traceId: 'a'.repeat(32), name: 'diy2.llm.request' }));
-        const mine = ring.recent(undefined, 'a'.repeat(32));
+        const mine = ring.recent(undefined, { traceId: 'a'.repeat(32) });
         expect(mine.map((item) => item.name)).toEqual(['diy2.llm.request', 'diy2.turn']);
     });
 });

@@ -119,6 +119,10 @@ export const tracesApi = RpcSchema.group({
                             .string()
                             .optional()
                             .cliOption({ placeholder: 'id', desc: '只看某一条 trace' }),
+                        'turn-id': z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'id', desc: '只看某一轮（界面手里的就是它）' }),
                     },
                     output: z.any(),
                 }),
@@ -214,7 +218,7 @@ export function tracesHandlers(): {
     traces: {
         status: (req: { input: { home?: string } }) => Promise<StatusResult>;
         inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
-        recent: (req: { input: { home?: string; limit?: number; 'trace-id'?: string } }) => Promise<{
+        recent: (req: { input: { home?: string; limit?: number; 'trace-id'?: string; 'turn-id'?: string } }) => Promise<{
             ok: boolean;
             port: number | null;
             stats: unknown;
@@ -267,6 +271,7 @@ export function tracesHandlers(): {
                 const query = new URLSearchParams();
                 query.set('limit', String(input.limit ?? 20));
                 if (input['trace-id'] !== undefined) query.set('trace_id', input['trace-id']);
+                if (input['turn-id'] !== undefined) query.set('turn_id', input['turn-id']);
                 try {
                     const res = await fetch(`http://127.0.0.1:${String(port)}/api/traces/recent?${query.toString()}`, {
                         signal: AbortSignal.timeout(5_000),

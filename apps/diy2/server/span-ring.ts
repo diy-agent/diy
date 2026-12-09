@@ -123,15 +123,16 @@ export class SpanRing {
      * 最近的 N 条（**新的在前**）。
      *
      * @param limit 缺省 = 全部；给了就只回前 `limit` 条
-     * @param traceId 只回某一条 trace 的（界面按「这一轮」筛选时用）
+     * @param filter 只看匹配的（`trace_id` / `turn_id`，两个都给 = 与）
      */
-    recent(limit?: number, traceId?: string): RecentSpanEntry[] {
+    recent(limit?: number, filter: { traceId?: string; turnId?: string } = {}): RecentSpanEntry[] {
         const out: RecentSpanEntry[] = [];
         for (let i = 1; i <= this.capacity; i += 1) {
             const index = (this.cursor - i + this.capacity) % this.capacity;
             const item = this.items[index];
             if (item === undefined) break;
-            if (traceId !== undefined && item.trace_id !== traceId) continue;
+            if (filter.traceId !== undefined && item.trace_id !== filter.traceId) continue;
+            if (filter.turnId !== undefined && item.attrs?.['diy2.turn.id'] !== filter.turnId) continue;
             out.push(item);
             if (limit !== undefined && out.length >= limit) break;
         }

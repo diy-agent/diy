@@ -131,3 +131,25 @@ describe('S6 trace 级 input/output（Langfuse 基线第 7 条）', () => {
         delete process.env['DIY_ENV'];
     });
 });
+
+describe('S7 每条 span 都带 `diy2.turn.id`（按「轮」筛的前提）', () => {
+    /**
+     * 为什么需要（u27，2026-12-09）：界面上手里是 **turnId**（不是 traceId）——
+     * 用户点「看这一轮」时能给的只有它。不传播的话，子 span 说不清自己属于哪一轮，
+     * 「按轮筛」只能先找 turn span 再拿 trace_id 两跳。
+     */
+    it('step / llm / tool / compact 都带 turnId，且与 turn span 上的一致', async () => {
+        const tree = await runTree({ turnId: 'turn-link-1', botId: 'bot-1', roomId: 'task:t-1' });
+        const turn = tree.get('diy2.turn')!;
+        expect(turn['diy2.turn.id']).toBe('turn-link-1');
+        for (const name of ['diy2.step', 'diy2.llm.request', 'diy2.tool.bash', 'diy2.compact']) {
+            expect(tree.get(name)!['diy2.turn.id'], `${name} 没带 turnId`).toBe('turn-link-1');
+        }
+    });
+
+    it('turn 之外的裸 span 不会被塞上 turnId（它们本来就不属于任何一轮）', () => {
+        endChildSpan(startChildSpan('diy2.rpc', { 'diy2.rpc.method': 'rooms.list' }));
+        const span = spans.getFinishedSpans()[0]!;
+        expect(span.attributes['diy2.turn.id']).toBeUndefined();
+    });
+});

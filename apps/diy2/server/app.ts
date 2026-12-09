@@ -1279,6 +1279,9 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const limitRaw = url.searchParams.get('limit');
             const limit = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);
             const traceId = url.searchParams.get('trace_id') ?? undefined;
+            // `turn_id` 才是界面手里的那个 id（traceId 是内部的）。子 span 现在也带
+            // `diy2.turn.id`（见 entity-runtime 的 `tracing.ts`），所以按轮筛是一次遍历。
+            const turnId = url.searchParams.get('turn_id') ?? undefined;
             const ring = tracing?.recentSpans;
             if (ring === undefined) {
                 json(res, 200, { enabled: false, stats: null, spans: [] });
@@ -1289,7 +1292,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 stats: ring.stats(),
                 spans: ring.recent(
                     limit === undefined || Number.isNaN(limit) ? undefined : Math.max(1, Math.min(limit, 1000)),
-                    traceId,
+                    { ...(traceId === undefined ? {} : { traceId }), ...(turnId === undefined ? {} : { turnId }) },
                 ),
             });
             return;
