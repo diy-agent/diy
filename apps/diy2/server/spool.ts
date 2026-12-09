@@ -75,9 +75,20 @@ export function spoolingSpanExporter(options: SpoolOptions): SpanExporter {
     const maxBatches = options.maxBatches ?? DEFAULT_MAX_BATCHES;
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
 
+    /**
+     * 在途的发送：`shutdown()` 要等它们（有上限）。
+     *
+     * 为什么必须有这个集合：`export` 是 fire-and-forget（下面 `void (async …)()`），
+     * 于是 `provider.shutdown()` 只等到「export 被调用」，返回时请求还在飞行中 ——
+     * 进程一退，**最后那一批就丢了**（实测：两个出口的端到端测试里，收端一个字节都收不到）。
+     *
+     * 上限的意义：后端不在时（连接被拒 / 黑洞）不能让退出卡住 —— 观测是旁路，
+     * 「退不掉进程」比丢一批 span 严重得多。
+     */
+    const inFlight = new Set<Promise<unknown>>();
     return {
         export: (spans: ReadableSpan[], done: (result: ExportResult) => void): void => {
-            void (async (): Promise<void> => {
+            const task = (async (): Promise<void> => {
                 // 先落盘再发：反过来的话「发了但落盘失败」还能忍，而「落盘了没发出去」正是要保的
                 const path = await spoolOnce(spans, options.dir).catch((error: unknown) => {
                     // spool 自己失败不该连累出口：照发，只是这次没法补发
@@ -100,10 +111,22 @@ export function spoolingSpanExporter(options: SpoolOptions): SpanExporter {
                     done({ code: 1, error: error instanceof Error ? error : new Error(String(error)) });
                 }
             })();
+            inFlight.add(task);
+            void task.finally(() => inFlight.delete(task));
         },
-        shutdown: () => Promise.resolve(),
+        shutdown: async (): Promise<void> => {
+            if (inFlight.size === 0) return;
+            // 等一个上限：`SHUTDOWN_WAIT_MS` 到点就放手（后端不在时不能把退出卡死）
+            await Promise.race([
+                Promise.allSettled([...inFlight]),
+                new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS).unref()),
+            ]);
+        },
     };
 }
+
+/** 退出时等在途批次的上限（毫秒）。选了 3s：正常的 OTLP 之后端都在几百毫秒内。 */
+const SHUTDOWN_WAIT_MS = 3_000;
 
 /** 一个批次 → 盘上一份 OTLP 请求体；返回文件名（序列化不了就给 `undefined`，不抛） */
 async function spoolOnce(spans: ReadableSpan[], dir: string): Promise<string | undefined> {

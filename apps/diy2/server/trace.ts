@@ -25,7 +25,6 @@
 
 import { context, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
-import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import {
     BatchSpanProcessor,
@@ -38,7 +37,7 @@ import {
 import { FileSpanExporter } from '@diy-agent/log';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { otlpExportsOf, resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
+import { otlpExportsOf, type OtlpAuthSource } from './otlp';
 import { redactingSpanExporter } from './redact';
 import { sendTraceBatch, spoolingSpanExporter } from './spool';
 
