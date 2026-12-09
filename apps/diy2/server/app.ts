@@ -1502,7 +1502,12 @@ export async function createDiy2App(opts: {
     lastActivityKey = '';
 
     await mkdir(config.home, { recursive: true });
-    store = bootStage('openStore', () => openStore(config.dbPath));
+    // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY2_DB_SLOW_MS=0` 让每条查询都出 span）。
+    // 缺省 10ms —— 一次请求里几百条点查都在 1ms 内，全开会把 trace 淹掉。
+    const slowDbMs = Number.parseInt(process.env.DIY2_DB_SLOW_MS ?? '', 10);
+    store = bootStage('openStore', () =>
+        openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
+    );
 
     /**
      * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。

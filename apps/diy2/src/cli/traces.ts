@@ -126,6 +126,24 @@ export const tracesApi = RpcSchema.group({
                     },
                     output: z.any(),
                 }),
+                /**
+                 * 最慢的调用（u35）：把这一轮里所有 span 按耗时降序排，回答「卡在哪」。
+                 *
+                 * 与 `recent` 的分工：那个是「按发生顺序列出」，这个是「按耗时排序」——
+                 * 看「发生了什么」和看「哪里慢」是两个问题，前者有几百条时后者就不够用了。
+                 */
+                slow: RpcSchema.unary({
+                    desc: '按耗时列出这一轮最慢的几个调用（RPC / 工具 / DB / LLM 混排，带占比）',
+                    input: {
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        'turn-id': z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'id', desc: '只看某一轮（缺省 = 内存里全部最近的）' }),
+                        limit: z.number().optional().cliOption({ placeholder: 'n', desc: '最多几条（缺省 15）' }),
+                    },
+                    output: z.any(),
+                }),
                 'sync-models': RpcSchema.unary({
                     desc: '把 diy2 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
                     input: {
@@ -225,6 +243,21 @@ export function tracesHandlers(): {
             spans: readonly { name: string; duration_ms?: number; trace_id: string; attrs?: Record<string, unknown> }[];
             error?: string;
         }>;
+        /**
+         * 最慢的几个调用（u35）—— 回答「这一轮到底卡在哪」。
+         *
+         * 为什么不复用 `recent` 让人自己看：真机一轮里 `diy2.db` 就有 42 条，
+         * 加上 step / llm / tool / rpc 是几十上百条 —— 在几十条里用眼睛找最慢的那几个，
+         * 正是观测该替人做的事。
+         */
+        slow: (req: { input: { home?: string; 'turn-id'?: string; limit?: number } }) => Promise<{
+            ok: boolean;
+            port: number | null;
+            /** 这一轮 / 这批 span 的总时长（排占比用） */
+            totalMs: number;
+            calls: readonly SlowCall[];
+            error?: string;
+        }>;
         'sync-models': (req: { input: { home?: string; 'dry-run'?: boolean } }) => Promise<{
             scanned: number;
             pushed: number;
@@ -284,6 +317,26 @@ export function tracesHandlers(): {
                 } catch (error) {
                     return { ok: false, port, stats: null, spans: [], error: String(error) };
                 }
+            },
+            async slow({ input }) {
+                const home = homeOf(input.home);
+                const recent = await tracesHandlers().traces.recent({
+                    input: {
+                        home,
+                        limit: 1_000,
+                        ...(input['turn-id'] === undefined ? {} : { 'turn-id': input['turn-id'] }),
+                    },
+                });
+                if (!recent.ok) {
+                    return { ok: false, port: recent.port, totalMs: 0, calls: [], error: recent.error ?? '读不到 span' };
+                }
+                const ranked = rankSlowCalls(recent.spans);
+                return {
+                    ok: true,
+                    port: recent.port,
+                    totalMs: ranked.totalMs,
+                    calls: input.limit === undefined ? ranked.calls : ranked.calls.slice(0, Math.max(1, input.limit)),
+                };
             },
             async 'sync-models'({ input }) {
                 const home = homeOf(input.home);
@@ -391,6 +444,101 @@ export function tracesHandlers(): {
             },
         },
     };
+}
+
+/** 一条「慢调用」（u35）：横跨 RPC / 工具 / DB / LLM，形状统一才好混排 */
+export interface SlowCall {
+    readonly name: string;
+    /** 给人看的类别：`模型请求` / `工具 bash` / `DB select` / `RPC chat.requests` / … */
+    readonly label: string;
+    readonly durationMs: number;
+    /** 占总时长的百分比（0~100，一位小数） */
+    readonly share: number;
+}
+
+/**
+ * span 列表 → 按耗时降序的调用清单。
+ *
+ * 三个决定（都是踩过才知道的）：
+ *
+ * 1. **按「最外层」取值，不把父子都算一遍**。`diy2.turn` 包着 `diy2.step`，step 又包着
+ *    llm / tool / db —— 全部参与排序的话，同一个耗时会在三行里各出现一次，占比加起来
+ *    超过 100%。所以这里**只排叶子**（没有子 span 的那些）与它上层里「有独立语义」的那层：
+ *    实际做法是先排除 `diy2.turn` / `diy2.step` 这两个**纯容器**。
+ * 2. **`diy2.db` 会很多**（真机一轮 42 条），所以按 `名字 + 种类` 聚合：人问的是
+ *    「DB 查询花了多少」，不是「第 17 条 select 花了 0ms」。
+ * 3. 总时长取 `diy2.turn` 的；没有 turn（比如只看 rpc）就用最慢那条的耗时当分母，
+ *    免得占比算成一片 0。
+ */
+export function rankSlowCalls(
+    spans: readonly {
+        name: string;
+        duration_ms?: number;
+        trace_id: string;
+        attrs?: Record<string, unknown>;
+    }[],
+): { totalMs: number; calls: SlowCall[] } {
+    const turnSpans = spans.filter((span) => span.name === 'diy2.turn');
+    const totalMs = Math.max(
+        turnSpans.reduce((sum, span) => sum + (span.duration_ms ?? 0), 0),
+        0,
+    );
+
+    // 聚合键：DB 按种类合（42 条 select 合成一条），其余一 span 一条
+    const buckets = new Map<string, { label: string; ms: number; count: number }>();
+    for (const span of spans) {
+        // 纯容器：它们的耗时 = 里面那些之和，单独排会把占比算重复
+        if (span.name === 'diy2.turn' || span.name === 'diy2.step') continue;
+        const ms = span.duration_ms ?? 0;
+        const { key, label } = labelOf(span.name, span.attrs);
+        const bucket = buckets.get(key);
+        if (bucket === undefined) buckets.set(key, { label, ms, count: 1 });
+        else {
+            bucket.ms += ms;
+            bucket.count += 1;
+        }
+    }
+
+    const denominator = totalMs > 0 ? totalMs : Math.max(0, ...[...buckets.values()].map((bucket) => bucket.ms));
+    const calls = [...buckets.entries()]
+        .map(([key, bucket]) => ({
+            name: key,
+            label: bucket.count > 1 ? `${bucket.label} ×${String(bucket.count)}` : bucket.label,
+            durationMs: bucket.ms,
+            share: denominator === 0 ? 0 : Math.round((bucket.ms / denominator) * 1000) / 10,
+        }))
+        .sort((a, b) => b.durationMs - a.durationMs);
+    return { totalMs: denominator, calls };
+}
+
+/** span 名 + 属性 → (聚合键, 人话标签) */
+function labelOf(name: string, attrs: Record<string, unknown> | undefined): { key: string; label: string } {
+    if (name === 'diy2.db') {
+        const kind = typeof attrs?.['diy2.db.kind'] === 'string' ? attrs['diy2.db.kind'] : 'other';
+        return { key: `diy2.db:${kind}`, label: `DB ${kind}` };
+    }
+    if (name.startsWith('diy2.tool.')) {
+        const tool = name.slice('diy2.tool.'.length);
+        return { key: name, label: `工具 ${tool}` };
+    }
+    if (name === 'diy2.llm.request') return { key: name, label: '模型请求' };
+    if (name === 'diy2.compact') return { key: name, label: '压缩' };
+    if (name === 'diy2.rpc') {
+        const method = typeof attrs?.['diy2.rpc.method'] === 'string' ? attrs['diy2.rpc.method'] : name;
+        return { key: `diy2.rpc:${method}`, label: `RPC ${method}` };
+    }
+    return { key: name, label: name };
+}
+
+/** `slow` 命令的给人看的输出 */
+export function renderSlow(result: { totalMs: number; calls: readonly SlowCall[] }): string {
+    if (result.calls.length === 0) return '没有 span —— 这一轮还没跑过任何东西（或内存环已滑过）。';
+    const lines = [`总时长 ${(result.totalMs / 1000).toFixed(2)}s（占比按它算）`, ''];
+    for (const call of result.calls) {
+        const ms = call.durationMs >= 1000 ? `${(call.durationMs / 1000).toFixed(2)}s` : `${String(call.durationMs)}ms`;
+        lines.push(`  ${String(call.share).padStart(5)}%  ${ms.padStart(8)}  ${call.label}`);
+    }
+    return lines.join('\n');
 }
 
 /** 命令行的默认输出：一行摘要 + 可选的逐条（`--json` 时不用它） */

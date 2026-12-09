@@ -25,6 +25,8 @@ import {
 import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
+import { instrumentDb, type DbTracingOptions } from './db-tracing';
+
 import { dirname, resolve } from 'node:path';
 
 import type { TranscriptEntry, TokenUsage } from './compaction';
@@ -1090,6 +1092,12 @@ function cleanModelKey(value: unknown): string {
 export interface OpenStoreOptions {
     /** 迁移逐个上报（迁移页用）；不传 = 静默，启动路径不受影响 */
     onMigrationStep?: MigrationReporter;
+    /**
+     * 慢查询埋点的参数（u34）。不传 = 缺省 10ms 阈值。
+     *
+     * 为何有的测试要调：用**人为慢**的语句验「慢才开 span」时，不希望真等 10ms。
+     */
+    dbTracing?: DbTracingOptions;
 }
 
 /** 一条 item 里能被「认产物」的文本（chat / notice 的正文，tool 的入参与结果） */
@@ -1134,7 +1142,10 @@ function focusedUnitOf(db: DatabaseSync, roomId: string): string {
 }
 
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
-    const db = new DatabaseSync(file === ':memory:' ? ':memory:' : file);
+    // 埋点包在这**一处**（u34）：`db.ts` 里有 95 处 `prepare` + 9 处 `exec`，
+    // 逐个埋要改近百处，而且以后新加的查询会默默漏掉。包的产物对调用方是透明的
+    // （类型仍是 `DatabaseSync`），只有「慢查询多一根 `diy2.db` span」这一个行为差异。
+    const db = instrumentDb(new DatabaseSync(file === ':memory:' ? ':memory:' : file), options.dbTracing);
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。
