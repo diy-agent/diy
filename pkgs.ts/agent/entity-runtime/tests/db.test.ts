@@ -132,7 +132,7 @@ describe('删除容器', () => {
                 'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
             )
             .run('b1', 'p1', 'task', room.id, Date.now());
-        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
+        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
         store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: 'b1', state: 'delivered' });
 
         store.deleteRoom(room.id);
@@ -149,7 +149,7 @@ describe('删除容器', () => {
         const store = openTestStore(':memory:');
         store.upsertBotProfile(role('b1', 'project', 'a'));
         store.upsertBotProfile(role('b2', 'project', 'b'));
-        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeq: 0 });
+        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
         store.deleteBotProfile('b1');
         expect(store.listBotProfiles().map((entry) => entry.id)).toEqual(['b2']);
         // 成员是派生的，房间表不用清；但挂着这个 id 的会话必须一起删
@@ -1076,7 +1076,8 @@ describe('旧会话格式迁移（session_state / .json → .jsonl）', () => {
             const first = store.sessionJournal('bot:1').load();
             expect(first?.turn).toBe(7);
             expect(first?.collapsed).toBe(2);
-            expect(first?.logSeq).toBe(11);
+            // 旧表迁移：`log_seq` 本来就是「这个房间读到哪」→ 直接落成按房间的水位
+            expect(first?.logSeqs['room:1']).toBe(11);
             expect(first?.entries).toHaveLength(1);
             const second = store.sessionJournal('bot:2').load();
             expect(second?.entries[0]?.message.content).toBe('文件里');

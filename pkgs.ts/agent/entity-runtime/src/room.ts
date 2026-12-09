@@ -1846,6 +1846,8 @@ export class RoomActor {
         const systemContext = context?.system ?? '';
         session = new BotSession({
             bot,
+            // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
+            roomId: this.id,
             modelKey: bot.modelKey,
             allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
@@ -1875,9 +1877,17 @@ export class RoomActor {
         // 房间订阅 session 的输出：编号、落库、广播都在这一侧
         session.subscribe((event) => this.onSessionEvent(bot, event));
 
-        // 回放水位：没有快照（后加入的成员）→ 全量回放；有快照但没水位（升级前的老库，
-        // log_seq 是列默认值 0，不是真水位）→ 当作已全部 ingest 过，否则第一次启动就翻一倍。
-        const from = saved === undefined ? 0 : (saved.logSeq ?? this.log.lastSeq);
+        /*
+         * 回放水位：**只认这个房间自己的那个**（2026-12-09）。
+         *
+         * 以前是单个数字（跨房共用一个），于是 A 房读到 39 之后，B 房的 1~24 全被判成
+         * 「已经读过」—— 回放直接跳过，那些条目永远进不了上下文（人说的话就是这么丢的）。
+         *
+         * 没有快照（后加入的成员 / 老库没有这个房间的记录）→ 从 0 全量回放：
+         * 宁可重复也不能少（这条判据从 2026-11-28 起一直是这样）。
+         */
+        // 老快照的单值水位（房间未知）→ 落到当前房间上（单房间 bot 保持原语义）
+        const from = saved?.logSeqs[this.id] ?? saved?.logSeqs[''] ?? 0;
         for (const entry of this.log.since(from)) session.ingest(entry);
         this.sessions.set(bot.id, session);
         return session;

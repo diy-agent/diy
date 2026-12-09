@@ -69,7 +69,7 @@ describe('会话日志里的 request 记录', () => {
             entries: [{ kind: 'chat', turn: 7, message: { role: 'user', content: 'hi' } } as never],
             turn: 7,
             collapsed: 0,
-            logSeq: 1,
+            logSeqs: {},
         });
 
         const records = parseJournal(readFileSync(file, 'utf8'));

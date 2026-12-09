@@ -246,14 +246,18 @@ export interface SessionSeed {
     /** 上一轮结束时的上下文占用（最后一步 inputTokens；压缩判据用，不是计费口径） */
     usage?: TokenUsage;
     /**
-     * 已读到的公共日志水位（房间最后一条「这条 session 真的看过」的 seq）。
-     * 缺省 / 0 = 老库，回放从日志开头补（宁可重复也不能少）。
+     * 已读水位，**按房间分开**（`roomId → 该房读到哪`）。
+     *
+     * 缺省 / 空 = 老库或首轮，回放从日志开头补（宁可重复也不能少）。
+     * 老快照只有一个数字 `logSeq` 的，加载侧会把它落到「这份快照写完时的那个房间」——
+     * 见 `session-journal` 的兼容读法。
      */
-    logSeq?: number;
+    logSeqs?: Readonly<Record<string, number>>;
 }
 
 export interface SessionDeps {
     bot: Bot;
+    /** 房间显式选过的模型键（空串 = 没选，实际用哪个由 `effectiveModelKey` 回退） */
     modelKey: string;
     /** 房间分配的回合号（唯一来源；session 自己不开新回合） */
     allocateTurn: () => Turn;
@@ -338,10 +342,16 @@ export interface SessionDeps {
     /** ref → 本地绝对路径（用户附件描述里给 read_image 用）；不传 = 只描述、不给路径 */
     attachmentPath?: AttachmentPathOf;
     /**
-     * 会话所在房间（工具输出外置按房间分目录）。不传 = 不外置，工具结果全留在条目里。
-     * 与 `output` 成对出现：只给一个不起作用。
+     * 这份 session 现在服务的是**哪个房间**。
+     *
+     * 两个用途：
+     *   · 工具输出外置按房间分目录（与 `output` 成对，只给一个不起作用）；
+     *   · **公共条目来源**：一个 bot 只有一条 session，但它会同时挂在多个房间里，
+     *     而房间条目的 `seq` 是**各房自己的**序号（都从 1 开始）。所以「这条我读过没有」
+     *     必须按 `(房间, 序号)` 这一对回答 —— 只比 seq 会让别的房间的同号条目把这条顶掉
+     *     （2026-12-09：人说的话整句不进 prompt）。
      */
-    roomId?: string;
+    roomId: string;
     /** 工具输出外置存储（房间按 `home` 造一个；测试 / 无数据根时不给） */
     output?: ReturnType<typeof createOutputStore>;
 }
@@ -445,14 +455,25 @@ export class BotSession {
      *   · 本轮 userEntries 入账（本轮 prompt 已经直接带上了它）
      * 还在队列里等着的消息**不算** —— 重启后要靠回放把它补回来。
      */
-    private logSeq = 0;
+    /**
+     * 已读水位：**按房间分开记**（`roomId → 该房读到哪`）。
+     *
+     * 为什么要分房：`seq` 是房间自己的计数器，一个数记不下「三个房各读到哪」。
+     * 以前是单个数字，于是 A 房读到 39 之后，B 房的 1~24 全被判成「已经读过」——
+     * 回放直接跳过，那些条目永远进不了上下文。
+     */
+    private readonly logSeqs = new Map<string, number>();
 
     constructor(private readonly deps: SessionDeps) {
         const seed = deps.seed?.();
         this.transcript = seed?.entries ?? [];
         this.collapsed = seed?.collapsed ?? 0;
         this.lastUsage = seed?.usage;
-        this.logSeq = seed?.logSeq ?? 0;
+        for (const [room, seq] of Object.entries(seed?.logSeqs ?? {})) {
+            // 空键 = 老快照的那个单值水位（房间未知）→ 落到**当前房间**上。
+            // 单房间的 bot（绝大多数）由此完全保持原语义；多房间的 bot 各房按各房的算。
+            this.logSeqs.set(room === '' ? deps.roomId : room, seq);
+        }
         this.modelKey = deps.modelKey;
     }
 
@@ -803,34 +824,44 @@ export class BotSession {
         turn: number;
         collapsed: number;
         entries: TranscriptEntry[];
-        logSeq: number;
+        logSeqs: Record<string, number>;
         usage?: TokenUsage;
     } {
         return {
             turn: this.turnNow,
             collapsed: this.collapsed,
             entries: [...this.transcript],
-            logSeq: this.logSeq,
+            logSeqs: Object.fromEntries(this.logSeqs),
             ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
         };
     }
 
-    /** 把水位推到至少 seq（单调；0 / 缺省什么都不做） */
-    private bumpLogSeq(seq: number | undefined): void {
-        if (seq === undefined || seq <= this.logSeq) return;
-        this.logSeq = seq;
+    /** 把某个房间的水位推到至少 seq（按房单调；0 / 缺省什么都不做） */
+    private bumpLogSeq(room: string | undefined, seq: number | undefined): void {
+        if (room === undefined || seq === undefined) return;
+        if (seq <= (this.logSeqs.get(room) ?? 0)) return;
+        this.logSeqs.set(room, seq);
     }
 
     /**
      * 这条公共条目是不是已经在自己上下文里了。
      *
-     * **按序号精确查 transcript / pending**，不能只看水位：老库里那批水位是旧语义
+     * **按 `(房间, 序号)` 精确查 transcript / pending**，不能只看水位：老库里那批水位是旧语义
      * （房间 lastSeq）写的，它可能已经越过一条其实没读过的消息 —— 只看水位就和旧写法一样丢。
+     *
+     * 为什么必须带房间（2026-12-09）：`seq` 是房间自己的计数（各房都从 1 开始），
+     * 一个 bot 同时挂多个房时，只比数字会把别的房间的同号条目当成本条 ⇒ 这条不投。
      */
-    private hasInContext(seq: number | undefined): boolean {
+    private hasInContext(room: string | undefined, seq: number | undefined): boolean {
         if (seq === undefined) return false;
-        if (this.pending.some((entry) => entry.seq === seq)) return true;
-        return this.transcript.some((entry) => entry.seq === seq);
+        /*
+         * 老条目**没有 `room`**（这个字段 2026-12-09 才加）：它们不属于任何房间的序号空间，
+         * 所以不参与匹配 —— 宁可重启后重复一回，也不能让它们把某个房的真消息顶掉
+         * （这正是本次事故的形态）。重复由回放水位兜住，见 `session-journal` 的 `logSeqs` 兼容读法。
+         */
+        const same = (entry: TranscriptEntry): boolean => entry.seq === seq && entry.room === room;
+        if (this.pending.some(same)) return true;
+        return this.transcript.some(same);
     }
 
     /** 房间公共条目 → 自己这一侧的一条消息；不触发任何运行 */
@@ -844,6 +875,8 @@ export class BotSession {
             envelope: parts,
             origin: 'public',
             seq: entry.seq,
+            // 房间跟着条目走：`seq` 只有和房间一起才唯一（2026-12-09 seq 撞号）
+            room: this.deps.roomId,
             ...(entry.turn === undefined ? {} : { turn: entry.turn }),
             // 附件跟着走：ref 小（几百字节），落快照不心疼；字节等发请求时再读
             ...(entry.kind === 'say' && entry.attachments !== undefined && entry.attachments.length > 0
@@ -903,7 +936,8 @@ export class BotSession {
         alreadyInContext?: boolean;
     }): Promise<void> {
         const kind = input.kind ?? 'human';
-        const alreadyInContext = input.alreadyInContext ?? this.hasInContext(input.entry?.seq);
+        const alreadyInContext =
+            input.alreadyInContext ?? this.hasInContext(this.deps.roomId, input.entry?.seq);
         const { promise, resolve } = withResolve();
         /*
          * 信封的**结构来源**：有公共条目就以条目为准。
@@ -1276,6 +1310,8 @@ export class BotSession {
                 ...(item.parts === undefined ? {} : { envelope: item.parts }),
                 ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
                 ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
+                // 房间跟着走（2026-12-09）：`seq` 是各房自己的计数，只存数字没法区分来源
+                ...(item.entry === undefined ? {} : { room: this.deps.roomId }),
                 ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
             }));
         // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
@@ -1654,7 +1690,7 @@ export class BotSession {
             // 到这一步本轮输入才**真的进了 transcript**（= 会被写进快照）。水位只能跟到这里：
             // 在起跑前就推的话，“开了跑没过久崩”这种情形下快照里没它、水位又越过了它 ⇒ 回放不再补，
             // 那句话就只剩在库里和界面上。
-            for (const item of items) this.bumpLogSeq(item.entry?.seq);
+            for (const item of items) this.bumpLogSeq(this.deps.roomId, item.entry?.seq);
             // 跑的过程中到达的公共条目：排在本轮产出之后，下一轮才被读到
             this.drainPending();
 
@@ -1968,7 +2004,7 @@ export class BotSession {
     private drainPending(): void {
         if (this.pending.length === 0) return;
         // 并进来就算读过了：水位跟到这里最深的一条，重启回放不必再补它们
-        for (const entry of this.pending) this.bumpLogSeq(entry.seq);
+        for (const entry of this.pending) this.bumpLogSeq(entry.room ?? this.deps.roomId, entry.seq);
         this.transcript.push(...this.pending);
         this.pending = [];
     }
