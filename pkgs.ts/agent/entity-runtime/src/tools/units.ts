@@ -293,6 +293,18 @@ export function unitTools(host: UnitHost): ToolSet {
                     ok: true,
                     added,
                     ready: board.ready,
+                    /*
+                     * 建完条目却没聚焦 ⇒ 直接在这一句里指路（2026-12-09 实测：模型建完就往下干，
+                     * 账本上永远没有「现在做的那条」，上下文里也读不到 focus）。
+                     * 已经聚焦过就不再唠叨：那时新增的条目只是排队。
+                     */
+                    ...(board.focus === null && board.ready.length > 0
+                        ? {
+                              next:
+                                  '还没有聚焦：用 unit_focus 钉一条（挑最该做的那条），然后**就为它工作** —— ' +
+                                  '上下文 units.focus 下一轮会指着它，人也会在「目标」视图的「现在」块里看到',
+                          }
+                        : {}),
                 };
             },
         }),

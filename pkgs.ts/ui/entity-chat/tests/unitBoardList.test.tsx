@@ -121,6 +121,13 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).toContain('需求 one');
     });
 
+    it('没聚焦但有可做的 ⇒ 顶部一句「还没聚焦」（不空着）', () => {
+        board.value = boardOf([unit('one'), unit('two')]);
+        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('还没聚焦');
+        board.value = boardOf([unit('one')], 'one');
+        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
+    });
+
     it('人也能切聚焦：普通卡上有「开始做」，聚焦卡上是「停」', () => {
         board.value = boardOf([unit('one'), unit('two')], 'two');
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);

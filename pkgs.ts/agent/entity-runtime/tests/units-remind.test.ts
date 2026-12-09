@@ -88,11 +88,23 @@ describe('B 档的触发条件', () => {
     });
 
     it('上次账本变更之后有人发言 ⇒ 提醒判新需求', () => {
-        expect(envelopeHint(ALL, { empty: false, humanSince: true })).toContain('有人发言');
+        expect(envelopeHint(ALL, { empty: false, humanSince: true, noFocus: false })).toContain('有人发言');
+    });
+
+    it('有活可干但没有聚焦 ⇒ 提醒先钉一条、再为它工作（2026-12-09 实测：不聚焦就一条条做）', () => {
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noFocus: true });
+        expect(hint).toContain('unit_focus');
+        expect(hint).toContain('现在做的那条');
+    });
+
+    it('空账本优先说「先拆」—— 不叠加「先聚焦」两句', () => {
+        const hint = envelopeHint(ALL, { empty: true, humanSince: true, noFocus: false });
+        expect(hint).toContain('账本还是空的');
+        expect(hint).not.toContain('unit_focus');
     });
 
     it('账本非空、也没有新发言 ⇒ 不出 hint（不常驻噪音）', () => {
-        expect(envelopeHint(ALL, { empty: false, humanSince: false })).toBeUndefined();
+        expect(envelopeHint(ALL, { empty: false, humanSince: false, noFocus: false })).toBeUndefined();
     });
 });
 

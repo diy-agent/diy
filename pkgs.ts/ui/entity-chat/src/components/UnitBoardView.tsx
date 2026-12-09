@@ -212,6 +212,17 @@ function WorkList({
 
     return (
         <>
+            {/*
+             * 没聚焦、却有可做的：不空着（2026-12-09 实测：bot 建完条目就往下干，界面上看不出
+             * 「现在做哪条」，人也以为它在做清单里的第一件）。这一行是**人能看到的状态**，
+             * 也是给 bot 的同一件事在界面上的镜像 —— 两侧读的是同一列 `tasks.focus_unit`。
+             */}
+            {focused === undefined && current.length > 0 && (
+                <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground">
+                    <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                    还没聚焦 —— 点卡片上的「开始做」（bot 也会用 `unit_focus` 钉，同一列）
+                </div>
+            )}
             {focused !== undefined && (
                 <section className="mb-2 flex flex-col gap-1.5">
                     {/* 这一块的标题必须自己说清楚它是什么：卡片本身长得与下面一样，靠这块位置在说话 */}

@@ -291,6 +291,20 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
         expect(events[0]!.summary).toContain('3 条');
     });
 
+    it('建完条目还没聚焦 ⇒ 返回里带 next 指路；聚焦过就不再唠叨', async () => {
+        const { tools } = setup();
+        const first = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', title: 'a' }] })) as {
+            next?: string;
+        };
+        expect(first.next).toContain('unit_focus');
+
+        await toolOf(tools, 'unit_focus').execute({ id: 'u1' });
+        const second = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'b', title: 'b' }] })) as {
+            next?: string;
+        };
+        expect(second.next).toBeUndefined();
+    });
+
     it('unit_add 只建 1 条 → 摘要带「#号 标题」（人读得懂是哪条）', async () => {
         const { tools, events } = withEvents();
         await toolOf(tools, 'unit_add').execute({ items: [{ key: 'only', title: '唯一一条' }] });

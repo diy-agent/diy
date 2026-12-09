@@ -201,6 +201,13 @@ export interface RemindState {
     empty: boolean;
     /** 上一次账本变更之后，有人类发过言（= 这条人话可能带来新需求） */
     humanSince: boolean;
+    /**
+     * **有活可干、但没有一条被钉成「现在做的那条」**（`tasks.focus_unit` 为空且有 open）。
+     *
+     * 2026-12-09 实测：bot 建完条目不聚焦，于是「有多条可做」它一条条做、账本上却没有「现在」——
+     * 人和它自己都看不出在干什么。空账本时这条当然是 false（那是「先拆」的问题，不是「先钉」的问题）。
+     */
+    noFocus: boolean;
 }
 
 /**
@@ -215,6 +222,12 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
         return (
             '账本还是空的：这句话里要做的事，先拆成「目标 + 2~5 条可验收的需求」再动手' +
             '（只有一步的小改就落一条；别记实现步骤）'
+        );
+    if (state.noFocus)
+        return (
+            '账本里有能做的，但**还没有一条是「现在做的那条」**：先用 `unit_focus` 钉一条（挑最该做的那条），' +
+            '然后**就为它工作** —— 别在没聚焦的状态下一步条做；做完标 closed、再换聚焦。' +
+            '人也能在「目标」视图点同一件事（同一列指针，谁后点谁算）'
         );
     if (state.humanSince)
         return (

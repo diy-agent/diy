@@ -1666,9 +1666,11 @@ export class RoomActor {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private unitsRemindState(): { empty: boolean; humanSince: boolean } {
+    private unitsRemindState(): { empty: boolean; humanSince: boolean; noFocus: boolean } {
         const board = this.unitBoardOf();
-        if (board.rows.length === 0) return { empty: true, humanSince: true };
+        if (board.rows.length === 0) return { empty: true, humanSince: true, noFocus: false };
+        // 「有可做的、但没有一条被钉成现在做的那条」——这时模型该先 unit_focus 再动手，
+        // 否则它会一条条做、账本上没有「现在」，人和模型都看不出在干什么（2026-12-09 实测）。
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(roomId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
@@ -1676,7 +1678,7 @@ export class RoomActor {
         const lastUnitAt = this.deps.store
             .listUnits(this.id)
             .reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);
-        return { empty: false, humanSince: lastHuman > lastUnitAt };
+        return { empty: false, humanSince: lastHuman > lastUnitAt, noFocus: board.focus === null };
     }
 
     private toolsHint(botId: string): string {
@@ -1790,7 +1792,9 @@ export class RoomActor {
      * 不然「agent 改完看到的」与「注入 system 的」会各算一份，迟早不一致。
      */
     private unitBoardOf(): UnitBoard {
-        return unitBoard(this.deps.store.listUnits(this.id));
+        // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 不传下去的话，
+        // 模型读到的 `units` 节永远没有 `focus`，「先钉一条再干活」就无从谈起（2026-12-09 实测）。
+        return unitBoard(this.deps.store.listUnits(this.id), this.deps.store.unitFocusOf(this.id));
     }
 
     /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */
