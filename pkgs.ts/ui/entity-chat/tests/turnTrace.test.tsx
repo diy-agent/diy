@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import type { Room } from '@diy-agent/chat-core';
 
 import { ComposerBar } from '../src/components/ComposerBar';
+import { mergeSpans, SPAN_WINDOW } from '../src/components/TraceLedger';
 
 const room = {
     id: 'task:t-1',
@@ -43,5 +44,40 @@ describe('T3 与「请求构成」共存', () => {
         const html = renderToStaticMarkup(<ComposerBar room={room} />);
         expect(html).toContain('执行链');
         expect(html).toContain('请求构成');
+    });
+});
+
+describe('账本合并：快照与推送是并发的，不许互相盖（u32）', () => {
+    it('mergeSpans 按 seq 去重、保全部、按时间升序', () => {
+        // 真事场景：进「执行」视图时拉一次快照（带网络往返），而推送已经在流了。
+        // 第一版是 `setSpans(快照)` —— 快照晚到会把已推来的那几条盖掉，界面上「一闪就没了」。
+        const span = (seq: number) => ({
+            name: 'diy2.turn',
+            trace_id: 'a'.repeat(32),
+            span_id: `s${String(seq)}`,
+            at: '2026-12-09T20:00:00.000+0800',
+            seq,
+        });
+        // 推送先到 5、6；快照含 1..5（进来之前跑过的）
+        const pushed = [span(5), span(6)];
+        const snapshot = [span(1), span(2), span(3), span(4), span(5)];
+        const merged = mergeSpans(pushed, snapshot);
+        expect(merged.map((s) => s.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+        // 同一条不会出现两次（快照与推送必然重叠）
+        expect(new Set(merged.map((s) => s.seq)).size).toBe(merged.length);
+    });
+
+    it('超过窗口就丢最旧的', () => {
+        const span = (seq: number) => ({
+            name: 'diy2.turn',
+            trace_id: 'a'.repeat(32),
+            span_id: `s${String(seq)}`,
+            at: '2026-12-09T20:00:00.000+0800',
+            seq,
+        });
+        const many = Array.from({ length: SPAN_WINDOW + 20 }, (_, index) => span(index + 1));
+        const merged = mergeSpans(many, undefined);
+        expect(merged).toHaveLength(SPAN_WINDOW);
+        expect(merged[0]!.seq).toBe(21);
     });
 });

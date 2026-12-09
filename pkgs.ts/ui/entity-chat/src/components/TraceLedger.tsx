@@ -24,7 +24,7 @@ import type { RequestRecord } from "@diy-agent/chat-core";
 import { diy2 as client } from "../store";
 
 /** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
-interface RecentSpan {
+export interface RecentSpan {
     name: string;
     trace_id: string;
     span_id: string;
@@ -33,6 +33,8 @@ interface RecentSpan {
     duration_ms?: number;
     status?: string;
     attrs?: Record<string, unknown>;
+    /** 单调递增：同一毫秒内的两条也能排定先后，也是合并/去重的键 */
+    seq: number;
 }
 
 function ms(value: number | undefined): string {
@@ -42,7 +44,24 @@ function ms(value: number | undefined): string {
 }
 
 /** 账本最多留多少条 span（与后端内存环缺省容量同量级；超过就丢最旧的） */
-const SPAN_WINDOW = 500;
+export const SPAN_WINDOW = 500;
+
+/**
+ * 两批 span 合并（`incoming` 叠在 `current` 上），按 `seq` 去重、保新、裁到窗口。
+ *
+ * 为什么不能用「后来的直接盖掉前面的」：两路数据是**并发**的 ——
+ *   · 进视图时拉一次 `/api/traces/recent` 快照（带网络往返，几十毫秒）；
+ *   · 同时已经在收推送（每 2 秒轮询已删，改成 span 一结束就来）。
+ * 快照晚到就会把已推来的那几条盖掉，表现为「一闪就没了」；反过来盖掉快照也会
+ * 丢「进来之前跑过什么」。按 `seq`（后端单调递增，全局唯一）合才对。
+ */
+export function mergeSpans(incoming: readonly RecentSpan[], current: readonly RecentSpan[] | undefined): RecentSpan[] {
+    const bySeq = new Map<number, RecentSpan>();
+    for (const span of current ?? []) bySeq.set(span.seq, span);
+    for (const span of incoming) bySeq.set(span.seq, span);
+    const merged = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    return merged.length > SPAN_WINDOW ? merged.slice(merged.length - SPAN_WINDOW) : merged;
+}
 
 function kb(bytes: number | undefined): string {
     if (bytes === undefined) return "—";
@@ -600,7 +619,9 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                 const roomSpans = (body.spans ?? []).filter(
                     (span) => str(span.attrs?.["gen_ai.conversation.id"]) === roomId || str(span.attrs?.["diy2.room.id"]) === roomId,
                 );
-                setSpans(roomSpans);
+                // **合并不覆盖**：快照在飞的那会儿，推送可能已经到了 —— 直接 `setSpans(快照)`
+                // 会把那几条涃掉，界面上表现为「一闪就没了」。按 `seq` 去重、保新。
+                setSpans((current) => mergeSpans(roomSpans, current));
                 setCapacity(body.stats?.capacity);
                 setFailed(undefined);
                 if (client.requests !== undefined) {
@@ -626,15 +647,7 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         }
         const off = watch.call(client, roomId, (event) => {
             if (!alive || event.kind !== "trace") return;
-            const span = event.span as RecentSpan;
-            setSpans((current) => {
-                const list = current ?? [];
-                // 同一条不重复加（快照与推送会重叠：进来的那一刻可能正好也在推）
-                if (list.some((existing) => existing.span_id === span.span_id)) return list;
-                const next = [...list, span];
-                // 与内存环同一个上限：账本不比它的数据源活得更久
-                return next.length > SPAN_WINDOW ? next.slice(next.length - SPAN_WINDOW) : next;
-            });
+            setSpans((current) => mergeSpans([event.span as RecentSpan], current));
         });
         return () => {
             alive = false;
