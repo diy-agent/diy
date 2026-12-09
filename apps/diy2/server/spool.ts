@@ -238,3 +238,61 @@ export async function sendTraceBatch(
     // 后端可能回 partialSuccess（部分被拒）：那是「到了但没全收」，不重发（重发只会放大重复）
     await res.arrayBuffer().catch(() => undefined);
 }
+
+export interface ProbeResult {
+    /** 算出来的完整端点（没配就是空） */
+    readonly endpoint: string;
+    /** 认证头从哪来（与启动行同一个词） */
+    readonly auth: string;
+    /** HTTP 状态码；没发出去（DNS / TLS / 超时）就没有 */
+    readonly status?: number;
+    /** 一句话结论（给人看的：通 / key 不对 / 区域不对 / 网络不通） */
+    readonly verdict: string;
+    /** 后端回的原话（截断；诊断 401 时它最有用） */
+    readonly detail?: string;
+}
+
+/**
+ * 探一次端点：发一个**空批次**，只看它接不接。
+ *
+ * 为什么值得有：接云后端时最难受的是「不知道通没通」—— 只能去后台翻，而
+ * 「没数据」有四种完全不同的原因（key 错 / 区域错 / 网络不通 / 根本没配）。
+ * 空批次是最小代价的探针：OTLP 允许零 span 的请求，Langfuse 会回 200；
+ * key 不对会回 401 且**带一句人话**（实测 `Invalid credentials. Confirm that you've
+ * configured the correct host.` —— 这句话直接把「区域错」和「key 错」指出来）。
+ */
+export async function probeOtlpEndpoint(opts: {
+    endpoint: string;
+    headers: Record<string, string>;
+    authSource: string;
+    fetchImpl?: typeof globalThis.fetch;
+}): Promise<ProbeResult> {
+    const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+    const base = { endpoint: opts.endpoint, auth: opts.authSource };
+    let res: Response;
+    try {
+        res = await fetchImpl(opts.endpoint, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...opts.headers },
+            body: JSON.stringify({ resourceSpans: [] }),
+            signal: AbortSignal.timeout(15_000),
+        });
+    } catch (error) {
+        return { ...base, verdict: '连不上（DNS / TLS / 超时）—— 检查网络或端点域名', detail: String(error) };
+    }
+    const text = await res.text().catch(() => '');
+    const detail = text === '' ? undefined : text.slice(0, 300);
+    if (res.status === 200 || res.status === 202) return { ...base, status: res.status, verdict: '通了（后端接受了这一批）' };
+    if (res.status === 401 || res.status === 403) {
+        return {
+            ...base,
+            status: res.status,
+            verdict: '认证没过 —— key 不对，或者区域 / host 配错了（Langfuse 的 401 会把两种情况一起说）',
+            ...(detail === undefined ? {} : { detail }),
+        };
+    }
+    if (res.status === 404) {
+        return { ...base, status: res.status, verdict: '端点路径不存在 —— base 或 `/api/public/otel` 拼错了', ...(detail === undefined ? {} : { detail }) };
+    }
+    return { ...base, status: res.status, verdict: `后端回了 ${String(res.status)}`, ...(detail === undefined ? {} : { detail }) };
+}

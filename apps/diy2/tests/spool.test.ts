@@ -17,7 +17,7 @@ import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { listSpool, replaySpool, sendTraceBatch, spoolingSpanExporter } from '../server/spool';
+import { listSpool, probeOtlpEndpoint, replaySpool, sendTraceBatch, spoolingSpanExporter } from '../server/spool';
 
 let dir: string;
 
@@ -195,5 +195,47 @@ describe('sendTraceBatch：只认 2xx', () => {
         await sendTraceBatch('http://x/v1/traces', { authorization: 'tok' }, '{}', fake);
         expect(seen['authorization']).toBe('tok');
         expect(seen['content-type']).toBe('application/json');
+    });
+});
+
+describe('probeOtlpEndpoint：把「通没通」的四种原因分开', () => {
+    const fake = (status: number, body = '{}'): typeof globalThis.fetch =>
+        (async () => new Response(body, { status })) as unknown as typeof globalThis.fetch;
+
+    it('200 ⇒ 通了', async () => {
+        const r = await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'env', fetchImpl: fake(200) });
+        expect(r.status).toBe(200);
+        expect(r.verdict).toContain('通了');
+    });
+
+    it('401 ⇒ 认证没过，并带回后端原话（区域错 / key 错都靠它分）', async () => {
+        const body = '{"message":"Invalid credentials. Confirm that you\'ve configured the correct host."}';
+        const r = await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'langfuse', fetchImpl: fake(401, body) });
+        expect(r.verdict).toContain('认证没过');
+        expect(r.detail).toContain('Invalid credentials');
+    });
+
+    it('404 ⇒ 端点路径拼错（不是 key 的问题）', async () => {
+        const r = await probeOtlpEndpoint({ endpoint: 'http://x/wrong', headers: {}, authSource: 'env', fetchImpl: fake(404) });
+        expect(r.verdict).toContain('端点路径不存在');
+    });
+
+    it('连不上 ⇒ 说清是网络，不是 key', async () => {
+        const boom = (async () => {
+            throw new TypeError('fetch failed');
+        }) as unknown as typeof globalThis.fetch;
+        const r = await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'env', fetchImpl: boom });
+        expect(r.status).toBeUndefined();
+        expect(r.verdict).toContain('连不上');
+    });
+
+    it('发的是空批次（探针不该产生任何 span）', async () => {
+        let body = '';
+        const spy = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+            body = String(init?.body ?? '');
+            return new Response('{}', { status: 200 });
+        }) as unknown as typeof globalThis.fetch;
+        await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'none', fetchImpl: spy });
+        expect(JSON.parse(body)).toEqual({ resourceSpans: [] });
     });
 });

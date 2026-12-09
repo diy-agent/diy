@@ -16,7 +16,7 @@ import { RpcSchema } from '@diy-agent/rpc';
 
 import { describeRequest, inspectTurn, type InspectReport } from '../../server/inspect';
 import { resolveOtlpAuth, signalEndpointOf } from '../../server/otlp';
-import { listSpool, replaySpool, sendTraceBatch } from '../../server/spool';
+import { listSpool, probeOtlpEndpoint, replaySpool, sendTraceBatch } from '../../server/spool';
 
 /** 数据根裁决：与其余本地命令同一条（缺省生产根，与 `diy2 runs` 一致） */
 function homeOf(home: string | undefined): string {
@@ -73,6 +73,22 @@ export const tracesApi = RpcSchema.group({
                             .string()
                             .optional()
                             .cliOption({ placeholder: 'id', desc: '只看某个 bot（缺省 = 扫全部会话日志）' }),
+                    },
+                    output: z.any(),
+                }),
+                /**
+                 * 探一次外部出口：**通不通、key 对不对**（发一个空批次，只看它接不接）。
+                 *
+                 * 接云后端时最难受的是「不知道通没通」—— 而「没数据」有四种不同的原因
+                 * （key 错 / 区域错 / 网络不通 / 根本没配）。这条命令把四种分开。
+                 */
+                probe: RpcSchema.unary({
+                    desc: '往算出来的端点发一个空批次，报告通 / 认证没过 / 端点错 / 连不上（不写任何 span）',
+                    input: {
+                        home: z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2；只用来读 logfire.json）' }),
                     },
                     output: z.any(),
                 }),
@@ -133,6 +149,13 @@ export function tracesHandlers(): {
     traces: {
         status: (req: { input: { home?: string } }) => Promise<StatusResult>;
         inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
+        probe: (req: { input: { home?: string } }) => Promise<{
+            endpoint: string;
+            auth: string;
+            status?: number;
+            verdict: string;
+            detail?: string;
+        }>;
         replay: (req: { input: { home?: string; endpoint?: string } }) => Promise<{
             sent: number;
             kept: number;
@@ -150,6 +173,20 @@ export function tracesHandlers(): {
                     turnId: input.turnId,
                     ...(input.botId === undefined ? {} : { botId: input.botId }),
                 }),
+            async probe({ input }) {
+                const home = homeOf(input.home);
+                const endpoint = signalEndpointOf(process.env, 'traces');
+                if (endpoint === undefined) {
+                    return {
+                        endpoint: '',
+                        auth: 'none',
+                        verdict:
+                            '没配外部出口：既没有 OTEL_EXPORTER_OTLP_ENDPOINT，也没有 LANGFUSE_PUBLIC_KEY / SECRET_KEY / BASE_URL',
+                    };
+                }
+                const auth = resolveOtlpAuth({ home, env: process.env, signal: 'traces' });
+                return probeOtlpEndpoint({ endpoint, headers: auth.headers, authSource: auth.source });
+            },
             async replay({ input }) {
                 const home = homeOf(input.home);
                 const endpoint = input.endpoint ?? signalEndpointOf(process.env, 'traces');
