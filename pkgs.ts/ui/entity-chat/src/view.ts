@@ -4,72 +4,17 @@
 //   「可以做成 dsh 类似的 Chat/Trajectory 2 个 view，我们可以叫 **trace**，
 //     然后用技术监控的形式表现会话，更贴近实际运行机制」
 //
-// 为什么要单独一个 store（不塞进 `surface.ts`）：那是**渲染面**（shadcn / astryx，
-// 同一个内容的两种画法），这是**内容视图**（对话 / 执行，看的是不同的东西）。
-// 两者正交：`surface = shadcn` + `view = trace` 是合法组合，混在一个字段里就必须
-// 枚举成 4 个值，加一个渲染面就翻倍。
+// 为什么这里是**一个 prop**、不是一个 store（第一版做错过）：
+// 这排 tab 属于宿主（工作台的**区域视图**）—— `pages.tsx` 里 `对话` / `产物` 早已是
+// `defineView({ area: 'conversation' })`，标题栏按 area 自动生成 tab。
+// 我起初另写了一个 `ViewTabs` 模块 store 挂进标题栏，结果同一行出现了两组
+// 「对话」：`对话 | 产物` + `对话 | 执行`（用户 2026-12-09 当场指出）。
 //
-// 存储策略与 `surface.ts` 完全一致（模块级 + localStorage + useSyncExternalStore）——
-// 宿主（工作台的区域标题栏）和对话区是两个组件，状态必须落在两者之上。
-
-import * as React from 'react';
+// 交给宿主的好处不只是「少一组 tab」：切 tab = **导航**，于是后退 / 刷新 / 贴链接
+// 全都不用额外写（这就是 `SettingsBody` 那排段 tab 的做法）。
+// 所以这一层只声明「有哪两种看法」，选哪个由宿主的地址决定。
 
 /** 会话区的两种看法 */
-export const CONVERSATION_VIEWS = [
-    {
-        id: 'chat',
-        label: '对话',
-        title: '按人话看：谁说了什么（缺省）',
-    },
-    {
-        id: 'trace',
-        label: '执行',
-        title: '按运行机制看：每一轮发了什么、跑了什么、花了多少',
-    },
-] as const;
+export type ConversationView = 'chat' | 'trace';
 
-export type ConversationViewId = (typeof CONVERSATION_VIEWS)[number]['id'];
-
-const KEY = 'entity-chat:conversation-view';
-const DEFAULT_VIEW: ConversationViewId = 'chat';
-
-function load(): ConversationViewId {
-    try {
-        const saved = localStorage.getItem(KEY);
-        if (saved !== null && CONVERSATION_VIEWS.some((view) => view.id === saved)) {
-            return saved as ConversationViewId;
-        }
-    } catch {
-        /* 存储不可用：用缺省 */
-    }
-    return DEFAULT_VIEW;
-}
-
-let current: ConversationViewId = load();
-const listeners = new Set<() => void>();
-
-export function getConversationView(): ConversationViewId {
-    return current;
-}
-
-export function setConversationView(id: ConversationViewId): void {
-    if (id === current) return;
-    if (!CONVERSATION_VIEWS.some((view) => view.id === id)) return;
-    current = id;
-    try {
-        localStorage.setItem(KEY, id);
-    } catch {
-        /* 存储不可用：本次运行仍然生效 */
-    }
-    for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-}
-
-export function useConversationView(): [ConversationViewId, (id: ConversationViewId) => void] {
-    const id = React.useSyncExternalStore(subscribe, getConversationView, getConversationView);
-    return [id, setConversationView];
-}
+export const DEFAULT_CONVERSATION_VIEW: ConversationView = 'chat';

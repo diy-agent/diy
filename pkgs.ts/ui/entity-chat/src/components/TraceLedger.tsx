@@ -557,6 +557,8 @@ function LedgerTurnView({
 
 export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
+    /** 内存环的容量（空态里说清「窗口有多大」；读不到就不说，不编数字） */
+    const [capacity, setCapacity] = React.useState<number | undefined>(undefined);
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
     // 请求记录用来「没有 span 但有请求」时兜底说一句（内存缓冲会被挤掉）
     const [records, setRecords] = React.useState<RequestRecord[] | undefined>(undefined);
@@ -570,7 +572,11 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                     headers: { accept: "application/json" },
                 });
                 if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
-                const body = (await res.json()) as { enabled?: boolean; spans?: RecentSpan[] };
+                const body = (await res.json()) as {
+                    enabled?: boolean;
+                    spans?: RecentSpan[];
+                    stats?: { capacity?: number };
+                };
                 if (!alive) return;
                 if (body.enabled === false) {
                     setFailed("这条实例没装调用链（观测关着）");
@@ -580,6 +586,7 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                     (span) => str(span.attrs?.["gen_ai.conversation.id"]) === roomId || str(span.attrs?.["diy2.room.id"]) === roomId,
                 );
                 setSpans(roomSpans);
+                setCapacity(body.stats?.capacity);
                 setFailed(undefined);
                 if (client.requests !== undefined) {
                     const list = await client.requests(roomId, { limit: 60 });
@@ -609,13 +616,20 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         return <div className="p-6 text-sm text-muted-foreground">读取中…</div>;
     }
     if (turns.length === 0) {
+        // 这里**不许臆断原因**。第一版写的是「说明这些轮次过去较久了」—— 用户当场反问
+        // 「为啥挤出缓冲？我还在对话中呢？」，而真因是观测自己的 RPC 灌满了环（已修，
+        // 见 `span-ring.ts` 的 `keep`）。剩下能把会话 span 弄没的只有两件，两件都直说。
         return (
             <div className="mx-auto mt-16 max-w-md text-center text-sm text-muted-foreground">
-                这个房间最近没有执行记录。
+                这个房间内存里没有执行记录。
+                <p className="mt-2 text-xs">
+                    可能的原因：实例重启过（内存里的 span 随进程没了），或这些轮次已滑出内存窗口
+                    {capacity === undefined ? '（内存环只留最近若干条会话 span）' : `（只留最近 ${String(capacity)} 条会话 span）`}。
+                </p>
                 {records !== undefined && records.length > 0 ? (
                     <p className="mt-2 text-xs">
-                        但会话日志里有 {String(records.length)} 次请求 —— 内存里那份已被挤出缓冲
-                        （只留最近 500 条 span），说明这些轮次过去较久了。
+                        会话日志里倒是有 {String(records.length)} 次请求 —— 那是落盘的那份（有字节与
+                        preview，没有逐条 span 明细）。
                     </p>
                 ) : (
                     <p className="mt-2 text-xs">发一句，让 bot 跑起来就能看到。</p>

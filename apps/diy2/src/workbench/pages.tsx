@@ -252,6 +252,32 @@ function ChatBody() {
 }
 
 /**
+ * 执行视图（u30）：同一份会话的另一种看法——按轮的事件账本。
+ *
+ * 它和「对话」「产物」一样是**区域视图**（`defineView({ area: 'conversation' })`），
+ * 所以标题栏自动出 tab，切 tab = 导航（后退 / 刷新 / 贴链接都免费）。
+ *
+ * 第一版不是这么做的：在手写的 `ViewTabs` 里存了一份模块 store，结果标题栏出现
+ * 两组「对话」—— `对话|产物` + `对话|执行`（用户 2026-12-09 当场指出）。
+ *
+ * 不注册 `setUnitRefOpener`：账本里的内容是 span 属性，不是正文引用。
+ */
+function TraceBody() {
+    const room = useSelectedRoom();
+    return (
+        <div className="wb-chat">
+            <EntityChatApp
+                sidebar={false}
+                taskPanel={false}
+                bar="host"
+                view="trace"
+                onManageRoles={() => navigate(botsAddressOf(room?.type ?? ''))}
+            />
+        </div>
+    );
+}
+
+/**
  * 设置页的内容：按地址第二段换（`/settings/model` ↔ `/settings/bots`）。
  *
  * 段在**地址**上而不是组件状态里：切段 = 导航，于是后退 / 刷新 / 贴链接全都不用额外写。
@@ -622,6 +648,17 @@ export const wbViews = [
             project: { area: 'conversation' },
         },
         render: () => <ArtifactsBody />,
+    }),
+    // 执行：同一份会话的「运行机制」看法（u30）。排行末位：对话仍是打开房间时选中的那个。
+    defineView({
+        id: 'trace',
+        title: '执行',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+            generic: { area: 'conversation' },
+        },
+        render: () => <TraceBody />,
     }),
     defineView({
         id: 'assets',

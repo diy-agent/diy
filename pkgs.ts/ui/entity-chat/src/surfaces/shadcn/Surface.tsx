@@ -78,7 +78,7 @@ import {
 
 import { AskCard } from '../../components/AskCard';
 import { TraceLedger } from '../../components/TraceLedger';
-import { useConversationView } from '../../view';
+import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from '../../view';
 import { AuthorName } from '../../components/AuthorName';
 import { ScopeBadge } from '../../components/ScopeBadge';
 import { OriginTag } from '../../components/OriginTag';
@@ -1514,8 +1514,11 @@ export function ShadcnSurface({
     composerExtras,
     composerAbove,
     locate,
+    view,
 }: {
     targetId: string;
+    /** 会话区看哪一面（缺省「对话」）；由宿主（工作台的区域视图）给，理由见 `../../view.ts` */
+    view?: ConversationView;
     composerExtras?: React.ReactNode;
     /** 输入框**上方**的块（工作流：bot 参数卡） */
     composerAbove?: React.ReactNode;
@@ -1523,9 +1526,8 @@ export function ShadcnSurface({
     locate?: { itemId: string; seq: number } | undefined;
 }) {
     const shell = useStore();
-    // 「对话 / 执行」看哪一面（u30）。状态在 `../../view` 的模块 store 里 ——
-    // 与 `surface` 同一种写法：区域标题栏和对话区是两个组件，选择必须落在两者之上。
-    const [conversationView] = useConversationView();
+    // 「对话 / 执行」看哪一面（u30）。**由宿主给**（工作台的两个区域视图），不在这里存状态。
+    const conversationView = view ?? DEFAULT_CONVERSATION_VIEW;
     // 这个房间自己的排队数（`queued` / `delivering`）。聊天窗口是**事实的来源**：
     // 侧栏那颗沙漏、标题栏那颗 queued 胶囊都是它的投影 —— 所以这里也得有，
     // 否则用户看得见「别处在排队」却在自己正在看的窗口里找不到原因（用户 2026-11-27）。

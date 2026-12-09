@@ -14,40 +14,17 @@ import * as React from 'react';
 import { taskStatusOf, type Room } from '../model';
 import { actions } from '../store';
 import { useSurfaceId } from '../surface';
-import { CONVERSATION_VIEWS, useConversationView } from '../view';
 import { SURFACES } from '../surfaces/registry';
 import { MenuButton } from './Menu';
 import { Button } from '@diy-agent/ui-shadcn';
 
-/** 表面切换：只是几颗 tab（壳 / 边框 / 内边距归调用方那一行）。 */
 /**
- * 「对话 / 执行」视图切换（u30）。
+ * 表面切换：只是几颗 tab（壳 / 边框 / 内边距归调用方那一行）。
  *
- * 为什么和 `SurfaceTabs` 分开而不是合并：那是**渲染面**（同一个内容两种画法），
- * 这是**内容视图**（看的是不同的东西）。混成一颗 tab 会变成 4 个选项，且加一面就翻倍。
+ * 注：「对话 / 执行」不在这里 —— 它们是宿主的**区域视图**（`pages.tsx` 的
+ * `defineView({ area: 'conversation' })`，标题栏自动出 tab）。这里曾经也长过一组
+ * `ViewTabs`，结果同一行出现两个「对话」（用户 2026-12-09 指出）。
  */
-export function ViewTabs() {
-    const [value, set] = useConversationView();
-    return (
-        <div className="flex items-center gap-1" role="tablist" aria-label="会话视图">
-            {CONVERSATION_VIEWS.map((view) => (
-                <Button
-                    key={view.id}
-                    variant="ghost"
-                    size="xs"
-                    role="tab"
-                    aria-selected={value === view.id}
-                    onClick={() => set(view.id)}
-                    title={view.title}
-                    className={`${value === view.id ? 'bg-accent text-foreground' : 'text-muted-foreground'}`}
-                >
-                    {view.label}
-                </Button>
-            ))}
-        </div>
-    );
-}
-
 export function SurfaceTabs() {
     const [value, set] = useSurfaceId();
     // 只剩一面时不画 tab：一颗永远选中的按钮不提供任何选择，只是噪音
