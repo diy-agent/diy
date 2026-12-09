@@ -708,6 +708,30 @@ export interface AnsweredAsk {
  */
 export type ProgressStage = 'quiet' | 'slow' | 'stalled';
 
+/**
+ * 一条调用链 span（观测用，进「执行」视图的账本）。
+ *
+ * 形状与后端内存环、落盘文件同构（`RecentSpanEntry`）：**一处序列化、多处读**，
+ * 读的人不该分两套解析。属性已经过 4 KB 预算压缩（大的正文键会变成 `<省略 N 字节>`）。
+ *
+ * 进 `StreamEvent` 而不是另开一个话题的理由：它天然属于某个房间
+ * （`attrs['gen_ai.conversation.id']` 就是房间 id），跟着房间流走就免费拿到
+ * 「按会话订阅」——用户 2026-12-09：「那个会话就观测哪个会话的 session 事件」。
+ */
+export interface TraceSpan {
+    readonly name: string;
+    readonly trace_id: string;
+    readonly span_id: string;
+    readonly parent_id?: string;
+    /** ISO 带时区（与日志同一格式） */
+    readonly at: string;
+    readonly duration_ms?: number;
+    readonly status?: string;
+    readonly attrs?: Record<string, unknown>;
+    /** 单调递增：同一毫秒内的两条也能排定先后 */
+    readonly seq: number;
+}
+
 /** 传输层回推给 UI 的事件流（目前是 SSE，将来可能是 diy-rpc 订阅） */
 export type StreamEvent =
     | { kind: 'item'; item: Item }
@@ -726,6 +750,14 @@ export type StreamEvent =
       }
     /** 当前正在说话的成员（空数组 = 都停了）。谁是"说话中"由房间说了算，不由 UI 猜 */
     | { kind: 'running'; botIds: string[] }
+    /**
+     * 一条 span 刚刚结束（执行视图的数据源）。
+     *
+     * 为什么推而不是轮询：界面每 2 秒轮询一次，那些请求自己还带 span —— 既慢又自噪
+     * （500 条窗口被 rpc 灌满，真事见 `span-ring.ts` 的 `keep`）。推送则天然是「一结束就到」。
+     * 未打开执行视图的订阅者收到也无害（reducer 对未知 kind 返回原 state）。
+     */
+    | { kind: 'trace'; span: TraceSpan }
     /**
      * 某一轮结束了，以及**为什么**（`completed` / `max-tokens` / `interrupted` …）。
      *

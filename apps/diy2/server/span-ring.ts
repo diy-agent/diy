@@ -106,6 +106,15 @@ export class SpanRing {
      * 「哪个 RPC 慢」在那边查）。不是把容量调大 —— 调大成 5000 只是把「几分钟」变成「几十分钟」。
      */
     private readonly keep: ((span: ExportedSpan) => boolean) | undefined;
+    /**
+     * 收了一条就告诉它（u32：把这条推给该会话的事件流，界面订阅即可，不必轮询）。
+     *
+     * 为什么在这里而不是另装一个 processor：序列化（`spanEntryOf` + 属性预算）只在
+     * `push` 里做一次 —— 两处各做一遍，就迟早一份带正文 38 KB、一份被压成占位符，
+     * 「同一个 span 两个样子」是最难画的那种不一致。拿到的 entry 与 `/api/traces/recent`
+     * 返回的**完全同形**。
+     */
+    private onEntry: ((entry: RecentSpanEntry) => void) | undefined;
     private readonly items: (RecentSpanEntry | undefined)[];
     private cursor = 0;
     private seq = 0;
@@ -118,6 +127,17 @@ export class SpanRing {
         this.maxAttrsBytes = Math.max(256, options.maxAttrsBytes ?? DEFAULT_MAX_ATTRS_BYTES);
         this.keep = options.keep;
         this.items = Array.from<RecentSpanEntry | undefined>({ length: this.capacity });
+    }
+
+    /**
+     * 订阅「新收了一条」（返回取消）。**绝不抛**：这里在 span 结束的同步路径上，
+     * 订阅方（广播）出了问题不该连累观测本身。
+     */
+    setOnEntry(listener: ((entry: RecentSpanEntry) => void) | undefined): () => void {
+        this.onEntry = listener;
+        return () => {
+            if (this.onEntry === listener) this.onEntry = undefined;
+        };
     }
 
     /** 收一条（`ReadableSpan` 或已经序列化好的 entry） */
@@ -133,9 +153,17 @@ export class SpanRing {
             shrinkAttributesOf(span as ExportedSpan, this.maxAttrsBytes),
         );
         this.seq += 1;
-        this.items[this.cursor] = { ...entry, seq: this.seq };
+        const item: RecentSpanEntry = { ...entry, seq: this.seq };
+        this.items[this.cursor] = item;
         this.cursor = (this.cursor + 1) % this.capacity;
         this.dropped = Math.max(0, this.seq - this.capacity);
+        if (this.onEntry !== undefined) {
+            try {
+                this.onEntry(item);
+            } catch {
+                /* 订阅方的事不归观测管 */
+            }
+        }
     }
 
     /**

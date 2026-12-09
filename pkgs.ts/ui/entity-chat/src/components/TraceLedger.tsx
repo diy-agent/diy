@@ -41,6 +41,9 @@ function ms(value: number | undefined): string {
     return `${String(value)}ms`;
 }
 
+/** 账本最多留多少条 span（与后端内存环缺省容量同量级；超过就丢最旧的） */
+const SPAN_WINDOW = 500;
+
 function kb(bytes: number | undefined): string {
     if (bytes === undefined) return "—";
     if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)}MB`;
@@ -563,9 +566,21 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     // 请求记录用来「没有 span 但有请求」时兜底说一句（内存缓冲会被挤掉）
     const [records, setRecords] = React.useState<RequestRecord[] | undefined>(undefined);
 
+    /*
+     * 数据源分两段（u32，用户 2026-12-09：「为什么是轮询？事件观测形式不行吗？」）：
+     *
+     *   · **首帧/补历史**：一次 `/api/traces/recent` 快照 —— 进来时该看到已经跑过什么；
+     *   · **之后靠推**：订阅这条房间的事件流（`client.watch`），span 一结束就进账本。
+     *
+     * 第二轮起原本写的是 `setInterval(load, 2000)` —— 它慢 2 秒，而且每次轮询自己
+     * 又产生一条 rpc span。拉一个正在长生的监控，不该用轮询。
+     *
+     * `client.watch` 是可选方法（内存版 / 测试替身可能没有）：没有就退回轮询，
+     * 否则「不支持推送」的宿主会看到一张**永不更新**的账本，比慢更坏。
+     */
     React.useEffect(() => {
         let alive = true;
-        const load = async (): Promise<void> => {
+        const load = async (): Promise<RecentSpan[] | undefined> => {
             try {
                 // 按房间筛：一个实例上可能同时有多个房间在跑
                 const res = await fetch("/api/traces/recent?limit=500", {
@@ -577,10 +592,10 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                     spans?: RecentSpan[];
                     stats?: { capacity?: number };
                 };
-                if (!alive) return;
+                if (!alive) return undefined;
                 if (body.enabled === false) {
                     setFailed("这条实例没装调用链（观测关着）");
-                    return;
+                    return undefined;
                 }
                 const roomSpans = (body.spans ?? []).filter(
                     (span) => str(span.attrs?.["gen_ai.conversation.id"]) === roomId || str(span.attrs?.["diy2.room.id"]) === roomId,
@@ -592,18 +607,38 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                     const list = await client.requests(roomId, { limit: 60 });
                     if (alive) setRecords(list);
                 }
+                return roomSpans;
             } catch (error) {
                 if (alive) setFailed(error instanceof Error ? error.message : String(error));
+                return undefined;
             }
         };
         void load();
-        // 跑着的时候也要跟着长（这就是「当前监控」）
-        const timer = setInterval(() => {
-            void load();
-        }, 2000);
+
+        const watch = client.watch;
+        if (watch === undefined) {
+            // 兜底：宿主没有推送能力时退回轮询（慢，但账本不会冻住）
+            const timer = setInterval(() => void load(), 2000);
+            return () => {
+                alive = false;
+                clearInterval(timer);
+            };
+        }
+        const off = watch.call(client, roomId, (event) => {
+            if (!alive || event.kind !== "trace") return;
+            const span = event.span as RecentSpan;
+            setSpans((current) => {
+                const list = current ?? [];
+                // 同一条不重复加（快照与推送会重叠：进来的那一刻可能正好也在推）
+                if (list.some((existing) => existing.span_id === span.span_id)) return list;
+                const next = [...list, span];
+                // 与内存环同一个上限：账本不比它的数据源活得更久
+                return next.length > SPAN_WINDOW ? next.slice(next.length - SPAN_WINDOW) : next;
+            });
+        });
         return () => {
             alive = false;
-            clearInterval(timer);
+            off();
         };
     }, [roomId]);
 
