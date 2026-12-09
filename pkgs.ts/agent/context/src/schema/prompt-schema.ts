@@ -78,11 +78,12 @@ export type FactsCell = z.infer<typeof FactsCellSchema>;
  * 两种粒度：`UNIT_HEAD`（只有 id + 标题，给 ready / doing 这些行动指令）与 `UNIT_REF`
  * （+ deps，给 `layers` 里的全图）。blocked / done 不单列 —— 它们是 `layers` 的派生读法。
  */
-/** 一条 unit 在「行动指令」里的样子：只点名 id + 标题（前置在 `layers` 里） */
+/** 一条 unit 在「行动指令」里的样子：只点名 id + 需求首行（2026-12-09 起没有 title 字段） */
 const UNIT_HEAD = z.object({
-    id: z.string().describe('unit id（任务内唯一；拆图时自起的 key，如 state / cancel-tool）'),
-    title: z.string().describe('这一件是什么产出（能被验收，不是动作：写「什么改好了」，不是「改哪个文件」）'),
-    batch: z.string().optional().describe('所属交付批次 id；缺省 = 还没分批'),
+    id: z.string().describe('unit id（任务内唯一；就是工具参数里的 id，如 u3）'),
+    requirement: z
+        .string()
+        .describe('需求的首行短形态（截断；全文用 unit_get —— 不要凭它猜细节）'),
 });
 
 /**
@@ -313,30 +314,38 @@ export const AssembleGlobalsSchema = z.object({
         .describe('任务日志（append-only 的决策/踩坑/评审）：没有记录时整节缺席'),
     units: z
         .object({
-            ready: z.array(UNIT_HEAD).describe('现在能挑的叶子（账本里「还没做的」就是可以挑的）——「该做什么」只看它'),
-            doing: z.array(UNIT_HEAD).describe('正在做的叶子（不是单指针：账本不规定一次做几条）'),
+            /**
+             * 现在这一轮做的那一条（`tasks.focus_unit`，任务级**单值**）。
+             *
+             * 2026-12-09 用户裁：卡和任务同构，状态只剩 open / closed，「在做」不是状态而是
+             * 这个指针 —— 所以这里给出 id / number / requirement 三个字段（模型复述时要念「#号 + 需求首行」）。
+             * 没有聚焦就不出这个键（不造 `focus: null` 的空壳）。
+             */
+            focus: UNIT_HEAD.extend({ number: z.number().int() })
+                .optional()
+                .describe('这一轮就做它（任务级只可能有一条）；换它用 unit_focus'),
+            ready: z.array(UNIT_HEAD).describe('现在能挑的（open 且不是 focus）—— 没有 focus 时「该做什么」看它'),
             tree: z
                 .array(z.string())
                 .optional()
                 .describe(
-                    '需求账本树（缩进文本，一行一个节点）：`- [x] 标题 (id)` 的标记 x=做完 / >=现在能挑 / ~=在做；' +
-                        '缩进 = 父子（母项是分组，不执行）。树只记「要做成哪些东西」，先做哪个由模型每轮自己挑。' +
-                        '树太大时整节缺席、只给 ready + counts',
+                    '需求账本清单（一行一条，平铺）：`- [x] 标题 (id)` 的标记 x=已关闭 / ~=现在聚焦 / >=现在能挑；' +
+                        '账本只有一级（2026-12-09）。清单只记「要做成哪些东西」，先做哪个由模型每轮自己挑。' +
+                        '太大时整节缺席、只给 ready + counts',
                 ),
             counts: z
                 .object({
                     open: z.number().int(),
-                    doing: z.number().int(),
-                    done: z.number().int(),
+                    closed: z.number().int(),
                 })
                 .optional()
-                .describe('各状态条数（只有树溢出、不给全树时才出现）'),
-            note: z.string().optional().describe('溢出时的提示：全树用 unit_list 按需查'),
+                .describe('各状态条数（只有清单溢出、不给全量时才出现）'),
+            note: z.string().optional().describe('溢出时的提示：全量用 unit_list 按需查'),
         })
         .optional()
         .describe(
-            '任务的需求账本树（母项 → 可验收的产出）：`tree` 是缩进文本的节点树，`ready` / `doing` 是行动指令。' +
-                'done 不点名 —— 树行里的 `x` 就是答案。空树整节缺席',
+            '任务的需求账本（每条 = 一件能验收的产出）：`tree` 是平铺清单，`focus` 是这一轮做的那条、`ready` 是还能挑的。' +
+                'closed 不点名 —— 清单行里的 `x` 就是答案。空账本整节缺席',
         ),
     room: z
         .object({

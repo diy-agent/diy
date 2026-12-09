@@ -1666,9 +1666,11 @@ export class RoomActor {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private unitsRemindState(): { empty: boolean; humanSince: boolean } {
+    private unitsRemindState(): { empty: boolean; humanSince: boolean; noFocus: boolean } {
         const board = this.unitBoardOf();
-        if (board.rows.length === 0) return { empty: true, humanSince: true };
+        if (board.rows.length === 0) return { empty: true, humanSince: true, noFocus: false };
+        // 「有可做的、但没有一条被钉成现在做的那条」——这时模型该先 unit_focus 再动手，
+        // 否则它会一条条做、账本上没有「现在」，人和模型都看不出在干什么（2026-12-09 实测）。
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(roomId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
@@ -1676,7 +1678,7 @@ export class RoomActor {
         const lastUnitAt = this.deps.store
             .listUnits(this.id)
             .reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);
-        return { empty: false, humanSince: lastHuman > lastUnitAt };
+        return { empty: false, humanSince: lastHuman > lastUnitAt, noFocus: board.focus === null };
     }
 
     private toolsHint(botId: string): string {
@@ -1790,7 +1792,9 @@ export class RoomActor {
      * 不然「agent 改完看到的」与「注入 system 的」会各算一份，迟早不一致。
      */
     private unitBoardOf(): UnitBoard {
-        return unitBoard(this.deps.store.listUnits(this.id));
+        // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 不传下去的话，
+        // 模型读到的 `units` 节永远没有 `focus`，「先钉一条再干活」就无从谈起（2026-12-09 实测）。
+        return unitBoard(this.deps.store.listUnits(this.id), this.deps.store.unitFocusOf(this.id));
     }
 
     /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */
@@ -2265,7 +2269,7 @@ export class RoomActor {
  */
 function selfcheckInstruction(keepTurns: number, dropped: number): string {
     // 无摘要 = 不把状态写成摘要，但**要找到的东西一样不能少**（2026-12-02 用户要求）：
-    // 把摘要模板的七个维度拿过来当「自查清单」，只是获取方式从「回忆原对话」换成
+    // 把摘要模板的八个维度拿过来当「自查清单」，只是获取方式从「回忆原对话」换成
     // 「拿工具去查」（journal / git / 文件）——摘要的精华是那套维度，不是那段文字。
     return [
         `[压缩已完成] 系统指令：用户点了「压缩」，这次**不生成摘要** —— 较老的历史已经折叠掉了` +
@@ -2273,8 +2277,9 @@ function selfcheckInstruction(keepTurns: number, dropped: number): string {
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了；用工具查：',
         '任务日志 journal / git status / git log / 关键文件现状 / 计划与任务树——按本任务实际需要选）。',
-        '按下面七个维度逐项确认，找不到的写「未知」，不要编：',
+        '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
         '- 目标：用户要达成什么',
+        '- 当前聚焦：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',
         '- 需求与约束：明确的要求 / 偏好 / 范围边界',
         '- 已定决策：定了什么 + 为什么（含改过的主意、用户纠正）',
         '- 工作状态：已完成 / 进行中 / 卡住',
@@ -2307,6 +2312,7 @@ function compactInstruction(keepTurns: number): string {
         '',
         '检查点按下面的分节写（简洁单行要点，不要散文；某节没内容写「（无）」，**不要漏节**）：',
         '## 目标 —— 一两句：用户要达成什么',
+        '## 当前聚焦 —— 一条：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',
         '## 需求与约束 —— 用户明确的要求 / 偏好 / 范围边界',
         '## 已定决策 —— 定了什么 + 为什么（含改过的主意、用户纠正）',
         '## 工作状态 —— 已完成 / 进行中 / 卡住，各自列点',
@@ -2319,6 +2325,8 @@ function compactInstruction(keepTurns: number): string {
         '- 路径、命令、错误串、标识符、数字、函数签名**原样保留**。',
         '- 未回答 / 未解决的用户问题带下去（保留原话）；已被后来历史回答或解决的，不重复。',
         '- 上下文开头如果已有「更早的 N 条消息已折叠」的旧摘要：合并它 —— 仍成立的事实保留、过时的丢掉，写一份统一的检查点，不要无视也不要照抄。',
+        '- **需求清单不要复述**：任务的需求清单（账本）每轮都会重新给你，抄一遍只会过期；' +
+            '「当前聚焦」那一节要写的是「为什么是这一条、卡在哪」，不是清单本身。',
         '- 不要提及「压缩」「摘要」这件事本身；summary 里只有检查点正文，没有前言或解释。',
         '',
         // 2026-12-01 实测收敛：不写这一句，bot 会把它当开工指令 —— 压完再去跑 git / 读文件 / 记日志，

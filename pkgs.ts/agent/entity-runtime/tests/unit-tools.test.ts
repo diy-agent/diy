@@ -1,10 +1,10 @@
-// unit-tools.test.ts —— 任务「需求账本树」的 agent 工具（`unit_*`）：长树、改条目、真删 + 留痕。
+// unit-tools.test.ts —— 任务「需求账本」的 agent 工具（`unit_*`）：建条目、改条目、真删 + 留痕。
 //
-// 只测这一层自己的契约：id 分配、树形（parent）、状态推进、事件落点。
-// board 的推导（ready / 母项派生）在 `units.test.ts`，不在这里重复。
+// 只测这一层自己的契约：id 分配、字段边界、状态推进、事件落点。
+// board 的推导（ready / 三档分流 / 行文本）在 `units.test.ts`，不在这里重复。
 //
-// 2026-11-25 裁：账本不记执行规划 —— 依赖边（`unit_link`）与交付批次（`batch_*`）整体删掉，
-// 所以这里也不再有用例去钉「挡环」「批次阶段」那些行为；工具面从 12 个降到 6 个。
+// 2026-12-09 用户裁「只有一级」：父子那套（`parent` / 三层被拒 / 母项派生 / 删目标提升子项）
+// 整体退役 —— 对应用例一起删掉。工具面也没变多：还是 6 个。
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -50,6 +50,25 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
     return { store, tools };
 }
 
+/**
+ * 等价于「人在界面上把这条的验收都勾了」（界面走 `units.check`，最终也是写 humanDone）。
+ *
+ * 2026-12-09 起 bot 关条目要过这道闸（关闭权在人），所以凡是要关条目的用例都得先摆好它。
+ */
+function humanAcceptAll(store: ReturnType<typeof setup>['store'], taskId: string, unitId: string): void {
+    const unit = store.unitOf(taskId, unitId)!;
+    store.saveUnit({
+        taskId,
+        id: unitId,
+        requirement: unit.requirement,
+        requirement: unit.requirement,
+        plan: unit.plan,
+        checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
+        status: unit.status,
+        owner: unit.owner,
+    });
+}
+
 describe('unit 工具', () => {
     it('没有 units 落点就没有 unit_* 工具（非任务房间）', () => {
         const tools = buildRoomTools({ cwd: dir, shell: false });
@@ -60,29 +79,45 @@ describe('unit 工具', () => {
     it('工具面只剩账本读写：没有 link / batch 这类排期工具', () => {
         const { tools } = setup();
         const names = Object.keys(tools).filter((name) => name.startsWith('unit_') || name.startsWith('batch_'));
-        expect(names.sort()).toEqual(['unit_add', 'unit_drop', 'unit_get', 'unit_history', 'unit_list', 'unit_update']);
+        expect(names.sort()).toEqual([
+            'unit_add',
+            'unit_drop',
+            'unit_focus',
+            'unit_get',
+            'unit_history',
+            'unit_list',
+            'unit_update',
+        ]);
     });
 
-    it('unit_add：key 只是**本批别名**，真 id 由系统分配（u1 / u2…）；同批任意项都能当 parent', async () => {
+    it('unit_add：key 只是**本批别名**，真 id 由系统分配（u1 / u2…）', async () => {
         const { tools } = setup();
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'leaf', title: '先写出来的那条', parent: 'dom' },
-                { key: 'dom', title: '母项' },
+                { key: 'second', title: '同批第二条' },
+                { key: 'first', title: '同批第一条' },
             ],
-        })) as { added: Array<{ id: string; title: string; parent: string | null }>; ready: string[] };
+        })) as { added: Array<{ id: string; requirement: string }>; ready: string[] };
 
         // 2026-12-01：身份 = `uN`（与 `#N` 同源），key 只在本批里当别名
         expect(added.added).toEqual([
-            { id: 'u1', number: 1, key: 'leaf', title: '先写出来的那条', parent: 'u2' },
-            { id: 'u2', number: 2, key: 'dom', title: '母项', parent: null },
+            { id: 'u1', number: 1, key: 'second', requirement: '同批第二条' },
+            { id: 'u2', number: 2, key: 'first', requirement: '同批第一条' },
         ]);
-        // 母项不执行 → 只有叶子能挑
-        expect(added.ready).toEqual(['u1']);
+        // 一级账本：建出来就能挑，没有「母项不执行」这回事
+        expect(added.ready).toEqual(['u1', 'u2']);
     });
 
-    it('一堆平铺的顶层（没有 parent）会提醒拆母项', async () => {
+    it('unit_add 一批平铺条目：没有 parent 参数（一级账本不会因为「没拆结构」抱怨）', async () => {
         const { tools } = setup();
+        const add = toolOf(tools, 'unit_add') as unknown as {
+            inputSchema: { shape: { items: { element: { shape: Record<string, unknown> } } } };
+        };
+        // 入参里**没有 `parent`**（一级账本）：加它的人会被这条测试拦住
+        const keys = Object.keys(add.inputSchema.shape.items.element.shape);
+        expect(keys).not.toContain('parent');
+        expect(keys.sort()).toEqual(['accept', 'body', 'checks', 'key', 'owner', 'plan', 'requirement', 'title']);
+
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [
                 { key: 'a', title: 'A' },
@@ -91,36 +126,10 @@ describe('unit 工具', () => {
                 { key: 'd', title: 'D' },
             ],
         })) as { warning?: string };
-        expect(added.warning).toMatch(/平铺/);
-
-        // 有母项就不提醒
-        const hosted = await toolOf(tools, 'unit_add').execute({
-            items: [
-                { key: 'dom2', title: '母项' },
-                { key: 'e', title: 'E', parent: 'dom2' },
-            ],
-        });
-        expect((hosted as { warning?: string }).warning).toBeUndefined();
+        expect(added.warning).toBeUndefined();
     });
 
-    it('树形：母项不进 ready，缩进就是层级；树里没有「等谁」这种排期信息', async () => {
-        const { tools } = setup();
-        const added = (await toolOf(tools, 'unit_add').execute({
-            items: [
-                { key: 'dom', title: '取消语义' },
-                { key: 'a', title: 'A', parent: 'dom', accept: '有单测' },
-                { key: 'b', title: 'B', parent: 'dom', accept: '有单测' },
-            ],
-        })) as { ready: string[] };
-        // 两条叶子都能挑：账本不定先后
-        expect(added.ready).toEqual(['u2', 'u3']);
-
-        const listing = (await toolOf(tools, 'unit_list').execute({})) as { tree: string[] };
-        // 行首带**号**（`#1`）：模型对人复述时用「标题（#1）」，slug 只进工具参数（2026-12-01）
-        expect(listing.tree).toEqual(['- [ ] #1 取消语义 (u1)', '  - [>] #2 A (u2)', '  - [>] #3 B (u3)']);
-    });
-
-    it('工具面没有「追加进展」的入口：update 只认需求字段（进展归 journal）', async () => {
+    it('工具面没有「追加进展」的入口：update 只认需求 / 计划 / 验收 / owner 字段', async () => {
         // 用户 2026-11-26：账本被当成 log 的嫌疑，一半来自「什么都能往里写」。
         // 这里钉住入口本身：unit_update 的入参里**没有** note / comment / progress / log 这类字段，
         // 想记进展只能写 journal（那不是账本）。加字段的人会被这条测试拦住。
@@ -129,8 +138,11 @@ describe('unit 工具', () => {
         expect(Object.keys(update.inputSchema.shape).sort()).toEqual([
             'accept',
             'body',
+            'checks',
             'id',
-            'parent',
+            'owner',
+            'plan',
+            'requirement',
             'status',
             'title',
         ]);
@@ -139,70 +151,15 @@ describe('unit 工具', () => {
         }
     });
 
-    // ── 只有两层（2026-11-27 用户裁）──────────────────────────────────
-    //
-    // 生产库 153 条 unit 里 `kind = 'step'` 一条都没被用过 ⇒ 步骤层退役，账本固定
-    // 「目标（顶层）→ 需求（一层子）」。下面四条钉住这条形状：往深了挂会被拒，
-    // 而不是靠提示词劝。
-
-    it('unit_add：parent 指向非顶层条目被拒（三层不成立）', async () => {
+    it('unit_update 写 owner：空串 = 待认领，写谁就是谁', async () => {
         const { tools } = setup();
-        // key 只是批内别名；跨批引用要用**真 id**（u1 目标 / u2 需求）
-        await toolOf(tools, 'unit_add').execute({
-            items: [
-                { key: 'goal', title: '导出能用' },
-                { key: 'req', title: '点一下真落文件', parent: 'goal' },
-            ],
-        });
-        await expect(
-            toolOf(tools, 'unit_add').execute({ items: [{ key: 'deep', title: '再深一层', parent: 'u2' }] }),
-        ).rejects.toThrow(/只有两层/);
-    });
+        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', title: 'A' }] });
+        const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as { owner: string };
+        expect(got.owner).toBe('');
 
-    it('unit_add：同一批里互相挂（A 挂 B、B 挂 A）也被拒', async () => {
-        const { tools } = setup();
-        await expect(
-            toolOf(tools, 'unit_add').execute({
-                items: [
-                    { key: 'a', title: 'A', parent: 'b' },
-                    { key: 'b', title: 'B', parent: 'a' },
-                ],
-            }),
-        ).rejects.toThrow(/只有两层/);
-    });
-
-    it('unit_add：parent 指向一个不存在的 key 直接报错（不静默当顶层）', async () => {
-        const { tools } = setup();
-        await expect(
-            toolOf(tools, 'unit_add').execute({ items: [{ key: 'x', title: 'X', parent: 'nope' }] }),
-        ).rejects.toThrow(/不存在/);
-    });
-
-    it('unit_update：已经有子项的目标不能再挂到别人下面', async () => {
-        const { tools } = setup();
-        await toolOf(tools, 'unit_add').execute({
-            items: [
-                { key: 'g1', title: '目标一' },
-                { key: 'g2', title: '目标二' },
-                { key: 'r1', title: '需求一', parent: 'g1' },
-            ],
-        });
-        await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', parent: 'u2' })).rejects.toThrow(/只有两层/);
-    });
-
-    it('一个目标下超过 7 条需求时给软提示（不硬拦）', async () => {
-        const { tools } = setup();
-        const goal = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'g', title: '太满的目标' }] })) as {
-            added: Array<{ id: string }>;
-        };
-        const goalId = goal.added[0]?.id ?? 'u1';
-        for (let i = 1; i <= 8; i += 1) {
-            const res = (await toolOf(tools, 'unit_add').execute({
-                items: [{ key: `r${String(i)}`, title: `需求 ${String(i)}`, parent: goalId, accept: '有单测' }],
-            })) as { hint?: string };
-            if (i < 8) expect(res.hint).toBeUndefined();
-            else expect(res.hint).toMatch(/超过 7 条/);
-        }
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', owner: 'bot:运维' });
+        const after = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as { owner: string };
+        expect(after.owner).toBe('bot:运维');
     });
 
     it('unit_add 自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {
@@ -212,17 +169,6 @@ describe('unit 工具', () => {
         })) as { added: Array<{ id: string }> };
         const got = (await toolOf(tools, 'unit_get').execute({ id: added.added[0]!.id })) as { source: string };
         expect(got.source).toBe('u-mwwtvgiy-7');
-    });
-
-    it('目标不能直接推状态（由需求派生）', async () => {
-        const { tools } = setup();
-        await toolOf(tools, 'unit_add').execute({
-            items: [
-                { key: 'dom', title: '目标' },
-                { key: 'a', title: 'A', parent: 'dom' },
-            ],
-        });
-        await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' })).rejects.toThrow(/是目标/);
     });
 
     it('key 不合格 / 同批重名：整批拒绝，不半截写入', async () => {
@@ -250,57 +196,194 @@ describe('unit 工具', () => {
         expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u1', 'u2', 'u3']);
     });
 
-    it('update 推状态：doing / done 只影响自己那一格（不再牵动别的条目）', async () => {
-        const { tools } = setup();
+    it('update 推状态：open / closed 只影响自己那一格；聚焦是任务级的另一件事', async () => {
+        const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: 'a' },
+                { key: 'a', title: 'a', checks: [{ text: '验收一' }] },
                 { key: 'b', title: 'b' },
             ],
         });
 
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'doing' });
+        // 2026-12-09 同构：状态只剩 open / closed，「在做」由 unit_focus 表达（任务级单值）
+        await toolOf(tools, 'unit_focus').execute({ id: 'u1' });
         const listing = (await toolOf(tools, 'unit_list').execute({})) as {
-            doing: Array<{ id: string }>;
+            focus?: { id: string };
             ready: Array<{ id: string }>;
         };
-        expect(listing.doing.map((item) => item.id)).toEqual(['u1']);
-        // b 一直都能挑：账本里没有「a 没做完所以 b 不能做」
+        expect(listing.focus?.id).toBe('u1');
+        // 聚焦的那条不再出现在 ready 里（这一轮就做它，不用再挑）；b 仍然能挑
         expect(listing.ready.map((item) => item.id)).toEqual(['u2']);
 
-        const done = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' })) as { ready: string[] };
-        expect(done.ready).toEqual(['u2']);
+        humanAcceptAll(store, 't1', 'u1');
+        const closed = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })) as {
+            ready: string[];
+        };
+        expect(closed.ready).toEqual(['u2']);
+        // 关掉的正是聚焦的那条 ⇒ 聚焦自动清掉（不然界面上「现在」指着一条已关闭的卡）
+        expect(store.unitFocusOf('t1')).toBeNull();
     });
 
-    it('unit_drop 真删，母项的子提升到它的位置；事件里留下 title + reason', async () => {
+    it('验收凭据只由人写：unit_add 传 humanDone 无效 / 新条目不继承别人的勾 / 不许删人勾过的', async () => {
+        const { store, tools } = setup();
+        // ① unit_add 里塞 humanDone:true 也落成 false
+        await toolOf(tools, 'unit_add').execute({
+            items: [{ key: 'a', title: 'a', checks: [{ text: '验收一', humanDone: true }] }],
+        });
+        expect(store.unitOf('t1', 'u1')!.checks[0]!.humanDone).toBe(false);
+
+        // 人勾了「验收一」
+        const unit = store.unitOf('t1', 'u1')!;
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            requirement: unit.requirement,
+            requirement: unit.requirement,
+            plan: unit.plan,
+            checks: [{ ...unit.checks[0]!, humanDone: true }],
+            status: 'open',
+            owner: unit.owner,
+        });
+
+        // ② 前面插一条全新的：不能继承「验收一」的勾（下标兜底的老坑）
+        await toolOf(tools, 'unit_update').execute({
+            id: 'u1',
+            checks: [{ text: '全新的一条' }, { text: '验收一' }],
+        });
+        const after = store.unitOf('t1', 'u1')!.checks;
+        expect(after.find((check) => check.text === '全新的一条')?.humanDone).toBe(false);
+        expect(after.find((check) => check.text === '验收一')?.humanDone).toBe(true);
+
+        // ③ 删掉人勾过的那条：拒，库不变
+        await expect(
+            toolOf(tools, 'unit_update').execute({ id: 'u1', checks: [{ text: '全新的一条' }] }),
+        ).rejects.toThrow(/不能删掉人已经验收过的条目/);
+        expect(store.unitOf('t1', 'u1')!.checks.map((check) => check.text)).toEqual(['全新的一条', '验收一']);
+    });
+
+    it('关闭权在人：验收没全过 ⇒ bot 关不掉；人不那个勾 bot 也改不动', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({
+            items: [{ key: 'a', title: '导出可用', checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }] }],
+        });
+
+        // ① bot 把验收写了 humanDone: true 也无效（人那个勾只能由人勾）
+        await toolOf(tools, 'unit_update').execute({
+            id: 'u1',
+            checks: [
+                { text: '点一下真落文件', humanDone: true },
+                { text: '首末轮都在', humanDone: true },
+            ],
+        });
+        expect(store.unitOf('t1', 'u1')?.checks.every((check) => !check.humanDone)).toBe(true);
+
+        // ② 验收没全过 → 关不掉，报错说清该等谁
+        await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })).rejects.toThrow(
+            /关闭权在人/,
+        );
+        expect(store.unitOf('t1', 'u1')?.status).toBe('open');
+
+        // ③ 人验收（store 写 humanDone，等价于界面上的勾）之后才允许 bot 关
+        const unit = store.unitOf('t1', 'u1')!;
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            requirement: unit.requirement,
+            requirement: unit.requirement,
+            plan: unit.plan,
+            checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
+            status: 'open',
+            owner: unit.owner,
+        });
+        const closed = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })) as {
+            status: string;
+        };
+        expect(closed.status).toBe('closed');
+    });
+
+    it('重发验收时人的勾按文本继承（改别的字段不碰 requirement）', async () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'dom', title: '母项' },
-                { key: 'a', title: 'A', parent: 'dom' },
+                {
+                    key: 'a',
+                    title: '导出',
+                    requirement: '用户原话：导出得能用，英文名不要丢，首末轮都在',
+                    checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }],
+                },
+            ],
+        });
+        // 人勾了第一条
+        const unit = store.unitOf('t1', 'u1')!;
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            requirement: unit.requirement,
+            requirement: unit.requirement,
+            plan: unit.plan,
+            checks: unit.checks.map((check, index) => ({ ...check, humanDone: index === 0 })),
+            status: 'open',
+            owner: unit.owner,
+        });
+
+        // ① 只改验收：需求全文原样（title 已退役，不会再被短名覆盖）
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', owner: 'bot:x' });
+        expect(store.unitOf('t1', 'u1')?.requirement).toContain('英文名不要丢');
+
+        // ② 重发整列验收（模型补一条）：人对「点一下真落文件」那个勾还在
+        await toolOf(tools, 'unit_update').execute({
+            id: 'u1',
+            checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }, { text: '英文名不丢' }],
+        });
+        const checks = store.unitOf('t1', 'u1')!.checks;
+        expect(checks.find((check) => check.text === '点一下真落文件')?.humanDone).toBe(true);
+        expect(checks.find((check) => check.text === '英文名不丢')?.humanDone).toBe(false);
+    });
+
+    it('unit_drop 真删（不牵连别的条目）；事件里留下需求首行 + reason', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({
+            items: [
+                { key: 'a', title: 'A' },
+                { key: 'b', title: 'B' },
             ],
         });
         const dropped = (await toolOf(tools, 'unit_drop').execute({
             id: 'u1',
-            reason: '这层分得太细，不需要母项了',
-        })) as { promoted: string[] };
-        expect(dropped.promoted).toEqual(['u2']);
+            reason: '这条不需要了',
+        })) as { dropped: string; ready: string[] };
+        expect(dropped.dropped).toBe('u1');
         expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u2']);
-        // 子还在，并且升成顶层（不连带删除）
-        expect(store.unitOf('t1', 'u2')?.parent).toBeNull();
+        expect(dropped.ready).toEqual(['u2']);
 
         const removal = store.eventsOf('t1', 'task.unit.').find((event) => event.event === 'task.unit.dropped');
-        expect(removal?.data).toMatchObject({ id: 'u1', title: '母项', reason: '这层分得太细，不需要母项了' });
+        expect(removal?.data).toMatchObject({ id: 'u1', requirement: 'A', reason: '这条不需要了' });
     });
 
     it('unit_get 给全文；unit_history 按新→旧列事件', async () => {
-        const { tools } = setup();
-        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', title: 'a', body: '验收：测试全绿' }] });
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'done' });
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({
+            items: [
+                {
+                    key: 'a',
+                    title: 'a',
+                    requirement: '用户原话：导出得能用',
+                    plan: '先改导出，再补测试',
+                    checks: [{ text: '导出真落文件' }],
+                },
+            ],
+        });
+        humanAcceptAll(store, 't1', 'u1');
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' });
 
-        const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as { body: string; status: string };
-        expect(got.body).toBe('验收：测试全绿');
-        expect(got.status).toBe('done');
+        const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as {
+            requirement: string;
+            plan: string;
+            status: string;
+        };
+        expect(got.requirement).toBe('用户原话：导出得能用');
+        expect(got.plan).toBe('先改导出，再补测试');
+        expect(got.status).toBe('closed');
 
         const history = (await toolOf(tools, 'unit_history').execute({ limit: 10 })) as {
             events: Array<{ event: string }>;
@@ -341,9 +424,9 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
         const { tools, events } = withEvents();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: '目标' },
-                { key: 'b', title: '需求一', parent: 'a' },
-                { key: 'c', title: '需求二', parent: 'a' },
+                { key: 'a', title: '一' },
+                { key: 'b', title: '二' },
+                { key: 'c', title: '三' },
             ],
         });
 
@@ -351,6 +434,20 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
         expect(events[0]!.verb).toBe('add');
         expect(events[0]!.ids).toHaveLength(3);
         expect(events[0]!.summary).toContain('3 条');
+    });
+
+    it('建完条目还没聚焦 ⇒ 返回里带 next 指路；聚焦过就不再唠叨', async () => {
+        const { tools } = setup();
+        const first = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', title: 'a' }] })) as {
+            next?: string;
+        };
+        expect(first.next).toContain('unit_focus');
+
+        await toolOf(tools, 'unit_focus').execute({ id: 'u1' });
+        const second = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'b', title: 'b' }] })) as {
+            next?: string;
+        };
+        expect(second.next).toBeUndefined();
     });
 
     it('unit_add 只建 1 条 → 摘要带「#号 标题」（人读得懂是哪条）', async () => {
@@ -363,13 +460,14 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
     });
 
     it('unit_update 改状态 → 发 update 事件', async () => {
-        const { tools, events } = withEvents();
+        const { store, tools, events } = withEvents();
         const added = (await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'x', title: '要做的事' }],
+            items: [{ key: 'x', title: '要做的事', checks: [{ text: '验收一' }] }],
         })) as { added: { id: string }[] };
         events.length = 0; // 清掉 add 那条，只看 update
+        humanAcceptAll(store, 't1', added.added[0]!.id);
 
-        await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, status: 'done' });
+        await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, status: 'closed' });
 
         expect(events).toHaveLength(1);
         expect(events[0]!.verb).toBe('update');

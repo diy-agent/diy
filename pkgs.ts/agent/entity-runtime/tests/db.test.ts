@@ -522,12 +522,12 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
-        const updated = store.saveUnit({ taskId: 't1', id: first.id, title: 'a2', body: '说明', status: 'doing' });
+        const updated = store.saveUnit({ taskId: 't1', id: first.id, title: 'a2', body: '说明', status: 'closed' });
         expect(updated.id).toBe('u1');
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
-        expect(store.listUnits('t1').map((unit) => unit.title)).toEqual(['a2', 'b']);
-        expect(store.unitOf('t1', 'u1')?.status).toBe('doing');
+        expect(store.listUnits('t1').map((unit) => unit.requirement)).toEqual(['a2', 'b']);
+        expect(store.unitOf('t1', 'u1')?.status).toBe('closed');
     });
 
     it('老库没有 task_units.kind：开库时迁移补上，写入不再炸「no column named kind」', () => {
@@ -551,22 +551,8 @@ describe('unit（需求账本树的节点）', () => {
         );
         probe.close();
         expect(columns).toContain('kind');
-        store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, title: '老库补列后能写', body: '', accept: '', status: 'open', parent: null });
-        expect(store.unitOf('task-x', 'u1')?.title).toBe('老库补列后能写');
-    });
-
-    it('seq 的作用域是「同一个父下面」：目标之间排一次、每个目标下的需求各自再排', () => {
-        // 2026-11-27 裁：原来全局一把号，新需求会把「目标列表」与「某目标下的需求列表」串成
-        // 一条看不到边界的计数（人看到的序号跟旁边那一列对不上）。
-        const store = openTestStore(':memory:');
-        store.saveRoom(room);
-        store.saveUnit({ taskId: room.id, id: 'g1', allowNewId: true, title: '目标一', body: '', status: 'open' });
-        store.saveUnit({ taskId: room.id, id: 'g2', allowNewId: true, title: '目标二', body: '', status: 'open' });
-        store.saveUnit({ taskId: room.id, id: 'r1', allowNewId: true, title: '需求一', body: '', status: 'open', parent: 'g1' });
-        store.saveUnit({ taskId: room.id, id: 'r2', allowNewId: true, title: '需求二', body: '', status: 'open', parent: 'g2' });
-        const seqOf = (id: string): number | undefined => store.unitOf(room.id, id)?.seq;
-        expect([seqOf('g1'), seqOf('g2')]).toEqual([1, 2]);
-        expect([seqOf('r1'), seqOf('r2')]).toEqual([1, 1]);
+        store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, title: '老库补列后能写', body: '', accept: '', status: 'open' });
+        expect(store.unitOf('task-x', 'u1')?.requirement).toBe('老库补列后能写');
     });
 
     it('journalOf：未知 kind 归位成 progress（一条脏数据不该崩掉整轮上下文）', () => {
@@ -647,7 +633,7 @@ describe('unit（需求账本树的节点）', () => {
         const fixed = store.saveUnit({
             taskId: 't1',
             id: unit.id,
-            title: renamed.title,
+            requirement: renamed.requirement,
             body: '',
             accept: '文件里首轮、末轮、别人的话都在',
             status: 'open',
@@ -667,8 +653,8 @@ describe('unit（需求账本树的节点）', () => {
         });
         expect(unit.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
-        const done = store.saveUnit({ taskId: 't1', id: unit.id, title: unit.title, body: '', status: 'done' });
-        expect(done.source).toBe('u-mwwtvgiy-1');
+        const closed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: unit.requirement, body: '', status: 'closed' });
+        expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
         const bare = store.saveUnit({ taskId: 't1', title: 'b', body: '', status: 'open' });
         expect(bare.source).toBe('');
@@ -681,29 +667,41 @@ describe('unit（需求账本树的节点）', () => {
         );
     });
 
-    it('parent 挂点：改 parent 时在新父下重新拿号（seq 作用域 = 同父）；不能挂成自己', () => {
-        // 2026-11-27：seq 改成「同一个父下面」排序之后，旧的全局号搬到新父下会插到别人中间，
-        // 所以换挂点 = 在目标组里重新排到末尾；createdAt 仍不动（搬动不是新建）。
+    it('saveRoom 不会抹掉聚焦：启动 bootstrap 重存一遍，`tasks.focus_unit` 还在', () => {
+        // 2026-12-09 实测：lab 启动后「现在」块空了 —— bootstrapRooms 会 saveRoom 重存任务，
+        // 而 roomToTask 从 Room.data 拼（老 rooms 没有聚焦这一维），不续着走就会写成 null。
         const store = openTestStore(':memory:');
-        const dom = add(store, 't1', '目标');
-        const leaf = add(store, 't1', '叶');
-        const moved = store.saveUnit({
+        store.saveRoom(room);
+        const unit = store.saveUnit({ taskId: room.id, title: '要做的事', body: '', status: 'open' });
+        store.setUnitFocus(room.id, unit.id);
+        expect(store.unitFocusOf(room.id)).toBe(unit.id);
+
+        store.saveRoom(room); // 等价于重启时那一次重存
+        expect(store.unitFocusOf(room.id)).toBe(unit.id);
+    });
+
+    it('换字段不换身份：改 title / status / owner 之后 id、seq、createdAt 都不动', () => {
+        // 2026-12-09 一级账本之后没有「换挂点」这回事了（parent 退役），
+        // 但「搬动不是新建」这条判据还在别的形态上：改字段不该让条目换号。
+        const store = openTestStore(':memory:');
+        const first = add(store, 't1', 'a');
+        const updated = store.saveUnit({
             taskId: 't1',
-            id: leaf.id,
-            title: leaf.title,
+            id: first.id,
+            title: 'a2',
             body: '',
-            status: 'open',
-            parent: dom.id,
+            status: 'closed',
+            owner: 'bot:运维',
         });
-        expect(moved.parent).toBe(dom.id);
-        expect(moved.seq).toBe(1);
-        expect(moved.createdAt).toBe(leaf.createdAt);
-        expect(() =>
-            store.saveUnit({ taskId: 't1', id: dom.id, title: '目标', body: '', status: 'open', parent: dom.id }),
-        ).toThrow(/自己的父/);
+        expect(updated.id).toBe('u1');
+        expect(updated.number).toBe(first.number);
+        expect(updated.seq).toBe(first.seq);
+        expect(updated.createdAt).toBe(first.createdAt);
+        expect(updated.status).toBe('closed');
+        expect(updated.owner).toBe('bot:运维');
         // 删得幂等
-        expect(store.removeUnit('t1', leaf.id)).toBe(true);
-        expect(store.removeUnit('t1', leaf.id)).toBe(false);
+        expect(store.removeUnit('t1', first.id)).toBe(true);
+        expect(store.removeUnit('t1', first.id)).toBe(false);
     });
 
     it('deleteRoom 连带清掉节点 / 发号游标（unit 没有外键可跟，没人替它清）', () => {
@@ -711,7 +709,7 @@ describe('unit（需求账本树的节点）', () => {
         store.saveRoom(room);
         const a = add(store, room.id, 'a').id;
         const b = add(store, room.id, 'b').id;
-        store.saveUnit({ taskId: room.id, id: b, title: 'b', body: '', status: 'open', parent: a });
+        store.saveUnit({ taskId: room.id, id: b, title: 'b', body: '', status: 'open' });
 
         store.deleteRoom(room.id);
 

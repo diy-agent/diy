@@ -28,7 +28,7 @@ function artifact(extra: Partial<UnitArtifact> = {}): UnitArtifact {
         label: 'x.md',
         title: '',
         unitTitle: '某条需求',
-        unitStatus: 'doing',
+        unitStatus: 'open',
         status: 'live',
         createdAt: 1,
         checkedAt: null,
@@ -49,7 +49,7 @@ describe('产物视图', () => {
 
     it('归属显示需求标题（不是 id）；没有归属的旧数据不显示', () => {
         rows.value = [
-            artifact({ id: 'a1', unitId: 'wf-ui', unitTitle: '四状态 UI', unitStatus: 'doing', title: '需求里的产物' }),
+            artifact({ id: 'a1', unitId: 'wf-ui', unitTitle: '四状态 UI', unitStatus: 'open', title: '需求里的产物' }),
             artifact({ id: 'a2', unitId: '', unitTitle: '', unitStatus: '', title: '任务级旧数据' }),
         ];
         const html = renderToStaticMarkup(<ArtifactsView room={room} />);
@@ -66,7 +66,7 @@ describe('产物视图', () => {
                 title: '已完成需求的东西',
                 unitId: 'u-done',
                 unitTitle: '老需求',
-                unitStatus: 'done',
+                unitStatus: 'closed',
             }),
         ];
         const html = renderToStaticMarkup(<ArtifactsView room={room} />);

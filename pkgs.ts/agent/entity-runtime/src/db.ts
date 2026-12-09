@@ -15,6 +15,7 @@ import {
     parseAcceptance,
     parseHistory,
     parseStages,
+    type FlowAcceptanceItem,
     type FlowRun,
     type FlowStage,
     type FlowSpec,
@@ -251,34 +252,37 @@ export interface TaskRecord {
      * 留一个看不见的 pin 会让「重开后突然又回到顶上」。
      */
     pinnedAt: number | null;
+    /**
+     * 这个任务**现在做的那一条**（`task_units.id`）；`null` = 没聚焦。
+     *
+     * 为什么放在任务上而不是卡上的状态位（2026-12-09 用户裁）：卡和任务同构，只剩 open / closed，
+     * 「在做」是任务级的**单值** —— 数据库这一列保证「同时只聚焦一张」，而不是靠提醒词劝。
+     * 人点「开始做」和 bot 的 `unit_focus` 写的是同一列，所以谁切的都认。
+     */
+    focusUnit: string | null;
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
-export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt'> & {
+export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'focusUnit'> & {
     number?: number;
     createdAt?: number;
     updatedAt?: number;
+    /** 现在聚焦的那条需求；缺省 = 没聚焦（`null`）—— 建任务时还没有账本，逼人传它没有意义 */
+    focusUnit?: string | null;
 };
 
-/** unit 的三种状态。**没有 cancelled** —— 取消就是真删（痕迹留在 `unit.dropped` 事件里） */
-export const UNIT_STATUSES = ['open', 'doing', 'done'] as const;
-export type UnitStatus = (typeof UNIT_STATUSES)[number];
-
 /**
- * 账本里的层级上限（2026-11-27 用户裁）：**只有两层** —— 目标（根）→ 需求（一层子）。
+ * unit 的两种状态（2026-12-09 用户裁：「卡和任务同构，open/closed」）。
  *
- * 为什么砍掉第三层「步骤」（`kind = 'step'`，同一天上线、同一天退役）：
- * 生产库 153 条 unit 里 `kind = 'step'` **一条都没被用过**（2026-11-27 体检）。工具支持、
- * 提示词写了判据，模型仍从不主动标 step —— 「靠模型自愿分层」这条路不成立，那一层事实上不存在。
- * 执行过程本来就另有出处：`journal`（决策 / 进展）+ `job` + 工具调用记录，不必进账本。
- *
- * 于是现在的形状是：根 = **目标**（可以没有子、可以独立开始/完成/放弃），子 = **需求**
- * （要能验收，`accept`）。写完不再嵌套 —— 真需要更细的粒度就新建一个根目标。
+ * 「在做」不再是一种状态 —— 它是**任务级的一条聚焦指针**（`tasks.focus_unit`）：
+ * 一个任务同一时刻只做一件事，写成每张卡各带一个 `doing` 的话，多张卡同时 doing 就说不清谁在做
+ * （生产库里实测有 2~3 条同时 doing）。**没有 cancelled** —— 取消仍是真删（痕迹在 `unit.dropped` 事件里）。
  */
-export const UNIT_MAX_DEPTH = 1;
+export const UNIT_STATUSES = ['open', 'closed'] as const;
+export type UnitStatus = (typeof UNIT_STATUSES)[number];
 
 function isUnitStatus(value: string): value is UnitStatus {
     return (UNIT_STATUSES as readonly string[]).includes(value);
@@ -290,10 +294,58 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 所以所有读写入口都必须带上 `taskId`（跨 task 会重号，这是刻意的：人读短、agent 引用短）。
  *
  * 2026-11-25 用户裁：这里只记**需求**（要做成什么样），不记执行规划。
- * 于是只有一条关系 —— `parent`（这块需求由哪几块组成）；没有依赖边、没有分层、没有批次。
+ * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层、没有批次。
  * 为什么：人的对齐只到「要做哪些事」，而「先做哪个、一次做几条」是执行时的判断，写进账本
- * 反而要人提前排一遍序，排完还得维护。bot 每次自己从树里挑（见 `units.ts` 的 `ready`）。
+ * 反而要人提前排一遍序，排完还得维护。bot 每次自己从清单里挑（见 `units.ts` 的 `ready`）。
  */
+/**
+ * 一条工作项的一条验收（与工作流的 `FlowAcceptanceItem` **同构**）。
+ *
+ * 为什么用同一个形状（2026-12-09 用户裁）：账本与工作流是同一件事的两种执行者，
+ * 一边一个验收字段就要两边翻译；同构之后 `checks` 可以整段搬给 run。
+ * 两个勾分开：`botDone` = 我做完了，`humanDone` = 人验收了 —— 谁勾的都认得出来。
+ */
+export type UnitCheck = FlowAcceptanceItem;
+
+/**
+ * 解析 `task_units.checks` 列（JSON 数组）。
+ *
+ * 比 `parseAcceptance` 宽松一档：账本的 check 允许**没有 id**（bot 写时常常只给 `text`），
+ * 缺了按序号补 `c1` / `c2` —— 形状对齐，但不因为少个机器键就整条丢掉。
+ */
+export function parseUnitChecks(value: unknown): UnitCheck[] {
+    const raw = typeof value === 'string' ? unitChecksJson(value) : value;
+    if (!Array.isArray(raw)) return [];
+    const out: UnitCheck[] = [];
+    for (const [index, item] of raw.entries()) {
+        if (typeof item === 'string') {
+            // 容错：直接给一句文本也认（bot 手写 YAML 时最常见）
+            if (item.trim() !== '') out.push({ id: `c${index + 1}`, text: item.trim(), botDone: false, humanDone: false, note: '' });
+            continue;
+        }
+        if (typeof item !== 'object' || item === null) continue;
+        const row = item as Record<string, unknown>;
+        const text = typeof row['text'] === 'string' ? row['text'] : '';
+        if (text.trim() === '') continue;
+        out.push({
+            id: typeof row['id'] === 'string' && row['id'] !== '' ? row['id'] : `c${index + 1}`,
+            text,
+            botDone: row['botDone'] === true,
+            humanDone: row['humanDone'] === true,
+            note: typeof row['note'] === 'string' ? row['note'] : '',
+        });
+    }
+    return out;
+}
+
+function unitChecksJson(text: string): unknown {
+    try {
+        return JSON.parse(text) as unknown;
+    } catch {
+        return undefined;
+    }
+}
+
 export interface UnitRecord {
     taskId: string;
     /**
@@ -305,7 +357,11 @@ export interface UnitRecord {
      */
     number: number;
     id: string;
-    title: string;
+    /**
+     * @deprecated 已经没有「短名」这个字段（2026-12-09 用户裁：按视图宽度截取需求前几个字即可）。
+     * 库里这一列还留着（SQLite 删列要重建表），代码不再读写它 —— 需要指代时用 `requirement`。
+     */
+    readonly legacyTitle?: string;
     /** 这条需求要解决什么（背景 / 范围）。**验收口径不写这里** —— 它有自己的字段 `accept` */
     body: string;
     /**
@@ -318,6 +374,27 @@ export interface UnitRecord {
      */
     accept: string;
     /**
+     * 「怎么做」—— 工作步骤 / 想改哪里 / 想跑什么命令（2026-12-09 用户裁：给 bot 留专门的计划字段）。
+     *
+     * 与 `title` 的分工是硬判据：title 写「要成什么」（一句话、可验收），plan 写「怎么做」
+     * （可长、可推翻、可重写）。`body` 这个老字段就是没有这条分工时被当成的垃圾桶 ——
+     * 迁移时它的内容整体搬进 plan（见 `062-unit-plan-checks`）。
+     */
+    plan: string;
+    /**
+     * **用户需求**全文（2026-12-09）：人写的那段话 —— 也是这条工作唯一的「名字」。
+     *
+     * 2026-12-09 用户裁：**不要 title**。它以前是短名（列表 / 指代 / 工具输出），
+     * 但那是同一个意思的第二份写法：改一处忘一处就分叉，还得额外维护「短名与全文同步」。
+     * 现在需要短形态时**现截**（卡片按视图宽度截前几字、上下文取首行 30 字），不再存一份。
+     */
+    requirement: string;
+    /**
+     * 「怎么算完」的**逐条**形态（2026-12-09）：每条两个勾（bot 勾完成 / 人勾验收）。
+     * 空数组 = 还没写验收口径（界面标「缺验收」）。旧 `accept` 字符串在迁移时变成第一条。
+     */
+    checks: UnitCheck[];
+    /**
      * 这条需求来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
      * （老数据 / 非人类触发）。
      *
@@ -328,12 +405,16 @@ export interface UnitRecord {
     source: string;
     status: UnitStatus;
     /**
-     * 树上的父（功能域 / 母项）id；`null` = 根。
+     * 谁在实现这条（bot 名 / 工作流实例 id）。空串 = 还没人领 —— 需求是公共的（2026-12-09 用户）。
      *
-     * 唯一的层级关系：父子表达「这块需求由哪几块组成」，就是人说话时的递归切分。
-     * 它不带执行含义 —— 有子的节点是容器（自己不动手），叶子才是可动手的一条。
+     * **账本只有一级**（同一天裁的）：`parent` 那个父子关系已经退役 —— 子项文字并进父条，
+     * 一条工作就是一个条目，不再有「容器 / 叶子」之分。
+     *
+     * 语义（2026-12-09 用户）：「需求本质是公共的，工作流实例就可以被要求实现某个需求，
+     * 但列表仍显示在父任务」—— 所以这里是**谁在实现这条**（bot / 工作流实例），
+     * 不是「人手动认领」；空串 = 还没人领。
      */
-    parent: string | null;
+    owner: string;
     /** 创建序：只用于稳定排序（同父兄弟的先后也按它），不随状态变化重排 */
     seq: number;
     createdAt: number;
@@ -343,9 +424,37 @@ export interface UnitRecord {
 /** 写 unit：`id` / `seq` / 时间戳缺省由 store 补（新 unit 的 id 走 counters，永不回收） */
 export type UnitInput = Omit<
     UnitRecord,
-    'id' | 'number' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source'
+    | 'id'
+    | 'number'
+    | 'seq'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'accept'
+    | 'source'
+    | 'plan'
+    | 'checks'
+    | 'body'
+    | 'requirement'
+    | 'owner'
+    | 'legacyTitle'
 > & {
     id?: string;
+    /** 用户需求全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
+    requirement?: string;
+    /**
+     * @deprecated 老调用方 / 老模型还会传 `title`：只在 `requirement` 缺失时兜底当需求，
+     * 存进去的仍是 `requirement`（不存在第二个字段）。
+     */
+    title?: string;
+    /** @deprecated 改用 plan；老调用方传它时自动兼作 plan */
+    body?: string;
+    /**
+     * 「怎么做」（2026-12-09）：步骤 / 改哪里 / 跑什么命令，可推翻重写。
+     * 缺省 = 沿用库里已有的；新建缺省空串。老调用方传 `body` 时自动兼作 plan（迁移期兼容）。
+     */
+    plan?: string;
+    /** “怎么算完”的逐条形态（与工作流 `FlowAcceptanceItem` 同构）；缺省 = 沿用库里已有的 */
+    checks?: UnitCheck[];
     /**
      * 「怎么算做完」。缺省 = 沿用库里已有的（更新时）；新建缺省就是空串 = 还没写。
      * **不做成必填**：老代码 / 老数据里没有这一栏，逼着所有调用点补一遍只会让人随手写个占位串。
@@ -356,8 +465,8 @@ export type UnitInput = Omit<
      * 同样**不设成必填**：宿主盖章是锦上添花，缺了不该让写入失败。
      */
     source?: string;
-    /** 父（功能域）；缺省 = 沿用库里已有的，库里也没有就是根 */
-    parent?: string | null;
+    /** 谁在实现；缺省 = 沿用库里已有的，新建缺省空串（还没人领） */
+    owner?: string;
     createdAt?: number;
     updatedAt?: number;
     /**
@@ -499,7 +608,16 @@ export interface Store {
     projectOf(id: string): ProjectRecord | undefined;
     saveProject(project: ProjectInput): ProjectRecord;
 
-    // ── 任务的需求账本树（task 私有；只有 parent 一条关系）──────
+    // ── 任务的需求账本（task 私有；2026-12-09 起只有一级：一个条目就是一条工作）──────
+    /**
+     * 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）；`null` = 没聚焦。
+     *
+     * 为什么读写走这两个方法而不是让调用方自己去改 task 行：聚焦是任务级单值，
+     * 校验（存在 / 未关闭）必须和写在同一处，否则「聚焦到一条已删的卡」这种脏值会漏进去。
+     */
+    unitFocusOf(taskId: string): string | null;
+    /** 设/清聚焦（`unitId = null` 清空）。指向已关闭或不存在的条目直接报错 */
+    setUnitFocus(taskId: string, unitId: string | null): void;
     /** 某任务的全部 unit（创建序）。**不是实体**：没有 number / 不进侧栏 */
     listUnits(taskId: string): UnitRecord[];
     /**
@@ -923,6 +1041,8 @@ function roomToTask(room: Room): TaskInput {
         closedAt: typeof closedAt === 'number' ? closedAt : null,
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
         pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
+        // 老 rooms 里没有「聚焦」这个概念：搬家时一律没有（065 会把老库的 doing 折成聚焦）
+        focusUnit: null,
     };
 }
 
@@ -998,16 +1118,19 @@ function safeJson(value: unknown): string {
 }
 
 /**
- * 「这一轮在做哪条需求」—— 产物归属的盖章依据（最近一次标 doing 的那条）。
+ * 「这一轮在做哪条需求」—— 产物归属的盖章依据（任务的聚焦指针 `tasks.focus_unit`）。
  *
- * 为什么用 doing 而不是「最近改过的那条」：改标题 / 补验收也会更新账本，
- * 那些不意味着「现在在干这条」。没有 doing 就留空 → 房间级，宁缺勿错。
+ * 为什么用聚焦而不是「最近改过的那条」：改标题 / 补验收也会更新账本，
+ * 那些不意味着「现在在干这条」。没有聚焦就留空 → 不记产物，宁缺勿错。
+ *
+ * 2026-12-09：原来查的是「最近一条 doing」，状态收成 open/closed 之后那条路没了 ——
+ * 聚焦是任务级的单值，语义正好是「这一轮在干这条」，而且在库里只有一行，不必再排序。
  */
-function doingUnitOf(db: DatabaseSync, roomId: string): string {
-    const row = db
-        .prepare("SELECT id FROM task_units WHERE task_id = ? AND status = 'doing' ORDER BY updated_at DESC LIMIT 1")
-        .get(roomId) as { id: string } | undefined;
-    return row?.id ?? '';
+function focusedUnitOf(db: DatabaseSync, roomId: string): string {
+    const row = db.prepare('SELECT focus_unit FROM tasks WHERE id = ?').get(roomId) as
+        | { focus_unit: string | null }
+        | undefined;
+    return row?.focus_unit ?? '';
 }
 
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
@@ -1325,6 +1448,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
             closed_at INTEGER,
             pinned_at INTEGER,
+            -- 现在聚焦的那条需求（task_units.id）；NULL = 没聚焦（2026-12-09）
+            focus_unit TEXT,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL DEFAULT 0
         );
@@ -1337,22 +1462,28 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         INSERT OR IGNORE INTO counters (scope, next) VALUES ('task', 1);
         -- 任务的需求账本树（**不是实体**：不占 #号、不进侧栏、不进 entity_links）。
         -- 主键 (task_id, id)：id 只在同一 task 内唯一，人读短、agent 引用短。
-        -- 2026-11-25 裁：只记「要做什么」的父子结构，执行规划不落库（见 UnitRecord 注释）
-        -- 2026-11-27 裁：只有两层（目标 → 需求）；kind 列已退役（代码不再读写，
-        -- 只保留 DEFAULT 'need' 以免老库写入报错，见 migration 019）
+        -- 2026-11-25 裁：只记「要做什么」，执行规划不落库（见 UnitRecord 注释）
+        -- 2026-12-09 裁：**只有一级**（父子退役，parent_id 留作死列）；kind 列同样已退役
+        --（代码不再读写，只保留 DEFAULT 'need' 以免老库写入报错，见 migration 019）
         CREATE TABLE IF NOT EXISTS task_units (
             task_id    TEXT NOT NULL,
             id         TEXT NOT NULL,
             kind       TEXT NOT NULL DEFAULT 'need',
             title      TEXT NOT NULL,
             body       TEXT NOT NULL DEFAULT '',
-            -- 「怎么算做完」：空串 = 还没写（界面会标出来）
+            -- 怎么算完（逐条）：空串 = 旧形态没迁过 / 没写
             accept     TEXT NOT NULL DEFAULT '',
+            -- 计划（怎么做）：与 title（要成什么）分工，2026-12-09 新增
+            plan       TEXT NOT NULL DEFAULT '',
+            -- 用户需求全文（2026-12-09）：卡片正面两行、展开看全；title 只是短名
+            requirement TEXT NOT NULL DEFAULT '',
+            -- 验收（逐条 + 两个勾）：JSON 数组，形状 = FlowAcceptanceItem
+            checks     TEXT NOT NULL DEFAULT '[]',
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
-            -- 树上的父（母项）。NULL = 根
-            parent_id  TEXT,
+            -- 谁在实现（bot / 工作流实例）；'' = 还没人领（2026-12-09 加）。账本只有一级，父子那套已退役
+            owner      TEXT NOT NULL DEFAULT '',
             seq        INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
@@ -1621,6 +1752,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
         // `pinned_at` 可空（NULL = 没置顶），不是老库兜底：023 之后这一列一直在
         pinnedAt: typeof row['pinned_at'] === 'number' ? (row['pinned_at'] as number) : null,
+        focusUnit:
+            row['focus_unit'] === null || row['focus_unit'] === undefined || String(row['focus_unit']) === ''
+                ? null
+                : String(row['focus_unit']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
     });
@@ -1646,16 +1781,28 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const readUnitRow = (row: Record<string, unknown>): UnitRecord => ({
         taskId: String(row['task_id']),
         id: String(row['id']),
-        title: String(row['title']),
         body: String(row['body']),
         accept: row['accept'] === null || row['accept'] === undefined ? '' : String(row['accept']),
+        // 老库没有 plan 列时回落到 body：字段换了位置，**话不能丢**（063 之前写的行都走这条）
+        plan:
+            row['plan'] === null || row['plan'] === undefined || String(row['plan']) === ''
+                ? row['body'] === null || row['body'] === undefined
+                    ? ''
+                    : String(row['body'])
+                : String(row['plan']),
+        // requirement 是最新一版才有：老库 / 老行回落到 title（一句话也是需求）
+        requirement:
+            row['requirement'] === null || row['requirement'] === undefined || String(row['requirement']) === ''
+                ? String(row['title'] ?? '')
+                : String(row['requirement']),
+        checks: parseUnitChecks(row['checks']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
                 : String(row['source_message_id']),
         status: String(row['status']) as UnitStatus,
         number: Number(row['number'] ?? 0),
-        parent: row['parent_id'] === null || row['parent_id'] === undefined ? null : String(row['parent_id']),
+        owner: row['owner'] === null || row['owner'] === undefined ? '' : String(row['owner']),
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
@@ -1694,12 +1841,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     const writeUnit = (unit: UnitInput): UnitRecord => {
-        const title = unit.title.trim();
-        if (title === '') throw new Error('unit 的 title 不能为空');
+        // 需求全文是这条工作唯一的名字：空串等于「没有这条工作」，不该被写进去。
+        // 老调用方只给 `title` 时把它当需求（兼容期；没有第二份存储）。
+        const explicitRequirement = unit.requirement ?? unit.title;
+        const requirement = (explicitRequirement ?? '').trim();
         if (!isUnitStatus(unit.status)) {
             throw new Error(`unit 状态不合法：${unit.status}（只有 ${UNIT_STATUSES.join(' / ')}）`);
         }
         const previous = unit.id === undefined ? undefined : readUnit(unit.taskId, unit.id);
+        // 新建必须带需求：`requirement` 是这条工作唯一的名字，空串等于「没有这条工作」
+        if (requirement === '' && previous === undefined) {
+            throw new Error('unit 的 requirement（需求全文）不能为空');
+        }
         // 显式给的 id 必须已存在 —— 除非调用方声明它就是新 key（`allowNewId`）。
         // 默认严格：`u<n>` 的「不回收」靠这条守住，随手传 id 不该悄悄建节点。
         if (unit.id !== undefined && previous === undefined) {
@@ -1709,18 +1862,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             if (unit.id.trim() === '') throw new Error('unit 的 id 不能为空');
         }
         const now = Date.now();
-        // 缺省沿用（改 title 不该顺手把挂点抹掉）；新节点缺省 = 根
-        const nextParent = unit.parent === undefined ? (previous?.parent ?? null) : unit.parent;
-        // seq 的作用域 = **同一个父下面**（2026-11-27 裁）：目标之间排一次、每个目标下的需求
-        // 各自再排一次。原来全局一把号，新需求会把「目标列表」和「某目标下的需求列表」串成
-        // 一条看不到边界的计数。
+        // seq 的作用域 = **整个任务**（2026-12-09 一级账本：没有父，也就没有「同父兄弟」这层）
         const nextSeq = (
-            db
-                .prepare(
-                    'SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM task_units ' +
-                        'WHERE task_id = ? AND ((? IS NULL AND parent_id IS NULL) OR parent_id = ?)',
-                )
-                .get(unit.taskId, nextParent, nextParent) as {
+            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM task_units WHERE task_id = ?').get(unit.taskId) as {
                 n: number;
             }
         ).n;
@@ -1733,58 +1877,60 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? unit.id ?? '',
-            title,
-            body: unit.body,
+            // body 继续镜像 plan（老调用方读 body 时不是空的）；新写入一律以 plan 为准
+            body: unit.plan ?? previous?.plan ?? unit.body ?? '',
             // 缺省沿用（改标题不该把已写好的验收口径抹掉）
             accept: unit.accept ?? previous?.accept ?? '',
+            plan: unit.plan ?? previous?.plan ?? unit.body ?? '',
+            // 需求全文：显式给的（或老 title）优先，其次沿用库里的
+            requirement: explicitRequirement ?? previous?.requirement ?? requirement,
+            checks: unit.checks ?? previous?.checks ?? [],
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
             status: unit.status,
-            parent: nextParent,
-            // 换挂点时重新拿号：旧号在原来的兄弟里才有意义，搬到新父下会插到中间去
-            seq: previous === undefined || previous.parent !== nextParent ? Number(nextSeq) : previous.seq,
+            owner: unit.owner ?? previous?.owner ?? '',
+            seq: previous === undefined ? Number(nextSeq) : previous.seq,
             createdAt: previous?.createdAt ?? unit.createdAt ?? now,
             updatedAt: unit.updatedAt ?? now,
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
-        if (record.parent === record.id) throw new Error(`unit 不能是自己的父：${record.id}`);
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, title, body, accept, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, requirement, checks, source_message_id, status, owner, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, source_message_id=?, status=?, parent_id=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, requirement=?, checks=?, source_message_id=?, status=?, owner=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.number,
-            record.title,
+            // title 列留作死列（SQLite 删列要重建表）：写空串，代码不再读它
+            '',
             record.body,
             record.accept,
+            record.plan,
+            record.requirement,
+            JSON.stringify(record.checks),
             record.source,
             record.status,
-            record.parent,
+            record.owner,
             record.seq,
             record.createdAt,
             record.updatedAt,
-            record.title,
+            '',
             record.body,
             record.accept,
+            record.plan,
+            record.requirement,
+            JSON.stringify(record.checks),
             record.source,
             record.status,
-            record.parent,
+            record.owner,
             record.updatedAt,
         );
         return record;
     };
 
-    /**
-     * 删一条 unit。
-     *
-     * 有子节点的母项也能删（树是账本，不是外键）：`task_units` 上父只是个 id 字符串，
-     * 删掉母项不会连带删子项 —— 那些子项就成了「悬空父」，`unitBoard` 按根处理
-     * （与「悬空父不制造幽灵节点」同一条判据）。要连子一起删，调方自己逐条删；
-     * `unit_drop` 工具会顺手把它们提到上一级，比留成悬空更好读。
-     */
+    /** 删一条 unit（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
     const dropUnit = (taskId: string, unitId: string): boolean => {
         const result = db.prepare('DELETE FROM task_units WHERE task_id = ? AND id = ?').run(taskId, unitId);
         return Number(result.changes) > 0;
@@ -1801,7 +1947,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         a.closedAt === b.closedAt &&
         // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
         // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
-        a.pinnedAt === b.pinnedAt;
+        a.pinnedAt === b.pinnedAt &&
+        // 聚焦同理：换聚焦是这一轮真正发生的事，不该被「内容没变」吞掉
+        a.focusUnit === b.focusUnit;
 
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -1835,6 +1983,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
             // 不归一的话 `sameTaskContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
             pinnedAt: task.pinnedAt ?? null,
+            focusUnit: task.focusUnit ?? null,
             updatedAt: task.updatedAt ?? Date.now(),
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
@@ -1845,11 +1994,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         transaction(() => {
             writeEntity(task.id, 'task', createdAt);
             db.prepare(
-                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, focus_unit, created_at, updated_at) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
                     'title=excluded.title, summary=excluded.summary, body=excluded.body, project_id=excluded.project_id, ' +
                     'workspace=excluded.workspace, status=excluded.status, closed_at=excluded.closed_at, ' +
-                    'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
+                    'pinned_at=excluded.pinned_at, focus_unit=excluded.focus_unit, updated_at=excluded.updated_at',
             ).run(
                 task.id,
                 number,
@@ -1861,6 +2010,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 task.status,
                 task.closedAt ?? null,
                 task.pinnedAt ?? null,
+                task.focusUnit ?? null,
                 createdAt,
                 updatedAt,
             );
@@ -1981,6 +2131,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                     status: normalizeLegacyStatus(id, rawStatus, String(row['name'])),
                     closedAt: typeof data['closedAt'] === 'number' ? data['closedAt'] : null,
                     pinnedAt: typeof data['pinnedAt'] === 'number' ? data['pinnedAt'] : null,
+                    // 老 rooms 没有聚焦这一维；老库里的「doing」由 065 折算成聚焦指针
+                    focusUnit: null,
                     createdAt,
                     // 历史任务没有「最后改动」概念：用创建时刻兜，别让迁移当天变成全员更新
                     updatedAt: createdAt,
@@ -2378,8 +2530,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 const text = textOfItem(item);
                 // 2026-11-30 用户裁：「全局产物是不是考虑去掉，必须属于一个目标，不然越来越多」——
                 // 所以**定不出归属就不记**：一批没有主人的地址只会把清单撑大，谁也不会去清理。
-                // 归属 = 当轮 doing 的那条需求；没有就跳过（agent 可以事后用 `work_artifact` 显式挂）。
-                const unitId = text === '' ? '' : doingUnitOf(db, roomId);
+                // 归属 = 任务的聚焦指针（`focus_unit`）；没有就跳过（agent 可以事后用 `work_artifact` 显式挂）。
+                const unitId = text === '' ? '' : focusedUnitOf(db, roomId);
                 if (unitId !== '') {
                     recordArtifacts(db, {
                         entityId: roomId,
@@ -2839,6 +2991,22 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         saveUnit(unit: UnitInput): UnitRecord {
             return writeUnit(unit);
         },
+        unitFocusOf(taskId: string): string | null {
+            const row = db.prepare('SELECT focus_unit FROM tasks WHERE id = ?').get(taskId) as
+                | { focus_unit: string | null }
+                | undefined;
+            return row === undefined || row.focus_unit === null ? null : String(row.focus_unit);
+        },
+        setUnitFocus(taskId: string, unitId: string | null): void {
+            const task = readTask(taskId);
+            if (task === undefined) throw new Error(`任务不存在：${taskId}`);
+            if (unitId !== null) {
+                const unit = readUnit(taskId, unitId);
+                if (unit === undefined) throw new Error(`没有这条需求：${unitId}（先 unit_list 看现在的账本）`);
+                if (unit.status !== 'open') throw new Error(`${unitId} 已经关闭，不能再聚焦（重开它再说）`);
+            }
+            writeTask({ ...task, focusUnit: unitId });
+        },
         removeUnit(taskId: string, unitId: string): boolean {
             return dropUnit(taskId, unitId);
         },
@@ -2875,7 +3043,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 return;
             }
             if (room.type === 'task') {
-                writeTask(roomToTask(room));
+                /*
+                 * 聚焦指针要**续着走**：`saveRoom` 在启动 bootstrap / 改名 / 改状态时都会被叫，
+                 * 而 `roomToTask` 是从 Room 的 data 拼的（老 rooms 里根本没有「聚焦」这一维）——
+                 * 直接写会把 `tasks.focus_unit` 写成 null，于是「重启一次聚焦就没了」。
+                 * 所以这里的口径是：这行任务已存在就沿用它的聚焦，新任务才是「没聚焦」。
+                 */
+                const existing = readTask(room.id);
+                writeTask({ ...roomToTask(room), focusUnit: existing?.focusUnit ?? null });
                 return;
             }
             if (room.type === 'workflow') {
