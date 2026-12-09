@@ -25,7 +25,6 @@
 
 import { context, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
-import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import {
     BatchSpanProcessor,
@@ -38,7 +37,9 @@ import {
 import { FileSpanExporter } from '@diy-agent/log';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
+import { otlpExportsOf, type OtlpAuthSource } from './otlp';
+import { redactingSpanExporter } from './redact';
+import { sendTraceBatch, spoolingSpanExporter } from './spool';
 
 /** 生产环境缺省采样率（10% 够看分布；出错那条另有 AlwaysRecord 兜底） */
 const PROD_SAMPLE_RATE = 0.1;
@@ -64,8 +65,20 @@ export interface Tracing {
     readonly dir: string | undefined;
     /** 外部 OTLP 出口地址（没开 = undefined）；启动行里说一句，省得人猜「有没有推出去」 */
     readonly otlp: string | undefined;
+    /**
+     * **全部**外部出口（多后端同时推时用它；`otlp` 只是第一条，留给老调用方）。
+     *
+     * 为什么两个都要：`otlp` 已经进了启动行、`traces status` 与若干测试的断言；
+     * 直接把它改成数组会波及一片。多出口是新增能力，加一个字段并行即可。
+     */
+    readonly exports: readonly { readonly name: string; readonly endpoint: string; readonly authSource: OtlpAuthSource }[];
     /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
     readonly authSource: OtlpAuthSource;
+    /**
+     * 离线补发目录（只有开了外部出口才有）：发不出去的批次留在这里，恢复后可补发。
+     * `undefined` = 没有外部出口 ⇒ 没有可补发的东西。
+     */
+    readonly spoolDir: string | undefined;
     /** 退出前 flush（BatchSpanProcessor 有缓冲） */
     shutdown(): Promise<void>;
 }
@@ -76,6 +89,8 @@ const DISABLED: Tracing = {
     dir: undefined,
     otlp: undefined,
     authSource: 'none',
+    exports: [],
+    spoolDir: undefined,
     shutdown: () => Promise.resolve(),
 };
 
@@ -164,17 +179,30 @@ export function installTracing(opts: TracingOptions): Tracing {
             exporter: new FileSpanExporter({ dir: join(opts.home, 'log', 'trace') }),
         }),
     ];
-    // 外部出口：URL 与认证头都走 ./otlp 的同一条裁决（与 log.ts 共用，免得两条出口各读一套）
-    const otlpUrl = signalEndpointOf(env, 'traces');
-    const auth = resolveOtlpAuth({ home: opts.home, env, signal: 'traces' });
-    // 开关看**算出来的 URL**：只给了 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`、没给总 endpoint
-    // 也是合法的 OTel 配置，不能因为 plan.endpoint 空着就当没开。
-    if (otlpUrl !== undefined) {
-        // 外部出口（可选）：本地文件照写，两条互不影响
+    // 外部出口：**可能有多条**（2026-12-09 用户裁「改 diy2 支持多出口」）。
+    // 配置来源与去重都在 `otlpExportsOf` 一处（与 log.ts 共用，免得两条信号各读一套）。
+    //
+    // 每条出口**各自**一个 BatchSpanProcessor + 各自一个 spool 目录 —— 这是「一个后端挂了
+    // 不能拖累另一个」的关键：共用队列的话，一个后端卡住会把批次积压到所有人的队列里。
+    const exports = otlpExportsOf({ home: opts.home, env, signal: 'traces' });
+    for (const item of exports) {
+        // **出本机之前必须削绝对路径**（见 ./redact）：每条外部出口都是唯一漏斗 ——
+        // 埋点那边不用记得每处都削，文件出口也不受影响（它仍留着全路径，排障用）。
+        // 装配顺序**不能反**：`redact(spool(otlp))` —— redact 在外。
+        // 因为 spool 序列化的是「它下游实际收到的那一份」：redact 在内时它拿到的是原始 span，
+        // 盘上就会留一份未脱敏的正文，而「补发」绕过脱敏（实测踩到，见 server/spool.ts 文件头）。
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
-                exporter: new OTLPTraceExporter({ url: otlpUrl, headers: auth.headers }),
+                exporter: redactingSpanExporter(
+                    spoolingSpanExporter({
+                        // 每个后端一个子目录：互不覆盖，补发也各补各的
+                        dir: join(opts.home, 'log', 'trace', 'spool', item.name),
+                        // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
+                        // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
+                        send: (body) => sendTraceBatch(item.endpoint, item.headers, body),
+                    }),
+                ),
             }),
         );
     }
@@ -189,8 +217,23 @@ export function installTracing(opts: TracingOptions): Tracing {
     return {
         enabled: true,
         dir: plan.file ? join(opts.home, 'log', 'trace') : undefined,
-        otlp: otlpUrl,
-        authSource: auth.source,
-        shutdown: () => provider.shutdown(),
+        // 多出口时 `otlp` 只报第一条（老字段，界面与日志还在用）；`exports` 是全量
+        otlp: exports[0]?.endpoint,
+        authSource: exports[0]?.authSource ?? 'none',
+        exports: exports.map((item) => ({ name: item.name, endpoint: item.endpoint, authSource: item.authSource })),
+        // 只有开了外部出口才有可补发的东西（本地文件出口是同步写，没有「发不出去」这回事）
+        spoolDir: exports.length === 0 ? undefined : join(opts.home, 'log', 'trace', 'spool'),
+        /**
+         * **永不抛**（实测踩到）：出口连不上时 `BatchSpanProcessor` 的 export 回调报失败 ⇒
+         * `provider.shutdown()` 会把这个 rejection **抛出来**。而 shutdown 在退出路径上 ——
+         * 后端不在就退不掉进程，这条比丢 span 严重得多（观测是旁路，永不许挡主流程）。
+         */
+        shutdown: async () => {
+            try {
+                await provider.shutdown();
+            } catch (error) {
+                process.stderr.write(`[diy2] 调用链 shutdown 未完全成功（不影响退出）：${String(error)}\n`);
+            }
+        },
     };
 }

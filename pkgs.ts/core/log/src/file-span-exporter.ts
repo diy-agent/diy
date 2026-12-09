@@ -23,10 +23,20 @@ import type { ExportResultCallback, FileExporterOptions, FileSpanEntry, RotateOp
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 5;
 const DEFAULT_MAX_DAYS = 14;
-/** attrs 的字节上限（span 属性通常是几个短键值，超了说明有人塞了大对象） */
-const DEFAULT_MAX_ATTRS_BYTES = 2048;
-/** 单行兜底上限 */
-const MAX_RECORD_BYTES = 16 * 1024;
+/**
+ * attrs 的字节上限。
+ *
+ * **从 2048 提到 16 KB**（2026-12-06）：以前这个数假设「span 属性就是几个短键值」，
+ * 但观测正文落地后 `gen_ai.input.messages` 一个键就能有 8 KB（已被上游预算卡过）。
+ * 2048 会让这类 span 整个被丢成 `{truncated:true}` —— 实测一条 7746 字节的 llm span 属性
+ * 直接只剩截断标记，等于「埋点做了、文件里没有」。
+ *
+ * 为什么不需要担心无限大：上游（`llm-content.ts`）已经把正文总字节预算卡在 8 KB，
+ * 这里只是让出口不比入口更严。
+ */
+const DEFAULT_MAX_ATTRS_BYTES = 16 * 1024;
+/** 单行兜底上限（比 attrs 预算宽：还要装 trace 三件套 / 名字 / 时长等外壳） */
+const MAX_RECORD_BYTES = 32 * 1024;
 const EXPORT_SUCCESS = 0;
 const EXPORT_FAILED = 1;
 
@@ -102,7 +112,7 @@ function toEntry(span: ExportedSpan, maxAttrsBytes: number): FileSpanEntry {
 function buildLine(entry: FileSpanEntry): string {
     const line = `${JSON.stringify(entry)}\n`;
     if (Buffer.byteLength(line, 'utf8') <= MAX_RECORD_BYTES) return line;
-    // 兜底：保结构、丢属性（正常路径到不了这里）
+    // 兜底：保结构、丢属性（正常路径到不了这里：attrs 预算 ≤ MAX_RECORD_BYTES 的一大半）
     return `${JSON.stringify({ ...entry, attrs: { truncated: true } })}\n`;
 }
 

@@ -33,7 +33,8 @@ import {
     type ExportResultCallback,
     type ExportedLogRecord,
 } from '@diy-agent/log';
-import { resolveOtlpAuth, signalEndpointOf, type OtlpAuthSource } from './otlp';
+import { otlpExportsOf, type OtlpAuthSource } from './otlp';
+import { redactingLogExporter } from './redact';
 
 export type { ChildLogger };
 
@@ -80,6 +81,8 @@ export interface AppLog {
     readonly otlp: string | undefined;
     /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
     readonly authSource: OtlpAuthSource;
+    /** **全部**外部日志出口（多后端同时推时用它；`otlp` 只是第一条，留给老调用方） */
+    readonly exports: readonly { readonly name: string; readonly endpoint: string; readonly authSource: OtlpAuthSource }[];
     /** 把缓冲里的记录立刻落盘（测试 / 「崩溃前先保存现场」用；正常退出用 shutdown） */
     flush(): Promise<void>;
     /** 退出前 flush（BatchLogRecordProcessor 有缓冲） */
@@ -107,9 +110,9 @@ export function installAppLog(opts: {
 }): AppLog {
     const level = opts.level !== undefined && isLogLevel(opts.level) ? opts.level : 'info';
     const env = opts.envVars ?? process.env;
-    // 外部出口：给了 endpoint 就多一条（本地文件照写，两条互不影响 —— 与 ./trace 同一口径）
-    const otlpUrl = signalEndpointOf(env, 'logs');
-    const auth = resolveOtlpAuth({ home: opts.home, env, signal: 'logs' });
+    // 外部出口：**可能有多条**（与 ./trace 同一份配置裁决 `otlpExportsOf`，
+    // 免得出现「trace 进了两个后端、日志只进一个」这种查起来最费劲的偏差）
+    const exports = otlpExportsOf({ home: opts.home, env, signal: 'logs' });
     const processors: LogRecordProcessor[] = [
         new BatchLogRecordProcessor({
             exporter: new FileLogRecordExporter({
@@ -123,9 +126,12 @@ export function installAppLog(opts: {
         }),
         new SimpleLogRecordProcessor({ exporter: new TerminalLogRecordExporter() }),
     ];
-    if (otlpUrl !== undefined) {
+    for (const item of exports) {
+        // 与 ./trace 同一条纪律：出本机之前削掉绝对路径（见 ./redact）
         processors.push(
-            new BatchLogRecordProcessor({ exporter: new OTLPLogExporter({ url: otlpUrl, headers: auth.headers }) }),
+            new BatchLogRecordProcessor({
+                exporter: redactingLogExporter(new OTLPLogExporter({ url: item.endpoint, headers: item.headers })),
+            }),
         );
     }
     const provider = new LoggerProvider({
@@ -147,10 +153,19 @@ export function installAppLog(opts: {
     logs.setGlobalLoggerProvider(provider);
     return {
         open: (source: string) => child(`diy2:${source}`, provider),
-        otlp: otlpUrl,
-        authSource: auth.source,
-        flush: () => provider.forceFlush(),
-        shutdown: () => provider.shutdown(),
+        otlp: exports[0]?.endpoint,
+        authSource: exports[0]?.authSource ?? 'none',
+        exports: exports.map((item) => ({ name: item.name, endpoint: item.endpoint, authSource: item.authSource })),
+        flush: () => provider.forceFlush().catch(() => undefined),
+        // 与 ./trace 同一条纪律：出口连不上时 SDK 会把失败 reject 出来，而这是退出路径 ——
+        // 观测是旁路，永不许因为「后端不在」就退不掉进程（实测踩到）。
+        shutdown: async () => {
+            try {
+                await provider.shutdown();
+            } catch (error) {
+                process.stderr.write(`[diy2] 应用日志 shutdown 未完全成功（不影响退出）：${String(error)}\n`);
+            }
+        },
     };
 }
 

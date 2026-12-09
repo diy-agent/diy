@@ -17,6 +17,7 @@ import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
 import { CostChip } from './CostChip';
 import { JobsChip } from './JobsChip';
+import { RequestCompositionPanel } from './RequestCompositionPanel';
 import type { Room } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
 
@@ -25,6 +26,9 @@ export function ComposerBar({ room, onManageRoles }: { room: Room; onManageRoles
         <div className="flex flex-wrap items-center gap-1.5">
             <CurrentBot room={room} />
             <ContextPanel room={room} side="up" />
+            {/* 「这一轮实际发了什么」（u21）：与上下文档位相邻 —— 前者说「占了多少」，
+                后者说「为啥占这么多」。后端没有这个接口时它自己不渲染。 */}
+            <RequestCompositionPanel room={room} side="up" />
             <CostChip room={room} />
             <BotConfigChip room={room} onManageRoles={onManageRoles} />
             <JobsChip />

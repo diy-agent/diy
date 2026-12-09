@@ -21,9 +21,18 @@ import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } fr
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { endChildSpan, startChildSpan } from './tracing';
+import { costOf } from '@diy-agent/llm-provider/cost';
 import { captureCase } from './case-capture';
 import { digestRequest, type RequestRecord } from './request-log';
-import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, type RequestDigestSink } from './providers';
+import {
+    contentCapturePlanOf,
+    digestRequest as contentDigestOf,
+    outputAttributesOf,
+    requestAttributesOf,
+    type ContentCapturePlan,
+    type RequestDigest,
+} from './llm-content';
+import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, modelRatesOf, type RequestDigestSink } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
 import type { LlmTiming, TimingSink } from './llm-timing';
@@ -235,6 +244,43 @@ export function instructionsOf(opts: {
         .join('\n');
 }
 
+/**
+ * 把一个「可能很大、可能不是字符串」的值转成 **span 属性**（受正文开关控）。
+ *
+ * 为什么需要它：Langfuse 的 TOOL observation 靠 `langfuse.observation.input/output`
+ * 显示「调了什么、回了什么」—— 不写这两个键，面板里就只剩一个工具名（实测如此）。
+ *
+ * 三条约束：
+ *   · **开关关了就一个属性都不写**（与 `gen_ai.*.messages` 同进同出，不另立开关）
+ *   · **单值不超过正文那份预算**（span 属性有字节上限，超了 `FileSpanExporter` 会整块丢）
+ *   · 非字符串先 `JSON.stringify`（工具入参基本都是对象；丢了结构就没法看）
+ */
+function contentAttrsOf(
+    key: string,
+    value: unknown,
+    plan: ContentCapturePlan,
+): Record<string, string> {
+    if (!plan.enabled || value === undefined) return {};
+    let text: string;
+    if (typeof value === 'string') {
+        text = value;
+    } else {
+        try {
+            text = JSON.stringify(value) ?? String(value);
+        } catch {
+            // 循环引用之类的：说清是「序列化不了」，不要静默丢
+            text = '[无法序列化为 JSON]';
+        }
+    }
+    if (text.trim() === '') return {};
+    return {
+        [key]:
+            text.length <= plan.maxChars
+                ? text
+                : `${text.slice(0, plan.maxChars)}…(+${String(text.length - plan.maxChars)} chars)`,
+    };
+}
+
 export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> {
     /**
      * 事件序号：**只有结构性事件才 +1**（开跑 / 工具调用 / 收尾），增量不带新号。
@@ -362,32 +408,62 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 落点：`<home>/requests/<turnId>.jsonl`，一行一次请求 —— 按轮次分文件，
      * 因为人问的永远是「这一轮」，不是「今天所有请求」。
      */
-    const requestSink: RequestDigestSink | undefined =
-        options.recordRequests === false
-            ? undefined
-            : (body) => {
-                  try {
-                      const record = digestRequest({
-                          at: body.at,
-                          ...(body.system === undefined ? {} : { system: body.system }),
-                          messages: body.messages,
-                          ...(body.tools === undefined ? {} : { tools: body.tools }),
-                          turnId,
-                          botId: options.bot.id,
-                          modelKey: effectiveModelKeyOf(currentModelKey),
-                      });
-                      options.onRequestDigest?.(record);
-                  } catch {
-                      /* 诊断是旁路：永不抛（见 request-log.ts 头注） */
-                  }
-              };
+    /**
+     * 正文捕获的裁决（一次 run 算一次）：开关三级优先见 `contentCapturePlanOf`。
+     *
+     * ⚠️ 开关只管**正文**，不管**构成**：字节 / 条数 / 小节数这类元数据不敏感、也不吃额度，
+     * 关着正文时它们照旧要有一一判据是「关了同名正文键消失、但 `diy2.request.bytes` 还在」。
+     */
+    const contentPlan: ContentCapturePlan = contentCapturePlanOf();
+    /**
+     * 最近一次请求的构成 + 正文（**只记最近一次**）。
+     *
+     * 为什么是「最近一次」而不是队列：`onRequest` 在 `fetch` 之前异步解析完，而
+     * `onLanguageModelCallStart` 同步就建好了 span —— 两者不保证谁先。放在 span 外面，
+     * 收尾时把它打上去；重试会覆盖成最新那份，正好是上游最后一次收到的。
+     */
+    let lastContentDigest: RequestDigest | undefined;
+    /** 本次调用攒下的正文（`gen_ai.output.messages` 用）；每次调用开始时清空 */
+    let callOutputText = '';
+    /** 本次调用攒下的推理文本（不写正文，只记字节数） */
+    let callOutputBody = '';
+    const requestSink: RequestDigestSink = (body) => {
+        try {
+            // 构成 + 可选正文：**恒定算**（开关只决定正文那一段出不出）
+            lastContentDigest = contentDigestOf(
+                {
+                    ...(body.system === undefined ? {} : { system: body.system }),
+                    messages: body.messages,
+                    ...(body.tools === undefined ? {} : { tools: body.tools }),
+                },
+                contentPlan,
+            );
+        } catch {
+            /* 观测是旁路：永不抛 */
+        }
+        if (options.recordRequests === false) return;
+        try {
+            const record = digestRequest({
+                at: body.at,
+                ...(body.system === undefined ? {} : { system: body.system }),
+                messages: body.messages,
+                ...(body.tools === undefined ? {} : { tools: body.tools }),
+                turnId,
+                botId: options.bot.id,
+                modelKey: effectiveModelKeyOf(currentModelKey),
+            });
+            options.onRequestDigest?.(record);
+        } catch {
+            /* 诊断是旁路：永不抛（见 request-log.ts 头注） */
+        }
+    };
     const resolveModel =
         options.resolveModel ??
         ((key: string) =>
             modelOf(key, {
                 sessionId: options.sessionId ?? turnId,
                 onTiming: timingSink,
-                ...(requestSink === undefined ? {} : { onRequest: requestSink }),
+                onRequest: requestSink,
                 ...(options.decorateFetch === undefined ? {} : { decorateFetch: options.decorateFetch }),
             }));
     const result = streamText({
@@ -467,6 +543,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         onLanguageModelCallStart: (event: { provider?: string; modelId?: string }) => {
             emittedInCall = false;
             watchdog.beginFirst();
+            // 新一次调用（含重试）：输出资源清空。重试不该把上一次的半截文本当成这次的输出
+            callOutputText = '';
+            callOutputBody = '';
             // 一次模型请求（重试各算一次）：ttfb 与总时长是「慢在哪」的第一手证据
             llmSpan = startChildSpan(
                 'diy2.llm.request',
@@ -516,6 +595,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         'gen_ai.tool.name': toolCall.toolName,
                         'gen_ai.tool.call.id': toolCall.toolCallId,
                         'diy2.tool.name': toolCall.toolName,
+                        // 工具的**入参**：Langfuse 的 TOOL observation 靠它显示「调了什么」
+                        // （实测不写 ⇒ 面板里 input 一栏是空的，只剩名字）
+                        ...contentAttrsOf('langfuse.observation.input', toolCall.input, contentPlan),
                     },
                     stepSpan,
                 ),
@@ -529,7 +611,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         onToolExecutionEnd: (event: {
             toolCall: { toolCallId: string; toolName: string };
             toolExecutionMs: number;
-            toolOutput?: { type?: string };
+            toolOutput?: { type?: string; output?: unknown; error?: unknown };
         }) => {
             const span = toolSpans.get(event.toolCall.toolCallId);
             if (span === undefined) return;
@@ -537,6 +619,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             span.setAttribute('diy2.tool.ms', Math.round(event.toolExecutionMs));
             // 失败也是一种结局，要在瀑布图上看得见（而不是只有「条更长」）
             const failed = event.toolOutput?.type === 'tool-error';
+            // 结果 / 错误原文：同样受正文开关控（工具可能回一本文件的内容，不该无条件外送）
+            for (const [key, value] of Object.entries(
+                failed
+                    ? contentAttrsOf('langfuse.observation.output', event.toolOutput?.error, contentPlan)
+                    : contentAttrsOf('langfuse.observation.output', event.toolOutput?.output, contentPlan),
+            )) {
+                span.setAttribute(key, value);
+            }
             endChildSpan(span, failed ? new Error('tool-error') : undefined);
         },
         onLanguageModelCallEnd: (event: {
@@ -563,8 +653,61 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 llmSpan.setAttribute('diy2.llm.output_tokens', event.usage.outputTokens);
                 llmSpan.setAttribute('gen_ai.usage.output_tokens', event.usage.outputTokens);
             }
+            // 这一次调用的**钱**：Langfuse 的花费 = 它自己的 model definition × usage，
+            // 而它默认不认识我们的模型（实测 `costDetails` 恒空）。官方支持「由埋点直接给」：
+            // `gen_ai.usage.cost`（总额）/ `langfuse.observation.cost_details`（分项）。
+            // 自己算的好处：与 diy2 界面上的数字**同一份价目、同一套峰谷倍率**，不会两个数。
+            if (event.usage?.inputTokens !== undefined && event.usage.outputTokens !== undefined) {
+                const rates = modelRatesOf(effectiveModelKeyOf(currentModelKey))?.cost;
+                const cost =
+                    rates === undefined
+                        ? undefined
+                        : costOf(rates, {
+                              inputTokens: event.usage.inputTokens,
+                              outputTokens: event.usage.outputTokens,
+                          });
+                if (cost !== undefined) {
+                    // 拆成输入 / 输出两份（Langfuse 的 cost_details 是分项结构，写死 output:0
+                    // 会让「输出贵」的模型看起来免费）。两次 `costOf` 共用同一个价目与倍率。
+                    const inputCost = costOf(rates!, { inputTokens: event.usage.inputTokens, outputTokens: 0 });
+                    const outputCost = costOf(rates!, { inputTokens: 0, outputTokens: event.usage.outputTokens });
+                    llmSpan.setAttribute('gen_ai.usage.cost', cost);
+                    llmSpan.setAttribute(
+                        'langfuse.observation.cost_details',
+                        JSON.stringify({ input: inputCost ?? 0, output: outputCost ?? 0, total: cost }),
+                    );
+                    // 口径标出来：这一步没扣 cache 折扣（usage 里只有 total input），
+                    // 也不含「一轮里其它调用」—— 别让人把它当整轮花费
+                    llmSpan.setAttribute('diy2.cost.basis', '一次调用 · 输入全价 + 输出 · 不含 cache 折扣');
+                }
+            }
+            // 请求构成（字节 / 计数）：**永远有** —— 开关关着也能对账「token 涨在哪一段」。
+            // 正文 `gen_ai.input.messages` 包在 digest 里（开关关着就没这个字段）。
+            const digest = lastContentDigest;
+            if (digest !== undefined) {
+                for (const [key, value] of Object.entries(requestAttributesOf(digest))) {
+                    llmSpan.setAttribute(key, value);
+                }
+            }
+            // 输出正文：semconv 的 `gen_ai.output.messages`（开关关着时返回空对象）
+            if (callOutputText !== '') {
+                for (const [key, value] of Object.entries(
+                    outputAttributesOf(callOutputText, event.finishReason, contentPlan),
+                )) {
+                    llmSpan.setAttribute(key, value);
+                }
+            }
+            // 推理量（不管开关：不写正文，只写字节数 —— 思维链也是真花出去的 token）。
+            // ⚠ 字节必须用 UTF-8 真字节：本文件的纪律就是「`.length` 不是字节」（中文差 3 倍）。
+            if (callOutputBody !== '') {
+                llmSpan.setAttribute('diy2.llm.reasoning_chars', callOutputBody.length);
+                llmSpan.setAttribute('diy2.llm.reasoning_bytes', Buffer.byteLength(callOutputBody, 'utf8'));
+            }
             endChildSpan(llmSpan);
             llmSpan = undefined;
+            // 一次调用结束了：输出资源归零，重试会重新攒（各算一次，与 ttfb 的口径一致）
+            callOutputText = '';
+            callOutputBody = '';
         },
         onStepFinish: (step) => {
             // 最后一步的用量 = 这一轮结束时的上下文占用（压缩水位）。多步之和是计费口径，
@@ -588,6 +731,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (llmSpan !== undefined) {
                 endChildSpan(llmSpan);
                 llmSpan = undefined;
+                callOutputText = '';
+                callOutputBody = '';
             }
             // 这一步成功收尾 ⇒ 快照前移（失败 / 重试不进这里，下一轮会重新算同一份增量）
             options.commitDelta?.();
@@ -669,10 +814,15 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     finishReason = 'aborted';
                     break;
                 case 'text-delta':
+                    // 正文只攒到上限为止：再长也不进 span（单条 record 超 5 KB 会提醒/计费）
+                    if (contentPlan.enabled && callOutputText.length < contentPlan.maxChars) {
+                        callOutputText += part.text;
+                    }
                     // 不占新号：同一个条目的每一次追加都是它的同一个版本（见函数头的 `seq`）
                     yield { seq, type: 'text.delta', messageId, delta: part.text };
                     break;
                 case 'reasoning-delta':
+                    callOutputBody += part.text;
                     yield { seq, type: 'reasoning.delta', messageId, delta: part.text };
                     break;
                 case 'tool-call':

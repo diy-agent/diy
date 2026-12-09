@@ -232,3 +232,17 @@ export {
 // 阶段执行）是两套东西；旧表早在迁移 051 就删了，代码留着只让后来人以为那些概念还在。
 //
 // 现在工作流的入口只有 flow：见下方 / `server/flow.ts`。
+
+// 观测正文的捕获裁决（u7 / u12）：开关三级优先一处定义，装配层与测试都从这里取
+export {
+    contentCapturePlanOf,
+    digestRequest as contentDigestOf,
+    outputAttributesOf,
+    requestAttributesOf,
+    type ContentCapturePlan,
+    type RequestComposition,
+    type RequestDigest,
+} from './llm-content';
+
+// 上下文树（按位置分段的 token 估算）：回答「这一轮为什么这么大、是哪一块在涨」
+export { contextTreeOf, turnUsageRowsOf, type ContextSegment, type ContextSegmentKind, type ContextTree, type TurnUsageRow } from './context-tree';
