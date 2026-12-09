@@ -51,5 +51,13 @@ jobs:
       - name: 编译能力包 dist
         run: ./sha.sh build-pkgs
 
+      # 产物态迁移闸门 e2e（check all 里的 check-migration-gate.mjs）要 apps/diy2/build/prod/{server,web}，
+      # 产物不在时它**自己 skip** 并打印「产物未构建…」。原先 CI 没建产物 ⇒ 这条判据在 CI 上从未生效过
+      # （2026-12-09 换 Linux 时发现）。建一次 ~30s，换来「产物态 spawn 不了 migrate-worker」这类
+      # 只在新产物里出现的事故能被 CI 拦住（2026-11-27 事故的形状）。
+      # `build prod` = 各 apps/ 的完整产物（diy-app 已废弃、不在默认集合里，故实际只建 diy2）。
+      - name: 构建 diy2 产物（迁移闸门 e2e 要用）
+        run: ./sha.sh build prod
+
       - name: 全量检查
         run: ./sha.sh check all
