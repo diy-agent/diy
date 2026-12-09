@@ -243,6 +243,43 @@ export function instructionsOf(opts: {
         .join('\n');
 }
 
+/**
+ * 把一个「可能很大、可能不是字符串」的值转成 **span 属性**（受正文开关控）。
+ *
+ * 为什么需要它：Langfuse 的 TOOL observation 靠 `langfuse.observation.input/output`
+ * 显示「调了什么、回了什么」—— 不写这两个键，面板里就只剩一个工具名（实测如此）。
+ *
+ * 三条约束：
+ *   · **开关关了就一个属性都不写**（与 `gen_ai.*.messages` 同进同出，不另立开关）
+ *   · **单值不超过正文那份预算**（span 属性有字节上限，超了 `FileSpanExporter` 会整块丢）
+ *   · 非字符串先 `JSON.stringify`（工具入参基本都是对象；丢了结构就没法看）
+ */
+function contentAttrsOf(
+    key: string,
+    value: unknown,
+    plan: ContentCapturePlan,
+): Record<string, string> {
+    if (!plan.enabled || value === undefined) return {};
+    let text: string;
+    if (typeof value === 'string') {
+        text = value;
+    } else {
+        try {
+            text = JSON.stringify(value) ?? String(value);
+        } catch {
+            // 循环引用之类的：说清是「序列化不了」，不要静默丢
+            text = '[无法序列化为 JSON]';
+        }
+    }
+    if (text.trim() === '') return {};
+    return {
+        [key]:
+            text.length <= plan.maxChars
+                ? text
+                : `${text.slice(0, plan.maxChars)}…(+${String(text.length - plan.maxChars)} chars)`,
+    };
+}
+
 export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> {
     /**
      * 事件序号：**只有结构性事件才 +1**（开跑 / 工具调用 / 收尾），增量不带新号。
@@ -557,6 +594,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         'gen_ai.tool.name': toolCall.toolName,
                         'gen_ai.tool.call.id': toolCall.toolCallId,
                         'diy2.tool.name': toolCall.toolName,
+                        // 工具的**入参**：Langfuse 的 TOOL observation 靠它显示「调了什么」
+                        // （实测不写 ⇒ 面板里 input 一栏是空的，只剩名字）
+                        ...contentAttrsOf('langfuse.observation.input', toolCall.input, contentPlan),
                     },
                     stepSpan,
                 ),
@@ -570,7 +610,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         onToolExecutionEnd: (event: {
             toolCall: { toolCallId: string; toolName: string };
             toolExecutionMs: number;
-            toolOutput?: { type?: string };
+            toolOutput?: { type?: string; output?: unknown; error?: unknown };
         }) => {
             const span = toolSpans.get(event.toolCall.toolCallId);
             if (span === undefined) return;
@@ -578,6 +618,14 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             span.setAttribute('diy2.tool.ms', Math.round(event.toolExecutionMs));
             // 失败也是一种结局，要在瀑布图上看得见（而不是只有「条更长」）
             const failed = event.toolOutput?.type === 'tool-error';
+            // 结果 / 错误原文：同样受正文开关控（工具可能回一本文件的内容，不该无条件外送）
+            for (const [key, value] of Object.entries(
+                failed
+                    ? contentAttrsOf('langfuse.observation.output', event.toolOutput?.error, contentPlan)
+                    : contentAttrsOf('langfuse.observation.output', event.toolOutput?.output, contentPlan),
+            )) {
+                span.setAttribute(key, value);
+            }
             endChildSpan(span, failed ? new Error('tool-error') : undefined);
         },
         onLanguageModelCallEnd: (event: {
