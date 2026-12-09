@@ -669,6 +669,10 @@ export class RoomActor {
             },
             data: attachments.length === 0 ? { text } : { text, attachments },
             ...(input.origin === undefined ? {} : { origin: input.origin }),
+            // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
+            // 而 `notify` 原先只落在条目上 —— 缺了它，账本/日志这类事件会被当成「人说的话」
+            // 进 `chat:` 段，模型会把「账本新增了一条需求」读成「用户叫我加一条需求」。
+            ...(input.notify === undefined ? {} : { notify: input.notify }),
         };
         const saved = this.deps.store.appendItem(this.id, item);
         this.deps.emit({ kind: 'item', item: saved });

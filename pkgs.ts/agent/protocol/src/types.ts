@@ -278,6 +278,17 @@ interface ItemBase {
      * 复述出去；界面也没法从文本里可靠地把「来源」拆出来做跳转。存成字段，两边都省事。
      */
     origin?: EventOrigin;
+    /**
+     * 机器事件的信封（2026-12-09）：**给了它就落进 `notify:` 段，不进 `chat:`**。
+     *
+     * 为什么把它放到 item 上：读端要从 `entity_items` 重建 `room_entries`（storage-convergence
+     * 第 1 步），而原先这个字段只在条目上 —— 缺了它，「账本新增了一条需求」会被当成
+     * 「用户叫我加一条需求」进 chat 段，模型会把背景当成开工指令。
+     *
+     * 形状与 `@diy-agent/context` 的 `NotifyItem` 结构兼容（这里不引它，避免协议层依赖上下文层）；
+     * 真正的校验在产出端（`room.ts::say`）与消费端（`user-envelope.ts`）。
+     */
+    notify?: { kind: string; text?: string } & Record<string, unknown>;
 }
 
 /**
