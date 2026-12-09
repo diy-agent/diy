@@ -9,8 +9,9 @@ import type { Migration } from './types.js';
  * ## 这一条做三件事
  *
  * 1. **子项并进父条**：`parent_id` 非空的行，把它的需求原文（`requirement`，空则 `title`）
- *    作为一条列表项追加到父的 `requirement` 末尾，然后**删掉子行**。
- *    子行上的产物（`artifacts.unit_id`）改挂到父上 —— 不然它们会指到一个不存在的 unit。
+ *    作为一条列表项追加到父的 `requirement` 末尾，**它的验收（`checks`）追加到父的 `checks`**
+ *    （`note` 标「来自子项 #N」，2026-12-09 复审后补：只并文字会把 531 条人写的验收直接删掉），
+ *    然后**删掉子行**。子行上的产物（`artifacts.unit_id`）改挂到父上 —— 不然它们会指到不存在的 unit。
  *    顺序：先算深的（孙子先并进儿子，儿子带着孙子的文字再并进父）—— 一个字不丢。
  * 2. **`parent_id` 全部置 NULL**：列**不删**（与 011 / 019 同一条取舍：SQLite 删列要重建表，
  *    而代码从此完全不读不写它 —— `parent_id` 留着是零成本的死列）。
@@ -23,11 +24,11 @@ import type { Migration } from './types.js';
  */
 export const migration: Migration = {
     id: 'unit-single-level',
-    title: '账本只剩一级：子项并进父条 + 补 owner',
+    title: '账本只剩一级：子项（文字 + 验收）并进父条 + 补 owner',
     plan: {
         from: 'task_units 有两级（parent_id 子项），没有 owner',
         to: '一级账本：子项文字并进父条、子行删除；新增 owner 列',
-        note: 'parent_id 列保留但不再读写（零成本死列）；checks 不动（仍是多条）',
+        note: 'parent_id 列保留但不再读写（零成本死列）；子项的 checks 追加到父条（note 标来源）',
         rows: (rt) => {
             if (!rt.hasTable('task_units')) return -1;
             if (!rt.columns('task_units').has('parent_id')) return 0;
@@ -54,20 +55,33 @@ export const migration: Migration = {
         }
         if (!cols.has('parent_id')) return; // 新库：没有父子这回事，没什么要并的
 
+        interface Check {
+            id?: string;
+            text?: string;
+            botDone?: boolean;
+            humanDone?: boolean;
+            note?: string;
+        }
         interface Row {
             task_id: string;
             id: string;
             parent_id: string | null;
             title: string;
             requirement: string;
+            /** 子项编号（`#N`），写进 note 标明这条验收从哪来 */
+            number: number;
+            /** `checks` 的 JSON 文本（065 已跑过 ⇒ 列一定在） */
+            checks: string;
         }
+        const SELECT =
+            'SELECT task_id, id, parent_id, title, requirement, number, checks FROM task_units';
         const rows = rt.db
-            .prepare('SELECT task_id, id, parent_id, title, requirement FROM task_units WHERE parent_id IS NOT NULL')
+            .prepare(`${SELECT} WHERE parent_id IS NOT NULL`)
             .all() as unknown as Row[];
         if (rows.length === 0) return;
 
         const byKey = new Map<string, Row>();
-        for (const row of rt.db.prepare('SELECT task_id, id, parent_id, title, requirement FROM task_units').all() as unknown as Row[]) {
+        for (const row of rt.db.prepare(SELECT).all() as unknown as Row[]) {
             byKey.set(`${row.task_id}\u0000${row.id}`, row);
         }
         const childrenOf = new Map<string, Row[]>();
@@ -89,6 +103,31 @@ export const migration: Migration = {
 
         /** 一条 unit 自己那段文字：requirement 为主，空则回落 title */
         const ownOf = (row: Row): string => (row.requirement.trim() === '' ? row.title : row.requirement).trim();
+
+        /**
+         * key → 已并进来的**验收**（子项的 checks）。
+         *
+         * 与 `mergedIn` 同一套「自己 + 追加段」的理由：子项可能自己也并了几条孙子的验收，
+         * 拿库里的旧值去拼会把孙子那段吞掉。
+         */
+        const mergedChecks = new Map<string, Check[]>();
+        const parseChecks = (raw: string): Check[] => {
+            try {
+                const parsed: unknown = JSON.parse(raw === '' ? '[]' : raw);
+                return Array.isArray(parsed) ? (parsed as Check[]) : [];
+            } catch {
+                return [];
+            }
+        };
+        const ownChecksOf = (row: Row): Check[] => parseChecks(row.checks);
+        const wholeChecksOf = (row: Row): Check[] => [
+            ...ownChecksOf(row),
+            ...(mergedChecks.get(`${row.task_id}\u0000${row.id}`) ?? []),
+        ];
+        const appendChecks = (parent: Row, list: Check[]): void => {
+            const key = `${parent.task_id}\u0000${parent.id}`;
+            mergedChecks.set(key, [...(mergedChecks.get(key) ?? []), ...list]);
+        };
 
         /** 这条并完之后的样子 = 自己的正文 + 已并进来的子项（统一在这里算，不依赖库里的旧值） */
         const wholeOf = (row: Row): string => {
@@ -129,6 +168,15 @@ export const migration: Migration = {
                 const parent = byKey.get(parentKey);
                 const text = wholeOf(child);
                 if (parent !== undefined && text !== '') append(parent, `- ${text.replace(/\n/g, '\n  ')}`);
+                /*
+                 * 验收一起搬（2026-12-09 复审：只搬文字会让 531 条人写的验收凭空消失）。
+                 * `note` 标来源子项，人看得出这条「怎么算完」原本属于哪一条。
+                 */
+                const childChecks = wholeChecksOf(child).map((check) => {
+                    const from = `来自子项 #${String(child.number)}`;
+                    return { ...check, note: check.note === undefined || check.note === '' ? from : `${check.note}（${from}）` };
+                });
+                if (parent !== undefined && childChecks.length > 0) appendChecks(parent, childChecks);
                 rt.db
                     .prepare('UPDATE artifacts SET unit_id = ? WHERE entity_id = ? AND unit_id = ?')
                     .run(child.parent_id, child.task_id, child.id);
@@ -139,16 +187,28 @@ export const migration: Migration = {
             pending = stillPending;
         }
 
-        for (const [key, extra] of mergedIn) {
+        // 文本与验收都可能只并了一边（子项没正文 / 没验收），所以键取两份的并集
+        for (const key of new Set([...mergedIn.keys(), ...mergedChecks.keys()])) {
+            const extra = mergedIn.get(key) ?? '';
             const [taskId, unitId] = key.split('\u0000');
             const row = rt.db
-                .prepare('SELECT title, requirement FROM task_units WHERE task_id = ? AND id = ?')
-                .get(taskId, unitId) as { title: string; requirement: string } | undefined;
+                .prepare('SELECT title, requirement, checks FROM task_units WHERE task_id = ? AND id = ?')
+                .get(taskId, unitId) as { title: string; requirement: string; checks: string } | undefined;
             if (row === undefined) continue;
             const own = row.requirement.trim() === '' ? row.title : row.requirement;
+            // 验收：自己的 + 并进来的，**重排 id**（`c1..cN`）—— 两条 id 撞车会让界面上的勾串台
+            const checks = [...parseChecks(row.checks), ...(mergedChecks.get(key) ?? [])].map((check, index) => ({
+                ...check,
+                id: `c${String(index + 1)}`,
+            }));
             rt.db
-                .prepare('UPDATE task_units SET requirement = ? WHERE task_id = ? AND id = ?')
-                .run(`${own.trim()}\n\n${extra}`.trim(), taskId, unitId);
+                .prepare('UPDATE task_units SET requirement = ?, checks = ? WHERE task_id = ? AND id = ?')
+                .run(
+                    `${own.trim()}\n\n${extra}`.trim(),
+                    JSON.stringify(checks),
+                    taskId,
+                    unitId,
+                );
         }
 
         // 剩下来的（只有父链成环这种脏数据才会走到）：**不删**，只把挂点归零
@@ -161,7 +221,9 @@ export const migration: Migration = {
         ).n;
         rt.db.exec('UPDATE task_units SET parent_id = NULL WHERE parent_id IS NOT NULL');
         rt.log(
-            `账本并成一级：${String(rows.length)} 条子项并进父条，新增 owner 列` +
+            `账本并成一级：${String(rows.length)} 条子项并进父条（文字 + ${String(
+                [...mergedChecks.values()].reduce((sum, list) => sum + list.length, 0),
+            )} 条验收），新增 owner 列` +
                 (orphaned === 0 ? '' : `（另有 ${String(orphaned)} 行父链成环，未并入、拍平成顶层）`),
         );
     },

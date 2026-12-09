@@ -33,6 +33,8 @@ beforeEach(() => {
             status TEXT NOT NULL DEFAULT 'open',
             parent_id TEXT,
             seq INTEGER NOT NULL DEFAULT 1,
+            number INTEGER NOT NULL DEFAULT 0,
+            checks TEXT NOT NULL DEFAULT '[]',
             created_at INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (task_id, id)
@@ -75,11 +77,30 @@ function runtime(): MigrationRuntime {
     };
 }
 
-function seed(rows: Array<{ id: string; title: string; requirement?: string; parent?: string | null }>): void {
+function seed(
+    rows: Array<{
+        id: string;
+        title: string;
+        requirement?: string;
+        parent?: string | null;
+        number?: number;
+        checks?: Array<{ id?: string; text: string; botDone?: boolean; humanDone?: boolean; note?: string }>;
+    }>,
+): void {
     const insert = db.prepare(
-        'INSERT INTO task_units (task_id, id, title, requirement, parent_id) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO task_units (task_id, id, title, requirement, parent_id, number, checks) VALUES (?, ?, ?, ?, ?, ?, ?)',
     );
-    for (const row of rows) insert.run('t1', row.id, row.title, row.requirement ?? '', row.parent ?? null);
+    for (const row of rows) {
+        insert.run(
+            't1',
+            row.id,
+            row.title,
+            row.requirement ?? '',
+            row.parent ?? null,
+            row.number ?? 0,
+            JSON.stringify(row.checks ?? []),
+        );
+    }
 }
 
 function rows(): Array<{ id: string; requirement: string; parent_id: string | null }> {
@@ -127,6 +148,35 @@ describe('064 unit-single-level', () => {
         expect(left.map((row) => row.id)).toEqual(['g']);
         expect(left[0]!.requirement).toContain('- 子');
         expect(left[0]!.requirement).toContain('- 孙');
+    });
+
+    it('子项的验收追加到父的 checks（note 标来源子项，id 重排不撞车）', () => {
+        // 2026-12-09 复审 A 条：只并文字会让 531 条人写的验收凭空消失 —— 这里钉住它们要搬过去
+        seed([
+            { id: 'g', title: '父', number: 1, checks: [{ text: '父自己的验收', humanDone: true }] },
+            {
+                id: 'a',
+                title: '子一',
+                parent: 'g',
+                number: 2,
+                checks: [
+                    { text: '点一下真落文件', note: '人工写的备注' },
+                    { text: '首末轮都在', humanDone: true },
+                ],
+            },
+        ]);
+        m64!.up(runtime());
+
+        const raw = db.prepare("SELECT checks FROM task_units WHERE id = 'g'").get() as { checks: string };
+        const checks = JSON.parse(raw.checks) as Array<{ id: string; text: string; humanDone?: boolean; note?: string }>;
+        expect(checks.map((check) => check.id)).toEqual(['c1', 'c2', 'c3']);
+        expect(checks.map((check) => check.text)).toEqual(['父自己的验收', '点一下真落文件', '首末轮都在']);
+        // 人之前勾过的那条勾跟着走
+        expect(checks[1]!.humanDone ?? false).toBe(false);
+        expect(checks[2]!.humanDone).toBe(true);
+        // 来源标清楚：原本有 note 的接在后面
+        expect(checks[1]!.note).toContain('来自子项 #2');
+        expect(checks[1]!.note).toContain('人工写的备注');
     });
 
     it('子项名下的产物改挂到父上（不留指向已删行的 unit_id）', () => {
