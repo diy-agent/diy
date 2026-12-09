@@ -781,7 +781,9 @@ export class BotSession {
      */
     compactEstimate(options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
         const keepTurns = options.keepTurns ?? this.budgetWith({}).keepTurns;
-        const summarize = options.summarize !== false;
+        // 默认**不摘要**（用户 2026-12-09）：预估也得按同一个默认算，否则面板上的两笔钱
+        // 会跟点下去真花的对不上
+        const summarize = options.summarize === true;
         const tokens = estimateTokens(this.transcript);
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
@@ -901,7 +903,10 @@ export class BotSession {
             budget,
             compactId: options.compactId ?? `c-${now.toString(36)}`,
             ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
-            ...(options.noSummary === true ? { noSummary: true } : {}),
+            // 两态都要透传：`false` = 显式要摘要（面板上把开关打开）。
+            // 以前只在 true 时才传，于是 `noSummary: false` 被启成「没传」⇒ 走默认 ——
+            // 默认改成「不摘要」之后，那条路就再也切不回摘要了（2026-12-09）。
+            ...(options.noSummary === undefined ? {} : { noSummary: options.noSummary }),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
     }
@@ -1842,8 +1847,17 @@ export class BotSession {
         };
         const startedAt = Date.now();
         const compactId = options.compactId ?? `c-${startedAt.toString(36)}`;
-        // 摘要关 = 不调摘要策略（边界判据仍是同一份 simpleCompactor，只是不生成摘要）
-        const compactor = options.noSummary === true ? simpleCompactor : this.compactor;
+        /*
+         * **默认不生成摘要**（用户 2026-12-09：压缩默认不取摘要，统一走「折叠 + 自查」）。
+         *
+         * 什么时候才用摘要策略：
+         *   · 调用方明确要（`noSummary === false`）—— 手动压缩面板里将摘要开关打开；
+         *   · 或者已经带着一份现成摘要过来（`providedSummary`）—— bot 自己写了检查点、
+         *     走 compress 工具落盘时，那份文本仍要经过摘要策略写进折叠说明。
+         * 自动压缩（轮首按水位压、超窗自救压）两条都不满足 ⇒ 只折叠、不调 LLM。
+         */
+        const useSummary = options.noSummary === false || options.providedSummary !== undefined;
+        const compactor = useSummary ? this.compactor : simpleCompactor;
 
         // 压缩 = 一条子 span（`diy2.compact`）：它常常是「这一轮为什么慢」的答案 ——
         // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy2:compact]` 日志里。

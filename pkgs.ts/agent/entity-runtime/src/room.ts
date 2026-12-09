@@ -1160,7 +1160,15 @@ export class RoomActor {
         if (bot === undefined) throw new Error('bot not in room');
         const requestId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
         const keepTurns = options.keepTurns ?? DEFAULT_BUDGET.keepTurns;
-        const summarize = options.summarize !== false;
+        /*
+         * 默认**不取摘要**（用户 2026-12-09）：
+         *
+         * 摘要是一次额外的 LLM 调用，而且它把“找状态”换成了“读一份别人写的笔记”。
+         * 现在的默认是「折叠 + 叫醒 bot 自查」（`selfcheckInstruction`：拿 journal / git /
+         * 文件把七个维度找回来） —— 不消耗那次调用，也不依赖摘要质量。
+         * 只有人把面板上的「摘要」显式打开（`summarize === true`）才走旧的摘要路径。
+         */
+        const summarize = options.summarize === true;
         // 工具参数缺省时以**这次请求**的保留轮数为准（见 compressKeep 的注释）
         this.compressKeep.set(botId, keepTurns);
 

@@ -549,6 +549,9 @@ describe('BotSession', () => {
         };
         const h = makeSession({ compactor: custom });
         await h.session.post({ messageId: 'm1', text: '你好' });
+        // 2026-12-09：压缩默认不生成摘要 ⇒ 走内置 simpleCompactor；
+        // 要验证「策略可替换」就得显式要摘要（noSummary: false）
+        await h.session.forceCompact({ keepTurns: 0, noSummary: false });
 
         expect(calls.length).toBeGreaterThan(0);
         expect(h.session.stats().strategy).toBe('test-strategy');
@@ -595,7 +598,7 @@ describe('BotSession', () => {
         });
         const h = makeSession({ seed: compressibleSeed, compactor });
 
-        const event = await h.session.forceCompact({ keepTurns: 1 });
+        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: false });
 
         expect(event).not.toBeNull();
         expect(event?.summarized).toBe(true);
@@ -662,7 +665,8 @@ describe('BotSession', () => {
         const h = makeSession({ seed: compressibleSeed, compactor });
         const before = JSON.stringify(h.session.context());
 
-        const pending = h.session.forceCompact({ keepTurns: 1, signal: controller.signal });
+        // 取消只在「有摘要、要等 LLM」时才有意义（默认不摘要时压缩是纯计算、一气呵成）
+        const pending = h.session.forceCompact({ keepTurns: 1, noSummary: false, signal: controller.signal });
         await sleep(5);
         controller.abort();
         const event = await pending;
@@ -696,7 +700,7 @@ describe('BotSession', () => {
         });
         const h = makeSession({ seed: compressibleSeed, compactor });
 
-        const event = await h.session.forceCompact({ keepTurns: 1 });
+        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: false });
 
         expect(event?.summarized).toBe(true);
         expect(event?.summary).toContain('保留结论');
@@ -715,7 +719,7 @@ describe('BotSession', () => {
         });
         const h = makeSession({ seed: compressibleSeed, compactor });
 
-        const event = await h.session.forceCompact({ keepTurns: 1 });
+        const event = await h.session.forceCompact({ keepTurns: 1, noSummary: false });
 
         // 压缩不能因为摘要失败而回滚：压不下去就直接超窗
         expect(event).not.toBeNull();

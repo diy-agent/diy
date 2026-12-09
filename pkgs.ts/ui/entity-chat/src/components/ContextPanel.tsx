@@ -115,10 +115,13 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const [open, setOpen] = React.useState(false);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
-    /** 压缩用：保留最近几轮（0 = 压到头）。滑块默认取服务端预算 */
+    /** 压缩用：保留最近几轮（0 = 压到头）。滑块默认取服务端预算（现在缺省就是 0） */
     const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
-    /** 「摘要」开关：关 = 不生成摘要（省总结那次 LLM 调用），指令改让 bot 自查日志 */
-    const [summarize, setSummarize] = React.useState(true);
+    /**
+     * 「摘要」开关：**默认关**（用户 2026-12-09：压缩默认不取摘要）。
+     * 关 = 只折叠、不调 LLM，压完叫醒 bot 用工具自查把状态找回来（`selfcheckInstruction`）。
+     */
+    const [summarize, setSummarize] = React.useState(false);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
     /** 预估默认收起（用户口径：面板里统计类文字喧宾夺主）——点「预估」才展开两笔与下个请求 */
     const [showEstimate, setShowEstimate] = React.useState(false);
@@ -150,7 +153,8 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const botTurns = sessions.reduce((max, session) => Math.max(max, session.stats.turns), 0);
     const maxKeep = Math.max(1, botTurns);
     const serverBudget = sessions[0]?.stats.budget?.keepTurns;
-    const keep = Math.min(maxKeep, keepTurns ?? serverBudget ?? 2);
+    // 缺省保留 0 轮（与服务端 `DEFAULT_BUDGET` 同一个口径：「压到头 + 靠自查找回状态」）
+    const keep = Math.min(maxKeep, keepTurns ?? serverBudget ?? 0);
 
     const used = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;

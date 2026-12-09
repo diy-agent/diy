@@ -156,7 +156,8 @@ describe('a4：机器事件进 notify，不进 chat', () => {
 
     it('压缩受理指令：notify.kind = compact（不是一条 user 人话）', async () => {
         const h = makeRoom();
-        await h.room.compact(BOT_A.id, { keepTurns: 5 });
+        // 摘要默认关（2026-12-09）：这条验的是「发指令让 bot 写检查点」那条路的信封
+        await h.room.compact(BOT_A.id, { keepTurns: 5, summarize: true });
         await waitFor(() => h.runs.length > 0);
         const run = captureRuns(h).at(-1)!;
         const compact = userTexts(run)

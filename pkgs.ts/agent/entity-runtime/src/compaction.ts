@@ -229,7 +229,15 @@ export interface CompactEvent {
     usage?: TokenUsage;
 }
 
-export const DEFAULT_BUDGET: CompactionBudget = { keepTurns: 2 };
+/*
+ * 缺省保留轮数 = **0**（用户 2026-12-09 裁：压缩默认不取摘要、保留 0 轮）。
+ *
+ * 0 不是「什么都不压」：`retainTokensForTurns(entries, 0)` 给的是最小值 1，
+ * 于是 `selectCompactableRange` 的切点尽量靠后（历史基本全折），剩下的几轮由窗口
+ * 判据自己吸（`selectKeptBoundary`）—— 即用户说的「自动寻找历史模式」：不再靠人
+ * 祈祷留几轮，压完由 bot 用工具（journal / git / 文件）把状态找回来。
+ */
+export const DEFAULT_BUDGET: CompactionBudget = { keepTurns: 0 };
 
 /**
  * 尾部 `keepTurns` 轮的 token 估算 —— **手工压缩**的保留量。
