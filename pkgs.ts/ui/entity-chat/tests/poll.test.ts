@@ -126,7 +126,7 @@ describe('房间列表轮询', () => {
                     throw new Error('boom');
                 },
             },
-            botProfiles: { list: async () => [], update: async () => ({}) },
+            bots: { list: async () => [], update: async () => ({}) },
             models: { list: async () => EMPTY_CATALOG },
             drafts: {
                 list: async () => ({ drafts: [] }),

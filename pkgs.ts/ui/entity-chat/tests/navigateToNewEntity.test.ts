@@ -53,7 +53,7 @@ function clientOf(state: { withRun: boolean; roomsList: number }) {
             },
             update: async () => ({}),
         },
-        botProfiles: { list: async () => [], update: async () => ({}) },
+        bots: { list: async () => [], update: async () => ({}) },
         models: { list: async () => EMPTY_CATALOG },
         drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),

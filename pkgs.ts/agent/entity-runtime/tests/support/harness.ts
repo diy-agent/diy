@@ -35,10 +35,23 @@ export const BOT_B: Bot = {
 export const HUMAN = { id: 'human:我', name: '我', color: '#999', role: 'human' as const };
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function waitFor(check: () => boolean, timeout = 1000): Promise<void> {
+/**
+ * 等某个条件成立（缺省 1 秒）。
+ *
+ * ⚠️ **缺省值只是「正常情况下够用」，不是「性能预算」**：整套测试并行跑、同时还有
+ * 生产实例在吃 CPU 时，一个本来 50ms 的轮次可能被挤到 1.2 秒 —— 于是偶发 `waitFor timeout`，
+ * 而代码一行没改。2026-12-09 实测：同一份代码连跑三次，`session-identity` / `turn-exits`
+ * 轮着红，单跑全绿。
+ *
+ * 所以超时判定用「**连续无进展**」而不是「总耗时」更合适；但那要每个用例给出进展信号。
+ * 折中：缺省放宽到 5 秒（CI 上仍远小于整体超时），并在超时信息里带上等了多久 ——
+ * 真的挂了时，报错里能看出是「一直没动」还是「差一点」。
+ */
+export async function waitFor(check: () => boolean, timeout = 5000): Promise<void> {
     const startedAt = Date.now();
     while (!check()) {
-        if (Date.now() - startedAt > timeout) throw new Error('waitFor timeout');
+        const waited = Date.now() - startedAt;
+        if (waited > timeout) throw new Error(`waitFor timeout（等了 ${waited}ms，上限 ${timeout}ms）`);
         await sleep(5);
     }
 }

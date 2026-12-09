@@ -69,7 +69,7 @@ beforeEach(async () => {
     // 命令面走 RPC：注入假客户端，喂一份固定的房间列表（目录为空 = 用服务端缺省模型）
     setDiy2Client({
         rooms: { list: async () => rooms },
-        botProfiles: { list: async () => [] },
+        bots: { list: async () => [] },
         // 模型目录回包里的 `configured` / `snapshotMissing` 是真状态字段（横幅据此画），不是兼容字段
         models: {
             list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
@@ -101,7 +101,7 @@ describe('侧栏按注册表渲染', () => {
     it('运行态画在状态图标上：项目行不聚合子任务，行底色只表选中', async () => {
         setDiy2Client({
             rooms: { list: async () => rooms.map((room) => ({ ...room, running: room.id === 'task:t-open' ? 1 : 0 })) },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -135,7 +135,7 @@ describe('侧栏按注册表渲染', () => {
                         room.id === 'proj:diy' ? { ...room, broken: 1, running: 1, queued: 2 } : room,
                     ),
             },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -163,7 +163,7 @@ describe('侧栏按注册表渲染', () => {
             rooms: {
                 list: async () => rooms.map((room) => ({ ...room, queued: room.id === 'task:t-open' ? 2 : 0 })),
             },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -191,7 +191,7 @@ describe('侧栏按注册表渲染', () => {
             rooms: {
                 list: async () => rooms.map((room) => ({ ...room, unread: room.id === 'task:t-open' ? 3 : 0 })),
             },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -218,7 +218,7 @@ describe('侧栏按注册表渲染', () => {
             rooms: {
                 list: async () => rooms.map((room) => ({ ...room, broken: room.id === 'task:t-open' ? 1 : 0 })),
             },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -247,7 +247,7 @@ describe('侧栏按注册表渲染', () => {
                         return room;
                     }),
             },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -278,7 +278,7 @@ describe('侧栏按注册表渲染', () => {
             rooms: {
                 list: async () => rooms.map((room) => ({ ...room, failed: room.id === 'proj:diy' ? 1 : 0 })),
             },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -305,7 +305,7 @@ describe('侧栏按注册表渲染', () => {
                         room.id === 'task:t-open' ? { ...room, lastActivityAt: fiveMinutesAgo } : room,
                     ),
             },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -377,7 +377,7 @@ describe('侧栏顶部「置顶」区', () => {
     async function bootWith(list: Room[]): Promise<void> {
         setDiy2Client({
             rooms: { list: async () => list },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: {
                 list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
             },

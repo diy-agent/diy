@@ -37,7 +37,7 @@ describe('标题栏活动指示器', () => {
         setDiy2Client({
             rooms: { list: async () => rooms },
             bots: { list: async () => [] },
-            botProfiles: { list: async () => [] },
+            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             subscribeActivity: (onFrame: (frame: never) => void) => {
                 listener = onFrame;

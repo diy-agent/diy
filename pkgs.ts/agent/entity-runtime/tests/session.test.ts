@@ -3,13 +3,32 @@
 // 用假 run 代替真模型：这里要锁的是"什么时候开新 turn、什么时候插进当前 turn、
 // 谁能看见谁的内容、压缩只影响谁"，而不是 SDK 内部怎么把消息拼进 prompt。
 
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../src/agent';
 import { createSummaryCompactor, simpleCompactor, type Compactor } from '../src/compaction';
 import type { RoomEntry } from '../src/room-log';
 import { BotSession, type SessionDeps, type SessionEvent, type Turn } from '../src/session';
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '../src/types';
+
+import { useModelHome, type ModelHome } from './support/model-home';
+
+/*
+ * 模型目录必须隔离（2026-12-09 修）。
+ *
+ * 这些用例原先假设「测试机没有 model.yaml，所以回退结果一定是空串」。但**开发机有**
+ * （本进程的 env 里 `DIY_MODEL_CONFIG=~/.diy2/model.yaml` 是 diy2 启动时写进环境的），
+ * 于是 `effectiveModelKeyOf('')` 回退到了真实的默认模型 —— 同一份代码在 CI 上绿、
+ * 在开发机上红，而红的那个其实**是正确行为**。
+ *
+ * 给一份**没有 `defaultModel`** 的临时目录，把「回退之后是什么」钉死成确定值。
+ * 这比 `env -u DIY_MODEL_CONFIG` 好：那只是把不确定性藏起来，换台机器照样会红。
+ */
+let modelHome: ModelHome;
+beforeAll(() => {
+    modelHome = useModelHome({ modelYaml: 'customProviders: {}\n' });
+});
+afterAll(() => modelHome.restore());
 
 const BOT_A: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
 const BOT_B: Bot = { id: 'bot:b', name: 'cops', color: '#222', persona: '', homeRoomId: 'room:1', modelKey: 'm' };

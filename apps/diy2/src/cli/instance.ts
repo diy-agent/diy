@@ -66,7 +66,11 @@ export const instanceApi = RpcSchema.group({
                     output: z.object({ instances: z.array(InstanceRow) }),
                 }),
                 stop: RpcSchema.unary({
-                    desc: `停实例：缺省 = --home（缺省生产根 ~/.diy2）；--all = 本机全部；--worktree <dir> = 那个 worktree 的全部`,
+                    desc: `停实例：缺省 = --home（缺省生产根 ~/.diy2）；--all = 本机全部；--worktree <dir> = 那个 worktree 的全部
+⚠️ **不要在 bot 自己的回合里停它所在的那个实例**（最常见的就是在本房间跑 \`diy2 stop\` 去停生产）：
+bot 就跑在那个进程里，stop 会把承载本轮的服务杀掉 —— 这条 tool-call 永远拿不到结果，
+本轮的回复也一起没了（2026-12-08/09 各踩一次）。要换产物 / 改配置，用 \`diy2 web\`（它自己接住重启），
+或者把 stop 排在回合之外（人在终端敲，或脚本 sleep 之后跑）。`,
                     input: {
                         ...configShape,
                         all: z.boolean().optional().cliOption({ desc: '停本机全部 diy2 实例' }),
