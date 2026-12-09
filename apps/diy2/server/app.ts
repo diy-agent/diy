@@ -26,9 +26,11 @@ import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
+import type { RecentSpanEntry } from './span-ring';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
+import { inspectTurn } from './inspect';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
@@ -252,12 +254,16 @@ let jobs: ReturnType<typeof createJobRegistry>;
  */
 let codeHost: RunCodeHost | undefined;
 /**
- * 话题上推的帧：房间领域事件 + 传输层的收尾帧。
+ * 话题上推的帧：房间领域事件 + 传输层的收尾帧 + 观测的 span。
  *
  * `done` 不属于房间（`RoomEvent` 里剔除它），它是「这条话题到头了」的传输层信号 ——
  * 以前「一条流一个房间」时靠关连接表达，现在连接是共用的，只能靠帧说。
+ *
+ * `trace` 也不进 `RoomEvent`：那是房间的**领域**事件（消息 / 投递 / 提问），而 span 是观测
+ * （外部后端、CLI、内存环都在读）。它只是**借用**这条按房间分好的订阅通道
+ * —— 用户 2026-12-09：「那个会话就观测哪个会话的 session 事件」。
  */
-type RoomFrame = RoomEvent | { kind: 'done' };
+type RoomFrame = RoomEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpanEntry };
 
 /**
  * 一条房间事件的去向。以前它就是「一个 ServerResponse = 一条连接」，于是
@@ -1246,6 +1252,31 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // GET /api/traces/inspect?turn=<turnId> —— **某一轮到底发了什么**（u31 的数据源）。
+        //
+        // 为什么不在内存 span 上做：内存环单条属性预算 4 KB（`span-ring.ts`），真机上一轮
+        // 的 system 是 38 KB，读出来是 `<省略 4196 字节>` —— 界面上「点开看全文」就永远看
+        // 不到正文。所以配比是：**指标看内存（即时、已压过），全文看这里（落盘、按需点开）**。
+        //
+        // 为什么不走 `traces.inspect` 那条 RPC：那个 handler 的 `home` 缺省是 `~/.diy2`
+        // （CLI 视角），从实例内调用会读到**另一个数据根**；这里 `config.home` 才是本实例的。
+        if (req.method === 'GET' && url.pathname === '/api/traces/inspect') {
+            const turnId = url.searchParams.get('turn');
+            if (turnId === null || turnId === '') {
+                json(res, 400, { error: '需要 turn 参数（turn-xxxx）' });
+                return;
+            }
+            const botId = url.searchParams.get('bot') ?? undefined;
+            try {
+                // sync-io-ok: 人在界面上点开某一行才读一次，量是当天 trace 文件（几十 MB 内）；
+                // 不在请求热路径上，也不在流式循环里。真要更细再改异步。
+                json(res, 200, inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
         // GET /metrics —— Prometheus 文本（VictoriaMetrics / promtop / 外部监控读它）。
         // 与 /api/metrics 同源，但多给累计 counter 与进程/机器水位；UI 人读仍用 /api/metrics。
         if (req.method === 'GET' && url.pathname === '/metrics') {
@@ -1380,6 +1411,23 @@ export async function createDiy2App(opts: {
 }): Promise<Diy2App> {
     config = opts.config;
     tracing = opts.tracing;
+    /*
+     * span 一结束就推给它所属的会话（u32）——界面订阅那条房间流即可，**不必每 2 秒轮询**。
+     *
+     * 为什么推：轮询有 2 秒延迟（监控要实时），而每次轮询自己又带一条 rpc span ——
+     * 既是噪音又是上一轮「把要看的挤出去」的元凶（`span-ring.ts` 的 `keep` 只是挡灾，
+     * 根治是不再制造那批请求）。
+     *
+     * 路由用 `gen_ai.conversation.id`：它就是房间 id（`proj:diy` 那种）。没有会话身份的
+     * span（rpc / 后台作业）不推——它们本来也不进账本。`keep` 已经先挡过一次，这里再判
+     * 一次是因为**这条通道有别人在听**（聊天界面）：多余的帧都算打扰。
+     */
+    if (tracing !== undefined) {
+        tracing.recentSpans.setOnEntry((entry) => {
+            const roomId = entry.attrs?.['gen_ai.conversation.id'];
+            if (typeof roomId === 'string' && roomId !== '') broadcast(roomId, { kind: 'trace', span: entry });
+        });
+    }
     // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `actorOf` 在 `seed()` 里就会跑（比 handlers 还早）。
     decorateFetch = opts.decorateFetch;

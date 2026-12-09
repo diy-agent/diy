@@ -12,6 +12,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { installTracing } from '../server/trace';
 import { ringSpanProcessor, SpanRing } from '../server/span-ring';
 
 /** 造一个足够像 `ReadableSpan` 的东西（`spanEntryOf` 要的四个字段都在**原型**上才有意义） */
@@ -113,6 +114,79 @@ describe('R5 onEnd 绝不抛', () => {
         } as unknown as SpanRing;
         const processor = ringSpanProcessor(broken);
         expect(() => processor.onEnd(fakeSpan({}) as never)).not.toThrow();
+    });
+});
+
+describe('R7 不该进环的不占窗口（观测自己的读取动作不许污染观测）', () => {
+    it('keep 拒掉的不进环，且算 filtered、不算 dropped', () => {
+        // 真事：界面每 2 秒轮询，那些 RPC 自己也有 span —— 500 条的环几分钟就被灌满，
+        // 把唯一想看的 turn / llm / tool 挤出去（用户 2026-12-09：「为啥挤出缓冲？我还在对话中呢？」）。
+        const ring = new SpanRing({ capacity: 3, keep: (span) => !span.name.startsWith('diy2.rpc') });
+        for (let i = 0; i < 10; i += 1) ring.push(fakeSpan({ name: 'diy2.rpc' }));
+        expect(ring.recent()).toHaveLength(0);
+        expect(ring.stats()).toMatchObject({ size: 0, received: 0, dropped: 0, filtered: 10 });
+        // 会话相关的照样进
+        ring.push(fakeSpan({ name: 'diy2.turn', attrs: { 'diy2.turn.id': 'turn-x' } }));
+        expect(ring.recent().map((entry) => entry.name)).toEqual(['diy2.turn']);
+        expect(ring.stats()).toMatchObject({ size: 1, received: 1, filtered: 10 });
+    });
+
+    it('实例装配时就把 diy2.rpc 挡在外面（不靠调用方记得传）', () => {
+        // 钉的是 trace.ts 里那份装配参数：谁哪天不小心把 `keep` 删了，这条会红。
+        const tracing = installTracing({
+            home: '/tmp/does-not-exist-span-ring-test',
+            launch: 'test',
+            env: 'test',
+            // 空环境变量 = 不开文件 / OTLP 出口，只要内存环
+            envVars: {},
+        });
+        expect(tracing.enabled).toBe(true);
+        tracing.recentSpans.push(fakeSpan({ name: 'diy2.rpc' }));
+        tracing.recentSpans.push(fakeSpan({ name: 'diy2.turn', attrs: { 'diy2.turn.id': 'turn-y' } }));
+        expect(tracing.recentSpans.recent().map((entry) => entry.name)).toEqual(['diy2.turn']);
+        expect(tracing.recentSpans.stats().filtered).toBe(1);
+    });
+});
+
+describe('R8 能订阅「新收了一条」（执行视图改推送的数据源）', () => {
+    it('每收一条就回调一次，且给的就是进环的那一份（同形，不另序列化一遍）', () => {
+        // 轮询的替代品：`app.ts` 拿它把 span 推进它所属房间的事件流。
+        // 硬性质：回调里拿到的那条与 `recent()` 读到的**是同一份**，不是重新序列化的副本
+        // （两处各做一遍，就迟早一份带正文、一份是占位符）。
+        const ring = new SpanRing({ capacity: 10 });
+        const seen: string[] = [];
+        ring.setOnEntry((entry) => seen.push(`${entry.name}#${String(entry.seq)}`));
+        ring.push(fakeSpan({ name: 'diy2.llm.request' }));
+        ring.push(fakeSpan({ name: 'diy2.tool.bash' }));
+        expect(seen).toEqual(['diy2.llm.request#1', 'diy2.tool.bash#2']);
+        // `recent()` 是**新的在前**（判据 R2），回调则是发生顺序 —— 比之前倒一下
+        expect(ring.recent().map((entry) => `${entry.name}#${String(entry.seq)}`)).toEqual([...seen].reverse());
+    });
+
+    it('被 keep 拦下的不回调（没人看的 rpc 不该上房间流）', () => {
+        const ring = new SpanRing({ keep: (span) => !span.name.startsWith('diy2.rpc') });
+        const seen: string[] = [];
+        ring.setOnEntry((entry) => seen.push(entry.name));
+        ring.push(fakeSpan({ name: 'diy2.rpc' }));
+        ring.push(fakeSpan({ name: 'diy2.turn' }));
+        expect(seen).toEqual(['diy2.turn']);
+    });
+
+    it('退订后不再回调；订阅方抛异常不连累观测（这里是 span 结束的同步路径）', () => {
+        const ring = new SpanRing();
+        ring.push(fakeSpan({ name: 'diy2.turn' }));
+        let calls = 0;
+        const off = ring.setOnEntry(() => {
+            calls += 1;
+            throw new Error('订阅方炸了');
+        });
+        expect(() => ring.push(fakeSpan({ name: 'diy2.step' }))).not.toThrow();
+        expect(calls).toBe(1);
+        off();
+        ring.push(fakeSpan({ name: 'diy2.step' }));
+        expect(calls).toBe(1);
+        // 环本身照样收到了（订阅方的事不归观测管）
+        expect(ring.stats().received).toBe(3);
     });
 });
 

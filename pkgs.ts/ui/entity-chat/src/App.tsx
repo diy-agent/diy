@@ -10,6 +10,7 @@ import { type Room } from './model';
 import { actions, useError, useLoaded, useMarkRoomRead, useSelectedRoom } from './store';
 import { useSurfaceId } from './surface';
 import { useRoomDialogs } from './useRoomDialogs';
+import type { ConversationView } from './view';
 import { Button } from '@diy-agent/ui-shadcn';
 
 /**
@@ -80,9 +81,19 @@ export function App({
     taskPanel = true,
     bar = 'self',
     onManageRoles,
+    view,
 }: {
     sidebar?: boolean;
     taskPanel?: boolean;
+    /**
+     * 会话区看哪一面（`chat` / `trace`）。
+     *
+     * **由宿主给**，不是自己存：工作台把这当作两个**区域视图**（`pages.tsx` 的
+     * `defineView({ area: 'conversation' })`），切 tab = 导航 —— 后退 / 刷新 / 贴链接
+     * 都免费得到。第一版做成了自己的模块 store + 手写 tab，于是标题栏出现了两组
+     * 「对话」（用户 2026-12-09 当场指出）。
+     */
+    view?: ConversationView;
     /** 底栏机器人配置面板里的「去配置页」：宿主给一个带房间类型深链的动作 */
     onManageRoles?: () => void;
     /**
@@ -219,7 +230,12 @@ export function App({
                              * （2026-12-06 用户：「ask 提示占满了上下两处重复了」）。留下面那份的理由：
                              * 它离输入框最近，跳过去答完就能继续打字。
                              */}
-                            <SurfaceViews surfaceId={surfaceId} targetId={room.id} composerExtras={composerExtras} />
+                            <SurfaceViews
+                                surfaceId={surfaceId}
+                                targetId={room.id}
+                                composerExtras={composerExtras}
+                                {...(view === undefined ? {} : { view })}
+                            />
                         </>
                     )}
                     {loaded && error !== undefined && (
@@ -254,15 +270,17 @@ const SurfaceHost = React.memo(function SurfaceHost({
     Component,
     targetId,
     composerExtras,
+    view,
 }: {
     visible: boolean;
-    Component: React.FC<{ targetId: string; composerExtras?: React.ReactNode }>;
+    Component: React.FC<{ targetId: string; composerExtras?: React.ReactNode; view?: ConversationView }>;
     targetId: string;
     composerExtras?: React.ReactNode;
+    view?: ConversationView;
 }) {
     return (
         <div className={visible ? 'contents' : 'hidden'}>
-            <Component targetId={targetId} composerExtras={composerExtras} />
+            <Component targetId={targetId} composerExtras={composerExtras} {...(view === undefined ? {} : { view })} />
         </div>
     );
 });
@@ -271,10 +289,12 @@ function SurfaceViews({
     surfaceId,
     targetId,
     composerExtras,
+    view,
 }: {
     surfaceId: string;
     targetId: string;
     composerExtras?: React.ReactNode;
+    view?: ConversationView;
 }) {
     const [visited, setVisited] = React.useState<ReadonlySet<string>>(() => new Set([surfaceId]));
     React.useEffect(() => {
@@ -290,6 +310,7 @@ function SurfaceViews({
                     Component={surface.Component}
                     targetId={targetId}
                     composerExtras={composerExtras}
+                    {...(view === undefined ? {} : { view })}
                 />
             ))}
         </>
