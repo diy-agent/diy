@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>动态 vars 结构梳理 — 已支持 / 缺席 / 待嵌入</title>
+<style>
+  :root{
+    --bg:#0b0b0c; --panel:#121214; --panel-2:#17171a; --panel-3:#1c1c20;
+    --border:#27272a; --border-soft:#1f1f22;
+    --fg:#e4e4e7; --fg-muted:#a1a1aa; --fg-dim:#71717a;
+    --blue:#38bdf8; --green:#4ade80; --amber:#f59e0b; --violet:#a78bfa; --rose:#fb7185; --teal:#2dd4bf;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{background:var(--bg); color:var(--fg); display:flex; flex-direction:column; font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif}
+  header{display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--border); background:var(--panel)}
+  .h-title{font-weight:600}
+  .h-sub{color:var(--fg-dim); font-size:12px}
+  .spacer{flex:1}
+  .banner{display:flex; gap:14px; padding:10px 16px; background:linear-gradient(90deg,#0f2a38,#121214 55%); border-bottom:1px solid var(--border)}
+  .banner .k{color:var(--blue); font-weight:600; flex:none}
+  .banner .v{color:var(--fg-muted)}
+  .banner .v b{color:var(--fg)}
+
+  .tabs{display:flex; border-bottom:1px solid var(--border); background:var(--panel); overflow:auto}
+  .tab{flex:1; padding:9px 14px; border:0; background:transparent; color:var(--fg-muted); font:inherit; cursor:pointer; text-align:left; border-bottom:2px solid transparent; min-width:150px}
+  .tab:hover{background:var(--panel-2); color:var(--fg)}
+  .tab[aria-selected="true"]{background:var(--panel-3); color:var(--fg); border-bottom-color:var(--blue)}
+  .tab .tn{font-weight:600; font-size:12.5px; display:block}
+  .tab .td{color:var(--fg-dim); font-size:11px; margin-top:2px; display:block}
+
+  main{flex:1; min-height:0; overflow:auto}
+  .page{padding:16px 20px 60px; max-width:1200px}
+  h2{font-size:14px; margin:22px 0 8px}
+  h2:first-child{margin-top:0}
+  h3{font-size:11.5px; color:var(--fg-dim); letter-spacing:.06em; text-transform:uppercase; margin:20px 0 8px}
+  p{color:var(--fg-muted); margin:0 0 10px}
+  code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px}
+
+  .stats{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:12px 0 4px}
+  @media (max-width:900px){ .stats{grid-template-columns:repeat(2,1fr)} }
+  .stat{background:var(--panel-2); border:1px solid var(--border-soft); border-radius:10px; padding:10px 12px}
+  .stat .n{font-size:19px; font-weight:600; letter-spacing:-.02em}
+  .stat .l{color:var(--fg-dim); font-size:11px; margin-top:2px}
+  .stat .s{color:var(--fg-muted); font-size:11px; margin-top:4px}
+
+  table{width:100%; border-collapse:collapse; font-size:12px; margin:8px 0 4px}
+  th,td{text-align:left; padding:7px 9px; border-bottom:1px solid var(--border-soft); vertical-align:top}
+  th{color:var(--fg-dim); font-weight:500; font-size:11.5px; white-space:nowrap}
+  td code{color:#a5b4fc}
+  tr.clk{cursor:pointer}
+  tr.clk:hover{background:var(--panel-2)}
+  .bar{display:inline-block; height:7px; border-radius:3px; background:#1d4e63; min-width:2px; vertical-align:middle}
+
+  .pill{font-size:10.5px; padding:1px 6px; border-radius:5px; border:1px solid; flex:none; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; white-space:nowrap}
+  .p-on{color:#86efac; border-color:#14532d; background:#0b2416}
+  .p-off{color:#fca5a5; border-color:#4d1a1a; background:#2a0f0f}
+  .p-hit{color:#38bdf8; border-color:#134e63; background:#08222b}
+  .p-high{color:#f59e0b; border-color:#4d3a12; background:#2a1f0b}
+  .p-low{color:#71717a; border-color:#3f3f46; background:#161618}
+  .p-new{color:#a78bfa; border-color:#3b2a63; background:#1a1029}
+
+  .card{background:var(--panel-2); border:1px solid var(--border-soft); border-radius:10px; padding:12px 14px; margin:10px 0}
+  .card .ct{font-weight:600; margin-bottom:4px}
+  .card .cd{color:var(--fg-dim); font-size:11.5px}
+  .note{margin-top:12px; padding:10px 12px; border-radius:8px; background:var(--panel-2); border:1px solid var(--border-soft); color:var(--fg-muted)}
+  .note b{color:var(--fg)}
+  .warn{margin-top:10px; padding:10px 12px; border-radius:8px; background:#2a1f0b; border:1px solid #4d3a12; color:#fde68a}
+  .ok{margin-top:10px; padding:10px 12px; border-radius:8px; background:#0b2416; border:1px solid #14532d; color:#bbf7d0}
+
+  pre{margin:8px 0 0; padding:11px 13px; background:#0d0d0f; border:1px solid var(--border); border-radius:10px; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; line-height:1.6; color:#d4d4d8}
+  .k{color:#7dd3fc} .s{color:#86efac} .n{color:#fca5a5} .c{color:#71717a} .b{color:#fcd34d}
+  ul{margin:6px 0 10px; padding-left:20px; color:var(--fg-muted)}
+  li{margin:3px 0}
+  .frow{display:none; background:#0d0d0f}
+  .frow td{padding:12px 14px; border-bottom:1px solid var(--border)}
+  .frow .grid{display:grid; grid-template-columns:repeat(2,1fr); gap:10px 18px}
+  @media (max-width:900px){ .frow .grid{grid-template-columns:1fr} }
+  .kv{font-size:12px}
+  .kv .k2{color:var(--fg-dim); font-size:11px}
+  .kv .v2{color:var(--fg-muted)}
+</style>
+</head>
+<body>
+<header>
+  <span class="h-title">动态 vars 结构梳理</span>
+  <span class="h-sub">已支持 / 缺席 / 待嵌入 — 逐条对着 diy2 代码与真发记录 · 2026-12-09</span>
+</header>
+
+<div class="banner">
+  <span class="k">一句话</span>
+  <span class="v">
+    diy2 有 <b>30 个原子单元</b>的名单，但任务房真发只出现 <b>22 个</b>；<code>help</code> 补上之后（今日），
+    头号问题是 <b>docs / chain 两项吃掉 system 的一半</b>，而 <b>self / 在跑作业 / 待答提问 / 产物</b>这几类
+    —— 工具全都支持，变量树里<b>一个都没有</b>。
+  </span>
+</div>
+
+<nav class="tabs" id="tabs"></nav>
+<main id="main"></main>
+
+<script>
+const STATS = [
+  { n:'30', l:'原子单元（候选名单）', s:'PLACE_CANDIDATES · 单位 = 增量粒度' },
+  { n:'22 / 30', l:'任务房真发出现', s:'project 房只有 7 / 30' },
+  { n:'44.5 KB', l:'任务房 system', s:'其中 help 11.3 KB、docs+chain 24.5 KB' },
+  { n:'64%', l:'真发步数带变量增量', s:'10251 步里 6544 步有增量' },
+];
+
+/* ── ① 已支持：任务房真发时在场的 22 个单元 ───────────────────── */
+const SUPPORTED = [
+  { path:'docs', bytes:12471, freq:'低频（改文档标题 / 增删篇）', src:'system-context.ts::docsProvider → mdFiles(docs/plans) 扫盘',
+    note:'逐篇索引（path + title）。**本仓 89 篇 / 12.4 KB** —— 单项吃掉 system 的 27%。INFO：这是「目录 → 全部标题」，随文档数线性涨。' },
+  { path:'chain', bytes:12001, freq:'低频（改 AGENTS.md）', src:'agents-chain::agentsChain(cwd) 逐层读 AGENTS.md',
+    note:'5 层链（root / git / diy / 本仓 / 子目录），**全文投**（不是索引）。本仓 4 层共 12 KB；其中 `~/git/diy/diy/AGENTS.md` 单层 4 KB。' },
+  { path:'skills', bytes:5167, freq:'低频（装/删技能）', src:'skillsOf({cwd, globalRoot: ~/.agents}) 扫 .agents/skills',
+    note:'21 个技能，desc 截 120 字。**注意**：它是「有哪些技能」，技能正文要自己读文件。' },
+  { path:'kb', bytes:3477, freq:'低频（改库文件标题）', src:'scanKb(项目库 + 设备库) → foldKbIndex({showNames:3})',
+    note:'按目录折叠：24 条、每条给「N 个文件 · 前 3 个名字」。正文按需 `diy2 facts brief <目录>`。' },
+  { path:'journal', bytes:147, freq:'追加才变（低频）', src:'store.journalOf(roomId) → events 表 `task.journal`',
+    note:'最近 24 条事件句。**这个单元已经存在**，且改它只走 user 增量（今天验过：改 1 条 journal = 263 B 增量）。' },
+  { path:'task', bytes:264, freq:'编辑任务时变（逐字段一个单元）', src:'spec.data（task.md frontmatter）→ taskProvider',
+    note:'拆成 15 个子单元：title / state / body / parent / created / updated / change_type / module / priority / persona / uri / dir 各一条。改正文不该重发头，就是这个拆分。' },
+  { path:'units', bytes:189, freq:'改账本时变（低频）', src:'store.listUnits(roomId) → unitBoard → unitsContextValue',
+    note:'全量缩进树（`[x]` 做完 / `[>]` 在做 / `[ ]` 能做）+ ready/doing 行动指令。空账本整节缺席。' },
+  { path:'room', bytes:213, freq:'改成员才变', src:'members() → roomProvider',
+    note:'**只有 `room.members`**。`room.recent`（房间近期发言）在 diy-app 有、diy2 **没投**（见 §②）。' },
+  { path:'cwd', bytes:114, freq:'切目录时变', src:'deps.cwd → cwdProvider',
+    note:'path / note / isFallback / isTaskDir / isAppDir 五键。' },
+  { path:'diy', bytes:47, freq:'整个会话不变', src:'{ cli: DIY_CLI, home: DIY_HOME }',
+    note:'进程身份。' },
+  { path:'dirs', bytes:153, freq:'跟任务与运行变', src:'dirsOfRoom(spec) → dirsProvider（由 room.ts 传进来）',
+    note:'项目目录 / 专属目录 / workdir 三层。本房间实测 project=`~/git/diy/diy`（**带波浪号，未展开**）、home=任务目录、workdir=工作目录。' },
+];
+
+/* ── ② 缺席：名单里有、diy2 一个都没投 ─────────────────────────── */
+const MISSING = [
+  { path:'self', cost:'每个 provider 都没有', diyApp:'diy-app 有（self-usage.ts，每步现算）',
+    why:'diy2 的 usage 数据**已经存在**：`onStepUsage` → `stepUsages[]` + journal `usage` 记录 + `turnCosts()`。只是没人把它接成 provider。',
+    need:'roomProviders 加 selfProvider；数据源 = 当前 session 的 stepUsages 末条 + 本轮累计。**注意它是唯一 `changelog:false` 的单元**（不进变更历史，但必须进投递）。' },
+  { path:'room.recent', cost:'房间近期发言', diyApp:'diy-app 有（roomRuntimeFact：条数上限 + omitted 计数）',
+    why:'diy2 有 `RoomLog.since(seq)`，但 ContextSession 里**没挂它**。后果：模型看不到「刚才别人说了什么」，只能靠 user 信封里一条条 ingest 的 chat 累积。',
+    need:'roomProviders 加第二段（`members` + `recent` 是两个原子单元，别合成一个）；水位 = 每个 bot 的 `logSeqs[roomId]`，已经有了。' },
+  { path:'reqlog', cost:'真发请求落哪儿', diyApp:'diy-app 有（traffic-log：`log/network/<date>.jsonl`）',
+    why:'diy2 **没有流量日志文件**（`~/.diy2/log/network/` 停在 11-26）。但每次请求的三段摘要已经落在会话 `.jsonl` 的 `request` 记录里（u142），`api.chat.requests` 能读。',
+    need:'reqlog 的值指向「会话日志 + `chat.requests` RPC」，**别照抄 diy-app 的路径**（那个文件在 diy2 不写）。' },
+  { path:'identity / rules / guard', cost:'三节行为规范', diyApp:'diy-app 有（prompt-registry 渲染 identity.md / rules.md / _guard.md，草稿 > 项目覆盖 > 内置）',
+    why:'diy2 **没有任何模版节**（仓里找不到 identity.md / rules.md / _guard.md，也没有 prompts 目录）。现在 persona 是 `instructionsOf()` 手拼进 system prelude 的一段裸文本。',
+    need:'两条路：① 接 @diy-agent/template 渲染三节（对齐 diy-app 口径，要搬模版目录）；② 先只把 persona 单列成变量单元 `persona`（已废的旧口径），让改人物指令不必重建 system。' },
+  { path:'facts', cost:'结构化事实库', diyApp:'diy-app 有（yaml 事实库投影）',
+    why:'**项目级事实库 2026-11-19 已退役**（`diy2 facts` 现在是知识库 md 的只读投影，不是 claim→值）。所以这节在 diy2 既没有数据源、也不该有。',
+    need:'**不做**。留在 schema 里只是契约兼容（provider 不提供就不出现）。这也是「help 只补本宿主真有的 key」那条判据的实例。' },
+  { path:'project', cost:'项目仓路径', diyApp:'diy-app 有（getProjectPath(projectId)）',
+    why:'diy2 的 task 数据里**有** `project: "proj:diy"`（frontmatter），但 roomProviders 没读它。`dirs.project` 只认 `data.dir`。',
+    need:'taskProvider 旁边加一个读 `data.project` 的小单元，或让 `dirsOfRoom` 从 project 反查仓路径。**别造空串冒充**（有项目才投）。' },
+];
+
+/* ── ③ 待嵌入：工具全都支持，变量树里没有 ─────────────────────── */
+const TOOLS_NO_VARS = [
+  { tool:'job', vars:'（无）', gap:'「在跑的后台作业」不在上下文里',
+    detail:'模型起了 job 就去干别的，只有**结束时**有 `notify: job-done` 插话。中途想知道「还有几个在跑、跑了多久」只能调 `job list`。',
+    need:'一个 `jobs` 单元（低频 / 只在起停时变）：`[{ run, command 首行, state, elapsedMs }]`，数据源 = `RunRegistry.list()` 已存在。' },
+  { tool:'ask', vars:'（无）', gap:'「我还在等的提问」不在上下文里',
+    detail:'ask 不阻塞，卡片在 UI 上等人答。模型这一轮结束、人没答，下一轮就不知道「我上次问了什么还没回」。',
+    need:'一个 `asks` 单元：数据源 = `gate.list()`（`pendingAskRequests()` 已存在）。**必须带 askId**，否则模型只能等它自己想起来。' },
+  { tool:'work_artifact', vars:'（无）', gap:'产物清单不在上下文里',
+    detail:'`artifacts` 表已有 `listArtifacts(roomId, unitId?)`；工具能挂 / 改 / 删，但模型不会主动去查自己挂过什么。',
+    need:'一个 `artifacts` 单元（低频）：`{ url, title, kind, unit?, status }[]`。**注意寿命字段**（live/gone）要投 —— 那正是「地址换没换」的判据。' },
+  { tool:'post_room', vars:'room.recent（缺）', gap:'别人说了话，我只能靠 ingest 一条条攒',
+    detail:'跨房间发言是 chat 增量（会 ingest），但当前房间的「近期谁说了什么」没有一个可回看的单元 —— 压缩之后就只剩摘要。',
+    need:'同 §② 的 `room.recent`。' },
+  { tool:'compress', vars:'summary（信封顶层键，不是 vars）', gap:'折叠账不在 vars 里',
+    detail:'折叠后写 `notify: { kind: compact, summary }`（一条 user 消息），并进 checkpoint。但「压了多少条 / 剩几条 / 摘要成没成」没有变量单元。',
+    need:'可选 `compact` 单元：`{ collapsed, compactions, lastSummaryBytes }`。只在压缩点变 ⇒ 天然低频。' },
+  { tool:'unit_*（5 个）', vars:'units ✓', gap:'已支持', detail:'账本树全量投（212 B），改它只走增量 —— 这一条是**做对了的样板**。', need:'—' },
+  { tool:'journal', vars:'journal ✓', gap:'已支持', detail:'事件句全量投（261 B），改它只走增量。', need:'—' },
+  { tool:'read / write / edit / bash / run_code', vars:'（不该有）', gap:'工具输出，不是变量', detail:'它们产出的是这一轮的过程，进 messages 而不是 system。', need:'—' },
+  { tool:'start_workflow', vars:'（无）', gap:'工作流 run 的状态不在 vars 里',
+    detail:'`docs/plans/2026-12-08-flow-structured-context.md` 已逐条查过：flow 房**没有任何 run 级状态**，只有一条启动时发一次的散文消息。',
+    need:'一个 `flow` 单元（§7 那张表列过）：`{ runId, title, status, stage:{id,name,index,total}, round, acceptance:{total,done}, lastReject? }`。**数据都已算好**（`flowRoomData()`），只是没人投。' },
+];
+
+/* ── ④ 顶层键尺寸（实测，本房间同款装配） ───────────────────── */
+const SIZES = [
+  ['help（结构说明）', 11329], ['docs', 12471], ['chain', 12001], ['skills', 5167],
+  ['kb', 3477], ['task', 264], ['room', 213], ['units', 189],
+  ['dirs', 153], ['journal', 147], ['cwd', 114], ['diy', 47],
+];
+const TOTAL = 45589;
+
+const SECTIONS = [
+  { id:'overview', name:'① 一眼看清', desc:'4 个数字 + 尺寸构成' },
+  { id:'supported', name:'② 已支持（22）', desc:'每个单元：数据源 / 频率 / 实测字节' },
+  { id:'missing',   name:'③ 缺席（8）', desc:'名单有、diy2 一个都没投' },
+  { id:'tools',     name:'④ 工具 ↔ 变量对账', desc:'18 个工具，谁没进 vars' },
+  { id:'next',      name:'⑤ 建议顺序', desc:'先补哪几个、为什么' },
+];
+
+/* ══════ 渲染 ══════ */
+const tabsEl = document.getElementById('tabs');
+const mainEl = document.getElementById('main');
+let current = 'overview';
+
+function el(html){ const d=document.createElement('div'); d.innerHTML=html.trim(); return d.firstElementChild; }
+const esc = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const fmt = (n) => n >= 1024 ? (n/1024).toFixed(1)+' KB' : n+' B';
+
+function renderTabs(){
+  tabsEl.innerHTML = SECTIONS.map(s =>
+    `<button class="tab" role="tab" data-id="${s.id}" aria-selected="${s.id===current}">
+       <span class="tn">${s.name}</span><span class="td">${s.desc}</span></button>`).join('');
+  tabsEl.querySelectorAll('.tab').forEach(b => b.onclick = () => { current=b.dataset.id; renderTabs(); render(); });
+}
+
+function pageOverview(){
+  const stats = STATS.map(s => `<div class="stat"><div class="n">${s.n}</div><div class="l">${s.l}</div><div class="s">${s.s}</div></div>`).join('');
+  const max = Math.max(...SIZES.map(([,b]) => b));
+  const rows = SIZES.map(([k,b]) => `<tr>
+      <td><code>${esc(k)}</code></td>
+      <td class="mono">${fmt(b)}</td>
+      <td><span class="bar" style="width:${Math.round(b/max*260)}px"></span> <span class="mono" style="color:var(--fg-dim)">${(b/TOTAL*100).toFixed(1)}%</span></td>
+    </tr>`).join('');
+  return `<div class="page">
+    <h2>四个数字</h2>
+    <div class="stats">${stats}</div>
+    <p>单元名单是<b>常量</b>（<code>delivery.ts::PLACE_CANDIDATES</code>），出现与否看 provider 返回值 ——
+      于是同一份名单在「任务房」是 22 个、「项目房」只有 7 个。这<b>不是 bug</b>：空节不投是为了省字节、也让「没人说话」不产生高频 diff。
+      问题在于<b>名单外的那些（§③）永远不可能出现</b>，因为根本没有 provider。</p>
+
+    <h2>system 到底被谁吃掉（实测 ${fmt(TOTAL)}，任务房同款装配）</h2>
+    <table><thead><tr><th>段</th><th>字节</th><th>占比</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="warn"><b>docs + chain = ${fmt(12471+12001)} = ${((12471+12001)/TOTAL*100).toFixed(0)}%。</b>
+      两者都是「扫文件系统」型单元：chain 把 4 层 AGENTS.md <b>全文</b>塞进 system（含本仓那份 4 KB），
+      docs 把 89 篇的标题平铺。它们低频（改了才变）所以缓存友好，但<b>总量随仓库与文档数线性涨</b> ——
+      1.9 MB 的 docs/plans 现在是 12.4 KB 索引，再翻一倍就是 25 KB。</div>
+    <div class="ok">今天补的 <code>help</code> 段是 <b>${fmt(11329)}</b>（一次性常量、进段首快照、命中缓存），
+      占 25%。它之前的实测是 2.8 KB —— 那时候变量树的字段<b>一个解释都没有</b>。</div>
+
+    <h3>真发统计（全部 68 个会话 .jsonl）</h3>
+    <pre>真发步数              10251
+带变量增量            6544（64%）
+增量全文合计          27.5 MB   ← 若存全量要 27.5 MB / 天级
+增量中位 / p90 / max  2101 B / 12201 B / 35426 B
+system 去重后          88 份 / 4.3 MB（全存要 463 MB）</pre>
+    <div class="note">最后一行是《变更机制表结构》草稿里那三张表的尺寸依据：<b>system 按内容寻址去重省 99.1%</b>，
+      增量按 2 KB 截断省 64%。见 <code>docs/plans/2026-12-09-context-change-tracking.md</code>。</div>
+  </div>`;
+}
+
+function rowsOf(list, cols){
+  return list.map((r, i) => {
+    const cells = cols.map(c => `<td>${c(r)}</td>`).join('');
+    return `<tr class="clk" data-i="${i}">${cells}</tr>
+      <tr class="frow" id="f-${i}"><td colspan="${cols.length}">
+        <div class="grid">
+          <div class="kv"><div class="k2">为什么 / 现状</div><div class="v2">${r.note ?? r.why ?? r.detail ?? ''}</div></div>
+          <div class="kv"><div class="k2">怎么办</div><div class="v2">${r.need ?? '—'}</div></div>
+        </div>
+      </td></tr>`;
+  }).join('');
+}
+function wireRows(root){
+  root.querySelectorAll('tr.clk').forEach(tr => tr.onclick = () => {
+    const f = document.getElementById('f-'+tr.dataset.i);
+    if (f) f.style.display = f.style.display === 'table-row' ? 'none' : 'table-row';
+  });
+}
+
+function pageSupported(){
+  const rows = rowsOf(SUPPORTED, [
+    r => `<code>${esc(r.path)}</code>`,
+    r => `<span class="pill p-on">在场</span>`,
+    r => `<span class="mono">${fmt(r.bytes)}</span>`,
+    r => `<span style="color:var(--fg-muted)">${esc(r.freq)}</span>`,
+    r => `<span class="mono" style="color:var(--fg-dim);font-size:11px">${esc(r.src)}</span>`,
+  ]);
+  return `<div class="page">
+    <h2>任务房真发时在场的 22 个单元</h2>
+    <p>点任意一行看「为什么这么切 / 数据从哪来」。字节数来自本房间同款装配的实际渲染（<code>buildDelivery</code> 的行号映射），不是估算。</p>
+    <table><thead><tr><th>单元</th><th>状态</th><th>实测</th><th>变化频率</th><th>数据源</th></tr></thead>
+      <tbody>${rows}</tbody></table>
+    <h3>还有 11 个在场单元是 task 的子字段</h3>
+    <pre>task.title  task.state  task.body  task.parent  task.created  task.updated
+task.change_type  task.module  task.priority  task.persona  task.uri  task.dir</pre>
+    <div class="note">它们各自是<b>独立原子单元</b>：改正文只发 <code>task.body</code> 一条（实测 12 B），
+      不会把整个任务头重发。这是「增量粒度 = 原子单元」这条纪律的样板。</div>
+    <div class="warn">注意 <code>task.persona</code> 与 <code>task.body</code> 的<b>值</b>：本房间两者都是空串。
+      空串也占单元（字段存在），这是对的 —— 「空」和「没有这个变量」不是一回事。</div>
+  </div>`;
+}
+
+function pageMissing(){
+  const rows = rowsOf(MISSING, [
+    r => `<code>${esc(r.path)}</code>`,
+    r => `<span class="pill p-off">缺席</span>`,
+    r => `<span style="color:var(--fg-muted);font-size:11.5px">${esc(r.diyApp)}</span>`,
+    r => `<span style="color:var(--fg-dim);font-size:11px">${esc(r.cost)}</span>`,
+  ]);
+  return `<div class="page">
+    <h2>名单里有、diy2 一个都没投的 8 个</h2>
+    <p>按「补它的代价」从低到高排。每行点开有「现状」与「怎么办」。</p>
+    <table><thead><tr><th>单元</th><th>状态</th><th>diy-app 那边</th><th>是什么</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="warn"><b><code>self</code> 是最该先补的</b>：它的数据源（<code>stepUsages[]</code> / <code>turnCosts()</code>）
+      已经在跑，只是没接成 provider。而它是<b>唯一每步都变的单元</b>（窗口占用 / 上一步花费 / 本轮累计）——
+      模型看不到它，就永远不知道自己离窗口上限多远，也不会主动收尾。</div>
+    <div class="note"><b><code>facts</code> 不要补</b>：项目级 yaml 事实库 2026-11-19 已退役。
+      它留在 schema 里只是契约兼容 —— 这也是今天那条「help 只补本宿主真有的 provider key」判据的实例。</div>
+  </div>`;
+}
+
+function pageTools(){
+  const rows = rowsOf(TOOLS_NO_VARS, [
+    r => `<code>${esc(r.tool)}</code>`,
+    r => r.gap === '已支持' ? `<span class="pill p-on">✓ 有</span>` : `<span class="pill p-off">缺</span>`,
+    r => `<code style="color:${r.gap==='已支持'?'#86efac':'#fca5a5'}">${esc(r.vars)}</code>`,
+    r => `<span style="color:var(--fg-muted);font-size:11.5px">${esc(r.gap)}</span>`,
+  ]);
+  return `<div class="page">
+    <h2>18 个工具 ↔ 变量树对账</h2>
+    <p>本房间真发时 <code>tools</code> 段实测注册了 18 个：<code>ask bash compress edit job journal post_room read run_code start_workflow unit_add unit_drop unit_get unit_history unit_list unit_update work_artifact write</code>。
+      下表只列「有状态、但该状态没进 vars」的，以及已经做对的样板。</p>
+    <table><thead><tr><th>工具</th><th>变量树</th><th>对应单元</th><th>缺什么</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="warn"><b>通病：工具能改的状态，模型不主动查就不知道。</b>
+      <code>unit_*</code> 做对了（账本全量进 vars，212 B）；<code>journal</code> 做对了（261 B）；
+      而 <code>job</code> / <code>ask</code> / <code>work_artifact</code> 三个都只能靠工具回读 ——
+      这正是 requests-log 那份文档说的「揣摩如何观测实际发了啥」的同一类缺口，只是方向反过来：<b>模型看不到它自己造的状态</b>。</div>
+  </div>`;
+}
+
+function pageNext(){
+  return `<div class="page">
+    <h2>建议顺序（每步能单独上线、单独验）</h2>
+    <div class="card"><div class="ct">1. <code>self</code> —— 最便宜、收益最直接</div>
+      <div class="cd">数据源全在（<code>onStepUsage</code> → <code>stepUsages[]</code>、<code>turnCosts()</code>）。
+      加一个 provider + 一个 zod 节。判据：改一个 window 数字只走 user 增量、system 逐字不变（今天那条不变量已能守）。</div></div>
+    <div class="card"><div class="ct">2. <code>jobs</code> / <code>asks</code> —— 让模型看得见自己造的状态</div>
+      <div class="cd">两个都是低频（起停 / 问答才变），<code>RunRegistry.list()</code> 与 <code>gate.list()</code> 现成。
+      判据：起一个后台作业后，下一步的增量里出现它的 run id；作业结束 notify 到达后该单元消失。</div></div>
+    <div class="card"><div class="ct">3. <code>room.recent</code> —— 对齐 diy-app 的房间上下文</div>
+      <div class="cd"><code>RoomLog.since(seq)</code> 现成，水位 <code>logSeqs[roomId]</code> 也现成。
+      必须做成<b>两个原子单元</b>（<code>room.members</code> / <code>room.recent</code>），合成一个会让「改个成员名」重发整段发言。</div></div>
+    <div class="card"><div class="ct">4. <code>artifacts</code> / <code>flow</code> —— 产物与 run 级状态</div>
+      <div class="cd">两者数据都已算好（<code>listArtifacts</code> / <code>flowRoomData()</code>），但口径要先定：
+      产物是「我挂的」还是「本房间全部」？flow 的 stage 进度给不给 index/total？</div></div>
+    <div class="card"><div class="ct">5. <code>identity</code> / <code>rules</code> / <code>guard</code> —— 把手拼 prelude 拆成变量</div>
+      <div class="cd">现在 <code>instructionsOf()</code> 把「你是 X + persona + 工具提示 + 输出约定」拼成一段裸文本塞在信封前面。
+      拆成变量单元 = 改人物指令不再重建 system。代价：要搬 @diy-agent/template 与三份模版（或先只拆 persona）。</div></div>
+
+    <h2>不建议做</h2>
+    <ul>
+      <li><b><code>facts</code></b> —— 项目级事实库已退役，没有数据源。</li>
+      <li><b>把 <code>docs</code> / <code>chain</code> 拆得更细</b> —— 它们已经是最细的原子单元（整份索引 / 每层 AGENTS.md）；
+          真要减字节是<b>改投递形态</b>（索引只给目录级、正文按需读），不是拆单元。</li>
+      <li><b>把工具输出塞进 vars</b> —— 那是 messages 的事。变量树只装「跨步仍然成立的当下状态」。</li>
+    </ul>
+
+    <h3>取法（可复核）</h3>
+    <pre># ① 原子单元名单（30 条，含每条为什么单列）
+node -e "…PLACE_CANDIDATES…"   # 见 pkgs.ts/agent/context/src/delivery.ts:54
+
+# ② 本房间同款装配的逐单元字节（用真 buildDelivery 的行号映射）
+npx tsx /tmp/top-bytes.ts     # print(TOTAL / help / 每个顶层键)
+
+# ③ 真发统计（10251 步 / 64% 带增量 / 27.5 MB）
+grep -c '"type":"request"' ~/.diy2/sessions/*.jsonl</pre>
+  </div>`;
+}
+
+function render(){
+  mainEl.innerHTML =
+    current === 'overview'  ? pageOverview()  :
+    current === 'supported' ? pageSupported() :
+    current === 'missing'   ? pageMissing()   :
+    current === 'tools'     ? pageTools()     : pageNext();
+  wireRows(mainEl);
+}
+renderTabs();
+render();
+</script>
+</body>
+</html>
