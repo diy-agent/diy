@@ -1,0 +1,163 @@
+import type { Migration } from './types.js';
+
+/**
+ * `task_units` 只剩**一级**：子项并进父条，另补 `owner`（2026-12-09 用户裁）。
+ *
+ * 人原话：「子项需求和验收这一层级去掉，只有一级了，不要多级，需要一个数据重构」，
+ * 三题回答：子项 **并进父条**（不是各自拍平）、checks **仍是多条**（不合并）、owner **留着**。
+ *
+ * ## 这一条做三件事
+ *
+ * 1. **子项并进父条**：`parent_id` 非空的行，把它的需求原文（`requirement`，空则 `title`）
+ *    作为一条列表项追加到父的 `requirement` 末尾，然后**删掉子行**。
+ *    子行上的产物（`artifacts.unit_id`）改挂到父上 —— 不然它们会指到一个不存在的 unit。
+ *    顺序：先算深的（孙子先并进儿子，儿子带着孙子的文字再并进父）—— 一个字不丢。
+ * 2. **`parent_id` 全部置 NULL**：列**不删**（与 011 / 019 同一条取舍：SQLite 删列要重建表，
+ *    而代码从此完全不读不写它 —— `parent_id` 留着是零成本的死列）。
+ * 3. **补 `owner`**：`TEXT NOT NULL DEFAULT ''`，空 = 待认领。
+ *
+ * ## 幂等
+ *
+ * `done` 的判据是「没有 `parent_id` 非空的行」且「有 owner 列」。合并过程中不会再产生
+ * `parent_id` 非空的行（合并完就 DELETE），所以重跑是空转。
+ */
+export const migration: Migration = {
+    id: 'unit-single-level',
+    title: '账本只剩一级：子项并进父条 + 补 owner',
+    plan: {
+        from: 'task_units 有两级（parent_id 子项），没有 owner',
+        to: '一级账本：子项文字并进父条、子行删除；新增 owner 列',
+        note: 'parent_id 列保留但不再读写（零成本死列）；checks 不动（仍是多条）',
+        rows: (rt) => {
+            if (!rt.hasTable('task_units')) return -1;
+            if (!rt.columns('task_units').has('parent_id')) return 0;
+            return (
+                rt.db.prepare('SELECT COUNT(*) AS n FROM task_units WHERE parent_id IS NOT NULL').get() as {
+                    n: number;
+                }
+            ).n;
+        },
+    },
+    done: (rt) => {
+        if (!rt.hasTable('task_units')) return true;
+        const cols = rt.columns('task_units');
+        if (!cols.has('owner')) return false;
+        if (!cols.has('parent_id')) return true; // 新库根本没有这一列：一级账本天生成立
+        return (rt.db.prepare('SELECT COUNT(*) AS n FROM task_units WHERE parent_id IS NOT NULL').get() as { n: number })
+            .n === 0;
+    },
+    up: (rt) => {
+        if (!rt.hasTable('task_units')) return;
+        const cols = rt.columns('task_units');
+        if (!cols.has('owner')) {
+            rt.db.exec("ALTER TABLE task_units ADD COLUMN owner TEXT NOT NULL DEFAULT ''");
+        }
+        if (!cols.has('parent_id')) return; // 新库：没有父子这回事，没什么要并的
+
+        interface Row {
+            task_id: string;
+            id: string;
+            parent_id: string | null;
+            title: string;
+            requirement: string;
+        }
+        const rows = rt.db
+            .prepare('SELECT task_id, id, parent_id, title, requirement FROM task_units WHERE parent_id IS NOT NULL')
+            .all() as unknown as Row[];
+        if (rows.length === 0) return;
+
+        const byKey = new Map<string, Row>();
+        for (const row of rt.db.prepare('SELECT task_id, id, parent_id, title, requirement FROM task_units').all() as unknown as Row[]) {
+            byKey.set(`${row.task_id}\u0000${row.id}`, row);
+        }
+        const childrenOf = new Map<string, Row[]>();
+        for (const row of rows) {
+            const key = `${row.task_id}\u0000${row.parent_id}`;
+            const list = childrenOf.get(key);
+            if (list === undefined) childrenOf.set(key, [row]);
+            else list.push(row);
+        }
+
+        /**
+         * key → 已并进这条的子项文字（**追加段**，不含它自己原本的正文）。
+         *
+         * 为什么分成「自己 + 追加段」而不是一个整串：这条自己也要并进父时，
+         * 拿出来的必须是「自己的正文 + 已经并进来的子项」—— 只取整串就会把正文吞掉
+         * （第一版就是这么丢的：儿子的标题没了，只剩孙子那行）。
+         */
+        const mergedIn = new Map<string, string>();
+
+        /** 一条 unit 自己那段文字：requirement 为主，空则回落 title */
+        const ownOf = (row: Row): string => (row.requirement.trim() === '' ? row.title : row.requirement).trim();
+
+        /** 这条并完之后的样子 = 自己的正文 + 已并进来的子项（统一在这里算，不依赖库里的旧值） */
+        const wholeOf = (row: Row): string => {
+            const own = ownOf(row);
+            const extra = mergedIn.get(`${row.task_id}\u0000${row.id}`) ?? '';
+            if (extra === '') return own;
+            return own === '' ? extra : `${own}\n\n${extra}`;
+        };
+
+        const append = (parent: Row, chunk: string): void => {
+            const key = `${parent.task_id}\u0000${parent.id}`;
+            const prev = mergedIn.get(key) ?? '';
+            mergedIn.set(key, prev === '' ? chunk : `${prev}\n\n${chunk}`);
+        };
+
+        // 深的先处理：每轮只并「自己已经没有子项」的那一批，并完再扫一轮。
+        // 判据直接查库（`parent_id` 还在），不用另维护一份影子结构 —— 影子漏同步一次
+        // 就会像原来那样把「还有子项」误判成「已无可并」，那一层的文字就留在将被删掉的行里。
+        const hasChildren = (taskId: string, unitId: string): boolean =>
+            (
+                rt.db
+                    .prepare('SELECT COUNT(*) AS n FROM task_units WHERE task_id = ? AND parent_id = ?')
+                    .get(taskId, unitId) as { n: number }
+            ).n > 0;
+
+        let pending = rows.slice();
+        let guard = 0;
+        while (pending.length > 0 && guard < 50) {
+            guard += 1;
+            const stillPending: Row[] = [];
+            let progressed = false;
+            for (const child of pending) {
+                if (hasChildren(child.task_id, child.id)) {
+                    stillPending.push(child); // 自己还有子项没并完：等下一轮
+                    continue;
+                }
+                const parentKey = `${child.task_id}\u0000${child.parent_id}`;
+                const parent = byKey.get(parentKey);
+                const text = wholeOf(child);
+                if (parent !== undefined && text !== '') append(parent, `- ${text.replace(/\n/g, '\n  ')}`);
+                rt.db
+                    .prepare('UPDATE artifacts SET unit_id = ? WHERE entity_id = ? AND unit_id = ?')
+                    .run(child.parent_id, child.task_id, child.id);
+                rt.db.prepare('DELETE FROM task_units WHERE task_id = ? AND id = ?').run(child.task_id, child.id);
+                progressed = true;
+            }
+            if (!progressed) break; // 剩下的互相当父（脏数据成环）：下一段单独收
+            pending = stillPending;
+        }
+
+        for (const [key, extra] of mergedIn) {
+            const [taskId, unitId] = key.split('\u0000');
+            const row = rt.db
+                .prepare('SELECT title, requirement FROM task_units WHERE task_id = ? AND id = ?')
+                .get(taskId, unitId) as { title: string; requirement: string } | undefined;
+            if (row === undefined) continue;
+            const own = row.requirement.trim() === '' ? row.title : row.requirement;
+            rt.db
+                .prepare('UPDATE task_units SET requirement = ? WHERE task_id = ? AND id = ?')
+                .run(`${own.trim()}\n\n${extra}`.trim(), taskId, unitId);
+        }
+
+        // 剩下来的（只有父链成环这种脏数据才会走到）：**不删**，只把挂点归零
+        // —— 它们的文字还在自己身上，拍平成顶层，人还能看见。
+        const orphaned = rows.filter((row) => row.parent_id !== null).length;
+        rt.db.exec('UPDATE task_units SET parent_id = NULL WHERE parent_id IS NOT NULL');
+        rt.log(
+            `账本并成一级：${String(rows.length)} 条子项并进父条，新增 owner 列` +
+                (orphaned === 0 ? '' : `（另有 ${String(orphaned)} 行父链成环，未并入、拍平成顶层）`),
+        );
+    },
+};

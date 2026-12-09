@@ -269,19 +269,6 @@ export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt'> &
 export const UNIT_STATUSES = ['open', 'doing', 'done'] as const;
 export type UnitStatus = (typeof UNIT_STATUSES)[number];
 
-/**
- * 账本里的层级上限（2026-11-27 用户裁）：**只有两层** —— 目标（根）→ 需求（一层子）。
- *
- * 为什么砍掉第三层「步骤」（`kind = 'step'`，同一天上线、同一天退役）：
- * 生产库 153 条 unit 里 `kind = 'step'` **一条都没被用过**（2026-11-27 体检）。工具支持、
- * 提示词写了判据，模型仍从不主动标 step —— 「靠模型自愿分层」这条路不成立，那一层事实上不存在。
- * 执行过程本来就另有出处：`journal`（决策 / 进展）+ `job` + 工具调用记录，不必进账本。
- *
- * 于是现在的形状是：根 = **目标**（可以没有子、可以独立开始/完成/放弃），子 = **需求**
- * （要能验收，`accept`）。写完不再嵌套 —— 真需要更细的粒度就新建一个根目标。
- */
-export const UNIT_MAX_DEPTH = 1;
-
 function isUnitStatus(value: string): value is UnitStatus {
     return (UNIT_STATUSES as readonly string[]).includes(value);
 }
@@ -292,9 +279,9 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 所以所有读写入口都必须带上 `taskId`（跨 task 会重号，这是刻意的：人读短、agent 引用短）。
  *
  * 2026-11-25 用户裁：这里只记**需求**（要做成什么样），不记执行规划。
- * 于是只有一条关系 —— `parent`（这块需求由哪几块组成）；没有依赖边、没有分层、没有批次。
+ * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层、没有批次。
  * 为什么：人的对齐只到「要做哪些事」，而「先做哪个、一次做几条」是执行时的判断，写进账本
- * 反而要人提前排一遍序，排完还得维护。bot 每次自己从树里挑（见 `units.ts` 的 `ready`）。
+ * 反而要人提前排一遍序，排完还得维护。bot 每次自己从清单里挑（见 `units.ts` 的 `ready`）。
  */
 /**
  * 一条工作项的一条验收（与工作流的 `FlowAcceptanceItem` **同构**）。
@@ -398,12 +385,12 @@ export interface UnitRecord {
     source: string;
     status: UnitStatus;
     /**
-     * 树上的父（功能域 / 母项）id；`null` = 根。
+     * 谁认领（2026-12-09 用户裁：字段留着）。空串 = 待认领。
      *
-     * 唯一的层级关系：父子表达「这块需求由哪几块组成」，就是人说话时的递归切分。
-     * 它不带执行含义 —— 有子的节点是容器（自己不动手），叶子才是可动手的一条。
+     * **账本只有一级**（同一天裁的）：`parent` 那个父子关系已经退役 —— 子项文字并进父条，
+     * 一条工作就是一个条目，不再有「容器 / 叶子」之分。
      */
-    parent: string | null;
+    owner: string;
     /** 创建序：只用于稳定排序（同父兄弟的先后也按它），不随状态变化重排 */
     seq: number;
     createdAt: number;
@@ -413,7 +400,7 @@ export interface UnitRecord {
 /** 写 unit：`id` / `seq` / 时间戳缺省由 store 补（新 unit 的 id 走 counters，永不回收） */
 export type UnitInput = Omit<
     UnitRecord,
-    'id' | 'number' | 'parent' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source' | 'plan' | 'checks' | 'body' | 'requirement'
+    'id' | 'number' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source' | 'plan' | 'checks' | 'body' | 'requirement' | 'owner'
 > & {
     id?: string;
     /** 用户需求全文；缺省 = 用 `title`（一句话也算一条需求） */
@@ -437,8 +424,8 @@ export type UnitInput = Omit<
      * 同样**不设成必填**：宿主盖章是锦上添花，缺了不该让写入失败。
      */
     source?: string;
-    /** 父（功能域）；缺省 = 沿用库里已有的，库里也没有就是根 */
-    parent?: string | null;
+    /** 谁认领；缺省 = 沿用库里已有的，新建缺省空串（待认领） */
+    owner?: string;
     createdAt?: number;
     updatedAt?: number;
     /**
@@ -586,7 +573,7 @@ export interface Store {
     projectOf(id: string): ProjectRecord | undefined;
     saveProject(project: ProjectInput): ProjectRecord;
 
-    // ── 任务的需求账本树（task 私有；只有 parent 一条关系）──────
+    // ── 任务的需求账本（task 私有；2026-12-09 起只有一级：一个条目就是一条工作）──────
     /** 某任务的全部 unit（创建序）。**不是实体**：没有 number / 不进侧栏 */
     listUnits(taskId: string): UnitRecord[];
     /**
@@ -1426,9 +1413,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         INSERT OR IGNORE INTO counters (scope, next) VALUES ('task', 1);
         -- 任务的需求账本树（**不是实体**：不占 #号、不进侧栏、不进 entity_links）。
         -- 主键 (task_id, id)：id 只在同一 task 内唯一，人读短、agent 引用短。
-        -- 2026-11-25 裁：只记「要做什么」的父子结构，执行规划不落库（见 UnitRecord 注释）
-        -- 2026-11-27 裁：只有两层（目标 → 需求）；kind 列已退役（代码不再读写，
-        -- 只保留 DEFAULT 'need' 以免老库写入报错，见 migration 019）
+        -- 2026-11-25 裁：只记「要做什么」，执行规划不落库（见 UnitRecord 注释）
+        -- 2026-12-09 裁：**只有一级**（父子退役，parent_id 留作死列）；kind 列同样已退役
+        --（代码不再读写，只保留 DEFAULT 'need' 以免老库写入报错，见 migration 019）
         CREATE TABLE IF NOT EXISTS task_units (
             task_id    TEXT NOT NULL,
             id         TEXT NOT NULL,
@@ -1446,8 +1433,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
-            -- 树上的父（母项）。NULL = 根
-            parent_id  TEXT,
+            -- 谁认领；'' = 待认领（2026-12-09 加）。账本只有一级，父子那套已退役
+            owner      TEXT NOT NULL DEFAULT '',
             seq        INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
@@ -1776,7 +1763,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 : String(row['source_message_id']),
         status: String(row['status']) as UnitStatus,
         number: Number(row['number'] ?? 0),
-        parent: row['parent_id'] === null || row['parent_id'] === undefined ? null : String(row['parent_id']),
+        owner: row['owner'] === null || row['owner'] === undefined ? '' : String(row['owner']),
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
@@ -1830,18 +1817,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             if (unit.id.trim() === '') throw new Error('unit 的 id 不能为空');
         }
         const now = Date.now();
-        // 缺省沿用（改 title 不该顺手把挂点抹掉）；新节点缺省 = 根
-        const nextParent = unit.parent === undefined ? (previous?.parent ?? null) : unit.parent;
-        // seq 的作用域 = **同一个父下面**（2026-11-27 裁）：目标之间排一次、每个目标下的需求
-        // 各自再排一次。原来全局一把号，新需求会把「目标列表」和「某目标下的需求列表」串成
-        // 一条看不到边界的计数。
+        // seq 的作用域 = **整个任务**（2026-12-09 一级账本：没有父，也就没有「同父兄弟」这层）
         const nextSeq = (
-            db
-                .prepare(
-                    'SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM task_units ' +
-                        'WHERE task_id = ? AND ((? IS NULL AND parent_id IS NULL) OR parent_id = ?)',
-                )
-                .get(unit.taskId, nextParent, nextParent) as {
+            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM task_units WHERE task_id = ?').get(unit.taskId) as {
                 n: number;
             }
         ).n;
@@ -1866,19 +1844,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
             status: unit.status,
-            parent: nextParent,
-            // 换挂点时重新拿号：旧号在原来的兄弟里才有意义，搬到新父下会插到中间去
-            seq: previous === undefined || previous.parent !== nextParent ? Number(nextSeq) : previous.seq,
+            owner: unit.owner ?? previous?.owner ?? '',
+            seq: previous === undefined ? Number(nextSeq) : previous.seq,
             createdAt: previous?.createdAt ?? unit.createdAt ?? now,
             updatedAt: unit.updatedAt ?? now,
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
-        if (record.parent === record.id) throw new Error(`unit 不能是自己的父：${record.id}`);
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, requirement, checks, source_message_id, status, parent_id, seq, created_at, updated_at) ' +
+            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, requirement, checks, source_message_id, status, owner, seq, created_at, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, requirement=?, checks=?, source_message_id=?, status=?, parent_id=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, requirement=?, checks=?, source_message_id=?, status=?, owner=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -1891,7 +1867,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             JSON.stringify(record.checks),
             record.source,
             record.status,
-            record.parent,
+            record.owner,
             record.seq,
             record.createdAt,
             record.updatedAt,
@@ -1903,20 +1879,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             JSON.stringify(record.checks),
             record.source,
             record.status,
-            record.parent,
+            record.owner,
             record.updatedAt,
         );
         return record;
     };
 
-    /**
-     * 删一条 unit。
-     *
-     * 有子节点的母项也能删（树是账本，不是外键）：`task_units` 上父只是个 id 字符串，
-     * 删掉母项不会连带删子项 —— 那些子项就成了「悬空父」，`unitBoard` 按根处理
-     * （与「悬空父不制造幽灵节点」同一条判据）。要连子一起删，调方自己逐条删；
-     * `unit_drop` 工具会顺手把它们提到上一级，比留成悬空更好读。
-     */
+    /** 删一条 unit（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
     const dropUnit = (taskId: string, unitId: string): boolean => {
         const result = db.prepare('DELETE FROM task_units WHERE task_id = ? AND id = ?').run(taskId, unitId);
         return Number(result.changes) > 0;

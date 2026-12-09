@@ -205,38 +205,27 @@ describe('/rpc 房间事件流', () => {
             });
             expect(empty.rows).toEqual([]);
             expect(empty.ready).toEqual([]);
-            expect(empty.groups).toEqual([]);
 
-            // 种一棵两层树（写入口只有 agent 的工具，这里直接落库绕过模型）
+            // 种两条条目（写入口只有 agent 的工具，这里直接落库绕过模型）
             const seed = openStore(join(home, 'diy2.db'));
-            let parent = '';
-            let leaf = '';
+            let first = '';
+            let second = '';
             try {
-                parent = seed.saveUnit({ taskId: 'task:t-001', title: '一条需求', body: '', status: 'open' }).id;
-                leaf = seed.saveUnit({
-                    taskId: 'task:t-001',
-                    title: '它的第一步',
-                    body: '',
-                    status: 'done',
-                    parent,
-                }).id;
+                first = seed.saveUnit({ taskId: 'task:t-001', title: '一条需求', body: '', status: 'open' }).id;
+                second = seed.saveUnit({ taskId: 'task:t-001', title: '另一条', body: '', status: 'done' }).id;
             } finally {
                 seed.db.close();
             }
 
             // 服务端算的是 unitBoard（与 agent 工具 / 上下文注入同一份纯函数）：
-            // 这里只验「存进库 → RPC 回来」的这条链真的通，且树形与 ready 划分对
+            // 这里只验「存进库 → RPC 回来」的这条链真的通，且 ready / done 划分对
             const board = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
                 input: { id: 'task:t-001' },
             });
-            expect(board.rows.map((row) => [row.id, row.depth, row.group])).toEqual([
-                [parent, 0, true],
-                [leaf, 1, false],
-            ]);
-            expect(board.groups).toEqual([parent]);
-            expect(board.done).toEqual([parent, leaf]);
-            // 母项不执行，done 之后也不进 ready
-            expect(board.ready).toEqual([]);
+            // 2026-12-09 一级账本：一行一条，没有 depth / group，也没有「母项不进 ready」
+            expect(board.rows.map((row) => row.id)).toEqual([first, second]);
+            expect(board.done).toEqual([second]);
+            expect(board.ready).toEqual([first]);
         } finally {
             transport.close();
         }

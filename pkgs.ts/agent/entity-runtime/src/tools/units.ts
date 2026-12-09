@@ -1,4 +1,8 @@
-// tools/units.ts —— 任务「需求账本」的读写工具：让 agent 把任务**长成**两层（目标 → 可验收的需求）。
+// tools/units.ts —— 任务「需求账本」的读写工具：让 agent 把任务里**要做成的东西**一条条写下来。
+//
+// 2026-12-09 用户裁「只有一级」：父子（目标 → 需求）那套退役 —— 一条工作就是一个条目，
+// 子项文字并进父条（迁移 `064-unit-single-level`）。工具面因此又小了一截：
+// `parent` 参数、两层的校验、「删目标时子项上提」全部删掉。
 //
 // 2026-11-25 用户裁：账本只记「要做什么」，**不记执行规划**。所以这里只剩两类操作 ——
 // 往树上加/改/删条目。曾经有 `unit_link` / `unit_unlink`（依赖边）、`batch_*`（交付批次）、
@@ -80,7 +84,6 @@ function briefBoard(host: UnitHost) {
             done: board.done.length,
         },
         tree: unitTreeLines(board),
-        ...(board.danglingParents.length === 0 ? {} : { danglingParents: board.danglingParents }),
     };
 }
 
@@ -147,9 +150,9 @@ export function unitTools(host: UnitHost): ToolSet {
     return {
         unit_list: tool({
             description:
-                '看这张需求账本树的当前状态：`tree` 是缩进树（`x`=做完 / `>`=现在能挑 / `~`=在做），' +
-                '`ready` 是现在可以挑的需求。**每轮的 system 上下文里已经有全树**（units 节），' +
-                '所以只在「要拿准某个 id / 想知道某条 body」时才调它，不必先查再动手。',
+                '看这张需求账本的当前状态：`tree` 是一行一条的清单（`x`=做完 / `>`=现在能挑 / `~`=在做），' +
+                '`ready` 是现在可以挑的条目。**每轮的 system 上下文里已经有全量**（units 节），' +
+                '所以只在「要拿准某个 id / 想知道某条 plan」时才调它，不必先查再动手。',
             inputSchema: z.object({}),
             execute: async () => briefBoard(host),
         }),
@@ -159,13 +162,11 @@ export function unitTools(host: UnitHost): ToolSet {
                 ...(toolReminder(host.remind ?? { prompt: false, envelope: false, tool: false }) === ''
                     ? []
                     : [toolReminder(host.remind as RemindMode)]),
-                '往账本树上加条目：**一次调用 = 一批**（整棵树一次给全最好）。',
+                '往账本里加条目：**一次调用 = 一批**（这件事要做的几条一次给全最好）。',
                 '**接到需求、或需求变了的时候，这是第一步** —— 先把「要做成哪些东西」写下来，再动手。',
                 '',
-                '**账本只有两层：目标（顶层）→ 需求（挂在目标下）**，不再往下嵌。',
-                '· `parent` 不填 = **目标**：一段独立、可以单独开始/完成/放弃的成果，可以没有子项。',
-                '· `parent` 给一个**顶层条目** = **需求**：那个目标必须满足的一条可验收条件。',
-                '· `parent` 指向非顶层条目会被拒 —— 需求下不再挂需求。',
+                '**账本只有一级**（2026-12-09 用户裁）：一条 unit 就是一条工作，**没有父子、不能嵌套**。',
+                '几件事分属不同目标时，直接写成平级的几条 —— 不要把目标当成一条 unit 再往里挂。',
                 '',
                 '**一条 unit = 一件能被验收的产出**：',
                 '· 判据：做完之后能拿什么东西给人看（新行为 / 新接口 / 改好的数据 / 一份能引用的结论）。',
@@ -178,10 +179,9 @@ export function unitTools(host: UnitHost): ToolSet {
                 '· `plan`  = 怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 可长、可推翻、可重写，**不污染 title**。',
                 '· `checks`= 怎么算完：逐条验收，每条两个勾（bot 勾完成 / 人勾验收）。空 = 人一眼看得见的窟窿。',
                 '',
-                '粒度参考：一个目标下 2~7 条需求；再多就看看它们是不是其实是几个独立目标。',
-                '`key` 必填：**它就是这条 unit 的 id**，也是以后 parent 引用它的名字 —— ' +
-                    '起短名（`state`、`cancel-tool`，小写英文 / 数字 / - _，≤24）。同批任意项的 key 都能引用（在它后面也行）。',
-                'body 写验收口径。',
+                '粒度参考：一次 2~7 条；再多就看看它们是不是其实是几件独立的事。',
+                '`key` 必填：**它就是这条 unit 的 id**（起短名，如 `state` / `cancel-tool`，小写英文 / 数字 / - _，≤24）。',
+                '`accept` 写验收口径（一句话能判断完 / 未完）。',
                 '',
                 '**不要**在这里排先后、写批次：账本只回答「要做成哪些东西」，先做哪个由你每轮自己挑。',
             ].join('\n'),
@@ -235,12 +235,10 @@ export function unitTools(host: UnitHost): ToolSet {
                                 .string()
                                 .optional()
                                 .describe('@deprecated 改用 checks（逐条验收）；给了会变成 checks 的第一条'),
-                            parent: z
+                            owner: z
                                 .string()
                                 .optional()
-                                .describe(
-                                    '可选：所属**目标**的 key（同批任意项或树上已有的顶层 unit id）；不填 = 顶层目标',
-                                ),
+                                .describe('谁认领（缺省 = 待认领）。一般不用填 —— 人认领 / 派活时才给'),
                         }),
                     )
                     .min(1),
@@ -254,38 +252,8 @@ export function unitTools(host: UnitHost): ToolSet {
                     }
                     if (batchKeys.has(item.key)) throw new Error(`同批 key 重复：${item.key}`);
                     batchKeys.add(item.key);
-                    // 2026-12-01 起 key 只是**本批别名**，真 id 由系统分配（`u3`）——
-                    // 所以「key 撞已有 id」这件事不存在了（跨批复用同一个 key 无害）。
-                    if (item.parent === item.key) throw new Error(`unit 不能挂到自己下面：${item.key}`);
                 }
-                // 两层的硬约束（2026-11-27 裁）：父只能是**顶层**。父可能在同一批里（先建后连），
-                // 所以先把「本批每个 key 的父」整张表算出来再统一判深度 —— 不然 A 挂 B、B 挂 A
-                // 这种同批循环也能过。
-                const parentInBatch = new Map<string, string | null>();
-                for (const item of items) parentInBatch.set(item.key, item.parent ?? null);
-                for (const item of items) {
-                    const parent = item.parent;
-                    if (parent === undefined) continue;
-                    const inBatch = batchKeys.has(parent);
-                    const parentRecord = inBatch ? undefined : host.store.unitOf(host.taskId, parent);
-                    if (!inBatch && parentRecord === undefined) {
-                        throw new Error(
-                            `parent 指向的 unit 不存在：${parent}（找不准 key 就先 unit_list 看现在的树，不要编）`,
-                        );
-                    }
-                    const grandParent = inBatch
-                        ? (parentInBatch.get(parent) ?? null)
-                        : (host.store.unitOf(host.taskId, parent)?.parent ?? null);
-                    if (grandParent !== null) {
-                        throw new Error(
-                            `账本只有两层（目标 → 需求）：${parent} 自己就挂在别的条目下，不能再当目标。` +
-                                `如果 ${item.key} 确实是独立成果，就别给 parent（当顶层目标）；` +
-                                `如果它只是 ${parent} 的一条条件，就把 parent 改成 ${parent} 所在的那个目标。`,
-                        );
-                    }
-                }
-                // 2026-12-01 起 `key` 只是**本批内的别名**：真 id 由系统分配（`u3` ⇔ `#3`）。
-                // 所以分两趟：先建节点拿真 id，再按 key→真 id 挂 parent（同批任意项都能当父）。
+                // `key` 只是**本批内的别名**：真 id 由系统分配（`u3` ⇔ `#3`）。一级账本，没有第二趟。
                 const idOfKey = new Map<string, string>();
                 for (const item of items) {
                     const saved = host.store.saveUnit({
@@ -303,81 +271,34 @@ export function unitTools(host: UnitHost): ToolSet {
                         // 来源自动盖章：只认宿主给的「本轮触发消息」，模型填不了也没必要填
                         ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                         status: 'open',
-                        parent: null,
+                        ...(item.owner === undefined ? {} : { owner: item.owner }),
                     });
                     idOfKey.set(item.key, saved.id);
                 }
-                for (const item of items) {
-                    const parentKey = item.parent ?? null;
-                    if (parentKey === null) continue;
-                    const id = idOfKey.get(item.key);
-                    if (id === undefined) continue;
-                    const saved = host.store.unitOf(host.taskId, id);
-                    if (saved === undefined) continue;
-                    host.store.saveUnit({
-                        taskId: host.taskId,
-                        id,
-                        allowNewId: true,
-                        title: saved.title,
-                        requirement: saved.requirement,
-                        plan: saved.plan,
-                        checks: saved.checks,
-                        status: saved.status,
-                        parent: idOfKey.get(parentKey) ?? parentKey,
-                    });
-                }
-                const added: Array<{ id: string; number: number; key: string; title: string; parent: string | null }> =
-                    [];
+                const added: Array<{ id: string; number: number; key: string; title: string }> = [];
                 for (const item of items) {
                     const id = idOfKey.get(item.key) ?? '';
                     const saved = host.store.unitOf(host.taskId, id);
                     const number = saved?.number ?? 0;
-                    const parentId: string | null =
-                        item.parent === undefined || item.parent === null
-                            ? null
-                            : (idOfKey.get(item.parent) ?? item.parent);
                     // quiet：批量建 N 条时逐条发消息会刷屏，收尾用 notifyChange 合并成一条
-                    emit(host, EVENT.added, { id, number, title: item.title, parent: parentId }, { quiet: true });
-                    added.push({ id, number, key: item.key, title: item.title, parent: parentId });
+                    emit(host, EVENT.added, { id, number, title: item.title }, { quiet: true });
+                    added.push({ id, number, key: item.key, title: item.title });
                 }
                 notifyChange(host, 'add', added);
                 const board = boardOf(host);
-                // 全是平铺的顶层 = 没有拆过结构。可能真是几个独立目标，也可能只是没分 —— 提醒一句，不改它的树
-                const flat = board.rows.length > 3 && board.groups.length === 0;
-                // 软上限：一个目标下超过 7 条需求，就该看看它们是不是其实是几个独立目标
-                // （不做成硬拦：硬拦会逼模型把不相干的需求硬塞进已有的几条里）
-                const crowded = board.rows
-                    .filter((row) => row.children.length > 7)
-                    .map((row) => ({ id: row.id, title: row.title, count: row.children.length }));
                 return {
                     ok: true,
                     added,
                     ready: board.ready,
-                    ...(board.danglingParents.length === 0 ? {} : { danglingParents: board.danglingParents }),
-                    ...(flat
-                        ? {
-                              warning:
-                                  `现在这 ${String(board.rows.length)} 条都是平铺的顶层（没有目标把需求归到一起）—— ` +
-                                  '如果它们其实分属几个目标，用 unit_update 的 parent 挂上去（或下次 unit_add 时给 parent）。',
-                          }
-                        : {}),
-                    ...(crowded.length === 0
-                        ? {}
-                        : {
-                              hint:
-                                  `${crowded.map((row) => `${row.id}（${String(row.count)} 条）`).join('、')} 下面挂得太满 —— ` +
-                                  '一个目标下超过 7 条需求，通常说明这其实是几个独立目标：把其中成块的提到顶层，而不是继续往里塞。',
-                          }),
                 };
             },
         }),
 
         unit_update: tool({
             description:
-                '改一条 unit：title / plan / checks / parent，或推状态（doing=开始做、done=做完、open=退回去重做）。' +
-                '**字段分工**：title = 要成什么（一句话）；plan = 怎么做（步骤）；checks = 怎么算完（逐条）。' +
-                '**只有叶子能推状态**：目标（有子）的状态由子派生，改它会被拒。' +
-                '**换挂点只能挂到顶层**（账本只有两层）；有子的条目不能再往上挂。' +
+                '改一条 unit：title / requirement / plan / checks / owner，或推状态（doing=开始做、done=做完、open=退回去重做）。' +
+                '**字段分工**：title = 要成什么（一句话）；requirement = 人的需求全文；plan = 怎么做；checks = 怎么算完（逐条）。' +
+                '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
             inputSchema: z.object({
                 id: z.string(),
@@ -401,44 +322,13 @@ export function unitTools(host: UnitHost): ToolSet {
                     )
                     .optional()
                     .describe('怎么算完：整列替换（逐条，两个勾分开）'),
+                owner: z.string().optional().describe('谁认领；空串 = 待认领'),
                 body: z.string().optional().describe('@deprecated 改用 plan'),
                 accept: z.string().optional().describe('@deprecated 改用 checks（给了会变成第一条）'),
-                parent: z
-                    .string()
-                    .nullable()
-                    .optional()
-                    .describe('换挂点：给**目标**（顶层条目）的 key；传 null = 提到顶层'),
-                status: z.enum(UNIT_STATUSES).optional().describe('open / doing / done（只有叶子能改）'),
+                status: z.enum(UNIT_STATUSES).optional().describe('open / doing / done'),
             }),
-            execute: async ({ id, title, requirement, plan, checks, body, accept, parent, status }) => {
+            execute: async ({ id, title, requirement, plan, checks, owner, body, accept, status }) => {
                 const current = need(host, id);
-                const board = boardOf(host);
-                const row = board.rows.find((item) => item.id === id);
-                if (status !== undefined) {
-                    if (row?.group === true) {
-                        throw new Error(
-                            `${id} 是目标（有 ${String(row.children.length)} 个需求）：它的状态由需求派生，不能直接改。` +
-                                '要推进就改它下面的需求。',
-                        );
-                    }
-                }
-                if (parent !== undefined && parent !== null) {
-                    if (parent === id) throw new Error(`unit 不能挂到自己下面：${id}`);
-                    if ((row?.children.length ?? 0) > 0) {
-                        throw new Error(
-                            `${id} 下面已经挂着需求，不能再挂到别人下面（账本只有两层）。` +
-                                '要合并目标就把需求用 unit_update 的 parent 搬过去。',
-                        );
-                    }
-                    const target = host.store.unitOf(host.taskId, parent);
-                    if (target === undefined) throw new Error(`parent 指向的 unit 不存在：${parent}`);
-                    if ((target.parent ?? null) !== null) {
-                        throw new Error(
-                            `账本只有两层：${parent} 自己就挂在 ${String(target.parent)} 下，不能当目标。` +
-                                '要挂在同一个目标下，就把 parent 改成那个顶层条目。',
-                        );
-                    }
-                }
                 const next = host.store.saveUnit({
                     taskId: host.taskId,
                     id,
@@ -458,13 +348,16 @@ export function unitTools(host: UnitHost): ToolSet {
                                   note: check.note ?? '',
                               })),
                     status: status ?? current.status,
-                    ...(parent === undefined ? {} : { parent }),
+                    ...(owner === undefined ? {} : { owner }),
                 });
                 const fields = {
                     ...(title === undefined ? {} : { title }),
+                    ...(requirement === undefined ? {} : { requirement }),
+                    ...(plan === undefined ? {} : { plan }),
+                    ...(checks === undefined ? {} : { checks }),
+                    ...(owner === undefined ? {} : { owner }),
                     ...(body === undefined ? {} : { body }),
                     ...(accept === undefined ? {} : { accept }),
-                    ...(parent === undefined ? {} : { parent }),
                     ...(status === undefined ? {} : { status }),
                 };
                 emit(host, EVENT.updated, { id, fields });
@@ -482,8 +375,7 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_drop: tool({
             description:
-                '取消一条 unit：**从树上真删掉**。' +
-                '删目标时，它下面的需求会**提升到它原来的位置**（不连带删除 —— 它们是真活着的工作）。' +
+                '取消一条 unit：**从账本里真删掉**（只有一级，不会牵连别的条目）。' +
                 '必须给 reason —— 事件里会留下 title + reason，所以「这条为什么没了」以后还查得到。',
             inputSchema: z.object({
                 id: z.string(),
@@ -491,29 +383,11 @@ export function unitTools(host: UnitHost): ToolSet {
             }),
             execute: async ({ id, reason }) => {
                 const current = need(host, id);
-                const children = host.store
-                    .listUnits(host.taskId)
-                    .filter((unit) => unit.parent === id)
-                    .map((unit) => unit.id);
-                for (const child of children) {
-                    const record = host.store.unitOf(host.taskId, child)!;
-                    host.store.saveUnit({
-                        taskId: host.taskId,
-                        id: child,
-                        title: record.title,
-                        requirement: record.requirement,
-                        plan: record.plan,
-                        checks: record.checks,
-                        status: record.status,
-                        parent: current.parent,
-                    });
-                }
                 host.store.removeUnit(host.taskId, id);
-                emit(host, EVENT.dropped, { id, title: current.title, reason, promoted: children });
+                emit(host, EVENT.dropped, { id, title: current.title, reason });
                 return {
                     ok: true,
                     dropped: id,
-                    ...(children.length === 0 ? {} : { promoted: children }),
                     ready: boardOf(host).ready,
                 };
             },
@@ -521,7 +395,7 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（title / plan / checks / source / 状态）。' +
+                '看一条 unit 的全文（title / requirement / plan / checks / source 状态 / owner）。' +
                 '`title` = 要成什么（一句话）；`plan` = 怎么做（步骤）；`checks` = 怎么算完（逐条，两个勾分开；' +
                 '空数组 = 还没写，该补）；`source` = 这条需求来自哪句人话。',
             inputSchema: z.object({ id: z.string() }),
@@ -535,6 +409,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     requirement: unit.requirement,
                     plan: unit.plan,
                     checks: unit.checks,
+                    owner: unit.owner,
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,
                     status: row?.status ?? unit.status,
@@ -544,7 +419,7 @@ export function unitTools(host: UnitHost): ToolSet {
 
         // 历史不在界面上看，但要能查：unit_drop 之后「它曾经是什么、为什么被取消」
         unit_history: tool({
-            description: '查这棵账本树的历史事件（新增 / 改动 / 删除 + 原因），新→旧。',
+            description: '查这本账本的历史事件（新增 / 改动 / 删除 + 原因），新→旧。',
             inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional() }),
             execute: async ({ limit }) => {
                 const events = host.store.eventsOf(host.taskId, EVENT_PREFIX, limit ?? 30);

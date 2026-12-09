@@ -1,11 +1,10 @@
-// unitBoardList.test.tsx —— 「目标」左栏的层级 + 当前/历史分开（2026-11-27 用户裁，当天改过一版）。
+// unitBoardList.test.tsx —— 「工作」左栏的卡片清单 + 当前/历史分开（2026-12-09 取消层级）。
 //
-// 四条要钉住（都是真渲一遍才看得见的）：
-//   1. **两级、默认展开**：目标一行，它下面的需求直接列出来（先「只列根」那版被用户否掉：
-//      「需求应该显示在左侧目标下面，形成层级、可折叠结构，不然点起来很麻烦」）
-//   2. **当前 / 历史分开**：done 的目标默认不列，收在一行「历史 N」后面，展开才出来
+// 要钉住的（都是真渲一遍才看得见的）：
+//   1. **卡片平铺**：没有缩进层级、没有折叠箭头（目标层已取消，子项文字并进父条）
+//   2. **当前 / 历史分开**：done 默认不列，收在一行「历史 N」后面，展开才出来
 //   3. **左栏不带来源引用**：↩ 某人：原话 只在详情里出现（左栏要能一眼扫完标题 + 状态）
-//   4. **详情里点需求换 tab**：回调带 id + title
+//   4. **展开区只放卡面上没有的字段**：不重复标题 / 状态 / 验收进度
 //
 // 判据只认渲染出来的 html：这些是布局决定，不是纯函数 —— 单测纯函数测不到「它到底画没画」。
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -45,17 +44,14 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         checks: [{ id: 'c1', text: '有验收', botDone: false, humanDone: false, note: '' }],
         source: '',
         status: 'open',
-        parent: null,
-        children: [],
-        group: false,
-        depth: 0,
+        owner: '',
         seq: 1,
         ...extra,
     };
 }
 
 function boardOf(rows: UnitItem[]): Board {
-    return { rows, roots: rows.map((row) => row.id), ready: [], doing: [], done: [], groups: [], danglingParents: [] };
+    return { rows, ready: [], doing: [], done: [] };
 }
 
 const room = { id: 'task-1', type: 'task', name: '任务', data: {} } as never;
@@ -77,14 +73,11 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).toContain('长需求');
     });
 
-    it('父子都平铺成卡片：没有缩进层级，也没有折叠箭头', () => {
-        board.value = boardOf([
-            unit('parent-goal', { children: ['child-goal'], group: true }),
-            unit('child-goal', { parent: 'parent-goal', depth: 1 }),
-        ]);
+    it('一条一张卡、没有缩进层级，也没有折叠箭头', () => {
+        board.value = boardOf([unit('one'), unit('two')]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toContain('需求 parent-goal');
-        expect(html).toContain('需求 child-goal');
+        expect(html).toContain('需求 one');
+        expect(html).toContain('需求 two');
         // 平铺之后没有「展开 / 收起」这回事：卡片列表里不该出现折叠按钮
         expect(html).not.toContain('收起子项');
         expect(html).not.toContain('展开子项');
@@ -125,12 +118,13 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
 
     it('子项一律不画（2026-12-09：账本只要一级，子项这一层去掉了）', () => {
         detail.value = {
-            need: unit('parent-goal'),
+            need: unit('solo'),
+            // 老前端 / 老响应里可能还带着 children：界面必须当它不存在
             children: [{ id: 'child-goal', title: '小目标 A', status: 'doing', accept: '' }],
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="parent-goal" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         expect(html).not.toContain('子项');
         expect(html).not.toContain('小目标 A');
     });
@@ -159,6 +153,28 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).not.toContain('定案落成文档');
     });
 
+    it('验收仍是**多条**，每条单独一行，两个勾各自可读（bot 勾的 ≠ 人验收的）', () => {
+        detail.value = {
+            need: unit('multi', {
+                checks: [
+                    { id: 'c1', text: '点导出真落文件', botDone: true, humanDone: true, note: '' },
+                    { id: 'c2', text: '首末轮都在', botDone: true, humanDone: false, note: '' },
+                ],
+            }),
+            children: [],
+            decisions: [],
+            notes: [],
+        };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="multi" />);
+        // 两条都在、各自一行：验收口径没被压成一句
+        expect(html).toContain('点导出真落文件');
+        expect(html).toContain('首末轮都在');
+        expect(html.match(/<li/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+        // 两个勾分开显示（不是合成一个「已验收 / 未验收」）
+        expect(html).toContain('bot');
+        expect(html).toContain('人');
+    });
+
     it('没有子条目 / 产物时不画空行', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
@@ -168,10 +184,10 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
 });
 
 describe('行首带号（2026-12-01）', () => {
-    it('目标/需求行显示 `#N`（与任务 `#52` 同一套写法）', () => {
+    it('卡片行显示 `#N`（与任务 `#52` 同一套写法）', () => {
         board.value = boardOf([
-            unit('goal-1', { number: 1, title: '导出能用' , children: ['need-1'], group: true }),
-            unit('need-1', { number: 2, title: '点一下真落文件', parent: 'goal-1', depth: 1 }),
+            unit('goal-1', { number: 1, title: '导出能用' }),
+            unit('need-1', { number: 2, title: '点一下真落文件' }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         // 2026-12-09 起号单独在状态栏里（正文是两行需求），不再拼成「#1 标题」一行

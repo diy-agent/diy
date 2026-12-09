@@ -189,7 +189,7 @@ export function UnitNeedDetail({
                         {head && (
                             <div className="flex flex-col gap-1">
                                 <div className="text-xs text-muted-foreground">
-                                    {need.parent === null ? '目标' : '需求'} · {unitStatusMeta(need.status).label}
+                                    {unitStatusMeta(need.status).label}
                                 </div>
                                 <div className="text-[13px] leading-snug font-medium text-foreground">
                                     {need.number > 0 ? `#${need.number} ` : ''}

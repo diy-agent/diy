@@ -1,27 +1,24 @@
 /**
- * units.ts —— 任务内「需求账本树」的**派生量**（纯函数，无 IO）。
+ * units.ts —— 任务内「需求账本」的**派生量**（纯函数，无 IO）。
  *
- * # 它是什么（2026-11-25 用户裁，收窄过一次）
+ * # 它是什么（2026-11-25 收窄一次，2026-12-09 又收一次）
  *
  * unit 只做一件事：**和人对齐「这件事要做成哪些东西」的账本**。
  *
- *   · 只有**树**：`parent` = 「这块功能由哪些子块组成」。人在分解需求时说的话天然是递归切分，
- *     树就是这句话的形状。
- *   · 只有**状态**：open / doing / done（容器由子派生）。
+ *   · **只有一级**（2026-12-09 用户裁「子项需求和验收这一层级去掉，只有一级了」）：
+ *     一条工作就是一个条目。父子那套（`parent` / 容器 / 由子派生状态）全部退役 ——
+ *     子项文字并进父条（迁移 `064-unit-single-level`），之后不可能再产生层级。
+ *   · 只有**状态**：open / doing / done。
  *   · **没有执行规划**：谁先谁后、一次做几个、怎么并行 —— 那是 bot 自己每轮决定的，
- *     不进这个账本。曾经的 `deps` 边 / 分层 / 「同父兄弟串行」/ 交付批次全部删掉：
- *     它们让这一页从「要做什么」变成「怎么排期」，图上画出来人眼先花，模型也不看（它读文本）。
+ *     不进这个账本。
  *
- * # 三条派生
+ * # 三条派生（一级之后简单到没有分支）
  *
- *   · `ready`  = **叶子**且 open。没有前置判定 —— 账本里「还没做的」就是可以挑的。
- *   · `doing`  = 叶子且 doing。
- *   · 容器（有子）不进 ready / doing：它是分组，不是可执行条目；状态由子派生（全 done → done）。
+ *   · `ready`  = open（没有前置判定：账本里「还没做的」就是可以挑的）
+ *   · `doing`  = doing
+ *   · `done`   = done
  *
- * # 为什么 ready 不再排除「被兄弟挡着」
- *
- * 串行是**执行策略**，不是需求事实。把策略写进账本会带来一串副作用（挡路者、异常例外、
- * 沿祖先链传递），而收益只是「模型不会同时挑两条」—— 那件事模型自己会看树判断。
+ * 以前这三条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
  */
 import { toYaml } from '@diy-agent/context';
 
@@ -68,38 +65,23 @@ export interface UnitBoardRow {
      * 由服务端拼好后经 `withSourceQuotes` 附上。
      */
     sourceQuote?: SourceQuote;
-    /**
-     * **有效**状态：叶子 = 落库值；容器 = 由子派生（全 done → done，否则 open）。
-     * 容器落库的 status 不参与判断 —— 只有叶子能被勾 done。
-     */
+    /** 状态：落库值就是有效值（一级之后没有「由子派生」这回事） */
     status: UnitStatus;
-    /** 父（功能域）；`null` = 根。父不存在（悬空 / 脏数据）时这里也报 `null`，见 `danglingParents` */
-    parent: string | null;
-    /** 子节点（按 `seq` 排 = 书写顺序） */
-    children: string[];
-    /** 有没有子 = 是不是「目标」（有两层的上层） */
-    group: boolean;
-    /** 树深（根 = 0）：视图按它缩进，`rows` 本身已是树的先序 */
-    depth: number;
-    /** 书写顺序（同一父下按它排；也是「树里第几条」的稳定依据） */
+    /** 谁认领；空串 = 待认领（2026-12-09 加的第五个字段） */
+    owner: string;
+    /** 书写顺序（整个任务一把号：一级之后没有「同父兄弟」这层） */
     seq: number;
 }
 
 export interface UnitBoard {
-    /** 全部节点，**树的先序**（根按 seq，子按 seq）—— 视图直接照这个顺序缩进绘制 */
+    /** 全部条目，按 `seq`（书写顺序）—— 视图照这个顺序平铺即可 */
     rows: UnitBoardRow[];
-    /** 根节点 id（树的先序） */
-    roots: string[];
-    /** 现在能做的：**叶子**且 open（账本语义：还没做的就是能挑的） */
+    /** 现在能做的：open */
     ready: string[];
-    /** 正在做的叶子 */
+    /** 正在做的 */
     doing: string[];
-    /** 派生状态为 done 的**全部**节点（含子已全 done 的容器） */
+    /** 已经做完的 */
     done: string[];
-    /** 容器（有子）的 id，树先序 */
-    groups: string[];
-    /** 父指向一个不存在的 id（脏数据 / 先建子后建父的中间态）：这些节点当根处理并报出来 */
-    danglingParents: string[];
 }
 
 /** 只取算 board 要用的字段（测试里可以直接造这几项，不用凑齐 UnitRecord） */
@@ -107,16 +89,7 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq' | 'nu
     Partial<
         Pick<
             UnitRecord,
-            | 'body'
-            | 'accept'
-            | 'plan'
-            | 'requirement'
-            | 'checks'
-            | 'source'
-            | 'parent'
-            | 'taskId'
-            | 'createdAt'
-            | 'updatedAt'
+            'body' | 'accept' | 'plan' | 'requirement' | 'checks' | 'source' | 'owner' | 'taskId' | 'createdAt' | 'updatedAt'
         >
     >;
 
@@ -126,127 +99,37 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq' | 'nu
  * 脏数据一律**降级而不是崩**：父不存在 / 父链成环 → 当根，并在 `danglingParents` 里点名。
  */
 export function unitBoard(allUnits: readonly UnitFacts[]): UnitBoard {
-    const units = allUnits;
-    const byId = new Map<string, UnitFacts>();
-    for (const unit of units) byId.set(unit.id, unit);
-    const seqOf = (id: string): number => byId.get(id)?.seq ?? 0;
+    // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
+    const sorted = [...allUnits].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
-    // ── 树：parent → children（子按 seq，兄弟先后即书写顺序）───────────────
-    const danglingParents: string[] = [];
-    const parentOf = new Map<string, string | null>();
-    for (const unit of units) {
-        const parent = unit.parent ?? null;
-        // 父不存在（悬空）= 当根；自己也不是自己的父
-        parentOf.set(unit.id, parent !== null && parent !== unit.id && byId.has(parent) ? parent : null);
-        if (parent !== null && (parent === unit.id || !byId.has(parent))) danglingParents.push(unit.id);
-    }
-    // 父链成环（脏数据）：环上的节点当根，免得下面的遍历转不出来
-    for (const unit of units) {
-        const seen = new Set<string>([unit.id]);
-        let cursor = parentOf.get(unit.id) ?? null;
-        while (cursor !== null) {
-            if (seen.has(cursor)) {
-                parentOf.set(unit.id, null);
-                if (!danglingParents.includes(unit.id)) danglingParents.push(unit.id);
-                break;
-            }
-            seen.add(cursor);
-            cursor = parentOf.get(cursor) ?? null;
-        }
-    }
-    const childrenOf = new Map<string, string[]>();
-    for (const unit of units) childrenOf.set(unit.id, []);
-    for (const unit of units) {
-        const parent = parentOf.get(unit.id) ?? null;
-        if (parent !== null) childrenOf.get(parent)!.push(unit.id);
-    }
-    for (const children of childrenOf.values()) {
-        children.sort((a, b) => seqOf(a) - seqOf(b) || a.localeCompare(b));
-    }
-
-    // 树的先序（根按 seq）：`rows` 的排序就是它 —— 视图照这个顺序缩进即可
-    const roots = units
-        .filter((unit) => (parentOf.get(unit.id) ?? null) === null)
-        .map((unit) => unit.id)
-        .sort((a, b) => seqOf(a) - seqOf(b) || a.localeCompare(b));
-    const order: string[] = [];
-    const depthOf = new Map<string, number>();
-    const walk = (id: string, depth: number): void => {
-        if (depthOf.has(id)) return; // 防御：环已经被拆掉了，这里只是别让脏数据无限递归
-        depthOf.set(id, depth);
-        order.push(id);
-        for (const child of childrenOf.get(id) ?? []) walk(child, depth + 1);
-    };
-    for (const root of roots) walk(root, 0);
-
-    // ── 有效状态：自底向上（先序的逆序 = 子一定先算完）────────────────────
-    const statusOf = new Map<string, UnitStatus>();
-    for (const id of [...order].reverse()) {
-        const children = childrenOf.get(id) ?? [];
-        if (children.length === 0) {
-            statusOf.set(id, byId.get(id)!.status);
-            continue;
-        }
-        const childStatuses = children.map((child) => statusOf.get(child)!);
-        statusOf.set(id, childStatuses.every((status) => status === 'done') ? 'done' : 'open');
-    }
-
-    // ── ready / doing / done：只有叶子能执行 ──────────────────────────────
-    const ready: string[] = [];
-    const doing: string[] = [];
-    const done: string[] = [];
-    for (const id of order) {
-        const status = statusOf.get(id)!;
-        const children = childrenOf.get(id) ?? [];
-        if (status === 'done') {
-            done.push(id);
-            continue;
-        }
-        if (children.length > 0) continue; // 容器不进 ready / doing
-        if (status === 'doing') {
-            doing.push(id);
-            continue;
-        }
-        ready.push(id);
-    }
-
-    const rows: UnitBoardRow[] = order.map((id) => {
-        const unit = byId.get(id)!;
-        return {
-            id,
-            number: unit.number,
-            title: unit.title,
-            // 需求全文：老数据 / 测试只给 title 时回落到它（一句话也是需求）
-            requirement: unit.requirement ?? unit.title,
-            // plan 为真源；老数据 / 测试只给 body 时回落到它（不丢话）
-            body: unit.plan ?? unit.body ?? '',
-            accept: unit.accept ?? '',
-            plan: unit.plan ?? unit.body ?? '',
-            // checks 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
-            // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
-            checks:
-                unit.checks ??
-                (typeof unit.accept === 'string' && unit.accept.trim() !== ''
-                    ? [{ id: 'c1', text: unit.accept, botDone: false, humanDone: false, note: '' }]
-                    : []),
-            source: unit.source ?? '',
-            status: statusOf.get(id)!,
-            parent: parentOf.get(id) ?? null,
-            children: childrenOf.get(id) ?? [],
-            group: (childrenOf.get(id) ?? []).length > 0,
-            depth: depthOf.get(id) ?? 0,
-            seq: unit.seq,
-        };
-    });
+    const rows: UnitBoardRow[] = sorted.map((unit) => ({
+        id: unit.id,
+        number: unit.number,
+        title: unit.title,
+        // 需求全文：老数据 / 测试只给 title 时回落到它（一句话也是需求）
+        requirement: unit.requirement ?? unit.title,
+        // plan 为真源；老数据 / 测试只给 body 时回落到它（不丢话）
+        body: unit.plan ?? unit.body ?? '',
+        accept: unit.accept ?? '',
+        plan: unit.plan ?? unit.body ?? '',
+        // checks 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
+        // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
+        checks:
+            unit.checks ??
+            (typeof unit.accept === 'string' && unit.accept.trim() !== ''
+                ? [{ id: 'c1', text: unit.accept, botDone: false, humanDone: false, note: '' }]
+                : []),
+        source: unit.source ?? '',
+        status: unit.status,
+        owner: unit.owner ?? '',
+        seq: unit.seq,
+    }));
 
     return {
         rows,
-        roots,
-        ready,
-        doing,
-        done,
-        groups: rows.filter((row) => row.group).map((row) => row.id),
-        danglingParents,
+        ready: rows.filter((row) => row.status === 'open').map((row) => row.id),
+        doing: rows.filter((row) => row.status === 'doing').map((row) => row.id),
+        done: rows.filter((row) => row.status === 'done').map((row) => row.id),
     };
 }
 
@@ -311,24 +194,22 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
 }
 
 /**
- * 把 board 渲染成**缩进树文本**（一行一个节点）—— 给人看、也直接进 system 上下文。
+ * 把 board 渲染成**平面清单文本**（一行一条）—— 给人看、也直接进 system 上下文。
  *
- * 为什么不是 JSON：树的形状用缩进就表达完了，JSON 要为每层付 `{"children":[...]}` 的税，
- * 20 个节点能差出三四倍 token，而模型读缩进列表和读嵌套 JSON 一样准。
+ * 一级账本之后没有缩进这回事（2026-12-09）：所有条目同一层，行首的号就是身份。
  *
- * 每行：`<缩进>- [状态] title （id）`，后面按需接 `body:`（`withBody`）。
+ * 每行：`- [状态] #号 title (id)`，后面按需接 `plan:` / `缺验收` / `验收 x/y`。
  */
 export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }): string[] {
     const ready = new Set(board.ready);
     const doing = new Set(board.doing);
     return board.rows.map((row) => {
-        const indent = '  '.repeat(row.depth);
         const mark = row.status === 'done' ? 'x' : ready.has(row.id) ? '>' : doing.has(row.id) ? '~' : ' ';
         const tail: string[] = [];
         if (options?.withBody === true && row.plan !== '') tail.push(`plan: ${row.plan}`);
         // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
         // 看到自己欠着什么 —— 用户 2026-11-26：「需求是可以验收的，步骤很难验收」。
-        if (!row.group && row.checks.length === 0) tail.push('缺验收');
+        if (row.checks.length === 0) tail.push('缺验收');
         // 验收进度：**只在有人推进过时**才写（0/5 是缺省态，每行都写就是噪音 ——
         // 而「人验收了几条」是模型该知道的事实：bot 自己勾完不等于这条完）
         if (row.checks.length > 0) {
@@ -338,7 +219,7 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
         }
         // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
         const num = row.number > 0 ? `#${row.number} ` : '';
-        return `${indent}- [${mark}] ${num}${row.title} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
+        return `- [${mark}] ${num}${row.title} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
     });
 }
 

@@ -153,17 +153,11 @@ export interface UnitItem {
      * 只把 ↩ 跳转留着。原话是服务端截断过的（`…` 结尾还有下文）。
      */
     sourceQuote?: SourceQuoteView;
-    /** **有效**状态：叶子 = 落库值；目标（有子）= 由子派生（全 done → done） */
+    /** 状态：落库值就是有效值（2026-12-09 一级账本之后没有「由子派生」这回事） */
     status: 'open' | 'doing' | 'done';
-    /** 树上的父（目标）；null = 根 */
-    parent: string | null;
-    /** 子节点（按书写顺序排） */
-    children: string[];
-    /** 有子 = 目标（两层里的上层，本身不执行） */
-    group: boolean;
-    /** 树深（根 = 0）：视图按它缩进 */
-    depth: number;
-    /** 书写顺序（同一父下的稳定次序） */
+    /** 谁认领；空串 = 待认领 */
+    owner: string;
+    /** 书写顺序（账本只有一级，整个任务一把序） */
     seq: number;
 }
 
@@ -220,8 +214,8 @@ export interface UnitArtifact {
 export interface UnitDetailView {
     need: UnitItem;
     /**
-     * 小目标（子需求）：左栏拍平后只在点开这条时出现（2026-11-27「外面是目标，里面是小目标」）。
-     * 步骤在 `need.steps` 里；这里只放仍是 need 的子条目。
+     * @deprecated 一级账本（2026-12-09）之后没有子项了：服务端固定给空数组，
+     * 保留这个键只为不让老前端崩。新代码别读它。
      */
     children: Array<{ id: string; title: string; status: 'open' | 'doing' | 'done'; accept: string }>;
     /** 决策（journal 里 kind=decision 且挂在这条需求上的）：谁定的、为什么 */
@@ -249,21 +243,19 @@ export interface JournalLineView {
     unit?: string;
 }
 
-/** 需求账本树的视图快照：树 + ready/doing（现在能挑的） */
+/**
+ * 需求账本的视图快照：平铺清单 + ready/doing（现在能挑的）。
+ *
+ * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
+ * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
+ */
 export interface UnitBoardView {
-    /** **树的先序**（根按创建序，子同）：视图照这个顺序缩进就是树 */
+    /** 全部条目，按书写顺序（seq） */
     rows: UnitItem[];
-    /** 根节点 id（树的先序） */
-    roots: string[];
-    /** 现在能挑的：只有叶子（母项不进这里） */
+    /** 现在能挑的：open */
     ready: string[];
     doing: string[];
-    /** 派生状态为 done 的全部节点（含子都做完的母项） */
     done: string[];
-    /** 母项（有子）的 id */
-    groups: string[];
-    /** 父指向一个不存在的 id（脏数据 / 先建子后建父的中间态）：这些节点当根处理并报出来 */
-    danglingParents: string[];
 }
 
 /**

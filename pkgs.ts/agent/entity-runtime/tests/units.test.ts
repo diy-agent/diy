@@ -1,49 +1,31 @@
-// units.test.ts —— 需求账本树的派生量（`unitBoard`）：树形、母项派生、ready。
+// units.test.ts —— 需求账本的派生量（`unitBoard`）：平铺清单、状态分流、行文本。
 //
-// 2026-11-25 裁：账本只记「要做什么」。依赖边 / 分层 / 兄弟串行 / 交付批次整体删掉，
-// 所以这里不再有「谁挡住谁」「第几层」这类判据 —— 只钉三件事：
-//   · 父链 = 树（先序 + depth），脏数据（悬空父 / 父链成环）降级成根而不是崩
-//   · ready = 叶子且 open（账本里「还没做的」就是能挑的，没有前置判定）
-//   · 母项（有子）的状态由子派生（全 done → done），且不进 ready / doing
+// 2026-12-09 用户裁「只有一级」：父子（`parent` / 容器 / 由子派生状态 / 悬空父 / 成环）整体退役，
+// 于是这一层没有分支可测了 —— 只钉三件事：
+//   · 顺序 = 书写顺序（seq，同 seq 用 id 兜底保证稳定）
+//   · ready / doing / done 三档按 status 直接分流（一级之后没有「叶子 / 容器」之分）
+//   · 行文本：状态标记 + 号 + 标题 + 行尾注释（plan / 缺验收 / 验收进度）
 import { describe, expect, it } from 'vitest';
 
 import { unitBoard, unitTreeLines, type UnitFacts } from '../src/units';
 
-/** 造一个节点（board 只用 id / title / status / seq / parent；其余字段有缺省） */
-function unit(
-    id: string,
-    status: UnitFacts['status'] = 'open',
-    seq = Number(id.replace(/\D/g, '') || 0),
-    parent: string | null = null,
-): UnitFacts {
-    // 验收口径缺省给一个：`unitTreeLines` 会给「缺验收」的叶子加行尾标记，
+/** 造一条工作（board 只用 id / title / status / seq / accept；其余字段有缺省） */
+function unit(id: string, status: UnitFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): UnitFacts {
+    // 验收口径缺省给一个：`unitTreeLines` 会给「缺验收」的行加行尾标记，
     // 不带的用例请显式传 ''（见「缺验收」那条）
-    return { id, title: `标题 ${id}`, status, seq, parent, accept: '验收：能指出一个具体行为' };
+    return { id, title: `标题 ${id}`, status, seq, accept: '验收：能指出一个具体行为' };
 }
 
-describe('unitBoard：一棵需求账本树', () => {
-    it('树是先序：根按 seq、子按 seq，depth 逐层 +1', () => {
-        const board = unitBoard([unit('u1'), unit('u2', 'open', 2, 'u1'), unit('u3', 'open', 3, 'u1'), unit('u4')]);
-        expect(board.rows.map((row) => [row.id, row.depth])).toEqual([
-            ['u1', 0],
-            ['u2', 1],
-            ['u3', 1],
-            ['u4', 0],
-        ]);
-        expect(board.roots).toEqual(['u1', 'u4']);
-        expect(board.groups).toEqual(['u1']);
+describe('unitBoard：一本平铺的账本', () => {
+    it('顺序 = 书写顺序（seq），与输入顺序无关', () => {
+        const board = unitBoard([unit('u3'), unit('u1'), unit('u2')]);
+        expect(board.rows.map((row) => row.id)).toEqual(['u1', 'u2', 'u3']);
     });
 
-    it('ready = 叶子且 open：账本里没有前置判定，兄弟也都能挑', () => {
+    it('ready = open：账本里没有前置判定，还没做的就能挑', () => {
         const board = unitBoard([unit('u1'), unit('u2')]);
         expect(board.ready).toEqual(['u1', 'u2']);
         expect(board.done).toEqual([]);
-    });
-
-    it('母项不进 ready / doing：它是分组，不是可执行条目', () => {
-        const board = unitBoard([unit('dom'), unit('a', 'open', 2, 'dom'), unit('b', 'open', 3, 'dom')]);
-        expect(board.ready).toEqual(['a', 'b']);
-        expect(board.doing).toEqual([]);
     });
 
     it('doing 是独立一档：只出现在 doing 里，不混进 ready', () => {
@@ -52,56 +34,24 @@ describe('unitBoard：一棵需求账本树', () => {
         expect(board.ready).toEqual(['u2']);
     });
 
-    it('母项状态由子派生：全 done → done，否则 open；落库的 status 不参与', () => {
-        const done = unitBoard([unit('dom', 'open'), unit('a', 'done', 2, 'dom')]);
-        expect(done.done).toEqual(['dom', 'a']);
-        expect(done.rows[0]!.status).toBe('done');
-
-        const mixed = unitBoard([unit('dom', 'done'), unit('a', 'done', 2, 'dom'), unit('b', 'open', 3, 'dom')]);
-        expect(mixed.rows[0]!.status).toBe('open');
-        expect(mixed.ready).toEqual(['b']);
+    it('done 自己说了算：没有「由子派生」—— 落库什么就是什么', () => {
+        const board = unitBoard([unit('u1', 'done'), unit('u2', 'open', 2)]);
+        expect(board.done).toEqual(['u1']);
+        expect(board.rows[0]!.status).toBe('done');
     });
 
-    it('悬空父（父不在图上）当根处理，并点名报出来 —— 脏数据不制造幽灵节点', () => {
-        const board = unitBoard([unit('u2', 'open', 2, 'ghost')]);
-        expect(board.rows.map((row) => row.id)).toEqual(['u2']);
-        expect(board.rows[0]!.parent).toBeNull();
-        expect(board.danglingParents).toEqual(['u2']);
-    });
-
-    it('父链成环（脏数据）只断一处，不无限递归', () => {
-        const board = unitBoard([
-            { id: 'a', title: 'A', status: 'open', seq: 1, parent: 'b' },
-            { id: 'b', title: 'B', status: 'open', seq: 2, parent: 'a' },
+    it('老数据只给 `accept` 字符串时折算成第一条 check（不出现「缺验收」的假窟窿）', () => {
+        const board = unitBoard([{ id: 'u1', title: 'A', status: 'open', seq: 1, accept: '导出点一下真落文件' }]);
+        expect(board.rows[0]!.checks).toEqual([
+            { id: 'c1', text: '导出点一下真落文件', botDone: false, humanDone: false, note: '' },
         ]);
-        // 断在哪一条不必规定（取决于遍历顺序），判据是：两个节点都还在、恰好一个成了根、环被点名
-        expect(board.rows).toHaveLength(2);
-        expect(board.roots).toHaveLength(1);
-        expect(board.danglingParents).toHaveLength(1);
-        expect(board.danglingParents[0]).toBe(board.roots[0]);
-    });
-
-    it('自己当自己的父：当根处理', () => {
-        const board = unitBoard([unit('a', 'open', 1, 'a')]);
-        expect(board.rows[0]!.parent).toBeNull();
-        expect(board.danglingParents).toEqual(['a']);
     });
 });
 
-describe('unitTreeLines：模型读到的缩进树', () => {
-    it('一行一个节点：缩进表层级，标记 x / > / ~ / 空', () => {
-        const board = unitBoard([
-            unit('dom'),
-            unit('a', 'done', 2, 'dom'),
-            unit('b', 'doing', 3, 'dom'),
-            unit('c', 'open', 4, 'dom'),
-        ]);
-        expect(unitTreeLines(board)).toEqual([
-            '- [ ] 标题 dom (dom)',
-            '  - [x] 标题 a (a)',
-            '  - [~] 标题 b (b)',
-            '  - [>] 标题 c (c)',
-        ]);
+describe('unitTreeLines：模型读到的那份清单', () => {
+    it('一行一条：标记 x / > / ~，没有缩进', () => {
+        const board = unitBoard([unit('a', 'done'), unit('b', 'doing'), unit('c', 'open')]);
+        expect(unitTreeLines(board)).toEqual(['- [x] 标题 a (a)', '- [~] 标题 b (b)', '- [>] 标题 c (c)']);
     });
 
     it('withBody 时把 plan 接在行尾（2026-12-09：body 并入 plan）', () => {
@@ -115,21 +65,30 @@ describe('unitTreeLines：模型读到的缩进树', () => {
                 accept: '导出点一下真落文件',
             },
         ]);
-        expect(unitTreeLines(board, { withBody: true })).toEqual([
-            '- [>] A (a)  plan: 背景：用户报的导出缺失',
-        ]);
+        expect(unitTreeLines(board, { withBody: true })).toEqual(['- [>] A (a)  plan: 背景：用户报的导出缺失']);
     });
 
-    it('叶子缺验收口径 ⇒ 行尾标「缺验收」（母项不标）', () => {
+    it('没写验收口径 ⇒ 行尾标「缺验收」（一级之后每条都要有，没有例外）', () => {
         const board = unitBoard([
-            { id: 'g', title: '母项', status: 'open', seq: 1, parent: null, accept: '' },
-            { id: 'a', title: 'A', status: 'open', seq: 2, parent: 'g', accept: '' },
-            { id: 'b', title: 'B', status: 'open', seq: 3, parent: 'g', accept: '有单测' },
+            { id: 'a', title: 'A', status: 'open', seq: 1, accept: '' },
+            { id: 'b', title: 'B', status: 'open', seq: 2, accept: '有单测' },
         ]);
-        expect(unitTreeLines(board)).toEqual([
-            '- [ ] 母项 (g)',
-            '  - [>] A (a)  缺验收',
-            '  - [>] B (b)',
+        expect(unitTreeLines(board)).toEqual(['- [>] A (a)  缺验收', '- [>] B (b)']);
+    });
+
+    it('有人推进过才写验收进度：0/2 是缺省态，不刷噪音', () => {
+        const board = unitBoard([
+            {
+                id: 'a',
+                title: 'A',
+                status: 'doing',
+                seq: 1,
+                checks: [
+                    { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
+                    { id: 'c2', text: '二', botDone: false, humanDone: false, note: '' },
+                ],
+            },
         ]);
+        expect(unitTreeLines(board)).toEqual(['- [~] A (a)  验收 0/2']);
     });
 });

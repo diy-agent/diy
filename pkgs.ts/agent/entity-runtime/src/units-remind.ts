@@ -89,7 +89,7 @@ export function resolveRemindMode(opts: { env?: NodeJS.ProcessEnv; home?: string
  */
 export const DECOMPOSE =
     '**落条目先定形状**：数这句话里有几件「做完能被人验收的产出」—— ' +
-    '≥2 件就一次 unit_add 出「目标（这件事要做成什么）＋ 2~5 条需求（每件产出一条）」；' +
+    '≥2 件就一次 unit_add 出 2~5 条**平级**条目（每件产出一条，账本只有一级、没有父子）；' +
     '只有 1 件、验收一句话说得完，才落单条。把整句话概括成一条就完事 = 人还得再说一遍「拆成几步」。' +
     '拆完在正文里用一行说清「拆成了哪几条」，人好核对。';
 
@@ -107,8 +107,7 @@ export const LEDGER_SHAPE =
     '**写错格子就是把需求当记事本**：`title` 里出现第二个句号或编号列表 = 该拆、或该写进 `plan`；' +
     '步骤 / 改哪个文件 / 跑什么命令一律进 `plan`，不进 `title`。' +
     '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
-    '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `unit` 指向那条工作。' +
-    '（老的两层 `parent` 参数只为兼容存量数据保留，新条目不要再给。）';
+    '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `unit` 指向那条工作。';
 
 /**
  * 产物的汇报格式（2026-11-28 用户：「问链接、起 lab 的发言非常多，说明是个需求」）。
@@ -168,7 +167,7 @@ export function promptReminder(mode: RemindMode): string {
         // 「先看账本再回答」这句是实验里 bot 自己提的（它跑 B 档时把这条需求写进了自己改的文案）：
         // 光说「有需求就先 unit_add」时，模型倾向于先长篇回答、事后再补（那时已经忘了）。
         '\n**人说话的当轮，先看账本再回答**：用户每句话先问一遍「这要我做点什么」—— ' +
-        '要做就把 unit_add 当第一个动作落成树，然后才回答；不要先写长篇回答、事后再补账本。' +
+        '要做就把 unit_add 当第一个动作落成条目，然后才回答；不要先写长篇回答、事后再补账本。' +
         '只有纯提问（要的只是一句话的答案、没让你改任何东西）才不落条目；别等人说「拆一下」。' +
         '\n' +
         DECOMPOSE +
@@ -179,7 +178,7 @@ export function promptReminder(mode: RemindMode): string {
         '\n' +
         DIR_OWNERSHIP +
         '\n**每轮从账本里挑活**：上下文 units 节的 ready 就是现在能挑的（不必先 unit_list），挑 1~3 条做；' +
-        '开做标 doing、做完标 done，需求变了就让树跟着变（unit_update / unit_drop）。'
+        '开做标 doing、做完标 done，需求变了就让账本跟着变（unit_update / unit_drop）。'
     );
 }
 

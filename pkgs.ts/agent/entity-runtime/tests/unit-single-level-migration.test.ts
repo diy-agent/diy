@@ -1,0 +1,165 @@
+// unit-single-level-migration.test.ts —— 064 号迁移：账本从「两级」并成「一级」。
+//
+// 为什么单独测它：这是**会删行**的迁移（子项并进父条后 DELETE），错一次就少一段人话。
+// 所以三条硬要求：
+//   1. **一个字不丢**：子项的 requirement（空则 title）作为列表项追加到父的 requirement 末尾，
+//      孙辈先并进儿子、儿子带着孙子的文字再并进父（顺序错了就丢一层）
+//   2. **引用不悬空**：子项名下挂的产物（`artifacts.unit_id`）改挂到父上
+//   3. **幂等**：再跑一次什么都不做（`parent_id` 已全 NULL + owner 列已在）
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { migrations, type MigrationRuntime } from '@diy-agent/migration';
+
+const m64 = migrations.find((migration) => migration.id === 'unit-single-level');
+
+let dir = '';
+let db: DatabaseSync;
+
+beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'diy2-unit-level-'));
+    db = new DatabaseSync(join(dir, 'diy2.db'));
+    // 迁移前的老形状：有 parent_id、没有 owner
+    db.exec(`
+        CREATE TABLE task_units (
+            task_id TEXT NOT NULL,
+            id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            requirement TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open',
+            parent_id TEXT,
+            seq INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (task_id, id)
+        );
+        CREATE TABLE artifacts (
+            entity_id TEXT NOT NULL,
+            unit_id TEXT NOT NULL DEFAULT '',
+            url TEXT NOT NULL
+        );
+    `);
+});
+
+afterEach(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+});
+
+/** 最小可用的迁移宿主：064 只用 db / hasTable / columns / log */
+function runtime(): MigrationRuntime {
+    return {
+        db,
+        transaction: (fn) => fn(),
+        hasTable: (name) =>
+            db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined,
+        columns: (table) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)),
+        renameToBackup: () => undefined,
+        createSchema: () => undefined,
+        legacyRooms: () => undefined,
+        foldBots: () => undefined,
+        journalToEvents: () => undefined,
+        offloadToolOutputs: () => ({ offloaded: 0, bytesMoved: 0, failed: 0 }),
+        sessionStorage: {
+            renameBotKeyInRoom: () => ({ renamed: 0, dropped: 0 }),
+            collapseRoomKey: () => ({ renamed: 0, dropped: 0 }),
+            legacyCount: () => ({ rows: 0, files: 0 }),
+            migrate: () => ({ migrated: 0, skipped: 0, dropped: false }),
+            verify: () => ({ ok: '', problems: [] }),
+        },
+        log: () => undefined,
+    };
+}
+
+function seed(rows: Array<{ id: string; title: string; requirement?: string; parent?: string | null }>): void {
+    const insert = db.prepare(
+        'INSERT INTO task_units (task_id, id, title, requirement, parent_id) VALUES (?, ?, ?, ?, ?)',
+    );
+    for (const row of rows) insert.run('t1', row.id, row.title, row.requirement ?? '', row.parent ?? null);
+}
+
+function rows(): Array<{ id: string; requirement: string; parent_id: string | null }> {
+    return db
+        .prepare('SELECT id, requirement, parent_id FROM task_units ORDER BY seq, id')
+        .all() as unknown as Array<{ id: string; requirement: string; parent_id: string | null }>;
+}
+
+describe('064 unit-single-level', () => {
+    it('子项并进父条的 requirement（列表项），子行删除，parent_id 归零', () => {
+        seed([
+            { id: 'g', title: '导出能用', requirement: '用户原话：导出得能用\n\n- 旧的一条' },
+            { id: 'a', title: '点一下真落文件', parent: 'g' },
+            { id: 'b', title: '首末轮都在', requirement: '首末轮都在，别只导当前页', parent: 'g' },
+        ]);
+        m64!.up(runtime());
+
+        const left = rows();
+        expect(left.map((row) => row.id)).toEqual(['g']);
+        expect(left[0]!.parent_id).toBeNull();
+        // 子项的「文字」= requirement 为主，空则 title；按 seq 顺序追加
+        // 追加时每条之间空一行（子项各成一段，读起来分得开）
+        expect(left[0]!.requirement).toBe(
+            [
+                '用户原话：导出得能用',
+                '',
+                '- 旧的一条',
+                '',
+                '- 点一下真落文件',
+                '',
+                '- 首末轮都在，别只导当前页',
+            ].join('\n'),
+        );
+    });
+
+    it('孙辈先并进儿子，儿子带着孙子的文字再并进父 —— 一个字不丢', () => {
+        seed([
+            { id: 'g', title: '父' },
+            { id: 'c', title: '子', parent: 'g' },
+            { id: 'x', title: '孙', parent: 'c' },
+        ]);
+        m64!.up(runtime());
+
+        const left = rows();
+        expect(left.map((row) => row.id)).toEqual(['g']);
+        expect(left[0]!.requirement).toContain('- 子');
+        expect(left[0]!.requirement).toContain('- 孙');
+    });
+
+    it('子项名下的产物改挂到父上（不留指向已删行的 unit_id）', () => {
+        seed([
+            { id: 'g', title: '父' },
+            { id: 'a', title: '子', parent: 'g' },
+        ]);
+        db.prepare('INSERT INTO artifacts (entity_id, unit_id, url) VALUES (?, ?, ?)').run('t1', 'a', 'http://lab');
+        m64!.up(runtime());
+
+        const [artifact] = db.prepare('SELECT unit_id FROM artifacts').all() as unknown as Array<{ unit_id: string }>;
+        expect(artifact!.unit_id).toBe('g');
+    });
+
+    it('补 owner 列（空 = 待认领），并且幂等：再跑一次不改数据', () => {
+        seed([
+            { id: 'g', title: '父' },
+            { id: 'a', title: '子', parent: 'g' },
+        ]);
+        m64!.up(runtime());
+        m64!.up(runtime()); // 第二次：done() 为真就没有调 up 的机会，这里直说 up 本身也不该出错
+
+        expect(m64!.done(runtime())).toBe(true);
+        const left = rows();
+        expect(left.map((row) => row.id)).toEqual(['g']);
+        expect(left[0]!.requirement).toBe('父\n\n- 子');
+        const columns = (db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map((c) => c.name);
+        expect(columns).toContain('owner');
+    });
+
+    it('新库（没有 parent_id 列）什么都不做：done 直接成立', () => {
+        db.exec('DROP TABLE task_units; CREATE TABLE task_units (task_id TEXT, id TEXT, title TEXT, owner TEXT)');
+        expect(m64!.done(runtime())).toBe(true);
+        expect(() => m64!.up(runtime())).not.toThrow();
+    });
+});

@@ -190,15 +190,15 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         expect(ctx.system).toBe(open.system);
     });
 
-    it('units：全量注入缩进树 → 「现在能挑哪几条」不用先调工具', () => {
+    it('units：全量注入清单 → 「现在能挑哪几条」不用先调工具', () => {
         const repo = tmp();
         // 用真的纯函数算 board：注入与视图 / 工具是同一份派生量，别在测试里手捏形状
         const facts = [
-            { id: 'dom', title: '取消语义', status: 'open' as const, seq: 1, parent: null },
-            { id: 'a', title: '读现状', status: 'done' as const, seq: 2, parent: 'dom' },
-            { id: 'b', title: '写领域函数', status: 'open' as const, seq: 3, parent: 'dom' },
-            { id: 'view', title: '视图', status: 'open' as const, seq: 4, parent: null },
-            { id: 'c', title: '注入上下文', status: 'open' as const, seq: 5, parent: 'view' },
+            { id: 'dom', title: '取消语义', status: 'open' as const, seq: 1 },
+            { id: 'a', title: '读现状', status: 'done' as const, seq: 2 },
+            { id: 'b', title: '写领域函数', status: 'open' as const, seq: 3 },
+            { id: 'view', title: '视图', status: 'open' as const, seq: 4 },
+            { id: 'c', title: '注入上下文', status: 'open' as const, seq: 5 },
         ];
         const ctx = createRoomContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
@@ -208,19 +208,19 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         });
         const system = ctx.open().system;
         expect(system).toContain('units:');
-        // ready / doing 是行动指令；done 不点名 —— 树行里的标记就是答案
+        // ready / doing 是行动指令；done 不点名 —— 清单行的标记就是答案
         expect(system).toContain('ready:');
         expect(system).toContain('b');
         expect(system).not.toContain('blocked:');
         expect(system).not.toContain('layers:');
         expect(system).not.toContain('batches:');
-        // 树是缩进文本：一行一个节点，状态用标记
+        // 清单是平铺文本（2026-12-09 一级账本）：一行一条，没有缩进
         expect(system).toContain('tree:');
-        expect(system).toContain('- [ ] 取消语义 (dom)');
-        expect(system).toContain('  - [x] 读现状 (a)');
-        expect(system).toContain('  - [>] 写领域函数 (b)');
-        // 账本不定先后：另一个母项下的叶子同样能挑（不再有「← 等 dom」）
-        expect(system).toContain('  - [>] 注入上下文 (c)');
+        expect(system).toContain('- [>] 取消语义 (dom)');
+        expect(system).toContain('- [x] 读现状 (a)');
+        expect(system).toContain('- [>] 写领域函数 (b)');
+        // 账本不定先后：每条 open 的都能挑（不再有「← 等 dom」）
+        expect(system).toContain('- [>] 注入上下文 (c)');
         expect(system).not.toContain('← 等');
     });
 
