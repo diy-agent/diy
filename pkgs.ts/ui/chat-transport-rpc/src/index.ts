@@ -155,7 +155,7 @@ export interface UnitItem {
     sourceQuote?: SourceQuoteView;
     /** 状态：`open` / `closed`（2026-12-09 与任务同构；「在做」不是状态，见 `UnitBoardView.focus`） */
     status: 'open' | 'closed';
-    /** 谁认领；空串 = 待认领 */
+    /** 谁在实现（bot / 工作流实例）；空串 = 还没人领 */
     owner: string;
     /** 书写顺序（账本只有一级，整个任务一把序） */
     seq: number;

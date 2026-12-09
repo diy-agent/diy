@@ -400,10 +400,14 @@ export interface UnitRecord {
     source: string;
     status: UnitStatus;
     /**
-     * 谁认领（2026-12-09 用户裁：字段留着）。空串 = 待认领。
+     * 谁在实现这条（bot 名 / 工作流实例 id）。空串 = 还没人领 —— 需求是公共的（2026-12-09 用户）。
      *
      * **账本只有一级**（同一天裁的）：`parent` 那个父子关系已经退役 —— 子项文字并进父条，
      * 一条工作就是一个条目，不再有「容器 / 叶子」之分。
+     *
+     * 语义（2026-12-09 用户）：「需求本质是公共的，工作流实例就可以被要求实现某个需求，
+     * 但列表仍显示在父任务」—— 所以这里是**谁在实现这条**（bot / 工作流实例），
+     * 不是「人手动认领」；空串 = 还没人领。
      */
     owner: string;
     /** 创建序：只用于稳定排序（同父兄弟的先后也按它），不随状态变化重排 */
@@ -439,7 +443,7 @@ export type UnitInput = Omit<
      * 同样**不设成必填**：宿主盖章是锦上添花，缺了不该让写入失败。
      */
     source?: string;
-    /** 谁认领；缺省 = 沿用库里已有的，新建缺省空串（待认领） */
+    /** 谁在实现；缺省 = 沿用库里已有的，新建缺省空串（还没人领） */
     owner?: string;
     createdAt?: number;
     updatedAt?: number;
@@ -1456,7 +1460,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
-            -- 谁认领；'' = 待认领（2026-12-09 加）。账本只有一级，父子那套已退役
+            -- 谁在实现（bot / 工作流实例）；'' = 还没人领（2026-12-09 加）。账本只有一级，父子那套已退役
             owner      TEXT NOT NULL DEFAULT '',
             seq        INTEGER NOT NULL,
             created_at INTEGER NOT NULL,

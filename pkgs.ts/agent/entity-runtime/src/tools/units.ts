@@ -241,7 +241,9 @@ export function unitTools(host: UnitHost): ToolSet {
                             owner: z
                                 .string()
                                 .optional()
-                                .describe('谁认领（缺省 = 待认领）。一般不用填 —— 人认领 / 派活时才给'),
+                                .describe(
+                                    '谁在实现这条（bot 名 / 工作流实例 id；缺省 = 还没人领）。需求是公共的，别把它当「人的认领」',
+                                ),
                         }),
                     )
                     .min(1),
@@ -364,7 +366,10 @@ export function unitTools(host: UnitHost): ToolSet {
                     )
                     .optional()
                     .describe('怎么算完：整列替换（逐条，两个勾分开）'),
-                owner: z.string().optional().describe('谁认领；空串 = 待认领'),
+                owner: z
+                    .string()
+                    .optional()
+                    .describe('谁在实现这条（bot 名 / 工作流实例 id）；空串 = 还没人领'),
                 body: z.string().optional().describe('@deprecated 改用 plan'),
                 accept: z.string().optional().describe('@deprecated 改用 checks（给了会变成第一条）'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),

@@ -15,7 +15,7 @@ import type { Migration } from './types.js';
  *    顺序：先算深的（孙子先并进儿子，儿子带着孙子的文字再并进父）—— 一个字不丢。
  * 2. **`parent_id` 全部置 NULL**：列**不删**（与 011 / 019 同一条取舍：SQLite 删列要重建表，
  *    而代码从此完全不读不写它 —— `parent_id` 留着是零成本的死列）。
- * 3. **补 `owner`**：`TEXT NOT NULL DEFAULT ''`，空 = 待认领。
+ * 3. **补 `owner`**：`TEXT NOT NULL DEFAULT ''`，空 = 还没人领（谁在实现：bot / 工作流实例）。
  *
  * ## 幂等
  *

@@ -142,10 +142,10 @@ function WorkCard({
                     {unit.number > 0 && (
                         <span className="font-mono text-foreground/60">#{unit.number}</span>
                     )}
-                    {/* 谁认领（空 = 待认领，就不画）：一级账本里 owner 是唯一说「谁在干」的字段 */}
+                    {/* 谁在实现（空 = 还没人领，就不画）：需求是公共的，也可能被别的 run 领去干 */}
                     {unit.owner !== '' && (
                         <span
-                            title={`认领：${unit.owner}`}
+                            title={`在实现：${unit.owner}`}
                             className="max-w-24 truncate rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground/70"
                         >
                             {unit.owner}

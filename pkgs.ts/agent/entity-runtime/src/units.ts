@@ -67,7 +67,7 @@ export interface UnitBoardRow {
     sourceQuote?: SourceQuote;
     /** 状态：open / closed（落库值就是有效值） */
     status: UnitStatus;
-    /** 谁认领；空串 = 待认领（2026-12-09 加的第五个字段） */
+    /** 谁在实现（bot / 工作流实例）；空串 = 还没人领。不是「人手动认领」—— 需求是公共的（2026-12-09） */
     owner: string;
     /** 书写顺序（整个任务一把号：一级之后没有「同父兄弟」这层） */
     seq: number;
