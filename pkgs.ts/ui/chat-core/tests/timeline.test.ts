@@ -588,3 +588,87 @@ describe('「被停止」是发言的附属信息，不是独立一条', () => {
         expect(entries[0]?.stopNote).toBeUndefined();
     });
 });
+
+/**
+ * 2026-12-09 用户报「页面聊天事件的时序搞错了……是不是排序搞反了」——
+ * 真因是**回填条目没有 `order`**（062 插了 2099 条结论，`at` 是老时间、`order` 空）。
+ * 当时排序写的是 `order ?? 0`，两千多条全被当成 0，整批错位。
+ *
+ * 这三条钉住修好后的判据（都不是「顺手加的」，每一条都对应生产上的一条证据）。
+ */
+describe('缺 order 的回填条目（2026-12-09 回归）', () => {
+    const T0 = 1_700_000_000_000;
+    /** 一条没有 order 的条目（062 回填的形状：at 是老时间、order 空） */
+    function legacy(seq: number, at: number, text: string): Item {
+        return {
+            id: `legacy-${seq}`,
+            seq,
+            // ⚠️ 没有 order
+            turn: 1,
+            turnId: 't-old',
+            at,
+            status: 'done',
+            type: 'chat',
+            author: undefined,
+            source: { kind: 'bot', botId: OWNER.id, label: OWNER.name },
+            data: { text },
+        } as Item;
+    }
+
+    it('回填条目按 at 落到该在的位置，不是被当成 0 排到最前', () => {
+        const items: Item[] = [
+            item(1, { type: 'chat', turnId: 't1', author: HUMAN, at: T0, data: { text: '11-13 问' } }),
+            item(2, { type: 'chat', turnId: 't1', author: owner, at: T0 + 1000, data: { text: '11-13 答' } }),
+            item(3, { type: 'chat', turnId: 't2', author: HUMAN, at: T0 + 20_000, data: { text: '11-14 问' } }),
+            // 没有 order、at 落在 11-13 和 11-14 之间
+            legacy(9, T0 + 10_000, '11-13 深夜的结论（回填）'),
+        ];
+
+        const entries = buildTimeline(items, [], BOTS);
+        // 从前这条会被排到 i1 之前（order ?? 0 = 0），现在它落在 i2 之后、i3 之前
+        expect(entries.map((entry) => entry.key)).toEqual(['i1', 't1:bot:owner', 'i3']);
+        // 而它本身不应该单独成条（见下一条）
+        expect(entries.some((entry) => entry.key.includes('legacy'))).toBe(false);
+    });
+
+    it('没有 author 的 chat 回填条目不进时间线（同一句话已经显示过了）', () => {
+        const items: Item[] = [
+            item(1, { type: 'chat', turnId: 't1', author: HUMAN, at: T0, data: { text: '问' } }),
+            item(2, { type: 'chat', turnId: 't1', author: owner, at: T0 + 1000, data: { text: '答' } }),
+            legacy(9, T0 + 500, '同一轮的结论（回填）'),
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+        // 生产实测：这些条目曾造出 `turn-*:unknown`，既重复又缺 order 被排错位置
+        expect(entries.map((entry) => entry.key)).not.toContain('t1:unknown');
+        expect(entries).toHaveLength(2);
+    });
+
+    it('工具条目也是 scope=trace，但必须留在时间线上（别拿 scope 当过滤条件）', () => {
+        const items: Item[] = [
+            item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '问' } }),
+            {
+                ...item(2, { type: 'tool', turnId: 't1', author: owner, data: { name: 'bash', state: 'ok' } }),
+                scope: 'trace',
+            } as Item,
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+        expect(entries[1]?.parts).toEqual([
+            { kind: 'tool', id: 'i2', name: 'bash', args: undefined, result: undefined, state: 'ok' },
+        ]);
+    });
+
+    it('同 id 的两条 notice 各拿各的锚点（item.id 在房间内会重复）', () => {
+        // 生产实测 17 个房间 61 组重复 id（`err-1` 在 proj:diy 里就有 5 条）。
+        // 锚点按 key 存的话，先写入的那条会拿到后写入的锚点，整批错位。
+        const items: Item[] = [
+            item(1, { type: 'chat', turnId: 't1', author: HUMAN, at: T0, data: { text: '一' } }),
+            item(2, { type: 'notice', turnId: 't1', at: T0 + 100, data: { text: '早的错', kind: 'job-done' } }),
+            item(3, { type: 'chat', turnId: 't2', author: HUMAN, at: T0 + 5000, data: { text: '二' } }),
+            { ...item(4, { type: 'notice', turnId: 't2', at: T0 + 6000, data: { text: '晚的错', kind: 'job-done' } }), id: 'i2' } as Item,
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+        expect(entries.map((entry) => entry.key)).toEqual(['i1', 'i2', 'i3', 'i2']);
+        expect(entries[1]?.parts).toEqual([{ kind: 'text', text: '早的错' }]);
+        expect(entries[3]?.parts).toEqual([{ kind: 'text', text: '晚的错' }]);
+    });
+});
