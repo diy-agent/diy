@@ -284,13 +284,52 @@ function chipsOf(deliveries: readonly Delivery[], bots: Record<string, Bot>, mes
 }
 
 /**
- * 展示顺序 = 条目**出现**的顺序（order），不是落库顺序（seq）。
- * 房间是 order 的唯一分配点，它单调递增且覆盖所有来源（人、bot、通知），
- * 而 seq 是 DB 自增列，分配时刻是"条目写进库"——挂起很久的条目（ask）会被排到后面。
- * 没有 order 的（老数据 / 单测构造）退化成 seq。
+ * 展示顺序 = 条目**出现**的顺序（`order`），不是落库顺序（`seq`）。
+ * 房间是 `order` 的唯一分配点，它单调递增且覆盖所有来源（人、bot、通知），
+ * 而 `seq` 是 DB 自增列，分配时刻是"条目写进库"——挂起很久的条目（ask）会被排到后面。
+ *
+ * ## 没有 `order` 的条目按 `at` 折算位置（2026-12-09 修）
+ *
+ * 原来写 `order ?? 0` ⇒ 缺 `order` 的整批当成 0 排到最前。062 回填的那 2099 条
+ * （`at` 是 11 月的老时间、`order` 是空的）于是在生产上错位 333 条，用户看到「时序乱了」。
+ *
+ * 折算法：先在**有 order 的条目**里建「at → order」的梯子（同房间内两者同序），
+ * 缺 order 的条目拿自己的 `at` 找到前后两条，取中间值。整份时间线因此只有**一个量纲**。
+ *
+ * `ladder` 一次算好传进来（同一份 items 里所有条目共用），别每次比都重扫。
  */
+interface PositionLadder {
+    readonly rungs: ReadonlyArray<{ at: number; order: number }>;
+}
+
+function ladderOf(items: readonly Item[]): PositionLadder {
+    const rungs = items
+        .filter((item) => item.order !== undefined)
+        .map((item) => ({ at: item.at, order: item.order as number }))
+        .sort((left, right) => left.at - right.at);
+    return { rungs };
+}
+
+/** 这个条目在时间线上的位置键：有 order 就用它，没有就按 at 在梯子里插值 */
+function positionKeyOf(item: Item, ladder: PositionLadder): number {
+    if (item.order !== undefined) return item.order;
+    if (ladder.rungs.length === 0) return 0;
+    let index = -1;
+    for (let i = 0; i < ladder.rungs.length; i += 1) {
+        if (ladder.rungs[i]!.at <= item.at) index = i;
+        else break;
+    }
+    if (index < 0) return (ladder.rungs[0]?.order ?? 0) - 1; // 比所有有 order 的都早
+    const before = ladder.rungs[index]!.order;
+    const after = ladder.rungs[index + 1]?.order;
+    return after === undefined ? before + 0.5 : before + (after - before) / 2;
+}
+
 function orderedByAppearance(items: readonly Item[]): Item[] {
-    return [...items].sort((left, right) => (left.order ?? 0) - (right.order ?? 0) || left.seq - right.seq);
+    const ladder = ladderOf(items);
+    const keyed = items.map((item) => ({ item, at: positionKeyOf(item, ladder) }));
+    keyed.sort((left, right) => left.at - right.at || left.item.seq - right.item.seq);
+    return keyed.map((entry) => entry.item);
 }
 
 export function buildTimeline(
@@ -311,6 +350,7 @@ export function buildTimeline(
     } = {},
 ): TimelineEntry[] {
     const entries: TimelineEntry[] = [];
+    const ladder = ladderOf(items);
     // 人插话会把 bot 的多步切成段：`(turnId, authorId, 插话代)` → 那一「段」。段 0 是老形状
     // （一轮一条）；人插话之后，同轮的 bot parts 落到新段 —— 界面上就是插话夹在两段回复中间，
     // 而不是落在整块 bot 输出之后。bot 的 @ 走 notice/conclusion，不经这个循环，所以不切段
@@ -334,7 +374,28 @@ export function buildTimeline(
      * 全是 `undefined` ⇒ 那些条目被当成"没有锚点"排到最后。症状正是用户报的「回复跳到最后 /
      * 顺序乱」：只有**落过 turn_facts 的轮**（#631 之后）才会中招，越新的会话越明显。
      */
-    const anchors = new Map<string, number>();
+    /*
+     * 锚点**按条目对象存**，不按 `entry.key`（2026-12-09 修）。
+     *
+     * 为什么不能用 key：`notice` / `error` 的 key 就是 `item.id`，而 item.id **在房间内会
+     * 重复** —— 生产实测 17 个房间里有 61 组重复（`err-1` 在 `proj:diy` 里就有 5 条）。
+     * 按 key 存会让先写入的那条拿到后写入的锚点，整批被拉到错的位置。
+     *
+     * ⚠️ 但按**对象身份**存也不行 —— 这正是 2026-11-28 那个 bug 的成因：`attachTurns`
+     * 在排序前把条目换成新对象（`{ ...entry, turn }`），旧的弱引用就取不到锚点了。
+     * 那次是靠"排序搬到 attachTurns 之前"绕过去的，但 attachTurns 之后还有 deferred 卡片
+     * 要按锚点插位，于是又不稳。现在改成**跟着条目一起搬**：重建对象时把锚点一并带上。
+     */
+    const anchors = new Map<TimelineEntry, number>();
+    /** 换对象（`{ ...entry, turn }`）时把锚点一起搬过去 —— 否则排序 / 插位会丢位置 */
+    const reanchor = (from: TimelineEntry, to: TimelineEntry): TimelineEntry => {
+        const at = anchors.get(from);
+        if (at !== undefined) {
+            anchors.delete(from);
+            anchors.set(to, at);
+        }
+        return to;
+    };
     // 每轮「目前遍历到的最新一条人的消息」的 order。**运行时维护，不是预扫描最后一条**：
     // 切段之后，每一段的锚点应该是「这一段的起始人话」（seg k 由第 k 条插话触发），而不是
     // 本轮最后一条人话 —— 否则人插话把 bot 切成两段后，前一段也会被顶到插话之后，就白切了。
@@ -394,7 +455,7 @@ export function buildTimeline(
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
                 ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
             };
-            anchors.set(entry.key, item.order ?? item.seq);
+            anchors.set(entry, positionKeyOf(item, ladder));
             entries.push(entry);
             continue;
         }
@@ -413,18 +474,41 @@ export function buildTimeline(
                 visibility: visibilityOf(item),
                 at: item.at,
             };
-            anchors.set(entry.key, item.order ?? item.seq);
+            anchors.set(entry, positionKeyOf(item, ladder));
             entries.push(entry);
             continue;
         }
 
-        const author = item.author;
+        /*
+         * **没有 author 的 chat 条目**（= 062 回填的那批结论）不进时间线（2026-12-09）。
+         *
+         * 这批条目的定义就是「只留档」：`scope: 'trace'`、不给 author、只为了给
+         * 「room_entries 降级成派生视图」提前备一份可重建副本（见 `publishConclusion`）。
+         * 同一句话在流式各段里已经显示过了，再画一遍就是重复。
+         *
+         * 以前靠「没有 author ⇒ 进不了回复组」碰巧不显示，但实测它们**照样造出了
+         * `turn-*:unknown` 条目**（生产 333 条），于是既重复又因为缺 order 被排错位置。
+         *
+         * ⚠️ 判据是**「chat + 没有 author」**，不是「scope === 'trace'」——
+         * 工具条目也全是 `trace`（它们本来就不进房间、不进模型），但必须留在时间线上。
+         */
+        if (item.type === 'chat' && item.author === undefined) continue;
 
+        const author = item.author;
         if (author?.role === 'human') {
             // 人插话 = 切段点：这一轮已经有过 bot 输出时，后续同轮的 bot parts 另起一段。
             // 轮起点的第一句人话不切（它之前没有 bot 可打断）。
             if (botSeen.has(item.turnId)) segmentOf.set(item.turnId, (segmentOf.get(item.turnId) ?? 0) + 1);
-            const at = item.order ?? item.seq;
+            /*
+             * 锚点用**发生时刻 `at`**，不用 `order`（2026-12-09 修）。
+             *
+             * 锚点是「谁排在谁前面」的判据，在同一份时间线里只能有一种量纲。原来这里取
+             * `item.order ?? item.seq` —— `order` 是房间内小整数、`seq` 是全局自增，两者
+             * 与下面「没有 order 的条目按 `at` 兜底」的数值根本不是一回事，混在一起比大小
+             * 就把回复间的相对位置搞乱了（实测：两个人同时回复时顺序会颠倒）。
+             * `at` 与 `order` 在房间内同序，用它一处就统一了。
+             */
+            const at = positionKeyOf(item, ladder);
             currentHumanOrder.set(item.turnId, Math.max(currentHumanOrder.get(item.turnId) ?? 0, at));
             const entry: TimelineEntry = {
                 key: item.id,
@@ -447,7 +531,7 @@ export function buildTimeline(
                     : {}),
                 at: item.at,
             };
-            anchors.set(entry.key, at);
+            anchors.set(entry, at);
             entries.push(entry);
             continue;
         }
@@ -480,9 +564,9 @@ export function buildTimeline(
             // 锚点 = 这一「段」开始前最近的一条人的消息之后（+0.5 保证排在它后面、且与它不并列）。
             // 切段时：seg 0 落在轮起点人话之后；seg k 落在触发它的那条插话之后 —— 于是
             // 「人话 → 前半段 → 插话 → 后半段」自然成立，不需要额外的位置魔法。
-            const own = item.order ?? item.seq;
+            const own = positionKeyOf(item, ladder);
             const lastHuman = currentHumanOrder.get(item.turnId) ?? 0;
-            anchors.set(entry.key, lastHuman > own ? lastHuman + 0.5 : own);
+            anchors.set(entry, lastHuman > own ? lastHuman + 0.5 : own);
             entries.push(entry);
         }
         botSeen.add(item.turnId);
@@ -595,7 +679,7 @@ export function buildTimeline(
         // 独立卡片也参加锚点排序：取「插入位置前驱的锚点 + 0.5」，
         // 这样它既在原位（夹在前驱与后继之间），又不会被后面才算出锚点的回复挤到前面
         const previous = slot > 0 ? entries[slot - 1] : undefined;
-        anchors.set(standalone.key, (previous === undefined ? 0 : anchors.get(previous.key) ?? 0) + 0.5);
+        anchors.set(standalone, (previous === undefined ? 0 : anchors.get(previous) ?? 0) + 0.5);
         entries.splice(slot, 0, standalone);
     };
 
@@ -661,7 +745,7 @@ export function buildTimeline(
         });
     }
 
-    attachTurns(entries, options.turns);
+    attachTurns(entries, options.turns, reanchor);
     // 「被停止」挂到该轮**最后一条**发言下方（同一轮可能被插话切成多段，挂最后一段才对）
     // 后置挂载：无摘要模式的结论卡先于 bot 轮落库 —— 到这里 assistant 条目都建好了。
     // 还挂不上（老数据 / 该轮不在窗口）才退回独立条目，插在时间上它该在的位置。
@@ -692,7 +776,7 @@ export function buildTimeline(
         const position = entries.findIndex((entry) => entry.at > standalone.at);
         const slot = position < 0 ? entries.length : position;
         const previous = slot > 0 ? entries[slot - 1] : undefined;
-        anchors.set(standalone.key, (previous === undefined ? 0 : anchors.get(previous.key) ?? 0) + 0.5);
+        anchors.set(standalone, (previous === undefined ? 0 : anchors.get(previous) ?? 0) + 0.5);
         entries.splice(slot, 0, standalone);
     }
 
@@ -714,7 +798,7 @@ export function buildTimeline(
             deliveries: [],
             at: note.at,
         };
-        anchors.set(entry.key, note.anchor);
+        anchors.set(entry, note.anchor);
         entries.push(entry);
     }
 
@@ -723,7 +807,7 @@ export function buildTimeline(
     entries.sort((left, right) => {
         // 没给锚点的是「遍历之后才补的」条目（如「正在输入…」）：它们本来就该落在末尾
         const diff =
-            (anchors.get(left.key) ?? Number.POSITIVE_INFINITY) - (anchors.get(right.key) ?? Number.POSITIVE_INFINITY);
+            (anchors.get(left) ?? Number.POSITIVE_INFINITY) - (anchors.get(right) ?? Number.POSITIVE_INFINITY);
         return diff !== 0 ? diff : (index.get(left.key) ?? 0) - (index.get(right.key) ?? 0);
     });
     return entries;
@@ -735,7 +819,11 @@ export function buildTimeline(
  * 为什么是最后一条：一轮可能被插话切成多条（text → tool → text），结局属于整轮，
  * 只该在末尾说一次；挂到每条上会让页脚重复，挂到第一条会让它出现在半句话下面。
  */
-function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnSettlement>): void {
+function attachTurns(
+    entries: TimelineEntry[],
+    turns?: Record<string, TurnSettlement>,
+    reanchor: (from: TimelineEntry, to: TimelineEntry) => TimelineEntry = (_from, to) => to,
+): void {
     if (turns === undefined) return;
     // 优先挂在 bot 的话上（页脚是"这条回复"的属性）；这一轮压根没有 bot 消息时
     // （空产出 / 直接失败）退到该轮最后一条 notice / error —— 否则那一轮的结局就没地方说了。
@@ -775,7 +863,7 @@ function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnSettle
         const facts = factsOf(turnId, botId);
         const entry = entries[index];
         if (facts === undefined || entry === undefined) continue;
-        entries[index] = { ...entry, turn: facts };
+        entries[index] = reanchor(entry, { ...entry, turn: facts });
         explained.add(turnId);
     }
     // 正主没有（这一轮没说话）：退到该轮最后一条条目上，别让结局无处可说
@@ -784,6 +872,6 @@ function attachTurns(entries: TimelineEntry[], turns?: Record<string, TurnSettle
         const facts = factsOf(turnId);
         const entry = entries[index];
         if (facts === undefined || entry === undefined) continue;
-        entries[index] = { ...entry, turn: facts };
+        entries[index] = reanchor(entry, { ...entry, turn: facts });
     }
 }
