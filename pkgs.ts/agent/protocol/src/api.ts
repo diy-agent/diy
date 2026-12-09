@@ -565,6 +565,22 @@ export const unitsApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 人给自己的那条验收勾一下（或取消）—— 2026-12-09 用户：「人验收的按钮 UI 上需要能点」。
+         *
+         * 为什么单开一个方法而不是让人改整条 unit：账本的写入口一直是 agent 的 `unit_*` 工具，
+         * 界面是旁观窗口。但「我验收了」只有人自己能说 —— 这是唯一一处在界面上写的操作，
+         * 所以把口子收到**只改一个勾**：改不了 title / plan / checks 的文本，也改不了 bot 的勾。
+         */
+        check: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: Id.describe('条目 id'),
+                check: Id.describe('验收条目的 id（`c1` / `c2`…）'),
+                done: z.boolean().describe('true = 人验收了；false = 取消'),
+            },
+            output: Any,
+        }),
     },
 });
 

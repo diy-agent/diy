@@ -2614,6 +2614,35 @@ export async function createDiy2App(opts: {
                  * 「模型到底读到了什么」。
                  */
                 text: async ({ input }) => unitsContextText(unitBoard(store.listUnits(input.id))),
+                /**
+                 * 人给自己的那条验收勾一下（`done: false` = 取消）。
+                 *
+                 * 只改 `humanDone` 一格：文本、bot 的勾、状态一概不碰 —— 界面在账本上的
+                 * 写权限就这一处，收窄到这个粒度才不会有「顺手把需求改掉」的路。
+                 * 事件照发（`onChange` 那条链不动）：人验收了，模型下一轮该看见。
+                 */
+                check: async ({ input }) => {
+                    const unit = store.unitOf(input.id, input.unit);
+                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const checks = unit.checks.map((item) =>
+                        item.id === input.check ? { ...item, humanDone: input.done } : item,
+                    );
+                    if (!checks.some((item) => item.id === input.check)) {
+                        throw new Error(`没有这条验收：${input.check}`);
+                    }
+                    store.saveUnit({
+                        taskId: input.id,
+                        id: input.unit,
+                        title: unit.title,
+                        requirement: unit.requirement,
+                        plan: unit.plan,
+                        checks,
+                        status: unit.status,
+                        owner: unit.owner,
+                    });
+                    const accepted = checks.filter((item) => item.humanDone).length;
+                    return { ok: true, accepted, total: checks.length };
+                },
             },
             links: {
                 list: async ({ input }) => {

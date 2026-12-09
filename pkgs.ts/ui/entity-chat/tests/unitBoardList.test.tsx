@@ -182,6 +182,29 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).toContain('人');
     });
 
+    it('验收行：文本在左、两个标记在右；「人」是可点的按钮，「bot」只是只读标记', () => {
+        detail.value = {
+            need: unit('clickable', {
+                checks: [{ id: 'c1', text: '点导出真落文件', botDone: true, humanDone: false, note: '' }],
+            }),
+            children: [],
+            decisions: [],
+            notes: [],
+        };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="clickable" />);
+        // 顺序：文本 → bot → 人（人那颗是 button，带 aria-pressed 表示当前勾没勾）
+        const textAt = html.indexOf('点导出真落文件');
+        const botAt = html.indexOf('>bot<');
+        const humanAt = html.indexOf('aria-label="人验收这条"');
+        expect(textAt).toBeGreaterThan(-1);
+        expect(botAt).toBeGreaterThan(textAt);
+        expect(humanAt).toBeGreaterThan(botAt);
+        // 文本先出现且占满（flex-1 + 左对齐）
+        expect(html).toContain('flex-1 text-left');
+        // bot 那个只是一段文字，不是按钮：人不能替 bot 勾
+        expect(html).not.toContain('aria-label="bot');
+    });
+
     it('没有子条目 / 产物时不画空行', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);

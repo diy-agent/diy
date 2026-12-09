@@ -530,6 +530,13 @@ export class RpcChatClient implements ChatClient {
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
+        /**
+         * 人给自己的那条验收勾一下（`done: false` = 取消）。
+         *
+         * 这是账本在界面上的**唯一写口**：只能改「人」的勾，改不了文本、也改不了 bot 的勾。
+         */
+        check: (id: string, unit: string, check: string, done: boolean): Promise<{ ok: boolean; accepted: number; total: number }> =>
+            this.call('units.check', { id, unit, check, done }),
     };
 
     /**

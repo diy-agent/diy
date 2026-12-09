@@ -13,7 +13,14 @@
 import { ChevronRight, Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
-import type { JournalLineView, UnitArtifact, UnitDetailView, UnitRawView } from '@diy-agent/chat-transport-rpc';
+import type {
+    JournalLineView,
+    UnitArtifact,
+    UnitCheckView,
+    UnitDetailView,
+    UnitRawView,
+} from '@diy-agent/chat-transport-rpc';
+import { diy2 } from '../store';
 import { useUnitDetail } from '../useUnitDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { ArtifactRow } from './ArtifactRow';
@@ -36,6 +43,88 @@ function Line({ line }: { line: JournalLineView }): React.JSX.Element {
                 </span>
                 <span className="text-[11px] text-foreground">{line.text}</span>
             </span>
+        </li>
+    );
+}
+
+/**
+ * 一条验收：**文本左对齐占满，两个标记贴右**（2026-12-09 用户：「按钮放到后面，文本左对齐」）。
+ *
+ * 两个勾的权限不一样，所以形态也不一样：
+ * · `bot` —— **只读标记**：bot 说自己做完了，人不能替它勾（它走 `unit_update`）
+ * · `人`  —— **可点的按钮**：这是账本在界面上唯一的写口（`units.check`），只改 `humanDone`
+ *
+ * 乐观更新 + 失败回滚：点下去立刻变，写库失败就把值退回去并说明原因 ——
+ * 人在这颗按钮上验的是「我验收了没有」，等 5 秒轮询才动会让人以为没点上。
+ */
+function CheckRow({
+    roomId,
+    unitId,
+    check,
+}: {
+    roomId: string;
+    unitId: string;
+    check: UnitCheckView;
+}): React.JSX.Element {
+    const [done, setDone] = React.useState(check.humanDone);
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState<string | null>(null);
+    // 服务端回来了就以它为准（别人也在改同一条时，最后写库的那个是对的）
+    React.useEffect(() => {
+        setDone(check.humanDone);
+    }, [check.humanDone]);
+
+    const toggle = (): void => {
+        if (busy) return;
+        const next = !done;
+        setDone(next);
+        setBusy(true);
+        setError(null);
+        void diy2.units
+            .check(roomId, unitId, check.id, next)
+            .catch((err: unknown) => {
+                setDone(!next);
+                setError(err instanceof Error ? err.message : String(err));
+            })
+            .finally(() => {
+                setBusy(false);
+            });
+    };
+
+    return (
+        <li className="flex items-start gap-1.5 text-xs">
+            {/* 文本先、左对齐、占满：一行的主角是这句话，标记只是尾巴 */}
+            <span className="min-w-0 flex-1 text-left leading-relaxed text-foreground">{check.text}</span>
+            <span
+                title={check.botDone ? 'bot 说做完了' : 'bot 还没说完成'}
+                className={`mt-px shrink-0 rounded border px-1 ${
+                    check.botDone
+                        ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                        : 'border-border text-muted-foreground/60'
+                }`}
+            >
+                bot
+            </span>
+            <button
+                type="button"
+                aria-pressed={done}
+                aria-label={done ? '取消人验收' : '人验收这条'}
+                title={done ? '人已验收（点一下取消）' : '我来验收（点一下勾上）'}
+                disabled={busy}
+                onClick={toggle}
+                className={`mt-px shrink-0 rounded border px-1 ${
+                    done
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600'
+                        : 'border-border text-muted-foreground/60 hover:border-emerald-500/40 hover:text-emerald-600'
+                } ${busy ? 'opacity-60' : ''}`}
+            >
+                人
+            </button>
+            {error !== null && (
+                <span title={error} className="mt-px shrink-0 text-red-500">
+                    没存上
+                </span>
+            )}
         </li>
     );
 }
@@ -224,30 +313,12 @@ export function UnitNeedDetail({
                                 ) : (
                                     <ul className="flex flex-col gap-1">
                                         {need.checks.map((check) => (
-                                            <li key={check.id} className="flex items-start gap-1.5 text-xs">
-                                                {/* 两个勾分开：bot 说做完 ≠ 人验收了 */}
-                                                <span
-                                                    title={check.botDone ? 'bot 说做完了' : 'bot 还没说完成'}
-                                                    className={`mt-px shrink-0 rounded border px-1 ${
-                                                        check.botDone
-                                                            ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
-                                                            : 'border-border text-muted-foreground/60'
-                                                    }`}
-                                                >
-                                                    bot
-                                                </span>
-                                                <span
-                                                    title={check.humanDone ? '人已验收' : '人还没验收'}
-                                                    className={`mt-px shrink-0 rounded border px-1 ${
-                                                        check.humanDone
-                                                            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600'
-                                                            : 'border-border text-muted-foreground/60'
-                                                    }`}
-                                                >
-                                                    人
-                                                </span>
-                                                <span className="min-w-0 text-foreground">{check.text}</span>
-                                            </li>
+                                            <CheckRow
+                                                key={check.id}
+                                                roomId={roomId}
+                                                unitId={need.id}
+                                                check={check}
+                                            />
                                         ))}
                                     </ul>
                                 )}
