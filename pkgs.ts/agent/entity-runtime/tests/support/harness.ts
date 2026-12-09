@@ -3,7 +3,7 @@
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
 // 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
-import { botOfProfile } from '@diy-agent/protocol';
+import { botOf } from '@diy-agent/protocol';
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
 import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
@@ -107,23 +107,18 @@ export function makeRoom(
     } = {},
 ): Harness {
     const store = options.store ?? openTestStore(':memory:');
-    // 角色是类型级的（2026-11-24）：测试里两个 fixture 就是 project 类型的两个席位
+    /*
+     * 测试里的两个 fixture 直接写成 `bots` 行（2026-12-09：出生模板已删）——
+     * 名字 / 颜色 / 人格 / 模型都是行上的字段，不再从模板派生。
+     */
+    const existing = new Set(store.listBots().map((row) => row.id));
     const roles = [BOT_A, BOT_B];
-    for (const [index, bot] of roles.entries()) {
-        // 已存在的角色不覆盖：rebuild（同一 store 重装配）要看得见「上次改过的模型」
-        if (store.listBotProfiles().some((role) => role.id === bot.id)) continue;
-        store.upsertBotProfile({
-            id: bot.id,
-            type: 'project',
-            name: bot.name,
-            color: bot.color,
-            instructions: bot.persona,
-            primary: index === 0,
-            modelKey: bot.modelKey,
-            reasoningEffort: null,
-            createdAt: index,
-            updatedAt: index,
-        });
+    const insert = store.db.prepare(
+        'INSERT OR IGNORE INTO bots (id, domain_type, domain_id, created_at, model_key, color, instructions) VALUES (?,?,?,?,?,?,?)',
+    );
+    for (const bot of roles) {
+        if (existing.has(bot.id)) continue; // 已存在的不覆盖：rebuild 要看得见「上次改过的模型」
+        insert.run(bot.id, 'project', bot.homeRoomId ?? null, 0, bot.modelKey === '' ? null : bot.modelKey, bot.color, bot.persona);
     }
 
     const spec: Room = options.spec ?? {
@@ -215,7 +210,18 @@ export function makeRoom(
         spec,
         store,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
-        bots: () => (options.bots === undefined ? store.listBotProfiles().map(botOfProfile) : options.bots(store)),
+        // 身份：fixture 里那两个用它们的名字（与 server 一样「名字现算不存」）；
+        // 其余行退成 `bot`（用户 2026-12-09：本 room 里就叫 bot）
+        bots: () =>
+            options.bots === undefined
+                ? store.listBots().map((row) => {
+                      const fixture = roles.find((bot) => bot.id === row.id);
+                      return botOf(row, fixture?.name ?? 'bot', {
+                          color: fixture?.color,
+                          instructions: fixture?.persona,
+                      });
+                  })
+                : options.bots(store),
         emit: (event) => {
             events.push(event);
             for (const listener of listeners) listener(event);

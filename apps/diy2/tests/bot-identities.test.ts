@@ -1,8 +1,12 @@
-// tests/bot-identities.test.ts —— 房间身份表必须同时认 profile id 与实例 id。
+// tests/bot-identities.test.ts —— 房间身份表（2026-12-09 重写：只剩 `bots` 一层）。
 //
-// 回归（2026-11-29）：028 之后房间成员换成 `bot-<领域>`，但 server 的身份表仍只给 profile，
-// `RoomActor.members()` 全部落空 → 发消息报 `room has no bot`。这里直接打装配用的纯函数，
-// 不起整台 app、不碰模型。
+// 历史（2026-11-29）：028 之后房间成员换成 `bot-<领域>`，但 server 的身份表仍只给 profile，
+// `RoomActor.members()` 全部落空 → 发消息报 `room has no bot`。那时靠「实例 + 出生模板」两层修好。
+//
+// 现在出生模板（`bot_profiles`）已经删掉，判据换成三条：
+//   ① `bots` 行直接给身份（颜色 / 人格 / 模型都在行上）
+//   ② 名字**现算不存**：任务 / 项目 bot 取依附对象的名字
+//   ③ 没有可依附对象时（阶段 bot）退成 `bot` —— 用户 2026-12-09：「名字在本 room 统一为 bot」
 
 import { openStore } from '@diy-agent/entity-runtime';
 
@@ -11,32 +15,42 @@ import { describe, expect, it } from 'vitest';
 import { botIdentitiesOf } from '../server/bot-identities';
 
 describe('房间身份表', () => {
-    it('profile 与领域实例并存，实例沿用出生模板的名字 / 颜色', () => {
+    it('bots 行直接给身份；新建时用该类型的出厂值', () => {
         const store = openStore(':memory:');
-        store.upsertBotProfile({
-            id: 'bot-profile-task',
-            type: 'task',
-            name: '任务助手',
-            color: '#abcdef',
-            instructions: '任务视角',
-                modelKey: null,
-            reasoningEffort: null,
-            createdAt: 0,
-            updatedAt: 0,
-        });
         const instanceId = store.ensureBot('task', 'task-demo');
-        expect(instanceId).toBe('bot-task-demo');
-        if (instanceId === undefined) throw new Error('ensureBot 没建出实例');
 
-        const bots = botIdentitiesOf(store);
-        // 老口径仍在：还没迁到实例的库靠 profile 当成员
-        expect(bots.map((bot) => bot.id)).toContain('bot-profile-task');
-        // 新口径：成员用实例 id，名字 / 颜色 / 人格继承模板
-        expect(bots.find((bot) => bot.id === instanceId)).toMatchObject({
-            id: instanceId,
-            name: '任务助手',
-            color: '#abcdef',
-            persona: '任务视角',
+        expect(instanceId).toBe('bot-task-demo');
+        const bot = botIdentitiesOf(store).find((item) => item.id === instanceId);
+        expect(bot).toBeDefined();
+        // task 的出厂值（`bot-defaults.ts`）：颜色 #a3e635 + 一句任务视角
+        expect(bot?.color).toBe('#a3e635');
+        expect(bot?.persona).toContain('任务视角');
+    });
+
+    it('名字从依附对象来：任务 bot 叫任务名，项目 bot 叫项目名', () => {
+        const store = openStore(':memory:');
+        store.saveProject({ id: 'proj:1', name: '项目', workspace: '/tmp' });
+        store.saveRoom({
+            id: 'task-demo',
+            type: 'task',
+            data: { title: '把机器人配置删掉', status: 'open', projectId: 'proj:1' },
+            members: [],
         });
+        const botId = store.ensureBot('task', 'task-demo');
+        expect(botIdentitiesOf(store).find((item) => item.id === botId)?.name).toBe('把机器人配置删掉');
+    });
+
+    it('认不出依附对象时退成 bot（阶段 bot 的 domainId 不是房间）', () => {
+        const store = openStore(':memory:');
+        const stageBot = store.ensureBot('flow-stage', 'fl-abc:dev');
+        const bot = botIdentitiesOf(store).find((item) => item.id === stageBot);
+        expect(bot?.name).toBe('bot');
+    });
+
+    it('模型直接取 bots 行上的值（没有模板可继承）', () => {
+        const store = openStore(':memory:');
+        const botId = store.ensureBot('task', 'task-demo');
+        store.setBotModel(botId, 'vendor@acct/model-x');
+        expect(botIdentitiesOf(store).find((item) => item.id === botId)?.modelKey).toBe('vendor@acct/model-x');
     });
 });

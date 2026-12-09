@@ -185,7 +185,6 @@ export type {
     Author,
     Bot,
     BotOutcome,
-    BotProfile,
     BotRow,
     BotState,
     Delivery,

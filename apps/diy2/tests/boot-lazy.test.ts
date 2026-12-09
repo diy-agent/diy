@@ -42,17 +42,6 @@ beforeEach(async () => {
      * 这样启动时库里就有多个房间，能验证「没构造 actor 也全都列得出来」。
      */
     const fixture = openStore(join(home, 'diy2.db'));
-    fixture.upsertBotProfile({
-        id: 'profile-lazy',
-        type: 'task',
-        name: '任务助手',
-        color: '#a1a1aa',
-        instructions: '',
-        modelKey: null,
-        reasoningEffort: null,
-        createdAt: 1,
-        updatedAt: 1,
-    });
     seedSampleRooms(fixture);
     fixture.saveTask({
         id: newEntityId(),
@@ -155,7 +144,7 @@ describe('启动不构造房间 actor（懒建）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const payload = await binding.invoke<unknown, { rows: Array<{ roomId: string; queued?: number }> }>(
-                'diy2.botProfiles.rows',
+                'diy2.bots.rows',
                 { input: {} },
             );
             const mine = payload.rows.filter((row) => row.roomId === task.id);

@@ -441,7 +441,7 @@ export interface Store {
      * 写某个 bot 实例的模型覆盖（2026-12-04）：`null` = 清掉覆盖、回到继承出生模板。
      * 只改这一行；调用方负责让它生效（重建房间 actor，session 才会用新模型）。
      */
-    setBotModel(botId: string, modelKey: string | null): void;
+    setBotModel(botId: string, modelKey: string | null, reasoningEffort?: string | null): void;
     /**
      * 保证某个领域对象有自己的 bot：有就返回它，没有就按该类型模板建一个。
      *
@@ -565,18 +565,6 @@ export interface Store {
     // 读的时候 **先查库、查不到回落内置常量** —— 出厂就有 dev-review 可用，
     // 改过之后以库里的为准。
     listFlowSpecs(): FlowSpec[];
-    /**
-     * 阶段 bot 的「名字 + 人设」——从它所属那次 run 的 `stages` 快照里取（2026-12-09）。
-     *
-     * 为什么需要：阶段 bot 的 `domain_id` 形如 `${runId}:${stageId}`，它**不是一个房间**，
-     * 所以 `derivedName` 那条「从依附对象取名」的路走不通。这两样原先存在 `bot_profiles` 上
-     * （每个阶段一份模板），模板删掉后必须换个地方拿。
-     *
-     * 为什么读 `flow_runs.stages` 而不是给 `bots` 加 name 列：用户 2026-12-02 明确否过
-     * 「把名字存快照」——存了之后阶段改名，bot 还叫旧名。`stages` 是**那次 run 自己的**序列，
-     * 本来就该跟着那个 run 走，改名只影响新 run，语义正确。
-     */
-    flowStageTraitsOf(domainId: string): { name: string; instruction: string } | undefined;
     flowSpecOf(id: string): FlowSpec | undefined;
     /** 保存（新建或更新，version 自增）；调用方负责先 `validateStages` */
     saveFlowSpec(input: FlowSpecInput, options?: { builtin?: boolean }): FlowSpec;
@@ -707,6 +695,7 @@ export interface Store {
     deleteInterruptedFacts(roomId: string, turnId: string, botId: string): number;
     appendRoomEntry(roomId: string, entry: RoomEntry): void;
     roomEntries(roomId: string): RoomEntry[];
+    appendItem(roomId: string, item: Item): Item;
     itemsOf(roomId: string, afterSeq?: number): Item[];
     /**
      * 按**条目 id** 取若干条（`unit.source_message_id` 指向它）。找不到的 id 静默缺席 ——
@@ -2342,11 +2331,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const result = db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return result.changes > 0;
         },
-        setBotModel(botId: string, modelKey: string | null): void {
+        setBotModel(botId: string, modelKey: string | null, reasoningEffort?: string | null): void {
             db.prepare('UPDATE bots SET model_key = ? WHERE id = ?').run(
                 modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
                 botId,
             );
+            // effort 不传 = 不动（模型 chip 与 effort chip 各自只改自己那个）
+            if (reasoningEffort !== undefined) {
+                db.prepare('UPDATE bots SET reasoning_effort = ? WHERE id = ?').run(
+                    reasoningEffort === null || reasoningEffort.trim() === '' ? null : reasoningEffort.trim(),
+                    botId,
+                );
+            }
         },
         appendItem(roomId: string, item: Item): Item {
             const result = db
@@ -2420,26 +2416,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 .all() as Record<string, unknown>[];
             return rows.map(flowSpecOfRow);
         },
-        flowStageTraitsOf(domainId: string) {
-            const [runId, stageId] = domainId.split(':');
-            if (runId === undefined || stageId === undefined) return undefined;
-            const row = db.prepare('SELECT stages FROM flow_runs WHERE id = ?').get(runId) as
-                | { stages: string }
-                | undefined;
-            if (row === undefined) return undefined;
-            let stages: Array<{ id?: string; name?: string; executor?: { data?: { instruction?: string } } }>;
-            try {
-                stages = JSON.parse(row.stages) as typeof stages;
-            } catch {
-                return undefined;
-            }
-            const stage = stages.find((item) => item.id === stageId);
-            if (stage === undefined) return undefined;
-            return {
-                name: typeof stage.name === 'string' ? stage.name : stageId,
-                instruction: stage.executor?.data?.instruction ?? '',
-            };
-        },
+
         flowSpecOf(id) {
             const row = db.prepare('SELECT * FROM flow_specs WHERE id = ?').get(id) as
                 | Record<string, unknown>

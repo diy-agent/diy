@@ -10,7 +10,7 @@
 import { formatAddress, knownPage, parseAddress, sameAddress } from '@diy-agent/entity-chat';
 import { describe, expect, it } from 'vitest';
 
-import { BOTS_ADDRESS, botsAddressOf, botTypeOf, sectionOf, SETTINGS_ADDRESS, SETTINGS_PAGE } from '../src/workbench/settings';
+import { sectionOf, SETTINGS_ADDRESS, SETTINGS_PAGE } from '../src/workbench/settings';
 
 describe('设置页地址', () => {
     it('页类型已注册（注册是 settings.ts 的模块级副作用）', () => {
@@ -31,39 +31,11 @@ describe('设置页地址', () => {
         expect(parseAddress('/settings')).toBeUndefined();
     });
 
-    it('「看哪一段」是地址的一部分：/settings/bots 与 /settings/model 不是同一处', () => {
-        expect(sameAddress(parseAddress('/settings/bots'), SETTINGS_ADDRESS)).toBe(false);
-    });
-
-    it('机器人段也是一个能贴的地址：/settings/bots', () => {
-        expect(formatAddress(BOTS_ADDRESS)).toBe('/settings/bots');
-        expect(sameAddress(parseAddress('/settings/bots'), BOTS_ADDRESS)).toBe(true);
-    });
-
-    it('不认识的段落到缺省段（手改地址 / 旧链接不炸）', () => {
-        expect(sectionOf('model')).toBe('model');
-        expect(sectionOf('bots')).toBe('bots');
+    it('机器人段已整段删掉：老链接 /settings/bots 落到缺省的模型段（不报错、不白屏）', () => {
+        // 2026-12-09 `bot_profiles` 下线，设置页「机器人」那一段一起删
+        expect(sectionOf('bots')).toBe('model');
+        expect(sectionOf('bots:task')).toBe('model');
         expect(sectionOf('随便写的')).toBe('model');
         expect(sectionOf('')).toBe('model');
-    });
-
-    it('机器人深链：/settings/bots/task 是一个能贴的地址，且落到机器人段', () => {
-        const address = botsAddressOf('task');
-        expect(formatAddress(address)).toBe('/settings/bots/task');
-        const parsed = parseAddress('/settings/bots/task');
-        expect(sameAddress(parsed, address)).toBe(true);
-        // 贴进来 / 刷新都靠这两行：段还得是机器人段，类型还得认得出来
-        expect(sectionOf(parsed!.id)).toBe('bots');
-        expect(botTypeOf(parsed!.id)).toBe('task');
-        expect(botTypeOf('bots:project')).toBe('project');
-    });
-
-    it('深链只做 task / project：其余类型回落整张列表', () => {
-        expect(formatAddress(botsAddressOf('stock'))).toBe('/settings/bots');
-        expect(botTypeOf('bots')).toBeUndefined();
-        expect(botTypeOf('bots:stock')).toBeUndefined();
-        expect(botTypeOf('bots:task:extra')).toBeUndefined();
-        // 即便类型不认识，段依旧是机器人段（不静默掉到模型段）
-        expect(sectionOf('bots:stock')).toBe('bots');
     });
 });

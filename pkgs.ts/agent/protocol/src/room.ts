@@ -2,7 +2,7 @@
 //
 // 这里是唯一的实现点：后端路由、前端补全、UI 文案都从这里取，不再各写一份。
 
-import type { Bot, BotProfile, BotProfileDefaults, Room, RoomMember } from './types';
+import type { Bot, Room, RoomMember } from './types';
 
 // ── 角色 → 成员（派生的唯一实现）─────────────────────────────────
 

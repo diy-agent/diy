@@ -73,50 +73,10 @@ export interface Room {
 }
 
 /**
- * 角色：一种工作对象类型（project / task / 任意插件类型）上的**固定席位**。
+ * bot 在房间里的化身：运行时与前端补全实际消费的形状。
  *
- * 为什么不是「每个房间一个 bot」：真库 35 个 bot 与 35 个容器 1:1 同名、task 侧 27 个
- * personas 全同 —— 那个「全局身份」既没被复用、又要每建一个容器复制一份。角色是类型级
- * 的，新建任务自动出现在新任务房间里，一个房间一份会话（键 `(entity_id, 角色 id)`）。
- */
-export interface BotProfile {
-    id: string;
-    /** 归属的工作对象类型：project / task / 任意自定义（与 Room.type 同一个词表） */
-    type: string;
-    name: string;
-    color: string;
-    /** 人格段（原 persona）：拼进系统提示词；空 = 只有类型通用部分 */
-    instructions: string;
-    /** 模型限定名 `providerId/modelId`；null = 继承房间 → 全局默认 */
-    modelKey: string | null;
-    /** 推理强度（provider 支持的枚举值）；null = 用模型/服务商缺省 */
-    reasoningEffort: string | null;
-    createdAt: number;
-    updatedAt: number;
-}
-
-/**
- * 类型默认配置（2026-11-26）：一类工作对象共享的 model / effort。
- *
- * 为什么要有它：几百个任务 bot 不该各配一份模型 —— 只按类型配一套，
- * bot_roles 上的 model_key / reasoning_effort 只在个别 bot 需要 override 时才填。
- * 实际值 = bot 的 override ?? 类型默认 ?? 房间 ?? 全局默认。
- */
-export interface BotProfileDefaults {
-    /** 工作对象类型：project / task / 任意自定义（与 BotProfile.type 同一个词表） */
-    type: string;
-    /** 模型限定名 `providerId/modelId`；null = 没配，继续继承房间 → 全局默认 */
-    modelKey: string | null;
-    /** 推理强度；null = 用模型/服务商缺省 */
-    reasoningEffort: string | null;
-    updatedAt: number;
-}
-
-/**
- * 角色在某个房间里的化身：运行时与前端补全实际消费的形状。
- *
- * 保留 `persona` 这个名字（而不是 `instructions`），因为房间侧的一切——成员解析、
- * 三级模型继承、@ 补全——都按「这个房间里的人格」讲；`botOfRole` 是唯一的转换点。
+ * 2026-12-09 起它是**`bots` 那一行的等价物**（`bot_profiles` 出生模板已删）——
+ * 颜色 / 人格 / 模型都在行上，名字现算不存（见 `botOf`）。
  */
 export interface Bot {
     id: string;

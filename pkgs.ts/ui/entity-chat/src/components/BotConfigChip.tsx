@@ -12,8 +12,8 @@ import * as React from 'react';
 
 import type { Room } from '../model';
 import { modelOfKey } from '../models';
-import { botProfiles, type BotProfile } from '../botProfiles';
 import { actions, useBotProfiles, useDefaultModelKey, useProviders, useSessionModelOf } from '../store';
+import type { BotProfile } from '../store';
 import { EffortButtons, useEffortOptions } from './EffortButtons';
 import { Modal } from './Dialogs';
 import { ModelSelectPanel } from './ModelSelectPanel';
@@ -64,7 +64,7 @@ export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRol
             setBusy(true);
             setError(undefined);
             // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（组件会退优化）
-            await botProfiles.update({ id: role.id, ...patch }).then(
+            await actions.setBotModel(role.id, patch).then(
                 // 保存成功后重拉会话：服务端已经把新模型推给已建 session，
                 // 这里同步 UI 的「实际模型」（否则 chip 要等下一次面板刷新才变）
                 () => actions.refreshSessions(room.id),

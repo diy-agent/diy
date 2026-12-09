@@ -245,8 +245,8 @@ export function WorkflowBotsRoster({
     };
 
     const saveModel = (botId: string, key: string): void => {
-        void diy2.botProfiles
-            .setBotModel({ botId, modelKey: key === '' ? null : key })
+        void diy2.bots
+            .setModel({ botId, modelKey: key === '' ? null : key })
             .then(() => setPicking(null))
             .catch((reason: unknown) =>
                 setNote(`模型没改成：${reason instanceof Error ? reason.message : String(reason)}`),
