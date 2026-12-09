@@ -211,8 +211,8 @@ describe('/rpc 房间事件流', () => {
             let first = '';
             let second = '';
             try {
-                first = seed.saveUnit({ taskId: 'task:t-001', title: '一条需求', body: '', status: 'open' }).id;
-                second = seed.saveUnit({ taskId: 'task:t-001', title: '另一条', body: '', status: 'closed' }).id;
+                first = seed.saveUnit({ taskId: 'task:t-001', requirement: '一条需求', body: '', status: 'open' }).id;
+                second = seed.saveUnit({ taskId: 'task:t-001', requirement: '另一条', body: '', status: 'closed' }).id;
             } finally {
                 seed.db.close();
             }

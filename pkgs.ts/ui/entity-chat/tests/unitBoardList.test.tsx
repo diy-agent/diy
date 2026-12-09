@@ -36,7 +36,6 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
     return {
         id,
         number: 0,
-        title: `需求 ${id}`,
         requirement: `需求 ${id}`,
         body: '',
         accept: '有验收',
@@ -152,7 +151,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
 
 describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二轮）', () => {
     it('标题 / 状态不再出现第二遍（展开头已删）', () => {
-        detail.value = { need: unit('solo', { title: '导出能用', number: 7 }), children: [], decisions: [], notes: [] };
+        detail.value = { need: unit('solo', { requirement: '导出能用', number: 7 }), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         // 用户报的「同一句话显示 3 次」：卡面算一处，展开区一处都不该再有
         expect(html).not.toContain('导出能用');
@@ -164,7 +163,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         detail.value = {
             need: unit('solo'),
             // 老前端 / 老响应里可能还带着 children：界面必须当它不存在
-            children: [{ id: 'child-goal', title: '小目标 A', status: 'closed', accept: '' }],
+            children: [{ id: 'child-goal', requirement: '小目标 A', status: 'closed', accept: '' }],
             decisions: [],
             notes: [],
         };
@@ -268,13 +267,13 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
 describe('行首带号（2026-12-01）', () => {
     it('卡片行显示 `#N`（与任务 `#52` 同一套写法）', () => {
         board.value = boardOf([
-            unit('goal-1', { number: 1, title: '导出能用' }),
-            unit('need-1', { number: 2, title: '点一下真落文件' }),
+            unit('goal-1', { number: 1, requirement: '导出能用' }),
+            unit('need-1', { number: 2, requirement: '点一下真落文件' }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         // 2026-12-09 起号单独在状态栏里（正文是两行需求），不再拼成「#1 标题」一行
         expect(html).toContain('#1');
         expect(html).toContain('#2');
-        expect(html).toContain('需求 need-1');
+        expect(html).toContain('点一下真落文件');
     });
 });

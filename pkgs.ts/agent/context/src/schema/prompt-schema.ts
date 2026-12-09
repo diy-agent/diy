@@ -78,11 +78,12 @@ export type FactsCell = z.infer<typeof FactsCellSchema>;
  * 两种粒度：`UNIT_HEAD`（只有 id + 标题，给 ready / doing 这些行动指令）与 `UNIT_REF`
  * （+ deps，给 `layers` 里的全图）。blocked / done 不单列 —— 它们是 `layers` 的派生读法。
  */
-/** 一条 unit 在「行动指令」里的样子：只点名 id + 标题（前置在 `layers` 里） */
+/** 一条 unit 在「行动指令」里的样子：只点名 id + 需求首行（2026-12-09 起没有 title 字段） */
 const UNIT_HEAD = z.object({
-    id: z.string().describe('unit id（任务内唯一；拆图时自起的 key，如 state / cancel-tool）'),
-    title: z.string().describe('这一件是什么产出（能被验收，不是动作：写「什么改好了」，不是「改哪个文件」）'),
-    batch: z.string().optional().describe('所属交付批次 id；缺省 = 还没分批'),
+    id: z.string().describe('unit id（任务内唯一；就是工具参数里的 id，如 u3）'),
+    requirement: z
+        .string()
+        .describe('需求的首行短形态（截断；全文用 unit_get —— 不要凭它猜细节）'),
 });
 
 /**
@@ -317,7 +318,7 @@ export const AssembleGlobalsSchema = z.object({
              * 现在这一轮做的那一条（`tasks.focus_unit`，任务级**单值**）。
              *
              * 2026-12-09 用户裁：卡和任务同构，状态只剩 open / closed，「在做」不是状态而是
-             * 这个指针 —— 所以这里给出 id / number / title 三个字段（模型复述时要念「#号 标题」）。
+             * 这个指针 —— 所以这里给出 id / number / requirement 三个字段（模型复述时要念「#号 + 需求首行」）。
              * 没有聚焦就不出这个键（不造 `focus: null` 的空壳）。
              */
             focus: UNIT_HEAD.extend({ number: z.number().int() })

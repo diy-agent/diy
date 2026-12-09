@@ -17,7 +17,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import { UNIT_STATUSES, type Store, type UnitRecord } from '../db';
-import { unitBoard, unitTreeLines, type UnitBoard } from '../units';
+import { unitBoard, unitLabel, unitTreeLines, type UnitBoard } from '../units';
 import { toolReminder, type RemindMode } from '../units-remind';
 
 /** 工具写入落点：只认 store + 一个 taskId（unit 是 task 私有的，id 只在该 task 内唯一） */
@@ -74,13 +74,13 @@ const KEY_PATTERN = /^[a-z][a-z0-9_-]{0,23}$/;
  */
 function briefBoard(host: UnitHost) {
     const board = boardOf(host);
-    const titleOf = (id: string): string => board.rows.find((row) => row.id === id)?.title ?? '';
+    const labelOf = (id: string): string => unitLabel(board.rows.find((row) => row.id === id)?.requirement ?? '');
     const number = board.focus === null ? 0 : (board.rows.find((row) => row.id === board.focus)?.number ?? 0);
     return {
         ...(board.focus === null
             ? {}
-            : { focus: { id: board.focus, number, title: titleOf(board.focus) } }),
-        ready: board.ready.map((id) => ({ id, title: titleOf(id) })),
+            : { focus: { id: board.focus, number, requirement: labelOf(board.focus) } }),
+        ready: board.ready.map((id) => ({ id, requirement: labelOf(id) })),
         counts: {
             open: board.rows.filter((row) => row.status === 'open').length,
             closed: board.rows.filter((row) => row.status === 'closed').length,
@@ -115,12 +115,14 @@ function emit(host: UnitHost, event: string, data: unknown, options?: { quiet?: 
     if (options?.quiet === true) return;
     if (host.onChange !== undefined) {
         const verb = event === EVENT.added ? 'add' : event === EVENT.dropped ? 'drop' : 'update';
-        const payload = data as { ids?: readonly string[]; id?: string; title?: string; number?: number } | undefined;
+        const payload = data as
+        | { ids?: readonly string[]; id?: string; title?: string; requirement?: string; number?: number }
+        | undefined;
         const ids = payload?.ids ?? (payload?.id === undefined ? [] : [payload.id]);
         const label =
             payload?.number === undefined
-                ? (payload?.title ?? ids.join(' / '))
-                : `#${String(payload.number)} ${payload.title ?? ''}`.trim();
+                ? (payload?.requirement ?? payload?.title ?? ids.join(' / '))
+                : `#${String(payload.number)} ${payload.requirement ?? payload?.title ?? ''}`.trim();
         host.onChange({ verb, ids, summary: label });
     }
 }
@@ -134,13 +136,13 @@ function emit(host: UnitHost, event: string, data: unknown, options?: { quiet?: 
 function notifyChange(
     host: UnitHost,
     verb: 'add' | 'update' | 'drop',
-    rows: readonly { id: string; number?: number; title?: string }[],
+    rows: readonly { id: string; number?: number; requirement?: string; title?: string }[],
 ): void {
     if (host.onChange === undefined || rows.length === 0) return;
     const ids = rows.map((row) => row.id);
     const label =
         rows.length === 1
-            ? `#${String(rows[0]!.number ?? '')} ${rows[0]!.title ?? ''}`.replace(/^#\s/, '#').trim()
+            ? `#${String(rows[0]!.number ?? '')} ${rows[0]!.requirement ?? rows[0]!.title ?? ''}`.replace(/^#\s/, '#').trim()
             : `${String(rows.length)} 条：${rows.map((row) => (row.number === undefined ? row.id : `#${String(row.number)}`)).join(' / ')}`;
     host.onChange({ verb, ids, summary: label });
 }
@@ -178,8 +180,8 @@ export function unitTools(host: UnitHost): ToolSet {
                 '· 正例：「deleteRoom 事务化（中途失败不留半个删）」「unit 取消后下游不再引用它，且给得出原因」。',
                 '',
                 '**字段分工（写错格子就是「把需求当记事本」的根源）**：',
-                '· `title` = 要成什么：**一句话**，人能验收的产出。出现第二个句号 / 编号列表 = 该拆或该写进 plan。',
-                '· `plan`  = 怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 可长、可推翻、可重写，**不污染 title**。',
+                '· `requirement` = **需求全文**（人说的那段话，可多行）：它是这条工作唯一的名字，没有单独的短名。',
+                '· `plan`  = 怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 可长、可推翻、可重写，**不写进 requirement**。',
                 '· `checks`= 怎么算完：逐条验收，每条两个勾（bot 勾完成 / 人勾验收）。空 = 人一眼看得见的窟窿。',
                 '',
                 '粒度参考：一次 2~7 条；再多就看看它们是不是其实是几件独立的事。',
@@ -198,22 +200,22 @@ export function unitTools(host: UnitHost): ToolSet {
                                 .describe(
                                     '这条 unit 的 id（自起的短名，如 state / cancel-tool）；后面的项与以后的操作都用它引用',
                                 ),
-                            title: z
-                                .string()
-                                .min(1)
-                                .describe('一件能被验收的产出（不是动作：写「什么改好了」，不是「改哪个文件」）'),
                             requirement: z
                                 .string()
                                 .optional()
                                 .describe(
-                                    '用户需求全文（人写的那段话，可多行）：卡片正面两行、展开看全。' +
-                                        '不填就用 title；填了 title 仍作短名（列表/指代用）',
+                                    '需求全文（人说的那段话，可多行）：这条工作**唯一的名字**，也是卡片上显示的内容' +
+                                        '（按视图宽度截首行）。写完能被人验收的那件事就写在第一行。**必填**',
                                 ),
+                            title: z
+                                .string()
+                                .optional()
+                                .describe('@deprecated 没有短名字段了：不传 requirement 时会被当作 requirement'),
                             plan: z
                                 .string()
                                 .optional()
                                 .describe(
-                                    '怎么做：步骤 / 改哪个文件 / 跑什么命令。**步骤写这里，不写进 title**；可推翻重写。' +
+                                    '怎么做：步骤 / 改哪个文件 / 跑什么命令。**步骤写这里，不写进 requirement**；可推翻重写。' +
                                         '（老参数名 body 仍可用，会当作 plan）',
                                 ),
                             checks: z
@@ -261,10 +263,11 @@ export function unitTools(host: UnitHost): ToolSet {
                 // `key` 只是**本批内的别名**：真 id 由系统分配（`u3` ⇔ `#3`）。一级账本，没有第二趟。
                 const idOfKey = new Map<string, string>();
                 for (const item of items) {
+                    const requirement = item.requirement ?? item.title ?? '';
+                    if (requirement.trim() === '') throw new Error(`unit 的 requirement（需求全文）不能为空：${item.key}`);
                     const saved = host.store.saveUnit({
                         taskId: host.taskId,
-                        title: item.title,
-                        requirement: item.requirement ?? item.title,
+                        requirement,
                         plan: item.plan ?? item.body ?? '',
                         /*
                          * **人那个勾不由模型写**（2026-12-09 用户裁「关闭权在人」）：
@@ -285,14 +288,15 @@ export function unitTools(host: UnitHost): ToolSet {
                     });
                     idOfKey.set(item.key, saved.id);
                 }
-                const added: Array<{ id: string; number: number; key: string; title: string }> = [];
+                const added: Array<{ id: string; number: number; key: string; requirement: string }> = [];
                 for (const item of items) {
                     const id = idOfKey.get(item.key) ?? '';
                     const saved = host.store.unitOf(host.taskId, id);
                     const number = saved?.number ?? 0;
                     // quiet：批量建 N 条时逐条发消息会刷屏，收尾用 notifyChange 合并成一条
-                    emit(host, EVENT.added, { id, number, title: item.title }, { quiet: true });
-                    added.push({ id, number, key: item.key, title: item.title });
+                    const requirement = item.requirement ?? item.title ?? '';
+                    emit(host, EVENT.added, { id, number, requirement }, { quiet: true });
+                    added.push({ id, number, key: item.key, requirement });
                 }
                 notifyChange(host, 'add', added);
                 const board = boardOf(host);
@@ -337,7 +341,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     focus:
                         id === null || unit === undefined
                             ? null
-                            : { id, number: unit.number, title: unit.title },
+                            : { id, number: unit.number, requirement: unitLabel(unit.requirement) },
                     ready: boardOf(host).ready,
                 };
             },
@@ -345,13 +349,13 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_update: tool({
             description:
-                '改一条 unit：title / requirement / plan / checks / owner，或推状态（closed=做完、open=退回去重做）。' +
-                '**字段分工**：title = 要成什么（一句话）；requirement = 人的需求全文；plan = 怎么做；checks = 怎么算完（逐条）。' +
+                '改一条 unit：requirement / plan / checks / owner，或推状态（closed=做完、open=退回去重做）。' +
+                '**字段分工**：requirement = 需求全文（唯一的名字）；plan = 怎么做；checks = 怎么算完（逐条）。没有 title。' +
                 '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
             inputSchema: z.object({
                 id: z.string(),
-                title: z.string().min(1).optional(),
+                title: z.string().optional().describe('@deprecated 没有 title 了：传它就当作 requirement 的新值'),
                 requirement: z
                     .string()
                     .optional()
@@ -456,21 +460,15 @@ export function unitTools(host: UnitHost): ToolSet {
                 const next = host.store.saveUnit({
                     taskId: host.taskId,
                     id,
-                    title: title ?? current.title,
-                    /*
-                     * 只改标题**不许覆盖需求全文**（2026-12-09 复审：`title` 一调，人写的多行需求
-                     * 就被替换成那句短名 —— lab 里 158 条 requirement ≠ title，其中 37 条超 200 字）。
-                     * 新条目的 requirement 由 unit_add 给（缺省回落 title）；这里只认显式传的值。
-                     */
-                    requirement: requirement ?? current.requirement,
+                    // 没有 title 字段了：老参数 title 只在 requirement 缺省时当它的新值
+                    requirement: requirement ?? title ?? current.requirement,
                     plan: plan ?? body ?? current.plan,
                     checks: nextChecks,
                     status: nextStatus,
                     ...(owner === undefined ? {} : { owner }),
                 });
                 const fields = {
-                    ...(title === undefined ? {} : { title }),
-                    ...(requirement === undefined ? {} : { requirement }),
+                    ...(requirement === undefined && title === undefined ? {} : { requirement: requirement ?? title }),
                     ...(plan === undefined ? {} : { plan }),
                     ...(checks === undefined ? {} : { checks }),
                     ...(owner === undefined ? {} : { owner }),
@@ -488,7 +486,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     ok: true,
                     id,
                     number: next.number,
-                    title: next.title,
+                    requirement: unitLabel(next.requirement),
                     status: next.status,
                     ready: boardOf(host).ready,
                 };
@@ -498,7 +496,7 @@ export function unitTools(host: UnitHost): ToolSet {
         unit_drop: tool({
             description:
                 '取消一条 unit：**从账本里真删掉**（只有一级，不会牵连别的条目）。' +
-                '必须给 reason —— 事件里会留下 title + reason，所以「这条为什么没了」以后还查得到。',
+                '必须给 reason —— 事件里会留下需求首行 + reason，所以「这条为什么没了」以后还查得到。',
             inputSchema: z.object({
                 id: z.string(),
                 reason: z.string().min(1).describe('为什么取消（一句话，给未来的自己看）'),
@@ -507,7 +505,7 @@ export function unitTools(host: UnitHost): ToolSet {
                 const current = need(host, id);
                 if (host.store.unitFocusOf(host.taskId) === id) host.store.setUnitFocus(host.taskId, null);
                 host.store.removeUnit(host.taskId, id);
-                emit(host, EVENT.dropped, { id, title: current.title, reason });
+                emit(host, EVENT.dropped, { id, requirement: unitLabel(current.requirement), reason });
                 return {
                     ok: true,
                     dropped: id,
@@ -518,9 +516,9 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（title / requirement / plan / checks / source 状态 / owner）。' +
-                '`title` = 要成什么（一句话）；`plan` = 怎么做（步骤）；`checks` = 怎么算完（逐条，两个勾分开；' +
-                '空数组 = 还没写，该补）；`source` = 这条需求来自哪句人话。',
+                '看一条 unit 的全文（requirement / plan / checks / source / 状态 / owner）。' +
+                '`requirement` = 需求全文（这条工作唯一的名字）；`plan` = 怎么做（步骤）；' +
+                '`checks` = 怎么算完（逐条，两个勾分开；空数组 = 还没写，该补）；`source` = 这条需求来自哪句人话。',
             inputSchema: z.object({ id: z.string() }),
             execute: async ({ id }) => {
                 const unit = need(host, id);
@@ -528,7 +526,6 @@ export function unitTools(host: UnitHost): ToolSet {
                 return {
                     id: unit.id,
                     number: unit.number,
-                    title: unit.title,
                     requirement: unit.requirement,
                     plan: unit.plan,
                     checks: unit.checks,

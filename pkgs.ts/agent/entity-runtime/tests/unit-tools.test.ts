@@ -60,7 +60,7 @@ function humanAcceptAll(store: ReturnType<typeof setup>['store'], taskId: string
     store.saveUnit({
         taskId,
         id: unitId,
-        title: unit.title,
+        requirement: unit.requirement,
         requirement: unit.requirement,
         plan: unit.plan,
         checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
@@ -97,12 +97,12 @@ describe('unit 工具', () => {
                 { key: 'second', title: '同批第二条' },
                 { key: 'first', title: '同批第一条' },
             ],
-        })) as { added: Array<{ id: string; title: string }>; ready: string[] };
+        })) as { added: Array<{ id: string; requirement: string }>; ready: string[] };
 
         // 2026-12-01：身份 = `uN`（与 `#N` 同源），key 只在本批里当别名
         expect(added.added).toEqual([
-            { id: 'u1', number: 1, key: 'second', title: '同批第二条' },
-            { id: 'u2', number: 2, key: 'first', title: '同批第一条' },
+            { id: 'u1', number: 1, key: 'second', requirement: '同批第二条' },
+            { id: 'u2', number: 2, key: 'first', requirement: '同批第一条' },
         ]);
         // 一级账本：建出来就能挑，没有「母项不执行」这回事
         expect(added.ready).toEqual(['u1', 'u2']);
@@ -237,7 +237,7 @@ describe('unit 工具', () => {
         store.saveUnit({
             taskId: 't1',
             id: 'u1',
-            title: unit.title,
+            requirement: unit.requirement,
             requirement: unit.requirement,
             plan: unit.plan,
             checks: [{ ...unit.checks[0]!, humanDone: true }],
@@ -288,7 +288,7 @@ describe('unit 工具', () => {
         store.saveUnit({
             taskId: 't1',
             id: 'u1',
-            title: unit.title,
+            requirement: unit.requirement,
             requirement: unit.requirement,
             plan: unit.plan,
             checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
@@ -301,7 +301,7 @@ describe('unit 工具', () => {
         expect(closed.status).toBe('closed');
     });
 
-    it('只改 title 不覆盖需求全文；重发验收时人的勾按文本继承', async () => {
+    it('重发验收时人的勾按文本继承（改别的字段不碰 requirement）', async () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
@@ -318,7 +318,7 @@ describe('unit 工具', () => {
         store.saveUnit({
             taskId: 't1',
             id: 'u1',
-            title: unit.title,
+            requirement: unit.requirement,
             requirement: unit.requirement,
             plan: unit.plan,
             checks: unit.checks.map((check, index) => ({ ...check, humanDone: index === 0 })),
@@ -326,8 +326,8 @@ describe('unit 工具', () => {
             owner: unit.owner,
         });
 
-        // ① 只改短名：需求全文原样
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', title: '导出可用' });
+        // ① 只改验收：需求全文原样（title 已退役，不会再被短名覆盖）
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', owner: 'bot:x' });
         expect(store.unitOf('t1', 'u1')?.requirement).toContain('英文名不要丢');
 
         // ② 重发整列验收（模型补一条）：人对「点一下真落文件」那个勾还在
@@ -340,7 +340,7 @@ describe('unit 工具', () => {
         expect(checks.find((check) => check.text === '英文名不丢')?.humanDone).toBe(false);
     });
 
-    it('unit_drop 真删（不牵连别的条目）；事件里留下 title + reason', async () => {
+    it('unit_drop 真删（不牵连别的条目）；事件里留下需求首行 + reason', async () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
@@ -357,7 +357,7 @@ describe('unit 工具', () => {
         expect(dropped.ready).toEqual(['u2']);
 
         const removal = store.eventsOf('t1', 'task.unit.').find((event) => event.event === 'task.unit.dropped');
-        expect(removal?.data).toMatchObject({ id: 'u1', title: 'A', reason: '这条不需要了' });
+        expect(removal?.data).toMatchObject({ id: 'u1', requirement: 'A', reason: '这条不需要了' });
     });
 
     it('unit_get 给全文；unit_history 按新→旧列事件', async () => {

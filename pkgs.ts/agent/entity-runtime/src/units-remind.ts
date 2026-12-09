@@ -101,16 +101,16 @@ export const DECOMPOSE =
  */
 export const LEDGER_SHAPE =
     '**账本是一张平铺的工作列表（workitem），没有层级**（2026-12-09 用户裁：树取消）。' +
-    '一条 = 一件能被人验收的产出，五个字段：' +
-    '`title`（**要成什么**，一句话）/ `plan`（**怎么做**，步骤，可推翻重写）/ `status` / ' +
+    '一条 = 一件能被人验收的产出，四个字段：' +
+    '`requirement`（**需求全文**，只有这一份、没有单独的短名）/ `plan`（**怎么做**，步骤，可推翻重写）/ `status` / ' +
     '`checks`（**怎么算完**，逐条 + bot 勾与人勾分开）/ `owner`（**谁在实现**：bot 名或工作流实例；空 = 还没人领 —— 需求是公共的，可被别的 run 领去干，列表仍挂在父任务下）。' +
     '**状态只有 open / closed**（与任务同构）；「在做」不是状态，是**任务级的一条聚焦**：' +
     '上下文 `units.focus` 就是这一轮要做的那条，换它用 `unit_focus`。' +
     '**关闭权在人**（2026-12-09 用户裁）：bot 只能把 `checks` 的 `botDone` 勾上，然后**等人验收**；' +
     '`unit_update status=closed` 在验收没全被 `humanDone` 通过时会直接被拒。' +
     '人自己关掉一条没完成的条目就等于**取消**（所以没有单独的取消功能），那不是 bot 该做的动作。' +
-    '**写错格子就是把需求当记事本**：`title` 里出现第二个句号或编号列表 = 该拆、或该写进 `plan`；' +
-    '步骤 / 改哪个文件 / 跑什么命令一律进 `plan`，不进 `title`。' +
+    '**写错格子就是把需求当记事本**：`requirement` 里出现第二个句号或编号列表 = 该拆、或该写进 `plan`；' +
+    '步骤 / 改哪个文件 / 跑什么命令一律进 `plan`，不进 `requirement`。' +
     '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
     '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `unit` 指向那条工作。';
 
@@ -223,7 +223,7 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
     if (!mode.envelope) return undefined;
     if (state.empty)
         return (
-            '账本还是空的：这句话里要做的事，先拆成「目标 + 2~5 条可验收的需求」再动手' +
+            '账本还是空的：这句话里要做的事，先拆成 **2~5 条可验收的条目**（每件产出一条）再动手' +
             '（只有一步的小改就落一条；别记实现步骤）'
         );
     if (state.noFocus)
@@ -234,7 +234,7 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
         );
     if (state.humanSince)
         return (
-            '上一轮之后有人发言：先数这句话里有几件可验收的产出 —— ≥2 件就 unit_add 出「目标 + 需求」' +
+            '上一轮之后有人发言：先数这句话里有几件可验收的产出 —— ≥2 件就 unit_add 出平级的几条' +
             '（已有条目要改的用 unit_update），再回答；别把需求留在正文里'
         );
     return undefined;

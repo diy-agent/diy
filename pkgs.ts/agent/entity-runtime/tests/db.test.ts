@@ -526,7 +526,7 @@ describe('unit（需求账本树的节点）', () => {
         expect(updated.id).toBe('u1');
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
-        expect(store.listUnits('t1').map((unit) => unit.title)).toEqual(['a2', 'b']);
+        expect(store.listUnits('t1').map((unit) => unit.requirement)).toEqual(['a2', 'b']);
         expect(store.unitOf('t1', 'u1')?.status).toBe('closed');
     });
 
@@ -552,7 +552,7 @@ describe('unit（需求账本树的节点）', () => {
         probe.close();
         expect(columns).toContain('kind');
         store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, title: '老库补列后能写', body: '', accept: '', status: 'open' });
-        expect(store.unitOf('task-x', 'u1')?.title).toBe('老库补列后能写');
+        expect(store.unitOf('task-x', 'u1')?.requirement).toBe('老库补列后能写');
     });
 
     it('journalOf：未知 kind 归位成 progress（一条脏数据不该崩掉整轮上下文）', () => {
@@ -633,7 +633,7 @@ describe('unit（需求账本树的节点）', () => {
         const fixed = store.saveUnit({
             taskId: 't1',
             id: unit.id,
-            title: renamed.title,
+            requirement: renamed.requirement,
             body: '',
             accept: '文件里首轮、末轮、别人的话都在',
             status: 'open',
@@ -653,7 +653,7 @@ describe('unit（需求账本树的节点）', () => {
         });
         expect(unit.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
-        const closed = store.saveUnit({ taskId: 't1', id: unit.id, title: unit.title, body: '', status: 'closed' });
+        const closed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: unit.requirement, body: '', status: 'closed' });
         expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
         const bare = store.saveUnit({ taskId: 't1', title: 'b', body: '', status: 'open' });

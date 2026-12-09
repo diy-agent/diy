@@ -192,9 +192,16 @@ function toArtifact(row: Record<string, unknown>): Artifact {
         sourceMessageId: String(row['source_message_id'] ?? ''),
         createdAt: Number(row['created_at']),
         checkedAt: row['checked_at'] === null || row['checked_at'] === undefined ? null : Number(row['checked_at']),
-        unitTitle: String(row['unit_title'] ?? ''),
+        // 归属的「名字」= 需求首行短形态（2026-12-09 起没有 title 字段）
+        unitTitle: shortRequirement(String(row['unit_title'] ?? '')),
         unitStatus: String(row['unit_status'] ?? ''),
     };
+}
+
+/** 归属的短名字：需求首行、截到 40 字（2026-12-09 起没有 title 字段，现截） */
+function shortRequirement(text: string, max = 40): string {
+    const firstLine = (text.trim().split('\n')[0] ?? '').trim();
+    return firstLine.length > max ? `${firstLine.slice(0, max)}…` : firstLine;
 }
 
 /**
@@ -211,7 +218,7 @@ export function listArtifacts(db: DbLike, query: { entityId: string; unitId?: st
     // join 一次 `task_units` 拿归属的标题与状态：界面要显示「这条产物属于哪个目标/需求」，
     // 再让 UI 去查一遍等于每个房间里 N+1 次 RPC。
     const base =
-        'SELECT a.*, u.title AS unit_title, u.status AS unit_status FROM artifacts a ' +
+        'SELECT a.*, u.requirement AS unit_title, u.status AS unit_status FROM artifacts a ' +
         'LEFT JOIN task_units u ON u.task_id = a.entity_id AND u.id = a.unit_id ';
     const rows =
         query.unitId === undefined || query.unitId === ''

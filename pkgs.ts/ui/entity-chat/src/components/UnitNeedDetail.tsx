@@ -283,21 +283,18 @@ export function UnitNeedDetail({
             ) : (
                 (({ need, decisions }: UnitDetailView) => (
                     <>
-                        {/* 独立 tab 才自报：状态 / 号 / 标题一行，需求全文一行（与标题相同就不再来一遍） */}
+                        {/* 独立 tab 才自报：状态 / 号 + 需求全文（2026-12-09 起没有单独的标题行） */}
                         {head && (
                             <div className="flex flex-col gap-1">
                                 <div className="text-xs text-muted-foreground">
                                     {unitStatusMeta(need.status).label}
                                 </div>
-                                <div className="text-[13px] leading-snug font-medium text-foreground">
-                                    {need.number > 0 ? `#${need.number} ` : ''}
-                                    {need.title}
+                                <div className="text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                                    {need.number > 0 ? (
+                                        <span className="font-mono text-muted-foreground">#{need.number} </span>
+                                    ) : null}
+                                    {need.requirement}
                                 </div>
-                                {need.requirement !== '' && need.requirement !== need.title && (
-                                    <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                                        {need.requirement}
-                                    </div>
-                                )}
                             </div>
                         )}
 

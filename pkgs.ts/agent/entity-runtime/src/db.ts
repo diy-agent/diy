@@ -357,7 +357,11 @@ export interface UnitRecord {
      */
     number: number;
     id: string;
-    title: string;
+    /**
+     * @deprecated 已经没有「短名」这个字段（2026-12-09 用户裁：按视图宽度截取需求前几个字即可）。
+     * 库里这一列还留着（SQLite 删列要重建表），代码不再读写它 —— 需要指代时用 `requirement`。
+     */
+    readonly legacyTitle?: string;
     /** 这条需求要解决什么（背景 / 范围）。**验收口径不写这里** —— 它有自己的字段 `accept` */
     body: string;
     /**
@@ -378,10 +382,11 @@ export interface UnitRecord {
      */
     plan: string;
     /**
-     * **用户需求**全文（2026-12-09）：人写的那段话，卡片正面两行、展开看全。
+     * **用户需求**全文（2026-12-09）：人写的那段话 —— 也是这条工作唯一的「名字」。
      *
-     * 与 `title` 分工：`title` 是短名（列表 / 指代 / 工具输出），requirement 是需求本身。
-     * 合成一个字段的后果实测过 —— 短名要能扫，需求要能读，两者挤在一列就只能互相将就。
+     * 2026-12-09 用户裁：**不要 title**。它以前是短名（列表 / 指代 / 工具输出），
+     * 但那是同一个意思的第二份写法：改一处忘一处就分叉，还得额外维护「短名与全文同步」。
+     * 现在需要短形态时**现截**（卡片按视图宽度截前几字、上下文取首行 30 字），不再存一份。
      */
     requirement: string;
     /**
@@ -419,11 +424,28 @@ export interface UnitRecord {
 /** 写 unit：`id` / `seq` / 时间戳缺省由 store 补（新 unit 的 id 走 counters，永不回收） */
 export type UnitInput = Omit<
     UnitRecord,
-    'id' | 'number' | 'seq' | 'createdAt' | 'updatedAt' | 'accept' | 'source' | 'plan' | 'checks' | 'body' | 'requirement' | 'owner'
+    | 'id'
+    | 'number'
+    | 'seq'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'accept'
+    | 'source'
+    | 'plan'
+    | 'checks'
+    | 'body'
+    | 'requirement'
+    | 'owner'
+    | 'legacyTitle'
 > & {
     id?: string;
-    /** 用户需求全文；缺省 = 用 `title`（一句话也算一条需求） */
+    /** 用户需求全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
     requirement?: string;
+    /**
+     * @deprecated 老调用方 / 老模型还会传 `title`：只在 `requirement` 缺失时兜底当需求，
+     * 存进去的仍是 `requirement`（不存在第二个字段）。
+     */
+    title?: string;
     /** @deprecated 改用 plan；老调用方传它时自动兼作 plan */
     body?: string;
     /**
@@ -1759,7 +1781,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const readUnitRow = (row: Record<string, unknown>): UnitRecord => ({
         taskId: String(row['task_id']),
         id: String(row['id']),
-        title: String(row['title']),
         body: String(row['body']),
         accept: row['accept'] === null || row['accept'] === undefined ? '' : String(row['accept']),
         // 老库没有 plan 列时回落到 body：字段换了位置，**话不能丢**（063 之前写的行都走这条）
@@ -1820,12 +1841,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     const writeUnit = (unit: UnitInput): UnitRecord => {
-        const title = unit.title.trim();
-        if (title === '') throw new Error('unit 的 title 不能为空');
+        // 需求全文是这条工作唯一的名字：空串等于「没有这条工作」，不该被写进去。
+        // 老调用方只给 `title` 时把它当需求（兼容期；没有第二份存储）。
+        const explicitRequirement = unit.requirement ?? unit.title;
+        const requirement = (explicitRequirement ?? '').trim();
         if (!isUnitStatus(unit.status)) {
             throw new Error(`unit 状态不合法：${unit.status}（只有 ${UNIT_STATUSES.join(' / ')}）`);
         }
         const previous = unit.id === undefined ? undefined : readUnit(unit.taskId, unit.id);
+        // 新建必须带需求：`requirement` 是这条工作唯一的名字，空串等于「没有这条工作」
+        if (requirement === '' && previous === undefined) {
+            throw new Error('unit 的 requirement（需求全文）不能为空');
+        }
         // 显式给的 id 必须已存在 —— 除非调用方声明它就是新 key（`allowNewId`）。
         // 默认严格：`u<n>` 的「不回收」靠这条守住，随手传 id 不该悄悄建节点。
         if (unit.id !== undefined && previous === undefined) {
@@ -1850,14 +1877,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? unit.id ?? '',
-            title,
             // body 继续镜像 plan（老调用方读 body 时不是空的）；新写入一律以 plan 为准
             body: unit.plan ?? previous?.plan ?? unit.body ?? '',
             // 缺省沿用（改标题不该把已写好的验收口径抹掉）
             accept: unit.accept ?? previous?.accept ?? '',
             plan: unit.plan ?? previous?.plan ?? unit.body ?? '',
-            // 需求全文：只给 title 的老调用方（工具 / 测试）就让它当作需求本身
-            requirement: unit.requirement ?? previous?.requirement ?? unit.title,
+            // 需求全文：显式给的（或老 title）优先，其次沿用库里的
+            requirement: explicitRequirement ?? previous?.requirement ?? requirement,
             checks: unit.checks ?? previous?.checks ?? [],
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
@@ -1877,7 +1903,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             record.taskId,
             record.id,
             record.number,
-            record.title,
+            // title 列留作死列（SQLite 删列要重建表）：写空串，代码不再读它
+            '',
             record.body,
             record.accept,
             record.plan,
@@ -1889,7 +1916,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             record.seq,
             record.createdAt,
             record.updatedAt,
-            record.title,
+            '',
             record.body,
             record.accept,
             record.plan,

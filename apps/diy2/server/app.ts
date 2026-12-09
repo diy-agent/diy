@@ -2556,7 +2556,6 @@ export async function createDiy2App(opts: {
                     store.saveUnit({
                         taskId: input.id,
                         id: input.unit,
-                        title: unit.title,
                         requirement: unit.requirement,
                         plan: unit.plan,
                         checks,
@@ -2591,7 +2590,6 @@ export async function createDiy2App(opts: {
                     store.saveUnit({
                         taskId: input.id,
                         id: unit.id,
-                        title: unit.title,
                         requirement: unit.requirement,
                         plan: unit.plan,
                         checks: unit.checks,

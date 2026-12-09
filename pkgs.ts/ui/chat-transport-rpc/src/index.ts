@@ -130,14 +130,16 @@ export interface UnitItem {
      * `id` 是机器键（工具/父引用/URL），`number` 是人话里念的那个号 —— 两者别混。
      */
     number: number;
-    title: string;
     /** @deprecated 旧字段，现为 `plan` 的镜像（老界面还在读） */
     body: string;
     /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
     accept: string;
-    /** 用户需求全文（2026-12-09）：卡片正面两行、展开看全；`title` 只是短名 */
+    /**
+     * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
+     * 需要短形态（chip / 指代）时现截（`shortRequirement()`），不存第二份。
+     */
     requirement: string;
-    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09，与 title 分工） */
+    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09） */
     plan: string;
     /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */
     checks: UnitCheckView[];
@@ -217,7 +219,7 @@ export interface UnitDetailView {
      * @deprecated 一级账本（2026-12-09）之后没有子项了：服务端固定给空数组，
      * 保留这个键只为不让老前端崩。新代码别读它。
      */
-    children: Array<{ id: string; title: string; status: 'open' | 'closed'; accept: string }>;
+    children: Array<{ id: string; requirement: string; status: 'open' | 'closed'; accept: string }>;
     /** 决策（journal 里 kind=decision 且挂在这条需求上的）：谁定的、为什么 */
     decisions: JournalLineView[];
     /** 其它日志（progress / pitfall / review / learn）—— 当成「过程记录」 */

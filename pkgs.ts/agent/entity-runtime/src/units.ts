@@ -40,19 +40,33 @@ export interface SourceQuote {
     text: string;
 }
 
+/**
+ * 一条工作的**短形态**：需求全文的第一行、截到 `max` 字（超出加省略号）。
+ *
+ * 2026-12-09 用户裁「不要 title，按视图宽度截取需求前几个字即可」——
+ * 所以任何「列表 / 行内 / 工具输出」需要短名的地方，都用这里现截，不存第二份。
+ */
+export function unitLabel(requirement: string, max = 30): string {
+    const firstLine = requirement.trim().split('\n')[0] ?? '';
+    const text = firstLine.trim();
+    return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
 /** 一个节点 + 它在树上的位置 */
 export interface UnitBoardRow {
     id: string;
     /** 给人看的任务内编号（`#3`，创建时分配、永不复用）；0 = 老数据没回填 */
     number: number;
-    title: string;
+    /**
+     * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
+     * 需要短形态时现截：`unitLabel()` / 卡片按视图宽度截断，不存第二份。
+     */
+    requirement: string;
     /** @deprecated 旧字段，现为 `plan` 的镜像（老界面 / 老导出还在读它） */
     body: string;
     /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
     accept: string;
-    /** 用户需求全文（2026-12-09）：卡片正面两行、展开看全；`title` 只是短名 */
-    requirement: string;
-    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（可推翻重写）—— 与 title（要成什么）分工 */
+    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（可推翻重写） */
     plan: string;
     /** 「怎么算完」的逐条形态：每条两个勾（bot 勾完成 / 人勾验收）；空数组 = 还没写 */
     checks: UnitCheck[];
@@ -90,13 +104,26 @@ export interface UnitBoard {
 }
 
 /** 只取算 board 要用的字段（测试里可以直接造这几项，不用凑齐 UnitRecord） */
-export type UnitFacts = Pick<UnitRecord, 'id' | 'title' | 'status' | 'seq' | 'number'> &
+export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
     Partial<
         Pick<
             UnitRecord,
-            'body' | 'accept' | 'plan' | 'requirement' | 'checks' | 'source' | 'owner' | 'taskId' | 'createdAt' | 'updatedAt'
+            | 'body'
+            | 'accept'
+            | 'plan'
+            | 'requirement'
+            | 'checks'
+            | 'source'
+            | 'owner'
+            | 'taskId'
+            | 'number'
+            | 'createdAt'
+            | 'updatedAt'
         >
-    >;
+    > & {
+        /** @deprecated 老调用方 / 测试还传 title：只当 requirement 的兜底（见 `unitBoard`） */
+        title?: string;
+    };
 
 /**
  * 算一张 board。输入顺序不敏感；输出顺序稳定（书写顺序 → id）。
@@ -112,9 +139,8 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         id: unit.id,
         // 老数据 / 测试只给了 id 时按 0（「没有号」）：schema 里 number 是必填的整数
         number: unit.number ?? 0,
-        title: unit.title,
-        // 需求全文：老数据 / 测试只给 title 时回落到它（一句话也是需求）
-        requirement: unit.requirement ?? unit.title,
+        // 需求全文：老调用方只给 title 时回落到它（一句话也是需求）
+        requirement: unit.requirement ?? unit.title ?? '',
         // plan 为真源；老数据 / 测试只给 body 时回落到它（不丢话）
         body: unit.plan ?? unit.body ?? '',
         accept: unit.accept ?? '',
@@ -206,7 +232,7 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  *
  * 一级账本之后没有缩进这回事（2026-12-09）：所有条目同一层，行首的号就是身份。
  *
- * 每行：`- [标记] #号 title (id)`，后面按需接 `plan:` / `缺验收` / `验收 x/y`。
+ * 每行：`- [标记] #号 需求首行 (id)`，后面按需接 `plan:` / `缺验收` / `验收 x/y`。
  * 标记：`x` = closed，`~` = 现在聚焦的那条，`>` = 还能挑的，空格 = 别的。
  */
 export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }): string[] {
@@ -227,7 +253,7 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
         }
         // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
         const num = row.number > 0 ? `#${row.number} ` : '';
-        return `- [${mark}] ${num}${row.title} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
+        return `- [${mark}] ${num}${unitLabel(row.requirement)} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
     });
 }
 
@@ -242,10 +268,10 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
 const UNITS_FULL_MAX_BYTES = 4096;
 const UNITS_FULL_MAX_LINES = 40;
 
-/** `units` 节里一条「可做 / 在做」条目的形状 */
+/** `units` 节里一条「可做 / 在做」条目的形状（`requirement` 是需求首行的短形态，见 `unitLabel`） */
 export interface UnitHead {
     id: string;
-    title: string;
+    requirement: string;
 }
 
 /** `units` 节里的**聚焦**：这一轮就做它（任务级单值） */
@@ -257,7 +283,8 @@ export interface UnitFocusHead extends UnitHead {
 /** `units` 节的**值**（= 模型在上下文树里看到的那一节） */
 export interface UnitsContextValue {
     /**
-     * **这一轮就做它**（2026-12-09 用户裁：「units 节加 focus: {id, number, title}，ready 仍列，doing 撤掉」）。
+     * **这一轮就做它**（2026-12-09 用户裁：units 节加 focus；`title` 字段后来整个去掉了，
+     * 这里给的是需求的短形态）。
      * 没有聚焦就不出这个键 —— 不造一个 `focus: null` 的空壳，模型会当它「有但空」。
      */
     focus?: UnitFocusHead;
@@ -287,10 +314,19 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
     // 空树：没有 hint 就是整节缺席（不造空壳）；有 hint 时它就是这一节的**唯一**内容
     if (board.rows.length === 0) return hint === undefined ? undefined : { ready: [], hint };
     const rowOf = new Map(board.rows.map((row) => [row.id, row] as const));
-    const head = (ids: string[]): UnitHead[] => ids.map((id) => ({ id, title: rowOf.get(id)?.title ?? '' }));
+    const head = (ids: string[]): UnitHead[] =>
+        ids.map((id) => ({ id, requirement: unitLabel(rowOf.get(id)?.requirement ?? '') }));
     const focusedRow = board.focus === null ? undefined : rowOf.get(board.focus);
     const focus =
-        focusedRow === undefined ? {} : { focus: { id: focusedRow.id, number: focusedRow.number, title: focusedRow.title } };
+        focusedRow === undefined
+            ? {}
+            : {
+                  focus: {
+                      id: focusedRow.id,
+                      number: focusedRow.number,
+                      requirement: unitLabel(focusedRow.requirement),
+                  },
+              };
     const tree = unitTreeLines(board);
     const tooBig = tree.length > UNITS_FULL_MAX_LINES || tree.join('\n').length > UNITS_FULL_MAX_BYTES;
     const extra = hint === undefined ? {} : { hint };

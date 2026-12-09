@@ -66,7 +66,8 @@ function WorkCard({
     onClose: (closed: boolean) => void;
 }): React.JSX.Element {
     const accepted = unit.checks.filter((check) => check.humanDone).length;
-    const requirement = unit.requirement === '' ? unit.title : unit.requirement;
+    // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
+    const requirement = unit.requirement;
     const meta = unitStatusMeta(unit.status, focused);
     return (
         // 层次（2026-12-09 人报「卡片间层次要有」）：
