@@ -173,6 +173,37 @@ export function tracesHandlers(): {
 export function renderInspect(report: InspectReport, options: { full?: boolean } = {}): string {
     const lines: string[] = [`轮次 ${report.turnId} · ${String(report.requests.length)} 次请求 · 正文来源 ${report.contentSource}`];
     if (report.note !== undefined) lines.push(`⚠ ${report.note}`);
+    // 上下文树（u23）：**估算**的 token 分段，与上面的真实字节分开说 ——
+    // 混成一个「大小」正是 `context-tree.ts` 头注里警告的那种误读
+    if (report.treeNote !== undefined) lines.push('', `⚠ ${report.treeNote}`);
+    if (report.tree !== undefined) {
+        lines.push(
+            '',
+            '上下文分段（**估算**，与压缩判据同一口径）',
+            '  ⚠ 这里算的是 **system + 历史消息**；**tools 不在其中**（工具定义是静态的，',
+            '    不随对话涨）。所以这个数会比上面那行「合计」小，不是矛盾，是两个口径。',
+            `  单次请求约 ${String(report.tree.perRequestEstimatedTokens)} tok：`,
+        );
+        for (const segment of report.tree.segments) {
+            const share = report.tree.perRequestEstimatedTokens === 0
+                ? 0
+                : Math.round((segment.tokens / report.tree.perRequestEstimatedTokens) * 100);
+            lines.push(
+                `  ${String(share).padStart(3)}%  ${String(segment.tokens).padStart(7)} tok  ${segment.label}` +
+                    (segment.entries === undefined ? '' : `（${String(segment.entries)} 条）`),
+            );
+            // 历史按轮拆：只列最大的 5 轮（全列出来没人读）
+            const children = [...(segment.children ?? [])].sort((a, b) => b.tokens - a.tokens).slice(0, 5);
+            for (const child of children) {
+                const childShare = report.tree.perRequestEstimatedTokens === 0
+                    ? 0
+                    : Math.round((child.tokens / report.tree.perRequestEstimatedTokens) * 100);
+                lines.push(
+                    `         ${String(childShare).padStart(3)}%  ${String(child.tokens).padStart(7)} tok    ${child.label}`,
+                );
+            }
+        }
+    }
     for (const [index, request] of report.requests.entries()) {
         lines.push('', `#${String(index + 1)} ${describeRequest(request)}`);
         if (request.systemChunks !== undefined) {

@@ -119,6 +119,15 @@ export interface RequestDigest {
     readonly inputMessages?: string | undefined;
     /** 打属性时用不上，但调试 / 测试要能看到原始段（只在开关开时才有） */
     readonly systemText?: string | undefined;
+    /**
+     * system 的**全文**，作为 span 属性直接用（受同一开关控）。
+     *
+     * 为什么单独一份：`requestAttributesOf` 只打了 system 的字节 / 节数 / 指纹 ——
+     * 于是「这一轮的 system 到底是什么」在 span 上**根本没有**（u20 的验收里那句
+     * 「system 全文」因此拿不到，实测才发现）。semconv 的标准键是
+     * `gen_ai.system_instructions`，这里产出已按预算截好的串。
+     */
+    readonly systemInstructions?: string | undefined;
 }
 
 /** UTF-8 真字节 + 字符数（两个数一起给，免得再有人把 `.length` 当字节用） */
@@ -325,7 +334,25 @@ export function digestRequest(input: RequestDigestInput, plan: ContentCapturePla
         composition,
         inputMessages: JSON.stringify(fitted),
         systemText,
+        systemInstructions: fittedSystemOf(systemText, plan),
     };
+}
+
+/**
+ * system 全文 → span 属性值：**共用正文那份字节预算的一半**，超了显式截断留痕。
+ *
+ * 为什么不吃满整份预算：system 与 messages 是同一份请求的两个部分；给 system 一半
+ * 才能在「两边都不小」时都有额度。截断必须留痕（`…(+N chars)`），否则读的人会把
+ * 截断后的文本当成上游真正收到的那份。
+ */
+function fittedSystemOf(systemText: string, plan: ContentCapturePlan): string | undefined {
+    if (systemText.trim() === '') return undefined;
+    const budget = Math.max(1024, Math.floor(plan.maxBytes / 2));
+    const bytes = Buffer.byteLength(systemText, 'utf8');
+    if (bytes <= budget) return systemText;
+    // 按字节比例粗切，再用 clipToBytes 复验（它保证严格收敛，见函数头）
+    const cut = Math.max(1, Math.floor((systemText.length * budget) / bytes));
+    return clipToBytes(systemText.slice(0, cut), budget);
 }
 
 /**
@@ -534,6 +561,11 @@ export function requestAttributesOf(digest: RequestDigest): Record<string, strin
     if (digest.inputMessages !== undefined) {
         // semconv 标准键：AI 面板（Logfire / Phoenix / Langfuse）靠它显示「模型收到了什么」
         out['gen_ai.input.messages'] = digest.inputMessages;
+    }
+    if (digest.systemInstructions !== undefined) {
+        // system 全文（semconv 标准键）。以前只打了字节与指纹 —— 于是「这一轮的 system
+        // 到底是什么」在 span 上根本查不到（`diy2 traces inspect` 的 system 字段因此一直是空）
+        out['gen_ai.system_instructions'] = digest.systemInstructions;
     }
     return out;
 }

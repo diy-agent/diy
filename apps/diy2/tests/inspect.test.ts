@@ -190,3 +190,81 @@ describe('I4 会话日志补 trace 缺的那几块', () => {
         expect(request.bytes.system).toBe(1000);
     });
 });
+
+describe('I5 上下文分段（u23）：估 token 的树，缺的时候说明原因', () => {
+    /** 一份带 N 条的 checkpoint */
+    function checkpointOf(turn: number, entries: { role: string; content: string; turn: number }[]): Record<string, unknown> {
+        return {
+            type: 'checkpoint',
+            at: '2026-12-08T10:00:00.000+0800',
+            turn,
+            collapsed: 0,
+            logSeq: 0,
+            entries: entries.map((entry) => ({
+                message: { role: entry.role, content: entry.content },
+                origin: 'public',
+                turn: entry.turn,
+            })),
+        };
+    }
+
+    it('有 checkpoint ⇒ 出树，且只算到这一轮为止的条目', () => {
+        writeSpans([
+            { trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } },
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                attrs: {
+                    'gen_ai.system_instructions': '你是测试 bot。',
+                    'gen_ai.input.messages': JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: '你好' }] }]),
+                },
+            },
+        ]);
+        writeJournal('bot-1', [
+            {
+                type: 'request',
+                at: '2026-12-08T10:00:01.000+0800',
+                turn: 2,
+                turnId: TURN,
+                bytes: 100,
+                segments: [],
+            },
+            checkpointOf(5, [
+                { role: 'user', content: '第 1 轮的话', turn: 1 },
+                { role: 'assistant', content: '第 2 轮的答', turn: 2 },
+                // 这一轮**之后**才加进来的：不该算进「当时发了什么」
+                { role: 'user', content: '第 5 轮才有的', turn: 5 },
+            ]),
+        ]);
+        const report = inspectTurn({ home, turnId: TURN });
+        expect(report.tree).toBeDefined();
+        const segments = report.tree!.segments;
+        // 历史段：只有 turn<=2 的两条
+        const transcript = segments.find((segment) => segment.kind === 'transcript');
+        expect(transcript).toBeDefined();
+        expect(transcript!.entries).toBe(2);
+        // system 段也在（来自 span 的 `gen_ai.system_instructions`）
+        const system = segments.find((segment) => segment.kind === 'system');
+        expect(system).toBeDefined();
+        expect(system!.tokens).toBeGreaterThan(0);
+        expect(report.treeNote).toBeUndefined();
+    });
+
+    it('历史被压缩重写掉 ⇒ 不给树、说清为什么（不拿别的轮次凑）', () => {
+        writeJournal('bot-1', [
+            { type: 'request', at: 'x', turn: 3, turnId: TURN, bytes: 1, segments: [] },
+            checkpointOf(9, [{ role: 'user', content: '更晚的轮次', turn: 9 }]),
+        ]);
+        const report = inspectTurn({ home, turnId: TURN });
+        expect(report.tree).toBeUndefined();
+        expect(report.treeNote).toContain('压缩');
+        // 关键：**不给一个假的小数字**
+        expect(JSON.stringify(report)).not.toContain('"tree":');
+    });
+
+    it('会话日志不在这个数据根下 ⇒ 也说明原因', () => {
+        writeSpans([{ trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } }]);
+        const report = inspectTurn({ home, turnId: TURN });
+        expect(report.treeNote).toContain('sessions');
+    });
+});

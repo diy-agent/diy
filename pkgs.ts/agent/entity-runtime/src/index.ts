@@ -243,3 +243,6 @@ export {
     type RequestComposition,
     type RequestDigest,
 } from './llm-content';
+
+// 上下文树（按位置分段的 token 估算）：回答「这一轮为什么这么大、是哪一块在涨」
+export { contextTreeOf, turnUsageRowsOf, type ContextSegment, type ContextSegmentKind, type ContextTree, type TurnUsageRow } from './context-tree';
