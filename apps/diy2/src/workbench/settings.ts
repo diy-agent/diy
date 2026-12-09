@@ -22,7 +22,6 @@ export const SETTINGS_PAGE = 'settings';
  */
 export const SETTINGS_SECTIONS = {
     model: { id: 'model', label: '模型', address: addressOf(SETTINGS_PAGE, 'model') },
-    bots: { id: 'bots', label: '机器人', address: addressOf(SETTINGS_PAGE, 'bots') },
     /**
      * 故障注入（**只在 dev 构建里出现在 tab 栏**，见 `visibleSettingsSections()`）。
      *
@@ -36,42 +35,6 @@ export type SettingsSection = keyof typeof SETTINGS_SECTIONS;
 
 /** 缺省段（齿轮 / 横幅「去配置」都落在这里） */
 export const SETTINGS_ADDRESS = SETTINGS_SECTIONS.model.address;
-
-/** 机器人段：房间头那颗机器人按钮导航到这里（整张列表，不带类型） */
-export const BOTS_ADDRESS = SETTINGS_SECTIONS.bots.address;
-
-/**
- * 机器人段能深链的类型。
- *
- * 只做 task / project 两类（2026-11-24 用户裁）：房间头那颗按钮知道自己在哪类
- * 房间，点进来就该落在那类机器人上；其余类型（stock 之类）以后再说，先回落整张列表。
- */
-export const PROFILE_TYPES = ['task', 'project'] as const;
-
-export type ProfileType = (typeof PROFILE_TYPES)[number];
-
-function isProfileType(type: string): type is ProfileType {
-    return (PROFILE_TYPES as readonly string[]).includes(type);
-}
-
-/**
- * 机器人段的深链地址：带类型写成 `/settings/bots/task`。
- *
- * 借的是 room 地址那套：id 写成 `bots:<type>`，`formatId` 会拆成 `bots/<type>`，
- * 反过来 `parseAddress` 拼回 `bots:<type>` —— 与 `task:t-001` 同一套转义，
- * 不给设置页另发明一套地址语法。**认不得的类型回落整张列表**，不做「猜一个最像的」。
- */
-export function botsAddressOf(type: string): NavAddress {
-    return isProfileType(type) ? addressOf(SETTINGS_PAGE, `${SETTINGS_SECTIONS.bots.id}:${type}`) : BOTS_ADDRESS;
-}
-
-/** 地址 id → 深链类型。`bots`（整表）/ 不认识的类型 / 非机器人段 → undefined */
-export function botTypeOf(id: string): ProfileType | undefined {
-    const prefix = `${SETTINGS_SECTIONS.bots.id}:`;
-    if (!id.startsWith(prefix)) return undefined;
-    const type = id.slice(prefix.length);
-    return isProfileType(type) ? type : undefined;
-}
 
 /**
  * 地址的 `id` → 段。不认识的段（手改的地址、旧链接）落到缺省段，不报错也不落白屏。
@@ -88,9 +51,10 @@ export function visibleSettingsSections(): SettingsSection[] {
 }
 
 export function sectionOf(id: string): SettingsSection {
-    // 机器人段带深链后缀（`bots:task`）时也算机器人段 —— 否则贴进来 / 刷新的深链会静默
-    // 掉到「模型」段，表现成「从任务房间点机器人，打开的是模型配置」
-    if (id === SETTINGS_SECTIONS.bots.id || id.startsWith(`${SETTINGS_SECTIONS.bots.id}:`)) return 'bots';
+    /*
+     * 机器人段已经整段删掉（2026-12-09，`bot_profiles` 下线）—— 老链接 `/settings/bots/task`
+     * 落到缺省的「模型」段，不报错也不白屏。
+     */
     return id in SETTINGS_SECTIONS ? (id as SettingsSection) : 'model';
 }
 

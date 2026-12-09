@@ -85,15 +85,17 @@ const CHECKS: Check[] = [
         detail: 'room_members 挂在不存在的实体上',
     },
     {
+        /*
+         * 2026-12-09：`bot_profiles` 删了，只剩 `bots` 一张身份表 ——
+         * 这条 SQL 以前还 join `bot_profiles`（老库成员存的是 profile id），
+         * 现在那张表不存在，join 会直接抛（`count()` 把它记成 error×0）。
+         */
         id: 'orphan-room-members-bot',
         level: 'error',
-        // 成员 id 有两段语义（2026-11-29）：老库是 profile id，028 之后是这个领域自己的
-        // 实例 id（`bot-<领域>`，在 `bots` 表）。只查 bot_profiles 会把实例成员全判成孤儿。
         sql: `SELECT COUNT(*) AS n FROM room_members m
-              LEFT JOIN bot_profiles p ON p.id = m.bot_id
               LEFT JOIN bots b ON b.id = m.bot_id
-              WHERE p.id IS NULL AND b.id IS NULL`,
-        detail: 'room_members.bot_id 指向不存在的角色 / 实例（会渲染出空成员）',
+              WHERE b.id IS NULL`,
+        detail: 'room_members.bot_id 指向不存在的 bot（会渲染出空成员）',
     },
     {
         id: 'orphan-room-entries',

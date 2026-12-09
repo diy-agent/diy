@@ -1,14 +1,25 @@
-// bot-identities.ts —— 房间身份表：profile + 领域实例（`bots` 表）。
+// bot-identities.ts —— 房间身份表（2026-12-09 重写）。
 //
-// 为什么要两段并存（2026-11-29）：
-//   · profile id —— 老库还没跑 028、或角色页直接拿 profile 当成员时用
-//   · 实例 id `bot-<领域>` —— 028 之后房间成员的默认口径
+// ## 现在只有一层
 //
-// `RoomActor.members()` 拿 `spec.members[].botId` 在这张表里反查；少了实例那一半，
-// 所有成员都会被过滤掉（症状：`room has no bot`）。实例只换 identity：名字 / 颜色 /
-// 人格 / 模型仍从它的出生模板继承（`botOfInstance`）。
+// 以前是「profile（出生模板）+ 领域实例」两层，房间成员拿实例 id 去模板里反查名字 / 颜色 /
+// 人格 / 模型。`bot_profiles` 删掉之后只剩 `bots` 一行：颜色 / 人格 / 模型都在行上，
+// 名字现算，不存。
+//
+// ## 名字：**本 room 里就叫 bot**
+//
+// 用户 2026-12-09：「名字在本 room 统一为 bot，相对其他 room 就是实体名比如任务名，
+// 当前只有 dm 私聊，本质上已经不需要 botname」。
+//
+// 所以这里返回的 `name` 是**从外面看**的那个名字（任务名 / 项目名），用来在侧栏、跨房间
+// 引用里认人；房间里只有一个 bot，读起来就是「bot」。没有可依附的对象时（阶段 bot、
+// 老数据）退成 `bot` —— 不再有「阶段助手 / 全局助手」这类为区分而生的假名字。
+//
+// 为什么不存：存了就永远是创建那一刻的快照 —— 任务改名、工作流换标题，bot 还叫旧名，
+// 历史消息与 session 里的自称跟着一起错（用户 2026-12-02 的原话：「name 属于依附的对象」）。
 
-import { botOfInstance, botOfProfile } from '@diy-agent/protocol';
+import { botOf } from '@diy-agent/protocol';
+import { defaultBotTraitsOf } from '@diy-agent/entity-runtime';
 import type { Bot, Room, Store } from '@diy-agent/entity-runtime';
 
 /** 容器自己持有的名字（Room 没有 name：任务在 `data.title`、项目在 `data.name`） */
@@ -22,57 +33,15 @@ function roomLabel(room: Room | undefined): string {
 }
 
 /**
- * 实例 bot 的显示名：**从依附对象派生**，不来自模板（用户 2026-12-02：
- * 「bot 本身不应该有 name 字段，name 属于依附的对象 —— 任务 bot 依附任务名，
- * 工作流 bot 依附工作流和步骤」）。
- *
- * 为什么必须派生而不是存一份：存了就永远是出生那一刻的快照 —— 任务改名、工作流换标题，
- * bot 还叫旧名字，历史消息与 session 里的自称跟着一起错。
- *
- * 派生规则：
- *   · task         → 任务标题
- *   · project      → 项目名
- *   · workflow-step→ **只取步骤名**（`dev` / `review`：2026-12-03 用户裁 ——
- *     之前是「<工作流标题> · dev」，标题一长就成了 `修改输入框和标题栏的'后台任务'… · dev`，
- *     消息作者、@ 补全、回执全被这串字撑满。区分哪次运行靠消息上的工作流归属标签）
- *   · 无归属       → 出生模板名（全局助手 / 老数据兜底）
- */
-function derivedName(
-    bot: { readonly domainType: string; readonly domainId?: string },
-    rooms: readonly Room[],
-): string {
-    /*
-     * 阶段 bot 的名字**不能**在这里派生（2026-12-05 用户：「@ 需要的是 bot 的名字，即 node 名字，
-     * 要和节点显示的名字一样」）。原来这里返回 domainId 的后半段（`dev`/`review`），于是
-     * @ 列表里是英文 id、节点上是「实现」—— 两套名字，@ 永远匹配不上。
-     * 现在走 fallback：`profile.name`，而每个阶段一个 profile，名字就是节点名。
-     */
-    const own = rooms.find((room) => room.id === bot.domainId);
-    return roomLabel(own);
-}
-
-/**
- * 现算身份表（不做缓存）：角色改名 / 新建实例都该立刻可见，缓存反而要维护失效点。
- * 行数很少（角色十几个、实例几十个），每次成员解析多一条小查询可以接受。
+ * 现算身份表（不做缓存）：改名 / 新建实例都该立刻可见，缓存反而要维护失效点。
+ * 行数很少（实例几十个），每次成员解析多一条小查询可以接受。
  */
 export function botIdentitiesOf(store: Store): Bot[] {
-    const profiles = store.listBotProfiles();
-    const identities = profiles.map((role) => botOfProfile(role, store.getBotProfileDefaults(role.type)));
-    const byProfile = new Map(profiles.map((role) => [role.id, role]));
-    const rooms = store.listRooms();
-    for (const bot of store.listBots()) {
-        const profile = byProfile.get(bot.profileId);
-        if (profile === undefined) continue;
-        const identity = botOfInstance(profile, bot.id, store.getBotProfileDefaults(profile.type), bot.domainId);
-        // 实例级模型覆盖（2026-12-04）：工作流步骤 bot 可以各用各的模型，不跟着 profile 走
-        const overridden =
-            bot.modelKey === undefined ? identity : { ...identity, modelKey: bot.modelKey };
-        const name = derivedName(bot, rooms) || profile.name;
-        // 工作流步骤 bot：人格也换成「这一步的职责」，不沿用任务那个「任务视角：…」
-        // （2026-12-02 用户：「上下文也需要一致，不然 bot 会无法识别或称呼混乱」）
-        // 旧模型（workflow-step）的 persona 定制随旧表一起下线（迁移 051）：
-        // 老库里可能还留着这类 bot 行，按普通 bot 处理即可。
-        identities.push({ ...overridden, name });
-    }
-    return identities;
+    const rooms = new Map(store.listRooms().map((room) => [room.id, room] as const));
+    return store.listBots().map((row) => {
+        const fallback = defaultBotTraitsOf(row.domainType);
+        // 阶段 bot 的 domainId 是 `${runId}:${stageId}`，不是一个房间 ⇒ 取不到名字，退成 `bot`
+        const name = roomLabel(rooms.get(row.domainId ?? '')) || 'bot';
+        return botOf(row, name, fallback);
+    });
 }

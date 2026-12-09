@@ -25,9 +25,8 @@ import type {
 
 import type {
     ActivityFrame,
-    BotProfile,
-    BotProfileDefaults,
     AttachmentRef,
+    Bot,
     BotRow,
     JobRunRow,
     ModelCatalogModel,
@@ -37,7 +36,7 @@ import type {
     ModelCostView,
 } from '@diy-agent/protocol';
 
-export type { BotRow, JobRunRow };
+export type { Bot, BotRow, JobRunRow };
 export type { BotOutcome } from '@diy-agent/protocol';
 
 import { StreamHub } from './hub';
@@ -364,37 +363,26 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * 角色（原来叫 bots）。
+     * 房间里的 bot（2026-12-09 从 `botProfiles` 改名）。
      *
-     * 语义：成员是**从角色表派生**的（2026-11-24）—— 没有再“拉一个 bot 进房间”这个动作，
-     * 所以这里没有 addMember —— 改角色 = 该类型所有房间同时变。
+     * `bot_profiles`（出生模板）删掉了：一个任务 / 项目 / 阶段**自动**有它自己的 bot，
+     * 所以建 / 改 / 删角色那几条一起消失，只剩「查状态」和「派活」。
      */
-    readonly botProfiles = {
-        list: (): Promise<BotProfile[]> => this.call('botProfiles.list', {}),
-        /** 单个 bot 实例的模型覆盖（工作流步骤 bot 各用各的；null = 回到继承） */
-        setBotModel: (input: { botId: string; modelKey: string | null }): Promise<unknown> =>
-            this.call('botProfiles.setBotModel', input),
+    readonly bots = {
         /** 每个席位一行状态（在跑 / 等你回答 / 上一轮出错 / 空闲）；L2 与 L3 读同一份 */
-        rows: (): Promise<{ rows: BotRow[] }> => this.call('botProfiles.rows', {}),
+        rows: (): Promise<{ rows: BotRow[] }> => this.call('bots.rows', {}),
+        /** 全部 bot 的身份（名字 / 颜色 / 人格 / 模型；名字由服务端从依附对象现算） */
+        list: (): Promise<Bot[]> => this.call('bots.list', {}),
+        /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
+        setModel: (input: { botId: string; modelKey: string | null }): Promise<unknown> =>
+            this.call('bots.setModel', input),
         /** 批量「继续」：给选中的 (房间, 席位) 各发一条；已在跑的跳过 */
         retry: (
             targets: ReadonlyArray<{ roomId: string; botId: string }>,
         ): Promise<{
             started: Array<{ roomId: string; botIds: string[] }>;
             skipped: Array<{ roomId: string; botId: string; reason: string }>;
-        }> => this.call('botProfiles.retry', { targets: [...targets] }),
-        create: (input: RoleInput & { type: string; name: string }): Promise<BotProfile> =>
-            this.call('botProfiles.create', input),
-        update: (input: RoleInput & { id: string }): Promise<BotProfile> => this.call('botProfiles.update', input),
-        remove: (id: string): Promise<unknown> => this.call('botProfiles.remove', { id }),
-        config: {
-            list: (): Promise<BotProfileDefaults[]> => this.call('botProfiles.config.list', {}),
-            set: (input: {
-                type: string;
-                modelKey?: string | null;
-                reasoningEffort?: string | null;
-            }): Promise<BotProfileDefaults> => this.call('botProfiles.config.set', input),
-        },
+        }> => this.call('bots.retry', { targets: [...targets] }),
     };
 
     readonly drafts = {

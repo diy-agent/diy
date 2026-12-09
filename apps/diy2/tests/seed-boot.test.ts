@@ -41,13 +41,12 @@ describe('启动装配', () => {
         const store = openStore(join(home, 'diy2.db'));
         try {
             expect(store.listRooms()).toEqual([]);
-            // 角色是「开箱可用」而不是示例数据：新库给 project / task 各一份默认人格
-            expect(
-                store
-                    .listBotProfiles()
-                    .map((role) => role.type)
-                    .sort(),
-            ).toEqual(['project', 'project', 'task']);
+            /*
+             * 2026-12-09：出生模板删了，启动也不再种「默认人格」。
+             * 现在 bot 是**跟着房间走**的（建房时 `ensureBot` 用该类型的出厂值）——
+             * 空库没有房间，所以也没有 bot 行，这是对的。
+             */
+            expect(store.listBots()).toEqual([]);
         } finally {
             store.db.close();
         }

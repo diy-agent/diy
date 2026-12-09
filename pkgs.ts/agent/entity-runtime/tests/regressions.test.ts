@@ -83,15 +83,16 @@ describe('P0 回归', () => {
         expect(countIn(context, '我说完了 @cops 你接着')).toBe(1);
     });
 
-    it('C. 角色换模型后，已经建好的 session 用新模型跑下一轮', async () => {
+    it('C. 换 bot 的模型后，已经建好的 session 用新模型跑下一轮', async () => {
         const h = makeRoom({ reply: () => 'ok' });
         await h.room.say({ text: '第一轮', author: HUMAN });
         expect(h.models.at(-1)).toBe('m-default');
 
-        // 角色级换模型（模型真源 = 人设）：宿主改角色表后调 refreshIdentities 推给已建 session
-        const role = h.store.listBotProfiles().find((item) => item.id === BOT_A.id);
-        expect(role).toBeDefined();
-        h.store.upsertBotProfile({ ...role!, modelKey: 'm-new' });
+        /*
+         * 2026-12-09：模型长在 `bots` 那一行上（出生模板已删）—— 换模型 = 改这一行，
+         * 再由宿主调 refreshIdentities 推给已建 session（session 的 modelKey 是构造时快照）。
+         */
+        h.store.setBotModel(BOT_A.id, 'm-new');
         h.room.refreshIdentities();
         await h.room.say({ text: '第二轮', author: HUMAN });
         expect(h.models.at(-1)).toBe('m-new');
@@ -379,8 +380,8 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         await waitFor(() => h.room.pendingAsks() === 1);
         await waitFor(() => !h.room.busy());
 
-        // A 的身份没了（角色被删），但 spec 里还留着成员位：路由会把 A 过滤掉
-        h.store.deleteBotProfile(BOT_A.id);
+        // A 的身份没了（bot 被软删，`listBots` 不再返回它），但 spec 里还留着成员位：路由会把 A 过滤掉
+        h.store.softDeleteBot(BOT_A.id);
         const askId = h.room.pendingAskRequests()[0]!.askId;
         expect(h.room.answerAsk(askId, { answers: [{ id: 'q1', values: ['a'] }] })).toEqual({ ok: true });
 
@@ -612,15 +613,14 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         expect(h.room.answerAsk('ask-nope', { answers: [{ id: 'q1', values: ['a'] }] }).ok).toBe(false);
     });
 
-    it('E. 容器改名**不再**改助手名（角色是类型级的）；角色改名才换署名', async () => {
+    it('E. 名字跟着依附对象走：容器改名 ⇒ bot 的署名跟着变', async () => {
+        /*
+         * 2026-12-02 起名字就不存了（「name 属于依附的对象」）；2026-12-09 再裁
+         * 「本 room 统一为 bot，相对其他 room 就是实体名比如任务名」——
+         * 所以容器改名，bot 的署名**就该跟着变**（旧版这里是反过来的：容器改名不动角色名）。
+         */
         const h = makeRoom({ reply: () => '收到' });
-        // 2026-11-24 之前：容器改名 = 专属 bot 改名（1:1）。现在一个角色服务该类型所有房间，
-        // 跟着某一间房改名等于把别的房一起改了 —— 所以这两件事分开了。
         h.room.update({ data: { name: '改过的名字' } });
-        expect(h.store.listBotProfiles().find((role) => role.id === BOT_A.id)?.name).toBe('diy');
-
-        // 改角色名（角色页做的事）→ 推给已建好的 session：新结论署名新名
-        h.store.upsertBotProfile({ ...h.store.listBotProfiles()[0]!, name: '架构', updatedAt: Date.now() });
         h.room.refreshIdentities();
         await h.room.say({ text: '说一句', author: HUMAN });
 
@@ -628,12 +628,12 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
             .roomEntries(h.spec.id)
             .filter((entry) => entry.kind === 'conclusion')
             .at(-1);
-        expect(conclusion?.name).toBe('架构');
+        expect(conclusion?.name).toBe('改过的名字');
         // session 自己的 bot 快照（下一轮 system prompt / item 作者名用它）
         const said = h
             .items()
             .filter((item) => item.type === 'chat' && item.author?.id === BOT_A.id)
             .at(-1);
-        expect(said?.author?.name).toBe('架构');
+        expect(said?.author?.name).toBe('改过的名字');
     });
 });
