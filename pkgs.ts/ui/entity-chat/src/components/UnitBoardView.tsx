@@ -16,7 +16,7 @@
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text` = 注入 system 的那一节），核对上下文预算时离不开它。
-import { ChevronDown, Code2, ListTree } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Code2, ListTree, Play, RotateCcw } from 'lucide-react';
 import * as React from 'react';
 
 import type { UnitItem } from '@diy-agent/chat-transport-rpc';
@@ -90,16 +90,15 @@ function WorkCard({
                 aria-expanded={expanded}
                 className="flex w-full cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left"
             >
-                {/* 状态栏：状态点 + 状态词（按状态染色）+ 聚焦开关 + 号 + 验收进度 */}
+                {/*
+                 * 状态栏（2026-12-09 用户定顺序）：`#N` → 聚焦开关 → 验收进度 →（靠右）关闭 → 折叠。
+                 *
+                 * 「未开始 / 开始做」原来是两个东西（一个词 + 一个按钮），现在合成**一个箭头 toggle**：
+                 * 它只有两态（这条是不是现在做的那条），所以只该有一个控件。
+                 */}
                 <span className="flex items-center gap-2 text-xs">
-                    <span className={`size-2 shrink-0 rounded-full ${meta.dot}`} />
-                    <span className={`font-medium ${meta.text}`}>{meta.label}</span>
-                    {/*
-                     * 聚焦开关（2026-12-09 人裁「人能切，人的点覆盖它」）。
-                     * 只给 open 的卡：已关闭的条聚焦没有意义（store 也会拒）。
-                     * stopPropagation：这卡整面是「展开」的点击区，点开关不该顺手展开。
-                     */}
-                    {unit.status === 'open' && (
+                    {unit.number > 0 && <span className="shrink-0 font-mono text-foreground/60">#{unit.number}</span>}
+                    {unit.status === 'open' ? (
                         <button
                             type="button"
                             onClick={(event) => {
@@ -111,18 +110,46 @@ function WorkCard({
                                     ? '取消聚焦（这张不再占「现在」那一块）'
                                     : '钉成「现在做的那条」—— 与 bot 的 unit_focus 是同一列'
                             }
-                            className={`shrink-0 rounded-sm border px-1.5 py-0.5 ${
+                            aria-pressed={focused}
+                            className={`inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0.5 ${
                                 focused
-                                    ? 'border-sky-500/40 bg-sky-500/10 text-sky-600 hover:bg-sky-500/20'
-                                    : 'border-border text-muted-foreground/70 hover:bg-muted hover:text-foreground'
+                                    ? 'border-sky-500/40 bg-sky-500/10 font-medium text-sky-600 hover:bg-sky-500/20'
+                                    : 'border-border text-muted-foreground/80 hover:bg-muted hover:text-foreground'
                             }`}
                         >
-                            {focused ? '停' : '开始做'}
+                            <Play className={`size-3 ${focused ? 'fill-current' : ''}`} aria-hidden />
+                            {meta.label}
                         </button>
+                    ) : (
+                        <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                            <span className={`size-2 rounded-full ${meta.dot}`} />
+                            {meta.label}
+                        </span>
+                    )}
+                    {/* 谁在实现（空 = 还没人领，就不画）：需求是公共的，也可能被别的 run 领去干 */}
+                    {unit.owner !== '' && (
+                        <span
+                            title={`在实现：${unit.owner}`}
+                            className="max-w-24 shrink-0 truncate rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground/70"
+                        >
+                            {unit.owner}
+                        </span>
+                    )}
+                    {unit.checks.length > 0 && (
+                        <span
+                            title={`人已验收 ${String(accepted)} / 共 ${String(unit.checks.length)} 条`}
+                            className={`rounded-sm px-1.5 py-0.5 tabular-nums ${
+                                accepted === unit.checks.length
+                                    ? 'bg-emerald-500/15 font-medium text-emerald-600'
+                                    : 'bg-foreground/10 font-medium text-foreground/80'
+                            }`}
+                        >
+                            {accepted}/{unit.checks.length}
+                        </span>
                     )}
                     {/*
-                     * 关闭权在人（2026-12-09 用户裁）：bot 得等验收全过才能关，人随时能关 ——
-                     * 关掉一条没完成的条目，语义就是**取消**（所以没有单独的 cancelled 状态）。
+                     * 关闭 / 重开：与任务那一层的关闭按钮**同构**（同一个图标、同一种语义）——
+                     * 关掉一条没完成的条目就是取消（2026-12-09 用户裁「关闭权在人」）。
                      */}
                     <button
                         type="button"
@@ -135,40 +162,21 @@ function WorkCard({
                                 ? '重开这条（回到待办）'
                                 : '关闭这条：验收没全过就等于取消（只有人能关）'
                         }
-                        className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+                        className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
                     >
+                        {unit.status === 'closed' ? (
+                            <RotateCcw className="size-3.5" aria-hidden />
+                        ) : (
+                            <CheckCircle2 className="size-3.5" aria-hidden />
+                        )}
                         {unit.status === 'closed' ? '重开' : '关闭'}
                     </button>
-                    {unit.number > 0 && (
-                        <span className="font-mono text-foreground/60">#{unit.number}</span>
-                    )}
-                    {/* 谁在实现（空 = 还没人领，就不画）：需求是公共的，也可能被别的 run 领去干 */}
-                    {unit.owner !== '' && (
-                        <span
-                            title={`在实现：${unit.owner}`}
-                            className="max-w-24 truncate rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground/70"
-                        >
-                            {unit.owner}
-                        </span>
-                    )}
-                    {unit.checks.length > 0 && (
-                        <span
-                            title={`人已验收 ${accepted} / 共 ${unit.checks.length} 条`}
-                            className={`rounded-sm px-1.5 py-0.5 tabular-nums ${
-                                accepted === unit.checks.length
-                                    ? 'bg-emerald-500/15 font-medium text-emerald-600'
-                                    : 'bg-foreground/10 font-medium text-foreground/80'
-                            }`}
-                        >
-                            {accepted}/{unit.checks.length}
-                        </span>
-                    )}
-                    {/* 展开箭头永远在最右（当按钮用）：前面的进度胶囊不跟它抢位置 */}
+                    {/* 折叠箭头永远在最右 */}
                     <ChevronDown
                         aria-hidden
                         className={`size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${
-                            unit.checks.length > 0 ? '' : 'ml-auto'
-                        } ${expanded ? 'rotate-180' : ''}`}
+                            expanded ? 'rotate-180' : ''
+                        }`}
                     />
                 </span>
                 {/* 内容：两行（展开时放开截断 —— 全文就在这里看，展开区不再重复一遍） */}

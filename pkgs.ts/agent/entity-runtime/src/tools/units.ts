@@ -266,11 +266,16 @@ export function unitTools(host: UnitHost): ToolSet {
                         title: item.title,
                         requirement: item.requirement ?? item.title,
                         plan: item.plan ?? item.body ?? '',
+                        /*
+                         * **人那个勾不由模型写**（2026-12-09 用户裁「关闭权在人」）：
+                         * `unit_add` 的参数里也有人传过 `humanDone: true` 的路子 —— 新建即「人验收过」，
+                         * 随后关闭闸就放行。验收是人的凭据，模型给什么一律按未验收落地。
+                         */
                         checks: (item.checks ?? []).map((check, index) => ({
                             id: `c${String(index + 1)}`,
                             text: check.text,
                             botDone: check.botDone === true,
-                            humanDone: check.humanDone === true,
+                            humanDone: false,
                             note: check.note ?? '',
                         })),
                         // 来源自动盖章：只认宿主给的「本轮触发消息」，模型填不了也没必要填
@@ -381,23 +386,47 @@ export function unitTools(host: UnitHost): ToolSet {
                  * bot 写 checks 只能改文本与 botDone —— 不然 model 随手把 `humanDone: true` 塞进参数
                  * 就等于替人验收了，这条规矩形同虚设。
                  */
+                /*
+                 * 模型要写的验收（`accept` 是老字段，等价于「只有一条」）。
+                 * `undefined` = 这次不动验收，原样留着。
+                 */
+                const requested: Array<{ text: string; botDone?: boolean; note?: string }> | undefined =
+                    checks ??
+                    (accept === undefined ? undefined : [{ text: accept, botDone: false, note: '' }]);
+                /*
+                 * **人勾过的验收不许被删**（2026-12-09 复审：`checks: []` 能一把清空，
+                 * 闸只拦关闭、不拦删验收，人的勾与文字都不可恢复）。
+                 * 只按文本比：改措辞等于换了一条新的验收 —— 那时该先跟人说一声，工具层不替它兜。
+                 */
+                if (requested !== undefined) {
+                    const acceptedTexts = new Set(
+                        current.checks.filter((check) => check.humanDone).map((check) => check.text),
+                    );
+                    const missing = [...acceptedTexts].filter(
+                        (text) => !requested.some((check) => check.text === text),
+                    );
+                    if (missing.length > 0) {
+                        throw new Error(
+                            `不能删掉人已经验收过的条目：${missing.join(' / ')} —— ` +
+                                '验收是人的凭据；确实要去掉先跟人确认，别用 unit_update 抹掉',
+                        );
+                    }
+                }
                 const nextChecks =
-                    checks === undefined
-                        ? accept === undefined
-                            ? current.checks
-                            : [{ id: 'c1', text: accept, botDone: false, humanDone: false, note: '' }]
-                        : checks.map((check, index) => {
+                    requested === undefined
+                        ? current.checks
+                        : requested.map((check, index) => {
                               /*
-                               * 人的勾按**同一条验收**继承：先看成文本一样的那条，再退回同下标。
-                               * 只按整列覆盖的话，「加一条验收 / 改个措辞」会把人对已有条目的勾清零
-                               * （RPC 的 `units.check` 只改一格，两条写路权限不对等 —— 2026-12-09 复审）。
+                               * 人的勾只按**同一条验收（文本相同）**继承 —— 不看下标。
+                               * 下标兜底会把「新加的一条」继承成上一条的勾（复审实测：一条人从没看过的
+                               * 验收显示成「人验收过」，于是关闭闸放行）。
                                */
                               const same = current.checks.find((item) => item.text === check.text);
                               return {
                                   id: `c${String(index + 1)}`,
                                   text: check.text,
                                   botDone: check.botDone === true,
-                                  humanDone: same?.humanDone ?? current.checks[index]?.humanDone ?? false,
+                                  humanDone: same?.humanDone ?? false,
                                   note: check.note ?? '',
                               };
                           });

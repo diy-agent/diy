@@ -35,6 +35,9 @@ beforeEach(() => {
             seq INTEGER NOT NULL DEFAULT 1,
             number INTEGER NOT NULL DEFAULT 0,
             checks TEXT NOT NULL DEFAULT '[]',
+            plan TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL DEFAULT '',
+            source_message_id TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (task_id, id)
@@ -43,6 +46,14 @@ beforeEach(() => {
             entity_id TEXT NOT NULL,
             unit_id TEXT NOT NULL DEFAULT '',
             url TEXT NOT NULL
+        );
+        CREATE TABLE events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            event TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            actor TEXT,
+            data TEXT NOT NULL
         );
     `);
 });
@@ -174,9 +185,10 @@ describe('064 unit-single-level', () => {
         // 人之前勾过的那条勾跟着走
         expect(checks[1]!.humanDone ?? false).toBe(false);
         expect(checks[2]!.humanDone).toBe(true);
-        // 来源标清楚：原本有 note 的接在后面
-        expect(checks[1]!.note).toContain('来自子项 #2');
+        // 来源标清楚：用**标题**（号不回收，写号等于引一条已删的行）；原本有 note 的接在后面
+        expect(checks[1]!.note).toContain('来自子项「子一」');
         expect(checks[1]!.note).toContain('人工写的备注');
+        expect(checks[1]!.note).not.toContain('#2');
     });
 
     it('子项名下的产物改挂到父上（不留指向已删行的 unit_id）', () => {
@@ -189,6 +201,39 @@ describe('064 unit-single-level', () => {
 
         const [artifact] = db.prepare('SELECT unit_id FROM artifacts').all() as unknown as Array<{ unit_id: string }>;
         expect(artifact!.unit_id).toBe('g');
+    });
+
+    it('删子行之前把身份留档：status / source / plan / checks 都在 unit.dropped 事件里', () => {
+        // 2026-12-09 复审：子项并进父条后，它的状态（473 条已完成）、来源（528 条）、
+        // 计划（255 条）原来一并消失 —— 完成事实变成一行无状态文字。
+        seed([{ id: 'g', title: '父', number: 1 }, { id: 'a', title: '子事项', parent: 'g', number: 2 }]);
+        db.prepare("UPDATE task_units SET status = 'closed', source_message_id = 'u-abc', plan = '先改导出再补测试' WHERE id = 'a'").run();
+        m64!.up(runtime());
+
+        const events = db
+            .prepare("SELECT event, subject, data FROM events WHERE event = 'task.unit.dropped'")
+            .all() as Array<{ event: string; subject: string; data: string }>;
+        expect(events).toHaveLength(1);
+        expect(events[0]!.subject).toBe('t1');
+        const data = JSON.parse(events[0]!.data) as Record<string, unknown>;
+        expect(data).toMatchObject({ id: 'a', title: '子事项', status: 'closed', source: 'u-abc', plan: '先改导出再补测试' });
+    });
+
+    it('父行不存在的子项：不静默删，拍平成顶层留着', () => {
+        seed([
+            { id: 'g', title: '正常的父' },
+            { id: 'a', title: '正常的子', parent: 'g' },
+            { id: 'lost', title: '父没了的子项', parent: 'ghost' },
+        ]);
+        const logs: string[] = [];
+        const rt = runtime();
+        m64!.up({ ...rt, log: (message) => logs.push(message) });
+
+        const left = rows();
+        // 孤儿仍在（文字没丢），只是没了挂点
+        expect(left.map((row) => row.id).sort()).toEqual(['g', 'lost']);
+        expect(left.find((row) => row.id === 'lost')?.parent_id).toBeNull();
+        expect(logs.join('\n')).toMatch(/1 条子项父行不存在/);
     });
 
     it('补 owner 列（空 = 待认领），并且幂等：再跑一次不改数据', () => {

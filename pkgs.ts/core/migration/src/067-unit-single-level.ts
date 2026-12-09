@@ -72,9 +72,14 @@ export const migration: Migration = {
             number: number;
             /** `checks` 的 JSON 文本（065 已跑过 ⇒ 列一定在） */
             checks: string;
+            status: string;
+            /** 来源消息 id（`source_message_id`；空串 = 不知道） */
+            source: string;
+            /** 计划（065 的 `plan`） */
+            plan: string;
         }
         const SELECT =
-            'SELECT task_id, id, parent_id, title, requirement, number, checks FROM task_units';
+            'SELECT task_id, id, parent_id, title, requirement, number, checks, status, source_message_id AS source, plan FROM task_units';
         const rows = rt.db
             .prepare(`${SELECT} WHERE parent_id IS NOT NULL`)
             .all() as unknown as Row[];
@@ -153,6 +158,8 @@ export const migration: Migration = {
                     .get(taskId, unitId) as { n: number }
             ).n > 0;
 
+        /** 父不存在的子项：不并、不删，最后拍平成顶层（2026-12-09 复审） */
+        let orphanedChildren = 0;
         let pending = rows.slice();
         let guard = 0;
         while (pending.length > 0 && guard < 50) {
@@ -166,17 +173,55 @@ export const migration: Migration = {
                 }
                 const parentKey = `${child.task_id}\u0000${child.parent_id}`;
                 const parent = byKey.get(parentKey);
+                /*
+                 * 父不在（悬空 / 已删）⇒ **不删也不并**，留给最后那一步拍平成顶层。
+                 * 2026-12-09 复审：原来这里无条件 DELETE，一条父不存在的子项会被静默吃掉，
+                 * 日志还写着「并进父条」—— 人再也找不到它。
+                 */
+                if (parent === undefined) {
+                    orphanedChildren += 1;
+                    continue;
+                }
                 const text = wholeOf(child);
-                if (parent !== undefined && text !== '') append(parent, `- ${text.replace(/\n/g, '\n  ')}`);
+                if (text !== '') append(parent, `- ${text.replace(/\n/g, '\n  ')}`);
                 /*
                  * 验收一起搬（2026-12-09 复审：只搬文字会让 531 条人写的验收凭空消失）。
-                 * `note` 标来源子项，人看得出这条「怎么算完」原本属于哪一条。
+                 * `note` 用**子项标题**标来源 —— 号（`#N`）不回收，写号等于引一条已删的行。
                  */
-                const childChecks = wholeChecksOf(child).map((check) => {
-                    const from = `来自子项 #${String(child.number)}`;
-                    return { ...check, note: check.note === undefined || check.note === '' ? from : `${check.note}（${from}）` };
-                });
-                if (parent !== undefined && childChecks.length > 0) appendChecks(parent, childChecks);
+                const shortTitle =
+                    child.title.trim() === ''
+                        ? `#${String(child.number)}`
+                        : child.title.trim().length > 20
+                          ? `${child.title.trim().slice(0, 20)}…`
+                          : child.title.trim();
+                const from = `来自子项「${shortTitle}」`;
+                const childChecks = wholeChecksOf(child).map((check) => ({
+                    ...check,
+                    note: check.note === undefined || check.note === '' ? from : `${check.note}（${from}）`,
+                }));
+                if (childChecks.length > 0) appendChecks(parent, childChecks);
+                /*
+                 * 删掉之前把子行的**身份**留档（2026-12-09 复审：状态 / 来源 / 计划原来一并消失）。
+                 * 写进与 `unit_drop` 同一个事件名，`eventsOf('task', 'task.unit.')` 照旧查得到。
+                 */
+                rt.db
+                    .prepare(
+                        "INSERT INTO events (at, event, subject, data) VALUES (?, 'task.unit.dropped', ?, ?)",
+                    )
+                    .run(
+                        Date.now(),
+                        child.task_id,
+                        JSON.stringify({
+                            id: child.id,
+                            number: child.number,
+                            title: child.title,
+                            status: child.status,
+                            source: child.source,
+                            plan: child.plan,
+                            checks: parseChecks(child.checks),
+                            reason: `并进父条 ${String(parent.number)}（067-unit-single-level）`,
+                        }),
+                    );
                 rt.db
                     .prepare('UPDATE artifacts SET unit_id = ? WHERE entity_id = ? AND unit_id = ?')
                     .run(child.parent_id, child.task_id, child.id);
@@ -221,9 +266,10 @@ export const migration: Migration = {
         ).n;
         rt.db.exec('UPDATE task_units SET parent_id = NULL WHERE parent_id IS NOT NULL');
         rt.log(
-            `账本并成一级：${String(rows.length)} 条子项并进父条（文字 + ${String(
+            `账本并成一级：${String(rows.length - orphanedChildren)} 条子项并进父条（文字 + ${String(
                 [...mergedChecks.values()].reduce((sum, list) => sum + list.length, 0),
             )} 条验收），新增 owner 列` +
+                (orphanedChildren === 0 ? '' : `（另有 ${String(orphanedChildren)} 条子项父行不存在，未并、拍平成顶层）`) +
                 (orphaned === 0 ? '' : `（另有 ${String(orphaned)} 行父链成环，未并入、拍平成顶层）`),
         );
     },

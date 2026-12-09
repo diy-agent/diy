@@ -224,6 +224,43 @@ describe('unit 工具', () => {
         expect(store.unitFocusOf('t1')).toBeNull();
     });
 
+    it('验收凭据只由人写：unit_add 传 humanDone 无效 / 新条目不继承别人的勾 / 不许删人勾过的', async () => {
+        const { store, tools } = setup();
+        // ① unit_add 里塞 humanDone:true 也落成 false
+        await toolOf(tools, 'unit_add').execute({
+            items: [{ key: 'a', title: 'a', checks: [{ text: '验收一', humanDone: true }] }],
+        });
+        expect(store.unitOf('t1', 'u1')!.checks[0]!.humanDone).toBe(false);
+
+        // 人勾了「验收一」
+        const unit = store.unitOf('t1', 'u1')!;
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            title: unit.title,
+            requirement: unit.requirement,
+            plan: unit.plan,
+            checks: [{ ...unit.checks[0]!, humanDone: true }],
+            status: 'open',
+            owner: unit.owner,
+        });
+
+        // ② 前面插一条全新的：不能继承「验收一」的勾（下标兜底的老坑）
+        await toolOf(tools, 'unit_update').execute({
+            id: 'u1',
+            checks: [{ text: '全新的一条' }, { text: '验收一' }],
+        });
+        const after = store.unitOf('t1', 'u1')!.checks;
+        expect(after.find((check) => check.text === '全新的一条')?.humanDone).toBe(false);
+        expect(after.find((check) => check.text === '验收一')?.humanDone).toBe(true);
+
+        // ③ 删掉人勾过的那条：拒，库不变
+        await expect(
+            toolOf(tools, 'unit_update').execute({ id: 'u1', checks: [{ text: '全新的一条' }] }),
+        ).rejects.toThrow(/不能删掉人已经验收过的条目/);
+        expect(store.unitOf('t1', 'u1')!.checks.map((check) => check.text)).toEqual(['全新的一条', '验收一']);
+    });
+
     it('关闭权在人：验收没全过 ⇒ bot 关不掉；人不那个勾 bot 也改不动', async () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({

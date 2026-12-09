@@ -137,14 +137,16 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
     });
 
-    it('人也能切聚焦：普通卡上有「开始做」，聚焦卡上是「停」', () => {
+    it('聚焦开关是一个箭头 toggle：未开始 ⇄ 在做（不是「状态词 + 按钮」两个控件）', () => {
         board.value = boardOf([unit('one'), unit('two')], 'two');
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toContain('开始做');
-        expect(html).toContain('>停<');
-        // 已关闭的卡不给聚焦开关（聚焦一条收口的工作没有意义）
-        board.value = boardOf([unit('old', { status: 'closed' })]);
-        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('开始做');
+        // 一个 toggle 两态：未聚焦写「未开始」、聚焦写「在做」（只有聚焦那张是 pressed）
+        expect(html).toContain('未开始');
+        expect(html).toContain('在做');
+        expect(html.match(/aria-pressed="true"/g)?.length).toBe(1);
+        // 旧的两个控件都该没了（「开始做」按钮与「停」）
+        expect(html).not.toContain('开始做');
+        expect(html).not.toContain('>停<');
     });
 });
 
