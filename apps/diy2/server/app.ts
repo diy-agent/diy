@@ -29,6 +29,7 @@ import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
+import { inspectTurn } from './inspect';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
@@ -1295,6 +1296,31 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     { ...(traceId === undefined ? {} : { traceId }), ...(turnId === undefined ? {} : { turnId }) },
                 ),
             });
+            return;
+        }
+
+        // GET /api/traces/inspect?turn=<turnId> —— **某一轮到底发了什么**（u31 的数据源）。
+        //
+        // 为什么不在内存 span 上做：内存环单条属性预算 4 KB（`span-ring.ts`），真机上一轮
+        // 的 system 是 38 KB，读出来是 `<省略 4196 字节>` —— 界面上「点开看全文」就永远看
+        // 不到正文。所以配比是：**指标看内存（即时、已压过），全文看这里（落盘、按需点开）**。
+        //
+        // 为什么不走 `traces.inspect` 那条 RPC：那个 handler 的 `home` 缺省是 `~/.diy2`
+        // （CLI 视角），从实例内调用会读到**另一个数据根**；这里 `config.home` 才是本实例的。
+        if (req.method === 'GET' && url.pathname === '/api/traces/inspect') {
+            const turnId = url.searchParams.get('turn');
+            if (turnId === null || turnId === '') {
+                json(res, 400, { error: '需要 turn 参数（turn-xxxx）' });
+                return;
+            }
+            const botId = url.searchParams.get('bot') ?? undefined;
+            try {
+                // sync-io-ok: 人在界面上点开某一行才读一次，量是当天 trace 文件（几十 MB 内）；
+                // 不在请求热路径上，也不在流式循环里。真要更细再改异步。
+                json(res, 200, inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }));
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
             return;
         }
 

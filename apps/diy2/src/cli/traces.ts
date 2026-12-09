@@ -441,8 +441,21 @@ export function renderInspect(report: InspectReport, options: { full?: boolean }
         }
         lines.push(`  messages（${String(request.messages.length)} 条）：`);
         for (const message of request.messages) {
-            const text = options.full === true ? (message.content ?? message.preview ?? '') : (message.preview ?? firstLine(message.content));
-            lines.push(`    ${String(message.bytes).padStart(7)}  ${message.role.padEnd(9)} ${text.replace(/\n/g, ' ⏎ ').slice(0, options.full === true ? 100_000 : 160)}`);
+            // 「调工具那一步」的正文是空的（全是 tool_call part）—— 只打 content 会变成一行空白。
+            // 把工具调用与思维链接在后面，人才能看出「这一条到底做了什么」。
+            const extras: string[] = [];
+            if (message.toolCalls !== undefined) {
+                extras.push(`→ ${message.toolCalls.map((call) => `${call.name}(${call.arguments ?? ''})`).join(', ')}`);
+            }
+            if (message.reasoning !== undefined) extras.push(`💭 ${message.reasoning.split('\n')[0] ?? ''}`);
+            const body =
+                options.full === true
+                    ? (message.content ?? message.preview ?? '')
+                    : (message.preview ?? firstLine(message.content));
+            const text = [...extras, body].filter((piece) => piece !== '').join('  ');
+            lines.push(
+                `    ${String(message.bytes).padStart(7)}  ${message.role.padEnd(9)} ${(options.full === true ? text : text.slice(0, 160)).replace(/\n/g, ' ⏎ ')}`,
+            );
         }
     }
     return lines.join('\n');

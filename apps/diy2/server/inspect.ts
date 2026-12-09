@@ -27,10 +27,20 @@ import { contextTreeOf, parseJournal, type ContextTree, type TranscriptEntry } f
 /** 一条消息（全文来自 trace，preview / 指纹来自会话日志） */
 export interface InspectMessage {
     readonly role: string;
-    /** UTF-8 真字节 */
+    /**
+     * UTF-8 真字节，**整条消息**（含 tool_call / reasoning），不是光文本那段。
+     *
+     * 为什么不能只算文本：助手只调工具时 `parts` 里全是 `tool_call`，一个 text part 都没有 ——
+     * 真机上一条 272 字节的 assistant 消息，按文本算字节是 0、全文也是空串，界面上看就是
+     * 「有 272 字节但点开一片空白」。字节要和 `diy2.request.messages_bytes` 同口径，人才对得上总数。
+     */
     readonly bytes: number;
-    /** 全文（只有 trace 里有；开关关着 / 文件轮转掉就没有） */
+    /** 文本部分（只有 trace 里有；开关关着 / 文件轮转掉就没有） */
     readonly content?: string;
+    /** 这条消息发起的工具调用（assistant 那条才有） */
+    readonly toolCalls?: readonly { readonly name: string; readonly id?: string; readonly arguments?: string }[];
+    /** 思维链（部分模型的 reasoning part） */
+    readonly reasoning?: string;
     /** 前 80 字（会话日志里的 preview，通常都有） */
     readonly preview?: string;
     /** 内容指纹：判「这条前后两次请求变没变」 */
@@ -126,18 +136,29 @@ function messagesOf(raw: unknown): InspectMessage[] {
     return parsed.map((item) => {
         const message = item as { role?: unknown; parts?: unknown };
         const parts = Array.isArray(message.parts) ? message.parts : [];
-        // semconv 的正文在 text part 的 `content`；工具调用 / 图片是别的 type（这里不展开）
-        const content = parts
-            .map((part) => {
-                const p = part as { type?: unknown; content?: unknown };
-                return p.type === 'text' && typeof p.content === 'string' ? p.content : '';
-            })
-            .filter((text) => text !== '')
-            .join('\n');
+        // parts 的 type：`text`（正文）/ `tool_call`（调工具）/ `reasoning`（思维链）/ `tool_call_response`。
+        // **三样都要留**：只取 text 会把「调工具那一步」整条变成空白 —— 而那正是排查最想看的。
+        const texts: string[] = [];
+        const toolCalls: { name: string; id?: string; arguments?: string }[] = [];
+        const reasons: string[] = [];
+        for (const part of parts) {
+            const p = part as { type?: unknown; content?: unknown; name?: unknown; id?: unknown; arguments?: unknown };
+            if (p.type === 'text' && typeof p.content === 'string') texts.push(p.content);
+            else if (p.type === 'tool_call' && typeof p.name === 'string') {
+                toolCalls.push({
+                    name: p.name,
+                    ...(typeof p.id === 'string' ? { id: p.id } : {}),
+                    ...(typeof p.arguments === 'string' ? { arguments: p.arguments } : {}),
+                });
+            } else if (p.type === 'reasoning' && typeof p.content === 'string') reasons.push(p.content);
+        }
+        const content = texts.join('\n');
         return {
             role: typeof message.role === 'string' ? message.role : 'unknown',
-            bytes: Buffer.byteLength(content, 'utf8'),
+            bytes: Buffer.byteLength(JSON.stringify(item), 'utf8'),
             content,
+            ...(toolCalls.length === 0 ? {} : { toolCalls }),
+            ...(reasons.length === 0 ? {} : { reasoning: reasons.join('\n') }),
         };
     });
 }
@@ -267,10 +288,28 @@ function toInspectRequest(record: JournalRequest): InspectRequest {
     };
 }
 
-/** 用会话日志补 trace 缺的那几块（分节 / 逐条 preview 与指纹 / 模型键） */
+/**
+ * 工具清单的字节：trace 只给名单（`diy2.request.tool_names`，搏号拼接，**没有逐个字节**），
+ * 会话日志给逐条 `{ name, bytes }`。按名字把字节补上去。
+ *
+ * 不补的后果：界面上「工具」页签每行都是 `0B bash` —— 人以为工具是空的，
+ * 而 `tools 18.6KB` 那个数就在同一行里，自相矛盾。
+ */
+function mergeTools(
+    fromTrace: InspectRequest['tools'],
+    fromJournal: InspectRequest['tools'],
+): InspectRequest['tools'] | undefined {
+    if (fromTrace === undefined || fromTrace.length === 0) return fromJournal;
+    if (fromJournal === undefined) return fromTrace;
+    const bytesByName = new Map(fromJournal.map((tool) => [tool.name, tool.bytes]));
+    return fromTrace.map((tool) => ({ name: tool.name, bytes: bytesByName.get(tool.name) ?? tool.bytes }));
+}
+
+/** 用会话日志补 trace 缺的那几块（分节 / 逐条 preview 与指纹 / 工具字节 / 模型键） */
 function mergeWithJournal(request: InspectRequest, journal: JournalRequest | undefined): InspectRequest {
     if (journal === undefined) return request;
     const fromJournal = toInspectRequest(journal);
+    const tools = mergeTools(request.tools, fromJournal.tools);
     return {
         ...request,
         // 字节数以 trace 为准（那是「上游实际收到」）；trace 一段都没有时才退回日志
@@ -279,11 +318,7 @@ function mergeWithJournal(request: InspectRequest, journal: JournalRequest | und
         ...(request.modelKey !== undefined || fromJournal.modelKey === undefined
             ? {}
             : { modelKey: fromJournal.modelKey }),
-        ...(request.tools !== undefined && request.tools.length > 0
-            ? {}
-            : fromJournal.tools === undefined
-              ? {}
-              : { tools: fromJournal.tools }),
+        ...(tools === undefined ? {} : { tools }),
         messages:
             request.messages.length > 0
                 ? request.messages.map((message, index) => {

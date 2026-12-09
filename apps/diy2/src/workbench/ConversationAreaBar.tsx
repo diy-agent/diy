@@ -8,7 +8,7 @@
 // `surface.ts` 模块 store 里；房间能力由这里从 `RoomDialogsProvider` 取），
 // 这一层只负责「摆到 bar 里去」。对话区自己那一行因此可以整条不画（`bar="host"`）。
 
-import { RoomMenu, SurfaceTabs, useRoomDialogsContext, useSelectedRoom } from '@diy-agent/entity-chat';
+import { RoomMenu, SurfaceTabs, ViewTabs, useRoomDialogsContext, useSelectedRoom } from '@diy-agent/entity-chat';
 
 export function ConversationAreaBar() {
     const room = useSelectedRoom();
@@ -16,6 +16,8 @@ export function ConversationAreaBar() {
     if (room === undefined) return null;
     return (
         <>
+            {/* 「对话 / 执行」放最左：它决定这个区域显示什么，比「用哪套组件画」更根本 */}
+            <ViewTabs />
             <SurfaceTabs />
             <RoomMenu room={room} onOpenSettings={dialogs.openSettings} />
         </>

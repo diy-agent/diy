@@ -77,6 +77,8 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { AskCard } from '../../components/AskCard';
+import { TraceLedger } from '../../components/TraceLedger';
+import { useConversationView } from '../../view';
 import { AuthorName } from '../../components/AuthorName';
 import { ScopeBadge } from '../../components/ScopeBadge';
 import { OriginTag } from '../../components/OriginTag';
@@ -1521,6 +1523,9 @@ export function ShadcnSurface({
     locate?: { itemId: string; seq: number } | undefined;
 }) {
     const shell = useStore();
+    // 「对话 / 执行」看哪一面（u30）。状态在 `../../view` 的模块 store 里 ——
+    // 与 `surface` 同一种写法：区域标题栏和对话区是两个组件，选择必须落在两者之上。
+    const [conversationView] = useConversationView();
     // 这个房间自己的排队数（`queued` / `delivering`）。聊天窗口是**事实的来源**：
     // 侧栏那颗沙漏、标题栏那颗 queued 胶囊都是它的投影 —— 所以这里也得有，
     // 否则用户看得见「别处在排队」却在自己正在看的窗口里找不到原因（用户 2026-11-27）。
@@ -1589,13 +1594,27 @@ export function ShadcnSurface({
              *   · scrollAnchor 挂在用户回合上（见 MessageList）—— 新问题落顶部、回复在它下面长。
              * 以前这套（贴底跟随 + 回底按钮 + 补窗）是手写的 40 行 state + ref。
              */}
-            <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
-                <MessageScroller className="relative min-h-0 flex-1">
-                    <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} locate={locate} />
-                    {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
-                    <MessageScrollerButton className="rounded-full" />
-                </MessageScroller>
-            </MessageScrollerProvider>
+            {/*
+             * 视图分支（u30）：`chat` = 对话（气泡，给人读）；`trace` = 执行（事件账本，
+             * 给排查读）。**两个视图看同一份数据** —— 账本的数字与对话里的结算行必须对得上，
+             * 所以它也从 `chat.requests` / 内存 span 读，不另开一套来源。
+             *
+             * trace 视图**不挂** MessageScroller：账本是自上而下的表格，套一层「贴底跟随」
+             * 只会把人锁在底部（新的一轮插在顶部时最烦）。
+             */}
+            {conversationView === 'trace' ? (
+                <div className="min-h-0 flex-1 overflow-auto">
+                    <TraceLedger roomId={targetId} />
+                </div>
+            ) : (
+                <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
+                    <MessageScroller className="relative min-h-0 flex-1">
+                        <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} locate={locate} />
+                        {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
+                        <MessageScrollerButton className="rounded-full" />
+                    </MessageScroller>
+                </MessageScrollerProvider>
+            )}
             {/* 排队提示：只在真有投递排队时出现，一条细行，不折叠也不弹窗 ——
                 它不是「要你动手」，是个「稍等」的说明（判据与侧栏那颗沙漏同源）。 */}
             {queued > 0 && (

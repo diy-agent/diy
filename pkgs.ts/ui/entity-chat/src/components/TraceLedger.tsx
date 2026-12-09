@@ -1,0 +1,640 @@
+// TraceLedger —— **按轮分组的事件账本**：用运行机制的样子看这次会话（u30）。
+//
+// 用户 2026-12-09：
+//   「可以做成 dsh 类似的 Chat/Trajectory 2 个 view，我们可以叫 trace，
+//     然后用技术监控的形式表现会话，更贴近实际运行机制」
+//   参考 `~/git-ref/deepseek-harness/packages/client/ui-trajectory/`。
+//
+// 与 dsh 的关系（照它学的那几点，不是照抄）：
+//   · **一行 = 一个可读步骤**，不是一条原始 span。dsh 的 `TrajectoryCellKind` 是
+//     `system / user / context / compacted / message / tool / subtool`；
+//     我们这边落成 `轮头 / 模型请求 / 工具 / 压缩`，因为 diy2 的一次模型调用本身就
+//     带着「system + 历史 + 本轮 + tools」四段的体量（`diy2.request.*`）。
+//   · **轮是分组单位**：人问的永远是「这一轮为什么这么大 / 为什么慢」，不是「第 37 条 span」。
+//   · **指标挨着行**：耗时、token、花费、首字。不然只是一份日志。
+//
+// 与「对话」视图的分工：那个说「谁说了什么」（给人读），这个说「机器做了什么」
+// （给排查读）。两个视图看**同一份数据**，数字必须对得上。
+
+import { ChevronDown, ChevronRight } from "lucide-react";
+import * as React from "react";
+
+import type { RequestRecord } from "@diy-agent/chat-core";
+
+import { diy2 as client } from "../store";
+
+/** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
+interface RecentSpan {
+    name: string;
+    trace_id: string;
+    span_id: string;
+    parent_id?: string;
+    at: string;
+    duration_ms?: number;
+    status?: string;
+    attrs?: Record<string, unknown>;
+}
+
+function ms(value: number | undefined): string {
+    if (value === undefined) return "—";
+    if (value >= 1000) return `${(value / 1000).toFixed(2)}s`;
+    return `${String(value)}ms`;
+}
+
+function kb(bytes: number | undefined): string {
+    if (bytes === undefined) return "—";
+    if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)}MB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+    return `${String(bytes)}B`;
+}
+
+function usd(value: unknown): string | undefined {
+    if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+    return value >= 0.01 ? `$${value.toFixed(3)}` : `$${value.toFixed(5)}`;
+}
+
+const num = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
+const str = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+/** 一行的「种类」——决定左侧标签的措辞与配色（对齐 dsh 的 cell kind 用意） */
+type RowKind = "turn" | "request" | "tool" | "compact";
+
+/**
+ * 一条账本记录。
+ *
+ * `kind` 不直接等于 span 名：**一次 `diy2.llm.request` 就是人眼里的一行「模型请求」**，
+ * 而不是「llm span + 它的 8 个属性」。把 span 翻译成人话是这一层的职责。
+ */
+interface LedgerRow {
+    kind: RowKind;
+    /** 主标题（人话） */
+    title: string;
+    /** 副标题（工具名 / 模型名 / 压缩结果……） */
+    subtitle?: string;
+    at: string;
+    durationMs?: number;
+    failed: boolean;
+    /** 关键指标：一律「标签 + 值」，渲染成等宽小字 */
+    metrics: { key: string; text: string }[];
+    /** 展开后的详细属性（优先于人肉挑选的指标） */
+    attrs: Record<string, unknown>;
+    /**
+     * 请求行：这一轮的**第几次**模型调用（1 起）。
+     *
+     * 用来对上 `/api/traces/inspect` 的 `requests[i]`：那边也是按发生顺序排的，
+     * 比用时间戳字符串匹配稳（两边格式差一个毫秒就会跟丢）。
+     */
+    requestIndex?: number;
+    /** 工具行：调用的工具名（用来与 `toolCalls` 对账） */
+    toolName?: string;
+}
+
+/** 一次模型请求 → 一行 */
+function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
+    const attrs = span.attrs ?? {};
+    const metrics: { key: string; text: string }[] = [];
+    const model = str(attrs["gen_ai.request.model"]);
+    const tokensIn = num(attrs["gen_ai.usage.input_tokens"]);
+    const tokensOut = num(attrs["gen_ai.usage.output_tokens"]);
+    if (tokensIn !== undefined) metrics.push({ key: "tok", text: `${String(tokensIn)}→${String(tokensOut ?? 0)}` });
+    const cost = usd(attrs["gen_ai.usage.cost"]);
+    if (cost !== undefined) metrics.push({ key: "cost", text: cost });
+    const ttfb = num(attrs["diy2.llm.ttfb_ms"]);
+    if (ttfb !== undefined) metrics.push({ key: "ttfb", text: ms(ttfb) });
+    // 四段体量：这是「这一轮为什么这么大」的唯一直接答案
+    const system = num(attrs["diy2.request.system_bytes"]);
+    const tools = num(attrs["diy2.request.tools_bytes"]);
+    const messages = num(attrs["diy2.request.messages_bytes"]);
+    if (system !== undefined) metrics.push({ key: "sys", text: kb(system) });
+    if (tools !== undefined) metrics.push({ key: "tools", text: kb(tools) });
+    if (messages !== undefined) metrics.push({ key: "msgs", text: kb(messages) });
+    const count = num(attrs["diy2.request.messages_count"]);
+    if (count !== undefined) metrics.push({ key: "条数", text: String(count) });
+    const finish = str(attrs["diy2.llm.finish_reason"]);
+    if (finish !== undefined) metrics.push({ key: "结束", text: finish });
+    return {
+        kind: "request",
+        title: "模型请求",
+        ...(model === undefined ? {} : { subtitle: model }),
+        at: span.at,
+        ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+        failed: span.status === "error",
+        metrics,
+        attrs,
+        requestIndex,
+    };
+}
+
+/** 一次工具调用 → 一行 */
+function toolRowOf(span: RecentSpan): LedgerRow {
+    const attrs = span.attrs ?? {};
+    const name = str(attrs["gen_ai.tool.name"]) ?? span.name.replace("diy2.tool.", "");
+    const metrics: { key: string; text: string }[] = [];
+    const input = str(attrs["langfuse.observation.input"]);
+    if (input !== undefined) metrics.push({ key: "入参", text: input.slice(0, 60) });
+    return {
+        kind: "tool",
+        title: `工具 ${name}`,
+        at: span.at,
+        ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+        failed: span.status === "error",
+        metrics,
+        attrs,
+        toolName: name,
+    };
+}
+
+/**
+ * 一次压缩 → 一行。
+ *
+ * **跳过的不进账本**（`skipped` / `skipped-no-gain`）：每次模型调用前都会试一次压缩，
+ * 没越线时它什么都没做 —— 真机上一轮 4 行里有一行是「压缩 194ms 压前 0 条 结果 skipped」，
+ * 零信息却占了一行。真正发生了压缩（改了上下文）才是要醒目的事。
+ */
+function isNoopCompact(span: RecentSpan): boolean {
+    const outcome = str(span.attrs?.["diy2.compact.outcome"]);
+    return outcome === "skipped" || outcome === "skipped-no-gain";
+}
+
+function compactRowOf(span: RecentSpan): LedgerRow {
+    const attrs = span.attrs ?? {};
+    const before = num(attrs["diy2.compact.before.entries"]);
+    const after = num(attrs["diy2.compact.after.entries"]);
+    const dropped = num(attrs["diy2.compact.dropped"]);
+    const outcome = str(attrs["diy2.compact.outcome"]);
+    const metrics: { key: string; text: string }[] = [];
+    if (before !== undefined && after !== undefined) metrics.push({ key: "条数", text: `${String(before)} → ${String(after)}` });
+    else if (before !== undefined) metrics.push({ key: "压前", text: `${String(before)} 条` });
+    if (dropped !== undefined) metrics.push({ key: "丢弃", text: `${String(dropped)} 条` });
+    if (attrs["diy2.compact.summarized"] === true) metrics.push({ key: "摘要", text: "有" });
+    if (outcome === "cancelled") metrics.push({ key: "结果", text: "已取消" });
+    return {
+        kind: "compact",
+        title: outcome === "cancelled" ? "压缩取消" : "压缩",
+        at: span.at,
+        ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+        failed: span.status === "error",
+        metrics,
+        attrs,
+    };
+}
+
+/** 一轮的账本 */
+interface LedgerTurn {
+    turnId: string;
+    /** 这一轮的起点（`diy2.turn` 的开始时间）；缺 turn span 时退回最早一条 */
+    at: string;
+    durationMs?: number;
+    failed: boolean;
+    rows: LedgerRow[];
+}
+
+/**
+ * span 列表 → 按轮分组、按时间排序的账本。
+ *
+ * 排序规则：轮内按 `at` 升序（读运行过程要从上到下）。子 span 已经带 `diy2.turn.id`（u27），
+ * 所以分组是一次遍历，不需要「靠 parent_id 找根再回溯」。
+ * `diy2.step` **不作为一行**：它是「一步」这个循环刻度，人读的价值不如它下面的请求/工具，
+ * 而它的耗时 = 其中最长那条（重复展示会让「这一轮多久」被算两遍）。
+ */
+function buildLedger(spans: readonly RecentSpan[]): LedgerTurn[] {
+    const byTurn = new Map<string, RecentSpan[]>();
+    for (const span of spans) {
+        const turnId = str(span.attrs?.["diy2.turn.id"]);
+        if (turnId === undefined) continue; // rpc 等不属于任何一轮的，不进账本
+        const list = byTurn.get(turnId);
+        if (list === undefined) byTurn.set(turnId, [span]);
+        else list.push(span);
+    }
+    const turns: LedgerTurn[] = [];
+    for (const [turnId, list] of byTurn) {
+        const turnSpan = list.find((span) => span.name === "diy2.turn");
+        const rows: LedgerRow[] = [];
+        // 先排序再编号：`requests[i]` 的顺序必须和 `/api/traces/inspect` 一致（它也按发生顺序），
+        // 否则「点第 2 次请求」会拿到第 1 次的 system。
+        const ordered = [...list].sort((a, b) => a.at.localeCompare(b.at));
+        let requestIndex = 0;
+        for (const span of ordered) {
+            if (span.name === "diy2.llm.request") rows.push(requestRowOf(span, ++requestIndex));
+            else if (span.name.startsWith("diy2.tool.")) rows.push(toolRowOf(span));
+            else if (span.name === "diy2.compact") {
+                if (!isNoopCompact(span)) rows.push(compactRowOf(span));
+            }
+        }
+        const times = list.map((span) => span.at).sort();
+        turns.push({
+            turnId,
+            at: turnSpan?.at ?? times[0] ?? "",
+            ...(turnSpan?.duration_ms === undefined ? {} : { durationMs: turnSpan.duration_ms }),
+            failed: turnSpan?.status === "error" || rows.some((row) => row.failed),
+            rows,
+        });
+    }
+    // 新的轮在上面（与对话视图一致：滚到底看最新）
+    turns.sort((a, b) => b.at.localeCompare(a.at));
+    return turns;
+}
+
+/** 种类 → 标签配色（只用语义色，见 DESIGN） */
+function tagClassOf(kind: RowKind): string {
+    if (kind === "request") return "bg-primary/10 text-primary";
+    if (kind === "tool") return "bg-amber/10 text-amber";
+    if (kind === "compact") return "bg-muted text-muted-foreground";
+    return "bg-muted text-foreground";
+}
+
+/**
+ * 一行点开后的详情（u31）——**分页签看全文**，不只是几个属性。
+ *
+ * 数据源分工（这是本文件最要紧的一条约束）：
+ *   · 「概览」里的指标与属性来自**内存 span** —— 即时，但单条属性预算 4 KB，
+ *     system 全文在那里是 `<省略 4196 字节>`；
+ *   · 「系统提示词 / 工具 / 输入」的**全文**来自 `/api/traces/inspect`（读落盘 trace，
+ *     点开才读）—— 两边字节口径相同，人能对得上账。
+ * 分两个源不是没办法，是**故意的**：监控要即时（内存），正文要完整（文件）。
+ */
+interface InspectMessageView {
+    role: string;
+    bytes: number;
+    content?: string;
+    toolCalls?: { name: string; id?: string; arguments?: string }[];
+    reasoning?: string;
+    preview?: string;
+}
+
+interface InspectRequestView {
+    at: string;
+    bytes: { system: number; tools: number; messages: number; total: number };
+    system?: string;
+    systemChunks?: { label: string; bytes: number; hash: string }[];
+    tools?: { name: string; bytes: number }[];
+    messages: InspectMessageView[];
+    modelKey?: string;
+}
+
+interface TurnInspect {
+    turnId: string;
+    requests: InspectRequestView[];
+    contentSource: string;
+    note?: string;
+}
+
+/** 一轮的全文报告：只在该轮第一次点开页签时拉一次 */
+function useTurnInspect(turnId: string, enabled: boolean): { data?: TurnInspect; error?: string } {
+    const [data, setData] = React.useState<TurnInspect | undefined>(undefined);
+    const [error, setError] = React.useState<string | undefined>(undefined);
+    React.useEffect(() => {
+        if (!enabled || data !== undefined) return;
+        let alive = true;
+        void (async () => {
+            try {
+                const res = await fetch(`/api/traces/inspect?turn=${encodeURIComponent(turnId)}`, {
+                    headers: { accept: "application/json" },
+                });
+                if (!res.ok) {
+                    const body = (await res.json().catch(() => ({}))) as { error?: string };
+                    throw new Error(body.error ?? `HTTP ${String(res.status)}`);
+                }
+                const body = (await res.json()) as TurnInspect;
+                if (alive) {
+                    setData(body);
+                    setError(undefined);
+                }
+            } catch (cause) {
+                if (alive) setError(cause instanceof Error ? cause.message : String(cause));
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [turnId, enabled, data]);
+    return { ...(data === undefined ? {} : { data }), ...(error === undefined ? {} : { error }) };
+}
+
+/** 等宽正文块（全文用这个，不要用气泡） */
+function TextBlock({ text, empty }: { text?: string; empty: string }): React.JSX.Element {
+    if (text === undefined || text === "") return <div className="py-1 text-xs text-muted-foreground">{empty}</div>;
+    return (
+        <pre className="whitespace-pre-wrap break-words py-1 font-mono text-xs leading-relaxed text-foreground">
+            {text}
+        </pre>
+    );
+}
+
+/** 属性列表（概览页签） */
+function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Element {
+    return (
+        <>
+            {Object.entries(attrs)
+                .filter(([key]) => !key.startsWith("session."))
+                .map(([key, value]) => (
+                    <div key={key} className="flex gap-2 py-0.5 text-xs">
+                        <span className="shrink-0 font-mono text-muted-foreground">{key}</span>
+                        <span className="break-all text-foreground">
+                            {typeof value === "string" ? value : JSON.stringify(value)}
+                        </span>
+                    </div>
+                ))}
+        </>
+    );
+}
+
+/** 页签 id：kind 决定有哪几个 */
+type PaneId = "overview" | "system" | "tools" | "input" | "output" | "callInput" | "callOutput";
+
+const PANE_LABEL: Record<PaneId, string> = {
+    overview: "概览",
+    system: "系统提示词",
+    tools: "工具",
+    input: "输入消息",
+    output: "输出",
+    callInput: "入参",
+    callOutput: "结果",
+};
+
+function panesOf(kind: RowKind): PaneId[] {
+    if (kind === "request") return ["overview", "system", "tools", "input", "output"];
+    if (kind === "tool") return ["overview", "callInput", "callOutput"];
+    return ["overview"];
+}
+
+/** 一条输入消息：role + 字节 + 正文 / 工具调用 / 思维链 */
+function MessageBlock({ message }: { message: InspectMessageView }): React.JSX.Element {
+    return (
+        <div className="border-b border-border/40 py-1.5 last:border-b-0">
+            <div className="flex items-center gap-2 text-xs">
+                <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">{message.role}</span>
+                <span className="tabular-nums text-muted-foreground">{kb(message.bytes)}</span>
+            </div>
+            {message.toolCalls?.map((call) => (
+                <div key={call.id ?? call.name} className="mt-1 font-mono text-xs">
+                    <span className="text-amber">→ {call.name}</span>
+                    <span className="ml-1 break-all text-muted-foreground">{call.arguments}</span>
+                </div>
+            ))}
+            {message.reasoning === undefined ? null : (
+                <div className="mt-1 text-xs italic text-muted-foreground">💭 {message.reasoning}</div>
+            )}
+            <TextBlock
+                text={message.content}
+                empty={message.toolCalls === undefined ? (message.preview ?? "（无正文）") : ""}
+            />
+        </div>
+    );
+}
+
+/** 一行：点开看全部属性 / 全文 */
+function LedgerRowView({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
+    const [open, setOpen] = React.useState(false);
+    const panes = panesOf(row.kind);
+    const [pane, setPane] = React.useState<PaneId>("overview");
+    // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
+    const needsInspect = open && pane !== "overview" && (pane === "system" || pane === "tools" || pane === "input");
+    const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === "request");
+    const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
+
+    const bodyOf = (): React.JSX.Element => {
+        if (pane === "overview") return <AttrList attrs={row.attrs} />;
+        if (pane === "callInput") {
+            return <TextBlock text={str(row.attrs["langfuse.observation.input"])} empty="（没有入参记录）" />;
+        }
+        if (pane === "callOutput") {
+            return <TextBlock text={str(row.attrs["langfuse.observation.output"])} empty="（没有结果记录）" />;
+        }
+        if (pane === "output") {
+            // 只调工具的那一步确实没有文本：`finish_reason=tool-calls` 时`output.messages` 是空的。
+            // 这时不说「没留下正文」（听起来像丢了），而是说它干了什么 —— 否则人会去查为什么空了。
+            const finish = str(row.attrs["diy2.llm.finish_reason"]);
+            return (
+                <TextBlock
+                    text={str(row.attrs["gen_ai.output.messages"])}
+                    empty={
+                        finish === "tool-calls"
+                            ? "这次请求只叫了工具，没有文本输出（看下一行的「工具」或「输入消息」里的 tool_call）"
+                            : "（这次请求没留下输出正文）"
+                    }
+                />
+            );
+        }
+        if (error !== undefined) return <div className="py-1 text-xs text-destructive">{error}</div>;
+        if (data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+        if (detail === undefined) {
+            return (
+                <div className="py-1 text-xs text-muted-foreground">
+                    trace 里没有这一轮的第 {String(row.requestIndex)} 次请求（落盘可能已轮转掉）。
+                </div>
+            );
+        }
+        if (pane === "system") {
+            return (
+                <>
+                    {detail.systemChunks === undefined ? null : (
+                        <div className="pb-1.5">
+                            {detail.systemChunks.map((chunk) => (
+                                <div key={chunk.hash} className="flex gap-2 text-xs">
+                                    <span className="shrink-0 tabular-nums text-muted-foreground">{kb(chunk.bytes)}</span>
+                                    <span className="min-w-0 truncate text-foreground">{chunk.label}</span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                    <TextBlock
+                        text={detail.system}
+                        empty={
+                            data.contentSource === "trace"
+                                ? "（这次请求没有 system）"
+                                : (data.note ?? "（拿不到全文：观测正文开关关着，或 trace 文件已轮转）")
+                        }
+                    />
+                </>
+            );
+        }
+        if (pane === "tools") {
+            return (
+                <>
+                    {detail.tools?.map((tool) => (
+                        <div key={tool.name} className="flex gap-2 text-xs">
+                            <span className="shrink-0 tabular-nums text-muted-foreground">{kb(tool.bytes)}</span>
+                            <span className="font-mono text-foreground">{tool.name}</span>
+                        </div>
+                    )) ?? <div className="py-1 text-xs text-muted-foreground">（这次请求没带工具）</div>}
+                </>
+            );
+        }
+        // pane === 'input'
+        return (
+            <>
+                {detail.messages.map((message, index) => (
+                    <MessageBlock key={`${message.role}-${String(index)}`} message={message} />
+                ))}
+            </>
+        );
+    };
+
+    return (
+        <div className="border-b border-border/50 last:border-b-0">
+            <button
+                type="button"
+                onClick={() => setOpen((value) => !value)}
+                className="flex w-full items-start gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
+            >
+                {open ? (
+                    <ChevronDown className="mt-0.5 size-3 shrink-0 opacity-60" />
+                ) : (
+                    <ChevronRight className="mt-0.5 size-3 shrink-0 opacity-60" />
+                )}
+                <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
+                {row.subtitle === undefined ? null : (
+                    <span className="min-w-0 truncate text-muted-foreground">{row.subtitle}</span>
+                )}
+                <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{ms(row.durationMs)}</span>
+                {row.failed ? <span className="shrink-0 text-destructive">失败</span> : null}
+            </button>
+            {row.metrics.length > 0 ? (
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 px-3 pb-1.5 pl-9 text-xs">
+                    {row.metrics.map((metric) => (
+                        <span key={metric.key} className="tabular-nums text-foreground">
+                            <span className="opacity-60">{metric.key} </span>
+                            {metric.text}
+                        </span>
+                    ))}
+                </div>
+            ) : null}
+            {open ? (
+                <div className="border-t border-border/50 bg-muted/40">
+                    {panes.length > 1 ? (
+                        <div className="flex gap-1 border-b border-border/40 px-3 py-1">
+                            {panes.map((id) => (
+                                <button
+                                    key={id}
+                                    type="button"
+                                    onClick={() => setPane(id)}
+                                    className={`rounded px-1.5 py-0.5 text-xs ${
+                                        pane === id ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+                                    }`}
+                                >
+                                    {PANE_LABEL[id]}
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+                    <div className="max-h-72 overflow-auto px-3 py-1.5">{bodyOf()}</div>
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+/** 一轮：轮头 + 行 */
+function LedgerTurnView({
+    turn,
+    index,
+    total,
+}: {
+    turn: LedgerTurn;
+    index: number;
+    total: number;
+}): React.JSX.Element {
+    return (
+        <div className="rounded-md border border-border">
+            <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5 text-xs">
+                <span className="font-medium text-foreground">第 {String(total - index)} 轮</span>
+                <span className="tabular-nums text-muted-foreground">{ms(turn.durationMs)}</span>
+                <span className="text-muted-foreground">{turn.rows.length} 步</span>
+                {turn.failed ? <span className="text-destructive">有失败</span> : null}
+                <span className="ml-auto font-mono text-muted-foreground">{turn.turnId}</span>
+            </div>
+            {turn.rows.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-muted-foreground">这一轮没有可展示的步骤</div>
+            ) : (
+                turn.rows.map((row, rowIndex) => (
+                    <LedgerRowView key={`${row.kind}-${String(rowIndex)}`} row={row} turnId={turn.turnId} />
+                ))
+            )}
+        </div>
+    );
+}
+
+export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
+    const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
+    const [failed, setFailed] = React.useState<string | undefined>(undefined);
+    // 请求记录用来「没有 span 但有请求」时兜底说一句（内存缓冲会被挤掉）
+    const [records, setRecords] = React.useState<RequestRecord[] | undefined>(undefined);
+
+    React.useEffect(() => {
+        let alive = true;
+        const load = async (): Promise<void> => {
+            try {
+                // 按房间筛：一个实例上可能同时有多个房间在跑
+                const res = await fetch("/api/traces/recent?limit=500", {
+                    headers: { accept: "application/json" },
+                });
+                if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+                const body = (await res.json()) as { enabled?: boolean; spans?: RecentSpan[] };
+                if (!alive) return;
+                if (body.enabled === false) {
+                    setFailed("这条实例没装调用链（观测关着）");
+                    return;
+                }
+                const roomSpans = (body.spans ?? []).filter(
+                    (span) => str(span.attrs?.["gen_ai.conversation.id"]) === roomId || str(span.attrs?.["diy2.room.id"]) === roomId,
+                );
+                setSpans(roomSpans);
+                setFailed(undefined);
+                if (client.requests !== undefined) {
+                    const list = await client.requests(roomId, { limit: 60 });
+                    if (alive) setRecords(list);
+                }
+            } catch (error) {
+                if (alive) setFailed(error instanceof Error ? error.message : String(error));
+            }
+        };
+        void load();
+        // 跑着的时候也要跟着长（这就是「当前监控」）
+        const timer = setInterval(() => {
+            void load();
+        }, 2000);
+        return () => {
+            alive = false;
+            clearInterval(timer);
+        };
+    }, [roomId]);
+
+    const turns = React.useMemo(() => buildLedger(spans ?? []), [spans]);
+
+    if (failed !== undefined) {
+        return <div className="p-6 text-sm text-destructive">{failed}</div>;
+    }
+    if (spans === undefined) {
+        return <div className="p-6 text-sm text-muted-foreground">读取中…</div>;
+    }
+    if (turns.length === 0) {
+        return (
+            <div className="mx-auto mt-16 max-w-md text-center text-sm text-muted-foreground">
+                这个房间最近没有执行记录。
+                {records !== undefined && records.length > 0 ? (
+                    <p className="mt-2 text-xs">
+                        但会话日志里有 {String(records.length)} 次请求 —— 内存里那份已被挤出缓冲
+                        （只留最近 500 条 span），说明这些轮次过去较久了。
+                    </p>
+                ) : (
+                    <p className="mt-2 text-xs">发一句，让 bot 跑起来就能看到。</p>
+                )}
+            </div>
+        );
+    }
+    return (
+        <div className="space-y-3 p-4">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span>{turns.length} 轮</span>
+                <span>·</span>
+                <span>{spans.length} 条 span</span>
+                <span>·</span>
+                <span>来自内存，每 2 秒刷新（不用等落盘）</span>
+            </div>
+            {turns.map((turn, index) => (
+                <LedgerTurnView key={turn.turnId} turn={turn} index={index} total={turns.length} />
+            ))}
+        </div>
+    );
+}
