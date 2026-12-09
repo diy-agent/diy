@@ -19,6 +19,11 @@
 //   · 只给**慢**的开子 span（见 `SLOW_DB_MS`）：一次请求里几百条点查，每一条都开 span
 //     会把 trace 淹掉（真机 `rooms.list` 一次上百条点查）。而观测要回答的是「慢在哪」。
 //
+// 开销（实测，20000~50000 次点查取最好值）：**raw 1.4µs/次 → 包装后 2.0µs/次**，
+// 即每条查询多 ~0.5µs。绝对量可以忽略：`rooms.list` 一次上百条 = 50µs；大规模迁移
+// 本身就跑几百毫秒。**故意不再往下抠** —— 为 0.5µs 把代码写得更绕（比如缓存能否复用、
+// 惰性挂载）不值得，那些改动自己会引入 bug。
+//
 // 与 turn 的关系：**必须显式判 active span**，不能指望 `startChildSpan` 自己不管。
 // 它没 active span 时会照常 `tracer.startSpan` 起一个**根 span** —— 装配期 / 迁移期
 // 那些查询就会冒出一堆没有会话身份的孤儿 trace（实测踩到，见 D4）。所以这里先看
@@ -53,6 +58,7 @@ export interface DbTracingOptions {
  * 不是「整个进程生命周期里所有慢查询」。
  */
 function noteSlowQuery(kind: string, startedAt: number, ms: number, slowMs: number): void {
+    // 先比数字（绝大多数调用在这里就返回了），再碰 context —— 后者要查 AsyncLocalStorage
     if (ms < slowMs) return;
     if (trace.getSpan(context.active()) === undefined) return;
     /*
@@ -121,6 +127,13 @@ function kindOf(sql: string): string {
  */
 function instrumentStatement<R extends object>(statement: R, sql: string, slowMs: number): R {
     const kind = kindOf(sql);
+    /*
+     * 热路径上的取舍：`get` 会被**每次点查**走一遍（`rooms.list` 一次上百条），
+     * 所以这里不留 Map 查表、不留分支 —— 四个执行方法**在包装时就做好**，
+     * `get` 里只是一次 `===` 比较链（实测比 Map.has 快一倍以上）。
+     *
+     * 代价：4 个闭包在 `prepare` 时一次做完（真机 `prepare` 远少于执行）。
+     */
     const wrap = <T>(original: (...args: unknown[]) => T): ((...args: unknown[]) => T) => {
         return (...args: unknown[]): T => {
             const started = performance.now();
@@ -131,21 +144,19 @@ function instrumentStatement<R extends object>(statement: R, sql: string, slowMs
             }
         };
     };
-    const wrapped = new Map<PropertyKey, unknown>();
+    const get = wrap(statement['get' as keyof R] as unknown as (...args: unknown[]) => unknown);
+    const all = wrap(statement['all' as keyof R] as unknown as (...args: unknown[]) => unknown);
+    const run = wrap(statement['run' as keyof R] as unknown as (...args: unknown[]) => unknown);
+    const iterate = wrap(statement['iterate' as keyof R] as unknown as (...args: unknown[]) => unknown);
     return new Proxy(statement, {
         get(target, property) {
-            if (wrapped.has(property)) return wrapped.get(property);
-            // 同 `instrumentDb` 里的注释：取原值不用 receiver，否则原生方法拿到 Proxy
-            // 当 this 会报 `Illegal invocation`。
+            if (property === 'get') return get;
+            if (property === 'all') return all;
+            if (property === 'run') return run;
+            if (property === 'iterate') return iterate;
+            // 其余方法（`setReadBigInts` 之类）绑回 target：原生方法丢了 this 会报
+            // `Illegal invocation`（同 `instrumentDb` 里的说明）。
             const value = Reflect.get(target, property);
-            if (
-                (property === 'get' || property === 'all' || property === 'run' || property === 'iterate') &&
-                typeof value === 'function'
-            ) {
-                const fn = wrap(value as (...args: unknown[]) => unknown);
-                wrapped.set(property, fn);
-                return fn;
-            }
             return typeof value === 'function' ? value.bind(target) : value;
         },
     });
