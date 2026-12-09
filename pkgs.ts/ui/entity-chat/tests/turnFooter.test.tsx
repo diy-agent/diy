@@ -1,13 +1,11 @@
-// turnFooter.test.tsx —— 轮次最下面那一行（用户 2026-11-24 要的三件事）。
+// turnFooter.test.tsx —— 轮次**结算行**（这一轮干完了，结果怎么算）。
 //
-// 钉住四件：
-//   1. 运行中写「已用 Ns」，且秒数从**开始时刻**起算（不是从第一条内容到达起算）；
-//   2. 结束时换成结算：`完成 · 耗时 · tokens · 步数 · 工具次数` + `结束于 HH:MM`；
-//   3. 正常收尾也要有这一行（页脚对 completed 沉默，但"这轮到止"必须有分界）；
-//   4. 既没在跑也没有结算事实时**不占位置**（老数据 / 快照重放）。
-//
-// SSR 到字符串（仓库里 entity-chat 的既有姿势，没有 jsdom）：`useNow` 的 interval 不跑，
-// 「已用」取初始值，正好可以直接断言文案形状。
+// 2026-12-09 分工改过一次：运行中的状态行搬到 `LiveStatusLine`（宿主固定在列表末尾，
+// 见那里的测试），这一行只在结束后出现。这里钉住：
+//   1. 结束时是结算：`完成 · 耗时 · tokens · 步数 · 工具次数` + `结束于 HH:MM`；
+//   2. 异常收尾说清是什么停的；
+//   3. **还在跑时这一行不出现**（不然同一轮就有两份状态）；
+//   4. 既没在跑也没有结算事实时也不占位置（老数据 / 快照重放）。
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,19 +31,16 @@ function entry(overrides: Partial<TimelineEntry>): TimelineEntry {
 }
 
 describe('TurnFooter', () => {
-    it('运行中：停止按钮固定在变化文案左侧，只写「已用」，不写结算', () => {
+    it('还在跑：这一行不出现（状态在末尾那条 LiveStatusLine 上，只有一处）', () => {
         const startedAt = Date.now() - 12_000;
-        const html = renderToStaticMarkup(
-            <TurnFooter
-                entry={entry({ streaming: true, turn: { startedAt } })}
-                roomId="r1"
-                onStopBot={() => undefined}
-            />,
-        );
-        expect(html).toContain('已用');
-        expect(html).toContain('12s');
-        expect(html).not.toContain('完成');
-        expect(html.indexOf('>停</button>')).toBeLessThan(html.indexOf('执行中'));
+        expect(
+            renderToStaticMarkup(<TurnFooter entry={entry({ streaming: true, turn: { startedAt } })} roomId="r1" />),
+        ).toBe('');
+        expect(
+            renderToStaticMarkup(
+                <TurnFooter entry={entry({ waiting: true, turn: { startedAt } })} roomId="r1" />,
+            ),
+        ).toBe('');
     });
 
     it('结束：结算片段 + 结束时刻，标签用页脚那套文案', () => {

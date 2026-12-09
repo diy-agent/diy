@@ -99,6 +99,7 @@ import { CompactRequestCard, CompactResultCard } from '../../components/CompactC
 import { Markdown } from '../../components/Markdown';
 import { RoomStatusBar } from '../../components/RoomStatusBar';
 import { RetryButton } from '../../components/RetryButton';
+import { LiveStatusLine } from '../../components/LiveStatusLine';
 import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
 import { mentionIdsOf, setComposerMentions } from '../../composerMentions';
@@ -570,23 +571,20 @@ function EntryView({
     }
 
     if (entry.kind === 'typing') {
-        // 和正式回复同一套外壳（头像 + 名字），第一段内容到达时原地替换
+        // 它是**运行中的状态行宿主**：一轮跑着的整段时间都由这一条承载（位置固定在列表末尾），
+        // 不再随“本轮最后一条消息”换来换去（用户 2026-12-09：「状态栏会跳上跳下」）。
+        //
+        // 不画头像 / 名字那一套（2026-12-09）：它伴存于整轮，正文自己已经有头像了，
+        // 再画一个就像“bot 又说了一条空消息”。排版上左侧留出头像宽度（`pl-9`），
+        // 状态行与正文左缘对齐 —— 看起来是这一轮的一条细行，而不是一条消息。
         return (
-            <div className="my-4 flex gap-2.5">
-                <div className="pt-0.5">
-                    <BotAvatar author={entry.author} roomId={roomId} size={26} />
-                </div>
-                <div className="min-w-0 flex-1">
-                    <div className="mb-0.5 flex items-center gap-2 text-xs">
-                        <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                            <Time at={entry.turn?.startedAt ?? entry.at} />
-                        </span>
-                    </div>
-                    <TurnFooter entry={entry} roomId={roomId} {...(onStopBot === undefined ? {} : { onStopBot })} />
-                </div>
+            <div className="my-2 pl-9 pr-1" data-live-status>
+                <LiveStatusLine
+                    entry={entry}
+                    roomId={roomId}
+                    {...(entry.author === undefined ? {} : { name: entry.author.name })}
+                    {...(onStopBot === undefined ? {} : { onStopBot })}
+                />
             </div>
         );
     }
@@ -725,7 +723,6 @@ function EntryView({
                 <TurnFooter
                     entry={entry}
                     roomId={roomId}
-                    {...(onStopBot === undefined ? {} : { onStopBot })}
                     {...(retryText === undefined ? {} : { retryText })}
                     {...(entry.parts.some((part) => part.kind === 'error') ? { failureCard: false } : {})}
                 />
