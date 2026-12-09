@@ -37,8 +37,7 @@ import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar } from './ConversationAreaBar';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
-import { BotProfilesView } from './BotProfilesView';
-import { botTypeOf, botsAddressOf, SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
+import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
@@ -245,7 +244,6 @@ function ChatBody() {
                 sidebar={false}
                 taskPanel={false}
                 bar="host"
-                onManageRoles={() => navigate(botsAddressOf(room?.type ?? ''))}
             />
         </div>
     );
@@ -307,12 +305,7 @@ function SettingsBody() {
                 })}
             </div>
             <div className="min-h-0 flex-1">
-                {section === 'bots' ? (
-                    // `key` 按地址重置：从任务房间（`bots:task`）切到项目房间（`bots:project`）
-                    // 时组件类型不变、state 会留下 —— 不加 key 就会「进了 project 还选着 task 的机器人」。
-                    // 同一地址（用户自己在左栏点选）不重挂载，选中不被地址抢回去。
-                    <BotProfilesView key={address.id} initialType={botTypeOf(address.id)} />
-                ) : section === 'dev' ? (
+                {section === 'dev' ? (
                     // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
                     // 只在 dev 构建可达（tab 栏由 visibleSettingsSections 过滤；生产实例连 RPC 都没绑）
                     <ChaosPanel />

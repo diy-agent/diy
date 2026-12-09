@@ -16,7 +16,7 @@
 //     没有该类型的角色 = 零成员 = 发消息没人应答
 
 import { newEntityId, type Store } from '@diy-agent/entity-runtime';
-import { membersOfType, type BotProfile, type Room } from '@diy-agent/protocol';
+import type { Room } from '@diy-agent/protocol';
 
 /** 三个示例容器：与删掉之前 `seed()` 里那三个常量逐字相同（id 固定，幂等靠它） */
 export const SAMPLE_ROOMS: readonly Room[] = [
@@ -57,23 +57,6 @@ export interface SeedSampleResult {
  * 为什么必须有：成员 = `membersOfType(角色表, type)`，是**派生**的。空库里先种房间而不补角色，
  * 那三个房间就是零成员 —— 打开就有房间、发消息没人应答，比没有房间更难解释。
  */
-function ensureTypeRole(store: Store, type: string, created: string[]): void {
-    if (membersOfType(store.listBotProfiles(), type).length > 0) return;
-    const now = Date.now();
-    const role: BotProfile = {
-        id: newEntityId(),
-        type,
-        name: `${type} 助手`,
-        color: '#9ca3af',
-        instructions: '',
-        modelKey: null,
-        reasoningEffort: null,
-        createdAt: now,
-        updatedAt: now,
-    };
-    store.upsertBotProfile(role);
-    created.push(role.name);
-}
 
 /** 把示例容器种进 store（幂等；`force` = 已存在的也覆盖 data） */
 export function seedSampleRooms(store: Store, options: { force?: boolean } = {}): SeedSampleResult {
@@ -82,8 +65,8 @@ export function seedSampleRooms(store: Store, options: { force?: boolean } = {})
     const existing = new Set(store.listRooms().map((room) => room.id));
 
     for (const sample of SAMPLE_ROOMS) {
-        ensureTypeRole(store, sample.type, result.roles);
-        const members = membersOfType(store.listBotProfiles(), sample.type);
+        // 每个房间一个 bot，取该类型的出厂值（2026-12-09 起没有出生模板可派生）
+        const members = [{ botId: store.ensureBot(sample.type, sample.id) }];
         const spec: Room = { ...sample, members };
         if (existing.has(sample.id) && !force) {
             // 已存在：成员表仍按派生结果对齐（老库里可能留着已合并掉的陈旧 bot 行）

@@ -67,6 +67,7 @@ import { migration as m60 } from './060-task-project-required.js';
 import { migration as m61 } from './061-task-status-two-states.js';
 import { migration as m62 } from './062-conclusion-items.js';
 import { migration as m63 } from './063-notify-into-items.js';
+import { migration as m64 } from './064-drop-bot-profiles.js';
 import type { Migration } from './types.js';
 
 /**
@@ -140,6 +141,7 @@ export const migrations: readonly Migration[] = [
     m61,
     m62,
     m63,
+    m64,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

@@ -75,7 +75,7 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botOfInstance, botStateOf, membersOfType, needsAttentionOutcome, profileOfBot } from '@diy-agent/protocol';
+import { botStateOf, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -83,11 +83,9 @@ import type {
     AskRequest,
     Author,
     Bot,
-    BotProfile,
     BotRow,
     BotState,
     Item,
-    BotProfileDefaults,
     JobRunRow,
     ModelConfigSnapshot,
     Room,
@@ -662,7 +660,6 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 return [
                     {
                         botId,
-                        profileId: row.profileId,
                         position: index,
                         ...(persona === undefined ? {} : { persona }),
                     },
@@ -824,28 +821,11 @@ function roomTitleOf(room: Room): string {
  * 不建「每容器一个 bot」—— 老库的 35 个 bot 已由 db.ts 的 migrateBots 折成角色。
  */
 async function bootstrapRooms(): Promise<void> {
-    if (timed('bootstrap.listProfiles', () => store.listBotProfiles(), 20).length === 0) {
-        newRole({
-            type: 'project',
-            name: '主程',
-            instructions: '工程视角：先结论后理由，改动要给影响面与回滚。',
-        });
-        newRole({ type: 'project', name: '产品', instructions: '产品视角：拆需求、找边界、写验收。' });
-        newRole({
-            type: 'task',
-            name: '任务助手',
-            instructions: '任务视角：可观测性与回滚，做完要能自己验。',
-        });
-    }
-
     // `listRooms` 只取一次：原先为「修孤儿类型」和「实例化」各读了一遍（同一份数据，两次全表）。
     const rooms = timed('bootstrap.listRooms', () => store.listRooms(), 20);
 
     // 先修一遍孤儿类型：某个类型的角色被删光（手改库 / 老库迁进来的自定义类型）时，
     // 那类房间会零成员 —— 派生不出人，发消息没人应答。补一个默认角色把它救回来。
-    for (const room of rooms) {
-        if (membersOf(room.id, room.type).length === 0) newRole({ type: room.type, name: `${room.type} 助手` });
-    }
 
     for (const room of rooms) {
         // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
@@ -998,34 +978,6 @@ function tooLargeDraft(value: unknown): boolean {
  * 新建一个角色。`primary` 缺省 = 「该类型还没有 primary」—— 第一个角色自动当默认应答，
  * 之后新建的都是候补（用户可以在角色页改）。
  */
-function newRole(input: {
-    type: string;
-    name: string;
-    instructions?: string;
-    color?: string;
-    modelKey?: string | null;
-    reasoningEffort?: string | null;
-    primary?: boolean;
-}): BotProfile {
-    const roles = store.listBotProfiles();
-    const existing = roles.filter((role) => role.type === input.type);
-    const now = Date.now();
-    const role: BotProfile = {
-        id: newEntityId(),
-        type: input.type,
-        name: input.name,
-        color: input.color ?? COLORS[roles.length % COLORS.length]!,
-        instructions: input.instructions ?? '',
-        // 空串 / null 都存 null：列里只存人选过的，缺省在发送时现算（见 persistedDefaultModelKey）
-        modelKey: input.modelKey === undefined || input.modelKey === '' ? null : input.modelKey,
-        reasoningEffort:
-            input.reasoningEffort === undefined || input.reasoningEffort === '' ? null : input.reasoningEffort,
-        createdAt: now,
-        updatedAt: now,
-    };
-    store.upsertBotProfile(role);
-    return role;
-}
 
 /** 一类房间的成员名单：**派生的**，不看 room_members（见 protocol 的 membersOfType） */
 /**
@@ -1055,23 +1007,19 @@ function membersOf(roomId: string, type: string): RoomMember[] {
     if (type === 'workflow') {
         const run = store.flowRunByRoom(roomId);
         if (run !== undefined) {
-            const rows = new Map(store.listBots().map((bot) => [bot.id, bot] as const));
+            const rows = new Set(store.listBots().map((bot) => bot.id));
             const owner = store.ensureBot(run.ownerType, run.ownerId);
             // owner 都拿不到（归属被删了）→ 退回「还活着的阶段 bot」，别把房间变成没人
             if (owner === undefined) {
                 const alive = [...new Set(Object.values(run.bots))].filter((botId) => rows.has(botId));
-                return alive.slice(0, 1).map((botId) => {
-                    const row = rows.get(botId);
-                    return row === undefined ? { botId } : { botId, profileId: row.profileId };
-                });
+                return alive.slice(0, 1).map((botId) => ({ botId }));
             }
-            const row = rows.get(owner);
-            return [row === undefined ? { botId: owner } : { botId: owner, profileId: row.profileId }];
+            return [{ botId: owner }];
         }
     }
     const own = store.listBots().find((bot) => bot.domainId === roomId);
-    if (own !== undefined) return [{ botId: own.id, profileId: own.profileId }];
-    return membersOfType(store.listBotProfiles(), type);
+    if (own !== undefined) return [{ botId: own.id }];
+    return [{ botId: store.ensureBot(type, roomId) }];
 }
 
 /**
@@ -1106,7 +1054,7 @@ function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]):
     if (left.length !== right.length) return false;
     return left.every((member, index) => {
         const other = right[index];
-        return other !== undefined && member.botId === other.botId && member.profileId === other.profileId;
+        return other !== undefined && member.botId === other.botId;
     });
 }
 
@@ -1650,27 +1598,79 @@ export async function createDiy2App(opts: {
                     const actor = requireRoom(input.id);
                     // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
                     // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
-                    const member = actor.spec.members.find(
-                        (item) => item.botId === input.author || item.profileId === input.author,
-                    );
+                    const member = actor.spec.members.find((item) => item.botId === input.author);
                     if (member === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    // 老库成员的 profileId 缺省（成员就是 profile 本身）时回退到 botId
-                    const profile = store
-                        .listBotProfiles()
-                        .find((role) => role.id === (member.profileId ?? member.botId));
-                    if (profile === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    const domainId = store.listBots().find((item) => item.id === member.botId)?.domainId;
-                    const bot = botOfInstance(
-                        profile,
-                        member.botId,
-                        store.getBotProfileDefaults(profile.type),
-                        domainId,
-                    );
+                    const bot = botIdentitiesOf(store).find((item) => item.id === member.botId);
+                    if (bot === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
                     await actor.say({
                         text: input.text,
                         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
                     });
                     return { ok: true };
+                },
+                create: async ({ input }) => {
+                    const type = input.type ?? 'project';
+                    const projectId = input.data?.['projectId'];
+                    // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
+                    // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
+                    // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
+                    if (type === 'task' && (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)) {
+                        throw new Error('task 需要有效的 data.projectId（任务必须有归属）');
+                    }
+                    const id = newEntityId();
+                    // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
+                    // 不再有「先建角色模板、房间从模板派生成员」那一步
+                    store.ensureBot(type, id);
+                    const spec: Room = {
+                        id,
+                        type,
+                        // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
+                        data:
+                            type === 'task'
+                                ? { status: 'open', title: input.name, ...input.data }
+                                : { name: input.name, ...input.data },
+                        members: membersOf(id, type),
+                    };
+                    store.setMembers(id, spec.members);
+                    actorOf(spec);
+                    return store.listRooms().find((room) => room.id === id) ?? spec;
+                },
+                update: async ({ input }) => {
+                    const actor = requireRoom(input.id);
+                    // 容器的名字落在自己的键上：任务叫 title，项目叫 name
+                    const namePatch =
+                        input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
+                    actor.update({
+                        ...(input.name === undefined && input.data === undefined
+                            ? {}
+                            : { data: { ...namePatch, ...input.data } }),
+                    });
+                    return actor.spec;
+                },
+                remove: async ({ input }) => {
+                    const actor = requireRoom(input.id);
+                    /*
+                     * 级联删子任务：**查库，不查 `rooms`**（2026-12-08 懒建）。
+                     * 未激活的子任务不在 `rooms` 里，只遍历它会漏删 —— 那些任务会变成
+                     * 「项目没了、任务还在」的孤儿。
+                     */
+                    const victims =
+                        actor.spec.type === 'project'
+                            ? [
+                                  input.id,
+                                  ...store
+                                      .listRooms()
+                                      .filter((room) => room.data['projectId'] === input.id)
+                                      .map((room) => room.id),
+                              ]
+                            : [input.id];
+                    for (const roomId of victims) {
+                        rooms.get(roomId)?.stop();
+                        rooms.delete(roomId);
+                        store.deleteRoom(roomId);
+                        broadcast(roomId, { kind: 'done' });
+                    }
+                    return { id: input.id, deleted: victims };
                 },
                 list: async () => {
                     // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
@@ -1750,76 +1750,6 @@ export async function createDiy2App(opts: {
                         };
                     });
                 },
-                create: async ({ input }) => {
-                    const type = input.type ?? 'project';
-                    const projectId = input.data?.['projectId'];
-                    // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
-                    // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
-                    // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
-                    if (type === 'task' && (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)) {
-                        throw new Error('task 需要有效的 data.projectId（任务必须有归属）');
-                    }
-                    const id = newEntityId();
-                    // 成员是从角色表**派生**的：新任务建出来就自动有「任务助手」这类角色。
-                    // 类型是开放字符串，第一次见到某个类型时补一个默认角色 —— 否则新房间
-                    // 零成员，发消息没人应答，用户还得先去角色页建人。
-                    // 第一次见到这个类型时补一个默认角色（否则新房间零成员、发消息没人应答）
-                    if (membersOfType(store.listBotProfiles(), type).length === 0) {
-                        newRole({ type, name: `${type} 助手` });
-                    }
-                    // 建房即建 bot：从这一刻起这个房间有自己的实例 id，不再退回 profile id
-                    store.ensureBot(type, id);
-                    const spec: Room = {
-                        id,
-                        type,
-                        // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
-                        data:
-                            type === 'task'
-                                ? { status: 'open', title: input.name, ...input.data }
-                                : { name: input.name, ...input.data },
-                        members: membersOf(id, type),
-                    };
-                    store.setMembers(id, spec.members);
-                    actorOf(spec);
-                    return store.listRooms().find((room) => room.id === id) ?? spec;
-                },
-                update: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    // 容器的名字落在自己的键上：任务叫 title，项目叫 name
-                    const namePatch =
-                        input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
-                    actor.update({
-                        ...(input.name === undefined && input.data === undefined
-                            ? {}
-                            : { data: { ...namePatch, ...input.data } }),
-                    });
-                    return actor.spec;
-                },
-                remove: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    /*
-                     * 级联删子任务：**查库，不查 `rooms`**（2026-12-08 懒建）。
-                     * 未激活的子任务不在 `rooms` 里，只遍历它会漏删 —— 那些任务会变成
-                     * 「项目没了、任务还在」的孤儿。
-                     */
-                    const victims =
-                        actor.spec.type === 'project'
-                            ? [
-                                  input.id,
-                                  ...store
-                                      .listRooms()
-                                      .filter((room) => room.data['projectId'] === input.id)
-                                      .map((room) => room.id),
-                              ]
-                            : [input.id];
-                    for (const roomId of victims) {
-                        rooms.get(roomId)?.stop();
-                        rooms.delete(roomId);
-                        store.deleteRoom(roomId);
-                        broadcast(roomId, { kind: 'done' });
-                    }
-                    return { id: input.id, deleted: victims };
-                },
                 /**
                  * 上报未读水位（房间打开且页面可见时由 UI 调）。
                  * 只前进不后退 —— 多个标签页 / 迟到的旧上报不能把水位拉回去。
@@ -1829,8 +1759,20 @@ export async function createDiy2App(opts: {
                     return { ok: true, seq: store.readSeqOf(input.id) ?? input.seq };
                 },
             },
-            botProfiles: {
-                list: async () => store.listBotProfiles(),
+            bots: {
+                list: async () => {
+                    // 带上 domainType：界面拿它做「按类型」的展示（模型 chip 的标题等）。
+                    // 身份表本身不含它（那是 `bots` 行的字段，不是化身的字段）。
+                    const rows = new Map(store.listBots().map((row) => [row.id, row] as const));
+                    return botIdentitiesOf(store).map((bot) => {
+                        const row = rows.get(bot.id);
+                        return {
+                            ...bot,
+                            type: row?.domainType ?? '',
+                            ...(row?.reasoningEffort === undefined ? {} : { reasoningEffort: row.reasoningEffort }),
+                        };
+                    });
+                },
                 /**
                  * 每个席位一行状态：二级浮层（只要人动手的）与三级全量表**同一份**。
                  *
@@ -1842,10 +1784,10 @@ export async function createDiy2App(opts: {
                  * `pendingAskRequests()` 里带 owner 的那张、上一轮结局 = `turnOf()`（与侧栏红
                  * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
                  */
-                setBotModel: async ({ input }) => {
+                setModel: async ({ input }) => {
                     const bot = store.listBots().find((item) => item.id === input.botId);
                     if (bot === undefined) throw new Error(`bot 不存在：${input.botId}`);
-                    store.setBotModel(input.botId, input.modelKey);
+                    store.setBotModel(input.botId, input.modelKey, input.reasoningEffort);
                     // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
                     // refreshIdentities 会把它换掉，下一轮就用新模型）
                     const roomId = bot.domainId;
@@ -1853,11 +1795,10 @@ export async function createDiy2App(opts: {
                     return { ok: true, botId: input.botId, modelKey: input.modelKey };
                 },
                 rows: async () => {
-                    const profiles = store.listBotProfiles();
-                    // 成员的 botId 可能是实例 id（`bot-<领域>`）也可能是 profile id（老库）：
-                    // 统一走 `profileOfBot` 反查，缺了实例这一侧就会把名字 / 颜色退化成裸 id。
+                    // 身份表直接从 `bots` 行现算（2026-12-09 起没有出生模板了）
+                    const identities = new Map(botIdentitiesOf(store).map((bot) => [bot.id, bot] as const));
                     const instances = store.listBots();
-                    const roleOf = (botId: string) => profileOfBot(instances, profiles, botId);
+                    const roleOf = (botId: string) => identities.get(botId);
                     /*
                      * 三级全量表要**全部房间**（2026-12-08 懒建）：
                      * 以前遍历 `rooms.values()`，而现在 `rooms` 只装已激活的 ——
@@ -1909,7 +1850,6 @@ export async function createDiy2App(opts: {
                         );
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);
-                            // 实例级模型覆盖（2026-12-04）优先于 profile
                             const instance = instances.find((bot) => bot.id === candidate.botId);
                             const modelKey = instance?.modelKey ?? role?.modelKey;
                             const turn = turnOf(spec.id, candidate.botId);
@@ -2009,72 +1949,6 @@ export async function createDiy2App(opts: {
                     }
                     return { started, skipped };
                 },
-                create: async ({ input }) => {
-                    const type = input.type.trim();
-                    const name = input.name.trim();
-                    if (type === '') throw new Error('type required');
-                    if (name === '') throw new Error('name required');
-                    // 同类型重名 = 界面上的两行分不清（@ 补全按名字选人）
-                    if (store.listBotProfiles().some((role) => role.type === type && role.name === name)) {
-                        throw new Error(`「${type}」已经有叫「${name}」的角色`);
-                    }
-                    const role = newRole({ ...input, type, name });
-                    refreshRoomsOf(role.type);
-                    return role;
-                },
-                update: async ({ input }) => {
-                    const role = store.listBotProfiles().find((entry) => entry.id === input.id);
-                    if (role === undefined) throw new Error(`角色不存在：${input.id}`);
-                    const name = input.name === undefined ? role.name : input.name.trim();
-                    if (name === '') throw new Error('name required');
-                    const next: BotProfile = {
-                        ...role,
-                        name,
-                        ...(input.color === undefined ? {} : { color: input.color }),
-                        ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
-                        // null 与空串同义：列里只存人选过的，缺省在发送时现算
-                        ...(input.modelKey === undefined
-                            ? {}
-                            : { modelKey: input.modelKey === '' ? null : input.modelKey }),
-                        ...(input.reasoningEffort === undefined
-                            ? {}
-                            : { reasoningEffort: input.reasoningEffort === '' ? null : input.reasoningEffort }),
-                        ...(input.primary === undefined ? {} : { primary: input.primary }),
-                        updatedAt: Date.now(),
-                    };
-                    store.upsertBotProfile(next);
-                    refreshRoomsOf(next.type);
-                    return next;
-                },
-                remove: async ({ input }) => {
-                    const role = store.listBotProfiles().find((entry) => entry.id === input.id);
-                    if (role === undefined) return { ok: true };
-                    // 每类至少留一个：成员是派生的，没有「再加入房间」这回事，
-                    // 删光了那类房间就永远没人应答（只能去角色页重建 + 重启才能回到房间）
-                    if (store.listBotProfiles().filter((entry) => entry.type === role.type).length <= 1) {
-                        throw new Error(`「${role.type}」只剩这一个角色，删了那类房间就没人应答`);
-                    }
-                    store.deleteBotProfile(role.id);
-                    refreshRoomsOf(role.type);
-                    return { ok: true };
-                },
-                config: {
-                    list: async () => store.listBotProfileDefaults(),
-                    set: async ({ input }) => {
-                        const config: BotProfileDefaults = {
-                            type: input.type.trim(),
-                            modelKey: input.modelKey === undefined || input.modelKey === '' ? null : input.modelKey,
-                            reasoningEffort:
-                                input.reasoningEffort === undefined || input.reasoningEffort === ''
-                                    ? null
-                                    : input.reasoningEffort,
-                            updatedAt: Date.now(),
-                        };
-                        store.setBotProfileDefaults(config);
-                        refreshRoomsOf(config.type);
-                        return config;
-                    },
-                },
             },
             chat: {
                 history: async ({ input }) => {
@@ -2157,14 +2031,8 @@ export async function createDiy2App(opts: {
                             const missing = Object.values(run.bots).filter((botId) => !have.has(botId));
                             if (missing.length > 0) {
                                 store.setMembers(input.id, [
-                                    ...actor.spec.members.map((member) => ({
-                                        botId: member.botId,
-                                        ...(member.profileId === undefined ? {} : { profileId: member.profileId }),
-                                    })),
-                                    ...missing.map((botId) => {
-                                        const row = store.listBots().find((item) => item.id === botId);
-                                        return row === undefined ? { botId } : { botId, profileId: row.profileId };
-                                    }),
+                                    ...actor.spec.members.map((member) => ({ botId: member.botId })),
+                                    ...missing.map((botId) => ({ botId })),
                                 ]);
                                 rooms.delete(input.id);
                                 actor = requireRoom(input.id);

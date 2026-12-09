@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { describe, expect, it } from 'vitest';
 import { type TaskInput } from '../src/db';
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
 import type { Item, Room } from '../src/types';
 
 const room: Room = {
@@ -67,29 +67,18 @@ describe('rooms 持久化', () => {
         expect(saved?.data['number']).toBe(1);
     });
 
-    it('成员是实例 id 时，listRooms 从 bots 表回填 profileId（重启后 UI 靠它反查名字 / 模型）', () => {
+    it('成员是实例 id 时，listRooms 原样返回它（2026-12-09 起成员只有 botId，没有 profileId 可回填）', () => {
         const store = openTestStore(':memory:');
-        store.upsertBotProfile({
-            id: 'p1',
-            type: 'project',
-            name: '项目助手',
-            color: '#123456',
-            instructions: '',
-            modelKey: null,
-            reasoningEffort: null,
-            createdAt: 0,
-            updatedAt: 0,
-        });
         const instanceId = store.ensureBot('project', 'proj:demo');
         expect(instanceId).toBe('bot-proj:demo');
-        if (instanceId === undefined) throw new Error('ensureBot 没建出实例');
 
         store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
-        // 落库只存 bot_id（实例 id）；profileId 是读的时候反查出来的
-        store.setMembers('proj:demo', [{ botId: instanceId, profileId: 'p1' }]);
+        store.setMembers('proj:demo', [{ botId: instanceId }]);
 
         const saved = store.listRooms().find((item) => item.id === 'proj:demo');
-        expect(saved?.members).toEqual([{ botId: instanceId, profileId: 'p1' }]);
+        expect(saved?.members).toEqual([{ botId: instanceId }]);
+        // 身份不靠成员行：`bots` 那行上有颜色 / 人格 / 模型
+        expect(store.listBots().find((row) => row.id === instanceId)?.domainId).toBe('proj:demo');
     });
 
     it('改名是 upsert，不会多出一行', () => {
@@ -127,11 +116,7 @@ describe('删除容器', () => {
         });
         store.appendRoomEntry(room.id, { seq: 1, at: Date.now(), kind: 'notice', text: '结论' });
         // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断
-        store.db
-            .prepare(
-                'INSERT OR IGNORE INTO bots (id, profile_id, domain_type, domain_id, created_at) VALUES (?,?,?,?,?)',
-            )
-            .run('b1', 'p1', 'task', room.id, Date.now());
+        seedBot(store, { id: 'b1', type: 'task', domainId: room.id });
         store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
         store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: 'b1', state: 'delivered' });
 
@@ -145,15 +130,22 @@ describe('删除容器', () => {
         expect(store.listDeliveries(room.id)).toEqual([]);
     });
 
-    it('deleteBotProfile 只删那一个角色，并带走它的会话', () => {
+    it('软删 bot 之后 listBots 不再返回它（行还在，会话也还在）', () => {
+        /*
+         * 2026-12-09：`deleteBotProfile` 随出生模板一起删了 —— 角色这个概念没了。
+         * 现在「让一个 bot 消失」只有一种动作：软删（059），行留着、会话留着，
+         * 恢复时还能接回历史。
+         */
         const store = openTestStore(':memory:');
-        store.upsertBotProfile(role('b1', 'project', 'a'));
-        store.upsertBotProfile(role('b2', 'project', 'b'));
+        seedBot(store, { id: 'b1' });
+        seedBot(store, { id: 'b2' });
         store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
-        store.deleteBotProfile('b1');
-        expect(store.listBotProfiles().map((entry) => entry.id)).toEqual(['b2']);
-        // 成员是派生的，房间表不用清；但挂着这个 id 的会话必须一起删
-        expect(store.sessionJournal('b1').load()).toBeUndefined();
+        expect(store.softDeleteBot('b1')).toBe(true);
+        expect(store.listBots().map((entry) => entry.id)).toEqual(['b2']);
+        // 会话不删：恢复之后还要接回它
+        expect(store.sessionJournal('b1').load()).toBeDefined();
+        expect(store.restoreBot('b1')).toBe(true);
+        expect(store.sessionJournal('b1').load()).toBeDefined();
     });
 });
 
@@ -387,9 +379,9 @@ describe('实体 + 域表', () => {
         expect(store.projectOf('p')?.workspace).toBe('~/b');
     });
 
-    it('角色不是实体：写角色不产生 entities 行（角色只在 bot_profiles 里）', () => {
+    it('bot 不是实体：写 bots 行不产生 entities 行', () => {
         const store = openTestStore(':memory:');
-        store.upsertBotProfile(role('b1', 'project', 'a'));
+        seedBot(store, { id: 'b1' });
         expect(store.entityOf('b1')).toBeUndefined();
     });
 

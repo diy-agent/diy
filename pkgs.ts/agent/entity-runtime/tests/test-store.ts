@@ -19,3 +19,39 @@ export function openTestStore(file = ':memory:'): Store {
     }
     return store;
 }
+
+/**
+ * 往 `bots` 表塞一行（2026-12-09：出生模板 `bot_profiles` 已删，测试也不再需要先建模板）。
+ *
+ * 名字 / 颜色 / 人格 / 模型都是这一行的字段 —— 名字仍然「不存」（真源在依附对象上），
+ * 但测试直接写死一个显示名更省事，`botIdentitiesOf` 那条路另有测试盯着。
+ */
+export function seedBot(
+    store: Store,
+    bot: {
+        id: string;
+        type?: string;
+        domainId?: string;
+        color?: string;
+        instructions?: string;
+        modelKey?: string | null;
+        reasoningEffort?: string | null;
+        deletedAt?: number | null;
+    },
+): void {
+    store.db
+        .prepare(
+            'INSERT OR REPLACE INTO bots (id, domain_type, domain_id, created_at, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?,?)',
+        )
+        .run(
+            bot.id,
+            bot.type ?? 'project',
+            bot.domainId ?? null,
+            0,
+            bot.modelKey === undefined || bot.modelKey === '' ? null : bot.modelKey,
+            bot.deletedAt ?? null,
+            bot.color ?? '#000',
+            bot.instructions ?? '',
+            bot.reasoningEffort ?? null,
+        );
+}
