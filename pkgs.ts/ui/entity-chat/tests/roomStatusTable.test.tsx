@@ -54,7 +54,7 @@ beforeEach(async () => {
                 calls.push(`markRead:${id}`);
             },
         },
-        botProfiles: {
+        bots: {
             list: async () => [],
             rows: async () => ({ rows: botRows }),
             retry: async (targets: Array<{ roomId: string; botId: string }>) => {

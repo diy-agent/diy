@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { BotProfile } from '../src/botProfiles';
+import type { BotProfile } from '../src/store';
 import { profileOfRoom } from '../src/components/BotConfigChip';
 import type { Room } from '../src/model';
 

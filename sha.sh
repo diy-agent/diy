@@ -637,7 +637,7 @@ _ws_vitest() {
         [[ -d "$ws/tests" ]] || continue
         case "$ws" in apps/diy-app/) continue ;; esac
         echo "${inverse_surface}info: workspace: test '$ws'${reset}"
-        if run node_modules/.bin/vitest run --root "$ws"; then
+        if run node_modules/.bin/vitest run --root "$ws" --maxWorkers=1 --no-file-parallelism; then
             :
         else
             failed+=("$ws")
@@ -657,16 +657,22 @@ _ws_vitest() {
 #   ./sha.sh test pkg <名>   只跑匹配的 workspace（如 diy2 / entity-chat / rpc）
 #   ./sha.sh test related .. 只跑导入链上受影响的测试（判据在 scripts/related-tests.mjs）
 #   ./sha.sh test e2e        diy-app 意图测试（真 Electron；diy1 已冻结，需自己装依赖）
-sha.def "test" --desc "跑测试：按组跑（all / unit / pkg / related / e2e）；不带参数列出组"
+sha.def "test" --desc "跑测试：按组跑（all / unit / pkg / related / e2e）；不带参数列出组
+**只认这里列出的组，不接 vitest 自己的参数**：本命令按包逐个起 vitest，
+要传 --reporter / -t / --coverage 这类，直接跑 node_modules/.bin/vitest run --root <包>。
+（直接跑 vitest 时记得带 --maxWorkers=1 --no-file-parallelism，否则会偶发超时，见下。）"
 sha.def "test.all" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
-  --desc "全仓：pkgs.ts + apps/diy2 全部 vitest（diy-app 不跑）"
+  --desc "全仓：pkgs.ts + apps/diy2 全部 vitest（diy-app 不跑）
+**串行跑**（每包 --maxWorkers=1 --no-file-parallelism）：这些测试里有真实 IO 与定时器时序，
+并发会把它们挤成偶发超时 —— 2026-12-09 实测同一份代码连跑三次、每次红在别的文件上。"
 sha.def "test.unit" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
   --desc "只跑单测（同 all 口径；test-unit 是它的别名）"
 sha.def "test.pkg" \
   --arg "NAME:workspace 路径片段（如 diy2 / entity-chat / rpc）" \
-  --desc "只跑匹配的 workspace 的 vitest"
+  --desc "只跑匹配的 workspace 的 vitest（同样串行）
+比 test all 快，用于盯一个包；口径与 all 一致，不会得出「单跑绿、all 红」的错觉。"
 sha.def "test.related" \
   --opt "--dry-run:bool:只列选中哪些，不跑（排查「怎么没选我这条」）" \
   --arg "FILES...:改动过的文件（缺省 = 按 git 改动推）" \
@@ -681,6 +687,12 @@ _test_usage() {
   pkg <名> 只跑匹配的 workspace（如 diy2 / entity-chat / rpc）
   related  只跑导入链上受影响的测试（后面可跟文件；缺省按 git 改动推）
   e2e      diy-app 意图测试（真 Electron；需先在 apps/diy-app 自己装依赖）
+
+⚠️ 两条容易踩的：
+  · 本命令**不接 vitest 自己的参数**（--reporter / -t / --coverage 都会被当成未知选项）。
+    要传就直接跑：node_modules/.bin/vitest run --root <包> --maxWorkers=1 --no-file-parallelism
+  · **串行是刻意的**（每包 --maxWorkers=1）：这些测试含真实 IO 与定时器时序，并发跑会偶发
+    超时（同一份代码连跑三次、每次红在别的文件上）。别为了跑得快把它调成并发。
 
 单组帮助：./sha.sh test all -h
 EOF
@@ -715,7 +727,9 @@ test.pkg() {
     case "$ws" in apps/diy-app/) continue ;; esac
     matched=1
     echo "${inverse_surface}info: workspace: test '$ws'${reset}"
-    run node_modules/.bin/vitest run --root "$ws" || rc=1
+    # ⚠️ 必须串行（同根 vitest.config.ts 的 maxWorkers:1）：包内文件并发跑会偶发超时
+    # （2026-12-09 实测同一份代码连跑三次、每次红在别的文件上）。见 `test.all` 里的说明。
+    run node_modules/.bin/vitest run --root "$ws" --maxWorkers=1 --no-file-parallelism || rc=1
   done
   if (( matched == 0 )); then
     echo "${error}没有匹配的 workspace：${name}（./sha.sh test 看用法）${reset}" >&2
