@@ -44,7 +44,50 @@ export interface TurnSpanAttrs {
  * （它不改 promise 身份），end 放进 `runTurnBody` 已有的 finally。
  */
 export function startTurnSpan(attrs: TurnSpanAttrs): Span {
-    return tracer.startSpan('diy2.turn', { attributes: attributesOf(attrs) });
+    const span = tracer.startSpan('diy2.turn', { attributes: attributesOf(attrs) });
+    // 记下这一轮的会话身份，供子 span 继承（见 `startChildSpan`）
+    identities.set(span, {
+        conversation: attrs.roomId ?? attrs.turnId,
+        ...(attrs.roomId === undefined ? {} : { room: attrs.roomId }),
+        bot: attrs.botId,
+    });
+    return span;
+}
+
+/**
+ * 每条 span 都该带上的**会话身份**（按 span 对象登记；不作为业务属性再写一遍）。
+ *
+ * 为什么要传播到**每一条** span（2026-12-09，接 Langfuse 时核出来）：
+ *   · Langfuse 的 sessionId 认 `gen_ai.conversation.id`，但要按它过滤 / 聚合时
+ *     **该属性必须出现在每一条 span 上**（官方文档明说）；
+ *   · 更硬的：Langfuse **默认只保留带 `gen_ai.*` 属性的 span** —— step / compact / rpc
+ *     原本一个 gen_ai 属性都没有，于是整层从瀑布图里消失（实测核对出来的）。
+ *
+ * 为什么用 span 对象当 key：`trace.getSpan(context.active())` 拿到的就是同一个实例，
+ * 于是子 span 能从「当前 active 的父」一路继承，不用每个调用点都传 roomId。
+ */
+interface TurnIdentity {
+    /** `gen_ai.conversation.id`：跨多轮的那条线（房间优先，没房间退回 turnId） */
+    readonly conversation: string;
+    readonly room?: string;
+    readonly bot: string;
+}
+const identities = new WeakMap<Span, TurnIdentity>();
+
+/** 从父 span（或当前 active）继承身份属性 */
+function identityAttrsOf(parent: Span | undefined): Record<string, string> {
+    const from = parent ?? trace.getSpan(context.active());
+    if (from === undefined) return {};
+    const identity = identities.get(from);
+    if (identity === undefined) return {};
+    return {
+        // semconv：会话 id。Langfuse 拿它当 sessionId（归组 / 过滤都要它在每条 span 上）
+        'gen_ai.conversation.id': identity.conversation,
+        // Langfuse 自己的键：同一条线的两个名字都写上，免得换后端时又要改
+        'session.id': identity.conversation,
+        'langfuse.session.id': identity.conversation,
+        'gen_ai.agent.id': identity.bot,
+    };
 }
 
 /** 把 span 装成 active context（用 `context.with` 包住 body；不改 promise 身份） */
@@ -134,7 +177,11 @@ export function startChildSpan(
     parent?: Span,
 ): Span {
     const ctx = parent === undefined ? context.active() : trace.setSpan(context.active(), parent);
-    return tracer.startSpan(name, { attributes: attrs }, ctx);
+    // 会话身份先铺底，调用方给的 attrs 覆盖它（同名以调用方为准）
+    const span = tracer.startSpan(name, { attributes: { ...identityAttrsOf(parent), ...attrs } }, ctx);
+    const identity = identities.get(parent ?? (trace.getSpan(ctx) as Span));
+    if (identity !== undefined) identities.set(span, identity);
+    return span;
 }
 
 /**
