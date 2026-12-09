@@ -20,18 +20,40 @@
 
 ## 2. 怎么开
 
-```bash
-# ① 把 pk:sk 变成 Basic 头（base64；Langfuse 要的就是这个）
-AUTH=$(printf '%s:%s' "$LANGFUSE_PUBLIC_KEY" "$LANGFUSE_SECRET_KEY" | base64)
+### 2.1 推荐：只给 `LANGFUSE_*`（三个变量，不用手拼 base64）
 
-# ② 两个变量（EU 区；美区把域名换成 us.cloud.langfuse.com）
-export OTEL_EXPORTER_OTLP_ENDPOINT=https://cloud.langfuse.com/api/public/otel
+```bash
+export LANGFUSE_PUBLIC_KEY=pk-lf-...
+export LANGFUSE_SECRET_KEY=sk-lf-...
+export LANGFUSE_BASE_URL=https://jp.cloud.langfuse.com   # 区域域名；LANGFUSE_HOST 也认
+
+./sha.sh lab --app diy2        # 起来就直接推，不需要 OTEL_* 变量
+```
+
+diy2 会自己算（`apps/diy2/server/otlp.ts`）：
+
+- 端点 = `<LANGFUSE_BASE_URL>/api/public/otel` → 再按 OTel 规范拼 `/v1/traces`
+- 头 = `Authorization: Basic base64("<publicKey>:<secretKey>")` + `x-langfuse-ingestion-version: 4`
+
+**为什么做成自动推导**：这三个变量是 Langfuse 官方推荐的那套（它自己的 SDK 也读它们），
+多数人机器上早就配好了。再要求手拼一个 base64 的 `Authorization`，等于同一件事配两遍，
+而且手写极易错（漏 padding / 多空格）—— 错了的症状是 **401 静默刷日志**，不是「没配上」。
+
+**优先级**（`resolveOtlpAuth`）：`OTEL_EXPORTER_OTLP[_<信号>]_HEADERS` > `<home>/logfire.json` >
+`LANGFUSE_*` > 无。显式的标准变量永远优先 —— 人写了就是要它生效。
+只给一半 key、或给了 key 没给 base，一律**当没配**（半对 credentials 只会换来 401；
+猜区域比不推更坏）。
+
+启动行会明说是哪一档：`auth: "langfuse"` / `"env"` / `"home"` / `"none"`。
+
+### 2.2 手工：标准 OTel 变量（想完全自己控制时）
+
+```bash
+AUTH=$(printf '%s:%s' "$LANGFUSE_PUBLIC_KEY" "$LANGFUSE_SECRET_KEY" | base64)
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://jp.cloud.langfuse.com/api/public/otel
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic ${AUTH},x-langfuse-ingestion-version=4"
 export OTEL_SERVICE_NAME=diy2-lab      # 不设就是 diy2；多 worktree 时建议区分
-
-# ③ 正常起（lab / prod 入口都行）
 ./sha.sh lab --app diy2
-# 或手工起时显式带（`./sha.sh lab` 不会吃掉外层 shell 里这两条 —— 见 §5）
 ```
 
 启动行会自己说清楚：
@@ -67,12 +89,36 @@ Langfuse SDK 的 span、**带 `gen_ai.*` 属性的 span**、以及已知 LLM ins
 **会话线为什么用房间 id 而不是 turnId**：`gen_ai.conversation` 是**跨多轮**的那条线；
 用 turnId 会让每轮变成一个「新会话」，聚合视图就散了（`tracing.ts` 的 `attributesOf` 同理）。
 
+## 3.5 基线自审（2026-12-09 真跑一轮的结果）
+
+按 Langfuse skill 的 `instrumentation.md` 那 7 条逐项核（lab 实例 + 真模型，7 个 span）：
+
+| 基线要求 | 结果 |
+|---|---|
+| 模型名 | ✓ `gen_ai.request.model` |
+| token 用量 | ✓ `gen_ai.usage.input_tokens` / `output_tokens` |
+| trace 名可读 | ✓ `diy2.turn` / `diy2.llm.request` / `diy2.tool.bash` |
+| span 层次 | ✓ 7 span，最深 2 层（turn → step → llm/tool） |
+| observation 类型 | ✓ `gen_ai.operation.name` = `invoke_agent` / `chat` / `execute_tool` |
+| 敏感数据掩码 | ✓ 绝对路径已削成 `<abs>/…` |
+| **trace input/output** | ✓ `langfuse.trace.input` = 那句话、`langfuse.trace.output` = bot 的回复 |
+
+另外补的（skill 的「beyond baseline」里对得上的）：
+- **session_id** ✓（`gen_ai.conversation.id` = 房间 id，每条 span 都有）
+- user_id —— **不做**：diy2 是单机个人应用，没有多用户
+- tags / feature —— 暂不做（没有多端点之分）
+
+第 7 条（trace input/output）是**这次新增的**：原先 turn span 上完全没有这一对属性，
+Langfuse 的 trace 列表里只能看到「有一轮、多久」，看不出「这轮说了什么」。
+写的是**人话 + bot 回复**，不写函数参数（skill 明确提醒：那是噪音 + 泄敏）。
+受同一个正文开关控（关了就都没有）。
+
 ## 4. 怎么验（三层，从便宜到贵）
 
 ```bash
 # ① 配置对不对：一条命令看算出来的地址与认证头来源
 diy2 traces status
-#   { otlp: "https://…/v1/traces", auth: "env", pending: 0, … }
+#   { otlp: "https://jp.cloud.langfuse.com/api/public/otel/v1/traces", auth: "langfuse", pending: 0, … }
 
 # ② 出本机不丢：断网时批次留在 spool，恢复后自动补
 ls <home>/log/trace/spool/            # 断网期间的批次

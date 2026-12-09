@@ -111,3 +111,23 @@ describe('S5 不在 turn 里的 span 不强加身份', () => {
         expect(span.attributes['diy2.rpc.method']).toBe('rooms.list');
     });
 });
+
+describe('S6 trace 级 input/output（Langfuse 基线第 7 条）', () => {
+    it('turn span 上有 langfuse.trace.input / output，且受正文开关控', async () => {
+        // 走真 session：这一轮的 input 是「人那句话」、output 是「bot 吐的正文」
+        // 正文开关：`contentCapturePlanOf` 的第三级看 `DIY_ENV`（test/development 才缺省开）。
+        // vitest 里没有入口帮忙设它，所以这里显式给 —— 与 lab 实例的真实环境面一致。
+        process.env['DIY_ENV'] = 'test';
+        const { HUMAN, makeRoom, waitFor } = await import('./support/harness');
+        // `realAgent: true` = 走真 runAgent + 真 span，只把底层模型换成 mock（不出网）
+        const h = makeRoom({ realAgent: true, mockReply: '好了' });
+        await h.room.say({ text: '请回一个「好了」', author: HUMAN });
+        await waitFor(() => !h.room.busy());
+        const turn = spans.getFinishedSpans().find((span) => span.name === 'diy2.turn');
+        expect(turn).toBeDefined();
+        // 开关在 `test` 环境缺省开（`contentCapturePlanOf` 的第三级）
+        expect(turn!.attributes['langfuse.trace.input']).toBe('请回一个「好了」');
+        expect(turn!.attributes['langfuse.trace.output']).toBe('好了');
+        delete process.env['DIY_ENV'];
+    });
+});

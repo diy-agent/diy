@@ -22,6 +22,7 @@ import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './
 import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
+import { contentCapturePlanOf } from './llm-content';
 import { friendlyError } from './errors';
 import {
     BASE_BACKOFF_MS,
@@ -1726,6 +1727,28 @@ export class BotSession {
             // 插话的 post() 到这一轮收尾才算处理完（不是“整个队列清空”）
             const steerResolvers = this.pendingResolvers.splice(0, this.pendingResolvers.length);
             for (const resolve of steerResolvers) resolve();
+            /**
+             * 这一轮的 **input / output** 写给观测后端（Langfuse 的基线要求之一：
+             * trace 级 input/output 决定 trace 列表里读不读得懂）。
+             *
+             * 输入 = 这一轮被唤醒的那些人话（`items`），输出 = bot 这一轮吐出来的正文。
+             * 不写全部函数参数（skill 的提醒：那是噪音 + 泄敏）。正文受同一个开关控 ——
+             * 关了就不写，与 span 上的 `gen_ai.*.messages` 同进同出。
+             */
+            const capturePlan = contentCapturePlanOf();
+            if (capturePlan.enabled) {
+                const input = items
+                    .map((item) => item.text)
+                    .filter((each) => each.trim() !== '')
+                    .join('\n\n');
+                // 单值上限与正文同一口径（span 属性有字节预算，超了 FileSpanExporter 会整块丢）
+                const clip = (raw: string): string =>
+                    raw.length <= capturePlan.maxChars
+                        ? raw
+                        : `${raw.slice(0, capturePlan.maxChars)}…(+${String(raw.length - capturePlan.maxChars)} chars)`;
+                if (input !== '') span.setAttribute('langfuse.trace.input', clip(input));
+                if (text !== '') span.setAttribute('langfuse.trace.output', clip(text));
+            }
             // 整轮的 span 在这里关（同一个 finally，异常路径也走到）：**最后一行**，
             // 后面不能再加东西 —— 之后的日志/子操作就不属于这一轮了。
             span.end();

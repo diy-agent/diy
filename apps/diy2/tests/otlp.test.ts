@@ -142,3 +142,61 @@ describe('installAppLog → OTLP /v1/logs', () => {
         expect(logs.some((item) => item.body.includes('外送一条日志'))).toBe(true);
     }, 15_000);
 });
+
+describe('Langfuse：从 LANGFUSE_* 自动推端点与 Basic 头（2026-12-09）', () => {
+    /**
+     * 为什么要这一组：Langfuse 官方推荐的就是这三个变量，多数人机器上早配好了。
+     * 若还要求人额外手拼 `OTEL_EXPORTER_OTLP_HEADERS`（base64 手写极易错），
+     * 错了的症状是 **401 静默刷日志** —— 而不是「没配上」。
+     */
+    const jp = {
+        LANGFUSE_PUBLIC_KEY: 'pk-lf-jp-123',
+        LANGFUSE_SECRET_KEY: 'sk-lf-jp-456',
+        LANGFUSE_BASE_URL: 'https://jp.cloud.langfuse.com',
+    };
+
+    it('三个变量齐 ⇒ 端点按官方规则拼（<base>/api/public/otel/v1/traces）', () => {
+        expect(signalEndpointOf(jp, 'traces')).toBe('https://jp.cloud.langfuse.com/api/public/otel/v1/traces');
+        expect(signalEndpointOf(jp, 'logs')).toBe('https://jp.cloud.langfuse.com/api/public/otel/v1/logs');
+    });
+
+    it('LANGFUSE_HOST 与 LANGFUSE_BASE_URL 两个名字都认（官方两处写法不同）', () => {
+        const withHost = { ...jp } as Record<string, string>;
+        delete withHost['LANGFUSE_BASE_URL'];
+        withHost['LANGFUSE_HOST'] = 'https://us.cloud.langfuse.com';
+        expect(signalEndpointOf(withHost, 'traces')).toBe('https://us.cloud.langfuse.com/api/public/otel/v1/traces');
+    });
+
+    it('Basic 头就是 base64(pk:sk)，并带 ingestion 版本头', () => {
+        const auth = resolveOtlpAuth({ home: '/nonexistent', env: jp, signal: 'traces' });
+        expect(auth.source).toBe('langfuse');
+        const encoded = auth.headers['Authorization']?.replace('Basic ', '') ?? '';
+        // 解回来验：不是「看起来像 base64」就算过
+        expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe('pk-lf-jp-123:sk-lf-jp-456');
+        expect(auth.headers['x-langfuse-ingestion-version']).toBe('4');
+    });
+
+    it('显式的 OTEL_* 永远优先（标准变量写了就是要它生效）', () => {
+        const explicit = {
+            ...jp,
+            OTEL_EXPORTER_OTLP_ENDPOINT: 'https://explicit.example',
+            OTEL_EXPORTER_OTLP_HEADERS: 'Authorization=explicit-token',
+        };
+        expect(signalEndpointOf(explicit, 'traces')).toBe('https://explicit.example/v1/traces');
+        expect(resolveOtlpAuth({ home: '/nonexistent', env: explicit })).toMatchObject({
+            source: 'env',
+            headers: { Authorization: 'explicit-token' },
+        });
+    });
+
+    it('只有一半 key ⇒ 当没配（半对 credentials 只会换来 401）', () => {
+        const half = { LANGFUSE_PUBLIC_KEY: 'pk-lf-only', LANGFUSE_BASE_URL: jp.LANGFUSE_BASE_URL };
+        expect(signalEndpointOf(half, 'traces')).toBeUndefined();
+        expect(resolveOtlpAuth({ home: '/nonexistent', env: half }).source).toBe('none');
+    });
+
+    it('有 key 没 base ⇒ 不猜区域（自建 / 私有区域猜错比不推更坏）', () => {
+        const noBase = { LANGFUSE_PUBLIC_KEY: jp.LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY: jp.LANGFUSE_SECRET_KEY };
+        expect(signalEndpointOf(noBase, 'traces')).toBeUndefined();
+    });
+});

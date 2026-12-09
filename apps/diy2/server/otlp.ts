@@ -23,7 +23,7 @@ import { join } from 'node:path';
 export const CREDENTIALS_FILE = 'logfire.json';
 
 /** 认出头从哪来 —— 只用于启动行里说一句人话，别让「为什么没认证」变成猜谜 */
-export type OtlpAuthSource = 'env' | 'home' | 'none' | 'invalid';
+export type OtlpAuthSource = 'env' | 'home' | 'langfuse' | 'none' | 'invalid';
 
 export interface OtlpAuth {
     /** 直接交给 exporter 的头表；空对象 = 不带认证头 */
@@ -81,8 +81,42 @@ export function parseHeaderString(raw: string): Record<string, string> {
  */
 export function otlpEndpointOf(env: NodeJS.ProcessEnv): string | undefined {
     const raw = env['OTEL_EXPORTER_OTLP_ENDPOINT']?.trim();
-    if (raw === undefined || raw === '') return undefined;
-    return raw.replace(/\/+$/, '');
+    if (raw !== undefined && raw !== '') return raw.replace(/\/+$/, '');
+    // 没给标准变量，但给了 Langfuse 的账号 ⇒ 用它的 OTLP 端点（见 `langfuseEndpointOf`）
+    return langfuseEndpointOf(env);
+}
+
+/**
+ * Langfuse 的 OTLP 端点，从 `LANGFUSE_*` 推出来。
+ *
+ * 为什么要这一层：Langfuse 官方推荐的就是**这套环境变量**（它自己的 SDK 也读它们），
+ * 多数人机器上早就配好了。要求人额外再手拼 `OTEL_EXPORTER_OTLP_ENDPOINT` + 一个 base64
+ * 的 `Authorization` 头，等于让同一件事配两遍 —— 而且 base64 手拼极易错（漏 padding、
+ * 多空格），错了以后症状是 401，而 401 在 exporter 里只会静默刷日志。
+ *
+ * 端点规则（2026-12-09 按官方文档核对）：`<base>/api/public/otel`，各区域只是域名不同
+ * （`cloud` / `us.cloud` / `jp.cloud` / `hipaa.cloud`）。`LANGFUSE_HOST` 与 `LANGFUSE_BASE_URL`
+ * 两个名字都认（官方 skill 里两个都在用）。
+ */
+function langfuseEndpointOf(env: NodeJS.ProcessEnv): string | undefined {
+    if (langfuseKeysOf(env) === undefined) return undefined;
+    const base = langfuseBaseOf(env);
+    if (base === undefined) return undefined;
+    return `${base}/api/public/otel`;
+}
+
+/** Langfuse 的 base（去尾部斜杠）；两个变量名都认 */
+function langfuseBaseOf(env: NodeJS.ProcessEnv): string | undefined {
+    const raw = env['LANGFUSE_BASE_URL']?.trim() || env['LANGFUSE_HOST']?.trim();
+    return raw === undefined || raw === '' ? undefined : raw.replace(/\/+$/, '');
+}
+
+/** 一对 key；缺任何一个都算没配（半对 credentials 只会换来 401，不如当没配） */
+function langfuseKeysOf(env: NodeJS.ProcessEnv): { publicKey: string; secretKey: string } | undefined {
+    const publicKey = env['LANGFUSE_PUBLIC_KEY']?.trim();
+    const secretKey = env['LANGFUSE_SECRET_KEY']?.trim();
+    if (publicKey === undefined || publicKey === '' || secretKey === undefined || secretKey === '') return undefined;
+    return { publicKey, secretKey };
 }
 
 /** 按 OTel 的「每个信号可单独覆盖」补齐：`…_TRACES_ENDPOINT` / `…_LOGS_ENDPOINT` 优先于总 endpoint */
@@ -145,6 +179,20 @@ export function resolveOtlpAuth(opts: {
 
     const token = tokenFromHome(opts.home);
     if (token !== undefined) return { headers: { Authorization: token }, source: 'home' };
+
+    // Langfuse 的 Basic 头（HTTP Basic：base64("<publicKey>:<secretKey>")）。
+    // 放在最后：显式的 OTEL_*_HEADERS 永远优先 —— 那才是标准变量，人写了就是要它生效。
+    const langfuse = langfuseKeysOf(env);
+    if (langfuse !== undefined && langfuseBaseOf(env) !== undefined) {
+        return {
+            headers: {
+                Authorization: `Basic ${Buffer.from(`${langfuse.publicKey}:${langfuse.secretKey}`, 'utf8').toString('base64')}`,
+                // Langfuse 要求带上这个版本头（官方文档的示例里就有）
+                'x-langfuse-ingestion-version': '4',
+            },
+            source: 'langfuse',
+        };
+    }
 
     return NO_AUTH;
 }
