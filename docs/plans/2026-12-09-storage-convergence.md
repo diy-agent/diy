@@ -57,18 +57,39 @@ events(entity_id, seq, type, time, data)     ← 唯一真源，append-only
 
 ---
 
-## 2. 关键实测：`room_entries` 是纯副本
+## 2. 关键实测：`room_entries` 一半可重建，`conclusion` 不能
 
-用 `entity_items` 反查 `room_entries` 的 5297 条：
+> ⚠️ **本文 v1（#798）曾写「纯副本、零例外」，那是错的**，已按重新核对的数字改写。
+> 当时的错误方法：`conclusion` 按 `turnId` 关联 `entity_items` 的 `chat` 项，查得 0 个对不上。
+> 那是**巧合匹配** —— 同一轮里恰好有别的 chat 项（比如人之后又说了句）。关联键命中只是必要条件。
 
-| 类型 | 条数 | 匹配方式 | 对不上的 |
+按内容重新核对（2026-12-09 对生产库）：
+
+| 类型 | 条数 | 能否从 `entity_items` 重建 | 判据 |
 |---|---|---|---|
-| `conclusion` | 2090 | 按 `turnId` 关联 `entity_items` 的 `chat` 项 | **0** |
-| `say`（带 messageId） | 2545 | 按 `messageId` = `entity_items.id` | **0** |
-| `say`（老数据无 messageId） | 662 | 按 `text` + `at`（±5s） | **0** |
-| **合计** | 5297 | | **0** |
+| `say`（带 messageId） | 2561 | ✅ **100%**（2561/2561） | `messageId` = `entity_items.id` |
+| `say`（老数据无 messageId） | 662 | ✅ 全部可对上 | `text` + `at`（±5s） |
+| `conclusion` | 2097 | ❌ **不是副本** | 见下 |
 
-**结论：`room_entries` 整张表可以删，读端改成 `itemsOf()` 过滤。**
+### `conclusion` 到底是什么
+
+它**不是独立数据**，而是「同一轮各段 assistant 文本按 id 顺序拼接」：
+
+```
+某轮 conclusion 21679 字符
+  = msg-mwip6a23 (5964) + #1 (28) + #6 (3225) + #8 (11457) + #9 (1005)
+  = 21679  ✓ 完全对上
+```
+
+但**不能靠这个重建**：
+
+- **856 条** conclusion 在 `entity_items` 里连一个 `msg-*` 段都没有（全是 2026-11-28 之前的老数据）
+- 2026-11-28 之后的 986 条里，**959 条拼接完全相等（97.3%）**，27 条不等 ——
+  原因是**续写轮 / 中途插话**把 assistant 文本切成了多段，拼出来与最终发布的那版不同
+
+**结论（修正后）**：
+- `say` 可以完全从 `entity_items` 重建 → 这部分能降级
+- `conclusion` **不行** → 第 ① 步必须先把 conclusion 写成一条 item，否则删表就丢数据
 
 注意 `entity_items.seq` 是**全局自增**，而 `room_entries.seq` 是**房间内自增**——
 迁移时要按 `entity_id` 分组重编 seq（或直接用 `entity_items` 的 `(entity_id, seq)`）。
@@ -77,10 +98,35 @@ events(entity_id, seq, type, time, data)     ← 唯一真源，append-only
 
 ## 3. 分四步走（每步能单独上线）
 
-### 第 1 步：`room_entries` 降级成派生视图
+### 第 1 步：让 `conclusion` 也写一条 item（**先决条件**）
+
+§2 查清了：`say` 能 100% 重建，但 `conclusion` 不能（856 条连 `msg-*` 段都没有）。
+所以降级之前必须先把它补进 `entity_items`。
 
 **改什么**
-- 写路径：删掉 `appendRoomEntry()` 的调用（`room.ts:1456`），改由 `appendItem()` 一处写
+- `publishConclusion()`（`room.ts:2083`）在 `appendEntry()` 之后补一次 `appendItem()`：
+  ```ts
+  const item: Item = { id: `c-${turnId}-${bot.id}`, seq: store.seqOf(id)+1, ..., 
+                       type: 'chat', author: bot, scope: 'room', data: { text: result.text } };
+  store.appendItem(this.id, item);
+  ```
+- 存量 2097 条 conclusion 做一次回填（一次性迁移）：`INSERT` 成对应 item，
+  id 用 `c-<turnId>-<botId>` 避免与既有 id 冲突
+
+**中间态是否自洽**：是。写一条 item 不改任何读路径 —— 只是多了数据。
+
+**风险**：UI 现在读 items，突然多出 2097 条「chat」会**重复显示**（同一条结论既在流式段里、
+又是新的一条）。所以这条 item 要带一个标记（如 `source.kind: 'conclusion'`），
+UI 侧过滤掉 —— 或者干脆等第 ④ 步一起做。
+
+---
+
+### 第 1b 步：`room_entries` 降级成派生视图
+
+**前提**：第 1 步已上线且回填完成。
+
+**改什么**
+- 写路径：删掉 `appendRoomEntry()` 的调用（`room.ts:1456`）与 `publishConclusion` 里那次
 - 读路径：`store.roomEntries(id)` 改成「`itemsOf(id)` 过滤出 say/conclusion 并重编 seq」
 - 表本身**先别删**（留着对照，出问题能回滚）
 
