@@ -197,6 +197,21 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).not.toContain('定案落成文档');
     });
 
+    it('验收的 note（迁移留下的「来自子项「标题」」）要画出来，不能只存在数据里', () => {
+        detail.value = {
+            need: unit('merged', {
+                checks: [
+                    { id: 'c1', text: '点一下真落文件', botDone: false, humanDone: false, note: '来自子项「导出那一段」' },
+                ],
+            }),
+            children: [],
+            decisions: [],
+            notes: [],
+        };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="merged" />);
+        expect(html).toContain('来自子项「导出那一段」');
+    });
+
     it('验收仍是**多条**，每条单独一行，两个勾各自可读（bot 勾的 ≠ 人验收的）', () => {
         detail.value = {
             need: unit('multi', {

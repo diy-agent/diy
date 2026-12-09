@@ -94,7 +94,16 @@ function CheckRow({
     return (
         <li className="flex items-start gap-1.5 text-xs">
             {/* 文本先、左对齐、占满：一行的主角是这句话，标记只是尾巴 */}
-            <span className="min-w-0 flex-1 text-left leading-relaxed text-foreground">{check.text}</span>
+            <span className="min-w-0 flex-1 text-left leading-relaxed text-foreground">
+                {check.text}
+                {/*
+                 * 验收的来源注释（2026-12-09：迁移把子项验收并进父条时，note 会写「来自子项「标题」」）。
+                 * 不画的话，「这条验收原本属于哪段需求」就只有数据里有、人看不见。
+                 */}
+                {check.note.trim() === '' ? null : (
+                    <span className="ml-1 text-muted-foreground/70">（{check.note}）</span>
+                )}
+            </span>
             <span
                 title={check.botDone ? 'bot 说做完了' : 'bot 还没说完成'}
                 className={`mt-px shrink-0 rounded border px-1 ${
