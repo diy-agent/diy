@@ -26,6 +26,7 @@ import {
     type FlowStepRun,
 } from './flow';
 import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
+import { isKnownEventKind } from './event-kinds';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { instrumentDb, type DbTracingOptions } from './db-tracing';
@@ -644,7 +645,7 @@ export interface Store {
      * 把软删的 bot 复活（清 `deleted_at`）。
      *
      * 返回 true = 真的从死变活；false = 没这个 bot 或它本来就活。
-     * 成员关系不在这里恢复 —— 调用方要自己把它加回 `room_members`（不同房间不一样）。
+     * 成员关系不用恢复：成员是 `bots.domain_id` 派生的（2026-12-10 起没有 `room_members` 这份拷贝）。
      */
     restoreBot(botId: string): boolean;
 
@@ -806,15 +807,26 @@ export interface Store {
      */
     appendEvent(input: { event: string; subject: string; actor?: string | null; data?: unknown; at?: number }): number;
     /** 某个实体的事件（新→旧）；`prefix` 非空时只取该前缀（如 `task.unit.`） */
+    /**
+     * 某领域最近的事件（新→旧）。
+     *
+     * `seq` = 全局 rowid（跨房可比先后 / 审计），`roomSeq` = **房内序号**
+     * （2026-12-10 重构步 A：同房内从 1 递增，「这间房里谁先谁后」只看它）。
+     */
     eventsOf(
         subject: string,
         prefix?: string,
         limit?: number,
-    ): Array<{ seq: number; at: number; event: string; data: unknown }>;
+    ): Array<{ seq: number; roomSeq: number; at: number; event: string; data: unknown }>;
     /** 最近 N 条任务日志（时间正序；缺省 24） */
     journalOf(roomId: string, limit?: number): JournalEntry[];
-    setMembers(roomId: string, members: readonly RoomMember[]): void;
-    /** roomId → 成员（按 position） */
+    /**
+     * roomId → 成员。**派生**的：一个领域一个 bot（`bots.domain_id`），单 bot 私聊口径。
+     *
+     * 2026-12-10（u235 步 D）：`room_members` 这张拷贝表已删 —— 它存的东西
+     * （谁在这个房里）本来就能从 `bots.domain_id` 算出来，而每多存一份就多一处「忘了同步」。
+     * 工作流房的成员由宿主按 `flow_runs` 现拼（`use: owner`），不经过这里。
+     */
     members(): Record<string, RoomMember[]>;
     setDelivery(delivery: DeliveryInput): Delivery;
     listDeliveries(roomId: string): Delivery[];
@@ -1222,6 +1234,22 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。
      */
+    /** 已经念过 warn 的事件类型（每个 kind 只念一次） */
+    const warnedKinds = new Set<string>();
+    /**
+     * 未登记的事件类型：**照写，但念一句**（2026-12-10，u235 步 E-2）。
+     *
+     * 不拦的理由：守卫不该吃掉数据；而「悄悄多一种事件」正是事件流乱掉的方式。
+     * 登记表与读端见 `event-kinds.ts`。四个写事件的地方都调它（appendEvent / 日志 / 提问 / 投递）。
+     */
+    const noteEventKind = (kind: string): void => {
+        if (isKnownEventKind(kind) || warnedKinds.has(kind)) return;
+        warnedKinds.add(kind);
+        console.warn(
+            `[events] 未登记的事件类型「${kind}」—— 要么在 event-kinds.ts 登记它（并说清谁读），` +
+                '要么它不该落进事件流（判据：会话里要看见的才是事件）',
+        );
+    };
     const stmts: {
         lastItemOfBot?: StatementSync;
         lastFactOfOwner?: StatementSync;
@@ -1278,24 +1306,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
      */
     const removeJournalsOfRoom = (roomId: string): void => {
-        // 两类都算「这个房间自己的 bot」：
-        //   · bots 表里 domain_id = 本房间的（新口径）
-        //   · 房间成员里**没有 bots 行**的（老库：那个 bot 是 room×profile 时代留下的，1:1 属于本房间）
-        // 会议那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 它们的 bots 行 domain 在别处，
-        // 两个条件都不命中。
-        const own = new Set<string>(
-            (db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(roomId) as Array<{ id: string }>).map(
-                (row) => row.id,
-            ),
-        );
-        const legacy = db
-            .prepare(
-                `SELECT m.bot_id AS id FROM room_members m
-                 WHERE m.entity_id = ? AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = m.bot_id)`,
-            )
-            .all(roomId) as Array<{ id: string }>;
-        for (const row of legacy) own.add(row.id);
-        for (const botId of own) removeJournalsOfBot(botId);
+        // 「这个房间自己的 bot」= `bots.domain_id = 本房间`。
+        // 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
+        const own = db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(roomId) as Array<{ id: string }>;
+        for (const row of own) removeJournalsOfBot(row.id);
     };
     const removeJournalsOfBot = (botId: string): void => {
         memoryJournals.delete(botId);
@@ -1621,13 +1635,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         );
         CREATE INDEX IF NOT EXISTS workflow_runs_goal ON workflow_runs(goal_id, status);
         CREATE INDEX IF NOT EXISTS workflow_runs_task ON workflow_runs(task_id, started_at DESC);
-        CREATE TABLE IF NOT EXISTS room_members (
-            entity_id TEXT NOT NULL,
-            bot_id TEXT NOT NULL,
-            position INTEGER NOT NULL,
-            persona TEXT,
-            PRIMARY KEY (entity_id, bot_id)
-        );
         CREATE TABLE IF NOT EXISTS deliveries (
             entity_id TEXT NOT NULL,
             message_id TEXT NOT NULL,
@@ -1681,11 +1688,62 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             event   TEXT NOT NULL,
             subject TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
             actor   TEXT REFERENCES entities(id) ON DELETE SET NULL,
-            data    TEXT NOT NULL
+            data    TEXT NOT NULL,
+            -- 房内序号（2026-12-10，重构步 A）：seq 是全局 rowid，「这间房里谁先谁后」只能按房算
+            room_seq INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS events_subject ON events(subject, seq);
         CREATE INDEX IF NOT EXISTS events_event ON events(event, seq);
+        CREATE INDEX IF NOT EXISTS events_subject_room_seq ON events(subject, room_seq);
     `);
+    };
+
+    /**
+     * 一条事件的**房内序号**（2026-12-10，重构步 A）。
+     *
+     * 为什么需要：`events.seq` 是全局 rowid（跨房共享一个序列），而「这间房里谁先谁后」
+     * 只能按房算 —— `saved.logSeqs` / `hasInContext(room, seq)` 要的正是后者。
+     * 以前这个号只存在于 `room_entries.seq`（一张正在降级的投影表），现在事件流自己持有。
+     *
+     * 分配方式 MAX+1：单进程、同步 sqlite、写都在事务里，不会撞号（多进程会，但本项目单实例）。
+     * 存量由迁移 `075` 回填。
+     */
+    const nextEventRoomSeq = (subject: string): number =>
+        (
+            db.prepare('SELECT COALESCE(MAX(room_seq), 0) + 1 AS n FROM events WHERE subject = ?').get(subject) as {
+                n: number;
+            }
+        ).n;
+
+    /**
+     * 写一条事件 —— **唯一入口**（2026-12-10，重构步 A）。
+     *
+     * 为什么要收成一处：房内序号必须与插入同一个事务、由同一个分配器发。
+     * 散着写就是「谁忘了带序号」，而读端会把它当成「同一房里最早的那条」。
+     */
+    const insertEvent = (row: {
+        at: number;
+        event: string;
+        subject: string;
+        actor?: string | null;
+        data?: unknown;
+    }): number => {
+        /*
+         * 唯一写入口 ⇒ 事件类型登记检查只挂在这里（#847 与 #841 的合并点）：
+         * 日志 / 提问 / 投递三条路都走 `insertEvent`，所以它们不用各自再调一遍。
+         */
+        noteEventKind(row.event);
+        const result = db
+            .prepare('INSERT INTO events (at, event, subject, actor, data, room_seq) VALUES (?,?,?,?,?,?)')
+            .run(
+                row.at,
+                row.event,
+                row.subject,
+                row.actor ?? null,
+                JSON.stringify(row.data ?? {}),
+                nextEventRoomSeq(row.subject),
+            );
+        return Number(result.lastInsertRowid);
     };
 
     /**
@@ -1737,23 +1795,19 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         });
     };
 
-    /** room_members → roomId: members[]（members() 与 listRooms() 共用） */
+    /**
+     * roomId → members[]（`members()` 与 `listRooms()` 共用）。
+     *
+     * **从 `bots.domain_id` 派生**（2026-12-10，u235 步 D）：一个领域一个 bot、单 bot 私聊，
+     * 所以「谁在这个房里」= 「哪个 bot 的 domain 是这个房」。不再有 `room_members` 那份拷贝。
+     * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
+     */
     const readMembers = (): Record<string, RoomMember[]> => {
-        const rows = db.prepare('SELECT * FROM room_members ORDER BY entity_id, position ASC').all() as Array<
-            Record<string, unknown>
-        >;
-        // 实例 id → 出生模板：`room_members` 只存 bot_id，重启后没有 profileId 就解析不出名字 / 模型
-
+        const rows = db
+            .prepare('SELECT id, domain_id FROM bots WHERE domain_id IS NOT NULL ORDER BY created_at, rowid')
+            .all() as Array<{ id: string; domain_id: string }>;
         const out: Record<string, RoomMember[]> = {};
-        for (const row of rows) {
-            const id = String(row['entity_id']);
-            const botId = String(row['bot_id']);
-            const member: RoomMember = {
-                botId,
-                ...(row['persona'] === null ? {} : { persona: String(row['persona']) }),
-            };
-            (out[id] ??= []).push(member);
-        }
+        for (const row of rows) (out[row.domain_id] ??= []).push({ botId: row.id });
         return out;
     };
 
@@ -1903,17 +1957,20 @@ function deriveAsks(db: DatabaseSync, entityId: string): AskRecord[] {
 /**
  * 投递状态 → 事件名（2026-12-10，u234）。
  *
- * 五个状态各一条：`pending → queued`、`working`、`delivered`、`failed`、`cancelled`。
- * 用 `<域>.<事>` 的写法与 `ask.*` / `<type>.journal` 一致。
+ * **只有异常终态才落事件**（`failed` / `cancelled`）。用户 2026-12-10 的判据：
+ * 「投递 session 的意思就是持久化参与会话，你只是个中间状态，为啥要参与会话的持久事件？」——
+ * 即「要不要进事件流」看的是**需不需要投递到会话**，不是「它是不是临时态」。
+ *
+ *   · `queued` / `working` / `delivered` 不落 —— 「排上了 / 正在读 / 读到了」是投递自己的账
+ *     （`deliveries` 表照旧记，8 个状态想记就记），会话里不需要看见；
+ *   · 成功的事实在别处有更真的真源：它已经进了 items / 会话 transcript；
+ *   · 只有「没送到」要被人看见，所以只留这两个终态。
+ *
+ * ⚠️ 历史库里 072 回填过的 `delivery.queued` / `.working` / `.delivered` 事件**不动**：
+ * 事件流 append-only，删历史等于抹掉当时发生过的事。
  */
 function deliveryEventOf(state: string): string | undefined {
     switch (state) {
-        case 'pending':
-            return 'delivery.queued';
-        case 'working':
-            return 'delivery.working';
-        case 'delivered':
-            return 'delivery.delivered';
         case 'failed':
             return 'delivery.failed';
         case 'cancelled':
@@ -2414,16 +2471,15 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             .all() as Array<Record<string, unknown>>;
 
         transaction(() => {
-            const insert = db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)');
             for (const row of rows) {
                 const type = row['type'];
                 if (type === null || type === undefined) continue;
-                insert.run(
-                    Number(row['at']),
-                    `${String(type)}.journal`,
-                    String(row['entity_id']),
-                    JSON.stringify({ kind: String(row['kind']), text: String(row['text']) }),
-                );
+                insertEvent({
+                    at: Number(row['at']),
+                    event: `${String(type)}.journal`,
+                    subject: String(row['entity_id']),
+                    data: { kind: String(row['kind']), text: String(row['text']) },
+                });
             }
             renameToBackup('journal_entries', 'journal_entries_v0');
         });
@@ -2725,9 +2781,16 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
              * 2026-12-09：出厂值（颜色 / 人格）在建这一刻就写进本行 —— 没有模板可继承了。
              */
             const traits = defaultBotTraitsOf(domainType);
+            const at = Date.now();
+            /*
+             * 身份行先落（2026-12-10，u235 步 E）：`bots.id` 现在 `REFERENCES entities(id)`，
+             * 顺序反了就是外键报错。「领域就是 bot」的那一行身份就长在这里 —— 以前 83 个 bot
+             * 一个都没有，于是「一个领域一个可对话主体」在库里没有任何东西保证。
+             */
+            db.prepare("INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?, 'bot', ?)").run(botId, at);
             db.prepare(
                 'INSERT OR IGNORE INTO bots (id, domain_type, domain_id, created_at, color, instructions) VALUES (?,?,?,?,?,?)',
-            ).run(botId, domainType, domainId, Date.now(), traits.color, traits.instructions);
+            ).run(botId, domainType, domainId, at, traits.color, traits.instructions);
             db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return botId;
         },
@@ -2739,13 +2802,10 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 .prepare('UPDATE bots SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
                 .run(Date.now(), botId);
             /*
-             * 同步移出房间成员（059 注释里的第二条）。
-             *
-             * 只打 `deleted_at` 而把 `room_members` 留着的话，@ 列表 / 「能叫醒的人」
-             * 仍然包含这个 bot —— 用户要的正是「不再 room 里出现」。放在同一个同步动作里，
-             * 不依赖调用方记得再调一次 `setMembers`（那种「记得」正是幽灵成员的来源）。
+             * 不用再同步成员表（2026-12-10，u235 步 D）：成员是 `bots.domain_id` 派生的，
+             * 且 `readBots()` 默认只读存活行 —— 打了 `deleted_at` 就从 @ 列表里消失了。
+             * 以前这里还得 `DELETE FROM room_members`，正是「两份真源要手动对齐」的现场。
              */
-            db.prepare('DELETE FROM room_members WHERE bot_id = ?').run(botId);
             return result.changes > 0;
         },
         restoreBot(botId: string): boolean {
@@ -2966,16 +3026,14 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         ): JournalEntry {
             const at = input.at ?? Date.now();
             const unit = input.unit === undefined || input.unit === '' ? undefined : input.unit;
-            const result = db
-                .prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)')
-                .run(
-                    at,
-                    journalEventOf(roomId),
-                    roomId,
-                    JSON.stringify({ kind: input.kind, text: input.text, ...(unit === undefined ? {} : { unit }) }),
-                );
+            const seq = insertEvent({
+                at,
+                event: journalEventOf(roomId),
+                subject: roomId,
+                data: { kind: input.kind, text: input.text, ...(unit === undefined ? {} : { unit }) },
+            });
             const entry: JournalEntry = {
-                seq: Number(result.lastInsertRowid),
+                seq,
                 at,
                 kind: input.kind,
                 text: input.text,
@@ -2993,16 +3051,13 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             data?: unknown;
             at?: number;
         }): number {
-            const result = db
-                .prepare('INSERT INTO events (at, event, subject, actor, data) VALUES (?,?,?,?,?)')
-                .run(
-                    input.at ?? Date.now(),
-                    input.event,
-                    input.subject,
-                    input.actor ?? null,
-                    JSON.stringify(input.data ?? {}),
-                );
-            return Number(result.lastInsertRowid);
+            return insertEvent({
+                at: input.at ?? Date.now(),
+                event: input.event,
+                subject: input.subject,
+                actor: input.actor ?? null,
+                data: input.data,
+            });
         },
         eventsOf(subject: string, prefix = '', limit = 50) {
             // prefix 直接当 LIKE 前缀用（内部调用方只传固定串，不拼不可信输入）
@@ -3010,12 +3065,13 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 prefix === ''
                     ? db
                           .prepare(
-                              'SELECT seq, at, event, data FROM events WHERE subject = ? ORDER BY seq DESC LIMIT ?',
+                              'SELECT seq, room_seq, at, event, data FROM events WHERE subject = ? ' +
+                                  'ORDER BY seq DESC LIMIT ?',
                           )
                           .all(subject, limit)
                     : db
                           .prepare(
-                              'SELECT seq, at, event, data FROM events WHERE subject = ? AND event LIKE ? ' +
+                              'SELECT seq, room_seq, at, event, data FROM events WHERE subject = ? AND event LIKE ? ' +
                                   'ORDER BY seq DESC LIMIT ?',
                           )
                           .all(subject, `${prefix}%`, limit)
@@ -3027,7 +3083,13 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 } catch {
                     /* 坏 data 不该让整串事件读不出来 */
                 }
-                return { seq: Number(row['seq']), at: Number(row['at']), event: String(row['event']), data };
+                return {
+                    seq: Number(row['seq']),
+                    roomSeq: Number(row['room_seq']),
+                    at: Number(row['at']),
+                    event: String(row['event']),
+                    data,
+                };
             });
         },
         journalOf(roomId: string, limit = 24): JournalEntry[] {
@@ -3075,45 +3137,13 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             const hasEntity =
                 db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(record.entityId) !== undefined;
             if (!hasEntity) return;
-            db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
-                event.at,
-                event.event,
-                record.entityId,
-                JSON.stringify(event.data),
-            );
+            insertEvent({ at: event.at, event: event.event, subject: record.entityId, data: event.data });
         },
         asksOf(entityId: string): AskRecord[] {
             return deriveAsks(db, entityId);
         },
         asksDerivedOf(entityId: string): AskRecord[] {
             return deriveAsks(db, entityId);
-        },
-        setMembers(roomId: string, members: readonly RoomMember[]): void {
-            db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
-            const insert = db.prepare(
-                'INSERT INTO room_members (entity_id, bot_id, position, persona) VALUES (?,?,?,?)',
-            );
-            /*
-             * 入参**必须允许重复**（2026-12-08 崩溃修复，同 PR #781）。
-             *
-             * `room_members` 的主键是 `(entity_id, bot_id)`，同一个 bot 只能占一个席位；
-             * 但上层算出成员名单的地方都可能给出重复 id —— 尤其是 `use: owner` 的工作流：
-             * 多个阶段都指向 owner bot，`Object.values(run.bots)` 就是同一个 id 出现多次。
-             *
-             * 以前这里直接 forEach 插，重复就抛 `UNIQUE constraint failed` —— 而那正好发生在
-             * `bootstrapRooms()` 里，于是**整个进程启动失败**（真库 fl-01a25500 实测：起不来）。
-             * 一个「列表里有重复」的数据问题不该能把服务打死，所以在**唯一写入口**兜住：
-             * 按 botId 去重、保留首次出现（= 上层给的顺序，成员位置就是 @ 列表顺序）。
-             *
-             * 去重放在这层而不是只靠调用方修：调用点有 8 处（启动装配 / 自愈 / 删角色 / 推送 spec…），
-             * 每处都要记得去重的话，漏一处就是又一次崩溃。
-             */
-            const seen = new Set<string>();
-            for (const member of members) {
-                if (seen.has(member.botId)) continue;
-                seen.add(member.botId);
-                insert.run(roomId, member.botId, seen.size - 1, member.persona ?? null);
-            }
         },
         deleteRoom(roomId: string): void {
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
@@ -3123,7 +3153,18 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             db.prepare('DELETE FROM room_entries WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM turn_open WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
-            db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
+            /*
+             * 这个领域自己的 bot（u235 步 D 删 room_members + 步 E 加身份行**合并后**的唯一一处）。
+             *
+             * 两件事的顺序都不能错：
+             *   ① **先收拾会话** —— `removeJournalsOfRoom` 是按 `bots.domain_id` 找人的，
+             *      反过来的话它查不到人，会话文件就留在磁盘上；
+             *   ② **删身份行而不是删 bot 行** —— `bots.id` 现在是 `REFERENCES entities(id) ON DELETE CASCADE`，
+             *      删掉身份行 bot 行跟着走。先删 bot 行的话，`IN (SELECT id FROM bots …)` 就查空了，
+             *      身份行会变成孤儿（组合验证里踩到过：`/tmp` 脚本一条 `✗ 删任务：bot 行与身份行一起走`）。
+             */
+            removeJournalsOfRoom(roomId);
+            db.prepare('DELETE FROM entities WHERE id IN (SELECT id FROM bots WHERE domain_id = ?)').run(roomId);
             // `ask.*` 事件跟着 `entities` 行级联删（`events.subject` 有 ON DELETE CASCADE），
             // 2026-12-09 起不再有一张单独的 `asks` 表要清。
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);
@@ -3139,8 +3180,6 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(roomId)}`);
             // 身份一行 + 域行（tasks / projects 靠 ON DELETE CASCADE 跟着走）
             db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
-            // 会话正文在文件里（`.jsonl`），不在库表；库删干净后再清文件（失败只是残留，不会丢库）
-            removeJournalsOfRoom(roomId);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）
             if (dataRoot !== undefined && task !== undefined) mirror(() => trashTaskDir(dataRoot, task));
             // 外置的工具输出正文**真删**（不是挪 _trash）：它是可重建的中间产物，
@@ -3399,19 +3438,19 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 const hasEntity =
                     db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(delivery.roomId) !== undefined;
                 if (event !== undefined && hasEntity) {
-                    db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
-                        updatedAt,
+                    insertEvent({
+                        at: updatedAt,
                         event,
-                        delivery.roomId,
-                        JSON.stringify({
+                        subject: delivery.roomId,
+                        data: {
                             messageId: delivery.messageId,
                             botId: delivery.botId,
                             ...(delivery.mode === undefined ? {} : { mode: delivery.mode }),
                             ...(delivery.turn === undefined ? {} : { turn: delivery.turn }),
                             ...(delivery.turnId === undefined ? {} : { turnId: delivery.turnId }),
                             ...(delivery.text === undefined ? {} : { text: delivery.text }),
-                        }),
-                    );
+                        },
+                    });
                 }
             }
             return { ...delivery, updatedAt };

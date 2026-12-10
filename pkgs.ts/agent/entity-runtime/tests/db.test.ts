@@ -56,24 +56,24 @@ describe('rooms 持久化', () => {
         expect(store.taskOf('task-abc')?.pinnedAt).toBeNull();
     });
 
-    it('saveRoom → listRooms 回到同样的元数据（含成员）', () => {
+    it('saveRoom → listRooms 回到同样的元数据（成员从 bots.domain_id 派生）', () => {
         const store = openTestStore(':memory:');
-        store.setMembers(room.id, room.members);
-        store.saveRoom(room);
+        // 成员不再是写进去的一份拷贝（2026-12-10 删了 room_members）：先建出这个房自己的 bot
+        const instanceId = store.ensureBot('task', room.id);
+        store.saveRoom({ ...room, members: [{ botId: instanceId }] });
         // 测试库里还挂着 helper 建的项目（proj:test），这里只看任务
         const [saved] = store.listRooms().filter((item) => item.type === 'task');
         // 任务号是 store 分配的，Room 上以只读字段出现
-        expect(saved).toMatchObject(room);
+        expect(saved).toMatchObject({ ...room, members: [{ botId: instanceId }] });
         expect(saved?.data['number']).toBe(1);
     });
 
-    it('成员是实例 id 时，listRooms 原样返回它（2026-12-09 起成员只有 botId，没有 profileId 可回填）', () => {
+    it('成员是实例 id 时，listRooms 原样返回它（成员 = domain 指向这个房的 bot）', () => {
         const store = openTestStore(':memory:');
         const instanceId = store.ensureBot('project', 'proj:demo');
         expect(instanceId).toBe('bot-proj:demo');
 
         store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
-        store.setMembers('proj:demo', [{ botId: instanceId }]);
 
         const saved = store.listRooms().find((item) => item.id === 'proj:demo');
         expect(saved?.members).toEqual([{ botId: instanceId }]);
@@ -100,9 +100,8 @@ describe('rooms 持久化', () => {
 });
 
 describe('删除容器', () => {
-    it('deleteRoom 连带清掉消息 / 日志 / 成员 / 会话 / 投递（不留孤儿行）', () => {
+    it('deleteRoom 连带清掉消息 / 日志 / 会话 / 投递（不留孤儿行）', () => {
         const store = openTestStore(':memory:');
-        store.setMembers(room.id, room.members);
         store.saveRoom(room);
         store.appendItem(room.id, {
             id: 'msg-1',
@@ -379,10 +378,14 @@ describe('实体 + 域表', () => {
         expect(store.projectOf('p')?.workspace).toBe('~/b');
     });
 
-    it('bot 不是实体：写 bots 行不产生 entities 行', () => {
+    it('bot 是实体了（u235 步 E）：每个 bot 都有一行 `type = bot` 的身份', () => {
         const store = openTestStore(':memory:');
+        // 走真路径：`ensureBot` 建 bot 的同时建身份行（`bots.id` 是外键到 entities 的）
+        const id = store.ensureBot('task', 'task-b1');
+        expect(store.entityOf(id)).toMatchObject({ id, type: 'bot' });
+        // 测试里直接塞行的 helper 也会补身份行（否则外键就报错了）
         seedBot(store, { id: 'b1' });
-        expect(store.entityOf('b1')).toBeUndefined();
+        expect(store.entityOf('b1')?.type).toBe('bot');
     });
 
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {
@@ -479,11 +482,11 @@ describe('提问（asks）持久化', () => {
         expect(store.asksOf(room.id)[0]).toMatchObject({ state: 'answered', answer, settledAt: 200 });
     });
 
-    it('投递双写：每次状态推进留一条事件，重复推进不重复记', () => {
+    it('投递只把**异常终态**落成事件（成功的那几步是投递自己的账）', () => {
         /*
-         * u234 第 1 步。deliveries 不能像文档设想的那样「消息进 events 就算送达」——
-         * 实测 3255 行里只有 1037 行的 bot_id 出现在 `target.members` 里，
-         * 且 `mode` / `turn` / `turnId` 三样 target 里根本没有。
+         * 2026-12-10 用户裁：「投递 session 的意思就是持久化参与会话，你只是个中间状态，
+         * 为啥要参与会话的持久事件」—— 判据是「需不需要投递到会话」，不是「是不是临时态」。
+         * 所以 queued / working / delivered 不落事件，表里照记。
          */
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
@@ -492,37 +495,36 @@ describe('提问（asks）持久化', () => {
         store.setDelivery({ ...base, state: 'pending', text: '你好', mode: 'human', turn: 1, turnId: 'turn-1' });
         store.setDelivery({ ...base, state: 'working' });
         store.setDelivery({ ...base, state: 'delivered' });
-        // 幂等：同一个状态再写一次不该多记一条
-        store.setDelivery({ ...base, state: 'delivered' });
 
         const rows = store.db
             .prepare("SELECT event, data FROM events WHERE event LIKE 'delivery.%' ORDER BY seq ASC")
             .all() as Array<{ event: string; data: string }>;
-        expect(rows.map((row) => row.event)).toEqual([
-            'delivery.queued',
-            'delivery.working',
-            'delivery.delivered',
-        ]);
-        // `turn` / `turnId` / `mode` 是 deliveries 独有的事实，必须带进事件里
-        expect(JSON.parse(rows[0]!.data)).toMatchObject({
-            messageId: 'msg-1',
-            botId: 'bot:a',
-            mode: 'human',
-            turn: 1,
-            turnId: 'turn-1',
-        });
+        expect(rows).toEqual([]);
+        // 但表里那几步照旧记着（它自己的账）：
+        expect(store.listDeliveries(room.id).map((row) => row.state)).toEqual(['delivered']);
     });
 
-    it('投递失败也留事件，且带着结局', () => {
+    it('坏掉的那两条落成事件，且带着「哪一步、给谁、什么结局」', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'bot:a', state: 'pending' });
         store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'bot:a', state: 'failed' });
-        const row = store.db
-            .prepare("SELECT data FROM events WHERE event = 'delivery.failed'")
-            .get() as { data: string } | undefined;
+
+        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.failed'").get() as
+            | { data: string }
+            | undefined;
         expect(row).toBeDefined();
         expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-2', botId: 'bot:a' });
+    });
+
+    it('撤回（cancelled）也落事件 —— 它同样是「没送到」的一种', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'bot:a', state: 'cancelled' });
+        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.cancelled'").get() as
+            | { data: string }
+            | undefined;
+        expect(row).toBeDefined();
+        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-3', botId: 'bot:a' });
     });
 
     it('双写：每次状态转换都留一条事件（表仍是唯一真源）', () => {

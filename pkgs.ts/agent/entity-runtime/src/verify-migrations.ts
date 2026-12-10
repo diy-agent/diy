@@ -35,6 +35,14 @@ interface Check {
     /** 计数 SQL（返回 0 = 通过） */
     sql: string;
     detail: string;
+    /**
+     * 这条检查依赖的表；表已退役（被后来的迁移删了）就跳过。
+     *
+     * 为什么要这个字段：`room_members` 在 076 里删了，而它的两条自检仍留在清单里 ——
+     * 不跳过就只能删检查（那样老库跑到一半就没人看着），或者把表名硬编码进 SQL 的容错
+     * （`count()` 会把「表不存在」报成 error×0）—— 都不对。
+     */
+    table?: string;
 }
 
 const CHECKS: Check[] = [
@@ -81,6 +89,7 @@ const CHECKS: Check[] = [
     {
         id: 'orphan-room-members',
         level: 'error',
+        table: 'room_members',
         sql: 'SELECT COUNT(*) AS n FROM room_members m LEFT JOIN entities e ON e.id = m.entity_id WHERE e.id IS NULL',
         detail: 'room_members 挂在不存在的实体上',
     },
@@ -92,6 +101,7 @@ const CHECKS: Check[] = [
          */
         id: 'orphan-room-members-bot',
         level: 'error',
+        table: 'room_members',
         sql: `SELECT COUNT(*) AS n FROM room_members m
               LEFT JOIN bots b ON b.id = m.bot_id
               WHERE b.id IS NULL`,
@@ -122,6 +132,27 @@ const CHECKS: Check[] = [
         level: 'error',
         sql: "SELECT COUNT(*) AS n FROM projects p JOIN entities e ON e.id = p.id WHERE e.type <> 'project'",
         detail: 'projects 的身份行类型不是 project',
+    },
+    {
+        /*
+         * 「领域就是 bot」那一行身份（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的，
+         * 新库靠约束就挡住了；这条护的是**绕过写入路径**弄出来的天然缺失（从备份恢复 / 手写 SQL），
+         * 以及历史库升级前的状态 —— 一个没有身份的 bot，`events.subject` 挂不上它，
+         * 会话也没法回答「我属于哪件事」。
+         */
+        id: 'bot-without-identity',
+        level: 'error',
+        sql: 'SELECT COUNT(*) AS n FROM bots b LEFT JOIN entities e ON e.id = b.id WHERE e.id IS NULL',
+        detail: 'bot 没有 entities 身份行（领域就是 bot：每个 bot 必须有一行身份）',
+    },
+    {
+        /* 归属已不存在的 bot：不拦启动（迁移把它们打了 deleted_at），但要让它们可见 */
+        id: 'bot-without-domain',
+        level: 'warn',
+        sql:
+            'SELECT COUNT(*) AS n FROM bots b WHERE b.domain_id IS NOT NULL AND b.deleted_at IS NULL ' +
+            "AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = b.domain_id)",
+        detail: 'bot 的归属（domain_id）指向不存在的实体',
     },
     {
         id: 'conclusion-without-item',
@@ -186,7 +217,12 @@ function count(db: MigrationRuntime['db'], sql: string): number | { failed: stri
  */
 export function verifyDatabase(runtime: MigrationRuntime): VerifyFinding[] {
     const findings: VerifyFinding[] = [];
+    /** 表在不在 —— 直接问 sqlite_master，不依赖 `runtime.hasTable`（自检只要求有 db） */
+    const tableExists = (name: string): boolean =>
+        runtime.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
     for (const check of CHECKS) {
+        // 表已退役（后来的迁移删了它）⇒ 这条检查不再有意义，跳过而不是报错
+        if (check.table !== undefined && !tableExists(check.table)) continue;
         const n = check.id === 'version-table' ? missingMigrations(runtime.db).length : count(runtime.db, check.sql);
         if (typeof n !== 'number') {
             // 自检自己没跑成：按 error 报，别让它悄悄通过（理由见 `count` 的注释）

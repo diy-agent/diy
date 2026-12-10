@@ -53,22 +53,30 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('成员是实例 id（bots 表）不算孤儿：028 之后 room_members 存的就是它', () => {
+    it('room_members 退役（076）后，那两条成员自检自动跳过，不报「检查失败」', () => {
+        /*
+         * 2026-12-10（u235 步 D）：成员不再存表，两张成员自检仍然留在清单里（老库跑到一半
+         * 还得有人看着）。做法是给 Check 一个 `table` 声明：表不在就 skip ——
+         * 不 skip 的话 `count()` 会把「no such table」记成 error×0，建一个新库都会红。
+         */
         const first = openTestStore(file);
-        const instanceId = first.ensureBot('task', 'task-demo');
+        first.ensureBot('task', 'task-demo');
         first.saveRoom({
             id: 'task-demo',
             type: 'task',
             data: { title: 'demo', status: 'open', projectId: TEST_PROJECT_ID },
             members: [],
         });
-        first.setMembers('task-demo', [{ botId: instanceId }]);
+        expect(
+            first.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='room_members'").get(),
+        ).toBeUndefined();
         first.db.close();
 
         const second = openTestStore(file);
         try {
             const findings = verifyDatabase(runtimeOf(second));
             expect(findings.map((item) => item.check)).not.toContain('orphan-room-members-bot');
+            expect(findings.map((item) => item.check)).not.toContain('orphan-room-members');
         } finally {
             second.db.close();
         }

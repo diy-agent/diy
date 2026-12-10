@@ -1398,11 +1398,17 @@ export class RoomActor {
         }));
     }
 
-    // ── 成员变更（持久化在这里，不在 server）────────────────────
+    // ── 成员变更（**只在内存里**；2026-12-10 起成员不再落库）────────────────────
 
+    /**
+     * 换成员：只动内存里的名单。
+     *
+     * `room_members` 已退役（u235 步 D）—— 成员是 `bots.domain_id` / `flow_runs` 派生的，
+     * 宿主每次现算（`membersOf`）。这里写成方法只是为了「成员变了要收拾 session」这一串副作用
+     * 有个入口，不再承担持久化：库里的那份拷贝只会和派生结果渐行渐远。
+     */
     setMembers(members: readonly RoomMember[]): void {
         this.deps.spec.members = [...members];
-        this.deps.store.setMembers(this.id, this.deps.spec.members);
         this.deps.store.saveRoom(this.deps.spec);
         // 退出的成员把 session 一并丢掉（再进来会按日志重建）
         const keep = new Set(members.map((member) => member.botId));
@@ -1521,25 +1527,16 @@ export class RoomActor {
                           roomId: this.id,
                       }),
                       onJournal: (input) => {
-                          const entry = this.deps.store.appendJournal(this.id, input);
                           /*
-                           * 记进公共日志的同时，也把它作为**事件**投到房间（2026-12-06 events-only）。
+                           * 只落库，**不投递到会话窗口**（2026-12-10 用户裁，##236）。
                            *
-                           * 为什么两处都要：journal 是结构化事实（agent 通过工具读它），
-                           * 房间消息是人的可见性 —— 用户的原话是「要能明确知道 room 的变化」。
-                           * 走 `sayEvent`（quiet）而不是普通 say：这条通常写在这个 bot 自己那一轮里，
-                           * 普通投递会把它自己叫醒再来一轮，直接搅乱当前这一轮。
+                           * 以前这里还会 `sayEvent` 发一条「记录 progress：…」的 notify 卡片：
+                           * 那条卡片既进时间线又进下一轮上下文，而人看的是「日志」栏、模型读的是
+                           * 账本与上下文 —— 于是同一笔记录在一个会话里出现三份，界面也乱。
+                           * 判据：**要不要投递到会话**才决定进不进窗口；`<type>.journal` 事件仍然是
+                           * 日志栏（`journalOf`）与账本工具的真源，一分没少。
                            */
-                          void this.sayEvent({
-                              text: `记录 ${input.kind}：${input.text}`,
-                              // 事件类型给模型看（notify.kind）：journal 是「记了一笔」，不是有人说话
-                              kind: 'journal',
-                              author: { id: 'system:journal', name: '日志', color: '#a1a1aa', role: 'system' },
-                          }).catch((error: unknown) => {
-                              // 事件消息是旁路：发不出去不能影响 journal 本身已经落库这件事
-                              console.warn('[room] journal 事件消息发送失败：', (error as Error).message);
-                              void entry;
-                          });
+                          this.deps.store.appendJournal(this.id, input);
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
@@ -1554,31 +1551,14 @@ export class RoomActor {
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
                                     /*
-                                     * 账本变了 → 作为事件消息投到房间（2026-12-06 events-only）。
+                                     * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
+                                     * 以前每次 `unit_add` / `unit_update` 都发一条「账本新增：…」的
+                                     * notify 卡片，时间线被这些卡片刷满、下一轮上下文里也都是它们。
                                      *
-                                     * 工具层已经把批量写合并成一条（`notifyChange`），这里只管发。
-                                     * 走 `sayEvent`（quiet）：这类变化发生在**这个 bot 自己那一轮里**，
-                                     * 普通投递会把它自己叫醒再来一轮 —— 那是把「记账」变成「自我唤醒」。
-                                     * 进上下文但不打断：`ingest` 只进 pending 队列，轮末才并进 transcript。
+                                     * 账本自己的事实没变：`task.unit.*` 事件照记（`tools/units.ts` 的
+                                     * `emit`），账本页读它；工具的返回结果仍然告诉模型改了什么；
+                                     * 模型下一轮的 system 里也有全量树。所以「投递」这一层是纯多余。
                                      */
-                                    onChange: (event) => {
-                                        const verb =
-                                            event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
-                                        void this.sayEvent({
-                                            text: `账本${verb}：${event.summary}`,
-                                            // 给模型的事件类型（notify.kind）：它据此区分
-                                            // 「账本变了」与「有人在跟我说话」
-                                            kind: 'units',
-                                            author: {
-                                                id: 'system:units',
-                                                name: '账本',
-                                                color: '#a1a1aa',
-                                                role: 'system',
-                                            },
-                                        }).catch((error: unknown) => {
-                                            console.warn('[room] 账本事件消息发送失败：', (error as Error).message);
-                                        });
-                                    },
                                 },
                                 // 讨论 → 拆分 → 启动：bot 的出口（只有任务房有；工作流房不能嵌套）
                                 ...(this.deps.startWorkflow === undefined

@@ -52,9 +52,15 @@ function runOf(events: AgentEvent[]) {
 }
 
 const say = async (h: ReturnType<typeof makeRoom>) => {
-    const running = h.room.say({ text: '干点活', author: HUMAN });
-    await waitFor(() => !h.room.busy(), 2000);
-    await running;
+    /*
+     * 直接等 `say()` 自己收尾（它在轮次结束时 resolve）。
+     *
+     * 以前这里是「发出去 → `waitFor(!busy, 2000)` → 再 await」：那 2 秒既没必要
+     * （刚 fire 的那一下 busy 可能还没置起来，waitFor 立刻返回、等于空转），
+     * 又会在机器忙的时候真的撞上限 —— 2026-12-10 全量跑 `./sha.sh test all` 时
+     * 就是这条偶发红（单跑必过）。等 `say` 自己就够了。
+     */
+    await h.room.say({ text: '干点活', author: HUMAN });
 };
 
 describe('轮次的每条出口（领域场景）', () => {
@@ -176,7 +182,7 @@ describe('轮次的每条出口（领域场景）', () => {
     it('同一句话里的 @ 只叫醒被点的人：另一只 bot 的相位不变', async () => {
         const h = makeRoom({ reply: (bot) => `${bot.name} 在` });
         await h.room.say({ text: '@cops 看一下', author: HUMAN });
-        await waitFor(() => !h.room.busy(), 2000);
+        await waitFor(() => !h.room.busy());
         expect(h.runs).toEqual(['cops']);
         // 只有被叫的那只产生了投递；diy 那边一条都不该有
         const diyRows = h.room.deliveries().filter((delivery) => delivery.botId === BOT_A.id);

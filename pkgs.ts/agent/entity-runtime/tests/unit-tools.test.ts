@@ -326,31 +326,13 @@ describe('unit 工具', () => {
     });
 });
 
-describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
-    // 用户口径：「事件类上下文变化要以消息形式投到 room，而不是静默 diff」。
-    // 这一组钉住三件事：批量写只发一条、单条写发一条、id 与摘要都对得上。
+describe('账本变化只记档案（##236：不再投递进会话窗口）', () => {
+    // 2026-12-10 用户裁：「投递到会话窗口里的账本 / 日志这些挺乱的，要停止投递」。
+    // 所以这组不再验「发了几条房间消息」（那一层已经删了），只验档案本身：
+    // 每一次写都落一条 `task.unit.*`，一条不丢 —— 账本页与工具的历史读的就是它。
 
-    /** 收集 onChange 事件 */
-    function withEvents(taskId = 't1') {
-        const events: { verb: string; ids: readonly string[]; summary: string }[] = [];
-        const base = setup(taskId, {});
-        // 直接用同一个 store 重造一份带 onChange 的工具集
-        const tools = buildRoomTools({
-            cwd: dir,
-            shell: false,
-            units: {
-                store: base.store,
-                taskId,
-                onChange: (event) => {
-                    events.push(event);
-                },
-            },
-        });
-        return { store: base.store, tools, events };
-    }
-
-    it('unit_add 批量建 3 条 → **只发一条**事件（不逐条刷屏）', async () => {
-        const { tools, events } = withEvents();
+    it('unit_add 建 3 条 → 3 条 `task.unit.added` 档案（一条需求一个档案）', async () => {
+        const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
                 { key: 'a', title: '一' },
@@ -359,10 +341,8 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
             ],
         });
 
-        expect(events).toHaveLength(1);
-        expect(events[0]!.verb).toBe('add');
-        expect(events[0]!.ids).toHaveLength(3);
-        expect(events[0]!.summary).toContain('3 条');
+        const added = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.added');
+        expect(added).toHaveLength(3);
     });
 
     it('建完条目还没聚焦 ⇒ 返回里带 next 指路；聚焦过就不再唠叨', async () => {
@@ -379,48 +359,38 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
         expect(second.next).toBeUndefined();
     });
 
-    it('unit_add 只建 1 条 → 摘要带「#号 标题」（人读得懂是哪条）', async () => {
-        const { tools, events } = withEvents();
+    it('unit_add 只建 1 条的档案里带 id 与 #号（人查得回是哪条）', async () => {
+        const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({ items: [{ key: 'only', title: '唯一一条' }] });
 
-        expect(events).toHaveLength(1);
-        expect(events[0]!.summary).toContain('#');
-        expect(events[0]!.summary).toContain('唯一一条');
+        const added = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.added');
+        expect(added).toHaveLength(1);
+        expect(added[0]!.data).toMatchObject({ id: expect.any(String), number: expect.any(Number), requirement: '唯一一条' });
     });
 
-    it('unit_update 改状态 → 发 update 事件', async () => {
-        const { store, tools, events } = withEvents();
+    it('unit_update 改 todo → 落一条 `task.unit.updated`', async () => {
+        const { store, tools } = setup();
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [{ key: 'x', title: '要做的事', todos: [{ text: '验收一' }] }],
         })) as { added: { id: string }[] };
-        events.length = 0; // 清掉 add 那条，只看 update
         await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, todos: [{ text: '验收一', done: true }] });
 
-        // 期望只剩一条 update（人关那一下走 store 不产生工具事件；上面那条 todo 改动就是它）
-        const verbs = events.map((event) => event.verb);
-        expect(verbs).toEqual(['update']);
-        for (const event of events) expect(event.ids).toEqual([added.added[0]!.id]);
+        const updated = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.updated');
+        expect(updated).toHaveLength(1);
+        expect(updated[0]!.data).toMatchObject({ id: added.added[0]!.id });
     });
 
-    it('unit_drop 删一条 → 发 drop 事件', async () => {
-        const { tools, events } = withEvents();
+    it('unit_drop 删一条 → 落一条 `task.unit.dropped`（带 reason）', async () => {
+        const { store, tools } = setup();
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [{ key: 'y', title: '要删的' }],
         })) as { added: { id: string }[] };
-        events.length = 0;
 
         await toolOf(tools, 'unit_drop').execute({ id: added.added[0]!.id, reason: '不需要了' });
 
-        expect(events).toHaveLength(1);
-        expect(events[0]!.verb).toBe('drop');
-    });
-
-    it('不传 onChange → 一个事件都不发（非房间场景：测试 / 脚本）', async () => {
-        const { tools } = setup();
-        // 不抛就算过：这里只是确认没有 onChange 时不会因为 undefined 崩
-        await expect(
-            toolOf(tools, 'unit_add').execute({ items: [{ key: 'z', title: '一条' }] }),
-        ).resolves.toBeDefined();
+        const dropped = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.dropped');
+        expect(dropped).toHaveLength(1);
+        expect(dropped[0]!.data).toMatchObject({ id: added.added[0]!.id, reason: '不需要了' });
     });
 });
 
