@@ -1301,3 +1301,36 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         expect(h.sent.length).toBe(base);
     });
 });
+
+describe('阶段提示词里写清「你在哪」（u222）', () => {
+    it('第一段：写明第几段 / 共几段 / 这是第一段；没被打回就不提重做', async () => {
+        const h = makeFlow();
+        await h.flow.start(START);
+        const prompt = h.sent[0]!.text;
+        expect(prompt).toContain('你在第 1 段（共 4 段）');
+        expect(prompt).toContain('这是第一段');
+        expect(prompt).not.toContain('被打回重做过');
+    });
+
+    it('走到第二段：写明前面几段已经通过', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        await h.flow.report({ roomId: run.roomId!, botId: run.bots['dev']!, verdict: 'pass', reason: '做完了' });
+        // 第二个阶段（评审，人阶段）不发指令；推进到「验证」这个 bot 阶段才有下一句提示词
+        const next = h.sent.at(-1)!;
+        expect(next.text).toContain('你在第 2 段（共 4 段）');
+        expect(next.text).toContain('前面几段已经通过');
+    });
+
+    it('被打回之后：写明这一轮是第几遍', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        // 打回：从「实现」之前没有别的 bot 阶段 ⇒ 原地重做（round + 1）
+        await h.flow.report({ roomId: run.roomId!, botId: run.bots['dev']!, verdict: 'reject', reason: '没做完' });
+        const after = h.sent.at(-1)!;
+        expect(after.text).toContain('被打回重做过 1 次');
+        expect(after.text).toContain('这一轮是第 2 遍');
+    });
+});
