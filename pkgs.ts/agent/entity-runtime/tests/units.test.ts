@@ -114,3 +114,14 @@ describe('unitTreeLines：模型读到的那份清单', () => {
         expect(unitTreeLines(board)).toEqual(['- [>] A (a)  做完 1/2']);
     });
 });
+
+describe('历史顺序：按最后关闭时间倒序（2026-12-10 用户：「一完成/取消就找不到了」）', () => {
+    it('后关的排最前，与书写顺序无关', () => {
+        const board = unitBoard([
+            { id: 'a', requirement: 'A', status: 'closed', seq: 1, updatedAt: 100 },
+            { id: 'b', requirement: 'B', status: 'closed', seq: 2, updatedAt: 300 },
+            { id: 'c', requirement: 'C', status: 'closed', seq: 3, updatedAt: 200 },
+        ]);
+        expect(board.closed).toEqual(['b', 'c', 'a']);
+    });
+});

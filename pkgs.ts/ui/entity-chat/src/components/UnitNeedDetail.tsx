@@ -55,10 +55,10 @@ function Line({ line }: { line: JournalLineView }): React.JSX.Element {
  */
 function TodoRow({ todo }: { todo: UnitTodoView }): React.JSX.Element {
     return (
-        <li className="flex items-start gap-1.5 text-xs">
+        <li className="flex items-start gap-1 text-xs">
             <span
                 aria-hidden
-                className={`mt-px shrink-0 font-mono ${todo.done ? 'text-emerald-600' : 'text-muted-foreground/50'}`}
+                className={`mt-px w-3 shrink-0 text-center font-mono ${todo.done ? 'text-emerald-600' : 'text-muted-foreground/50'}`}
             >
                 {todo.done ? '☑' : '☐'}
             </span>
@@ -95,7 +95,7 @@ function Block({
                 <span className="font-medium text-foreground/80">{title}</span>
                 {right !== undefined && <span className="ml-auto tabular-nums">{right}</span>}
             </div>
-            <div className="pl-0.5">{children}</div>
+            <div>{children}</div>
         </div>
     );
 }
@@ -167,9 +167,15 @@ export function UnitNeedDetail({
     unitId,
     initialSource = false,
     head = false,
+    onAnnotate,
 }: {
     roomId: string;
     unitId: string;
+    /**
+     * 人在「我的意见」那块就地退回（2026-12-10 用户：「输入框太挤，应该直接在意见栏显示的
+     * 对应位置编辑」）。不给就不画输入框（独立 tab 那种只读场景）。
+     */
+    onAnnotate?: (text: string) => Promise<boolean>;
     /** 打开时直接看源码（tab 形态默认看内容；这一条留给「我想核对库里的值」的场景） */
     initialSource?: boolean;
     /**
@@ -189,6 +195,10 @@ export function UnitNeedDetail({
     const [draft, setDraft] = React.useState('');
     const [saving, setSaving] = React.useState(false);
     const [editError, setEditError] = React.useState<string | null>(null);
+    /* 写意见：就地一行输入（空的不让交） */
+    const [noteDraft, setNoteDraft] = React.useState('');
+    const [noteSaving, setNoteSaving] = React.useState(false);
+    const [noteError, setNoteError] = React.useState<string | null>(null);
     const { detail, error } = useUnitDetail(roomId, unitId);
     const { raw, error: rawError } = useUnitRaw(roomId, unitId, source);
     // 只拿自己的那几条；任务级（unitId = ''）在这里只报个数，不重复铺（2026-11-29 用户报「每个 goal 里都有一样的产物」）
@@ -318,54 +328,98 @@ export function UnitNeedDetail({
                         )}
 
                         {/* 右侧不再重复「x/y 已验收」：卡面右上那颗胶囊就是它（2026-12-09 人评「同一个 0/1 出现两次」） */}
-                        {/* 人的批注（2026-12-10）：三态一眼分得开 —— 待改 / 待复查 / 已收 */}
-                        {need.reviewNotes.length > 0 && (
-                            <Block
-                                title="我的意见"
-                                right={`${String(need.reviewNotes.length - need.reviewNotes.filter((note) => note.resolved).length)} 条未收`}
-                            >
-                                <ul className="flex flex-col gap-1">
-                                    {need.reviewNotes.map((note) => (
-                                        <li key={note.id} className="flex items-start gap-1.5 text-xs">
-                                            <span
-                                                className={`mt-px shrink-0 font-mono ${
-                                                    note.resolved
-                                                        ? 'text-muted-foreground/50'
-                                                        : note.botDone
-                                                          ? 'text-sky-600'
-                                                          : 'text-amber-600'
-                                                }`}
-                                            >
-                                                {note.resolved ? '✓' : note.botDone ? '↻' : '!'}
-                                            </span>
-                                            <span className="min-w-0 flex-1 leading-relaxed">
+                        {/* 人的批注（2026-12-10）：三态一眼分得开 —— 待改 / 待复查 / 已收。
+                            输入框就在这块**底部**（用户：「输入框太挤，应该直接在意见栏显示的对应位置编辑」）。 */}
+                        <Block
+                            title="我的意见"
+                            right={
+                                need.reviewNotes.length === 0
+                                    ? undefined
+                                    : `${String(need.reviewNotes.filter((note) => !note.resolved).length)} 条未收`
+                            }
+                        >
+                            <div className="flex flex-col gap-1">
+                                {need.reviewNotes.length === 0 ? (
+                                    <div className="text-xs text-muted-foreground">还没提过意见（不满意就在下面写一句）</div>
+                                ) : (
+                                    <ul className="flex flex-col gap-1">
+                                        {need.reviewNotes.map((note) => (
+                                            <li key={note.id} className="flex items-start gap-1 text-xs">
                                                 <span
-                                                    className={
-                                                        note.resolved ? 'text-muted-foreground line-through' : 'text-foreground'
-                                                    }
+                                                    className={`w-3 shrink-0 text-center font-mono ${
+                                                        note.resolved
+                                                            ? 'text-muted-foreground/50'
+                                                            : note.botDone
+                                                              ? 'text-sky-600'
+                                                              : 'text-amber-600'
+                                                    }`}
                                                 >
-                                                    {note.text}
+                                                    {note.resolved ? '✓' : note.botDone ? '↻' : '!'}
                                                 </span>
-                                                {note.reply.trim() === '' ? null : (
-                                                    <span className="ml-1 text-muted-foreground">· bot：{note.reply}</span>
-                                                )}
-                                            </span>
-                                            <span
-                                                className={`shrink-0 rounded-sm px-1 ${
-                                                    note.resolved
-                                                        ? 'bg-muted text-muted-foreground'
-                                                        : note.botDone
-                                                          ? 'bg-sky-500/10 text-sky-600'
-                                                          : 'bg-amber-500/10 text-amber-600'
-                                                }`}
-                                            >
-                                                {note.resolved ? '已收' : note.botDone ? '待复查' : '待改'}
-                                            </span>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </Block>
-                        )}
+                                                <span className="min-w-0 flex-1 text-left leading-relaxed">
+                                                    <span
+                                                        className={
+                                                            note.resolved
+                                                                ? 'text-muted-foreground line-through'
+                                                                : 'text-foreground'
+                                                        }
+                                                    >
+                                                        {note.text}
+                                                    </span>
+                                                    {note.reply.trim() === '' ? null : (
+                                                        <span className="ml-1 text-muted-foreground">· bot：{note.reply}</span>
+                                                    )}
+                                                </span>
+                                                <span
+                                                    className={`shrink-0 rounded-sm px-1 ${
+                                                        note.resolved
+                                                            ? 'bg-muted text-muted-foreground'
+                                                            : note.botDone
+                                                              ? 'bg-sky-500/10 text-sky-600'
+                                                              : 'bg-amber-500/10 text-amber-600'
+                                                    }`}
+                                                >
+                                                    {note.resolved ? '已收' : note.botDone ? '待复查' : '待改'}
+                                                </span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {onAnnotate === undefined ? null : (
+                                    <div className="mt-0.5 flex items-start gap-1">
+                                        <textarea
+                                            value={noteDraft}
+                                            onChange={(event) => setNoteDraft(event.target.value)}
+                                            rows={2}
+                                            placeholder="哪里不行？一句话（bot 下一轮看得到）"
+                                            className="min-h-8 w-full resize-y rounded border border-border bg-background px-2 py-1 text-xs leading-relaxed outline-none focus:border-amber-500/50"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={noteSaving || noteDraft.trim() === ''}
+                                            onClick={() => {
+                                                setNoteSaving(true);
+                                                setNoteError(null);
+                                                void onAnnotate(noteDraft)
+                                                    .then((ok) => {
+                                                        if (ok) setNoteDraft('');
+                                                    })
+                                                    .catch((cause: unknown) => {
+                                                        setNoteError(cause instanceof Error ? cause.message : String(cause));
+                                                    })
+                                                    .finally(() => {
+                                                        setNoteSaving(false);
+                                                    });
+                                            }}
+                                            className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 hover:bg-amber-500/20 disabled:opacity-50"
+                                        >
+                                            {noteSaving ? '…' : '退回'}
+                                        </button>
+                                    </div>
+                                )}
+                                {noteError !== null && <div className="text-[11px] text-red-500">{noteError}</div>}
+                            </div>
+                        </Block>
 
                         <Block
                             title="todo"
