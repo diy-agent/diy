@@ -81,7 +81,9 @@ import { migration as m72 } from './072-deliveries-into-events.js';
 // 账本：验收 → todo（2026-12-10 用户裁「合并成完成/取消两颗按钮，去掉 bot/人 两勾」）
 import { migration as m73 } from './073-unit-todos.js';
 import { migration as m74 } from './074-unit-review-notes.js';
+// 并发落地的三条：075 events 房内序号（#841）/ 076 删 room_members（#844）/ 077 bot 身份行（#845）
 import { migration as m75 } from './075-events-room-seq.js';
+import { migration as m76 } from './076-drop-room-members.js';
 import type { Migration } from './types.js';
 
 /**
@@ -167,6 +169,7 @@ export const migrations: readonly Migration[] = [
     m73,
     m74,
     m75,
+    m76,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

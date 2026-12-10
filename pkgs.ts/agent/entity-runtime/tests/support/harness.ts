@@ -169,7 +169,7 @@ export function makeRoom(
             .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
             .run(spec.id, spec.type, 0);
     }
-    store.setMembers(spec.id, spec.members);
+    // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。
 
     const events: RoomEvent[] = [];
     const listeners = new Set<(event: RoomEvent) => void>();

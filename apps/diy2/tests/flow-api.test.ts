@@ -33,6 +33,8 @@ function makeFlow(): {
     events: { roomId: string; text: string }[];
     /** `setRoomMembers` 的调用记录：推送 spec 后成员要整体换掉（u184） */
     members: { roomId: string; botIds: string[] }[];
+    /** `actorOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
+    specs: { roomId: string; botIds: string[] }[];
     /** `updateRoomData` 的调用记录：每个阶段的状态推成什么样（界面读的就是它） */
     roomData: { roomId: string; data: Record<string, unknown> }[];
     store: ReturnType<typeof openStore>;
@@ -62,6 +64,11 @@ function makeFlow(): {
     const events: { roomId: string; text: string }[] = [];
     /** 推送 spec 后「房间成员整体设成这批」的调用记录（u184） */
     const members: { roomId: string; botIds: string[] }[] = [];
+    /**
+     * `actorOf(spec)` 收到的 spec 记录：**起跑那一刻的房间成员**只有这里看得到
+     * （2026-12-10 起成员不再落库，`store.listRooms()` 对工作流房不给成员）。
+     */
+    const specs: { roomId: string; botIds: string[] }[] = [];
     const roomData: { roomId: string; data: Record<string, unknown> }[] = [];
     /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
     let roomBusy = false;
@@ -71,14 +78,17 @@ function makeFlow(): {
     let lastActivity: number | undefined;
     const flow = createFlowHost({
         store,
-        actorOf: () => ({
-            spec: { id: 'r', type: 'workflow', data: {}, members: [] },
+        actorOf: (spec) => {
+            specs.push({ roomId: spec.id, botIds: spec.members.map((member) => member.botId) });
+            return {
+            spec,
             member: () => undefined,
             say: async () => undefined,
             update: () => undefined,
             cancel: () => undefined,
             busy: () => false,
-        }) as never,
+            } as never;
+        },
         newEntityId: () => `e${String(Date.now())}`,
         sayAsBot: async (_roomId, botId, text, meta) => {
             sent.push({ botId, text, ...(meta?.stepRunId === undefined ? {} : { stepRunId: meta.stepRunId }) });
@@ -112,6 +122,7 @@ function makeFlow(): {
         systems,
         events,
         members,
+        specs,
         roomData,
         store,
         setBusy: (busy) => {
@@ -735,9 +746,12 @@ describe('工作流房间只有单 bot（u219）', () => {
                 { id: 'verify', name: '验证', executor: { type: 'bot', data: { instruction: '验' } } },
             ] as never,
         });
-        // start() 走 saveRoom 一次性存成员（不经 setRoomMembers），所以读库里那个房间
+        /*
+         * 成员不再落库（2026-12-10，`room_members` 已删）：看**起跑那一刻交给 actor 的 spec**
+         * —— 那是宿主算出来的唯一一份，界面 / @ 列表拿到的就是它。
+         */
         const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
-        expect(room.members).toHaveLength(1);
+        expect(h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds).toHaveLength(1);
     });
 
     it('显式 use: new 的多个阶段也不占席位（只建 bot，不进成员表）', async () => {
@@ -754,10 +768,10 @@ describe('工作流房间只有单 bot（u219）', () => {
         expect(run.bots['dev']).toBeTruthy();
         expect(run.bots['pr']).toBeTruthy();
         expect(run.bots['dev']).not.toBe(run.bots['pr']);
-        // 但它们都不占席位
+        // 但它们都不占席位（看起跑那一刻交给 actor 的那份 spec；库里不再存成员）
         const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
-        expect(room.members).toHaveLength(1);
-        const memberIds = room.members.map((m) => m.botId);
+        const memberIds = h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds ?? [];
+        expect(memberIds).toHaveLength(1);
         expect(memberIds).not.toContain(run.bots['dev']);
         expect(memberIds).not.toContain(run.bots['pr']);
     });

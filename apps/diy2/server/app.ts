@@ -548,20 +548,13 @@ function flowOf(): ReturnType<typeof createFlowHost> {
         newEntityId,
         sayAsBot: async (roomId, botId, text, meta) => {
             let actor = rooms.get(roomId);
-            // 成员自愈（2026-12-05 实测踩到）：room_members 里没有这个阶段 bot 时，
-            // 指令发不出去，界面就永远显示「bot 在跑这一步」。按 run.bots 重写成员并重建 actor。
+            // 成员自愈（2026-12-05 实测踩到）：成员现在由 `membersOf` 现派生（2026-12-10 删了
+            // `room_members`），所以只要重建 actor 就能拿到最新名单 —— 不再需要「先写库再重建」。
             if (actor === undefined || actor.member(botId) === undefined) {
-                const run = store.flowRunByRoom(roomId);
-                if (run !== null && run !== undefined) {
-                    store.setMembers(
-                        roomId,
-                        Object.values(run.bots).map((id) => ({ botId: id })),
-                    );
-                    const room = store.listRooms().find((item) => item.id === roomId);
-                    if (room !== undefined) {
-                        rooms.delete(roomId);
-                        actor = actorOf(room);
-                    }
+                const room = store.listRooms().find((item) => item.id === roomId);
+                if (room !== undefined) {
+                    rooms.delete(roomId);
+                    actor = actorOf({ ...room, members: membersOf(room.id, room.type) });
                 }
             }
             if (actor === undefined) return;
@@ -666,12 +659,11 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 ];
             });
             /*
-             * 房间在内存里就交给 actor：它会把同一份写库，并同步换掉内存里的成员
-             * （@ 列表 / 能叫醒的人立刻生效）；不在内存里才直接写库，下次加载时读到的就是新的。
+             * 房间在内存里就交给 actor（@ 列表 / 能叫醒的人立刻生效）；不在内存里什么都不用做 ——
+             * 成员是 `membersOf` 现派生的，下次加载时自然读到新的（2026-12-10 起不再写 `room_members`）。
              */
             const actor = rooms.get(roomId);
-            if (actor === undefined) store.setMembers(roomId, members);
-            else actor.setMembers(members);
+            if (actor !== undefined) actor.setMembers(members);
         },
     });
     return flowHostInstance;
@@ -768,7 +760,11 @@ function roomOf(id: string): RoomActor | undefined {
     const hot = rooms.get(id);
     if (hot !== undefined) return hot;
     const spec = store.listRooms().find((room) => room.id === id);
-    return spec === undefined ? undefined : actorOf(spec);
+    /*
+     * 成员得现派生（2026-12-10，`room_members` 已删）：`listRooms()` 只给任务 / 项目房派生成员，
+     * 工作流房的名单得由宿主按 `flow_runs` 拼 —— 直接拿库里那份当 spec，工作流房会是零成员。
+     */
+    return spec === undefined ? undefined : actorOf({ ...spec, members: membersOf(spec.id, spec.type) });
 }
 
 /** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
@@ -835,10 +831,11 @@ async function bootstrapRooms(): Promise<void> {
         timed(
             `bootstrap.room[${spec.id}]`,
             () => {
-                // `saveRoom` 不在这里做了：`actorOf` 新建 actor 时会自己写一次（同一份数据，不写两遍）。
-                // room_members 不是成员真源（成员是派生的），但它会被读：老库里留着「每个容器一个
-                // bot」的陈旧行，指向已被合并掉的 id。启动时用派生结果盖写一遍，让这张表与派生一致。
-                store.setMembers(spec.id, spec.members);
+                /*
+                 * `saveRoom` 与成员表都不在这里写了（2026-12-10，u235 步 D）：
+                 * 成员是 `membersOf` 派生的，`room_members` 已经退役。
+                 * 这一段保留只为打点（真库实测这里是启动卡顿的全部来源，得能按房间看耗时）。
+                 */
             },
             20,
         );
@@ -1030,16 +1027,11 @@ function membersOf(roomId: string, type: string): RoomMember[] {
  */
 function refreshRoomsOf(type: string): void {
     /*
-     * **库侧先落一遍**（2026-12-08 懒建后必须的）：没激活的房间不在 `rooms` 里，
-     * 但它的成员表仍然要跟着角色走 —— 否则用户改了角色、打开那个房间时看到的是旧成员。
-     * 成员是**派生**的（`membersOf`），所以这里就是把派生结果盖回库，和启动装配同一件事。
+     * 不落库了（2026-12-10，u235 步 D）：成员是 `membersOf` **现派生**的，`room_members` 已退役 ——
+     * 没激活的房间下次打开时自己会算，不需要提前「盖一遍库」。
+     * 剩下要推的只有内存侧的 actor（名字 / 人格 / 模型改在成员**身上**）。
      */
-    for (const room of store.listRooms()) {
-        if (room.type !== type) continue;
-        const members = membersOf(room.id, room.type);
-        if (!sameMembers(room.members, members)) store.setMembers(room.id, members);
-    }
-    // 已激活的房间还要推内存侧（改的是**成员身上**的名字 / 人格 / 模型，不只是名单）
+    // 已激活的房间推内存侧（改的是**成员身上**的名字 / 人格 / 模型，不只是名单）
     for (const actor of rooms.values()) {
         if (actor.spec.type !== type) continue;
         // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
@@ -1656,7 +1648,7 @@ export async function createDiy2App(opts: {
                                 : { name: input.name, ...input.data },
                         members: membersOf(id, type),
                     };
-                    store.setMembers(id, spec.members);
+                    store.saveRoom(spec);
                     actorOf(spec);
                     return store.listRooms().find((room) => room.id === id) ?? spec;
                 },
@@ -1712,7 +1704,10 @@ export async function createDiy2App(opts: {
                      * 而 `rooms` 装满 83 个房间的前提是启动时把它们全构造出来。现在
                      * 列表只读库（本来就这么设计：`listRooms` 是投影），一个 actor 都不用建。
                      */
-                    const allRooms = store.listRooms();
+                    // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
+                    const allRooms = store
+                        .listRooms()
+                        .map((room) => ({ ...room, members: membersOf(room.id, room.type) }));
                     const roomIds = allRooms.map((room) => room.id);
                     const lastItemAt = timed('rooms.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
                     // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）
@@ -2052,15 +2047,15 @@ export async function createDiy2App(opts: {
                     if (actor.spec.type === 'workflow') {
                         const run = flowRunOfRoom(store, actor.spec);
                         if (run !== undefined) {
-                            const have = new Set(actor.spec.members.map((member) => member.botId));
-                            const missing = Object.values(run.bots).filter((botId) => !have.has(botId));
-                            if (missing.length > 0) {
-                                store.setMembers(input.id, [
-                                    ...actor.spec.members.map((member) => ({ botId: member.botId })),
-                                    ...missing.map((botId) => ({ botId })),
-                                ]);
-                                rooms.delete(input.id);
-                                actor = requireRoom(input.id);
+                            /*
+                             * `membersOf` 已经把「这个房的成员」算全了（workflow ⇒ owner，
+                             * 拿不到 owner 才退回还活着的阶段 bot），所以不再「先写库再重建」：
+                             * 名单变了就直接推给内存里的 actor（2026-12-10，`room_members` 已删）。
+                             */
+                            const members = membersOf(input.id, 'workflow');
+                            if (!sameMembers(actor.spec.members, members)) {
+                                actor.setMembers(members);
+                                actor.refreshIdentities();
                             }
                         }
                     }

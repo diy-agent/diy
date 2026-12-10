@@ -1285,7 +1285,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 members,
             };
             store.saveRoom(room);
-            store.setMembers(roomId, room.members);
+            // 成员不再落库（2026-12-10，u235 步 D）：`room_members` 已退役，成员由宿主现拼。
             deps.actorOf(room);
             store.saveFlowRun(run);
             await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
