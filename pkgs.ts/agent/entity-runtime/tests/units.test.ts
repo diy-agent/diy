@@ -40,20 +40,20 @@ describe('unitBoard：一本平铺的账本', () => {
         expect(unitBoard([unit('u1')], 'nope').focus).toBeNull();
     });
 
-    it('waiting = bot 全勾完、人还没全勾的那些（给「等你验收」这一档）', () => {
+    it('waiting = todo 全勾完的那些（2026-12-10 起人不再逐条勾，「等验收」只看 todo）', () => {
         const board = unitBoard([
-            { id: 'a', requirement: 'A', status: 'open', seq: 1, checks: [
-                { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
+            { id: 'a', requirement: 'A', status: 'open', seq: 1, todos: [
+                { id: 'c1', text: '一', done: true, note: '' },
             ] },
-            { id: 'b', requirement: 'B', status: 'open', seq: 2, checks: [
-                { id: 'c1', text: '一', botDone: true, humanDone: true, note: '' },
+            { id: 'b', requirement: 'B', status: 'open', seq: 2, todos: [
+                { id: 'c1', text: '一', done: true, note: '' },
             ] },
             { id: 'c', requirement: 'C', status: 'open', seq: 3 },
         ]);
-        expect(board.waiting).toEqual(['a']);
-        // 它仍留在 ready 里（人打回时 bot 还要接着做），但树上的标记是 `!` 不是 `>`
+        expect(board.waiting).toEqual(['a', 'b']);
+        // 仍留在 ready 里（人打回时 bot 还要接着做），树上的标记是 `!` 不是 `>`
         expect(board.ready).toContain('a');
-        expect(unitTreeLines(board)).toContain('- [!] A (a)  验收 0/1');
+        expect(unitTreeLines(board)).toContain('- [!] A (a)  做完 1/1');
     });
 
     it('closed 自己说了算：没有「由子派生」—— 落库什么就是什么', () => {
@@ -64,8 +64,8 @@ describe('unitBoard：一本平铺的账本', () => {
 
     it('老数据只给 `accept` 字符串时折算成第一条 check（不出现「缺验收」的假窟窿）', () => {
         const board = unitBoard([{ id: 'u1', title: 'A', status: 'open', seq: 1, accept: '导出点一下真落文件' }]);
-        expect(board.rows[0]!.checks).toEqual([
-            { id: 'c1', text: '导出点一下真落文件', botDone: false, humanDone: false, note: '' },
+        expect(board.rows[0]!.todos).toEqual([
+            { id: 'c1', text: '导出点一下真落文件', done: false, note: '' },
         ]);
     });
 });
@@ -90,27 +90,27 @@ describe('unitTreeLines：模型读到的那份清单', () => {
         expect(unitTreeLines(board, { withBody: true })).toEqual(['- [>] A (a)  plan: 背景：用户报的导出缺失']);
     });
 
-    it('没写验收口径 ⇒ 行尾标「缺验收」（一级之后每条都要有，没有例外）', () => {
+    it('没拆事 ⇒ 行尾标「没拆事」（一级之后每条都要有，没有例外）', () => {
         const board = unitBoard([
             { id: 'a', title: 'A', status: 'open', seq: 1, accept: '' },
             { id: 'b', title: 'B', status: 'open', seq: 2, accept: '有单测' },
         ]);
-        expect(unitTreeLines(board)).toEqual(['- [>] A (a)  缺验收', '- [>] B (b)']);
+        expect(unitTreeLines(board)).toEqual(['- [>] A (a)  没拆事', '- [>] B (b)']);
     });
 
-    it('有人推进过才写验收进度：0/2 是缺省态，不刷噪音', () => {
+    it('有人推进过才写进度：0/2 是缺省态，不刷噪音', () => {
         const board = unitBoard([
             {
                 id: 'a',
                 title: 'A',
                 status: 'open',
                 seq: 1,
-                checks: [
-                    { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
-                    { id: 'c2', text: '二', botDone: false, humanDone: false, note: '' },
+                todos: [
+                    { id: 'c1', text: '一', done: true, note: '' },
+                    { id: 'c2', text: '二', done: false, note: '' },
                 ],
             },
         ]);
-        expect(unitTreeLines(board)).toEqual(['- [>] A (a)  验收 0/2']);
+        expect(unitTreeLines(board)).toEqual(['- [>] A (a)  做完 1/2']);
     });
 });

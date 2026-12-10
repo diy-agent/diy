@@ -2602,32 +2602,27 @@ export async function createDiy2App(opts: {
                  */
                 text: async ({ input }) => unitsContextText(boardOf(input.id)),
                 /**
-                 * 人给自己的那条验收勾一下（`done: false` = 取消）。
+                 * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
                  *
-                 * 只改 `humanDone` 一格：文本、bot 的勾、状态一概不碰 —— 界面在账本上的
-                 * 写权限就这一处，收窄到这个粒度才不会有「顺手把需求改掉」的路。
-                 * 事件照发（`onChange` 那条链不动）：人验收了，模型下一轮该看见。
+                 * 为什么这条要开在人手上：需求是**人的原话**，bot 只是执行者；人想改口径不该
+                 * 绕过去让 bot 代写（那样上下文里看到的是 bot 的翻译）。只动 `requirement` 一格，
+                 * todo 勾 / 状态 / 聚焦一概不碰。
                  */
-                check: async ({ input }) => {
+                setRequirement: async ({ input }) => {
                     const unit = store.unitOf(input.id, input.unit);
                     if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
-                    const checks = unit.checks.map((item) =>
-                        item.id === input.check ? { ...item, humanDone: input.done } : item,
-                    );
-                    if (!checks.some((item) => item.id === input.check)) {
-                        throw new Error(`没有这条验收：${input.check}`);
-                    }
+                    const requirement = input.requirement.trim();
+                    if (requirement === '') throw new Error('需求正文不能为空（要删就取消这条）');
                     store.saveUnit({
                         taskId: input.id,
-                        id: input.unit,
-                        requirement: unit.requirement,
+                        id: unit.id,
+                        requirement,
                         plan: unit.plan,
-                        checks,
+                        todos: unit.todos,
                         status: unit.status,
                         owner: unit.owner,
                     });
-                    const accepted = checks.filter((item) => item.humanDone).length;
-                    return { ok: true, accepted, total: checks.length };
+                    return { ok: true, requirement };
                 },
                 /**
                  * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构，「在做」= 任务级的一条聚焦）。
@@ -2641,26 +2636,29 @@ export async function createDiy2App(opts: {
                     return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
                 },
                 /**
-                 * 批量验收（2026-12-09 用户裁「降人的门槛」）：一次把这**所有**验收勾上，并关掉它。
+                 * **完成**（2026-12-10 用户裁：把「等你验收 / 关闭」合并成「完成 / 取消」两颗按钮）。
                  *
-                 * 为什么连关闭一起做：勾满 = 「我看着都过了」，再让人多点一次「关闭」只是多一步；
-                 * 关闭权仍在人手上 —— 这一次点击就是人亲手关的。
+                 * 人的两个动作，二选一：
+                 * - `accept` = 完成：我验收了，收口；
+                 * - `close`  = 取消：不要了（关掉未完成的条目本来就是这个语义）。
+                 *
+                 * 逐条勾已经没了（todo 只有一个 bot 的勾），所以「完成」不再需要先勾什么 ——
+                 * 人看一眼觉得行就点。事件照发，模型下一轮看得见。
                  */
                 accept: async ({ input }) => {
                     const unit = store.unitOf(input.id, input.unit);
                     if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
-                    if (unit.checks.length === 0) throw new Error(`这条还没有验收口径，没什么可验收的：${input.unit}`);
                     store.saveUnit({
                         taskId: input.id,
                         id: unit.id,
                         requirement: unit.requirement,
                         plan: unit.plan,
-                        checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
+                        todos: unit.todos,
                         status: 'closed',
                         owner: unit.owner,
                     });
                     if (store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
-                    return { ok: true, accepted: unit.checks.length, total: unit.checks.length, status: 'closed' };
+                    return { ok: true, done: unit.todos.filter((todo) => todo.done).length, total: unit.todos.length, status: 'closed' };
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
@@ -2678,7 +2676,7 @@ export async function createDiy2App(opts: {
                         id: unit.id,
                         requirement: unit.requirement,
                         plan: unit.plan,
-                        checks: unit.checks,
+                        todos: unit.todos,
                         status: closed ? 'closed' : 'open',
                         owner: unit.owner,
                     });

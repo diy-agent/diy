@@ -70,6 +70,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'unit-requirement': 'f0b2f3384072f667', /* 066-unit-requirement.ts */
     'unit-requirement-from-title': 'caac1006c069067a', /* 069-unit-requirement-from-title.ts */
     'unit-single-level': '00bfe8f57df19dc5', /* 067-unit-single-level.ts */
+    'unit-todos': '631d0fd68e0b0813', /* 073-unit-todos.ts */
     'workflow': '54045aacdefec553', /* 039-workflow.ts */
     'workflow-abilities': '9b40b19e34753169', /* 042-workflow-abilities.ts */
     'workflow-brief': '02ca2198527842b3', /* 048-workflow-brief.ts */

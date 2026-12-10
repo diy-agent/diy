@@ -110,16 +110,15 @@ export interface RoleInput {
  * 是执行时的判断，不进账本（模型每轮自己从 `ready` 里挑）。
  */
 /**
- * 一条验收（与工作流 `FlowAcceptanceItem` **同构**，2026-12-09 用户裁）。
+ * 一条 todo（2026-12-10 用户裁：验收列表改成 todo 形式）。
  *
- * 两个勾分开是这条形状的全部意义：`botDone` = 我做完了，`humanDone` = 人验收了。
- * 只留一个勾就分不出「我说完成」与「人真的验了」。
+ * **只有一个勾**：`done` = bot 说这件做完了。人不再逐条点 —— 「验收」收缩成人在卡片上
+ * 点一次（完成 / 取消）。为什么不再有两个勾：全库 916 条验收里人勾过 0 条，那一列是死的。
  */
-export interface UnitCheckView {
+export interface UnitTodoView {
     id: string;
     text: string;
-    botDone: boolean;
-    humanDone: boolean;
+    done: boolean;
     note: string;
 }
 
@@ -132,7 +131,7 @@ export interface UnitItem {
     number: number;
     /** @deprecated 旧字段，现为 `plan` 的镜像（老界面还在读） */
     body: string;
-    /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
+    /** @deprecated 旧字段，现为 `todos[0].text` 的镜像 */
     accept: string;
     /**
      * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
@@ -142,7 +141,7 @@ export interface UnitItem {
     /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09） */
     plan: string;
     /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */
-    checks: UnitCheckView[];
+    todos: UnitTodoView[];
     /**
      * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。
@@ -531,12 +530,12 @@ export class RpcChatClient implements ChatClient {
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
         /**
-         * 人给自己的那条验收勾一下（`done: false` = 取消）。
+         * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *
-         * 这是账本在界面上的**唯一写口**：只能改「人」的勾，改不了文本、也改不了 bot 的勾。
+         * 只动 `requirement` 一格 —— 改口径不该顺手把 todo 勾和状态也改了。
          */
-        check: (id: string, unit: string, check: string, done: boolean): Promise<{ ok: boolean; accepted: number; total: number }> =>
-            this.call('units.check', { id, unit, check, done }),
+        setRequirement: (id: string, unit: string, requirement: string): Promise<{ ok: boolean; requirement: string }> =>
+            this.call('units.setRequirement', { id, unit, requirement }),
         /**
          * 人点「开始做 / 停」：把某一条钉成（或取消）现在做的那条。
          *
@@ -553,11 +552,11 @@ export class RpcChatClient implements ChatClient {
         close: (id: string, unit: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
             this.call('units.close', { id, unit, closed }),
         /**
-         * **批量验收**：一次把这的所有验收勾上、并把它关掉（2026-12-09 用户裁「降人的门槛」）。
+         * **完成**：人验收并收口（2026-12-10 用户裁，把「等你验收 / 关闭」合并成「完成 / 取消」）。
          *
-         * 逐条勾一张 3~5 条验收的卡要点 3~5 次；实测 877 条验收人勾过 0 条 —— 门槛高到没人走。
+         * todo 上只有 bot 的勾，所以人这一步不需要先勾什么 —— 看一眼觉得行就点。
          */
-        accept: (id: string, unit: string): Promise<{ ok: boolean; accepted: number; total: number; status: 'closed' }> =>
+        accept: (id: string, unit: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
             this.call('units.accept', { id, unit }),
     };
 

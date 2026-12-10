@@ -164,14 +164,14 @@ describe('064 unit-single-level', () => {
     it('子项的验收追加到父的 checks（note 标来源子项，id 重排不撞车）', () => {
         // 2026-12-09 复审 A 条：只并文字会让 531 条人写的验收凭空消失 —— 这里钉住它们要搬过去
         seed([
-            { id: 'g', title: '父', number: 1, checks: [{ text: '父自己的验收', humanDone: true }] },
+            { id: 'g', title: '父', number: 1, checks: [{ text: '父自己的验收' }] },
             {
                 id: 'a',
                 title: '子一',
                 parent: 'g',
                 number: 2,
                 checks: [
-                    { text: '点一下真落文件', note: '人工写的备注' },
+                    { text: '点一下真落文件', note: '人工写的备注', humanDone: false },
                     { text: '首末轮都在', humanDone: true },
                 ],
             },

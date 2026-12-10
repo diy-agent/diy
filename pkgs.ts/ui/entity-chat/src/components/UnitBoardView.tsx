@@ -16,7 +16,7 @@
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text` = 注入 system 的那一节），核对上下文预算时离不开它。
-import { CheckCircle2, ChevronDown, Code2, ListTree, Play, RotateCcw } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Code2, ListTree, Play, RotateCcw, XCircle } from 'lucide-react';
 import * as React from 'react';
 
 import type { UnitItem } from '@diy-agent/chat-transport-rpc';
@@ -68,13 +68,13 @@ function WorkCard({
     /** 人点「全部验收」：一次把这条的验收勾满并关掉（降门槛，2026-12-09 用户裁） */
     onAcceptAll: () => void;
 }): React.JSX.Element {
-    const accepted = unit.checks.filter((check) => check.humanDone).length;
+    const claimed = unit.todos.filter((todo) => todo.done).length;
     // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
     const requirement = unit.requirement;
     const meta = unitStatusMeta(unit.status, focused);
     /*
-     * 「等你验收」：bot 把每条验收都勾了、人还没全勾 —— 这是**唯一能被人收口的那批**。
-     * 数据显示 877 条验收人勾过 0 条：按钮得自己长在卡上，不然人不知道点哪条。
+     * 「做完了、等人点头」：todo 全勾完。**按钮不再分两颗**（2026-12-10 用户裁：
+     * 「等你验收」和「关闭」合并成「完成 / 取消」）—— 人只做二选一，不再先勾再关。
      */
     const waiting = isWaitingForAccept(unit);
     return (
@@ -144,56 +144,73 @@ function WorkCard({
                             {unit.owner}
                         </span>
                     )}
-                    {unit.checks.length > 0 && (
+                    {unit.todos.length > 0 && (
                         <span
-                            title={`人已验收 ${String(accepted)} / 共 ${String(unit.checks.length)} 条`}
+                            title={`todo：做完 ${String(claimed)} / 共 ${String(unit.todos.length)} 件`}
                             className={`rounded-sm px-1.5 py-0.5 tabular-nums ${
-                                accepted === unit.checks.length
+                                claimed === unit.todos.length
                                     ? 'bg-emerald-500/15 font-medium text-emerald-600'
                                     : 'bg-foreground/10 font-medium text-foreground/80'
                             }`}
                         >
-                            {accepted}/{unit.checks.length}
+                            {claimed}/{unit.todos.length}
                         </span>
                     )}
-                    {/* 等你验收：一次勾满全部验收并关掉（关闭权仍在人 —— 这一下就是人点的） */}
-                    {waiting && (
+                    {/*
+                     * 人的两个动作（2026-12-10 用户裁：「把等你验收和关闭合并为 2 个按钮，完成、取消」）：
+                     * · 完成 = 我验收了，收口（`units.accept`）
+                     * · 取消 = 不要了（关掉未完成 = 取消，`units.close`）
+                     * 已关闭的卡只剩「重开」—— 那是第三态，不与这两颗并列。
+                     */}
+                    {unit.status === 'closed' ? (
                         <button
                             type="button"
                             onClick={(event) => {
                                 event.stopPropagation();
-                                onAcceptAll();
+                                onClose(false);
                             }}
-                            title={`这条的 ${String(unit.checks.length)} 条验收都做完了：点一下全部验收并关闭`}
-                            className="shrink-0 rounded-sm border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-600 hover:bg-emerald-500/20"
+                            title="重开这条（回到待办）"
+                            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
                         >
-                            等你验收
-                        </button>
-                    )}
-                    {/*
-                     * 关闭 / 重开：与任务那一层的关闭按钮**同构**（同一个图标、同一种语义）——
-                     * 关掉一条没完成的条目就是取消（2026-12-09 用户裁「关闭权在人」）。
-                     */}
-                    <button
-                        type="button"
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onClose(unit.status !== 'closed');
-                        }}
-                        title={
-                            unit.status === 'closed'
-                                ? '重开这条（回到待办）'
-                                : '关闭这条：验收没全过就等于取消（只有人能关）'
-                        }
-                        className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
-                    >
-                        {unit.status === 'closed' ? (
                             <RotateCcw className="size-3.5" aria-hidden />
-                        ) : (
-                            <CheckCircle2 className="size-3.5" aria-hidden />
-                        )}
-                        {unit.status === 'closed' ? '重开' : '关闭'}
-                    </button>
+                            重开
+                        </button>
+                    ) : (
+                        <span className="ml-auto flex shrink-0 items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onAcceptAll();
+                                }}
+                                title={
+                                    waiting
+                                        ? 'todo 都做完了：点一下验收并收口'
+                                        : '验收并收口（todo 还没全勾也算你认了）'
+                                }
+                                className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-medium ${
+                                    waiting
+                                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20'
+                                        : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                                }`}
+                            >
+                                <CheckCircle2 className="size-3.5" aria-hidden />
+                                完成
+                            </button>
+                            <button
+                                type="button"
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onClose(true);
+                                }}
+                                title="取消这条（不要了；与「完成」不同，这是关掉没做完的）"
+                                className="inline-flex items-center gap-1 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            >
+                                <XCircle className="size-3.5" aria-hidden />
+                                取消
+                            </button>
+                        </span>
+                    )}
                     {/* 折叠箭头永远在最右 */}
                     <ChevronDown
                         aria-hidden
@@ -254,7 +271,7 @@ function WorkList({
     onAcceptAll: (id: string) => void;
 }): React.JSX.Element {
     const matches = (unit: UnitItem): boolean =>
-        filter === 'all' ? true : filter === 'waiting' ? isWaitingForAccept(unit) : unit.checks.length === 0;
+        filter === 'all' ? true : filter === 'waiting' ? isWaitingForAccept(unit) : unit.todos.length === 0;
     const focused = focus === null ? undefined : units.find((unit) => unit.id === focus && unit.status !== 'closed');
     const focusShown = focused !== undefined && matches(focused) ? focused : undefined;
     const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit));
@@ -326,8 +343,8 @@ type UnitFilter = 'all' | 'waiting' | 'missing';
  * 卡片按钮、头部计数、筛选三处读同一份判据 —— 三处各写一遍就是三处会走样。
  */
 function isWaitingForAccept(unit: UnitItem): boolean {
-    if (unit.status !== 'open' || unit.checks.length === 0) return false;
-    return unit.checks.every((check) => check.botDone) && !unit.checks.every((check) => check.humanDone);
+    if (unit.status !== 'open' || unit.todos.length === 0) return false;
+    return unit.todos.every((todo) => todo.done);
 }
 
 export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
@@ -362,7 +379,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     // 头部「在做 #N」与「现在」块读的是同一条 —— 行在 board 里现找，不在别处再存一份标题
     const focusRow = board?.focus == null ? undefined : units.find((unit) => unit.id === board.focus);
     // 「缺验收」按**一条工作**算（平铺之后没有容器）：`checks` 为空 = 这条没有验收口径
-    const missingAccept = units.filter((row) => row.checks.length === 0).length;
+    const missingTodos = units.filter((row) => row.todos.length === 0).length;
     const waitingCount = units.filter(isWaitingForAccept).length;
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
@@ -412,17 +429,17 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 等你验收 <span className="tabular-nums">{waitingCount}</span>
                             </button>
                         )}
-                        {missingAccept > 0 && (
+                        {missingTodos > 0 && (
                             <button
                                 type="button"
                                 onClick={() => toggleFilter('missing')}
                                 aria-current={filter === 'missing' ? 'true' : undefined}
-                                title={`${String(missingAccept)} 条还没写「怎么算完」—— 点一下只看这批`}
+                                title={`${String(missingTodos)} 条还没拆成 todo —— 点一下只看这批`}
                                 className={`rounded-sm px-1.5 py-0.5 text-amber-500 ${
                                     filter === 'missing' ? 'bg-amber-500/25' : 'bg-amber-500/10 hover:bg-amber-500/20'
                                 }`}
                             >
-                                缺验收 <span className="tabular-nums">{missingAccept}</span>
+                                没拆事 <span className="tabular-nums">{missingTodos}</span>
                             </button>
                         )}
                     </span>
