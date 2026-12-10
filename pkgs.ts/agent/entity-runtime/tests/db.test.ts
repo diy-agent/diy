@@ -56,24 +56,24 @@ describe('rooms 持久化', () => {
         expect(store.taskOf('task-abc')?.pinnedAt).toBeNull();
     });
 
-    it('saveRoom → listRooms 回到同样的元数据（含成员）', () => {
+    it('saveRoom → listRooms 回到同样的元数据（成员从 bots.domain_id 派生）', () => {
         const store = openTestStore(':memory:');
-        store.setMembers(room.id, room.members);
-        store.saveRoom(room);
+        // 成员不再是写进去的一份拷贝（2026-12-10 删了 room_members）：先建出这个房自己的 bot
+        const instanceId = store.ensureBot('task', room.id);
+        store.saveRoom({ ...room, members: [{ botId: instanceId }] });
         // 测试库里还挂着 helper 建的项目（proj:test），这里只看任务
         const [saved] = store.listRooms().filter((item) => item.type === 'task');
         // 任务号是 store 分配的，Room 上以只读字段出现
-        expect(saved).toMatchObject(room);
+        expect(saved).toMatchObject({ ...room, members: [{ botId: instanceId }] });
         expect(saved?.data['number']).toBe(1);
     });
 
-    it('成员是实例 id 时，listRooms 原样返回它（2026-12-09 起成员只有 botId，没有 profileId 可回填）', () => {
+    it('成员是实例 id 时，listRooms 原样返回它（成员 = domain 指向这个房的 bot）', () => {
         const store = openTestStore(':memory:');
         const instanceId = store.ensureBot('project', 'proj:demo');
         expect(instanceId).toBe('bot-proj:demo');
 
         store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
-        store.setMembers('proj:demo', [{ botId: instanceId }]);
 
         const saved = store.listRooms().find((item) => item.id === 'proj:demo');
         expect(saved?.members).toEqual([{ botId: instanceId }]);
@@ -100,9 +100,8 @@ describe('rooms 持久化', () => {
 });
 
 describe('删除容器', () => {
-    it('deleteRoom 连带清掉消息 / 日志 / 成员 / 会话 / 投递（不留孤儿行）', () => {
+    it('deleteRoom 连带清掉消息 / 日志 / 会话 / 投递（不留孤儿行）', () => {
         const store = openTestStore(':memory:');
-        store.setMembers(room.id, room.members);
         store.saveRoom(room);
         store.appendItem(room.id, {
             id: 'msg-1',

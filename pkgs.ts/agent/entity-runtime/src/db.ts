@@ -644,7 +644,7 @@ export interface Store {
      * 把软删的 bot 复活（清 `deleted_at`）。
      *
      * 返回 true = 真的从死变活；false = 没这个 bot 或它本来就活。
-     * 成员关系不在这里恢复 —— 调用方要自己把它加回 `room_members`（不同房间不一样）。
+     * 成员关系不用恢复：成员是 `bots.domain_id` 派生的（2026-12-10 起没有 `room_members` 这份拷贝）。
      */
     restoreBot(botId: string): boolean;
 
@@ -813,8 +813,13 @@ export interface Store {
     ): Array<{ seq: number; at: number; event: string; data: unknown }>;
     /** 最近 N 条任务日志（时间正序；缺省 24） */
     journalOf(roomId: string, limit?: number): JournalEntry[];
-    setMembers(roomId: string, members: readonly RoomMember[]): void;
-    /** roomId → 成员（按 position） */
+    /**
+     * roomId → 成员。**派生**的：一个领域一个 bot（`bots.domain_id`），单 bot 私聊口径。
+     *
+     * 2026-12-10（u235 步 D）：`room_members` 这张拷贝表已删 —— 它存的东西
+     * （谁在这个房里）本来就能从 `bots.domain_id` 算出来，而每多存一份就多一处「忘了同步」。
+     * 工作流房的成员由宿主按 `flow_runs` 现拼（`use: owner`），不经过这里。
+     */
     members(): Record<string, RoomMember[]>;
     setDelivery(delivery: DeliveryInput): Delivery;
     listDeliveries(roomId: string): Delivery[];
@@ -1278,24 +1283,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
      */
     const removeJournalsOfRoom = (roomId: string): void => {
-        // 两类都算「这个房间自己的 bot」：
-        //   · bots 表里 domain_id = 本房间的（新口径）
-        //   · 房间成员里**没有 bots 行**的（老库：那个 bot 是 room×profile 时代留下的，1:1 属于本房间）
-        // 会议那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 它们的 bots 行 domain 在别处，
-        // 两个条件都不命中。
-        const own = new Set<string>(
-            (db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(roomId) as Array<{ id: string }>).map(
-                (row) => row.id,
-            ),
-        );
-        const legacy = db
-            .prepare(
-                `SELECT m.bot_id AS id FROM room_members m
-                 WHERE m.entity_id = ? AND NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = m.bot_id)`,
-            )
-            .all(roomId) as Array<{ id: string }>;
-        for (const row of legacy) own.add(row.id);
-        for (const botId of own) removeJournalsOfBot(botId);
+        // 「这个房间自己的 bot」= `bots.domain_id = 本房间`。
+        // 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
+        const own = db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(roomId) as Array<{ id: string }>;
+        for (const row of own) removeJournalsOfBot(row.id);
     };
     const removeJournalsOfBot = (botId: string): void => {
         memoryJournals.delete(botId);
@@ -1621,13 +1612,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         );
         CREATE INDEX IF NOT EXISTS workflow_runs_goal ON workflow_runs(goal_id, status);
         CREATE INDEX IF NOT EXISTS workflow_runs_task ON workflow_runs(task_id, started_at DESC);
-        CREATE TABLE IF NOT EXISTS room_members (
-            entity_id TEXT NOT NULL,
-            bot_id TEXT NOT NULL,
-            position INTEGER NOT NULL,
-            persona TEXT,
-            PRIMARY KEY (entity_id, bot_id)
-        );
         CREATE TABLE IF NOT EXISTS deliveries (
             entity_id TEXT NOT NULL,
             message_id TEXT NOT NULL,
@@ -1737,23 +1721,19 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         });
     };
 
-    /** room_members → roomId: members[]（members() 与 listRooms() 共用） */
+    /**
+     * roomId → members[]（`members()` 与 `listRooms()` 共用）。
+     *
+     * **从 `bots.domain_id` 派生**（2026-12-10，u235 步 D）：一个领域一个 bot、单 bot 私聊，
+     * 所以「谁在这个房里」= 「哪个 bot 的 domain 是这个房」。不再有 `room_members` 那份拷贝。
+     * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
+     */
     const readMembers = (): Record<string, RoomMember[]> => {
-        const rows = db.prepare('SELECT * FROM room_members ORDER BY entity_id, position ASC').all() as Array<
-            Record<string, unknown>
-        >;
-        // 实例 id → 出生模板：`room_members` 只存 bot_id，重启后没有 profileId 就解析不出名字 / 模型
-
+        const rows = db
+            .prepare('SELECT id, domain_id FROM bots WHERE domain_id IS NOT NULL ORDER BY created_at, rowid')
+            .all() as Array<{ id: string; domain_id: string }>;
         const out: Record<string, RoomMember[]> = {};
-        for (const row of rows) {
-            const id = String(row['entity_id']);
-            const botId = String(row['bot_id']);
-            const member: RoomMember = {
-                botId,
-                ...(row['persona'] === null ? {} : { persona: String(row['persona']) }),
-            };
-            (out[id] ??= []).push(member);
-        }
+        for (const row of rows) (out[row.domain_id] ??= []).push({ botId: row.id });
         return out;
     };
 
@@ -2739,13 +2719,10 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 .prepare('UPDATE bots SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
                 .run(Date.now(), botId);
             /*
-             * 同步移出房间成员（059 注释里的第二条）。
-             *
-             * 只打 `deleted_at` 而把 `room_members` 留着的话，@ 列表 / 「能叫醒的人」
-             * 仍然包含这个 bot —— 用户要的正是「不再 room 里出现」。放在同一个同步动作里，
-             * 不依赖调用方记得再调一次 `setMembers`（那种「记得」正是幽灵成员的来源）。
+             * 不用再同步成员表（2026-12-10，u235 步 D）：成员是 `bots.domain_id` 派生的，
+             * 且 `readBots()` 默认只读存活行 —— 打了 `deleted_at` 就从 @ 列表里消失了。
+             * 以前这里还得 `DELETE FROM room_members`，正是「两份真源要手动对齐」的现场。
              */
-            db.prepare('DELETE FROM room_members WHERE bot_id = ?').run(botId);
             return result.changes > 0;
         },
         restoreBot(botId: string): boolean {
@@ -3088,33 +3065,6 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         asksDerivedOf(entityId: string): AskRecord[] {
             return deriveAsks(db, entityId);
         },
-        setMembers(roomId: string, members: readonly RoomMember[]): void {
-            db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
-            const insert = db.prepare(
-                'INSERT INTO room_members (entity_id, bot_id, position, persona) VALUES (?,?,?,?)',
-            );
-            /*
-             * 入参**必须允许重复**（2026-12-08 崩溃修复，同 PR #781）。
-             *
-             * `room_members` 的主键是 `(entity_id, bot_id)`，同一个 bot 只能占一个席位；
-             * 但上层算出成员名单的地方都可能给出重复 id —— 尤其是 `use: owner` 的工作流：
-             * 多个阶段都指向 owner bot，`Object.values(run.bots)` 就是同一个 id 出现多次。
-             *
-             * 以前这里直接 forEach 插，重复就抛 `UNIQUE constraint failed` —— 而那正好发生在
-             * `bootstrapRooms()` 里，于是**整个进程启动失败**（真库 fl-01a25500 实测：起不来）。
-             * 一个「列表里有重复」的数据问题不该能把服务打死，所以在**唯一写入口**兜住：
-             * 按 botId 去重、保留首次出现（= 上层给的顺序，成员位置就是 @ 列表顺序）。
-             *
-             * 去重放在这层而不是只靠调用方修：调用点有 8 处（启动装配 / 自愈 / 删角色 / 推送 spec…），
-             * 每处都要记得去重的话，漏一处就是又一次崩溃。
-             */
-            const seen = new Set<string>();
-            for (const member of members) {
-                if (seen.has(member.botId)) continue;
-                seen.add(member.botId);
-                insert.run(roomId, member.botId, seen.size - 1, member.persona ?? null);
-            }
-        },
         deleteRoom(roomId: string): void {
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
             const task = dataRoot === undefined ? undefined : readTask(roomId);
@@ -3123,7 +3073,16 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             db.prepare('DELETE FROM room_entries WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM turn_open WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
-            db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
+            /*
+             * 这个领域自己的 bot（2026-12-10，u235 步 D）：`bots` 没有 `REFERENCES entities`
+             * 外键（它是并行的第二张父表），实体行级联删不到它 —— 但「房间没了」就得算
+             * 「领域的 bot 也没了」，否则派生成员（`bots.domain_id`）会继续指向一个不存在的房。
+             *
+             * 顺序：**先收拾会话**（`removeJournalsOfRoom` 按 `bots.domain_id` 找这个房的 bot），
+             * 再删 bot 行 —— 反过来的话它查不到人了，会话文件就留在磁盘上。
+             */
+            removeJournalsOfRoom(roomId);
+            db.prepare('DELETE FROM bots WHERE domain_id = ?').run(roomId);
             // `ask.*` 事件跟着 `entities` 行级联删（`events.subject` 有 ON DELETE CASCADE），
             // 2026-12-09 起不再有一张单独的 `asks` 表要清。
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);
@@ -3139,8 +3098,6 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(roomId)}`);
             // 身份一行 + 域行（tasks / projects 靠 ON DELETE CASCADE 跟着走）
             db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
-            // 会话正文在文件里（`.jsonl`），不在库表；库删干净后再清文件（失败只是残留，不会丢库）
-            removeJournalsOfRoom(roomId);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）
             if (dataRoot !== undefined && task !== undefined) mirror(() => trashTaskDir(dataRoot, task));
             // 外置的工具输出正文**真删**（不是挪 _trash）：它是可重建的中间产物，

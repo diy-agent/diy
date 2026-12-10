@@ -1398,11 +1398,17 @@ export class RoomActor {
         }));
     }
 
-    // ── 成员变更（持久化在这里，不在 server）────────────────────
+    // ── 成员变更（**只在内存里**；2026-12-10 起成员不再落库）────────────────────
 
+    /**
+     * 换成员：只动内存里的名单。
+     *
+     * `room_members` 已退役（u235 步 D）—— 成员是 `bots.domain_id` / `flow_runs` 派生的，
+     * 宿主每次现算（`membersOf`）。这里写成方法只是为了「成员变了要收拾 session」这一串副作用
+     * 有个入口，不再承担持久化：库里的那份拷贝只会和派生结果渐行渐远。
+     */
     setMembers(members: readonly RoomMember[]): void {
         this.deps.spec.members = [...members];
-        this.deps.store.setMembers(this.id, this.deps.spec.members);
         this.deps.store.saveRoom(this.deps.spec);
         // 退出的成员把 session 一并丢掉（再进来会按日志重建）
         const keep = new Set(members.map((member) => member.botId));
