@@ -689,30 +689,36 @@ function InitialContext({
         <div className="space-y-2">
             <div className="text-xs">
                 <span className="font-medium text-foreground">初始上下文</span>
-                <span className="ml-2 text-muted-foreground">{delta.summary.replace(/^初始请求：/, '')}</span>
+                {/* 这里只报「有什么」，字节数全在「体量」页签（用户 2026-12-10：
+                    正文区只讲内容） */}
+                <span className="ml-2 text-muted-foreground">
+                    system {String((delta.systemItems ?? []).length)} 节 · 工具 {String((delta.toolItems ?? []).length)}{' '}
+                    个 · {String(delta.items.length)} 条输入消息
+                </span>
             </div>
             {(delta.systemItems ?? []).length === 0 ? null : (
                 <div className="space-y-1">
+                    {/* 节名只在**收起**时露一行摘要；展开后不再重复列 —— 那些行就是正文的头几行，
+                        平铺在框外会看着像「正文跑到 code 框外面了」（用户 2026-12-10 报的） */}
                     <FoldHeader open={showSystem} onToggle={() => setShowSystem((value) => !value)}>
-                        system 分节（{String((delta.systemItems ?? []).length)} 节）
+                        system（{String((delta.systemItems ?? []).length)} 节）
                         {detail?.system === undefined
                             ? '，全文拿不到'
                             : isTruncated(detail.system)
                               ? '，全文在 span 上被截断（末尾 …(+N chars)）'
                               : ''}
                     </FoldHeader>
-                    {(delta.systemItems ?? []).map((part) => (
-                        <div key={part.label} className="pl-4 text-xs">
-                            <span className="min-w-0 truncate text-foreground">{part.label}</span>
-                        </div>
-                    ))}
                     {showSystem ? (
                         <CodePane
                             text={detail?.system}
                             empty="拿不到 system 全文：正文开关关着，或 trace 文件已轮转（`diy2 traces inspect` 也是同一份）"
                             height="max-h-96"
                         />
-                    ) : null}
+                    ) : (
+                        <div className="truncate pl-4 text-xs text-muted-foreground">
+                            {(delta.systemItems ?? []).map((part) => part.label).join(' · ')}
+                        </div>
+                    )}
                 </div>
             )}
             {(delta.toolItems ?? []).length === 0 ? null : (
