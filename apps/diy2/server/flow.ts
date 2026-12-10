@@ -115,6 +115,26 @@ export interface FlowHostDeps {
  * 5 分钟太短 —— 实测 bot 在 34 分钟里每分钟都在调工具，照样被 5 分钟判死。
  */
 const STALL_MS = 10 * 60 * 1000;
+/**
+ * 同一步最多追问几次（u217）。
+ *
+ * 背景（`fl-01a25142` 真现场）：dev 阶段跑了 3 个 turn、183 次模型请求，**一次
+ * `submit_step_result` 都没调**，然后 turn.end 之后没人再问它 —— 一直等到 `STALL_MS`
+ * 判死（10 分钟）。这条补的就是那个空档：轮结束了却没交结论，就再去问一次。
+ *
+ * 为什么有上限：模型可能反复「跑一轮、不交结论」，无限追问就是无限烧钱；
+ * 问过 `NUDGE_LIMIT` 次还不行，就交回看门狗按 `STALL_MS` 收口。
+ */
+const NUDGE_LIMIT = 2;
+/**
+ * 「这一轮真的结束了」到「该问它」之间的等待（u217）。
+ *
+ * 为什么不立刻问：`onTurnEnd` 与「给下一阶段发指令」是两条相邻的路径 —— 刚交完结论、
+ * 下一阶段的指令刚发出去时房间可能还没置成 busy，立刻追问就是**对着一条刚起跑的步骤**
+ * 问「你怎么不交结论」。用「这条 running 的 step 已经 90 秒没动过」当判据，
+ * 既避开那个缝，又比 STALL_MS（10 分钟）早得多 —— 正好补上「没人问它」的空档。
+ */
+const NUDGE_AFTER_MS = 90 * 1000;
 
 /** 内置 spec（库里改过的优先；查不到才回落到这里） */
 export const BUILTIN_FLOWS: Record<string, { name: string; stages: FlowStage[] }> = {
@@ -703,6 +723,76 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * 为什么还要看时长：房间不忙 ≠ 刚开跑。`launch()` 之后到 bot 真正开跑有个缝，
      * 没有时长兜底会在那个缝里误判。
      */
+    /**
+     * 这一轮结束了却没交结论？去问它一次（u217）。
+     *
+     * 判据（只在**这一个空档**里动手）：
+     *   · 当前阶段还有一条 `running` 的 step（交了结论的话它早就 passed / rejected 了）；
+     *   · 房间**不忙** —— 忙说明还有一轮在跑，那不是「没人管」，别去插话；
+     *   · 这一步还没被问够 `NUDGE_LIMIT` 次。
+     *
+     * 为什么必需（`fl-01a25142` 真现场）：dev 阶段 3 个 turn、183 次模型请求，
+     * 一次 `submit_step_result` 都没调，`onTurnEnd` 里只有 `reapStalled` —— 而刚 turn.end
+     * 时 `waitedMs ≈ 0` 必然不 stale，于是**没有任何人去问它**，run 停在 running 直到
+     * 10 分钟后被看门狗判死。用户看到的就是「它明明还在，就是不往下走」。
+     *
+     * 为什么带计数：`history` 里记 `action: 'nudge'`，事后能回答「这一步被追问过几次」；
+     * 到上限就停手，把收口交回看门狗（无限追问 = 无限烧钱）。
+     */
+    async function nudgeIfSilent(runId: string): Promise<void> {
+        const run = store.flowRunOf(runId);
+        if (run === undefined || run.status !== 'running' || run.roomId === null) return;
+        const stageId = run.currentStage;
+        if (stageId === null) return;
+        const stage = run.stages.find((item) => item.id === stageId);
+        if (stage === undefined) return;
+        const step = store
+            .listFlowStepRuns(run.id)
+            .filter((item) => item.stage === stageId)
+            .at(-1);
+        if (step === undefined || step.status !== 'running') return;
+        // 刚起跑的步骤不追问（见 `NUDGE_AFTER_MS`：避开「下一阶段指令刚发出」那个缝）
+        if (now() - step.updatedAt < NUDGE_AFTER_MS) return;
+        // 房间忙 = 还有一轮在跑，这不是「没人管」
+        if (deps.isRoomBusy(run.roomId)) return;
+        const botId = run.bots[stageId];
+        if (botId === undefined) return;
+        /*
+         * 「这一步被问过几次」的窗口 = 进入当前阶段的时刻之后。
+         * 用 step.createdAt 当起点：retry 会复用那条记录（updatedAt 变、createdAt 不变），
+         * 但打回 / 重跑会新建一条 —— 换了一条新记录就该重新给满追问额度。
+         */
+        const asked = run.history.filter(
+            (entry) => entry.action === 'nudge' && entry.from === stageId && entry.at >= step.createdAt,
+        ).length;
+        if (asked >= NUDGE_LIMIT) return;
+        const next = save(run, {
+            history: pushHistory(run, {
+                action: 'nudge',
+                from: stageId,
+                to: stageId,
+                by: 'bot',
+                reason: `第 ${String(asked + 1)} 次追问：这一轮结束了但没交结论`,
+            }),
+            updatedAt: now(),
+        });
+        syncRoom(next);
+        await deps.saySystem(
+            run.roomId,
+            `「${stage.name}」这一轮结束了，但没交结论 —— 追问第 ${String(asked + 1)} 次（上限 ${String(NUDGE_LIMIT)}）。`,
+        );
+        await deps.sayAsBot(
+            run.roomId,
+            botId,
+            [
+                '上一轮结束了，但你没有调用 submit_step_result —— 引擎不知道这一步算不算做完。',
+                '如果做完了：调用 submit_step_result（verdict=pass，并把已满足的验收项按 id 标上）。',
+                '如果做不完：交 verdict=reject，reason 写清卡在哪 / 哪条验收项没满足。',
+            ].join('\n'),
+            { runId: run.id, nodeId: stageId, stepRunId: step.id },
+        );
+    }
+
     function reapStalled(runId: string): FlowSnapshot | null {
         const found = store.flowRunOf(runId);
         if (found === undefined) return null;
@@ -1401,6 +1491,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const stageBot = run.currentStage === null ? undefined : run.bots[run.currentStage];
             if (stageBot === undefined || stageBot !== input.botId) return;
             reapStalled(run.id);
+            await nudgeIfSilent(run.id);
         },
 
         /**
@@ -1461,6 +1552,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                         const before = store.flowRunOf(run.id);
                         if (before === undefined || before.status !== 'running') continue;
                         const after = reapStalled(run.id);
+                        // 没交结论但还在 running：问它一句（有上限，见 nudgeIfSilent）
+                        if (after !== null && after.status === 'running') void nudgeIfSilent(run.id);
                         // 只在真的收口了才说话（平时一声不吭，免得日志被刷）
                         if (after !== null && before.status === 'running' && after.status !== 'running') {
                             console.warn(`[flow] 看门狗收口 ${run.id}：${String(after.reason ?? 'unknown')}`);

@@ -1211,3 +1211,93 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
         }
     });
 });
+
+
+/** 把当前阶段那条 running 的 step 改成「90 秒没动过」——追问的判据是「它真的停在原地」 */
+function ageCurrentStep(h: ReturnType<typeof makeFlow>, runId: string): void {
+    const run = h.store.flowRunOf(runId)!;
+    const step = h.store
+        .listFlowStepRuns(runId)
+        .filter((item) => item.stage === run.currentStage)
+        .at(-1);
+    if (step === undefined) return;
+    h.store.saveFlowStepRun({ ...step, updatedAt: Date.now() - 120_000 });
+}
+
+describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
+    /*
+     * 真现场（`fl-01a25142`）：dev 阶段 3 个 turn / 183 次请求，一次 `submit_step_result` 都没调，
+     * turn.end 之后没人再问它 —— run 停在 running 直到 10 分钟后被看门狗判死。
+     * 这里钉住「问一次」与「问够就停」。
+     */
+    it('turn 结束但这一步还没结论 → 追问一次（房间里有说明，历史留痕）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const room = h.store.flowRunOf(runId)!.roomId!;
+        const botId = h.store.flowRunOf(runId)!.bots['dev']!;
+        ageCurrentStep(h, runId);
+        const before = h.sent.length;
+
+        await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+
+        // 又发了一条指令给同一个 bot：这就是「去问它」
+        expect(h.sent.length).toBe(before + 1);
+        expect(h.sent.at(-1)!.botId).toBe(botId);
+        expect(h.sent.at(-1)!.text).toContain('submit_step_result');
+        // 房间里也写了一句（人看得见这一步在绕圈）
+        expect(h.systems.some((item) => item.text.includes('追问第 1 次'))).toBe(true);
+        // 历史留痕：能回答「这一步被追问过几次」
+        const nudges = h.store.flowRunOf(runId)!.history.filter((entry) => entry.action === 'nudge');
+        expect(nudges).toHaveLength(1);
+        expect(nudges[0]).toMatchObject({ from: 'dev', to: 'dev', by: 'bot' });
+    });
+
+    it('追问有上限：问够 2 次就不再问（剩下的交看门狗）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        const room = run.roomId!;
+        const botId = run.bots['dev']!;
+        ageCurrentStep(h, runId);
+        const base = h.sent.length;
+
+        for (let i = 0; i < 5; i += 1) await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+
+        // 只多问 2 次（NUDGE_LIMIT）
+        expect(h.sent.length).toBe(base + 2);
+        expect(h.store.flowRunOf(runId)!.history.filter((entry) => entry.action === 'nudge')).toHaveLength(2);
+    });
+
+    it('已经交了结论就不再追问（交过的那条路本来就有推进）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        const room = run.roomId!;
+        const botId = run.bots['dev']!;
+
+        ageCurrentStep(h, runId);
+        await h.flow.report({ roomId: room, botId, verdict: 'pass', reason: '做完了' });
+        await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+
+        /*
+         * 注意：这里 `sent` **会**变多 —— 交了结论那条路本来就会推进到下一阶段、
+         * 给下一阶段发指令（同一只 owner bot）。所以判据不是「没发东西」，
+         * 而是「没发**追问**」：历史里没有 nudge、房间里也没有「追问第 N 次」。
+         */
+        expect(h.store.flowRunOf(runId)!.history.some((entry) => entry.action === 'nudge')).toBe(false);
+        expect(h.systems.some((item) => item.text.includes('追问第'))).toBe(false);
+    });
+
+    it('房间还在忙时不去插话（那不是「没人管」）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        ageCurrentStep(h, runId);
+        h.setBusy(true);
+        const base = h.sent.length;
+
+        await h.flow.onTurnEnd({ roomId: run.roomId!, botId: run.bots['dev']!, reason: 'completed' });
+
+        expect(h.sent.length).toBe(base);
+    });
+});
