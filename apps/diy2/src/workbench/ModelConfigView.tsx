@@ -21,6 +21,8 @@ import { diy2, Modal, modelConfig, type ModelConfigProvider, type ModelConfigSna
 import { useForm } from '@tanstack/react-form';
 import * as React from 'react';
 
+import { DefaultModelCard } from './DefaultModelCard';
+
 /** 错误信息：服务端的话原样带出来（catalog 的报错里有 provider id 与原因） */
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -245,6 +247,12 @@ export function ModelConfigView() {
     return (
         <div className="grid h-full min-h-0 grid-cols-[minmax(232px,288px)_1fr] bg-background text-foreground">
             <aside className="flex min-h-0 flex-col border-r border-border">
+                {/* 缺省模型 / 视觉模型（2026-12-10 用户：「默认模型的 UI 配置丢了」）——
+                    DefaultModelCard 原本挂在已下线的「机器人」页顶部，随那页一起没人渲染了。
+                    放回这里：模型页左上方，比藏在别处更好找。 */}
+                <div className="border-b border-border p-2.5">
+                    <DefaultModelCard />
+                </div>
                 <div className="space-y-2.5 border-b border-border p-3">
                     <input
                         value={query}
@@ -301,9 +309,7 @@ export function ModelConfigView() {
                     onRun={run}
                     onAdded={setSelected}
                 />
-                {/* 压缩是**运行配置**，不是模型目录的一部分；放在设置页最下面一小块，
-                    够用又不跟 provider / 账号挤在一起。 */}
-                <CompressionConfig />
+
             </aside>
 
             <main className="min-h-0 overflow-auto">
@@ -1552,104 +1558,3 @@ function AddCustomProvider({
     );
 }
 
-
-/**
- * 自动压缩的触发线（2026-12-09 用户：自动压缩没法测）。
- *
- * 默认的触发线是「窗口 − max(10%, 16k)」（128k 窗口 ≈ 112k token）—— 正常对话几十轮
- * 也摸不到，于是这条链路等于没法验。这里给一个**覆盖值**：填 2000，几轮就能看见它真的跑。
- * 留空 = 恢复缺省（按窗口推算），不是「关掉压缩」。
- *
- * 落盘到 `<home>/compact.json`（重启仍生效）；后端是 `diy2.compact.save`。
- */
-function CompressionConfig() {
-    const [value, setValue] = React.useState('');
-    const [loaded, setLoaded] = React.useState(false);
-    const [note, setNote] = React.useState<string | undefined>();
-    const [busy, setBusy] = React.useState(false);
-
-    React.useEffect(() => {
-        let alive = true;
-        const api = diy2.compactConfig;
-        if (api === undefined) {
-            setLoaded(true);
-            return;
-        }
-        void api
-            .get()
-            .then((back) => {
-                if (!alive) return;
-                setValue(back.triggerTokens === null ? '' : String(back.triggerTokens));
-            })
-            .catch(() => {
-                /* 老服务端 / 没这组：保持空，保存时会报原因 */
-            })
-            .finally(() => {
-                if (alive) setLoaded(true);
-            });
-        return () => {
-            alive = false;
-        };
-    }, []);
-
-    const save = (next: number | null): void => {
-        const api = diy2.compactConfig;
-        if (api === undefined) {
-            setNote('这个服务端没有压缩配置接口（旧版本）');
-            return;
-        }
-        setBusy(true);
-        setNote(undefined);
-        void api.save({ triggerTokens: next }).then(
-            (back) => {
-                setValue(back.triggerTokens === null ? '' : String(back.triggerTokens));
-                setNote(back.triggerTokens === null ? '已恢复缺省（按窗口推算）' : `已保存：超过 ${String(back.triggerTokens)} token 就自动压`);
-                setBusy(false);
-            },
-            (error: unknown) => {
-                setNote(error instanceof Error ? error.message : String(error));
-                setBusy(false);
-            },
-        );
-    };
-
-    return (
-        <div className="space-y-1.5 border-t border-border p-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">自动压缩</div>
-            <label className="flex items-center gap-2 text-xs">
-                <span className="shrink-0 text-muted-foreground">触发线</span>
-                <input
-                    value={value}
-                    disabled={!loaded || busy}
-                    onChange={(event) => setValue(event.target.value.replace(/[^0-9]/g, ''))}
-                    placeholder="缺省（按窗口推算）"
-                    inputMode="numeric"
-                    className="w-24 rounded border border-border bg-card px-1.5 py-1 tabular-nums outline-none focus:border-ring"
-                />
-                <span className="text-muted-foreground">token</span>
-            </label>
-            <div className="flex items-center gap-1.5">
-                <button
-                    type="button"
-                    disabled={!loaded || busy}
-                    onClick={() => save(value === '' ? null : Number(value))}
-                    className="rounded border border-border px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
-                >
-                    保存
-                </button>
-                <button
-                    type="button"
-                    disabled={!loaded || busy}
-                    onClick={() => save(null)}
-                    className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-50"
-                >
-                    恢复缺省
-                </button>
-            </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
-                设成小值（如 2000）可以几轮内看到自动压缩真的跑起来；留空 = 按模型窗口推算。
-            </p>
-            {note === undefined ? null : <p className="text-[11px] text-muted-foreground">{note}</p>}
-        </div>
-    );
-}
