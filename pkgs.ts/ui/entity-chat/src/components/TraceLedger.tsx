@@ -22,6 +22,7 @@ import * as React from 'react';
 import type { RequestRecord } from '@diy-agent/chat-core';
 
 import { diy2 as client } from '../store';
+import { bytesOf, reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
 import { CodePane, FoldHeader, SideBySideDiff } from './CodePane';
 
 /** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
@@ -909,12 +910,80 @@ function BytesBody({ detail }: { detail: InspectRequestView }): React.JSX.Elemen
  * 2026-12-10 用户：「不是 demo 里的左右结构」—— 原来是行内展开、整列堆叠，
  * 现在左边只放账本（点行 = 选中），右边是这个面板。
  */
+/**
+ * 「这段真的发出去了吗」—— 原件里的 system 对 本机记录里的 system（u49，用户 2026-12-10）。
+ *
+ * 为什么值得单独一行：本机显示的那份来自会话日志（我们自己写的），原件来自上游收到的字节。
+ * 两者一旦不同，说明「界面给你看的东西≠实际发出去的东西」，那这台视图就白做了。
+ */
+function SystemReconcile({
+    rawSystem,
+    localSystem,
+}: {
+    rawSystem: string | undefined;
+    localSystem: string | undefined;
+}): React.JSX.Element {
+    const [open, setOpen] = React.useState(false);
+    const verdict = reconcileSystem(rawSystem, localSystem);
+    if (verdict.kind === 'no-local') {
+        return (
+            <div className="rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground">
+                本机没存 system 正文（这一轮内容捕获关着）—— 只能看原件，无从逐字对账。
+            </div>
+        );
+    }
+    if (verdict.kind === 'no-raw') {
+        return (
+            <div className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-600">
+                请求里没有 system 消息，本机却记了 {kb(verdict.localBytes)} —— 两边口径不同，值得查。
+            </div>
+        );
+    }
+    if (verdict.kind === 'same') {
+        return (
+            <div className="rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground">
+                system 上下文与本机记录逐字一致（{kb(verdict.bytes)} · {verdict.lines} 行）
+            </div>
+        );
+    }
+    if (verdict.kind === 'truncated') {
+        // 本机那份是被预算截断的（span 上每请求 4KB 级）：不是「另一段文本」，别当不一致喊
+        return (
+            <div className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-600">
+                本机显示的是截断版：{kb(verdict.localBytes)} / {verdict.localLines} 行，请求原件是{' '}
+                {kb(verdict.rawBytes)} / {verdict.rawLines} 行 —— 以原件为准。
+            </div>
+        );
+    }
+    return (
+        <div className="space-y-1">
+            <div className="rounded border border-amber-500/40 px-2 py-1 text-xs text-amber-600">
+                与本机记录不一致：本地 {kb(verdict.localBytes)} / 请求 {kb(verdict.rawBytes)}，第{' '}
+                {verdict.firstLine} 行起不同{' '}
+                <button
+                    type="button"
+                    className="ml-1 underline underline-offset-2"
+                    onClick={() => {
+                        setOpen((value) => !value);
+                    }}
+                >
+                    {open ? '收起' : '看并排'}
+                </button>
+            </div>
+            {!open || rawSystem === undefined || localSystem === undefined ? null : (
+                <SideBySideDiff before={localSystem} after={rawSystem} height="max-h-96" />
+            )}
+        </div>
+    );
+}
+
 function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
     const panes = panesOf(row.kind);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
     const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
-    const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes';
+    // `raw` 也要 inspect：原件里的 system 要拿本机那份来对账（u49）
+    const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes' || pane === 'raw';
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const delta = row.requestIndex === undefined ? undefined : data?.deltas?.[row.requestIndex - 1];
@@ -962,8 +1031,9 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
             // 原件：逐字节的请求体。拉不到就说清原因（没存 / 已轮转 / 指纹对不上）
             if (raw.reason !== undefined) return <div className="py-1 text-xs text-muted-foreground">{raw.reason}</div>;
             if (raw.data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+            const shape = shapeOfRawBody(raw.data.body);
             return (
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                         <span>
                             {raw.data.method} {raw.data.url}
@@ -973,6 +1043,13 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                         {raw.data.modelKey === undefined ? null : <span>{raw.data.modelKey}</span>}
                         <span>（解压后校验一致）</span>
                     </div>
+                    {shape === undefined ? null : (
+                        <div className="text-xs text-muted-foreground">
+                            请求里：system {kb(bytesOf(shape.system ?? ''))} · 消息 {shape.messages}{' '}
+                            条 · 工具 {shape.tools} 个
+                        </div>
+                    )}
+                    <SystemReconcile rawSystem={shape?.system} localSystem={detail?.system} />
                     <CodePane text={raw.data.body} empty="（请求体是空的）" height="max-h-96" />
                 </div>
             );
