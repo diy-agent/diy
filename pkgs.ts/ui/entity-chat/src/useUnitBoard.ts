@@ -24,6 +24,8 @@ export function useUnitBoard(roomId: string): {
     setFocus: (unit: string | null) => void;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
     setClosed: (unit: string, closed: boolean) => void;
+    /** 批量验收：一次把这条的全部验收勾上并关掉 */
+    acceptAll: (unit: string) => void;
 } {
     const [board, setBoard] = React.useState<UnitBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
@@ -88,5 +90,17 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
-    return { board, error, setFocus, setClosed };
+    const acceptAll = React.useCallback(
+        (unit: string): void => {
+            void diy2.units
+                .accept(roomId, unit)
+                .then(load)
+                .catch((cause: unknown) => {
+                    setError(cause instanceof Error ? cause.message : String(cause));
+                });
+        },
+        [roomId, load],
+    );
+
+    return { board, error, setFocus, setClosed, acceptAll };
 }

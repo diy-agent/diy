@@ -263,6 +263,8 @@ export interface UnitBoardView {
     focus: string | null;
     /** 现在能挑的：open 且不是 `focus` */
     ready: string[];
+    /** **等你验收**：bot 全勾完、人还没全勾的那些（卡上「等你验收」按钮的依据） */
+    waiting: string[];
     /** 已经关闭的（界面上叫「历史」） */
     closed: string[];
 }
@@ -550,6 +552,13 @@ export class RpcChatClient implements ChatClient {
          */
         close: (id: string, unit: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
             this.call('units.close', { id, unit, closed }),
+        /**
+         * **批量验收**：一次把这的所有验收勾上、并把它关掉（2026-12-09 用户裁「降人的门槛」）。
+         *
+         * 逐条勾一张 3~5 条验收的卡要点 3~5 次；实测 877 条验收人勾过 0 条 —— 门槛高到没人走。
+         */
+        accept: (id: string, unit: string): Promise<{ ok: boolean; accepted: number; total: number; status: 'closed' }> =>
+            this.call('units.accept', { id, unit }),
     };
 
     /**
