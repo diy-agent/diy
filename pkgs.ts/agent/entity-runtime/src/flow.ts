@@ -119,13 +119,17 @@ export interface FlowAcceptanceItem {
 export interface FlowHistoryEntry {
     readonly at: number;
     /**
-     * start / advance / back / cancel / complete / **push-spec**
+     * start / advance / back / cancel / complete / push-spec / **nudge**
      *
      * `push-spec` = 人把新的流程定义推给了这条 run（2026-12-06 u152）：
      * 它的 `stages` 快照被替换成新 spec，历史要留痕 —— 否则事后看「为什么这一步重跑了」
      * 找不到原因（看起来像凭空回到上一个阶段）。
+     *
+     * `nudge` = 引擎**追问**（u217）：这个阶段那一轮结束了，但 bot 没交 `submit_step_result`，
+     * 于是又去问它一次。有这条才回答得出「这一步被追问过几次」—— 只发消息不留痕的话，
+     * 事后只看到房间里忽然多了一句话，判断不出是重试、打回还是追问。
      */
-    readonly action: 'start' | 'advance' | 'back' | 'cancel' | 'complete' | 'push-spec';
+    readonly action: 'start' | 'advance' | 'back' | 'cancel' | 'complete' | 'push-spec' | 'nudge';
     readonly from?: string;
     readonly to?: string;
     /** 谁做的：human / bot / workflow */
