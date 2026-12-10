@@ -15,6 +15,7 @@ import {
     chunkCountOfSystem,
     contentCapturePlanOf,
     digestRequestBody,
+    capturePlanOf,
     digestRequest,
     fingerprint,
     outputAttributesOf,
@@ -298,5 +299,22 @@ describe('辅助：指纹与小节切分', () => {
 
     it('空 system 算 0 节', () => {
         expect(chunkCountOfSystem('')).toBe(0);
+    });
+});
+
+describe('capturePlanOf：捕获永远开（u47：本地要能看全文）', () => {
+    it('生产环境也开 —— 外送要不要带正文是导出侧的事', () => {
+        const env = { DIY_ENV: 'production' };
+        // 外送裁决仍然是「生产缺省关」
+        expect(contentCapturePlanOf(env).enabled).toBe(false);
+        // 捕获计划永远开着
+        expect(capturePlanOf(env).enabled).toBe(true);
+        // 显式关掉外送也不影响捕获
+        expect(capturePlanOf({ ...env, DIY2_OTEL_CONTENT: '0' }).enabled).toBe(true);
+    });
+
+    it('预算仍可调（沿用的是同一组 env）', () => {
+        const plan = capturePlanOf({ DIY2_OTEL_CONTENT_MAX_CHARS: '50' });
+        expect(plan.maxChars).toBe(50);
     });
 });

@@ -79,6 +79,20 @@ function isDevLike(env: NodeJS.ProcessEnv): boolean {
     return mode === 'development' || mode === 'test';
 }
 
+/**
+ * **捕获**用的 plan：永远开（2026-12-10 用户裁）。
+ *
+ * 为什么拆成两个：原来一个 `DIY2_OTEL_CONTENT` 同时管「本地落盘」和「外送第三方」，
+ * 于是生产上关掉外送 ⇒ 本地也拿不到正文 ⇒ 界面只能看 80 字 preview（「做不了逐行 diff」）。
+ * 现在：**本地永远带正文**（数据不出本机，界面 / CLI 要能真的看文本），
+ * **外送**仍由 `contentCapturePlanOf` 裁决 —— 外送侧在 `apps/diy2/server/content-policy.ts`
+ * 按这个 plan 把正文属性剔掉，元数据（字节数 / 指纹 / 条数）照发。
+ */
+export function capturePlanOf(env: NodeJS.ProcessEnv = process.env): ContentCapturePlan {
+    const { maxChars, maxMessages, maxBytes } = contentCapturePlanOf(env);
+    return { enabled: true, maxChars, maxMessages, maxBytes };
+}
+
 export function contentCapturePlanOf(env: NodeJS.ProcessEnv = process.env): ContentCapturePlan {
     const maxChars = parsePositive(env['DIY2_OTEL_CONTENT_MAX_CHARS']) ?? DEFAULT_MAX_CHARS;
     const maxMessages = parsePositive(env['DIY2_OTEL_CONTENT_MAX_MESSAGES']) ?? DEFAULT_MAX_MESSAGES;

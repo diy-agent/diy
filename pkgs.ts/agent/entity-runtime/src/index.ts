@@ -234,6 +234,7 @@ export {
 
 // 观测正文的捕获裁决（u7 / u12）：开关三级优先一处定义，装配层与测试都从这里取
 export {
+    capturePlanOf,
     contentCapturePlanOf,
     digestRequest as contentDigestOf,
     outputAttributesOf,

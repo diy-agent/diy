@@ -25,7 +25,7 @@ import { costOf } from '@diy-agent/llm-provider/cost';
 import { captureCase } from './case-capture';
 import { digestRequest, type RequestRecord } from './request-log';
 import {
-    contentCapturePlanOf,
+    capturePlanOf,
     digestRequest as contentDigestOf,
     outputAttributesOf,
     requestAttributesOf,
@@ -414,7 +414,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * ⚠️ 开关只管**正文**，不管**构成**：字节 / 条数 / 小节数这类元数据不敏感、也不吃额度，
      * 关着正文时它们照旧要有一一判据是「关了同名正文键消失、但 `diy2.request.bytes` 还在」。
      */
-    const contentPlan: ContentCapturePlan = contentCapturePlanOf();
+    // 捕获永远开（u47，本地要能看全文）；外送带不带正文由导出侧按 `contentCapturePlanOf` 剔
+    const contentPlan: ContentCapturePlan = capturePlanOf();
     /**
      * 最近一次请求的构成 + 正文（**只记最近一次**）。
      *

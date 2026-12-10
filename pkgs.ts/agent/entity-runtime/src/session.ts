@@ -22,7 +22,7 @@ import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './
 import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
-import { contentCapturePlanOf } from './llm-content';
+import { capturePlanOf } from './llm-content';
 import { friendlyError } from './errors';
 import {
     BASE_BACKOFF_MS,
@@ -1841,10 +1841,11 @@ export class BotSession {
              * trace 级 input/output 决定 trace 列表里读不读得懂）。
              *
              * 输入 = 这一轮被唤醒的那些人话（`items`），输出 = bot 这一轮吐出来的正文。
-             * 不写全部函数参数（skill 的提醒：那是噪音 + 泄敏）。正文受同一个开关控 ——
-             * 关了就不写，与 span 上的 `gen_ai.*.messages` 同进同出。
+             * 不写全部函数参数（skill 的提醒：那是噪音 + 泄敏）。正文捕获**永远开**
+             * （u47：本地要能看全文）；真不许出本机的那一份由导出侧剔（`server/content-policy.ts`）。
              */
-            const capturePlan = contentCapturePlanOf();
+            // 捕获永远开（u47）：本地要能看全文；外送要不要带正文由导出侧剔
+            const capturePlan = capturePlanOf();
             if (capturePlan.enabled) {
                 const input = items
                     .map((item) => item.text)
