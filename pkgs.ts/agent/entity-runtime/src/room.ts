@@ -940,6 +940,34 @@ export class RoomActor {
     }
 
     /**
+     * **暂停**这一摊（2026-12-10，u239 / u57）：停掉在跑的那一轮 + 记下 `paused`。
+     *
+     * 为什么不只是 cancel：`cancel` 只是「这一轮别说了」，进程重启后 `recover()` 照样
+     * 会把没投完的消息重投一遍 —— 用户按了暂停，机器一重启就自己跑起来，正是 2026-12-03
+     * 报过的担忧。所以状态要**落库**（`bots.state`），由 `recover()` 按它甄别。
+     *
+     * 落在 bot 上而不是 room 上：领域就是 bot，这一摊停没停是它自己的事。
+     */
+    pause(): void {
+        this.cancel();
+        this.deps.store.setRoomStatus(this.id, 'paused');
+    }
+
+    /** 继续：状态回 active（停下的那一轮不会自己重来，排队中的投递在下次被叫起时照常走） */
+    resume(): void {
+        this.deps.store.setRoomStatus(this.id, 'active');
+    }
+
+    /**
+     * **停止**：取消在跑的那一轮并把状态记成 `stopped`（重启也不再自动续跑，与 `paused` 同效，
+     * 语义差别只在于「人打算不再要它了」—— 恢复要显式 `resume`）。
+     */
+    halt(): void {
+        this.cancel();
+        this.deps.store.setRoomStatus(this.id, 'stopped');
+    }
+
+    /**
      * 停止：不给 botId 就停整个房间；给了只停那个成员。
      * 开会时"谁在说"是分开的，停一个人不该把别人也停掉。
      */

@@ -13,6 +13,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
     'bot-parent': 'ebd094b5247b51d6', /* 079-bot-parent.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
+    'bot-state': '11f9f18ec387860e', /* 080-bot-state.ts */
     'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
     'bots-table': '76bda4c77ebe6e43', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */

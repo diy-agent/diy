@@ -87,6 +87,7 @@ import { migration as m76 } from './076-drop-room-members.js';
 import { migration as m77 } from './077-bot-identity.js';
 import { migration as m78 } from './078-drop-unit-title-body.js';
 import { migration as m79 } from './079-bot-parent.js';
+import { migration as m80 } from './080-bot-state.js';
 import type { Migration } from './types.js';
 
 /**
@@ -176,6 +177,7 @@ export const migrations: readonly Migration[] = [
     m77,
     m78,
     m79,
+    m80,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

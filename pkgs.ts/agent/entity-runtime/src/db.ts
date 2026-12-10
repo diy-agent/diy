@@ -1645,14 +1645,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             last_read_seq INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
-        -- 房间的生命周期（2026-12-03）：active（缺省，没有行）/ paused / stopped。
-        -- 暂停、停止是**房间自己**的能力：重启续跑时 room 按它决定要不要重投，
-        -- 工作流只是把房间设成 paused —— 通用层不认识工作流。
-        CREATE TABLE IF NOT EXISTS room_status (
-            entity_id TEXT PRIMARY KEY,
-            status TEXT NOT NULL,
-            updated_at INTEGER NOT NULL
-        );
+        -- 生命周期状态在 bots.state（2026-12-10，u239）：room_status 已退役（迁移 080）。
         -- 实体关系：core kind（related / blocks / duplicate）或插件 kind（<plugin_id>/<kind>）
         CREATE TABLE IF NOT EXISTS entity_links (
             from_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
@@ -3282,18 +3275,23 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             });
             return { out: outRows.map(toLink), in: inRows.map(toLink) };
         },
+        /*
+         * 生命周期状态在 **bot 行**上（2026-12-10，u239：`room_status` 退役）。
+         *
+         * 「这一摊停没停」本来就是 bot 的事：领域就是 bot，房间状态与 bot 状态是同一个人。
+         * 读接口沿用旧名（调用方只有 `RoomActor.recover`），语义从「房间状态」变成「这个 bot 的状态」。
+         * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
+         */
         roomStatusOf(roomId: string): RoomStatus {
-            const row = db.prepare('SELECT status FROM room_status WHERE entity_id = ?').get(roomId) as
-                | { status?: string }
+            const row = db.prepare('SELECT state FROM bots WHERE id = ?').get(roomId) as
+                | { state?: string }
                 | undefined;
-            const value = row?.status;
+            const value = row?.state;
             return value === 'paused' || value === 'stopped' ? value : 'active';
         },
         setRoomStatus(roomId: string, status: RoomStatus): void {
-            db.prepare(
-                'INSERT INTO room_status (entity_id, status, updated_at) VALUES (?, ?, ?) ' +
-                    'ON CONFLICT(entity_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at',
-            ).run(roomId, status, Date.now());
+            // 只改已存在的 bot 行：没起过的房间没有状态可存（调用方自己该先 ensureBot）
+            db.prepare('UPDATE bots SET state = ? WHERE id = ?').run(status, roomId);
         },
         saveRoom(room: Room): void {
             if (room.type === 'project') {
