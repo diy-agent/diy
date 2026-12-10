@@ -700,8 +700,20 @@ describe('提问（asks）持久化', () => {
 });
 
 describe('unit（需求账本树的节点）', () => {
-    const add = (store: ReturnType<typeof openStore>, taskId: string, title: string) =>
-        store.saveUnit({ taskId, title, body: '', status: 'open' });
+    it('表里没有 title / body 两列（2026-12-10 用户：「都删除了吧，不用兼容」）', () => {
+        const store = openTestStore(':memory:');
+        const columns = (store.db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
+            (row) => row.name,
+        );
+        expect(columns).not.toContain('title');
+        expect(columns).not.toContain('body');
+        // 真源还在，且写进去读得出来
+        const saved = store.saveUnit({ taskId: 't1', requirement: '要成什么', plan: '怎么做', status: 'open' });
+        expect(store.unitOf('t1', saved.id)).toMatchObject({ requirement: '要成什么', plan: '怎么做' });
+    });
+
+    const add = (store: ReturnType<typeof openStore>, taskId: string, requirement: string) =>
+        store.saveUnit({ taskId, requirement, status: 'open' });
 
     it('新 unit 分配 u1 / u2…（task 内递增，删掉的号不回收）', () => {
         const store = openTestStore(':memory:');
@@ -717,7 +729,7 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
-        const updated = store.saveUnit({ taskId: 't1', id: first.id, title: 'a2', body: '说明', status: 'closed' });
+        const updated = store.saveUnit({ taskId: 't1', id: first.id, requirement: 'a2', plan: '说明', status: 'closed' });
         expect(updated.id).toBe('u1');
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
@@ -746,7 +758,7 @@ describe('unit（需求账本树的节点）', () => {
         );
         probe.close();
         expect(columns).toContain('kind');
-        store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, title: '老库补列后能写', body: '', accept: '', status: 'open' });
+        store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, requirement: '老库补列后能写', accept: '', status: 'open' });
         expect(store.unitOf('task-x', 'u1')?.requirement).toBe('老库补列后能写');
     });
 
@@ -815,21 +827,19 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const unit = store.saveUnit({
             taskId: 't1',
-            title: '导出可用',
-            body: '',
+            requirement: '导出可用',
             accept: '点一下真的落文件，且首末轮都在',
             status: 'open',
         });
         expect(unit.accept).toBe('点一下真的落文件，且首末轮都在');
         // 只改 title：accept 必须留着（「改个错别字」不该把验收口径清空）
-        const renamed = store.saveUnit({ taskId: 't1', id: unit.id, title: '导出能用', body: '', status: 'open' });
+        const renamed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: '导出能用', status: 'open' });
         expect(renamed.accept).toBe('点一下真的落文件，且首末轮都在');
         // 显式改 accept
         const fixed = store.saveUnit({
             taskId: 't1',
             id: unit.id,
             requirement: renamed.requirement,
-            body: '',
             accept: '文件里首轮、末轮、别人的话都在',
             status: 'open',
         });
@@ -841,23 +851,22 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const unit = store.saveUnit({
             taskId: 't1',
-            title: '导出可用',
-            body: '',
+            requirement: '导出可用',
             status: 'open',
             source: 'u-mwwtvgiy-1',
         });
         expect(unit.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
-        const closed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: unit.requirement, body: '', status: 'closed' });
+        const closed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: unit.requirement, status: 'closed' });
         expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
-        const bare = store.saveUnit({ taskId: 't1', title: 'b', body: '', status: 'open' });
+        const bare = store.saveUnit({ taskId: 't1', requirement: 'b', status: 'open' });
         expect(bare.source).toBe('');
     });
 
     it('显式 id 但不存在 → 抛（新号只能由 counters 发）', () => {
         const store = openTestStore(':memory:');
-        expect(() => store.saveUnit({ taskId: 't1', id: 'u9', title: 'x', body: '', status: 'open' })).toThrow(
+        expect(() => store.saveUnit({ taskId: 't1', id: 'u9', requirement: 'x', status: 'open' })).toThrow(
             /不存在/,
         );
     });
@@ -867,7 +876,7 @@ describe('unit（需求账本树的节点）', () => {
         // 而 roomToTask 从 Room.data 拼（老 rooms 没有聚焦这一维），不续着走就会写成 null。
         const store = openTestStore(':memory:');
         store.saveRoom(room);
-        const unit = store.saveUnit({ taskId: room.id, title: '要做的事', body: '', status: 'open' });
+        const unit = store.saveUnit({ taskId: room.id, requirement: '要做的事', status: 'open' });
         store.setUnitFocus(room.id, unit.id);
         expect(store.unitFocusOf(room.id)).toBe(unit.id);
 
@@ -883,7 +892,7 @@ describe('unit（需求账本树的节点）', () => {
         const updated = store.saveUnit({
             taskId: 't1',
             id: first.id,
-            title: 'a2',
+            requirement: 'a2',
             body: '',
             status: 'closed',
             owner: 'bot:运维',
@@ -904,7 +913,7 @@ describe('unit（需求账本树的节点）', () => {
         store.saveRoom(room);
         const a = add(store, room.id, 'a').id;
         const b = add(store, room.id, 'b').id;
-        store.saveUnit({ taskId: room.id, id: b, title: 'b', body: '', status: 'open' });
+        store.saveUnit({ taskId: room.id, id: b, requirement: 'b', status: 'open' });
 
         store.deleteRoom(room.id);
 

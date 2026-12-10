@@ -48,8 +48,11 @@ export const migration: Migration = {
         if (!columns.has('checks')) {
             rt.db.exec("ALTER TABLE task_units ADD COLUMN checks TEXT NOT NULL DEFAULT '[]'");
         }
-        // body → plan：老内容原地搬过去，不做任何改写
-        rt.db.exec("UPDATE task_units SET plan = body WHERE plan = '' AND body <> ''");
+        // body → plan：老内容原地搬过去，不做任何改写。
+        // 新库（078 之后）里 task_units 没有 body 列了 —— 那时 plan 本来就是唯一真源，没有可搬的。
+        if (columns.has('body')) {
+            rt.db.exec("UPDATE task_units SET plan = body WHERE plan = '' AND body <> ''");
+        }
         // accept → checks 第一条：两个勾都是未勾（迁移前没人勾过，不能替人签收）
         rt.db.exec(
             "UPDATE task_units SET checks = json_array(json_object(" +

@@ -30,7 +30,8 @@ export const migration: Migration = {
              * 人连「开始迁移」都点不到（2026-12-10 实测：生产库 64/69 卡在这一句）。
              * 列不在 = 这一条没有可搬的源（066 跑完 requirement 已经等于 title）。
              */
-            if (!rt.columns('task_units').has('requirement')) return -1;
+            // 列不在 = 没有可搬的源：078 之后 `title` 已删，066 跑完 requirement 已经等于 title
+            if (!rt.columns('task_units').has('requirement') || !rt.columns('task_units').has('title')) return -1;
             return (
                 rt.db
                     .prepare(
@@ -42,6 +43,8 @@ export const migration: Migration = {
     },
     done: (rt) => {
         if (!rt.hasTable('task_units')) return true;
+        // 078 之后没有 title 列了 —— 这条迁移的目标状态（requirement 有值）已经成立
+        if (!rt.columns('task_units').has('title')) return true;
         if (!rt.columns('task_units').has('requirement')) return false;
         return (
             (
@@ -55,7 +58,7 @@ export const migration: Migration = {
     },
     up: (rt) => {
         if (!rt.hasTable('task_units')) return;
-        if (!rt.columns('task_units').has('requirement')) return;
+        if (!rt.columns('task_units').has('requirement') || !rt.columns('task_units').has('title')) return;
         const result = rt.db
             .prepare("UPDATE task_units SET requirement = title WHERE title <> '' AND (requirement IS NULL OR requirement = '')")
             .run();

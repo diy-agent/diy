@@ -29,7 +29,7 @@ function task(id: string) {
 /** 建/改一条 unit（`saveUnit` 是 upsert） */
 function unit(taskId: string, id: string, parent: string | null, status: 'open' | 'closed' = 'open') {
     // allowNewId：测试要固定 id（真实写入由 unit_add 走 counters 分配）
-    return { taskId, id, title: id, body: '', status, parent, allowNewId: true };
+    return { taskId, id, requirement: id, status, allowNewId: true };
 }
 
 describe('detectArtifacts', () => {
