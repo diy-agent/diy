@@ -26,6 +26,7 @@ import {
     type FlowStepRun,
 } from './flow';
 import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
+import { isKnownEventKind } from './event-kinds';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { instrumentDb, type DbTracingOptions } from './db-tracing';
@@ -1222,6 +1223,22 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。
      */
+    /** 已经念过 warn 的事件类型（每个 kind 只念一次） */
+    const warnedKinds = new Set<string>();
+    /**
+     * 未登记的事件类型：**照写，但念一句**（2026-12-10，u235 步 E-2）。
+     *
+     * 不拦的理由：守卫不该吃掉数据；而「悄悄多一种事件」正是事件流乱掉的方式。
+     * 登记表与读端见 `event-kinds.ts`。四个写事件的地方都调它（appendEvent / 日志 / 提问 / 投递）。
+     */
+    const noteEventKind = (kind: string): void => {
+        if (isKnownEventKind(kind) || warnedKinds.has(kind)) return;
+        warnedKinds.add(kind);
+        console.warn(
+            `[events] 未登记的事件类型「${kind}」—— 要么在 event-kinds.ts 登记它（并说清谁读），` +
+                '要么它不该落进事件流（判据：会话里要看见的才是事件）',
+        );
+    };
     const stmts: {
         lastItemOfBot?: StatementSync;
         lastFactOfOwner?: StatementSync;
@@ -2966,6 +2983,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         ): JournalEntry {
             const at = input.at ?? Date.now();
             const unit = input.unit === undefined || input.unit === '' ? undefined : input.unit;
+            noteEventKind(journalEventOf(roomId));
             const result = db
                 .prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)')
                 .run(
@@ -2993,6 +3011,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             data?: unknown;
             at?: number;
         }): number {
+            noteEventKind(input.event);
             const result = db
                 .prepare('INSERT INTO events (at, event, subject, actor, data) VALUES (?,?,?,?,?)')
                 .run(
@@ -3068,6 +3087,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         putAsk(record: AskRecord): void {
             const event = askEventOf(record);
             if (event === undefined) return;
+            noteEventKind(event.event);
             /*
              * `events.subject` 外键指向 `entities`：实体不存在的库（老测试 / 极端情况）
              * 不该因为记一条档案而抛错 —— 这条路径跑在一轮对话里，抛出去就是「提问失败」。
@@ -3396,6 +3416,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
              */
             if (previous?.state !== delivery.state) {
                 const event = deliveryEventOf(delivery.state);
+                if (event !== undefined) noteEventKind(event);
                 const hasEntity =
                     db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(delivery.roomId) !== undefined;
                 if (event !== undefined && hasEntity) {
