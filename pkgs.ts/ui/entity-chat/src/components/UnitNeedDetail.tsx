@@ -234,7 +234,6 @@ export function UnitNeedDetail({
                     }`}
                 >
                     {source ? <ListTree className="size-3" /> : <Code2 className="size-3" />}
-                    {source ? '内容' : '源码'}
                 </button>
             </div>
 
