@@ -1469,7 +1469,12 @@ export class BotSession {
                                   origin: 'note',
                               },
                           ];
-                const pendingMessages = [...this.transcript, ...postCompactEntries, ...userEntries, ...produced];
+                const pendingMessages = dropRetriedUserDuplicates([
+                    ...this.transcript,
+                    ...postCompactEntries,
+                    ...userEntries,
+                    ...produced,
+                ]);
                 const repairedMessages = repairDanglingToolCalls(pendingMessages);
                 const messages: ModelMessage[] = await Promise.all(
                     repairedMessages.map((entry) =>
@@ -2123,6 +2128,34 @@ function basicRatesOf(cost: ModelCatalogCost): ModelRates {
 const MIN_FORCE_SAVED_TOKENS = 256;
 
 const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
+
+/**
+ * 去掉「重发造成的相邻重复 user 消息」（u40，用户 2026-12-10）。
+ *
+ * 形态：上一轮**失败且一个字没产出**（429 / 断流），人把同一句又发一次 —— 历史里于是有两条
+ * 一模一样的 user 消息（真机模型自己在思维链里都写了「there's a duplicate message」）。
+ *
+ * 为什么在**组装请求时**去重、而不再从 transcript 里删：transcript 是「发生过什么」的事实
+ * （那句话确实被投递过、也确实没被回答），删了会与房间日志、与界面上的记录对不上。
+ * 请求里只留**后**一条：模型看到的是「用户说了这句话（一次）」，那才是人真正的意思。
+ */
+function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[] {
+    const out: TranscriptEntry[] = [];
+    for (const entry of entries) {
+        const previous = out[out.length - 1];
+        if (
+            previous !== undefined &&
+            previous.message.role === 'user' &&
+            entry.message.role === 'user' &&
+            JSON.stringify(previous.message.content) === JSON.stringify(entry.message.content)
+        ) {
+            out[out.length - 1] = entry; // 留后一条（它的 turn / seq 更新）
+            continue;
+        }
+        out.push(entry);
+    }
+    return out;
+}
 
 /** 摘要草稿量（token）：没有既有摘要时，按 7 节检查点的典型长度估（实测 1.2k~2.3k 字） */
 const SUMMARY_DRAFT_TOKENS = 1_500;

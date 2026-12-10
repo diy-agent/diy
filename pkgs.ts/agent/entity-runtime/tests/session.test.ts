@@ -885,3 +885,56 @@ describe('输出预算：本轮用户消息（pending）要算进去（#751 修�
         expect(h.budgets[0]).toBe(16_384);
     });
 });
+
+// ── u40：同一条人的话在请求里出现两次（真机 10/10 轮）──────────────────────
+//
+// 形态：房间**先**把条目广播给别人（`ingest` 进 pending），**后**把这条投给本 bot（`post`）。
+// `post()` 那一刻算 `alreadyInContext` 时条目已在 pending 里 ⇒ 本该判成「已在上下文」；
+// 反过来（先 post 后 ingest）就判不出来，于是 `drainPending()` 把条目并进 transcript 之后，
+// `userEntries` 又追加了一份 —— 同一句话在请求里出现两次，白花 token 还让模型看见重复。
+describe('同一条消息既被 ingest 又被投递：请求里只出现一次', () => {
+    const entry: RoomEntry = {
+        kind: 'say',
+        seq: 1,
+        at: 1_700_000_000_000,
+        room: 'room:1',
+        author: { id: 'human:我', name: '我', color: '', role: 'human' },
+        text: '用 bash 跑 echo exec-ok',
+    };
+
+    it('先 ingest 后 post（真机顺序）⇒ 一条', async () => {
+        const h = makeSession();
+        h.session.ingest(entry);
+        await h.session.post({ messageId: 'm1', text: entry.text, entry });
+        const count = h.seen[0]!.filter(
+            (message) => message.role === 'user' && JSON.stringify(message.content).includes('echo exec-ok'),
+        ).length;
+        expect(count).toBe(1);
+    });
+
+    it('先 post 后 ingest（反序）⇒ 也只一条', async () => {
+        const h = makeSession();
+        const running = h.session.post({ messageId: 'm1', text: entry.text, entry });
+        h.session.ingest(entry);
+        await running;
+        const count = h.seen[0]!.filter(
+            (message) => message.role === 'user' && JSON.stringify(message.content).includes('echo exec-ok'),
+        ).length;
+        expect(count).toBe(1);
+    });
+});
+
+// ── u40 线索二：上一轮失败（429）后重发同一句 ⇒ 会不会变成两份？─────────────
+describe('失败轮之后重发同一句：请求里只应有一份', () => {
+    it('第一次 run 失败 → 再发同样的文本', async () => {
+        const h = makeSession({ fail: '模型额度已用尽（gateway/429）' });
+        await h.session.post({ messageId: 'm1', text: '同一句话' });
+        await sleep(10);
+        await h.session.post({ messageId: 'm2', text: '同一句话' });
+        const last = h.seen[h.seen.length - 1] ?? [];
+        const count = last.filter(
+            (message) => message.role === 'user' && JSON.stringify(message.content).includes('同一句话'),
+        ).length;
+        expect(count).toBe(1);
+    });
+});
