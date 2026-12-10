@@ -295,3 +295,20 @@ describe('详情头只剩图标（2026-12-10 用户批注「源码这两个字�
         expect(html).toContain('看源码');
     });
 });
+
+describe('动作层级 vs 状态色（2026-12-10 用户：「完成」按钮绿油油的，还以为是完成了）', () => {
+    it('「完成」只在等验收那张用 primary；其余是中性描边；退回/取消不带状态色', () => {
+        // 等验收那张：todo 全勾完
+        board.value = boardOf([unit('ready', { todos: [{ id: 'c1', text: '一', done: true, note: '' }] })]);
+        const hot = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(hot).toContain('bg-primary');
+        expect(hot).not.toContain('bg-emerald-500/10');
+
+        // 还没做完那张：完成不该是实心（否则读成「已经完成了」）
+        board.value = boardOf([unit('busy', { todos: [{ id: 'c1', text: '一', done: false, note: '' }] })]);
+        const cold = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(cold).not.toContain('bg-primary');
+        expect(cold).toContain('完成');
+        expect(cold).toContain('取消');
+    });
+});

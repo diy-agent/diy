@@ -158,7 +158,7 @@ function WorkCard({
                             title={`todo：做完 ${String(claimed)} / 共 ${String(unit.todos.length)} 件`}
                             className={`rounded-sm px-1.5 py-0.5 tabular-nums ${
                                 claimed === unit.todos.length
-                                    ? 'bg-emerald-500/15 font-medium text-emerald-600'
+                                    ? 'font-medium text-foreground/70'
                                     : 'bg-foreground/10 font-medium text-foreground/80'
                             }`}
                         >
@@ -172,19 +172,23 @@ function WorkCard({
                      * 已关闭的卡只剩「重开」—— 那是第三态，不与这两颗并列。
                      */}
                     {/* 批注两档（2026-12-10）：待改归 bot、待复查归人 —— 人才知道什么时候回来看 */}
+                    {/* 状态用**小圆点 + 文字**，不要整颗染色（2026-12-10 用户：颜色太多会读成另一种状态）。
+                        amber = 等 bot 改，sky = 等你看 —— 颜色只当记号，力量留给动作按钮。 */}
                     {toFix > 0 && (
                         <span
                             title={`${String(toFix)} 条意见还没改（bot 的活）`}
-                            className="shrink-0 rounded-sm bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600"
+                            className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
                         >
+                            <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
                             待改 {toFix}
                         </span>
                     )}
                     {toCheck > 0 && (
                         <span
                             title={`${String(toCheck)} 条改完了、等你复查`}
-                            className="shrink-0 rounded-sm bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-600"
+                            className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
                         >
+                            <span className="size-1.5 rounded-full bg-sky-500" aria-hidden />
                             待复查 {toCheck}
                         </span>
                     )}
@@ -215,8 +219,13 @@ function WorkCard({
                                         : '验收并收口（todo 还没全勾也算你认了）'
                                 }
                                 className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-medium ${
+                                    /*
+                                     * 2026-12-10 用户：「『完成』按钮绿油油的，还以为是完成了呢」。
+                                     * 颜色只表达**层级**，不表达状态（DESIGN.md §1）：
+                                     * 该做的那一步 = primary（实心）；其余 = 描边中性。
+                                     */
                                     waiting
-                                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20'
+                                        ? 'border-transparent bg-primary text-primary-foreground hover:bg-primary/80'
                                         : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
                                 }`}
                             >
@@ -490,11 +499,12 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 onClick={() => toggleFilter('waiting')}
                                 aria-current={filter === 'waiting' ? 'true' : undefined}
                                 title={`${String(waitingCount)} 条 bot 已做完、等你验收 —— 点一下只看这批（卡上「等你验收」一次勾满）`}
-                                className={`rounded-sm px-1.5 py-0.5 font-medium text-emerald-600 ${
-                                    filter === 'waiting' ? 'bg-emerald-500/25' : 'bg-emerald-500/10 hover:bg-emerald-500/20'
+                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
+                                    filter === 'waiting' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                等你验收 <span className="tabular-nums">{waitingCount}</span>
+                                <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
+                                等你验收 <span className="tabular-nums text-foreground">{waitingCount}</span>
                             </button>
                         )}
                         {toFixCount > 0 && (
@@ -503,11 +513,12 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 onClick={() => toggleFilter('toFix')}
                                 aria-current={filter === 'toFix' ? 'true' : undefined}
                                 title={`${String(toFixCount)} 条批注等着你改 —— 点一下只看这批`}
-                                className={`rounded-sm px-1.5 py-0.5 font-medium text-amber-600 ${
-                                    filter === 'toFix' ? 'bg-amber-500/25' : 'bg-amber-500/10 hover:bg-amber-500/20'
+                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
+                                    filter === 'toFix' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                待改 <span className="tabular-nums">{toFixCount}</span>
+                                <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
+                                待改 <span className="tabular-nums text-foreground">{toFixCount}</span>
                             </button>
                         )}
                         {toCheckCount > 0 && (
@@ -516,11 +527,12 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 onClick={() => toggleFilter('toCheck')}
                                 aria-current={filter === 'toCheck' ? 'true' : undefined}
                                 title={`${String(toCheckCount)} 条改完了、等你复查 —— 点一下只看这批`}
-                                className={`rounded-sm px-1.5 py-0.5 font-medium text-sky-600 ${
-                                    filter === 'toCheck' ? 'bg-sky-500/25' : 'bg-sky-500/10 hover:bg-sky-500/20'
+                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
+                                    filter === 'toCheck' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                待复查 <span className="tabular-nums">{toCheckCount}</span>
+                                <span className="size-1.5 rounded-full bg-sky-500" aria-hidden />
+                                待复查 <span className="tabular-nums text-foreground">{toCheckCount}</span>
                             </button>
                         )}
                         {missingTodos > 0 && (
@@ -529,11 +541,12 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 onClick={() => toggleFilter('missing')}
                                 aria-current={filter === 'missing' ? 'true' : undefined}
                                 title={`${String(missingTodos)} 条还没拆成 todo —— 点一下只看这批`}
-                                className={`rounded-sm px-1.5 py-0.5 text-amber-500 ${
-                                    filter === 'missing' ? 'bg-amber-500/25' : 'bg-amber-500/10 hover:bg-amber-500/20'
+                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
+                                    filter === 'missing' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                没拆事 <span className="tabular-nums">{missingTodos}</span>
+                                <span className="size-1.5 rounded-full bg-foreground/30" aria-hidden />
+                                没拆事 <span className="tabular-nums text-foreground">{missingTodos}</span>
                             </button>
                         )}
                     </span>

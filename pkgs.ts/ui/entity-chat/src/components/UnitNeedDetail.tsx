@@ -370,15 +370,16 @@ export function UnitNeedDetail({
                                                         <span className="ml-1 text-muted-foreground">· bot：{note.reply}</span>
                                                     )}
                                                 </span>
-                                                <span
-                                                    className={`shrink-0 rounded-sm px-1 ${
-                                                        note.resolved
-                                                            ? 'bg-muted text-muted-foreground'
-                                                            : note.botDone
-                                                              ? 'bg-sky-500/10 text-sky-600'
-                                                              : 'bg-amber-500/10 text-amber-600'
-                                                    }`}
-                                                >
+                                                {/* 状态只用文字 + 小圆点（颜色不整块铺 —— 2026-12-10 用户的「颜色太多」） */}
+                                                <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                                                    {note.resolved ? null : (
+                                                        <span
+                                                            aria-hidden
+                                                            className={`size-1.5 rounded-full ${
+                                                                note.botDone ? 'bg-sky-500' : 'bg-amber-500'
+                                                            }`}
+                                                        />
+                                                    )}
                                                     {note.resolved ? '已收' : note.botDone ? '待复查' : '待改'}
                                                 </span>
                                             </li>
