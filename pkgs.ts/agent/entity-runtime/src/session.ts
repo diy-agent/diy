@@ -1533,6 +1533,7 @@ export class BotSession {
                                       bytes: record.bytes,
                                       at: record.at,
                                       ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+                                      ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
                                   });
                               },
                           }),

@@ -96,7 +96,14 @@ export interface InspectReport {
     /** 没算出树时说清为什么（历史被压缩重写掉了 / 会话日志不在这个数据根下） */
     readonly treeNote?: string | undefined;
     /** 全文从哪来 */
-    readonly contentSource: 'trace' | 'journal-only' | 'none';
+    /**
+     * 全文从哪来：
+     *   · `journal` —— 会话日志里的**本地全文副本**（u50），与实际发出同源
+     *   · `trace`   —— span 上那份（受 4KB 预算，**是截断版**）
+     *   · `journal-only` —— 只有会话日志的摘要（preview），没有正文
+     *   · `none`    —— 两处都没记录
+     */
+    readonly contentSource: 'journal' | 'trace' | 'journal-only' | 'none';
     /** 拿不到全文时说清为什么（I2） */
     readonly note?: string;
 }
@@ -236,6 +243,13 @@ interface JournalRequest {
     readonly bytes?: number;
     readonly modelKey?: string;
     readonly segments?: readonly Record<string, unknown>[];
+    /**
+     * 本地全文副本（u50）：`{ system?, messages?, tools? }`。
+     *
+     * 有了它，「界面显示的 system」才与「实际发出的」同源；没有时（旧记录 / 超本地上限）
+     * 只能退回 span 上那份 4KB 截断版，并明说「是截断版」。
+     */
+    readonly fullText?: { readonly system?: string; readonly messages?: unknown; readonly tools?: unknown };
 }
 
 /** 一轮的 request 记录（按 (房间,bot) 分文件，所以缺省要扫全部 bot 的文件） */
@@ -276,6 +290,29 @@ function journalRequestsOf(
 }
 
 /** 会话日志的一条 → 报告形状（没有全文，只有 preview） */
+/**
+ * 从一条「发给上游的消息」里取正文（本地全文副本用，u50）。
+ *
+ * 三种形状都要认：`content` 是字符串（最常见）、是 part 数组（多模态 / 工具调用）、
+ * 或者压根没有 `content` 只有工具调用（那就没有正文，返回 undefined 而不是空串）。
+ */
+function textOfMessage(message: unknown): string | undefined {
+    if (message === null || typeof message !== 'object') return undefined;
+    const content = (message as { content?: unknown }).content;
+    if (typeof content === 'string') return content === '' ? undefined : content;
+    if (Array.isArray(content)) {
+        const texts = content
+            .map((part) => {
+                if (typeof part === 'string') return part;
+                const text = (part as { text?: unknown }).text;
+                return typeof text === 'string' ? text : undefined;
+            })
+            .filter((text): text is string => text !== undefined);
+        return texts.length === 0 ? undefined : texts.join('\n');
+    }
+    return undefined;
+}
+
 function toInspectRequest(record: JournalRequest): InspectRequest {
     const segments = record.segments ?? [];
     const segmentOf = (kind: string): Record<string, unknown> | undefined =>
@@ -284,6 +321,8 @@ function toInspectRequest(record: JournalRequest): InspectRequest {
     const tools = segmentOf('tools');
     const messages = segmentOf('messages');
     const rawMessages = (messages?.['messages'] as Record<string, unknown>[] | undefined) ?? [];
+    const full = record.fullText;
+    const fullMessages = Array.isArray(full?.messages) ? (full.messages as unknown[]) : undefined;
     return {
         at: record.at ?? '',
         bytes: {
@@ -292,17 +331,22 @@ function toInspectRequest(record: JournalRequest): InspectRequest {
             messages: Number(messages?.['bytes'] ?? 0),
             total: Number(record.bytes ?? 0),
         },
+        ...(typeof full?.system === 'string' ? { system: full.system } : {}),
         ...(system?.['systemChunks'] === undefined
             ? {}
             : { systemChunks: system['systemChunks'] as InspectRequest['systemChunks'] }),
         ...(tools?.['tools'] === undefined ? {} : { tools: tools['tools'] as InspectRequest['tools'] }),
         ...(typeof tools?.['hash'] === 'string' ? { toolsHash: tools['hash'] } : {}),
-        messages: rawMessages.map((message) => ({
-            role: String(message['role'] ?? 'unknown'),
-            bytes: Number(message['bytes'] ?? 0),
-            ...(typeof message['preview'] === 'string' ? { preview: message['preview'] } : {}),
-            ...(typeof message['hash'] === 'string' ? { hash: message['hash'] } : {}),
-        })),
+        messages: rawMessages.map((message, index) => {
+            const text = textOfMessage(fullMessages?.[index]);
+            return {
+                role: String(message['role'] ?? 'unknown'),
+                bytes: Number(message['bytes'] ?? 0),
+                ...(text === undefined ? {} : { content: text }),
+                ...(typeof message['preview'] === 'string' ? { preview: message['preview'] } : {}),
+                ...(typeof message['hash'] === 'string' ? { hash: message['hash'] } : {}),
+            };
+        }),
         ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
     };
 }
@@ -354,6 +398,8 @@ function mergeWithJournal(request: InspectRequest, journal: JournalRequest | und
         ...request,
         // 字节数以 trace 为准（那是「上游实际收到」）；trace 一段都没有时才退回日志
         bytes: request.bytes.total > 0 ? request.bytes : fromJournal.bytes,
+        // 全文以**本地副本**为准（u50）：span 上那份受 4KB 预算，是截断版
+        ...(fromJournal.system === undefined ? {} : { system: fromJournal.system }),
         ...(fromJournal.systemChunks === undefined ? {} : { systemChunks: fromJournal.systemChunks }),
         ...(request.modelKey !== undefined || fromJournal.modelKey === undefined
             ? {}
@@ -370,6 +416,7 @@ function mergeWithJournal(request: InspectRequest, journal: JournalRequest | und
                       const human = humanPreview(message);
                       return {
                           ...message,
+                          ...(fallback.content === undefined ? {} : { content: fallback.content }),
                           ...(human !== undefined
                               ? { preview: human }
                               : fallback.preview === undefined
@@ -863,7 +910,10 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
             deltas: deltasOf(merged),
             ...(tree === undefined ? {} : { tree }),
             ...(treeNote === undefined ? {} : { treeNote }),
-            contentSource: 'trace',
+            // 有本地全文副本就以它为准（u50）：span 那份是截断的，别让它冒充「实际发出」
+            contentSource: journalRequests.some((record) => typeof record.fullText?.system === 'string')
+                ? 'journal'
+                : 'trace',
             ...(hasContent
                 ? {}
                 : {

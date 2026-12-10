@@ -553,3 +553,48 @@ describe('D5 初始请求 = 相对空请求（用户：第一行不能是空的�
         expect(delta.items[0]).toMatchObject({ change: 'added', role: 'user', preview: '开工' });
     });
 });
+
+// ── J 本地全文副本（u50）：界面显示的 system 要与实际发出的同源 ──────────────
+//
+// 判据：
+//   J1 日志里有 `fullText` ⇒ 用它（而不是 span 上那份 4KB 截断版），contentSource = 'journal'
+//   J2 逐条消息也用副本正文（span 那份被截断时，点开能看全）
+//   J3 日志没有 `fullText`（旧记录）⇒ 退回 trace，并保持 contentSource = 'trace'
+
+describe('J 本地全文副本优先于 span 截断版（u50）', () => {
+    const FULL_SYSTEM = `你是「diy」。\n${'system 很长的一段\n'.repeat(200)}尾巴`;
+
+    function journalWithFullText(): Record<string, unknown> {
+        return {
+            type: 'request',
+            at: '2026-12-08T10:00:01.000+0800',
+            turn: 1,
+            turnId: TURN,
+            bytes: 1700,
+            segments: [
+                { kind: 'system', bytes: Buffer.byteLength(FULL_SYSTEM, 'utf8'), hash: 'h1' },
+                { kind: 'messages', bytes: 200, hash: 'h5', messages: [{ role: 'user', bytes: 12, hash: 'm1' }] },
+            ],
+            fullText: { system: FULL_SYSTEM, messages: [{ role: 'user', content: '你好世界，这条很长'.repeat(20) }] },
+        };
+    }
+
+    it('J1/J2 用副本全文，contentSource = journal', () => {
+        writeSpans(turnSpans());
+        writeJournal('bot-1', [journalWithFullText()]);
+        const report = inspectTurn({ home, turnId: TURN });
+        expect(report.contentSource).toBe('journal');
+        expect(report.requests[0]!.system).toBe(FULL_SYSTEM);
+        expect(report.requests[0]!.messages[0]!.content).toContain('你好世界，这条很长');
+    });
+
+    it('J3 旧记录（没有 fullText）⇒ 仍用 trace，contentSource = trace', () => {
+        writeSpans(turnSpans());
+        const record = journalWithFullText();
+        delete record['fullText'];
+        writeJournal('bot-1', [record]);
+        const report = inspectTurn({ home, turnId: TURN });
+        expect(report.contentSource).toBe('trace');
+        expect(report.requests[0]!.messages[0]!.content).toBe('你好世界');
+    });
+});

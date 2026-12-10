@@ -457,15 +457,20 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         }
         if (options.recordRequests === false) return;
         try {
-            const record = digestRequest({
-                at: body.at,
+            const record = digestRequest(
+                {
+                    at: body.at,
                 ...(body.system === undefined ? {} : { system: body.system }),
                 messages: body.messages,
                 ...(body.tools === undefined ? {} : { tools: body.tools }),
-                turnId,
-                botId: options.bot.id,
-                modelKey: effectiveModelKeyOf(currentModelKey),
-            });
+                    turnId,
+                    botId: options.bot.id,
+                    modelKey: effectiveModelKeyOf(currentModelKey),
+                },
+                // 本地存全文（u50）：界面上的「系统上下文」要与实际发出的逐字对得上。
+                // 不走外送开关（`DIY2_OTEL_CONTENT` 管的是发出去的那份），也不影响 span 预算。
+                { fullText: true },
+            );
             options.onRequestDigest?.(record);
         } catch {
             /* 诊断是旁路：永不抛（见 request-log.ts 头注） */

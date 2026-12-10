@@ -65,6 +65,11 @@ export type JournalRecord =
           segments: unknown;
           bytes: number;
           modelKey?: string;
+          /**
+           * 本地全文副本（u50）：界面「系统上下文」的显示口径要能与实际发出对账。
+           * 只在本机（raw 同一条纪律），记录体积由 `digestRequest` 的本地上限兜住。
+           */
+          fullText?: unknown;
       }
     /**
      * **一次模型请求**的真实用量与当场算出的金额（请求级计费事实）。
@@ -210,6 +215,8 @@ export interface SessionJournal {
         bytes: number;
         at: number;
         modelKey?: string;
+        /** 本地全文副本（u50）：让界面上显示的 system 能与实际发出的逐字对账 */
+        fullText?: unknown;
     }): void;
     /** 记一次请求的真实用量与金额（**每步一条，同步落盘**：崩溃也不丢这一轮的账） */
     usage(record: JournalUsageRecord): void;
@@ -735,6 +742,7 @@ export function createSessionJournal(file: string): SessionJournal {
                 segments: record.segments,
                 bytes: record.bytes,
                 ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+                ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
             });
         },
         usage(record) {
@@ -808,6 +816,7 @@ export function createMemorySessionJournal(): SessionJournal {
                 segments: record.segments,
                 bytes: record.bytes,
                 ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+                ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
             });
         },
         begin(turn) {

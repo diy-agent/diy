@@ -230,3 +230,38 @@ describe('字节数是真 UTF-8 字节，不是字符数（2026-12-06 修正）'
         expect(Math.abs(total - system.bytes)).toBeLessThanOrEqual(chunks.length);
     });
 });
+
+// ── u50：本地存全文（用户 2026-12-10「本机显示要与实际发出对得上」）──────────
+//
+// 判据：
+//   F1 打开 `fullText` ⇒ 原文一字不差地带在记录上（system / messages / tools）
+//   F2 缺省不带（纯计算场景不该被正文拖累）
+//   F3 超本地上限 ⇒ 优先保 system，缺的那段进 `fullTextNote`（半截正文比没有更坏）
+
+describe('F1/F2/F3 本地全文副本', () => {
+    const input = {
+        at: 1,
+        system: '你是「diy」。\nhelp:\n  about: 观测',
+        messages: [{ role: 'user', content: '你好' }],
+        tools: { bash: { description: 'run' } },
+    };
+
+    it('F1 打开后原文一字不差', () => {
+        const record = digestRequest(input, { fullText: true });
+        expect(record.fullText?.system).toBe(input.system);
+        expect(record.fullText?.messages).toEqual(input.messages);
+        expect(record.fullText?.tools).toEqual(input.tools);
+        expect(record.fullTextNote).toBeUndefined();
+    });
+
+    it('F2 缺省不带全文', () => {
+        expect(digestRequest(input).fullText).toBeUndefined();
+    });
+
+    it('F3 预算只够 system ⇒ 消息 / 工具缺失并写清原因', () => {
+        const record = digestRequest(input, { fullText: true, fullTextMaxBytes: 40 });
+        expect(record.fullText?.system).toBe(input.system);
+        expect(record.fullText?.messages).toBeUndefined();
+        expect(record.fullTextNote).toContain('messages');
+    });
+});
