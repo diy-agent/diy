@@ -838,6 +838,21 @@ export class RoomActor {
             return;
         }
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+            /*
+             * **按目标 bot 甄别**（2026-12-10，u57）：房间级状态只覆盖「bot id = 房间 id」的
+             * 那类房（任务 / 项目）。工作流房的 bot 是 `<runId>:<stage>`，它的暂停/停止记在
+             * 自己身上 —— 所以这里逐条看「要投给谁、它停没停」，而不只看房间。
+             */
+            const targetState = this.deps.store.roomStatusOf(delivery.botId);
+            if (targetState !== 'active') {
+                this.deps.store.setDelivery({
+                    roomId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: 'cancelled',
+                });
+                continue;
+            }
             const bot = this.member(delivery.botId);
             if (bot === undefined) {
                 // 成员被删了：这条投递**没人可投**。以前这里是 `continue` —— 既不投也不标，

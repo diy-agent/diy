@@ -1334,3 +1334,36 @@ describe('阶段提示词里写清「你在哪」（u222）', () => {
         expect(after.text).toContain('这一轮是第 2 遍');
     });
 });
+
+describe('工作流的暂停 / 停止 / 继续落到 bot 状态上（u57）', () => {
+    /*
+     * 2026-12-03 的教训：用户按了暂停，机器一重启就自己跑起来 —— 「停没停」必须**落库**，
+     * 由 `recover()` 按它甄别。u239 把这个状态从 `room_status` 搬到了 `bots.state`，
+     * 这条钉住「工作流那三个动作真的会写它」（以前压根没人写）。
+     */
+    it('暂停 → `bots.state` = paused；继续（自动挡）→ active；取消 → stopped', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        // 工作流房的 bot 是 `<runId>:<stage>`，状态记在**它**身上（不是房间 id）
+        const bots = [...new Set(Object.values(h.store.flowRunOf(runId)!.bots))];
+        expect(bots.length).toBeGreaterThan(0);
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+
+        await h.flow.pause(runId);
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'paused'));
+
+        await h.flow.setGear(runId, 'auto');
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+
+        await h.flow.cancel(runId);
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'stopped'));
+    });
+
+    it('切到手动挡不算「继续」：状态不变', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const bots = [...new Set(Object.values(h.store.flowRunOf(runId)!.bots))];
+        await h.flow.setGear(runId, 'manual');
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+    });
+});
