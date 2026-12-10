@@ -29,6 +29,8 @@ interface RecoverableRoom {
     id: string;
     title: string;
     messages: number;
+    /** 这个房间多久没动静了（毫秒）。服务端只在「确实静了很久」时才给 —— 见 recovery.list */
+    idleMs?: number;
 }
 
 /** 一条还 `running` 的工作流 */
@@ -57,12 +59,63 @@ type Phase = 'loading' | 'idle' | 'running' | 'done';
  * 为什么不塞 context / 全局 store：它只服务这一个组件，生命周期就是「本进程」——
  * 放进 entity-chat 的 store 会让一个纯 UI 的临时状态污染业务状态树。
  */
+/**
+ * 「跳过」要跨**刷新**保留（2026-12-08 用户报的）。
+ *
+ * 现场：点过跳过，但每开一个新页面（= 新标签页 / 刷新）它又回来 —— 因为那份状态只是模块内存，
+ * 页面一刷新就没了。这对用户等于「跳过按钮没用」。
+ *
+ * 为什么用 `sessionStorage` 而不是 `localStorage`：
+ *   · 它是**这个标签页**的会话状态。「跳过」表达的是「本次我先不处理」，
+ *     不是全局偏好 —— 放到 localStorage 会让「我以后都不想看到它」变成永久关掉，
+ *     而下次启动真出问题时这条提示就再也不响了（那才是真危险）。
+ *   · 新开标签页 = 新的会话，重新问一次是合理的（用户确实新开了一屏）。
+ *
+ * 存的是**跳过时的清单指纹**而不是一个布尔值：清单变了（又出现新的待恢复项）就该重新提示，
+ * 否则「跳过」会把**新问题**一起吞掉。
+ */
+const DISMISS_KEY = 'diy2:recovery:dismissed';
+
+/** 清单指纹：按 id 排序拼串。内容没变 = 还是同一批，不该再打扰 */
+function fingerprintOf(list: RecoveryList): string {
+    const rooms = list.rooms.map((room) => room.id).sort();
+    const runs = list.runs.map((run) => run.id).sort();
+    return JSON.stringify([rooms, runs]);
+}
+
+function readDismissed(): string | null {
+    try {
+        return sessionStorage.getItem(DISMISS_KEY);
+    } catch {
+        // 存储不可用（隐身模式 / 被禁）：退化成「本次页面内有效」，不因此报错
+        return null;
+    }
+}
+
+/** 「静了多久」说成人话：分钟 / 小时 / 天三档，够判断「是刚才卡住还是隔夜了」 */
+function idleTextOf(ms: number): string {
+    const minutes = Math.floor(ms / 60_000);
+    if (minutes < 60) return `静了 ${String(minutes)} 分钟`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `静了 ${String(hours)} 小时`;
+    return `静了 ${String(Math.floor(hours / 24))} 天`;
+}
+
+function writeDismissed(value: string | null): void {
+    try {
+        if (value === null) sessionStorage.removeItem(DISMISS_KEY);
+        else sessionStorage.setItem(DISMISS_KEY, value);
+    } catch {
+        // 同上：存不下就不存，本次页面内仍然按内存里的 `view.dismissed` 生效
+    }
+}
+
 const view: {
     /** 展开态：跨导航保留（否则「看完回来接着勾」不成立） */
     expanded: boolean;
     /** 清单是「启动那一刻的快照」：拉过一次就复用，重新挂载不重拉 */
     cached: RecoveryList | null;
-    /** 用户跳过 / 恢复完：本进程内不再显示 */
+    /** 用户跳过 / 恢复完：本进程内不再显示（跳过还写 `sessionStorage`，跨刷新记住，见 `DISMISS_KEY`） */
     dismissed: boolean;
     /** 勾选：`null` = 还没初始化（缺省全选，最常见的选择是「接着上次继续」） */
     checkedRooms: Set<string> | null;
@@ -98,6 +151,12 @@ export function RecoveryNotice() {
                 // 缺省全选
                 view.checkedRooms ??= new Set(view.cached.rooms.map((room) => room.id));
                 view.checkedRuns ??= new Set(view.cached.runs.map((run) => run.id));
+                /*
+                 * 上次（本标签页）跳过的是**同一批** ⇒ 继续不显示。
+                 * 清单变了（又冒出新的待恢复项）就让指纹对不上 —— 那时重新提示，
+                 * 否则「跳过」会把新问题一起吞掉（见 `DISMISS_KEY` 的注释）。
+                 */
+                if (readDismissed() === fingerprintOf(list)) view.dismissed = true;
                 setData(view.cached);
             } catch {
                 // 拉不到就当没有可恢复的（这条不该为它挡住工作台）
@@ -126,6 +185,8 @@ export function RecoveryNotice() {
             // 单条失败服务端已逐条兜住并记日志；不让它把这条卡在「恢复中」
         } finally {
             view.dismissed = true;
+            // 恢复完这批就清掉跳过记录：下次真有新东西时才该提示
+            writeDismissed(null);
             setPhase('done');
             redraw();
         }
@@ -176,6 +237,8 @@ export function RecoveryNotice() {
                 className="wb-banner-hint wb-banner-action"
                 onClick={() => {
                     view.dismissed = true;
+                    // 记住「跳过的就是这一批」：本标签页刷新后不再弹，但新问题还会弹
+                    writeDismissed(fingerprintOf(data));
                     redraw();
                 }}
             >
@@ -208,6 +271,15 @@ export function RecoveryNotice() {
                                         {room.title}
                                     </button>
                                     <Badge variant="secondary">{room.messages} 条</Badge>
+                                    {/*
+                                     * 「多久没动静」：服务端只把**确实静了很久**的算进清单，
+                                     * 所以这里的时长就是「它卡了多久」。写成人话，不用毫秒数。
+                                     */}
+                                    {room.idleMs === undefined ? null : (
+                                        <span className="text-xs text-muted-foreground">
+                                            {idleTextOf(room.idleMs)}
+                                        </span>
+                                    )}
                                 </div>
                             ))}
                         </section>

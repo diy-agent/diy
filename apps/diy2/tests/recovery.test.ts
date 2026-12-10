@@ -69,7 +69,8 @@ afterEach(async () => {
 });
 
 interface RecoveryList {
-    rooms: Array<{ id: string; title: string; messages: number }>;
+    /** `idleMs` = 这个房间多久没动静了（服务端只在「确实静了很久」时才给） */
+    rooms: Array<{ id: string; title: string; messages: number; idleMs?: number }>;
     runs: Array<{ id: string; title: string }>;
 }
 
@@ -110,6 +111,71 @@ describe('启动恢复清单', () => {
         } finally {
             db.db.close();
         }
+    });
+
+    it('**正在跑**的房间不算「上次没跑完」—— 不能拿在途的 working 去打扰人', async () => {
+        /*
+         * 现场（2026-12-08 用户报）：提示每次开新页面都弹「上次还有 1 项没跑完」，
+         * 而那个房间的 bot 其实正在正常干活（日志里每十几秒一条 LLM 请求、items 一直在长）。
+         *
+         * 根因：`working` 的语义就是「正在处理」，它**本来就该在跑的时候存在**。
+         * 拿它当「上次没跑完」等于只要有长跑的房间，这条提示就永远挂在标题栏下面。
+         *
+         * 判据改成「房间最近还有产出 ⇒ 在跑，不算」。这里造一个**刚产出过**的房间，
+         * 它必须**不**出现在清单里。
+         */
+        const db = openStore(join(home, 'diy2.db'));
+        try {
+            // task:t-001 刚产出一条（= 它活着），并且挂着一条 working 投递
+            db.appendItem('task:t-001', {
+                id: 'fresh-item',
+                seq: (db.seqOf('task:t-001') ?? 0) + 1,
+                turnId: 'turn-live',
+                type: 'chat',
+                at: Date.now(),
+                status: 'done',
+                author: { id: 'bot:x', name: 'x', color: '#000', role: 'bot' },
+                data: { text: '还在干活' },
+            });
+            db.setDelivery({ roomId: 'task:t-001', messageId: 'live-1', botId: 'bot-x', state: 'working' });
+        } finally {
+            db.db.close();
+        }
+
+        const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
+        // 刚有产出的房间不在清单里（它的 working 是在途，不是遗留）
+        expect(list.rooms.map((room) => room.id)).not.toContain('task:t-001');
+        // 而 proj:diy 从没产出过 ⇒ 仍然算「上次遗留」，该提示（见上一条测试）
+        expect(list.rooms.map((room) => room.id)).toContain('proj:diy');
+    });
+
+    it('真静了很久的房间要报出来，并带「静了多久」（人才判断得出该不该恢复）', async () => {
+        /*
+         * 反面对照：如果只做「有产出就跳过」，那真孤儿也会被一起跳过 —— 提示就永远不响了。
+         * 这里把最后一条产出的时刻挪到 30 分钟前，清单必须**重新**包含它，且带 `idleMs`。
+         */
+        const db = openStore(join(home, 'diy2.db'));
+        try {
+            const stale = Date.now() - 30 * 60 * 1000;
+            db.appendItem('proj:diy', {
+                id: 'stale-item',
+                seq: (db.seqOf('proj:diy') ?? 0) + 1,
+                turnId: 'turn-stale',
+                type: 'chat',
+                at: stale,
+                status: 'done',
+                author: { id: 'bot:x', name: 'x', color: '#000', role: 'bot' },
+                data: { text: '半小时前的最后一句' },
+            });
+        } finally {
+            db.db.close();
+        }
+
+        const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
+        const stale = list.rooms.find((room) => room.id === 'proj:diy');
+        expect(stale).toBeDefined();
+        // 静了约 30 分钟：界面据此显示「静了 30 分钟」
+        expect(stale?.idleMs).toBeGreaterThanOrEqual(29 * 60 * 1000);
     });
 
     it('只恢复勾选的房间 —— 没勾的继续懒着（清单的意义在这里）', async () => {
