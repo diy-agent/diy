@@ -15,7 +15,7 @@ import { taskStatusOf, type Room } from '../model';
 import { actions } from '../store';
 import { useSurfaceId } from '../surface';
 import { SURFACES } from '../surfaces/registry';
-import { MenuButton } from './Menu';
+import { MenuButton, type MenuItem } from './Menu';
 import { Button } from '@diy-agent/ui-shadcn';
 
 /**
@@ -55,6 +55,41 @@ export function SurfaceTabs() {
  * 原来这些还有一颗「任务面板」按钮 —— 它只在「本层自己画右侧面板」时才有意义，
  * 而工作台把面板放进 dock 的右区（有它自己的开关），所以那颗留在 `App` 里，不下沉到这。
  */
+/**
+ * 房间级菜单项（**只有数据**，不含触发器）。
+ *
+ * 2026-12-09 用户：「聊天 view 有两个 `⋯`，合并成一个」。工作台把这一组项交给
+ * 区域标题栏那颗 `⋯`（`AreaDef.menuItems`），自己就不再画第二颗；整页形态仍由
+ * `RoomMenu` 用一个 `⋯` 装上 —— 两处读的是**同一个函数**，不会各写一份。
+ */
+export function roomMenuItems(
+    room: Room,
+    opts: { onAddMember?: (() => void) | undefined; onOpenSettings: () => void },
+): MenuItem[] {
+    const openTask = room.type !== 'project' && taskStatusOf(room) === 'open';
+    return [
+        ...(opts.onAddMember === undefined
+            ? []
+            : [{ key: 'member', label: '加成员', icon: <Plus className="size-3.5" />, onClick: opts.onAddMember }]),
+        {
+            key: 'settings',
+            label: '房间设置',
+            icon: <Settings className="size-3.5" />,
+            onClick: opts.onOpenSettings,
+        },
+        ...(openTask
+            ? [
+                  {
+                      key: 'close',
+                      label: '关闭任务',
+                      icon: <CheckCircle2 className="size-3.5" />,
+                      onClick: () => void actions.setRoomStatus(room.id, 'closed'),
+                  },
+              ]
+            : []),
+    ];
+}
+
 export function RoomMenu({
     room,
     onAddMember,
@@ -65,26 +100,13 @@ export function RoomMenu({
     onAddMember?: (() => void) | undefined;
     onOpenSettings: () => void;
 }) {
-    const openTask = room.type !== 'project' && taskStatusOf(room) === 'open';
     return (
         <MenuButton
             title="房间操作"
-            items={[
-                ...(onAddMember === undefined
-                    ? []
-                    : [{ key: 'member', label: '加成员', icon: <Plus className="size-3.5" />, onClick: onAddMember }]),
-                { key: 'settings', label: '房间设置', icon: <Settings className="size-3.5" />, onClick: onOpenSettings },
-                ...(openTask
-                    ? [
-                          {
-                              key: 'close',
-                              label: '关闭任务',
-                              icon: <CheckCircle2 className="size-3.5" />,
-                              onClick: () => void actions.setRoomStatus(room.id, 'closed'),
-                          },
-                      ]
-                    : []),
-            ]}
+            items={roomMenuItems(room, {
+                ...(onAddMember === undefined ? {} : { onAddMember }),
+                onOpenSettings,
+            })}
         />
     );
 }

@@ -1344,11 +1344,14 @@ function Composer({
                         placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
                         /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px），
                            否则「默认一行」达不到；高度由 autosize 按 scrollHeight 算。 */
-                        className="max-h-40 min-h-0 flex-none overflow-y-auto p-3 text-sm"
+                        /* `flex-1 min-w-0`：这一行还要放右侧的「+ / 发送」。
+                           （之前是 `flex-none`，而 Textarea 基础类带 `w-full` ⇒ 文本域吃满整行、
+                           把两颗按钮挤出屏幕 —— 用户 2026-12-09 实测报的越界。） */
+                        className="min-w-0 max-h-40 min-h-0 flex-1 overflow-y-auto p-3 text-sm"
                     />
                     {/* 「+」与发送：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
                         贴在输入区右上角，不再单独占一整行高度。 */}
-                    <InputGroupAddon align="inline-end" className="gap-0.5 self-start pt-1.5 pr-1.5">
+                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
                         {/* 一个 **+** 收掉附件与工作流（2026-12-03 用户：保持输入区干净）。
                             二级菜单：添加附件 / 启动工作流（展开模板）。
                             斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}

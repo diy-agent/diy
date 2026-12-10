@@ -54,8 +54,10 @@ import {
     DropdownMenuContent,
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@diy-agent/ui-shadcn';
+import { Columns3, Grid2x2, Rows3 } from 'lucide-react';
 
 import {
     activeOf,
@@ -419,6 +421,17 @@ function AreaTabs({ areaId, list }: { areaId: string; list: ViewDef[] }) {
     );
 }
 
+/**
+ * 形态的图标（2026-12-09 用户：三个菜单项要有图标）。
+ *
+ * 语义而不是装饰：标签页 = 并排的页签，折叠 = 横向堆叠，格子 = 网格。
+ */
+const MODE_ICON: Record<Mode, ReactNode> = {
+    tab: <Columns3 className="size-3.5" />,
+    accordion: <Rows3 className="size-3.5" />,
+    grid: <Grid2x2 className="size-3.5" />,
+};
+
 /** 菜单宽度（px）：与 `.wb-menu` 的 CSS 同值，用来算右对齐的位置 */
 const MENU_WIDTH = 132;
 
@@ -428,16 +441,28 @@ const MENU_WIDTH = 132;
  * 用 fixed 定位 + portal 画到 body 上：区域自己是 `overflow: hidden` 的，菜单若留在
  * 里面，「格子」那种矮区域会把菜单裁掉半截。
  */
-function ModeMenu({ areaId, count }: { areaId: string; count: number }) {
+function ModeMenu({
+    areaId,
+    count,
+    menuItems,
+    onInteract,
+}: {
+    areaId: string;
+    count: number;
+    /** 区域菜单里的额外项（业务给，渲染在形态组之后、用分隔线隔开） */
+    menuItems?: ReactNode;
+    /** 菜单被碰过（打开 / 选择）：让区域头的手势在接下来一小段时间里闭嘴 */
+    onInteract?: () => void;
+}) {
     const api = useWb();
     const allowed = api.allowedModes(areaId);
     const now = api.modeOf(areaId);
 
-    // 单 view 或模板锁定形态时，形态不是个选择 —— 不给一颗点了没用的按钮
-    if (count < 2 || allowed.length < 2) return null;
+    // 单 view 且模板锁定形态、又没有额外项时，这颗按钮点了没用 —— 不给
+    if ((count < 2 || allowed.length < 2) && menuItems === undefined) return null;
+    const hasModes = count >= 2 && allowed.length >= 2;
 
     // 2026-11-26：外点关闭 / Esc / 定位 / 翻转全交给官方 DropdownMenu。
-    // 之前是 portal 到 body + fixed 坐标 + 手挂 pointerdown/keydown 三件套。
     // 视觉仍走 `.wb-menu`（工作台自己的深色骨架），只是把 CSS 里的 `button` 选择器
     // 换成了官方 item 的 data-slot —— 见 workbench.css。
     return (
@@ -447,21 +472,36 @@ function ModeMenu({ areaId, count }: { areaId: string; count: number }) {
                     <button
                         type="button"
                         className="wb-area-menu"
-                        title="呈现形态（只换摆法，不动骨架）"
-                        aria-label="呈现形态"
+                        title={hasModes ? '呈现形态 / 区域操作' : '区域操作'}
+                        aria-label={hasModes ? '呈现形态 / 区域操作' : '区域操作'}
+                        // 点开菜单这一下也会冒到 bar 的「单击/双击」手势上 —— 记一笔，让它闭嘴
+                        onPointerDown={onInteract}
                     />
                 }
             >
                 <span aria-hidden="true">⋯</span>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="wb-menu" style={{ width: MENU_WIDTH }}>
-                <DropdownMenuRadioGroup value={now} onValueChange={(mode: string) => api.setMode(areaId, mode as Mode)}>
-                    {allowed.map((mode) => (
-                        <DropdownMenuRadioItem key={mode} value={mode}>
-                            {MODE_LABEL[mode]}
-                        </DropdownMenuRadioItem>
-                    ))}
-                </DropdownMenuRadioGroup>
+                {hasModes && (
+                    <DropdownMenuRadioGroup
+                        value={now}
+                        onValueChange={(mode: string) => {
+                            // 只换摆法，**不碰布局**（用户 2026-12-09：这三项不该让区域最大化）
+                            api.setMode(areaId, mode as Mode);
+                            onInteract?.();
+                        }}
+                    >
+                        {allowed.map((mode) => (
+                            <DropdownMenuRadioItem key={mode} value={mode}>
+                                {MODE_ICON[mode]}
+                                {MODE_LABEL[mode]}
+                            </DropdownMenuRadioItem>
+                        ))}
+                    </DropdownMenuRadioGroup>
+                )}
+                {/* 两组之间划一条线：上面是「内容怎么摊开」，下面是「这块区域能做什么」 */}
+                {hasModes && menuItems !== undefined && <DropdownMenuSeparator />}
+                {menuItems}
             </DropdownMenuContent>
         </DropdownMenu>
     );
@@ -477,6 +517,20 @@ function AreaBar({ def, list }: { def: AreaDef; list: ViewDef[] }) {
     const api = useWb();
     const foldable = def.slot !== 'center';
     const gesture = useBarGesture(def, foldable);
+    /*
+     * 菜单交互后的「手势静默期」（2026-12-09 用户报的「点标签页 / 折叠 / 格子会最大化」）。
+     *
+     * 根因不是菜单里调了最大化：菜单是 portal，但**点菜单项时 mousedown 在菜单项、
+     * mouseup 时菜单已卸载**，浏览器把 click 派发给两者的共同祖先 —— 也就是这条 bar。
+     * bar 收到的这次 click 与刚点 `⋯` 的那次落在 250ms 之内 ⇒ 被 `useBarGesture`
+     * 判成双击 ⇒ 区域最大化。菜单自己不会触发，是这一下「合成的点头」害的。
+     *
+     * 所以：菜单被碰过之后 400ms 内，bar 的手势一律不响应（双击窗口是 250ms）。
+     */
+    const gestureMutedUntil = useRef(0);
+    const muteGesture = useCallback(() => {
+        gestureMutedUntil.current = performance.now() + 400;
+    }, []);
     const mode = list.length === 1 ? undefined : api.modeOf(def.id);
 
     /*
@@ -493,7 +547,10 @@ function AreaBar({ def, list }: { def: AreaDef; list: ViewDef[] }) {
             className="wb-area-bar"
             data-foldable={foldable ? 'true' : undefined}
             title={foldable ? '单击折叠 / 展开，双击最大化' : '双击最大化'}
-            onClick={gesture}
+            onClick={(event) => {
+                if (performance.now() < gestureMutedUntil.current) return;
+                gesture(event);
+            }}
         >
             {mode === 'tab' ? (
                 <AreaTabs areaId={def.id} list={list} />
@@ -514,7 +571,12 @@ function AreaBar({ def, list }: { def: AreaDef; list: ViewDef[] }) {
                     {def.bar}
                 </span>
             )}
-            <ModeMenu areaId={def.id} count={list.length} />
+            <ModeMenu
+                areaId={def.id}
+                count={list.length}
+                {...(def.menuItems === undefined ? {} : { menuItems: def.menuItems })}
+                onInteract={muteGesture}
+            />
         </div>
     );
 }
