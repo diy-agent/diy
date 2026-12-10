@@ -521,6 +521,24 @@ export interface DeliveryInput extends Omit<Delivery, 'updatedAt'> {
     turnId?: string;
 }
 
+/**
+ * 一条投递的**完整记录**（`deliveries` 表里那一行的样貌）。
+ *
+ * 为什么不直接用协议里的 `Delivery`：那个只有五个字段 —— `text` / `mode` / `turn` /
+ * `turnId` 是「这条消息到底喂进了哪一轮」的全部证据，丢了就没法跟表对账（u234 第 3 步）。
+ */
+export interface DeliveryRecord {
+    roomId: string;
+    messageId: string;
+    botId: string;
+    state: Delivery['state'];
+    updatedAt: number;
+    text?: string;
+    mode?: MessageKind;
+    turn?: number;
+    turnId?: string;
+}
+
 /** `bots` 表的一行：**领域实例**（一个任务/项目一个），profile 只是它的出生模板 */
 export interface BotRow {
     readonly id: string;
@@ -754,6 +772,18 @@ export interface Store {
     members(): Record<string, RoomMember[]>;
     setDelivery(delivery: DeliveryInput): Delivery;
     listDeliveries(roomId: string): Delivery[];
+    /**
+     * 同 `listDeliveries`，但带全 `text` / `mode` / `turn` / `turnId`（2026-12-10，u234 第 3 步）。
+     *
+     * 与 `derivedDeliveryRecordsOf` 必须**逐条相等** —— 第 4 步切读端前拿这对账，相等才敢删表。
+     */
+    deliveryRecordsOf(roomId: string): DeliveryRecord[];
+    /**
+     * 同 `deliveryRecordsOf`，但**从事件流派生**（`delivery.*` 折叠）。
+     *
+     * 第 4 步把读端切到它，`deliveries` 表才退役。
+     */
+    derivedDeliveryRecordsOf(roomId: string): DeliveryRecord[];
     /** 崩溃恢复：还没送达的投递（queued / delivering） */
     pendingDeliveries(roomId: string): Array<DeliveryInput & { messageId: string }>;
     /**
@@ -1832,6 +1862,88 @@ function deriveAsks(db: DatabaseSync, entityId: string): AskRecord[] {
         const keepFrom = Math.max(0, settledOnly.length - ASK_KEEP_SETTLED);
         const dropped = new Set(settledOnly.slice(0, keepFrom).map((record) => record.askId));
         return all.filter((record) => !dropped.has(record.askId));
+}
+
+/**
+ * 从 `delivery.*` 事件折出投递记录（2026-12-10，u234）。
+ *
+ * 折叠规则与迁移 072 的回填**逐条对应**，所以「表」和「派生」应该完全相等（第 3 步拿这条对账）。
+ *
+ * 三处细节：
+ *   · 表里的 `text` / `mode` / `turn` / `turnId` 用 COALESCE 渐进填 ——
+ *     后续状态推进（claim / complete）不传它们。派生要**同样取第一个出现过的值**，
+ *     否则「投递完成后再读，正文没了」。
+ *   · `updatedAt` 取**最后一条**事件的时刻（表里也是最后一次写入的时刻）。
+ *   · 事件名到状态的映射是反向的（`queued` ↔ `pending`），别直接字符串比对。
+ */
+function deriveDeliveries(db: DatabaseSync, roomId: string): DeliveryRecord[] {
+    const rows = db
+        .prepare("SELECT at, event, data FROM events WHERE subject = ? AND event LIKE 'delivery.%' ORDER BY seq ASC")
+        .all(roomId) as Array<{ at: number; event: string; data: string }>;
+
+    const stateOf = (event: string): Delivery['state'] | undefined => {
+        switch (event) {
+            case 'delivery.queued':
+                return 'pending';
+            case 'delivery.working':
+                return 'working';
+            case 'delivery.delivered':
+                return 'delivered';
+            case 'delivery.failed':
+                return 'failed';
+            case 'delivery.cancelled':
+                return 'cancelled';
+            default:
+                return undefined;
+        }
+    };
+
+    const folded = new Map<string, DeliveryRecord>();
+
+    for (const row of rows) {
+        let data: Record<string, unknown>;
+        try {
+            data = JSON.parse(row.data) as Record<string, unknown>;
+        } catch {
+            continue; // 坏 data 不该让整份派生读不出来
+        }
+        const messageId = typeof data['messageId'] === 'string' ? data['messageId'] : undefined;
+        const botId = typeof data['botId'] === 'string' ? data['botId'] : undefined;
+        const state = stateOf(row.event);
+        if (messageId === undefined || botId === undefined || state === undefined) continue;
+
+        const key = `${messageId}\u0000${botId}`;
+        const previous = folded.get(key);
+        folded.set(key, {
+            roomId,
+            messageId,
+            botId,
+            state,
+            updatedAt: Number(row.at),
+            // 渐进填：先到的值留住（表里也是 COALESCE 语义）
+            ...(previous?.text !== undefined
+                ? { text: previous.text }
+                : typeof data['text'] === 'string'
+                  ? { text: data['text'] }
+                  : {}),
+            ...(previous?.mode !== undefined
+                ? { mode: previous.mode }
+                : typeof data['mode'] === 'string'
+                  ? { mode: data['mode'] as MessageKind }
+                  : {}),
+            ...(previous?.turn !== undefined
+                ? { turn: previous.turn }
+                : typeof data['turn'] === 'number'
+                  ? { turn: data['turn'] }
+                  : {}),
+            ...(previous?.turnId !== undefined
+                ? { turnId: previous.turnId }
+                : typeof data['turnId'] === 'string'
+                  ? { turnId: data['turnId'] }
+                  : {}),
+        });
+    }
+    return [...folded.values()].sort((left, right) => left.updatedAt - right.updatedAt);
 }
 
 /**
@@ -3358,6 +3470,17 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 updatedAt: Number(row['updated_at']),
             }));
         },
+        deliveryRecordsOf(roomId: string): DeliveryRecord[] {
+            const rows = db
+                .prepare('SELECT * FROM deliveries WHERE entity_id = ? ORDER BY updated_at ASC')
+                .all(roomId) as Record<string, unknown>[];
+            return rows.map((row) =>
+                recordOfDeliveryRow(row),
+            );
+        },
+        derivedDeliveryRecordsOf(roomId: string): DeliveryRecord[] {
+            return deriveDeliveries(db, roomId);
+        },
         pendingByRoom(): Record<string, number> {
             /*
              * 未完成的两种都算（`pending` 还没轮到、`working` 是「上次跑时正在处理」——
@@ -3894,6 +4017,32 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 .run(likePrefix(ownerPrefix), olderThan);
             return Number(result.changes);
         },
+    };
+}
+
+// ── deliveries 行映射（2026-12-10，u234）──────────────
+
+/**
+ * `deliveries` 表的一行 → `DeliveryRecord`。
+ *
+ * 与 `deriveDeliveries` 的输出**同一形状**，对账才能逐字段比（缺字段不写 = 表里是 NULL）。
+ * `turn` 列是 REAL（老写法 `93.0`），统一 `Number()` 成整数再比。
+ */
+function recordOfDeliveryRow(row: Record<string, unknown>): DeliveryRecord {
+    const text = row['text'];
+    const mode = row['mode'];
+    const turn = row['turn'];
+    const turnId = row['turn_id'];
+    return {
+        roomId: String(row['entity_id']),
+        messageId: String(row['message_id']),
+        botId: String(row['bot_id']),
+        state: row['state'] as Delivery['state'],
+        updatedAt: Number(row['updated_at']),
+        ...(text === null || text === undefined ? {} : { text: String(text) }),
+        ...(mode === null || mode === undefined ? {} : { mode: mode as MessageKind }),
+        ...(turn === null || turn === undefined ? {} : { turn: Number(turn) }),
+        ...(turnId === null || turnId === undefined ? {} : { turnId: String(turnId) }),
     };
 }
 

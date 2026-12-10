@@ -1,6 +1,7 @@
 # 存储收敛：从九张表到「一份事件流 + 派生表」
 
-> 状态：草稿（迁移路线，待用户拍第一步是否开工）
+> 状态：草稿（迁移路线）。第 ① 步已落地（`room_entries` 降级那半仍待拍）；第 ② 步里的 asks 已完成
+> （`asks` 表已退役），deliveries 走到 ③/④ 之间 —— 见 §3 第 2 步的对账结果。
 >
 > 承接：`docs/demo/2026-12-09-dsh-simplified.html`（目标态）、
 > `docs/plans/2026-12-09-agui-review.md`（AG-UI 佐证）。
@@ -159,11 +160,45 @@ refilled at any time」）。所以「降级」的正确含义不是「让读端
 
 ### 第 2 步：`deliveries` 与 `asks` 并入事件流
 
-**deliveries（3029 行）**
-- 现状：每条消息 × 每个收件人一行，维护 `pending → working → delivered` 状态机
-- 改成：投递不再落表；消息进 `events` 就算送达。要「投递中」这个 UI 状态，
-  从 `latestTurn === 'open'` 推导
-- 崩溃恢复：`pendingDeliveries()` 改成「扫 events 找没有对应响应的 `user/message`」
+**deliveries（生产 3258 行）** —— ⚠️ 本文原设想的「投递不再落表」**被实测否掉**（2026-12-10）
+
+- 原设想：投递不再落表；消息进 `events` 就算送达。要「投递中」这个 UI 状态，从 `latestTurn === 'open'` 推导
+- **为什么不行**：`item.target.members` 记的是**产生那一刻的接收意图**（还带 quiet / 无人接收的 reason），
+  不是「实际投给了谁、到没到」—— 实测 3255 行投递里只有 **1037 行**的 `bot_id` 出现在同房那条消息的
+  `target` 里（而且 `target` 只在 954 条消息上有）。<!-- numbers-ok: 同上，一次性实测 -->`deliveries` 另有三样 target 里没有的事实：
+  `mode`（human / system）、`turn` / `turn_id`（**被哪一轮收下**）、`text`（原文快照）
+- 实际做法（与 asks 同一套路，四步，前两步已进 main #830 `35fcc3ea`）：
+  1. **双写**：`setDelivery` 是状态转换的唯一入口，在那里记一条
+     `delivery.queued|working|delivered|failed|cancelled`，只在状态**真的变了**时记
+  2. **存量回填**（迁移 `072-deliveries-into-events`）：生产副本 3256 行 → 3253 条事件
+     （3 行实体已删跳过），幂等判据 = 任一 `delivery.*` 事件存在即跳过
+  3. **派生对账**：`deliveryRecordsOf()`（读表）与 `derivedDeliveryRecordsOf()`（折事件）逐字段比
+  4. **切读端 + `DROP TABLE deliveries`**
+
+**第 ③ 步的对账结果（2026-12-10，真实生产库副本）**
+
+<!-- numbers-ok: 一次性实测结果 —— 2026-12-10T10:03 对生产 `~/.diy2/diy2.db` 的 `.backup` 副本跑对账脚本所得，副本过后即丢，数字不会再更新 -->
+| 项 | 数 |
+|---|---|
+| 涉及房间 | 77 |
+| 表行 | 3258 |
+| 派生行 | 3255 |
+| 逐条逐字段比过 | 3255 |
+| 字段不符 | 4（全是 `text`） |
+| 仅派生有（表已删） | 0 |
+| 仅表有（事件缺） | 3 |
+
+两类差异都已查清，**都不是折叠规则错**：
+
+- 那 4 行：表里 `text` 已被 `pruneDeliveries` 清掉（正文保留期 7 天），而事件流是 append-only 所以原文还在。除 `text` 外六项全等
+- 那 3 行：`fl-01a25454-room` / `proj:dbg5-mwecurii` / `proj:dbg6-mwed9nkn` 三个房间的实体已不存在 →
+  回填时 `events.subject` 外键写不进去（就是迁移日志里那「3 行跳过」）
+
+**第 ④ 步开工前必须先定的一件事**：保留期（正文 7 天 / 整行 30 天，`app.ts` 的 `pruneDeliveries`）
+现在靠**删数据**实现，而事件流不删。两条路：
+
+- (a) **读时截断**（asks 就是这样：保留期到了就不显示，数据不删）
+- (b) 把 prune 动作也记成事件（`delivery.text-cleared` / `delivery.dropped`）
 
 **asks（429 行）**
 - 现状：`putAsk` / `asksOf` / `pruneAsks` 一张表
