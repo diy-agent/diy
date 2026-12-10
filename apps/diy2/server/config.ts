@@ -26,7 +26,7 @@
 // 因为这三条都是「错了不会报错，只会静默用错数据」的类型。
 
 import { DEFAULT_BUDGET } from '@diy-agent/entity-runtime';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -474,7 +474,7 @@ export async function resolveConfig(opts?: {
         resume: resolveResume({ mode, home, explicit: overrides.resume }),
         modelConfigPath,
         name: overrides.name?.trim() || null,
-        compact: { ...DEFAULT_BUDGET, ...compactOverridesOf(home) },
+        compact: { ...DEFAULT_BUDGET, ...(await compactOverridesOf(home)) },
         tools: overrides.tools === 'files' ? 'files' : 'shell',
         notes,
         // 没给 = 用内核缺省；正数才覆盖（0 步 = 每轮直接掐停，不是想要的语义，故下限 1）
@@ -525,9 +525,9 @@ export function describeConfig(config: Diy2Config, actualPort?: number): string 
  *
  * 读失败（没有文件 / JSON 坏了）一律当"没配"—— 压缩配置不该挡住启动。
  */
-function compactOverridesOf(home: string): { triggerTokens?: number } {
+async function compactOverridesOf(home: string): Promise<{ triggerTokens?: number }> {
     try {
-        const raw = readFileSync(join(home, 'compact.json'), 'utf8');
+        const raw = await readFile(join(home, 'compact.json'), 'utf8');
         const parsed = JSON.parse(raw) as { triggerTokens?: unknown };
         const value = parsed.triggerTokens;
         return typeof value === 'number' && Number.isFinite(value) && value > 0

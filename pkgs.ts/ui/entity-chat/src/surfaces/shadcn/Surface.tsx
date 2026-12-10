@@ -1554,7 +1554,7 @@ function PlusMenu({
                             <button
                                 type="button"
                                 onClick={() => setStage('main')}
-                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-muted/60"
+                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
                             >
                                 ‹ 返回
                             </button>

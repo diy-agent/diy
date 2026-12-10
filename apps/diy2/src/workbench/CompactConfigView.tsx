@@ -94,7 +94,7 @@ export function CompactConfigView() {
                             type="button"
                             disabled={!loaded || busy}
                             onClick={() => save(value === '' ? null : Number(value))}
-                            className="rounded border border-border px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-50"
+                            className="rounded border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
                         >
                             保存
                         </button>
@@ -102,16 +102,16 @@ export function CompactConfigView() {
                             type="button"
                             disabled={!loaded || busy}
                             onClick={() => save(null)}
-                            className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-50"
+                            className="rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
                         >
                             恢复缺省
                         </button>
                     </div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                    <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
                         设成小值（如 2000）可以几轮内看到自动压缩真的跑起来；留空 = 按模型窗口推算（默认行为，不是关闭压缩）。
                         落盘在 <code className="font-mono">compact.json</code>，重启仍生效。
                     </p>
-                    {note === undefined ? null : <p className="mt-1 text-[11px] text-muted-foreground">{note}</p>}
+                    {note === undefined ? null : <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
                 </div>
             </div>
         </div>
