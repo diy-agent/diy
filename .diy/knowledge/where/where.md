@@ -1,6 +1,6 @@
 ---
 desc: 总入口：什么信息去哪里查（问路，不答值）
-updated: 2026-10-25
+updated: 2026-12-10
 ---
 
 ## agent
@@ -18,6 +18,10 @@ updated: 2026-10-25
 ## config
 
 「X 怎么配」三处：模型/价格 `diy llmConfig read`（`$DIY_HOME/model.yaml` + `providers.custom.yaml`）· 人物 `personas.yaml` · 上下文组装 `context.yaml`。代码内缺省值走 `where#code`。
+
+## data
+
+「某个任务的账本 / 某段时间的用量 / 事件表长什么样」→ 首选 `run_code` 里的 `api.*`（`apiHelp()` 一次列全，如 `api.units.list({ id })`）—— 返回值是对象，不用解析、不用拷库。**任意形状**的聚合 / join 才走 SQL：`sqlite3 -readonly $DIY_HOME/diy2.db "…"` 或 `new DatabaseSync(path, { readOnly: true })`。**只读直连就行**，别 `cp` 活库 —— WAL 下 `cp` 到的是撕裂快照，会报 `database disk image is malformed`，那不是只读的错。只有「要一份稳定快照做重活」（迁移演练 / 备份）才 `sqlite3 … ".backup out.db"`。
 
 ## doc
 
