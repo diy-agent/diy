@@ -941,6 +941,27 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         expect(h.runs).toEqual(['diy']);
     });
 
+    it('停的是**这个 bot**（不是房间）：它的投递在重启时被收口', async () => {
+        /*
+         * 工作流房的 bot 是 `<runId>:<stage>`，它的暂停/停止记在自己身上 ——
+         * 房间 id 与 bot id 不是一个东西，所以 recover 要逐条看「投给谁、它停没停」。
+         * 这里用 BOT_B（id 与房间不同）验证：房间 active，只停它。
+         */
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: BOT_B.id, type: 'project', color: '#222', instructions: '另一个', modelKey: '', reasoningEffort: null });
+        const item = { id: 'msg-botstate', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
+        store.appendItem('room:1', item as never);
+        store.setDelivery({ roomId: 'room:1', messageId: 'msg-botstate', botId: BOT_B.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
+
+        const h = makeRoom({ store, members: [{ botId: BOT_B.id }] });
+        store.setRoomStatus(BOT_B.id, 'paused'); // 房间仍 active，只有这个 bot 被停
+        expect(store.roomStatusOf('room:1')).toBe('active');
+
+        await h.room.recover();
+        expect(h.runs).toEqual([]);
+        expect(h.room.deliveries()[0]?.state).toBe('cancelled');
+    });
+
     it('halt：记成 stopped（重启同样不续跑）', async () => {
         const store = openTestStore(':memory:');
         seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });

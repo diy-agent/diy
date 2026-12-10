@@ -1434,6 +1434,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const next = save(run, { gear, updatedAt: now() });
             syncRoom(next);
             /*
+             * 继续 = 这一摊又活了（u57）：暂停/停止都会把 `bots.state` 记成 paused/stopped，
+             * 而重启续跑就靠它甄别 —— 不在这里拉回 active 的话，人点了「继续」、
+             * 机器一重启又被打回「不续跑」。切回手动挡不算继续，保持原状态。
+             */
+            if (gear === 'auto') {
+                for (const botId of new Set(Object.values(next.bots))) store.setRoomStatus(botId, 'active');
+            }
+            /*
              * **不阻塞**（2026-12-05 用户实测「按下去等半天」）：
              * 切挡只是改一个开关，返回后再做副作用。之前 await saySystem + await tick，
              * 而 tick 会 await launch → sayAsBot（要建 actor / 装配工具），于是按钮一直转。
@@ -1757,6 +1765,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             // **真停**：只改状态的话 bot 还在跑（用户 2026-12-04 实测「暂停阻止不了它」）
             if (next.roomId !== null) {
                 deps.cancelTurn(next.roomId);
+                /*
+                 * 同时把「这一摊停没停」记到 **bot 身上**（2026-12-10，u57 / u239）：
+                 * 光 cancel 只打断当前这一轮，进程重启后 `recover()` 照样会把没投完的消息重投一遍 ——
+                 * 用户按了暂停、机器一重启就自己跑起来（2026-12-03 报过的担忧）。
+                 * 状态落在 `bots.state`（不再是 room_status）：「这一摊停没停」是这个 bot 的事。
+                 */
+                // 落在**这一步的 bot** 上（工作流房的 bot id 是 `<runId>:<stage>`，不是房间 id）
+                for (const botId of new Set(Object.values(next.bots))) store.setRoomStatus(botId, 'paused');
                 await deps.saySystem(next.roomId, '已暂停：正在跑的这一轮被打断，不再往下推进。');
             }
             /*
@@ -1840,6 +1856,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 updatedAt: now(),
             });
             syncRoom(next);
+            // 取消 = 这一摊停了（u57）：落 `bots.state = stopped`，重启也不再自动续跑
+            for (const botId of new Set(Object.values(next.bots))) store.setRoomStatus(botId, 'stopped');
             if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
         },
 
