@@ -85,7 +85,7 @@ export function JobCard({
     const outcome = view.state === undefined || view.state === 'running' ? undefined : view.outcome;
 
     return (
-        <div className="my-1.5 rounded-md border border-border/60 bg-muted/25 text-xs leading-5">
+        <div className="my-1.5 rounded-md border border-border bg-card text-xs leading-5">
             <Button
                 variant="ghost"
                 size="sm"

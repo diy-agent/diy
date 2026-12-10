@@ -85,7 +85,7 @@ export function TurnFooter({
              * 失败只是在这组里多一颗「重试」，位置不变 —— 之前失败会在下面再加一张错误卡，
              * 于是同一轮在两种结局下长得完全不一样。
              */}
-            <div className="mt-2 flex items-center gap-2 border-t border-dashed pt-1.5 text-xs leading-4">
+            <div className="mt-2 flex items-center gap-2 border-t border-border pt-1.5 text-xs leading-4">
                 <div className="flex shrink-0 items-center gap-0.5">
                     {canRetry && retryText !== undefined && <RetryButton roomId={roomId} text={retryText} />}
                     {conclusion !== '' && (

@@ -493,7 +493,7 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
         <>
             {/* 用户 2026-12-10：`--- 系统: xxxxx ---` 一条横线，下面跟一张卡说清详细内容 */}
             <SystemLine summary={text} {...(entry.source === undefined ? {} : { source: entry.source })} />
-            <div className="my-1 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2">
+            <div className="my-1 rounded-lg border border-border bg-card px-2.5 py-2">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <TerminalIcon className="size-3 shrink-0" />
                     <Time at={entry.at} />
@@ -744,7 +744,7 @@ function EntryView({
                          */}
                         {entry.turn?.modelKey !== undefined && entry.turn.modelKey !== '' && (
                             <span
-                                className="shrink-0 rounded border border-border/60 px-1 font-mono text-[10px] text-muted-foreground"
+                                className="shrink-0 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
                                 title={`这一轮实际用的模型：${entry.turn.modelKey}`}
                             >
                                 {modelLabel(providers, entry.turn.modelKey)}
@@ -1653,7 +1653,7 @@ export function ShadcnSurface({
             <button
                 onClick={() => conversation.loadMore()}
                 title="每次加载当前的再一倍（不是一次全量）"
-                className="my-1 w-full rounded border border-border/60 px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+                className="my-1 w-full rounded border border-border px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
             >
                 上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
                 点此再加载一倍

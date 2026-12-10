@@ -23,7 +23,7 @@ function fmt(value: number): string {
 export function CompactRequestCard({ notice, text }: { notice: Extract<CompactNotice, { kind: 'request' }>; text: string }) {
     const [open, setOpen] = React.useState(false);
     return (
-        <div className="my-1.5 rounded-md border border-border/60 bg-muted/25 text-xs leading-5">
+        <div className="my-1.5 rounded-md border border-border bg-card text-xs leading-5">
             <Button
                 variant="ghost"
                 size="sm"
@@ -59,7 +59,7 @@ export function CompactResultCard({ notice }: { notice: Extract<CompactNotice, {
     const failed = notice.summaryError !== undefined;
     const hasSummary = notice.summary !== undefined && notice.summary !== '';
     return (
-        <div className="my-1.5 rounded-md border border-border/60 bg-muted/25 text-xs leading-5">
+        <div className="my-1.5 rounded-md border border-border bg-card text-xs leading-5">
             <Button
                 variant="ghost"
                 size="sm"

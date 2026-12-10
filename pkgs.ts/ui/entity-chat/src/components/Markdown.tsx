@@ -164,7 +164,7 @@ export const Markdown = React.memo(function Markdown({
                             src={src}
                             alt={alt ?? ''}
                             title={title}
-                            className="my-1.5 max-w-full rounded-md border border-border/60"
+                            className="my-1.5 max-w-full rounded-md border border-border"
                         />
                     ),
                 }}

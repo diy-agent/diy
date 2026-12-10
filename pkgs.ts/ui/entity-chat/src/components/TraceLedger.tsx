@@ -383,7 +383,7 @@ function panesOf(kind: RowKind): PaneId[] {
 /** 一条输入消息：role + 字节 + 正文 / 工具调用 / 思维链 */
 function MessageBlock({ message }: { message: InspectMessageView }): React.JSX.Element {
     return (
-        <div className="border-b border-border/40 py-1.5 last:border-b-0">
+        <div className="border-b border-border py-1.5 last:border-b-0">
             <div className="flex items-center gap-2 text-xs">
                 <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">{message.role}</span>
                 <span className="tabular-nums text-muted-foreground">{kb(message.bytes)}</span>
@@ -525,7 +525,7 @@ function LedgerRowView({ row, turnId }: { row: LedgerRow; turnId: string }): Rea
             {open ? (
                 <div className="border-t border-border/50 bg-muted/40">
                     {panes.length > 1 ? (
-                        <div className="flex gap-1 border-b border-border/40 px-3 py-1">
+                        <div className="flex gap-1 border-b border-border px-3 py-1">
                             {panes.map((id) => (
                                 <button
                                     key={id}

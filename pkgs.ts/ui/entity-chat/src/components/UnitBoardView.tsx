@@ -463,7 +463,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     return (
         <div className="flex h-full min-w-0 flex-col">
             {/* 标题栏：任务名 + 计数 + 源码开关（这一页的「头」只该有一个） */}
-            <div className="flex items-center gap-2 border-b border-border bg-muted/20 px-3 py-2">
+            <div className="flex items-center gap-2 border-b border-border bg-card px-3 py-2">
                 <span className="min-w-0 truncate text-sm font-medium text-foreground">{roomTitle(room)}</span>
                 {board !== null && (
                     <span className="flex shrink-0 items-center gap-1.5 text-xs">
@@ -583,7 +583,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
 
             {/* 任务级产物面板：整个任务共用的 lab 地址 / 阶段文档 / PR，只在这一处列 */}
             {artifactsOpen && !source && (
-                <div className="flex max-h-48 min-h-0 shrink-0 flex-col gap-0.5 overflow-auto border-b border-border bg-muted/20 px-3 py-1.5">
+                <div className="flex max-h-48 min-h-0 shrink-0 flex-col gap-0.5 overflow-auto border-b border-border bg-card px-3 py-1.5">
                     <div className="text-xs text-muted-foreground">
                         任务级产物 {roomArtifacts.length} 条（整个任务共用；每条自己的产物在它详情里）
                     </div>

@@ -46,7 +46,7 @@ export function LiveStatusLine({
     const liveFacts = liveUsageFactsOf(entry.turn);
 
     return (
-        <div className="mt-2 flex items-center justify-between gap-3 border-t border-dashed pt-1.5 text-xs leading-4 text-muted-foreground">
+        <div className="mt-2 flex items-center justify-between gap-3 border-t border-border pt-1.5 text-xs leading-4 text-muted-foreground">
             <div className="flex min-w-0 items-center gap-1.5">
                 {onStopBot !== undefined && entry.author !== undefined && (
                     /* 图标而不是「停」这个字（2026-12-06 用户要求）。
