@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { describe, expect, it } from 'vitest';
-import { type TaskInput } from '../src/db';
+import { type TaskInput, openStore } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
 import type { Item, Room } from '../src/types';
 
@@ -1323,5 +1323,17 @@ describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 a
         });
 
         expect(store.pendingAsksByRoom()[room.id]).toEqual(['发布到哪个环境？']);
+    });
+});
+
+// ── 撞锁要等（2026-12-10 用户报 `database is locked`）─────────────────────────
+//
+// 判据：openStore 之后 `busy_timeout` 是 5000ms（缺省 0 = 另一个写者一提交就当场失败）。
+describe('撞锁先等 5 秒，不是立刻报 database is locked', () => {
+    it('busy_timeout = 5000', () => {
+        const store = openStore(':memory:');
+        // 通过同一个连接问一次 PRAGMA（内存库同样支持）
+        expect(store.db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+        store.db.close();
     });
 });

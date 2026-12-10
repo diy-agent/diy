@@ -1219,6 +1219,15 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // （类型仍是 `DatabaseSync`），只有「慢查询多一根 `diy2.db` span」这一个行为差异。
     const db = instrumentDb(new DatabaseSync(file === ':memory:' ? ':memory:' : file), options.dbTracing);
     /**
+     * 撞锁先等 5 秒，而不是当场报 `database is locked`（2026-12-10 用户报）。
+     *
+     * 缺省 `busy_timeout = 0`：同一份库只要还有**另一个写者**（另一个实例 / CLI / 迁移脚本），
+     * 任何一次写就立刻失败，人看到的就是四个字的 SQLITE_BUSY —— 没说谁占着、也没重试。
+     * 5 秒不是等「慢查询」，是等「对面一个短事务提交完」，与 `apps/diy2/src/cli/runs.ts`
+     * 早已设置的 `busy_timeout = 5000` 同口径。
+     */
+    db.exec('PRAGMA busy_timeout = 5000');
+    /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。
      */
