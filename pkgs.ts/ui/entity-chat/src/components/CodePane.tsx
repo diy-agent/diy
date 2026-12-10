@@ -8,6 +8,9 @@
 //      「实际发出去的东西」被排版美化过，观测就不诚实了。
 //   2. **不折行** —— 长行靠横向滚动看，折行会把 YAML 的层级关系毁掉（一行变三行，缩进全乱）。
 //   3. **行号 + 缩进导轨 + 折叠** —— 这三样才是「编辑器质感」的实质，不是配色。
+//   4. **缩进是真空格，行号不进文本流** —— 这屏的用途之一是「拷出去对照」：
+//      缩进用 `padding-left` 补的话一复制就全丢（实测粘出来 `help:` 与 `about:` 平级），
+//      行号若在文本流里，复制会掺出空行。所以行号 / 折叠标绝对定位 + `select-none`。
 
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import * as React from 'react';
@@ -67,11 +70,13 @@ export function CodePane({
         <div className={`${height} overflow-auto rounded-md border border-border/60 bg-background`}>
             <div className="w-max min-w-full py-1 font-mono text-xs leading-5">
                 {visible.map((line) => (
-                    <div key={line.no} className="flex items-baseline hover:bg-accent/40">
-                        <span className="sticky left-0 w-10 shrink-0 select-none bg-background pr-2 text-right tabular-nums text-muted-foreground/60">
+                    // 行号与折叠标**绝对定位**：它们不进文本流，所以「选中复制」时
+                    // 粘出来的就是原文（带缩进），不会掺空行也不会丢结构。
+                    <div key={line.no} className="relative pl-12 hover:bg-accent/40">
+                        <span className="absolute left-0 top-0 w-10 select-none pr-2 text-right tabular-nums text-muted-foreground/60">
                             {line.no}
                         </span>
-                        <span className="w-4 shrink-0 text-center">
+                        <span className="absolute left-10 top-0 w-2 select-none text-center">
                             {line.foldable ? (
                                 <button
                                     type="button"
@@ -87,7 +92,7 @@ export function CodePane({
                                 </button>
                             ) : null}
                         </span>
-                        <span className="whitespace-pre" style={{ paddingLeft: `${String(line.depth * 2)}ch` }}>
+                        <span className="whitespace-pre">
                             <LineText line={line} />
                         </span>
                     </div>

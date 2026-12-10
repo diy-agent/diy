@@ -20,7 +20,13 @@ export interface CodeLine {
     readonly no: number;
     /** 缩进层级（2 空格 = 1 级，制表符算 1 级；取整，不做美化） */
     readonly depth: number;
-    /** 去掉缩进后的原文 */
+    /**
+     * **原行**（含前导空白）。
+     *
+     * 为什么保留缩进而不是 strip 掉再靠 CSS 补：缩进就是 YAML 的结构，
+     * 用 `padding-left` 补的话**一复制就全丢**（实测：粘出来的 `help:` 与 `about:` 平级），
+     * 而这一屏的用途恰恰是「把它拷出去对照」。空格是真字符，复制走得了。
+     */
     readonly text: string;
     readonly kind: CodeLineKind;
     /** 能折叠：后面还有更深缩进的行 */
@@ -58,7 +64,7 @@ export function codeLinesOf(text: string): CodeLine[] {
     const lines: CodeLine[] = raw.map((line, index) => ({
         no: index + 1,
         depth: depthOf(line),
-        text: line.replace(/^[ \t]*/, ''),
+        text: line,
         kind: kindOf(line),
         foldable: false,
     }));

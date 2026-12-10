@@ -31,6 +31,18 @@ describe('P1/P2 CodePane', () => {
         expect(html).toContain('折叠');
     });
 
+    it('复制保真：缩进是真空格，行号与折叠标不进文本流（u44 修正）', () => {
+        // 曾经的坑：缩进靠 `padding-left` 补 —— 一复制就全丢（粘出来 `help:` 与 `about:` 平级），
+        // 而这一屏的用途恰恰是「拷出去对照」。现在缩进是原行里的真空格。
+        const html = renderToStaticMarkup(<CodePane text={YAML} empty="" />);
+        // 键与值分成两个 span 上色，所以断言各自那段（拼起来仍是原文）
+        expect(html).toContain('>  about:<');
+        expect(html).toContain(' |-<');
+        expect(html).toContain('    一行说明'); // 缩进的正文行，前导空格原样
+        expect(html).not.toContain('padding-left'); // 不再靠 CSS 补缩进
+        expect(html).toContain('select-none'); // 行号 / 折叠标不进选区
+    });
+
     it('空文本 => 显示 empty 那句话（不装作有内容）', () => {
         const html = renderToStaticMarkup(<CodePane text="" empty="（没有正文）" />);
         expect(html).toContain('（没有正文）');

@@ -13,11 +13,12 @@ import { codeLinesOf, hiddenCountOf, visibleLines } from '../src/lib/code-lines'
 const YAML = ['help:', '  about: |-', '    一行说明', 'vars:', '  task:', '    body: "空"', '# 注释', ''].join('\n');
 
 describe('C1/C2 行模型', () => {
-    it('缩进按 2 空格一级，文本逐字保留', () => {
+    it('缩进按 2 空格一级，文本逐字保留（含前导空白）', () => {
         const lines = codeLinesOf(YAML);
         expect(lines.map((line) => line.depth)).toEqual([0, 1, 2, 0, 1, 2, 0, 0]);
-        expect(lines[2]!.text).toBe('一行说明');
-        expect(lines[5]!.text).toBe('body: "空"');
+        // text 是**原行**（含前导空白）：缩进是真字符，复制才带得走
+        expect(lines[2]!.text).toBe('    一行说明');
+        expect(lines[5]!.text).toBe('    body: "空"');
         // 行号从 1 起、连续
         expect(lines.map((line) => line.no)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     });
