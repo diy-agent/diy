@@ -194,11 +194,11 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         const repo = tmp();
         // 用真的纯函数算 board：注入与视图 / 工具是同一份派生量，别在测试里手捏形状
         const facts = [
-            { id: 'dom', title: '取消语义', status: 'open' as const, seq: 1 },
-            { id: 'a', title: '读现状', status: 'closed' as const, seq: 2 },
-            { id: 'b', title: '写领域函数', status: 'open' as const, seq: 3 },
-            { id: 'view', title: '视图', status: 'open' as const, seq: 4 },
-            { id: 'c', title: '注入上下文', status: 'open' as const, seq: 5 },
+            { id: 'dom', requirement: '取消语义', status: 'open' as const, seq: 1 },
+            { id: 'a', requirement: '读现状', status: 'closed' as const, seq: 2 },
+            { id: 'b', requirement: '写领域函数', status: 'open' as const, seq: 3 },
+            { id: 'view', requirement: '视图', status: 'open' as const, seq: 4 },
+            { id: 'c', requirement: '注入上下文', status: 'open' as const, seq: 5 },
         ];
         const ctx = createRoomContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
@@ -239,8 +239,8 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
     it('units：推状态只走 units 增量，system 逐字不动（不破前缀缓存）', () => {
         const repo = tmp();
         const facts = [
-            { id: 'u1', title: '第一步', status: 'open' as const, seq: 1 },
-            { id: 'u2', title: '第二步', status: 'open' as const, seq: 2 },
+            { id: 'u1', requirement: '第一步', status: 'open' as const, seq: 1 },
+            { id: 'u2', requirement: '第二步', status: 'open' as const, seq: 2 },
         ];
         const ctx = createRoomContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },

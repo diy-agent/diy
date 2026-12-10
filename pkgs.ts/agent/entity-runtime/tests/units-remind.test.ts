@@ -125,7 +125,7 @@ describe('units 节对 hint 的处理', () => {
     });
 
     it('非空树 + hint ⇒ hint 与树同时给', () => {
-        const board = unitBoard([{ id: 'u1', title: '需求一', status: 'open', seq: 1, parent: null }]);
+        const board = unitBoard([{ id: 'u1', requirement: '需求一', status: 'open', seq: 1, parent: null }]);
         const value = unitsContextValue(board, '有新发言');
         expect(value?.hint).toBe('有新发言');
         expect(value?.tree?.length).toBe(1);

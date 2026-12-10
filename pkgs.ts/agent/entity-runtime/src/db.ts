@@ -420,17 +420,10 @@ export interface UnitRecord {
     number: number;
     id: string;
     /**
-     * @deprecated 已经没有「短名」这个字段（2026-12-09 用户裁：按视图宽度截取需求前几个字即可）。
-     * 库里这一列还留着（SQLite 删列要重建表），代码不再读写它 —— 需要指代时用 `requirement`。
-     */
-    readonly legacyTitle?: string;
-    /** 这条需求要解决什么（背景 / 范围）。**验收口径不写这里** —— 它有自己的字段 `accept` */
-    body: string;
-    /**
      * 「怎么算做完」——一句话能判断完/未完的判据。
      *
-     * 为什么单独一个字段（2026-11-26 用户裁）：原先验收口径埋在 `body` 里，模型经常忘，
-     * 人也没法快速核对（body 里既有背景又有口径，还得找出哪句是判据）。
+     * 为什么单独一个字段（2026-11-26 用户裁）：原先验收口径埋在正文里，模型经常忘，
+     * 人也没法快速核对（正文里既有背景又有口径，还得找出哪句是判据）。
      * 做成字段之后：缺了能看得见（界面标「未写验收」）、提示词也有一条明确的填空要求。
      * 空串 = 还没写（不假装有）。
      */
@@ -438,9 +431,8 @@ export interface UnitRecord {
     /**
      * 「怎么做」—— 工作步骤 / 想改哪里 / 想跑什么命令（2026-12-09 用户裁：给 bot 留专门的计划字段）。
      *
-     * 与 `title` 的分工是硬判据：title 写「要成什么」（一句话、可验收），plan 写「怎么做」
-     * （可长、可推翻、可重写）。`body` 这个老字段就是没有这条分工时被当成的垃圾桶 ——
-     * 迁移时它的内容整体搬进 plan（见 `062-unit-plan-checks`）。
+     * 与 `requirement` 的分工是硬判据：requirement 写「要成什么」，plan 写「怎么做」
+     * （可长、可推翻、可重写）。老库那两个同名垃圾场（title / body）已于 migration 070 删列。
      */
     plan: string;
     /**
@@ -498,24 +490,15 @@ export type UnitInput = Omit<
     | 'plan'
     | 'todos'
     | 'reviewNotes'
-    | 'body'
     | 'requirement'
     | 'owner'
-    | 'legacyTitle'
 > & {
     id?: string;
     /** 用户需求全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
     requirement?: string;
     /**
-     * @deprecated 老调用方 / 老模型还会传 `title`：只在 `requirement` 缺失时兜底当需求，
-     * 存进去的仍是 `requirement`（不存在第二个字段）。
-     */
-    title?: string;
-    /** @deprecated 改用 plan；老调用方传它时自动兼作 plan */
-    body?: string;
-    /**
      * 「怎么做」（2026-12-09）：步骤 / 改哪里 / 跑什么命令，可推翻重写。
-     * 缺省 = 沿用库里已有的；新建缺省空串。老调用方传 `body` 时自动兼作 plan（迁移期兼容）。
+     * 缺省 = 沿用库里已有的；新建缺省空串。
      */
     plan?: string;
     /**
@@ -1566,13 +1549,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             task_id    TEXT NOT NULL,
             id         TEXT NOT NULL,
             kind       TEXT NOT NULL DEFAULT 'need',
-            title      TEXT NOT NULL,
-            body       TEXT NOT NULL DEFAULT '',
             -- 怎么算完（逐条）：空串 = 旧形态没迁过 / 没写
             accept     TEXT NOT NULL DEFAULT '',
-            -- 计划（怎么做）：与 title（要成什么）分工，2026-12-09 新增
+            -- 计划（怎么做）：与 requirement（要成什么）分工，2026-12-09 新增
             plan       TEXT NOT NULL DEFAULT '',
-            -- 用户需求全文（2026-12-09）：卡片正面两行、展开看全；title 只是短名
+            -- 用户需求全文（2026-12-09）：卡片正面两行、展开看全 —— 也是这条唯一的名字
             requirement TEXT NOT NULL DEFAULT '',
             -- 验收（逐条 + 两个勾）：JSON 数组，形状 = FlowAcceptanceItem
             todos      TEXT NOT NULL DEFAULT '[]',
@@ -2080,20 +2061,9 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
     const readUnitRow = (row: Record<string, unknown>): UnitRecord => ({
         taskId: String(row['task_id']),
         id: String(row['id']),
-        body: String(row['body']),
         accept: row['accept'] === null || row['accept'] === undefined ? '' : String(row['accept']),
-        // 老库没有 plan 列时回落到 body：字段换了位置，**话不能丢**（063 之前写的行都走这条）
-        plan:
-            row['plan'] === null || row['plan'] === undefined || String(row['plan']) === ''
-                ? row['body'] === null || row['body'] === undefined
-                    ? ''
-                    : String(row['body'])
-                : String(row['plan']),
-        // requirement 是最新一版才有：老库 / 老行回落到 title（一句话也是需求）
-        requirement:
-            row['requirement'] === null || row['requirement'] === undefined || String(row['requirement']) === ''
-                ? String(row['title'] ?? '')
-                : String(row['requirement']),
+        plan: row['plan'] === null || row['plan'] === undefined ? '' : String(row['plan']),
+        requirement: row['requirement'] === null || row['requirement'] === undefined ? '' : String(row['requirement']),
         todos: parseUnitTodos(row['todos']),
         reviewNotes: parseUnitReviewNotes(row['review_notes']),
         source:
@@ -2142,8 +2112,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
 
     const writeUnit = (unit: UnitInput): UnitRecord => {
         // 需求全文是这条工作唯一的名字：空串等于「没有这条工作」，不该被写进去。
-        // 老调用方只给 `title` 时把它当需求（兼容期；没有第二份存储）。
-        const explicitRequirement = unit.requirement ?? unit.title;
+        const explicitRequirement = unit.requirement;
         const requirement = (explicitRequirement ?? '').trim();
         if (!isUnitStatus(unit.status)) {
             throw new Error(`unit 状态不合法：${unit.status}（只有 ${UNIT_STATUSES.join(' / ')}）`);
@@ -2177,12 +2146,10 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? unit.id ?? '',
-            // body 继续镜像 plan（老调用方读 body 时不是空的）；新写入一律以 plan 为准
-            body: unit.plan ?? previous?.plan ?? unit.body ?? '',
-            // 缺省沿用（改标题不该把已写好的验收口径抹掉）
+            // 缺省沿用（改需求不该把已写好的验收口径抹掉）
             accept: unit.accept ?? previous?.accept ?? '',
-            plan: unit.plan ?? previous?.plan ?? unit.body ?? '',
-            // 需求全文：显式给的（或老 title）优先，其次沿用库里的
+            plan: unit.plan ?? previous?.plan ?? '',
+            // 需求全文：显式给的优先，其次沿用库里的
             requirement: explicitRequirement ?? previous?.requirement ?? requirement,
             todos: unit.todos ?? previous?.todos ?? [],
             reviewNotes: unit.reviewNotes ?? previous?.reviewNotes ?? [],
@@ -2196,17 +2163,14 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, requirement, todos, review_notes, source_message_id, status, owner, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, accept, plan, requirement, todos, review_notes, source_message_id, status, owner, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, requirement=?, todos=?, review_notes=?, source_message_id=?, status=?, owner=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET accept=?, plan=?, requirement=?, todos=?, review_notes=?, source_message_id=?, status=?, owner=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.number,
-            // title 列留作死列（SQLite 删列要重建表）：写空串，代码不再读它
-            '',
-            record.body,
             record.accept,
             record.plan,
             record.requirement,
@@ -2218,8 +2182,6 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             record.seq,
             record.createdAt,
             record.updatedAt,
-            '',
-            record.body,
             record.accept,
             record.plan,
             record.requirement,

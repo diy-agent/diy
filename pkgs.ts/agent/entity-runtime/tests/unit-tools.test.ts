@@ -76,8 +76,8 @@ describe('unit 工具', () => {
         const { tools } = setup();
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'second', title: '同批第二条' },
-                { key: 'first', title: '同批第一条' },
+                { key: 'second', requirement: '同批第二条' },
+                { key: 'first', requirement: '同批第一条' },
             ],
         })) as { added: Array<{ id: string; requirement: string }>; ready: string[] };
 
@@ -98,14 +98,15 @@ describe('unit 工具', () => {
         // 入参里**没有 `parent`**（一级账本）：加它的人会被这条测试拦住
         const keys = Object.keys(add.inputSchema.shape.items.element.shape);
         expect(keys).not.toContain('parent');
-        expect(keys.sort()).toEqual(['accept', 'body', 'key', 'owner', 'plan', 'requirement', 'title', 'todos']);
+        // title / body 两个老参数已删（2026-12-10 用户：「不用兼容」）—— 再加回来会被这条拦住
+        expect(keys.sort()).toEqual(['accept', 'key', 'owner', 'plan', 'requirement', 'todos']);
 
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: 'A' },
-                { key: 'b', title: 'B' },
-                { key: 'c', title: 'C' },
-                { key: 'd', title: 'D' },
+                { key: 'a', requirement: 'A' },
+                { key: 'b', requirement: 'B' },
+                { key: 'c', requirement: 'C' },
+                { key: 'd', requirement: 'D' },
             ],
         })) as { warning?: string };
         expect(added.warning).toBeUndefined();
@@ -119,14 +120,12 @@ describe('unit 工具', () => {
         const update = toolOf(tools, 'unit_update') as unknown as { inputSchema: { shape: Record<string, unknown> } };
         expect(Object.keys(update.inputSchema.shape).sort()).toEqual([
             'accept',
-            'body',
             'id',
             'notes',
             'owner',
             'plan',
             'requirement',
             'status',
-            'title',
             'todos',
         ]);
         for (const forbidden of ['note', 'comment', 'progress', 'log', 'update', 'latest', 'changes']) {
@@ -136,7 +135,7 @@ describe('unit 工具', () => {
 
     it('unit_update 写 owner：空串 = 待认领，写谁就是谁', async () => {
         const { tools } = setup();
-        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', title: 'A' }] });
+        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', requirement: 'A' }] });
         const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as { owner: string };
         expect(got.owner).toBe('');
 
@@ -148,7 +147,7 @@ describe('unit 工具', () => {
     it('unit_add 自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {
         const { tools } = setup('t1', { sourceOf: () => 'u-mwwtvgiy-7' });
         const added = (await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'a', title: '导出可用', accept: '点一下真落文件' }],
+            items: [{ key: 'a', requirement: '导出可用', accept: '点一下真落文件' }],
         })) as { added: Array<{ id: string }> };
         const got = (await toolOf(tools, 'unit_get').execute({ id: added.added[0]!.id })) as { source: string };
         expect(got.source).toBe('u-mwwtvgiy-7');
@@ -156,24 +155,24 @@ describe('unit 工具', () => {
 
     it('key 不合格 / 同批重名：整批拒绝，不半截写入', async () => {
         const { store, tools } = setup();
-        await expect(toolOf(tools, 'unit_add').execute({ items: [{ key: 'Bad Key', title: 'x' }] })).rejects.toThrow(
+        await expect(toolOf(tools, 'unit_add').execute({ items: [{ key: 'Bad Key', requirement: 'x' }] })).rejects.toThrow(
             /key 只能用/,
         );
         await expect(
             toolOf(tools, 'unit_add').execute({
                 items: [
-                    { key: 'dup', title: 'x' },
-                    { key: 'dup', title: 'y' },
+                    { key: 'dup', requirement: 'x' },
+                    { key: 'dup', requirement: 'y' },
                 ],
             }),
         ).rejects.toThrow(/同批 key 重复/);
 
         // 2026-12-01：key 只是本批别名，**跨批复用同一个 key 无害**（真 id 是 uN，不复用）
-        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'keep', title: 'x' }] });
+        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'keep', requirement: 'x' }] });
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'fresh', title: 'y' },
-                { key: 'keep', title: 'z' },
+                { key: 'fresh', requirement: 'y' },
+                { key: 'keep', requirement: 'z' },
             ],
         });
         expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u1', 'u2', 'u3']);
@@ -183,8 +182,8 @@ describe('unit 工具', () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: 'a', todos: [{ text: '验收一' }] },
-                { key: 'b', title: 'b' },
+                { key: 'a', requirement: 'a', todos: [{ text: '验收一' }] },
+                { key: 'b', requirement: 'b' },
             ],
         });
 
@@ -263,8 +262,8 @@ describe('unit 工具', () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: 'A' },
-                { key: 'b', title: 'B' },
+                { key: 'a', requirement: 'A' },
+                { key: 'b', requirement: 'B' },
             ],
         });
         const dropped = (await toolOf(tools, 'unit_drop').execute({
@@ -335,9 +334,9 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: '一' },
-                { key: 'b', title: '二' },
-                { key: 'c', title: '三' },
+                { key: 'a', requirement: '一' },
+                { key: 'b', requirement: '二' },
+                { key: 'c', requirement: '三' },
             ],
         });
 
@@ -347,13 +346,13 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
 
     it('建完条目还没聚焦 ⇒ 返回里带 next 指路；聚焦过就不再唠叨', async () => {
         const { tools } = setup();
-        const first = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', title: 'a' }] })) as {
+        const first = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', requirement: 'a' }] })) as {
             next?: string;
         };
         expect(first.next).toContain('unit_focus');
 
         await toolOf(tools, 'unit_focus').execute({ id: 'u1' });
-        const second = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'b', title: 'b' }] })) as {
+        const second = (await toolOf(tools, 'unit_add').execute({ items: [{ key: 'b', requirement: 'b' }] })) as {
             next?: string;
         };
         expect(second.next).toBeUndefined();
@@ -361,7 +360,7 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
 
     it('unit_add 只建 1 条的档案里带 id 与 #号（人查得回是哪条）', async () => {
         const { store, tools } = setup();
-        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'only', title: '唯一一条' }] });
+        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'only', requirement: '唯一一条' }] });
 
         const added = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.added');
         expect(added).toHaveLength(1);
@@ -371,7 +370,7 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
     it('unit_update 改 todo → 落一条 `task.unit.updated`', async () => {
         const { store, tools } = setup();
         const added = (await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'x', title: '要做的事', todos: [{ text: '验收一' }] }],
+            items: [{ key: 'x', requirement: '要做的事', todos: [{ text: '验收一' }] }],
         })) as { added: { id: string }[] };
         await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, todos: [{ text: '验收一', done: true }] });
 
@@ -383,7 +382,7 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
     it('unit_drop 删一条 → 落一条 `task.unit.dropped`（带 reason）', async () => {
         const { store, tools } = setup();
         const added = (await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'y', title: '要删的' }],
+            items: [{ key: 'y', requirement: '要删的' }],
         })) as { added: { id: string }[] };
 
         await toolOf(tools, 'unit_drop').execute({ id: added.added[0]!.id, reason: '不需要了' });

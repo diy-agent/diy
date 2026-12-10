@@ -142,8 +142,6 @@ export interface UnitItem {
      * `id` 是机器键（工具/父引用/URL），`number` 是人话里念的那个号 —— 两者别混。
      */
     number: number;
-    /** @deprecated 旧字段，现为 `plan` 的镜像（老界面还在读） */
-    body: string;
     /** @deprecated 旧字段，现为 `todos[0].text` 的镜像 */
     accept: string;
     /**
