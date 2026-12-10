@@ -58,7 +58,14 @@ import {
     type SessionJournal,
 } from './session-journal';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
-import { PLACEHOLDER_MODEL_KEY, REHOUSE_PROJECT, applyMigrations } from '@diy-agent/migration';
+import {
+    PLACEHOLDER_MODEL_KEY,
+    REHOUSE_PROJECT,
+    applyMigrations,
+    backupBeforeMigrate,
+    missingMigrations,
+    restoreBackup,
+} from '@diy-agent/migration';
 
 import { offloadExistingToolOutputs } from './offload-existing';
 import { removeRoomOutputs } from './output-store';
@@ -1165,6 +1172,13 @@ export interface OpenStoreOptions {
      * 为何有的测试要调：用**人为慢**的语句验「慢才开 span」时，不希望真等 10ms。
      */
     dbTracing?: DbTracingOptions;
+    /**
+     * 跑迁移前要不要先备份（缺省要）。
+     *
+     * 关掉只有一种场合：调用方**自己已经备份过**（`migrate-worker` 那条路：它按批次备份、
+     * 失败回滚、还向页面报进度）。两处都备就白拷两份 1G 会话。
+     */
+    backupBeforeMigrate?: boolean;
 }
 
 /** 一条 item 里能被「认产物」的文本（chat / notice 的正文，tool 的入参与结果） */
@@ -2690,7 +2704,74 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         },
         log: (message: string): void => console.error(`[migrate] ${message}`),
     };
-    const migrationRun = applyMigrations(runtime, report);
+    /*
+     * **迁移前自动备份**（2026-12-10，u241）。
+     *
+     * 启动路径以前是裸着跑的：`applyMigrations()` 同步执行完就完事，没有备份也没有回滚 ——
+     * 而 079/080/081/082 这类「改 bot id、删表、改会话文件名」的迁移就是在这里跑的。
+     * 迁移页那条路（`migrate-worker`）一直有备份，差别只是「谁在用」，没有道理：
+     * 破坏性迁移不论从哪触发都该先备份。
+     *
+     * 三条判据：
+     *   · 内存库（测试）没有可备份的东西 → 跳过；
+     *   · 全新库（连 entities 都没有）→ 跳过（还没数据可毁）；
+     *   · 没有待跑的迁移 → 跳过（不白白拷 1G 会话）。
+     */
+    let backupDir: string | undefined;
+    if (file !== ':memory:' && options.backupBeforeMigrate !== false) {
+        const pending = missingMigrations(db);
+        const fresh = !runtime.hasTable('entities');
+        if (pending.length > 0 && !fresh) {
+            try {
+                const backup = backupBeforeMigrate(file);
+                backupDir = backup?.dir;
+                if (backup !== undefined) {
+                    console.error(
+                        `[migrate] 跑 ${String(pending.length)} 条迁移前已备份：${backup.dir}（DB ${(backup.dbBytes / 1048576).toFixed(1)}MB` +
+                            (backup.sessionsBytes > 0
+                                ? ` + sessions ${(backup.sessionsBytes / 1048576).toFixed(1)}MB`
+                                : '') +
+                            '）',
+                    );
+                }
+            } catch (error) {
+                // 备份做不成 → **不开始迁移**（宁可不动，也不要留下半迁移的库）
+                throw Object.assign(
+                    new Error(`迁移前备份失败，已中止迁移：${error instanceof Error ? error.message : String(error)}`),
+                    { code: 'migration/backup-failed' },
+                );
+            }
+        }
+    }
+    let migrationRun;
+    try {
+        migrationRun = applyMigrations(runtime, report);
+    } catch (error) {
+        /*
+         * **先关连接再回滚**：回滚是「把备份文件拷回原路径」，而这条连接还开着的话，
+         * SQLite 的页缓存 / WAL 会跟着写回去 —— 拷出来的库就成了「file is not a database」
+         * （2026-12-10 migrate-worker 的回滚用例直接红）。关掉再拷，谁都不持有它。
+         */
+        try {
+            db.close();
+        } catch {
+            /* 已经关过 */
+        }
+        // 失败就地回滚（只在「本次真的跑过迁移 + 有备份」时）—— 半迁移的库比不迁更糟
+        if (backupDir !== undefined) {
+            try {
+                restoreBackup(file, backupDir);
+                console.error(`[migrate] 迁移失败，已回滚到备份：${backupDir}`);
+            } catch (restoreError) {
+                console.error(
+                    `[migrate] 迁移失败且回滚失败（备份在 ${backupDir}）：${
+                        restoreError instanceof Error ? restoreError.message : String(restoreError)
+                    }`,
+                );
+            }
+        }
+        throw error;
+    }
     // 启动日志报一句「库版本」：出问题时第一眼看的就是它（没跑东西就不啰嗦）
     if (migrationRun.ran.length > 0) {
         console.error(
