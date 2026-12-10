@@ -1636,11 +1636,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         );
         -- 已读水位：「这个房间我看到哪一条了」（2026-11-26）。
         --
-        -- 按**房间**记而不是按 bot 记：人是唯一读者 —— 谁发的都无所谓，
+        -- 键是**领域 id**（2026-12-10 起表名 entity_read，原来叫 room_read：同一个东西，
+        -- 只是「房间」这个词退休了）。按领域记而不是按 bot 记：人是唯一读者 —— 谁发的都无所谓，
         -- 只要「我」没看过就是未读。企业的多人场景不在当前模型内（没有身份）。
         -- seq 取自 entity_items.seq（全局自增，单调可比）：跨房间的绝对值不重要，
         -- 只要同一条流里单调就能「比大小」。—— 只前进不后退（markRead 里取 MAX）。
-        CREATE TABLE IF NOT EXISTS room_read (
+        CREATE TABLE IF NOT EXISTS entity_read (
             entity_id TEXT PRIMARY KEY,
             last_read_seq INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
@@ -3756,14 +3757,14 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             }
             if (target === undefined) return;
             db.prepare(
-                `INSERT INTO room_read (entity_id, last_read_seq, updated_at) VALUES (?, ?, ?)
+                `INSERT INTO entity_read (entity_id, last_read_seq, updated_at) VALUES (?, ?, ?)
                  ON CONFLICT(entity_id) DO UPDATE SET
-                     last_read_seq = MAX(room_read.last_read_seq, excluded.last_read_seq),
+                     last_read_seq = MAX(entity_read.last_read_seq, excluded.last_read_seq),
                      updated_at = excluded.updated_at`,
             ).run(roomId, Math.floor(target), Date.now());
         },
         readSeqOf(roomId: string): number | undefined {
-            const row = db.prepare('SELECT last_read_seq FROM room_read WHERE entity_id = ?').get(roomId) as
+            const row = db.prepare('SELECT last_read_seq FROM entity_read WHERE entity_id = ?').get(roomId) as
                 | Record<string, unknown>
                 | undefined;
             if (row === undefined) return undefined;
@@ -3786,7 +3787,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                     AND COALESCE(json_extract(item, '$.author.role'), '') <> 'human'`,
             );
             const reads = new Map<string, number>();
-            for (const row of db.prepare('SELECT entity_id, last_read_seq FROM room_read').all() as Array<
+            for (const row of db.prepare('SELECT entity_id, last_read_seq FROM entity_read').all() as Array<
                 Record<string, unknown>
             >) {
                 reads.set(String(row['entity_id']), Number(row['last_read_seq']));

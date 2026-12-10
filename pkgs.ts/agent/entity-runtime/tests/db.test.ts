@@ -1020,7 +1020,7 @@ describe('分组查询走表达式索引', () => {
     });
 });
 
-describe('未读水位（room_read）', () => {
+describe('未读水位（entity_read，原 room_read）', () => {
     const chat = (id: string, role: 'human' | 'bot'): Item => ({
         id,
         seq: 0,
