@@ -124,6 +124,27 @@ const CHECKS: Check[] = [
         detail: 'projects 的身份行类型不是 project',
     },
     {
+        /*
+         * 「领域就是 bot」那一行身份（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的，
+         * 新库靠约束就挡住了；这条护的是**绕过写入路径**弄出来的天然缺失（从备份恢复 / 手写 SQL），
+         * 以及历史库升级前的状态 —— 一个没有身份的 bot，`events.subject` 挂不上它，
+         * 会话也没法回答「我属于哪件事」。
+         */
+        id: 'bot-without-identity',
+        level: 'error',
+        sql: 'SELECT COUNT(*) AS n FROM bots b LEFT JOIN entities e ON e.id = b.id WHERE e.id IS NULL',
+        detail: 'bot 没有 entities 身份行（领域就是 bot：每个 bot 必须有一行身份）',
+    },
+    {
+        /* 归属已不存在的 bot：不拦启动（迁移把它们打了 deleted_at），但要让它们可见 */
+        id: 'bot-without-domain',
+        level: 'warn',
+        sql:
+            'SELECT COUNT(*) AS n FROM bots b WHERE b.domain_id IS NOT NULL AND b.deleted_at IS NULL ' +
+            "AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = b.domain_id)",
+        detail: 'bot 的归属（domain_id）指向不存在的实体',
+    },
+    {
         id: 'conclusion-without-item',
         level: 'warn',
         sql: `SELECT COUNT(*) AS n FROM room_entries re
