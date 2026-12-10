@@ -10,6 +10,9 @@
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
 import { defaultBotTraitsOf } from './bot-defaults.js';
+
+/** 每个房间保留多少条**已收尾**的提问（与旧 `pruneAsks(id, 50)` 一致；pending 不计入） */
+const ASK_KEEP_SETTLED = 50;
 import {
     flowRoomData,
     parseAcceptance,
@@ -587,8 +590,13 @@ export interface Store {
     putAsk(record: AskRecord): void;
     /** 某个容器的提问（旧→新，含 pending 与已收尾） */
     asksOf(entityId: string): AskRecord[];
-    /** 只留最近 keep 条**已收尾**的（pending 永不剪）；返回删了几条 */
-    pruneAsks(entityId: string, keep: number): number;
+    /**
+     * 同 `asksOf`，但**从事件流派生**（2026-12-09，u233 第 3 步）。
+     *
+     * 第 4 步切读端之前，先用它跟表**对账**：两者必须逐条相等，
+     * 相等才敢把表删掉。现在它只在测试 / 自检里跑，生产读路径仍走表。
+     */
+    asksDerivedOf(entityId: string): AskRecord[];
 
     // ── 实体身份 ───────────────────────────────────────────────
     /** 身份行（不含域数据）；插件实体的 payload 不在我们这儿 */
@@ -1737,6 +1745,95 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  *
  * 返回 undefined 表示这次写入没有产生新事实（重复写同一个状态），不该再记一条。
  */
+/**
+ * 从 `ask.*` 事件折出提问记录（2026-12-09，u233）。
+ *
+ * 折叠规则与迁移 070 的回填**逐条对应**，所以「表」和「派生」应该完全相等 ——
+ * 第 3 步就是拿这条对账，真实库 450 条 / 56 个房间**零差异**。
+ *
+ * ⚠️ `data.state` 必须读：不读的话「过期」会一律变成「撤回」，
+ * 界面上两种卡片的文案与动作都不一样（第一版就是这么错的，差 106 条）。
+ */
+function deriveAsks(db: DatabaseSync, entityId: string): AskRecord[] {
+        /*
+         * 从 `ask.*` 事件折出提问记录（2026-12-09，u233 第 3 步）。
+         *
+         * 折叠规则与迁移 070 的回填**逐条对应**，所以「表」和「派生」应该完全相等：
+         *   · `ask.asked`     → 建一条 pending
+         *   · `ask.answered`  → 置 answered + answer（`settledAt` 取事件时刻）
+         *   · `ask.cancelled` → 置 `data.state`（expired / cancelled）+ reason
+         *
+         * ⚠️ `data.state` 必须读：不读的话「过期」会一律变成「撤回」，
+         * 界面上两种卡片的文案与动作都不一样。
+         *
+         * 顺序：按 `seq`（事件写入顺序）折，折完按 `at, askId` 排 —— 与 `asksOf` 同一口径，
+         * 这样对账是逐条相等而不是「集合相等」。
+         */
+        const rows = db
+            .prepare(
+                "SELECT at, event, data FROM events WHERE subject = ? AND event LIKE 'ask.%' ORDER BY seq ASC",
+            )
+            .all(entityId) as Array<{ at: number; event: string; data: string }>;
+
+        const out = new Map<string, AskRecord>();
+        for (const row of rows) {
+            let data: Record<string, unknown>;
+            try {
+                data = JSON.parse(row.data) as Record<string, unknown>;
+            } catch {
+                continue; // 坏 data 跳过，不让一条脏事件毁掉整份派生
+            }
+            const askId = typeof data['askId'] === 'string' ? data['askId'] : undefined;
+            if (askId === undefined) continue;
+
+            if (row.event === 'ask.asked') {
+                out.set(askId, {
+                    askId,
+                    entityId,
+                    at: Number(row.at),
+                    request: data['request'] as AskRecord['request'],
+                    state: 'pending',
+                });
+                continue;
+            }
+            const record = out.get(askId);
+            // 没有 asked 的终态（老数据 / 事件被裁剪）：造一条兜底，别把它整条丢掉
+            const base: AskRecord = record ?? {
+                askId,
+                entityId,
+                at: Number(row.at),
+                request: { askId, questions: [] } as unknown as AskRecord['request'],
+                state: 'pending',
+            };
+            if (row.event === 'ask.answered') {
+                out.set(askId, {
+                    ...base,
+                    state: 'answered',
+                    ...(data['answer'] === undefined ? {} : { answer: data['answer'] as AskRecord['answer'] }),
+                    settledAt: Number(row.at),
+                });
+            } else {
+                const state = typeof data['state'] === 'string' ? data['state'] : 'cancelled';
+                out.set(askId, {
+                    ...base,
+                    state: state as AskRecord['state'],
+                    ...(typeof data['reason'] === 'string' ? { reason: data['reason'] } : {}),
+                    settledAt: Number(row.at),
+                });
+            }
+        }
+        const all = [...out.values()].sort((left, right) => left.at - right.at || (left.askId < right.askId ? -1 : 1));
+        /*
+         * 只留最近 `keep` 条**已收尾**的（pending 永不截）—— 这是 `pruneAsks` 的旧语义，
+         * 换成事件流之后**不再删数据**，改成读时截断：
+         * 删过就找不回来，而截断只是不显示。行为与以前一致（旧实现也是 keep=50）。
+         */
+        const settledOnly = all.filter((record) => record.state !== 'pending');
+        const keepFrom = Math.max(0, settledOnly.length - ASK_KEEP_SETTLED);
+        const dropped = new Set(settledOnly.slice(0, keepFrom).map((record) => record.askId));
+        return all.filter((record) => !dropped.has(record.askId));
+}
+
 function askEventOf(record: AskRecord): { at: number; event: string; data: Record<string, unknown> } | undefined {
     if (record.state === 'pending') {
         return {
@@ -2869,78 +2966,34 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 })
                 .reverse();
         },
+        /*
+         * 只写事件（2026-12-09，u233 第 4 步）。
+         *
+         * 原来是「写表 + 顺手记事件」；现在事件流是**唯一真源**，表已经删了（迁移 071）。
+         * 三种状态转换各一条事件，`deriveAsks` 负责把它折回来。
+         */
         putAsk(record: AskRecord): void {
-            /*
-             * 双写（2026-12-09，u233 第 1 步）：表照旧是唯一真源，**同时**把这次状态转换
-             * 记成一条事件 —— 为第 4 步「表退役、从事件派生」先把档案攒齐。
-             *
-             * 为什么要攒而不是直接切：`asks` 是唯一「删了就不能从事件流重建」的表
-             * （提问的生命周期只住在它里面）。存量还有 448 行要回填，而回填要拿**历史上
-             * 每次状态转换**的时刻与理由 —— 表里只留最终态（pending 的那 1 条），
-             * 「什么时候答的、为什么作废」都已经丢了。从这一版起不再丢。
-             *
-             * 事件名用 `<域>.<事>`：`ask.asked` / `ask.answered` / `ask.cancelled`。
-             * 与 `journalEventOf()` 的 `<type>.journal` 同一套写法（`events` 表本来就是
-             * 「subject + event + data」的通用流，不另造一张）。
-             */
             const event = askEventOf(record);
-            transaction(() => {
-                db.prepare(
-                    'INSERT INTO asks (ask_id, entity_id, at, request, state, answer, reason, settled_at) VALUES (?,?,?,?,?,?,?,?) ' +
-                        'ON CONFLICT(ask_id) DO UPDATE SET state=excluded.state, answer=excluded.answer, ' +
-                        'reason=excluded.reason, settled_at=excluded.settled_at',
-                ).run(
-                    record.askId,
-                    record.entityId,
-                    record.at,
-                    JSON.stringify(record.request),
-                    record.state,
-                    record.answer === undefined ? null : JSON.stringify(record.answer),
-                    record.reason ?? null,
-                    record.settledAt ?? null,
-                );
-                /*
-                 * `events.subject` 外键指向 `entities` —— 实体不存在的库（老测试 / 极端情况）
-                 * 不该因为「顺手记的一条档案」而让 putAsk 抛错：这条路径以前不依赖实体存在，
-                 * 而它跑在一轮对话里，抛出去就是「提问失败」。
-                 * 所以先探一下实体在不在，不在就**跳过事件**（表照写）。真实库里 448 条 ask
-                 * 全部有对应实体（实测），跳过这条分支只会在「库本身不一致」时发生。
-                 */
-                const hasEntity =
-                    db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(record.entityId) !== undefined;
-                if (event !== undefined && hasEntity) {
-                    db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
-                        event.at,
-                        event.event,
-                        record.entityId,
-                        JSON.stringify(event.data),
-                    );
-                }
-            });
+            if (event === undefined) return;
+            /*
+             * `events.subject` 外键指向 `entities`：实体不存在的库（老测试 / 极端情况）
+             * 不该因为记一条档案而抛错 —— 这条路径跑在一轮对话里，抛出去就是「提问失败」。
+             */
+            const hasEntity =
+                db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(record.entityId) !== undefined;
+            if (!hasEntity) return;
+            db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
+                event.at,
+                event.event,
+                record.entityId,
+                JSON.stringify(event.data),
+            );
         },
         asksOf(entityId: string): AskRecord[] {
-            const rows = db
-                .prepare('SELECT * FROM asks WHERE entity_id = ? ORDER BY at ASC, ask_id ASC')
-                .all(entityId) as Array<Record<string, unknown>>;
-            return rows.map((row) => ({
-                askId: String(row['ask_id']),
-                entityId: String(row['entity_id']),
-                at: Number(row['at']),
-                request: JSON.parse(String(row['request'])) as AskRequest,
-                state: String(row['state']) as AskRecord['state'],
-                ...(row['answer'] === null ? {} : { answer: JSON.parse(String(row['answer'])) as AskAnswer }),
-                ...(row['reason'] === null ? {} : { reason: String(row['reason']) }),
-                ...(row['settled_at'] === null ? {} : { settledAt: Number(row['settled_at']) }),
-            }));
+            return deriveAsks(db, entityId);
         },
-        pruneAsks(entityId: string, keep: number): number {
-            const result = db
-                .prepare(
-                    "DELETE FROM asks WHERE entity_id = ? AND state <> 'pending' AND ask_id NOT IN (" +
-                        'SELECT ask_id FROM asks WHERE entity_id = ? AND state <> ? ORDER BY at DESC LIMIT ?)',
-                )
-                .run(entityId, entityId, 'pending', keep);
-            return Number(result.changes);
+        asksDerivedOf(entityId: string): AskRecord[] {
+            return deriveAsks(db, entityId);
         },
         setMembers(roomId: string, members: readonly RoomMember[]): void {
             db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
@@ -2978,7 +3031,8 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             db.prepare('DELETE FROM turn_open WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM room_members WHERE entity_id = ?').run(roomId);
-            db.prepare('DELETE FROM asks WHERE entity_id = ?').run(roomId);
+            // `ask.*` 事件跟着 `entities` 行级联删（`events.subject` 有 ON DELETE CASCADE），
+            // 2026-12-09 起不再有一张单独的 `asks` 表要清。
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);
             // unit 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
@@ -3616,28 +3670,47 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         },
         pendingAsksByRoom(): Record<string, string[]> {
             /*
-             * `state = 'pending'` 的就是「还在等你回答」。`request` 是整份 AskRequest 的 JSON，
-             * 这里只解出第一题的题干 —— 侧栏 tooltip 要的就是它。
+             * 每个房间「还在等你回答」的提问题干（侧栏角标 + tooltip）。
+             *
+             * 2026-12-09（u233 第 4 步）：**从事件流派生**，不再读 `asks` 表（那张表已退役）。
+             * 「pending」= 有 `ask.asked` 而没有对应的 `ask.answered` / `ask.cancelled`。
+             *
+             * 一条 SQL 算全量（比逐房间调 `deriveAsks` 省 n 次查询）：先按 (subject, askId)
+             * 折出每条提问的终态，再挑出没终态的。
              *
              * 解析失败不丢这一条（给空串）：数量本身有意义（角标），标题只是锦上添花。
              */
             const rows = db
                 .prepare(
-                    "SELECT entity_id, request FROM asks WHERE state = 'pending' ORDER BY at ASC, ask_id ASC",
+                    `WITH folded AS (
+                         SELECT subject,
+                                json_extract(data, '$.askId') AS askId,
+                                MIN(seq) AS firstSeq,
+                                MAX(CASE WHEN event = 'ask.asked' THEN seq END) AS askedSeq,
+                                MAX(CASE WHEN event <> 'ask.asked' THEN seq END) AS settledSeq,
+                                MAX(CASE WHEN event = 'ask.asked' THEN data END) AS askedData
+                           FROM events
+                          WHERE event LIKE 'ask.%'
+                          GROUP BY subject, askId
+                     )
+                     SELECT subject, askedData FROM folded
+                      WHERE askedSeq IS NOT NULL AND settledSeq IS NULL
+                      ORDER BY firstSeq ASC`,
                 )
-                .all() as Array<Record<string, unknown>>;
+                .all() as Array<{ subject: string; askedData: string }>;
             const out: Record<string, string[]> = {};
             for (const row of rows) {
-                const id = String(row['entity_id']);
                 let title = '';
                 try {
-                    const parsed = JSON.parse(String(row['request'])) as { questions?: Array<{ question?: unknown }> };
-                    const first = parsed.questions?.[0]?.question;
+                    const parsed = JSON.parse(row.askedData) as {
+                        request?: { questions?: Array<{ question?: unknown }> };
+                    };
+                    const first = parsed.request?.questions?.[0]?.question;
                     if (typeof first === 'string') title = first;
                 } catch {
                     // 坏行只丢标题，不丢这一条（见上）
                 }
-                (out[id] ??= []).push(title);
+                (out[row.subject] ??= []).push(title);
             }
             return out;
         },

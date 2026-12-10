@@ -152,6 +152,18 @@ export function makeRoom(
         data: { name: 'demo' },
         members: options.members ?? [{ botId: BOT_A.id, primary: true }, { botId: BOT_B.id }],
     };
+    /*
+     * 房间必须先落成**实体**（2026-12-09）：`events.subject` 有外键指向 `entities`，
+     * 而提问从这一天起记成 `ask.*` 事件。生产里房间本来就是实体（`saveRoom` 由装配层调），
+     * 只有夹具以前省了这一步 —— 省掉就变成「提问写不进事件」，D6「重启不丢」会假红。
+     */
+    if (store.entityOf(spec.id) === undefined) {
+        // 只插身份行，不建完整项目 —— 建项目会让 `listRooms()` 多出一个房间，
+        // 那些「遍历所有房间投递」的用例就会多收到一条（实测直接把 a1/a3 系列打红）
+        store.db
+            .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
+            .run(spec.id, spec.type, 0);
+    }
     store.setMembers(spec.id, spec.members);
 
     const events: RoomEvent[] = [];

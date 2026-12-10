@@ -1066,7 +1066,11 @@ export class RoomActor {
             ...(result.reason === undefined ? {} : { reason: result.reason }),
             settledAt: Date.now(),
         });
-        this.deps.store.pruneAsks(this.id, 50);
+        /*
+         * 不再 `pruneAsks`（2026-12-09，u233 第 4 步）：事件流是 append-only，
+         * 删了历史提问就再也派生不出来。旧的「只留最近 50 条已收尾」改成**读时截断**
+         * （`ASK_KEEP_SETTLED`，见 `deriveAsks`），行为不变但数据不再丢。
+         */
         // 提问有结局 ⇒ 半填的答案就该消失（**这个**才是回收条件，不是"过多久没人动"）。
         // 答上来 / 被撤回 / 被新提问挤掉 / 房间关了，都走这里：卡片从此只读或不再显示，
         // 留着草稿只会让侧栏的 ? 为一个不存在的提问常亮（docs/drafts-design.md §12）。
