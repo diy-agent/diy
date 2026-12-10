@@ -102,6 +102,11 @@ export function makeRoom(
         realAgent?: boolean;
         /** `realAgent` 时 mock 回的正文（缺省「ok」） */
         mockReply?: string;
+        /**
+         * `realAgent` 时**自己给流**（要「模型真的调工具」的用例）：`call` = **这一轮里的第几步**（0 起，
+         * 一步 = 一次 `doStream`）。不给就走 `textReply(mockReply)`。
+         */
+        mockStream?: (call: number) => LanguageModelV3StreamResult;
         /** 给了才有工具集（ask 工具需要在工具集里） */
         cwd?: string;
         /** 压缩策略（测手动压缩的并发 / 取消用，缺省走真摘要策略） */
@@ -202,10 +207,19 @@ export function makeRoom(
         runs.push(input.bot.name);
         models.push(input.modelKey);
         seen.push(input.messages);
+        /*
+         * `mockStream` 的序号是**这一轮里的第几步**（不是第几个模型）：
+         * 同一个 mock 实例在一步多调里会被反复 `doStream`，拿 `modelCalls.length` 当序号会一直停在 0。
+         */
+        let step = 0;
         const model = new MockLanguageModelV3({
             provider: 'stub',
             modelId: input.modelKey,
-            doStream: () => Promise.resolve(textReply(options.mockReply ?? 'ok')),
+            doStream: () => {
+                const index = step;
+                step += 1;
+                return Promise.resolve(options.mockStream?.(index) ?? textReply(options.mockReply ?? 'ok'));
+            },
         });
         modelCalls.push(model);
         // 只换 model；其余（system / 工具 / 变量增量 / steering）全走真路径
