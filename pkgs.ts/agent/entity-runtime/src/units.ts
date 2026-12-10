@@ -155,6 +155,8 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
     // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
     const sorted = [...allUnits].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
+    // 行上没有 updatedAt（那是库内字段，不往界面透）：历史排序要用它，先建个 id→时间 的表
+    const unitUpdated = new Map(sorted.map((unit) => [unit.id, unit.updatedAt ?? 0]));
     const rows: UnitBoardRow[] = sorted.map((unit) => ({
         id: unit.id,
         // 老数据 / 测试只给了 id 时按 0（「没有号」）：schema 里 number 是必填的整数
@@ -192,7 +194,15 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         toCheck: rows.filter(
             (row) => row.status === 'open' && row.reviewNotes.some((note) => note.botDone && !note.resolved) && !row.reviewNotes.some((note) => !note.resolved && !note.botDone),
         ).map((row) => row.id),
-        closed: rows.filter((row) => row.status === 'closed').map((row) => row.id),
+        /*
+         * 历史按**最后关闭时间**倒序（2026-12-10 用户：「一完成/取消就找不到了」）——
+         * 关那一下会刷新 `updated_at`，所以它等于「刚关的排最前」。没有单独的 closed_at 列：
+         * 重开再关会让时间往后走，那正是想要的。
+         */
+        closed: rows
+            .filter((row) => row.status === 'closed')
+            .sort((a, b) => (unitUpdated.get(b.id) ?? 0) - (unitUpdated.get(a.id) ?? 0))
+            .map((row) => row.id),
     };
 }
 

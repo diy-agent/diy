@@ -227,15 +227,12 @@ function WorkCard({
                                 type="button"
                                 onClick={(event) => {
                                     event.stopPropagation();
-                                    setNoteOpen((prev) => !prev);
+                                    // 就在「我的意见」那块写（2026-12-10 用户「输入框太挤，
+                                    // 应该直接在意见栏显示的对应位置编辑」）：这里只负责展开卡片
+                                    if (!expanded) onToggle();
                                 }}
-                                aria-pressed={noteOpen}
-                                title="不满意：退回并写一句哪里不行（条目回到未完成）"
-                                className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 ${
-                                    noteOpen
-                                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-600'
-                                        : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
-                                }`}
+                                title="不满意：展开后在「我的意见」里写一句哪里不行"
+                                className="inline-flex items-center gap-1 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" 
                             >
                                 <MessageSquarePlus className="size-3.5" aria-hidden />
                                 退回
@@ -255,50 +252,6 @@ function WorkCard({
                         </span>
                     )}
 
-                    {/* 退回输入：一句话说清哪里不行（空的不让提交 —— 空的批注等于没说） */}
-                    {noteOpen && (
-                        <div className="mt-1 flex w-full flex-col gap-1" onClick={(event) => event.stopPropagation()}>
-                            <textarea
-                                value={noteText}
-                                onChange={(event) => setNoteText(event.target.value)}
-                                rows={2}
-                                placeholder="哪里不行？（一句话；bot 下一轮看得到）"
-                                className="w-full resize-y rounded border border-border bg-background px-2 py-1 text-xs leading-relaxed outline-none focus:border-amber-500/50"
-                            />
-                            <div className="flex items-center justify-end gap-1.5">
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setNoteOpen(false);
-                                        setNoteText('');
-                                    }}
-                                    className="rounded border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted"
-                                >
-                                    算了
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={noteBusy || noteText.trim() === ''}
-                                    onClick={() => {
-                                        setNoteBusy(true);
-                                        void onAnnotate(noteText)
-                                            .then((ok) => {
-                                                if (ok) {
-                                                    setNoteOpen(false);
-                                                    setNoteText('');
-                                                }
-                                            })
-                                            .finally(() => {
-                                                setNoteBusy(false);
-                                            });
-                                    }}
-                                    className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 hover:bg-amber-500/20 disabled:opacity-50"
-                                >
-                                    {noteBusy ? '提交中…' : '退回并批注'}
-                                </button>
-                            </div>
-                        </div>
-                    )}
                     {/* 折叠箭头永远在最右 */}
                     <ChevronDown
                         aria-hidden
@@ -320,7 +273,7 @@ function WorkCard({
                 // 展开区是**下沉的面**：浅色主题里 `background` 与 `card` 同为白，只有 `muted` 沉得下去；
                 // 深色主题里 muted 比 card 略亮，读作「同一张卡里换了一层」—— 两个方向都对。
                 <div className="border-t border-border bg-muted/40">
-                    <UnitNeedDetail roomId={roomId} unitId={unit.id} />
+                    <UnitNeedDetail roomId={roomId} unitId={unit.id} onAnnotate={onAnnotate} />
                 </div>
             )}
         </div>
@@ -346,6 +299,7 @@ function WorkList({
     onClose,
     onAcceptAll,
     onAnnotate,
+    closedOrder,
 }: {
     roomId: string;
     units: readonly UnitItem[];
@@ -359,6 +313,8 @@ function WorkList({
     onClose: (id: string, closed: boolean) => void;
     onAcceptAll: (id: string) => void;
     onAnnotate: (id: string, text: string) => Promise<boolean>;
+    /** 历史顺序（服务端已按「最后关闭时间」倒序）—— 刚完成/取消的那条排最前 */
+    closedOrder: readonly string[];
 }): React.JSX.Element {
     const matches = (unit: UnitItem): boolean =>
         filter === 'all'
@@ -373,7 +329,10 @@ function WorkList({
     const focused = focus === null ? undefined : units.find((unit) => unit.id === focus && unit.status !== 'closed');
     const focusShown = focused !== undefined && matches(focused) ? focused : undefined;
     const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit));
-    const history = units.filter((unit) => unit.status === 'closed');
+    const closedRank = new Map(closedOrder.map((id, index) => [id, index]));
+    const history = units
+        .filter((unit) => unit.status === 'closed')
+        .sort((a, b) => (closedRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (closedRank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
     const [historyOpen, setHistoryOpen] = React.useState(false);
 
     const card = (unit: UnitItem): React.JSX.Element => (
@@ -666,6 +625,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         onClose={(id, closed) => setClosed(id, closed)}
                         onAcceptAll={(id) => acceptAll(id)}
                         onAnnotate={(id, text) => annotate(id, text)}
+                        closedOrder={board?.closed ?? []}
                     />
                 </div>
             )}
