@@ -218,19 +218,18 @@ export function unitTools(host: UnitHost): ToolSet {
                                     '怎么做：步骤 / 改哪个文件 / 跑什么命令。**步骤写这里，不写进 requirement**；可推翻重写。' +
                                         '（老参数名 body 仍可用，会当作 plan）',
                                 ),
-                            checks: z
+                            todos: z
                                 .array(
                                     z.object({
-                                        text: z.string().describe('一条能判断完/未完的验收条件'),
-                                        botDone: z.boolean().optional().describe('bot 勾的「我做完了」（缺省未勾）'),
-                                        humanDone: z.boolean().optional().describe('人勾的「我验收了」（缺省未勾，别替人签收）'),
+                                        text: z.string().describe('一件要做的事，粒度到「能勾掉」'),
+                                        done: z.boolean().optional().describe('你（bot）勾的「这件做完了」；缺省未勾'),
                                         note: z.string().optional(),
                                     }),
                                 )
                                 .optional()
                                 .describe(
-                                    '怎么算完：逐条验收（如「点导出真的落文件，且首末轮都在」）。**尽量写**：' +
-                                        '空数组的人一眼看得见，会回来问你。（老参数 accept 仍可用，会变成第一条）',
+                                    '这条需求拆成哪几件要做的事（todo 清单，一条行一个勾）。建的时候还不知道就留空，' +
+                                        '做起来再补 —— 别为了凑数往里写「看情况」。（老参数 checks 仍可用，会被当成 todos）',
                                 ),
                             body: z
                                 .string()
@@ -239,7 +238,7 @@ export function unitTools(host: UnitHost): ToolSet {
                             accept: z
                                 .string()
                                 .optional()
-                                .describe('@deprecated 改用 checks（逐条验收）；给了会变成 checks 的第一条'),
+                                .describe('@deprecated 改用 todos；给了会变成 todos 的第一条'),
                             owner: z
                                 .string()
                                 .optional()
@@ -270,16 +269,15 @@ export function unitTools(host: UnitHost): ToolSet {
                         requirement,
                         plan: item.plan ?? item.body ?? '',
                         /*
-                         * **人那个勾不由模型写**（2026-12-09 用户裁「关闭权在人」）：
-                         * `unit_add` 的参数里也有人传过 `humanDone: true` 的路子 —— 新建即「人验收过」，
-                         * 随后关闭闸就放行。验收是人的凭据，模型给什么一律按未验收落地。
+                         * 逐条清单里**只有 bot 的勾**（2026-12-10 用户裁「都是 bot 来做算 bot 项」）：
+                         * 人不再逐条点，「验收」是人在卡片上点一次（完成 / 取消）。所以这里
+                         * 只会写 `done`，没有第二个勾可被伪造。
                          */
-                        checks: (item.checks ?? []).map((check, index) => ({
+                        todos: (item.todos ?? []).map((todo, index) => ({
                             id: `c${String(index + 1)}`,
-                            text: check.text,
-                            botDone: check.botDone === true,
-                            humanDone: false,
-                            note: check.note ?? '',
+                            text: todo.text,
+                            done: todo.done === true,
+                            note: todo.note ?? '',
                         })),
                         // 来源自动盖章：只认宿主给的「本轮触发消息」，模型填不了也没必要填
                         ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
@@ -364,76 +362,42 @@ export function unitTools(host: UnitHost): ToolSet {
                     .string()
                     .optional()
                     .describe('怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 进展不要写这里（进展用 journal）'),
-                checks: z
+                todos: z
                     .array(
                         z.object({
                             text: z.string(),
-                            botDone: z.boolean().optional(),
-                            humanDone: z.boolean().optional(),
+                            done: z.boolean().optional(),
                             note: z.string().optional(),
                         }),
                     )
                     .optional()
-                    .describe('怎么算完：整列替换（逐条，两个勾分开）'),
+                    .describe('todo 清单：整列替换（一条一个勾，只勾你自己做完的）'),
                 owner: z
                     .string()
                     .optional()
                     .describe('谁在实现这条（bot 名 / 工作流实例 id）；空串 = 还没人领'),
                 body: z.string().optional().describe('@deprecated 改用 plan'),
-                accept: z.string().optional().describe('@deprecated 改用 checks（给了会变成第一条）'),
+                accept: z.string().optional().describe('@deprecated 改用 todos（给了会变成第一条）'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
-            execute: async ({ id, title, requirement, plan, checks, owner, body, accept, status }) => {
+            execute: async ({ id, title, requirement, plan, todos, owner, body, accept, status }) => {
                 const current = need(host, id);
                 /*
-                 * 重写验收时 **人那个勾原样保留**（2026-12-09 用户裁「关闭权在人」）：
-                 * bot 写 checks 只能改文本与 botDone —— 不然 model 随手把 `humanDone: true` 塞进参数
-                 * 就等于替人验收了，这条规矩形同虚设。
+                 * 模型要写的 todo 清单（`accept` 是老字段，等价于「只有一条」）。
+                 * `undefined` = 这次不动它，原样留着。
                  */
-                /*
-                 * 模型要写的验收（`accept` 是老字段，等价于「只有一条」）。
-                 * `undefined` = 这次不动验收，原样留着。
-                 */
-                const requested: Array<{ text: string; botDone?: boolean; note?: string }> | undefined =
-                    checks ??
-                    (accept === undefined ? undefined : [{ text: accept, botDone: false, note: '' }]);
-                /*
-                 * **人勾过的验收不许被删**（2026-12-09 复审：`checks: []` 能一把清空，
-                 * 闸只拦关闭、不拦删验收，人的勾与文字都不可恢复）。
-                 * 只按文本比：改措辞等于换了一条新的验收 —— 那时该先跟人说一声，工具层不替它兜。
-                 */
-                if (requested !== undefined) {
-                    const acceptedTexts = new Set(
-                        current.checks.filter((check) => check.humanDone).map((check) => check.text),
-                    );
-                    const missing = [...acceptedTexts].filter(
-                        (text) => !requested.some((check) => check.text === text),
-                    );
-                    if (missing.length > 0) {
-                        throw new Error(
-                            `不能删掉人已经验收过的条目：${missing.join(' / ')} —— ` +
-                                '验收是人的凭据；确实要去掉先跟人确认，别用 unit_update 抹掉',
-                        );
-                    }
-                }
-                const nextChecks =
+                const requested: Array<{ text: string; done?: boolean; note?: string }> | undefined =
+                    todos ??
+                    (accept === undefined ? undefined : [{ text: accept, done: false, note: '' }]);
+                const nextTodos =
                     requested === undefined
-                        ? current.checks
-                        : requested.map((check, index) => {
-                              /*
-                               * 人的勾只按**同一条验收（文本相同）**继承 —— 不看下标。
-                               * 下标兜底会把「新加的一条」继承成上一条的勾（复审实测：一条人从没看过的
-                               * 验收显示成「人验收过」，于是关闭闸放行）。
-                               */
-                              const same = current.checks.find((item) => item.text === check.text);
-                              return {
-                                  id: `c${String(index + 1)}`,
-                                  text: check.text,
-                                  botDone: check.botDone === true,
-                                  humanDone: same?.humanDone ?? false,
-                                  note: check.note ?? '',
-                              };
-                          });
+                        ? current.todos
+                        : requested.map((todo, index) => ({
+                              id: `c${String(index + 1)}`,
+                              text: todo.text,
+                              done: todo.done === true,
+                              note: todo.note ?? '',
+                          }));
                 const nextStatus = status ?? current.status;
                 /*
                  * **关闭权在人**（2026-12-09 用户：「在验收没有被全部通过时，bot 不能关闭需求，
@@ -441,21 +405,16 @@ export function unitTools(host: UnitHost): ToolSet {
                  * 关闭未完成的条目 = 取消 —— 那也归人，不归 bot（bot 要取消用 unit_drop，留 reason）。
                  */
                 if (nextStatus === 'closed' && current.status !== 'closed') {
-                    if (nextChecks.length === 0) {
-                        throw new Error(
-                            `${id} 还没有验收口径（checks），不能关闭 —— 先补上「怎么算完」；` +
-                                '关闭权在人：bot 只能勾 botDone 等人验收',
-                        );
-                    }
-                    const pending = nextChecks.filter((check) => !check.humanDone);
-                    if (pending.length > 0) {
-                        throw new Error(
-                            `${id} 还有 ${String(pending.length)} 条验收没被人勾通过（${pending
-                                .map((check) => check.text)
-                                .join(' / ')}）：关闭权在人 —— ` +
-                                'bot 只能把 botDone 勾上、然后等人验收；人也可以自己关（关掉未完成的条目 = 取消）',
-                        );
-                    }
+                    /*
+                     * **关闭权在人**（2026-12-09 用户裁，2026-12-10 再简化）：
+                     * 人不再逐条勾 —— 「验收」就是人在界面上点一次（`units.accept` / 卡片上的「验收」）。
+                     * 所以 bot 这条路上**没有任何合法的关闭**：把 botDone 勾上、在正文里说一句即可。
+                     * 人想放弃一条就自己关（关掉未完成 = 取消）；bot 要收回需求用 unit_drop（留 reason）。
+                     */
+                    throw new Error(
+                        `${id} 关不掉：关闭权在人 —— 把你做完的那几件 todo 勾上 done（还没拆就先拆），` +
+                            '然后在正文里跟人说一句「#N 等你验收」；人点一次「完成」就成了',
+                    );
                 }
                 const next = host.store.saveUnit({
                     taskId: host.taskId,
@@ -463,14 +422,14 @@ export function unitTools(host: UnitHost): ToolSet {
                     // 没有 title 字段了：老参数 title 只在 requirement 缺省时当它的新值
                     requirement: requirement ?? title ?? current.requirement,
                     plan: plan ?? body ?? current.plan,
-                    checks: nextChecks,
+                    todos: nextTodos,
                     status: nextStatus,
                     ...(owner === undefined ? {} : { owner }),
                 });
                 const fields = {
                     ...(requirement === undefined && title === undefined ? {} : { requirement: requirement ?? title }),
                     ...(plan === undefined ? {} : { plan }),
-                    ...(checks === undefined ? {} : { checks }),
+                    ...(todos === undefined ? {} : { todos }),
                     ...(owner === undefined ? {} : { owner }),
                     ...(body === undefined ? {} : { body }),
                     ...(accept === undefined ? {} : { accept }),
@@ -528,9 +487,9 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（requirement / plan / checks / source / 状态 / owner）。' +
+                '看一条 unit 的全文（requirement / plan / todos / source / 状态 / owner）。' +
                 '`requirement` = 需求全文（这条工作唯一的名字）；`plan` = 怎么做（步骤）；' +
-                '`checks` = 怎么算完（逐条，两个勾分开；空数组 = 还没写，该补）；`source` = 这条需求来自哪句人话。',
+                '`todos` = 这条需求拆成哪几件要做的事（一条一个勾，空数组 = 还没拆）；`source` = 它来自哪句人话。',
             inputSchema: z.object({ id: z.string() }),
             execute: async ({ id }) => {
                 const unit = need(host, id);
@@ -540,7 +499,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     number: unit.number,
                     requirement: unit.requirement,
                     plan: unit.plan,
-                    checks: unit.checks,
+                    todos: unit.todos,
                     owner: unit.owner,
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,

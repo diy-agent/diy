@@ -22,7 +22,7 @@
  */
 import { toYaml } from '@diy-agent/context';
 
-import type { UnitCheck, UnitRecord, UnitStatus } from './db';
+import type { UnitRecord, UnitStatus, UnitTodo } from './db';
 import type { Item } from './types';
 
 /**
@@ -64,12 +64,12 @@ export interface UnitBoardRow {
     requirement: string;
     /** @deprecated 旧字段，现为 `plan` 的镜像（老界面 / 老导出还在读它） */
     body: string;
-    /** @deprecated 旧字段，现为 `checks[0].text` 的镜像 */
+    /** @deprecated 旧字段，现为 `todos[0].text` 的镜像 */
     accept: string;
     /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（可推翻重写） */
     plan: string;
     /** 「怎么算完」的逐条形态：每条两个勾（bot 勾完成 / 人勾验收）；空数组 = 还没写 */
-    checks: UnitCheck[];
+    todos: UnitTodo[];
     /** 来自哪句人话（`entity_items.id`；空串 = 不知道 —— 不编造来源） */
     source: string;
     /**
@@ -100,11 +100,11 @@ export interface UnitBoard {
     /** 现在能挑的：open 且不是 focus */
     ready: string[];
     /**
-     * **等验收**：`checks` 非空、bot 全勾完、但人还没全勾的（2026-12-09 用户裁「把等你验收喊出来」）。
+     * **等验收**：`todos` 非空、全勾完的（2026-12-10 用户裁：人不再逐条勾，验收 = 人点一次）。
      *
      * 为什么单出一档：bot 干完活却关不掉（关闭权在人），如果账本上没有任何「我在等人」的信号，
-     * 这件事就静默沉底了 —— 实测 877 条验收里人勾过 0 条。这一档是**给模型的行动指令**：
-     * 「在正文里跟人说一句 #N 等你验收」，也是界面上那颗按钮的依据。
+     * 这件事就静默沉底了 —— 实测 916 条验收里人勾过 0 条。这一档是**给模型的行动指令**：
+     * 「在正文里跟人说一句 #N 等你验收」，也是界面上那颗计数/筛选的依据。
      */
     waiting: string[];
     /** 已经关闭的（界面上叫「历史」） */
@@ -120,7 +120,7 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
             | 'accept'
             | 'plan'
             | 'requirement'
-            | 'checks'
+            | 'todos'
             | 'source'
             | 'owner'
             | 'taskId'
@@ -153,12 +153,12 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         body: unit.plan ?? unit.body ?? '',
         accept: unit.accept ?? '',
         plan: unit.plan ?? unit.body ?? '',
-        // checks 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
+        // todos 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
         // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
-        checks:
-            unit.checks ??
+        todos:
+            unit.todos ??
             (typeof unit.accept === 'string' && unit.accept.trim() !== ''
-                ? [{ id: 'c1', text: unit.accept, botDone: false, humanDone: false, note: '' }]
+                ? [{ id: 'c1', text: unit.accept, done: false, note: '' }]
                 : []),
         source: unit.source ?? '',
         status: unit.status,
@@ -169,10 +169,7 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
     const focused = focus !== null && rows.some((row) => row.id === focus && row.status === 'open') ? focus : null;
     /** bot 全勾完、人还没全勾 = 等验收 */
     const isWaiting = (row: UnitBoardRow): boolean =>
-        row.status === 'open' &&
-        row.checks.length > 0 &&
-        row.checks.every((check) => check.botDone) &&
-        !row.checks.every((check) => check.humanDone);
+        row.status === 'open' && row.todos.length > 0 && row.todos.every((todo) => todo.done);
     return {
         rows,
         focus: focused,
@@ -268,13 +265,12 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
         if (options?.withBody === true && row.plan !== '') tail.push(`plan: ${row.plan}`);
         // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
         // 看到自己欠着什么 —— 用户 2026-11-26：「需求是可以验收的，步骤很难验收」。
-        if (row.checks.length === 0) tail.push('缺验收');
-        // 验收进度：**只在有人推进过时**才写（0/5 是缺省态，每行都写就是噪音 ——
-        // 而「人验收了几条」是模型该知道的事实：bot 自己勾完不等于这条完）
-        if (row.checks.length > 0) {
-            const accepted = row.checks.filter((check) => check.humanDone).length;
-            const botClaimed = row.checks.filter((check) => check.botDone).length;
-            if (accepted > 0 || botClaimed > 0) tail.push(`验收 ${accepted}/${row.checks.length}`);
+        if (row.todos.length === 0) tail.push('没拆事');
+        // 已核对几条：**只在 bot 推进过时**才写（0/5 是缺省态，每行都写就是噪音）。
+        // 2026-12-10 起人不再逐条勾（验收 = 人点一次），这一格只表达「我自己核对了几条」。
+        if (row.todos.length > 0) {
+            const claimed = row.todos.filter((todo) => todo.done).length;
+            if (claimed > 0) tail.push(`做完 ${claimed}/${row.todos.length}`);
         }
         // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
         const num = row.number > 0 ? `#${row.number} ` : '';

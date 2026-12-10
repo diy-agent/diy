@@ -40,7 +40,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         body: '',
         accept: '有验收',
         plan: '',
-        checks: [{ id: 'c1', text: '有验收', botDone: false, humanDone: false, note: '' }],
+        todos: [{ id: 'c1', text: '有验收', done: false, note: '' }],
         source: '',
         status: 'open',
         owner: '',
@@ -120,28 +120,28 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).toContain('需求 one');
     });
 
-    it('bot 全勾完、人没勾 ⇒ 卡上长「等你验收」（一次勾满并关闭）', () => {
+    it('开放卡上是「完成 / 取消」两颗按钮（2026-12-10 合并了「等你验收」与「关闭」）', () => {
         board.value = boardOf([
             unit('done-ish', {
-                checks: [
-                    { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
-                    { id: 'c2', text: '二', botDone: true, humanDone: false, note: '' },
+                todos: [
+                    { id: 'c1', text: '一', done: true, note: '' },
+                    { id: 'c2', text: '二', done: true, note: '' },
                 ],
             }),
         ]);
-        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('等你验收');
-
-        // 人已经勾过 / bot 还没勾完 ⇒ 不出现
-        board.value = boardOf([
-            unit('half', { checks: [{ id: 'c1', text: '一', botDone: true, humanDone: true, note: '' }] }),
-        ]);
-        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('等你验收');
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        // 人只做二选一：完成 = 验收并收口；取消 = 不要了
+        expect(html).toContain('完成');
+        expect(html).toContain('取消');
+        expect(html).not.toContain('>等你验收<');
+        expect(html).not.toContain('>关闭<');
     });
 
-    it('卡上有人自己的「关闭」（关闭权在人）', () => {
+    it('关闭的卡只剩「重开」；没有「完成 / 取消」', () => {
         board.value = boardOf([unit('one')]);
         const open = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(open).toContain('关闭');
+        expect(open).toContain('完成');
+        expect(open).toContain('取消');
         // 已关闭的卡收在「历史」里，默认不渲染 → 看不到「重开」（展开历史才有）
         board.value = boardOf([unit('old', { status: 'closed' })]);
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('历史 1');
@@ -152,16 +152,16 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
     });
 
-    it('头部计数是筛选按钮：点「等你验收」只剩那批，再点恢复；「缺验收」同理', () => {
+    it('头部计数是筛选按钮：点「等你验收」只剩那批，再点恢复；「没拆事」同理', () => {
         board.value = boardOf([
-            unit('wait', { checks: [{ id: 'c1', text: '一', botDone: true, humanDone: false, note: '' }] }),
-            unit('bare', { checks: [] }),
-            unit('plain', { checks: [{ id: 'c1', text: '一', botDone: false, humanDone: false, note: '' }] }),
+            unit('wait', { todos: [{ id: 'c1', text: '一', done: true, note: '' }] }),
+            unit('bare', { todos: [] }),
+            unit('plain', { todos: [{ id: 'c1', text: '一', done: false, note: '' }] }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         // 三颗计数都是 button（可筛），不是纯文字
         expect(html).toMatch(/等你验收/);
-        expect(html).toMatch(/缺验收/);
+        expect(html).toMatch(/没拆事/);
         expect(html.match(/aria-current="true"/g)?.length).toBe(1);
     });
 
@@ -185,7 +185,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         // 用户报的「同一句话显示 3 次」：卡面算一处，展开区一处都不该再有
         expect(html).not.toContain('导出能用');
         expect(html).not.toContain('#7');
-        expect(html).toContain('验收（怎么算完）');
+        expect(html).toContain('todo');
     });
 
     it('子项一律不画（2026-12-09：账本只要一级，子项这一层去掉了）', () => {
@@ -228,8 +228,8 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
     it('验收的 note（迁移留下的「来自子项「标题」」）要画出来，不能只存在数据里', () => {
         detail.value = {
             need: unit('merged', {
-                checks: [
-                    { id: 'c1', text: '点一下真落文件', botDone: false, humanDone: false, note: '来自子项「导出那一段」' },
+                todos: [
+                    { id: 'c1', text: '点一下真落文件', done: false, note: '来自子项「导出那一段」' },
                 ],
             }),
             children: [],
@@ -240,51 +240,28 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).toContain('来自子项「导出那一段」');
     });
 
-    it('验收仍是**多条**，每条单独一行，两个勾各自可读（bot 勾的 ≠ 人验收的）', () => {
+    it('todo 行：行首一个勾 + 一句话，没有可点的第二个标记', () => {
         detail.value = {
-            need: unit('multi', {
-                checks: [
-                    { id: 'c1', text: '点导出真落文件', botDone: true, humanDone: true, note: '' },
-                    { id: 'c2', text: '首末轮都在', botDone: true, humanDone: false, note: '' },
+            need: unit('clickable', {
+                todos: [
+                    { id: 'c1', text: '点导出真落文件', done: true, note: '' },
+                    { id: 'c2', text: '首末轮都在', done: false, note: '' },
                 ],
             }),
             children: [],
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="multi" />);
-        // 两条都在、各自一行：验收口径没被压成一句
-        expect(html).toContain('点导出真落文件');
-        expect(html).toContain('首末轮都在');
-        expect(html.match(/<li/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
-        // 两个勾分开显示（不是合成一个「已验收 / 未验收」）
-        expect(html).toContain('bot');
-        expect(html).toContain('人');
-    });
-
-    it('验收行：文本在左、两个标记在右；「人」是可点的按钮，「bot」只是只读标记', () => {
-        detail.value = {
-            need: unit('clickable', {
-                checks: [{ id: 'c1', text: '点导出真落文件', botDone: true, humanDone: false, note: '' }],
-            }),
-            children: [],
-            decisions: [],
-            notes: [],
-        };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="clickable" />);
-        // 顺序：文本 → bot → 人（人那颗是 button，带 aria-pressed 表示当前勾没勾）
-        const textAt = html.indexOf('点导出真落文件');
-        const botAt = html.indexOf('>bot<');
-        const humanAt = html.indexOf('aria-label="人验收这条"');
-        expect(textAt).toBeGreaterThan(-1);
-        expect(botAt).toBeGreaterThan(textAt);
-        expect(humanAt).toBeGreaterThan(botAt);
-        // 文本先出现且占满（flex-1 + 左对齐）
-        expect(html).toContain('flex-1 text-left');
-        // bot 那个只是一段文字，不是按钮：人不能替 bot 勾
-        expect(html).not.toContain('aria-label="bot');
+        // 勾在文字前面（像 todo 列表），已完成的那条有勾、未完成的没有
+        expect(html).toContain('☑');
+        expect(html).toContain('☐');
+        expect(html.indexOf('☑')).toBeLessThan(html.indexOf('点导出真落文件'));
+        // 人不再逐条点：没有 aria-label 的验收按钮、也没有「bot / 人」两个标记
+        expect(html).not.toContain('aria-label="人验收这条"');
+        expect(html).not.toContain('>bot<');
+        expect(html).not.toContain('>人<');
     });
-
     it('没有子条目 / 产物时不画空行', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);

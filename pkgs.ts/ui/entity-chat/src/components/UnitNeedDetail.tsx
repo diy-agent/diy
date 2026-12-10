@@ -10,13 +10,13 @@
 //
 // 「源码」开关给的是**库里的原始存储**（`units.raw`：`task_units` 那几行 + 挂它的 journal 事件），
 // 不是视图投影 —— 投影会补缺省值、换字段名，拿它当「原文」等于让人以为库里就长这样。
-import { ChevronRight, Code2, ListTree } from 'lucide-react';
+import { ChevronRight, Code2, ListTree, Pencil } from 'lucide-react';
 import * as React from 'react';
 
 import type {
     JournalLineView,
     UnitArtifact,
-    UnitCheckView,
+    UnitTodoView,
     UnitDetailView,
     UnitRawView,
 } from '@diy-agent/chat-transport-rpc';
@@ -48,92 +48,30 @@ function Line({ line }: { line: JournalLineView }): React.JSX.Element {
 }
 
 /**
- * 一条验收：**文本左对齐占满，两个标记贴右**（2026-12-09 用户：「按钮放到后面，文本左对齐」）。
+ * 一条 todo：**行首一个勾 + 一句话**，像 todo 列表（2026-12-10 用户裁「类似 todo 列表形式」）。
  *
- * 两个勾的权限不一样，所以形态也不一样：
- * · `bot` —— **只读标记**：bot 说自己做完了，人不能替它勾（它走 `unit_update`）
- * · `人`  —— **可点的按钮**：这是账本在界面上唯一的写口（`units.check`），只改 `humanDone`
- *
- * 乐观更新 + 失败回滚：点下去立刻变，写库失败就把值退回去并说明原因 ——
- * 人在这颗按钮上验的是「我验收了没有」，等 5 秒轮询才动会让人以为没点上。
+ * 勾是**只读**的：`done` 由 bot 勾（它做完一件就勾一件）。人不再逐条点 —— 人的动作只剩
+ * 卡片上那两颗「完成 / 取消」。所以这里没有按钮、没有乐观更新、没有第二个标记。
  */
-function CheckRow({
-    roomId,
-    unitId,
-    check,
-}: {
-    roomId: string;
-    unitId: string;
-    check: UnitCheckView;
-}): React.JSX.Element {
-    const [done, setDone] = React.useState(check.humanDone);
-    const [busy, setBusy] = React.useState(false);
-    const [error, setError] = React.useState<string | null>(null);
-    // 服务端回来了就以它为准（别人也在改同一条时，最后写库的那个是对的）
-    React.useEffect(() => {
-        setDone(check.humanDone);
-    }, [check.humanDone]);
-
-    const toggle = (): void => {
-        if (busy) return;
-        const next = !done;
-        setDone(next);
-        setBusy(true);
-        setError(null);
-        void diy2.units
-            .check(roomId, unitId, check.id, next)
-            .catch((err: unknown) => {
-                setDone(!next);
-                setError(err instanceof Error ? err.message : String(err));
-            })
-            .finally(() => {
-                setBusy(false);
-            });
-    };
-
+function TodoRow({ todo }: { todo: UnitTodoView }): React.JSX.Element {
     return (
         <li className="flex items-start gap-1.5 text-xs">
-            {/* 文本先、左对齐、占满：一行的主角是这句话，标记只是尾巴 */}
-            <span className="min-w-0 flex-1 text-left leading-relaxed text-foreground">
-                {check.text}
-                {/*
-                 * 验收的来源注释（2026-12-09：迁移把子项验收并进父条时，note 会写「来自子项「标题」」）。
-                 * 不画的话，「这条验收原本属于哪段需求」就只有数据里有、人看不见。
-                 */}
-                {check.note.trim() === '' ? null : (
-                    <span className="ml-1 text-muted-foreground/70">（{check.note}）</span>
-                )}
+            <span
+                aria-hidden
+                className={`mt-px shrink-0 font-mono ${todo.done ? 'text-emerald-600' : 'text-muted-foreground/50'}`}
+            >
+                {todo.done ? '☑' : '☐'}
             </span>
             <span
-                title={check.botDone ? 'bot 说做完了' : 'bot 还没说完成'}
-                className={`mt-px shrink-0 rounded border px-1 ${
-                    check.botDone
-                        ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
-                        : 'border-border text-muted-foreground/60'
+                className={`min-w-0 flex-1 text-left leading-relaxed ${
+                    todo.done ? 'text-muted-foreground line-through decoration-muted-foreground/40' : 'text-foreground'
                 }`}
             >
-                bot
+                {todo.text}
+                {todo.note.trim() === '' ? null : (
+                    <span className="ml-1 text-muted-foreground/70 no-underline">（{todo.note}）</span>
+                )}
             </span>
-            <button
-                type="button"
-                aria-pressed={done}
-                aria-label={done ? '取消人验收' : '人验收这条'}
-                title={done ? '人已验收（点一下取消）' : '我来验收（点一下勾上）'}
-                disabled={busy}
-                onClick={toggle}
-                className={`mt-px shrink-0 rounded border px-1 ${
-                    done
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600'
-                        : 'border-border text-muted-foreground/60 hover:border-emerald-500/40 hover:text-emerald-600'
-                } ${busy ? 'opacity-60' : ''}`}
-            >
-                人
-            </button>
-            {error !== null && (
-                <span title={error} className="mt-px shrink-0 text-red-500">
-                    没存上
-                </span>
-            )}
         </li>
     );
 }
@@ -246,6 +184,11 @@ export function UnitNeedDetail({
     // 卡片原地展开，没必要再从详情里跳第二条。
 }): React.JSX.Element {
     const [source, setSource] = React.useState(initialSource);
+    /* 需求正文的人工编辑（2026-12-10 用户裁：「需求变为可以人工修改」）—— 只在这一处开写口 */
+    const [editing, setEditing] = React.useState(false);
+    const [draft, setDraft] = React.useState('');
+    const [saving, setSaving] = React.useState(false);
+    const [editError, setEditError] = React.useState<string | null>(null);
     const { detail, error } = useUnitDetail(roomId, unitId);
     const { raw, error: rawError } = useUnitRaw(roomId, unitId, source);
     // 只拿自己的那几条；任务级（unitId = ''）在这里只报个数，不重复铺（2026-11-29 用户报「每个 goal 里都有一样的产物」）
@@ -257,7 +200,28 @@ export function UnitNeedDetail({
         <div className="flex min-h-0 flex-col gap-3 overflow-auto p-3">
             {/* 头只剩一个「源码」开关：标题 / 状态 / 号都在卡片正面上 —— 这里再打一遍
                 就是用户 2026-12-09 报的「同一句话显示三次」的其中一处。 */}
-            <div className="flex justify-end">
+            <div className="flex justify-end gap-1">
+                <button
+                    type="button"
+                    onClick={() => {
+                        if (editing) {
+                            setEditing(false);
+                            return;
+                        }
+                        setDraft(detail?.need.requirement ?? '');
+                        setEditError(null);
+                        setEditing(true);
+                    }}
+                    title={editing ? '不改了' : '改需求正文（这是人的原话，人的口子）'}
+                    aria-pressed={editing}
+                    className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
+                        editing
+                            ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                            : 'border-border text-muted-foreground hover:bg-muted'
+                    }`}
+                >
+                    <Pencil className="size-3" />
+                </button>
                 <button
                     type="button"
                     onClick={() => setSource((prev) => !prev)}
@@ -275,6 +239,49 @@ export function UnitNeedDetail({
             </div>
 
             {error !== null && <div className="text-[11px] text-red-500">{error}</div>}
+
+            {editing && (
+                <div className="flex flex-col gap-1.5 rounded-md border border-border bg-card p-2">
+                    <textarea
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        rows={4}
+                        className="min-h-20 w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-xs leading-relaxed text-foreground outline-none focus:border-sky-500/50"
+                    />
+                    {editError !== null && <div className="text-[11px] text-red-500">{editError}</div>}
+                    <div className="flex items-center justify-end gap-1.5 text-xs">
+                        <button
+                            type="button"
+                            onClick={() => setEditing(false)}
+                            className="rounded border border-border px-2 py-0.5 text-muted-foreground hover:bg-muted"
+                        >
+                            取消
+                        </button>
+                        <button
+                            type="button"
+                            disabled={saving || draft.trim() === ''}
+                            onClick={() => {
+                                setSaving(true);
+                                setEditError(null);
+                                void diy2.units
+                                    .setRequirement(roomId, unitId, draft)
+                                    .then(() => {
+                                        setEditing(false);
+                                    })
+                                    .catch((cause: unknown) => {
+                                        setEditError(cause instanceof Error ? cause.message : String(cause));
+                                    })
+                                    .finally(() => {
+                                        setSaving(false);
+                                    });
+                            }}
+                            className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-sky-600 hover:bg-sky-500/20 disabled:opacity-50"
+                        >
+                            {saving ? '保存中…' : '保存需求'}
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {source ? (
                 <RawPanel raw={raw} error={rawError} />
@@ -312,19 +319,21 @@ export function UnitNeedDetail({
                         )}
 
                         {/* 右侧不再重复「x/y 已验收」：卡面右上那颗胶囊就是它（2026-12-09 人评「同一个 0/1 出现两次」） */}
-                        <Block title="验收（怎么算完）">
+                        <Block
+                            title="todo"
+                            right={
+                                need.todos.length === 0
+                                    ? undefined
+                                    : `${String(need.todos.filter((todo) => todo.done).length)}/${String(need.todos.length)}`
+                            }
+                        >
                             <div className="flex flex-col gap-1.5">
-                                {need.checks.length === 0 ? (
-                                    <div className="text-xs text-amber-600">还没写「怎么算完」</div>
+                                {need.todos.length === 0 ? (
+                                    <div className="text-xs text-amber-600">还没拆事 —— 一条一件，做完就勾</div>
                                 ) : (
                                     <ul className="flex flex-col gap-1">
-                                        {need.checks.map((check) => (
-                                            <CheckRow
-                                                key={check.id}
-                                                roomId={roomId}
-                                                unitId={need.id}
-                                                check={check}
-                                            />
+                                        {need.todos.map((todo) => (
+                                            <TodoRow key={todo.id} todo={todo} />
                                         ))}
                                     </ul>
                                 )}

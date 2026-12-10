@@ -50,24 +50,6 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
     return { store, tools };
 }
 
-/**
- * 等价于「人在界面上把这条的验收都勾了」（界面走 `units.check`，最终也是写 humanDone）。
- *
- * 2026-12-09 起 bot 关条目要过这道闸（关闭权在人），所以凡是要关条目的用例都得先摆好它。
- */
-function humanAcceptAll(store: ReturnType<typeof setup>['store'], taskId: string, unitId: string): void {
-    const unit = store.unitOf(taskId, unitId)!;
-    store.saveUnit({
-        taskId,
-        id: unitId,
-        requirement: unit.requirement,
-        requirement: unit.requirement,
-        plan: unit.plan,
-        checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
-        status: unit.status,
-        owner: unit.owner,
-    });
-}
 
 describe('unit 工具', () => {
     it('没有 units 落点就没有 unit_* 工具（非任务房间）', () => {
@@ -116,7 +98,7 @@ describe('unit 工具', () => {
         // 入参里**没有 `parent`**（一级账本）：加它的人会被这条测试拦住
         const keys = Object.keys(add.inputSchema.shape.items.element.shape);
         expect(keys).not.toContain('parent');
-        expect(keys.sort()).toEqual(['accept', 'body', 'checks', 'key', 'owner', 'plan', 'requirement', 'title']);
+        expect(keys.sort()).toEqual(['accept', 'body', 'key', 'owner', 'plan', 'requirement', 'title', 'todos']);
 
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [
@@ -138,13 +120,13 @@ describe('unit 工具', () => {
         expect(Object.keys(update.inputSchema.shape).sort()).toEqual([
             'accept',
             'body',
-            'checks',
             'id',
             'owner',
             'plan',
             'requirement',
             'status',
             'title',
+            'todos',
         ]);
         for (const forbidden of ['note', 'comment', 'progress', 'log', 'update', 'latest', 'changes']) {
             expect(Object.keys(update.inputSchema.shape)).not.toContain(forbidden);
@@ -200,7 +182,7 @@ describe('unit 工具', () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
-                { key: 'a', title: 'a', checks: [{ text: '验收一' }] },
+                { key: 'a', title: 'a', todos: [{ text: '验收一' }] },
                 { key: 'b', title: 'b' },
             ],
         });
@@ -215,129 +197,65 @@ describe('unit 工具', () => {
         // 聚焦的那条不再出现在 ready 里（这一轮就做它，不用再挑）；b 仍然能挑
         expect(listing.ready.map((item) => item.id)).toEqual(['u2']);
 
-        humanAcceptAll(store, 't1', 'u1');
-        const closed = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })) as {
-            ready: string[];
-        };
-        expect(closed.ready).toEqual(['u2']);
-        // 关掉的正是聚焦的那条 ⇒ 聚焦自动清掉（不然界面上「现在」指着一条已关闭的卡）
-        expect(store.unitFocusOf('t1')).toBeNull();
-    });
-
-    it('验收凭据只由人写：unit_add 传 humanDone 无效 / 新条目不继承别人的勾 / 不许删人勾过的', async () => {
-        const { store, tools } = setup();
-        // ① unit_add 里塞 humanDone:true 也落成 false
-        await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'a', title: 'a', checks: [{ text: '验收一', humanDone: true }] }],
-        });
-        expect(store.unitOf('t1', 'u1')!.checks[0]!.humanDone).toBe(false);
-
-        // 人勾了「验收一」
-        const unit = store.unitOf('t1', 'u1')!;
-        store.saveUnit({
-            taskId: 't1',
-            id: 'u1',
-            requirement: unit.requirement,
-            requirement: unit.requirement,
-            plan: unit.plan,
-            checks: [{ ...unit.checks[0]!, humanDone: true }],
-            status: 'open',
-            owner: unit.owner,
-        });
-
-        // ② 前面插一条全新的：不能继承「验收一」的勾（下标兜底的老坑）
-        await toolOf(tools, 'unit_update').execute({
-            id: 'u1',
-            checks: [{ text: '全新的一条' }, { text: '验收一' }],
-        });
-        const after = store.unitOf('t1', 'u1')!.checks;
-        expect(after.find((check) => check.text === '全新的一条')?.humanDone).toBe(false);
-        expect(after.find((check) => check.text === '验收一')?.humanDone).toBe(true);
-
-        // ③ 删掉人勾过的那条：拒，库不变
-        await expect(
-            toolOf(tools, 'unit_update').execute({ id: 'u1', checks: [{ text: '全新的一条' }] }),
-        ).rejects.toThrow(/不能删掉人已经验收过的条目/);
-        expect(store.unitOf('t1', 'u1')!.checks.map((check) => check.text)).toEqual(['全新的一条', '验收一']);
-    });
-
-    it('关闭权在人：验收没全过 ⇒ bot 关不掉；人不那个勾 bot 也改不动', async () => {
-        const { store, tools } = setup();
-        await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'a', title: '导出可用', checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }] }],
-        });
-
-        // ① bot 把验收写了 humanDone: true 也无效（人那个勾只能由人勾）
-        await toolOf(tools, 'unit_update').execute({
-            id: 'u1',
-            checks: [
-                { text: '点一下真落文件', humanDone: true },
-                { text: '首末轮都在', humanDone: true },
-            ],
-        });
-        expect(store.unitOf('t1', 'u1')?.checks.every((check) => !check.humanDone)).toBe(true);
-
-        // ② 验收没全过 → 关不掉，报错说清该等谁
+        // bot 关不掉（关闭权在人）——收口由人点「完成」，落库那一下等价于这里的 store 写入
         await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })).rejects.toThrow(
             /关闭权在人/,
         );
-        expect(store.unitOf('t1', 'u1')?.status).toBe('open');
-
-        // ③ 人验收（store 写 humanDone，等价于界面上的勾）之后才允许 bot 关
-        const unit = store.unitOf('t1', 'u1')!;
+        const cur = store.unitOf('t1', 'u1')!;
         store.saveUnit({
             taskId: 't1',
             id: 'u1',
-            requirement: unit.requirement,
-            requirement: unit.requirement,
-            plan: unit.plan,
-            checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
-            status: 'open',
-            owner: unit.owner,
+            requirement: cur.requirement,
+            plan: cur.plan,
+            todos: cur.todos,
+            status: 'closed',
+            owner: cur.owner,
         });
-        const closed = (await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })) as {
-            status: string;
-        };
-        expect(closed.status).toBe('closed');
     });
 
-    it('重发验收时人的勾按文本继承（改别的字段不碰 requirement）', async () => {
+    it('todo 只有一个勾：done 由 bot 写；老的 humanDone 字段进来也不认', async () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({
             items: [
                 {
                     key: 'a',
-                    title: '导出',
-                    requirement: '用户原话：导出得能用，英文名不要丢，首末轮都在',
-                    checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }],
+                    requirement: 'A',
+                    // 老客户端可能还在传 humanDone —— 不认、也不报错
+                    todos: [{ text: '验收一', done: true, humanDone: true } as never],
                 },
             ],
         });
-        // 人勾了第一条
-        const unit = store.unitOf('t1', 'u1')!;
-        store.saveUnit({
-            taskId: 't1',
-            id: 'u1',
-            requirement: unit.requirement,
-            requirement: unit.requirement,
-            plan: unit.plan,
-            checks: unit.checks.map((check, index) => ({ ...check, humanDone: index === 0 })),
-            status: 'open',
-            owner: unit.owner,
+        const todos = store.unitOf('t1', 'u1')!.todos;
+        expect(todos.map((todo) => todo.text)).toEqual(['验收一']);
+        expect(todos[0]!.done).toBe(true);
+        expect(Object.keys(todos[0]!).sort()).toEqual(['done', 'id', 'note', 'text']);
+    });
+
+    it('关闭权在人：bot 任何关闭尝试都被拒（人点「完成 / 取消」才收口）', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', requirement: 'A' }] });
+        // todo 全勾了也关不掉 —— 账本上没有「验收过」这个可由 bot 写的事实
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', todos: [{ text: '一', done: true }] });
+        await expect(toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' })).rejects.toThrow(
+            /关闭权在人/,
+        );
+        expect(store.unitOf('t1', 'u1')!.status).toBe('open');
+    });
+
+    it('重发 todo 整列：done 以本次为准，不按下标继承别人的勾', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({
+            items: [{ key: 'a', requirement: 'A', todos: [{ text: '旧一', done: true }, { text: '旧二' }] }],
         });
-
-        // ① 只改验收：需求全文原样（title 已退役，不会再被短名覆盖）
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', owner: 'bot:x' });
-        expect(store.unitOf('t1', 'u1')?.requirement).toContain('英文名不要丢');
-
-        // ② 重发整列验收（模型补一条）：人对「点一下真落文件」那个勾还在
+        // 前面插一条全新的：新条目不能凭空带上「已做完」
         await toolOf(tools, 'unit_update').execute({
             id: 'u1',
-            checks: [{ text: '点一下真落文件' }, { text: '首末轮都在' }, { text: '英文名不丢' }],
+            todos: [{ text: '全新的一条' }, { text: '旧一', done: true }, { text: '旧二' }],
         });
-        const checks = store.unitOf('t1', 'u1')!.checks;
-        expect(checks.find((check) => check.text === '点一下真落文件')?.humanDone).toBe(true);
-        expect(checks.find((check) => check.text === '英文名不丢')?.humanDone).toBe(false);
+        const todos = store.unitOf('t1', 'u1')!.todos;
+        expect(todos.map((todo) => todo.done)).toEqual([false, true, false]);
+        // 需求全文不被计划 / todo 的改动带偏
+        expect(store.unitOf('t1', 'u1')!.requirement).toBe('A');
     });
 
     it('unit_drop 真删（不牵连别的条目）；事件里留下需求首行 + reason', async () => {
@@ -369,12 +287,21 @@ describe('unit 工具', () => {
                     title: 'a',
                     requirement: '用户原话：导出得能用',
                     plan: '先改导出，再补测试',
-                    checks: [{ text: '导出真落文件' }],
+                    todos: [{ text: '导出真落文件' }],
                 },
             ],
         });
-        humanAcceptAll(store, 't1', 'u1');
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', status: 'closed' });
+        // bot 关不掉（关闭权在人）：收口由人点「完成」，这里直接写库模拟那一下
+        const before = store.unitOf('t1', 'u1')!;
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            requirement: before.requirement,
+            plan: before.plan,
+            todos: before.todos,
+            status: 'closed',
+            owner: before.owner,
+        });
 
         const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as {
             requirement: string;
@@ -388,7 +315,8 @@ describe('unit 工具', () => {
         const history = (await toolOf(tools, 'unit_history').execute({ limit: 10 })) as {
             events: Array<{ event: string }>;
         };
-        expect(history.events.map((event) => event.event)).toEqual(['unit.updated', 'unit.added']);
+        // 人点「完成」那一下走 store（不产生工具事件）—— 所以历史里只有建条目那一条
+        expect(history.events.map((event) => event.event)).toEqual(['unit.added']);
     });
 
     it('不存在的 id 报错里带出路（先 unit_list）', async () => {
@@ -462,16 +390,15 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
     it('unit_update 改状态 → 发 update 事件', async () => {
         const { store, tools, events } = withEvents();
         const added = (await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'x', title: '要做的事', checks: [{ text: '验收一' }] }],
+            items: [{ key: 'x', title: '要做的事', todos: [{ text: '验收一' }] }],
         })) as { added: { id: string }[] };
         events.length = 0; // 清掉 add 那条，只看 update
-        humanAcceptAll(store, 't1', added.added[0]!.id);
+        await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, todos: [{ text: '验收一', done: true }] });
 
-        await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, status: 'closed' });
-
-        expect(events).toHaveLength(1);
-        expect(events[0]!.verb).toBe('update');
-        expect(events[0]!.ids).toEqual([added.added[0]!.id]);
+        // 期望只剩一条 update（人关那一下走 store 不产生工具事件；上面那条 todo 改动就是它）
+        const verbs = events.map((event) => event.verb);
+        expect(verbs).toEqual(['update']);
+        for (const event of events) expect(event.ids).toEqual([added.added[0]!.id]);
     });
 
     it('unit_drop 删一条 → 发 drop 事件', async () => {
