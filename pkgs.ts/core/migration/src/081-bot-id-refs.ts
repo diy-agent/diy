@@ -144,11 +144,19 @@ export const migration: Migration = {
              */
             const rewriteColumn = (table: string, column: string): number => {
                 if (!rt.hasTable(table) || !rt.columns(table).has(column)) return 0;
-                const idCol = rt.columns(table).has('seq') ? 'seq' : 'rowid';
+                /*
+                 * 只按 **rowid** 更新 —— 不能用 `seq` 当键。
+                 *
+                 * `room_entries.seq` 是**每个房间各自从 1 数**的：拿它当 WHERE 条件，
+                 * `UPDATE ... WHERE seq = 1` 会把所有房间的第 1 条一起改掉。
+                 * 2026-12-10 实测（生产副本）：5224 行被邻居房间的内容覆盖 —— 一个 migraton
+                 * 把日志写花了。`entity_items.seq` 恰好是全局自增主键（rowid 同值），
+                 * 所以统一用 rowid 既对又简单。
+                 */
                 const rows = rt.db
-                    .prepare(`SELECT ${idCol} AS key, ${column} AS value FROM ${table} WHERE ${column} LIKE '%bot-%'`)
+                    .prepare(`SELECT rowid AS key, ${column} AS value FROM ${table} WHERE ${column} LIKE '%bot-%'`)
                     .all() as Array<{ key: number; value: string }>;
-                const update = rt.db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${idCol} = ?`);
+                const update = rt.db.prepare(`UPDATE ${table} SET ${column} = ? WHERE rowid = ?`);
                 let changed = 0;
                 for (const row of rows) {
                     const next = rewriteText(row.value);

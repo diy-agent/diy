@@ -778,3 +778,76 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
         }
     });
 });
+
+const migration081 = migrations.find((item) => item.id === 'bot-id-refs');
+
+/** 跑迁移只能给的最小能力面（只 081 用得到 db / hasTable / columns / transaction / log） */
+function runtimeOf(store: Store) {
+    const noop = (): void => undefined;
+    return {
+        db: store.db,
+        transaction: <T>(fn: () => T): T => fn(),
+        hasTable: (name: string): boolean =>
+            store.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name) !== undefined,
+        columns: (table: string): Set<string> =>
+            new Set(
+                (store.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
+            ),
+        renameToBackup: noop,
+        createSchema: noop,
+        legacyRooms: noop,
+        foldBots: noop,
+        journalToEvents: noop,
+        offloadToolOutputs: () => ({ offloaded: 0, bytesMoved: 0, failed: 0 }),
+        sessionStorage: {
+            collapseRoomKey: () => ({ renamed: 0, dropped: 0 }),
+            renameBotKeyInRoom: () => ({ renamed: 0, dropped: 0 }),
+            legacyCount: () => ({ rows: 0, files: 0 }),
+            migrate: () => ({ migrated: 0, skipped: 0, dropped: false }),
+            verify: () => ({ ok: '', problems: [] }),
+        },
+        log: noop,
+    } as never;
+}
+
+describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）', () => {
+    /*
+     * 2026-12-10 实测（生产副本）：第一版按 `seq` 更新 `room_entries`，而 `seq` 是**每个房间
+     * 各自从 1 数**的 —— 一次 UPDATE 把所有房间同号的行都覆盖成了邻居房间的内容（5224 行）。
+     * 这条钉住：两个房间都有 seq=1 的条目、内容各不相同，迁移后各自保留自己的正文，
+     * 只有 bot id 被换成新 id。
+     */
+    it('两个房间同 seq 的条目互不覆盖', () => {
+        const store = openStore(file);
+        try {
+            const botId = 'task-keep-me';
+            store.db
+                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
+                .run('room:a', 'project', 1);
+            store.db
+                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
+                .run('room:b', 'project', 1);
+            store.db
+                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
+                .run(botId, 'task', 1);
+            store.db
+                .prepare('INSERT INTO bots (id, type, created_at) VALUES (?,?,?)')
+                .run(botId, 'task', 1);
+            const insert = store.db.prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)');
+            insert.run('room:a', 1, 1, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'A 的结论' }));
+            insert.run('room:b', 1, 2, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'B 的结论' }));
+
+            // 直接跑 081 的 up()：迁移已经记录过，不会再自动跑一次
+            migration081!.up(runtimeOf(store));
+
+            const rows = store.db
+                .prepare('SELECT entity_id, entry FROM room_entries ORDER BY entity_id')
+                .all() as Array<{ entity_id: string; entry: string }>;
+            const byRoom = new Map(rows.map((row) => [row.entity_id, JSON.parse(row.entry) as { botId?: string; text?: string }]));
+            expect(byRoom.get('room:a')).toMatchObject({ botId: 'task-keep-me', text: 'A 的结论' });
+            expect(byRoom.get('room:b')).toMatchObject({ botId: 'task-keep-me', text: 'B 的结论' });
+        } finally {
+            store.db.close();
+        }
+    });
+});
