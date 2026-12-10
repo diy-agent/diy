@@ -332,6 +332,24 @@ function orderedByAppearance(items: readonly Item[]): Item[] {
     return keyed.map((entry) => entry.item);
 }
 
+/**
+ * bot 在界面上的显示名：**在本房间内统一叫 `bot`**，跨房间才用实体名（任务名 / 项目名）。
+ *
+ * 用户 2026-12-10：「『发给：composer-check』这个名字错了，就是 bot，和 bot 显示名字一致」。
+ * 身份表（`botIdentitiesOf`）给的 name 是**从外面看**的名字（侧栏、跨房间引用用），
+ * 房间内部用它就会读成「发给项目名」—— 与 2026-12-09 定下的口径正好相反。
+ */
+export function botDisplayName(
+    bots: Record<string, Bot>,
+    botId: string,
+    roomId: string | undefined,
+    fallback?: string,
+): string {
+    const bot = bots[botId];
+    if (bot !== undefined && roomId !== undefined && bot.homeRoomId === roomId) return 'bot';
+    return bot?.name ?? fallback ?? botId;
+}
+
 export function buildTimeline(
     items: readonly Item[],
     deliveries: readonly Delivery[] = [],
@@ -347,6 +365,8 @@ export function buildTimeline(
          * 结束后才补齐 `endedAt` / `usage` / `reason`。
          */
         turns?: Record<string, TurnSettlement>;
+        /** 当前在看哪个房间：本房间的 bot 显示名统一成 `bot`（见 `botDisplayName`） */
+        roomId?: string;
     } = {},
 ): TimelineEntry[] {
     const entries: TimelineEntry[] = [];
@@ -519,7 +539,7 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: chipsOf(deliveries, bots, item.id),
                 receipt: {
-                    names: (item.target?.members ?? []).map((id) => bots[id]?.name ?? id),
+                    names: (item.target?.members ?? []).map((id) => botDisplayName(bots, id, options.roomId)),
                     ...(item.target?.reason === undefined ? {} : { reason: item.target.reason }),
                 },
                 visibility: visibilityOf(item),

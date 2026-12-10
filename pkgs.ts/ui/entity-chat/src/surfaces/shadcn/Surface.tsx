@@ -42,7 +42,7 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
-import { canManualRetry, type ErrorFacts } from '@diy-agent/chat-core';
+import { botDisplayName, canManualRetry, type ErrorFacts } from '@diy-agent/chat-core';
 
 import {
     Bubble,
@@ -115,6 +115,7 @@ import {
     useRooms,
     useVisionModelKey,
     useStore,
+    useBots,
 } from '../../store';
 import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
@@ -530,6 +531,8 @@ function EntryView({
 }) {
     /** 模型名要查目录（`muse-spark-1.3-contributor` → 「Muse Spark 1.3 (Contributor)」） */
     const providers = useProviders();
+    /** 本房间的 bot 显示名统一成 `bot`（见 chat-core 的 `botDisplayName`）—— 只订阅 bot 表 */
+    const bots = useBots();
     if (entry.kind === 'notice') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         // 后台作业收口：带结构化事实的画卡片（run id / 状态 / 退出码 / 输出尾部）
@@ -662,14 +665,18 @@ function EntryView({
                 {continuation ? (
                     <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
+                            {entry.author === undefined
+                                ? 'bot'
+                                : botDisplayName(bots, entry.author.id, roomId, entry.author.name)}
                         </span>
                         <span className="text-muted-foreground opacity-70">↳ 接着上一条继续</span>
                     </>
                 ) : (
                     <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
+                            {entry.author === undefined
+                                ? 'bot'
+                                : botDisplayName(bots, entry.author.id, roomId, entry.author.name)}
                         </span>
                         {/* 工作流归属（2026-12-03）：这条属于哪个工件、哪一步 —— 对话与 Flow view
                             的共同语言。没有 workflow 元数据的普通对话不显示。 */}
@@ -1578,6 +1585,8 @@ export function ShadcnSurface({
                 asks: state.asks,
                 answered: state.answered,
                 turns: state.turns,
+                // 本房间的 bot 显示名统一成 `bot`（用户 2026-12-10：「发给：」要显示 bot 名）
+                roomId: targetId,
             }),
         [
             state.items,

@@ -54,6 +54,7 @@ export {
     retryTextOf,
 } from './retry';
 export {
+    botDisplayName,
     buildTimeline,
     type TimelineDelivery,
     type TimelineEntry,
