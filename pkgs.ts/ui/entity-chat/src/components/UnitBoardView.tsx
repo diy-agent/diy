@@ -76,11 +76,7 @@ function WorkCard({
      * 「等你验收」：bot 把每条验收都勾了、人还没全勾 —— 这是**唯一能被人收口的那批**。
      * 数据显示 877 条验收人勾过 0 条：按钮得自己长在卡上，不然人不知道点哪条。
      */
-    const waiting =
-        unit.status === 'open' &&
-        unit.checks.length > 0 &&
-        unit.checks.every((check) => check.botDone) &&
-        !unit.checks.every((check) => check.humanDone);
+    const waiting = isWaitingForAccept(unit);
     return (
         // 层次（2026-12-09 人报「卡片间层次要有」）：
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
@@ -238,6 +234,7 @@ function WorkList({
     roomId,
     units,
     focus,
+    filter,
     expanded,
     onToggle,
     onFocus,
@@ -248,14 +245,19 @@ function WorkList({
     units: readonly UnitItem[];
     /** 现在做的那条（`tasks.focus_unit`）；null = 没聚焦 */
     focus: string | null;
+    /** 头部计数按钮的筛选态（2026-12-10 用户裁：计数不该只是数字，点一下就只看那批） */
+    filter: UnitFilter;
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
     onFocus: (id: string, next: boolean) => void;
     onClose: (id: string, closed: boolean) => void;
     onAcceptAll: (id: string) => void;
 }): React.JSX.Element {
-    const focused = focus === null ? undefined : units.find((unit) => unit.id === focus);
-    const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed');
+    const matches = (unit: UnitItem): boolean =>
+        filter === 'all' ? true : filter === 'waiting' ? isWaitingForAccept(unit) : unit.checks.length === 0;
+    const focused = focus === null ? undefined : units.find((unit) => unit.id === focus && unit.status !== 'closed');
+    const focusShown = focused !== undefined && matches(focused) ? focused : undefined;
+    const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit));
     const history = units.filter((unit) => unit.status === 'closed');
     const [historyOpen, setHistoryOpen] = React.useState(false);
 
@@ -275,18 +277,15 @@ function WorkList({
 
     return (
         <>
-            {/*
-             * 没聚焦、却有可做的：不空着（2026-12-09 实测：bot 建完条目就往下干，界面上看不出
-             * 「现在做哪条」，人也以为它在做清单里的第一件）。这一行是**人能看到的状态**，
-             * 也是给 bot 的同一件事在界面上的镜像 —— 两侧读的是同一列 `tasks.focus_unit`。
-             */}
-            {focused === undefined && current.length > 0 && (
+            {/* 筛选态说清楚现在看的是什么，空结果也有话说（不白屏、不让人以为数据丢了） */}
+            {filter !== 'all' && (
                 <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground">
-                    <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
-                    还没聚焦 —— 点卡片上的「开始做」（bot 也会用 `unit_focus` 钉，同一列）
+                    只看{filter === 'waiting' ? '「等你验收」' : '「缺验收」'}：
+                    {String(current.length + (focusShown === undefined ? 0 : 1))} 条
+                    {' · '}点「工作」看全部
                 </div>
             )}
-            {focused !== undefined && (
+            {focusShown !== undefined && (
                 <section className="mb-2 flex flex-col gap-1.5">
                     {/* 这一块的标题必须自己说清楚它是什么：卡片本身长得与下面一样，靠这块位置在说话 */}
                     <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-sky-600">
@@ -296,7 +295,7 @@ function WorkList({
                             一次只做这一条（人和 bot 写的是同一个指针）
                         </span>
                     </div>
-                    {card(focused)}
+                    {card(focusShown)}
                 </section>
             )}
             <div className="flex flex-col gap-2">{current.map(card)}</div>
@@ -318,6 +317,19 @@ function WorkList({
     );
 }
 
+/** 头部计数按钮的筛选态（2026-12-10 用户裁：计数点一下就只看那批） */
+type UnitFilter = 'all' | 'waiting' | 'missing';
+
+/**
+ * **等验收**：`checks` 非空、bot 全勾完、人还没全勾。
+ *
+ * 卡片按钮、头部计数、筛选三处读同一份判据 —— 三处各写一遍就是三处会走样。
+ */
+function isWaitingForAccept(unit: UnitItem): boolean {
+    if (unit.status !== 'open' || unit.checks.length === 0) return false;
+    return unit.checks.every((check) => check.botDone) && !unit.checks.every((check) => check.humanDone);
+}
+
 export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
     // 展开的是**哪几张卡**（可以同时展开多张：比较两条需求是常见动作，强制单开只会让人来回点）
@@ -332,6 +344,9 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     // 任务级产物（`unit_id = ''`）：整个任务共用的东西，**只在这一处列一次**。
     // 以前它们会出现在每一条需求的详情里（2026-11-29 用户报「每个 goal 里都有一样的产物」）。
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
+    /** 头部计数的筛选态（再点一次同一颗 = 取消筛选） */
+    const [filter, setFilter] = React.useState<UnitFilter>('all');
+    const toggleFilter = (next: UnitFilter): void => setFilter((prev) => (prev === next ? 'all' : next));
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
     const { board, error, setFocus, setClosed, acceptAll } = useUnitBoard(room.id);
@@ -348,7 +363,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const focusRow = board?.focus == null ? undefined : units.find((unit) => unit.id === board.focus);
     // 「缺验收」按**一条工作**算（平铺之后没有容器）：`checks` 为空 = 这条没有验收口径
     const missingAccept = units.filter((row) => row.checks.length === 0).length;
-    const waitingCount = board?.waiting.length ?? 0;
+    const waitingCount = units.filter(isWaitingForAccept).length;
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     return (
@@ -359,10 +374,21 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                 {board !== null && (
                     <span className="flex shrink-0 items-center gap-1.5 text-xs">
                         {/* 平铺之后只有一种计数：「工作 N」 —— 目标/需求两级已经没有了。
-                            有值的才染色（在做 0 不染蓝、缺验收 0 不染黄）：颜色只标“有事”。 */}
-                        <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">
+                            有值的才染色（在做 0 不染蓝、缺验收 0 不染黄）：颜色只标“有事”。
+                            2026-12-10：它们同时是**筛选器** —— 点一下只看那批，再点取消。 */}
+                        <button
+                            type="button"
+                            onClick={() => setFilter('all')}
+                            aria-current={filter === 'all' ? 'true' : undefined}
+                            title="全部工作条目"
+                            className={`rounded-sm px-1.5 py-0.5 ${
+                                filter === 'all'
+                                    ? 'bg-foreground/10 text-foreground'
+                                    : 'bg-muted text-muted-foreground hover:bg-muted/70'
+                            }`}
+                        >
                             工作 <span className="tabular-nums text-foreground">{units.length}</span>
-                        </span>
+                        </button>
                         {/*
                             现在做的那条（`board.focus`；没有就不染色）——
                             这里不再数「在做 N」：同构之后最多一条，数出来只能是 0/1，不如直接标号。
@@ -372,19 +398,32 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 在做 <span className="font-mono">#{focusRow.number}</span>
                             </span>
                         )}
-                        {/* 等你验收 N：这一档才是人该动手的地方（做完了、等人点头） */}
+                        {/* 等你验收 N：这一档才是人该动手的地方（做完了、等人点头）；点它只看这批 */}
                         {waitingCount > 0 && (
-                            <span
-                                title={`${String(waitingCount)} 条 bot 已做完、等你验收（点卡上的「等你验收」一次勾满）`}
-                                className="rounded-sm bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-600"
+                            <button
+                                type="button"
+                                onClick={() => toggleFilter('waiting')}
+                                aria-current={filter === 'waiting' ? 'true' : undefined}
+                                title={`${String(waitingCount)} 条 bot 已做完、等你验收 —— 点一下只看这批（卡上「等你验收」一次勾满）`}
+                                className={`rounded-sm px-1.5 py-0.5 font-medium text-emerald-600 ${
+                                    filter === 'waiting' ? 'bg-emerald-500/25' : 'bg-emerald-500/10 hover:bg-emerald-500/20'
+                                }`}
                             >
                                 等你验收 <span className="tabular-nums">{waitingCount}</span>
-                            </span>
+                            </button>
                         )}
                         {missingAccept > 0 && (
-                            <span className="rounded-sm bg-amber-500/10 px-1.5 py-0.5 text-amber-500">
+                            <button
+                                type="button"
+                                onClick={() => toggleFilter('missing')}
+                                aria-current={filter === 'missing' ? 'true' : undefined}
+                                title={`${String(missingAccept)} 条还没写「怎么算完」—— 点一下只看这批`}
+                                className={`rounded-sm px-1.5 py-0.5 text-amber-500 ${
+                                    filter === 'missing' ? 'bg-amber-500/25' : 'bg-amber-500/10 hover:bg-amber-500/20'
+                                }`}
+                            >
                                 缺验收 <span className="tabular-nums">{missingAccept}</span>
-                            </span>
+                            </button>
                         )}
                     </span>
                 )}
@@ -415,7 +454,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                     }`}
                 >
                     {source ? <ListTree className="size-3" /> : <Code2 className="size-3" />}
-                    {source ? '工作' : '源码'}
                 </button>
             </div>
 
@@ -472,6 +510,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         expanded={expanded}
                         onToggle={toggleExpanded}
                         onFocus={(id, next) => setFocus(next ? id : null)}
+                        filter={filter}
                         onClose={(id, closed) => setClosed(id, closed)}
                         onAcceptAll={(id) => acceptAll(id)}
                     />
