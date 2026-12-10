@@ -58,7 +58,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, FlowRun, RoomEvent, Store } from '@diy-agent/entity-runtime';
+import type { CompactEvent, FlowRun, RoomActorDeps, RoomEvent, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -387,11 +387,22 @@ function adoptDerived(spec: Room): void {
     if (dir !== undefined && spec.data['taskDir'] !== dir) spec.data['taskDir'] = dir;
 }
 
+/**
+ * 这个房间里能不能「再起一个工作流」（u35）。
+ *
+ * 工作流房里跑的是某个阶段的执行者 —— 给它 `start_workflow` 工具等于允许套娃：
+ * 人看到的是「我在跑的工作流自己又开了一条」，而动因藏在它的某一轮里。
+ * 判据按房间类型收，而不是靠提示词嘱咐「别这么做」。
+ */
+export function allowsStartWorkflow(type: Room['type']): boolean {
+    return type !== 'workflow';
+}
+
 function actorOf(spec: Room): RoomActor {
     let actor = rooms.get(spec.id);
     if (actor === undefined) {
         const cwd = cwdOf(spec);
-        actor = new RoomActor({
+        const deps: RoomActorDeps = {
             spec,
             store,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
@@ -529,7 +540,17 @@ function actorOf(spec: Room): RoomActor {
             },
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
             ...(config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: config.bashTimeoutMs }),
-        });
+        };
+        /*
+         * **工作流房不给「再起一个工作流」的工具**（u35）。
+         *
+         * 2026-12-04 起「起工作流」是 bot 的一个工具（`start_workflow`），而工作流房里的 bot
+         * 是那个阶段的执行者 —— 它能看见这个工具的话，会在执行阶段里另起一条 run（套娃），
+         * 而人看到的是「我在跑的工作流自己又开了一条」。所以按房间类型收掉，
+         * 而不是靠提示词嘱咐它「别这么做」。
+         */
+        if (!allowsStartWorkflow(spec.type)) delete deps.startWorkflow;
+        actor = new RoomActor(deps);
         rooms.set(spec.id, actor);
         // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
         store.saveRoom(spec);
