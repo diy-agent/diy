@@ -15,6 +15,7 @@
 import type { CompactEstimate, EventOrigin, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
+import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
 import { runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
@@ -468,7 +469,19 @@ export class BotSession {
 
     constructor(private readonly deps: SessionDeps) {
         const seed = deps.seed?.();
-        this.transcript = seed?.entries ?? [];
+        /*
+         * 老条目**读时升级成信封**（u222 c1）：信封之前写进 transcript 的 user 消息是裸文本，
+         * 直接拼进请求就和信封混排了。这里不回写磁盘（1.2G 会话文件、不可逆），
+         * 只在载入时换成等价的信封 —— 判据见 `legacyUserPartsOf`。
+         */
+        this.transcript = (seed?.entries ?? []).map((entry) => {
+            if (entry.message.role !== 'user' || entry.envelope !== undefined) return entry;
+            const content = entry.message.content;
+            const text = typeof content === 'string' ? content : '';
+            if (text.trim() === '') return entry;
+            const parts = legacyUserPartsOf(text);
+            return { ...entry, message: { ...entry.message, content: renderEnvelope(parts) }, envelope: parts };
+        });
         this.collapsed = seed?.collapsed ?? 0;
         this.lastUsage = seed?.usage;
         for (const [room, seq] of Object.entries(seed?.logSeqs ?? {})) {
