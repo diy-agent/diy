@@ -284,3 +284,14 @@ describe('行首带号（2026-12-01）', () => {
         expect(html).toContain('点一下真落文件');
     });
 });
+
+describe('详情头只剩图标（2026-12-10 用户批注「源码这两个字还在」）', () => {
+    it('「源码 / 内容」两个字不再出现在详情里，hover 仍有说明', () => {
+        detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
+        expect(html).not.toContain('>源码<');
+        expect(html).not.toContain('>内容<');
+        // tooltip 还在：靠 title 说明这个图标是干什么的
+        expect(html).toContain('看源码');
+    });
+});
