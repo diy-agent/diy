@@ -6,13 +6,13 @@ import { RoomLog, toMessage } from '../src/room-log';
 import type { Author } from '../src/types';
 
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#999', role: 'human' };
-const BOT_A: Author = { id: 'bot:a', name: 'diy', color: '#111', role: 'bot' };
+const BOT_A: Author = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' };
 
 describe('RoomLog', () => {
     it('seq 单调递增，since 只取之后的条目', () => {
         const log = new RoomLog();
         const one = log.append({ kind: 'say', author: HUMAN, text: '麻烦修改 bug' });
-        const two = log.append({ kind: 'conclusion', botId: 'bot:a', name: 'diy', text: '已提交' });
+        const two = log.append({ kind: 'conclusion', botId: 'room:1', name: 'diy', text: '已提交' });
         const three = log.append({ kind: 'notice', text: 'a 被唤起' });
 
         expect([one.seq, two.seq, three.seq]).toEqual([1, 2, 3]);
@@ -26,11 +26,11 @@ describe('RoomLog', () => {
         const other = log.append({ kind: 'conclusion', botId: 'bot:b', name: 'cops', text: '缺锁' });
 
         // 每条 user 消息都是合法 YAML，发言人写在 chat[].from（不是正文前缀）
-        expect(toMessage(say, 'bot:a')).toEqual({
+        expect(toMessage(say, 'room:1')).toEqual({
             role: 'user',
             content: 'chat:\n  - from: "human:我"\n    text: "麻烦修改 bug"',
         });
-        expect(toMessage(other, 'bot:a')).toEqual({
+        expect(toMessage(other, 'room:1')).toEqual({
             role: 'user',
             content: 'chat:\n  - from: agent:cops\n    text: "缺锁"',
         });
@@ -38,11 +38,11 @@ describe('RoomLog', () => {
 
     it('自己的结论不进自己的上下文（已在 assistant 产出里），通知不进上下文', () => {
         const log = new RoomLog();
-        const mine = log.append({ kind: 'conclusion', botId: 'bot:a', name: 'diy', text: '已修复' });
+        const mine = log.append({ kind: 'conclusion', botId: 'room:1', name: 'diy', text: '已修复' });
         const notice = log.append({ kind: 'notice', text: 'a 被唤起' });
 
-        expect(toMessage(mine, 'bot:a')).toBeNull();
-        expect(toMessage(notice, 'bot:a')).toBeNull();
+        expect(toMessage(mine, 'room:1')).toBeNull();
+        expect(toMessage(notice, 'room:1')).toBeNull();
     });
 
     it('bot 的发言带 agent:<名>，模型分得出是谁说的', () => {

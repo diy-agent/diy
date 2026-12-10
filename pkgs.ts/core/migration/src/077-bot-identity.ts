@@ -32,6 +32,8 @@ export const migration: Migration = {
         note: '重建 bots 表；归属已不存在的 bot 打 deleted_at（不删行）',
         detail: (rt): string => {
             if (!rt.hasTable('bots')) return '这个库没有 bots';
+            // 079 之后没有 domain_id（bot id 就是领域 id），这条统计无从查起
+            if (!rt.columns('bots').has('domain_id')) return 'bots 已经是新形状（id = 领域 id）';
             const total = rt.db.prepare('SELECT COUNT(*) AS n FROM bots').get() as { n: number };
             const noIdentity = rt.db
                 .prepare('SELECT COUNT(*) AS n FROM bots b WHERE NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = b.id)')

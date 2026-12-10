@@ -26,7 +26,7 @@ import { promptOf } from '../src/user-envelope';
 import { memberIdOf } from '../src/user-envelope';
 
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#999', role: 'human' };
-const BOT: Author = { id: 'bot:a', name: 'diy', color: '#111', role: 'bot' };
+const BOT: Author = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' };
 
 /**
  * diy-app 侧：把「一条发言」走一遍真实投影链（Op → BlockStore → projectAll）。

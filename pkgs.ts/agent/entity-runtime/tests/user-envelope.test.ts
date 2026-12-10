@@ -27,7 +27,7 @@ const usage: LanguageModelV3Usage = {
 };
 
 const HUMAN = { id: 'human:我', name: '我', color: '#999', role: 'human' as const };
-const BOT_A = { id: 'bot:a', name: 'diy', color: '#111', role: 'bot' as const };
+const BOT_A = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' as const };
 
 function textReply(text: string): LanguageModelV3StreamResult {
     return {
@@ -44,7 +44,7 @@ function textReply(text: string): LanguageModelV3StreamResult {
     };
 }
 
-const bot: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'stub/m' };
+const bot: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'stub/m' };
 
 /**
  * 一条 prompt 消息的**文本**。

@@ -17,7 +17,8 @@ import type { AttachmentReader } from '../../src/session-images';
 import type { AgentEvent, Bot, Item, Room, RoomEvent } from '../../src/types';
 
 export const BOT_A: Bot = {
-    id: 'bot:a',
+    // u238：bot id **就是**领域 id —— 测试房 `room:1` 的 bot 就是它自己那行
+    id: 'room:1',
     name: 'diy',
     color: '#111',
     persona: '工程视角',
@@ -132,7 +133,7 @@ export function makeRoom(
     const existing = new Set(store.listBots().map((row) => row.id));
     const roles = [BOT_A, BOT_B];
     const insert = store.db.prepare(
-        'INSERT OR IGNORE INTO bots (id, domain_type, domain_id, created_at, model_key, color, instructions) VALUES (?,?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO bots (id, type, created_at, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
     );
     // 身份行（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的
     const insertIdentity = store.db.prepare(
@@ -141,14 +142,13 @@ export function makeRoom(
     for (const bot of roles) {
         if (existing.has(bot.id)) continue; // 已存在的不覆盖：rebuild 要看得见「上次改过的模型」
         /*
-         * A 挂在被测房间（`room:1`）上，B 没有归属：表上有 (domain_type, domain_id) 唯一索引，
-         * 两个 fixture 不能同域；而 SQLite 的唯一索引不管 NULL，所以 B 留空正好。
+         * A 就是被测房间 `room:1` 的那行 bot（u238：`bots.id` = 领域 id），
+         * B 没有领域（`type: 'orphan'`）—— 「一个领域一个 bot」现在由主键本身保证。
          */
         insertIdentity.run(bot.id);
         insert.run(
             bot.id,
-            'project',
-            bot.id === BOT_A.id ? 'room:1' : null,
+            bot.id === BOT_A.id ? 'project' : 'orphan',
             0,
             bot.modelKey === '' ? null : bot.modelKey,
             bot.color,

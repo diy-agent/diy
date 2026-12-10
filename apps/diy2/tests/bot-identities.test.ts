@@ -19,7 +19,8 @@ describe('房间身份表', () => {
         const store = openStore(':memory:');
         const instanceId = store.ensureBot('task', 'task-demo');
 
-        expect(instanceId).toBe('bot-task-demo');
+        // u238：bot id **就是**领域 id（以前是 `bot-<领域>`）
+        expect(instanceId).toBe('task-demo');
         const bot = botIdentitiesOf(store).find((item) => item.id === instanceId);
         expect(bot).toBeDefined();
         // task 的出厂值（`bot-defaults.ts`）：颜色 #a3e635 + 一句任务视角

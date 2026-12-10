@@ -50,6 +50,8 @@ export const migration: Migration = {
         note: '历史消息 author 不动；UI 用 profileOfBot 反查',
         rows: (rt) => {
             if (!rt.hasTable('bots')) return -1;
+            // 079 之后没有这两列（bot id 就是领域 id），这条统计无从查起
+            if (!rt.columns('bots').has('domain_type')) return -1;
             const row = rt.db
                 .prepare("SELECT COUNT(*) AS n FROM bots WHERE domain_type IN ('task','project') AND domain_id IS NOT NULL")
                 .get() as { n: number };

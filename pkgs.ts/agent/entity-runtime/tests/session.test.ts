@@ -30,7 +30,7 @@ beforeAll(() => {
 });
 afterAll(() => modelHome.restore());
 
-const BOT_A: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
+const BOT_A: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
 const BOT_B: Bot = { id: 'bot:b', name: 'cops', color: '#222', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

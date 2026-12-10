@@ -32,6 +32,12 @@ export const migration: Migration = {
     done: (rt) => {
         if (!rt.hasTable('bots')) return false;
         if (!rt.hasTable('entities')) return true;
+        /*
+         * u238（079 `bot-parent`）之后 `domain_type` 没了 —— 这一条的老判据查不了列，
+         * 而语义上早就完成了（bot 行现在由主键就是领域 id 保证）。不先判列，每次
+         * 启动调 done() 都会抛 `no such column: b.domain_type`（migrationPlan 的回归用例抓着）。
+         */
+        if (!rt.columns('bots').has('domain_type')) return true;
         // 判据与 up 一致：每个领域对象都有自己那一行，且全局助手在
         const row = rt.db
             .prepare(

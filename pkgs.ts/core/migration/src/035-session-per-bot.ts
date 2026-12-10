@@ -29,6 +29,8 @@ export const migration: Migration = {
         note: 'bot 只有一个脑子；房间维度改记在读水位表',
         rows: (rt) => {
             if (!rt.hasTable('bots')) return -1;
+            // 079 之后没有 domain_type 这一列（bot id 就是领域 id），这条统计无从查起
+            if (!rt.columns('bots').has('domain_type')) return -1;
             const row = rt.db
                 .prepare("SELECT COUNT(*) AS n FROM bots WHERE domain_type IN ('task','project') AND domain_id IS NOT NULL")
                 .get() as { n: number };
