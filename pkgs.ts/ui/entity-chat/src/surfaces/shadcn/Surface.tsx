@@ -875,7 +875,8 @@ function ThreadViewport({
             aria-live="polite"
             aria-relevant="additions text"
             preserveScrollOnPrepend
-            className="px-6 py-4"
+            /* 左右留白对齐官方 chat 示例（px-8）；纵向仍留一点，避免首条贴住区域头 */
+            className="px-8 py-4"
         >
             <MessageScrollerContent>
                 {entries.length === 0 ? null : olderHint}
