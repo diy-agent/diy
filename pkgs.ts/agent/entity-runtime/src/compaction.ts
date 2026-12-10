@@ -115,6 +115,14 @@ export interface CompactionInput {
     windowTokens?: number;
     /** 上一轮的实测用量（真实 token）；刚启动 / 首轮没有 */
     usage?: TokenUsage;
+    /**
+     * **覆盖触发线**（token）：设了就用它当「超过多少就压」的线，不再按窗口推算。
+     *
+     * 用户 2026-12-09：自动压缩没法测 —— 默认线是「窗口 − max(10%, 16k)」（几十万 token），
+     * 正常对话几十轮也摸不到。系统配置里给一个小值（比如 2000）就能几轮内看到它真的跑。
+     * 不设 = 老口径（零旋钮），默认行为不变。
+     */
+    triggerTokens?: number;
     /** 手动触发：跳过"其实不用压"的早退 */
     force?: boolean;
     /**
@@ -295,13 +303,15 @@ export function estimateTokens(entries: readonly TranscriptEntry[]): number {
 export const simpleCompactor: Compactor = {
     name: 'simple-drop',
 
-    compact({ entries, budget, windowTokens, usage, force = false }): CompactionResult | null {
+    compact({ entries, budget, windowTokens, usage, force = false, triggerTokens: overrideTriggerTokens }): CompactionResult | null {
         if (entries.length === 0) return null;
         // ① 什么时候压：没到触发线就不动（diy1 同一判据：实测用量或上下文估算超过
         //    窗口 − max(10%, 16k) 才压）。窗口未知 ⇒ 自动不压（不猜数）。
         //    取两者较大值：估算只看 transcript（不含 tools / system），实测是上一轮的，
         //    宁可早压一次也不赌「下一条工具结果刚好不超」。
-        const triggerTokens = windowTokens === undefined ? 0 : triggerTokensOf(windowTokens);
+        // 配置里给了覆盖值就用它（测自动压缩用），否则仍按窗口推算
+        const triggerTokens = overrideTriggerTokens ?? (windowTokens === undefined ? 0 : triggerTokensOf(windowTokens));
+
         if (!force) {
             if (!(triggerTokens > 0)) return null;
             const used = Math.max(usage?.inputTokens ?? 0, estimateTokens(entries));
@@ -317,11 +327,33 @@ export const simpleCompactor: Compactor = {
             content: entry.message.content,
             ...(entry.turn === undefined ? {} : { turn: String(entry.turn) }),
         }));
+        /*
+         * 覆盖触发线时**保留量也要跟着缩**（2026-12-09 实测踩到）：
+         * 默认保留量是「窗口 × 0.16」（1M 窗口 = 160k token），而测试用的会话通常只有十几 k ——
+         * 只调低触发线的话，`selectCompactableRange` 会判「保留区比全文还长」⇒ 无可压 ⇒ 返回 null，
+         * 界面上就是「设了 2000 也什么都不发生」。所以按同一个比例（0.16）从覆盖值派生。
+         */
+        const overrideRetain =
+            overrideTriggerTokens === undefined
+                ? undefined
+                : Math.max(
+                      1,
+                      // 两个上限取小：触发线 × 0.16，且**不超过全文的 40%** ——
+                      // 否则十几条的测试会话（全文可能才 200 token）会被「保留 320」判成无可压，
+                      // 界面上就是「设了 2000 还是什么都不发生」（2026-12-10 实测踩到）
+                      Math.min(Math.floor(overrideTriggerTokens * 0.16), Math.floor(estimateTokens(entries) * 0.4)),
+                  );
         const range = selectCompactableRange(messages, {
             windowTokens: windowTokens ?? 0,
             force,
             costOf: (_message, index) => costOf(entries[index]!),
-            ...(force ? { retainTokens: retainTokensForTurns(entries, budget.keepTurns) } : {}),
+            // 触发线与保留量两条都要覆盖（只覆盖触发线时，内部仍按窗口算触发线 ⇒ 白配）
+            ...(overrideTriggerTokens === undefined ? {} : { triggerTokens: overrideTriggerTokens }),
+            ...(force
+                ? { retainTokens: retainTokensForTurns(entries, budget.keepTurns) }
+                : overrideRetain === undefined
+                  ? {}
+                  : { retainTokens: overrideRetain }),
         });
         if (range === null || range.cut <= 0) return null;
         return {

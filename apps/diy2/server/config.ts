@@ -26,7 +26,7 @@
 // 因为这三条都是「错了不会报错，只会静默用错数据」的类型。
 
 import { DEFAULT_BUDGET } from '@diy-agent/entity-runtime';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -137,7 +137,16 @@ export interface Diy2Config {
      *   · 自动 —— `BotSession.budgetWith()` 的兜底值；真触发条件仍是窗口水位
      *     （窗口 × 0.16 保留 / 窗口 − max(10%,16k) 触发），保留量只是切点处的兜底。
      */
-    compact: { keepTurns: number };
+    compact: {
+        keepTurns: number;
+        /**
+         * 覆盖自动压缩的触发线（token）。undefined = 按窗口推算（缺省口径）。
+         *
+         * 从 `<home>/compact.json` 读（系统设置页写它）—— 用户 2026-12-09：
+         * 自动压缩默认线几十万 token，正常对话摸不到，得能设个小值来测。
+         */
+        triggerTokens?: number;
+    };
     /** 工具面：shell = 带 bash；files = 只读文件工具（`--tools files`） */
     tools: 'shell' | 'files';
     /** 裁决过程中的「本该报却没报」的事（被拒的生产根等）：入口负责打出来 */
@@ -465,7 +474,7 @@ export async function resolveConfig(opts?: {
         resume: resolveResume({ mode, home, explicit: overrides.resume }),
         modelConfigPath,
         name: overrides.name?.trim() || null,
-        compact: { ...DEFAULT_BUDGET },
+        compact: { ...DEFAULT_BUDGET, ...compactOverridesOf(home) },
         tools: overrides.tools === 'files' ? 'files' : 'shell',
         notes,
         // 没给 = 用内核缺省；正数才覆盖（0 步 = 每轮直接掐停，不是想要的语义，故下限 1）
@@ -506,4 +515,25 @@ export function describeConfig(config: Diy2Config, actualPort?: number): string 
         `${where}/${config.launch} home=${config.home} db=${config.dbPath} ` +
         `port=${shown === 0 ? '0(内核分配)' : shown}(${config.portSource})`
     );
+}
+
+/**
+ * `<home>/compact.json` 里的压缩覆盖项（系统设置页写它）。
+ *
+ * 为什么单独一个文件而不是塞进 `model.yaml`：那是**模型目录**的配置（provider / 账号 /
+ * 价目），压缩策略是运行行为；混在一起会让「换模型」与「调压缩」互相牵动。
+ *
+ * 读失败（没有文件 / JSON 坏了）一律当"没配"—— 压缩配置不该挡住启动。
+ */
+function compactOverridesOf(home: string): { triggerTokens?: number } {
+    try {
+        const raw = readFileSync(join(home, 'compact.json'), 'utf8');
+        const parsed = JSON.parse(raw) as { triggerTokens?: unknown };
+        const value = parsed.triggerTokens;
+        return typeof value === 'number' && Number.isFinite(value) && value > 0
+            ? { triggerTokens: Math.floor(value) }
+            : {};
+    } catch {
+        return {};
+    }
 }

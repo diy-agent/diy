@@ -634,6 +634,9 @@ function EntryView({
                             <span className="text-destructive">{failed.map((d) => `${d.name} 未送达`).join('、')}</span>
                         )}
                         <Time at={entry.at} />
+                        {/* 复制这条用户消息（2026-12-10 用户：「用户消息下面需要 copy 按钮」）。
+                            与 assistant 那边同一个 `CopyButton`（1.5s 的「已复制」反馈也在里头）。 */}
+                        {text !== '' && <CopyButton text={text} title="复制这条消息" />}
                     </div>
                 </MessageContent>
             </Message>

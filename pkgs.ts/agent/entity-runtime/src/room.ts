@@ -118,6 +118,11 @@ export interface RoomActorDeps {
     run?: SessionDeps['run'];
     compactor?: Compactor;
     budget?: CompactOptions;
+    /**
+     * 覆盖自动压缩的触发线（token，测自动压缩用）。不传 = 按窗口推算（老口径）。
+     * thunk：系统配置里改完立刻生效，不必重建房间。
+     */
+    compactTriggerTokens?: () => number | undefined;
     /** 房间的工作目录；不传 = 不给文件/命令工具（只用内置 get_time） */
     cwd?: string;
     /**
@@ -1869,6 +1874,9 @@ export class RoomActor {
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
+            ...(this.deps.compactTriggerTokens === undefined
+                ? {}
+                : { compactTriggerTokens: this.deps.compactTriggerTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),

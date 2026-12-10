@@ -14,7 +14,7 @@
 
 import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
@@ -426,6 +426,8 @@ function actorOf(spec: Room): RoomActor {
                 }
             },
             budget: config.compact,
+            // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
+            compactTriggerTokens: () => config.compact.triggerTokens,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
             flowTemplates: () => Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
             // bot 的「讨论 → 拆分 → 启动工作流」出口（2026-12-04）。
@@ -2213,6 +2215,28 @@ export async function createDiy2App(opts: {
              * 一份 `PROVIDERS`（端点 / 价目 / 上下文窗口），与真配置各自演进 —— 「界面上能选、
              * 服务端发不出去」就是这么来的。回包永不含 key 值（账号只有名字与填没填）。
              */
+            /**
+             * 压缩策略的**运行配置**（2026-12-09 用户：自动压缩没法测）。
+             *
+             * 只暴露一个数：自动压缩的触发线（token）。默认是「窗口 − max(10%, 16k)」
+             * （几十万），设成 2000 之类的值就能几轮内看见自动压缩真的跑起来。
+             * 落到 `<home>/compact.json`：**重启仍生效**；`null` = 清掉（回到缺省口径）。
+             */
+            compact: {
+                get: async () => ({ triggerTokens: config.compact.triggerTokens ?? null }),
+                save: async ({ input }) => {
+                    const value = input.triggerTokens;
+                    const next = value === null || value === undefined ? undefined : Math.floor(value);
+                    if (next !== undefined && !(Number.isFinite(next) && next > 0)) {
+                        throw new Error('触发线要是正整数（或 null = 恢复缺省）');
+                    }
+                    const file = join(config.home, 'compact.json');
+                    // 写盘 + 立刻改内存（thunk 读的是 config.compact，下一次压缩就用新值）
+                    await writeFile(file, `${JSON.stringify(next === undefined ? {} : { triggerTokens: next }, null, 2)}\n`, 'utf8');
+                    config.compact = { ...config.compact, ...(next === undefined ? { triggerTokens: undefined } : { triggerTokens: next }) };
+                    return { triggerTokens: config.compact.triggerTokens ?? null };
+                },
+            },
             models: {
                 // 配置页的「拉取最新目录」按钮：拉完回整页配置 + 这次的结果，界面一次刷新到位
                 refreshSnapshot: async () => ({
