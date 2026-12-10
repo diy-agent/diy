@@ -838,12 +838,18 @@ function ThreadViewport({
     roomId,
     onStopBot,
     locate,
+    olderHint,
 }: {
     entries: readonly TimelineEntry[];
     roomId: string;
     onStopBot?: (botId: string) => void;
     /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
     locate?: { itemId: string; seq: number } | undefined;
+    /**
+     * 「还有更早的消息」那条按钮：**放进滚动内容第一条**（不是列表上方的常驻条）——
+     * 只有翻到顶上才看得见（用户 2026-12-09）。
+     */
+    olderHint?: React.ReactNode;
 }) {
     const scroller = useMessageScroller();
 
@@ -867,6 +873,7 @@ function ThreadViewport({
             className="px-6 py-4"
         >
             <MessageScrollerContent>
+                {entries.length === 0 ? null : olderHint}
                 {entries.length === 0 ? (
                     <div className="mt-16 text-center text-sm text-muted-foreground">
                         还没有消息。发一句，或 @ 一个 bot。
@@ -969,11 +976,27 @@ function Composer({
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     const [slashNote, setSlashNote] = React.useState('');
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+    /**
+     * 输入框高度跟着内容长（用户 2026-12-09：默认一行，换行后逐行长高）。
+     *
+     * `rows={1}` 只决定**初始**行数；textarea 自己不会随内容长高 —— 不量 `scrollHeight`
+     * 就是一行高、内部滚动。上限与 `max-h-40`（160px）一致，超过后内部滚动。
+     */
+    const autosize = React.useCallback(() => {
+        const element = textareaRef.current;
+        if (element === null) return;
+        element.style.height = 'auto';
+        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+    }, []);
     const candidates = useMentionCandidates(roomId);
     // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
     React.useEffect(() => {
         setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
     }, [draft.text, candidates, roomId]);
+    // 内容 / 宽度变了都重算一次（发送后清空 → 回到一行）
+    React.useEffect(() => {
+        autosize();
+    }, [draft.text, autosize]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1219,8 +1242,12 @@ function Composer({
                         ))}
                     </ul>
                 )}
-                <InputGroup>
-                    <InputGroupTextarea
+                {/* 结构：第一行 = 文本域 + 右侧「+ / 发送」；第二行 = 底栏 chips。
+                    外层显式 `flex-col`：`cn-input-group` 的 `has-[>block-end]:flex-col` 只认
+                    **直接子元素**，而这里 block-end 被包在第二行里 —— 不显式给就会退成 row。 */}
+                <InputGroup className="h-auto flex-col">
+                    <div className="flex w-full items-start">
+                        <InputGroupTextarea
                         ref={textareaRef}
                         value={draft.text}
                         onChange={(event) => {
@@ -1315,12 +1342,13 @@ function Composer({
                         }}
                         rows={1}
                         placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
-                        className="max-h-40 flex-none p-3 text-sm"
+                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px），
+                           否则「默认一行」达不到；高度由 autosize 按 scrollHeight 算。 */
+                        className="max-h-40 min-h-0 flex-none overflow-y-auto p-3 text-sm"
                     />
-                    {/* 底栏：工具在左、发送在右（官方 prompt-input 的摆法）。
-                    工具条原先在框外单独一行，现在回到框内 —— 这也是用户 2026-11-24 的原话。 */}
-                    <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
-                        {extras}
+                    {/* 「+」与发送：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
+                        贴在输入区右上角，不再单独占一整行高度。 */}
+                    <InputGroupAddon align="inline-end" className="gap-0.5 self-start pt-1.5 pr-1.5">
                         {/* 一个 **+** 收掉附件与工作流（2026-12-03 用户：保持输入区干净）。
                             二级菜单：添加附件 / 启动工作流（展开模板）。
                             斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
@@ -1352,20 +1380,13 @@ function Composer({
                                 event.target.value = '';
                             }}
                         />
-
                         {running ? (
-                            <InputGroupButton
-                                size="icon-sm"
-                                className="ml-auto"
-                                title="停止生成"
-                                onClick={() => conversation.cancel()}
-                            >
+                            <InputGroupButton size="icon-sm" title="停止生成" onClick={() => conversation.cancel()}>
                                 <Square className="size-4" />
                             </InputGroupButton>
                         ) : (
                             <InputGroupButton
                                 size="icon-sm"
-                                className="ml-auto"
                                 title="发送"
                                 disabled={(draft.text.trim() === '' && attachments.refs === undefined) || submitting}
                                 onClick={send}
@@ -1373,6 +1394,12 @@ function Composer({
                                 <Send className="size-4" />
                             </InputGroupButton>
                         )}
+                    </InputGroupAddon>
+                    </div>
+                    {/* 第二行：底栏 chips（上下文 / 模型 / 费用 / 作业）。
+                        「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
+                    <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
+                        {extras}
                     </InputGroupAddon>
                 </InputGroup>
             </div>
@@ -1558,6 +1585,18 @@ export function ShadcnSurface({
     // 形状沿用 main 的 `inner`（不是直接 return JSX）：合并时这里长过一次东西，
     // 留着这个变量名下次再长出「return 之前还要做点什么」时不用再改一遍缩进。
     // 原来的 `sessions` / `refreshSessions` 随 `CompactCutBar` 一起去掉了（2026-12-06）。
+    /** 滚动内容的第一条（有更早的消息可加载时才有）—— 见上面那段注释 */
+    const olderHint =
+        state.truncated === true ? (
+            <button
+                onClick={() => conversation.loadMore()}
+                title="每次加载当前的再一倍（不是一次全量）"
+                className="my-1 w-full rounded border border-border/60 px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+            >
+                上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
+                点此再加载一倍
+            </button>
+        ) : null;
     const inner = (
         <div className="flex min-h-0 flex-1 flex-col">
             {state.error !== undefined && state.error !== '' && (
@@ -1574,18 +1613,11 @@ export function ShadcnSurface({
              * 「更早的内容已压缩」常驻横幅每进一次房间都占掉两行，而压缩状态在**压缩结论卡**
              * 与**上下文面板**里都查得到 —— 一条常驻横幅不是唯一的入口。
              */}
-            {state.truncated === true && (
-                <div className="px-6 pt-2">
-                    <button
-                        onClick={() => conversation.loadMore()}
-                        title="每次加载当前的再一倍（不是一次全量）"
-                        className="my-1 w-full rounded border border-border/60 px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
-                    >
-                        上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
-                        点此再加载一倍
-                    </button>
-                </div>
-            )}
+            {/*
+             * 「上面还有 N 条更早的消息未加载」不再挂在列表**上方**（用户 2026-12-09：
+             * 「不要总显示，占地方」）—— 它现在是滚动内容里的**第一条**：只有翻到顶上才看得见，
+             * 贴着底部跟进时不可见。构造好交给 ThreadViewport。
+             */}
             {/*
              * 滚动的「谁说了算」交给 MessageScroller：
              *   · autoScroll —— 人在底部时跟随新内容，上翻就不打扰；
@@ -1608,7 +1640,13 @@ export function ShadcnSurface({
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                     <MessageScroller className="relative min-h-0 flex-1">
-                        <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} locate={locate} />
+                        <ThreadViewport
+                            entries={entries}
+                            roomId={targetId}
+                            onStopBot={stopBot}
+                            locate={locate}
+                            olderHint={olderHint}
+                        />
                         {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
                         <MessageScrollerButton className="rounded-full" />
                     </MessageScroller>
