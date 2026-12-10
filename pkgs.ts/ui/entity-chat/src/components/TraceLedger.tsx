@@ -473,23 +473,26 @@ function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Elem
 }
 
 /**
- * 页签 id（u38，2026-12-10 用户裁）：只有 `输入` / `输出` 两面 —— 「差异」与「输入全量」
- * 合并进 `输入`，页内二级切 `差异 | 全量`（默认差异）；`系统提示词` / `工具` 单开页签**取消**：
+ * 页签 id：模型请求共四个平级页签 `概览 / 差异 / 全量 / 输出`（默认差异）。
+ * `系统提示词` / `工具` 单开页签**取消**：
  * 「如果系统提示词 / 工具变了，理应在差异 tab 里看到」。system / 工具的全文交给
  * `diy2 traces inspect`，界面上不再重复一份。
  */
-type PaneId = 'overview' | 'input' | 'output' | 'callInput' | 'callOutput';
+type PaneId = 'overview' | 'diff' | 'full' | 'output' | 'callInput' | 'callOutput';
 
 const PANE_LABEL: Record<PaneId, string> = {
     overview: '概览',
-    input: '输入',
+    diff: '差异',
+    full: '全量',
     output: '输出',
     callInput: '入参',
     callOutput: '结果',
 };
 
 function panesOf(kind: RowKind): PaneId[] {
-    if (kind === 'request') return ['overview', 'input', 'output'];
+    // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」——
+    // 原来是「输入」页签里再一排二级切换，多占一行高度；现在四个平级页签。
+    if (kind === 'request') return ['overview', 'diff', 'full', 'output'];
     if (kind === 'tool') return ['overview', 'callInput', 'callOutput'];
     return ['overview'];
 }
@@ -775,10 +778,9 @@ function FullInputBody({ detail }: { detail: InspectRequestView }): React.JSX.El
 function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
     const panes = panesOf(row.kind);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
-    const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'input' : 'overview');
-    const [mode, setMode] = React.useState<'diff' | 'full'>('diff');
+    const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
-    const needsInspect = pane === 'input';
+    const needsInspect = pane === 'diff' || pane === 'full';
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const delta = row.requestIndex === undefined ? undefined : data?.deltas?.[row.requestIndex - 1];
@@ -815,39 +817,9 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                 </div>
             );
         }
-        // pane === 'input'：页内二选一（差异 / 全量），默认差异 ——
-        // 人点开一行想知道的是「比上一步多了什么」，不是「这轮一共多大」
-        return (
-            <>
-                <div className="flex flex-wrap items-center gap-2 pb-2">
-                    <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5">
-                        {(
-                            [
-                                ['diff', '差异'],
-                                ['full', '全量'],
-                            ] as const
-                        ).map(([id, label]) => (
-                            <button
-                                key={id}
-                                type="button"
-                                onClick={() => setMode(id)}
-                                className={`rounded px-2 py-0.5 text-xs ${
-                                    mode === id
-                                        ? 'bg-background font-medium text-foreground shadow-sm'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                }`}
-                            >
-                                {label}
-                            </button>
-                        ))}
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                        {mode === 'diff' ? '相对上一步的变化' : '这次实际发出去的全部消息'}
-                    </span>
-                </div>
-                {mode === 'diff' ? <DeltaBody delta={delta} detail={detail} /> : <FullInputBody detail={detail} />}
-            </>
-        );
+        // 两个页签分开（用户 2026-12-10：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」）
+        if (pane === 'diff') return <DeltaBody delta={delta} detail={detail} />;
+        return <FullInputBody detail={detail} />;
     };
 
     return (
