@@ -698,27 +698,28 @@ function InitialContext({
             </div>
             {(delta.systemItems ?? []).length === 0 ? null : (
                 <div className="space-y-1">
-                    {/* 节名只在**收起**时露一行摘要；展开后不再重复列 —— 那些行就是正文的头几行，
-                        平铺在框外会看着像「正文跑到 code 框外面了」（用户 2026-12-10 报的） */}
+                    {/* 折叠时只留这一行「system 上下文」（用户 2026-12-10：别在框外铺节名）；
+                        内容全在展开后的代码框里，框下再补一句节数 / 是否被截断 */}
                     <FoldHeader open={showSystem} onToggle={() => setShowSystem((value) => !value)}>
-                        system（{String((delta.systemItems ?? []).length)} 节）
-                        {detail?.system === undefined
-                            ? '，全文拿不到'
-                            : isTruncated(detail.system)
-                              ? '，全文在 span 上被截断（末尾 …(+N chars)）'
-                              : ''}
+                        system 上下文
                     </FoldHeader>
                     {showSystem ? (
-                        <CodePane
-                            text={detail?.system}
-                            empty="拿不到 system 全文：正文开关关着，或 trace 文件已轮转（`diy2 traces inspect` 也是同一份）"
-                            height="max-h-96"
-                        />
-                    ) : (
-                        <div className="truncate pl-4 text-xs text-muted-foreground">
-                            {(delta.systemItems ?? []).map((part) => part.label).join(' · ')}
-                        </div>
-                    )}
+                        <>
+                            <CodePane
+                                text={detail?.system}
+                                empty="拿不到 system 全文：正文开关关着，或 trace 文件已轮转（`diy2 traces inspect` 也是同一份）"
+                                height="max-h-96"
+                            />
+                            <div className="text-xs text-muted-foreground">
+                                {String((delta.systemItems ?? []).length)} 节
+                                {detail?.system === undefined
+                                    ? ''
+                                    : isTruncated(detail.system)
+                                      ? '；全文在 span 上被截断（末尾 …(+N chars)），完整那份用 `diy2 traces inspect`'
+                                      : ''}
+                            </div>
+                        </>
+                    ) : null}
                 </div>
             )}
             {(delta.toolItems ?? []).length === 0 ? null : (
