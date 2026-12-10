@@ -42,7 +42,7 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
-import { botDisplayName, canManualRetry, type ErrorFacts } from '@diy-agent/chat-core';
+import { botDisplayName, canManualRetry, sourceLabelOf, type ErrorFacts, type EventSource } from '@diy-agent/chat-core';
 
 import {
     Bubble,
@@ -95,7 +95,7 @@ import { flashAskCardWhenRendered, registerAskJumper } from '../../askJump';
 import { openLinkInNewWindow } from '../../links';
 import { formatAtAbsolute, formatClock } from '../../model';
 import { ErrorBar } from '../../components/ErrorBar';
-import { ErrorCard } from '../../components/ErrorCard';
+import { ErrorCard, ORIGIN_LABEL } from '../../components/ErrorCard';
 import { JobCard } from '../../components/JobCard';
 import { CompactRequestCard, CompactResultCard } from '../../components/CompactCard';
 import { Markdown } from '../../components/Markdown';
@@ -492,7 +492,7 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
     return (
         <>
             {/* 用户 2026-12-10：`--- 系统: xxxxx ---` 一条横线，下面跟一张卡说清详细内容 */}
-            <SystemLine summary={text} />
+            <SystemLine summary={text} {...(entry.source === undefined ? {} : { source: entry.source })} />
             <div className="my-1 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <TerminalIcon className="size-3 shrink-0" />
@@ -526,12 +526,27 @@ function summaryOf(text: string): string {
     return line.length > 48 ? `${line.slice(0, 48)}…` : line;
 }
 
-/** `--- 系统: xxxxx ---`：checkpoint 式横线 + 一句摘要（用户 2026-12-10 指定格式） */
-function SystemLine({ summary }: { summary: string }): React.JSX.Element {
+/**
+ * `--- 系统: xxxxx ---`：checkpoint 式横线 + 一句摘要（用户 2026-12-10 指定格式）。
+ *
+ * 摘要优先取**出处**（`sourceLabelOf`：插件名 / 模块名 / 作业），没有出处才退回正文首行
+ * —— 用户原话「这个是不是能改为出处，比如 plugin、module 等」。
+ */
+function SystemLine({
+    source,
+    origin,
+    summary,
+}: {
+    source?: EventSource;
+    /** 错误归因（`ErrorFacts.origin` 的中文标签）：比「系统: bot」有信息量 */
+    origin?: string;
+    summary: string;
+}): React.JSX.Element {
+    const label = origin ?? sourceLabelOf(source);
     return (
         <Marker variant="separator" className="mt-1">
             <MarkerContent className="max-w-[85%] text-center text-xs text-muted-foreground">
-                系统: {summaryOf(summary)}
+                系统: {label ?? summaryOf(summary)}
             </MarkerContent>
         </Marker>
     );
@@ -587,7 +602,13 @@ function EntryView({
         const errorPart = entry.parts.find((part) => part.kind === 'error');
         return (
             <>
-                <SystemLine summary={text} />
+                <SystemLine
+                    summary={text}
+                    {...(entry.source === undefined ? {} : { source: entry.source })}
+                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined
+                        ? { origin: ORIGIN_LABEL[errorPart.facts.origin] }
+                        : {})}
+                />
                 {/* 出错 ⇒ 下面挂的是**错误卡**（带机器码 / 归因 / HTTP / 原始）；不是一行文字了事 */}
                 <ErrorCard
                     message={text}

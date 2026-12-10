@@ -57,6 +57,7 @@ export {
 export {
     botDisplayName,
     buildTimeline,
+    sourceLabelOf,
     type TimelineDelivery,
     type TimelineEntry,
     type TimelinePart,
@@ -80,6 +81,7 @@ export {
     type Delivery,
     type DeliveryState,
     type ErrorFacts,
+    type EventSource,
     type Room,
     type Item,
     type ProgressStage,

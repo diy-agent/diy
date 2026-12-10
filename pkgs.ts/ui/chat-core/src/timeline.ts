@@ -38,6 +38,7 @@ import type {
     Delivery,
     DeliveryState,
     ErrorFacts,
+    EventSource,
     Item,
     JobNotice,
     TurnEndReason,
@@ -212,6 +213,14 @@ export interface TimelineEntry {
      * 有它就在时间线上挂一个「来自 X」的标签，点一下跳过去。
      */
     origin?: { roomId: string; name?: string; itemId?: string };
+    /**
+     * 谁发的（事件信封 `Item.source`，2026-12-10）：`human` / `bot` / `system` / `job` / `plugin`，
+     * `plugin` 带 id / label / version。
+     *
+     * 系统行（`--- 系统: xxx ---`）的摘要取它 —— 用户原话：「这个是不是能改为出处，比如 plugin、
+     * module 等」。正文摘要只能在老数据（没有 source）时兜底。
+     */
+    source?: EventSource;
     /** 这一条由哪些 item 组成（跨房间定位靠它把来源 itemId 映射到某条时间线） */
     itemIds?: string[];
     /**
@@ -350,6 +359,34 @@ export function botDisplayName(
     return bot?.name ?? fallback ?? botId;
 }
 
+/**
+ * 系统行摘要：「出处」优先，正文摘要兜底（用户 2026-12-10：「这个是不是能改为出处，
+ * 比如 plugin、module 等，现在有这个数据吗？」——有，`Item.source` 一直是事件信封的一部分，
+ * 只是前端没透传到时间线）。
+ *
+ * 为什么 bot 类不照抄 `label`：那个 label 是**容器名**（任务名 / 项目名），
+ * 而房间内的口径是「bot」（2026-12-09 用户裁定）。照抄会变成 `系统: composer-check`。
+ */
+export function sourceLabelOf(source: EventSource | undefined): string | undefined {
+    if (source === undefined) return undefined;
+    switch (source.kind) {
+        case 'plugin':
+            return source.label ?? source.id;
+        case 'system':
+            return source.label ?? source.id;
+        case 'job':
+            return `作业 ${source.jobId.slice(0, 8)}`;
+        case 'bot':
+            // 房间内 bot 恒叫 `bot` ⇒ 当「出处」没有信息量（`系统: bot` 等于没说），
+            // 让它退回正文摘要；跨房间引用时再另给实体名（2026-12-09 裁定的口径）。
+            return undefined;
+        case 'human':
+            return source.label ?? '人';
+        default:
+            return undefined;
+    }
+}
+
 export function buildTimeline(
     items: readonly Item[],
     deliveries: readonly Delivery[] = [],
@@ -472,6 +509,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 at: item.at,
+                ...(item.source === undefined ? {} : { source: item.source }),
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
                 ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
             };
@@ -493,6 +531,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 at: item.at,
+                ...(item.source === undefined ? {} : { source: item.source }),
             };
             anchors.set(entry, positionKeyOf(item, ladder));
             entries.push(entry);
