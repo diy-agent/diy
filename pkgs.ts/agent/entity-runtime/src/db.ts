@@ -3154,15 +3154,17 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             db.prepare('DELETE FROM turn_open WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
             /*
-             * 这个领域自己的 bot（2026-12-10，u235 步 D）：`bots` 没有 `REFERENCES entities`
-             * 外键（它是并行的第二张父表），实体行级联删不到它 —— 但「房间没了」就得算
-             * 「领域的 bot 也没了」，否则派生成员（`bots.domain_id`）会继续指向一个不存在的房。
+             * 这个领域自己的 bot（u235 步 D 删 room_members + 步 E 加身份行**合并后**的唯一一处）。
              *
-             * 顺序：**先收拾会话**（`removeJournalsOfRoom` 按 `bots.domain_id` 找这个房的 bot），
-             * 再删 bot 行 —— 反过来的话它查不到人了，会话文件就留在磁盘上。
+             * 两件事的顺序都不能错：
+             *   ① **先收拾会话** —— `removeJournalsOfRoom` 是按 `bots.domain_id` 找人的，
+             *      反过来的话它查不到人，会话文件就留在磁盘上；
+             *   ② **删身份行而不是删 bot 行** —— `bots.id` 现在是 `REFERENCES entities(id) ON DELETE CASCADE`，
+             *      删掉身份行 bot 行跟着走。先删 bot 行的话，`IN (SELECT id FROM bots …)` 就查空了，
+             *      身份行会变成孤儿（组合验证里踩到过：`/tmp` 脚本一条 `✗ 删任务：bot 行与身份行一起走`）。
              */
             removeJournalsOfRoom(roomId);
-            db.prepare('DELETE FROM bots WHERE domain_id = ?').run(roomId);
+            db.prepare('DELETE FROM entities WHERE id IN (SELECT id FROM bots WHERE domain_id = ?)').run(roomId);
             // `ask.*` 事件跟着 `entities` 行级联删（`events.subject` 有 ON DELETE CASCADE），
             // 2026-12-09 起不再有一张单独的 `asks` 表要清。
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);
@@ -3176,15 +3178,6 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<roomId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(roomId)}`);
-            /*
-             * 这个领域自己的 bot 的身份行（2026-12-10，u235 步 E）。
-             *
-             * `bots.id` 现在 `REFERENCES entities(id) ON DELETE CASCADE` —— 删掉这几行身份，
-             * bot 行就跟着走了（以前需要再写一条 `DELETE FROM bots`）。
-             * 先收拾会话（`removeJournalsOfRoom` 是按 `bots.domain_id` 找人的）。
-             */
-            removeJournalsOfRoom(roomId);
-            db.prepare('DELETE FROM entities WHERE id IN (SELECT id FROM bots WHERE domain_id = ?)').run(roomId);
             // 身份一行 + 域行（tasks / projects 靠 ON DELETE CASCADE 跟着走）
             db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）
