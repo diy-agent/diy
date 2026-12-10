@@ -37,8 +37,10 @@ describe('contentCapturePlanOf：开关三级裁决', () => {
                 .enabled,
         ).toBe(true);
         expect(
-            contentCapturePlanOf({ OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false', DIY_ENV: 'development' })
-                .enabled,
+            contentCapturePlanOf({
+                OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: 'false',
+                DIY_ENV: 'development',
+            }).enabled,
         ).toBe(false);
     });
 
@@ -91,9 +93,23 @@ describe('digestRequest：字节必须是 UTF-8 真字节', () => {
 
 describe('digestRequest：构成永远有，正文看开关', () => {
     it('开关关着：只有构成键，没有 gen_ai.input.messages', () => {
-        const attrs = requestAttributesOf(digestRequest({ system: 's', messages: [{ role: 'user', content: 'u' }] }, OFF));
+        const attrs = requestAttributesOf(
+            digestRequest({ system: 's', messages: [{ role: 'user', content: 'u' }] }, OFF),
+        );
         expect(attrs['diy2.request.bytes']).toBeGreaterThan(0);
         expect(attrs['gen_ai.input.messages']).toBeUndefined();
+    });
+
+    it('开关关着：system_hash 仍是真的（不是空串的 sha256）', () => {
+        // 曾经的 bug：`fingerprint(digest.systemText ?? '')` —— 内容关时 systemText 是 undefined，
+        // 于是每条 span 都报空串的 sha256（`e3b0c44298fc`），「system 变了没」在最需要它的
+        // 模式（只带元数据）下恒为「没变」。
+        const empty = fingerprint('');
+        const a = requestAttributesOf(digestRequest({ system: '甲乙丙', messages: [] }, OFF));
+        const b = requestAttributesOf(digestRequest({ system: '甲乙丙丁', messages: [] }, OFF));
+        expect(a['diy2.request.system_hash']).toBe(fingerprint('甲乙丙'));
+        expect(a['diy2.request.system_hash']).not.toBe(empty);
+        expect(a['diy2.request.system_hash']).not.toBe(b['diy2.request.system_hash']);
     });
 
     it('开关开着：带 semconv 形状的正文', () => {
@@ -154,14 +170,18 @@ describe('digestRequestBody：system 从 messages 里挑出后必须剔除', () 
         // 旧实现是 `top ?? listSystem`，于是「两者同时存在」时列表里那段既不在 system 段、
         // 也不在 messages 段 —— `diy2.request.bytes` 直接漏算（实测 12 vs 真实 192）。
         const digest = digestRequestBody(
-            { system: '顶层', messages: [{ role: 'system', content: '列表里' }, { role: 'user', content: 'u' }] },
+            {
+                system: '顶层',
+                messages: [
+                    { role: 'system', content: '列表里' },
+                    { role: 'user', content: 'u' },
+                ],
+            },
             ON,
         );
         expect(digest?.systemText).toBe('顶层\n列表里');
         // 必须**两段都算进** system 字节
-        expect(digest?.composition.system.bytes).toBe(
-            Buffer.byteLength('顶层\n列表里', 'utf8'),
-        );
+        expect(digest?.composition.system.bytes).toBe(Buffer.byteLength('顶层\n列表里', 'utf8'));
         // 列表里的 system 仍然要从 messages 里剔除（不能重复计）
         expect(digest?.composition.messages.count).toBe(1);
     });

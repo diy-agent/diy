@@ -16,9 +16,16 @@ import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 import { loadCatalog } from '@diy-agent/model-catalog';
 
-import { describeRequest, inspectTurn, type InspectReport } from '../../server/inspect';
+import { describeRequest, inspectTurn, type InspectReport, type RequestDelta } from '../../server/inspect';
 import { langfuseCredsOf, otlpExportsOf, resolveOtlpAuth, signalEndpointOf } from '../../server/otlp';
-import { langfuseModelDefOf, listSpool, probeOtlpEndpoint, pushLangfuseModels, replaySpool, sendTraceBatch } from '../../server/spool';
+import {
+    langfuseModelDefOf,
+    listSpool,
+    probeOtlpEndpoint,
+    pushLangfuseModels,
+    replaySpool,
+    sendTraceBatch,
+} from '../../server/spool';
 
 /** 数据根裁决：与其余本地命令同一条（缺省生产根，与 `diy2 runs` 一致） */
 function homeOf(home: string | undefined): string {
@@ -39,10 +46,7 @@ export const tracesApi = RpcSchema.group({
                 status: RpcSchema.unary({
                     desc: '出口是否开着、推到哪、认证头从哪来、盘上还欠多少批（欠 = 待补发）',
                     input: {
-                        home: z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
                     },
                     output: z.object({
                         home: z.string(),
@@ -66,10 +70,7 @@ export const tracesApi = RpcSchema.group({
                         '看某一轮实际发出去的上下文：每次请求的三段字节、system 分节、逐条消息' +
                         '（有全文时带全文，没有时说清为什么没有）',
                     input: {
-                        home: z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
                         turnId: z.string().cliOption({ desc: '轮次 id（turn-xxxx，房间消息里能看到）' }),
                         botId: z
                             .string()
@@ -111,14 +112,8 @@ export const tracesApi = RpcSchema.group({
                     desc: '从正在跑的实例读内存里最近的 span（不读文件、不等落盘）',
                     input: {
                         home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
-                        limit: z
-                            .number()
-                            .optional()
-                            .cliOption({ placeholder: 'n', desc: '最多几条（缺省 20）' }),
-                        'trace-id': z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'id', desc: '只看某一条 trace' }),
+                        limit: z.number().optional().cliOption({ placeholder: 'n', desc: '最多几条（缺省 20）' }),
+                        'trace-id': z.string().optional().cliOption({ placeholder: 'id', desc: '只看某一条 trace' }),
                         'turn-id': z
                             .string()
                             .optional()
@@ -148,20 +143,14 @@ export const tracesApi = RpcSchema.group({
                     desc: '把 diy2 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
                     input: {
                         home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
-                        'dry-run': z
-                            .boolean()
-                            .optional()
-                            .cliOption({ desc: '只算不推：打印会发出去的价目' }),
+                        'dry-run': z.boolean().optional().cliOption({ desc: '只算不推：打印会发出去的价目' }),
                     },
                     output: z.any(),
                 }),
                 replay: RpcSchema.unary({
                     desc: '把 spool 里的批次按产生顺序补发；成功即删，失败留着下次再试（失败即停）',
                     input: {
-                        home: z
-                            .string()
-                            .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
                         endpoint: z
                             .string()
                             .optional()
@@ -236,7 +225,9 @@ export function tracesHandlers(): {
     traces: {
         status: (req: { input: { home?: string } }) => Promise<StatusResult>;
         inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
-        recent: (req: { input: { home?: string; limit?: number; 'trace-id'?: string; 'turn-id'?: string } }) => Promise<{
+        recent: (req: {
+            input: { home?: string; limit?: number; 'trace-id'?: string; 'turn-id'?: string };
+        }) => Promise<{
             ok: boolean;
             port: number | null;
             stats: unknown;
@@ -299,7 +290,13 @@ export function tracesHandlers(): {
                     const parsed = Number.parseInt(raw, 10);
                     if (!Number.isNaN(parsed) && parsed > 0) port = parsed;
                 } catch {
-                    return { ok: false, port: null, stats: null, spans: [], error: `${home}/app.port 读不到 —— 实例没在跑？` };
+                    return {
+                        ok: false,
+                        port: null,
+                        stats: null,
+                        spans: [],
+                        error: `${home}/app.port 读不到 —— 实例没在跑？`,
+                    };
                 }
                 const query = new URLSearchParams();
                 query.set('limit', String(input.limit ?? 20));
@@ -328,7 +325,13 @@ export function tracesHandlers(): {
                     },
                 });
                 if (!recent.ok) {
-                    return { ok: false, port: recent.port, totalMs: 0, calls: [], error: recent.error ?? '读不到 span' };
+                    return {
+                        ok: false,
+                        port: recent.port,
+                        totalMs: 0,
+                        calls: [],
+                        error: recent.error ?? '读不到 span',
+                    };
                 }
                 const ranked = rankSlowCalls(recent.spans);
                 return {
@@ -362,7 +365,12 @@ export function tracesHandlers(): {
                         skipped += 1;
                         continue;
                     }
-                    defs.push(langfuseModelDefOf({ modelKey: entry.modelId, cost: { input: cost.input, output: cost.output } }));
+                    defs.push(
+                        langfuseModelDefOf({
+                            modelKey: entry.modelId,
+                            cost: { input: cost.input, output: cost.output },
+                        }),
+                    );
                 }
                 if (input['dry-run'] === true) {
                     return {
@@ -420,7 +428,9 @@ export function tracesHandlers(): {
                     return { ...result, error: result.error ?? null };
                 }
                 if (exports.length === 0) {
-                    throw new Error('没有出口可补发：配 `OTEL_EXPORTER_OTLP_ENDPOINT` 或 `<home>/langfuse.json`（也可以用 --endpoint 显式给）');
+                    throw new Error(
+                        '没有出口可补发：配 `OTEL_EXPORTER_OTLP_ENDPOINT` 或 `<home>/langfuse.json`（也可以用 --endpoint 显式给）',
+                    );
                 }
                 // **每个出口补自己那一份**（`spool/<名字>/`）。一个后端恢复不该把别的
                 // 后端的积压也发过来 —— 那会把「谁欠着」这件事弄混。
@@ -543,7 +553,9 @@ export function renderSlow(result: { totalMs: number; calls: readonly SlowCall[]
 
 /** 命令行的默认输出：一行摘要 + 可选的逐条（`--json` 时不用它） */
 export function renderInspect(report: InspectReport, options: { full?: boolean } = {}): string {
-    const lines: string[] = [`轮次 ${report.turnId} · ${String(report.requests.length)} 次请求 · 正文来源 ${report.contentSource}`];
+    const lines: string[] = [
+        `轮次 ${report.turnId} · ${String(report.requests.length)} 次请求 · 正文来源 ${report.contentSource}`,
+    ];
     if (report.note !== undefined) lines.push(`⚠ ${report.note}`);
     // 上下文树（u23）：**估算**的 token 分段，与上面的真实字节分开说 ——
     // 混成一个「大小」正是 `context-tree.ts` 头注里警告的那种误读
@@ -557,9 +569,10 @@ export function renderInspect(report: InspectReport, options: { full?: boolean }
             `  单次请求约 ${String(report.tree.perRequestEstimatedTokens)} tok：`,
         );
         for (const segment of report.tree.segments) {
-            const share = report.tree.perRequestEstimatedTokens === 0
-                ? 0
-                : Math.round((segment.tokens / report.tree.perRequestEstimatedTokens) * 100);
+            const share =
+                report.tree.perRequestEstimatedTokens === 0
+                    ? 0
+                    : Math.round((segment.tokens / report.tree.perRequestEstimatedTokens) * 100);
             lines.push(
                 `  ${String(share).padStart(3)}%  ${String(segment.tokens).padStart(7)} tok  ${segment.label}` +
                     (segment.entries === undefined ? '' : `（${String(segment.entries)} 条）`),
@@ -567,9 +580,10 @@ export function renderInspect(report: InspectReport, options: { full?: boolean }
             // 历史按轮拆：只列最大的 5 轮（全列出来没人读）
             const children = [...(segment.children ?? [])].sort((a, b) => b.tokens - a.tokens).slice(0, 5);
             for (const child of children) {
-                const childShare = report.tree.perRequestEstimatedTokens === 0
-                    ? 0
-                    : Math.round((child.tokens / report.tree.perRequestEstimatedTokens) * 100);
+                const childShare =
+                    report.tree.perRequestEstimatedTokens === 0
+                        ? 0
+                        : Math.round((child.tokens / report.tree.perRequestEstimatedTokens) * 100);
                 lines.push(
                     `         ${String(childShare).padStart(3)}%  ${String(child.tokens).padStart(7)} tok    ${child.label}`,
                 );
@@ -578,6 +592,8 @@ export function renderInspect(report: InspectReport, options: { full?: boolean }
     }
     for (const [index, request] of report.requests.entries()) {
         lines.push('', `#${String(index + 1)} ${describeRequest(request)}`);
+        const delta = report.deltas[index];
+        if (delta !== undefined) lines.push(...deltaLines(delta, options.full === true));
         if (request.systemChunks !== undefined) {
             lines.push('  system 分节（字节 / 首句）：');
             for (const chunk of request.systemChunks) {
@@ -585,7 +601,9 @@ export function renderInspect(report: InspectReport, options: { full?: boolean }
             }
         }
         if (request.tools !== undefined) {
-            lines.push(`  tools（${String(request.tools.length)} 个）：${request.tools.map((tool) => tool.name).join(', ')}`);
+            lines.push(
+                `  tools（${String(request.tools.length)} 个）：${request.tools.map((tool) => tool.name).join(', ')}`,
+            );
         }
         lines.push(`  messages（${String(request.messages.length)} 条）：`);
         for (const message of request.messages) {
@@ -607,6 +625,42 @@ export function renderInspect(report: InspectReport, options: { full?: boolean }
         }
     }
     return lines.join('\n');
+}
+
+/** 逐步增量那几行（u37）：一句话 + 逐条，最多列 20 条 */
+function deltaLines(delta: RequestDelta, full: boolean): string[] {
+    const lines: string[] = [
+        `  相对 #${delta.comparedTo === undefined ? '—' : String(delta.comparedTo)}：${delta.summary}`,
+    ];
+    if (delta.rewritten) {
+        lines.push('    （历史被整体重写 —— 压缩之后逐条对齐不可靠，只给计数）');
+    } else {
+        const shown = delta.items.slice(0, 20);
+        for (const item of shown) {
+            const sign = item.change === 'added' ? '+' : item.change === 'removed' ? '−' : '~';
+            const text = (item.preview ?? '').replace(/\s+/g, ' ');
+            lines.push(
+                `    ${sign} ${item.role.padEnd(9)} #${String(item.index).padStart(4)} ` +
+                    `${String(item.deltaBytes >= 0 ? '+' : '−') + String(Math.abs(item.deltaBytes))}B  ` +
+                    (full ? text : text.slice(0, 100)) +
+                    (item.change === 'modified' && item.before !== undefined && full ? `\n      ← ${item.before}` : ''),
+            );
+        }
+        if (delta.items.length > shown.length) lines.push(`    …还有 ${String(delta.items.length - shown.length)} 条`);
+    }
+    for (const part of delta.systemItems ?? []) {
+        const sign = part.change === 'added' ? '+' : part.change === 'removed' ? '−' : '~';
+        lines.push(
+            `    ${sign} system 节「${part.label}」${part.deltaBytes >= 0 ? '+' : '−'}${String(Math.abs(part.deltaBytes))}B`,
+        );
+    }
+    for (const part of delta.toolItems ?? []) {
+        const sign = part.change === 'added' ? '+' : part.change === 'removed' ? '−' : '~';
+        lines.push(
+            `    ${sign} 工具 ${part.label} ${part.deltaBytes >= 0 ? '+' : '−'}${String(Math.abs(part.deltaBytes))}B`,
+        );
+    }
+    return lines;
 }
 
 function firstLine(text: string | undefined): string {

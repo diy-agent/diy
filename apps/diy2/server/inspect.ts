@@ -58,12 +58,21 @@ export interface InspectSegmentBytes {
 /** 一次请求的构成 */
 export interface InspectRequest {
     readonly at: string;
+    /**
+     * system 全文的指纹（来自 span 的 `diy2.request.system_hash`）。
+     *
+     * 判「system 变了没」靠它 —— 会话日志有分节指纹，但 trace-only 的那条路径没有
+     * （全文轮转掉了）。两边都拿不到就写 `unknown`，**不冒充「没变」**。
+     */
+    readonly systemHash?: string;
     readonly bytes: InspectSegmentBytes;
     /** system 全文（trace 里有才有） */
     readonly system?: string;
     /** system 的分节指纹（会话日志里有：定位「是哪一节变了」） */
     readonly systemChunks?: readonly { readonly label: string; readonly bytes: number; readonly hash: string }[];
     readonly tools?: readonly { readonly name: string; readonly bytes: number }[];
+    /** 工具整段的指纹（会话日志里有）：判「工具定义变了没」——只有名单比不出来 */
+    readonly toolsHash?: string;
     readonly messages: readonly InspectMessage[];
     readonly modelKey?: string;
 }
@@ -71,6 +80,13 @@ export interface InspectRequest {
 export interface InspectReport {
     readonly turnId: string;
     readonly requests: readonly InspectRequest[];
+    /**
+     * 逐步增量（u37）：`deltas[i]` = 第 i+1 次请求相对**上一次**变了什么。
+     *
+     * 与 `requests` 等长、下标对齐：第一次请求的 `comparedTo` 是 undefined（没有「上一步」）。
+     * 放在服务端算而不是各端各算：命令与界面必须说同一句话（否则「行上 +2 条，点开是 3 条」）。
+     */
+    readonly deltas: readonly RequestDelta[];
     /**
      * 按位置分段的 **token 估算**（`contextTreeOf`）：回答 inspect 的字节答不了的那个问题 ——
      * 「历史 / system / 本轮增量各占多少」。数字是估算（与压缩判据同一口径），
@@ -197,6 +213,9 @@ function requestsFromTrace(spans: readonly SpanLine[], turnId: string): InspectR
             at: span.at ?? '',
             bytes: { system, tools, messages, total: system + tools + messages },
             messages: messagesOf(attrs['gen_ai.input.messages']),
+            ...(typeof attrs['diy2.request.system_hash'] === 'string'
+                ? { systemHash: attrs['diy2.request.system_hash'] }
+                : {}),
             ...(typeof attrs['gen_ai.system_instructions'] === 'string'
                 ? { system: attrs['gen_ai.system_instructions'] }
                 : {}),
@@ -232,8 +251,7 @@ function journalRequestsOf(
     } catch {
         return { records: [] };
     }
-    const wanted =
-        botId === undefined ? names : [`${botId.replace(/[^\w.-]+/g, '_')}.jsonl`];
+    const wanted = botId === undefined ? names : [`${botId.replace(/[^\w.-]+/g, '_')}.jsonl`];
     const out: JournalRequest[] = [];
     let file: string | undefined;
     for (const name of wanted) {
@@ -278,6 +296,7 @@ function toInspectRequest(record: JournalRequest): InspectRequest {
             ? {}
             : { systemChunks: system['systemChunks'] as InspectRequest['systemChunks'] }),
         ...(tools?.['tools'] === undefined ? {} : { tools: tools['tools'] as InspectRequest['tools'] }),
+        ...(typeof tools?.['hash'] === 'string' ? { toolsHash: tools['hash'] } : {}),
         messages: rawMessages.map((message) => ({
             role: String(message['role'] ?? 'unknown'),
             bytes: Number(message['bytes'] ?? 0),
@@ -286,6 +305,27 @@ function toInspectRequest(record: JournalRequest): InspectRequest {
         })),
         ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
     };
+}
+
+/**
+ * 人读的片段（差异列表里那一行靠它）：正文优先；没有正文（只调工具 / 只有思维链）时
+ * 用 `→ 工具名(参数)` / `💭 思维链首行` 顶上。
+ *
+ * 为什么不能只给 journal 的 preview：那条是 `content ?? message` 的 JSON ——
+ * 真机上一条「只调工具的 assistant」预览出来是一整串 `{"role":"assistant","content":null,…}`，
+ * 人看不出它做了什么（同一份数据里明明有 tool_call）。
+ */
+function humanPreview(message: InspectMessage): string | undefined {
+    const text = message.content?.trim();
+    if (text !== undefined && text !== '') return text.replace(/\s+/g, ' ').slice(0, 80);
+    const call = message.toolCalls?.[0];
+    if (call !== undefined) {
+        const args = (call.arguments ?? '').replace(/\s+/g, ' ').slice(0, 60);
+        return `→ ${call.name}(${args})`;
+    }
+    const reasoning = message.reasoning?.split('\n')[0]?.trim();
+    if (reasoning !== undefined && reasoning !== '') return `💭 ${reasoning.slice(0, 70)}`;
+    return undefined;
 }
 
 /**
@@ -319,20 +359,339 @@ function mergeWithJournal(request: InspectRequest, journal: JournalRequest | und
             ? {}
             : { modelKey: fromJournal.modelKey }),
         ...(tools === undefined ? {} : { tools }),
+        ...(request.toolsHash === undefined && fromJournal.toolsHash !== undefined
+            ? { toolsHash: fromJournal.toolsHash }
+            : {}),
         messages:
             request.messages.length > 0
                 ? request.messages.map((message, index) => {
                       const fallback = fromJournal.messages[index];
                       if (fallback === undefined) return message;
+                      const human = humanPreview(message);
                       return {
                           ...message,
-                          ...(fallback.preview === undefined ? {} : { preview: fallback.preview }),
+                          ...(human !== undefined
+                              ? { preview: human }
+                              : fallback.preview === undefined
+                                ? {}
+                                : { preview: fallback.preview }),
                           ...(fallback.hash === undefined ? {} : { hash: fallback.hash }),
                           ...(message.bytes === 0 && fallback.bytes > 0 ? { bytes: fallback.bytes } : {}),
                       };
                   })
                 : fromJournal.messages,
     };
+}
+
+// ── 逐步增量（u37）───────────────────────────────────────────────────────
+//
+// 人问的从来不是「这一步发了多大」，而是「比上一步多了什么」——生产实例上一轮两步：
+// 868 条/1,450,081B → 870 条/1,451,608B。字节差算得出来，但**多的是哪两条**说不出来。
+// 这里按消息身份（指纹优先，没指纹退到 role+字节+preview）做一次比对：
+//   · 指纹都在 ⇒ 最长公共子序列对齐（消息不只会追加，压缩之后会整段重写）
+//   · 指纹缺一条 ⇒ 退回位置对齐，并明说是位置对齐（比假装确定好）
+//   · 重写得太多（公共部分不到一半）⇒ 说「整体重写」，不再列几十条假 diff
+
+export type DeltaChange = 'added' | 'removed' | 'modified';
+
+/** 一条消息的变化 */
+export interface DeltaItem {
+    readonly change: DeltaChange;
+    readonly role: string;
+    /** 位置（1 起）：added / modified 用新位置，removed 用旧位置 */
+    readonly index: number;
+    readonly bytes: number;
+    readonly deltaBytes: number;
+    /** 变化后的前 80 字（会话日志的 preview，内容关着也有） */
+    readonly preview?: string;
+    /** modified 才有：改之前的前 80 字 */
+    readonly before?: string;
+}
+
+/** system / 工具这两个「段」的变化（粒度到小节 / 工具名） */
+export interface DeltaPart {
+    readonly label: string;
+    readonly change: DeltaChange;
+    readonly deltaBytes: number;
+}
+
+/** `same` / `changed` / `unknown`：判不出就写 unknown，**不冒充「没变」** */
+export type SegmentVerdict = 'same' | 'changed' | 'unknown';
+
+/** 一次请求相对上一步的变化（与 `requests` 下标对齐） */
+export interface RequestDelta {
+    /** 第几次请求（1 起，与 `requests` 下标 +1 相等） */
+    readonly index: number;
+    /** 相对哪一次（1 起）；第一次请求没有 */
+    readonly comparedTo?: number;
+    /** 消息条数 / 消息字节的增减（按会话日志或 span 的 `diy2.request.messages_*`） */
+    readonly countDelta: number;
+    readonly bytesDelta: number;
+    /** 消息被整体重写（压缩之后）而不是追加：这时逐条对齐不可靠 */
+    readonly rewritten: boolean;
+    /** 对齐方式：`hash`（指纹）/ `position`（没有指纹，按位置比） */
+    readonly alignment: 'hash' | 'position';
+    readonly items: readonly DeltaItem[];
+    readonly system: SegmentVerdict;
+    readonly systemItems?: readonly DeltaPart[];
+    readonly tools: SegmentVerdict;
+    readonly toolItems?: readonly DeltaPart[];
+    /** 一句话：`+2 条（assistant 1 · tool 1）· +685 B · system 未变 · 工具 未变` */
+    readonly summary: string;
+}
+
+/** 一条消息的「身份」：有指纹用指纹，没有就退到 role+字节+preview */
+function keyOfMessage(message: InspectMessage): string {
+    if (message.hash !== undefined) return `h:${message.hash}`;
+    return `f:${message.role}:${String(message.bytes)}:${message.preview ?? ''}`;
+}
+
+const LCS_CELL_LIMIT = 4_000_000;
+
+/**
+ * 最长公共子序列（按消息身份）：返回 `[旧下标, 新下标]` 对。
+ *
+ * 用 LCS 而不是「前缀 + 追加」：压缩会把历史整段换掉、工具结果会补写进旧位置，
+ * 按位置硬比会把「改了 2 条」说成「后面 40 条全改了」。
+ * 超过 `LCS_CELL_LIMIT` 格（两边都上千条）就放弃：宁可退回位置对齐，也不在命令行里卡 10 秒。
+ */
+function lcsPairs(oldKeys: readonly string[], newKeys: readonly string[]): [number, number][] | undefined {
+    const n = oldKeys.length;
+    const m = newKeys.length;
+    if ((n + 1) * (m + 1) > LCS_CELL_LIMIT) return undefined;
+    const width = m + 1;
+    const table = new Int32Array((n + 1) * width);
+    for (let i = n - 1; i >= 0; i -= 1) {
+        for (let j = m - 1; j >= 0; j -= 1) {
+            table[i * width + j] =
+                oldKeys[i] === newKeys[j]
+                    ? table[(i + 1) * width + j + 1]! + 1
+                    : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
+        }
+    }
+    const pairs: [number, number][] = [];
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+        if (oldKeys[i] === newKeys[j]) {
+            pairs.push([i, j]);
+            i += 1;
+            j += 1;
+        } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) i += 1;
+        else j += 1;
+    }
+    return pairs;
+}
+
+/** 比两次请求的消息：新增 / 删除 / 改写（含位置与片段） */
+function diffMessages(
+    before: readonly InspectMessage[],
+    after: readonly InspectMessage[],
+): { items: DeltaItem[]; rewritten: boolean; alignment: 'hash' | 'position' } {
+    const items: DeltaItem[] = [];
+    const hashesKnown = before.every((m) => m.hash !== undefined) && after.every((m) => m.hash !== undefined);
+    const oldKeys = before.map(keyOfMessage);
+    const newKeys = after.map(keyOfMessage);
+    const pairs = hashesKnown ? lcsPairs(oldKeys, newKeys) : undefined;
+    const matched = pairs === undefined ? 0 : pairs.length;
+    // 「重写」的判据要拿**较小的一侧**做分母：正常的一步会把消息从 1 条涨到 3 条，
+    // 用较大的一侧当分母会把这种“追加”误判成“重写”（真机踩到：`#2` 只多了两条，
+    // 却报「历史整体重写（压缩后）」——那是最好的反例）。
+    // 真正被压缩重写时，旧消息**一条都对不上**，跟较小的一侧怎么比都很低。
+    const smaller = Math.min(before.length, after.length);
+    const rewritten = pairs !== undefined && smaller > 0 && matched * 2 < smaller;
+    const alignment: 'hash' | 'position' = pairs === undefined ? 'position' : 'hash';
+
+    const pushModified = (oldIndex: number | undefined, newIndex: number | undefined): void => {
+        const prev = oldIndex === undefined ? undefined : before[oldIndex];
+        const next = newIndex === undefined ? undefined : after[newIndex];
+        const message = next ?? prev;
+        if (message === undefined) return;
+        const delta = (next?.bytes ?? 0) - (prev?.bytes ?? 0);
+        items.push({
+            change: 'modified',
+            role: message.role,
+            index: (newIndex ?? oldIndex ?? 0) + 1,
+            bytes: message.bytes,
+            deltaBytes: delta,
+            ...(next?.preview === undefined ? {} : { preview: next.preview }),
+            ...(prev?.preview === undefined ? {} : { before: prev.preview }),
+        });
+    };
+    const pushAdded = (newIndex: number): void => {
+        const message = after[newIndex];
+        if (message === undefined) return;
+        items.push({
+            change: 'added',
+            role: message.role,
+            index: newIndex + 1,
+            bytes: message.bytes,
+            deltaBytes: message.bytes,
+            ...(message.preview === undefined ? {} : { preview: message.preview }),
+        });
+    };
+    const pushRemoved = (oldIndex: number): void => {
+        const message = before[oldIndex];
+        if (message === undefined) return;
+        items.push({
+            change: 'removed',
+            role: message.role,
+            index: oldIndex + 1,
+            bytes: message.bytes,
+            deltaBytes: -message.bytes,
+            ...(message.preview === undefined ? {} : { preview: message.preview }),
+        });
+    };
+
+    if (rewritten) {
+        // 整体重写：只给计数，不列逐条（列出来全是假的「改写」）
+        return { items, rewritten: true, alignment };
+    }
+
+    if (pairs === undefined) {
+        // 位置对齐（没有指纹）：位置对上但身份不同 = 改写；多出来 / 少掉的就是增删
+        const shared = Math.min(before.length, after.length);
+        for (let index = 0; index < shared; index += 1) {
+            if (oldKeys[index] !== newKeys[index]) pushModified(index, index);
+        }
+        for (let index = shared; index < after.length; index += 1) pushAdded(index);
+        for (let index = shared; index < before.length; index += 1) pushRemoved(index);
+        return { items, rewritten: false, alignment };
+    }
+
+    let oldCursor = 0;
+    let newCursor = 0;
+    for (const [oldIndex, newIndex] of [...pairs, [before.length, after.length] as [number, number]]) {
+        const oldGap = oldIndex - oldCursor;
+        const newGap = newIndex - newCursor;
+        // 缺口里前半段两两配对当「改写」，多出来的部分是增 / 删
+        const paired = Math.min(oldGap, newGap);
+        for (let k = 0; k < paired; k += 1) pushModified(oldCursor + k, newCursor + k);
+        for (let k = paired; k < oldGap; k += 1) pushRemoved(oldCursor + k);
+        for (let k = paired; k < newGap; k += 1) pushAdded(newCursor + k);
+        oldCursor = oldIndex + 1;
+        newCursor = newIndex + 1;
+    }
+    return { items, rewritten: false, alignment };
+}
+
+/** 按 label + hash 比两个子项列表（system 小节 / 工具） */
+function diffParts(
+    before: readonly { label: string; bytes: number; hash?: string }[],
+    after: readonly { label: string; bytes: number; hash?: string }[],
+): { verdict: SegmentVerdict; items: DeltaPart[] } {
+    const oldByLabel = new Map(before.map((part) => [part.label, part]));
+    const newByLabel = new Map(after.map((part) => [part.label, part]));
+    const items: DeltaPart[] = [];
+    for (const [label, part] of newByLabel) {
+        const old = oldByLabel.get(label);
+        if (old === undefined) items.push({ label, change: 'added', deltaBytes: part.bytes });
+        else if (old.hash !== undefined && part.hash !== undefined && old.hash !== part.hash) {
+            items.push({ label, change: 'modified', deltaBytes: part.bytes - old.bytes });
+        } else if (old.hash === undefined || part.hash === undefined) {
+            // 没指纹：只能比字节；字节也不同就肯定是改了，字节相同则判不出
+            if (old.bytes !== part.bytes) items.push({ label, change: 'modified', deltaBytes: part.bytes - old.bytes });
+        }
+    }
+    for (const [label, part] of oldByLabel) {
+        if (!newByLabel.has(label)) items.push({ label, change: 'removed', deltaBytes: -part.bytes });
+    }
+    if (items.length > 0) return { verdict: 'changed', items };
+    const complete = before.every((part) => part.hash !== undefined) && after.every((part) => part.hash !== undefined);
+    return { verdict: complete ? 'same' : 'unknown', items };
+}
+
+/** 字节数说人话（与界面同一个函数口径：B / KB / MB） */
+function sizeText(bytes: number): string {
+    const abs = Math.abs(bytes);
+    const sign = bytes > 0 ? '+' : bytes < 0 ? '−' : '±';
+    if (abs >= 1_048_576) return `${sign}${(abs / 1_048_576).toFixed(1)}MB`;
+    if (abs >= 1024) return `${sign}${(abs / 1024).toFixed(1)}KB`;
+    return `${sign}${String(abs)}B`;
+}
+
+/** 一句话说清「比上一步变了什么」（命令与界面共用这句话，别各写一份） */
+function summarize(delta: Omit<RequestDelta, 'summary'>): string {
+    const parts: string[] = [];
+    const added = delta.items.filter((item) => item.change === 'added');
+    const removed = delta.items.filter((item) => item.change === 'removed');
+    if (delta.countDelta !== 0) {
+        const roles = new Map<string, number>();
+        for (const item of delta.countDelta > 0 ? added : removed)
+            roles.set(item.role, (roles.get(item.role) ?? 0) + 1);
+        const detail = [...roles].map(([role, count]) => `${role} ${String(count)}`).join(' · ');
+        parts.push(
+            `${delta.countDelta > 0 ? '+' : '−'}${String(Math.abs(delta.countDelta))} 条${detail === '' ? '' : `（${detail}）`}`,
+        );
+    } else if (added.length === 0 && removed.length === 0 && delta.items.length === 0) {
+        parts.push('消息未变');
+    }
+    if (delta.rewritten) parts.push('历史整体重写（压缩后）');
+    if (delta.bytesDelta !== 0) parts.push(sizeText(delta.bytesDelta));
+    parts.push(
+        delta.system === 'same' ? 'system 未变' : delta.system === 'changed' ? 'system 变了' : 'system 未知（无指纹）',
+    );
+    parts.push(delta.tools === 'same' ? '工具 未变' : delta.tools === 'changed' ? '工具 变了' : '工具 未知（无指纹）');
+    return parts.join(' · ');
+}
+
+/** 逐步增量：`deltas[i]` 相对 `deltas[i-1]`（第一次没有可比的） */
+export function deltasOf(requests: readonly InspectRequest[]): RequestDelta[] {
+    return requests.map((request, index) => {
+        const previous = index === 0 ? undefined : requests[index - 1];
+        if (previous === undefined) {
+            const base = {
+                index: index + 1,
+                countDelta: 0,
+                bytesDelta: 0,
+                rewritten: false,
+                alignment: 'hash' as const,
+                items: [],
+                system: 'unknown' as const,
+                tools: 'unknown' as const,
+            };
+            return { ...base, summary: '首个请求（没有上一步可比）' };
+        }
+        const messages = diffMessages(previous.messages, request.messages);
+        // system：有分节指纹就**定位到节**（最有用的粒度），只有整体指纹就只说变没变，都没有⇒unknown
+        const chunksKnown = (previous.systemChunks?.length ?? 0) > 0 && (request.systemChunks?.length ?? 0) > 0;
+        let system: { verdict: SegmentVerdict; items?: DeltaPart[] };
+        if (chunksKnown) {
+            system = diffParts(previous.systemChunks ?? [], request.systemChunks ?? []);
+        } else if (previous.systemHash !== undefined && request.systemHash !== undefined) {
+            system = { verdict: previous.systemHash === request.systemHash ? 'same' : 'changed' };
+        } else {
+            system = { verdict: 'unknown' };
+        }
+        const toolsKnown = (previous.tools ?? []).length > 0 || (request.tools ?? []).length > 0;
+        let tools: { verdict: SegmentVerdict; items?: DeltaPart[] };
+        if (previous.toolsHash !== undefined && request.toolsHash !== undefined) {
+            tools = { verdict: previous.toolsHash === request.toolsHash ? 'same' : 'changed' };
+        } else if (toolsKnown) {
+            const parts = diffParts(
+                (previous.tools ?? []).map((tool) => ({ label: tool.name, bytes: tool.bytes })),
+                (request.tools ?? []).map((tool) => ({ label: tool.name, bytes: tool.bytes })),
+            );
+            // 名字集 / 字节都一致时也**不能**说「未变」：工具定义的内容不在名单里
+            tools = parts.verdict === 'changed' ? parts : { verdict: 'unknown' };
+        } else {
+            tools = { verdict: 'unknown' };
+        }
+        const partial = {
+            index: index + 1,
+            comparedTo: index,
+            countDelta: request.messages.length - previous.messages.length,
+            bytesDelta: request.bytes.messages - previous.bytes.messages,
+            rewritten: messages.rewritten,
+            alignment: messages.alignment,
+            items: messages.items,
+            system: system.verdict,
+            ...(system.items === undefined ? {} : { systemItems: system.items }),
+            tools: tools.verdict,
+            ...(tools.items === undefined ? {} : { toolItems: tools.items }),
+        };
+        return { ...partial, summary: summarize(partial) };
+    });
 }
 
 /** 给人看的一行摘要（命令与将来的 UI 共用同一种说法） */
@@ -420,6 +779,7 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
         return {
             turnId,
             requests: [],
+            deltas: [],
             contentSource: 'none',
             note:
                 `这一轮在两处都没有记录：${sessionsDir} 里没有 turnId=${turnId} 的 request 行，` +
@@ -440,9 +800,11 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
 
     if (traceRequests.length > 0) {
         const hasContent = traceRequests.some((request) => request.messages.some((m) => m.content !== undefined));
+        const merged = traceRequests.map((request, index) => mergeWithJournal(request, journalRequests[index]));
         return {
             turnId,
-            requests: traceRequests.map((request, index) => mergeWithJournal(request, journalRequests[index])),
+            requests: merged,
+            deltas: deltasOf(merged),
             ...(tree === undefined ? {} : { tree }),
             ...(treeNote === undefined ? {} : { treeNote }),
             contentSource: 'trace',
@@ -456,9 +818,11 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
         };
     }
 
+    const fromJournal = journalRequests.map((record) => toInspectRequest(record));
     return {
         turnId,
-        requests: journalRequests.map((record) => toInspectRequest(record)),
+        requests: fromJournal,
+        deltas: deltasOf(fromJournal),
         ...(tree === undefined ? {} : { tree }),
         ...(treeNote === undefined ? {} : { treeNote }),
         contentSource: 'journal-only',
@@ -475,11 +839,10 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
  * delta（本轮变量增量）目前不给 —— 它是拼进 system 末尾那一节，单独算需要 session 的内部状态，
  * 而 `contextTreeOf` 是纯函数。**宁缺不瞎填**：没有就不显示这一段。
  */
-function treeOf(input: {
-    journalFile?: string | undefined;
-    maxTurn: number;
-    system: string | undefined;
-}): { tree?: ContextTree; note?: string } {
+function treeOf(input: { journalFile?: string | undefined; maxTurn: number; system: string | undefined }): {
+    tree?: ContextTree;
+    note?: string;
+} {
     if (input.journalFile === undefined) {
         return { note: '算不出上下文分段：会话日志不在这个数据根下（`<home>/sessions/` 里没有这一轮的记录）' };
     }
