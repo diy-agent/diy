@@ -490,31 +490,50 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
         [entry],
     );
     return (
-        <div className="my-1">
-            {/* 系统消息也走 checkpoint 那条横线（用户 2026-12-10）：它不是某个 bot 说的话 */}
-            <Marker variant="separator">
-                <MarkerContent className="flex min-w-0 max-w-[85%] items-center gap-1.5 text-xs text-muted-foreground">
+        <>
+            {/* 用户 2026-12-10：`--- 系统: xxxxx ---` 一条横线，下面跟一张卡说清详细内容 */}
+            <SystemLine summary={text} />
+            <div className="my-1 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <TerminalIcon className="size-3 shrink-0" />
-                    <span className="truncate" title={text}>
-                        {text}
-                    </span>
                     <Time at={entry.at} />
+                    <ScopeBadge visibility={entry.visibility} />
                     <Button
                         variant="ghost"
                         size="sm"
-                        className="h-5 shrink-0 px-1 text-xs text-muted-foreground"
+                        className="ml-auto h-5 shrink-0 px-1 text-xs text-muted-foreground"
                         onClick={() => setSource((value) => !value)}
                     >
                         {source ? '收起' : '源代码'}
                     </Button>
-                </MarkerContent>
-            </Marker>
-            {source && (
-                <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
-                    {raw}
-                </pre>
-            )}
-        </div>
+                </div>
+                <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-5 text-foreground/90">
+                    {text}
+                </div>
+                {source && (
+                    <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
+                        {raw}
+                    </pre>
+                )}
+            </div>
+        </>
+    );
+}
+
+/** 摘要：第一行、截断到 48 字 —— 横线那一行只当标题用，全文在下面的卡里 */
+function summaryOf(text: string): string {
+    const line = text.trim().split('\n')[0] ?? '';
+    return line.length > 48 ? `${line.slice(0, 48)}…` : line;
+}
+
+/** `--- 系统: xxxxx ---`：checkpoint 式横线 + 一句摘要（用户 2026-12-10 指定格式） */
+function SystemLine({ summary }: { summary: string }): React.JSX.Element {
+    return (
+        <Marker variant="separator" className="mt-1">
+            <MarkerContent className="max-w-[85%] text-center text-xs text-muted-foreground">
+                系统: {summaryOf(summary)}
+            </MarkerContent>
+        </Marker>
     );
 }
 
@@ -565,14 +584,16 @@ function EntryView({
          * 重试按钮仍然只在底行（上一版这里还各挂一颗，失败时一屏两颗）。
          */
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
+        const errorPart = entry.parts.find((part) => part.kind === 'error');
         return (
-            <Marker variant="separator" className="my-1">
-                <MarkerContent className="max-w-[85%] text-center text-xs leading-5 text-muted-foreground">
-                    <span title={text} className="line-clamp-2">
-                        {text}
-                    </span>
-                </MarkerContent>
-            </Marker>
+            <>
+                <SystemLine summary={text} />
+                {/* 出错 ⇒ 下面挂的是**错误卡**（带机器码 / 归因 / HTTP / 原始）；不是一行文字了事 */}
+                <ErrorCard
+                    message={text}
+                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined ? { facts: errorPart.facts } : {})}
+                />
+            </>
         );
     }
 
