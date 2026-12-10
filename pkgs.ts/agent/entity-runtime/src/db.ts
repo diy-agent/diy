@@ -312,6 +312,28 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 人逐步走查用的，而账本上 916 条验收里人勾过 0 条 —— 同一列里塞两种东西是死锁的根。
  * 落库时老数据的 `humanDone` 直接忽略（读时丢掉，不迁移）。
  */
+/**
+ * 人的一条批注（2026-12-10 用户裁「验收不满意时如何批注」）。
+ *
+ * 与 `todos` 是**两列两份真源**，因为写手不同：todo 只有 bot 写，批注只有人写；
+ * bot 不该能把人写的话勾掉（那与「bot 不能替人验收」是同一条底线）。
+ * 处理收紧到人点「完成」时一并收掉（`resolved = true`，不删 —— 那是人的证据）。
+ */
+export interface UnitReviewNote {
+    id: string;
+    at: number;
+    text: string;
+    /**
+     * **bot 的章**：这条意见我改完了（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道
+     * 啥时候再去验收」）。它只是「我说改好了」，不是「人认可了」—— 后者是 `resolved`。
+     */
+    botDone: boolean;
+    /** bot 改完后的一句话（改在哪 / 怎么改的）；空串 = 没留话 */
+    reply: string;
+    /** **人的章**：人复查后点「完成」时一并收掉；false = 还挂着 */
+    resolved: boolean;
+}
+
 export interface UnitTodo {
     id: string;
     text: string;
@@ -326,6 +348,33 @@ export interface UnitTodo {
  * 比 `parseAcceptance` 宽松一档：账本的 check 允许**没有 id**（bot 写时常常只给 `text`），
  * 缺了按序号补 `c1` / `c2` —— 形状对齐，但不因为少个机器键就整条丢掉。
  */
+export function parseUnitReviewNotes(value: unknown): UnitReviewNote[] {
+    if (typeof value !== 'string' || value.trim() === '') return [];
+    let raw: unknown;
+    try {
+        raw = JSON.parse(value);
+    } catch {
+        return [];
+    }
+    if (!Array.isArray(raw)) return [];
+    const out: UnitReviewNote[] = [];
+    for (const [index, item] of raw.entries()) {
+        if (typeof item !== 'object' || item === null) continue;
+        const row = item as Record<string, unknown>;
+        const text = typeof row['text'] === 'string' ? row['text'].trim() : '';
+        if (text === '') continue;
+        out.push({
+            id: typeof row['id'] === 'string' && row['id'] !== '' ? row['id'] : `n${String(index + 1)}`,
+            at: typeof row['at'] === 'number' ? row['at'] : 0,
+            text,
+            botDone: row['botDone'] === true,
+            reply: typeof row['reply'] === 'string' ? row['reply'] : '',
+            resolved: row['resolved'] === true,
+        });
+    }
+    return out;
+}
+
 export function parseUnitTodos(value: unknown): UnitTodo[] {
     const raw = typeof value === 'string' ? unitChecksJson(value) : value;
     if (!Array.isArray(raw)) return [];
@@ -406,6 +455,8 @@ export interface UnitRecord {
      * 空数组 = 还没写验收口径（界面标「缺验收」）。旧 `accept` 字符串在迁移时变成第一条。
      */
     todos: UnitTodo[];
+    /** 人的批注（只有人能写 / 能收）；空数组 = 这条没人提过意见 */
+    reviewNotes: UnitReviewNote[];
     /**
      * 这条需求来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
      * （老数据 / 非人类触发）。
@@ -445,6 +496,7 @@ export type UnitInput = Omit<
     | 'source'
     | 'plan'
     | 'todos'
+    | 'reviewNotes'
     | 'body'
     | 'requirement'
     | 'owner'
@@ -465,6 +517,11 @@ export type UnitInput = Omit<
      * 缺省 = 沿用库里已有的；新建缺省空串。老调用方传 `body` 时自动兼作 plan（迁移期兼容）。
      */
     plan?: string;
+    /**
+     * 人的批注：**一般只由服务端的人手写口（`units.annotate`）写**。
+     * 缺省 = 沿用库里已有的；bot 的工具面里没有这个参数（它只读）。
+     */
+    reviewNotes?: UnitReviewNote[];
     /** “怎么算完”的逐条形态（与工作流 `FlowAcceptanceItem` 同构）；缺省 = 沿用库里已有的 */
     todos?: UnitTodo[];
     /**
@@ -1505,6 +1562,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             requirement TEXT NOT NULL DEFAULT '',
             -- 验收（逐条 + 两个勾）：JSON 数组，形状 = FlowAcceptanceItem
             todos      TEXT NOT NULL DEFAULT '[]',
+            -- 人的批注（JSON 数组）：只有人写、只有人收（2026-12-10）
+            review_notes TEXT NOT NULL DEFAULT '[]',
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
@@ -1979,6 +2038,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 ? String(row['title'] ?? '')
                 : String(row['requirement']),
         todos: parseUnitTodos(row['todos']),
+        reviewNotes: parseUnitReviewNotes(row['review_notes']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
@@ -2068,6 +2128,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             // 需求全文：显式给的（或老 title）优先，其次沿用库里的
             requirement: explicitRequirement ?? previous?.requirement ?? requirement,
             todos: unit.todos ?? previous?.todos ?? [],
+            reviewNotes: unit.reviewNotes ?? previous?.reviewNotes ?? [],
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
             status: unit.status,
@@ -2078,10 +2139,10 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, requirement, todos, source_message_id, status, owner, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, title, body, accept, plan, requirement, todos, review_notes, source_message_id, status, owner, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, requirement=?, todos=?, source_message_id=?, status=?, owner=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, body=?, accept=?, plan=?, requirement=?, todos=?, review_notes=?, source_message_id=?, status=?, owner=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -2093,6 +2154,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             record.plan,
             record.requirement,
             JSON.stringify(record.todos),
+            JSON.stringify(record.reviewNotes ?? []),
             record.source,
             record.status,
             record.owner,
@@ -2105,6 +2167,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             record.plan,
             record.requirement,
             JSON.stringify(record.todos),
+            JSON.stringify(record.reviewNotes ?? []),
             record.source,
             record.status,
             record.owner,

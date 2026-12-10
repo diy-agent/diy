@@ -24,8 +24,10 @@ export function useUnitBoard(roomId: string): {
     setFocus: (unit: string | null) => void;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
     setClosed: (unit: string, closed: boolean) => void;
-    /** 批量验收：一次把这条的全部验收勾上并关掉 */
+    /** 完成：人验收并收口（顺带收掉未处理的批注） */
     acceptAll: (unit: string) => void;
+    /** 退回并留一句批注（不满意时；条目会回到 open） */
+    annotate: (unit: string, text: string) => Promise<boolean>;
 } {
     const [board, setBoard] = React.useState<UnitBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
@@ -102,5 +104,19 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
-    return { board, error, setFocus, setClosed, acceptAll };
+    const annotate = React.useCallback(
+        async (unit: string, text: string): Promise<boolean> => {
+            try {
+                await diy2.units.annotate(roomId, unit, text);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [roomId, load],
+    );
+
+    return { board, error, setFocus, setClosed, acceptAll, annotate };
 }

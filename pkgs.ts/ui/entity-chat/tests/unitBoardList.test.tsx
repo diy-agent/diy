@@ -41,6 +41,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         accept: '有验收',
         plan: '',
         todos: [{ id: 'c1', text: '有验收', done: false, note: '' }],
+        reviewNotes: [],
         source: '',
         status: 'open',
         owner: '',
