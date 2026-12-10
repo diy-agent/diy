@@ -319,6 +319,55 @@ export function UnitNeedDetail({
                         )}
 
                         {/* 右侧不再重复「x/y 已验收」：卡面右上那颗胶囊就是它（2026-12-09 人评「同一个 0/1 出现两次」） */}
+                        {/* 人的批注（2026-12-10）：三态一眼分得开 —— 待改 / 待复查 / 已收 */}
+                        {need.reviewNotes.length > 0 && (
+                            <Block
+                                title="我的意见"
+                                right={`${String(need.reviewNotes.length - need.reviewNotes.filter((note) => note.resolved).length)} 条未收`}
+                            >
+                                <ul className="flex flex-col gap-1">
+                                    {need.reviewNotes.map((note) => (
+                                        <li key={note.id} className="flex items-start gap-1.5 text-xs">
+                                            <span
+                                                className={`mt-px shrink-0 font-mono ${
+                                                    note.resolved
+                                                        ? 'text-muted-foreground/50'
+                                                        : note.botDone
+                                                          ? 'text-sky-600'
+                                                          : 'text-amber-600'
+                                                }`}
+                                            >
+                                                {note.resolved ? '✓' : note.botDone ? '↻' : '!'}
+                                            </span>
+                                            <span className="min-w-0 flex-1 leading-relaxed">
+                                                <span
+                                                    className={
+                                                        note.resolved ? 'text-muted-foreground line-through' : 'text-foreground'
+                                                    }
+                                                >
+                                                    {note.text}
+                                                </span>
+                                                {note.reply.trim() === '' ? null : (
+                                                    <span className="ml-1 text-muted-foreground">· bot：{note.reply}</span>
+                                                )}
+                                            </span>
+                                            <span
+                                                className={`shrink-0 rounded-sm px-1 ${
+                                                    note.resolved
+                                                        ? 'bg-muted text-muted-foreground'
+                                                        : note.botDone
+                                                          ? 'bg-sky-500/10 text-sky-600'
+                                                          : 'bg-amber-500/10 text-amber-600'
+                                                }`}
+                                            >
+                                                {note.resolved ? '已收' : note.botDone ? '待复查' : '待改'}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </Block>
+                        )}
+
                         <Block
                             title="todo"
                             right={

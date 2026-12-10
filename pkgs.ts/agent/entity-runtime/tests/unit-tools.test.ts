@@ -121,6 +121,7 @@ describe('unit 工具', () => {
             'accept',
             'body',
             'id',
+            'notes',
             'owner',
             'plan',
             'requirement',
@@ -420,5 +421,43 @@ describe('账本变化 → 房间事件（2026-12-06 events-only）', () => {
         await expect(
             toolOf(tools, 'unit_add').execute({ items: [{ key: 'z', title: '一条' }] }),
         ).resolves.toBeDefined();
+    });
+});
+
+describe('人的批注：三态（待改 → 待复查 → 已收）', () => {
+    it('bot 盖章把批注推到「待复查」；收掉只有人能收（bot 的 notes 参数没有 resolved）', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', requirement: 'A' }] });
+        const unit = store.unitOf('t1', 'u1')!;
+        // 人写一条批注（服务端那条路在 RPC；这里直接写库模拟）
+        store.saveUnit({
+            taskId: 't1',
+            id: 'u1',
+            requirement: unit.requirement,
+            plan: unit.plan,
+            todos: unit.todos,
+            reviewNotes: [{ id: 'n1', at: 1, text: '文件名不对', botDone: false, reply: '', resolved: false }],
+            status: 'open',
+            owner: unit.owner,
+        });
+
+        // ① 待改：树行尾点出来（bot 一眼知道该自己动）
+        const text = toolOf(tools, 'unit_list');
+        const boardLine = (await text.execute({})) as { tree?: string[] };
+        expect(boardLine.tree?.join('\n')).toContain('待改 1');
+
+        // ② bot 盖章 → 待复查
+        await toolOf(tools, 'unit_update').execute({ id: 'u1', notes: [{ id: 'n1', done: true, reply: '改成 export.csv' }] });
+        const note = store.unitOf('t1', 'u1')!.reviewNotes[0]!;
+        expect(note.botDone).toBe(true);
+        expect(note.reply).toBe('改成 export.csv');
+        expect(note.resolved).toBe(false);
+
+        // ③ bot 写不动 resolved：塞进来也落不了库（参数里没有这一项，收掉必须走人的那条路）
+        await toolOf(tools, 'unit_update').execute({
+            id: 'u1',
+            notes: [{ id: 'n1', done: true, reply: '再改一次', resolved: true } as never],
+        });
+        expect(store.unitOf('t1', 'u1')!.reviewNotes[0]!.resolved).toBe(false);
     });
 });

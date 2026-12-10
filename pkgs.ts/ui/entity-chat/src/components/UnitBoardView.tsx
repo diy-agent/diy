@@ -16,7 +16,7 @@
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text` = 注入 system 的那一节），核对上下文预算时离不开它。
-import { CheckCircle2, ChevronDown, Code2, ListTree, Play, RotateCcw, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Code2, ListTree, MessageSquarePlus, Play, RotateCcw, XCircle } from 'lucide-react';
 import * as React from 'react';
 
 import type { UnitItem } from '@diy-agent/chat-transport-rpc';
@@ -54,6 +54,7 @@ function WorkCard({
     onFocus,
     onClose,
     onAcceptAll,
+    onAnnotate,
 }: {
     roomId: string;
     unit: UnitItem;
@@ -67,7 +68,12 @@ function WorkCard({
     onClose: (closed: boolean) => void;
     /** 人点「全部验收」：一次把这条的验收勾满并关掉（降门槛，2026-12-09 用户裁） */
     onAcceptAll: () => void;
+    /** 人点「退回」并写一句：不满意的地方（2026-12-10 用户裁） */
+    onAnnotate: (text: string) => Promise<boolean>;
 }): React.JSX.Element {
+    const [noteOpen, setNoteOpen] = React.useState(false);
+    const [noteText, setNoteText] = React.useState('');
+    const [noteBusy, setNoteBusy] = React.useState(false);
     const claimed = unit.todos.filter((todo) => todo.done).length;
     // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
     const requirement = unit.requirement;
@@ -77,6 +83,9 @@ function WorkCard({
      * 「等你验收」和「关闭」合并成「完成 / 取消」）—— 人只做二选一，不再先勾再关。
      */
     const waiting = isWaitingForAccept(unit);
+    const openNotes = unit.reviewNotes.filter((note) => !note.resolved);
+    const toFix = openNotes.filter((note) => !note.botDone).length;
+    const toCheck = openNotes.length - toFix;
     return (
         // 层次（2026-12-09 人报「卡片间层次要有」）：
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
@@ -162,6 +171,23 @@ function WorkCard({
                      * · 取消 = 不要了（关掉未完成 = 取消，`units.close`）
                      * 已关闭的卡只剩「重开」—— 那是第三态，不与这两颗并列。
                      */}
+                    {/* 批注两档（2026-12-10）：待改归 bot、待复查归人 —— 人才知道什么时候回来看 */}
+                    {toFix > 0 && (
+                        <span
+                            title={`${String(toFix)} 条意见还没改（bot 的活）`}
+                            className="shrink-0 rounded-sm bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600"
+                        >
+                            待改 {toFix}
+                        </span>
+                    )}
+                    {toCheck > 0 && (
+                        <span
+                            title={`${String(toCheck)} 条改完了、等你复查`}
+                            className="shrink-0 rounded-sm bg-sky-500/15 px-1.5 py-0.5 font-medium text-sky-600"
+                        >
+                            待复查 {toCheck}
+                        </span>
+                    )}
                     {unit.status === 'closed' ? (
                         <button
                             type="button"
@@ -201,6 +227,23 @@ function WorkCard({
                                 type="button"
                                 onClick={(event) => {
                                     event.stopPropagation();
+                                    setNoteOpen((prev) => !prev);
+                                }}
+                                aria-pressed={noteOpen}
+                                title="不满意：退回并写一句哪里不行（条目回到未完成）"
+                                className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 ${
+                                    noteOpen
+                                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-600'
+                                        : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                                }`}
+                            >
+                                <MessageSquarePlus className="size-3.5" aria-hidden />
+                                退回
+                            </button>
+                            <button
+                                type="button"
+                                onClick={(event) => {
+                                    event.stopPropagation();
                                     onClose(true);
                                 }}
                                 title="取消这条（不要了；与「完成」不同，这是关掉没做完的）"
@@ -210,6 +253,51 @@ function WorkCard({
                                 取消
                             </button>
                         </span>
+                    )}
+
+                    {/* 退回输入：一句话说清哪里不行（空的不让提交 —— 空的批注等于没说） */}
+                    {noteOpen && (
+                        <div className="mt-1 flex w-full flex-col gap-1" onClick={(event) => event.stopPropagation()}>
+                            <textarea
+                                value={noteText}
+                                onChange={(event) => setNoteText(event.target.value)}
+                                rows={2}
+                                placeholder="哪里不行？（一句话；bot 下一轮看得到）"
+                                className="w-full resize-y rounded border border-border bg-background px-2 py-1 text-xs leading-relaxed outline-none focus:border-amber-500/50"
+                            />
+                            <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setNoteOpen(false);
+                                        setNoteText('');
+                                    }}
+                                    className="rounded border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted"
+                                >
+                                    算了
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={noteBusy || noteText.trim() === ''}
+                                    onClick={() => {
+                                        setNoteBusy(true);
+                                        void onAnnotate(noteText)
+                                            .then((ok) => {
+                                                if (ok) {
+                                                    setNoteOpen(false);
+                                                    setNoteText('');
+                                                }
+                                            })
+                                            .finally(() => {
+                                                setNoteBusy(false);
+                                            });
+                                    }}
+                                    className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 hover:bg-amber-500/20 disabled:opacity-50"
+                                >
+                                    {noteBusy ? '提交中…' : '退回并批注'}
+                                </button>
+                            </div>
+                        </div>
                     )}
                     {/* 折叠箭头永远在最右 */}
                     <ChevronDown
@@ -257,6 +345,7 @@ function WorkList({
     onFocus,
     onClose,
     onAcceptAll,
+    onAnnotate,
 }: {
     roomId: string;
     units: readonly UnitItem[];
@@ -269,9 +358,18 @@ function WorkList({
     onFocus: (id: string, next: boolean) => void;
     onClose: (id: string, closed: boolean) => void;
     onAcceptAll: (id: string) => void;
+    onAnnotate: (id: string, text: string) => Promise<boolean>;
 }): React.JSX.Element {
     const matches = (unit: UnitItem): boolean =>
-        filter === 'all' ? true : filter === 'waiting' ? isWaitingForAccept(unit) : unit.todos.length === 0;
+        filter === 'all'
+            ? true
+            : filter === 'waiting'
+              ? isWaitingForAccept(unit)
+              : filter === 'missing'
+                ? unit.todos.length === 0
+                : filter === 'toFix'
+                  ? unit.reviewNotes.some((note) => !note.resolved && !note.botDone)
+                  : unit.reviewNotes.some((note) => note.botDone && !note.resolved);
     const focused = focus === null ? undefined : units.find((unit) => unit.id === focus && unit.status !== 'closed');
     const focusShown = focused !== undefined && matches(focused) ? focused : undefined;
     const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit));
@@ -289,6 +387,7 @@ function WorkList({
             onFocus={(next) => onFocus(unit.id, next)}
             onClose={(closed) => onClose(unit.id, closed)}
             onAcceptAll={() => onAcceptAll(unit.id)}
+            onAnnotate={(text) => onAnnotate(unit.id, text)}
         />
     );
 
@@ -297,7 +396,15 @@ function WorkList({
             {/* 筛选态说清楚现在看的是什么，空结果也有话说（不白屏、不让人以为数据丢了） */}
             {filter !== 'all' && (
                 <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground">
-                    只看{filter === 'waiting' ? '「等你验收」' : '「缺验收」'}：
+                    只看
+                    {filter === 'waiting'
+                        ? '「等你验收」'
+                        : filter === 'missing'
+                          ? '「没拆事」'
+                          : filter === 'toFix'
+                            ? '「待改」'
+                            : '「待复查」'}
+                    ：
                     {String(current.length + (focusShown === undefined ? 0 : 1))} 条
                     {' · '}点「工作」看全部
                 </div>
@@ -335,7 +442,7 @@ function WorkList({
 }
 
 /** 头部计数按钮的筛选态（2026-12-10 用户裁：计数点一下就只看那批） */
-type UnitFilter = 'all' | 'waiting' | 'missing';
+type UnitFilter = 'all' | 'waiting' | 'missing' | 'toFix' | 'toCheck';
 
 /**
  * **等验收**：`checks` 非空、bot 全勾完、人还没全勾。
@@ -366,7 +473,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const toggleFilter = (next: UnitFilter): void => setFilter((prev) => (prev === next ? 'all' : next));
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error, setFocus, setClosed, acceptAll } = useUnitBoard(room.id);
+    const { board, error, setFocus, setClosed, acceptAll, annotate } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
 
@@ -381,6 +488,8 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     // 「缺验收」按**一条工作**算（平铺之后没有容器）：`checks` 为空 = 这条没有验收口径
     const missingTodos = units.filter((row) => row.todos.length === 0).length;
     const waitingCount = units.filter(isWaitingForAccept).length;
+    const toFixCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => !n.resolved && !n.botDone)).length;
+    const toCheckCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => n.botDone && !n.resolved)).length;
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     return (
@@ -427,6 +536,32 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 }`}
                             >
                                 等你验收 <span className="tabular-nums">{waitingCount}</span>
+                            </button>
+                        )}
+                        {toFixCount > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => toggleFilter('toFix')}
+                                aria-current={filter === 'toFix' ? 'true' : undefined}
+                                title={`${String(toFixCount)} 条批注等着你改 —— 点一下只看这批`}
+                                className={`rounded-sm px-1.5 py-0.5 font-medium text-amber-600 ${
+                                    filter === 'toFix' ? 'bg-amber-500/25' : 'bg-amber-500/10 hover:bg-amber-500/20'
+                                }`}
+                            >
+                                待改 <span className="tabular-nums">{toFixCount}</span>
+                            </button>
+                        )}
+                        {toCheckCount > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => toggleFilter('toCheck')}
+                                aria-current={filter === 'toCheck' ? 'true' : undefined}
+                                title={`${String(toCheckCount)} 条改完了、等你复查 —— 点一下只看这批`}
+                                className={`rounded-sm px-1.5 py-0.5 font-medium text-sky-600 ${
+                                    filter === 'toCheck' ? 'bg-sky-500/25' : 'bg-sky-500/10 hover:bg-sky-500/20'
+                                }`}
+                            >
+                                待复查 <span className="tabular-nums">{toCheckCount}</span>
                             </button>
                         )}
                         {missingTodos > 0 && (
@@ -530,6 +665,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         filter={filter}
                         onClose={(id, closed) => setClosed(id, closed)}
                         onAcceptAll={(id) => acceptAll(id)}
+                        onAnnotate={(id, text) => annotate(id, text)}
                     />
                 </div>
             )}

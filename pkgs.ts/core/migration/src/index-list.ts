@@ -80,6 +80,7 @@ import { migration as m71 } from './071-drop-asks-table.js';
 import { migration as m72 } from './072-deliveries-into-events.js';
 // 账本：验收 → todo（2026-12-10 用户裁「合并成完成/取消两颗按钮，去掉 bot/人 两勾」）
 import { migration as m73 } from './073-unit-todos.js';
+import { migration as m74 } from './074-unit-review-notes.js';
 import type { Migration } from './types.js';
 
 /**
@@ -163,6 +164,7 @@ export const migrations: readonly Migration[] = [
     m71,
     m72,
     m73,
+    m74,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

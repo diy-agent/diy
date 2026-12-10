@@ -372,6 +372,16 @@ export function unitTools(host: UnitHost): ToolSet {
                     )
                     .optional()
                     .describe('todo 清单：整列替换（一条一个勾，只勾你自己做完的）'),
+                notes: z
+                    .array(
+                        z.object({
+                            id: z.string().describe('批注 id（`n1` / `n2`…，见 unit_get 的 reviewNotes）'),
+                            done: z.boolean().optional().describe('true = 这条意见我改完了（盖上你的章，等人复查）'),
+                            reply: z.string().optional().describe('一句「改在哪 / 怎么改的」'),
+                        }),
+                    )
+                    .optional()
+                    .describe('回应人的批注：**只能盖「我改完了」，收掉必须是人**（`resolved` 你没权限）'),
                 owner: z
                     .string()
                     .optional()
@@ -380,7 +390,7 @@ export function unitTools(host: UnitHost): ToolSet {
                 accept: z.string().optional().describe('@deprecated 改用 todos（给了会变成第一条）'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
-            execute: async ({ id, title, requirement, plan, todos, owner, body, accept, status }) => {
+            execute: async ({ id, title, requirement, plan, todos, notes, owner, body, accept, status }) => {
                 const current = need(host, id);
                 /*
                  * 模型要写的 todo 清单（`accept` 是老字段，等价于「只有一条」）。
@@ -398,6 +408,25 @@ export function unitTools(host: UnitHost): ToolSet {
                               done: todo.done === true,
                               note: todo.note ?? '',
                           }));
+                /*
+                 * 回应人的批注（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道什么时候
+                 * 再去验收」）：bot 只能把 `botDone` 打开、留一句 reply；`resolved` 只有人有权。
+                 */
+                const nextNotes = current.reviewNotes.map((note) => {
+                    const asked = notes?.find((item) => item.id === note.id);
+                    if (asked === undefined) return note;
+                    return {
+                        ...note,
+                        botDone: asked.done === undefined ? note.botDone : asked.done,
+                        reply: asked.reply ?? note.reply,
+                    };
+                });
+                if (notes !== undefined) {
+                    const unknown = notes.filter((item) => !current.reviewNotes.some((note) => note.id === item.id));
+                    if (unknown.length > 0) {
+                        throw new Error(`没有这些批注：${unknown.map((item) => item.id).join(' / ')}（先 unit_get 看 reviewNotes）`);
+                    }
+                }
                 const nextStatus = status ?? current.status;
                 /*
                  * **关闭权在人**（2026-12-09 用户：「在验收没有被全部通过时，bot 不能关闭需求，
@@ -423,6 +452,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     requirement: requirement ?? title ?? current.requirement,
                     plan: plan ?? body ?? current.plan,
                     todos: nextTodos,
+                    reviewNotes: nextNotes,
                     status: nextStatus,
                     ...(owner === undefined ? {} : { owner }),
                 });
@@ -430,6 +460,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     ...(requirement === undefined && title === undefined ? {} : { requirement: requirement ?? title }),
                     ...(plan === undefined ? {} : { plan }),
                     ...(todos === undefined ? {} : { todos }),
+                    ...(notes === undefined ? {} : { notes }),
                     ...(owner === undefined ? {} : { owner }),
                     ...(body === undefined ? {} : { body }),
                     ...(accept === undefined ? {} : { accept }),
@@ -500,6 +531,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     requirement: unit.requirement,
                     plan: unit.plan,
                     todos: unit.todos,
+                    reviewNotes: unit.reviewNotes,
                     owner: unit.owner,
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,

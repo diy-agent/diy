@@ -115,6 +115,19 @@ export interface RoleInput {
  * **只有一个勾**：`done` = bot 说这件做完了。人不再逐条点 —— 「验收」收缩成人在卡片上
  * 点一次（完成 / 取消）。为什么不再有两个勾：全库 916 条验收里人勾过 0 条，那一列是死的。
  */
+/** 人提的一条批注（`resolved` 只有人能给；bot 只能盖 `botDone`） */
+export interface UnitReviewNoteView {
+    id: string;
+    at: number;
+    text: string;
+    /** bot 的章：这条意见我改完了 */
+    botDone: boolean;
+    /** bot 改完后的一句话 */
+    reply: string;
+    /** 人的章：复查后收掉（不删） */
+    resolved: boolean;
+}
+
 export interface UnitTodoView {
     id: string;
     text: string;
@@ -142,6 +155,8 @@ export interface UnitItem {
     plan: string;
     /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */
     todos: UnitTodoView[];
+    /** 人提过的批注（含已收）；未收的才是人回头要复查的那批 */
+    reviewNotes: UnitReviewNoteView[];
     /**
      * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。
@@ -262,6 +277,10 @@ export interface UnitBoardView {
     focus: string | null;
     /** 现在能挑的：open 且不是 `focus` */
     ready: string[];
+    /** 待改（人提了意见、bot 还没说自己改完） */
+    toFix: string[];
+    /** 待复查（bot 说改完了、人还没复查） */
+    toCheck: string[];
     /** **等你验收**：bot 全勾完、人还没全勾的那些（卡上「等你验收」按钮的依据） */
     waiting: string[];
     /** 已经关闭的（界面上叫「历史」） */
@@ -529,6 +548,11 @@ export class RpcChatClient implements ChatClient {
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
+        /**
+         * 人写一条批注：不满意时一句话说清哪里不行；条目回 `open`，等人复查。
+         */
+        annotate: (id: string, unit: string, text: string): Promise<{ ok: boolean; notes: number }> =>
+            this.call('units.annotate', { id, unit, text }),
         /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *

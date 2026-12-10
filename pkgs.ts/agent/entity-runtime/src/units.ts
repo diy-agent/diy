@@ -22,7 +22,7 @@
  */
 import { toYaml } from '@diy-agent/context';
 
-import type { UnitRecord, UnitStatus, UnitTodo } from './db';
+import type { UnitRecord, UnitReviewNote, UnitStatus, UnitTodo } from './db';
 import type { Item } from './types';
 
 /**
@@ -70,6 +70,8 @@ export interface UnitBoardRow {
     plan: string;
     /** 「怎么算完」的逐条形态：每条两个勾（bot 勾完成 / 人勾验收）；空数组 = 还没写 */
     todos: UnitTodo[];
+    /** 人提过的批注（含已收/未收）：人写、人收，bot 只能盖「我改完了」 */
+    reviewNotes: UnitReviewNote[];
     /** 来自哪句人话（`entity_items.id`；空串 = 不知道 —— 不编造来源） */
     source: string;
     /**
@@ -107,6 +109,15 @@ export interface UnitBoard {
      * 「在正文里跟人说一句 #N 等你验收」，也是界面上那颗计数/筛选的依据。
      */
     waiting: string[];
+    /**
+     * **待改**：人提了意见、bot 还没说自己改完（`resolved=false && botDone=false`）。
+     * **待复查**：bot 说改完了、人还没复查（`botDone && !resolved`）。
+     *
+     * 两档分开是因为行动者不同（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道
+     * 什么时候再去验收」）：待改是 bot 的活，待复查是人的活。
+     */
+    toFix: string[];
+    toCheck: string[];
     /** 已经关闭的（界面上叫「历史」） */
     closed: string[];
 }
@@ -121,6 +132,7 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
             | 'plan'
             | 'requirement'
             | 'todos'
+            | 'reviewNotes'
             | 'source'
             | 'owner'
             | 'taskId'
@@ -155,6 +167,7 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         plan: unit.plan ?? unit.body ?? '',
         // todos 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
         // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
+        reviewNotes: unit.reviewNotes ?? [],
         todos:
             unit.todos ??
             (typeof unit.accept === 'string' && unit.accept.trim() !== ''
@@ -175,6 +188,10 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         focus: focused,
         ready: rows.filter((row) => row.status === 'open' && row.id !== focused).map((row) => row.id),
         waiting: rows.filter(isWaiting).map((row) => row.id),
+        toFix: rows.filter((row) => row.status === 'open' && row.reviewNotes.some((note) => !note.resolved && !note.botDone)).map((row) => row.id),
+        toCheck: rows.filter(
+            (row) => row.status === 'open' && row.reviewNotes.some((note) => note.botDone && !note.resolved) && !row.reviewNotes.some((note) => !note.resolved && !note.botDone),
+        ).map((row) => row.id),
         closed: rows.filter((row) => row.status === 'closed').map((row) => row.id),
     };
 }
@@ -272,6 +289,12 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
             const claimed = row.todos.filter((todo) => todo.done).length;
             if (claimed > 0) tail.push(`做完 ${claimed}/${row.todos.length}`);
         }
+        // 人的批注：待改归 bot、待复查归人 —— 两种句尾，模型一眼知道下一步该谁动
+        const openNotes = row.reviewNotes.filter((note) => !note.resolved);
+        const toFix = openNotes.filter((note) => !note.botDone).length;
+        const toCheck = openNotes.length - toFix;
+        if (toFix > 0) tail.push(`待改 ${toFix}`);
+        if (toCheck > 0) tail.push(`待复查 ${toCheck}`);
         // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
         const num = row.number > 0 ? `#${row.number} ` : '';
         return `- [${mark}] ${num}${unitLabel(row.requirement)} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;

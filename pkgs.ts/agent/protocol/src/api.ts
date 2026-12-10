@@ -546,6 +546,19 @@ export const unitsApi = RpcSchema.group({
             output: Any,
         }),
         /**
+         * 人写一条批注（「不满意，哪里不行」）—— 条目回 `open`，批注挂在上面等人复查。
+         *
+         * 与 `todos` 分开：todo 只有 bot 写，批注只有人写；bot 只能盖「我改完了」，收必须是人。
+         */
+        annotate: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                unit: Id.describe('条目 id'),
+                text: z.string().describe('一句说清哪里不行（空串会被拒）'),
+            },
+            output: Any,
+        }),
+        /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *
          * 只动 `requirement` 一格：todo 勾 / 状态 / 计划一概不碰 —— 人改口径不该顺手把进度也改了。
@@ -899,6 +912,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.text': '账本的纯文本渲染（进提示词用）',
     'units.focus': '把某一条钉成「现在做的那条」（null = 取消；人的点覆盖 bot）',
     'units.setRequirement': '人改需求正文（只动 requirement 一格）',
+    'units.annotate': '人写批注（不满意时）—— 条目回 open，等人复查',
     'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
     'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
