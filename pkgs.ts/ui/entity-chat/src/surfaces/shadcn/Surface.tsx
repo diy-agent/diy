@@ -593,7 +593,7 @@ function EntryView({
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         const failed = entry.deliveries.filter((delivery) => delivery.state === 'failed');
         return (
-            <Message align="end" className="my-3">
+            <Message align="end">
                 <MessageContent>
                     {/* 附件在气泡**上方**（图比文字更该先看到）；
                         只有附件没有正文时不出空气泡 —— 空 Bubble 会留一道边 */}
@@ -616,7 +616,9 @@ function EntryView({
                       * 全程语义 token，无 hex / 任意值。
                       */}
                     {text !== '' && (
-                        <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'default'}>
+                        // variant 对齐 shadcn ai-elements base chat 的示例：人的气泡是 `muted` 浅色，
+                        // 靠**右对齐**区分「我说的」，不是靠一块实心深色（2026-12-10 用户对照 ~/git-ref）
+                        <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'muted'}>
                             <BubbleContent className="whitespace-pre-wrap break-words">{text}</BubbleContent>
                         </Bubble>
                     )}
@@ -654,7 +656,7 @@ function EntryView({
         // 版式（2026-12-04 用户）：**头像 + 名字同一行，内容从下一行起**。
         // 之前用 Message/MessageAvatar/MessageContent 的左右两栏，头像独占 26px 一列、
         // 正文往里缩 —— 多 bot 的房间里左边缘整片空白，看不出层级。
-        <div className="group my-4">
+        <div className="group">
             <div className="mb-1 flex items-center gap-1.5 text-xs">
                 <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 16 : 20} />
                 {continuation ? (
