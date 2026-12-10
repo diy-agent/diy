@@ -1227,6 +1227,25 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 早已设置的 `busy_timeout = 5000` 同口径。
      */
     db.exec('PRAGMA busy_timeout = 5000');
+    /*
+     * WAL（用户 2026-12-10 裁）：读写不互相阻塞。
+     *
+     * 缺省的 rollback journal 里，「有人在写」会挡住所有人读，反过来也一样 ——
+     * 第二个写者只能靠 `busy_timeout` 干等，等不到就是 `database is locked`。
+     * WAL 下读不挡写、写不挡读，只剩「两个写者」这一种会真的撞。
+     *
+     * **代价（写在这里，免得下次有人踩）**：多出 `diy2.db-wal` / `-shm` 两个文件，
+     * 且**不能只 `cp diy2.db` 备份** —— 未 checkpoint 的事务在 `-wal` 里，只拷主文件会丢数据。
+     * 备份要么停实例，要么用 `sqlite3 diy2.db ".backup 目标"`（或 `VACUUM INTO`）。
+     * `:memory:` 不支持 WAL，直接跳过。
+     */
+    if (file !== ':memory:') {
+        try {
+            db.exec('PRAGMA journal_mode = WAL');
+        } catch {
+            // 某些文件系统（网络盘）不支持 WAL：退回原模式也能跑，别把启动搞挂
+        }
+    }
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。

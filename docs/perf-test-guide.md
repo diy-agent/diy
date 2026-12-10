@@ -49,7 +49,8 @@
 
 ### C. 真库规模（容量对延迟的影响）
 
-用生产库的**副本**（`cp ~/.diy2/diy2.db /tmp/...`），在上面跑 A 的整套。
+用生产库的**副本**（`sqlite3 ~/.diy2/diy2.db ".backup /tmp/.../diy2.db"`），在上面跑 A 的整套。
+（2026-12-10 起库切了 WAL：`cp` 只拷主文件，未 checkpoint 的事务在 `-wal` 里会丢。）
 `diy2_db_size_bytes{main}` 给出库大小，和 op p99 一起看，确认「行数涨了延迟没涨」。
 
 ## 看板（不用敲 PromQL）

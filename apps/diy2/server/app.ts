@@ -32,6 +32,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
+import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
@@ -1567,9 +1568,44 @@ export async function createDiy2App(opts: {
     // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY2_DB_SLOW_MS=0` 让每条查询都出 span）。
     // 缺省 10ms —— 一次请求里几百条点查都在 1ms 内，全开会把 trace 淹掉。
     const slowDbMs = Number.parseInt(process.env.DIY2_DB_SLOW_MS ?? '', 10);
-    store = bootStage('openStore', () =>
-        openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
-    );
+    try {
+        store = bootStage('openStore', () =>
+            openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
+        );
+    } catch (error) {
+        // 打不开最常见的两种原因是「被占着」与「迁移失败」：前者在这里说清是谁
+        const holders = describeDbHolders(dbHoldersOf(config.dbPath));
+        if (holders !== undefined) {
+            log.error(
+                `[db] 打不开 ${config.dbPath}：被 【${holders}】 占着 —— 关掉那个进程，或换一个数据根（--home）`,
+                { dbPath: config.dbPath, holders },
+                error,
+            );
+        }
+        throw error;
+    }
+
+    /*
+     * 启动时先探一次写锁（用户 2026-12-10 选 wal+holder）：**先说清，而不是撞到才说**。
+     *
+     * WAL 下读不挡写，只剩「另一个写者」这一种会真撞；而它可能来自另一个实例 / 命令 / 脚本。
+     * 探测用 `busy_timeout = 0` 的空事务（立刻返回，不阻塞启动），拿到占用者就报 pid。
+     */
+    {
+        const probe = probeWriteLock(store.db, config.dbPath);
+        const who = describeDbHolders(probe.holders);
+        if (probe.held) {
+            log.error(
+                `[db] 写锁被占着：${who ?? '占用者查不到（lsof 没给结果）'} —— 写入会等到 5 秒后失败`,
+                { dbPath: config.dbPath, holders: probe.holders.map((holder) => holder.pid) },
+            );
+        } else if (who !== undefined) {
+            log.warn(
+                `[db] 这份库同时被另一个进程开着：${who} —— WAL 下读写不互阻，但它长时间写时这里会等 5 秒`,
+                { dbPath: config.dbPath, holders: probe.holders.map((holder) => holder.pid) },
+            );
+        }
+    }
 
     /**
      * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。
