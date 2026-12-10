@@ -40,6 +40,22 @@ describe('unitBoard：一本平铺的账本', () => {
         expect(unitBoard([unit('u1')], 'nope').focus).toBeNull();
     });
 
+    it('waiting = bot 全勾完、人还没全勾的那些（给「等你验收」这一档）', () => {
+        const board = unitBoard([
+            { id: 'a', requirement: 'A', status: 'open', seq: 1, checks: [
+                { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
+            ] },
+            { id: 'b', requirement: 'B', status: 'open', seq: 2, checks: [
+                { id: 'c1', text: '一', botDone: true, humanDone: true, note: '' },
+            ] },
+            { id: 'c', requirement: 'C', status: 'open', seq: 3 },
+        ]);
+        expect(board.waiting).toEqual(['a']);
+        // 它仍留在 ready 里（人打回时 bot 还要接着做），但树上的标记是 `!` 不是 `>`
+        expect(board.ready).toContain('a');
+        expect(unitTreeLines(board)).toContain('- [!] A (a)  验收 0/1');
+    });
+
     it('closed 自己说了算：没有「由子派生」—— 落库什么就是什么', () => {
         const board = unitBoard([unit('u1', 'closed'), unit('u2', 'open', 2)]);
         expect(board.closed).toEqual(['u1']);

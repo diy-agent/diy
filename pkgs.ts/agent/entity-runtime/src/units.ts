@@ -99,6 +99,14 @@ export interface UnitBoard {
     focus: string | null;
     /** 现在能挑的：open 且不是 focus */
     ready: string[];
+    /**
+     * **等验收**：`checks` 非空、bot 全勾完、但人还没全勾的（2026-12-09 用户裁「把等你验收喊出来」）。
+     *
+     * 为什么单出一档：bot 干完活却关不掉（关闭权在人），如果账本上没有任何「我在等人」的信号，
+     * 这件事就静默沉底了 —— 实测 877 条验收里人勾过 0 条。这一档是**给模型的行动指令**：
+     * 「在正文里跟人说一句 #N 等你验收」，也是界面上那颗按钮的依据。
+     */
+    waiting: string[];
     /** 已经关闭的（界面上叫「历史」） */
     closed: string[];
 }
@@ -159,10 +167,17 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
     }));
 
     const focused = focus !== null && rows.some((row) => row.id === focus && row.status === 'open') ? focus : null;
+    /** bot 全勾完、人还没全勾 = 等验收 */
+    const isWaiting = (row: UnitBoardRow): boolean =>
+        row.status === 'open' &&
+        row.checks.length > 0 &&
+        row.checks.every((check) => check.botDone) &&
+        !row.checks.every((check) => check.humanDone);
     return {
         rows,
         focus: focused,
         ready: rows.filter((row) => row.status === 'open' && row.id !== focused).map((row) => row.id),
+        waiting: rows.filter(isWaiting).map((row) => row.id),
         closed: rows.filter((row) => row.status === 'closed').map((row) => row.id),
     };
 }
@@ -233,12 +248,22 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  * 一级账本之后没有缩进这回事（2026-12-09）：所有条目同一层，行首的号就是身份。
  *
  * 每行：`- [标记] #号 需求首行 (id)`，后面按需接 `plan:` / `缺验收` / `验收 x/y`。
- * 标记：`x` = closed，`~` = 现在聚焦的那条，`>` = 还能挑的，空格 = 别的。
+ * 标记：`x` = closed，`~` = 现在聚焦的那条，`!` = 做完等人验收，`>` = 还能挑的，空格 = 别的。
  */
 export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }): string[] {
     const ready = new Set(board.ready);
+    const waiting = new Set(board.waiting);
     return board.rows.map((row) => {
-        const mark = row.status === 'closed' ? 'x' : row.id === board.focus ? '~' : ready.has(row.id) ? '>' : ' ';
+        const mark =
+            row.status === 'closed'
+                ? 'x'
+                : row.id === board.focus
+                  ? '~'
+                  : waiting.has(row.id)
+                    ? '!'
+                    : ready.has(row.id)
+                      ? '>'
+                      : ' ';
         const tail: string[] = [];
         if (options?.withBody === true && row.plan !== '') tail.push(`plan: ${row.plan}`);
         // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
@@ -289,6 +314,14 @@ export interface UnitsContextValue {
      */
     focus?: UnitFocusHead;
     ready: UnitHead[];
+    /**
+     * **等验收**（2026-12-09 用户裁「把等你验收喊出来」）：bot 全勾完、人还没勾的那些。
+     *
+     * 与 `ready` 并存不冲突：`ready` 是「还能挑的」（它仍是 open，也仍在 ready 里 ——
+     * 人打回时 bot 还要接着做），`waiting` 是「我做完了、等你在界面上点头」。
+     * 不给这一档，人看不到「有几条在等我」—— 实测 877 条验收里人勾过 0 条。
+     */
+    waiting?: UnitHead[];
     tree?: string[];
     counts?: { open: number; closed: number };
     note?: string;
@@ -316,6 +349,8 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
     const rowOf = new Map(board.rows.map((row) => [row.id, row] as const));
     const head = (ids: string[]): UnitHead[] =>
         ids.map((id) => ({ id, requirement: unitLabel(rowOf.get(id)?.requirement ?? '') }));
+    // 只在非空时出这个键：空数组会让模型以为「有一批在等我」，实际是没有
+    const waiting = board.waiting.length === 0 ? {} : { waiting: head(board.waiting) };
     const focusedRow = board.focus === null ? undefined : rowOf.get(board.focus);
     const focus =
         focusedRow === undefined
@@ -330,10 +365,11 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
     const tree = unitTreeLines(board);
     const tooBig = tree.length > UNITS_FULL_MAX_LINES || tree.join('\n').length > UNITS_FULL_MAX_BYTES;
     const extra = hint === undefined ? {} : { hint };
-    if (!tooBig) return { ...focus, ready: head(board.ready), tree, ...extra };
+    if (!tooBig) return { ...focus, ...waiting, ready: head(board.ready), tree, ...extra };
     const count = (status: UnitStatus): number => board.rows.filter((row) => row.status === status).length;
     return {
         ...focus,
+        ...waiting,
         ready: head(board.ready),
         counts: { open: count('open'), closed: count('closed') },
         note: `账本较大（${board.rows.length} 条），只给现在能挑的；全量用 unit_list`,

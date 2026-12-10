@@ -1666,9 +1666,9 @@ export class RoomActor {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private unitsRemindState(): { empty: boolean; humanSince: boolean; noFocus: boolean } {
+    private unitsRemindState(): { empty: boolean; humanSince: boolean; noFocus: boolean; waiting: number } {
         const board = this.unitBoardOf();
-        if (board.rows.length === 0) return { empty: true, humanSince: true, noFocus: false };
+        if (board.rows.length === 0) return { empty: true, humanSince: true, noFocus: false, waiting: 0 };
         // 「有可做的、但没有一条被钉成现在做的那条」——这时模型该先 unit_focus 再动手，
         // 否则它会一条条做、账本上没有「现在」，人和模型都看不出在干什么（2026-12-09 实测）。
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(roomId)` 把房间**全部**消息读出来
@@ -1678,7 +1678,12 @@ export class RoomActor {
         const lastUnitAt = this.deps.store
             .listUnits(this.id)
             .reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);
-        return { empty: false, humanSince: lastHuman > lastUnitAt, noFocus: board.focus === null };
+        return {
+            empty: false,
+            humanSince: lastHuman > lastUnitAt,
+            noFocus: board.focus === null,
+            waiting: board.waiting.length,
+        };
     }
 
     private toolsHint(botId: string): string {

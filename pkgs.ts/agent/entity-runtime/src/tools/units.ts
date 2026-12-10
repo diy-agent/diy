@@ -481,6 +481,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     host.store.setUnitFocus(host.taskId, null);
                 }
                 emit(host, EVENT.updated, { id, fields });
+                const board = boardOf(host);
                 // 回给模型的每一句都带上「号 + 标题」：它接下来对人复述时就不用去猜 slug 是什么
                 return {
                     ok: true,
@@ -488,7 +489,18 @@ export function unitTools(host: UnitHost): ToolSet {
                     number: next.number,
                     requirement: unitLabel(next.requirement),
                     status: next.status,
-                    ready: boardOf(host).ready,
+                    ready: board.ready,
+                    /*
+                     * 这条刚变成「等验收」⇒ 直接把「去跟人说一句」放在返回里
+                     * （2026-12-09 用户裁：把等你验收喊出来。人是唯一能关它的人，闷着不说等于沉底）。
+                     */
+                    ...(board.waiting.includes(id)
+                        ? {
+                              next:
+                                  `#${String(next.number)} 的验收你这边都勾完了 —— 在正文里跟人说一句「等你验收」，` +
+                                  '别自己关（关闭权在人）；然后接着挑下一条',
+                          }
+                        : {}),
                 };
             },
         }),

@@ -256,6 +256,30 @@ describe('/rpc 房间事件流', () => {
             });
             expect(afterClose.closed).toContain(first);
 
+            // 批量验收：一次勾满并关掉（降人的门槛；关闭权仍在人 —— 这一下是人点的）
+            const seed2 = openStore(join(home, 'diy2.db'));
+            try {
+                const unit = seed2.unitOf('task:t-001', first)!;
+                seed2.saveUnit({
+                    taskId: 'task:t-001',
+                    id: first,
+                    requirement: unit.requirement,
+                    plan: unit.plan,
+                    checks: [
+                        { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
+                        { id: 'c2', text: '二', botDone: true, humanDone: false, note: '' },
+                    ],
+                    status: 'open',
+                    owner: '',
+                });
+            } finally {
+                seed2.db.close();
+            }
+            const accepted = await binding.invoke<unknown, { accepted: number; status: string }>('diy2.units.accept', {
+                input: { id: 'task:t-001', unit: first },
+            });
+            expect(accepted).toMatchObject({ accepted: 2, status: 'closed' });
+
             // 也能重开
             await binding.invoke('diy2.units.close', { input: { id: 'task:t-001', unit: first, closed: false } });
             const afterReopen = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {

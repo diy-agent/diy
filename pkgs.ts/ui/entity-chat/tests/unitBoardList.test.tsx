@@ -50,7 +50,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
 }
 
 function boardOf(rows: UnitItem[], focus: string | null = null): Board {
-    return { rows, focus, ready: [], closed: [] };
+    return { rows, focus, ready: [], waiting: [], closed: [] };
 }
 
 const room = { id: 'task-1', type: 'task', name: '任务', data: {} } as never;
@@ -118,6 +118,24 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         // 只出现一次：钉在「现在」就不在挑单里再画一遍
         expect(html.split('需求 two').length - 1).toBe(1);
         expect(html).toContain('需求 one');
+    });
+
+    it('bot 全勾完、人没勾 ⇒ 卡上长「等你验收」（一次勾满并关闭）', () => {
+        board.value = boardOf([
+            unit('done-ish', {
+                checks: [
+                    { id: 'c1', text: '一', botDone: true, humanDone: false, note: '' },
+                    { id: 'c2', text: '二', botDone: true, humanDone: false, note: '' },
+                ],
+            }),
+        ]);
+        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('等你验收');
+
+        // 人已经勾过 / bot 还没勾完 ⇒ 不出现
+        board.value = boardOf([
+            unit('half', { checks: [{ id: 'c1', text: '一', botDone: true, humanDone: true, note: '' }] }),
+        ]);
+        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('等你验收');
     });
 
     it('卡上有人自己的「关闭」（关闭权在人）', () => {
