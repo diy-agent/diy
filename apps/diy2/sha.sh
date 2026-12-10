@@ -85,7 +85,9 @@ _DEV_OPTS=(
   --opt "--resume:string[auto|off]:启动时自动恢复未投递消息（缺省：真生产 auto，lab/test/沙箱 off）"
   --arg "REST...:透传给 server/dev.ts 的其余参数（写在 -- 之后）"
 )
-sha.def "dev" "${_DEV_OPTS[@]}" --desc "开发：单端口（vite 挂进服务端，HMR），数据根 run/diy2/lab"
+sha.def "dev" "${_DEV_OPTS[@]}" --desc "开发：单端口（vite 挂进服务端，HMR），数据根 run/diy2/lab
+⚠️ 这是**长时间跑的进程**：别把输出接进 head/tail —— 管道被关会 SIGPIPE 把服务带走
+（2026-12-10 实测 ./sha.sh dev … 接 head -40：服务 26 秒后自己退了）。要后台就 > 日志 2>&1 &。"
 sha.def "lab" "${_DEV_OPTS[@]}" --desc "同 dev（保留旧名）"
 
 sha.def "migrate" \
