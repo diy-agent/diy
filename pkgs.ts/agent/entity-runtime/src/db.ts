@@ -2756,9 +2756,16 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
              * 2026-12-09：出厂值（颜色 / 人格）在建这一刻就写进本行 —— 没有模板可继承了。
              */
             const traits = defaultBotTraitsOf(domainType);
+            const at = Date.now();
+            /*
+             * 身份行先落（2026-12-10，u235 步 E）：`bots.id` 现在 `REFERENCES entities(id)`，
+             * 顺序反了就是外键报错。「领域就是 bot」的那一行身份就长在这里 —— 以前 83 个 bot
+             * 一个都没有，于是「一个领域一个可对话主体」在库里没有任何东西保证。
+             */
+            db.prepare("INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?, 'bot', ?)").run(botId, at);
             db.prepare(
                 'INSERT OR IGNORE INTO bots (id, domain_type, domain_id, created_at, color, instructions) VALUES (?,?,?,?,?,?)',
-            ).run(botId, domainType, domainId, Date.now(), traits.color, traits.instructions);
+            ).run(botId, domainType, domainId, at, traits.color, traits.instructions);
             db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return botId;
         },
@@ -3144,6 +3151,15 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<roomId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(roomId)}`);
+            /*
+             * 这个领域自己的 bot 的身份行（2026-12-10，u235 步 E）。
+             *
+             * `bots.id` 现在 `REFERENCES entities(id) ON DELETE CASCADE` —— 删掉这几行身份，
+             * bot 行就跟着走了（以前需要再写一条 `DELETE FROM bots`）。
+             * 先收拾会话（`removeJournalsOfRoom` 是按 `bots.domain_id` 找人的）。
+             */
+            removeJournalsOfRoom(roomId);
+            db.prepare('DELETE FROM entities WHERE id IN (SELECT id FROM bots WHERE domain_id = ?)').run(roomId);
             // 身份一行 + 域行（tasks / projects 靠 ON DELETE CASCADE 跟着走）
             db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）

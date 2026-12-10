@@ -378,10 +378,14 @@ describe('实体 + 域表', () => {
         expect(store.projectOf('p')?.workspace).toBe('~/b');
     });
 
-    it('bot 不是实体：写 bots 行不产生 entities 行', () => {
+    it('bot 是实体了（u235 步 E）：每个 bot 都有一行 `type = bot` 的身份', () => {
         const store = openTestStore(':memory:');
+        // 走真路径：`ensureBot` 建 bot 的同时建身份行（`bots.id` 是外键到 entities 的）
+        const id = store.ensureBot('task', 'task-b1');
+        expect(store.entityOf(id)).toMatchObject({ id, type: 'bot' });
+        // 测试里直接塞行的 helper 也会补身份行（否则外键就报错了）
         seedBot(store, { id: 'b1' });
-        expect(store.entityOf('b1')).toBeUndefined();
+        expect(store.entityOf('b1')?.type).toBe('bot');
     });
 
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {
