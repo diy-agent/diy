@@ -23,6 +23,7 @@ import type { RequestRecord } from '@diy-agent/chat-core';
 
 import { diy2 as client } from '../store';
 import { bytesOf, reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
+import { yamlOfRawBody } from '../lib/raw-yaml';
 import { CodePane, FoldHeader, SideBySideDiff } from './CodePane';
 
 /** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
@@ -981,6 +982,8 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
     const panes = panesOf(row.kind);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
     const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
+    // 原始请求怎么读：YAML 形状（缺省，人读）还是逐字节原文（对账 / 复制）
+    const [rawView, setRawView] = React.useState<'yaml' | 'json'>('yaml');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
     // `raw` 也要 inspect：原件里的 system 要拿本机那份来对账（u49）
     const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes' || pane === 'raw';
@@ -1050,7 +1053,32 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                         </div>
                     )}
                     <SystemReconcile rawSystem={shape?.system} localSystem={detail?.system} />
-                    <CodePane text={raw.data.body} empty="（请求体是空的）" height="max-h-96" />
+                    <div className="flex items-center gap-1 text-xs">
+                        {(['yaml', 'json'] as const).map((view) => (
+                            <button
+                                key={view}
+                                type="button"
+                                onClick={() => {
+                                    setRawView(view);
+                                }}
+                                className={
+                                    rawView === view
+                                        ? 'rounded border border-border px-1.5 py-0.5 text-foreground'
+                                        : 'rounded border border-transparent px-1.5 py-0.5 text-muted-foreground hover:text-foreground'
+                                }
+                            >
+                                {view === 'yaml' ? 'YAML' : '原文'}
+                            </button>
+                        ))}
+                        <span className="text-muted-foreground">
+                            {rawView === 'yaml' ? '（按 YAML 展开；内部 YAML 接成子节点，不回写原件）' : '（逐字节，对账 / 复制用）'}
+                        </span>
+                    </div>
+                    <CodePane
+                        text={rawView === 'yaml' ? yamlOfRawBody(raw.data.body) : raw.data.body}
+                        empty="（请求体是空的）"
+                        height="max-h-96"
+                    />
                 </div>
             );
         }
