@@ -35,7 +35,16 @@ const rooms: Room[] = [
         id: 'task:t-closed',
         type: 'task',
         modelKey: 'm',
-        data: { title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3 * 3600_000 },
+        // 编号是任务的唯一身份（标题会重名 / 被改）：历史区也得显示它
+        data: { title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3 * 3600_000, number: 42 },
+        botIds: [],
+    },
+    {
+        // 老数据：没有 data.number（编号是后加的）—— 不该拿 0 或 id 顶替
+        id: 'task:t-closed-legacy',
+        type: 'task',
+        modelKey: 'm',
+        data: { title: '老数据任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 5 * 3600_000 },
         botIds: [],
     },
     {
@@ -63,6 +72,16 @@ function render(): string {
 /** 从 SSR 出来的 HTML 里取一行：按行容器切段，找包含这个链接的那一段 */
 function rowOf(html: string, href: string): string {
     return html.split('class="group relative flex w-full').find((row) => row.includes(`href="${href}"`)) ?? '';
+}
+
+/**
+ * 历史任务行的切分点（与项目树不同：没有 `relative`）。
+ *
+ * 单独立一个：历史行要断言「编号 / 项目 tag / 关闭时刻」这些只属于这一区的字段，
+ * 用 `rowOf` 会切到项目树的行上去。
+ */
+function historyRowOf(html: string, href: string): string {
+    return html.split('class="group flex w-full').find((row) => row.includes(`href="${href}"`)) ?? '';
 }
 
 beforeEach(async () => {
@@ -96,6 +115,23 @@ describe('侧栏按注册表渲染', () => {
         expect(html).toContain('收工的任务');
         expect(html).toContain('未归属');
         expect(html).toContain('孤儿容器');
+    });
+
+    it('历史任务行显示任务编号（#n），老数据没编号就不画', () => {
+        // 用户 2026-12-09：历史任务列表要能看见任务序号。
+        // 项目树的任务行早就有（RoomRow），历史区漏了 —— 翻旧账时标题重名 / 被改过，
+        // 编号是唯一能认人的东西。
+        const html = render();
+        const closed = historyRowOf(html, '/room/task/t-closed');
+        expect(closed).toMatch(/>#42</);
+        // 位置与项目树一致：在状态图标之后、标题之前
+        expect(closed.indexOf('#42')).toBeLessThan(closed.indexOf('收工的任务'));
+        // 老数据没 number：不显示占位（0 / id 都不是编号）。
+        // 断言用 `>#n<` 这个形态，不用裸 `#` —— 切出来的这一行还会带上 buttons 的 class
+        // （里面就有 `&#x27;`），裸 `#` 会假阳性。
+        const legacy = historyRowOf(html, '/room/task/t-closed-legacy');
+        expect(legacy).toContain('老数据任务');
+        expect(legacy).not.toMatch(/>#\d+</);
     });
 
     it('运行态画在状态图标上：项目行不聚合子任务，行底色只表选中', async () => {
