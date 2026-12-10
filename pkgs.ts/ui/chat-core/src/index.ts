@@ -48,11 +48,14 @@ export {
 export { sessionCostOf, type SessionCost } from './cost';
 export {
     canManualRetry,
+    isRetryingAt,
     shouldOfferRetry,
     retryCountdownText,
     retryLineOf,
     retryRemainMsOf,
     retryTextOf,
+    retryWindowEndOf,
+    RETRY_WINDOW_GRACE_MS,
 } from './retry';
 export {
     botDisplayName,

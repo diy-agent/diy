@@ -9,12 +9,21 @@
 // 口径（用户选定）：**只显示本轮**，本轮还没有用量就不显示（不拿累计 / 0 顶替）。
 
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { TimelineEntry } from '@diy-agent/chat-core';
+import type { TimelineEntry, TurnRetryState } from '@diy-agent/chat-core';
 
 import { LiveStatusLine } from '../src/components/LiveStatusLine';
 import { runningLineOf } from '../src/components/RunningIndicator';
+
+// 「重试中」那一支要的是一份 `retry` 事实（真链路里由 store 给）—— 这里直接塞，
+// 不为了测一行文案去造一整个房间 / 连接。
+const mocks = vi.hoisted(() => ({ retry: undefined as TurnRetryState | undefined }));
+vi.mock('../src/components/useBotRetry', () => ({ useBotRetry: () => mocks.retry }));
+
+beforeEach(() => {
+    mocks.retry = undefined;
+});
 
 const bot = { id: 'b1', name: 'diy', color: '#111', role: 'bot' as const };
 
@@ -77,6 +86,38 @@ describe('LiveStatusLine', () => {
         );
         expect(html).toContain('aria-label="停这一轮"');
         expect(html.indexOf('aria-label="停这一轮"')).toBeLessThan(html.indexOf('执行中'));
+    });
+
+    // 2026-12-11 用户报：「第 1/5 次重试 … 重试后如果继续，状态并没有消失」。
+    // 根因：store 里的 `retrying` 只由 `turn.end` 清，而一轮能跑几分钟 ——
+    // 那行「第 1/5 次重试 · 0s 后」于是从重试那一刻一直挂到整轮结束。
+    // 现在只在**这次退避的窗口内**显示（`isRetryingAt`）。
+    it('重试的退避窗口内：左侧写「第 N/M 次重试」而不是「执行中」', () => {
+        mocks.retry = {
+            attempt: 1,
+            max: 5,
+            code: 'network/unreachable',
+            reason: '请求没送达',
+            delayMs: 2_000,
+            at: Date.now(),
+        };
+        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} roomId="r1" />);
+        expect(html).toContain('第 1/5 次重试');
+        expect(html).not.toContain('执行中');
+    });
+
+    it('退避窗口过了（重发已发出、在等首字）：交回「执行中」，不挂「第 1/5 次重试」', () => {
+        mocks.retry = {
+            attempt: 1,
+            max: 5,
+            code: 'network/unreachable',
+            reason: '请求没送达',
+            delayMs: 2_000,
+            at: Date.now() - 300_000,
+        };
+        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} roomId="r1" />);
+        expect(html).not.toContain('次重试');
+        expect(html).toContain('执行中');
     });
 });
 

@@ -10,7 +10,7 @@
 // 秒数只在右侧说一遍：「执行中」四个字不带秒（`RunningIndicator` 的 `runningLineOf`）——
 // 两个计时器同时跑，用户看到的就是同一件事跳两个数字（2026-12-09 实测）。
 
-import { elapsedText, liveUsageFactsOf, type TimelineEntry } from '@diy-agent/chat-core';
+import { elapsedText, isRetryingAt, liveUsageFactsOf, type TimelineEntry } from '@diy-agent/chat-core';
 import { Square } from 'lucide-react';
 
 import { Button } from '@diy-agent/ui-shadcn';
@@ -35,11 +35,15 @@ export function LiveStatusLine({
     onStopBot?: (botId: string) => void;
 }) {
     // 「正在重试」是**这一轮还在继续**的一种形态（用户原话：「并未出错退出，还在重试」）——
-    // 这时给「第 N/M 次 · 为什么 · 还要等多久」，而不是「正在等模型… 12s」这种废话
+    // 这时给「第 N/M 次 · 为什么 · 还要等多久」，而不是「正在等模型… 12s」这种废话。
+    //
+    // 但它只在**这次退避的窗口内**成立（`isRetryingAt`）：窗口过了就该交回 `RunningIndicator`。
+    // 否则那行会一直挂到这一轮结束（`retrying` 只由 `turn.end` 清）—— 一轮跑几分钟，
+    // 界面上就是「第 1/5 次重试 · 0s 后」永远不动（2026-12-11 用户报的那个 bug）。
     const retry = useBotRetry(roomId, entry.author?.id);
-    const retrying = retry !== undefined;
     const startedAt = entry.turn?.startedAt ?? entry.at;
     const now = useNow(true);
+    const retrying = isRetryingAt(retry, now);
     // 本轮用量（用户 2026-12-08：会话中就要显示花费 / tokens）。服务端每步推 `turn.usage`，
     // 所以这里是**已经花掉的**；还没有那一步（刚开跑 / 卡在等首个字）就不写 ——
     // 0 不是事实，写上去会被读成「这轮免费」（2026-12-09 用户裁：只显示本轮，没有就不显示）。
