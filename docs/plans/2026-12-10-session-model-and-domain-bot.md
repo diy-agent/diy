@@ -1,6 +1,6 @@
 # 会话模型重构计划 v2 —— 简化系统
 
-> 状态：草稿 v2（方向与判据已对齐，待用户拍开工顺序）
+> 状态：候选 —— 执行中（用户已定序 **B → C → D → E**，A 先做；已落地的几刀见 §7）
 >
 > v1 见同分支历史。v2 按用户 2026-12-10 的两条大目标重排：
 > **① 把 room 的事件都搬到「单 agent 会话事件」里；② 减少会话事件里 start/end 这类状态。**
@@ -52,16 +52,21 @@
 - 账本 / 日志：**停投递**（u236：切 `room.ts:1533` / `:1567` 两处 `sayEvent` + `tools/units.ts:43` 的宿主回调）；UI 账本页 / 日志栏照旧读表与 `<type>.journal`
 - 判据：时间线与下一轮上下文里不再出现账本 / 日志卡片；`events` 里 `delivery.*` 只剩 `failed` / `cancelled`；账本页/日志栏功能不变
 
-### 步 C：减少 start / end（目标 ②）
+### 步 C：减少 start / end（目标 ②）—— **核对完，无改动**
 
 - 结果类：读聚合表（`turn_settlements` 一行一轮、`flow_step_runs` 一步一行；实测 0 行 running）
 - 过程类：默认不投；若 UI 要「明显感知」，只投**单条 `end`（带 startedAt）**，不投成对的 start/end
 - 保留唯一例外：`turn_open` —— 它是「哪一轮没收尾」的一行表，不是事件
 - 判据：`events` 里没有 `*.start` / `*.end`（除非登记进白名单）；kill -9 后重启能认出未收尾的轮
+- **核对结论（2026-12-10）**：这一条本来就已经成立 —— ① 库里根本没有 `turn.start` / `turn.end`
+  事件（只是 RPC 广播，UI 的轮次尾注与 `flow.ts` 的 `onTurnEnd` 都靠它，**删不得**）；
+  ② 工作流阶段也没有成对的 start/end：`flow_step_runs` 一行一个终态，阶段开始就是那轮 bot 的 prompt，
+  结束对 bot 阶段压根没有通知、对人阶段是一条「进入「x」阶段 —— 等人确认」。所以 C 的活儿
+  从「减少」变成「核对」，将来真要过程可见再按「单条终态 + `startedAt`」加。
 
 ### 步 D：把 room 的壳剥掉（目标 ①）
 
-- 删 `room_members`（`members()` 读 `bots.domain_id`）；`room_status` 删表
+- 删 `room_members`（`members()` 读 `bots.domain_id`）；`room_status` 删表（**用户 2026-12-10 裁：先不动** —— 它生产 0 行、代码里没有生产者，而 u57 那条需求正是要它，两条口径打架，先挂着）
 - 房级运行时状态进 `BotSession`；`RoomActor` 退成转发壳（形状不动、测试不动）
 - `roomId` → `domainId` 改名（421 处，纯机械）
 - 判据：`rg room_members` = 0；`room_status` 不存在；行为与改名前逐条一致（现有测试全绿）
@@ -69,7 +74,7 @@
 ### 步 E：把「一领域一 bot」变成硬约束
 
 - 每个 bot 补 `entities` 行 + `bots.id REFERENCES entities(id)`；修 3 个悬空 `domain_id`
-- 事件 kind 白名单 guard 进 `./sha.sh check`（没人能悄悄加临时态事件）
+- 事件 kind 白名单 guard：登记表 `src/event-kinds.ts` + 未登记就念一句（**照写不拦**；要收紧到硬拦等登记表稳一轮）
 - 判据：两个 LEFT JOIN 挂空 = 0；新增未登记 kind 时 check 失败
 
 ## 4. 收益与代价
@@ -89,8 +94,25 @@
 4. 不合并 `RoomActor` 与 `BotSession`（收益来自「单 session」，步 D 就已拿到）
 5. 不迁 `entity_items` / `artifacts` / `events` 的键（已经是领域 id）
 
-## 6. 待拍
+## 6. 待拍（已定 / 仍挂着）
 
-1. **开工顺序**：建议 A → B → E → C → D（A 是前置；B/E 小且独立；C 看 UI 是否有「过程可见」需求；D 改动最大）
-2. **步 C 的 UI 选择**：turn / step 要不要「过程可见」（要的话只投单条 `end`）
-3. **#831（deliveries 派生对账）**：按新口径应瘦身为「failed 名单」，合或弃
+1. ~~开工顺序~~ → **用户 2026-12-10 裁：B → C → D → E**（A 先做）
+2. ~~步 C 的 UI 选择~~ → **用户跳过，按「先核对、要过程可见再加单条终态」处理**（核对结论：无改动可做）
+3. ~~#831（deliveries 派生对账）~~ → **用户裁：直接关**（`gh pr close 831`）；新口径下它要验的「完整状态机折叠」已不存在
+4. **仍挂着**：`room_status` —— u57 要它、12-10 的新口径要删它，用户裁「先不动」
+
+## 7. 执行进度
+
+| 步 | 落地 | 内容 |
+|---|---|---|
+| A | PR #841（`756e6817`） | `events.room_seq` + 唯一写入口 `insertEvent` + 迁移 075 回填 |
+| B | PR #843（`387a384f`） | 账本 / 日志不再投递进会话窗口（u236） |
+| B | PR #846 | 投递只把 `failed` / `cancelled` 落成事件（u234 ④） |
+| C | — | 核对完，无改动（见上） |
+| D-1 | PR #844（`921ad0bc`） | 删 `room_members`，成员由 `bots.domain_id` 派生 |
+| D-2 | — | `room_status`：用户裁「先不动」 |
+| D-3 | — | `roomId` → `domainId` 改名：未做（评审：风险高收益低，放最后） |
+| E-1 | PR #845 | bot 补身份行 + `bots.id` 外键（迁移 077；生产快照实测全部补齐，悬空归属已软删） |
+| E-2 | PR #847 | 事件类型登记表 + 未登记念一句（`src/event-kinds.ts`） |
+
+判据都取在**生产库快照**（`VACUUM INTO` 副本）上跑一遍迁移 + 对账，不是只看测试绿。
