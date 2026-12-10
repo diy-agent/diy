@@ -400,9 +400,10 @@ describe('D 逐步增量：每步相对上一步变了什么', () => {
         writeJournal('bot-1', [journalOf(1, first), journalOf(1, second)]);
         const report = inspectTurn({ home, turnId: TURN });
         expect(report.deltas).toHaveLength(2);
-        // 第一次没有上一步
+        // 第一次没有上一步：它是「初始请求」，把这一轮带上来的东西全列成新增
         expect(report.deltas[0]!.comparedTo).toBeUndefined();
-        expect(report.deltas[0]!.summary).toContain('首个请求');
+        expect(report.deltas[0]!.initial).toBe(true);
+        expect(report.deltas[0]!.summary).toContain('初始请求');
         // 第二次：一条新增，role 是 tool
         const delta = report.deltas[1]!;
         expect(delta.comparedTo).toBe(1);
@@ -480,5 +481,75 @@ describe('D 逐步增量：每步相对上一步变了什么', () => {
         expect(delta.tools).toBe('unknown');
         expect(delta.summary).toContain('system 未知');
         expect(delta.summary).toContain('工具 未知');
+    });
+});
+
+describe('D5 初始请求 = 相对空请求（用户：第一行不能是空的）', () => {
+    it('system 各节 / 工具 / 首条输入都列成「新增」，字节与 span 对得上', () => {
+        const messages = [{ role: 'user', content: '开工' }];
+        const chunks = [
+            { label: '产品约定', bytes: 3000, hash: 'c1' },
+            { label: '变量树', bytes: 1200, hash: 'c2' },
+        ];
+        writeSpans([
+            { trace_id: TRACE, name: 'diy2.turn', at: 't0', attrs: { 'diy2.turn.id': TURN } },
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                at: 't1',
+                attrs: {
+                    // 4200 = 上面两节之和；工具 500 = 两个工具之和
+                    'diy2.request.system_bytes': 4200,
+                    'diy2.request.tools_bytes': 500,
+                    'diy2.request.tool_names': 'bash,read',
+                    'diy2.request.messages_count': messages.length,
+                    'diy2.request.messages_bytes': 60,
+                    'gen_ai.input.messages': JSON.stringify([
+                        { role: 'user', parts: [{ type: 'text', content: '开工' }] },
+                    ]),
+                },
+            },
+        ]);
+        writeJournal('bot-1', [
+            {
+                type: 'request',
+                at: 'x',
+                turn: 1,
+                turnId: TURN,
+                bytes: 4760,
+                segments: [
+                    { kind: 'system', bytes: 4200, hash: 'sys-1', systemChunks: chunks },
+                    {
+                        kind: 'tools',
+                        bytes: 500,
+                        hash: 'tools-1',
+                        tools: [
+                            { name: 'bash', bytes: 300, hash: 't1' },
+                            { name: 'read', bytes: 200, hash: 't2' },
+                        ],
+                    },
+                    {
+                        kind: 'messages',
+                        bytes: 60,
+                        hash: 'm1',
+                        messages: [{ role: 'user', bytes: 60, hash: 'h-开工', preview: '开工' }],
+                    },
+                ],
+            },
+        ]);
+        const delta = inspectTurn({ home, turnId: TURN }).deltas[0]!;
+        expect(delta.initial).toBe(true);
+        // 一句话里带上 system / 工具 / 消息的体量（与 span 上的字节同一份数）
+        expect(delta.summary).toContain('system 4.1KB（2 节）');
+        expect(delta.summary).toContain('工具 500B（2 个）');
+        expect(delta.summary).toContain('1 条输入消息');
+        // 逐项：system 各节 / 工具 / 输入消息全部「新增」
+        expect(delta.systemItems).toEqual([
+            { label: '产品约定', change: 'added', deltaBytes: 3000 },
+            { label: '变量树', change: 'added', deltaBytes: 1200 },
+        ]);
+        expect(delta.toolItems?.map((item) => item.label)).toEqual(['bash', 'read']);
+        expect(delta.items).toHaveLength(1);
+        expect(delta.items[0]).toMatchObject({ change: 'added', role: 'user', preview: '开工' });
     });
 });

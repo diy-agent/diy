@@ -424,6 +424,15 @@ export interface RequestDelta {
     readonly index: number;
     /** 相对哪一次（1 起）；第一次请求没有 */
     readonly comparedTo?: number;
+    /**
+     * 这一条是**初始请求**：没有「上一步」，所以拿**空请求**当基线比 ——
+     * 于是这次带上了什么（system 各节 / 工具 / 首条输入）全是「新增」。
+     *
+     * 为什么这么做（用户 2026-12-10）：「第一行为啥是空的，第一行应该是有系统提示词」。
+     * 原来这里只返回一句「没有上一步可比」，而「系统提示词」页签又被取消了 ——
+     * 于是**第一次请求点开是一片空**，而那正是「这一轮拿什么开的场」。
+     */
+    readonly initial?: boolean;
     /** 消息条数 / 消息字节的增减（按会话日志或 span 的 `diy2.request.messages_*`） */
     readonly countDelta: number;
     readonly bytesDelta: number;
@@ -601,6 +610,13 @@ function diffParts(
     return { verdict: complete ? 'same' : 'unknown', items };
 }
 
+/** 字节数说人话（不带符号：`44.1KB`） */
+function bytesText(bytes: number): string {
+    if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)}MB`;
+    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+    return `${String(bytes)}B`;
+}
+
 /** 字节数说人话（与界面同一个函数口径：B / KB / MB） */
 function sizeText(bytes: number): string {
     const abs = Math.abs(bytes);
@@ -640,17 +656,48 @@ export function deltasOf(requests: readonly InspectRequest[]): RequestDelta[] {
     return requests.map((request, index) => {
         const previous = index === 0 ? undefined : requests[index - 1];
         if (previous === undefined) {
-            const base = {
+            // 初始请求：基线 = 空请求 ⇒ 带上的东西全是「新增」（system 节 / 工具 / 首条输入）
+            const items: DeltaItem[] = request.messages.map((message, i) => ({
+                change: 'added' as const,
+                role: message.role,
+                index: i + 1,
+                bytes: message.bytes,
+                deltaBytes: message.bytes,
+                ...(message.preview === undefined ? {} : { preview: message.preview }),
+            }));
+            const systemItems: DeltaPart[] = (request.systemChunks ?? []).map((chunk) => ({
+                label: chunk.label,
+                change: 'added' as const,
+                deltaBytes: chunk.bytes,
+            }));
+            const toolItems: DeltaPart[] = (request.tools ?? []).map((tool) => ({
+                label: tool.name,
+                change: 'added' as const,
+                deltaBytes: tool.bytes,
+            }));
+            const systemText =
+                request.bytes.system === 0
+                    ? '没有 system'
+                    : `system ${bytesText(request.bytes.system)}` +
+                      (systemItems.length === 0 ? '' : `（${String(systemItems.length)} 节）`);
+            const toolsText =
+                (request.tools ?? []).length === 0
+                    ? '没有工具'
+                    : `工具 ${bytesText(request.bytes.tools)}（${String((request.tools ?? []).length)} 个）`;
+            return {
                 index: index + 1,
-                countDelta: 0,
-                bytesDelta: 0,
+                initial: true,
+                countDelta: request.messages.length,
+                bytesDelta: request.bytes.messages,
                 rewritten: false,
-                alignment: 'hash' as const,
-                items: [],
-                system: 'unknown' as const,
-                tools: 'unknown' as const,
+                alignment: 'hash',
+                items,
+                ...(systemItems.length === 0 ? {} : { systemItems }),
+                system: systemItems.length === 0 ? 'unknown' : 'changed',
+                ...(toolItems.length === 0 ? {} : { toolItems }),
+                tools: toolItems.length === 0 ? 'unknown' : 'changed',
+                summary: `初始请求：${systemText} · ${toolsText} · ${String(request.messages.length)} 条输入消息 / ${bytesText(request.bytes.messages)}`,
             };
-            return { ...base, summary: '首个请求（没有上一步可比）' };
         }
         const messages = diffMessages(previous.messages, request.messages);
         // system：有分节指纹就**定位到节**（最有用的粒度），只有整体指纹就只说变没变，都没有⇒unknown

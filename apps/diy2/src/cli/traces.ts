@@ -629,8 +629,11 @@ export function renderInspect(report: InspectReport, options: { full?: boolean }
 
 /** 逐步增量那几行（u37）：一句话 + 逐条，最多列 20 条 */
 function deltaLines(delta: RequestDelta, full: boolean): string[] {
+    // 初始请求没有「上一步」，只报它带上了什么（system 各节 / 工具 / 首条输入）
     const lines: string[] = [
-        `  相对 #${delta.comparedTo === undefined ? '—' : String(delta.comparedTo)}：${delta.summary}`,
+        delta.initial === true
+            ? `  ${delta.summary}`
+            : `  相对 #${delta.comparedTo === undefined ? '—' : String(delta.comparedTo)}：${delta.summary}`,
     ];
     if (delta.rewritten) {
         lines.push('    （历史被整体重写 —— 压缩之后逐条对齐不可靠，只给计数）');

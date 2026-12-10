@@ -16,7 +16,7 @@
 // 与「对话」视图的分工：那个说「谁说了什么」（给人读），这个说「机器做了什么」
 // （给排查读）。两个视图看**同一份数据**，数字必须对得上。
 
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
 import type { RequestRecord } from '@diy-agent/chat-core';
@@ -125,7 +125,25 @@ interface LedgerRow {
  * 工具靠 `tools_bytes` + 名单。**判不出就写「未知」** —— 不说成「未变」。
  */
 function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSpan): string {
-    if (previous === undefined) return '首个请求（没有上一步可比）';
+    if (previous === undefined) {
+        // 第一次请求：说它**带上了什么**（用户 2026-12-10：「第一行不能是空的」）
+        const attrs = current.attrs ?? {};
+        const system = num(attrs['diy2.request.system_bytes']);
+        const chunks = num(attrs['diy2.request.system_chunks']);
+        const tools = num(attrs['diy2.request.tools_bytes']);
+        const toolsCount = num(attrs['diy2.request.tools_count']);
+        const count = num(attrs['diy2.request.messages_count']);
+        const initial: string[] = [];
+        if (system !== undefined) {
+            initial.push(
+                `system ${kb(system)}${chunks === undefined || chunks === 0 ? '' : `（${String(chunks)} 节）`}`,
+            );
+        }
+        if (tools !== undefined)
+            initial.push(`工具 ${kb(tools)}${toolsCount === undefined ? '' : `（${String(toolsCount)} 个）`}`);
+        if (count !== undefined) initial.push(`${String(count)} 条输入`);
+        return initial.length === 0 ? '初始请求' : `初始请求 · ${initial.join(' · ')}`;
+    }
     const a = previous.attrs ?? {};
     const b = current.attrs ?? {};
     const parts: string[] = [];
@@ -371,6 +389,8 @@ interface DeltaPartView {
 interface RequestDeltaView {
     index: number;
     comparedTo?: number;
+    /** 初始请求（没有上一步）：带上的东西全是「新增」，标题写「初始上下文」 */
+    initial?: boolean;
     countDelta: number;
     bytesDelta: number;
     rewritten: boolean;
@@ -499,6 +519,16 @@ function MessageBlock({ message }: { message: InspectMessageView }): React.JSX.E
     );
 }
 
+/**
+ * span 上的 system 全文是否被预算截断（`fittedSystemOf` 会留 `…(+N chars)` 尾巴）。
+ *
+ * 为什么要判：这份全文受 span 属性预算管，44KB 的 system 只能留一段 —— 不标出来的话，
+ * 人会把它当成「上游真收到的那一份」。
+ */
+function isTruncated(text: string): boolean {
+    return /…\(\+\d+ chars\)$/.test(text);
+}
+
 /** 带符号的字节数（`+685B` / `−1.2KB`） */
 function signed(bytes: number): string {
     if (bytes === 0) return '±0B';
@@ -529,7 +559,16 @@ function ChangeTag({ change }: { change: 'added' | 'removed' | 'modified' }): Re
  * 数据是服务端算好的（`inspect.deltas`）—— 命令 `diy2 traces inspect` 用的是同一份，
  * 所以「行上写 +2 条、点开写 +3 条」这种事不会发生。
  */
-function DeltaBody({ delta }: { delta?: RequestDeltaView }): React.JSX.Element {
+function DeltaBody({
+    delta,
+    detail,
+}: {
+    delta?: RequestDeltaView;
+    /** 初始请求要能展开 system 全文，全文在 `requests[i].system` 里 */
+    detail?: InspectRequestView;
+}): React.JSX.Element {
+    // system 全文默认收起：44KB 铺开就没法扫了（用户裁「点开看全文」，不是「替我全铺开」）
+    const [showSystem, setShowSystem] = React.useState(false);
     if (delta === undefined) {
         return (
             <div className="py-1 text-xs text-muted-foreground">
@@ -537,6 +576,15 @@ function DeltaBody({ delta }: { delta?: RequestDeltaView }): React.JSX.Element {
             </div>
         );
     }
+    if (delta.initial === true)
+        return (
+            <InitialContext
+                delta={delta}
+                detail={detail}
+                showSystem={showSystem}
+                onToggleSystem={() => setShowSystem((v) => !v)}
+            />
+        );
     if (delta.comparedTo === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">首个请求：没有上一步可比。</div>;
     }
@@ -612,6 +660,97 @@ function DeltaBody({ delta }: { delta?: RequestDeltaView }): React.JSX.Element {
     );
 }
 
+/**
+ * 初始请求：这一轮**开工时带了什么**（system 各节 / 工具 / 首条输入）。
+ *
+ * 2026-12-10 用户：「第一行为啥是空的，第一行应该是有系统提示词」。
+ * 原来第一次请求只有一句「没有上一步可比」，而「系统提示词」页签又被取消了 ——
+ * 恰好把「这一轮拿什么开的场」弄丢了。现在把它当「相对空请求」逐项列出来。
+ */
+function InitialContext({
+    delta,
+    detail,
+    showSystem,
+    onToggleSystem,
+}: {
+    delta: RequestDeltaView;
+    detail?: InspectRequestView;
+    showSystem: boolean;
+    onToggleSystem: () => void;
+}): React.JSX.Element {
+    return (
+        <div className="space-y-1.5">
+            <div className="text-xs">
+                <span className="font-medium text-foreground">初始上下文</span>
+                <span className="ml-2 text-muted-foreground">{delta.summary.replace(/^初始请求：/, '')}</span>
+            </div>
+            {(delta.systemItems ?? []).length === 0 ? null : (
+                <div className="space-y-0.5">
+                    <button
+                        type="button"
+                        onClick={onToggleSystem}
+                        className="flex items-center gap-1 text-xs text-primary hover:underline"
+                    >
+                        <ChevronRight className={`size-3 ${showSystem ? 'rotate-90' : ''}`} />
+                        system 分节（{String((delta.systemItems ?? []).length)} 节
+                        {detail?.system === undefined
+                            ? '，全文拿不到'
+                            : isTruncated(detail.system)
+                              ? '，全文在 span 上被截断（见文末 …(+N chars)）'
+                              : `，全文 ${String(detail.system.length)} 字`}
+                        ）
+                    </button>
+                    {(delta.systemItems ?? []).map((part) => (
+                        <div key={part.label} className="flex gap-2 pl-4 text-xs">
+                            <span className="shrink-0 tabular-nums text-muted-foreground">{kb(part.deltaBytes)}</span>
+                            <span className="min-w-0 truncate text-foreground">{part.label}</span>
+                        </div>
+                    ))}
+                    {showSystem ? (
+                        <TextBlock
+                            text={detail?.system}
+                            empty="拿不到 system 全文：正文开关关着，或 trace 文件已轮转（`diy2 traces inspect` 也是同一份）"
+                        />
+                    ) : null}
+                </div>
+            )}
+            {(delta.toolItems ?? []).length === 0 ? null : (
+                <div className="space-y-0.5">
+                    <div className="text-xs text-muted-foreground">
+                        工具（{String((delta.toolItems ?? []).length)} 个）
+                    </div>
+                    {(delta.toolItems ?? []).map((part) => (
+                        <div key={part.label} className="flex gap-2 pl-4 text-xs">
+                            <span className="shrink-0 tabular-nums text-muted-foreground">{kb(part.deltaBytes)}</span>
+                            <span className="min-w-0 truncate font-mono text-foreground">{part.label}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+            <div className="space-y-1">
+                <div className="text-xs text-muted-foreground">输入消息（{String(delta.items.length)} 条）</div>
+                {delta.items.map((item) => (
+                    <div
+                        key={`${item.change}-${String(item.index)}`}
+                        className="border-b border-border/40 pb-1 last:border-b-0"
+                    >
+                        <div className="flex items-center gap-2 text-xs">
+                            <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">
+                                {item.role}
+                            </span>
+                            <span className="tabular-nums text-muted-foreground">#{String(item.index)}</span>
+                            <span className="tabular-nums text-muted-foreground">{kb(item.bytes)}</span>
+                        </div>
+                        <div className="break-words font-mono text-xs text-foreground">
+                            {item.preview ?? `（这条 ${kb(item.bytes)}，正文未捕）`}
+                        </div>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 /** 「全量」主体：这次实际发出去的全部消息 */
 function FullInputBody({ detail }: { detail: InspectRequestView }): React.JSX.Element {
     if (detail.messages.length === 0) {
@@ -627,14 +766,19 @@ function FullInputBody({ detail }: { detail: InspectRequestView }): React.JSX.El
 }
 
 /** 一行：点开看全部属性 / 全文 */
-function LedgerRowView({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
-    const [open, setOpen] = React.useState(false);
+/**
+ * 右侧详情面板：被选中那一步的全部内容。
+ *
+ * 2026-12-10 用户：「不是 demo 里的左右结构」—— 原来是行内展开、整列堆叠，
+ * 现在左边只放账本（点行 = 选中），右边是这个面板。
+ */
+function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
     const panes = panesOf(row.kind);
-    // 首屏「差异」（用户 2026-12-10）：展开一个模型请求行就该直接看到「比上一步多了什么」
+    // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
     const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'input' : 'overview');
     const [mode, setMode] = React.useState<'diff' | 'full'>('diff');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
-    const needsInspect = open && pane === 'input';
+    const needsInspect = pane === 'input';
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const delta = row.requestIndex === undefined ? undefined : data?.deltas?.[row.requestIndex - 1];
@@ -701,80 +845,132 @@ function LedgerRowView({ row, turnId }: { row: LedgerRow; turnId: string }): Rea
                         {mode === 'diff' ? '相对上一步的变化' : '这次实际发出去的全部消息'}
                     </span>
                 </div>
-                {mode === 'diff' ? <DeltaBody delta={delta} /> : <FullInputBody detail={detail} />}
+                {mode === 'diff' ? <DeltaBody delta={delta} detail={detail} /> : <FullInputBody detail={detail} />}
             </>
         );
     };
 
     return (
-        <div className="border-b border-border/50 last:border-b-0">
-            <button
-                type="button"
-                onClick={() => setOpen((value) => !value)}
-                className="flex w-full items-start gap-2 px-3 py-1.5 text-left text-xs hover:bg-accent"
-            >
-                {open ? (
-                    <ChevronDown className="mt-0.5 size-3 shrink-0 opacity-60" />
-                ) : (
-                    <ChevronRight className="mt-0.5 size-3 shrink-0 opacity-60" />
+        <div className="flex h-full min-h-0 flex-col">
+            <div className="border-b border-border px-3 py-2">
+                <div className="flex items-center gap-2 text-xs">
+                    <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
+                    {row.subtitle === undefined ? null : (
+                        <span className="min-w-0 truncate text-muted-foreground">{row.subtitle}</span>
+                    )}
+                    <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{ms(row.durationMs)}</span>
+                    {row.failed ? <span className="shrink-0 text-destructive">失败</span> : null}
+                </div>
+                {row.metrics.length > 0 ? (
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-foreground">
+                        {row.metrics.map((metric) => (
+                            <span key={metric.key}>
+                                <span className="opacity-60">{metric.key} </span>
+                                {metric.text}
+                            </span>
+                        ))}
+                    </div>
+                ) : null}
+                {row.deltaBadge === undefined ? null : (
+                    <div className="mt-1 min-w-0 truncate text-xs text-muted-foreground">
+                        <span className="opacity-60">较上一步 </span>
+                        {row.deltaBadge}
+                    </div>
                 )}
+            </div>
+            {panes.length > 1 ? (
+                <div className="flex gap-1 border-b border-border/60 px-3 py-1">
+                    {panes.map((id) => (
+                        <button
+                            key={id}
+                            type="button"
+                            onClick={() => setPane(id)}
+                            className={`rounded px-1.5 py-0.5 text-xs ${
+                                pane === id
+                                    ? 'bg-accent text-foreground'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            }`}
+                        >
+                            {PANE_LABEL[id]}
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+            <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{bodyOf()}</div>
+        </div>
+    );
+}
+
+/**
+ * 左侧账本里的一行：**点它只负责选中**，不再就地展开。
+ *
+ * 选中态用 `bg-accent`（语义色，见 DESIGN）；增量徽标留在行上 ——
+ * 人不用点开也能看出「这一轮为什么变大」。
+ */
+function RowButton({
+    row,
+    selected,
+    onSelect,
+}: {
+    row: LedgerRow;
+    selected: boolean;
+    onSelect: () => void;
+}): React.JSX.Element {
+    return (
+        <button
+            type="button"
+            onClick={onSelect}
+            aria-pressed={selected}
+            className={`flex w-full flex-col gap-0.5 border-b border-border/50 px-3 py-1.5 text-left text-xs last:border-b-0 ${
+                selected ? 'bg-accent' : 'hover:bg-accent/60'
+            }`}
+        >
+            <span className="flex items-center gap-2">
+                <ChevronRight className={`size-3 shrink-0 opacity-60 ${selected ? '' : 'invisible'}`} />
                 <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
                 {row.subtitle === undefined ? null : (
                     <span className="min-w-0 truncate text-muted-foreground">{row.subtitle}</span>
                 )}
                 <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{ms(row.durationMs)}</span>
                 {row.failed ? <span className="shrink-0 text-destructive">失败</span> : null}
-            </button>
-            {row.metrics.length > 0 ? (
-                <div className="flex flex-wrap gap-x-3 gap-y-0.5 px-3 pb-1.5 pl-9 text-xs">
-                    {row.metrics.map((metric) => (
-                        <span key={metric.key} className="tabular-nums text-foreground">
+            </span>
+            {row.metrics.length === 0 ? null : (
+                <span className="flex flex-wrap gap-x-2 pl-5 tabular-nums text-muted-foreground">
+                    {row.metrics.slice(0, 6).map((metric) => (
+                        <span key={metric.key}>
                             <span className="opacity-60">{metric.key} </span>
                             {metric.text}
                         </span>
                     ))}
-                </div>
-            ) : null}
-            {/* 相对上一步的增量（u38）：不点开也能看出「这一轮为什么变大」 */}
-            {row.deltaBadge === undefined ? null : (
-                <div className="flex px-3 pb-1.5 pl-9 text-xs">
-                    <span className="min-w-0 truncate text-muted-foreground">
-                        <span className="opacity-60">较上一步 </span>
-                        {row.deltaBadge}
-                    </span>
-                </div>
+                </span>
             )}
-            {open ? (
-                <div className="border-t border-border/50 bg-muted/40">
-                    {panes.length > 1 ? (
-                        <div className="flex gap-1 border-b border-border/40 px-3 py-1">
-                            {panes.map((id) => (
-                                <button
-                                    key={id}
-                                    type="button"
-                                    onClick={() => setPane(id)}
-                                    className={`rounded px-1.5 py-0.5 text-xs ${
-                                        pane === id
-                                            ? 'bg-accent text-foreground'
-                                            : 'text-muted-foreground hover:text-foreground'
-                                    }`}
-                                >
-                                    {PANE_LABEL[id]}
-                                </button>
-                            ))}
-                        </div>
-                    ) : null}
-                    <div className="max-h-72 overflow-auto px-3 py-1.5">{bodyOf()}</div>
-                </div>
-            ) : null}
-        </div>
+            {row.deltaBadge === undefined ? null : (
+                <span className="min-w-0 truncate pl-5 text-muted-foreground">
+                    <span className="opacity-60">较上一步 </span>
+                    {row.deltaBadge}
+                </span>
+            )}
+        </button>
     );
 }
 
 /** 一轮：轮头 + 行 */
-function LedgerTurnView({ turn, index, total }: { turn: LedgerTurn; index: number; total: number }): React.JSX.Element {
+function LedgerTurnView({
+    turn,
+    index,
+    total,
+    active,
+    onSelect,
+}: {
+    turn: LedgerTurn;
+    index: number;
+    total: number;
+    /** 当前选中的是（哪一轮的第几步）；不在这轮里就全部未选中 */
+    active: { turnId: string; index: number } | null;
+    onSelect: (rowIndex: number) => void;
+}): React.JSX.Element {
     return (
-        <div className="rounded-md border border-border">
+        <div className="overflow-hidden rounded-md border border-border">
             <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5 text-xs">
                 <span className="font-medium text-foreground">第 {String(total - index)} 轮</span>
                 <span className="tabular-nums text-muted-foreground">{ms(turn.durationMs)}</span>
@@ -786,7 +982,12 @@ function LedgerTurnView({ turn, index, total }: { turn: LedgerTurn; index: numbe
                 <div className="px-3 py-2 text-xs text-muted-foreground">这一轮没有可展示的步骤</div>
             ) : (
                 turn.rows.map((row, rowIndex) => (
-                    <LedgerRowView key={`${row.kind}-${String(rowIndex)}`} row={row} turnId={turn.turnId} />
+                    <RowButton
+                        key={`${row.kind}-${String(rowIndex)}`}
+                        row={row}
+                        selected={active?.turnId === turn.turnId && active.index === rowIndex}
+                        onSelect={() => onSelect(rowIndex)}
+                    />
                 ))
             )}
         </div>
@@ -875,6 +1076,27 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
 
     const turns = React.useMemo(() => buildLedger(spans ?? []), [spans]);
 
+    /**
+     * 选中「哪一轮的第几步」。缺省 = 最新一轮里**最后一个模型请求** ——
+     * 人打开执行视图最想看的是「刚刚那一步」。
+     */
+    const [selected, setSelected] = React.useState<{ turnId: string; index: number } | null>(null);
+    const fallback = React.useMemo(() => {
+        const turn = turns[0];
+        if (turn === undefined) return null;
+        let lastRequest = -1;
+        turn.rows.forEach((row, rowIndex) => {
+            if (row.kind === 'request') lastRequest = rowIndex;
+        });
+        return { turnId: turn.turnId, index: lastRequest >= 0 ? lastRequest : 0 };
+    }, [turns]);
+    const active = selected ?? fallback;
+    const activeRow = React.useMemo(() => {
+        if (active === null) return undefined;
+        const turn = turns.find((item) => item.turnId === active.turnId);
+        return turn?.rows[active.index];
+    }, [turns, active]);
+
     if (failed !== undefined) {
         return <div className="p-6 text-sm text-destructive">{failed}</div>;
     }
@@ -907,18 +1129,40 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         );
     }
     return (
-        <div className="space-y-3 p-4">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span>{turns.length} 轮</span>
-                <span>·</span>
-                <span>{spans.length} 条 span</span>
-                <span>·</span>
-                {/* 说清数据怎么来的 —— 改成推送后这里还写着「每 2 秒刷新」（u32 的遗留文案） */}
-                <span>来自内存，实时推送（不用等落盘）</span>
+        <div className="flex h-full min-h-0 flex-col gap-2 p-3 md:flex-row">
+            {/* 左：账本（按轮分组，点行 = 选中） */}
+            <div className="flex min-h-0 flex-col gap-2 overflow-auto md:w-1/2">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span>{turns.length} 轮</span>
+                    <span>·</span>
+                    <span>{spans.length} 条 span</span>
+                    <span>·</span>
+                    {/* 说清数据怎么来的 —— 改成推送后这里还写着「每 2 秒刷新」（u32 的遗留文案） */}
+                    <span>来自内存，实时推送（不用等落盘）</span>
+                </div>
+                {turns.map((turn, index) => (
+                    <LedgerTurnView
+                        key={turn.turnId}
+                        turn={turn}
+                        index={index}
+                        total={turns.length}
+                        active={active}
+                        onSelect={(rowIndex) => setSelected({ turnId: turn.turnId, index: rowIndex })}
+                    />
+                ))}
             </div>
-            {turns.map((turn, index) => (
-                <LedgerTurnView key={turn.turnId} turn={turn} index={index} total={turns.length} />
-            ))}
+            {/* 右：选中那一步的详情 */}
+            <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border md:w-1/2">
+                {activeRow === undefined ? (
+                    <div className="p-4 text-xs text-muted-foreground">左边选一步，这里看它到底做了什么。</div>
+                ) : (
+                    <RowDetail
+                        key={`${active?.turnId ?? ''}-${String(active?.index ?? -1)}`}
+                        row={activeRow}
+                        turnId={active?.turnId ?? ''}
+                    />
+                )}
+            </div>
         </div>
     );
 }
