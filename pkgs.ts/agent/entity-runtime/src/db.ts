@@ -1935,17 +1935,20 @@ function deriveAsks(db: DatabaseSync, entityId: string): AskRecord[] {
 /**
  * 投递状态 → 事件名（2026-12-10，u234）。
  *
- * 五个状态各一条：`pending → queued`、`working`、`delivered`、`failed`、`cancelled`。
- * 用 `<域>.<事>` 的写法与 `ask.*` / `<type>.journal` 一致。
+ * **只有异常终态才落事件**（`failed` / `cancelled`）。用户 2026-12-10 的判据：
+ * 「投递 session 的意思就是持久化参与会话，你只是个中间状态，为啥要参与会话的持久事件？」——
+ * 即「要不要进事件流」看的是**需不需要投递到会话**，不是「它是不是临时态」。
+ *
+ *   · `queued` / `working` / `delivered` 不落 —— 「排上了 / 正在读 / 读到了」是投递自己的账
+ *     （`deliveries` 表照旧记，8 个状态想记就记），会话里不需要看见；
+ *   · 成功的事实在别处有更真的真源：它已经进了 items / 会话 transcript；
+ *   · 只有「没送到」要被人看见，所以只留这两个终态。
+ *
+ * ⚠️ 历史库里 072 回填过的 `delivery.queued` / `.working` / `.delivered` 事件**不动**：
+ * 事件流 append-only，删历史等于抹掉当时发生过的事。
  */
 function deliveryEventOf(state: string): string | undefined {
     switch (state) {
-        case 'pending':
-            return 'delivery.queued';
-        case 'working':
-            return 'delivery.working';
-        case 'delivered':
-            return 'delivery.delivered';
         case 'failed':
             return 'delivery.failed';
         case 'cancelled':

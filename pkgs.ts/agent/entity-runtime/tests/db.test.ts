@@ -482,11 +482,11 @@ describe('提问（asks）持久化', () => {
         expect(store.asksOf(room.id)[0]).toMatchObject({ state: 'answered', answer, settledAt: 200 });
     });
 
-    it('投递双写：每次状态推进留一条事件，重复推进不重复记', () => {
+    it('投递只把**异常终态**落成事件（成功的那几步是投递自己的账）', () => {
         /*
-         * u234 第 1 步。deliveries 不能像文档设想的那样「消息进 events 就算送达」——
-         * 实测 3255 行里只有 1037 行的 bot_id 出现在 `target.members` 里，
-         * 且 `mode` / `turn` / `turnId` 三样 target 里根本没有。
+         * 2026-12-10 用户裁：「投递 session 的意思就是持久化参与会话，你只是个中间状态，
+         * 为啥要参与会话的持久事件」—— 判据是「需不需要投递到会话」，不是「是不是临时态」。
+         * 所以 queued / working / delivered 不落事件，表里照记。
          */
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
@@ -495,37 +495,36 @@ describe('提问（asks）持久化', () => {
         store.setDelivery({ ...base, state: 'pending', text: '你好', mode: 'human', turn: 1, turnId: 'turn-1' });
         store.setDelivery({ ...base, state: 'working' });
         store.setDelivery({ ...base, state: 'delivered' });
-        // 幂等：同一个状态再写一次不该多记一条
-        store.setDelivery({ ...base, state: 'delivered' });
 
         const rows = store.db
             .prepare("SELECT event, data FROM events WHERE event LIKE 'delivery.%' ORDER BY seq ASC")
             .all() as Array<{ event: string; data: string }>;
-        expect(rows.map((row) => row.event)).toEqual([
-            'delivery.queued',
-            'delivery.working',
-            'delivery.delivered',
-        ]);
-        // `turn` / `turnId` / `mode` 是 deliveries 独有的事实，必须带进事件里
-        expect(JSON.parse(rows[0]!.data)).toMatchObject({
-            messageId: 'msg-1',
-            botId: 'bot:a',
-            mode: 'human',
-            turn: 1,
-            turnId: 'turn-1',
-        });
+        expect(rows).toEqual([]);
+        // 但表里那几步照旧记着（它自己的账）：
+        expect(store.listDeliveries(room.id).map((row) => row.state)).toEqual(['delivered']);
     });
 
-    it('投递失败也留事件，且带着结局', () => {
+    it('坏掉的那两条落成事件，且带着「哪一步、给谁、什么结局」', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'bot:a', state: 'pending' });
         store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'bot:a', state: 'failed' });
-        const row = store.db
-            .prepare("SELECT data FROM events WHERE event = 'delivery.failed'")
-            .get() as { data: string } | undefined;
+
+        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.failed'").get() as
+            | { data: string }
+            | undefined;
         expect(row).toBeDefined();
         expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-2', botId: 'bot:a' });
+    });
+
+    it('撤回（cancelled）也落事件 —— 它同样是「没送到」的一种', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'bot:a', state: 'cancelled' });
+        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.cancelled'").get() as
+            | { data: string }
+            | undefined;
+        expect(row).toBeDefined();
+        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-3', botId: 'bot:a' });
     });
 
     it('双写：每次状态转换都留一条事件（表仍是唯一真源）', () => {
