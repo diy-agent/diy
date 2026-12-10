@@ -806,11 +806,17 @@ export interface Store {
      */
     appendEvent(input: { event: string; subject: string; actor?: string | null; data?: unknown; at?: number }): number;
     /** 某个实体的事件（新→旧）；`prefix` 非空时只取该前缀（如 `task.unit.`） */
+    /**
+     * 某领域最近的事件（新→旧）。
+     *
+     * `seq` = 全局 rowid（跨房可比先后 / 审计），`roomSeq` = **房内序号**
+     * （2026-12-10 重构步 A：同房内从 1 递增，「这间房里谁先谁后」只看它）。
+     */
     eventsOf(
         subject: string,
         prefix?: string,
         limit?: number,
-    ): Array<{ seq: number; at: number; event: string; data: unknown }>;
+    ): Array<{ seq: number; roomSeq: number; at: number; event: string; data: unknown }>;
     /** 最近 N 条任务日志（时间正序；缺省 24） */
     journalOf(roomId: string, limit?: number): JournalEntry[];
     setMembers(roomId: string, members: readonly RoomMember[]): void;
@@ -1681,11 +1687,57 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             event   TEXT NOT NULL,
             subject TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
             actor   TEXT REFERENCES entities(id) ON DELETE SET NULL,
-            data    TEXT NOT NULL
+            data    TEXT NOT NULL,
+            -- 房内序号（2026-12-10，重构步 A）：seq 是全局 rowid，「这间房里谁先谁后」只能按房算
+            room_seq INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS events_subject ON events(subject, seq);
         CREATE INDEX IF NOT EXISTS events_event ON events(event, seq);
+        CREATE INDEX IF NOT EXISTS events_subject_room_seq ON events(subject, room_seq);
     `);
+    };
+
+    /**
+     * 一条事件的**房内序号**（2026-12-10，重构步 A）。
+     *
+     * 为什么需要：`events.seq` 是全局 rowid（跨房共享一个序列），而「这间房里谁先谁后」
+     * 只能按房算 —— `saved.logSeqs` / `hasInContext(room, seq)` 要的正是后者。
+     * 以前这个号只存在于 `room_entries.seq`（一张正在降级的投影表），现在事件流自己持有。
+     *
+     * 分配方式 MAX+1：单进程、同步 sqlite、写都在事务里，不会撞号（多进程会，但本项目单实例）。
+     * 存量由迁移 `075` 回填。
+     */
+    const nextEventRoomSeq = (subject: string): number =>
+        (
+            db.prepare('SELECT COALESCE(MAX(room_seq), 0) + 1 AS n FROM events WHERE subject = ?').get(subject) as {
+                n: number;
+            }
+        ).n;
+
+    /**
+     * 写一条事件 —— **唯一入口**（2026-12-10，重构步 A）。
+     *
+     * 为什么要收成一处：房内序号必须与插入同一个事务、由同一个分配器发。
+     * 散着写就是「谁忘了带序号」，而读端会把它当成「同一房里最早的那条」。
+     */
+    const insertEvent = (row: {
+        at: number;
+        event: string;
+        subject: string;
+        actor?: string | null;
+        data?: unknown;
+    }): number => {
+        const result = db
+            .prepare('INSERT INTO events (at, event, subject, actor, data, room_seq) VALUES (?,?,?,?,?,?)')
+            .run(
+                row.at,
+                row.event,
+                row.subject,
+                row.actor ?? null,
+                JSON.stringify(row.data ?? {}),
+                nextEventRoomSeq(row.subject),
+            );
+        return Number(result.lastInsertRowid);
     };
 
     /**
@@ -2414,16 +2466,15 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             .all() as Array<Record<string, unknown>>;
 
         transaction(() => {
-            const insert = db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)');
             for (const row of rows) {
                 const type = row['type'];
                 if (type === null || type === undefined) continue;
-                insert.run(
-                    Number(row['at']),
-                    `${String(type)}.journal`,
-                    String(row['entity_id']),
-                    JSON.stringify({ kind: String(row['kind']), text: String(row['text']) }),
-                );
+                insertEvent({
+                    at: Number(row['at']),
+                    event: `${String(type)}.journal`,
+                    subject: String(row['entity_id']),
+                    data: { kind: String(row['kind']), text: String(row['text']) },
+                });
             }
             renameToBackup('journal_entries', 'journal_entries_v0');
         });
@@ -2966,16 +3017,14 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         ): JournalEntry {
             const at = input.at ?? Date.now();
             const unit = input.unit === undefined || input.unit === '' ? undefined : input.unit;
-            const result = db
-                .prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)')
-                .run(
-                    at,
-                    journalEventOf(roomId),
-                    roomId,
-                    JSON.stringify({ kind: input.kind, text: input.text, ...(unit === undefined ? {} : { unit }) }),
-                );
+            const seq = insertEvent({
+                at,
+                event: journalEventOf(roomId),
+                subject: roomId,
+                data: { kind: input.kind, text: input.text, ...(unit === undefined ? {} : { unit }) },
+            });
             const entry: JournalEntry = {
-                seq: Number(result.lastInsertRowid),
+                seq,
                 at,
                 kind: input.kind,
                 text: input.text,
@@ -2993,16 +3042,13 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             data?: unknown;
             at?: number;
         }): number {
-            const result = db
-                .prepare('INSERT INTO events (at, event, subject, actor, data) VALUES (?,?,?,?,?)')
-                .run(
-                    input.at ?? Date.now(),
-                    input.event,
-                    input.subject,
-                    input.actor ?? null,
-                    JSON.stringify(input.data ?? {}),
-                );
-            return Number(result.lastInsertRowid);
+            return insertEvent({
+                at: input.at ?? Date.now(),
+                event: input.event,
+                subject: input.subject,
+                actor: input.actor ?? null,
+                data: input.data,
+            });
         },
         eventsOf(subject: string, prefix = '', limit = 50) {
             // prefix 直接当 LIKE 前缀用（内部调用方只传固定串，不拼不可信输入）
@@ -3010,12 +3056,13 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 prefix === ''
                     ? db
                           .prepare(
-                              'SELECT seq, at, event, data FROM events WHERE subject = ? ORDER BY seq DESC LIMIT ?',
+                              'SELECT seq, room_seq, at, event, data FROM events WHERE subject = ? ' +
+                                  'ORDER BY seq DESC LIMIT ?',
                           )
                           .all(subject, limit)
                     : db
                           .prepare(
-                              'SELECT seq, at, event, data FROM events WHERE subject = ? AND event LIKE ? ' +
+                              'SELECT seq, room_seq, at, event, data FROM events WHERE subject = ? AND event LIKE ? ' +
                                   'ORDER BY seq DESC LIMIT ?',
                           )
                           .all(subject, `${prefix}%`, limit)
@@ -3027,7 +3074,13 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 } catch {
                     /* 坏 data 不该让整串事件读不出来 */
                 }
-                return { seq: Number(row['seq']), at: Number(row['at']), event: String(row['event']), data };
+                return {
+                    seq: Number(row['seq']),
+                    roomSeq: Number(row['room_seq']),
+                    at: Number(row['at']),
+                    event: String(row['event']),
+                    data,
+                };
             });
         },
         journalOf(roomId: string, limit = 24): JournalEntry[] {
@@ -3075,12 +3128,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             const hasEntity =
                 db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(record.entityId) !== undefined;
             if (!hasEntity) return;
-            db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
-                event.at,
-                event.event,
-                record.entityId,
-                JSON.stringify(event.data),
-            );
+            insertEvent({ at: event.at, event: event.event, subject: record.entityId, data: event.data });
         },
         asksOf(entityId: string): AskRecord[] {
             return deriveAsks(db, entityId);
@@ -3399,19 +3447,19 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 const hasEntity =
                     db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(delivery.roomId) !== undefined;
                 if (event !== undefined && hasEntity) {
-                    db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
-                        updatedAt,
+                    insertEvent({
+                        at: updatedAt,
                         event,
-                        delivery.roomId,
-                        JSON.stringify({
+                        subject: delivery.roomId,
+                        data: {
                             messageId: delivery.messageId,
                             botId: delivery.botId,
                             ...(delivery.mode === undefined ? {} : { mode: delivery.mode }),
                             ...(delivery.turn === undefined ? {} : { turn: delivery.turn }),
                             ...(delivery.turnId === undefined ? {} : { turnId: delivery.turnId }),
                             ...(delivery.text === undefined ? {} : { text: delivery.text }),
-                        }),
-                    );
+                        },
+                    });
                 }
             }
             return { ...delivery, updatedAt };
