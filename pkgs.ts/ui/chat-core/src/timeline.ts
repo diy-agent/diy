@@ -702,10 +702,13 @@ export function buildTimeline(
         );
     }
 
-    // 正在跑但还没有任何流式内容的 bot：补一个"正在输入…"占位
-    const streamingAuthors = new Set(
-        entries.filter((entry) => entry.kind === 'assistant' && entry.streaming).map((entry) => entry.author?.id ?? ''),
-    );
+    // 每个正在跑的 bot 都补一条**末尾条目**：它是「运行中状态行」的宿主。
+    //
+    // 2026-12-09 以前只在「还没产出任何内容」时建它（有内容就挂回那条回复的 `waiting`），
+    // 于是状态行在轮内换宿主：占位条目 → 正式回复条目 → 又被新卡片顶开 —— 用户看到
+    // 「状态栏跳上跳下」。现在这一条**从开跑到收轮都在**（位置无锚点 ⇒ 永远在列表末尾），
+    // 状态行只有一个宿主，位置固定。`own.waiting` 仍照旧打上：`RunsView` / `JobCard`
+    // 靠它判「这一轮还挂着」。
     const lastItem = items.at(-1);
     const turnId = lastItem?.turnId ?? '';
     // "开跑时刻" = 这一轮的**第一条** item（通常就是用户那条消息）。
@@ -714,18 +717,12 @@ export function buildTimeline(
     const turnStart = items.find((item) => item.turnId === turnId);
     const startedAt = turnStart?.at ?? lastItem?.at ?? Date.now();
     for (const botId of options.speaking ?? []) {
-        if (streamingAuthors.has(botId)) continue;
-        // 本轮已经产出过内容：把"还在跑"挂回它自己那条回复上。
-        // 单独补一条 typing 条目会让它在列表最底部出现，于是"工具行转圈 →
-        // 执行中一行 → 工具行转圈"上下交错（每条 item 到达都会重排一次）。
+        // 本轮已经产出过内容：把"还在跑"挂回它自己那条回复上（RunsView / JobCard 的 live 判定）。
         // 按 (turnId, botId) 直取那条回复 —— 不需要排除独立卡片：它有自己的 turnId，
         // 而 turnId 为 '' 的（无轮次的老卡片）压根进不了这个 if（`turnId === ''` 已经挡掉）。
         const own =
             turnId === '' ? undefined : replies.get(`${turnId}\u0000${botId}\u0000${segmentOf.get(turnId) ?? 0}`);
-        if (own !== undefined) {
-            own.waiting = true;
-            continue;
-        }
+        if (own !== undefined) own.waiting = true;
         const bot = bots[botId];
         entries.push({
             key: `typing:${botId}:${turnId}`,

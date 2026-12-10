@@ -3,7 +3,7 @@
 // 秒数怎么算，2026-11-24 改过一次（刀 3）：
 //   旧：`执行中 1847s` —— 从条目创建算起，永远在涨。12 分钟的 bash 和卡死的模型流长得一样。
 //   新：有 `progress` 事实时（服务端每 tick 给「在等谁 / 多久没动 / 有没有心跳」）：
-//     · quiet   `<Spinner> 执行中 12s`              （与旧行为逐像素一致，正常思考不该变跳动）
+//     · quiet   `<Spinner> 执行中`                  （不带秒：右侧「已用 1m42s」已经说了一遍）
 //     · slow    `<Spinner> 等待模型响应 · 已 1m03s` （秒数从"等了多久"换成"多久没动"）
 //     · stalled `<Spinner> 失联 2m05s（等模型响应）`
 //     · alive   `<Spinner> bash 运行中 · 有进展 3s前`（有心跳永不报警）
@@ -25,7 +25,7 @@
 //     这条只是兜底：它只能看"这一轮开始多久了"，分不清"在跑"和"卡住"。
 
 import { Loader2 } from 'lucide-react';
-import { progressLineOf } from '@diy-agent/chat-core';
+import { progressLineOf, type BotProgress } from '@diy-agent/chat-core';
 import * as React from 'react';
 
 import { useBotProgress } from './useBotProgress';
@@ -50,6 +50,18 @@ export function stuckHintOf(elapsed: number | undefined, stallable?: boolean): s
     if (stallable !== true) return undefined;
     if (elapsed === undefined || elapsed < STUCK_AFTER_SECONDS) return undefined;
     return '疑似卡住 · 可中止';
+}
+
+/**
+ * 状态行左边那句「在干什么」。
+ *
+ * **带秒的分支只属于有 `progress` 的时候**（那里说的是“多久没动 / 失联多久”，不是本轮时长）；
+ * 没有 progress 时永远只是四个字 —— 本轮时长由轮次底行右侧的「已用」那格说，
+ * 两处都说一遍就是两个数字在跳（见文件头 2026-12-09 那一段）。
+ */
+export function runningLineOf(progress: BotProgress | undefined, now: number, name?: string): string {
+    const who = name === undefined || name === '' ? '' : `${name} `;
+    return progress !== undefined ? `${who}${progressLineOf(progress, now)}` : `${who}执行中`;
 }
 
 function useElapsedSeconds(since: number | undefined): number | undefined {
@@ -88,14 +100,9 @@ export function RunningIndicator({
     const now = useNow(progress !== undefined);
     const elapsed = useElapsedSeconds(progress === undefined ? since : undefined);
 
-    const who = name === undefined || name === '' ? '' : `${name} `;
-
-    // 秒数只在一处：「已用」（右侧，整轮时长）由 TurnFooter 画；这里没有 progress 时
-    // 连算术都不做 —— 两个计时器同时跑，一定会有一个看起来“不跟手”。
-    const line =
-        progress !== undefined
-            ? `${who}${progressLineOf(progress, now)}`
-            : `${who}${elapsed === undefined ? '执行中' : `执行中 ${elapsed}s`}`;
+    // 秒数只在一处：「已用」（右侧，整轮时长）由 TurnFooter 画 —— 这里永不带本轮秒数
+    // （见 `runningLineOf` 与文件头 2026-12-09 那一段）。
+    const line = runningLineOf(progress, now, name);
     // 只在真卡住时变红；slow 只是"比平时慢"，不要用颜色吓人
     const color = progress?.stage === 'stalled' ? 'var(--destructive, #dc2626)' : undefined;
     // progress 在时它说了算（stage 已经是服务端判定）；不在时才用 180s 兜底
