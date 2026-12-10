@@ -109,6 +109,21 @@ import { recoverAll } from './resume';
 const log = openLog('app');
 
 /**
+ * `database is locked` 到底意味着什么（只给 SQLite 的写锁判断，别的一律不管）。
+ *
+ * 为什么值得单独解释：它的缺省 `busy_timeout` 是 0，所以「另一个进程刚提交」与
+ * 「另一个进程一直占着」在客户端看起来一模一样 —— 都是这四个字。
+ */
+function dbLockHintOf(error: unknown): string | undefined {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/database is locked|SQLITE_BUSY/i.test(message)) return undefined;
+    return (
+        'SQLite 写锁被别的连接占着（另一个 diy2 实例 / 命令 / 迁移脚本在写同一份库）；' +
+        '若已经等过 5 秒仍失败，说明对方是长事务或卡住的进程 —— 先查 `lsof <home>/diy2.db`'
+    );
+}
+
+/**
  * 新房间 / 新 bot 落库时的模型值：`model.yaml` 的 `defaultModel`，**没配置就存空串**。
  *
  * 曾经这里存的是一个占位 key（`none@none/none`）—— 想靠它把「没配置」变成一次响亮失败。
@@ -2915,7 +2930,27 @@ export async function createDiy2App(opts: {
             },
         };
         // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 roomId / botId（无高基数）
-        server.use({ prefix: 'diy2', api: diy2Api, handlers: wrapHandlers(handlers) });
+        server.use({
+            prefix: 'diy2',
+            api: diy2Api,
+            handlers: wrapHandlers(handlers, '', {
+                /**
+                 * RPC 失败**必须留一行日志**（2026-12-10 用户报「输入框上弹 database is locked，
+                 * 但没有系统错误日志」）。原来只记耗时与 span，盘上一行都没有 —— 事后无从查起。
+                 *
+                 * SQLite 的 `database is locked` 额外说明怎么处置：它几乎总是「另一个写者」，
+                 * 光这四个字既不说谁、也不说等多久。
+                 */
+                onError: (method, error) => {
+                    const hint = dbLockHintOf(error);
+                    log.error(
+                        `[rpc] ${method} 失败${hint === undefined ? '' : ` —— ${hint}`}`,
+                        { rpc: method, ...(hint === undefined ? {} : { hint }) },
+                        error,
+                    );
+                },
+            }),
+        });
     };
 
     // ── 进程内的第二份命令面：给 `run_code` 用 ──
