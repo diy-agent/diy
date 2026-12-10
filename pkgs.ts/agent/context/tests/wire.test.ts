@@ -1,6 +1,8 @@
+import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { assertWireContinuity, systemHash, volatileHits, type WireStep } from '../src/testing/wire';
+import { toYaml } from '../src/wire-render.js';
 
 const step = (system: string, messages: readonly unknown[]): WireStep => ({ system, messages });
 const sys = { role: 'system', content: 'SYSTEM' };
@@ -44,5 +46,36 @@ describe('volatileHits：system 里不该出现易变值', () => {
 
     it('systemHash 对同一串稳定', () => {
         expect(systemHash(step('S', []))).toBe(systemHash(step('S', [])));
+    });
+});
+
+describe('plain scalar 的安全判据：正文里出现「冒号+空格」也必须能回读（u222 尾巴）', () => {
+    /*
+     * 2026-12-10 在生产副本上实测出来的：996 条老消息里 1 条正文是
+     * `mise WARN  missing: bun@1.4.4` —— 它被原样写成 `text: mise WARN  missing: bun@1.4.4`，
+     * 冒号+空格在 YAML 里就是映射，**整份信封解析失败**（模型收到一段坏 YAML）。
+     * 任何「错误: xxx」形态的正文都中招。
+     */
+    const roundTrip = (value: string): unknown => load(toYaml({ text: value })) as unknown;
+
+    it('含「: 」的正文加引号，回读仍是原文', () => {
+        const text = 'mise WARN  missing: bun@1.4.4';
+        expect(toYaml({ text })).toBe('text: "mise WARN  missing: bun@1.4.4"');
+        expect(roundTrip(text)).toEqual({ text });
+    });
+
+    it('结尾是冒号 / 含「 #」 / 首尾空白 / 看似数字 —— 都加引号', () => {
+        for (const text of ['注意:', 'a #b', ' 前后有空格 ', '123', '-3.5']) {
+            expect(roundTrip(text)).toEqual({ text });
+        }
+    });
+
+    it('安全的 plain scalar 保持不带引号（别为了安全把整份信封刷成引号）', () => {
+        // `agent:legacy`：冒号后面不是空格 ⇒ 仍是合法 plain scalar（词表里的 from 常态）
+        expect(toYaml({ from: 'agent:legacy' })).toBe('from: agent:legacy');
+        expect(toYaml({ text: 'ok' })).toBe('text: ok');
+        expect(toYaml({ text: '/tmp/a-b_c.ts' })).toBe('text: /tmp/a-b_c.ts');
+        // 中文正文本来就带引号（plain 规则只放 ASCII 开头）—— 这里只要求回读恒等
+        expect(roundTrip('把导出修一下')).toEqual({ text: '把导出修一下' });
     });
 });
