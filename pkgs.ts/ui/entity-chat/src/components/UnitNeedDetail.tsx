@@ -13,6 +13,8 @@
 import { ChevronRight, Code2, ListTree, Pencil } from 'lucide-react';
 import * as React from 'react';
 
+import { toYamlText, unitRowToYaml } from '../lib/yaml';
+
 import type {
     JournalLineView,
     UnitArtifact,
@@ -135,7 +137,11 @@ function FoldRow({
     );
 }
 
-/** 源码：库里存的东西原样（JSON）—— 一行一字段，长文本不换行好复制 */
+/**
+ * 源码：库里存的东西原样，但用 **YAML** 铺开（2026-12-10 用户：「嵌套 JSON 很难阅读」）。
+ * 一行一字段、子结构靠缩进 —— 不用眯着眼数引号；值一个不删（NULL 也在），
+ * 只是把内嵌 JSON 的列（todos / review_notes）解开、时间戳换成本地时间。
+ */
 function RawPanel({ raw, error }: { raw: UnitRawView | null; error: string | null }): React.JSX.Element {
     if (error !== null) return <div className="text-[11px] text-red-500">{error}</div>;
     if (raw === null) return <div className="text-[11px] text-muted-foreground">读取中…</div>;
@@ -145,16 +151,16 @@ function RawPanel({ raw, error }: { raw: UnitRawView | null; error: string | nul
                 表 <code className="text-foreground">{raw.table}</code>（列名 → 值，NULL 也在）
             </div>
             <pre className="max-h-64 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
-                {JSON.stringify(raw.row, null, 2)}
+                {unitRowToYaml(raw.row)}
             </pre>
-            // 服务端这个键叫 `events`（`journal` 在传输层已经是任务日志列表，同名会打架）
+            {/* 服务端这个键叫 `events`（`journal` 在传输层已经是任务日志列表，同名会打架） */}
             {raw.events.length > 0 && (
                 <>
                     <div className="text-xs text-muted-foreground">
                         挂它的 journal 事件（<code className="text-foreground">events</code> 表）
                     </div>
                     <pre className="max-h-64 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
-                        {JSON.stringify(raw.events, null, 2)}
+                        {toYamlText(raw.events)}
                     </pre>
                 </>
             )}
