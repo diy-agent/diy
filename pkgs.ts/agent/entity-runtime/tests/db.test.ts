@@ -458,6 +458,8 @@ describe('提问（asks）持久化', () => {
 
     it('putAsk → asksOf 原样读回；收尾后状态与答案都在', () => {
         const store = openTestStore(':memory:');
+        // 提问要挂在实体上（`events.subject` 有外键）—— 真实场景里房间必然是实体
+        store.saveRoom({ ...room, members: [] });
         const request = askOf('ask-1', 100);
         store.putAsk({ askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' });
         expect(store.asksOf(room.id)).toEqual([
@@ -548,22 +550,96 @@ describe('提问（asks）持久化', () => {
         ]);
     });
 
-    it('pruneAsks 只剪已收尾的，pending 永不剪', () => {
+    it('读端从事件派生：putAsk 只写事件，asksOf 照样读得回来', () => {
+        /*
+         * u233 第 4 步：`asks` 表已退役（迁移 071），提问完全由 `ask.*` 事件承载。
+         */
         const store = openTestStore(':memory:');
-        for (let index = 0; index < 4; index += 1) {
+        store.saveRoom({ ...room, members: [] });
+        const request = askOf('ask-1', 100);
+
+        store.putAsk({ askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' });
+        expect(store.asksOf(room.id)).toEqual([
+            { askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' },
+        ]);
+
+        // 表不在了 —— 这就是「事件流是唯一真源」
+        expect(
+            store.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='asks'").get(),
+        ).toBeUndefined();
+
+        store.putAsk({
+            askId: 'ask-1',
+            entityId: room.id,
+            at: 100,
+            request,
+            state: 'answered',
+            answer: { answers: [{ id: 'q1', values: ['a'] }] },
+            settledAt: 200,
+        });
+        expect(store.asksOf(room.id)[0]).toMatchObject({
+            state: 'answered',
+            answer: { answers: [{ id: 'q1', values: ['a'] }] },
+            settledAt: 200,
+        });
+    });
+
+    it('派生读得清 expired 与 cancelled（不读 data.state 会把过期当撤回）', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        for (const [id, state] of [
+            ['a-exp', 'expired'],
+            ['a-can', 'cancelled'],
+        ] as const) {
             store.putAsk({
-                askId: `done-${index}`,
+                askId: id,
+                entityId: room.id,
+                at: 10,
+                request: askOf(id, 10),
+                state: 'pending',
+            });
+            store.putAsk({
+                askId: id,
+                entityId: room.id,
+                at: 10,
+                request: askOf(id, 10),
+                state,
+                reason: state === 'expired' ? '被新提问顶掉' : '人撤回了',
+                settledAt: 20,
+            });
+        }
+        const byId = new Map(store.asksOf(room.id).map((record) => [record.askId, record]));
+        expect(byId.get('a-exp')?.state).toBe('expired');
+        expect(byId.get('a-can')?.state).toBe('cancelled');
+        expect(byId.get('a-exp')?.reason).toBe('被新提问顶掉');
+    });
+
+    it('已收尾只留最近 50 条：读时截断，不是删数据', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        for (let index = 0; index < 55; index += 1) {
+            const id = `done-${index}`;
+            store.putAsk({ askId: id, entityId: room.id, at: index, request: askOf(id, index), state: 'pending' });
+            store.putAsk({
+                askId: id,
                 entityId: room.id,
                 at: index,
-                request: askOf(`done-${index}`, index),
+                request: askOf(id, index),
                 state: 'answered',
                 settledAt: index,
             });
         }
-        store.putAsk({ askId: 'pending', entityId: room.id, at: 9, request: askOf('pending', 9), state: 'pending' });
+        store.putAsk({ askId: 'live', entityId: room.id, at: 999, request: askOf('live', 999), state: 'pending' });
 
-        expect(store.pruneAsks(room.id, 2)).toBe(2);
-        expect(store.asksOf(room.id).map((ask) => ask.askId)).toEqual(['done-2', 'done-3', 'pending']);
+        const shown = store.asksOf(room.id);
+        // 50 条已收尾 + 1 条 pending
+        expect(shown).toHaveLength(51);
+        expect(shown.some((record) => record.askId === 'live')).toBe(true);
+        // 但事件一条没少 —— 这就是「不再真删」的收益
+        const events = store.db
+            .prepare("SELECT COUNT(*) AS n FROM events WHERE event = 'ask.answered'")
+            .get() as { n: number };
+        expect(Number(events.n)).toBe(55);
     });
 
     it('删房间连带清掉提问', () => {

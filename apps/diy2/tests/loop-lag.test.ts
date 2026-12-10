@@ -91,7 +91,13 @@ describe('startLoopLag', () => {
                 /* 占住事件循环 */
             }
             await sleep(160);
-            expect(Math.max(...seen)).toBeGreaterThanOrEqual(150);
+            /*
+             * 门槛放到 140 而不是 150（2026-12-09）：占住 200ms 之后 `sleep(160)`，
+             * 睡眠**实际**醒来时刻会比 160 早几毫秒（Node 定时器按毫秒取整 / 主机计时粒度），
+             * 于是算出来的 lag 可能是 149.8 —— 这条用例本意是「测到的是真卡顿而不是 0」，
+             * 钉在整 150 就等于在钉计时精度，会在快机器上偶发红（实测三次里红一次）。
+             */
+            expect(Math.max(...seen)).toBeGreaterThanOrEqual(140);
         } finally {
             monitor.stop();
         }
