@@ -21,7 +21,18 @@
 // 小文件写；换成异步队列就得自己实现「顺序 / 失败回滚 / 退出前 flush」。参考实现
 // （pi 的 `appendFileSync`）也选了同步。entity-runtime 不在 check-sync-io 的扫描面内。
 
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+    appendFileSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    renameSync,
+    rmSync,
+    statSync,
+    unlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -592,6 +603,52 @@ export function mergeTokenUsage(a: TokenUsage, b: TokenUsage | undefined): Token
 }
 
 /** 原子重写：先写 `.tmp` 再 rename（读侧永远看到完整的一份） */
+/**
+ * 会话日志里 `fullText` 的保留策略（u50，用户 2026-12-10「本机存全文」）。
+ *
+ * 为什么要管：一条请求的全文 ~50KB，一轮 ~150KB，一天几十轮就是几十 MB —— 而人要看的
+ * 永远是**最近**几轮。所以超过体积上限时，把**较老**请求的 `fullText` 抹掉（摘要/指纹都留着，
+ * 差异与字节仍然算得出来），只保留最近 `KEEP` 条。
+ *
+ * 判据「什么时候抹」只用一个数：文件大小。数上限而不是数条数，是因为正文本身有大小差异
+ * （一次 800KB 的重上下文 vs 一次 20KB 的短请求，条数一样但体积差 40 倍）。
+ */
+const FULLTEXT_KEEP = 20;
+const FULLTEXT_MAX_BYTES = 16 * 1024 * 1024;
+
+function pruneFullText(file: string): void {
+    const maxBytes = Number(process.env.DIY2_JOURNAL_MAX_BYTES ?? '') || FULLTEXT_MAX_BYTES;
+    let size: number;
+    try {
+        size = statSync(file).size;
+    } catch {
+        return;
+    }
+    if (size <= maxBytes) return;
+    let text: string;
+    try {
+        text = readFileSync(file, 'utf8');
+    } catch {
+        return;
+    }
+    const records = parseJournal(text);
+    let budget = FULLTEXT_KEEP;
+    let stripped = 0;
+    // 从后往前数：最新的 K 条留着，更早的把 fullText 摘掉（其余字段一个不动）
+    const kept: JournalRecord[] = [...records].reverse().map((record) => {
+        if (record.type !== 'request' || record.fullText === undefined) return record;
+        if (budget > 0) {
+            budget -= 1;
+            return record;
+        }
+        stripped += 1;
+        const { fullText: _dropped, ...rest } = record;
+        return rest as JournalRecord;
+    });
+    if (stripped === 0) return;
+    writeAtomic(file, kept.reverse().map(line).join(''));
+}
+
 function writeAtomic(file: string, text: string): void {
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
@@ -744,6 +801,8 @@ export function createSessionJournal(file: string): SessionJournal {
                 ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
                 ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
             });
+            // 体积闸门：只在**超过上限**时重写一次（16MB 级才发生，不是每轮都干）
+            pruneFullText(file);
         },
         usage(record) {
             // 同步 append：写完才算「这一步的钱已经记下了」—— 正是进程被杀也不丢的前提
