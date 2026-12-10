@@ -1834,6 +1834,29 @@ function deriveAsks(db: DatabaseSync, entityId: string): AskRecord[] {
         return all.filter((record) => !dropped.has(record.askId));
 }
 
+/**
+ * 投递状态 → 事件名（2026-12-10，u234）。
+ *
+ * 五个状态各一条：`pending → queued`、`working`、`delivered`、`failed`、`cancelled`。
+ * 用 `<域>.<事>` 的写法与 `ask.*` / `<type>.journal` 一致。
+ */
+function deliveryEventOf(state: string): string | undefined {
+    switch (state) {
+        case 'pending':
+            return 'delivery.queued';
+        case 'working':
+            return 'delivery.working';
+        case 'delivered':
+            return 'delivery.delivered';
+        case 'failed':
+            return 'delivery.failed';
+        case 'cancelled':
+            return 'delivery.cancelled';
+        default:
+            return undefined;
+    }
+}
+
 function askEventOf(record: AskRecord): { at: number; event: string; data: Record<string, unknown> } | undefined {
     if (record.state === 'pending') {
         return {
@@ -3258,6 +3281,20 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         },
         setDelivery(delivery: DeliveryInput): Delivery {
             const updatedAt = Date.now();
+            /*
+             * 双写（2026-12-10，u234 第 1 步）：表照旧是唯一真源，**同时**把这次状态转换
+             * 记成一条事件 —— 为「投递不再落表」先把档案攒齐。
+             *
+             * 为什么不能直接「消息进 events 就算送达」（storage-convergence 文档的原设想）：
+             * 实测生产库 3255 行投递里只有 **1037 行**的 `bot_id` 出现在同房那条消息的
+             * `item.target.members` 里 —— `target` 记的是「产生那一刻的接收意图」，
+             * 不是「实际投给了谁、到没到」。而 `deliveries` 还另有三样 target 里没有的事实：
+             * `mode`（human / system）、`turn` / `turn_id`（被哪一轮收下）、`text`（原文）。
+             * 直接丢掉等于把「这条消息到底喂进了哪一轮」抹掉。
+             */
+            const previous = db
+                .prepare('SELECT state FROM deliveries WHERE entity_id = ? AND message_id = ? AND bot_id = ?')
+                .get(delivery.roomId, delivery.messageId, delivery.botId) as { state: string } | undefined;
             // `note` 列已由迁移 021 删掉：状态自己说结局（delivered / failed / cancelled）。
             // `text=COALESCE(?, text)`：后续状态推进（claim / complete）不传正文，不能把已存的
             // 正文冲成 NULL —— 那等于随机丢一句话的原文。
@@ -3283,6 +3320,30 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 delivery.turn ?? null,
                 delivery.turnId ?? null,
             );
+            /*
+             * 只在**状态真的变了**时记事件（重复推进 / 幂等调用不该刷档案）。
+             * 新行（previous 为 undefined）也算一次变化。
+             */
+            if (previous?.state !== delivery.state) {
+                const event = deliveryEventOf(delivery.state);
+                const hasEntity =
+                    db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(delivery.roomId) !== undefined;
+                if (event !== undefined && hasEntity) {
+                    db.prepare('INSERT INTO events (at, event, subject, data) VALUES (?,?,?,?)').run(
+                        updatedAt,
+                        event,
+                        delivery.roomId,
+                        JSON.stringify({
+                            messageId: delivery.messageId,
+                            botId: delivery.botId,
+                            ...(delivery.mode === undefined ? {} : { mode: delivery.mode }),
+                            ...(delivery.turn === undefined ? {} : { turn: delivery.turn }),
+                            ...(delivery.turnId === undefined ? {} : { turnId: delivery.turnId }),
+                            ...(delivery.text === undefined ? {} : { text: delivery.text }),
+                        }),
+                    );
+                }
+            }
             return { ...delivery, updatedAt };
         },
         listDeliveries(roomId: string): Delivery[] {

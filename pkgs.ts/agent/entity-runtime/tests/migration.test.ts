@@ -581,6 +581,84 @@ describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
     });
 });
 
+describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
+    function seed(): { db: DatabaseSync; runtime: never; close: () => void } {
+        const db = new DatabaseSync(file);
+        db.exec(`
+            CREATE TABLE entities (id TEXT PRIMARY KEY, type TEXT NOT NULL, created_at INTEGER NOT NULL);
+            CREATE TABLE events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, event TEXT NOT NULL,
+                subject TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+                actor TEXT, data TEXT NOT NULL
+            );
+            CREATE TABLE deliveries (
+                entity_id TEXT NOT NULL, message_id TEXT NOT NULL, bot_id TEXT NOT NULL,
+                state TEXT NOT NULL, updated_at INTEGER NOT NULL, mode TEXT, turn INTEGER,
+                turn_id TEXT, text TEXT, PRIMARY KEY (entity_id, message_id, bot_id)
+            );
+        `);
+        db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?)').run('room-1', 'task', 1);
+        const insert = db.prepare(
+            'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at, mode, turn, turn_id, text) VALUES (?,?,?,?,?,?,?,?,?)',
+        );
+        insert.run('room-1', 'm1', 'bot:a', 'delivered', 100, 'human', 1, 'turn-1', '你好');
+        insert.run('room-1', 'm2', 'bot:a', 'failed', 200, 'human', 2, 'turn-2', '喂');
+        insert.run('room-1', 'm3', 'bot:a', 'pending', 300, 'system', 3, 'turn-3', null);
+        const runtime = {
+            db,
+            transaction: (fn: () => unknown) => fn(),
+            hasTable: (name: string) =>
+                db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined,
+            columns: (table: string) =>
+                new Set((db.prepare(`pragma table_info("${table}")`).all() as Array<{ name: string }>).map((r) => r.name)),
+            log: () => undefined,
+        } as never;
+        return { db, runtime, close: () => db.close() };
+    }
+
+    it('按最终状态各落一条事件，带上 turn / mode（target 里没有的事实）', () => {
+        const { db, runtime, close } = seed();
+        migrations.find((item) => item.id === 'deliveries-into-events')?.up(runtime);
+        const rows = db
+            .prepare("SELECT event, data FROM events ORDER BY seq ASC")
+            .all() as Array<{ event: string; data: string }>;
+        close();
+
+        expect(rows.map((row) => row.event)).toEqual([
+            'delivery.delivered',
+            'delivery.failed',
+            'delivery.queued',
+        ]);
+        expect(JSON.parse(rows[0]!.data)).toMatchObject({
+            messageId: 'm1',
+            botId: 'bot:a',
+            mode: 'human',
+            turn: 1,
+            turnId: 'turn-1',
+        });
+    });
+
+    it('幂等：同一 (messageId, botId) 已有事件就跳过', () => {
+        const { db, runtime, close } = seed();
+        const migration = migrations.find((item) => item.id === 'deliveries-into-events');
+        migration?.up(runtime);
+        const first = (db.prepare("SELECT COUNT(*) AS n FROM events WHERE event LIKE 'delivery.%'").get() as { n: number }).n;
+        migration?.up(runtime);
+        const second = (db.prepare("SELECT COUNT(*) AS n FROM events WHERE event LIKE 'delivery.%'").get() as { n: number }).n;
+        close();
+        expect(second).toBe(first);
+    });
+
+    it('实体不存在的投递跳过（外键），不让迁移失败', () => {
+        const { db, runtime, close } = seed();
+        db.prepare(
+            'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at) VALUES (?,?,?,?,?)',
+        ).run('room-gone', 'm9', 'bot:a', 'delivered', 400);
+        expect(() => migrations.find((item) => item.id === 'deliveries-into-events')?.up(runtime)).not.toThrow();
+        close();
+    });
+});
+
 function input(id: string) {
     return {
         id,

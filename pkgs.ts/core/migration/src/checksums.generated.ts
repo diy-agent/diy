@@ -19,6 +19,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
+    'deliveries-into-events': '3a2eb5a943894feb', /* 072-deliveries-into-events.ts */
     'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
     'delivery-text': '24364cd872d248a9', /* 026-delivery-text.ts */
     'drop-asks-table': 'f1666041b6c84d26', /* 071-drop-asks-table.ts */
