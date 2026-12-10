@@ -147,11 +147,22 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('历史 1');
     });
 
-    it('没聚焦但有可做的 ⇒ 顶部一句「还没聚焦」（不空着）', () => {
+    it('没聚焦时不出现那行提示（2026-12-10 用户裁：干扰，删掉）', () => {
         board.value = boardOf([unit('one'), unit('two')]);
-        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('还没聚焦');
-        board.value = boardOf([unit('one')], 'one');
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
+    });
+
+    it('头部计数是筛选按钮：点「等你验收」只剩那批，再点恢复；「缺验收」同理', () => {
+        board.value = boardOf([
+            unit('wait', { checks: [{ id: 'c1', text: '一', botDone: true, humanDone: false, note: '' }] }),
+            unit('bare', { checks: [] }),
+            unit('plain', { checks: [{ id: 'c1', text: '一', botDone: false, humanDone: false, note: '' }] }),
+        ]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        // 三颗计数都是 button（可筛），不是纯文字
+        expect(html).toMatch(/等你验收/);
+        expect(html).toMatch(/缺验收/);
+        expect(html.match(/aria-current="true"/g)?.length).toBe(1);
     });
 
     it('聚焦开关是一个箭头 toggle：未开始 ⇄ 在做（不是「状态词 + 按钮」两个控件）', () => {
