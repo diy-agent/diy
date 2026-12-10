@@ -1017,9 +1017,27 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         };
     }
 
-    /** 拼这一阶段的提示词：需求文档 + 验收项 + 阶段指令 + 结论要求 */
+    /** 拼这一阶段的提示词：位置 + 需求文档 + 验收项 + 阶段指令 + 结论要求 */
     function promptOf(run: FlowRun, stage: FlowStage): string {
-        const lines: string[] = [`你是工作流「${run.title}」的「${stage.name}」阶段。`, ''];
+        /*
+         * **位置要写进提示词**（u222）：模型只知道自己叫「评审」，不知道这是第几个阶段、
+         * 后面还有没有、这一轮是被打回后重做的 —— 于是它会把「后面的活」也顺手干了，
+         * 或者被问「怎么又是我」时一头雾水。三样都给它：第几段 / 共几段 / 被打回几次。
+         */
+        const index = stageIndex(run.stages, stage.id);
+        const position =
+            index < 0
+                ? ''
+                : `你在第 ${String(index + 1)} 段（共 ${String(run.stages.length)} 段）；` +
+                  (index === 0 ? '这是第一段。' : '前面几段已经通过。');
+        const redo =
+            run.round > 0 ? `这条工作流被打回重做过 ${String(run.round)} 次，这一轮是第 ${String(run.round + 1)} 遍。` : '';
+        const lines: string[] = [
+            `你是工作流「${run.title}」的「${stage.name}」阶段。`,
+            ...(position === '' ? [] : [position]),
+            ...(redo === '' ? [] : [redo]),
+            '',
+        ];
         if (run.doc.trim() !== '') {
             lines.push('需求文档：', run.doc.trim(), '');
         }
