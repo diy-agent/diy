@@ -598,3 +598,67 @@ describe('J 本地全文副本优先于 span 截断版（u50）', () => {
         expect(report.requests[0]!.messages[0]!.content).toBe('你好世界');
     });
 });
+
+// ── K 两份列表条数不同时不许按下标硬拼（2026-12-10 用户报「全量 / 差异里 system 是错的」）──
+//
+// 真机形态：会话日志 `fullText.messages` 是**我们交给模型的那份**（35 条，不带 system）；
+// span 上的 `gen_ai.input.messages` 是**为显示拼的**那份（28 条，开头一条 system 摘要）。
+// 按下标拼 ⇒ 「system 里是用户那句话」。判据：
+//   K1 日志有全文 ⇒ 逐条以日志为准（条数 = 日志的条数，首条 role = user，正文是用户那句话）
+//   K2 trace 开头那条 system 摘要不许被日志第 0 条的正文污染
+
+describe('K 日志与 trace 消息序列不同 ⇒ 以日志为准（u50 修正）', () => {
+    it('K1/K2 #1 不再是「system 里塞用户话」', () => {
+        writeSpans([
+            { trace_id: TRACE, name: 'diy2.turn', at: '2026-12-08T10:00:00.000+0800', attrs: { 'diy2.turn.id': TURN } },
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                at: '2026-12-08T10:00:01.000+0800',
+                attrs: {
+                    'diy2.request.system_bytes': 100,
+                    'diy2.request.messages_bytes': 200,
+                    'gen_ai.input.messages': JSON.stringify([
+                        { role: 'system', parts: [{ type: 'text', content: '…(+8 条较早消息因字节预算未带上)' }] },
+                        { role: 'assistant', parts: [{ type: 'text', content: '好的' }] },
+                    ]),
+                },
+            },
+        ]);
+        writeJournal('bot-1', [
+            {
+                type: 'request',
+                at: '2026-12-08T10:00:01.000+0800',
+                turn: 1,
+                turnId: TURN,
+                bytes: 300,
+                segments: [
+                    { kind: 'system', bytes: 100, hash: 'h1' },
+                    {
+                        kind: 'messages',
+                        bytes: 200,
+                        hash: 'h5',
+                        messages: [
+                            { role: 'user', bytes: 20, hash: 'm1', preview: '用 bash 跑 echo' },
+                            { role: 'assistant', bytes: 10, hash: 'm2', preview: '好的' },
+                        ],
+                    },
+                ],
+                fullText: {
+                    system: '你是「diy」。',
+                    messages: [
+                        { role: 'user', content: '用 bash 跑 `echo exec-ok`' },
+                        { role: 'assistant', content: '好的' },
+                    ],
+                },
+            },
+        ]);
+        const report = inspectTurn({ home, turnId: TURN });
+        const messages = report.requests[0]!.messages;
+        expect(report.contentSource).toBe('journal');
+        expect(messages).toHaveLength(2);
+        expect(messages[0]!.role).toBe('user');
+        expect(messages[0]!.content).toBe('用 bash 跑 `echo exec-ok`');
+        expect(report.requests[0]!.system).toBe('你是「diy」。');
+    });
+});

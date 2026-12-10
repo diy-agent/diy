@@ -338,12 +338,24 @@ function toInspectRequest(record: JournalRequest): InspectRequest {
         ...(tools?.['tools'] === undefined ? {} : { tools: tools['tools'] as InspectRequest['tools'] }),
         ...(typeof tools?.['hash'] === 'string' ? { toolsHash: tools['hash'] } : {}),
         messages: rawMessages.map((message, index) => {
-            const text = textOfMessage(fullMessages?.[index]);
+            const full = fullMessages?.[index];
+            const text = textOfMessage(full);
+            const calls = toolCallsOf(full);
+            // preview 优先给人话（正文首句 / `→ 工具(参数)`），最后才退回日志里的 JSON 摘要 ——
+            // 真机上一条只调工具的 assistant，摘要是 `{"role":"assistant","content":null,…}`，
+            // 人看不出它干了什么。
+            const preview =
+                text === undefined
+                    ? calls.length === 0
+                        ? (typeof message['preview'] === 'string' ? message['preview'] : undefined)
+                        : `→ ${calls[0]!.name}(${(calls[0]!.arguments ?? '').replace(/\s+/g, ' ').slice(0, 60)})`
+                    : text.replace(/\s+/g, ' ').slice(0, 80);
             return {
                 role: String(message['role'] ?? 'unknown'),
                 bytes: Number(message['bytes'] ?? 0),
                 ...(text === undefined ? {} : { content: text }),
-                ...(typeof message['preview'] === 'string' ? { preview: message['preview'] } : {}),
+                ...(calls.length === 0 ? {} : { toolCalls: calls }),
+                ...(preview === undefined ? {} : { preview }),
                 ...(typeof message['hash'] === 'string' ? { hash: message['hash'] } : {}),
             };
         }),
@@ -390,6 +402,56 @@ function mergeTools(
 }
 
 /** 用会话日志补 trace 缺的那几块（分节 / 逐条 preview 与指纹 / 工具字节 / 模型键） */
+/** 从一条「发给上游的消息」里取工具调用（本地全文副本用） */
+function toolCallsOf(message: unknown): { name: string; id?: string; arguments?: string }[] {
+    if (message === null || typeof message !== 'object') return [];
+    const calls = (message as { tool_calls?: unknown }).tool_calls;
+    if (!Array.isArray(calls)) return [];
+    return calls.flatMap((call) => {
+        const fn = (call as { function?: { name?: unknown; arguments?: unknown } }).function;
+        if (typeof fn?.name !== 'string') return [];
+        return [
+            {
+                name: fn.name,
+                ...(typeof (call as { id?: unknown }).id === 'string' ? { id: (call as { id: string }).id } : {}),
+                ...(typeof fn.arguments === 'string' ? { arguments: fn.arguments } : {}),
+            },
+        ];
+    });
+}
+
+/**
+ * 逐条消息取哪一份（u50 修正，2026-12-10 用户报「全量 / 差异里 system 那条是错的」）。
+ *
+ * 为什么不能按下标硬拼：**两个列表不是一回事**。
+ *   · 会话日志的 `fullText.messages` = 我们**交给模型的那份**（真机 35 条，不带 system）；
+ *   · span 上的 `gen_ai.input.messages` = 我们**为了显示拼的**那份（真机 28 条，
+ *     开头多一条「+8 条较早消息因字节预算未带上」，压缩后条目被替换）。
+ * 两边条数不同，按下标拼就把「日志第 0 条 user 的正文」贴到「trace 第 0 条 system」上 ——
+ * 界面上于是出现「system 里是用户那句话」。所以：**日志有全文就以日志为准**（它与原件同源），
+ * 只在两边条数相等且同位置的 role 也对得上时，才用日志补 trace 缺的那几块。
+ */
+function journalMessagesOf(request: InspectRequest, fromJournal: InspectRequest): InspectRequest['messages'] {
+    if (fromJournal.messages.some((message) => message.content !== undefined)) return fromJournal.messages;
+    if (request.messages.length === 0) return fromJournal.messages;
+    return request.messages.map((message, index) => {
+        const fallback = fromJournal.messages[index];
+        // role 不同 = 两份列表不是同一序列：宁可少给正文，也不能张冠李戴
+        if (fallback === undefined || fallback.role !== message.role) return message;
+        const human = humanPreview(message);
+        return {
+            ...message,
+            ...(human !== undefined
+                ? { preview: human }
+                : fallback.preview === undefined
+                  ? {}
+                  : { preview: fallback.preview }),
+            ...(fallback.hash === undefined ? {} : { hash: fallback.hash }),
+            ...(message.bytes === 0 && fallback.bytes > 0 ? { bytes: fallback.bytes } : {}),
+        };
+    });
+}
+
 function mergeWithJournal(request: InspectRequest, journal: JournalRequest | undefined): InspectRequest {
     if (journal === undefined) return request;
     const fromJournal = toInspectRequest(journal);
@@ -408,25 +470,7 @@ function mergeWithJournal(request: InspectRequest, journal: JournalRequest | und
         ...(request.toolsHash === undefined && fromJournal.toolsHash !== undefined
             ? { toolsHash: fromJournal.toolsHash }
             : {}),
-        messages:
-            request.messages.length > 0
-                ? request.messages.map((message, index) => {
-                      const fallback = fromJournal.messages[index];
-                      if (fallback === undefined) return message;
-                      const human = humanPreview(message);
-                      return {
-                          ...message,
-                          ...(fallback.content === undefined ? {} : { content: fallback.content }),
-                          ...(human !== undefined
-                              ? { preview: human }
-                              : fallback.preview === undefined
-                                ? {}
-                                : { preview: fallback.preview }),
-                          ...(fallback.hash === undefined ? {} : { hash: fallback.hash }),
-                          ...(message.bytes === 0 && fallback.bytes > 0 ? { bytes: fallback.bytes } : {}),
-                      };
-                  })
-                : fromJournal.messages,
+        messages: journalMessagesOf(request, fromJournal),
     };
 }
 
