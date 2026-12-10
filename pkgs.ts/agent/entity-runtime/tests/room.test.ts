@@ -518,7 +518,9 @@ describe('RoomActor', () => {
                 },
             });
 
-            const { requestId } = await h.room.compact(BOT_A.id, { keepTurns: 3 });
+            // 2026-12-09：压缩默认**不取摘要** ⇒ 走「先压 + 叫醒自查」；
+            // 要验旧的「发指令让 bot 写检查点」那条路，就得显式把摘要打开
+            const { requestId } = await h.room.compact(BOT_A.id, { keepTurns: 3, summarize: true });
             expect(requestId).not.toBe('');
 
             const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
@@ -579,17 +581,24 @@ describe('RoomActor', () => {
             expect(notice.data.compact?.summarize).toBe(false);
             // bot 仍被叫醒（自查那一轮）
             await waitFor(() => h.runs.length > 0);
-            // 开的时候不带这个标记（老行为不变）
-            const h2 = makeRoom();
-            await h2.room.compact(BOT_A.id, { keepTurns: 2 });
-            const on = h2.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
-            if (on === undefined || on.type !== 'notice') return;
-            expect(on.data.text).toContain('检查点');
-            expect(on.data.compact?.summarize).toBeUndefined();
-            // 摘要开：受理时不落结果卡（折叠要等 bot 写摘要后由工具做）
-            expect(
-                h2.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-result'),
-            ).toBe(false);
+        });
+
+        it('**默认**就是不取摘要（不传 summarize 也走「折叠 + 自查」那条路，2026-12-09）', async () => {
+            const h = makeRoom();
+            // 先造几轮历史，让折叠真能发生（受理本身不压，压的是受理那一瞬的会话）
+            await h.room.say({ text: '第零轮', author: HUMAN });
+            await h.room.say({ text: '第一轮', author: HUMAN });
+            await h.room.say({ text: '第二轮', author: HUMAN });
+
+            await h.room.compact(BOT_A.id, { keepTurns: 0 });
+
+            const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
+            expect(notice).toBeDefined();
+            if (notice === undefined || notice.type !== 'notice') return;
+            // 自查指令，而不是「写检查点」那条
+            expect(notice.data.compact?.summarize).toBe(false);
+            // 默认 0 轮：指令里说保留 0 轮
+            expect(notice.data.compact?.keepTurns).toBe(0);
         });
 
         it('summarize=false 且没东西可压：只落一条「没有可压缩的内容」，不叫醒', async () => {
@@ -606,7 +615,8 @@ describe('RoomActor', () => {
             const h = makeRoom();
             await h.room.say({ text: '一句话', author: HUMAN });
 
-            const estimate = h.room.compactEstimate(BOT_A.id, { keepTurns: 2 });
+            // 摘要默认关（2026-12-09）：要验「摘要那一笔」就显式打开
+            const estimate = h.room.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: true });
 
             expect(estimate.tokens).toBeGreaterThan(0);
             expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);

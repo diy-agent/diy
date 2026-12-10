@@ -41,6 +41,7 @@ import {
     estimateTokens,
     createSummaryCompactor,
     retainTokensForTurns,
+    selfcheckInstruction,
     simpleCompactor,
     type CompactEvent,
     type CompactionBudget,
@@ -781,7 +782,9 @@ export class BotSession {
      */
     compactEstimate(options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
         const keepTurns = options.keepTurns ?? this.budgetWith({}).keepTurns;
-        const summarize = options.summarize !== false;
+        // 默认**不摘要**（用户 2026-12-09）：预估也得按同一个默认算，否则面板上的两笔钱
+        // 会跟点下去真花的对不上
+        const summarize = options.summarize === true;
         const tokens = estimateTokens(this.transcript);
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
@@ -901,7 +904,10 @@ export class BotSession {
             budget,
             compactId: options.compactId ?? `c-${now.toString(36)}`,
             ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
-            ...(options.noSummary === true ? { noSummary: true } : {}),
+            // 两态都要透传：`false` = 显式要摘要（面板上把开关打开）。
+            // 以前只在 true 时才传，于是 `noSummary: false` 被启成「没传」⇒ 走默认 ——
+            // 默认改成「不摘要」之后，那条路就再也切不回摘要了（2026-12-09）。
+            ...(options.noSummary === undefined ? {} : { noSummary: options.noSummary }),
             ...(options.signal === undefined ? {} : { signal: options.signal }),
         });
     }
@@ -1217,6 +1223,11 @@ export class BotSession {
 
     /** `runTurn` 的本体（拆出来只为把「开 trace」放在最外层；错误处理 / 收尾都在这里） */
     private async runTurnBody(items: QueueItem[], turn: Turn, span: Span): Promise<void> {
+        /**
+         * 自动压缩（轮首水位 / 超窗自救）刚压完、还没让模型自查 —— 这条指令只进**请求**：
+         * 不写 transcript、不落 journal（否则下次回放会当成人说过的话）。
+         */
+        let postCompactInstruction: string | undefined;
         this.turnNow = turn.turn;
         // 这一轮的归属（工作流）：唤醒它的那条消息带什么，本轮产出就带什么
         this.turnMeta = items.find((item) => item.workflow !== undefined)?.workflow;
@@ -1294,7 +1305,18 @@ export class BotSession {
         this.drainPending();
         watch.enter('compact');
         try {
-            await this.compact({ turn: turn.turn, turnId: turn.turnId });
+            const compacted = await this.compact({ turn: turn.turn, turnId: turn.turnId });
+            /*
+             * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
+             * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
+             *
+             * 手动那条是「压完发一条自查指令、单独叫醒一轮」；自动压缩时这一轮本来就要跑，
+             * 所以把同一份指令挂到**本次请求**上（`postCompactEntries`，只进请求、不进 transcript、
+             * 也不落 journal）—— 模型先按七维把状态找回来，再答这一轮的话。
+             */
+            if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
+                postCompactInstruction = selfcheckInstruction(this.budgetWith({}).keepTurns, compacted.dropped, 'auto');
+            }
         } finally {
             watch.settle('compact');
         }
@@ -1426,7 +1448,25 @@ export class BotSession {
                  * 补出来的结果只进这一次请求（`produced` / transcript 不动），
                  * 它说的是实话：「结局未知」，不假装成功。
                  */
-                const pendingMessages = [...this.transcript, ...userEntries, ...produced];
+                /**
+                 * 刚自动压完的那一轮：把自查指令作为一条 `notify.compact` 信封插在本轮用户消息**之前**。
+                 * 它是平台要求（不是谁在说话），与手动那条同一个文案函数。
+                 */
+                const postCompactEntries: TranscriptEntry[] =
+                    postCompactInstruction === undefined
+                        ? []
+                        : [
+                              {
+                                  message: {
+                                      role: 'user',
+                                      content: userEnvelope({
+                                          notify: [{ kind: 'compact', summary: postCompactInstruction }],
+                                      }),
+                                  },
+                                  origin: 'note',
+                              },
+                          ];
+                const pendingMessages = [...this.transcript, ...postCompactEntries, ...userEntries, ...produced];
                 const repairedMessages = repairDanglingToolCalls(pendingMessages);
                 const messages: ModelMessage[] = await Promise.all(
                     repairedMessages.map((entry) =>
@@ -1595,6 +1635,13 @@ export class BotSession {
                                 watch.settle('compact');
                             }
                             canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
+                            if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
+                                postCompactInstruction = selfcheckInstruction(
+                                    this.budgetWith({}).keepTurns,
+                                    compressed.dropped,
+                                    'auto',
+                                );
+                            }
                         }
                         if (canGo && decision !== undefined) {
                             retryCause = decision.cause;
@@ -1842,8 +1889,17 @@ export class BotSession {
         };
         const startedAt = Date.now();
         const compactId = options.compactId ?? `c-${startedAt.toString(36)}`;
-        // 摘要关 = 不调摘要策略（边界判据仍是同一份 simpleCompactor，只是不生成摘要）
-        const compactor = options.noSummary === true ? simpleCompactor : this.compactor;
+        /*
+         * **默认不生成摘要**（用户 2026-12-09：压缩默认不取摘要，统一走「折叠 + 自查」）。
+         *
+         * 什么时候才用摘要策略：
+         *   · 调用方明确要（`noSummary === false`）—— 手动压缩面板里将摘要开关打开；
+         *   · 或者已经带着一份现成摘要过来（`providedSummary`）—— bot 自己写了检查点、
+         *     走 compress 工具落盘时，那份文本仍要经过摘要策略写进折叠说明。
+         * 自动压缩（轮首按水位压、超窗自救压）两条都不满足 ⇒ 只折叠、不调 LLM。
+         */
+        const useSummary = options.noSummary === false || options.providedSummary !== undefined;
+        const compactor = useSummary ? this.compactor : simpleCompactor;
 
         // 压缩 = 一条子 span（`diy2.compact`）：它常常是「这一轮为什么慢」的答案 ——
         // 自动压缩在轮首、轮内自愈压缩在超窗之后，那段耗时以前只在 `[diy2:compact]` 日志里。

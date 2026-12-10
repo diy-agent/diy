@@ -130,8 +130,12 @@ export interface Diy2Config {
     /** 实例名（`--name`），多实例时人认得出的身份；缺省 null */
     name: string | null;
     /**
-     * 手工压缩默认保留的轮数（**全局常量**，不来自 argv）。
-     * 自动压缩不看它：判据是模型窗口水位（窗口 × 0.16 保留 / 窗口 − max(10%,16k) 触发）。
+     * 压缩默认保留的轮数（**全局常量**，不来自 argv；值 = `DEFAULT_BUDGET`，现为 0）。
+     *
+     * 两类压缩都读它：
+     *   · 手动 —— 面板滑块的缺省位置；
+     *   · 自动 —— `BotSession.budgetWith()` 的兜底值；真触发条件仍是窗口水位
+     *     （窗口 × 0.16 保留 / 窗口 − max(10%,16k) 触发），保留量只是切点处的兜底。
      */
     compact: { keepTurns: number };
     /** 工具面：shell = 带 bash；files = 只读文件工具（`--tools files`） */
