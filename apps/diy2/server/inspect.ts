@@ -400,6 +400,13 @@ export interface DeltaItem {
     readonly role: string;
     /** 位置（1 起）：added / modified 用新位置，removed 用旧位置 */
     readonly index: number;
+    /**
+     * 上一次请求里它在第几条（1 起）；rewritten / added 没有。
+     *
+     * 界面要拿「改写前的那一条」的**正文**做左右并排 diff（u46），而正文在
+     * `requests[i-1].messages[...]` 里 —— 没有这个下标就只能靠位置猜，一处插入就全错位。
+     */
+    readonly prevIndex?: number;
     readonly bytes: number;
     readonly deltaBytes: number;
     /** 变化后的前 80 字（会话日志的 preview，内容关着也有） */
@@ -521,6 +528,7 @@ function diffMessages(
             change: 'modified',
             role: message.role,
             index: (newIndex ?? oldIndex ?? 0) + 1,
+            ...(oldIndex === undefined ? {} : { prevIndex: oldIndex + 1 }),
             bytes: message.bytes,
             deltaBytes: delta,
             ...(next?.preview === undefined ? {} : { preview: next.preview }),
@@ -546,6 +554,7 @@ function diffMessages(
             change: 'removed',
             role: message.role,
             index: oldIndex + 1,
+            prevIndex: oldIndex + 1,
             bytes: message.bytes,
             deltaBytes: -message.bytes,
             ...(message.preview === undefined ? {} : { preview: message.preview }),

@@ -22,6 +22,7 @@ import * as React from 'react';
 import type { RequestRecord } from '@diy-agent/chat-core';
 
 import { diy2 as client } from '../store';
+import { CodePane, FoldHeader, SideBySideDiff } from './CodePane';
 
 /** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
 export interface RecentSpan {
@@ -372,6 +373,8 @@ interface DeltaItemView {
     change: 'added' | 'removed' | 'modified';
     role: string;
     index: number;
+    /** 改写 / 删除时，它在上一次请求里是第几条（1 起）：拿旧正文做并排 diff 靠它 */
+    prevIndex?: number;
     bytes: number;
     deltaBytes: number;
     preview?: string;
@@ -478,12 +481,13 @@ function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Elem
  * 「如果系统提示词 / 工具变了，理应在差异 tab 里看到」。system / 工具的全文交给
  * `diy2 traces inspect`，界面上不再重复一份。
  */
-type PaneId = 'overview' | 'diff' | 'full' | 'output' | 'callInput' | 'callOutput';
+type PaneId = 'overview' | 'diff' | 'full' | 'bytes' | 'output' | 'callInput' | 'callOutput';
 
 const PANE_LABEL: Record<PaneId, string> = {
     overview: '概览',
     diff: '差异',
     full: '全量',
+    bytes: '体量',
     output: '输出',
     callInput: '入参',
     callOutput: '结果',
@@ -492,34 +496,9 @@ const PANE_LABEL: Record<PaneId, string> = {
 function panesOf(kind: RowKind): PaneId[] {
     // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」——
     // 原来是「输入」页签里再一排二级切换，多占一行高度；现在四个平级页签。
-    if (kind === 'request') return ['overview', 'diff', 'full', 'output'];
+    if (kind === 'request') return ['overview', 'diff', 'full', 'bytes', 'output'];
     if (kind === 'tool') return ['overview', 'callInput', 'callOutput'];
     return ['overview'];
-}
-
-/** 一条输入消息：role + 字节 + 正文 / 工具调用 / 思维链 */
-function MessageBlock({ message }: { message: InspectMessageView }): React.JSX.Element {
-    return (
-        <div className="border-b border-border/40 py-1.5 last:border-b-0">
-            <div className="flex items-center gap-2 text-xs">
-                <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">{message.role}</span>
-                <span className="tabular-nums text-muted-foreground">{kb(message.bytes)}</span>
-            </div>
-            {message.toolCalls?.map((call) => (
-                <div key={call.id ?? call.name} className="mt-1 font-mono text-xs">
-                    <span className="text-amber">→ {call.name}</span>
-                    <span className="ml-1 break-all text-muted-foreground">{call.arguments}</span>
-                </div>
-            ))}
-            {message.reasoning === undefined ? null : (
-                <div className="mt-1 text-xs italic text-muted-foreground">💭 {message.reasoning}</div>
-            )}
-            <TextBlock
-                text={message.content}
-                empty={message.toolCalls === undefined ? (message.preview ?? '（无正文）') : ''}
-            />
-        </div>
-    );
 }
 
 /**
@@ -530,18 +509,6 @@ function MessageBlock({ message }: { message: InspectMessageView }): React.JSX.E
  */
 function isTruncated(text: string): boolean {
     return /…\(\+\d+ chars\)$/.test(text);
-}
-
-/** 带符号的字节数（`+685B` / `−1.2KB`） */
-function signed(bytes: number): string {
-    if (bytes === 0) return '±0B';
-    return `${bytes > 0 ? '+' : '−'}${kb(Math.abs(bytes))}`;
-}
-
-/** 带符号的条数（`+2 条`） */
-function signedCount(count: number): string {
-    if (count === 0) return '±0 条';
-    return `${count > 0 ? '+' : '−'}${String(Math.abs(count))} 条`;
 }
 
 /** 一段（消息 / system 节 / 工具）共用的变化标记 */
@@ -556,22 +523,80 @@ function ChangeTag({ change }: { change: 'added' | 'removed' | 'modified' }): Re
     return <span className={`shrink-0 rounded px-1 py-0.5 text-xs ${cls}`}>{text}</span>;
 }
 
+/** 一条消息的正文（内容开时是全文；关着只剩 80 字 preview —— 那时由调用方明说） */
+function messageTextOf(message: InspectMessageView | undefined): string {
+    if (message === undefined) return '';
+    const pieces: string[] = [];
+    if (message.content !== undefined && message.content !== '') pieces.push(message.content);
+    for (const call of message.toolCalls ?? []) pieces.push(`→ ${call.name}(${call.arguments ?? ''})`);
+    if (message.reasoning !== undefined && message.reasoning !== '') pieces.push(`💭 ${message.reasoning}`);
+    return pieces.length === 0 ? (message.preview ?? '') : pieces.join('\n');
+}
+
+/** 这次请求的正文有没有捕到（没捕到就说清，别把 80 字 preview 当全文） */
+function contentNoteOf(detail: InspectRequestView | undefined): string | undefined {
+    if (detail === undefined) return undefined;
+    const hasContent = detail.messages.some((message) => message.content !== undefined && message.content !== '');
+    if (hasContent) return undefined;
+    return '这次请求的正文没捕（`DIY2_OTEL_CONTENT` 关着，或 trace 已轮转）—— 下面只有 80 字 preview，做不了逐行 diff。';
+}
+
+/** 一条消息的变化：改写 → 左右并排 diff；新增 / 删除 → 单侧正文 */
+function MessageDelta({
+    item,
+    detail,
+    previous,
+}: {
+    item: DeltaItemView;
+    detail: InspectRequestView | undefined;
+    previous: InspectRequestView | undefined;
+}): React.JSX.Element {
+    const next = item.change === 'removed' ? undefined : detail?.messages[item.index - 1];
+    const oldOne = item.prevIndex === undefined ? undefined : previous?.messages[item.prevIndex - 1];
+    const after = messageTextOf(next);
+    const before = messageTextOf(oldOne);
+    const canDiff = item.change === 'modified' && before !== '' && after !== '';
+    return (
+        <div className="rounded-md border border-border/60 p-2">
+            <div className="flex flex-wrap items-center gap-2 pb-1 text-xs">
+                <ChangeTag change={item.change} />
+                <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">{item.role}</span>
+                <span className="tabular-nums text-muted-foreground">#{String(item.index)}</span>
+                {item.prevIndex === undefined ? null : (
+                    <span className="tabular-nums text-muted-foreground">旧 #{String(item.prevIndex)}</span>
+                )}
+                {item.change === 'modified' ? <span className="text-muted-foreground">左旧 / 右新</span> : null}
+            </div>
+            {canDiff ? (
+                <SideBySideDiff before={before} after={after} height="max-h-96" />
+            ) : (
+                <CodePane
+                    text={after === '' ? before : after}
+                    empty="（这一条没有正文可看，只有 preview）"
+                    height="max-h-96"
+                />
+            )}
+        </div>
+    );
+}
+
 /**
- * 「差异」主体：这一步比上一步变了什么（u38）。
+ * 「差异」页签：这一步相对上一步变了什么（u38）。
  *
  * 数据是服务端算好的（`inspect.deltas`）—— 命令 `diy2 traces inspect` 用的是同一份，
  * 所以「行上写 +2 条、点开写 +3 条」这种事不会发生。
+ *
+ * 2026-12-10 用户：正文要用编辑器的质感、字节数从这里拿走（挪去「体量」页签）。
  */
 function DeltaBody({
     delta,
     detail,
+    previous,
 }: {
     delta?: RequestDeltaView;
-    /** 初始请求要能展开 system 全文，全文在 `requests[i].system` 里 */
     detail?: InspectRequestView;
+    previous?: InspectRequestView;
 }): React.JSX.Element {
-    // system 全文默认收起：44KB 铺开就没法扫了（用户裁「点开看全文」，不是「替我全铺开」）
-    const [showSystem, setShowSystem] = React.useState(false);
     if (delta === undefined) {
         return (
             <div className="py-1 text-xs text-muted-foreground">
@@ -579,32 +604,23 @@ function DeltaBody({
             </div>
         );
     }
-    if (delta.initial === true)
-        return (
-            <InitialContext
-                delta={delta}
-                detail={detail}
-                showSystem={showSystem}
-                onToggleSystem={() => setShowSystem((v) => !v)}
-            />
-        );
+    if (delta.initial === true) return <InitialContext delta={delta} detail={detail} />;
     if (delta.comparedTo === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">首个请求：没有上一步可比。</div>;
     }
     const added = delta.items.filter((item) => item.change === 'added').length;
     const removed = delta.items.filter((item) => item.change === 'removed').length;
     const modified = delta.items.filter((item) => item.change === 'modified').length;
+    const note = contentNoteOf(detail);
     return (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-                <span className="text-xs">
+                <span>
                     相对第 {String(delta.comparedTo)} 次：
                     <span className="ml-1 font-medium text-foreground">新增 {String(added)}</span>
                     <span className="ml-2 font-medium text-foreground">改写 {String(modified)}</span>
                     <span className="ml-2 font-medium text-foreground">删除 {String(removed)}</span>
                 </span>
-                <span className="text-muted-foreground">消息条数 {signedCount(delta.countDelta)}</span>
-                <span className="text-muted-foreground">消息字节 {signed(delta.bytesDelta)}</span>
                 <span className="text-muted-foreground">{delta.summary}</span>
             </div>
             {delta.rewritten ? (
@@ -617,45 +633,37 @@ function DeltaBody({
                     按位置对齐：这一轮缺逐条指纹，改写与错位可能分不清。
                 </div>
             ) : null}
+            {note === undefined ? null : <div className="text-xs text-amber">{note}</div>}
             {delta.items.map((item) => (
-                <div
+                <MessageDelta
                     key={`${item.change}-${String(item.index)}`}
-                    className="border-b border-border/40 pb-1 last:border-b-0"
-                >
-                    <div className="flex items-center gap-2 text-xs">
-                        <ChangeTag change={item.change} />
-                        <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">{item.role}</span>
-                        <span className="tabular-nums text-muted-foreground">#{String(item.index)}</span>
-                        <span className="tabular-nums text-muted-foreground">{signed(item.deltaBytes)}</span>
-                    </div>
-                    {item.before === undefined ? null : (
-                        <div className="truncate text-xs text-muted-foreground line-through">{item.before}</div>
-                    )}
-                    <div className="break-words font-mono text-xs text-foreground">
-                        {item.preview ?? `（这条 ${kb(item.bytes)}，正文未捕）`}
-                    </div>
-                </div>
+                    item={item}
+                    detail={detail}
+                    previous={previous}
+                />
             ))}
-            {(delta.systemItems ?? []).map((part) => (
-                <div key={`sys-${part.label}-${part.change}`} className="flex items-center gap-2 text-xs">
-                    <ChangeTag change={part.change} />
-                    <span className="text-muted-foreground">system 节</span>
-                    <span className="min-w-0 truncate font-medium text-foreground">{part.label}</span>
-                    <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-                        {signed(part.deltaBytes)}
-                    </span>
+            {(delta.systemItems ?? []).length === 0 ? null : (
+                <div className="space-y-0.5">
+                    <div className="text-xs text-muted-foreground">system 变了的地方</div>
+                    {(delta.systemItems ?? []).map((part) => (
+                        <div key={`sys-${part.label}-${part.change}`} className="flex items-center gap-2 text-xs">
+                            <ChangeTag change={part.change} />
+                            <span className="min-w-0 truncate text-foreground">{part.label}</span>
+                        </div>
+                    ))}
                 </div>
-            ))}
-            {(delta.toolItems ?? []).map((part) => (
-                <div key={`tool-${part.label}-${part.change}`} className="flex items-center gap-2 text-xs">
-                    <ChangeTag change={part.change} />
-                    <span className="text-muted-foreground">工具</span>
-                    <span className="min-w-0 truncate font-mono text-foreground">{part.label}</span>
-                    <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-                        {signed(part.deltaBytes)}
-                    </span>
+            )}
+            {(delta.toolItems ?? []).length === 0 ? null : (
+                <div className="space-y-0.5">
+                    <div className="text-xs text-muted-foreground">工具变了的地方</div>
+                    {(delta.toolItems ?? []).map((part) => (
+                        <div key={`tool-${part.label}-${part.change}`} className="flex items-center gap-2 text-xs">
+                            <ChangeTag change={part.change} />
+                            <span className="min-w-0 truncate font-mono text-foreground">{part.label}</span>
+                        </div>
+                    ))}
                 </div>
-            ))}
+            )}
             {delta.items.length === 0 && !delta.rewritten ? (
                 <div className="text-xs text-muted-foreground">消息没变（变了的是 system / 工具，见上面）。</div>
             ) : null}
@@ -664,70 +672,59 @@ function DeltaBody({
 }
 
 /**
- * 初始请求：这一轮**开工时带了什么**（system 各节 / 工具 / 首条输入）。
+ * 初始请求：这一轮**开工时带了什么**（system / 工具 / 首条输入）。
  *
  * 2026-12-10 用户：「第一行为啥是空的，第一行应该是有系统提示词」。
- * 原来第一次请求只有一句「没有上一步可比」，而「系统提示词」页签又被取消了 ——
- * 恰好把「这一轮拿什么开的场」弄丢了。现在把它当「相对空请求」逐项列出来。
+ * 现在 system 用编辑器的样子铺开（可折叠），字节数不在这一页 —— 它去「体量」页签。
  */
 function InitialContext({
     delta,
     detail,
-    showSystem,
-    onToggleSystem,
 }: {
     delta: RequestDeltaView;
     detail?: InspectRequestView;
-    showSystem: boolean;
-    onToggleSystem: () => void;
 }): React.JSX.Element {
+    const [showSystem, setShowSystem] = React.useState(false);
     return (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
             <div className="text-xs">
                 <span className="font-medium text-foreground">初始上下文</span>
                 <span className="ml-2 text-muted-foreground">{delta.summary.replace(/^初始请求：/, '')}</span>
             </div>
             {(delta.systemItems ?? []).length === 0 ? null : (
-                <div className="space-y-0.5">
-                    <button
-                        type="button"
-                        onClick={onToggleSystem}
-                        className="flex items-center gap-1 text-xs text-primary hover:underline"
-                    >
-                        <ChevronRight className={`size-3 ${showSystem ? 'rotate-90' : ''}`} />
-                        system 分节（{String((delta.systemItems ?? []).length)} 节
+                <div className="space-y-1">
+                    <FoldHeader open={showSystem} onToggle={() => setShowSystem((value) => !value)}>
+                        system 分节（{String((delta.systemItems ?? []).length)} 节）
                         {detail?.system === undefined
                             ? '，全文拿不到'
                             : isTruncated(detail.system)
-                              ? '，全文在 span 上被截断（见文末 …(+N chars)）'
-                              : `，全文 ${String(detail.system.length)} 字`}
-                        ）
-                    </button>
+                              ? '，全文在 span 上被截断（末尾 …(+N chars)）'
+                              : ''}
+                    </FoldHeader>
                     {(delta.systemItems ?? []).map((part) => (
-                        <div key={part.label} className="flex gap-2 pl-4 text-xs">
-                            <span className="shrink-0 tabular-nums text-muted-foreground">{kb(part.deltaBytes)}</span>
+                        <div key={part.label} className="pl-4 text-xs">
                             <span className="min-w-0 truncate text-foreground">{part.label}</span>
                         </div>
                     ))}
                     {showSystem ? (
-                        <TextBlock
+                        <CodePane
                             text={detail?.system}
                             empty="拿不到 system 全文：正文开关关着，或 trace 文件已轮转（`diy2 traces inspect` 也是同一份）"
+                            height="max-h-96"
                         />
                     ) : null}
                 </div>
             )}
             {(delta.toolItems ?? []).length === 0 ? null : (
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                     <div className="text-xs text-muted-foreground">
                         工具（{String((delta.toolItems ?? []).length)} 个）
                     </div>
-                    {(delta.toolItems ?? []).map((part) => (
-                        <div key={part.label} className="flex gap-2 pl-4 text-xs">
-                            <span className="shrink-0 tabular-nums text-muted-foreground">{kb(part.deltaBytes)}</span>
-                            <span className="min-w-0 truncate font-mono text-foreground">{part.label}</span>
-                        </div>
-                    ))}
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-4 font-mono text-xs text-foreground">
+                        {(delta.toolItems ?? []).map((part) => (
+                            <span key={part.label}>{part.label}</span>
+                        ))}
+                    </div>
                 </div>
             )}
             <div className="space-y-1">
@@ -735,18 +732,19 @@ function InitialContext({
                 {delta.items.map((item) => (
                     <div
                         key={`${item.change}-${String(item.index)}`}
-                        className="border-b border-border/40 pb-1 last:border-b-0"
+                        className="rounded-md border border-border/60 p-2"
                     >
-                        <div className="flex items-center gap-2 text-xs">
+                        <div className="flex items-center gap-2 pb-1 text-xs">
                             <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">
                                 {item.role}
                             </span>
                             <span className="tabular-nums text-muted-foreground">#{String(item.index)}</span>
-                            <span className="tabular-nums text-muted-foreground">{kb(item.bytes)}</span>
                         </div>
-                        <div className="break-words font-mono text-xs text-foreground">
-                            {item.preview ?? `（这条 ${kb(item.bytes)}，正文未捕）`}
-                        </div>
+                        <CodePane
+                            text={messageTextOf(detail?.messages[item.index - 1])}
+                            empty="（这条没有正文可看，只有 preview）"
+                            height="max-h-64"
+                        />
                     </div>
                 ))}
             </div>
@@ -754,17 +752,99 @@ function InitialContext({
     );
 }
 
-/** 「全量」主体：这次实际发出去的全部消息 */
+/** 「全量」主体：这次实际发出去的全部消息（正文用编辑器的样子铺开） */
 function FullInputBody({ detail }: { detail: InspectRequestView }): React.JSX.Element {
     if (detail.messages.length === 0) {
         return <div className="py-1 text-xs text-muted-foreground">（这一次没有输入消息）</div>;
     }
+    const note = contentNoteOf(detail);
     return (
-        <>
+        <div className="space-y-2">
+            {note === undefined ? null : <div className="text-xs text-amber">{note}</div>}
             {detail.messages.map((message, index) => (
-                <MessageBlock key={`${message.role}-${String(index)}`} message={message} />
+                <div key={`${message.role}-${String(index)}`} className="rounded-md border border-border/60 p-2">
+                    <div className="flex items-center gap-2 pb-1 text-xs">
+                        <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">{message.role}</span>
+                        <span className="tabular-nums text-muted-foreground">#{String(index + 1)}</span>
+                        {message.content === undefined || message.content === '' ? (
+                            <span className="text-muted-foreground">只有 preview</span>
+                        ) : null}
+                    </div>
+                    <CodePane text={messageTextOf(message)} empty="（这一条没有正文可看）" height="max-h-72" />
+                </div>
             ))}
-        </>
+        </div>
+    );
+}
+
+/** 一段的大小（占比条 + 数字），「体量」页签用 */
+function SegmentRow({ label, bytes, total }: { label: string; bytes: number; total: number }): React.JSX.Element {
+    const share = total === 0 ? 0 : Math.round((bytes / total) * 100);
+    return (
+        <div className="flex items-center gap-2 text-xs">
+            <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
+            <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                <span className="block h-full rounded-full bg-primary/60" style={{ width: `${String(share)}%` }} />
+            </span>
+            <span className="w-14 shrink-0 text-right tabular-nums text-foreground">{kb(bytes)}</span>
+            <span className="w-10 shrink-0 text-right tabular-nums text-muted-foreground">{String(share)}%</span>
+        </div>
+    );
+}
+
+/**
+ * 「体量」页签（u45）：字节数**只在这里**看。
+ *
+ * 用户 2026-12-10：「其中的字节数统计去掉，字节数应该放到其他 tab 里单独统计，
+ * 我需要观测文本内容」—— 差异 / 初始上下文那一列 `37.2KB / 460B` 把正文挤没了。
+ */
+function BytesBody({ detail }: { detail: InspectRequestView }): React.JSX.Element {
+    const total = detail.bytes.total;
+    return (
+        <div className="space-y-3">
+            <div className="space-y-1">
+                <div className="text-xs text-muted-foreground">三段（合计 {kb(total)}）</div>
+                <SegmentRow label="system" bytes={detail.bytes.system} total={total} />
+                <SegmentRow label="tools" bytes={detail.bytes.tools} total={total} />
+                <SegmentRow label="messages" bytes={detail.bytes.messages} total={total} />
+            </div>
+            {detail.systemChunks === undefined ? null : (
+                <div className="space-y-0.5">
+                    <div className="text-xs text-muted-foreground">
+                        system 分节（{String(detail.systemChunks.length)} 节）
+                    </div>
+                    {detail.systemChunks.map((chunk) => (
+                        <div key={chunk.hash} className="flex gap-2 text-xs">
+                            <span className="w-14 shrink-0 text-right tabular-nums text-foreground">
+                                {kb(chunk.bytes)}
+                            </span>
+                            <span className="min-w-0 truncate text-muted-foreground">{chunk.label}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+            <div className="space-y-0.5">
+                <div className="text-xs text-muted-foreground">工具（{String((detail.tools ?? []).length)} 个）</div>
+                {(detail.tools ?? []).map((tool) => (
+                    <div key={tool.name} className="flex gap-2 text-xs">
+                        <span className="w-14 shrink-0 text-right tabular-nums text-foreground">{kb(tool.bytes)}</span>
+                        <span className="min-w-0 truncate font-mono text-muted-foreground">{tool.name}</span>
+                    </div>
+                ))}
+            </div>
+            <div className="space-y-0.5">
+                <div className="text-xs text-muted-foreground">消息（{String(detail.messages.length)} 条）</div>
+                {detail.messages.map((message, index) => (
+                    <div key={`${message.role}-${String(index)}`} className="flex gap-2 text-xs">
+                        <span className="w-14 shrink-0 text-right tabular-nums text-foreground">
+                            {kb(message.bytes)}
+                        </span>
+                        <span className="w-8 shrink-0 tabular-nums text-muted-foreground">#{String(index + 1)}</span>
+                        <span className="min-w-0 truncate text-muted-foreground">{message.role}</span>
+                    </div>
+                ))}
+            </div>
+        </div>
     );
 }
 
@@ -780,10 +860,13 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
     const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
-    const needsInspect = pane === 'diff' || pane === 'full';
+    const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes';
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const delta = row.requestIndex === undefined ? undefined : data?.deltas?.[row.requestIndex - 1];
+    // 改写要拿「上一步的那一条」正文做并排 diff，所以上一步的整份请求也要在手上
+    const previous =
+        row.requestIndex === undefined || row.requestIndex < 2 ? undefined : data?.requests[row.requestIndex - 2];
 
     const bodyOf = (): React.JSX.Element => {
         if (pane === 'overview') return <AttrList attrs={row.attrs} />;
@@ -818,7 +901,8 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
             );
         }
         // 两个页签分开（用户 2026-12-10：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」）
-        if (pane === 'diff') return <DeltaBody delta={delta} detail={detail} />;
+        if (pane === 'diff') return <DeltaBody delta={delta} detail={detail} previous={previous} />;
+        if (pane === 'bytes') return <BytesBody detail={detail} />;
         return <FullInputBody detail={detail} />;
     };
 
