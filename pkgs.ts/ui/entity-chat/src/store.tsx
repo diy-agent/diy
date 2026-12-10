@@ -189,7 +189,7 @@ interface ShellState {
      */
     queued: Record<string, number>;
     /**
-     * 容器 id → 未读条数（`seq > 已读水位` 且不是我发的，真源是 `room_read`）。
+     * 容器 id → 未读条数（`seq > 已读水位` 且不是我发的，真源是 `entity_read`（2026-12-10 由 `room_read` 改名））。
      *
      * 与 `pendingAsks` 同一约定（0 不占键）。它是**“有结果了，去看看吧”**，
      * 不是“卡住了” —— 不进标题栏那颗红点，只在侧栏行上画一颗蓝点。

@@ -329,7 +329,7 @@ export type RoomRow = Room & {
      */
     queued?: number;
     /**
-     * 未读条数（`seq > 已读水位` 且不是我发的），见 `room_read`。
+     * 未读条数（`seq > 已读水位` 且不是我发的），见 `entity_read`（原 `room_read`，2026-12-10 改名）。
      *
      * 与 `pendingAsks` 同一约定（0 不写）：侧栏画一颗蓝点。
      * **它不参与「要你动手」的计数** —— 未读是“有结果了，去看看吧”，不是“卡住了”。

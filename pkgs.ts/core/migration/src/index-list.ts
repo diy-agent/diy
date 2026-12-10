@@ -89,6 +89,7 @@ import { migration as m78 } from './078-drop-unit-title-body.js';
 import { migration as m79 } from './079-bot-parent.js';
 import { migration as m80 } from './080-bot-state.js';
 import { migration as m81 } from './081-bot-id-refs.js';
+import { migration as m82 } from './082-read-rename.js';
 import type { Migration } from './types.js';
 
 /**
@@ -180,6 +181,7 @@ export const migrations: readonly Migration[] = [
     m79,
     m80,
     m81,
+    m82,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

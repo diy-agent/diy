@@ -51,6 +51,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
     'offload-tool-outputs': '351bacd7c29e61ca', /* 021-offload-tool-outputs.ts */
     'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
+    'read-rename': 'abef02c0c390e97e', /* 082-read-rename.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
     'room-status': 'c148fc7d05d9da5d', /* 046-room-status.ts */
