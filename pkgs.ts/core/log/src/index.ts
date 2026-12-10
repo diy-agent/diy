@@ -34,6 +34,13 @@ export type { LogErrorCode } from './errors.js';
 
 export { FileLogRecordExporter } from './file-exporter.js';
 export { FileSpanExporter, spanEntryOf, type ExportedSpan } from './file-span-exporter.js';
+export {
+    compressZstdFrame,
+    decompressZstdFrame,
+    scanZstdFrames,
+    type ZstdFrameRange,
+    type ZstdFrameScan,
+} from './zstd-frames.js';
 export { child, severityOf, isLogLevel } from './child.js';
 export type { ChildLogger, LogData } from './child.js';
 

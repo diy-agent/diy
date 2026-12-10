@@ -32,6 +32,7 @@ import {
     type ContentCapturePlan,
     type RequestDigest,
 } from './llm-content';
+import { withRawCapture, type RawRequestSink } from './raw-capture';
 import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, modelRatesOf, type RequestDigestSink } from './providers';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
@@ -95,6 +96,12 @@ export interface RunOptions {
      * 产品路径永远不传 —— 不传时传给 `modelOf` 的也是 `undefined`，行为与改动前逐字节相同。
      */
     decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
+    /**
+     * 每次模型请求的**原始请求体**（u49）：交给宿主落 raw 日志。
+     *
+     * 不传 = 不记（产品路径零成本）；传了也只读 `init.body` 那个字符串，不改请求。
+     */
+    onRawRequest?: RawRequestSink;
     /**
      * 每一步结束时回传"本步新增的消息"，按 step 顺序拼接就是这一轮的完整增量：
      *   本步被插入的 steering 用户消息 + 模型产出的 assistant / tool 消息。
@@ -255,11 +262,7 @@ export function instructionsOf(opts: {
  *   · **单值不超过正文那份预算**（span 属性有字节上限，超了 `FileSpanExporter` 会整块丢）
  *   · 非字符串先 `JSON.stringify`（工具入参基本都是对象；丢了结构就没法看）
  */
-function contentAttrsOf(
-    key: string,
-    value: unknown,
-    plan: ContentCapturePlan,
-): Record<string, string> {
+function contentAttrsOf(key: string, value: unknown, plan: ContentCapturePlan): Record<string, string> {
     if (!plan.enabled || value === undefined) return {};
     let text: string;
     if (typeof value === 'string') {
@@ -423,6 +426,16 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * `onLanguageModelCallStart` 同步就建好了 span —— 两者不保证谁先。放在 span 外面，
      * 收尾时把它打上去；重试会覆盖成最新那份，正好是上游最后一次收到的。
      */
+    /** 本轮第几次 HTTP 请求（raw 日志的 seq；重试也算一次） */
+    let rawSeq = 0;
+    const rawSink: RawRequestSink | undefined = options.onRawRequest;
+    const decorateFetch =
+        rawSink === undefined
+            ? options.decorateFetch
+            : withRawCapture(options.decorateFetch, (input) => {
+                  rawSeq += 1;
+                  rawSink({ at: Date.now(), turnId, seq: rawSeq, ...input });
+              });
     let lastContentDigest: RequestDigest | undefined;
     /** 本次调用攒下的正文（`gen_ai.output.messages` 用）；每次调用开始时清空 */
     let callOutputText = '';
@@ -465,7 +478,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 sessionId: options.sessionId ?? turnId,
                 onTiming: timingSink,
                 onRequest: requestSink,
-                ...(options.decorateFetch === undefined ? {} : { decorateFetch: options.decorateFetch }),
+                ...(decorateFetch === undefined ? {} : { decorateFetch }),
             }));
     const result = streamText({
         model: options.model ?? resolveModel(currentModelKey),

@@ -31,6 +31,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
+import { appendRawRequest, readRawRequest } from './raw-request-log';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
@@ -209,6 +210,11 @@ let store: ReturnType<typeof openStore>;
  * 房间都能读到。dev 关掉注入后新起的房间拿到的就是原样 fetch。
  */
 let decorateFetch: ((next: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined;
+/**
+ * 原始请求体的落盘目录（u49）。**本地专用，绝不外送** —— 它是「史料」，不是观测。
+ * 缺省 undefined = 不记（测试装配不必碰磁盘）。
+ */
+let rawRequestDir: string | undefined;
 /**
  * dev 的故障注入器（生产恒为 undefined）。
  *
@@ -396,6 +402,14 @@ function actorOf(spec: Room): RoomActor {
             store,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
+            // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
+            ...(rawRequestDir === undefined
+                ? {}
+                : {
+                      onRawRequest: (capture) => {
+                          appendRawRequest({ dir: rawRequestDir as string, ...capture });
+                      },
+                  }),
             // 身份表 = 出生模板（老库 / 还没跑 028 时成员仍用 profile id）+ 领域实例
             // （`bot-<领域>`，2026-11-29 起房间成员的默认口径）。两个 id 空间并存：
             // 实例只覆盖 identity，名字 / 颜色 / 人格 / 模型仍从它的 profile 继承。
@@ -536,7 +550,6 @@ function actorOf(spec: Room): RoomActor {
     }
     return actor;
 }
-
 
 /** 新版工作流宿主（单单元 + 阶段序列，2026-12-04）：与旧的并存，写 flow_runs */
 let flowHostInstance: ReturnType<typeof createFlowHost> | undefined;
@@ -996,7 +1009,7 @@ function membersOf(roomId: string, type: string): RoomMember[] {
      * （`use: owner` 默认），于是阶段之间**没有区分执行者的必要**，成员表也就不该再按阶段展开：
      *
      *   · `run.bots` 里那些 id 可能全指向同一个 bot（默认），展开只会重复；
-     *   · 旧 run 的快照里还是「每阶段一个 bot」，bot 行删了之后 `rows.get()` 拿不到 —— 
+     *   · 旧 run 的快照里还是「每阶段一个 bot」，bot 行删了之后 `rows.get()` 拿不到 ——
      *     那就会返回一批只有 id、没有 profileId 的成员，@ 列表显示 `bot-fl-xxx:dev` 这种原名；
      *   · 判据应当取自**现实**：这个 room 现在到底还活哪个 bot。
      *
@@ -1277,6 +1290,27 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // GET /api/traces/raw?turn=<turnId>&seq=<n> —— **逐字节的原始请求体**（u49）。
+        //
+        // 与 inspect 的分工：inspect 给「结构化视图」（三段 / 分节 / 逐条，来自 span 与
+        // 会话日志，正文受预算截断）；这里给**原件** —— 上游真正收到的那串字节，用来复现 / 对账。
+        // 按 turnId+seq 定位，读出来先比 sha256，对不上就直说「不是原件」。
+        if (req.method === 'GET' && url.pathname === '/api/traces/raw') {
+            const turnId = url.searchParams.get('turn');
+            const seq = Number(url.searchParams.get('seq') ?? '');
+            if (turnId === null || turnId === '' || !Number.isFinite(seq) || seq <= 0) {
+                json(res, 400, { error: '需要 turn（turn-xxxx）与 seq（>=1）' });
+                return;
+            }
+            const result = await readRawRequest({ dir: join(config.home, 'log', 'request'), turnId, seq });
+            json(
+                res,
+                result.ok ? 200 : 404,
+                result.ok ? { ok: true, ...result.record } : { ok: false, reason: result.reason },
+            );
+            return;
+        }
+
         // GET /metrics —— Prometheus 文本（VictoriaMetrics / promtop / 外部监控读它）。
         // 与 /api/metrics 同源，但多给累计 counter 与进程/机器水位；UI 人读仍用 /api/metrics。
         if (req.method === 'GET' && url.pathname === '/metrics') {
@@ -1442,6 +1476,8 @@ export async function createDiy2App(opts: {
     // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `actorOf` 在 `seed()` 里就会跑（比 handlers 还早）。
     decorateFetch = opts.decorateFetch;
+    // 原始请求体（u49）：数据根下按天落 zstd 多帧，页面「原始」页签按 turnId+seq 取回
+    rawRequestDir = join(config.home, 'log', 'request');
     devChaos = opts.devChaos;
     // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
     // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
@@ -1526,8 +1562,7 @@ export async function createDiy2App(opts: {
      * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
      * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
      */
-    const boardOf = (taskId: string) =>
-        unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
+    const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
 
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
@@ -1639,7 +1674,10 @@ export async function createDiy2App(opts: {
                     // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
                     // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
                     // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
-                    if (type === 'task' && (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)) {
+                    if (
+                        type === 'task' &&
+                        (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)
+                    ) {
                         throw new Error('task 需要有效的 data.projectId（任务必须有归属）');
                     }
                     const id = newEntityId();
@@ -1852,14 +1890,14 @@ export async function createDiy2App(opts: {
                                 asking.set(request.owner, request);
                             }
                         }
-                    /*
-                     * 排队数：**按 bot 的细粒度只能问 actor**（`queuedByBot`）；未激活的房间
-                     * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
-                     * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
-                     */
-                    const queued = hot?.queuedByBot() ?? new Map<string, number>();
-                    /*
-                     * 候选成员 = 房间成员。
+                        /*
+                         * 排队数：**按 bot 的细粒度只能问 actor**（`queuedByBot`）；未激活的房间
+                         * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
+                         * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
+                         */
+                        const queued = hot?.queuedByBot() ?? new Map<string, number>();
+                        /*
+                         * 候选成员 = 房间成员。
                          *
                          * 2026-12-06（u158/u163）：原来这里分两支 —— 普通房间用 `spec.members`，
                          * 工作流房间用「run 的 step_bots」。后半支**从未生效过**：
@@ -1870,9 +1908,10 @@ export async function createDiy2App(opts: {
                          * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
                          * 旧引擎整体删除时一并收掉，现在只有一份真相。
                          */
-                        const candidates: { botId: string; stepName: string }[] = spec.members.map(
-                            (member) => ({ botId: member.botId, stepName: '' }),
-                        );
+                        const candidates: { botId: string; stepName: string }[] = spec.members.map((member) => ({
+                            botId: member.botId,
+                            stepName: '',
+                        }));
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);
                             const instance = instances.find((bot) => bot.id === candidate.botId);
@@ -1901,9 +1940,15 @@ export async function createDiy2App(opts: {
                             rows.push({
                                 roomId: spec.id,
                                 roomTitle: roomTitleOf(spec),
-                                roomType: spec.type === 'project' ? 'project' : spec.type === 'workflow' ? 'workflow' : 'task',
+                                roomType:
+                                    spec.type === 'project'
+                                        ? 'project'
+                                        : spec.type === 'workflow'
+                                          ? 'workflow'
+                                          : 'task',
                                 botId: candidate.botId,
-                                botName: candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
+                                botName:
+                                    candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
                                 botColor: role?.color ?? '#8b8b8b',
                                 ...(typeof modelKey !== 'string' || modelKey.trim() === '' ? {} : { modelKey }),
                                 state,
@@ -2111,10 +2156,7 @@ export async function createDiy2App(opts: {
                     const home = config.home;
                     const limit = input.limit ?? 200;
                     // bot 缺省 = 房间内全部成员（只读它们各自的日志文件）
-                    const botIds =
-                        input.botId === undefined
-                            ? actor.members().map((bot) => bot.id)
-                            : [input.botId];
+                    const botIds = input.botId === undefined ? actor.members().map((bot) => bot.id) : [input.botId];
                     const records: unknown[] = [];
                     for (const botId of botIds) {
                         const file = sessionJournalPath(home, botId);
@@ -2625,7 +2667,14 @@ export async function createDiy2App(opts: {
                         todos: unit.todos,
                         reviewNotes: [
                             ...unit.reviewNotes,
-                            { id: `n${String(nextNo)}`, at: Date.now(), text, botDone: false, reply: '', resolved: false },
+                            {
+                                id: `n${String(nextNo)}`,
+                                at: Date.now(),
+                                text,
+                                botDone: false,
+                                reply: '',
+                                resolved: false,
+                            },
                         ],
                         status: 'open',
                         owner: unit.owner,

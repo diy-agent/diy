@@ -16,6 +16,7 @@
 //   4. 压缩只影响自己：没有房间级水位，也没有共享摘要
 //   5. 同一房间运行中再发消息 → 沿用当前 turn（时间线不乱）
 
+import type { RawRequestSink } from './raw-capture';
 import { readFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 
@@ -168,6 +169,8 @@ export interface RoomActorDeps {
      * 而 diy2 里唯一能既看见请求、又不碰业务代码的位置就是那里（详见 providers.ts 的同名参数）。
      */
     decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
+    /** 原始请求体落盘（u49）：宿主注入，缺省不记 */
+    onRawRequest?: RawRequestSink;
     now?: () => number;
     /** 「用户」在时间线上的身份（回答提问时以它投递）；缺省就是「我」 */
     human?: Author;
@@ -1888,6 +1891,7 @@ export class RoomActor {
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
+            ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),

@@ -23,6 +23,7 @@ import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
 import { capturePlanOf } from './llm-content';
+import type { RawRequestSink } from './raw-capture';
 import { friendlyError } from './errors';
 import {
     BASE_BACKOFF_MS,
@@ -302,6 +303,8 @@ export interface SessionDeps {
     toolsHint?: string;
     /** 规则上下文（AGENTS.md 链 + 知识库索引）；房间构造时组装一次，session 每轮复用 */
     systemContext?: string;
+    /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
+    onRawRequest?: RawRequestSink;
     /** 每步的变量增量（由房间的 ContextSession 提供；与触发时机无关） */
     takeDelta?: () => string;
     /** 该步成功收尾后推进快照 */
@@ -1515,6 +1518,7 @@ export class BotSession {
                     ...(windowTokens === undefined ? {} : { windowTokens }),
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
+                    ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
                     // 每次请求的三段摘要（u142）→ 会话日志一行。
                     // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
                     // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。

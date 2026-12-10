@@ -481,13 +481,14 @@ function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Elem
  * 「如果系统提示词 / 工具变了，理应在差异 tab 里看到」。system / 工具的全文交给
  * `diy2 traces inspect`，界面上不再重复一份。
  */
-type PaneId = 'overview' | 'diff' | 'full' | 'bytes' | 'output' | 'callInput' | 'callOutput';
+type PaneId = 'overview' | 'diff' | 'full' | 'bytes' | 'raw' | 'output' | 'callInput' | 'callOutput';
 
 const PANE_LABEL: Record<PaneId, string> = {
     overview: '概览',
     diff: '差异',
     full: '全量',
     bytes: '体量',
+    raw: '原始',
     output: '输出',
     callInput: '入参',
     callOutput: '结果',
@@ -496,7 +497,7 @@ const PANE_LABEL: Record<PaneId, string> = {
 function panesOf(kind: RowKind): PaneId[] {
     // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」——
     // 原来是「输入」页签里再一排二级切换，多占一行高度；现在四个平级页签。
-    if (kind === 'request') return ['overview', 'diff', 'full', 'bytes', 'output'];
+    if (kind === 'request') return ['overview', 'diff', 'full', 'bytes', 'raw', 'output'];
     if (kind === 'tool') return ['overview', 'callInput', 'callOutput'];
     return ['overview'];
 }
@@ -521,6 +522,52 @@ function ChangeTag({ change }: { change: 'added' | 'removed' | 'modified' }): Re
               ? 'bg-destructive/10 text-destructive'
               : 'bg-amber/10 text-amber';
     return <span className={`shrink-0 rounded px-1 py-0.5 text-xs ${cls}`}>{text}</span>;
+}
+
+/**
+ * 取某一步的**原始请求体**（u49）：`/api/traces/raw?turn=&seq=`。
+ *
+ * 为什么单独一个接口而不并进 inspect：inspect 是「结构化视图」（来自 span 与会话日志，
+ * 正文受预算截断），raw 是**原件**（逐字节）。体积也差一个数量级，不该一起拉。
+ * 拉不到就返回原因（没存 / 已轮转 / 指纹对不上），界面照原话说 —— 不拿截断那份冒充。
+ */
+interface RawRequestView {
+    at: number;
+    seq: number;
+    url: string;
+    method: string;
+    bytes: number;
+    sha256: string;
+    modelKey?: string;
+    body: string;
+}
+
+function useRawRequest(
+    turnId: string,
+    seq: number | undefined,
+    enabled: boolean,
+): { data?: RawRequestView; reason?: string } {
+    const [data, setData] = React.useState<RawRequestView | undefined>(undefined);
+    const [reason, setReason] = React.useState<string | undefined>(undefined);
+    React.useEffect(() => {
+        if (!enabled || seq === undefined || data !== undefined || reason !== undefined) return;
+        let alive = true;
+        void (async () => {
+            try {
+                const res = await fetch(`/api/traces/raw?turn=${encodeURIComponent(turnId)}&seq=${String(seq)}`);
+                const body = (await res.json()) as { ok?: boolean; reason?: string } & RawRequestView;
+                if (!alive) return;
+                if (body.ok === true) setData(body);
+                else setReason(body.reason ?? `HTTP ${String(res.status)}`);
+            } catch (cause) {
+                if (alive) setReason(cause instanceof Error ? cause.message : String(cause));
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [turnId, seq, enabled, data, reason]);
+    return { ...(data === undefined ? {} : { data }), ...(reason === undefined ? {} : { reason }) };
 }
 
 /** 一条消息的正文（内容开时是全文；关着只剩 80 字 preview —— 那时由调用方明说） */
@@ -871,6 +918,7 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const delta = row.requestIndex === undefined ? undefined : data?.deltas?.[row.requestIndex - 1];
+    const raw = useRawRequest(turnId, row.requestIndex, pane === 'raw' && row.kind === 'request');
     // 改写要拿「上一步的那一条」正文做并排 diff，所以上一步的整份请求也要在手上
     const previous =
         row.requestIndex === undefined || row.requestIndex < 2 ? undefined : data?.requests[row.requestIndex - 2];
@@ -910,6 +958,25 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
         // 两个页签分开（用户 2026-12-10：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」）
         if (pane === 'diff') return <DeltaBody delta={delta} detail={detail} previous={previous} />;
         if (pane === 'bytes') return <BytesBody detail={detail} />;
+        if (pane === 'raw') {
+            // 原件：逐字节的请求体。拉不到就说清原因（没存 / 已轮转 / 指纹对不上）
+            if (raw.reason !== undefined) return <div className="py-1 text-xs text-muted-foreground">{raw.reason}</div>;
+            if (raw.data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+            return (
+                <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+                        <span>
+                            {raw.data.method} {raw.data.url}
+                        </span>
+                        <span className="tabular-nums">{kb(raw.data.bytes)}</span>
+                        <span className="font-mono">sha256 {raw.data.sha256.slice(0, 12)}…</span>
+                        {raw.data.modelKey === undefined ? null : <span>{raw.data.modelKey}</span>}
+                        <span>（解压后校验一致）</span>
+                    </div>
+                    <CodePane text={raw.data.body} empty="（请求体是空的）" height="max-h-96" />
+                </div>
+            );
+        }
         return <FullInputBody detail={detail} />;
     };
 
