@@ -24,8 +24,9 @@
    扩展字段进 `data`。**不按 turn / step 拆表** —— 一旦拆表，「这条消息和那一轮谁先」就要跨表比。
 2. **聚合一行一个终态**：turn / step 是**聚合表**（一行一个对象、终值是最终态），供检索与展示。
    写进去之后会被反复改的东西（状态推进）属于这一层，不属于事件流。
-3. **临时态只在内存**：只在进程活着时才有意义的状态（排队 / 正在读 / 正在跑 / 暂停）不进库。
-   唯一例外是「重启时必须认出来」的 0/1 行（`turn_open`）。
+3. **「要不要进事件流」的判据是「需不需要投递到会话」，不是「它是不是临时态」**（用户 2026-12-10 用 job 表打的样：
+   job 可以有 8 个状态，只有 3 个需要投递到会话 UI；另外 5 个不妨碍它自己的表里记着）。
+   对象自己的状态（投递的 8 个状态、`turn_open` 那一行）留在它自己的表或内存里，不进 `events`。
 
 推论（也是代价）：**「现在在干什么」只能问运行时**（内存 + status 接口），不能靠读库。
 换来的是：日志里没有人会去找「它在干吗」，一半复杂度消失。
@@ -36,8 +37,8 @@
 | 项 | 今天 | 目标 |
 |---|---|---|
 | 房内序号 | 只有 `room_entries.seq`（每房 1..N）；`entity_items.seq` 与 `events.seq` 都是**全局**自增 | `events` 带房内号，一条流一套号 |
-| `delivery.*` 事件 | 3256 条，其中 `delivered` 3233 / `failed` 17 / `working` 5 / `queued` 1 | 只留 `failed` / `cancelled` |
-| 临时态在库里 | `deliveries` 表 + `room_status`（0 行）+ `turn_open`（1 行） | 第一张删、第二张删、第三张留 |
+| `delivery.*` 事件 | 3256 条，其中 `delivered` 3233 / `failed` 17 / `working` 5 / `queued` 1 | 只投递 `failed` / `cancelled`，其余留在 `deliveries` 表 |
+| 临时态在库里 | `deliveries` 表 + `room_status`（0 行）+ `turn_open`（1 行） | `deliveries` 留（它自己的账）、`room_status` 删、`turn_open` 留 |
 | UI 日志栏 | 读 `<type>.journal` 事件（task 1125 / workflow 33 / project 4） | 待定（见 §6） |
 | turn / step 聚合 | `turn_settlements` 1383 行、`flow_step_runs` 31 行（**0 行 running**） | 已是终态形状，只是没被这样定义 |
 | room 的状态 | `room_members` 91 行（全是单成员）、`room_status` 0 行 | 删 `room_members`、删 `room_status` |
@@ -60,13 +61,13 @@
 - **这一条同时解锁 `room_entries` 派生**（storage-convergence 第 1b 步当时因「派生会让房内号后移 → 水位误判」而暂缓）
 - **判据**：任取一房 `room_seq` 连续无洞；派生 `roomEntries()` 与表的 `seq` 逐条相等
 
-### 步 2：投递只留异常 + 恢复改按游标
+### 步 2：投递自己的状态留在自己表里，只把「没送到」投递成事件
 
-- `setDelivery` 只在 `failed` / `cancelled` 落事件（`queued` / `working` / `delivered` 停写，存量不动）
-- `deliveries` 表：先降级为「可丢弃的派生缓存」，再 `DROP TABLE`（迁移）
-- 重启恢复：`pendingDeliveries()` 从「扫表找 pending」改成「按会话游标补投」（依赖步 1）
-- 侧栏「N 条排队」改读 `BotSession` 内存
-- **判据**：① 杀掉进程再起，未送达的人话 0 条丢失（测试模拟）；② 事件流里 `delivery.*` 只剩 `failed` / `cancelled`；③ `rg pendingDeliveries` 无「扫表」实现
+- `deliveries` 表**保留**（它有自己的状态机，8 个状态想记就记 —— 判据是「要不要投递到会话」，不是「它是不是状态」）
+- 只把 `failed` / `cancelled` 投递成事件（人要知道这句话没进会话）；`queued` / `working` / `delivered` 不进 `events`
+- 重启恢复**照旧扫表**（表还在，不必改成按会话游标）
+- **判据**：① 事件流里 `delivery.*` 只剩 `failed` / `cancelled`；② `deliveries` 表仍能回答「谁还没读到」；
+  ③ 杀掉进程再起，未送达的人话 0 条丢失（测试模拟）
 
 ### 步 3：临时态出库
 
