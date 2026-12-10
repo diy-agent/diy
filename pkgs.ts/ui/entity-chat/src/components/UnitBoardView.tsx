@@ -53,6 +53,7 @@ function WorkCard({
     onToggle,
     onFocus,
     onClose,
+    onAcceptAll,
 }: {
     roomId: string;
     unit: UnitItem;
@@ -64,11 +65,22 @@ function WorkCard({
     onFocus: (next: boolean) => void;
     /** 人点「关闭 / 重开」：关闭权在人（关掉未完成的条目 = 取消） */
     onClose: (closed: boolean) => void;
+    /** 人点「全部验收」：一次把这条的验收勾满并关掉（降门槛，2026-12-09 用户裁） */
+    onAcceptAll: () => void;
 }): React.JSX.Element {
     const accepted = unit.checks.filter((check) => check.humanDone).length;
     // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
     const requirement = unit.requirement;
     const meta = unitStatusMeta(unit.status, focused);
+    /*
+     * 「等你验收」：bot 把每条验收都勾了、人还没全勾 —— 这是**唯一能被人收口的那批**。
+     * 数据显示 877 条验收人勾过 0 条：按钮得自己长在卡上，不然人不知道点哪条。
+     */
+    const waiting =
+        unit.status === 'open' &&
+        unit.checks.length > 0 &&
+        unit.checks.every((check) => check.botDone) &&
+        !unit.checks.every((check) => check.humanDone);
     return (
         // 层次（2026-12-09 人报「卡片间层次要有」）：
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
@@ -148,6 +160,20 @@ function WorkCard({
                             {accepted}/{unit.checks.length}
                         </span>
                     )}
+                    {/* 等你验收：一次勾满全部验收并关掉（关闭权仍在人 —— 这一下就是人点的） */}
+                    {waiting && (
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onAcceptAll();
+                            }}
+                            title={`这条的 ${String(unit.checks.length)} 条验收都做完了：点一下全部验收并关闭`}
+                            className="shrink-0 rounded-sm border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-600 hover:bg-emerald-500/20"
+                        >
+                            等你验收
+                        </button>
+                    )}
                     {/*
                      * 关闭 / 重开：与任务那一层的关闭按钮**同构**（同一个图标、同一种语义）——
                      * 关掉一条没完成的条目就是取消（2026-12-09 用户裁「关闭权在人」）。
@@ -216,6 +242,7 @@ function WorkList({
     onToggle,
     onFocus,
     onClose,
+    onAcceptAll,
 }: {
     roomId: string;
     units: readonly UnitItem[];
@@ -225,6 +252,7 @@ function WorkList({
     onToggle: (id: string) => void;
     onFocus: (id: string, next: boolean) => void;
     onClose: (id: string, closed: boolean) => void;
+    onAcceptAll: (id: string) => void;
 }): React.JSX.Element {
     const focused = focus === null ? undefined : units.find((unit) => unit.id === focus);
     const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed');
@@ -241,6 +269,7 @@ function WorkList({
             onToggle={() => onToggle(unit.id)}
             onFocus={(next) => onFocus(unit.id, next)}
             onClose={(closed) => onClose(unit.id, closed)}
+            onAcceptAll={() => onAcceptAll(unit.id)}
         />
     );
 
@@ -305,7 +334,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error, setFocus, setClosed } = useUnitBoard(room.id);
+    const { board, error, setFocus, setClosed, acceptAll } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
 
@@ -319,6 +348,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const focusRow = board?.focus == null ? undefined : units.find((unit) => unit.id === board.focus);
     // 「缺验收」按**一条工作**算（平铺之后没有容器）：`checks` 为空 = 这条没有验收口径
     const missingAccept = units.filter((row) => row.checks.length === 0).length;
+    const waitingCount = board?.waiting.length ?? 0;
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     return (
@@ -340,6 +370,15 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         {focusRow !== undefined && (
                             <span className="rounded-sm bg-sky-500/10 px-1.5 py-0.5 text-sky-600">
                                 在做 <span className="font-mono">#{focusRow.number}</span>
+                            </span>
+                        )}
+                        {/* 等你验收 N：这一档才是人该动手的地方（做完了、等人点头） */}
+                        {waitingCount > 0 && (
+                            <span
+                                title={`${String(waitingCount)} 条 bot 已做完、等你验收（点卡上的「等你验收」一次勾满）`}
+                                className="rounded-sm bg-emerald-500/10 px-1.5 py-0.5 font-medium text-emerald-600"
+                            >
+                                等你验收 <span className="tabular-nums">{waitingCount}</span>
                             </span>
                         )}
                         {missingAccept > 0 && (
@@ -434,6 +473,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         onToggle={toggleExpanded}
                         onFocus={(id, next) => setFocus(next ? id : null)}
                         onClose={(id, closed) => setClosed(id, closed)}
+                        onAcceptAll={(id) => acceptAll(id)}
                     />
                 </div>
             )}

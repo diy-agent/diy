@@ -2641,6 +2641,28 @@ export async function createDiy2App(opts: {
                     return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
                 },
                 /**
+                 * 批量验收（2026-12-09 用户裁「降人的门槛」）：一次把这**所有**验收勾上，并关掉它。
+                 *
+                 * 为什么连关闭一起做：勾满 = 「我看着都过了」，再让人多点一次「关闭」只是多一步；
+                 * 关闭权仍在人手上 —— 这一次点击就是人亲手关的。
+                 */
+                accept: async ({ input }) => {
+                    const unit = store.unitOf(input.id, input.unit);
+                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    if (unit.checks.length === 0) throw new Error(`这条还没有验收口径，没什么可验收的：${input.unit}`);
+                    store.saveUnit({
+                        taskId: input.id,
+                        id: unit.id,
+                        requirement: unit.requirement,
+                        plan: unit.plan,
+                        checks: unit.checks.map((check) => ({ ...check, humanDone: true })),
+                        status: 'closed',
+                        owner: unit.owner,
+                    });
+                    if (store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
+                    return { ok: true, accepted: unit.checks.length, total: unit.checks.length, status: 'closed' };
+                },
+                /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
                  *
                  * 与 agent 的 `unit_update` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——

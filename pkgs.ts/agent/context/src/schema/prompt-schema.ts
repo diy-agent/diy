@@ -325,6 +325,13 @@ export const AssembleGlobalsSchema = z.object({
                 .optional()
                 .describe('这一轮就做它（任务级只可能有一条）；换它用 unit_focus'),
             ready: z.array(UNIT_HEAD).describe('现在能挑的（open 且不是 focus）—— 没有 focus 时「该做什么」看它'),
+            waiting: z
+                .array(UNIT_HEAD)
+                .optional()
+                .describe(
+                    '**做完等你验收的**（bot 把 checks 全勾上、人还没勾）：在正文里跟人说一句「#N 等你验收」，' +
+                        '别自己关（关闭权在人）；没有就不出这个键',
+                ),
             tree: z
                 .array(z.string())
                 .optional()

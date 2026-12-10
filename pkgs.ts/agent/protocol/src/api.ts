@@ -576,6 +576,16 @@ export const unitsApi = RpcSchema.group({
             output: Any,
         }),
         /**
+         * **批量验收**：把这条的所有验收一次勾上（2026-12-09 用户裁「降人的门槛」）。
+         *
+         * 为什么要有它：逐条勾一张卡要 3~5 次点击，实测 877 条验收人勾过 0 条。
+         * 勾满即视为「我看着都过了」—— 顺手把条目关掉（关闭权在人，这一点等于人亲手关）。
+         */
+        accept: RpcSchema.unary({
+            input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
+            output: Any,
+        }),
+        /**
          * 人自己关闭 / 重开一条（2026-12-09 用户裁：「关闭权在人」）。
          *
          * 为什么人这一侧不走 `unit_update` 的那道查验收的闸：验收没通过而人还是要关，
@@ -891,6 +901,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.raw': '这条需求在库里长什么样（真源，不加工）',
     'units.text': '账本的纯文本渲染（进提示词用）',
     'units.focus': '把某一条钉成「现在做的那条」（null = 取消；人的点覆盖 bot）',
+    'units.accept': '批量验收：一次把这条的所有验收勾上，并把它关掉',
     'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
