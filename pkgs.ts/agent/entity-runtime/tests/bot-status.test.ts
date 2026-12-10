@@ -141,12 +141,12 @@ describe('outcomeOfFact / withTurnFact', () => {
     it('endItems 落的结局带 botId（归属不丢，UI 仍独立成条）', () => {
         const [fact] = endItems(
             { type: 'max-tokens', maxOutputTokens: 100 },
-            { turn: 1, turnId: 'turn-1', botId: 'bot:a' },
+            { turn: 1, turnId: 'turn-1', botId: 'room:1' },
         );
         expect(fact?.type).toBe('notice');
         // 不带 author：UI 据此让它独立成条（timeline 的分组看 author 在不在）
         expect(fact?.author).toBeUndefined();
-        expect(fact?.type === 'notice' ? fact.data.botId : undefined).toBe('bot:a');
+        expect(fact?.type === 'notice' ? fact.data.botId : undefined).toBe('room:1');
     });
 });
 
@@ -257,7 +257,7 @@ describe('needsHuman / outcomeText', () => {
 });
 
 describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
-    const bot = 'bot:a';
+    const bot = 'room:1';
     const room = 'room:x';
 
     it('不被旧轮带 botId 的 interrupted 盖掉（“导航图标红着，进去却没问题”）', () => {

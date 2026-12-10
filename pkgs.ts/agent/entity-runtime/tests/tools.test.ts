@@ -143,7 +143,7 @@ describe('房间工具', () => {
             settle: (request, result, owner) =>
                 settled.push({ askId: request.askId, text: result.answer?.answers[0]?.values?.join(','), owner }),
         });
-        const tools = buildRoomTools({ cwd: dir, shell: false, ask: gate, askOwner: 'bot:a' });
+        const tools = buildRoomTools({ cwd: dir, shell: false, ask: gate, askOwner: 'room:1' });
 
         const out = String(
             await toolOf(tools, 'ask').execute({
@@ -159,7 +159,7 @@ describe('房间工具', () => {
 
         const askId = gate.list()[0]!.askId;
         expect(gate.answer(askId, { answers: [{ id: 'q1', values: ['test_first'] }] })).toEqual({ ok: true });
-        expect(settled).toEqual([{ askId, text: 'test_first', owner: 'bot:a' }]);
+        expect(settled).toEqual([{ askId, text: 'test_first', owner: 'room:1' }]);
         expect(gate.pendingCount()).toBe(0);
     });
 

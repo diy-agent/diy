@@ -146,13 +146,20 @@ const CHECKS: Check[] = [
         detail: 'bot 没有 entities 身份行（领域就是 bot：每个 bot 必须有一行身份）',
     },
     {
-        /* 归属已不存在的 bot：不拦启动（迁移把它们打了 deleted_at），但要让它们可见 */
-        id: 'bot-without-domain',
+        /*
+         * u238（`bots.id` 换成领域 id）之后，`domain_id` 这一列没了 —— 归属就是 id 自己。
+         * 原来那条「bot 的 domain_id 指向不存在的实体」改成两条更贴形状的：
+         *   · 活 bot 的 id 必须能在实体表里找到（`bot-without-identity` 已管，这里管「软删但还挂着」）
+         *   · 有领域的 bot（task / project / workflow）必须能在同名领域行里找到自己
+         */
+        id: 'bot-domain-mismatch',
         level: 'warn',
-        sql:
-            'SELECT COUNT(*) AS n FROM bots b WHERE b.domain_id IS NOT NULL AND b.deleted_at IS NULL ' +
-            "AND NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = b.domain_id)",
-        detail: 'bot 的归属（domain_id）指向不存在的实体',
+        sql: `SELECT COUNT(*) AS n FROM bots b
+              WHERE b.deleted_at IS NULL AND b.type IN ('task','project','workflow')
+                AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id)
+                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = b.id)
+                AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = b.id)`,
+        detail: '活 bot 自称属于 task / project / workflow，但同 id 的领域行不存在',
     },
     {
         id: 'conclusion-without-item',

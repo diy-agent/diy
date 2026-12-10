@@ -8,12 +8,13 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifact-title': '9c86f97d50b0c762', /* 036-artifact-title.ts */
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'asks-into-events': '3ae73b50cf054720', /* 070-asks-into-events.ts */
-    'bot-id-semantics': 'ddcd0339e8653290', /* 029-bot-id-semantics.ts */
-    'bot-identity': 'c0399fd3a375148a', /* 077-bot-identity.ts */
+    'bot-id-semantics': '6c0f5f9a6df1c364', /* 029-bot-id-semantics.ts */
+    'bot-identity': '846a291bc0e91061', /* 077-bot-identity.ts */
     'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
+    'bot-parent': 'ebd094b5247b51d6', /* 079-bot-parent.ts */
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
     'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
-    'bots-table': 'ce8712357fd2a713', /* 028-bots-table.ts */
+    'bots-table': '76bda4c77ebe6e43', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
     'c1': '1aa72f4265e61c2b', /* 065-unit-plan-checks.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
@@ -53,7 +54,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'room-status': 'c148fc7d05d9da5d', /* 046-room-status.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
-    'session-per-bot': 'b7a92130843d37e4', /* 035-session-per-bot.ts */
+    'session-per-bot': '886a66360db9c2e4', /* 035-session-per-bot.ts */
     'session-storage': 'f68da89bcb555497', /* 024-session-storage.ts */
     'step-run-input': 'bf326cb1eb6198dd', /* 045-step-run-input.ts */
     'task-project-required': 'ca495e1f4c00a247', /* 060-task-project-required.ts */

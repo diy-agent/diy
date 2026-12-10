@@ -25,7 +25,7 @@ import {
     type FlowSpecInput,
     type FlowStepRun,
 } from './flow';
-import { collapseRoomPrefixedJournal, renameSessionJournalInRoom } from './session-journal';
+import { collapseRoomPrefixedJournal, renameSessionJournalFile, renameSessionJournalInRoom } from './session-journal';
 import { isKnownEventKind } from './event-kinds';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
@@ -1291,7 +1291,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const removeJournalsOfRoom = (roomId: string): void => {
         // 「这个房间自己的 bot」= `bots.domain_id = 本房间`。
         // 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
-        const own = db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(roomId) as Array<{ id: string }>;
+        const own = db.prepare('SELECT id FROM bots WHERE id = ?').all(roomId) as Array<{ id: string }>;
         for (const row of own) removeJournalsOfBot(row.id);
     };
     const removeJournalsOfBot = (botId: string): void => {
@@ -1751,22 +1751,22 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const where = opts?.includeDeleted === true ? '' : ' WHERE deleted_at IS NULL';
         const rows = db
             .prepare(
-                `SELECT id, domain_type, domain_id, model_key, color, instructions, reasoning_effort, created_at
-                 FROM bots${where} ORDER BY domain_type ASC, id ASC`,
+                `SELECT id, type, model_key, color, instructions, reasoning_effort, created_at
+                 FROM bots${where} ORDER BY type ASC, id ASC`,
             )
             .all() as Record<string, unknown>[];
         const text = (value: unknown): string | undefined =>
             typeof value === 'string' && value.trim() !== '' ? value : undefined;
         return rows.map((row) => {
-            const domainId = row['domain_id'];
             const modelKey = text(row['model_key']);
             const color = text(row['color']);
             const instructions = text(row['instructions']);
             const reasoningEffort = text(row['reasoning_effort']);
             return {
                 id: String(row['id']),
-                domainType: String(row['domain_type']),
-                ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
+                // u238：`bots.id` 就是领域 id —— `domainId` 与 `id` 同值，不再单独存一份
+                domainType: String(row['type']),
+                domainId: String(row['id']),
                 ...(modelKey === undefined ? {} : { modelKey }),
                 ...(color === undefined ? {} : { color }),
                 ...(instructions === undefined ? {} : { instructions }),
@@ -1784,11 +1784,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
      */
     const readMembers = (): Record<string, RoomMember[]> => {
-        const rows = db
-            .prepare('SELECT id, domain_id FROM bots WHERE domain_id IS NOT NULL ORDER BY created_at, rowid')
-            .all() as Array<{ id: string; domain_id: string }>;
+        // u238：`bots.id` 已经是领域 id，于是「谁在这个房」= 「这行 bot 的 id 就是这个房」
+        const rows = db.prepare('SELECT id FROM bots ORDER BY created_at, rowid').all() as Array<{ id: string }>;
         const out: Record<string, RoomMember[]> = {};
-        for (const row of rows) (out[row.domain_id] ??= []).push({ botId: row.id });
+        for (const row of rows) (out[row.id] ??= []).push({ botId: row.id });
         return out;
     };
 
@@ -2681,6 +2680,9 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 dataRoot === undefined
                     ? { renamed: 0, dropped: 0 }
                     : renameSessionJournalInRoom(dataRoot, roomId, fromBotId, toBotId),
+            // u238：bot 本身换了 id（`bots.id` 换成领域 id）→ 会话文件改名，正文不动
+            renameBotId: (fromBotId, toBotId) =>
+                dataRoot === undefined ? { renamed: 0 } : renameSessionJournalFile(dataRoot, fromBotId, toBotId),
             legacyCount: () => (dataRoot === undefined ? { rows: 0, files: 0 } : legacySessionCount(db, dataRoot)),
             migrate: () => {
                 if (dataRoot === undefined) return { migrated: 0, skipped: 0, dropped: false };
@@ -2727,11 +2729,16 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                  * 只找活的（059）：软删过的 bot 不能因为「同 domain 又需要一个」就被神秘地复活 ——
                  * 复活是显式动作（`restoreBot`），由知道房间成员该怎么恢复的调用方发起。
                  */
-                .prepare('SELECT id FROM bots WHERE domain_type = ? AND domain_id = ? AND deleted_at IS NULL LIMIT 1')
-                .get(domainType, domainId) as { id: string } | undefined;
+                .prepare('SELECT id FROM bots WHERE id = ? AND deleted_at IS NULL LIMIT 1')
+                .get(domainId) as { id: string } | undefined;
             if (found !== undefined) return found.id;
 
-            const botId = `bot-${domainId}`;
+            /*
+             * u238：**bot id 就是领域 id**（用户 2026-12-10 裁的 B 形态）——
+             * 被 items / events / deliveries / 会话文件引用的那个 id 本来就是领域 id，
+             * 于是这里不再拼 `bot-<domainId>`，直接用它。
+             */
+            const botId = domainId;
             /*
              * 建 bot 时可能撞上一条**软删的老记录**（`id` = `bot-<domainId>` 是拼出来的，同一个
              * domain 永远拼出同一个 id）。单纯 `INSERT OR IGNORE` 会把它忽略，然后 `return botId`
@@ -2749,10 +2756,20 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
              * 顺序反了就是外键报错。「领域就是 bot」的那一行身份就长在这里 —— 以前 83 个 bot
              * 一个都没有，于是「一个领域一个可对话主体」在库里没有任何东西保证。
              */
-            db.prepare("INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?, 'bot', ?)").run(botId, at);
+            /*
+             * 身份行的 `type` 取**领域类型**（task / project / workflow / global），不是 `bot`（u238）：
+             * 一个 id 贯穿身份 → bots → 领域行，`entities.type` 描述「这是哪种领域」；
+             * 而在 bots 表里有一行，表达的才是「它是个 bot」。写成 `bot` 会与 saveTask 写的
+             * `task` 打架（`type-tasks` 自检直接红）。
+             */
+            db.prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)').run(
+                botId,
+                domainType,
+                at,
+            );
             db.prepare(
-                'INSERT OR IGNORE INTO bots (id, domain_type, domain_id, created_at, color, instructions) VALUES (?,?,?,?,?,?)',
-            ).run(botId, domainType, domainId, at, traits.color, traits.instructions);
+                'INSERT OR IGNORE INTO bots (id, type, created_at, color, instructions) VALUES (?,?,?,?,?)',
+            ).run(botId, domainType, at, traits.color, traits.instructions);
             db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return botId;
         },
@@ -3126,7 +3143,11 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
              *      身份行会变成孤儿（组合验证里踩到过：`/tmp` 脚本一条 `✗ 删任务：bot 行与身份行一起走`）。
              */
             removeJournalsOfRoom(roomId);
-            db.prepare('DELETE FROM entities WHERE id IN (SELECT id FROM bots WHERE domain_id = ?)').run(roomId);
+            /*
+             * u238：一个 id 贯穿（身份 → bots → 领域行），所以删这一行就够了 ——
+             * 外键级联把 bots / tasks / projects 一起带走，不再手写「按 domain_id 找人」。
+             */
+            db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
             // `ask.*` 事件跟着 `entities` 行级联删（`events.subject` 有 ON DELETE CASCADE），
             // 2026-12-09 起不再有一张单独的 `asks` 表要清。
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);

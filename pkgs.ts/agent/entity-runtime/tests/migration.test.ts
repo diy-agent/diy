@@ -207,7 +207,9 @@ describe('rooms → entities + tasks / projects', () => {
                 const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
                     (column) => column.name,
                 );
-                expect(botCols).toContain('domain_type');
+                // u238（迁移 079）：最终形状是 `type` + 没有 `domain_id`（bot id 就是领域 id）
+                expect(botCols).toContain('type');
+                expect(botCols).not.toContain('domain_id');
             }
             expect(names).toContain('journal_entries_v0');
             expect(names).not.toContain('journal_entries');
@@ -305,7 +307,9 @@ describe('rooms → entities + tasks / projects', () => {
                 const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
                     (column) => column.name,
                 );
-                expect(botCols).toContain('domain_type');
+                // u238（迁移 079）：最终形状是 `type` + 没有 `domain_id`（bot id 就是领域 id）
+                expect(botCols).toContain('type');
+                expect(botCols).not.toContain('domain_id');
             }
         } finally {
             store.db.close();
@@ -601,9 +605,9 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         const insert = db.prepare(
             'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at, mode, turn, turn_id, text) VALUES (?,?,?,?,?,?,?,?,?)',
         );
-        insert.run('room-1', 'm1', 'bot:a', 'delivered', 100, 'human', 1, 'turn-1', '你好');
-        insert.run('room-1', 'm2', 'bot:a', 'failed', 200, 'human', 2, 'turn-2', '喂');
-        insert.run('room-1', 'm3', 'bot:a', 'pending', 300, 'system', 3, 'turn-3', null);
+        insert.run('room-1', 'm1', 'room:1', 'delivered', 100, 'human', 1, 'turn-1', '你好');
+        insert.run('room-1', 'm2', 'room:1', 'failed', 200, 'human', 2, 'turn-2', '喂');
+        insert.run('room-1', 'm3', 'room:1', 'pending', 300, 'system', 3, 'turn-3', null);
         const runtime = {
             db,
             transaction: (fn: () => unknown) => fn(),
@@ -631,7 +635,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         ]);
         expect(JSON.parse(rows[0]!.data)).toMatchObject({
             messageId: 'm1',
-            botId: 'bot:a',
+            botId: 'room:1',
             mode: 'human',
             turn: 1,
             turnId: 'turn-1',
@@ -653,7 +657,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         const { db, runtime, close } = seed();
         db.prepare(
             'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at) VALUES (?,?,?,?,?)',
-        ).run('room-gone', 'm9', 'bot:a', 'delivered', 400);
+        ).run('room-gone', 'm9', 'room:1', 'delivered', 400);
         expect(() => migrations.find((item) => item.id === 'deliveries-into-events')?.up(runtime)).not.toThrow();
         close();
     });

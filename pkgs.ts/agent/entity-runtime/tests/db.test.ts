@@ -71,7 +71,8 @@ describe('rooms 持久化', () => {
     it('成员是实例 id 时，listRooms 原样返回它（成员 = domain 指向这个房的 bot）', () => {
         const store = openTestStore(':memory:');
         const instanceId = store.ensureBot('project', 'proj:demo');
-        expect(instanceId).toBe('bot-proj:demo');
+        // u238：bot id **就是**领域 id（以前是 `bot-<领域>`）
+        expect(instanceId).toBe('proj:demo');
 
         store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
 
@@ -114,10 +115,11 @@ describe('删除容器', () => {
             data: { text: '一句话' },
         });
         store.appendRoomEntry(room.id, { seq: 1, at: Date.now(), kind: 'notice', text: '结论' });
-        // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断
-        seedBot(store, { id: 'b1', type: 'task', domainId: room.id });
-        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: 'b1', state: 'delivered' });
+        // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断。
+        // u238：那个 bot 的 id **就是**房间 id。
+        seedBot(store, { id: room.id, type: 'task' });
+        store.sessionJournal(room.id).commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
+        store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: room.id, state: 'delivered' });
 
         store.deleteRoom(room.id);
 
@@ -125,7 +127,7 @@ describe('删除容器', () => {
         expect(store.itemsOf(room.id)).toEqual([]);
         expect(store.roomEntries(room.id)).toEqual([]);
         expect(store.members()[room.id]).toBeUndefined();
-        expect(store.sessionJournal('b1').load()).toBeUndefined();
+        expect(store.sessionJournal(room.id).load()).toBeUndefined();
         expect(store.listDeliveries(room.id)).toEqual([]);
     });
 
@@ -378,14 +380,17 @@ describe('实体 + 域表', () => {
         expect(store.projectOf('p')?.workspace).toBe('~/b');
     });
 
-    it('bot 是实体了（u235 步 E）：每个 bot 都有一行 `type = bot` 的身份', () => {
+    it('每个 bot 都有一行身份；身份行的 type 是**领域类型**（u238）', () => {
         const store = openTestStore(':memory:');
-        // 走真路径：`ensureBot` 建 bot 的同时建身份行（`bots.id` 是外键到 entities 的）
+        // 走真路径：`ensureBot` 建 bot 的同时建身份行（`bots.id` 是外键到 entities 的）。
+        // u238：`bots.id` 就是领域 id，身份行的 type 是「这是哪种领域」（task），
+        // 而「它是个 bot」由 bots 表里那一行表达 —— 两处不再打架。
         const id = store.ensureBot('task', 'task-b1');
-        expect(store.entityOf(id)).toMatchObject({ id, type: 'bot' });
+        expect(id).toBe('task-b1');
+        expect(store.entityOf(id)).toMatchObject({ id, type: 'task' });
         // 测试里直接塞行的 helper 也会补身份行（否则外键就报错了）
         seedBot(store, { id: 'b1' });
-        expect(store.entityOf('b1')?.type).toBe('bot');
+        expect(store.entityOf('b1')?.type).toBe('project');
     });
 
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {
@@ -490,7 +495,7 @@ describe('提问（asks）持久化', () => {
          */
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
-        const base = { roomId: room.id, messageId: 'msg-1', botId: 'bot:a' };
+        const base = { roomId: room.id, messageId: 'msg-1', botId: 'room:1' };
 
         store.setDelivery({ ...base, state: 'pending', text: '你好', mode: 'human', turn: 1, turnId: 'turn-1' });
         store.setDelivery({ ...base, state: 'working' });
@@ -507,24 +512,24 @@ describe('提问（asks）持久化', () => {
     it('坏掉的那两条落成事件，且带着「哪一步、给谁、什么结局」', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'bot:a', state: 'failed' });
+        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'room:1', state: 'failed' });
 
         const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.failed'").get() as
             | { data: string }
             | undefined;
         expect(row).toBeDefined();
-        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-2', botId: 'bot:a' });
+        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-2', botId: 'room:1' });
     });
 
     it('撤回（cancelled）也落事件 —— 它同样是「没送到」的一种', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'bot:a', state: 'cancelled' });
+        store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'room:1', state: 'cancelled' });
         const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.cancelled'").get() as
             | { data: string }
             | undefined;
         expect(row).toBeDefined();
-        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-3', botId: 'bot:a' });
+        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-3', botId: 'room:1' });
     });
 
     it('双写：每次状态转换都留一条事件（表仍是唯一真源）', () => {
@@ -938,15 +943,15 @@ describe('撤掉中断事实（deleteInterruptedFacts）', () => {
                 status: 'done',
                 data: { text: '没跑完', kind: 'interrupted', botId },
             });
-        notice('n-a3', 't3', 'bot:a');
+        notice('n-a3', 't3', 'room:1');
         notice('n-b3', 't3', 'bot:b');
-        notice('n-a4', 't4', 'bot:a');
+        notice('n-a4', 't4', 'room:1');
 
-        expect(store.deleteInterruptedFacts(room.id, 't3', 'bot:a')).toBe(1);
+        expect(store.deleteInterruptedFacts(room.id, 't3', 'room:1')).toBe(1);
         const left = store.itemsOf(room.id).map((item) => item.id);
         expect(left.sort()).toEqual(['n-a4', 'n-b3']);
         // 幂等：撤第二次是 0 条
-        expect(store.deleteInterruptedFacts(room.id, 't3', 'bot:a')).toBe(0);
+        expect(store.deleteInterruptedFacts(room.id, 't3', 'room:1')).toBe(0);
     });
 });
 

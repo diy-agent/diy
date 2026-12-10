@@ -150,7 +150,7 @@ describe('崩溃恢复的花费', () => {
         const first = makeRoom({ store });
         // 模拟「这一轮跑到一半进程被杀」：journal 里开了轮、记了一步用量，但没有 checkpoint；
         // sqlite 里留下 open_turns 标记（真进程崩在这里就是这个形状）
-        const journal = store.sessionJournal('bot:a');
+        const journal = store.sessionJournal('room:1');
         journal.begin({ turn: 1, turnId: 't-crash' });
         journal.usage({
             turn: 1,
@@ -159,7 +159,7 @@ describe('崩溃恢复的花费', () => {
             modelKey: 'm-default',
             usage: { inputTokens: 900, outputTokens: 40 },
         });
-        store.openTurn('room:1', { botId: 'bot:a', turn: 1, turnId: 't-crash', at: 1_700_000_000_000 });
+        store.openTurn('room:1', { botId: 'room:1', turn: 1, turnId: 't-crash', at: 1_700_000_000_000 });
 
         // 「重启」：同一个库重装配房间 —— 构造时 reportOpenTurns 收口未闭合的轮
         makeRoom({ store, spec: first.spec });
@@ -200,7 +200,7 @@ describe('续跑轮的花费', () => {
 
         // 崩溃现场（必须在建房间**之前**造好：房间构造时才会把「未闭合轮已花」读进内存表）：
         // 同一 turnId 已经跑过一步（journal 有账），投递还挂着 pending
-        const journal = store.sessionJournal('bot:a');
+        const journal = store.sessionJournal('room:1');
         journal.begin({ turn: 1, turnId: 't-resume' });
         journal.usage({
             turn: 1,
@@ -212,7 +212,7 @@ describe('续跑轮的花费', () => {
         store.setDelivery({
             roomId: 'room:1',
             messageId: 'm-crash',
-            botId: 'bot:a',
+            botId: 'room:1',
             state: 'pending',
             text: '继续干',
             turn: 1,

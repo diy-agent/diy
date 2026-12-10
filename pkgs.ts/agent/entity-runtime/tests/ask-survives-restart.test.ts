@@ -17,7 +17,7 @@ import type { AskRequest } from '../src/types';
 const REQUEST: AskRequest = {
     askId: 'ask-restart-1',
     note: '重启前问的',
-    owner: 'bot:a',
+    owner: 'room:1',
     questions: [
         { id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'a', label: 'A' }] },
         { id: 'q2', question: '再说一句', kind: 'text' },
