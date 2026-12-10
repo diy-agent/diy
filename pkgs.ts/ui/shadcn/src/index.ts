@@ -24,6 +24,7 @@ export * from './components/ui/checkbox';
 export * from './components/ui/collapsible';
 export * from './components/ui/dialog';
 export * from './components/ui/dropdown-menu';
+export * from './components/ui/marker';
 export * from './components/ui/hover-card';
 export * from './components/ui/input';
 export * from './components/ui/input-group';

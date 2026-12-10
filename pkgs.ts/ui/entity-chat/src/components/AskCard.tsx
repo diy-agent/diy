@@ -432,7 +432,7 @@ function QuestionBlock({
     const missing = missingFieldsOf(question, draft);
 
     return (
-        <div className={total > 1 ? 'rounded border border-border/60 px-2 py-1.5' : ''}>
+        <div className={total > 1 ? 'rounded border border-border px-2 py-1.5' : ''}>
             <div className="flex items-start gap-2">
                 {total > 1 && (
                     <span className="mt-0.5 shrink-0 rounded bg-muted px-1 text-xs text-muted-foreground">

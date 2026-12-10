@@ -48,13 +48,16 @@ export {
 export { sessionCostOf, type SessionCost } from './cost';
 export {
     canManualRetry,
+    shouldOfferRetry,
     retryCountdownText,
     retryLineOf,
     retryRemainMsOf,
     retryTextOf,
 } from './retry';
 export {
+    botDisplayName,
     buildTimeline,
+    sourceLabelOf,
     type TimelineDelivery,
     type TimelineEntry,
     type TimelinePart,
@@ -78,6 +81,7 @@ export {
     type Delivery,
     type DeliveryState,
     type ErrorFacts,
+    type EventSource,
     type Room,
     type Item,
     type ProgressStage,

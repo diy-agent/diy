@@ -38,6 +38,7 @@ import type {
     Delivery,
     DeliveryState,
     ErrorFacts,
+    EventSource,
     Item,
     JobNotice,
     TurnEndReason,
@@ -212,6 +213,14 @@ export interface TimelineEntry {
      * 有它就在时间线上挂一个「来自 X」的标签，点一下跳过去。
      */
     origin?: { roomId: string; name?: string; itemId?: string };
+    /**
+     * 谁发的（事件信封 `Item.source`，2026-12-10）：`human` / `bot` / `system` / `job` / `plugin`，
+     * `plugin` 带 id / label / version。
+     *
+     * 系统行（`--- 系统: xxx ---`）的摘要取它 —— 用户原话：「这个是不是能改为出处，比如 plugin、
+     * module 等」。正文摘要只能在老数据（没有 source）时兜底。
+     */
+    source?: EventSource;
     /** 这一条由哪些 item 组成（跨房间定位靠它把来源 itemId 映射到某条时间线） */
     itemIds?: string[];
     /**
@@ -332,6 +341,52 @@ function orderedByAppearance(items: readonly Item[]): Item[] {
     return keyed.map((entry) => entry.item);
 }
 
+/**
+ * bot 在界面上的显示名：**在本房间内统一叫 `bot`**，跨房间才用实体名（任务名 / 项目名）。
+ *
+ * 用户 2026-12-10：「『发给：composer-check』这个名字错了，就是 bot，和 bot 显示名字一致」。
+ * 身份表（`botIdentitiesOf`）给的 name 是**从外面看**的名字（侧栏、跨房间引用用），
+ * 房间内部用它就会读成「发给项目名」—— 与 2026-12-09 定下的口径正好相反。
+ */
+export function botDisplayName(
+    bots: Record<string, Bot>,
+    botId: string,
+    roomId: string | undefined,
+    fallback?: string,
+): string {
+    const bot = bots[botId];
+    if (bot !== undefined && roomId !== undefined && bot.homeRoomId === roomId) return 'bot';
+    return bot?.name ?? fallback ?? botId;
+}
+
+/**
+ * 系统行摘要：「出处」优先，正文摘要兜底（用户 2026-12-10：「这个是不是能改为出处，
+ * 比如 plugin、module 等，现在有这个数据吗？」——有，`Item.source` 一直是事件信封的一部分，
+ * 只是前端没透传到时间线）。
+ *
+ * 为什么 bot 类不照抄 `label`：那个 label 是**容器名**（任务名 / 项目名），
+ * 而房间内的口径是「bot」（2026-12-09 用户裁定）。照抄会变成 `系统: composer-check`。
+ */
+export function sourceLabelOf(source: EventSource | undefined): string | undefined {
+    if (source === undefined) return undefined;
+    switch (source.kind) {
+        case 'plugin':
+            return source.label ?? source.id;
+        case 'system':
+            return source.label ?? source.id;
+        case 'job':
+            return `作业 ${source.jobId.slice(0, 8)}`;
+        case 'bot':
+            // 房间内 bot 恒叫 `bot` ⇒ 当「出处」没有信息量（`系统: bot` 等于没说），
+            // 让它退回正文摘要；跨房间引用时再另给实体名（2026-12-09 裁定的口径）。
+            return undefined;
+        case 'human':
+            return source.label ?? '人';
+        default:
+            return undefined;
+    }
+}
+
 export function buildTimeline(
     items: readonly Item[],
     deliveries: readonly Delivery[] = [],
@@ -347,6 +402,8 @@ export function buildTimeline(
          * 结束后才补齐 `endedAt` / `usage` / `reason`。
          */
         turns?: Record<string, TurnSettlement>;
+        /** 当前在看哪个房间：本房间的 bot 显示名统一成 `bot`（见 `botDisplayName`） */
+        roomId?: string;
     } = {},
 ): TimelineEntry[] {
     const entries: TimelineEntry[] = [];
@@ -452,6 +509,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 at: item.at,
+                ...(item.source === undefined ? {} : { source: item.source }),
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
                 ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
             };
@@ -473,6 +531,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 at: item.at,
+                ...(item.source === undefined ? {} : { source: item.source }),
             };
             anchors.set(entry, positionKeyOf(item, ladder));
             entries.push(entry);
@@ -519,7 +578,7 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: chipsOf(deliveries, bots, item.id),
                 receipt: {
-                    names: (item.target?.members ?? []).map((id) => bots[id]?.name ?? id),
+                    names: (item.target?.members ?? []).map((id) => botDisplayName(bots, id, options.roomId)),
                     ...(item.target?.reason === undefined ? {} : { reason: item.target.reason }),
                 },
                 visibility: visibilityOf(item),

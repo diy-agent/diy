@@ -29,6 +29,13 @@ export const SETTINGS_SECTIONS = {
      * 三段在同一个窗口里才谈得上快。另开一个入口等于换个地方继续开两个 app（用户 2026-12-06）。
      */
     dev: { id: 'dev', label: '故障注入', address: addressOf(SETTINGS_PAGE, 'dev') },
+    /**
+     * 压缩（2026-12-10 用户：「压缩单独放到一个配置页里，不要和模型放一起」）。
+     *
+     * 从模型页里搬出来的原因：模型页回答「用哪个模型 / 谁家的账号」，压缩回答
+     * 「什么时候把历史折叠掉」—— 两件事的读者和改法都不一样，挤在一块会互相淹没。
+     */
+    compact: { id: 'compact', label: '压缩', address: addressOf(SETTINGS_PAGE, 'compact') },
 } as const;
 
 export type SettingsSection = keyof typeof SETTINGS_SECTIONS;

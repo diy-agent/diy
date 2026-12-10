@@ -17,9 +17,11 @@
 //     为什么用库而不是手搓 `useState<string | undefined>`×5：四个表单加起来十几根输入，
 //     手搓就得自己管 touched / 提交时全量校验 / 失败后不清空输入，这些正是库白送的那部分。
 
-import { Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
+import { diy2, Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
 import { useForm } from '@tanstack/react-form';
 import * as React from 'react';
+
+import { DefaultModelCard } from './DefaultModelCard';
 
 /** 错误信息：服务端的话原样带出来（catalog 的报错里有 provider id 与原因） */
 function messageOf(error: unknown): string {
@@ -245,6 +247,12 @@ export function ModelConfigView() {
     return (
         <div className="grid h-full min-h-0 grid-cols-[minmax(232px,288px)_1fr] bg-background text-foreground">
             <aside className="flex min-h-0 flex-col border-r border-border">
+                {/* 缺省模型 / 视觉模型（2026-12-10 用户：「默认模型的 UI 配置丢了」）——
+                    DefaultModelCard 原本挂在已下线的「机器人」页顶部，随那页一起没人渲染了。
+                    放回这里：模型页左上方，比藏在别处更好找。 */}
+                <div className="border-b border-border p-2.5">
+                    <DefaultModelCard />
+                </div>
                 <div className="space-y-2.5 border-b border-border p-3">
                     <input
                         value={query}
@@ -301,6 +309,7 @@ export function ModelConfigView() {
                     onRun={run}
                     onAdded={setSelected}
                 />
+
             </aside>
 
             <main className="min-h-0 overflow-auto">
@@ -1548,3 +1557,4 @@ function AddCustomProvider({
         </form>
     );
 }
+

@@ -660,6 +660,30 @@ export const linksApi = RpcSchema.group({
  * 由 `--resume off` + 界面上勾选来替代它。两条路都用 `RoomActor.recover()` 与
  * `FlowHost.recoverActive()`，不存在第二份实现。
  */
+/**
+ * 压缩策略的运行配置（2026-12-09 用户：自动压缩没法测）。
+ *
+ * 只放一个数：**自动压缩的触发线**（token）。缺省由窗口推算（窗口 − max(10%, 16k)），
+ * 设一个小值（比如 2000）就能几轮内看见自动压缩真的跑起来 —— 这是给「验证」用的旋钮，
+ * 不是日常要调的策略。
+ */
+export const compactApi = RpcSchema.group({
+    children: {
+        get: RpcSchema.unary({ input: {}, output: Any }),
+        save: RpcSchema.unary({
+            input: {
+                triggerTokens: z
+                    .number()
+                    .int()
+                    .positive()
+                    .nullable()
+                    .describe('自动压缩的触发线（token）；null = 恢复缺省（按窗口推算）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const recoveryApi = RpcSchema.group({
     children: {
         /**
@@ -959,6 +983,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'recovery.list': '启动时可恢复的清单（还有活在排队的房间 + 还 running 的工作流）',
     'recovery.run': '恢复选中的房间 / 工作流',
     // —— 其它 ——
+    'compact.get': '压缩运行配置（自动压缩的触发线）',
+    'compact.save': '改压缩运行配置（triggerTokens；null = 恢复缺省）',
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
     'models.config': '配置页整页快照（含目录里还没接的 provider）',
     'models.saveProvider': '写 provider 段（端点 / 模型覆盖 / 白名单），回整页快照',
@@ -1017,6 +1043,7 @@ export const diy2Api = RpcSchema.group({
         drafts: draftsApi,
         journal: journalApi,
         models: modelsApi,
+        compact: compactApi,
         usage: usageApi,
         units: unitsApi,
         workflow: workflowApi,

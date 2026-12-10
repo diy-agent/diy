@@ -25,7 +25,8 @@ import type { ErrorFacts } from '@diy-agent/chat-core';
 import { Alert, AlertAction, AlertDescription, AlertTitle, Button } from '@diy-agent/ui-shadcn';
 
 /** 归因 → 人话（和机器码并排显示，扫一眼就知道该找谁） */
-const ORIGIN_LABEL: Record<ErrorFacts['origin'], string> = {
+/** 归因的中文标签（系统行摘要也要用：「系统: 网关」比「系统: bot」有信息量） */
+export const ORIGIN_LABEL: Record<ErrorFacts['origin'], string> = {
     network: '网络',
     gateway: '网关',
     provider: '上游',

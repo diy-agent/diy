@@ -21,6 +21,7 @@ export type {
     Delivery,
     DeliveryState,
     ErrorFacts,
+    EventSource,
     Room,
     Item,
     ItemStatus,

@@ -298,6 +298,13 @@ export interface SessionDeps {
      * 不注入就无法让「窗口水位」在单测里成立。
      */
     windowTokens?: number;
+    /**
+     * 覆盖自动压缩的触发线（token）。返回 undefined = 用窗口推算（缺省口径）。
+     *
+     * 做成 **thunk** 而不是值：系统配置里改完要立刻生效，不必等房间 / 会话重建
+     * （用户 2026-12-09：设一个小值来测自动压缩）。
+     */
+    compactTriggerTokens?: () => number | undefined;
     /** 房间装配的工具（不传 = 内置 get_time） */
     tools?: ToolSet;
     toolsHint?: string;
@@ -1940,6 +1947,10 @@ export class BotSession {
                 ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
+                // 配置里的「覆盖触发线」（测自动压缩用）；没配就是 undefined ⇒ 走老口径
+                ...(this.deps.compactTriggerTokens?.() === undefined
+                    ? {}
+                    : { triggerTokens: this.deps.compactTriggerTokens?.() }),
                 ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
                 ...(options.signal === undefined ? {} : { signal: options.signal }),
             });

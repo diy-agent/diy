@@ -520,7 +520,7 @@ export function ModelSelectPanel({
                                         key={option.key}
                                         ref={option.key === current ? currentRowRef : undefined}
                                         onClick={() => onPick(option.key)}
-                                        className={`cursor-pointer border-t border-border/60 hover:bg-muted/40 ${
+                                        className={`cursor-pointer border-t border-border hover:bg-muted/40 ${
                                             option.key === current ? 'bg-muted' : ''
                                         } ${option.enabled ? '' : 'opacity-55'}`}
                                     >

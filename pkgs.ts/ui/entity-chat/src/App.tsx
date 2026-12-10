@@ -1,4 +1,4 @@
-import { Bot as BotIcon, PanelRight } from 'lucide-react';
+import { PanelRight } from 'lucide-react';
 import * as React from 'react';
 
 import { SURFACES } from './surfaces/registry';
@@ -251,10 +251,6 @@ export function App({
 
             {dialogs.element}
 
-            <div className="pointer-events-none fixed bottom-2 right-3 flex items-center gap-1 text-[10px] text-muted-foreground">
-                <BotIcon className="size-3" />
-                diy2 · 切片
-            </div>
         </div>
     );
 }

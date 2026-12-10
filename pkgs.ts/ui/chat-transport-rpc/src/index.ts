@@ -438,6 +438,18 @@ export class RpcChatClient implements ChatClient {
      * 写方法的回包一律是**重算后的整页快照** —— 界面拿到就直接替换，不再自己拼状态。
      * `saveAccount` 多一层 `{ config, saved }`：`saved.chars` 是 key 的长度，原值永远不回来。
      */
+    /**
+     * 压缩运行配置（2026-12-09 用户：自动压缩没法测）。
+     *
+     * `triggerTokens` = 自动压缩的触发线；`null` 恢复缺省（按窗口推算）。
+     * 对老服务端（没有这一组）会抛 —— 调用方自己 try 住（界面只在设置页调它）。
+     */
+    readonly compactConfig = {
+        get: (): Promise<{ triggerTokens: number | null }> => this.call('compact.get', {}),
+        save: (input: { triggerTokens: number | null }): Promise<{ triggerTokens: number | null }> =>
+            this.call('compact.save', input),
+    };
+
     readonly models = {
         list: (): Promise<ModelCatalogSnapshot> => this.call('models.list', {}),
         config: (): Promise<ModelConfigSnapshot> => this.call('models.config', {}),

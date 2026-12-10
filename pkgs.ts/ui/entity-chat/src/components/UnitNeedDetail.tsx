@@ -458,7 +458,7 @@ export function UnitNeedDetail({
                                     bot 还没写计划。
                                 </div>
                             ) : (
-                                <pre className="overflow-auto rounded-md border border-border/60 bg-card p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+                                <pre className="overflow-auto rounded-md border border-border bg-card p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
                                     {need.plan}
                                 </pre>
                             )}
