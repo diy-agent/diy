@@ -74,6 +74,8 @@ import {
     MessageScrollerProvider,
     MessageScrollerViewport,
     useMessageScroller,
+    Marker,
+    MarkerContent,
 } from '@diy-agent/ui-shadcn';
 
 import { AskCard } from '../../components/AskCard';
@@ -429,11 +431,11 @@ function RunsView({
                             key={`e${index}`}
                             text={block.message}
                             facts={block.facts}
-                            // 「重试」按钮只看**有没有可重发的人话**，不看 `retryable`
-                            // （判据在 `canManualRetry`，含「为什么 400/401 也给按钮」的完整理由）
-                            {...(canManualRetry(retryText) && retryText !== undefined
-                                ? { retry: { roomId, text: retryText } }
-                                : {})}
+                            /*
+                             * 重试按钮**只出现在这一轮底行**（用户 2026-12-10：按钮位置固定放左边）。
+                             * 错误块这里只交代「什么错」，不再各挂一颗 —— 否则失败时一屏两颗按钮，
+                             * 位置还各不相同。
+                             */
                         />
                     );
                 if (block.kind === 'ask')
@@ -488,26 +490,25 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
         [entry],
     );
     return (
-        <div className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <TerminalIcon className="size-3 shrink-0" />
-                <span className="text-foreground/80">{entry.author?.name ?? '系统'}</span>
-                <span>
+        <div className="my-1">
+            {/* 系统消息也走 checkpoint 那条横线（用户 2026-12-10）：它不是某个 bot 说的话 */}
+            <Marker variant="separator">
+                <MarkerContent className="flex min-w-0 max-w-[85%] items-center gap-1.5 text-xs text-muted-foreground">
+                    <TerminalIcon className="size-3 shrink-0" />
+                    <span className="truncate" title={text}>
+                        {text}
+                    </span>
                     <Time at={entry.at} />
-                </span>
-                <ScopeBadge visibility={entry.visibility} />
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="ml-auto h-5 px-1 text-xs text-muted-foreground"
-                    onClick={() => setSource((value) => !value)}
-                >
-                    {source ? '收起' : '源代码'}
-                </Button>
-            </div>
-            <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-foreground/90">
-                {text}
-            </div>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-5 shrink-0 px-1 text-xs text-muted-foreground"
+                        onClick={() => setSource((value) => !value)}
+                    >
+                        {source ? '收起' : '源代码'}
+                    </Button>
+                </MarkerContent>
+            </Marker>
             {source && (
                 <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
                     {raw}
@@ -554,22 +555,24 @@ function EntryView({
     }
 
     if (entry.kind === 'error') {
-        // 失败是"某个 bot 的回复失败"：沿用助手消息外壳（头像 + 名字），正文换成错误框
+        /*
+         * 系统信息（2026-12-10 用户：「这种是系统信息，应该没有头像，只有 checkpoint 这种
+         * 特殊格式的系统卡需要一个特殊的横线分割」）。
+         *
+         * 之前它套着 bot 外壳（头像 + 名字 + 角色 + 可见性），读起来像「bot 说了句报错」；
+         * 可「模型目录里没有 xxx」不是某个 bot 说的话，是这一轮**没跑起来**的原因。
+         * 现在照 ai-elements base 的 checkpoint：一条横线 + 一句说明，点击看详情（title）。
+         * 重试按钮仍然只在底行（上一版这里还各挂一颗，失败时一屏两颗）。
+         */
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         return (
-            <div className="my-3 flex items-start gap-2">
-                <BotAvatar author={entry.author} roomId={roomId} size={22} style={{ marginTop: 2 }} />
-                <div className="min-w-0 flex-1">
-                    {entry.author !== undefined && (
-                        <div className="mb-1 flex items-center gap-2 text-xs">
-                            <AuthorName author={entry.author} />
-                            <span className="text-muted-foreground">{entry.author.role}</span>
-                            <ScopeBadge visibility={entry.visibility} />
-                        </div>
-                    )}
-                    <ErrorBox text={text} {...(retryText === undefined ? {} : { retry: { roomId, text: retryText } })} />
-                </div>
-            </div>
+            <Marker variant="separator" className="my-1">
+                <MarkerContent className="max-w-[85%] text-center text-xs leading-5 text-muted-foreground">
+                    <span title={text} className="line-clamp-2">
+                        {text}
+                    </span>
+                </MarkerContent>
+            </Marker>
         );
     }
 
@@ -736,7 +739,6 @@ function EntryView({
                     entry={entry}
                     roomId={roomId}
                     {...(retryText === undefined ? {} : { retryText })}
-                    {...(entry.parts.some((part) => part.kind === 'error') ? { failureCard: false } : {})}
                 />
             </div>
         </div>

@@ -12,13 +12,12 @@
 // 数据全部来自服务端成对给出的 `turn.start` / `turn.end`（见 chat-core 的 `TurnSettlement`）：
 // 前端自己不估开始时刻、不事后算耗时 —— 两处各算一次，界面上就会有两个时间。
 
-import { settleFactsOf, turnSettleOf, type TimelineEntry } from '@diy-agent/chat-core';
+import { settleFactsOf, shouldOfferRetry, turnSettleOf, type TimelineEntry } from '@diy-agent/chat-core';
 import * as React from 'react';
 
 import { Button } from '@diy-agent/ui-shadcn';
 
 import { Code } from 'lucide-react';
-import { ErrorCard } from './ErrorCard';
 import { RetryButton } from './RetryButton';
 import { formatAtAbsolute, formatClock } from '../model';
 import { CopyButton } from './CopyButton';
@@ -39,18 +38,11 @@ export function TurnFooter({
     entry,
     roomId,
     retryText,
-    failureCard = true,
 }: {
     entry: TimelineEntry;
     roomId: string;
     /** 这一轮人说的话：失败（失联 / 不明原因 / 报错）时卡上的「重试」重发它 */
     retryText?: string;
-    /**
-     * 要不要在这行下面补一张失败卡。缺省补（失联 / 不明原因 / 报错都该有卡）；
-     * 但**这一轮正文里已经有 error 条目**时传 false —— 那种情况卡已经画在正文里，
-     * 再补一张就是同一件事说两遍（2026-11-30 429 实测：两张卡一上一下）。
-     */
-    failureCard?: boolean;
 }) {
     // 还在跑：这一行不出现（运行中的状态在 LivesStatusLine 那一行，宿主固定在列表末尾）
     const live = isLiveOf(entry);
@@ -74,28 +66,36 @@ export function TurnFooter({
 
     const facts = settleFactsOf(entry.turn);
 
+    /*
+     * 「重试」这一颗跟着**底行**走，不另起一张卡（2026-12-10 用户：失败与成功的底栏要同构，
+     * 按钮位置固定放左边、文本放右边）。判据在 chat-core 的 `shouldOfferRetry`：
+     * 额度不足 / 429 / 超窗这类「再点也一样」的错不给按钮。
+     */
+    const errorPart = entry.parts.find((part) => part.kind === 'error');
+    const errorText = errorPart !== undefined && errorPart.kind === 'error' ? errorPart.message : '';
+    // 只有**失败**的轮次才谈得上重试（成功轮也挂着就是纯噪音 —— 第一版漏了这个条件）
+    const canRetry =
+        settle.tone === 'bad' &&
+        shouldOfferRetry(errorPart?.kind === 'error' ? errorPart.facts : undefined, errorText, retryText);
+
     return (
         <>
-            <div className="mt-2 flex items-center justify-between gap-3 border-t border-dashed pt-1.5 text-xs leading-4">
-                <div className={`flex min-w-0 items-center gap-1.5 ${TONE_CLASS[settle.tone]}`}>
-                    <span
-                        className={`inline-block size-1.5 shrink-0 rounded-full bg-current ${settle.tone === 'muted' ? 'opacity-60' : ''}`}
-                        aria-hidden="true"
-                    />
-                    <span className="shrink-0" title={settle.detail ?? settle.label}>
-                        {settle.label}
-                    </span>
-                    {facts.length > 0 && <span className="truncate opacity-80">· {facts.join(' · ')}</span>}
-                </div>
-                {/* 操作在**左**、统计在**右**（用户 2026-11-28：按钮放最左边，统计信息放右侧）——
-                    按钮是可点的东西，贴着这一轮的正文左缘更容易找到；数字是阅读信息，靠右不挡眼。 */}
-                {conclusion !== '' && (
-                    <div className="flex shrink-0 items-center gap-0.5">
+            {/*
+             * 一条底行，成功与失败**同构**（用户 2026-12-10）：左边永远是按钮组、右边永远是文本。
+             * 失败只是在这组里多一颗「重试」，位置不变 —— 之前失败会在下面再加一张错误卡，
+             * 于是同一轮在两种结局下长得完全不一样。
+             */}
+            <div className="mt-2 flex items-center gap-2 border-t border-dashed pt-1.5 text-xs leading-4">
+                <div className="flex shrink-0 items-center gap-0.5">
+                    {canRetry && retryText !== undefined && <RetryButton roomId={roomId} text={retryText} />}
+                    {conclusion !== '' && (
                         <CopyButton
                             text={conclusion}
                             title="复制这一轮的结论正文"
                             className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                         />
+                    )}
+                    {conclusion !== '' && (
                         <Button
                             variant="ghost"
                             size="icon-xs"
@@ -107,27 +107,23 @@ export function TurnFooter({
                         >
                             <Code className="size-3" />
                         </Button>
-                    </div>
-                )}
-                <div className="ml-auto flex shrink-0 items-center gap-0.5 tabular-nums text-muted-foreground">
-                    <span title={endTitleOf(entry)}>
-                        {/* 基准时间就用 `endedAt` 自己：`useNow(false)` 不起定时器、`now` 是
-                            「挂载那一刻」的值 —— 拿它判跨天，跨过零点后还在开着的页面会把
-                            本该写「22:20」的写成「11-24 22:20」。 */}
-                        {entry.turn?.endedAt === undefined ? '' : `结束于 ${formatClock(entry.turn.endedAt, entry.turn.endedAt)}`}
+                    )}
+                </div>
+                <div
+                    className={`ml-auto flex min-w-0 items-center gap-1.5 tabular-nums ${TONE_CLASS[settle.tone]}`}
+                    title={settle.detail ?? settle.label}
+                >
+                    <span
+                        className={`inline-block size-1.5 shrink-0 rounded-full bg-current ${settle.tone === 'muted' ? 'opacity-60' : ''}`}
+                        aria-hidden="true"
+                    />
+                    <span className="shrink-0">{settle.label}</span>
+                    {facts.length > 0 && <span className="truncate opacity-80">· {facts.join(' · ')}</span>}
+                    <span className="shrink-0 text-muted-foreground" title={endTitleOf(entry)}>
+                        {entry.turn?.endedAt === undefined ? '' : `· 结束于 ${formatClock(entry.turn.endedAt, entry.turn.endedAt)}`}
                     </span>
                 </div>
             </div>
-            {/* 失败不能只有一行灰红字（用户 2026-11-30：「本轮失联 · 5m23s · 7 次工具」看不出该干嘛）：
-                失联 / 不明原因 / 报错统一补一张错误卡，能重试的直接给按钮。
-                重试史**不进卡**（2026-12-06 用户裁）：那是过程，状态行已经实时说过；
-                卡里只留「什么错 + 要不要重试」。 */}
-            {failureCard && settle.tone === 'bad' && (
-                <ErrorCard
-                    message={settle.detail ?? settle.label}
-                    {...(retryText === undefined ? {} : { action: <RetryButton roomId={roomId} text={retryText} /> })}
-                />
-            )}
             {showConclusion && (
                 <div className="mt-1 max-h-72 overflow-auto rounded border border-border bg-muted/40 p-2 text-xs leading-5 whitespace-pre-wrap break-words select-text">
                     {conclusion}
