@@ -45,6 +45,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'events-room-seq': '7ae1763e44a4bbdf', /* 075-events-room-seq.ts */
     'flow-drop-task-id': '982b46dbb83ed92c', /* 055-flow-drop-task-id.ts */
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
+    'flow-room-id': '68248de021937a44', /* 092-flow-room-id.ts */
     'flow-runs': 'd20a073cc83705b3', /* 050-flow-runs.ts */
     'flow-runs-spec-version': 'cda2a6a20a1d426c', /* 057-flow-run-spec-version.ts */
     'flow-single-bot': '06a2bd090d18936d', /* 091-flow-single-bot.ts */

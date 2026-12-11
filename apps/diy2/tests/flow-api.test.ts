@@ -161,7 +161,9 @@ describe('flow 命令面', () => {
 
     it('start：一个 run + 模板阶段 + 发出第一条指令', async () => {
         const { flow, sent } = makeFlow();
-        const { runId } = await flow.start(START);
+        const { runId, roomId } = await flow.start(START);
+        // 会话 id **就是** run id（2026-12-11，u247「消除 room」）：不再有 `-room` 后缀
+        expect(roomId).toBe(runId);
         const snap = flow.status(runId)!;
         expect(snap.status).toBe('running');
         expect(snap.currentStage).toBe('dev');

@@ -1146,7 +1146,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (stageErrors.length > 0) throw new Error(`阶段序列不合法：${stageErrors.join('；')}`);
             if (stages.length === 0) throw new Error('spec 没有阶段');
             const runId = `fl-${deps.newEntityId().slice(0, 8)}`;
-            const roomId = `${runId}-room`;
+            /*
+             * 会话 id **就是** run id（2026-12-11，u247「消除 room」第一刀）。
+             *
+             * 以前是 `${runId}-room`：多出来的后缀让「房」看起来是个独立实体 —— 而它只是
+             * 一个会话容器，_真正的主语是 run_（task / project 房的 id 本来就等于域 id，
+             * 只有 flow 房多这一截）。迁移 092 把存量 14 个 `fl-*-room` 改名。
+             */
+            const roomId = runId;
             const acceptance: FlowAcceptanceItem[] = (input.acceptance ?? []).map((text, index) => ({
                 id: `a${String(index + 1)}`,
                 text,
