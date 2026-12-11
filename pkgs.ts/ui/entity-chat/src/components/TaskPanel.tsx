@@ -29,7 +29,7 @@ function textOf(value: unknown): string {
 }
 
 function numberOf(room: Room): number | undefined {
-    const value = room.data['number'];
+    const value = room.number;
     return typeof value === 'number' ? value : undefined;
 }
 
@@ -71,12 +71,12 @@ function timeOf(at: number): string {
 
 export function TaskPanel({ room, onClose }: { room: Room; onClose?: () => void }) {
     const rooms = useRooms();
-    const project = rooms.find((item) => item.id === room.data['projectId']);
+    const project = rooms.find((item) => item.id === room.projectId);
     // 标题就是描述（2026-11-22 用户裁）：任务的短文本只有一个字段，不再分成
     // 「标题 + 一句话描述」两段 —— 列表里看到的那句、展开后改的那句，是同一句。
     const savedTitle = roomTitle(room);
-    const savedBody = textOf(room.data['body']);
-    const taskDir = textOf(room.data['taskDir']);
+    const savedBody = textOf(room.body);
+    const taskDir = textOf(room.taskDir);
     const number = numberOf(room);
 
     const [title, setTitle] = React.useState(savedTitle);
@@ -314,12 +314,12 @@ export function TaskPanel({ room, onClose }: { room: Room; onClose?: () => void 
                 </div>
 
                 <div className="space-y-1 text-xs text-muted-foreground">
-                    <div>状态：{textOf(room.data['status']) || 'open'}</div>
+                    <div>状态：{textOf(room.status) || 'open'}</div>
                     <div>项目：{project === undefined ? '—' : roomTitle(project)}</div>
                     <div className="break-all" title={taskDir}>
                         任务目录：{taskDir || '—'}
                     </div>
-                    <div className="break-all">工作目录：{textOf(room.data['dir']) || '—'}</div>
+                    <div className="break-all">工作目录：{textOf(room.dir) || '—'}</div>
                 </div>
 
                 <div className="border-t pt-2">

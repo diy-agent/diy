@@ -183,11 +183,11 @@ function PageTitle({ fallback }: { fallback: string | null }): React.ReactNode {
     // 字符串 `"undefined"` —— 于是面包屑永远只显示「任务 › 工作流 › run 名」而点不回去。
     // 归属的唯一口径是 `ownerId`（任务和项目都能起 run，两种都认）。
     const wfRoom = rooms.find(
-        (item) => item.type === 'workflow' && String((item.data as { runId?: string }).runId) === address.id,
+        (item) => item.type === 'workflow' && String(item.runId ?? '') === address.id,
     );
-    const ownerId = String((wfRoom?.data as { ownerId?: string } | undefined)?.ownerId ?? '');
+    const ownerId = String(wfRoom?.ownerId ?? '');
     const owner = rooms.find((item) => item.id === ownerId);
-    const ownerType = typeof wfRoom?.data['ownerType'] === 'string' ? wfRoom.data['ownerType'] : 'task';
+    const ownerType = typeof wfRoom?.ownerType === 'string' ? wfRoom.ownerType : 'task';
     // room 标题是「<那句话> · <spec 名>」：面包屑最后一级只要前半（spec 名在下一行 / 卡片上有）
     const runTitle = wfRoom === undefined ? address.id : roomTitle(wfRoom).replace(/ · [^·]+$/u, '');
     /**

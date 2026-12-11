@@ -113,7 +113,7 @@ export interface RoomRowProps {
  */
 function openRoom(room: Room): void {
     if (room.type === 'workflow') {
-        const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
+        const runId = typeof room.runId === 'string' ? room.runId : '';
         if (runId !== '') {
             navigate(entityAddressOf(room));
             return;
@@ -225,17 +225,17 @@ export function RoomRowView({
               workflowStateLabel === undefined ? '' : `（${workflowStateLabel}）`,
               workflowStage === undefined ? '' : `（${workflowStage}）`,
               (() => {
-                  const total = room.data['acceptanceTotal'];
-                  const done = room.data['acceptanceDone'];
+                  const total = room.acceptanceTotal;
+                  const done = room.acceptanceDone;
                   return typeof total === 'number' && total > 0
                       ? `（验收 ${String(typeof done === 'number' ? done : 0)}/${String(total)}）`
                       : '';
               })(),
               (() => {
-                  const round = room.data['round'];
+                  const round = room.round;
                   return typeof round === 'number' && round > 0 ? `（打回 ${String(round)} 次）` : '';
               })(),
-              room.data['gear'] === 'manual' ? '（干预中：bot 不会自己推进）' : '',
+              room.gear === 'manual' ? '（干预中：bot 不会自己推进）' : '',
           ].join('')
         : '';
 
@@ -380,7 +380,7 @@ export function RoomRowView({
                     href={href}
                     title={`${roomTitle(room) === '' ? '工作流' : roomTitle(room)}${workflowTitleSuffix}（双击改名）`}
                     onCommit={(next) => {
-                        const runId = typeof room.data['runId'] === 'string' ? room.data['runId'] : '';
+                        const runId = typeof room.runId === 'string' ? room.runId : '';
                         if (runId === '') return;
                         void actions.renameWorkflowRun(runId, next);
                     }}

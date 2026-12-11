@@ -8,7 +8,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-const room = { id: 'task-1', type: 'task', name: '任务', data: {} };
+const room = { id: 'task-1', type: 'task', name: '任务' };
 
 vi.mock('../src/store', async () => {
     const actual = await vi.importActual<Record<string, unknown>>('../src/store');

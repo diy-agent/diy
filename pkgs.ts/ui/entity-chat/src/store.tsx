@@ -10,7 +10,6 @@ import {
     type ChatClient,
     type CompactEstimate,
     type CompactOutcome,
-    type Room,
     type SessionInfo,
 } from '@diy-agent/chat-core';
 import { RpcChatClient } from '@diy-agent/chat-transport-rpc';
@@ -49,7 +48,7 @@ import {
 } from './address';
 import type { NavAddress } from './address';
 import { drafts, type DraftsTransport } from './drafts';
-import { isClosed, roomTitle, type TaskStatus } from './model';
+import { isClosed, roomTitle, type Room, type TaskStatus } from './model';
 import type { ModelCatalogPayload, ModelSetup, Provider } from './models';
 import { mergePendingAsks } from './pendingAsk';
 
@@ -1510,7 +1509,7 @@ export const actions = {
             .create({
                 projectId,
                 title: trimmed,
-                ...(typeof project?.data['dir'] === 'string' ? { dir: project.data['dir'] as string } : {}),
+                ...(typeof project?.dir === 'string' ? { dir: project.dir } : {}),
                 ...(typeof extra['body'] === 'string' ? { body: extra['body'] as string } : {}),
             })
             .then((room) => actions.openEntity(entityAddressOf(room)))

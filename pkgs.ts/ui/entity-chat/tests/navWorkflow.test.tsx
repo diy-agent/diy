@@ -24,18 +24,18 @@ import { navInkOf, workflowRunsOf, workflowStageText, workflowStateText, type Ro
 import { actions, setDiy2Client } from '../src/store';
 
 const rooms: Room[] = [
-    { id: 'proj:diy', type: 'project', data: { name: 'diy', dir: '~/git/diy/diy' }, members: [] },
+    { id: 'proj:diy', type: 'project', ...{ name: 'diy', dir: '~/git/diy/diy' }, members: [] },
     {
         id: 'task:with-project',
         type: 'task',
-        data: { title: '挂在项目下的任务', projectId: 'proj:diy', status: 'open' },
+        ...{ title: '挂在项目下的任务', projectId: 'proj:diy', status: 'open' },
         members: [],
     },
     // 同一个任务跑过两次：列表按创建时间升序给（`listRooms`），界面取倒序 = 最新的在上
     {
         id: 'wf-old',
         type: 'workflow',
-        data: {
+        ...{
             title: '挂在项目下的任务 · 工作流',
             runId: 'fl-old',
             ownerType: 'task',
@@ -50,7 +50,7 @@ const rooms: Room[] = [
     {
         id: 'wf-live',
         type: 'workflow',
-        data: {
+        ...{
             title: '挂在项目下的任务 · 工作流',
             runId: 'fl-live',
             ownerType: 'task',
@@ -64,11 +64,11 @@ const rooms: Room[] = [
         members: [],
     },
     // 没挂项目、但自己没关闭的任务：它和它的工作流都在「未归属」那块
-    { id: 'task:orphan', type: 'task', data: { title: '孤儿任务', status: 'open' }, members: [] },
+    { id: 'task:orphan', type: 'task', ...{ title: '孤儿任务', status: 'open' }, members: [] },
     {
         id: 'wf-orphan',
         type: 'workflow',
-        data: {
+        ...{
             title: '孤儿任务 · 工作流',
             runId: 'fl-orphan',
             ownerType: 'task',
@@ -84,13 +84,13 @@ const rooms: Room[] = [
     {
         id: 'task:closed',
         type: 'task',
-        data: { title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3600_000 },
+        ...{ title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3600_000 },
         members: [],
     },
     {
         id: 'wf-closed-parent',
         type: 'workflow',
-        data: {
+        ...{
             title: '收工的任务 · 工作流',
             runId: 'fl-closed',
             ownerType: 'task',
@@ -106,7 +106,7 @@ const rooms: Room[] = [
     {
         id: 'wf-closed-done',
         type: 'workflow',
-        data: {
+        ...{
             title: '收工的任务 · 已完成的运行',
             runId: 'fl-closed-done',
             ownerType: 'task',
@@ -123,7 +123,7 @@ const rooms: Room[] = [
     {
         id: 'wf-cancelled',
         type: 'workflow',
-        data: {
+        ...{
             title: '挂在项目下的任务 · 已取消的运行',
             runId: 'fl-cancelled',
             ownerType: 'task',
@@ -187,7 +187,7 @@ describe('侧栏与工作流 room', () => {
             ({
                 id: 'x',
                 type: 'workflow',
-                data: { ownerType: 'task', ownerId: 'task:with-project', ...data },
+                ...{ ownerType: 'task', ownerId: 'task:with-project', ...data },
                 members: [],
             }) as never;
         // 失败 = 问题色
@@ -263,13 +263,13 @@ describe('置顶任务的子行跟着它到置顶区', () => {
         {
             id: 'task:pinned',
             type: 'task',
-            data: { title: '置顶的任务', status: 'open', pinnedAt: 1_700_000_000_000 },
+            ...{ title: '置顶的任务', status: 'open', pinnedAt: 1_700_000_000_000 },
             members: [],
         },
         {
             id: 'wf-under-pinned',
             type: 'workflow',
-            data: {
+            ...{
                 title: '置顶的任务 · 工作流',
                 runId: 'fl-pinned',
                 ownerType: 'task',

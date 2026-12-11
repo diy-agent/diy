@@ -24,7 +24,7 @@ import { mergeSpans, SPAN_WINDOW } from '../src/components/TraceLedger';
 const room = {
     id: 'task:t-1',
     type: 'task',
-    data: { title: '测试' },
+    ...{ title: '测试' },
     members: [],
 } as unknown as Room;
 

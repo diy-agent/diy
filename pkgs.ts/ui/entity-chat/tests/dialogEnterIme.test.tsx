@@ -26,7 +26,7 @@ const project: Room = {
     id: 'proj:diy',
     type: 'project',
     modelKey: 'm',
-    data: { name: 'diy', dir: '~/git/diy/diy' },
+    ...{ name: 'diy', dir: '~/git/diy/diy' },
     botIds: [],
 };
 

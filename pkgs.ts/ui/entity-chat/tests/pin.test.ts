@@ -11,8 +11,9 @@ import { describe, expect, it } from 'vitest';
 import { isPinned, pinnedAtOf, pinnedTasksOf, visibleInProjectTree } from '../src/model';
 import type { Room } from '../src/model';
 
-function room(id: string, type: string, data: Record<string, unknown> = {}): Room {
-    return { id, type, name: id, data, members: [], modelKey: 'm' };
+/** 一行房间的夹具：域字段直接摊在行上（2026-12-11 u248：行上不再有 `data` 这一层） */
+function room(id: string, type: string, fields: Record<string, unknown> = {}): Room {
+    return { id, type, name: id, ...fields, members: [], modelKey: 'm' };
 }
 
 describe('pinnedAtOf / isPinned —— 时刻就是状态', () => {

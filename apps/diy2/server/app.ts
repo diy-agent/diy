@@ -1084,35 +1084,19 @@ function tooLargeDraft(value: unknown): boolean {
  */
 
 /**
- * 把**域字段**从 `room.data` 平铺到行上（2026-12-11，u248「消除 room」的第一小步）。
+ * 行的形状：**房间骨架 + 域字段摊平**，没有 `data` 这一层（2026-12-11，u248「消除 room」）。
  *
- * 为什么先「加」不改：`room.data` 是房间自带的那份快照（名字 / 状态 / 归属 / 目录都在里面），
- * 而这些东西的真源分别是 task / project / flow_runs —— 房间只是替它们抄了一份。
- * 一次改 60 处读点风险太大，所以先把扁平字段发出去，UI 分批改读，**最后一处换完再删 `data`**。
+ * `room.data` 是房间替域对象抄的一份快照 —— 名字 / 状态 / 编号 / 归属 / 目录的真源分别在
+ * task / project / `flow_runs` 上，`listRooms()` 时从域现拼出来（`flowRoomData` 等），再塞进
+ * `data` 这一层。UI 因此得写 `room.data['status']` —— 读的人看不出这东西是谁说的，
+ * 还容易以为房间自己存了状态。
  *
- * 只平铺**真源在域上**的键；`taskDir` / `stageIndex` 这类派生值不在这里（它们由 UI 现算）。
+ * 现在直接摊在行上：`room.status` / `room.title` / `room.projectId` ……
+ * 骨架（`id` / `type` / `members`）**优先**：域字段不许覆盖它们。
  */
-function domainFieldsOf(room: Room): {
-    title?: string;
-    status?: string;
-    ownerType?: string;
-    ownerId?: string;
-    projectId?: string;
-    dir?: string;
-    number?: number;
-} {
-    const data = room.data;
-    // 名字：任务 / 工作流叫 `title`，项目叫 `name`
-    const title = data['title'] ?? data['name'];
-    return {
-        ...(typeof title === 'string' && title !== '' ? { title } : {}),
-        ...(typeof data['status'] === 'string' ? { status: data['status'] } : {}),
-        ...(typeof data['ownerType'] === 'string' ? { ownerType: data['ownerType'] } : {}),
-        ...(typeof data['ownerId'] === 'string' ? { ownerId: data['ownerId'] } : {}),
-        ...(typeof data['projectId'] === 'string' ? { projectId: data['projectId'] } : {}),
-        ...(typeof data['dir'] === 'string' ? { dir: data['dir'] } : {}),
-        ...(typeof data['number'] === 'number' ? { number: data['number'] } : {}),
-    };
+function domainRowOf(room: Room): Omit<Room, 'data'> & Record<string, unknown> {
+    const { data, ...skeleton } = room;
+    return { ...data, ...skeleton };
 }
 
 /** 一类房间的成员名单：**派生的**，不看 room_members（见 protocol 的 membersOfType） */
@@ -1924,7 +1908,7 @@ export async function createDiy2App(opts: {
             type: 'task' | 'project';
             name: string;
             data?: Record<string, unknown>;
-        }): Room => {
+        }): Omit<Room, 'data'> & Record<string, unknown> => {
             const { type, name } = input;
             const projectId = input.data?.['projectId'];
             // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
@@ -1946,14 +1930,16 @@ export async function createDiy2App(opts: {
             };
             store.saveRoom(spec);
             actorOf(spec);
-            return store.listRooms().find((room) => room.id === id) ?? spec;
+            // 回包与 `rooms.list` **同一个形状**（域字段摊平、没有 `data`）——
+            // 否则调用方要按「哪条命令」决定读 `room.data.number` 还是 `room.number`（2026-12-11 u248）
+            return domainRowOf(store.listRooms().find((room) => room.id === id) ?? spec);
         };
 
         const updateDomainRoom = (input: {
             id: string;
             name?: string;
             data?: Record<string, unknown>;
-        }): Room => {
+        }): Omit<Room, 'data'> & Record<string, unknown> => {
             const actor = requireRoom(input.id);
             // 容器的名字落在自己的键上：任务叫 title，项目叫 name
             const namePatch =
@@ -1961,7 +1947,7 @@ export async function createDiy2App(opts: {
             actor.update({
                 ...(input.name === undefined && input.data === undefined ? {} : { data: { ...namePatch, ...input.data } }),
             });
-            return actor.spec;
+            return domainRowOf(actor.spec);
         };
 
         const removeDomainRoom = (input: { id: string }): { id: string; deleted: string[] } => {
@@ -2085,9 +2071,7 @@ export async function createDiy2App(opts: {
                         // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
                         const queued = queuedByRoom[id] ?? 0;
                         return {
-                            ...room,
-                            // 域字段平铺（2026-12-11，u248）：UI 逐步改读这些，最后一处换完再删 `data`
-                            ...domainFieldsOf(room),
+                            ...domainRowOf(room),
                             hasDraft: withInputDraft.has(id),
                             ...(running === 0 ? {} : { running }),
                             ...(queued === 0 ? {} : { queued }),

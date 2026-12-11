@@ -18,7 +18,8 @@
 import { Scissors } from 'lucide-react';
 import * as React from 'react';
 
-import { moneyText, type CompactEstimate, type Room, type SessionInfo } from '@diy-agent/chat-core';
+import { moneyText, type CompactEstimate, type SessionInfo } from '@diy-agent/chat-core';
+import type { Room } from '../model';
 
 import { Button, Popover, PopoverContent, PopoverTrigger, RadialProgress, Slider, Switch } from '@diy-agent/ui-shadcn';
 

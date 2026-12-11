@@ -24,8 +24,9 @@ import {
 } from '../src/model';
 import type { Room } from '../src/model';
 
-function room(id: string, type: string, data: Record<string, unknown> = {}): Room {
-    return { id, type, name: id, data, members: [], modelKey: 'm' };
+/** 一行房间的夹具：域字段直接摊在行上（2026-12-11 u248：行上不再有 `data` 这一层） */
+function room(id: string, type: string, fields: Record<string, unknown> = {}): Room {
+    return { id, type, name: id, ...fields, members: [], modelKey: 'm' };
 }
 
 describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () => {

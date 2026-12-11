@@ -26,7 +26,7 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const rooms: Room[] = [
-    { id: 'task:one', type: 'task', modelKey: 'm', data: { title: '一号', status: 'open' }, botIds: [] },
+    { id: 'task:one', type: 'task', modelKey: 'm', ...{ title: '一号', status: 'open' }, botIds: [] },
 ];
 
 let container: HTMLDivElement;

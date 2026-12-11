@@ -61,22 +61,22 @@ const { actions, setDiy2Client, useIsCurrentRoom, useRooms } = await import('../
 const { registerNavSource } = await import('../src/nav');
 
 const rooms: Room[] = [
-    { id: 'proj:diy', type: 'project', modelKey: 'm', data: { name: 'diy', dir: '~/git/diy/diy' }, botIds: [] },
+    { id: 'proj:diy', type: 'project', modelKey: 'm', ...{ name: 'diy', dir: '~/git/diy/diy' }, botIds: [] },
     {
         id: 'task:t-open',
         type: 'task',
         modelKey: 'm',
-        data: { title: '在跑的任务', projectId: 'proj:diy', status: 'open' },
+        ...{ title: '在跑的任务', projectId: 'proj:diy', status: 'open' },
         botIds: [],
     },
     {
         id: 'task:t-closed',
         type: 'task',
         modelKey: 'm',
-        data: { title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3 * 3600_000 },
+        ...{ title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3 * 3600_000 },
         botIds: [],
     },
-    { id: 'stock-1', type: 'stock', modelKey: 'm', data: { name: '孤儿容器' }, botIds: [] },
+    { id: 'stock-1', type: 'stock', modelKey: 'm', ...{ name: '孤儿容器' }, botIds: [] },
 ];
 
 const HOST = {
@@ -140,7 +140,7 @@ beforeEach(async () => {
     // `refresh` 之后 `state.rooms` 引用不变，「列表换了一份」这件事根本测不出来。
     setDiy2Client({
         rooms: {
-            list: async () => rooms.map((room) => ({ ...room, data: { ...room.data } })),
+            list: async () => rooms.map((room) => ({ ...room, ...{ ...room.data } })),
         },
         tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },

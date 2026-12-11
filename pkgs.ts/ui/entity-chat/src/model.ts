@@ -1,8 +1,16 @@
 // model.ts —— 类型从 chat-core 来；这里只留 UI 用的常量与再导出（避免两处定义漂移）。
 
-import { answeringBotOf, type Bot, type Room } from '@diy-agent/chat-core';
+import { answeringBotOf, type Bot } from '@diy-agent/chat-core';
+import type { RoomView } from '@diy-agent/protocol';
 
-export type { Author, Bot, Delivery, Item, Room, TurnEndReason } from '@diy-agent/chat-core';
+export type { Author, Bot, Delivery, Item, TurnEndReason } from '@diy-agent/chat-core';
+
+/*
+ * **UI 侧的房间就是摊平了域字段的那一行**（`RoomView`，没有 `data`）——
+ * 2026-12-11 u248「消除 room」：`data` 是服务端替域对象抄的快照，不再下发给 UI。
+ * 这个别名让各组件继续写 `import type { Room } from './model'`，读到的是行。
+ */
+export type Room = RoomView;
 export { botsOf, dirOf, answeringBotOf } from '@diy-agent/chat-core';
 
 export const DIR_SUGGESTIONS = ['~/git/diy/diy', '~/git/diy/diy-research', '~/git/cops', '~/git/sha'];
@@ -27,8 +35,9 @@ export function roomTypeLabel(type: string): string {
  * 那时「这个房间是谁的」就是唯一有意义的称呼。
  */
 export function roomTitle(room: Room, bots?: Record<string, Bot>): string {
-    const text = (key: string): string => {
-        const value = room.data[key];
+    // 名字从**行上的域字段**取（2026-12-11 u248：`room.data` 那一层已经没了）
+    const text = (key: 'title' | 'name' | 'desc' | 'runId'): string => {
+        const value = room[key];
         return typeof value === 'string' ? value.trim() : '';
     };
     // title / name 都兜一下：任务用 title、项目用 name，插件容器可能只给了其中一个；
@@ -81,7 +90,7 @@ const STATUS_VALUES = new Set<string>(TASK_STATUSES.map((item) => item.value));
  * 而不是假装它一直是 open。
  */
 export function taskStatusOf(room: Room): TaskStatus {
-    const raw = room.data['status'];
+    const raw = room.status;
     if (typeof raw === 'string' && STATUS_VALUES.has(raw)) return raw as TaskStatus;
     console.warn(`[task-status] 房间 ${room.id} 的 status「${String(raw)}」不是 open / closed，按 open 显示`);
     return 'open';
@@ -105,7 +114,7 @@ export function isClosed(room: Room): boolean {
  */
 export function taskNumberOf(room: Room): number | undefined {
     if (room.type !== 'task') return undefined;
-    const raw = room.data['number'];
+    const raw = room.number;
     return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
 }
 
@@ -145,7 +154,7 @@ export const WORKFLOW_REASON_LABELS: Record<string, string> = {
 /** 工作流实例的状态文字；不是工作流、或状态是没见过的值 → undefined（界面不瞎猜） */
 export function workflowStatusLabel(room: Room): string | undefined {
     if (room.type !== 'workflow') return undefined;
-    const raw = room.data['status'];
+    const raw = room.status;
     return typeof raw === 'string' ? WORKFLOW_STATUS_LABELS[raw] : undefined;
 }
 
@@ -217,7 +226,7 @@ export function workflowStatusLabel(room: Room): string | undefined {
 export function navInkOf(room: Room, broken: boolean): string {
     if (broken) return 'text-rose-400';
     if (room.type === 'workflow') {
-        const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
+        const status = typeof room.status === 'string' ? room.status : '';
         if (status === 'failed') return 'text-rose-400';
         /*
          * 「卡在人这儿」的两种（不是失败，但确实要人动一下）：
@@ -238,7 +247,7 @@ export function navInkOf(room: Room, broken: boolean): string {
          * 再催他一遍就是噪音（与「取消不算失败」同一个道理）。
          */
         if (status === 'pending') {
-            const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
+            const reason = typeof room.reason === 'string' ? room.reason : '';
             if (reason === 'human_stage' || reason === 'manual') return 'text-amber-400';
         }
     }
@@ -254,9 +263,9 @@ export function navInkOf(room: Room, broken: boolean): string {
  */
 export function workflowStateText(room: Room): string | undefined {
     if (room.type !== 'workflow') return undefined;
-    const status = typeof room.data['status'] === 'string' ? room.data['status'] : '';
+    const status = typeof room.status === 'string' ? room.status : '';
     if (status === '') return undefined;
-    const reason = typeof room.data['reason'] === 'string' ? room.data['reason'] : '';
+    const reason = typeof room.reason === 'string' ? room.reason : '';
     if (status === 'pending' && reason !== '') {
         const named = WORKFLOW_REASON_LABELS[reason];
         if (named !== undefined) return named;
@@ -267,7 +276,7 @@ export function workflowStateText(room: Room): string | undefined {
 /** 工作流当前跑到哪一步（`data.cursor`）；还没开始 / 不是工作流 → undefined */
 export function workflowCursorOf(room: Room): string | undefined {
     if (room.type !== 'workflow') return undefined;
-    const raw = room.data['cursor'];
+    const raw = room.cursor;
     return typeof raw === 'string' && raw !== '' ? raw : undefined;
 }
 
@@ -279,9 +288,9 @@ export function workflowCursorOf(room: Room): string | undefined {
  */
 export function workflowStageText(room: Room): string | undefined {
     if (room.type !== 'workflow') return undefined;
-    const index = room.data['stageIndex'];
-    const total = room.data['stageTotal'];
-    const name = room.data['currentStageName'];
+    const index = room.stageIndex;
+    const total = room.stageTotal;
+    const name = room.currentStageName;
     const label = typeof name === 'string' && name !== '' ? name : workflowCursorOf(room);
     if (typeof index === 'number' && typeof total === 'number' && total > 0) {
         return label === undefined
@@ -317,7 +326,7 @@ export function workflowStageText(room: Room): string | undefined {
 export function workflowRunsOf(owner: Room, rooms: Room[]): Room[] {
     if (owner.type !== 'task' && owner.type !== 'project') return [];
     return rooms
-        .filter((room) => room.type === 'workflow' && room.data['ownerId'] === owner.id && !isFinishedRun(room))
+        .filter((room) => room.type === 'workflow' && room.ownerId === owner.id && !isFinishedRun(room))
         .reverse();
 }
 
@@ -329,7 +338,7 @@ export function workflowRunsOf(owner: Room, rooms: Room[]): Room[] {
  */
 export function isFinishedRun(room: Room): boolean {
     if (room.type !== 'workflow') return false;
-    const status = room.data['status'];
+    const status = room.status;
     return status === 'completed' || status === 'cancelled';
 }
 
@@ -343,7 +352,7 @@ export function isHiddenFromNav(room: Room): boolean {
  * 三态时代留下的 done 没有这个键 —— 返回 undefined：排序垫底、单元格显示「—」。
  */
 export function closedAtOf(room: Room): number | undefined {
-    const raw = room.data['closedAt'];
+    const raw = room.closedAt;
     return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
 }
 
@@ -355,7 +364,7 @@ export function closedAtOf(room: Room): number | undefined {
  * 时刻只由 UI 盖（`actions.setPinned`）：CLI / 手改 data 直接写 true 不算置顶。
  */
 export function pinnedAtOf(room: Room): number | undefined {
-    const raw = room.data['pinnedAt'];
+    const raw = room.pinnedAt;
     return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
 }
 

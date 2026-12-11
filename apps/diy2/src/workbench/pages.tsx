@@ -350,9 +350,15 @@ function UnitsBody() {
     );
 }
 
-/** 房间信息（项目页 / 未知类型页共用）：id / type / data 长什么样 —— 只读 */
+/**
+ * 房间信息（项目页 / 未知类型页共用）：id / type / 域字段长什么样 —— 只读。
+ *
+ * 2026-12-11 u248：`room.data` 那一层已经没了（域字段摊在行上），所以这里把骨架三样
+ * （id / type / members）去掉，剩下的全是域字段 —— 调试时想知道「这行到底带了什么」看它。
+ */
 function InfoCard({ room }: { room: Room }) {
-    const data = Object.entries(room.data ?? {});
+    const { id: _id, type: _type, members: _members, ...fields } = room;
+    const data = Object.entries(fields);
     return (
         <div className="wb-info">
             <dl>

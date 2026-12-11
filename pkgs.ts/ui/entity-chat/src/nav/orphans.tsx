@@ -55,8 +55,8 @@ function OrphansBlock({ context }: { context: NavContext }) {
              * `failed` 仍然留着：它不是「结束了」，是「停在那儿、可能要救」。
              */
             !isHiddenFromNav(room) &&
-            !projectIds.has(String(room.data['projectId'] ?? '')) &&
-            !(room.type === 'workflow' && shownContainerIds.has(String(room.data['ownerId'] ?? ''))),
+            !projectIds.has(String(room.projectId ?? '')) &&
+            !(room.type === 'workflow' && shownContainerIds.has(String(room.ownerId ?? ''))),
     );
     if (orphans.length === 0) return null;
 
