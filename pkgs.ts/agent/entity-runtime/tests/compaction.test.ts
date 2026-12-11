@@ -132,6 +132,24 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
         ).toBeNull();
     });
 
+    it('覆盖触发线时**跳过**「压完仍超」：设 2000 而最近一轮很大，也要真压（用户 2026-12-10：「设了 2000 没触发」）', () => {
+        // 同一份数据在窗口口径下是「不压」（上一条）；配置里的小触发线是**测试旋钮**，
+        // 最近一轮本身就 12 万字符 ⇒ 保留区永远 ≥ 2000，判据若不跳过就永远不会压。
+        const entries = [...Array.from({ length: 5 }, (_, i) => turnOf(i + 1, 800)), turnOf(6, 120_000)];
+        const result = simpleCompactor.compact({
+            entries,
+            budget: { keepTurns: 1 },
+            windowTokens: 1_000_000,
+            triggerTokens: 2_000,
+            turn: 7,
+            turnId: 't7',
+        });
+        expect(result).not.toBeNull();
+        expect(result!.dropped).toBeGreaterThan(0);
+        // 丢的是老消息：保留区从最后一轮的轮首开始
+        expect(result!.entries[0]!.turn).toBe(6);
+    });
+
     it('手动 force：窗口未知也压，保留量按 keepTurns（0 = 压到头）', () => {
         const entries = [turnOf(1, 800), turnOf(2, 800), turnOf(3, 800)];
         const result = simpleCompactor.compact({
