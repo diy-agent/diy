@@ -80,7 +80,7 @@ const TABLES = [
     'entity_items',
     'deliveries',
     'artifacts',
-    'turn_settlements',
+    'turns',
     'events',
     'schema_migrations',
 ];

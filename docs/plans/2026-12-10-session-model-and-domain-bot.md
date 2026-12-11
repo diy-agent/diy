@@ -140,7 +140,7 @@
 |---|---|---|---|
 | 1 | **删死表 `inbox`**（0 行、代码里 0 处引用；是 actor 时代留下的表，`createSchema` 早就不建它了） | 2026-12-11 复核：`rg inbox` 在 `pkgs.ts` / `apps/diy2` 里 0 命中 | 小：一条 `DROP TABLE`；判据 = 新库不再有这张表、老库跑完迁移后也没有 |
 | 2 | **「读到哪」收成一处**：`bot_room_cursors`（55 行，迁移 035 建的老表）**代码里 0 读写** ⇒ 直接删；`entity_read`（59 行）是唯一水位（人的未读角标），bot 的水位在会话 journal 的 `logSeqs` | 2026-12-11 复核：`rg bot_room_cursors` 只剩 035（建表）与 081（换 bot id）两个迁移文件 | 小：一条 `DROP TABLE`；判据 = 未读角标不变（`unreadByRoom` 只读 `entity_read`） |
-| 3 | **「一轮」并一张**：`turn_open`（3 行，开着的轮）与 `turn_settlements`（1562 行，收尾的轮）→ 一张 `turns`（`ended_at IS NULL` = 未收尾）+ 部分索引 | `turn_open` 就是 `settlements` 的「还没写进来」那半 | 中：重启恢复逻辑只用一张表，崩溃窗口的幂等测试要补；判据 = kill -9 后重启仍能认出未收尾的轮、且不重复投递 |
+| 3 | **「一轮」并一张**：`turn_open`（3 行，开着的轮）+ `turn_settlements`（1562 行，收尾的轮）→ 一张 `turns`（`ended_at IS NULL` = 未收尾；部分唯一索引保证一个 bot 只有一轮没收尾） | 两张表的键说的是同一件事（entity + bot + turn） | 2026-12-11 已做（PR #872，迁移 089）：`openTurn` 先删旧的开行再 UPSERT、`saveSettlement` 对同一行收尾；`usageSummary` 本来就 `ended_at IS NOT NULL`，读端口径不变 |
 | 4 | **事件 kind 11 → 8**：`task.journal`/`project.journal`/`workflow.journal` → 一条 `journal`（`data.type` 带类别）；`ask.cancelled` 并进 `ask.answered`（终态 + `data.reason`） | 三本日志的读法是同一段代码（`journalOf`），只是 scope 不同 | 小：读点 3 处 + 迁移（历史行不改，读路径兼容）；判据 = 日志栏三处显示不变、ask 卡片的三态不变 |
 | 5 | 命名：`roomId` → `domainId`（**1208 处**，早先估的 421 是旧数） | `rg -c roomId` | 大 diff、零行为收益；建议**不做**，或最后一次性机械替换 |
 

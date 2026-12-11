@@ -1,6 +1,6 @@
 // usage.test.ts —— 用量花费聚合的纯 SQL 语义（分桶 / 无价轮 / 范围过滤）。
 //
-// 不碰 openStore（那是全 schema）：这里只建 `turn_settlements` 一张表 —— 被测的是
+// 不碰 openStore（那是全 schema）：这里只建 `turns` 一张表 —— 被测的是
 // 聚合 SQL 的口径本身，表建得越简单，失败时越能一眼看懂是哪条口径错了。
 
 import { DatabaseSync } from 'node:sqlite';
@@ -12,7 +12,7 @@ import { usageSummary } from '../src/usage';
 function freshDb(): DatabaseSync {
     const db = new DatabaseSync(':memory:');
     db.exec(`
-        CREATE TABLE turn_settlements (
+        CREATE TABLE turns (
             entity_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
             turn INTEGER NOT NULL,
@@ -43,7 +43,7 @@ interface Row {
 
 function insert(db: DatabaseSync, row: Row): void {
     db.prepare(
-        'INSERT INTO turn_settlements (entity_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
+        'INSERT INTO turns (entity_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
     ).run(
         row.entity,
         `bot-${row.entity}`,
@@ -185,7 +185,7 @@ describe('usageSummary', () => {
         const shared = 'bot-shared';
         const put = (entity: string, turn: number, cost: number): void => {
             db.prepare(
-                'INSERT INTO turn_settlements (entity_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
+                'INSERT INTO turns (entity_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
             ).run(
                 entity,
                 shared,
