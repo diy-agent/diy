@@ -309,6 +309,17 @@ export interface DraftEntry {
 
 /** 侧栏投影：列表接口比 Room 多这几个字段（pendingAskTitles = 未结提问的题干，给侧栏 ? 的 tooltip） */
 export type RoomRow = Room & {
+    /*
+     * 域字段平铺（2026-12-11，u248）：名字 / 状态 / 归属 / 目录的**真源在域上**，
+     * `data` 里那份是房间替它抄的快照。UI 逐步改读这些，最后一处换完再删 `data`。
+     */
+    title?: string;
+    status?: string;
+    ownerType?: string;
+    ownerId?: string;
+    projectId?: string;
+    dir?: string;
+    number?: number;
     hasDraft?: boolean;
     pendingAsks?: number;
     pendingAskTitles?: string[];

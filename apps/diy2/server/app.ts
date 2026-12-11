@@ -1083,6 +1083,38 @@ function tooLargeDraft(value: unknown): boolean {
  * 之后新建的都是候补（用户可以在角色页改）。
  */
 
+/**
+ * 把**域字段**从 `room.data` 平铺到行上（2026-12-11，u248「消除 room」的第一小步）。
+ *
+ * 为什么先「加」不改：`room.data` 是房间自带的那份快照（名字 / 状态 / 归属 / 目录都在里面），
+ * 而这些东西的真源分别是 task / project / flow_runs —— 房间只是替它们抄了一份。
+ * 一次改 60 处读点风险太大，所以先把扁平字段发出去，UI 分批改读，**最后一处换完再删 `data`**。
+ *
+ * 只平铺**真源在域上**的键；`taskDir` / `stageIndex` 这类派生值不在这里（它们由 UI 现算）。
+ */
+function domainFieldsOf(room: Room): {
+    title?: string;
+    status?: string;
+    ownerType?: string;
+    ownerId?: string;
+    projectId?: string;
+    dir?: string;
+    number?: number;
+} {
+    const data = room.data;
+    // 名字：任务 / 工作流叫 `title`，项目叫 `name`
+    const title = data['title'] ?? data['name'];
+    return {
+        ...(typeof title === 'string' && title !== '' ? { title } : {}),
+        ...(typeof data['status'] === 'string' ? { status: data['status'] } : {}),
+        ...(typeof data['ownerType'] === 'string' ? { ownerType: data['ownerType'] } : {}),
+        ...(typeof data['ownerId'] === 'string' ? { ownerId: data['ownerId'] } : {}),
+        ...(typeof data['projectId'] === 'string' ? { projectId: data['projectId'] } : {}),
+        ...(typeof data['dir'] === 'string' ? { dir: data['dir'] } : {}),
+        ...(typeof data['number'] === 'number' ? { number: data['number'] } : {}),
+    };
+}
+
 /** 一类房间的成员名单：**派生的**，不看 room_members（见 protocol 的 membersOfType） */
 /**
  * 房间的成员：**它自己的 bot**（`bots` 表里 domain_id = 房间 id 的那行）优先；
@@ -2054,6 +2086,8 @@ export async function createDiy2App(opts: {
                         const queued = queuedByRoom[id] ?? 0;
                         return {
                             ...room,
+                            // 域字段平铺（2026-12-11，u248）：UI 逐步改读这些，最后一处换完再删 `data`
+                            ...domainFieldsOf(room),
                             hasDraft: withInputDraft.has(id),
                             ...(running === 0 ? {} : { running }),
                             ...(queued === 0 ? {} : { queued }),
