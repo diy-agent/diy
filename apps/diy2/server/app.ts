@@ -471,7 +471,8 @@ function actorOf(spec: Room): RoomActor {
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
-            flowTemplates: () => Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
+            // 与 `flow.templates` / `flow.specList` 同一份清单（u245）：磁盘上的自定义 spec 也要能派活
+            flowTemplates: () => specChoices(),
             // bot 的「讨论 → 拆分 → 启动工作流」出口（2026-12-04）。
             // 与斜杠命令走同一个 start：units 就是工作项，originRoomId 让任务房留卡。
             startWorkflow: async (input) => {
@@ -589,6 +590,29 @@ function actorOf(spec: Room): RoomActor {
         adoptDerived(spec);
     }
     return actor;
+}
+
+/**
+ * 可选的 spec 清单（**唯一一份**）：给 bot 的 `start_workflow` 与 `flow.templates` 共用。
+ *
+ * 为什么不再只回内置模版（2026-12-11，u245 实测踩到）：`start_workflow` 的
+ * `templates()` 以前直接列 `BUILTIN_SPEC_NAMES`，于是**自己刚在磁盘上写好的 spec 反而用不了**
+ * —— 工具报「没有这个工作流模板：cleanup（可用的：dev-review / dev-review-pr）」，
+ * 而 `flow.specList` 里明明有它。两个列表各读一处源，就必然对不上。
+ *
+ * 现在与 `specList` 走**同一条路**：磁盘最新版 → 库 → 内置（`listSpecIds` + `specOf`）。
+ * 读不出来的（目录坏了 / 解析失败）退回 id 当名字，不让整个列表炸掉。
+ */
+function specChoices(): { id: string; name: string }[] {
+    return flowOf()
+        .listSpecIds()
+        .map((id) => {
+            try {
+                return { id, name: flowOf().specOf(id).name };
+            } catch {
+                return { id, name: id };
+            }
+        });
 }
 
 /** 新版工作流宿主（单单元 + 阶段序列，2026-12-04）：与旧的并存，写 flow_runs */
@@ -2771,10 +2795,8 @@ export async function createDiy2App(opts: {
                     await flowOf().cancel(input.runId);
                     return { ok: true };
                 },
-                // 旧模板表已删（迁移 051）：给的是内置 spec（BUILTIN_FLOWS）
-                templates: async () => ({
-                    rows: Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
-                }),
+                // 与 `start_workflow` 的 templates 同一份清单（u245）：磁盘上的自定义 spec 也算
+                templates: async () => ({ rows: specChoices() }),
             },
             units: {
                 /**
