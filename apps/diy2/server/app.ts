@@ -31,6 +31,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
+import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import { footprintOf, healthLine, healthOf, type SlowItem } from './health';
 import { recentSpansFromDisk } from './trace-disk';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
@@ -1511,6 +1512,13 @@ export interface Diy2AppInfo {
     launch: string | null;
     name: string | null;
     tools: 'shell' | 'files';
+    /**
+     * 前端监控配置（u58）：`DIY_SENTRY_DSN` 配了才给，否则 null = 前端不启用。
+     *
+     * 为什么由服务端下发而不是前端读 `import.meta.env`：DSN 是运行期配置（换后端不用重新构建），
+     * 而且前端构建产物是**同一个**给所有实例用的 —— 打包时写死就变成「所有实例推同一个 DSN」。
+     */
+    monitor: MonitorConfig | null;
 }
 
 export interface Diy2App {
@@ -3239,6 +3247,7 @@ export async function createDiy2App(opts: {
         launch: config.launch,
         name: config.name,
         tools: config.tools,
+        monitor: monitorConfigOf(process.env, config),
     });
 
     const close = (): void => {
