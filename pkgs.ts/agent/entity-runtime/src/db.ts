@@ -1740,6 +1740,21 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         CREATE INDEX IF NOT EXISTS events_subject ON events(subject, seq);
         CREATE INDEX IF NOT EXISTS events_event ON events(event, seq);
         CREATE INDEX IF NOT EXISTS events_subject_room_seq ON events(subject, room_seq);
+        -- 房间日志（2026-12-12，u252）：append-only 的**内容表**。
+        --
+        -- 以前它只是 events 的一个投影（event = 'journal'，正文裹在 data 的 JSON 里）：
+        -- 读端只按 subject 取、写端只 append —— 事件流这一层只多了一次 JSON 包 + 一次过滤。
+        -- 用户 2026-12-11 定「只存 UI 要的」之后，它就成了一张普通的列表（迁移 094 搬历史行）。
+        CREATE TABLE IF NOT EXISTS journal (
+            seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+            room_id TEXT NOT NULL,
+            at      INTEGER NOT NULL,
+            kind    TEXT NOT NULL,
+            text    TEXT NOT NULL,
+            -- 这条日志讲的是哪条账本条目（task_units.id）；空 = 任务级
+            unit    TEXT
+        );
+        CREATE INDEX IF NOT EXISTS journal_room ON journal(room_id, seq);
     `);
     };
 
@@ -3048,12 +3063,15 @@ function deliveryEventOf(state: string): string | undefined {
         ): JournalEntry {
             const at = input.at ?? Date.now();
             const unit = input.unit === undefined || input.unit === '' ? undefined : input.unit;
-            const seq = insertEvent({
-                at,
-                event: JOURNAL_EVENT,
-                subject: roomId,
-                data: { kind: input.kind, text: input.text, ...(unit === undefined ? {} : { unit }) },
-            });
+            /*
+             * 直接写 `journal` 表（2026-12-12，u252）。以前这一步是 `insertEvent({event:'journal'})`，
+             * 而读端要的只是「这个房记过哪几条」—— 让内容走一遍事件流的形状（JSON data + 
+             * 房内序号）没有任何人受益（`room_seq` 只服务会话水位，日志不参与）。
+             */
+            const result = db
+                .prepare('INSERT INTO journal (room_id, at, kind, text, unit) VALUES (?,?,?,?,?)')
+                .run(roomId, at, input.kind, input.text, unit ?? null);
+            const seq = Number(result.lastInsertRowid);
             const entry: JournalEntry = {
                 seq,
                 at,
@@ -3116,37 +3134,27 @@ function deliveryEventOf(state: string): string | undefined {
         },
         journalOf(roomId: string, limit = 24): JournalEntry[] {
             /*
-             * `event = 'journal'` 是今天的形状；`LIKE '%.journal'` 收历史行
-             * （`task.journal` / `project.journal` / `workflow.journal`，迁移 087 之前的）。
-             * 不按实体类型再分：`subject` 已经把这间房钉死了。
+             * 读 `journal` 表（2026-12-12，u252）。历史行由迁移 094 从 `events` 搬过来
+             *（含更早的 `task.journal` / `project.journal` / `workflow.journal` 三种名字）。
              */
             const rows = db
-                .prepare(
-                    "SELECT seq, at, data FROM events WHERE subject = ? AND (event = ? OR event LIKE '%.journal') " +
-                        'ORDER BY seq DESC LIMIT ?',
-                )
-                .all(roomId, JOURNAL_EVENT, limit) as Array<Record<string, unknown>>;
+                .prepare('SELECT seq, at, kind, text, unit FROM journal WHERE room_id = ? ORDER BY seq DESC LIMIT ?')
+                .all(roomId, limit) as Array<Record<string, unknown>>;
             return rows
                 .map((row) => {
-                    let data: { kind?: unknown; text?: unknown; unit?: unknown } = {};
-                    try {
-                        const parsed: unknown = JSON.parse(String(row['data']));
-                        if (typeof parsed === 'object' && parsed !== null) data = parsed as typeof data;
-                    } catch {
-                        /* 坏 data 不该让整份日志读不出来 */
-                    }
                     // 未知 kind 归位成 progress：journal 的 kind 由 schema 硬校验（context 里
                     // `journal.entries[].kind` 是枚举），一条脏数据会让**整轮上下文装配崩掉**。
                     // 2026-11-27 实测：lab 里 bot 把步骤写成 `kind: "step"` → 启动即 ZodError。
-                    const kind: JournalKind = JOURNAL_KINDS.includes(data.kind as JournalKind)
-                        ? (data.kind as JournalKind)
+                    const kind: JournalKind = JOURNAL_KINDS.includes(row['kind'] as JournalKind)
+                        ? (row['kind'] as JournalKind)
                         : 'progress';
+                    const unit = row['unit'];
                     return {
                         seq: Number(row['seq']),
                         at: Number(row['at']),
                         kind,
-                        text: typeof data.text === 'string' ? data.text : '',
-                        ...(typeof data.unit === 'string' && data.unit !== '' ? { unit: data.unit } : {}),
+                        text: String(row['text'] ?? ''),
+                        ...(typeof unit === 'string' && unit !== '' ? { unit } : {}),
                     };
                 })
                 .reverse();
@@ -3250,6 +3258,9 @@ function deliveryEventOf(state: string): string | undefined {
              */
             db.prepare('UPDATE events SET actor = NULL WHERE actor = ?').run(roomId);
             db.prepare('DELETE FROM events WHERE subject = ?').run(roomId);
+            // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
+            // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。
+            db.prepare('DELETE FROM journal WHERE room_id = ?').run(roomId);
             // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
             db.prepare('DELETE FROM entity_links WHERE from_id = ? OR to_id = ?').run(roomId, roomId);
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);

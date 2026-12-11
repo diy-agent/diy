@@ -810,6 +810,40 @@ function runtimeOf(store: Store) {
     } as never;
 }
 
+describe('094 房间日志搬进 journal 表（u252）', () => {
+    it('journal 与历史 *.journal 都搬过来（顺序照搬），事件行清空', () => {
+        const first = openTestStore(file);
+        const insert = first.db.prepare(
+            'INSERT INTO events (at, event, subject, data, room_seq) VALUES (?,?,?,?,?)',
+        );
+        // 老名字（087 之前的三种）与新名字各一条：都要搬
+        insert.run(1_000, 'task.journal', 'task:x', JSON.stringify({ kind: 'decision', text: '老名字', unit: 'u1' }), 1);
+        insert.run(2_000, 'journal', 'task:x', JSON.stringify({ kind: 'pitfall', text: '新名字' }), 2);
+        insert.run(3_000, 'custom.event', 'task:x', JSON.stringify({ hello: 1 }), 3);
+        // 把这条迁移的记账抹掉，重开库让它再跑一遍
+        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'journal-table'").run();
+        first.db.close();
+
+        const second = openTestStore(file);
+        try {
+            const rows = second.db
+                .prepare('SELECT room_id, at, kind, text, unit FROM journal ORDER BY seq ASC')
+                .all();
+            expect(rows).toEqual([
+                { room_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
+                { room_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
+            ]);
+            // 搬完事件行就没了（一份真源）；别的 kind 一根手指都不碰
+            const left = second.db
+                .prepare("SELECT event FROM events WHERE subject = 'task:x' ORDER BY seq ASC")
+                .all() as Array<{ event: string }>;
+            expect(left.map((row) => row.event)).toEqual(['custom.event']);
+        } finally {
+            second.db.close();
+        }
+    });
+});
+
 describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）', () => {
     /*
      * 2026-12-10 实测（生产副本）：第一版按 `seq` 更新 `room_entries`，而 `seq` 是**每个房间
