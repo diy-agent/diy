@@ -891,6 +891,12 @@ export interface Store {
      * 而房间条目就是「读出来给谁看」的投影 —— 每次现算，唯一真源只有 items。
      */
     roomEntries(roomId: string): RoomEntry[];
+    /**
+     * `ensureInit()` 要的两个最大值（`order` / `turn`）：走 SQL 聚合。
+     *
+     * 以前它把整房条目读进 JS 再循环取 max（生产最大一房 1.5 万条、每次造 actor 一遍）。
+     */
+    maxOrderTurnOf(roomId: string): { order: number; turn: number };
     appendItem(roomId: string, item: Item): Item;
     itemsOf(roomId: string, afterSeq?: number): Item[];
     /**
@@ -3712,7 +3718,49 @@ function deliveryEventOf(state: string): string | undefined {
             return Number(result.changes);
         },
         roomEntries(roomId: string): RoomEntry[] {
-            return entriesFromItems(this.itemsOf(roomId));
+            /*
+             * 只解析**可能成为条目**的那些行（2026-12-11，u248）。
+             *
+             * 以前是 `entriesFromItems(this.itemsOf(roomId))`：把整房 1.5 万条 item 全
+             * `JSON.parse` 一遍，而 `entriesFromItems` 只认 `type: 'chat'` —— 工具条目在生产库里
+             * 占 2/3（267MB 里 166MB），等于每次造 actor 都白解析几百 MB。
+             *
+             * 在 SQL 里先粗筛（`LIKE '%"type":"chat"%'`，走不了索引但有界），再只 parse 命中的行；
+             * 命中判断用条目自己的 `type` 字段复核，`LIKE` 只是减少 parse 的量，不承担语义。
+             */
+            const rows = db
+                .prepare(
+                    `SELECT seq, item FROM entity_items
+                     WHERE entity_id = ? AND item LIKE '%"type":"chat"%'
+                     ORDER BY seq ASC`,
+                )
+                .all(roomId) as Record<string, unknown>[];
+            const items: Item[] = [];
+            for (const row of rows) {
+                try {
+                    const item = JSON.parse(String(row['item'])) as Item;
+                    if (item.type !== 'chat') continue;
+                    items.push({ ...item, seq: Number(row['seq']) });
+                } catch {
+                    /* 坏行跳过（与 itemsOf 同一个口径：解析失败不该让派生炸掉） */
+                }
+            }
+            return entriesFromItems(items);
+        },
+        maxOrderTurnOf(roomId: string): { order: number; turn: number } {
+            /*
+             * `ensureInit()` 只想要两个**最大值**，却把整房条目读进 JS 再循环取 max
+             * （2026-12-11 u248 实测：1.5 万条 / 每次造 actor 一遍）。这里交给 SQL 聚合：
+             * 不再把任何条目文本搬到 JS 里（`json_extract` 在库内做，量级是「扫一遍行」而不是
+             * 「造 1.5 万个对象」）。
+             */
+            const row = db
+                .prepare(
+                    `SELECT MAX(json_extract(item, '$.order')) AS ord, MAX(json_extract(item, '$.turn')) AS turn
+                     FROM entity_items WHERE entity_id = ?`,
+                )
+                .get(roomId) as { ord: number | null; turn: number | null } | undefined;
+            return { order: Number(row?.ord ?? 0) || 0, turn: Number(row?.turn ?? 0) || 0 };
         },
         itemsOf(roomId: string, afterSeq = 0): Item[] {
             const rows = db
