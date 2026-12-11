@@ -833,6 +833,16 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
             store.db
                 .prepare('INSERT INTO bots (id, type, created_at) VALUES (?,?,?)')
                 .run(botId, 'task', 1);
+            // 老库形状（085 之后新库里没这张表了；081 的教训仍然要钉）
+            store.db.exec(`
+                CREATE TABLE IF NOT EXISTS room_entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    entity_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    at INTEGER NOT NULL,
+                    entry TEXT NOT NULL
+                );
+            `);
             const insert = store.db.prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)');
             insert.run('room:a', 1, 1, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'A 的结论' }));
             insert.run('room:b', 1, 2, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'B 的结论' }));

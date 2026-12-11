@@ -44,7 +44,7 @@ import {
     type Artifact,
 } from './artifacts';
 import { isLinkKind, newEntityId } from './id';
-import type { RoomEntry } from './room-log';
+import { entriesFromItems, type RoomEntry } from './room-log';
 import {
     cleanupLegacySnapshots,
     createMemorySessionJournal,
@@ -887,7 +887,16 @@ export interface Store {
      * 这个调用点全在重启后，页面对应的那次重连本来就会重拉。
      */
     deleteInterruptedFacts(roomId: string, turnId: string, botId: string): number;
-    appendRoomEntry(roomId: string, entry: RoomEntry): void;
+    /**
+     * 公共日志 = **从 items 派生**（2026-12-11，u240：一份日志、两种投影）。
+     *
+     * 以前它是 `room_entries` 表；那张表从今天起不再写、只作为历史快照留档
+     * （迁移 085 改名 `room_entries_v0`）。派生规则见 `entriesFromItems`：
+     * `u-*` / `c-*` 的 chat item，`u-*` 里 `scope: 'trace'` 的不进日志。
+     *
+     * 为什么读端也派生而不是定期回填表：两份数据必然漂（这正是 u240 要解的），
+     * 而房间条目就是「读出来给谁看」的投影 —— 每次现算，唯一真源只有 items。
+     */
     roomEntries(roomId: string): RoomEntry[];
     appendItem(roomId: string, item: Item): Item;
     itemsOf(roomId: string, afterSeq?: number): Item[];
@@ -1451,14 +1460,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         CREATE INDEX IF NOT EXISTS items_item_id ON entity_items(
             json_extract(item, '$.id')
         ) WHERE json_extract(item, '$.id') IS NOT NULL;
-        CREATE TABLE IF NOT EXISTS room_entries (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            entity_id TEXT NOT NULL,
-            seq INTEGER NOT NULL,
-            at INTEGER NOT NULL,
-            entry TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS room_entries_room ON room_entries(entity_id, seq);
         -- 提问：ask 不阻塞，待答状态只在内存里的话重启即丢（见 AskRecord）
         CREATE TABLE IF NOT EXISTS asks (
             ask_id     TEXT PRIMARY KEY,
@@ -2662,7 +2663,9 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
             );
         },
-        renameToBackup: (table: string): void => renameToBackup(table, 'v0'),
+        // 留档名 = `<表>_v0`（2026-12-11 修：以前传的是 `'v0'`，迁移里一旦调用就把表改名成一个叫
+        // `v0` 的表 —— `types.ts` 的契约本来就是「改名成 `<table>_v0`」，这里补齐）
+        renameToBackup: (table: string): void => renameToBackup(table, `${table}_v0`),
         createSchema,
         legacyRooms: (): void => migrateLegacyRooms(),
         foldBots: (): void => migrateBots(),
@@ -3204,7 +3207,6 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             const task = dataRoot === undefined ? undefined : readTask(roomId);
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
             db.prepare('DELETE FROM entity_items WHERE entity_id = ?').run(roomId);
-            db.prepare('DELETE FROM room_entries WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM turn_open WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
             /*
@@ -3704,19 +3706,8 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 .run(roomId, turnId, botId);
             return Number(result.changes);
         },
-        appendRoomEntry(roomId: string, entry: RoomEntry): void {
-            db.prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)').run(
-                roomId,
-                entry.seq,
-                entry.at,
-                JSON.stringify(entry),
-            );
-        },
         roomEntries(roomId: string): RoomEntry[] {
-            const rows = db
-                .prepare('SELECT entry FROM room_entries WHERE entity_id = ? ORDER BY seq ASC')
-                .all(roomId) as Array<Record<string, unknown>>;
-            return rows.map((row) => JSON.parse(String(row['entry'])) as RoomEntry);
+            return entriesFromItems(this.itemsOf(roomId));
         },
         itemsOf(roomId: string, afterSeq = 0): Item[] {
             const rows = db

@@ -487,6 +487,63 @@ export function eventTargetOf(item: Item): EventTarget {
     return { how: 'explicit', members: [] };
 }
 
+// ── 出现顺序（2026-12-09 引入 / 2026-12-11 提到协议层）────────
+
+/**
+ * 展示顺序 = 条目**出现**的顺序（`order`），不是落库顺序（`seq`）。
+ *
+ * 房间是 `order` 的唯一分配点，它单调递增且覆盖所有来源（人、bot、通知），
+ * 而 `seq` 是 DB 自增列，分配时刻是「条目写进库」—— 挂起很久的条目（ask）、回填的条目（062）
+ * 都会拿到一个与真实先后无关的 `seq`。
+ *
+ * ## 没有 `order` 的条目按 `at` 折算位置（2026-12-09 修）
+ *
+ * 原来写 `order ?? 0` ⇒ 缺 `order` 的整批当成 0 排到最前。062 回填的那 2099 条
+ * （`at` 是 11 月的老时间、`order` 是空的）于是在生产上错位 333 条，用户看到「时序乱了」。
+ *
+ * 折算法：先在**有 order 的条目**里建「at → order」的梯子（同房间内两者同序），
+ * 缺 order 的条目拿自己的 `at` 找到前后两条，取中间值。整份时间线因此只有**一个量纲**。
+ *
+ * 为什么放在协议层（2026-12-11）：UI 净值时间线与后端派生公共日志（u240
+ * `entriesFromItems`）必须用同一个顺序规则 —— 两份实现各改各的，就会变成
+ * 「界面上顺序对、bot 读到的顺序错」这种最难查的分叉。
+ */
+export interface OrderLadder {
+    readonly rungs: ReadonlyArray<{ at: number; order: number }>;
+}
+
+/** 同一份 items 的梯子算一次、共用（别每次比都重扫） */
+export function orderLadderOf(items: readonly Item[]): OrderLadder {
+    const rungs = items
+        .filter((item) => item.order !== undefined)
+        .map((item) => ({ at: item.at, order: item.order as number }))
+        .sort((left, right) => left.at - right.at);
+    return { rungs };
+}
+
+/** 这个条目在时间线上的位置键：有 order 就用它，没有就按 at 在梯子里插值 */
+export function orderKeyOf(item: Item, ladder: OrderLadder): number {
+    if (item.order !== undefined) return item.order;
+    if (ladder.rungs.length === 0) return 0;
+    let index = -1;
+    for (let i = 0; i < ladder.rungs.length; i += 1) {
+        if (ladder.rungs[i]!.at <= item.at) index = i;
+        else break;
+    }
+    if (index < 0) return (ladder.rungs[0]?.order ?? 0) - 1; // 比所有有 order 的都早
+    const before = ladder.rungs[index]!.order;
+    const after = ladder.rungs[index + 1]?.order;
+    return after === undefined ? before + 0.5 : before + (after - before) / 2;
+}
+
+/** 按出现顺序排：位置键优先，同键再按 `seq` 稳定排序 */
+export function orderedByAppearance(items: readonly Item[]): Item[] {
+    const ladder = orderLadderOf(items);
+    const keyed = items.map((item) => ({ item, at: orderKeyOf(item, ladder) }));
+    keyed.sort((left, right) => left.at - right.at || left.item.seq - right.item.seq);
+    return keyed.map((entry) => entry.item);
+}
+
 // ── 工具输出的库外引用（2026-11-28）──────────────────────────
 
 /**

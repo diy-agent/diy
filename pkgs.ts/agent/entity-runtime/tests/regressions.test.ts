@@ -193,16 +193,6 @@ describe('P0 回归', () => {
             data: { text: '旧水位越过的那句话' },
         };
         h.store.appendItem(h.spec.id, item);
-        h.store.appendRoomEntry(h.spec.id, {
-            kind: 'say',
-            seq: 2,
-            at: Date.now(),
-            author: HUMAN,
-            text: '旧水位越过的那句话',
-            messageId: item.id,
-            turn: 2,
-            turnId: 'turn-legacy',
-        });
         h.store.setDelivery({
             roomId: h.spec.id,
             messageId: item.id,

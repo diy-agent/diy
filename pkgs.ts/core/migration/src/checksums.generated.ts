@@ -37,6 +37,9 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-unit-step': '383e1b26dabdd330', /* 019-drop-unit-step.ts */
     'drop-unit-title-body': '43a6afdee37a34f7', /* 078-drop-unit-title-body.ts */
     'entity-bots-to-room-members': 'aa45d26a87b4c0cf', /* 004-entity-bots.ts */
+    'entries-derived': '09aa851cf766d2cd', /* 085-entries-derived.ts */
+    'entry-message-id': '26d741dff0e29bb3', /* 083-entry-message-id.ts */
+    'entry-not-logged': '7e5bfd6beac01af7', /* 084-entry-not-logged.ts */
     'events-room-seq': '7ae1763e44a4bbdf', /* 075-events-room-seq.ts */
     'flow-drop-task-id': '982b46dbb83ed92c', /* 055-flow-drop-task-id.ts */
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */

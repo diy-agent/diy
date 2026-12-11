@@ -13,7 +13,8 @@ import type { ModelMessage } from 'ai';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
-import type { WorkflowEventMeta } from '@diy-agent/protocol';
+import type { Item, WorkflowEventMeta } from '@diy-agent/protocol';
+import { orderedByAppearance } from '@diy-agent/protocol';
 
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import type { Author, EventOrigin } from './types';
@@ -82,6 +83,68 @@ export type RoomEntryInput =
       }
     | { kind: 'conclusion'; botId: string; name: string; color?: string; text: string; turn?: number; turnId?: string }
     | { kind: 'notice'; text: string; turn?: number; turnId?: string };
+
+/**
+ * 从**条目流**派生公共日志（2026-12-11，u240：一份日志、两种投影）。
+ *
+ * 判据（实测自生产库：每条 say 条目都能指到自己那条 item）：
+ *   · `u-*` 的 chat item = `say()` 落的那条（人话 / 系统通知 / 跨 bot 发言）
+ *   · `c-*` 的 chat item = 结论（`publishConclusion`，`c-<turnId>-<botId>`）
+ *   · `msg-*` 是 bot 的**轮内产出**，不是公共日志 —— 不进派生
+ *   · `scope: 'trace'` 的 `u-*` 只留档、不进公共日志（迁移 084 标出来的那 55 条早期孤儿条目，
+ *     它们当年就没进过日志；把它们算进来会让 4 个房的 seq 整体后移、打断会话水位）
+ *
+ * 顺序：按**出现顺序**（`item.order`；缺 order 的按 `at` 在梯子里插值，即
+ * `@diy-agent/protocol` 的 `orderedByAppearance`）—— **不能用 `item.seq`**：它是「写进库的时刻」，
+ * 062 回填的结论拿到的是新 seq、却带着 11 月的老 `at`（实测按 seq 排会把结论全推到房尾）；
+ * 也不能只用 `at`：结论的 `at` 可能早于它前面那句话。房内序号从 1 连续重编。
+ */
+export function entriesFromItems(items: readonly Item[]): RoomEntry[] {
+    type ChatItem = Extract<Item, { type: 'chat' }>;
+    const picked = items.filter(
+        (item): item is ChatItem =>
+            item.type === 'chat' &&
+            (item.id.startsWith('c-') || (item.id.startsWith('u-') && item.scope !== 'trace')),
+    );
+    // 排序函数只认 `Item`，会丢掉「这是 chat」的窄化 —— 再窄一次（集合不变，纯类型）
+    const ordered = orderedByAppearance(picked).filter((item): item is ChatItem => item.type === 'chat');
+    return ordered.map((item, index) => {
+        const seq = index + 1;
+        const base = {
+            seq,
+            at: item.at,
+            ...(item.turn === undefined ? {} : { turn: item.turn }),
+            turnId: item.turnId,
+            // 工作流归属跟着条目走（2026-12-04）：反查「这条结论是哪一步的」靠它，别在派生时丢掉
+            ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
+        };
+        if (item.id.startsWith('c-')) {
+            const source = item.source;
+            const botId = source !== undefined && source.kind === 'bot' ? source.botId : '';
+            const name = source !== undefined && 'label' in source && source.label !== undefined ? source.label : '';
+            return {
+                kind: 'conclusion',
+                ...base,
+                botId,
+                name,
+                ...(item.author?.color === undefined ? {} : { color: item.author.color }),
+                text: item.data.text,
+            } satisfies RoomEntry;
+        }
+        return {
+            kind: 'say',
+            ...base,
+            author: item.author ?? { id: 'agent:system', name: 'system', color: '', role: 'system' },
+            text: item.data.text,
+            messageId: item.id,
+            ...(item.data.attachments === undefined || item.data.attachments.length === 0
+                ? {}
+                : { attachments: item.data.attachments }),
+            ...(item.notify === undefined ? {} : { notify: item.notify }),
+            ...(item.origin === undefined ? {} : { origin: item.origin }),
+        } satisfies RoomEntry;
+    });
+}
 
 export class RoomLog {
     private readonly entries: RoomEntry[];
