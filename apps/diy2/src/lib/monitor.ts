@@ -127,8 +127,20 @@ const TICK_MS = 500;
 function startLongTaskWatch(): void {
     if (typeof setInterval === 'undefined') return;
     let last = performance.now();
+    // 切回前台时把基准重算：后台期间定时器被浏览器节流（可到 1 分钟一次），
+    // 那段"漂移"是浏览器省电，不是界面卡住 —— 真机上一离开标签页就会刷一堆假卡顿。
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+            last = performance.now();
+        });
+    }
     setInterval(() => {
         const now = performance.now();
+        // 后台标签页不测：量出来的是节流，不是卡顿
+        if (typeof document !== 'undefined' && document.hidden) {
+            last = now;
+            return;
+        }
         const drift = now - last - TICK_MS;
         last = now;
         if (import.meta.env.DEV) {

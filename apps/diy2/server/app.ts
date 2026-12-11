@@ -32,7 +32,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
-import { footprintOf, healthLine, healthOf, type SlowItem } from './health';
+import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { recentSpansFromDisk } from './trace-disk';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
 import { pruneDebugLogs } from './retention';
@@ -1290,8 +1290,13 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const snapshot = lagMonitor?.snapshot();
             let dbBytes: number | undefined;
             try {
-                // sync-io-ok: 一次 stat（低频，人/bot 主动问健康时才走），不在事件流里
-                dbBytes = statSync(config.dbPath).size;
+                // sync-io-ok: 三次 stat（低频，人/bot 主动问健康时才走），不在事件流里。
+                // **必须带上 -wal / -shm**：切了 WAL 之后主文件可以长时间很小，而真正的写入
+                // 都在 wal 里 —— 只看主文件会把「库已经膨胀」报成健康。
+                dbBytes = [config.dbPath, `${config.dbPath}-wal`, `${config.dbPath}-shm`].reduce(
+                    (sum, file) => sum + sizeOf(file),
+                    0,
+                );
             } catch {
                 dbBytes = undefined;
             }
@@ -1304,6 +1309,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                         ? {}
                         : { lag: { max: snapshot.max, mean: snapshot.mean, cpuRatio: snapshot.cpuRatio } }),
                     ...(dbBytes === undefined ? {} : { dbBytes }),
+                    // 启动尖峰不算故障（见 health.ts::HealthInput.uptimeMs）
+                    uptimeMs: Math.round(process.uptime() * 1000),
                     rssBytes: process.memoryUsage().rss,
                     slowest: slowestSpansOf(500),
                 }),
@@ -1587,8 +1594,9 @@ function slowestSpansOf(limit: number): SlowItem[] {
     const items: SlowItem[] = [];
     for (const span of spans) {
         // 容器 span（turn / step）的时长 = 它包含的那些步之和，永远最"慢"，
-        // 却指不出任何可行动的东西 —— 排掉它们，留下 LLM / 工具 / DB / RPC。
-        if (span.name === 'diy2.turn' || span.name === 'diy2.step') continue;
+        // 却指不出任何可行动的东西 —— 判据与 `/api/health` 共用 `health.ts` 的那一份，
+        // 免得两处列表各写一份、慢慢漂移。
+        if (isContainerSpan(span.name)) continue;
         const ms = typeof span.duration_ms === 'number' ? span.duration_ms : 0;
         if (ms <= 0) continue;
         items.push({
@@ -1600,6 +1608,18 @@ function slowestSpansOf(limit: number): SlowItem[] {
     }
     items.sort((a, b) => b.ms - a.ms);
     return items.slice(0, 5);
+}
+
+/**
+ * 文件大小（不存在 / 读不了 = 0）。同步是**故意的**：它只在人/bot 主动问健康时走，
+ * 一次三个 stat、不在事件流上；异步化只会让端点多一个 async 却拿不到确切数。
+ */
+function sizeOf(file: string): number {
+    try {
+        return statSync(file).size; // sync-io-ok: /api/health 每次最多三次 stat，低频、不在事件流里
+    } catch {
+        return 0;
+    }
 }
 
 export async function createDiy2App(opts: {
