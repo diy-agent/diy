@@ -209,7 +209,7 @@ export function runMigrationWorker(dbPath: string | undefined): void {
             botProfileDefaults: countOf(store, 'bot_profile_defaults'),
             botProfilesV0: countOf(store, 'bots_v0'),
             sessions: sessionJournalCount(dirname(dbPath)),
-            roomEntries: countOf(store, 'room_entries'),
+            roomEntriesV0: countOf(store, 'room_entries_v0'),
             rooms: countOf(store, 'rooms_v0'),
             entities: countOf(store, 'entities'),
             tasks: countOf(store, 'tasks'),

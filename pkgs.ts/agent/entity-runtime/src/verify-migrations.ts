@@ -110,6 +110,7 @@ const CHECKS: Check[] = [
     {
         id: 'orphan-room-entries',
         level: 'error',
+        table: 'room_entries',
         sql: 'SELECT COUNT(*) AS n FROM room_entries r LEFT JOIN entities e ON e.id = r.entity_id WHERE e.id IS NULL',
         detail: 'room_entries 挂在不存在的实体上',
     },
@@ -164,6 +165,7 @@ const CHECKS: Check[] = [
     {
         id: 'conclusion-without-item',
         level: 'warn',
+        table: 'room_entries', // 085 之后这张表退役（改名 _v0）⇒ 这条自动跳过
         sql: `SELECT COUNT(*) AS n FROM room_entries re
               WHERE json_extract(re.entry,'$.kind') = 'conclusion'
                 AND NOT EXISTS (
@@ -177,6 +179,7 @@ const CHECKS: Check[] = [
     {
         id: 'notify-not-on-item',
         level: 'warn',
+        table: 'room_entries',
         sql: `SELECT COUNT(*) AS n FROM room_entries re
               WHERE json_extract(re.entry,'$.notify') IS NOT NULL
                 AND json_extract(re.entry,'$.messageId') IS NOT NULL

@@ -682,23 +682,27 @@ export class RoomActor {
         const saved = this.deps.store.appendItem(this.id, item);
         this.deps.emit({ kind: 'item', item: saved });
 
-        const entry = this.appendEntry({
-            kind: 'say',
-            author: input.author,
-            text,
-            // 附件跟着条目走：别的 bot 读不到发送者的 blobs，只能靠 ref
-            ...(attachments.length === 0 ? {} : { attachments }),
-            // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
-            messageId: saved.id,
-            turn: turn.turn,
-            turnId: turn.turnId,
-            // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
-            ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
-            // 机器事件：回放 / ingest 时同样只产 notify 段，不变成一条“人话”（a4）
-            ...(input.notify === undefined ? {} : { notify: input.notify }),
-            // 跨房间来源：落在条目上，非收件人 ingest / 重启重投也读得到（a3）
-            ...(input.origin === undefined ? {} : { origin: input.origin }),
-        });
+        const entry = this.appendEntry(
+            {
+                kind: 'say',
+                author: input.author,
+                text,
+                // 附件跟着条目走：别的 bot 读不到发送者的 blobs，只能靠 ref
+                ...(attachments.length === 0 ? {} : { attachments }),
+                // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
+                messageId: saved.id,
+                turn: turn.turn,
+                turnId: turn.turnId,
+                // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
+                ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
+                // 机器事件：回放 / ingest 时同样只产 notify 段，不变成一条“人话”（a4）
+                ...(input.notify === undefined ? {} : { notify: input.notify }),
+                // 跨房间来源：落在条目上，非收件人 ingest / 重启重投也读得到（a3）
+                ...(input.origin === undefined ? {} : { origin: input.origin }),
+            },
+            // 条目与 item 用**同一个时刻**（派生要能逐条对上，见 appendEntry 的说明）
+            now,
+        );
 
         // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
         // 解析只发生在产生那一刻（route），之后投递 / 崩溃重投 / 界面显示「谁收到」
@@ -1520,11 +1524,20 @@ export class RoomActor {
         this.deps.emit({ kind: 'running', botIds: this.runningBots() });
     }
 
-    /** 追加一条公共条目：内存 + 落库（唯一的写入口） */
-    private appendEntry(input: Parameters<RoomLog['append']>[0]): RoomEntry {
-        const entry = this.log.append(input);
-        this.deps.store.appendRoomEntry(this.id, entry);
-        return entry;
+    /**
+     * 追加一条公共条目：内存 + 落库（唯一的写入口）。
+     *
+     * `at` 传的是**那条 item 的时刻**（2026-12-11，u240）：条目将来要从 item 派生，
+     * 派生拿不到「写条目的那一刻」—— 只有 item 的 `at`。两条各调一次 `now()`
+     * 会留下几十毫秒的差（生产 6456 条里 4178 条差 1~12ms），派生就对不齐了。
+     */
+    private appendEntry(input: Parameters<RoomLog['append']>[0], at?: number): RoomEntry {
+        /*
+         * **不再落 `room_entries`**（2026-12-11，u240）：公共日志是 item 的派生视图，
+         * 写两份必然漂。这里只维护内存里的那份（`since()` 供回放、`lastSeq()` 给水位），
+         * 落盘只有 `entity_items` 一条路。
+         */
+        return this.log.append(input, at);
     }
 
     /**
@@ -2131,6 +2144,7 @@ export class RoomActor {
         bot: Bot,
         name: string,
         result: { turn: number; turnId: string; text: string },
+        at: number,
     ): Item {
         return {
             id: `c-${result.turnId}-${bot.id}`,
@@ -2138,7 +2152,7 @@ export class RoomActor {
             order: this.nextOrder(),
             turn: result.turn,
             turnId: result.turnId,
-            at: this.deps.now?.() ?? Date.now(),
+            at,
             status: 'done',
             // **不给 author**：有 author 就等于「这是它说的话」，UI 会把它并进 bot 的回复段
             // （chat-core/timeline.ts 的判据），于是同一段话显示两遍。
@@ -2180,17 +2194,22 @@ export class RoomActor {
          * 给它 room / ui 会让界面把同一段话显示两遍（流式各段已经在时间线上了）。
          * 等第 1b 步读端改成「从 items 派生」时，它才转正。
          */
-        this.deps.store.appendItem(this.id, this.conclusionItem(bot, name, result));
+        // 条目与 item 用**同一个时刻**（派生要能逐条对上，见 appendEntry 的说明）
+        const at = this.deps.now?.() ?? Date.now();
+        this.deps.store.appendItem(this.id, this.conclusionItem(bot, name, result, at));
 
-        const entry = this.appendEntry({
-            kind: 'conclusion',
-            botId: bot.id,
-            name,
-            color: bot.color,
-            text: result.text,
-            turn: result.turn,
-            turnId: result.turnId,
-        });
+        const entry = this.appendEntry(
+            {
+                kind: 'conclusion',
+                botId: bot.id,
+                name,
+                color: bot.color,
+                text: result.text,
+                turn: result.turn,
+                turnId: result.turnId,
+            },
+            at,
+        );
 
         const mention = mentionsOf(result.text).find((value) => value !== 'all');
         const target =

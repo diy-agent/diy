@@ -90,6 +90,9 @@ import { migration as m79 } from './079-bot-parent.js';
 import { migration as m80 } from './080-bot-state.js';
 import { migration as m81 } from './081-bot-id-refs.js';
 import { migration as m82 } from './082-read-rename.js';
+import { migration as m83 } from './083-entry-message-id.js';
+import { migration as m84 } from './084-entry-not-logged.js';
+import { migration as m85 } from './085-entries-derived.js';
 import type { Migration } from './types.js';
 
 /**
@@ -182,6 +185,9 @@ export const migrations: readonly Migration[] = [
     m80,
     m81,
     m82,
+    m83,
+    m84,
+    m85,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

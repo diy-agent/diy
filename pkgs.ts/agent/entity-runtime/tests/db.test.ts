@@ -114,7 +114,6 @@ describe('删除容器', () => {
             author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
             data: { text: '一句话' },
         });
-        store.appendRoomEntry(room.id, { seq: 1, at: Date.now(), kind: 'notice', text: '结论' });
         // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断。
         // u238：那个 bot 的 id **就是**房间 id。
         seedBot(store, { id: room.id, type: 'task' });
