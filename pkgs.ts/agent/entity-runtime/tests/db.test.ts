@@ -325,7 +325,7 @@ describe('任务日志（journal）', () => {
         expect(row['text']).toBe('选了 A');
         expect(row['unit']).toBe('u1');
         // 2026-12-12（u252）：日志不再走事件流 —— 事件流里一条都没有
-        expect(store.eventsOf(room.id)).toEqual([]);
+        expect(store.db.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 0 });
     });
 
     it('删房间连带清掉日志', () => {
@@ -510,27 +510,26 @@ describe('提问（asks）持久化', () => {
         expect(store.listDeliveries(room.id).map((row) => row.state)).toEqual(['delivered']);
     });
 
-    it('坏掉的那两条落成事件，且带着「哪一步、给谁、什么结局」', () => {
+    /*
+     * 2026-12-12（u254）：投递终态**不再落事件** —— `deliveries.state` 就是真源，
+     * 侧栏的「未送达」也读它（事件那份既没人读、又要在每次推进时判 `readEntity`）。
+     * 所以这两条用例改成断言「表里是什么」，顺带钉住事件流不再长行。
+     */
+    it('坏掉的那条落进 deliveries（state = failed），不再落事件', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
         store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'room:1', state: 'failed' });
 
-        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.failed'").get() as
-            | { data: string }
-            | undefined;
-        expect(row).toBeDefined();
-        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-2', botId: 'room:1' });
+        expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-2', botId: 'room:1', state: 'failed' }]);
+        expect(store.db.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 0 });
     });
 
-    it('撤回（cancelled）也落事件 —— 它同样是「没送到」的一种', () => {
+    it('撤回（cancelled）同样是终态：进 deliveries，不进事件流', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
         store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'room:1', state: 'cancelled' });
-        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.cancelled'").get() as
-            | { data: string }
-            | undefined;
-        expect(row).toBeDefined();
-        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-3', botId: 'room:1' });
+        expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-3', state: 'cancelled' }]);
+        expect(store.db.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 0 });
     });
 
     it('提问只写状态表：每次转换都更新同一行，events 里没有 ask.*（2026-12-11 反向改回）', () => {

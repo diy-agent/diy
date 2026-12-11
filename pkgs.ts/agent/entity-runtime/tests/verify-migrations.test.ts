@@ -56,7 +56,7 @@ describe('迁移后自检（verify-migrations）', () => {
             createSchema: noop,
             legacyRooms: noop,
             foldBots: noop,
-            journalToEvents: noop,
+            legacyJournal: noop,
             log: noop,
         };
     }

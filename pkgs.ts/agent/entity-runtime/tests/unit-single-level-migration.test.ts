@@ -75,7 +75,7 @@ function runtime(): MigrationRuntime {
         createSchema: () => undefined,
         legacyRooms: () => undefined,
         foldBots: () => undefined,
-        journalToEvents: () => undefined,
+        legacyJournal: () => undefined,
         offloadToolOutputs: () => ({ offloaded: 0, bytesMoved: 0, failed: 0 }),
         sessionStorage: {
             renameBotKeyInRoom: () => ({ renamed: 0, dropped: 0 }),

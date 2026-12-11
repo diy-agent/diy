@@ -28,8 +28,8 @@ export interface MigrationRuntime {
     legacyRooms(): void;
     /** `bots` → 机器人配置的折叠 —— 同上，涉及会话/消息的重写，属 store 语义 */
     foldBots(): void;
-    /** 老 `journal_entries` → 事件流 —— 同上 */
-    journalToEvents(): void;
+    /** 老 `journal_entries` → `journal` 表 —— 同上 */
+    legacyJournal(): void;
     log(message: string): void;
     /** 长步骤上报子进度（迁移器在每次 up 前挂上，跑完摘掉） */
     progress?(done: number, total: number): void;
