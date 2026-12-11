@@ -153,35 +153,19 @@ export function definePage(def: { type: string; title: string; center: AreaDef; 
  * `placement` 是「能进哪些页的哪个区域」——**单向声明**（view 认识 pageType，page 不认识 view），
  * 且**按区域的概念 id 指名**，不按方位（`area: 'left'` 是错的）。
  * 没有 closeable、没有「关闭后怎么办」：不可关闭是这个模型的公理，不是一个选项。
+ *
+ * **全部视图都是静态的**（2026-12-12 用户裁：「始终保持一个聊天页面 view」）：
+ * 曾经还有一类「运行时点开、可关、带参数」的视图（`OpenedView`，唯一用例是「点一条需求
+ * 在中间对话区开详情 tab」）。那个功能随目标层改成就地展开已经下线，残留的只有
+ * 「刷新后中间回来一个死 tab（`没有这条需求：u197`）」—— 于是整套机制一起删掉：
+ * 区域里有什么，只由 `placement` 声明决定，点不出来、也关不掉。
  */
 export interface ViewDef {
-    /** 区域里唯一（tab 选中、状态持久化都按它）；运行时打开的视图带参数（`unit-detail:catalog-effort`） */
+    /** 区域里唯一（tab 选中、状态持久化都按它） */
     id: string;
     title: string;
-    /** 静态视图靠它声明归属；**运行时打开**的视图不进这里（归属由打开时的 `area` 决定） */
     placement: Record<string, { area: string }>;
     render: () => ReactNode;
-    /**
-     * 有关闭按钮 = 这行是可关的（只有运行时打开的视图有）。
-     * 静态视图**不可关闭**是这个模型的公理：它声明自己在哪就一直在那。
-     */
-    close?: () => void;
-}
-
-/**
- * 运行时打开的视图（用户 2026-11-27：点左边一条需求，在对话旁开一个 tab 放详情）。
- *
- * 它和静态视图的区别只有一条：**谁决定它在不在**。静态的由贡献者声明（不可关），
- * 这种由用户点出来（可关、参数化、按 id 去重 —— 同一条需求不会开出第二个 tab）。
- */
-export interface OpenedView {
-    /** `kind:主键`（如 `unit-detail:catalog-effort`）：同一个东西只开一次 */
-    id: string;
-    kind: string;
-    title: string;
-    /** 开在哪个概念区域（`conversation` = 与对话并列） */
-    area: string;
-    params: Record<string, string>;
 }
 
 export function defineView(view: ViewDef): ViewDef {
@@ -260,12 +244,8 @@ export interface PageState {
     active: Record<string, string>;
     /** 用户拖过的区域尺寸（px，沿相邻边界）。缺省用模板的 `size` */
     sizes: Record<string, number>;
-    /**
-     * 用户点开过的视图（按打开顺序）。**要存**：tab 是「我正看着的东西」，
-     * 刷新一下全没了等于每次都要重新找一遍。
-     */
-    opened?: OpenedView[];
 }
+
 
 /** 偏好键按**页类型**分（不含房间 id）：切房间时骨架不动、偏好也该跟着走 */
 export function stateKey(pageType: string): string {
@@ -275,6 +255,9 @@ export function stateKey(pageType: string): string {
 /**
  * 读出来的字段必须是普通对象：手改过 / 旧版本残留的坏值（字符串、数组…）要当成没有。
  * 不检的话，一个 `"collapsed": "oops"` 就能让 `{ ...prev.collapsed }` 展开成字符下标键。
+ *
+ * 旧版本还会存一个 `opened`（运行时打开的视图，2026-12-12 与那套机制一起删掉）：
+ * 这里**不读**它就够了 —— 下次 `saveState` 只写 `PageState`，那份残留跟着被覆盖掉。
  */
 function recordOf<T>(value: unknown): Record<string, T> {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
@@ -292,7 +275,6 @@ export function loadState(pageType: string, storage: Storage): PageState | null 
             modes: recordOf<Mode>(parsed.modes),
             active: recordOf<string>(parsed.active),
             sizes: recordOf<number>(parsed.sizes),
-            opened: Array.isArray(parsed.opened) ? (parsed.opened as OpenedView[]) : [],
         };
     } catch {
         // 坏数据就当没有：布局偏好不值得为它挡住整页
@@ -330,7 +312,10 @@ export function setActivePreference(pageType: string, areaId: string, viewId: st
             typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : {};
         const active = recordOf<string>(base['active']);
         active[areaId] = viewId;
-        storage.setItem(stateKey(pageType), JSON.stringify({ ...base, active }));
+        // 写回时顺手抹掉旧版本留下的 `opened`（运行时视图，2026-12-12 删除）：
+        // 这条路径会把整份 base 抄回去，不删的话死 tab 会跟着这份偏好继续活着。
+        const { opened: _dropOpened, ...rest } = base;
+        storage.setItem(stateKey(pageType), JSON.stringify({ ...rest, active }));
     } catch {
         // 隐私模式 / 配额满 / 坏数据：不影响导航，只是不预选那个 tab
     }
@@ -342,7 +327,7 @@ export function initialState(page: PageDef): PageState {
     for (const def of page.sides) {
         if (def.initial === 'collapsed') collapsed[def.id] = true;
     }
-    return { collapsed, modes: {}, active: {}, sizes: {}, opened: [] };
+    return { collapsed, modes: {}, active: {}, sizes: {} };
 }
 
 /** 区域当前尺寸：用户拖过的优先，其次模板默认。坏值（非正数 / NaN）当没拖过 */

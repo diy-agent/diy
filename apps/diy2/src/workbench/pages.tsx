@@ -15,8 +15,6 @@
 // 渲染一个非任务房间 —— 那一按保存就写 `title`、清 `desc`，把别的容器的数据改脏。
 // 未知类型只配一个只读信息卡。
 
-import * as React from 'react';
-
 import {
     addressOf,
     EntityChatApp,
@@ -24,9 +22,7 @@ import {
     RoomStatusBoard,
     TaskPanel,
     ArtifactsView,
-    setUnitRefOpener,
     UnitBoardView,
-    UnitNeedDetail,
     useAddress,
     useSelectedRoom,
     ChaosPanel,
@@ -37,7 +33,7 @@ import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar, ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
 import { ModelConfigView } from './ModelConfigView';
-import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
+import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench-shell';
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
@@ -220,23 +216,10 @@ export function pageFor(type: string): PageDef {
  * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
  */
 function ChatBody() {
-    const room = useSelectedRoom();
-    const api = useWb();
-    // 正文里的 `[标题](unit:ID)` 点开时跳到那条需求的详情 tab（2026-12-01：方案 B 的导航那半）。
-    // 注册在校外层 → 换房间不用重注册，opener 只认 id。
-    React.useEffect(() => {
-        setUnitRefOpener((unitId) => {
-            if (room === undefined) return;
-            api.openView({
-                kind: 'unit-detail',
-                title: `需求 ${unitId}`,
-                area: 'conversation',
-                params: { roomId: room.id, unitId },
-                replaceKind: true,
-            });
-        });
-        return () => setUnitRefOpener(undefined);
-    }, [api, room]);
+    // 正文里的 `[标题](unit:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
+    //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `unit-detail`
+    // 的运行时 tab —— 那个功能随目标层改成就地展开已下线，只剩「刷新后回来一个死 tab
+    // （没有这条需求：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
     return (
         <div className="wb-chat">
             <EntityChatApp
@@ -257,7 +240,7 @@ function ChatBody() {
  * 第一版不是这么做的：在手写的 `ViewTabs` 里存了一份模块 store，结果标题栏出现
  * 两组「对话」—— `对话|产物` + `对话|执行`（用户 2026-12-09 当场指出）。
  *
- * 不注册 `setUnitRefOpener`：账本里的内容是 span 属性，不是正文引用。
+ * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `unit:` 引用也不再导航（只给悬停卡片）。
  */
 function TraceBody() {
     const room = useSelectedRoom();
@@ -490,48 +473,6 @@ function GuideArea() {
 
 function Empty({ children }: { children: string }) {
     return <div className="wb-empty">{children}</div>;
-}
-
-/**
- * 运行时打开的视图（用户 2026-11-27：点左边需求 → 在对话旁开一个 tab 放它的详情）。
- *
- * 为什么必须「运行时」而不是静态 view：详情是**按需求参数化**的，静态 view 只能声明
- * 「我在哪个区域」，没法表达「我在看哪一条」。这里不引入第二种布局机制 —— 只是让
- * 布局层多认一类「可关、带参数」的视图（见 model.ts 的 `OpenedView`）。
- */
-export function materializeView(opened: OpenedView, close: () => void): ViewDef {
-    if (opened.kind === 'unit-detail') {
-        return {
-            id: opened.id,
-            title: opened.title,
-            placement: {},
-            // **不给关闭按钮**（2026-11-27 用户）：详情会被下一条需求替换掉，
-            // 关掉它只会留下一个空 tab，人还得再点一次列表。收起归布局（区域折叠）管。
-            render: () => (
-                <UnitDetailTab roomId={opened.params['roomId'] ?? ''} unitId={opened.params['unitId'] ?? ''} />
-            ),
-        };
-    }
-    // 未知 kind：别把 tab 变成空白 —— 说清「这个视图没实现」，比静默空白好排
-    return {
-        id: opened.id,
-        title: opened.title,
-        placement: {},
-        close,
-        render: () => <Empty>{`这个视图（${opened.kind}）没有实现`}</Empty>,
-    };
-}
-
-/** 一条需求的详情（独立 tab）：与「目标」页右栏是**同一个组件**，不派生第二份 */
-function UnitDetailTab({ roomId, unitId }: { roomId: string; unitId: string }) {
-    const api = useWb();
-    return (
-        <div className="wb-fill">
-            {/* 小目标点开 = 同一条路径（`replaceKind`：详情是「看的那一条在变」，不并排比较）。
-                `head`：独立 tab 里没有卡面，得自己说清「这是哪一条」（卡片展开时不传）。 */}
-            <UnitNeedDetail roomId={roomId} unitId={unitId} head />
-        </div>
-    );
 }
 
 /**

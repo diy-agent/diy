@@ -184,8 +184,6 @@ describe('偏好载入：坏数据不许把布局带歪', () => {
             modes: { assets: 'grid' },
             active: { detail: 'detail' },
             sizes: { detail: 400 },
-            // 2026-11-27 加：点开过的需求详情 tab 要跨刷新留在原地
-            opened: [],
         });
     });
 
@@ -198,7 +196,7 @@ describe('偏好载入：坏数据不许把布局带歪', () => {
                 'workbench:task': JSON.stringify({ collapsed: 'oops', modes: [1, 2], active: null, sizes: 7 }),
             }),
         );
-        expect(weird).toEqual({ collapsed: {}, modes: {}, active: {}, sizes: {}, opened: [] });
+        expect(weird).toEqual({ collapsed: {}, modes: {}, active: {}, sizes: {} });
     });
 
     it('存储不可用（隐私模式 / 配额满）不抛', () => {
@@ -210,13 +208,20 @@ describe('偏好载入：坏数据不许把布局带歪', () => {
 
     it('setActivePreference 只改目标页那份偏好的 active，其余字段保留（面包屑「工作流」用）', () => {
         const storage = fakeStorage({
-            'workbench:task': JSON.stringify({ collapsed: { assets: true }, active: { detail: 'detail' }, opened: [] }),
+            'workbench:task': JSON.stringify({
+                collapsed: { assets: true },
+                active: { detail: 'detail' },
+                // 旧版本留下的运行时 tab（2026-12-12 删掉那套机制）：这条写路径要顺手抹掉它
+                opened: [{ id: 'unit-detail:task-1:u197', kind: 'unit-detail', title: '需求 u197', area: 'conversation' }],
+            }),
         });
         setActivePreference('task', 'detail', 'task-workflows', storage);
         const raw = JSON.parse(storage.getItem('workbench:task') ?? '{}') as Record<string, unknown>;
         expect(raw['active']).toEqual({ detail: 'task-workflows' });
         // 别的偏好不能被这次写覆盖
         expect(raw['collapsed']).toEqual({ assets: true });
+        // 死 tab 的残留跟着被抹掉
+        expect(raw['opened']).toBeUndefined();
         // 目标页挂载时读到的就是它
         expect(loadState('task', storage)?.active).toEqual({ detail: 'task-workflows' });
         // 坏数据 / 存储不可用不抛（导航照常，只是不预选 tab）

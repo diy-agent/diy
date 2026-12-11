@@ -5,12 +5,14 @@
 // 由 react-markdown 的官方扩展点 `components.a` 接管成 chip（GitHub 的 `#123` 悬停卡也是同一思路）。
 //
 // 数据：卡片内容按需拉 `units.get`（打开悬停时才拉，不跟着每条消息轮询）。
-// 导航：交给宿主注册的 opener（见 `unitRefNav.ts`）——没注册就只显示卡片。
+//
+// **不导航**（2026-12-12 用户：「始终保持一个聊天页面 view」）：以前点它会在中间对话区开一个
+// `unit-detail` 的运行时 tab，那个机制已整套删掉（见 `@diy-agent/workbench-shell` 的 `ViewDef`）。
+// 现在它只是一枚**带悬停卡片的标签**：悬停 / 聚焦看详情，要改就去左栏「目标」，正文这块不再长出 tab。
 import * as React from 'react';
 
 import { diy2 } from '../store';
 import { useSelectedRoom } from '../store';
-import { openUnitRef } from '../unitRefNav';
 import { unitStatusMeta } from './unitStatus';
 
 /** 需求首行截断 —— 没有 title 字段之后，指代用的短形态一律现截（2026-12-09） */
@@ -51,11 +53,13 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
     const shown = detail === null ? label : `#${detail.number} ${shortRequirement(detail.requirement)}`;
 
     // 悬停卡片自己画（不引 HoverCard：这版的 shadcn 面接的是 Base UI 的 PreviewCard，
-    // 它的 Trigger 不接受 asChild —— 为一个 chip 去迁就那套 API 不值）。点击穿透：卡片本身可点。
+    // 它的 Trigger 不接受 asChild —— 为一个 chip 去迁就那套 API 不值）。卡片是纯读数，不可点。
+    // 不是 <button> 了：它没有任何点击动作，画成按钮就是在骗人（悬停卡片靠 hover / 聚焦触发，
+    // `tabIndex` 保留给键盘用户把卡片叫出来 —— 与 tooltip trigger 的通行做法一致）。
     return (
         <span className="relative inline-block">
-            <button
-                type="button"
+            <span
+                tabIndex={0}
                 onMouseEnter={() => {
                     setHover(true);
                     load();
@@ -66,15 +70,14 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
                     load();
                 }}
                 onBlur={() => setHover(false)}
-                onClick={() => openUnitRef(unitId)}
                 title={failed ? `没有这条需求：${unitId}` : `需求 ${unitId}`}
-                className="inline-flex items-baseline gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0 text-xs leading-5 text-foreground hover:border-sky-500/50 hover:text-sky-500"
+                className="inline-flex cursor-help items-baseline gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0 text-xs leading-5 text-foreground hover:border-sky-500/50 hover:text-sky-500"
             >
                 {detail !== null && (
                     <span className={`size-1.5 shrink-0 rounded-full ${unitStatusMeta(detail.status).dot}`} />
                 )}
                 <span className="min-w-0 truncate">{shown}</span>
-            </button>
+            </span>
             {hover && (
                 <span className="absolute left-0 top-full z-50 mt-1 block w-72 rounded-lg border border-border bg-popover p-2.5 text-left text-xs shadow-lg">
                     {detail === null ? (
@@ -97,7 +100,6 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
                                     </>
                                 )}
                             </span>
-                            <span className="text-xs text-sky-500">点开这条需求 →</span>
                         </span>
                     )}
                 </span>

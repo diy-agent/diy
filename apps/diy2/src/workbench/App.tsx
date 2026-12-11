@@ -30,7 +30,7 @@ import {
     useRooms,
     useSelectedRoom,
 } from '@diy-agent/entity-chat';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
@@ -48,7 +48,6 @@ import {
 
 import { globalContributions } from './global';
 import {
-    materializeView,
     pageFor,
     settingsPage,
     specPage,
@@ -241,26 +240,9 @@ function PageShell({
     chrome: ReturnType<typeof useChrome>[0];
     onChromeChange: (chrome: ReturnType<typeof useChrome>[0]) => void;
 }) {
-    const api = usePageWorkbench(page, wbViews, materializeView);
+    const api = usePageWorkbench(page, wbViews);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
     const room = useSelectedRoom();
-    /*
-     * 清掉**上一版留下的** `flow-chat` 运行时 tab（2026-12-07 用户把工作流改回独立页）。
-     *
-     * 布局偏好是持久化的（`workbench:<pageType>.opened`）：用户上一版在任务页开过工作流对话，
-     * 这版 `materializeView` 已经不认识那个 kind —— 不清的话，刷新后会在中间回来一个
-     * 标题还在、内容写「这个视图没有实现」的空壳 tab。只清一次，之后由用户正常开关。
-     */
-    const cleanedFlowTabs = useRef(false);
-    useEffect(() => {
-        if (cleanedFlowTabs.current) return;
-        cleanedFlowTabs.current = true;
-        for (const def of [page.center, ...page.sides]) {
-            for (const view of api.viewsOf(def.id)) {
-                if (view.id.startsWith('flow-chat:')) api.closeView(view.id);
-            }
-        }
-    }, [api, page]);
     return (
         <Workbench
             api={api}

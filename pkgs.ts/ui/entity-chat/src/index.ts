@@ -17,7 +17,6 @@ export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 // ── 导航 ──────────────────────────────────────────────────────
 export { conversationOf, navigate, openEntity, useStore } from './store';
 export { useComposerMentions } from './composerMentions';
-export { setUnitRefOpener, openUnitRef } from './unitRefNav';
 
 // dev / 测试用：把传输换成内存实现（`chat-core` 的 MockChatClient）。
 // 生产路径永远不调 —— 入口在 apps/diy2 的 `?mock=1` 后面。
@@ -60,6 +59,7 @@ export { Sidebar } from './components/Sidebar';
 // 对话区那一条的两样（表面切换 / 房间菜单）：宿主可以把它们摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
 export { RoomMenu, roomMenuItems, SurfaceTabs } from './components/ConversationBar';
+export { ComposerBar, ComposerBarForRoom } from './components/ComposerBar';
 export { TraceLedger } from './components/TraceLedger';
 // 工作流页要嵌一段「这个 room 的对话」：直接复用同一份 shadcn 面，不另写一套消息流
 export { ShadcnSurface } from './surfaces/shadcn/Surface';
