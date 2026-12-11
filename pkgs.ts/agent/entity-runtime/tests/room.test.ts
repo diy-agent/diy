@@ -8,6 +8,7 @@ import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, RunOptions } from '../src/agent';
+import type { Store } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
 import type { Item, Room } from '../src/types';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
@@ -15,6 +16,14 @@ import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './s
 /** 房间里的「中断」轮级事实 */
 const interruptedOf = (h: Harness): Item[] =>
     h.items().filter((item) => item.type === 'notice' && item.data.kind === 'interrupted');
+
+/** 投递行上实际记的轮（`listDeliveries` 只给五个公共字段，没带 turnId，测试直接查库） */
+const storedTurnIdOf = (store: Store, messageId: string): string | undefined => {
+    const row = store.db
+        .prepare('SELECT turn_id FROM deliveries WHERE message_id = ? LIMIT 1')
+        .get(messageId) as { turn_id: string | null } | undefined;
+    return row?.turn_id ?? undefined;
+};
 
 /** 任务房间：`status` / `desc` 是**任务域的真列**（项目没有这两个字段） */
 function taskSpec(): Room {
@@ -741,9 +750,10 @@ describe('中断的轮次', () => {
         expect(interruptedOf(h.rebuild())).toHaveLength(0);
     });
 
-    // 最隐的那一种：标记已被上一段进程销掉（所以重启时 reportOpenTurns 根本看不到它），
-    // 但那条误报还在磁盘上——续跑跑到收尾时必须把它撤掉，否则结局永远是「中断」。
-    it('续跑跑到收尾：上一段进程留下的中断事实被撤掉', async () => {
+    // 续跑开新轮（2026-12-12 用户裁 ##83）：旧轮先按中断收口，那条「没跑完」不再当误报撤掉 ——
+    // 以前续跑沿用原 turnId，断点前后隔十几小时的条目并进同一条回复，位置取首条 item，
+    // 而页脚时间读 turns.started_at（续跑收尾又覆盖成新时刻）—— 页面上就成了「晚的卡排在前面」。
+    it('续跑开新轮：旧轮的事实保留，回答落在新 turnId 上', async () => {
         const h = makeRoom();
         h.store.appendItem(h.spec.id, {
             id: 'msg-resume',
@@ -766,7 +776,7 @@ describe('中断的轮次', () => {
             at: 2,
             status: 'done',
             type: 'notice',
-            data: { text: '上一段进程误报的', kind: 'interrupted', botId: BOT_A.id },
+            data: { text: '上一段进程报的', kind: 'interrupted', botId: BOT_A.id },
         });
         h.store.setDelivery({
             roomId: h.spec.id,
@@ -781,8 +791,72 @@ describe('中断的轮次', () => {
         void restarted.room.recover();
         await waitFor(() => restarted.room.deliveries().every((d) => d.state === 'delivered'));
 
-        expect(interruptedOf(restarted)).toHaveLength(0);
+        // 旧轮确实没跑完：那条事实留着（新语义下它不再被当成「误报」）
+        expect(interruptedOf(restarted).map((it) => it.turnId)).toEqual(['turn-resume']);
         expect(restarted.store.openTurns(h.spec.id)).toEqual([]);
+        // 回答落在新轮上，delivery 也跟着换成新轮
+        const answered = restarted.items().filter((it) => it.type === 'chat' && it.author?.role === 'bot');
+        expect(answered).toHaveLength(1);
+        expect(answered[0]?.turnId).not.toBe('turn-resume');
+        const stored = storedTurnIdOf(restarted.store, 'msg-resume');
+        expect(stored).toBe(answered[0]?.turnId);
+    });
+
+    // 真实现场（##83）：10:12 开跑的一轮 10:19 卡死，进程 23:45 被杀、重启后 recover 重投。
+    // 以前重投沿用旧 turnId → 23:47 之后的条目挂在 10:12 那一轮下面。
+    it('续跑前把旧轮按中断收口：落事实、销标记，新轮不复用旧 turnId', async () => {
+        const h = makeRoom();
+        h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-old', at: 1_700_000_000_000 });
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: 'msg-old',
+            botId: BOT_A.id,
+            state: 'working',
+            turn: 3,
+            turnId: 'turn-old',
+            text: '崩溃前已经开始跑的那句',
+        });
+
+        const restarted = h.rebuild();
+        await restarted.room.recover();
+        await waitFor(() => restarted.room.deliveries().every((d) => d.state === 'delivered'));
+
+        // 旧轮：一条中断事实 + 标记销掉
+        expect(interruptedOf(restarted).map((it) => it.turnId)).toEqual(['turn-old']);
+        expect(restarted.store.openTurns(h.spec.id)).toEqual([]);
+        // 新轮：回答与投递都不再用 turn-old
+        const answered = restarted.items().filter((it) => it.type === 'chat' && it.author?.role === 'bot');
+        expect(answered).toHaveLength(1);
+        expect(answered[0]?.turnId).not.toBe('turn-old');
+        expect(storedTurnIdOf(restarted.store, 'msg-old')).toBe(answered[0]?.turnId);
+    });
+
+    // 启动时的自动恢复 + 人在界面上点「恢复房间」会同时进同一个房间（##83）。
+    // 两份 recover 各给同一个旧轮收口 → 两条中断事实 + 两条队列项，先到的那条带着
+    // **已被收口的旧轮**再跑一遍。这里锁“只跑一遍”。
+    it('并发 recover：同一个房间只跑一遍，旧轮不重复收口', async () => {
+        const h = makeRoom();
+        h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-race', at: 1_700_000_000_000 });
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: 'msg-race',
+            botId: BOT_A.id,
+            state: 'working',
+            turn: 3,
+            turnId: 'turn-race',
+            text: '并发恢复时只该被投一次',
+        });
+
+        const restarted = h.rebuild();
+        await Promise.all([restarted.room.recover(), restarted.room.recover()]);
+        await waitFor(() => restarted.room.deliveries().every((d) => d.state === 'delivered'));
+
+        // 中断事实只有一条（收口一遍）
+        expect(interruptedOf(restarted).map((it) => it.turnId)).toEqual(['turn-race']);
+        // 回答也只有一条（没有第二条带着旧轮再跑）
+        const answered = restarted.items().filter((it) => it.type === 'chat' && it.author?.role === 'bot');
+        expect(answered).toHaveLength(1);
+        expect(answered[0]?.turnId).not.toBe('turn-race');
     });
 
     it('真中断的轮不会因为别的轮收尾被误删', async () => {
