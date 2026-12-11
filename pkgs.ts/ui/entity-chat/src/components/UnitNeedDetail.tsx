@@ -13,6 +13,8 @@
 import { ChevronRight, Code2, ListTree, Pencil } from 'lucide-react';
 import * as React from 'react';
 
+import { Button } from '@diy-agent/ui-shadcn';
+
 import { toYamlText, unitRowToYaml } from '../lib/yaml';
 
 import type {
@@ -60,7 +62,7 @@ function TodoRow({ todo }: { todo: UnitTodoView }): React.JSX.Element {
         <li className="flex items-start gap-1 text-xs">
             <span
                 aria-hidden
-                className={`mt-px w-3 shrink-0 text-center font-mono ${todo.done ? 'text-emerald-600' : 'text-muted-foreground/50'}`}
+                className={`mt-px w-3 shrink-0 text-center font-mono ${todo.done ? 'text-foreground' : 'text-muted-foreground/50'}`}
             >
                 {todo.done ? '☑' : '☐'}
             </span>
@@ -143,7 +145,7 @@ function FoldRow({
  * 只是把内嵌 JSON 的列（todos / review_notes）解开、时间戳换成本地时间。
  */
 function RawPanel({ raw, error }: { raw: UnitRawView | null; error: string | null }): React.JSX.Element {
-    if (error !== null) return <div className="text-[11px] text-red-500">{error}</div>;
+    if (error !== null) return <div className="text-[11px] text-destructive">{error}</div>;
     if (raw === null) return <div className="text-[11px] text-muted-foreground">读取中…</div>;
     return (
         <div className="flex flex-col gap-1.5">
@@ -232,7 +234,7 @@ export function UnitNeedDetail({
                     aria-pressed={editing}
                     className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         editing
-                            ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                            ? 'border-foreground/25 bg-foreground/10 text-foreground'
                             : 'border-border text-muted-foreground hover:bg-muted'
                     }`}
                 >
@@ -245,7 +247,7 @@ export function UnitNeedDetail({
                     aria-pressed={source}
                     className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         source
-                            ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                            ? 'border-foreground/25 bg-foreground/10 text-foreground'
                             : 'border-border text-muted-foreground hover:bg-muted'
                     }`}
                 >
@@ -253,7 +255,7 @@ export function UnitNeedDetail({
                 </button>
             </div>
 
-            {error !== null && <div className="text-[11px] text-red-500">{error}</div>}
+            {error !== null && <div className="text-[11px] text-destructive">{error}</div>}
 
             {editing && (
                 <div className="flex flex-col gap-1.5 rounded-md border border-border bg-card p-2">
@@ -261,9 +263,9 @@ export function UnitNeedDetail({
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
                         rows={4}
-                        className="min-h-20 w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-xs leading-relaxed text-foreground outline-none focus:border-sky-500/50"
+                        className="min-h-20 w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-xs leading-relaxed text-foreground outline-none focus:border-ring"
                     />
-                    {editError !== null && <div className="text-[11px] text-red-500">{editError}</div>}
+                    {editError !== null && <div className="text-[11px] text-destructive">{editError}</div>}
                     <div className="flex items-center justify-end gap-1.5 text-xs">
                         <button
                             type="button"
@@ -272,8 +274,8 @@ export function UnitNeedDetail({
                         >
                             取消
                         </button>
-                        <button
-                            type="button"
+                                                <Button
+                            size="xs"
                             disabled={saving || draft.trim() === ''}
                             onClick={() => {
                                 setSaving(true);
@@ -290,10 +292,9 @@ export function UnitNeedDetail({
                                         setSaving(false);
                                     });
                             }}
-                            className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-sky-600 hover:bg-sky-500/20 disabled:opacity-50"
                         >
                             {saving ? '保存中…' : '保存需求'}
-                        </button>
+                        </Button>
                     </div>
                 </div>
             )}
@@ -356,8 +357,8 @@ export function UnitNeedDetail({
                                                         note.resolved
                                                             ? 'text-muted-foreground/50'
                                                             : note.botDone
-                                                              ? 'text-sky-600'
-                                                              : 'text-amber-600'
+                                                              ? 'text-muted-foreground'
+                                                              : 'text-foreground'
                                                     }`}
                                                 >
                                                     {note.resolved ? '✓' : note.botDone ? '↻' : '!'}
@@ -382,7 +383,7 @@ export function UnitNeedDetail({
                                                         <span
                                                             aria-hidden
                                                             className={`size-1.5 rounded-full ${
-                                                                note.botDone ? 'bg-sky-500' : 'bg-amber-500'
+                                                                note.botDone ? 'bg-muted-foreground/40' : 'bg-foreground/70'
                                                             }`}
                                                         />
                                                     )}
@@ -399,10 +400,11 @@ export function UnitNeedDetail({
                                             onChange={(event) => setNoteDraft(event.target.value)}
                                             rows={2}
                                             placeholder="哪里不行？一句话（bot 下一轮看得到）"
-                                            className="min-h-8 w-full resize-y rounded border border-border bg-background px-2 py-1 text-xs leading-relaxed outline-none focus:border-amber-500/50"
+                                            className="min-h-8 w-full resize-y rounded border border-border bg-background px-2 py-1 text-xs leading-relaxed outline-none focus:border-ring"
                                         />
-                                        <button
-                                            type="button"
+                                                                                <Button
+                                            variant="outline"
+                                            size="xs"
                                             disabled={noteSaving || noteDraft.trim() === ''}
                                             onClick={() => {
                                                 setNoteSaving(true);
@@ -418,13 +420,12 @@ export function UnitNeedDetail({
                                                         setNoteSaving(false);
                                                     });
                                             }}
-                                            className="shrink-0 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-600 hover:bg-amber-500/20 disabled:opacity-50"
                                         >
                                             {noteSaving ? '…' : '退回'}
-                                        </button>
+                                        </Button>
                                     </div>
                                 )}
-                                {noteError !== null && <div className="text-[11px] text-red-500">{noteError}</div>}
+                                {noteError !== null && <div className="text-[11px] text-destructive">{noteError}</div>}
                             </div>
                         </Block>
 
@@ -438,7 +439,7 @@ export function UnitNeedDetail({
                         >
                             <div className="flex flex-col gap-1.5">
                                 {need.todos.length === 0 ? (
-                                    <div className="text-xs text-amber-600">还没拆事 —— 一条一件，做完就勾</div>
+                                    <div className="text-xs text-muted-foreground">还没拆事 —— 一条一件，做完就勾</div>
                                 ) : (
                                     <ul className="flex flex-col gap-1">
                                         {need.todos.map((todo) => (

@@ -297,15 +297,17 @@ describe('详情头只剩图标（2026-12-10 用户批注「源码这两个字�
     });
 });
 
-describe('动作层级 vs 状态色（2026-12-10 用户：「完成」按钮绿油油的，还以为是完成了）', () => {
-    it('「完成」只在等验收那张用 primary；其余是中性描边；退回/取消不带状态色', () => {
-        // 等验收那张：todo 全勾完
+describe('动作层级 vs 状态色（2026-12-11 用户：「你用颜色太多恶劣，比如『完成』按钮，还以为是完成了呢」）', () => {
+    it('列表里没有实心按钮（一屏最多一颗，且不在列表里）；卡片与头部不带调色板色点', () => {
+        // 等验收那张：todo 全勾完 —— 照样不许实心（暗色下实心 primary 读成「已完成」徽标）
         board.value = boardOf([unit('ready', { todos: [{ id: 'c1', text: '一', done: true, note: '' }] })]);
         const hot = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(hot).toContain('bg-primary');
-        expect(hot).not.toContain('bg-emerald-500/10');
+        expect(hot).not.toContain('bg-primary');
+        expect(hot).toContain('完成');
+        // 状态只用文字 + 浓淡：这一页不出现四档调色板的色点
+        for (const tone of ['emerald', 'sky', 'amber']) expect(hot).not.toContain(`bg-${tone}`);
 
-        // 还没做完那张：完成不该是实心（否则读成「已经完成了」）
+        // 还没做完那张：同样描边中性
         board.value = boardOf([unit('busy', { todos: [{ id: 'c1', text: '一', done: false, note: '' }] })]);
         const cold = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(cold).not.toContain('bg-primary');

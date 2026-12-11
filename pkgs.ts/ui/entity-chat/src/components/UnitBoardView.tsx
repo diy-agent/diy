@@ -19,6 +19,8 @@
 import { CheckCircle2, ChevronDown, Code2, ListTree, MessageSquarePlus, Play, RotateCcw, XCircle } from 'lucide-react';
 import * as React from 'react';
 
+import { Button } from '@diy-agent/ui-shadcn';
+
 import type { UnitItem } from '@diy-agent/chat-transport-rpc';
 import { roomTitle, type Room } from '../model';
 import { ListRow } from './ListRow';
@@ -130,8 +132,9 @@ function WorkCard({
                             }
                             aria-pressed={focused}
                             className={`inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0.5 ${
+                                /* 聚焦是「轻重」不是「颜色」：钉住 = 深一档的底 + 字重（DESIGN.md §1.5） */
                                 focused
-                                    ? 'border-sky-500/40 bg-sky-500/10 font-medium text-sky-600 hover:bg-sky-500/20'
+                                    ? 'border-foreground/25 bg-foreground/10 font-medium text-foreground'
                                     : 'border-border text-muted-foreground/80 hover:bg-muted hover:text-foreground'
                             }`}
                         >
@@ -179,7 +182,6 @@ function WorkCard({
                             title={`${String(toFix)} 条意见还没改（bot 的活）`}
                             className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
                         >
-                            <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
                             待改 {toFix}
                         </span>
                     )}
@@ -188,27 +190,33 @@ function WorkCard({
                             title={`${String(toCheck)} 条改完了、等你复查`}
                             className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
                         >
-                            <span className="size-1.5 rounded-full bg-sky-500" aria-hidden />
                             待复查 {toCheck}
                         </span>
                     )}
                     {unit.status === 'closed' ? (
-                        <button
-                            type="button"
+                                                <Button
+                            variant="ghost"
+                            size="xs"
                             onClick={(event) => {
                                 event.stopPropagation();
                                 onClose(false);
                             }}
                             title="重开这条（回到待办）"
-                            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+                            className="ml-auto text-muted-foreground/70"
                         >
-                            <RotateCcw className="size-3.5" aria-hidden />
+                            <RotateCcw aria-hidden />
                             重开
-                        </button>
+                        </Button>
                     ) : (
                         <span className="ml-auto flex shrink-0 items-center gap-1">
-                            <button
-                                type="button"
+                                                        {/*
+                             * 2026-12-11 用户：「你用颜色太多恶劣，比如『完成』按钮，还以为是完成了呢」。
+                             * 上一版做成实心 primary 是错的：暗色下 primary 是近白，实心读起来就是徽标 / 已完成。
+                             * 层级用**填 / 描边 / 透明**表达（DESIGN.md §1.5），列表里的动作一律 outline / ghost。
+                             */}
+                            <Button
+                                variant="outline"
+                                size="xs"
                                 onClick={(event) => {
                                     event.stopPropagation();
                                     onAcceptAll();
@@ -218,22 +226,14 @@ function WorkCard({
                                         ? 'todo 都做完了：点一下验收并收口'
                                         : '验收并收口（todo 还没全勾也算你认了）'
                                 }
-                                className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-medium ${
-                                    /*
-                                     * 2026-12-10 用户：「『完成』按钮绿油油的，还以为是完成了呢」。
-                                     * 颜色只表达**层级**，不表达状态（DESIGN.md §1）：
-                                     * 该做的那一步 = primary（实心）；其余 = 描边中性。
-                                     */
-                                    waiting
-                                        ? 'border-transparent bg-primary text-primary-foreground hover:bg-primary/80'
-                                        : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
-                                }`}
+                                className={waiting ? 'font-medium text-foreground' : 'text-muted-foreground'}
                             >
-                                <CheckCircle2 className="size-3.5" aria-hidden />
+                                <CheckCircle2 aria-hidden />
                                 完成
-                            </button>
-                            <button
-                                type="button"
+                            </Button>
+                                                        <Button
+                                variant="ghost"
+                                size="xs"
                                 onClick={(event) => {
                                     event.stopPropagation();
                                     // 就在「我的意见」那块写（2026-12-10 用户「输入框太挤，
@@ -241,23 +241,24 @@ function WorkCard({
                                     if (!expanded) onToggle();
                                 }}
                                 title="不满意：展开后在「我的意见」里写一句哪里不行"
-                                className="inline-flex items-center gap-1 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" 
+                                className="text-muted-foreground"
                             >
-                                <MessageSquarePlus className="size-3.5" aria-hidden />
+                                <MessageSquarePlus aria-hidden />
                                 退回
-                            </button>
-                            <button
-                                type="button"
+                            </Button>
+                                                        <Button
+                                variant="ghost"
+                                size="xs"
                                 onClick={(event) => {
                                     event.stopPropagation();
                                     onClose(true);
                                 }}
                                 title="取消这条（不要了；与「完成」不同，这是关掉没做完的）"
-                                className="inline-flex items-center gap-1 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                className="text-muted-foreground"
                             >
-                                <XCircle className="size-3.5" aria-hidden />
+                                <XCircle aria-hidden />
                                 取消
-                            </button>
+                            </Button>
                         </span>
                     )}
 
@@ -380,8 +381,8 @@ function WorkList({
             {focusShown !== undefined && (
                 <section className="mb-2 flex flex-col gap-1.5">
                     {/* 这一块的标题必须自己说清楚它是什么：卡片本身长得与下面一样，靠这块位置在说话 */}
-                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-sky-600">
-                        <span className="size-1.5 rounded-full bg-sky-500" />
+                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-foreground">
+                        <span className="size-1.5 rounded-full bg-foreground/70" />
                         现在
                         <span className="font-normal text-muted-foreground">
                             一次只做这一条（人和 bot 写的是同一个指针）
@@ -488,7 +489,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                             这里不再数「在做 N」：同构之后最多一条，数出来只能是 0/1，不如直接标号。
                         */}
                         {focusRow !== undefined && (
-                            <span className="rounded-sm bg-sky-500/10 px-1.5 py-0.5 text-sky-600">
+                            <span className="rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground">
                                 在做 <span className="font-mono">#{focusRow.number}</span>
                             </span>
                         )}
@@ -503,7 +504,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                     filter === 'waiting' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
                                 等你验收 <span className="tabular-nums text-foreground">{waitingCount}</span>
                             </button>
                         )}
@@ -517,7 +517,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                     filter === 'toFix' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
                                 待改 <span className="tabular-nums text-foreground">{toFixCount}</span>
                             </button>
                         )}
@@ -531,7 +530,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                     filter === 'toCheck' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                <span className="size-1.5 rounded-full bg-sky-500" aria-hidden />
                                 待复查 <span className="tabular-nums text-foreground">{toCheckCount}</span>
                             </button>
                         )}
@@ -545,7 +543,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                     filter === 'missing' ? 'bg-foreground/10' : 'hover:bg-muted'
                                 }`}
                             >
-                                <span className="size-1.5 rounded-full bg-foreground/30" aria-hidden />
                                 没拆事 <span className="tabular-nums text-foreground">{missingTodos}</span>
                             </button>
                         )}
@@ -559,7 +556,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         title="任务级产物（lab 地址 / 阶段文档 / PR）—— 整个任务共用，只在这里列一次"
                         className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                             artifactsOpen
-                                ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                                ? 'border-foreground/25 bg-foreground/10 text-foreground'
                                 : 'border-border text-muted-foreground hover:bg-muted'
                         }`}
                     >
@@ -573,7 +570,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                     aria-pressed={source}
                     className={`${roomArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         source
-                            ? 'border-sky-500/40 bg-sky-500/10 text-sky-500'
+                            ? 'border-foreground/25 bg-foreground/10 text-foreground'
                             : 'border-border text-muted-foreground hover:bg-muted'
                     }`}
                 >
@@ -602,7 +599,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 {textView.chars} 字 · ≈{tokens} tok
                             </span>
                         )}
-                        {textError !== null && <span className="text-red-500">{textError}</span>}
+                        {textError !== null && <span className="text-destructive">{textError}</span>}
                     </div>
                     {textView === null ? (
                         <div className="text-muted-foreground">读取中…</div>
@@ -643,7 +640,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                 </div>
             )}
 
-            {error !== null && <div className="px-3 py-1 text-[11px] text-red-500">{error}</div>}
+            {error !== null && <div className="px-3 py-1 text-[11px] text-destructive">{error}</div>}
         </div>
     );
 }
