@@ -58,6 +58,7 @@ import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { outputBudgetOf } from './output-budget';
+import { buildSelfValue, type SelfValue } from './self-value';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
@@ -714,6 +715,35 @@ export class BotSession {
                   }),
             ...(costs.length === 0 ? {} : { cost: costs.reduce((sum, cost) => sum + cost, 0) }),
         };
+    }
+
+    /**
+     * 自量（上下文变量 `self` 的值）：窗口占用 / 上一步消耗 / 本轮累计。
+     *
+     * **取数就在这一层**：只有 session 同时知道「上一步多大」（`lastUsage`，来自
+     * `onContextUsage`，是**最后一步**而不是多步之和）与「本轮花了多少」（`stepUsages`
+     * + `resumedUsage`，与结算行同一口径）。放到宿主侧去凑，三个数会各算一套。
+     *
+     * 返回 `undefined` = 一条数都给不出（新进程、一步还没跑过）⇒ 整节缺席。
+     * 缺的子项也缺席：`window` 要窗口上限、`last.cost` 要价目表 —— **不补 0**。
+     */
+    selfValue(): SelfValue | undefined {
+        // 「上一步」取**本轮最近一步的完整用量**（`stepUsages` 带缓存桶），退到 `lastUsage`
+        // （`onContextUsage` 给的最后一步，跨轮 / 跨重启还有）——
+        // 前者能算命中率，后者只能算窗口占用。两个都没有 = 新进程首步 ⇒ 缺席。
+        const lastStep = this.stepUsages.at(-1);
+        const last = lastStep?.usage ?? this.lastUsage;
+        const running = this.usageRunning();
+        const lastCost = lastStep?.cost;
+        return buildSelfValue({
+            last: last === undefined ? null : last,
+            lastCost: lastCost ?? null,
+            contextLimit: this.windowTokensOf() ?? null,
+            turnSteps: this.stepUsages.length + (this.resumedUsage?.requests ?? 0),
+            turnCost: running.cost ?? null,
+            // 无价目的步数：`stepUsages` 里没算的钱不算进 cost，但得说清是「部分和」
+            turnUnpriced: this.stepUsages.filter((step) => step.cost === undefined).length,
+        });
     }
 
     stats(): SessionStats {
