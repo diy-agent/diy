@@ -25,6 +25,7 @@ import {
     migrationPlan,
     migrationVersion,
     missingMigrations,
+    type MigrationPlanItem,
 } from '@diy-agent/migration';
 
 import type { Diy2Config } from './config';
@@ -78,25 +79,31 @@ export function probeMigration(dbPath: string): MigrationProbe {
     }
 }
 
-/** 迁移页要的全部数据（一次给够，省得页面回来问第二遍） */
-function stateOf(dbPath: string): Record<string, unknown> {
-    let db: DatabaseSync | undefined;
-    try {
-        db = new DatabaseSync(dbPath, { readOnly: true });
-        return {
-            version: migrationVersion(db),
-            // 计划项原样给出（含 `recorded` 与 `done` 两个字段）——
-            // 页面用 `recorded` 判「待迁移」，用 `done` 显示「旧资源还在不在」
-            plan: migrationPlan(db),
-            steps: MIGRATION_STEPS,
-            // 指纹对不上 = 迁移跑过之后文件被改过（已迁的库不会重放它，改了等于没改）
-            drift: checksumDrift(db),
-        };
-    } catch (error) {
-        return { error: error instanceof Error ? error.message : String(error) };
-    } finally {
-        db?.close();
-    }
+/** 迁移 id → 静态标题（首屏不用读库就能列出「待迁移哪几条」） */
+const TITLE_OF = new Map(MIGRATION_STEPS.map((step) => [step.id, step.title]));
+
+/**
+ * 迁移页首屏要的「便宜」状态（毫秒级，**不算计划**）。
+ *
+ * 为什么不在这里算 `plan`（2026-12-11）：
+ * `migrationPlan(…, { only: 'all', withDone: true })` 在 321MB 库上要 3.4s，
+ * 25 条 pending 的库上 7.3s —— 而它是在 `listen()` 之前跑的，端口在这段时间根本没开
+ * （用户看到的就是「进不去」）。首屏真正需要的只是「版本 + 还差哪几条」，
+ * 这两样一次 `SELECT id FROM schema_migrations` 就够；计划详情由 `planLater()` 后台补。
+ */
+function cheapStateOf(probe: MigrationProbe): Record<string, unknown> {
+    return {
+        mode: 'migrate',
+        version: { applied: probe.applied, total: probe.total, unknown: probe.unknown },
+        // 只差哪几条（id + 静态 title）—— 页面靠它渲染「本次 N 项」
+        missing: probe.missing.map((id) => ({ id, title: TITLE_OF.get(id) ?? id })),
+        steps: MIGRATION_STEPS,
+        // 指纹对不上 = 迁移跑过之后文件被改过（已迁的库不会重放它，改了等于没改）
+        drift: probe.drift.map((id) => ({ id })),
+        // 计划详情：null = 后台还没算完（页面据此显示「正在读取…」）
+        plan: null,
+        planPending: probe.missing.length > 0,
+    };
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -156,6 +163,8 @@ export async function createMigrateModeApp(opts: {
     onDone: () => Promise<void>;
     /** `/api/info` 的回包：外层靠它判「这个端口是不是我的实例」，迁移态也得答 */
     info: () => unknown;
+    /** 入口已经只读探过一次（`probeMigration`）—— 直接复用，别在这里再开库算一遍 */
+    probe: MigrationProbe;
 }): Promise<{
     handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
     close: () => void;
@@ -176,13 +185,58 @@ export async function createMigrateModeApp(opts: {
      */
     let finalSnapshot: Record<string, unknown> | null = null;
     /**
-     * 迁移开始前拍一张状态快照。
+     * 迁移开始前拍一张状态快照（**便宜的那份**：版本 + 缺哪几条，不算计划）。
      *
      * 迁移**在跑**时不再开库回答状态：每次 `readOnly` 开会与子进程的写事务抢锁，
      * 把几百毫秒的迁移拖成「看不出进展」（2026-11-27 e2e 实测：300ms 轮询 → 卡在 8/18）。
      * 跑的时候计划本来就在变（进度走 SSE），页面要的数据是「开始前的计划 + 进度事件」。
      */
-    const snapshot: Record<string, unknown> = { mode: 'migrate', ...stateOf(dbPath) };
+    const snapshot: Record<string, unknown> = cheapStateOf(opts.probe);
+
+    /** 计划详情缓存：null = 还没算过 */
+    let planCache: MigrationPlanItem[] | null = null;
+    /** 正在算（同步计算期间再进来的请求不能重算） */
+    let planRunning = false;
+
+    /**
+     * 算计划详情（**惰性**：页面明确要看详情时才调，启动与首屏都不碰它）。
+     *
+     * 为什么不再「后台自动算一遍」（2026-12-11 实测）：`migrationPlan` 对 25 条 pending
+     * 的库要 6~7s，而 `node:sqlite` 是同步 API —— 放进 `setImmediate` 虽然不挡 `listen()`，
+     * 但这段同步查询会把**整个事件循环**卡住（首屏请求恰好落在这段时间就只能干等）。
+     * 计划详情不是启动必需的信息：首屏已经有「版本 + 缺哪几条」，「要做什么」连点开才看。
+     */
+    const computePlan = (): void => {
+        if (planRunning || planCache !== null || running || opts.probe.missing.length === 0) return;
+        planRunning = true;
+        setImmediate(() => {
+            try {
+                if (running) {
+                    // 子进程要写库，只读连接会和它抢锁；进度本来就以步骤事件为准
+                    snapshot.planPending = false;
+                    return;
+                }
+                const db = new DatabaseSync(dbPath, { readOnly: true });
+                try {
+                    planCache = migrationPlan(db, { only: opts.probe.missing, withDone: false });
+                    snapshot.plan = planCache;
+                    snapshot.planPending = false;
+                    broadcast({ kind: 'plan', items: planCache });
+                } finally {
+                    db.close();
+                }
+            } catch (error) {
+                snapshot.planPending = false;
+                // 算不出来不拦路：首屏的「版本 + 缺哪几条」已经够用，页面会显示没有详情
+                broadcast({
+                    kind: 'log',
+                    text: `计划详情没算出来：${error instanceof Error ? error.message : String(error)}`,
+                });
+            } finally {
+                planRunning = false;
+            }
+        });
+    };
 
     const broadcast = (payload: unknown): void => {
         const frame = `data: ${JSON.stringify(payload)}\n\n`;
@@ -201,6 +255,8 @@ export async function createMigrateModeApp(opts: {
             return;
         }
         running = true;
+        // 一旦开始执行，计划详情就定形了（子进程要写库，只读连接不能再摸它）
+        snapshot.planPending = false;
         broadcast({ kind: 'started', at: Date.now() });
         // 子进程怎么起看形态（源码 / 产物），逻辑见 spawnWorker
         const child = spawnWorker(dbPath);
@@ -235,7 +291,8 @@ export async function createMigrateModeApp(opts: {
         child.on('close', (code) => {
             running = false;
             finished = code === 0;
-            if (finished) finalSnapshot = { mode: 'migrate', ...stateOf(dbPath), switching: true };
+            // 迁完那一下重读一次版本表（毫秒级）—— 之后所有轮询都读它，不再开库
+            if (finished) finalSnapshot = { ...cheapStateOf(probeMigration(dbPath)), switching: true };
             broadcast({ kind: 'closed', code });
             if (code === 0) {
                 // 迁完了：入口去装配真 app（大库要几秒），然后把这一页的客户端都叫去刷新。
@@ -267,13 +324,31 @@ export async function createMigrateModeApp(opts: {
             }
 
             if (url.pathname === '/api/migrate/state') {
-                // 跑的时候别开库（会和子进程的写事务抢锁），回开始前的快照；
-                // 不跑的时候**必须现读**：迁移刚结束那一下，快照里还是「26/27 待迁移」，
-                // 页面据此会重新显示「开始迁移」——点了却打在一个已经迁完的库上（2026-11-29 实测）。
+                // **任何时刻都不在这里开库**（2026-12-11）：
+                //  · 跑的时候开库会和子进程的写事务抢锁（2026-11-27 实测：300ms 轮询 → 卡在 8/18）；
+                //  · 不跑的时候现算全量计划要 3.4s（321MB 库），同步 SQL 直接把事件循环卡死 ——
+                //    页面就停在「读取库状态…」（用户报的「进不去」）；
+                //  · 迁移刚结束那一下单独拍过 `finalSnapshot`，版本表已经重读过，不会回显「待迁移」。
                 const body = running
                     ? { ...snapshot, running: true, switching: false }
-                    : (finalSnapshot ?? { mode: 'migrate', ...stateOf(dbPath), switching: finished && !swapped });
+                    : (finalSnapshot ?? { ...snapshot, switching: finished && !swapped });
                 json(res, 200, body);
+                return;
+            }
+            // 计划详情按需算（惰性）：页面展开「要做什么」时才来拿。
+            // 首次回 202 + pending，算完写缓存并通过 SSE 推 `kind=plan`；
+            // 同步计算期间事件循环会被占住，所以**不能**在启动路径上做。
+            if (url.pathname === '/api/migrate/plan' && req.method === 'GET') {
+                if (planCache !== null) {
+                    json(res, 200, { items: planCache });
+                    return;
+                }
+                if (running) {
+                    json(res, 200, { items: null, reason: 'migrating' });
+                    return;
+                }
+                computePlan();
+                json(res, 202, { items: null, pending: true });
                 return;
             }
             if (url.pathname === '/api/migrate/events') {

@@ -187,6 +187,8 @@ const migrator = migration.pending
               name: config.name,
               tools: config.tools,
           }),
+          // 上面已只读探过一次 —— 迁移态直接复用，别重复读库
+          probe: migration,
           onDone: async () => {
               app = await buildApp();
               const restarted = app;

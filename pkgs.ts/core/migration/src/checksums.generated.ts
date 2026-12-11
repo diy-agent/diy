@@ -18,12 +18,11 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
     'bots-table': '76bda4c77ebe6e43', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
-    'c1': '1aa72f4265e61c2b', /* 065-unit-plan-checks.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
-    'deliveries-into-events': '3a2eb5a943894feb', /* 072-deliveries-into-events.ts */
+    'deliveries-into-events': 'ef3604028e57c45b', /* 072-deliveries-into-events.ts */
     'delivery-states': '5c039d23214a4bc9', /* 025-delivery-states.ts */
     'delivery-text': '24364cd872d248a9', /* 026-delivery-text.ts */
     'drop-asks-table': 'f1666041b6c84d26', /* 071-drop-asks-table.ts */
@@ -41,7 +40,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'entity-bots-to-room-members': 'aa45d26a87b4c0cf', /* 004-entity-bots.ts */
     'entries-derived': '09aa851cf766d2cd', /* 085-entries-derived.ts */
     'entry-message-id': '26d741dff0e29bb3', /* 083-entry-message-id.ts */
-    'entry-not-logged': '7e5bfd6beac01af7', /* 084-entry-not-logged.ts */
+    'entry-not-logged': '8e1e930e2515f3bc', /* 084-entry-not-logged.ts */
     'events-room-seq': '7ae1763e44a4bbdf', /* 075-events-room-seq.ts */
     'flow-drop-task-id': '982b46dbb83ed92c', /* 055-flow-drop-task-id.ts */
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
@@ -55,7 +54,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'legacy-journal': '7d3603fb5ed0f719', /* 015-legacy-journal.ts */
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
     'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
-    'offload-tool-outputs': '351bacd7c29e61ca', /* 021-offload-tool-outputs.ts */
+    'offload-tool-outputs': 'bac3ebf8591593a9', /* 021-offload-tool-outputs.ts */
     'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
     'read-rename': 'abef02c0c390e97e', /* 082-read-rename.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
@@ -81,6 +80,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'unit-focus-and-closed': '8912e4ee70940785', /* 068-unit-focus-and-closed.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
+    'unit-plan-checks': '1aa72f4265e61c2b', /* 065-unit-plan-checks.ts */
     'unit-requirement': 'f0b2f3384072f667', /* 066-unit-requirement.ts */
     'unit-requirement-from-title': '3a35cd20a50d24ae', /* 069-unit-requirement-from-title.ts */
     'unit-review-notes': '52cef99f1fecca78', /* 074-unit-review-notes.ts */

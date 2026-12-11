@@ -84,6 +84,20 @@ mtime 判法会永久假红。`tsc -b --dry` 才是权威。
 
 **怎么查**：`node scripts/check-migration-checksums.mjs`。
 
+## migration-order：迁移只能追加
+
+**判据**：目录里 `NNN-*.ts` 编号从 001 连续递增；`index-list.ts` 的导入顺序与编号一致（`mNN` → `NNN-…`）；
+导入条数 = 目录文件数。三条静态判据合起来等价于「新迁移只能加到末尾」。
+
+**为什么**：执行顺序 = `index-list.ts` 的数组顺序，而迁移 `id` 是语义名（`entry-not-logged`），不是序号 ——
+在中间插一条在代码里合法、在库上却是灾难：已跑过后续迁移的库会按数组顺序重排，
+`schema_migrations.applied_at` 与实际执行顺序再也对不上（排障时还原不出「这个库当初怎么变的」）。
+
+**正例**：新增迁移 = `087-xxx.ts` + 加到 `index-list.ts` 末尾。
+**反例**：删掉一条旧迁移文件（跳号）、或把新迁移插到数组中间。
+
+**怎么查**：`node scripts/check-migration-order.mjs`。
+
 ## migration-gate：产物态的迁移闸门端到端
 
 **判据**：用 `build/prod` 起真服务 + 真 HTTP，验三个场景：老库 → `mode=migrate` 且其它 API 503、迁移跑完 → `ready`；

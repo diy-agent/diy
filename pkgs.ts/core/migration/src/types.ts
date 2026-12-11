@@ -91,6 +91,15 @@ export interface MigrationPlanLine {
     /** 旧资源有多少行；返回 -1 = 这个库里没有它 */
     rows?(runtime: MigrationRuntime): number;
     /**
+     * `rows` + `detail` 的**一次算完**版本（2026-12-11）。
+     *
+     * 为什么要有它：有些迁移的两者来自同一次昂贵扫描（021 的 `toolOutputsToOffload`、
+     * 084 的全表判定），分别写两个字段就会各扫一遍。给了 `inspect` 后，
+     * `migrationPlan` 优先用它，`rows` / `detail` 只作为单项便宜钩子的回退。
+     * 只读，不许有副作用。
+     */
+    inspect?(runtime: MigrationRuntime): { rows?: number; detail?: string };
+    /**
      * 给页面看的一句**动态**说明（如「31 条 / 58.7MB」）。
      *
      * `note` 是静态文案，`rows` 只有行数；数据迁移真正让人担心的是**体积与后果**，

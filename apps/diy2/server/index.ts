@@ -164,9 +164,13 @@ if (migration.pending) {
 if (migration.unknown.length > 0) {
     boot.warn('库里有当前代码不认识的迁移记账（跑过别的分支？）', { unknown: migration.unknown });
 }
-// 迁移跑过之后文件又被改了：已记账的迁移不会重放 —— 明确说出来，否则人以为改动生效了
+// 迁移跑过之后文件又被改了：已记账的迁移不会重放 `up()` —— 明确说出来，否则人以为改动生效了。
+// 注意只读部分（`plan` 的 rows/detail、`done()`）是**按新代码算的**：性能重写这类只改只读检查的
+// 改动会照常生效，不该被读成「白改了」。
 if (migration.drift.length > 0) {
-    boot.warn('迁移文件在跑过之后被改过（已迁的库不会重放，改动不生效）', { drift: migration.drift });
+    boot.warn('迁移文件在跑过之后被改过（up() 不会重放；计划/体检这类只读检查按新代码算）', {
+        drift: migration.drift,
+    });
 }
 
 let app = migration.pending ? null : await createDiy2App({ config, port: portOf, tracing });
@@ -175,6 +179,8 @@ const migrator = migration.pending
           config,
           port: portOf,
           info: infoOf,
+          // 上面已经只读探过一次（版本 + 缺哪几条 + drift）—— 迁移态直接用它，别重复读库
+          probe: migration,
           onDone: async () => {
               app = await createDiy2App({ config, port: portOf, tracing });
               const restarted = app;

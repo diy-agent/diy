@@ -50,6 +50,7 @@
 | `runtime-closure` | runtime 里依赖缺失只在跑到那行 import 时炸，症状离根因很远 | `build-and-deps.md#runtime-closure` | 机器强判 | `scripts/check-runtime-closure.mjs` |
 | `atomic-write` | 整文件覆盖写被打断 = 半份配置，下次启动读不出来 | `build-and-deps.md#atomic-write` | 机器强判 | `scripts/check-atomic-write.sh` |
 | `migration-checksums` | 指纹表过期后，「迁移文件被事后改过」就查不出来 | `build-and-deps.md#migration-checksums` | 机器强判 | `scripts/check-migration-checksums.mjs` |
+| `migration-order` | 迁移在中间插入/删旧文件 = 库的执行顺序与记账再也对不上（只能追加） | `build-and-deps.md#migration-order` | 机器强判 | `scripts/check-migration-order.mjs` |
 | `migration-gate` | 源码态全绿、产物态 spawn 不了 migrate-worker（真事故） | `build-and-deps.md#migration-gate` | 机器强判 | `scripts/check-migration-gate.mjs` |
 | `exec-bit` | Windows 提交静默丢可执行位，新 worktree 上 `./sha.sh` 直接 Permission denied | `build-and-deps.md#exec-bit` | 机器强判 | `scripts/check-exec-bit.sh` |
 | `git-state` | 坏 hooksPath 让钩子静默全失效；本地 main 漂移别人看不见 | `build-and-deps.md#git-state` | 机器强判 | `scripts/check-git-state.sh` |
