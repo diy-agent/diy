@@ -280,7 +280,7 @@ function pageSupported(){
     <p>点任意一行看「为什么这么切 / 数据从哪来」。字节数来自本房间同款装配的实际渲染（<code>buildDelivery</code> 的行号映射），不是估算。</p>
     <table><thead><tr><th>单元</th><th>状态</th><th>实测</th><th>变化频率</th><th>数据源</th></tr></thead>
       <tbody>${rows}</tbody></table>
-    <h3>还有 11 个在场单元是 task 的子字段</h3>
+    <h3>另外 12 个在场单元是 task 的子字段（上面那行 <code>task</code> 拆开就是它们）</h3>
     <pre>task.title  task.state  task.body  task.parent  task.created  task.updated
 task.change_type  task.module  task.priority  task.persona  task.uri  task.dir</pre>
     <div class="note">它们各自是<b>独立原子单元</b>：改正文只发 <code>task.body</code> 一条（实测 12 B），
