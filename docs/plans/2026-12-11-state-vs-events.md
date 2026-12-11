@@ -32,7 +32,7 @@
 | 产物（`units.artifacts`） | 产出了哪些文件 / 链接 | `artifacts` | 内容 |
 | 迁移页（`migrate.state`） | 库版本跑到哪 | `schema_migrations` | 状态 |
 | 作业面板（`jobs.list`） | 哪些后台进程在跑 | `jobs` + 进程 | 状态 |
-| **请求检视（`chat.requests`）** | 每次请求实际发了什么 | **jsonl 的 `request` 记录** | **调试** |
+| ~~请求检视（`chat.requests`）~~ | ~~每次请求实际发了什么~~ | **已删**（2026-12-11，见 §6）→ 改走 OTel | 调试 → 不落业务库 |
 | **上下文树** | 这一轮上下文怎么拼的 | **jsonl 的 transcript** | **调试** |
 
 ## 3. 结论：最小存储集
@@ -66,7 +66,7 @@
 2. **`journal` 从事件流改回表**：`journalOf` 现在读 `events`；它本质是 append-only 列表（内容），放事件流里只是借了张表。
 3. **`task.unit.*` 事件只留「变更记录」**：账本状态在 `task_units`，历史在 `unit_history` —— 两者都不需要「可回放」。
 4. **`events` 表退成审计（或删）**：上面三件都搬走之后，剩下的 `delivery.failed/cancelled` 也可以直接在 `deliveries` 上表达（它本来就是状态机），`events` 只剩审计用途 —— 要不要留，取决于「要不要给每个领域留一条不可改的审计线」。
-5. **`chat.requests` / 上下文树搬到 otel**：UI 的「检视」面不再读 jsonl，改成读 trace（或 dev 面板）。
+5. ~~`chat.requests` / 上下文树搬到 otel~~ —— **已落地（2026-12-11）**：`request` 记录移出会话日志、`chat.requests` RPC 与「请求构成」面板删除，执行链改从 span 读（见 §6）。
 <!-- numbers-ok: 2026-12-11 du 的目录体积，量级参考 -->
 6. **保留策略**：`log/`（543 MB）、`runs/tool`（215 MB）、`blobs`（159 MB）都要有保留期与 GC。
 
@@ -76,3 +76,16 @@
 <!-- numbers-ok: 2026-12-11 抽 4 个会话文件实测（self 条目 / reasoning 字数） -->
 - **不把 jsonl 当缓存删掉**：thinking 只存在那里（实测 4 个会话里 40% 的 self 条目带 reasoning，单文件 12 万~57 万字）。
 - **不把 `entity_items` 拆成事件流**：它今天已经是「内容表」的形状（append + seq + scope），拆了只会更复杂。
+
+## 6. 落地进度
+
+| 日期 | 做了什么 | 落地 |
+|---|---|---|
+| 2026-12-11 | `asks` 从事件流改回状态表（本文 §4 第 1 条） | PR #876 / 迁移 090 |
+| 2026-12-11 | `request` 记录移出会话日志（§4 第 5 条）：`pruneFullText` 每次请求整份读的卡顿根因一起删掉；`chat.requests` RPC 与「请求构成」面板下线，执行链改从 span 读 | `20713dbe` / `19f79eae` / `2fc9c005` |
+
+**仍然留着的「调试数据落在业务存储」**（下一步候选）：
+
+- `~/.diy2/log/request`（61 MB）：模型原始请求体的旁路（u49），**默认开启、无上限** —— 与这次止血同源，只是它本来就在 `log/` 下。
+- `~/.diy2/log/profile`（535 MB / 1406 份）：卡顿 profile，无保留期。
+- `~/.diy2/migration/run`（3.7 GB）：迁移前自动备份，已有 `KEEP_BACKUPS = 3`（u241），但每批含整份 sessions 拷贝 —— 旧批次里那两份各 1.7 GB 是「会话瘦身前」的快照。
