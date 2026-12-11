@@ -15,6 +15,8 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import { normalizeUrls } from '../normalizeUrls';
+import { remarkCitations } from '../markdown/citationRefs';
+import { CiteChip, refTargetOf } from './CiteChip';
 import {
     CodeBlock,
     CodeBlockActions,
@@ -83,10 +85,15 @@ export const Markdown = React.memo(function Markdown({
     return (
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
+                remarkPlugins={[remarkGfm, remarkCitations]}
                 // react-markdown 默认会把**不认识的协议**抹成空串（`unit:xxx` → ''），
                 // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
-                urlTransform={(url) => (url.startsWith('unit:') ? url : defaultUrlTransform(url))}
+                // 2026-12-10：`task:` / `gh:` / `path:` 是引用记号的 scheme（见 markdown/citationRefs.ts）。
+                urlTransform={(url) =>
+                    url.startsWith('unit:') || url.startsWith('task:') || url.startsWith('gh:') || url.startsWith('path:')
+                        ? url
+                        : defaultUrlTransform(url)
+                }
                 components={{
                     p: ({ children }) => <p className="my-1.5">{children}</p>,
                     // 字号只用 DESIGN.md §2 的刻度（不写 text-[17px] 这类任意值）：级差靠字重与间距拉。
@@ -101,6 +108,11 @@ export const Markdown = React.memo(function Markdown({
                         // 仍然是**标准链接语法**，只是 scheme 自定义（见 components/UnitRefChip.tsx 头注）。
                         if (href !== undefined && href.startsWith('unit:')) {
                             return <UnitRefChip unitId={href.slice('unit:'.length)} label={children} />;
+                        }
+                        // `#23` / `PR #787` / `docs/x.md` —— 引用记号（remarkCitations 拆出来的）
+                        const target = refTargetOf(href);
+                        if (target !== undefined) {
+                            return <CiteChip target={target} label={children} />;
                         }
                         // 颜色用语义变量（DESIGN.md §1），不写 sky-400 这类固定值。
                         return (

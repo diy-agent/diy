@@ -262,15 +262,65 @@ function safeName(value: string): string {
 // `usage` 必须在这里：它是**花费的唯一事实来源**，被 commit 重写掉 = 这一轮的钱白花了（还查不到）
 const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step', 'usage']);
 
-function sidecarLinesOf(file: string): string[] {
-    try {
-        return parseJournal(readFileSync(file, 'utf8'))
-            .filter((record) => SIDECAR_TYPES.has(record.type))
-            .map((record) => line(record));
-    } catch {
-        // 文件不存在 / 读不出来：没有可保留的
-        return [];
+/**
+ * 文件长到这个字节数，下一次 `commit()` 才真压缩（读全文件 + 整份重写）。
+ *
+ * 为什么要有阈值（2026-12-11）：`commit()` 原来**每轮**都整份读 + 解析 + 整份写，
+ * 实测最重的 bot 要 6~9 秒（1.4GB 会话日志那次事故）。轮末真正需要的只有「把快照落到文件末尾」，
+ * 那是一次 append —— 不读、不解析。压缩留到文件真长大了再做，顺带裁掉已结算轮的 `usage`。
+ *
+ * 取值：8MB ≈ 4~6 个满快照。太小会让压缩变频繁（每次压缩 = 一次整份读 + 写），
+ * 太大则 `load()` 每次重放的行数变多。与 `log/profile` 那种「几百 MB」不是一个量级。
+ */
+const COMPACT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * 压缩时要保留的旁证行（`compact` / `step` / `usage`）。
+ *
+ * `usage` 只留**最后一条 checkpoint 之后**的：已结算轮的账在 `turn_settlements` 里有一行汇总，
+ * 日志里那些逐条 `usage` 再也算不出新东西，留着只会让文件随轮数无界增长
+ * （实测 15,029 条 / 3.57MB，1 万轮约 77MB）。未闭合轮一条不删 —— 崩溃后补账靠的就是它。
+ *
+ * `step` / `compact` 是「发生过」的留档，量极小（几十条），全部保留。
+ *
+ * `dropUsageTurnId`：修复写回时用（见 `tailRecordsOf`）。那一轮的 usage 会被搬到 checkpoint
+ * **之后**，这里必须先排掉，否则同一笔钱在新文件里会累加两次。
+ */
+function sidecarLinesOf(records: readonly JournalRecord[], dropUsageTurnId?: string): string[] {
+    let lastCheckpoint = -1;
+    for (let i = 0; i < records.length; i++) {
+        if (records[i]?.type === 'checkpoint') lastCheckpoint = i;
     }
+    const kept: JournalRecord[] = [];
+    for (let i = 0; i < records.length; i++) {
+        const record = records[i];
+        if (record === undefined || !SIDECAR_TYPES.has(record.type)) continue;
+        if (record.type === 'usage' && i < lastCheckpoint) continue;
+        if (record.type === 'usage' && record.turnId === dropUsageTurnId) continue;
+        kept.push(record);
+    }
+    return kept.map((record) => line(record));
+}
+
+/**
+ * 修复写回时、跟在 checkpoint **之后**的记录：未闭合轮的 `turn.start` + 它名下的 `usage`。
+ *
+ * 为什么要这个（2026-12-11 修的既有缺陷）：`load()` 修悬空工具调用时会把整份文件
+ * 重写成「sidecar + checkpoint」，而 `replayJournal` 遇到 checkpoint 会把 `openTurn` /
+ * `openTurnUsage` **清零**。于是修过一次的文件下次 load 时：未闭合轮不见了、崩溃轮已花掉的量
+ * 也没了 —— 结算行把那一轮算成免费（实测可复现：造一个 tool.start 没收尾的 8.5MB 门店，
+ * 两次 load 第二次拿到 undefined）。
+ *
+ * 修法不动 checkpoint 的语义（它仍然表示「这一轮已经收尾」），只把「还有一轮没收尾」这个事实
+ * 用 `turn.start` 重新声明在它后面 —— 重放时会自然恢复出 openTurn 与累计用量。
+ * 顺序不能反：`turn.start` / `usage` 必须在 checkpoint 之后，否则又被清零一次。
+ */
+function tailRecordsOf(records: readonly JournalRecord[], openTurn: JournalTurn | undefined): JournalRecord[] {
+    if (openTurn === undefined) return [];
+    return [
+        { type: 'turn.start', at: localISOString(), turn: openTurn.turn, turnId: openTurn.turnId },
+        ...records.filter((record) => record.type === 'usage' && record.turnId === openTurn.turnId),
+    ];
 }
 
 function line(record: JournalRecord): string {
@@ -689,6 +739,24 @@ export function createSessionJournal(file: string): SessionJournal {
      */
     let cached: JournalSnapshot | undefined;
 
+    /**
+     * 首次 `commit()` 时检查一次「老格式」：2026-12-11 之前写的 `request` 行不在
+     * `SIDECAR_TYPES` 里，只有整份重写才能清掉。而小文件现在走 append（不读文件），
+     * 不专门查一次的话，那些行会一直活到文件长过阈值 —— 旧库的体积白减。
+     *
+     * 只查一次、只在文件非空时查：代价是每个句柄（每个 bot 每进程）一次读。
+     * 误判（正文里恰好有 `"type":"request"`）的代价只是多压缩一次，不丢数据。
+     */
+    let legacyChecked = false;
+
+    const hasLegacyRequest = (): boolean => {
+        try {
+            return readFileSync(file, 'utf8').includes('"type":"request"');
+        } catch {
+            return false;
+        }
+    };
+
     const warn = (error: unknown): void => {
         if (warned) return;
         warned = true;
@@ -755,7 +823,19 @@ export function createSessionJournal(file: string): SessionJournal {
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) {
                 try {
-                    writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(fixed)));
+                    /*
+                     * 写回 = 「这份修好的快照」+「还有一轮没收尾」这个事实。
+                     * 尾巴必须排在 checkpoint 之后（理由见 `tailRecordsOf`）：否则下次 load 拿不到
+                     * `openTurnUsage`，崩溃轮已花掉的量就在结算里凭空消失。
+                     */
+                    const tail = tailRecordsOf(records, openTurn)
+                        .map((record) => line(record))
+                        .join('');
+                    // 读文件只读一次（上面 load 已经 parse 过同一份内容）
+                    writeAtomic(
+                        file,
+                        sidecarLinesOf(records, openTurn?.turnId).join('') + line(checkpointOf(fixed)) + tail,
+                    );
                 } catch (error) {
                     warn(error);
                 }
@@ -788,12 +868,36 @@ export function createSessionJournal(file: string): SessionJournal {
             write({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
         },
         commit(snapshot) {
+            /*
+             * 小文件：只把快照 append 到末尾 —— 不读、不解析（这是轮末的主路径）。
+             * 大文件：整份压缩，顺手裁掉已结算轮的 usage / 旧格式的 request 行。
+             *
+             * 为什么可以有多条 checkpoint：`replayJournal` 顺序遍历，遇到 checkpoint 就整体替换
+             * snapshot（并把 openUsage 清零），所以**最后一条**天然生效，前面的不再参与重放。
+             */
+            let size = 0;
+            try {
+                size = statSync(file).size;
+            } catch {
+                /* 文件还不存在：走 append（prepare 会建目录） */
+            }
+            let compact = size >= COMPACT_BYTES;
+            if (!compact && !legacyChecked && size > 0) {
+                // 老库（带 request 行）：借这次 commit 清掉，之后不再读文件
+                legacyChecked = true;
+                compact = hasLegacyRequest();
+            }
+            if (!compact) {
+                write(checkpointOf(snapshot));
+                return;
+            }
             // 整份重写了：缓存立刻作废（下一次 load 必须读这份新的）
             cached = undefined;
             try {
                 mkdirSync(dirname(file), { recursive: true });
                 // 压缩账是旁证不是状态：重写时保留（见 sidecarLinesOf 的注释）
-                writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(snapshot)));
+                const records = parseJournal(readFileSync(file, 'utf8'));
+                writeAtomic(file, sidecarLinesOf(records).join('') + line(checkpointOf(snapshot)));
             } catch (error) {
                 warn(error);
             }
@@ -829,7 +933,18 @@ export function createMemorySessionJournal(): SessionJournal {
             // 同文件版：**不论开没开轮都修**（理由见 `repairDanglingToolCalls` 的注释）
             const repaired = repairDanglingToolCalls(snapshot.entries, openTurn?.turn);
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
-            if (repaired.length !== snapshot.entries.length) records = [checkpointOf(fixed)];
+            if (repaired.length !== snapshot.entries.length) {
+                // 与文件版同口径：尾巴（未闭合轮的 turn.start + usage）排在 checkpoint 之后
+                records = [
+                    ...records.filter(
+                        (record) =>
+                            SIDECAR_TYPES.has(record.type) &&
+                            !(record.type === 'usage' && record.turnId === openTurn?.turnId),
+                    ),
+                    checkpointOf(fixed),
+                    ...tailRecordsOf(records, openTurn),
+                ];
+            }
             return fixed;
         },
         begin(turn) {
@@ -859,7 +974,17 @@ export function createMemorySessionJournal(): SessionJournal {
             records.push({ type: 'compact', ...detail });
         },
         commit(snapshot) {
-            records = [...records.filter((record) => SIDECAR_TYPES.has(record.type)), checkpointOf(snapshot)];
+            // 与文件版同口径：usage 只留最后一条 checkpoint 之后的（已结算轮的账在 turn_settlements）
+            let lastCheckpoint = -1;
+            for (let i = 0; i < records.length; i++) {
+                if (records[i]?.type === 'checkpoint') lastCheckpoint = i;
+            }
+            records = [
+                ...records.filter(
+                    (record, i) => SIDECAR_TYPES.has(record.type) && (record.type !== 'usage' || i > lastCheckpoint),
+                ),
+                checkpointOf(snapshot),
+            ];
         },
     };
 }
@@ -877,12 +1002,27 @@ function sessionFilesOf(dataRoot: string): string[] {
     }
 }
 
-/** 读 checkpoint 的 turn（没有 checkpoint / 坏文件 ⇒ 0）；合并时用来决定留哪份 */
+/**
+ * 一个会话文件「走到第几轮」（取**全部记录里最大的 turn**；没有 ⇒ 0）。
+ *
+ * 为什么不能只看首行（2026-12-11）：`commit()` 现在只往文件尾 append 一条 checkpoint
+ * （见 `COMPACT_BYTES`），首行永远是**最老**的那条 checkpoint —— 按首行取到的 turn 可能比
+ * 文件真实进度小几十倍。改名 / 合并撞名时靠它「留 turn 大的那份」，判小了就会把更新的
+ * 会话删掉（丢的是整个房间的历史）。
+ */
 function turnOfJournal(file: string): number {
     try {
-        const first = readFileSync(file, 'utf8').split('\n', 1)[0] ?? '';
-        const record = JSON.parse(first) as { type?: unknown; turn?: unknown };
-        return record.type === 'checkpoint' && typeof record.turn === 'number' ? record.turn : 0;
+        let turn = 0;
+        for (const raw of readFileSync(file, 'utf8').split('\n')) {
+            if (raw === '') continue;
+            try {
+                const record = JSON.parse(raw) as { turn?: unknown };
+                if (typeof record.turn === 'number' && record.turn > turn) turn = record.turn;
+            } catch {
+                /* 坏行跳过：能读多少算多少 */
+            }
+        }
+        return turn;
     } catch {
         return 0;
     }
@@ -1317,21 +1457,8 @@ export function renameSessionJournalFile(
         renameSync(from, to);
         return { renamed: 1 };
     }
-    // 撞名：比 turn（缺省 -1），大的留下
-    const turnOf = (path: string): number => {
-        let turn = -1;
-        try {
-            for (const line of readFileSync(path, 'utf8').split('\n')) {
-                if (line.trim() === '') continue;
-                const parsed = JSON.parse(line) as { turn?: unknown };
-                if (typeof parsed.turn === 'number' && parsed.turn > turn) turn = parsed.turn;
-            }
-        } catch {
-            /* 坏文件当 0，让另一份留下 */
-        }
-        return turn;
-    };
-    if (turnOf(from) > turnOf(to)) {
+    // 撞名：比 turn（取文件里最大的那条，见 turnOfJournal），大的留下
+    if (turnOfJournal(from) > turnOfJournal(to)) {
         rmSync(to, { force: true });
         renameSync(from, to);
     } else {

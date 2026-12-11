@@ -21,6 +21,7 @@ import type { Duplex } from 'node:stream';
 
 import { cwdOfRoom } from './cwd';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
+import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
@@ -32,7 +33,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
-import { footprintOf, healthLine, healthOf, type SlowItem } from './health';
+import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { recentSpansFromDisk } from './trace-disk';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
 import { pruneDebugLogs } from './retention';
@@ -391,6 +392,49 @@ function labelOf(id: string): { label: string; type: string } {
 }
 
 /**
+ * 目录 → GitHub 仓库（`owner/repo`）。缓存的是「这个目录属于哪个仓」—— 项目目录不变，
+ * 命中率接近 100%；读一次 `.git/config`（异步，不碰同步 IO 的硬约束）。
+ *
+ * 为什么不在前端解析：浏览器拿不到 `.git`。为什么不在启动时一次性读完：新项目 / 新任务
+ * 的房间是创建时才出现的，所以投影时「没学过就学一次」。
+ */
+const repoByDir = new Map<string, string | undefined>();
+
+/** 学一个目录的仓库归属；学完把结果回填到所有同目录的房间（下次投影就带上 `data.repo`） */
+function learnRepoOf(dir: string): void {
+    if (repoByDir.has(dir)) return;
+    repoByDir.set(dir, undefined); // 占位：并发投影只读一次
+    void githubRepoOf(dir).then((repo) => {
+        repoByDir.set(dir, repo);
+        if (repo === undefined) return;
+        for (const room of store.listRooms()) {
+            if (room.data['dir'] === dir) room.data['repo'] = repo;
+        }
+    });
+}
+
+/**
+ * 补 `data.repo`（目录 → GitHub 仓库）。正文里的 `PR #n` 引用要靠它生链接：
+ * 不同项目在不同仓库，硬编码一个仓库名 = 别的项目里点开就是错的（用户 2026-12-10 报）。
+ *
+ * 两个调用点：`adoptDerived`（建 actor 时）与 `rooms.list`（懒建后列表直接从库投影，
+ * 不经过 actor —— 只走前者的话侧栏里的房间永远没有 repo）。
+ */
+function adoptRepo(spec: Room): void {
+    // 任务自己的 dir 优先；没填（新建任务的窗口 / 工作区为空）就用**所属项目**的目录 ——
+    // 任务和项目在同一个仓时，PR 引用本来就该指那个仓。
+    let repoDir = typeof spec.data['dir'] === 'string' && spec.data['dir'] !== '' ? spec.data['dir'] : undefined;
+    if (repoDir === undefined && spec.type === 'task') {
+        const projectId = spec.data['projectId'];
+        if (typeof projectId === 'string') repoDir = store.projectOf(projectId)?.workspace ?? undefined;
+    }
+    if (repoDir === undefined) return;
+    if (!repoByDir.has(repoDir)) learnRepoOf(repoDir);
+    const repo = repoByDir.get(repoDir);
+    if (repo !== undefined && spec.data['repo'] !== repo) spec.data['repo'] = repo;
+}
+
+/**
  * 把**库侧派生**的只读字段抄回内存 spec（`Room.data.number` / `data.taskDir`）。
  *
  * 这两个值都不是调用方给的，而只能由 store 算出来：
@@ -403,6 +447,7 @@ function labelOf(id: string): { label: string; type: string } {
  * （库与磁盘上的 `task.md` 一直是对的，所以只有界面上看得见）。
  */
 function adoptDerived(spec: Room): void {
+    adoptRepo(spec);
     if (spec.type !== 'task') return;
     const task = store.taskOf(spec.id);
     if (task === undefined) return;
@@ -1306,8 +1351,13 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const snapshot = lagMonitor?.snapshot();
             let dbBytes: number | undefined;
             try {
-                // sync-io-ok: 一次 stat（低频，人/bot 主动问健康时才走），不在事件流里
-                dbBytes = statSync(config.dbPath).size;
+                // sync-io-ok: 三次 stat（低频，人/bot 主动问健康时才走），不在事件流里。
+                // **必须带上 -wal / -shm**：切了 WAL 之后主文件可以长时间很小，而真正的写入
+                // 都在 wal 里 —— 只看主文件会把「库已经膨胀」报成健康。
+                dbBytes = [config.dbPath, `${config.dbPath}-wal`, `${config.dbPath}-shm`].reduce(
+                    (sum, file) => sum + sizeOf(file),
+                    0,
+                );
             } catch {
                 dbBytes = undefined;
             }
@@ -1320,6 +1370,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                         ? {}
                         : { lag: { max: snapshot.max, mean: snapshot.mean, cpuRatio: snapshot.cpuRatio } }),
                     ...(dbBytes === undefined ? {} : { dbBytes }),
+                    // 启动尖峰不算故障（见 health.ts::HealthInput.uptimeMs）
+                    uptimeMs: Math.round(process.uptime() * 1000),
                     rssBytes: process.memoryUsage().rss,
                     slowest: slowestSpansOf(500),
                 }),
@@ -1603,8 +1655,9 @@ function slowestSpansOf(limit: number): SlowItem[] {
     const items: SlowItem[] = [];
     for (const span of spans) {
         // 容器 span（turn / step）的时长 = 它包含的那些步之和，永远最"慢"，
-        // 却指不出任何可行动的东西 —— 排掉它们，留下 LLM / 工具 / DB / RPC。
-        if (span.name === 'diy2.turn' || span.name === 'diy2.step') continue;
+        // 却指不出任何可行动的东西 —— 判据与 `/api/health` 共用 `health.ts` 的那一份，
+        // 免得两处列表各写一份、慢慢漂移。
+        if (isContainerSpan(span.name)) continue;
         const ms = typeof span.duration_ms === 'number' ? span.duration_ms : 0;
         if (ms <= 0) continue;
         items.push({
@@ -1616,6 +1669,18 @@ function slowestSpansOf(limit: number): SlowItem[] {
     }
     items.sort((a, b) => b.ms - a.ms);
     return items.slice(0, 5);
+}
+
+/**
+ * 文件大小（不存在 / 读不了 = 0）。同步是**故意的**：它只在人/bot 主动问健康时走，
+ * 一次三个 stat、不在事件流上；异步化只会让端点多一个 async 却拿不到确切数。
+ */
+function sizeOf(file: string): number {
+    try {
+        return statSync(file).size; // sync-io-ok: /api/health 每次最多三次 stat，低频、不在事件流里
+    } catch {
+        return 0;
+    }
 }
 
 export async function createDiy2App(opts: {
@@ -2019,9 +2084,12 @@ export async function createDiy2App(opts: {
                      * 列表只读库（本来就这么设计：`listRooms` 是投影），一个 actor 都不用建。
                      */
                     // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
-                    const allRooms = store
-                        .listRooms()
-                        .map((room) => ({ ...room, members: membersOf(room.id, room.type) }));
+                    const allRooms = store.listRooms().map((room) => {
+                        // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
+                        // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
+                        adoptRepo(room);
+                        return { ...room, members: membersOf(room.id, room.type) };
+                    });
                     const roomIds = allRooms.map((room) => room.id);
                     const lastItemAt = timed('rooms.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
                     // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）

@@ -143,7 +143,14 @@ export function recentSpansFromDisk(options: DiskSpansOptions): DiskSpansResult 
     }
 
     // 文件里按「结束时刻」写的，跨文件跨进程都不保证顺序 —— 按 `at` 排一次再截尾。
-    matched.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
+    // 用 `Date.parse` 而不是字符串比较：`at` 带时区偏移（`+0800` / `+0000`），
+    // 字符串序只在同一偏移下才等于时间序（跨夏令时/跨机器写出来的文件就会排错）。
+    matched.sort((a, b) => {
+        const ta = Date.parse(a.at);
+        const tb = Date.parse(b.at);
+        if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+        return a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq;
+    });
     const tail = matched.length > limit ? matched.slice(matched.length - limit) : matched;
     const spans = tail.map((span, index) => ({ ...span, seq: index - tail.length }));
     return { spans, stats: { files: picked.length, bytes, scanned } };

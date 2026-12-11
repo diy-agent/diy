@@ -104,6 +104,16 @@ describe('recentSpansFromDisk', () => {
         expect(Math.max(...spans.map((s) => s.seq))).toBeLessThan(1);
     });
 
+    it('D2b 跨时区偏移的文件也能按真实时间排（字符串序会排错）', () => {
+        writeDay('2026-12-11', [
+            // 02:00 +0800 == 18:00 UTC 前一天；字符串序会把它排在 17:00Z 之前，真实时间在之后
+            span('2026-12-11T02:00:00.000+0800', 'later', ROOM),
+            span('2026-12-10T17:00:00.000+0000', 'earlier', ROOM),
+        ]);
+        const { spans } = recentSpansFromDisk({ home, roomId: ROOM });
+        expect(spans.map((s) => s.name)).toEqual(['earlier', 'later']);
+    });
+
     it('D4 坏行 / 半行 / 目录不存在都不抛', () => {
         writeFileSync(
             join(home, 'log', 'trace', '2026-12-11.jsonl'),

@@ -29,6 +29,7 @@ import { skillsOf } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
 
 import type { JournalEntry } from './db';
+import type { SelfValue } from './self-value';
 import { unitsContextValue, type UnitBoard } from './units';
 import { watchedValue } from './watch-cache';
 
@@ -74,6 +75,14 @@ export interface RoomContextOptions {
     readonly unitsHint?: () => string | undefined;
     /** 房间成员（@ 键 / 是否主人格）：不传 = 不投 room 节 */
     readonly members?: () => readonly { id: string; name: string; key: string; main: boolean }[];
+    /**
+     * 自量（窗口占用 / 上一步消耗 / 本轮累计）：**每步现算**，所以拿一个取数函数。
+     *
+     * 为什么会话层给、而不是这里现读：三个数全在 `BotSession` 里（`lastUsage` /
+     * `stepUsages` / `windowTokens`），房间只是转手。给不出（新进程首步）= `undefined`
+     * ⇒ 整节缺席，与未接入前逐字不变。
+     */
+    readonly self?: () => SelfValue | undefined;
     /**
      * 目录三层的头两项（`workdir` 就是 `cwd`）：**项目目录 / 专属目录**。
      *
@@ -266,6 +275,21 @@ function unitsProvider(get?: () => UnitBoard, hint?: () => string | undefined): 
 }
 
 /**
+ * 自量（`self` 节）：窗口占用 / 上一步消耗 / 本轮累计。
+ *
+ * **为什么它是唯一每步都变的单元，却必须投**：模型看不到窗口占用，就不会主动收尾
+ * （2026-12-09 用户：「self、chain/skills 应该进 vars，符合一般性 agent 形态」）。
+ * 代价可控：它很小（三四个数），且**不进变更历史**（`PLACE_CANDIDATES` 里
+ * `changelog: false`）—— 每步一条 `changed` 会把真变化淹掉。
+ */
+function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
+    return {
+        key: 'self',
+        provide: () => get?.(),
+    };
+}
+
+/**
  * 目录三层里的前两项（##213/214）：**项目目录 / 专属目录**。
  *
  * 为什么不从 `cwd` 推：cwd 是「这次在哪儿动手」（流动），而「所属项目在哪个仓」与
@@ -441,6 +465,7 @@ export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
         dirsProvider(opts),
         journalProvider(opts.journal),
         unitsProvider(opts.units, opts.unitsHint),
+        selfProvider(opts.self),
         taskProvider(opts.spec, opts.cwd),
     ];
 }

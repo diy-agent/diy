@@ -103,3 +103,80 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         expect(step.delta?.paths).toEqual(['task.state']);
     });
 });
+
+describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
+    /** 带字段说明的契约：help 的断言要看 desc，不能只看键名 */
+    const described = z.object({
+        task: z
+            .object({
+                state: z.string().describe('任务状态：open / done'),
+                body: z.string().describe('任务正文（frontmatter 之后的部分）'),
+            })
+            .describe('当前任务'),
+        self: z.object({ tokens: z.number().describe('上一步的 token 数') }).describe('自量'),
+        // provider 名单里**没有**这一节：写成契约也不该出现在 help 里（对模型说谎）
+        facts: z.object({ claim: z.string().describe('事实库的 claim') }).optional().describe('事实库'),
+    });
+
+    const providersOf = (state: { state: string; body: string }) => [
+        { key: 'task', provide: () => ({ ...state }) },
+        { key: 'self', provide: () => ({ tokens: 1 }) },
+    ];
+
+    it('provider 没声明 help ⇒ 按 schema 补出字段说明（不再只剩一句 vars.desc）', () => {
+        const ctx = createContextSession({ providers: providersOf({ state: 'open', body: '正文' }), schema: described });
+        const { system } = ctx.open();
+        const help = system.slice(0, system.indexOf('\nvars:'));
+        expect(help).toContain('任务状态：open / done');
+        expect(help).toContain('任务正文（frontmatter 之后的部分）');
+        expect(help).toContain('上一步的 token 数');
+    });
+
+    it('只补本宿主真有的 provider：契约里有一节、provider 名单没有 ⇒ help 里也不该有', () => {
+        const ctx = createContextSession({ providers: providersOf({ state: 'open', body: '正文' }), schema: described });
+        const help = ctx.open().system;
+        expect(help).not.toContain('事实库的 claim');
+    });
+
+    it('声明优先：provider 自己给的 help 不被 zod 覆盖', () => {
+        const ctx = createContextSession({
+            providers: [
+                {
+                    key: 'task',
+                    help: { desc: '我自己写的说明', type: 'object' },
+                    provide: () => ({ state: 'open', body: '正文' }),
+                },
+                // schema 里有 self，缺它会 parse 失败（契约校验不是可选项）
+                { key: 'self', provide: () => ({ tokens: 1 }) },
+            ],
+            schema: described,
+        });
+        const help = ctx.open().system;
+        expect(help).toContain('我自己写的说明');
+        expect(help).not.toContain('任务状态：open / done');
+    });
+
+    it('★ help 是段首快照的一部分：vars 怎么变都不许重算它（换一次 = 缓存全废）', () => {
+        const values = { state: 'open', body: '正文', tokens: 1 };
+        const ctx = createContextSession({
+            providers: [
+                { key: 'task', provide: () => ({ state: values.state, body: values.body }) },
+                { key: 'self', provide: () => ({ tokens: values.tokens }) },
+            ],
+            schema: described,
+        });
+        const opened = ctx.open();
+        const helpOf = (text: string): string => text.slice(0, text.indexOf('\nvars:'));
+
+        ctx.step();
+        ctx.commit();
+        // 三个单元挨个改一遍（含最高频的 self）
+        values.state = 'closed';
+        values.body = '新正文';
+        values.tokens = 999;
+        const step = ctx.step();
+        expect(step.user).not.toBe('');
+        expect(ctx.system).toBe(opened.system);
+        expect(helpOf(ctx.system)).toBe(helpOf(opened.system));
+    });
+});

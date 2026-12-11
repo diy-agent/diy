@@ -1893,6 +1893,16 @@ export class RoomActor {
                     main: bot.id === primary?.id,
                 }));
             },
+            /**
+             * 自量：取数在 `BotSession`（只有它同时知道「上一步多大」与「本轮花了多少」）。
+             *
+             * 用 `get()` 延迟到**每步现算**（不是开段时算一次）—— 它是唯一每步都变的单元。
+             * 建段那一刻 session 还不存在（本方法由 `sessionOf` 先调），所以 `open()`
+             * 拿到的 `self` 天然缺席 ⇒ system 快照里不会冻结一个马上过期的值，
+             * 它只会以 user 增量出现。这条不能改成「先建 session 再开段」：那会把一份
+             * 上一步的窗口占用写进 system，之后每一步都要发一条增量去纠正它。
+             */
+            self: () => this.sessions.get(bot.id)?.selfValue(),
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);

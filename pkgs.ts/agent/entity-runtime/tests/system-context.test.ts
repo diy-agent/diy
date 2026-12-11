@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +19,18 @@ afterEach(() => {
     clearWatchCache();
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+/**
+ * 只取 `vars:` 之后的部分（变量树本体）。
+ *
+ * 为什么要剥（2026-12-09）：`help:` 段由 zod 派生，**描述的是可能出现的字段**，
+ * 而不是本轮真出现了什么 —— 它里面必然写着 `AGENTS.md 链` / `task` / `units` 这些键名。
+ * 断言「本轮没投某一节」只能看变量树；拿整份 system 判会永远为真（或永远为假）。
+ */
+function varsOf(system: string): string {
+    const at = system.indexOf('\nvars:');
+    return at < 0 ? system : system.slice(at);
+}
 
 function seedAgents(repo: string, text: string): void {
     writeFileSync(join(repo, 'AGENTS.md'), text);
@@ -102,7 +115,8 @@ describe('buildRoomSystemContext', () => {
     it('空目录：没有链/知识库，但 diy / cwd 仍在信封里', () => {
         const text = buildRoomSystemContext({ cwd: tmp() });
         expect(text).toContain('vars:');
-        expect(text).not.toContain('AGENTS.md');
+        // help 里一定有 `AGENTS.md 链` 这类字段说明（见 varsOf 的注释），所以剥掉再判
+        expect(varsOf(text)).not.toContain('AGENTS.md');
     });
 });
 
@@ -135,6 +149,38 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         ctx.commit();
     });
 
+    it('改回去也成立：title/body 往返两次，system 始终逐字不变、每次增量都非空（u3 c2）', () => {
+        const repo = tmp();
+        const spec = {
+            id: 'task:t-1',
+            type: 'task',
+            data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+        };
+        const ctx = createRoomContext({ spec, cwd: repo, skillsRoot: join(tmp(), 'skills') });
+        const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
+        const opened = ctx.open();
+        const h0 = hash(opened.system);
+        ctx.step();
+        ctx.commit();
+
+        // title + body 一起改（两个单元，一次增量）
+        spec.data['title'] = '任务二';
+        spec.data['body'] = '第二版正文';
+        const forward = ctx.step();
+        expect(forward.user).not.toBe('');
+        expect(forward.user).toContain('任务二');
+        expect(hash(ctx.system)).toBe(h0);
+        ctx.commit();
+
+        // 改回去：同样不重算 system，且增量非空（不能因为「值回到原样」就吞掉）
+        spec.data['title'] = '任务一';
+        spec.data['body'] = '第一版正文';
+        const back = ctx.step();
+        expect(back.user).not.toBe('');
+        expect(back.user).toContain('任务一');
+        expect(hash(ctx.system)).toBe(h0);
+    });
+
     it('老任务只有 desc 时标题兜底（标题与描述合并前落的数据）', () => {
         const repo = tmp();
         const ctx = createRoomContext({
@@ -153,8 +199,9 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
         });
-        // 同上：顶层键在 `vars:` 下缩进两格；写 `\ntask:` 永远为真 = 白测
-        expect(ctx.open().system).not.toContain('  task:');
+        // 同上：顶层键在 `vars:` 下缩进两格；写 `\ntask:` 永远为真 = 白测。
+        // 再剥掉 help 段：那里**必然**有 `task` 的字段说明，不剥就是「测 help 有没有写全」而不是「投没投值」
+        expect(varsOf(ctx.open().system)).not.toContain('  task:');
     });
 
     it('docs 索引：docs/plans 的篇数进 vars', () => {
@@ -233,7 +280,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             units: () => unitBoard([]),
         });
         // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nunits:` 永远为真 = 白测）
-        expect(ctx.open().system).not.toContain('  units:');
+        expect(varsOf(ctx.open().system)).not.toContain('  units:');
     });
 
     it('units：推状态只走 units 增量，system 逐字不动（不破前缀缓存）', () => {
@@ -280,6 +327,40 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         const step = ctx.step();
         expect(step.delta?.paths).toContain('room.members');
         expect(step.user).toContain('diy');
+        expect(ctx.system).toBe(open.system);
+    });
+
+    it('self：开段那一刻缺席（system 里没有它），有了用量只走 self 增量', () => {
+        const repo = tmp();
+        // 模拟 session 那边的取数：先没有（一步都没跑），再给一个
+        let self: { window?: { used: number; limit: number; ratio: number } } | undefined;
+        const ctx = createRoomContext({
+            spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
+            cwd: repo,
+            skillsRoot: join(tmp(), 'skills'),
+            self: () => self as never,
+        });
+        const open = ctx.open();
+        // ★ 关键：self 是「每步都变」的单元，**绝不能冻进 system 快照** —— 否则每步都要
+        //   发一条增量去纠正那个过期的值。它只在 user 增量里出现。
+        expect(varsOf(open.system)).not.toContain('  self:');
+
+        // 首步：一步还没跑过 ⇒ 空增量（与未接入前逐字一致）
+        expect(ctx.step().user).toBe('');
+        ctx.commit();
+
+        self = { window: { used: 52000, limit: 200000, ratio: 26 } };
+        const step = ctx.step();
+        expect(step.delta?.paths).toEqual(['self']);
+        expect(step.user).toContain('ratio: 26');
+        expect(ctx.system).toBe(open.system);
+        ctx.commit();
+
+        // 再变一次 → 再一条；system 依旧逐字不动（前缀缓存不破）
+        self = { window: { used: 61000, limit: 200000, ratio: 30.5 } };
+        const again = ctx.step();
+        expect(again.delta?.paths).toEqual(['self']);
+        expect(again.user).toContain('30.5');
         expect(ctx.system).toBe(open.system);
     });
 });
