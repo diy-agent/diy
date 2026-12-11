@@ -57,7 +57,8 @@ function taskByNumber(rooms: readonly Room[], number: string): Room | undefined 
 }
 
 function roomTitleOf(room: Room): string {
-    const title = room.data['title'];
+    // 名字就在行上（2026-12-11 u248：`room.data` 那一层没了）
+    const title = room.title;
     if (typeof title === 'string' && title.trim() !== '') return title.trim();
     return room.id;
 }
@@ -68,9 +69,9 @@ function roomTitleOf(room: Room): string {
  */
 export function CiteChip({ target, label }: { target: RefTarget; label: React.ReactNode }): React.JSX.Element {
     const rooms = useRooms();
-    // 房间 → 项目仓库（`Room.data.repo`，由服务端从 `.git/config` 补，见 apps/diy2/server/git-repo.ts）
+    // 房间 → 项目仓库（行上的 `repo`，由服务端从 `.git/config` 补，见 apps/diy2/server/git-repo.ts）
     const room = useSelectedRoom();
-    const repo = typeof room?.data['repo'] === 'string' ? room.data['repo'] : undefined;
+    const repo = typeof room?.repo === 'string' ? room.repo : undefined;
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
