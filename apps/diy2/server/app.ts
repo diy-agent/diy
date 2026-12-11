@@ -34,6 +34,7 @@ import { inspectTurn } from './inspect';
 import { footprintOf, healthLine, healthOf, type SlowItem } from './health';
 import { recentSpansFromDisk } from './trace-disk';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
+import { pruneDebugLogs } from './retention';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
@@ -984,6 +985,22 @@ async function resume(): Promise<void> {
         if (cleared > 0 || dropped > 0) log.info('清理已完结投递', { cleared, dropped });
     } catch (error) {
         log.warn('清理投递失败（不影响启动）', { error: (error as Error).message });
+    }
+    /*
+     * 调试产物的保留期（2026-12-11，u243）：`log/profile` 与 `log/request` 以前没有上限，
+     * 生产实测 535MB + 176MB。按**时间**清（缺省 7 天），不按体积 —— 理由见 retention.ts。
+     * 只清自己认识的文件名，认不出来的一律留着。
+     */
+    try {
+        const pruned = await pruneDebugLogs({ home: config.home });
+        if (pruned.removed > 0) {
+            log.info('清理过期调试产物', {
+                removed: pruned.removed,
+                mb: Math.round(pruned.bytes / 1024 / 1024),
+            });
+        }
+    } catch (error) {
+        log.warn('清理调试产物失败（不影响启动）', { error: (error as Error).message });
     }
     /*
      * 各房间**并发**续跑，而不是串行等。
