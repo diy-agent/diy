@@ -26,7 +26,6 @@ import {
     type FlowStepRun,
 } from './flow';
 import { collapseRoomPrefixedJournal, renameSessionJournalFile, renameSessionJournalInRoom } from './session-journal';
-import { isKnownEventKind } from './event-kinds';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { instrumentDb, type DbTracingOptions } from './db-tracing';
@@ -784,12 +783,6 @@ export interface Store {
     /** 追加一条任务日志（append-only；回放用 `journalOf`） */
     appendJournal(roomId: string, input: { kind: JournalKind; text: string; at?: number; unit?: string }): JournalEntry;
     /**
-     * 追加一条领域事件（通用）。命名约定同 journal：`<type>.<verb>`（实体类型做前缀）。
-     * unit 变更走这里（`task.unit.added` 等）而**不走 journal**：journal 五种 kind 的服务对象是
-     * 人，且最近 24 条要进 system 上下文 —— unit 变频率高，塞进去会把真决策挤出去。
-     */
-    appendEvent(input: { event: string; subject: string; actor?: string | null; data?: unknown; at?: number }): number;
-    /**
      * 追加一条**账本变更档案**（2026-12-12，u253：从事件流搬出来的子表）。
      *
      * 与 `appendEvent` 分开：这本档案只服务「这条需求改过什么」（`unit_history` 工具与
@@ -800,10 +793,10 @@ export interface Store {
     unitEventsOf(taskId: string, limit?: number): Array<{ seq: number; at: number; event: string; data: unknown }>;
     /** 某个实体的事件（新→旧）；`prefix` 非空时只取该前缀（如 `task.unit.`） */
     /**
-     * 某领域最近的事件（新→旧）。
+     * 某领域最近的事件（新→旧）—— **只读归档**。
      *
-     * `seq` = 全局 rowid（跨房可比先后 / 审计），`roomSeq` = **房内序号**
-     * （2026-12-10 重构步 A：同房内从 1 递增，「这间房里谁先谁后」只看它）。
+     * 2026-12-12（u254）起运行时不再写事件：这里是历史行的读入口（排障 / 脚本 / 审计）。
+     * `seq` = 全局 rowid（跨房可比先后），`roomSeq` = 旧版房内序号（新行不会有）。
      */
     eventsOf(
         subject: string,
@@ -1277,21 +1270,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。
      */
     /** 已经念过 warn 的事件类型（每个 kind 只念一次） */
-    const warnedKinds = new Set<string>();
-    /**
-     * 未登记的事件类型：**照写，但念一句**（2026-12-10，u235 步 E-2）。
-     *
-     * 不拦的理由：守卫不该吃掉数据；而「悄悄多一种事件」正是事件流乱掉的方式。
-     * 登记表与读端见 `event-kinds.ts`。四个写事件的地方都调它（appendEvent / 日志 / 提问 / 投递）。
-     */
-    const noteEventKind = (kind: string): void => {
-        if (isKnownEventKind(kind) || warnedKinds.has(kind)) return;
-        warnedKinds.add(kind);
-        console.warn(
-            `[events] 未登记的事件类型「${kind}」—— 要么在 event-kinds.ts 登记它（并说清谁读），` +
-                '要么它不该落进事件流（判据：会话里要看见的才是事件）',
-        );
-    };
     const stmts: {
         lastItemOfBot?: StatementSync;
         lastFactOfOwner?: StatementSync;
@@ -1780,53 +1758,18 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     `);
     };
 
-    /**
-     * 一条事件的**房内序号**（2026-12-10，重构步 A）。
+    /*
+     * `events` 的**写入口已经全部下线**（2026-12-12，u254）。
      *
-     * 为什么需要：`events.seq` 是全局 rowid（跨房共享一个序列），而「这间房里谁先谁后」
-     * 只能按房算 —— `saved.logSeqs` / `hasInContext(room, seq)` 要的正是后者。
-     * 以前这个号只存在于 `room_entries.seq`（一张正在降级的投影表），现在事件流自己持有。
-     *
-     * 分配方式 MAX+1：单进程、同步 sqlite、写都在事务里，不会撞号（多进程会，但本项目单实例）。
-     * 存量由迁移 `075` 回填。
+     * 到这里为止，事件流里没有一件事是「只有它才存得住」的：
+     *   · 日志 → `journal` 表（u252，迁移 094）
+     *   · 账本变更档案 → `unit_events` 表（u253，迁移 095）
+     *   · 提问 → `asks` 表（u242，迁移 090）
+     *   · 投递终态 → `deliveries.state` 本来就是真源，事件只是它的第二份
+     * 所以 `insertEvent` / `appendEvent` / 房内序号分配器（`room_seq` 的 MAX+1）一起退场；
+     * 表本身**保留**（约 3600 行历史，只读），要查用 `eventsOf`（下面那个只读访问器）。
+     * 判据（用户 2026-12-11）：「这条记录被删掉，哪个页面会坏？」——答不出来就不该再往里写。
      */
-    const nextEventRoomSeq = (subject: string): number =>
-        (
-            db.prepare('SELECT COALESCE(MAX(room_seq), 0) + 1 AS n FROM events WHERE subject = ?').get(subject) as {
-                n: number;
-            }
-        ).n;
-
-    /**
-     * 写一条事件 —— **唯一入口**（2026-12-10，重构步 A）。
-     *
-     * 为什么要收成一处：房内序号必须与插入同一个事务、由同一个分配器发。
-     * 散着写就是「谁忘了带序号」，而读端会把它当成「同一房里最早的那条」。
-     */
-    const insertEvent = (row: {
-        at: number;
-        event: string;
-        subject: string;
-        actor?: string | null;
-        data?: unknown;
-    }): number => {
-        /*
-         * 唯一写入口 ⇒ 事件类型登记检查只挂在这里（#847 与 #841 的合并点）：
-         * 日志 / 提问 / 投递三条路都走 `insertEvent`，所以它们不用各自再调一遍。
-         */
-        noteEventKind(row.event);
-        const result = db
-            .prepare('INSERT INTO events (at, event, subject, actor, data, room_seq) VALUES (?,?,?,?,?,?)')
-            .run(
-                row.at,
-                row.event,
-                row.subject,
-                row.actor ?? null,
-                JSON.stringify(row.data ?? {}),
-                nextEventRoomSeq(row.subject),
-            );
-        return Number(result.lastInsertRowid);
-    };
 
     /**
      * `bots` 表全部实例（一个领域对象一个）。
@@ -1977,26 +1920,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  * ⚠️ 历史库里 072 回填过的 `delivery.queued` / `.working` / `.delivered` 事件**不动**：
  * 事件流 append-only，删历史等于抹掉当时发生过的事。
  */
-function deliveryEventOf(state: string): string | undefined {
-    switch (state) {
-        case 'failed':
-            return 'delivery.failed';
-        case 'cancelled':
-            return 'delivery.cancelled';
-        default:
-            return undefined;
-    }
-}
-
-
-    /**
-     * 日志事件的 kind：**一个**（2026-12-11，u242 ④）。
-     *
-     * 以前按实体类型分三种（`task.journal` / `project.journal` / `workflow.journal`），
-     * 而读端（`journalOf`）本来就只按 `subject` 取 —— 类型对读者没有信息量，
-     * 只是让「事件有几种」这个数字虚高。历史行由迁移 087 归一，读端兼容旧名。
-     */
-    const JOURNAL_EVENT = 'journal';
 
     /**
      * 重命名成备份表（`rooms` → `rooms_v0`）。迁移完成后才调，
@@ -2430,7 +2353,11 @@ function deliveryEventOf(state: string): string | undefined {
     };
 
     /**
-     * 老库迁移：journal_entries → events（`event = <type>.journal`，`data = {kind, text}`）。
+     * 老库迁移：`journal_entries` → `journal` 表。
+     *
+     * 2026-12-12（u254）：原先是写成 `events`（`event = <type>.journal`）再由迁移 087/094 归一，
+     * 现在日志有自己的表、事件流也不再写 —— 直接落表。`createSchema` 在 003 就建好了 `journal`，
+     * 而这条要跑说明库还停在 003 之前，表一定在。
      *
      * subject 已经不存在（理论上删房间时就清干净了）的行不硬造身份，留在 `journal_entries_v0` 里。
      */
@@ -2448,15 +2375,11 @@ function deliveryEventOf(state: string): string | undefined {
             .all() as Array<Record<string, unknown>>;
 
         transaction(() => {
+            const insert = db.prepare('INSERT INTO journal (room_id, at, kind, text, unit) VALUES (?,?,?,?,NULL)');
             for (const row of rows) {
                 const type = row['type'];
                 if (type === null || type === undefined) continue;
-                insertEvent({
-                    at: Number(row['at']),
-                    event: JOURNAL_EVENT,
-                    subject: String(row['entity_id']),
-                    data: { kind: String(row['kind']), text: String(row['text']) },
-                });
+                insert.run(String(row['entity_id']), Number(row['at']), String(row['kind']), String(row['text']));
             }
             renameToBackup('journal_entries', 'journal_entries_v0');
         });
@@ -2676,7 +2599,7 @@ function deliveryEventOf(state: string): string | undefined {
         createSchema,
         legacyRooms: (): void => migrateLegacyRooms(),
         foldBots: (): void => migrateBots(),
-        journalToEvents: (): void => migrateJournal(),
+        legacyJournal: (): void => migrateJournal(),
         // 存量工具输出外置：迁移器已开着事务（执行 + 记账同进同退），实现只复用它的写入路径。
         // 内存库（`:memory:`）没有数据根 → 无处放文件，什么都不做（也就永远不会「迁完」）。
         offloadToolOutputs: (report) => {
@@ -3105,21 +3028,6 @@ function deliveryEventOf(state: string): string | undefined {
             const task = dataRoot === undefined ? undefined : readTask(roomId);
             if (dataRoot !== undefined && task !== undefined) mirror(() => appendJournalLine(dataRoot, task, entry));
             return entry;
-        },
-        appendEvent(input: {
-            event: string;
-            subject: string;
-            actor?: string | null;
-            data?: unknown;
-            at?: number;
-        }): number {
-            return insertEvent({
-                at: input.at ?? Date.now(),
-                event: input.event,
-                subject: input.subject,
-                actor: input.actor ?? null,
-                data: input.data,
-            });
         },
         appendUnitEvent(input: { taskId: string; event: string; data: unknown; at?: number }): number {
             const result = db
@@ -3591,27 +3499,11 @@ function deliveryEventOf(state: string): string | undefined {
                 delivery.turnId ?? null,
             );
             /*
-             * 只在**状态真的变了**时记事件（重复推进 / 幂等调用不该刷档案）。
-             * 新行（previous 为 undefined）也算一次变化。
+             * 投递终态不再落事件（2026-12-12，u254）：`deliveries.state` 就是真源，
+             * 侧栏的「未送达」也读它 —— 事件那份既没人读，又要在每次状态推进时判
+             * `readEntity`，是纯负担。历史上的 `delivery.delivered/queued/working`（3594 条）
+             * 更早就不写了（2026-12-10 用户裁：中间态是投递自己的账）。
              */
-            if (previous?.state !== delivery.state) {
-                const event = deliveryEventOf(delivery.state);
-                if (event !== undefined && readEntity(delivery.roomId) !== undefined) {
-                    insertEvent({
-                        at: updatedAt,
-                        event,
-                        subject: delivery.roomId,
-                        data: {
-                            messageId: delivery.messageId,
-                            botId: delivery.botId,
-                            ...(delivery.mode === undefined ? {} : { mode: delivery.mode }),
-                            ...(delivery.turn === undefined ? {} : { turn: delivery.turn }),
-                            ...(delivery.turnId === undefined ? {} : { turnId: delivery.turnId }),
-                            ...(delivery.text === undefined ? {} : { text: delivery.text }),
-                        },
-                    });
-                }
-            }
             return { ...delivery, updatedAt };
         },
         listDeliveries(roomId: string): Delivery[] {

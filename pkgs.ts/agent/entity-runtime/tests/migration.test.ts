@@ -797,7 +797,7 @@ function runtimeOf(store: Store) {
         createSchema: noop,
         legacyRooms: noop,
         foldBots: noop,
-        journalToEvents: noop,
+        legacyJournal: noop,
         offloadToolOutputs: () => ({ offloaded: 0, bytesMoved: 0, failed: 0 }),
         sessionStorage: {
             collapseRoomKey: () => ({ renamed: 0, dropped: 0 }),

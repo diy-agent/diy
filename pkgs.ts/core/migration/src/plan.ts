@@ -135,7 +135,7 @@ export function migrationPlan(db: DatabaseSync, options: MigrationPlanOptions): 
         createSchema: notForRead,
         legacyRooms: notForRead,
         foldBots: notForRead,
-        journalToEvents: notForRead,
+        legacyJournal: notForRead,
         offloadToolOutputs: notForRead,
         sessionStorage: {
             // 只读探针不搬文件：计划阶段只读，任何写操作都按「只读期禁止」处理

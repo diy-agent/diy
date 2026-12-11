@@ -148,7 +148,6 @@ export {
 } from './spec-store';
 export type { SeedResult, SpecFile } from './spec-store';
 export type { RoomStatus } from './types';
-export { EVENT_KINDS, isKnownEventKind, unknownKindsOf } from './event-kinds';
 export { createRoomContext, dirsOfRoom } from './system-context';
 export { buildRoomTools, type RoomJobs, type RoomToolsOptions, type RunCodeHost } from './tools/index';
 export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type RoomJobsHost } from './jobs';
