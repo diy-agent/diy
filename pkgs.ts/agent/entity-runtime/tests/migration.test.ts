@@ -821,15 +821,12 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
         const store = openStore(file);
         try {
             const botId = 'task-keep-me';
+            // 身份表 2026-12-11（u249）删了：直接落三行域行（房间 = 项目，bot = 任务）
+            store.db.prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,1)').run('room:a', 'a');
+            store.db.prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,1)').run('room:b', 'b');
             store.db
-                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
-                .run('room:a', 'project', 1);
-            store.db
-                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
-                .run('room:b', 'project', 1);
-            store.db
-                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
-                .run(botId, 'task', 1);
+                .prepare('INSERT OR IGNORE INTO tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,1)')
+                .run(botId, 9_001, botId, 'room:a');
             store.db
                 .prepare('INSERT INTO bots (id, type, created_at) VALUES (?,?,?)')
                 .run(botId, 'task', 1);

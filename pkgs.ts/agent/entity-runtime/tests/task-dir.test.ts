@@ -113,7 +113,7 @@ describe('任务目录', () => {
     it('没写过文件的任务删除时不报错（没有目录可挪）', () => {
         // 直接写库、绕过 saveTask 的镜像：模拟「目录丢了 / 从没写过」
         const createdAt = new Date(2026, 10, 21, 10).getTime();
-        store.db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?)').run('ghost', 'task', createdAt);
+        // 身份表 2026-12-11（u249）删了：任务行本身就是身份
         store.db
             .prepare(
                 'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, created_at) ' +

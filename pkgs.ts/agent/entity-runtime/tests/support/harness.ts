@@ -79,6 +79,9 @@ export interface Harness {
     rebuild(): Harness;
 }
 
+/** 夹具任务的编号：`tasks.number` 有 UNIQUE，多个房间要各占一个 */
+let HARNESS_TASK_NUMBER = 1;
+
 export function makeRoom(
     options: {
         hang?: boolean;
@@ -135,17 +138,13 @@ export function makeRoom(
     const insert = store.db.prepare(
         'INSERT OR IGNORE INTO bots (id, type, created_at, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
     );
-    // 身份行（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的
-    const insertIdentity = store.db.prepare(
-        "INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?, 'bot', 0)",
-    );
+    // 身份表 2026-12-11（u249）删了：`bots.id` 不再外键到 `entities`，一行就是身份本身
     for (const bot of roles) {
         if (existing.has(bot.id)) continue; // 已存在的不覆盖：rebuild 要看得见「上次改过的模型」
         /*
          * A 就是被测房间 `room:1` 的那行 bot（u238：`bots.id` = 领域 id），
          * B 没有领域（`type: 'orphan'`）—— 「一个领域一个 bot」现在由主键本身保证。
          */
-        insertIdentity.run(bot.id);
         insert.run(
             bot.id,
             bot.id === BOT_A.id ? 'project' : 'orphan',
@@ -163,16 +162,21 @@ export function makeRoom(
         members: options.members ?? [{ botId: BOT_A.id, primary: true }, { botId: BOT_B.id }],
     };
     /*
-     * 房间必须先落成**实体**（2026-12-09）：`events.subject` 有外键指向 `entities`，
-     * 而提问从这一天起记成 `ask.*` 事件。生产里房间本来就是实体（`saveRoom` 由装配层调），
-     * 只有夹具以前省了这一步 —— 省掉就变成「提问写不进事件」，D6「重启不丢」会假红。
+     * 房间**必须在域表里存在**（2026-12-11 改，u249）：`events` 的写入路径会先问
+     * 「这个房存在吗」（`readEntity`），而它现在查的是 tasks / projects / flow_runs。
+     *
+     * 以前这里只插一行 `entities` 身份（省掉建项目，免得 `listRooms()` 多出一个房间）。
+     * 身份表删掉之后，夹具改用**一行 tasks**：它既回答「这个房存在」，又不会像 `projects`
+     * 那样让「遍历所有房间投递」的用例多收到一条。
      */
     if (store.entityOf(spec.id) === undefined) {
-        // 只插身份行，不建完整项目 —— 建项目会让 `listRooms()` 多出一个房间，
-        // 那些「遍历所有房间投递」的用例就会多收到一条（实测直接把 a1/a3 系列打红）
+        // 先项目后任务：`tasks.project_id` 还留着外键（u249 只删了指向身份表的那几条）
         store.db
-            .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
-            .run(spec.id, spec.type, 0);
+            .prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,?)')
+            .run('proj:harness', '夹具项目', 0);
+        store.db
+            .prepare('INSERT OR IGNORE INTO tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,?)')
+            .run(spec.id, HARNESS_TASK_NUMBER++, spec.id, 'proj:harness', 0);
     }
     // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。
 

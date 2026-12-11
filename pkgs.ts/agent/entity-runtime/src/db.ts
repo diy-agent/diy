@@ -1287,7 +1287,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         lastItemOfBot?: StatementSync;
         lastFactOfOwner?: StatementSync;
         lastHumanChatAt?: StatementSync;
-        entityIds?: StatementSync;
+        domainIds?: StatementSync;
         itemRoomIds?: StatementSync;
         lastAtOfRoom?: StatementSync;
         unreadOfRoom?: StatementSync;
@@ -1298,16 +1298,20 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByRoom`）。
      *
      * 优先用调用方给的（`rooms.list` 手里就有），没有才自己找：
-     * **`entities` 身份 ∪ `entity_items` 里出现过的房间**。为什么不能只用 entities：
-     * 历史上有 items 却没有身份行的房间（迁移自检的 `orphan-entity-items` 就是这个），
-     * 只按 entities 循环会把它们静默漏掉。
+     * **域表（tasks / projects / flow_runs）∪ `entity_items` 里出现过的房间**。
+     * 为什么要并上 items：历史上有 items 却没有域行的房间（迁移自检的 `orphan-entity-items`
+     * 就是这个），只按域表循环会把它们静默漏掉。
      */
     const roomIdsOf = (hint?: readonly string[]): string[] => {
         if (hint !== undefined) return [...hint];
-        stmts.entityIds ??= db.prepare('SELECT id FROM entities');
+        // 房间全集 = 域表（任务 / 项目 / 工作流 run）∪ items 里出现过的房
+        // （2026-12-11，u249：以前还有一张 `entities` 身份表，删掉之后域表就是全集）
+        stmts.domainIds ??= db.prepare(
+            'SELECT id FROM tasks UNION SELECT id FROM projects UNION SELECT room_id FROM flow_runs WHERE room_id IS NOT NULL',
+        );
         stmts.itemRoomIds ??= db.prepare('SELECT DISTINCT entity_id FROM entity_items');
         const ids = new Set<string>();
-        for (const row of stmts.entityIds.all() as Array<{ id: string }>) ids.add(String(row.id));
+        for (const row of stmts.domainIds.all() as Array<{ id: string }>) ids.add(String(row.id));
         for (const row of stmts.itemRoomIds.all() as Array<{ entity_id: string }>) ids.add(String(row.entity_id));
         return [...ids];
     };
@@ -1853,20 +1857,52 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
 
     // ── 域表读写（saveTask / saveProject 与老库迁移共用）─────────────────
 
-    const writeEntity = (id: string, type: string, createdAt: number): void => {
-        db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING').run(
-            id,
-            type,
-            createdAt,
-        );
+    /**
+     * 老库搬家期补一行**身份**（`entities`）—— 只在「那张表此刻还在」时做。
+     *
+     * 为什么还留着这一手（2026-12-11，u249 删掉身份表之后）：老库的 `projects` / `tasks`
+     * 身上还带着 `REFERENCES entities(id)` 外键，而搬家（003 之后的那一趟）跑在
+     * `093-drop-entities` **之前** —— 不补身份行，外键直接报 `FOREIGN KEY constraint failed`，
+     * 整个老库搬不动。093 跑完表就没了，这些行跟着消失，所以它只服务「搬家的那几百毫秒」。
+     *
+     * 新库没有这张表（`createSchema` 建了它，但 093 会删）—— 判据就问 sqlite_master，
+     * 不猜。
+     */
+    const writeLegacyIdentity = (id: string, type: string, createdAt: number): void => {
+        const exists =
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='entities'").get() !== undefined;
+        if (!exists) return;
+        db.prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)').run(id, type, createdAt);
     };
 
+
+    /**
+     * 「这个 id 是什么东西」—— **由域表自己回答**（2026-12-11，u249 删掉 `entities` 之后）。
+     *
+     * 以前这里查那张身份表；现在一个 id 只可能落在四个地方，按它们各自的真源问一遍：
+     * `tasks` → task、`projects` → project、`flow_runs.room_id` → workflow、`bots` → bot（用它的 type）。
+     * 四张表都不认 ⇒ 这个实体不存在（调用方原来也是这么用 `readEntity` 的）。
+     *
+     * 为什么不再维护一张「身份登记处」：它记的 `type` 与域表逐行相同（生产不一致 0 条），
+     * 而一房一 bot 之后工作流房没有 bot 行 —— 想并进 bots 只能塞「没有 bot 的身份行」，
+     * 等于换个名字把同一张表重造一遍（见 093-drop-entities）。
+     */
     const readEntity = (id: string): EntityRecord | undefined => {
-        const row = db.prepare('SELECT id, type, created_at FROM entities WHERE id = ?').get(id) as
-            | Record<string, unknown>
+        const task = db.prepare('SELECT created_at FROM tasks WHERE id = ?').get(id) as { created_at: number } | undefined;
+        if (task !== undefined) return { id, type: 'task', createdAt: Number(task.created_at) };
+        const project = db.prepare('SELECT created_at FROM projects WHERE id = ?').get(id) as
+            | { created_at: number }
             | undefined;
-        if (row === undefined) return undefined;
-        return { id: String(row['id']), type: String(row['type']), createdAt: Number(row['created_at']) };
+        if (project !== undefined) return { id, type: 'project', createdAt: Number(project.created_at) };
+        const run = db.prepare('SELECT created_at FROM flow_runs WHERE room_id = ?').get(id) as
+            | { created_at: number }
+            | undefined;
+        if (run !== undefined) return { id, type: 'workflow', createdAt: Number(run.created_at) };
+        const bot = db.prepare('SELECT type, created_at FROM bots WHERE id = ?').get(id) as
+            | { type: string; created_at: number }
+            | undefined;
+        if (bot !== undefined) return { id, type: String(bot.type), createdAt: Number(bot.created_at) };
+        return undefined;
     };
 
     /** `blocks` 边是否已经从 start 走到 target（建边前用它挡环） */
@@ -2192,7 +2228,8 @@ function deliveryEventOf(state: string): string | undefined {
         const record: TaskRecord = { ...draft, updatedAt };
 
         transaction(() => {
-            writeEntity(task.id, 'task', createdAt);
+            // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
+            writeLegacyIdentity(task.id, 'task', createdAt);
             db.prepare(
                 'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, focus_unit, created_at, updated_at) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
@@ -2227,7 +2264,8 @@ function deliveryEventOf(state: string): string | undefined {
         const createdAt = existing?.created_at ?? project.createdAt ?? Date.now();
 
         transaction(() => {
-            writeEntity(project.id, 'project', createdAt);
+            // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
+            writeLegacyIdentity(project.id, 'project', createdAt);
             db.prepare(
                 'INSERT INTO projects (id, name, workspace, created_at) VALUES (?,?,?,?) ' +
                     'ON CONFLICT(id) DO UPDATE SET name=excluded.name, workspace=excluded.workspace',
@@ -2338,8 +2376,13 @@ function deliveryEventOf(state: string): string | undefined {
                     updatedAt: createdAt,
                 });
             } else {
-                // 历史上有过其它类型：保住身份，不进任何域表
-                writeEntity(id, type, createdAt);
+                /*
+                 * 历史上有过其它类型（stock / 插件容器）：**不进任何域表，也不再留身份行**
+                 * （2026-12-11，u249：`entities` 已删）。这类房间今天没有任何读端 ——
+                 * `listRooms()` 只从 projects / tasks / flow_runs 拼 —— 所以留一行身份
+                 * 唯一的作用是让「它存在」这件事有个地方可查，而那件事已经没人问。
+                 */
+                console.error(`[migrate] 跳过非任务 / 项目的老房间 ${id}（type=${type}）：没有域表可落`);
             }
         }
 
@@ -2650,7 +2693,14 @@ function deliveryEventOf(state: string): string | undefined {
     let backupDir: string | undefined;
     if (file !== ':memory:' && options.backupBeforeMigrate !== false) {
         const pending = missingMigrations(db);
-        const fresh = !runtime.hasTable('entities');
+        /*
+         * 全新库的判据：**任务表在不在**。
+         *
+         * 以前看 `entities` —— 那张身份表 2026-12-11（u249）删掉了，任何库都没有它；
+         * 继续用它当判据会把**每个老库都当成新的**（于是破坏性迁移不备份，正好反了）。
+         * 取 `tasks`：它是最早由 003 建出来的域表之一，老库一定有。
+         */
+        const fresh = !runtime.hasTable('tasks');
         if (pending.length > 0 && !fresh) {
             try {
                 const backup = backupBeforeMigrate(file);
@@ -2757,21 +2807,9 @@ function deliveryEventOf(state: string): string | undefined {
             const traits = defaultBotTraitsOf(domainType);
             const at = Date.now();
             /*
-             * 身份行先落（2026-12-10，u235 步 E）：`bots.id` 现在 `REFERENCES entities(id)`，
-             * 顺序反了就是外键报错。「领域就是 bot」的那一行身份就长在这里 —— 以前 83 个 bot
-             * 一个都没有，于是「一个领域一个可对话主体」在库里没有任何东西保证。
+             * 2026-12-11（u249）：身份行没了 —— `bots.type` 就是「这个 id 属于哪种领域」，
+             * 一行表达两件事（它是 bot、它的领域是什么），不再需要先写一张 `entities`。
              */
-            /*
-             * 身份行的 `type` 取**领域类型**（task / project / workflow / global），不是 `bot`（u238）：
-             * 一个 id 贯穿身份 → bots → 领域行，`entities.type` 描述「这是哪种领域」；
-             * 而在 bots 表里有一行，表达的才是「它是个 bot」。写成 `bot` 会与 saveTask 写的
-             * `task` 打架（`type-tasks` 自检直接红）。
-             */
-            db.prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)').run(
-                botId,
-                domainType,
-                at,
-            );
             db.prepare(
                 'INSERT OR IGNORE INTO bots (id, type, created_at, color, instructions) VALUES (?,?,?,?,?)',
             ).run(botId, domainType, at, traits.color, traits.instructions);
@@ -3127,9 +3165,8 @@ function deliveryEventOf(state: string): string | undefined {
              * `entity_id` 在老库上是裸列（没有外键约束），但没有实体时写进去只会让人以为
              * 「这个房有提问」—— 保持旧行为：实体不存在就不写。
              */
-            const hasEntity =
-                db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(record.entityId) !== undefined;
-            if (!hasEntity) return;
+            // 存在性由域表回答（2026-12-11，u249：身份表已删）
+            if (readEntity(record.entityId) === undefined) return;
             db.prepare(
                 `INSERT INTO asks (ask_id, entity_id, at, request, state, answer, reason, settled_at)
                  VALUES (?,?,?,?,?,?,?,?)
@@ -3190,23 +3227,31 @@ function deliveryEventOf(state: string): string | undefined {
             db.prepare('DELETE FROM asks WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
             /*
-             * 这个领域自己的 bot（u235 步 D 删 room_members + 步 E 加身份行**合并后**的唯一一处）。
+             * 这个领域自己的 bot：**先收拾会话，再删行**。
              *
-             * 两件事的顺序都不能错：
-             *   ① **先收拾会话** —— `removeJournalsOfRoom` 是按 `bots.domain_id` 找人的，
-             *      反过来的话它查不到人，会话文件就留在磁盘上；
-             *   ② **删身份行而不是删 bot 行** —— `bots.id` 现在是 `REFERENCES entities(id) ON DELETE CASCADE`，
-             *      删掉身份行 bot 行跟着走。先删 bot 行的话，`IN (SELECT id FROM bots …)` 就查空了，
-             *      身份行会变成孤儿（组合验证里踩到过：`/tmp` 脚本一条 `✗ 删任务：bot 行与身份行一起走`）。
+             * `removeJournalsOfRoom` 是按 `bots` 里这一行的 id 找人的 —— 反过来的话它查不到人，
+             * 会话文件就留在磁盘上（组合验证里踩到过）。
+             *
+             * 以前这两件事靠 `DELETE FROM entities`（身份行）级联完成；身份表删掉之后
+             * （2026-12-11，u249）**每一行都得自己点名删**，顺序保持「先文件、后行」。
              */
             removeJournalsOfRoom(roomId);
             /*
-             * u238：一个 id 贯穿（身份 → bots → 领域行），所以删这一行就够了 ——
-             * 外键级联把 bots / tasks / projects 一起带走，不再手写「按 domain_id 找人」。
+             * 一个 id 贯穿（bots → 领域行 → 消息 / 事件），所以这里是「按 id 逐张点名」：
+             * 没有身份行可以级联，漏一张就会留下孤儿（这正是删掉身份表要付的代价）。
              */
-            db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
-            // `ask.*` 事件跟着 `entities` 行级联删（`events.subject` 有 ON DELETE CASCADE），
-            // 2026-12-09 起不再有一张单独的 `asks` 表要清。
+            db.prepare('DELETE FROM bots WHERE id = ?').run(roomId);
+            db.prepare('DELETE FROM tasks WHERE id = ?').run(roomId);
+            db.prepare('DELETE FROM projects WHERE id = ?').run(roomId);
+            /*
+             * 事件存档：`events.subject` 以前 `REFERENCES entities(id) ON DELETE CASCADE`，
+             * 现在没有外键了 —— 删房间时显式清掉它的档案（与以前同一个行为），
+             * 而 `actor` 以前是 `ON DELETE SET NULL`，同样在这里显式置空。
+             */
+            db.prepare('UPDATE events SET actor = NULL WHERE actor = ?').run(roomId);
+            db.prepare('DELETE FROM events WHERE subject = ?').run(roomId);
+            // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
+            db.prepare('DELETE FROM entity_links WHERE from_id = ? OR to_id = ?').run(roomId, roomId);
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);
             // unit 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
@@ -3218,8 +3263,6 @@ function deliveryEventOf(state: string): string | undefined {
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<roomId>`。删房间时一起清，不等 TTL
             db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(roomId)}`);
-            // 身份一行 + 域行（tasks / projects 靠 ON DELETE CASCADE 跟着走）
-            db.prepare('DELETE FROM entities WHERE id = ?').run(roomId);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）
             if (dataRoot !== undefined && task !== undefined) mirror(() => trashTaskDir(dataRoot, task));
             // 外置的工具输出正文**真删**（不是挪 _trash）：它是可重建的中间产物，
@@ -3391,10 +3434,11 @@ function deliveryEventOf(state: string): string | undefined {
                 return;
             }
             if (room.type === 'workflow') {
-                // 工作流 room：只建身份行，不落 tasks / projects 两张域表 ——
-                // 它的真源是 `workflow_runs`（标题 / 步骤 / 游标都在那里），这里只保证
-                // entities 有它（成员与消息都挂 entity_id 上），`listRooms` 再从 runs 读回来。
-                transaction(() => writeEntity(room.id, 'workflow', Date.now()));
+                /*
+                 * 工作流房：**没有自己的行要写** —— 它的真源是 `flow_runs`（标题 / 步骤 / 游标
+                 * 都在那里），`listRooms()` 从 runs 读回来。身份表删掉之后（2026-12-11，u249）
+                 * 这里连身份行都不用落：`flow_runs.room_id` 就是「这个房存在」的答案。
+                 */
                 return;
             }
             throw new Error(
@@ -3497,9 +3541,7 @@ function deliveryEventOf(state: string): string | undefined {
              */
             if (previous?.state !== delivery.state) {
                 const event = deliveryEventOf(delivery.state);
-                const hasEntity =
-                    db.prepare('SELECT 1 AS x FROM entities WHERE id = ?').get(delivery.roomId) !== undefined;
-                if (event !== undefined && hasEntity) {
+                if (event !== undefined && readEntity(delivery.roomId) !== undefined) {
                     insertEvent({
                         at: updatedAt,
                         event,

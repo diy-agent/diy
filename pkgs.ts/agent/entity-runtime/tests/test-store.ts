@@ -39,11 +39,8 @@ export function seedBot(
         deletedAt?: number | null;
     },
 ): void {
-    // 身份行（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的，先建它
-    // u238：身份行的 type 取**领域类型**（与 `ensureBot` 同口径；「它是 bot」由 bots 表那一行表达）
-    store.db
-        .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,0)')
-        .run(bot.id, bot.type ?? 'project');
+    // 身份表 2026-12-11（u249）删了：不再先插 `entities`，`bots` 一行既说「它是 bot」
+    // 也说「它的领域类型是什么」（`bots.type`）
     store.db
         .prepare(
             'INSERT OR REPLACE INTO bots (id, type, created_at, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?)',
