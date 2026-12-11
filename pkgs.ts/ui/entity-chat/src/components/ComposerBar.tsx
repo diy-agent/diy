@@ -10,7 +10,7 @@
 import { Square } from 'lucide-react';
 import * as React from 'react';
 
-import { conversationOf } from '../store';
+import { conversationOf, useRooms } from '../store';
 import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
 import { CostChip } from './CostChip';
@@ -35,6 +35,29 @@ export function ComposerBar({ room, onManageRoles }: { room: Room; onManageRoles
             <StopAll roomId={room.id} />
         </div>
     );
+}
+
+/**
+ * 按 **roomId** 画同一份底栏（2026-12-12）。
+ *
+ * 为什么需要它：`ComposerBar` 一直由壳按「当前选中的房间」画（`App.tsx`）。工作流页的对话
+ * 是**别人家的房间**（run 的房间，不是选中房间），于是它的输入框底栏一直是空的 ——
+ * 同一个对话，在任务页有「上下文 / 花费 / 模型 / 作业」，在工作流页什么都没有（用户
+ * 2026-12-12：「执行中的底栏显示不统一」）。
+ *
+ * 不复制一份 chips：房间从 store 按 id 取，取到就交给同一个 `ComposerBar`。
+ * 取不到（房间还没进列表）时什么都不画 —— 空底栏比一排「0 / —」诚实。
+ */
+export function ComposerBarForRoom({
+    roomId,
+    onManageRoles,
+}: {
+    roomId: string;
+    onManageRoles?: () => void;
+}) {
+    const room = useRooms().find((item) => item.id === roomId);
+    if (room === undefined) return null;
+    return <ComposerBar room={room} {...(onManageRoles === undefined ? {} : { onManageRoles })} />;
 }
 
 /** 有人在跑才出现：没人跑时它只是一枚没用的红按钮 */

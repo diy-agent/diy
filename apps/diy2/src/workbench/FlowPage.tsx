@@ -11,7 +11,14 @@
 import { Bot as BotIcon, Flag, User } from 'lucide-react';
 import * as React from 'react';
 
-import { Markdown, ShadcnSurface, diy2, useAddress, useBotRows } from '@diy-agent/entity-chat';
+import {
+    ComposerBarForRoom,
+    Markdown,
+    ShadcnSurface,
+    diy2,
+    useAddress,
+    useBotRows,
+} from '@diy-agent/entity-chat';
 import { executorChipOf, executorLabelOf, type StageExecutor } from './executor';
 import { flowStatusText } from './flowStatus';
 import { relativeTimeText, stageNowText, stageSemantics } from './flowStageText';
@@ -871,7 +878,13 @@ export function FlowPage(): React.JSX.Element {
                             </div>
                         )}
                     {snap.roomId !== null ? (
-                        <ShadcnSurface targetId={snap.roomId} />
+                        /* 底栏与其它聊天页同一份 chips（上下文 / 花费 / 模型 / 作业）：
+                           run 的房间不是「选中的房间」，壳不会替它画，这里按 roomId 要一份
+                           （2026-12-12 用户：「执行中的底栏显示不统一」）。 */
+                        <ShadcnSurface
+                            targetId={snap.roomId}
+                            composerExtras={<ComposerBarForRoom roomId={snap.roomId} />}
+                        />
                     ) : (
                         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
                             这次运行还没有房间
