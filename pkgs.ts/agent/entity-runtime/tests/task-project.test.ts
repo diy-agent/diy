@@ -178,9 +178,6 @@ describe('任务状态只有两态（2026-12-06）', () => {
 
     it('表上有 CHECK：绕过 writeTask 直连 SQL 也写不进脏值', () => {
         const store = openTestStore(':memory:');
-        store.db
-            .prepare("INSERT INTO entities (id, type, created_at) VALUES ('t-sql', 'task', 0)")
-            .run();
         expect(() =>
             store.db
                 .prepare(

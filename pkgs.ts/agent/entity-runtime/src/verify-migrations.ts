@@ -53,18 +53,11 @@ const CHECKS: Check[] = [
         sql: '', // 特殊：走 missingMigrations()，见 runChecks
         detail: '版本表缺少代码里的迁移记录（迁移没跑完）',
     },
-    {
-        id: 'orphan-tasks',
-        level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM tasks t LEFT JOIN entities e ON e.id = t.id WHERE e.id IS NULL',
-        detail: 'tasks 有行没有对应的 entities 身份行（域表必须 1:1 挂在实体上）',
-    },
-    {
-        id: 'orphan-projects',
-        level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM projects p LEFT JOIN entities e ON e.id = p.id WHERE e.id IS NULL',
-        detail: 'projects 有行没有对应的 entities 身份行',
-    },
+    /*
+     * 原来这里还有 `orphan-tasks` / `orphan-projects`：域表行必须在 `entities` 里有身份行。
+     * 2026-12-11（u249）身份表删掉了 —— **域表行就是身份本身**，「没有对应身份」这件事
+     * 不再存在，所以两条检查一起退场（不是不查了，是它问的那个东西没有了）。
+     */
     {
         id: 'dangling-project',
         level: 'error',
@@ -108,43 +101,18 @@ const CHECKS: Check[] = [
         detail: 'room_members.bot_id 指向不存在的 bot（会渲染出空成员）',
     },
     {
-        id: 'orphan-room-entries',
-        level: 'error',
-        table: 'room_entries',
-        sql: 'SELECT COUNT(*) AS n FROM room_entries r LEFT JOIN entities e ON e.id = r.entity_id WHERE e.id IS NULL',
-        detail: 'room_entries 挂在不存在的实体上',
-    },
-    {
         id: 'orphan-entity-items',
         level: 'warn',
-        sql: 'SELECT COUNT(*) AS n FROM entity_items i LEFT JOIN entities e ON e.id = i.entity_id WHERE e.id IS NULL',
-        detail: 'entity_items 挂在不存在的实体上（记录表无外键；历史调试行会留在这里）',
-    },
-    {
-        // 不数「行数是否相等」：老库里可能先有 entities 行、任务表后建（迁移中途的形态），
-        // 那是历史残留而不是错。真正会咬人的是**类型对不上** —— 域表行挂着的身份不是它该有的类型。
-        id: 'type-tasks',
-        level: 'error',
-        sql: "SELECT COUNT(*) AS n FROM tasks t JOIN entities e ON e.id = t.id WHERE e.type <> 'task'",
-        detail: 'tasks 的身份行类型不是 task',
-    },
-    {
-        id: 'type-projects',
-        level: 'error',
-        sql: "SELECT COUNT(*) AS n FROM projects p JOIN entities e ON e.id = p.id WHERE e.type <> 'project'",
-        detail: 'projects 的身份行类型不是 project',
-    },
-    {
         /*
-         * 「领域就是 bot」那一行身份（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的，
-         * 新库靠约束就挡住了；这条护的是**绕过写入路径**弄出来的天然缺失（从备份恢复 / 手写 SQL），
-         * 以及历史库升级前的状态 —— 一个没有身份的 bot，`events.subject` 挂不上它，
-         * 会话也没法回答「我属于哪件事」。
+         * 「这个房存在吗」由**域表**回答（2026-12-11，u249：`entities` 身份表已删）：
+         * 任务 / 项目 / 工作流 run 三处都认不出 ⇒ 这批 items 挂在一个已经没有入口的房上。
+         * 历史调试行会留在这里（记录表本来就没有外键）。
          */
-        id: 'bot-without-identity',
-        level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM bots b LEFT JOIN entities e ON e.id = b.id WHERE e.id IS NULL',
-        detail: 'bot 没有 entities 身份行（领域就是 bot：每个 bot 必须有一行身份）',
+        sql: `SELECT COUNT(*) AS n FROM entity_items i
+              WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = i.entity_id)
+                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)
+                AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.room_id = i.entity_id)`,
+        detail: 'entity_items 挂在不存在的房上（记录表无外键；历史调试行会留在这里）',
     },
     {
         /*

@@ -100,6 +100,7 @@ import { migration as m89 } from './089-turns-table.js';
 import { migration as m90 } from './090-asks-table.js';
 import { migration as m91 } from './091-flow-single-bot.js';
 import { migration as m92 } from './092-flow-room-id.js';
+import { migration as m93 } from './093-drop-entities.js';
 import type { Migration } from './types.js';
 
 /**
@@ -202,6 +203,7 @@ export const migrations: readonly Migration[] = [
     m90,
     m91,
     m92,
+    m93,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
