@@ -13,9 +13,10 @@
 //   · 不依赖 Jaeger / Langfuse（它们可能没配、连不上、或只采样了一部分）；
 //   · 按 **turnId** 筛而不是 traceId —— 界面手里有的是前者。
 //
-// 与 `RequestCompositionPanel` 的分工（两个面板回答同一轮的两个面）：
+// 与「请求构成」面板的分工（后者 2026-12-11 已随 `chat.requests` 下线，现在只有这一个）：
 //   · 那个：「发出去的内容是什么」（system / tools / messages 三段字节、逐条消息）
 //   · 这个：「跑的过程对不对」（step / llm / tool 的耗时、token、花费、失败原因）
+// 内容面现在走 OTel（`diy2 traces inspect --turn-id`），不再从会话日志读。
 
 import { ChevronDown, ChevronRight } from "lucide-react";
 import * as React from "react";

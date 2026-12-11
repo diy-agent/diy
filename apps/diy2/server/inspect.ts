@@ -252,7 +252,12 @@ interface JournalRequest {
     readonly fullText?: { readonly system?: string; readonly messages?: unknown; readonly tools?: unknown };
 }
 
-/** 一轮的 request 记录（按 (房间,bot) 分文件，所以缺省要扫全部 bot 的文件） */
+/** 一轮的 request 记录（按 (房间,bot) 分文件，所以缺省要扫全部 bot 的文件）。
+ *
+ * ⚠️ **只对历史会话有效**（2026-12-11）：`request` 记录已移出会话日志（它是卡顿的根因），
+ * 新会话里一条都没有 —— 所以先做一次廉价的文本探测，没有就直接返回，不解析整份文件。
+ * 等老会话被 `commit()` 重写清空之后，这个函数与它对 `JournalRequest` 的依赖可以整段删掉。
+ */
 function journalRequestsOf(
     dir: string,
     turnId: string,
@@ -277,6 +282,8 @@ function journalRequestsOf(
         } catch {
             continue;
         }
+        // 廉价短路：新会话里没有 request 记录（`request` 已移出日志），别为它解析整份文件
+        if (!text.includes('"request"')) continue;
         for (const record of parseJournal(text)) {
             if (record.type !== 'request') continue;
             if (record.turnId !== turnId) continue;

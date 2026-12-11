@@ -13,7 +13,8 @@
 //        `Buffer.byteLength(text, 'utf8')`，键名保留 `*_bytes` 就是真字节；
 //     2. 他们的 `tools[].name` 取 `tool.name` 恒空（ai-sdk 请求体是数组，名字在
 //        `tools[i].function.name`）—— 这里按 schema 挖。
-//   落点也不同：他们落会话日志（`diy2.chat.requests`），这里落 span 属性；两处同源不冲突。
+//   落点也不同：他们落会话日志（`diy2.chat.requests`，2026-12-11 已下线），这里落 span 属性 ——
+//   现在**只有**这一条（会话日志里的 `request` 记录已移出，见 2026-12-11 的卡顿调查）。
 //
 // ── 纪律 ──
 //   · **永不抛**：挂在 fetch 热路径上，观测失败不许让请求失败；
