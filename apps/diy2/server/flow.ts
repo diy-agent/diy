@@ -32,7 +32,6 @@ import {
     flowRoomData,
     isBotStage,
     isEndStage,
-    stageBotUse,
     stageIndex,
     stageInstruction,
     validateStages,

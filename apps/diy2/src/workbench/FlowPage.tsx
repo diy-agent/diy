@@ -913,9 +913,8 @@ ${snap.stages
         const exec = stage.executor;
         const head = `    - id: ${stage.id}\n      name: ${stage.name}\n      executor:\n        type: ${exec.type}`;
         if (exec.type !== 'bot') return head;
-        // 只有 bot 有 data：use（缺省 owner 就不写）+ instruction
-        const use = exec.data.use === undefined || exec.data.use === 'owner' ? '' : `\n        use: ${exec.data.use}`;
-        return `${head}${use}\n        data:\n          instruction: ${JSON.stringify(exec.data.instruction)}`;
+        // 只有 bot 有 data：instruction（`use` 已废弃，2026-12-11 一房一 bot）
+        return `${head}\n        data:\n          instruction: ${JSON.stringify(exec.data.instruction)}`;
     })
     .join('\n')}
 

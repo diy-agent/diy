@@ -113,12 +113,10 @@ export function renderSpecYaml(spec: SpecFile): string {
          */
         const row: Record<string, unknown> = { id: stage.id, name: stage.name };
         if (stage.executor.type === 'bot') {
+            // `use` 已废弃（2026-12-11 一房一 bot）：不再写出去，读的时候也会被忽略
             row['executor'] = {
                 type: 'bot',
-                data: {
-                    ...(stage.executor.data.use === 'new' ? { use: 'new' } : {}),
-                    instruction: stage.executor.data.instruction,
-                },
+                data: { instruction: stage.executor.data.instruction },
             };
         } else {
             row['executor'] = { type: stage.executor.type };

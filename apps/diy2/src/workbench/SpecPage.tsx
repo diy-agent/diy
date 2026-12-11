@@ -65,7 +65,6 @@ function toYaml(spec: SpecDetail): string {
          */
         if (stage.executor.type === 'bot') {
             lines.push('      data:');
-            lines.push(`        use: ${stage.executor.data.use ?? 'owner'}`);
             if (stage.executor.data.instruction !== '') {
                 // 指令里可能有换行：yaml 的 `|` 块标量能原样保留
                 lines.push('        instruction: |');
