@@ -116,3 +116,41 @@
 | E-2 | PR #847 | 事件类型登记表 + 未登记念一句（`src/event-kinds.ts`） |
 
 判据都取在**生产库快照**（`VACUUM INTO` 副本）上跑一遍迁移 + 对账，不是只看测试绿。
+
+## 8. 2026-12-11 复盘：还剩几层壳（重新想一遍）
+
+<!-- numbers-ok: 2026-12-11 对生产副本 /tmp/v5.db（跑完 083/084/085 的那份）一次性盘点；表名 / 行数是那一刻的 -->
+判据同上：只数「同一件事存了两份」的东西，不按表数量削。
+
+### 8.1 §0 目标表的现状
+
+| 指标 | 目标 | 今天 | 差在哪 |
+|---|---|---|---|
+| 以 room 为主体的东西 | 0 | `room_members` 已删、`room_status` 已删、`room_entries` 已退役（改成 item 的派生视图）；**只剩 `roomId` 这个名字** | 命名（1208 处），纯机械，性价比最低 |
+| 事件 kind 种类 | ≤ 8 | 登记表 11 种：`delivery.failed/cancelled`、`ask.asked/answered/cancelled`、`task.unit.added/updated/dropped`、`task.journal`/`project.journal`/`workflow.journal` | 三本日志是同一件事；`ask.cancelled` 与 `ask.answered` 是同一张卡的两个终态 |
+| 会话能自己回答 | 说了什么 / 读到哪 / 哪轮没收尾 / 哪条没送到 | 四条都在（`entity_items` / `bot_room_cursors` / `turn_open` / `delivery.failed`） | 但「读到哪」与「哪轮没收尾」各是两张表 |
+
+> 生产里 `delivery.queued/working/delivered` 那 3594 条是**历史**（072 回填 + #846 之前写的）；
+> 代码里已经没有这三个的写方（只留 `delivery.failed` / `delivery.cancelled`）—— 也就是说
+> 「13 种」这个数字今天只剩历史行，往前写的是 11 种。
+
+### 8.2 候选（按性价比排）
+
+| # | 砍什么 | 证据 | 代价 / 判据 |
+|---|---|---|---|
+| 1 | **删三张死表**：`inbox`（0 行、0 处引用）、`flow_specs`（0 行；spec 真源已落 `~/diy2/flow/specs/` 文件）、`entity_links`（0 行，只剩一处 `blocks` 读） | 上面三张的行数与引用面 | 小：删表 + 删一处读点；判据 = `rg inbox\|flow_specs\|entity_links` 只剩迁移文件 |
+| 2 | **「读到哪」并一张**：`bot_room_cursors`（55 行，键 bot+room）与 `entity_read`（59 行，键 entity）→ `read_cursor(reader, entity, seq)`，`reader` = `human` / bot id | 两张表的键与语义在 `db.ts` 里各写一遍 | 中：迁移搬行 + 两处读写改写；判据 = 未读角标与回放水位逐房不变（有测试） |
+| 3 | **「一轮」并一张**：`turn_open`（3 行，开着的轮）与 `turn_settlements`（1562 行，收尾的轮）→ 一张 `turns`（`ended_at IS NULL` = 未收尾）+ 部分索引 | `turn_open` 就是 `settlements` 的「还没写进来」那半 | 中：重启恢复逻辑只用一张表，崩溃窗口的幂等测试要补；判据 = kill -9 后重启仍能认出未收尾的轮、且不重复投递 |
+| 4 | **事件 kind 11 → 8**：`task.journal`/`project.journal`/`workflow.journal` → 一条 `journal`（`data.type` 带类别）；`ask.cancelled` 并进 `ask.answered`（终态 + `data.reason`） | 三本日志的读法是同一段代码（`journalOf`），只是 scope 不同 | 小：读点 3 处 + 迁移（历史行不改，读路径兼容）；判据 = 日志栏三处显示不变、ask 卡片的三态不变 |
+| 5 | 命名：`roomId` → `domainId`（**1208 处**，早先估的 421 是旧数） | `rg -c roomId` | 大 diff、零行为收益；建议**不做**，或最后一次性机械替换 |
+
+### 8.3 建议顺序
+
+**1 → 4 → 2 → 3，第 5 条不做**。理由：前两条是「删掉不用的东西」，风险接近零、还能把词表和读点先理顺；
+`read_cursor` / `turns` 才是真正动数据的，放后面，且各自有可量化的判据（未读角标、重启恢复）。
+
+### 8.4 不做 / 待核
+
+- **不合并 `bots` 与 `entities`**：它们今天 1:1，但 `bots` 有模型 / 状态 / 性格这些业务列，合进去等于把身份表变成大宽表。
+- **`flow_step_runs`（31 行）与 `turn_settlements`（1562 行）不是同一件事**：前者是「这一步的结论与输入」（业务账），后者是「这一轮的用量与结算」—— 核过，保留。
+- `deliveries`（3475 行）继续留着：它是可 UPDATE 的业务账，事件里只留 failed / cancelled 两条（v2 §5 已定）。
