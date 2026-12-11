@@ -2917,7 +2917,7 @@ function deliveryEventOf(state: string): string | undefined {
                    -- 列名仍叫 template_id：改列名要新开一条迁移，而「名字只给人看」
                    -- 的价值不值得再动一次表结构。语义以 FlowRun.specId 为准。
                    (id, owner_type, owner_id, title, template_id, spec_version, stages, current_stage, status, reason, gear,
-                    doc, acceptance, history, room_id, bots, round, created_at, updated_at)
+                    doc, acceptance, history, room_id, bot_id, round, created_at, updated_at)
                  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  -- ★ 这份 SET 列表是**手写的第二份字段表**：上面 INSERT 的列 +（除 id/created_at 外）
                  -- 这里都得出现，否则「改了字段但重存后没变」—— 加 spec_version 时就是这么漏的：
@@ -2929,7 +2929,7 @@ function deliveryEventOf(state: string): string | undefined {
                    stages=excluded.stages, current_stage=excluded.current_stage,
                    status=excluded.status, reason=excluded.reason, gear=excluded.gear,
                    doc=excluded.doc, acceptance=excluded.acceptance,
-                   history=excluded.history, room_id=excluded.room_id, bots=excluded.bots,
+                   history=excluded.history, room_id=excluded.room_id, bot_id=excluded.bot_id,
                    round=excluded.round, updated_at=excluded.updated_at`,
             ).run(
                 run.id,
@@ -2947,7 +2947,7 @@ function deliveryEventOf(state: string): string | undefined {
                 JSON.stringify(run.acceptance),
                 JSON.stringify(run.history),
                 run.roomId,
-                JSON.stringify(run.bots),
+                run.botId,
                 run.round,
                 run.createdAt,
                 run.updatedAt,
@@ -3341,6 +3341,23 @@ function deliveryEventOf(state: string): string | undefined {
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
         roomStatusOf(roomId: string): RoomStatus {
+            /*
+             * 工作流房：状态来自 **run 自己**（2026-12-11 一房一 bot）。
+             *
+             * 以前暂停/取消会把 `bots.state` 写成 paused/stopped，落在**阶段 bot** 上；
+             * 一房一 bot 之后没有阶段 bot 了，那个 bot 就是任务房那个助手 —— 往它身上写
+             * 等于把派活的人自己停了（实测：取消一条 run，我的 bot 变成 stopped）。
+             * 所以工作流房改成从 `flow_runs` 派生：cancelled → stopped、pending(manual)
+             * → paused、其余 active。判据不变（重启后不续跑），副作用不再外溢。
+             */
+            const run = db
+                .prepare('SELECT status, reason FROM flow_runs WHERE room_id = ?')
+                .get(roomId) as { status?: string; reason?: string } | undefined;
+            if (run !== undefined) {
+                if (run.status === 'cancelled') return 'stopped';
+                if (run.status === 'pending' && run.reason === 'manual') return 'paused';
+                return 'active';
+            }
             const row = db.prepare('SELECT state FROM bots WHERE id = ?').get(roomId) as
                 | { state?: string }
                 | undefined;
@@ -4035,13 +4052,11 @@ function deliveryEventOf(state: string): string | undefined {
 function flowRunOfRow(row: Record<string, unknown>): FlowRun {
     const roomId = row['room_id'];
     const currentStage = row['current_stage'];
-    let bots: Record<string, string> = {};
-    try {
-        const parsed = JSON.parse(String(row['bots'] ?? '{}')) as unknown;
-        if (typeof parsed === 'object' && parsed !== null) bots = parsed as Record<string, string>;
-    } catch {
-        bots = {};
-    }
+    /*
+     * 单 bot（2026-12-11）：以前是「阶段 → bot」的 JSON 映射，现在只有一列 `bot_id`。
+     * 迁移 091 把老映射折叠成一个 id（映射里本来就是同一个值）。
+     */
+    const botId = String(row['bot_id'] ?? '');
     return {
         id: String(row['id']),
         title: String(row['title']),
@@ -4059,7 +4074,7 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
         acceptance: parseAcceptance(flowJson(row['acceptance'])),
         history: parseHistory(flowJson(row['history'])),
         roomId: typeof roomId === 'string' ? roomId : null,
-        bots,
+        botId,
         round: Number(row['round'] ?? 0),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),

@@ -233,7 +233,8 @@ export interface FlowSnapshot {
     readonly acceptance: readonly FlowAcceptanceItem[];
     readonly history: FlowRun['history'];
     readonly roomId: string | null;
-    readonly bots: Record<string, string>;
+    /** 这个 run 的唯一执行者（2026-12-11 一房一 bot） */
+    readonly botId: string;
     readonly round: number;
     readonly stepRuns: readonly FlowStepRun[];
     /** 能回退到的阶段（之前的所有阶段） */
@@ -505,155 +506,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         return [...ids].sort();
     }
 
-    /**
-     * 阶段 bot：一个**专建**的阶段 bot（`flow-stage` 领域，名字取阶段名）。
-     *
-     * 只给 `executor: { type: bot, data: { use: new } }` 的阶段调 —— `use: owner` 的阶段
-     * 直接用 room 的 owner bot（工作流助手），不建 profile 也不建实例。
-     *
-     * `ensureBot` 要求该领域有一个 profile 当出生模板 —— 第一次用时从任务 bot 的 profile 复制一份，
-     * 这样模型 / 颜色跟着任务助手走，又不会每次启动都建新 profile。
-     */
-    function ensureStageBot(runId: string, stage: FlowStage): string {
-        /*
-         * 2026-12-09：出生模板没了，阶段 bot 就是一个普通 bot 行。
-         *
-         * 名字不用在这里定 —— 用户 2026-12-09 裁：「名字在本 room 统一为 bot，相对其他 room
-         * 就是实体名」；阶段职责本来就已经由 `本阶段职责：…` 那行进 prompt（见 `promptOf`），
-         * 不再靠 profile.instructions 带一份。
-         */
-        return store.ensureBot('flow-stage', `${runId}:${stage.id}`);
-    }
-
-    /**
-     * 按新的阶段序列把 bot 与房间成员对齐（2026-12-06，u184）。
-     *
-     * ## 为什么需要这个函数
-     *
-     * 用户报的故障（`fl-01a24a6c`）：spec 把 `pr` + `merge` 合成 `pr-merge` 并推送后，
-     * `run.stages` 换了、`run.bots` 没换 —— 当前阶段在 bots 里找不到，`launch()` 静默返回，
-     * run 永远 `running` 而没人干活。用户的原话：「spec 的更新，确实应该是各方面都更新掉，
-     * 比如加了 node，那就要加 bot」「如果删了 node，但 bot 还留在 room，也不对」。
-     *
-     * ## 为什么不能用「名字对」
-     *
-     * bot 的 `domain_id` 是 `${runId}:${stage.id}` —— 身份**是从阶段 id 拼出来的**。
-     * 推新 spec 后阶段 id 变了（`pr` → `pr-merge`），拼出来的 domain 也就变了，
-     * 于是必须真的建一个新的 bot，而不是「找一个名字像的」。
-     *
-     * ## 三个动作
-     *
-     * · 新阶段 → `ensureStageBot` 建 bot（顺便建 / 更新它的 profile，名字 = 阶段名）；
-     * · 老阶段不在了 → **软删** bot（用户明确要求：「bot 应该被软删除，即不再 room 里出现，
-     *   也许恢复的时候还能用得上」）；
-     * · 阶段还在但改了名 / 改了 instruction → 同步 profile（**不用重建 bot**，它的 session 接着用）。
-     *
-     * 最后把房间成员**整体设成**「任务 bot + 当前存活阶段 bot」，一次到位 —— 分成 add / remove
-     * 两个动作就要调用方自己算差集，而算差集正是容易算错的地方。
-     *
-     * ## 幂等
-     *
-     * 反复调同一份 stages 不产生任何副作用（`ensureBot` 有就返回、`softDeleteBot` 幂等、
-     * `setRoomMembers` 是整体设）。所以 start 与 pushSpec 都可以无脑调它。
-     *
-     * ## `syncMembers` 为什么可关
-     *
-     * `start()` 里房间还没存进库（要先有 bots 才能拼出 members 一起 saveRoom），
-     * 那时调 `setRoomMembers` 是往一个不存在的房间写 —— 所以起跑路径传 `false`（成员由它自己算完保存），
-     * 推送路径传 `true`（房间已经在，必须把成员改掉）。
-     */
-    function reconcileStageBots(
-        run: FlowRun,
-        stages: readonly FlowStage[],
-        ownerId: string,
-        opts?: { syncMembers?: boolean },
-    ): Record<string, string> {
-        const ownerBot = store.ensureBot(run.ownerType, ownerId);
-        const bots: Record<string, string> = {};
-        const alive = new Set<string>();
-        for (const stage of stages) {
-            /*
-             * **只有「会执行」的阶段才有 bot**（2026-12-08，u211/u212）：
-             *   · `type: human` —— 人审批，没有可指令的东西，@ 列表里也不需要多一个人；
-             *   · `type: end`   —— 终态是**虚拟节点**：没有 bot，不执行，只是「走完了」的落点。
-             * 旧口径是「有几个节点就有几个 bot」，那让 end 也占一个席位、还让 `pr-merge`
-             * 这种动作阶段留下一条 failed 记录（「没有对应的 bot」）。
-             */
-            if (!isBotStage(stage)) continue;
-            /*
-             * `use: owner` —— 复用 room 的 owner bot（工作流助手），它记得整个 run。
-             * 这一段不建 profile、不建实例，`run.bots` 里只是**指过去**。
-             */
-            if (stageBotUse(stage) === 'owner') {
-                if (ownerBot === undefined) continue;
-                bots[stage.id] = ownerBot;
-                alive.add(ownerBot);
-                continue;
-            }
-            const existing = run.bots[stage.id];
-            /*
-             * 阶段还在且已经有 bot → 复用，**不再拼 domain 去建新的**。
-             * 为什么这一步不能省：`ensureStageBot` 按 `${runId}:${stage.id}` 算 domain，
-             * 对同一份 stages 会返回同一个 bot，但推送时 `run.stages` 换的是「新序列」，
-             * 而 `run.bots` 里存的是「启动时那批」—— 直接全部重建会让所有阶段 bot 都变成新的，
-             * 正在跑的那一轮持有的 session 就整个丢了。
-             */
-            if (existing !== undefined && !alive.has(existing)) {
-                /*
-                 * 可能是一条**被软删过的**记录（阶段删了又加回来，`run.bots` 还存着旧 id）。
-                 * 不复活就会得到一个 deleted_at 非空的 bot —— 它在 listBots 里看不见，
-                 * 发起任务也找不到它，等于静默失败（正是本次要修的那类 bug）。
-                 *
-                 * 复活后还要确认行真的在：老库 / 手工清理可能把 bot 行硬删了，
-                 * 只恢复一个 id 会得到「run.bots 有、bots 表没有」的幽灵。
-                 */
-                store.restoreBot(existing);
-                if (store.listBots().some((row) => row.id === existing)) {
-                    bots[stage.id] = existing;
-                    alive.add(existing);
-                    continue;
-                }
-            }
-            const botId = ensureStageBot(run.id, stage);
-            bots[stage.id] = botId;
-            alive.add(botId);
-        }
-        /*
-         * 退掉「已经不属于任何阶段」的 bot。
-         *
-         * 判断依据是「被重建后的 bots 用过没有」而不是「在不在新 stages 里」：
-         * 后者会误删「两个阶段指向同一个 bot」这种（虽然现在不会发生，
-         * 但判据写在「用没用过」上更稳）。
-         */
-        // 用 Set 去重：两个阶段理论上可能指向同一个 bot，重复 softDelete 虽幂等但没必要
-        for (const botId of new Set(Object.values(run.bots))) {
-            if (alive.has(botId)) continue;
-            /*
-             * **owner bot 不在阶段建的**：它是 `store.ensureBot(ownerType, ownerId)` 给任务 / 项目建的那个
-             * （工作流助手）。旧快照里某个阶段用过 owner、新定义里不用了，这里就会把它列进「没人用了」
-             * —— 软删它等于把任务助手删掉。
-             */
-            if (botId === ownerBot) continue;
-            store.softDeleteBot(botId);
-        }
-        /*
-         * 房间成员 = **单 bot**（2026-12-08 用户裁：「保持默认为单一 bot 形式」）。
-         *
-         * 旧口径是「任务 bot + 每个存活阶段 bot」，来自「一个节点一个 bot」。u198 之后阶段
-         * 默认 `use: owner`，本质上就是同一个 bot，摊开只会把同一个 id 写多行；而默认
-         * `use: new` 的旧 spec 推送一次就会把一堆阶段 bot 又塞回成员表 —— 那正好是用户
-         * 这次要求改掉的行为。所以这里只写 owner 那一个。
-         *
-         * 旧 spec（`use: new`）仍会建专建 bot、仍会记在 `run.bots` 里 —— 只是**不给席位**；
-         * 执行时直接用它，不需要它是房间成员（成员表决定的是「@ 列表与投递对象」）。
-         */
-        if (opts?.syncMembers === true && run.roomId !== null && ownerBot !== undefined) {
-            deps.setRoomMembers(run.roomId, [ownerBot]);
-        }
-        return bots;
-    }
-
-
     function save(run: FlowRun, patch: Partial<FlowRun> & Pick<FlowRun, 'updatedAt'>): FlowRun {
         const next: FlowRun = { ...run, ...patch };
         store.saveFlowRun(next);
@@ -694,7 +546,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      */
     function stallOfStep(run: FlowRun, step: FlowStepRun): StallVerdict {
         const roomId = run.roomId;
-        const botId = run.bots[step.stage];
+        const botId = run.botId;
         const activity: BotActivity | undefined =
             roomId === null || botId === undefined ? undefined : activityOf(roomId, botId);
         return judgeStall({
@@ -755,7 +607,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         if (now() - step.updatedAt < NUDGE_AFTER_MS) return;
         // 房间忙 = 还有一轮在跑，这不是「没人管」
         if (deps.isRoomBusy(run.roomId)) return;
-        const botId = run.bots[stageId];
+        const botId = run.botId;
         if (botId === undefined) return;
         /*
          * 「这一步被问过几次」的窗口 = 进入当前阶段的时刻之后。
@@ -991,7 +843,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             acceptance: run.acceptance,
             history: run.history,
             roomId: run.roomId,
-            bots: run.bots,
+            botId: run.botId,
             round: run.round,
             stepRuns: steps,
             backTargets: backTargetsOf(stages, run.currentStage),
@@ -1066,8 +918,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
     /** 启动某个 bot 阶段的一次执行 */
     async function launch(run: FlowRun, stage: FlowStage): Promise<void> {
         if (run.roomId === null) return;
-        const botId = run.bots[stage.id];
-        if (botId === undefined) {
+        const botId = run.botId;
+        // `''` = 这条 run 还没绑 bot（老数据 / 手工清过）—— 与「没有映射」同一种处境
+        if (botId === '') {
             /*
              * 不能静默 return（2026-12-06，u185）。
              *
@@ -1085,7 +938,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 runId: run.id,
                 stage: stage.id,
                 status: 'failed',
-                output: { error: `阶段「${stage.name}」没有对应的 bot（run.bots 里没有 key「${stage.id}」）` },
+                output: { error: `阶段「${stage.name}」没有执行者（run.botId 为空）` },
                 input: promptOf(run, stage),
                 createdAt: now(),
                 updatedAt: now(),
@@ -1325,13 +1178,12 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 acceptance,
                 history: [],
                 roomId: null,
-                bots: {},
+                botId: '',
                 round: 0,
                 createdAt: now(),
                 updatedAt: now(),
             };
-            const bots = reconcileStageBots(draftRun, stages, ownerId, { syncMembers: false });
-            /*
+                /*
              * 成员只写 botId（2026-12-09）：身份表直接从 `bots` 行现算名字 / 颜色，
              * 不再需要 `profileId` 这个反查键。
              */
@@ -1344,7 +1196,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 阶段之间就是同一个 bot，摊开只会写出重复行；而**旧口径下真建出来的阶段 bot
              * 也不该再占席位**（用户明确要求：不要再把别的 bot 自动加进 flow room）。
              *
-             * `use: new` 的专建 bot 仍会建、仍记在 `run.bots`，但不给席位。
+             * 一房一 bot（2026-12-11 用户裁「彻底去掉多 bot room」）：阶段不再建自己的 bot，
+             * `run.botId` 就是 owner bot 那一个 —— 阶段之间只是提示词里的「本阶段职责」不同。
              */
             const ownerBot = store.ensureBot(ownerType, ownerId);
             const members = (ownerBot === undefined ? [] : [ownerBot]).map((botId) => memberOf(botId));
@@ -1365,7 +1218,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 acceptance,
                 history: [{ at: now(), action: 'start', to: stages[0]!.id, by: 'human' }],
                 roomId,
-                bots,
+                botId: ownerBot ?? '',
                 round: 0,
                 createdAt: now(),
                 updatedAt: now(),
@@ -1434,13 +1287,10 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const next = save(run, { gear, updatedAt: now() });
             syncRoom(next);
             /*
-             * 继续 = 这一摊又活了（u57）：暂停/停止都会把 `bots.state` 记成 paused/stopped，
-             * 而重启续跑就靠它甄别 —— 不在这里拉回 active 的话，人点了「继续」、
-             * 机器一重启又被打回「不续跑」。切回手动挡不算继续，保持原状态。
+             * 切挡只改 run 自己（2026-12-11 一房一 bot）：`roomStatusOf(房)` 对工作流房直接
+             * 从 `run.status` / `gear` 派生「停没停」，不再往 bot 上写状态 —— 那个 bot 同时
+             * 还是任务房的助手，把它标成 paused 等于把派活的人自己停了。
              */
-            if (gear === 'auto') {
-                for (const botId of new Set(Object.values(next.bots))) store.setRoomStatus(botId, 'active');
-            }
             /*
              * **不阻塞**（2026-12-05 用户实测「按下去等半天」）：
              * 切挡只是改一个开关，返回后再做副作用。之前 await saySystem + await tick，
@@ -1514,7 +1364,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run === undefined) return;
             if (run.status === 'completed' || run.status === 'cancelled') return;
             // 只有**当前阶段那个 bot** 的轮次才和工作流有关（房间成员里还有别的 bot）
-            const stageBot = run.currentStage === null ? undefined : run.bots[run.currentStage];
+            const stageBot = run.currentStage === null ? undefined : run.botId;
             if (stageBot === undefined || stageBot !== input.botId) return;
             reapStalled(run.id);
             await nudgeIfSilent(run.id);
@@ -1771,8 +1621,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                  * 用户按了暂停、机器一重启就自己跑起来（2026-12-03 报过的担忧）。
                  * 状态落在 `bots.state`（不再是 room_status）：「这一摊停没停」是这个 bot 的事。
                  */
-                // 落在**这一步的 bot** 上（工作流房的 bot id 是 `<runId>:<stage>`，不是房间 id）
-                for (const botId of new Set(Object.values(next.bots))) store.setRoomStatus(botId, 'paused');
                 await deps.saySystem(next.roomId, '已暂停：正在跑的这一轮被打断，不再往下推进。');
             }
             /*
@@ -1856,8 +1704,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 updatedAt: now(),
             });
             syncRoom(next);
-            // 取消 = 这一摊停了（u57）：落 `bots.state = stopped`，重启也不再自动续跑
-            for (const botId of new Set(Object.values(next.bots))) store.setRoomStatus(botId, 'stopped');
+            // 「停了」由 run.status 表达（`roomStatusOf` 对工作流房从它派生），不写 bot.state
             if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
         },
 
@@ -1988,18 +1835,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             });
             syncRoom(patched);
             /*
-             * 把 bot / 房间成员按新阶段序列对齐（2026-12-06，u184）。
-             *
-             * 这是本次修的真实位置：用户报的 `fl-01a24a6c` 里，旧 v1 的 `pr` + `merge` 被推成
-             * `pr-merge` 之后，`run.bots` 里只有 `pr` 与 `merge`，当前阶段 `pr-merge` 找不到
-             * bot → `launch()` 静默返回 → run 永远 `running` 但没人干活。
-             *
-             * 用户的原话是这个函数的规格：「spec 的更新，确实应该是各方面都更新掉，
-             * 比如加了 node，那就要加 bot」「如果删了 node，但 bot 还留在 room，也不对。
-             * bot 应该被软删除」—— 两条都在 `reconcileStageBots` 里。
-             *
-             * 在 `tick()` **之前**做：tick 要拿 `run.bots` 找当前阶段的执行者，
-             * 顺序反了就是「用旧表找新阶段」，没找到又静默返回。
+             * 阶段序列变了，**执行者不变**（2026-12-11 一房一 bot）：以前这里要把
+             * `run.bots` 按新阶段重算、软删没主的阶段 bot —— 现在只有一个 bot，
+             * 那条「加了节点要加 bot、删了节点要软删 bot」的规矩整体失效。
              */
             /*
              * 把结果接回 `patched`（用 let 重赋值，**不是**另起一个新变量）：
@@ -2008,7 +1846,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * —— 正是这个 bug 的同一个病（数据对了，用的时候还是旧的）。
              */
             patched = save(patched, {
-                bots: reconcileStageBots(patched, next.stages, patched.ownerId, { syncMembers: true }),
+                // 阶段变了不换 bot：一个 run 只有一个执行者（2026-12-11 一房一 bot）
                 updatedAt: now(),
             });
 

@@ -27,7 +27,7 @@ function base(): FlowRun {
         acceptance: [],
         history: [],
         roomId: null,
-        bots: {},
+        botId: 'bot-x',
         round: 0,
         createdAt: 1,
         updatedAt: 1,

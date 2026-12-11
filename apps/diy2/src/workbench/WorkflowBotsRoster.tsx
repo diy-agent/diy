@@ -84,14 +84,14 @@ interface Seat {
 export function WorkflowBotsRoster({
     roomId,
     stages,
-    bots,
+    botId,
     currentStage,
 }: {
     roomId: string;
     /** 阶段序列（顺序 = 名册顺序：spec 里的阶段顺序，不按名字排） */
     stages: ReadonlyArray<{ id: string; name: string }>;
-    /** `flow.status` 的 `bots`（阶段 id → bot id） */
-    bots: Record<string, string>;
+    /** `flow.status` 的 `botId`（这个 run 的唯一执行者；2026-12-11 一房一 bot） */
+    botId: string;
     /** 当前阶段：那一行画成「当前」 */
     currentStage: string | null;
 }): React.JSX.Element {
@@ -133,17 +133,18 @@ export function WorkflowBotsRoster({
     const [cooldowns, setCooldowns] = React.useState<Record<string, number>>({});
     const [tick, setTick] = React.useState(() => Date.now());
 
-    // ── 席位名单：阶段顺序优先，再补房间里不属于任何阶段的成员（主 bot 排第一） ──
+    /*
+     * 席位名单：**一行**（2026-12-11 一房一 bot）。
+     *
+     * 以前是「阶段 id → bot」的映射摊开成多行（每个阶段一行），那来自「一个节点一个 bot」；
+     * 现在阶段只是同一个 bot 的不同要求，多行只会让人以为是几个不同的执行者。
+     * 名字取**当前阶段**的名字 —— 名册上那一行代表「现在谁在干」，而不是「有多少人」。
+     */
     const seats = React.useMemo<Seat[]>(() => {
-        const stageSeats: Seat[] = stages
-            .filter((stage) => bots[stage.id] !== undefined)
-            .map((stage) => ({ botId: bots[stage.id] ?? '', name: stage.name, stage: stage.id }));
-        const taken = new Set(stageSeats.map((seat) => seat.botId));
-        const others = botRows
-            .filter((row) => row.roomId === roomId && !taken.has(row.botId))
-            .map((row) => ({ botId: row.botId, name: row.botName }));
-        return [...others, ...stageSeats];
-    }, [stages, bots, botRows, roomId]);
+        if (botId === '') return [];
+        const stageName = stages.find((stage) => stage.id === currentStage)?.name;
+        return [{ botId, name: stageName ?? 'bot', ...(currentStage === null ? {} : { stage: currentStage }) }];
+    }, [stages, botId, currentStage]);
 
     const sessionOf = (botId: string): SessionInfo | undefined => sessions.find((session) => session.botId === botId);
     const rowOf = (botId: string) => botRows.find((row) => row.botId === botId && row.roomId === roomId);

@@ -47,6 +47,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
     'flow-runs': 'd20a073cc83705b3', /* 050-flow-runs.ts */
     'flow-runs-spec-version': 'cda2a6a20a1d426c', /* 057-flow-run-spec-version.ts */
+    'flow-single-bot': '06a2bd090d18936d', /* 091-flow-single-bot.ts */
     'flow-specs': '1ca814e782130a19', /* 056-flow-specs.ts */
     'flow-state': '30fafddbb4135011', /* 052-flow-state.ts */
     'fold-bots': 'c2da4d530e84a40c', /* 014-fold-bots.ts */

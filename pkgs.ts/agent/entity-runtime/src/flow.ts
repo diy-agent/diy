@@ -187,8 +187,15 @@ export interface FlowRun {
     readonly acceptance: readonly FlowAcceptanceItem[];
     readonly history: readonly FlowHistoryEntry[];
     readonly roomId: string | null;
-    /** 阶段 → bot id（bot 阶段才有） */
-    readonly bots: Record<string, string>;
+    /**
+     * 这个 run 的**唯一** bot（一房一 bot 一 session，2026-12-11 用户裁）。
+     *
+     * 以前是「阶段 → bot」的映射（`Record<stageId, botId>`），因为当时的设计是「一个节点一个
+     * bot」；u198 之后阶段只是同一个 bot 的不同要求，映射里每个 key 都指向同一个 id ——
+     * 多出来的只是「谁在跑这一阶段」的假象（实测生产 12 条 run 里 11 条映射值全同）。
+     * 现在只存一个 id：阶段由 `currentStage` 表达，执行者永远是它。
+     */
+    readonly botId: string;
     /** 打回次数 */
     readonly round: number;
     readonly createdAt: number;
