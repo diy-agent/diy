@@ -25,7 +25,7 @@ import { describeConfig, isProdHome, modelConfigHint, resolveConfig } from './co
 import { declareRuntimeEnv } from './runtime-env';
 import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { installAppLog } from './log';
-import { installTracing } from './trace';
+import { installTracing, traceCapText } from './trace';
 import { announce, retract } from './registry';
 import { createDiy2App } from './app';
 import { resumeIfEnabled, resumeNotice } from './resume';
@@ -93,7 +93,11 @@ if (tracing.enabled && tracing.dir !== undefined) {
     const content = contentCapturePlanOf();
     boot.info('调用链落本地文件', {
         dir: tracing.dir,
-        content: content.enabled ? `on (≤${String(content.maxChars)} 字/条)` : 'off',
+        // 捕获永远开（u47）：本地这份**恒带正文**，只有外送受开关控
+        content: `on (≤${String(content.maxChars)} 字/条；本地恒带)`,
+        contentExported: content.enabled ? 'on' : 'off（外送只发元数据）',
+        // 体积上限（u48）：正文默认开以后一轮 ~600KB，得让人知道盘上最多占多少
+        cap: traceCapText(),
     });
 }
 // 与生产入口同一句话：推了外部后端就得让人一眼看见，否则「有没有上行」只能靠猜

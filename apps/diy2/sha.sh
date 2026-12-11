@@ -297,7 +297,8 @@ seed() {
 # 现在的做法：把某个库所在的目录当数据根起主 app —— 启动时只读探一次库的版本，
 # 有待迁移就停在迁移屏（工作台不会挂载，也就不会拉 rooms/bots/models 糊屏），
 # 迁完自动换成真 app、同一个端口。
-#   mkdir -p /tmp/rehearsal && cp ~/.diy2/diy2.db /tmp/rehearsal/
+#   mkdir -p /tmp/rehearsal
+#   sqlite3 ~/.diy2/diy2.db ".backup /tmp/rehearsal/diy2.db"   # 库已是 WAL：别用 cp（-wal 里的事务会丢）
 #   ./sha.sh migrate --db /tmp/rehearsal/diy2.db
 migrate() {
   local db port home

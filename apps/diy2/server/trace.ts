@@ -36,9 +36,11 @@ import {
     type SpanProcessor,
 } from '@opentelemetry/sdk-trace';
 import { FileSpanExporter } from '@diy-agent/log';
+import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';
+import { contentPolicySpanExporter } from './content-policy';
 import { redactingSpanExporter } from './redact';
 import { ringSpanProcessor, SpanRing } from './span-ring';
 import { sendTraceBatch, spoolingSpanExporter } from './spool';
@@ -48,6 +50,39 @@ const PROD_SAMPLE_RATE = 0.1;
 
 /** 全采（`decision: 2` = RECORD_AND_SAMPLED）；不直接依赖 AlwaysOnSampler 是为了能构造参数化实例 */
 const ALWAYS_ON: Sampler = { shouldSample: () => ({ decision: 2 }), toString: () => 'AlwaysOn' };
+
+/** 本地 trace 上限的一句话（启动行里说清「盘上最多占多少」） */
+export function traceCapText(env: NodeJS.ProcessEnv = process.env): string {
+    const rotate = traceRotateOf(env);
+    const mb = Math.round(rotate.maxBytes / 1024 / 1024);
+    return `${String(mb)}MB × ${String(rotate.maxFiles + 1)} 份 × ${String(rotate.maxDays)} 天`;
+}
+
+/** 正整数（或 0）环境变量；不合法就用缺省（宁可用缺省值，也不要「配置写错就关掉轮转」） */
+function sizeEnv(raw: string | undefined, fallback: number): number {
+    const text = raw?.trim();
+    if (text === undefined || text === '') return fallback;
+    const value = Number(text);
+    return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+}
+
+/**
+ * 本地 trace 目录的轮转口径（u48）：**总上限 ≈ maxBytes × (maxFiles + 1)**。
+ *
+ * 为什么做成可调：正文捕获默认开（u47）之后一轮就 ~600KB，缺省的「10MB × 5 份 × 14 天」
+ * 在小盘机器上可能偏大、在排障时又可能偏小。0 = 该项不限（`maxBytes = 0` 则完全不按大小滚）。
+ */
+export function traceRotateOf(env: NodeJS.ProcessEnv = process.env): {
+    maxBytes: number;
+    maxFiles: number;
+    maxDays: number;
+} {
+    return {
+        maxBytes: sizeEnv(env['DIY2_TRACE_MAX_BYTES'], 10 * 1024 * 1024),
+        maxFiles: sizeEnv(env['DIY2_TRACE_MAX_FILES'], 5),
+        maxDays: sizeEnv(env['DIY2_TRACE_MAX_DAYS'], 14),
+    };
+}
 
 export interface TracingOptions {
     /** 数据根（只用于 resource 属性，方便在多实例里分辨是谁） */
@@ -188,7 +223,12 @@ export function installTracing(opts: TracingOptions): Tracing {
         // 本地文件出口（自包含）：与日志同一数据根、同一套轮转口径
         new BatchSpanProcessor({
             ...batchOptions,
-            exporter: new FileSpanExporter({ dir: join(opts.home, 'log', 'trace') }),
+            // 本地这份的**体积上限**（u48）：正文默认开以后一轮就 ~600KB，
+            // 所以要能调、也要能说清上限是多少（见 traceRotateOf 与启动行）。
+            exporter: new FileSpanExporter({
+                dir: join(opts.home, 'log', 'trace'),
+                rotate: traceRotateOf(opts.envVars ?? process.env),
+            }),
         }),
     ];
     // 外部出口：**可能有多条**（2026-12-09 用户裁「改 diy2 支持多出口」）。
@@ -197,23 +237,33 @@ export function installTracing(opts: TracingOptions): Tracing {
     // 每条出口**各自**一个 BatchSpanProcessor + 各自一个 spool 目录 —— 这是「一个后端挂了
     // 不能拖累另一个」的关键：共用队列的话，一个后端卡住会把批次积压到所有人的队列里。
     const exports = otlpExportsOf({ home: opts.home, env, signal: 'traces' });
+    // 外送要不要带正文：与「捕获」拆开（u47）—— 捕获永远开（本地要能看全文），
+    // 外送仍按 `DIY2_OTEL_CONTENT` 的三级裁决。关着就在导出侧把正文属性剔掉。
+    const stripContent = !contentCapturePlanOf(opts.envVars ?? process.env).enabled;
     for (const item of exports) {
         // **出本机之前必须削绝对路径**（见 ./redact）：每条外部出口都是唯一漏斗 ——
         // 埋点那边不用记得每处都削，文件出口也不受影响（它仍留着全路径，排障用）。
         // 装配顺序**不能反**：`redact(spool(otlp))` —— redact 在外。
         // 因为 spool 序列化的是「它下游实际收到的那一份」：redact 在内时它拿到的是原始 span，
         // 盘上就会留一份未脱敏的正文，而「补发」绕过脱敏（实测踩到，见 server/spool.ts 文件头）。
+        // 正文策略（u47）：**外送**受 `DIY2_OTEL_CONTENT` 控 —— 关着就把正文属性剔掉，
+        // 元数据照发。顺序 content(redact(spool(otlp)))：两层都在 spool 之外，
+        // 所以盘上留的、补发的，都是「实际会出去的」那一份（与 redact 同理）。
+        const strip = stripContent;
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
-                exporter: redactingSpanExporter(
-                    spoolingSpanExporter({
-                        // 每个后端一个子目录：互不覆盖，补发也各补各的
-                        dir: join(opts.home, 'log', 'trace', 'spool', item.name),
-                        // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
-                        // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
-                        send: (body) => sendTraceBatch(item.endpoint, item.headers, body),
-                    }),
+                exporter: contentPolicySpanExporter(
+                    redactingSpanExporter(
+                        spoolingSpanExporter({
+                            // 每个后端一个子目录：互不覆盖，补发也各补各的
+                            dir: join(opts.home, 'log', 'trace', 'spool', item.name),
+                            // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
+                            // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
+                            send: (body) => sendTraceBatch(item.endpoint, item.headers, body),
+                        }),
+                    ),
+                    { strip },
                 ),
             }),
         );

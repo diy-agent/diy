@@ -19,7 +19,7 @@ import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
-import { installTracing } from './trace';
+import { installTracing, traceCapText } from './trace';
 import { replaySpool, sendTraceBatch } from './spool';
 import { resolveOtlpAuth } from './otlp';
 import { declareRuntimeEnv } from './runtime-env';
@@ -87,7 +87,11 @@ if (tracing.enabled) {
         otlp: tracing.otlp ?? null,
         auth: tracing.authSource,
         // 正文捕获：开着才有 `gen_ai.input/output.messages`
-        content: content.enabled ? `on (≤${String(content.maxChars)} 字/条)` : 'off',
+        // 捕获永远开（u47）：本地这份**恒带正文**，只有外送受开关控
+        content: `on (≤${String(content.maxChars)} 字/条；本地恒带)`,
+        contentExported: content.enabled ? 'on' : 'off（外送只发元数据）',
+        // 体积上限（u48）：正文默认开以后一轮 ~600KB，得让人知道盘上最多占多少
+        cap: traceCapText(),
     });
 }
 // 离线补发（u4）：上次没发出去、留在 spool 里的批次，endpoint 恢复后**启动即补**。

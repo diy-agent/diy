@@ -58,8 +58,16 @@ export interface RequestRecord {
     readonly segments: readonly RequestSegmentDigest[];
     /** 合计字节（三段之和；用来对账「上游报的 token 涨了，是哪里涨的」） */
     readonly bytes: number;
-    /** 可选的全文（只有 `fullText` 打开且未超上限时才有） */
-    readonly fullText?: { readonly system?: string; readonly messages: unknown; readonly tools?: unknown };
+    /**
+     * 可选的全文本地副本（`digestRequest(..., { fullText: true })` 才有）。
+     *
+     * 为什么本地要存（u50，用户 2026-12-10）：span 上的正文有预算（每请求 4KB 级），
+     * 界面上那份 system 因此是**截断版**（真机实测 4.0KB vs 实际 38.7KB）。要做「界面显示
+     * = 实际发出」的对账，本机必须有一份真的 —— 它是本地史料，**不跟着外送走**。
+     */
+    readonly fullText?: { readonly system?: string; readonly messages?: unknown; readonly tools?: unknown };
+    /** 全文没存全的原因（超本地上限时写这里，人看得到为什么缺） */
+    readonly fullTextNote?: string;
 }
 
 function hash(text: string): string {
@@ -188,7 +196,14 @@ export interface RequestDigestInput {
  * 调用点必须放在**所有改写之后**（`ensureReasoningReplay` 会补 reasoning_content），
  * 否则记的是改写前的样子 —— 而那恰好不是上游收到的。
  */
-export function digestRequest(input: RequestDigestInput): RequestRecord {
+export interface DigestRequestOptions {
+    /** 本地存全文（缺省关：纯计算场景不该被正文拖累） */
+    readonly fullText?: boolean;
+    /** 单条记录的全文本地上限（字节，缺省 1 MB）；超了先保 system、再保消息、最后工具 */
+    readonly fullTextMaxBytes?: number;
+}
+
+export function digestRequest(input: RequestDigestInput, options: DigestRequestOptions = {}): RequestRecord {
     const segments: RequestSegmentDigest[] = [];
 
     if (input.system !== undefined && input.system !== '') {
@@ -237,13 +252,47 @@ export function digestRequest(input: RequestDigestInput): RequestRecord {
         messages: digests,
     });
 
-    return {
+    const record: RequestRecord = {
         at: input.at ?? Date.now(),
         ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
         ...(input.botId === undefined ? {} : { botId: input.botId }),
         ...(input.modelKey === undefined ? {} : { modelKey: input.modelKey }),
         segments,
         bytes: segments.reduce((sum, segment) => sum + segment.bytes, 0),
+    };
+    if (options.fullText !== true) return record;
+
+    // 预算分配：system 先（对账靠它），再消息，最后工具。装不下的那一段**不存**并写清原因 ——
+    // 半截正文比没有更坏：它会让「逐字对账」报假的不一致。
+    let budget = options.fullTextMaxBytes ?? 1024 * 1024;
+    const take = (value: unknown): unknown => {
+        if (value === undefined || value === null) return undefined;
+        const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
+        const size = Buffer.byteLength(text, 'utf8');
+        if (size > budget) return undefined;
+        budget -= size;
+        return typeof value === 'string' ? value : JSON.parse(text);
+    };
+    const systemText = typeof input.system === 'string' && input.system !== '' ? input.system : undefined;
+    const keptSystem = typeof take(systemText) === 'string' ? systemText : undefined;
+    const keptMessages = take(input.messages);
+    const keptTools = take(input.tools);
+    const omitted: string[] = [];
+    if (input.system !== undefined && input.system !== '' && keptSystem === undefined) omitted.push('system');
+    if (keptMessages === undefined) omitted.push('messages');
+    if (input.tools !== undefined && input.tools !== null && keptTools === undefined) omitted.push('tools');
+    return {
+        ...record,
+        fullText: {
+            ...(keptSystem === undefined ? {} : { system: keptSystem }),
+            ...(keptMessages === undefined ? {} : { messages: keptMessages }),
+            ...(keptTools === undefined ? {} : { tools: keptTools }),
+        },
+        ...(omitted.length === 0
+            ? {}
+            : {
+                  fullTextNote: `全文没存全（本地上限 ${String(Math.round((options.fullTextMaxBytes ?? 1024 * 1024) / 1024))} KB）：缺 ${omitted.join(' / ')}`,
+              }),
     };
 }
 

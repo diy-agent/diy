@@ -49,24 +49,42 @@
 
 > `diy2.home` 也在 resource 里，但它**是路径** —— 归 C 档（见 §3）。
 
-## 2. B 档：正文（受开关控）
+## 2. B 档：正文（**本地恒带，外送受开关控**）
 
-**开关**：标准 semconv 变量 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
+2026-12-10 用户裁：**捕获与出本机是两件事，别用一个开关管**。
+
+| | 谁来管 | 现状 |
+|---|---|---|
+| **本地落盘**（`<home>/log/trace/*.jsonl`、`diy2 traces inspect`、执行视图） | `capturePlanOf()` —— **恒开** | 永远有全文（界面要能逐行 diff） |
+| **外送第三方**（OTLP / Langfuse / Logfire） | `contentCapturePlanOf()` —— 三级裁决 | `development`/`test` 开、`production` 关 |
+
+**开关**（只管外送）：标准 semconv 变量 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
 （`true` / `false`），三级裁决在 `llm-content.ts` 的 `contentCapturePlanOf`：
 
 1. `DIY2_OTEL_CONTENT=1|0` —— 我们自己的强制开关（临时实验 / 排障用）
 2. `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true|false` —— 标准开关
-3. 都没给 ⇒ **`development` / `test` 开、`production` 关**
+3. 都没给 ⇒ `development` / `test` 开、`production` 关
 
-| 属性 | 开关开 | 开关关 |
+**关着时怎么做到「本地有、出本机没有」**：捕获只做一次（span 属性里带全文），
+导出侧按出口分别处理 —— 外部出口外面包了一层 `apps/diy2/server/content-policy.ts`，
+把 `gen_ai.input.messages` / `gen_ai.output.messages` / `gen_ai.system_instructions` /
+`langfuse.observation.*` 剔掉，**元数据（字节数 / 指纹 / 条数 / 工具名）照发**；
+本地文件出口拿的是原 span，全文照写。
+
+| 属性 | 外送开关开 | 外送开关关 |
 |---|---|---|
-| `gen_ai.input.messages` | semconv 形状的输入消息 JSON | **不出现这个键** |
-| `gen_ai.output.messages` | semconv 形状的输出消息 JSON（含 `finish_reason`） | **不出现这个键** |
+| `gen_ai.input.messages` | semconv 形状的输入消息 JSON | **外送里不出现这个键**（本地仍有） |
+| `gen_ai.output.messages` | semconv 形状的输出消息 JSON（含 `finish_reason`） | 同上 |
 | 上面 A 档那些字节数 | 在 | **仍在** |
 
 **判据**：`rg "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT" pkgs.ts/agent/entity-runtime/src/llm-content.ts`
-能命中；`apps/diy2/tests/redact.test.ts` 与 `llm-content-span.test.ts` 各有一条「关掉后同名键消失、
-字节数仍在」的断言。
+能命中；`apps/diy2/tests/content-policy.test.ts` 钉住「外送剔正文、本地不动」，
+`llm-content-span.test.ts` 钉住「生产环境 span 上照样有正文」。
+
+**本地这份的体积上限**（`apps/diy2/server/trace.ts` 的 `traceRotateOf`）：
+缺省 **10MB × 6 份 × 14 天**（≈60MB），env 可调：
+`DIY2_TRACE_MAX_BYTES` / `DIY2_TRACE_MAX_FILES` / `DIY2_TRACE_MAX_DAYS`（0 = 该项不限）。
+启动行会打出 `cap: 10MB × 6 份 × 14 天`，不用去猜。
 
 **正文的三个上限**（不是「愿不愿意」，是「会不会瞎」）：
 

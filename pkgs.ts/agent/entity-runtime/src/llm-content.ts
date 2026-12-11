@@ -79,6 +79,20 @@ function isDevLike(env: NodeJS.ProcessEnv): boolean {
     return mode === 'development' || mode === 'test';
 }
 
+/**
+ * **捕获**用的 plan：永远开（2026-12-10 用户裁）。
+ *
+ * 为什么拆成两个：原来一个 `DIY2_OTEL_CONTENT` 同时管「本地落盘」和「外送第三方」，
+ * 于是生产上关掉外送 ⇒ 本地也拿不到正文 ⇒ 界面只能看 80 字 preview（「做不了逐行 diff」）。
+ * 现在：**本地永远带正文**（数据不出本机，界面 / CLI 要能真的看文本），
+ * **外送**仍由 `contentCapturePlanOf` 裁决 —— 外送侧在 `apps/diy2/server/content-policy.ts`
+ * 按这个 plan 把正文属性剔掉，元数据（字节数 / 指纹 / 条数）照发。
+ */
+export function capturePlanOf(env: NodeJS.ProcessEnv = process.env): ContentCapturePlan {
+    const { maxChars, maxMessages, maxBytes } = contentCapturePlanOf(env);
+    return { enabled: true, maxChars, maxMessages, maxBytes };
+}
+
 export function contentCapturePlanOf(env: NodeJS.ProcessEnv = process.env): ContentCapturePlan {
     const maxChars = parsePositive(env['DIY2_OTEL_CONTENT_MAX_CHARS']) ?? DEFAULT_MAX_CHARS;
     const maxMessages = parsePositive(env['DIY2_OTEL_CONTENT_MAX_MESSAGES']) ?? DEFAULT_MAX_MESSAGES;
@@ -101,6 +115,14 @@ export interface SegmentFacts {
 export interface SystemFacts extends SegmentFacts {
     /** 按 markdown 标题 / 加粗行切出来的小节数（定位「是哪一节变了」） */
     readonly chunks: number;
+    /**
+     * system 全文的短指纹（**永远从真实文本算**，与正文开关无关）。
+     *
+     * 曾经写成 `fingerprint(digest.systemText ?? '')` —— 内容关时 `systemText` 是 undefined，
+     * 于是每条 span 的指纹都恒等于空串的 sha256（实测 `e3b0c44298fc`）：「system 变了没」
+     * 恰好在唯一需要它的模式（只带元数据）下失灵。hash 不泄漏正文、开销可忽，没理由不总算。
+     */
+    readonly hash: string;
 }
 
 /** 一次请求的「构成」——不带正文，永远可以打（开关关着也有） */
@@ -305,11 +327,10 @@ export function digestRequest(input: RequestDigestInput, plan: ContentCapturePla
     const systemText = input.system ?? '';
     const messagesText = textOf(input.messages);
     const tools = toolsFactsOf(input.tools);
-    const totalBytes =
-        Buffer.byteLength(systemText, 'utf8') + Buffer.byteLength(messagesText, 'utf8') + tools.bytes;
+    const totalBytes = Buffer.byteLength(systemText, 'utf8') + Buffer.byteLength(messagesText, 'utf8') + tools.bytes;
 
     const composition: RequestComposition = {
-        system: { ...measure(systemText), chunks: chunkCountOfSystem(systemText) },
+        system: { ...measure(systemText), chunks: chunkCountOfSystem(systemText), hash: fingerprint(systemText) },
         tools: { bytes: tools.bytes, chars: tools.chars, count: tools.count, names: tools.names },
         messages: { ...measure(messagesText), count: input.messages.length },
         totalBytes,
@@ -548,7 +569,9 @@ export function requestAttributesOf(digest: RequestDigest): Record<string, strin
         'diy2.request.system_bytes': composition.system.bytes,
         'diy2.request.system_chunks': composition.system.chunks,
         // system 指纹：判「system 变了没」不用存两份全文，比字节数敏感得多
-        'diy2.request.system_hash': fingerprint(digest.systemText ?? ''),
+        // （取自 composition —— 它在内容关时也有；旧写法读 `digest.systemText`，于是内容关时
+        //  永远等于空串 hash，整条属性形同虚设）
+        'diy2.request.system_hash': composition.system.hash,
         'diy2.request.tools_bytes': composition.tools.bytes,
         'diy2.request.tools_count': composition.tools.count,
         'diy2.request.messages_bytes': composition.messages.bytes,

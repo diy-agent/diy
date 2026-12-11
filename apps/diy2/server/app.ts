@@ -31,6 +31,8 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
+import { appendRawRequest, readRawRequest } from './raw-request-log';
+import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
@@ -106,6 +108,21 @@ import { recoverAll } from './resume';
 
 /** 装配层（index / dev）已经装好 provider；这里取句柄。未装时是 noop，不报错。 */
 const log = openLog('app');
+
+/**
+ * `database is locked` 到底意味着什么（只给 SQLite 的写锁判断，别的一律不管）。
+ *
+ * 为什么值得单独解释：它的缺省 `busy_timeout` 是 0，所以「另一个进程刚提交」与
+ * 「另一个进程一直占着」在客户端看起来一模一样 —— 都是这四个字。
+ */
+function dbLockHintOf(error: unknown): string | undefined {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/database is locked|SQLITE_BUSY/i.test(message)) return undefined;
+    return (
+        'SQLite 写锁被别的连接占着（另一个 diy2 实例 / 命令 / 迁移脚本在写同一份库）；' +
+        '若已经等过 5 秒仍失败，说明对方是长事务或卡住的进程 —— 先查 `lsof <home>/diy2.db`'
+    );
+}
 
 /**
  * 新房间 / 新 bot 落库时的模型值：`model.yaml` 的 `defaultModel`，**没配置就存空串**。
@@ -209,6 +226,11 @@ let store: ReturnType<typeof openStore>;
  * 房间都能读到。dev 关掉注入后新起的房间拿到的就是原样 fetch。
  */
 let decorateFetch: ((next: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined;
+/**
+ * 原始请求体的落盘目录（u49）。**本地专用，绝不外送** —— 它是「史料」，不是观测。
+ * 缺省 undefined = 不记（测试装配不必碰磁盘）。
+ */
+let rawRequestDir: string | undefined;
 /**
  * dev 的故障注入器（生产恒为 undefined）。
  *
@@ -407,6 +429,14 @@ function actorOf(spec: Room): RoomActor {
             store,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
+            // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
+            ...(rawRequestDir === undefined
+                ? {}
+                : {
+                      onRawRequest: (capture) => {
+                          appendRawRequest({ dir: rawRequestDir as string, ...capture });
+                      },
+                  }),
             // 身份表 = 出生模板（老库 / 还没跑 028 时成员仍用 profile id）+ 领域实例
             // （`bot-<领域>`，2026-11-29 起房间成员的默认口径）。两个 id 空间并存：
             // 实例只覆盖 identity，名字 / 颜色 / 人格 / 模型仍从它的 profile 继承。
@@ -559,7 +589,6 @@ function actorOf(spec: Room): RoomActor {
     }
     return actor;
 }
-
 
 /** 新版工作流宿主（单单元 + 阶段序列，2026-12-04）：与旧的并存，写 flow_runs */
 let flowHostInstance: ReturnType<typeof createFlowHost> | undefined;
@@ -1029,7 +1058,7 @@ function membersOf(roomId: string, type: string): RoomMember[] {
      * （`use: owner` 默认），于是阶段之间**没有区分执行者的必要**，成员表也就不该再按阶段展开：
      *
      *   · `run.bots` 里那些 id 可能全指向同一个 bot（默认），展开只会重复；
-     *   · 旧 run 的快照里还是「每阶段一个 bot」，bot 行删了之后 `rows.get()` 拿不到 —— 
+     *   · 旧 run 的快照里还是「每阶段一个 bot」，bot 行删了之后 `rows.get()` 拿不到 ——
      *     那就会返回一批只有 id、没有 profileId 的成员，@ 列表显示 `bot-fl-xxx:dev` 这种原名；
      *   · 判据应当取自**现实**：这个 room 现在到底还活哪个 bot。
      *
@@ -1305,6 +1334,27 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // GET /api/traces/raw?turn=<turnId>&seq=<n> —— **逐字节的原始请求体**（u49）。
+        //
+        // 与 inspect 的分工：inspect 给「结构化视图」（三段 / 分节 / 逐条，来自 span 与
+        // 会话日志，正文受预算截断）；这里给**原件** —— 上游真正收到的那串字节，用来复现 / 对账。
+        // 按 turnId+seq 定位，读出来先比 sha256，对不上就直说「不是原件」。
+        if (req.method === 'GET' && url.pathname === '/api/traces/raw') {
+            const turnId = url.searchParams.get('turn');
+            const seq = Number(url.searchParams.get('seq') ?? '');
+            if (turnId === null || turnId === '' || !Number.isFinite(seq) || seq <= 0) {
+                json(res, 400, { error: '需要 turn（turn-xxxx）与 seq（>=1）' });
+                return;
+            }
+            const result = await readRawRequest({ dir: join(config.home, 'log', 'request'), turnId, seq });
+            json(
+                res,
+                result.ok ? 200 : 404,
+                result.ok ? { ok: true, ...result.record } : { ok: false, reason: result.reason },
+            );
+            return;
+        }
+
         // GET /metrics —— Prometheus 文本（VictoriaMetrics / promtop / 外部监控读它）。
         // 与 /api/metrics 同源，但多给累计 counter 与进程/机器水位；UI 人读仍用 /api/metrics。
         if (req.method === 'GET' && url.pathname === '/metrics') {
@@ -1470,6 +1520,8 @@ export async function createDiy2App(opts: {
     // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `actorOf` 在 `seed()` 里就会跑（比 handlers 还早）。
     decorateFetch = opts.decorateFetch;
+    // 原始请求体（u49）：数据根下按天落 zstd 多帧，页面「原始」页签按 turnId+seq 取回
+    rawRequestDir = join(config.home, 'log', 'request');
     devChaos = opts.devChaos;
     // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
     // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
@@ -1544,9 +1596,44 @@ export async function createDiy2App(opts: {
     // 慢查询埋点阈值可用环境变量临时调低（排障用：`DIY2_DB_SLOW_MS=0` 让每条查询都出 span）。
     // 缺省 10ms —— 一次请求里几百条点查都在 1ms 内，全开会把 trace 淹掉。
     const slowDbMs = Number.parseInt(process.env.DIY2_DB_SLOW_MS ?? '', 10);
-    store = bootStage('openStore', () =>
-        openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
-    );
+    try {
+        store = bootStage('openStore', () =>
+            openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
+        );
+    } catch (error) {
+        // 打不开最常见的两种原因是「被占着」与「迁移失败」：前者在这里说清是谁
+        const holders = describeDbHolders(dbHoldersOf(config.dbPath));
+        if (holders !== undefined) {
+            log.error(
+                `[db] 打不开 ${config.dbPath}：被 【${holders}】 占着 —— 关掉那个进程，或换一个数据根（--home）`,
+                { dbPath: config.dbPath, holders },
+                error,
+            );
+        }
+        throw error;
+    }
+
+    /*
+     * 启动时先探一次写锁（用户 2026-12-10 选 wal+holder）：**先说清，而不是撞到才说**。
+     *
+     * WAL 下读不挡写，只剩「另一个写者」这一种会真撞；而它可能来自另一个实例 / 命令 / 脚本。
+     * 探测用 `busy_timeout = 0` 的空事务（立刻返回，不阻塞启动），拿到占用者就报 pid。
+     */
+    {
+        const probe = probeWriteLock(store.db, config.dbPath);
+        const who = describeDbHolders(probe.holders);
+        if (probe.held) {
+            log.error(
+                `[db] 写锁被占着：${who ?? '占用者查不到（lsof 没给结果）'} —— 写入会等到 5 秒后失败`,
+                { dbPath: config.dbPath, holders: probe.holders.map((holder) => holder.pid) },
+            );
+        } else if (who !== undefined) {
+            log.warn(
+                `[db] 这份库同时被另一个进程开着：${who} —— WAL 下读写不互阻，但它长时间写时这里会等 5 秒`,
+                { dbPath: config.dbPath, holders: probe.holders.map((holder) => holder.pid) },
+            );
+        }
+    }
 
     /**
      * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。
@@ -1554,8 +1641,7 @@ export async function createDiy2App(opts: {
      * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
      * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
      */
-    const boardOf = (taskId: string) =>
-        unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
+    const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
 
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
@@ -1667,7 +1753,10 @@ export async function createDiy2App(opts: {
                     // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
                     // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
                     // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
-                    if (type === 'task' && (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)) {
+                    if (
+                        type === 'task' &&
+                        (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)
+                    ) {
                         throw new Error('task 需要有效的 data.projectId（任务必须有归属）');
                     }
                     const id = newEntityId();
@@ -1897,14 +1986,14 @@ export async function createDiy2App(opts: {
                                 asking.set(request.owner, request);
                             }
                         }
-                    /*
-                     * 排队数：**按 bot 的细粒度只能问 actor**（`queuedByBot`）；未激活的房间
-                     * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
-                     * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
-                     */
-                    const queued = hot?.queuedByBot() ?? new Map<string, number>();
-                    /*
-                     * 候选成员 = 房间成员。
+                        /*
+                         * 排队数：**按 bot 的细粒度只能问 actor**（`queuedByBot`）；未激活的房间
+                         * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
+                         * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
+                         */
+                        const queued = hot?.queuedByBot() ?? new Map<string, number>();
+                        /*
+                         * 候选成员 = 房间成员。
                          *
                          * 2026-12-06（u158/u163）：原来这里分两支 —— 普通房间用 `spec.members`，
                          * 工作流房间用「run 的 step_bots」。后半支**从未生效过**：
@@ -1915,9 +2004,10 @@ export async function createDiy2App(opts: {
                          * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
                          * 旧引擎整体删除时一并收掉，现在只有一份真相。
                          */
-                        const candidates: { botId: string; stepName: string }[] = spec.members.map(
-                            (member) => ({ botId: member.botId, stepName: '' }),
-                        );
+                        const candidates: { botId: string; stepName: string }[] = spec.members.map((member) => ({
+                            botId: member.botId,
+                            stepName: '',
+                        }));
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);
                             const instance = instances.find((bot) => bot.id === candidate.botId);
@@ -1946,9 +2036,15 @@ export async function createDiy2App(opts: {
                             rows.push({
                                 roomId: spec.id,
                                 roomTitle: roomTitleOf(spec),
-                                roomType: spec.type === 'project' ? 'project' : spec.type === 'workflow' ? 'workflow' : 'task',
+                                roomType:
+                                    spec.type === 'project'
+                                        ? 'project'
+                                        : spec.type === 'workflow'
+                                          ? 'workflow'
+                                          : 'task',
                                 botId: candidate.botId,
-                                botName: candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
+                                botName:
+                                    candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
                                 botColor: role?.color ?? '#8b8b8b',
                                 ...(typeof modelKey !== 'string' || modelKey.trim() === '' ? {} : { modelKey }),
                                 state,
@@ -2156,10 +2252,7 @@ export async function createDiy2App(opts: {
                     const home = config.home;
                     const limit = input.limit ?? 200;
                     // bot 缺省 = 房间内全部成员（只读它们各自的日志文件）
-                    const botIds =
-                        input.botId === undefined
-                            ? actor.members().map((bot) => bot.id)
-                            : [input.botId];
+                    const botIds = input.botId === undefined ? actor.members().map((bot) => bot.id) : [input.botId];
                     const records: unknown[] = [];
                     for (const botId of botIds) {
                         const file = sessionJournalPath(home, botId);
@@ -2692,7 +2785,14 @@ export async function createDiy2App(opts: {
                         todos: unit.todos,
                         reviewNotes: [
                             ...unit.reviewNotes,
-                            { id: `n${String(nextNo)}`, at: Date.now(), text, botDone: false, reply: '', resolved: false },
+                            {
+                                id: `n${String(nextNo)}`,
+                                at: Date.now(),
+                                text,
+                                botDone: false,
+                                reply: '',
+                                resolved: false,
+                            },
                         ],
                         status: 'open',
                         owner: unit.owner,
@@ -2975,7 +3075,27 @@ export async function createDiy2App(opts: {
             },
         };
         // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 roomId / botId（无高基数）
-        server.use({ prefix: 'diy2', api: diy2Api, handlers: wrapHandlers(handlers) });
+        server.use({
+            prefix: 'diy2',
+            api: diy2Api,
+            handlers: wrapHandlers(handlers, '', {
+                /**
+                 * RPC 失败**必须留一行日志**（2026-12-10 用户报「输入框上弹 database is locked，
+                 * 但没有系统错误日志」）。原来只记耗时与 span，盘上一行都没有 —— 事后无从查起。
+                 *
+                 * SQLite 的 `database is locked` 额外说明怎么处置：它几乎总是「另一个写者」，
+                 * 光这四个字既不说谁、也不说等多久。
+                 */
+                onError: (method, error) => {
+                    const hint = dbLockHintOf(error);
+                    log.error(
+                        `[rpc] ${method} 失败${hint === undefined ? '' : ` —— ${hint}`}`,
+                        { rpc: method, ...(hint === undefined ? {} : { hint }) },
+                        error,
+                    );
+                },
+            }),
+        });
     };
 
     // ── 进程内的第二份命令面：给 `run_code` 用 ──

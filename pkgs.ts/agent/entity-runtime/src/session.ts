@@ -23,7 +23,8 @@ import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './
 import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
-import { contentCapturePlanOf } from './llm-content';
+import { capturePlanOf } from './llm-content';
+import type { RawRequestSink } from './raw-capture';
 import { friendlyError } from './errors';
 import {
     BASE_BACKOFF_MS,
@@ -310,6 +311,8 @@ export interface SessionDeps {
     toolsHint?: string;
     /** 规则上下文（AGENTS.md 链 + 知识库索引）；房间构造时组装一次，session 每轮复用 */
     systemContext?: string;
+    /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
+    onRawRequest?: RawRequestSink;
     /** 每步的变量增量（由房间的 ContextSession 提供；与触发时机无关） */
     takeDelta?: () => string;
     /** 该步成功收尾后推进快照 */
@@ -1486,7 +1489,12 @@ export class BotSession {
                                   origin: 'note',
                               },
                           ];
-                const pendingMessages = [...this.transcript, ...postCompactEntries, ...userEntries, ...produced];
+                const pendingMessages = dropRetriedUserDuplicates([
+                    ...this.transcript,
+                    ...postCompactEntries,
+                    ...userEntries,
+                    ...produced,
+                ]);
                 const repairedMessages = repairDanglingToolCalls(pendingMessages);
                 const messages: ModelMessage[] = await Promise.all(
                     repairedMessages.map((entry) =>
@@ -1535,6 +1543,7 @@ export class BotSession {
                     ...(windowTokens === undefined ? {} : { windowTokens }),
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
+                    ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
                     // 每次请求的三段摘要（u142）→ 会话日志一行。
                     // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
                     // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。
@@ -1549,6 +1558,7 @@ export class BotSession {
                                       bytes: record.bytes,
                                       at: record.at,
                                       ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
+                                      ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
                                   });
                               },
                           }),
@@ -1861,10 +1871,11 @@ export class BotSession {
              * trace 级 input/output 决定 trace 列表里读不读得懂）。
              *
              * 输入 = 这一轮被唤醒的那些人话（`items`），输出 = bot 这一轮吐出来的正文。
-             * 不写全部函数参数（skill 的提醒：那是噪音 + 泄敏）。正文受同一个开关控 ——
-             * 关了就不写，与 span 上的 `gen_ai.*.messages` 同进同出。
+             * 不写全部函数参数（skill 的提醒：那是噪音 + 泄敏）。正文捕获**永远开**
+             * （u47：本地要能看全文）；真不许出本机的那一份由导出侧剔（`server/content-policy.ts`）。
              */
-            const capturePlan = contentCapturePlanOf();
+            // 捕获永远开（u47）：本地要能看全文；外送要不要带正文由导出侧剔
+            const capturePlan = capturePlanOf();
             if (capturePlan.enabled) {
                 const input = items
                     .map((item) => item.text)
@@ -2141,6 +2152,34 @@ function basicRatesOf(cost: ModelCatalogCost): ModelRates {
 const MIN_FORCE_SAVED_TOKENS = 256;
 
 const COLLAPSED_PREFIX = /^\[更早的 \d+ 条消息已折叠\]/;
+
+/**
+ * 去掉「重发造成的相邻重复 user 消息」（u40，用户 2026-12-10）。
+ *
+ * 形态：上一轮**失败且一个字没产出**（429 / 断流），人把同一句又发一次 —— 历史里于是有两条
+ * 一模一样的 user 消息（真机模型自己在思维链里都写了「there's a duplicate message」）。
+ *
+ * 为什么在**组装请求时**去重、而不再从 transcript 里删：transcript 是「发生过什么」的事实
+ * （那句话确实被投递过、也确实没被回答），删了会与房间日志、与界面上的记录对不上。
+ * 请求里只留**后**一条：模型看到的是「用户说了这句话（一次）」，那才是人真正的意思。
+ */
+function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[] {
+    const out: TranscriptEntry[] = [];
+    for (const entry of entries) {
+        const previous = out[out.length - 1];
+        if (
+            previous !== undefined &&
+            previous.message.role === 'user' &&
+            entry.message.role === 'user' &&
+            JSON.stringify(previous.message.content) === JSON.stringify(entry.message.content)
+        ) {
+            out[out.length - 1] = entry; // 留后一条（它的 turn / seq 更新）
+            continue;
+        }
+        out.push(entry);
+    }
+    return out;
+}
 
 /** 摘要草稿量（token）：没有既有摘要时，按 7 节检查点的典型长度估（实测 1.2k~2.3k 字） */
 const SUMMARY_DRAFT_TOKENS = 1_500;

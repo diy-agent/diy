@@ -68,7 +68,18 @@ export function recordDuration(name: string, labels: readonly string[], seconds:
  * 只包函数叶子，方法名 = 路径 join('.')（rooms.list），**不含任何 id 参数**（无高基数）。
  * 只对 unary（返回 Promise 的函数）计时；流式 generator 由 flow 层自行打点。
  */
-export function wrapHandlers<T>(handlers: T, prefix = ''): T {
+/**
+ * RPC 失败时的出口（`wrapHandlers` 调的）。
+ *
+ * 为什么要这个钩子：这里只记耗时与 span，**不写日志** —— 于是 handler 抛什么
+ * （比如 SQLite 的 `database is locked`）在盘上一行都没有，人只能看到界面上的四个字
+ * （2026-12-10 用户报）。日志实现属于宿主，这里只留一个口子，别把 log 依赖引进来。
+ */
+export interface HandlerHooks {
+    readonly onError?: (method: string, error: unknown) => void;
+}
+
+export function wrapHandlers<T>(handlers: T, prefix = '', hooks: HandlerHooks = {}): T {
     if (typeof handlers === 'function') {
         const method = prefix === '' ? 'anonymous' : prefix;
         return ((...args: unknown[]) => {
@@ -78,7 +89,22 @@ export function wrapHandlers<T>(handlers: T, prefix = ''): T {
             const span = tracer.startSpan('diy2.rpc', {
                 attributes: { 'diy2.rpc.method': method, 'diy2.rpc.kind': 'unary' },
             });
-            const result = (handlers as (...a: unknown[]) => unknown)(...args);
+            let result: unknown;
+            try {
+                result = (handlers as (...a: unknown[]) => unknown)(...args);
+            } catch (error) {
+                // 同步抛（SQLite 的写锁就是这样抛的）也得走到出口，否则盘上一行日志都没有
+                try {
+                    hooks.onError?.(method, error);
+                } catch {
+                    // 同上：记日志失败不该盖掉原始错误
+                }
+                recordDuration('diy2_rpc_server_duration_seconds', [method, 'error'], (performance.now() - started) / 1000);
+                span.recordException(error instanceof Error ? error : String(error));
+                span.setStatus({ code: SpanStatusCode.ERROR });
+                span.end();
+                throw error;
+            }
             const finish = (status: string): void => {
                 recordDuration(
                     'diy2_rpc_server_duration_seconds',
@@ -97,6 +123,11 @@ export function wrapHandlers<T>(handlers: T, prefix = ''): T {
                     },
                     (error: unknown) => {
                         finish('error');
+                        try {
+                            hooks.onError?.(method, error);
+                        } catch {
+                            // 记日志本身失败不该盖掉原始错误
+                        }
                         // 失败要看得出「哪一层报的」：异常进 span（与日志同一口径的 exception.*）
                         span.recordException(error instanceof Error ? error : String(error));
                         span.setStatus({ code: SpanStatusCode.ERROR });
@@ -112,7 +143,7 @@ export function wrapHandlers<T>(handlers: T, prefix = ''): T {
     if (handlers !== null && typeof handlers === 'object' && !Array.isArray(handlers)) {
         const out: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(handlers as Record<string, unknown>)) {
-            out[key] = wrapHandlers(value, prefix === '' ? key : `${prefix}.${key}`);
+            out[key] = wrapHandlers(value, prefix === '' ? key : `${prefix}.${key}`, hooks);
         }
         return out as T;
     }

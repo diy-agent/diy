@@ -1,0 +1,209 @@
+// CodePane —— 「编辑器质感」的只读正文（u44）+ 左右并排 diff（u46）。
+//
+// 用户 2026-12-10：「这些本质是 yaml，请用 yaml 编辑器格式化……我需要观测文本内容，
+// 需要编辑器的质量，能否达到类似 vscode diff 的效果？即实际的 history 消息的比较」。
+//
+// 三条硬约定（都是「观测」这个用途带来的）：
+//   1. **不改写原文** —— 行模型只加元信息（层级 / 可折叠 / 键还是值），文本一个字不动。
+//      「实际发出去的东西」被排版美化过，观测就不诚实了。
+//   2. **不折行** —— 长行靠横向滚动看，折行会把 YAML 的层级关系毁掉（一行变三行，缩进全乱）。
+//   3. **行号 + 缩进导轨 + 折叠** —— 这三样才是「编辑器质感」的实质，不是配色。
+//   4. **缩进是真空格，行号不进文本流** —— 这屏的用途之一是「拷出去对照」：
+//      缩进用 `padding-left` 补的话一复制就全丢（实测粘出来 `help:` 与 `about:` 平级），
+//      行号若在文本流里，复制会掺出空行。所以行号 / 折叠标绝对定位 + `select-none`。
+
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import * as React from 'react';
+
+import { codeLinesOf, hiddenCountOf, visibleLines, type CodeLine } from '../lib/code-lines';
+import { diffRowsOf, expandGap, lineDiff, type DiffRow } from '../lib/code-diff';
+
+/** 一行文本按「键: 值」拆开上色；拆不出来就整行按值色 */
+function LineText({ line }: { line: CodeLine }): React.JSX.Element {
+    if (line.kind === 'comment') {
+        return <span className="text-muted-foreground italic">{line.text}</span>;
+    }
+    if (line.kind !== 'key') return <span className="text-foreground">{line.text}</span>;
+    const index = line.text.indexOf(':');
+    if (index < 0) return <span className="text-foreground">{line.text}</span>;
+    return (
+        <>
+            <span className="font-medium text-primary">{line.text.slice(0, index + 1)}</span>
+            <span className="text-foreground">{line.text.slice(index + 1)}</span>
+        </>
+    );
+}
+
+/**
+ * 只读代码/文本面板：行号 + 缩进导轨 + 可折叠 + 不折行横向滚动。
+ *
+ * @param text 原文（`''` / undefined 时显示 `empty`，不装作「这里什么都没有」）
+ * @param height 可视高度类（默认 28rem；调用方按位置给大一点/小一点）
+ */
+export function CodePane({
+    text,
+    empty,
+    height = 'max-h-112',
+}: {
+    text?: string | undefined;
+    empty: string;
+    height?: string;
+}): React.JSX.Element {
+    const lines = React.useMemo(() => codeLinesOf(text ?? ''), [text]);
+    const [collapsed, setCollapsed] = React.useState<ReadonlySet<number>>(() => new Set());
+    const visible = React.useMemo(() => visibleLines(lines, collapsed), [lines, collapsed]);
+
+    if (text === undefined || text === '') {
+        return <div className="py-1 text-xs text-muted-foreground">{empty}</div>;
+    }
+
+    const toggle = (no: number): void => {
+        setCollapsed((current) => {
+            const next = new Set(current);
+            if (next.has(no)) next.delete(no);
+            else next.add(no);
+            return next;
+        });
+    };
+
+    return (
+        <div className={`${height} overflow-auto rounded-md border border-border/60 bg-background`}>
+            <div className="w-max min-w-full py-1 font-mono text-xs leading-5">
+                {visible.map((line) => (
+                    // 行号与折叠标**绝对定位**：它们不进文本流，所以「选中复制」时
+                    // 粘出来的就是原文（带缩进），不会掺空行也不会丢结构。
+                    <div key={line.no} className="relative pl-12 hover:bg-accent/40">
+                        <span className="absolute left-0 top-0 w-10 select-none pr-2 text-right tabular-nums text-muted-foreground/60">
+                            {line.no}
+                        </span>
+                        <span className="absolute left-10 top-0 w-2 select-none text-center">
+                            {line.foldable ? (
+                                <button
+                                    type="button"
+                                    onClick={() => toggle(line.no)}
+                                    title={collapsed.has(line.no) ? '展开' : '折叠'}
+                                    className="text-muted-foreground hover:text-foreground"
+                                >
+                                    {collapsed.has(line.no) ? (
+                                        <span className="tabular-nums">{`+${String(hiddenCountOf(lines, line))}`}</span>
+                                    ) : (
+                                        <ChevronDown className="inline size-3" />
+                                    )}
+                                </button>
+                            ) : null}
+                        </span>
+                        <span className="whitespace-pre">
+                            <LineText line={line} />
+                        </span>
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+/** diff 两侧的一个单元格（行号 + 内容 + ± 底色） */
+function DiffCell({
+    no,
+    text,
+    tone,
+}: {
+    no: number | null;
+    text: string | null;
+    tone: 'same' | 'add' | 'del' | 'empty';
+}): React.JSX.Element {
+    const bg =
+        tone === 'add' ? 'bg-primary/10' : tone === 'del' ? 'bg-destructive/10' : tone === 'empty' ? 'bg-muted/40' : '';
+    const fg = tone === 'add' ? 'text-foreground' : tone === 'del' ? 'text-destructive' : 'text-foreground';
+    return (
+        <div className={`flex min-w-0 items-baseline ${bg}`}>
+            <span className="w-9 shrink-0 select-none pr-1 text-right tabular-nums text-muted-foreground/60">
+                {no ?? ''}
+            </span>
+            <span className={`whitespace-pre ${fg}`}>{text ?? ''}</span>
+        </div>
+    );
+}
+
+/**
+ * 左右并排 diff（VS Code 的并排视图）：行号、`-`/`+` 底色、未改动的空隙折成一行可展开。
+ *
+ * 为什么并排而不是统一 diff：用户要看的是「这条历史消息**被改成了什么**」，
+ * 并排能让同一处改动两边同时停在同一行；统一 diff 要来回扫 `+`/`-` 配对。
+ */
+export function SideBySideDiff({
+    before,
+    after,
+    height = 'max-h-112',
+}: {
+    before: string;
+    after: string;
+    height?: string;
+}): React.JSX.Element {
+    const diff = React.useMemo(() => lineDiff(before, after), [before, after]);
+    const folded = React.useMemo(() => diffRowsOf(before, after), [before, after]);
+    const [rows, setRows] = React.useState<DiffRow[]>(folded);
+    // 换了一对文本就重置（否则会拿着上一对的展开状态）
+    React.useEffect(() => setRows(folded), [folded]);
+
+    const changed = diff.filter((line) => line.t !== ' ').length;
+    if (changed === 0) {
+        return <div className="py-1 text-xs text-muted-foreground">两侧文本逐行相同（没有实质变化）。</div>;
+    }
+
+    return (
+        <div
+            className={`${height} overflow-auto rounded-md border border-border/60 bg-background font-mono text-xs leading-5`}
+        >
+            <div className="grid min-w-max grid-cols-2 divide-x divide-border/60">
+                {rows.map((row, index) =>
+                    row.kind === 'gap' ? (
+                        <button
+                            key={`gap-${row.id}`}
+                            type="button"
+                            onClick={() => setRows((current) => expandGap(current, diff, row.id))}
+                            className="col-span-2 w-full bg-muted/50 px-2 py-0.5 text-left text-muted-foreground hover:bg-accent"
+                        >
+                            ⋯ {String(row.count)} 行未变{row.truncated === true ? '（后面的太长，没全列）' : '（点开）'}
+                        </button>
+                    ) : (
+                        <React.Fragment key={`row-${String(index)}`}>
+                            <DiffCell
+                                no={row.line.oldNo}
+                                text={row.line.t === '+' ? null : row.line.s}
+                                tone={row.line.t === '-' ? 'del' : row.line.t === '+' ? 'empty' : 'same'}
+                            />
+                            <DiffCell
+                                no={row.line.newNo}
+                                text={row.line.t === '-' ? null : row.line.s}
+                                tone={row.line.t === '+' ? 'add' : row.line.t === '-' ? 'empty' : 'same'}
+                            />
+                        </React.Fragment>
+                    ),
+                )}
+            </div>
+        </div>
+    );
+}
+
+/** 折叠三角（给「整块内容要不要展开」这类外层折叠用） */
+export function FoldHeader({
+    open,
+    onToggle,
+    children,
+}: {
+    open: boolean;
+    onToggle: () => void;
+    children: React.ReactNode;
+}): React.JSX.Element {
+    return (
+        <button
+            type="button"
+            onClick={onToggle}
+            className="flex items-center gap-1 text-xs text-primary hover:underline"
+        >
+            {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+            {children}
+        </button>
+    );
+}

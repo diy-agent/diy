@@ -7,8 +7,10 @@
 // `streamText` 循环跑 `runAgent`，然后查 `diy2.llm.request` span 的属性。
 //
 // 锁三件事：
-//   1. 开关**开着**：span 上有 `gen_ai.input.messages`，内容就是真发出去的那些消息；
-//   2. 开关**关着**：同名键**不出现**，但 `diy2.request.bytes` 这类构成键**仍在**；
+//   1. span 上**总有** `gen_ai.input.messages`，内容就是真发出去的那些消息
+//      （u47 之后捕获恒开：本地落盘要能看全文，界面才能做逐行 diff）；
+//   2. `DIY2_OTEL_CONTENT` / `DIY_ENV` 不再影响**捕获** —— 它现在只管**外送**
+//      （剔除在导出侧：`apps/diy2/server/content-policy.ts`，由那边的测试钉住）；
 //   3. 字节是 UTF-8 真字节（中文那条能直接判）。
 
 import { context, trace } from '@opentelemetry/api';
@@ -155,22 +157,22 @@ describe('dev 缺省全开（u12：不设任何开关，正文照样进 span）'
         expect(String(attrs['gen_ai.output.messages'])).toContain('默认就该带正文');
     });
 
-    it('模式说成 production ⇒ 同名键缺席（生产仍受控）', async () => {
+    it('模式说成 production ⇒ span 上照样有正文（捕获恒开，u47）', async () => {
         process.env['DIY_ENV'] = 'production';
         const attrs = await runOnce();
-        expect(attrs['gen_ai.input.messages']).toBeUndefined();
-        expect(attrs['gen_ai.output.messages']).toBeUndefined();
-        // 构成仍在：生产也能对账「token 涨在哪一段」
+        // 捕获与「外送」已拆开：生产也捕获（本地要能看全文），外送侧再按开关剔
+        expect(attrs['gen_ai.input.messages']).toBeDefined();
+        // 构成也照样在：能对账「token 涨在哪一段」
         expect(Number(attrs['diy2.request.bytes'])).toBeGreaterThan(0);
     });
 });
 
-describe('开关关着：正文键一个都不出现，构成还在', () => {
-    it('gen_ai.input.messages / output.messages 都缺席', async () => {
+describe('外送开关关着：span 上仍有正文（剔在导出侧）', () => {
+    it('gen_ai.input.messages 仍在 —— 本地那份要能看全文', async () => {
         process.env['DIY2_OTEL_CONTENT'] = '0';
         const attrs = await runOnce();
-        expect(attrs['gen_ai.input.messages']).toBeUndefined();
-        expect(attrs['gen_ai.output.messages']).toBeUndefined();
+        expect(attrs['gen_ai.input.messages']).toBeDefined();
+        // 真不许出本机的那一份由 `content-policy.ts` 剔（apps/diy2 的测试钉它）
     });
 
     it('构成键仍在（关了正文也照样能对账 token 涨在哪一段）', async () => {
