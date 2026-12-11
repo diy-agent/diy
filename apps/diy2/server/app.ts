@@ -1069,14 +1069,12 @@ function membersOf(roomId: string, type: string): RoomMember[] {
     if (type === 'workflow') {
         const run = store.flowRunByRoom(roomId);
         if (run !== undefined) {
-            const rows = new Set(store.listBots().map((bot) => bot.id));
+            /*
+             * 一房一 bot（2026-12-11）：阶段 bot 已经不存在，成员就是 owner bot。
+             * owner 拿不到（归属被删）→ 空成员（房间仍然存在，只是没人应答）。
+             */
             const owner = store.ensureBot(run.ownerType, run.ownerId);
-            // owner 都拿不到（归属被删了）→ 退回「还活着的阶段 bot」，别把房间变成没人
-            if (owner === undefined) {
-                const alive = [...new Set(Object.values(run.bots))].filter((botId) => rows.has(botId));
-                return alive.slice(0, 1).map((botId) => ({ botId }));
-            }
-            return [{ botId: owner }];
+            return owner === undefined ? [] : [{ botId: owner }];
         }
     }
     const own = store.listBots().find((bot) => bot.domainId === roomId);
@@ -2323,7 +2321,8 @@ export async function createDiy2App(opts: {
                         if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
                         const run = flowRunOfRoom(store, actor.spec);
                         if (run === undefined || run.currentStage === null) return undefined;
-                        return run.bots[run.currentStage];
+                        // 一房一 bot：当前阶段的执行者就是 run 的唯一 bot
+                        return run.botId === '' ? undefined : run.botId;
                     })();
                     void actor
                         .say({

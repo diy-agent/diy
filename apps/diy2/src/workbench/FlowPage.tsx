@@ -77,12 +77,12 @@ interface Snapshot {
     acceptance: AcceptanceItem[];
     roomId: string | null;
     /**
-     * 阶段 id → bot id（`flow.status` 的 `bots`）。
+     * 这个 run 的唯一执行者（`flow.status` 的 `botId`；2026-12-11 一房一 bot）。
      *
-     * 右栏名册（`WorkflowBotsRoster`）要靠它知道「这个阶段派了谁」——
-     * 以前只在前端从 `bots.rows` 猜（按房间过滤），猜不出「哪个 bot 是哪个阶段」。
+     * 以前是「阶段 id → bot id」的映射 —— 阶段各建一个 bot 的时代。现在阶段只是同一个
+     * bot 的不同提示词，名册也就只剩一行。
      */
-    bots: Record<string, string>;
+    botId: string;
     backTargets: Stage[];
     actions: string[];
     running: boolean;
@@ -889,7 +889,7 @@ export function FlowPage(): React.JSX.Element {
                     <WorkflowBotsRoster
                         roomId={snap.roomId}
                         stages={snap.stages.map((stage) => ({ id: stage.id, name: stage.name }))}
-                        bots={snap.bots ?? {}}
+                        botId={snap.botId}
                         currentStage={snap.currentStage}
                     />
                 )}

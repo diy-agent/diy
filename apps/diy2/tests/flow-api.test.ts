@@ -173,7 +173,7 @@ describe('flow 命令面', () => {
          * （工作流助手 / 任务助手），不再是「每个阶段一个 `bot-fl-xxx:dev`」。
          * 这正是 u198「一 room 一 bot」的落点 —— 阶段只是同一个 bot 的不同要求。
          */
-        expect(sent[0]?.botId).toBe(snap.bots['dev']);
+        expect(sent[0]?.botId).toBe(snap.botId);
         expect(sent[0]?.botId).not.toContain(':dev');
     });
 
@@ -753,89 +753,6 @@ describe('工作流房间只有单 bot（u219）', () => {
         const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
         expect(h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds).toHaveLength(1);
     });
-
-    it('显式 use: new 的多个阶段也不占席位（只建 bot，不进成员表）', async () => {
-        const h = makeFlow();
-        const { runId } = await h.flow.start({
-            ...START,
-            stages: [
-                { id: 'dev', name: '实现', executor: { type: 'bot', data: { use: 'new', instruction: '做' } } },
-                { id: 'pr', name: 'PR', executor: { type: 'bot', data: { use: 'new', instruction: '开 PR' } } },
-            ] as never,
-        });
-        const run = h.store.flowRunOf(runId)!;
-        // 两个专建 bot 都真的建出来了（阶段执行要用）
-        expect(run.bots['dev']).toBeTruthy();
-        expect(run.bots['pr']).toBeTruthy();
-        expect(run.bots['dev']).not.toBe(run.bots['pr']);
-        // 但它们都不占席位（看起跑那一刻交给 actor 的那份 spec；库里不再存成员）
-        const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
-        const memberIds = h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds ?? [];
-        expect(memberIds).toHaveLength(1);
-        expect(memberIds).not.toContain(run.bots['dev']);
-        expect(memberIds).not.toContain(run.bots['pr']);
-    });
-});
-
-describe('推送 spec 后 bots / 房间成员跟着换（u184）', () => {
-    it('阶段 id 变了：新 bot 建出来、旧 bot 软删、成员整体换掉', async () => {
-        const h = makeFlow();
-        const { runId } = await h.flow.start({
-            ...START,
-            stages: [
-                /*
-                 * 三条都显式 `use: 'new'`：默认 `use: owner` 时各阶段共用 owner bot，
-                 * 「阶段删了 → 它的 bot 软删」就无从观察（根本没有专属 bot）。
-                 * 这条用例测的正是「专属 bot 的生命周期」。
-                 */
-                { id: 'dev', name: '实现', executor: { type: 'bot', data: { use: 'new', instruction: '做' } } },
-                { id: 'pr', name: 'PR', executor: { type: 'bot', data: { use: 'new', instruction: '开 PR' } } },
-                { id: 'merge', name: 'merge', executor: { type: 'bot', data: { use: 'new', instruction: '合并' } } },
-            ] as never,
-        });
-        const before = h.store.flowRunOf(runId)!;
-        const oldPr = before.bots['pr'];
-        const oldMerge = before.bots['merge'];
-        expect(oldPr).toBeTruthy();
-        expect(oldMerge).toBeTruthy();
-
-        // 新 spec 把 pr + merge 合成 pr-merge（正是 fl-01a24a6c 的形状）
-        h.store.saveFlowSpec({
-            id: 'merged',
-            name: '合并 PR 段',
-            stages: [
-                { id: 'dev', name: '实现', executor: { type: 'bot', data: { use: 'new', instruction: '做' } } },
-                { id: 'pr-merge', name: 'PR & merge', executor: { type: 'bot', data: { use: 'new', instruction: '开并合并' } } },
-            ],
-        });
-        const result = await h.flow.pushSpec(runId, 'merged');
-        expect(result.ok).toBe(true);
-
-        const after = h.store.flowRunOf(runId)!;
-        // key 集合与新 stages 完全相等
-        expect(Object.keys(after.bots).sort()).toEqual(['dev', 'pr-merge']);
-        const alive = new Set(h.store.listBots().map((row) => row.id));
-        expect(alive.has(after.bots['dev']!)).toBe(true);
-        expect(alive.has(after.bots['pr-merge']!)).toBe(true);
-        // 旧阶段的 bot 软删：listBots 里看不见，但记录还在（阶段加回来能复用）
-        expect(alive.has(oldPr!)).toBe(false);
-        expect(alive.has(oldMerge!)).toBe(false);
-
-        /*
-         * 房间成员只有 owner 一个（2026-12-08 用户裁：保持默认为单一 bot 形式）。
-         *
-         * 旧断言是「成员 = 任务 bot + 新阶段 bot（按阶段顺序）」—— 那是「一个节点一个 bot」
-         * 的口径。现在阶段 bot 即使存在（`use: new`）也**不占席位**：成员表决定的是
-         * 「@ 列表与投递对象」，而阶段执行用得到的 bot 已经在 `run.bots` 里存着。
-         */
-        const last = h.members.at(-1)!;
-        expect(last.roomId).toBe(after.roomId);
-        expect(last.botIds).toHaveLength(1);
-        expect(last.botIds).not.toContain(after.bots['dev']!);
-        expect(last.botIds).not.toContain(after.bots['pr-merge']!);
-        expect(last.botIds).not.toContain(oldPr);
-        expect(last.botIds).not.toContain(oldMerge);
-    });
 });
 
 describe('launch 找不到 bot 时不再静默（u185）', () => {
@@ -853,7 +770,7 @@ describe('launch 找不到 bot 时不再静默（u185）', () => {
             h.store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: Date.now(), finishedAt: Date.now() });
         }
         const run = h.store.flowRunOf(runId)!;
-        h.store.saveFlowRun({ ...run, bots: {}, status: 'running', reason: null });
+        h.store.saveFlowRun({ ...run, botId: '', status: 'running', reason: null });
 
         await h.flow.retry(runId);
 
@@ -1041,7 +958,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { flow, store, setBusy, setLastActivity } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
-        const botId = run.bots['dev']!;
+        const botId = run.botId;
         // 活动轨是**进程级**的（actor 重建也不该断），所以用例之间要自己清 ——
         // 否则上一个用例写下的`刚刚`会把这一条「很旧」的现场盖掉
         forgetActivity(run.roomId!);
@@ -1063,7 +980,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { flow, store, setBusy, setLastActivity } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
-        const botId = run.bots['dev']!;
+        const botId = run.botId;
         forgetActivity(run.roomId!);
         ageStepRun(store, runId);
         setBusy(false);
@@ -1087,7 +1004,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { flow, store, setBusy, setLastActivity } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
-        const botId = run.bots['dev']!;
+        const botId = run.botId;
         forgetActivity(run.roomId!);
         setBusy(false);
         setLastActivity(undefined);
@@ -1113,7 +1030,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { flow, store, setBusy, setLastActivity } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
-        const botId = run.bots['dev']!;
+        const botId = run.botId;
         forgetActivity(run.roomId!);
         setBusy(false);
 
@@ -1132,7 +1049,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { flow, store } = makeFlow();
         const { runId } = await flow.start(START);
         const roomId = flow.status(runId)!.roomId!;
-        await flow.report({ roomId, botId: flow.status(runId)!.bots['dev']!, verdict: 'pass', reason: 'ok' });
+        await flow.report({ roomId, botId: flow.status(runId)!.botId, verdict: 'pass', reason: 'ok' });
         const snap = flow.status(runId)!;
         expect(snap.currentStage).toBe('review');
         // 新阶段刚起跑：有 activity（它就是当前这一步的），但 dev 阶段的不该串到这里
@@ -1234,7 +1151,7 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
         const room = h.store.flowRunOf(runId)!.roomId!;
-        const botId = h.store.flowRunOf(runId)!.bots['dev']!;
+        const botId = h.store.flowRunOf(runId)!.botId;
         ageCurrentStep(h, runId);
         const before = h.sent.length;
 
@@ -1257,7 +1174,7 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
         const room = run.roomId!;
-        const botId = run.bots['dev']!;
+        const botId = run.botId;
         ageCurrentStep(h, runId);
         const base = h.sent.length;
 
@@ -1273,7 +1190,7 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
         const room = run.roomId!;
-        const botId = run.bots['dev']!;
+        const botId = run.botId;
 
         ageCurrentStep(h, runId);
         await h.flow.report({ roomId: room, botId, verdict: 'pass', reason: '做完了' });
@@ -1296,7 +1213,7 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         h.setBusy(true);
         const base = h.sent.length;
 
-        await h.flow.onTurnEnd({ roomId: run.roomId!, botId: run.bots['dev']!, reason: 'completed' });
+        await h.flow.onTurnEnd({ roomId: run.roomId!, botId: run.botId, reason: 'completed' });
 
         expect(h.sent.length).toBe(base);
     });
@@ -1316,7 +1233,7 @@ describe('阶段提示词里写清「你在哪」（u222）', () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
-        await h.flow.report({ roomId: run.roomId!, botId: run.bots['dev']!, verdict: 'pass', reason: '做完了' });
+        await h.flow.report({ roomId: run.roomId!, botId: run.botId, verdict: 'pass', reason: '做完了' });
         // 第二个阶段（评审，人阶段）不发指令；推进到「验证」这个 bot 阶段才有下一句提示词
         const next = h.sent.at(-1)!;
         expect(next.text).toContain('你在第 2 段（共 4 段）');
@@ -1328,42 +1245,42 @@ describe('阶段提示词里写清「你在哪」（u222）', () => {
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
         // 打回：从「实现」之前没有别的 bot 阶段 ⇒ 原地重做（round + 1）
-        await h.flow.report({ roomId: run.roomId!, botId: run.bots['dev']!, verdict: 'reject', reason: '没做完' });
+        await h.flow.report({ roomId: run.roomId!, botId: run.botId, verdict: 'reject', reason: '没做完' });
         const after = h.sent.at(-1)!;
         expect(after.text).toContain('被打回重做过 1 次');
         expect(after.text).toContain('这一轮是第 2 遍');
     });
 });
 
-describe('工作流的暂停 / 停止 / 继续落到 bot 状态上（u57）', () => {
+describe('工作流的暂停 / 停止 / 继续：状态来自 run，不写 bot（u57 × 2026-12-11 一房一 bot）', () => {
     /*
-     * 2026-12-03 的教训：用户按了暂停，机器一重启就自己跑起来 —— 「停没停」必须**落库**，
-     * 由 `recover()` 按它甄别。u239 把这个状态从 `room_status` 搬到了 `bots.state`，
-     * 这条钉住「工作流那三个动作真的会写它」（以前压根没人写）。
+     * 2026-12-03 的教训：用户按了暂停，机器一重启就自己跑起来 —— 「停没停」必须**落库**。
+     * u239 把它落在 `bots.state` 上；但一房一 bot 之后，工作流房的 bot 就是任务房那个助手，
+     * 往它身上写 paused 等于把派活的人自己停了（实测过）。
+     * 所以现在由 `roomStatusOf(房)` 从 `run.status` / `gear` 派生 —— 判据不变（重启后不续跑），
+     * 但副作用不再外溢到别的房间。
      */
-    it('暂停 → `bots.state` = paused；继续（自动挡）→ active；取消 → stopped', async () => {
+    it('暂停 → paused；继续（自动挡）→ active；取消 → stopped（都从 run 派生）', async () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
-        // 工作流房的 bot 是 `<runId>:<stage>`，状态记在**它**身上（不是房间 id）
-        const bots = [...new Set(Object.values(h.store.flowRunOf(runId)!.bots))];
-        expect(bots.length).toBeGreaterThan(0);
-        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+        const run = h.store.flowRunOf(runId)!;
+        expect(h.store.roomStatusOf(run.roomId!)).toBe('active');
 
         await h.flow.pause(runId);
-        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'paused'));
+        expect(h.store.roomStatusOf(run.roomId!)).toBe('paused');
 
         await h.flow.setGear(runId, 'auto');
-        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+        expect(h.store.roomStatusOf(run.roomId!)).toBe('active');
 
         await h.flow.cancel(runId);
-        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'stopped'));
+        expect(h.store.roomStatusOf(run.roomId!)).toBe('stopped');
     });
 
     it('切到手动挡不算「继续」：状态不变', async () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
-        const bots = [...new Set(Object.values(h.store.flowRunOf(runId)!.bots))];
+        const run = h.store.flowRunOf(runId)!;
         await h.flow.setGear(runId, 'manual');
-        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+        expect(h.store.roomStatusOf(run.roomId!)).toBe('active');
     });
 });
