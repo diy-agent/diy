@@ -19,11 +19,6 @@ export const EVENT_KINDS: Readonly<Record<string, string>> = {
     'delivery.failed': '侧栏「投递失败」与排障时的送达事实（生产 3256 条里 17 条）',
     'delivery.cancelled': '同上；撤回/被顶掉时的终态',
 
-    // ── 提问：事件流是唯一真源（asks 表已删，迁移 071） ──
-    'ask.asked': '`deriveAsks` / `pendingAsksByRoom`（会话里的提问卡片与侧栏 ? 角标）',
-    'ask.answered': '`deriveAsks`（回答过的提问卡片）',
-    'ask.cancelled': '`deriveAsks`（过期 / 撤回的提问卡片）',
-
     // ── 账本：账本页与 `unit_history` 工具 ──
     'task.unit.added': '账本页 / `unit_history` 工具 / 产物归属回溯',
     'task.unit.updated': '同上',

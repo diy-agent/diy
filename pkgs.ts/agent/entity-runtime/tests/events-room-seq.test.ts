@@ -32,13 +32,14 @@ describe('事件的房内序号（room_seq）', () => {
         expect(store.eventsOf(a)[0]?.seq).toBeGreaterThan(store.eventsOf(a)[0]?.roomSeq ?? 0);
     });
 
-    it('账本 / 日志 / 提问 / 投递 都走同一个分号器', () => {
+    it('账本 / 日志 / 投递 都走同一个分号器（提问不再进事件流）', () => {
         const store = openTestStore(':memory:');
         const room = domainOf(store, 'proj:r');
 
         store.appendJournal(room, { kind: 'progress', text: '记了一笔' });
         store.appendEvent({ event: 'custom.event', subject: room });
         store.setDelivery({ roomId: room, messageId: 'm-1', botId: 'b1', state: 'failed' });
+        // 提问是状态（`asks` 表），2026-12-11 起不写事件 —— 所以这里只有三条
         store.putAsk({
             askId: 'ask-1',
             entityId: room,
@@ -48,7 +49,7 @@ describe('事件的房内序号（room_seq）', () => {
         });
 
         const seqs = store.eventsOf(room).map((row) => row.roomSeq).sort((x, y) => x - y);
-        // 四条事件各占一个号，连续无洞（谁先谁后不在这里断言 —— 那是各写点自己的事）
-        expect(seqs).toEqual([1, 2, 3, 4]);
+        // 三条事件各占一个号，连续无洞（谁先谁后不在这里断言 —— 那是各写点自己的事）
+        expect(seqs).toEqual([1, 2, 3]);
     });
 });
