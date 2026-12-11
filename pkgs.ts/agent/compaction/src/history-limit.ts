@@ -127,6 +127,13 @@ export interface SelectRangeOpts {
      */
     retainTokens?: number;
     /**
+     * 跳过「压完仍超触发线 ⇒ 不压」这条判据（**只给覆盖触发线的测试口径用**）。
+     *
+     * 触发线被覆盖成小值时（如 2000），会话最近一轮本身就远超它 —— 保留区永远 ≥ 触发线，
+     * 判据会让压缩永远不发生（用户 2026-12-10 实测：「设成 2000 但没触发」）。
+     */
+    skipRetainedCheck?: boolean;
+    /**
      * 触发线**覆盖**（token）：缺省 = 窗口 − max(10%, 16k)。
      *
      * 给「把触发线调低来验证自动压缩」用（2026-12-09 用户）：默认线几十万 token，
@@ -177,7 +184,10 @@ export function selectCompactableRange(
     }));
     const triggerTokens = opts.triggerTokens ?? triggerTokensOf(windowTokens);
 
-    const boundary = selectKeptBoundary(msgs, retainTokens, triggerTokens, { force });
+    const boundary = selectKeptBoundary(msgs, retainTokens, triggerTokens, {
+        force,
+        ...(opts.skipRetainedCheck === true ? { skipRetainedCheck: true } : {}),
+    });
     let cut = boundary.kind === 'drop' ? boundary.cut : 0;
 
     if (force && cut <= minCut) {

@@ -106,7 +106,7 @@ export function selectKeptBoundary(
     messages: readonly BoundaryMessage[],
     retainTokens: number,
     triggerTokens: number,
-    opts: { force?: boolean } = {},
+    opts: { force?: boolean; skipRetainedCheck?: boolean } = {},
 ): KeptBoundary {
     const n = messages.length;
     if (n === 0 || !(retainTokens > 0)) return none();
@@ -144,8 +144,13 @@ export function selectKeptBoundary(
 
     let retained = 0;
     for (let j = cut; j < n; j++) retained += messages[j]!.tokens;
-    // ③ 压完仍超触发线 ⇒ 不压（手动 force 跳过）
-    if (!opts.force && retained >= triggerTokens) return none();
+    // ③ 压完仍超触发线 ⇒ 不压（手动 force 跳过；覆盖触发线的「测压缩」也跳过，见下）
+    //
+    // 为什么覆盖触发线时要跳过：这条判据的意图是「压了还是超线 = 白压」，对**窗口口径**成立；
+    // 但配置里设的触发线是**测试旋钮**（用户 2026-12-10：「设成 2000 但没触发」）——
+    // 会话最近一轮本身就几十万 token，保留区永远 ≥ 2000 ⇒ 永远不压。
+    // 那时该丢的是**老消息**（真丢得掉），不是拿「压完还超」当理由什么都不做。
+    if (!opts.force && opts.skipRetainedCheck !== true && retained >= triggerTokens) return none();
 
     return { cut, dropped: cut, retainedTokens: retained, kind: 'drop' };
 }

@@ -354,6 +354,12 @@ export const simpleCompactor: Compactor = {
                 : overrideRetain === undefined
                   ? {}
                   : { retainTokens: overrideRetain }),
+            /*
+             * 覆盖触发线时**跳过「压完仍超触发线 ⇒ 不压」**（2026-12-10 用户实测：
+             * 「设成 2000 但没触发」）。那条判据对窗口口径成立，但配置里的小值是**测试旋钮**：
+             * 会话最近一轮本身就几十万 token，保留区永远 ≥ 2000 ⇒ 判据会让压缩永不发生。
+             */
+            ...(overrideTriggerTokens === undefined ? {} : { skipRetainedCheck: true }),
         });
         if (range === null || range.cut <= 0) return null;
         return {
