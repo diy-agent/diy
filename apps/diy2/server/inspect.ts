@@ -994,10 +994,14 @@ function treeOf(input: { journalFile?: string | undefined; maxTurn: number; syst
     note?: string;
 } {
     if (input.journalFile === undefined) {
-        return { note: '算不出上下文分段：会话日志不在这个数据根下（`<home>/sessions/` 里没有这一轮的记录）' };
+        return {
+            note:
+                '算不出上下文分段：这一轮的 request 记录已随 2026-12-11 的清理移出会话日志' +
+                '（requests / 上下文树属于 OTel 观测，不再进核心事件）。',
+        };
     }
     if (input.maxTurn === Number.MAX_SAFE_INTEGER) {
-        return { note: '算不出上下文分段：`<home>/sessions/` 里没有这一轮的 request 记录（轮次号拿不到）' };
+        return { note: '算不出上下文分段：request 记录不在了，这一轮的轮次号拿不到。' };
     }
     const transcript = transcriptAt(input.journalFile, input.maxTurn);
     if (transcript.length === 0) {

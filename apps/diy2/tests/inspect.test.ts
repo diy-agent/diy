@@ -321,10 +321,10 @@ describe('I5 上下文分段（u23）：估 token 的树，缺的时候说明原
         expect(JSON.stringify(report)).not.toContain('"tree":');
     });
 
-    it('会话日志不在这个数据根下 ⇒ 也说明原因', () => {
+    it('request 记录已移出会话日志 ⇒ 也说明原因', () => {
         writeSpans([{ trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } }]);
         const report = inspectTurn({ home, turnId: TURN });
-        expect(report.treeNote).toContain('sessions');
+        expect(report.treeNote).toContain('request 记录');
     });
 });
 
