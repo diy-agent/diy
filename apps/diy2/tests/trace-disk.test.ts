@@ -1,0 +1,128 @@
+// trace-disk.test.ts —— 执行视图的「内存里没有就去读盘」那一半（u51）。
+//
+// 真机现场（2026-12-11）：生产实例 5192 打开这个房间的执行视图 → 「这个房间内存里没有
+// 执行记录」，而同一时刻 `~/.diy2/log/trace/2026-12-1*.jsonl` 里有这个房间 345 条 span。
+// 成因都是正常的（实例重启 / 被别的房间挤出 500 条窗口），但**不该等于看不到**。
+//
+// 判据（对应 u51 的验收）：
+//   D1 只留这个房间的 span（实例上同时有多个房间在跑）
+//   D2 按 `at` 排序后取尾部 limit 条（文件里是按结束时刻写的，顺序不可信）
+//   D3 seq 取负数且递增 —— 盘上的老账永远排在内存里的新 span 前面（合并去重靠 seq）
+//   D4 损坏 / 半行 / 目录不存在都不抛，能读到多少给多少
+//   D5 文件数有上限（只读最近几个日文件，不扫全目录）
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { recentSpansFromDisk } from '../server/trace-disk';
+
+const ROOM = 'room-a';
+const OTHER = 'room-b';
+
+let home: string;
+
+beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'diy2-trace-disk-'));
+    mkdirSync(join(home, 'log', 'trace'), { recursive: true });
+});
+
+afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+});
+
+function span(
+    at: string,
+    name: string,
+    room: string,
+    extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+    return {
+        at,
+        trace_id: 't'.repeat(32),
+        span_id: `s-${name}-${at}`,
+        name,
+        duration_ms: 1,
+        status: 'unset',
+        attrs: { 'gen_ai.conversation.id': room },
+        ...extra,
+    };
+}
+
+function writeDay(day: string, spans: Record<string, unknown>[]): void {
+    writeFileSync(join(home, 'log', 'trace', `${day}.jsonl`), spans.map((s) => JSON.stringify(s)).join('\n'));
+}
+
+describe('recentSpansFromDisk', () => {
+    it('D1 只留这个房间的 span（别的房间一条都不给）', () => {
+        writeDay('2026-12-11', [
+            span('2026-12-11T10:00:00.000+0800', 'diy2.turn', ROOM),
+            span('2026-12-11T10:00:01.000+0800', 'diy2.llm.request', OTHER),
+            span('2026-12-11T10:00:02.000+0800', 'diy2.tool.bash', ROOM),
+        ]);
+        const result = recentSpansFromDisk({ home, roomId: ROOM });
+        expect(result.spans.map((s) => s.name)).toEqual(['diy2.turn', 'diy2.tool.bash']);
+    });
+
+    it('D1b 也认 `diy2.room.id`（老 span 未必带 gen_ai.conversation.id）', () => {
+        writeFileSync(
+            join(home, 'log', 'trace', '2026-12-11.jsonl'),
+            JSON.stringify({
+                at: '2026-12-11T10:00:00.000+0800',
+                trace_id: 't'.repeat(32),
+                span_id: 'x',
+                name: 'diy2.rpc',
+                duration_ms: 0,
+                status: 'unset',
+                attrs: { 'diy2.room.id': ROOM },
+            }),
+        );
+        expect(recentSpansFromDisk({ home, roomId: ROOM }).spans).toHaveLength(1);
+    });
+
+    it('D2 按 at 排序后取尾部 limit 条', () => {
+        writeDay('2026-12-11', [
+            span('2026-12-11T10:00:03.000+0800', 'third', ROOM),
+            span('2026-12-11T10:00:01.000+0800', 'first', ROOM),
+            span('2026-12-11T10:00:02.000+0800', 'second', ROOM),
+        ]);
+        const all = recentSpansFromDisk({ home, roomId: ROOM });
+        expect(all.spans.map((s) => s.name)).toEqual(['first', 'second', 'third']);
+        const tail = recentSpansFromDisk({ home, roomId: ROOM, limit: 2 });
+        expect(tail.spans.map((s) => s.name)).toEqual(['second', 'third']);
+    });
+
+    it('D3 seq 取负数且递增：盘上的永远排在内存里的（正数 seq）前面', () => {
+        writeDay('2026-12-11', [
+            span('2026-12-11T10:00:01.000+0800', 'a', ROOM),
+            span('2026-12-11T10:00:02.000+0800', 'b', ROOM),
+        ]);
+        const { spans } = recentSpansFromDisk({ home, roomId: ROOM });
+        expect(spans.map((s) => s.seq)).toEqual([-2, -1]);
+        // 与内存环的 1..N 不撞：合并后新 span 一定排在后面
+        expect(Math.max(...spans.map((s) => s.seq))).toBeLessThan(1);
+    });
+
+    it('D4 坏行 / 半行 / 目录不存在都不抛', () => {
+        writeFileSync(
+            join(home, 'log', 'trace', '2026-12-11.jsonl'),
+            `${JSON.stringify(span('2026-12-11T10:00:01.000+0800', 'ok', ROOM))}\n{"at":"2026-12-11T10:00:02`,
+        );
+        expect(recentSpansFromDisk({ home, roomId: ROOM }).spans).toHaveLength(1);
+        const empty = recentSpansFromDisk({ home: join(home, 'nope'), roomId: ROOM });
+        expect(empty.spans).toEqual([]);
+        expect(empty.stats.files).toBe(0);
+    });
+
+    it('D5 只读最近的文件（files 上限），且 stats 说清读了多少', () => {
+        writeDay('2026-12-09', [span('2026-12-09T10:00:00.000+0800', 'old', ROOM)]);
+        writeDay('2026-12-10', [span('2026-12-10T10:00:00.000+0800', 'mid', ROOM)]);
+        writeDay('2026-12-11', [span('2026-12-11T10:00:00.000+0800', 'new', ROOM)]);
+        const result = recentSpansFromDisk({ home, roomId: ROOM, files: 2 });
+        expect(result.spans.map((s) => s.name)).toEqual(['mid', 'new']);
+        expect(result.stats.files).toBe(2);
+        expect(result.stats.bytes).toBeGreaterThan(0);
+        expect(result.stats.scanned).toBeGreaterThanOrEqual(2);
+    });
+});

@@ -1233,6 +1233,8 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
     /** 内存环的容量（空态里说清「窗口有多大」；读不到就不说，不编数字） */
     const [capacity, setCapacity] = React.useState<number | undefined>(undefined);
+    /** 这份账本是从哪来的：内存环 / 落盘（u51：内存里没有这个房间时兜底读盘） */
+    const [source, setSource] = React.useState<'memory' | 'disk' | undefined>(undefined);
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
     // 请求记录用来「没有 span 但有请求」时兜底说一句（内存缓冲会被挤掉）
     const [records, setRecords] = React.useState<RequestRecord[] | undefined>(undefined);
@@ -1254,7 +1256,9 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         const load = async (): Promise<RecentSpan[] | undefined> => {
             try {
                 // 按房间筛：一个实例上可能同时有多个房间在跑
-                const res = await fetch('/api/traces/recent?limit=500', {
+                // `room` 参数让**服务端**也知道是哪个房间（u51）：内存环里没有它的 span 时
+                // 服务端会改读落盘（实例重启过 / 被别的房间挤出 500 条窗口都不该等于「看不到」）。
+                const res = await fetch(`/api/traces/recent?limit=500&room=${encodeURIComponent(roomId)}`, {
                     headers: { accept: 'application/json' },
                 });
                 if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
@@ -1262,6 +1266,7 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                     enabled?: boolean;
                     spans?: RecentSpan[];
                     stats?: { capacity?: number };
+                    source?: 'memory' | 'disk';
                 };
                 if (!alive) return undefined;
                 if (body.enabled === false) {
@@ -1277,6 +1282,7 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                 // 会把那几条涃掉，界面上表现为「一闪就没了」。按 `seq` 去重、保新。
                 setSpans((current) => mergeSpans(roomSpans, current));
                 setCapacity(body.stats?.capacity);
+                setSource(body.source === 'disk' ? 'disk' : 'memory');
                 setFailed(undefined);
                 if (client.requests !== undefined) {
                     const list = await client.requests(roomId, { limit: 60 });
@@ -1342,15 +1348,18 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         // 这里**不许臆断原因**。第一版写的是「说明这些轮次过去较久了」—— 用户当场反问
         // 「为啥挤出缓冲？我还在对话中呢？」，而真因是观测自己的 RPC 灌满了环（已修，
         // 见 `span-ring.ts` 的 `keep`）。剩下能把会话 span 弄没的只有两件，两件都直说。
+        //
+        // u51 起又走了一步：**内存里没有就去读盘**（服务端 `trace-disk.ts`）。所以走到这里
+        // 意味着「内存和落盘都没有」，措辞得跟着变 —— 否则又是「瞎断原因」。
         return (
             <div className="mx-auto mt-16 max-w-md text-center text-sm text-muted-foreground">
-                这个房间内存里没有执行记录。
+                这个房间没有执行记录（内存和落盘都查过了）。
                 <p className="mt-2 text-xs">
-                    可能的原因：实例重启过（内存里的 span 随进程没了），或这些轮次已滑出内存窗口
+                    内存里没有：实例重启过（span 随进程没了），或这些轮次已滑出窗口
                     {capacity === undefined
                         ? '（内存环只留最近若干条会话 span）'
                         : `（只留最近 ${String(capacity)} 条会话 span）`}
-                    。
+                    。落盘里也没有：`log/trace/*.jsonl` 里找不到这个房间的 span。
                 </p>
                 {records !== undefined && records.length > 0 ? (
                     <p className="mt-2 text-xs">
@@ -1373,7 +1382,11 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                     <span>{spans.length} 条 span</span>
                     <span>·</span>
                     {/* 说清数据怎么来的 —— 改成推送后这里还写着「每 2 秒刷新」（u32 的遗留文案） */}
-                    <span>来自内存，实时推送（不用等落盘）</span>
+                    <span>
+                        {source === 'disk'
+                            ? '来自落盘（内存里没有这个房间的 span，读的是 log/trace）'
+                            : '来自内存，实时推送（不用等落盘）'}
+                    </span>
                 </div>
                 {turns.map((turn, index) => (
                     <LedgerTurnView
