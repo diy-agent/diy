@@ -315,12 +315,12 @@ describe('任务日志（journal）', () => {
         expect(last[0]!.text).toBe('B 会炸');
     });
 
-    it('journal 是 events 的投影：event = <type>.journal，data = {kind,text}', () => {
+    it('journal 是 events 的投影：event = journal，data = {kind,text}', () => {
         const store = openTestStore(':memory:');
         store.saveRoom(room);
         store.appendJournal(room.id, { kind: 'decision', text: '选了 A' });
         const row = store.db.prepare('SELECT event, subject, actor, data FROM events').get() as Record<string, unknown>;
-        expect(row['event']).toBe('task.journal');
+        expect(row['event']).toBe('journal');
         expect(row['subject']).toBe(room.id);
         expect(row['actor']).toBeNull();
         expect(JSON.parse(String(row['data']))).toEqual({ kind: 'decision', text: '选了 A' });
@@ -771,7 +771,9 @@ describe('unit（需求账本树的节点）', () => {
         store.saveRoom(room);
         // 2026-11-27 实测：lab 里 bot 把步骤写成 kind: "step" → context 的枚举校验
         // 直接 ZodError、启动即挂。脏数据归位，原文保留。
-        // appendJournal 只会写合法 kind，所以这条脏数据直接从底层 events 造
+        // appendJournal 只会写合法 kind，所以这条脏数据直接从底层 events 造。
+        // 顺带钉住**老名字兼容**（2026-12-11 u242 ④：`task.journal` 归一成 `journal`，
+        // 历史行改名前写进来的那些仍要读得到）
         store.appendEvent({
             event: 'task.journal',
             subject: room.id,

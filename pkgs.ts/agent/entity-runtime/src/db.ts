@@ -1996,7 +1996,14 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
     };
 }
 
-    const journalEventOf = (id: string): string => `${readEntity(id)?.type ?? 'task'}.journal`;
+    /**
+     * 日志事件的 kind：**一个**（2026-12-11，u242 ④）。
+     *
+     * 以前按实体类型分三种（`task.journal` / `project.journal` / `workflow.journal`），
+     * 而读端（`journalOf`）本来就只按 `subject` 取 —— 类型对读者没有信息量，
+     * 只是让「事件有几种」这个数字虚高。历史行由迁移 087 归一，读端兼容旧名。
+     */
+    const JOURNAL_EVENT = 'journal';
 
     /**
      * 重命名成备份表（`rooms` → `rooms_v0`）。迁移完成后才调，
@@ -2446,7 +2453,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
                 if (type === null || type === undefined) continue;
                 insertEvent({
                     at: Number(row['at']),
-                    event: `${String(type)}.journal`,
+                    event: JOURNAL_EVENT,
                     subject: String(row['entity_id']),
                     data: { kind: String(row['kind']), text: String(row['text']) },
                 });
@@ -3085,7 +3092,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             const unit = input.unit === undefined || input.unit === '' ? undefined : input.unit;
             const seq = insertEvent({
                 at,
-                event: journalEventOf(roomId),
+                event: JOURNAL_EVENT,
                 subject: roomId,
                 data: { kind: input.kind, text: input.text, ...(unit === undefined ? {} : { unit }) },
             });
@@ -3150,9 +3157,17 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             });
         },
         journalOf(roomId: string, limit = 24): JournalEntry[] {
+            /*
+             * `event = 'journal'` 是今天的形状；`LIKE '%.journal'` 收历史行
+             * （`task.journal` / `project.journal` / `workflow.journal`，迁移 087 之前的）。
+             * 不按实体类型再分：`subject` 已经把这间房钉死了。
+             */
             const rows = db
-                .prepare('SELECT seq, at, data FROM events WHERE subject = ? AND event = ? ORDER BY seq DESC LIMIT ?')
-                .all(roomId, journalEventOf(roomId), limit) as Array<Record<string, unknown>>;
+                .prepare(
+                    "SELECT seq, at, data FROM events WHERE subject = ? AND (event = ? OR event LIKE '%.journal') " +
+                        'ORDER BY seq DESC LIMIT ?',
+                )
+                .all(roomId, JOURNAL_EVENT, limit) as Array<Record<string, unknown>>;
             return rows
                 .map((row) => {
                     let data: { kind?: unknown; text?: unknown; unit?: unknown } = {};

@@ -94,6 +94,7 @@ import { migration as m83 } from './083-entry-message-id.js';
 import { migration as m84 } from './084-entry-not-logged.js';
 import { migration as m85 } from './085-entries-derived.js';
 import { migration as m86 } from './086-drop-inbox.js';
+import { migration as m87 } from './087-journal-kind.js';
 import type { Migration } from './types.js';
 
 /**
@@ -190,6 +191,7 @@ export const migrations: readonly Migration[] = [
     m84,
     m85,
     m86,
+    m87,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

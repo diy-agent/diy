@@ -30,9 +30,9 @@ export const EVENT_KINDS: Readonly<Record<string, string>> = {
     'task.unit.dropped': '同上',
 
     // ── 日志：UI「日志」栏（`journalOf`）与 agent 的上下文（`journal.entries`） ──
-    'task.journal': '「日志」栏（`journalOf`）+ 下一轮 system 的 `journal` 节',
-    'project.journal': '同上（项目房的日志栏）',
-    'workflow.journal': '同上（工作流房的日志栏）',
+    // 2026-12-11（u242 ④）：以前按实体类型分 `task/project/workflow.journal` 三种，
+    // 但读端只按 `subject` 取、类型对读者没有信息量 —— 合成一个 `journal`（历史行由迁移 087 归一）。
+    journal: '「日志」栏（`journalOf`）+ 下一轮 system 的 `journal` 节（三处实体类型共用一个 kind）',
 };
 
 /**
