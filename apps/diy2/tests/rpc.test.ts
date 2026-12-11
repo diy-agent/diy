@@ -95,10 +95,20 @@ describe('/rpc 房间事件流', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const rooms = await binding.invoke<unknown, Array<{ id: string; type: string }>>('diy2.rooms.list', {
-                input: {},
-            });
-            expect(rooms.some((room) => room.id === 'task:t-001')).toBe(true);
+            const rooms = await binding.invoke<
+                unknown,
+                Array<{ id: string; type: string; title?: string; status?: string; projectId?: string; dir?: string }>
+            >('diy2.rooms.list', { input: {} });
+            const seeded = rooms.find((room) => room.id === 'task:t-001');
+            expect(seeded).toBeTruthy();
+            /*
+             * 域字段平铺（2026-12-11，u248）：名字 / 状态 / 归属 / 目录不再只能从 `room.data` 里挖。
+             * 这一步先「加」不改 —— UI 改读之后 `data` 会整块删掉。
+             */
+            expect(seeded?.title).toBe('任务树与多会话');
+            expect(seeded?.status).toBe('open');
+            expect(seeded?.projectId).toBe('proj:diy');
+            expect(seeded?.dir).toBe('~/git/diy/diy');
 
             const created = await binding.invoke<unknown, { id: string; data: { number?: number; taskDir?: string } }>(
                 'diy2.tasks.create',
