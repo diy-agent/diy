@@ -8,7 +8,7 @@
 // 修法：写回时把「未闭合轮的 turn.start + 它名下的 usage」排在新 checkpoint **之后**，
 // 让重放重新建立起 openTurn / openTurnUsage。checkpoint 的语义不变。
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -78,6 +78,17 @@ describe('load() 修复悬空工具调用：未闭合轮的事实必须留下', 
         expect(reopened?.openTurnUsage?.turnId).toBe('t2');
         expect(reopened?.openTurnUsage?.usage.inputTokens).toBe(2);
         expect(reopened?.openTurnUsage?.requests).toBe(2);
+    });
+
+    it('修复写回幂等：第二次 load 不再改文件，内容与第一次一致', () => {
+        const file = crashScene([usageLine(2, 't2')]);
+        const first = createSessionJournal(file).load();
+        const size = statSync(file).size;
+
+        const second = createSessionJournal(file).load();
+        expect(statSync(file).size).toBe(size);
+        expect(second?.entries).toEqual(first?.entries);
+        expect(second?.openTurnUsage).toEqual(first?.openTurnUsage);
     });
 
     it('写回不会把 usage 累加两遍（文件里仍是 2 条，不是 4 条）', () => {

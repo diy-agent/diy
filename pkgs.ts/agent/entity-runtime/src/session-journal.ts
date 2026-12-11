@@ -286,26 +286,20 @@ const COMPACT_BYTES = 8 * 1024 * 1024;
  * `dropUsageTurnId`：修复写回时用（见 `tailRecordsOf`）。那一轮的 usage 会被搬到 checkpoint
  * **之后**，这里必须先排掉，否则同一笔钱在新文件里会累加两次。
  */
-function sidecarLinesOf(file: string, dropUsageTurnId?: string): string[] {
-    try {
-        const records = parseJournal(readFileSync(file, 'utf8'));
-        let lastCheckpoint = -1;
-        for (let i = 0; i < records.length; i++) {
-            if (records[i]?.type === 'checkpoint') lastCheckpoint = i;
-        }
-        const kept: JournalRecord[] = [];
-        for (let i = 0; i < records.length; i++) {
-            const record = records[i];
-            if (record === undefined || !SIDECAR_TYPES.has(record.type)) continue;
-            if (record.type === 'usage' && i < lastCheckpoint) continue;
-            if (record.type === 'usage' && record.turnId === dropUsageTurnId) continue;
-            kept.push(record);
-        }
-        return kept.map((record) => line(record));
-    } catch {
-        // 文件不存在 / 读不出来：没有可保留的
-        return [];
+function sidecarLinesOf(records: readonly JournalRecord[], dropUsageTurnId?: string): string[] {
+    let lastCheckpoint = -1;
+    for (let i = 0; i < records.length; i++) {
+        if (records[i]?.type === 'checkpoint') lastCheckpoint = i;
     }
+    const kept: JournalRecord[] = [];
+    for (let i = 0; i < records.length; i++) {
+        const record = records[i];
+        if (record === undefined || !SIDECAR_TYPES.has(record.type)) continue;
+        if (record.type === 'usage' && i < lastCheckpoint) continue;
+        if (record.type === 'usage' && record.turnId === dropUsageTurnId) continue;
+        kept.push(record);
+    }
+    return kept.map((record) => line(record));
 }
 
 /**
@@ -321,10 +315,7 @@ function sidecarLinesOf(file: string, dropUsageTurnId?: string): string[] {
  * 用 `turn.start` 重新声明在它后面 —— 重放时会自然恢复出 openTurn 与累计用量。
  * 顺序不能反：`turn.start` / `usage` 必须在 checkpoint 之后，否则又被清零一次。
  */
-function tailRecordsOf(
-    records: readonly JournalRecord[],
-    openTurn: { turn: number; turnId: string } | undefined,
-): JournalRecord[] {
+function tailRecordsOf(records: readonly JournalRecord[], openTurn: JournalTurn | undefined): JournalRecord[] {
     if (openTurn === undefined) return [];
     return [
         { type: 'turn.start', at: localISOString(), turn: openTurn.turn, turnId: openTurn.turnId },
@@ -840,9 +831,10 @@ export function createSessionJournal(file: string): SessionJournal {
                     const tail = tailRecordsOf(records, openTurn)
                         .map((record) => line(record))
                         .join('');
+                    // 读文件只读一次（上面 load 已经 parse 过同一份内容）
                     writeAtomic(
                         file,
-                        sidecarLinesOf(file, openTurn?.turnId).join('') + line(checkpointOf(fixed)) + tail,
+                        sidecarLinesOf(records, openTurn?.turnId).join('') + line(checkpointOf(fixed)) + tail,
                     );
                 } catch (error) {
                     warn(error);
@@ -904,7 +896,8 @@ export function createSessionJournal(file: string): SessionJournal {
             try {
                 mkdirSync(dirname(file), { recursive: true });
                 // 压缩账是旁证不是状态：重写时保留（见 sidecarLinesOf 的注释）
-                writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(snapshot)));
+                const records = parseJournal(readFileSync(file, 'utf8'));
+                writeAtomic(file, sidecarLinesOf(records).join('') + line(checkpointOf(snapshot)));
             } catch (error) {
                 warn(error);
             }
@@ -1009,12 +1002,27 @@ function sessionFilesOf(dataRoot: string): string[] {
     }
 }
 
-/** 读 checkpoint 的 turn（没有 checkpoint / 坏文件 ⇒ 0）；合并时用来决定留哪份 */
+/**
+ * 一个会话文件「走到第几轮」（取**全部记录里最大的 turn**；没有 ⇒ 0）。
+ *
+ * 为什么不能只看首行（2026-12-11）：`commit()` 现在只往文件尾 append 一条 checkpoint
+ * （见 `COMPACT_BYTES`），首行永远是**最老**的那条 checkpoint —— 按首行取到的 turn 可能比
+ * 文件真实进度小几十倍。改名 / 合并撞名时靠它「留 turn 大的那份」，判小了就会把更新的
+ * 会话删掉（丢的是整个房间的历史）。
+ */
 function turnOfJournal(file: string): number {
     try {
-        const first = readFileSync(file, 'utf8').split('\n', 1)[0] ?? '';
-        const record = JSON.parse(first) as { type?: unknown; turn?: unknown };
-        return record.type === 'checkpoint' && typeof record.turn === 'number' ? record.turn : 0;
+        let turn = 0;
+        for (const raw of readFileSync(file, 'utf8').split('\n')) {
+            if (raw === '') continue;
+            try {
+                const record = JSON.parse(raw) as { turn?: unknown };
+                if (typeof record.turn === 'number' && record.turn > turn) turn = record.turn;
+            } catch {
+                /* 坏行跳过：能读多少算多少 */
+            }
+        }
+        return turn;
     } catch {
         return 0;
     }
@@ -1449,21 +1457,8 @@ export function renameSessionJournalFile(
         renameSync(from, to);
         return { renamed: 1 };
     }
-    // 撞名：比 turn（缺省 -1），大的留下
-    const turnOf = (path: string): number => {
-        let turn = -1;
-        try {
-            for (const line of readFileSync(path, 'utf8').split('\n')) {
-                if (line.trim() === '') continue;
-                const parsed = JSON.parse(line) as { turn?: unknown };
-                if (typeof parsed.turn === 'number' && parsed.turn > turn) turn = parsed.turn;
-            }
-        } catch {
-            /* 坏文件当 0，让另一份留下 */
-        }
-        return turn;
-    };
-    if (turnOf(from) > turnOf(to)) {
+    // 撞名：比 turn（取文件里最大的那条，见 turnOfJournal），大的留下
+    if (turnOfJournal(from) > turnOfJournal(to)) {
         rmSync(to, { force: true });
         renameSync(from, to);
     } else {
