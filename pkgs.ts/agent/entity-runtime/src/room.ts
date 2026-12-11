@@ -1841,10 +1841,13 @@ export class RoomActor {
     private ensureInit(): void {
         if (this.initialized) return;
         this.initialized = true;
-        for (const item of this.deps.store.itemsOf(this.id)) {
-            this.order = Math.max(this.order, item.order ?? 0);
-            this.turnSeq = Math.max(this.turnSeq, item.turn ?? 0);
-        }
+        /*
+         * 只取两个**最大值**，不再把整房条目读进 JS 再循环（2026-12-11，u248）：
+         * 1.5 万条 / 每次造 actor 都要走一遍，实测是启动与切任务的主要开销之一。
+         */
+        const max = this.deps.store.maxOrderTurnOf(this.id);
+        this.order = Math.max(this.order, max.order);
+        this.turnSeq = Math.max(this.turnSeq, max.turn);
     }
 
     /**
