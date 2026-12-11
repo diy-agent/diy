@@ -16,9 +16,8 @@ import type { StageExecutor } from '@diy-agent/entity-runtime';
 
 import { relativeTimeText, stageNowText, stageSemantics } from '../src/workbench/flowStageText';
 
-/** 缺省 `use` 不写 = owner（复用 room 的工作流助手） */
+/** 一房一 bot（2026-12-11）：阶段不再分「owner / 专建」，只剩「bot」 */
 const bot: StageExecutor = { type: 'bot', data: { instruction: '做' } };
-const botNew: StageExecutor = { type: 'bot', data: { use: 'new', instruction: '做' } };
 const human: StageExecutor = { type: 'human' };
 const end: StageExecutor = { type: 'end' };
 
@@ -30,8 +29,8 @@ describe('阶段语义：谁在做 · 要不要等你（a4）', () => {
         expect(s.advanceText).toBe('干完自己进下一段');
     });
 
-    it('bot 且 use: new → 说得出这是专建的（不是复用 owner）', () => {
-        expect(stageSemantics(botNew).who).toBe('bot（专属）');
+    it('一房一 bot：阶段不再分「owner / 专建」，说法只有一个', () => {
+        // 2026-12-11：`use` 已废弃 —— 阶段只是同一个 bot 的不同提示词
         expect(stageSemantics(bot).who).toBe('bot 自动');
     });
 

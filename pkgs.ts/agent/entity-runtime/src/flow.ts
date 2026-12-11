@@ -15,13 +15,8 @@
 //
 // 定稿见 `docs/plans/2026-12-08-stage-executor.md`（u208 / u211 / u212）。
 
-/** `type: bot` 的用哪个 bot：`owner` = 复用 room 的 owner bot（它记得整个 run）；`new` = 为这段专建一个 */
-export type StageBotUse = 'owner' | 'new';
-
 /** bot 阶段私有的那一包 */
 export interface StageBotData {
-    /** 缺省 `owner`（读时归一成 owner）。给了就落进 yaml，因为「这个节点是不是专建 bot」得看得见 */
-    readonly use?: StageBotUse;
     /** **必填** —— 没有它 bot 不知道干什么，而起跑前校验不出来就是「起跑才发现」 */
     readonly instruction: string;
 }
@@ -271,14 +266,10 @@ export function stageExecutorOf(raw: unknown): StageExecutor | undefined {
         if (type === 'bot') {
             const data = exec['data'];
             const bag = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
-            const use = bag['use'];
             const instruction = bag['instruction'];
             return {
                 type: 'bot',
-                data: {
-                    ...(use === 'owner' || use === 'new' ? { use } : {}),
-                    instruction: typeof instruction === 'string' ? instruction : '',
-                },
+                data: { instruction: typeof instruction === 'string' ? instruction : '' },
             };
         }
         // `type` 写错（如 `action` / 空）：**当人阶段**收着，不造一个没指令的 bot
@@ -309,11 +300,6 @@ export function isBotStage(stage: FlowStage): boolean {
 /** 终态（虚拟节点）：不建 bot、不启动、不占席位 */
 export function isEndStage(stage: FlowStage): boolean {
     return stage.executor.type === 'end';
-}
-
-/** bot 阶段要用的那个 bot 是复用 room 的 owner，还是为这段专建一个（缺省 owner） */
-export function stageBotUse(stage: FlowStage): StageBotUse {
-    return stage.executor.type === 'bot' ? (stage.executor.data.use ?? 'owner') : 'owner';
 }
 
 /** bot 阶段的提示词（人 / 终态阶段没有；调用方不必自己判 type） */
@@ -420,10 +406,11 @@ export function validateStages(stages: readonly unknown[]): string[] {
         if (typeof bag['instruction'] !== 'string' || bag['instruction'].trim() === '') {
             errors.push(`${at}${label}：bot 阶段必须写 instruction（否则这一步的 bot 不知道要干什么）`);
         }
-        const use = bag['use'];
-        if (use !== undefined && use !== 'owner' && use !== 'new') {
-            errors.push(`${at}${label}：executor.data.use 只能是 owner / new（缺省 owner），当前是「${String(use)}」`);
-        }
+        /*
+         * `use` 字段已废弃（2026-12-11 一房一 bot）：老 spec / 老 run 快照里可能还写着
+         * `use: new`，读的时候**静默忽略** —— 阶段不再拥有自己的 bot，写什么都不再生效。
+         * 不报错是有意的：报错会让老 spec 起不了 run，而它本来只是想描述「这段谁干」。
+         */
     }
     return errors;
 }

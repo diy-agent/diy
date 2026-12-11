@@ -4,7 +4,7 @@
 // 各写一份就必然漂（本仓已经漂过一次：状态词漂成 `waiting / blocked / paused`，见 flowStatus.ts）。
 //
 // 判据全是 `executor.type`，**没有 `actor` 这个字了**（那个字段已删）：
-//   · bot   —— 机器人干，干完自动进下一段；`data.use` 说清是**哪个 bot**；
+//   · bot   —— 机器人干，干完自动进下一段；一房一 bot（2026-12-11），执行者就是那个 bot；
 //   · human —— 人审批（提交 / 打回），没有可指令的东西；
 //   · end   —— 终态：虚拟节点，不建 bot、不执行，只是「走完了」的落点。
 
@@ -35,13 +35,8 @@ export const EXECUTOR_TEXT: Record<StageExecutor['type'], string> = {
 export function executorLabelOf(executor: StageExecutor, botId?: string, botName?: string): string {
     if (executor.type === 'human') return '人确认（通过 / 打回）';
     if (executor.type === 'end') return '终点（不建 bot、不执行）';
-    const use = executor.data.use ?? 'owner';
-    const who =
-        botId === undefined
-            ? use === 'owner'
-                ? '工作流助手（owner bot）'
-                : '专建 bot'
-            : `${botName ?? botId}${use === 'owner' ? '（owner）' : '（专建）'}`;
+    // 一房一 bot：执行者永远是房间的那个 bot（以前分 owner / 专建两档）
+    const who = botId === undefined ? '工作流助手（owner bot）' : (botName ?? botId);
     return `bot 执行 · ${who}`;
 }
 
@@ -49,5 +44,5 @@ export function executorLabelOf(executor: StageExecutor, botId?: string, botName
 export function executorChipOf(executor: StageExecutor): string {
     if (executor.type === 'human') return '人';
     if (executor.type === 'end') return '终点';
-    return executor.data.use === 'new' ? 'bot·专建' : 'bot·owner';
+    return 'bot';
 }

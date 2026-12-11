@@ -29,7 +29,7 @@ export interface StageSemantics {
 export function stageSemantics(executor: StageExecutor): StageSemantics {
     if (executor.type === 'bot') {
         // `use: new` = 这个节点专建了一个 bot（独立 session，不知道前面节点干了什么）
-        const who = executor.data.use === 'new' ? 'bot（专属）' : 'bot 自动';
+        const who = 'bot 自动';
         const advanceText = '干完自己进下一段';
         return { who, advanceText, sentence: `${who} · ${advanceText}` };
     }
