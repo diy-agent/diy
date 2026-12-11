@@ -8,6 +8,7 @@ import {
     readRecords,
     recordPath,
     registryDir,
+    snapshotChain,
     snapshotParents,
     updateRecord,
     writeRecord,
@@ -119,5 +120,25 @@ describe('snapshotParents', () => {
         const hops = await snapshotParents(100, async (pid) => table[pid] ?? null);
         expect(hops.map((hop) => hop.command)).toEqual(['node dev.ts', 'bash sha.sh']);
         expect(await snapshotParents(1, async (pid) => table[pid] ?? null)).toEqual([]);
+    });
+});
+
+describe('snapshotChain', () => {
+    it('链条止于 pid 1 → fromLaunchd=true（被托管起的，不是终端前台）', async () => {
+        const table: Record<number, { hop: { pid: number; command: string }; ppid: number }> = {
+            100: { hop: { pid: 100, command: 'node web' }, ppid: 50 },
+            50: { hop: { pid: 50, command: 'bash -c sleep 20' }, ppid: 1 },
+        };
+        const chain = await snapshotChain(100, async (pid) => table[pid] ?? null);
+        expect(chain.hops.map((hop) => hop.command)).toEqual(['node web', 'bash -c sleep 20']);
+        expect(chain.fromLaunchd).toBe(true);
+    });
+
+    it('父链断在半路（ps 读不到）→ fromLaunchd=false，不臆造', async () => {
+        const chain = await snapshotChain(100, async (pid) =>
+            pid === 100 ? { hop: { pid: 100, command: 'node web' }, ppid: 4321 } : null,
+        );
+        expect(chain.hops).toHaveLength(1);
+        expect(chain.fromLaunchd).toBe(false);
     });
 });

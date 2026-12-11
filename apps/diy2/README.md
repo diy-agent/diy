@@ -96,6 +96,7 @@ diy2 web                # 起服务（前台，Ctrl-C 停）；已有同数据�
 diy2 web --open         # 就绪后打开浏览器（缺省不开）
 diy2 web -p 6000        # 换端口（0 = 内核分配）
 diy2 web --restart      # 先停同数据根实例再起
+diy2 web --after 20     # 20 秒后停旧起新（**先返回**，不杀调用者；agent / 脚本用）
 diy2 web --home /tmp/x  # 换数据根（缺省 ~/.diy2）
 diy2 web --detach       # 起在后台（脚本 / 启动器用）；输出落 <home>/log/stdout.log
 diy2 list               # 本机所有 diy2 实例（`-j` / `--json` = 单行 JSON）

@@ -35,6 +35,28 @@ updated: 2026-12-11
 - `--port N` 显式指定（多实例并存时用）；`--port 0` = 只读数据体积（**实例没跑也能用**，`diy2 stop` 之后照样能问）
 - `--json` 走全局开关，拿结构化结果
 
+## restart-storm
+
+**「启动一会就挂，但页面和接口都正常」先看这里**：多半不是崩，是有人在外面循环拉起它。
+
+三处同源（都读 `<home>/log/boot.jsonl`，见 `apps/diy2/server/boot-history.ts`）：
+
+```text
+[diy2:boot] 由 node ./bin/diy2 web --detach --restart ← /bin/bash -c sleep 20; … ← launchd 拉起
+[diy2:boot] 启动风暴：最近 10 分钟已启动 12 次，平均存活 21.1s｜有外部 keepalive 在循环拉起…
+```
+
+- `GET /api/health`：`checks[].what = "restarts"`（≥3 次/10min = warn，≥6 次 = bad）
+- `GET /metrics`：`diy2_boots_recent{window="10m"}` / `diy2_boot_avg_uptime_seconds`
+- `diy2 ops health`：结论里直接带上面那句；macOS 上额外列出 label 里带 `diy2` 的 launchd job
+
+**别用 `launchctl submit` 做「延迟重启一次」**（2026-12-12 的事故）：submit 的 job 默认
+**keepalive**，命令一退出就被重跑 —— 「20 秒后重启一次」于是变成每 21 秒一次 SIGTERM，
+5 小时 171 次。要「改完 build 换产物、又不杀调用者」用 `diy2 web --restart --after 20`
+（先返回，到点由独立进程停旧起新，不依赖 launchd）。
+
+拆：`launchctl remove <label>`（`diy2 ops health` 会给出 label）。
+
 ## metrics
 
 `GET /metrics`（Prometheus 文本，外部抓取用）。看这几条就够定位「慢在哪」：

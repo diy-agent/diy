@@ -80,3 +80,27 @@ describe('labelValue', () => {
         expect(labelValue('a\\b\nc"d')).toBe('a\\\\b\\nc\\"d');
     });
 });
+
+describe('启动次数指标', () => {
+    it('diy2_boots_recent 带窗口标签；有平均存活时再给一条', () => {
+        const text = renderPrometheus(monitor, {
+            home: '/tmp/x',
+            launch: 'prod',
+            env: 'production',
+            restarts: { count: 171, windowMs: 10 * 60_000, avgUptimeMs: 21_100 },
+        });
+        expect(text).toContain('diy2_boots_recent{window="10m"} 171');
+        expect(text).toContain('diy2_boot_avg_uptime_seconds 21.1');
+    });
+
+    it('只有一次启动时不出平均存活（没有样本就没有指标）', () => {
+        const text = renderPrometheus(monitor, {
+            home: '/tmp/x',
+            launch: 'prod',
+            env: 'production',
+            restarts: { count: 1, windowMs: 10 * 60_000 },
+        });
+        expect(text).toContain('diy2_boots_recent{window="10m"} 1');
+        expect(text).not.toContain('diy2_boot_avg_uptime_seconds');
+    });
+});

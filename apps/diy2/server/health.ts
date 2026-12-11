@@ -17,6 +17,8 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { STORM_BAD_COUNT, STORM_WARN_COUNT, type StormStats } from './boot-history';
+
 /** 目录体积快照（缺键 = 该目录不存在） */
 export interface FootprintEntry {
     readonly kind: string;
@@ -203,6 +205,13 @@ export interface HealthInput {
     readonly uptimeMs?: number | undefined;
     readonly rssBytes?: number | undefined;
     readonly slowest?: readonly SlowItem[] | undefined;
+    /**
+     * 启动史窗口统计（`./boot-history` 算好传进来）。
+     *
+     * 为什么要进健康报告：2026-12-12 那次「每 21 秒被杀一次」，日志里只有 11 条关闭行，
+     * 界面上一切正常 —— 唯一能看见这件事的地方就是「最近 10 分钟启动了几次」。
+     */
+    readonly restarts?: StormStats | undefined;
 }
 
 function mb(bytes: number): string {
@@ -213,6 +222,23 @@ function mb(bytes: number): string {
 export function healthOf(input: HealthInput): HealthReport {
     const checks: HealthCheck[] = [];
     const { footprint, lag } = input;
+
+    // 启动风暴排在 lag 之前：它比「慢」更该先被看见 —— 慢可能是症状，重启才是病因。
+    // 阈值与 `./boot-history` 同源（那里也负责落盘与读盘），这里只做判断。
+    const restarts = input.restarts;
+    if (restarts !== undefined && restarts.count >= STORM_WARN_COUNT) {
+        const minutes = Math.round(restarts.windowMs / 60_000);
+        const uptime =
+            restarts.avgUptimeMs === undefined ? '' : `，平均存活 ${(restarts.avgUptimeMs / 1000).toFixed(1)}s`;
+        checks.push({
+            level: restarts.count >= STORM_BAD_COUNT ? 'bad' : 'warn',
+            what: 'restarts',
+            detail: `最近 ${String(minutes)} 分钟启动 ${String(restarts.count)} 次${uptime}`,
+            hint:
+                '如果不是你自己刚 restart 过几次，那就是外部在循环拉起（launchd job / 定时任务 / while 循环）。' +
+                '`diy2 ops health` 会列出可疑的 launchd job（拆法：launchctl remove <label>）—— 拆它，比继续重启更快',
+        });
+    }
 
     if (lag !== undefined) {
         // 0.5s 以上算 bad（真机上 6~9s 的冻结那次是这个量级）；0.1s 起提醒（Mac 上负载高时常见）

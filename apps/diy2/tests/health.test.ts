@@ -238,3 +238,41 @@ describe('renderPrometheus 带上数据体积', () => {
         expect(text).not.toContain('diy2_data_budget_bytes{kind="backup"}');
     });
 });
+
+describe('启动风暴（restarts）', () => {
+    const empty: Footprint = { at: Date.now(), entries: [], totalBytes: 0 };
+
+    it('H5 窗口内启动 ≥3 次 → warn（手动 restart 两三下就会到这里，不判 bad）', () => {
+        const report = healthOf({
+            footprint: empty,
+            restarts: { count: 3, windowMs: 10 * 60_000, avgUptimeMs: 21_100 },
+        });
+        const check = report.checks.find((item) => item.what === 'restarts');
+        expect(check?.level).toBe('warn');
+        expect(check?.detail).toContain('3 次');
+        expect(check?.detail).toContain('21.1s');
+        expect(check?.hint).toContain('launchctl');
+        expect(report.verdict).toBe('warn');
+    });
+
+    it('H6 ≥6 次 → bad（只有外部 keepalive 会这么快）', () => {
+        const report = healthOf({ footprint: empty, restarts: { count: 6, windowMs: 10 * 60_000 } });
+        expect(report.checks.find((item) => item.what === 'restarts')?.level).toBe('bad');
+        expect(report.verdict).toBe('bad');
+    });
+
+    it('H7 少于阈值 → 不出现（健康时安静：一次正常启动不许被报成故障）', () => {
+        const report = healthOf({ footprint: empty, restarts: { count: 1, windowMs: 10 * 60_000 } });
+        expect(report.checks.some((item) => item.what === 'restarts')).toBe(false);
+        expect(report.verdict).toBe('ok');
+    });
+
+    it('H8 一句话摘要优先说重启（比「慢」更该先被看见）', () => {
+        const report = healthOf({
+            footprint: empty,
+            restarts: { count: 6, windowMs: 10 * 60_000, avgUptimeMs: 21_000 },
+            lag: { max: 0.2, mean: 0.1, cpuRatio: 0.3 },
+        });
+        expect(healthLine(report)).toContain('restarts');
+    });
+});

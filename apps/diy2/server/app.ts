@@ -34,6 +34,7 @@ import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics
 import { inspectTurn } from './inspect';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
+import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
 import { pruneDebugLogs } from './retention';
@@ -1374,6 +1375,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     uptimeMs: Math.round(process.uptime() * 1000),
                     rssBytes: process.memoryUsage().rss,
                     slowest: slowestSpansOf(500),
+                    // 启动风暴（u?）：最近 10 分钟被拉起几次 —— 只有启动史答得出来（见 ./boot-history）
+                    restarts: await restartStats(config.home),
                 }),
             );
             return;
@@ -1540,6 +1543,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 dbPath: config.dbPath,
                 // 数据体积（u56）：与 /api/health 吃同一份 15 秒缓存
                 footprint: footprintOf(config.home),
+                // 启动风暴：与 /api/health 同源（同一个窗口、同一份阈值）
+                restarts: await restartStats(config.home),
             });
             res.writeHead(200, {
                 'content-type': 'text/plain; version=0.0.4; charset=utf-8',

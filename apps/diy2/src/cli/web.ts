@@ -27,6 +27,7 @@ import { resolveConfig, serverEntryOf, webDirOf, type Diy2Config } from '../../s
 import { probe, probeMine } from '../../server/probe';
 import { closeDetachLog, detachLogPath, openDetachLog } from './detach-log';
 import { configShape, toArgv, toOverrides } from './options';
+import { RESTART_AFTER_FLAG, RESTART_KILL_FLAG } from '../../server/restart-after';
 import { stopOne } from './stop';
 
 /** 后台等就绪 / 前台等自报，都最多等这么久 */
@@ -55,6 +56,18 @@ const webInputShape = {
     ...configShape,
     detach: z.boolean().optional().cliOption({ desc: '起在后台（脚本 / 启动器用）' }),
     restart: z.boolean().optional().cliOption({ desc: '先停掉同数据根的实例再起' }),
+    after: z
+        .number()
+        .int()
+        .min(0)
+        .max(3600)
+        .optional()
+        .cliOption({
+            placeholder: 's',
+            desc:
+                '延迟 N 秒后重启（**先返回**；到点由独立进程停旧实例并顶上）。' +
+                '给 agent / 脚本用：这一轮先收尾，不杀调用者',
+        }),
     open: z.boolean().optional().cliOption({ desc: '就绪后打开浏览器' }),
 };
 
@@ -69,6 +82,8 @@ export const webProcedure = RpcSchema.unary({
         pid: z.number(),
         home: z.string(),
         reused: z.boolean(),
+        /** `--after` 时 = 约定好多少秒后换实例（`pid` 还是**旧**那个，不是新实例） */
+        afterSeconds: z.number().optional(),
     }),
 });
 
@@ -129,7 +144,7 @@ export function webHandler(moduleDir: string) {
         input,
     }: {
         input: WebInput;
-    }): Promise<{ port: number; pid: number; home: string; reused: boolean }> => {
+    }): Promise<{ port: number; pid: number; home: string; reused: boolean; afterSeconds?: number }> => {
         const overrides = toOverrides(input);
         const config = await resolveConfig({ moduleDir, mode: 'production', overrides });
         for (const note of config.notes) console.warn(`[diy2] ${note}`);
@@ -146,6 +161,42 @@ export function webHandler(moduleDir: string) {
         }
 
         let mine = await findMine(config);
+        if (input.after !== undefined) {
+            if (mine === null) {
+                // 没有在跑的实例就没有「换」这回事：直接按普通启动走（延迟语义落空要说一句）
+                console.warn('[diy2] 没有在跑的实例，--after 无意义：直接起');
+            } else {
+                // **先返回**，把「睡 N 秒→停旧→自己顶上」交给一个独立进程（见 server/restart-after）。
+                // 为什么不是这里 sleep：CLI 是调用方（agent 的 bash 工具）的子进程，
+                // 它一挂就一起没了 —— 2026-12-12 的 launchctl keepalive 就是这么被发明出来的。
+                const argv = [
+                    entry,
+                    RESTART_AFTER_FLAG,
+                    String(input.after),
+                    RESTART_KILL_FLAG,
+                    String(mine.pid),
+                    ...toArgv(overrides),
+                ];
+                const logFd = openDetachLog(config.home);
+                const stdio: StdioOptions = logFd === null ? 'ignore' : ['ignore', logFd, logFd];
+                try {
+                    spawn(process.execPath, argv, { detached: true, stdio }).unref();
+                } finally {
+                    closeDetachLog(logFd);
+                }
+                console.log(
+                    `diy2 将在 ${String(input.after)}s 后重启：${urlOf(mine.port)}（当前 pid=${String(mine.pid)}；` +
+                        `新实例的日志 ${detachLogPath(config.home)}）`,
+                );
+                return {
+                    port: mine.port,
+                    pid: mine.pid,
+                    home: config.home,
+                    reused: false,
+                    afterSeconds: input.after,
+                };
+            }
+        }
         if (mine !== null && input.restart === true) {
             const freedPort = mine.port;
             await stopOne(mine.pid);

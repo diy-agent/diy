@@ -157,22 +157,44 @@ export async function processHop(pid: number): Promise<{ hop: ParentHop; ppid: n
 /** 父进程链最多快照几跳（再多也没有信息量） */
 export const PARENT_DEPTH = 4;
 
+/** 一次父链快照：跳数 + 它是不是止于 launchd/init（= 被托管起的，不是终端前台） */
+export interface ParentChain {
+    readonly hops: ParentHop[];
+    /**
+     * 链条走到 pid 1 才停 ⇒ 本进程由 launchd / init **托管**（launchd 的 job、
+     * 双击的 .app、被 reparent 的后台作业都属于这一类）。
+     * 这一位是给人看的：2026-12-12 那次「每 21 秒重启一次」就是 launchd 的 keepalive。
+     */
+    readonly fromLaunchd: boolean;
+}
+
 /** 快照父进程链（**启动瞬间**才有意义）；`lookup` 可注入，便于单测喂假表 */
+export async function snapshotChain(
+    ppid: number = process.ppid,
+    lookup: (pid: number) => Promise<{ hop: ParentHop; ppid: number } | null> = processHop,
+    depth: number = PARENT_DEPTH,
+): Promise<ParentChain> {
+    const hops: ParentHop[] = [];
+    let cur = ppid;
+    let fromLaunchd = cur === 1;
+    for (let i = 0; i < depth && cur > 1; i++) {
+        const got = await lookup(cur);
+        if (got === null) break;
+        hops.push(got.hop);
+        if (got.ppid === cur) break;
+        cur = got.ppid;
+        fromLaunchd = cur === 1;
+    }
+    return { hops, fromLaunchd };
+}
+
+/** 只要跳（老调用方用；新代码要判断「是不是托管起的」请用 `snapshotChain`） */
 export async function snapshotParents(
     ppid: number = process.ppid,
     lookup: (pid: number) => Promise<{ hop: ParentHop; ppid: number } | null> = processHop,
     depth: number = PARENT_DEPTH,
 ): Promise<ParentHop[]> {
-    const out: ParentHop[] = [];
-    let cur = ppid;
-    for (let i = 0; i < depth && cur > 1; i++) {
-        const got = await lookup(cur);
-        if (got === null) break;
-        out.push(got.hop);
-        if (got.ppid === cur) break;
-        cur = got.ppid;
-    }
-    return out;
+    return (await snapshotChain(ppid, lookup, depth)).hops;
 }
 
 /** 原子写：临时文件 + rename（读侧与本进程并发，不能让它看到半截 JSON） */
@@ -261,6 +283,8 @@ export async function currentRecord(opts: {
     variant: string;
     env: string;
     argv?: string[];
+    /** 已经快照过的父链（入口先打启动行用了一次，别在这里再 `ps` 一遍） */
+    parents?: readonly ParentHop[];
 }): Promise<InstanceRecord> {
     const now = new Date().toISOString();
     return {
@@ -279,7 +303,7 @@ export async function currentRecord(opts: {
         cwd: process.cwd(),
         startedAt: now,
         updatedAt: now,
-        parents: await snapshotParents(),
+        parents: opts.parents === undefined ? await snapshotParents() : [...opts.parents],
     };
 }
 
@@ -297,8 +321,14 @@ export interface AnnounceTarget {
 /**
  * 自报本进程（启动即写，拿到端口后回填）。**失败只告警**：注册表写不进去
  * （只读家目录 / 权限）不该让一个能干活的服务起不来。
+ *
+ * `parents`：入口在打启动行时已经快照过一次，传进来省一次 `ps`（启动路径上的每个 fork 都算钱）。
  */
-export async function announce(target: AnnounceTarget, port: number | null): Promise<void> {
+export async function announce(
+    target: AnnounceTarget,
+    port: number | null,
+    parents?: readonly ParentHop[],
+): Promise<void> {
     const dir = registryDir();
     try {
         await writeRecord(
@@ -312,6 +342,7 @@ export async function announce(target: AnnounceTarget, port: number | null): Pro
                 diyHome: target.home,
                 variant: target.launch,
                 env: target.env,
+                ...(parents === undefined ? {} : { parents }),
             }),
         );
         if (port !== null) await updateRecord(dir, process.pid, { port });
