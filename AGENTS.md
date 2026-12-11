@@ -14,6 +14,7 @@
 | `sha` | sha.sh 机制：入口链路 / `#:` 注释即帮助 / `sha.def`·`sha.parse` 声明参数 / 父子命令 / `vendor/sha` 同步 | `sha/sha.md` · 5 |
 | `rule` | 硬约束（类型检查入口、探针、并发、任务写入契约、worktree、提交） | `rule/*.md` · 38（6 文件） |
 | `model` | 本地 agent 测试用什么模型 | `model/*.md` · 7（2 文件） |
+| `observability` | **实例慢/卡/前端崩了怎么查**（`diy2 ops health` · `/api/health` · `/metrics` · 前端 RUM 与 DSN · 数据预算 · 「观测不许进业务存储」判据） | `app/observability.md` · 7 |
 
 **取法**（在仓内任意目录跑 —— `diy2 facts` 按 **cwd 找库**，仓外只看到设备库）：
 
