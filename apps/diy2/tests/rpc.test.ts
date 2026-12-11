@@ -79,7 +79,7 @@ describe('/rpc 房间事件流', () => {
             ]);
 
             // 房间事件：删房间会广播 { kind: 'done' }（不跑模型）
-            await binding.invoke('diy2.rooms.remove', { input: { id: 'task:t-001' } });
+            await binding.invoke('diy2.tasks.remove', { input: { id: 'task:t-001' } });
             const event = await Promise.race([
                 iterator.next(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('等事件超时')), 2_000)),
@@ -101,8 +101,8 @@ describe('/rpc 房间事件流', () => {
             expect(rooms.some((room) => room.id === 'task:t-001')).toBe(true);
 
             const created = await binding.invoke<unknown, { id: string; data: { number?: number; taskDir?: string } }>(
-                'diy2.rooms.create',
-                { input: { type: 'task', name: 'RPC 任务', data: { projectId: 'proj:diy' } } },
+                'diy2.tasks.create',
+                { input: { projectId: 'proj:diy', title: 'RPC 任务' } },
             );
             expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
             expect(created.data.number).toBeGreaterThan(0);
@@ -129,7 +129,7 @@ describe('/rpc 房间事件流', () => {
                 { field: 'composer', value: { text: '半句话' }, updatedAt: expect.any(Number) },
             ]);
 
-            const removed = await binding.invoke<unknown, { deleted: string[] }>('diy2.rooms.remove', {
+            const removed = await binding.invoke<unknown, { deleted: string[] }>('diy2.tasks.remove', {
                 input: { id: created.id },
             });
             expect(removed.deleted).toEqual([created.id]);
@@ -138,23 +138,11 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it("空模型 key 进不了库：schema 层就拒（`??` 挡不住 `''`）", async () => {
-        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
-        const binding = new ChannelClientBinding(transport);
-        try {
-            const before = await binding.invoke<unknown, Array<{ id: string }>>('diy2.rooms.list', { input: {} });
-            // 界面在模型目录为空时 `defaultModelKey` 就是 ''：以前原样发上来，落成一个"标识不合法"的实体
-            await expect(
-                binding.invoke('diy2.rooms.create', {
-                    input: { type: 'project', name: '空模型', modelKey: '' },
-                }),
-            ).rejects.toThrow();
-            const after = await binding.invoke<unknown, Array<{ id: string }>>('diy2.rooms.list', { input: {} });
-            expect(after.length).toBe(before.length);
-        } finally {
-            transport.close();
-        }
-    });
+    /*
+     * 「空模型 key 进不了库」那条用例作废（2026-12-11，u248）：建任务 / 建项目现在**不收**
+     * `modelKey` —— 模型只有一条路（`bots.setModel`，一房一 bot 之后 bot id 就是房间 id）。
+     * 老 `rooms.create` 收了它也从来没落库，那条用例测的其实是「schema 里有个字段」。
+     */
 
     it('不存在的房间：流以错误结束，不是静默空流', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
@@ -175,8 +163,8 @@ describe('/rpc 房间事件流', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const created = await binding.invoke<unknown, { id: string }>('diy2.rooms.create', {
-                input: { type: 'task', name: 'B', data: { projectId: 'proj:diy' } },
+            const created = await binding.invoke<unknown, { id: string }>('diy2.tasks.create', {
+                input: { projectId: 'proj:diy', title: 'B' },
             });
             await binding.invoke('diy2.links.add', {
                 input: { id: 'task:t-001', to: created.id, kind: 'related' },
@@ -299,7 +287,7 @@ describe('/rpc 房间事件流', () => {
             await waitFor(() => events.some((event) => event.kind === 'ready'));
             // 用另一条连接删房间（广播 done）
             const admin = new ChannelClientBinding(new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 })));
-            await admin.invoke('diy2.rooms.remove', { input: { id: 'task:t-001' } });
+            await admin.invoke('diy2.tasks.remove', { input: { id: 'task:t-001' } });
             await waitFor(() => events.some((event) => event.kind === 'done'));
         } finally {
             off();

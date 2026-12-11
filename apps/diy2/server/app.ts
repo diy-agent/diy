@@ -1880,6 +1880,84 @@ export async function createDiy2App(opts: {
     };
 
     const bindDiy2Api = (server: ChannelServerBinding): void => {
+        /*
+         * ── 域自己的建 / 改 / 删（2026-12-11，u248「消除 room」）──
+         *
+         * 这三件事以前挤在 `rooms.create / update / remove` 里，入参还要带
+         * `type: 'task' | 'project'` —— 一个泛型「建房」接口同时管两种域对象，
+         * 正是「房」这层壳的语言。现在入口按域分开（`tasks.*` / `projects.*`），
+         * 这段是它们共用的那部分：建行 + 建 bot + 建会话，改名，删（项目连带子任务）。
+         */
+        const createDomainRoom = (input: {
+            type: 'task' | 'project';
+            name: string;
+            data?: Record<string, unknown>;
+        }): Room => {
+            const { type, name } = input;
+            const projectId = input.data?.['projectId'];
+            // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
+            // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
+            // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
+            if (type === 'task' && (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)) {
+                throw new Error('建任务需要有效的 projectId（任务必须有归属）');
+            }
+            const id = newEntityId();
+            // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
+            // 不再有「先建角色模板、房间从模板派生成员」那一步
+            store.ensureBot(type, id);
+            const spec: Room = {
+                id,
+                type,
+                // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
+                data: type === 'task' ? { status: 'open', title: name, ...input.data } : { name, ...input.data },
+                members: membersOf(id, type),
+            };
+            store.saveRoom(spec);
+            actorOf(spec);
+            return store.listRooms().find((room) => room.id === id) ?? spec;
+        };
+
+        const updateDomainRoom = (input: {
+            id: string;
+            name?: string;
+            data?: Record<string, unknown>;
+        }): Room => {
+            const actor = requireRoom(input.id);
+            // 容器的名字落在自己的键上：任务叫 title，项目叫 name
+            const namePatch =
+                input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
+            actor.update({
+                ...(input.name === undefined && input.data === undefined ? {} : { data: { ...namePatch, ...input.data } }),
+            });
+            return actor.spec;
+        };
+
+        const removeDomainRoom = (input: { id: string }): { id: string; deleted: string[] } => {
+            const actor = requireRoom(input.id);
+            /*
+             * 级联删子任务：**查库，不查 `rooms`**（2026-12-08 懒建）。
+             * 未激活的子任务不在 `rooms` 里，只遍历它会漏删 —— 那些任务会变成
+             * 「项目没了、任务还在」的孤儿。
+             */
+            const victims =
+                actor.spec.type === 'project'
+                    ? [
+                          input.id,
+                          ...store
+                              .listRooms()
+                              .filter((room) => room.data['projectId'] === input.id)
+                              .map((room) => room.id),
+                      ]
+                    : [input.id];
+            for (const roomId of victims) {
+                rooms.get(roomId)?.stop();
+                rooms.delete(roomId);
+                store.deleteRoom(roomId);
+                broadcast(roomId, { kind: 'done' });
+            }
+            return { id: input.id, deleted: victims };
+        };
+
         const handlers: Diy2Handlers = {
             info: async () => info(),
             usage: {
@@ -1902,73 +1980,11 @@ export async function createDiy2App(opts: {
                     });
                     return { ok: true };
                 },
-                create: async ({ input }) => {
-                    const type = input.type ?? 'project';
-                    const projectId = input.data?.['projectId'];
-                    // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
-                    // 这里留一道只为一件事：在建房**之前**就拦掉，别先落下 entity / bots 行再失败
-                    // （那会留下一个没有房间的空实例）。所以判据必须与 store 一致 —— 查库，不是查内存表。
-                    if (
-                        type === 'task' &&
-                        (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)
-                    ) {
-                        throw new Error('task 需要有效的 data.projectId（任务必须有归属）');
-                    }
-                    const id = newEntityId();
-                    // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
-                    // 不再有「先建角色模板、房间从模板派生成员」那一步
-                    store.ensureBot(type, id);
-                    const spec: Room = {
-                        id,
-                        type,
-                        // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
-                        data:
-                            type === 'task'
-                                ? { status: 'open', title: input.name, ...input.data }
-                                : { name: input.name, ...input.data },
-                        members: membersOf(id, type),
-                    };
-                    store.saveRoom(spec);
-                    actorOf(spec);
-                    return store.listRooms().find((room) => room.id === id) ?? spec;
-                },
-                update: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    // 容器的名字落在自己的键上：任务叫 title，项目叫 name
-                    const namePatch =
-                        input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
-                    actor.update({
-                        ...(input.name === undefined && input.data === undefined
-                            ? {}
-                            : { data: { ...namePatch, ...input.data } }),
-                    });
-                    return actor.spec;
-                },
-                remove: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    /*
-                     * 级联删子任务：**查库，不查 `rooms`**（2026-12-08 懒建）。
-                     * 未激活的子任务不在 `rooms` 里，只遍历它会漏删 —— 那些任务会变成
-                     * 「项目没了、任务还在」的孤儿。
-                     */
-                    const victims =
-                        actor.spec.type === 'project'
-                            ? [
-                                  input.id,
-                                  ...store
-                                      .listRooms()
-                                      .filter((room) => room.data['projectId'] === input.id)
-                                      .map((room) => room.id),
-                              ]
-                            : [input.id];
-                    for (const roomId of victims) {
-                        rooms.get(roomId)?.stop();
-                        rooms.delete(roomId);
-                        store.deleteRoom(roomId);
-                        broadcast(roomId, { kind: 'done' });
-                    }
-                    return { id: input.id, deleted: victims };
-                },
+                /*
+                 * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+                 * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
+                 * 留在这里只会让「房」看起来有生命周期 —— 而它只是域实体的会话面。
+                 */
                 list: async () => {
                     // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
                     // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）
@@ -2068,6 +2084,49 @@ export async function createDiy2App(opts: {
                  * 内部那套 `RoomActor.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
                  * `recover()` 仍按它甄别「重启后要不要续跑」。
                  */
+            },
+            /*
+             * 域自己的增删改（2026-12-11，u248）：入口按域分开，不再有泛型「建房」。
+             *
+             * `modelKey` 这两组都**不收**：房间/任务的模型真源在 bot 行上（`bots.update`），
+             * 老 `rooms.create` 收了它也从来没落库 —— 与其继续假装支持，不如不收。
+             */
+            tasks: {
+                create: async ({ input }) =>
+                    createDomainRoom({
+                        type: 'task',
+                        name: input.title,
+                        data: {
+                            projectId: input.projectId,
+                            ...(input.dir === undefined ? {} : { dir: input.dir }),
+                            ...(input.body === undefined ? {} : { body: input.body }),
+                        },
+                    }),
+                update: async ({ input }) =>
+                    updateDomainRoom({
+                        id: input.id,
+                        ...(input.title === undefined ? {} : { name: input.title }),
+                        data: {
+                            ...(input.status === undefined ? {} : { status: input.status }),
+                            ...(input.data ?? {}),
+                        },
+                    }),
+                remove: async ({ input }) => removeDomainRoom({ id: input.id }),
+            },
+            projects: {
+                create: async ({ input }) =>
+                    createDomainRoom({
+                        type: 'project',
+                        name: input.name,
+                        ...(input.dir === undefined ? {} : { data: { dir: input.dir } }),
+                    }),
+                update: async ({ input }) =>
+                    updateDomainRoom({
+                        id: input.id,
+                        ...(input.name === undefined ? {} : { name: input.name }),
+                        ...(input.data === undefined ? {} : { data: input.data }),
+                    }),
+                remove: async ({ input }) => removeDomainRoom({ id: input.id }),
             },
             bots: {
                 list: async () => {

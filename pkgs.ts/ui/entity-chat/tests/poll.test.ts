@@ -51,8 +51,10 @@ async function bootstrap(): Promise<typeof import('../src/store')> {
                 calls.push('/rooms');
                 return [];
             },
-            update: async () => ({}),
         },
+        // 改任务 / 项目走域入口（2026-12-11，u248：`rooms.update` 已拆走）
+        tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
+        projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         bots: {
             list: async () => {
                 calls.push('/bots');
@@ -120,11 +122,13 @@ describe('房间列表轮询', () => {
 
         // 制造一条该被用户看到的错误（改名走 RPC：让 update 抛）
         store.setDiy2Client({
-            rooms: {
-                list: async () => [],
+            rooms: { list: async () => [] },
+            tasks: {
                 update: async () => {
                     throw new Error('boom');
                 },
+                create: async () => ({}),
+                remove: async () => ({}),
             },
             bots: { list: async () => [], update: async () => ({}) },
             models: { list: async () => EMPTY_CATALOG },
@@ -153,8 +157,8 @@ describe('房间列表轮询', () => {
                 list: async () => {
                     throw new Error('断线');
                 },
-                update: async () => ({}),
             },
+            tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
             bots: { list: async () => [] },
             models: { list: async () => EMPTY_CATALOG },
             drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
@@ -170,8 +174,8 @@ describe('房间列表轮询', () => {
                     calls.push('/rooms');
                     return [];
                 },
-                update: async () => ({}),
             },
+            tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
             bots: {
                 list: async () => {
                     calls.push('/bots');

@@ -375,25 +375,41 @@ export class RpcChatClient implements ChatClient {
         /** 以指定 bot 身份往房间发一条（author 必传，没有默认值） */
         post: (input: { id: string; text: string; author: string }): Promise<{ ok: boolean }> =>
             this.call('rooms.post', input),
-        create: (input: {
-            name: string;
-            type?: 'project' | 'task';
-            modelKey?: string;
-            data?: Record<string, unknown>;
-        }): Promise<Room> => this.call('rooms.create', input),
-        update: (input: {
-            id: string;
-            name?: string;
-            modelKey?: string;
-            data?: Record<string, unknown>;
-        }): Promise<Room> => this.call('rooms.update', input),
-        remove: (id: string): Promise<{ deleted?: string[] }> => this.call('rooms.remove', { id }),
+        /*
+         * 建 / 改 / 删 **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+         * 那是域写入，不是「房间」的动作。这里只留会话级的三件事（列 / 发言 / 未读水位）。
+         */
         /**
          * 上报未读水位（房间打开且页面可见时由 UI 调）。
          * 服务端只前进不后退，所以重复 / 迟到的上报都安全。
          */
         markRead: (id: string, seq?: number): Promise<unknown> =>
             this.call('rooms.markRead', seq === undefined ? { id } : { id, seq }),
+    };
+
+    /** 任务的增删改（2026-12-11，u248：从 `rooms.*` 分出来） */
+    readonly tasks = {
+        create: (input: {
+            projectId: string;
+            title: string;
+            dir?: string;
+            body?: string;
+        }): Promise<Room> => this.call('tasks.create', input),
+        update: (input: {
+            id: string;
+            title?: string;
+            status?: 'open' | 'closed';
+            data?: Record<string, unknown>;
+        }): Promise<Room> => this.call('tasks.update', input),
+        remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
+    };
+
+    /** 项目的增删改（同上） */
+    readonly projects = {
+        create: (input: { name: string; dir?: string }): Promise<Room> => this.call('projects.create', input),
+        update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Room> =>
+            this.call('projects.update', input),
+        remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
     };
 
     /**
