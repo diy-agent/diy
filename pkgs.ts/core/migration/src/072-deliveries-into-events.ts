@@ -1,4 +1,39 @@
-import type { Migration } from './types.js';
+import type { Migration, MigrationRuntime } from './types.js';
+
+/**
+ * 还没回填的投递行数。
+ *
+ * 为什么不用相关子查询（2026-12-11 性能改造）：原写法对 `deliveries` 每行各查一次
+ * `events`（`json_extract(data,'$.messageId') / $.botId` 两边比），生产库上 `rows` 与
+ * `done` 各跑一遍 ⇒ 1.9s，而迁移页从不用 `done`。改成「一次读出 `delivery.*` 事件的
+ * (subject, messageId, botId) 集合 + JS 逐行判定」：两遍都变成一遍扫描，语义不变。
+ */
+function missingDeliveries(rt: MigrationRuntime): number {
+    if (!rt.hasTable('deliveries') || !rt.hasTable('events')) return 0;
+    const key = (subject: unknown, messageId: unknown, botId: unknown): string =>
+        `${String(subject)}\u0000${String(messageId)}\u0000${String(botId)}`;
+    const seen = new Set<string>();
+    const events = rt.db
+        .prepare(
+            `SELECT subject, json_extract(data, '$.messageId') AS mid, json_extract(data, '$.botId') AS bid
+               FROM events WHERE event LIKE 'delivery.%'`,
+        )
+        .all() as Array<{ subject: string; mid: string | null; bid: string | null }>;
+    for (const row of events) {
+        if (row.mid === null || row.bid === null) continue;
+        seen.add(key(row.subject, row.mid, row.bid));
+    }
+    const deliveries = rt.db.prepare('SELECT entity_id, message_id, bot_id FROM deliveries').all() as Array<{
+        entity_id: string;
+        message_id: string;
+        bot_id: string;
+    }>;
+    let missing = 0;
+    for (const row of deliveries) {
+        if (!seen.has(key(row.entity_id, row.message_id, row.bot_id))) missing += 1;
+    }
+    return missing;
+}
 
 /**
  * 存量 `deliveries` 回填成事件（2026-12-10，u234 第 2 步）。
@@ -36,22 +71,8 @@ export const migration: Migration = {
         from: '`deliveries` 表里 3255 行只有表、没有事件',
         to: '每行产出 1 条 `delivery.*` 事件（按最终状态），与表里逐条对得上',
         note: '只加事件、不动表；同一 (messageId, botId) 已有事件就跳过（幂等）',
-        rows: (rt): number => {
-            if (!rt.hasTable('deliveries') || !rt.hasTable('events')) return -1;
-            const missing = rt.db
-                .prepare(
-                    `SELECT COUNT(*) AS n FROM deliveries d
-                      WHERE NOT EXISTS (
-                        SELECT 1 FROM events e
-                         WHERE e.subject = d.entity_id
-                           AND e.event LIKE 'delivery.%'
-                           AND json_extract(e.data, '$.messageId') = d.message_id
-                           AND json_extract(e.data, '$.botId') = d.bot_id
-                      )`,
-                )
-                .get() as { n: number };
-            return Number(missing.n);
-        },
+        rows: (rt): number =>
+            rt.hasTable('deliveries') && rt.hasTable('events') ? missingDeliveries(rt) : -1,
         detail: (rt): string => {
             if (!rt.hasTable('deliveries') || !rt.hasTable('events')) return '这个库没有 deliveries / events';
             const all = rt.db.prepare('SELECT COUNT(*) AS n FROM deliveries').get() as { n: number };
@@ -60,19 +81,7 @@ export const migration: Migration = {
     },
     done: (rt): boolean => {
         if (!rt.hasTable('deliveries') || !rt.hasTable('events')) return true;
-        const missing = rt.db
-            .prepare(
-                `SELECT COUNT(*) AS n FROM deliveries d
-                  WHERE NOT EXISTS (
-                    SELECT 1 FROM events e
-                     WHERE e.subject = d.entity_id
-                       AND e.event LIKE 'delivery.%'
-                       AND json_extract(e.data, '$.messageId') = d.message_id
-                       AND json_extract(e.data, '$.botId') = d.bot_id
-                  )`,
-            )
-            .get() as { n: number };
-        return Number(missing.n) === 0;
+        return missingDeliveries(rt) === 0;
     },
     up: (rt): void => {
         if (!rt.hasTable('deliveries') || !rt.hasTable('events')) return;

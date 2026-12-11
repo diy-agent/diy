@@ -4,6 +4,10 @@
 // 库的迁移是同步跑的，`createDiy2App()` 一装配就会把迁移做完 —— 页面永远看不到过程。
 // 所以服务端先只读探一次，有待迁移就把 app 装成「迁移态」；UI 一问就知道自己在哪种态，
 // 渲染这一屏而不是工作台。迁完服务端换成真 app，这一屏收到 `ready` 就叫浏览器刷新。
+//
+// 2026-12-11 改：这一屏只表达**版本差集**（「库版本 61 / 86 · 本次 25 项」），
+// 不再把历史 86 条平铺在首位、也不再拿 86 当进度分母。计划详情（rows / detail）
+// 按需向 `/api/migrate/plan` 取 —— 它对大库要几秒，不该挡首屏。
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -11,17 +15,15 @@ import { Badge } from '@diy-agent/ui-shadcn';
 import { Button } from '@diy-agent/ui-shadcn';
 import { Card } from '@diy-agent/ui-shadcn';
 
-/** 一条计划项（服务端 `migrationPlan()` 的输出） */
+/** 一条计划项（服务端 `migrationPlan()` 的输出；只在「要看详情」时才有） */
 interface PlanItem {
     step: string;
     from: string;
     to: string;
     note: string;
     rows: number;
-    /** 动态说明（如「会搬 31 条 / 58.7MB」）；没有就不显示 */
+    /** 动态说明（如「31 条 / 58.7MB」）；没有就不显示 */
     detail?: string;
-    /** 数据体检：旧资源还在不在（只用于展示，**不是**「待迁移」判据） */
-    done: boolean;
     /** 版本表里有没有它 —— 这才是「迁没迁」的真源 */
     recorded: boolean;
 }
@@ -39,11 +41,17 @@ interface StepEvent {
 
 interface MigrateState {
     mode: 'migrate';
-    version?: { applied: number; total: number };
-    plan?: PlanItem[];
+    version?: { applied: number; total: number; unknown?: string[] };
+    /** 本次要迁移的（版本差集：代码里有、库里没记账）—— 首屏就靠它 */
+    missing?: Array<{ id: string; title: string }>;
+    /** 计划详情：null / undefined = 还没取 */
+    plan?: PlanItem[] | null;
+    /** 服务端正在算计划详情 */
+    planPending?: boolean;
+    /** 全部静态步骤（只在「已迁移」折叠里用） */
     steps?: Array<{ id: string; title: string }>;
     /** 跑过之后文件又被改了的迁移（Flyway 式 checksum）：已迁的库不会重放它 */
-    drift?: Array<{ id: string; recorded: string; current: string }>;
+    drift?: Array<{ id: string }>;
     /** 迁移子进程还在跑 */
     running?: boolean;
     /** 迁移跑完了，但服务端还在装配真 app（这段空窗里刷新会落回这一屏） */
@@ -76,7 +84,10 @@ export function MigrationScreen(): React.JSX.Element {
     const [events, setEvents] = useState<StepEvent[]>([]);
     const [log, setLog] = useState<string[]>([]);
     const [summary, setSummary] = useState<Summary | null>(null);
-    const [openPlan, setOpenPlan] = useState(false);
+    /** 计划详情（惰性取：展开「要做什么」时才请求） */
+    const [plan, setPlan] = useState<PlanItem[] | null>(null);
+    const [openDetail, setOpenDetail] = useState(false);
+    const [openHistory, setOpenHistory] = useState(false);
     /**
      * 「迁移已完成，正在等服务端换成真 app」。
      *
@@ -88,7 +99,8 @@ export function MigrationScreen(): React.JSX.Element {
     const [switching, setSwitching] = useState(false);
     const source = useRef<EventSource | null>(null);
 
-    // 打开页面先问「我在哪种态」：迁移态要显示计划与版本，不能先渲染工作台
+    // 打开页面先问「我在哪种态」：迁移态要显示版本与待迁移项，不能先渲染工作台。
+    // 这个接口现在是毫秒级（服务端不现算计划），首屏不会停在「读取库状态…」。
     useEffect(() => {
         void fetch('/api/migrate/state')
             .then((response) => response.json() as Promise<MigrateState>)
@@ -124,6 +136,33 @@ export function MigrationScreen(): React.JSX.Element {
         };
     }, [switching, state?.switching]);
 
+    // 展开「要做什么」时才去取计划详情；服务端首次回 202（它也算几秒），
+    // 之后每 800ms 再来问一次 —— 同步计算期间请求会排队，拿到就是算完了。
+    useEffect(() => {
+        if (!openDetail || plan !== null) return;
+        let stopped = false;
+        let timer = 0;
+        const tick = async (): Promise<void> => {
+            try {
+                const response = await fetch('/api/migrate/plan');
+                const body = (await response.json()) as { items?: PlanItem[] | null };
+                if (stopped) return;
+                if (body.items != null) {
+                    setPlan(body.items);
+                    return;
+                }
+            } catch {
+                /* 服务端正在算 / 正在换 app，稍后重试 */
+            }
+            if (!stopped) timer = window.setTimeout(() => void tick(), 800);
+        };
+        timer = window.setTimeout(() => void tick(), 0);
+        return () => {
+            stopped = true;
+            window.clearTimeout(timer);
+        };
+    }, [openDetail, plan]);
+
     const start = useCallback(() => {
         setPhase('running');
         setEvents([]);
@@ -146,6 +185,9 @@ export function MigrationScreen(): React.JSX.Element {
                     const next = previous.filter((item) => item.id !== event.id);
                     return [...next, event];
                 });
+            } else if (kind === 'plan') {
+                // 服务端算完了计划详情（我们在展开态时收到的就是这个）
+                setPlan(payload['items'] as PlanItem[]);
             } else if (kind === 'log' || kind === 'stderr') {
                 setLog((previous) => [...previous.slice(-200), String(payload['text'] ?? '')]);
             } else if (kind === 'summary') {
@@ -188,17 +230,20 @@ export function MigrationScreen(): React.JSX.Element {
         return <Shell>读不到库：{state.error}</Shell>;
     }
 
-    const plan = state.plan ?? [];
-    // 「待迁移」只认版本表（`recorded`），不认数据体检（`done`）：
-    // 数据长得不像迁过了不该把人拦在迁移页 —— 那正是「迁完之后还老回迁移页」的病根。
-    // 跑完了就不再信初始计划：迁完之后「待迁移」应该归零（计划是打开页面那一刻快照的）。
-    const todo = phase === 'done' ? [] : plan.filter((item) => !item.recorded);
+    // 「待迁移」只认版本差集（服务端 cheapState 的 `missing`）—— 不认数据体检。
+    // 跑完了就不再信初始快照：迁完之后「待迁移」应该归零。
+    const missing = state.missing ?? [];
+    const todo = phase === 'done' ? [] : missing;
+    const pendingIds = new Set(missing.map((item) => item.id));
     const settled = events.filter((event) => event.state !== 'running');
-    const total = state.steps?.length ?? plan.length;
+    // 进度分母 = **本次**要跑几项，不是历史总数（2026-12-11 用户报的「86 项」不再出现）
+    const total = phase === 'done' ? settled.length : Math.max(todo.length, settled.length);
     const finished = phase === 'done' ? total : settled.filter((event) => event.state !== 'failed').length;
-    const percent = total === 0 ? 0 : Math.round((finished / total) * 100);
-    const version = phase === 'done' ? { applied: total, total } : state.version;
+    const percent = total === 0 ? 100 : Math.round((finished / total) * 100);
+    const version = phase === 'done' ? { applied: state.version?.total ?? 0, total: state.version?.total ?? 0 } : state.version;
     const drift = state.drift ?? [];
+    const steps = state.steps ?? [];
+    const migrated = phase === 'done' ? [] : steps.filter((step) => !pendingIds.has(step.id));
 
     const waiting = phase === 'done' || switching || state.switching === true;
     const verdict =
@@ -212,14 +257,21 @@ export function MigrationScreen(): React.JSX.Element {
                   ? '✓ 这个库已经是迁移后的状态'
                   : '等待开始';
 
+    const eventOf = (id: string): StepEvent | undefined => events.find((event) => event.id === id);
+    const planOf = (id: string): PlanItem | undefined => plan?.find((item) => item.step === id);
+
     return (
         <Shell>
             <div className="w-full max-w-2xl space-y-4">
                 <div>
                     <div className="text-lg font-semibold">{verdict}</div>
                     <div className="mt-1 text-sm text-muted-foreground">
-                        共 {total} 项{todo.length > 0 ? `，其中 ${String(todo.length)} 项待迁移` : '，全部已就位'}
-                        {version === undefined ? '' : ` · 库版本 ${String(version.applied)} / ${String(version.total)}`}
+                        {version === undefined ? '' : `库版本 ${String(version.applied)} / ${String(version.total)}`}
+                        {todo.length > 0
+                            ? ` · 本次 ${String(todo.length)} 项待迁移`
+                            : version === undefined
+                              ? ''
+                              : ' · 全部已就位'}
                     </div>
                 </div>
 
@@ -228,29 +280,74 @@ export function MigrationScreen(): React.JSX.Element {
                         <div className="font-medium">有 {drift.length} 条迁移在跑过之后被改过</div>
                         <div className="mt-1 text-muted-foreground">
                             {drift.map((item) => item.id).join(' · ')}
-                            —— 已记账的迁移不会重放，本次改动不生效；要生效请新开一条迁移。
+                            —— 已记账的迁移不会重放 up()；计划/体检这类只读检查按新代码算。要改数据逻辑请新开一条迁移。
                         </div>
                     </Card>
                 ) : null}
 
-                {phase === 'idle' && todo.length > 0 ? (
-                    <div className="text-sm text-muted-foreground">
-                        待迁移 {todo.length} 项：{todo.map((item) => item.to).join(' · ')}
-                    </div>
+                {todo.length > 0 ? (
+                    <Card className="divide-y divide-border p-0">
+                        <div className="flex items-center justify-between px-3 py-2 text-sm">
+                            <span className="font-medium">本次要做的 {todo.length} 项</span>
+                            <button
+                                type="button"
+                                className="text-muted-foreground"
+                                onClick={() => {
+                                    setOpenDetail((open) => !open);
+                                }}
+                            >
+                                {openDetail ? '收起详情' : '看详情'}
+                            </button>
+                        </div>
+                        {todo.map((item) => {
+                            const event = eventOf(item.id);
+                            const detailItem = planOf(item.id);
+                            const extra = event?.progress
+                                ? `${String(event.progress.done)} / ${String(event.progress.total)}`
+                                : detailItem === undefined
+                                  ? openDetail && plan === null
+                                      ? '读取中…'
+                                      : undefined
+                                  : (detailItem.detail ??
+                                    (detailItem.rows >= 0 ? `${String(detailItem.rows)} 行` : undefined));
+                            return (
+                                <div key={item.id} className="flex items-start gap-2 px-3 py-2 text-sm">
+                                    <Badge variant={event?.state === 'failed' ? 'destructive' : 'secondary'}>
+                                        {event === undefined ? '待迁移' : STATE_LABEL[event.state]}
+                                    </Badge>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="truncate" title={item.title}>
+                                            {item.title}
+                                        </div>
+                                        {openDetail && detailItem !== undefined ? (
+                                            <div className="mt-1 text-muted-foreground">{detailItem.note}</div>
+                                        ) : null}
+                                    </div>
+                                    {extra === undefined ? null : (
+                                        <span className="shrink-0 text-muted-foreground">{extra}</span>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </Card>
                 ) : null}
 
-                <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-                    <div
-                        className="h-full rounded-full bg-primary transition-[width] duration-300"
-                        style={{ width: `${String(percent)}%` }}
-                    />
-                </div>
-                <div className="flex items-center justify-between text-sm text-muted-foreground">
-                    <span>
-                        {finished} / {total}
-                    </span>
-                    <span>{phase === 'running' ? (settled.at(-1)?.title ?? '') : ''}</span>
-                </div>
+                {todo.length > 0 ? (
+                    <>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                                className="h-full rounded-full bg-primary transition-[width] duration-300"
+                                style={{ width: `${String(percent)}%` }}
+                            />
+                        </div>
+                        <div className="flex items-center justify-between text-sm text-muted-foreground">
+                            <span>
+                                {finished} / {total}
+                            </span>
+                            <span>{phase === 'running' ? (settled.at(-1)?.title ?? '') : ''}</span>
+                        </div>
+                    </>
+                ) : null}
 
                 <div className="flex items-center gap-3">
                     {phase === 'running' ? <Button disabled>迁移中…</Button> : null}
@@ -346,42 +443,30 @@ export function MigrationScreen(): React.JSX.Element {
                     </Card>
                 )}
 
-                <Card className="p-0">
-                    <button
-                        type="button"
-                        className="flex w-full items-center justify-between px-3 py-2 text-sm"
-                        onClick={() => {
-                            setOpenPlan((open) => !open);
-                        }}
-                    >
-                        <span>迁移规划（{plan.length} 项）</span>
-                        <span className="text-muted-foreground">{openPlan ? '收起' : '展开'}</span>
-                    </button>
-                    {openPlan ? (
-                        <div className="divide-y divide-border border-t border-border">
-                            {plan.map((item) => (
-                                <div key={item.step} className="flex items-center gap-2 px-3 py-2 text-sm">
-                                    <span className="w-40 shrink-0 truncate text-muted-foreground">{item.from}</span>
-                                    <span className="text-muted-foreground">→</span>
-                                    <span className="flex-1 truncate" title={item.note}>
-                                        {item.to}
-                                    </span>
-                                    {item.detail === undefined ? (
-                                        item.rows >= 0 ? (
-                                            <span className="shrink-0 text-muted-foreground">{item.rows} 行</span>
-                                        ) : null
-                                    ) : (
-                                        <span className="shrink-0 text-muted-foreground">{item.detail}</span>
-                                    )}
-                                    <Badge variant={item.recorded ? 'secondary' : 'default'}>
-                                        {item.recorded ? '已迁移' : '待迁移'}
-                                    </Badge>
-                                </div>
-                            ))}
-                        </div>
-                    ) : null}
-                </Card>
-
+                {/* 历史只留一行计数：这次要做什么已经在上面了，把 86 条平铺出来只是噪音 */}
+                {migrated.length > 0 ? (
+                    <Card className="p-0">
+                        <button
+                            type="button"
+                            className="flex w-full items-center justify-between px-3 py-2 text-sm"
+                            onClick={() => {
+                                setOpenHistory((open) => !open);
+                            }}
+                        >
+                            <span>已迁移 {migrated.length} 项</span>
+                            <span className="text-muted-foreground">{openHistory ? '收起' : '展开'}</span>
+                        </button>
+                        {openHistory ? (
+                            <div className="divide-y divide-border border-t border-border">
+                                {migrated.map((step) => (
+                                    <div key={step.id} className="truncate px-3 py-2 text-sm text-muted-foreground">
+                                        {step.title}
+                                    </div>
+                                ))}
+                            </div>
+                        ) : null}
+                    </Card>
+                ) : null}
             </div>
         </Shell>
     );

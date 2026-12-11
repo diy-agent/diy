@@ -25,12 +25,16 @@ export const migration: Migration = {
         from: `entity_items 里 >${String(TOOL_OUTPUT_OFFLOAD_BYTES / 1024)}KB 的 tool 正文`,
         to: 'runs/tool/<日>/<房间>/<callId>.txt + data.output 引用',
         note: '正文进文件、条目只留引用与头尾预览；迁完 VACUUM 才把空间还给文件系统',
-        rows: (rt) => toolOutputsToOffload(rt.db).rows,
-        detail: (rt) => {
+        // rows 与 detail 来自同一次 `toolOutputsToOffload`（一次全表扫描，0.5s 量级）——
+        // 以前分开写两个字段就是白扫两遍（2026-12-11 实测）
+        inspect: (rt): { rows: number; detail: string } => {
             const { rows, bytes } = toolOutputsToOffload(rt.db);
-            if (rows === 0) return '没有需要搬的条目';
+            if (rows === 0) return { rows: 0, detail: '没有需要搬的条目' };
             const mb = bytes / 1048576;
-            return `会搬 ${String(rows)} 条 / ${mb >= 0.1 ? `${mb.toFixed(1)}MB` : `${String(Math.round(bytes / 1024))}KB`}`;
+            return {
+                rows,
+                detail: `会搬 ${String(rows)} 条 / ${mb >= 0.1 ? `${mb.toFixed(1)}MB` : `${String(Math.round(bytes / 1024))}KB`}`,
+            };
         },
     },
     done: (rt) => toolOutputsToOffload(rt.db).rows === 0,

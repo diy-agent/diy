@@ -31,9 +31,15 @@ const FILE_RE = /^\d{3}-.+\.ts$/;
  * 反例（踩过）：`004-entity-bots.ts` 的 id 是 `entity-bots-to-room-members`（改过名），
  * 按文件名推会得到 `entity-bots` —— 指纹表里就有一条永远对不上任何库的键，
  * 而真正那条的指纹永远是 undefined（等于这条迁移的「改动可发现」静默失效）。
+ *
+ * 2026-12-11 又一个同样的坑：只取「全文第一个 id」时，`065-unit-plan-checks.ts` 注释里的
+ * `id: 'c1'` 先被命中 → 指纹记到 `'c1'` 上，真 id `unit-plan-checks` 永远 undefined。
+ * 所以**只看导出对象之后**的第一个 id（`export const migration` 之后就是对象字面量）。
  */
 function idOf(text) {
-    const match = /\bid:\s*'([^']+)'/.exec(text);
+    const anchor = text.indexOf('export const migration');
+    const scope = anchor < 0 ? text : text.slice(anchor);
+    const match = /\bid:\s*'([^']+)'/.exec(scope);
     return match === null ? undefined : match[1];
 }
 

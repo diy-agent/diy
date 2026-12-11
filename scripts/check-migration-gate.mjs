@@ -250,8 +250,17 @@ try {
     try {
         const state = await getJson(`${serverB.base}/api/migrate/state`);
         check('真缺一条 → 迁移页', state.body?.mode === 'migrate', JSON.stringify(state.body).slice(0, 200));
-        const item = (state.body?.plan ?? []).find((entry) => entry.step === 'legacy-journal');
-        check('刚删的那条 recorded=false', item?.recorded === false, JSON.stringify(item));
+        // 首屏只给版本差集（version + missing），计划详情是惰性的（2026-12-11）：
+        // 这里一并验一遍新接口，否则「惰性计划」这条链路在产物态没人看着。
+        const missing = (state.body?.missing ?? []).find((entry) => entry.id === 'legacy-journal');
+        check('刚删的那条在 missing 里', missing !== undefined, JSON.stringify(state.body?.missing));
+        let item;
+        for (let attempt = 0; attempt < 40 && item === undefined; attempt += 1) {
+            const plan = await getJson(`${serverB.base}/api/migrate/plan`);
+            item = (plan.body?.items ?? []).find((entry) => entry.step === 'legacy-journal');
+            if (item === undefined) await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        check('计划详情里 recorded=false', item?.recorded === false, JSON.stringify(item));
     } finally {
         await stopServer(serverB);
     }

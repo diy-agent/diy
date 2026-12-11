@@ -73,20 +73,49 @@ export interface MigrationPlanItem {
     rows: number;
     /** 动态说明（体积这类不好放进行数里的信息）；没有就不显示 */
     detail?: string;
-    /** 库里现在是不是已经完成（**数据体检**：给「旧资源还有多少」用，不是启动判据） */
-    done: boolean;
+    /**
+     * 库里现在是不是已经完成（**数据体检**：给「旧资源还有多少」用，不是启动判据）。
+     *
+     * @deprecated 只在 `withDone: true` 时才会算，**缺省不算**（页面从来没渲染过它，
+     * 而它对大库很贵：084 单条 2.2s）。判「迁没迁」请看 `recorded`。
+     */
+    done?: boolean;
     /** 版本表里有没有它（**这才是「迁没迁」的真源**） */
     recorded: boolean;
+}
+
+/** 算计划的口径（必填：调用方必须表态「算哪些、要不要体检」） */
+export interface MigrationPlanOptions {
+    /**
+     * 算哪些迁移。
+     *
+     * 页面 / 启动路径应当传 `missingMigrations(db)` —— **只算差集**，这是版本表存在的意义；
+     * `'all'` 只给诊断与回归测试用（成本随历史条数 × 库体积增长）。
+     */
+    only: 'all' | readonly string[];
+    /**
+     * 是否算 `done()`（数据体检）。
+     *
+     * 缺省 false：它不是「迁没迁」的判据（版本表才是），而它对大库很贵 ——
+     * 084 的 `done()` 在生产库上要 2.2s，页面却从来没渲染过这个字段。
+     */
+    withDone?: boolean;
+    /**
+     * 是否算 `detail()`（动态说明，如「31 条 / 58.7MB」）。缺省 true。
+     *
+     * 关掉它只省一次扫描；真正贵的是 `done()`，不是这里。
+     */
+    withDetail?: boolean;
 }
 
 /**
  * 只读地把「迁移计划 + 当前状态」算出来（迁移页用）。
  *
- * 只调 `done()`，**从不调 `up()`** —— 所以页面刷新再多次也不会动库。
+ * 只调 `rows()/detail()/done()`，**从不调 `up()`** —— 所以页面刷新再多次也不会动库。
  * 状态的真源是库本身，不是「点了没点过按钮」：一个早就迁完的库，
  * 打开页面就该显示「已经是迁移后的状态」。
  */
-export function migrationPlan(db: DatabaseSync): MigrationPlanItem[] {
+export function migrationPlan(db: DatabaseSync, options: MigrationPlanOptions): MigrationPlanItem[] {
     const notForRead = (): never => {
         throw new Error('迁移计划是只读的：这里不该调写操作');
     };
@@ -132,14 +161,23 @@ export function migrationPlan(db: DatabaseSync): MigrationPlanItem[] {
     };
 
     const recorded = recordedIds(db);
-    return migrations.map((migration) => ({
-        step: migration.id,
-        from: migration.plan.from,
-        to: migration.plan.to,
-        note: migration.plan.note,
-        rows: migration.plan.rows?.(runtime) ?? -1,
-        detail: migration.plan.detail?.(runtime),
-        done: migration.done(runtime),
-        recorded: recorded.has(migration.id),
-    }));
+    const wanted =
+        options.only === 'all' ? migrations : migrations.filter((migration) => options.only.includes(migration.id));
+    const withDone = options.withDone === true;
+    const withDetail = options.withDetail !== false;
+    return wanted.map((migration) => {
+        // 一次算完的钩子优先：rows 与 detail 来自同一次扫描时（021 / 084），
+        // 分别调两个字段就是白扫两遍
+        const inspected = migration.plan.inspect?.(runtime);
+        return {
+            step: migration.id,
+            from: migration.plan.from,
+            to: migration.plan.to,
+            note: migration.plan.note,
+            rows: inspected?.rows ?? migration.plan.rows?.(runtime) ?? -1,
+            detail: withDetail ? (inspected?.detail ?? migration.plan.detail?.(runtime)) : undefined,
+            ...(withDone ? { done: migration.done(runtime) } : {}),
+            recorded: recorded.has(migration.id),
+        };
+    });
 }

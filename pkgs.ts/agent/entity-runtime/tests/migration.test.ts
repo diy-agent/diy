@@ -701,7 +701,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
         const recorded = new Set(
             (raw.prepare('SELECT id FROM schema_migrations').all() as Array<{ id: string }>).map((row) => row.id),
         );
-        const plan = migrationPlan(raw);
+        const plan = migrationPlan(raw, { only: 'all', withDone: true });
         const notDone = plan.filter((item) => !item.done).map((item) => item.step);
         expect(notDone.length).toBeGreaterThan(0);
         // 版本表全在 → 不该拦启动
@@ -771,7 +771,7 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
             expect(gone).not.toContain('step_runs');
 
             // 不抛就是通过；顺带确认没有「因为查不到表就把自己算成待迁移」
-            expect(() => migrationPlan(store.db)).not.toThrow();
+            expect(() => migrationPlan(store.db, { only: 'all', withDone: true })).not.toThrow();
             expect(missingMigrations(store.db)).toEqual([]);
         } finally {
             store.db.close();
