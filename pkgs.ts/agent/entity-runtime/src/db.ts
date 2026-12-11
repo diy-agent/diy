@@ -1528,6 +1528,30 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             PRIMARY KEY (entity_id, turn_id, bot_id)
         );
         CREATE INDEX IF NOT EXISTS turn_settlements_entity ON turn_settlements(entity_id, turn);
+        -- 「一轮」一张表（2026-12-11，u242 ③）：turn_open 与 turn_settlements 合成它。
+        --   · ended_at IS NULL = 这一轮还开着（崩溃后靠它认出「哪一轮没跑完」）
+        --   · 收尾时同一行走 saveSettlement 的 UPSERT 补齐 usage / cost / 结论
+        -- 为什么能合：两张表的键说的是同一件事（entity + bot + turn），而「没收尾」只是
+        -- 「这一轮还没有结算」—— 拆成两张表就变成「哪一轮没收尾」要跨表问。
+        -- 部分唯一索引保证「一个 bot 同时只有一轮没收尾」（与旧 turn_open 的主键同义）。
+        CREATE TABLE IF NOT EXISTS turns (
+            entity_id TEXT NOT NULL,
+            turn_id TEXT NOT NULL,
+            bot_id TEXT NOT NULL,
+            turn INTEGER NOT NULL,
+            started_at INTEGER,
+            ended_at INTEGER,
+            usage TEXT,
+            model_key TEXT,
+            cost REAL,
+            pricing TEXT,
+            tool_calls INTEGER,
+            reason TEXT,
+            retries TEXT,
+            PRIMARY KEY (entity_id, turn_id, bot_id)
+        );
+        CREATE INDEX IF NOT EXISTS turns_entity ON turns(entity_id, turn);
+        CREATE UNIQUE INDEX IF NOT EXISTS turns_open_one ON turns(entity_id, bot_id) WHERE ended_at IS NULL;
         -- 历史表（兼容老库的 006/007 迁移）：新库建出来也没关系，openStore 末尾的
         -- migrateLegacySessionState 会把正文迁到 .jsonl 后立刻 DROP 它。
         CREATE TABLE IF NOT EXISTS session_state (
@@ -3250,7 +3274,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             const task = dataRoot === undefined ? undefined : readTask(roomId);
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
             db.prepare('DELETE FROM entity_items WHERE entity_id = ?').run(roomId);
-            db.prepare('DELETE FROM turn_open WHERE entity_id = ?').run(roomId);
+            db.prepare('DELETE FROM turns WHERE entity_id = ?').run(roomId);
             db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(roomId);
             /*
              * 这个领域自己的 bot（u235 步 D 删 room_members + 步 E 加身份行**合并后**的唯一一处）。
@@ -3670,17 +3694,31 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
             return journal;
         },
         openTurn(roomId: string, record: OpenTurn): void {
+            /*
+             * 旧 `turn_open` 的主键是 (entity, bot) —— 同一个 bot 新开一轮会**覆盖**上一行。
+             * 现在同一张表里既有开的也有收尾过的，覆盖改成「先删掉这个 bot 还开着的旧行」
+             * （语义不变：没收尾的旧轮本来就没有结算，不留下假行）。
+             */
+            db.prepare('DELETE FROM turns WHERE entity_id = ? AND bot_id = ? AND ended_at IS NULL').run(
+                roomId,
+                record.botId,
+            );
             db.prepare(
-                'INSERT INTO turn_open (entity_id, bot_id, turn, turn_id, at) VALUES (?,?,?,?,?) ' +
-                    'ON CONFLICT(entity_id, bot_id) DO UPDATE SET turn=?, turn_id=?, at=?',
-            ).run(roomId, record.botId, record.turn, record.turnId, record.at, record.turn, record.turnId, record.at);
+                'INSERT INTO turns (entity_id, bot_id, turn, turn_id, started_at) VALUES (?,?,?,?,?) ' +
+                    'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
+                    'turn=excluded.turn, started_at=COALESCE(turns.started_at, excluded.started_at)',
+            ).run(roomId, record.botId, record.turn, record.turnId, record.at);
         },
         closeTurn(roomId: string, botId: string): void {
-            db.prepare('DELETE FROM turn_open WHERE entity_id = ? AND bot_id = ?').run(roomId, botId);
+            // 收尾**不删行**（那行就是结算行）：只把「开着」这个标记收掉 → 见 saveSettlement
+            db.prepare('DELETE FROM turns WHERE entity_id = ? AND bot_id = ? AND ended_at IS NULL').run(roomId, botId);
         },
         openTurns(roomId: string): OpenTurn[] {
             const rows = db
-                .prepare('SELECT bot_id, turn, turn_id, at FROM turn_open WHERE entity_id = ? ORDER BY at ASC')
+                .prepare(
+                    'SELECT bot_id, turn, turn_id, started_at AS at FROM turns ' +
+                        'WHERE entity_id = ? AND ended_at IS NULL ORDER BY started_at ASC',
+                )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
                 botId: String(row['bot_id']),
@@ -3692,15 +3730,15 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         saveSettlement(roomId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turn_settlements (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, retries, reason, model_key) ' +
+                'INSERT INTO turns (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, retries, reason, model_key) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
                     'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, ' +
                     // 续跑收尾时没带 retries（老调用方）不能把已知值抹掉 —— 与 model_key 同一个理由
-                    'retries=COALESCE(excluded.retries, turn_settlements.retries), reason=excluded.reason, ' +
+                    'retries=COALESCE(excluded.retries, turns.retries), reason=excluded.reason, ' +
                     // 被收尾两次时，后一次没带 modelKey（老调用方）不能把已知值抹掉
-                    'model_key=COALESCE(excluded.model_key, turn_settlements.model_key)',
+                    'model_key=COALESCE(excluded.model_key, turns.model_key)',
             ).run(
                 roomId,
                 fact.turnId,
@@ -3720,7 +3758,7 @@ function askEventOf(record: AskRecord): { at: number; event: string; data: Recor
         turnSettlements(roomId: string): TurnSettlementRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key, retries FROM turn_settlements WHERE entity_id = ? ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key, retries FROM turns WHERE entity_id = ? AND ended_at IS NOT NULL ORDER BY turn ASC',
                 )
                 .all(roomId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({

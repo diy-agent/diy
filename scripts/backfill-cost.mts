@@ -78,7 +78,7 @@ function entryOf(modelKey: string) {
 const rows = db
     .prepare(
         `SELECT entity_id, turn_id, bot_id, ended_at, usage
-         FROM turn_settlements
+         FROM turns
          WHERE cost IS NULL AND usage IS NOT NULL
            AND json_extract(usage, '$.cacheReadTokens') IS NOT NULL`,
     )
@@ -86,7 +86,7 @@ const rows = db
 
 const update = apply
     ? db.prepare(
-          'UPDATE turn_settlements SET cost = ?, pricing = ? WHERE entity_id = ? AND turn_id = ? AND bot_id = ? AND cost IS NULL',
+          'UPDATE turns SET cost = ?, pricing = ? WHERE entity_id = ? AND turn_id = ? AND bot_id = ? AND cost IS NULL',
       )
     : undefined;
 

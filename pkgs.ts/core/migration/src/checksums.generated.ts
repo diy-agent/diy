@@ -77,6 +77,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
     'turn-retries': '0712351d686e6776', /* 058-turn-retries.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
+    'turns-table': '16de4a305622b2d1', /* 089-turns-table.ts */
     'unit-focus-and-closed': '8912e4ee70940785', /* 068-unit-focus-and-closed.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */
     'unit-number': 'd198949fefa89fe7', /* 037-unit-number.ts */
