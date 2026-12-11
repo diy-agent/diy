@@ -61,6 +61,21 @@ mtime 判法会永久假红。`tsc -b --dry` 才是权威。
 
 **怎么查**：`node scripts/check-runtime-closure.mjs`（`--list`）。
 
+## no-foreign-link：node_modules 的软链只能指向本仓自己
+
+**判据**：`node_modules` 里的软链接（`@diy-agent/*` 等 workspace 包）`realpath` 必须落在**本仓根**内。
+`package-lock.json` 里 `link: true` 的条目逐个比对目标；多出来的、指进别的目录、或悬空的链接都算错。
+只判链接目标 —— 不查 sync 印记、不报「链接缺失」（还没装依赖的新 worktree 不该因此失败）。
+
+**为什么**（2026-12-11 用户裁）：主仓与多个 worktree 并行时，把依赖指到**另一份 checkout**（别的 worktree / 主仓 / 迁出的旧目录），那边一删链接就悬空：`npm install` 报 `EMISSINGTARGET`，
+`tsc` / `vitest` 静默读到另一份代码 —— 症状是「改了没反应」，根因却不在你改的文件里。
+
+**正例**：worktree 的 `node_modules/@diy-agent/bot → ../../pkgs.ts/agent/bot`（指向自己）。
+**反例**：`ln -s /Users/ccc/git/diy/diy/pkgs.ts/agent/bot node_modules/@diy-agent/bot`（指向主仓），或指向 `diy.worktrees/<别的标识>`。
+
+**怎么查**：`node scripts/check-sync.mjs --links-only`（`check all` 的护栏之一）。
+**怎么修**：在**本仓** `rm -rf node_modules && ./sha.sh sync` 重建，不要跨仓 `npm link`。
+
 ## atomic-write：整文件覆盖写必须走 `writeFileAtomic`
 
 **判据**：`apps/diy-app/src/main` 下整文件覆盖写（`writeFile` / `writeFileSync` 写整个文件、`fs.copyFile`
