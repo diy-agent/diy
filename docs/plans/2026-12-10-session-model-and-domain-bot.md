@@ -138,7 +138,7 @@
 
 | # | 砍什么 | 证据 | 代价 / 判据 |
 |---|---|---|---|
-| 1 | **删三张死表**：`inbox`（0 行、0 处引用）、`flow_specs`（0 行；spec 真源已落 `~/diy2/flow/specs/` 文件）、`entity_links`（0 行，只剩一处 `blocks` 读） | 上面三张的行数与引用面 | 小：删表 + 删一处读点；判据 = `rg inbox\|flow_specs\|entity_links` 只剩迁移文件 |
+| 1 | **删死表 `inbox`**（0 行、代码里 0 处引用；是 actor 时代留下的表，`createSchema` 早就不建它了） | 2026-12-11 复核：`rg inbox` 在 `pkgs.ts` / `apps/diy2` 里 0 命中 | 小：一条 `DROP TABLE`；判据 = 新库不再有这张表、老库跑完迁移后也没有 |
 | 2 | **「读到哪」并一张**：`bot_room_cursors`（55 行，键 bot+room）与 `entity_read`（59 行，键 entity）→ `read_cursor(reader, entity, seq)`，`reader` = `human` / bot id | 两张表的键与语义在 `db.ts` 里各写一遍 | 中：迁移搬行 + 两处读写改写；判据 = 未读角标与回放水位逐房不变（有测试） |
 | 3 | **「一轮」并一张**：`turn_open`（3 行，开着的轮）与 `turn_settlements`（1562 行，收尾的轮）→ 一张 `turns`（`ended_at IS NULL` = 未收尾）+ 部分索引 | `turn_open` 就是 `settlements` 的「还没写进来」那半 | 中：重启恢复逻辑只用一张表，崩溃窗口的幂等测试要补；判据 = kill -9 后重启仍能认出未收尾的轮、且不重复投递 |
 | 4 | **事件 kind 11 → 8**：`task.journal`/`project.journal`/`workflow.journal` → 一条 `journal`（`data.type` 带类别）；`ask.cancelled` 并进 `ask.answered`（终态 + `data.reason`） | 三本日志的读法是同一段代码（`journalOf`），只是 scope 不同 | 小：读点 3 处 + 迁移（历史行不改，读路径兼容）；判据 = 日志栏三处显示不变、ask 卡片的三态不变 |
@@ -151,6 +151,11 @@
 
 ### 8.4 不做 / 待核
 
+- **`flow_specs` 不是死表**（2026-12-11 复核纠正）：它是 spec 读取链的中间一层（磁盘最新版 → **库** → 内置常量），
+  而 `flow.specSave` / `specDrop` 仍然写它（`apps/diy2/server/app.ts:2515` / `:2519`）。生产 0 行只说明没人从界面改过定义，
+  不代表这条路没人走。要删它得先把「改定义」改成直接落盘，属于功能改动，不是清理。
+- **`entity_links` 也不是死表**：`links.list` / `links.add` / `links.remove` 三个 RPC 在 `app.ts:2798-2808` 都还在，
+  只是这个实例没用过（0 行）。删它 = 删一个功能，得单独拍。
 - **不合并 `bots` 与 `entities`**：它们今天 1:1，但 `bots` 有模型 / 状态 / 性格这些业务列，合进去等于把身份表变成大宽表。
 - **`flow_step_runs`（31 行）与 `turn_settlements`（1562 行）不是同一件事**：前者是「这一步的结论与输入」（业务账），后者是「这一轮的用量与结算」—— 核过，保留。
 - `deliveries`（3475 行）继续留着：它是可 UPDATE 的业务账，事件里只留 failed / cancelled 两条（v2 §5 已定）。
