@@ -94,10 +94,13 @@ function need(host: UnitHost, id: string): UnitRecord {
  *
  * **不投递进会话窗口**（2026-12-10 用户裁，##236）：以前这里还会回调宿主发一条
  * 「账本新增：…」的 notify 卡片，时间线被刷满、下一轮上下文里也都是它们。
- * 账本的真源是事件 + 账本页；对模型足够的反馈是工具返回值与下一轮 system 里的全量树。
+ * 账本的真源是账本表 + 这本档案；对模型足够的反馈是工具返回值与下一轮 system 里的全量树。
+ *
+ * 2026-12-12（u253）：档案从事件流搬进 `unit_events` 表 —— 它只答「这条需求改过什么」，
+ * 按 `task_id` 查一次就够，不属于领域事件流。
  */
 function emit(host: UnitHost, event: string, data: unknown): void {
-    host.store.appendEvent({ event, subject: host.taskId, data });
+    host.store.appendUnitEvent({ taskId: host.taskId, event, data });
 }
 
 /**
@@ -484,7 +487,7 @@ export function unitTools(host: UnitHost): ToolSet {
             description: '查这本账本的历史事件（新增 / 改动 / 删除 + 原因），新→旧。',
             inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional() }),
             execute: async ({ limit }) => {
-                const events = host.store.eventsOf(host.taskId, EVENT_PREFIX, limit ?? 30);
+                const events = host.store.unitEventsOf(host.taskId, limit ?? 30);
                 return {
                     events: events.map((event) => ({
                         at: event.at,
