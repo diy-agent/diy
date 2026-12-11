@@ -26,7 +26,15 @@
 //
 // surface 只做「时间线 → 自己的组件」，不再各写一遍分组，语义差异从结构上消失。
 
-import { eventScopeOf, eventTargetOf, type EventScope, type WorkflowEventMeta } from '@diy-agent/protocol';
+import {
+    eventScopeOf,
+    eventTargetOf,
+    orderLadderOf as ladderOf,
+    orderKeyOf as positionKeyOf,
+    orderedByAppearance,
+    type EventScope,
+    type WorkflowEventMeta,
+} from '@diy-agent/protocol';
 
 import type {
     AnsweredAsk,
@@ -38,6 +46,7 @@ import type {
     Delivery,
     DeliveryState,
     ErrorFacts,
+    EventSource,
     Item,
     JobNotice,
     TurnEndReason,
@@ -212,6 +221,14 @@ export interface TimelineEntry {
      * 有它就在时间线上挂一个「来自 X」的标签，点一下跳过去。
      */
     origin?: { roomId: string; name?: string; itemId?: string };
+    /**
+     * 谁发的（事件信封 `Item.source`，2026-12-10）：`human` / `bot` / `system` / `job` / `plugin`，
+     * `plugin` 带 id / label / version。
+     *
+     * 系统行（`--- 系统: xxx ---`）的摘要取它 —— 用户原话：「这个是不是能改为出处，比如 plugin、
+     * module 等」。正文摘要只能在老数据（没有 source）时兜底。
+     */
+    source?: EventSource;
     /** 这一条由哪些 item 组成（跨房间定位靠它把来源 itemId 映射到某条时间线） */
     itemIds?: string[];
     /**
@@ -283,53 +300,51 @@ function chipsOf(deliveries: readonly Delivery[], bots: Record<string, Bot>, mes
         });
 }
 
+
 /**
- * 展示顺序 = 条目**出现**的顺序（`order`），不是落库顺序（`seq`）。
- * 房间是 `order` 的唯一分配点，它单调递增且覆盖所有来源（人、bot、通知），
- * 而 `seq` 是 DB 自增列，分配时刻是"条目写进库"——挂起很久的条目（ask）会被排到后面。
+ * bot 在界面上的显示名：**在本房间内统一叫 `bot`**，跨房间才用实体名（任务名 / 项目名）。
  *
- * ## 没有 `order` 的条目按 `at` 折算位置（2026-12-09 修）
- *
- * 原来写 `order ?? 0` ⇒ 缺 `order` 的整批当成 0 排到最前。062 回填的那 2099 条
- * （`at` 是 11 月的老时间、`order` 是空的）于是在生产上错位 333 条，用户看到「时序乱了」。
- *
- * 折算法：先在**有 order 的条目**里建「at → order」的梯子（同房间内两者同序），
- * 缺 order 的条目拿自己的 `at` 找到前后两条，取中间值。整份时间线因此只有**一个量纲**。
- *
- * `ladder` 一次算好传进来（同一份 items 里所有条目共用），别每次比都重扫。
+ * 用户 2026-12-10：「『发给：composer-check』这个名字错了，就是 bot，和 bot 显示名字一致」。
+ * 身份表（`botIdentitiesOf`）给的 name 是**从外面看**的名字（侧栏、跨房间引用用），
+ * 房间内部用它就会读成「发给项目名」—— 与 2026-12-09 定下的口径正好相反。
  */
-interface PositionLadder {
-    readonly rungs: ReadonlyArray<{ at: number; order: number }>;
+export function botDisplayName(
+    bots: Record<string, Bot>,
+    botId: string,
+    roomId: string | undefined,
+    fallback?: string,
+): string {
+    const bot = bots[botId];
+    if (bot !== undefined && roomId !== undefined && bot.homeRoomId === roomId) return 'bot';
+    return bot?.name ?? fallback ?? botId;
 }
 
-function ladderOf(items: readonly Item[]): PositionLadder {
-    const rungs = items
-        .filter((item) => item.order !== undefined)
-        .map((item) => ({ at: item.at, order: item.order as number }))
-        .sort((left, right) => left.at - right.at);
-    return { rungs };
-}
-
-/** 这个条目在时间线上的位置键：有 order 就用它，没有就按 at 在梯子里插值 */
-function positionKeyOf(item: Item, ladder: PositionLadder): number {
-    if (item.order !== undefined) return item.order;
-    if (ladder.rungs.length === 0) return 0;
-    let index = -1;
-    for (let i = 0; i < ladder.rungs.length; i += 1) {
-        if (ladder.rungs[i]!.at <= item.at) index = i;
-        else break;
+/**
+ * 系统行摘要：「出处」优先，正文摘要兜底（用户 2026-12-10：「这个是不是能改为出处，
+ * 比如 plugin、module 等，现在有这个数据吗？」——有，`Item.source` 一直是事件信封的一部分，
+ * 只是前端没透传到时间线）。
+ *
+ * 为什么 bot 类不照抄 `label`：那个 label 是**容器名**（任务名 / 项目名），
+ * 而房间内的口径是「bot」（2026-12-09 用户裁定）。照抄会变成 `系统: composer-check`。
+ */
+export function sourceLabelOf(source: EventSource | undefined): string | undefined {
+    if (source === undefined) return undefined;
+    switch (source.kind) {
+        case 'plugin':
+            return source.label ?? source.id;
+        case 'system':
+            return source.label ?? source.id;
+        case 'job':
+            return `作业 ${source.jobId.slice(0, 8)}`;
+        case 'bot':
+            // 房间内 bot 恒叫 `bot` ⇒ 当「出处」没有信息量（`系统: bot` 等于没说），
+            // 让它退回正文摘要；跨房间引用时再另给实体名（2026-12-09 裁定的口径）。
+            return undefined;
+        case 'human':
+            return source.label ?? '人';
+        default:
+            return undefined;
     }
-    if (index < 0) return (ladder.rungs[0]?.order ?? 0) - 1; // 比所有有 order 的都早
-    const before = ladder.rungs[index]!.order;
-    const after = ladder.rungs[index + 1]?.order;
-    return after === undefined ? before + 0.5 : before + (after - before) / 2;
-}
-
-function orderedByAppearance(items: readonly Item[]): Item[] {
-    const ladder = ladderOf(items);
-    const keyed = items.map((item) => ({ item, at: positionKeyOf(item, ladder) }));
-    keyed.sort((left, right) => left.at - right.at || left.item.seq - right.item.seq);
-    return keyed.map((entry) => entry.item);
 }
 
 export function buildTimeline(
@@ -347,6 +362,8 @@ export function buildTimeline(
          * 结束后才补齐 `endedAt` / `usage` / `reason`。
          */
         turns?: Record<string, TurnSettlement>;
+        /** 当前在看哪个房间：本房间的 bot 显示名统一成 `bot`（见 `botDisplayName`） */
+        roomId?: string;
     } = {},
 ): TimelineEntry[] {
     const entries: TimelineEntry[] = [];
@@ -452,6 +469,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 at: item.at,
+                ...(item.source === undefined ? {} : { source: item.source }),
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
                 ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
             };
@@ -473,6 +491,7 @@ export function buildTimeline(
                 deliveries: [],
                 visibility: visibilityOf(item),
                 at: item.at,
+                ...(item.source === undefined ? {} : { source: item.source }),
             };
             anchors.set(entry, positionKeyOf(item, ladder));
             entries.push(entry);
@@ -519,7 +538,7 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: chipsOf(deliveries, bots, item.id),
                 receipt: {
-                    names: (item.target?.members ?? []).map((id) => bots[id]?.name ?? id),
+                    names: (item.target?.members ?? []).map((id) => botDisplayName(bots, id, options.roomId)),
                     ...(item.target?.reason === undefined ? {} : { reason: item.target.reason }),
                 },
                 visibility: visibilityOf(item),

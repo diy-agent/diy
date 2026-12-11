@@ -13,7 +13,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { settleFactsOf } from '../src/end-footer';
-import { canManualRetry, retryCountdownText, retryLineOf, retryRemainMsOf } from '../src/retry';
+import {
+    canManualRetry,
+    isRetryingAt,
+    retryCountdownText,
+    retryLineOf,
+    retryRemainMsOf,
+    retryWindowEndOf,
+    RETRY_WINDOW_GRACE_MS,
+} from '../src/retry';
 import { applyEvent, emptyState, fromSnapshot } from '../src/reduce';
 import type { StreamEvent } from '../src/types';
 
@@ -150,6 +158,51 @@ describe('「重试中」那一行的排版（界面唯一出处）', () => {
         );
     });
 
+    it('倒计时归零说「正在重发」而不是「0s 后」（后者读起来像卡住）', () => {
+        expect(retryLineOf(state({ delayMs: 2_000 }), 0)).toBe('第 2/5 次重试 · 上游限流 · 正在重发');
+    });
+
+});
+
+describe('「重试中」的显示窗口（2026-12-11：重试后状态不消失）', () => {
+    // 用户原话：「重试后如果继续，状态并没有消失，不知道是不是 bug，会不会继续重试？」
+    // 实测那个任务的 journal：第 1 次重试（at≈23:58:53，delayMs=2000）之后这一轮继续跑到了
+    // 00:02:18（request / usage 一直在涨），而 store 里的 `retrying` 只由 `turn.end` 清 ——
+    // 整整 3 分半界面上都写着「第 1/5 次重试」。
+    //
+    // 判据：只有「这次退避还没走完」才算在重试；窗口一过就交回 `RunningIndicator`
+    // （重发已发出、在等首字 —— 那是「执行中」，不是「还在等下一次」。）
+
+    const state = {
+        attempt: 1,
+        max: 5,
+        code: 'network/unreachable',
+        reason: '请求没送达',
+        delayMs: 2_000,
+        at: 1_000_000,
+    };
+
+    it('退避窗口内 = 在重试', () => {
+        expect(isRetryingAt(state, 1_000_000)).toBe(true);
+        expect(isRetryingAt(state, 1_001_000)).toBe(true);
+    });
+
+    it('窗口走完就交回「执行中」（这一轮再跑 3 分钟也不该再挂这行）', () => {
+        expect(retryWindowEndOf(state)).toBe(1_000_000 + 2_000 + RETRY_WINDOW_GRACE_MS);
+        expect(isRetryingAt(state, 1_003_500)).toBe(false);
+        expect(isRetryingAt(state, 1_180_000)).toBe(false);
+    });
+
+    it('没有重试事实 = 不显示', () => {
+        expect(isRetryingAt(undefined, 1_000_000)).toBe(false);
+    });
+
+    it('又失败一次会重新打开窗口（attempt 更大、delayMs 更长）', () => {
+        const second = { ...state, attempt: 2, delayMs: 4_000, at: 1_005_000 };
+        expect(isRetryingAt(second, 1_006_000)).toBe(true);
+        expect(isRetryingAt(second, 1_009_500)).toBe(true);
+        expect(isRetryingAt(second, 1_011_000)).toBe(false);
+    });
 });
 
 describe('结算行：重试次数是「为什么这轮这么久」的答案', () => {

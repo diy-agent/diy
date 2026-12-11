@@ -56,24 +56,25 @@ describe('rooms 持久化', () => {
         expect(store.taskOf('task-abc')?.pinnedAt).toBeNull();
     });
 
-    it('saveRoom → listRooms 回到同样的元数据（含成员）', () => {
+    it('saveRoom → listRooms 回到同样的元数据（成员从 bots.domain_id 派生）', () => {
         const store = openTestStore(':memory:');
-        store.setMembers(room.id, room.members);
-        store.saveRoom(room);
+        // 成员不再是写进去的一份拷贝（2026-12-10 删了 room_members）：先建出这个房自己的 bot
+        const instanceId = store.ensureBot('task', room.id);
+        store.saveRoom({ ...room, members: [{ botId: instanceId }] });
         // 测试库里还挂着 helper 建的项目（proj:test），这里只看任务
         const [saved] = store.listRooms().filter((item) => item.type === 'task');
         // 任务号是 store 分配的，Room 上以只读字段出现
-        expect(saved).toMatchObject(room);
+        expect(saved).toMatchObject({ ...room, members: [{ botId: instanceId }] });
         expect(saved?.data['number']).toBe(1);
     });
 
-    it('成员是实例 id 时，listRooms 原样返回它（2026-12-09 起成员只有 botId，没有 profileId 可回填）', () => {
+    it('成员是实例 id 时，listRooms 原样返回它（成员 = domain 指向这个房的 bot）', () => {
         const store = openTestStore(':memory:');
         const instanceId = store.ensureBot('project', 'proj:demo');
-        expect(instanceId).toBe('bot-proj:demo');
+        // u238：bot id **就是**领域 id（以前是 `bot-<领域>`）
+        expect(instanceId).toBe('proj:demo');
 
         store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
-        store.setMembers('proj:demo', [{ botId: instanceId }]);
 
         const saved = store.listRooms().find((item) => item.id === 'proj:demo');
         expect(saved?.members).toEqual([{ botId: instanceId }]);
@@ -100,9 +101,8 @@ describe('rooms 持久化', () => {
 });
 
 describe('删除容器', () => {
-    it('deleteRoom 连带清掉消息 / 日志 / 成员 / 会话 / 投递（不留孤儿行）', () => {
+    it('deleteRoom 连带清掉消息 / 日志 / 会话 / 投递（不留孤儿行）', () => {
         const store = openTestStore(':memory:');
-        store.setMembers(room.id, room.members);
         store.saveRoom(room);
         store.appendItem(room.id, {
             id: 'msg-1',
@@ -114,11 +114,11 @@ describe('删除容器', () => {
             author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
             data: { text: '一句话' },
         });
-        store.appendRoomEntry(room.id, { seq: 1, at: Date.now(), kind: 'notice', text: '结论' });
-        // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断
-        seedBot(store, { id: 'b1', type: 'task', domainId: room.id });
-        store.sessionJournal('b1').commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: 'b1', state: 'delivered' });
+        // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断。
+        // u238：那个 bot 的 id **就是**房间 id。
+        seedBot(store, { id: room.id, type: 'task' });
+        store.sessionJournal(room.id).commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
+        store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: room.id, state: 'delivered' });
 
         store.deleteRoom(room.id);
 
@@ -126,7 +126,7 @@ describe('删除容器', () => {
         expect(store.itemsOf(room.id)).toEqual([]);
         expect(store.roomEntries(room.id)).toEqual([]);
         expect(store.members()[room.id]).toBeUndefined();
-        expect(store.sessionJournal('b1').load()).toBeUndefined();
+        expect(store.sessionJournal(room.id).load()).toBeUndefined();
         expect(store.listDeliveries(room.id)).toEqual([]);
     });
 
@@ -315,12 +315,12 @@ describe('任务日志（journal）', () => {
         expect(last[0]!.text).toBe('B 会炸');
     });
 
-    it('journal 是 events 的投影：event = <type>.journal，data = {kind,text}', () => {
+    it('journal 是 events 的投影：event = journal，data = {kind,text}', () => {
         const store = openTestStore(':memory:');
         store.saveRoom(room);
         store.appendJournal(room.id, { kind: 'decision', text: '选了 A' });
         const row = store.db.prepare('SELECT event, subject, actor, data FROM events').get() as Record<string, unknown>;
-        expect(row['event']).toBe('task.journal');
+        expect(row['event']).toBe('journal');
         expect(row['subject']).toBe(room.id);
         expect(row['actor']).toBeNull();
         expect(JSON.parse(String(row['data']))).toEqual({ kind: 'decision', text: '选了 A' });
@@ -379,10 +379,17 @@ describe('实体 + 域表', () => {
         expect(store.projectOf('p')?.workspace).toBe('~/b');
     });
 
-    it('bot 不是实体：写 bots 行不产生 entities 行', () => {
+    it('每个 bot 都有一行身份；身份行的 type 是**领域类型**（u238）', () => {
         const store = openTestStore(':memory:');
+        // 走真路径：`ensureBot` 建 bot 的同时建身份行（`bots.id` 是外键到 entities 的）。
+        // u238：`bots.id` 就是领域 id，身份行的 type 是「这是哪种领域」（task），
+        // 而「它是个 bot」由 bots 表里那一行表达 —— 两处不再打架。
+        const id = store.ensureBot('task', 'task-b1');
+        expect(id).toBe('task-b1');
+        expect(store.entityOf(id)).toMatchObject({ id, type: 'task' });
+        // 测试里直接塞行的 helper 也会补身份行（否则外键就报错了）
         seedBot(store, { id: 'b1' });
-        expect(store.entityOf('b1')).toBeUndefined();
+        expect(store.entityOf('b1')?.type).toBe('project');
     });
 
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {
@@ -479,50 +486,49 @@ describe('提问（asks）持久化', () => {
         expect(store.asksOf(room.id)[0]).toMatchObject({ state: 'answered', answer, settledAt: 200 });
     });
 
-    it('投递双写：每次状态推进留一条事件，重复推进不重复记', () => {
+    it('投递只把**异常终态**落成事件（成功的那几步是投递自己的账）', () => {
         /*
-         * u234 第 1 步。deliveries 不能像文档设想的那样「消息进 events 就算送达」——
-         * 实测 3255 行里只有 1037 行的 bot_id 出现在 `target.members` 里，
-         * 且 `mode` / `turn` / `turnId` 三样 target 里根本没有。
+         * 2026-12-10 用户裁：「投递 session 的意思就是持久化参与会话，你只是个中间状态，
+         * 为啥要参与会话的持久事件」—— 判据是「需不需要投递到会话」，不是「是不是临时态」。
+         * 所以 queued / working / delivered 不落事件，表里照记。
          */
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
-        const base = { roomId: room.id, messageId: 'msg-1', botId: 'bot:a' };
+        const base = { roomId: room.id, messageId: 'msg-1', botId: 'room:1' };
 
         store.setDelivery({ ...base, state: 'pending', text: '你好', mode: 'human', turn: 1, turnId: 'turn-1' });
         store.setDelivery({ ...base, state: 'working' });
-        store.setDelivery({ ...base, state: 'delivered' });
-        // 幂等：同一个状态再写一次不该多记一条
         store.setDelivery({ ...base, state: 'delivered' });
 
         const rows = store.db
             .prepare("SELECT event, data FROM events WHERE event LIKE 'delivery.%' ORDER BY seq ASC")
             .all() as Array<{ event: string; data: string }>;
-        expect(rows.map((row) => row.event)).toEqual([
-            'delivery.queued',
-            'delivery.working',
-            'delivery.delivered',
-        ]);
-        // `turn` / `turnId` / `mode` 是 deliveries 独有的事实，必须带进事件里
-        expect(JSON.parse(rows[0]!.data)).toMatchObject({
-            messageId: 'msg-1',
-            botId: 'bot:a',
-            mode: 'human',
-            turn: 1,
-            turnId: 'turn-1',
-        });
+        expect(rows).toEqual([]);
+        // 但表里那几步照旧记着（它自己的账）：
+        expect(store.listDeliveries(room.id).map((row) => row.state)).toEqual(['delivered']);
     });
 
-    it('投递失败也留事件，且带着结局', () => {
+    it('坏掉的那两条落成事件，且带着「哪一步、给谁、什么结局」', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'bot:a', state: 'pending' });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'bot:a', state: 'failed' });
-        const row = store.db
-            .prepare("SELECT data FROM events WHERE event = 'delivery.failed'")
-            .get() as { data: string } | undefined;
+        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'room:1', state: 'failed' });
+
+        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.failed'").get() as
+            | { data: string }
+            | undefined;
         expect(row).toBeDefined();
-        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-2', botId: 'bot:a' });
+        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-2', botId: 'room:1' });
+    });
+
+    it('撤回（cancelled）也落事件 —— 它同样是「没送到」的一种', () => {
+        const store = openTestStore(':memory:');
+        store.saveRoom({ ...room, members: [] });
+        store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'room:1', state: 'cancelled' });
+        const row = store.db.prepare("SELECT data FROM events WHERE event = 'delivery.cancelled'").get() as
+            | { data: string }
+            | undefined;
+        expect(row).toBeDefined();
+        expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-3', botId: 'room:1' });
     });
 
     it('双写：每次状态转换都留一条事件（表仍是唯一真源）', () => {
@@ -698,8 +704,20 @@ describe('提问（asks）持久化', () => {
 });
 
 describe('unit（需求账本树的节点）', () => {
-    const add = (store: ReturnType<typeof openStore>, taskId: string, title: string) =>
-        store.saveUnit({ taskId, title, body: '', status: 'open' });
+    it('表里没有 title / body 两列（2026-12-10 用户：「都删除了吧，不用兼容」）', () => {
+        const store = openTestStore(':memory:');
+        const columns = (store.db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
+            (row) => row.name,
+        );
+        expect(columns).not.toContain('title');
+        expect(columns).not.toContain('body');
+        // 真源还在，且写进去读得出来
+        const saved = store.saveUnit({ taskId: 't1', requirement: '要成什么', plan: '怎么做', status: 'open' });
+        expect(store.unitOf('t1', saved.id)).toMatchObject({ requirement: '要成什么', plan: '怎么做' });
+    });
+
+    const add = (store: ReturnType<typeof openStore>, taskId: string, requirement: string) =>
+        store.saveUnit({ taskId, requirement, status: 'open' });
 
     it('新 unit 分配 u1 / u2…（task 内递增，删掉的号不回收）', () => {
         const store = openTestStore(':memory:');
@@ -715,7 +733,7 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
-        const updated = store.saveUnit({ taskId: 't1', id: first.id, title: 'a2', body: '说明', status: 'closed' });
+        const updated = store.saveUnit({ taskId: 't1', id: first.id, requirement: 'a2', plan: '说明', status: 'closed' });
         expect(updated.id).toBe('u1');
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
@@ -744,7 +762,7 @@ describe('unit（需求账本树的节点）', () => {
         );
         probe.close();
         expect(columns).toContain('kind');
-        store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, title: '老库补列后能写', body: '', accept: '', status: 'open' });
+        store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, requirement: '老库补列后能写', accept: '', status: 'open' });
         expect(store.unitOf('task-x', 'u1')?.requirement).toBe('老库补列后能写');
     });
 
@@ -753,7 +771,9 @@ describe('unit（需求账本树的节点）', () => {
         store.saveRoom(room);
         // 2026-11-27 实测：lab 里 bot 把步骤写成 kind: "step" → context 的枚举校验
         // 直接 ZodError、启动即挂。脏数据归位，原文保留。
-        // appendJournal 只会写合法 kind，所以这条脏数据直接从底层 events 造
+        // appendJournal 只会写合法 kind，所以这条脏数据直接从底层 events 造。
+        // 顺带钉住**老名字兼容**（2026-12-11 u242 ④：`task.journal` 归一成 `journal`，
+        // 历史行改名前写进来的那些仍要读得到）
         store.appendEvent({
             event: 'task.journal',
             subject: room.id,
@@ -813,21 +833,19 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const unit = store.saveUnit({
             taskId: 't1',
-            title: '导出可用',
-            body: '',
+            requirement: '导出可用',
             accept: '点一下真的落文件，且首末轮都在',
             status: 'open',
         });
         expect(unit.accept).toBe('点一下真的落文件，且首末轮都在');
         // 只改 title：accept 必须留着（「改个错别字」不该把验收口径清空）
-        const renamed = store.saveUnit({ taskId: 't1', id: unit.id, title: '导出能用', body: '', status: 'open' });
+        const renamed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: '导出能用', status: 'open' });
         expect(renamed.accept).toBe('点一下真的落文件，且首末轮都在');
         // 显式改 accept
         const fixed = store.saveUnit({
             taskId: 't1',
             id: unit.id,
             requirement: renamed.requirement,
-            body: '',
             accept: '文件里首轮、末轮、别人的话都在',
             status: 'open',
         });
@@ -839,23 +857,22 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const unit = store.saveUnit({
             taskId: 't1',
-            title: '导出可用',
-            body: '',
+            requirement: '导出可用',
             status: 'open',
             source: 'u-mwwtvgiy-1',
         });
         expect(unit.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
-        const closed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: unit.requirement, body: '', status: 'closed' });
+        const closed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: unit.requirement, status: 'closed' });
         expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
-        const bare = store.saveUnit({ taskId: 't1', title: 'b', body: '', status: 'open' });
+        const bare = store.saveUnit({ taskId: 't1', requirement: 'b', status: 'open' });
         expect(bare.source).toBe('');
     });
 
     it('显式 id 但不存在 → 抛（新号只能由 counters 发）', () => {
         const store = openTestStore(':memory:');
-        expect(() => store.saveUnit({ taskId: 't1', id: 'u9', title: 'x', body: '', status: 'open' })).toThrow(
+        expect(() => store.saveUnit({ taskId: 't1', id: 'u9', requirement: 'x', status: 'open' })).toThrow(
             /不存在/,
         );
     });
@@ -865,7 +882,7 @@ describe('unit（需求账本树的节点）', () => {
         // 而 roomToTask 从 Room.data 拼（老 rooms 没有聚焦这一维），不续着走就会写成 null。
         const store = openTestStore(':memory:');
         store.saveRoom(room);
-        const unit = store.saveUnit({ taskId: room.id, title: '要做的事', body: '', status: 'open' });
+        const unit = store.saveUnit({ taskId: room.id, requirement: '要做的事', status: 'open' });
         store.setUnitFocus(room.id, unit.id);
         expect(store.unitFocusOf(room.id)).toBe(unit.id);
 
@@ -881,7 +898,7 @@ describe('unit（需求账本树的节点）', () => {
         const updated = store.saveUnit({
             taskId: 't1',
             id: first.id,
-            title: 'a2',
+            requirement: 'a2',
             body: '',
             status: 'closed',
             owner: 'bot:运维',
@@ -902,7 +919,7 @@ describe('unit（需求账本树的节点）', () => {
         store.saveRoom(room);
         const a = add(store, room.id, 'a').id;
         const b = add(store, room.id, 'b').id;
-        store.saveUnit({ taskId: room.id, id: b, title: 'b', body: '', status: 'open' });
+        store.saveUnit({ taskId: room.id, id: b, requirement: 'b', status: 'open' });
 
         store.deleteRoom(room.id);
 
@@ -927,15 +944,15 @@ describe('撤掉中断事实（deleteInterruptedFacts）', () => {
                 status: 'done',
                 data: { text: '没跑完', kind: 'interrupted', botId },
             });
-        notice('n-a3', 't3', 'bot:a');
+        notice('n-a3', 't3', 'room:1');
         notice('n-b3', 't3', 'bot:b');
-        notice('n-a4', 't4', 'bot:a');
+        notice('n-a4', 't4', 'room:1');
 
-        expect(store.deleteInterruptedFacts(room.id, 't3', 'bot:a')).toBe(1);
+        expect(store.deleteInterruptedFacts(room.id, 't3', 'room:1')).toBe(1);
         const left = store.itemsOf(room.id).map((item) => item.id);
         expect(left.sort()).toEqual(['n-a4', 'n-b3']);
         // 幂等：撤第二次是 0 条
-        expect(store.deleteInterruptedFacts(room.id, 't3', 'bot:a')).toBe(0);
+        expect(store.deleteInterruptedFacts(room.id, 't3', 'room:1')).toBe(0);
     });
 });
 
@@ -1004,7 +1021,7 @@ describe('分组查询走表达式索引', () => {
     });
 });
 
-describe('未读水位（room_read）', () => {
+describe('未读水位（entity_read，原 room_read）', () => {
     const chat = (id: string, role: 'human' | 'bot'): Item => ({
         id,
         seq: 0,

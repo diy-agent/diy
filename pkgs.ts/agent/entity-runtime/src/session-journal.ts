@@ -1343,3 +1343,45 @@ function journalMigrationFailed(message: string, cause: unknown): Error {
     Object.assign(error, { code: 'session/journal-migrate-failed' });
     return error;
 }
+
+/**
+ * 把某个 bot 的会话文件改成**新 bot id** 的名字（u238：`bots.id` 换成领域 id）。
+ *
+ * 只改文件名：文件里是**引用**（按 botId 索引），而正文（工具输出、旧结论里的老 id）
+ * 是当年的原话，不改写。目标名已存在时保留 turn 大的那份、另一份删掉 ——
+ * 撞名只会在「同一个领域曾经有两个 bot 行」时发生。
+ */
+export function renameSessionJournalFile(
+    dataRoot: string,
+    fromBotId: string,
+    toBotId: string,
+): { renamed: number } {
+    const from = sessionJournalPath(dataRoot, fromBotId);
+    const to = sessionJournalPath(dataRoot, toBotId);
+    if (from === to || !existsSync(from)) return { renamed: 0 };
+    if (!existsSync(to)) {
+        renameSync(from, to);
+        return { renamed: 1 };
+    }
+    // 撞名：比 turn（缺省 -1），大的留下
+    const turnOf = (path: string): number => {
+        let turn = -1;
+        try {
+            for (const line of readFileSync(path, 'utf8').split('\n')) {
+                if (line.trim() === '') continue;
+                const parsed = JSON.parse(line) as { turn?: unknown };
+                if (typeof parsed.turn === 'number' && parsed.turn > turn) turn = parsed.turn;
+            }
+        } catch {
+            /* 坏文件当 0，让另一份留下 */
+        }
+        return turn;
+    };
+    if (turnOf(from) > turnOf(to)) {
+        rmSync(to, { force: true });
+        renameSync(from, to);
+    } else {
+        rmSync(from, { force: true });
+    }
+    return { renamed: 1 };
+}

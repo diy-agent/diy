@@ -119,6 +119,11 @@ export interface RoomActorDeps {
     run?: SessionDeps['run'];
     compactor?: Compactor;
     budget?: CompactOptions;
+    /**
+     * 覆盖自动压缩的触发线（token，测自动压缩用）。不传 = 按窗口推算（老口径）。
+     * thunk：系统配置里改完立刻生效，不必重建房间。
+     */
+    compactTriggerTokens?: () => number | undefined;
     /** 房间的工作目录；不传 = 不给文件/命令工具（只用内置 get_time） */
     cwd?: string;
     /**
@@ -680,23 +685,27 @@ export class RoomActor {
         const saved = this.deps.store.appendItem(this.id, item);
         this.deps.emit({ kind: 'item', item: saved });
 
-        const entry = this.appendEntry({
-            kind: 'say',
-            author: input.author,
-            text,
-            // 附件跟着条目走：别的 bot 读不到发送者的 blobs，只能靠 ref
-            ...(attachments.length === 0 ? {} : { attachments }),
-            // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
-            messageId: saved.id,
-            turn: turn.turn,
-            turnId: turn.turnId,
-            // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
-            ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
-            // 机器事件：回放 / ingest 时同样只产 notify 段，不变成一条“人话”（a4）
-            ...(input.notify === undefined ? {} : { notify: input.notify }),
-            // 跨房间来源：落在条目上，非收件人 ingest / 重启重投也读得到（a3）
-            ...(input.origin === undefined ? {} : { origin: input.origin }),
-        });
+        const entry = this.appendEntry(
+            {
+                kind: 'say',
+                author: input.author,
+                text,
+                // 附件跟着条目走：别的 bot 读不到发送者的 blobs，只能靠 ref
+                ...(attachments.length === 0 ? {} : { attachments }),
+                // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
+                messageId: saved.id,
+                turn: turn.turn,
+                turnId: turn.turnId,
+                // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
+                ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
+                // 机器事件：回放 / ingest 时同样只产 notify 段，不变成一条“人话”（a4）
+                ...(input.notify === undefined ? {} : { notify: input.notify }),
+                // 跨房间来源：落在条目上，非收件人 ingest / 重启重投也读得到（a3）
+                ...(input.origin === undefined ? {} : { origin: input.origin }),
+            },
+            // 条目与 item 用**同一个时刻**（派生要能逐条对上，见 appendEntry 的说明）
+            now,
+        );
 
         // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
         // 解析只发生在产生那一刻（route），之后投递 / 崩溃重投 / 界面显示「谁收到」
@@ -836,6 +845,21 @@ export class RoomActor {
             return;
         }
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+            /*
+             * **按目标 bot 甄别**（2026-12-10，u57）：房间级状态只覆盖「bot id = 房间 id」的
+             * 那类房（任务 / 项目）。工作流房的 bot 是 `<runId>:<stage>`，它的暂停/停止记在
+             * 自己身上 —— 所以这里逐条看「要投给谁、它停没停」，而不只看房间。
+             */
+            const targetState = this.deps.store.roomStatusOf(delivery.botId);
+            if (targetState !== 'active') {
+                this.deps.store.setDelivery({
+                    roomId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: 'cancelled',
+                });
+                continue;
+            }
             const bot = this.member(delivery.botId);
             if (bot === undefined) {
                 // 成员被删了：这条投递**没人可投**。以前这里是 `continue` —— 既不投也不标，
@@ -940,6 +964,34 @@ export class RoomActor {
         } finally {
             if (this.turnSources.get(bot.id) === delivery.messageId) this.turnSources.delete(bot.id);
         }
+    }
+
+    /**
+     * **暂停**这一摊（2026-12-10，u239 / u57）：停掉在跑的那一轮 + 记下 `paused`。
+     *
+     * 为什么不只是 cancel：`cancel` 只是「这一轮别说了」，进程重启后 `recover()` 照样
+     * 会把没投完的消息重投一遍 —— 用户按了暂停，机器一重启就自己跑起来，正是 2026-12-03
+     * 报过的担忧。所以状态要**落库**（`bots.state`），由 `recover()` 按它甄别。
+     *
+     * 落在 bot 上而不是 room 上：领域就是 bot，这一摊停没停是它自己的事。
+     */
+    pause(): void {
+        this.cancel();
+        this.deps.store.setRoomStatus(this.id, 'paused');
+    }
+
+    /** 继续：状态回 active（停下的那一轮不会自己重来，排队中的投递在下次被叫起时照常走） */
+    resume(): void {
+        this.deps.store.setRoomStatus(this.id, 'active');
+    }
+
+    /**
+     * **停止**：取消在跑的那一轮并把状态记成 `stopped`（重启也不再自动续跑，与 `paused` 同效，
+     * 语义差别只在于「人打算不再要它了」—— 恢复要显式 `resume`）。
+     */
+    halt(): void {
+        this.cancel();
+        this.deps.store.setRoomStatus(this.id, 'stopped');
     }
 
     /**
@@ -1401,11 +1453,17 @@ export class RoomActor {
         }));
     }
 
-    // ── 成员变更（持久化在这里，不在 server）────────────────────
+    // ── 成员变更（**只在内存里**；2026-12-10 起成员不再落库）────────────────────
 
+    /**
+     * 换成员：只动内存里的名单。
+     *
+     * `room_members` 已退役（u235 步 D）—— 成员是 `bots.domain_id` / `flow_runs` 派生的，
+     * 宿主每次现算（`membersOf`）。这里写成方法只是为了「成员变了要收拾 session」这一串副作用
+     * 有个入口，不再承担持久化：库里的那份拷贝只会和派生结果渐行渐远。
+     */
     setMembers(members: readonly RoomMember[]): void {
         this.deps.spec.members = [...members];
-        this.deps.store.setMembers(this.id, this.deps.spec.members);
         this.deps.store.saveRoom(this.deps.spec);
         // 退出的成员把 session 一并丢掉（再进来会按日志重建）
         const keep = new Set(members.map((member) => member.botId));
@@ -1469,11 +1527,20 @@ export class RoomActor {
         this.deps.emit({ kind: 'running', botIds: this.runningBots() });
     }
 
-    /** 追加一条公共条目：内存 + 落库（唯一的写入口） */
-    private appendEntry(input: Parameters<RoomLog['append']>[0]): RoomEntry {
-        const entry = this.log.append(input);
-        this.deps.store.appendRoomEntry(this.id, entry);
-        return entry;
+    /**
+     * 追加一条公共条目：内存 + 落库（唯一的写入口）。
+     *
+     * `at` 传的是**那条 item 的时刻**（2026-12-11，u240）：条目将来要从 item 派生，
+     * 派生拿不到「写条目的那一刻」—— 只有 item 的 `at`。两条各调一次 `now()`
+     * 会留下几十毫秒的差（生产 6456 条里 4178 条差 1~12ms），派生就对不齐了。
+     */
+    private appendEntry(input: Parameters<RoomLog['append']>[0], at?: number): RoomEntry {
+        /*
+         * **不再落 `room_entries`**（2026-12-11，u240）：公共日志是 item 的派生视图，
+         * 写两份必然漂。这里只维护内存里的那份（`since()` 供回放、`lastSeq()` 给水位），
+         * 落盘只有 `entity_items` 一条路。
+         */
+        return this.log.append(input, at);
     }
 
     /**
@@ -1524,25 +1591,16 @@ export class RoomActor {
                           roomId: this.id,
                       }),
                       onJournal: (input) => {
-                          const entry = this.deps.store.appendJournal(this.id, input);
                           /*
-                           * 记进公共日志的同时，也把它作为**事件**投到房间（2026-12-06 events-only）。
+                           * 只落库，**不投递到会话窗口**（2026-12-10 用户裁，##236）。
                            *
-                           * 为什么两处都要：journal 是结构化事实（agent 通过工具读它），
-                           * 房间消息是人的可见性 —— 用户的原话是「要能明确知道 room 的变化」。
-                           * 走 `sayEvent`（quiet）而不是普通 say：这条通常写在这个 bot 自己那一轮里，
-                           * 普通投递会把它自己叫醒再来一轮，直接搅乱当前这一轮。
+                           * 以前这里还会 `sayEvent` 发一条「记录 progress：…」的 notify 卡片：
+                           * 那条卡片既进时间线又进下一轮上下文，而人看的是「日志」栏、模型读的是
+                           * 账本与上下文 —— 于是同一笔记录在一个会话里出现三份，界面也乱。
+                           * 判据：**要不要投递到会话**才决定进不进窗口；`<type>.journal` 事件仍然是
+                           * 日志栏（`journalOf`）与账本工具的真源，一分没少。
                            */
-                          void this.sayEvent({
-                              text: `记录 ${input.kind}：${input.text}`,
-                              // 事件类型给模型看（notify.kind）：journal 是「记了一笔」，不是有人说话
-                              kind: 'journal',
-                              author: { id: 'system:journal', name: '日志', color: '#a1a1aa', role: 'system' },
-                          }).catch((error: unknown) => {
-                              // 事件消息是旁路：发不出去不能影响 journal 本身已经落库这件事
-                              console.warn('[room] journal 事件消息发送失败：', (error as Error).message);
-                              void entry;
-                          });
+                          this.deps.store.appendJournal(this.id, input);
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
@@ -1557,31 +1615,14 @@ export class RoomActor {
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
                                     /*
-                                     * 账本变了 → 作为事件消息投到房间（2026-12-06 events-only）。
+                                     * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
+                                     * 以前每次 `unit_add` / `unit_update` 都发一条「账本新增：…」的
+                                     * notify 卡片，时间线被这些卡片刷满、下一轮上下文里也都是它们。
                                      *
-                                     * 工具层已经把批量写合并成一条（`notifyChange`），这里只管发。
-                                     * 走 `sayEvent`（quiet）：这类变化发生在**这个 bot 自己那一轮里**，
-                                     * 普通投递会把它自己叫醒再来一轮 —— 那是把「记账」变成「自我唤醒」。
-                                     * 进上下文但不打断：`ingest` 只进 pending 队列，轮末才并进 transcript。
+                                     * 账本自己的事实没变：`task.unit.*` 事件照记（`tools/units.ts` 的
+                                     * `emit`），账本页读它；工具的返回结果仍然告诉模型改了什么；
+                                     * 模型下一轮的 system 里也有全量树。所以「投递」这一层是纯多余。
                                      */
-                                    onChange: (event) => {
-                                        const verb =
-                                            event.verb === 'add' ? '新增' : event.verb === 'drop' ? '取消' : '更新';
-                                        void this.sayEvent({
-                                            text: `账本${verb}：${event.summary}`,
-                                            // 给模型的事件类型（notify.kind）：它据此区分
-                                            // 「账本变了」与「有人在跟我说话」
-                                            kind: 'units',
-                                            author: {
-                                                id: 'system:units',
-                                                name: '账本',
-                                                color: '#a1a1aa',
-                                                role: 'system',
-                                            },
-                                        }).catch((error: unknown) => {
-                                            console.warn('[room] 账本事件消息发送失败：', (error as Error).message);
-                                        });
-                                    },
                                 },
                                 // 讨论 → 拆分 → 启动：bot 的出口（只有任务房有；工作流房不能嵌套）
                                 ...(this.deps.startWorkflow === undefined
@@ -1893,6 +1934,9 @@ export class RoomActor {
             ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
             ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
+            ...(this.deps.compactTriggerTokens === undefined
+                ? {}
+                : { compactTriggerTokens: this.deps.compactTriggerTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
@@ -2104,6 +2148,7 @@ export class RoomActor {
         bot: Bot,
         name: string,
         result: { turn: number; turnId: string; text: string },
+        at: number,
     ): Item {
         return {
             id: `c-${result.turnId}-${bot.id}`,
@@ -2111,7 +2156,7 @@ export class RoomActor {
             order: this.nextOrder(),
             turn: result.turn,
             turnId: result.turnId,
-            at: this.deps.now?.() ?? Date.now(),
+            at,
             status: 'done',
             // **不给 author**：有 author 就等于「这是它说的话」，UI 会把它并进 bot 的回复段
             // （chat-core/timeline.ts 的判据），于是同一段话显示两遍。
@@ -2153,17 +2198,22 @@ export class RoomActor {
          * 给它 room / ui 会让界面把同一段话显示两遍（流式各段已经在时间线上了）。
          * 等第 1b 步读端改成「从 items 派生」时，它才转正。
          */
-        this.deps.store.appendItem(this.id, this.conclusionItem(bot, name, result));
+        // 条目与 item 用**同一个时刻**（派生要能逐条对上，见 appendEntry 的说明）
+        const at = this.deps.now?.() ?? Date.now();
+        this.deps.store.appendItem(this.id, this.conclusionItem(bot, name, result, at));
 
-        const entry = this.appendEntry({
-            kind: 'conclusion',
-            botId: bot.id,
-            name,
-            color: bot.color,
-            text: result.text,
-            turn: result.turn,
-            turnId: result.turnId,
-        });
+        const entry = this.appendEntry(
+            {
+                kind: 'conclusion',
+                botId: bot.id,
+                name,
+                color: bot.color,
+                text: result.text,
+                turn: result.turn,
+                turnId: result.turnId,
+            },
+            at,
+        );
 
         const mention = mentionsOf(result.text).find((value) => value !== 'all');
         const target =

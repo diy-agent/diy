@@ -19,7 +19,7 @@ import type { AgentEvent, Bot, Item, TurnEndReason } from '../src/types';
 import { HUMAN, makeRoom, waitFor } from './support/harness';
 import { useModelHome, type ModelHome } from './support/model-home';
 
-const BOT: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
+const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
 
 interface End {
     result: TurnResult;

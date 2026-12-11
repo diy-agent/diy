@@ -896,3 +896,82 @@ describe('每个成员各开各的轮（2026-12-05 工作流卡死的根因）',
         expect(new Set(h.runs)).toEqual(new Set(['diy', 'cops']));
     });
 });
+
+describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', () => {
+    /*
+     * 2026-12-03 的教训：用户按了暂停，机器一重启就自己跑起来 —— 「暂停」必须落库，
+     * 由 `recover()` 按它甄别。状态从 `room_status` 搬到 `bots.state`（领域就是 bot）。
+     */
+    it('paused：重启不续跑，排队中的投递被收口成 cancelled，且一句话都不说', async () => {
+        const store = openTestStore(':memory:');
+        seedBot(store, {
+            id: BOT_A.id,
+            type: 'project',
+            color: BOT_A.color,
+            instructions: BOT_A.persona,
+            modelKey: BOT_A.modelKey,
+            reasoningEffort: null,
+        });
+        const item = { id: 'msg-paused', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
+        store.appendItem('room:1', item as never);
+        store.setDelivery({ roomId: 'room:1', messageId: 'msg-paused', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
+
+        const h = makeRoom({ store });
+        h.room.pause();
+        expect(store.roomStatusOf('room:1')).toBe('paused');
+        await h.room.recover();
+
+        expect(h.runs).toEqual([]);
+        expect(h.room.deliveries()[0]?.state).toBe('cancelled');
+    });
+
+    it('resume 之后照常续跑（状态回 active）', async () => {
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
+        const item = { id: 'msg-resume', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
+        store.appendItem('room:1', item as never);
+        store.setDelivery({ roomId: 'room:1', messageId: 'msg-resume', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
+
+        const h = makeRoom({ store });
+        h.room.pause();
+        h.room.resume();
+        expect(store.roomStatusOf('room:1')).toBe('active');
+        void h.room.recover();
+        await waitFor(() => h.room.deliveries()[0]?.state === 'delivered');
+        expect(h.runs).toEqual(['diy']);
+    });
+
+    it('停的是**这个 bot**（不是房间）：它的投递在重启时被收口', async () => {
+        /*
+         * 工作流房的 bot 是 `<runId>:<stage>`，它的暂停/停止记在自己身上 ——
+         * 房间 id 与 bot id 不是一个东西，所以 recover 要逐条看「投给谁、它停没停」。
+         * 这里用 BOT_B（id 与房间不同）验证：房间 active，只停它。
+         */
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: BOT_B.id, type: 'project', color: '#222', instructions: '另一个', modelKey: '', reasoningEffort: null });
+        const item = { id: 'msg-botstate', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
+        store.appendItem('room:1', item as never);
+        store.setDelivery({ roomId: 'room:1', messageId: 'msg-botstate', botId: BOT_B.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
+
+        const h = makeRoom({ store, members: [{ botId: BOT_B.id }] });
+        store.setRoomStatus(BOT_B.id, 'paused'); // 房间仍 active，只有这个 bot 被停
+        expect(store.roomStatusOf('room:1')).toBe('active');
+
+        await h.room.recover();
+        expect(h.runs).toEqual([]);
+        expect(h.room.deliveries()[0]?.state).toBe('cancelled');
+    });
+
+    it('halt：记成 stopped（重启同样不续跑）', async () => {
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
+        const h = makeRoom({ store });
+        h.room.halt();
+        expect(store.roomStatusOf('room:1')).toBe('stopped');
+    });
+
+    it('没有 bot 行 ⇒ active（没起过的东西谈不上停）', () => {
+        const store = openTestStore(':memory:');
+        expect(store.roomStatusOf('room:nowhere')).toBe('active');
+    });
+});

@@ -15,7 +15,7 @@ function unit(
     seq = Number(id.replace(/\D/g, '') || 0),
     parent: string | null = null,
 ): UnitFacts {
-    return { id, title: `标题 ${id}`, status, seq, parent };
+    return { id, requirement: `标题 ${id}`, status, seq };
 }
 
 describe('unitsContextText：给模型看的那段文本', () => {

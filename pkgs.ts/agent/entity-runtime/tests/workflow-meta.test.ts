@@ -16,17 +16,17 @@ describe('workflow 归属贯通', () => {
             text: '@diy 做这一步',
             author: WORKFLOW_AUTHOR,
             kind: 'system',
-            recipients: ['bot:a'],
+            recipients: ['room:1'],
             scope: 'room',
             workflow: { runId: 'run-1', nodeId: 'dev', unitId: 'w1', stepRunId: 'sr-1' },
         });
 
-        await waitFor(() => h.items().some((item) => item.author?.id === 'bot:a'));
+        await waitFor(() => h.items().some((item) => item.author?.id === 'room:1'));
 
         const command = h.items().find((item) => item.author?.id === 'workflow');
         expect(command?.workflow?.stepRunId).toBe('sr-1');
 
-        const reply = h.items().find((item) => item.author?.id === 'bot:a');
+        const reply = h.items().find((item) => item.author?.id === 'room:1');
         expect(reply?.workflow?.stepRunId).toBe('sr-1');
         expect(reply?.workflow?.unitId).toBe('w1');
     });
@@ -34,8 +34,8 @@ describe('workflow 归属贯通', () => {
     it('人话（没有 workflow）不会给 bot 产出乱打归属', async () => {
         const h = makeRoom();
         await h.room.say({ text: '随便聊两句', author: HUMAN });
-        await waitFor(() => h.items().some((item) => item.author?.id === 'bot:a'));
-        const reply = h.items().find((item) => item.author?.id === 'bot:a');
+        await waitFor(() => h.items().some((item) => item.author?.id === 'room:1'));
+        const reply = h.items().find((item) => item.author?.id === 'room:1');
         expect(reply?.workflow).toBeUndefined();
     });
 });

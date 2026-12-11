@@ -25,4 +25,5 @@ export {
     type MigrationVersion,
 } from './plan.js';
 export { applyMigrations, appliedCount, type MigrationRunResult } from './run.js';
+export { backupBeforeMigrate, pruneBackups, restoreBackup, type BackupResult } from './backup.js';
 export type { Migration, MigrationRuntime, MigrationStepEvent, MigrationReporter } from './types.js';

@@ -76,9 +76,9 @@ describe('sourceQuoteOf：把一条消息解成「谁 + 原话」', () => {
 describe('sourceQuotesOf / withSourceQuotes：贴到树上', () => {
     const board = () =>
         unitBoard([
-            { id: 'has', title: '有来源', status: 'open', seq: 1, source: 'u-1', accept: '有单测' },
-            { id: 'nope', title: '来源已剪', status: 'open', seq: 2, source: 'u-gone', accept: '有单测' },
-            { id: 'old', title: '老数据没来源', status: 'open', seq: 3, accept: '有单测' },
+            { id: 'has', requirement: '有来源', status: 'open', seq: 1, source: 'u-1', accept: '有单测' },
+            { id: 'nope', requirement: '来源已剪', status: 'open', seq: 2, source: 'u-gone', accept: '有单测' },
+            { id: 'old', requirement: '老数据没来源', status: 'open', seq: 3, accept: '有单测' },
         ]);
 
     it('只给能解开的行贴；解不开 / 没来源的行保持原样（不编造）', () => {

@@ -10,8 +10,6 @@
 import { Square } from 'lucide-react';
 import * as React from 'react';
 
-import { useComposerMentions } from '../composerMentions';
-import { useMentionCandidates } from '../mentions';
 import { conversationOf } from '../store';
 import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
@@ -25,7 +23,8 @@ import { Button } from '@diy-agent/ui-shadcn';
 export function ComposerBar({ room, onManageRoles }: { room: Room; onManageRoles?: () => void }) {
     return (
         <div className="flex flex-wrap items-center gap-1.5">
-            <CurrentBot room={room} />
+            {/* 底栏不再画「bot 头像 + 名字」（用户 2026-12-09：没啥用，白占地方）——
+                「这句话发给谁」看输入框里的 @ 候选：没 @ 就是主 bot，@ 了谁候选里就剩谁。 */}
             <ContextPanel room={room} side="up" />
             {/* 「这一轮实际发了什么」（u21）：与上下文档位相邻 —— 前者说「占了多少」，
                 后者说「为啥占这么多」。后端没有这个接口时它自己不渲染。 */}
@@ -40,59 +39,6 @@ export function ComposerBar({ room, onManageRoles }: { room: Room; onManageRoles
                 但停的能力不能跟着消失 —— 单停在这一轮的底行，全停在这里。 */}
             <StopAll roomId={room.id} />
         </div>
-    );
-}
-
-/**
- * 「这句话发给谁」——输入框里 @ 谁就显示谁；没 @ 显示主 bot。
- *
- * 为什么放在底栏而不是消息流里（用户 2026-12-04）：多 bot 的工作流 room 里，
- * 「我现在这句话是发给谁」是**发之前**就要确认的事；发出去之后消息自带署名，不需要再标。
- * @ 了多个时叠头像 + 悬停列表，不占横向空间（多 bot 的房间里成员可以有五六个）。
- */
-function CurrentBot({ room }: { room: Room }) {
-    const candidates = useMentionCandidates(room.id);
-    const mentioned = useComposerMentions(room.id);
-    if (candidates.length === 0) return null;
-    const main = candidates[0];
-    if (main === undefined) return null;
-    const shown = mentioned.length === 0 ? [main] : candidates.filter((item) => mentioned.includes(item.id));
-    const list = shown.length === 0 ? [main] : shown;
-
-    const face = (candidate: (typeof candidates)[number], index: number): React.JSX.Element => (
-        <span
-            key={candidate.id}
-            title={candidate.name}
-            style={{ backgroundColor: candidate.color }}
-            className={`inline-flex size-5 items-center justify-center rounded-full text-xs text-background ${
-                index === 0 ? '' : '-ml-1.5'
-            }`}
-        >
-            {candidate.name.slice(0, 1)}
-        </span>
-    );
-
-    return (
-        <span className="group/mention relative inline-flex items-center gap-1">
-            <span className="inline-flex items-center">
-                {list.slice(0, 3).map(face)}
-                {list.length > 3 && <span className="ml-0.5 text-xs text-muted-foreground">+{list.length - 3}</span>}
-            </span>
-            <span className="max-w-40 truncate text-xs text-muted-foreground">
-                {list.length === 1 ? list[0]?.name : `${list.length} 个`}
-            </span>
-            {/* 多 bot：悬停才展开名单（绝对定位，不占底栏空间） */}
-            {list.length > 1 && (
-                <span className="absolute bottom-full left-0 z-20 hidden min-w-32 flex-col gap-0.5 rounded-md border border-border bg-popover p-1 shadow-md group-hover/mention:flex">
-                    {list.map((item) => (
-                        <span key={item.id} className="flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-xs">
-                            {face(item, 0)}
-                            {item.name}
-                        </span>
-                    ))}
-                </span>
-            )}
-        </span>
     );
 }
 

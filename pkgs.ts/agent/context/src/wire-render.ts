@@ -93,14 +93,40 @@ function isMultiline(v: unknown): v is string {
     return typeof v === 'string' && v.includes('\n');
 }
 
+/**
+ * 一个字符串能不能**不带引号**直接写进 YAML（plain scalar 的合法性）。
+ *
+ * ⚠️ 这里曾经只看「字符集合不合法」（`^[A-Za-z0-9_/][A-Za-z0-9_./@ :-]*$`），于是
+ * `text: a: b` 这种正文被原样输出 —— **冒号+空格在 YAML 里就是映射**，整份信封解析失败
+ * （2026-12-10 在生产副本上实测：996 条老消息里 1 条 `mise WARN  missing: bun@1.4.4` 中招；
+ * 任何「错误: xxx」的中文正文也都是这形态）。字符集合法 ≠ plain scalar 合法。
+ *
+ * 判据（YAML 规范里 plain scalar 的禁用形态）：
+ *   · 首位是 indicator（`-?:,[]{}#&*!|>'"%@`）或空白；
+ *   · 含 `: `（映射）/ ` #`（注释）/ 尾随 `:`；
+ *   · 首尾有空白；
+ *   · 看起来像数字 / 布尔 / null（`YAML_RESERVED`）—— 否则回读成别的类型。
+ *
+ * 不合法就退回 `JSON.stringify`（它的转义是 YAML 双引号转义的子集，回读恒等）。
+ */
+function isPlainSafe(v: string): boolean {
+    if (!/^[A-Za-z0-9_/]/.test(v)) return false;
+    if (!/^[A-Za-z0-9_./@ :-]*$/.test(v)) return false;
+    if (YAML_RESERVED.has(v)) return false;
+    if (v !== v.trim()) return false;
+    if (v.endsWith(':')) return false;
+    if (v.includes(': ') || v.includes(' #') || v.includes('\t')) return false;
+    if (/^[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$/.test(v)) return false;
+    return true;
+}
+
 /** 单行标量 → YAML 字面量（该加引号就加，保证可回读） */
 function scalarYaml(v: unknown): string {
     if (v === null || v === undefined) return 'null';
     if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'null';
     if (typeof v === 'boolean') return v ? 'true' : 'false';
     if (typeof v !== 'string') return JSON.stringify(v);
-    const plain = /^[A-Za-z0-9_/][A-Za-z0-9_./@ :-]*$/.test(v) && !YAML_RESERVED.has(v);
-    return plain ? v : JSON.stringify(v);
+    return isPlainSafe(v) ? v : JSON.stringify(v);
 }
 
 /**

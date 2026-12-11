@@ -291,8 +291,9 @@ describe('详情头只剩图标（2026-12-10 用户批注「源码这两个字�
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         expect(html).not.toContain('>源码<');
         expect(html).not.toContain('>内容<');
-        // tooltip 还在：靠 title 说明这个图标是干什么的
-        expect(html).toContain('看源码');
+        // tooltip 还在：靠 title 说明这个图标是干什么的（##71 起源码是 YAML，别再写 JSON）
+        expect(html).toContain('看源码（库里存的原样，YAML）');
+        expect(html).not.toContain('原样 JSON');
     });
 });
 

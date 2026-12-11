@@ -81,6 +81,34 @@ export function envelopeOf(input: {
 }
 
 /**
+ * **老条目**（信封之前写进 transcript 的 user 消息）→ 三段（u222 c1）。
+ *
+ * 为什么需要：`~/.diy2/sessions` 实测 69 个文件 / 20956 条条目里 20690 条没有 `envelope`
+ * （其中 996 条是 `role: user`），而 `build()` 直接拿 `message.content` 拼请求 ——
+ * 于是同一次请求里信封与裸文本混排，模型对着一堆没有 `from:` 的散文猜「这是谁说的」。
+ *
+ * 三条判据：
+ *   ① **折叠标记**（`[更早的 N 条消息已折叠]`）→ `notify: compact`（它本来就是说明条）
+ *   ② **直接贴上去的错误串**（`type: xxx` / `message: ...`）→ `notify: event`
+ *   ③ 其余 → `chat`，`from` 显式写 `system:legacy`
+ *
+ * ③ 为什么不是 `human:`：**当年的发言人根本没存**（`envelope` 之前 transcript 只有正文），
+ * 猜成「人说的」比让它是一段无主文本更糟 —— 模型会把旧结论当成用户原话去执行。
+ * 写 `system:legacy` 是**诚实的说法**：这是旧记录，不知道谁说的。
+ */
+export function legacyUserPartsOf(text: string): EnvelopeParts {
+    const trimmed = text.trim();
+    const folded = /^\[更早的 ([0-9]+) 条消息已折叠\]$/.exec(trimmed);
+    if (folded !== null) {
+        return { notify: [{ kind: 'compact', summary: `更早的 ${folded[1] ?? '?'} 条消息已折叠（旧记录）` }] };
+    }
+    if (/^type: /m.test(trimmed) && /^message: /m.test(trimmed)) {
+        return { notify: [{ kind: 'event', text: trimmed.slice(0, 400) }] };
+    }
+    return { chat: [{ from: 'system:legacy', text }] };
+}
+
+/**
  * 结构化形态 + 附加说明 → 信封文本。
  *
  * 唯一消费者是 `session-images.messageWithAttachments`：附件说明必须进 **chat 项的正文**

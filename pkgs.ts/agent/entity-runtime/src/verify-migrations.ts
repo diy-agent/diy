@@ -35,6 +35,14 @@ interface Check {
     /** 计数 SQL（返回 0 = 通过） */
     sql: string;
     detail: string;
+    /**
+     * 这条检查依赖的表；表已退役（被后来的迁移删了）就跳过。
+     *
+     * 为什么要这个字段：`room_members` 在 076 里删了，而它的两条自检仍留在清单里 ——
+     * 不跳过就只能删检查（那样老库跑到一半就没人看着），或者把表名硬编码进 SQL 的容错
+     * （`count()` 会把「表不存在」报成 error×0）—— 都不对。
+     */
+    table?: string;
 }
 
 const CHECKS: Check[] = [
@@ -81,6 +89,7 @@ const CHECKS: Check[] = [
     {
         id: 'orphan-room-members',
         level: 'error',
+        table: 'room_members',
         sql: 'SELECT COUNT(*) AS n FROM room_members m LEFT JOIN entities e ON e.id = m.entity_id WHERE e.id IS NULL',
         detail: 'room_members 挂在不存在的实体上',
     },
@@ -92,6 +101,7 @@ const CHECKS: Check[] = [
          */
         id: 'orphan-room-members-bot',
         level: 'error',
+        table: 'room_members',
         sql: `SELECT COUNT(*) AS n FROM room_members m
               LEFT JOIN bots b ON b.id = m.bot_id
               WHERE b.id IS NULL`,
@@ -100,6 +110,7 @@ const CHECKS: Check[] = [
     {
         id: 'orphan-room-entries',
         level: 'error',
+        table: 'room_entries',
         sql: 'SELECT COUNT(*) AS n FROM room_entries r LEFT JOIN entities e ON e.id = r.entity_id WHERE e.id IS NULL',
         detail: 'room_entries 挂在不存在的实体上',
     },
@@ -124,8 +135,37 @@ const CHECKS: Check[] = [
         detail: 'projects 的身份行类型不是 project',
     },
     {
+        /*
+         * 「领域就是 bot」那一行身份（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的，
+         * 新库靠约束就挡住了；这条护的是**绕过写入路径**弄出来的天然缺失（从备份恢复 / 手写 SQL），
+         * 以及历史库升级前的状态 —— 一个没有身份的 bot，`events.subject` 挂不上它，
+         * 会话也没法回答「我属于哪件事」。
+         */
+        id: 'bot-without-identity',
+        level: 'error',
+        sql: 'SELECT COUNT(*) AS n FROM bots b LEFT JOIN entities e ON e.id = b.id WHERE e.id IS NULL',
+        detail: 'bot 没有 entities 身份行（领域就是 bot：每个 bot 必须有一行身份）',
+    },
+    {
+        /*
+         * u238（`bots.id` 换成领域 id）之后，`domain_id` 这一列没了 —— 归属就是 id 自己。
+         * 原来那条「bot 的 domain_id 指向不存在的实体」改成两条更贴形状的：
+         *   · 活 bot 的 id 必须能在实体表里找到（`bot-without-identity` 已管，这里管「软删但还挂着」）
+         *   · 有领域的 bot（task / project / workflow）必须能在同名领域行里找到自己
+         */
+        id: 'bot-domain-mismatch',
+        level: 'warn',
+        sql: `SELECT COUNT(*) AS n FROM bots b
+              WHERE b.deleted_at IS NULL AND b.type IN ('task','project','workflow')
+                AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id)
+                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = b.id)
+                AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = b.id)`,
+        detail: '活 bot 自称属于 task / project / workflow，但同 id 的领域行不存在',
+    },
+    {
         id: 'conclusion-without-item',
         level: 'warn',
+        table: 'room_entries', // 085 之后这张表退役（改名 _v0）⇒ 这条自动跳过
         sql: `SELECT COUNT(*) AS n FROM room_entries re
               WHERE json_extract(re.entry,'$.kind') = 'conclusion'
                 AND NOT EXISTS (
@@ -139,6 +179,7 @@ const CHECKS: Check[] = [
     {
         id: 'notify-not-on-item',
         level: 'warn',
+        table: 'room_entries',
         sql: `SELECT COUNT(*) AS n FROM room_entries re
               WHERE json_extract(re.entry,'$.notify') IS NOT NULL
                 AND json_extract(re.entry,'$.messageId') IS NOT NULL
@@ -186,7 +227,12 @@ function count(db: MigrationRuntime['db'], sql: string): number | { failed: stri
  */
 export function verifyDatabase(runtime: MigrationRuntime): VerifyFinding[] {
     const findings: VerifyFinding[] = [];
+    /** 表在不在 —— 直接问 sqlite_master，不依赖 `runtime.hasTable`（自检只要求有 db） */
+    const tableExists = (name: string): boolean =>
+        runtime.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
     for (const check of CHECKS) {
+        // 表已退役（后来的迁移删了它）⇒ 这条检查不再有意义，跳过而不是报错
+        if (check.table !== undefined && !tableExists(check.table)) continue;
         const n = check.id === 'version-table' ? missingMigrations(runtime.db).length : count(runtime.db, check.sql);
         if (typeof n !== 'number') {
             // 自检自己没跑成：按 error 报，别让它悄悄通过（理由见 `count` 的注释）

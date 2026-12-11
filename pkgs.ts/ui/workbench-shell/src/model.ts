@@ -88,6 +88,18 @@ export interface AreaDef {
      * `ConversationAreaBar.tsx`，它自己从 store / dialogs 里取所需。
      */
     bar?: ReactNode;
+    /**
+     * 区域菜单（标题栏右端 `⋯`）里的**额外项**（2026-12-09 用户：聊天 view 有两个 `⋯`，
+     * 合并成一个）。
+     *
+     * 这些项排在「形态」那组之后，用分隔线隔开 —— 对上一组说的是「这块内容怎么摊开」，
+     * 这一组说的是「这块区域能做什么」（房间设置 / 关闭任务…）。
+     * 由宿主给 ReactNode（通常是几个 `DropdownMenuItem`），本模块不猜业务。
+     *
+     * **即使区域内只有一个 view**（形态组通常不出现），只要给了它就仍然渲染那颗 `⋯` ——
+     * 否则「合并成一个」在单 view 区域会变成「一个都没有」。
+     */
+    menuItems?: ReactNode;
 }
 
 export function area(

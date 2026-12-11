@@ -69,13 +69,11 @@ export function seedSampleRooms(store: Store, options: { force?: boolean } = {})
         const members = [{ botId: store.ensureBot(sample.type, sample.id) }];
         const spec: Room = { ...sample, members };
         if (existing.has(sample.id) && !force) {
-            // 已存在：成员表仍按派生结果对齐（老库里可能留着已合并掉的陈旧 bot 行）
-            store.setMembers(spec.id, members);
+            // 已存在：什么都不写 —— 成员是 `bots.domain_id` 派生的（2026-12-10 起没有成员表）
             result.kept.push(sample.id);
             continue;
         }
         store.saveRoom(spec);
-        store.setMembers(spec.id, members);
         (existing.has(sample.id) ? result.replaced : result.created).push(sample.id);
     }
     return result;

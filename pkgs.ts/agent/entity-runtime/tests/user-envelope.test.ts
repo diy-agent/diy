@@ -17,7 +17,8 @@ import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { runAgent } from '../src/agent';
-import { chatItemOf, memberIdOf, promptOf } from '../src/user-envelope';
+import { chatItemOf, legacyUserPartsOf, memberIdOf, promptOf, renderParts } from '../src/user-envelope';
+import { makeRoom } from './support/harness';
 import type { Bot } from '../src/types';
 
 const usage: LanguageModelV3Usage = {
@@ -26,7 +27,7 @@ const usage: LanguageModelV3Usage = {
 };
 
 const HUMAN = { id: 'human:我', name: '我', color: '#999', role: 'human' as const };
-const BOT_A = { id: 'bot:a', name: 'diy', color: '#111', role: 'bot' as const };
+const BOT_A = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' as const };
 
 function textReply(text: string): LanguageModelV3StreamResult {
     return {
@@ -43,7 +44,7 @@ function textReply(text: string): LanguageModelV3StreamResult {
     };
 }
 
-const bot: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'stub/m' };
+const bot: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'stub/m' };
 
 /**
  * 一条 prompt 消息的**文本**。
@@ -325,5 +326,59 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
         // 再走一步、什么都不改 ⇒ 空串（调用方不注入；a2 的「不该出现时不注入空段」）
         ctx.commit();
         expect(ctx.step().user).toBe('');
+    });
+});
+
+describe('老条目（信封之前）读时升级成信封（u222 c1）', () => {
+    /*
+     * `~/.diy2/sessions` 实测：69 个文件 / 20956 条条目里 20690 条没有 `envelope`
+     *（其中 996 条 `role: user`）。这里钉的是**载入时**那条升级规则本身：
+     * 折叠标记与错误串归 notify，其余归 chat 且 `from` 诚实写 `system:legacy`
+     *（当年没存发言人，猜成人类说的比裸文本更误导）。
+     */
+    it('折叠标记 → notify: compact', () => {
+        const parts = legacyUserPartsOf('[更早的 2079 条消息已折叠]');
+        expect(parts.notify?.[0]?.kind).toBe('compact');
+        expect(parts.chat).toBeUndefined();
+        // 必须仍是合法 YAML（模型侧真的会被 load 一次）
+        expect(load(renderParts(parts))).toMatchObject({ notify: [{ kind: 'compact' }] });
+    });
+
+    it('直接贴上去的错误串 → notify: event（不混进 chat）', () => {
+        const parts = legacyUserPartsOf('type: AI_APICallError\nmessage: Upstream request failed');
+        expect(parts.notify?.[0]?.kind).toBe('event');
+        expect(parts.chat).toBeUndefined();
+    });
+
+    it('普通正文 → chat，且 from 是 system:legacy（不猜成人类）', () => {
+        const parts = legacyUserPartsOf('把导出修一下');
+        expect(parts.chat).toEqual([{ from: 'system:legacy', text: '把导出修一下' }]);
+        expect(parts.notify).toBeUndefined();
+        expect(load(renderParts(parts))).toMatchObject({ chat: [{ from: 'system:legacy', text: '把导出修一下' }] });
+    });
+
+    it('载入时真的升级：老条目进 transcript 后是信封（不是裸文本）', () => {
+        /*
+         * 端到端：往 journal 里写一条「信封之前」的 user 消息（`message` 裸文本、无 `envelope`），
+         * 重建房间后再看这个 bot 的上下文 —— 它必须是信封。
+         */
+        const h = makeRoom({ reply: () => '好' });
+        h.store.sessionJournal(BOT_A.id).commit({
+            turn: 1,
+            collapsed: 0,
+            entries: [
+                { message: { role: 'user', content: '把导出修一下' }, origin: 'public', seq: 1, room: h.spec.id },
+            ],
+            logSeqs: {},
+        });
+        const restarted = h.rebuild();
+        const context = restarted.room.contextOf(BOT_A.id) ?? [];
+        const text = JSON.stringify(context);
+        expect(text).toContain('system:legacy');
+        expect(text).toContain('把导出修一下');
+        // 升级后的那份仍是合法 YAML（模型真的会 load 一次）
+        const legacy = context.find((message) => JSON.stringify(message).includes('把导出修一下'));
+        const content = legacy === undefined ? '' : String((legacy as { content?: unknown }).content ?? '');
+        expect(load(content)).toMatchObject({ chat: [{ from: 'system:legacy' }] });
     });
 });

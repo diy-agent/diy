@@ -15,7 +15,7 @@ import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '../src/output-stor
 import { Projector } from '../src/projection';
 import type { AgentEvent, Author, Item } from '../src/types';
 
-const AUTHOR: Author = { id: 'bot:a', name: 'diy', color: '#111', role: 'bot' };
+const AUTHOR: Author = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' };
 
 function run(events: AgentEvent[]): Item[] {
     const projector = new Projector(AUTHOR, 1);

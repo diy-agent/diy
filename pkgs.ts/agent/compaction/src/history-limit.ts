@@ -126,6 +126,13 @@ export interface SelectRangeOpts {
      * 那条预算他们说了算，不该再被 0.16 盖回去。只改「留多少」，「切在哪」的判据（user + 轮首）不变。
      */
     retainTokens?: number;
+    /**
+     * 触发线**覆盖**（token）：缺省 = 窗口 − max(10%, 16k)。
+     *
+     * 给「把触发线调低来验证自动压缩」用（2026-12-09 用户）：默认线几十万 token，
+     * 正常对话摸不到。只改「多满就开始压」，切点判据（user + 轮首吸附）不变。
+     */
+    triggerTokens?: number;
 }
 
 /** 从 `floor` 之后找第一条 user 消息（切点必须落在 user 上） */
@@ -168,7 +175,7 @@ export function selectCompactableRange(
         user: m.role === 'user',
         ...(m.turn ? { turn: m.turn } : {}),
     }));
-    const triggerTokens = triggerTokensOf(windowTokens);
+    const triggerTokens = opts.triggerTokens ?? triggerTokensOf(windowTokens);
 
     const boundary = selectKeptBoundary(msgs, retainTokens, triggerTokens, { force });
     let cut = boundary.kind === 'drop' ? boundary.cut : 0;

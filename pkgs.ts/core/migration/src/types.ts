@@ -64,6 +64,14 @@ export interface MigrationRuntime {
          * 会话从「每个房间一份」改成「每个 bot 一条」时用；撞名保留 turn 大的那份。
          */
         collapseRoomKey(roomId: string, botId: string): { renamed: number; dropped: number };
+        /**
+         * 把某个 bot 的会话文件按**新 id** 改个名（bot id 本身换掉时用）。
+         *
+         * 为什么单独一条而不是复用 `renameBotKeyInRoom`：那条是「房间前缀换 bot 键」，
+         * 这条是**bot 本身换了 id**（u238：`bots.id` 换成领域 id）。文件里是**引用**（按 id 索引），
+         * 所以改名；正文（工具输出 / 旧结论里的老 id）不动 —— 那是当年的原话。
+         */
+        renameBotId?(fromBotId: string, toBotId: string): { renamed: number };
         /** 只读：还有多少旧会话（表行 + 没有 journal 的 .json） */
         legacyCount(): { rows: number; files: number };
         migrate(): { migrated: number; skipped: number; dropped: boolean };

@@ -33,6 +33,8 @@ function makeFlow(): {
     events: { roomId: string; text: string }[];
     /** `setRoomMembers` 的调用记录：推送 spec 后成员要整体换掉（u184） */
     members: { roomId: string; botIds: string[] }[];
+    /** `actorOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
+    specs: { roomId: string; botIds: string[] }[];
     /** `updateRoomData` 的调用记录：每个阶段的状态推成什么样（界面读的就是它） */
     roomData: { roomId: string; data: Record<string, unknown> }[];
     store: ReturnType<typeof openStore>;
@@ -62,6 +64,11 @@ function makeFlow(): {
     const events: { roomId: string; text: string }[] = [];
     /** 推送 spec 后「房间成员整体设成这批」的调用记录（u184） */
     const members: { roomId: string; botIds: string[] }[] = [];
+    /**
+     * `actorOf(spec)` 收到的 spec 记录：**起跑那一刻的房间成员**只有这里看得到
+     * （2026-12-10 起成员不再落库，`store.listRooms()` 对工作流房不给成员）。
+     */
+    const specs: { roomId: string; botIds: string[] }[] = [];
     const roomData: { roomId: string; data: Record<string, unknown> }[] = [];
     /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
     let roomBusy = false;
@@ -71,14 +78,17 @@ function makeFlow(): {
     let lastActivity: number | undefined;
     const flow = createFlowHost({
         store,
-        actorOf: () => ({
-            spec: { id: 'r', type: 'workflow', data: {}, members: [] },
+        actorOf: (spec) => {
+            specs.push({ roomId: spec.id, botIds: spec.members.map((member) => member.botId) });
+            return {
+            spec,
             member: () => undefined,
             say: async () => undefined,
             update: () => undefined,
             cancel: () => undefined,
             busy: () => false,
-        }) as never,
+            } as never;
+        },
         newEntityId: () => `e${String(Date.now())}`,
         sayAsBot: async (_roomId, botId, text, meta) => {
             sent.push({ botId, text, ...(meta?.stepRunId === undefined ? {} : { stepRunId: meta.stepRunId }) });
@@ -112,6 +122,7 @@ function makeFlow(): {
         systems,
         events,
         members,
+        specs,
         roomData,
         store,
         setBusy: (busy) => {
@@ -735,9 +746,12 @@ describe('工作流房间只有单 bot（u219）', () => {
                 { id: 'verify', name: '验证', executor: { type: 'bot', data: { instruction: '验' } } },
             ] as never,
         });
-        // start() 走 saveRoom 一次性存成员（不经 setRoomMembers），所以读库里那个房间
+        /*
+         * 成员不再落库（2026-12-10，`room_members` 已删）：看**起跑那一刻交给 actor 的 spec**
+         * —— 那是宿主算出来的唯一一份，界面 / @ 列表拿到的就是它。
+         */
         const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
-        expect(room.members).toHaveLength(1);
+        expect(h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds).toHaveLength(1);
     });
 
     it('显式 use: new 的多个阶段也不占席位（只建 bot，不进成员表）', async () => {
@@ -754,10 +768,10 @@ describe('工作流房间只有单 bot（u219）', () => {
         expect(run.bots['dev']).toBeTruthy();
         expect(run.bots['pr']).toBeTruthy();
         expect(run.bots['dev']).not.toBe(run.bots['pr']);
-        // 但它们都不占席位
+        // 但它们都不占席位（看起跑那一刻交给 actor 的那份 spec；库里不再存成员）
         const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
-        expect(room.members).toHaveLength(1);
-        const memberIds = room.members.map((m) => m.botId);
+        const memberIds = h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds ?? [];
+        expect(memberIds).toHaveLength(1);
         expect(memberIds).not.toContain(run.bots['dev']);
         expect(memberIds).not.toContain(run.bots['pr']);
     });
@@ -1195,5 +1209,161 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
         } finally {
             stop();
         }
+    });
+});
+
+
+/** 把当前阶段那条 running 的 step 改成「90 秒没动过」——追问的判据是「它真的停在原地」 */
+function ageCurrentStep(h: ReturnType<typeof makeFlow>, runId: string): void {
+    const run = h.store.flowRunOf(runId)!;
+    const step = h.store
+        .listFlowStepRuns(runId)
+        .filter((item) => item.stage === run.currentStage)
+        .at(-1);
+    if (step === undefined) return;
+    h.store.saveFlowStepRun({ ...step, updatedAt: Date.now() - 120_000 });
+}
+
+describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
+    /*
+     * 真现场（`fl-01a25142`）：dev 阶段 3 个 turn / 183 次请求，一次 `submit_step_result` 都没调，
+     * turn.end 之后没人再问它 —— run 停在 running 直到 10 分钟后被看门狗判死。
+     * 这里钉住「问一次」与「问够就停」。
+     */
+    it('turn 结束但这一步还没结论 → 追问一次（房间里有说明，历史留痕）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const room = h.store.flowRunOf(runId)!.roomId!;
+        const botId = h.store.flowRunOf(runId)!.bots['dev']!;
+        ageCurrentStep(h, runId);
+        const before = h.sent.length;
+
+        await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+
+        // 又发了一条指令给同一个 bot：这就是「去问它」
+        expect(h.sent.length).toBe(before + 1);
+        expect(h.sent.at(-1)!.botId).toBe(botId);
+        expect(h.sent.at(-1)!.text).toContain('submit_step_result');
+        // 房间里也写了一句（人看得见这一步在绕圈）
+        expect(h.systems.some((item) => item.text.includes('追问第 1 次'))).toBe(true);
+        // 历史留痕：能回答「这一步被追问过几次」
+        const nudges = h.store.flowRunOf(runId)!.history.filter((entry) => entry.action === 'nudge');
+        expect(nudges).toHaveLength(1);
+        expect(nudges[0]).toMatchObject({ from: 'dev', to: 'dev', by: 'bot' });
+    });
+
+    it('追问有上限：问够 2 次就不再问（剩下的交看门狗）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        const room = run.roomId!;
+        const botId = run.bots['dev']!;
+        ageCurrentStep(h, runId);
+        const base = h.sent.length;
+
+        for (let i = 0; i < 5; i += 1) await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+
+        // 只多问 2 次（NUDGE_LIMIT）
+        expect(h.sent.length).toBe(base + 2);
+        expect(h.store.flowRunOf(runId)!.history.filter((entry) => entry.action === 'nudge')).toHaveLength(2);
+    });
+
+    it('已经交了结论就不再追问（交过的那条路本来就有推进）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        const room = run.roomId!;
+        const botId = run.bots['dev']!;
+
+        ageCurrentStep(h, runId);
+        await h.flow.report({ roomId: room, botId, verdict: 'pass', reason: '做完了' });
+        await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+
+        /*
+         * 注意：这里 `sent` **会**变多 —— 交了结论那条路本来就会推进到下一阶段、
+         * 给下一阶段发指令（同一只 owner bot）。所以判据不是「没发东西」，
+         * 而是「没发**追问**」：历史里没有 nudge、房间里也没有「追问第 N 次」。
+         */
+        expect(h.store.flowRunOf(runId)!.history.some((entry) => entry.action === 'nudge')).toBe(false);
+        expect(h.systems.some((item) => item.text.includes('追问第'))).toBe(false);
+    });
+
+    it('房间还在忙时不去插话（那不是「没人管」）', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        ageCurrentStep(h, runId);
+        h.setBusy(true);
+        const base = h.sent.length;
+
+        await h.flow.onTurnEnd({ roomId: run.roomId!, botId: run.bots['dev']!, reason: 'completed' });
+
+        expect(h.sent.length).toBe(base);
+    });
+});
+
+describe('阶段提示词里写清「你在哪」（u222）', () => {
+    it('第一段：写明第几段 / 共几段 / 这是第一段；没被打回就不提重做', async () => {
+        const h = makeFlow();
+        await h.flow.start(START);
+        const prompt = h.sent[0]!.text;
+        expect(prompt).toContain('你在第 1 段（共 4 段）');
+        expect(prompt).toContain('这是第一段');
+        expect(prompt).not.toContain('被打回重做过');
+    });
+
+    it('走到第二段：写明前面几段已经通过', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        await h.flow.report({ roomId: run.roomId!, botId: run.bots['dev']!, verdict: 'pass', reason: '做完了' });
+        // 第二个阶段（评审，人阶段）不发指令；推进到「验证」这个 bot 阶段才有下一句提示词
+        const next = h.sent.at(-1)!;
+        expect(next.text).toContain('你在第 2 段（共 4 段）');
+        expect(next.text).toContain('前面几段已经通过');
+    });
+
+    it('被打回之后：写明这一轮是第几遍', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const run = h.store.flowRunOf(runId)!;
+        // 打回：从「实现」之前没有别的 bot 阶段 ⇒ 原地重做（round + 1）
+        await h.flow.report({ roomId: run.roomId!, botId: run.bots['dev']!, verdict: 'reject', reason: '没做完' });
+        const after = h.sent.at(-1)!;
+        expect(after.text).toContain('被打回重做过 1 次');
+        expect(after.text).toContain('这一轮是第 2 遍');
+    });
+});
+
+describe('工作流的暂停 / 停止 / 继续落到 bot 状态上（u57）', () => {
+    /*
+     * 2026-12-03 的教训：用户按了暂停，机器一重启就自己跑起来 —— 「停没停」必须**落库**，
+     * 由 `recover()` 按它甄别。u239 把这个状态从 `room_status` 搬到了 `bots.state`，
+     * 这条钉住「工作流那三个动作真的会写它」（以前压根没人写）。
+     */
+    it('暂停 → `bots.state` = paused；继续（自动挡）→ active；取消 → stopped', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        // 工作流房的 bot 是 `<runId>:<stage>`，状态记在**它**身上（不是房间 id）
+        const bots = [...new Set(Object.values(h.store.flowRunOf(runId)!.bots))];
+        expect(bots.length).toBeGreaterThan(0);
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+
+        await h.flow.pause(runId);
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'paused'));
+
+        await h.flow.setGear(runId, 'auto');
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
+
+        await h.flow.cancel(runId);
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'stopped'));
+    });
+
+    it('切到手动挡不算「继续」：状态不变', async () => {
+        const h = makeFlow();
+        const { runId } = await h.flow.start(START);
+        const bots = [...new Set(Object.values(h.store.flowRunOf(runId)!.bots))];
+        await h.flow.setGear(runId, 'manual');
+        expect(bots.map((id) => h.store.roomStatusOf(id))).toEqual(bots.map(() => 'active'));
     });
 });

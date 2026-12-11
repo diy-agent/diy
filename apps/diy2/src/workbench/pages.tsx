@@ -34,7 +34,8 @@ import {
 } from '@diy-agent/entity-chat';
 
 import { useWb } from '@diy-agent/workbench-shell';
-import { ConversationAreaBar } from './ConversationAreaBar';
+import { ConversationAreaBar, ConversationMenuItems } from './ConversationAreaBar';
+import { CompactConfigView } from './CompactConfigView';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type OpenedView, type PageDef, type ViewDef } from '@diy-agent/workbench-shell';
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
@@ -70,6 +71,8 @@ const conversation = () =>
         // 表面切换（Astryx / shadcn）+ 房间菜单：用户要它们「上移为 view 级别」——
         // 长在区域标题栏右端，而不是在对话内容顶上再占一行（见 ConversationAreaBar 注释）。
         bar: <ConversationAreaBar />,
+        // 房间操作并进区域菜单（用户 2026-12-09：两个 `⋯` 合成一个）
+        menuItems: <ConversationMenuItems />,
     });
 
 const taskPage = definePage({
@@ -300,7 +303,9 @@ function SettingsBody() {
                 })}
             </div>
             <div className="min-h-0 flex-1">
-                {section === 'dev' ? (
+                {section === 'compact' ? (
+                    <CompactConfigView />
+                ) : section === 'dev' ? (
                     // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
                     // 只在 dev 构建可达（tab 栏由 visibleSettingsSections 过滤；生产实例连 RPC 都没绑）
                     <ChaosPanel />

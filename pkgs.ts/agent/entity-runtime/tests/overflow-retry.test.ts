@@ -13,7 +13,7 @@ import { simpleCompactor } from '../src/compaction';
 import { BotSession, type SessionDeps, type SessionEvent, type Turn } from '../src/session';
 import type { AgentEvent, Bot, Item } from '../src/types';
 
-const BOT: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
+const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
 /** agent 层已经把上游原文翻成了人话（`friendlyError(isContextOverflow)`），session 拿到的就是它 */
 const OVERFLOW = '这次请求的上下文超过了模型窗口，自动压缩后仍然装不下。换一个窗口更大的模型，或在这个房间里开一个新会话。';
 

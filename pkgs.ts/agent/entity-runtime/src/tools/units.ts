@@ -11,7 +11,7 @@
 //
 // 与 journal 的分工（用户 2026-11-24 裁）：unit 变更**走 events**（`task.unit.*`），
 // 不走 journal —— journal 的最近 24 条要进 system 上下文，unit 变更频率高，塞进去会把
-// 真决策挤出去。取消 = 真删，但删除前把 title / reason 记进事件，所以「这步为什么没了」答得出。
+// 真决策挤出去。取消 = 真删，但删除前把需求首行 / reason 记进事件，所以「这步为什么没了」答得出。
 
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
@@ -35,17 +35,6 @@ export interface UnitHost {
      * 所以由房间在「本轮触发消息」上取，`unit_add` 落库时自动带上。
      */
     sourceOf?: () => string | undefined;
-    /**
-     * 账本变了（2026-12-06 events-only）：`unit_add` / `unit_update` / `unit_drop` 落库后回调。
-     *
-     * 为什么要这个回调：用户定的口径是「事件类上下文变化要以消息形式投到房间」——
-     * 人要能看见 room 的变化，而不是只在下一轮请求前静默 diff 一段 user 增量。
-     * 由宿主实现（房间拿它发 `sayEvent`），工具层只负责「说发生了什么」。
-     *
-     * 为什么不让工具直接发消息：工具不该知道房间的存在（它只跟 store 打交道），
-     * 而且 `unit_add` 一次可能建多条，合并成**一条**事件比每建一条发一条更像人话。
-     */
-    onChange?: (event: { verb: 'add' | 'update' | 'drop'; ids: readonly string[]; summary: string }) => void;
 }
 
 /** 事件名（`<type>.<verb>`，与 `task.journal` 同一套命名） */
@@ -100,51 +89,15 @@ function need(host: UnitHost, id: string): UnitRecord {
     return unit;
 }
 
-function emit(host: UnitHost, event: string, data: unknown, options?: { quiet?: boolean }): void {
-    host.store.appendEvent({ event, subject: host.taskId, data });
-    /*
-     * 账本变了 → 让宿主把它作为**事件消息**投到房间（2026-12-06 events-only）。
-     *
-     * 为什么统一挂在这里而不是每个工具各写一遍：`unit_add` / `unit_update` / `unit_drop`
-     * 都走 `emit`（那是「账本变了」的唯一记账点），挂一处就不会漏。
-     *
-     * `quiet`：批量场景用。`unit_add` 一次能建 N 条（每条都 emit 一次记账），
-     * 若每条都发一条房间消息就是刷屏 —— 那些调用点传 quiet，由工具在**收尾时**
-     * 用下面那个 `notifyChange` 合并成一条。
-     */
-    if (options?.quiet === true) return;
-    if (host.onChange !== undefined) {
-        const verb = event === EVENT.added ? 'add' : event === EVENT.dropped ? 'drop' : 'update';
-        const payload = data as
-        | { ids?: readonly string[]; id?: string; title?: string; requirement?: string; number?: number }
-        | undefined;
-        const ids = payload?.ids ?? (payload?.id === undefined ? [] : [payload.id]);
-        const label =
-            payload?.number === undefined
-                ? (payload?.requirement ?? payload?.title ?? ids.join(' / '))
-                : `#${String(payload.number)} ${payload.requirement ?? payload?.title ?? ''}`.trim();
-        host.onChange({ verb, ids, summary: label });
-    }
-}
-
 /**
- * 把一组变化合并成**一条**房间事件（批量写收尾时调）。
+ * 账本变了 = 记一笔档案（`task.unit.added` / `.updated` / `.dropped`）。
  *
- * 为什么需要它：`unit_add` 一次建 N 条，每条都会 `emit(quiet)` 记账，
- * 但人不需要看 N 条消息 —— 一条「新增 3 条：#7 / #8 / #9」更好读。
+ * **不投递进会话窗口**（2026-12-10 用户裁，##236）：以前这里还会回调宿主发一条
+ * 「账本新增：…」的 notify 卡片，时间线被刷满、下一轮上下文里也都是它们。
+ * 账本的真源是事件 + 账本页；对模型足够的反馈是工具返回值与下一轮 system 里的全量树。
  */
-function notifyChange(
-    host: UnitHost,
-    verb: 'add' | 'update' | 'drop',
-    rows: readonly { id: string; number?: number; requirement?: string; title?: string }[],
-): void {
-    if (host.onChange === undefined || rows.length === 0) return;
-    const ids = rows.map((row) => row.id);
-    const label =
-        rows.length === 1
-            ? `#${String(rows[0]!.number ?? '')} ${rows[0]!.requirement ?? rows[0]!.title ?? ''}`.replace(/^#\s/, '#').trim()
-            : `${String(rows.length)} 条：${rows.map((row) => (row.number === undefined ? row.id : `#${String(row.number)}`)).join(' / ')}`;
-    host.onChange({ verb, ids, summary: label });
+function emit(host: UnitHost, event: string, data: unknown): void {
+    host.store.appendEvent({ event, subject: host.taskId, data });
 }
 
 /**
@@ -207,16 +160,12 @@ export function unitTools(host: UnitHost): ToolSet {
                                     '需求全文（人说的那段话，可多行）：这条工作**唯一的名字**，也是卡片上显示的内容' +
                                         '（按视图宽度截首行）。写完能被人验收的那件事就写在第一行。**必填**',
                                 ),
-                            title: z
-                                .string()
-                                .optional()
-                                .describe('@deprecated 没有短名字段了：不传 requirement 时会被当作 requirement'),
                             plan: z
                                 .string()
                                 .optional()
                                 .describe(
                                     '怎么做：步骤 / 改哪个文件 / 跑什么命令。**步骤写这里，不写进 requirement**；可推翻重写。' +
-                                        '（老参数名 body 仍可用，会当作 plan）',
+                                        '（没有 body 这个老参数了）',
                                 ),
                             todos: z
                                 .array(
@@ -231,10 +180,6 @@ export function unitTools(host: UnitHost): ToolSet {
                                     '这条需求拆成哪几件要做的事（todo 清单，一条行一个勾）。建的时候还不知道就留空，' +
                                         '做起来再补 —— 别为了凑数往里写「看情况」。（老参数 checks 仍可用，会被当成 todos）',
                                 ),
-                            body: z
-                                .string()
-                                .optional()
-                                .describe('@deprecated 改用 plan（步骤 / 怎么做）；两者都给时以 plan 为准'),
                             accept: z
                                 .string()
                                 .optional()
@@ -262,12 +207,12 @@ export function unitTools(host: UnitHost): ToolSet {
                 // `key` 只是**本批内的别名**：真 id 由系统分配（`u3` ⇔ `#3`）。一级账本，没有第二趟。
                 const idOfKey = new Map<string, string>();
                 for (const item of items) {
-                    const requirement = item.requirement ?? item.title ?? '';
+                    const requirement = item.requirement ?? '';
                     if (requirement.trim() === '') throw new Error(`unit 的 requirement（需求全文）不能为空：${item.key}`);
                     const saved = host.store.saveUnit({
                         taskId: host.taskId,
                         requirement,
-                        plan: item.plan ?? item.body ?? '',
+                        plan: item.plan ?? '',
                         /*
                          * 逐条清单里**只有 bot 的勾**（2026-12-10 用户裁「都是 bot 来做算 bot 项」）：
                          * 人不再逐条点，「验收」是人在卡片上点一次（完成 / 取消）。所以这里
@@ -291,12 +236,10 @@ export function unitTools(host: UnitHost): ToolSet {
                     const id = idOfKey.get(item.key) ?? '';
                     const saved = host.store.unitOf(host.taskId, id);
                     const number = saved?.number ?? 0;
-                    // quiet：批量建 N 条时逐条发消息会刷屏，收尾用 notifyChange 合并成一条
-                    const requirement = item.requirement ?? item.title ?? '';
-                    emit(host, EVENT.added, { id, number, requirement }, { quiet: true });
+                    const requirement = item.requirement ?? '';
+                    emit(host, EVENT.added, { id, number, requirement });
                     added.push({ id, number, key: item.key, requirement });
                 }
-                notifyChange(host, 'add', added);
                 const board = boardOf(host);
                 return {
                     ok: true,
@@ -348,12 +291,11 @@ export function unitTools(host: UnitHost): ToolSet {
         unit_update: tool({
             description:
                 '改一条 unit：requirement / plan / checks / owner，或推状态（closed=做完、open=退回去重做）。' +
-                '**字段分工**：requirement = 需求全文（唯一的名字）；plan = 怎么做；checks = 怎么算完（逐条）。没有 title。' +
+                '**字段分工**：requirement = 需求全文（唯一的名字）；plan = 怎么做；todos = 怎么算完（逐条）。没有 title / body 两个老字段了。' +
                 '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
             inputSchema: z.object({
                 id: z.string(),
-                title: z.string().optional().describe('@deprecated 没有 title 了：传它就当作 requirement 的新值'),
                 requirement: z
                     .string()
                     .optional()
@@ -386,11 +328,10 @@ export function unitTools(host: UnitHost): ToolSet {
                     .string()
                     .optional()
                     .describe('谁在实现这条（bot 名 / 工作流实例 id）；空串 = 还没人领'),
-                body: z.string().optional().describe('@deprecated 改用 plan'),
                 accept: z.string().optional().describe('@deprecated 改用 todos（给了会变成第一条）'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
-            execute: async ({ id, title, requirement, plan, todos, notes, owner, body, accept, status }) => {
+            execute: async ({ id, requirement, plan, todos, notes, owner, accept, status }) => {
                 const current = need(host, id);
                 /*
                  * 模型要写的 todo 清单（`accept` 是老字段，等价于「只有一条」）。
@@ -448,21 +389,19 @@ export function unitTools(host: UnitHost): ToolSet {
                 const next = host.store.saveUnit({
                     taskId: host.taskId,
                     id,
-                    // 没有 title 字段了：老参数 title 只在 requirement 缺省时当它的新值
-                    requirement: requirement ?? title ?? current.requirement,
-                    plan: plan ?? body ?? current.plan,
+                    requirement: requirement ?? current.requirement,
+                    plan: plan ?? current.plan,
                     todos: nextTodos,
                     reviewNotes: nextNotes,
                     status: nextStatus,
                     ...(owner === undefined ? {} : { owner }),
                 });
                 const fields = {
-                    ...(requirement === undefined && title === undefined ? {} : { requirement: requirement ?? title }),
+                    ...(requirement === undefined ? {} : { requirement }),
                     ...(plan === undefined ? {} : { plan }),
                     ...(todos === undefined ? {} : { todos }),
                     ...(notes === undefined ? {} : { notes }),
                     ...(owner === undefined ? {} : { owner }),
-                    ...(body === undefined ? {} : { body }),
                     ...(accept === undefined ? {} : { accept }),
                     ...(status === undefined ? {} : { status }),
                 };

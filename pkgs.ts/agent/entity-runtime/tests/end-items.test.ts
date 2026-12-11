@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { endItems } from '../src/end-reason';
 import type { TurnEndReason } from '../src/types';
 
-const ctx = { turn: 7, turnId: 'turn-1', at: 1_700_000_000_000, botId: 'bot:a' };
+const ctx = { turn: 7, turnId: 'turn-1', at: 1_700_000_000_000, botId: 'room:1' };
 const reason = (over: Partial<TurnEndReason>): TurnEndReason => ({ type: 'completed', ...over }) as TurnEndReason;
 
 describe('endItems', () => {
@@ -21,7 +21,7 @@ describe('endItems', () => {
         if (item.type !== 'notice') return;
         expect(item.data.kind).toBe('interrupted');
         // 归属：轮级事实，但要知道是哪个 bot 的
-        expect(item.data.botId).toBe('bot:a');
+        expect(item.data.botId).toBe('room:1');
         expect(item.author).toBeUndefined();
         // 三件事
         expect(item.data.text).toContain('你按了停止');
@@ -43,7 +43,7 @@ describe('endItems', () => {
         ] as const) {
             const item = endItems(reason(over as Partial<TurnEndReason>), ctx)[0];
             expect(item?.scope, String(over.type)).toBe('ui');
-            expect(item?.source, String(over.type)).toEqual({ kind: 'bot', botId: 'bot:a' });
+            expect(item?.source, String(over.type)).toEqual({ kind: 'bot', botId: 'room:1' });
             expect(item?.target?.members, String(over.type)).toEqual([]);
         }
     });

@@ -25,6 +25,23 @@ afterEach(() => {
 });
 
 describe('迁移后自检（verify-migrations）', () => {
+    /**
+     * 造一张**老库形状**的 `room_entries`（2026-12-11 迁移 085 之后，新库里这张表已经退役）。
+     *
+     * 挂在它上面的三条自检只在「库还没跑到 085」时有意义 —— 这里把它们要的场景显式造出来。
+     */
+    function createLegacyEntries(store: Store): void {
+        store.db.exec(`
+            CREATE TABLE IF NOT EXISTS room_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entity_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                at INTEGER NOT NULL,
+                entry TEXT NOT NULL
+            );
+        `);
+    }
+
     /** 拿一个只读自检能用的 runtime（迁移不在这里跑，只是喂同一份能力面） */
     function runtimeOf(store: Store) {
         const noop = (): void => undefined;
@@ -53,22 +70,30 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('成员是实例 id（bots 表）不算孤儿：028 之后 room_members 存的就是它', () => {
+    it('room_members 退役（076）后，那两条成员自检自动跳过，不报「检查失败」', () => {
+        /*
+         * 2026-12-10（u235 步 D）：成员不再存表，两张成员自检仍然留在清单里（老库跑到一半
+         * 还得有人看着）。做法是给 Check 一个 `table` 声明：表不在就 skip ——
+         * 不 skip 的话 `count()` 会把「no such table」记成 error×0，建一个新库都会红。
+         */
         const first = openTestStore(file);
-        const instanceId = first.ensureBot('task', 'task-demo');
+        first.ensureBot('task', 'task-demo');
         first.saveRoom({
             id: 'task-demo',
             type: 'task',
             data: { title: 'demo', status: 'open', projectId: TEST_PROJECT_ID },
             members: [],
         });
-        first.setMembers('task-demo', [{ botId: instanceId }]);
+        expect(
+            first.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='room_members'").get(),
+        ).toBeUndefined();
         first.db.close();
 
         const second = openTestStore(file);
         try {
             const findings = verifyDatabase(runtimeOf(second));
             expect(findings.map((item) => item.check)).not.toContain('orphan-room-members-bot');
+            expect(findings.map((item) => item.check)).not.toContain('orphan-room-members');
         } finally {
             second.db.close();
         }
@@ -94,6 +119,7 @@ describe('迁移后自检（verify-migrations）', () => {
 
     it('域表孤儿行是 error：重开库直接拒绝', () => {
         const first = openTestStore(file);
+        createLegacyEntries(first);
         first.db
             .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')
             .run('nobody', 1, 1, '{}');
@@ -107,9 +133,9 @@ describe('迁移后自检（verify-migrations）', () => {
         // 这里把一条 check 要读的表删掉，模拟「SQL 跑不动」—— 必须变成一条 error。
         const store = openTestStore(file);
         try {
-            store.db.exec('DROP TABLE room_entries');
+            store.db.exec('DROP TABLE entity_items');
             const findings = verifyDatabase(runtimeOf(store));
-            const broken = findings.find((item) => item.check === 'orphan-room-entries');
+            const broken = findings.find((item) => item.check === 'orphan-entity-items');
             expect(broken?.level).toBe('error');
             expect(broken?.detail).toMatch(/自检查询失败/);
         } finally {
@@ -120,6 +146,7 @@ describe('迁移后自检（verify-migrations）', () => {
     it('结论没有对应 item = warn（room_entries 不再可重建）', () => {
         const store = openTestStore(file);
         try {
+            createLegacyEntries(store);
             store.db
                 .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')
                 .run(
@@ -147,6 +174,7 @@ describe('迁移后自检（verify-migrations）', () => {
     it('补上对应 item 之后这条就不报了（派生关系成立）', () => {
         const store = openTestStore(file);
         try {
+            createLegacyEntries(store);
             const at = 1000;
             store.db
                 .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')
@@ -181,6 +209,7 @@ describe('迁移后自检（verify-migrations）', () => {
     it('机器事件没落到 item 上 = warn（模型会把它读成人话）', () => {
         const store = openTestStore(file);
         try {
+            createLegacyEntries(store);
             const at = 2000;
             store.db
                 .prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)')

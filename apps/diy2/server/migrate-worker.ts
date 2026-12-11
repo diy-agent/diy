@@ -16,21 +16,18 @@
 // 这个进程同时负责迁移前**自动备份**、迁移后**校验**与 **VACUUM** —— 三者都必须独占库，
 // 而且任何一步失败都要停在原地（页面看得见），不能带着半迁移的库启动。
 
-import { randomBytes } from 'node:crypto';
 import {
-    copyFileSync,
-    cpSync,
     existsSync,
-    mkdirSync,
     readdirSync,
-    rmSync,
     statSync,
-    statfsSync,
-    writeFileSync,
 } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { basename, dirname, join } from 'node:path';
 
+import {
+    backupBeforeMigrate as backupShared,
+    restoreBackup,
+} from '@diy-agent/migration';
 import {
     MIGRATION_STEPS,
     openStore,
@@ -44,16 +41,6 @@ const MARK = '@@';
 /** index.mjs 复用入口时的标志：命中就当迁移子进程跑，不再正常启动 */
 export const MIGRATE_WORKER_FLAG = '--migrate-worker';
 
-/** 自动备份保留几批（只删 `migration/run/` 下本机制起的批次） */
-const KEEP_BACKUPS = 3;
-/**
- * 开跑前的**预防性预留**：除备份与 VACUUM 所需之外，还要留这么多空闲。
- *
- * 为什么不按「刚好够」算：迁移跑的这几分钟里，别的 app / 别的会话可能还在写盘，
- * 磁盘还可能因为快照、日志轮转而涨。留 5G 是给这些「中间损耗」的余量 ——
- * 宁可拒绝开跑（库一点不动），也不要跑到一半 ENOSPC 留下半迁移的库。
- */
-const MIN_FREE_RESERVE_BYTES = 5 * 1024 * 1024 * 1024;
 /** 空闲页超过这个量才 VACUUM（小库、刚建库不值得停一下做全量重写；会话迁移释放约 7MB） */
 const VACUUM_MIN_BYTES = 2 * 1024 * 1024;
 
@@ -83,146 +70,20 @@ function sessionJournalCount(dataRoot: string): number {
     }
 }
 
-/**
- * 迁移前备份：`<home>/migration/run/<YYYYMMDD-HHMMSS>-<批次 id>/`，
- * 内含 DB（含 WAL/SHM）、sessions/ 与批次记录 `manifest.json`。
- *
- * 为什么不放在数据根顶层（2026-11-29 用户）：`~/.diy2` 是公共空间 —— 配置 / sessions /
- * runs / 日志都在里面，备份是一次性的批次产物，堆在那儿只会让人分不清哪些能删。
- *
- * 为什么是目录而不是单个 `.db` 文件：会话迁移会**写 .jsonl、删 .json**。
- * 只备份 DB，失败回滚后正文就没了 —— 备份必须覆盖这次迁移会碰的所有东西。
- *
- * 空间不够就不开始（宁可不动库）。
+/*
+ * 备份 / 回滚 / 清理的实现搬到 `@diy-agent/migration/backup`（2026-12-10，u241）：
+ * 启动路径（`openStore` 里 `applyMigrations` 之前）也要备份，两份实现没道理。
+ * 这里只留一层薄壳：把共享实现的返回值换成日志（迁移页要看「备了多大」）。
  */
 function backupBeforeMigrate(dbPath: string): string | undefined {
-    // 本文件整个跑在**独立子进程**里、按顺序执行迁移（父进程靠 stdout 的 `@@<json>` 看进度），
-    // 没有要护的事件循环 —— 这里同步反而正是设计要求（见文件头）。
-    // sync-io-ok: 迁移子进程独占库、顺序执行，无事件循环要护
-    if (!existsSync(dbPath)) return undefined; // 新库：没有可备份的东西
-    // sync-io-ok: 迁移子进程独占库、顺序执行，无事件循环要护
-    const bytes = statSync(dbPath).size;
-    const sessionsDir = join(dirname(dbPath), 'sessions');
-    const sessionsBytes = (() => {
-        try {
-            // sync-io-ok: 迁移子进程独占库，启动期量一次 sessions 体积，不挡主进程 UI
-            return readdirSync(sessionsDir).reduce((sum, name) => {
-                try {
-                    // sync-io-ok: 同上
-                    return sum + statSync(join(sessionsDir, name)).size;
-                } catch {
-                    return sum;
-                }
-            }, 0);
-        } catch {
-            return 0;
-        }
-    })();
-    try {
-        const stat = statfsSync(dirname(dbPath));
-        const free = Number(stat.bavail) * Number(stat.bsize);
-        // 备份 + VACUUM 的临时文件，最坏要再放下一整份库；sessions 也要算进去
-        const needed = (bytes + sessionsBytes) * 2.1 + MIN_FREE_RESERVE_BYTES;
-        if (free < needed) {
-            throw new Error(
-                `磁盘不足：需要约 ${String(Math.ceil(needed / 1048576))}MB（含 ${String(
-                    MIN_FREE_RESERVE_BYTES / 1048576 / 1024,
-                ).replace(/\.0$/, '')}G 预留），剩余 ${String(Math.floor(free / 1048576))}MB`,
-            );
-        }
-    } catch (error) {
-        if (error instanceof Error && error.message.startsWith('磁盘不足')) throw error;
-        // statfs 不可用不拦（保守放行：备份失败会自己报错）
-    }
-    const d = new Date();
-    const pad = (n: number): string => String(n).padStart(2, '0');
-    // 本地时间（备份文件名是给人看的；UTC 会让人对不上「我刚才什么时候点的」）
-    const stamp =
-        `${String(d.getFullYear())}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
-        `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-    // 批次目录：`<home>/migration/run/<YYYYMMDD-HHMMSS>-<批次 id>/`
-    // 为什么不平铺在数据根：`~/.diy2` 是公共空间（配置 / sessions / runs / 日志都在里面），
-    // 迁移备份属于**一次性的批次产物**，堆在那儿只会让人分不清哪些能删。
-    const batchId = randomBytes(3).toString('hex');
-    const batchRoot = join(dirname(dbPath), 'migration', 'run');
-    const target = join(batchRoot, `${stamp}-${batchId}`);
-    // sync-io-ok: 同上（迁移子进程、顺序执行、独占库）
-    mkdirSync(target, { recursive: true });
-    // sync-io-ok: 同上
-    copyFileSync(dbPath, join(target, basename(dbPath)));
-    for (const suffix of ['-wal', '-shm']) {
-        // sync-io-ok: 同上
-        if (existsSync(`${dbPath}${suffix}`)) copyFileSync(`${dbPath}${suffix}`, join(target, `${basename(dbPath)}${suffix}`));
-    }
-    if (sessionsBytes > 0) {
-        // sync-io-ok: 同上
-        cpSync(sessionsDir, join(target, 'sessions'), { recursive: true });
-    }
-    // 批次记录：以后要查「这次迁移动了多少、备份了多大」不必翻日志
-    // sync-io-ok: 迁移子进程、顺序执行、独占库
-    writeFileSync(
-        join(target, 'manifest.json'),
-        JSON.stringify(
-            {
-                batch: `${stamp}-${batchId}`,
-                at: new Date().toISOString(),
-                dbPath,
-                dbBytes: bytes,
-                sessionsBytes,
-                sessionsFiles: sessionJournalCount(dirname(dbPath)),
-            },
-            null,
-            2,
-        ),
-    );
+    const backup = backupShared(dbPath);
+    if (backup === undefined) return undefined;
     log(
-        `已备份：migration/run/${basename(target)}/（DB ${(bytes / 1048576).toFixed(1)}MB` +
-            (sessionsBytes > 0 ? ` + sessions ${(sessionsBytes / 1048576).toFixed(1)}MB` : '') +
+        `已备份：migration/run/${basename(backup.dir)}/（DB ${(backup.dbBytes / 1048576).toFixed(1)}MB` +
+            (backup.sessionsBytes > 0 ? ` + sessions ${(backup.sessionsBytes / 1048576).toFixed(1)}MB` : '') +
             '）',
     );
-    pruneBackups(dbPath);
-    return target;
-}
-
-function pruneBackups(dbPath: string): void {
-    try {
-        const dir = join(dirname(dbPath), 'migration', 'run');
-        // sync-io-ok: 同上（迁移子进程的旁路清理）
-        if (!existsSync(dir)) return;
-        // sync-io-ok: 同上
-        const old = readdirSync(dir)
-            .sort()
-            .reverse()
-            .slice(KEEP_BACKUPS);
-        // sync-io-ok: 同上
-        for (const name of old) rmSync(join(dir, name), { recursive: true, force: true });
-    } catch {
-        /* 备份清理是旁路，失败不影响迁移 */
-    }
-}
-
-/** 失败回滚：把备份目录里的 DB（含 WAL/SHM）与 sessions/ 整体换回来 */
-function restoreBackup(dbPath: string, backupDir: string): void {
-    const dir = dirname(dbPath);
-    const backupDb = join(backupDir, basename(dbPath));
-    // sync-io-ok: 迁移子进程、顺序执行、独占库；回滚必须原子（先清旁路文件再覆盖）
-    if (!existsSync(backupDb)) throw new Error(`备份里没有 ${basename(dbPath)}：${backupDir}`);
-    // sync-io-ok: 迁移子进程、顺序执行、独占库；回滚必须原子（先清旁路文件再覆盖）
-    for (const suffix of ['-wal', '-shm']) rmSync(`${dbPath}${suffix}`, { recursive: true, force: true });
-    // sync-io-ok: 同上
-    copyFileSync(backupDb, dbPath);
-    for (const suffix of ['-wal', '-shm']) {
-        const from = join(backupDir, `${basename(dbPath)}${suffix}`);
-        // sync-io-ok: 同上
-        if (existsSync(from)) copyFileSync(from, `${dbPath}${suffix}`);
-    }
-    const sessions = join(dir, 'sessions');
-    const backupSessions = join(backupDir, 'sessions');
-    // sync-io-ok: 同上
-    rmSync(sessions, { recursive: true, force: true });
-    // sync-io-ok: 同上
-    if (existsSync(backupSessions)) cpSync(backupSessions, sessions, { recursive: true });
-    log(`已回滚到备份：${basename(backupDir)}/`);
+    return backup.dir;
 }
 
 /**
@@ -319,6 +180,8 @@ export function runMigrationWorker(dbPath: string | undefined): void {
         // ② 迁移（同步；含数据迁移，进度经 onMigrationStep 逐条报出去）
         store = openStore(dbPath, {
             onMigrationStep: (event: MigrationStepEvent) => emit({ kind: 'step', event }),
+            // 本进程已经按批次备份过（下面失败会用它回滚），别让 openStore 再备一份
+            backupBeforeMigrate: false,
         });
 
         // ③ 校验：迁移步骤 done ≠ 数据是对的
@@ -346,7 +209,7 @@ export function runMigrationWorker(dbPath: string | undefined): void {
             botProfileDefaults: countOf(store, 'bot_profile_defaults'),
             botProfilesV0: countOf(store, 'bots_v0'),
             sessions: sessionJournalCount(dirname(dbPath)),
-            roomEntries: countOf(store, 'room_entries'),
+            roomEntriesV0: countOf(store, 'room_entries_v0'),
             rooms: countOf(store, 'rooms_v0'),
             entities: countOf(store, 'entities'),
             tasks: countOf(store, 'tasks'),

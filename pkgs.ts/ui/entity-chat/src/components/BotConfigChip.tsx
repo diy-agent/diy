@@ -7,7 +7,7 @@
 // L1 = 底栏两枚 chip：`account@provider/model` 与 effort；
 // 模型按钮 → ModelSelectPanel（同构搜索表格）；effort 按钮 → 小面板（档位 + 去配置页）。
 
-import { ChevronRight, Cpu, SlidersHorizontal } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
 import type { Room } from '../model';
@@ -17,6 +17,20 @@ import type { BotProfile } from '../store';
 import { EffortButtons, useEffortOptions } from './EffortButtons';
 import { Modal } from './Dialogs';
 import { ModelSelectPanel } from './ModelSelectPanel';
+
+/**
+ * 中间截断：**首尾都保留**、中间省略（用户 2026-12-09）。
+ *
+ * 模型键是 `账号@provider/模型` —— 右边的模型名与左边的账号都要能认出来，
+ * 只截尾巴会把「哪个模型」抹掉（`gh@commandcode/deepseek/deepseek-v4.1-…`）。
+ * 纯函数，方便单测；悬停仍给完整值（title）。
+ */
+export function middleTruncate(text: string, max: number): string {
+    if (max <= 1 || text.length <= max) return text;
+    const head = Math.ceil((max - 1) / 2);
+    const tail = max - 1 - head;
+    return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}
 
 function typeLabel(type: string): string {
     return type === 'task' ? '任务' : type === 'project' ? '项目' : type;
@@ -90,17 +104,16 @@ export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRol
                 <button
                     onClick={() => setModelOpen(true)}
                     title={modelTitle}
-                    className="flex max-w-[240px] items-center gap-1 truncate rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted"
+                    className="flex max-w-[240px] items-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted"
                 >
-                    <Cpu className="size-3 shrink-0" />
-                    <span className="truncate">{modelLabel}</span>
+                    {/* 不再画图标（用户 2026-12-09：省空间）；名字中间截断，首尾都留 */}
+                    <span className="truncate">{middleTruncate(modelLabel, 32)}</span>
                 </button>
                 <button
                     onClick={() => setEffortOpen(true)}
                     title={`推理强度：${effortLabel} · 点击切换`}
-                    className="flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted"
+                    className="flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted"
                 >
-                    <SlidersHorizontal className="size-3 shrink-0" />
                     <span>{effortLabel}</span>
                 </button>
                 {error === undefined ? null : <span className="max-w-[120px] truncate text-[10px] text-destructive" title={error}>保存失败</span>}

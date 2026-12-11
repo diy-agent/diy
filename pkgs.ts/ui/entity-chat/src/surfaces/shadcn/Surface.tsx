@@ -42,7 +42,7 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
-import { canManualRetry, type ErrorFacts } from '@diy-agent/chat-core';
+import { botDisplayName, canManualRetry, sourceLabelOf, type ErrorFacts, type EventSource } from '@diy-agent/chat-core';
 
 import {
     Bubble,
@@ -74,6 +74,8 @@ import {
     MessageScrollerProvider,
     MessageScrollerViewport,
     useMessageScroller,
+    Marker,
+    MarkerContent,
 } from '@diy-agent/ui-shadcn';
 
 import { AskCard } from '../../components/AskCard';
@@ -93,7 +95,7 @@ import { flashAskCardWhenRendered, registerAskJumper } from '../../askJump';
 import { openLinkInNewWindow } from '../../links';
 import { formatAtAbsolute, formatClock } from '../../model';
 import { ErrorBar } from '../../components/ErrorBar';
-import { ErrorCard } from '../../components/ErrorCard';
+import { ErrorCard, ORIGIN_LABEL } from '../../components/ErrorCard';
 import { JobCard } from '../../components/JobCard';
 import { CompactRequestCard, CompactResultCard } from '../../components/CompactCard';
 import { Markdown } from '../../components/Markdown';
@@ -115,6 +117,7 @@ import {
     useRooms,
     useVisionModelKey,
     useStore,
+    useBots,
 } from '../../store';
 import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
@@ -428,11 +431,11 @@ function RunsView({
                             key={`e${index}`}
                             text={block.message}
                             facts={block.facts}
-                            // 「重试」按钮只看**有没有可重发的人话**，不看 `retryable`
-                            // （判据在 `canManualRetry`，含「为什么 400/401 也给按钮」的完整理由）
-                            {...(canManualRetry(retryText) && retryText !== undefined
-                                ? { retry: { roomId, text: retryText } }
-                                : {})}
+                            /*
+                             * 重试按钮**只出现在这一轮底行**（用户 2026-12-10：按钮位置固定放左边）。
+                             * 错误块这里只交代「什么错」，不再各挂一颗 —— 否则失败时一屏两颗按钮，
+                             * 位置还各不相同。
+                             */
                         />
                     );
                 if (block.kind === 'ask')
@@ -487,32 +490,65 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
         [entry],
     );
     return (
-        <div className="my-2 rounded-lg border border-border/60 bg-muted/20 px-2.5 py-2">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <TerminalIcon className="size-3 shrink-0" />
-                <span className="text-foreground/80">{entry.author?.name ?? '系统'}</span>
-                <span>
+        <>
+            {/* 用户 2026-12-10：`--- 系统: xxxxx ---` 一条横线，下面跟一张卡说清详细内容 */}
+            <SystemLine summary={text} {...(entry.source === undefined ? {} : { source: entry.source })} />
+            <div className="my-1 rounded-lg border border-border bg-card px-2.5 py-2">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <TerminalIcon className="size-3 shrink-0" />
                     <Time at={entry.at} />
-                </span>
-                <ScopeBadge visibility={entry.visibility} />
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="ml-auto h-5 px-1 text-xs text-muted-foreground"
-                    onClick={() => setSource((value) => !value)}
-                >
-                    {source ? '收起' : '源代码'}
-                </Button>
+                    <ScopeBadge visibility={entry.visibility} />
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="ml-auto h-5 shrink-0 px-1 text-xs text-muted-foreground"
+                        onClick={() => setSource((value) => !value)}
+                    >
+                        {source ? '收起' : '源代码'}
+                    </Button>
+                </div>
+                <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-5 text-foreground/90">
+                    {text}
+                </div>
+                {source && (
+                    <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
+                        {raw}
+                    </pre>
+                )}
             </div>
-            <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs text-foreground/90">
-                {text}
-            </div>
-            {source && (
-                <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
-                    {raw}
-                </pre>
-            )}
-        </div>
+        </>
+    );
+}
+
+/** 摘要：第一行、截断到 48 字 —— 横线那一行只当标题用，全文在下面的卡里 */
+function summaryOf(text: string): string {
+    const line = text.trim().split('\n')[0] ?? '';
+    return line.length > 48 ? `${line.slice(0, 48)}…` : line;
+}
+
+/**
+ * `--- 系统: xxxxx ---`：checkpoint 式横线 + 一句摘要（用户 2026-12-10 指定格式）。
+ *
+ * 摘要优先取**出处**（`sourceLabelOf`：插件名 / 模块名 / 作业），没有出处才退回正文首行
+ * —— 用户原话「这个是不是能改为出处，比如 plugin、module 等」。
+ */
+function SystemLine({
+    source,
+    origin,
+    summary,
+}: {
+    source?: EventSource;
+    /** 错误归因（`ErrorFacts.origin` 的中文标签）：比「系统: bot」有信息量 */
+    origin?: string;
+    summary: string;
+}): React.JSX.Element {
+    const label = origin ?? sourceLabelOf(source);
+    return (
+        <Marker variant="separator" className="mt-1">
+            <MarkerContent className="max-w-[85%] text-center text-xs text-muted-foreground">
+                系统: {label ?? summaryOf(summary)}
+            </MarkerContent>
+        </Marker>
     );
 }
 
@@ -530,6 +566,8 @@ function EntryView({
 }) {
     /** 模型名要查目录（`muse-spark-1.3-contributor` → 「Muse Spark 1.3 (Contributor)」） */
     const providers = useProviders();
+    /** 本房间的 bot 显示名统一成 `bot`（见 chat-core 的 `botDisplayName`）—— 只订阅 bot 表 */
+    const bots = useBots();
     if (entry.kind === 'notice') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         // 后台作业收口：带结构化事实的画卡片（run id / 状态 / 退出码 / 输出尾部）
@@ -551,22 +589,32 @@ function EntryView({
     }
 
     if (entry.kind === 'error') {
-        // 失败是"某个 bot 的回复失败"：沿用助手消息外壳（头像 + 名字），正文换成错误框
+        /*
+         * 系统信息（2026-12-10 用户：「这种是系统信息，应该没有头像，只有 checkpoint 这种
+         * 特殊格式的系统卡需要一个特殊的横线分割」）。
+         *
+         * 之前它套着 bot 外壳（头像 + 名字 + 角色 + 可见性），读起来像「bot 说了句报错」；
+         * 可「模型目录里没有 xxx」不是某个 bot 说的话，是这一轮**没跑起来**的原因。
+         * 现在照 ai-elements base 的 checkpoint：一条横线 + 一句说明，点击看详情（title）。
+         * 重试按钮仍然只在底行（上一版这里还各挂一颗，失败时一屏两颗）。
+         */
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
+        const errorPart = entry.parts.find((part) => part.kind === 'error');
         return (
-            <div className="my-3 flex items-start gap-2">
-                <BotAvatar author={entry.author} roomId={roomId} size={22} style={{ marginTop: 2 }} />
-                <div className="min-w-0 flex-1">
-                    {entry.author !== undefined && (
-                        <div className="mb-1 flex items-center gap-2 text-xs">
-                            <AuthorName author={entry.author} />
-                            <span className="text-muted-foreground">{entry.author.role}</span>
-                            <ScopeBadge visibility={entry.visibility} />
-                        </div>
-                    )}
-                    <ErrorBox text={text} {...(retryText === undefined ? {} : { retry: { roomId, text: retryText } })} />
-                </div>
-            </div>
+            <>
+                <SystemLine
+                    summary={text}
+                    {...(entry.source === undefined ? {} : { source: entry.source })}
+                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined
+                        ? { origin: ORIGIN_LABEL[errorPart.facts.origin] }
+                        : {})}
+                />
+                {/* 出错 ⇒ 下面挂的是**错误卡**（带机器码 / 归因 / HTTP / 原始）；不是一行文字了事 */}
+                <ErrorCard
+                    message={text}
+                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined ? { facts: errorPart.facts } : {})}
+                />
+            </>
         );
     }
 
@@ -593,7 +641,7 @@ function EntryView({
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         const failed = entry.deliveries.filter((delivery) => delivery.state === 'failed');
         return (
-            <Message align="end" className="my-3">
+            <Message align="end">
                 <MessageContent>
                     {/* 附件在气泡**上方**（图比文字更该先看到）；
                         只有附件没有正文时不出空气泡 —— 空 Bubble 会留一道边 */}
@@ -616,7 +664,9 @@ function EntryView({
                       * 全程语义 token，无 hex / 任意值。
                       */}
                     {text !== '' && (
-                        <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'default'}>
+                        // variant 对齐 shadcn ai-elements base chat 的示例：人的气泡是 `muted` 浅色，
+                        // 靠**右对齐**区分「我说的」，不是靠一块实心深色（2026-12-10 用户对照 ~/git-ref）
+                        <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'muted'}>
                             <BubbleContent className="whitespace-pre-wrap break-words">{text}</BubbleContent>
                         </Bubble>
                     )}
@@ -634,6 +684,9 @@ function EntryView({
                             <span className="text-destructive">{failed.map((d) => `${d.name} 未送达`).join('、')}</span>
                         )}
                         <Time at={entry.at} />
+                        {/* 复制这条用户消息（2026-12-10 用户：「用户消息下面需要 copy 按钮」）。
+                            与 assistant 那边同一个 `CopyButton`（1.5s 的「已复制」反馈也在里头）。 */}
+                        {text !== '' && <CopyButton text={text} title="复制这条消息" />}
                     </div>
                 </MessageContent>
             </Message>
@@ -651,20 +704,24 @@ function EntryView({
         // 版式（2026-12-04 用户）：**头像 + 名字同一行，内容从下一行起**。
         // 之前用 Message/MessageAvatar/MessageContent 的左右两栏，头像独占 26px 一列、
         // 正文往里缩 —— 多 bot 的房间里左边缘整片空白，看不出层级。
-        <div className="group my-4">
+        <div className="group">
             <div className="mb-1 flex items-center gap-1.5 text-xs">
                 <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 16 : 20} />
                 {continuation ? (
                     <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
+                            {entry.author === undefined
+                                ? 'bot'
+                                : botDisplayName(bots, entry.author.id, roomId, entry.author.name)}
                         </span>
                         <span className="text-muted-foreground opacity-70">↳ 接着上一条继续</span>
                     </>
                 ) : (
                     <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author?.name ?? 'bot'}
+                            {entry.author === undefined
+                                ? 'bot'
+                                : botDisplayName(bots, entry.author.id, roomId, entry.author.name)}
                         </span>
                         {/* 工作流归属（2026-12-03）：这条属于哪个工件、哪一步 —— 对话与 Flow view
                             的共同语言。没有 workflow 元数据的普通对话不显示。 */}
@@ -687,7 +744,7 @@ function EntryView({
                          */}
                         {entry.turn?.modelKey !== undefined && entry.turn.modelKey !== '' && (
                             <span
-                                className="shrink-0 rounded border border-border/60 px-1 font-mono text-[10px] text-muted-foreground"
+                                className="shrink-0 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
                                 title={`这一轮实际用的模型：${entry.turn.modelKey}`}
                             >
                                 {modelLabel(providers, entry.turn.modelKey)}
@@ -724,7 +781,6 @@ function EntryView({
                     entry={entry}
                     roomId={roomId}
                     {...(retryText === undefined ? {} : { retryText })}
-                    {...(entry.parts.some((part) => part.kind === 'error') ? { failureCard: false } : {})}
                 />
             </div>
         </div>
@@ -838,12 +894,18 @@ function ThreadViewport({
     roomId,
     onStopBot,
     locate,
+    olderHint,
 }: {
     entries: readonly TimelineEntry[];
     roomId: string;
     onStopBot?: (botId: string) => void;
     /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
     locate?: { itemId: string; seq: number } | undefined;
+    /**
+     * 「还有更早的消息」那条按钮：**放进滚动内容第一条**（不是列表上方的常驻条）——
+     * 只有翻到顶上才看得见（用户 2026-12-09）。
+     */
+    olderHint?: React.ReactNode;
 }) {
     const scroller = useMessageScroller();
 
@@ -864,9 +926,11 @@ function ThreadViewport({
             aria-live="polite"
             aria-relevant="additions text"
             preserveScrollOnPrepend
-            className="px-6 py-4"
+            /* 左右留白对齐官方 chat 示例（px-8）；纵向仍留一点，避免首条贴住区域头 */
+            className="px-8 py-4"
         >
             <MessageScrollerContent>
+                {entries.length === 0 ? null : olderHint}
                 {entries.length === 0 ? (
                     <div className="mt-16 text-center text-sm text-muted-foreground">
                         还没有消息。发一句，或 @ 一个 bot。
@@ -969,11 +1033,27 @@ function Composer({
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     const [slashNote, setSlashNote] = React.useState('');
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+    /**
+     * 输入框高度跟着内容长（用户 2026-12-09：默认一行，换行后逐行长高）。
+     *
+     * `rows={1}` 只决定**初始**行数；textarea 自己不会随内容长高 —— 不量 `scrollHeight`
+     * 就是一行高、内部滚动。上限与 `max-h-40`（160px）一致，超过后内部滚动。
+     */
+    const autosize = React.useCallback(() => {
+        const element = textareaRef.current;
+        if (element === null) return;
+        element.style.height = 'auto';
+        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+    }, []);
     const candidates = useMentionCandidates(roomId);
     // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
     React.useEffect(() => {
         setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
     }, [draft.text, candidates, roomId]);
+    // 内容 / 宽度变了都重算一次（发送后清空 → 回到一行）
+    React.useEffect(() => {
+        autosize();
+    }, [draft.text, autosize]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1219,8 +1299,12 @@ function Composer({
                         ))}
                     </ul>
                 )}
-                <InputGroup>
-                    <InputGroupTextarea
+                {/* 结构：第一行 = 文本域 + 右侧「+ / 发送」；第二行 = 底栏 chips。
+                    外层显式 `flex-col`：`cn-input-group` 的 `has-[>block-end]:flex-col` 只认
+                    **直接子元素**，而这里 block-end 被包在第二行里 —— 不显式给就会退成 row。 */}
+                <InputGroup className="h-auto flex-col">
+                    <div className="flex w-full items-start">
+                        <InputGroupTextarea
                         ref={textareaRef}
                         value={draft.text}
                         onChange={(event) => {
@@ -1315,12 +1399,16 @@ function Composer({
                         }}
                         rows={1}
                         placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
-                        className="max-h-40 flex-none p-3 text-sm"
+                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px），
+                           否则「默认一行」达不到；高度由 autosize 按 scrollHeight 算。 */
+                        /* `flex-1 min-w-0`：这一行还要放右侧的「+ / 发送」。
+                           （之前是 `flex-none`，而 Textarea 基础类带 `w-full` ⇒ 文本域吃满整行、
+                           把两颗按钮挤出屏幕 —— 用户 2026-12-09 实测报的越界。） */
+                        className="min-w-0 max-h-40 min-h-0 flex-1 overflow-y-auto p-3 text-sm"
                     />
-                    {/* 底栏：工具在左、发送在右（官方 prompt-input 的摆法）。
-                    工具条原先在框外单独一行，现在回到框内 —— 这也是用户 2026-11-24 的原话。 */}
-                    <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
-                        {extras}
+                    {/* 「+」与发送：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
+                        贴在输入区右上角，不再单独占一整行高度。 */}
+                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
                         {/* 一个 **+** 收掉附件与工作流（2026-12-03 用户：保持输入区干净）。
                             二级菜单：添加附件 / 启动工作流（展开模板）。
                             斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
@@ -1352,20 +1440,13 @@ function Composer({
                                 event.target.value = '';
                             }}
                         />
-
                         {running ? (
-                            <InputGroupButton
-                                size="icon-sm"
-                                className="ml-auto"
-                                title="停止生成"
-                                onClick={() => conversation.cancel()}
-                            >
+                            <InputGroupButton size="icon-sm" title="停止生成" onClick={() => conversation.cancel()}>
                                 <Square className="size-4" />
                             </InputGroupButton>
                         ) : (
                             <InputGroupButton
                                 size="icon-sm"
-                                className="ml-auto"
                                 title="发送"
                                 disabled={(draft.text.trim() === '' && attachments.refs === undefined) || submitting}
                                 onClick={send}
@@ -1373,6 +1454,12 @@ function Composer({
                                 <Send className="size-4" />
                             </InputGroupButton>
                         )}
+                    </InputGroupAddon>
+                    </div>
+                    {/* 第二行：底栏 chips（上下文 / 模型 / 费用 / 作业）。
+                        「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
+                    <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
+                        {extras}
                     </InputGroupAddon>
                 </InputGroup>
             </div>
@@ -1467,7 +1554,7 @@ function PlusMenu({
                             <button
                                 type="button"
                                 onClick={() => setStage('main')}
-                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-muted/60"
+                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
                             >
                                 ‹ 返回
                             </button>
@@ -1542,6 +1629,8 @@ export function ShadcnSurface({
                 asks: state.asks,
                 answered: state.answered,
                 turns: state.turns,
+                // 本房间的 bot 显示名统一成 `bot`（用户 2026-12-10：「发给：」要显示 bot 名）
+                roomId: targetId,
             }),
         [
             state.items,
@@ -1558,6 +1647,18 @@ export function ShadcnSurface({
     // 形状沿用 main 的 `inner`（不是直接 return JSX）：合并时这里长过一次东西，
     // 留着这个变量名下次再长出「return 之前还要做点什么」时不用再改一遍缩进。
     // 原来的 `sessions` / `refreshSessions` 随 `CompactCutBar` 一起去掉了（2026-12-06）。
+    /** 滚动内容的第一条（有更早的消息可加载时才有）—— 见上面那段注释 */
+    const olderHint =
+        state.truncated === true ? (
+            <button
+                onClick={() => conversation.loadMore()}
+                title="每次加载当前的再一倍（不是一次全量）"
+                className="my-1 w-full rounded border border-border px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+            >
+                上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
+                点此再加载一倍
+            </button>
+        ) : null;
     const inner = (
         <div className="flex min-h-0 flex-1 flex-col">
             {state.error !== undefined && state.error !== '' && (
@@ -1574,18 +1675,11 @@ export function ShadcnSurface({
              * 「更早的内容已压缩」常驻横幅每进一次房间都占掉两行，而压缩状态在**压缩结论卡**
              * 与**上下文面板**里都查得到 —— 一条常驻横幅不是唯一的入口。
              */}
-            {state.truncated === true && (
-                <div className="px-6 pt-2">
-                    <button
-                        onClick={() => conversation.loadMore()}
-                        title="每次加载当前的再一倍（不是一次全量）"
-                        className="my-1 w-full rounded border border-border/60 px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
-                    >
-                        上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
-                        点此再加载一倍
-                    </button>
-                </div>
-            )}
+            {/*
+             * 「上面还有 N 条更早的消息未加载」不再挂在列表**上方**（用户 2026-12-09：
+             * 「不要总显示，占地方」）—— 它现在是滚动内容里的**第一条**：只有翻到顶上才看得见，
+             * 贴着底部跟进时不可见。构造好交给 ThreadViewport。
+             */}
             {/*
              * 滚动的「谁说了算」交给 MessageScroller：
              *   · autoScroll —— 人在底部时跟随新内容，上翻就不打扰；
@@ -1608,7 +1702,13 @@ export function ShadcnSurface({
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                     <MessageScroller className="relative min-h-0 flex-1">
-                        <ThreadViewport entries={entries} roomId={targetId} onStopBot={stopBot} locate={locate} />
+                        <ThreadViewport
+                            entries={entries}
+                            roomId={targetId}
+                            onStopBot={stopBot}
+                            locate={locate}
+                            olderHint={olderHint}
+                        />
                         {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
                         <MessageScrollerButton className="rounded-full" />
                     </MessageScroller>

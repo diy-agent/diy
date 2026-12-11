@@ -81,6 +81,20 @@ import { migration as m72 } from './072-deliveries-into-events.js';
 // 账本：验收 → todo（2026-12-10 用户裁「合并成完成/取消两颗按钮，去掉 bot/人 两勾」）
 import { migration as m73 } from './073-unit-todos.js';
 import { migration as m74 } from './074-unit-review-notes.js';
+// 并发落地的三条：075 events 房内序号（#841）/ 076 删 room_members（#844）/ 077 bot 身份行（#845）
+import { migration as m75 } from './075-events-room-seq.js';
+import { migration as m76 } from './076-drop-room-members.js';
+import { migration as m77 } from './077-bot-identity.js';
+import { migration as m78 } from './078-drop-unit-title-body.js';
+import { migration as m79 } from './079-bot-parent.js';
+import { migration as m80 } from './080-bot-state.js';
+import { migration as m81 } from './081-bot-id-refs.js';
+import { migration as m82 } from './082-read-rename.js';
+import { migration as m83 } from './083-entry-message-id.js';
+import { migration as m84 } from './084-entry-not-logged.js';
+import { migration as m85 } from './085-entries-derived.js';
+import { migration as m86 } from './086-drop-inbox.js';
+import { migration as m87 } from './087-journal-kind.js';
 import type { Migration } from './types.js';
 
 /**
@@ -165,6 +179,19 @@ export const migrations: readonly Migration[] = [
     m72,
     m73,
     m74,
+    m75,
+    m76,
+    m77,
+    m78,
+    m79,
+    m80,
+    m81,
+    m82,
+    m83,
+    m84,
+    m85,
+    m86,
+    m87,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

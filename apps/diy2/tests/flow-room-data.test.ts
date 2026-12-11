@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import { flowRoomData, openStore, type FlowRun } from '@diy-agent/entity-runtime';
 
-import { flowRunOfRoom } from '../server/app';
+import { allowsStartWorkflow, flowRunOfRoom } from '../server/app';
 
 function run(over: Partial<FlowRun> = {}): FlowRun {
     return {
@@ -109,5 +109,13 @@ describe('阶段进度：终态不能显示成「0/N」', () => {
         const data = flowRoomData(run());
         expect(data['stageIndex']).toBe(2);
         expect(data['currentStageName']).toBe('评审');
+    });
+});
+
+describe('工作流房里没有「再起一个工作流」的工具（u35）', () => {
+    it('只有工作流房被收掉，任务房 / 项目房照常', () => {
+        expect(allowsStartWorkflow('workflow')).toBe(false);
+        expect(allowsStartWorkflow('task')).toBe(true);
+        expect(allowsStartWorkflow('project')).toBe(true);
     });
 });

@@ -38,6 +38,8 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
         );
         expect(matched).toHaveLength(1);
         expect(matched[0]?.id).toBe(`c-${conclusion.turnId}-${BOT_A.id}`);
+        // 时刻也对得上（2026-12-11，u240）：两条曾经各调一次 now()，差几十毫秒，派生就对不齐
+        expect(matched[0]?.at).toBe(conclusion.at);
     });
 
     it('这条 item 不进 UI 的 chat 段：没有 author、scope 是 trace', async () => {

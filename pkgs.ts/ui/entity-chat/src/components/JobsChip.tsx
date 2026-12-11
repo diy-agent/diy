@@ -320,7 +320,7 @@ function DetailRow({ row, now, onKilled }: { row: JobRunRow; now: number; onKill
                 <ChevronUp className={`size-3 shrink-0 text-muted-foreground ${open ? '' : 'rotate-180'}`} />
             </div>
             {open && (
-                <div className="border-t bg-muted/20">
+                <div className="border-t bg-card">
                     <div className="grid grid-cols-[auto_1fr] gap-x-3 px-3 py-1.5 text-xs text-muted-foreground">
                         <span>命令</span>
                         <span className="font-mono">{row.command}</span>

@@ -241,7 +241,7 @@ export function UnitNeedDetail({
                 <button
                     type="button"
                     onClick={() => setSource((prev) => !prev)}
-                    title={source ? '回到内容（做了什么 / 决策 / 步骤）' : '看源码（库里存的原样 JSON）'}
+                    title={source ? '回到内容（做了什么 / 决策 / 步骤）' : '看源码（库里存的原样，YAML）'}
                     aria-pressed={source}
                     className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         source
@@ -458,7 +458,7 @@ export function UnitNeedDetail({
                                     bot 还没写计划。
                                 </div>
                             ) : (
-                                <pre className="overflow-auto rounded-md border border-border/60 bg-card p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+                                <pre className="overflow-auto rounded-md border border-border bg-card p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
                                     {need.plan}
                                 </pre>
                             )}

@@ -14,7 +14,7 @@ import type { RunOptions } from '../src/agent';
 import { BotSession, type SessionDeps, type SessionEvent, type Turn } from '../src/session';
 import type { AgentEvent, Bot, Item } from '../src/types';
 
-const BOT: Bot = { id: 'bot:a', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
+const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
 
 /** agent 层 `stallMessage()` 的产物（session 只读这条人话，不重算） */
 const STALL = '上游停摆：请求发出后一直没有收到任何数据（已等 300s），本轮已中止 —— 这是超时判定，不是你的操作问题；重发一次即可，反复出现请换模型或检查网关。';

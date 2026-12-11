@@ -13,7 +13,7 @@ import { unitBoard, unitTreeLines, type UnitFacts } from '../src/units';
 function unit(id: string, status: UnitFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): UnitFacts {
     // 验收口径缺省给一个：`unitTreeLines` 会给「缺验收」的行加行尾标记，
     // 不带的用例请显式传 ''（见「缺验收」那条）
-    return { id, title: `标题 ${id}`, status, seq, accept: '验收：能指出一个具体行为' };
+    return { id, requirement: `标题 ${id}`, status, seq, accept: '验收：能指出一个具体行为' };
 }
 
 describe('unitBoard：一本平铺的账本', () => {
@@ -63,7 +63,7 @@ describe('unitBoard：一本平铺的账本', () => {
     });
 
     it('老数据只给 `accept` 字符串时折算成第一条 check（不出现「缺验收」的假窟窿）', () => {
-        const board = unitBoard([{ id: 'u1', title: 'A', status: 'open', seq: 1, accept: '导出点一下真落文件' }]);
+        const board = unitBoard([{ id: 'u1', requirement: 'A', status: 'open', seq: 1, accept: '导出点一下真落文件' }]);
         expect(board.rows[0]!.todos).toEqual([
             { id: 'c1', text: '导出点一下真落文件', done: false, note: '' },
         ]);
@@ -80,10 +80,10 @@ describe('unitTreeLines：模型读到的那份清单', () => {
         const board = unitBoard([
             {
                 id: 'a',
-                title: 'A',
+                requirement: 'A',
                 status: 'open',
                 seq: 1,
-                body: '背景：用户报的导出缺失',
+                plan: '背景：用户报的导出缺失',
                 accept: '导出点一下真落文件',
             },
         ]);
@@ -92,8 +92,8 @@ describe('unitTreeLines：模型读到的那份清单', () => {
 
     it('没拆事 ⇒ 行尾标「没拆事」（一级之后每条都要有，没有例外）', () => {
         const board = unitBoard([
-            { id: 'a', title: 'A', status: 'open', seq: 1, accept: '' },
-            { id: 'b', title: 'B', status: 'open', seq: 2, accept: '有单测' },
+            { id: 'a', requirement: 'A', status: 'open', seq: 1, accept: '' },
+            { id: 'b', requirement: 'B', status: 'open', seq: 2, accept: '有单测' },
         ]);
         expect(unitTreeLines(board)).toEqual(['- [>] A (a)  没拆事', '- [>] B (b)']);
     });
@@ -102,7 +102,7 @@ describe('unitTreeLines：模型读到的那份清单', () => {
         const board = unitBoard([
             {
                 id: 'a',
-                title: 'A',
+                requirement: 'A',
                 status: 'open',
                 seq: 1,
                 todos: [

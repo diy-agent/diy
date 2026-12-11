@@ -1126,7 +1126,10 @@ sha.def "test-unit" --desc "只跑单测（各 workspace 的 vitest）；不含 
 sha.def "link" --desc "装成本机全局命令：先 build prod（完整产物）再 npm link —— 换 worktree 后想让全局命令指过来时用"
 sha.def "unlink" --desc "撤销 link（npm unlink -g）"
 sha.def "exec" --desc "在每个 workspace 里跑同一条命令（纯批量，不做别的）"
-sha.def "lab" --opt "--app:string=diy-app:要起哪个 app（diy-app / diy2）" --desc "起开发实例：缺省 diy-app；diy2 用 --app diy2（或进 apps/diy2 跑 ./sha.sh dev）"
+sha.def "lab" --opt "--app:string=diy-app:要起哪个 app（diy-app / diy2）" --desc "起开发实例：缺省 diy-app；diy2 用 --app diy2（或进 apps/diy2 跑 ./sha.sh dev）
+⚠️ 这是个**长时间跑的进程**：别把它接进 head/tail 这类会在拿到头几行后就关管道的命令
+（2026-12-10 实测：./sha.sh dev … 接 head -40，拿到 40 行就关管道 → SIGPIPE 把服务带走，
+看上去像“服务自己崩了”）。要后台起就 > 日志文件 2>&1 &，看日志用 tail。"
 sha.def "seed" --opt "--app:string=diy2:要种哪个 app（目前只有 diy2）" --desc "把示例容器种进开发数据根（diy2 的 lab；幂等）—— 示例数据只住这条，启动路径不种"
 sha.def "preview" --desc "编译后运行 diy-app 的稳定实例（无 watch；长会话用它，改码不打断）"
 sha.def "publish" --desc "把可发布包推到 npm（需 NPM_PUBLISH_TOKEN；无 token 时跳过而不报错）"

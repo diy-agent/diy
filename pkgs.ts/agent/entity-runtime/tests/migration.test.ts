@@ -207,7 +207,9 @@ describe('rooms → entities + tasks / projects', () => {
                 const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
                     (column) => column.name,
                 );
-                expect(botCols).toContain('domain_type');
+                // u238（迁移 079）：最终形状是 `type` + 没有 `domain_id`（bot id 就是领域 id）
+                expect(botCols).toContain('type');
+                expect(botCols).not.toContain('domain_id');
             }
             expect(names).toContain('journal_entries_v0');
             expect(names).not.toContain('journal_entries');
@@ -305,7 +307,9 @@ describe('rooms → entities + tasks / projects', () => {
                 const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
                     (column) => column.name,
                 );
-                expect(botCols).toContain('domain_type');
+                // u238（迁移 079）：最终形状是 `type` + 没有 `domain_id`（bot id 就是领域 id）
+                expect(botCols).toContain('type');
+                expect(botCols).not.toContain('domain_id');
             }
         } finally {
             store.db.close();
@@ -601,9 +605,9 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         const insert = db.prepare(
             'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at, mode, turn, turn_id, text) VALUES (?,?,?,?,?,?,?,?,?)',
         );
-        insert.run('room-1', 'm1', 'bot:a', 'delivered', 100, 'human', 1, 'turn-1', '你好');
-        insert.run('room-1', 'm2', 'bot:a', 'failed', 200, 'human', 2, 'turn-2', '喂');
-        insert.run('room-1', 'm3', 'bot:a', 'pending', 300, 'system', 3, 'turn-3', null);
+        insert.run('room-1', 'm1', 'room:1', 'delivered', 100, 'human', 1, 'turn-1', '你好');
+        insert.run('room-1', 'm2', 'room:1', 'failed', 200, 'human', 2, 'turn-2', '喂');
+        insert.run('room-1', 'm3', 'room:1', 'pending', 300, 'system', 3, 'turn-3', null);
         const runtime = {
             db,
             transaction: (fn: () => unknown) => fn(),
@@ -631,7 +635,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         ]);
         expect(JSON.parse(rows[0]!.data)).toMatchObject({
             messageId: 'm1',
-            botId: 'bot:a',
+            botId: 'room:1',
             mode: 'human',
             turn: 1,
             turnId: 'turn-1',
@@ -653,7 +657,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         const { db, runtime, close } = seed();
         db.prepare(
             'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at) VALUES (?,?,?,?,?)',
-        ).run('room-gone', 'm9', 'bot:a', 'delivered', 400);
+        ).run('room-gone', 'm9', 'room:1', 'delivered', 400);
         expect(() => migrations.find((item) => item.id === 'deliveries-into-events')?.up(runtime)).not.toThrow();
         close();
     });
@@ -769,6 +773,126 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
             // 不抛就是通过；顺带确认没有「因为查不到表就把自己算成待迁移」
             expect(() => migrationPlan(store.db)).not.toThrow();
             expect(missingMigrations(store.db)).toEqual([]);
+        } finally {
+            store.db.close();
+        }
+    });
+});
+
+const migration081 = migrations.find((item) => item.id === 'bot-id-refs');
+
+/** 跑迁移只能给的最小能力面（只 081 用得到 db / hasTable / columns / transaction / log） */
+function runtimeOf(store: Store) {
+    const noop = (): void => undefined;
+    return {
+        db: store.db,
+        transaction: <T>(fn: () => T): T => fn(),
+        hasTable: (name: string): boolean =>
+            store.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name) !== undefined,
+        columns: (table: string): Set<string> =>
+            new Set(
+                (store.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
+            ),
+        renameToBackup: noop,
+        createSchema: noop,
+        legacyRooms: noop,
+        foldBots: noop,
+        journalToEvents: noop,
+        offloadToolOutputs: () => ({ offloaded: 0, bytesMoved: 0, failed: 0 }),
+        sessionStorage: {
+            collapseRoomKey: () => ({ renamed: 0, dropped: 0 }),
+            renameBotKeyInRoom: () => ({ renamed: 0, dropped: 0 }),
+            legacyCount: () => ({ rows: 0, files: 0 }),
+            migrate: () => ({ migrated: 0, skipped: 0, dropped: false }),
+            verify: () => ({ ok: '', problems: [] }),
+        },
+        log: noop,
+    } as never;
+}
+
+describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）', () => {
+    /*
+     * 2026-12-10 实测（生产副本）：第一版按 `seq` 更新 `room_entries`，而 `seq` 是**每个房间
+     * 各自从 1 数**的 —— 一次 UPDATE 把所有房间同号的行都覆盖成了邻居房间的内容（5224 行）。
+     * 这条钉住：两个房间都有 seq=1 的条目、内容各不相同，迁移后各自保留自己的正文，
+     * 只有 bot id 被换成新 id。
+     */
+    it('两个房间同 seq 的条目互不覆盖', () => {
+        const store = openStore(file);
+        try {
+            const botId = 'task-keep-me';
+            store.db
+                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
+                .run('room:a', 'project', 1);
+            store.db
+                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
+                .run('room:b', 'project', 1);
+            store.db
+                .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
+                .run(botId, 'task', 1);
+            store.db
+                .prepare('INSERT INTO bots (id, type, created_at) VALUES (?,?,?)')
+                .run(botId, 'task', 1);
+            // 老库形状（085 之后新库里没这张表了；081 的教训仍然要钉）
+            store.db.exec(`
+                CREATE TABLE IF NOT EXISTS room_entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    entity_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    at INTEGER NOT NULL,
+                    entry TEXT NOT NULL
+                );
+            `);
+            const insert = store.db.prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)');
+            insert.run('room:a', 1, 1, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'A 的结论' }));
+            insert.run('room:b', 1, 2, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'B 的结论' }));
+
+            // 直接跑 081 的 up()：迁移已经记录过，不会再自动跑一次
+            migration081!.up(runtimeOf(store));
+
+            const rows = store.db
+                .prepare('SELECT entity_id, entry FROM room_entries ORDER BY entity_id')
+                .all() as Array<{ entity_id: string; entry: string }>;
+            const byRoom = new Map(rows.map((row) => [row.entity_id, JSON.parse(row.entry) as { botId?: string; text?: string }]));
+            expect(byRoom.get('room:a')).toMatchObject({ botId: 'task-keep-me', text: 'A 的结论' });
+            expect(byRoom.get('room:b')).toMatchObject({ botId: 'task-keep-me', text: 'B 的结论' });
+        } finally {
+            store.db.close();
+        }
+    });
+});
+
+const migration086 = migrations.find((item) => item.id === 'drop-inbox');
+
+describe('086 删 inbox（actor 时代的投递队列）', () => {
+    /*
+     * 这张表是 actor 时代的遗留：代码里 0 处引用、`createSchema` 也不建它，只剩老库里有。
+     * 判据只有一条：跑完迁移后表不在；本来就没有的库（新库）也不该报错。
+     */
+    it('老库里有 inbox：跑完就没了', () => {
+        const store = openStore(file);
+        try {
+            store.db.exec(`CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, actor TEXT NOT NULL)`);
+            store.db.prepare('INSERT INTO inbox (id, actor) VALUES (?,?)').run('m1', 'room:1');
+            expect(migration086!.done(runtimeOf(store))).toBe(false);
+
+            migration086!.up(runtimeOf(store));
+
+            const exists = store.db
+                .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='inbox'")
+                .get();
+            expect(exists).toBeUndefined();
+            expect(migration086!.done(runtimeOf(store))).toBe(true);
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('新库本来就没有 inbox：空操作、不报错', () => {
+        const store = openStore(file);
+        try {
+            expect(migration086!.done(runtimeOf(store))).toBe(true);
+            expect(() => migration086!.up(runtimeOf(store))).not.toThrow();
         } finally {
             store.db.close();
         }

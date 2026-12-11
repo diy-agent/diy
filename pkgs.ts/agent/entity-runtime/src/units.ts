@@ -62,8 +62,6 @@ export interface UnitBoardRow {
      * 需要短形态时现截：`unitLabel()` / 卡片按视图宽度截断，不存第二份。
      */
     requirement: string;
-    /** @deprecated 旧字段，现为 `plan` 的镜像（老界面 / 老导出还在读它） */
-    body: string;
     /** @deprecated 旧字段，现为 `todos[0].text` 的镜像 */
     accept: string;
     /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（可推翻重写） */
@@ -127,7 +125,6 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
     Partial<
         Pick<
             UnitRecord,
-            | 'body'
             | 'accept'
             | 'plan'
             | 'requirement'
@@ -140,10 +137,7 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
             | 'createdAt'
             | 'updatedAt'
         >
-    > & {
-        /** @deprecated 老调用方 / 测试还传 title：只当 requirement 的兜底（见 `unitBoard`） */
-        title?: string;
-    };
+    >;
 
 /**
  * 算一张 board。输入顺序不敏感；输出顺序稳定（书写顺序 → id）。
@@ -161,12 +155,9 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         id: unit.id,
         // 老数据 / 测试只给了 id 时按 0（「没有号」）：schema 里 number 是必填的整数
         number: unit.number ?? 0,
-        // 需求全文：老调用方只给 title 时回落到它（一句话也是需求）
-        requirement: unit.requirement ?? unit.title ?? '',
-        // plan 为真源；老数据 / 测试只给 body 时回落到它（不丢话）
-        body: unit.plan ?? unit.body ?? '',
+        requirement: unit.requirement ?? '',
         accept: unit.accept ?? '',
-        plan: unit.plan ?? unit.body ?? '',
+        plan: unit.plan ?? '',
         // todos 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
         // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
         reviewNotes: unit.reviewNotes ?? [],

@@ -17,7 +17,8 @@ import type { AttachmentReader } from '../../src/session-images';
 import type { AgentEvent, Bot, Item, Room, RoomEvent } from '../../src/types';
 
 export const BOT_A: Bot = {
-    id: 'bot:a',
+    // u238：bot id **就是**领域 id —— 测试房 `room:1` 的 bot 就是它自己那行
+    id: 'room:1',
     name: 'diy',
     color: '#111',
     persona: '工程视角',
@@ -102,6 +103,11 @@ export function makeRoom(
         realAgent?: boolean;
         /** `realAgent` 时 mock 回的正文（缺省「ok」） */
         mockReply?: string;
+        /**
+         * `realAgent` 时**自己给流**（要「模型真的调工具」的用例）：`call` = **这一轮里的第几步**（0 起，
+         * 一步 = 一次 `doStream`）。不给就走 `textReply(mockReply)`。
+         */
+        mockStream?: (call: number) => LanguageModelV3StreamResult;
         /** 给了才有工具集（ask 工具需要在工具集里） */
         cwd?: string;
         /** 压缩策略（测手动压缩的并发 / 取消用，缺省走真摘要策略） */
@@ -127,18 +133,22 @@ export function makeRoom(
     const existing = new Set(store.listBots().map((row) => row.id));
     const roles = [BOT_A, BOT_B];
     const insert = store.db.prepare(
-        'INSERT OR IGNORE INTO bots (id, domain_type, domain_id, created_at, model_key, color, instructions) VALUES (?,?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO bots (id, type, created_at, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
+    );
+    // 身份行（2026-12-10，u235 步 E）：`bots.id` 是外键到 `entities` 的
+    const insertIdentity = store.db.prepare(
+        "INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?, 'bot', 0)",
     );
     for (const bot of roles) {
         if (existing.has(bot.id)) continue; // 已存在的不覆盖：rebuild 要看得见「上次改过的模型」
         /*
-         * A 挂在被测房间（`room:1`）上，B 没有归属：表上有 (domain_type, domain_id) 唯一索引，
-         * 两个 fixture 不能同域；而 SQLite 的唯一索引不管 NULL，所以 B 留空正好。
+         * A 就是被测房间 `room:1` 的那行 bot（u238：`bots.id` = 领域 id），
+         * B 没有领域（`type: 'orphan'`）—— 「一个领域一个 bot」现在由主键本身保证。
          */
+        insertIdentity.run(bot.id);
         insert.run(
             bot.id,
-            'project',
-            bot.id === BOT_A.id ? 'room:1' : null,
+            bot.id === BOT_A.id ? 'project' : 'orphan',
             0,
             bot.modelKey === '' ? null : bot.modelKey,
             bot.color,
@@ -164,7 +174,7 @@ export function makeRoom(
             .prepare('INSERT OR IGNORE INTO entities (id, type, created_at) VALUES (?,?,?)')
             .run(spec.id, spec.type, 0);
     }
-    store.setMembers(spec.id, spec.members);
+    // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。
 
     const events: RoomEvent[] = [];
     const listeners = new Set<(event: RoomEvent) => void>();
@@ -202,10 +212,19 @@ export function makeRoom(
         runs.push(input.bot.name);
         models.push(input.modelKey);
         seen.push(input.messages);
+        /*
+         * `mockStream` 的序号是**这一轮里的第几步**（不是第几个模型）：
+         * 同一个 mock 实例在一步多调里会被反复 `doStream`，拿 `modelCalls.length` 当序号会一直停在 0。
+         */
+        let step = 0;
         const model = new MockLanguageModelV3({
             provider: 'stub',
             modelId: input.modelKey,
-            doStream: () => Promise.resolve(textReply(options.mockReply ?? 'ok')),
+            doStream: () => {
+                const index = step;
+                step += 1;
+                return Promise.resolve(options.mockStream?.(index) ?? textReply(options.mockReply ?? 'ok'));
+            },
         });
         modelCalls.push(model);
         // 只换 model；其余（system / 工具 / 变量增量 / steering）全走真路径

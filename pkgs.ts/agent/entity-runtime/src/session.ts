@@ -15,6 +15,7 @@
 import type { CompactEstimate, EventOrigin, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
+import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
 import { runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
@@ -298,6 +299,13 @@ export interface SessionDeps {
      * 不注入就无法让「窗口水位」在单测里成立。
      */
     windowTokens?: number;
+    /**
+     * 覆盖自动压缩的触发线（token）。返回 undefined = 用窗口推算（缺省口径）。
+     *
+     * 做成 **thunk** 而不是值：系统配置里改完要立刻生效，不必等房间 / 会话重建
+     * （用户 2026-12-09：设一个小值来测自动压缩）。
+     */
+    compactTriggerTokens?: () => number | undefined;
     /** 房间装配的工具（不传 = 内置 get_time） */
     tools?: ToolSet;
     toolsHint?: string;
@@ -471,7 +479,19 @@ export class BotSession {
 
     constructor(private readonly deps: SessionDeps) {
         const seed = deps.seed?.();
-        this.transcript = seed?.entries ?? [];
+        /*
+         * 老条目**读时升级成信封**（u222 c1）：信封之前写进 transcript 的 user 消息是裸文本，
+         * 直接拼进请求就和信封混排了。这里不回写磁盘（1.2G 会话文件、不可逆），
+         * 只在载入时换成等价的信封 —— 判据见 `legacyUserPartsOf`。
+         */
+        this.transcript = (seed?.entries ?? []).map((entry) => {
+            if (entry.message.role !== 'user' || entry.envelope !== undefined) return entry;
+            const content = entry.message.content;
+            const text = typeof content === 'string' ? content : '';
+            if (text.trim() === '') return entry;
+            const parts = legacyUserPartsOf(text);
+            return { ...entry, message: { ...entry.message, content: renderEnvelope(parts) }, envelope: parts };
+        });
         this.collapsed = seed?.collapsed ?? 0;
         this.lastUsage = seed?.usage;
         for (const [room, seq] of Object.entries(seed?.logSeqs ?? {})) {
@@ -1938,6 +1958,10 @@ export class BotSession {
                 ...(budgetWindowTokens === undefined ? {} : { windowTokens: budgetWindowTokens }),
                 ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
                 ...(options.force === true ? { force: true } : {}),
+                // 配置里的「覆盖触发线」（测自动压缩用）；没配就是 undefined ⇒ 走老口径
+                ...(this.deps.compactTriggerTokens?.() === undefined
+                    ? {}
+                    : { triggerTokens: this.deps.compactTriggerTokens?.() }),
                 ...(options.providedSummary === undefined ? {} : { providedSummary: options.providedSummary }),
                 ...(options.signal === undefined ? {} : { signal: options.signal }),
             });

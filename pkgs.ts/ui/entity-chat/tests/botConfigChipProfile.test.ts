@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { BotProfile } from '../src/store';
-import { profileOfRoom } from '../src/components/BotConfigChip';
+import { middleTruncate, profileOfRoom } from '../src/components/BotConfigChip';
 import type { Room } from '../src/model';
 
 function profile(id: string, type: string, modelKey: string): BotProfile {
@@ -51,5 +51,24 @@ describe('profileOfRoom', () => {
     it('没有成员（无 bot 的容器）才退回类型模板', () => {
         const room = { id: 'r', type: 'task', data: {}, members: [] } satisfies Room;
         expect(profileOfRoom(room, roles)?.id).toBe('p-other');
+    });
+});
+
+describe('middleTruncate（模型名首尾保留）', () => {
+    it('不超长时原样返回', () => {
+        expect(middleTruncate('m', 32)).toBe('m');
+    });
+
+    it('超长时中间省略：账号（左）与模型名（右）都还在', () => {
+        const key = 'gh@commandcode/deepseek/deepseek-v4.1-flash';
+        const shown = middleTruncate(key, 24);
+        expect(shown.length).toBeLessThanOrEqual(24);
+        expect(shown.startsWith('gh@command')).toBe(true);
+        expect(shown.endsWith('v4.1-flash')).toBe(true);
+        expect(shown).toContain('…');
+    });
+
+    it('截出来正好 max 个字符（不因省略号多一个）', () => {
+        expect(middleTruncate('abcdefghijklmnopqrstuvwxyz', 10)).toHaveLength(10);
     });
 });
