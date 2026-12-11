@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { yamlOfRawBody } from '../src/lib/raw-yaml';
+import { yamlOfRawBody, yamlOfValue } from '../src/lib/raw-yaml';
 
 const SYSTEM = '你是「diy」，这个实体的专属 bot。\nhelp:\n  about: |-\n    YAML 信封\n  vars:\n    - a\n    - b';
 
@@ -64,5 +64,42 @@ describe('Y2/Y3/Y6 内部 YAML 接成子节点', () => {
 describe('Y5 解不出 JSON', () => {
     it('原样返回，不抛', () => {
         expect(yamlOfRawBody('<html>502</html>')).toBe('<html>502</html>');
+    });
+});
+
+// 概览页签（属性表）走的是 `yamlOfValue`：用户 2026-12-11「需要格式化为 yaml 形式多行显示，
+// 现在是单行；还需要把内部 yaml 字符也接续为整个 yaml 子节点」。
+describe('Y6 yamlOfValue —— 属性表也排成 YAML，内层 YAML 接成子节点', () => {
+    it('多行字符串按行落下，成为一个子节点块（不再是一行转义串）', () => {
+        const text = yamlOfValue({
+            'gen_ai.system_instructions': 'help:\n  about: |-\n    你是 diy',
+            'gen_ai.request.model': 'deepseek-v4.1-flash',
+        });
+        const lines = text.split('\n');
+        expect(lines[0]).toBe('gen_ai.system_instructions:');
+        expect(lines[1]).toBe('  help:');
+        expect(lines[2]).toBe('    about: |-');
+        expect(lines[3]).toBe('      你是 diy');
+        expect(lines[4]).toBe('gen_ai.request.model: deepseek-v4.1-flash');
+        expect(text).not.toContain('\\n');
+    });
+
+    it('数字 / 布尔 / null 按标量写，嵌套对象逐层缩进', () => {
+        const text = yamlOfValue({
+            'diy2.llm.ttfb_ms': 2270,
+            'diy2.attrs.truncated': false,
+            nested: { a: 1, list: [1, 2] },
+            empty: null,
+        });
+        expect(text.split('\n')).toEqual([
+            'diy2.llm.ttfb_ms: 2270',
+            'diy2.attrs.truncated: false',
+            'nested:',
+            '  a: 1',
+            '  list:',
+            '    - 1',
+            '    - 2',
+            'empty: null',
+        ]);
     });
 });
