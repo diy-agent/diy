@@ -185,6 +185,26 @@ export function unitRowToYaml(row: Record<string, unknown>): string {
     return toYamlText(view);
 }
 
+/**
+ * 工具输出 / 任意对象 → 展示用 YAML（`todos` 这类 JSON 列先解开）。
+ *
+ * 为什么不是 `JSON.stringify`：用户 2026-12-11 又提了一次「嵌套 JSON 很难阅读」——
+ * 那次贴的正是 `unit_get` 的输出，`todos` 是 `"[{\"id\":\"c1\"…}]"` 一坨转义串。
+ * 源码视图（`unitRowToYaml`）早就是 YAML 了，工具结果这块还落在 JSON 上，两边不一致。
+ */
+export function toYamlDisplay(value: unknown): string {
+    const decode = (v: unknown): unknown => {
+        if (Array.isArray(v)) return v.map(decode);
+        if (v !== null && typeof v === 'object') {
+            return Object.fromEntries(
+                Object.entries(v as Record<string, unknown>).map(([key, item]) => [key, decodeCell(key, decode(item))]),
+            );
+        }
+        return v;
+    };
+    return toYamlText(decode(value));
+}
+
 function decodeCell(key: string, v: unknown): unknown {
     if (typeof v === 'number' && key.endsWith('_at') && v > 1_000_000_000_000) return isoLocal(v);
     if (typeof v !== 'string' || !JSON_COLUMNS.has(key)) return v;
