@@ -15,7 +15,6 @@ import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
 import { CostChip } from './CostChip';
 import { JobsChip } from './JobsChip';
-import { TurnTracePanel } from './TurnTracePanel';
 import type { Room } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
 
@@ -25,10 +24,9 @@ export function ComposerBar({ room, onManageRoles }: { room: Room; onManageRoles
             {/* 底栏不再画「bot 头像 + 名字」（用户 2026-12-09：没啥用，白占地方）——
                 「这句话发给谁」看输入框里的 @ 候选：没 @ 就是主 bot，@ 了谁候选里就剩谁。 */}
             <ContextPanel room={room} side="up" />
-            {/* 「这一轮怎么跑的」（u28）：过程数据来自 OTel 内存 span（不跳 Jaeger）。
-                「实际发了什么」已从核心事件里移除（2026-12-11）：那是 OTel 观测，
-                用 `diy2 traces inspect` 或外部观测后端看。 */}
-            <TurnTracePanel room={room} />
+            {/* 底栏原来有枚「执行链」按钮（u28）：弹一个小树看这一轮怎么跑的。
+                2026-12-11 用户：「顺便把『执行链』这个按钮删掉」—— 区域 tab「执行」就是
+                同一份数据（而且能排序、能看详情），底栏这枚是重复入口，白占一格。 */}
             <CostChip room={room} />
             <BotConfigChip room={room} onManageRoles={onManageRoles} />
             <JobsChip />

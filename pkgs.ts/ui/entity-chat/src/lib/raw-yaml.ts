@@ -125,6 +125,24 @@ function emitArray(out: string[], indent: number, value: unknown[]): void {
 }
 
 /**
+ * 任意值 → YAML 形状的多行文本（概览页签用：属性表原来是一条条单行 JSON 串）。
+ *
+ * 与 `yamlOfRawBody` 共用同一套排版：多行字符串按行落下、内层 YAML 因此接成子节点；
+ * 单行标量照旧 `key: value`。键序保持原样（属性表没有「model / messages」那种人熟悉
+ * 的固定次序，按 span 写出来的顺序读最省事）。
+ */
+export function yamlOfValue(value: unknown): string {
+    const out: string[] = [];
+    if (Array.isArray(value)) emitArray(out, 0, value);
+    else if (value !== null && typeof value === 'object') emitObject(out, 0, value as Record<string, unknown>);
+    else if (typeof value === 'string') {
+        if (!value.includes('\n')) out.push(value);
+        else emitString(out, 0, value);
+    } else out.push(scalarText(value) ?? String(value));
+    return out.join('\n');
+}
+
+/**
  * 原始请求体 → YAML 形状的多行文本。
  *
  * 解不出 JSON（网关包了层 HTML / 半截包）时**原样返回** —— 反而要看它长什么样，

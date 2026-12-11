@@ -39,14 +39,20 @@ function SheetContent({
     children,
     side = 'right',
     showCloseButton = true,
+    hideOverlay = false,
     ...props
 }: SheetPrimitive.Popup.Props & {
     side?: 'top' | 'right' | 'bottom' | 'left';
     showCloseButton?: boolean;
+    /**
+     * 不要遮罩。给**非模态**抽屉用（`<Sheet modal={false}>`）：那时人还要点底下的列表
+     * —— 执行视图就是这种（点同一行收起、点另一行换内容）。模态抽屉照旧带遮罩。
+     */
+    hideOverlay?: boolean;
 }) {
     return (
         <SheetPortal>
-            <SheetOverlay />
+            {hideOverlay ? null : <SheetOverlay />}
             <SheetPrimitive.Popup
                 data-slot="sheet-content"
                 data-side={side}

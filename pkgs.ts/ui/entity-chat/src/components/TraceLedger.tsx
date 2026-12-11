@@ -15,14 +15,38 @@
 //
 // 与「对话」视图的分工：那个说「谁说了什么」（给人读），这个说「机器做了什么」
 // （给排查读）。两个视图看**同一份数据**，数字必须对得上。
+//
+// 2026-12-11 用户改形态（两条需求 u60 / u61）：
+//   「做执行卡的列表变成 table，可以排序，右侧详情可以点开，形式类似 drawer，
+//     和老 diy1 app 的任务表的任务详情一样，点击一下弹出，再点一下消失」
+// 于是「左列表 + 右常驻半屏」变成「一张可排序的表 + 右滑的 Sheet」。为什么这样更好：
+//   · 半屏把两边的宽度都压到 340px 左右（真机会话区只有约 680px），正文没法读；
+//   · 表格能按耗时 / token / 花费 / 体量排 —— 「这一轮时间都去哪了」不用逐个点开；
+//   · 抽屉是**覆盖**：读详情时表的列不重新折行，关掉就回到原处。
 
-import { ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
 import * as React from 'react';
 
+import {
+    Button,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+    Sheet,
+    SheetContent,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@diy-agent/ui-shadcn';
 
 import { diy2 as client } from '../store';
 import { bytesOf, reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
-import { yamlOfRawBody } from '../lib/raw-yaml';
+import { yamlOfRawBody, yamlOfValue } from '../lib/raw-yaml';
 import { CodePane, FoldHeader, SideBySideDiff } from './CodePane';
 
 /** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
@@ -458,22 +482,19 @@ function TextBlock({ text, empty }: { text?: string; empty: string }): React.JSX
     );
 }
 
-/** 属性列表（概览页签） */
+/**
+ * 属性列表（概览页签）—— 排成 YAML，不再一条条单行。
+ *
+ * 用户 2026-12-11：「需要格式化为 yaml 形式多行显示，现在是单行；还需要把内部 yaml
+ * 字符也接续为整个 yaml 子节点，方便阅读」。原来一行的代价很实在：`gen_ai.system_instructions`
+ * 是一段 69KB 的 YAML（diy 的信封），挤成一行只能横向滚，`help:` / `about:` 全看不见。
+ */
 function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Element {
-    return (
-        <>
-            {Object.entries(attrs)
-                .filter(([key]) => !key.startsWith('session.'))
-                .map(([key, value]) => (
-                    <div key={key} className="flex gap-2 py-0.5 text-xs">
-                        <span className="shrink-0 font-mono text-muted-foreground">{key}</span>
-                        <span className="break-all text-foreground">
-                            {typeof value === 'string' ? value : JSON.stringify(value)}
-                        </span>
-                    </div>
-                ))}
-        </>
+    const yaml = React.useMemo(
+        () => yamlOfValue(Object.fromEntries(Object.entries(attrs).filter(([key]) => !key.startsWith('session.')))),
+        [attrs],
     );
+    return <CodePane text={yaml} empty="（这一步没有属性）" />;
 }
 
 /**
@@ -1086,7 +1107,8 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <div className="border-b border-border px-3 py-2">
+            {/* 抽屉右上角有关闭按钮（Sheet 自带），标题行让出那 40px，否则耗时会压在 X 下面 */}
+            <div className="border-b border-border py-2 pr-12 pl-3">
                 <div className="flex items-center gap-2 text-xs">
                     <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
                     {row.subtitle === undefined ? null : (
@@ -1141,90 +1163,306 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
  * 选中态用 `bg-accent`（语义色，见 DESIGN）；增量徽标留在行上 ——
  * 人不用点开也能看出「这一轮为什么变大」。
  */
-function RowButton({
-    row,
-    selected,
-    onSelect,
-}: {
+/**
+ * 表格的一行：**哪一轮的第几步**。
+ *
+ * `turns` 是「新→旧」（与对话视图一致：最新在上），但表格按发生顺序读才是时间线，
+ * 所以摊平时倒过来 —— 轮号仍按「最老的是第 1 轮」算，免得翻个顺序就把编号改掉。
+ */
+export interface LedgerEntry {
+    turnId: string;
+    /** 第几轮（1 起，最老的轮是 1） */
+    turnNumber: number;
+    turnDurationMs?: number;
+    /** 这一行在它自己那一轮里的下标（与 `LedgerTurn.rows` 同一套，供 `RowDetail` 定位） */
+    rowIndex: number;
     row: LedgerRow;
-    selected: boolean;
-    onSelect: () => void;
+}
+
+/** 行的稳定键：轮 + 行下标（跨排序不变，抽屉与焦点还原都靠它） */
+export function keyOfEntry(entry: LedgerEntry): string {
+    return `${entry.turnId}#${String(entry.rowIndex)}`;
+}
+
+/** 轮（新→旧）→ 表格行（老→新，轮内按发生顺序） */
+export function ledgerEntriesOf(turns: readonly LedgerTurn[]): LedgerEntry[] {
+    const entries: LedgerEntry[] = [];
+    // `turns` 是「新→旧」（与对话视图一致），表格是时间线，所以**倒着摊**
+    const chronological = [...turns].reverse();
+    for (const [index, turn] of chronological.entries()) {
+        const turnNumber = index + 1; // 最老的轮 = 第 1 轮
+        turn.rows.forEach((row, rowIndex) => {
+            entries.push({
+                turnId: turn.turnId,
+                turnNumber,
+                ...(turn.durationMs === undefined ? {} : { turnDurationMs: turn.durationMs }),
+                rowIndex,
+                row,
+            });
+        });
+    }
+    return entries;
+}
+
+/** 可排序的列。`at` 是缺省列（原来账本就是时间序，换成表不该把阅读顺序也换掉） */
+export type LedgerSortKey = 'at' | 'turn' | 'duration' | 'input' | 'cost' | 'ttfb' | 'bytes';
+
+export interface LedgerSort {
+    readonly key: LedgerSortKey;
+    readonly desc: boolean;
+}
+
+/**
+ * 这一行在某一列上的值。`null` = 这一行没有这个数（工具行没有 token / 花费）——
+ * **缺值永远排最后**，不装成 0：装成 0 的话它会在「按耗时升序」时混进最快那一头，
+ * 而它压根不是一次模型调用。
+ */
+function sortValueOf(entry: LedgerEntry, key: LedgerSortKey): number | null {
+    const attrs = entry.row.attrs;
+    if (key === 'at') {
+        const at = Date.parse(entry.row.at);
+        return Number.isNaN(at) ? null : at;
+    }
+    if (key === 'turn') return entry.turnNumber;
+    if (key === 'duration') return entry.row.durationMs ?? null;
+    if (key === 'input') return num(attrs['gen_ai.usage.input_tokens']) ?? null;
+    if (key === 'cost') return num(attrs['gen_ai.usage.cost']) ?? null;
+    if (key === 'ttfb') return num(attrs['diy2.llm.ttfb_ms']) ?? null;
+    // 体量 = 三段之和：只按 messages 排会漏掉「工具定义突然变大」这种膨胀（真机上 tools 有 32KB）
+    const parts = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
+        .map((name) => num(attrs[name]))
+        .filter((value): value is number => value !== undefined);
+    return parts.length === 0 ? null : parts.reduce((sum, value) => sum + value, 0);
+}
+
+/**
+ * 排序：按列值排，**同值保持原来的发生顺序**（稳定排序）。
+ *
+ * 稳定性不是细节：按「耗时」排会有好几行都是 `-1`（工具行没有 token），
+ * 不稳定的话每次重排它们都乱跳，看起来像数据在变。
+ */
+export function sortLedgerEntries(entries: readonly LedgerEntry[], sort: LedgerSort): LedgerEntry[] {
+    return entries
+        .map((entry, index) => ({ entry, index }))
+        .sort((a, b) => {
+            const left = sortValueOf(a.entry, sort.key);
+            const right = sortValueOf(b.entry, sort.key);
+            // 缺值永远最后（不随方向翻）
+            if (left === null || right === null) {
+                if (left === right) return a.index - b.index;
+                return left === null ? 1 : -1;
+            }
+            if (left !== right) return sort.desc ? right - left : left - right;
+            return a.index - b.index;
+        })
+        .map((item) => item.entry);
+}
+
+/** 点同一行第二次 = 关（用户 2026-12-11：「点击一下弹出，再点一下消失」） */
+export function nextSelection(current: string | null, key: string): string | null {
+    return current === key ? null : key;
+}
+
+/** 列的宽度与在哪个断点出现：窄屏只留「时刻 / 轮 / 步 / 耗时」，其余按需出现 */
+/**
+ * 列的可见性按**容器**宽算，不按视口宽（`@container`）：
+ * 真机上这个视图所在的会话区只有约 400px，而窗口是 1280 —— 用 `md:` / `lg:` 这类视口断点
+ * 会把 7 列全塞进 400px，表自己横向溢出，人得左右拖着看（第一版就这么错了）。
+ * 容器宽够了才逐列出现：时刻 / 步 / 耗时永远在，其余按 36rem / 42rem / 48rem 递进。
+ */
+/**
+ * 一列在这档容器宽下出不出现 —— **表头与单元格共用这一份**。
+ * 分开写两份的下场是「表头藏了、格子还在」：真机上看到的就是一格一格错开的宽度。
+ */
+const VIS_OF: Record<LedgerSortKey, string> = {
+    at: '',
+    turn: 'hidden @xl:table-cell',
+    duration: '',
+    input: 'hidden @3xl:table-cell',
+    cost: 'hidden @3xl:table-cell',
+    ttfb: 'hidden @4xl:table-cell',
+    bytes: 'hidden @4xl:table-cell',
+};
+
+const LABEL_OF: Record<LedgerSortKey, string> = {
+    at: '时刻',
+    turn: '轮',
+    duration: '耗时',
+    input: 'tok',
+    cost: '花费',
+    ttfb: '首字',
+    bytes: '体量',
+};
+
+const SORTABLE: readonly { key: LedgerSortKey; label: string }[] = [
+    { key: 'at', label: '时刻' },
+    { key: 'turn', label: '轮' },
+    { key: 'duration', label: '耗时' },
+    { key: 'input', label: 'tok' },
+    { key: 'cost', label: '花费' },
+    { key: 'ttfb', label: '首字' },
+    { key: 'bytes', label: '体量' },
+];
+
+function SortHead({
+    column,
+    sort,
+    onSortChange,
+}: {
+    column: (typeof SORTABLE)[number];
+    sort: LedgerSort;
+    onSortChange: (next: LedgerSort) => void;
 }): React.JSX.Element {
+    const active = sort.key === column.key;
+    // 点已排序的列 = 换方向；点别的列 = 换列并从升序开始（人的预期是「先小到大再反过来」）
+    const toggle = (): void => {
+        onSortChange(active ? { key: column.key, desc: !sort.desc } : { key: column.key, desc: false });
+    };
     return (
-        <button
-            type="button"
-            onClick={onSelect}
-            aria-pressed={selected}
-            className={`flex w-full flex-col gap-0.5 border-b border-border/50 px-3 py-1.5 text-left text-xs last:border-b-0 ${
-                selected ? 'bg-accent' : 'hover:bg-accent/60'
-            }`}
+        <TableHead
+            className={`${VIS_OF[column.key]} ${column.key === 'at' || column.key === 'turn' ? 'text-left' : 'text-right'} text-xs`}
+            aria-sort={active ? (sort.desc ? 'descending' : 'ascending') : 'none'}
         >
-            <span className="flex items-center gap-2">
-                <ChevronRight className={`size-3 shrink-0 opacity-60 ${selected ? '' : 'invisible'}`} />
-                <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
-                {row.subtitle === undefined ? null : (
-                    <span className="min-w-0 truncate text-muted-foreground">{row.subtitle}</span>
+            <button
+                type="button"
+                onClick={toggle}
+                className={`inline-flex items-center gap-1 ${active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                title={`按${column.label}排序`}
+            >
+                {column.label}
+                {active ? (
+                    sort.desc ? (
+                        <ArrowDown className="size-3" />
+                    ) : (
+                        <ArrowUp className="size-3" />
+                    )
+                ) : (
+                    <ChevronsUpDown className="size-3 opacity-40" />
                 )}
-                <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{ms(row.durationMs)}</span>
-                {row.failed ? <span className="shrink-0 text-destructive">失败</span> : null}
-            </span>
-            {row.metrics.length === 0 ? null : (
-                <span className="flex flex-wrap gap-x-2 pl-5 tabular-nums text-muted-foreground">
-                    {row.metrics.slice(0, 6).map((metric) => (
-                        <span key={metric.key}>
-                            <span className="opacity-60">{metric.key} </span>
-                            {metric.text}
-                        </span>
-                    ))}
-                </span>
-            )}
-            {row.deltaBadge === undefined ? null : (
-                <span className="min-w-0 truncate pl-5 text-muted-foreground">
-                    <span className="opacity-60">较上一步 </span>
-                    {row.deltaBadge}
-                </span>
-            )}
-        </button>
+            </button>
+        </TableHead>
     );
 }
 
-/** 一轮：轮头 + 行 */
-function LedgerTurnView({
-    turn,
-    index,
-    total,
-    active,
-    onSelect,
+/** 一行：点它开抽屉；再点同一行关（选中态跟着 `selectedKey`） */
+function LedgerTableRow({
+    entry,
+    selected,
+    onOpen,
+    rowRef,
 }: {
-    turn: LedgerTurn;
-    index: number;
-    total: number;
-    /** 当前选中的是（哪一轮的第几步）；不在这轮里就全部未选中 */
-    active: { turnId: string; index: number } | null;
-    onSelect: (rowIndex: number) => void;
+    entry: LedgerEntry;
+    selected: boolean;
+    onOpen: () => void;
+    rowRef: (element: HTMLTableRowElement | null) => void;
+}): React.JSX.Element {
+    const row = entry.row;
+    const metricOf = (key: string): string | undefined => row.metrics.find((metric) => metric.key === key)?.text;
+    const bytes = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
+        .map((name) => num(row.attrs[name]))
+        .filter((value): value is number => value !== undefined);
+    const time = row.at.length >= 19 ? row.at.slice(11, 19) : row.at;
+    return (
+        <TableRow
+            ref={rowRef}
+            data-state={selected ? 'selected' : undefined}
+            tabIndex={0}
+            onClick={onOpen}
+            onKeyDown={(event) => {
+                // 行是 div 质感的东西，但键盘也要能打开：Enter / Space 与点击同一个动作
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                onOpen();
+            }}
+            className="cursor-pointer text-xs"
+            title={`${row.title}${row.subtitle === undefined ? '' : ` · ${row.subtitle}`} · ${entry.turnId}`}
+        >
+            <TableCell className={`${VIS_OF.at} tabular-nums text-muted-foreground`}>
+                <span className="block">{time}</span>
+                {/* 窄容器下「轮」这一列是藏着的 —— 但「第几轮」是分组信息，不能跟着消失 */}
+                <span className="block text-xs opacity-60 @xl:hidden">第 {String(entry.turnNumber)} 轮</span>
+            </TableCell>
+            <TableCell className={`${VIS_OF.turn} text-muted-foreground`}>
+                第 {String(entry.turnNumber)} 轮
+                {entry.turnDurationMs === undefined ? null : (
+                    <span className="ml-1 tabular-nums opacity-60">{ms(entry.turnDurationMs)}</span>
+                )}
+            </TableCell>
+            {/* `w-full max-w-0` + 内层 `truncate`：唯一**可伸缩**的那一列。
+                没有它，`cn-table-cell` 的 `whitespace-nowrap` 会让长文案把整张表撑到 650px
+                （容器才 371px，于是每行都要横向拖），这条是表格布局的关键一格。 */}
+            <TableCell className="w-full max-w-0">
+                <span className="flex min-w-0 items-center gap-1.5">
+                    <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
+                    {row.subtitle === undefined ? null : (
+                        <span className="min-w-0 truncate text-muted-foreground">{row.subtitle}</span>
+                    )}
+                    {row.failed ? <span className="shrink-0 text-destructive">失败</span> : null}
+                </span>
+                {/* 指标列藏起来的时候（窄容器），把最要紧的三个塞回行内 —— 不然「这一行为什么慢 / 贵」得点开才知道 */}
+                <span className="mt-0.5 flex gap-x-2 truncate text-xs text-muted-foreground @3xl:hidden">
+                    {metricOf('tok') === undefined ? null : <span>{metricOf('tok')}</span>}
+                    {metricOf('cost') === undefined ? null : <span>{metricOf('cost')}</span>}
+                    {metricOf('ttfb') === undefined ? null : <span>首字 {metricOf('ttfb')}</span>}
+                </span>
+                {row.deltaBadge === undefined ? null : (
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                        <span className="opacity-60">较上一步 </span>
+                        {row.deltaBadge}
+                    </span>
+                )}
+            </TableCell>
+            <TableCell className={`${VIS_OF.duration} text-right tabular-nums`}>{ms(row.durationMs)}</TableCell>
+            <TableCell className={`${VIS_OF.input} text-right tabular-nums`}>{metricOf('tok') ?? '—'}</TableCell>
+            <TableCell className={`${VIS_OF.cost} text-right tabular-nums`}>{metricOf('cost') ?? '—'}</TableCell>
+            <TableCell className={`${VIS_OF.ttfb} text-right tabular-nums`}>{metricOf('ttfb') ?? '—'}</TableCell>
+            <TableCell className={`${VIS_OF.bytes} text-right tabular-nums`}>
+                {bytes.length === 0 ? '—' : kb(bytes.reduce((sum, value) => sum + value, 0))}
+            </TableCell>
+        </TableRow>
+    );
+}
+
+/** 表 + 表头（纯展示：排序状态与选中由外面给，SSR 也能钉住结构） */
+export function LedgerTable({
+    entries,
+    sort,
+    onSortChange,
+    selectedKey,
+    onOpen,
+    rowRefOf,
+}: {
+    entries: readonly LedgerEntry[];
+    sort: LedgerSort;
+    onSortChange: (next: LedgerSort) => void;
+    selectedKey: string | null;
+    onOpen: (key: string) => void;
+    rowRefOf?: (key: string) => (element: HTMLTableRowElement | null) => void;
 }): React.JSX.Element {
     return (
-        <div className="overflow-hidden rounded-md border border-border">
-            <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-3 py-1.5 text-xs">
-                <span className="font-medium text-foreground">第 {String(total - index)} 轮</span>
-                <span className="tabular-nums text-muted-foreground">{ms(turn.durationMs)}</span>
-                <span className="text-muted-foreground">{turn.rows.length} 步</span>
-                {turn.failed ? <span className="text-destructive">有失败</span> : null}
-                <span className="ml-auto font-mono text-muted-foreground">{turn.turnId}</span>
-            </div>
-            {turn.rows.length === 0 ? (
-                <div className="px-3 py-2 text-xs text-muted-foreground">这一轮没有可展示的步骤</div>
-            ) : (
-                turn.rows.map((row, rowIndex) => (
-                    <RowButton
-                        key={`${row.kind}-${String(rowIndex)}`}
-                        row={row}
-                        selected={active?.turnId === turn.turnId && active.index === rowIndex}
-                        onSelect={() => onSelect(rowIndex)}
-                    />
-                ))
-            )}
-        </div>
+        <Table>
+            <TableHeader className="sticky top-0 z-10 bg-background">
+                <TableRow>
+                    {SORTABLE.map((column) => (
+                        <SortHead key={column.key} column={column} sort={sort} onSortChange={onSortChange} />
+                    ))}
+                </TableRow>
+            </TableHeader>
+            <TableBody>
+                {entries.map((entry) => {
+                    const key = keyOfEntry(entry);
+                    return (
+                        <LedgerTableRow
+                            key={key}
+                            entry={entry}
+                            selected={key === selectedKey}
+                            onOpen={() => onOpen(key)}
+                            rowRef={rowRefOf?.(key) ?? ((): void => undefined)}
+                        />
+                    );
+                })}
+            </TableBody>
+        </Table>
     );
 }
 
@@ -1311,25 +1549,35 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     const turns = React.useMemo(() => buildLedger(spans ?? []), [spans]);
 
     /**
-     * 选中「哪一轮的第几步」。缺省 = 最新一轮里**最后一个模型请求** ——
-     * 人打开执行视图最想看的是「刚刚那一步」。
+     * 排序：缺省按时刻升序（原来账本就是时间序）。
+     *
+     * 状态放在这一层而不是「每轮一个」：人点了「按耗时排」是想看**整场**最慢的那几步，
+     * 不是每轮内部各排一次（那样列头点了跟没点一样）。
      */
-    const [selected, setSelected] = React.useState<{ turnId: string; index: number } | null>(null);
-    const fallback = React.useMemo(() => {
-        const turn = turns[0];
-        if (turn === undefined) return null;
-        let lastRequest = -1;
-        turn.rows.forEach((row, rowIndex) => {
-            if (row.kind === 'request') lastRequest = rowIndex;
-        });
-        return { turnId: turn.turnId, index: lastRequest >= 0 ? lastRequest : 0 };
-    }, [turns]);
-    const active = selected ?? fallback;
-    const activeRow = React.useMemo(() => {
-        if (active === null) return undefined;
-        const turn = turns.find((item) => item.turnId === active.turnId);
-        return turn?.rows[active.index];
-    }, [turns, active]);
+    const [sort, setSort] = React.useState<LedgerSort>({ key: 'at', desc: false });
+    /**
+     * 打开着的是哪一行（`turnId#rowIndex`）。**不再**缺省选中最后一个请求 ——
+     * 抽屉一进来就盖住半张表，等于「打开执行视图先被挡一下」。
+     */
+    const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
+    const rowRefs = React.useRef(new Map<string, HTMLTableRowElement | null>());
+
+    const entries = React.useMemo(() => sortLedgerEntries(ledgerEntriesOf(turns), sort), [turns, sort]);
+    const activeEntry = React.useMemo(
+        () => entries.find((entry) => keyOfEntry(entry) === selectedKey),
+        [entries, selectedKey],
+    );
+
+    const open = (key: string): void => {
+        setSelectedKey((current) => nextSelection(current, key));
+    };
+    const close = (): void => {
+        // 关掉后焦点回到刚才那一行：键盘用户的落点不许飘到 body（ESC 之后还得能接着按方向键）
+        const key = selectedKey;
+        setSelectedKey(null);
+        if (key === null) return;
+        requestAnimationFrame(() => rowRefs.current.get(key)?.focus());
+    };
 
     if (failed !== undefined) {
         return <div className="p-6 text-sm text-destructive">{failed}</div>;
@@ -1359,44 +1607,103 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         );
     }
     return (
-        <div className="flex h-full min-h-0 flex-col gap-2 p-3 md:flex-row">
-            {/* 左：账本（按轮分组，点行 = 选中） */}
-            <div className="flex min-h-0 flex-col gap-2 overflow-auto md:w-1/2">
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <span>{turns.length} 轮</span>
-                    <span>·</span>
-                    <span>{spans.length} 条 span</span>
-                    <span>·</span>
-                    {/* 说清数据怎么来的 —— 改成推送后这里还写着「每 2 秒刷新」（u32 的遗留文案） */}
-                    <span>
-                        {source === 'disk'
-                            ? '来自落盘（内存里没有这个房间的 span，读的是 log/trace）'
-                            : '来自内存，实时推送（不用等落盘）'}
-                    </span>
-                </div>
-                {turns.map((turn, index) => (
-                    <LedgerTurnView
-                        key={turn.turnId}
-                        turn={turn}
-                        index={index}
-                        total={turns.length}
-                        active={active}
-                        onSelect={(rowIndex) => setSelected({ turnId: turn.turnId, index: rowIndex })}
-                    />
-                ))}
+        <div className="flex h-full min-h-0 flex-col gap-2 p-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span>{turns.length} 轮</span>
+                <span>·</span>
+                <span>{entries.length} 步</span>
+                <span>·</span>
+                {/* 说清数据怎么来的 —— 改成推送后这里还写着「每 2 秒刷新」（u32 的遗留文案） */}
+                <span>
+                    {source === 'disk'
+                        ? '来自落盘（内存里没有这个房间的 span，读的是 log/trace）'
+                        : '来自内存，实时推送（不用等落盘）'}
+                </span>
+                <span>点一行看详情，再点一次收起</span>
+                {/* 窄容器下列头会藏起来（tok / 花费 / 首字 / 体量），排序不能跟着消失 ——
+                    这里给一份**不论宽度都在**的排序入口 */}
+                <span className="ml-auto flex items-center gap-1">
+                    <span className="opacity-60">排序</span>
+                    <Select
+                        value={sort.key}
+                        onValueChange={(next) => {
+                            if (next !== null) setSort({ key: next as LedgerSortKey, desc: sort.desc });
+                        }}
+                    >
+                        <SelectTrigger size="sm" aria-label="排序依据">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {SORTABLE.map((column) => (
+                                <SelectItem key={column.key} value={column.key}>
+                                    {column.label}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => {
+                            setSort({ ...sort, desc: !sort.desc });
+                        }}
+                        aria-label={sort.desc ? `改为按${LABEL_OF[sort.key]}升序` : `改为按${LABEL_OF[sort.key]}降序`}
+                    >
+                        {sort.desc ? <ArrowDown className="size-3.5" /> : <ArrowUp className="size-3.5" />}
+                    </Button>
+                </span>
             </div>
-            {/* 右：选中那一步的详情 */}
-            <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border md:w-1/2">
-                {activeRow === undefined ? (
-                    <div className="p-4 text-xs text-muted-foreground">左边选一步，这里看它到底做了什么。</div>
-                ) : (
-                    <RowDetail
-                        key={`${active?.turnId ?? ''}-${String(active?.index ?? -1)}`}
-                        row={activeRow}
-                        turnId={active?.turnId ?? ''}
-                    />
-                )}
+            {/* `@container`：上面那些 `@xl:` / `@3xl:` 列变体按**这个盒子**的宽度算 */}
+            <div className="@container min-h-0 flex-1 overflow-auto rounded-md border border-border">
+                <LedgerTable
+                    entries={entries}
+                    sort={sort}
+                    onSortChange={setSort}
+                    selectedKey={selectedKey}
+                    onOpen={open}
+                    rowRefOf={(key) => (element) => {
+                        // 回调 ref：行挂上 / 卸下时更新，focus 还原按 key 取
+                        if (element === null) rowRefs.current.delete(key);
+                        else rowRefs.current.set(key, element);
+                    }}
+                />
             </div>
+            {/* 详情：右侧抽屉，**覆盖**而不是挤压 —— 半屏那版把两边都压到 340px，正文没法读 */}
+            {/*
+             * **非模态**（`modal={false}` + 无遮罩）：用户要的「再点一下消失」意味着抛物线的
+             * 另一边还得能点 —— 有遮罩时第二次点击落在遮罩上，视线里那行根本点不到。
+             * 关掉遮罩后：点同一行 = 关、点另一行 = 换内容、点别处不动（读正文时表还在）。
+             */}
+            <Sheet
+                open={activeEntry !== undefined}
+                modal={false}
+                /*
+                 * 别让「点到外面」自动收起：非模态抽屉在**焦点离开**时也会关（Base UI 的
+                 * focusOut），于是「点同一行关掉」会先触发一次 focusOut 关闭、紧接着行上的
+                 * 点击又把它打开 —— 表现就是「点两次没反应」（真机验到过）。
+                 * 收起只走三条路：点同一行 / ESC / 右上角 X。
+                 */
+                disablePointerDismissal
+                onOpenChange={(next) => {
+                    if (!next) close();
+                }}
+            >
+                <SheetContent
+                    side="right"
+                    hideOverlay
+                    // 宽度要压过 SheetContent 自带的 `data-[side=right]:sm:max-w-sm`（384px）——
+                    // 详情里有代码块与并排 diff，384 读不了；同一变体前缀才覆盖得掉
+                    className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+                >
+                    {activeEntry === undefined ? null : (
+                        <RowDetail
+                            key={selectedKey ?? ''}
+                            row={activeEntry.row}
+                            turnId={activeEntry.turnId}
+                        />
+                    )}
+                </SheetContent>
+            </Sheet>
         </div>
     );
 }
