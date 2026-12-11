@@ -459,7 +459,7 @@ export function tracesHandlers(): {
 /** 一条「慢调用」（u35）：横跨 RPC / 工具 / DB / LLM，形状统一才好混排 */
 export interface SlowCall {
     readonly name: string;
-    /** 给人看的类别：`模型请求` / `工具 bash` / `DB select` / `RPC chat.requests` / … */
+    /** 给人看的类别：`模型请求` / `工具 bash` / `DB select` / `RPC flow.status` / … */
     readonly label: string;
     readonly durationMs: number;
     /** 占总时长的百分比（0~100，一位小数） */
