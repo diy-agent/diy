@@ -831,6 +831,34 @@ describe('中断的轮次', () => {
         expect(storedTurnIdOf(restarted.store, 'msg-old')).toBe(answered[0]?.turnId);
     });
 
+    // 启动时的自动恢复 + 人在界面上点「恢复房间」会同时进同一个房间（##83）。
+    // 两份 recover 各给同一个旧轮收口 → 两条中断事实 + 两条队列项，先到的那条带着
+    // **已被收口的旧轮**再跑一遍。这里锁“只跑一遍”。
+    it('并发 recover：同一个房间只跑一遍，旧轮不重复收口', async () => {
+        const h = makeRoom();
+        h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-race', at: 1_700_000_000_000 });
+        h.store.setDelivery({
+            roomId: h.spec.id,
+            messageId: 'msg-race',
+            botId: BOT_A.id,
+            state: 'working',
+            turn: 3,
+            turnId: 'turn-race',
+            text: '并发恢复时只该被投一次',
+        });
+
+        const restarted = h.rebuild();
+        await Promise.all([restarted.room.recover(), restarted.room.recover()]);
+        await waitFor(() => restarted.room.deliveries().every((d) => d.state === 'delivered'));
+
+        // 中断事实只有一条（收口一遍）
+        expect(interruptedOf(restarted).map((it) => it.turnId)).toEqual(['turn-race']);
+        // 回答也只有一条（没有第二条带着旧轮再跑）
+        const answered = restarted.items().filter((it) => it.type === 'chat' && it.author?.role === 'bot');
+        expect(answered).toHaveLength(1);
+        expect(answered[0]?.turnId).not.toBe('turn-race');
+    });
+
     it('真中断的轮不会因为别的轮收尾被误删', async () => {
         const h = makeRoom();
         h.store.appendItem(h.spec.id, {

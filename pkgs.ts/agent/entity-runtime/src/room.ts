@@ -247,6 +247,8 @@ export class RoomActor {
      * `resumeUsage` 只查表（取走即删 —— 同一个 turnId 只会续跑一次）。
      */
     private readonly resumeSpend = new Map<string, TurnUsageTotal>();
+    /** `recover()` 正在跑（见 recover 的注释：并发进两次会把旧轮收口两遍、队列里塞两条同消息） */
+    private recovering = false;
     /**
      * 每个成员最近一次压缩请求的 keepTurns（botId → 轮数）。
      *
@@ -835,6 +837,25 @@ export class RoomActor {
      * 单个投递失败不中断其余：失败已经在 session 里落成事实，这里只记一行。
      */
     async recover(): Promise<void> {
+        /*
+         * **同一个房间同时只跑一遍**（2026-12-12，##83）。
+         *
+         * `recover()` 的 Promise 要到**整轮跑完**才 resolve（它 await post），跨度以分钟计；
+         * 而启动时的自动恢复（`recoverAll`）和人在界面上点「恢复房间」会同时进同一个房间。
+         * 两份 recover 读到同一批 `pendingDeliveries`，各自给旧轮收口、各自开新轮、
+         * 各自投同一条消息 —— 旧轮的中断事实落两遍，队列里还会出现两条同 messageId、
+         * turnId 不同的项，先到的那条带着**已经被收口的旧轮**再跑一遍。
+         */
+        if (this.recovering) return;
+        this.recovering = true;
+        try {
+            await this.recoverOnce();
+        } finally {
+            this.recovering = false;
+        }
+    }
+
+    private async recoverOnce(): Promise<void> {
         // 续跑要用的「崩溃前已花」随重启那一刻的 journal 重算一次：构造早于崩溃写入时
         // （同一个进程里多次 recover / 测试直接造现场）光靠构造时的快照会拿到空值。
         this.primeResumeSpend();
