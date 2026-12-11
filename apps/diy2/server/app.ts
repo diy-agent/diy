@@ -2051,19 +2051,15 @@ export async function createDiy2App(opts: {
                     return { ok: true, seq: store.readSeqOf(input.id) ?? input.seq };
                 },
                 /*
-                 * 这一摊停没停（2026-12-10，u239 / u57）：状态在 `bots.state` 上，
-                 * `pause` / `halt` 走 RoomActor（先取消在跑的那一轮），而不是直接改库 ——
-                 * 不然「取消了」与「记成暂停了」会分成两处、谁也没保证顺序。
+                 * `rooms.status` / `rooms.setStatus`（active / paused / stopped）**已删除**
+                 * （2026-12-11，u248「消除 room」）：全仓零调用。
+                 *
+                 * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
+                 *   · 工作流房的判据改成从 `flow_runs` 派生（`roomStatusOf(房)`，见 db.ts）；
+                 *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
+                 * 内部那套 `RoomActor.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
+                 * `recover()` 仍按它甄别「重启后要不要续跑」。
                  */
-                status: async ({ input }) => ({ status: store.roomStatusOf(input.id) }),
-                setStatus: async ({ input }) => {
-                    const actor = roomOf(input.id);
-                    if (actor === undefined) throw new Error(`房间不存在：${input.id}`);
-                    if (input.status === 'paused') actor.pause();
-                    else if (input.status === 'stopped') actor.halt();
-                    else actor.resume();
-                    return { status: store.roomStatusOf(input.id) };
-                },
             },
             bots: {
                 list: async () => {
