@@ -101,15 +101,21 @@ const none = (): KeptBoundary => ({ cut: 0, dropped: 0, retainedTokens: 0, kind:
  * @param retainTokens 保留量 = `W × 0.16`
  * @param triggerTokens 触发线 = `W − max(10%W, 16k)`；压完仍超它 ⇒ 不压
  * @param opts.force 手动压缩：跳过「压完仍超触发线」这条（内容再小也要真丢东西）
+ * @param opts.dropAll 保留 0 轮 = **一条不留**（跳过 user/轮首吸附，cut 落在末尾）。
+ *   只有调用方明确要「真 0 轮」时才给（见 `retainTokensForTurns` 的 keepTurns=0）。
  */
 export function selectKeptBoundary(
     messages: readonly BoundaryMessage[],
     retainTokens: number,
     triggerTokens: number,
-    opts: { force?: boolean; skipRetainedCheck?: boolean } = {},
+    opts: { force?: boolean; skipRetainedCheck?: boolean; dropAll?: boolean } = {},
 ): KeptBoundary {
     const n = messages.length;
-    if (n === 0 || !(retainTokens > 0)) return none();
+    if (n === 0) return none();
+    // 「保留 0 轮」：整段丢弃，不做 user/轮首吸附 —— 吸附的那一下正是
+    // 「0 轮也留最后 1 轮」的来路（2026-12-12 实测）。
+    if (opts.dropAll === true) return { cut: n, dropped: n, retainedTokens: 0, kind: 'drop' };
+    if (!(retainTokens > 0)) return none();
 
     // ① 从尾往前累加到 ≥ 保留量
     let acc = 0;

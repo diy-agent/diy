@@ -23,8 +23,9 @@ describe('retainTokensForTurns（手工压缩的保留量）', () => {
         expect(retainTokensForTurns(entries, 1)).toBeLessThan(retainTokensForTurns(entries, 2));
         // 要得比现有轮数多 = 全部（不会凭空加量）
         expect(retainTokensForTurns(entries, 9)).toBe(retainTokensForTurns(entries, 2));
-        // 0 = 压到头：保留量给最小（不是 0，判据要求 > 0 才有意义）
-        expect(retainTokensForTurns(entries, 0)).toBe(1);
+        // 0 = 真 0 轮（一条不留）：保留量给 0，由判据的 dropAll 分支整段丢
+        // （以前给 1 token，切点会吸到最近的 user ⇒ 实际留最后 1 轮）
+        expect(retainTokensForTurns(entries, 0)).toBe(0);
 
         // 无轮号 ⇒ 各自算一轮，否则「保 2 轮」会变成「保住整段种子」
         const untagged: TranscriptEntry[] = [

@@ -584,7 +584,21 @@ describe('BotSession', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
-    it('手动 forceCompact：历史很小、压完没有净收益 ⇒ 不压（不丢附件/上下文）', async () => {
+    it('手动 forceCompact：保留 0 轮 = 真 0 轮（整段丢，不留最后一轮）', async () => {
+        const h = makeSession({ seed: compressibleSeed });
+        const before = h.session.stats().entries;
+
+        const event = await h.session.forceCompact({ keepTurns: 0 });
+
+        expect(event).not.toBeNull();
+        // 以前 Math.max(1,0)=1 token ⇒ 切点吸到最近 user ⇒ 实际留最后 1 轮；现在是整段丢
+        expect(event?.dropped).toBe(before);
+        // 留下来的只有折叠说明本身（applyCollapsedNote 塞的那条 note），不是任何一轮对话
+        expect(h.session.stats().entries).toBe(1);
+        expect(JSON.stringify(h.session.context())).not.toContain('最新一句');
+    });
+
+    it('手动 forceCompact：单轮且保留 1 轮 ⇒ 没有可压的（切点必须在 user 上）', async () => {
         const seed = () => ({
             entries: [
                 { message: { role: 'user' as const, content: '很短的一句需求' }, origin: 'public' as const, turn: 1 },
@@ -596,7 +610,7 @@ describe('BotSession', () => {
             ],
         });
         const h = makeSession({ seed });
-        const event = await h.session.forceCompact({ keepTurns: 0 });
+        const event = await h.session.forceCompact({ keepTurns: 1 });
         expect(event).toBeNull();
         expect(h.session.stats().entries).toBe(2);
     });

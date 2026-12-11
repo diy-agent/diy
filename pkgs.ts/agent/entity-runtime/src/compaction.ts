@@ -255,6 +255,10 @@ export const DEFAULT_BUDGET: CompactionBudget = { keepTurns: 0 };
  * 无轮号的条目各自算一轮，否则「保 2 轮」会变成「保住整段种子」。
  */
 export function retainTokensForTurns(entries: readonly TranscriptEntry[], keepTurns: number): number {
+    // 保留 0 轮 = **一条不留**（2026-12-12 用户要的「真 0 轮」实验）：
+    // 以前返回 `Math.max(1, 0)` = 1 token，于是切点往前吸到最近的 user ⇒ 实际留最后 1 轮。
+    // 返回 0 交给判据的 `dropAll` 分支处理（不吸附、cut 落末尾）。
+    if (!(keepTurns > 0)) return 0;
     let acc = 0;
     let seen = 0;
     let last: number | undefined;
@@ -350,7 +354,11 @@ export const simpleCompactor: Compactor = {
             // 触发线与保留量两条都要覆盖（只覆盖触发线时，内部仍按窗口算触发线 ⇒ 白配）
             ...(overrideTriggerTokens === undefined ? {} : { triggerTokens: overrideTriggerTokens }),
             ...(force
-                ? { retainTokens: retainTokensForTurns(entries, budget.keepTurns) }
+                ? {
+                      retainTokens: retainTokensForTurns(entries, budget.keepTurns),
+                      // 0 轮 = 真 0 轮（整段丢，不吸附最后一轮）
+                      ...(budget.keepTurns > 0 ? {} : { dropAll: true }),
+                  }
                 : overrideRetain === undefined
                   ? {}
                   : { retainTokens: overrideRetain }),
