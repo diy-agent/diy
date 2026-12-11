@@ -262,11 +262,42 @@ function safeName(value: string): string {
 // `usage` 必须在这里：它是**花费的唯一事实来源**，被 commit 重写掉 = 这一轮的钱白花了（还查不到）
 const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step', 'usage']);
 
+/**
+ * 文件长到这个字节数，下一次 `commit()` 才真压缩（读全文件 + 整份重写）。
+ *
+ * 为什么要有阈值（2026-12-11）：`commit()` 原来**每轮**都整份读 + 解析 + 整份写，
+ * 实测最重的 bot 要 6~9 秒（1.4GB 会话日志那次事故）。轮末真正需要的只有「把快照落到文件末尾」，
+ * 那是一次 append —— 不读、不解析。压缩留到文件真长大了再做，顺带裁掉已结算轮的 `usage`。
+ *
+ * 取值：8MB ≈ 4~6 个满快照。太小会让压缩变频繁（每次压缩 = 一次整份读 + 写），
+ * 太大则 `load()` 每次重放的行数变多。与 `log/profile` 那种「几百 MB」不是一个量级。
+ */
+const COMPACT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * 压缩时要保留的旁证行（`compact` / `step` / `usage`）。
+ *
+ * `usage` 只留**最后一条 checkpoint 之后**的：已结算轮的账在 `turn_settlements` 里有一行汇总，
+ * 日志里那些逐条 `usage` 再也算不出新东西，留着只会让文件随轮数无界增长
+ * （实测 15,029 条 / 3.57MB，1 万轮约 77MB）。未闭合轮一条不删 —— 崩溃后补账靠的就是它。
+ *
+ * `step` / `compact` 是「发生过」的留档，量极小（几十条），全部保留。
+ */
 function sidecarLinesOf(file: string): string[] {
     try {
-        return parseJournal(readFileSync(file, 'utf8'))
-            .filter((record) => SIDECAR_TYPES.has(record.type))
-            .map((record) => line(record));
+        const records = parseJournal(readFileSync(file, 'utf8'));
+        let lastCheckpoint = -1;
+        for (let i = 0; i < records.length; i++) {
+            if (records[i]?.type === 'checkpoint') lastCheckpoint = i;
+        }
+        const kept: JournalRecord[] = [];
+        for (let i = 0; i < records.length; i++) {
+            const record = records[i];
+            if (record === undefined || !SIDECAR_TYPES.has(record.type)) continue;
+            if (record.type === 'usage' && i < lastCheckpoint) continue;
+            kept.push(record);
+        }
+        return kept.map((record) => line(record));
     } catch {
         // 文件不存在 / 读不出来：没有可保留的
         return [];
@@ -689,6 +720,24 @@ export function createSessionJournal(file: string): SessionJournal {
      */
     let cached: JournalSnapshot | undefined;
 
+    /**
+     * 首次 `commit()` 时检查一次「老格式」：2026-12-11 之前写的 `request` 行不在
+     * `SIDECAR_TYPES` 里，只有整份重写才能清掉。而小文件现在走 append（不读文件），
+     * 不专门查一次的话，那些行会一直活到文件长过阈值 —— 旧库的体积白减。
+     *
+     * 只查一次、只在文件非空时查：代价是每个句柄（每个 bot 每进程）一次读。
+     * 误判（正文里恰好有 `"type":"request"`）的代价只是多压缩一次，不丢数据。
+     */
+    let legacyChecked = false;
+
+    const hasLegacyRequest = (): boolean => {
+        try {
+            return readFileSync(file, 'utf8').includes('"type":"request"');
+        } catch {
+            return false;
+        }
+    };
+
     const warn = (error: unknown): void => {
         if (warned) return;
         warned = true;
@@ -788,6 +837,29 @@ export function createSessionJournal(file: string): SessionJournal {
             write({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
         },
         commit(snapshot) {
+            /*
+             * 小文件：只把快照 append 到末尾 —— 不读、不解析（这是轮末的主路径）。
+             * 大文件：整份压缩，顺手裁掉已结算轮的 usage / 旧格式的 request 行。
+             *
+             * 为什么可以有多条 checkpoint：`replayJournal` 顺序遍历，遇到 checkpoint 就整体替换
+             * snapshot（并把 openUsage 清零），所以**最后一条**天然生效，前面的不再参与重放。
+             */
+            let size = 0;
+            try {
+                size = statSync(file).size;
+            } catch {
+                /* 文件还不存在：走 append（prepare 会建目录） */
+            }
+            let compact = size >= COMPACT_BYTES;
+            if (!compact && !legacyChecked && size > 0) {
+                // 老库（带 request 行）：借这次 commit 清掉，之后不再读文件
+                legacyChecked = true;
+                compact = hasLegacyRequest();
+            }
+            if (!compact) {
+                write(checkpointOf(snapshot));
+                return;
+            }
             // 整份重写了：缓存立刻作废（下一次 load 必须读这份新的）
             cached = undefined;
             try {
@@ -859,7 +931,17 @@ export function createMemorySessionJournal(): SessionJournal {
             records.push({ type: 'compact', ...detail });
         },
         commit(snapshot) {
-            records = [...records.filter((record) => SIDECAR_TYPES.has(record.type)), checkpointOf(snapshot)];
+            // 与文件版同口径：usage 只留最后一条 checkpoint 之后的（已结算轮的账在 turn_settlements）
+            let lastCheckpoint = -1;
+            for (let i = 0; i < records.length; i++) {
+                if (records[i]?.type === 'checkpoint') lastCheckpoint = i;
+            }
+            records = [
+                ...records.filter(
+                    (record, i) => SIDECAR_TYPES.has(record.type) && (record.type !== 'usage' || i > lastCheckpoint),
+                ),
+                checkpointOf(snapshot),
+            ];
         },
     };
 }

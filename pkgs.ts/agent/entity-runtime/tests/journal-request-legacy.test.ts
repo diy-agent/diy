@@ -40,22 +40,13 @@ describe('老 request 记录：可读、但 commit 后清掉', () => {
         expect(records[0]?.type).toBe('request');
     });
 
-    it('L2 commit 整份重写后，request 一条不剩；usage / checkpoint 还在', () => {
+    it('L2 commit 后 request 一条不剩；checkpoint 还在', () => {
         dir = mkdtempSync(join(tmpdir(), 'jreq-legacy-'));
         const file = join(dir, 'bot-x.jsonl');
         writeFileSync(
             file,
             [
                 LEGACY_REQUEST,
-                JSON.stringify({
-                    type: 'usage',
-                    at: '2026-12-11T13:37:20.600+0800',
-                    turn: 1,
-                    turnId: 'turn-legacy',
-                    step: 0,
-                    modelKey: 'p/m',
-                    usage: { inputTokens: 10, outputTokens: 2 },
-                }),
                 JSON.stringify({
                     type: 'checkpoint',
                     at: '2026-12-11T13:37:20.700+0800',
@@ -77,8 +68,10 @@ describe('老 request 记录：可读、但 commit 后清掉', () => {
 
         const text = readFileSync(file, 'utf8');
         expect(text).not.toContain('"type":"request"');
-        expect(text).toContain('"type":"usage"');
         expect(text).toContain('"type":"checkpoint"');
+        // 小文件本来该走 append（不读文件），但旧格式文件会被「首次 commit」识别并压缩一次 ——
+        // 否则 request 行会活到文件长过 8MB。
+        expect(parseJournal(text).filter((record) => record.type === 'checkpoint')).toHaveLength(1);
     });
 
     it('L3 写入入口已不存在（防止有人把它加回来）', () => {

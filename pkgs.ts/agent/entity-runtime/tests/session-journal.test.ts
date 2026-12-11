@@ -360,14 +360,19 @@ describe('createSessionJournal（真文件）', () => {
         expect(journal.load()?.entries).toHaveLength(1);
     });
 
-    it('轮末 commit 后日志只剩一条 checkpoint（未闭合标记清掉）', async () => {
+    it('轮末 commit 只 append 一条 checkpoint（小文件不整份重写）', async () => {
         const file = await tempFile();
         const journal = createSessionJournal(file);
         journal.begin({ turn: 7, turnId: 't7' });
         journal.append([user('问题')]);
         journal.commit({ turn: 7, collapsed: 0, logSeqs: { '': 21 }, entries: [user('问题'), user('回答')] });
         const raw = await readFile(file, 'utf8');
-        expect(raw.trim().split('\n')).toHaveLength(1);
+        // 2026-12-11：小文件不再「读全文件 + 整份写」，只把快照 append 到末尾。
+        // 于是 turn.start / append 都还在，checkpoint 在最后一条 —— 重放取最后那条（见 replayJournal）。
+        const records = parseJournal(raw);
+        expect(records.filter((record) => record.type === 'checkpoint')).toHaveLength(1);
+        expect(records.at(-1)?.type).toBe('checkpoint');
+        expect(records.some((record) => record.type === 'turn.start')).toBe(true);
         const loaded = journal.load();
         expect(loaded?.entries).toHaveLength(2);
         expect(loaded?.logSeqs['']).toBe(21);
