@@ -59,15 +59,17 @@ function Line({ line }: { line: JournalLineView }): React.JSX.Element {
  */
 function TodoRow({ todo }: { todo: UnitTodoView }): React.JSX.Element {
     return (
-        <li className="flex items-start gap-1 text-xs">
-            <span
-                aria-hidden
-                className={`mt-px w-3 shrink-0 text-center font-mono ${todo.done ? 'text-foreground' : 'text-muted-foreground/50'}`}
-            >
+        <li className="text-xs">
+            {/*
+             * 2026-12-11 用户：「todo 和意见的列表左边缩进太多，太占地方，左对齐」。
+             * 原来是一个 `w-3` 记号列 + gap（12px + 4px），叠在详情的 `p-3` 上，正文离卡片边 28px。
+             * 改成**行内前缀**：勾和文字同一行，换行也回到左边（不再挂出第二列）。
+             */}
+            <span aria-hidden className={`mr-1 font-mono ${todo.done ? 'text-foreground' : 'text-muted-foreground/50'}`}>
                 {todo.done ? '☑' : '☐'}
             </span>
             <span
-                className={`min-w-0 flex-1 text-left leading-relaxed ${
+                className={`leading-relaxed ${
                     todo.done ? 'text-muted-foreground line-through decoration-muted-foreground/40' : 'text-foreground'
                 }`}
             >
@@ -351,9 +353,11 @@ export function UnitNeedDetail({
                                 ) : (
                                     <ul className="flex flex-col gap-1">
                                         {need.reviewNotes.map((note) => (
-                                            <li key={note.id} className="flex items-start gap-1 text-xs">
+                                            <li key={note.id} className="text-xs">
+                                                {/* 同上：记号不占一列，只当行首一个字符 */}
                                                 <span
-                                                    className={`w-3 shrink-0 text-center font-mono ${
+                                                    aria-hidden
+                                                    className={`mr-1 font-mono ${
                                                         note.resolved
                                                             ? 'text-muted-foreground/50'
                                                             : note.botDone
@@ -363,7 +367,7 @@ export function UnitNeedDetail({
                                                 >
                                                     {note.resolved ? '✓' : note.botDone ? '↻' : '!'}
                                                 </span>
-                                                <span className="min-w-0 flex-1 text-left leading-relaxed">
+                                                <span className="leading-relaxed">
                                                     <span
                                                         className={
                                                             note.resolved
@@ -394,17 +398,23 @@ export function UnitNeedDetail({
                                     </ul>
                                 )}
                                 {onAnnotate === undefined ? null : (
-                                    <div className="mt-0.5 flex items-start gap-1">
+                                    /*
+                                     * 2026-12-11 用户：「意见栏的输入框太挤了」——
+                                     * 原来是「textarea 与按钮并排一行」，输入区被那颗按钮挤掉一截。
+                                     * 改成：**输入框占满整行**，按钮落到下一行右对齐（与意见文字同一左缘）。
+                                     */
+                                    <div className="mt-1 flex flex-col gap-1.5">
                                         <textarea
                                             value={noteDraft}
                                             onChange={(event) => setNoteDraft(event.target.value)}
-                                            rows={2}
+                                            rows={3}
                                             placeholder="哪里不行？一句话（bot 下一轮看得到）"
-                                            className="min-h-8 w-full resize-y rounded border border-border bg-background px-2 py-1 text-xs leading-relaxed outline-none focus:border-ring"
+                                            className="min-h-16 w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-xs leading-relaxed outline-none focus:border-ring"
                                         />
-                                                                                <Button
+                                        <Button
                                             variant="outline"
                                             size="xs"
+                                            className="self-end"
                                             disabled={noteSaving || noteDraft.trim() === ''}
                                             onClick={() => {
                                                 setNoteSaving(true);

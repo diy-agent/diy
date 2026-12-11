@@ -342,8 +342,20 @@ function WorkList({
     const closedRank = new Map(closedOrder.map((id, index) => [id, index]));
     const history = units
         .filter((unit) => unit.status === 'closed')
-        .sort((a, b) => (closedRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (closedRank.get(b.id) ?? Number.MAX_SAFE_INTEGER));
-    const [historyOpen, setHistoryOpen] = React.useState(false);
+        .sort(
+            (a, b) =>
+                (closedRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (closedRank.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+                // 排名缺失（服务端没给 / 老数据）时退回「编号大的在前」：新号通常就是新关的
+                b.number - a.number,
+        );
+    /*
+     * 2026-12-11 用户：「历史需求要排序，按最后关闭时间排序，不然一完成/取消，就找不到了」。
+     *
+     * 排序本身是对的（服务端 `closed` 按最后关闭时间倒序，见 units.ts）；**找不到**是真的原因在
+     * 「历史」默认收起 —— 一收口那张卡就从当前列表消失、钻进一行折叠里。所以默认展开；
+     * 展开与否由人自己收。
+     */
+    const [historyOpen, setHistoryOpen] = React.useState(true);
 
     const card = (unit: UnitItem): React.JSX.Element => (
         <WorkCard
@@ -402,6 +414,12 @@ function WorkList({
                     >
                         <span className={`text-xs transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
                         历史 {history.length}
+                        {/* 折叠着也能看见「刚关的是哪条」——排序的口径就在这行字上 */}
+                        {history[0] !== undefined && (
+                            <span className="ml-1 truncate text-muted-foreground/70">
+                                最近 #{history[0].number}
+                            </span>
+                        )}
                     </button>
                     {historyOpen && <div className="flex flex-col gap-2">{history.map(card)}</div>}
                 </>

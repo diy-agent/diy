@@ -100,16 +100,31 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).not.toContain('这句话原样');
     });
 
-    it('closed 的需求默认收在「历史 N」里，open 直接列', () => {
+    it('closed 的需求默认展开在「历史 N」里 —— 一收口就找得到（2026-12-11 用户）', () => {
         board.value = boardOf([
             unit('live'),
-            unit('done-one', { status: 'closed' }),
-            unit('done-two', { status: 'closed' }),
+            unit('done-one', { status: 'closed', number: 2 }),
+            unit('done-two', { status: 'closed', number: 1 }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html).toContain('需求 live');
-        expect(html).not.toContain('需求 done-one');
+        // 2026-12-11 用户：「一完成/取消，就找不到了」→ 默认展开，不等再点一下
+        expect(html).toContain('需求 done-one');
         expect(html).toContain('历史 2');
+        // 折叠着也要知道刚关的是哪条（排序口径写在标题行上）
+        expect(html).toContain('最近 #');
+    });
+
+    it('历史按服务端给的「最后关闭时间」顺序排（最近关的在前）', () => {
+        board.value = {
+            rows: [unit('a', { status: 'closed', number: 1 }), unit('b', { status: 'closed', number: 2 })],
+            focus: null,
+            ready: [],
+            waiting: [],
+            closed: ['b', 'a'],
+        };
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html.indexOf('需求 b')).toBeLessThan(html.indexOf('需求 a'));
     });
 
     it('聚焦的那条钉在最上面的「现在」块里，下面不重复列一遍', () => {
@@ -200,6 +215,38 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         expect(html).not.toContain('子项');
         expect(html).not.toContain('小目标 A');
+    });
+
+    it('todo / 意见的记号是行内前缀，不占一列（2026-12-11 用户：左边缩进太多）', () => {
+        detail.value = {
+            need: unit('flush', {
+                todos: [{ id: 'c1', text: '第一件', done: false, note: '' }],
+                reviewNotes: [{ id: 'n1', text: '这条要改', botDone: false, resolved: false, reply: '' }],
+            }),
+            children: [],
+            decisions: [],
+            notes: [],
+        };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="flush" onAnnotate={async () => true} />);
+        // 记号列（w-3 + gap 的那一列）不该再有 —— 它把正文从卡片边缘推远 16px
+        expect(html).not.toContain('w-3 shrink-0');
+        expect(html).toContain('☐');
+        expect(html).toContain('!');
+    });
+
+    it('写意见的输入框占满整行，按钮另起一行（不再是并排挤着）', () => {
+        detail.value = {
+            need: unit('note-ui', { reviewNotes: [] }),
+            children: [],
+            decisions: [],
+            notes: [],
+        };
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="note-ui" onAnnotate={async () => true} />);
+        expect(html).toContain('<textarea');
+        expect(html).toMatch(/<textarea[^>]*class="[^"]*w-full/);
+        // 输入区与按钮不再是同一行的 flex（旧版 `flex items-start gap-1` 把宽度分掉了）
+        expect(html).toContain('flex-col');
+        expect(html).toContain('self-end');
     });
 
     it('来源引用（↩ 原话 / 跳到那条消息）不再出现', () => {
