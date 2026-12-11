@@ -89,7 +89,7 @@ function PinnedBlock({ context }: { context: NavContext }) {
             {pinnedOpen && (
                 <div className="mt-0.5">
                     {pinned.map((task) => {
-                        const projectId = task.data['projectId'];
+                        const projectId = task.projectId;
                         return (
                             <div key={task.id}>
                                 <RoomRow

@@ -192,7 +192,7 @@ function HistoryBlock({ context }: { context: NavContext }) {
             {open && historyOpen && (
                 <div className="mt-0.5 max-h-72 overflow-y-auto">
                     {closedTasks.map((task) => {
-                        const projectId = task.data['projectId'];
+                        const projectId = task.projectId;
                         return (
                             <HistoryRow
                                 key={task.id}

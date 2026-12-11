@@ -21,14 +21,14 @@ const rooms: Room[] = [
         id: 'proj:diy',
         type: 'project',
         modelKey: 'm',
-        data: { name: 'diy', dir: '~/git/diy/diy' },
+        ...{ name: 'diy', dir: '~/git/diy/diy' },
         botIds: [],
     },
     {
         id: 'task:t-open',
         type: 'task',
         modelKey: 'm',
-        data: { title: '在跑的任务', projectId: 'proj:diy', status: 'open' },
+        ...{ title: '在跑的任务', projectId: 'proj:diy', status: 'open' },
         botIds: [],
     },
     {
@@ -36,7 +36,7 @@ const rooms: Room[] = [
         type: 'task',
         modelKey: 'm',
         // 编号是任务的唯一身份（标题会重名 / 被改）：历史区也得显示它
-        data: { title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3 * 3600_000, number: 42 },
+        ...{ title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3 * 3600_000, number: 42 },
         botIds: [],
     },
     {
@@ -44,14 +44,14 @@ const rooms: Room[] = [
         id: 'task:t-closed-legacy',
         type: 'task',
         modelKey: 'm',
-        data: { title: '老数据任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 5 * 3600_000 },
+        ...{ title: '老数据任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 5 * 3600_000 },
         botIds: [],
     },
     {
         id: 'stock-1',
         type: 'stock',
         modelKey: 'm',
-        data: { name: '孤儿容器' },
+        ...{ name: '孤儿容器' },
         botIds: [],
     },
 ];
@@ -405,7 +405,7 @@ describe('侧栏顶部「置顶」区', () => {
         id: 'task:t-pin',
         type: 'task',
         modelKey: 'm',
-        data: { title: '天天要看的任务', projectId: 'proj:diy', status: 'open', pinnedAt: 2000 },
+        ...{ title: '天天要看的任务', projectId: 'proj:diy', status: 'open', pinnedAt: 2000 },
         botIds: [],
     };
 

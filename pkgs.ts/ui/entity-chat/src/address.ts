@@ -216,10 +216,11 @@ export function roomAddressOf(room: { id: string }): NavAddress {
 /** 对外暴露的实体页（用户 2026-12-02：「只有 task/workflow/project 等，room 不是地址」） */
 export const ENTITY_PAGES = ['task', 'project', 'workflow'] as const;
 
+/** 只要能回答「我是谁、什么类型、这次 run 叫什么」就够 —— 域字段摊在行上（2026-12-11 u248） */
 type RoomLike = {
     readonly id: string;
     readonly type: string;
-    readonly data?: Record<string, unknown>;
+    readonly runId?: string;
 };
 
 /**
@@ -233,7 +234,7 @@ type RoomLike = {
  */
 export function entityAddressOf(room: RoomLike): NavAddress {
     if (room.type === 'workflow') {
-        const runId = typeof room.data?.['runId'] === 'string' ? room.data['runId'] : '';
+        const runId = typeof room.runId === 'string' ? room.runId : '';
         if (runId !== '') return addressOf('workflow', runId);
     }
     if (room.type === 'task') return addressOf('task', room.id);

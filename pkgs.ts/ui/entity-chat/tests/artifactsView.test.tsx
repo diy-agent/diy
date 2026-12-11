@@ -36,7 +36,7 @@ function artifact(extra: Partial<UnitArtifact> = {}): UnitArtifact {
     };
 }
 
-const room = { id: 'task-1', type: 'task', name: '任务', data: {} } as never;
+const room = { id: 'task-1', type: 'task', name: '任务' } as never;
 
 describe('产物视图', () => {
     it('默认列表形态，五个形态开关都在', () => {

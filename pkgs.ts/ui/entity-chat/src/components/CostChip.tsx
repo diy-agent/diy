@@ -9,7 +9,8 @@
 import { CircleDollarSign } from 'lucide-react';
 import * as React from 'react';
 
-import { moneyText, sessionCostOf, type Room } from '@diy-agent/chat-core';
+import { moneyText, sessionCostOf } from '@diy-agent/chat-core';
+import type { Room } from '../model';
 
 import { conversationOf } from '../store';
 

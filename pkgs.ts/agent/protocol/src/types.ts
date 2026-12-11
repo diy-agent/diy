@@ -66,10 +66,64 @@ export interface Room {
      * 为什么 Room 不再有 `name`：房间是**虚拟概念**，本身没有身份 —— 它的显示名
      * 来自具体容器（任务标题 / 项目名 / 助手 bot 名）。挂一个通用 `name` 等于把
      * 同一个名字存两份（容器一份、房间一份），还得随时对齐。谁的名字谁持有。
+     *
+     * **`data` 不出服务端**（2026-12-11，u248）：下发到 UI 的是 `RoomView` —— 这一层摊平成
+     * 行上的域字段（`room.status` / `room.title` …）。所以 `data` 只给 store / actor 自己用；
+     * 想再往外加一条 RPC 时，返回 `RoomView` 而不是 `Room`。
      */
     data: Record<string, unknown>;
     /** 成员：身份 + 本房间的覆盖 */
     members: RoomMember[];
+}
+
+/**
+ * 只需要「房间骨架」的地方用它：**没有 `data`**。
+ *
+ * 行下发到 UI 时域字段是摊平的（`RoomView`），所以协议里那些只看 `id` / `type` / `members`
+ * 的函数（`membersOf` / `botIdsOf` / `answeringMemberOf` …）参数收成这个 —— 否则它们只能接
+ * 带 `data` 的 `Room`，UI 拿着摊平的行就调不了。
+ */
+export type RoomLike = Pick<Room, 'id' | 'type' | 'members'>;
+
+/**
+ * UI 看到的房间：**骨架 + 摊平的域字段**，没有 `data`（2026-12-11，u248「消除 room」）。
+ *
+ * `Room.data` 是服务端替域对象抄的一份快照（名字 / 状态 / 编号 / 归属 / 目录的真源分别在
+ * task / project / `flow_runs` 上）。摊平之后 `room.status` 说的就是「这个任务 / 这次运行的
+ * 状态」，读的人不必再问「房间里的 data 是谁写的」。
+ *
+ * 下面这些是**已知**的键（各自真源见注释）；未知键允许存在（`type` 是开放字符串），用不到别读。
+ */
+export interface RoomView extends RoomLike {
+    /** 名字：任务 / 工作流叫 `title`，项目叫 `name`（真源各自的叫法不同，不强行统一） */
+    title?: string;
+    name?: string;
+    status?: string;
+    ownerType?: string;
+    ownerId?: string;
+    projectId?: string;
+    dir?: string;
+    number?: number;
+    /** 任务正文 / 说明 */
+    body?: string;
+    desc?: string;
+    /** 工作流：所属 run / 为什么停下 / 进行到第几阶段 */
+    runId?: string;
+    reason?: string;
+    cursor?: string;
+    stageIndex?: number;
+    stageTotal?: number;
+    currentStageName?: string;
+    /** 工作流：齿轮档（auto / manual）、轮次、验收计数 */
+    gear?: string;
+    round?: number;
+    acceptanceTotal?: number;
+    acceptanceDone?: number;
+    /** 完成 / 置顶时刻（毫秒） */
+    closedAt?: number;
+    pinnedAt?: number;
+    /** 任务的工作目录（与 `dir` 的项目目录不是一回事） */
+    taskDir?: string;
 }
 
 /**

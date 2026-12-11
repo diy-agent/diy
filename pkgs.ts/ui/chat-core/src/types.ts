@@ -23,6 +23,8 @@ export type {
     ErrorFacts,
     EventSource,
     Room,
+    RoomLike,
+    RoomView,
     Item,
     ItemStatus,
     JobNotice,

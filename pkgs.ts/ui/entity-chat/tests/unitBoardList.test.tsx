@@ -54,7 +54,7 @@ function boardOf(rows: UnitItem[], focus: string | null = null): Board {
     return { rows, focus, ready: [], waiting: [], closed: [] };
 }
 
-const room = { id: 'task-1', type: 'task', name: '任务', data: {} } as never;
+const room = { id: 'task-1', type: 'task', name: '任务' } as never;
 
 describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消层级）', () => {
     it('卡片正文按 markdown 渲染（`## 标题` / `- 条目` 出真结构，不是原样字符）', () => {

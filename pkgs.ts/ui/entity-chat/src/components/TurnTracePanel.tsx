@@ -21,7 +21,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import * as React from "react";
 
-import type { Room } from "@diy-agent/chat-core";
+import type { Room } from "../model";
 import {
     Button,
     Popover,

@@ -32,7 +32,6 @@ describe('profileOfRoom', () => {
         const room = {
             id: 'r',
             type: 'task',
-            data: {},
             members: [{ botId: 'bot-r', profileId: 'p-room' }],
         } satisfies Room;
         expect(profileOfRoom(room, roles)?.id).toBe('p-room');
@@ -42,14 +41,13 @@ describe('profileOfRoom', () => {
         const room = {
             id: 'r',
             type: 'task',
-            data: {},
             members: [{ botId: 'p-room' }],
         } satisfies Room;
         expect(profileOfRoom(room, roles)?.id).toBe('p-room');
     });
 
     it('没有成员（无 bot 的容器）才退回类型模板', () => {
-        const room = { id: 'r', type: 'task', data: {}, members: [] } satisfies Room;
+        const room = { id: 'r', type: 'task', members: [] } satisfies Room;
         expect(profileOfRoom(room, roles)?.id).toBe('p-other');
     });
 });

@@ -71,7 +71,7 @@ export function useRoomDialogs(): RoomDialogs {
                 <CreateTaskDialog
                     project={taskProject}
                     suggestedName={`新任务 ${
-                        rooms.filter((item) => item.data['projectId'] === dialog.projectId).length + 1
+                        rooms.filter((item) => item.projectId === dialog.projectId).length + 1
                     }`}
                     onClose={() => setDialog(null)}
                     // 不 void：对话框要等"建成了"才关（失败留在对话框里重试）
@@ -81,7 +81,7 @@ export function useRoomDialogs(): RoomDialogs {
             {dialog?.kind === 'delete' && deleteTarget !== undefined && (
                 <ConfirmDeleteDialog
                     room={deleteTarget}
-                    taskCount={rooms.filter((item) => item.data['projectId'] === dialog.roomId).length}
+                    taskCount={rooms.filter((item) => item.projectId === dialog.roomId).length}
                     onClose={() => setDialog(null)}
                     onConfirm={() => void actions.deleteRoom(dialog.roomId)}
                 />
