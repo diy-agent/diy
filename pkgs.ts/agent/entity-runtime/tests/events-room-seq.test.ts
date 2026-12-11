@@ -36,6 +36,7 @@ describe('事件的房内序号（room_seq）', () => {
         const store = openTestStore(':memory:');
         const room = domainOf(store, 'proj:r');
 
+        // 日志 2026-12-12（u252）起不再进事件流，也就不占房内序号 —— 这里只写一条日志作对照
         store.appendJournal(room, { kind: 'progress', text: '记了一笔' });
         store.appendEvent({ event: 'custom.event', subject: room });
         store.setDelivery({ roomId: room, messageId: 'm-1', botId: 'b1', state: 'failed' });
@@ -49,7 +50,7 @@ describe('事件的房内序号（room_seq）', () => {
         });
 
         const seqs = store.eventsOf(room).map((row) => row.roomSeq).sort((x, y) => x - y);
-        // 三条事件各占一个号，连续无洞（谁先谁后不在这里断言 —— 那是各写点自己的事）
-        expect(seqs).toEqual([1, 2, 3]);
+        // 两条事件（自造 + 投递失败）各占一个号，连续无洞；日志不占号
+        expect(seqs).toEqual([1, 2]);
     });
 });

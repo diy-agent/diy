@@ -315,15 +315,17 @@ describe('任务日志（journal）', () => {
         expect(last[0]!.text).toBe('B 会炸');
     });
 
-    it('journal 是 events 的投影：event = journal，data = {kind,text}', () => {
+    it('journal 落自己的表：kind / text / unit 直接可读，不再写事件（u252）', () => {
         const store = openTestStore(':memory:');
         store.saveRoom(room);
-        store.appendJournal(room.id, { kind: 'decision', text: '选了 A' });
-        const row = store.db.prepare('SELECT event, subject, actor, data FROM events').get() as Record<string, unknown>;
-        expect(row['event']).toBe('journal');
-        expect(row['subject']).toBe(room.id);
-        expect(row['actor']).toBeNull();
-        expect(JSON.parse(String(row['data']))).toEqual({ kind: 'decision', text: '选了 A' });
+        store.appendJournal(room.id, { kind: 'decision', text: '选了 A', unit: 'u1' });
+        const row = store.db.prepare('SELECT room_id, kind, text, unit FROM journal').get() as Record<string, unknown>;
+        expect(row['room_id']).toBe(room.id);
+        expect(row['kind']).toBe('decision');
+        expect(row['text']).toBe('选了 A');
+        expect(row['unit']).toBe('u1');
+        // 2026-12-12（u252）：日志不再走事件流 —— 事件流里一条都没有
+        expect(store.eventsOf(room.id)).toEqual([]);
     });
 
     it('删房间连带清掉日志', () => {
@@ -764,14 +766,11 @@ describe('unit（需求账本树的节点）', () => {
         store.saveRoom(room);
         // 2026-11-27 实测：lab 里 bot 把步骤写成 kind: "step" → context 的枚举校验
         // 直接 ZodError、启动即挂。脏数据归位，原文保留。
-        // appendJournal 只会写合法 kind，所以这条脏数据直接从底层 events 造。
-        // 顺带钉住**老名字兼容**（2026-12-11 u242 ④：`task.journal` 归一成 `journal`，
-        // 历史行改名前写进来的那些仍要读得到）
-        store.appendEvent({
-            event: 'task.journal',
-            subject: room.id,
-            data: { kind: 'step', text: '读现有的表渲染路径', unit: 'cells' },
-        });
+        // appendJournal 只会写合法 kind，所以这条脏数据直接从表里造（2026-12-12，u252：
+        // 日志已是 `journal` 表，「老名字兼容」也不再需要 —— 迁移 094 把旧名行统一搬过表）
+        store.db
+            .prepare('INSERT INTO journal (room_id, at, kind, text, unit) VALUES (?,?,?,?,?)')
+            .run(room.id, Date.now(), 'step', '读现有的表渲染路径', 'cells');
         const entries = store.journalOf(room.id, 10);
         expect(entries.at(-1)?.kind).toBe('progress');
         expect(entries.at(-1)?.text).toBe('读现有的表渲染路径');
