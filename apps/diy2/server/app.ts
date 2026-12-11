@@ -21,6 +21,7 @@ import type { Duplex } from 'node:stream';
 
 import { cwdOfRoom } from './cwd';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
+import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
@@ -391,6 +392,49 @@ function labelOf(id: string): { label: string; type: string } {
 }
 
 /**
+ * 目录 → GitHub 仓库（`owner/repo`）。缓存的是「这个目录属于哪个仓」—— 项目目录不变，
+ * 命中率接近 100%；读一次 `.git/config`（异步，不碰同步 IO 的硬约束）。
+ *
+ * 为什么不在前端解析：浏览器拿不到 `.git`。为什么不在启动时一次性读完：新项目 / 新任务
+ * 的房间是创建时才出现的，所以投影时「没学过就学一次」。
+ */
+const repoByDir = new Map<string, string | undefined>();
+
+/** 学一个目录的仓库归属；学完把结果回填到所有同目录的房间（下次投影就带上 `data.repo`） */
+function learnRepoOf(dir: string): void {
+    if (repoByDir.has(dir)) return;
+    repoByDir.set(dir, undefined); // 占位：并发投影只读一次
+    void githubRepoOf(dir).then((repo) => {
+        repoByDir.set(dir, repo);
+        if (repo === undefined) return;
+        for (const room of store.listRooms()) {
+            if (room.data['dir'] === dir) room.data['repo'] = repo;
+        }
+    });
+}
+
+/**
+ * 补 `data.repo`（目录 → GitHub 仓库）。正文里的 `PR #n` 引用要靠它生链接：
+ * 不同项目在不同仓库，硬编码一个仓库名 = 别的项目里点开就是错的（用户 2026-12-10 报）。
+ *
+ * 两个调用点：`adoptDerived`（建 actor 时）与 `rooms.list`（懒建后列表直接从库投影，
+ * 不经过 actor —— 只走前者的话侧栏里的房间永远没有 repo）。
+ */
+function adoptRepo(spec: Room): void {
+    // 任务自己的 dir 优先；没填（新建任务的窗口 / 工作区为空）就用**所属项目**的目录 ——
+    // 任务和项目在同一个仓时，PR 引用本来就该指那个仓。
+    let repoDir = typeof spec.data['dir'] === 'string' && spec.data['dir'] !== '' ? spec.data['dir'] : undefined;
+    if (repoDir === undefined && spec.type === 'task') {
+        const projectId = spec.data['projectId'];
+        if (typeof projectId === 'string') repoDir = store.projectOf(projectId)?.workspace ?? undefined;
+    }
+    if (repoDir === undefined) return;
+    if (!repoByDir.has(repoDir)) learnRepoOf(repoDir);
+    const repo = repoByDir.get(repoDir);
+    if (repo !== undefined && spec.data['repo'] !== repo) spec.data['repo'] = repo;
+}
+
+/**
  * 把**库侧派生**的只读字段抄回内存 spec（`Room.data.number` / `data.taskDir`）。
  *
  * 这两个值都不是调用方给的，而只能由 store 算出来：
@@ -403,6 +447,7 @@ function labelOf(id: string): { label: string; type: string } {
  * （库与磁盘上的 `task.md` 一直是对的，所以只有界面上看得见）。
  */
 function adoptDerived(spec: Room): void {
+    adoptRepo(spec);
     if (spec.type !== 'task') return;
     const task = store.taskOf(spec.id);
     if (task === undefined) return;
@@ -2053,9 +2098,12 @@ export async function createDiy2App(opts: {
                      * 列表只读库（本来就这么设计：`listRooms` 是投影），一个 actor 都不用建。
                      */
                     // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
-                    const allRooms = store
-                        .listRooms()
-                        .map((room) => ({ ...room, members: membersOf(room.id, room.type) }));
+                    const allRooms = store.listRooms().map((room) => {
+                        // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
+                        // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
+                        adoptRepo(room);
+                        return { ...room, members: membersOf(room.id, room.type) };
+                    });
                     const roomIds = allRooms.map((room) => room.id);
                     const lastItemAt = timed('rooms.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
                     // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）
