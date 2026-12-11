@@ -58,6 +58,23 @@ describe('footprintOf', () => {
         expect(again.totalBytes).toBe(1100);
     });
 
+    it('H1c 缓存按数据根分开：换个 home 不会拿到上一个根的读数', () => {
+        writeFile(join(home, 'sessions', 'a.jsonl'), 10);
+        const first = footprintOf(home, { refresh: true });
+        expect(first.entries.find((e) => e.kind === 'sessions')?.bytes).toBe(10);
+
+        const otherHome = mkdtempSync(join(tmpdir(), 'diy2-health-other-'));
+        try {
+            writeFile(join(otherHome, 'sessions', 'a.jsonl'), 999);
+            const second = footprintOf(otherHome);
+            expect(second.entries.find((e) => e.kind === 'sessions')?.bytes).toBe(999);
+            // 再回到第一个根：仍拿到它自己的那份
+            expect(footprintOf(home).entries.find((e) => e.kind === 'sessions')?.bytes).toBe(10);
+        } finally {
+            rmSync(otherHome, { recursive: true, force: true });
+        }
+    });
+
     it('H1b 15 秒内命中缓存（观测不许变成热路径），refresh 才重读', () => {
         writeFile(join(home, 'sessions', 'a.jsonl'), 10);
         const first = footprintOf(home, { refresh: true });
@@ -119,15 +136,73 @@ describe('healthOf', () => {
         expect(report.checks.find((check) => check.what === 'sessions')?.level).not.toBe('ok');
     });
 
-    it('H2c 最慢的 span 超过 1 秒要出现在结论里', () => {
+    it('H2c 本机最慢的 span 超过 1 秒要出现在结论里', () => {
         const report = healthOf({
             footprint: footprintWith([]),
-            slowest: [{ name: 'diy2.llm.request', ms: 7300, traceId: 'abcdef1234567890' }],
+            slowest: [{ name: 'diy2.db', ms: 7300, traceId: 'abcdef1234567890' }],
         });
         const slow = report.checks.find((check) => check.what === 'slow_span');
         expect(slow?.detail).toContain('7.3s');
         expect(slow?.detail).toContain('abcdef12');
         expect(report.verdict).toBe('bad');
+    });
+
+    it('H2c2 「等上游模型」不算本机不健康：只给 warn，并说清不是本机的耗时', () => {
+        const report = healthOf({
+            footprint: footprintWith([]),
+            slowest: [{ name: 'diy2.llm.request', ms: 9000 }],
+        });
+        // 不再出现 slow_span（那是本机判据），换成 llm_wait
+        expect(report.checks.some((check) => check.what === 'slow_span')).toBe(false);
+        const wait = report.checks.find((check) => check.what === 'llm_wait');
+        expect(wait?.level).toBe('warn');
+        expect(wait?.detail).toContain('9.0s');
+        expect(wait?.hint).toContain('不是本机的耗时');
+        expect(report.verdict).toBe('warn');
+    });
+
+    it('H2d 启动 60 秒内的 lag 尖峰不算故障（否则刚起来的实例一看就是 bad）', () => {
+        const warm = healthOf({
+            footprint: footprintWith([]),
+            lag: { max: 1.06, mean: 0.326, cpuRatio: 0.05 },
+            uptimeMs: 8_000,
+        });
+        const lagCheck = warm.checks.find((check) => check.what === 'lag');
+        expect(lagCheck?.level).toBe('ok');
+        expect(lagCheck?.detail).toContain('启动尖峰不计');
+        expect(warm.verdict).toBe('ok');
+
+        const settled = healthOf({
+            footprint: footprintWith([]),
+            lag: { max: 1.06, mean: 0.326, cpuRatio: 0.05 },
+            uptimeMs: 600_000,
+        });
+        expect(settled.checks.find((check) => check.what === 'lag')?.level).toBe('bad');
+        expect(settled.verdict).toBe('bad');
+    });
+
+    it('H2e 库大小一直报（常态下也有数可看），超 1GB 才升级成警告', () => {
+        const small = healthOf({ footprint: footprintWith([]), dbBytes: 328 * 1024 * 1024 });
+        const dbCheck = small.checks.find((check) => check.what === 'db');
+        expect(dbCheck?.level).toBe('ok');
+        expect(dbCheck?.detail).toContain('328MB');
+        expect(dbCheck?.hint).toBeUndefined();
+        expect(small.verdict).toBe('ok');
+
+        expect(healthOf({ footprint: footprintWith([]), dbBytes: 1.5 * 1024 * 1024 * 1024 }).verdict).toBe('warn');
+    });
+
+    it('H2c3 容器 span（turn / step）不参与「最慢」判据', () => {
+        const report = healthOf({
+            footprint: footprintWith([]),
+            slowest: [
+                { name: 'diy2.turn', ms: 12_000 },
+                { name: 'diy2.step', ms: 11_000 },
+                { name: 'diy2.tool.bash', ms: 300 },
+            ],
+        });
+        expect(report.checks.some((check) => check.what === 'slow_span')).toBe(false);
+        expect(report.verdict).toBe('ok');
     });
 
     it('H2d 超预算的数据类只有 sessions/trace 这些有预算的才判（backup 等不给预算）', () => {
@@ -156,5 +231,10 @@ describe('renderPrometheus 带上数据体积', () => {
         expect(text).toContain('diy2_data_total_bytes 2560');
         expect(text).toContain('diy2_journal_largest_file_bytes{bot="bot-a"} 2048');
         expect(text).toContain('diy2_journal_file_budget_bytes');
+        // 预算线来自同一张表：给了预算的每一类都要有（漏一类 = 面板上少一条阈值线）
+        for (const kind of ['sessions', 'trace', 'request', 'profile', 'spool']) {
+            expect(text).toContain(`diy2_data_budget_bytes{kind="${kind}"}`);
+        }
+        expect(text).not.toContain('diy2_data_budget_bytes{kind="backup"}');
     });
 });
