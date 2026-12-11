@@ -1,0 +1,160 @@
+// health.test.ts —— 「这台实例健不健康、慢在哪」（u56）。
+//
+// 为什么这层必须有判据：2026-12-11 那次，会话日志被观测数据灌到 1.5GB，事件循环每步
+// 冻结 6~9 秒，而**界面上什么都看不出来**。所以这里的验收不是「有输出」，而是：
+//   H1 数据体积读得准（字节 / 文件数 / 最胖的那个），并且有缓存（不让观测自己变成热路径）
+//   H2 判定说得出「哪一项、多少、下一步看什么」，不是一串数字
+//   H3 健康时**安静**（不输出一堆 ok 把真正的警告淹掉）
+//   H4 同一份数据也进 `/metrics`（外部监控才有东西可画）
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+    DATA_BUDGETS,
+    footprintOf,
+    healthLine,
+    healthOf,
+    resetFootprintCache,
+    type Footprint,
+} from '../server/health';
+import { renderPrometheus } from '../server/prom-metrics';
+
+let home: string;
+
+beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'diy2-health-'));
+    resetFootprintCache();
+});
+
+afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+    resetFootprintCache();
+});
+
+function writeFile(path: string, bytes: number): void {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, 'x'.repeat(bytes));
+}
+
+describe('footprintOf', () => {
+    it('H1 读出每类的字节 / 文件数 / 最胖的那个', () => {
+        writeFile(join(home, 'sessions', 'bot-a.jsonl'), 300);
+        writeFile(join(home, 'sessions', 'bot-b.jsonl'), 700);
+        writeFile(join(home, 'log', 'trace', '2026-12-11.jsonl'), 100);
+        const footprint = footprintOf(home, { refresh: true });
+        const sessions = footprint.entries.find((entry) => entry.kind === 'sessions');
+        expect(sessions?.bytes).toBe(1000);
+        expect(sessions?.files).toBe(2);
+        expect(sessions?.largest).toEqual({ name: 'bot-b.jsonl', bytes: 700 });
+        expect(footprint.entries.find((entry) => entry.kind === 'trace')?.bytes).toBe(100);
+        // 不存在的目录不出现（而不是 0）
+        expect(footprint.entries.find((entry) => entry.kind === 'profile')).toBeUndefined();
+        // spool 在 trace 里面，合计时不重复算
+        writeFile(join(home, 'log', 'trace', 'spool', 'p1.json'), 50);
+        const again = footprintOf(home, { refresh: true });
+        expect(again.totalBytes).toBe(1100);
+    });
+
+    it('H1b 15 秒内命中缓存（观测不许变成热路径），refresh 才重读', () => {
+        writeFile(join(home, 'sessions', 'a.jsonl'), 10);
+        const first = footprintOf(home, { refresh: true });
+        writeFile(join(home, 'sessions', 'b.jsonl'), 10);
+        expect(footprintOf(home).entries.find((e) => e.kind === 'sessions')?.bytes).toBe(10);
+        expect(footprintOf(home, { refresh: true }).entries.find((e) => e.kind === 'sessions')?.bytes).toBe(20);
+        expect(first.at).toBeGreaterThan(0);
+    });
+});
+
+function footprintWith(entries: Footprint['entries']): Footprint {
+    return { at: Date.now(), entries, totalBytes: entries.reduce((sum, e) => sum + e.bytes, 0) };
+}
+
+describe('healthOf', () => {
+    it('H3 一切正常时不出任何 finding，verdict = ok', () => {
+        const report = healthOf({
+            footprint: footprintWith([{ kind: 'sessions', bytes: 1024, files: 1 }]),
+            lag: { max: 0.01, mean: 0.002, cpuRatio: 0.1 },
+            rssBytes: 200 * 1024 * 1024,
+        });
+        expect(report.verdict).toBe('ok');
+        expect(report.checks.filter((check) => check.level !== 'ok')).toHaveLength(0);
+        expect(healthLine(report)).toContain('ok');
+    });
+
+    it('H2 事件循环延迟高 → 说清是「自己在算」还是「在等」', () => {
+        const busy = healthOf({
+            footprint: footprintWith([]),
+            lag: { max: 6.5, mean: 0.3, cpuRatio: 0.9 },
+        });
+        expect(busy.verdict).toBe('bad');
+        const lag = busy.checks.find((check) => check.what === 'lag');
+        expect(lag?.detail).toContain('6.50s');
+        expect(lag?.hint).toContain('本进程自己在算');
+
+        const starved = healthOf({
+            footprint: footprintWith([]),
+            lag: { max: 0.1, mean: 0.05, cpuRatio: 0.05 },
+        });
+        expect(starved.checks.find((check) => check.what === 'lag')?.hint).toContain('同步 IO');
+    });
+
+    it('H2b 会话日志超单文件预算 → 点名哪个 bot、并说出「轮末会整份重写」', () => {
+        const report = healthOf({
+            footprint: footprintWith([
+                {
+                    kind: 'sessions',
+                    bytes: DATA_BUDGETS.sessions * 1.2,
+                    files: 3,
+                    largest: { name: 'bot-x.jsonl', bytes: DATA_BUDGETS.sessionFile * 2 },
+                },
+            ]),
+        });
+        expect(report.verdict).toBe('bad'); // 单文件 >= 4 倍预算才算 bad，这里 2 倍 → warn
+        const file = report.checks.find((check) => check.what === 'session_file');
+        expect(file?.detail).toContain('bot-x.jsonl');
+        expect(file?.hint).toContain('commit');
+        expect(report.checks.find((check) => check.what === 'sessions')?.level).not.toBe('ok');
+    });
+
+    it('H2c 最慢的 span 超过 1 秒要出现在结论里', () => {
+        const report = healthOf({
+            footprint: footprintWith([]),
+            slowest: [{ name: 'diy2.llm.request', ms: 7300, traceId: 'abcdef1234567890' }],
+        });
+        const slow = report.checks.find((check) => check.what === 'slow_span');
+        expect(slow?.detail).toContain('7.3s');
+        expect(slow?.detail).toContain('abcdef12');
+        expect(report.verdict).toBe('bad');
+    });
+
+    it('H2d 超预算的数据类只有 sessions/trace 这些有预算的才判（backup 等不给预算）', () => {
+        const report = healthOf({
+            footprint: footprintWith([{ kind: 'backup', bytes: 10 * 1024 * 1024 * 1024, files: 1 }]),
+        });
+        expect(report.checks.some((check) => check.what === 'backup')).toBe(false);
+        // 但总量超了要说
+        expect(report.checks.some((check) => check.what === 'data_total')).toBe(true);
+    });
+});
+
+describe('renderPrometheus 带上数据体积', () => {
+    it('H4 每类一条 diy2_data_bytes，外加最胖的会话日志与预算线', () => {
+        const text = renderPrometheus(undefined, {
+            home: '/tmp/x',
+            launch: 'prod',
+            env: 'production',
+            footprint: footprintWith([
+                { kind: 'sessions', bytes: 2048, files: 1, largest: { name: 'bot-a.jsonl', bytes: 2048 } },
+                { kind: 'trace', bytes: 512, files: 2 },
+            ]),
+        });
+        expect(text).toContain('diy2_data_bytes{kind="sessions"} 2048');
+        expect(text).toContain('diy2_data_bytes{kind="trace"} 512');
+        expect(text).toContain('diy2_data_total_bytes 2560');
+        expect(text).toContain('diy2_journal_largest_file_bytes{bot="bot-a"} 2048');
+        expect(text).toContain('diy2_journal_file_budget_bytes');
+    });
+});

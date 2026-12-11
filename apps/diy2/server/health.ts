@@ -1,0 +1,274 @@
+// health.ts —— 「这台实例现在健不健康、慢在哪」的一句话答案（u56）。
+//
+// 为什么要有它（2026-12-11 真机教训）：
+//   会话日志被观测数据灌到 1.5GB，事件循环每步冻结 6~9 秒，而**界面上什么都看不出来** ——
+//   指标只有 lag（事后才知道**慢过**），没有任何一条说「慢是日志涨出来的」。
+//   所以这里做两件事：
+//     ① 把「数据占了多少」变成指标与判定（sessions / trace / request / profile …）；
+//     ② 给一份**结论式**报告：verdict + 逐条 finding（带 hint）+ 最慢的几项。
+//   bot 不需要读仪表盘，读这份 JSON 就够（`GET /api/health`）。
+//
+// 分层（重要）：这里只做**采集与判断**，不做展示。
+//   展示与告警放外部（Prometheus / Grafana / dev 面板）—— 业务进程自己卡住时自己看不见。
+//
+// 成本纪律：所有读盘走 footprint 的 15 秒缓存；`/metrics` 与 `/api/health` 都吃同一份，
+// 不让「观测」变成新的热路径（这正是这次事故的形状）。
+
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** 目录体积快照（缺键 = 该目录不存在） */
+export interface FootprintEntry {
+    readonly kind: string;
+    readonly bytes: number;
+    readonly files: number;
+    /** 单个最大文件（sessions 的「哪个 bot 的日志最胖」就靠它） */
+    readonly largest?: { readonly name: string; readonly bytes: number };
+}
+
+export interface Footprint {
+    readonly at: number;
+    readonly entries: readonly FootprintEntry[];
+    readonly totalBytes: number;
+}
+
+/**
+ * 各类数据的预算（字节）。**超了是 warn，不是自动删** —— 删数据要人拍板。
+ *
+ * 为什么给 sessions 单列一条「单文件」预算：会话日志整个 `commit()` 是整份重写，
+ * 单个文件多大直接决定那一轮收尾卡多久（实测 461MB → 6~9s，2.77MB → 55ms）。
+ */
+export const DATA_BUDGETS = {
+    /** 单个会话日志文件 */
+    sessionFile: 16 * 1024 * 1024,
+    /** sessions 目录合计 */
+    sessions: 128 * 1024 * 1024,
+    /** trace 目录合计（按天轮转，留 5 份） */
+    trace: 64 * 1024 * 1024,
+    /** raw 请求原件（含完整 prompt，保留期另算） */
+    request: 512 * 1024 * 1024,
+    /** CPU profile（一份几十 MB，无上限时会堆到几百 MB） */
+    profile: 256 * 1024 * 1024,
+    /** OTLP spool */
+    spool: 32 * 1024 * 1024,
+    /** 整个数据根里「观测类」合计 */
+    total: 2 * 1024 * 1024 * 1024,
+} as const;
+
+const CACHE_MS = 15_000;
+
+/** 目录清单（kind → 相对于数据根的路径） */
+const DIRS: readonly { kind: string; path: string; budget: number | undefined }[] = [
+    { kind: 'sessions', path: 'sessions', budget: DATA_BUDGETS.sessions },
+    { kind: 'trace', path: join('log', 'trace'), budget: DATA_BUDGETS.trace },
+    { kind: 'request', path: join('log', 'request'), budget: DATA_BUDGETS.request },
+    { kind: 'profile', path: join('log', 'profile'), budget: DATA_BUDGETS.profile },
+    { kind: 'spool', path: join('log', 'trace', 'spool'), budget: DATA_BUDGETS.spool },
+    // backup / migration 是一次性死数据：不单独判（否则天天红），只在 total 里体现
+    { kind: 'backup', path: 'backup', budget: undefined },
+    { kind: 'migration', path: 'migration', budget: undefined },
+];
+
+/** 跨调用共享的缓存（一个进程一份；测试里用 `resetFootprintCache()` 清） */
+let cache: Footprint | undefined;
+
+export function resetFootprintCache(): void {
+    cache = undefined;
+}
+
+/** 某个目录的字节 / 文件数 / 最大文件；不存在或读不动就返回 undefined */
+function dirEntryOf(kind: string, dir: string): FootprintEntry | undefined {
+    let names: string[];
+    try {
+        // sync-io-ok: 15 秒缓存后的低频采集（/metrics 被抓取时才会走到），不在事件流热路径
+        names = readdirSync(dir);
+    } catch {
+        return undefined;
+    }
+    let bytes = 0;
+    let files = 0;
+    let largest: { name: string; bytes: number } | undefined;
+    for (const name of names) {
+        let size: number;
+        try {
+            // sync-io-ok: 同上（只 stat 一层，不递进子目录 —— 目录结构是我们自己定的）
+            const info = statSync(join(dir, name));
+            if (!info.isFile()) continue;
+            size = info.size;
+        } catch {
+            continue;
+        }
+        bytes += size;
+        files += 1;
+        if (largest === undefined || size > largest.bytes) largest = { name, bytes: size };
+    }
+    return { kind, bytes, files, ...(largest === undefined ? {} : { largest }) };
+}
+
+/**
+ * 数据根的体积快照（15 秒缓存）。
+ *
+ * 为什么缓存：`/metrics` 可能被 Prometheus 每 15 秒抓一次，`/api/health` 还会被 bot 按需打；
+ * 每次都全目录 readdir + stat，观测自己就成了热路径 —— 这个错误 2026-12-11 刚踩过一次。
+ */
+export function footprintOf(home: string, options: { readonly refresh?: boolean } = {}): Footprint {
+    const now = Date.now();
+    if (!options.refresh && cache !== undefined && now - cache.at < CACHE_MS) return cache;
+    const entries: FootprintEntry[] = [];
+    for (const dir of DIRS) {
+        const entry = dirEntryOf(dir.kind, join(home, dir.path));
+        if (entry !== undefined) entries.push(entry);
+    }
+    // spool 在 trace 目录里面：合计时别重复算（trace 那条已经含了它）
+    const totalBytes = entries
+        .filter((entry) => entry.kind !== 'spool')
+        .reduce((sum, entry) => sum + entry.bytes, 0);
+    cache = { at: now, entries, totalBytes };
+    return cache;
+}
+
+export type HealthLevel = 'ok' | 'warn' | 'bad';
+
+export interface HealthCheck {
+    readonly level: HealthLevel;
+    /** 哪一项（`lag` / `sessions` / `db` …）—— 机器可读 */
+    readonly what: string;
+    /** 一句话读数 */
+    readonly detail: string;
+    /** 人/ bot 下一步该看什么（只在非 ok 时给） */
+    readonly hint?: string;
+}
+
+export interface SlowItem {
+    readonly name: string;
+    readonly ms: number;
+    readonly at?: string;
+    readonly traceId?: string;
+}
+
+export interface HealthReport {
+    readonly verdict: HealthLevel;
+    readonly at: number;
+    readonly checks: readonly HealthCheck[];
+    readonly data: Footprint;
+    /** 最慢的几项（来自内存 span 环；没有 trace 时为空） */
+    readonly slowest: readonly SlowItem[];
+}
+
+export interface HealthInput {
+    readonly footprint: Footprint;
+    readonly lag?: { readonly max: number; readonly mean: number; readonly cpuRatio: number } | undefined;
+    readonly dbBytes?: number | undefined;
+    readonly rssBytes?: number | undefined;
+    readonly slowest?: readonly SlowItem[] | undefined;
+}
+
+function mb(bytes: number): string {
+    return `${(bytes / 1_048_576).toFixed(0)}MB`;
+}
+
+/** 纯函数：给一堆读数 → 结论 + 逐条 finding（可测，不碰 IO） */
+export function healthOf(input: HealthInput): HealthReport {
+    const checks: HealthCheck[] = [];
+    const { footprint, lag } = input;
+
+    if (lag !== undefined) {
+        // 0.5s 以上算 bad（真机上 6~9s 的冻结那次是这个量级）；0.1s 起提醒（Mac 上负载高时常见）
+        const level: HealthLevel = lag.max >= 0.5 ? 'bad' : lag.max >= 0.1 ? 'warn' : 'ok';
+        checks.push({
+            level,
+            what: 'lag',
+            detail: `事件循环最大延迟 ${lag.max.toFixed(2)}s（均值 ${lag.mean.toFixed(3)}s，CPU 占比 ${(lag.cpuRatio * 100).toFixed(0)}%）`,
+            ...(level === 'ok'
+                ? {}
+                : {
+                      hint:
+                          lag.cpuRatio >= 0.5
+                              ? '延迟与 CPU 同高 → 是本进程自己在算重活（先看下面的最慢项）'
+                              : 'CPU 不高却在等 → 多半是同步 IO / 系统层面的停顿（看最慢项与磁盘）',
+                  }),
+        });
+    }
+
+    for (const entry of footprint.entries) {
+        const budget = DIRS.find((dir) => dir.kind === entry.kind)?.budget;
+        if (budget === undefined) continue;
+        const ratio = entry.bytes / budget;
+        const level: HealthLevel = ratio >= 1 ? 'bad' : ratio >= 0.75 ? 'warn' : 'ok';
+        // 只在需要说的时候出现，避免 7 条 ok 把真正的警告淹掉
+        if (level === 'ok') continue;
+        checks.push({
+            level,
+            what: entry.kind,
+            detail: `${entry.kind} 占 ${mb(entry.bytes)}（预算 ${mb(budget)}，${entry.files} 个文件）`,
+            hint:
+                entry.kind === 'sessions'
+                    ? `会话日志会整份重写：最大的 ${entry.largest?.name ?? '?'} 已 ${mb(entry.largest?.bytes ?? 0)}，超过 ${mb(DATA_BUDGETS.sessionFile)} 后每轮收尾都会卡`
+                    : entry.kind === 'profile'
+                      ? 'profile 没有保留期，建议只留最近 N 份'
+                      : '超预算的观测数据可以直接删（旁路，不影响业务数据）',
+        });
+    }
+
+    const sessionFiles = footprint.entries.find((entry) => entry.kind === 'sessions');
+    if (sessionFiles?.largest !== undefined && sessionFiles.largest.bytes >= DATA_BUDGETS.sessionFile) {
+        checks.push({
+            level: sessionFiles.largest.bytes >= DATA_BUDGETS.sessionFile * 4 ? 'bad' : 'warn',
+            what: 'session_file',
+            detail: `最大的会话日志 ${sessionFiles.largest.name} 已 ${mb(sessionFiles.largest.bytes)}`,
+            hint: '它决定轮末 commit 的耗时（整份重写）；要么归档历史，要么让写入不再随文件长大',
+        });
+    }
+
+    if (footprint.totalBytes >= DATA_BUDGETS.total) {
+        checks.push({
+            level: footprint.totalBytes >= DATA_BUDGETS.total * 1.5 ? 'bad' : 'warn',
+            what: 'data_total',
+            detail: `观测类数据合计 ${mb(footprint.totalBytes)}（预算 ${mb(DATA_BUDGETS.total)}）`,
+            hint: '先看下面哪一类最大；backup / migration 是一次性死数据',
+        });
+    }
+
+    if (input.dbBytes !== undefined && input.dbBytes >= 1024 * 1024 * 1024) {
+        checks.push({
+            level: input.dbBytes >= 2 * 1024 * 1024 * 1024 ? 'bad' : 'warn',
+            what: 'db',
+            detail: `数据库 ${mb(input.dbBytes)}`,
+            hint: '库本身不该这么胖：看是不是又有什么过程数据被写进了业务表',
+        });
+    }
+
+    if (input.rssBytes !== undefined && input.rssBytes >= 2 * 1024 * 1024 * 1024) {
+        checks.push({
+            level: input.rssBytes >= 3 * 1024 * 1024 * 1024 ? 'bad' : 'warn',
+            what: 'rss',
+            detail: `进程 RSS ${mb(input.rssBytes)}`,
+            hint: '多半是「整份读进内存」的路径（日志 / 库 / 附件）',
+        });
+    }
+
+    const slowest = input.slowest ?? [];
+    const worst = slowest[0];
+    if (worst !== undefined && worst.ms >= 1000) {
+        checks.push({
+            level: worst.ms >= 5000 ? 'bad' : 'warn',
+            what: 'slow_span',
+            detail: `最慢一项 ${worst.name} ${(worst.ms / 1000).toFixed(1)}s${worst.traceId === undefined ? '' : `（trace ${worst.traceId.slice(0, 8)}）`}`,
+            hint: '点开界面的「执行」视图，或 `diy2 traces inspect --turn-id …` 看它这一步发了什么',
+        });
+    }
+
+    const verdict: HealthLevel = checks.some((check) => check.level === 'bad')
+        ? 'bad'
+        : checks.some((check) => check.level === 'warn')
+          ? 'warn'
+          : 'ok';
+    return { verdict, at: footprint.at, checks, data: footprint, slowest };
+}
+
+/** 一句话摘要（启动行 / CLI / bot 直接念给人听都用它） */
+export function healthLine(report: HealthReport): string {
+    const worst = report.checks.find((check) => check.level !== 'ok');
+    if (worst === undefined) return `健康：ok（观测数据合计 ${mb(report.data.totalBytes)}）`;
+    return `健康：${report.verdict} · ${worst.what} —— ${worst.detail}${worst.hint === undefined ? '' : `｜${worst.hint}`}`;
+}

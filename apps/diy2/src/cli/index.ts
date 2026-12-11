@@ -21,6 +21,7 @@ import { instanceApi, instanceHandlers } from './instance';
 import { factsApi, factsHandlers } from './facts';
 import { runsApi, runsHandlers } from './runs';
 import { usageApi, usageHandlers } from './usage';
+import { opsApi, opsHandlers } from './ops';
 import { renderInspect, renderSlow, tracesApi, tracesHandlers } from './traces';
 
 /** 全局选项（只在 CLI 进程里消费；与 diy-app 的 `--json` 同形） */
@@ -57,10 +58,11 @@ const cli = CliApp.inProcess({
         { prefix: 'diy2', api: usageApi, handlers: usageHandlers() },
         // 只是本机文件与环境裁决（不连实例）：所以 handlers 直接内联，不走实例域
         { prefix: 'diy2', api: tracesApi, handlers: tracesHandlers() },
+        { prefix: 'diy2', api: opsApi, handlers: opsHandlers() },
     ],
     // `instance` 摊平（`diy2 list` / `diy2 web` / `diy2 stop`）；`facts` 保留域层（`diy2 facts brief`），
     // 免得 brief/get/find/status 与实例命令抢顶层、也免得和将来的域撞名
-    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!traces'],
+    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!traces', '!ops'],
     globalOptions,
     cwd: process.cwd(),
 });
@@ -83,6 +85,30 @@ process.exit(code);
  */
 function renderHumanOutput(argv: readonly string[], out: string[]): string[] {
     if (argv.includes('--json') || argv.includes('-j')) return out;
+    // `ops health`：人要看的是「一句话结论 + 需要动的几条」，不是三屏 JSON
+    if (argv[0] === 'ops' && argv[1] === 'health' && out.length > 0) {
+        let report: unknown;
+        try {
+            report = JSON.parse(out.join('\n'));
+        } catch {
+            return out;
+        }
+        if (typeof report !== 'object' || report === null) return out;
+        const health = report as {
+            ok?: boolean;
+            line?: string;
+            error?: string;
+            report?: { checks?: readonly { level: string; what: string; detail: string; hint?: string }[] };
+        };
+        const lines: string[] = [health.line ?? '（没有结论）'];
+        for (const check of health.report?.checks ?? []) {
+            if (check.level === 'ok') continue;
+            lines.push(`  [${check.level}] ${check.what}: ${check.detail}`);
+            if (check.hint !== undefined) lines.push(`         → ${check.hint}`);
+        }
+        if (health.ok === false && health.error !== undefined) lines.push(`  （${health.error}）`);
+        return lines;
+    }
     const isTraces = argv[0] === 'traces';
     const sub = isTraces ? argv[1] : undefined;
     if ((sub !== 'inspect' && sub !== 'slow') || out.length === 0) return out;

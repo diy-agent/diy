@@ -1,0 +1,138 @@
+{
+  "title": "diy2 · 健康",
+  "uid": "diy2-health",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "timezone": "browser",
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "实例",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": "label_values(diy2_up, instance)",
+        "refresh": 2,
+        "includeAll": false,
+        "multi": true
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "事件循环延迟（秒）—— 慢的直接证据",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "fillOpacity": 10, "lineWidth": 1 },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.1 }, { "color": "red", "value": 0.5 }]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        { "refId": "A", "expr": "max(diy2_event_loop_lag_max{instance=~\"$instance\"})", "legendFormat": "max" },
+        { "refId": "B", "expr": "avg(diy2_event_loop_lag_p99{instance=~\"$instance\"})", "legendFormat": "p99" },
+        { "refId": "C", "expr": "avg(diy2_event_loop_lag_mean{instance=~\"$instance\"})", "legendFormat": "mean" }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "卡顿归因：CPU 占比（高 = 自己算，低 = 在等 IO）",
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "avg(diy2_event_loop_cpu_ratio{instance=~\"$instance\"})", "legendFormat": "cpuRatio" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "观测数据体积（字节）—— 涨了就是「每轮收尾要整份重写」的前兆",
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "diy2_data_bytes{instance=~\"$instance\"}", "legendFormat": "{{kind}}" }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "最胖的会话日志 vs 单文件预算",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "max by (bot) (diy2_journal_largest_file_bytes{instance=~\"$instance\"})", "legendFormat": "{{bot}}" },
+        { "refId": "B", "expr": "max(diy2_journal_file_budget_bytes{instance=~\"$instance\"})", "legendFormat": "预算" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "RPC 耗时 p95（按方法）—— 「什么东西慢了」",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, rpc_method) (rate(diy2_rpc_server_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{rpc_method}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "同步重活耗时 p95（op）—— 是谁在占事件循环",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, op) (rate(diy2_op_duration_seconds_bucket{instance=~\"$instance\"}[5m])))",
+          "legendFormat": "{{op}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "进程 RSS / 数据库体积",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "targets": [
+        { "refId": "A", "expr": "process_memory_usage{instance=~\"$instance\"}", "legendFormat": "rss" },
+        { "refId": "B", "expr": "sum by (db_file) (diy2_db_size_bytes{instance=~\"$instance\"})", "legendFormat": "db {{db_file}}" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "卡顿次数（verdict=self 自己算 / starved 被饿死）",
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "none" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (verdict) (increase(diy2_event_loop_stalls_total{instance=~\"$instance\"}[1h]))",
+          "legendFormat": "{{verdict}}"
+        }
+      ]
+    }
+  ]
+}

@@ -13,7 +13,7 @@
 // 监听由调用方做：`server/index.ts`（生产）、`server/dev.ts`（单端口 dev）、`bin/diy2`（全局命令）。
 
 import { type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
@@ -31,6 +31,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
+import { footprintOf, healthLine, healthOf, type SlowItem } from './health';
 import { recentSpansFromDisk } from './trace-disk';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
@@ -1238,6 +1239,38 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             return;
         }
 
+        // GET /api/health —— **一句话结论**：这台实例健不健康、慢在哪（u56）。
+        //
+        // 为什么不让人/bot 自己读 /metrics：Prometheus 文本是给机器扫的，判断（阈值、
+        // 「数据涨了会让每轮收尾变慢」这层因果）写在指标里既难读又难改。这里给出
+        // verdict + 逐条 finding（带 hint）+ 最慢的几项，bot 直接念给人听就够。
+        //
+        // 成本：footprint 有 15 秒缓存；slowest 直接读内存 span 环（不读盘）。
+        if (req.method === 'GET' && url.pathname === '/api/health') {
+            const snapshot = lagMonitor?.snapshot();
+            let dbBytes: number | undefined;
+            try {
+                // sync-io-ok: 一次 stat（低频，人/bot 主动问健康时才走），不在事件流里
+                dbBytes = statSync(config.dbPath).size;
+            } catch {
+                dbBytes = undefined;
+            }
+            json(
+                res,
+                200,
+                healthOf({
+                    footprint: footprintOf(config.home),
+                    ...(snapshot === undefined
+                        ? {}
+                        : { lag: { max: snapshot.max, mean: snapshot.mean, cpuRatio: snapshot.cpuRatio } }),
+                    ...(dbBytes === undefined ? {} : { dbBytes }),
+                    rssBytes: process.memoryUsage().rss,
+                    slowest: slowestSpansOf(500),
+                }),
+            );
+            return;
+        }
+
         // GET /api/tool-output?call=<itemId> —— 工具输出的**原文**。
         //
         // 为什么必须经过库：调用方只给条目 id（`tool-<toolCallId>`，全局唯一），路径从
@@ -1397,6 +1430,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 launch: config.launch,
                 env: config.env,
                 dbPath: config.dbPath,
+                // 数据体积（u56）：与 /api/health 吃同一份 15 秒缓存
+                footprint: footprintOf(config.home),
             });
             res.writeHead(200, {
                 'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -1491,6 +1526,34 @@ export interface Diy2App {
  * 只在 `/api/traces/recent` 里读 —— 别的地方要观测数据请走 `./trace` 的返回值。
  */
 let tracing: Tracing | undefined;
+
+/**
+ * 内存 span 环里最慢的几项（u56）—— 「慢在哪」的那一半。
+ *
+ * 为什么从环里取而不是读盘：人在界面上问「现在为什么慢」时要的是立刻的答案；
+ * 环里已经有最近 500 条会话 span，按 duration 排一下就够。真要看全文再点进「执行」视图。
+ */
+function slowestSpansOf(limit: number): SlowItem[] {
+    const ring = tracing?.recentSpans;
+    if (ring === undefined) return [];
+    const spans = ring.recent(limit);
+    const items: SlowItem[] = [];
+    for (const span of spans) {
+        // 容器 span（turn / step）的时长 = 它包含的那些步之和，永远最"慢"，
+        // 却指不出任何可行动的东西 —— 排掉它们，留下 LLM / 工具 / DB / RPC。
+        if (span.name === 'diy2.turn' || span.name === 'diy2.step') continue;
+        const ms = typeof span.duration_ms === 'number' ? span.duration_ms : 0;
+        if (ms <= 0) continue;
+        items.push({
+            name: span.name,
+            ms,
+            ...(span.at === undefined ? {} : { at: span.at }),
+            ...(span.trace_id === undefined ? {} : { traceId: span.trace_id }),
+        });
+    }
+    items.sort((a, b) => b.ms - a.ms);
+    return items.slice(0, 5);
+}
 
 export async function createDiy2App(opts: {
     config: Diy2Config;
@@ -1617,6 +1680,17 @@ export async function createDiy2App(opts: {
         log: (line) => log.warn(line),
         onLag: (lagMs, meta) => cpuProfileWatch?.markLag(lagMs, meta.cpuRatio),
     });
+    // 启动自检（u56）：数据根已经超预算就在启动行直说一句，别等人发现「越来越慢」。
+    // 只 warn 一次、不阻塞、不删数据 —— 删数据要人拍板（预算见 `./health` 的 DATA_BUDGETS）。
+    try {
+        const bootHealth = healthOf({
+            footprint: footprintOf(config.home, { refresh: true }),
+            rssBytes: process.memoryUsage().rss,
+        });
+        if (bootHealth.verdict !== 'ok') log.warn(`[health] ${healthLine(bootHealth)}`);
+    } catch {
+        // 自检失败不影响启动
+    }
     // 目录快照定时刷新：启动先拉一次（ETag 命中很便宜），之后每 6 小时；关服时停
     stopSnapshotRefresh?.();
     stopSnapshotRefresh = startSnapshotRefresh(config.home);

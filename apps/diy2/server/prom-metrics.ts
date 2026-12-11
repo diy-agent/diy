@@ -16,6 +16,8 @@ import { cpus, loadavg, freemem, totalmem } from 'node:os';
 import { statSync } from 'node:fs';
 
 import type { LoopLagCounters, LoopLagMonitor, LoopLagSnapshot } from './loop-lag';
+import type { Footprint } from './health';
+import { DATA_BUDGETS } from './health';
 import { renderMetricsRegistry } from './metrics-registry';
 
 export interface MetricsInfo {
@@ -24,6 +26,11 @@ export interface MetricsInfo {
     readonly env: string;
     /** 数据库文件路径；给了就出 diy2_db_size_bytes（main / wal / shm） */
     readonly dbPath?: string;
+    /**
+     * 数据体积快照（u56）。由调用方从 `./health` 的 `footprintOf()` 拿来 ——
+     * 放参数里而不是这里自己读盘：prom-metrics 是纯渲染层（单测不起服务）。
+     */
+    readonly footprint?: Footprint | undefined;
 }
 
 /** Prometheus 文本格式的标签值转义 */
@@ -180,6 +187,36 @@ function httpLines(): string[] {
     ];
 }
 
+/**
+ * 数据体积（u56）：每一类一个字节数 + 文件数，另给单条「最胖的会话日志」。
+ *
+ * 为什么要有：2026-12-11 那次卡顿，lag 只能告诉你「慢过」，说不出来「慢是日志涨出来的」；
+ * 这几条指标把「数据涨了 = 每轮收尾要整份重写」变成能画在图上的东西。
+ */
+function dataLines(footprint: Footprint | undefined): string[] {
+    if (footprint === undefined) return [];
+    const lines: string[] = [];
+    for (const entry of footprint.entries) {
+        lines.push(gauge('diy2_data_bytes', '各类数据占用（字节）', entry.bytes, { kind: entry.kind }));
+        lines.push(gauge('diy2_data_files', '各类数据的文件数', entry.files, { kind: entry.kind }));
+    }
+    lines.push(gauge('diy2_data_total_bytes', '观测类数据合计（不含 spool 重复计算）', footprint.totalBytes));
+    // 预算也变成指标：图的阈值线就是它，不用人再记一个数
+    lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', DATA_BUDGETS.sessions, { kind: 'sessions' }));
+    lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', DATA_BUDGETS.trace, { kind: 'trace' }));
+    lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', DATA_BUDGETS.profile, { kind: 'profile' }));
+    const sessions = footprint.entries.find((entry) => entry.kind === 'sessions');
+    if (sessions?.largest !== undefined) {
+        lines.push(
+            gauge('diy2_journal_largest_file_bytes', '最大的会话日志（决定轮末 commit 的成本）', sessions.largest.bytes, {
+                bot: sessions.largest.name.replace(/\.jsonl$/, ''),
+            }),
+        );
+        lines.push(gauge('diy2_journal_file_budget_bytes', '单个会话日志的预算', DATA_BUDGETS.sessionFile));
+    }
+    return lines;
+}
+
 /** 生成 `/metrics` 的完整文本（纯函数：monitor / info 都可注入，单测不需要起服务） */
 export function renderPrometheus(monitor: LoopLagMonitor | undefined, info: MetricsInfo): string {
     const snapshot = monitor?.snapshot();
@@ -210,6 +247,7 @@ export function renderPrometheus(monitor: LoopLagMonitor | undefined, info: Metr
     if (counters !== undefined) for (const chunk of counterLines(counters)) push(chunk);
     for (const chunk of processLines()) push(chunk);
     for (const chunk of dbSizeLines(info.dbPath)) push(chunk);
+    for (const chunk of dataLines(info.footprint)) push(chunk);
     for (const chunk of httpLines()) push(chunk);
     // registry（op / rpc histogram）自带 HELP/TYPE，直接接上
     const registry = renderMetricsRegistry();
