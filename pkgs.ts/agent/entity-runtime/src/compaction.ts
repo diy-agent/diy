@@ -223,6 +223,14 @@ export interface CompactEvent {
     strategy: string;
     turn: number;
     turnId: string;
+    /**
+     * 这次是**谁**发起压的：`auto` = 轮首水位 / 超窗自救（对话里没人点过按钮），
+     * `manual` = 人点压缩面板、或 bot 调 compress 工具。
+     *
+     * 界面靠它区分：自动那一次也要在时间线上落一张同形的结论卡（2026-12-12 用户裁：
+     * 「自动压缩和手工压缩 UI 一致」），否则自动压了历史却什么都没显示。
+     */
+    origin?: 'auto' | 'manual';
     durationMs: number;
     budget: CompactionBudget;
     before: { entries: number; chars: number; tokens: number };

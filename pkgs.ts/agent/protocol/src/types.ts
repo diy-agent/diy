@@ -354,6 +354,11 @@ export type CompactNotice =
           before: { entries: number; chars: number };
           after: { entries: number; chars: number };
           keepTurns: number;
+          /**
+           * 自动压缩（轮首水位 / 超窗自救）：对话里没人点过按钮，但历史同样被丢了。
+           * 界面在同一张结论卡上标一个「自动」，与手动区分（2026-12-12 用户裁：两处 UI 一致）。
+           */
+          auto?: boolean;
           /** bot 写的摘要正文（结论卡展开看的）；没成 = 缺省，看 summaryError */
           summary?: string;
           /** 摘要没成的原因（折叠已生效）；undefined = 成了或没试 */

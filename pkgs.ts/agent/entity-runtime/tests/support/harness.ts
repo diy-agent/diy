@@ -115,6 +115,8 @@ export function makeRoom(
         cwd?: string;
         /** 压缩策略（测手动压缩的并发 / 取消用，缺省走真摘要策略） */
         compactor?: Compactor;
+        /** 自动压缩的触发线覆盖（测「轮首水位压」用：默认 1M 窗口下永远摸不到） */
+        compactTriggerTokens?: () => number | undefined;
         /** 附件读法（缺省没有 —— 图上不了模型，正文后会带一行「未送达」） */
         readAttachment?: AttachmentReader;
         /** 当前有没有可用视觉模型（缺省查真实目录；测试里给常量，免得依赖真目录） */
@@ -295,6 +297,9 @@ export function makeRoom(
         run,
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.compactor === undefined ? {} : { compactor: options.compactor }),
+        ...(options.compactTriggerTokens === undefined
+            ? {}
+            : { compactTriggerTokens: options.compactTriggerTokens }),
         ...(options.readAttachment === undefined ? {} : { readAttachment: options.readAttachment }),
         ...(options.hasVision === undefined ? {} : { hasVision: options.hasVision }),
         ...(options.attachmentPath === undefined ? {} : { attachmentPath: options.attachmentPath }),

@@ -918,6 +918,7 @@ export class BotSession {
         const now = Date.now();
         return this.compact({
             force: true,
+            origin: 'manual',
             turn: this.turnNow,
             turnId: `force-${now.toString(36)}`,
             budget,
@@ -1324,7 +1325,7 @@ export class BotSession {
         this.drainPending();
         watch.enter('compact');
         try {
-            const compacted = await this.compact({ turn: turn.turn, turnId: turn.turnId });
+            const compacted = await this.compact({ turn: turn.turn, turnId: turn.turnId, origin: 'auto' });
             /*
              * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
              * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
@@ -1638,7 +1639,12 @@ export class BotSession {
                             watch.enter('compact');
                             let compressed: CompactEvent | null;
                             try {
-                                compressed = await this.compact({ turn: turn.turn, turnId: turn.turnId, force: true });
+                                compressed = await this.compact({
+                                    turn: turn.turn,
+                                    turnId: turn.turnId,
+                                    force: true,
+                                    origin: 'auto',
+                                });
                             } finally {
                                 watch.settle('compact');
                             }
@@ -1888,6 +1894,8 @@ export class BotSession {
         providedSummary?: string;
         /** 不生成摘要：直接用 simpleCompactor（只算边界、不调 LLM） */
         noSummary?: boolean;
+        /** 谁发起的：`auto` = 轮首水位 / 超窗自救；缺省 `manual`（面板 / compress 工具） */
+        origin?: 'auto' | 'manual';
         signal?: AbortSignal;
     }): Promise<CompactEvent | null> {
         const budget = options.budget ?? this.budgetWith({});
@@ -1991,6 +1999,7 @@ export class BotSession {
         const event: CompactEvent = {
             at: Date.now(),
             strategy: compactor.name,
+            origin: options.origin ?? 'manual',
             turn: options.turn,
             turnId: options.turnId,
             durationMs: Date.now() - startedAt,

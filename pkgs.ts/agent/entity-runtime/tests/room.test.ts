@@ -552,6 +552,32 @@ describe('RoomActor', () => {
             expect(manualForces).toEqual([]);
         });
 
+        it('自动压缩（轮首水位）也落一张结论卡，与手动同形、带 auto 标记', async () => {
+            // 触发线调到 2000：默认 1M 窗口下永远摸不到（与 compact-trigger-override 同一旋钮）
+            const h = makeRoom({ compactTriggerTokens: () => 2000 });
+            // 前两轮把 transcript 堆过触发线（只有 1 轮时切点会落到第一条 user ⇒ 压不动）
+            await h.room.say({ text: `第零轮：${'x'.repeat(6000)}`, author: HUMAN });
+            await waitFor(() => h.runs.length >= 1);
+            await h.room.say({ text: `第一轮：${'y'.repeat(6000)}`, author: HUMAN });
+            await waitFor(() => h.runs.length >= 2);
+            // 第三轮在轮首自动压（没人点过压缩按钮）
+            await h.room.say({ text: `第二轮：${'z'.repeat(6000)}`, author: HUMAN });
+            await waitFor(() => h.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-result'));
+
+            const result = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
+            expect(result).toBeDefined();
+            if (result === undefined || result.type !== 'notice') return;
+            if (result.data.compact?.kind !== 'result') return;
+            // 同一张卡，只是多一个「自动」：dropped / before / after 都照常给
+            expect(result.data.compact.auto).toBe(true);
+            expect(result.data.compact.dropped).toBeGreaterThan(0);
+            expect(result.data.compact.before.entries).toBeGreaterThan(result.data.compact.after.entries);
+            // 没落的那个方向：手动请求卡（人没点过）
+            expect(h.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-request')).toBe(
+                false,
+            );
+        });
+
         it('summarize=false：先压（卡立即落）再发自查指令，不用原历史再跑一次请求', async () => {
             const h = makeRoom();
             // 先造几轮历史，让折叠真能发生
