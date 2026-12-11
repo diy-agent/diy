@@ -531,10 +531,11 @@ describe('提问（asks）持久化', () => {
         expect(JSON.parse(row!.data)).toMatchObject({ messageId: 'msg-3', botId: 'room:1' });
     });
 
-    it('双写：每次状态转换都留一条事件（表仍是唯一真源）', () => {
+    it('提问只写状态表：每次转换都更新同一行，events 里没有 ask.*（2026-12-11 反向改回）', () => {
         /*
-         * u233 第 1 步：`asks` 是唯一「删了不能从事件流重建」的表 —— 表里只留最终态，
-         * 「什么时候答的、为什么作废」都丢了。从这一版起每次转换留一条事件。
+         * u233 曾经把提问合进 `ask.*` 事件流（「少一张表」）；2026-12-11 用户定了新口径：
+         * **只存 UI 要的，页面要的是状态** —— 提问卡片要回答的只有「这张卡现在怎么样」。
+         * 所以回到表：UPSERT 同一行，读完就是答案。
          */
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
@@ -551,22 +552,22 @@ describe('提问（asks）持久化', () => {
             settledAt: 200,
         });
 
-        const rows = store.db
-            .prepare('SELECT at, event, subject, data FROM events WHERE subject = ? ORDER BY seq ASC')
-            .all(room.id) as Array<{ at: number; event: string; subject: string; data: string }>;
+        const row = store.db
+            .prepare('SELECT ask_id, at, state, answer, settled_at FROM asks WHERE entity_id = ?')
+            .all(room.id) as Array<{ ask_id: string; at: number; state: string; answer: string; settled_at: number }>;
+        // 同一 askId 只有一行（UPSERT），结论都在这行上
+        expect(row).toHaveLength(1);
+        expect(row[0]).toMatchObject({ ask_id: 'ask-1', state: 'answered', settled_at: 200 });
+        expect(JSON.parse(row[0]!.answer)).toEqual({ answers: [{ id: 'q1', values: ['a'] }] });
 
-        expect(rows.map((row) => row.event)).toEqual(['ask.asked', 'ask.answered']);
-        expect(rows[0]).toMatchObject({ at: 100, subject: room.id });
-        expect(JSON.parse(rows[0]!.data)).toMatchObject({ askId: 'ask-1' });
-        // `at` 用**转换发生的那一刻**：事件流按时间读，用提问时刻会把今天答的摆到三天前
-        expect(rows[1]).toMatchObject({ at: 200 });
-        expect(JSON.parse(rows[1]!.data)).toMatchObject({
-            askId: 'ask-1',
-            answer: { answers: [{ id: 'q1', values: ['a'] }] },
-        });
+        // 事件流里一条都没有 —— 这就是「不重放」口径
+        const events = store.db
+            .prepare("SELECT COUNT(*) AS n FROM events WHERE event LIKE 'ask.%'")
+            .get() as { n: number };
+        expect(Number(events.n)).toBe(0);
     });
 
-    it('双写：作废也留事件，且带着「为什么」（撤回 vs 过期分得清）', () => {
+    it('作废也写进表，且带着「为什么」（撤回 vs 过期分得清）', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
         const request = askOf('ask-2', 100);
@@ -582,14 +583,11 @@ describe('提问（asks）持久化', () => {
         });
 
         const row = store.db
-            .prepare("SELECT data FROM events WHERE subject = ? AND event = 'ask.cancelled'")
-            .get(room.id) as { data: string } | undefined;
+            .prepare('SELECT state, reason, settled_at FROM asks WHERE entity_id = ? AND ask_id = ?')
+            .get(room.id, 'ask-2') as { state: string; reason: string; settled_at: number } | undefined;
         expect(row).toBeDefined();
-        expect(JSON.parse(row!.data)).toMatchObject({
-            askId: 'ask-2',
-            state: 'expired',
-            reason: '被新提问顶掉',
-        });
+        // expired 与 cancelled 是两种终态（界面文案与动作都不一样）—— 表里存的就是这个区分
+        expect(row).toMatchObject({ state: 'expired', reason: '被新提问顶掉', settled_at: 300 });
     });
 
     it('双写不改表的真源地位：asksOf 读回来跟以前一模一样', () => {
@@ -602,10 +600,7 @@ describe('提问（asks）持久化', () => {
         ]);
     });
 
-    it('读端从事件派生：putAsk 只写事件，asksOf 照样读得回来', () => {
-        /*
-         * u233 第 4 步：`asks` 表已退役（迁移 071），提问完全由 `ask.*` 事件承载。
-         */
+    it('asksOf 直接读表；表在（不再是「事件流是唯一真源」那套）', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, members: [] });
         const request = askOf('ask-1', 100);
@@ -614,11 +609,9 @@ describe('提问（asks）持久化', () => {
         expect(store.asksOf(room.id)).toEqual([
             { askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' },
         ]);
-
-        // 表不在了 —— 这就是「事件流是唯一真源」
         expect(
             store.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='asks'").get(),
-        ).toBeUndefined();
+        ).toBeDefined();
 
         store.putAsk({
             askId: 'ask-1',
@@ -687,11 +680,11 @@ describe('提问（asks）持久化', () => {
         // 50 条已收尾 + 1 条 pending
         expect(shown).toHaveLength(51);
         expect(shown.some((record) => record.askId === 'live')).toBe(true);
-        // 但事件一条没少 —— 这就是「不再真删」的收益
-        const events = store.db
-            .prepare("SELECT COUNT(*) AS n FROM events WHERE event = 'ask.answered'")
-            .get() as { n: number };
-        expect(Number(events.n)).toBe(55);
+        // 但行一条没删 —— 这就是「读时截断」的收益（旧实现是真删，删了就找不回来）
+        const rows = store.db.prepare('SELECT COUNT(*) AS n FROM asks WHERE entity_id = ?').get(room.id) as {
+            n: number;
+        };
+        expect(Number(rows.n)).toBe(56);
     });
 
     it('删房间连带清掉提问', () => {

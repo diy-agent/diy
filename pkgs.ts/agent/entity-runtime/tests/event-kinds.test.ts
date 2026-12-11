@@ -14,9 +14,6 @@ import { TEST_PROJECT_ID, openTestStore } from './test-store';
 const PRODUCED: readonly string[] = [
     'delivery.failed',
     'delivery.cancelled',
-    'ask.asked',
-    'ask.answered',
-    'ask.cancelled',
     'task.unit.added',
     'task.unit.updated',
     'task.unit.dropped',
