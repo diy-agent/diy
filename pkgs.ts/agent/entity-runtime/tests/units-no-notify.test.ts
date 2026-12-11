@@ -96,7 +96,7 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
         expect(store.listUnits('room:1')).toHaveLength(1);
         expect(store.journalOf('room:1')).toHaveLength(1);
         expect(store.eventsOf('room:1', 'task.unit.').map((event) => event.event)).toContain('task.unit.added');
-        expect(store.eventsOf('room:1', 'task.journal').map((event) => event.event)).toContain('task.journal');
+        expect(store.eventsOf('room:1', 'journal').map((event) => event.event)).toContain('journal');
 
         // 会话窗口里不再出现它们：既没有 notify 卡片，也没有那句「账本新增 / 记录 …」
         const texts = h.items().map((item) => String(item.data?.['text'] ?? ''));

@@ -20,9 +20,7 @@ const PRODUCED: readonly string[] = [
     'task.unit.added',
     'task.unit.updated',
     'task.unit.dropped',
-    'task.journal',
-    'project.journal',
-    'workflow.journal',
+    'journal',
 ];
 
 describe('事件类型登记表', () => {
