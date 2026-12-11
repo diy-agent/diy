@@ -432,61 +432,76 @@ export class RoomActor {
                 this.deps.store.deleteInterruptedFacts(this.id, open.turnId, open.botId);
                 continue;
             }
-            const order = this.nextOrder();
-            const notice: Item = {
-                id: `n-${open.at.toString(36)}-${order}`,
-                seq: this.deps.store.seqOf(this.id) + 1,
-                order,
-                turn: open.turn,
-                turnId: open.turnId,
-                // 用「发现时刻」而不是 open.at：时间线的位置按 order（出现时刻）排，
-                // 这条排在末尾却标着昨晚的时间会让人以为消息被插错了地方 ——
-                // 事实内容（哪一轮没跑完）由 turnId 与文案表达，不需要 at 来冒充
-                at: Date.now(),
-                status: 'done',
-                type: 'notice',
-                // 事件信封：平台自己的恢复动作；可见性 = 只有人（模型读不到自己上一轮断了，见
-                // docs/demo/2026-11-30-event-envelope.html 里那条待定）。
-                source: { kind: 'system', id: 'room.recover', label: '启动恢复' },
-                scope: 'ui',
-                target: { how: 'explicit', members: [], reason: '给界面' },
-                // 不带 author：轮级事实，UI 据此让它独立成条；
-                // 归属记在 data.botId（turnId 是房间级的，@all 时认不出是谁）
-                data: {
-                    text: `${bot.name} 的上一轮没跑完（进程中断），结论可能不完整`,
-                    // kind 仍是 'interrupted'（撤销路径 `deleteInterruptedFacts` 与部分索引都认它），
-                    // 但带 `reason: 'crashed'`：**进程中断算失败**，与「人按的停」分开判
-                    // （2026-11-30 用户：出错就该是出错的状态）。改 kind 会动索引与撤销 SQL，不值当。
-                    kind: 'interrupted',
-                    reason: 'crashed',
-                    botId: open.botId,
-                },
-            };
-            this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
-            // 这一轮**已经花掉的量**给回一条结算行：journal 里每步一条 `usage`，恢复时求和
-            // （`JournalSnapshot.openTurnUsage`）。不补的话，崩溃 / 中断的轮在花费统计里
-            // 等于免费 —— 用户 2026-12-08 报的「出错后没有花费」就是这个形状。
-            // 拿不到（还没有 usage 记录：死在第一个请求之前）⇒ 不写，绝不用 0 冒充。
-            const spend = this.resumeSpend.get(open.turnId);
-            if (spend !== undefined) {
-                this.deps.store.saveSettlement(this.id, {
-                    botId: open.botId,
-                    turnId: open.turnId,
-                    turn: open.turn,
-                    ...(open.at === undefined ? {} : { startedAt: open.at }),
-                    endedAt: Date.now(),
-                    usage: spend.usage,
-                    ...(spend.cost === undefined ? {} : { cost: spend.cost }),
-                    ...(spend.modelKey === undefined ? {} : { modelKey: spend.modelKey }),
-                    reason: {
-                        type: 'interrupted',
-                        note: 'crashed',
-                        steps: spend.requests,
-                    },
-                });
-            }
-            this.deps.store.closeTurn(this.id, open.botId);
+            this.settleOpenTurn(bot, open);
         }
+    }
+
+    /**
+     * 把一条「开着的轮」按中断收口：落轮级事实 + 补结算 + 销标记。
+     *
+     * 两处用：启动时发现残轮（`reportOpenTurns`）与**续跑前收口旧轮**（`recover`）。
+     *
+     * 为什么续跑也要收口（2026-12-12 用户裁，##83）：续跑原先沿用原 turnId，断点前后
+     * 隔了十三个小时的条目被并进同一条回复 —— 时间线把整轮画成一条、位置取首条 item，
+     * 于是续跑后写下的话显示在断点处，用户看到的就是「消息没按时间顺序排」；页脚时间
+     * 又读 `turns.started_at`（续跑收尾覆盖成新时刻），同一张卡上位置与时间互相打架。
+     * 旧轮收口、续跑开新轮之后，每段自成一条，位置与时间同源。
+     */
+    private settleOpenTurn(bot: Bot, open: ReturnType<Store['openTurns']>[number]): void {
+        const order = this.nextOrder();
+        const notice: Item = {
+            id: `n-${open.at.toString(36)}-${order}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order,
+            turn: open.turn,
+            turnId: open.turnId,
+            // 用「发现时刻」而不是 open.at：时间线的位置按 order（出现时刻）排，
+            // 这条排在末尾却标着昨晚的时间会让人以为消息被插错了地方 ——
+            // 事实内容（哪一轮没跑完）由 turnId 与文案表达，不需要 at 来冒充
+            at: Date.now(),
+            status: 'done',
+            type: 'notice',
+            // 事件信封：平台自己的恢复动作；可见性 = 只有人（模型读不到自己上一轮断了，见
+            // docs/demo/2026-11-30-event-envelope.html 里那条待定）。
+            source: { kind: 'system', id: 'room.recover', label: '启动恢复' },
+            scope: 'ui',
+            target: { how: 'explicit', members: [], reason: '给界面' },
+            // 不带 author：轮级事实，UI 据此让它独立成条；
+            // 归属记在 data.botId（turnId 是房间级的，@all 时认不出是谁）
+            data: {
+                text: `${bot.name} 的上一轮没跑完（进程中断），结论可能不完整`,
+                // kind 仍是 'interrupted'（撤销路径 `deleteInterruptedFacts` 与部分索引都认它），
+                // 但带 `reason: 'crashed'`：**进程中断算失败**，与「人按的停」分开判
+                // （2026-11-30 用户：出错就该是出错的状态）。改 kind 会动索引与撤销 SQL，不值当。
+                kind: 'interrupted',
+                reason: 'crashed',
+                botId: open.botId,
+            },
+        };
+        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        // 这一轮**已经花掉的量**给回一条结算行：journal 里每步一条 `usage`，恢复时求和
+        // （`JournalSnapshot.openTurnUsage`）。不补的话，崩溃 / 中断的轮在花费统计里
+        // 等于免费 —— 用户 2026-12-08 报的「出错后没有花费」就是这个形状。
+        // 拿不到（还没有 usage 记录：死在第一个请求之前）⇒ 不写，绝不用 0 冒充。
+        const spend = this.resumeSpend.get(open.turnId);
+        if (spend !== undefined) {
+            this.deps.store.saveSettlement(this.id, {
+                botId: open.botId,
+                turnId: open.turnId,
+                turn: open.turn,
+                ...(open.at === undefined ? {} : { startedAt: open.at }),
+                endedAt: Date.now(),
+                usage: spend.usage,
+                ...(spend.cost === undefined ? {} : { cost: spend.cost }),
+                ...(spend.modelKey === undefined ? {} : { modelKey: spend.modelKey }),
+                reason: {
+                    type: 'interrupted',
+                    note: 'crashed',
+                    steps: spend.requests,
+                },
+            });
+        }
+        this.deps.store.closeTurn(this.id, open.botId);
     }
 
     /**
@@ -844,6 +859,13 @@ export class RoomActor {
             console.warn(`[room] ${this.id} 是 ${lifecycle}，启动时不续跑未投递消息`);
             return;
         }
+        /**
+         * 这一轮恢复里「该成员续跑用的新轮」—— 每个成员只开一轮。
+         *
+         * 为什么不是一条投递一个轮：同一批 pending 本来就是「同一轮还没投完」，
+         * 一条一条开会让同一个回答被切成好几个轮次（页脚、步数、花费全碎）。
+         */
+        const resumed = new Map<string, Turn>();
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
             /*
              * **按目标 bot 甄别**（2026-12-10，u57）：房间级状态只覆盖「bot id = 房间 id」的
@@ -920,10 +942,39 @@ export class RoomActor {
                 });
                 continue;
             }
-            const turn =
-                delivery.turn === undefined
-                    ? undefined
-                    : { turn: delivery.turn, turnId: delivery.turnId ?? `turn-${delivery.messageId}` };
+            /*
+             * 续跑**开新轮**（2026-12-12 用户裁 ##83）：不再沿用投递上记的旧 turnId。
+             *
+             * 为什么：旧轮可能已经隔了十几个小时（崩溃 / 卡死），断点前后的条目并进同一条
+             * 回复后，时间线把整轮画成一条、位置取首条 item —— 续跑后写下的话显示在断点处，
+             * 用户看到的就是「消息没按时间顺序排」；页脚时间又读 `turns.started_at`（续跑收尾
+             * 会把旧行覆盖成新时刻），同一张卡上位置与时间互相打架。
+             * 旧轮先按中断收口（`settleOpenTurn`），续跑这段自成一条。
+             */
+            let turn: Turn | undefined;
+            if (delivery.turn !== undefined) {
+                const open = this.deps.store
+                    .openTurns(this.id)
+                    .find((candidate) => candidate.botId === delivery.botId && candidate.turnId === delivery.turnId);
+                if (open !== undefined) {
+                    // `working` = 已经开跑过（claim 后落的库），它有真产出要收口；
+                    // `pending` = 还在排队就崩了，那一轮从没开始，只销标记、不编造一条「没跑完」。
+                    if (delivery.state === 'working') this.settleOpenTurn(bot, open);
+                    else this.deps.store.closeTurn(this.id, delivery.botId);
+                }
+                const fresh = resumed.get(bot.id) ?? this.newTurn(bot.id);
+                resumed.set(bot.id, fresh);
+                turn = fresh;
+                // 投递自己也换成新轮：不换的话下次崩溃恢复又拿旧 turnId 去判「续跑」（无限续）。
+                this.deps.store.setDelivery({
+                    roomId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: delivery.state,
+                    turn: fresh.turn,
+                    turnId: fresh.turnId,
+                });
+            }
             // 这条投递对应的公共条目（只有 say 带 messageId）。拿到它才能问 session
             // 「你上下文里到底有没有它」—— 不传的话 session 无处可查，只像个眼瞎的盲标。
             const entry = this.log.all().find((item) => item.kind === 'say' && item.messageId === delivery.messageId);
