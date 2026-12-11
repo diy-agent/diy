@@ -728,6 +728,35 @@ export function shellSnapshot(): ShellState {
     return state;
 }
 
+/**
+ * 改一个**域对象**（任务 / 项目）—— `rooms.update` 的替代（2026-12-11，u248）。
+ *
+ * 为什么要有它：以前是一个泛型 `rooms.update({id, name, data})` 同时改任务与项目，
+ * 名字落在哪个键上由服务端按类型猜（任务叫 `title`、项目叫 `name`）。
+ * 现在入口按域分开，客户端这一层就得自己知道「我在改谁」—— 房间类型就是域类型。
+ */
+function updateEntityOf(id: string, patch: { name?: string; data?: Record<string, unknown> }): Promise<unknown> {
+    const room = roomOf(id);
+    if (room?.type === 'project') {
+        if (patch.name === undefined && patch.data === undefined) return Promise.resolve();
+        return client.projects.update({
+            id,
+            ...(patch.name === undefined ? {} : { name: patch.name }),
+            ...(patch.data === undefined ? {} : { data: patch.data }),
+        });
+    }
+    return client.tasks.update({
+        id,
+        ...(patch.name === undefined ? {} : { title: patch.name }),
+        ...(patch.data === undefined ? {} : { data: patch.data }),
+    });
+}
+
+/** 删一个域对象：项目连带子任务（服务端做级联），任务只删自己 */
+function removeEntityOf(id: string): Promise<{ deleted?: string[] }> {
+    return roomOf(id)?.type === 'project' ? client.projects.remove(id) : client.tasks.remove(id);
+}
+
 export function roomOf(id: string): Room | undefined {
     return state.rooms.find((room) => room.id === id);
 }
@@ -1218,16 +1247,11 @@ export function bootstrapStore(options?: { syncAddress?: boolean }): void {
     actions.bootstrap();
 }
 
-/**
- * 新建实体时要不要带模型：**空串一律不发**。
- *
- * `defaultModelKey` 在目录为空（新机器 / 没配 provider 账号）时就是 `''`，而 `modelKey`
- * 一旦落库就没有「等于没填」的语义了 —— 服务端收到空串只会得到一个"模型标识不合法"的实体。
- * 不传 = 由服务端按它当时的缺省填。
+/*
+ * `modelArg()` 已删（2026-12-11，u248）：建任务 / 建项目不再收 `modelKey` ——
+ * 模型只有一条路（`bots.setModel`）。原来这个辅助函数的作用是「空串一律不发」，
+ * 而服务端那个 handler 本来也没落过它，等于在为一个不存在的字段做防护。
  */
-function modelArg(modelKey: string): { modelKey?: string } {
-    return modelKey === '' ? {} : { modelKey };
-}
 
 export const actions = {
     /**
@@ -1315,8 +1339,7 @@ export const actions = {
     renameRoom(id: string, name: string): Promise<void> {
         const next = name.trim();
         if (next === '') return Promise.resolve();
-        return client.rooms
-            .update({ id, name: next })
+        return updateEntityOf(id, { name: next })
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `改名失败：${messageOf(error)}` });
@@ -1351,9 +1374,7 @@ export const actions = {
      * 这是有意的 —— 枚举归 UI，不把任务语义塞进通用的 actor。
      */
     setRoomStatus(id: string, status: TaskStatus): Promise<void> {
-        return client.rooms
-            .update({
-                id,
+        return updateEntityOf(id, {
                 // 关闭时顺手**取消置顶**（用户 2026-11-28 裁）：置顶区只列未关闭的任务，
                 // 留着一个看不见的 pin，重开时会突然又回到顶上 —— 那更不可预测。
                 data: {
@@ -1375,8 +1396,7 @@ export const actions = {
      * 走的是 `rooms.update` 的 data 通道 —— 服务端不认识 pin，也不需要认识。
      */
     setPinned(id: string, pinned: boolean): Promise<void> {
-        return client.rooms
-            .update({ id, data: { pinnedAt: pinned ? Date.now() : null } })
+        return updateEntityOf(id, { data: { pinnedAt: pinned ? Date.now() : null } })
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `${pinned ? '置顶' : '取消置顶'}失败：${messageOf(error)}` });
@@ -1389,8 +1409,7 @@ export const actions = {
      * 「左侧选择一个容器」还找不到原因（那个 id 已经不存在了）。
      */
     deleteRoom(id: string): Promise<void> {
-        return client.rooms
-            .remove(id)
+        return removeEntityOf(id)
             .then((result) => {
                 const gone = new Set(result.deleted ?? [id]);
                 for (const roomId of gone) {
@@ -1417,8 +1436,7 @@ export const actions = {
      * 抛错给调用方（侧面板要保留未保存内容并提示），同时亮全局错误。
      */
     updateRoomData(id: string, data: Record<string, unknown>): Promise<void> {
-        return client.rooms
-            .update({ id, data })
+        return updateEntityOf(id, { data })
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `保存失败：${messageOf(error)}` });
@@ -1451,11 +1469,15 @@ export const actions = {
             });
     },
 
+    /**
+     * 给某个房间的 bot 换模型。
+     *
+     * 老实现走的是 `rooms.update({ modelKey })` —— 而服务端那个 handler 从来**没落过**
+     * modelKey（只认 name / data），所以它一直是空操作。一房一 bot 之后 bot id 就是房间 id，
+     * 直接走 `bots.setModel`（2026-12-11，u248）。
+     */
     setRoomModel(id: string, modelKey: string): void {
-        void client.rooms
-            .update({ id, modelKey })
-            .then(() => refresh())
-            .catch(() => undefined);
+        void actions.setBotModel(id, { modelKey }).catch(() => undefined);
     },
 
     setDefaultModel(modelKey: string): void {
@@ -1468,13 +1490,8 @@ export const actions = {
     },
 
     createProject(input: { name: string; dir: string }): void {
-        void client.rooms
-            .create({
-                type: 'project',
-                name: input.name,
-                ...modelArg(state.defaultModelKey),
-                data: { dir: input.dir },
-            })
+        void client.projects
+            .create({ name: input.name, dir: input.dir })
             .then((room) => actions.openEntity(entityAddressOf(room)))
             .catch(() => undefined);
     },
@@ -1489,12 +1506,12 @@ export const actions = {
         const project = roomOf(projectId);
         const trimmed = name.trim();
         if (trimmed === '') return Promise.resolve();
-        return client.rooms
+        return client.tasks
             .create({
-                type: 'task',
-                name: trimmed,
-                ...modelArg(state.defaultModelKey),
-                data: { projectId, dir: project?.data['dir'], ...extra },
+                projectId,
+                title: trimmed,
+                ...(typeof project?.data['dir'] === 'string' ? { dir: project.data['dir'] as string } : {}),
+                ...(typeof extra['body'] === 'string' ? { body: extra['body'] as string } : {}),
             })
             .then((room) => actions.openEntity(entityAddressOf(room)))
             .catch((error: unknown) => {

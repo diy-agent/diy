@@ -84,26 +84,11 @@ export const roomsApi = RpcSchema.group({
             },
             output: Any,
         }),
-        create: RpcSchema.unary({
-            input: {
-                name: z.string().min(1).describe('房间名'),
-                type: z.enum(['project', 'task']).optional().describe('project / task（缺省 project）'),
-                modelKey: z.string().min(1).optional().describe('这个房间用的模型（缺省继承角色配置）'),
-                data: Data.optional().describe('房间数据（任务房间放 title / body / dir）'),
-            },
-            output: Any,
-        }),
-        update: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                name: z.string().optional().describe('新房间名'),
-                modelKey: z.string().min(1).optional().describe('换模型'),
-                data: Data.optional().describe('要写的 data（与现有键合并；任务的 title / body 走这里）'),
-            },
-            output: Any,
-        }),
-        /** 返回 { id, deleted: string[] }（项目连带任务） */
-        remove: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
+        /*
+         * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+         * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
+         * 留在这里只会让「房」看起来有生命周期。
+         */
         // 「把已有 bot 拉进房间」没了：成员 = 类型角色表（2026-11-24 裁）。
         // 要往某类房间里加人 ⇒ 去角色页给那个类型建一个角色，该类所有房间同时生效。
         /**
@@ -136,6 +121,65 @@ export const roomsApi = RpcSchema.group({
          * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
          * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `roomStatusOf`）。
          */
+    },
+});
+
+/**
+ * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `rooms.*`。
+ *
+ * 以前三个动作挤在 `rooms.create/update/remove` 里，入参还得带 `type: 'task' | 'project'`——
+ * 一个泛型「建房」接口同时管两种域对象，正是「房」这层壳的语言。现在各归各的：
+ * 建任务必须给 `projectId`（任务必须有归属），建项目给名字与目录。
+ */
+export const tasksApi = RpcSchema.group({
+    children: {
+        create: RpcSchema.unary({
+            input: {
+                projectId: Id.describe('归属项目（任务必须有归属）'),
+                title: z.string().min(1).describe('任务标题'),
+                modelKey: z.string().min(1).optional().describe('这个任务用的模型（缺省继承）'),
+                dir: z.string().min(1).optional().describe('工作目录（缺省继承项目）'),
+                body: z.string().optional().describe('任务正文'),
+            },
+            output: Any,
+        }),
+        update: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务 id'),
+                title: z.string().optional().describe('新标题'),
+                status: z.enum(['open', 'closed']).optional().describe('打开 / 关闭'),
+                modelKey: z.string().min(1).optional().describe('换模型'),
+                data: Data.optional().describe('其余要写的键（与现有合并；pin / body 等走这里）'),
+            },
+            output: Any,
+        }),
+        /** 返回 { id, deleted: string[] }（任务只删自己） */
+        remove: RpcSchema.unary({ input: { id: Id.describe('任务 id') }, output: Any }),
+    },
+});
+
+/** 项目（2026-12-11，u248）：同上，域自己的增删改 */
+export const projectsApi = RpcSchema.group({
+    children: {
+        create: RpcSchema.unary({
+            input: {
+                name: z.string().min(1).describe('项目名'),
+                modelKey: z.string().min(1).optional().describe('这个项目用的模型（缺省继承）'),
+                dir: z.string().min(1).optional().describe('项目目录'),
+            },
+            output: Any,
+        }),
+        update: RpcSchema.unary({
+            input: {
+                id: Id.describe('项目 id'),
+                name: z.string().optional().describe('新项目名'),
+                modelKey: z.string().min(1).optional().describe('换模型'),
+                data: Data.optional().describe('其余要写的键（与现有合并）'),
+            },
+            output: Any,
+        }),
+        /** 返回 { id, deleted: string[] }（**连带子任务**） */
+        remove: RpcSchema.unary({ input: { id: Id.describe('项目 id') }, output: Any }),
     },
 });
 
@@ -1014,6 +1058,8 @@ export const diy2Api = RpcSchema.group({
     children: {
         info: RpcSchema.unary({ input: {}, output: Any }),
         rooms: roomsApi,
+        tasks: tasksApi,
+        projects: projectsApi,
         bots: botsApi,
         chat: chatApi,
         asks: asksApi,
