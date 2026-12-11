@@ -78,6 +78,8 @@ import {
     MarkerContent,
 } from '@diy-agent/ui-shadcn';
 
+import { toYamlDisplay } from '../../lib/yaml';
+
 import { AskCard } from '../../components/AskCard';
 import { TraceLedger } from '../../components/TraceLedger';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from '../../view';
@@ -172,7 +174,7 @@ function inputOf(args: unknown): { label: string; text: string } | undefined {
             text:
                 rest.length === 0
                     ? value
-                    : `${value}\n\n（附带参数）\n${JSON.stringify(Object.fromEntries(rest), null, 2)}`,
+                    : `${value}\n\n（附带参数）\n${toYamlDisplay(Object.fromEntries(rest))}`,
         };
     }
     return { label: '入参', text: stringify(args) };
@@ -211,7 +213,7 @@ function outputOf(result: unknown): { label: string; text: string; failed: boole
     if (stderr !== undefined && stderr !== '') parts.push(`stderr:\n${stderr}`);
     if (error !== undefined && error !== '') parts.push(`错误:\n${error}`);
     if (parts.length === 0) return { label: '输出', text: stringify(result), failed: false };
-    if (rest.length > 0) parts.push(`（其他）\n${JSON.stringify(Object.fromEntries(rest), null, 2)}`);
+    if (rest.length > 0) parts.push(`（其他）\n${toYamlDisplay(Object.fromEntries(rest))}`);
     return { label: error !== undefined ? '错误' : '输出', text: parts.join('\n\n'), failed: error !== undefined };
 }
 
@@ -237,7 +239,9 @@ function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: 
 
 function stringify(value: unknown): string {
     try {
-        return JSON.stringify(value, null, 2) ?? String(value);
+        // 人读的版本是 YAML，不是 JSON（2026-12-11 用户再提「嵌套 JSON 很难阅读」）：
+        // 源码视图早就改成 YAML 了，工具结果还停在 JSON，两边不一致。
+        return toYamlDisplay(value);
     } catch {
         return String(value);
     }
