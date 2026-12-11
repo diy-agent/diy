@@ -274,7 +274,7 @@ describe('unit 工具', () => {
         expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u2']);
         expect(dropped.ready).toEqual(['u2']);
 
-        const removal = store.eventsOf('t1', 'task.unit.').find((event) => event.event === 'task.unit.dropped');
+        const removal = store.unitEventsOf('t1').find((event) => event.event === 'task.unit.dropped');
         expect(removal?.data).toMatchObject({ id: 'u1', requirement: 'A', reason: '这条不需要了' });
     });
 
@@ -340,7 +340,7 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
             ],
         });
 
-        const added = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.added');
+        const added = store.unitEventsOf('t1').filter((event) => event.event === 'task.unit.added');
         expect(added).toHaveLength(3);
     });
 
@@ -362,7 +362,7 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({ items: [{ key: 'only', requirement: '唯一一条' }] });
 
-        const added = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.added');
+        const added = store.unitEventsOf('t1').filter((event) => event.event === 'task.unit.added');
         expect(added).toHaveLength(1);
         expect(added[0]!.data).toMatchObject({ id: expect.any(String), number: expect.any(Number), requirement: '唯一一条' });
     });
@@ -374,7 +374,7 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
         })) as { added: { id: string }[] };
         await toolOf(tools, 'unit_update').execute({ id: added.added[0]!.id, todos: [{ text: '验收一', done: true }] });
 
-        const updated = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.updated');
+        const updated = store.unitEventsOf('t1').filter((event) => event.event === 'task.unit.updated');
         expect(updated).toHaveLength(1);
         expect(updated[0]!.data).toMatchObject({ id: added.added[0]!.id });
     });
@@ -387,7 +387,7 @@ describe('账本变化只记档案（##236：不再投递进会话窗口）', ()
 
         await toolOf(tools, 'unit_drop').execute({ id: added.added[0]!.id, reason: '不需要了' });
 
-        const dropped = store.eventsOf('t1', 'task.unit.').filter((event) => event.event === 'task.unit.dropped');
+        const dropped = store.unitEventsOf('t1').filter((event) => event.event === 'task.unit.dropped');
         expect(dropped).toHaveLength(1);
         expect(dropped[0]!.data).toMatchObject({ id: added.added[0]!.id, reason: '不需要了' });
     });

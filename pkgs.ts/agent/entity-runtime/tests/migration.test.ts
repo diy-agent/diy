@@ -844,6 +844,37 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
     });
 });
 
+describe('095 账本档案搬进 unit_events 表（u253）', () => {
+    it('task.unit.* 搬过来（顺序照搬），事件行清空；别的 kind 不动', () => {
+        const first = openTestStore(file);
+        const insert = first.db.prepare(
+            'INSERT INTO events (at, event, subject, data, room_seq) VALUES (?,?,?,?,?)',
+        );
+        insert.run(1_000, 'task.unit.added', 'task:t', JSON.stringify({ unit: 'u1', title: '第一件' }), 1);
+        insert.run(2_000, 'task.unit.dropped', 'task:t', JSON.stringify({ unit: 'u1', reason: '不要了' }), 2);
+        insert.run(3_000, 'custom.event', 'task:t', JSON.stringify({ hello: 1 }), 3);
+        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'unit-events-table'").run();
+        first.db.close();
+
+        const second = openTestStore(file);
+        try {
+            const rows = second.db
+                .prepare('SELECT task_id, at, event, data FROM unit_events ORDER BY seq ASC')
+                .all() as Array<{ task_id: string; at: number; event: string; data: string }>;
+            expect(rows.map((row) => [row.task_id, row.at, row.event, JSON.parse(row.data)])).toEqual([
+                ['task:t', 1_000, 'task.unit.added', { unit: 'u1', title: '第一件' }],
+                ['task:t', 2_000, 'task.unit.dropped', { unit: 'u1', reason: '不要了' }],
+            ]);
+            const left = second.db
+                .prepare("SELECT event FROM events WHERE subject = 'task:t' ORDER BY seq ASC")
+                .all() as Array<{ event: string }>;
+            expect(left.map((row) => row.event)).toEqual(['custom.event']);
+        } finally {
+            second.db.close();
+        }
+    });
+});
+
 describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）', () => {
     /*
      * 2026-12-10 实测（生产副本）：第一版按 `seq` 更新 `room_entries`，而 `seq` 是**每个房间

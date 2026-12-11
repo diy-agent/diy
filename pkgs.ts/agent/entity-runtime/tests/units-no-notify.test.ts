@@ -95,7 +95,7 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
         // 真源都在：账本一条、日志一条
         expect(store.listUnits('room:1')).toHaveLength(1);
         expect(store.journalOf('room:1')).toHaveLength(1);
-        expect(store.eventsOf('room:1', 'task.unit.').map((event) => event.event)).toContain('task.unit.added');
+        expect(store.unitEventsOf('room:1').map((event) => event.event)).toContain('task.unit.added');
         // 日志落在自己的表里（2026-12-12，u252）—— 事件流里不再有它
         expect(store.db.prepare('SELECT COUNT(*) AS n FROM journal WHERE room_id = ?').get('room:1')).toEqual({ n: 1 });
 

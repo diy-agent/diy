@@ -789,6 +789,15 @@ export interface Store {
      * 人，且最近 24 条要进 system 上下文 —— unit 变频率高，塞进去会把真决策挤出去。
      */
     appendEvent(input: { event: string; subject: string; actor?: string | null; data?: unknown; at?: number }): number;
+    /**
+     * 追加一条**账本变更档案**（2026-12-12，u253：从事件流搬出来的子表）。
+     *
+     * 与 `appendEvent` 分开：这本档案只服务「这条需求改过什么」（`unit_history` 工具与
+     * 账本页），语义上属于账本而不是「领域事件」。
+     */
+    appendUnitEvent(input: { taskId: string; event: string; data: unknown; at?: number }): number;
+    /** 某任务最近的账本变更档案（新→旧） */
+    unitEventsOf(taskId: string, limit?: number): Array<{ seq: number; at: number; event: string; data: unknown }>;
     /** 某个实体的事件（新→旧）；`prefix` 非空时只取该前缀（如 `task.unit.`） */
     /**
      * 某领域最近的事件（新→旧）。
@@ -1755,6 +1764,19 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             unit    TEXT
         );
         CREATE INDEX IF NOT EXISTS journal_room ON journal(room_id, seq);
+        -- 账本变更档案（2026-12-12，u253）：每次 unit_add / unit_update / unit_drop 一行。
+        --
+        -- 以前也是事件（task.unit.*），读端只有 unit_history —— 而这本档案**属于账本**：
+        -- 它答的是「这条需求改过什么」，一次按 task_id 查就够，没必要进事件流。
+        CREATE TABLE IF NOT EXISTS unit_events (
+            seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id TEXT NOT NULL,
+            at      INTEGER NOT NULL,
+            -- 完整事件名（task.unit.added / .updated / .dropped）；读端按自己需要截前缀
+            event   TEXT NOT NULL,
+            data    TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS unit_events_task ON unit_events(task_id, seq);
     `);
     };
 
@@ -3099,6 +3121,26 @@ function deliveryEventOf(state: string): string | undefined {
                 data: input.data,
             });
         },
+        appendUnitEvent(input: { taskId: string; event: string; data: unknown; at?: number }): number {
+            const result = db
+                .prepare('INSERT INTO unit_events (task_id, at, event, data) VALUES (?,?,?,?)')
+                .run(input.taskId, input.at ?? Date.now(), input.event, JSON.stringify(input.data ?? {}));
+            return Number(result.lastInsertRowid);
+        },
+        unitEventsOf(taskId: string, limit = 30) {
+            const rows = db
+                .prepare('SELECT seq, at, event, data FROM unit_events WHERE task_id = ? ORDER BY seq DESC LIMIT ?')
+                .all(taskId, limit) as Array<Record<string, unknown>>;
+            return rows.map((row) => {
+                let data: unknown = {};
+                try {
+                    data = JSON.parse(String(row['data']));
+                } catch {
+                    /* 坏 data 不该让整串档案读不出来 */
+                }
+                return { seq: Number(row['seq']), at: Number(row['at']), event: String(row['event']), data };
+            });
+        },
         eventsOf(subject: string, prefix = '', limit = 50) {
             // prefix 直接当 LIKE 前缀用（内部调用方只传固定串，不拼不可信输入）
             const rows = (
@@ -3261,6 +3303,8 @@ function deliveryEventOf(state: string): string | undefined {
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。
             db.prepare('DELETE FROM journal WHERE room_id = ?').run(roomId);
+            // 账本变更档案同理（2026-12-12，u253）：它的键是 task_id，删任务时要一起清
+            db.prepare('DELETE FROM unit_events WHERE task_id = ?').run(roomId);
             // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
             db.prepare('DELETE FROM entity_links WHERE from_id = ? OR to_id = ?').run(roomId, roomId);
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);
