@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -146,6 +147,38 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         expect(step.user).toContain('第二版正文');
         expect(ctx.system).toBe(open.system); // system 逐字不动
         ctx.commit();
+    });
+
+    it('改回去也成立：title/body 往返两次，system 始终逐字不变、每次增量都非空（u3 c2）', () => {
+        const repo = tmp();
+        const spec = {
+            id: 'task:t-1',
+            type: 'task',
+            data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+        };
+        const ctx = createRoomContext({ spec, cwd: repo, skillsRoot: join(tmp(), 'skills') });
+        const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
+        const opened = ctx.open();
+        const h0 = hash(opened.system);
+        ctx.step();
+        ctx.commit();
+
+        // title + body 一起改（两个单元，一次增量）
+        spec.data['title'] = '任务二';
+        spec.data['body'] = '第二版正文';
+        const forward = ctx.step();
+        expect(forward.user).not.toBe('');
+        expect(forward.user).toContain('任务二');
+        expect(hash(ctx.system)).toBe(h0);
+        ctx.commit();
+
+        // 改回去：同样不重算 system，且增量非空（不能因为「值回到原样」就吞掉）
+        spec.data['title'] = '任务一';
+        spec.data['body'] = '第一版正文';
+        const back = ctx.step();
+        expect(back.user).not.toBe('');
+        expect(back.user).toContain('任务一');
+        expect(hash(ctx.system)).toBe(h0);
     });
 
     it('老任务只有 desc 时标题兜底（标题与描述合并前落的数据）', () => {
