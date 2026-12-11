@@ -17,7 +17,7 @@ import { statSync } from 'node:fs';
 
 import type { LoopLagCounters, LoopLagMonitor, LoopLagSnapshot } from './loop-lag';
 import type { Footprint } from './health';
-import { DATA_BUDGETS } from './health';
+import { budgetsByKind, DATA_BUDGETS } from './health';
 import { renderMetricsRegistry } from './metrics-registry';
 
 export interface MetricsInfo {
@@ -201,10 +201,12 @@ function dataLines(footprint: Footprint | undefined): string[] {
         lines.push(gauge('diy2_data_files', '各类数据的文件数', entry.files, { kind: entry.kind }));
     }
     lines.push(gauge('diy2_data_total_bytes', '观测类数据合计（不含 spool 重复计算）', footprint.totalBytes));
-    // 预算也变成指标：图的阈值线就是它，不用人再记一个数
-    lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', DATA_BUDGETS.sessions, { kind: 'sessions' }));
-    lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', DATA_BUDGETS.trace, { kind: 'trace' }));
-    lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', DATA_BUDGETS.profile, { kind: 'profile' }));
+    // 预算也变成指标：图的阈值线就是它，不用人再记一个数。
+    // 遍历**同一份**预算表（`health.ts`），别在这里各列一遍 —— 新增一类数据时漏掉一处，
+    // 面板上就没有阈值线，而那正是「涨了没人发现」的来源。
+    for (const [kind, bytes] of budgetsByKind()) {
+        lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', bytes, { kind }));
+    }
     const sessions = footprint.entries.find((entry) => entry.kind === 'sessions');
     if (sessions?.largest !== undefined) {
         lines.push(

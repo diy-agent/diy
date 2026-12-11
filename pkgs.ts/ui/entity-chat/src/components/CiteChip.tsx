@@ -15,7 +15,7 @@
 
 import * as React from 'react';
 
-import { Copy } from 'lucide-react';
+import { Copy, ExternalLink } from 'lucide-react';
 
 import {
     InlineCitation,
@@ -25,11 +25,9 @@ import {
     InlineCitationSource,
 } from '@diy-agent/ui-shadcn';
 
+import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Room } from '../model';
-import { actions, useRooms } from '../store';
-
-/** 本仓在 GitHub 上的位置（PR 引用都指它；换仓库只改这里） */
-const REPO = 'diy-agent/diy';
+import { actions, useRooms, useSelectedRoom } from '../store';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
 export type PathRefOpener = (path: string) => boolean;
@@ -70,6 +68,9 @@ function roomTitleOf(room: Room): string {
  */
 export function CiteChip({ target, label }: { target: RefTarget; label: React.ReactNode }): React.JSX.Element {
     const rooms = useRooms();
+    // 房间 → 项目仓库（`Room.data.repo`，由服务端从 `.git/config` 补，见 apps/diy2/server/git-repo.ts）
+    const room = useSelectedRoom();
+    const repo = typeof room?.data['repo'] === 'string' ? room.data['repo'] : undefined;
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
@@ -109,25 +110,32 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
         );
     }
 
-    // ── gh：本仓的 PR ────────────────────────────────────────────────
+    // ── gh：**当前房间所属项目**的 PR（不同项目在不同仓库，用户 2026-12-10 报过）──
     if (target.kind === 'gh') {
-        const url = `https://github.com/${REPO}/pull/${target.value}`;
+        const url = repo === undefined ? undefined : `https://github.com/${repo}/pull/${target.value}`;
         return (
             <InlineCitation>
                 <InlineCitationCard>
                     <InlineCitationCardTrigger
                         className="mx-0.5 font-normal"
                         aria-label={`PR #${target.value}`}
-                        onClick={() => window.open(url, '_blank', 'noreferrer')}
+                        onClick={url === undefined ? undefined : () => window.open(url, '_blank', 'noreferrer')}
                     >
                         {label}
                     </InlineCitationCardTrigger>
                     <InlineCitationCardBody>
-                        <InlineCitationSource
-                            title={`${REPO} · PR #${target.value}`}
-                            description="点击在浏览器里打开这个 PR"
-                            url={url}
-                        />
+                        {url === undefined ? (
+                            <InlineCitationSource
+                                title={`PR #${target.value}`}
+                                description="这个房间没有 GitHub 仓库（或仓库不是 GitHub 上的）—— 没法生成链接。"
+                            />
+                        ) : (
+                            <InlineCitationSource
+                                title={`${repo} · PR #${target.value}`}
+                                description="点击在浏览器里打开这个 PR"
+                                url={url}
+                            />
+                        )}
                     </InlineCitationCardBody>
                 </InlineCitationCard>
             </InlineCitation>
@@ -135,8 +143,16 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
     }
 
     // ── path：仓库里的一个文件 ────────────────────────────────────────
-    const onCopy = (): void => {
+    // 浏览器里用 `/repo/<相对路径>`（服务端 apps/diy2/server/repo-files.ts 把 md/html 发成页面），
+    // 打不开的（`file://`）才退成复制。宿主注册了 opener 就先交给它（桌面端能开编辑器）。
+    const href = artifactHref(target.value);
+    const opens = href !== null;
+    const onActivate = (): void => {
         if (pathOpener !== undefined && pathOpener(target.value)) return;
+        if (href !== null) {
+            window.open(new URL(href, window.location.origin).toString(), '_blank', 'noreferrer');
+            return;
+        }
         void navigator.clipboard?.writeText(target.value).then(() => {
             setCopied(true);
             window.setTimeout(() => setCopied(false), 1500);
@@ -152,7 +168,7 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
                         setHover(false);
                         setCopied(false);
                     }}
-                    onClick={onCopy}
+                    onClick={onActivate}
                     title={target.value}
                 >
                     {label}
@@ -160,8 +176,8 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
                 <InlineCitationCardBody>
                     <InlineCitationSource title={target.value}>
                         <span className="flex items-center gap-1 text-xs">
-                            <Copy className="size-3" />
-                            {copied ? '已复制路径' : hover ? '点击复制路径' : ''}
+                            {opens ? <ExternalLink className="size-3" /> : <Copy className="size-3" />}
+                            {copied ? '已复制路径' : opens ? '点击打开这个文件' : hover ? '点击复制路径' : ''}
                         </span>
                     </InlineCitationSource>
                 </InlineCitationCardBody>

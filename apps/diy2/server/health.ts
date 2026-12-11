@@ -69,11 +69,29 @@ const DIRS: readonly { kind: string; path: string; budget: number | undefined }[
     { kind: 'migration', path: 'migration', budget: undefined },
 ];
 
-/** 跨调用共享的缓存（一个进程一份；测试里用 `resetFootprintCache()` 清） */
-let cache: Footprint | undefined;
+/**
+ * 跨调用共享的缓存，**按数据根分开**（测试里用 `resetFootprintCache()` 清）。
+ *
+ * 为什么按 home 分而不是一个全局变量：同一个进程里换数据根的场景是存在的
+ * （测试、以及 `diy2 traces … --home <dir>` 这类本地命令），一个全局缓存会把
+ * A 根的体积报给 B 根 —— 这种错**看起来完全正常**，最难发现。
+ */
+const cache = new Map<string, Footprint>();
 
 export function resetFootprintCache(): void {
-    cache = undefined;
+    cache.clear();
+}
+
+/**
+ * 各类数据的预算（`kind → bytes`），**只含给了预算的**。
+ * `backup` / `migration` 是一次性死数据，不单独判（只在合计里体现）—— 见 `DIRS`。
+ */
+export function budgetsByKind(): ReadonlyMap<string, number> {
+    const out = new Map<string, number>();
+    for (const dir of DIRS) {
+        if (dir.budget !== undefined) out.set(dir.kind, dir.budget);
+    }
+    return out;
 }
 
 /** 某个目录的字节 / 文件数 / 最大文件；不存在或读不动就返回 undefined */
@@ -113,7 +131,8 @@ function dirEntryOf(kind: string, dir: string): FootprintEntry | undefined {
  */
 export function footprintOf(home: string, options: { readonly refresh?: boolean } = {}): Footprint {
     const now = Date.now();
-    if (!options.refresh && cache !== undefined && now - cache.at < CACHE_MS) return cache;
+    const hit = cache.get(home);
+    if (!options.refresh && hit !== undefined && now - hit.at < CACHE_MS) return hit;
     const entries: FootprintEntry[] = [];
     for (const dir of DIRS) {
         const entry = dirEntryOf(dir.kind, join(home, dir.path));
@@ -123,8 +142,26 @@ export function footprintOf(home: string, options: { readonly refresh?: boolean 
     const totalBytes = entries
         .filter((entry) => entry.kind !== 'spool')
         .reduce((sum, entry) => sum + entry.bytes, 0);
-    cache = { at: now, entries, totalBytes };
-    return cache;
+    const footprint: Footprint = { at: now, entries, totalBytes };
+    cache.set(home, footprint);
+    return footprint;
+}
+
+/**
+ * 容器 span：时长 = 子步骤之和，永远最"慢"，却指不出任何可行动的东西。
+ * （界面的「最慢项」也按同一判据排掉它们，见 `app.ts::slowestSpansOf`）
+ */
+const CONTAINER_SPANS = new Set(['diy2.turn', 'diy2.step']);
+
+/** 上游等待：慢的不是这台实例，而是外面（模型 / 网络） */
+const UPSTREAM_SPANS = new Set(['diy2.llm.request', 'diy2.llm.stream']);
+
+export function isContainerSpan(name: string): boolean {
+    return CONTAINER_SPANS.has(name);
+}
+
+export function isUpstreamSpan(name: string): boolean {
+    return UPSTREAM_SPANS.has(name);
 }
 
 export type HealthLevel = 'ok' | 'warn' | 'bad';
@@ -159,6 +196,11 @@ export interface HealthInput {
     readonly footprint: Footprint;
     readonly lag?: { readonly max: number; readonly mean: number; readonly cpuRatio: number } | undefined;
     readonly dbBytes?: number | undefined;
+    /**
+     * 进程已经跑了多久（毫秒）。启动那一两秒里装配会同步卡一下（真机实测 1.06s），
+     * 那是**启动尖峰**、不是故障 —— 不给这个数就只能把它当故障报出去。
+     */
+    readonly uptimeMs?: number | undefined;
     readonly rssBytes?: number | undefined;
     readonly slowest?: readonly SlowItem[] | undefined;
 }
@@ -174,11 +216,17 @@ export function healthOf(input: HealthInput): HealthReport {
 
     if (lag !== undefined) {
         // 0.5s 以上算 bad（真机上 6~9s 的冻结那次是这个量级）；0.1s 起提醒（Mac 上负载高时常见）
-        const level: HealthLevel = lag.max >= 0.5 ? 'bad' : lag.max >= 0.1 ? 'warn' : 'ok';
+        const measured: HealthLevel = lag.max >= 0.5 ? 'bad' : lag.max >= 0.1 ? 'warn' : 'ok';
+        // 启动 60 秒内的尖峰不算故障：装配期（开库迁移、全房间重写）本来就同步卡一下，
+        // 而它恰好落在 lag 的第一个汇总窗口里 —— 真机上刚起来的实例因此显示 verdict=bad，
+        // 这正是「第一次看健康面板就被告知坏了」的来源。
+        const warming = input.uptimeMs !== undefined && input.uptimeMs < 60_000;
+        const level: HealthLevel = warming && measured !== 'ok' ? 'ok' : measured;
+        const warmNote = warming ? `（刚启动 ${Math.round((input.uptimeMs ?? 0) / 1000)}s，启动尖峰不计）` : '';
         checks.push({
             level,
             what: 'lag',
-            detail: `事件循环最大延迟 ${lag.max.toFixed(2)}s（均值 ${lag.mean.toFixed(3)}s，CPU 占比 ${(lag.cpuRatio * 100).toFixed(0)}%）`,
+            detail: `事件循环最大延迟 ${lag.max.toFixed(2)}s（均值 ${lag.mean.toFixed(3)}s，CPU 占比 ${(lag.cpuRatio * 100).toFixed(0)}%）${warmNote}`,
             ...(level === 'ok'
                 ? {}
                 : {
@@ -229,12 +277,15 @@ export function healthOf(input: HealthInput): HealthReport {
         });
     }
 
-    if (input.dbBytes !== undefined && input.dbBytes >= 1024 * 1024 * 1024) {
+    if (input.dbBytes !== undefined) {
+        // **一直报**（含 ok）：库大小是每个人问「健康吗」时第一眼想看的数，
+        // 只在超 1GB 时才出现等于常态下什么都没有。含 `-wal`（见 app.ts）。
+        const gb = 1024 * 1024 * 1024;
         checks.push({
-            level: input.dbBytes >= 2 * 1024 * 1024 * 1024 ? 'bad' : 'warn',
+            level: input.dbBytes >= 2 * gb ? 'bad' : input.dbBytes >= gb ? 'warn' : 'ok',
             what: 'db',
-            detail: `数据库 ${mb(input.dbBytes)}`,
-            hint: '库本身不该这么胖：看是不是又有什么过程数据被写进了业务表',
+            detail: `数据库 ${mb(input.dbBytes)}（含 -wal / -shm）`,
+            ...(input.dbBytes >= gb ? { hint: '库本身不该这么胖：看是不是又有什么过程数据被写进了业务表' } : {}),
         });
     }
 
@@ -248,13 +299,27 @@ export function healthOf(input: HealthInput): HealthReport {
     }
 
     const slowest = input.slowest ?? [];
-    const worst = slowest[0];
+    // **分清「本机慢」与「等上游」**：`diy2.llm.request` 的时长主体是模型在算/在传，
+    // 它慢不等于这台实例不健康（真机上一轮 7.3s 的模型请求被当成 bad，会把「实例健康」
+    // 这个信号彻底污染）。容器 span（turn / step）同理 —— 它们的时长是子步骤之和。
+    const local = slowest.filter((item) => !isContainerSpan(item.name) && !isUpstreamSpan(item.name));
+    const upstream = slowest.filter((item) => isUpstreamSpan(item.name));
+    const worst = local[0];
     if (worst !== undefined && worst.ms >= 1000) {
         checks.push({
             level: worst.ms >= 5000 ? 'bad' : 'warn',
             what: 'slow_span',
-            detail: `最慢一项 ${worst.name} ${(worst.ms / 1000).toFixed(1)}s${worst.traceId === undefined ? '' : `（trace ${worst.traceId.slice(0, 8)}）`}`,
+            detail: `本机最慢一项 ${worst.name} ${(worst.ms / 1000).toFixed(1)}s${worst.traceId === undefined ? '' : `（trace ${worst.traceId.slice(0, 8)}）`}`,
             hint: '点开界面的「执行」视图，或 `diy2 traces inspect --turn-id …` 看它这一步发了什么',
+        });
+    }
+    const wait = upstream[0];
+    if (wait !== undefined && wait.ms >= 8000) {
+        checks.push({
+            level: 'warn',
+            what: 'llm_wait',
+            detail: `等上游模型 ${(wait.ms / 1000).toFixed(1)}s（${wait.name}）`,
+            hint: '这不是本机的耗时：看 provider 是否变慢 / 是否在重试；用户在等，值得知道',
         });
     }
 
