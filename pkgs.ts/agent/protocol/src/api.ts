@@ -132,15 +132,10 @@ export const roomsApi = RpcSchema.group({
          * 状态落在 **bot 行**上（`bots.state`）：领域就是 bot，房间状态与 bot 状态是同一个人。
          * `paused` / `stopped` 的含义是「重启也别自动续跑」—— 判据在 `RoomActor.recover()`。
          */
-        status: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
-        /** 暂停 / 继续 / 停止；`pause`/`halt` 会先取消在跑的那一轮 */
-        setStatus: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                status: z.enum(['active', 'paused', 'stopped']).describe('active 继续 / paused 暂停 / stopped 停止'),
-            },
-            output: Any,
-        }),
+        /*
+         * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
+         * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `roomStatusOf`）。
+         */
     },
 });
 
@@ -897,8 +892,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'rooms.update': '改房间名、换模型、写 data（任务 body 也走这里）',
     'rooms.remove': '删房间；删项目会连带它的任务，返回 deleted 列表',
     'rooms.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
-    'rooms.status': '这一摊停没停（active / paused / stopped）',
-    'rooms.setStatus': '暂停 / 继续 / 停止：暂停与停止会先取消在跑的那一轮，重启也不再自动续跑',
     // —— 角色（原 bot）——
     'bots.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
     'bots.setModel': '给某个 bot 设模型（这一行就是它的全部配置）',
