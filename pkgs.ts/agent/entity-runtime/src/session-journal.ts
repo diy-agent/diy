@@ -282,8 +282,11 @@ const COMPACT_BYTES = 8 * 1024 * 1024;
  * （实测 15,029 条 / 3.57MB，1 万轮约 77MB）。未闭合轮一条不删 —— 崩溃后补账靠的就是它。
  *
  * `step` / `compact` 是「发生过」的留档，量极小（几十条），全部保留。
+ *
+ * `dropUsageTurnId`：修复写回时用（见 `tailRecordsOf`）。那一轮的 usage 会被搬到 checkpoint
+ * **之后**，这里必须先排掉，否则同一笔钱在新文件里会累加两次。
  */
-function sidecarLinesOf(file: string): string[] {
+function sidecarLinesOf(file: string, dropUsageTurnId?: string): string[] {
     try {
         const records = parseJournal(readFileSync(file, 'utf8'));
         let lastCheckpoint = -1;
@@ -295,6 +298,7 @@ function sidecarLinesOf(file: string): string[] {
             const record = records[i];
             if (record === undefined || !SIDECAR_TYPES.has(record.type)) continue;
             if (record.type === 'usage' && i < lastCheckpoint) continue;
+            if (record.type === 'usage' && record.turnId === dropUsageTurnId) continue;
             kept.push(record);
         }
         return kept.map((record) => line(record));
@@ -302,6 +306,30 @@ function sidecarLinesOf(file: string): string[] {
         // 文件不存在 / 读不出来：没有可保留的
         return [];
     }
+}
+
+/**
+ * 修复写回时、跟在 checkpoint **之后**的记录：未闭合轮的 `turn.start` + 它名下的 `usage`。
+ *
+ * 为什么要这个（2026-12-11 修的既有缺陷）：`load()` 修悬空工具调用时会把整份文件
+ * 重写成「sidecar + checkpoint」，而 `replayJournal` 遇到 checkpoint 会把 `openTurn` /
+ * `openTurnUsage` **清零**。于是修过一次的文件下次 load 时：未闭合轮不见了、崩溃轮已花掉的量
+ * 也没了 —— 结算行把那一轮算成免费（实测可复现：造一个 tool.start 没收尾的 8.5MB 门店，
+ * 两次 load 第二次拿到 undefined）。
+ *
+ * 修法不动 checkpoint 的语义（它仍然表示「这一轮已经收尾」），只把「还有一轮没收尾」这个事实
+ * 用 `turn.start` 重新声明在它后面 —— 重放时会自然恢复出 openTurn 与累计用量。
+ * 顺序不能反：`turn.start` / `usage` 必须在 checkpoint 之后，否则又被清零一次。
+ */
+function tailRecordsOf(
+    records: readonly JournalRecord[],
+    openTurn: { turn: number; turnId: string } | undefined,
+): JournalRecord[] {
+    if (openTurn === undefined) return [];
+    return [
+        { type: 'turn.start', at: localISOString(), turn: openTurn.turn, turnId: openTurn.turnId },
+        ...records.filter((record) => record.type === 'usage' && record.turnId === openTurn.turnId),
+    ];
 }
 
 function line(record: JournalRecord): string {
@@ -804,7 +832,18 @@ export function createSessionJournal(file: string): SessionJournal {
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) {
                 try {
-                    writeAtomic(file, sidecarLinesOf(file).join('') + line(checkpointOf(fixed)));
+                    /*
+                     * 写回 = 「这份修好的快照」+「还有一轮没收尾」这个事实。
+                     * 尾巴必须排在 checkpoint 之后（理由见 `tailRecordsOf`）：否则下次 load 拿不到
+                     * `openTurnUsage`，崩溃轮已花掉的量就在结算里凭空消失。
+                     */
+                    const tail = tailRecordsOf(records, openTurn)
+                        .map((record) => line(record))
+                        .join('');
+                    writeAtomic(
+                        file,
+                        sidecarLinesOf(file, openTurn?.turnId).join('') + line(checkpointOf(fixed)) + tail,
+                    );
                 } catch (error) {
                     warn(error);
                 }
@@ -901,7 +940,18 @@ export function createMemorySessionJournal(): SessionJournal {
             // 同文件版：**不论开没开轮都修**（理由见 `repairDanglingToolCalls` 的注释）
             const repaired = repairDanglingToolCalls(snapshot.entries, openTurn?.turn);
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
-            if (repaired.length !== snapshot.entries.length) records = [checkpointOf(fixed)];
+            if (repaired.length !== snapshot.entries.length) {
+                // 与文件版同口径：尾巴（未闭合轮的 turn.start + usage）排在 checkpoint 之后
+                records = [
+                    ...records.filter(
+                        (record) =>
+                            SIDECAR_TYPES.has(record.type) &&
+                            !(record.type === 'usage' && record.turnId === openTurn?.turnId),
+                    ),
+                    checkpointOf(fixed),
+                    ...tailRecordsOf(records, openTurn),
+                ];
+            }
             return fixed;
         },
         begin(turn) {
