@@ -233,46 +233,16 @@ export function TurnTracePanel({ room }: { room: Room }): React.JSX.Element | nu
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
     const [turnId, setTurnId] = React.useState<string | undefined>(undefined);
 
-    // 打开（或仍在跑）就拉：内存出口很便宜（一次数组遍历），但要**按轮**问
+    // 打开（或仍在跑）就拉：一次按房间问 `/api/traces/recent`（内存没有时服务端会兜底读盘），
+    // 再在客户端取**最近一轮**的 span。数据源只有 OTel —— 会话日志里的 request 记录已于
+    // 2026-12-11 移除，不能再靠它拿 turnId。
     React.useEffect(() => {
         if (!open) return;
         let alive = true;
         const load = async (): Promise<void> => {
             try {
-                // 当前轮 = 最近一条带 `diy2.turn.id` 的 span（数据源只有 OTel，
-                // 会话日志里的 request 记录已于 2026-12-11 移除）。
-                let current = turnId;
-                if (current === undefined) {
-                    const probe = await fetch(
-                        `/api/traces/recent?room=${encodeURIComponent(room.id)}&limit=200`,
-                        { headers: { accept: "application/json" } },
-                    );
-                    if (!probe.ok) throw new Error(`HTTP ${String(probe.status)}`);
-                    const body = (await probe.json()) as { enabled?: boolean; spans?: RecentSpan[] };
-                    if (!alive) return;
-                    if (body.enabled === false) {
-                        setFailed("这条实例没装调用链（观测关着）");
-                        return;
-                    }
-                    const latest = (body.spans ?? [])
-                        .filter((span) => typeof span.attrs?.["diy2.turn.id"] === "string")
-                        .reduce<RecentSpan | undefined>(
-                            (best, span) => (best === undefined || span.at > best.at ? span : best),
-                            undefined,
-                        );
-                    current =
-                        typeof latest?.attrs?.["diy2.turn.id"] === "string"
-                            ? (latest.attrs["diy2.turn.id"] as string)
-                            : undefined;
-                    if (alive && current !== undefined) setTurnId(current);
-                    if (current === undefined) {
-                        setSpans([]);
-                        setFailed(undefined);
-                        return;
-                    }
-                }
                 const res = await fetch(
-                    `/api/traces/recent?turn_id=${encodeURIComponent(current)}&limit=200`,
+                    `/api/traces/recent?room=${encodeURIComponent(room.id)}&limit=500`,
                     { headers: { accept: "application/json" } },
                 );
                 if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
@@ -282,14 +252,30 @@ export function TurnTracePanel({ room }: { room: Room }): React.JSX.Element | nu
                     setFailed("这条实例没装调用链（观测关着）");
                     return;
                 }
-                setSpans(body.spans ?? []);
+                const all = body.spans ?? [];
+                const latest = all
+                    .filter((span) => typeof span.attrs?.["diy2.turn.id"] === "string")
+                    .reduce<RecentSpan | undefined>(
+                        (best, span) => (best === undefined || span.at > best.at ? span : best),
+                        undefined,
+                    );
+                const current =
+                    typeof latest?.attrs?.["diy2.turn.id"] === "string"
+                        ? (latest.attrs["diy2.turn.id"] as string)
+                        : undefined;
+                setTurnId(current);
+                setSpans(
+                    current === undefined
+                        ? []
+                        : all.filter((span) => span.attrs?.["diy2.turn.id"] === current),
+                );
                 setFailed(undefined);
             } catch (error) {
                 if (alive) setFailed(error instanceof Error ? error.message : String(error));
             }
         };
         void load();
-        // 轮的 id 一变（用户发了新消息）就跟着换，不然「当前监控」会停在上一轮
+        // 每 2 秒重拉：用户发了新消息就自动跟到最新一轮
         const timer = setInterval(() => {
             void load();
         }, 2000);
@@ -297,7 +283,7 @@ export function TurnTracePanel({ room }: { room: Room }): React.JSX.Element | nu
             alive = false;
             clearInterval(timer);
         };
-    }, [open, room.id, turnId]);
+    }, [open, room.id]);
 
     const tree = React.useMemo(() => buildTree(spans ?? []), [spans]);
     const total = tree.reduce(
