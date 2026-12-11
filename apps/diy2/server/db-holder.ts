@@ -40,6 +40,8 @@ export function dbHoldersOf(dbPath: string, selfPid = process.pid): DbHolder[] {
     let output: string;
     try {
         // `-F pcn` = 只输出 pid / command / name 的机器可读格式，解析比默认表格稳
+        // 只在启动装配窗口调一次（把「谁占着这份库」说出来），之后从不重跑；改 async 要把 openStore 的调用链全部 await，收益不抵改面；超时 1.5s 已给死。
+        // sync-io-ok: 启动装配窗口唯一一次探测，热路径永不再调
         output = execFileSync('lsof', ['-F', 'pcn', '--', dbPath], {
             encoding: 'utf8',
             timeout: 1500,
