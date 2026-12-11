@@ -28,8 +28,6 @@ import {
     PopoverTrigger,
 } from "@diy-agent/ui-shadcn";
 
-import { diy2 as client } from "../store";
-
 /** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
 interface RecentSpan {
     name: string;
@@ -241,14 +239,38 @@ export function TurnTracePanel({ room }: { room: Room }): React.JSX.Element | nu
         let alive = true;
         const load = async (): Promise<void> => {
             try {
-                // 当前轮 = 最近一次请求的 turnId（与「请求构成」面板同一份来源）
+                // 当前轮 = 最近一条带 `diy2.turn.id` 的 span（数据源只有 OTel，
+                // 会话日志里的 request 记录已于 2026-12-11 移除）。
                 let current = turnId;
-                if (current === undefined && client.requests !== undefined) {
-                    const list = await client.requests(room.id, { limit: 1 });
-                    current = list[0]?.turnId;
+                if (current === undefined) {
+                    const probe = await fetch(
+                        `/api/traces/recent?room=${encodeURIComponent(room.id)}&limit=200`,
+                        { headers: { accept: "application/json" } },
+                    );
+                    if (!probe.ok) throw new Error(`HTTP ${String(probe.status)}`);
+                    const body = (await probe.json()) as { enabled?: boolean; spans?: RecentSpan[] };
+                    if (!alive) return;
+                    if (body.enabled === false) {
+                        setFailed("这条实例没装调用链（观测关着）");
+                        return;
+                    }
+                    const latest = (body.spans ?? [])
+                        .filter((span) => typeof span.attrs?.["diy2.turn.id"] === "string")
+                        .reduce<RecentSpan | undefined>(
+                            (best, span) => (best === undefined || span.at > best.at ? span : best),
+                            undefined,
+                        );
+                    current =
+                        typeof latest?.attrs?.["diy2.turn.id"] === "string"
+                            ? (latest.attrs["diy2.turn.id"] as string)
+                            : undefined;
                     if (alive && current !== undefined) setTurnId(current);
+                    if (current === undefined) {
+                        setSpans([]);
+                        setFailed(undefined);
+                        return;
+                    }
                 }
-                if (current === undefined) return;
                 const res = await fetch(
                     `/api/traces/recent?turn_id=${encodeURIComponent(current)}&limit=200`,
                     { headers: { accept: "application/json" } },

@@ -23,13 +23,17 @@
 
 import {
     appendFileSync,
+    closeSync,
     existsSync,
     mkdirSync,
+    openSync,
     readdirSync,
     readFileSync,
+    readSync,
     renameSync,
     rmSync,
     statSync,
+    truncateSync,
     unlinkSync,
     writeFileSync,
 } from 'node:fs';
@@ -65,8 +69,11 @@ export type JournalRecord =
     | { type: 'step'; at: string; turn: number; turnId: string; step: string; text?: string }
     | { type: 'append'; at: string; entries: TranscriptEntry[] }
     /**
-     * 一次模型请求的三段摘要（u142）。**必须进 SIDECAR_TYPES** ——
-     * 否则 `commit()` 重写日志时会被丢掉（压缩一次，请求历史就没了）。
+     * 一次模型请求的三段摘要（u142）—— **历史记录，只读**（2026-12-11 起不再写入）。
+     *
+     * 为什么留着解析：老数据里还有它，读端（`inspect` / 迁移）要能读；
+     * 但它**不在 SIDECAR_TYPES 里**，所以下一次 `commit()` 重写时会被清掉。
+     * 新数据只走 OTel span（`llm-content.ts`），不再进会话日志 —— 这里曾占日志体积 99%。
      */
     | {
           type: 'request';
@@ -76,10 +83,7 @@ export type JournalRecord =
           segments: unknown;
           bytes: number;
           modelKey?: string;
-          /**
-           * 本地全文副本（u50）：界面「系统上下文」的显示口径要能与实际发出对账。
-           * 只在本机（raw 同一条纪律），记录体积由 `digestRequest` 的本地上限兜住。
-           */
+          /** 本地全文副本（u50，历史字段）：老数据里可能有，新数据不再写入。 */
           fullText?: unknown;
       }
     /**
@@ -212,23 +216,6 @@ export interface SessionJournal {
     toolStart(call: { turn: number; toolCallId: string; toolName: string; input: unknown }): void;
     /** 过程事件：只留档（trace），既不落房间条目也不进上下文 */
     step(record: JournalStep): void;
-    /**
-     * 记一次模型请求的三段摘要（u142）。
-     *
-     * 与 `step()` 分开的理由：`step` 是「这一轮发生了什么」的过程流水，
-     * 而请求摘要要按请求逐条留、体积也不在一个量级（一次几百字节 × 十几步）。
-     * 混在一起会让「读一轮的过程」变成翻十几屏。
-     */
-    request(record: {
-        turn: number;
-        turnId: string;
-        segments: unknown;
-        bytes: number;
-        at: number;
-        modelKey?: string;
-        /** 本地全文副本（u50）：让界面上显示的 system 能与实际发出的逐字对账 */
-        fullText?: unknown;
-    }): void;
     /** 记一次请求的真实用量与金额（**每步一条，同步落盘**：崩溃也不丢这一轮的账） */
     usage(record: JournalUsageRecord): void;
     /** 收尾 / 压缩 / 迁移：用整份快照原子重写日志（同时清掉「未闭合轮」标记） */
@@ -270,9 +257,10 @@ function safeName(value: string): string {
  * 重试 / 超窗是当场写 `step()`，同样活不到轮末。不保留的话，它们最多活到这一轮结束 ——
  * 合并后 `grep '"type":"compact"'` / `'"type":"step"'` 永远查不到，「过程只留档」就等于只留一轮。
  */
-// `request` 必须在这里：它和 step 一样是「过程留档」，commit() 重写时不能丢
+// `request` **不在**这里（2026-12-11）：请求摘要属于观测，不属于会话状态 ——
+// 它曾占日志体积 99%，而每次请求都要整份读+解析+重写。commit() 重写时顺手清掉老记录。
 // `usage` 必须在这里：它是**花费的唯一事实来源**，被 commit 重写掉 = 这一轮的钱白花了（还查不到）
-const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step', 'request', 'usage']);
+const SIDECAR_TYPES = new Set<JournalRecord['type']>(['compact', 'step', 'usage']);
 
 function sidecarLinesOf(file: string): string[] {
     try {
@@ -335,9 +323,8 @@ export function parseJournal(text: string): JournalRecord[] {
                 out.push(parsed as JournalRecord);
             }
         } else if (record['type'] === 'request') {
-            // 请求摘要（u142）：写端在 `SessionJournal.request()`，读端在这里。
-            // ⚠️ 这个解析器是**白名单** —— 加了写入却不加这条，数据就在文件里但永远读不出来
-            // （实测踩到：journal.request() 写成功、parseJournal 返回 []，界面拿不到任何记录）。
+            // 请求摘要（u142）：**只读老数据**（2026-12-11 起不再写入，commit 会清掉）。
+            // 保留解析是为了迁移 / `inspect` 还能读历史文件；新数据只走 OTel span。
             if (
                 typeof record['turn'] === 'number' &&
                 typeof record['turnId'] === 'string' &&
@@ -603,52 +590,6 @@ export function mergeTokenUsage(a: TokenUsage, b: TokenUsage | undefined): Token
 }
 
 /** 原子重写：先写 `.tmp` 再 rename（读侧永远看到完整的一份） */
-/**
- * 会话日志里 `fullText` 的保留策略（u50，用户 2026-12-10「本机存全文」）。
- *
- * 为什么要管：一条请求的全文 ~50KB，一轮 ~150KB，一天几十轮就是几十 MB —— 而人要看的
- * 永远是**最近**几轮。所以超过体积上限时，把**较老**请求的 `fullText` 抹掉（摘要/指纹都留着，
- * 差异与字节仍然算得出来），只保留最近 `KEEP` 条。
- *
- * 判据「什么时候抹」只用一个数：文件大小。数上限而不是数条数，是因为正文本身有大小差异
- * （一次 800KB 的重上下文 vs 一次 20KB 的短请求，条数一样但体积差 40 倍）。
- */
-const FULLTEXT_KEEP = 20;
-const FULLTEXT_MAX_BYTES = 16 * 1024 * 1024;
-
-function pruneFullText(file: string): void {
-    const maxBytes = Number(process.env.DIY2_JOURNAL_MAX_BYTES ?? '') || FULLTEXT_MAX_BYTES;
-    let size: number;
-    try {
-        size = statSync(file).size;
-    } catch {
-        return;
-    }
-    if (size <= maxBytes) return;
-    let text: string;
-    try {
-        text = readFileSync(file, 'utf8');
-    } catch {
-        return;
-    }
-    const records = parseJournal(text);
-    let budget = FULLTEXT_KEEP;
-    let stripped = 0;
-    // 从后往前数：最新的 K 条留着，更早的把 fullText 摘掉（其余字段一个不动）
-    const kept: JournalRecord[] = [...records].reverse().map((record) => {
-        if (record.type !== 'request' || record.fullText === undefined) return record;
-        if (budget > 0) {
-            budget -= 1;
-            return record;
-        }
-        stripped += 1;
-        const { fullText: _dropped, ...rest } = record;
-        return rest as JournalRecord;
-    });
-    if (stripped === 0) return;
-    writeAtomic(file, kept.reverse().map(line).join(''));
-}
-
 function writeAtomic(file: string, text: string): void {
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
@@ -665,18 +606,61 @@ function writeAtomic(file: string, text: string): void {
     }
 }
 
+/**
+ * 文件末尾是不是换行 —— **只读最后 1 字节**。
+ *
+ * 旧实现为了这一位整份 `readFileSync`：一个 476MB 的会话日志每次打开都白读一遍
+ * （`repairTornTail` + `prepare` 各一次）。现在只 stat + read 1 字节。
+ */
+function endsWithNewline(file: string): boolean {
+    try {
+        const size = statSync(file).size;
+        if (size === 0) return true;
+        const fd = openSync(file, 'r');
+        try {
+            const buf = Buffer.alloc(1);
+            return readSync(fd, buf, 0, 1, size - 1) === 1 && buf[0] === 0x0a;
+        } finally {
+            closeSync(fd);
+        }
+    } catch {
+        // 读不了就当「正常」：后续 append 自己会失败并 warn
+        return true;
+    }
+}
+
 /** 丢掉没有结尾换行的最后一行（写到一半的 append） */
 function repairTornTail(file: string): void {
-    let text: string;
+    let size: number;
     try {
-        text = readFileSync(file, 'utf8');
+        size = statSync(file).size;
     } catch {
         return;
     }
-    if (text === '' || text.endsWith('\n')) return;
-    const cut = text.lastIndexOf('\n');
+    if (size === 0 || endsWithNewline(file)) return;
+    // 从尾部按 64KB 块往回找最后一个换行。常态（最后一行完整）第一条就命中；
+    // 只有撕裂行才多读几块，且**直接 truncate** —— 不再整份读 + 重写。
+    const chunk = 64 * 1024;
+    let end = size;
+    let cut = -1;
     try {
-        writeAtomic(file, cut < 0 ? '' : text.slice(0, cut + 1));
+        const fd = openSync(file, 'r');
+        try {
+            const buf = Buffer.alloc(chunk);
+            while (end > 0) {
+                const start = Math.max(0, end - chunk);
+                const n = readSync(fd, buf, 0, end - start, start);
+                const index = buf.subarray(0, n).lastIndexOf(0x0a);
+                if (index >= 0) {
+                    cut = start + index;
+                    break;
+                }
+                end = start;
+            }
+        } finally {
+            closeSync(fd);
+        }
+        truncateSync(file, cut < 0 ? 0 : cut + 1);
     } catch {
         /* 修不了就照常读：parseJournal 会跳过那半行 */
     }
@@ -716,10 +700,7 @@ export function createSessionJournal(file: string): SessionJournal {
         prepared = true;
         try {
             mkdirSync(dirname(file), { recursive: true });
-            if (existsSync(file)) {
-                const text = readFileSync(file, 'utf8');
-                if (text !== '' && !text.endsWith('\n')) appendFileSync(file, '\n');
-            }
+            if (existsSync(file) && !endsWithNewline(file)) appendFileSync(file, '\n');
         } catch (error) {
             warn(error);
         }
@@ -789,21 +770,6 @@ export function createSessionJournal(file: string): SessionJournal {
             if (entries.length === 0) return;
             write({ type: 'append', at: localISOString(), entries: [...entries] });
         },
-        request(record) {
-            write({
-                type: 'request',
-                at: localISOString(),
-                turn: record.turn,
-                turnId: record.turnId,
-                // 摘要按原样落（review 时人只看结构，不看原文）
-                segments: record.segments,
-                bytes: record.bytes,
-                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
-                ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
-            });
-            // 体积闸门：只在**超过上限**时重写一次（16MB 级才发生，不是每轮都干）
-            pruneFullText(file);
-        },
         usage(record) {
             // 同步 append：写完才算「这一步的钱已经记下了」—— 正是进程被杀也不丢的前提
             write({ type: 'usage', at: localISOString(), ...record });
@@ -865,18 +831,6 @@ export function createMemorySessionJournal(): SessionJournal {
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
             if (repaired.length !== snapshot.entries.length) records = [checkpointOf(fixed)];
             return fixed;
-        },
-        request(record) {
-            records.push({
-                type: 'request',
-                at: localISOString(),
-                turn: record.turn,
-                turnId: record.turnId,
-                segments: record.segments,
-                bytes: record.bytes,
-                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
-                ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
-            });
         },
         begin(turn) {
             records.push({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });

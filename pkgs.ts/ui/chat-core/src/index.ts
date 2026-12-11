@@ -4,7 +4,6 @@ export type {
     ChatClient,
     CompactEventInfo,
     CompactOutcome,
-    RequestRecord,
     SessionInfo,
     SessionStats,
     TokenUsage,

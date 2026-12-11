@@ -1657,12 +1657,11 @@ export class RoomActor {
                                         modelKey,
                                         sessionId: `${botId}:vision`,
                                         ...(this.adoptImage === undefined ? {} : { adopt: this.adoptImage }),
-                                        // 视觉子请求的 usage / 请求摘要回收到 bot 自己的这一轮：
+                                        // 视觉子请求的 usage 回收到 bot 自己的这一轮：
                                         // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
+                                        // 请求摘要不再进会话日志（属于 OTel 观测，2026-12-11）。
                                         onUsage: (usage) =>
                                             this.sessions.get(botId)?.recordVisionUsage(usage, modelKey),
-                                        onRequest: (body) =>
-                                            this.sessions.get(botId)?.recordVisionRequest(body, modelKey),
                                     },
                                 };
                       })(),

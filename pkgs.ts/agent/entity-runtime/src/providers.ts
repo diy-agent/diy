@@ -233,7 +233,7 @@ function accountKey(home: string, key: ParsedModelKey, env: NodeJS.ProcessEnv): 
 /**
  * 收到一次请求体的三段（u142 的入口）。
  *
- * 只给**原文三段**，摘要（指纹 / 逐条 / 分节）由 `request-log.ts` 的 `digestRequest` 算 ——
+ * 只给**原文三段**，摘要（指纹 / 逐条 / 分节）由 `llm-content.ts` 的 `digestRequest` 算 ——
  * 保持「provider 只交原料、诊断逻辑在诊断模块」这条分工（与 `onTiming` 一致）。
  */
 export type RequestDigestSink = (body: {

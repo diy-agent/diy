@@ -50,8 +50,6 @@ import {
     modelProviders,
     newEntityId,
     openStore,
-    parseJournal,
-    sessionJournalPath,
     snapshotAvailable,
     sourceQuotesOf,
     unitBoard,
@@ -2276,51 +2274,6 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 sessions: async ({ input }) => ({ sessions: requireRoom(input.id).sessionsInfo() }),
-                /**
-                 * 每次模型请求实际发了什么（u142）。
-                 *
-                 * 数据源 = 会话日志里的 `request` 记录（`session-journal.ts`，每请求一行）。
-                 * 为什么读日志而不读库：这些摘要是「过程留档」，天然按 (房间, bot) 分文件、
-                 * 天然带 turn，而且压缩重写时是 SIDECAR（不会被 checkpoint 冲掉）。
-                 */
-                requests: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    const home = config.home;
-                    const limit = input.limit ?? 200;
-                    // bot 缺省 = 房间内全部成员（只读它们各自的日志文件）
-                    const botIds = input.botId === undefined ? actor.members().map((bot) => bot.id) : [input.botId];
-                    const records: unknown[] = [];
-                    for (const botId of botIds) {
-                        const file = sessionJournalPath(home, botId);
-                        let text: string;
-                        try {
-                            // 原来的 `existsSync(file)` 前置判断删掉了：它在同步窗口里多一次
-                            // 文件系统调用，而**不存在时下面这行会抛、被 catch 接住**，结果一样。
-                            //
-                            // sync-io-ok: 请求摘要的读端（用户在界面上点开才读，量小；日志几十 KB）
-                            text = readFileSync(file, 'utf8');
-                        } catch {
-                            continue;
-                        }
-                        for (const record of parseJournal(text)) {
-                            if (record.type !== 'request') continue;
-                            if (input.turn !== undefined && record.turn !== input.turn) continue;
-                            records.push({
-                                botId,
-                                turn: record.turn,
-                                turnId: record.turnId,
-                                at: record.at,
-                                bytes: record.bytes,
-                                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
-                                segments: record.segments,
-                            });
-                        }
-                    }
-                    // 按时间正序（日志里本来就是追加序，多 bot 合并后仍要按 at 排）
-                    records.sort((a, b) => (a as { at: number }).at - (b as { at: number }).at);
-                    const tail = records.slice(-limit);
-                    return { requests: tail, total: records.length };
-                },
                 /**
                  * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
                  *

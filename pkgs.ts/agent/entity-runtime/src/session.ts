@@ -56,14 +56,7 @@ import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
-import {
-    contextWindowOf,
-    effectiveModelKeyOf,
-    maxOutputTokensOf,
-    modelRatesOf,
-    type RequestDigestSink,
-} from './providers';
-import { digestRequest } from './request-log';
+import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { outputBudgetOf } from './output-budget';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
@@ -652,33 +645,6 @@ export class BotSession {
             requests += 1;
         }
         return { usage, ...(cost === undefined ? {} : { cost }), requests };
-    }
-
-    /** 视觉子请求的请求摘要 → 会话 journal 的 requests（与主请求同一份日志） */
-    recordVisionRequest(body: Parameters<RequestDigestSink>[0], modelKey: string = this.effectiveModelKey()): void {
-        const active = this.activeTurn;
-        if (active === null) return;
-        const record = digestRequest({
-            at: body.at,
-            ...(body.system === undefined ? {} : { system: body.system }),
-            messages: body.messages,
-            ...(body.tools === undefined ? {} : { tools: body.tools }),
-            turnId: active.turnId,
-            botId: this.deps.bot.id,
-            modelKey,
-        });
-        try {
-            this.deps.journal?.request({
-                turn: this.turnNow,
-                turnId: active.turnId,
-                segments: record.segments,
-                bytes: record.bytes,
-                at: record.at,
-                ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
-            });
-        } catch {
-            // 请求摘要诊断不能影响读图本身
-        }
     }
 
     /** 主请求 + vision 子请求的总 usage；两边都没有 = undefined */
@@ -1544,24 +1510,6 @@ export class BotSession {
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
                     ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
-                    // 每次请求的三段摘要（u142）→ 会话日志一行。
-                    // 为什么落会话日志而不是单独文件：它天然按 (房间, bot) 分文件、天然带 turn，
-                    // 而且重放/压缩时能一起带着走（`SIDECAR_TYPES` 里已含 `request`）。
-                    ...(this.deps.journal === undefined
-                        ? {}
-                        : {
-                              onRequestDigest: (record) => {
-                                  this.deps.journal?.request({
-                                      turn: turn.turn,
-                                      turnId: turn.turnId,
-                                      segments: record.segments,
-                                      bytes: record.bytes,
-                                      at: record.at,
-                                      ...(record.modelKey === undefined ? {} : { modelKey: record.modelKey }),
-                                      ...(record.fullText === undefined ? {} : { fullText: record.fullText }),
-                                  });
-                              },
-                          }),
                     onToolStart: (call) =>
                         this.deps.journal?.toolStart({
                             turn: turn.turn,

@@ -364,21 +364,6 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
-         * 每次模型请求实际发了什么（u142）—— 树形 UI 的数据源。
-         *
-         * 数据来自会话日志里的 `request` 记录（每请求一行，只有结构与指纹，没有全文）。
-         * 按 `turn` 分组返回，因为人问的永远是「这一轮的第几次请求」，不是「今天所有请求」。
-         */
-        requests: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                botId: z.string().optional().describe('只看某个 bot（缺省 = 房间内全部）'),
-                turn: z.number().optional().describe('只看某一轮（缺省 = 最近几轮）'),
-                limit: z.number().optional().describe('最多返回多少条记录（缺省 200，按时间正序）'),
-            },
-            output: Any,
-        }),
-        /**
          * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
          *
          * 房间落一条「要开始压缩了」的普通消息（含给 bot 的指令原文 + keepTurns），
@@ -930,7 +915,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
-    'chat.requests': '每次模型请求实际发了什么（三段结构 + 指纹，可逐请求对比差异）',
     'chat.compact':
         '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩成本预估：两笔摘要成本（有缓存/无缓存）+ 下个请求规模',

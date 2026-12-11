@@ -19,7 +19,6 @@
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
-import type { RequestRecord } from '@diy-agent/chat-core';
 
 import { diy2 as client } from '../store';
 import { bytesOf, reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
@@ -1236,8 +1235,6 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     /** 这份账本是从哪来的：内存环 / 落盘（u51：内存里没有这个房间时兜底读盘） */
     const [source, setSource] = React.useState<'memory' | 'disk' | undefined>(undefined);
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
-    // 请求记录用来「没有 span 但有请求」时兜底说一句（内存缓冲会被挤掉）
-    const [records, setRecords] = React.useState<RequestRecord[] | undefined>(undefined);
 
     /*
      * 数据源分两段（u32，用户 2026-12-09：「为什么是轮询？事件观测形式不行吗？」）：
@@ -1284,10 +1281,6 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                 setCapacity(body.stats?.capacity);
                 setSource(body.source === 'disk' ? 'disk' : 'memory');
                 setFailed(undefined);
-                if (client.requests !== undefined) {
-                    const list = await client.requests(roomId, { limit: 60 });
-                    if (alive) setRecords(list);
-                }
                 return roomSpans;
             } catch (error) {
                 if (alive) setFailed(error instanceof Error ? error.message : String(error));
@@ -1361,14 +1354,7 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                         : `（只留最近 ${String(capacity)} 条会话 span）`}
                     。落盘里也没有：`log/trace/*.jsonl` 里找不到这个房间的 span。
                 </p>
-                {records !== undefined && records.length > 0 ? (
-                    <p className="mt-2 text-xs">
-                        会话日志里倒是有 {String(records.length)} 次请求 —— 那是落盘的那份（有字节与 preview，没有逐条
-                        span 明细）。
-                    </p>
-                ) : (
-                    <p className="mt-2 text-xs">发一句，让 bot 跑起来就能看到。</p>
-                )}
+                <p className="mt-2 text-xs">发一句，让 bot 跑起来就能看到。</p>
             </div>
         );
     }
