@@ -861,3 +861,40 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
         }
     });
 });
+
+const migration086 = migrations.find((item) => item.id === 'drop-inbox');
+
+describe('086 删 inbox（actor 时代的投递队列）', () => {
+    /*
+     * 这张表是 actor 时代的遗留：代码里 0 处引用、`createSchema` 也不建它，只剩老库里有。
+     * 判据只有一条：跑完迁移后表不在；本来就没有的库（新库）也不该报错。
+     */
+    it('老库里有 inbox：跑完就没了', () => {
+        const store = openStore(file);
+        try {
+            store.db.exec(`CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, actor TEXT NOT NULL)`);
+            store.db.prepare('INSERT INTO inbox (id, actor) VALUES (?,?)').run('m1', 'room:1');
+            expect(migration086!.done(runtimeOf(store))).toBe(false);
+
+            migration086!.up(runtimeOf(store));
+
+            const exists = store.db
+                .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='inbox'")
+                .get();
+            expect(exists).toBeUndefined();
+            expect(migration086!.done(runtimeOf(store))).toBe(true);
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('新库本来就没有 inbox：空操作、不报错', () => {
+        const store = openStore(file);
+        try {
+            expect(migration086!.done(runtimeOf(store))).toBe(true);
+            expect(() => migration086!.up(runtimeOf(store))).not.toThrow();
+        } finally {
+            store.db.close();
+        }
+    });
+});
