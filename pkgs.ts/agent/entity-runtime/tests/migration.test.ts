@@ -898,3 +898,44 @@ describe('086 删 inbox（actor 时代的投递队列）', () => {
         }
     });
 });
+
+const migration088 = migrations.find((item) => item.id === 'drop-bot-room-cursors');
+
+describe('088 删 bot_room_cursors（旧的 bot 读水位表）', () => {
+    /*
+     * 这张表只被两个迁移引用（035 建表 / 081 换 bot id），运行时代码一次都不读它 ——
+     * 水位真源是会话 `logSeqs`（bot）与 `entity_read`（人）。
+     */
+    it('老库里有表：跑完就没了', () => {
+        const store = openStore(file);
+        try {
+            store.db.exec(
+                'CREATE TABLE IF NOT EXISTS bot_room_cursors (bot_id TEXT NOT NULL, room_id TEXT NOT NULL, last_seq INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY (bot_id, room_id))',
+            );
+            store.db
+                .prepare('INSERT INTO bot_room_cursors (bot_id, room_id, last_seq, updated_at) VALUES (?,?,?,?)')
+                .run('proj:diy', 'proj:diy', 37203, 1);
+            expect(migration088!.done(runtimeOf(store))).toBe(false);
+
+            migration088!.up(runtimeOf(store));
+
+            const exists = store.db
+                .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='bot_room_cursors'")
+                .get();
+            expect(exists).toBeUndefined();
+            expect(migration088!.done(runtimeOf(store))).toBe(true);
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('新库本来就没有：空操作、不报错', () => {
+        const store = openStore(file);
+        try {
+            expect(migration088!.done(runtimeOf(store))).toBe(true);
+            expect(() => migration088!.up(runtimeOf(store))).not.toThrow();
+        } finally {
+            store.db.close();
+        }
+    });
+});
