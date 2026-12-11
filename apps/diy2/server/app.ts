@@ -31,6 +31,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
+import { recentSpansFromDisk } from './trace-disk';
 import { appendRawRequest, readRawRequest } from './raw-request-log';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
@@ -1293,18 +1294,53 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             // `turn_id` 才是界面手里的那个 id（traceId 是内部的）。子 span 现在也带
             // `diy2.turn.id`（见 entity-runtime 的 `tracing.ts`），所以按轮筛是一次遍历。
             const turnId = url.searchParams.get('turn_id') ?? undefined;
+            // `room` = 界面手里的房间 id（u51）：给内存环**兜底读盘**用。
+            // 不传就还是纯内存口径（CLI / 别的调用方维持原样）。
+            const room = url.searchParams.get('room') ?? undefined;
             const ring = tracing?.recentSpans;
             if (ring === undefined) {
                 json(res, 200, { enabled: false, stats: null, spans: [] });
                 return;
             }
+            const max = limit === undefined || Number.isNaN(limit) ? undefined : Math.max(1, Math.min(limit, 1000));
+            const ringSpans = ring.recent(max, {
+                ...(traceId === undefined ? {} : { traceId }),
+                ...(turnId === undefined ? {} : { turnId }),
+            });
+            // 内存环里**没有这个房间的 span** 时读盘（2026-12-11 真机：生产实例重启过 /
+            // 被别的房间挤出 500 条窗口 → 执行视图一片空白，而盘上有 345 条）。
+            // 盘上也没有才如实回答空 —— 两种来源分得清，界面才敢把话说死。
+            const roomOf = (span: RecentSpanEntry): string | undefined => {
+                const attrs = span.attrs;
+                const conversation = attrs?.['gen_ai.conversation.id'];
+                if (typeof conversation === 'string' && conversation !== '') return conversation;
+                const roomAttr = attrs?.['diy2.room.id'];
+                return typeof roomAttr === 'string' && roomAttr !== '' ? roomAttr : undefined;
+            };
+            let spans = ringSpans;
+            let source: 'memory' | 'disk' = 'memory';
+            let disk: { files: number; bytes: number; scanned: number } | undefined;
+            if (room !== undefined && room !== '') {
+                const ofRoom = ringSpans.filter((span) => roomOf(span) === room);
+                if (ofRoom.length > 0) {
+                    spans = ofRoom;
+                } else {
+                    const fromDisk = recentSpansFromDisk({
+                        home: config.home,
+                        roomId: room,
+                        ...(max === undefined ? {} : { limit: max }),
+                    });
+                    spans = fromDisk.spans;
+                    source = 'disk';
+                    disk = fromDisk.stats;
+                }
+            }
             json(res, 200, {
                 enabled: true,
                 stats: ring.stats(),
-                spans: ring.recent(
-                    limit === undefined || Number.isNaN(limit) ? undefined : Math.max(1, Math.min(limit, 1000)),
-                    { ...(traceId === undefined ? {} : { traceId }), ...(turnId === undefined ? {} : { turnId }) },
-                ),
+                source,
+                ...(disk === undefined ? {} : { disk }),
+                spans,
             });
             return;
         }
