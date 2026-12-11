@@ -529,6 +529,10 @@ _check_full_body() {
   # 缺失 = 运行时才炸（WORKSPACE_TS_DEPS 那类事故）。runtime/ 未生成时自动跳过。
   # 实现见 scripts/check-runtime-closure.mjs
     "node scripts/check-runtime-closure.mjs"
+  # 跨 worktree 软链禁令（2026-12-11）：node_modules 里的软链只能指向本仓自己 ——
+  # 指到别的 worktree 时，那边一删链接就悬空、tsc / vitest 静默读到另一份代码。
+  # 实现见 scripts/check-sync.mjs --links-only（只判链接目标，不查 sync 印记）
+    "node scripts/check-sync.mjs --links-only"
   # 迁移指纹表（Flyway 式 checksum）：改了迁移文件却没重新生成 → 运行时「文件被改过」就查不出来。
   # 生成：node scripts/gen-migration-checksums.mjs
     "node scripts/check-migration-checksums.mjs"

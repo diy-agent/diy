@@ -47,6 +47,7 @@
 | `build-config-generated` | tsconfig 的 composite/references 是生成物，手改 = 构建图与真实依赖脱节 | `build-and-deps.md#build-config-generated` | 机器强判 | `scripts/gen-tsconfig-build-all.mjs --check` |
 | `dist-fresh` | 30+ 个包运行时读 dist，dist 落后 = 本地跑几周前的产物（真事故） | `build-and-deps.md#dist-fresh` | 机器强判 | `scripts/check-dist-fresh.mjs` |
 | `pkg-visibility` | 对外只有 rpc/ui；内部包一旦被对外包依赖就等于被迫发布 | `build-and-deps.md#pkg-visibility` | 机器强判 | `scripts/check-pkg-visibility.mjs` |
+| `no-foreign-link` | node_modules 里的软链只能指向本仓自己；指到别的 worktree ⇒ 那边一删就悬空、tsc/vitest 静默读到另一份代码 | `build-and-deps.md#no-foreign-link` | 机器强判 | `scripts/check-sync.mjs --links-only` |
 | `runtime-closure` | runtime 里依赖缺失只在跑到那行 import 时炸，症状离根因很远 | `build-and-deps.md#runtime-closure` | 机器强判 | `scripts/check-runtime-closure.mjs` |
 | `atomic-write` | 整文件覆盖写被打断 = 半份配置，下次启动读不出来 | `build-and-deps.md#atomic-write` | 机器强判 | `scripts/check-atomic-write.sh` |
 | `migration-checksums` | 指纹表过期后，「迁移文件被事后改过」就查不出来 | `build-and-deps.md#migration-checksums` | 机器强判 | `scripts/check-migration-checksums.mjs` |

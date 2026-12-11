@@ -33,6 +33,8 @@
 //                                               `npm i` 只补缺失、**不清改名残留**，实测它会把
 //                                               残留的 `node_modules/@diy-agent/rpc` 留着）
 //   node scripts/check-sync.mjs --write-stamp   sync 成功后写印记（由 sha.sh sync-deps 调用）
+//   node scripts/check-sync.mjs --links-only    只判「node_modules 里的软链有没有指到本仓之外」
+//                                               （不查 sync 印记、不报链接缺失；check all 的护栏用）
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readlinkSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -49,6 +51,7 @@ const QUIET = argv.includes('--quiet');
 const JSON_OUT = argv.includes('--json');
 const WRITE_STAMP = argv.includes('--write-stamp');
 const FIX = argv.includes('--fix');
+const LINKS_ONLY = argv.includes('--links-only');
 
 const abs = (rel) => path.join(ROOT, rel);
 
@@ -256,6 +259,28 @@ const stamp = checkStamp();
 issues.push(...stamp.issues);
 const warnings = collectWarnings();
 const synced = issues.length === 0;
+
+// --links-only：只判「node_modules 里的软链接有没有指到本仓之外 / 指错 / 残留」，
+// 不查 sync 印记、不报「链接缺失」（还没装依赖的新 worktree 不该因此失败）。
+// 用途：`check all` 的护栏 —— 禁止把依赖软链到别的 worktree（2026-12-11 用户裁：
+// 别的 worktree 一删链接就悬空，tsc / vitest 静默读到另一份代码）。
+if (LINKS_ONLY) {
+  const foreign = issues.filter((i) => i.kind === 'link-wrong-target' || i.kind === 'link-stale');
+  if (foreign.length === 0) {
+    if (!QUIET) console.log('[check-sync] ✅ node_modules 链接都指向本仓');
+    process.exit(0);
+  }
+  console.log('[check-sync] node_modules 里有指向本仓之外（或悬空）的软链接：');
+  for (const i of foreign) {
+    const detail =
+      i.kind === 'link-wrong-target'
+        ? `指错：${i.link} → ${i.actual}（应为 ${i.target}）`
+        : `过期：${i.link} → ${i.actual}`;
+    console.log(`  ✗ ${detail}`);
+  }
+  console.log('[check-sync] 处置：在**本仓** rm -rf node_modules && ./sha.sh sync（不要 ln -s / npm link 到别的 worktree）');
+  process.exit(1);
+}
 
 // --fix：只清理「lock 不认可的、指进 workspace 目录的软链接」（改名 / 移包残留），
 // 其它一概不碰（不动实目录、不碰真实包），清完即退出 0 —— 由 sha.sh sync-deps 在 npm i 之后调用。
