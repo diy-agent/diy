@@ -875,6 +875,30 @@ describe('095 账本档案搬进 unit_events 表（u253）', () => {
     });
 });
 
+describe('096 删掉留档表 room_entries_v0（u259）', () => {
+    it('表被删掉，entity_items 一行不动', () => {
+        const first = openTestStore(file);
+        // 造一张「085 留档」表（老形状：只要名字对，096 就是按名字删）
+        first.db.exec('CREATE TABLE room_entries_v0 (seq INTEGER PRIMARY KEY, entity_id TEXT, entry TEXT)');
+        first.db.prepare('INSERT INTO room_entries_v0 (entity_id, entry) VALUES (?,?)').run('r', '{}');
+        const itemsBefore = (first.db.prepare('SELECT COUNT(*) AS n FROM entity_items').get() as { n: number }).n;
+        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-room-entries-v0'").run();
+        first.db.close();
+
+        const second = openTestStore(file);
+        try {
+            const gone = second.db
+                .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='room_entries_v0'")
+                .get();
+            expect(gone).toBeUndefined();
+            const itemsAfter = (second.db.prepare('SELECT COUNT(*) AS n FROM entity_items').get() as { n: number }).n;
+            expect(itemsAfter).toBe(itemsBefore);
+        } finally {
+            second.db.close();
+        }
+    });
+});
+
 describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）', () => {
     /*
      * 2026-12-10 实测（生产副本）：第一版按 `seq` 更新 `room_entries`，而 `seq` 是**每个房间
