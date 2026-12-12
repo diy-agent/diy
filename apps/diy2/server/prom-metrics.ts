@@ -18,6 +18,7 @@ import { statSync } from 'node:fs';
 import type { LoopLagCounters, LoopLagMonitor, LoopLagSnapshot } from './loop-lag';
 import type { Footprint } from './health';
 import { budgetsByKind, DATA_BUDGETS } from './health';
+import type { StormStats } from './boot-history';
 import { renderMetricsRegistry } from './metrics-registry';
 
 export interface MetricsInfo {
@@ -31,6 +32,8 @@ export interface MetricsInfo {
      * 放参数里而不是这里自己读盘：prom-metrics 是纯渲染层（单测不起服务）。
      */
     readonly footprint?: Footprint | undefined;
+    /** 启动史窗口统计（同上，调用方从 `./boot-history` 读）；没有就只少这几条指标 */
+    readonly restarts?: StormStats | undefined;
 }
 
 /** Prometheus 文本格式的标签值转义 */
@@ -219,6 +222,32 @@ function dataLines(footprint: Footprint | undefined): string[] {
     return lines;
 }
 
+/**
+ * 启动次数（2026-12-12）：**风暴是能画在图上的**。
+ *
+ * 为什么必须有这条：那次 keepalive 每 21 秒杀一次，lag 图上看不出任何异常
+ * （每次都是刚起来就被换掉），而「10 分钟启动 30 次」这条一眼就是异常。
+ */
+function restartLines(stats: StormStats | undefined): string[] {
+    if (stats === undefined) return [];
+    const minutes = Math.round(stats.windowMs / 60_000);
+    const lines = [
+        gauge('diy2_boots_recent', '最近一个窗口内的启动次数（含本次）', stats.count, {
+            window: `${String(minutes)}m`,
+        }),
+    ];
+    if (stats.avgUptimeMs !== undefined) {
+        lines.push(
+            gauge(
+                'diy2_boot_avg_uptime_seconds',
+                '相邻两次启动的平均间隔（≈ 上一任进程活了多久）',
+                stats.avgUptimeMs / 1000,
+            ),
+        );
+    }
+    return lines;
+}
+
 /** 生成 `/metrics` 的完整文本（纯函数：monitor / info 都可注入，单测不需要起服务） */
 export function renderPrometheus(monitor: LoopLagMonitor | undefined, info: MetricsInfo): string {
     const snapshot = monitor?.snapshot();
@@ -250,6 +279,7 @@ export function renderPrometheus(monitor: LoopLagMonitor | undefined, info: Metr
     for (const chunk of processLines()) push(chunk);
     for (const chunk of dbSizeLines(info.dbPath)) push(chunk);
     for (const chunk of dataLines(info.footprint)) push(chunk);
+    for (const chunk of restartLines(info.restarts)) push(chunk);
     for (const chunk of httpLines()) push(chunk);
     // registry（op / rpc histogram）自带 HELP/TYPE，直接接上
     const registry = renderMetricsRegistry();

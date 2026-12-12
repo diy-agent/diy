@@ -24,12 +24,14 @@ import { replaySpool, sendTraceBatch } from './spool';
 import { resolveOtlpAuth } from './otlp';
 import { declareRuntimeEnv } from './runtime-env';
 import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
-import { announce, retract } from './registry';
+import { announce, retract, snapshotChain } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
 import { autoStartOnBoot, formatServiceStatus, stopWithAppServices } from './services';
 import { monitorConfigOf, resolveMonitorConfig } from './monitor-config';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
+import { STORM_BAD_COUNT, STORM_WARN_COUNT, readBoots, recordBoot, stormOf } from './boot-history';
+import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
 
 // ── 迁移子进程（2026-11-27）────────────────────────────────────
 // 生产产物只有 index.mjs 一个文件，没有单独的 migrate-worker 可 spawn ——
@@ -38,6 +40,47 @@ import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/option
 if (process.argv.includes(MIGRATE_WORKER_FLAG)) {
     runMigrationWorker(process.argv[process.argv.indexOf(MIGRATE_WORKER_FLAG) + 1]);
     process.exit(process.exitCode ?? 0);
+}
+
+// ── 延迟重启的执行端（2026-12-12）──────────────────────────────
+// `diy2 web --after 20` 派出来的就是本进程：先睡 20 秒，再停掉旧实例，然后**照常启动**
+// 当新实例。必须在读参数 / 装配之前分流 —— 两个 helper 参数要从 argv 里摘掉，
+// 否则服务端的选项解析器不认识它们（见 ./restart-after 的文件头，为什么不用 launchd）。
+let entryArgv = process.argv.slice(2);
+/** 本进程是不是 `--after` 派出来的（启动行与启动史要如实说「谁拉起的」，别让它看起来像 launchd 守护） */
+let restartPlan: RestartAfterPlan | null = null;
+try {
+    const taken = takeRestartAfter(entryArgv);
+    if (taken !== null) {
+        entryArgv = taken.argv;
+        restartPlan = taken.plan;
+        const { plan } = taken;
+        const who = plan.victimPid === null ? '（没有在跑的实例）' : `（旧 pid=${String(plan.victimPid)}）`;
+        // 此时 appLog 还没装（它要读配置），只走 stdout —— 调用方已把 fd 接到 <home>/log/stdout.log
+        console.log(`[diy2:boot] 延迟重启：${String(plan.seconds)}s 后接管${who}`);
+        const outcome = await runDelayedRestart(plan);
+        if (outcome === 'none') {
+            // 睡醒发现目标已经不在了（多半是这期间有人 `diy2 stop`）：按「重启」语义收手，
+            // 别把一个刚被停掉的实例又拉起来。
+            console.log('[diy2:boot] 旧实例已不在（被停掉了？）—— 不自动起新实例，退出');
+            process.exit(0);
+        }
+        if (outcome === 'mismatch') {
+            // 端口上自报的 pid/home 跟派单时对不上：pid 可能已被系统复用。
+            // 宁可这次不重启，也不误杀别人的进程。
+            console.log('[diy2:boot] 无法确认旧实例身份（端口自报的 pid/home 对不上）—— 放弃自动重启；确认后手动 diy2 web --restart');
+            process.exit(0);
+        }
+        if (outcome === 'timeout') {
+            // 还没停掉就继续启动：只会以 EADDRINUSE / alreadyRunning 收场，把真因盖掉。
+            console.log('[diy2:boot] 旧实例没在超时内退出 —— 放弃启动，避免两个实例抢同一端口');
+            process.exit(1);
+        }
+        console.log(`[diy2:boot] 旧实例已停（${outcome}），继续启动`);
+    }
+} catch (error) {
+    console.error(`[diy2] ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(64); // EX_USAGE
 }
 
 const USAGE = `用法：node build/prod/server/index.mjs [options]
@@ -53,7 +96,7 @@ options:
       --allow-prod-home                  显式放行生产数据根
   -h, --help                             本帮助`;
 
-const options = parseEntryOptions(serverOptions, process.argv.slice(2), USAGE);
+const options = parseEntryOptions(serverOptions, entryArgv, USAGE);
 if (options.exit !== null) process.exit(options.exit);
 
 const config = await resolveConfig({
@@ -86,6 +129,39 @@ const appLog = installAppLog({
     launch: config.launch,
 });
 const boot = appLog.open('boot');
+
+// ── 自述：谁把我拉起来的（2026-12-12）────────────────────────
+// 父子链本来就在注册表里，但那次事故没人想到去读；把它打在**启动第一行**上，
+// 第一个看见的人就能分清「人手敲的」与「launchd / 脚本循环拉起的」。
+// 启动史（`<home>/log/boot.jsonl`）同时落一行：窗口内的启动次数就是「风暴」判据 ——
+// 比日志可靠，关闭时的批量日志经常来不及 flush（那次 171 次启动只留下 11 条关闭行）。
+const chain = await snapshotChain();
+const parentCommand = chain.hops[0]?.command;
+// `--after` 派出的进程在睡醒时父 CLI 早已退出（父链会显示成 launchd）—— 启动史里记真实原因，
+// 否则过几天没人能从 boot.jsonl 看出「这次是谁拉起来的」。
+const launchVia =
+    restartPlan === null ? parentCommand : `diy2 web --after ${String(restartPlan.seconds)}s（延迟重启）`;
+const recorded = await recordBoot(config.home, {
+    at: Date.now(),
+    pid: process.pid,
+    ...(launchVia === undefined ? {} : { parent: launchVia }),
+});
+boot.info(`由 ${describeLauncher(chain, restartPlan)} 拉起`);
+if (!recorded) {
+    // 抗静默事故的机制自己静默失效是最坏的一种：写不进去要说一句（只有一个 warn，不挡启动）
+    boot.warn('启动史写不进去（<home>/log/boot.jsonl）—— 启动风暴检测会失效', { home: config.home });
+}
+const storm = stormOf(await readBoots(config.home), Date.now());
+if (storm.count >= STORM_WARN_COUNT) {
+    const minutes = Math.round(storm.windowMs / 60_000);
+    const uptime = storm.avgUptimeMs === undefined ? '' : `，平均存活 ${(storm.avgUptimeMs / 1000).toFixed(1)}s`;
+    const line = `启动风暴：最近 ${String(minutes)} 分钟已启动 ${String(storm.count)} 次${uptime}`;
+    const hint =
+        '有外部 keepalive 在循环拉起（launchd job / 定时任务 / while 循环）——' +
+        '`diy2 ops health` 会列出可疑 label；先拆它，别继续重启';
+    if (storm.count >= STORM_BAD_COUNT) boot.error(`${line}｜${hint}`);
+    else boot.warn(`${line}｜${hint}`);
+}
 // 调用链装配紧跟在日志之后：日志的 trace_id / span_id 靠它才有人填（`<home>/log/app/*.log`）。
 // 没给 `OTEL_EXPORTER_OTLP_ENDPOINT` 时它什么都不装（全局仍是 noop，行为与改造前一模一样）。
 const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
@@ -269,7 +345,7 @@ if (config.webDir !== undefined) boot.info('UI 产物', { dir: config.webDir });
 else boot.warn('未找到 UI 产物（只提供 /api）—— 开发请用 `./sha.sh dev`');
 
 // 实例自报（dev 启动器 / workbench / remote 靠它看见本实例）
-await announce(config, port);
+await announce(config, port, chain.hops);
 
 autoStartOnBoot(config, (status) => {
     const line = `外部服务 ${formatServiceStatus(status)}`;
@@ -291,21 +367,32 @@ resumeIfEnabled(config, started === null ? undefined : () => started.resume());
 // 看门狗不随 --resume 关：它只收口「已经没有执行主体」的执行（见 app.ts 的 startFlowWatchdog）
 started?.startWatchdog();
 
+let shuttingDown = false;
 const shutdown = (signal: string): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     boot.info(`${signal} → 关闭`);
+    const finish = (): void => process.exit(0);
     // 受管服务里标了 stopWithApp 的先停（缺省不停：它们是守护进程，比实例活得久）
     void stopWithAppServices(config.deviceHome);
-    // flush 日志：BatchLogRecordProcessor 有缓冲，不 flush 会丢掉最后几条（正好是关闭前那几条）
-    void appLog.shutdown();
-    // span 也要 flush（BatchSpanProcessor 同理；导出失败不回滚，关得掉就算）
-    void tracing.shutdown();
+    // 关闭日志**必须真的落盘**：以前这里是 `void appLog.shutdown()` 之后立刻 exit ——
+    // 批量日志的缓冲还没刷完进程就没了。2026-12-12 那次事故：171 次启动只留下 11 条
+    // 「SIGTERM → 关闭」，事后完全无法从日志还原「每隔多久被杀一次」。
+    // 先让各子系统收尾（`close()` 期间还可能写最后几行日志），**再** flush ——
+    // 反过来（先关日志、后 close）会把收尾期的日志写进已关闭的处理器，等于又丢一遍。
     // 刻意**不删** app.port：它记的是「下次用哪个端口」，删了下次就换成内核随机端口。
     app?.close();
     migrator?.close();
     void retract();
-    server.close(() => process.exit(0));
-    // 长连接（SSE）可能挂住 close 回调：兜底硬退
-    setTimeout(() => process.exit(0), 1500).unref();
+    const flush = Promise.allSettled([appLog.shutdown(), tracing.shutdown()]);
+    const closed = new Promise<void>((done) => {
+        server.close(() => {
+            done();
+        });
+    });
+    void Promise.allSettled([flush, closed]).then(finish);
+    // 长连接（SSE）可能挂住 close，flush 也可能等导出超时：兜底硬退
+    setTimeout(finish, 1500).unref();
 };
 
 process.on('SIGINT', () => shutdown('SIGINT'));

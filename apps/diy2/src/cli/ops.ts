@@ -11,11 +11,76 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import { footprintOf, healthLine, healthOf, type HealthReport } from '../../server/health';
+import { restartStats } from '../../server/boot-history';
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * launchctl 的 user domain 输出 → 跟 diy2 沾边的 label（纯函数，便于单测）。
+ *
+ * 为什么要扫：2026-12-12 的重启风暴就是 `launchctl submit -l diy2-restart-once` 造成的 ——
+ * submit 的 job 默认 **keepalive**，于是「延迟重启一次」变成每 21 秒一轮。
+ * 这里是**只读线索**：列出 label 与拆掉它的命令，不替人执行（可能有人真在用它做守护）。
+ */
+export interface LaunchdSuspect {
+    /** launchd 域：`gui/<uid>` 或 `user/<uid>`（ssh / 非 Aqua 会话里的 job 落在后者） */
+    readonly domain: string;
+    readonly label: string;
+}
+
+export function suspectsFromLaunchctl(text: string): string[] {
+    const out = new Set<string>();
+    for (const line of text.split('\n')) {
+        // services 段的一行，状态列会长成 `0` / `-` / `M D` / `M` / `A` 等：
+        //   `<pid|-> <status...> <label>`（pid 那列也可能是 `0x…` 的十六进制）
+        // 所以不按列位置切，而是「首列像 pid，末列就是 label」。
+        const parts = line.trim().split(/\s+/);
+        if (parts.length < 3) continue;
+        if (!/^(?:-|\d+|0x[0-9a-f]+)$/i.test(parts[0]!)) continue;
+        const label = parts[parts.length - 1]!;
+        if (!/diy2/i.test(label)) continue;
+        out.add(label);
+    }
+    return [...out].sort();
+}
+
+/**
+ * 读本机 launchd（仅 macOS；失败 / 非 macOS → 空表，ops 不许因为外部命令挂掉）。
+ *
+ * 为什么要扫两个域：`launchctl submit` / 普通登录会话的 job 在 `gui/<uid>`；
+ * 从 ssh 或非 Aqua 会话里提交的落在 `user/<uid>` —— 只扫一个域会漏，
+ * 而漏掉的恰恰是最像「事故里那条」的用法。`system` 域要 root，这里不碰。
+ */
+export async function listLaunchdSuspects(): Promise<LaunchdSuspect[]> {
+    if (process.platform !== 'darwin') return [];
+    const uid = process.getuid?.() ?? 0;
+    const out: LaunchdSuspect[] = [];
+    for (const domain of [`gui/${String(uid)}`, `user/${String(uid)}`]) {
+        try {
+            const { stdout } = await execFileAsync('launchctl', ['print', domain], {
+                timeout: 1_500,
+                encoding: 'utf8',
+            });
+            for (const label of suspectsFromLaunchctl(stdout)) out.push({ domain, label });
+        } catch {
+            // 域不存在 / 没权限：跳过（另一个域照样扫）
+        }
+    }
+    return out;
+}
+
+function suspectNote(suspects: readonly LaunchdSuspect[]): string {
+    if (suspects.length === 0) return '';
+    const list = suspects.map((item) => `${item.label}（${item.domain}）`).join('、');
+    return `｜外部托管可疑：${list}（launchctl submit 的 job 默认 keepalive，会每轮重启；拆：launchctl bootout <domain>/<label>）`;
+}
 
 function homeOf(home: string | undefined): string {
     const explicit = home?.trim();
@@ -48,6 +113,10 @@ export const opsApi = RpcSchema.group({
                         /** 实例在跑时是完整报告；没跑时只有 data 部分 */
                         report: z.unknown().nullable(),
                         error: z.string().optional(),
+                        /** 本机侧线索：macOS 上 label 里带 diy2 的 launchd job（只读、不代拆） */
+                        host: z
+                            .object({ launchd: z.array(z.object({ domain: z.string(), label: z.string() })) })
+                            .optional(),
                     }),
                 }),
             },
@@ -56,8 +125,14 @@ export const opsApi = RpcSchema.group({
 });
 
 /** 只要 volume 的那份报告（实例没跑时的兜底） */
-function localReport(home: string): HealthReport {
-    return healthOf({ footprint: footprintOf(home, { refresh: true }) });
+/**
+ * 只读本地的报告（实例没在跑 / `--port 0`）。
+ *
+ * 启动史也在这里算：否则实例挂掉时 `ops health --json` 会给出 `verdict: "ok"`，
+ * 而同一句话里却写着「最近 10 分钟启动 12 次」—— 机器读的字段和人对不上。
+ */
+async function localReport(home: string): Promise<HealthReport> {
+    return healthOf({ footprint: footprintOf(home, { refresh: true }), restarts: await restartStats(home) });
 }
 
 export function opsHandlers(): {
@@ -69,6 +144,8 @@ export function opsHandlers(): {
             line: string;
             report: unknown;
             error?: string;
+            /** 本机侧线索（不是实例自报）：macOS 上跟 diy2 沾边的 launchd job */
+            host?: { launchd: { domain: string; label: string }[] } | undefined;
         }>;
     };
 } {
@@ -78,8 +155,16 @@ export function opsHandlers(): {
                 const home = homeOf(input.home);
                 // `--port 0` = 明确要「只读本地体积」
                 if (input.port === 0) {
-                    const report = localReport(home);
-                    return { ok: true, port: null, verdict: report.verdict, line: healthLine(report), report };
+                    const report = await localReport(home);
+                    const suspects = await listLaunchdSuspects();
+                    return {
+                        ok: true,
+                        port: null,
+                        verdict: report.verdict,
+                        line: `${healthLine(report)}${suspectNote(suspects)}`,
+                        report,
+                        ...(suspects.length === 0 ? {} : { host: { launchd: suspects } }),
+                    };
                 }
                 let port: number | null = input.port ?? null;
                 if (port === null) {
@@ -91,14 +176,18 @@ export function opsHandlers(): {
                     }
                 }
                 if (port === null) {
-                    const report = localReport(home);
+                    const report = await localReport(home);
+                    const suspects = await listLaunchdSuspects();
                     return {
                         ok: false,
                         port: null,
                         verdict: report.verdict,
-                        line: `${healthLine(report)}｜实例没在跑（只报了体积；要看延迟加 --port）`,
+                        line:
+                            `${healthLine(report)}｜实例没在跑（只报了体积；要看延迟加 --port）` +
+                            suspectNote(suspects),
                         report,
                         error: `${home}/app.port 读不到 —— 实例没在跑？`,
+                        ...(suspects.length === 0 ? {} : { host: { launchd: suspects } }),
                     };
                 }
                 try {
@@ -116,7 +205,16 @@ export function opsHandlers(): {
                         };
                     }
                     const report = (await res.json()) as HealthReport;
-                    return { ok: true, port, verdict: report.verdict, line: healthLine(report), report };
+                    // 实例自报的 restarts 在 report 里；本机侧还要一条：是谁在托管它
+                    const suspects = await listLaunchdSuspects();
+                    return {
+                        ok: true,
+                        port,
+                        verdict: report.verdict,
+                        line: `${healthLine(report)}${suspectNote(suspects)}`,
+                        report,
+                        ...(suspects.length === 0 ? {} : { host: { launchd: suspects } }),
+                    };
                 } catch (error) {
                     return {
                         ok: false,

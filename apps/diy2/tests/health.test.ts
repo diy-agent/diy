@@ -238,3 +238,56 @@ describe('renderPrometheus 带上数据体积', () => {
         expect(text).not.toContain('diy2_data_budget_bytes{kind="backup"}');
     });
 });
+
+describe('启动风暴（restarts）', () => {
+    const empty: Footprint = { at: Date.now(), entries: [], totalBytes: 0 };
+
+    it('H5 每次都活不过 60s → bad（形状判据：只有 keepalive / 循环脚本会这样）', () => {
+        const report = healthOf({
+            footprint: empty,
+            restarts: { count: 3, windowMs: 10 * 60_000, avgUptimeMs: 21_100 },
+        });
+        const check = report.checks.find((item) => item.what === 'restarts');
+        expect(check?.level).toBe('bad');
+        expect(check?.detail).toContain('3 次');
+        expect(check?.detail).toContain('21.1s');
+        expect(check?.hint).toContain('bootout');
+        expect(report.verdict).toBe('bad');
+    });
+
+    it('H6 10 分钟内 ≥6 次 → bad（哪怕每次都活得不短）', () => {
+        const report = healthOf({
+            footprint: empty,
+            restarts: { count: 6, windowMs: 10 * 60_000, avgUptimeMs: 200_000 },
+        });
+        expect(report.checks.find((item) => item.what === 'restarts')?.level).toBe('bad');
+        expect(report.verdict).toBe('bad');
+    });
+
+    it('H6b 手动 restart 三次（每次活了几分钟）→ warn，别诬陷 keepalive', () => {
+        const report = healthOf({
+            footprint: empty,
+            restarts: { count: 3, windowMs: 10 * 60_000, avgUptimeMs: 200_000 },
+        });
+        const check = report.checks.find((item) => item.what === 'restarts');
+        expect(check?.level).toBe('warn');
+        expect(check?.hint).toContain('如果');
+        expect(report.verdict).toBe('warn');
+    });
+
+    it('H7 少于阈值 → 不出现（健康时安静：一次正常启动不许被报成故障）', () => {
+        const report = healthOf({ footprint: empty, restarts: { count: 1, windowMs: 10 * 60_000 } });
+        expect(report.checks.some((item) => item.what === 'restarts')).toBe(false);
+        expect(report.verdict).toBe('ok');
+    });
+
+    it('H8 一句话摘要先挑 bad：warn 级的重启不许把同报告的 bad 盖掉', () => {
+        const report = healthOf({
+            footprint: empty,
+            restarts: { count: 3, windowMs: 10 * 60_000, avgUptimeMs: 200_000 }, // warn
+            lag: { max: 6, mean: 1, cpuRatio: 0.9 }, // bad
+        });
+        expect(healthLine(report)).toContain('lag');
+        expect(report.checks.find((item) => item.what === 'restarts')?.level).toBe('warn');
+    });
+});

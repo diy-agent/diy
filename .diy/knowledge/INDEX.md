@@ -14,7 +14,7 @@
 - `flow.md` — 工作流：状态权威 / 两段式插件 / 讨论线程 / 驱动环（9 节 · 2026-10-22）
 - `history.md` — 会话历史与压缩：折叠 / 分页 / 广播 / 装配管道 / 聊天渲染（18 节 · 2026-10-22）
 - `model.md` — 模型 provider / 价目 / 用量口径（8 节 · 2026-10-22）
-- `observability.md` — 健康与观测怎么查（/api/health · diy2 ops health · /metrics · 前端 RUM）（7 节 · 2026-12-11）
+- `observability.md` — 健康与观测怎么查（/api/health · diy2 ops health · /metrics · 前端 RUM）（8 节 · 2026-12-11）
 - `port.md` — 应用实例的监听端口（2 节 · 2026-10-21）
 - `rule.md` — @diy-agent/app 包内硬约束（测试纪律 / 原子写 / 提示词 / 联动契约）（27 节 · 2026-10-26）
 - `services.md` — 受管外部服务（Bugsink 这类后台进程）怎么登记 / 起停 / 看状态（diy2 service）（6 节 · 2026-12-12）
