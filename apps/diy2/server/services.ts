@@ -72,6 +72,9 @@ export interface ServiceStatus {
     /** 一句话：为什么是这个状态（failed / blocked 时必给） */
     readonly message: string | null;
     readonly logFile: string;
+    /** 登记里的开关（界面要显示：它决定**下次启动**拉不拉） */
+    readonly autoStart: boolean;
+    readonly stopWithApp: boolean;
 }
 
 /** 上次退出的留档（只记「怎么退的」，不参与判活） */
@@ -350,6 +353,8 @@ export async function serviceStatus(deviceHome: string, name: string): Promise<S
         port: decl.port,
         owned: ownPidAlive && listening,
         logFile: logPath(deviceHome, name),
+        autoStart: decl.autoStart,
+        stopWithApp: decl.stopWithApp,
     };
     if (decl.port === null) {
         // 没端口：只能靠 pid
@@ -430,6 +435,28 @@ export async function runningServiceDsn(deviceHome: string, name: string): Promi
     if (decl === null || decl.dsn === '') return null;
     const status = await serviceStatus(deviceHome, name);
     return status?.state === 'running' ? decl.dsn : null;
+}
+
+/**
+ * 改登记里的开关（界面用）。**只改登记，不动正在跑的进程**：
+ * `autoStart` 的语义是「下次实例启动时拉不拉」，当场启动/停止是另外两个动作
+ * （`startService` / `stopService`）—— 把两者混成一个开关，人就会分不清
+ * 「我关的是开关还是进程」。
+ */
+export async function updateServiceConfig(
+    deviceHome: string,
+    name: string,
+    patch: { readonly autoStart?: boolean; readonly stopWithApp?: boolean },
+): Promise<ServiceStatus> {
+    const decl = await readServiceDecl(deviceHome, name);
+    if (decl === null) throw new Error(`没有这个服务：${name}（登记文件 ${declPath(deviceHome, name)}）`);
+    await writeServiceDecl(deviceHome, {
+        ...decl,
+        autoStart: patch.autoStart ?? decl.autoStart,
+        stopWithApp: patch.stopWithApp ?? decl.stopWithApp,
+    });
+    log.info('改服务登记', { service: name, autoStart: patch.autoStart, stopWithApp: patch.stopWithApp });
+    return (await serviceStatus(deviceHome, name))!;
 }
 
 /**

@@ -28,6 +28,8 @@ const StatusRow = z.object({
     since: z.string().nullable(),
     message: z.string().nullable(),
     logFile: z.string(),
+    autoStart: z.boolean(),
+    stopWithApp: z.boolean(),
 });
 
 const homeOption = z.string().optional().cliOption({ placeholder: 'dir', desc: '设备根（缺省 ~/.diy2）' });

@@ -358,6 +358,24 @@ export type RoomRow = Room & {
      */
 };
 
+/** 受管外部服务一行（`diy2 service list` 与设置页同一份形状；状态是服务端**现算**的） */
+export interface ManagedServiceRow {
+    readonly name: string;
+    readonly state: 'stopped' | 'starting' | 'running' | 'failed' | 'blocked';
+    readonly desc: string;
+    readonly port: number | null;
+    readonly pid: number | null;
+    /** true = 本实例起的（能停）；false = 端口上那个不是我们起的 */
+    readonly owned: boolean;
+    readonly since: string | null;
+    /** failed / blocked 时的一句话（为什么） */
+    readonly message: string | null;
+    readonly logFile: string;
+    /** 登记里的两个开关（决定**下次启动**拉不拉 / 实例退出时停不停） */
+    readonly autoStart: boolean;
+    readonly stopWithApp: boolean;
+}
+
 export class RpcChatClient implements ChatClient {
     private readonly hub: StreamHub;
 
@@ -470,6 +488,28 @@ export class RpcChatClient implements ChatClient {
      * `triggerTokens` = 自动压缩的触发线；`null` 恢复缺省（按窗口推算）。
      * 对老服务端（没有这一组）会抛 —— 调用方自己 try 住（界面只在设置页调它）。
      */
+    /**
+     * 受管外部服务（##63/#65/#66）：Bugsink 这类「寿命比实例长」的后台进程。
+     *
+     * `list` 每次现算（服务端探端口 / pid / 健康），所以**刷新就是真相**，界面不用订阅。
+     * `config` 只改登记里的开关（`autoStart` 下一次启动才生效），不动正在跑的进程 ——
+     * 「关开关」与「停进程」是两件事，混成一个按钮人会分不清自己关的是哪个。
+     */
+    readonly services = {
+        list: (): Promise<{ services: ManagedServiceRow[] }> => this.call('services.list', {}),
+        start: (name: string): Promise<{ service: ManagedServiceRow }> => this.call('services.start', { name }),
+        stop: (name: string, force?: boolean): Promise<{ service: ManagedServiceRow }> =>
+            this.call('services.stop', { name, ...(force === undefined ? {} : { force }) }),
+        restart: (name: string): Promise<{ service: ManagedServiceRow }> => this.call('services.restart', { name }),
+        logs: (name: string, lines?: number): Promise<{ name: string; text: string }> =>
+            this.call('services.logs', { name, ...(lines === undefined ? {} : { lines }) }),
+        config: (input: {
+            name: string;
+            autoStart?: boolean;
+            stopWithApp?: boolean;
+        }): Promise<{ service: ManagedServiceRow }> => this.call('services.config', input),
+    };
+
     readonly compactConfig = {
         get: (): Promise<{ triggerTokens: number | null }> => this.call('compact.get', {}),
         save: (input: { triggerTokens: number | null }): Promise<{ triggerTokens: number | null }> =>

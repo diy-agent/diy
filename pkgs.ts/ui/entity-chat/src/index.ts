@@ -124,6 +124,9 @@ export { modelConfig } from './modelConfig';
 export { ChaosPanel } from './components/ChaosPanel';
 export { devChaos, type ChaosPreset, type ChaosState } from './devChaos';
 
+/** 受管外部服务一行（设置页「外部服务」用；形状来自 RPC 客户端） */
+export type { ManagedServiceRow } from '@diy-agent/chat-transport-rpc';
+
 /**
  * 机器人配置的写面（设置页「机器人」那一段专用）—— 与 `modelConfig` 同一个理由：
  * 成员是**从配置表派生**的，改配置 = 该类型所有房间同时变，它也需要一个写入口。

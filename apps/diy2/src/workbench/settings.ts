@@ -36,6 +36,13 @@ export const SETTINGS_SECTIONS = {
      * 「什么时候把历史折叠掉」—— 两件事的读者和改法都不一样，挤在一块会互相淹没。
      */
     compact: { id: 'compact', label: '压缩', address: addressOf(SETTINGS_PAGE, 'compact') },
+    /**
+     * 外部服务（2026-12-12 用户：「这些服务…如何开启关闭管理？UI」）。
+     *
+     * 放设置页而不是单开一页：真正要动它的时刻是「它没跑 / 端口被占了」，
+     * 而人去的地方就是设置页 —— 多一个侧栏入口反而要想「这事该去哪个页面看」。
+     */
+    services: { id: 'services', label: '外部服务', address: addressOf(SETTINGS_PAGE, 'services') },
 } as const;
 
 export type SettingsSection = keyof typeof SETTINGS_SECTIONS;
