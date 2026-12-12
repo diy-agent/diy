@@ -328,12 +328,36 @@ describe('任务日志（journal）', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('删房间连带清掉日志', () => {
+    it('删房间连带清掉它名下所有的行（items / journal / unit_events / asks / deliveries）', () => {
         const store = openTestStore(':memory:');
         store.saveRoom(room);
         store.appendJournal(room.id, { kind: 'progress', text: 'x' });
+        store.appendUnitEvent({ taskId: room.id, event: 'task.unit.added', data: { unit: 'u1' } });
+        store.db
+            .prepare('INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)')
+            .run('ask-1', room.id, 100, JSON.stringify({ questions: [] }), 'pending');
+        store.setDelivery({ roomId: room.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
+        store.db
+            .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
+            .run(room.id, JSON.stringify({ kind: 'chat', at: 1, data: {} }), 1);
+
         store.deleteRoom(room.id);
+
+        const left = (table: string): number =>
+            Number(
+                (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE entity_id = ?`).get(room.id) as {
+                    n: number;
+                }).n,
+            );
+        // 记录表无外键（2026-12-12，u272）：漏一张就是删了房还在库里留下行，自检会报
+        expect(['entity_items', 'turns', 'asks', 'deliveries'].map((table) => [table, left(table)])).toEqual([
+            ['entity_items', 0],
+            ['turns', 0],
+            ['asks', 0],
+            ['deliveries', 0],
+        ]);
         expect(store.journalOf(room.id)).toEqual([]);
+        expect(store.unitEventsOf(room.id)).toEqual([]);
     });
 });
 
