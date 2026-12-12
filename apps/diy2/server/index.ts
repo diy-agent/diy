@@ -27,6 +27,7 @@ import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { announce, retract, snapshotChain } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
+import { autoStartOnBoot, formatServiceStatus, stopWithAppServices } from './services';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, readBoots, recordBoot, stormOf } from './boot-history';
 import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
@@ -335,6 +336,16 @@ else boot.warn('未找到 UI 产物（只提供 /api）—— 开发请用 `./sh
 // 实例自报（dev 启动器 / workbench / remote 靠它看见本实例）
 await announce(config, port, chain.hops);
 
+// 受管外部服务（##63，用户 2026-12-12 定：「dev 开，服务就开」）：监听之后才拉，
+// 因为它要读的是**设备根**（`<deviceHome>/services/<name>/service.json`），与实例数据根无关；
+// 不 await —— 启动器里慢 20s 不该把实例的可用时间往后推（服务自己的日志里能看到进展）。
+// 测试环境不起（会去碰真机上的端口与服务）；`DIY2_SERVICES=off` 可临时关掉。
+autoStartOnBoot(config, (status) => {
+    const line = `外部服务 ${formatServiceStatus(status)}`;
+    if (status.state === 'running') boot.info(line);
+    else boot.warn(line);
+});
+
 // 续跑排在**监听之后**（##554）：它一调就会发 LLM 请求。放在这里的意思是「门先打开，
 // 重活再慢慢做」—— 用户在 UI 里看到的是实例已经可用，而不是一屏启动期错误日志。
 // 后台跑、不 await：它是串行背景活（可能跑很久），启动不等它
@@ -353,11 +364,12 @@ const shutdown = (signal: string): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     boot.info(`${signal} → 关闭`);
+    const finish = (): void => process.exit(0);
+    // 受管服务里标了 stopWithApp 的先停（缺省不停：它们是守护进程，比实例活得久）
+    void stopWithAppServices(config.deviceHome);
     // 关闭日志**必须真的落盘**：以前这里是 `void appLog.shutdown()` 之后立刻 exit ——
     // 批量日志的缓冲还没刷完进程就没了。2026-12-12 那次事故：171 次启动只留下 11 条
-    // 「SIGTERM → 关闭」，事后完全无法从日志还原「每隔多久被杀一次」。这里等 flush 与
-    // server.close 任一完成都先走 exit，但**flush 有机会跑**（最多让 1.5s 的兜底兜住）。
-    const finish = (): void => process.exit(0);
+    // 「SIGTERM → 关闭」，事后完全无法从日志还原「每隔多久被杀一次」。
     // 先让各子系统收尾（`close()` 期间还可能写最后几行日志），**再** flush ——
     // 反过来（先关日志、后 close）会把收尾期的日志写进已关闭的处理器，等于又丢一遍。
     // 刻意**不删** app.port：它记的是「下次用哪个端口」，删了下次就换成内核随机端口。

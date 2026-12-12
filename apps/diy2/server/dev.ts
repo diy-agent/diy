@@ -31,6 +31,7 @@ import { createDiy2App } from './app';
 import { resumeIfEnabled, resumeNotice } from './resume';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { listenWithStickyPort } from './listen';
+import { autoStartOnBoot, formatServiceStatus } from './services';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
 import { createDevChaos } from './dev-chaos';
 
@@ -255,6 +256,15 @@ try {
 boot.info(`${describeConfig(config, port)} → http://127.0.0.1:${port}`);
 boot.info('UI 走 vite（HMR 同端口）；改 server/ 或 entity-runtime 会自动重启，改 UI 不用');
 await announce(config, port);
+
+// 受管外部服务（##63，用户 2026-12-12「dev 开，服务就开」）：与生产入口同一道闸门。
+// dev 重启循环（改服务端代码 → exit 75 → 重起）会再走一遍 —— 服务已在听就是**认领**，
+// 不会起第二个（见 services.ts::startService）。
+autoStartOnBoot(config, (status) => {
+    const line = `外部服务 ${formatServiceStatus(status)}`;
+    if (status.state === 'running') boot.info(line);
+    else boot.warn(line);
+});
 
 // 续跑同样排在监听之后（生产入口 `index.ts` 同一规矩）：先能连，再干活。
 // 迁移态没有 app：迁完在 onDone 里 resume。
