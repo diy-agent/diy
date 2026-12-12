@@ -36,17 +36,26 @@ import {
     type SpanProcessor,
 } from '@opentelemetry/sdk-trace';
 import { FileSpanExporter } from '@diy-agent/log';
-import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
+import { contentCapturePlanOf, endOpenTurnSpans } from '@diy-agent/entity-runtime';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';
 import { contentPolicySpanExporter } from './content-policy';
 import { redactingSpanExporter } from './redact';
 import { ringSpanProcessor, SpanRing } from './span-ring';
+import { sampledSpanExporter } from './sample-gate';
 import { sendTraceBatch, spoolingSpanExporter } from './spool';
 
-/** 生产环境缺省采样率（10% 够看分布；出错那条另有 AlwaysRecord 兜底） */
+/** 生产环境缺省采样率（10% 够看分布；**只作用于外送与高频根 span**，见 `rootSamplerOf`） */
 const PROD_SAMPLE_RATE = 0.1;
+
+/**
+ * 永远要的根 span：它们就是「执行视图」本身，缺一条就少一轮。
+ *
+ * `diy2.turn` 是每一轮的根（子 span 靠 `ParentBasedSampler` 继承它的决定），
+ * `diy2.probe` 是启动自检（见 `Tracing.probe`）—— 让它按比例被抽掉，自检就会自欺欺人。
+ */
+const ALWAYS_SAMPLED_ROOTS: readonly string[] = ['diy2.turn', 'diy2.probe'];
 
 /** 全采（`decision: 2` = RECORD_AND_SAMPLED）；不直接依赖 AlwaysOnSampler 是为了能构造参数化实例 */
 const ALWAYS_ON: Sampler = { shouldSample: () => ({ decision: 2 }), toString: () => 'AlwaysOn' };
@@ -123,6 +132,23 @@ export interface Tracing {
      * 或者只是「刚发生还没到批处理时间」时，这条路径照样有数据。
      */
     readonly recentSpans: SpanRing;
+    /**
+     * 收掉所有还没 `end()` 的 turn span（退出路径调，**必须在 `shutdown()` flush 之前**）。
+     *
+     * 为什么要有（u81，2026-12-12 真机）：`diy2.turn` 只在 `span.end()` 时交给出口，
+     * 被重启（SIGTERM）砍断的轮永远不 end ⇒ 整条 turn 行不落盘，而它的子 span 都在
+     * （每 5s 一批）。盘上于是出现「42 条 llm / 0 条 turn」的孤儿轮，执行视图按轮找不到它。
+     *
+     * @returns 真的收掉了几条（>0 = 这些轮是被砍断的，span 上会带 `diy2.turn.interrupted`）
+     */
+    endOpenSpans(reason: string): number;
+    /**
+     * 装配自检的结果：`true` = 装配时发的那条 `diy2.probe` 真的进了内存环。
+     *
+     * 观测管道静默断掉是看不出来的（人只会觉得「那几轮没数据」）—— 启动时说一句，
+     * 断了就当场 `log.error`，而不是等人来问（入口用 `logoOf` 自行发声）。
+     */
+    readonly probeOk: boolean;
     /** 退出前 flush（BatchSpanProcessor 有缓冲） */
     shutdown(): Promise<void>;
 }
@@ -137,6 +163,9 @@ const DISABLED: Tracing = {
     spoolDir: undefined,
     // 未装配时给一个空 ring（调用方不用到处判空；容量为 1、永远空）
     recentSpans: new SpanRing({ capacity: 1 }),
+    // 没装 provider ⇒ 没有 span 要收尾；自检也不该报警（没埋点不是故障）
+    endOpenSpans: () => 0,
+    probeOk: true,
     shutdown: () => Promise.resolve(),
 };
 
@@ -174,17 +203,36 @@ export function tracingPlanOf(env: NodeJS.ProcessEnv): {
 }
 
 /**
- * 采样器：非生产全采；生产按比例。
+ * 采样器：头采样（span 创建时决定，父子跟随）。
  *
- * 用的**是头采样**（span 创建时决定，父子跟随）：未采样的 span 不会进任何出口
- * （`BatchSpanProcessor.onEnd` 按 SAMPLED 位过滤），所以本地 lab 全采、生产 10%。
+ * 判据分两层（u81，2026-12-12 —— 之前只有第一层，结果本地也一起被抽掉）：
+ *
+ * 1. **根 span 按名字分类**：`diy2.turn` / `diy2.probe` 永远采（它们就是「每一轮」），
+ *    其余（`diy2.rpc` 这类高频根）在生产按比例。子 span 靠 `ParentBasedSampler` 继承父的决定，
+ *    所以 turn 下面那一片（step / llm / tool / compact）跟着全采。
+ * 2. **比例只管外送**：本地文件出口要全（采样器不再把它一起抽掉 —— 真机事故：
+ *    168 轮盘上只有 23 轮），外送侧由 `sample-gate.ts` 的 `sampledSpanExporter` 按 trace 抽。
+ *
  * 不叠 `createAlwaysRecordSampler` —— 它只把 NOT_RECORD 升成 RECORD，导出器照样丢，
  * 白占内存（2026-12-01 读 SDK 源码后确认）。
  */
 export function samplerOf(opts: { env: string; sampleRate: number }): Sampler {
-    const root =
-        opts.env === 'production' && opts.sampleRate < 1 ? new TraceIdRatioBasedSampler(opts.sampleRate) : ALWAYS_ON;
+    const root = rootSamplerOf(opts.env, opts.sampleRate);
     return new ParentBasedSampler({ root });
+}
+
+/** 根 span 的裁决（非生产 / 比例=1 时直接全采，不白算 hash） */
+function rootSamplerOf(env: string, sampleRate: number): Sampler {
+    if (env !== 'production' || !(sampleRate < 1)) return ALWAYS_ON;
+    const ratio = new TraceIdRatioBasedSampler(sampleRate);
+    return {
+        // 名字先行判：`diy2.turn` / `diy2.probe` 不问比例。其余交给比例采样器。
+        // 注意 SDK 3.x 的 `TraceIdRatioBasedSampler.shouldSample` 只收 (context, traceId) ——
+        // 别把 spanName 往后塞（TS 会报「Expected 2 arguments, but got 6」）。
+        shouldSample: (ctx, traceId, spanName) =>
+            ALWAYS_SAMPLED_ROOTS.includes(spanName) ? { decision: 2 } : ratio.shouldSample(ctx, traceId),
+        toString: () => `Diy2Root(always:${ALWAYS_SAMPLED_ROOTS.join(',')}|ratio:${sampleRate})`,
+    };
 }
 
 /**
@@ -196,6 +244,9 @@ export function samplerOf(opts: { env: string; sampleRate: number }): Sampler {
 export function installTracing(opts: TracingOptions): Tracing {
     const env = opts.envVars ?? process.env;
     const plan = tracingPlanOf(env);
+    // 外送抽稀率：**只生产抽**。非生产（lab / test / dev）全发 —— 与 sampler 同一判据
+    // （本地要看全，lab 上验埋点时也不希望「恰好被抽掉」）。
+    const exportSampleRate = opts.env === 'production' ? plan.sampleRate : 1;
     if (!plan.enabled) return DISABLED;
 
     // context manager 必须在任何 span 之前装：AsyncLocalStorage 让 span 跨 await 传播。
@@ -253,17 +304,22 @@ export function installTracing(opts: TracingOptions): Tracing {
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
-                exporter: contentPolicySpanExporter(
-                    redactingSpanExporter(
-                        spoolingSpanExporter({
-                            // 每个后端一个子目录：互不覆盖，补发也各补各的
-                            dir: join(opts.home, 'log', 'trace', 'spool', item.name),
-                            // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
-                            // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
-                            send: (body) => sendTraceBatch(item.endpoint, item.headers, body),
-                        }),
+                // 抽稀开关在**最外层**：不打算发的批次不该先进 spool 落一份（否则「补发」会再发一遍）。
+                // 本地文件出口不过这道闸 —— 它要全量（见 `samplerOf` 的说明）。
+                exporter: sampledSpanExporter(
+                    contentPolicySpanExporter(
+                        redactingSpanExporter(
+                            spoolingSpanExporter({
+                                // 每个后端一个子目录：互不覆盖，补发也各补各的
+                                dir: join(opts.home, 'log', 'trace', 'spool', item.name),
+                                // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
+                                // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
+                                send: (body) => sendTraceBatch(item.endpoint, item.headers, body),
+                            }),
+                        ),
+                        { strip },
                     ),
-                    { strip },
+                    exportSampleRate,
                 ),
             }),
         );
@@ -287,6 +343,24 @@ export function installTracing(opts: TracingOptions): Tracing {
         spanProcessors: processors,
     });
     trace.setGlobalTracerProvider(provider);
+    /**
+     * 装配自检：发一条 `diy2.probe`，看**内存环有没有真的收到**。
+     *
+     * 为什么用环当判据：它的 `onEnd` 是同步的（不靠批处理、不靠网络），所以「收不到」
+     * 只可能是「埋点这一层根本没接上」—— 那正是需要喊的。文件出口是异步批处理，
+     * 拿它当判据会把「还没到 5s」误判成「坏了」。
+     *
+     * 装配时就跑（不是等入口调）：两个入口（prod `index.ts` / dev `dev.ts`）共用这一处
+     * 结论，谁也别漏调一个前置条件。
+     */
+    const probeOk = (() => {
+        const before = spanRing.stats().received;
+        const span = trace.getTracer('diy2:probe').startSpan('diy2.probe', {
+            attributes: { 'diy2.probe.at': Date.now() },
+        });
+        span.end();
+        return spanRing.stats().received > before;
+    })();
     return {
         enabled: true,
         dir: plan.file ? join(opts.home, 'log', 'trace') : undefined,
@@ -295,6 +369,9 @@ export function installTracing(opts: TracingOptions): Tracing {
         authSource: exports[0]?.authSource ?? 'none',
         exports: exports.map((item) => ({ name: item.name, endpoint: item.endpoint, authSource: item.authSource })),
         recentSpans: spanRing,
+        probeOk,
+        /** 退出前把还没 end 的 turn span 收掉（入口的 shutdown 调；见该字段注释） */
+        endOpenSpans: (reason: string) => endOpenTurnSpans(reason),
         // 只有开了外部出口才有可补发的东西（本地文件出口是同步写，没有「发不出去」这回事）
         spoolDir: exports.length === 0 ? undefined : join(opts.home, 'log', 'trace', 'spool'),
         /**
@@ -303,6 +380,10 @@ export function installTracing(opts: TracingOptions): Tracing {
          * 后端不在就退不掉进程，这条比丢 span 严重得多（观测是旁路，永不许挡主流程）。
          */
         shutdown: async () => {
+            // **先把还在跑的 turn span 收掉，再 flush**：`diy2.turn` 只在 `end()` 时才交给出口，
+            // 被重启砍断的轮（u81 真机：一天好几轮）不收尾就整条不落盘 —— 子 span 都在、turn 行没有。
+            // 写在这里而不是各入口：prod / dev / 将来的入口都调 `shutdown()`，少写一处就漏一处。
+            endOpenTurnSpans('shutdown');
             try {
                 await provider.shutdown();
             } catch (error) {

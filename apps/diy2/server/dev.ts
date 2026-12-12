@@ -101,6 +101,11 @@ if (tracing.enabled && tracing.dir !== undefined) {
         // 体积上限（u48）：正文默认开以后一轮 ~600KB，得让人知道盘上最多占多少
         cap: traceCapText(),
     });
+    // 管道自检（u81）：与生产入口同一句 —— 探针没进内存环就是「埋点这一层没接上」，
+    // 症状是执行视图整片空白，而日志里一个字都不会有。
+    if (!tracing.probeOk) {
+        boot.error('调用链自检失败：探针 span 没进内存环 —— 埋点这一层没接上，执行视图会看不到任何东西');
+    }
 }
 // 与生产入口同一句话：推了外部后端就得让人一眼看见，否则「有没有上行」只能靠猜
 if (tracing.enabled && tracing.exports.length > 0) {
