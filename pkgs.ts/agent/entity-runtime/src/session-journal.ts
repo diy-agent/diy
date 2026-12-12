@@ -888,7 +888,12 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
              */
             const repaired = repairDanglingToolCalls(snapshot.entries, openTurn?.turn);
             const fixed: JournalSnapshot = { ...snapshot, entries: repaired };
-            if (repaired.length !== snapshot.entries.length) {
+            /*
+             * `readOnly` 只跳过**写回**，修复结果照常返回（迁移动时要的是修好的那份快照）。
+             * 之前只挡了 `repairTornTail`，漏了这里 —— 实测迁移把一份 8.1MB 的历史文件
+             * 重写成了 788KB（内容等价，但那是在改人家的备份）。
+             */
+            if (options.readOnly !== true && repaired.length !== snapshot.entries.length) {
                 try {
                     /*
                      * 写回 = 「这份修好的快照」+「还有一轮没收尾」这个事实。

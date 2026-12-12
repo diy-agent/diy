@@ -121,6 +121,25 @@ describe('compaction 账（type: compact）', () => {
     });
 });
 
+describe('readOnly：迁移只读，不写回修好的快照', () => {
+    it('悬空工具调用照常修好（返回修好的），但文件一个字节都不动', async () => {
+        const file = await tempFile();
+        const journal = createSessionJournal(file);
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.append([user('开始'), toolCall('a')]); // 只有调用、没有结果 ⇒ 悬空
+        const before = await readFile(file, 'utf8');
+
+        const ro = createSessionJournal(file, { readOnly: true }).load();
+        expect(ro?.entries).toHaveLength(3); // 修好了：补了一条 error-text
+        expect(await readFile(file, 'utf8')).toBe(before); // 但没写回
+
+        // 非只读照旧写回（同一份逻辑，不是两条路径）
+        const rw = createSessionJournal(file).load();
+        expect(rw?.entries).toHaveLength(3);
+        expect(await readFile(file, 'utf8')).not.toBe(before);
+    });
+});
+
 describe('repairDanglingToolCalls', () => {
     it('只给没有结果的调用补 error-text，已有配对原样保留', () => {
         const entries = [user('开始'), toolCall('a'), toolResult('a'), toolCall('b')];
