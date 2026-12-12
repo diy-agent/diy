@@ -190,7 +190,7 @@ describe('a3：跨房间消息看得出属于哪个房间', () => {
 describe('a1：重启回投（recover）也走信封', () => {
     it('崩溃后重投的那条同样是合法 chat 信封，且 from 还是原来那个人', async () => {
         const h = makeRoom({ hang: true });
-        // 发一条、让它在跑（hang 住），然后模拟崩溃：直接丢掉这个 RoomActor，
+        // 发一条、让它在跑（hang 住），然后模拟崩溃：直接丢掉这个 BotActor，
         // 用同一个 store 重新装配（投递还停在 pending/working）
         void h.room.say({ text: '崩溃前的一句话', author: HUMAN });
         await waitFor(() => h.runs.length > 0);

@@ -98,7 +98,7 @@ export class ActivityTracker {
 /**
  * 活动轨的**实例级注册表**：`(房间, bot) → 最近一次活动`。
  *
- * 为什么不在 `RoomActor` 里存一份：actor 会被重建（`refreshRoom`、成员变更、
+ * 为什么不在 `BotActor` 里存一份：actor 会被重建（`refreshRoom`、成员变更、
  * 长跑房间清账），一重建内存轨就归零 ⇒ 正在跑的那一轮立刻变得「没有任何活动」，
  * 恰好是判死要防的那种误判。放到模块级之后，谁重建 actor 都不影响事实本身。
  *

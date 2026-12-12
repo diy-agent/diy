@@ -16,7 +16,7 @@ function countIn(context: unknown, needle: string): number {
 }
 
 describe('P0 回归', () => {
-    it('A. 重启重建 RoomActor 后，上下文长度不变、用户原话只出现一次', async () => {
+    it('A. 重启重建 BotActor 后，上下文长度不变、用户原话只出现一次', async () => {
         const h = makeRoom({ reply: () => '收到' });
         await h.room.say({ text: '记住暗号 42', author: HUMAN });
 
@@ -295,7 +295,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         await waitFor(() => h.room.pendingAsks() === 1);
         const before = h.room.pendingAskRequests()[0]!;
 
-        // 同一份 store、新建 RoomActor：模拟进程重启
+        // 同一份 store、新建 BotActor：模拟进程重启
         const again = h.rebuild();
         const restored = again.room.pendingAskRequests();
         expect(restored).toHaveLength(1);

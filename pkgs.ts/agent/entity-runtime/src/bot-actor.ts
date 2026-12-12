@@ -1,4 +1,4 @@
-// room.ts —— RoomActor：一个房间的聚合根。
+// room.ts —— BotActor：一个房间的聚合根。
 //
 // 一个 Room 拥有的东西（以前散在 server 的 7 个 Map 里）：
 //   · 成员与默认应答（RoomMember：身份 + 本房间的模型/人格覆盖）
@@ -108,7 +108,7 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
     return (ref) => (ref.type === 'linked' ? ref.path : join(home, 'blobs', ref.relPath));
 }
 
-export interface RoomActorDeps {
+export interface BotActorDeps {
     spec: Room;
     store: Store;
     /** 全局 bot 身份表（可变化） */
@@ -243,16 +243,25 @@ export const JOB_HINT_BODY =
     '用户会离开的超长跑、跨轮次才收口的活）。' +
     '起完就别轮询，结束时会插话叫醒你；查状态 / 取输出 / 停用 job。';
 
-export class RoomActor {
+/**
+ * 一个**席位**的运行时（2026-12-12 从 `RoomActor` 改名）。
+ *
+ * ## 为什么叫 BotActor 而不是 RoomActor
+ *
+ * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`rooms.list` 的 id 指向一个
+ * task / project / flow，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
+ * 投递与重投、条目与序号、暂停 / 恢复 / 停止、未结提问、轮次结算与花费。
+ * 名字里再写 room 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
+ *
+ * **`roomId` 这个字段名暂时保留**：它现在是「这个 bot 服务的地址」，改名要动协议与库列
+ * （见 u261 的盘点），和这次改名分开做。
+ *
+ * 为什么不每轮直接问 journal：`load()` 要重放整个会话（实测 27MB 的），而「这一轮是不是
+ * 续跑」每轮都要判一次 —— 预读只发生在启动 / 恢复，`resumeUsage` 只查表（取走即删）。
+ */
+export class BotActor {
     private readonly log: RoomLog;
     private readonly sessions = new Map<string, BotSession>();
-    /**
-     * 未闭合轮已经花掉的量（turnId → 累计），由 `primeResumeSpend()` 从 journal 预读。
-     *
-     * 为什么不每轮直接问 journal：`load()` 要重放整个会话文件（实测有 27MB 的），
-     * 而「这一轮是不是续跑」每轮都要判一次。预读只发生在启动 / 恢复，
-     * `resumeUsage` 只查表（取走即删 —— 同一个 turnId 只会续跑一次）。
-     */
     /**
      * 「未闭合轮已花掉的量」按 **bot** 记（2026-12-12，u255）。
      *
@@ -338,7 +347,7 @@ export class RoomActor {
      */
     private readonly output: ReturnType<typeof createOutputStore> | undefined;
 
-    constructor(private readonly deps: RoomActorDeps) {
+    constructor(private readonly deps: BotActorDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
         this.output =
             deps.home === undefined
@@ -416,7 +425,7 @@ export class RoomActor {
          * 以前这两句是反的：`primeResumeSpend()` 在 `openTurns()` **之前**无条件跑，
          * 而它要对房间的**每一个成员** `journal.load()` —— 也就是把整个 `.jsonl` 重放一遍。
          * 实测（真库 CPU profile，cpu-2026-12-08T18-47-59）：`primeResumeSpend` 占
-         * RoomActor 构造的 **33.5%**，而这些钱在绝大多数房间上是**纯浪费**：
+         * BotActor 构造的 **33.5%**，而这些钱在绝大多数房间上是**纯浪费**：
          * 没有残轮的房间，`resumeSpend` 一次都不会被读到（只有续跑才会问 `resumeUsage`）。
          *
          * 顺序换过来之后语义不变：有残轮时照样先预读再处理；没残轮时一次 SQL 就返回。
@@ -1281,7 +1290,7 @@ export class RoomActor {
         const titles = request.questions.map((question) => `「${question.question}」`).join('');
         void this.say({
             text: `提问${titles}${headline}${suffix}。不用再等这个回答；还需要的话重新提问。`,
-            author: RoomActor.SYSTEM,
+            author: BotActor.SYSTEM,
             quiet: true,
         }).catch((error: unknown) => {
             // 同 settleAsk：送不到必须让用户看见，不能静默

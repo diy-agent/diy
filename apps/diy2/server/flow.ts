@@ -15,7 +15,7 @@
 //   · **PR / merge 是动作阶段**：spec 里放了才走；本版先做成「人点确认即完成」，
 //     真去开 PR / 合并留给后续接 gh（避免把网络与仓库状态塞进这一版）。
 
-import type { Room, RoomActor, Store } from '@diy-agent/entity-runtime';
+import type { Room, BotActor, Store } from '@diy-agent/entity-runtime';
 import {
     ACTIVITY_SOURCE_TEXT,
     activityOf,
@@ -51,7 +51,7 @@ export interface FlowHostDeps {
      * 代价是读不到用户改过的 yaml（真机上永远给，`app.ts` 的 `config.home`）。
      */
     readonly home?: string;
-    readonly actorOf: (spec: Room) => RoomActor;
+    readonly actorOf: (spec: Room) => BotActor;
     readonly newEntityId: () => string;
     readonly sayAsBot: (
         roomId: string,

@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { JOB_HINT_BODY } from '../src/room';
+import { JOB_HINT_BODY } from '../src/bot-actor';
 
 describe('JOB_HINT_BODY（job 使用判据）', () => {
     it('给的是判据本身，不是例子', () => {

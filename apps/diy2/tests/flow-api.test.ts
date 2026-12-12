@@ -3,7 +3,7 @@
 // 为什么不用真 bot：这些命令的契约是「状态怎么变」，不是「模型会不会写脚本」。
 // 用 fake 的 sayAsBot 记录「有没有发指令、发给谁」，比跑一次真模型快 100 倍、也稳。
 //
-// 分层说明：这里测的是 **application service**（flow.*）；RoomActor 那层
+// 分层说明：这里测的是 **application service**（flow.*）；BotActor 那层
 // 「workflow meta 传到 bot 产出」由 entity-runtime 的 workflow-meta.test.ts 单独测。
 
 import { describe, expect, it } from 'vitest';

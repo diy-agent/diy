@@ -1,4 +1,4 @@
-// room.test.ts —— 房间（RoomActor）的领域行为。
+// room.test.ts —— 房间（BotActor）的领域行为。
 //
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
 // 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
@@ -12,7 +12,7 @@ import { runAgent, type RunOptions } from '../../src/agent';
 import type { Compactor } from '../../src/compaction';
 import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
-import { RoomActor } from '../../src/room';
+import { BotActor } from '../../src/bot-actor';
 import type { AttachmentReader } from '../../src/session-images';
 import type { AgentEvent, Bot, Item, Room, RoomEvent } from '../../src/types';
 
@@ -58,7 +58,7 @@ export async function waitFor(check: () => boolean, timeout = 5000): Promise<voi
 }
 
 export interface Harness {
-    room: RoomActor;
+    room: BotActor;
     store: Store;
     spec: Room;
     events: RoomEvent[];
@@ -269,7 +269,7 @@ export function makeRoom(
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
     const run = options.run ?? (options.realAgent === true ? realRun : scripted);
 
-    const room = new RoomActor({
+    const room = new BotActor({
         spec,
         store,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
@@ -316,7 +316,7 @@ export function makeRoom(
         seen,
         models,
         modelCalls,
-        // 模拟进程重启：同一个 store 重新装配一个 RoomActor（房间元数据也从库里读）
+        // 模拟进程重启：同一个 store 重新装配一个 BotActor（房间元数据也从库里读）
         rebuild: () =>
             makeRoom({ ...options, store, spec: store.listRooms().find((room) => room.id === spec.id) ?? spec }),
         items: () => store.itemsOf(spec.id),

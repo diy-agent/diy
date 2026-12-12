@@ -1,7 +1,7 @@
 // ask-survives-restart.test.ts —— u233 最后一条没实测过的验收：**重启后续跑，未结提问不丢、不重复问**。
 //
 // 背景（2026-12-11 起）：提问是**状态**，住在 `asks` 表里（u233 曾把它合进 `ask.*` 事件流，
-// 用户在「不重放」口径下又改回了表，见迁移 090）。`RoomActor` 构造时 `store.asksOf(this.id)`
+// 用户在「不重放」口径下又改回了表，见迁移 090）。`BotActor` 构造时 `store.asksOf(this.id)`
 // → `gate.restore(...)`。
 // 这条链路一次都没在「重建房间」这一步上跑过现场，所以这里把它钉住：
 // **重建后卡片还在、表里不多出第二行、答完之后结局也接得上**。
@@ -41,7 +41,7 @@ describe('未结提问扛得住重启（u233）', () => {
         h.store.putAsk({ askId: REQUEST.askId, entityId: h.spec.id, at: 1, request: REQUEST, state: 'pending' });
         expect(askRowsOf(h.store, h.spec.id)).toEqual([[REQUEST.askId, 'pending']]);
 
-        // 重建房间 = 重启（同一个 store，重新装配 RoomActor → 走 asksOf → gate.restore）
+        // 重建房间 = 重启（同一个 store，重新装配 BotActor → 走 asksOf → gate.restore）
         const restarted = h.rebuild();
 
         expect(restarted.room.pendingAsks()).toBe(1);
