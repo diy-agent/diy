@@ -1,4 +1,4 @@
-// UnitNeedDetail —— 一张卡片**展开之后**的那几块：来源与决策 / 验收 / 计划 / 产物 / 子项。
+// UnitNeedDetail —— 一张卡片**展开之后**的那几块：批注 / 决策 / 日志 / 产物 / 源码。
 //
 // 用户 2026-12-09：「一个需求卡太复杂了，字段还没合并，要简化掉」+「那一句就显示 3 次」——
 // 于是这里**不再有头**（标题 / 状态 / 号都在卡片正面上），也**不再重复需求全文**
@@ -18,13 +18,7 @@ import { Button } from '@diy-agent/ui-shadcn';
 
 import { toYamlText, unitRowToYaml } from '../lib/yaml';
 
-import type {
-    JournalLineView,
-    UnitArtifact,
-    UnitTodoView,
-    UnitDetailView,
-    UnitRawView,
-} from '@diy-agent/chat-transport-rpc';
+import type { JournalLineView, UnitArtifact, UnitDetailView, UnitRawView } from '@diy-agent/chat-transport-rpc';
 import { diy2 } from '../store';
 import { useUnitDetail } from '../useUnitDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
@@ -47,37 +41,6 @@ function Line({ line }: { line: JournalLineView }): React.JSX.Element {
                     {line.kind}
                 </span>
                 <span className="text-[11px] text-foreground">{line.text}</span>
-            </span>
-        </li>
-    );
-}
-
-/**
- * 一条 todo：**行首一个勾 + 一句话**，像 todo 列表（2026-12-10 用户裁「类似 todo 列表形式」）。
- *
- * 勾是**只读**的：`done` 由 bot 勾（它做完一件就勾一件）。人不再逐条点 —— 人的动作只剩
- * 卡片上那两颗「完成 / 取消」。所以这里没有按钮、没有乐观更新、没有第二个标记。
- */
-function TodoRow({ todo }: { todo: UnitTodoView }): React.JSX.Element {
-    return (
-        <li className="text-xs">
-            {/*
-             * 2026-12-11 用户：「todo 和意见的列表左边缩进太多，太占地方，左对齐」。
-             * 原来是一个 `w-3` 记号列 + gap（12px + 4px），叠在详情的 `p-3` 上，正文离卡片边 28px。
-             * 改成**行内前缀**：勾和文字同一行，换行也回到左边（不再挂出第二列）。
-             */}
-            <span aria-hidden className={`mr-1 font-mono ${todo.done ? 'text-foreground' : 'text-muted-foreground/50'}`}>
-                {todo.done ? '☑' : '☐'}
-            </span>
-            <span
-                className={`leading-relaxed ${
-                    todo.done ? 'text-muted-foreground line-through decoration-muted-foreground/40' : 'text-foreground'
-                }`}
-            >
-                {todo.text}
-                {todo.note.trim() === '' ? null : (
-                    <span className="ml-1 text-muted-foreground/70 no-underline">（{todo.note}）</span>
-                )}
             </span>
         </li>
     );
@@ -306,7 +269,7 @@ export function UnitNeedDetail({
                         {decisions.length > 0 && (
                             <div className="flex flex-col gap-1">
                                 <div className="text-xs text-muted-foreground">决策</div>
-                                <ul className="flex flex-col gap-1">
+                                <ul className="m-0 flex list-none flex-col gap-1 p-0">
                                     {decisions.map((line) => (
                                         <Line key={line.seq} line={line} />
                                     ))}
@@ -329,7 +292,7 @@ export function UnitNeedDetail({
                                 {need.reviewNotes.length === 0 ? (
                                     <div className="text-xs text-muted-foreground">还没提过意见（不满意就在下面写一句）</div>
                                 ) : (
-                                    <ul className="flex flex-col gap-1">
+                                    <ul className="m-0 flex list-none flex-col gap-1 p-0">
                                         {need.reviewNotes.map((note) => (
                                             <li key={note.id} className="text-xs">
                                                 {/* 同上：记号不占一列，只当行首一个字符 */}
@@ -417,45 +380,12 @@ export function UnitNeedDetail({
                             </div>
                         </Block>
 
-                        <Block
-                            title="todo"
-                            right={
-                                need.todos.length === 0
-                                    ? undefined
-                                    : `${String(need.todos.filter((todo) => todo.done).length)}/${String(need.todos.length)}`
-                            }
-                        >
-                            <div className="flex flex-col gap-1.5">
-                                {need.todos.length === 0 ? (
-                                    <div className="text-xs text-muted-foreground">还没拆事 —— 一条一件，做完就勾</div>
-                                ) : (
-                                    <ul className="flex flex-col gap-1">
-                                        {need.todos.map((todo) => (
-                                            <TodoRow key={todo.id} todo={todo} />
-                                        ))}
-                                    </ul>
-                                )}
-                                {/* journal 的 progress 行不再混进来（2026-12-09 人问「这个算 checks？算 log 吧」）：
-                                    验收块只放验收项；进展日志在会话流里已有一条，这里再来一遍是两份。 */}
-                            </div>
-                        </Block>
-
-                        {/* bot 那一段：只有计划。一段文本，不分步骤结构 —— 它随时可被整段推翻。 */}
-                        <Block title="计划（bot）">
-                            {need.plan.trim() === '' ? (
-                                <div className="rounded-md bg-card px-2 py-1.5 text-xs text-muted-foreground">
-                                    bot 还没写计划。
-                                </div>
-                            ) : (
-                                <pre className="overflow-auto rounded-md border border-border bg-card p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
-                                    {need.plan}
-                                </pre>
-                            )}
-                        </Block>
+                        {/* 2026-12-12 用户：批次是容器 —— plan / todos / 验收都归批次，
+                            需求卡只回答「要什么」；这两块从这里撤掉（批次卡上有）。 */}
 
                         {artifacts.length > 0 && (
                             <FoldRow label="产物" meta={`${artifacts.length} 项`}>
-                                <ul className="flex flex-col">
+                                <ul className="m-0 flex list-none flex-col p-0">
                                     {artifacts.map((artifact) => (
                                         <li key={artifact.id}>
                                             <ArtifactRow artifact={artifact} />

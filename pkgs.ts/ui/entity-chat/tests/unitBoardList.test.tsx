@@ -169,16 +169,17 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
     });
 
-    it('头部计数是筛选按钮：点「等你验收」只剩那批，再点恢复；「没拆事」同理', () => {
+    it('头部计数是筛选按钮；「等你验收 / 没拆事」两档已退役（todos 归批次）', () => {
         board.value = boardOf([
-            unit('wait', { todos: [{ id: 'c1', text: '一', done: true, note: '' }] }),
-            unit('bare', { todos: [] }),
-            unit('plain', { todos: [{ id: 'c1', text: '一', done: false, note: '' }] }),
+            unit('fix', { reviewNotes: [{ id: 'n1', at: 0, text: '哪里不行', botDone: false, reply: '', resolved: false }] }),
+            unit('check', { reviewNotes: [{ id: 'n1', at: 0, text: '改完了', botDone: true, reply: '改了', resolved: false }] }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        // 三颗计数都是 button（可筛），不是纯文字
-        expect(html).toMatch(/等你验收/);
-        expect(html).toMatch(/没拆事/);
+        expect(html).toMatch(/待改/);
+        expect(html).toMatch(/待复查/);
+        // todo 不在 unit 上了 → 这两个计数/筛选跟着退役
+        expect(html).not.toMatch(/等你验收/);
+        expect(html).not.toMatch(/没拆事/);
         expect(html.match(/aria-current="true"/g)?.length).toBe(1);
     });
 
@@ -202,7 +203,8 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         // 用户报的「同一句话显示 3 次」：卡面算一处，展开区一处都不该再有
         expect(html).not.toContain('导出能用');
         expect(html).not.toContain('#7');
-        expect(html).toContain('todo');
+        // 2026-12-12：批次是容器 —— todo / 计划这两块已从条目详情撤走（批次卡上有）
+        expect(html).not.toContain('todo');
     });
 
     it('子项一律不画（2026-12-09：账本只要一级，子项这一层去掉了）', () => {
@@ -218,7 +220,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).not.toContain('小目标 A');
     });
 
-    it('todo / 意见的记号是行内前缀，不占一列（2026-12-11 用户：左边缩进太多）', () => {
+    it('详情里不再画 todo（已归批次），但人的意见还在', () => {
         detail.value = {
             need: unit('flush', {
                 todos: [{ id: 'c1', text: '第一件', done: false, note: '' }],
@@ -229,10 +231,10 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             notes: [],
         };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="flush" onAnnotate={async () => true} />);
-        // 记号列（w-3 + gap 的那一列）不该再有 —— 它把正文从卡片边缘推远 16px
+        // todo 块撤掉了（勾的归属是批次）；人的意见「这条要改」仍要在详情里看得见
+        expect(html).not.toContain('☐');
         expect(html).not.toContain('w-3 shrink-0');
-        expect(html).toContain('☐');
-        expect(html).toContain('!');
+        expect(html).toContain('这条要改');
     });
 
     it('写意见的输入框占满整行，按钮另起一行（不再是并排挤着）', () => {
@@ -274,7 +276,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).not.toContain('定案落成文档');
     });
 
-    it('验收的 note（迁移留下的「来自子项「标题」」）要画出来，不能只存在数据里', () => {
+    it('老数据的 todo note 不再画（todo 已撤，批次卡上才是勾）', () => {
         detail.value = {
             need: unit('merged', {
                 todos: [
@@ -286,10 +288,10 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             notes: [],
         };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="merged" />);
-        expect(html).toContain('来自子项「导出那一段」');
+        expect(html).not.toContain('来自子项「导出那一段」');
     });
 
-    it('todo 行：行首一个勾 + 一句话，没有可点的第二个标记', () => {
+    it('todo 不再出现在条目详情里（勾与事实都归批次卡）', () => {
         detail.value = {
             need: unit('clickable', {
                 todos: [
@@ -302,11 +304,10 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             notes: [],
         };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="clickable" />);
-        // 勾在文字前面（像 todo 列表），已完成的那条有勾、未完成的没有
-        expect(html).toContain('☑');
-        expect(html).toContain('☐');
-        expect(html.indexOf('☑')).toBeLessThan(html.indexOf('点导出真落文件'));
-        // 人不再逐条点：没有 aria-label 的验收按钮、也没有「bot / 人」两个标记
+        // 2026-12-12：todo 整块撤走（批次是容器）—— 条目详情里既没有勾也没有那几件事的正文
+        expect(html).not.toContain('☑');
+        expect(html).not.toContain('☐');
+        expect(html).not.toContain('点导出真落文件');
         expect(html).not.toContain('aria-label="人验收这条"');
         expect(html).not.toContain('>bot<');
         expect(html).not.toContain('>人<');

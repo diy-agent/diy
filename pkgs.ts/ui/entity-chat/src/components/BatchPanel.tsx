@@ -182,7 +182,7 @@ export function BatchPanel({
 
     return (
         <TooltipProvider>
-            <section className="mb-2 flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5">
+            <section className="mb-2 flex flex-col gap-2 rounded-lg border border-border bg-card px-1.5 py-1.5">
                 {/* 标题行：批号 + 进度 + 源码 + 收批/放弃（**不显示批次 title**，2026-12-12 用户） */}
                 <div className="flex min-w-0 items-center gap-2 text-xs">
                     <Package className="size-3.5 shrink-0 text-foreground/70" aria-hidden />
@@ -251,13 +251,13 @@ export function BatchPanel({
                 )}
 
                 {/* 步骤条：编号圆圈 + 需求（左对齐、两行折叠、可点开）+ 批注图标 + 移出 */}
-                <ol className="flex min-w-0 flex-col gap-1.5">
+                <ol className="m-0 flex min-w-0 list-none flex-col gap-1.5 p-0">
                     {members.map((unit) => {
                         const done = unit.status === 'closed';
                         const { toFix, toCheck } = noteMarksOf(unit);
                         const focused = unit.id === focusedId;
                         return (
-                            <li key={unit.id} className="flex min-w-0 items-start gap-1.5 text-xs">
+                            <li key={unit.id} className="flex min-w-0 items-start gap-1 text-xs">
                                 {/* 2026-12-12 用户：去掉序号，改成「是否完成」的图标（放最左，不缩进） */}
                                 <span
                                     className="mt-0.5 shrink-0"
@@ -265,9 +265,9 @@ export function BatchPanel({
                                     aria-label={done ? '已完成' : '还没完成'}
                                 >
                                     {done ? (
-                                        <CheckCircle2 className="size-3.5 text-foreground/60" aria-hidden />
+                                        <CheckCircle2 className="size-3 text-foreground/60" aria-hidden />
                                     ) : (
-                                        <Circle className="size-3.5 text-muted-foreground/40" aria-hidden />
+                                        <Circle className="size-3 text-muted-foreground/40" aria-hidden />
                                     )}
                                 </span>
                                 <div className="min-w-0 flex-1">

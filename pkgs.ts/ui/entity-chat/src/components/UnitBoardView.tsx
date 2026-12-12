@@ -91,15 +91,13 @@ function WorkCard({
     const [noteOpen, setNoteOpen] = React.useState(false);
     const [noteText, setNoteText] = React.useState('');
     const [noteBusy, setNoteBusy] = React.useState(false);
-    const claimed = unit.todos.filter((todo) => todo.done).length;
     // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
     const requirement = unit.requirement;
     const meta = unitStatusMeta(unit.status, focused);
     /*
-     * 「做完了、等人点头」：todo 全勾完。**按钮不再分两颗**（2026-12-10 用户裁：
-     * 「等你验收」和「关闭」合并成「完成 / 取消」）—— 人只做二选一，不再先勾再关。
+     * todo 已经不在 unit 上（2026-12-12 用户：批次是容器 —— plan / todos / 验收都归批次），
+     * 所以这张卡只回答「要什么」；「完成 / 取消」仍是人的两个动作。
      */
-    const waiting = isWaitingForAccept(unit);
     const openNotes = unit.reviewNotes.filter((note) => !note.resolved);
     const toFix = openNotes.filter((note) => !note.botDone).length;
     const toCheck = openNotes.length - toFix;
@@ -126,7 +124,7 @@ function WorkCard({
                     }
                 }}
                 aria-expanded={expanded}
-                className="flex w-full cursor-pointer flex-col gap-1.5 px-3 py-2.5 text-left"
+                className="flex w-full cursor-pointer flex-col gap-1 px-1.5 py-1.5 text-left"
             >
                 {/*
                  * 状态栏（2026-12-09 用户定顺序）：`#N` → 聚焦开关 → 验收进度 →（靠右）关闭 → 折叠。
@@ -172,18 +170,6 @@ function WorkCard({
                             className="max-w-24 shrink-0 truncate rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground/70"
                         >
                             {unit.owner}
-                        </span>
-                    )}
-                    {unit.todos.length > 0 && (
-                        <span
-                            title={`todo：做完 ${String(claimed)} / 共 ${String(unit.todos.length)} 件`}
-                            className={`rounded-sm px-1.5 py-0.5 tabular-nums ${
-                                claimed === unit.todos.length
-                                    ? 'font-medium text-foreground/70'
-                                    : 'bg-foreground/10 font-medium text-foreground/80'
-                            }`}
-                        >
-                            {claimed}/{unit.todos.length}
                         </span>
                     )}
                     {/*
@@ -266,12 +252,8 @@ function WorkCard({
                                     event.stopPropagation();
                                     onAcceptAll();
                                 }}
-                                title={
-                                    waiting
-                                        ? 'todo 都做完了：点一下验收并收口'
-                                        : '验收并收口（todo 还没全勾也算你认了）'
-                                }
-                                className={waiting ? 'font-medium text-foreground' : 'text-muted-foreground'}
+                                title="验收并收口（这条我认了）"
+                                className="text-muted-foreground"
                             >
                                 <CheckCircle2 aria-hidden />
                                 完成
@@ -495,25 +477,25 @@ function WorkList({
     /** 放弃这批（条目回池、不关） */
     onCloseBatch: () => void;
 }): React.JSX.Element {
+    // todo 不再长在 unit 上（批次是容器），所以「等你验收 / 没拆事」两档筛选跟着退役
     const matches = (unit: UnitItem): boolean =>
         filter === 'all'
             ? true
-            : filter === 'waiting'
-              ? isWaitingForAccept(unit)
-              : filter === 'missing'
-                ? unit.todos.length === 0
-                : filter === 'toFix'
-                  ? unit.reviewNotes.some((note) => !note.resolved && !note.botDone)
-                  : unit.reviewNotes.some((note) => note.botDone && !note.resolved);
+            : filter === 'toFix'
+              ? unit.reviewNotes.some((note) => !note.resolved && !note.botDone)
+              : unit.reviewNotes.some((note) => note.botDone && !note.resolved);
     const focused = focus === null ? undefined : units.find((unit) => unit.id === focus && unit.status !== 'closed');
     const focusShown = focused !== undefined && matches(focused) ? focused : undefined;
     /*
-     * 池子 = **所有** open 条目（2026-12-12 用户：「需求条目不应该隐藏」）。
+     * 池子 = **没进当前批次**的 open 条目（2026-12-12 用户定：批次是**容器**）。
      *
-     * 批内成员不从列表里扣掉；也不再在卡上加「批 N」徽标（用户：「需求上不需要『批 1』
-     * 占地方了」—— 批次卡顶部已经写着「批 1」并列出这几条）。
+     * 进了批次的那几条归拢到上面的批次卡里，这里不再单列（之前误解成「两边都要画」，
+     * 那会让同一条需求在一屏里出现两次，也说不清它到底属于谁）。
      */
-    const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit));
+    const batchIds = new Set(batch?.requirements ?? []);
+    const current = units.filter(
+        (unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit) && !batchIds.has(unit.id),
+    );
     const closedRank = new Map(closedOrder.map((id, index) => [id, index]));
     const history = units
         .filter((unit) => unit.status === 'closed')
@@ -553,13 +535,7 @@ function WorkList({
             {filter !== 'all' && (
                 <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground">
                     只看
-                    {filter === 'waiting'
-                        ? '「等你验收」'
-                        : filter === 'missing'
-                          ? '「没拆事」'
-                          : filter === 'toFix'
-                            ? '「待改」'
-                            : '「待复查」'}
+                    {filter === 'toFix' ? '「待改」' : '「待复查」'}
                     ：
                     {String(current.length + (focusShown === undefined ? 0 : 1))} 条
                     {' · '}点「工作」看全部
@@ -627,18 +603,9 @@ function WorkList({
     );
 }
 
-/** 头部计数按钮的筛选态（2026-12-10 用户裁：计数点一下就只看那批） */
-type UnitFilter = 'all' | 'waiting' | 'missing' | 'toFix' | 'toCheck';
-
-/**
- * **等验收**：`checks` 非空、bot 全勾完、人还没全勾。
- *
- * 卡片按钮、头部计数、筛选三处读同一份判据 —— 三处各写一遍就是三处会走样。
- */
-function isWaitingForAccept(unit: UnitItem): boolean {
-    if (unit.status !== 'open' || unit.todos.length === 0) return false;
-    return unit.todos.every((todo) => todo.done);
-}
+/** 头部计数按钮的筛选态（2026-12-10 人裁：计数点一下就只看那批） */
+// 2026-12-12：`waiting` / `missing` 两档取消（todo 不在 unit 上了，批次才是勾的归属）
+type UnitFilter = 'all' | 'toFix' | 'toCheck';
 
 export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
@@ -672,9 +639,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const units = board?.rows ?? [];
     // 头部「在做 #N」与「现在」块读的是同一条 —— 行在 board 里现找，不在别处再存一份标题
     const focusRow = board?.focus == null ? undefined : units.find((unit) => unit.id === board.focus);
-    // 「缺验收」按**一条工作**算（平铺之后没有容器）：`checks` 为空 = 这条没有验收口径
-    const missingTodos = units.filter((row) => row.todos.length === 0).length;
-    const waitingCount = units.filter(isWaitingForAccept).length;
+    // 「等你验收 / 没拆事」两个计数跟着退役（它们都建立在 unit.todos 上，todos 已归批次）
     const toFixCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => !n.resolved && !n.botDone)).length;
     const toCheckCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => n.botDone && !n.resolved)).length;
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
@@ -712,20 +677,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 在做 <span className="font-mono">#{focusRow.number}</span>
                             </span>
                         )}
-                        {/* 等你验收 N：这一档才是人该动手的地方（做完了、等人点头）；点它只看这批 */}
-                        {waitingCount > 0 && (
-                            <button
-                                type="button"
-                                onClick={() => toggleFilter('waiting')}
-                                aria-current={filter === 'waiting' ? 'true' : undefined}
-                                title={`${String(waitingCount)} 条 bot 已做完、等你验收 —— 点一下只看这批（卡上「等你验收」一次勾满）`}
-                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
-                                    filter === 'waiting' ? 'bg-foreground/10' : 'hover:bg-muted'
-                                }`}
-                            >
-                                等你验收 <span className="tabular-nums text-foreground">{waitingCount}</span>
-                            </button>
-                        )}
                         {toFixCount > 0 && (
                             <button
                                 type="button"
@@ -750,19 +701,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                                 }`}
                             >
                                 待复查 <span className="tabular-nums text-foreground">{toCheckCount}</span>
-                            </button>
-                        )}
-                        {missingTodos > 0 && (
-                            <button
-                                type="button"
-                                onClick={() => toggleFilter('missing')}
-                                aria-current={filter === 'missing' ? 'true' : undefined}
-                                title={`${String(missingTodos)} 条还没拆成 todo —— 点一下只看这批`}
-                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
-                                    filter === 'missing' ? 'bg-foreground/10' : 'hover:bg-muted'
-                                }`}
-                            >
-                                没拆事 <span className="tabular-nums text-foreground">{missingTodos}</span>
                             </button>
                         )}
                     </span>
@@ -842,7 +780,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                 </div>
             ) : (
                 // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
-                <div className="min-h-0 flex-1 overflow-auto bg-muted p-2">
+                <div className="min-h-0 flex-1 overflow-auto bg-muted p-1">
                     <WorkList
                         roomId={room.id}
                         units={units}
