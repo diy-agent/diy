@@ -1347,6 +1347,14 @@ export interface LedgerEntry {
     /** 第几轮（1 起，最老的轮是 1） */
     turnNumber: number;
     turnDurationMs?: number;
+    /**
+     * 第几步（**这一轮里的第几次模型调用**，1 起）。
+     *
+     * 为什么从行序推、不读属性：步号只落在 `diy2.step` 那根 span 上，而账本不展示 step 行
+     * （它只是循环刻度）。一次「步」= 一次模型请求 + 它引发的工具调用 —— 正好是行序里
+     * 「请求出现就 +1」的语义，不需要额外的 join。
+     */
+    stepNumber?: number;
     /** 这一行在它自己那一轮里的下标（与 `LedgerTurn.rows` 同一套，供 `RowDetail` 定位） */
     rowIndex: number;
     row: LedgerRow;
@@ -1364,10 +1372,15 @@ export function ledgerEntriesOf(turns: readonly LedgerTurn[]): LedgerEntry[] {
     const chronological = [...turns].reverse();
     for (const [index, turn] of chronological.entries()) {
         const turnNumber = index + 1; // 最老的轮 = 第 1 轮
+        // 步号在轮内递进：**请求行自己开一步**，它之后的工具 / 压缩都算这一步的（见 `stepNumber` 说明）。
+        // 轮首那条压缩还没进任何一步 → 不给序号（界面显示 `—`），比硬凑一个 0 诚实。
+        let step = 0;
         turn.rows.forEach((row, rowIndex) => {
+            if (row.kind === 'request') step += 1;
             entries.push({
                 turnId: turn.turnId,
                 turnNumber,
+                ...(step === 0 ? {} : { stepNumber: step }),
                 ...(turn.durationMs === undefined ? {} : { turnDurationMs: turn.durationMs }),
                 rowIndex,
                 row,
@@ -1378,7 +1391,17 @@ export function ledgerEntriesOf(turns: readonly LedgerTurn[]): LedgerEntry[] {
 }
 
 /** 可排序的列。`at` 是缺省列（原来账本就是时间序，换成表不该把阅读顺序也换掉） */
-export type LedgerSortKey = 'at' | 'turn' | 'duration' | 'input' | 'cost' | 'ttfb' | 'bytes';
+export type LedgerSortKey =
+    | 'at'
+    | 'turn'
+    | 'step'
+    | 'duration'
+    | 'turnDuration'
+    | 'input'
+    | 'output'
+    | 'cost'
+    | 'ttfb'
+    | 'bytes';
 
 export interface LedgerSort {
     readonly key: LedgerSortKey;
@@ -1397,8 +1420,12 @@ function sortValueOf(entry: LedgerEntry, key: LedgerSortKey): number | null {
         return Number.isNaN(at) ? null : at;
     }
     if (key === 'turn') return entry.turnNumber;
+    if (key === 'step') return entry.stepNumber ?? null;
     if (key === 'duration') return entry.row.durationMs ?? null;
+    // 轮耗时 = 这一轮的总时长（同一轮每行都一样）：它和「耗时」是两件事，各自可排
+    if (key === 'turnDuration') return entry.turnDurationMs ?? null;
     if (key === 'input') return num(attrs['gen_ai.usage.input_tokens']) ?? null;
+    if (key === 'output') return num(attrs['gen_ai.usage.output_tokens']) ?? null;
     if (key === 'cost') return num(attrs['gen_ai.usage.cost']) ?? null;
     if (key === 'ttfb') return num(attrs['diy2.llm.ttfb_ms']) ?? null;
     // 体量 = 三段之和：只按 messages 排会漏掉「工具定义突然变大」这种膨胀（真机上 tools 有 32KB）
@@ -1436,53 +1463,81 @@ export function nextSelection(current: string | null, key: string): string | nul
     return current === key ? null : key;
 }
 
-/** 列的宽度与在哪个断点出现：窄屏只留「时刻 / 轮 / 步 / 耗时」，其余按需出现 */
 /**
- * 列的可见性按**容器**宽算，不按视口宽（`@container`）：
- * 真机上这个视图所在的会话区只有约 400px，而窗口是 1280 —— 用 `md:` / `lg:` 这类视口断点
- * 会把 7 列全塞进 400px，表自己横向溢出，人得左右拖着看（第一版就这么错了）。
- * 容器宽够了才逐列出现：时刻 / 步 / 耗时永远在，其余按 36rem / 42rem / 48rem 递进。
+ * 表的一列。
+ *
+ * **不再按容器宽隐列**（用户 2026-12-12：「宽了就左右滚」+「第三列没有列名，表头乱了」）：
+ * 之前那套 `hidden @xl:table-cell` 会逐档藏掉 tok / 花费 / 首字 / 体量，于是同一张表在
+ * 不同窗口宽度下列都不一样；表头与单元格各写一份可见性还会错位（真机踩过：表头藏了、格子还在）。
+ * 现在：列名固定、列全在，容器装不下就整张表横向滚（外层 `overflow-x-auto`）。
  */
-/**
- * 一列在这档容器宽下出不出现 —— **表头与单元格共用这一份**。
- * 分开写两份的下场是「表头藏了、格子还在」：真机上看到的就是一格一格错开的宽度。
- */
-const VIS_OF: Record<LedgerSortKey, string> = {
-    at: '',
-    turn: 'hidden @xl:table-cell',
-    duration: '',
-    input: 'hidden @3xl:table-cell',
-    cost: 'hidden @3xl:table-cell',
-    ttfb: 'hidden @4xl:table-cell',
-    bytes: 'hidden @4xl:table-cell',
-};
+interface LedgerColumn {
+    /** 可排序列才有 key；「类型」「内容」是纯展示列 */
+    readonly key?: LedgerSortKey;
+    readonly label: string;
+    readonly align: 'left' | 'right';
+    /** 这一列自己的类名（宽度 / 等宽数字 / 弱化色）；缺省按内容撑 */
+    readonly className?: string;
+    /** 表头悬浮说明 —— 口径容易混的列（轮耗时 vs 耗时）必须写清 */
+    readonly hint?: string;
+}
 
+const COLUMNS: readonly LedgerColumn[] = [
+    { key: 'at', label: '时刻', align: 'left', className: 'tabular-nums text-muted-foreground' },
+    { key: 'turn', label: '轮', align: 'right', className: 'tabular-nums' },
+    { key: 'step', label: '步', align: 'right', className: 'tabular-nums' },
+    { label: '类型', align: 'left' },
+    { label: '内容', align: 'left', className: 'w-96 max-w-96' },
+    { key: 'input', label: 'tok 入', align: 'right', className: 'tabular-nums' },
+    { key: 'output', label: 'tok 出', align: 'right', className: 'tabular-nums' },
+    {
+        key: 'turnDuration',
+        label: '轮耗时',
+        align: 'right',
+        className: 'tabular-nums text-muted-foreground',
+        hint: '这一轮从开始到现在的总时长（同一轮每行一样）',
+    },
+    { key: 'duration', label: '耗时', align: 'right', className: 'tabular-nums', hint: '这一行自己花了多久' },
+    { key: 'cost', label: '花费', align: 'right', className: 'tabular-nums' },
+    { key: 'ttfb', label: '首字', align: 'right', className: 'tabular-nums', hint: '首字节延迟' },
+    {
+        key: 'bytes',
+        label: '体量',
+        align: 'right',
+        className: 'tabular-nums',
+        hint: 'system + 工具 + 消息 三段之和',
+    },
+];
+
+/** 排序下拉用那份（只取有 key 的列） */
+const SORTABLE: readonly { key: LedgerSortKey; label: string }[] = COLUMNS.filter(
+    (column): column is LedgerColumn & { key: LedgerSortKey } => column.key !== undefined,
+).map((column) => ({ key: column.key, label: column.label }));
+
+/** 给 aria-label / 排序按钮用的短名（每列都有） */
 const LABEL_OF: Record<LedgerSortKey, string> = {
     at: '时刻',
     turn: '轮',
+    step: '步',
     duration: '耗时',
-    input: 'tok',
+    turnDuration: '轮耗时',
+    input: 'tok 入',
+    output: 'tok 出',
     cost: '花费',
     ttfb: '首字',
     bytes: '体量',
 };
 
-const SORTABLE: readonly { key: LedgerSortKey; label: string }[] = [
-    { key: 'at', label: '时刻' },
-    { key: 'turn', label: '轮' },
-    { key: 'duration', label: '耗时' },
-    { key: 'input', label: 'tok' },
-    { key: 'cost', label: '花费' },
-    { key: 'ttfb', label: '首字' },
-    { key: 'bytes', label: '体量' },
-];
-
 function SortHead({
     column,
+    align,
+    hint,
     sort,
     onSortChange,
 }: {
-    column: (typeof SORTABLE)[number];
+    column: { key: LedgerSortKey; label: string };
+    align: 'left' | 'right';
+    hint?: string;
     sort: LedgerSort;
     onSortChange: (next: LedgerSort) => void;
 }): React.JSX.Element {
@@ -1493,14 +1548,14 @@ function SortHead({
     };
     return (
         <TableHead
-            className={`${VIS_OF[column.key]} ${column.key === 'at' || column.key === 'turn' ? 'text-left' : 'text-right'} text-xs`}
+            className={`${align === 'left' ? 'text-left' : 'text-right'} text-xs`}
             aria-sort={active ? (sort.desc ? 'descending' : 'ascending') : 'none'}
         >
             <button
                 type="button"
                 onClick={toggle}
                 className={`inline-flex items-center gap-1 ${active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-                title={`按${column.label}排序`}
+                title={`按${column.label}排序${hint === undefined ? '' : ` · ${hint}`}`}
             >
                 {column.label}
                 {active ? (
@@ -1535,6 +1590,9 @@ function LedgerTableRow({
         .map((name) => num(row.attrs[name]))
         .filter((value): value is number => value !== undefined);
     const time = row.at.length >= 19 ? row.at.slice(11, 19) : row.at;
+    // tok 拆两列（用户 2026-12-12）：直读 attrs，不用原来那条 `入→出` 的拼串
+    const tokensIn = num(row.attrs['gen_ai.usage.input_tokens']);
+    const tokensOut = num(row.attrs['gen_ai.usage.output_tokens']);
     return (
         <TableRow
             ref={rowRef}
@@ -1550,46 +1608,36 @@ function LedgerTableRow({
             className="cursor-pointer text-xs"
             title={`${row.title}${row.subtitle === undefined ? '' : ` · ${row.subtitle}`} · ${entry.turnId}`}
         >
-            <TableCell className={`${VIS_OF.at} tabular-nums text-muted-foreground`}>
-                <span className="block">{time}</span>
-                {/* 窄容器下「轮」这一列是藏着的 —— 但「第几轮」是分组信息，不能跟着消失 */}
-                <span className="block text-xs opacity-60 @xl:hidden">第 {String(entry.turnNumber)} 轮</span>
+            {/* 列顺序 = `COLUMNS`：时刻 / 轮 / 步 / 类型 / 内容 / tok 入 / tok 出 / 轮耗时 / 耗时 / 花费 / 首字 / 体量 */}
+            <TableCell className="tabular-nums text-muted-foreground">{time}</TableCell>
+            <TableCell className="text-right tabular-nums">{entry.turnNumber}</TableCell>
+            {/* 步号 = 这一轮的第几次模型请求（轮首那条压缩还没进任何一步 → `—`，不硬凑 0） */}
+            <TableCell className="text-right tabular-nums text-muted-foreground">
+                {entry.stepNumber === undefined ? '—' : entry.stepNumber}
             </TableCell>
-            <TableCell className={`${VIS_OF.turn} text-muted-foreground`}>
-                第 {String(entry.turnNumber)} 轮
-                {entry.turnDurationMs === undefined ? null : (
-                    <span className="ml-1 tabular-nums opacity-60">{ms(entry.turnDurationMs)}</span>
-                )}
+            <TableCell>
+                <span className={`rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
+                {row.failed ? <span className="ml-1 text-destructive">失败</span> : null}
             </TableCell>
-            {/* `w-full max-w-0` + 内层 `truncate`：唯一**可伸缩**的那一列。
-                没有它，`cn-table-cell` 的 `whitespace-nowrap` 会让长文案把整张表撑到 650px
-                （容器才 371px，于是每行都要横向拖），这条是表格布局的关键一格。 */}
-            <TableCell className="w-full max-w-0">
-                <span className="flex min-w-0 items-center gap-1.5">
-                    <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
-                    {row.subtitle === undefined ? null : (
-                        <span className="min-w-0 truncate text-muted-foreground">{row.subtitle}</span>
+            {/* 「内容」是有界的那一列（`w-96` = 24rem）：不给上限，一条长工具入参能把表撑到天边 */}
+            <TableCell className="max-w-96">
+                <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate text-muted-foreground">{row.subtitle ?? '—'}</span>
+                    {row.deltaBadge === undefined ? null : (
+                        <span className="shrink-0 truncate text-xs text-muted-foreground opacity-70">
+                            较上一步 {row.deltaBadge}
+                        </span>
                     )}
-                    {row.failed ? <span className="shrink-0 text-destructive">失败</span> : null}
                 </span>
-                {/* 指标列藏起来的时候（窄容器），把最要紧的三个塞回行内 —— 不然「这一行为什么慢 / 贵」得点开才知道 */}
-                <span className="mt-0.5 flex gap-x-2 truncate text-xs text-muted-foreground @3xl:hidden">
-                    {metricOf('tok') === undefined ? null : <span>{metricOf('tok')}</span>}
-                    {metricOf('cost') === undefined ? null : <span>{metricOf('cost')}</span>}
-                    {metricOf('ttfb') === undefined ? null : <span>首字 {metricOf('ttfb')}</span>}
-                </span>
-                {row.deltaBadge === undefined ? null : (
-                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                        <span className="opacity-60">较上一步 </span>
-                        {row.deltaBadge}
-                    </span>
-                )}
             </TableCell>
-            <TableCell className={`${VIS_OF.duration} text-right tabular-nums`}>{ms(row.durationMs)}</TableCell>
-            <TableCell className={`${VIS_OF.input} text-right tabular-nums`}>{metricOf('tok') ?? '—'}</TableCell>
-            <TableCell className={`${VIS_OF.cost} text-right tabular-nums`}>{metricOf('cost') ?? '—'}</TableCell>
-            <TableCell className={`${VIS_OF.ttfb} text-right tabular-nums`}>{metricOf('ttfb') ?? '—'}</TableCell>
-            <TableCell className={`${VIS_OF.bytes} text-right tabular-nums`}>
+            <TableCell className="text-right tabular-nums">{tokensIn === undefined ? '—' : tokensIn}</TableCell>
+            <TableCell className="text-right tabular-nums">{tokensOut === undefined ? '—' : tokensOut}</TableCell>
+            {/* 轮耗时 = 这一轮的总时长（同一轮每行一样，弱化色）；耗时 = 这一行自己的 */}
+            <TableCell className="text-right tabular-nums text-muted-foreground">{ms(entry.turnDurationMs)}</TableCell>
+            <TableCell className="text-right tabular-nums">{ms(row.durationMs)}</TableCell>
+            <TableCell className="text-right tabular-nums">{metricOf('cost') ?? '—'}</TableCell>
+            <TableCell className="text-right tabular-nums">{metricOf('ttfb') ?? '—'}</TableCell>
+            <TableCell className="text-right tabular-nums">
                 {bytes.length === 0 ? '—' : kb(bytes.reduce((sum, value) => sum + value, 0))}
             </TableCell>
         </TableRow>
@@ -1613,29 +1661,50 @@ export function LedgerTable({
     rowRefOf?: (key: string) => (element: HTMLTableRowElement | null) => void;
 }): React.JSX.Element {
     return (
-        <Table>
-            <TableHeader className="sticky top-0 z-10 bg-background">
-                <TableRow>
-                    {SORTABLE.map((column) => (
-                        <SortHead key={column.key} column={column} sort={sort} onSortChange={onSortChange} />
-                    ))}
-                </TableRow>
-            </TableHeader>
-            <TableBody>
-                {entries.map((entry) => {
-                    const key = keyOfEntry(entry);
-                    return (
-                        <LedgerTableRow
-                            key={key}
-                            entry={entry}
-                            selected={key === selectedKey}
-                            onOpen={() => onOpen(key)}
-                            rowRef={rowRefOf?.(key) ?? ((): void => undefined)}
-                        />
-                    );
-                })}
-            </TableBody>
-        </Table>
+        // 装不下就横向滚（用户 2026-12-12「表格宽度过宽，给左右滚动条」）：
+        // 列不再逐档隐去，宽度交给这一条滚动条 —— 列名与数据永远一一对应，不会错位。
+        <div className="min-w-0 overflow-x-auto">
+            <Table className="min-w-max">
+                <TableHeader className="sticky top-0 z-10 bg-background">
+                    <TableRow>
+                        {COLUMNS.map((column) =>
+                            column.key === undefined ? (
+                                <TableHead
+                                    key={column.label}
+                                    className={`${column.align === 'left' ? 'text-left' : 'text-right'} text-xs`}
+                                    title={column.hint}
+                                >
+                                    {column.label}
+                                </TableHead>
+                            ) : (
+                                <SortHead
+                                    key={column.key}
+                                    column={{ key: column.key, label: column.label }}
+                                    align={column.align}
+                                    {...(column.hint === undefined ? {} : { hint: column.hint })}
+                                    sort={sort}
+                                    onSortChange={onSortChange}
+                                />
+                            ),
+                        )}
+                    </TableRow>
+                </TableHeader>
+                <TableBody>
+                    {entries.map((entry) => {
+                        const key = keyOfEntry(entry);
+                        return (
+                            <LedgerTableRow
+                                key={key}
+                                entry={entry}
+                                selected={key === selectedKey}
+                                onOpen={() => onOpen(key)}
+                                rowRef={rowRefOf?.(key) ?? ((): void => undefined)}
+                            />
+                        );
+                    })}
+                </TableBody>
+            </Table>
+        </div>
     );
 }
 
@@ -1643,8 +1712,6 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
     /** 内存环的容量（空态里说清「窗口有多大」；读不到就不说，不编数字） */
     const [capacity, setCapacity] = React.useState<number | undefined>(undefined);
-    /** 这份账本是从哪来的：内存环 / 落盘（u51：内存里没有这个房间时兜底读盘） */
-    const [source, setSource] = React.useState<'memory' | 'disk' | undefined>(undefined);
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
 
     /*
@@ -1690,7 +1757,6 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                 // 会把那几条涃掉，界面上表现为「一闪就没了」。按 `seq` 去重、保新。
                 setSpans((current) => mergeSpans(roomSpans, current));
                 setCapacity(body.stats?.capacity);
-                setSource(body.source === 'disk' ? 'disk' : 'memory');
                 setFailed(undefined);
                 return roomSpans;
             } catch (error) {
@@ -1796,20 +1862,9 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     }
     return (
         <div className="flex h-full min-h-0 flex-col gap-2 p-3">
+            {/* 只留排序入口（用户 2026-12-12：删掉「N 轮 · N 步 · 来自落盘（…）」与「点一行看详情…」两段文字）。
+                列不再按宽度隐去，所以也不再需要「窄屏下也要能排序」的那个理由。 */}
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>{turns.length} 轮</span>
-                <span>·</span>
-                <span>{entries.length} 步</span>
-                <span>·</span>
-                {/* 说清数据怎么来的 —— 改成推送后这里还写着「每 2 秒刷新」（u32 的遗留文案） */}
-                <span>
-                    {source === 'disk'
-                        ? '来自落盘（内存里没有这个房间的 span，读的是 log/trace）'
-                        : '来自内存，实时推送（不用等落盘）'}
-                </span>
-                <span>点一行看详情，再点一次收起</span>
-                {/* 窄容器下列头会藏起来（tok / 花费 / 首字 / 体量），排序不能跟着消失 ——
-                    这里给一份**不论宽度都在**的排序入口 */}
                 <span className="ml-auto flex items-center gap-1">
                     <span className="opacity-60">排序</span>
                     <Select
