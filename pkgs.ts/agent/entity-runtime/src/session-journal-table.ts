@@ -10,7 +10,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { TranscriptEntry } from './compaction';
 import type { BotMessageKind } from './db';
-import type { JournalSnapshot, JournalTurn, JournalUsageRecord, TurnUsageTotal } from './session-journal';
+import type {
+    CompactJournalDetail,
+    JournalSnapshot,
+    JournalStep,
+    JournalTurn,
+    JournalUsageRecord,
+    SessionJournal,
+    TurnUsageTotal,
+} from './session-journal';
 
 /** `bot_session_state` 的一行（旁证都在这里；条目在 `bot_messages`） */
 export interface BotSessionStateRow {
@@ -248,4 +256,93 @@ export function syncRowsToSnapshot(
         const kind: BotMessageKind = entry.origin === 'public' ? 'in' : entry.origin === 'self' ? 'out' : 'note';
         insert(kind, [entry]);
     }
+}
+
+
+/**
+ * 运行时的 `SessionJournal`：**只写表、只读表**（2026-12-12，u258）。
+ *
+ * 文件版（`session-journal.ts` 的 `createSessionJournal`）从这一刻起只剩迁移在用：
+ * 升级时把历史 jsonl 一次搬进 `bot_messages` / `bot_session_state`，之后运行时不再读写任何文件
+ *（用户 2026-12-12：「都先改掉，先放弃文件，再看看什么东西真的需要文件」）。
+ *
+ * 三个旁证（`toolStart` / `step` / `recordCompact`）**先降为 no-op**：它们本来就只给排查看
+ * （工具调用留痕 / 重试过程 / 压缩明细），不进上下文、不影响任何判断。搬到 otel span 之后再补；
+ * 现在写进文件反而会让人以为「文件还在用」。
+ */
+export function createTableSessionJournal(db: DatabaseSync, botId: string): SessionJournal {
+    const insert = db.prepare(
+        'INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, room, room_seq, meta, message) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?)',
+    );
+    const insertRows = (kind: BotMessageKind, entries: readonly TranscriptEntry[]): void => {
+        const at = Date.now();
+        for (const entry of entries) {
+            const anyEntry = entry as unknown as Record<string, unknown>;
+            const source =
+                kind !== 'in'
+                    ? null
+                    : (typeof anyEntry['messageId'] === 'string'
+                          ? (anyEntry['messageId'] as string)
+                          : entry.room === undefined || entry.seq === undefined
+                            ? null
+                            : `${entry.room}:${entry.seq}`);
+            const meta: Record<string, unknown> = {};
+            for (const [key, value] of Object.entries(anyEntry)) {
+                if (key === 'message' || key === 'messageId' || value === undefined) continue;
+                meta[key] = value;
+            }
+            insert.run(
+                botId,
+                at,
+                entry.turn ?? null,
+                kind,
+                source,
+                entry.room ?? null,
+                entry.seq ?? null,
+                Object.keys(meta).length === 0 ? null : JSON.stringify(meta),
+                JSON.stringify(entry.message ?? null),
+            );
+        }
+    };
+    return {
+        load: (): JournalSnapshot | undefined => loadSnapshotFromTable(db, botId),
+        begin(turn: JournalTurn): void {
+            beginTurnInState(db, botId, turn);
+        },
+        append(entries: readonly TranscriptEntry[]): void {
+            insertRows('out', entries);
+        },
+        recordIn(entries: readonly TranscriptEntry[]): void {
+            insertRows('in', entries);
+        },
+        recordNote(entry: TranscriptEntry): void {
+            insertRows('note', [entry]);
+        },
+        /* 排查用旁证：先不落（见上面注释）。搬 otel 之后再补，不写文件。 */
+        toolStart(): void {},
+        step(_record: JournalStep): void {},
+        usage(record: JournalUsageRecord): void {
+            const state = readBotSessionState(db, botId) ?? { turn: record.turn, collapsed: 0, logSeqs: {} };
+            writeBotSessionState(db, botId, { ...state, openUsage: addOpenUsage(state.openUsage, record) });
+        },
+        commit(snapshot: JournalSnapshot): void {
+            const before = readBotSessionState(db, botId);
+            syncRowsToSnapshot(
+                db,
+                botId,
+                snapshot,
+                (kind, entries) => insertRows(kind, entries),
+                (before?.collapsed ?? 0) !== snapshot.collapsed,
+            );
+            writeBotSessionState(db, botId, {
+                turn: snapshot.turn,
+                collapsed: snapshot.collapsed,
+                ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
+                logSeqs: snapshot.logSeqs,
+                ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
+            });
+        },
+        recordCompact(_detail: CompactJournalDetail): void {},
+    };
 }

@@ -210,15 +210,10 @@ function dataLines(footprint: Footprint | undefined): string[] {
     for (const [kind, bytes] of budgetsByKind()) {
         lines.push(gauge('diy2_data_budget_bytes', '该类数据的预算（字节）', bytes, { kind }));
     }
-    const sessions = footprint.entries.find((entry) => entry.kind === 'sessions');
-    if (sessions?.largest !== undefined) {
-        lines.push(
-            gauge('diy2_journal_largest_file_bytes', '最大的会话日志（决定轮末 commit 的成本）', sessions.largest.bytes, {
-                bot: sessions.largest.name.replace(/\.jsonl$/, ''),
-            }),
-        );
-        lines.push(gauge('diy2_journal_file_budget_bytes', '单个会话日志的预算', DATA_BUDGETS.sessionFile));
-    }
+    /*
+     * `diy2_journal_largest_file_bytes` / `_file_budget_bytes` 已删（2026-12-12，u258）：
+     * 会话日志退役，没有「最大的会话文件」这回事了；磁盘量看 `diy2_data_bytes` 就够。
+     */
     return lines;
 }
 

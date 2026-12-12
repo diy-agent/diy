@@ -27,8 +27,8 @@ import {
 } from './flow';
 import {
     collapseRoomPrefixedJournal,
-    forEachLiveTranscriptEntry,
     forEachSessionSnapshot,
+    safeName,
     renameSessionJournalFile,
     renameSessionJournalInRoom,
 } from './session-journal';
@@ -36,12 +36,14 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { instrumentDb, type DbTracingOptions } from './db-tracing';
 
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 import type { TranscriptEntry, TokenUsage } from './compaction';
 import {
     addOpenUsage,
     beginTurnInState,
+    createTableSessionJournal,
     loadSnapshotFromTable,
     readBotSessionState,
     retireToSnapshot,
@@ -1364,111 +1366,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
     // 数据根 = 数据库所在目录（`<home>/diy2.db` → `<home>/tasks/...`）；内存库没有磁盘产物
     const dataRoot = file === ':memory:' ? undefined : dirname(resolve(file));
-    /**
-     * `:memory:` 库的会话日志（测试 / 无数据根宿主）。
-     *
-     * 文件版把记录写 `<dataRoot>/sessions`；内存版放在这张表里，语义完全一致 ——
-     * `session_state` 退役后，内存库也得能「重建房间不丢会话」。
-     */
-    const memoryJournals = new Map<string, SessionJournal>();
-    /**
-     * 会话日志再挂一条 **DB 落地**（2026-12-12，u256）：`out` 每步、`in` 每次真正进上下文、
-     * `note` 每次压缩说明 —— 这条路径就是将来 `load()` 的读源（u257），现在先双写。
-     *
-     * 为什么挂在句柄上而不是让 session.ts 直接调 store：`session.ts` 只知道
-     * `SessionJournal` 这个接口（它不持有 store），把「写文件 + 写表」收在一处，
-     * u258 退役 jsonl 时只需把这里的 `base` 换成空实现。
-     */
-    /**
-     * 把一份老快照整份写成行 + 状态（只在「表里还没有这个 bot」时用一次）。
-     *
-     * 幂等靠 `insertBotMessages` 的 `(bot_id, source)` 唯一索引 —— 重入不会多 `in` 行。
-     */
-    const adoptSnapshot = (botId: string, snapshot: JournalSnapshot): void => {
-        const byKind: Record<'in' | 'out' | 'note', BotMessageInput[]> = { in: [], out: [], note: [] };
-        for (const entry of snapshot.entries) {
-            const kind = entry.origin === 'public' ? 'in' : entry.origin === 'self' ? 'out' : 'note';
-            byKind[kind].push(entry);
-        }
-        insertBotMessages(botId, 'in', byKind.in);
-        insertBotMessages(botId, 'out', byKind.out);
-        insertBotMessages(botId, 'note', byKind.note);
-        writeBotSessionState(db, botId, {
-            turn: snapshot.turn,
-            collapsed: snapshot.collapsed,
-            ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
-            logSeqs: snapshot.logSeqs,
-            ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
-            ...(snapshot.openTurnUsage === undefined ? {} : { openUsage: snapshot.openTurnUsage }),
-        });
-    };
-
-    const withBotMessages = (base: SessionJournal, botId: string): SessionJournal => ({
-        ...base,
-        /**
-         * **`load()` 只读表**（2026-12-12，u257）：core 业务读取不再解析日志文件。
-         * 文件继续写（留档 + 回滚），但读的一侧一律走 `bot_messages` + `bot_session_state`。
-         */
-        load: (): JournalSnapshot | undefined => {
-            const fromTable = loadSnapshotFromTable(db, botId);
-            if (fromTable !== undefined) return fromTable;
-            /*
-             * 一次性收养（2026-12-12）：表里这个 bot 还一行都没有 —— 老库（迁移前）或测试里
-             * 直接写了文件。**读一次文件、写成行**，之后就只读表；不是在读路径上重放文件
-             * （稳态下这段永远不会命中，101MB 的解析不会回来）。
-             */
-            const legacy = base.load();
-            if (legacy === undefined) return undefined;
-            adoptSnapshot(botId, legacy);
-            return loadSnapshotFromTable(db, botId);
-        },
-        begin(turn: JournalTurn): void {
-            base.begin(turn);
-            beginTurnInState(db, botId, turn);
-        },
-        append(entries: readonly TranscriptEntry[]): void {
-            base.append(entries);
-            insertBotMessages(botId, 'out', entries);
-        },
-        recordIn(entries: readonly TranscriptEntry[]): void {
-            base.recordIn?.(entries);
-            insertBotMessages(botId, 'in', entries);
-        },
-        recordNote(entry: TranscriptEntry): void {
-            base.recordNote?.(entry);
-            insertBotMessages(botId, 'note', [entry]);
-        },
-        /** 请求级用量：文件留档之外，累进状态行的「未闭合轮」账（崩溃后能补结算） */
-        usage(record: JournalUsageRecord): void {
-            base.usage(record);
-            const state = readBotSessionState(db, botId) ?? { turn: record.turn, collapsed: 0, logSeqs: {} };
-            writeBotSessionState(db, botId, { ...state, openUsage: addOpenUsage(state.openUsage, record) });
-        },
-        commit(snapshot: JournalSnapshot): void {
-            base.commit(snapshot);
-            /*
-             * 行与快照对齐：常态什么都不用做（append 已经写过行）。压缩收尾（`collapsed` 变了）
-             * 或行数与快照不符时整份重写 —— 压缩后的顺序变了（摘要行跑到开头），只作废旧行
-             * 会让 `load()` 把摘要读成最后一条。
-             */
-            const before = readBotSessionState(db, botId);
-            syncRowsToSnapshot(
-                db,
-                botId,
-                snapshot,
-                (kind, entries) => insertBotMessages(botId, kind, entries),
-                (before?.collapsed ?? 0) !== snapshot.collapsed,
-            );
-            writeBotSessionState(db, botId, {
-                turn: snapshot.turn,
-                collapsed: snapshot.collapsed,
-                ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
-                logSeqs: snapshot.logSeqs,
-                ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
-                // 轮已收尾：未闭合轮的账清掉（与文件版 checkpoint 的语义一致）
-            });
-        },
-    });
     // 2026-11-30：会话键从「房间 + bot」变成 **bot 一个**（跨房间连续），内存表也跟着单键
     const journalKey = (botId: string): string => botId;
     /**
@@ -1477,6 +1374,85 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 注意语义：删的是「属于这个房间的 bot」（`bots.domain_id = roomId`）。
      * 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
      */
+    /** 表 journal 的句柄缓存（见 `sessionJournal`；无状态，只保「同一 bot 同一对象」） */
+    const tableJournals = new Map<string, SessionJournal>();
+    /**
+     * 把 `sessions/*.jsonl` 的活条目与旁证导进表（2026-12-12，u258）。
+     *
+     * 只剩两个调用点：迁移 097/098（升级时一次）与旧格式迁移收尾（`session_state` / `.json`
+     * 刚被转成 `.jsonl` 的那一刻）。运行时读上下文**不**经过这里。
+     */
+    const importSessionFiles = (): { files: number; rows: number; bots: number } => {
+        if (dataRoot === undefined) return { files: 0, rows: 0, bots: 0 };
+        /*
+         * 早期迁移（旧格式会话 `session_state` / `.json` 那一趟）跑在 097 之前，那时表还没有 ——
+         * 直接返回，等 097/098 再导（它们读的是刚转出来的 `.jsonl`，不丢数据）。
+         */
+        const hasTable = (name: string): boolean =>
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
+        // 096 之前一张都没有（097 建 `bot_messages`、098 建 `bot_session_state`）
+        if (!hasTable('bot_messages') || !hasTable('bot_session_state')) return { files: 0, rows: 0, bots: 0 };
+        /*
+         * 文件名是 `safeName(botId)`（`bot:1` → `bot_1`），反解不出真 id。旧格式迁移那一刻
+         * 手上正好有真 id，于是写一份 `sessions/.bot-ids.json`（`safeName → 真 id`）留给这里。
+         */
+        const aliases = (() => {
+            try {
+                return JSON.parse(readFileSync(join(dataRoot, 'sessions', '.bot-ids.json'), 'utf8')) as Record<
+                    string,
+                    string
+                >;
+            } catch {
+                return {};
+            }
+        })();
+        let files = 0;
+        let rows = 0;
+        let bots = 0;
+        forEachSessionSnapshot(dataRoot, (fileBotId, snapshot) => {
+            files += 1;
+            const botId = aliases[fileBotId] ?? fileBotId;
+            // 已经有状态行 ⇒ 这个 bot 导过了，别再导一遍（`in` 行有唯一索引兜底，`out` 会重复）
+            if (readBotSessionState(db, botId) !== undefined) return;
+            rows += insertSnapshotRows(botId, snapshot);
+            bots += 1;
+        });
+        return { files, rows, bots };
+    };
+    /** 一份快照按顺序写成行（`in` / `out` / `note` 各归各的 kind） */
+    const insertSnapshotRows = (botId: string, snapshot: JournalSnapshot): number => {
+        let n = 0;
+        for (const entry of snapshot.entries) {
+            insertBotMessages(botId, entry.origin === 'public' ? 'in' : entry.origin === 'self' ? 'out' : 'note', [entry]);
+            n += 1;
+        }
+        writeBotSessionState(db, botId, {
+            turn: snapshot.turn,
+            collapsed: snapshot.collapsed,
+            ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
+            logSeqs: snapshot.logSeqs,
+            ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
+            ...(snapshot.openTurnUsage === undefined ? {} : { openUsage: snapshot.openTurnUsage }),
+        });
+        return n;
+    };
+    /**
+     * 按**真 id** 导一个 bot 的会话文件（旧格式迁移刚写完 `.jsonl` 时用）。
+     *
+     * 为什么需要它：文件名是 `safeName(botId)`（`bot:1` → `bot_1`），从文件名反解不出真 id；
+     * 而旧格式迁移手上正好有真 id（`session_state.bot_profile_id`）—— 那一刻导最可靠。
+     */
+    const importSessionOf = (botId: string): void => {
+        if (dataRoot === undefined) return;
+        // 024 跑在 097/098 之前：表还没有就跳过（等它们自己导）
+        const hasTable = (name: string): boolean =>
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
+        if (!hasTable('bot_messages') || !hasTable('bot_session_state')) return;
+        if (readBotSessionState(db, botId) !== undefined) return;
+        const snapshot = createSessionJournal(sessionJournalPath(dataRoot, botId), { readOnly: true }).load();
+        if (snapshot === undefined) return;
+        insertSnapshotRows(botId, snapshot);
+    };
     const removeJournalsOfRoom = (roomId: string): void => {
         // 「这个房间自己的 bot」= `bots.domain_id = 本房间`。
         // 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
@@ -1484,26 +1460,15 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         for (const row of own) removeJournalsOfBot(row.id);
     };
     const removeJournalsOfBot = (botId: string): void => {
-        memoryJournals.delete(botId);
+        db.prepare('DELETE FROM bot_messages WHERE bot_id = ?').run(botId);
+        db.prepare('DELETE FROM bot_session_state WHERE bot_id = ?').run(botId);
+        // 历史文件是「升级前留下的」，删房间顺手清掉（磁盘卫生；运行时早已不读它）
         if (dataRoot !== undefined) removeSessionJournalsOfBot(dataRoot, botId);
     };
     const renameJournalsOfBot = (from: string, to: string): void => {
-        for (const [key, journal] of [...memoryJournals.entries()]) {
-            if (key !== from) continue;
-            const nextKey = to;
-            const existing = memoryJournals.get(nextKey);
-            if (existing !== undefined) {
-                // 同房间撞键：保留 turn 大的那份（与原合并语义一致）
-                const a = journal.load()?.turn ?? 0;
-                const b = existing.load()?.turn ?? 0;
-                memoryJournals.set(nextKey, a > b ? journal : existing);
-            } else {
-                memoryJournals.set(nextKey, journal);
-            }
-            memoryJournals.delete(key);
-        }
-        if (dataRoot !== undefined) renameSessionJournals(dataRoot, from, to);
         moveBotMessages(from, to);
+        // 历史文件同样顺手改名（同上：只为磁盘整齐，不参与运行时）
+        if (dataRoot !== undefined) renameSessionJournals(dataRoot, from, to);
     };
     /**
      * bot 换 id（角色合并 / 领域 id 迁移）时，把上下文行与状态行跟着搬（2026-12-12，u257）。
@@ -2830,23 +2795,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         legacyJournal: (): void => migrateJournal(),
         importSessionsState: () => {
             if (dataRoot === undefined) return { bots: 0 };
-            const bots = forEachSessionSnapshot(dataRoot, (botId, snapshot) => {
-                writeBotSessionState(db, botId, {
-                    turn: snapshot.turn,
-                    collapsed: snapshot.collapsed,
-                    ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
-                    logSeqs: snapshot.logSeqs,
-                    ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
-                    ...(snapshot.openTurnUsage === undefined ? {} : { openUsage: snapshot.openTurnUsage }),
-                });
-            });
+            const { bots } = importSessionFiles();
             return { bots };
         },
         importSessions: () => {
             if (dataRoot === undefined) return { files: 0, rows: 0 };
-            return forEachLiveTranscriptEntry(dataRoot, (botId, kind, entry) =>
-                insertBotMessages(botId, kind, [entry]),
-            );
+            const { files, rows } = importSessionFiles();
+            return { files, rows };
         },
         // 存量工具输出外置：迁移器已开着事务（执行 + 记账同进同退），实现只复用它的写入路径。
         // 内存库（`:memory:`）没有数据根 → 无处放文件，什么都不做（也就永远不会「迁完」）。
@@ -2881,9 +2836,42 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             legacyCount: () => (dataRoot === undefined ? { rows: 0, files: 0 } : legacySessionCount(db, dataRoot)),
             migrate: () => {
                 if (dataRoot === undefined) return { migrated: 0, skipped: 0, dropped: false };
+                // 旧表里的 bot 真 id：文件名反解不出来，只能趁表还在先记下来
+                const legacyBots = (() => {
+                    try {
+                        return (
+                            db.prepare('SELECT DISTINCT bot_profile_id AS id FROM session_state').all() as Array<{
+                                id: string;
+                            }>
+                        ).map((row) => row.id);
+                    } catch {
+                        return [];
+                    }
+                })();
                 const stats = migrateLegacySessionState(db, dataRoot);
                 // 全部写成功后才清旧 .json（失败时 migrate 会抛，走不到这里）
                 cleanupLegacySnapshots(dataRoot);
+                /*
+                 * 刚迁出来的 `.jsonl` 立刻导进表：运行时已不读文件（u258）。
+                 * 此刻表可能还没建（024 远早于 097/098）—— 那就把「safeName → 真 id」写下来，
+                 * 让 097/098 导入时按真 id 落库（否则 `bot:1` 会变成 `bot_1`）。
+                 */
+                if (legacyBots.length > 0) {
+                    // sync-io-ok: 迁移一次性写（与 migrateLegacySessionState 同处）
+                    writeFileSync(
+                        join(dataRoot, 'sessions', '.bot-ids.json'),
+                        JSON.stringify(
+                            Object.fromEntries(
+                                legacyBots.map((botId) => [
+                                    safeName(botId),
+                                    botId,
+                                ]),
+                            ),
+                        ),
+                        'utf8',
+                    );
+                }
+                for (const botId of legacyBots) importSessionOf(botId);
                 return stats;
             },
             verify: () =>
@@ -3868,31 +3856,16 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return undefined;
         },
         sessionJournal(botId: string): SessionJournal {
-            if (dataRoot === undefined) {
-                const key = journalKey(botId);
-                let journal = memoryJournals.get(key);
-                if (journal === undefined) {
-                    journal = withBotMessages(createMemorySessionJournal(), botId);
-                    memoryJournals.set(key, journal);
-                }
-                return journal;
-            }
             /*
-             * 文件版也**按 bot 复用同一个句柄**（2026-12-08）。
+             * **只读写表**（2026-12-12，u258）：会话文件已不再是运行时的一部分。
              *
-             * 以前每次调用都 `createSessionJournal(path)` 新建一个：句柄本身不需要初始化、
-             * 看着无害，但把 `load()` 的进程内缓存（见 session-journal.ts 的 `cached`）废掉了 ——
-             * 同一个 bot 在 7 个工作流房间里被 `sessionOf` / `primeResumeSpend` 各取一次，
-             * 就是 7 次「读 101MB + 解析 + 重放」。
-             *
-             * 复用句柄之后：同一 bot 全进程只重放一次，之后每次 `load()` 只是复制一个数组。
-             * 语义没变 —— 句柄无状态（除了那个缓存，而写盘会立刻让它失效）。
+             * 仍然按 bot 缓存一个对象：表实现本身无状态，但「同一 bot 拿到同一个句柄」
+             * 是调用方一直以来的前提（`db.test` 直接断言过），缓存一下最省心。
              */
-            const key = journalKey(botId);
-            let journal = memoryJournals.get(key);
+            let journal = tableJournals.get(botId);
             if (journal === undefined) {
-                journal = withBotMessages(createSessionJournal(sessionJournalPath(dataRoot, botId)), botId);
-                memoryJournals.set(key, journal);
+                journal = createTableSessionJournal(db, botId);
+                tableJournals.set(botId, journal);
             }
             return journal;
         },

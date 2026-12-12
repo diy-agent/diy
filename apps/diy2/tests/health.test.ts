@@ -118,24 +118,6 @@ describe('healthOf', () => {
         expect(starved.checks.find((check) => check.what === 'lag')?.hint).toContain('同步 IO');
     });
 
-    it('H2b 会话日志超单文件预算 → 点名哪个 bot、并说出「轮末会整份重写」', () => {
-        const report = healthOf({
-            footprint: footprintWith([
-                {
-                    kind: 'sessions',
-                    bytes: DATA_BUDGETS.sessions * 1.2,
-                    files: 3,
-                    largest: { name: 'bot-x.jsonl', bytes: DATA_BUDGETS.sessionFile * 2 },
-                },
-            ]),
-        });
-        expect(report.verdict).toBe('bad'); // 单文件 >= 4 倍预算才算 bad，这里 2 倍 → warn
-        const file = report.checks.find((check) => check.what === 'session_file');
-        expect(file?.detail).toContain('bot-x.jsonl');
-        expect(file?.hint).toContain('commit');
-        expect(report.checks.find((check) => check.what === 'sessions')?.level).not.toBe('ok');
-    });
-
     it('H2c 本机最慢的 span 超过 1 秒要出现在结论里', () => {
         const report = healthOf({
             footprint: footprintWith([]),
@@ -216,7 +198,7 @@ describe('healthOf', () => {
 });
 
 describe('renderPrometheus 带上数据体积', () => {
-    it('H4 每类一条 diy2_data_bytes，外加最胖的会话日志与预算线', () => {
+    it('H4 每类一条 diy2_data_bytes（会话日志已退役，不再有 journal 指标）', () => {
         const text = renderPrometheus(undefined, {
             home: '/tmp/x',
             launch: 'prod',
@@ -229,13 +211,16 @@ describe('renderPrometheus 带上数据体积', () => {
         expect(text).toContain('diy2_data_bytes{kind="sessions"} 2048');
         expect(text).toContain('diy2_data_bytes{kind="trace"} 512');
         expect(text).toContain('diy2_data_total_bytes 2560');
-        expect(text).toContain('diy2_journal_largest_file_bytes{bot="bot-a"} 2048');
-        expect(text).toContain('diy2_journal_file_budget_bytes');
+        // 会话日志退役（u258）：这两条指标删掉了，别再冒出来
+        expect(text).not.toContain('diy2_journal_largest_file_bytes');
+        expect(text).not.toContain('diy2_journal_file_budget_bytes');
         // 预算线来自同一张表：给了预算的每一类都要有（漏一类 = 面板上少一条阈值线）
-        for (const kind of ['sessions', 'trace', 'request', 'profile', 'spool']) {
+        for (const kind of ['trace', 'request', 'profile', 'spool']) {
             expect(text).toContain(`diy2_data_budget_bytes{kind="${kind}"}`);
         }
         expect(text).not.toContain('diy2_data_budget_bytes{kind="backup"}');
+        // sessions 是历史备份，也不判预算
+        expect(text).not.toContain('diy2_data_budget_bytes{kind="sessions"}');
     });
 });
 
