@@ -27,12 +27,12 @@ task_batches                                   -- 新表：当前工作包
   id             TEXT    '1' / '2' …          递增数字，界面显示「批 1」
   task_id        TEXT
   title          TEXT    这批的一句话
-  members        JSON    ["u93","u94"]        有序 = 做的顺序
+  requirements   JSON    ["u93","u94"]        有序 = 做的顺序
   plan           TEXT    这几条怎么做（整批一份）
   todos          JSON    整批统一的勾
   accept         TEXT    统一验收场景（一次把这几条都验掉的那段操作）
   invariant      TEXT    跨条硬约束（可空）
-  work           JSON    { worktree, branch, pr }（可空，边做边填）
+  git            JSON    { worktree, branch, pr }（可空，边做边填）
   status         TEXT    'active' | 'closed'
   created_at / closed_at
 ```
@@ -45,11 +45,11 @@ task_units                                     -- 精简后
 ### 规则（这几条是这套模型的地基）
 
 1. **同一任务最多一条 `active`**：`CREATE UNIQUE INDEX … ON task_batches(task_id) WHERE status='active'`。
-2. **引用是单向的**：批次持有 `members`，unit 不存 `batch`（不搞双向，没有第二处真相）。踢出 = 从 `members` 移走。
+2. **引用是单向的**：批次持有 `requirements`，unit 不存 `batch`（不搞双向，没有第二处真相）。踢出 = 从 `requirements` 移走。
 3. **unit 不升级成容器**：2026-12-09 已裁「账本只有一级、不造层级」不变。批次不是父节点，它是「这几条 + 一份做法」。
-4. **「现在在做啥」= 当前批次 + 焦点（做什么）**：焦点仍只有一条，必须是 `members` 里的一条（或池子里没进批的一条）。
-5. **收批**：把 `members` 里「bot 勾完、人未验收」的一次收掉；`members` 全 closed → 批次 `status='closed'`，界面提示挑下一批。
-6. **踢出**：从 `members` 移走 + 一句 reason（进 journal），整批照常交付。
+4. **「现在在做啥」= 当前批次 + 焦点（做什么）**：焦点仍只有一条，必须是 `requirements` 里的一条（或池子里没进批的一条）。
+5. **收批**：把 `requirements` 里「bot 勾完、人未验收」的一次收掉；`requirements` 全 closed → 批次 `status='closed'`，界面提示挑下一批。
+6. **踢出**：从 `requirements` 移走 + 一句 reason（进 journal），整批照常交付。
 7. **不做**：多批并行、排队、status 机（planning/queued 全不要）、预分类、批内再嵌套。
 
 ## 3. 需求项精简到什么程度（逐字段判）
@@ -64,7 +64,7 @@ task_units                                     -- 精简后
 | `plan` | **上提到批次** | 一条的 plan 与同一批其他条强耦合；只有批次里那份是有效的 |
 | `accept` | **上提到批次** | 验收是「一次验完这几条」的那段操作，天然是批级的 |
 | `todos` | **上提到批次** | 用户 2026-12-12：「todo 也是统一的」 |
-| `batch` | **删列** | 批次持有 `members`，unit 不再存标签 |
+| `batch` | **删列** | 批次持有 `requirements`，unit 不再存标签 |
 
 **一句话定义**：一条 unit = **一句能被验收的需求** + 谁在做 + 人的批注。
 反例（写错格子）：`requirement` 出现第二个句号或编号列表 → 该拆成两条，或「怎么做」该进批次的 `plan`。
@@ -84,7 +84,7 @@ task_units                                     -- 精简后
 |---|---|
 | RPC | `units.batch.list` / `.get` / `.open` / `.update` / `.addMembers` / `.removeMembers` / `.accept` / `.close` |
 | 工具 | **一个新工具** `unit_batch({ action: 'open'\|'update'\|'add'\|'kick'\|'accept'\|'close', … })`，不要散成六个工具 |
-| 上下文 | `units.text` 分两段：`## 当前批次`（title / plan / todos / accept / members 进度）+ `## 待选池`（一行一条） |
+| 上下文 | `units.text` 分两段：`## 当前批次`（title / plan / todos / accept / requirements 进度）+ `## 待选池`（一行一条） |
 | 提示词纪律 | 「批级的做法只写在批次里；unit 只写 requirement」写进账本那段的说明 |
 | CLI | `diy2 unit batch show\|open\|add\|kick\|accept`（人要能不开 UI 就看这批） |
 
@@ -113,5 +113,5 @@ task_units                                     -- 精简后
 
 ## 附：本方案要回答的两个具体疑问
 
-1. **「一条 unit 能不能属于两个批次？」** —— 不能。引用是单向的（批次持有 members），天然一夫一妻；真要同时进两批，说明它该拆成两条需求。
+1. **「一条 unit 能不能属于两个批次？」** —— 不能。引用是单向的（批次持有 requirements），天然一夫一妻；真要同时进两批，说明它该拆成两条需求。
 2. **「批次完了历史去哪？」** —— 不建「批次历史」新东西：`status='closed'` 的行留在库里，界面只在需要时（例如任务详情）列出已关批次；日常不在账本主视图出现。
