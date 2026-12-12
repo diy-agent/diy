@@ -42,7 +42,18 @@ import {
     type TimelinePart,
     type ToolOutputRef,
 } from '@diy-agent/chat-core';
-import { botDisplayName, canManualRetry, sourceLabelOf, type ErrorFacts, type EventSource } from '@diy-agent/chat-core';
+import {
+    botDisplayName,
+    canManualRetry,
+    factOf,
+    fmtBytes,
+    fmtDuration,
+    humanizeToolError,
+    parseBashHead,
+    sourceLabelOf,
+    type ErrorFacts,
+    type EventSource,
+} from '@diy-agent/chat-core';
 
 import {
     Bubble,
@@ -218,6 +229,46 @@ function outputOf(result: unknown): { label: string; text: string; failed: boole
 }
 
 /**
+ * bash / pwsh 的参数行（2026-12-12 用户：「卡上直接给 cwd / timeout / background 等参数」）。
+ *
+ * 只认这三个：它们是「这条命令在什么条件下跑的」——其余键已经在「命令」正文里了。
+ */
+function bashArgsOf(args: unknown): string[] {
+    if (args === null || typeof args !== 'object') return [];
+    const r = args as Record<string, unknown>;
+    const out: string[] = [];
+    if (typeof r.cwd === 'string' && r.cwd !== '') out.push(`cwd: ${r.cwd}`);
+    if (typeof r.timeout === 'number' && r.timeout > 0) out.push(`超时 ${fmtDuration(r.timeout)}`);
+    if (r.background === true) out.push('后台');
+    return out;
+}
+
+/**
+ * bash / pwsh 的事实行：退出码 / 耗时 / 输出体积 / 截断与终止（取自**完整头**）。
+ *
+ * 这些字段已经从「发给模型的那一份」里删掉了（`slimBashHead`，模型用不上），
+ * 但人要看 —— 所以卡片从 `execute` 的完整返回值里解析出来，画成一行 chips。
+ */
+function bashFactsOf(fields: Record<string, string>): string[] {
+    const out: string[] = [];
+    const exit = factOf(fields, 'exit_code');
+    if (exit !== undefined) out.push(`退出 ${exit}`);
+    else if (fields.ok === 'false') out.push('未跑成');
+    const ms = factOf(fields, 'duration_ms');
+    const msNum = ms === undefined ? undefined : Number.parseInt(ms, 10);
+    if (msNum !== undefined && Number.isFinite(msNum)) out.push(fmtDuration(msNum));
+    const bytes = factOf(fields, 'stdout_bytes');
+    const bytesNum = bytes === undefined ? undefined : Number.parseInt(bytes, 10);
+    if (bytesNum !== undefined && Number.isFinite(bytesNum)) out.push(fmtBytes(bytesNum));
+    if (fields.truncated === 'true') out.push('正文被截断');
+    if (fields.timed_out === 'true') out.push('超时');
+    if (fields.killed === 'true') out.push('被杀');
+    const signal = factOf(fields, 'signal');
+    if (signal !== undefined) out.push(`信号 ${signal}`);
+    return out;
+}
+
+/**
  * 正文落在库外的输出：用头尾预览画，标题写清「有多长」——
  * 不把 31MB 拉进浏览器，也不让用户以为「没输出」（2026-11-28）。
  *
@@ -316,10 +367,32 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     // 这层括号是数据结构的痕迹，不是他关心的东西 —— 他要看的是「跑了什么、输出了什么」。
     // 所以先认几个高频键（命令 / 路径 / 查询），认得出来就只显示那个值；认不出来才回退 JSON。
     const input = inputOf(tool.args);
-    // 失败原因排在输出前面：坏入参的工具**根本没有 result**，这时「为什么失败」就是全部正文
-    const failure = tool.error === undefined ? undefined : { label: '错误', text: tool.error.message, failed: true };
+    // bash / pwsh 的**完整头**（`execute` 返回值里那份；`slimBashHead` 只改发给模型的那一份）：
+    // 参数行 / 事实行 / 正文都从这里拆，正文块里不再重复 10 行头（2026-12-12 用户）。
+    const bash =
+        tool.name === 'bash' || tool.name === 'pwsh'
+            ? parseBashHead(typeof tool.result === 'string' ? tool.result : '')
+            : undefined;
+    // 失败原因排在输出前面：坏入参的工具**根本没有 result**，这时「为什么失败」就是全部正文。
+    // 入参校验失败（模型漏给必填参数）翻成人话，原文收在下面 —— 2026-12-12 用户裁「只改显示层」。
+    const humanized = tool.error === undefined ? undefined : humanizeToolError(tool.error.message);
+    const failure =
+        tool.error === undefined
+            ? undefined
+            : {
+                  label: humanized === undefined ? '错误' : humanized.label,
+                  text:
+                      humanized === undefined
+                          ? tool.error.message
+                          : `${humanized.summary}\n\n—— 原始报错 ——\n${humanized.raw}`,
+                  failed: true,
+              };
     // 两条判据：`output` = 正文在库外（超 64KB）；否则用 `result`（小输出 / 老数据）
-    const output = failure ?? offloadedOf(tool.output) ?? outputOf(tool.result);
+    const bashBody =
+        bash === undefined || bash.body === '' ? undefined : { label: '输出', text: bash.body, failed: false };
+    const output = failure ?? offloadedOf(tool.output) ?? bashBody ?? outputOf(tool.result);
+    // 参数行 + 事实行：一眼看到「这条命令在什么条件下跑的、结果多大多久」
+    const meta = bash === undefined ? [] : [...bashArgsOf(tool.args), ...bashFactsOf(bash.fields)];
     // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
     const title =
@@ -330,23 +403,34 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
               : written('已运行', tool.name, target);
 
     const head = (
-        <TraceLine>
+        <TraceLine status={failed ? 'error' : undefined}>
             <TraceIcon>{failed ? <XIcon /> : <TerminalIcon />}</TraceIcon>
             <TraceTitle className="truncate">{title}</TraceTitle>
             {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
         </TraceLine>
     );
+    // 参数 / 事实一行小字：不展开也看得见（2026-12-12 用户：「剩下的在 bash 卡上体现」）
+    const metaLine =
+        meta.length === 0 ? undefined : (
+            <div className="mt-0.5 truncate pl-5 text-xs text-muted-foreground">{meta.join(' · ')}</div>
+        );
 
     // 没有 args / result 就没什么可展开的 —— 保持纯一行（官方也是这个规则：
     // 「a plain TraceLine while it runs, a TraceCollapsible once its output arrives」）
     if (input === undefined && output === undefined && !hasAttachments) {
-        return <Trace className={`my-1 ${failed ? 'text-destructive' : ''}`}>{head}</Trace>;
+        return (
+            <Trace className="my-1">
+                {head}
+                {metaLine}
+            </Trace>
+        );
     }
 
     return (
-        <Trace className={`my-1 ${failed ? 'text-destructive' : ''}`}>
+        <Trace className="my-1">
             <TraceCollapsible defaultOpen={failed || hasAttachments}>
                 <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
+                {metaLine}
                 <TraceCollapsibleContent>
                     {hasAttachments && (
                         <MessageAttachments

@@ -17,7 +17,7 @@ import { resolve } from 'node:path';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { renderFieldDocs } from '@diy-agent/context/schema/schema-doc';
-import { BASH_RESULT_HEAD_SCHEMA, renderBashHead } from './result.js';
+import { BASH_RESULT_HEAD_SCHEMA, renderBashHead, slimBashHead } from './result.js';
 import { runBash, type BashControl, type ShellLimits, type ShellRuntime } from './run.js';
 import type { ShellSpec } from './spec.js';
 
@@ -202,6 +202,8 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                       : ['长任务用 `Start-Process` 起，不要在同一条命令里 `Start-Sleep` 等它。']),
                   '相对路径按 cwd（**必填**：绝对路径，或相对本房间目录的相对路径）解析；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   '**调用范例**：`{"command": "Get-ChildItem -Recurse *.ts", "cwd": "<本房间目录>"}` —— `cwd` 必填。',
+                  'stdin 已接 /dev/null：`Read-Host` / 无参命令会立刻拿到 EOF，不会挂住等输入。',
+                  '后台（`background: true`）起的是服务时：本轮回复必须给全地址（带端口）+ 用途 + 怎么停 —— 只说「已启动」等于没说。',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
               ]
         ).join('\n'),
@@ -236,7 +238,9 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
         // （超 2000 行 / 64KB 时头尾 + marker + 原文落盘可 read 回取），`execute` 的返回值
         // 仍是全文（落进 ops 的原文永不动）。截断实现归宿主（见 services/tool-output.ts）。
         toModelOutput: async ({ toolCallId, output }) => {
-            const text = String(output);
+            // 模型那一份先瘦身（`slimBashHead`）再交宿主截断：两件事都只改「发给模型的那一份」，
+            // `execute` 的返回值仍是完整头（界面卡片要靠它画耗时 / 字节数）。
+            const text = slimBashHead(String(output));
             const value = host.toModelOutput === undefined ? text : await host.toModelOutput(text, toolCallId);
             return { type: 'text' as const, value };
         },
