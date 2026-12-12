@@ -1487,7 +1487,7 @@ const COLUMNS: readonly LedgerColumn[] = [
     { key: 'turn', label: '轮', align: 'right', className: 'tabular-nums' },
     { key: 'step', label: '步', align: 'right', className: 'tabular-nums' },
     { label: '类型', align: 'left' },
-    { label: '内容', align: 'left', className: 'w-[26rem] max-w-[26rem]' },
+    { label: '内容', align: 'left', className: 'w-96 max-w-96' },
     { key: 'input', label: 'tok 入', align: 'right', className: 'tabular-nums' },
     { key: 'output', label: 'tok 出', align: 'right', className: 'tabular-nums' },
     {
@@ -1619,8 +1619,8 @@ function LedgerTableRow({
                 <span className={`rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
                 {row.failed ? <span className="ml-1 text-destructive">失败</span> : null}
             </TableCell>
-            {/* 「内容」是有界的那一列（`w-[26rem]`）：不给上限，一条长工具入参能把表撑到天边 */}
-            <TableCell className="max-w-[26rem]">
+            {/* 「内容」是有界的那一列（`w-96` = 24rem）：不给上限，一条长工具入参能把表撑到天边 */}
+            <TableCell className="max-w-96">
                 <span className="flex min-w-0 items-center gap-2">
                     <span className="min-w-0 truncate text-muted-foreground">{row.subtitle ?? '—'}</span>
                     {row.deltaBadge === undefined ? null : (
