@@ -17,6 +17,7 @@
 // 两者都必须**只取头部**：正文按需 `cat` / `read`，全量进 system 会吃光窗口。
 
 export {
+    bundledSkillsDir,
     createSkillCatalog,
     skillRoots,
     skillsOf,

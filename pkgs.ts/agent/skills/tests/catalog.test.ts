@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSkillCatalog, skillRoots } from '../src/index.js';
+import { bundledSkillsDir, createSkillCatalog, skillRoots } from '../src/index.js';
 
 describe('SkillCatalog', () => {
     let root: string;
@@ -159,6 +159,19 @@ describe('SkillCatalog', () => {
         expect(find('module-only').invocation).toEqual({ modelInvocable: true, userInvocable: false });
         expect(find('user-only').invocation).toEqual({ modelInvocable: false, userInvocable: true });
         expect(find('both').invocation).toEqual({ modelInvocable: true, userInvocable: true });
+    });
+
+    it('缺省就带着 diy 内置那一层（rank 200，随包发布）', () => {
+        // 内置目录 = `<包根>/skills`：src 与发布后的 dist 往上都是包根
+        expect(bundledSkillsDir()).toBe(join(import.meta.dirname, '..', 'skills'));
+        const bundled = skillRoots({ cwd: join(root, 'repo'), globalRoot: join(root, 'global') }).filter(
+            (r) => r.source === 'bundled',
+        );
+        expect(bundled).toHaveLength(1);
+        expect(bundled[0]!.rank).toBe(200);
+        // 用户可以显式换掉（测试 / 受管环境）
+        const custom = skillRoots({ cwd: root, bundledRoots: [join(root, 'b')] }).filter((r) => r.source === 'bundled');
+        expect(custom.map((r) => r.dir)).toEqual([join(root, 'b')]);
     });
 
     it('get(name) 走同一份缓存', () => {

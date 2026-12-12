@@ -33,6 +33,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readFrontmatter } from './frontmatter.js';
 
 /** 技能来自哪一层（进摘要，供界面 / 诊断说「这条是哪来的」） */
@@ -85,7 +86,10 @@ export interface SkillCatalogOptions {
     readonly cwd: string;
     /** 全局技能根：`<globalRoot>/skills`。缺省 `~/.agents` */
     readonly globalRoot?: string;
-    /** diy 内置（随 npm 包发布）的目录，**已经是 skills 目录本身**（不是它的父目录） */
+    /**
+     * diy 内置（随 npm 包发布）的目录，**已经是 skills 目录本身**（不是它的父目录）。
+     * 缺省 = 本包的 `<pkg>/skills`（`bundledSkillsDir()`）。
+     */
     readonly bundledRoots?: readonly string[];
     /** 调用方额外给的目录（diy.yaml 的扩展位） */
     readonly customDirs?: readonly string[];
@@ -154,6 +158,16 @@ function gitRootsOf(dir: string): { root: string; mainRoot?: string } | undefine
 }
 
 /**
+ * diy 内置技能目录 —— 跟着 npm 包一起发布的那一份（dsh 叫 `bundled`）。
+ *
+ * 位置 = `<包根>/skills`：`import.meta.url` 在 src 下是 `src/catalog.ts`、在发布产物里是
+ * `dist/catalog.js`，两者往上都是包根，所以这一个式子两头都对。
+ */
+export function bundledSkillsDir(): string {
+    return join(dirname(fileURLToPath(import.meta.url)), '..', 'skills');
+}
+
+/**
  * 解析参与扫描的根，**按优先级从低到高排**（后面的覆盖前面的）。
  *
  * 这个顺序就是 `skillsOf` 的合并语义：全局在最前（最容易被覆盖），项目在最末（最硬）。
@@ -165,7 +179,9 @@ export function skillRoots(opts: SkillCatalogOptions): SkillRoot[] {
 
     const roots: SkillRoot[] = [{ dir: join(globalRoot, 'skills'), source: 'global', rank: 300 }];
     for (const dir of opts.customDirs ?? []) roots.push({ dir: resolve(dir), source: 'custom', rank: 250 });
-    for (const dir of opts.bundledRoots ?? []) roots.push({ dir: resolve(dir), source: 'bundled', rank: 200 });
+    for (const dir of opts.bundledRoots ?? [bundledSkillsDir()]) {
+        roots.push({ dir: resolve(dir), source: 'bundled', rank: 200 });
+    }
 
     const git = gitRootsOf(cwd);
     const top = git?.root ?? (cwd === stop || cwd.startsWith(stop + sep) ? stop : cwd);
