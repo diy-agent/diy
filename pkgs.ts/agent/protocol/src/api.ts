@@ -929,6 +929,12 @@ export const attachmentApi = RpcSchema.group({
  * 模型读 apiHelp 是为了判断「该不该用这个」，不是想知道它内部干了什么。
  */
 export const METHOD_DESC: Readonly<Record<string, string>> = {
+    // —— 观测（正文仓 / span，给 code tool 做分析）——
+    'traces.turn': '某一轮每步发了什么：各段字节与 sha、system 的 preamble/help/vars、与上一步的段级变化',
+    'traces.step': '某一步的原文（重组 body：system 全文 + 逐条消息 + tools）',
+    'traces.turns': '这个房间最近几轮：轮次 id / 时间 / 步数 / system 字节（先选轮次再点开）',
+    'traces.series': '一轮一行：system/tools/messages/总字节 + system 指纹（画曲线、判 system 跳变）',
+    'traces.recent': '最近的 span（先内存环，缺这个房间就读盘）：问「哪条慢 / 失败 / 首包久」',
     // —— 房间 ——
     'rooms.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
     'rooms.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
@@ -1142,6 +1148,62 @@ export const servicesApi = RpcSchema.group({
     },
 });
 
+/**
+ * 观测数据（u84）：**给 code tool / 脚本读**的入口。
+ *
+ * 为什么要进 RPC 而不是只留 HTTP：`run_code` 里没有 `process`、也不知道实例端口 ——
+ * 拼 `http://127.0.0.1:<port>/api/...` 根本做不到（2026-12-12 实测）；拿回来还得是**对象**，
+ * 不该再让模型去解析 JSON 文本。
+ *
+ * 一律同步返回、不分页：一轮 50 步不带正文几十 KB，正文靠 `seq` 按需取。
+ * 拿不到时给 `source: 'none'` + `note`，**不返空数组** —— 空数组会被当成「这一轮没请求」。
+ */
+export const tracesApi = RpcSchema.group({
+    desc: '读调用链与正文仓：某一轮发了什么 / 某步原文 / 按房间找轮次 / 字节曲线 / 最近的 span',
+    children: {
+        turn: RpcSchema.unary({
+            input: {
+                turnId: z.string().optional().describe('轮次 id（turn-xxxx）；与 roomId 二选一'),
+                roomId: z.string().optional().describe('房间 id（只给房间时取它最近一轮）'),
+                latest: z.boolean().optional().describe('配合 roomId：只取最近一轮（缺省 true）'),
+                seq: z.number().optional().describe('只取这一步的 system 全文（其余步只给 sha/字节）'),
+                sinceSeq: z.number().optional().describe('从第几步起（长轮次只看后半段）'),
+                limit: z.number().optional().describe('最多几步（取最后 N 步）'),
+            },
+            output: Any,
+        }),
+        step: RpcSchema.unary({
+            input: {
+                turnId: z.string().describe('轮次 id'),
+                seq: z.number().describe('第几次请求（1 起）'),
+            },
+            output: Any,
+        }),
+        turns: RpcSchema.unary({
+            input: {
+                roomId: z.string().describe('房间 id'),
+                limit: z.number().optional().describe('最多几轮（缺省 20）'),
+            },
+            output: Any,
+        }),
+        series: RpcSchema.unary({
+            input: {
+                roomId: z.string().describe('房间 id'),
+                limit: z.number().optional().describe('最多几轮（缺省 20）'),
+            },
+            output: Any,
+        }),
+        recent: RpcSchema.unary({
+            input: {
+                roomId: z.string().optional().describe('只看这个房间（缺省 = 内存环里全部）'),
+                turnId: z.string().optional().describe('只看这一轮'),
+                limit: z.number().optional().describe('最多几条（缺省 20）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
     children: {
@@ -1166,5 +1228,6 @@ export const diy2Api = RpcSchema.group({
         attachment: attachmentApi,
         dev: devApi,
         services: servicesApi,
+        traces: tracesApi,
     },
 });

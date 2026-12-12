@@ -32,22 +32,14 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
-import { readTurnContent } from './traces-content';
+import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import { listServices, logPath, restartService, serviceLog, startService, stopService, updateServiceConfig } from './services';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
-import {
-    contentDirOf,
-    dayOfEntry,
-    listSteps,
-    readBlob,
-    readManifest,
-    recordRequest as recordContentRequest,
-    sweepContent,
-} from './content-store';
+import { contentDirOf, recordRequest as recordContentRequest, sweepContent } from './content-store';
 import { pruneDebugLogs } from './retention';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
@@ -1475,45 +1467,19 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 return;
             }
             const max = limit === undefined || Number.isNaN(limit) ? undefined : Math.max(1, Math.min(limit, 1000));
-            const ringSpans = ring.recent(max, {
-                ...(traceId === undefined ? {} : { traceId }),
-                ...(turnId === undefined ? {} : { turnId }),
-            });
-            // 内存环里**没有这个房间的 span** 时读盘（2026-12-11 真机：生产实例重启过 /
-            // 被别的房间挤出 500 条窗口 → 执行视图一片空白，而盘上有 345 条）。
-            // 盘上也没有才如实回答空 —— 两种来源分得清，界面才敢把话说死。
-            const roomOf = (span: RecentSpanEntry): string | undefined => {
-                const attrs = span.attrs;
-                const conversation = attrs?.['gen_ai.conversation.id'];
-                if (typeof conversation === 'string' && conversation !== '') return conversation;
-                const roomAttr = attrs?.['diy2.room.id'];
-                return typeof roomAttr === 'string' && roomAttr !== '' ? roomAttr : undefined;
-            };
-            let spans = ringSpans;
-            let source: 'memory' | 'disk' = 'memory';
-            let disk: { files: number; bytes: number; scanned: number } | undefined;
-            if (room !== undefined && room !== '') {
-                const ofRoom = ringSpans.filter((span) => roomOf(span) === room);
-                if (ofRoom.length > 0) {
-                    spans = ofRoom;
-                } else {
-                    const fromDisk = recentSpansFromDisk({
-                        home: config.home,
-                        roomId: room,
+            json(
+                res,
+                200,
+                recentSpansOf({
+                    home: config.home,
+                    input: {
                         ...(max === undefined ? {} : { limit: max }),
-                    });
-                    spans = fromDisk.spans;
-                    source = 'disk';
-                    disk = fromDisk.stats;
-                }
-            }
-            json(res, 200, {
-                enabled: true,
-                stats: ring.stats(),
-                source,
-                ...(disk === undefined ? {} : { disk }),
-                spans,
-            });
+                        ...(traceId === undefined ? {} : { traceId }),
+                        ...(turnId === undefined ? {} : { turnId }),
+                        ...(room === undefined || room === '' ? {} : { roomId: room }),
+                    },
+                }),
+            );
             return;
         }
 
@@ -1576,89 +1542,12 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 json(res, 400, { error: '需要 turn（turn-xxxx）与 seq（>=1）' });
                 return;
             }
+            // 读法只有一份（`./traces-read` 的 `stepOf`）：CLI、`api.traces.step`、这个端点都走它 ——
+            // 否则「界面看到的 system」与「bot 读到的」会各有一套（真机踩过：`role: system` 与
+            // `message:system` 两种形状，一种认、一种不认）。
             try {
-                const steps = await listSteps(config.home, turnId);
-                const entry = steps.find((step) => step.seq === seq);
-                if (entry === undefined) {
-                    json(res, 404, {
-                        ok: false,
-                        reason: `内容仓里没有第 ${String(seq)} 步${steps.length === 0 ? '（这一轮没有记录）' : `（这一轮共 ${String(steps.length)} 步）`}`,
-                    });
-                    return;
-                }
-                const manifest = await readManifest(config.home, dayOfEntry(entry), entry);
-                if (manifest === null) {
-                    json(res, 404, { ok: false, reason: 'manifest 读不出来（文件被淘汰或损坏）' });
-                    return;
-                }
-                const segments: {
-                    role: string;
-                    label: string | null;
-                    sha: string;
-                    bytes: number;
-                    missing: boolean;
-                }[] = [];
-                const systemParts: string[] = [];
-                const messages: unknown[] = [];
-                let tools: unknown;
-                let rawBody: string | undefined;
-                for (const segment of manifest.segments) {
-                    const text = await readBlob(config.home, segment.sha);
-                    segments.push({
-                        role: segment.role,
-                        label: segment.label ?? null,
-                        sha: segment.sha,
-                        bytes: segment.bytes,
-                        missing: text === null,
-                    });
-                    if (text === null) continue;
-                    if (segment.role === 'raw') rawBody = text;
-                    else if (segment.role === 'system') systemParts.push(text);
-                    // OpenAI 形状把 system 放在 `messages[0]`（role=system）：这一条也是「系统提示词」。
-                    // 不收进 systemParts 的话端点回 `system: ""`，执行视图的「系统提示词」面板永远空着
-                    // （2026-12-12 实测：真 system 59 KB，却被当成普通 message 收进 messages）。
-                    else if (segment.role === 'message' && segment.label === 'system') systemParts.push(text);
-                    else if (segment.role === 'message') {
-                        try {
-                            messages.push(JSON.parse(text));
-                        } catch {
-                            messages.push(text);
-                        }
-                    } else if (segment.role === 'tools') {
-                        try {
-                            tools = JSON.parse(text);
-                        } catch {
-                            /* 坏包就当没有 */
-                        }
-                    }
-                }
-                const body =
-                    rawBody ??
-                    JSON.stringify(
-                        {
-                            ...(manifest.model === undefined ? {} : { model: manifest.model }),
-                            ...(systemParts.length === 0 ? {} : { system: systemParts.join('\n\n') }),
-                            messages,
-                            ...(tools === undefined ? {} : { tools }),
-                        },
-                        null,
-                        2,
-                    );
-                json(res, 200, {
-                    ok: true,
-                    at: manifest.at,
-                    seq: manifest.seq,
-                    url: manifest.url,
-                    method: manifest.method,
-                    bytes: manifest.bytes,
-                    sha256: manifest.sha256,
-                    modelKey: manifest.model ?? null,
-                    /** body 是重组出来的（不是逐字节原件） */
-                    reconstructed: rawBody === undefined,
-                    missingCount: segments.filter((segment) => segment.missing).length,
-                    segments,
-                    body,
-                });
+                const result = await stepOf({ home: config.home, turnId, seq });
+                json(res, result.ok ? 200 : 404, result);
             } catch (error) {
                 json(res, 500, { ok: false, reason: error instanceof Error ? error.message : String(error) });
             }
@@ -1680,11 +1569,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const seqRaw = url.searchParams.get('seq');
             const seq = seqRaw === null || seqRaw === '' ? undefined : Number(seqRaw);
             try {
-                json(
-                    res,
-                    200,
-                    await readTurnContent({ home: config.home, turnId, ...(seq === undefined ? {} : { seq }) }),
-                );
+                // 与 CLI `traces show` / `api.traces.turn` 同一份实现（`./traces-read`）
+                json(res, 200, await readTurnOf({ home: config.home, turnId, ...(seq === undefined ? {} : { seq }) }));
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }
@@ -1804,6 +1690,52 @@ export interface Diy2App {
  * 只在 `/api/traces/recent` 里读 —— 别的地方要观测数据请走 `./trace` 的返回值。
  */
 let tracing: Tracing | undefined;
+
+/**
+ * 最近的 span：先内存环、缺这个房间就读盘。
+ *
+ * 一份实现两个入口：HTTP `/api/traces/recent`（人看执行视图）与 `api.traces.recent`
+ * （code tool / 别的 bot 做分析，u84）—— 两边口径必须一致，否则「界面卡了、bot 说没问题」。
+ *
+ * 内存环里**没有这个房间的 span** 时读盘（2026-12-11 真机：生产实例重启过 /
+ * 被别的房间挤出 500 条窗口 → 执行视图一片空白，而盘上有 345 条）。盘上也没有才如实回答空。
+ */
+function recentSpansOf(opts: {
+    home: string;
+    input: { roomId?: string; turnId?: string; traceId?: string; limit?: number };
+}): {
+    enabled: boolean;
+    stats: unknown;
+    source: 'memory' | 'disk';
+    disk?: { files: number; bytes: number; scanned: number };
+    spans: readonly RecentSpanEntry[];
+} {
+    const ring = tracing?.recentSpans;
+    if (ring === undefined) return { enabled: false, stats: null, source: 'memory', spans: [] };
+    const { roomId, turnId, traceId, limit } = opts.input;
+    const ringSpans = ring.recent(limit, {
+        ...(traceId === undefined ? {} : { traceId }),
+        ...(turnId === undefined ? {} : { turnId }),
+    });
+    const roomOfSpan = (span: RecentSpanEntry): string | undefined => {
+        const attrs = span.attrs;
+        const conversation = attrs?.['gen_ai.conversation.id'];
+        if (typeof conversation === 'string' && conversation !== '') return conversation;
+        const roomAttr = attrs?.['diy2.room.id'];
+        return typeof roomAttr === 'string' && roomAttr !== '' ? roomAttr : undefined;
+    };
+    if (roomId === undefined || roomId === '') {
+        return { enabled: true, stats: ring.stats(), source: 'memory', spans: ringSpans };
+    }
+    const ofRoom = ringSpans.filter((span) => roomOfSpan(span) === roomId);
+    if (ofRoom.length > 0) return { enabled: true, stats: ring.stats(), source: 'memory', spans: ofRoom };
+    const fromDisk = recentSpansFromDisk({
+        home: opts.home,
+        roomId,
+        ...(limit === undefined ? {} : { limit }),
+    });
+    return { enabled: true, stats: ring.stats(), source: 'disk', disk: fromDisk.stats, spans: fromDisk.spans };
+}
 
 /**
  * 内存 span 环里最慢的几项（u56）—— 「慢在哪」的那一半。
@@ -2218,6 +2150,38 @@ export async function createDiy2App(opts: {
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: async ({ input }) => usageSummary(store.db, input),
+            },
+            /**
+             * 观测数据的读口（u84）：与 HTTP `/api/traces/*` **同一份实现**（`./traces-read`）。
+             *
+             * 为什么要进 RPC：`run_code` 里没有端口、也不知道 base URL，拼 HTTP 做不到；
+             * 而别的 bot 要分析「这一轮发了什么」只能拿到对象才有用（沾 bash + 解析 JSON 就是浪费）。
+             */
+            traces: {
+                turn: async ({ input }) =>
+                    readTurnOf({
+                        home: config.home,
+                        ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
+                        ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
+                        ...(input.latest === undefined ? {} : { latest: input.latest }),
+                        ...(input.seq === undefined ? {} : { seq: input.seq }),
+                        ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }),
+                step: async ({ input }) => stepOf({ home: config.home, turnId: input.turnId, seq: input.seq }),
+                turns: async ({ input }) =>
+                    turnsOf({
+                        home: config.home,
+                        roomId: input.roomId,
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }),
+                series: async ({ input }) =>
+                    seriesOf({
+                        home: config.home,
+                        roomId: input.roomId,
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }),
+                recent: ({ input }) => recentSpansOf({ home: config.home, input }),
             },
             rooms: {
                 // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
