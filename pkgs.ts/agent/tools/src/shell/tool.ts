@@ -193,6 +193,8 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                             '后台起的是**服务**（lab / dev server）时，本轮回复必须给全：地址（带端口、能点）+ 用途 + 怎么停 —— 只说「已启动」等于没说（人还得回来问「链接呢」）。',
                         ]
                       : []),
+                  // 与其它工具的分工（2026-12-12 u10）：bash 最容易变成「什么都在里面干」的万能工具
+                  '**分工**：看文件内容用 `read`（带行号、可 offset 续读）、改几行用 `edit`、新建整份用 `write`、调 API / 批处理用 `run_code`；本工具留给「跑命令」本身（构建 / 测试 / git / 搜索 `rg` / 起服务）。',
                   '长任务写法：`nohup <命令> > /tmp/x.log 2>&1 < /dev/null & disown` 立刻返回，然后用**另一条**命令 `tail /tmp/x.log` 取增量；不要在同一条命令里 sleep 等它跑完。',
                   'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。',
                   '`cwd` = **这条命令真正要跑的目录**（不一定是房间目录）：绝对路径，或相对房间目录的相对路径（`~/x` 会展开）；房间目录见上下文里的 `cwd`。**每一条命令都写它**。**换目录就换 `cwd`，不要写 `cd xx && …`**（写了的话工具会把那个目录折进 `cwd` 再跑，但那是兜底，不是写法）；结果头里带的就是实际跑的那个目录 —— 它和参数不一样，就说明你写错了。',
@@ -217,6 +219,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                   '相对路径按 cwd（**必填**：绝对路径，或相对本房间目录的相对路径）解析；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   '**每次调用先写 `description`（一句话说清这条命令在干什么），再写 `command`** —— 它和 `cwd` 一样是**必填**，漏了会被入参校验直接拒掉：命令不执行、这一步白跑。',
                   '**调用范例**：`{"description": "列出所有 TS 文件", "command": "Get-ChildItem -Recurse *.ts", "cwd": "<本房间目录>"}` —— 三个必填都写上。',
+                  '**分工**：看文件用 `read`、改几行用 `edit`、新建用 `write`；本工具留给「跑命令」本身。',
                   'stdin 已接 /dev/null：`Read-Host` / 无参命令会立刻拿到 EOF，不会挂住等输入。',
                   '后台（`background: true`）起的是服务时：本轮回复必须给全地址（带端口）+ 用途 + 怎么停 —— 只说「已启动」等于没说。',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
