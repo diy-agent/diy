@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { BotSession } from '../src/session';
+import { BotEngine } from '../src/bot-engine';
 import type { AgentEvent } from '../src/types';
 import type { RunOptions } from '../src/agent';
 import type { Turn } from '../src/types';
@@ -85,7 +85,7 @@ async function runTurn(
             yield { seq: 5, type: 'run.completed', turnId };
         } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
-        const session = new BotSession({
+        const session = new BotEngine({
             bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeRoomId: 'room-1' },
             // 三段式：account@provider/model（少一段 = 解析不出，价目永远查不到）
             modelKey: 'main@acme/small-1',
@@ -135,7 +135,7 @@ describe('压缩成本预估（compactEstimate）', () => {
     async function estimateFor(
         config: string,
         options: { keepTurns?: number; summarize?: boolean },
-    ): Promise<{ estimate: ReturnType<BotSession['compactEstimate']> }> {
+    ): Promise<{ estimate: ReturnType<BotEngine['compactEstimate']> }> {
         const previous = process.env['DIY_MODEL_CONFIG'];
         process.env['DIY_MODEL_CONFIG'] = config;
         try {
@@ -152,7 +152,7 @@ describe('压缩成本预估（compactEstimate）', () => {
                 yield { seq: 5, type: 'run.completed', turnId };
             } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
-            const session = new BotSession({
+            const session = new BotEngine({
                 bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeRoomId: 'room-1' },
                 modelKey: 'main@acme/small-1',
                 allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),

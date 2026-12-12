@@ -72,7 +72,7 @@ import {
     renameSessionJournals,
     sessionJournalPath,
     verifySessionStorage,
-    type SessionJournal,
+    type SessionLog,
 } from './session-journal';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
 import {
@@ -855,7 +855,7 @@ export interface Store {
     /**
      * 追加 bot 上下文条目（2026-12-12，u256）。
      *
-     * 这是 **BotSession 的真源**：`in` = 它收到的（`source` 幂等，重启重投不会多一行）、
+     * 这是 **BotEngine 的真源**：`in` = 它收到的（`source` 幂等，重启重投不会多一行）、
      * `out` = 它产出的（含 thinking / 工具往返）、`note` = 压缩占位。
      * 今天是**双写**（jsonl 还在写，等 u257 把 `load()` 改成读这张表再停）。
      */
@@ -909,7 +909,7 @@ export interface Store {
      * `.jsonl` 并 DROP TABLE；运行时不再有第二条路径。
      */
     /** 会话日志：**一个 bot 一条**（跨房间连续；房间维度由 entry.source 与 cursors 记） */
-    sessionJournal(botId: string): SessionJournal;
+    sessionJournal(botId: string): SessionLog;
     /** 记下「这个成员开始了第 turn 轮、还没收尾」（轮开始时写，收尾时删） */
     openTurn(roomId: string, record: OpenTurn): void;
     /** 这一轮走到收尾了，销掉标记 */
@@ -1380,7 +1380,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
      */
     /** 表 journal 的句柄缓存（见 `sessionJournal`；无状态，只保「同一 bot 同一对象」） */
-    const tableJournals = new Map<string, SessionJournal>();
+    const tableJournals = new Map<string, SessionLog>();
     /**
      * 把 `sessions/*.jsonl` 的活条目与旁证导进表（2026-12-12，u258）。
      *
@@ -3890,7 +3890,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             return undefined;
         },
-        sessionJournal(botId: string): SessionJournal {
+        sessionJournal(botId: string): SessionLog {
             /*
              * **只读写表**（2026-12-12，u258）：会话文件已不再是运行时的一部分。
              *

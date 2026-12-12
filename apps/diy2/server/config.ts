@@ -134,7 +134,7 @@ export interface Diy2Config {
      *
      * 两类压缩都读它：
      *   · 手动 —— 面板滑块的缺省位置；
-     *   · 自动 —— `BotSession.budgetWith()` 的兜底值；真触发条件仍是窗口水位
+     *   · 自动 —— `BotEngine.budgetWith()` 的兜底值；真触发条件仍是窗口水位
      *     （窗口 × 0.16 保留 / 窗口 − max(10%,16k) 触发），保留量只是切点处的兜底。
      */
     compact: {

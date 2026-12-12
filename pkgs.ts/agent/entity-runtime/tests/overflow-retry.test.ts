@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../src/agent';
 import { simpleCompactor } from '../src/compaction';
-import { BotSession, type SessionDeps, type SessionEvent, type Turn } from '../src/session';
+import { BotEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/bot-engine';
 import type { AgentEvent, Bot, Item } from '../src/types';
 
 const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
@@ -54,7 +54,7 @@ const SEED: NonNullable<ReturnType<NonNullable<SessionDeps['seed']>>> = {
 };
 
 interface Harness {
-    session: BotSession;
+    session: BotEngine;
     runs: RunOptions['messages'][];
     items: Item[];
     events: SessionEvent[];
@@ -111,7 +111,7 @@ function makeSession(overflowTimes: number, opts: { overflowFlag?: boolean; part
         yield { seq: 4, type: 'run.completed', turnId };
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
-    const session = new BotSession({
+    const session = new BotEngine({
         bot: BOT,
         modelKey: 'm',
         seed: () => SEED,

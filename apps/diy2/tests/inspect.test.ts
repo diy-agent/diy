@@ -190,7 +190,7 @@ describe('D 逐步增量：每步相对上一步变了什么', () => {
         },
     });
 
-    /** 会话日志的 request 记录：逐条指纹 + preview（真实链路里 `SessionJournal.request()` 写的） */
+    /** 会话日志的 request 记录：逐条指纹 + preview（真实链路里 `SessionLog.request()` 写的） */
     const journalOf = (
         turn: number,
         messages: Msg[],

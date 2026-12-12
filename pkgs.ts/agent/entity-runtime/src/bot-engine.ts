@@ -1,7 +1,13 @@
-// session.ts —— BotSession：某个 bot 在某个 room 里的那条原生单线对话。
+// bot-engine.ts —— BotEngine：一个 bot 的**执行器**（不是会话）。
+//
+// 名字的事（2026-12-12，u270）：**会话 = 日志**。一个 bot 的会话就是 `bot_messages`
+// （`in` / `out` / `note` 的 append-only 流，+ `bot_session_state` 那份派生检查点），
+// 想读「它收到 / 说过什么」就去那张表；这个类装的是**跑一轮的过程** —— 队列、串行、
+// 压缩策略、用量累加、abort。以前它叫 `BotSession`，于是「会话」既能指日志又能指这台
+// 机器，读代码时永远分不清；改名之后问题消失。
 //
 // 职责（只有这些）：
-//   · 串行：同一 session 同时只跑一个 turn
+//   · 串行：同一个引擎同时只跑一个 turn
 //   · 两个投递时机：next-step（step 边界插入，用 SDK 的 steering） / next-turn（等这轮结束）
 //   · cancel：abort + 队列里没被处理的标 cancelled；steer 失败退回队列（不是失败）
 //   · 自己的上下文自己攒：公共条目由房间 ingest 进来，私有过程来自本轮的模型产出
@@ -66,7 +72,7 @@ import { envelopePartsOf, type RoomEntry } from './room-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import { repairDanglingToolCalls } from './session-journal';
-import type { SessionJournal, TurnUsageTotal } from './session-journal';
+import type { SessionLog, TurnUsageTotal } from './session-journal';
 import type {
     AgentEvent,
     Author,
@@ -275,7 +281,7 @@ export interface SessionDeps {
      *
      * 不给 = 纯内存（单元测试 / 无数据根宿主）；生产与房间测试都从 Store 注入。
      */
-    journal?: SessionJournal;
+    journal?: SessionLog;
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /** 压缩策略；默认 simpleCompactor */
@@ -395,7 +401,7 @@ interface QueueItem {
     resolve: () => void;
 }
 
-export class BotSession {
+export class BotEngine {
     private readonly queue: QueueItem[] = [];
     private readonly listeners = new Set<(event: SessionEvent) => void>();
     /** 自己的原生对话（本轮之前的全部内容） */
