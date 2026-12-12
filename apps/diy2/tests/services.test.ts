@@ -26,6 +26,7 @@ import {
     readServiceDecl,
     runningServiceDsn,
     serviceLog,
+    superviseServices,
     serviceStatus,
     startService,
     stopService,
@@ -311,4 +312,106 @@ describe('S8 命令写错不能把调用方带崩', () => {
         expect(status.message).toContain('命令起不来');
         expect(status.message).toContain('missing');
     }, 15_000);
+});
+
+describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
+    /** 巡检实例（interval 设很大：测试里只手调 tick，别让定时器掺进来） */
+    const supervisorOf = (opts: { maxRestarts?: number; backoffMs?: number[] } = {}) => {
+        const events: string[] = [];
+        const sup = superviseServices({
+            deviceHome,
+            intervalMs: 3_600_000,
+            backoffMs: opts.backoffMs ?? [0],
+            ...(opts.maxRestarts === undefined ? {} : { maxRestarts: opts.maxRestarts }),
+            onEvent: (line) => events.push(line),
+        });
+        cleanups.push(async () => sup.stop());
+        return { sup, events };
+    };
+
+    it('进程被杀（非人为停）→ 下一轮巡检把它拉回来', async () => {
+        const port = 43_100 + Math.floor(Math.random() * 200);
+        await writeServiceDecl(deviceHome, httpService('keeper', port));
+        const first = await startService(deviceHome, 'keeper');
+        cleanups.push(() => stopService(deviceHome, 'keeper', { force: true }).then(() => undefined));
+        expect(first.state).toBe('running');
+
+        process.kill(first.pid as number, 'SIGKILL');
+        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(false);
+
+        const { sup, events } = supervisorOf();
+        const [status] = await sup.tick();
+        expect(status?.state).toBe('running');
+        expect(status?.pid).not.toBe(first.pid);
+        expect(events.join(' | ')).toContain('自愈重起');
+    }, 30_000);
+
+    it('人停的（留档 stopped）→ 巡检永远不复活它', async () => {
+        const port = 43_300 + Math.floor(Math.random() * 200);
+        await writeServiceDecl(deviceHome, httpService('manual', port));
+        const started = await startService(deviceHome, 'manual');
+        expect(started.state).toBe('running');
+        await stopService(deviceHome, 'manual');
+
+        const { sup, events } = supervisorOf();
+        const statuses = await sup.tick();
+        expect(statuses.find((x) => x.name === 'manual')?.state).toBe('stopped');
+        expect(await portListening(port)).toBe(false);
+        expect(events).toEqual([]);
+    }, 30_000);
+
+    it('连续崩到上限 → 停手，留一条说清「已停止自愈」的 failed', async () => {
+        await writeServiceDecl(
+            deviceHome,
+            decl({ name: 'boom2', args: ['-e', "console.error('boom2: dead');process.exit(4)"], startTimeoutMs: 3_000 }),
+        );
+        const { sup, events } = supervisorOf({ maxRestarts: 2, backoffMs: [0, 0, 0] });
+
+        await sup.tick(); // 第 1 次重起（这次也失败）
+        await sup.tick(); // 第 2 次
+        await sup.tick(); // 到上限 → 停手
+        const status = await serviceStatus(deviceHome, 'boom2');
+        expect(status?.state).toBe('failed');
+        expect(status?.message).toContain('已停止自愈');
+        // 同一件事不刷屏：报一次就够
+        expect(events.filter((x) => x.includes('已停止自愈')).length).toBe(1);
+    }, 40_000);
+
+    it('端口被别人占着 → 不重起（起了也起不来），只报一次', async () => {
+        const port = 43_600 + Math.floor(Math.random() * 200);
+        const squatter = (await import('node:child_process')).spawn(process.execPath, ['-e', squatterScript], {
+            env: { ...process.env, PORT: String(port) },
+            stdio: 'ignore',
+        });
+        cleanups.push(async () => {
+            squatter.kill('SIGKILL');
+        });
+        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+
+        await writeServiceDecl(deviceHome, httpService('taken', port));
+        const { sup, events } = supervisorOf();
+        const [status] = await sup.tick();
+        expect(status?.state).toBe('blocked');
+        expect(status?.message).toContain(String(squatter.pid));
+
+        await sup.tick();
+        expect(events.filter((x) => x.includes('taken')).length).toBe(1);
+    }, 30_000);
+
+    it('起了一半卡住（进程在、端口不听）超过宽限 → 当崩了处理', async () => {
+        const port = 43_900 + Math.floor(Math.random() * 90);
+        // 进程活着但**从不监听**这个端口：state 会一直是 starting
+        await writeServiceDecl(
+            deviceHome,
+            decl({ name: 'stuck', port, args: ['-e', 'setInterval(()=>{},1000)'], startTimeoutMs: 1 }),
+        );
+        const stuck = await startService(deviceHome, 'stuck', { waitMs: 50 });
+        cleanups.push(() => stopService(deviceHome, 'stuck', { force: true }).then(() => undefined));
+        expect(stuck.state).toBe('starting');
+
+        const { sup, events } = supervisorOf();
+        await new Promise((r) => setTimeout(r, 60)); // 超过 2×startTimeoutMs(=2ms) 的宽限
+        await sup.tick();
+        expect(events.join(' | ')).toContain('stuck');
+    }, 30_000);
 });

@@ -27,7 +27,7 @@ import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { announce, retract, snapshotChain } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
-import { autoStartOnBoot, formatServiceStatus, stopWithAppServices } from './services';
+import { autoStartOnBoot, formatServiceStatus, stopWithAppServices, superviseOnBoot } from './services';
 import { monitorConfigOf, resolveMonitorConfig } from './monitor-config';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, readBoots, recordBoot, stormOf } from './boot-history';
@@ -353,6 +353,11 @@ autoStartOnBoot(config, (status) => {
     else boot.warn(line);
     refreshMonitor();
 });
+// 自愈（u65）：进程崩了（不是人停的）就按退避重起，连续崩到上限就停手并留一条说清原因的 failed
+const supervisor = superviseOnBoot(config, (line) => {
+    boot.warn(line);
+    refreshMonitor();
+});
 
 // 续跑排在**监听之后**（##554）：它一调就会发 LLM 请求。放在这里的意思是「门先打开，
 // 重活再慢慢做」—— 用户在 UI 里看到的是实例已经可用，而不是一屏启动期错误日志。
@@ -372,6 +377,8 @@ const shutdown = (signal: string): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     boot.info(`${signal} → 关闭`);
+    // 巡检先停：不然关到一半它又把刚停的服务拉起来
+    supervisor?.stop();
     const finish = (): void => process.exit(0);
     // 受管服务里标了 stopWithApp 的先停（缺省不停：它们是守护进程，比实例活得久）
     void stopWithAppServices(config.deviceHome);
