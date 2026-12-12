@@ -22,6 +22,7 @@ import { factsApi, factsHandlers } from './facts';
 import { runsApi, runsHandlers } from './runs';
 import { usageApi, usageHandlers } from './usage';
 import { opsApi, opsHandlers } from './ops';
+import { servicesApi, servicesHandlers } from './services';
 import { renderInspect, renderSlow, tracesApi, tracesHandlers } from './traces';
 
 /** 全局选项（只在 CLI 进程里消费；与 diy-app 的 `--json` 同形） */
@@ -59,10 +60,12 @@ const cli = CliApp.inProcess({
         // 只是本机文件与环境裁决（不连实例）：所以 handlers 直接内联，不走实例域
         { prefix: 'diy2', api: tracesApi, handlers: tracesHandlers() },
         { prefix: 'diy2', api: opsApi, handlers: opsHandlers() },
+        // 受管外部服务（##63）：不连实例，直接读设备目录 + 收发信号
+        { prefix: 'diy2', api: servicesApi, handlers: servicesHandlers() },
     ],
     // `instance` 摊平（`diy2 list` / `diy2 web` / `diy2 stop`）；`facts` 保留域层（`diy2 facts brief`），
     // 免得 brief/get/find/status 与实例命令抢顶层、也免得和将来的域撞名
-    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!traces', '!ops'],
+    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!traces', '!ops', '!service'],
     globalOptions,
     cwd: process.cwd(),
 });

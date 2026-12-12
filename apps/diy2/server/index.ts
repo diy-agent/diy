@@ -27,6 +27,7 @@ import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { announce, retract } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
+import { autoStartOnBoot, formatServiceStatus, stopWithAppServices } from './services';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
 
 // ── 迁移子进程（2026-11-27）────────────────────────────────────
@@ -259,6 +260,16 @@ else boot.warn('未找到 UI 产物（只提供 /api）—— 开发请用 `./sh
 // 实例自报（dev 启动器 / workbench / remote 靠它看见本实例）
 await announce(config, port);
 
+// 受管外部服务（##63，用户 2026-12-12 定：「dev 开，服务就开」）：监听之后才拉，
+// 因为它要读的是**设备根**（`<deviceHome>/services/<name>/service.json`），与实例数据根无关；
+// 不 await —— 启动器里慢 20s 不该把实例的可用时间往后推（服务自己的日志里能看到进展）。
+// 测试环境不起（会去碰真机上的端口与服务）；`DIY2_SERVICES=off` 可临时关掉。
+autoStartOnBoot(config, (status) => {
+    const line = `外部服务 ${formatServiceStatus(status)}`;
+    if (status.state === 'running') boot.info(line);
+    else boot.warn(line);
+});
+
 // 续跑排在**监听之后**（##554）：它一调就会发 LLM 请求。放在这里的意思是「门先打开，
 // 重活再慢慢做」—— 用户在 UI 里看到的是实例已经可用，而不是一屏启动期错误日志。
 // 后台跑、不 await：它是串行背景活（可能跑很久），启动不等它
@@ -274,6 +285,8 @@ started?.startWatchdog();
 
 const shutdown = (signal: string): void => {
     boot.info(`${signal} → 关闭`);
+    // 受管服务里标了 stopWithApp 的先停（缺省不停：它们是守护进程，比实例活得久）
+    void stopWithAppServices(config.deviceHome);
     // flush 日志：BatchLogRecordProcessor 有缓冲，不 flush 会丢掉最后几条（正好是关闭前那几条）
     void appLog.shutdown();
     // span 也要 flush（BatchSpanProcessor 同理；导出失败不回滚，关得掉就算）
