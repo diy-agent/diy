@@ -9,7 +9,7 @@
 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { skillsOf } from "@diy-agent/skills";
+import { createSkillCatalog, type SkillCatalog } from "@diy-agent/skills";
 import type { ContextProvider } from "@diy-agent/context";
 import { describeSchema, type SchemaDoc } from "@diy-agent/context/schema/schema-doc";
 import { AssembleGlobalsSchema } from "@diy-agent/context/schema/prompt-schema";
@@ -161,19 +161,33 @@ export function chainProvider(home: string, shared: Shared): ContextProvider {
     };
 }
 
-/** `skills` 节：技能清单（调用方给的，缺省空数组） */
 /**
- * 技能清单 —— 从 `.agents/skills`（业界共享规范）现扫。
+ * 技能清单 —— 三源：项目 `<cwd>/.agents/skills`、diy 内置（随 npm 包发布）、全局 `~/.agents/skills`。
  *
  * 为什么不再吃 `opts.skills`（2026-11-07）：那个参数**从来没人传过**（`rg 'skills' api-impl.ts` 无结果），
  * 于是 `?? []` 永远得到空数组 —— 本机 22 个技能一个都没进过 system。
- * 改成真扫之后，`skills` 节点才第一次有内容。
+ *
+ * 为什么不再是「每次现扫」（2026-12-12 用户裁）：上下文变量树每一步都会求值，把 readdir +
+ * realpath 放在那条路径上，等于把文件系统的抖动记进每一步的延迟。现在按 cwd 各持一个 catalog：
+ * `provide()` 是纯内存读，新鲜度靠 catalog 里的 30s 定时兜底（watch 由宿主按需挂）。
  */
+const skillCatalogs = new Map<string, SkillCatalog>();
+function skillCatalogOf(cwd: string): SkillCatalog {
+    const key = resolve(cwd);
+    const hit = skillCatalogs.get(key);
+    if (hit !== undefined) return hit;
+    const created = createSkillCatalog({ cwd: key, globalRoot: join(homedir(), ".agents") });
+    // 长驻的 Electron 里 cwd 会漂（每个任务一个目录）；超过上限整批丢掉，比无界增长好
+    if (skillCatalogs.size > 32) skillCatalogs.clear();
+    skillCatalogs.set(key, created);
+    return created;
+}
+
 export function skillsProvider(shared: Shared): ContextProvider {
     return {
         key: "skills",
         help: SKILLS_HELP,
-        provide: () => skillsOf({ cwd: shared.cwd().cwd, globalRoot: join(homedir(), ".agents") }),
+        provide: () => skillCatalogOf(shared.cwd().cwd).list(),
     };
 }
 

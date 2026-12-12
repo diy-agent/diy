@@ -25,7 +25,7 @@ import {
     type ContextSession,
 } from '@diy-agent/context';
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
-import { skillsOf } from '@diy-agent/skills';
+import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
 
 import type { JournalEntry } from './db';
@@ -408,6 +408,25 @@ function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
     };
 }
 
+/**
+ * 按 cwd 持有一个 skills catalog（2026-12-12 用户裁）。
+ *
+ * 为什么要长期持有、而不是每次 assemble 新建：catalog 的价值就在“上一次扫的结果还在内存里”——
+ * 新建一个就只能重新扫盘，等于把 readdir 又放回步骤请求的路径上。
+ * 新鲜度靠 `watchedValue` 的 watcher（事件 → 重算）+ catalog 自己的 30s 定时兜底。
+ */
+const skillCatalogs = new Map<string, SkillCatalog>();
+function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
+    const key = `${resolve(cwd)}\u0000${resolve(globalRoot)}`;
+    const hit = skillCatalogs.get(key);
+    if (hit !== undefined) return hit;
+    const created = createSkillCatalog({ cwd, globalRoot });
+    // 长驻进程里 cwd 会漂（每个任务一个目录）；超过上限整批丢掉，比无界增长好
+    if (skillCatalogs.size > 64) skillCatalogs.clear();
+    skillCatalogs.set(key, created);
+    return created;
+}
+
 /** 房间 provider 集：diy / cwd / chain / skills / kb / task（task 仅 task 房间） */
 export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
@@ -427,9 +446,10 @@ export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     );
     const skillsValue = watchedValue(
         `skills:${opts.cwd}:${skillsRoot}`,
-        [join(skillsRoot, 'skills'), join(opts.cwd, '.agents', 'skills')],
+        // watch 的目录 = catalog 真正要扫的那几个根（三源 + worktree 主仓根）
+        skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot }).map((root) => root.dir),
         () =>
-            skillsOf({ cwd: opts.cwd, globalRoot: skillsRoot }).map(({ name, desc }) => ({
+            skillCatalogOf(opts.cwd, skillsRoot).refresh().map(({ name, desc }) => ({
                 name,
                 // 技能说明动辄几百字；索引只需要「有哪些 + 一句干什么」
                 desc: desc.length <= 120 ? desc : `${desc.slice(0, 119)}…`,
