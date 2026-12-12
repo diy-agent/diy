@@ -33,6 +33,7 @@ updated: 2026-12-12
 - `command` / `args` / `cwd` / `env` 里可用占位：`${DIY2_DEVICE_HOME}`（= `~/.diy2`）、`${DIY2_SERVICE_DIR}`（= 这个服务的目录）、`${DIY2_SERVICE_NAME}`
 - `port`：null = 不占端口（只能靠 pid 判活）；`path`：HTTP 健康路径，`2xx/3xx` 算健康；空串 = 只看 TCP 通不通
 - `autoStart` 缺省 **true**（dev / lab / 生产起来就拉），`stopWithApp` 缺省 **false**（守护进程不随实例死）
+- `dsn`（可选）：这个服务**自带的 DSN**（Bugsink 的 Sentry DSN）。服务 `running` 时 `/api/info` 的 `monitor` 字段就取它 —— 于是「dev 开、崩溃监控开」不需要任何人导出环境变量；显式 `DIY_SENTRY_DSN` 仍然优先。服务没跑就**不发** DSN（不假装能上报）
 - 缺 `command` 的登记当**不存在**（不是「用缺省命令」），`diy2 service list` 里不会出现
 
 ## cli
@@ -62,3 +63,32 @@ diy2 service logs <name> [--lines 40]
 - 找不到 `lsof`（精简 PATH）时，占用者信息会缺 pid —— 只影响提示，不影响启停
 - 自动拉起**不 await**：它慢不该把实例的可用时间往后推；进展看 boot 日志的 `外部服务 ... → running :<port>` 与 `<服务目录>/run/service.log`
 - 登记里写相对路径没有意义（`cwd` 缺省 = 服务目录），数据请落在 `cwd` 下或 `~/.diy2/monitor/...`
+
+## builtin
+
+第一个受管服务是**崩溃收集**（Bugsink，Sentry 兼容，单进程 + SQLite）：
+
+```
+~/.diy2/services/bugsink/service.json     # 登记（autoStart / port 8765 / dsn）
+~/.diy2/monitor/bugsink/venv              # 虚拟环境（pip install bugsink==2.7.3）
+~/.diy2/monitor/bugsink/app               # bugsink_conf.py + db.sqlite3（数据就在这儿，别删）
+~/.diy2/services/bugsink/run/service.log  # 它自己的日志
+```
+
+面板 http://127.0.0.1:8765/ （admin / `diy2-bugsink`），项目 `diy-app`。前端 RUM 与未捕获异常经
+`@sentry/*` 报到这里（`apps/diy2/src/lib/monitor.ts`）；服务没起时前端不初始化。
+
+**重建（换机器 / 数据丢了）**：
+
+```bash
+BASE=~/.diy2/monitor/bugsink
+/Users/ccc/.local/share/mise/installs/python/latest/bin/python3 -m venv $BASE/venv
+$BASE/venv/bin/pip install "bugsink==2.7.3"
+mkdir -p $BASE/app && cd $BASE/app && $BASE/venv/bin/bugsink-create-conf --template=local > bugsink_conf.py
+$BASE/venv/bin/bugsink-manage migrate        # DJANGO_SETTINGS_MODULE=bugsink_conf
+$BASE/venv/bin/bugsink-manage createsuperuser
+# 然后在 $BASE/app 里建项目（id=1），把 sentry_key 填进 ~/.diy2/services/bugsink/service.json 的 dsn
+```
+
+判定「上报是不是真的通」不要看页面有没有报错，看两处：`/api/info` 的 `monitor.dsn` 有没有值，
+以及 `sqlite3 ~/.diy2/monitor/bugsink/app/db.sqlite3 "select count(*) from events_event;"` 有没有涨。

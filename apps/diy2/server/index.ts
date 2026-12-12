@@ -28,6 +28,7 @@ import { announce, retract } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
 import { autoStartOnBoot, formatServiceStatus, stopWithAppServices } from './services';
+import { monitorConfigOf, resolveMonitorConfig } from './monitor-config';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
 
 // ── 迁移子进程（2026-11-27）────────────────────────────────────
@@ -60,6 +61,16 @@ const config = await resolveConfig({
     mode: options.input.mode,
     overrides: toOverrides(options.input),
 });
+// 前端监控 DSN（u64）：受管服务是**异步**拉起的，所以这里用取值器 + 起来后刷新一次。
+// 服务没跑时不发 DSN（不假装能上报）；显式 `DIY_SENTRY_DSN` 永远优先。
+let monitorNow = monitorConfigOf(process.env, config);
+const refreshMonitor = (): void => {
+    void resolveMonitorConfig(process.env, config).then((next) => {
+        monitorNow = next;
+    });
+};
+refreshMonitor();
+
 // 日志装配要在一切要说的话之前：此后本进程不再直接碰 console（一处写日志、两处落地）。
 // 级别只看 `DIY_LOG_LEVEL`（不是配置项，不进 argv —— 它是「这次怎么看日志」不是「应用怎么跑」）。
 // 下游包的身份信号**必须在一切读 env 的装配之前**写完（DIY_HOME / DIY_MODEL_CONFIG / DIY_ENV）
@@ -183,7 +194,7 @@ const migrator = migration.pending
           // 上面已经只读探过一次（版本 + 缺哪几条 + drift）—— 迁移态直接用它，别重复读库
           probe: migration,
           onDone: async () => {
-              app = await createDiy2App({ config, port: portOf, tracing });
+              app = await createDiy2App({ config, port: portOf, tracing, monitor: () => monitorNow });
               const restarted = app;
               resumeIfEnabled(config, () => restarted.resume());
               restarted?.startWatchdog();
@@ -260,14 +271,11 @@ else boot.warn('未找到 UI 产物（只提供 /api）—— 开发请用 `./sh
 // 实例自报（dev 启动器 / workbench / remote 靠它看见本实例）
 await announce(config, port);
 
-// 受管外部服务（##63，用户 2026-12-12 定：「dev 开，服务就开」）：监听之后才拉，
-// 因为它要读的是**设备根**（`<deviceHome>/services/<name>/service.json`），与实例数据根无关；
-// 不 await —— 启动器里慢 20s 不该把实例的可用时间往后推（服务自己的日志里能看到进展）。
-// 测试环境不起（会去碰真机上的端口与服务）；`DIY2_SERVICES=off` 可临时关掉。
 autoStartOnBoot(config, (status) => {
     const line = `外部服务 ${formatServiceStatus(status)}`;
     if (status.state === 'running') boot.info(line);
     else boot.warn(line);
+    refreshMonitor();
 });
 
 // 续跑排在**监听之后**（##554）：它一调就会发 LLM 请求。放在这里的意思是「门先打开，
