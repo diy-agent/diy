@@ -43,6 +43,7 @@
         "@diy-agent/models-dev-snapshot": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
+        "@diy-agent/service": "*",
         "@diy-agent/ui-shadcn": "*",
         "@diy-agent/workbench-shell": "*",
         "@opentelemetry/api": "^1.10.0",
@@ -391,6 +392,16 @@
         "electron",
       ],
     },
+    "pkgs.ts/core/service": {
+      "name": "@diy-agent/service",
+      "version": "0.1.0",
+      "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/core/template": {
       "name": "@diy-agent/template",
       "version": "0.1.0",
@@ -723,6 +734,8 @@
     "@diy-agent/remote": ["@diy-agent/remote@workspace:pkgs.ts/remote/link"],
 
     "@diy-agent/rpc": ["@diy-agent/rpc@workspace:pkgs.ts/core/rpc"],
+
+    "@diy-agent/service": ["@diy-agent/service@workspace:pkgs.ts/core/service"],
 
     "@diy-agent/session": ["@diy-agent/session@workspace:pkgs.ts/agent/session"],
 
