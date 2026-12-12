@@ -20,6 +20,7 @@ import { findAppRoot } from '../../server/config';
 import { instanceApi, instanceHandlers } from './instance';
 import { factsApi, factsHandlers } from './facts';
 import { runsApi, runsHandlers } from './runs';
+import { sessionsApi, sessionsHandlers } from './sessions';
 import { usageApi, usageHandlers } from './usage';
 import { opsApi, opsHandlers } from './ops';
 import { servicesApi, servicesHandlers } from './services';
@@ -57,6 +58,7 @@ const cli = CliApp.inProcess({
         { prefix: 'diy2', api: factsApi, handlers: factsHandlers() },
         { prefix: 'diy2', api: runsApi, handlers: runsHandlers() },
         { prefix: 'diy2', api: usageApi, handlers: usageHandlers() },
+        { prefix: 'diy2', api: sessionsApi, handlers: sessionsHandlers() },
         // 只是本机文件与环境裁决（不连实例）：所以 handlers 直接内联，不走实例域
         { prefix: 'diy2', api: tracesApi, handlers: tracesHandlers() },
         { prefix: 'diy2', api: opsApi, handlers: opsHandlers() },

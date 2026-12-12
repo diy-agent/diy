@@ -305,7 +305,7 @@ export function sessionJournalPath(dataRoot: string, botId: string): string {
 }
 
 /** 文件名里只留 `[A-Za-z0-9_.-]`（房间 id / bot id 里的 `:` 等一律归一；与 session-file 同规则） */
-function safeName(value: string): string {
+export function safeName(value: string): string {
     return value.replace(/[^\w.-]+/g, '_');
 }
 
@@ -780,7 +780,13 @@ function repairTornTail(file: string): void {
 /**
  * 造一个日志句柄。所有写操作**失败只告警**：日志丢一行是上下文损失，让整轮聊天炸掉更糟。
  */
-export function createSessionJournal(file: string): SessionJournal {
+/**
+ * 文件版会话日志（**只剩迁移在用**，2026-12-12 u258）。
+ *
+ * `options.readOnly = true` 时连「撕裂尾巴修复」都不做 —— 迁移是在**搬历史**，
+ * 不该顺手改人家的备份文件（实测：一个正被写的文件被截了一次尾）。
+ */
+export function createSessionJournal(file: string, options: { readOnly?: boolean } = {}): SessionJournal {
     let warned = false;
     /** 第一次写之前补换行：上一进程可能死在一次 append 的中间 */
     let prepared = false;
@@ -856,7 +862,7 @@ export function createSessionJournal(file: string): SessionJournal {
              * 但 `entries` 必须**复制一份** —— 调用方（BotSession）会原地 push 它。
              */
             if (cached !== undefined) return { ...cached, entries: [...cached.entries] };
-            repairTornTail(file);
+            if (options.readOnly !== true) repairTornTail(file);
             let text: string;
             try {
                 text = readFileSync(file, 'utf8');
@@ -1110,7 +1116,7 @@ export function forEachSessionSnapshot(
     }
     let count = 0;
     for (const name of names) {
-        const snapshot = createSessionJournal(join(dir, name)).load();
+        const snapshot = createSessionJournal(join(dir, name), { readOnly: true }).load();
         if (snapshot === undefined) continue;
         visit(name.slice(0, -'.jsonl'.length), snapshot);
         count += 1;

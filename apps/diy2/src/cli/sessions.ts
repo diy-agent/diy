@@ -1,0 +1,132 @@
+// sessions.ts —— 会话数据的「不定期清理」命令（`diy2 sessions prune`）。
+//
+// 为什么不做定时任务：用户 2026-12-12 定的是「**不定期删除**」—— 删掉就不可恢复
+// （thinking 只存在于 `bot_messages`，会话文件退役后没有第二份），所以删的动作必须是人
+// 显式发起的一次操作，而不是藏在迁移、启动或后台任务里。
+//
+// 两类东西可清：
+//   · `bot_messages` 里 `retired_at` 已标过的行（压缩后被替换掉的历史）—— 清完跑一次 VACUUM，
+//     否则库文件只是「变大而不缩」；
+//   · `sessions/*.jsonl`（升级前留下的历史备份）—— 运行时早已不读它们，纯粹是磁盘。
+
+import { DatabaseSync } from 'node:sqlite';
+import { readdirSync, rmSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import { z } from 'zod';
+import { RpcSchema } from '@diy-agent/rpc';
+
+/** 库里还没有 `bot_messages`（新库 / 迁移未跑）：不算错误，跳过行清理 */
+class NoTable extends Error {}
+
+/** 缺省保留 7 天：与 `log/` 的保留期同口径（`--maxAgeDays 0` = 全清） */
+const DEFAULT_KEEP_DAYS = 7;
+
+export const sessionsApi = RpcSchema.group({
+    children: {
+        sessions: RpcSchema.group({
+            desc: '会话数据（bot_messages 上下文 + sessions/ 历史备份）',
+            children: {
+                prune: RpcSchema.unary({
+                    desc:
+                        '不定期清理：删掉 `retired_at` 早于 N 天的行 + （`--files` 时）删掉历史 jsonl。' +
+                        '\n\n不可恢复（thinking 只在库里）。例：`diy2 sessions prune --dry-run` / ' +
+                        '`diy2 sessions prune --maxAgeDays 30 --files`',
+                    input: {
+                        home: z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        db: z
+                            .string()
+                            .optional()
+                            .cliOption({ placeholder: 'file', desc: '库文件（缺省 <home>/diy2.db）' }),
+                        maxAgeDays: z
+                            .number()
+                            .default(DEFAULT_KEEP_DAYS)
+                            .cliOption({ desc: `保留天数（缺省 ${String(DEFAULT_KEEP_DAYS)}；0 = 全清）` }),
+                        files: z.boolean().default(false).cliOption({ desc: '连 `sessions/*.jsonl` 一起删' }),
+                        dryRun: z.boolean().default(false).cliOption({ desc: '只报告将删多少，不动手' }),
+                    },
+                    output: z.unknown(),
+                }),
+            },
+        }),
+    },
+});
+
+export function sessionsHandlers(): {
+    sessions: {
+        prune: (req: {
+            input: { home?: string; db?: string; maxAgeDays: number; files: boolean; dryRun: boolean };
+        }) => unknown;
+    };
+} {
+    return {
+        sessions: {
+            prune({ input }) {
+                const home = input.home ?? join(homedir(), '.diy2');
+                const file = input.db ?? join(home, 'diy2.db');
+                const cutoff = Date.now() - input.maxAgeDays * 24 * 60 * 60 * 1000;
+                const db = new DatabaseSync(file);
+                let rows = 0;
+                let bytesBefore = 0;
+                let bytesAfter = 0;
+                try {
+                    // 新库 / 还没跑过迁移：没有这张表就没有可清的行（不报错，vacuum 也不做；
+                    // 但历史文件照样按 `--files` 清）
+                    const exists = db
+                        .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='bot_messages'")
+                        .get();
+                    if (exists === undefined) throw new NoTable();
+                    const count = db
+                        .prepare('SELECT COUNT(*) AS n FROM bot_messages WHERE retired_at IS NOT NULL AND retired_at < ?')
+                        .get(cutoff) as { n: number };
+                    rows = count.n;
+                    const size = db.prepare('PRAGMA page_count').get() as { page_count: number };
+                    const page = db.prepare('PRAGMA page_size').get() as { page_size: number };
+                    bytesBefore = size.page_count * page.page_size;
+                    if (!input.dryRun && rows > 0) {
+                        db.prepare('DELETE FROM bot_messages WHERE retired_at IS NOT NULL AND retired_at < ?').run(cutoff);
+                        // 不 VACUUM 就只是「标记空页」：文件不会变小（删完立刻收缩，一次性命令不怕慢）
+                        db.exec('VACUUM');
+                    }
+                    const after = db.prepare('PRAGMA page_count').get() as { page_count: number };
+                    bytesAfter = after.page_count * page.page_size;
+                } catch (error) {
+                    if (!(error instanceof NoTable)) throw error;
+                } finally {
+                    db.close();
+                }
+
+                let files = 0;
+                if (input.files) {
+                    const dir = join(home, 'sessions');
+                    let names: string[] = [];
+                    try {
+                        names = readdirSync(dir);
+                    } catch {
+                        names = [];
+                    }
+                    for (const name of names) {
+                        if (!name.endsWith('.jsonl')) continue;
+                        const path = join(dir, name);
+                        const stat = statSync(path);
+                        if (stat.mtimeMs >= cutoff) continue;
+                        files += 1;
+                        // sync-io-ok: 一次性命令（人主动跑），删的就是历史备份
+                        if (!input.dryRun) rmSync(path, { force: true });
+                    }
+                }
+                return {
+                    dryRun: input.dryRun,
+                    keepDays: input.maxAgeDays,
+                    retiredRows: rows,
+                    sessionFiles: files,
+                    dbBytes: { before: bytesBefore, after: bytesAfter },
+                };
+            },
+        },
+    };
+}

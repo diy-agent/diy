@@ -263,37 +263,12 @@ function journalRequestsOf(
     turnId: string,
     botId: string | undefined,
 ): { records: JournalRequest[]; file?: string } {
-    let names: string[];
-    try {
-        // sync-io-ok: 与 readSpans 同一处（一次性命令）
-        names = readdirSync(dir);
-    } catch {
-        return { records: [] };
-    }
-    const wanted = botId === undefined ? names : [`${botId.replace(/[^\w.-]+/g, '_')}.jsonl`];
-    const out: JournalRequest[] = [];
-    let file: string | undefined;
-    for (const name of wanted) {
-        if (!name.endsWith('.jsonl')) continue;
-        let text: string;
-        try {
-            // sync-io-ok: 与 readSpans 同一处（命令行一次性读）
-            text = readFileSync(join(dir, name), 'utf8');
-        } catch {
-            continue;
-        }
-        // 廉价短路：新会话里没有 request 记录（`request` 已移出日志），别为它解析整份文件
-        if (!text.includes('"request"')) continue;
-        for (const record of parseJournal(text)) {
-            if (record.type !== 'request') continue;
-            if (record.turnId !== turnId) continue;
-            out.push(record as unknown as JournalRequest);
-            // 记下「这一轮在谁的文件里」：算上下文树时只读那一份 checkpoint ——
-            // 不指定 botId 时扫全部文件会取到**别的 bot** 的 checkpoint（实测：拿到 2 条）
-            file ??= join(dir, name);
-        }
-    }
-    return { records: out, ...(file === undefined ? {} : { file }) };
+    /*
+     * **没有了**（2026-12-12，u258）：`request` 记录 2026-12-11 就移出了会话日志（卡顿根因），
+     * 历史副本原本只在 `sessions/*.jsonl` 里；会话文件退役后这条来源彻底消失。
+     * 要「每轮发了什么」看 otel span（`requestsFromTrace`）—— 那是唯一还活着的来源。
+     */
+    return { records: [] };
 }
 
 /** 会话日志的一条 → 报告形状（没有全文，只有 preview） */
@@ -858,59 +833,6 @@ export function describeRequest(request: InspectRequest): string {
     );
 }
 
-/**
- * 这一轮**真正会发给模型**的条目（= 最近一份 checkpoint 的 `entries`）。
- *
- * 为什么读 checkpoint 而不是自己拼历史：会话日志的 append 只有增量，全量只在 checkpoint 里
- * （`session-journal.ts` 的 `checkpoint` 记录）。压缩之后「哪些还在」正是 checkpoint 说的，
- * 自己拼会把压缩掉的东西也算回来 —— 那正是「历史占 98%」这类假结论的来源。
- *
- * @param maxTurn 只要 `<= maxTurn` 的条目（这一轮之后加进来的不该算进「当时发了什么」）
- */
-/**
- * 这一轮**当时能发给模型**的条目。
- *
- * ⚠️ 这个函数能给的只有「当时那一份」。会话日志里：
- *   · `checkpoint` 是全量，但**只在压缩 / 开新会话时写**，且只保留**最新**那一份；
- *   · `append` 只有增量，而且会被压缩后的重写冲掉（`session-journal.ts` 的 `collapsed`）。
- *
- * 所以「很久之前某一轮的完整 transcript」可能**根本不存在**了 —— 那就返回空，
- * 由调用方说清「这一轮的历史已经被压缩重写掉了」，**不拿别的轮次凑**（凑出来的数字
- * 比没有更坏：它会让人得出「这轮历史只有 23 tok」这种完全错误的结论）。
- *
- * @param maxTurn 这一轮的轮次号
- */
-function transcriptAt(journalFile: string, maxTurn: number): TranscriptEntry[] {
-    let text: string;
-    try {
-        // sync-io-ok: 一次性命令（与 readSpans / journalRequestsOf 同一处）
-        text = readFileSync(journalFile, 'utf8');
-    } catch {
-        return [];
-    }
-    let checkpoint: { turn: number; entries: TranscriptEntry[] } | undefined;
-    const appended: TranscriptEntry[] = [];
-    for (const record of parseJournal(text)) {
-        if (record.type === 'checkpoint') {
-            // ⚠️ 不能按「checkpoint.turn <= maxTurn」筛：checkpoint 记的是**到那一刻为止的全量**，
-            // 一份 turn=69 的 checkpoint 里同样有 turn=35 的条目（实测踩到：按前者筛就把
-            // 唯一那份 checkpoint 整个排除了，结果说「历史已被压缩重写」—— 而它其实在）。
-            // 正确做法：取**最新**那份，再按**条目自己的** turn 过滤。
-            if (checkpoint === undefined || record.turn > checkpoint.turn) {
-                checkpoint = { turn: record.turn, entries: record.entries };
-            }
-            continue;
-        }
-        if (record.type === 'append') {
-            appended.push(...record.entries.filter((entry) => (entry.turn ?? 0) <= maxTurn));
-        }
-    }
-    // checkpoint（那一刻的全量）+ 之后到这一轮为止的增量
-    const base = checkpoint?.entries.filter((entry) => (entry.turn ?? 0) <= maxTurn) ?? [];
-    const merged = [...base, ...appended];
-    if (merged.length === 0) return [];
-    return merged;
-}
 
 /**
  * 按 turnId 出报告。
@@ -990,39 +912,20 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
 }
 
 /**
- * 按位置分段的 token 估算（`contextTreeOf`，u23）。
+ * 上下文分段（`contextTreeOf`）—— **暂时算不出来**（2026-12-12，u258）。
  *
- * 三个输入各有来源：transcript 来自 checkpoint、system 来自 trace（拿不到就没有），
- * delta（本轮变量增量）目前不给 —— 它是拼进 system 末尾那一节，单独算需要 session 的内部状态，
- * 而 `contextTreeOf` 是纯函数。**宁缺不瞎填**：没有就不显示这一段。
+ * 它要「这一轮当时的 transcript」+「本轮的轮次号」，两者原本都取自会话日志
+ * （checkpoint 的 entries / `request` 记录的 turn）。日志文件退役后只剩两条路：
+ * `bot_messages`（有 turn，但不知道「那一轮当时」哪些条目还没被压缩）与 otel span。
+ * **宁缺不瞎填**：一律返回说明，等上下文树整体搬到 OTel 再恢复。
  */
-function treeOf(input: { journalFile?: string | undefined; maxTurn: number; system: string | undefined }): {
+function treeOf(_input: { journalFile?: string | undefined; maxTurn: number; system: string | undefined }): {
     tree?: ContextTree;
     note?: string;
 } {
-    if (input.journalFile === undefined) {
-        return {
-            note:
-                '算不出上下文分段：这一轮的 request 记录已随 2026-12-11 的清理移出会话日志' +
-                '（requests / 上下文树属于 OTel 观测，不再进核心事件）。',
-        };
-    }
-    if (input.maxTurn === Number.MAX_SAFE_INTEGER) {
-        return { note: '算不出上下文分段：request 记录不在了，这一轮的轮次号拿不到。' };
-    }
-    const transcript = transcriptAt(input.journalFile, input.maxTurn);
-    if (transcript.length === 0) {
-        return {
-            note:
-                `算不出上下文分段：第 ${String(input.maxTurn)} 轮的历史已经被压缩重写掉了` +
-                '（会话日志里只留最新的 checkpoint，append 增量也被冲掉）—— ' +
-                '这一段**当初发了什么**已经无法还原，不拿别的轮次凑',
-        };
-    }
     return {
-        tree: contextTreeOf({
-            transcript,
-            ...(input.system === undefined ? {} : { system: input.system }),
-        }),
+        note:
+            '算不出上下文分段：它依赖「这一轮当时的 transcript + 轮次号」，这两样原本取自会话日志；' +
+            '日志文件已退役（2026-12-12），上下文树待搬到 OTel 后恢复。',
     };
 }

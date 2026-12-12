@@ -37,14 +37,11 @@ export interface Footprint {
 /**
  * 各类数据的预算（字节）。**超了是 warn，不是自动删** —— 删数据要人拍板。
  *
- * 为什么给 sessions 单列一条「单文件」预算：会话日志整个 `commit()` 是整份重写，
- * 单个文件多大直接决定那一轮收尾卡多久（实测 461MB → 6~9s，2.77MB → 55ms）。
+ * 没有 `sessions` 这一项了（2026-12-12，u258）：会话日志已退役（运行时只读写 `bot_messages`），
+ * 磁盘上剩下的 `sessions/` 只是升级前留下的**历史备份**，归「不定期清」管，不再判预算
+ * —— 否则一条永远超标的告警会盖住真正的异常。
  */
 export const DATA_BUDGETS = {
-    /** 单个会话日志文件 */
-    sessionFile: 16 * 1024 * 1024,
-    /** sessions 目录合计 */
-    sessions: 128 * 1024 * 1024,
     /** trace 目录合计（按天轮转，留 5 份） */
     trace: 64 * 1024 * 1024,
     /** raw 请求原件（含完整 prompt，保留期另算） */
@@ -61,7 +58,8 @@ const CACHE_MS = 15_000;
 
 /** 目录清单（kind → 相对于数据根的路径） */
 const DIRS: readonly { kind: string; path: string; budget: number | undefined }[] = [
-    { kind: 'sessions', path: 'sessions', budget: DATA_BUDGETS.sessions },
+    // sessions：历史备份，不判预算（见 `DATA_BUDGETS` 的注释）
+    { kind: 'sessions', path: 'sessions', budget: undefined },
     { kind: 'trace', path: join('log', 'trace'), budget: DATA_BUDGETS.trace },
     { kind: 'request', path: join('log', 'request'), budget: DATA_BUDGETS.request },
     { kind: 'profile', path: join('log', 'profile'), budget: DATA_BUDGETS.profile },
@@ -281,23 +279,12 @@ export function healthOf(input: HealthInput): HealthReport {
             what: entry.kind,
             detail: `${entry.kind} 占 ${mb(entry.bytes)}（预算 ${mb(budget)}，${entry.files} 个文件）`,
             hint:
-                entry.kind === 'sessions'
-                    ? `会话日志会整份重写：最大的 ${entry.largest?.name ?? '?'} 已 ${mb(entry.largest?.bytes ?? 0)}，超过 ${mb(DATA_BUDGETS.sessionFile)} 后每轮收尾都会卡`
-                    : entry.kind === 'profile'
+                entry.kind === 'profile'
                       ? 'profile 没有保留期，建议只留最近 N 份'
                       : '超预算的观测数据可以直接删（旁路，不影响业务数据）',
         });
     }
 
-    const sessionFiles = footprint.entries.find((entry) => entry.kind === 'sessions');
-    if (sessionFiles?.largest !== undefined && sessionFiles.largest.bytes >= DATA_BUDGETS.sessionFile) {
-        checks.push({
-            level: sessionFiles.largest.bytes >= DATA_BUDGETS.sessionFile * 4 ? 'bad' : 'warn',
-            what: 'session_file',
-            detail: `最大的会话日志 ${sessionFiles.largest.name} 已 ${mb(sessionFiles.largest.bytes)}`,
-            hint: '它决定轮末 commit 的耗时（整份重写）；要么归档历史，要么让写入不再随文件长大',
-        });
-    }
 
     if (footprint.totalBytes >= DATA_BUDGETS.total) {
         checks.push({
