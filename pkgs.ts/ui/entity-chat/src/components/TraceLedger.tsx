@@ -1568,12 +1568,27 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         [entries, selectedKey],
     );
 
+    /**
+     * 刚因为「点到面板外」被关掉的那一行 + 时刻。
+     *
+     * 为什么需要：非模态抽屉在 pointerdown 时就收起，而行的 `onClick` 紧随其后
+     * （同一次点击）—— 不吞掉它的话，效果是「点同一行：关了又立刻开」，也就是关不掉。
+     * 只吞「同一个 key 且在 250ms 内」的那一下：换行照常切、过一会儿再点同一行也照常开。
+     */
+    const dismissedRef = React.useRef<{ at: number; key: string | null }>({ at: 0, key: null });
+
     const open = (key: string): void => {
+        const dismissed = dismissedRef.current;
+        if (dismissed.key === key && Date.now() - dismissed.at < 250) {
+            dismissedRef.current = { at: 0, key: null };
+            return;
+        }
         setSelectedKey((current) => nextSelection(current, key));
     };
     const close = (): void => {
         // 关掉后焦点回到刚才那一行：键盘用户的落点不许飘到 body（ESC 之后还得能接着按方向键）
         const key = selectedKey;
+        dismissedRef.current = { at: Date.now(), key };
         setSelectedKey(null);
         if (key === null) return;
         requestAnimationFrame(() => rowRefs.current.get(key)?.focus());
@@ -1670,20 +1685,20 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
             </div>
             {/* 详情：右侧抽屉，**覆盖**而不是挤压 —— 半屏那版把两边都压到 340px，正文没法读 */}
             {/*
-             * **非模态**（`modal={false}` + 无遮罩）：用户要的「再点一下消失」意味着抛物线的
-             * 另一边还得能点 —— 有遮罩时第二次点击落在遮罩上，视线里那行根本点不到。
-             * 关掉遮罩后：点同一行 = 关、点另一行 = 换内容、点别处不动（读正文时表还在）。
+             * **非模态**（`modal={false}` + 无遮罩）：读正文时表还得能点 —— 有遮罩的话，
+             * 视线里那行根本点不到。
+             *
+             * 收起走四条路：**点面板外** / 点同一行 / ESC / 右上角 X（用户 2026-12-12：
+             * 「应该点击 panel 外就可以收起」）。
+             *
+             * 这里必须防一手「关了又弹回」：点同一行时，外部点击先把抽屉关掉（pointerdown），
+             * 紧接着行上的 click 又把它打开 —— 用户看到的就是「点两次没反应」。
+             * `#896` 当时的解法是干脆禁掉外部点击（`disablePointerDismissal`），
+             * 代价就是点外面收不起来。现在的解法是把**那一次**点击吞掉（见 `open()`）。
              */}
             <Sheet
                 open={activeEntry !== undefined}
                 modal={false}
-                /*
-                 * 别让「点到外面」自动收起：非模态抽屉在**焦点离开**时也会关（Base UI 的
-                 * focusOut），于是「点同一行关掉」会先触发一次 focusOut 关闭、紧接着行上的
-                 * 点击又把它打开 —— 表现就是「点两次没反应」（真机验到过）。
-                 * 收起只走三条路：点同一行 / ESC / 右上角 X。
-                 */
-                disablePointerDismissal
                 onOpenChange={(next) => {
                     if (!next) close();
                 }}
