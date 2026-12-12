@@ -67,9 +67,11 @@ dev、lab 启动时会自动拉起 autoStart=true 的服务；服务是守护进
                     output: z.object({ service: StatusRow }),
                 }),
                 restart: RpcSchema.unary({
-                    desc: '重起一个服务（stop 后 start）',
+                    desc: `重起一个服务（stop 后 start）
+--force：端口上是别人的进程时先强杀它（缺省拒绝，与界面的「强制重起」同一套行为）`,
                     input: {
                         name: z.string().cliArg({ desc: '服务名' }),
+                        force: z.boolean().default(false).cliOption({ desc: '强杀端口上的占用者' }),
                         home: homeOption,
                     },
                     output: z.object({ service: StatusRow }),
@@ -99,7 +101,7 @@ export function servicesHandlers(): {
         status: (req: { input: { name: string; home?: string } }) => Promise<{ service: z.infer<typeof StatusRow> | null }>;
         start: (req: { input: { name: string; wait?: number; home?: string } }) => Promise<{ service: z.infer<typeof StatusRow> }>;
         stop: (req: { input: { name: string; force: boolean; home?: string } }) => Promise<{ service: z.infer<typeof StatusRow> }>;
-        restart: (req: { input: { name: string; home?: string } }) => Promise<{ service: z.infer<typeof StatusRow> }>;
+        restart: (req: { input: { name: string; force: boolean; home?: string } }) => Promise<{ service: z.infer<typeof StatusRow> }>;
         logs: (req: { input: { name: string; lines: number; home?: string } }) => Promise<{ name: string; logFile: string; text: string }>;
         autostart: (req: { input: { home?: string } }) => Promise<{ services: z.infer<typeof StatusRow>[] }>;
     };
@@ -121,7 +123,9 @@ export function servicesHandlers(): {
             stop: async ({ input }) => ({
                 service: await stopService(deviceHomeOf(input.home), input.name, { force: input.force }),
             }),
-            restart: async ({ input }) => ({ service: await restartService(deviceHomeOf(input.home), input.name) }),
+            restart: async ({ input }) => ({
+                service: await restartService(deviceHomeOf(input.home), input.name, { force: input.force }),
+            }),
             logs: async ({ input }) => {
                 const home = deviceHomeOf(input.home);
                 const status = await required(home, input.name);

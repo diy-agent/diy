@@ -1113,7 +1113,13 @@ export const servicesApi = RpcSchema.group({
             output: z.object({ service: ServiceStatusSchema }),
         }),
         restart: RpcSchema.unary({
-            input: { name: Id.describe('服务名') },
+            input: {
+                name: Id.describe('服务名'),
+                force: z
+                    .boolean()
+                    .optional()
+                    .describe('连「端口上别人的进程」一起强杀（默认拒绝；与 CLI 的 --force 同一套行为）'),
+            },
             output: z.object({ service: ServiceStatusSchema }),
         }),
         logs: RpcSchema.unary({

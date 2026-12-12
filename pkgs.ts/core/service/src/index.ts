@@ -549,18 +549,24 @@ export async function updateServiceConfig(
  * 不该由一个「重起」按钮替人做主）。现在碰到「不是本实例起的 / 端口被别人占着」就报错，
  * 把判断权交回去（人想强停可以 `diy2 service stop <name> --force`）。
  */
-export async function restartService(deviceHome: string, name: string): Promise<ServiceStatus> {
+export async function restartService(
+    deviceHome: string,
+    name: string,
+    opts?: { readonly force?: boolean },
+): Promise<ServiceStatus> {
     const current = await serviceStatus(deviceHome, name);
     if (current === null) throw new Error(`没有这个服务：${name}（登记文件 ${declPath(deviceHome, name)}）`);
-    if (current.state === 'running' && !current.owned) {
+    const foreign =
+        (current.state === 'running' && !current.owned) || current.state === 'blocked';
+    if (foreign && opts?.force !== true) {
+        // 说法与命令行的 `--force` 对齐：界面与 CLI 走的是同一个 `restartService`，
+        // 一个说「加 --force」、一个说「点强制重起」，人两边都看得懂。
         throw new Error(
-            `端口 ${String(current.port ?? '?')} 上不是本实例起的进程（pid ${String(current.pid ?? '?')}）—— 先自己处理它，或 \`diy2 service stop ${name} --force\``,
+            `端口 ${String(current.port ?? '?')} 上是别人的进程（pid ${String(current.pid ?? '?')}）—— ` +
+                `要强杀就再点一次「强制重起」，或 \`diy2 service restart ${name} --force\``,
         );
     }
-    if (current.state === 'blocked') {
-        throw new Error(`${name} 现在是「端口被占」：${current.message ?? '端口上有别人的进程'} —— 先处理占用，再重起`);
-    }
-    await stopService(deviceHome, name);
+    await stopService(deviceHome, name, opts?.force === true ? { force: true } : undefined);
     return startService(deviceHome, name);
 }
 
