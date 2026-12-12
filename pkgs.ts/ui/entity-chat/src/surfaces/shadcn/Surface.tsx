@@ -250,7 +250,9 @@ function bashArgsOf(args: unknown): string[] {
     const r = args as Record<string, unknown>;
     const out: string[] = [];
     if (typeof r.cwd === 'string' && r.cwd !== '') out.push(`cwd: ${r.cwd}`);
-    if (typeof r.timeout === 'number' && r.timeout > 0) out.push(`超时 ${fmtDuration(r.timeout)}`);
+    // 「限时」不是「超时」（2026-12-12 用户把「限时 15m」读成了「已超时，还卡着」）：
+    // 这一行说的是**参数**（这条命令最多跑多久），真超时了在事实行里另有「超时」
+    if (typeof r.timeout === 'number' && r.timeout > 0) out.push(`限时 ${fmtDuration(r.timeout)}`);
     if (r.background === true) out.push('后台');
     return out;
 }
@@ -287,16 +289,21 @@ function bashFactsOf(fields: Record<string, string>): string[] {
  * 路径不进标题（人排障要的是**能看**，不是能复制一个相对路径）：
  * 点开 `GET /api/tool-output?call=<itemId>` 就是全文（2026-11-30）。
  */
-function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: string; failed: boolean } | undefined {
+function offloadedOf(
+    output: ToolOutputRef | undefined,
+    /** bash / pwsh：预览的开头就是结果头，把它从正文里去掉（头已经画成 chips 了） */
+    stripShellHead = false,
+): { label: string; text: string; failed: boolean } | undefined {
     if (output === undefined) return undefined;
+    const head = stripShellHead ? (parseBashHead(output.preview.head)?.body ?? output.preview.head) : output.preview.head;
     const size =
         output.bytes >= 1024 * 1024
             ? `${(output.bytes / 1048576).toFixed(1)}MB`
             : `${Math.max(1, Math.round(output.bytes / 1024))}KB`;
     const text =
         output.preview.tail === ''
-            ? output.preview.head
-            : `${output.preview.head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
+            ? head
+            : `${head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
     return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行`, text, failed: false };
 }
 
@@ -381,10 +388,11 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     const input = inputOf(tool.args);
     // bash / pwsh 的**完整头**（`execute` 返回值里那份；`slimBashHead` 只改发给模型的那一份）：
     // 参数行 / 事实行 / 正文都从这里拆，正文块里不再重复 10 行头（2026-12-12 用户）。
-    const bash =
-        tool.name === 'bash' || tool.name === 'pwsh'
-            ? parseBashHead(typeof tool.result === 'string' ? tool.result : '')
-            : undefined;
+    // 正文外置时 ops 条目里没有 `result` 全文，但「库外输出」的预览开头就是原文开头 —— 头在那儿。
+    const isShell = tool.name === 'bash' || tool.name === 'pwsh';
+    const shellText =
+        typeof tool.result === 'string' ? tool.result : (tool.output === undefined ? '' : tool.output.preview.head);
+    const bash = isShell ? parseBashHead(shellText) : undefined;
     // 失败原因排在输出前面：坏入参的工具**根本没有 result**，这时「为什么失败」就是全部正文。
     // 入参校验失败（模型漏给必填参数）翻成人话，原文收在下面 —— 2026-12-12 用户裁「只改显示层」。
     const humanized = tool.error === undefined ? undefined : humanizeToolError(tool.error.message);
@@ -399,8 +407,7 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                           : `${humanized.summary}\n\n—— 原始报错 ——\n${humanized.raw}`,
                   failed: true,
               };
-    // 参数行：**不依赖 result** —— 运行中的卡片也要看得到 cwd / 超时 / 后台（那是人最想确认的）。
-    const isShell = tool.name === 'bash' || tool.name === 'pwsh';
+    // 参数行：**不依赖 result** —— 运行中的卡片也要看得到 cwd / 限时 / 后台（那是人最想确认的）。
     const shellArgs = isShell ? bashArgsOf(tool.args) : [];
     // 两条判据：`output` = 正文在库外（超 64KB）；否则用 `result`（小输出 / 老数据）
     const bashBody =
@@ -408,7 +415,7 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     // 有头的时候**不要再回退到整段文本**：那份文本开头就是 10 行头，等于把人刚省掉的噪音又显示一遍。
     // 头在、正文空 = 这条命令没输出，正文块就不出（事实行里已经有「退出 0 · 0 B」）。
     const plain = bash === undefined ? outputOf(tool.result) : undefined;
-    const output = failure ?? offloadedOf(tool.output) ?? bashBody ?? plain;
+    const output = failure ?? offloadedOf(tool.output, isShell) ?? bashBody ?? plain;
     // 参数行 + 事实行：一眼看到「这条命令在什么条件下跑的、结果多大多久」
     const meta = [...shellArgs, ...(bash === undefined ? [] : bashFactsOf(bash.fields))];
     // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：

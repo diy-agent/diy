@@ -7,7 +7,7 @@
 //   ③ 宿主没给 background 时：**参数与描述里那一句都不出现**（不告诉模型一个必然失败的选择）
 //   ④ 宿主切面按顺序被调：audit(bash-start) → onSpawn → audit(bash-end) → onEnd
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -122,10 +122,15 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
         expect(tool.description).not.toContain(process.cwd());
         expect(tool.description).not.toContain('省略 = 房间目录');
         expect(tool.description).toContain('必填');
-        // 给范例（2026-12-12 用户：工具帮助要带范例）—— 范例里同时给 command 与 cwd，
-        // 但**不能带真路径**（同上：描述不许依赖 cwd），用占位符。
+        // 给范例（2026-12-12 用户：工具帮助要带范例）—— **范例里必须含所有必填参数**：
+        // 2026-12-12 真事故：范例只写了 command 与 cwd，模型照抄⇒ 漏 description ⇒ 整步被拒
+        // （同一个模型在 25 步里踩了 4 次，dsh 那边的对策就是「说明里明说先写 description」）。
+        // 但不能带真路径（同上：描述不许依赖 cwd），用占位符。
         expect(tool.description).toContain('调用范例');
         expect(tool.description).toContain('"cwd"');
+        expect(tool.description).toContain('"description"');
+        // 硬指令：与 dsh 的「Provide `description` before `command`」等价的一句
+        expect(tool.description).toContain('先写 `description`');
     });
 
     it('绕开 schema 直接调（缺 cwd）：不执行、不回退，返回「工作目录必填」', async () => {
@@ -174,6 +179,34 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
         const out = String(await tool.execute({ command: 'pwd', cwd: 'sub' }));
         expect(out).toContain(`cwd: ${join(base, 'sub')}`);
         rmSync(base, { recursive: true, force: true });
+    });
+
+    it('命令里又写 `cd X && …`：把 X 折进目录，真在那个目录里跑（2026-12-12）', async () => {
+        const base = mkdtempSync(join(tmpdir(), 'shell-cd-'));
+        const sub = join(base, 'sub');
+        mkdirSync(sub);
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: base,
+            limits: { bashTimeoutMs: 5_000 },
+        }) as unknown as Executable;
+
+        // 参数给的是房间目录（很多人就是填个常量），真正想去的是命令里的 sub
+        const out = String(await tool.execute({ command: `cd ${sub} && pwd`, cwd: base }));
+        expect(out).toContain(`cwd: ${sub}`);
+        // pwd 吐的是物理路径（macOS 的 /var → /private/var），两种都认
+        expect(out).toContain(realpathSync(sub) + '\n');
+        rmSync(base, { recursive: true, force: true });
+    });
+
+    it('cd 折出来但目录不存在：当场说清是那个目录（不是房间目录）', async () => {
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: process.cwd(),
+            limits: { bashTimeoutMs: 5_000 },
+        }) as unknown as Executable;
+
+        const out = String(await tool.execute({ command: 'cd /definitely/not/here && ls', cwd: process.cwd() }));
+        expect(out).toContain('[工作目录不可用]');
+        expect(out).toContain('/definitely/not/here');
     });
 
     it('cwd 不存在：当场说清（不交给 spawn 报 ENOENT），且不改用别的目录跑', async () => {
