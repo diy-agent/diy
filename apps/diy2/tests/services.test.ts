@@ -10,7 +10,7 @@
 //
 // 为什么用真进程：这套东西的价值全在「端口 / pid 的真实行为」上，mock 掉的正是要验的部分。
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -30,6 +30,8 @@ import {
     serviceStatus,
     startService,
     stopService,
+    restartService,
+    updateServiceConfig,
     writeServiceDecl,
     type ServiceDecl,
 } from '../server/services';
@@ -416,4 +418,75 @@ describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
         await sup.tick();
         expect(events.join(' | ')).toContain('stuck');
     }, 30_000);
+});
+
+describe('S7 改开关不许弄丢登记里的其它字段（2026-12-12 的 bug）', () => {
+    it('autoStart 写回后：url / usage / dsn 还在，`${DIY2_DEVICE_HOME}` 没被展开', async () => {
+        const dir = join(deviceHome, 'services', 'web');
+        const { mkdirSync } = await import('node:fs');
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, 'service.json');
+        // 人手写的登记：带占位、带 url/usage/dsn、还带一个我们不认识的键
+        writeFileSync(
+            file,
+            JSON.stringify(
+                {
+                    desc: '登记原文',
+                    command: '${DIY2_DEVICE_HOME}/bin/run',
+                    args: ['--data', '${DIY2_DEVICE_HOME}/data'],
+                    cwd: '${DIY2_DEVICE_HOME}',
+                    port: 41_800,
+                    path: '/',
+                    autoStart: true,
+                    url: 'http://127.0.0.1:41800/',
+                    usage: '打开地址看结果',
+                    dsn: 'http://k@127.0.0.1:41800/1',
+                    customField: '别人的扩展字段',
+                },
+                null,
+                4,
+            ),
+            'utf8',
+        );
+
+        await updateServiceConfig(deviceHome, 'web', { autoStart: false });
+
+        const text = readFileSync(file, 'utf8');
+        const back = JSON.parse(text) as Record<string, unknown>;
+        expect(back['autoStart']).toBe(false);
+        // 这三项是上一版会被整段抹掉的
+        expect(back['url']).toBe('http://127.0.0.1:41800/');
+        expect(back['usage']).toBe('打开地址看结果');
+        expect(back['dsn']).toBe('http://k@127.0.0.1:41800/1');
+        // 占位符必须还是原文（解析时展开、写回就烧硬了）
+        expect(text).toContain('${DIY2_DEVICE_HOME}');
+        // 不认识的字段也不动
+        expect(back['customField']).toBe('别人的扩展字段');
+    });
+
+    it('改一个不存在的服务：报错说清是哪个文件', async () => {
+        await expect(updateServiceConfig(deviceHome, 'nope', { autoStart: false })).rejects.toThrow(/读不了登记/);
+    });
+});
+
+describe('S8 重起不许顺手杀别人的进程', () => {
+    it('端口被别人占着时重启直接拒绝，那个进程还活着', async () => {
+        const port = 42_000 + Math.floor(Math.random() * 500);
+        const squatter = (await import('node:child_process')).spawn(process.execPath, ['-e', squatterScript], {
+            env: { ...process.env, PORT: String(port) },
+            stdio: 'ignore',
+        });
+        cleanups.push(async () => {
+            squatter.kill('SIGKILL');
+        });
+        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+
+        // 登记指向一个「起了就退」的命令 + 探活必然失败 ⇒ 状态是 blocked / 认领不来
+        await writeServiceDecl(deviceHome, { ...httpService('web', port), path: '/nope', args: ['-e', 'process.exit(1)'] });
+        await startService(deviceHome, 'web', { waitMs: 1_000 }).catch(() => undefined);
+
+        await expect(restartService(deviceHome, 'web')).rejects.toThrow(/端口|别人的进程/);
+        // 关键：那个「不是我们的」进程没有被杀掉
+        expect(await portListening(port)).toBe(true);
+    }, 25_000);
 });

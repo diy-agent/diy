@@ -267,6 +267,8 @@ export async function writeServiceDecl(deviceHome: string, decl: ServiceDecl): P
         env: { ...decl.env },
         startTimeoutMs: decl.startTimeoutMs,
         ...(decl.dsn === '' ? {} : { dsn: decl.dsn }),
+        ...(decl.url === '' ? {} : { url: decl.url }),
+        ...(decl.usage === '' ? {} : { usage: decl.usage }),
     };
     await writeFile(path, `${JSON.stringify(body, null, 4)}\n`, 'utf8');
     return path;
@@ -512,15 +514,54 @@ export async function updateServiceConfig(
     name: string,
     patch: { readonly autoStart?: boolean; readonly stopWithApp?: boolean },
 ): Promise<ServiceStatus> {
-    const decl = await readServiceDecl(deviceHome, name);
-    if (decl === null) throw new Error(`没有这个服务：${name}（登记文件 ${declPath(deviceHome, name)}）`);
-    await writeServiceDecl(deviceHome, {
-        ...decl,
-        autoStart: patch.autoStart ?? decl.autoStart,
-        stopWithApp: patch.stopWithApp ?? decl.stopWithApp,
-    });
+    if (!NAME_RE.test(name)) throw new Error(`服务名不合法：${name}`);
+    const path = declPath(deviceHome, name);
+    /*
+     * **在原始 JSON 上打补丁**，而不是 `parse → 改 → 写回`（2026-12-12 的 bug）：
+     * 解析会把 `${DIY2_DEVICE_HOME}` 这类占位**展开成绝对路径**，写回就把人的模板烧硬了；
+     * 而且 `writeServiceDecl` 只序列化它认识的字段 —— 上一版正好漏了 `url` / `usage`，
+     * 于是「在界面上点一下 autoStart 开关」，这个服务的地址与「怎么用」就整段消失
+     * （真机上验到，不是推演）。
+     *
+     * 所以这里只碰两个键，其余字段（包括我们不认识的）原样留着。
+     */
+    let raw: Record<string, unknown>;
+    try {
+        const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+        if (typeof parsed !== 'object' || parsed === null) throw new Error('登记不是一个对象');
+        raw = { ...(parsed as Record<string, unknown>) };
+    } catch (cause) {
+        throw new Error(`读不了登记：${path}（${cause instanceof Error ? cause.message : String(cause)}）`);
+    }
+    if (patch.autoStart !== undefined) raw['autoStart'] = patch.autoStart;
+    if (patch.stopWithApp !== undefined) raw['stopWithApp'] = patch.stopWithApp;
+    await mkdir(serviceDir(deviceHome, name), { recursive: true });
+    await writeFile(path, `${JSON.stringify(raw, null, 4)}\n`, 'utf8');
     log.info('改服务登记', { service: name, autoStart: patch.autoStart, stopWithApp: patch.stopWithApp });
     return (await serviceStatus(deviceHome, name))!;
+}
+
+/**
+ * 重起 = 停 + 起，但**不许顺手杀别人**。
+ *
+ * 上一版是 `stopService(..., {force: true})` —— 界面上点「重起」，如果那个端口被一个
+ * 无关进程占着，就把人家 SIGKILL 了（force 的语义是「人明确知道自己在停别人的东西」，
+ * 不该由一个「重起」按钮替人做主）。现在碰到「不是本实例起的 / 端口被别人占着」就报错，
+ * 把判断权交回去（人想强停可以 `diy2 service stop <name> --force`）。
+ */
+export async function restartService(deviceHome: string, name: string): Promise<ServiceStatus> {
+    const current = await serviceStatus(deviceHome, name);
+    if (current === null) throw new Error(`没有这个服务：${name}（登记文件 ${declPath(deviceHome, name)}）`);
+    if (current.state === 'running' && !current.owned) {
+        throw new Error(
+            `端口 ${String(current.port ?? '?')} 上不是本实例起的进程（pid ${String(current.pid ?? '?')}）—— 先自己处理它，或 \`diy2 service stop ${name} --force\``,
+        );
+    }
+    if (current.state === 'blocked') {
+        throw new Error(`${name} 现在是「端口被占」：${current.message ?? '端口上有别人的进程'} —— 先处理占用，再重起`);
+    }
+    await stopService(deviceHome, name);
+    return startService(deviceHome, name);
 }
 
 /**
