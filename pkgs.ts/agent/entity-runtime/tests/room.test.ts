@@ -145,6 +145,26 @@ describe('BotActor', () => {
         expect(h.room.deliveries()[0]?.state).toBe('delivered');
     });
 
+    it('快照是「它在干什么」的唯一读端：五个投影都是它的薄投影（u262）', async () => {
+        const h = makeRoom({ hang: true });
+        const running = h.room.say({ text: '在跑', author: HUMAN });
+        await waitFor(() => h.room.busy());
+
+        const snap = h.room.snapshotOf(BOT_A.id);
+        expect(snap.running).toBe(true);
+        expect(snap.hasWork).toBe(true);
+        expect(snap.turn).toBeDefined();
+        // 三个旧投影必须与快照逐项一致，不能各算各的
+        expect(h.room.runningBots()).toEqual([BOT_A.id]);
+        expect(h.room.runningTurns()).toEqual([{ botId: BOT_A.id, ...snap.turn! }]);
+        expect(h.room.snapshots().find((item) => item.botId === BOT_A.id)?.queued).toBe(0);
+
+        h.room.cancel();
+        await running;
+        expect(h.room.snapshotOf(BOT_A.id).running).toBe(false);
+        expect(h.room.runningBots()).toEqual([]);
+    });
+
     it('显式 recipients = 开会：不解析 @', async () => {
         const h = makeRoom();
         await h.room.say({ text: '没有 at 的一段话', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });

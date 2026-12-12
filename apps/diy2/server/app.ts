@@ -2404,7 +2404,9 @@ export async function createDiy2App(opts: {
                     const rows: BotRow[] = [];
                     for (const spec of store.listRooms()) {
                         const hot = rooms.get(spec.id);
-                        const running = new Set(hot === undefined ? [] : hot.runningBots());
+                        // 一个快照拿全（2026-12-12，u262）：在跑 / 排队 都从它推，不再各问一个方法
+                        const snapshots = hot?.snapshots() ?? [];
+                        const running = new Set(snapshots.filter((snapshot) => snapshot.running).map((snapshot) => snapshot.botId));
                         /*
                          * 提问的 `owner` 才是「谁在等回答」；老数据 / 非成员发起的归不到人，不进表。
                          *
@@ -2423,7 +2425,9 @@ export async function createDiy2App(opts: {
                          * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
                          * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
                          */
-                        const queued = hot?.queuedByBot() ?? new Map<string, number>();
+                        const queued = new Map(
+                            snapshots.filter((snapshot) => snapshot.queued > 0).map((snapshot) => [snapshot.botId, snapshot.queued]),
+                        );
                         /*
                          * 候选成员 = 房间成员。
                          *

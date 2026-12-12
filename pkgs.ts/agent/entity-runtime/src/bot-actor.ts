@@ -84,6 +84,21 @@ import type {
     TurnEndReason,
 } from './types';
 
+/**
+ * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
+ *
+ * 三个字段回答三个不同的问题，**不要拿错**：
+ *   · `running`：引擎真的转起来了（`pump()` 置位）—— 面板说「在跑」用它
+ *   · `hasWork`：在跑 **或** 队列里还有没消费的 —— 判「复用当前轮还是新开一轮」用它
+ *   · `turn`：当前轮的身份（没在跑就没有）
+ */
+export interface BotSnapshot {
+    readonly botId: string;
+    readonly running: boolean;
+    readonly hasWork: boolean;
+    readonly turn?: { readonly turnId: string; readonly startedAt: number };
+}
+
 export interface SessionInfo {
     botId: string;
     name: string;
@@ -578,9 +593,33 @@ export class BotActor {
         return member === undefined ? undefined : this.member(member.botId);
     }
 
+    /**
+     * 一个成员此刻的快照 —— **「它在干什么」的唯一读端**（2026-12-12，u262）。
+     *
+     * 以前这个事实有五个出口（`busy` / `busyOf` / `runningBots` / `runningTurns` /
+     * `queuedByBot`），调用方各挑一个，于是同一个问题在不同地方得出不同答案。
+     * 现在五个都是它的薄投影：在跑 = `pumping`，有活 = `hasWork`，当前轮 = `turn`。
+     * 排队数要查库，单独走 `snapshots()`（每个成员一条 SQL 太浪费）。
+     */
+    snapshotOf(botId: string): BotSnapshot {
+        const engine = this.sessions.get(botId);
+        const turn = engine?.currentTurn;
+        return {
+            botId,
+            running: engine?.pumping === true,
+            hasWork: engine?.hasWork === true,
+            ...(turn === undefined ? {} : { turn }),
+        };
+    }
+
+    /** 全体成员的快照（含排队数，一次库查） */
+    snapshots(): Array<BotSnapshot & { queued: number }> {
+        const queued = this.queuedByBot();
+        return this.members().map((bot) => ({ ...this.snapshotOf(bot.id), queued: queued.get(bot.id) ?? 0 }));
+    }
+
     busy(): boolean {
-        for (const session of this.sessions.values()) if (session.busy) return true;
-        return false;
+        return this.members().some((bot) => this.snapshotOf(bot.id).running);
     }
 
     /**
@@ -591,7 +630,7 @@ export class BotActor {
      * （表现为「同一个人连说两句变成两个 turn」）。
      */
     private busyOf(botId: string): boolean {
-        return this.sessions.get(botId)?.hasWork === true;
+        return this.snapshotOf(botId).hasWork;
     }
 
     // ── 时间线 ─────────────────────────────────────────────────
@@ -1128,9 +1167,9 @@ export class BotActor {
      * 「在跑却写排队中」（2026-11-26 报过）。现在只有 session 自己说那句话。
      */
     runningBots(): string[] {
-        return this.members()
-            .filter((bot) => this.sessions.get(bot.id)?.busy === true)
-            .map((bot) => bot.id);
+        return this.snapshots()
+            .filter((snapshot) => snapshot.running)
+            .map((snapshot) => snapshot.botId);
     }
 
     /**
@@ -1156,12 +1195,9 @@ export class BotActor {
      * 直接读 session 的 `currentTurn` —— 不再拿 `turnStarts` 那份副本去筛。
      */
     runningTurns(): Array<{ botId: string; turnId: string; startedAt: number }> {
-        const out: Array<{ botId: string; turnId: string; startedAt: number }> = [];
-        for (const bot of this.members()) {
-            const turn = this.sessions.get(bot.id)?.currentTurn;
-            if (turn !== undefined) out.push({ botId: bot.id, ...turn });
-        }
-        return out;
+        return this.snapshots().flatMap((snapshot) =>
+            snapshot.turn === undefined ? [] : [{ botId: snapshot.botId, ...snapshot.turn }],
+        );
     }
 
     /**
