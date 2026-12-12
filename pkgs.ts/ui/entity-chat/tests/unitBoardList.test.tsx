@@ -392,7 +392,8 @@ describe('当前批次（2026-12-12：批次从标签升级成独立实体）', 
         };
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html).toContain('批 1');
-        expect(html).toContain('表格重做');
+        // 2026-12-12 用户：批次 title 不占地方（真源在 `</>` 的 YAML 里）
+        expect(html).not.toContain('表格重做');
         // C 版（2026-12-12 选定）：进度写成「已完成 x / 总数」，另挂「待验收 y」
         expect(html).toContain('已完成 1 / 2');
         expect(html).toContain('待验收 1');

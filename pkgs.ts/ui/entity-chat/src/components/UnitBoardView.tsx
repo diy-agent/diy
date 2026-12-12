@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { Button } from '@diy-agent/ui-shadcn';
+import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@diy-agent/ui-shadcn';
 
 import type { UnitBatchView, UnitItem } from '@diy-agent/chat-transport-rpc';
 import { BatchPanel } from './BatchPanel';
@@ -110,6 +110,7 @@ function WorkCard({
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
         //   hover 只提描边与一描白（`foreground/5`），不再整张换底  —— 换底会跟展开状态搞混。
         <div
+            id={`unit-${unit.id}`}
             className={`overflow-hidden rounded-lg border bg-card shadow-sm transition-colors ${
                 expanded ? 'border-sky-500/40' : 'border-border hover:border-muted-foreground/30'
             }`}
@@ -194,24 +195,48 @@ function WorkCard({
                     {/* 批注两档（2026-12-10）：待改归 bot、待复查归人 —— 人才知道什么时候回来看 */}
                     {/* 状态用**小圆点 + 文字**，不要整颗染色（2026-12-10 用户：颜色太多会读成另一种状态）。
                         amber = 等 bot 改，sky = 等你看 —— 颜色只当记号，力量留给动作按钮。 */}
-                    {/* 2026-12-12 用户：三处都要、文字换图标 —— 图标 + 数字，解释在 hover 里 */}
+                    {/* 2026-12-12 用户：三处都要、文字换图标；图标要能解释（tooltip）也要能点（展开看意见） */}
                     {toFix > 0 && (
-                        <span
-                            title={`${String(toFix)} 条意见还没改（bot 的活）`}
-                            className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground"
-                        >
-                            <Pencil className="size-3 text-amber-500" aria-hidden />
-                            {toFix}
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger
+                                render={
+                                    <button
+                                        type="button"
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            if (!expanded) onToggle();
+                                        }}
+                                        aria-label={`${String(toFix)} 条意见还没改（bot 的活）—— 点开这条看意见`}
+                                        className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground hover:text-foreground"
+                                    >
+                                        <Pencil className="size-3 text-amber-500" aria-hidden />
+                                        {toFix}
+                                    </button>
+                                }
+                            />
+                            <TooltipContent>{`${String(toFix)} 条意见还没改（bot 的活）—— 点开看意见`}</TooltipContent>
+                        </Tooltip>
                     )}
                     {toCheck > 0 && (
-                        <span
-                            title={`${String(toCheck)} 条改完了、等你复查`}
-                            className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground"
-                        >
-                            <Eye className="size-3 text-sky-500" aria-hidden />
-                            {toCheck}
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger
+                                render={
+                                    <button
+                                        type="button"
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            if (!expanded) onToggle();
+                                        }}
+                                        aria-label={`${String(toCheck)} 条改完了、等你复查 —— 点开这条看意见`}
+                                        className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground hover:text-foreground"
+                                    >
+                                        <Eye className="size-3 text-sky-500" aria-hidden />
+                                        {toCheck}
+                                    </button>
+                                }
+                            />
+                            <TooltipContent>{`${String(toCheck)} 条改完了、等你复查 —— 点开看意见`}</TooltipContent>
+                        </Tooltip>
                     )}
                     {unit.status === 'closed' ? (
                                                 <Button
@@ -436,6 +461,7 @@ function WorkList({
     onAcceptAll,
     onAcceptBatch,
     onKick,
+    onOpenUnit,
     onAnnotate,
     closedOrder,
     batch,
@@ -457,6 +483,8 @@ function WorkList({
     onAcceptBatch: () => void;
     /** 踢出：把一条从当前批移走（那条回待选池） */
     onKick: (id: string) => void;
+    /** 从批次卡点进来：展开那条需求并滚到它（看批注全文） */
+    onOpenUnit: (id: string) => void;
     onAnnotate: (id: string, text: string) => Promise<boolean>;
     /** 历史顺序（服务端已按「最后关闭时间」倒序）—— 刚完成/取消的那条排最前 */
     closedOrder: readonly string[];
@@ -547,6 +575,7 @@ function WorkList({
                     onAccept={onAcceptBatch}
                     onKick={onKick}
                     onClose={onCloseBatch}
+                    onOpenUnit={onOpenUnit}
                 />
             ) : (
                 <OpenBatchForm pool={current} onCreate={onSaveBatch} />
@@ -651,6 +680,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     return (
+        <TooltipProvider>
         <div className="flex h-full min-w-0 flex-col">
             {/* 标题栏：任务名 + 计数 + 源码开关（这一页的「头」只该有一个） */}
             <div className="flex items-center gap-2 border-b border-border bg-card px-3 py-2">
@@ -825,6 +855,13 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         onAcceptAll={(id) => acceptAll(id)}
                         onAcceptBatch={() => void acceptBatch()}
                         onKick={(id) => void kickUnit(id)}
+                        onOpenUnit={(id) => {
+                            setExpanded((prev) => new Set(prev).add(id));
+                            // 滚过去：卡在下面的池子里，展开后要看得见它（下一帧再滚，等 DOM 更新）
+                            requestAnimationFrame(() => {
+                                document.getElementById(`unit-${id}`)?.scrollIntoView({ block: 'center' });
+                            });
+                        }}
                         onAnnotate={(id, text) => annotate(id, text)}
                         closedOrder={board?.closed ?? []}
                         batch={board?.batch ?? null}
@@ -836,5 +873,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
 
             {error !== null && <div className="px-3 py-1 text-[11px] text-destructive">{error}</div>}
         </div>
+        </TooltipProvider>
     );
 }
