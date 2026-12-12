@@ -11,7 +11,7 @@ import { RpcSchema } from '@diy-agent/rpc';
 
 import { ServiceStatusSchema } from '@diy-agent/protocol';
 
-import { autoStartServices, listServices, serviceLog, serviceStatus, startService, stopService } from '../../server/services';
+import { autoStartServices, listServices, restartService, serviceLog, serviceStatus, startService, stopService } from '../../server/services';
 import { join } from 'node:path';
 
 function deviceHomeOf(home: string | undefined): string {
@@ -121,11 +121,7 @@ export function servicesHandlers(): {
             stop: async ({ input }) => ({
                 service: await stopService(deviceHomeOf(input.home), input.name, { force: input.force }),
             }),
-            restart: async ({ input }) => {
-                const home = deviceHomeOf(input.home);
-                await stopService(home, input.name, { force: true });
-                return { service: await startService(home, input.name) };
-            },
+            restart: async ({ input }) => ({ service: await restartService(deviceHomeOf(input.home), input.name) }),
             logs: async ({ input }) => {
                 const home = deviceHomeOf(input.home);
                 const status = await required(home, input.name);

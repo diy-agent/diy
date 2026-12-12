@@ -33,7 +33,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
-import { listServices, logPath, serviceLog, startService, stopService, updateServiceConfig } from './services';
+import { listServices, logPath, restartService, serviceLog, startService, stopService, updateServiceConfig } from './services';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
@@ -3222,10 +3222,8 @@ export async function createDiy2App(opts: {
                 stop: async ({ input }) => ({
                     service: await stopService(config.deviceHome, input.name, { force: input.force === true }),
                 }),
-                restart: async ({ input }) => {
-                    await stopService(config.deviceHome, input.name, { force: true });
-                    return { service: await startService(config.deviceHome, input.name) };
-                },
+                /** 重起：判据在 `restartService`（碰见「别人的进程」就报错，不替人强杀） */
+                restart: async ({ input }) => ({ service: await restartService(config.deviceHome, input.name) }),
                 logs: async ({ input }) => ({
                     name: input.name,
                     logFile: logPath(config.deviceHome, input.name),
