@@ -22,6 +22,11 @@ export interface EffectiveArgs {
     args: Record<string, unknown>;
     /** 模型**没发**、由代码补上缺省值的键名（按参数定义顺序） */
     defaulted: string[];
+    /**
+     * **必填而模型没发**的键名（2026-12-12）：没有缺省可补，这一调用会被工具拒掉。
+     * 与 `defaulted` 分开 —— 前者是「补上了、能跑」，这是「漏了、不跑」，显示层文案不一样。
+     */
+    missing?: string[];
 }
 
 function num(v: unknown): number | undefined {
@@ -49,6 +54,14 @@ export function effectiveBashArgs(raw: unknown): EffectiveArgs {
     const background = src.background === true;
     if (src.background === undefined) defaulted.push("background");
 
+    /*
+     * `cwd`（2026-12-12 起工具里是**必填**参数，不再有「省略 = 房间目录」）：没给就是一次会被工具拒掉的调用，
+     * 记进 `missing`（不是 `defaulted`）—— 不补、也不假装补了。
+     */
+    const rawCwd = typeof src.cwd === "string" ? src.cwd.trim() : "";
+    const missing: string[] = [];
+    if (rawCwd === "") missing.push("cwd");
+
     const rawTimeout = num(src.timeout);
     let timeout: number;
     if (rawTimeout === undefined) {
@@ -64,7 +77,9 @@ export function effectiveBashArgs(raw: unknown): EffectiveArgs {
             command: typeof src.command === "string" ? src.command : "",
             timeout,
             background,
+            ...(rawCwd === "" ? {} : { cwd: rawCwd }),
         },
         defaulted,
+        ...(missing.length > 0 ? { missing } : {}),
     };
 }

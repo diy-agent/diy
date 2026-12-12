@@ -2039,6 +2039,8 @@ function makeShellTools(cwd: string, limits: LocalAgentLimits, taskUri: string, 
                         command: eff.args.command as string,
                         timeout: eff.args.timeout as number,
                         background: eff.args.background as boolean,
+                        // cwd 必填（2026-12-12）：模型写了就原样交上去；没写这一档不补缺省，留给显示层标「缺」
+                        ...(typeof eff.args.cwd === "string" ? { cwd: eff.args.cwd } : {}),
                     };
                 },
                 onSpawn: (pid, call) => {
@@ -2078,10 +2080,17 @@ function makeShellTools(cwd: string, limits: LocalAgentLimits, taskUri: string, 
                 // ── 后台模式（##408 刀 8）──
                 // 前台 = 阻塞到结束；后台 = 立即返回 id + 日志路径，结束时插话唤醒。
                 // 缺省**不设超时**（##454，前台后台同一条规则）；显式正数才真的到点整组 SIGTERM。
-                background: async ({ command, timeoutMs, toolCallId }) => {
+                background: async ({ command, timeoutMs, toolCallId, cwd: jobCwd }) => {
+                    /*
+                     * 后台命令的目录 = **工具参数里那个 cwd**（2026-12-12 修）：
+                     * 以前这里一律用房间目录，`background: true, cwd: /x` 在前台有意义、转到后台就悄悄换了目录，
+                     * 而回执 / 审计 / 进程名册记的也是房间目录 —— 静默跑错地方。
+                     * `cwd` 参数必填后这条更必须对齐：工具层已把相对路径解析成绝对路径并确认存在，这里直接用。
+                     */
+                    const dir = jobCwd ?? cwd;
                     const proc = await runRegistry.spawn({
                         command,
-                        cwd,
+                        cwd: dir,
                         ...(toolCallId && anchor
                             ? {
                                   origin: {
@@ -2094,9 +2103,9 @@ function makeShellTools(cwd: string, limits: LocalAgentLimits, taskUri: string, 
                             : { origin: { taskUri } }),
                         ...(timeoutMs > 0 ? { deadlineMs: timeoutMs } : {}),
                     });
-                    appendAudit(home, { phase: "bash-background", taskUri, cwd, command, result: proc.id });
+                    appendAudit(home, { phase: "bash-background", taskUri, cwd: dir, command, result: proc.id });
                     if (proc.pid !== undefined) {
-                        ownedGroups.record(proc.pid, { at: proc.startedAt, command, cwd, taskUri, runId: proc.id });
+                        ownedGroups.record(proc.pid, { at: proc.startedAt, command, cwd: dir, taskUri, runId: proc.id });
                     }
                     if (proc.state === "failed") {
                         // 起不来的必须**抛**（命令根本没跑，不是结果）—— 与前台 spawn 失败同口径。
@@ -2106,7 +2115,7 @@ function makeShellTools(cwd: string, limits: LocalAgentLimits, taskUri: string, 
                         invariant(
                             false,
                             "agent/background-spawn-failed",
-                            `${proc.error ?? "未知原因"}（工作目录：${cwd}）`,
+                            `${proc.error ?? "未知原因"}（工作目录：${dir}）`,
                         );
                     }
                     return [
@@ -6160,6 +6169,8 @@ export class LocalAgentManager {
                                         ? {
                                               execArgs: effArgs.args as unknown as JSONVal,
                                               execDefaults: effArgs.defaulted,
+                                              // 必填而模型没给（cwd）：显示层要与「补缺省」分开说
+                                              ...(effArgs.missing ? { execMissing: effArgs.missing } : {}),
                                           }
                                         : {}),
                                     status: "running",

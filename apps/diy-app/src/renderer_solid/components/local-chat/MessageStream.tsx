@@ -587,17 +587,25 @@ function ToolBody(props: {
         const def = new Set(
             Array.isArray(n().attrs.execDefaults) ? (n().attrs.execDefaults as unknown[]).map((k) => String(k)) : [],
         );
+        // 必填而模型没给（目前只有 bash 的 `cwd`，2026-12-12）：那一行不在 args 里，单独说一句
+        const miss = Array.isArray(n().attrs.execMissing)
+            ? (n().attrs.execMissing as unknown[]).map((k) => String(k))
+            : [];
         const json = JSON.stringify(eff, null, 2);
-        if (def.size === 0) return json;
-        // 逐行标注「这行是补的」：JSON 里看不出"显式 false"和"没传补 false"的区别，
-        // 而这恰恰是用户要判断的那件事 —— 只能在这里标。
-        return json
-            .split("\n")
-            .map((line) => {
-                const m = /^\s*"([^"]+)":/.exec(line);
-                return m && def.has(m[1]!) ? `${line}   // 缺省值（模型没发）` : line;
-            })
-            .join("\n");
+        const body =
+            def.size === 0
+                ? json
+                : // 逐行标注「这行是补的」：JSON 里看不出"显式 false"和"没传补 false"的区别，
+                  // 而这恰恰是用户要判断的那件事 —— 只能在这里标。
+                  json
+                      .split("\n")
+                      .map((line) => {
+                          const m = /^\s*"([^"]+)":/.exec(line);
+                          return m && def.has(m[1]!) ? `${line}   // 缺省值（模型没发）` : line;
+                      })
+                      .join("\n");
+        if (miss.length === 0) return body;
+        return `${body}\n// 必填但模型没给：${miss.join("、")} —— 缺省值不存在，本次调用被工具拒绝`;
     };
     return (
         <div class="space-y-1 font-mono" data-tool-body>

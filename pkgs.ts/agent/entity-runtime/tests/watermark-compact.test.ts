@@ -60,7 +60,8 @@ describe('轮内首次超线：折叠之外还真压一次', () => {
             mockStream: (call) => {
                 if (round === 1 && call === 0) {
                     // 40k 字符 ≈ 10k token，单独就超过触发线
-                    return toolCall('c1', 'bash', { command: "printf 'x%.0s' {1..40000}" });
+                    // `cwd` 是 bash 的必填参数（2026-12-12）：模型不给会被 schema 挡掉，这一步就不再是「40k 输出」
+                    return toolCall('c1', 'bash', { command: "printf 'x%.0s' {1..40000}", cwd: tmpdir() });
                 }
                 return sayAndStop(round === 0 ? '好' : '收到');
             },

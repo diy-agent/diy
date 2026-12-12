@@ -9,8 +9,19 @@ import { effectiveBashArgs } from "../../src/shared/tool-args";
 describe("effectiveBashArgs", () => {
     it("模型只发 command ⇒ timeout 缺省 = 0（不设超时），background = false，两者都标 defaulted", () => {
         const r = effectiveBashArgs({ command: "ls" });
+        // cwd 自 2026-12-12 起是工具里的必填参数：没给进 `missing`（不是 defaulted —— 没有缺省可补）
         expect(r.args).toEqual({ command: "ls", timeout: 0, background: false });
         expect(r.defaulted).toEqual(["background", "timeout"]);
+        expect(r.missing).toEqual(["cwd"]);
+    });
+
+    it("cwd 原样进入生效参数（必填参数，不补缺省）", () => {
+        const r = effectiveBashArgs({ command: "ls", cwd: "/tmp/x" });
+        expect(r.args.cwd).toBe("/tmp/x");
+        expect(r.defaulted).not.toContain("cwd");
+        expect(r.missing).toBeUndefined();
+        // 空白也算没给
+        expect(effectiveBashArgs({ command: "ls", cwd: "  " }).missing).toEqual(["cwd"]);
     });
 
     it("显式 timeout 一律尊重（不因前台/后台而变）", () => {
@@ -66,6 +77,7 @@ describe("effectiveBashArgs", () => {
             const r = effectiveBashArgs(bad);
             expect(r.args).toEqual({ command: "", timeout: 0, background: false });
             expect(r.defaulted).toEqual(["background", "timeout"]);
+            expect(r.missing).toEqual(["cwd"]);
         }
     });
 
