@@ -230,13 +230,18 @@ export function healthOf(input: HealthInput): HealthReport {
         const minutes = Math.round(restarts.windowMs / 60_000);
         const uptime =
             restarts.avgUptimeMs === undefined ? '' : `，平均存活 ${(restarts.avgUptimeMs / 1000).toFixed(1)}s`;
+        // 判据看**形状**，不只看次数：手动 `--restart` 三次（十分钟内、每次活了几分钟）是 warn；
+        // 「上一任根本没活过 60s」才是 bad —— 只有 keepalive / 循环脚本会这样。
+        const bursting = restarts.avgUptimeMs !== undefined && restarts.avgUptimeMs < 60_000;
         checks.push({
-            level: restarts.count >= STORM_BAD_COUNT ? 'bad' : 'warn',
+            level: bursting || restarts.count >= STORM_BAD_COUNT ? 'bad' : 'warn',
             what: 'restarts',
             detail: `最近 ${String(minutes)} 分钟启动 ${String(restarts.count)} 次${uptime}`,
             hint:
-                '如果不是你自己刚 restart 过几次，那就是外部在循环拉起（launchd job / 定时任务 / while 循环）。' +
-                '`diy2 ops health` 会列出可疑的 launchd job（拆法：launchctl remove <label>）—— 拆它，比继续重启更快',
+                bursting
+                    ? '每次都没活过一分钟：有外部 keepalive 在循环拉起（launchd job / 定时任务 / while 循环）。' +
+                      '`diy2 ops health` 会列出可疑的 launchd job（拆法：launchctl bootout <domain>/<label>）—— 拆它，比继续重启更快'
+                    : '如果不是你自己刚 restart 过几次，值得查一下是谁在重启（`diy2 ops health` 会列出可疑的 launchd job）',
         });
     }
 
@@ -359,7 +364,9 @@ export function healthOf(input: HealthInput): HealthReport {
 
 /** 一句话摘要（启动行 / CLI / bot 直接念给人听都用它） */
 export function healthLine(report: HealthReport): string {
-    const worst = report.checks.find((check) => check.level !== 'ok');
+    // 先挑 bad 再挑第一个非 ok：`restarts` 恒在最前，不让一条 warn 把同报告的 bad（lag 6s /
+    // 数据超预算）盖成一句话。
+    const worst = report.checks.find((check) => check.level === 'bad') ?? report.checks.find((check) => check.level !== 'ok');
     if (worst === undefined) return `健康：ok（观测数据合计 ${mb(report.data.totalBytes)}）`;
     return `健康：${report.verdict} · ${worst.what} —— ${worst.detail}${worst.hint === undefined ? '' : `｜${worst.hint}`}`;
 }

@@ -46,16 +46,19 @@ updated: 2026-12-11
 [diy2:boot] 启动风暴：最近 10 分钟已启动 12 次，平均存活 21.1s｜有外部 keepalive 在循环拉起…
 ```
 
-- `GET /api/health`：`checks[].what = "restarts"`（≥3 次/10min = warn，≥6 次 = bad）
+- `GET /api/health`：`checks[].what = "restarts"`。判据看**形状**：平均存活 < 60s（上一任根本没活过）
+  或 10 分钟内 ≥6 次 = `bad`；只是 10 分钟内 ≥3 次 = `warn`（手动 restart 两三下也会到这里）
 - `GET /metrics`：`diy2_boots_recent{window="10m"}` / `diy2_boot_avg_uptime_seconds`
-- `diy2 ops health`：结论里直接带上面那句；macOS 上额外列出 label 里带 `diy2` 的 launchd job
+- `diy2 ops health`：结论里直接带上面那句；macOS 上额外列出 `gui/<uid>` 与 `user/<uid>` 两个域里
+  label 带 `diy2` 的 launchd job（ssh / 非 Aqua 会话的 job 落在 `user/<uid>`）
 
 **别用 `launchctl submit` 做「延迟重启一次」**（2026-12-12 的事故）：submit 的 job 默认
 **keepalive**，命令一退出就被重跑 —— 「20 秒后重启一次」于是变成每 21 秒一次 SIGTERM，
-5 小时 171 次。要「改完 build 换产物、又不杀调用者」用 `diy2 web --restart --after 20`
-（先返回，到点由独立进程停旧起新，不依赖 launchd）。
+5 小时 171 次。要「改完 build 换产物、又不杀调用者」用 `diy2 web --after 20`
+（**已有实例时**先返回，到点由独立进程停旧起新；没有实例时按普通启动、强制后台）。
+它不依赖 launchd，也不靠 keepalive。
 
-拆：`launchctl remove <label>`（`diy2 ops health` 会给出 label）。
+拆：`launchctl bootout <domain>/<label>`（`diy2 ops health` 会给出域与 label）。
 
 ## metrics
 

@@ -23,11 +23,16 @@ import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
-import { resolveConfig, serverEntryOf, webDirOf, type Diy2Config } from '../../server/config';
+import { resolveConfig, serverEntryOf, webDirOf, type ConfigOverrides, type Diy2Config } from '../../server/config';
 import { probe, probeMine } from '../../server/probe';
 import { closeDetachLog, detachLogPath, openDetachLog } from './detach-log';
 import { configShape, toArgv, toOverrides } from './options';
-import { RESTART_AFTER_FLAG, RESTART_KILL_FLAG } from '../../server/restart-after';
+import {
+    RESTART_AFTER_FLAG,
+    RESTART_HOME_FLAG,
+    RESTART_KILL_FLAG,
+    RESTART_PORT_FLAG,
+} from '../../server/restart-after';
 import { stopOne } from './stop';
 
 /** 后台等就绪 / 前台等自报，都最多等这么久 */
@@ -65,8 +70,9 @@ const webInputShape = {
         .cliOption({
             placeholder: 's',
             desc:
-                '延迟 N 秒后重启（**先返回**；到点由独立进程停旧实例并顶上）。' +
-                '给 agent / 脚本用：这一轮先收尾，不杀调用者',
+                '延迟 N 秒后重启（已有实例时**先返回**；到点由独立进程停旧实例并顶上）。' +
+                '给 agent / 脚本用：这一轮先收尾，不杀调用者。' +
+                '其余参数取自本次命令行（与 --restart 同口径），新实例沿用旧实例的端口',
         }),
     open: z.boolean().optional().cliOption({ desc: '就绪后打开浏览器' }),
 };
@@ -135,6 +141,37 @@ async function waitForPortFree(port: number, timeoutMs = 3000): Promise<void> {
 }
 
 /**
+ * `--after` 派给新实例的 argv（纯函数，单测钉得住）。
+ *
+ * 端口规则：**显式非 0 的 `--port` 优先，否则钉在旧实例的实际端口上**。
+ * 透传原始 `--port 0` 是错的 —— 「重启」要回到原来那个地址，而不是再随机挑一个
+ * （调用方的书签 / 打开的 SSE 页面会立刻失效）。数据根同理：传**已裁决**的 home，
+ * 不依赖新进程再按缺省推一遍。
+ */
+export function delayedRestartArgv(opts: {
+    entry: string;
+    seconds: number;
+    target: { pid: number; port: number };
+    home: string;
+    overrides: ConfigOverrides;
+}): string[] {
+    const { entry, seconds, target, home, overrides } = opts;
+    const port = overrides.port !== undefined && overrides.port !== 0 ? overrides.port : target.port;
+    return [
+        entry,
+        RESTART_AFTER_FLAG,
+        String(seconds),
+        RESTART_KILL_FLAG,
+        String(target.pid),
+        RESTART_HOME_FLAG,
+        home,
+        RESTART_PORT_FLAG,
+        String(port),
+        ...toArgv({ ...overrides, home, port }),
+    ];
+}
+
+/**
  * web 命令的 handler。
  *
  * @param moduleDir 用来向上找 appRoot（CLI 产物里传 `import.meta.dirname`，即 build/prod/cli）
@@ -161,37 +198,43 @@ export function webHandler(moduleDir: string) {
         }
 
         let mine = await findMine(config);
+        // `--after` 的调用方（agent / 脚本）不能被挂住：没有实例时按普通启动走，但**强制后台**。
+        // 否则会掉进下面的前台分支，调用方一直等到服务退出 —— 而它以为自己在「排队重启」。
+        const shouldDetach = input.detach === true || input.after !== undefined;
         if (input.after !== undefined) {
             if (mine === null) {
                 // 没有在跑的实例就没有「换」这回事：直接按普通启动走（延迟语义落空要说一句）
-                console.warn('[diy2] 没有在跑的实例，--after 无意义：直接起');
+                console.warn('[diy2] 没有在跑的实例，--after 无意义：直接后台起');
             } else {
                 // **先返回**，把「睡 N 秒→停旧→自己顶上」交给一个独立进程（见 server/restart-after）。
                 // 为什么不是这里 sleep：CLI 是调用方（agent 的 bash 工具）的子进程，
                 // 它一挂就一起没了 —— 2026-12-12 的 launchctl keepalive 就是这么被发明出来的。
                 //
-                // 端口：`--restart` 的语义是「回到原来那个地址」，不是「再随机挑一个」。
-                // 显式 `--port`（非 0）优先；否则钉在旧实例的实际端口上 ——
-                // 否则 `--port 0` 起的实例延迟重启后会漂到别的端口，调用方的 URL 立刻失效。
-                const restartPort = overrides.port !== undefined && overrides.port !== 0 ? overrides.port : mine.port;
-                const argv = [
+                if (input.open === true) {
+                    // 这里返回时还没有新实例，浏览器该等新实例起来再开 —— 不支持就直说，别静默丢
+                    console.warn('[diy2] --open 与 --after 一起用无效（到点后手动打开，或去掉 --after）');
+                }
+                const argv = delayedRestartArgv({
                     entry,
-                    RESTART_AFTER_FLAG,
-                    String(input.after),
-                    RESTART_KILL_FLAG,
-                    String(mine.pid),
-                    ...toArgv({ ...overrides, port: restartPort }),
-                ];
+                    seconds: input.after,
+                    target: mine,
+                    home: config.home,
+                    overrides,
+                });
                 const logFd = openDetachLog(config.home);
+                const logReady = logFd !== null;
                 const stdio: StdioOptions = logFd === null ? 'ignore' : ['ignore', logFd, logFd];
                 try {
                     spawn(process.execPath, argv, { detached: true, stdio }).unref();
                 } finally {
                     closeDetachLog(logFd);
                 }
+                // 说「已排队」而不是「将重启成功」：真正动手的是 N 秒后那个独立进程，
+                // 它还可能因为「旧实例已被停掉 / 身份对不上」而主动收手。
                 console.log(
-                    `diy2 将在 ${String(input.after)}s 后重启：${urlOf(mine.port)}（当前 pid=${String(mine.pid)}；` +
-                        `新实例的日志 ${detachLogPath(config.home)}）`,
+                    `diy2 已排队：${String(input.after)}s 后由独立进程接替 ${urlOf(mine.port)}` +
+                        `（当前 pid=${String(mine.pid)}）` +
+                        (logReady ? `；失败看 ${detachLogPath(config.home)}` : ''),
                 );
                 return {
                     port: mine.port,
@@ -237,7 +280,7 @@ export function webHandler(moduleDir: string) {
 
         const argv = [entry, ...toArgv(overrides)];
 
-        if (input.detach === true) {
+        if (shouldDetach) {
             // 输出统一落 `<home>/log/stdout.log`；打不开就退回 ignore（日志不许挡启动）
             const logFd = openDetachLog(config.home);
             const stdio: StdioOptions = logFd === null ? 'ignore' : ['ignore', logFd, logFd];

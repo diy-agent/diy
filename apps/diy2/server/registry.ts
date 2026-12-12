@@ -171,16 +171,25 @@ export interface ParentChain {
     readonly fromLaunchd: boolean;
 }
 
-/** 快照父进程链（**启动瞬间**才有意义）；`lookup` 可注入，便于单测喂假表 */
+/**
+ * 快照父进程链（**启动瞬间**才有意义）；`lookup` 可注入，便于单测喂假表。
+ *
+ * `budgetMs` 是**整条链**的时间预算（不是每跳）：这段跑在启动路径上，
+ * `ps` 卡住（进程树异常 / 系统挂起）不许把「开始监听」拖到不知什么时候。
+ * 逐跳的 `processHop` 另有自己的 2s 超时。
+ */
 export async function snapshotChain(
     ppid: number = process.ppid,
     lookup: (pid: number) => Promise<{ hop: ParentHop; ppid: number } | null> = processHop,
     depth: number = PARENT_DEPTH,
+    budgetMs: number = 1_500,
 ): Promise<ParentChain> {
     const hops: ParentHop[] = [];
+    const deadline = Date.now() + budgetMs;
     let cur = ppid;
     let fromLaunchd = cur === 1;
     for (let i = 0; i < depth && cur > 1; i++) {
+        if (Date.now() > deadline) break;
         const got = await lookup(cur);
         if (got === null) break;
         hops.push(got.hop);

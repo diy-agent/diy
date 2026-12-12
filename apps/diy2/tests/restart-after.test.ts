@@ -14,11 +14,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
     RESTART_AFTER_FLAG,
+    RESTART_HOME_FLAG,
     RESTART_KILL_FLAG,
+    RESTART_PORT_FLAG,
+    describeChain,
+    describeLauncher,
     runDelayedRestart,
     takeRestartAfter,
     waitVictimGone,
 } from '../server/restart-after';
+import type { ParentChain } from '../server/registry';
 
 describe('takeRestartAfter', () => {
     it('没有 helper 参数 → null（普通启动零成本）', () => {
@@ -37,13 +42,13 @@ describe('takeRestartAfter', () => {
             '5192',
         ]);
         expect(taken).not.toBeNull();
-        expect(taken!.plan).toEqual({ seconds: 20, victimPid: 4242 });
+        expect(taken!.plan).toEqual({ seconds: 20, victimPid: 4242, home: null, port: null });
         expect(taken!.argv).toEqual(['--home', '/tmp/x', '--port', '5192']);
     });
 
     it('两个 flag 挨着、顺序反过来也能摘干净', () => {
         const taken = takeRestartAfter([RESTART_KILL_FLAG, '7', RESTART_AFTER_FLAG, '3', '--home', '/h']);
-        expect(taken!.plan).toEqual({ seconds: 3, victimPid: 7 });
+        expect(taken!.plan).toEqual({ seconds: 3, victimPid: 7, home: null, port: null });
         expect(taken!.argv).toEqual(['--home', '/h']);
     });
 
@@ -51,6 +56,28 @@ describe('takeRestartAfter', () => {
         const taken = takeRestartAfter([RESTART_AFTER_FLAG, '5', '--home', '/h']);
         expect(taken!.plan.victimPid).toBeNull();
         expect(taken!.argv).toEqual(['--home', '/h']);
+    });
+
+    it('带上数据根与端口（到点前复核身份用），一起摘干净', () => {
+        const taken = takeRestartAfter([
+            RESTART_AFTER_FLAG,
+            '20',
+            RESTART_KILL_FLAG,
+            '4242',
+            RESTART_HOME_FLAG,
+            '/tmp/x',
+            RESTART_PORT_FLAG,
+            '6000',
+            '--home',
+            '/tmp/x',
+        ]);
+        expect(taken!.plan).toEqual({ seconds: 20, victimPid: 4242, home: '/tmp/x', port: 6000 });
+        expect(taken!.argv).toEqual(['--home', '/tmp/x']);
+    });
+
+    it('端口不合法 → 抛错（复核身份靠它，不许静默忽略）', () => {
+        expect(() => takeRestartAfter([RESTART_AFTER_FLAG, '5', RESTART_PORT_FLAG, '0'])).toThrow(/端口/);
+        expect(() => takeRestartAfter([RESTART_AFTER_FLAG, '5', RESTART_PORT_FLAG, 'x'])).toThrow(/端口/);
     });
 
     it('秒数 / pid 不合法 → 抛错（静默当普通启动会撞端口）', () => {
@@ -87,6 +114,24 @@ describe('waitVictimGone', () => {
         expect(signals).toEqual(['SIGTERM']);
     });
 
+    it('补刀之后才死 → killed（调用方据此区分「自己退的」与「被我们杀的」）', async () => {
+        const signals: string[] = [];
+        let checks = 0;
+        const outcome = await waitVictimGone(9, {
+            isAlive: () => {
+                checks += 1;
+                return checks <= 3; // 前几次还活着，补刀后下一次问就没了
+            },
+            signal: (_pid, kind) => signals.push(kind),
+            sleep: () => Promise.resolve(),
+            hardKillAfterMs: 0,
+            timeoutMs: 10_000,
+            pollMs: 0,
+        });
+        expect(outcome).toBe('killed');
+        expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+    });
+
     it('不配合的进程：先 SIGTERM，到点再 SIGKILL（不直接杀）', async () => {
         const signals: string[] = [];
         const outcome = await waitVictimGone(9, {
@@ -108,11 +153,57 @@ describe('waitVictimGone', () => {
 
 describe('runDelayedRestart', () => {
     it('秒数 0 + 没有旧实例 → 立即继续（不报错）', async () => {
-        expect(await runDelayedRestart({ seconds: 0, victimPid: null })).toBe('none');
+        expect(await runDelayedRestart({ seconds: 0, victimPid: null, home: null, port: null })).toBe('none');
     });
 
     it('睡醒发现目标已被停掉 → none（入口据此不启动：别把刚停的实例又拉起来）', async () => {
-        const outcome = await runDelayedRestart({ seconds: 0, victimPid: 9 }, { isAlive: () => false });
+        const outcome = await runDelayedRestart(
+            { seconds: 0, victimPid: 9, home: null, port: null },
+            { isAlive: () => false },
+        );
         expect(outcome).toBe('none');
+    });
+
+    it('身份对不上（pid 被系统复用 / 端口换人）→ mismatch，绝不盲杀', async () => {
+        const killed: string[] = [];
+        const outcome = await runDelayedRestart(
+            { seconds: 0, victimPid: 9, home: '/tmp/x', port: 6000 },
+            {
+                isAlive: () => true,
+                signal: (_pid, kind) => killed.push(kind),
+                verify: () => Promise.resolve(false),
+                sleep: () => Promise.resolve(),
+            },
+        );
+        expect(outcome).toBe('mismatch');
+        expect(killed).toEqual([]); // 一个信号都没发
+    });
+});
+
+describe('启动行展示', () => {
+    const chain: ParentChain = {
+        hops: [
+            { pid: 100, command: 'node ./bin/diy2 web --detach --restart' },
+            { pid: 50, command: 'bash -c sleep 20' },
+        ],
+        fromLaunchd: true,
+    };
+
+    it('父链 → `子 ← 父 ← launchd`，长命令截断', () => {
+        expect(describeChain(chain)).toBe('node ./bin/diy2 web --detach --restart ← bash -c sleep 20 ← launchd');
+        const long = { ...chain, hops: [{ pid: 1, command: 'x'.repeat(200) }] };
+        expect(describeChain(long)).toContain('…');
+    });
+
+    it('只有 pid 1 的父链说清「父进程已退出」，不冒充守护', () => {
+        expect(describeChain({ hops: [], fromLaunchd: true })).toContain('父进程已退出');
+        expect(describeChain({ hops: [], fromLaunchd: false })).toContain('未知');
+    });
+
+    it('`--after` 派出的进程先说清来源，再附父链', () => {
+        const plan = { seconds: 20, victimPid: 9, home: '/tmp/x', port: 6000 };
+        const text = describeLauncher({ hops: [], fromLaunchd: true }, plan);
+        expect(text.startsWith('diy2 web --after 20s')).toBe(true);
+        expect(text).toContain('父链：launchd');
     });
 });

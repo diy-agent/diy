@@ -24,12 +24,12 @@ import { replaySpool, sendTraceBatch } from './spool';
 import { resolveOtlpAuth } from './otlp';
 import { declareRuntimeEnv } from './runtime-env';
 import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
-import { announce, retract, snapshotChain, type ParentChain } from './registry';
+import { announce, retract, snapshotChain } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, readBoots, recordBoot, stormOf } from './boot-history';
-import { runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
+import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
 
 // ── 迁移子进程（2026-11-27）────────────────────────────────────
 // 生产产物只有 index.mjs 一个文件，没有单独的 migrate-worker 可 spawn ——
@@ -57,11 +57,22 @@ try {
         // 此时 appLog 还没装（它要读配置），只走 stdout —— 调用方已把 fd 接到 <home>/log/stdout.log
         console.log(`[diy2:boot] 延迟重启：${String(plan.seconds)}s 后接管${who}`);
         const outcome = await runDelayedRestart(plan);
-        if (plan.victimPid !== null && outcome === 'none') {
+        if (outcome === 'none') {
             // 睡醒发现目标已经不在了（多半是这期间有人 `diy2 stop`）：按「重启」语义收手，
             // 别把一个刚被停掉的实例又拉起来。
             console.log('[diy2:boot] 旧实例已不在（被停掉了？）—— 不自动起新实例，退出');
             process.exit(0);
+        }
+        if (outcome === 'mismatch') {
+            // 端口上自报的 pid/home 跟派单时对不上：pid 可能已被系统复用。
+            // 宁可这次不重启，也不误杀别人的进程。
+            console.log('[diy2:boot] 无法确认旧实例身份（端口自报的 pid/home 对不上）—— 放弃自动重启；确认后手动 diy2 web --restart');
+            process.exit(0);
+        }
+        if (outcome === 'timeout') {
+            // 还没停掉就继续启动：只会以 EADDRINUSE / alreadyRunning 收场，把真因盖掉。
+            console.log('[diy2:boot] 旧实例没在超时内退出 —— 放弃启动，避免两个实例抢同一端口');
+            process.exit(1);
         }
         console.log(`[diy2:boot] 旧实例已停（${outcome}），继续启动`);
     }
@@ -118,12 +129,16 @@ const parentCommand = chain.hops[0]?.command;
 // 否则过几天没人能从 boot.jsonl 看出「这次是谁拉起来的」。
 const launchVia =
     restartPlan === null ? parentCommand : `diy2 web --after ${String(restartPlan.seconds)}s（延迟重启）`;
-await recordBoot(config.home, {
+const recorded = await recordBoot(config.home, {
     at: Date.now(),
     pid: process.pid,
     ...(launchVia === undefined ? {} : { parent: launchVia }),
 });
 boot.info(`由 ${describeLauncher(chain, restartPlan)} 拉起`);
+if (!recorded) {
+    // 抗静默事故的机制自己静默失效是最坏的一种：写不进去要说一句（只有一个 warn，不挡启动）
+    boot.warn('启动史写不进去（<home>/log/boot.jsonl）—— 启动风暴检测会失效', { home: config.home });
+}
 const storm = stormOf(await readBoots(config.home), Date.now());
 if (storm.count >= STORM_WARN_COUNT) {
     const minutes = Math.round(storm.windowMs / 60_000);
@@ -309,40 +324,6 @@ function badStartup(error: NodeJS.ErrnoException): never {
 }
 
 const { port } = await listenWithStickyPort(config, server).catch(badStartup);
-
-/**
- * 父链 → 一行人话：`node …/diy2 web --detach --restart ← /bin/bash -c sleep 20; … ← launchd`。
- *
- * 为什么值得单独一个函数：这条线唯一的价值就是「一眼看出是谁开的」——
- * 所以命令要压成一行、截断（`ps` 的 command 可能很长），末尾补上 `launchd`
- * 表示链条走到了 pid 1（被托管、不是终端前台）。
- */
-function describeLauncher(chain: ParentChain, plan: RestartAfterPlan | null): string {
-    const chainText = describeChain(chain);
-    if (plan !== null) {
-        // 父 CLI 早就退出了（它 spawn 完就返回），光看父链会显示成 launchd ——
-        // 把「其实是 `--after` 派出来的」写在前面，再附上父链。
-        return `diy2 web --after ${String(plan.seconds)}s（延迟重启；父链：${chainText}）`;
-    }
-    return chainText;
-}
-
-/** 父链 → 一行人话（`describeLauncher` 的纯展示部分） */
-function describeChain(chain: ParentChain): string {
-    // 一条跳都拿不到 + 挂在 pid 1 下：拉起它的进程已经退了。说「launchd」会让人以为
-    // 真有个 job 在守护它，所以把这条可能性说全。
-    if (chain.hops.length === 0) {
-        return chain.fromLaunchd ? 'launchd（父进程已退出：被守护，或拉起它的进程先退了）' : '未知（ps 读不到父进程）';
-    }
-    const hops = chain.hops.map((hop) => shortenCommand(hop.command, 96));
-    return (chain.fromLaunchd ? [...hops, 'launchd'] : hops).join(' ← ');
-}
-
-/** 空白压成一个空格 + 超长截断（只用于展示） */
-function shortenCommand(command: string, max: number): string {
-    const oneLine = command.replace(/\s+/g, ' ').trim();
-    return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max)}…`;
-}
 
 // 监听成功之后的运行期错误：没有恢复手段，直提失败
 server.on('error', (error: NodeJS.ErrnoException) => fatal(error));

@@ -109,10 +109,13 @@ describe('stormOf', () => {
 
 describe('recordBoot / readBoots', () => {
     it('追加一行；重启后读得回（含父命令）', async () => {
-        await recordBoot(home, { at: 1000, pid: 11, parent: 'bash -c sleep 20' });
+        expect(await recordBoot(home, { at: 1000, pid: 11, parent: 'bash -c sleep 20' })).toBe(true);
         const boots = await readBoots(home);
         expect(boots).toEqual([{ at: 1000, pid: 11, parent: 'bash -c sleep 20' }]);
         expect(readFileSync(bootHistoryPath(home), 'utf8').trim().split('\n')).toHaveLength(1);
+        // 第二次启动是**追加**（不是整文件重写）：两个进程同时启动也不丢条目
+        expect(await recordBoot(home, { at: 2000, pid: 12 })).toBe(true);
+        expect((await readBoots(home)).map((item) => item.pid)).toEqual([11, 12]);
     });
 
     it(`条数封顶 ${BOOT_HISTORY_LIMIT}（风暴时也不许无限长）`, async () => {
@@ -129,7 +132,8 @@ describe('recordBoot / readBoots', () => {
         // `<home>` 是个普通文件 → 里面的 log/ 建不出来
         const blocked = join(home, 'blocked');
         writeFileSync(blocked, 'x');
-        await expect(recordBoot(blocked, { at: 1, pid: 1 })).resolves.toBeUndefined();
+        // 写不进去要**如实返回 false**（入口据此 warn），但绝不抛
+        await expect(recordBoot(blocked, { at: 1, pid: 1 })).resolves.toBe(false);
     });
 });
 

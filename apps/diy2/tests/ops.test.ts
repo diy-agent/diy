@@ -19,11 +19,21 @@ const SAMPLE = `gui/503 = {
 		       0    M D 	com.apple.appsleep
 		       0      0 	com.google.GoogleUpdater.wake
 	}
+	unmanaged processes = {
+		0x9546f    M   A 	com.diy2.helper
+		0x72703    U   A 	cs (Apple)_OpenStep
+	}
+	path = (submitted by launchctl.27880)
 }`;
 
 describe('suspectsFromLaunchctl', () => {
     it('只列出 label 里带 diy2 的 job（含已退出的）', () => {
-        expect(suspectsFromLaunchctl(SAMPLE)).toEqual(['com.diy2.lab', 'diy2-restart-once', 'diy2-verify-test']);
+        expect(suspectsFromLaunchctl(SAMPLE)).toEqual([
+            'com.diy2.helper',
+            'com.diy2.lab',
+            'diy2-restart-once',
+            'diy2-verify-test',
+        ]);
     });
 
     it('普通行 / 空行 / 无 services 段都不误报', () => {

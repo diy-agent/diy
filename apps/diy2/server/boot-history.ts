@@ -12,7 +12,7 @@
 // 自己丢了也不能拖慢启动（见知识库 `app/observability` 的 boundary 一节）。
 // 写失败**只吞掉**：启动史不该让一个能干活的服务起不来。
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** 保留多少条。一天几次重启 = 几条；200 条足够看一个月，也不会让文件长大 */
@@ -75,8 +75,26 @@ export function parseBoots(text: string): BootEntry[] {
     return out;
 }
 
+/**
+ * 读的缓存窗口。
+ *
+ * `/api/health` 与 `/metrics` 都是「随时被问」的端点（Prometheus 15s 一抓），
+ * 每次整份读 + 解析 200 行会把观测变成热路径 —— 与 `health.ts` 里 footprint 的
+ * 15 秒缓存是同一条纪律。写侧（`recordBoot`）会顺手刷新缓存，自己进程看到的永远是最新。
+ */
+const READ_CACHE_MS = 5_000;
+
+const readCache = new Map<string, { at: number; boots: BootEntry[] }>();
+
 /** 读启动史（文件不存在 → 空表；读失败也只当空表，观测不许拖垮主路径） */
 export async function readBoots(home: string): Promise<BootEntry[]> {
+    const hit = readCache.get(home);
+    if (hit !== undefined && Date.now() - hit.at < READ_CACHE_MS) return hit.boots;
+    return refreshBoots(home);
+}
+
+/** 绕过缓存读（写侧与缓存刷新用） */
+async function readBootsUncached(home: string): Promise<BootEntry[]> {
     let text: string;
     try {
         text = await readFile(bootHistoryPath(home), 'utf8');
@@ -86,19 +104,47 @@ export async function readBoots(home: string): Promise<BootEntry[]> {
     return parseBoots(text);
 }
 
-/** 记一次启动：追加 + 裁到 `BOOT_HISTORY_LIMIT` 条。失败静默（只影响诊断，不影响干活） */
-export async function recordBoot(home: string, entry: BootEntry): Promise<void> {
+async function refreshBoots(home: string): Promise<BootEntry[]> {
+    const boots = await readBootsUncached(home);
+    readCache.set(home, { at: Date.now(), boots });
+    return boots;
+}
+
+/** 原子重写（裁剪用）：health 随时可能在读，不能让它看到半截文件 */
+async function rewriteBoots(home: string, boots: readonly BootEntry[]): Promise<void> {
     const file = bootHistoryPath(home);
-    const kept = [...(await readBoots(home)), entry].slice(-BOOT_HISTORY_LIMIT);
-    const text = kept.map((item) => JSON.stringify(item)).join('\n') + '\n';
-    // 原子写：health 随时可能在读，不能让它看到半截文件
+    const text = boots.map((item) => JSON.stringify(item)).join('\n') + '\n';
+    await mkdir(dirname(file), { recursive: true });
+    const tmp = `${file}.${String(process.pid)}.tmp`;
+    await writeFile(tmp, text, 'utf8');
+    await rename(tmp, file);
+}
+
+/**
+ * 记一次启动：**追加一行**（`O_APPEND`，两进程同时启动也不丢），超上限再裁剪。
+ *
+ * 为什么不再「读全表 → 追加 → 整文件 rename」：那个写法在两个进程同时启动时必然丢条目
+ * （实测 20 轮丢 3 轮）—— 而丢的正是「风暴」的判据。追加是单行原子写，
+ * 裁剪是低频维护（超过 200 条才做一次），丢掉一次裁剪也只影响下一次。
+ *
+ * 返回是否写成功：抗静默事故的机制不许自己静默失效（入口会 warn 一句）。
+ */
+export async function recordBoot(home: string, entry: BootEntry): Promise<boolean> {
+    const file = bootHistoryPath(home);
     try {
         await mkdir(dirname(file), { recursive: true });
-        const tmp = `${file}.${String(process.pid)}.tmp`;
-        await writeFile(tmp, text, 'utf8');
-        await rename(tmp, file);
+        await appendFile(file, `${JSON.stringify(entry)}\n`, 'utf8');
+        let boots = await readBootsUncached(home);
+        if (boots.length > BOOT_HISTORY_LIMIT) {
+            boots = boots.slice(-BOOT_HISTORY_LIMIT);
+            await rewriteBoots(home, boots).catch(() => {
+                /* 裁不掉就让它长着：读端照样只取窗口 */
+            });
+        }
+        readCache.set(home, { at: Date.now(), boots });
+        return true;
     } catch {
-        /* 日志目录不可写也不影响启动 */
+        return false;
     }
 }
 
