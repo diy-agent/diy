@@ -506,16 +506,23 @@ export class BotEngine {
         this.modelKey = deps.modelKey;
     }
 
-    get busy(): boolean {
+    /**
+     * `pump()` 正在跑（**只管这一刻**，不管队列里还有没有）。
+     *
+     * 名字曾经叫 `busy`，于是读端分不清它和 `hasWork` —— 判「这条消息并进当前轮还是新开一轮」
+     * 时用错就多开一轮（2026-12-05 真机事故）。现在叫 `pumping`：它只说「引擎转起来了」，
+     * 「还有没有活」问 `hasWork`，对外的快照统一走 `BotActor.snapshotOf()`。
+     */
+    get pumping(): boolean {
         return this.running;
     }
 
     /**
      * 这个成员手上还有没有活：「正在跑」**或**「队列里还有没被消费的」。
      *
-     * 与 `busy` 的区别（2026-12-05）：`busy` 只看 `running`，而 `running` 是 `pump()`
+     * 与 `pumping` 的区别（2026-12-05）：`pumping` 只看 `running`，而 `running` 是 `pump()`
      * 里才置位的 —— `post()` 之后到 pump 起来之间那一瞬是 `false`。房间拿它判
-     * 「这条消息该并进当前轮还是新开一轮」，用 `busy` 会在那个缝里多开一个轮。
+     * 「这条消息该并进当前轮还是新开一轮」，用 `pumping` 会在那个缝里多开一个轮。
      */
     get hasWork(): boolean {
         return this.running || this.queue.length > 0;
