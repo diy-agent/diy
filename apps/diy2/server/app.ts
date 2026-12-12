@@ -32,7 +32,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
-import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
+import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf, type RoomTurnsSource } from './traces-read';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import { listServices, logPath, restartService, serviceLog, startService, stopService, updateServiceConfig } from './services';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
@@ -58,11 +58,13 @@ import {
     modelProviders,
     newEntityId,
     openStore,
+    roomTurns,
     snapshotAvailable,
     sourceQuotesOf,
     unitBoard,
     validateStages,
     unitsContextText,
+    usageByTurn,
     usageSummary,
     type RunCodeHost,
     withSourceQuotes,
@@ -2145,11 +2147,30 @@ export async function createDiy2App(opts: {
             return { id: input.id, deleted: victims };
         };
 
+        /**
+         * 房间 → 轮次（新→旧）：**主路读会话/房间域的 `turns` 表**（`api.chat.turns` 的同一份实现）。
+         *
+         * 注入给 `./traces-read` 的 `turns` 参数：那边只在它给不出时才回退去扫 trace 骨架
+         * （trace 只留两天、会被采样，当索引是本末倒置 —— ##88 / #74）。
+         */
+        const roomTurnsSource: RoomTurnsSource = (roomId, limit) =>
+            roomTurns(store.db, { roomId, limit }).map((row) => ({
+                turnId: row.turnId,
+                // 观测读口的 `at` 是 ISO 串（与 trace 骨架同形）；表里没时刻时给空串，不造时间
+                at: row.at === undefined ? '' : new Date(row.at).toISOString(),
+            }));
+
         const handlers: Diy2Handlers = {
             info: async () => info(),
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: async ({ input }) => usageSummary(store.db, input),
+                byTurn: async ({ input }) =>
+                    usageByTurn(store.db, {
+                        ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
+                        ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }),
             },
             /**
              * 观测数据的读口（u84）：与 HTTP `/api/traces/*` **同一份实现**（`./traces-read`）。
@@ -2161,6 +2182,8 @@ export async function createDiy2App(opts: {
                 turn: async ({ input }) =>
                     readTurnOf({
                         home: config.home,
+                        // 房间 → 轮次走会话/房间域的索引（trace 骨架只当兼容回退）
+                        turns: roomTurnsSource,
                         ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
                         ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
                         ...(input.latest === undefined ? {} : { latest: input.latest }),
@@ -2173,12 +2196,14 @@ export async function createDiy2App(opts: {
                     turnsOf({
                         home: config.home,
                         roomId: input.roomId,
+                        turns: roomTurnsSource,
                         ...(input.limit === undefined ? {} : { limit: input.limit }),
                     }),
                 series: async ({ input }) =>
                     seriesOf({
                         home: config.home,
                         roomId: input.roomId,
+                        turns: roomTurnsSource,
                         ...(input.limit === undefined ? {} : { limit: input.limit }),
                     }),
                 recent: ({ input }) => recentSpansOf({ home: config.home, input }),
@@ -2671,6 +2696,35 @@ export async function createDiy2App(opts: {
                         ...(input.botId === undefined ? {} : { botId: input.botId }),
                     });
                     return { ok: true };
+                },
+                /**
+                 * 房间 → 轮次（新→旧）：**先选轮次，再点开**。
+                 *
+                 * 真源是会话/房间域的 `turns` 表（一行一轮），**不扫 `log/trace`** ——
+                 * trace 只留两天、会被采样，拿它当索引是本末倒置（#74：找 turnId 只能翻 trace jsonl）。
+                 * 空的时候给 `note` 说清是「房间不存在」还是「没跑过 bot」（不返看不出原因的空数组）。
+                 */
+                turns: async ({ input }) => {
+                    const rows = roomTurns(store.db, {
+                        roomId: input.roomId,
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                    }).map((row) => ({
+                        turnId: row.turnId,
+                        ...(row.at === undefined ? {} : { at: new Date(row.at).toISOString() }),
+                        botId: row.botId,
+                        turn: row.turn,
+                        open: row.open,
+                        ...(row.steps === undefined ? {} : { steps: row.steps }),
+                    }));
+                    if (rows.length > 0) return { rows };
+                    // 空也要说清为什么：房间 id 对不上 ≠ 这个房间还没跑过 bot
+                    const exists = store.listRooms().some((room) => room.id === input.roomId);
+                    return {
+                        rows,
+                        note: exists
+                            ? `房间 ${input.roomId} 在 turns 表里还没有轮次（没跑过 bot，或数据早于「轮合成一张表」那次迁移）`
+                            : `房间 ${input.roomId} 不存在（id 对不上）；轮次索引只认实体 id（侧栏里能看到它的真实 id）`,
+                    };
                 },
                 sessions: async ({ input }) => ({ sessions: requireRoom(input.id).sessionsInfo() }),
                 /**

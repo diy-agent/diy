@@ -8,6 +8,12 @@
 // `messages[0]`，于是界面永远空着）。所以读**只在这里实现一次**，上面三处都调它。
 //
 // 边界：只读 `<home>/content`（正文仓）与 `<home>/log/trace`（span 骨架），不写任何东西。
+//
+// 「房间 → 轮次」的主路**不在这里**（2026-12-12）：真源在会话/房间域的 `turns` 表
+// （`@diy-agent/entity-runtime` 的 `roomTurns`，对外就是 `api.chat.turns`），
+// 由装配层用 `turns` 参数**注入**进来。本文件里的 `turnsOfRoom`（扫 trace 骨架）只当
+// **兼容回退**：老数据没有 turns 行、或调用方没注入源时才走它 —— trace 只留两天、会被采样，
+// 拿它当索引是本末倒置（#74 原话：「找 turnId 只能翻 trace jsonl，很痛」）。
 
 import { dayOfEntry, listSteps, readBlob, readManifest, type SegmentRef } from './content-store';
 import { recentSpansFromDisk } from './trace-disk';
@@ -26,7 +32,16 @@ export interface TurnQuery {
     readonly sinceSeq?: number;
     /** 最多几步（取**最后** N 步：人通常关心刚刚发生了什么） */
     readonly limit?: number;
+    /**
+     * 房间 → 轮次的**主路**（会话/房间域的 `turns` 表，由装配层注入）。
+     *
+     * 不给就退回 `turnsOfRoom`（扫 trace 骨架）—— 那是兼容回退，不是主路。
+     */
+    readonly turns?: RoomTurnsSource;
 }
+
+/** 房间 → 轮次（新→旧）。主路 = `roomTurns`（`turns` 表）；trace 骨架只在它给不出时当回退 */
+export type RoomTurnsSource = (roomId: string, limit: number) => readonly TurnRef[];
 
 /** 一次「按房间找轮次」的上限：再多也不是人一次看得完的 */
 const DEFAULT_TURNS = 5000;
@@ -37,11 +52,11 @@ export interface TurnRef {
 }
 
 /**
- * 这个房间最近的轮次（新→旧）。
+ * 这个房间最近的轮次（新→旧）—— **兼容回退**，不是主路。
  *
- * 数据来自 trace 骨架的 `diy2.room.id` + `diy2.turn.id`（正文仓的索引里**没有房间**，
- * 别在这儿假装有）。这也是「只有 roomId 时怎么找 turnId」的唯一低成本路子 ——
- * 不用翻会话库、不用先知道 turnId。
+ * 数据来自 trace 骨架的 `diy2.room.id` + `diy2.turn.id`。主路是注入的 `RoomTurnsSource`
+ * （会话/房间域的 `turns` 表，见 `roomTurnsOf`）：trace 只留两天、会被采样，
+ * 只在「那房间还没有 turns 行（老数据）/ 调用方没注入源」时还靠它兜底。
  */
 export function turnsOfRoom(home: string, roomId: string, limit = DEFAULT_TURNS): TurnRef[] {
     const { spans } = recentSpansFromDisk({ home, roomId, limit });
@@ -59,13 +74,31 @@ export function turnsOfRoom(home: string, roomId: string, limit = DEFAULT_TURNS)
 }
 
 /**
+ * 房间 → 轮次：先问主路（注入的会话/房间域源），它给不出时才扫 trace 骨架。
+ *
+ * 为什么这样分：轮次索引属于会话/房间域（那是「这个房间跑过什么」的真源），
+ * 而 trace 只留两天且可能被采样 —— 它只能当「老数据 / 没有主路」的兼容回退。
+ */
+export function roomTurnsOf(query: {
+    home: string;
+    roomId: string;
+    limit?: number;
+    turns?: RoomTurnsSource;
+}): readonly TurnRef[] {
+    const limit = query.limit ?? DEFAULT_TURNS;
+    const fromIndex = query.turns?.(query.roomId, limit) ?? [];
+    if (fromIndex.length > 0) return fromIndex;
+    return turnsOfRoom(query.home, query.roomId, limit);
+}
+
+/**
  * 把 `turnId?` / `roomId?` 解析成确定的一轮。
  *
  * 解析不出时**给原因**（`note`），不返回空 id 让人去猜「是不是没请求过」——
  * 这是 #74 反复强调的一条：拿不到要说明为什么。
  */
 export function resolveTurn(
-    query: Pick<TurnQuery, 'home' | 'turnId' | 'roomId' | 'latest'>,
+    query: Pick<TurnQuery, 'home' | 'turnId' | 'roomId' | 'latest' | 'turns'>,
 ): { turnId: string; note?: undefined } | { turnId?: undefined; note: string } {
     const explicit = query.turnId?.trim();
     if (explicit !== undefined && explicit !== '') return { turnId: explicit };
@@ -73,11 +106,15 @@ export function resolveTurn(
     if (roomId === undefined || roomId === '') {
         return { note: '要么给 turnId，要么给 roomId（两者都没有时无从定位一轮）' };
     }
-    const turns = turnsOfRoom(query.home, roomId);
+    const turns = roomTurnsOf({
+        home: query.home,
+        roomId,
+        ...(query.turns === undefined ? {} : { turns: query.turns }),
+    });
     const first = turns[0];
     if (first === undefined) {
         return {
-            note: `房间 ${roomId} 最近两天的 trace 里没有轮次（span 只留最近两天；更早的轮次请直接给 turnId）`,
+            note: `房间 ${roomId} 在轮次索引（turns 表）与最近两天的 trace 骨架里都没有轮次（更早的轮次请直接给 turnId）`,
         };
     }
     return { turnId: first.turnId };
@@ -250,8 +287,14 @@ export async function seriesOf(opts: {
     home: string;
     roomId: string;
     limit?: number;
+    /** 房间 → 轮次的主路（缺省 = 扫 trace 骨架的兼容回退） */
+    turns?: RoomTurnsSource;
 }): Promise<{ rows: TurnSeriesRow[]; note?: string }> {
-    const turns = turnsOfRoom(opts.home, opts.roomId).slice(0, Math.max(1, opts.limit ?? 20));
+    const turns = roomTurnsOf({
+        home: opts.home,
+        roomId: opts.roomId,
+        ...(opts.turns === undefined ? {} : { turns: opts.turns }),
+    }).slice(0, Math.max(1, opts.limit ?? 20));
     const rows: TurnSeriesRow[] = [];
     for (const turn of turns) {
         const row = await rowOfTurn(opts.home, turn.turnId);
@@ -259,7 +302,7 @@ export async function seriesOf(opts: {
     }
     const missing = turns.length - rows.length;
     if (turns.length === 0) {
-        return { rows, note: `房间 ${opts.roomId} 最近两天的 trace 里没有轮次（span 只留最近两天）` };
+        return { rows, note: `房间 ${opts.roomId} 在轮次索引（turns 表）与最近两天的 trace 骨架里都没有轮次` };
     }
     if (missing === 0) return { rows };
     return {
@@ -273,6 +316,8 @@ export async function turnsOf(opts: {
     home: string;
     roomId: string;
     limit?: number;
+    /** 房间 → 轮次的主路（缺省 = 扫 trace 骨架的兼容回退） */
+    turns?: RoomTurnsSource;
 }): Promise<{
     rows: { turnId: string; at: string; steps: number; systemBytes: number; modelKey?: string }[];
     note?: string;

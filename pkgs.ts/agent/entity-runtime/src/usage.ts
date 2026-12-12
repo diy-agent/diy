@@ -18,6 +18,8 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 
+import { clampTurnLimit } from './turns-index';
+
 export type UsageGroup = 'day' | 'model' | 'room' | 'bot';
 
 export interface UsageBucket {
@@ -202,4 +204,134 @@ export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSum
         total: bucketOf(totalRow, false),
         buckets: rows.map((row) => bucketOf(row, groupBy === 'bot')),
     };
+}
+
+/** 一轮一行：用量 / 缓存命中 / 花费（`api.usage.byTurn` 唯一的返回形状） */
+export interface UsageTurnRow {
+    /** 轮次 id（`turn-xxxx`）—— 与 `chat.turns` / `traces.turn` 是同一个 id */
+    turnId: string;
+    /** 这一轮哪个房间（不给 `roomId` 筛选时靠它认归属） */
+    roomId: string;
+    /** 哪个 bot 跑的（同一轮号可能被多个成员各跑一遍） */
+    botId: string;
+    /** 收尾时刻（毫秒）；缺省 = 那一轮没报开始时刻、只有结束时刻 */
+    at?: number;
+    /** 本轮实测输入 tokens（含缓存读写，与上游口径一致） */
+    inputTokens: number;
+    outputTokens: number;
+    /** 缓存读 / 写 tokens；缺省 = 上游没报（不是 0） */
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+    /** 缓存命中率（百分比 0~100）：`cacheReadTokens / inputTokens`；上游没报缓存桶时缺席 */
+    cacheHit?: number;
+    /** 本轮金额（USD）；缺省 = 模型无价目 / 没报用量（不写 0） */
+    cost?: number;
+    /** 本轮实际生效的模型键；缺省 = 老数据没记 */
+    modelKey?: string;
+}
+
+export interface UsageTurnQuery {
+    /** 只看这一个房间（`turns.entity_id`） */
+    roomId?: string;
+    /** 只看这一轮（与 `roomId` 同时给时按两条一起收窄） */
+    turnId?: string;
+    /** 最多几行（缺省 20，上限 500） */
+    limit?: number;
+}
+
+/**
+ * 一轮一行的用量 / 缓存命中 / 花费（`api.usage.byTurn` 的唯一实现）。
+ *
+ * 为什么不嵌进 `traces.series`（2026-12-12 用户裁）：花费属于 usage 域，观测域的 `series`
+ * 只有字节 —— 把用量塞进另一个域的读口就是跨域拼接，而判据是「一个域的方法只读自己的真源，
+ * 跨域拼接交给调用方」。需要钱的人自己再调一次这个方法。
+ *
+ * 只取**已结算**的轮（`ended_at IS NOT NULL`）：用量是轮末收尾时才落库的，还开着的轮没有这一行
+ * —— 不拿「进行中的估算」冒充一轮的账。
+ *
+ * 与 `usageSummary` 读同一张表的同一列：同一轮的 `inputTokens` / `cost` 两张口必须是同一个数。
+ */
+export function usageByTurn(
+    db: DatabaseSync,
+    query: UsageTurnQuery = {},
+): { rows: UsageTurnRow[]; note?: string } {
+    const where = ['ended_at IS NOT NULL'];
+    const params: string[] = [];
+    if (query.roomId !== undefined && query.roomId !== '') {
+        where.push('entity_id = ?');
+        params.push(query.roomId);
+    }
+    if (query.turnId !== undefined && query.turnId !== '') {
+        where.push('turn_id = ?');
+        params.push(query.turnId);
+    }
+    const rows = db
+        .prepare(
+            'SELECT turn_id, entity_id, bot_id, started_at, ended_at, usage, cost, model_key FROM turns ' +
+                `WHERE ${where.join(' AND ')} ` +
+                'ORDER BY COALESCE(ended_at, started_at) DESC, turn DESC, bot_id ASC LIMIT ?',
+        )
+        .all(...params, clampTurnLimit(query.limit)) as unknown as Array<Record<string, unknown>>;
+    const mapped = rows.map(turnUsageOf);
+    if (mapped.length > 0) return { rows: mapped };
+    return { rows: mapped, note: emptyNoteOf(query) };
+}
+
+function turnUsageOf(row: Record<string, unknown>): UsageTurnRow {
+    const usage = parseUsage(row['usage']);
+    const at = row['ended_at'] === null ? undefined : Number(row['ended_at']);
+    const inputTokens = usage?.inputTokens ?? 0;
+    const outputTokens = usage?.outputTokens ?? 0;
+    const cacheReadTokens = usage?.cacheReadTokens;
+    // 命中率只在**上游报了缓存桶且有输入**时给：没报就是不可测，不能按 0 冒充「一次没命中」
+    const cacheHit =
+        cacheReadTokens === undefined || inputTokens <= 0
+            ? undefined
+            : Math.round((cacheReadTokens / inputTokens) * 1000) / 10;
+    return {
+        turnId: String(row['turn_id']),
+        roomId: String(row['entity_id']),
+        botId: String(row['bot_id']),
+        ...(at === undefined ? {} : { at }),
+        inputTokens,
+        outputTokens,
+        ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+        ...(usage?.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: usage.cacheWriteTokens }),
+        ...(cacheHit === undefined ? {} : { cacheHit }),
+        ...(row['cost'] === null ? {} : { cost: Number(row['cost']) }),
+        ...(row['model_key'] === null ? {} : { modelKey: String(row['model_key']) }),
+    };
+}
+
+function parseUsage(value: unknown):
+    | { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number }
+    | undefined {
+    if (typeof value !== 'string' || value === '') return undefined;
+    try {
+        const parsed = JSON.parse(value) as unknown;
+        if (parsed === null || typeof parsed !== 'object') return undefined;
+        const record = parsed as Record<string, unknown>;
+        const inputTokens = typeof record['inputTokens'] === 'number' ? record['inputTokens'] : undefined;
+        const outputTokens = typeof record['outputTokens'] === 'number' ? record['outputTokens'] : undefined;
+        if (inputTokens === undefined || outputTokens === undefined) return undefined;
+        return {
+            inputTokens,
+            outputTokens,
+            ...(typeof record['cacheReadTokens'] === 'number' ? { cacheReadTokens: record['cacheReadTokens'] } : {}),
+            ...(typeof record['cacheWriteTokens'] === 'number' ? { cacheWriteTokens: record['cacheWriteTokens'] } : {}),
+        };
+    } catch {
+        return undefined;
+    }
+}
+
+/** 空结果要说清**为什么**空（与 `traces` 同一个态度：不返「看不出原因的空数组」） */
+function emptyNoteOf(query: UsageTurnQuery): string {
+    if (query.turnId !== undefined && query.turnId !== '') {
+        return `turnId ${query.turnId} 在 turns 表里没有已结算的用量（id 打错，或这一轮还在跑：用量随轮末结算落库）`;
+    }
+    if (query.roomId !== undefined && query.roomId !== '') {
+        return `房间 ${query.roomId} 在 turns 表里没有已结算的轮次（用量随轮末结算落库；还开着的轮没有；房间 id 对不上也落在这里）`;
+    }
+    return 'turns 表里一条已结算的轮都没有（新库 / 还没跑过 bot）';
 }

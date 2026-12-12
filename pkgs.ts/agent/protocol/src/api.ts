@@ -339,6 +339,22 @@ export const botsApi = RpcSchema.group({
 export const chatApi = RpcSchema.group({
     children: {
         /**
+         * 这个房间最近的轮次（新→旧）：**先选轮次，再点开**。
+         *
+         * 真源是会话/房间域的 `turns` 表（一行一轮），**不扫 `log/trace`** —— trace 只留两天、
+         * 会被采样，拿它当索引是本末倒置（#74 踩过：想找 turnId 只能翻 trace jsonl）。
+         * 同步返回、不分页：索引是给人挑的，不是导出用。
+         *
+         * 拿不到时给 `note`（房间不存在 / 还没跑过 bot），**不返看不出原因的空数组**。
+         */
+        turns: RpcSchema.unary({
+            input: {
+                roomId: Id.describe('房间 id'),
+                limit: z.number().int().optional().describe('最多几条（缺省 20，上限 500）'),
+            },
+            output: Any,
+        }),
+        /**
          * 打开房间要的三份：items / deliveries / asks（answered 一起回）。
          *
          * `limit`：只要最近多少条（缺省由服务端定，见 `HISTORY_LIMIT`）；`0` / 负数 = 全量 ——
@@ -762,6 +778,21 @@ const ModelPatchInput = z.object({
  */
 export const usageApi = RpcSchema.group({
     children: {
+        /**
+         * 一轮一行的用量 / 缓存命中 / 花费（新→旧）。
+         *
+         * 为什么单开一个方法而不是让 `traces.series` 内嵌：花费属于 usage 域，观测域的 `series`
+         * 只有字节 —— 跨域拼接交给调用方（2026-12-12 用户裁）。
+         * 只取**已结算**的轮（用量是轮末落库的），与 `usage.summary` 读同一列，同一轮的数字对得上。
+         */
+        byTurn: RpcSchema.unary({
+            input: {
+                roomId: z.string().optional().describe('只看这个房间（与 turnId 同时给 = 两条一起收窄）'),
+                turnId: z.string().optional().describe('只看这一轮（chat.turns / traces.turn 的 turnId）'),
+                limit: z.number().int().optional().describe('最多几条（缺省 20，上限 500）'),
+            },
+            output: Any,
+        }),
         summary: RpcSchema.unary({
             input: {
                 from: z.number().int().nonnegative().optional().describe('起始时间戳（毫秒，含）'),
@@ -953,6 +984,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'botProfiles.config.list': '每类角色共享的默认配置（模型 / 推理强度）',
     'botProfiles.config.set': '改某类角色的默认模型 / 推理强度（null = 清掉，回落没设）',
     // —— 对话 ——
+    'chat.turns': '这个房间最近几轮（新→旧）：轮次 id / 时间 / bot / 步数 —— 找 turnId 从这里开始，不要翻 trace',
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
     'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
     'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
@@ -1022,6 +1054,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'models.saveDefaultModel': '设 / 清默认模型（null = 清掉）',
     'models.saveVisionModel': '设 / 清全局视觉模型（null = 清掉）',
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
+    'usage.byTurn': '一轮一行：输入/输出 tokens、缓存命中率、花费、模型 —— 画「缓存掉没掉 / 钱花在哪」用它',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     // dev 专用（生产实例不绑；见 devApi 的注释）
     'dev.state': '当前注入剧本（生效中 / 命中次数 / 最近一次触发）',
