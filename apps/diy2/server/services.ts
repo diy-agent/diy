@@ -648,6 +648,20 @@ export function autoStartOnBoot(
     });
 }
 
+/**
+ * 巡检的启动闸门（与 `autoStartOnBoot` 同一套条件：test / `DIY2_SERVICES=off` 不起）。
+ *
+ * 返回 null = 这次没开巡检（调用方不用记心，直接 `handle?.stop()`）。
+ */
+export function superviseOnBoot(
+    config: { readonly deviceHome: string; readonly env: string },
+    onEvent?: (line: string) => void,
+): ServiceSupervisor | null {
+    if (config.env === 'test') return null;
+    if (process.env['DIY2_SERVICES'] === 'off') return null;
+    return superviseServices({ deviceHome: config.deviceHome, ...(onEvent === undefined ? {} : { onEvent }) });
+}
+
 /** 应用退出时停掉 `stopWithApp` 的服务（缺省没有 —— 守护服务不随应用死） */
 export async function stopWithAppServices(deviceHome: string): Promise<void> {
     for (const decl of await readServiceDecls(deviceHome)) {
@@ -658,6 +672,154 @@ export async function stopWithAppServices(deviceHome: string): Promise<void> {
             /* 关闭路径上不抛：退出优先 */
         }
     }
+}
+
+// ── 自愈（u65） ──────────────────────────────────────────────────────────────
+
+/**
+ * 巡检口径：**只看 autoStart 的服务**，而且只在「不是人停的」时候才动手。
+ *
+ * 「人停的」判据是留档：`stopService` 会把 `run/state.json` 记成 `stopped`，
+ * 于是 `diy2 service stop bugsink` 之后巡检**永远不会**把它复活 —— 这是这套机制最容易写错的一处
+ * （少了它，人会遇到「我停了它，5 秒后它自己又起来了」）。
+ */
+export interface SupervisorOptions {
+    readonly deviceHome: string;
+    /** 巡检间隔（缺省 5s） */
+    readonly intervalMs?: number;
+    /** 连续崩溃最多自愈几次（缺省 3）。用完就停手，留一条说清原因的 failed */
+    readonly maxRestarts?: number;
+    /** 每次重起前等多久（缺省 2s / 10s / 30s；下标用完取最后一个） */
+    readonly backoffMs?: readonly number[];
+    /** 事件回调（boot 日志用）；缺省只写模块日志 */
+    readonly onEvent?: (line: string) => void;
+}
+
+export interface ServiceSupervisor {
+    /** 手动巡检一次（单测与排障用；定时器走的是同一条） */
+    tick(): Promise<ServiceStatus[]>;
+    stop(): void;
+}
+
+interface Supervision {
+    /** 连续崩了几次（一 running 就清零） */
+    restarts: number;
+    /** 下一次允许重起的时刻（退避） */
+    nextRestartAt: number;
+    /** 上次报过的消息：同一件事不每 5 秒刷一遍 */
+    reported: string | null;
+}
+
+const DEFAULT_BACKOFF_MS = [2_000, 10_000, 30_000] as const;
+
+export function superviseServices(opts: SupervisorOptions): ServiceSupervisor {
+    const intervalMs = opts.intervalMs ?? 5_000;
+    const maxRestarts = opts.maxRestarts ?? 3;
+    const backoff = opts.backoffMs !== undefined && opts.backoffMs.length > 0 ? opts.backoffMs : DEFAULT_BACKOFF_MS;
+    const state = new Map<string, Supervision>();
+    let stopped = false;
+    let ticking = false;
+
+    const say = (line: string, detail?: Record<string, unknown>): void => {
+        log.warn(line, detail);
+        opts.onEvent?.(line);
+    };
+
+    const supervisionOf = (name: string): Supervision => {
+        const known = state.get(name);
+        if (known !== undefined) return known;
+        const fresh: Supervision = { restarts: 0, nextRestartAt: 0, reported: null };
+        state.set(name, fresh);
+        return fresh;
+    };
+
+    const tick = async (): Promise<ServiceStatus[]> => {
+        if (stopped || ticking) return [];
+        ticking = true;
+        const out: ServiceStatus[] = [];
+        try {
+            for (const decl of (await readServiceDecls(opts.deviceHome)).filter((d) => d.autoStart)) {
+                const status = await serviceStatus(opts.deviceHome, decl.name);
+                if (status === null) continue;
+                out.push(status);
+                const sup = supervisionOf(decl.name);
+
+                if (status.state === 'running') {
+                    // 活着：退避与计数都归零（下一次崩溃重新数）
+                    sup.restarts = 0;
+                    sup.nextRestartAt = 0;
+                    sup.reported = null;
+                    continue;
+                }
+
+                // 端口被别人占着：不是我们的进程死了，**不重起**（起了也起不来，只会刷屏）
+                if (status.state === 'blocked') {
+                    const line = `受管服务 ${decl.name} 起不来：${status.message ?? '端口被占'}`;
+                    if (sup.reported !== line) {
+                        sup.reported = line;
+                        say(line, { service: decl.name, port: decl.port });
+                    }
+                    continue;
+                }
+
+                // 人停的：留档是 stopped → 永远不复活
+                const record = await readRecord(opts.deviceHome, decl.name);
+                if (record?.state === 'stopped') continue;
+
+                // 起了一半（进程在、端口没起）：给它 2×startTimeout 的宽限，超了就当崩了
+                if (status.state === 'starting') {
+                    const since = status.since === null ? NaN : Date.parse(status.since);
+                    const grace = decl.startTimeoutMs * 2;
+                    if (Number.isNaN(since) || Date.now() - since <= grace) continue;
+                }
+
+                if (Date.now() < sup.nextRestartAt) continue;
+
+                if (sup.restarts >= maxRestarts) {
+                    const line = `受管服务 ${decl.name} 连续崩溃 ${String(sup.restarts)} 次，已停止自愈（最后一次：${status.message ?? '未知'}）`;
+                    if (sup.reported !== line) {
+                        sup.reported = line;
+                        // 留档说清「不是没发现，是主动停手」—— 否则第二天看只剩一个 failed，看不出区别
+                        await writeRecord(opts.deviceHome, decl.name, 'failed', line);
+                        say(line, { service: decl.name, restarts: sup.restarts });
+                    }
+                    continue;
+                }
+
+                sup.restarts += 1;
+                sup.nextRestartAt = Date.now() + (backoff[Math.min(sup.restarts - 1, backoff.length - 1)] ?? 0);
+                say(`受管服务 ${decl.name} 不在了（第 ${String(sup.restarts)} 次自愈重起）`, {
+                    service: decl.name,
+                    lastMessage: status.message,
+                });
+                try {
+                    const restarted = await startService(opts.deviceHome, decl.name, {
+                        // 重起时的等待收窄：巡检不能被一个慢启动的服务占住一整轮
+                        waitMs: Math.min(decl.startTimeoutMs, 10_000),
+                    });
+                    out[out.length - 1] = restarted;
+                } catch (error) {
+                    say(`受管服务 ${decl.name} 重起失败：${(error as Error).message}`, { service: decl.name });
+                }
+            }
+        } finally {
+            ticking = false;
+        }
+        return out;
+    };
+
+    const timer = setInterval(() => {
+        void tick();
+    }, intervalMs);
+    timer.unref();
+
+    return {
+        tick,
+        stop: () => {
+            stopped = true;
+            clearInterval(timer);
+        },
+    };
 }
 
 function delay(ms: number): Promise<void> {

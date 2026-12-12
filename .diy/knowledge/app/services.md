@@ -56,6 +56,7 @@ diy2 service logs <name> [--lines 40]
 - **端口被别人占着**：健康路径不通 ⇒ `blocked`，**不抢占**；`stop` 也拒绝，除非 `--force`
 - 启动失败（秒退 / 起不来）→ `failed`，`message` 里带 exit 码与日志最后一行；**留档在 `<服务目录>/run/state.json`**，进程没了以后再查仍知道为什么
 - 起服务是 detached 独立进程组：停的时候整组收（`SIGTERM` → 等 → `SIGKILL`），然后再等端口真的放开才报 `stopped`
+- **自愈**（实例在跑时每 5s 巡检一次，只看 `autoStart` 的服务）：进程不在了（且留档不是 `stopped` —— 也就是**不是人停的**）→ 退避重起（2s / 10s / 30s），连续崩到 3 次就**停手**，留一条 `failed`：「连续崩溃 N 次，已停止自愈」。人 `diy2 service stop` 之后**永远不会**被复活（判据就是留档 `stopped`）；端口被别人占着时也不重起（起了也起不来，只会刷屏）
 
 ## caveats
 

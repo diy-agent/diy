@@ -31,7 +31,7 @@ import { createDiy2App } from './app';
 import { resumeIfEnabled, resumeNotice } from './resume';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { listenWithStickyPort } from './listen';
-import { autoStartOnBoot, formatServiceStatus } from './services';
+import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from './services';
 import { monitorConfigOf, resolveMonitorConfig } from './monitor-config';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
 import { createDevChaos } from './dev-chaos';
@@ -277,6 +277,11 @@ autoStartOnBoot(config, (status) => {
     else boot.warn(line);
     refreshMonitor();
 });
+// 自愈（u65）：与生产入口同一条（dev 重启循环会重开一个巡检 —— 服务已在跑，认领不会重复起）
+const supervisor = superviseOnBoot(config, (line) => {
+    boot.warn(line);
+    refreshMonitor();
+});
 
 // 续跑同样排在监听之后（生产入口 `index.ts` 同一规矩）：先能连，再干活。
 // 迁移态没有 app：迁完在 onDone 里 resume。
@@ -302,6 +307,7 @@ const scheduleRestart = (file: string | null): void => {
     if (timer !== undefined) return; // 一次保存会连发多个事件：只认第一次，等它统一重启
     boot.info(`服务端代码变了${file === null ? '' : `（${file}）`} → 重启`);
     timer = setTimeout(() => {
+        supervisor?.stop();
         app?.close();
         migrator?.close();
         void retract();
@@ -323,6 +329,7 @@ for (const root of watchRoots) {
 
 const shutdown = (): void => {
     // 刻意**不删** app.port：重启（看护循环 / Ctrl-C 再起）都还回同一个 URL。
+    supervisor?.stop();
     void tracing.shutdown();
     app?.close();
     migrator?.close();
