@@ -117,28 +117,32 @@ export function selectKeptBoundary(
     if (opts.dropAll === true) return { cut: n, dropped: n, retainedTokens: 0, kind: 'drop' };
     if (!(retainTokens > 0)) return none();
 
-    // ① 从尾往前累加到 ≥ 保留量
+    // ① 从尾往前累加，**累到再加就超上限为止**（保留尽可能长的、不超过上限的尾段）。
+    //
+    // 为什么不是「累加到 ≥ 保留量」（2026-12-12 实测）：保留量 = 压缩上限后，最后一轮比上限短时
+    // 「累加到 ≥ 上限」会吞掉前面一整轮，切点反而退到 0（实测：两轮各 1500、上限 2000 ⇒ 切到 0，
+    // 压了个寂寞）。「尾段 ≤ 上限」才是「压到 ≤ 上限」的正确说法：够长、又不超。
     let acc = 0;
     let i = n - 1;
     for (; i >= 0; i--) {
-        acc += messages[i]!.tokens;
-        if (acc >= retainTokens) break;
+        const tokens = messages[i]!.tokens;
+        if (i < n - 1 && acc + tokens > retainTokens) break;
+        acc += tokens;
     }
-    // ② 切点吸附到 user：**先往后找**（保留区从 i 之后最近的 user 开始 —— 那里才是
-    //    「剩余量刚降到保留量以内」的位置），i 之后没有 user 时才往前找。
+    // ② 切点吸附到 user：**从 i+1 往后找**（messages[i] 是「再加就超」的那条，不保留），
+    //    i+1 之后没有 user 时才往前找。
     //
-    // 为什么不再一律往前（2026-12-12 实测）：目标改成「压到 ≤ 压缩上限」后，从尾累加到
-    // 上限往往落在**最后一轮内部**；往前找 user 会退到上一轮开头的 user，把最后一轮也切掉
-    // （实测：3 条消息、上限 4000、最后一轮 3600 ⇒ 切到 0，压了个寂寞）。
+    // 为什么不再一律往前（2026-12-12 实测）：目标改成「压到 ≤ 压缩上限」后，保留段往往落在
+    // **最后一轮内部**；往前找 user 会退到上一轮开头的 user，把最后一轮也切掉。
     let cut = -1;
-    for (let j = i; j < n; j++) {
+    for (let j = i + 1; j < n; j++) {
         if (messages[j]!.user) {
             cut = j;
             break;
         }
     }
     if (cut < 0) {
-        for (let j = i - 1; j >= 0; j--) {
+        for (let j = i; j >= 0; j--) {
             if (messages[j]!.user) {
                 cut = j;
                 break;

@@ -365,15 +365,16 @@ export const simpleCompactor: Compactor = {
          */
         const retainTokens =
             triggerTokens <= 0 ? (force ? 1 : undefined) : totalTokens > triggerTokens ? triggerTokens : 1;
-        const range = selectCompactableRange(messages, {
+        const rangeOpts = {
             windowTokens: windowTokens ?? 0,
             force,
-            costOf: (_message, index) => costOf(entries[index]!),
+            costOf: (_message: CompactableMessage, index: number) => costOf(entries[index]!),
             // 触发线与目标：上限既是「什么时候压」也是「压到多少」
             ...(triggerTokens > 0 ? { triggerTokens } : {}),
             ...(retainTokens === undefined ? {} : { retainTokens }),
             skipRetainedCheck: true,
-        });
+        };
+        const range = selectCompactableRange(messages, rangeOpts);
         if (range === null || range.cut <= 0) return null;
         return {
             entries: entries.slice(range.cut),
@@ -671,12 +672,19 @@ export function selfcheckInstruction(
         '- 下一步：紧接着该做什么',
         '- 相关文件与关键上下文：接手要用的路径、未决问题',
         '',
-        '把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**）；',
-        '只记接手用得上的，不要抄文件全文。',
+        ...(trigger === 'auto'
+            ? [
+                  '**这些核对只在你脑子里做，不要写成状态汇报**（不要另起一段「目标 / 工作状态 / 下一步」的总结，',
+                  '也不要因为要交代而停下来）。核完**直接从下一步动作接着干**：该跑的命令、该改的文件、该验的东西，接着做。',
+              ]
+            : [
+                  '把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**）；',
+                  '只记接手用得上的，不要抄文件全文。',
+              ]),
         '',
         '**不要调用 compress 工具**（压缩已经完成）。',
         trigger === 'auto'
-            ? '先把状态找回来，再处理这一轮的用户消息（别跳过这一步凭印象答）。'
+            ? '先把状态找回来，再处理这一轮的用户消息（别跳过这一步凭印象答）；找回来之后**继续干活，不要就此收尾**。'
             : '这一轮只做「恢复状态」这一件事：查完、记一笔、回一句就收尾。',
     ].join('\n');
 }

@@ -65,8 +65,11 @@ describe('轮内首次超线：折叠之外还真压一次', () => {
                 return sayAndStop(round === 0 ? '好' : '收到');
             },
         });
-        // 第一轮先垫一条历史（轮内压缩要压的正是「本轮之前」的东西）
+        // 先垫两轮历史（轮内压缩压的正是「本轮之前」的东西；只有一轮时切点会落在
+        // 第一条 user 上，《压到 ≤ 上限》的判据会说无可切）
         await h.room.say({ text: '记住：紫色', author: HUMAN });
+        await waitFor(() => !h.room.busy(), 15_000);
+        await h.room.say({ text: `背景：${'x'.repeat(4000)}`, author: HUMAN });
         await waitFor(() => !h.room.busy(), 15_000);
         // 第二轮：一步工具输出就超线 ⇒ 该步折叠 + 真压一次
         round = 1;
