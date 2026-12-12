@@ -248,7 +248,13 @@ export interface AskRecord {
 export interface EntityRecord {
     id: string;
     type: string;
-    createdAt: number;
+    /**
+     * 创建时刻（域表自己的 `created_at`）。
+     *
+     * `bots` 分支**没有**这个数：`bots.created_at` 已在 099 删掉（零读端），
+     * 而唯一的消费方只看 `type`（`app.ts` 的「这是哪种实体」标签）。
+     */
+    createdAt?: number;
 }
 
 /**
@@ -632,7 +638,6 @@ export interface BotRow {
     readonly domainType: string;
     /** global 没有领域 id */
     readonly domainId?: string;
-    readonly createdAt: number;
 }
 
 export interface Store {
@@ -1936,7 +1941,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const where = opts?.includeDeleted === true ? '' : ' WHERE deleted_at IS NULL';
         const rows = db
             .prepare(
-                `SELECT id, type, model_key, color, instructions, reasoning_effort, created_at
+                `SELECT id, type, model_key, color, instructions, reasoning_effort
                  FROM bots${where} ORDER BY type ASC, id ASC`,
             )
             .all() as Record<string, unknown>[];
@@ -1956,7 +1961,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 ...(color === undefined ? {} : { color }),
                 ...(instructions === undefined ? {} : { instructions }),
                 ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-                createdAt: Number(row['created_at']),
             };
         });
     };
@@ -1970,7 +1974,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      */
     const readMembers = (): Record<string, RoomMember[]> => {
         // u238：`bots.id` 已经是领域 id，于是「谁在这个房」= 「这行 bot 的 id 就是这个房」
-        const rows = db.prepare('SELECT id FROM bots ORDER BY created_at, rowid').all() as Array<{ id: string }>;
+        // 顺序不参与判断（每个房间的数组只有一项），`created_at` 删掉后就不再排序了
+        const rows = db.prepare('SELECT id FROM bots').all() as Array<{ id: string }>;
         const out: Record<string, RoomMember[]> = {};
         for (const row of rows) (out[row.id] ??= []).push({ botId: row.id });
         return out;
@@ -2019,10 +2024,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             | { created_at: number }
             | undefined;
         if (run !== undefined) return { id, type: 'workflow', createdAt: Number(run.created_at) };
-        const bot = db.prepare('SELECT type, created_at FROM bots WHERE id = ?').get(id) as
-            | { type: string; created_at: number }
-            | undefined;
-        if (bot !== undefined) return { id, type: String(bot.type), createdAt: Number(bot.created_at) };
+        const bot = db.prepare('SELECT type FROM bots WHERE id = ?').get(id) as { type: string } | undefined;
+        if (bot !== undefined) return { id, type: String(bot.type) };
         return undefined;
     };
 
@@ -3007,14 +3010,17 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * 2026-12-09：出厂值（颜色 / 人格）在建这一刻就写进本行 —— 没有模板可继承了。
              */
             const traits = defaultBotTraitsOf(domainType);
-            const at = Date.now();
             /*
              * 2026-12-11（u249）：身份行没了 —— `bots.type` 就是「这个 id 属于哪种领域」，
              * 一行表达两件事（它是 bot、它的领域是什么），不再需要先写一张 `entities`。
+             * 099 之后没有 `created_at`（零读端）：建这一刻不再记时刻。
              */
-            db.prepare(
-                'INSERT OR IGNORE INTO bots (id, type, created_at, color, instructions) VALUES (?,?,?,?,?)',
-            ).run(botId, domainType, at, traits.color, traits.instructions);
+            db.prepare('INSERT OR IGNORE INTO bots (id, type, color, instructions) VALUES (?,?,?,?)').run(
+                botId,
+                domainType,
+                traits.color,
+                traits.instructions,
+            );
             db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return botId;
         },

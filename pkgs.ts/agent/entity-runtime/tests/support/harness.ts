@@ -140,7 +140,7 @@ export function makeRoom(
     const existing = new Set(store.listBots().map((row) => row.id));
     const roles = [BOT_A, BOT_B];
     const insert = store.db.prepare(
-        'INSERT OR IGNORE INTO bots (id, type, created_at, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO bots (id, type, model_key, color, instructions) VALUES (?,?,?,?,?)',
     );
     // 身份表 2026-12-11（u249）删了：`bots.id` 不再外键到 `entities`，一行就是身份本身
     for (const bot of roles) {
@@ -152,7 +152,6 @@ export function makeRoom(
         insert.run(
             bot.id,
             bot.id === BOT_A.id ? 'project' : 'orphan',
-            0,
             bot.modelKey === '' ? null : bot.modelKey,
             bot.color,
             bot.persona,
