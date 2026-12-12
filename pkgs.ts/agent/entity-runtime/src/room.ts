@@ -120,6 +120,13 @@ export interface RoomActorDeps {
     compactor?: Compactor;
     budget?: CompactOptions;
     /**
+     * 模型窗口（token）。不传 = 按模型目录查（`contextWindowOf`）。
+     *
+     * 存在只为测试：轮内水位（`context-guard`）只在**真实小窗口**下才摸得到，
+     * 而真模型的目录值动辄 1M —— 测试要验「超线就折 / 就压」，得能把窗口调小。
+     */
+    windowTokens?: number;
+    /**
      * 覆盖自动压缩的触发线（token，测自动压缩用）。不传 = 按窗口推算（老口径）。
      * thunk：系统配置里改完立刻生效，不必重建房间。
      */
@@ -2023,6 +2030,7 @@ export class RoomActor {
             ...(this.deps.compactTriggerTokens === undefined
                 ? {}
                 : { compactTriggerTokens: this.deps.compactTriggerTokens }),
+            ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),

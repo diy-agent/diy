@@ -361,10 +361,16 @@ export const simpleCompactor: Compactor = {
             costOf: (_message, index) => costOf(entries[index]!),
             // 触发线与保留量两条都要覆盖（只覆盖触发线时，内部仍按窗口算触发线 ⇒ 白配）
             ...(overrideTriggerTokens === undefined ? {} : { triggerTokens: overrideTriggerTokens }),
-            ...(force
+            /*
+             * 保留量：**全局 keepTurns 说了算**（2026-12-12 用户裁：自动与手动统一，先设 0）。
+             *
+             * 以前只有 `force`（手动 / 超窗）才看 keepTurns，轮首自动压缩走「窗口 ×0.16」——
+             * 同一个「压缩」有两种保留量。现在 0 轮就是真 0 轮（整段丢、不吸附最后一轮），
+             * 自动也走它；`keepTurns > 0` 时才保留尾部 N 轮，轮首自动压缩退回旧口径（仅未配置时）。
+             */
+            ...(force || !(budget.keepTurns > 0)
                 ? {
                       retainTokens: retainTokensForTurns(entries, budget.keepTurns),
-                      // 0 轮 = 真 0 轮（整段丢，不吸附最后一轮）
                       ...(budget.keepTurns > 0 ? {} : { dropAll: true }),
                   }
                 : overrideRetain === undefined
@@ -374,8 +380,9 @@ export const simpleCompactor: Compactor = {
              * 覆盖触发线时**跳过「压完仍超触发线 ⇒ 不压」**（2026-12-10 用户实测：
              * 「设成 2000 但没触发」）。那条判据对窗口口径成立，但配置里的小值是**测试旋钮**：
              * 会话最近一轮本身就几十万 token，保留区永远 ≥ 2000 ⇒ 判据会让压缩永不发生。
+             * 真 0 轮（dropAll）压到只剩折叠说明，不存在「压完仍超」这件事，不用跳。
              */
-            ...(overrideTriggerTokens === undefined ? {} : { skipRetainedCheck: true }),
+            ...(overrideTriggerTokens === undefined || !(budget.keepTurns > 0) ? {} : { skipRetainedCheck: true }),
         });
         if (range === null || range.cut <= 0) return null;
         return {

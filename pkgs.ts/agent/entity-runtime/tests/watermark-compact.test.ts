@@ -1,0 +1,84 @@
+// watermark-compact.test.ts —— 轮内首次超线：除了折本步，还真压一次（2026-12-12 用户裁）。
+//
+// 用户原话：「这种所有的类似的场景……我认为这就是自动压缩，需要统一」。折叠（context-guard）
+// 原来只改本步请求：历史一条没少，下一步再折一遍、折点每步前移、prompt 缓存每步全 miss。
+// 统一之后：首次超线 ⇉ 折本步（保证发得出去）+ 让 session 真压一次（transcript 真变短）
+// + 落一张与手动同形的结论卡（带 `auto`）。
+
+import { tmpdir } from 'node:os';
+
+import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import { describe, expect, it } from 'vitest';
+
+import { HUMAN, makeRoom, waitFor } from './support/harness';
+
+const usage: LanguageModelV3Usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 5, text: 5, reasoning: 0 },
+};
+
+const toolCall = (toolCallId: string, toolName: string, input: unknown): LanguageModelV3StreamResult => ({
+    stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+            const text = JSON.stringify(input);
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+            controller.enqueue({ type: 'tool-input-start', id: toolCallId, toolName });
+            controller.enqueue({ type: 'tool-input-delta', id: toolCallId, delta: text });
+            controller.enqueue({ type: 'tool-input-end', id: toolCallId });
+            controller.enqueue({ type: 'tool-call', toolCallId, toolName, input: text });
+            controller.enqueue({
+                type: 'finish',
+                finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+                usage,
+            });
+            controller.close();
+        },
+    }),
+});
+
+const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
+    stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+            controller.enqueue({ type: 'text-start', id: 't' });
+            controller.enqueue({ type: 'text-delta', id: 't', delta: text });
+            controller.enqueue({ type: 'text-end', id: 't' });
+            controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage });
+            controller.close();
+        },
+    }),
+});
+
+describe('轮内首次超线：折叠之外还真压一次', () => {
+    it('一轮多步把请求顶过触发线 ⇒ 真压一次并落一张带 auto 的结论卡', async () => {
+        let round = 0;
+        const h = makeRoom({
+            realAgent: true,
+            cwd: tmpdir(),
+            // 20k 窗口 ⇒ 触发线 4k / 折到 3.2k：40k 字符的工具输出一进来就顶过线
+            windowTokens: 20_000,
+            mockStream: (call) => {
+                if (round === 1 && call === 0) {
+                    // 40k 字符 ≈ 10k token，单独就超过触发线
+                    return toolCall('c1', 'bash', { command: "printf 'x%.0s' {1..40000}" });
+                }
+                return sayAndStop(round === 0 ? '好' : '收到');
+            },
+        });
+        // 第一轮先垫一条历史（轮内压缩要压的正是「本轮之前」的东西）
+        await h.room.say({ text: '记住：紫色', author: HUMAN });
+        await waitFor(() => !h.room.busy(), 15_000);
+        // 第二轮：一步工具输出就超线 ⇒ 该步折叠 + 真压一次
+        round = 1;
+        await h.room.say({ text: '跑一个大的', author: HUMAN });
+        await waitFor(() => !h.room.busy(), 15_000);
+
+        const result = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
+        expect(result).toBeDefined();
+        if (result === undefined || result.type !== 'notice') return;
+        if (result.data.compact?.kind !== 'result') return;
+        // 与手动同一张卡，只多一个「自动」；真的压掉了东西（不是折一下就完）
+        expect(result.data.compact.auto).toBe(true);
+        expect(result.data.compact.dropped).toBeGreaterThan(0);
+    }, 30_000);
+});

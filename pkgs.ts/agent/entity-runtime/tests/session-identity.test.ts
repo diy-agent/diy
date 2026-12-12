@@ -130,7 +130,9 @@ describe('S6 trace 级 input/output（Langfuse 基线第 7 条）', () => {
         expect(turn!.attributes['langfuse.trace.input']).toBe('请回一个「好了」');
         expect(turn!.attributes['langfuse.trace.output']).toBe('好了');
         delete process.env['DIY_ENV'];
-    });
+        // 真 agent 路径 + 全量并行时一轮可能 > 5s（waitFor 本来就是 15s）：给用例同一个上限，
+        // 否则机器一忙就假红（2026-12-12 实测：单跑也超 5s，与改动无关）
+    }, 15_000);
 });
 
 describe('S7 每条 span 都带 `diy2.turn.id`（按「轮」筛的前提）', () => {

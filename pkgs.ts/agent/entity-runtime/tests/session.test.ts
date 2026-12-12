@@ -455,11 +455,12 @@ describe('BotSession', () => {
 
         const sent = a.seen[0]!;
         const text = JSON.stringify(sent);
-        // 整段丢（不折条）：前一轮的 tool 与结论一起走，最后一句原样保留
+        // 整段丢（不折条，全局 keepTurns=0）：「最新一句」也跟着走 —— 那一轮就是最近的一轮
+        // （2026-12-12 用户裁：默认保留 0 轮，不再保留最后一轮）
         expect(text).not.toContain('工具输出');
         expect(text).not.toContain('tool-result');
         expect(text).not.toContain('麻烦修改 bug 并提交');
-        expect(text).toContain('最新一句');
+        expect(text).not.toContain('最新一句');
 
         // b 没跑过，也没被 a 的压缩影响
         expect(JSON.stringify(b.session.context())).toContain('工具输出');

@@ -1538,6 +1538,18 @@ export class BotSession {
                     ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
+                    /*
+                     * 轮内首次超线（`context-guard` 折不动了）→ 真压一次（2026-12-12 用户裁：
+                     * 自动与手动统一）。压完历史真的变短（下一轮从短历史起步），本步仍用折叠视图发；
+                     * 失败不打断本轮 —— 折叠视图本身能发出去，与超窗自救同一条兑底。
+                     */
+                    onWatermark: async () => {
+                        try {
+                            await this.compact({ turn: turn.turn, turnId: turn.turnId, force: true, origin: 'auto' });
+                        } catch {
+                            // 静默：真发不出去的错会由本步的请求自己报
+                        }
+                    },
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
                     ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
