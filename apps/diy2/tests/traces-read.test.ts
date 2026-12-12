@@ -113,6 +113,11 @@ describe('traces-read', () => {
         // system 被认出来了（否则重组出来的 body 里没有这个键，界面上就是空面板）
         expect(body).toContain('"system"');
         expect(body).toContain('preamble');
+        // 而且它是**正文**，不是整条 message 的 JSON —— 双重编码会把界面上的系统提示词
+        // 变成一行带 `{"role":"system"` 前缀的转义文本（2026-12-12 实测踩过）。
+        const parsedBody = JSON.parse(body) as { system?: string };
+        expect(parsedBody.system).toBe('preamble\nhelp:\n  about: x\nvars:\n  a: 1\n');
+        expect(parsedBody.system ?? '').not.toContain('"role"');
         expect(step.missingCount).toBe(0);
         // 不存在的步要说清「这一轮共几步」，不静默 404 一个空对象
         const missing = await stepOf({ home, turnId: 'turn-2', seq: 9 });
