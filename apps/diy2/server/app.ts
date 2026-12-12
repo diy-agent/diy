@@ -33,6 +33,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
+import { listServices, serviceLog, startService, stopService, updateServiceConfig } from './services';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
@@ -3210,6 +3211,31 @@ export async function createDiy2App(opts: {
                 apply: async ({ input }) => devChaosOrThrow().apply(input.faults),
                 off: async () => devChaosOrThrow().off(),
                 presets: async () => ({ presets: CHAOS_PRESETS }),
+            },
+            /*
+             * 受管外部服务（##63/#65）：判据全在 ./services（CLI 与界面共用一份）。
+             * `list` 每次现算（探端口 / pid / 健康），所以界面刷新就是真相，不需要推送。
+             */
+            services: {
+                list: async () => ({ services: await listServices(config.deviceHome) }),
+                start: async ({ input }) => ({ service: await startService(config.deviceHome, input.name) }),
+                stop: async ({ input }) => ({
+                    service: await stopService(config.deviceHome, input.name, { force: input.force === true }),
+                }),
+                restart: async ({ input }) => {
+                    await stopService(config.deviceHome, input.name, { force: true });
+                    return { service: await startService(config.deviceHome, input.name) };
+                },
+                logs: async ({ input }) => ({
+                    name: input.name,
+                    text: await serviceLog(config.deviceHome, input.name, input.lines ?? 40),
+                }),
+                config: async ({ input }) => ({
+                    service: await updateServiceConfig(config.deviceHome, input.name, {
+                        ...(input.autoStart === undefined ? {} : { autoStart: input.autoStart }),
+                        ...(input.stopWithApp === undefined ? {} : { stopWithApp: input.stopWithApp }),
+                    }),
+                }),
             },
             jobs: {
                 list: async () => ({ rows: jobs.list().map(jobRowOf) }),

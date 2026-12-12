@@ -32,6 +32,7 @@ import {
 import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar, ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
+import { ServicesView } from './ServicesView';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench-shell';
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
@@ -286,7 +287,9 @@ function SettingsBody() {
                 })}
             </div>
             <div className="min-h-0 flex-1">
-                {section === 'compact' ? (
+                {section === 'services' ? (
+                    <ServicesView />
+                ) : section === 'compact' ? (
                     <CompactConfigView />
                 ) : section === 'dev' ? (
                     // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。

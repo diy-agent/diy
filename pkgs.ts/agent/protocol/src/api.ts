@@ -1053,6 +1053,49 @@ export const devApi = RpcSchema.group({
     },
 });
 
+/**
+ * 受管外部服务（##63/#65）：Bugsink 这类「寿命比实例长」的后台进程。
+ *
+ * 为什么要有这组 RPC 而不只留 CLI：界面（设置页那张卡）要能启停与看日志，
+ * 而它跑在浏览器里，拉不了命令行 —— 判据仍在 `apps/diy2/server/services.ts`（同一份）。
+ *
+ * 状态是**现算**的：`list` 每次都重新探端口与 pid，所以界面刷新 = 拿到真相，不靠推送。
+ */
+export const servicesApi = RpcSchema.group({
+    desc: '受管外部服务：登记在看 / 启停 / 日志 / autoStart 开关（判据在 server/services.ts）',
+    children: {
+        list: RpcSchema.unary({ input: {}, output: Any }),
+        start: RpcSchema.unary({
+            input: { name: Id.describe('服务名（= <设备根>/services/<name>/ 的目录名）') },
+            output: Any,
+        }),
+        stop: RpcSchema.unary({
+            input: {
+                name: Id.describe('服务名'),
+                force: z.boolean().optional().describe('连「不是本应用起的」那个也停（默认拒绝）'),
+            },
+            output: Any,
+        }),
+        restart: RpcSchema.unary({ input: { name: Id.describe('服务名') }, output: Any }),
+        logs: RpcSchema.unary({
+            input: {
+                name: Id.describe('服务名'),
+                lines: z.number().int().positive().optional().describe('取最后几行（缺省 40）'),
+            },
+            output: Any,
+        }),
+        /** 改登记里的开关（写回 service.json；autoStart 下一次启动才生效，界面要说清） */
+        config: RpcSchema.unary({
+            input: {
+                name: Id.describe('服务名'),
+                autoStart: z.boolean().optional().describe('随实例启动自动拉起'),
+                stopWithApp: z.boolean().optional().describe('实例退出时一起停'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
     children: {
@@ -1076,5 +1119,6 @@ export const diy2Api = RpcSchema.group({
         recovery: recoveryApi,
         attachment: attachmentApi,
         dev: devApi,
+        services: servicesApi,
     },
 });
