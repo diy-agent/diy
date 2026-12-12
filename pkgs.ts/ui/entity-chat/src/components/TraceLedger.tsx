@@ -1458,6 +1458,91 @@ export function sortLedgerEntries(entries: readonly LedgerEntry[], sort: LedgerS
         .map((item) => item.entry);
 }
 
+/** 行的类型的人话名（过滤 chip 与图例共用一份，别各写一套） */
+export const ROW_KIND_LABEL: Record<RowKind, string> = {
+    turn: '轮头',
+    request: '模型请求',
+    tool: '工具',
+    compact: '压缩',
+};
+
+/** chip 的顺序 = 发生频率从高到低（人最常想只看模型请求） */
+const KIND_ORDER: readonly RowKind[] = ['request', 'tool', 'compact', 'turn'];
+
+/**
+ * 按行类型过滤（u92，用户 2026-12-12：「可以勾选多种事件类型，比如压缩和模型请求，
+ * 这样可以只关注模型请求」）。
+ *
+ * 语义说清楚：
+ *   · `kinds` 为空 = **不筛**（全显示）—— 空集不是「全都不要」，否则第一次点掉唯一的
+ *     chip 就会得到一张空表，看起来像坏了；
+ *   · 只藏行，**不动轮号与步号**：它们是这一轮/这一步在真实现场里的编号，筛一下就重排会撒谎；
+ *   · 过滤是纯函数，排序在外面：先筛后排、先排后筛结果相同（筛不动顺序）。
+ */
+export function filterEntriesByKind(
+    entries: readonly LedgerEntry[],
+    kinds: readonly RowKind[],
+): LedgerEntry[] {
+    if (kinds.length === 0) return [...entries];
+    return entries.filter((entry) => kinds.includes(entry.row.kind));
+}
+
+/** 这批数据里实际出现过的类型（没有压缩就别给一枚永远空的 chip） */
+export function kindsOf(entries: readonly LedgerEntry[]): RowKind[] {
+    const seen = new Set(entries.map((entry) => entry.row.kind));
+    return KIND_ORDER.filter((kind) => seen.has(kind));
+}
+
+/**
+ * 类型多选 chip（受控）。
+ *
+ * 用 `Button` + `aria-pressed` 而不是 ToggleGroup：这里是「筛选项」，语义是按下/没按下，
+ * 读屏要能说出当前状态；视觉上按下 = `default`，没按 = `ghost`。
+ */
+export function KindFilter({
+    available,
+    active,
+    onChange,
+}: {
+    available: readonly RowKind[];
+    active: readonly RowKind[];
+    onChange: (next: readonly RowKind[]) => void;
+}): React.JSX.Element | null {
+    if (available.length === 0) return null;
+    const toggle = (kind: RowKind): void => {
+        // 空集 = 不过滤：所以「从全显示开始点第一个」= 只留它，而不是把它也关掉
+        if (active.length === 0) {
+            onChange(available.filter((item) => item !== kind));
+            return;
+        }
+        const next = active.includes(kind) ? active.filter((item) => item !== kind) : [...active, kind];
+        // 全点掉了 = 回到「不筛」（否则是一张空表）
+        onChange(next.length === 0 || next.length === available.length ? [] : next);
+    };
+    return (
+        <div className="flex flex-wrap items-center gap-1">
+            {available.map((kind) => {
+                const on = active.length === 0 || active.includes(kind);
+                return (
+                    <Button
+                        key={kind}
+                        type="button"
+                        size="sm"
+                        variant={on ? 'secondary' : 'ghost'}
+                        aria-pressed={on}
+                        className="h-6 px-2 text-xs"
+                        onClick={() => {
+                            toggle(kind);
+                        }}
+                    >
+                        {ROW_KIND_LABEL[kind]}
+                    </Button>
+                );
+            })}
+        </div>
+    );
+}
+
 /** 点同一行第二次 = 关（用户 2026-12-11：「点击一下弹出，再点一下消失」） */
 export function nextSelection(current: string | null, key: string): string | null {
     return current === key ? null : key;
@@ -1801,7 +1886,14 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
     const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
     const rowRefs = React.useRef(new Map<string, HTMLTableRowElement | null>());
 
-    const entries = React.useMemo(() => sortLedgerEntries(ledgerEntriesOf(turns), sort), [turns, sort]);
+    /**
+     * 类型过滤（u92）：空 = 不筛。**只藏行**，轮号 / 步号不重排 —— 它们是现场编号，
+     * 筛一下就重排等于撒谎。
+     */
+    const [kinds, setKinds] = React.useState<readonly RowKind[]>([]);
+    const allEntries = React.useMemo(() => sortLedgerEntries(ledgerEntriesOf(turns), sort), [turns, sort]);
+    const availableKinds = React.useMemo(() => kindsOf(allEntries), [allEntries]);
+    const entries = React.useMemo(() => filterEntriesByKind(allEntries, kinds), [allEntries, kinds]);
     const activeEntry = React.useMemo(
         () => entries.find((entry) => keyOfEntry(entry) === selectedKey),
         [entries, selectedKey],
@@ -1865,6 +1957,8 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
             {/* 只留排序入口（用户 2026-12-12：删掉「N 轮 · N 步 · 来自落盘（…）」与「点一行看详情…」两段文字）。
                 列不再按宽度隐去，所以也不再需要「窄屏下也要能排序」的那个理由。 */}
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {/* 类型多选（u92）：只关注模型请求时，把工具与压缩点掉即可 */}
+                <KindFilter available={availableKinds} active={kinds} onChange={setKinds} />
                 <span className="ml-auto flex items-center gap-1">
                     <span className="opacity-60">排序</span>
                     <Select
