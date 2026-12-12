@@ -40,7 +40,7 @@ export function setPathRefOpener(fn: PathRefOpener | undefined): void {
 }
 
 /** 引用的一部分：`kind` 由 url 的 scheme 决定 */
-type RefTarget = { kind: 'task' | 'gh' | 'path'; value: string };
+type RefTarget = { kind: 'goal' | 'task' | 'gh' | 'path'; value: string };
 
 /** 从 `task:23` / `gh:787` / `path:docs/x.md` 解出目标（不是这三种就返回 undefined） */
 export function refTargetOf(url: string | undefined): RefTarget | undefined {
@@ -48,7 +48,7 @@ export function refTargetOf(url: string | undefined): RefTarget | undefined {
     const colon = url.indexOf(':');
     if (colon <= 0) return undefined;
     const kind = url.slice(0, colon);
-    if (kind !== 'task' && kind !== 'gh' && kind !== 'path') return undefined;
+    if (kind !== 'goal' && kind !== 'task' && kind !== 'gh' && kind !== 'path') return undefined;
     return { kind, value: url.slice(colon + 1) };
 }
 
@@ -75,7 +75,28 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
-    // ── task：按号找房间 ──────────────────────────────────────────────
+    // ── goal：需求号（workitem number，账本里的 #41）──────────────────
+    // 账本数据不在对话 store 里（要单独拉 units.list），这里只回答「这是什么」；
+    // 点开去房间的账本面板（后续可接 units.list 做标题/状态）。
+    if (target.kind === 'goal') {
+        return (
+            <InlineCitation>
+                <InlineCitationCard>
+                    <InlineCitationCardTrigger className="mx-0.5 font-normal" title={`需求 #${target.value}`}>
+                        {label}
+                    </InlineCitationCardTrigger>
+                    <InlineCitationCardBody>
+                        <InlineCitationSource
+                            title={`需求 #${target.value}`}
+                            description="任务账本里的需求编号（workitem number）——打开房间的账本面板看它。"
+                        />
+                    </InlineCitationCardBody>
+                </InlineCitationCard>
+            </InlineCitation>
+        );
+    }
+
+    // ── task：按号找房间（2026-12-12 起正文写作 `##76`）──────────────────
     if (target.kind === 'task') {
         const room = taskByNumber(rooms, target.value);
         const title = room === undefined ? undefined : roomTitleOf(room);
@@ -89,19 +110,19 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
                     <InlineCitationCardTrigger
                         className="mx-0.5 font-normal"
                         onClick={room === undefined ? undefined : onOpen}
-                        title={room === undefined ? `没有这个任务：${target.value}` : `任务 #${target.value}`}
+                        title={room === undefined ? `没有这个任务：${target.value}` : `任务 ##${target.value}`}
                     >
-                        {room === undefined ? label : `#${target.value} ${title ?? ''}`}
+                        {room === undefined ? label : `##${target.value} ${title ?? ''}`}
                     </InlineCitationCardTrigger>
                     <InlineCitationCardBody>
                         {room === undefined ? (
                             <InlineCitationSource
-                                title={`任务 #${target.value} 不在当前列表`}
+                                title={`任务 ##${target.value} 不在当前列表`}
                                 description="可能还没加载完，或者它已被删掉。"
                             />
                         ) : (
                             <InlineCitationSource
-                                title={`#${target.value} ${title ?? ''}`}
+                                title={`##${target.value} ${title ?? ''}`}
                                 description="点击打开这个任务"
                             />
                         )}
