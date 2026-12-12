@@ -977,11 +977,15 @@ export function superviseServices(opts: SupervisorOptions): ServiceSupervisor {
                     continue;
                 }
 
+                // 旧实例的 pid 现在就得记下来：重起会把它从 pid 记账里覆盖掉，
+                // 事后想追「当时被收走的是哪个进程」就只剩这一处（真机排查时最缺的就是它）。
+                const stalePid = await readPid(opts.deviceHome, decl.name);
                 sup.restarts += 1;
                 sup.nextRestartAt = Date.now() + (backoff[Math.min(sup.restarts - 1, backoff.length - 1)] ?? 0);
                 say(`受管服务 ${decl.name} 不在了（第 ${String(sup.restarts)} 次自愈重起）`, {
                     service: decl.name,
                     lastMessage: status.message,
+                    ...(stalePid === null ? {} : { stalePid }),
                 });
                 try {
                     const restarted = await startService(opts.deviceHome, decl.name, {
@@ -992,6 +996,7 @@ export function superviseServices(opts: SupervisorOptions): ServiceSupervisor {
                         waitMs: Math.min(decl.startTimeoutMs, 10_000),
                     });
                     out[out.length - 1] = restarted;
+                    if (stalePid !== null) log.info('自愈重起已收走旧实例', { service: decl.name, pid: stalePid });
                 } catch (error) {
                     say(`受管服务 ${decl.name} 重起失败：${(error as Error).message}`, { service: decl.name });
                 }

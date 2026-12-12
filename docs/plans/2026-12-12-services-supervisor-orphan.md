@@ -61,7 +61,7 @@ $ ps -Ao pid,ppid,args | grep '[s]etInterval'
       现在直接写 `stopped` 返回成功。至少要留一条 `message` / 日志说「pid 记账缺失，可能有孤儿」
       （更好：把每次起的 pid 追加进 `pids/<name>.log`，停的时候能兜底扫）。
       判据：手工删掉 pid 文件后 `stopService` 的返回里带出这条提示。
-- [ ] **A4 supervisor 判失败时留痕**：`index.ts:917` 一带只在到上限时才写 `failed`；
+- [x] ✅ **A4 supervisor 判失败时留痕**：`index.ts:917` 一带只在到上限时才写 `failed`；
       自愈重起这一步也该在 record 里留一句「旧实例 pid=X 已被覆盖」，否则事后无从追。
 
 ### B. 测试层（`apps/diy2/tests/services.test.ts`）
@@ -72,8 +72,10 @@ $ ps -Ao pid,ppid,args | grep '[s]etInterval'
 - [x] ✅ **B2 桩要可兜底回收**：`services.test.ts:415` 的桩**不监听端口**，stopService 只剩 pid 文件一条路。
       改成：cleanup 里先 `stopService(force)`，再按 startService 返回的 `status.pid` 兜底
       `process.kill(-pid,'SIGKILL')`；或者干脆自己 `spawn` 这个桩、自己 kill（不走 supervisor 自愈路径）。
-- [ ] **B3 全局兜底（可选，注意别误伤）**：`afterAll` 扫本次 `deviceHome` 下记录过的 pid 做最后清账，
-      **只处理本次用例登记的 pid**，不要按 `-e setInterval` 模糊匹配杀——那会杀掉别的 worktree 正在跑的用例。
+- [ ] ~~**B3 全局兜底**~~ —— **不做**（定于 2026-12-12）。理由：漏的唯一入口是「桩不监听端口 + 记账被覆盖」，
+      A1/A2 封了记账覆盖、B2 按起过的 pid 兜底，已经闭环；再上一层「扫 deviceHome 里记录过的 pid」
+      在并发跑多个 worktree 时反而容易误伤（pid 复用、别的实例的桩），风险 > 收益。
+      真要再上保险，宁可写在 `c-os-diagnostics` 的排查清单里（C1），由人确认后再动手。
 
 ### C. 排查清单（`c-os-diagnostics` 技能）
 
@@ -107,7 +109,10 @@ service 包测试                2 passed
 跑完机器上孤儿数              不增加；临时目录 0
 ```
 
-仍未做：**A4**（自愈时把被覆盖的旧 pid 写进 record）、**B3**（全局兜底）、**C1**（技能补节）。
+- **A4** supervisor 自愈分支先 `readPid` 拿下旧实例 pid，写进事件的 `stalePid` 字段 +
+  `log.info('自愈重起已收走旧实例')` —— 记账即将被覆盖，这是事后唯一追得到的线索。
+
+仍未做：**B3**（已定不做，理由见上）、**C1**（`c-os-diagnostics` 技能补一节，属另一个仓）。
 
 ## 验收口径（做完 A1+A2+B1）
 
