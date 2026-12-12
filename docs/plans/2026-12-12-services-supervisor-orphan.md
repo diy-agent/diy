@@ -51,13 +51,13 @@ $ ps -Ao pid,ppid,args | grep '[s]etInterval'
 
 ### A. 产品层（`pkgs.ts/core/service`）
 
-- [ ] **A1 自愈重起前先收旧的**：`index.ts:934` 那次 `startService` 传 `restart: true`
+- [x] ✅ **A1 自愈重起前先收旧的**：`index.ts:934` 那次 `startService` 传 `restart: true`
       （或先显式 `stopService(force:true)`）。
       判据：新增用例——「桩不监听端口 + supervisor 自愈后，旧 pid 必须已死」，`killZero(旧pid) === false`。
-- [ ] **A2 不许静默覆盖活着的 pid**：`index.ts:649` 写 pid 前，若 pid 文件里已有 pid 且仍活着
+- [x] ✅ **A2 不许静默覆盖活着的 pid**：`index.ts:649` 写 pid 前，若 pid 文件里已有 pid 且仍活着
       且 ≠ 新 pid，先杀旧的（或至少把它记进 record，让「旧进程未回收」可见）。
       判据：连起两次（第二次不经 restart）后 `ps` 里只剩一个。
-- [ ] **A3 `stopService` 别在「账丢了」时装干净**：`index.ts:700` 起，pid 为 null 且端口无主时
+- [x] ✅ **A3 `stopService` 别在「账丢了」时装干净**：`index.ts:700` 起，pid 为 null 且端口无主时
       现在直接写 `stopped` 返回成功。至少要留一条 `message` / 日志说「pid 记账缺失，可能有孤儿」
       （更好：把每次起的 pid 追加进 `pids/<name>.log`，停的时候能兜底扫）。
       判据：手工删掉 pid 文件后 `stopService` 的返回里带出这条提示。
@@ -66,10 +66,10 @@ $ ps -Ao pid,ppid,args | grep '[s]etInterval'
 
 ### B. 测试层（`apps/diy2/tests/services.test.ts`）
 
-- [ ] **B1 清理失败不许静默**：`tests/services.test.ts:57` 的
+- [x] ✅ **B1 清理失败不许静默**：`tests/services.test.ts:57` 的
       `await fn().catch(() => undefined)` 改成至少 `console.error`（或收集后 `it` 失败）。
       今天正是这行让 28 次泄漏一个都没报出来。
-- [ ] **B2 桩要可兜底回收**：`services.test.ts:415` 的桩**不监听端口**，stopService 只剩 pid 文件一条路。
+- [x] ✅ **B2 桩要可兜底回收**：`services.test.ts:415` 的桩**不监听端口**，stopService 只剩 pid 文件一条路。
       改成：cleanup 里先 `stopService(force)`，再按 startService 返回的 `status.pid` 兜底
       `process.kill(-pid,'SIGKILL')`；或者干脆自己 `spawn` 这个桩、自己 kill（不走 supervisor 自愈路径）。
 - [ ] **B3 全局兜底（可选，注意别误伤）**：`afterAll` 扫本次 `deviceHome` 下记录过的 pid 做最后清账，
@@ -80,6 +80,34 @@ $ ps -Ao pid,ppid,args | grep '[s]etInterval'
 - [ ] **C1** 补一节「服务测试桩泄漏」：判据 `ps -Ao pid,ppid,args | grep 'setInterval(()=>{},1000)'`
       + `lsof -p <pid> -a -d cwd` 看是不是 `diy2-svc-*`；整批 `kill -TERM`，临时目录一并 `rm -rf`。
       这次 28 个就是这样清的，清完进程 594→567、node 41→12、node RSS 1844→1130MB。
+
+## 已修与验证（2026-12-12，commit `97ace3f3`）
+
+产品层 `pkgs.ts/core/service/src/index.ts`：
+
+- **A1** supervisor 自愈调 `startService` 带上 `restart: true` —— 显式「先收旧的」。
+- **A2** `startService` 在真要 spawn 前，记账里还挂着活着的 pid 就先 `stopService(force)` 收走再起
+  —— 即使调用方没传 restart，也不会再出现「两个实例、只记一个」。
+- **A3** `stopService` 在 pid 记账缺失（且端口无主）时留 `NO_PID_NOTE` + `log.warn`，
+  不再静默写 `stopped` 假装停干净。
+
+测试层 `apps/diy2/tests/services.test.ts`：
+
+- **B1** `afterEach` 不再 `.catch(() => undefined)` 吞掉清理失败，失败会 `console.error` 点名。
+- **B2** `stuck` 用例的 cleanup 除了 `stopService` 再按起过的 pid 兜底 `process.kill(-pid)`。
+- 新增回归用例「自愈重起必须把旧进程收走（没收走就是失联孤儿）」。
+
+验证：
+
+```
+services.test.ts              30 passed（原 29 + 新 1）
+反向验证（撤掉修复）          新用例 FAIL，5.7s poll 超时 —— 用例真抓得住这个 bug
+service 包测试                2 passed
+./sha.sh check all --changed  tsc / oxlint(0 warning 0 error) / 护栏 全绿
+跑完机器上孤儿数              不增加；临时目录 0
+```
+
+仍未做：**A4**（自愈时把被覆盖的旧 pid 写进 record）、**B3**（全局兜底）、**C1**（技能补节）。
 
 ## 验收口径（做完 A1+A2+B1）
 
