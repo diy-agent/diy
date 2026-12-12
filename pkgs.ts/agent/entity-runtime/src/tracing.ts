@@ -44,7 +44,9 @@ export interface TurnSpanAttrs {
  * （它不改 promise 身份），end 放进 `runTurnBody` 已有的 finally。
  */
 export function startTurnSpan(attrs: TurnSpanAttrs): Span {
+    pruneEndedTurnSpans();
     const span = tracer.startSpan('diy2.turn', { attributes: attributesOf(attrs) });
+    openTurnSpans.add(span);
     // 记下这一轮的会话身份，供子 span 继承（见 `startChildSpan`）
     identities.set(span, {
         conversation: attrs.roomId ?? attrs.turnId,
@@ -53,6 +55,47 @@ export function startTurnSpan(attrs: TurnSpanAttrs): Span {
         bot: attrs.botId,
     });
     return span;
+}
+
+/**
+ * 还没 `end()` 的 turn span（进程退出时要把它们收掉，见 `endOpenTurnSpans`）。
+ *
+ * 为什么需要（2026-12-12 真机，u81）：`diy2.turn` 只在 `span.end()` 时才交给出口 ——
+ * 一次重启（SIGTERM）砍断的轮，turn span 永远不 end ⇒ **整条 turn 行不落盘**，
+ * 而它的子 span（每 5s 一批）都在。盘上于是出现「42 条 llm / 0 条 turn」的孤儿轮，
+ * 执行视图按轮找 turn span 就找不到（`turnSpanFound` = false）。
+ *
+ * 有界：正常结束的轮在下一次 `startTurnSpan` 时被摘掉（`isRecording()` 为 false），
+ * 所以集合大小 ≈ 同时在跑的轮数 + 1。
+ */
+const openTurnSpans = new Set<Span>();
+
+function pruneEndedTurnSpans(): void {
+    for (const span of openTurnSpans) {
+        if (!span.isRecording()) openTurnSpans.delete(span);
+    }
+}
+
+/**
+ * 收掉所有还没结束的 turn span（进程退出路径调，**必须在 trace provider flush 之前**）。
+ *
+ * 语义要说清：这不是「这一轮正常结束」—— 标 `diy2.turn.interrupted=<reason>` + `partial=true`，
+ * 读的人据此知道「这条 turn 是被砍断的，后面的步骤不在盘上」，而不是以为它安然跑完了。
+ *
+ * @returns 真的收掉了几条（0 = 没有在跑的轮，或都已正常结束）
+ */
+export function endOpenTurnSpans(reason: string): number {
+    let ended = 0;
+    for (const span of openTurnSpans) {
+        openTurnSpans.delete(span);
+        // 已经 end 过的跳过（重复 end 无害，但计数要诚实：这里说的是「救回来几条」）
+        if (!span.isRecording()) continue;
+        span.setAttribute('diy2.turn.interrupted', reason);
+        span.setAttribute('diy2.turn.partial', true);
+        span.end();
+        ended += 1;
+    }
+    return ended;
 }
 
 /**

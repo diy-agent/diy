@@ -128,7 +128,7 @@ export {
     type StallInput,
     type StallVerdict,
 } from './activity';
-export { activeTraceId, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
+export { activeTraceId, endOpenTurnSpans, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
 export { BotActor, type BotActorDeps, type SessionInfo as RoomSessionInfo } from './bot-actor';
 export * from './flow';
 // 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录

@@ -181,6 +181,12 @@ if (tracing.enabled) {
         // 体积上限（u48）：正文默认开以后一轮 ~600KB，得让人知道盘上最多占多少
         cap: traceCapText(),
     });
+    // 管道自检（u81）：装配时发的 `diy2.probe` 到底进没进内存环。
+    // 为什么值得单独一句：这类故障**静默**（人只会觉得「那几轮没数据」），靠事后翻盘很难
+    // 区分「没采样 / 没写进去 / 写了但没归属」。启动时一次断言比事后三次排查便宜。
+    if (!tracing.probeOk) {
+        boot.error('调用链自检失败：探针 span 没进内存环 —— 埋点这一层没接上，执行视图会看不到任何东西');
+    }
 }
 // 离线补发（u4）：上次没发出去、留在 spool 里的批次，endpoint 恢复后**启动即补**。
 // 放在这里而不是定时器：diy2 是单机应用，「重连」实际上就是「重启/换网后重开」，
@@ -391,6 +397,8 @@ const shutdown = (signal: string): void => {
     app?.close();
     migrator?.close();
     void retract();
+    // 还没结束的 turn span 由 `tracing.shutdown()` 先收掉再 flush（见那里的注释：写在 trace 里，
+    // 三个入口就不会漏）。
     const flush = Promise.allSettled([appLog.shutdown(), tracing.shutdown()]);
     const closed = new Promise<void>((done) => {
         server.close(() => {
