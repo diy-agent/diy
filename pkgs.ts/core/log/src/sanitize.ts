@@ -84,12 +84,33 @@ export function sanitizeValue(
 }
 
 /**
+ * span 上的**身份键**：超预算时要保住的那几个。
+ *
+ * 为什么必须保（2026-12-12 真机踩到）：整块超预算就整体换成 `{truncated:true, bytes}`，
+ * 于是 `diy2.room.id` / `diy2.turn.id` 跟正文一起消失 —— 实测某个房间（`01a25af7`）
+ * 今天 8 条 `diy2.llm.request` 全是这样落盘的，按房间筛 span 一条都找不到，
+ * 用户看到的是「这个房间没有 trace」。身份键是**索引**，不是内容，丢了整条数据就没法归属。
+ */
+export const SPAN_IDENTITY_KEYS = [
+    'diy2.room.id',
+    'diy2.turn.id',
+    'diy2.bot.id',
+    'diy2.model.key',
+    'gen_ai.conversation.id',
+    'gen_ai.agent.id',
+] as const;
+
+/**
  * attributes（去掉 exception.* 之后的部分）→ 落盘的 data。
- * 整块超过 `maxBytes` 就整体换成截断标记 —— 不做「按 key 砍」，半个对象比没有更容易误导排查。
+ *
+ * 整块超过 `maxBytes` 时：**没有 `keepKeys` 就整块换成截断标记**（不做「按 key 砍」，
+ * 半个对象比没有更容易误导排查）；给了 `keepKeys`（span 出口传 `SPAN_IDENTITY_KEYS`）
+ * 就反过来 —— 身份键留原值、其余大值逐个压成短摘要，仍超才只留身份键。
  */
 export function sanitizeData(
     attributes: Readonly<Record<string, unknown>> | undefined,
     maxBytes: number,
+    options: { readonly keepKeys?: readonly string[] } = {},
 ): Readonly<Record<string, unknown>> | undefined {
     if (attributes === undefined) return undefined;
     // 单字符串上限随整块预算走：否则「预算调到 16 KB」也会在 2000 字处静默砍
@@ -97,12 +118,52 @@ export function sanitizeData(
     if (!isObject(safe)) return undefined;
     if (Object.keys(safe).length === 0) return undefined;
     const bytes = Buffer.byteLength(JSON.stringify(safe), 'utf8');
-    if (bytes > maxBytes) {
+    if (bytes <= maxBytes) return safe;
+
+    const keep = new Set(options.keepKeys ?? []);
+    if (keep.size === 0) {
         // `bytes` 报的是**原始**大小，不是 sanitize 后的大小：读日志的人要知道丢了多大的东西。
         // （以前报的是砍过之后的值，于是 6 KB 的东西损坏成 2030 字节，看不出原量。）
         return { truncated: true, bytes: originalBytesOf(attributes) };
     }
-    return safe;
+
+    const original = originalBytesOf(attributes);
+    let clipped = false;
+    const squeezed: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(safe)) {
+        if (keep.has(key)) {
+            squeezed[key] = value;
+            continue;
+        }
+        clipped = true;
+        squeezed[key] = clipForBudget(value);
+    }
+    if (Buffer.byteLength(JSON.stringify(squeezed), 'utf8') <= maxBytes) {
+        return clipped ? { ...squeezed, truncated: true, bytes: original } : squeezed;
+    }
+    // 极端（身份键自己就超预算 / 键太多）：只留身份键 + 标记
+    const only: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(safe)) if (keep.has(key)) only[key] = value;
+    return { ...only, truncated: true, bytes: original };
+}
+
+/** 超预算时一个大值的降级形态：字符串留头部 + 尾巴写明砍了多少，其余给结构化标记 */
+function clipForBudget(value: unknown): unknown {
+    if (typeof value === 'string') {
+        const limit = 200;
+        return value.length <= limit ? value : `${value.slice(0, limit)}…(+${String(value.length - limit)} chars)`;
+    }
+    if (Array.isArray(value)) return { truncated: true, count: value.length };
+    if (typeof value === 'object' && value !== null) {
+        let bytes = 0;
+        try {
+            bytes = Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
+        } catch {
+            /* 循环引用：给个不带体积的标记 */
+        }
+        return bytes === 0 ? { truncated: true } : { truncated: true, bytes };
+    }
+    return value;
 }
 
 /** 原始大小（不限深度地量；量不出来就给 0，不抛） */

@@ -17,7 +17,7 @@ import { appendFile, mkdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { localISOString } from '@diy-agent/time';
 import { dayKey, pruneDays, rotateFiles } from './rotate.js';
-import { sanitizeData } from './sanitize.js';
+import { SPAN_IDENTITY_KEYS, sanitizeData } from './sanitize.js';
 import type { ExportResultCallback, FileExporterOptions, FileSpanEntry, RotateOptions } from './types.js';
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
@@ -112,7 +112,8 @@ export function spanEntryOf(
     const start = hrTimeToDate(span.startTime);
     const ctx = span.spanContext();
     const parent = span.parentSpanContext;
-    const attrs = sanitizeData(attributes ?? span.attributes ?? {}, maxAttrsBytes);
+    // 身份键必须保住（2026-12-12 真机：整块丢导致某房间的 span 按房间筛一条都找不到）
+    const attrs = sanitizeData(attributes ?? span.attributes ?? {}, maxAttrsBytes, { keepKeys: SPAN_IDENTITY_KEYS });
     const durationMs = span.duration[0] * 1000 + Math.round(span.duration[1] / 1_000_000);
     return {
         at: localISOString(start),
@@ -129,8 +130,14 @@ export function spanEntryOf(
 function buildLine(entry: FileSpanEntry): string {
     const line = `${JSON.stringify(entry)}\n`;
     if (Buffer.byteLength(line, 'utf8') <= MAX_RECORD_BYTES) return line;
-    // 兜底：保结构、丢属性（正常路径到不了这里：attrs 预算 ≤ MAX_RECORD_BYTES 的一大半）
-    return `${JSON.stringify({ ...entry, attrs: { truncated: true } })}\n`;
+    // 兜底：保结构、丢属性 —— 但**身份键仍要留**（否则这条 span 连属于哪个房间都不知道，
+    // 等于没写；见 `SPAN_IDENTITY_KEYS` 的注释）。正常路径到不了这里：attrs 预算 ≤ 兜底的一大半。
+    const identity: Record<string, unknown> = {};
+    for (const key of SPAN_IDENTITY_KEYS) {
+        const value = entry.attrs?.[key];
+        if (value !== undefined) identity[key] = value;
+    }
+    return `${JSON.stringify({ ...entry, attrs: { ...identity, truncated: true } })}\n`;
 }
 
 async function fileSize(file: string): Promise<number> {
