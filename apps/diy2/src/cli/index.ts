@@ -24,7 +24,7 @@ import { sessionsApi, sessionsHandlers } from './sessions';
 import { usageApi, usageHandlers } from './usage';
 import { opsApi, opsHandlers } from './ops';
 import { servicesApi, servicesHandlers } from './services';
-import { renderInspect, renderSlow, tracesApi, tracesHandlers } from './traces';
+import { renderInspect, renderSlow, renderTurnContent, tracesApi, tracesHandlers } from './traces';
 
 /** 全局选项（只在 CLI 进程里消费；与 diy-app 的 `--json` 同形） */
 const globalOptions = z.object({
@@ -116,12 +116,18 @@ function renderHumanOutput(argv: readonly string[], out: string[]): string[] {
     }
     const isTraces = argv[0] === 'traces';
     const sub = isTraces ? argv[1] : undefined;
-    if ((sub !== 'inspect' && sub !== 'slow') || out.length === 0) return out;
+    if ((sub !== 'inspect' && sub !== 'slow' && sub !== 'show') || out.length === 0) return out;
     let report: unknown;
     try {
         report = JSON.parse(out.join('\n'));
     } catch {
         return out;
+    }
+    // `show`：一轮正文的骨架（u76）—— 人要看的是每步多少字节、三段占比、这一步变了没
+    if (sub === 'show') {
+        const shown = report as Parameters<typeof renderTurnContent>[0];
+        if (typeof shown !== 'object' || shown === null || !Array.isArray(shown.steps)) return out;
+        return renderTurnContent(shown);
     }
     // `slow`：按耗时排序的清单（u35）—— 人要看的是排名，不是原始 JSON
     if (sub === 'slow') {

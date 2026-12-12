@@ -32,6 +32,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
+import { readTurnContent } from './traces-content';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import { listServices, logPath, restartService, serviceLog, startService, stopService, updateServiceConfig } from './services';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
@@ -1613,6 +1614,10 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     if (text === null) continue;
                     if (segment.role === 'raw') rawBody = text;
                     else if (segment.role === 'system') systemParts.push(text);
+                    // OpenAI 形状把 system 放在 `messages[0]`（role=system）：这一条也是「系统提示词」。
+                    // 不收进 systemParts 的话端点回 `system: ""`，执行视图的「系统提示词」面板永远空着
+                    // （2026-12-12 实测：真 system 59 KB，却被当成普通 message 收进 messages）。
+                    else if (segment.role === 'message' && segment.label === 'system') systemParts.push(text);
                     else if (segment.role === 'message') {
                         try {
                             messages.push(JSON.parse(text));
@@ -1656,6 +1661,32 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 });
             } catch (error) {
                 json(res, 500, { ok: false, reason: error instanceof Error ? error.message : String(error) });
+            }
+            return;
+        }
+
+        // GET /api/traces/turn?turn=<turnId>[&seq=<n>] —— **一轮的全文概览**（u13）。
+        //
+        // 与 /api/traces/content 的分工：那个给「某一步的原文」（重组 body、逐段）；
+        // 这里给「这一轮全部步」：每步的段与字节、system 的 preamble/help/vars 分节、
+        // 以及「与上一步比哪几段变了」。数据同样出自正文仓 —— 只是按轮组织，
+        // 省得人一步步点开（也才能看出「这一轮 system 有没有被改写」）。
+        if (req.method === 'GET' && url.pathname === '/api/traces/turn') {
+            const turnId = url.searchParams.get('turn');
+            if (turnId === null || turnId === '') {
+                json(res, 400, { error: '需要 turn 参数（turn-xxxx）' });
+                return;
+            }
+            const seqRaw = url.searchParams.get('seq');
+            const seq = seqRaw === null || seqRaw === '' ? undefined : Number(seqRaw);
+            try {
+                json(
+                    res,
+                    200,
+                    await readTurnContent({ home: config.home, turnId, ...(seq === undefined ? {} : { seq }) }),
+                );
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }
             return;
         }

@@ -17,6 +17,7 @@ import { RpcSchema } from '@diy-agent/rpc';
 import { loadCatalog } from '@diy-agent/model-catalog';
 
 import { describeRequest, inspectTurn, type InspectReport, type RequestDelta } from '../../server/inspect';
+import { readTurnContent, type ContentReport } from '../../server/traces-content';
 import { langfuseCredsOf, otlpExportsOf, resolveOtlpAuth, signalEndpointOf } from '../../server/otlp';
 import {
     langfuseModelDefOf,
@@ -76,6 +77,28 @@ export const tracesApi = RpcSchema.group({
                             .string()
                             .optional()
                             .cliOption({ placeholder: 'id', desc: '只看某个 bot（缺省 = 扫全部会话日志）' }),
+                    },
+                    output: z.any(),
+                }),
+                /**
+                 * 看某一轮每一步**发了什么正文**（u76）：正文仓按内容寻址存的那一份。
+                 *
+                 * 与 `inspect` 的分工：`inspect` 读的是 trace 与请求摘要（正文受 4 KB 预算截断，
+                 * 真机 system 57902 B 只看到 3984 B）；这条读**正文仓**，给的是全文的骨架 ——
+                 * 每步各段的字节与 sha、system 的 preamble / help / vars 分节、以及相对上一步变了什么。
+                 * 只读 index + manifest（不解正文），所以一步几十 KB 也只回几十行。
+                 */
+                show: RpcSchema.unary({
+                    desc:
+                        '看某一轮每一步发了什么正文：各段字节与 sha、system 的三段（preamble / help / vars）、' +
+                        '相对上一步的变化（只读正文仓索引，不吐全文）',
+                    input: {
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        turnId: z.string().cliOption({ desc: '轮次 id（turn-xxxx，房间消息里能看到）' }),
+                        seq: z
+                            .number()
+                            .optional()
+                            .cliOption({ placeholder: 'n', desc: '只看某一步（缺省 = 这一轮全部步）' }),
                     },
                     output: z.any(),
                 }),
@@ -221,10 +244,58 @@ async function statusOf(home: string | undefined): Promise<StatusResult> {
  * `inspect` 的回包就是 `InspectReport` 本身 —— 它已经是「给人看」的形状（`describeRequest`
  * 是同一份说法），UI / 命令都用它，不再各写一份。
  */
+/**
+ * `traces show` 的**人类可读**渲染。
+ *
+ * 纯函数（不读文件、不打印）：形状靠测试钉，命令层只负责把行打出来。
+ * 为什么不直接把 `ContentReport` 打出去：一轮几十步时那份 JSON 是几万字节，
+ * 而人看这个命令只想知道「每步发了多少、system 三段各占多少、这一步变了吗」。
+ */
+export function renderTurnContent(report: ContentReport): string[] {
+    const size = (bytes: number): string =>
+        bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${String(bytes)} B`;
+    if (report.source === 'none') {
+        const lines = [`${report.turnId}：正文仓里没有这一轮`];
+        if (report.note !== undefined) lines.push(`  ${report.note}`);
+        lines.push('  （正文仓只存 ##75 之后写进来的请求；更早的轮次去 `diy2 traces inspect`）');
+        return lines;
+    }
+    const lines: string[] = [`${report.turnId}  ${String(report.steps.length)} 步`];
+    for (const step of report.steps) {
+        const total = step.segments.reduce((sum, segment) => sum + segment.bytes, 0);
+        lines.push('');
+        lines.push(
+            `step ${String(step.seq)}  ${step.at}` +
+                `${step.model === undefined ? '' : `  ${step.model}`}  合计 ${size(total)}`,
+        );
+        for (const segment of step.segments) {
+            const label = segment.label === undefined ? segment.role : `${segment.role}:${segment.label}`;
+            lines.push(`  ${label.padEnd(18)} ${size(segment.bytes).padStart(9)}  ${segment.sha}`);
+            for (const chunk of segment.chunks ?? []) {
+                lines.push(`    ${chunk.label.padEnd(12)} ${size(chunk.bytes).padStart(9)}  ${chunk.sha}`);
+            }
+        }
+        if (step.diffFromPrev !== undefined) {
+            const changes = step.diffFromPrev.map((change) => {
+                const name = change.label ?? change.role;
+                const verb = change.change === 'added' ? '新增' : change.change === 'removed' ? '没了' : '变了';
+                return `${name} ${verb}`;
+            });
+            lines.push(changes.length === 0 ? '  与上一步比：一样' : `  与上一步比：${changes.join('、')}`);
+        }
+    }
+    lines.push('');
+    lines.push(
+        '读某一步的 system 全文：`diy2 traces show <turnId> --seq <n> --json | jq -r .steps[0].system.text`',
+    );
+    return lines;
+}
+
 export function tracesHandlers(): {
     traces: {
         status: (req: { input: { home?: string } }) => Promise<StatusResult>;
         inspect: (req: { input: { home?: string; turnId: string; botId?: string } }) => Promise<InspectReport>;
+        show: (req: { input: { home?: string; turnId: string; seq?: number } }) => Promise<ContentReport>;
         recent: (req: {
             input: { home?: string; limit?: number; 'trace-id'?: string; 'turn-id'?: string };
         }) => Promise<{
@@ -280,6 +351,12 @@ export function tracesHandlers(): {
                     home: homeOf(input.home),
                     turnId: input.turnId,
                     ...(input.botId === undefined ? {} : { botId: input.botId }),
+                }),
+            show: async ({ input }) =>
+                readTurnContent({
+                    home: homeOf(input.home),
+                    turnId: input.turnId,
+                    ...(input.seq === undefined ? {} : { seq: input.seq }),
                 }),
             async recent({ input }) {
                 const home = homeOf(input.home);
