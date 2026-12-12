@@ -253,6 +253,14 @@ export class RoomActor {
      * 而「这一轮是不是续跑」每轮都要判一次。预读只发生在启动 / 恢复，
      * `resumeUsage` 只查表（取走即删 —— 同一个 turnId 只会续跑一次）。
      */
+    /**
+     * 「未闭合轮已花掉的量」按 **bot** 记（2026-12-12，u255）。
+     *
+     * 以前按 turnId 记，赌的是「续跑会用同一个 turnId」；#904「续跑开新轮」之后那个赌法不成立了
+     * —— 崩溃的 `t-old` 花的钱挂在新轮 `turn-xxx` 的账上永远对不上，等于凭空消失（用户 2026-12-08
+     * 报的「出错后没有花费」的翻版）。改成按 bot 记：谁先来取（`settleOpenTurn` 给老轮补结算，
+     * 或新轮开跑时 `resumeUsage`）就归谁，取走即删，不会重复计。
+     */
     private readonly resumeSpend = new Map<string, TurnUsageTotal>();
     /** `recover()` 正在跑（见 recover 的注释：并发进两次会把旧轮收口两遍、队列里塞两条同消息） */
     private recovering = false;
@@ -492,7 +500,9 @@ export class RoomActor {
         // （`JournalSnapshot.openTurnUsage`）。不补的话，崩溃 / 中断的轮在花费统计里
         // 等于免费 —— 用户 2026-12-08 报的「出错后没有花费」就是这个形状。
         // 拿不到（还没有 usage 记录：死在第一个请求之前）⇒ 不写，绝不用 0 冒充。
-        const spend = this.resumeSpend.get(open.turnId);
+        // 按 bot 取（见 `resumeSpend` 的注释）：老轮先到就先归老轮
+        const spend = this.resumeSpend.get(bot.id);
+        if (spend !== undefined) this.resumeSpend.delete(bot.id);
         if (spend !== undefined) {
             this.deps.store.saveSettlement(this.id, {
                 botId: open.botId,
@@ -523,7 +533,7 @@ export class RoomActor {
         this.resumeSpend.clear();
         for (const bot of this.members()) {
             const spend = this.deps.store.sessionJournal(bot.id).load()?.openTurnUsage;
-            if (spend !== undefined) this.resumeSpend.set(spend.turnId, spend);
+            if (spend !== undefined) this.resumeSpend.set(bot.id, spend);
         }
     }
 
@@ -2016,10 +2026,11 @@ export class RoomActor {
             journal,
             // 续跑：同一个 turnId 崩溃前已经花掉的量（journal 里那些 `usage` 记录还在）。
             // 不叠加的话，recover 重投会把结算行 upsert 成「只剩续跑这次」，旧钱只活在 journal 里。
-            resumeUsage: (turnId) => {
-                const spend = this.resumeSpend.get(turnId);
+            resumeUsage: (_turnId) => {
+                // 按 bot 取：崩溃轮的 turnId 与新轮不同（#904），用 turnId 匹配等于永远取不到
+                const spend = this.resumeSpend.get(bot.id);
                 // 取走即删：同一 turnId 只会续跑一次；删掉后下一轮若再问到，就说明不是续跑。
-                if (spend !== undefined) this.resumeSpend.delete(turnId);
+                if (spend !== undefined) this.resumeSpend.delete(bot.id);
                 return spend;
             },
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),

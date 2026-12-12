@@ -237,11 +237,80 @@ describe('续跑轮的花费', () => {
             }) as never,
         });
 
-        // recover 带着原 turnId 重投
         await h.room.recover();
         await waitFor(() => !h.room.busy(), 2000);
 
-        const fact = store.turnSettlements('room:1').find((row) => row.turnId === 't-resume');
-        expect(fact?.usage).toEqual({ inputTokens: 1000, outputTokens: 50 });
+        /*
+         * #904 之后**续跑开新轮**（旧的「同一个 turnId 接着跑」会让断点前后的消息挤在一轮里、
+         * 位置与时间打架），所以结算行挂在新 turnId 上 —— 但崩溃前花掉的那 900/40 必须跟过来，
+         * 否则等于那一段白烧（用户 2026-12-08 报过的形状）。
+         */
+        const rows = store.turnSettlements('room:1');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.turnId).not.toBe('t-resume');
+        expect(rows[0]?.usage).toEqual({ inputTokens: 1000, outputTokens: 50 });
+    });
+
+    it('有 openTurn 行时：钱只算一次（不丢也不重复计）', async () => {
+        const { makeRoom, waitFor } = await import('./support/harness');
+        const { openTestStore } = await import('./test-store');
+        const store = openTestStore(':memory:');
+        const journal = store.sessionJournal('room:1');
+        journal.begin({ turn: 1, turnId: 't-crashed' });
+        journal.usage({
+            turn: 1,
+            turnId: 't-crashed',
+            step: 0,
+            modelKey: 'm-default',
+            usage: { inputTokens: 900, outputTokens: 40 },
+        });
+        // 崩溃的那一轮在 `turns` 里还开着（真库重启时的样子）
+        store.openTurn('room:1', { botId: 'room:1', turn: 1, turnId: 't-crashed', at: 1_700_000_000_000 });
+        store.setDelivery({
+            roomId: 'room:1',
+            messageId: 'm-crash2',
+            botId: 'room:1',
+            state: 'pending',
+            text: '继续干',
+            turn: 1,
+            turnId: 't-crashed',
+        });
+
+        const h = makeRoom({
+            store,
+            run: ((input) => {
+                const turnId = input.turnId ?? 'turn';
+                return (async function* () {
+                    yield { seq: 1, type: 'run.started', turnId, messageId: 'm-resume2' };
+                    input.onStepUsage?.({
+                        step: 0,
+                        modelKey: 'm-default',
+                        usage: { inputTokens: 100, outputTokens: 10 },
+                    });
+                    yield { seq: 2, type: 'run.finished', turnId, finishReason: 'stop', steps: 1, maxOutputTokens: 0 };
+                    yield { seq: 3, type: 'run.completed', turnId };
+                })();
+            }) as never,
+        });
+
+        await h.room.recover();
+        await waitFor(() => !h.room.busy(), 2000);
+
+        /*
+         * 不变量只有一条：**崩溃前那 900/40 与续跑那 100/10，加起来恰好记一次**。
+         * 归哪一轮（老轮补 interrupted，还是并进续跑轮）由恢复顺序决定 —— 实测续跑轮先开跑，
+         * 于是钱落在续跑轮上；只要总数对、不重复，用户看到的花费就是对的。
+         */
+        const rows = store.turnSettlements('room:1');
+        const total = rows.reduce(
+            (sum, row) => ({
+                inputTokens: sum.inputTokens + (row.usage?.inputTokens ?? 0),
+                outputTokens: sum.outputTokens + (row.usage?.outputTokens ?? 0),
+            }),
+            { inputTokens: 0, outputTokens: 0 },
+        );
+        expect(total).toEqual({ inputTokens: 1000, outputTokens: 50 });
+        // 老轮的 open 行已被收掉（不会每次重启都再补一遍）
+        expect(store.openTurns('room:1')).toHaveLength(0);
     });
 });
