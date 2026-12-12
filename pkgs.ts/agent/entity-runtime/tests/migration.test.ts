@@ -825,18 +825,18 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
         // 就变成空操作、后面的 INSERT 会撞列名 —— 这也是「100 之后的库不会再重放 094」的事实。
         first.db.exec('DROP TABLE IF EXISTS journal');
         first.db
-            .prepare("DELETE FROM schema_migrations WHERE id IN ('journal-table','conversation-column')")
+            .prepare("DELETE FROM schema_migrations WHERE id IN ('journal-table','bot-column')")
             .run();
         first.db.close();
 
         const second = openTestStore(file);
         try {
             const rows = second.db
-                .prepare('SELECT conversation_id, at, kind, text, unit FROM journal ORDER BY seq ASC')
+                .prepare('SELECT bot_id, at, kind, text, unit FROM journal ORDER BY seq ASC')
                 .all();
             expect(rows).toEqual([
-                { conversation_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
-                { conversation_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
+                { bot_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
+                { bot_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
             ]);
             // 搬完事件行就没了（一份真源）；别的 kind 一根手指都不碰
             const left = second.db

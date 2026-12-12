@@ -97,7 +97,7 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
         expect(store.journalOf('room:1')).toHaveLength(1);
         expect(store.unitEventsOf('room:1').map((event) => event.event)).toContain('task.unit.added');
         // 日志落在自己的表里（2026-12-12，u252）—— 事件流里不再有它
-        expect(store.db.prepare('SELECT COUNT(*) AS n FROM journal WHERE conversation_id = ?').get('room:1')).toEqual({ n: 1 });
+        expect(store.db.prepare('SELECT COUNT(*) AS n FROM journal WHERE bot_id = ?').get('room:1')).toEqual({ n: 1 });
 
         // 会话窗口里不再出现它们：既没有 notify 卡片，也没有那句「账本新增 / 记录 …」
         const texts = h.items().map((item) => String(item.data?.['text'] ?? ''));
