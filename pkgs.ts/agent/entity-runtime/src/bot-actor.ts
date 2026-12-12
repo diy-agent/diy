@@ -15,6 +15,10 @@
 //   3. bot 之间只能单人 @ 唤醒（@all 在 bot 侧忽略，防一次结论炸醒全房间）
 //   4. 压缩只影响自己：没有房间级水位，也没有共享摘要
 //   5. 同一房间运行中再发消息 → 沿用当前 turn（时间线不乱）
+//
+// 状态的真源（改前必读）：`.diy/knowledge/room/state.md` —— 投递 / 轮 / 相位 / 生命周期 /
+// 提问 / 结局 六条轴各有唯一所有者。**磁盘的 `turns.ended_at IS NULL` 只给崩溃兜底**：
+// 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
 import type { RawRequestSink } from './raw-capture';
 import { readFile } from 'node:fs/promises';

@@ -410,6 +410,10 @@ export class BotSession {
      *
      * 房间原先自己存一份 `turnStarts: Map<botId, …>` —— 那是这份事实的副本，
      * 于是「谁在跑、跑了多久」有两个真源，谁都可能晚一拍。现在只留这一份，房间问它要。
+     *
+     * **它只回答「这一刻在不在跑」**；「这一轮叫什么」的权威是 `BotActor.currentTurnOf`
+     * （发号的地方），「进程死了哪一轮没收尾」的兜底是 `turns.ended_at IS NULL`（只有构造与
+     * 续跑读）。三者分工见 `.diy/knowledge/room/state.md`。
      */
     private activeTurn: { turnId: string; startedAt: number } | null = null;
     /**
