@@ -217,12 +217,17 @@ export {
     type SessionJournal,
 } from './session-journal';
 export {
+    usageByTurn,
     usageSummary,
+    type UsageTurnQuery,
+    type UsageTurnRow,
     type UsageBucket,
     type UsageGroup,
     type UsageQuery,
     type UsageSummary,
 } from './usage';
+// 房间 → 轮次索引（`api.chat.turns` 的真源）：会话/房间域自己的 `turns` 表，不扫 trace
+export { clampTurnLimit, DEFAULT_ROOM_TURNS, roomTurns, type RoomTurnRow } from './turns-index';
 
 // ── 工作流 ────────────────────────────────────────────────────────
 // 2026-12-06（u158）：旧引擎（`workflow.ts` / `workflow-engine.ts`）已整体删除。

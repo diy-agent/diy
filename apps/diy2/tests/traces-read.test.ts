@@ -76,6 +76,35 @@ describe('traces-read', () => {
         expect(resolveTurn({ home, roomId: 'room-nope' }).note).toContain('room-nope');
     });
 
+    it('房间 → 轮次优先走注入的索引：trace 骨架不在也能定位（落点回退才扫 trace）', async () => {
+        // 一个 trace 文件都不写：等价于 `<home>/log/trace` 被挪走 / 只留最近两天
+        recordRequest(home, {
+            at: Date.parse('2026-12-12T10:00:00.000+0800'),
+            turnId: 'turn-idx',
+            seq: 1,
+            url: 'u',
+            method: 'POST',
+            body: bodyOf('hi'),
+        });
+        await flush('turn-idx');
+        await new Promise((resolve) => setTimeout(resolve, 30));
+
+        /** 主路：会话/房间域的轮次索引（生产里就是 `roomTurns(store.db, …)`） */
+        const index = (roomId: string, limit: number): { turnId: string; at: string }[] =>
+            roomId === 'room-a'
+                ? [{ turnId: 'turn-idx', at: '2026-12-12T02:00:00.000Z' }].slice(0, Math.max(1, limit))
+                : [];
+
+        expect(resolveTurn({ home, roomId: 'room-a', turns: index })).toEqual({ turnId: 'turn-idx' });
+        const series = await seriesOf({ home, roomId: 'room-a', turns: index });
+        expect(series.rows.map((row) => row.turnId)).toEqual(['turn-idx']);
+
+        // 不注入源时仍然退回 trace 骨架；这里没有 trace → 要说清原因，而不是编一轮
+        const fallback = resolveTurn({ home, roomId: 'room-a' });
+        expect(fallback.turnId).toBeUndefined();
+        expect(fallback.note).toContain('没有轮次');
+    });
+
     it('一轮的分段与字节：system 三节、段数与 diff 都在', async () => {
         await writeTrace('room-a', 'turn-1', '2026-12-12T10:00:00.000+0800');
         recordRequest(home, { at: Date.parse('2026-12-12T10:00:00.000+0800'), turnId: 'turn-1', seq: 1, url: 'u', method: 'POST', body: bodyOf('hi') });
