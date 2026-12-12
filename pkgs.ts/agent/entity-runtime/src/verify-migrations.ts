@@ -111,7 +111,7 @@ const CHECKS: Check[] = [
         sql: `SELECT COUNT(*) AS n FROM entity_items i
               WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = i.entity_id)
                 AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)
-                AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.room_id = i.entity_id)`,
+                AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = i.entity_id)`,
         detail: 'entity_items 挂在不存在的房上（记录表无外键；历史调试行会留在这里）',
     },
     {
