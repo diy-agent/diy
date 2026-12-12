@@ -1060,29 +1060,63 @@ export const devApi = RpcSchema.group({
  * 而它跑在浏览器里，拉不了命令行 —— 判据仍在 `apps/diy2/server/services.ts`（同一份）。
  *
  * 状态是**现算**的：`list` 每次都重新探端口与 pid，所以界面刷新 = 拿到真相，不靠推送。
+ *
+ * 回包形状用上面那份 `ServiceStatusSchema`，CLI（`diy2 service list`）取同一份 ——
+ * 两边各写一份 zod 就会漂（##71 遗留）。
  */
+/**
+ * 受管服务的状态行（##71 遗留：CLI 与浏览器 RPC 共用这**一份** zod）。
+ *
+ * 为什么形状在协议包而不是能力包：两个消费方（`diy2.services.*` 与 `diy2 service list`）
+ * 都从这里取；而且 `@diy-agent/protocol` 是纯契约（`types: []`、零 node），被 capability 包
+ * 反过来 import 也不会把 node 代码拖进来 —— 反方向会把 `types: []` 的工程去啃
+ * `node:child_process`，报一堆假的 TS2591。
+ *
+ * 字段清单与 `@diy-agent/service` 的 `ServiceStatus` 是否一致，由协议包的
+ * `tests/service-schema.test.ts` 钉住（类型级，不必等界面少显示一列）。
+ */
+export const ServiceStateSchema = z.enum(['stopped', 'starting', 'running', 'failed', 'blocked']);
+
+export const ServiceStatusSchema = z.object({
+    name: z.string(),
+    state: ServiceStateSchema,
+    desc: z.string(),
+    port: z.number().nullable(),
+    pid: z.number().nullable(),
+    owned: z.boolean(),
+    since: z.string().nullable(),
+    message: z.string().nullable(),
+    logFile: z.string(),
+    autoStart: z.boolean(),
+    stopWithApp: z.boolean(),
+});
+
 export const servicesApi = RpcSchema.group({
     desc: '受管外部服务：登记在看 / 启停 / 日志 / autoStart 开关（判据在 server/services.ts）',
     children: {
-        list: RpcSchema.unary({ input: {}, output: Any }),
+        list: RpcSchema.unary({ input: {}, output: z.object({ services: z.array(ServiceStatusSchema) }) }),
         start: RpcSchema.unary({
             input: { name: Id.describe('服务名（= <设备根>/services/<name>/ 的目录名）') },
-            output: Any,
+            output: z.object({ service: ServiceStatusSchema }),
         }),
         stop: RpcSchema.unary({
             input: {
                 name: Id.describe('服务名'),
                 force: z.boolean().optional().describe('连「不是本应用起的」那个也停（默认拒绝）'),
             },
-            output: Any,
+            output: z.object({ service: ServiceStatusSchema }),
         }),
-        restart: RpcSchema.unary({ input: { name: Id.describe('服务名') }, output: Any }),
+        restart: RpcSchema.unary({
+            input: { name: Id.describe('服务名') },
+            output: z.object({ service: ServiceStatusSchema }),
+        }),
         logs: RpcSchema.unary({
             input: {
                 name: Id.describe('服务名'),
                 lines: z.number().int().positive().optional().describe('取最后几行（缺省 40）'),
             },
-            output: Any,
+            /** 不返回 `service`：调它的人要的是日志正文；状态另有 `list` */
+            output: z.object({ name: z.string(), logFile: z.string(), text: z.string() }),
         }),
         /** 改登记里的开关（写回 service.json；autoStart 下一次启动才生效，界面要说清） */
         config: RpcSchema.unary({
@@ -1091,7 +1125,7 @@ export const servicesApi = RpcSchema.group({
                 autoStart: z.boolean().optional().describe('随实例启动自动拉起'),
                 stopWithApp: z.boolean().optional().describe('实例退出时一起停'),
             },
-            output: Any,
+            output: z.object({ service: ServiceStatusSchema }),
         }),
     },
 });
