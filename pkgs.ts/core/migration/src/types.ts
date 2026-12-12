@@ -30,6 +30,13 @@ export interface MigrationRuntime {
     foldBots(): void;
     /** 老 `journal_entries` → `journal` 表 —— 同上 */
     legacyJournal(): void;
+    /**
+     * 把 `sessions/*.jsonl` 的活条目导进 `bot_messages`（2026-12-12，u256）。
+     *
+     * 属于 store 语义而不是纯 SQL：要按 `load()` 的重放口径（最新 checkpoint + 之后的 append）
+     * 才能挑出「还在上下文里的」那部分。幂等（`in` 行靠 source 唯一索引挡住重复）。
+     */
+    importSessions(): { files: number; rows: number };
     log(message: string): void;
     /** 长步骤上报子进度（迁移器在每次 up 前挂上，跑完摘掉） */
     progress?(done: number, total: number): void;

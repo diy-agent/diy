@@ -25,7 +25,12 @@ import {
     type FlowSpecInput,
     type FlowStepRun,
 } from './flow';
-import { collapseRoomPrefixedJournal, renameSessionJournalFile, renameSessionJournalInRoom } from './session-journal';
+import {
+    collapseRoomPrefixedJournal,
+    forEachLiveTranscriptEntry,
+    renameSessionJournalFile,
+    renameSessionJournalInRoom,
+} from './session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { instrumentDb, type DbTracingOptions } from './db-tracing';
@@ -161,6 +166,30 @@ export interface Draft {
 /** 任务日志的五种 kind（每种只回答一个问题；写错 kind = 以后查不到） */
 export const JOURNAL_KINDS = ['decision', 'pitfall', 'review', 'progress', 'learn'] as const;
 export type JournalKind = (typeof JOURNAL_KINDS)[number];
+
+/** bot 上下文条目的三种来路（2026-12-12，u256） */
+export type BotMessageKind = 'in' | 'out' | 'note';
+
+/** 写进 `bot_messages` 的一条（由 `TranscriptEntry` 投影而来） */
+export interface BotMessageInput {
+    message: unknown;
+    turn?: number;
+    /** 来源房间 + 房内序号（今天是 `in` 条目的幂等键；去 room 化之后换成上游 message id） */
+    room?: string;
+    seq?: number;
+    /** 上游 item id（有了就优先用它做幂等键） */
+    messageId?: string;
+}
+
+/** `bot_messages` 的一行 */
+export interface BotMessageRow {
+    seq: number;
+    at: number;
+    turn: number | null;
+    kind: BotMessageKind;
+    source: string | null;
+    message: unknown;
+}
 
 /** 一条任务日志（append-only；房间级） */
 export interface JournalEntry {
@@ -806,6 +835,16 @@ export interface Store {
     /** 最近 N 条任务日志（时间正序；缺省 24） */
     journalOf(roomId: string, limit?: number): JournalEntry[];
     /**
+     * 追加 bot 上下文条目（2026-12-12，u256）。
+     *
+     * 这是 **BotSession 的真源**：`in` = 它收到的（`source` 幂等，重启重投不会多一行）、
+     * `out` = 它产出的（含 thinking / 工具往返）、`note` = 压缩占位。
+     * 今天是**双写**（jsonl 还在写，等 u257 把 `load()` 改成读这张表再停）。
+     */
+    appendBotMessages(botId: string, kind: BotMessageKind, entries: readonly BotMessageInput[]): void;
+    /** 某 bot 的上下文条目（新→旧；`limit` 缺省 = 全部） */
+    botMessagesOf(botId: string, limit?: number): BotMessageRow[];
+    /**
      * roomId → 成员。**派生**的：一个领域一个 bot（`bots.domain_id`），单 bot 私聊口径。
      *
      * 2026-12-10（u235 步 D）：`room_members` 这张拷贝表已删 —— 它存的东西
@@ -1321,6 +1360,29 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * `session_state` 退役后，内存库也得能「重建房间不丢会话」。
      */
     const memoryJournals = new Map<string, SessionJournal>();
+    /**
+     * 会话日志再挂一条 **DB 落地**（2026-12-12，u256）：`out` 每步、`in` 每次真正进上下文、
+     * `note` 每次压缩说明 —— 这条路径就是将来 `load()` 的读源（u257），现在先双写。
+     *
+     * 为什么挂在句柄上而不是让 session.ts 直接调 store：`session.ts` 只知道
+     * `SessionJournal` 这个接口（它不持有 store），把「写文件 + 写表」收在一处，
+     * u258 退役 jsonl 时只需把这里的 `base` 换成空实现。
+     */
+    const withBotMessages = (base: SessionJournal, botId: string): SessionJournal => ({
+        ...base,
+        append(entries: readonly TranscriptEntry[]): void {
+            base.append(entries);
+            insertBotMessages(botId, 'out', entries);
+        },
+        recordIn(entries: readonly TranscriptEntry[]): void {
+            base.recordIn?.(entries);
+            insertBotMessages(botId, 'in', entries);
+        },
+        recordNote(entry: TranscriptEntry): void {
+            base.recordNote?.(entry);
+            insertBotMessages(botId, 'note', [entry]);
+        },
+    });
     // 2026-11-30：会话键从「房间 + bot」变成 **bot 一个**（跨房间连续），内存表也跟着单键
     const journalKey = (botId: string): string => botId;
     /**
@@ -1983,6 +2045,30 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         return row === undefined ? undefined : readTaskRow(row);
     };
 
+/**
+ * 写 `bot_messages` 行（`out` / `note` 与 `in` 共用；`in` 靠 `(bot_id, source)` 幂等）。
+ */
+const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonly BotMessageInput[]): void => {
+        if (entries.length === 0) return;
+        /*
+         * `INSERT OR IGNORE` + `(bot_id, source)` 的部分唯一索引 = **幂等**：
+         * 崩溃重投 / 重启回放会把同一条 `in` 再喂一次，靠 source 挡住第二行。
+         * `out` / `note` 的 source 是 NULL（部分索引不覆盖 NULL），所以不受影响。
+         */
+        const insert = db.prepare(
+            'INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, message) VALUES (?,?,?,?,?,?)',
+        );
+        const at = Date.now();
+        for (const entry of entries) {
+            const source =
+                kind !== 'in'
+                    ? null
+                    : (entry.messageId ??
+                      (entry.room === undefined || entry.seq === undefined ? null : `${entry.room}:${entry.seq}`));
+            insert.run(botId, at, entry.turn ?? null, kind, source, JSON.stringify(entry.message ?? null));
+        }
+    };
+
     // ── unit（任务私有的需求账本树）──────────────────────────
     //
     // 与 entity_links 是**两套结构**：实体关系图（task ↔ task，有外键）和任务内部的父子树。
@@ -2600,6 +2686,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         legacyRooms: (): void => migrateLegacyRooms(),
         foldBots: (): void => migrateBots(),
         legacyJournal: (): void => migrateJournal(),
+        importSessions: () => {
+            if (dataRoot === undefined) return { files: 0, rows: 0 };
+            return forEachLiveTranscriptEntry(dataRoot, (botId, kind, entry) =>
+                insertBotMessages(botId, kind, [entry]),
+            );
+        },
         // 存量工具输出外置：迁移器已开着事务（执行 + 记账同进同退），实现只复用它的写入路径。
         // 内存库（`:memory:`）没有数据根 → 无处放文件，什么都不做（也就永远不会「迁完」）。
         offloadToolOutputs: (report) => {
@@ -3109,6 +3201,33 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 })
                 .reverse();
         },
+        appendBotMessages(botId: string, kind: BotMessageKind, entries: readonly BotMessageInput[]): void {
+            insertBotMessages(botId, kind, entries);
+        },
+        botMessagesOf(botId: string, limit = Number.MAX_SAFE_INTEGER): BotMessageRow[] {
+            const rows = db
+                .prepare(
+                    'SELECT seq, at, turn, kind, source, message FROM bot_messages WHERE bot_id = ? ' +
+                        'ORDER BY seq DESC LIMIT ?',
+                )
+                .all(botId, limit) as Array<Record<string, unknown>>;
+            return rows.map((row) => {
+                let message: unknown = null;
+                try {
+                    message = JSON.parse(String(row['message']));
+                } catch {
+                    /* 坏行不该让整段上下文读不出来 */
+                }
+                return {
+                    seq: Number(row['seq']),
+                    at: Number(row['at']),
+                    turn: row['turn'] === null ? null : Number(row['turn']),
+                    kind: String(row['kind']) as BotMessageKind,
+                    source: row['source'] === null ? null : String(row['source']),
+                    message,
+                };
+            });
+        },
         /*
          * 提问是**状态**，不是事件流（2026-12-11，u242「不重放」口径）。
          *
@@ -3213,6 +3332,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             db.prepare('DELETE FROM journal WHERE room_id = ?').run(roomId);
             // 账本变更档案同理（2026-12-12，u253）：它的键是 task_id，删任务时要一起清
             db.prepare('DELETE FROM unit_events WHERE task_id = ?').run(roomId);
+            // bot 上下文（2026-12-12，u256）：一房一 bot 之后 bot id = 房间 id，删房要连它一起清
+            db.prepare('DELETE FROM bot_messages WHERE bot_id = ?').run(roomId);
             // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
             db.prepare('DELETE FROM entity_links WHERE from_id = ? OR to_id = ?').run(roomId, roomId);
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(roomId);
@@ -3588,7 +3709,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
                 const key = journalKey(botId);
                 let journal = memoryJournals.get(key);
                 if (journal === undefined) {
-                    journal = createMemorySessionJournal();
+                    journal = withBotMessages(createMemorySessionJournal(), botId);
                     memoryJournals.set(key, journal);
                 }
                 return journal;
@@ -3607,7 +3728,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const key = journalKey(botId);
             let journal = memoryJournals.get(key);
             if (journal === undefined) {
-                journal = createSessionJournal(sessionJournalPath(dataRoot, botId));
+                journal = withBotMessages(createSessionJournal(sessionJournalPath(dataRoot, botId)), botId);
                 memoryJournals.set(key, journal);
             }
             return journal;

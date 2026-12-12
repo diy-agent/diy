@@ -212,6 +212,16 @@ export interface SessionJournal {
     begin(turn: JournalTurn): void;
     /** 追加本轮新增的条目 */
     append(entries: readonly TranscriptEntry[]): void;
+    /**
+     * 记录「真正进了上下文」的公共条目（2026-12-12，u256）。
+     *
+     * 文件版**没有实现**（jsonl 靠 checkpoint 快照带着它们）；DB 版（`withBotMessages`）在这里
+     * 落 `kind='in'` 行 —— 落点选在「并进 transcript 那一刻」而不是收到那一刻：
+     * 排队中等着的消息重启后还要靠回放补回来，先落行会让它看起来「已经读过」。
+     */
+    recordIn?(entries: readonly TranscriptEntry[]): void;
+    /** 记录压缩占位（`origin: 'note'`）——同上，文件版不实现 */
+    recordNote?(entry: TranscriptEntry): void;
     /** 工具**执行前**留一笔（崩溃时才知道这次调用发生过、结果未知） */
     toolStart(call: { turn: number; toolCallId: string; toolName: string; input: unknown }): void;
     /** 过程事件：只留档（trace），既不落房间条目也不进上下文 */
@@ -239,6 +249,57 @@ export interface SessionJournal {
  * 房间维度的信息不再丢：每条 entry 带 `source{roomId, seq}`，「这句是在哪个房说的」照样可查；
  * 读水位（每个房读到哪）单独记在 `bot_room_cursors`。
  */
+/**
+ * 遍历「还在上下文里的」会话条目（2026-12-12，u256 的迁移 097 用）。
+ *
+ * 口径与 `load()` 的重放一致：**最新那份 checkpoint 的 entries + 它之后所有 `append`**。
+ * 更早的 checkpoint 是历史快照（内容已被后一份覆盖），不导入 —— 否则同一句话会有 N 份。
+ *
+ * 映射：`origin: 'public' → in`（它收到的）、`'self' → out`（它产出的，含 thinking）、
+ * `'note' → note`（压缩占位）。这正是 `bot_messages.kind` 的三个值。
+ */
+export function forEachLiveTranscriptEntry(
+    dataRoot: string,
+    visit: (botId: string, kind: 'in' | 'out' | 'note', entry: TranscriptEntry) => void,
+): { files: number; rows: number } {
+    const dir = join(dataRoot, 'sessions');
+    let names: string[];
+    try {
+        names = readdirSync(dir).filter((name) => name.endsWith('.jsonl'));
+    } catch {
+        return { files: 0, rows: 0 };
+    }
+    let files = 0;
+    let rows = 0;
+    for (const name of names) {
+        let text: string;
+        try {
+            text = readFileSync(join(dir, name), 'utf8');
+        } catch {
+            continue;
+        }
+        const records = parseJournal(text);
+        let lastCheckpoint = -1;
+        for (let i = 0; i < records.length; i++) if (records[i]?.type === 'checkpoint') lastCheckpoint = i;
+        if (lastCheckpoint < 0) continue;
+        const checkpoint = records[lastCheckpoint];
+        const live: TranscriptEntry[] = checkpoint?.type === 'checkpoint' ? [...checkpoint.entries] : [];
+        for (let i = lastCheckpoint + 1; i < records.length; i++) {
+            const record = records[i];
+            if (record?.type === 'append') live.push(...record.entries);
+        }
+        const botId = name.slice(0, -'.jsonl'.length);
+        for (const entry of live) {
+            const kind: 'in' | 'out' | 'note' =
+                entry.origin === 'public' ? 'in' : entry.origin === 'self' ? 'out' : 'note';
+            visit(botId, kind, entry);
+            rows += 1;
+        }
+        files += 1;
+    }
+    return { files, rows };
+}
+
 export function sessionJournalPath(dataRoot: string, botId: string): string {
     return join(dataRoot, 'sessions', `${safeName(botId)}.jsonl`);
 }

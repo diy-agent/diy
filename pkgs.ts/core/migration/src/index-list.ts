@@ -104,6 +104,7 @@ import { migration as m93 } from './093-drop-entities.js';
 import { migration as m94 } from './094-journal-table.js';
 import { migration as m95 } from './095-unit-events.js';
 import { migration as m96 } from './096-drop-room-entries-v0.js';
+import { migration as m97 } from './097-bot-messages.js';
 import type { Migration } from './types.js';
 
 /**
@@ -210,6 +211,7 @@ export const migrations: readonly Migration[] = [
     m94,
     m95,
     m96,
+    m97,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
