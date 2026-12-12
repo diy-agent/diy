@@ -2039,6 +2039,8 @@ function makeShellTools(cwd: string, limits: LocalAgentLimits, taskUri: string, 
                         command: eff.args.command as string,
                         timeout: eff.args.timeout as number,
                         background: eff.args.background as boolean,
+                        // cwd 必填（2026-12-12）：模型写了就原样交上去；没写这一档不补缺省，留给显示层标「缺」
+                        ...(typeof eff.args.cwd === "string" ? { cwd: eff.args.cwd } : {}),
                     };
                 },
                 onSpawn: (pid, call) => {
@@ -6160,6 +6162,8 @@ export class LocalAgentManager {
                                         ? {
                                               execArgs: effArgs.args as unknown as JSONVal,
                                               execDefaults: effArgs.defaulted,
+                                              // 必填而模型没给（cwd）：显示层要与「补缺省」分开说
+                                              ...(effArgs.missing ? { execMissing: effArgs.missing } : {}),
                                           }
                                         : {}),
                                     status: "running",

@@ -44,7 +44,7 @@ export interface ShellEffectiveArgs {
     readonly command: string;
     readonly timeout: number;
     readonly background: boolean;
-    /** 这条命令实际在哪个目录跑（`cwd` 参数解析后的绝对路径；省略 = 房间目录） */
+    /** 这条命令实际在哪个目录跑（`cwd` 参数解析后的绝对路径；必填，没有「省略」这一档） */
     readonly cwd?: string;
 }
 
@@ -110,6 +110,10 @@ export interface ShellToolHost {
 
 /**
  * 把 `cwd` 参数解成绝对路径。相对路径按房间目录（`base`）解析，`~/x` 展开 home。
+ *
+ * 2026-12-12 用户裁：「cwd 应该设为必须变量」—— 参数存在不等于会被用（实测 12 月 12368 次
+ * bash 调用里只有 723 次给了 cwd，79% 的命令还在写 `cd xx && …`），于是去掉「省略 = 房间目录」这一档：
+ * 工作目录必须每次写明，模型不能靠缺省撞对。
  *
  * 为什么不在命令里让模型自己 `cd`（2026-12-08 用户口径：「目录更像是一种备注……执行 bash 时
  * 设置 cwd，就不需要 `cd xx`」）：`cd … && …` 每多一层就多一次拼错的机会，而且失败时到底是
@@ -181,7 +185,9 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                       : []),
                   '长任务写法：`nohup <命令> > /tmp/x.log 2>&1 < /dev/null & disown` 立刻返回，然后用**另一条**命令 `tail /tmp/x.log` 取增量；不要在同一条命令里 sleep 等它跑完。',
                   'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。',
-                  '相对路径一律按 `cwd` 参数（省略 = 房间目录）解析；**要换目录就给 `cwd`，不要写 `cd xx && …`** —— 结果头里会带实际的工作目录，目录不存在会当场说清。',
+                  '相对路径一律按 `cwd` 参数解析（**必填**：绝对路径，或相对本房间目录的相对路径，`~/x` 会展开）—— 本房间目录 = ' +
+                      cwd +
+                      '。▸每一条命令都写 `cwd`，不要用「默认就在那儿」搏运气；**换目录就给 `cwd`，不要写 `cd xx && …`** —— 结果头里会带实际的工作目录，目录不存在会当场说清。',
                   '结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
               ]
@@ -195,7 +201,9 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                             '`background: true` 把长任务转到后台并**立即返回**作业 id —— 结束时会插话通知你，**不要轮询**；查状态 / 取输出 / 停止用 `job` 工具。长任务用 `Start-Process` 或 `background: true`，不要在同一条命令里 `Start-Sleep` 等它。',
                         ]
                       : ['长任务用 `Start-Process` 起，不要在同一条命令里 `Start-Sleep` 等它。']),
-                  '相对路径按 cwd（项目目录）解析；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
+                  '相对路径按 cwd（**必填**：绝对路径，或相对本房间目录的相对路径）解析；本房间目录 = ' +
+                      cwd +
+                      '；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
               ]
         ).join('\n'),
@@ -203,10 +211,13 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
             command: z.string().describe(isBash ? '要执行的 bash 命令' : '要执行的 PowerShell 命令'), // os-boundary-ok: 用户可见文案
             cwd: z
                 .string()
-                .optional()
+                .min(1)
                 .describe(
-                    '这条命令在哪个目录跑：绝对路径，或相对房间目录的相对路径（`~/x` 会展开）。' +
-                        '省略 = 房间目录。**要换目录就用它，不要写 `cd xx && …`**；目录不存在会当场报错并说清按什么解析。',
+                    '这条命令在哪个目录跑（**必填**）：绝对路径，或相对本房间目录的相对路径（`~/x` 会展开）。' +
+                        '本房间目录 = ' +
+                        cwd +
+                        '。**每条命令都写它**，不要用「默认就在那儿」搏运气；换目录也用它，不要写 `cd xx && …`；' +
+                        '目录不存在会当场报错并说清按什么解析。',
                 ),
             timeout: z
                 .number()
@@ -241,15 +252,35 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
             };
             const t0 = Date.now();
             /*
-             * 工作目录：`cwd` 参数（2026-12-08 用户口径「执行 bash 时设置 cwd，就不需要 cd xx」）。
+             * 工作目录：`cwd` 参数（2026-12-08 用户口径「执行 bash 时设置 cwd，就不需要 cd xx」；
+             * 2026-12-12 又收一道：**必填**，不再有「省略 = 房间目录」—— 那条缺省正是 79% 的
+             * 命令还在写 `cd xx && …` 的原因）。
              *
              * 解析规则：绝对路径照用，相对路径按房间目录解析，`~/x` 展开 home。
+             * 缺 / 空串 ⇒ 不执行、不回退，直接告诉模型该写什么。
              * 不存在 / 不是目录时**当场说清**（带上按什么解析出来的绝对路径）——
              * 让 spawn 去报 `ENOENT` 的话，模型分不清是「目录不对」还是「命令不对」。
              */
-            const requested = typeof rawCwd === 'string' && rawCwd.trim() !== '' ? rawCwd : undefined;
-            const dir = requested === undefined ? cwd : resolveCommandCwd(requested, cwd);
-            if (requested !== undefined) {
+            const requested = typeof rawCwd === 'string' ? rawCwd.trim() : '';
+            if (requested === '') {
+                return (
+                    renderBashHead({
+                        ok: false,
+                        duration_ms: 0,
+                        timeout_ms: 0,
+                        timed_out: false,
+                        killed: false,
+                        truncated: false,
+                        stdout_bytes: 0,
+                        stderr_bytes: 0,
+                        cwd,
+                    }) +
+                    `[工作目录必填] 这次调用没给 \`cwd\`，命令未执行（本房间目录 = ${cwd}）。\n` +
+                    `每条命令都要写明 cwd：本目录就给 \`${cwd}\`，别的目录给绝对路径或 \`~/…\`。`
+                );
+            }
+            const dir = resolveCommandCwd(requested, cwd);
+            {
                 const problem = dirProblemOf(dir);
                 if (problem !== undefined) {
                     return (
@@ -296,7 +327,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                 command,
                 ...(typeof timeout === 'number' ? { timeout } : {}),
                 ...(typeof background === 'boolean' ? { background } : {}),
-                ...(requested === undefined ? {} : { cwd: dir }),
+                cwd: dir,
             });
             // ── 后台模式（##408 刀 8）──
             // 与前台共用**同一个** bash 工具和同一套入参，只由 `background` 一位分叉：
@@ -312,7 +343,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                 return host.background({
                     command,
                     timeoutMs: eff.timeout,
-                    ...(requested === undefined ? {} : { cwd: dir }),
+                    cwd: dir,
                     ...(call.toolCallId ? { toolCallId: call.toolCallId } : {}),
                 });
             }

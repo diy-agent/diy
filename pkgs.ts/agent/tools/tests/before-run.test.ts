@@ -13,7 +13,11 @@ import { FALLBACK_SHELL } from '../src/shell/spec.js';
 /** 取出工具定义里的 execute（ai-sdk 的 tool() 返回对象带 execute） */
 const exec = async (host: Pick<ShellToolHost, 'beforeRun'>, command: string): Promise<string> => {
     const t = makeShellTool(FALLBACK_SHELL, { cwd: process.cwd(), limits: { bashTimeoutMs: 2000 }, ...host });
-    const out = await (t as unknown as { execute: (a: unknown) => Promise<string> }).execute({ command });
+    // `cwd` 必填（2026-12-12）：绕开 schema 直调 execute 也要给，否则会被「工作目录必填」挡下
+    const out = await (t as unknown as { execute: (a: unknown) => Promise<string> }).execute({
+        command,
+        cwd: process.cwd(),
+    });
     return out;
 };
 

@@ -104,7 +104,8 @@ describe('房间工具', () => {
 
     it('bash：在房间目录执行，退出码与输出都在结果里', async () => {
         const tools = buildRoomTools({ cwd: dir, shell: true, bashTimeoutMs: 10_000 });
-        const out = String(await toolOf(tools, 'bash').execute({ command: 'pwd && echo hi' }));
+        // cwd 必填（2026-12-12）：绕开 schema 直调 execute 也要给
+        const out = String(await toolOf(tools, 'bash').execute({ command: 'pwd && echo hi', cwd: dir }));
         expect(out).toContain('exit_code: 0');
         expect(out).toContain('hi');
         // cwd 打的是 realpath（macOS 的 /var → /private/var），别拿构造时的字符串硬比
@@ -240,7 +241,7 @@ describe('房间工具', () => {
         // 内核口径（##353）：非零退出是**工具失败**，抛而不是 return —— 返回字符串会被 SDK
         // 当成正常结果画 ✓（"✓ + Command failed" 那种自相矛盾）。模型侧照样看得到诊断。
         const tools = buildRoomTools({ cwd: dir, shell: true, bashTimeoutMs: 10_000 });
-        await expect(toolOf(tools, 'bash').execute({ command: 'echo boom >&2; exit 3' })).rejects.toThrow(
+        await expect(toolOf(tools, 'bash').execute({ command: 'echo boom >&2; exit 3', cwd: dir })).rejects.toThrow(
             /exit_code: 3[\s\S]*boom/,
         );
     });
