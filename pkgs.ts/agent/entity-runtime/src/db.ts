@@ -1351,7 +1351,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         // 房间全集 = 域表（任务 / 项目 / 工作流 run）∪ items 里出现过的房
         // （2026-12-11，u249：以前还有一张 `entities` 身份表，删掉之后域表就是全集）
         stmts.domainIds ??= db.prepare(
-            'SELECT id FROM tasks UNION SELECT id FROM projects UNION SELECT room_id FROM flow_runs WHERE room_id IS NOT NULL',
+            'SELECT id FROM tasks UNION SELECT id FROM projects UNION SELECT id FROM flow_runs',
         );
         stmts.itemRoomIds ??= db.prepare('SELECT DISTINCT entity_id FROM entity_items');
         const ids = new Set<string>();
@@ -1801,24 +1801,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             builtin    INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS workflow_runs (
-            id                TEXT PRIMARY KEY,
-            task_id           TEXT NOT NULL,
-            title             TEXT NOT NULL DEFAULT '',
-            brief             TEXT,
-            goal_id           TEXT NOT NULL,
-            template_id       TEXT NOT NULL,
-            template_snapshot TEXT NOT NULL,
-            step_bots         TEXT NOT NULL,
-            cursor            TEXT,
-            round             INTEGER NOT NULL DEFAULT 0,
-            status            TEXT NOT NULL DEFAULT 'running',
-            room_id           TEXT,
-            started_at        INTEGER NOT NULL,
-            updated_at        INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS workflow_runs_goal ON workflow_runs(goal_id, status);
-        CREATE INDEX IF NOT EXISTS workflow_runs_task ON workflow_runs(task_id, started_at DESC);
+        -- 旧引擎的两张表（workflow_templates / workflow_runs）由迁移 051 删除；
+        -- 这里曾经还留着 workflow_runs 的建表语句 —— 建了又被 051 删，纯粹是历史残留（2026-12-12 清掉）。
         CREATE TABLE IF NOT EXISTS deliveries (
             entity_id TEXT NOT NULL,
             message_id TEXT NOT NULL,
@@ -1880,6 +1864,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         -- 用户 2026-12-11 定「只存 UI 要的」之后，它就成了一张普通的列表（迁移 094 搬历史行）。
         CREATE TABLE IF NOT EXISTS journal (
             seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+            -- 老列名：迁移 100 会把它改成 conversation_id。新库也照老名字建，
+            -- 因为 094（搬历史日志）跑在 100 之前、写的就是这一列（2026-12-12）。
             room_id TEXT NOT NULL,
             at      INTEGER NOT NULL,
             kind    TEXT NOT NULL,
@@ -2006,7 +1992,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 「这个 id 是什么东西」—— **由域表自己回答**（2026-12-11，u249 删掉 `entities` 之后）。
      *
      * 以前这里查那张身份表；现在一个 id 只可能落在四个地方，按它们各自的真源问一遍：
-     * `tasks` → task、`projects` → project、`flow_runs.room_id` → workflow、`bots` → bot（用它的 type）。
+     * `tasks` → task、`projects` → project、`flow_runs.id` → workflow、`bots` → bot（用它的 type）。
      * 四张表都不认 ⇒ 这个实体不存在（调用方原来也是这么用 `readEntity` 的）。
      *
      * 为什么不再维护一张「身份登记处」：它记的 `type` 与域表逐行相同（生产不一致 0 条），
@@ -2020,7 +2006,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             | { created_at: number }
             | undefined;
         if (project !== undefined) return { id, type: 'project', createdAt: Number(project.created_at) };
-        const run = db.prepare('SELECT created_at FROM flow_runs WHERE room_id = ?').get(id) as
+        const run = db.prepare('SELECT created_at FROM flow_runs WHERE id = ?').get(id) as
             | { created_at: number }
             | undefined;
         if (run !== undefined) return { id, type: 'workflow', createdAt: Number(run.created_at) };
@@ -2138,6 +2124,25 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  * 2026-12-12 的真事：`from` 变成了 `system:legacy`）。整份 JSON 只有 `message` 单独一列，
  * 因为它是唯一要 grep / 体积占大头的东西。
  */
+/**
+ * `journal` 里「这条日志属于哪个会话」那一列，在迁移 100 前后不同名（`room_id` → `conversation_id`）。
+ *
+ * 为什么不能写死新名字：**库侧的写入口在迁移之间就会被调到**（`migrateJournal()` 折
+ * `journal_entries`、`appendJournal()` 写任务日志），而那些迁移（041 / 094）都跑在 100 **之前**，
+ * 那一刻表还是老列名。写死新名字会让「老库第一次打开」当场报 `no such column`。
+ * 100 跑完之后这条永远命中新名字；两个分支各自都是对的。
+ *
+ * **不缓存**：迁移 100 会在同一个 store 的生命周期里把列改名，缓存下来就永远停在老名字上
+ *（实测：老库打开 → 100 改名 → 后续 `journalOf` 报 `no such column: room_id`）。
+ */
+const journalConversationColumn = (): string => {
+    return (
+        db.prepare('PRAGMA table_info(journal)').all() as Array<{ name: string }>
+    ).some((column) => column.name === 'conversation_id')
+        ? 'conversation_id'
+        : 'room_id';
+};
+
 const metaOf = (entry: BotMessageInput): string | null => {
     const meta: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(entry)) {
@@ -2147,6 +2152,24 @@ const metaOf = (entry: BotMessageInput): string | null => {
     return Object.keys(meta).length === 0 ? null : JSON.stringify(meta);
 };
 
+/**
+ * `bot_messages` 里「这条属于哪个会话」的两列，在迁移 100 前后不同名：
+ * `room / room_seq` → `conversation_id / conversation_seq`。
+ *
+ * 为什么不能写死新名字：迁移 **098**（把旧会话文件导进 `bot_messages`）跑在 100 **之前**，
+ * 那一刻表还是老列名 —— 写死新名字会让「老库第一次打开」当场报
+ * `no column named conversation_id`（实测 `bot-messages.test.ts` 的 097/098 用例）。
+ * 100 跑完之后这里永远命中新名字，两条分支各自都是对的。
+ */
+const botMessageColumns = (): { conversation: string; seq: string } => {
+    const names = new Set(
+        (db.prepare('PRAGMA table_info(bot_messages)').all() as Array<{ name: string }>).map((column) => column.name),
+    );
+    return names.has('conversation_id')
+        ? { conversation: 'conversation_id', seq: 'conversation_seq' }
+        : { conversation: 'room', seq: 'room_seq' };
+};
+
 const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonly BotMessageInput[]): void => {
         if (entries.length === 0) return;
         /*
@@ -2154,8 +2177,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 崩溃重投 / 重启回放会把同一条 `in` 再喂一次，靠 source 挡住第二行。
          * `out` / `note` 的 source 是 NULL（部分索引不覆盖 NULL），所以不受影响。
          */
+        const columns = botMessageColumns();
         const insert = db.prepare(
-            'INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, room, room_seq, meta, message) ' +
+            `INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, ${columns.conversation}, ${columns.seq}, meta, message) ` +
                 'VALUES (?,?,?,?,?,?,?,?,?)',
         );
         const at = Date.now();
@@ -2571,7 +2595,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             .all() as Array<Record<string, unknown>>;
 
         transaction(() => {
-            const insert = db.prepare('INSERT INTO journal (room_id, at, kind, text, unit) VALUES (?,?,?,?,NULL)');
+            const insert = db.prepare(
+                `INSERT INTO journal (${journalConversationColumn()}, at, kind, text, unit) VALUES (?,?,?,?,NULL)`,
+            );
             for (const row of rows) {
                 const type = row['type'];
                 if (type === null || type === undefined) continue;
@@ -3093,7 +3119,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return row === undefined ? undefined : flowRunOfRow(row);
         },
         flowRunByRoom(roomId) {
-            const row = db.prepare('SELECT * FROM flow_runs WHERE room_id = ?').get(roomId) as
+            const row = db.prepare('SELECT * FROM flow_runs WHERE id = ?').get(roomId) as
                 | Record<string, unknown>
                 | undefined;
             return row === undefined ? undefined : flowRunOfRow(row);
@@ -3169,8 +3195,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                    -- 列名仍叫 template_id：改列名要新开一条迁移，而「名字只给人看」
                    -- 的价值不值得再动一次表结构。语义以 FlowRun.specId 为准。
                    (id, owner_type, owner_id, title, template_id, spec_version, stages, current_stage, status, reason, gear,
-                    doc, acceptance, history, room_id, bot_id, round, created_at, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    doc, acceptance, history, bot_id, round, created_at, updated_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  -- ★ 这份 SET 列表是**手写的第二份字段表**：上面 INSERT 的列 +（除 id/created_at 外）
                  -- 这里都得出现，否则「改了字段但重存后没变」—— 加 spec_version 时就是这么漏的：
                  -- 推送改了内存里的 run、写库时 SET 里没有它，库里永远停在旧版本。
@@ -3181,7 +3207,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                    stages=excluded.stages, current_stage=excluded.current_stage,
                    status=excluded.status, reason=excluded.reason, gear=excluded.gear,
                    doc=excluded.doc, acceptance=excluded.acceptance,
-                   history=excluded.history, room_id=excluded.room_id, bot_id=excluded.bot_id,
+                   history=excluded.history, bot_id=excluded.bot_id,
                    round=excluded.round, updated_at=excluded.updated_at`,
             ).run(
                 run.id,
@@ -3198,7 +3224,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 run.doc,
                 JSON.stringify(run.acceptance),
                 JSON.stringify(run.history),
-                run.roomId,
                 run.botId,
                 run.round,
                 run.createdAt,
@@ -3262,7 +3287,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * 房内序号）没有任何人受益（`room_seq` 只服务会话水位，日志不参与）。
              */
             const result = db
-                .prepare('INSERT INTO journal (room_id, at, kind, text, unit) VALUES (?,?,?,?,?)')
+                .prepare(
+                    `INSERT INTO journal (${journalConversationColumn()}, at, kind, text, unit) VALUES (?,?,?,?,?)`,
+                )
                 .run(roomId, at, input.kind, input.text, unit ?? null);
             const seq = Number(result.lastInsertRowid);
             const entry: JournalEntry = {
@@ -3336,7 +3363,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              *（含更早的 `task.journal` / `project.journal` / `workflow.journal` 三种名字）。
              */
             const rows = db
-                .prepare('SELECT seq, at, kind, text, unit FROM journal WHERE room_id = ? ORDER BY seq DESC LIMIT ?')
+                .prepare(
+                    `SELECT seq, at, kind, text, unit FROM journal WHERE ${journalConversationColumn()} = ? ORDER BY seq DESC LIMIT ?`,
+                )
                 .all(roomId, limit) as Array<Record<string, unknown>>;
             return rows
                 .map((row) => {
@@ -3485,7 +3514,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             db.prepare('DELETE FROM events WHERE subject = ?').run(roomId);
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。
-            db.prepare('DELETE FROM journal WHERE room_id = ?').run(roomId);
+            db.prepare(`DELETE FROM journal WHERE ${journalConversationColumn()} = ?`).run(roomId);
             // 账本变更档案同理（2026-12-12，u253）：它的键是 task_id，删任务时要一起清
             db.prepare('DELETE FROM unit_events WHERE task_id = ?').run(roomId);
             // bot 上下文（2026-12-12，u256）：一房一 bot 之后 bot id = 房间 id，删房要连它一起清
@@ -3641,7 +3670,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * → paused、其余 active。判据不变（重启后不续跑），副作用不再外溢。
              */
             const run = db
-                .prepare('SELECT status, reason FROM flow_runs WHERE room_id = ?')
+                .prepare('SELECT status, reason FROM flow_runs WHERE id = ?')
                 .get(roomId) as { status?: string; reason?: string } | undefined;
             if (run !== undefined) {
                 if (run.status === 'cancelled') return 'stopped';
@@ -3678,7 +3707,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 /*
                  * 工作流房：**没有自己的行要写** —— 它的真源是 `flow_runs`（标题 / 步骤 / 游标
                  * 都在那里），`listRooms()` 从 runs 读回来。身份表删掉之后（2026-12-11，u249）
-                 * 这里连身份行都不用落：`flow_runs.room_id` 就是「这个房存在」的答案。
+                 * 这里连身份行都不用落：`flow_runs` 里那一行就是「这个房存在」的答案。
                  */
                 return;
             }
@@ -3719,10 +3748,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             //     侧栏按它找子行永远落空，工作流因此挂不回任务下（本需求的直接成因）；
             //   · 一个状态字段都没有 → 那一行在侧栏上是个没有状态的灰条。
             const flows = db
-                .prepare('SELECT * FROM flow_runs WHERE room_id IS NOT NULL ORDER BY created_at ASC')
+                .prepare('SELECT * FROM flow_runs ORDER BY created_at ASC')
                 .all() as Array<Record<string, unknown>>;
             for (const row of flows) {
-                const roomId = String(row['room_id']);
+                const roomId = String(row['id']);
                 out.push({
                     createdAt: Number(row['created_at']),
                     room: {
@@ -4350,7 +4379,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
 // ── flow_runs 行映射（2026-12-04）────────────────────────
 
 function flowRunOfRow(row: Record<string, unknown>): FlowRun {
-    const roomId = row['room_id'];
+    const roomId = row['id'];
     const currentStage = row['current_stage'];
     /*
      * 单 bot（2026-12-11）：以前是「阶段 → bot」的 JSON 映射，现在只有一列 `bot_id`。

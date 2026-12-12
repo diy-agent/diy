@@ -820,18 +820,23 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
         insert.run(1_000, 'task.journal', 'task:x', JSON.stringify({ kind: 'decision', text: '老名字', unit: 'u1' }), 1);
         insert.run(2_000, 'journal', 'task:x', JSON.stringify({ kind: 'pitfall', text: '新名字' }), 2);
         insert.run(3_000, 'custom.event', 'task:x', JSON.stringify({ hello: 1 }), 3);
-        // 把这条迁移的记账抹掉，重开库让它再跑一遍
-        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'journal-table'").run();
+        // 把这条迁移的记账抹掉，重开库让它再跑一遍。
+        // 表要一起丢掉：100（列改名）已经跑过，留着新列名的表 094 的 `CREATE TABLE IF NOT EXISTS`
+        // 就变成空操作、后面的 INSERT 会撞列名 —— 这也是「100 之后的库不会再重放 094」的事实。
+        first.db.exec('DROP TABLE IF EXISTS journal');
+        first.db
+            .prepare("DELETE FROM schema_migrations WHERE id IN ('journal-table','conversation-column')")
+            .run();
         first.db.close();
 
         const second = openTestStore(file);
         try {
             const rows = second.db
-                .prepare('SELECT room_id, at, kind, text, unit FROM journal ORDER BY seq ASC')
+                .prepare('SELECT conversation_id, at, kind, text, unit FROM journal ORDER BY seq ASC')
                 .all();
             expect(rows).toEqual([
-                { room_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
-                { room_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
+                { conversation_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
+                { conversation_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
             ]);
             // 搬完事件行就没了（一份真源）；别的 kind 一根手指都不碰
             const left = second.db

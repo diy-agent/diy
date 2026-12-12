@@ -23,6 +23,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
+    'conversation-column': '17e33017eb052233', /* 100-conversation-column.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
     'deliveries-into-events': 'ef3604028e57c45b', /* 072-deliveries-into-events.ts */

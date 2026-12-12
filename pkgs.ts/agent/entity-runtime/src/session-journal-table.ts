@@ -119,8 +119,11 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
     if (message === undefined) return undefined;
     const kind = String(row['kind']) as BotMessageKind;
     const origin: TranscriptEntry['origin'] = kind === 'in' ? 'public' : kind === 'out' ? 'self' : 'note';
-    const room = typeof row['room'] === 'string' ? row['room'] : undefined;
-    const seq = row['room_seq'] === null || row['room_seq'] === undefined ? undefined : Number(row['room_seq']);
+    const roomOfRow = typeof row['conversation_id'] === 'string' ? row['conversation_id'] : undefined;
+    const seq =
+        row['conversation_seq'] === null || row['conversation_seq'] === undefined
+            ? undefined
+            : Number(row['conversation_seq']);
     /*
      * `meta` 是条目除 `message` 之外的整份（`envelope` / `attachments` / `summary` …）：
      * 少读它就会把已经渲染成信封的内容再按「老裸文本」升级一遍 —— 实测 `from` 变成
@@ -132,7 +135,7 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
         message,
         origin: typeof meta['origin'] === 'string' ? (meta['origin'] as TranscriptEntry['origin']) : origin,
         ...(row['turn'] === null || row['turn'] === undefined ? {} : { turn: Number(row['turn']) }),
-        ...(room === undefined ? {} : { room }),
+        ...(roomOfRow === undefined ? {} : { room: roomOfRow }),
         ...(seq === undefined ? {} : { seq }),
     } as TranscriptEntry;
 }
@@ -146,7 +149,7 @@ export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalS
     const state = readBotSessionState(db, botId);
     const rows = db
         .prepare(
-            'SELECT seq, at, turn, kind, room, room_seq, meta, message FROM bot_messages ' +
+            'SELECT seq, at, turn, kind, conversation_id, conversation_seq, meta, message FROM bot_messages ' +
                 'WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq ASC',
         )
         .all(botId) as Array<Record<string, unknown>>;
@@ -272,7 +275,7 @@ export function syncRowsToSnapshot(
  */
 export function createTableSessionJournal(db: DatabaseSync, botId: string): SessionJournal {
     const insert = db.prepare(
-        'INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, room, room_seq, meta, message) ' +
+        'INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, conversation_id, conversation_seq, meta, message) ' +
             'VALUES (?,?,?,?,?,?,?,?,?)',
     );
     const insertRows = (kind: BotMessageKind, entries: readonly TranscriptEntry[]): void => {

@@ -111,8 +111,10 @@ describe('flowRoomData —— 工作流 room 的投影', () => {
 
     it('`listRooms` 给出的工作流 room 带 ownerId 与完整状态（不再是 "undefined"）', () => {
         const store = openStore(':memory:');
-        store.saveFlowRun({ ...run(), roomId: 'fl-test-room' });
-        const room = store.listRooms().find((item) => item.id === 'fl-test-room')!;
+        // 会话 id 就是 run id（u247）：`roomId` 不再落库（迁移 100 删了这一列），
+        // 传什么都以 run.id 为准 —— 这里故意传一个不同的值，钉住「以 id 为准」。
+        store.saveFlowRun({ ...run(), roomId: 'fl-would-be-ignored' });
+        const room = store.listRooms().find((item) => item.id === 'fl-test')!;
         expect(room.type).toBe('workflow');
         // 这一条就是「挂不回任务下」的直接判据：早先这里是字符串 'undefined'
         expect(room.data['ownerId']).toBe('t-1');

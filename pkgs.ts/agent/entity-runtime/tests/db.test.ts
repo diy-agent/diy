@@ -319,8 +319,8 @@ describe('任务日志（journal）', () => {
         const store = openTestStore(':memory:');
         store.saveRoom(room);
         store.appendJournal(room.id, { kind: 'decision', text: '选了 A', unit: 'u1' });
-        const row = store.db.prepare('SELECT room_id, kind, text, unit FROM journal').get() as Record<string, unknown>;
-        expect(row['room_id']).toBe(room.id);
+        const row = store.db.prepare('SELECT conversation_id, kind, text, unit FROM journal').get() as Record<string, unknown>;
+        expect(row['conversation_id']).toBe(room.id);
         expect(row['kind']).toBe('decision');
         expect(row['text']).toBe('选了 A');
         expect(row['unit']).toBe('u1');
@@ -768,7 +768,7 @@ describe('unit（需求账本树的节点）', () => {
         // appendJournal 只会写合法 kind，所以这条脏数据直接从表里造（2026-12-12，u252：
         // 日志已是 `journal` 表，「老名字兼容」也不再需要 —— 迁移 094 把旧名行统一搬过表）
         store.db
-            .prepare('INSERT INTO journal (room_id, at, kind, text, unit) VALUES (?,?,?,?,?)')
+            .prepare('INSERT INTO journal (conversation_id, at, kind, text, unit) VALUES (?,?,?,?,?)')
             .run(room.id, Date.now(), 'step', '读现有的表渲染路径', 'cells');
         const entries = store.journalOf(room.id, 10);
         expect(entries.at(-1)?.kind).toBe('progress');
