@@ -83,8 +83,8 @@ describe('unit 工具', () => {
 
         // 2026-12-01：身份 = `uN`（与 `#N` 同源），key 只在本批里当别名
         expect(added.added).toEqual([
-            { id: 'u1', number: 1, key: 'second', requirement: '同批第二条' },
-            { id: 'u2', number: 2, key: 'first', requirement: '同批第一条' },
+            { id: 'u1', number: 1, key: 'second', requirement: '同批第二条', batch: '' },
+            { id: 'u2', number: 2, key: 'first', requirement: '同批第一条', batch: '' },
         ]);
         // 一级账本：建出来就能挑，没有「母项不执行」这回事
         expect(added.ready).toEqual(['u1', 'u2']);
@@ -99,7 +99,7 @@ describe('unit 工具', () => {
         const keys = Object.keys(add.inputSchema.shape.items.element.shape);
         expect(keys).not.toContain('parent');
         // title / body 两个老参数已删（2026-12-10 用户：「不用兼容」）—— 再加回来会被这条拦住
-        expect(keys.sort()).toEqual(['accept', 'key', 'owner', 'plan', 'requirement', 'todos']);
+        expect(keys.sort()).toEqual(['accept', 'batch', 'key', 'owner', 'plan', 'requirement', 'todos']);
 
         const added = (await toolOf(tools, 'unit_add').execute({
             items: [
@@ -120,6 +120,7 @@ describe('unit 工具', () => {
         const update = toolOf(tools, 'unit_update') as unknown as { inputSchema: { shape: Record<string, unknown> } };
         expect(Object.keys(update.inputSchema.shape).sort()).toEqual([
             'accept',
+            'batch',
             'id',
             'notes',
             'owner',
@@ -142,6 +143,31 @@ describe('unit 工具', () => {
         await toolOf(tools, 'unit_update').execute({ id: 'u1', owner: 'bot:运维' });
         const after = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as { owner: string };
         expect(after.owner).toBe('bot:运维');
+    });
+
+    it('unit_add 带 batch：同一批同值、tree 行带「批:」；unit_update 能改/取消批次', async () => {
+        const { tools, store } = setup();
+        const added = (await toolOf(tools, 'unit_add').execute({
+            items: [
+                { key: 'a', requirement: '列重做', batch: 'ledger-ui' },
+                { key: 'b', requirement: '类型过滤', batch: 'ledger-ui' },
+                { key: 'c', requirement: '另起一批', batch: 'context-size' },
+                { key: 'd', requirement: '没分批' },
+            ],
+        })) as { added: Array<{ id: string; batch: string }> };
+        expect(added.added.map((row) => row.batch)).toEqual(['ledger-ui', 'ledger-ui', 'context-size', '']);
+        // 上下文里模型读得到批次（unit_list 与 units 节同一条 `unitTreeLines`）——
+        // 否则它下一轮没法沿用同一个短名，批次就成了只有界面看得见的东西
+        const listed = (await toolOf(tools, 'unit_list').execute({})) as { tree: string[] };
+        expect(listed.tree[0]).toContain('批:ledger-ui');
+        expect(listed.tree[3]).not.toContain('批:');
+
+        // 改批次：只是标签，不动状态；空串 = 取消分批
+        await toolOf(tools, 'unit_update').execute({ id: 'u4', batch: 'ledger-ui' });
+        expect(store.unitOf('t1', 'u4')?.batch).toBe('ledger-ui');
+        expect(store.unitOf('t1', 'u4')?.status).toBe('open');
+        await toolOf(tools, 'unit_update').execute({ id: 'u4', batch: '' });
+        expect(store.unitOf('t1', 'u4')?.batch).toBe('');
     });
 
     it('unit_add 自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {

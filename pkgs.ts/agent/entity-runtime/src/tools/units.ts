@@ -144,7 +144,9 @@ export function unitTools(host: UnitHost): ToolSet {
                 '`key` 必填：**它就是这条 unit 的 id**（起短名，如 `state` / `cancel-tool`，小写英文 / 数字 / - _，≤24）。',
                 '`accept` 写验收口径（一句话能判断完 / 未完）。',
                 '',
-                '**不要**在这里排先后、写批次：账本只回答「要做成哪些东西」，先做哪个由你每轮自己挑。',
+                '**不要**在这里排先后：账本只回答「要做成哪些东西」，先做哪个由你每轮自己挑。',
+                '批次（`batch`）可以给：分批次开发的活，同一批（进同一片代码 / 一起去验收）的几条给同一个短名' +
+                    '（如 `ledger-ui`）—— 界面上按批分组看进度、一批一次收。它**不决定先后**，焦点仍只有一条。',
             ].join('\n'),
             inputSchema: z.object({
                 items: z
@@ -193,6 +195,13 @@ export function unitTools(host: UnitHost): ToolSet {
                                 .describe(
                                     '谁在实现这条（bot 名 / 工作流实例 id；缺省 = 还没人领）。需求是公共的，别把它当「人的认领」',
                                 ),
+                            batch: z
+                                .string()
+                                .optional()
+                                .describe(
+                                    '批次短名（小写英文 / 数字 / - _，如 ledger-ui）：同一批改动的几条给同一个值；' +
+                                        '缺省 = 没分批。它是标签不是排期 —— 不决定先后，焦点仍只有一条',
+                                ),
                         }),
                     )
                     .min(1),
@@ -231,17 +240,29 @@ export function unitTools(host: UnitHost): ToolSet {
                         ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                         status: 'open',
                         ...(item.owner === undefined ? {} : { owner: item.owner }),
+                        /*
+                         * 批次标签：只在显式给了非空值时写（空串 / 没传 = 不分批）。
+                         * 它是标签不是排期 —— 不参与 ready / focus 的推导，以后 `unit_update batch` 能改。
+                         */
+                        ...(item.batch === undefined || item.batch.trim() === '' ? {} : { batch: item.batch.trim() }),
                     });
                     idOfKey.set(item.key, saved.id);
                 }
-                const added: Array<{ id: string; number: number; key: string; requirement: string }> = [];
+                const added: Array<{
+                    id: string;
+                    number: number;
+                    key: string;
+                    requirement: string;
+                    batch: string;
+                }> = [];
                 for (const item of items) {
                     const id = idOfKey.get(item.key) ?? '';
                     const saved = host.store.unitOf(host.taskId, id);
                     const number = saved?.number ?? 0;
                     const requirement = item.requirement ?? '';
-                    emit(host, EVENT.added, { id, number, requirement });
-                    added.push({ id, number, key: item.key, requirement });
+                    const batch = saved?.batch ?? '';
+                    emit(host, EVENT.added, { id, number, requirement, ...(batch === '' ? {} : { batch }) });
+                    added.push({ id, number, key: item.key, requirement, batch });
                 }
                 const board = boardOf(host);
                 return {
@@ -293,8 +314,9 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_update: tool({
             description:
-                '改一条 unit：requirement / plan / checks / owner，或推状态（closed=做完、open=退回去重做）。' +
-                '**字段分工**：requirement = 需求全文（唯一的名字）；plan = 怎么做；todos = 怎么算完（逐条）。没有 title / body 两个老字段了。' +
+                '改一条 unit：requirement / plan / checks / owner / batch，或推状态（closed=做完、open=退回去重做）。' +
+                '**字段分工**：requirement = 需求全文（唯一的名字）；plan = 怎么做；todos = 怎么算完（逐条）；' +
+                'batch = 批次标签（把这条挪到哪一批；空串 = 取消分批，不影响状态与先后）。没有 title / body 两个老字段了。' +
                 '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
             inputSchema: z.object({
@@ -331,10 +353,14 @@ export function unitTools(host: UnitHost): ToolSet {
                     .string()
                     .optional()
                     .describe('谁在实现这条（bot 名 / 工作流实例 id）；空串 = 还没人领'),
+                batch: z
+                    .string()
+                    .optional()
+                    .describe('批次标签：把这条挪到哪一批（空串 = 取消分批）。它是标签，不参与先后与聚焦'),
                 accept: z.string().optional().describe('@deprecated 改用 todos（给了会变成第一条）'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
-            execute: async ({ id, requirement, plan, todos, notes, owner, accept, status }) => {
+            execute: async ({ id, requirement, plan, todos, notes, owner, batch, accept, status }) => {
                 const current = need(host, id);
                 /*
                  * 模型要写的 todo 清单（`accept` 是老字段，等价于「只有一条」）。
@@ -398,6 +424,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     reviewNotes: nextNotes,
                     status: nextStatus,
                     ...(owner === undefined ? {} : { owner }),
+                    ...(batch === undefined ? {} : { batch }),
                 });
                 const fields = {
                     ...(requirement === undefined ? {} : { requirement }),
@@ -405,6 +432,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     ...(todos === undefined ? {} : { todos }),
                     ...(notes === undefined ? {} : { notes }),
                     ...(owner === undefined ? {} : { owner }),
+                    ...(batch === undefined ? {} : { batch }),
                     ...(accept === undefined ? {} : { accept }),
                     ...(status === undefined ? {} : { status }),
                 };
@@ -475,6 +503,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     todos: unit.todos,
                     reviewNotes: unit.reviewNotes,
                     owner: unit.owner,
+                    batch: unit.batch,
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,
                     status: row?.status ?? unit.status,

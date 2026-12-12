@@ -70,6 +70,12 @@ export interface UnitBoardRow {
     todos: UnitTodo[];
     /** 人提过的批注（含已收/未收）：人写、人收，bot 只能盖「我改完了」 */
     reviewNotes: UnitReviewNote[];
+    /**
+     * 批次标签（2026-12-12）：几条需求同属一片改动时给同一个短名，空串 = 没分批。
+     *
+     * 界面上按它分组看进度、整批一次收；它**不是状态**，不影响 `ready` / `focus`。
+     */
+    batch: string;
     /** 来自哪句人话（`entity_items.id`；空串 = 不知道 —— 不编造来源） */
     source: string;
     /**
@@ -130,6 +136,7 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
             | 'requirement'
             | 'todos'
             | 'reviewNotes'
+            | 'batch'
             | 'source'
             | 'owner'
             | 'taskId'
@@ -161,6 +168,7 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         // todos 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
         // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
         reviewNotes: unit.reviewNotes ?? [],
+        batch: unit.batch ?? '',
         todos:
             unit.todos ??
             (typeof unit.accept === 'string' && unit.accept.trim() !== ''
@@ -262,7 +270,7 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  *
  * 一级账本之后没有缩进这回事（2026-12-09）：所有条目同一层，行首的号就是身份。
  *
- * 每行：`- [标记] #号 需求首行 (id)`，后面按需接 `plan:` / `缺验收` / `验收 x/y`。
+ * 每行：`- [标记] #号 需求首行 (id)`，后面按需接 `批:xxx` / `plan:` / `缺验收` / `验收 x/y`。
  * 标记：`x` = closed，`~` = 现在聚焦的那条，`!` = 做完等人验收，`>` = 还能挑的，空格 = 别的。
  */
 export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }): string[] {
@@ -280,6 +288,12 @@ export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }
                       ? '>'
                       : ' ';
         const tail: string[] = [];
+        /*
+         * 批次只占两个词（`批:ledger-ui`）：模型要知道「这条和哪几条同一批」，
+         * 这样下一轮 unit_add 才知道沿用同一个短名，人也能在界面上看到同一切口。
+         * 空批不出这个尾巴（未分批是多数）。
+         */
+        if (row.batch !== '') tail.push(`批:${row.batch}`);
         if (options?.withBody === true && row.plan !== '') tail.push(`plan: ${row.plan}`);
         // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
         // 看到自己欠着什么 —— 用户 2026-11-26：「需求是可以验收的，步骤很难验收」。

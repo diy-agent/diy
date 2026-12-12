@@ -540,6 +540,72 @@ export const workflowApi = RpcSchema.group({
  */
 export const unitsApi = RpcSchema.group({
     children: {
+        /**
+         * **当前工作包**（2026-12-12 用户定：批次升级成独立实体，方案
+         * `docs/plans/2026-12-12-batch-workpack.md`）。
+         *
+         * 形状为什么这么小：一个任务**同时只有一批**（`status='active'`，唯一索引兜底），
+         * 所以没有排队 / 优先级 / 多批并行这些面。批级的 plan / todos / accept / invariant /
+         * git 只落在这里一份 —— unit 只回答「要什么」。
+         */
+        batch: RpcSchema.group({
+            children: {
+                /** 这个任务的批（含已关的，按开批时间正序）；界面日常只看 active 那条 */
+                list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
+                /**
+                 * 开批 / 改批：不传 `batchId` = 开新的一批（发下一个批号）；传了 = 改已有的。
+                 * 同一任务已有别的 active 批会被拒（先收批/关掉它）。
+                 */
+                save: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        batchId: z.string().optional().describe('要改的批号；不给 = 开新的一批'),
+                        title: z.string().optional().describe('这批的一句话'),
+                        requirements: z
+                            .array(Id)
+                            .optional()
+                            .describe('这批是哪几条 unit（有序 = 做的顺序；整列替换）'),
+                        plan: z.string().optional().describe('这几条怎么做（整批一份）'),
+                        todos: z
+                            .array(
+                                z.object({
+                                    id: z.string().optional(),
+                                    text: z.string().min(1),
+                                    done: z.boolean().optional(),
+                                    note: z.string().optional(),
+                                }),
+                            )
+                            .optional()
+                            .describe('整批统一的勾（整列替换）'),
+                        accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
+                        invariant: z.string().optional().describe('跨条硬约束'),
+                        git: z
+                            .object({
+                                worktree: z.string().optional(),
+                                branch: z.string().optional(),
+                                pr: z.string().optional(),
+                            })
+                            .optional()
+                            .describe('这批活落在哪个 git 现场（缺省的部分沿用旧值）'),
+                    },
+                    output: Any,
+                }),
+                /** 踢出：把一条从这批移走（那条回待选池，自己没被关） */
+                remove: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        batchId: z.string().optional().describe('哪一批；不给 = 当前批'),
+                        unit: Id.describe('要踢出的条目 id'),
+                    },
+                    output: Any,
+                }),
+                /** 放弃这批（条目回池、不关）：与「收批」是两件事 */
+                close: RpcSchema.unary({
+                    input: { id: Id.describe('任务房间 id'), batchId: z.string().optional() },
+                    output: Any,
+                }),
+            },
+        }),
         list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 一条需求的全貌：需求本身 + 它的步骤 + 挂在它上面的决策与其它日志。
@@ -632,6 +698,20 @@ export const unitsApi = RpcSchema.group({
          */
         accept: RpcSchema.unary({
             input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
+            output: Any,
+        }),
+        /**
+         * **收批**（2026-12-12 用户定：批次是独立实体，收批按**批号**）：
+         * 这批的 todo 已全勾 → requirements 里还 open 的一次全关掉，然后这批变 `closed`。
+         *
+         * 没勾完就报错（不替 bot 勾 todo：那是「谁干的活」的证据）。关闭权仍在人 ——
+         * 触发它的仍是人这一下点击；它只是把「点 N 次完成」变成「点 1 次」。
+         */
+        acceptBatch: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: z.string().optional().describe('批号；不给 = 当前批'),
+            },
             output: Any,
         }),
         /**
@@ -982,6 +1062,11 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.setRequirement': '人改需求正文（只动 requirement 一格）',
     'units.annotate': '人写批注（不满意时）—— 条目回 open，等人复查',
     'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
+    'units.acceptBatch': '收批：todo 全勾的这一批，把里面还 open 的条目一次关掉（没勾完会被拒）',
+    'units.batch.list': '这个任务的批（含已关）；日常只用 active 那条（一个任务同时只有一批）',
+    'units.batch.save': '开批 / 改批：这批是哪几条、怎么做、统一的勾、验收场景、worktree 与 PR',
+    'units.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
+    'units.batch.close': '放弃这批（条目回池、不关）——与「收批」是两件事',
     'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——

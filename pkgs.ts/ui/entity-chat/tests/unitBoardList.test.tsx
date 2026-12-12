@@ -10,7 +10,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { UnitBoardView as Board, UnitDetailView, UnitItem } from '@diy-agent/chat-transport-rpc';
+import type { UnitBatchView, UnitBoardView as Board, UnitDetailView, UnitItem } from '@diy-agent/chat-transport-rpc';
 
 const board = { value: null as Board | null };
 
@@ -42,6 +42,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         plan: '',
         todos: [{ id: 'c1', text: '有验收', done: false, note: '' }],
         reviewNotes: [],
+        batch: '',
         source: '',
         status: 'open',
         owner: '',
@@ -360,5 +361,71 @@ describe('动作层级 vs 状态色（2026-12-11 用户：「你用颜色太多�
         expect(cold).not.toContain('bg-primary');
         expect(cold).toContain('完成');
         expect(cold).toContain('取消');
+    });
+});
+
+describe('当前批次（2026-12-12：批次从标签升级成独立实体）', () => {
+    function batchView(extra: Partial<UnitBatchView> = {}): UnitBatchView {
+        return {
+            id: '1',
+            title: '表格重做',
+            requirements: [],
+            plan: '改 TraceLedger.tsx',
+            todos: [],
+            accept: '打开执行视图看一眼',
+            invariant: '',
+            git: { worktree: '', branch: '', pr: '' },
+            status: 'active',
+            createdAt: 0,
+            closedAt: null,
+            ...extra,
+        };
+    }
+
+    it('批次卡数「M 条 · 已完成 x · 待验收 y」，成员行在卡里、不重复出现在池子里', () => {
+        const row1 = unit('a1', { number: 1, status: 'closed' });
+        const row2 = unit('a2', { number: 2, todos: [{ id: 'c1', text: '一', done: true, note: '' }] });
+        const pool = unit('c1', { number: 3 });
+        board.value = {
+            ...boardOf([row1, row2, pool]),
+            batch: batchView({ requirements: ['a1', 'a2'] }),
+        };
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('批 1');
+        expect(html).toContain('表格重做');
+        expect(html).toContain('2 条 · 已完成 1 · 待验收 1');
+        // 批级内容：做法 / 验收场景都在卡上（以前只能塞进某一条 unit）
+        expect(html).toContain('改 TraceLedger.tsx');
+        expect(html).toContain('打开执行视图看一眼');
+        // 成员行带「踢出」；池子里的条目照常列（不在批里）
+        expect(html).toContain('踢出');
+        expect(html).toContain('需求 c1');
+    });
+
+    it('todo 没勾完不出「收批」；全勾了才出', () => {
+        const row = unit('a1', { number: 1 });
+        board.value = {
+            ...boardOf([row]),
+            batch: batchView({ requirements: ['a1'], todos: [{ id: 'c1', text: '列做完', done: false, note: '' }] }),
+        };
+        const pending = renderToStaticMarkup(<UnitBoardView room={room} />);
+        // 未勾完时只有「todo 0/1」这份进度，没有那颗收批按钮（按钮的 title 才带「等价于逐条点完成」）
+        expect(pending).not.toContain('等价于逐条点完成');
+        expect(pending).toContain('todo 0/1');
+
+        board.value = {
+            ...boardOf([row]),
+            batch: batchView({ requirements: ['a1'], todos: [{ id: 'c1', text: '列做完', done: true, note: '' }] }),
+        };
+        const done = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(done).toContain('收批');
+    });
+
+    it('没有当前批次 ⇒ 一行「开一批…」入口（池子里有东西时才出现）', () => {
+        board.value = boardOf([unit('one', { number: 1 }), unit('two', { number: 2 })]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('还没有当前批次');
+        expect(html).toContain('开一批');
+        expect(html).toContain('需求 one');
     });
 });
