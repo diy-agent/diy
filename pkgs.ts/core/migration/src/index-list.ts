@@ -107,7 +107,7 @@ import { migration as m96 } from './096-drop-room-entries-v0.js';
 import { migration as m97 } from './097-bot-messages.js';
 import { migration as m98 } from './098-bot-session-state.js';
 import { migration as m99 } from './099-drop-bots-created-at.js';
-import { migration as m100 } from './100-conversation-column.js';
+import { migration as m100 } from './100-bot-column.js';
 import type { Migration } from './types.js';
 
 /**

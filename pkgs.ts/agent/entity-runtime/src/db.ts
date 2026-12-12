@@ -1864,7 +1864,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         -- 用户 2026-12-11 定「只存 UI 要的」之后，它就成了一张普通的列表（迁移 094 搬历史行）。
         CREATE TABLE IF NOT EXISTS journal (
             seq     INTEGER PRIMARY KEY AUTOINCREMENT,
-            -- 老列名：迁移 100 会把它改成 conversation_id。新库也照老名字建，
+            -- 老列名：迁移 100 会把它改成 bot_id（这个 bot 的日志）。新库也照老名字建，
             -- 因为 094（搬历史日志）跑在 100 之前、写的就是这一列（2026-12-12）。
             room_id TEXT NOT NULL,
             at      INTEGER NOT NULL,
@@ -2125,7 +2125,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  * 因为它是唯一要 grep / 体积占大头的东西。
  */
 /**
- * `journal` 里「这条日志属于哪个会话」那一列，在迁移 100 前后不同名（`room_id` → `conversation_id`）。
+ * `journal` 里「这条日志属于哪个 bot」那一列，在迁移 100 前后不同名（`room_id` → `bot_id`）。
  *
  * 为什么不能写死新名字：**库侧的写入口在迁移之间就会被调到**（`migrateJournal()` 折
  * `journal_entries`、`appendJournal()` 写任务日志），而那些迁移（041 / 094）都跑在 100 **之前**，
@@ -2135,11 +2135,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  * **不缓存**：迁移 100 会在同一个 store 的生命周期里把列改名，缓存下来就永远停在老名字上
  *（实测：老库打开 → 100 改名 → 后续 `journalOf` 报 `no such column: room_id`）。
  */
-const journalConversationColumn = (): string => {
+const journalBotColumn = (): string => {
     return (
         db.prepare('PRAGMA table_info(journal)').all() as Array<{ name: string }>
-    ).some((column) => column.name === 'conversation_id')
-        ? 'conversation_id'
+    ).some((column) => column.name === 'bot_id')
+        ? 'bot_id'
         : 'room_id';
 };
 
@@ -2153,20 +2153,20 @@ const metaOf = (entry: BotMessageInput): string | null => {
 };
 
 /**
- * `bot_messages` 里「这条属于哪个会话」的两列，在迁移 100 前后不同名：
- * `room / room_seq` → `conversation_id / conversation_seq`。
+ * `bot_messages` 里「这条消息原文来自哪个 bot 的日志」的两列，在迁移 100 前后不同名：
+ * `room / room_seq` → `from_bot_id / from_bot_seq`（`bot_id` 那一列是「谁的日志」，两回事）。
  *
  * 为什么不能写死新名字：迁移 **098**（把旧会话文件导进 `bot_messages`）跑在 100 **之前**，
  * 那一刻表还是老列名 —— 写死新名字会让「老库第一次打开」当场报
- * `no column named conversation_id`（实测 `bot-messages.test.ts` 的 097/098 用例）。
+ * `no column named from_bot_id`（实测 `bot-messages.test.ts` 的 097/098 用例）。
  * 100 跑完之后这里永远命中新名字，两条分支各自都是对的。
  */
 const botMessageColumns = (): { conversation: string; seq: string } => {
     const names = new Set(
         (db.prepare('PRAGMA table_info(bot_messages)').all() as Array<{ name: string }>).map((column) => column.name),
     );
-    return names.has('conversation_id')
-        ? { conversation: 'conversation_id', seq: 'conversation_seq' }
+    return names.has('from_bot_id')
+        ? { conversation: 'from_bot_id', seq: 'from_bot_seq' }
         : { conversation: 'room', seq: 'room_seq' };
 };
 
@@ -2596,7 +2596,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
 
         transaction(() => {
             const insert = db.prepare(
-                `INSERT INTO journal (${journalConversationColumn()}, at, kind, text, unit) VALUES (?,?,?,?,NULL)`,
+                `INSERT INTO journal (${journalBotColumn()}, at, kind, text, unit) VALUES (?,?,?,?,NULL)`,
             );
             for (const row of rows) {
                 const type = row['type'];
@@ -3288,7 +3288,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const result = db
                 .prepare(
-                    `INSERT INTO journal (${journalConversationColumn()}, at, kind, text, unit) VALUES (?,?,?,?,?)`,
+                    `INSERT INTO journal (${journalBotColumn()}, at, kind, text, unit) VALUES (?,?,?,?,?)`,
                 )
                 .run(roomId, at, input.kind, input.text, unit ?? null);
             const seq = Number(result.lastInsertRowid);
@@ -3364,7 +3364,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const rows = db
                 .prepare(
-                    `SELECT seq, at, kind, text, unit FROM journal WHERE ${journalConversationColumn()} = ? ORDER BY seq DESC LIMIT ?`,
+                    `SELECT seq, at, kind, text, unit FROM journal WHERE ${journalBotColumn()} = ? ORDER BY seq DESC LIMIT ?`,
                 )
                 .all(roomId, limit) as Array<Record<string, unknown>>;
             return rows
@@ -3514,7 +3514,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             db.prepare('DELETE FROM events WHERE subject = ?').run(roomId);
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。
-            db.prepare(`DELETE FROM journal WHERE ${journalConversationColumn()} = ?`).run(roomId);
+            db.prepare(`DELETE FROM journal WHERE ${journalBotColumn()} = ?`).run(roomId);
             // 账本变更档案同理（2026-12-12，u253）：它的键是 task_id，删任务时要一起清
             db.prepare('DELETE FROM unit_events WHERE task_id = ?').run(roomId);
             // bot 上下文（2026-12-12，u256）：一房一 bot 之后 bot id = 房间 id，删房要连它一起清

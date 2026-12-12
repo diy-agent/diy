@@ -9,6 +9,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'asks-into-events': '3ae73b50cf054720', /* 070-asks-into-events.ts */
     'asks-table': 'de134c2adb304688', /* 090-asks-table.ts */
+    'bot-column': '3749cad3fa663d28', /* 100-bot-column.ts */
     'bot-id-refs': '865ee4a2721dc1ed', /* 081-bot-id-refs.ts */
     'bot-id-semantics': '6c0f5f9a6df1c364', /* 029-bot-id-semantics.ts */
     'bot-identity': '846a291bc0e91061', /* 077-bot-identity.ts */
@@ -23,7 +24,6 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
-    'conversation-column': '17e33017eb052233', /* 100-conversation-column.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
     'deliveries-into-events': 'ef3604028e57c45b', /* 072-deliveries-into-events.ts */
