@@ -13,7 +13,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import {
+    filterEntriesByKind,
     keyOfEntry,
+    KindFilter,
+    kindsOf,
     ledgerEntriesOf,
     LedgerTable,
     nextSelection,
@@ -263,5 +266,55 @@ describe('L 列结构（u91）', () => {
     it('L5 装不下靠外层横向滚动（overflow-x-auto + min-w-max）', () => {
         expect(html).toContain('overflow-x-auto');
         expect(html).toContain('min-w-max');
+    });
+});
+
+// ── u92（2026-12-12 用户裁）：按事件类型多选过滤 ─────────────────────
+//
+// 用户原话：「执行表格增加过滤选项，可以勾选多种事件类型，比如压缩和模型请求，
+// 这样可以只关注模型请求」。
+//
+//   M1 空集 = 不筛（不是「全都不要」——否则点掉最后一枚 chip 会得到一张空表）
+//   M2 只藏行：轮号 / 步号不重排（它们是现场编号）
+//   M3 chip 只列数据里真出现过的类型，且 `aria-pressed` 说得出现在筛了什么
+describe('M 类型过滤（u92）', () => {
+    const rows = [
+        { kind: 'compact', title: '压缩', at: '2026-12-12T10:00:00.000+0800', failed: false, metrics: [], attrs: {} },
+        { kind: 'request', title: '模型请求', at: '2026-12-12T10:00:01.000+0800', failed: false, metrics: [], attrs: {} },
+        { kind: 'tool', title: '工具 bash', at: '2026-12-12T10:00:02.000+0800', failed: false, metrics: [], attrs: {} },
+        { kind: 'request', title: '模型请求', at: '2026-12-12T10:00:03.000+0800', failed: false, metrics: [], attrs: {} },
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0][number]['rows'];
+    const entries = ledgerEntriesOf([
+        { turnId: 'turn-m', at: '2026-12-12T10:00:00.000+0800', durationMs: 3000, failed: false, rows },
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0]);
+
+    it('M1 空集 = 全显示；选「模型请求」只留请求行', () => {
+        expect(filterEntriesByKind(entries, [])).toHaveLength(4);
+        const onlyRequest = filterEntriesByKind(entries, ['request']);
+        expect(onlyRequest.map((entry) => entry.row.title)).toEqual(['模型请求', '模型请求']);
+    });
+
+    it('M2 只藏行：留下的行仍带原来的轮号 / 步号（不重排、不重编号）', () => {
+        const onlyRequest = filterEntriesByKind(entries, ['request']);
+        expect(onlyRequest.map((entry) => `${String(entry.turnNumber)}-${String(entry.stepNumber)}`)).toEqual([
+            '1-1',
+            '1-2',
+        ]);
+        // 工具那次请求之间的工具行被藏掉后，第二步的步号仍是 2（不是 1）
+        expect(entries.map((entry) => entry.stepNumber ?? null)).toEqual([null, 1, 1, 2]);
+    });
+
+    it('M3 chip 只列真出现过的类型；筛着的时候 aria-pressed 说得出来', () => {
+        expect(kindsOf(entries)).toEqual(['request', 'tool', 'compact']);
+        const html = renderToStaticMarkup(
+            <KindFilter available={kindsOf(entries)} active={['request']} onChange={() => undefined} />,
+        );
+        expect(html).toContain('模型请求');
+        expect(html).toContain('工具');
+        expect(html).toContain('压缩');
+        expect(html).toContain('aria-pressed="true"');
+        expect(html).toContain('aria-pressed="false"');
+        // 没有「轮头」这种数据里不存在的类型（chip 不该永远空着）
+        expect(html).not.toContain('轮头');
     });
 });
