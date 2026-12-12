@@ -600,6 +600,77 @@ export type UnitInput = Omit<
     allowNewId?: boolean;
 };
 
+/**
+ * 批次的两态（2026-12-12）：`active` = 当前工作包（一任务最多一条）；`closed` = 收过的批。
+ * 不造 planning / queued 这些排队态 —— 用户定了「只保留现在这一批」，多态只会变成会烂的目录。
+ */
+export const BATCH_STATUSES = ['active', 'closed'] as const;
+export type BatchStatus = (typeof BATCH_STATUSES)[number];
+
+function isBatchStatus(value: string): value is BatchStatus {
+    return (BATCH_STATUSES as readonly string[]).includes(value);
+}
+
+/** 这批活落在哪个 git 现场（可空：开批时还不知道，边做边填） */
+export interface BatchGit {
+    worktree: string;
+    branch: string;
+    pr: string;
+}
+
+/**
+ * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落脚处**（2026-12-12 用户定）。
+ *
+ * 与 unit 的分工：unit 只回答「要什么」；「这几条怎么做 / 一起勾的 todo / 一次验完的场景 /
+ * 跨条不变量 / worktree 与 PR」只写在这里一份。改一处就改到位 —— 不再往某一条 unit 里塞。
+ *
+ * 地基（方案 `docs/plans/2026-12-12-batch-workpack.md` §2）：
+ *   · 同一任务最多一条 `active`（部分唯一索引兜底）。
+ *   · 引用**单向**：批次持有 `requirements`（unit id，有序 = 做的顺序），unit 不存 batch。
+ *   · 批次不是父节点，unit 不升级成容器（账本仍然只有一级）。
+ */
+export interface BatchRecord {
+    taskId: string;
+    /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」）；已关的批号不回收 */
+    id: string;
+    /** 这批的一句话（「执行视图的表格重做」） */
+    title: string;
+    /** 这一批是哪几条 unit：**有序 = 做的顺序**（不是集合，顺序是信息） */
+    requirements: string[];
+    /** 这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验） */
+    plan: string;
+    /** 整批统一的勾（形状同 unit 的 todos）：bot 勾完、人一次验收 */
+    todos: UnitTodo[];
+    /** 一次把这几条都验掉的那段操作（可空） */
+    accept: string;
+    /** 跨条硬约束（可空）：「基座不认识插件」这类整批不能破的约束 */
+    invariant: string;
+    git: BatchGit;
+    status: BatchStatus;
+    createdAt: number;
+    /** 收批时刻；`null` = 还开着 */
+    closedAt: number | null;
+}
+
+/**
+ * 写一批：`id` 不给 = 开新的一批（由 counters 发号）；给了 = 改已有的（键不存在就报错）。
+ * 其余字段缺省 = **沿用库里已有的**（改一处不该把别的抹掉）。
+ */
+export interface BatchInput {
+    taskId: string;
+    id?: string;
+    title?: string;
+    requirements?: readonly string[];
+    plan?: string;
+    todos?: UnitTodo[];
+    accept?: string;
+    invariant?: string;
+    git?: Partial<BatchGit>;
+    status?: BatchStatus;
+    closedAt?: number | null;
+    createdAt?: number;
+}
+
 export interface ProjectRecord {
     id: string;
     name: string;
@@ -753,6 +824,34 @@ export interface Store {
     saveUnit(unit: UnitInput): UnitRecord;
     /** 删一个 unit；返回是否真删了（幂等） */
     removeUnit(taskId: string, unitId: string): boolean;
+
+    // ── 当前工作包（task_batches；2026-12-12 用户定：批次是独立实体）──────────────
+    //
+    // 与 unit 的分工：unit 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
+    // 跨条不变量 / worktree 与 PR」只落在批上。引用单向：批持有 requirements，unit 不存 batch。
+    /**
+     * 这个任务**当前的批**（`status='active'`）；`undefined` = 现在没有批。
+     * 一个任务同时最多一条 —— 部分唯一索引兜底，写入口也会先给友好报错。
+     */
+    activeBatchOf(taskId: string): BatchRecord | undefined;
+    /** 某任务的全部批（含已关，按开批时间正序）；界面日常只显示 active 那条 */
+    listBatches(taskId: string): BatchRecord[];
+    batchOf(taskId: string, batchId: string): BatchRecord | undefined;
+    /**
+     * 开批 / 改批。`id` 不给 = 开新的一批（发下一个批号）；给了 = 改已有的。
+     * 校验：状态合法；`requirements` 的每条都必须**是这个任务里存在的 unit**；
+     * 同一任务已有别的 active 批 → 报错（先收掉/关掉上一批）。
+     */
+    saveBatch(input: BatchInput): BatchRecord;
+    /**
+     * 收批（人一个动作）：这批的 todo 已全勾 → `requirements` 里还 open 的**全部**关掉，
+     * 然后这批变 `closed`。没勾完的批直接报错（不让人替 bot 勾 todo）。
+     *
+     * 关单条仍走人的 `unit_update`/`units.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
+     */
+    acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] };
+    /** 踢出：把一条从 `requirements` 移走（批照常交付，该条回待选池）；返回改后的批 */
+    dropBatchRequirement(taskId: string, unitId: string, batchId?: string): BatchRecord;
 
     // ── 关系（替代父子）──────────────────────────────────────
     /**
@@ -1793,6 +1892,28 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             PRIMARY KEY (task_id, id)
         );
         CREATE INDEX IF NOT EXISTS task_units_task ON task_units(task_id, seq);
+        -- 当前工作包（2026-12-12 用户定：批次升级成独立实体，迁移 102）。
+        -- 为什么要一张表：批级内容（这批怎么做 / 统一的勾 / 一次验完的场景 / 跨条不变量 /
+        -- worktree 与 PR）只能落在批上 —— 塞进某一条 unit 就是同一句话抄几份，改一处漏一处。
+        -- 引用**单向**：批次持有 requirements（unit id，有序 = 做的顺序），unit 不存 batch。
+        -- 一个任务同时只有一批：下面那条部分唯一索引是最后一道闸。
+        CREATE TABLE IF NOT EXISTS task_batches (
+            task_id      TEXT NOT NULL,
+            id           TEXT NOT NULL,
+            title        TEXT NOT NULL DEFAULT '',
+            requirements TEXT NOT NULL DEFAULT '[]',
+            plan         TEXT NOT NULL DEFAULT '',
+            todos        TEXT NOT NULL DEFAULT '[]',
+            accept       TEXT NOT NULL DEFAULT '',
+            invariant    TEXT NOT NULL DEFAULT '',
+            git          TEXT NOT NULL DEFAULT '{}',
+            status       TEXT NOT NULL DEFAULT 'active',
+            created_at   INTEGER NOT NULL,
+            closed_at    INTEGER,
+            PRIMARY KEY (task_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS task_batches_task ON task_batches(task_id, created_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS task_batches_one_active ON task_batches(task_id) WHERE status = 'active';
         -- 产物（2026-11-28）：一条能被点开、做完还在的东西 —— lab 地址 / 阶段文档 / PR / 截图。
         -- 为什么单独一张表而不是塞进消息：消息是流水（压缩会吞、翻页会走），产物是**清单**
         -- （要按名字找、要知道它还活着没）。寿命不同，存一处才谈得上「这个 lab 现在还在跑吗」。
@@ -2375,6 +2496,219 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
     const dropUnit = (taskId: string, unitId: string): boolean => {
         const result = db.prepare('DELETE FROM task_units WHERE task_id = ? AND id = ?').run(taskId, unitId);
         return Number(result.changes) > 0;
+    };
+
+    // ── 当前工作包（task_batches）──────────────────────────────
+    //
+    // 为什么单开一套读写而不是继续用 `task_units.batch` 标签（2026-12-12 用户定）：
+    // 批级内容（这批怎么做 / 统一的勾 / 一次验完的场景 / 跨条不变量 / worktree 与 PR）
+    // 在标签模型里只能塞进某一条 unit，同一句话抄几份。
+
+    /** `task_batches.requirements` 列：JSON 数组，**有序**（顺序就是做的先后） */
+    const parseBatchRequirements = (value: unknown): string[] => {
+        if (typeof value !== 'string' || value.trim() === '') return [];
+        let raw: unknown;
+        try {
+            raw = JSON.parse(value);
+        } catch {
+            return [];
+        }
+        if (!Array.isArray(raw)) return [];
+        return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+    };
+
+    const parseBatchGit = (value: unknown): BatchGit => {
+        const empty: BatchGit = { worktree: '', branch: '', pr: '' };
+        if (typeof value !== 'string' || value.trim() === '') return empty;
+        let raw: unknown;
+        try {
+            raw = JSON.parse(value);
+        } catch {
+            return empty;
+        }
+        if (typeof raw !== 'object' || raw === null) return empty;
+        const row = raw as Record<string, unknown>;
+        const pick = (key: string): string => (typeof row[key] === 'string' ? String(row[key]) : '');
+        return { worktree: pick('worktree'), branch: pick('branch'), pr: pick('pr') };
+    };
+
+    const readBatchRow = (row: Record<string, unknown>): BatchRecord => ({
+        taskId: String(row['task_id']),
+        id: String(row['id']),
+        title: String(row['title'] ?? ''),
+        requirements: parseBatchRequirements(row['requirements']),
+        plan: String(row['plan'] ?? ''),
+        todos: parseUnitTodos(row['todos']),
+        accept: String(row['accept'] ?? ''),
+        invariant: String(row['invariant'] ?? ''),
+        git: parseBatchGit(row['git']),
+        status: String(row['status'] ?? 'active') as BatchStatus,
+        createdAt: Number(row['created_at']),
+        closedAt: row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']),
+    });
+
+    const readBatch = (taskId: string, batchId: string): BatchRecord | undefined => {
+        const row = db.prepare('SELECT * FROM task_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
+            | Record<string, unknown>
+            | undefined;
+        return row === undefined ? undefined : readBatchRow(row);
+    };
+
+    /** 当前批（`status='active'`）：部分唯一索引保证最多一条 */
+    const readActiveBatch = (taskId: string): BatchRecord | undefined => {
+        const row = db
+            .prepare("SELECT * FROM task_batches WHERE task_id = ? AND status = 'active' LIMIT 1")
+            .get(taskId) as Record<string, unknown> | undefined;
+        return row === undefined ? undefined : readBatchRow(row);
+    };
+
+    /** 批号（`1` / `2`…）：按任务递增，已关的号不回收（和 `#号` 同一个道理） */
+    const allocateBatchId = (taskId: string): string => {
+        const row = db
+            .prepare(
+                'INSERT INTO counters (scope, next) VALUES (?, 2) ' +
+                    'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
+            )
+            .get(`batch:${taskId}`) as { n: number };
+        return String(row.n);
+    };
+
+    /**
+     * `requirements` 清洗：去空白 / 去重（保首次出现的顺序）/ 每一条都必须是这个任务里存在的 unit。
+     *
+     * 为何在这里校验而不是只在 RPC：开批的入口有好几条（工具 / RPC / 测试脚本），
+     * 只挡一条就是只挡了 UI 那条。
+     */
+    const normalizeRequirements = (taskId: string, ids: readonly string[]): string[] => {
+        const out: string[] = [];
+        for (const raw of ids) {
+            const id = raw.trim();
+            if (id === '' || out.includes(id)) continue;
+            if (readUnit(taskId, id) === undefined) throw new Error(`批次里引用了不存在的需求：${id}`);
+            out.push(id);
+        }
+        return out;
+    };
+
+    const writeBatch = (input: BatchInput): BatchRecord => {
+        const previous = input.id === undefined ? undefined : readBatch(input.taskId, input.id);
+        if (input.id !== undefined && previous === undefined) {
+            throw new Error(`批次不存在：${input.id}（开新的一批不要传 id）`);
+        }
+        const status = input.status ?? previous?.status ?? 'active';
+        if (!isBatchStatus(status)) throw new Error(`批次状态不合法：${status}（只有 ${BATCH_STATUSES.join(' / ')}）`);
+        // 一个任务同时只有一批：先给友好报错（索引是最后一道闸）
+        if (status === 'active') {
+            const other = readActiveBatch(input.taskId);
+            if (other !== undefined && other.id !== previous?.id) {
+                throw new Error(
+                    `这个任务已经有当前批次「批 ${other.id} · ${other.title === '' ? other.requirements.length + ' 条' : other.title}」——` +
+                        '先收批或关掉它，再开新的（同一任务不同时存在两批）',
+                );
+            }
+        }
+        const now = Date.now();
+        const id = previous?.id ?? allocateBatchId(input.taskId);
+        const record: BatchRecord = {
+            taskId: input.taskId,
+            id,
+            title: input.title ?? previous?.title ?? '',
+            requirements:
+                input.requirements === undefined
+                    ? previous?.requirements ?? []
+                    : normalizeRequirements(input.taskId, input.requirements),
+            plan: input.plan ?? previous?.plan ?? '',
+            todos: input.todos ?? previous?.todos ?? [],
+            accept: input.accept ?? previous?.accept ?? '',
+            invariant: input.invariant ?? previous?.invariant ?? '',
+            git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...(input.git ?? {}) },
+            status,
+            createdAt: previous?.createdAt ?? input.createdAt ?? now,
+            closedAt:
+                status === 'closed' ? input.closedAt ?? previous?.closedAt ?? now : null,
+        };
+        db.prepare(
+            'INSERT INTO task_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, status, created_at, closed_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, accept=?, ' +
+                'invariant=?, git=?, status=?, closed_at=?',
+        ).run(
+            record.taskId,
+            record.id,
+            record.title,
+            JSON.stringify(record.requirements),
+            record.plan,
+            JSON.stringify(record.todos),
+            record.accept,
+            record.invariant,
+            JSON.stringify(record.git),
+            record.status,
+            record.createdAt,
+            record.closedAt,
+            record.title,
+            JSON.stringify(record.requirements),
+            record.plan,
+            JSON.stringify(record.todos),
+            record.accept,
+            record.invariant,
+            JSON.stringify(record.git),
+            record.status,
+            record.closedAt,
+        );
+        return record;
+    };
+
+    /** 找要操作的那一批：给了 id 用 id，没给就是当前批 */
+    const batchOrThrow = (taskId: string, batchId?: string): BatchRecord => {
+        const batch = batchId === undefined ? readActiveBatch(taskId) : readBatch(taskId, batchId);
+        if (batch === undefined) {
+            throw new Error(batchId === undefined ? '这个任务现在没有当前批次' : `批次不存在：${batchId}`);
+        }
+        return batch;
+    };
+
+    /**
+     * 收批：todo 全勾的一批，一次把 requirements 里还 open 的都关掉，然后这批 `closed`。
+     *
+     * 没勾完就报错（不替 bot 勾 todo：那是「谁干的活」的证据）；关单条仍走人的 `units.accept`，
+     * 收批只是把「点 N 次」变成「点 1 次」。关掉的条目里若有当前焦点，顺手清聚焦 ——
+     * 否则会留下「聚焦到一条已关的卡」这种脏值。
+     */
+    const acceptBatchUnits = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
+        const batch = batchOrThrow(taskId, batchId);
+        if (batch.status !== 'active') throw new Error(`批 ${batch.id} 已经收过了`);
+        const pendingTodo = batch.todos.filter((todo) => !todo.done);
+        if (pendingTodo.length > 0) {
+            throw new Error(
+                `批 ${batch.id} 还有 ${String(pendingTodo.length)} 项 todo 没勾完（「${pendingTodo[0]?.text ?? ''}」）——先勾完再收`,
+            );
+        }
+        const closed: string[] = [];
+        for (const unitId of batch.requirements) {
+            const unit = readUnit(taskId, unitId);
+            if (unit === undefined || unit.status === 'closed') continue;
+            writeUnit({ ...unit, status: 'closed' });
+            closed.push(unitId);
+        }
+        const focusRow = db.prepare('SELECT focus_unit FROM tasks WHERE id = ?').get(taskId) as
+            | { focus_unit: string | null }
+            | undefined;
+        const focus = focusRow?.focus_unit ?? null;
+        if (focus !== null && closed.includes(focus)) {
+            db.prepare('UPDATE tasks SET focus_unit = NULL, updated_at = ? WHERE id = ?').run(Date.now(), taskId);
+        }
+        const next = writeBatch({ taskId, id: batch.id, status: 'closed', closedAt: Date.now() });
+        return { batch: next, closed };
+    };
+
+    const dropBatchRequirementUnit = (taskId: string, unitId: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        if (!batch.requirements.includes(unitId)) throw new Error(`${unitId} 不在批 ${batch.id} 里`);
+        return writeBatch({
+            taskId,
+            id: batch.id,
+            requirements: batch.requirements.filter((id) => id !== unitId),
+        });
     };
 
     /** 内容是否真的变了（changed 才盖 updated_at、才重写 task.md） */
@@ -3662,6 +3996,27 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         removeUnit(taskId: string, unitId: string): boolean {
             return dropUnit(taskId, unitId);
+        },
+        activeBatchOf(taskId: string): BatchRecord | undefined {
+            return readActiveBatch(taskId);
+        },
+        listBatches(taskId: string): BatchRecord[] {
+            const rows = db
+                .prepare('SELECT * FROM task_batches WHERE task_id = ? ORDER BY created_at ASC, rowid ASC')
+                .all(taskId) as Array<Record<string, unknown>>;
+            return rows.map(readBatchRow);
+        },
+        batchOf(taskId: string, batchId: string): BatchRecord | undefined {
+            return readBatch(taskId, batchId);
+        },
+        saveBatch(input: BatchInput): BatchRecord {
+            return writeBatch(input);
+        },
+        acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } {
+            return acceptBatchUnits(taskId, batchId);
+        },
+        dropBatchRequirement(taskId: string, unitId: string, batchId?: string): BatchRecord {
+            return dropBatchRequirementUnit(taskId, unitId, batchId);
         },
         linksOf(id: string): LinkSets {
             const outRows = db
