@@ -42,7 +42,7 @@ export function CompactRequestCard({ notice, text }: { notice: Extract<CompactNo
             {open && (
                 <div className="border-t border-border/50 px-2 py-1.5">
                     <div className="mb-1 text-muted-foreground/60">
-                        保留最近 {notice.keepTurns} 轮{notice.summarize === false ? ' · 自查指令' : ' · 检查点模板'}
+                        压到压缩上限以内{notice.summarize === false ? ' · 自查指令' : ' · 检查点模板'}
                     </div>
                     <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-foreground/5 px-2 py-1 font-mono text-xs leading-4">
                         {text}

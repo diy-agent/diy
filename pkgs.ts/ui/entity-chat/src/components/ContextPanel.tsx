@@ -21,7 +21,7 @@ import * as React from 'react';
 import { moneyText, type CompactEstimate, type SessionInfo } from '@diy-agent/chat-core';
 import type { Room } from '../model';
 
-import { Button, Popover, PopoverContent, PopoverTrigger, RadialProgress, Slider, Switch } from '@diy-agent/ui-shadcn';
+import { Button, Popover, PopoverContent, PopoverTrigger, RadialProgress, Switch } from '@diy-agent/ui-shadcn';
 
 import { contextWindowOf } from '../models';
 import { actions, useProviders, useStore } from '../store';
@@ -116,8 +116,6 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const [open, setOpen] = React.useState(false);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
-    /** 压缩用：保留最近几轮（0 = 压到头）。滑块默认取服务端预算（现在缺省就是 0） */
-    const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
     /**
      * 「摘要」开关：**默认关**（用户 2026-12-09：压缩默认不取摘要）。
      * 关 = 只折叠、不调 LLM，压完叫醒 bot 用工具自查把状态找回来（`selfcheckInstruction`）。
@@ -149,13 +147,6 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
     const windowOf = (session: SessionInfo): number | undefined => contextWindowOf(providers, session.modelKey);
     const windowTokens = sessions[0] === undefined ? undefined : windowOf(sessions[0]);
 
-    // 滑条上限 = **bot 当前上下文里的轮数**（取各 bot 最大值）—— 压缩只动这些轮次；
-    // 房间条目里被折叠掉的旧轮不算（拿它当上限会给出并不存在的轮次）。
-    const botTurns = sessions.reduce((max, session) => Math.max(max, session.stats.turns), 0);
-    const maxKeep = Math.max(1, botTurns);
-    const serverBudget = sessions[0]?.stats.budget?.keepTurns;
-    // 缺省保留 0 轮（与服务端 `DEFAULT_BUDGET` 同一个口径：「压到头 + 靠自查找回状态」）
-    const keep = Math.min(maxKeep, keepTurns ?? serverBudget ?? 0);
 
     const used = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
     const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
@@ -175,11 +166,11 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
         if (!open || estimateBot === undefined) return;
         const timer = setTimeout(() => {
             void actions
-                .estimateCompact(room.id, estimateBot, { keepTurns: keep, summarize })
+                .estimateCompact(room.id, estimateBot, { summarize })
                 .then((value) => setEstimate(value));
         }, 200);
         return () => clearTimeout(timer);
-    }, [open, room.id, estimateBot, keep, summarize]);
+    }, [open, room.id, estimateBot, summarize]);
 
     /**
      * 发起压缩是**受理即返**：这一下只负责把「要开始压缩了」的消息发出去、叫醒 bot，
@@ -193,7 +184,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
         // 先起冷冻期再发 RPC：点下去的那一帧就能看到「5s」在走
         const deadline = Date.now() + 5000;
         setCooldowns((prev) => ({ ...prev, [botId]: deadline }));
-        const outcome = await actions.compactSession(room.id, botId, { keepTurns: keep, summarize });
+        const outcome = await actions.compactSession(room.id, botId, { summarize });
         setBusy(null);
         if (outcome === null) {
             // 没发出去就不该继续冻着：清掉，让人能立刻重试
@@ -244,22 +235,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 
                             aria-label="压缩时生成摘要"
                         />
                     </label>
-                    <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
-                        保留 {keep} 轮
-                        <span className="opacity-60"> / 共 {maxKeep}</span>
-                    </span>
-                    <Slider
-                        min={0}
-                        max={maxKeep}
-                        step={1}
-                        value={keep}
-                        onValueChange={(value) => {
-                            // Base UI 的值可能是数组（多 thumb）；这里只有单值
-                            if (typeof value === 'number') setKeepTurns(value);
-                        }}
-                        aria-label="压缩时保留最近几轮"
-                        className="flex-1"
-                    />
+                    {/* 保留量不再是「轮次」：压到 ≤ 压缩上限（2026-12-12 用户裁），滑条已退役 */}
                 </div>
 
                 {estimate !== null && (

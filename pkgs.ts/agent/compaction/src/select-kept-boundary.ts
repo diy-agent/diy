@@ -98,11 +98,11 @@ const none = (): KeptBoundary => ({ cut: 0, dropped: 0, retainedTokens: 0, kind:
 /**
  * 算保留边界（**唯一判据**）。
  *
- * @param retainTokens 保留量 = `W × 0.16`
+ * @param retainTokens 保留量（2026-12-12 起 = 压缩上限：压到总量 ≤ 它；缺省 `W × 0.16`）
  * @param triggerTokens 触发线 = `W − max(10%W, 16k)`；压完仍超它 ⇒ 不压
  * @param opts.force 手动压缩：跳过「压完仍超触发线」这条（内容再小也要真丢东西）
- * @param opts.dropAll 保留 0 轮 = **一条不留**（跳过 user/轮首吸附，cut 落在末尾）。
- *   只有调用方明确要「真 0 轮」时才给（见 `retainTokensForTurns` 的 keepTurns=0）。
+ * @param opts.dropAll 一条不留（跳过 user/轮首吸附，cut 落在末尾）。只有调用方明确要
+ *   「真 0 轮」时才给；2026-12-12 起自动 / 手动都按上限压，生产路径不再用它。
  */
 export function selectKeptBoundary(
     messages: readonly BoundaryMessage[],
