@@ -455,12 +455,11 @@ describe('BotSession', () => {
 
         const sent = a.seen[0]!;
         const text = JSON.stringify(sent);
-        // 整段丢（不折条，全局 keepTurns=0）：「最新一句」也跟着走 —— 那一轮就是最近的一轮
-        // （2026-12-12 用户裁：默认保留 0 轮，不再保留最后一轮）
+        // 压到 ≤ 压缩上限（窗口 20k ⇒ 上限 4k）：老的那轮丢掉，「最新一句」那一轮留着
         expect(text).not.toContain('工具输出');
         expect(text).not.toContain('tool-result');
         expect(text).not.toContain('麻烦修改 bug 并提交');
-        expect(text).not.toContain('最新一句');
+        expect(text).toContain('最新一句');
 
         // b 没跑过，也没被 a 的压缩影响
         expect(JSON.stringify(b.session.context())).toContain('工具输出');
@@ -585,18 +584,20 @@ describe('BotSession', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
-    it('手动 forceCompact：保留 0 轮 = 真 0 轮（整段丢，不留最后一轮）', async () => {
+    it('手动 forceCompact：按压缩上限压（窗口未知时压到只留最后一条）', async () => {
         const h = makeSession({ seed: compressibleSeed });
         const before = h.session.stats().entries;
 
         const event = await h.session.forceCompact({ keepTurns: 0 });
 
         expect(event).not.toBeNull();
-        // 以前 Math.max(1,0)=1 token ⇒ 切点吸到最近 user ⇒ 实际留最后 1 轮；现在是整段丢
-        expect(event?.dropped).toBe(before);
-        // 留下来的只有折叠说明本身（applyCollapsedNote 塞的那条 note），不是任何一轮对话
-        expect(h.session.stats().entries).toBe(1);
-        expect(JSON.stringify(h.session.context())).not.toContain('最新一句');
+        // 保留量不再是「轮次 / 0.16W」（2026-12-12 用户裁：按设置的上限算）：
+        // 窗口未知时压到「只留最后一条」，切点仍由同一份判据吸到 user / 轮首
+        expect(event?.dropped).toBeGreaterThan(0);
+        expect(event?.dropped).toBeLessThan(before);
+        expect(h.session.stats().entries).toBeLessThan(before);
+        // 最后一轮原样留着
+        expect(JSON.stringify(h.session.context())).toContain('最新一句');
     });
 
     it('手动 forceCompact：单轮且保留 1 轮 ⇒ 没有可压的（切点必须在 user 上）', async () => {

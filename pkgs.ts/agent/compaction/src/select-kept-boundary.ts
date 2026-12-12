@@ -124,12 +124,25 @@ export function selectKeptBoundary(
         acc += messages[i]!.tokens;
         if (acc >= retainTokens) break;
     }
-    // ② 切点往前挪到最近的 user；有 turn 时再吸附到**轮首**（同轮插话不单独切）
+    // ② 切点吸附到 user：**先往后找**（保留区从 i 之后最近的 user 开始 —— 那里才是
+    //    「剩余量刚降到保留量以内」的位置），i 之后没有 user 时才往前找。
+    //
+    // 为什么不再一律往前（2026-12-12 实测）：目标改成「压到 ≤ 压缩上限」后，从尾累加到
+    // 上限往往落在**最后一轮内部**；往前找 user 会退到上一轮开头的 user，把最后一轮也切掉
+    // （实测：3 条消息、上限 4000、最后一轮 3600 ⇒ 切到 0，压了个寂寞）。
     let cut = -1;
-    for (let j = i; j >= 0; j--) {
+    for (let j = i; j < n; j++) {
         if (messages[j]!.user) {
             cut = j;
             break;
+        }
+    }
+    if (cut < 0) {
+        for (let j = i - 1; j >= 0; j--) {
+            if (messages[j]!.user) {
+                cut = j;
+                break;
+            }
         }
     }
     if (cut <= 0) return none();

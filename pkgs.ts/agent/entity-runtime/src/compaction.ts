@@ -340,49 +340,39 @@ export const simpleCompactor: Compactor = {
             ...(entry.turn === undefined ? {} : { turn: String(entry.turn) }),
         }));
         /*
-         * 覆盖触发线时**保留量也要跟着缩**（2026-12-09 实测踩到）：
-         * 默认保留量是「窗口 × 0.16」（1M 窗口 = 160k token），而测试用的会话通常只有十几 k ——
-         * 只调低触发线的话，`selectCompactableRange` 会判「保留区比全文还长」⇒ 无可压 ⇒ 返回 null，
-         * 界面上就是「设了 2000 也什么都不发生」。所以按同一个比例（0.16）从覆盖值派生。
+         * 压到哪：**按设置的压缩上限算**（2026-12-12 用户裁：去掉保留轮次 / 0.16W 那一套）。
+         *
+         * 以前有两条「保留量」：窗口 ×0.16（自动）、最近 N 轮（手动），再加一个全局 keepTurns。
+         * 现在只有一个数：**触发线**（= 设置里的压缩上限）——它既决定「什么时候压」，
+         * 也决定「压到多少」（压到总量 ≤ 上限）。没有独立的保留计算。
+         *
+         * `skipRetainedCheck` 的理由：「压完仍超上限 ⇒ 不压」对「保留区」口径成立，
+         * 但目标 = 上限时它恒成立（保留区肯定 ≥ 上限），于是永不压。该丢的是**老消息**，
+         * 不是拿「压完还超」当理由什么都不做（一轮本身就超上限时，能丢多少算多少）。
          */
-        const overrideRetain =
-            overrideTriggerTokens === undefined
-                ? undefined
-                : Math.max(
-                      1,
-                      // 两个上限取小：触发线 × 0.16，且**不超过全文的 40%** ——
-                      // 否则十几条的测试会话（全文可能才 200 token）会被「保留 320」判成无可压，
-                      // 界面上就是「设了 2000 还是什么都不发生」（2026-12-10 实测踩到）
-                      Math.min(Math.floor(overrideTriggerTokens * 0.16), Math.floor(estimateTokens(entries) * 0.4)),
-                  );
+        /*
+         * 目标就是上限；但**估算本就不超过上限**时不能就此不打（真实用量可能高于估算 ——
+         * 中文/JSON 的估算与 provider 计数不是一把尺子）。那种情形压到「只留最后一条」：
+         * 切点仍由同一份判据吸到 user / 轮首，不会切出半轮。
+         */
+        const totalTokens = entries.reduce(
+            (sum, entry) => sum + estimateTokensOf(JSON.stringify(entry.message.content ?? '')),
+            0,
+        );
+        /*
+         * 窗口未知（`triggerTokens` 算不出来）时：自动不压（上游已拦），但**手动 force 要能压** ——
+         * 人点了压缩，总得丢点东西；压到「只留最后一条」。
+         */
+        const retainTokens =
+            triggerTokens <= 0 ? (force ? 1 : undefined) : totalTokens > triggerTokens ? triggerTokens : 1;
         const range = selectCompactableRange(messages, {
             windowTokens: windowTokens ?? 0,
             force,
             costOf: (_message, index) => costOf(entries[index]!),
-            // 触发线与保留量两条都要覆盖（只覆盖触发线时，内部仍按窗口算触发线 ⇒ 白配）
-            ...(overrideTriggerTokens === undefined ? {} : { triggerTokens: overrideTriggerTokens }),
-            /*
-             * 保留量：**全局 keepTurns 说了算**（2026-12-12 用户裁：自动与手动统一，先设 0）。
-             *
-             * 以前只有 `force`（手动 / 超窗）才看 keepTurns，轮首自动压缩走「窗口 ×0.16」——
-             * 同一个「压缩」有两种保留量。现在 0 轮就是真 0 轮（整段丢、不吸附最后一轮），
-             * 自动也走它；`keepTurns > 0` 时才保留尾部 N 轮，轮首自动压缩退回旧口径（仅未配置时）。
-             */
-            ...(force || !(budget.keepTurns > 0)
-                ? {
-                      retainTokens: retainTokensForTurns(entries, budget.keepTurns),
-                      ...(budget.keepTurns > 0 ? {} : { dropAll: true }),
-                  }
-                : overrideRetain === undefined
-                  ? {}
-                  : { retainTokens: overrideRetain }),
-            /*
-             * 覆盖触发线时**跳过「压完仍超触发线 ⇒ 不压」**（2026-12-10 用户实测：
-             * 「设成 2000 但没触发」）。那条判据对窗口口径成立，但配置里的小值是**测试旋钮**：
-             * 会话最近一轮本身就几十万 token，保留区永远 ≥ 2000 ⇒ 判据会让压缩永不发生。
-             * 真 0 轮（dropAll）压到只剩折叠说明，不存在「压完仍超」这件事，不用跳。
-             */
-            ...(overrideTriggerTokens === undefined || !(budget.keepTurns > 0) ? {} : { skipRetainedCheck: true }),
+            // 触发线与目标：上限既是「什么时候压」也是「压到多少」
+            ...(triggerTokens > 0 ? { triggerTokens } : {}),
+            ...(retainTokens === undefined ? {} : { retainTokens }),
+            skipRetainedCheck: true,
         });
         if (range === null || range.cut <= 0) return null;
         return {

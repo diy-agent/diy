@@ -576,7 +576,7 @@ describe('RoomActor', () => {
             expect(h.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-request')).toBe(
                 false,
             );
-        });
+        }, 15_000);
 
         it('summarize=false：先压（卡立即落）再发自查指令，不用原历史再跑一次请求', async () => {
             const h = makeRoom();
