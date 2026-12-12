@@ -1221,8 +1221,12 @@ export interface TurnEndReason {
  *
  * 优先级 running > asking > needs-attention > idle：在跑时哪怕上一轮是错的也不催你
  * （它自己会接着干），跑完若还是错，下一轮才冒出来。
+ *
+ * **与 `bots.state` 不是一回事**（2026-12-12，u264 改名）：那是**生命周期**（`active` / `paused` /
+ * `stopped` —— 这个 bot 能不能被叫醒），存库、跟着 run 的暂停停下；这个是**此刻的相位**，
+ * 纯派生、不落库（`bot-phase.ts` 是唯一派生点）。名字里不许再有「state」。
  */
-export type BotState = 'running' | 'asking' | 'needs-attention' | 'idle';
+export type BotPhase = 'running' | 'asking' | 'needs-attention' | 'idle';
 
 /**
  * 一个 bot 在某个房间里的**一行状态**（`diy2.bots.rows` 的回包项）。
@@ -1248,7 +1252,7 @@ export interface BotRow {
      * 2026-12-04 加：左栏 bot 列表要「看得见模型参数」，不在界面上自己推。
      */
     modelKey?: string;
-    state: BotState;
+    state: BotPhase;
     /** 上一轮结局；从没在这个房间跑过就没有 */
     outcome?: BotOutcome;
     /** `outcome === 'failed'` 时的原文 */
@@ -1261,7 +1265,7 @@ export interface BotRow {
     /**
      * 还在排队里的投递数（`queued` / `delivering`）。
      *
-     * 它**不是** `BotState` 的一档（那个是互斥单值，表达「此刻最要紧的一件事」）：
+     * 它**不是** `BotPhase` 的一档（那个是互斥单值，表达「此刻最要紧的一件事」）：
      * 一个正在跑的成员可以同时排着下一条，重启后的待续跑也落在这里。
      * UI 用它在行上多挂一颗灰色「排队中」，不进「要你看」的计数（2026-11-25）。
      */

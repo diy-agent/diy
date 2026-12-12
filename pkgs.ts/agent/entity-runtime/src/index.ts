@@ -186,7 +186,7 @@ export type {
     Bot,
     BotOutcome,
     BotRow,
-    BotState,
+    BotPhase,
     Delivery,
     Room,
     RoomMember,

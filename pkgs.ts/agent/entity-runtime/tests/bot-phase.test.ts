@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { botStateOf, needsAttentionOutcome, outcomeClassOf, type BotOutcome } from '@diy-agent/protocol';
+import { botPhaseOf, needsAttentionOutcome, outcomeClassOf, type BotOutcome } from '@diy-agent/protocol';
 
 const OUTCOMES: Array<BotOutcome | undefined> = [
     undefined,
@@ -43,12 +43,12 @@ describe('轮次结局 → 三类', () => {
     });
 });
 
-describe('席位相位（botStateOf）', () => {
+describe('席位相位（botPhaseOf）', () => {
     it('优先级 running > asking > needs-attention > idle：每个组合都穷举', () => {
         for (const running of [true, false]) {
             for (const asking of [true, false]) {
                 for (const outcome of OUTCOMES) {
-                    const state = botStateOf({ running, asking, outcome });
+                    const state = botPhaseOf({ running, asking, outcome });
                     const want = running
                         ? 'running'
                         : asking
@@ -63,16 +63,16 @@ describe('席位相位（botStateOf）', () => {
     });
 
     it('在跑时哪怕上一轮是错的，也不标 needs-attention（它自己会接着干）', () => {
-        expect(botStateOf({ running: true, asking: false, outcome: 'failed' })).toBe('running');
-        expect(botStateOf({ running: true, asking: true, outcome: 'failed' })).toBe('running');
+        expect(botPhaseOf({ running: true, asking: false, outcome: 'failed' })).toBe('running');
+        expect(botPhaseOf({ running: true, asking: true, outcome: 'failed' })).toBe('running');
     });
 
     it('用户按停之后回到 idle，而不是一直红着', () => {
-        expect(botStateOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
+        expect(botPhaseOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
     });
 
     it('从没跑过的席位是 idle（不是 needs-attention）', () => {
-        expect(botStateOf({ running: false, asking: false, outcome: undefined })).toBe('idle');
+        expect(botPhaseOf({ running: false, asking: false, outcome: undefined })).toBe('idle');
     });
 });
 
@@ -80,11 +80,11 @@ describe('失联（stalled）必须是出错状态，不是正常', () => {
     it('stalled 归 failure 类，占「要你看」名额', () => {
         expect(outcomeClassOf('stalled')).toBe('failure');
         expect(needsAttentionOutcome('stalled')).toBe(true);
-        expect(botStateOf({ running: false, asking: false, outcome: 'stalled' })).toBe('needs-attention');
+        expect(botPhaseOf({ running: false, asking: false, outcome: 'stalled' })).toBe('needs-attention');
     });
 
     it('人按的停不占名额（事实，不是故障）', () => {
         expect(needsAttentionOutcome('interrupted')).toBe(false);
-        expect(botStateOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
+        expect(botPhaseOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
     });
 });
