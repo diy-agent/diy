@@ -20,12 +20,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Room } from '../src/types';
+import type { Chat } from '../src/types';
 import { makeRoom, BOT_A } from './support/harness';
 
 const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const };
 
-function roomSpec(id: string): Room {
+function roomSpec(id: string): Chat {
     return { id, type: 'project', data: { name: id }, members: [{ botId: BOT_A.id, primary: true }] };
 }
 

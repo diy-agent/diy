@@ -24,7 +24,7 @@ const AUTHOR_A: Author = { id: 'bot-astryx', name: 'astryx', color: '#7c9cff', r
 const AUTHOR_B: Author = { id: 'bot-diy', name: 'diy', color: '#f0b46a', role: 'bot' };
 
 /** 房间时间线里的一轮：谁说的、哪轮、那条事件流、结局有没有广播出去 */
-export interface RoomTurn extends StopTurn {
+export interface ChatTurn extends StopTurn {
     bot: Author;
     turnId: string;
     /**
@@ -37,19 +37,19 @@ export interface RoomTurn extends StopTurn {
 /** 页脚该挂在哪：挂在最后一段 bot 消息上 / 挂在 notice·error 条目上 / 不该有页脚 */
 export type FooterExpectation = 'last-segment' | 'notice' | 'none';
 
-export interface RoomScenario {
+export interface ChatScenario {
     id: string;
     title: string;
     trigger: string;
-    turns: RoomTurn[];
+    turns: ChatTurn[];
     /** 每一轮**必须**被判成什么（测试按它锁判据；lab 页拿它做自检） */
     expect: Array<{ turnId: string; reason: TurnEndReason['type']; note?: string }>;
     /** 页脚**必须**挂在哪（lab 页拿它做自检：挂错位置就和挂错内容一样糟） */
     expectFooters: Array<{ turnId: string; on: FooterExpectation }>;
 }
 
-export interface RoomTurnReplay {
-    turn: RoomTurn;
+export interface ChatTurnReplay {
+    turn: ChatTurn;
     facts: EndFacts;
     reason: TurnEndReason;
     /** 这一轮落到时间线上的条目（含收尾补的 notice/error） */
@@ -60,9 +60,9 @@ export interface RoomTurnReplay {
     known: boolean;
 }
 
-export interface RoomReplay {
-    scenario: RoomScenario;
-    turns: RoomTurnReplay[];
+export interface ChatReplay {
+    scenario: ChatScenario;
+    turns: ChatTurnReplay[];
     /** 整间房合并后的一条时间线（seq 已全局重排、严格递增） */
     items: Item[];
     /** 前端实际拿到的 turnId → 结局（只含广播出去的那些轮） */
@@ -72,7 +72,7 @@ export interface RoomReplay {
 }
 
 /** 单轮重放：真 Projector 收事件 + 收尾，再补上判据要求的 notice/error（入账规则见 `ItemLedger`） */
-function replayTurn(turn: RoomTurn, index: number, events: AgentEvent[], ledger: ItemLedger): Item[] {
+function replayTurn(turn: ChatTurn, index: number, events: AgentEvent[], ledger: ItemLedger): Item[] {
     const projector = new Projector(turn.bot, index + 1);
     // `run.failed` 的原文 Projector 已经落过一条错误条目，收尾时别再补（同一句话不出现两次）
     let errorReported = false;
@@ -104,12 +104,12 @@ function replayTurn(turn: RoomTurn, index: number, events: AgentEvent[], ledger:
     return ledger.live().filter((item) => item.turnId === turn.turnId);
 }
 
-export function replayRoom(scenario: RoomScenario): RoomReplay {
+export function replayRoom(scenario: ChatScenario): ChatReplay {
     // 多轮事件各自从 1 起 seq，混进一条房间时间线必须全局重排（否则排序靠 id 兜底）
     let cursor = 0;
     const ledger = new ItemLedger();
     const endReasons: Record<string, TurnEndReason> = {};
-    const turns: RoomTurnReplay[] = [];
+    const turns: ChatTurnReplay[] = [];
 
     scenario.turns.forEach((turn, index) => {
         const events = turn.events.map((event) => ({ ...event, seq: (cursor += 1) }));
@@ -154,7 +154,7 @@ export function replayRoom(scenario: RoomScenario): RoomReplay {
 
 const HALF = '我先读一下 room.ts。第一处要改的是判';
 
-export const ROOM_SCENARIOS: readonly RoomScenario[] = [
+export const ROOM_SCENARIOS: readonly ChatScenario[] = [
     {
         id: 'two-bots-different-stops',
         title: '两只 bot 各停一种（页脚会不会串台）',

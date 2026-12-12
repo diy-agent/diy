@@ -67,7 +67,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, FlowRun, BotActorDeps, RoomEvent, Store } from '@diy-agent/entity-runtime';
+import type { CompactEvent, FlowRun, BotActorDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -97,8 +97,8 @@ import type {
     Item,
     JobRunRow,
     ModelConfigSnapshot,
-    Room,
-    RoomMember,
+    Chat,
+    ChatMember,
 } from '@diy-agent/protocol';
 import {
     availableProviders,
@@ -285,21 +285,21 @@ let codeHost: RunCodeHost | undefined;
 /**
  * 话题上推的帧：房间领域事件 + 传输层的收尾帧 + 观测的 span。
  *
- * `done` 不属于房间（`RoomEvent` 里剔除它），它是「这条话题到头了」的传输层信号 ——
+ * `done` 不属于房间（`ChatEvent` 里剔除它），它是「这条话题到头了」的传输层信号 ——
  * 以前「一条流一个房间」时靠关连接表达，现在连接是共用的，只能靠帧说。
  *
- * `trace` 也不进 `RoomEvent`：那是房间的**领域**事件（消息 / 投递 / 提问），而 span 是观测
+ * `trace` 也不进 `ChatEvent`：那是房间的**领域**事件（消息 / 投递 / 提问），而 span 是观测
  * （外部后端、CLI、内存环都在读）。它只是**借用**这条按房间分好的订阅通道
  * —— 用户 2026-12-09：「那个会话就观测哪个会话的 session 事件」。
  */
-type RoomFrame = RoomEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpanEntry };
+type ChatFrame = ChatEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpanEntry };
 
 /**
  * 一条房间事件的去向。以前它就是「一个 ServerResponse = 一条连接」，于是
  * 「谁在看这个房间」和「谁占着一条连接」是同一件事 —— 多页工作台必然撑爆连接数。
  * 现在它只是个函数：多路复用的那条连接把它写成一帧带话题的 SSE（见 ./stream）。
  */
-type Sink = (event: RoomFrame) => void;
+type Sink = (event: ChatFrame) => void;
 let subscribers = new Map<string, Set<Sink>>();
 
 function attach(roomId: string, sink: Sink): () => void {
@@ -315,7 +315,7 @@ function attach(roomId: string, sink: Sink): () => void {
     };
 }
 
-function broadcast(roomId: string, payload: RoomFrame): void {
+function broadcast(roomId: string, payload: ChatFrame): void {
     for (const sink of subscribers.get(roomId) ?? []) sink(payload);
 }
 
@@ -375,7 +375,7 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
-function cwdOf(spec: Room): string | undefined {
+function cwdOf(spec: Chat): string | undefined {
     return cwdOfRoom(spec, {
         launchDir: config.workDir,
         // 查库而不是查 `rooms`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
@@ -424,7 +424,7 @@ function learnRepoOf(dir: string): void {
  * 两个调用点：`adoptDerived`（建 actor 时）与 `rooms.list`（懒建后列表直接从库投影，
  * 不经过 actor —— 只走前者的话侧栏里的房间永远没有 repo）。
  */
-function adoptRepo(spec: Room): void {
+function adoptRepo(spec: Chat): void {
     // 任务自己的 dir 优先；没填（新建任务的窗口 / 工作区为空）就用**所属项目**的目录 ——
     // 任务和项目在同一个仓时，PR 引用本来就该指那个仓。
     let repoDir = typeof spec.data['dir'] === 'string' && spec.data['dir'] !== '' ? spec.data['dir'] : undefined;
@@ -439,18 +439,18 @@ function adoptRepo(spec: Room): void {
 }
 
 /**
- * 把**库侧派生**的只读字段抄回内存 spec（`Room.data.number` / `data.taskDir`）。
+ * 把**库侧派生**的只读字段抄回内存 spec（`Chat.data.number` / `data.taskDir`）。
  *
  * 这两个值都不是调用方给的，而只能由 store 算出来：
  * · `number` —— `counters` 在**落库那一刻**才发号（永不回收）；
  * · `taskDir` —— 由创建日派生（`<数据根>/tasks/<日期>/<id>`，不落库）。
- * 而内存那份 `Room` 是 server 手写的投影（`create` / `bootstrapRooms`），手写的地方不可能知道它们。
+ * 而内存那份 `Chat` 是 server 手写的投影（`create` / `bootstrapRooms`），手写的地方不可能知道它们。
  * 不抄回来的话，`rooms.list` 给出的任务就一直缺这两个键 —— 侧栏没有 `#号`（UI 读
  * `data.number`，见 entity-chat 的 `taskNumberOf`）、详情面板的「任务目录」显示「—」；
  * 重启时 `bootstrapRooms()` 从库里重读才补上。用户报的「新任务没有 number」就是这个窗口
  * （库与磁盘上的 `task.md` 一直是对的，所以只有界面上看得见）。
  */
-function adoptDerived(spec: Room): void {
+function adoptDerived(spec: Chat): void {
     adoptRepo(spec);
     if (spec.type !== 'task') return;
     const task = store.taskOf(spec.id);
@@ -467,11 +467,11 @@ function adoptDerived(spec: Room): void {
  * 人看到的是「我在跑的工作流自己又开了一条」，而动因藏在它的某一轮里。
  * 判据按房间类型收，而不是靠提示词嘱咐「别这么做」。
  */
-export function allowsStartWorkflow(type: Room['type']): boolean {
+export function allowsStartWorkflow(type: Chat['type']): boolean {
     return type !== 'workflow';
 }
 
-function actorOf(spec: Room): BotActor {
+function actorOf(spec: Chat): BotActor {
     let actor = rooms.get(spec.id);
     if (actor === undefined) {
         const cwd = cwdOf(spec);
@@ -912,15 +912,15 @@ function requireRoom(id: string): BotActor {
  * @ 人的成员自愈也不再跑，而类型系统一声没吭（`as` 断言把不存在的键变成了合法的 `undefined`）。
  * 现在两个名字都认（投影那边也两个都写），改名只需要改这里一处。
  */
-export function flowRunOfRoom(store: Pick<Store, 'flowRunOf'>, room: Room): FlowRun | undefined {
+export function flowRunOfRoom(store: Pick<Store, 'flowRunOf'>, room: Chat): FlowRun | undefined {
     if (room.type !== 'workflow') return undefined;
     const id = room.data['runId'] ?? room.data['flowRunId'];
     if (typeof id !== 'string' || id === '') return undefined;
     return store.flowRunOf(id);
 }
 
-/** 房间的显示名：任务标题 / 项目名（Room 自己没有 name，见 protocol 里那段注释） */
-function roomTitleOf(room: Room): string {
+/** 房间的显示名：任务标题 / 项目名（Chat 自己没有 name，见 protocol 里那段注释） */
+function roomTitleOf(room: Chat): string {
     const title = room.data['title'];
     if (typeof title === 'string' && title !== '') return title;
     const name = room.data['name'];
@@ -954,7 +954,7 @@ async function bootstrapRooms(): Promise<void> {
 
     for (const room of rooms) {
         // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
-        const spec: Room = { ...room, members: membersOf(room.id, room.type) };
+        const spec: Chat = { ...room, members: membersOf(room.id, room.type) };
         // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
         // 房间数有限（十几个），label 带 id 不会造成高基数。
         timed(
@@ -970,7 +970,7 @@ async function bootstrapRooms(): Promise<void> {
         );
         // ── 这里**不再构造 actor**（2026-12-08，启动慢的根因）──────────────
         //
-        // 以前每个房间都会 `actorOf(spec)`：`new BotActor` 要建 RoomLog、恢复提问、
+        // 以前每个房间都会 `actorOf(spec)`：`new BotActor` 要建 TimelineLog、恢复提问、
         // **给每个成员建 session 并重放他的 `.jsonl`**、再 `primeResumeSpend()` 重放一遍。
         // 真库 CPU profile（cpu-2026-12-08T18-47-59）：
         //   bootstrapRooms 92.3% → BotActor 构造 90.8%（sessionOf 55% + primeResumeSpend 33.5%）
@@ -1162,7 +1162,7 @@ function tooLargeDraft(value: unknown): boolean {
  * 现在直接摊在行上：`room.status` / `room.title` / `room.projectId` ……
  * 骨架（`id` / `type` / `members`）**优先**：域字段不许覆盖它们。
  */
-function domainRowOf(room: Room): Omit<Room, 'data'> & Record<string, unknown> {
+function domainRowOf(room: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
     const { data, ...skeleton } = room;
     return { ...data, ...skeleton };
 }
@@ -1175,7 +1175,7 @@ function domainRowOf(room: Room): Omit<Room, 'data'> & Record<string, unknown> {
  * 2026-11-29：`botId` 的语义在这里从 profile id 换成**实例 id**（`bot-<领域>`）。
  * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
  */
-function membersOf(roomId: string, type: string): RoomMember[] {
+function membersOf(roomId: string, type: string): ChatMember[] {
     /*
      * **工作流房间 = 单 bot（2026-12-08 用户裁：保持默认为单一 bot 形式）**。
      *
@@ -1231,7 +1231,7 @@ function refreshRoomsOf(type: string): void {
     }
 }
 
-function sameMembers(left: readonly RoomMember[], right: readonly RoomMember[]): boolean {
+function sameMembers(left: readonly ChatMember[], right: readonly ChatMember[]): boolean {
     if (left.length !== right.length) return false;
     return left.every((member, index) => {
         const other = right[index];
@@ -2077,7 +2077,7 @@ export async function createDiy2App(opts: {
             type: 'task' | 'project';
             name: string;
             data?: Record<string, unknown>;
-        }): Omit<Room, 'data'> & Record<string, unknown> => {
+        }): Omit<Chat, 'data'> & Record<string, unknown> => {
             const { type, name } = input;
             const projectId = input.data?.['projectId'];
             // 归属校验的**权威在 store**（`writeTask` 拿库判断，缺了或指向不存在的项目都抛）。
@@ -2090,7 +2090,7 @@ export async function createDiy2App(opts: {
             // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
             // 不再有「先建角色模板、房间从模板派生成员」那一步
             store.ensureBot(type, id);
-            const spec: Room = {
+            const spec: Chat = {
                 id,
                 type,
                 // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
@@ -2108,7 +2108,7 @@ export async function createDiy2App(opts: {
             id: string;
             name?: string;
             data?: Record<string, unknown>;
-        }): Omit<Room, 'data'> & Record<string, unknown> => {
+        }): Omit<Chat, 'data'> & Record<string, unknown> => {
             const actor = requireRoom(input.id);
             // 容器的名字落在自己的键上：任务叫 title，项目叫 name
             const namePatch =

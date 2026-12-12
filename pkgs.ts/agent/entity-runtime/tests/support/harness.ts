@@ -1,7 +1,7 @@
 // room.test.ts —— 房间（BotActor）的领域行为。
 //
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
-// 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
+// 要锁的是「Chat 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
 import { botOf } from '@diy-agent/protocol';
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
@@ -14,7 +14,7 @@ import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
 import { BotActor } from '../../src/bot-actor';
 import type { AttachmentReader } from '../../src/session-images';
-import type { AgentEvent, Bot, Item, Room, RoomEvent } from '../../src/types';
+import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '../../src/types';
 
 export const BOT_A: Bot = {
     // u238：bot id **就是**领域 id —— 测试房 `room:1` 的 bot 就是它自己那行
@@ -60,8 +60,8 @@ export async function waitFor(check: () => boolean, timeout = 5000): Promise<voi
 export interface Harness {
     room: BotActor;
     store: Store;
-    spec: Room;
-    events: RoomEvent[];
+    spec: Chat;
+    events: ChatEvent[];
     runs: string[];
     /** 每次 run 收到的上下文（与 `runs` 同序） */
     seen: RunOptions['messages'][];
@@ -74,7 +74,7 @@ export interface Harness {
     modelCalls: MockLanguageModelV3[];
     items(): Item[];
     /** 直接订阅房间事件（无网络传输用） */
-    subscribe(listener: (event: RoomEvent) => void): () => void;
+    subscribe(listener: (event: ChatEvent) => void): () => void;
     /** 用同一个 sqlite 重建房间（等价于重启进程） */
     rebuild(): Harness;
 }
@@ -86,10 +86,10 @@ export function makeRoom(
     options: {
         hang?: boolean;
         reply?: (bot: Bot) => string;
-        members?: Room['members'];
+        members?: Chat['members'];
         store?: Store;
         /** 重启场景：用落库的那份 spec（名字/模型都是上次改过的值） */
-        spec?: Room;
+        spec?: Chat;
         /** 自定义 run（要调工具的场景用：ask 挂起 / 取消） */
         run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
         /**
@@ -158,7 +158,7 @@ export function makeRoom(
         );
     }
 
-    const spec: Room = options.spec ?? {
+    const spec: Chat = options.spec ?? {
         id: 'room:1',
         type: 'project',
         data: { name: 'demo' },
@@ -183,8 +183,8 @@ export function makeRoom(
     }
     // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。
 
-    const events: RoomEvent[] = [];
-    const listeners = new Set<(event: RoomEvent) => void>();
+    const events: ChatEvent[] = [];
+    const listeners = new Set<(event: ChatEvent) => void>();
     const runs: string[] = [];
     const models: string[] = [];
     /** 每次 run 拿到的上下文（信封判据就取在它上面，见 room-envelope.test.ts） */

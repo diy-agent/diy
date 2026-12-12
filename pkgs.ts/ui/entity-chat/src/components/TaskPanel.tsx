@@ -7,7 +7,7 @@
 // 相关任务是**平铺列表**（不画树）：关系只有 `related` / `blocks` / `duplicate`，
 // 反向由服务端算（`linksOf` 给出入边），所以这里不需要维护双向。
 
-import { roomTitle, type Room } from '../model';
+import { roomTitle, type Chat } from '../model';
 import { X } from 'lucide-react';
 import * as React from 'react';
 
@@ -28,13 +28,13 @@ function textOf(value: unknown): string {
     return typeof value === 'string' ? value : '';
 }
 
-function numberOf(room: Room): number | undefined {
+function numberOf(room: Chat): number | undefined {
     const value = room.number;
     return typeof value === 'number' ? value : undefined;
 }
 
 /** 任务在列表里的显示名：`#12 标题`（编号是给人用的句柄） */
-function taskLabel(room: Room): string {
+function taskLabel(room: Chat): string {
     const number = numberOf(room);
     return number === undefined ? roomTitle(room) : `#${number} ${roomTitle(room)}`;
 }
@@ -69,7 +69,7 @@ function timeOf(at: number): string {
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-export function TaskPanel({ room, onClose }: { room: Room; onClose?: () => void }) {
+export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void }) {
     const rooms = useRooms();
     const project = rooms.find((item) => item.id === room.projectId);
     // 标题就是描述（2026-11-22 用户裁）：任务的短文本只有一个字段，不再分成

@@ -11,7 +11,7 @@
 import * as React from 'react';
 
 import type { NavAddress } from './address';
-import type { Room } from './model';
+import type { Chat } from './model';
 
 /** 来源拿到的只读上下文：壳的状态 + 壳提供的容器动作 */
 export interface NavContext {
@@ -32,7 +32,7 @@ export interface NavContext {
 export interface NavHost {
     onCreateProject(): void;
     onCreateTask(projectId: string): void;
-    onRequestDelete(room: Room): void;
+    onRequestDelete(room: Chat): void;
     /** 收起态里某些入口需要「先展开侧栏」才能继续 */
     onExpandSidebar(): void;
 }

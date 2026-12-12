@@ -1,4 +1,4 @@
-// RoomRow.tsx —— 侧栏里一行容器（项目 / 任务 / 未归属的其它类型）。
+// ChatRow.tsx —— 侧栏里一行容器（项目 / 任务 / 未归属的其它类型）。
 //
 // 从 Sidebar.tsx 搬出来是因为它现在被**三个**导航来源共用（项目树 / 历史 / 未归属），
 // 留在壳里会让壳重新认识 room 这个概念；壳只知道「有几个来源、按 order 渲染」。
@@ -30,7 +30,7 @@ import {
     taskStatusOf,
     workflowStageText,
     workflowStateText,
-    type Room,
+    type Chat,
 } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
 
@@ -62,7 +62,7 @@ import { isPlainLeftClick } from './link';
 
 import { LIST_ROW_BASE } from './ListRow';
 import { MenuButton } from './Menu';
-import { EditableName, StatusGlyph } from './RoomName';
+import { EditableName, StatusGlyph } from './ChatName';
 
 // 行尾的低频动作收进 `MenuButton`（components/Menu.tsx，与房间头 kebab 共用）。
 //
@@ -78,15 +78,15 @@ import { EditableName, StatusGlyph } from './RoomName';
 // 行的外框刻度（px-2 py-1 / rounded-lg / gap-2）与「目标」列表共用 `ListRow` 的常量 ——
 // 用户 2026-11-27：「目标与外部任务的显示形式是否需要同构」。这一行不再自己写一份刻度。
 
-export interface RoomRowProps {
-    room: Room;
+export interface ChatRowProps {
+    room: Chat;
     compact: boolean;
     /** 项目行：任务列表是否收起（只有项目有）；收起时行尾显示未关闭任务数 */
     collapsed?: boolean;
     openTaskCount?: number;
     onToggleCollapse?: () => void;
     onCreateTask?: () => void;
-    onRequestDelete: (room: Room) => void;
+    onRequestDelete: (room: Chat) => void;
     /**
      * 行上附带的一小段归属文字（现在只有「置顶」区传项目名）。
      *
@@ -100,7 +100,7 @@ export interface RoomRowProps {
  * 行的本体（未包 `memo`）。
  *
  * 单独导出只是为了能被替换成一个**计数**版本做渲染粒度测试（`tests/rerender.test.tsx`）：
- * 包装如果再套一层 `memo(RoomRow)`，行的内层渲染就数不到了 —— 量到的永远是“父级穿透”
+ * 包装如果再套一层 `memo(ChatRow)`，行的内层渲染就数不到了 —— 量到的永远是“父级穿透”
  * 那一半，而真正要证的恰恰是「这一行自己该不该进 render」。
  */
 /**
@@ -111,7 +111,7 @@ export interface RoomRowProps {
  * 它不打开任务页里的 tab —— 工作流有自己的页面（阶段条 / 需求文档 / 验收 / 对话），
  * 任务页只保留「这个容器跑过哪些 run」的列表入口。
  */
-function openRoom(room: Room): void {
+function openRoom(room: Chat): void {
     if (room.type === 'workflow') {
         const runId = typeof room.runId === 'string' ? room.runId : '';
         if (runId !== '') {
@@ -122,7 +122,7 @@ function openRoom(room: Room): void {
     actions.select(room.id);
 }
 
-export function RoomRowView({
+export function ChatRowView({
     room,
     compact,
     collapsed = false,
@@ -131,7 +131,7 @@ export function RoomRowView({
     onCreateTask,
     onRequestDelete,
     tag,
-}: RoomRowProps) {
+}: ChatRowProps) {
     // 细粒度订阅：这一行只关心「是不是当前那一行」「自己的草稿 / 待答提问 / 最后活动」。
     // 用 `useStore()` 拿整份快照的话，别的房间来了消息、一条错误冒出来，整张侧栏都重渲。
     //
@@ -575,7 +575,7 @@ export function RoomRowView({
  * 行组件。`memo` 在这里：父级（`App` / `Sidebar` / 三个 nav 块）重渲时，props 没变就
  * 直接跳到本行 —— 而「本行自己那一格变了」靠的是行内的单值订阅，不靠 props。
  */
-export const RoomRow = React.memo(RoomRowView);
+export const ChatRow = React.memo(ChatRowView);
 
 /**
  * 未读数挂在**图标**右上角的角标（用户 2026-11-26：不要单独一列）。

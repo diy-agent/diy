@@ -112,7 +112,7 @@ import { ErrorCard, ORIGIN_LABEL } from '../../components/ErrorCard';
 import { JobCard } from '../../components/JobCard';
 import { CompactRequestCard, CompactResultCard } from '../../components/CompactCard';
 import { Markdown } from '../../components/Markdown';
-import { RoomStatusBar } from '../../components/RoomStatusBar';
+import { ChatStatusBar } from '../../components/ChatStatusBar';
 import { RetryButton } from '../../components/RetryButton';
 import { LiveStatusLine } from '../../components/LiveStatusLine';
 import { TurnFooter } from '../../components/TurnFooter';
@@ -1844,7 +1844,7 @@ export function ShadcnSurface({
                 11-26 删 astryx 时随它一起消失，全仓零引用 —— 界面上「谁在等你 / 谁没动」
                 就再没地方说了。位置按 d523bf81 定的口径：房间级唯一收容处，在底部一条。 */}
             <div className="px-6">
-                <RoomStatusBar roomId={targetId} surfaceId="shadcn" />
+                <ChatStatusBar roomId={targetId} surfaceId="shadcn" />
             </div>
             <Composer
                 conversation={conversation}

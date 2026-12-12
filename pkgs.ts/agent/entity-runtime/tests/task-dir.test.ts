@@ -134,7 +134,7 @@ describe('任务目录', () => {
         }
     });
 
-    it('Room 投影带只读的 number 与 taskDir；回写不会把它们存回 DB', () => {
+    it('Chat 投影带只读的 number 与 taskDir；回写不会把它们存回 DB', () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt, body: '正文' }));
         const room = store.listRooms().find((item) => item.id === 't-1')!;

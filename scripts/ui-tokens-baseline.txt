@@ -62,9 +62,9 @@ pkgs.ts/ui/entity-chat/src/components/JobsChip.tsx 6
 pkgs.ts/ui/entity-chat/src/components/ListRow.tsx 3
 pkgs.ts/ui/entity-chat/src/components/MessageAttachments.tsx 1
 pkgs.ts/ui/entity-chat/src/components/ModelSelectPanel.tsx 17
-pkgs.ts/ui/entity-chat/src/components/RoomRow.tsx 2
-pkgs.ts/ui/entity-chat/src/components/RoomStatusBar.tsx 1
-pkgs.ts/ui/entity-chat/src/components/RoomStatusChips.tsx 1
+pkgs.ts/ui/entity-chat/src/components/ChatRow.tsx 2
+pkgs.ts/ui/entity-chat/src/components/ChatStatusBar.tsx 1
+pkgs.ts/ui/entity-chat/src/components/ChatStatusChips.tsx 1
 pkgs.ts/ui/entity-chat/src/components/Sidebar.tsx 1
 pkgs.ts/ui/entity-chat/src/components/TaskPanel.tsx 1
 pkgs.ts/ui/entity-chat/src/components/UnitBoardView.tsx 11

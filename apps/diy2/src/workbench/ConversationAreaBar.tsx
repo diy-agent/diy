@@ -5,12 +5,12 @@
 // 再占一行。
 //
 // 2026-12-09 用户：「聊天 view 有两个 `⋯` 扩展菜单，合并成一个」——
-// 原来是 `RoomMenu` 自己画一颗 `⋯`，紧挨着区域头那颗「呈现形态」的 `⋯`。
+// 原来是 `ChatMenu` 自己画一颗 `⋯`，紧挨着区域头那颗「呈现形态」的 `⋯`。
 // 现在房间操作**作为区域菜单里的第二组**出现（`AreaDef.menuItems`），
 // 与「标签页 / 折叠 / 格子」之间用分隔线隔开；这里只留表面切换。
 //
 // 分工：`SurfaceTabs` / `roomMenuItems` 是 entity-chat 导出的无状态件（选中状态在它的
-// `surface.ts` 模块 store 里；房间能力由这里从 `RoomDialogsProvider` 取）。
+// `surface.ts` 模块 store 里；房间能力由这里从 `DialogsProvider` 取）。
 
 import { roomMenuItems, SurfaceTabs, useRoomDialogsContext, useSelectedRoom } from '@diy-agent/entity-chat';
 import { DropdownMenuItem } from '@diy-agent/ui-shadcn';

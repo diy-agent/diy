@@ -24,14 +24,14 @@ import { askTool } from './ask';
 import { compressTool, type CompressHost } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
-import { postRoomTool, type RoomPoster } from './post-room';
+import { postRoomTool, type ChatPoster } from './post-room';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
 import { unitTools, type UnitHost } from './units';
 import { readImageTool, type ReadImageOptions } from './read-image';
 
 export type { AdoptImage, ReadImageOptions } from './read-image';
-export type { RoomsHost, RoomPoster, RoomBrief } from './post-room';
+export type { ChatsHost, ChatPoster, ChatBrief } from './post-room';
 export type { UnitHost } from './units';
 export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
 export type { RunCodeHost } from './run-code';
@@ -48,13 +48,13 @@ export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
 export const DEFAULT_BASH_TIMEOUT_MS = 300_000;
 
 /** 房间能看见 / 能动的那部分后台作业（可见性判据 = 归属串） */
-export interface RoomJobs {
+export interface ChatJobs {
     readonly registry: RunRegistry;
     /** 本成员的归属串（`<roomId>#<botId>`；与 `jobs.ts::jobOwnerOf` 同源） */
     readonly owner: string;
 }
 
-export interface RoomToolsOptions {
+export interface ChatToolsOptions {
     /** 房间的工作目录（相对路径的解析基准，也是命令的 cwd；**不是**可写范围） */
     cwd: string;
     /** 是否开放 shell；缺省开放 */
@@ -73,7 +73,7 @@ export interface RoomToolsOptions {
      */
     units?: UnitHost;
     /** 后台作业；不传 = bash 没有 `background`、也没有 `job` 工具 */
-    jobs?: RoomJobs;
+    jobs?: ChatJobs;
     /**
      * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
@@ -102,7 +102,7 @@ export interface RoomToolsOptions {
      * 为什么由宿主给：房间只知道自己的成员，不知道「世界上还有哪些房」——
      * 那属于实例层（`rooms` 表 + 删房 / 权限）。房间只负责把意图包成工具。
      */
-    rooms?: RoomPoster;
+    rooms?: ChatPoster;
     /**
      * 压缩落盘（`compress` 工具：摘要由模型自己写，这里只执行 + 落结论卡）；不传 = 没这个工具。
      * 由房间按成员绑好（压缩 per bot，宿主知道自己有哪些 session / 怎么 appendItem）。
@@ -126,7 +126,7 @@ function preferredShell(): ShellSpec {
 }
 
 /** 给一个房间装配工具集 */
-export function buildRoomTools(options: RoomToolsOptions): ToolSet {
+export function buildRoomTools(options: ChatToolsOptions): ToolSet {
     const { cwd } = options;
     const extra: ToolSet = {};
 

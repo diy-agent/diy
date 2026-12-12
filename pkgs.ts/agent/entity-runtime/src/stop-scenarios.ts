@@ -18,7 +18,7 @@ const BOT: Author = { id: 'bot-diy', name: 'diy', color: '#7c9cff', role: 'bot' 
 const BUDGET = 8192;
 const TURN_ID = 'turn-demo';
 
-/** 一轮的事实来源：单轮样本（`StopScenario`）与房间样本（`room-scenarios.ts` 的 `RoomTurn`）共用 */
+/** 一轮的事实来源：单轮样本（`StopScenario`）与房间样本（`room-scenarios.ts` 的 `ChatTurn`）共用 */
 export interface StopTurn {
     /** 运行时真实会发的事件流（`run.started` → … → 收尾） */
     events: AgentEvent[];

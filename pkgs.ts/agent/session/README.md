@@ -50,7 +50,7 @@ interface SessionStore {
 
 ## 消息分类（判别键 `type`，6 种；设计定稿 `session-design.md` §二）
 
-| `type`             | 来源                     | 进 Room 主线？     |
+| `type`             | 来源                     | 进 Chat 主线？     |
 | ------------------ | ------------------------ | ------------------ |
 | `human`            | 人说的话                 | ✅                 |
 | `agent-conclusion` | 一轮结束时的自然语言答复 | ✅                 |

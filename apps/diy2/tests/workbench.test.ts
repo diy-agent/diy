@@ -291,7 +291,7 @@ describe('pageFor：未知类型不许掉进任务页', () => {
         expect(pageFor('project').type).toBe('project');
     });
 
-    it('其它类型（Room.type 是开放字符串）→ generic', () => {
+    it('其它类型（Chat.type 是开放字符串）→ generic', () => {
         for (const type of ['stock', 'doc', '', 'TASK', 'taskx', 'task ']) {
             expect(pageFor(type).type).toBe('generic');
         }

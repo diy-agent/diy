@@ -215,7 +215,7 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
 - 成员是**派生的**：`bots` 表里 `domain_id` = 该房间的那一行（建房时自动创建，不可更换）；
   `bot_profiles` 只是**出生模板** —— 改模板影响新建的 bot，不影响已有实例
 - 同一轮内多个 bot 并行；轮次之间串行；运行中也能插话（发送不变成停止，
-  停止在顶部 RoomStatusBar，可按成员停）
+  停止在顶部 ChatStatusBar，可按成员停）
 
 接口：**命令面走 RPC**（`/rpc` 的 WebSocket；方法树 = `@diy-agent/protocol` 的 `diy2Api`：
 `info` / `rooms` / `roles` / `chat` / `asks` / `drafts` / `journal` / `models` / `links`），
@@ -250,7 +250,7 @@ SSE 占满后，同 profile 下对这个源的**所有**请求永久排队 —�
 `post()` = 在已订话题上挂一份临时回调 + 一次 JSON POST。断线退避重连（0.5s→30s 封顶）
 后按本地话题表重订，并对每个话题补一条 `{kind:'ready'}`，让上层补拉快照。
 
-`GET /api/rooms` 的每行除了 `Room` 本身，还带两个**投影**字段（不属于领域类型 —— 它们
+`GET /api/rooms` 的每行除了 `Chat` 本身，还带两个**投影**字段（不属于领域类型 —— 它们
 回答的是「侧栏这一行怎么显示」，写不回去）：
 
 - `hasDraft`：有未发送的草稿（侧栏 ✎）

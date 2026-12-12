@@ -7,8 +7,8 @@
 import { Plus } from 'lucide-react';
 import * as React from 'react';
 
-import { RoomRow } from '../components/RoomRow';
-import { roomTitle, visibleInProjectTree, type Room } from '../model';
+import { ChatRow } from '../components/ChatRow';
+import { roomTitle, visibleInProjectTree, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useRooms } from '../store';
 import { WorkflowChildren } from './children';
@@ -93,28 +93,28 @@ const ProjectRow = React.memo(function ProjectRow({
     onCreateTask,
     onRequestDelete,
 }: {
-    project: Room;
-    rooms: Room[];
+    project: Chat;
+    rooms: Chat[];
     compact: boolean;
     /** 展开态下的「任务列表收起」（rail 不折叠，此时恒 false） */
     collapsed: boolean;
     onToggleCollapse: (projectId: string) => void;
     onCreateTask: (projectId: string) => void;
-    onRequestDelete: (room: Room) => void;
+    onRequestDelete: (room: Chat) => void;
 }) {
     const { id } = project;
     // 树里只留未关闭、且**没被置顶**的任务（置顶的已挪到侧栏顶部那块，见 `visibleInProjectTree`）
     const tasks = rooms.filter((room) => room.projectId === id && visibleInProjectTree(room));
     // 项目行**不聚合**子任务的运行态（2026-11-25 用户报「空会话也有轮次中呼吸」）：
     // 项目是导航用的壳，自己没有会话；子行自己会亮，聚合只会让同一个状态在树上出现两次。
-    // 行上的回调要 stable：`RoomRow` 是 `memo` 的，props 每轮都新的话等于没包
+    // 行上的回调要 stable：`ChatRow` 是 `memo` 的，props 每轮都新的话等于没包
     const toggle = React.useCallback(() => onToggleCollapse(id), [onToggleCollapse, id]);
     const create = React.useCallback(() => onCreateTask(id), [onCreateTask, id]);
     // 收起态（rail）不折叠：那里是图标快切栏，藏起子项只会让人找不到
     const shownTasks = compact ? tasks : collapsed ? [] : tasks;
     return (
         <div className={compact ? 'mb-1' : 'mb-2'}>
-            <RoomRow
+            <ChatRow
                 room={project}
                 compact={compact}
                 collapsed={!compact && collapsed}
@@ -131,7 +131,7 @@ const ProjectRow = React.memo(function ProjectRow({
             )}
             {shownTasks.map((task) => (
                 <div key={task.id} className={compact ? '' : 'ml-4'}>
-                    <RoomRow room={task} compact={compact} onRequestDelete={onRequestDelete} />
+                    <ChatRow room={task} compact={compact} onRequestDelete={onRequestDelete} />
                     {/* 任务下面挂的工作流（子节点），一次跑一个实例一行，最新的在上。
                         2026-12-05 曾摘掉过（「侧栏只放容器」），代价是工作流在导航上没有了入口 ——
                         用户 2026-12-06 要求挂回来（「现在太深了，很难用」）。
@@ -155,6 +155,6 @@ export const projectsSource: NavSource = {
 };
 
 /** 项目 id → 名字：历史任务是跨项目的（不挂在任何项目下），行上得自己写清楚属于哪个项目 */
-export function projectNamesOf(rooms: Room[]): Map<string, string> {
+export function projectNamesOf(rooms: Chat[]): Map<string, string> {
     return new Map(rooms.filter((room) => room.type === 'project').map((project) => [project.id, roomTitle(project)]));
 }

@@ -15,7 +15,7 @@
 // 两个数字口径不同（房间里的轮次 vs 实例级进程），合并成一个数之后「为什么亮」说不清，
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
-import { ActiveErrorsGlyph, ActiveJobsGlyph, RoomStatusChips, navigate } from '@diy-agent/entity-chat';
+import { ActiveErrorsGlyph, ActiveJobsGlyph, ChatStatusChips, navigate } from '@diy-agent/entity-chat';
 import { CircleDollarSign, LayoutList, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
@@ -87,7 +87,7 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     // 为什么不是一颗 + 角标：四类互相独立，合并之后「为什么亮」说不清。
                     id: 'room-status',
                     label: '房间状态：等你回答 / 上一轮出错 / 在跑 / 有未读（按房间数）',
-                    glyph: <RoomStatusChips onOpenAll={() => navigate(STATUS_ADDRESS)} />,
+                    glyph: <ChatStatusChips onOpenAll={() => navigate(STATUS_ADDRESS)} />,
                     standalone: true,
                 },
                 {

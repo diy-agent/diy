@@ -68,7 +68,7 @@ import { buildSelfValue, type SelfValue } from './self-value';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
-import { envelopePartsOf, type RoomEntry } from './room-log';
+import { envelopePartsOf, type TimelineEntry } from './room-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import { repairDanglingToolCalls } from './session-journal';
@@ -393,7 +393,7 @@ interface QueueItem {
     /** 容器分配的轮次（同一条用户消息的所有 bot 共享） */
     turn?: Turn;
     /** 这条消息在房间日志里的条目：steering 没送到时兜底 ingest，避免丢掉 */
-    entry?: RoomEntry;
+    entry?: TimelineEntry;
     /** 已经在上下文里（崩溃恢复的日志回放）：本轮不再追加一条 user 消息 */
     alreadyInContext?: boolean;
     /** 这条消息带来的工作流归属：本轮产出**全部**继承它（见 turnMeta） */
@@ -898,7 +898,7 @@ export class BotEngine {
     }
 
     /** 房间公共条目 → 自己这一侧的一条消息；不触发任何运行 */
-    ingest(entry: RoomEntry): void {
+    ingest(entry: TimelineEntry): void {
         const parts = envelopePartsOf(entry, this.deps.bot.id);
         if (parts === null) return;
         this.pending.push({
@@ -962,7 +962,7 @@ export class BotEngine {
         origin?: EventOrigin | undefined;
         kind?: MessageKind;
         turn?: Turn;
-        entry?: RoomEntry;
+        entry?: TimelineEntry;
         /**
          * 这条消息已经在自己的上下文里了：置 true 时不再把它作为本轮 prompt 的 user 消息追加一次。
          *

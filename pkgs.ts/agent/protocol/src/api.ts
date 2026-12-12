@@ -5,7 +5,7 @@
  * 必须拿同一棵树 —— 方法名、入参形状、哪些是流，只有一份定义。protocol 本来就是
  * 两端共用的协议层（纯 TS + zod，无 node / UI 依赖）。
  *
- * 输出大多用 `z.unknown()`：领域对象（Room / Item / Snapshot…）的形状在 protocol 里
+ * 输出大多用 `z.unknown()`：领域对象（Chat / Item / Snapshot…）的形状在 protocol 里
  * 已有 TS 类型，这里不重复定义一遍 zod（重复就会漂移）；调用方在边界处断言类型。
  * **入参**仍然逐字段校验 —— 那是网络边界，错误必须在这里拦。
  *

@@ -37,7 +37,7 @@ export function awaitingText(awaiting: string): string {
 }
 
 /**
- * 进行时短语（`RoomStatusBar` 用）。
+ * 进行时短语（`ChatStatusBar` 用）。
  *
  * 为什么不能一律说「正在说话」：跑工具时它没在说话 —— 那句话既不准又让人以为
  * 模型在生成文本（于是卡住时更看不懂）。

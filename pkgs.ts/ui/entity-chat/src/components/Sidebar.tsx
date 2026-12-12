@@ -9,7 +9,7 @@
 import { PanelLeftClose, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
-import type { Room } from '../model';
+import type { Chat } from '../model';
 import { useNavSources, type NavContext, type NavHost } from '../nav';
 import { registerBuiltinNav } from '../nav/index';
 import { useAddress } from '../store';
@@ -59,7 +59,7 @@ export function Sidebar({
     onToggle: () => void;
     onCreateProject: () => void;
     onCreateTask: (projectId: string) => void;
-    onRequestDelete: (room: Room) => void;
+    onRequestDelete: (room: Chat) => void;
     /**
      * 底部的模型设置入口。**可选** —— 不传 = 不渲染。
      *

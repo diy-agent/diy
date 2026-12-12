@@ -34,7 +34,7 @@ interface EntryBase {
     workflow?: WorkflowEventMeta;
 }
 
-export type RoomEntry =
+export type TimelineEntry =
     /**
      * `messageId` = 对应的那条 item（`u-*`）。崩溃恢复要按它把「这条投递」和「这条公共条目」
      * 对上：没对上的话，重投时无从判断这句话到底进没进过这个 bot 的上下文（见 room.recover）。
@@ -69,7 +69,7 @@ export type RoomEntry =
     | (EntryBase & { kind: 'conclusion'; botId: string; name: string; color?: string; text: string })
     | (EntryBase & { kind: 'notice'; text: string });
 
-export type RoomEntryInput =
+export type TimelineEntryInput =
     | {
           kind: 'say';
           author: Author;
@@ -99,7 +99,7 @@ export type RoomEntryInput =
  * 062 回填的结论拿到的是新 seq、却带着 11 月的老 `at`（实测按 seq 排会把结论全推到房尾）；
  * 也不能只用 `at`：结论的 `at` 可能早于它前面那句话。房内序号从 1 连续重编。
  */
-export function entriesFromItems(items: readonly Item[]): RoomEntry[] {
+export function entriesFromItems(items: readonly Item[]): TimelineEntry[] {
     type ChatItem = Extract<Item, { type: 'chat' }>;
     const picked = items.filter(
         (item): item is ChatItem =>
@@ -129,7 +129,7 @@ export function entriesFromItems(items: readonly Item[]): RoomEntry[] {
                 name,
                 ...(item.author?.color === undefined ? {} : { color: item.author.color }),
                 text: item.data.text,
-            } satisfies RoomEntry;
+            } satisfies TimelineEntry;
         }
         return {
             kind: 'say',
@@ -142,31 +142,31 @@ export function entriesFromItems(items: readonly Item[]): RoomEntry[] {
                 : { attachments: item.data.attachments }),
             ...(item.notify === undefined ? {} : { notify: item.notify }),
             ...(item.origin === undefined ? {} : { origin: item.origin }),
-        } satisfies RoomEntry;
+        } satisfies TimelineEntry;
     });
 }
 
-export class RoomLog {
-    private readonly entries: RoomEntry[];
+export class TimelineLog {
+    private readonly entries: TimelineEntry[];
     private seq = 0;
 
     /** 可从持久化条目恢复（seq 接着往下走） */
-    constructor(entries: readonly RoomEntry[] = []) {
+    constructor(entries: readonly TimelineEntry[] = []) {
         this.entries = [...entries];
         this.seq = entries.reduce((max, entry) => Math.max(max, entry.seq), 0);
     }
 
-    append(input: RoomEntryInput, now = Date.now()): RoomEntry {
-        const entry = { ...input, seq: ++this.seq, at: now } as RoomEntry;
+    append(input: TimelineEntryInput, now = Date.now()): TimelineEntry {
+        const entry = { ...input, seq: ++this.seq, at: now } as TimelineEntry;
         this.entries.push(entry);
         return entry;
     }
 
-    all(): readonly RoomEntry[] {
+    all(): readonly TimelineEntry[] {
         return this.entries;
     }
 
-    since(afterSeq = 0): RoomEntry[] {
+    since(afterSeq = 0): TimelineEntry[] {
         return this.entries.filter((entry) => entry.seq > afterSeq);
     }
 
@@ -187,7 +187,7 @@ export class RoomLog {
  * 发言人 / 来源房间都从条目上取（`author` / `origin`），不从投递参数取：
  * 一条消息可能走「直投」「非收件人 ingest」「重启重投」三条路，只有条目是三者共用的事实。
  */
-export function envelopePartsOf(entry: RoomEntry, selfId: string): EnvelopeParts | null {
+export function envelopePartsOf(entry: TimelineEntry, selfId: string): EnvelopeParts | null {
     switch (entry.kind) {
         case 'say':
             return envelopeOf({
@@ -215,7 +215,7 @@ export function envelopePartsOf(entry: RoomEntry, selfId: string): EnvelopeParts
  *
  * 内容全由 `envelopePartsOf` 决定（本函数只负责渲染），于是 ingest 与直投不会分叉。
  */
-export function toMessage(entry: RoomEntry, selfId: string): ModelMessage | null {
+export function toMessage(entry: TimelineEntry, selfId: string): ModelMessage | null {
     const parts = envelopePartsOf(entry, selfId);
     return parts === null ? null : { role: 'user', content: renderParts(parts) };
 }

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../src/agent';
 import { createSummaryCompactor, simpleCompactor, type Compactor } from '../src/compaction';
-import type { RoomEntry } from '../src/room-log';
+import type { TimelineEntry } from '../src/room-log';
 import { BotEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/bot-engine';
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '../src/types';
 
@@ -213,7 +213,7 @@ const compressibleSeed = () => ({
     ],
 });
 
-const conclusion = (bot: Bot, seq: number, text: string): RoomEntry => ({
+const conclusion = (bot: Bot, seq: number, text: string): TimelineEntry => ({
     kind: 'conclusion',
     botId: bot.id,
     name: bot.name,
@@ -884,7 +884,7 @@ describe('输出预算：本轮用户消息（pending）要算进去（#751 修�
 // 反过来（先 post 后 ingest）就判不出来，于是 `drainPending()` 把条目并进 transcript 之后，
 // `userEntries` 又追加了一份 —— 同一句话在请求里出现两次，白花 token 还让模型看见重复。
 describe('同一条消息既被 ingest 又被投递：请求里只出现一次', () => {
-    const entry: RoomEntry = {
+    const entry: TimelineEntry = {
         kind: 'say',
         seq: 1,
         at: 1_700_000_000_000,
