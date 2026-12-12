@@ -205,12 +205,7 @@ export function runMigrationWorker(dbPath: string | undefined): void {
 
         // 迁移后才有的结论：行数与孤儿检查（迁移页的「结果」那张表就是它）
         const summary = {
-            botProfiles: countOf(store, 'bot_profiles'),
-            botProfileDefaults: countOf(store, 'bot_profile_defaults'),
-            botProfilesV0: countOf(store, 'bots_v0'),
             sessions: sessionJournalCount(dirname(dbPath)),
-            rooms: countOf(store, 'rooms_v0'),
-            entities: countOf(store, 'entities'),
             tasks: countOf(store, 'tasks'),
             projects: countOf(store, 'projects'),
         };
