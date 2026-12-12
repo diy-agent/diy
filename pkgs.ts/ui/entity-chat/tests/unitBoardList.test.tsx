@@ -42,6 +42,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         plan: '',
         todos: [{ id: 'c1', text: '有验收', done: false, note: '' }],
         reviewNotes: [],
+        batch: '',
         source: '',
         status: 'open',
         owner: '',
@@ -360,5 +361,40 @@ describe('动作层级 vs 状态色（2026-12-11 用户：「你用颜色太多�
         expect(cold).not.toContain('bg-primary');
         expect(cold).toContain('完成');
         expect(cold).toContain('取消');
+    });
+});
+
+describe('批次分组（2026-12-12：分批开发的活要在批次粒度上看进度）', () => {
+    it('有批次才出组头；组头数「本批 N 条 · 已完成 x · 待验收 y」，只有等验收的批才有「一起收」', () => {
+        board.value = boardOf([
+            // 同一批：一条已关（已完成）、一条做完了等人验收、一条还在做
+            unit('a1', { number: 1, batch: 'ledger-ui', status: 'closed' }),
+            unit('a2', { number: 2, batch: 'ledger-ui', todos: [{ id: 'c1', text: '一', done: true, note: '' }] }),
+            unit('a3', { number: 3, batch: 'ledger-ui' }),
+            // 另一批：没有可收的 ⇒ 不出「一起收」
+            unit('b1', { number: 4, batch: 'context-size' }),
+            // 没分批的条目：也要有它自己的组（不能掉出列表）
+            unit('c1', { number: 5 }),
+        ]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('批 ledger-ui');
+        // 统计是全量口径：已关的那条也算在「本批 3 条」里
+        expect(html).toContain('本批 3 条 · 已完成 1 · 待验收 1');
+        expect(html).toContain('一起收 1 条');
+        expect(html).toContain('批 context-size');
+        expect(html).toContain('本批 1 条 · 已完成 0 · 待验收 0');
+        expect(html).toContain('未分批');
+        // 三批都有卡：批次只是分组，不藏东西
+        expect(html).toContain('需求 a2');
+        expect(html).toContain('需求 b1');
+        expect(html).toContain('需求 c1');
+    });
+
+    it('一条都没分批 ⇒ 不出组头（不造「未分批 全部」这层噪音）', () => {
+        board.value = boardOf([unit('one', { number: 1 }), unit('two', { number: 2 })]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).not.toContain('未分批');
+        expect(html).not.toContain('本批');
+        expect(html).toContain('需求 one');
     });
 });

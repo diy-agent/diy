@@ -158,6 +158,12 @@ export interface UnitItem {
     /** 人提过的批注（含已收）；未收的才是人回头要复查的那批 */
     reviewNotes: UnitReviewNoteView[];
     /**
+     * 批次标签（2026-12-12）：同一批改动的几条给同一个短名，空串 = 没分批。
+     *
+     * 界面按它分组看进度、整批一次收；它**不是状态**，不影响聚焦与先后。
+     */
+    batch: string;
+    /**
      * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。
      */
@@ -653,6 +659,21 @@ export class RpcChatClient implements ChatClient {
          */
         accept: (id: string, unit: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
             this.call('units.accept', { id, unit }),
+        /**
+         * **整批收**（2026-12-12 用户裁）：同一批里「等你验收」的几条一次收掉。
+         *
+         * 与 `accept` 同一条判据（bot 全勾完），只是把「点 N 次」变成「点 1 次」；
+         * 没做完 / 已关的不收，`skipped` 里点名跳过谁。
+         */
+        acceptBatch: (
+            id: string,
+            batch: string,
+        ): Promise<{
+            ok: boolean;
+            batch: string;
+            accepted: Array<{ id: string; number: number }>;
+            skipped: Array<{ id: string; reason: string }>;
+        }> => this.call('units.acceptBatch', { id, batch }),
     };
 
     /**

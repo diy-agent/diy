@@ -26,6 +26,11 @@ export function useUnitBoard(roomId: string): {
     setClosed: (unit: string, closed: boolean) => void;
     /** 完成：人验收并收口（顺带收掉未处理的批注） */
     acceptAll: (unit: string) => void;
+    /**
+     * 整批收（2026-12-12）：把这一批里「等你验收」的几条一次收掉。
+     * 服务端只收 bot 全勾完的，其余原样留着（返回里点名跳过谁）。
+     */
+    acceptBatch: (batch: string) => Promise<void>;
     /** 退回并留一句批注（不满意时；条目会回到 open） */
     annotate: (unit: string, text: string) => Promise<boolean>;
 } {
@@ -104,6 +109,18 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
+    const acceptBatch = React.useCallback(
+        async (batch: string): Promise<void> => {
+            try {
+                await diy2.units.acceptBatch(roomId, batch);
+                load();
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+            }
+        },
+        [roomId, load],
+    );
+
     const annotate = React.useCallback(
         async (unit: string, text: string): Promise<boolean> => {
             try {
@@ -118,5 +135,5 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
-    return { board, error, setFocus, setClosed, acceptAll, annotate };
+    return { board, error, setFocus, setClosed, acceptAll, acceptBatch, annotate };
 }

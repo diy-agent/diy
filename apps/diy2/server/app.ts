@@ -3254,6 +3254,45 @@ export async function createDiy2App(opts: {
                     };
                 },
                 /**
+                 * **整批收**（2026-12-12 用户裁）：同一批里 bot 全勾完、人还没验的，一次收掉。
+                 *
+                 * 判据复用 `unitBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
+                 * 两套判据迟早会分叉，而这一页恰恰是人在核对「我说的一批到底指哪几条」。
+                 * 没做完 / 已关的原样留着，返回里点名 `skipped`：不静默只收一半。
+                 * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
+                 */
+                acceptBatch: async ({ input }) => {
+                    const batch = input.batch.trim();
+                    if (batch === '') throw new Error('未分组的条目没有批次可一起收（请逐条验收）');
+                    const board = boardOf(input.id);
+                    const waiting = new Set(board.waiting);
+                    const accepted: Array<{ id: string; number: number }> = [];
+                    const skipped: Array<{ id: string; reason: string }> = [];
+                    for (const row of board.rows) {
+                        if (row.batch !== batch) continue;
+                        if (!waiting.has(row.id)) {
+                            skipped.push({ id: row.id, reason: row.status === 'closed' ? '已关闭' : '还没做完' });
+                            continue;
+                        }
+                        const unit = store.unitOf(input.id, row.id);
+                        if (unit === undefined) continue;
+                        store.saveUnit({
+                            taskId: input.id,
+                            id: unit.id,
+                            requirement: unit.requirement,
+                            plan: unit.plan,
+                            todos: unit.todos,
+                            // 收口 = 人认可：与单条 accept 一致，未处理的批注一并收掉（不删，留历史）
+                            reviewNotes: unit.reviewNotes.map((note) => ({ ...note, resolved: true })),
+                            status: 'closed',
+                            owner: unit.owner,
+                        });
+                        if (store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
+                        accepted.push({ id: row.id, number: row.number });
+                    }
+                    return { ok: true, batch, accepted, skipped };
+                },
+                /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
                  *
                  * 与 agent 的 `unit_update` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——

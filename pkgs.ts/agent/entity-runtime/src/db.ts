@@ -354,9 +354,13 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 所以所有读写入口都必须带上 `taskId`（跨 task 会重号，这是刻意的：人读短、agent 引用短）。
  *
  * 2026-11-25 用户裁：这里只记**需求**（要做成什么样），不记执行规划。
- * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层、没有批次。
+ * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层。
  * 为什么：人的对齐只到「要做哪些事」，而「先做哪个、一次做几条」是执行时的判断，写进账本
  * 反而要人提前排一遍序，排完还得维护。bot 每次自己从清单里挑（见 `units.ts` 的 `ready`）。
+ *
+ * 2026-12-12 用户裁：给条目加一个**批次标签**（`batch`）—— 分批次开发的活要能按批看进度、
+ * 一批一次收。它是标签不是排期：不参与 `ready` / `focus` 的推导、不约束先后，
+ * 焦点仍只有一条（旧的 `batch_*` 交付批次已于 2026-11-25 退役，别接回去）。
  */
 /**
  * 一条工作项的一条验收（与工作流的 `FlowAcceptanceItem` **同构**）。
@@ -505,6 +509,12 @@ export interface UnitRecord {
     /** 人的批注（只有人能写 / 能收）；空数组 = 这条没人提过意见 */
     reviewNotes: UnitReviewNote[];
     /**
+     * **批次标签**（2026-12-12）：同一批改动的几条给同一个短名（如 `ledger-ui`），空串 = 没分批。
+     *
+     * 它只是分组 / 整批验收用的标签 —— 不是排期，不参与 `ready` / `focus` 的推导。
+     */
+    batch: string;
+    /**
      * 这条需求来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
      * （老数据 / 非人类触发）。
      *
@@ -544,6 +554,7 @@ export type UnitInput = Omit<
     | 'plan'
     | 'todos'
     | 'reviewNotes'
+    | 'batch'
     | 'requirement'
     | 'owner'
 > & {
@@ -560,6 +571,11 @@ export type UnitInput = Omit<
      * 缺省 = 沿用库里已有的；bot 的工具面里没有这个参数（它只读）。
      */
     reviewNotes?: UnitReviewNote[];
+    /**
+     * 批次标签（2026-12-12）：同一批改动的几条给同一个短名；空串 = 没分批。
+     * 缺省 = 沿用库里已有的（改需求不会把批次抹掉）。
+     */
+    batch?: string;
     /** “怎么算完”的逐条形态（与工作流 `FlowAcceptanceItem` 同构）；缺省 = 沿用库里已有的 */
     todos?: UnitTodo[];
     /**
@@ -1762,6 +1778,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             todos      TEXT NOT NULL DEFAULT '[]',
             -- 人的批注（JSON 数组）：只有人写、只有人收（2026-12-10）
             review_notes TEXT NOT NULL DEFAULT '[]',
+            -- 批次标签（2026-12-12）：几条需求同属一片改动时给同一个短名，空串 = 没分批。
+            -- **只是标签**，不是 2026-11-25 退役的「交付批次 / 排期」——不参与 ready/focus
+            -- 的推导、不约束先后（焦点仍是任务级单值）。迁移 101。
+            batch      TEXT NOT NULL DEFAULT '',
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
@@ -2217,6 +2237,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         requirement: row['requirement'] === null || row['requirement'] === undefined ? '' : String(row['requirement']),
         todos: parseUnitTodos(row['todos']),
         reviewNotes: parseUnitReviewNotes(row['review_notes']),
+        batch: row['batch'] === null || row['batch'] === undefined ? '' : String(row['batch']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
@@ -2304,6 +2325,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             requirement: explicitRequirement ?? previous?.requirement ?? requirement,
             todos: unit.todos ?? previous?.todos ?? [],
             reviewNotes: unit.reviewNotes ?? previous?.reviewNotes ?? [],
+            // 批次标签同理：只在显式给的时候覆盖（改一个 todo 不该把批次抹成「没分批」）
+            batch: (unit.batch ?? previous?.batch ?? '').trim(),
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
             status: unit.status,
@@ -2314,10 +2337,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, accept, plan, requirement, todos, review_notes, source_message_id, status, owner, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, accept, plan, requirement, todos, review_notes, batch, source_message_id, status, owner, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET accept=?, plan=?, requirement=?, todos=?, review_notes=?, source_message_id=?, status=?, owner=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET accept=?, plan=?, requirement=?, todos=?, review_notes=?, batch=?, source_message_id=?, status=?, owner=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -2327,6 +2350,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             record.requirement,
             JSON.stringify(record.todos),
             JSON.stringify(record.reviewNotes ?? []),
+            record.batch,
             record.source,
             record.status,
             record.owner,
@@ -2338,6 +2362,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             record.requirement,
             JSON.stringify(record.todos),
             JSON.stringify(record.reviewNotes ?? []),
+            record.batch,
             record.source,
             record.status,
             record.owner,

@@ -293,6 +293,74 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('units.acceptBatch：只收这一批里「等你验收」的；没做完 / 别的批不动', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            /*
+             * 一批三条：两条 bot 全勾完（等你验收）、一条还没做完；另有一批一条也已经勾完。
+             * 断言两个方向都得对：该收的收到、不该收的一个没动。
+             */
+            const seed = openStore(join(home, 'diy2.db'));
+            const id = { a1: '', a2: '', a3: '', b1: '' };
+            try {
+                id.a1 = seed.saveUnit({
+                    taskId: 'task:t-001',
+                    requirement: '一批·甲（做完）',
+                    status: 'open',
+                    batch: 'batch-a',
+                    todos: [{ id: 'c1', text: '一', done: true, note: '' }],
+                }).id;
+                id.a2 = seed.saveUnit({
+                    taskId: 'task:t-001',
+                    requirement: '一批·乙（做完）',
+                    status: 'open',
+                    batch: 'batch-a',
+                    todos: [{ id: 'c1', text: '一', done: true, note: '' }],
+                }).id;
+                id.a3 = seed.saveUnit({
+                    taskId: 'task:t-001',
+                    requirement: '一批·丙（还没做完）',
+                    status: 'open',
+                    batch: 'batch-a',
+                    todos: [{ id: 'c1', text: '一', done: false, note: '' }],
+                }).id;
+                id.b1 = seed.saveUnit({
+                    taskId: 'task:t-001',
+                    requirement: '另一批（做完）',
+                    status: 'open',
+                    batch: 'batch-b',
+                    todos: [{ id: 'c1', text: '一', done: true, note: '' }],
+                }).id;
+            } finally {
+                seed.db.close();
+            }
+
+            const res = await binding.invoke<
+                unknown,
+                { ok: boolean; accepted: Array<{ id: string }>; skipped: Array<{ id: string; reason: string }> }
+            >('diy2.units.acceptBatch', { input: { id: 'task:t-001', batch: 'batch-a' } });
+            expect(res.accepted.map((row) => row.id).sort()).toEqual([id.a1, id.a2].sort());
+            expect(res.skipped.map((row) => row.id)).toEqual([id.a3]);
+            expect(res.skipped[0]!.reason).toBe('还没做完');
+
+            const board = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+                input: { id: 'task:t-001' },
+            });
+            const byId = new Map(board.rows.map((row) => [row.id, row]));
+            expect(byId.get(id.a1)!.status).toBe('closed');
+            expect(byId.get(id.a2)!.status).toBe('closed');
+            // 别的批与没做完的原样留着 —— 一起收只认这一批
+            expect(byId.get(id.b1)!.status).toBe('open');
+            expect(byId.get(id.a3)!.status).toBe('open');
+
+            // 未分批的不许一起收（那等于按「没分组」把不相干的活一起关掉）
+            await expect(binding.invoke('diy2.units.acceptBatch', { input: { id: 'task:t-001', batch: '' } })).rejects.toThrow();
+        } finally {
+            transport.close();
+        }
+    });
+
     it('客户端 StreamHub：subscribe 能收到 ready 与房间事件，close 后停', async () => {
         const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
         const events: Array<{ kind?: string }> = [];

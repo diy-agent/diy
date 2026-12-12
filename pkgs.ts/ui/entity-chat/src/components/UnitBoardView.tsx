@@ -308,6 +308,7 @@ function WorkList({
     onFocus,
     onClose,
     onAcceptAll,
+    onAcceptBatch,
     onAnnotate,
     closedOrder,
 }: {
@@ -322,6 +323,8 @@ function WorkList({
     onFocus: (id: string, next: boolean) => void;
     onClose: (id: string, closed: boolean) => void;
     onAcceptAll: (id: string) => void;
+    /** 一整批收（2026-12-12）：只影响「等你验收」那几条，没做完的不收 */
+    onAcceptBatch: (batch: string) => void;
     onAnnotate: (id: string, text: string) => Promise<boolean>;
     /** 历史顺序（服务端已按「最后关闭时间」倒序）—— 刚完成/取消的那条排最前 */
     closedOrder: readonly string[];
@@ -356,6 +359,37 @@ function WorkList({
      * 展开与否由人自己收。
      */
     const [historyOpen, setHistoryOpen] = React.useState(true);
+
+    /*
+     * 批次分组（2026-12-12 用户裁：分批开发的活，人要在**批次粒度**上看进度）。
+     *
+     * 只影响「当前」这一列的排版，不改账本语义：
+     *   · 焦点仍单独在上面「现在」块（一次只做一条，**不按批推**）；
+     *   · 历史仍在下面折叠（组头的「已完成」就是它，不把已关的卡拉回列表）。
+     * 一条都没分批的任务不出组头 —— 不制造「未分批 全部」这层噪音。
+     */
+    const hasBatch = units.some((unit) => unit.batch !== '');
+    const groups = (() => {
+        const map = new Map<string, UnitItem[]>();
+        for (const unit of current) {
+            const list = map.get(unit.batch);
+            if (list === undefined) map.set(unit.batch, [unit]);
+            else list.push(unit);
+        }
+        const out = [...map.entries()].map(([batch, rows]) => ({ batch, rows }));
+        // 有批的按首次出现顺序（= 书写顺序）在前，「未分批」统一放最后
+        out.sort((a, b) => (a.batch === '' ? 1 : 0) - (b.batch === '' ? 1 : 0));
+        return out;
+    })();
+    /** 一批的进度：**全量**算（筛选时数字不该跟着缩，否则人看不出这批有多大） */
+    const batchStats = (batch: string): { total: number; closed: number; waiting: number } => {
+        const rows = units.filter((unit) => unit.batch === batch);
+        return {
+            total: rows.length,
+            closed: rows.filter((unit) => unit.status === 'closed').length,
+            waiting: rows.filter(isWaitingForAccept).length,
+        };
+    };
 
     const card = (unit: UnitItem): React.JSX.Element => (
         <WorkCard
@@ -403,7 +437,36 @@ function WorkList({
                     {card(focusShown)}
                 </section>
             )}
-            <div className="flex flex-col gap-2">{current.map(card)}</div>
+            {hasBatch ? (
+                groups.map((group) => {
+                    const stats = batchStats(group.batch);
+                    return (
+                        <section key={`batch-${group.batch}`} className="mb-2 flex flex-col gap-1.5">
+                            <div className="flex items-center gap-2 px-1 pt-1 text-xs">
+                                <span className="font-medium text-foreground">
+                                    {group.batch === '' ? '未分批' : `批 ${group.batch}`}
+                                </span>
+                                <span className="text-muted-foreground">
+                                    {`本批 ${String(stats.total)} 条 · 已完成 ${String(stats.closed)} · 待验收 ${String(stats.waiting)}`}
+                                </span>
+                                {group.batch !== '' && stats.waiting > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => onAcceptBatch(group.batch)}
+                                        title={`把这一批里「等你验收」的 ${String(stats.waiting)} 条一次收掉（等价于逐条点完成；没做完的不收）`}
+                                        className="ml-auto shrink-0 rounded border border-border px-1.5 py-0.5 text-muted-foreground hover:bg-muted"
+                                    >
+                                        {`一起收 ${String(stats.waiting)} 条`}
+                                    </button>
+                                )}
+                            </div>
+                            <div className="flex flex-col gap-2">{group.rows.map(card)}</div>
+                        </section>
+                    );
+                })
+            ) : (
+                <div className="flex flex-col gap-2">{current.map(card)}</div>
+            )}
             {history.length > 0 && (
                 <>
                     <button
@@ -460,7 +523,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const toggleFilter = (next: UnitFilter): void => setFilter((prev) => (prev === next ? 'all' : next));
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error, setFocus, setClosed, acceptAll, annotate } = useUnitBoard(room.id);
+    const { board, error, setFocus, setClosed, acceptAll, acceptBatch, annotate } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
 
@@ -652,6 +715,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         filter={filter}
                         onClose={(id, closed) => setClosed(id, closed)}
                         onAcceptAll={(id) => acceptAll(id)}
+                        onAcceptBatch={(batch) => void acceptBatch(batch)}
                         onAnnotate={(id, text) => annotate(id, text)}
                         closedOrder={board?.closed ?? []}
                     />

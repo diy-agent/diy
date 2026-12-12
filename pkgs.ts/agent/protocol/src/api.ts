@@ -635,6 +635,20 @@ export const unitsApi = RpcSchema.group({
             output: Any,
         }),
         /**
+         * **整批收**（2026-12-12 用户裁）：同一批里「bot 全勾完、人还没验」的条目一次收掉。
+         *
+         * 判据与人点单条时的「等你验收」完全一致，只是把「点 N 次」变成「点 1 次」；
+         * 没做完 / 已关的条目**不收**（返回里点名跳过了谁）。关闭权仍在人 —— 触发它的仍是人这一下点击。
+         * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
+         */
+        acceptBatch: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: z.string().min(1).describe('批次名（空串会被拒：未分批的不是一批）'),
+            },
+            output: Any,
+        }),
+        /**
          * 人自己关闭 / 重开一条（2026-12-09 用户裁：「关闭权在人」）。
          *
          * 为什么人这一侧不走 `unit_update` 的那道查验收的闸：验收没通过而人还是要关，
@@ -982,6 +996,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.setRequirement': '人改需求正文（只动 requirement 一格）',
     'units.annotate': '人写批注（不满意时）—— 条目回 open，等人复查',
     'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
+    'units.acceptBatch': '整批收：同一批里「等你验收」的几条一次收掉（没做完的不收）',
     'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
