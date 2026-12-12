@@ -37,7 +37,8 @@ import { listServices, logPath, restartService, serviceLog, startService, stopSe
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
-import { appendRawRequest, readRawRequest } from './raw-request-log';
+import { readRawRequest } from './raw-request-log';
+import { contentDirOf, recordRequest as recordContentRequest, sweepContent } from './content-store';
 import { pruneDebugLogs } from './retention';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
@@ -483,7 +484,9 @@ function actorOf(spec: Room): BotActor {
                 ? {}
                 : {
                       onRawRequest: (capture) => {
-                          appendRawRequest({ dir: rawRequestDir as string, ...capture });
+                          // 正文仓（##75）：内容寻址 + 每请求 manifest。旧格式不再写，
+                          // 旧目录按同一份 5GB 预算滚动淘汰（见 sweepContent）。
+                          recordContentRequest(config.home, capture);
                       },
                   }),
             // 身份表 = 出生模板（老库 / 还没跑 028 时成员仍用 profile id）+ 领域实例
@@ -1073,6 +1076,23 @@ async function resume(): Promise<void> {
         }
     } catch (error) {
         log.warn('清理调试产物失败（不影响启动）', { error: (error as Error).message });
+    }
+    /*
+     * 正文仓的体积纪律（##75，用户 2026-12-12：5GB 上限、滚动淘汰、至少保留今天）。
+     * 与上面的「按时间保留」互补：那边管「超过 7 天的没价值」，这里管「总共别超过 5GB」。
+     */
+    try {
+        const swept = await sweepContent(config.home);
+        if (swept.removedDays.length > 0 || swept.removedBlobs > 0) {
+            log.info('正文仓滚动淘汰', {
+                days: swept.removedDays,
+                blobs: swept.removedBlobs,
+                mb: Math.round(swept.bytes / 1024 / 1024),
+            });
+        }
+        if (swept.overBudget) log.warn('正文仓仍超预算（今天自己就超了，按规矩今天不删）', { dir: contentDirOf(config.home) });
+    } catch (error) {
+        log.warn('正文仓淘汰失败（不影响启动）', { error: (error as Error).message });
     }
     /*
      * 各房间**并发**续跑，而不是串行等。
