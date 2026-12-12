@@ -2091,12 +2091,17 @@ export class BotSession {
             // **总是**写（空串也算“这条说明里没有摘要”）：缺键表示老快照，那才走正文剪裁。
             summary: body,
         });
+        // 压缩占位也落表（2026-12-12，u256）：u257 之后 `load()` 只读表，缺了它上下文会「断层」
+        const note = this.transcript[0];
+        if (note !== undefined) this.deps.journal?.recordNote?.(note);
     }
 
     private drainPending(): void {
         if (this.pending.length === 0) return;
         // 并进来就算读过了：水位跟到这里最深的一条，重启回放不必再补它们
         for (const entry of this.pending) this.bumpLogSeq(entry.room ?? this.deps.roomId, entry.seq);
+        // 落 `bot_messages`（2026-12-12，u256）：**并进来的那一刻**才算「收到过」
+        this.deps.journal?.recordIn?.(this.pending);
         this.transcript.push(...this.pending);
         this.pending = [];
     }
