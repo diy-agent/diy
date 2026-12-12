@@ -44,18 +44,31 @@ function lineOf(row: ManagedServiceRow): string {
     return parts.join(' · ');
 }
 
+/**
+ * 端口上是不是**别人的进程**：`blocked`（探活不通、端口有人）或「在跑但不是本实例起的」。
+ * 只有这两种情况才需要「强制重起」—— 正常在跑的服务不该看到这个按钮。
+ */
+function isForeign(row: ManagedServiceRow): boolean {
+    if (row.state === 'blocked') return true;
+    return row.state === 'running' && !row.owned;
+}
+
 export function ServicesView() {
     const [rows, setRows] = React.useState<ManagedServiceRow[] | null>(null);
     const [error, setError] = React.useState<string | null>(null);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [openLog, setOpenLog] = React.useState<string | null>(null);
+    /** 正在等「确认强杀」的那一行（行内二次确认，不弹窗：这个栏窄，弹窗还会把上下文盖住） */
+    const [confirmForce, setConfirmForce] = React.useState<string | null>(null);
     const [logText, setLogText] = React.useState('');
 
     const load = React.useCallback(async (): Promise<void> => {
         try {
             const back = await diy2.services.list();
             setRows(back.services);
-            setError(null);
+            /* **不在这里清错**：`act` / `toggle` 的 finally 都会调 `load()`，
+               清掉就等于「动作失败 → 立刻刷新列表 → 错误横幅被抹掉」，人只看到按钮闪一下
+               （真机验到：点「重起」被拒，界面上一个字都没留下）。改为只在动作成功时清。 */
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : String(cause));
         }
@@ -65,12 +78,17 @@ export function ServicesView() {
         void load();
     }, [load]);
 
-    const act = async (row: ManagedServiceRow, action: 'start' | 'stop' | 'restart'): Promise<void> => {
+    const act = async (
+        row: ManagedServiceRow,
+        action: 'start' | 'stop' | 'restart',
+        force = false,
+    ): Promise<void> => {
         setBusy(`${row.name}:${action}`);
+        setConfirmForce(null);
         try {
             if (action === 'start') await diy2.services.start(row.name);
-            else if (action === 'stop') await diy2.services.stop(row.name);
-            else await diy2.services.restart(row.name);
+            else if (action === 'stop') await diy2.services.stop(row.name, force || undefined);
+            else await diy2.services.restart(row.name, force || undefined);
             setError(null);
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : String(cause));
@@ -225,6 +243,37 @@ export function ServicesView() {
                                     >
                                         重起
                                     </Button>
+                                    {/* 端口上是别人的进程时，CLI 能 `--force`，界面也得能 —— 否则
+                                        「命令行办得成、界面只能干瞪眼」（用户 2026-12-12）。
+                                        先变成行内确认，避免一键把别人的进程杀掉。 */}
+                                    {isForeign(row) ? (
+                                        confirmForce === row.name ? (
+                                            <>
+                                                <Button
+                                                    variant="destructive"
+                                                    size="sm"
+                                                    disabled={busy !== null}
+                                                    onClick={() => void act(row, 'restart', true)}
+                                                >
+                                                    确认强杀 pid {String(row.pid ?? '?')}
+                                                </Button>
+                                                <Button variant="ghost" size="sm" onClick={() => setConfirmForce(null)}>
+                                                    取消
+                                                </Button>
+                                            </>
+                                        ) : (
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                className="text-destructive"
+                                                disabled={busy !== null}
+                                                title="SIGKILL 端口上那个不是本实例起的进程，然后重新起服务"
+                                                onClick={() => setConfirmForce(row.name)}
+                                            >
+                                                强制重起
+                                            </Button>
+                                        )
+                                    ) : null}
                                     <Button
                                         variant="ghost"
                                         size="sm"

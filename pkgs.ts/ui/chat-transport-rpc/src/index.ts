@@ -494,7 +494,8 @@ export class RpcChatClient implements ChatClient {
         start: (name: string): Promise<{ service: ManagedServiceRow }> => this.call('services.start', { name }),
         stop: (name: string, force?: boolean): Promise<{ service: ManagedServiceRow }> =>
             this.call('services.stop', { name, ...(force === undefined ? {} : { force }) }),
-        restart: (name: string): Promise<{ service: ManagedServiceRow }> => this.call('services.restart', { name }),
+        restart: (name: string, force?: boolean): Promise<{ service: ManagedServiceRow }> =>
+            this.call('services.restart', { name, force }),
         logs: (name: string, lines?: number): Promise<{ name: string; text: string }> =>
             this.call('services.logs', { name, ...(lines === undefined ? {} : { lines }) }),
         config: (input: {

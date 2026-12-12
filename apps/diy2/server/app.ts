@@ -3222,8 +3222,12 @@ export async function createDiy2App(opts: {
                 stop: async ({ input }) => ({
                     service: await stopService(config.deviceHome, input.name, { force: input.force === true }),
                 }),
-                /** 重起：判据在 `restartService`（碰见「别人的进程」就报错，不替人强杀） */
-                restart: async ({ input }) => ({ service: await restartService(config.deviceHome, input.name) }),
+                /** 重起：判据在 `restartService`（碰见「别人的进程」默认报错；`force` 才强杀） */
+                restart: async ({ input }) => ({
+                    service: await restartService(config.deviceHome, input.name, {
+                        ...(input.force === undefined ? {} : { force: input.force }),
+                    }),
+                }),
                 logs: async ({ input }) => ({
                     name: input.name,
                     logFile: logPath(config.deviceHome, input.name),

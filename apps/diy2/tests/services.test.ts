@@ -36,6 +36,16 @@ import {
     type ServiceDecl,
 } from '../server/services';
 
+/** pid 还活着吗（只用来断言「那个外人被杀了」） */
+function killZero(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 let deviceHome: string;
 let cleanups: (() => Promise<void>)[] = [];
 
@@ -489,4 +499,35 @@ describe('S8 重起不许顺手杀别人的进程', () => {
         // 关键：那个「不是我们的」进程没有被杀掉
         expect(await portListening(port)).toBe(true);
     }, 25_000);
+});
+
+describe('S9 强制重起（界面「强制重起」与 CLI --force 同一套）', () => {
+    it('force:true 时把端口上的外人杀掉并起自家服务；force 缺省仍拒绝', async () => {
+        const port = 42_500 + Math.floor(Math.random() * 400);
+        const squatter = (await import('node:child_process')).spawn(process.execPath, ['-e', squatterScript], {
+            env: { ...process.env, PORT: String(port) },
+            stdio: 'ignore',
+        });
+        cleanups.push(async () => {
+            squatter.kill('SIGKILL');
+        });
+        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+
+        // 登记指向真正的 http 服务；端口先被外人占着
+        await writeServiceDecl(deviceHome, { ...httpService('web', port), path: '/' });
+
+        // 不给 force：拒绝，并且外人还活着
+        await expect(restartService(deviceHome, 'web')).rejects.toThrow(/力|--force/);
+        expect(await portListening(port)).toBe(true);
+
+        // 给 force：外人被杀、自家服务起来、状态 running 且 owned
+        const status = await restartService(deviceHome, 'web', { force: true });
+        cleanups.push(() => stopService(deviceHome, 'web', { force: true }).then(() => undefined));
+        expect(status.state).toBe('running');
+        expect(status.owned).toBe(true);
+        expect(status.pid).not.toBe(squatter.pid);
+        // 那个外人进程确实没了
+        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+        expect(killZero(squatter.pid ?? -1)).toBe(false);
+    }, 30_000);
 });
