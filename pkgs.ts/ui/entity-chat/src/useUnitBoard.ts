@@ -17,6 +17,18 @@ import type { UnitBoardView } from '@diy-agent/chat-transport-rpc';
 
 const POLL_MS = 5000;
 
+/** 开批 / 改批的入参（与 `units.batch.save` 同形；不传 `batchId` = 开新的一批） */
+export interface BatchSaveInput {
+    batchId?: string;
+    title?: string;
+    requirements?: string[];
+    plan?: string;
+    todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
+    accept?: string;
+    invariant?: string;
+    git?: { worktree?: string; branch?: string; pr?: string };
+}
+
 export function useUnitBoard(roomId: string): {
     board: UnitBoardView | null;
     error: string | null;
@@ -27,10 +39,16 @@ export function useUnitBoard(roomId: string): {
     /** 完成：人验收并收口（顺带收掉未处理的批注） */
     acceptAll: (unit: string) => void;
     /**
-     * 整批收（2026-12-12）：把这一批里「等你验收」的几条一次收掉。
-     * 服务端只收 bot 全勾完的，其余原样留着（返回里点名跳过谁）。
+     * 收批（2026-12-12 批次成实体后按**批号**收）：todo 全勾才好收，
+     * 一次把这批里还 open 的条目关掉；没勾完服务端会拒（错误进 `error`）。
      */
-    acceptBatch: (batch: string) => Promise<void>;
+    acceptBatch: (batchId?: string) => Promise<void>;
+    /** 开批 / 改批（不传 batchId = 开新的一批） */
+    saveBatch: (input: BatchSaveInput) => Promise<boolean>;
+    /** 踢出：把一条从当前批移走（那条回待选池，自己没被关） */
+    kickUnit: (unit: string) => Promise<void>;
+    /** 放弃这批（条目回池、不关） */
+    closeBatch: () => Promise<void>;
     /** 退回并留一句批注（不满意时；条目会回到 open） */
     annotate: (unit: string, text: string) => Promise<boolean>;
 } {
@@ -110,9 +128,47 @@ export function useUnitBoard(roomId: string): {
     );
 
     const acceptBatch = React.useCallback(
-        async (batch: string): Promise<void> => {
+        async (batchId?: string): Promise<void> => {
             try {
-                await diy2.units.acceptBatch(roomId, batch);
+                await diy2.units.acceptBatch(roomId, batchId);
+                load();
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+            }
+        },
+        [roomId, load],
+    );
+
+    const saveBatch = React.useCallback(
+        async (input: BatchSaveInput): Promise<boolean> => {
+            try {
+                await diy2.units.batches.save(roomId, input);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [roomId, load],
+    );
+
+    const kickUnit = React.useCallback(
+        async (unit: string): Promise<void> => {
+            try {
+                await diy2.units.batches.remove(roomId, unit);
+                load();
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+            }
+        },
+        [roomId, load],
+    );
+
+    const closeBatch = React.useCallback(
+        async (): Promise<void> => {
+            try {
+                await diy2.units.batches.close(roomId);
                 load();
             } catch (cause: unknown) {
                 setError(cause instanceof Error ? cause.message : String(cause));
@@ -135,5 +191,5 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
-    return { board, error, setFocus, setClosed, acceptAll, acceptBatch, annotate };
+    return { board, error, setFocus, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate };
 }

@@ -266,7 +266,34 @@ export interface JournalLineView {
 }
 
 /**
- * 需求账本的视图快照：平铺清单 + 现在这一轮做的那条 + ready / closed。
+ * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落点**（2026-12-12 用户定）。
+ *
+ * 与 unit 的分工：unit 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
+ * 跨条不变量 / worktree 与 PR」只写在这里一份（方案 `docs/plans/2026-12-12-batch-workpack.md`）。
+ */
+export interface UnitBatchView {
+    /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」） */
+    id: string;
+    /** 这批的一句话 */
+    title: string;
+    /** 这一批是哪几条 unit：**有序 = 做的顺序** */
+    requirements: string[];
+    /** 这几条怎么做（整批一份） */
+    plan: string;
+    /** 整批统一的勾 */
+    todos: UnitTodoView[];
+    /** 一次把这几条都验掉的那段操作 */
+    accept: string;
+    /** 跨条硬约束 */
+    invariant: string;
+    git: { worktree: string; branch: string; pr: string };
+    status: 'active' | 'closed';
+    createdAt: number;
+    closedAt: number | null;
+}
+
+/**
+ * 需求账本的视图快照：平铺清单 + 当前批次 + 现在这一轮做的那条 + ready / closed。
  *
  * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
  * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
@@ -274,6 +301,13 @@ export interface JournalLineView {
 export interface UnitBoardView {
     /** 全部条目，按书写顺序（seq） */
     rows: UnitItem[];
+    /**
+     * 这个任务**当前的批**（`status='active'`）；`null` / 缺省 = 现在没有批。
+     *
+     * 跟着 board 一起回（2026-12-12）：批级内容只在批上，界面不用再打一个 RPC
+     * 才能画出顶部那张「当前批次」卡。
+     */
+    batch?: UnitBatchView | null;
     /**
      * **现在做的那一条**（`tasks.focus_unit`，任务级单值）；`null` = 没聚焦。
      *
@@ -660,20 +694,40 @@ export class RpcChatClient implements ChatClient {
         accept: (id: string, unit: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
             this.call('units.accept', { id, unit }),
         /**
-         * **整批收**（2026-12-12 用户裁）：同一批里「等你验收」的几条一次收掉。
-         *
-         * 与 `accept` 同一条判据（bot 全勾完），只是把「点 N 次」变成「点 1 次」；
-         * 没做完 / 已关的不收，`skipped` 里点名跳过谁。
+         * **收批**（2026-12-12 批次成实体后按**批号**收）：todo 已全勾 →
+         * requirements 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
          */
         acceptBatch: (
             id: string,
-            batch: string,
-        ): Promise<{
-            ok: boolean;
-            batch: string;
-            accepted: Array<{ id: string; number: number }>;
-            skipped: Array<{ id: string; reason: string }>;
-        }> => this.call('units.acceptBatch', { id, batch }),
+            batch?: string,
+        ): Promise<{ ok: boolean; batch: UnitBatchView; closed: string[] }> =>
+            this.call('units.acceptBatch', { id, ...(batch === undefined ? {} : { batch }) }),
+        /**
+         * 当前工作包（2026-12-12）：看 / 开（改）/ 踢出 / 放弃。
+         *
+         * 一个任务同时只有一批（服务端唯一索引兜底），所以没有排队 / 优先级 / 多批并行。
+         */
+        batches: {
+            list: (id: string): Promise<{ batches: UnitBatchView[]; active: UnitBatchView | null }> =>
+                this.call('units.batch.list', { id }),
+            save: (
+                id: string,
+                input: {
+                    batchId?: string;
+                    title?: string;
+                    requirements?: string[];
+                    plan?: string;
+                    todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
+                    accept?: string;
+                    invariant?: string;
+                    git?: { worktree?: string; branch?: string; pr?: string };
+                },
+            ): Promise<{ ok: boolean; batch: UnitBatchView }> => this.call('units.batch.save', { id, ...input }),
+            remove: (id: string, unit: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.remove', { id, unit, ...(batchId === undefined ? {} : { batchId }) }),
+            close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
+        },
     };
 
     /**

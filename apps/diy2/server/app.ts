@@ -3137,7 +3137,12 @@ export async function createDiy2App(opts: {
                     // 所以这里把 source 解开成「发言人 + 原话」贴上（纯函数 `withSourceQuotes`），
                     // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
                     const ids = board.rows.map((row) => row.source).filter((id) => id !== '');
-                    return withSourceQuotes(board, sourceQuotesOf(store.itemsByIds(ids)));
+                    // 账本一眼要看的是「现在做哪一批」（2026-12-12）：批级内容（怎么做 / 统一的勾 /
+                    // 验收场景 / worktree）现在只在批上，跟着 board 一次带回，界面不用再打一个 RPC。
+                    return {
+                        ...withSourceQuotes(board, sourceQuotesOf(store.itemsByIds(ids))),
+                        batch: store.activeBatchOf(input.id) ?? null,
+                    };
                 },
                 /**
                  * 模型读到的 `units` 节原文。
@@ -3262,35 +3267,54 @@ export async function createDiy2App(opts: {
                  * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
                  */
                 acceptBatch: async ({ input }) => {
-                    const batch = input.batch.trim();
-                    if (batch === '') throw new Error('未分组的条目没有批次可一起收（请逐条验收）');
-                    const board = boardOf(input.id);
-                    const waiting = new Set(board.waiting);
-                    const accepted: Array<{ id: string; number: number }> = [];
-                    const skipped: Array<{ id: string; reason: string }> = [];
-                    for (const row of board.rows) {
-                        if (row.batch !== batch) continue;
-                        if (!waiting.has(row.id)) {
-                            skipped.push({ id: row.id, reason: row.status === 'closed' ? '已关闭' : '还没做完' });
-                            continue;
-                        }
-                        const unit = store.unitOf(input.id, row.id);
-                        if (unit === undefined) continue;
-                        store.saveUnit({
+                    // 收批走仓储层那一条（2026-12-12 批次成实体后它按**批号**收）：
+                    // todo 没勾完直接报错、requirements 里还 open 的一次关掉、批次变 closed。
+                    // 逐条验收仍走 `units.accept`，这里只是把「点 N 次」变成「点 1 次」。
+                    const result = store.acceptBatch(input.id, input.batch);
+                    return { ok: true, batch: result.batch, closed: result.closed };
+                },
+                /**
+                 * 批次的读写口（2026-12-12）：一个任务同时只有一批，所以只需要
+                 * 「看 / 开（改）/ 踢出 / 放弃」四个动作 —— 不造排队、优先级、多批并行。
+                 */
+                batch: {
+                    list: async ({ input }) => ({
+                        batches: store.listBatches(input.id),
+                        active: store.activeBatchOf(input.id) ?? null,
+                    }),
+                    save: async ({ input }) => {
+                        const batch = store.saveBatch({
                             taskId: input.id,
-                            id: unit.id,
-                            requirement: unit.requirement,
-                            plan: unit.plan,
-                            todos: unit.todos,
-                            // 收口 = 人认可：与单条 accept 一致，未处理的批注一并收掉（不删，留历史）
-                            reviewNotes: unit.reviewNotes.map((note) => ({ ...note, resolved: true })),
-                            status: 'closed',
-                            owner: unit.owner,
+                            ...(input.batchId === undefined ? {} : { id: input.batchId }),
+                            ...(input.title === undefined ? {} : { title: input.title }),
+                            ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
+                            ...(input.plan === undefined ? {} : { plan: input.plan }),
+                            ...(input.accept === undefined ? {} : { accept: input.accept }),
+                            ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
+                            ...(input.git === undefined ? {} : { git: input.git }),
+                            ...(input.todos === undefined
+                                ? {}
+                                : {
+                                      todos: input.todos.map((todo, index) => ({
+                                          id: todo.id ?? `c${String(index + 1)}`,
+                                          text: todo.text,
+                                          done: todo.done === true,
+                                          note: todo.note ?? '',
+                                      })),
+                                  }),
                         });
-                        if (store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
-                        accepted.push({ id: row.id, number: row.number });
-                    }
-                    return { ok: true, batch, accepted, skipped };
+                        return { ok: true, batch };
+                    },
+                    remove: async ({ input }) => ({
+                        ok: true,
+                        batch: store.dropBatchRequirement(input.id, input.unit, input.batchId),
+                    }),
+                    close: async ({ input }) => {
+                        const id = input.batchId ?? store.activeBatchOf(input.id)?.id;
+                        if (id === undefined) throw new Error('这个任务没有当前批次');
+                        // 只关批、不动条目：条目回待选池（是「不做了」而不是「都做完了」）
+                        return { ok: true, batch: store.saveBatch({ taskId: input.id, id, status: 'closed' }) };
+                    },
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。

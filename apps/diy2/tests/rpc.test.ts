@@ -293,69 +293,81 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('units.acceptBatch：只收这一批里「等你验收」的；没做完 / 别的批不动', async () => {
+    it('批次（当前工作包）：开批 → 收批按批号 · todo 没勾完不许收 · 踢出的回池', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             /*
-             * 一批三条：两条 bot 全勾完（等你验收）、一条还没做完；另有一批一条也已经勾完。
-             * 断言两个方向都得对：该收的收到、不该收的一个没动。
+             * 2026-12-12 批次成为独立实体：批级内容（plan / todos / accept / invariant / git）
+             * 只落在批上，收批按**批号**；unit 只回答「要什么」。
              */
             const seed = openStore(join(home, 'diy2.db'));
-            const id = { a1: '', a2: '', a3: '', b1: '' };
+            const id = { a1: '', a2: '', a3: '' };
             try {
-                id.a1 = seed.saveUnit({
-                    taskId: 'task:t-001',
-                    requirement: '一批·甲（做完）',
-                    status: 'open',
-                    batch: 'batch-a',
-                    todos: [{ id: 'c1', text: '一', done: true, note: '' }],
-                }).id;
-                id.a2 = seed.saveUnit({
-                    taskId: 'task:t-001',
-                    requirement: '一批·乙（做完）',
-                    status: 'open',
-                    batch: 'batch-a',
-                    todos: [{ id: 'c1', text: '一', done: true, note: '' }],
-                }).id;
-                id.a3 = seed.saveUnit({
-                    taskId: 'task:t-001',
-                    requirement: '一批·丙（还没做完）',
-                    status: 'open',
-                    batch: 'batch-a',
-                    todos: [{ id: 'c1', text: '一', done: false, note: '' }],
-                }).id;
-                id.b1 = seed.saveUnit({
-                    taskId: 'task:t-001',
-                    requirement: '另一批（做完）',
-                    status: 'open',
-                    batch: 'batch-b',
-                    todos: [{ id: 'c1', text: '一', done: true, note: '' }],
-                }).id;
+                id.a1 = seed.saveUnit({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
+                id.a2 = seed.saveUnit({ taskId: 'task:t-001', requirement: '批内·乙', status: 'open' }).id;
+                id.a3 = seed.saveUnit({ taskId: 'task:t-001', requirement: '池子里·丙', status: 'open' }).id;
             } finally {
                 seed.db.close();
             }
 
-            const res = await binding.invoke<
-                unknown,
-                { ok: boolean; accepted: Array<{ id: string }>; skipped: Array<{ id: string; reason: string }> }
-            >('diy2.units.acceptBatch', { input: { id: 'task:t-001', batch: 'batch-a' } });
-            expect(res.accepted.map((row) => row.id).sort()).toEqual([id.a1, id.a2].sort());
-            expect(res.skipped.map((row) => row.id)).toEqual([id.a3]);
-            expect(res.skipped[0]!.reason).toBe('还没做完');
+            // 开批：这一批两条（有序）+ 一条统一 todo（还没勾）
+            const opened = await binding.invoke<unknown, { batch: { id: string; requirements: string[] } }>(
+                'diy2.units.batch.save',
+                {
+                    input: {
+                        id: 'task:t-001',
+                        title: '表格重做',
+                        requirements: [id.a2, id.a1],
+                        plan: '改 TraceLedger.tsx',
+                        todos: [{ text: '列做完' }],
+                        accept: '打开执行视图看一眼',
+                        invariant: '基座不认识插件',
+                        git: { worktree: '/tmp/wt', branch: 'unit-batch' },
+                    },
+                },
+            );
+            expect(opened.batch.id).toBe('1');
+            // 顺序是信息（不是集合）
+            expect(opened.batch.requirements).toEqual([id.a2, id.a1]);
 
-            const board = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+            // 同一任务第二批被拒（一个任务同时只有一批）
+            await expect(
+                binding.invoke('diy2.units.batch.save', { input: { id: 'task:t-001', title: '第二批' } }),
+            ).rejects.toThrow();
+
+            // 踢出：那条回池子，批里只剩一条
+            const kicked = await binding.invoke<unknown, { batch: { requirements: string[] } }>(
+                'diy2.units.batch.remove',
+                { input: { id: 'task:t-001', unit: id.a2 } },
+            );
+            expect(kicked.batch.requirements).toEqual([id.a1]);
+
+            // todo 还没勾完 → 收批被拒
+            await expect(binding.invoke('diy2.units.acceptBatch', { input: { id: 'task:t-001' } })).rejects.toThrow();
+
+            // 勾上再收：批内那条关掉、批变 closed，池子里的与踢出的都不动
+            await binding.invoke('diy2.units.batch.save', {
+                input: { id: 'task:t-001', batchId: '1', todos: [{ text: '列做完', done: true }] },
+            });
+            const accepted = await binding.invoke<unknown, { batch: { status: string }; closed: string[] }>(
+                'diy2.units.acceptBatch',
+                { input: { id: 'task:t-001', batch: '1' } },
+            );
+            expect(accepted.closed).toEqual([id.a1]);
+            expect(accepted.batch.status).toBe('closed');
+
+            // 账本带着「当前批次」一起回（服务端在 board 上多挂一个 `batch` 字段）
+            const board = await binding.invoke<unknown, UnitBoard & { batch?: unknown }>('diy2.units.list', {
                 input: { id: 'task:t-001' },
             });
             const byId = new Map(board.rows.map((row) => [row.id, row]));
             expect(byId.get(id.a1)!.status).toBe('closed');
-            expect(byId.get(id.a2)!.status).toBe('closed');
-            // 别的批与没做完的原样留着 —— 一起收只认这一批
-            expect(byId.get(id.b1)!.status).toBe('open');
             expect(byId.get(id.a3)!.status).toBe('open');
-
-            // 未分批的不许一起收（那等于按「没分组」把不相干的活一起关掉）
-            await expect(binding.invoke('diy2.units.acceptBatch', { input: { id: 'task:t-001', batch: '' } })).rejects.toThrow();
+            // 被踢出的那条从没被关过（踢出 ≠ 取消）
+            expect(byId.get(id.a2)!.status).toBe('open');
+            // 收完这批 → 账本上不再挂当前批次
+            expect(board.batch ?? null).toBeNull();
         } finally {
             transport.close();
         }
