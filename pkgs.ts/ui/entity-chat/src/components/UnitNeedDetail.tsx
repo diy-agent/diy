@@ -6,7 +6,8 @@
 // 六块压成三块 + 两个折叠行：「产物」「子项」各占一行，点开才铺列表。
 //
 // 2026-11-27 那版曾把它当「目标页右栏 / 独立 tab」共用的全貌 —— 那条用法已随拍平取消，
-// 现在它只有「卡片展开区」这一个落点（`pnpm -r` 里没有别的调用点）。
+// 现在它只有「卡片展开区」这一个落点（`pnpm -r` 里没有别的调用点）。为独立 tab 加的那个
+// `head` 开关（自报状态 / 号 / 需求全文）也跟着删了（2026-12-12，运行时 tab 机制一并下线）。
 //
 // 「源码」开关给的是**库里的原始存储**（`units.raw`：`task_units` 那几行 + 挂它的 journal 事件），
 // 不是视图投影 —— 投影会补缺省值、换字段名，拿它当「原文」等于让人以为库里就长这样。
@@ -176,7 +177,6 @@ export function UnitNeedDetail({
     roomId,
     unitId,
     initialSource = false,
-    head = false,
     onAnnotate,
 }: {
     roomId: string;
@@ -188,14 +188,6 @@ export function UnitNeedDetail({
     onAnnotate?: (text: string) => Promise<boolean>;
     /** 打开时直接看源码（tab 形态默认看内容；这一条留给「我想核对库里的值」的场景） */
     initialSource?: boolean;
-    /**
-     * 要不要自报「这是哪一条」（状态 / #号 / 标题 / 需求全文）。
-     *
-     * 两种落点不一样：**卡片展开**时不要（卡面就在上方，再画一遍就是显示两次）；
-     * **独立 tab** 时要（那里没有卡面，不知是哪一条的详情）。
-     * 2026-12-09 用户报「同一句话显示 3 次」，多的那两处就是错把 tab 的头用到了卡面上。
-     */
-    head?: boolean;
     // 2026-12-09 第三轮删了「子项」一行，于是 `onOpenUnit`（点子项换 tab）整条路也跟着没了：
     // 卡片原地展开，没必要再从详情里跳第二条。
 }): React.JSX.Element {
@@ -308,20 +300,6 @@ export function UnitNeedDetail({
             ) : (
                 (({ need, decisions }: UnitDetailView) => (
                     <>
-                        {/* 独立 tab 才自报：状态 / 号 + 需求全文（2026-12-09 起没有单独的标题行） */}
-                        {head && (
-                            <div className="flex flex-col gap-1">
-                                <div className="text-xs text-muted-foreground">
-                                    {unitStatusMeta(need.status).label}
-                                </div>
-                                <div className="text-sm leading-relaxed whitespace-pre-wrap text-foreground">
-                                    {need.number > 0 ? (
-                                        <span className="font-mono text-muted-foreground">#{need.number} </span>
-                                    ) : null}
-                                    {need.requirement}
-                                </div>
-                            </div>
-                        )}
 
                         {/* 2026-12-09 第三轮：卡面上没有的只剩「当时定了什么」（决策）。
                             原话引用（↩ … 跳到那条消息）已删 —— 人已看过那条消息，卡上再挂一次只占地方。 */}

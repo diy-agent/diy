@@ -327,7 +327,8 @@ function UnitsBody() {
     return (
         <div className="wb-fill">
             {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenUnit ——
-                详情只跟卡片走；`unit-detail` tab 只剩「正文里的 unit: 链接」这一个入口。 */}
+                详情只跟卡片走。`unit-detail` 运行时 tab 已在 2026-12-12 整套删掉（正文里的
+                `unit:` 引用现在也只给悬停卡片），所以这条路径上没有任何 tab 了。 */}
             <UnitBoardView room={room} />
         </div>
     );
