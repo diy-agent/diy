@@ -5,7 +5,7 @@
 //   ① 三种 kind 都落得进去，`source` 幂等（崩溃重投不会多一行）；
 //   ② 接线是对的 —— 走 `journal.append` / `recordIn` / `recordNote` 就会进表（不是只有 store 方法能用）；
 //   ③ 删房间会连它一起清掉（一房一 bot 之后 bot id = 房间 id）。
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -144,6 +144,52 @@ describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
             // thinking 原样在表里（这是「jsonl 不再是唯一真源」的判据）
             const outRow = rows.find((row) => row.kind === 'out');
             expect(JSON.stringify(outRow?.message)).toContain('想一想');
+        } finally {
+            store.db.close();
+        }
+    });
+});
+
+describe('load 只读表（u257）', () => {
+    it('删掉会话文件之后仍能载入 —— core 业务读取不再碰 jsonl', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'bm2-'));
+        const file = join(dir, 'diy2.db');
+        const first = openStore(file);
+        const journal = first.sessionJournal('bot-t');
+        journal.append([out('我产出的')]);
+        journal.recordIn?.([inbound('r1', 1, '我收到的')]);
+        first.db.close();
+
+        // 把文件（连同整个 sessions 目录）删掉：能载入 ⇒ 读的一定是表
+        rmSync(join(dir, 'sessions'), { recursive: true, force: true });
+
+        const second = openStore(file);
+        try {
+            const snapshot = second.sessionJournal('bot-t').load();
+            expect(snapshot?.entries.map((entry) => entry.origin)).toEqual(['self', 'public']); // 落库顺序 = append 顺序
+        } finally {
+            second.db.close();
+        }
+    });
+
+    it('压缩：老行标 retired_at（不删），活行只剩摘要 + 保留的尾巴', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'bm3-'));
+        const store = openStore(join(dir, 'diy2.db'));
+        try {
+            const journal = store.sessionJournal('bot-c');
+            const outs = [out('一', 1), out('二', 1), out('三', 1), out('四', 2), out('五', 2)];
+            journal.append(outs);
+            // 压缩后的快照：一条压缩说明 + 最后一条
+            journal.recordNote?.(note);
+            journal.commit({ turn: 2, collapsed: 1, entries: [note, outs[4]!], logSeqs: {} });
+
+            const db = store.db as unknown as {
+                prepare: (sql: string) => { all: (...a: unknown[]) => unknown[]; get: (...a: unknown[]) => unknown };
+            };
+            const live = db.prepare('SELECT kind FROM bot_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq').all('bot-c') as Array<{ kind: string }>;
+            expect(live.map((row) => row.kind)).toEqual(['note', 'out']); // 压缩后摘要行在**开头**
+            const retired = db.prepare('SELECT COUNT(*) AS n FROM bot_messages WHERE bot_id = ? AND retired_at IS NOT NULL').get('bot-c') as { n: number };
+            expect(retired.n).toBe(6); // 压缩是整份重写：6 条老行全部作废但**还在**（不定期删，不设 TTL）
         } finally {
             store.db.close();
         }

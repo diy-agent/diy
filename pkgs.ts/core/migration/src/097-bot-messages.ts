@@ -47,6 +47,9 @@ export const migration: Migration = {
                 turn       INTEGER,
                 kind       TEXT NOT NULL,
                 source     TEXT,
+                room       TEXT,
+                room_seq   INTEGER,
+                meta       TEXT,
                 message    TEXT NOT NULL,
                 retired_at INTEGER
             );

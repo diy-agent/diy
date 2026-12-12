@@ -1089,6 +1089,35 @@ function turnOfJournal(file: string): number {
     }
 }
 
+/**
+ * 遍历每个 bot 的会话快照（2026-12-12，u257 的迁移 098 用）：
+ * 把「文件里的旁证」（turn / collapsed / logSeqs / closedTurnId / openTurnUsage）一次性搬进
+ * `bot_session_state`。搬完之后 `load()` 就只读表，文件只剩留档意义。
+ *
+ * 为什么放在这个文件：它要知道「哪些 bot 有会话文件」+「文件版 `load()` 怎么算这些旁证」，
+ * 这两件事都只在这里。
+ */
+export function forEachSessionSnapshot(
+    dataRoot: string,
+    visit: (botId: string, snapshot: JournalSnapshot) => void,
+): number {
+    const dir = join(dataRoot, 'sessions');
+    let names: string[];
+    try {
+        names = readdirSync(dir).filter((name) => name.endsWith('.jsonl'));
+    } catch {
+        return 0;
+    }
+    let count = 0;
+    for (const name of names) {
+        const snapshot = createSessionJournal(join(dir, name)).load();
+        if (snapshot === undefined) continue;
+        visit(name.slice(0, -'.jsonl'.length), snapshot);
+        count += 1;
+    }
+    return count;
+}
+
 export interface JournalRenameResult {
     renamed: number;
     /** 目标已存在且更新 ⇒ 源被丢掉 */

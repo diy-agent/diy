@@ -1,0 +1,251 @@
+// session-journal-table.ts —— 「上下文从表里读」的那一半（2026-12-12，u257）。
+//
+// 为什么要有这个文件：`session-journal.ts` 的 `load()` 是「读整份 jsonl + 逐行重放」
+// （最小的一次 6.8MB、最大 101MB），而重启时多个房间各取一次句柄 —— 启动慢的主因。
+// 现在条目已经落进 `bot_messages`（u256），旁证（水位 / 压缩计数 / 未闭合轮用量）落进
+// `bot_session_state`，于是 `load()` 退化成两条 SELECT。
+//
+// 边界很清楚（用户 2026-12-12 定）：**core 业务读取不再碰日志文件**。文件继续写只是为了
+// 留档与回滚，读的一侧一律走这里；删文件的代码在 u258。
+import type { DatabaseSync } from 'node:sqlite';
+import type { TranscriptEntry } from './compaction';
+import type { BotMessageKind } from './db';
+import type { JournalSnapshot, JournalTurn, JournalUsageRecord, TurnUsageTotal } from './session-journal';
+
+/** `bot_session_state` 的一行（旁证都在这里；条目在 `bot_messages`） */
+export interface BotSessionStateRow {
+    turn: number;
+    collapsed: number;
+    closedTurnId?: string;
+    logSeqs: Record<string, number>;
+    usage?: unknown;
+    openUsage?: TurnUsageTotal;
+}
+
+/** 一行的原始 JSON 解析（坏行不该让整个会话读不出来） */
+function parseJson<T>(raw: unknown): T | undefined {
+    if (typeof raw !== 'string' || raw === '') return undefined;
+    try {
+        return JSON.parse(raw) as T;
+    } catch {
+        return undefined;
+    }
+}
+
+export function readBotSessionState(db: DatabaseSync, botId: string): BotSessionStateRow | undefined {
+    const row = db
+        .prepare(
+            'SELECT turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage FROM bot_session_state WHERE bot_id = ?',
+        )
+        .get(botId) as Record<string, unknown> | undefined;
+    if (row === undefined) return undefined;
+    return {
+        turn: Number(row['turn'] ?? 0),
+        collapsed: Number(row['collapsed'] ?? 0),
+        ...(typeof row['closed_turn_id'] === 'string' ? { closedTurnId: row['closed_turn_id'] } : {}),
+        logSeqs: parseJson<Record<string, number>>(row['log_seqs']) ?? {},
+        ...(parseJson<unknown>(row['last_usage']) === undefined ? {} : { usage: parseJson<unknown>(row['last_usage']) }),
+        ...(parseJson<TurnUsageTotal>(row['open_usage']) === undefined
+            ? {}
+            : { openUsage: parseJson<TurnUsageTotal>(row['open_usage']) }),
+    };
+}
+
+/** 写状态行（整行 UPSERT；字段少、调用点在轮边界，不值得做增量） */
+export function writeBotSessionState(db: DatabaseSync, botId: string, state: BotSessionStateRow): void {
+    db.prepare(
+        `INSERT INTO bot_session_state (bot_id, turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage, updated_at)
+         VALUES (?,?,?,?,?,?,?,?)
+         ON CONFLICT(bot_id) DO UPDATE SET
+             turn = excluded.turn,
+             collapsed = excluded.collapsed,
+             closed_turn_id = excluded.closed_turn_id,
+             log_seqs = excluded.log_seqs,
+             last_usage = excluded.last_usage,
+             open_usage = excluded.open_usage,
+             updated_at = excluded.updated_at`,
+    ).run(
+        botId,
+        state.turn,
+        state.collapsed,
+        state.closedTurnId ?? null,
+        JSON.stringify(state.logSeqs),
+        state.usage === undefined ? null : JSON.stringify(state.usage),
+        state.openUsage === undefined ? null : JSON.stringify(state.openUsage),
+        Date.now(),
+    );
+}
+
+/** 把一条请求的用量累加进「未闭合轮」的账（与 `session-journal` 的 `addUsage` 同一口径） */
+export function addOpenUsage(total: TurnUsageTotal | undefined, record: JournalUsageRecord): TurnUsageTotal {
+    const base: TurnUsageTotal = total ?? {
+        turnId: record.turnId,
+        turn: record.turn,
+        usage: { inputTokens: 0, outputTokens: 0 },
+        requests: 0,
+    };
+    const usage = {
+        inputTokens: base.usage.inputTokens + record.usage.inputTokens,
+        outputTokens: base.usage.outputTokens + record.usage.outputTokens,
+        ...(base.usage.cacheReadTokens === undefined || record.usage.cacheReadTokens === undefined
+            ? {}
+            : { cacheReadTokens: base.usage.cacheReadTokens + record.usage.cacheReadTokens }),
+        ...(base.usage.cacheWriteTokens === undefined || record.usage.cacheWriteTokens === undefined
+            ? {}
+            : { cacheWriteTokens: base.usage.cacheWriteTokens + record.usage.cacheWriteTokens }),
+    };
+    return {
+        ...base,
+        usage,
+        ...(record.cost === undefined && base.cost === undefined
+            ? {}
+            : { cost: (base.cost ?? 0) + (record.cost ?? 0) }),
+        requests: base.requests + 1,
+        modelKey: record.modelKey,
+    };
+}
+
+/** 表里的一行 → transcript 条目（`kind` 反推 `origin`；房间序号从独立列取，不拆 `source`） */
+function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
+    const message = parseJson<TranscriptEntry['message']>(row['message']);
+    if (message === undefined) return undefined;
+    const kind = String(row['kind']) as BotMessageKind;
+    const origin: TranscriptEntry['origin'] = kind === 'in' ? 'public' : kind === 'out' ? 'self' : 'note';
+    const room = typeof row['room'] === 'string' ? row['room'] : undefined;
+    const seq = row['room_seq'] === null || row['room_seq'] === undefined ? undefined : Number(row['room_seq']);
+    /*
+     * `meta` 是条目除 `message` 之外的整份（`envelope` / `attachments` / `summary` …）：
+     * 少读它就会把已经渲染成信封的内容再按「老裸文本」升级一遍 —— 实测 `from` 变成
+     * `system:legacy`、跨房间重投丢掉 `room`。所以 meta 里的字段优先。
+     */
+    const meta = parseJson<Record<string, unknown>>(row['meta']) ?? {};
+    return {
+        ...meta,
+        message,
+        origin: typeof meta['origin'] === 'string' ? (meta['origin'] as TranscriptEntry['origin']) : origin,
+        ...(row['turn'] === null || row['turn'] === undefined ? {} : { turn: Number(row['turn']) }),
+        ...(room === undefined ? {} : { room }),
+        ...(seq === undefined ? {} : { seq }),
+    } as TranscriptEntry;
+}
+
+/**
+ * `load()` 的表实现：条目 + 旁证各一条 SELECT，**不碰任何文件**。
+ *
+ * 返回 `undefined` 的条件与文件版一致：一行都没有且没有状态行（新 bot / 从没跑过）。
+ */
+export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalSnapshot | undefined {
+    const state = readBotSessionState(db, botId);
+    const rows = db
+        .prepare(
+            'SELECT seq, at, turn, kind, room, room_seq, meta, message FROM bot_messages ' +
+                'WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq ASC',
+        )
+        .all(botId) as Array<Record<string, unknown>>;
+    if (rows.length === 0 && state === undefined) return undefined;
+    const entries: TranscriptEntry[] = [];
+    let maxSeq = 0;
+    for (const row of rows) {
+        const entry = entryOfRow(row);
+        if (entry === undefined) continue;
+        entries.push(entry);
+        const seq = Number(row['seq'] ?? 0);
+        if (seq > maxSeq) maxSeq = seq;
+    }
+    /*
+     * 水位兜底（与文件版同一条理由）：轮内 append 的用户消息可能早于轮末快照落盘，
+     * 崩溃后若水位停在上一次 commit，回放会把同一句再塞一遍。所以「transcript 里出现过的、
+     * 该房间的最大序号」也算进去 —— 按房间分组，别让一个房的大序号把别的房判成读过。
+     */
+    const logSeqs: Record<string, number> = { ...(state?.logSeqs ?? {}) };
+    for (const entry of entries) {
+        if (entry.seq === undefined) continue;
+        const key = entry.room ?? '';
+        if (entry.seq > (logSeqs[key] ?? 0)) logSeqs[key] = entry.seq;
+    }
+    return {
+        // `turn` 只由 `commit` 推进（与文件版的 checkpoint 同口径）：行里带的 turn 是「这条属于第几轮」，
+        // 拿它兜会让「还没收尾的轮」被当成已推进 —— `db.test` 的未收尾轮用例正是钉这个。
+        turn: state?.turn ?? 0,
+        collapsed: state?.collapsed ?? 0,
+        entries,
+        logSeqs,
+        ...(state?.usage === undefined ? {} : { usage: state.usage as JournalSnapshot['usage'] }),
+        ...(state?.closedTurnId === undefined ? {} : { closedTurnId: state.closedTurnId }),
+        ...(state?.openUsage === undefined ? {} : { openTurnUsage: state.openUsage }),
+    };
+}
+
+/**
+ * 压缩后的行同步：把「已不在 `snapshot.entries` 里的」老行打 `retired_at`。
+ *
+ * 语义等价于原来的「整份 checkpoint 重写」：压缩后的活条目 = 一条 `note` + 保留的尾巴，
+ * 而那条 `note` 是 `recordNote` 刚插的（最新 seq）、尾巴是**最后 n 条**活行 —— 于是
+ * 「留最后 n 条、其余作废」就够，不需要比对内容。
+ *
+ * **不删行**（用户 2026-12-12 定：不定期删除，不设 TTL）。作废行只是不再参与读取，
+ * 定期/按需清理走显式命令（u258）。
+ */
+export function retireToSnapshot(db: DatabaseSync, botId: string, snapshot: JournalSnapshot): number {
+    const live = db
+        .prepare(
+            'SELECT seq FROM bot_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq ASC',
+        )
+        .all(botId) as Array<{ seq: number }>;
+    // 保留：snapshot 里的 note（刚插入）+ 压缩保留的尾巴 → 条数就是 snapshot.entries.length
+    const keep = snapshot.entries.length;
+    const drop = live.length - keep;
+    if (drop <= 0) return 0;
+    const cut = live[drop - 1];
+    if (cut === undefined) return 0;
+    const now = Date.now();
+    db.prepare('UPDATE bot_messages SET retired_at = ? WHERE bot_id = ? AND retired_at IS NULL AND seq <= ?').run(
+        now,
+        botId,
+        cut.seq,
+    );
+    return drop;
+}
+
+/** 轮开始：记下「这一轮还没闭合」（崩溃后靠它补一条结算行） */
+export function beginTurnInState(db: DatabaseSync, botId: string, turn: JournalTurn): void {
+    const state = readBotSessionState(db, botId);
+    if (state === undefined) return;
+    const { openUsage: _cleared, ...rest } = state;
+    writeBotSessionState(db, botId, rest);
+}
+
+/**
+ * 行与快照对齐（`commit` 调用时）。
+ *
+ * 常态（每轮收尾）是「行数 = 快照条数」，直接返回；两种情况才动：
+ *   · 快照比行少（行只增不减的旧库）→ 把最老的那些行作废（`retireToSnapshot`，**不删**）；
+ *   · `rewritten`（压缩收尾）→ 整份重来：压缩后的**顺序变了**（摘要行从末尾跑到开头），
+ *     只作废旧行会让 `load()` 把摘要读到最后一条 —— 那时上下文语义就错了；
+ *   · 快照比行多（测试里直接 `commit({entries})`、迁移回填）→ 作废现有活行、整份重插，
+ *     避免「快照是唯一真源」和「行只增不减」打架。
+ */
+export function syncRowsToSnapshot(
+    db: DatabaseSync,
+    botId: string,
+    snapshot: JournalSnapshot,
+    insert: (kind: BotMessageKind, entries: readonly TranscriptEntry[]) => void,
+    /** 这次 commit 是压缩收尾 ⇒ 整份重写（顺序也变了：摘要行跑到了开头） */
+    rewritten = false,
+): void {
+    const live = db
+        .prepare('SELECT COUNT(*) AS n FROM bot_messages WHERE bot_id = ? AND retired_at IS NULL')
+        .get(botId) as { n: number };
+    const keep = snapshot.entries.length;
+    if (!rewritten && live.n === keep) return;
+    if (!rewritten && live.n > keep) {
+        retireToSnapshot(db, botId, snapshot);
+        return;
+    }
+    db.prepare('UPDATE bot_messages SET retired_at = ? WHERE bot_id = ? AND retired_at IS NULL').run(Date.now(), botId);
+    // 逐条按快照顺序插：按 kind 分组插会把顺序打乱（压缩后摘要行必须排在最前）
+    for (const entry of snapshot.entries) {
+        const kind: BotMessageKind = entry.origin === 'public' ? 'in' : entry.origin === 'self' ? 'out' : 'note';
+        insert(kind, [entry]);
+    }
+}

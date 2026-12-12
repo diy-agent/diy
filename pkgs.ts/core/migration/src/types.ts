@@ -37,6 +37,11 @@ export interface MigrationRuntime {
      * 才能挑出「还在上下文里的」那部分。幂等（`in` 行靠 source 唯一索引挡住重复）。
      */
     importSessions(): { files: number; rows: number };
+    /**
+     * 把每个 bot 的「旁证」（turn / collapsed / 水位 / 未闭合轮用量 / 已收尾 turnId）
+     * 从日志文件搬进 `bot_session_state`（2026-12-12，u257）。搬完 `load()` 才敢只读表。
+     */
+    importSessionsState(): { bots: number };
     log(message: string): void;
     /** 长步骤上报子进度（迁移器在每次 up 前挂上，跑完摘掉） */
     progress?(done: number, total: number): void;
