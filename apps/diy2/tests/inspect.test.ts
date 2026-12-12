@@ -148,14 +148,16 @@ describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () 
 
 describe('I2 缺全文时说清原因（不静默给空）', () => {
 
-    it('有 span 但开关关着（没有 gen_ai.input.messages）⇒ 说清是开关的事', () => {
+    it('有 span 但没正文（u77 之后常态：trace 只留骨架）⇒ 说清正文去哪了', () => {
         writeSpans([
             { trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } },
             { trace_id: TRACE, name: 'diy2.llm.request', attrs: { 'diy2.request.system_bytes': 10 } },
         ]);
         const report = inspectTurn({ home, turnId: TURN });
         expect(report.contentSource).toBe('trace');
-        expect(report.note).toContain('DIY2_OTEL_CONTENT');
+        // 不再把「盘上没正文」说成「开关关着」：骨架是**设计**，正文在会话日志与正文仓
+        expect(report.note).toContain('只留骨架');
+        expect(report.note).toContain('content');
     });
 
     it('两处都没有 ⇒ none + 说清查了哪两个地方', () => {

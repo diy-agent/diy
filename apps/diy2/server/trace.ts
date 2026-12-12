@@ -40,7 +40,7 @@ import { contentCapturePlanOf, endOpenTurnSpans } from '@diy-agent/entity-runtim
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';
-import { contentPolicySpanExporter } from './content-policy';
+import { CONTENT_ATTRIBUTE_KEYS, contentPolicySpanExporter } from './content-policy';
 import { redactingSpanExporter } from './redact';
 import { ringSpanProcessor, SpanRing } from './span-ring';
 import { sampledSpanExporter } from './sample-gate';
@@ -276,10 +276,17 @@ export function installTracing(opts: TracingOptions): Tracing {
             ...batchOptions,
             // 本地这份的**体积上限**（u48）：正文默认开以后一轮就 ~600KB，
             // 所以要能调、也要能说清上限是多少（见 traceRotateOf 与启动行）。
-            exporter: new FileSpanExporter({
-                dir: join(opts.home, 'log', 'trace'),
-                rotate: traceRotateOf(opts.envVars ?? process.env),
-            }),
+            // **本地盘上只留骨架**（u77，2026-12-12）：正文类属性（system / messages / output）
+            // 是从正文仓（`content/`，按 sha 去重）读的，盘上再存一份 8KB 截断串既不是原文
+            // 又占地方 —— 真机实测：非 rpc span 里 **82% 的字节是这几串**（311KB/轮）。
+            // 元数据（字节数 / 条数 / 工具名 / token / 耗时）全留着，所以「这一轮多大」照旧看得见。
+            exporter: contentPolicySpanExporter(
+                new FileSpanExporter({
+                    dir: join(opts.home, 'log', 'trace'),
+                    rotate: traceRotateOf(opts.envVars ?? process.env),
+                }),
+                { strip: true },
+            ),
         }),
     ];
     // 外部出口：**可能有多条**（2026-12-09 用户裁「改 diy2 支持多出口」）。
@@ -333,6 +340,8 @@ export function installTracing(opts: TracingOptions): Tracing {
     // 那类 span 仍然进文件与外部后端（u9 的口径），只是不占「这一轮」的窗口。
     const spanRing = new SpanRing({
         keep: (span) => !String(span.name ?? '').startsWith('diy2.rpc'),
+        // 正文不进内存环（u77）：环是「刚才跑了什么」的索引，正文按 turnId/seq 去正文仓取
+        stripKeys: CONTENT_ATTRIBUTE_KEYS,
     });
     processors.push(ringSpanProcessor(spanRing));
     if (plan.console) processors.push(new BatchSpanProcessor({ ...batchOptions, exporter: new ConsoleSpanExporter() }));

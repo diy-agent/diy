@@ -143,7 +143,8 @@ describe('R7 不该进环的不占窗口（观测自己的读取动作不许污�
         expect(tracing.enabled).toBe(true);
         tracing.recentSpans.push(fakeSpan({ name: 'diy2.rpc' }));
         tracing.recentSpans.push(fakeSpan({ name: 'diy2.turn', attrs: { 'diy2.turn.id': 'turn-y' } }));
-        expect(tracing.recentSpans.recent().map((entry) => entry.name)).toEqual(['diy2.turn']);
+        // `diy2.probe` 是装配自检的那一条（u81）：它不该被 keep 拦掉，所以也在环里
+        expect(tracing.recentSpans.recent().map((entry) => entry.name)).toEqual(['diy2.turn', 'diy2.probe']);
         expect(tracing.recentSpans.stats().filtered).toBe(1);
     });
 });

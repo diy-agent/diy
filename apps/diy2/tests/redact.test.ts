@@ -95,6 +95,9 @@ describe('trace 出口：绝对路径不出本机', () => {
             attributes: {
                 // R2：一条 JSON 串里带路径（模拟 `gen_ai.input.messages`）
                 'gen_ai.input.messages': JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: ABS_FILE }] }]),
+                // 非正文键也带路径（u77 之后本地盘上只剩骨架，正文键会被剔掉 —— 见 trace.ts）：
+                // 这条用来验「本地文件不脱敏、全路径好排障」这个性质还在
+                'diy2.tool.bash.command': `cat ${ABS_FILE}`,
             },
         });
         // R3：异常栈进的是 span 的 **events**，不是 attributes
@@ -121,6 +124,8 @@ describe('trace 出口：绝对路径不出本机', () => {
             .map((entry) => readFileSync(join(dir, entry.name), 'utf8'))
             .join('\n');
         expect(lines).toContain(ABS_FILE);
+        // 而正文进不了本地盘（u77）：外送要不要正文是开关的事，本地是**没有**
+        expect(lines).not.toContain('gen_ai.input.messages');
     });
 
     it('资源按对象身份分组不被拆散（削 resource 不能一 span 一份）', () => {
