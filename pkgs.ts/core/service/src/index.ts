@@ -597,6 +597,17 @@ export async function startService(deviceHome: string, name: string, opts?: Star
         return (await serviceStatus(deviceHome, name))!;
     }
 
+    // 走到这里说明端口不听 ⇒ 接下来一定要 spawn 一个新的。但记账里可能还挂着一个**活着的**
+    // 旧实例（进程在、端口没起来 —— 卡的 venv、卡住的 python 都长这样）。直接 spawn 会把
+    // pid 文件覆盖成新的，旧进程从此没有任何账可查，直到重启机器才消失。
+    // 真机踩到（2026-12-12）：自愈重起每漏一个约 29MB，8 天攒了 28 个、swap 打满导致整机卡死。
+    // 所以：起新的之前先把旧的收走（stopService 认的就是这份 pid 记账）。
+    const stalePid = await readPid(deviceHome, name);
+    if (stalePid !== null && isPidAlive(stalePid)) {
+        log.warn('端口没起来但记账里还有个活着的旧实例，先收走再起', { service: name, pid: stalePid });
+        await stopService(deviceHome, name, { force: true });
+    }
+
     await mkdir(runDir(deviceHome, name), { recursive: true });
     await mkdir(decl.cwd, { recursive: true });
     // 日志用 fd 直接交给子进程（它的 stdout/stderr 就落在服务日志里，不经本进程转发）：
@@ -691,6 +702,9 @@ export async function startService(deviceHome: string, name: string, opts?: Star
     return (await serviceStatus(deviceHome, name))!;
 }
 
+/** 停服务时 pid 记账已经丢了 —— 留档说清「找不到那个进程」，别让人以为停干净了 */
+const NO_PID_NOTE = '没有 pid 记账，无法确认早前起的实例是否还在（端口上没有别的进程）';
+
 export interface StopOptions {
     /** 停别人起的那个（认领来的）；缺省拒绝 —— 不是我们起的，凭什么替人杀 */
     readonly force?: boolean;
@@ -723,8 +737,14 @@ export async function stopService(deviceHome: string, name: string, opts?: StopO
         }
         log.info('服务已停', { service: name, pid });
     }
+    if (pid === null) {
+        // 记账里连 pid 都没有（文件丢了、或被别的实例覆盖过）：端口上又没人 ⇒ 那个进程真的找不到了。
+        // 真机踩到（2026-12-12）：自愈重起覆盖 pid 记账后，这里会静默报 stopped，孤儿从此没人知道。
+        // 找不到就直说找不到，别装作停干净了。
+        log.warn('没有 pid 记账，无法确认早前起的实例是否还在', { service: name, port: decl.port });
+    }
     await rm(pidPath(deviceHome, name), { force: true });
-    await writeRecord(deviceHome, name, 'stopped', null);
+    await writeRecord(deviceHome, name, 'stopped', pid === null ? NO_PID_NOTE : null);
     return (await serviceStatus(deviceHome, name))!;
 }
 
@@ -965,6 +985,9 @@ export function superviseServices(opts: SupervisorOptions): ServiceSupervisor {
                 });
                 try {
                     const restarted = await startService(opts.deviceHome, decl.name, {
+                        // 重起＝先把旧的收走。不传 restart 就会直接 spawn 第二个、把 pid 记账覆盖成新的，
+                        // 旧进程从此刻失联（detached + unref 让它活到重启机器）。真机踩到：8 天攒 28 个。
+                        restart: true,
                         // 重起时的等待收窄：巡检不能被一个慢启动的服务占住一整轮
                         waitMs: Math.min(decl.startTimeoutMs, 10_000),
                     });

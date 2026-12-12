@@ -56,7 +56,19 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-    for (const fn of cleanups.reverse()) await fn().catch(() => undefined);
+    // 清理失败必须吵：这里原来是 `.catch(() => undefined)`，静默吞掉一切 ——
+    // 8 天里 28 个测试桩就这么漏成了孤儿进程（每个约 29MB），谁也不知道。
+    const failed: string[] = [];
+    for (const fn of cleanups.reverse()) {
+        try {
+            await fn();
+        } catch (error) {
+            failed.push((error as Error).message);
+        }
+    }
+    if (failed.length > 0) {
+        console.error(`[services.test] 清理失败 ${String(failed.length)} 条：${failed.join(' | ')}`);
+    }
     rmSync(deviceHome, { recursive: true, force: true });
 });
 
@@ -493,13 +505,58 @@ describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
             decl({ name: 'stuck', port, args: ['-e', 'setInterval(()=>{},1000)'], startTimeoutMs: 1 }),
         );
         const stuck = await startService(deviceHome, 'stuck', { waitMs: 50 });
-        cleanups.push(() => stopService(deviceHome, 'stuck', { force: true }).then(() => undefined));
+        // 兜底按 pid 收：这个桩不监听端口，stopService 只剩 pid 记账一条路；
+        // 记账一旦被自愈重起覆盖，就再也找不到它了（真机 8 天漏 28 个就是这么来的）
+        const stuckPid = stuck.pid;
+        cleanups.push(async () => {
+            await stopService(deviceHome, 'stuck', { force: true }).catch(() => undefined);
+            if (stuckPid !== null) {
+                try {
+                    process.kill(-stuckPid, 'SIGKILL');
+                } catch {
+                    /* 已经没了 */
+                }
+            }
+        });
         expect(stuck.state).toBe('starting');
 
         const { sup, events } = supervisorOf();
         await new Promise((r) => setTimeout(r, 60)); // 超过 2×startTimeoutMs(=2ms) 的宽限
         await sup.tick();
         expect(events.join(' | ')).toContain('stuck');
+    }, 30_000);
+
+    // 2026-12-12 真机踩到的坑：自愈重起不传 restart ⇒ 新实例把 pid 记账覆盖掉，
+    // 旧进程永久失联（detached + unref 让它活到重启机器）。下面这条就是那条判据。
+    it('自愈重起必须把旧进程收走（没收走就是失联孤儿）', async () => {
+        const port = 43_800 + Math.floor(Math.random() * 90);
+        await writeServiceDecl(
+            deviceHome,
+            decl({ name: 'leaky', port, args: ['-e', 'setInterval(()=>{},1000)'], startTimeoutMs: 1 }),
+        );
+        const first = await startService(deviceHome, 'leaky', { waitMs: 50 });
+        const oldPid = first.pid;
+        expect(oldPid).not.toBeNull();
+        cleanups.push(async () => {
+            await stopService(deviceHome, 'leaky', { force: true }).catch(() => undefined);
+            if (oldPid !== null) {
+                try {
+                    process.kill(-oldPid, 'SIGKILL');
+                } catch {
+                    /* 已经没了 */
+                }
+            }
+        });
+        expect(killZero(oldPid ?? -1)).toBe(true);
+
+        const { sup } = supervisorOf();
+        await new Promise((r) => setTimeout(r, 60)); // 过宽限期
+        await sup.tick(); // 自愈：重起
+
+        // 关键：旧的那个必须已经死了
+        await expect.poll(() => killZero(oldPid ?? -1), { timeout: 5_000 }).toBe(false);
+        const after = await serviceStatus(deviceHome, 'leaky');
+        expect(after?.pid).not.toBe(oldPid);
     }, 30_000);
 });
 
