@@ -72,7 +72,7 @@ export function needsAttentionOutcome(outcome: BotOutcome | undefined): boolean 
  *   · `outcome`  ← `turnLookup()`（与侧栏红图标同源）
  *
  * **注意 `needs-attention` 不包含 `interrupted`**（用户自己按停不算要你管）——
- * 这一条与 `rooms.list.broken` 的旧口径不同，见 `apps/diy2/server/app.ts` 那段注释。
+ * 这一条与 `chat.list.broken` 的旧口径不同，见 `apps/diy2/server/app.ts` 那段注释。
  */
 export function botPhaseOf(input: {
     running: boolean;

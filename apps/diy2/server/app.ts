@@ -421,7 +421,7 @@ function learnRepoOf(dir: string): void {
  * 补 `data.repo`（目录 → GitHub 仓库）。正文里的 `PR #n` 引用要靠它生链接：
  * 不同项目在不同仓库，硬编码一个仓库名 = 别的项目里点开就是错的（用户 2026-12-10 报）。
  *
- * 两个调用点：`adoptDerived`（建 actor 时）与 `rooms.list`（懒建后列表直接从库投影，
+ * 两个调用点：`adoptDerived`（建 actor 时）与 `chat.list`（懒建后列表直接从库投影，
  * 不经过 actor —— 只走前者的话侧栏里的房间永远没有 repo）。
  */
 function adoptRepo(spec: Chat): void {
@@ -445,7 +445,7 @@ function adoptRepo(spec: Chat): void {
  * · `number` —— `counters` 在**落库那一刻**才发号（永不回收）；
  * · `taskDir` —— 由创建日派生（`<数据根>/tasks/<日期>/<id>`，不落库）。
  * 而内存那份 `Chat` 是 server 手写的投影（`create` / `bootstrapRooms`），手写的地方不可能知道它们。
- * 不抄回来的话，`rooms.list` 给出的任务就一直缺这两个键 —— 侧栏没有 `#号`（UI 读
+ * 不抄回来的话，`chat.list` 给出的任务就一直缺这两个键 —— 侧栏没有 `#号`（UI 读
  * `data.number`，见 entity-chat 的 `taskNumberOf`）、详情面板的「任务目录」显示「—」；
  * 重启时 `bootstrapRooms()` 从库里重读才补上。用户报的「新任务没有 number」就是这个窗口
  * （库与磁盘上的 `task.md` 一直是对的，所以只有界面上看得见）。
@@ -1189,7 +1189,7 @@ function membersOf(roomId: string, type: string): ChatMember[] {
      *   · 判据应当取自**现实**：这个 room 现在到底还活哪个 bot。
      *
      * 所以这里**只给 owner 一个** —— 与 `start()` / `reconcileStageBots()` 写入的那一份
-     * 必须完全一致，否则两边各算一套：`start()` 存 1 个、这里现拼 2 个，`rooms.list`
+     * 必须完全一致，否则两边各算一套：`start()` 存 1 个、这里现拼 2 个，`chat.list`
      * 就会变回多 bot（`spec.members` 正是用它覆盖的）。
      */
     if (type === 'workflow') {
@@ -1674,7 +1674,7 @@ export interface Diy2App {
 
 /*
  * 「某个成员上一轮的结局」查询器已移到 `@diy-agent/entity-runtime` 的 `createTurnLookup`
- * （`rooms.list` 与 `bots.rows` 共用一份，判据在 `bot-status.ts`）。
+ * （`chat.list` 与 `bots.rows` 共用一份，判据在 `bot-status.ts`）。
  */
 
 /**
@@ -2007,7 +2007,7 @@ export async function createDiy2App(opts: {
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
      *
-     * `rooms.list` 与 `bots.rows` 每隔 1.5~6 秒都要这一份数据，每次重建要跑两条全表
+     * `chat.list` 与 `bots.rows` 每隔 1.5~6 秒都要这一份数据，每次重建要跑两条全表
      * json 分组（实测 529ms + 39ms）；三个 agent 在跑时它们几乎不停地跑，同连接的
      * 其他请求（chat.load / 点击后的 RPC）只能排队。缓存的理由与 TTL 取舍见
      * `createCachedTurnLookup` 的注释。
@@ -2099,7 +2099,7 @@ export async function createDiy2App(opts: {
             };
             store.saveRoom(spec);
             actorOf(spec);
-            // 回包与 `rooms.list` **同一个形状**（域字段摊平、没有 `data`）——
+            // 回包与 `chat.list` **同一个形状**（域字段摊平、没有 `data`）——
             // 否则调用方要按「哪条命令」决定读 `room.data.number` 还是 `room.number`（2026-12-11 u248）
             return domainRowOf(store.listRooms().find((room) => room.id === id) ?? spec);
         };
@@ -2182,130 +2182,6 @@ export async function createDiy2App(opts: {
                         ...(input.limit === undefined ? {} : { limit: input.limit }),
                     }),
                 recent: ({ input }) => recentSpansOf({ home: config.home, input }),
-            },
-            rooms: {
-                // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
-                post: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
-                    // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
-                    const member = actor.spec.members.find((item) => item.botId === input.author);
-                    if (member === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    const bot = botIdentitiesOf(store).find((item) => item.id === member.botId);
-                    if (bot === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    await actor.say({
-                        text: input.text,
-                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
-                    });
-                    return { ok: true };
-                },
-                /*
-                 * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
-                 * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
-                 * 留在这里只会让「房」看起来有生命周期 —— 而它只是域实体的会话面。
-                 */
-                list: async () => {
-                    // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
-                    // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）
-                    const draftOwners = store.draftOwnersByKind();
-                    const withInputDraft = new Set(draftOwners.input);
-                    /*
-                     * **房间全集从库里取，不从 `rooms` 取**（2026-12-08 懒建）。
-                     *
-                     * `rooms` 现在是「已激活的缓存」：没打开过的房间不在里面。而侧栏要的是
-                     * **全部**房间 —— 那是 `store.listRooms()`。
-                     *
-                     * 这一改正是启动提速的关键：以前这条 RPC 遍历 `rooms.values()`，
-                     * 而 `rooms` 装满 83 个房间的前提是启动时把它们全构造出来。现在
-                     * 列表只读库（本来就这么设计：`listRooms` 是投影），一个 actor 都不用建。
-                     */
-                    // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
-                    const allRooms = store.listRooms().map((room) => {
-                        // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
-                        // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
-                        adoptRepo(room);
-                        return { ...room, members: membersOf(room.id, room.type) };
-                    });
-                    const roomIds = allRooms.map((room) => room.id);
-                    const lastItemAt = timed('rooms.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
-                    // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）
-                    const unread = timed('rooms.list.unreadByRoom', () => store.unreadByRoom());
-                    /*
-                     * 「排队中的投递」与「待答提问」的**库侧来源**（懒建之后必须走这里）。
-                     *
-                     * 以前这两项读 actor 的内存态（`queuedByBot()` / `pendingAskRequests()`），
-                     * 于是「列表里看不出这房间在排队 / 在等你回答」这件事被绑在「actor 已存在」上。
-                     * 但它们本来就有库：`queuedByBot` 内部就是数 `pendingDeliveries`，
-                     * `AskGate` 的待答也是从 `asks` 表恢复出来的。这里一次查全量，比逐房间问 actor 更省。
-                     */
-                    const queuedByRoom = timed('rooms.list.queuedByRoom', () => store.queuedByRoom());
-                    const pendingAsksOf = timed('rooms.list.pendingAsks', () => store.pendingAsksByRoom());
-                    // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
-                    // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
-                    // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
-                    return allRooms.map((room) => {
-                        const id = room.id;
-                        const at = lastItemAt[id];
-                        /*
-                         * `running` 是**唯一**只能问内存的一项（「此刻哪个 bot 的 turn 在跑」）：
-                         * 它没有库侧真源（`turn_open` 是崩溃残轮标记，不是活跃状态）。
-                         * 所以只对**已激活**的房间查 —— 没激活的房间不可能在跑。
-                         */
-                        const hot = rooms.get(id);
-                        const running = hot === undefined ? 0 : hot.runningBots().length;
-                        const pendingAskTitles = pendingAsksOf[id] ?? [];
-                        const pendingAsks = pendingAskTitles.length;
-                        // 上一轮结局不是 done 的成员数 —— **不排除在跑的**（用户 2026-11-26 原话：
-                        // “表格说「出错」，左侧导航栏的任务图标也应该变状态”）。
-                        // 之前排除在跑的理由是“它此刻正在挣扎”，但那样恰好把最该看见的情况
-                        // （上轮被中断、这轮在重试）藏掉了：表格里写着「上轮 · 中断」，图标却什么都不说。
-                        // 两件事本来就能并存 —— 红图标 = 上一轮有问题，绿点 = 此刻在跑。
-                        let broken = 0;
-                        for (const member of room.members) {
-                            const turn = turnOf(id, member.botId);
-                            // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
-                            // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
-                            // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
-                            // 在跑的成员上一轮有问题也要看得见（红图标与绿点呼吸并存）。
-                            // 2026-11-29 修的一个旧病：`interrupted`（用户自己按停）以前也算错，
-                            // 于是点过停止的席位会一直红着 —— 与「取消不算失败」同一个道理。
-                            if (needsAttentionOutcome(turn?.outcome)) broken += 1;
-                        }
-                        // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
-                        // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
-                        const queued = queuedByRoom[id] ?? 0;
-                        return {
-                            ...domainRowOf(room),
-                            hasDraft: withInputDraft.has(id),
-                            ...(running === 0 ? {} : { running }),
-                            ...(queued === 0 ? {} : { queued }),
-                            ...(pendingAsks === 0 ? {} : { pendingAsks }),
-                            // 带题干：侧栏 ? 的 tooltip 要说清「问的是什么」，只说个数进房间还得自己翻
-                            ...(pendingAsks === 0 ? {} : { pendingAskTitles }),
-                            ...(at === undefined ? {} : { lastActivityAt: at }),
-                            ...((unread[id] ?? 0) === 0 ? {} : { unread: unread[id] }),
-                            ...(broken === 0 ? {} : { broken }),
-                        };
-                    });
-                },
-                /**
-                 * 上报未读水位（房间打开且页面可见时由 UI 调）。
-                 * 只前进不后退 —— 多个标签页 / 迟到的旧上报不能把水位拉回去。
-                 */
-                markRead: async ({ input }) => {
-                    store.markRead(input.id, input.seq);
-                    return { ok: true, seq: store.readSeqOf(input.id) ?? input.seq };
-                },
-                /*
-                 * `rooms.status` / `rooms.setStatus`（active / paused / stopped）**已删除**
-                 * （2026-12-11，u248「消除 room」）：全仓零调用。
-                 *
-                 * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
-                 *   · 工作流房的判据改成从 `flow_runs` 派生（`roomStatusOf(房)`，见 db.ts）；
-                 *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
-                 * 内部那套 `BotActor.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
-                 * `recover()` 仍按它甄别「重启后要不要续跑」。
-                 */
             },
             /*
              * 域自己的增删改（2026-12-11，u248）：入口按域分开，不再有泛型「建房」。
@@ -2396,7 +2272,7 @@ export async function createDiy2App(opts: {
                      * 照旧写法，没打开的房间里那些「上轮出错」的席位就再也不出现在表里。
                      *
                      * 内存态（在跑 / 待答 / 排队）只对**已激活**的房间取：
-                     *  · 在跑：没有库侧真源（见 `rooms.list` 的注释），未激活 ⇒ 不可能在跑；
+                     *  · 在跑：没有库侧真源（见 `chat.list` 的注释），未激活 ⇒ 不可能在跑；
                      *  · 待答 / 排队：**库里有**（`asks` / `deliveries`），所以走库查覆盖全部房间。
                      */
                     const pendingAsks = store.pendingAsksByRoom();
@@ -2448,7 +2324,7 @@ export async function createDiy2App(opts: {
                             const ask = asking.get(candidate.botId);
                             // 唯一派生点（`protocol/bot-phase.ts`）：running > asking >
                             // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
-                            // 这里一条 if 链、`rooms.list` 另一条，两边慢慢走散。
+                            // 这里一条 if 链、`chat.list` 另一条，两边慢慢走散。
                             const state: BotPhase = botPhaseOf({
                                 running: running.has(candidate.botId),
                                 asking: ask !== undefined,
@@ -2549,6 +2425,128 @@ export async function createDiy2App(opts: {
                 },
             },
             chat: {
+                // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
+                post: async ({ input }) => {
+                    const actor = requireRoom(input.id);
+                    // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
+                    // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
+                    const member = actor.spec.members.find((item) => item.botId === input.author);
+                    if (member === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    const bot = botIdentitiesOf(store).find((item) => item.id === member.botId);
+                    if (bot === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    await actor.say({
+                        text: input.text,
+                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                    });
+                    return { ok: true };
+                },
+                /*
+                 * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+                 * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
+                 * 留在这里只会让「房」看起来有生命周期 —— 而它只是域实体的会话面。
+                 */
+                list: async () => {
+                    // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
+                    // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）
+                    const draftOwners = store.draftOwnersByKind();
+                    const withInputDraft = new Set(draftOwners.input);
+                    /*
+                     * **房间全集从库里取，不从 `rooms` 取**（2026-12-08 懒建）。
+                     *
+                     * `rooms` 现在是「已激活的缓存」：没打开过的房间不在里面。而侧栏要的是
+                     * **全部**房间 —— 那是 `store.listRooms()`。
+                     *
+                     * 这一改正是启动提速的关键：以前这条 RPC 遍历 `rooms.values()`，
+                     * 而 `rooms` 装满 83 个房间的前提是启动时把它们全构造出来。现在
+                     * 列表只读库（本来就这么设计：`listRooms` 是投影），一个 actor 都不用建。
+                     */
+                    // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
+                    const allRooms = store.listRooms().map((room) => {
+                        // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
+                        // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
+                        adoptRepo(room);
+                        return { ...room, members: membersOf(room.id, room.type) };
+                    });
+                    const roomIds = allRooms.map((room) => room.id);
+                    const lastItemAt = timed('chat.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
+                    // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）
+                    const unread = timed('chat.list.unreadByRoom', () => store.unreadByRoom());
+                    /*
+                     * 「排队中的投递」与「待答提问」的**库侧来源**（懒建之后必须走这里）。
+                     *
+                     * 以前这两项读 actor 的内存态（`queuedByBot()` / `pendingAskRequests()`），
+                     * 于是「列表里看不出这房间在排队 / 在等你回答」这件事被绑在「actor 已存在」上。
+                     * 但它们本来就有库：`queuedByBot` 内部就是数 `pendingDeliveries`，
+                     * `AskGate` 的待答也是从 `asks` 表恢复出来的。这里一次查全量，比逐房间问 actor 更省。
+                     */
+                    const queuedByRoom = timed('chat.list.queuedByRoom', () => store.queuedByRoom());
+                    const pendingAsksOf = timed('chat.list.pendingAsks', () => store.pendingAsksByRoom());
+                    // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
+                    // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
+                    // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
+                    return allRooms.map((room) => {
+                        const id = room.id;
+                        const at = lastItemAt[id];
+                        /*
+                         * `running` 是**唯一**只能问内存的一项（「此刻哪个 bot 的 turn 在跑」）：
+                         * 它没有库侧真源（`turn_open` 是崩溃残轮标记，不是活跃状态）。
+                         * 所以只对**已激活**的房间查 —— 没激活的房间不可能在跑。
+                         */
+                        const hot = rooms.get(id);
+                        const running = hot === undefined ? 0 : hot.runningBots().length;
+                        const pendingAskTitles = pendingAsksOf[id] ?? [];
+                        const pendingAsks = pendingAskTitles.length;
+                        // 上一轮结局不是 done 的成员数 —— **不排除在跑的**（用户 2026-11-26 原话：
+                        // “表格说「出错」，左侧导航栏的任务图标也应该变状态”）。
+                        // 之前排除在跑的理由是“它此刻正在挣扎”，但那样恰好把最该看见的情况
+                        // （上轮被中断、这轮在重试）藏掉了：表格里写着「上轮 · 中断」，图标却什么都不说。
+                        // 两件事本来就能并存 —— 红图标 = 上一轮有问题，绿点 = 此刻在跑。
+                        let broken = 0;
+                        for (const member of room.members) {
+                            const turn = turnOf(id, member.botId);
+                            // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
+                            // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
+                            // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
+                            // 在跑的成员上一轮有问题也要看得见（红图标与绿点呼吸并存）。
+                            // 2026-11-29 修的一个旧病：`interrupted`（用户自己按停）以前也算错，
+                            // 于是点过停止的席位会一直红着 —— 与「取消不算失败」同一个道理。
+                            if (needsAttentionOutcome(turn?.outcome)) broken += 1;
+                        }
+                        // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
+                        // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
+                        const queued = queuedByRoom[id] ?? 0;
+                        return {
+                            ...domainRowOf(room),
+                            hasDraft: withInputDraft.has(id),
+                            ...(running === 0 ? {} : { running }),
+                            ...(queued === 0 ? {} : { queued }),
+                            ...(pendingAsks === 0 ? {} : { pendingAsks }),
+                            // 带题干：侧栏 ? 的 tooltip 要说清「问的是什么」，只说个数进房间还得自己翻
+                            ...(pendingAsks === 0 ? {} : { pendingAskTitles }),
+                            ...(at === undefined ? {} : { lastActivityAt: at }),
+                            ...((unread[id] ?? 0) === 0 ? {} : { unread: unread[id] }),
+                            ...(broken === 0 ? {} : { broken }),
+                        };
+                    });
+                },
+                /**
+                 * 上报未读水位（房间打开且页面可见时由 UI 调）。
+                 * 只前进不后退 —— 多个标签页 / 迟到的旧上报不能把水位拉回去。
+                 */
+                markRead: async ({ input }) => {
+                    store.markRead(input.id, input.seq);
+                    return { ok: true, seq: store.readSeqOf(input.id) ?? input.seq };
+                },
+                /*
+                 * `rooms.status` / `rooms.setStatus`（active / paused / stopped）**已删除**
+                 * （2026-12-11，u248「消除 room」）：全仓零调用。
+                 *
+                 * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
+                 *   · 工作流房的判据改成从 `flow_runs` 派生（`roomStatusOf(房)`，见 db.ts）；
+                 *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
+                 * 内部那套 `BotActor.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
+                 * `recover()` 仍按它甄别「重启后要不要续跑」。
+                 */
                 history: async ({ input }) => {
                     const actor = requireRoom(input.id);
                     // 分页（2026-11-26）：实测一次回包 **5.7 MB**（6000+ 条 items）——

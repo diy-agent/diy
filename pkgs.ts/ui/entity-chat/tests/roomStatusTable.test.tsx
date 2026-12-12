@@ -45,7 +45,7 @@ const flush = async (): Promise<void> => {
 beforeEach(async () => {
     calls.length = 0;
     setDiy2Client({
-        rooms: {
+        chat: {
             list: async () => [
                 { ...rooms[0], pendingAsks: 1 },
                 { ...rooms[1], broken: 1, unread: 3 },

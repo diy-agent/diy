@@ -219,7 +219,7 @@ export function StatusGlyph({
      * 上一轮有成员出错（`needs-attention`）：图标**变红**。
      *
      * 用户 2026-11-26：“表格说「出错」，左侧导航栏的任务图标也应该变状态”——一个是表格、
-     * 一个是侧栏，两处必须读同一份事实（`rooms.list` 的 `broken` 与 `bots.rows` 同源）。
+     * 一个是侧栏，两处必须读同一份事实（`chat.list` 的 `broken` 与 `bots.rows` 同源）。
      * 只改颜色不改形状：形状说的是 open / closed（项目是文件夹），那是另一件事。
      */
     broken?: boolean;

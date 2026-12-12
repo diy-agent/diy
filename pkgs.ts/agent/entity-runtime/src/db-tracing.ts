@@ -17,10 +17,10 @@
 //   · 不埋：SQL 正文与参数。它们含用户数据（消息正文、路径），而出目录要过脱敏；
 //     给的是「哪类语句慢」而不是「谁的哪句话进了库」。
 //   · 只给**慢**的开子 span（见 `SLOW_DB_MS`）：一次请求里几百条点查，每一条都开 span
-//     会把 trace 淹掉（真机 `rooms.list` 一次上百条点查）。而观测要回答的是「慢在哪」。
+//     会把 trace 淹掉（真机 `chat.list` 一次上百条点查）。而观测要回答的是「慢在哪」。
 //
 // 开销（实测，20000~50000 次点查取最好值）：**raw 1.4µs/次 → 包装后 2.0µs/次**，
-// 即每条查询多 ~0.5µs。绝对量可以忽略：`rooms.list` 一次上百条 = 50µs；大规模迁移
+// 即每条查询多 ~0.5µs。绝对量可以忽略：`chat.list` 一次上百条 = 50µs；大规模迁移
 // 本身就跑几百毫秒。**故意不再往下抠** —— 为 0.5µs 把代码写得更绕（比如缓存能否复用、
 // 惰性挂载）不值得，那些改动自己会引入 bug。
 //
@@ -39,7 +39,7 @@ import { startChildSpan } from './tracing';
  * 慢查询阈值（毫秒）。
  *
  * 缺省 10ms：一次请求里大多数点查是 0~1ms，超过 10ms 的多半是缺索引或全表扫 ——
- * 那正是要看见的东西。调小会把 trace 淹掉（真机一次 `rooms.list` 有上百条点查），
+ * 那正是要看见的东西。调小会把 trace 淹掉（真机一次 `chat.list` 有上百条点查），
  * 调大则看不见「累积起来才慢」的那类。
  */
 const DEFAULT_SLOW_DB_MS = 10;
@@ -128,7 +128,7 @@ function kindOf(sql: string): string {
 function instrumentStatement<R extends object>(statement: R, sql: string, slowMs: number): R {
     const kind = kindOf(sql);
     /*
-     * 热路径上的取舍：`get` 会被**每次点查**走一遍（`rooms.list` 一次上百条），
+     * 热路径上的取舍：`get` 会被**每次点查**走一遍（`chat.list` 一次上百条），
      * 所以这里不留 Map 查表、不留分支 —— 四个执行方法**在包装时就做好**，
      * `get` 里只是一次 `===` 比较链（实测比 Map.has 快一倍以上）。
      *

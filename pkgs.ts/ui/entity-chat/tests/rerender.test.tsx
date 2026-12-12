@@ -139,7 +139,7 @@ beforeEach(async () => {
     // 每次都回**新对象**（网络反序列化就是这样）：返回同一个 `rooms` 数组的话，
     // `refresh` 之后 `state.rooms` 引用不变，「列表换了一份」这件事根本测不出来。
     setDiy2Client({
-        rooms: {
+        chat: {
             list: async () => rooms.map((room) => ({ ...room, ...{ ...room.data } })),
         },
         tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },

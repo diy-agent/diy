@@ -4,7 +4,7 @@
 // （只留 `/api/info` 给探活）。包名暂时保留，避免一次跨包重命名掩盖真正的改动。
 //
 // 一条连接两用：
-//   · 命令：`diy2.rooms.list` / `diy2.chat.chat` …（unary，受理即返）
+//   · 命令：`diy2.chat.list` / `diy2.chat.chat` …（unary，受理即返）
 //   · 事件：`room({ room })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
@@ -393,11 +393,11 @@ export class RpcChatClient implements ChatClient {
 
     // ── 命令面（UI 直接用：store / drafts / TaskPanel）──────────────
 
-    readonly rooms = {
-        list: (): Promise<ChatRow[]> => this.call('rooms.list', {}),
+    readonly chat = {
+        list: (): Promise<ChatRow[]> => this.call('chat.list', {}),
         /** 以指定 bot 身份往房间发一条（author 必传，没有默认值） */
         post: (input: { id: string; text: string; author: string }): Promise<{ ok: boolean }> =>
-            this.call('rooms.post', input),
+            this.call('chat.post', input),
         /*
          * 建 / 改 / 删 **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
          * 那是域写入，不是「房间」的动作。这里只留会话级的三件事（列 / 发言 / 未读水位）。
@@ -407,7 +407,7 @@ export class RpcChatClient implements ChatClient {
          * 服务端只前进不后退，所以重复 / 迟到的上报都安全。
          */
         markRead: (id: string, seq?: number): Promise<unknown> =>
-            this.call('rooms.markRead', seq === undefined ? { id } : { id, seq }),
+            this.call('chat.markRead', seq === undefined ? { id } : { id, seq }),
     };
 
     /** 任务的增删改（2026-12-11，u248：从 `rooms.*` 分出来） */
