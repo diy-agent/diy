@@ -202,7 +202,8 @@ export const migration: Migration = {
                 if (childChecks.length > 0) appendChecks(parent, childChecks);
                 /*
                  * 删掉之前把子行的**身份**留档（2026-12-09 复审：状态 / 来源 / 计划原来一并消失）。
-                 * 写进与 `unit_drop` 同一个事件名，`eventsOf('task', 'task.unit.')` 照旧查得到。
+                 * 写进与 `unit_drop` 同一个事件名；读端真系是 `unit_events`（迁移 095 把它搬过去了，
+                 * 原 `events` 表本身已随迁移 101 删掉）。
                  */
                 rt.db
                     .prepare(
