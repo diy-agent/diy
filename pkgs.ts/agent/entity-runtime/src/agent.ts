@@ -182,6 +182,16 @@ export interface RunOptions {
      * 未知 ⇒ 不轧（不猜窗口，与压缩判据同一条规矩）。
      */
     windowTokens?: number;
+    /**
+     * 轮内首次超线（本步要发的东西超过触发线）时叫一次：**让 session 真压一次**。
+     *
+     * 为什么在轮内也要压（2026-12-12 用户裁：自动压缩与手动压缩统一）：只折叠的话，
+     * 历史一条没少、下一步还要再折一遍，而且折点每步变一次、prompt 缓存每步全 miss。
+     * 这里只负责**通知**（session 拿得到 turn/turnId，压缩与落卡都在它那侧）；
+     * 本步仍然用折叠后的消息发（消息是 SDK 累积的，压缩改变不了本步）。
+     * 一轮最多叫一次。
+     */
+    onWatermark?: () => Promise<void> | void;
 }
 
 /** 缺省步数上限（与 diy1 缺省同值：200）；到顶不算失败，按 `max-steps` 收尾 */
@@ -313,6 +323,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 于是「一个字都没发出去的停摆」变成不可重试（2026-11-30 实测踩到）。
      */
     let emittedAtStall: boolean | undefined;
+    /** 轮内首次超线是否已经叫过 `onWatermark`（一轮只压一次，不每步压） */
+    let watermarkCompacted = false;
     const forwardAbort = (): void => stall.abort();
     if (options.signal.aborted) stall.abort();
     else options.signal.addEventListener('abort', forwardAbort, { once: true });
@@ -464,7 +476,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
          * 重试会再次进 prepareStep（同一步号）：因为还没 commit，取到的是**同一份**增量
          * （幂等），不会把变化吞掉。
          */
-        prepareStep: ({ messages, stepNumber }) => {
+        prepareStep: async ({ messages, stepNumber }) => {
             const patch: { model?: LanguageModel; messages?: ModelMessage[] } = {};
             // 换模型：每步读一次当前键（用户刚在界面上切了模型）——
             // 变了就在**本步**换模型实例，而不是等下一轮。
@@ -488,6 +500,17 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     : watermarkOf(messages, { windowTokens: options.windowTokens, fixedTokens: systemTokens });
             const guarded = watermarked?.result ?? null;
             if (watermarked !== null) logWatermark(watermarked.diagnosis, watermarked.result);
+            /*
+             * 轮内首次超线：除了折本步，还让 session **真压一次**（一轮最多一次）。
+             *
+             * 折叠只是本步的临时视图：历史一条没少，下一步还要再折一遍，折点每步前移、
+             * prompt 缓存每步全 miss（2026-12-12 用户指出）。真压一次之后，下一轮从更短的
+             * transcript 起步，本步则照旧用折叠视图发出（SDK 累积的消息改不了）。
+             */
+            if (guarded !== null && !watermarkCompacted) {
+                watermarkCompacted = true;
+                await options.onWatermark?.();
+            }
             const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
             const delta = options.takeDelta?.() ?? '';

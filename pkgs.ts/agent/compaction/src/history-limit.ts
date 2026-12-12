@@ -134,6 +134,13 @@ export interface SelectRangeOpts {
      */
     skipRetainedCheck?: boolean;
     /**
+     * 「保留 0 轮」= **一条不留**（见 `selectKeptBoundary` 的 `dropAll`）。
+     *
+     * 只在调用方明确要真 0 轮时给：`retainTokens = 0` 本身仍按老口径返回 `null`（
+     * 窗口未知等场景下 retainTokens 也是 0，不能因此把历史全丢）。
+     */
+    dropAll?: boolean;
+    /**
      * 触发线**覆盖**（token）：缺省 = 窗口 − max(10%, 16k)。
      *
      * 给「把触发线调低来验证自动压缩」用（2026-12-09 用户）：默认线几十万 token，
@@ -175,7 +182,8 @@ export function selectCompactableRange(
 ): CompactableRange | null {
     const { windowTokens, force = false, minCut = 0 } = opts;
     const retainTokens = opts.retainTokens ?? retainTokensOf(windowTokens);
-    if (all.length === 0 || !(retainTokens > 0)) return null;
+    if (all.length === 0) return null;
+    if (!(retainTokens > 0) && opts.dropAll !== true) return null;
     const cost = opts.costOf ?? ((m: CompactableMessage) => estimateTokensOf(JSON.stringify(m.content ?? '')));
     const msgs: BoundaryMessage[] = all.map((m, i) => ({
         tokens: cost(m, i),
@@ -187,6 +195,7 @@ export function selectCompactableRange(
     const boundary = selectKeptBoundary(msgs, retainTokens, triggerTokens, {
         force,
         ...(opts.skipRetainedCheck === true ? { skipRetainedCheck: true } : {}),
+        ...(opts.dropAll === true ? { dropAll: true } : {}),
     });
     let cut = boundary.kind === 'drop' ? boundary.cut : 0;
 

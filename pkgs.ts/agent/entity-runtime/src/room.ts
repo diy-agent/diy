@@ -120,6 +120,13 @@ export interface RoomActorDeps {
     compactor?: Compactor;
     budget?: CompactOptions;
     /**
+     * 模型窗口（token）。不传 = 按模型目录查（`contextWindowOf`）。
+     *
+     * 存在只为测试：轮内水位（`context-guard`）只在**真实小窗口**下才摸得到，
+     * 而真模型的目录值动辄 1M —— 测试要验「超线就折 / 就压」，得能把窗口调小。
+     */
+    windowTokens?: number;
+    /**
      * 覆盖自动压缩的触发线（token，测自动压缩用）。不传 = 按窗口推算（老口径）。
      * thunk：系统配置里改完立刻生效，不必重建房间。
      */
@@ -1440,6 +1447,8 @@ export class RoomActor {
                     before: { entries: event.before.entries, chars: event.before.chars },
                     after: { entries: event.after.entries, chars: event.after.chars },
                     keepTurns,
+                    // 自动压缩（轮首水位 / 超窗自救）与手动同一个卡形；界面靠这个标记写「自动」
+                    ...(event.origin === 'auto' ? { auto: true } : {}),
                     ...(event.summary === undefined ? {} : { summary: event.summary }),
                     ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
                     at,
@@ -2021,6 +2030,7 @@ export class RoomActor {
             ...(this.deps.compactTriggerTokens === undefined
                 ? {}
                 : { compactTriggerTokens: this.deps.compactTriggerTokens }),
+            ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
@@ -2214,6 +2224,19 @@ export class RoomActor {
             }
             case 'compact':
                 this.deps.onCompact?.(bot, event.event);
+                /*
+                 * 自动压缩（轮首水位 / 超窗自救）也落一张结论卡 —— 与手动同一条卡（2026-12-12 用户裁）。
+                 *
+                 * 以前自动压完只在「执行」面板留一行 span：历史被丢这件事在对话里完全看不见。
+                 * 手动那条走 compress 工具，它自己会落卡（`appendCompactResult`）——这里只在
+                 * `origin === 'auto'` 时补，不会重复。`dropped === 0` 的跳过不落卡。
+                 */
+                if (event.event.origin === 'auto' && event.event.dropped > 0) {
+                    this.appendCompactResult(bot.id, event.event, event.event.budget.keepTurns, {
+                        turn: event.event.turn,
+                        turnId: event.event.turnId,
+                    });
+                }
                 return;
             case 'error':
                 this.deps.emit({ kind: 'error', message: event.message });

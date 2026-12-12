@@ -223,6 +223,14 @@ export interface CompactEvent {
     strategy: string;
     turn: number;
     turnId: string;
+    /**
+     * 这次是**谁**发起压的：`auto` = 轮首水位 / 超窗自救（对话里没人点过按钮），
+     * `manual` = 人点压缩面板、或 bot 调 compress 工具。
+     *
+     * 界面靠它区分：自动那一次也要在时间线上落一张同形的结论卡（2026-12-12 用户裁：
+     * 「自动压缩和手工压缩 UI 一致」），否则自动压了历史却什么都没显示。
+     */
+    origin?: 'auto' | 'manual';
     durationMs: number;
     budget: CompactionBudget;
     before: { entries: number; chars: number; tokens: number };
@@ -255,6 +263,10 @@ export const DEFAULT_BUDGET: CompactionBudget = { keepTurns: 0 };
  * 无轮号的条目各自算一轮，否则「保 2 轮」会变成「保住整段种子」。
  */
 export function retainTokensForTurns(entries: readonly TranscriptEntry[], keepTurns: number): number {
+    // 保留 0 轮 = **一条不留**（2026-12-12 用户要的「真 0 轮」实验）：
+    // 以前返回 `Math.max(1, 0)` = 1 token，于是切点往前吸到最近的 user ⇒ 实际留最后 1 轮。
+    // 返回 0 交给判据的 `dropAll` 分支处理（不吸附、cut 落末尾）。
+    if (!(keepTurns > 0)) return 0;
     let acc = 0;
     let seen = 0;
     let last: number | undefined;
@@ -328,39 +340,41 @@ export const simpleCompactor: Compactor = {
             ...(entry.turn === undefined ? {} : { turn: String(entry.turn) }),
         }));
         /*
-         * 覆盖触发线时**保留量也要跟着缩**（2026-12-09 实测踩到）：
-         * 默认保留量是「窗口 × 0.16」（1M 窗口 = 160k token），而测试用的会话通常只有十几 k ——
-         * 只调低触发线的话，`selectCompactableRange` 会判「保留区比全文还长」⇒ 无可压 ⇒ 返回 null，
-         * 界面上就是「设了 2000 也什么都不发生」。所以按同一个比例（0.16）从覆盖值派生。
+         * 压到哪：**按设置的压缩上限算**（2026-12-12 用户裁：去掉保留轮次 / 0.16W 那一套）。
+         *
+         * 以前有两条「保留量」：窗口 ×0.16（自动）、最近 N 轮（手动），再加一个全局 keepTurns。
+         * 现在只有一个数：**触发线**（= 设置里的压缩上限）——它既决定「什么时候压」，
+         * 也决定「压到多少」（压到总量 ≤ 上限）。没有独立的保留计算。
+         *
+         * `skipRetainedCheck` 的理由：「压完仍超上限 ⇒ 不压」对「保留区」口径成立，
+         * 但目标 = 上限时它恒成立（保留区肯定 ≥ 上限），于是永不压。该丢的是**老消息**，
+         * 不是拿「压完还超」当理由什么都不做（一轮本身就超上限时，能丢多少算多少）。
          */
-        const overrideRetain =
-            overrideTriggerTokens === undefined
-                ? undefined
-                : Math.max(
-                      1,
-                      // 两个上限取小：触发线 × 0.16，且**不超过全文的 40%** ——
-                      // 否则十几条的测试会话（全文可能才 200 token）会被「保留 320」判成无可压，
-                      // 界面上就是「设了 2000 还是什么都不发生」（2026-12-10 实测踩到）
-                      Math.min(Math.floor(overrideTriggerTokens * 0.16), Math.floor(estimateTokens(entries) * 0.4)),
-                  );
-        const range = selectCompactableRange(messages, {
+        /*
+         * 目标就是上限；但**估算本就不超过上限**时不能就此不打（真实用量可能高于估算 ——
+         * 中文/JSON 的估算与 provider 计数不是一把尺子）。那种情形压到「只留最后一条」：
+         * 切点仍由同一份判据吸到 user / 轮首，不会切出半轮。
+         */
+        const totalTokens = entries.reduce(
+            (sum, entry) => sum + estimateTokensOf(JSON.stringify(entry.message.content ?? '')),
+            0,
+        );
+        /*
+         * 窗口未知（`triggerTokens` 算不出来）时：自动不压（上游已拦），但**手动 force 要能压** ——
+         * 人点了压缩，总得丢点东西；压到「只留最后一条」。
+         */
+        const retainTokens =
+            triggerTokens <= 0 ? (force ? 1 : undefined) : totalTokens > triggerTokens ? triggerTokens : 1;
+        const rangeOpts = {
             windowTokens: windowTokens ?? 0,
             force,
-            costOf: (_message, index) => costOf(entries[index]!),
-            // 触发线与保留量两条都要覆盖（只覆盖触发线时，内部仍按窗口算触发线 ⇒ 白配）
-            ...(overrideTriggerTokens === undefined ? {} : { triggerTokens: overrideTriggerTokens }),
-            ...(force
-                ? { retainTokens: retainTokensForTurns(entries, budget.keepTurns) }
-                : overrideRetain === undefined
-                  ? {}
-                  : { retainTokens: overrideRetain }),
-            /*
-             * 覆盖触发线时**跳过「压完仍超触发线 ⇒ 不压」**（2026-12-10 用户实测：
-             * 「设成 2000 但没触发」）。那条判据对窗口口径成立，但配置里的小值是**测试旋钮**：
-             * 会话最近一轮本身就几十万 token，保留区永远 ≥ 2000 ⇒ 判据会让压缩永不发生。
-             */
-            ...(overrideTriggerTokens === undefined ? {} : { skipRetainedCheck: true }),
-        });
+            costOf: (_message: CompactableMessage, index: number) => costOf(entries[index]!),
+            // 触发线与目标：上限既是「什么时候压」也是「压到多少」
+            ...(triggerTokens > 0 ? { triggerTokens } : {}),
+            ...(retainTokens === undefined ? {} : { retainTokens }),
+            skipRetainedCheck: true,
+        };
+        const range = selectCompactableRange(messages, rangeOpts);
         if (range === null || range.cut <= 0) return null;
         return {
             entries: entries.slice(range.cut),
@@ -643,9 +657,9 @@ export function selfcheckInstruction(
     return [
         trigger === 'auto'
             ? `[压缩已完成] 系统指令：上下文到了预算水位，系统自动压了一次 —— 这次**不生成摘要**，` +
-                  `较老的历史已经折叠掉了（折叠 ${dropped} 条，只保留最近 ${keepTurns} 轮），你不需要再压缩。`
+                  `较老的历史已经折叠掉了（折叠 ${dropped} 条，历史已压到压缩上限以内），你不需要再压缩。`
             : `[压缩已完成] 系统指令：用户点了「压缩」，这次**不生成摘要** —— 较老的历史已经折叠掉了` +
-                  `（折叠 ${dropped} 条，只保留最近 ${keepTurns} 轮），你不需要再压缩。`,
+                  `（折叠 ${dropped} 条，历史已压到压缩上限以内），你不需要再压缩。`,
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了；用工具查：',
         '任务日志 journal / git status / git log / 关键文件现状 / 计划与任务树——按本任务实际需要选）。',
@@ -658,12 +672,19 @@ export function selfcheckInstruction(
         '- 下一步：紧接着该做什么',
         '- 相关文件与关键上下文：接手要用的路径、未决问题',
         '',
-        '把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**）；',
-        '只记接手用得上的，不要抄文件全文。',
+        ...(trigger === 'auto'
+            ? [
+                  '**这些核对只在你脑子里做，不要写成状态汇报**（不要另起一段「目标 / 工作状态 / 下一步」的总结，',
+                  '也不要因为要交代而停下来）。核完**直接从下一步动作接着干**：该跑的命令、该改的文件、该验的东西，接着做。',
+              ]
+            : [
+                  '把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**）；',
+                  '只记接手用得上的，不要抄文件全文。',
+              ]),
         '',
         '**不要调用 compress 工具**（压缩已经完成）。',
         trigger === 'auto'
-            ? '先把状态找回来，再处理这一轮的用户消息（别跳过这一步凭印象答）。'
+            ? '先把状态找回来，再处理这一轮的用户消息（别跳过这一步凭印象答）；找回来之后**继续干活，不要就此收尾**。'
             : '这一轮只做「恢复状态」这一件事：查完、记一笔、回一句就收尾。',
     ].join('\n');
 }

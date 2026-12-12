@@ -42,7 +42,7 @@ export function CompactRequestCard({ notice, text }: { notice: Extract<CompactNo
             {open && (
                 <div className="border-t border-border/50 px-2 py-1.5">
                     <div className="mb-1 text-muted-foreground/60">
-                        保留最近 {notice.keepTurns} 轮{notice.summarize === false ? ' · 自查指令' : ' · 检查点模板'}
+                        压到压缩上限以内{notice.summarize === false ? ' · 自查指令' : ' · 检查点模板'}
                     </div>
                     <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-foreground/5 px-2 py-1 font-mono text-xs leading-4">
                         {text}
@@ -72,6 +72,8 @@ export function CompactResultCard({ notice }: { notice: Extract<CompactNotice, {
                     className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`}
                 />
                 <span className="font-medium">压缩完成</span>
+                {/* 自动压缩（轮首水位 / 超窗自救）与手动同一张卡，只多一个「自动」标（2026-12-12） */}
+                {notice.auto === true && <span className="text-muted-foreground">自动</span>}
                 {/* 折叠条数是这一轮唯一的「关键量」：留在收起态，但降一档色 */}
                 <span className="text-muted-foreground">折叠 {notice.dropped} 条</span>
                 {failed && <span className="text-amber-600">摘要没成</span>}

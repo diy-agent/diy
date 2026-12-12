@@ -23,8 +23,9 @@ describe('retainTokensForTurns（手工压缩的保留量）', () => {
         expect(retainTokensForTurns(entries, 1)).toBeLessThan(retainTokensForTurns(entries, 2));
         // 要得比现有轮数多 = 全部（不会凭空加量）
         expect(retainTokensForTurns(entries, 9)).toBe(retainTokensForTurns(entries, 2));
-        // 0 = 压到头：保留量给最小（不是 0，判据要求 > 0 才有意义）
-        expect(retainTokensForTurns(entries, 0)).toBe(1);
+        // 0 = 真 0 轮（一条不留）：保留量给 0，由判据的 dropAll 分支整段丢
+        // （以前给 1 token，切点会吸到最近的 user ⇒ 实际留最后 1 轮）
+        expect(retainTokensForTurns(entries, 0)).toBe(0);
 
         // 无轮号 ⇒ 各自算一轮，否则「保 2 轮」会变成「保住整段种子」
         const untagged: TranscriptEntry[] = [
@@ -118,18 +119,18 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
         expect(result!.entries[0]!.turn).toBe(result!.dropped + 1);
     });
 
-    it('压完仍超触发线 ⇒ 不压（空转判据：不做净收益为负的压缩，也不白烧一次摘要）', () => {
-        // 最后一轮自己就超触发行：怎么切都还是超 ⇒ 宁可不压
+    it('最后一轮自己就超上限 ⇒ 照样丢老消息（能丢多少算多少，2026-12-12）', () => {
+        // 目标 = 压缩上限：压完仍超上限，但丢掉的老消息是净收益 —— 不再拿「空转」当理由什么都不做
         const entries = [...Array.from({ length: 5 }, (_, i) => turnOf(i + 1, 800)), turnOf(6, 120_000)];
-        expect(
-            simpleCompactor.compact({
-                entries,
-                budget: { keepTurns: 1 },
-                windowTokens: 20_000,
-                turn: 7,
-                turnId: 't7',
-            }),
-        ).toBeNull();
+        const result = simpleCompactor.compact({
+            entries,
+            budget: { keepTurns: 1 },
+            windowTokens: 20_000,
+            turn: 7,
+            turnId: 't7',
+        });
+        expect(result).not.toBeNull();
+        expect(result?.dropped).toBeGreaterThan(0);
     });
 
     it('覆盖触发线时**跳过**「压完仍超」：设 2000 而最近一轮很大，也要真压（用户 2026-12-10：「设了 2000 没触发」）', () => {

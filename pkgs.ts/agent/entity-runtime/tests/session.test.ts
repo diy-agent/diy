@@ -455,7 +455,7 @@ describe('BotSession', () => {
 
         const sent = a.seen[0]!;
         const text = JSON.stringify(sent);
-        // 整段丢（不折条）：前一轮的 tool 与结论一起走，最后一句原样保留
+        // 压到 ≤ 压缩上限（窗口 20k ⇒ 上限 4k）：老的那轮丢掉，「最新一句」那一轮留着
         expect(text).not.toContain('工具输出');
         expect(text).not.toContain('tool-result');
         expect(text).not.toContain('麻烦修改 bug 并提交');
@@ -584,7 +584,23 @@ describe('BotSession', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
-    it('手动 forceCompact：历史很小、压完没有净收益 ⇒ 不压（不丢附件/上下文）', async () => {
+    it('手动 forceCompact：按压缩上限压（窗口未知时压到只留最后一条）', async () => {
+        const h = makeSession({ seed: compressibleSeed });
+        const before = h.session.stats().entries;
+
+        const event = await h.session.forceCompact({ keepTurns: 0 });
+
+        expect(event).not.toBeNull();
+        // 保留量不再是「轮次 / 0.16W」（2026-12-12 用户裁：按设置的上限算）：
+        // 窗口未知时压到「只留最后一条」，切点仍由同一份判据吸到 user / 轮首
+        expect(event?.dropped).toBeGreaterThan(0);
+        expect(event?.dropped).toBeLessThan(before);
+        expect(h.session.stats().entries).toBeLessThan(before);
+        // 最后一轮原样留着
+        expect(JSON.stringify(h.session.context())).toContain('最新一句');
+    });
+
+    it('手动 forceCompact：单轮且保留 1 轮 ⇒ 没有可压的（切点必须在 user 上）', async () => {
         const seed = () => ({
             entries: [
                 { message: { role: 'user' as const, content: '很短的一句需求' }, origin: 'public' as const, turn: 1 },
@@ -596,7 +612,7 @@ describe('BotSession', () => {
             ],
         });
         const h = makeSession({ seed });
-        const event = await h.session.forceCompact({ keepTurns: 0 });
+        const event = await h.session.forceCompact({ keepTurns: 1 });
         expect(event).toBeNull();
         expect(h.session.stats().entries).toBe(2);
     });

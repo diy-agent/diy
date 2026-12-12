@@ -98,32 +98,55 @@ const none = (): KeptBoundary => ({ cut: 0, dropped: 0, retainedTokens: 0, kind:
 /**
  * 算保留边界（**唯一判据**）。
  *
- * @param retainTokens 保留量 = `W × 0.16`
+ * @param retainTokens 保留量（2026-12-12 起 = 压缩上限：压到总量 ≤ 它；缺省 `W × 0.16`）
  * @param triggerTokens 触发线 = `W − max(10%W, 16k)`；压完仍超它 ⇒ 不压
  * @param opts.force 手动压缩：跳过「压完仍超触发线」这条（内容再小也要真丢东西）
+ * @param opts.dropAll 一条不留（跳过 user/轮首吸附，cut 落在末尾）。只有调用方明确要
+ *   「真 0 轮」时才给；2026-12-12 起自动 / 手动都按上限压，生产路径不再用它。
  */
 export function selectKeptBoundary(
     messages: readonly BoundaryMessage[],
     retainTokens: number,
     triggerTokens: number,
-    opts: { force?: boolean; skipRetainedCheck?: boolean } = {},
+    opts: { force?: boolean; skipRetainedCheck?: boolean; dropAll?: boolean } = {},
 ): KeptBoundary {
     const n = messages.length;
-    if (n === 0 || !(retainTokens > 0)) return none();
+    if (n === 0) return none();
+    // 「保留 0 轮」：整段丢弃，不做 user/轮首吸附 —— 吸附的那一下正是
+    // 「0 轮也留最后 1 轮」的来路（2026-12-12 实测）。
+    if (opts.dropAll === true) return { cut: n, dropped: n, retainedTokens: 0, kind: 'drop' };
+    if (!(retainTokens > 0)) return none();
 
-    // ① 从尾往前累加到 ≥ 保留量
+    // ① 从尾往前累加，**累到再加就超上限为止**（保留尽可能长的、不超过上限的尾段）。
+    //
+    // 为什么不是「累加到 ≥ 保留量」（2026-12-12 实测）：保留量 = 压缩上限后，最后一轮比上限短时
+    // 「累加到 ≥ 上限」会吞掉前面一整轮，切点反而退到 0（实测：两轮各 1500、上限 2000 ⇒ 切到 0，
+    // 压了个寂寞）。「尾段 ≤ 上限」才是「压到 ≤ 上限」的正确说法：够长、又不超。
     let acc = 0;
     let i = n - 1;
     for (; i >= 0; i--) {
-        acc += messages[i]!.tokens;
-        if (acc >= retainTokens) break;
+        const tokens = messages[i]!.tokens;
+        if (i < n - 1 && acc + tokens > retainTokens) break;
+        acc += tokens;
     }
-    // ② 切点往前挪到最近的 user；有 turn 时再吸附到**轮首**（同轮插话不单独切）
+    // ② 切点吸附到 user：**从 i+1 往后找**（messages[i] 是「再加就超」的那条，不保留），
+    //    i+1 之后没有 user 时才往前找。
+    //
+    // 为什么不再一律往前（2026-12-12 实测）：目标改成「压到 ≤ 压缩上限」后，保留段往往落在
+    // **最后一轮内部**；往前找 user 会退到上一轮开头的 user，把最后一轮也切掉。
     let cut = -1;
-    for (let j = i; j >= 0; j--) {
+    for (let j = i + 1; j < n; j++) {
         if (messages[j]!.user) {
             cut = j;
             break;
+        }
+    }
+    if (cut < 0) {
+        for (let j = i; j >= 0; j--) {
+            if (messages[j]!.user) {
+                cut = j;
+                break;
+            }
         }
     }
     if (cut <= 0) return none();
