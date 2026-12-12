@@ -838,18 +838,11 @@ export interface Store {
     appendUnitEvent(input: { taskId: string; event: string; data: unknown; at?: number }): number;
     /** 某任务最近的账本变更档案（新→旧） */
     unitEventsOf(taskId: string, limit?: number): Array<{ seq: number; at: number; event: string; data: unknown }>;
-    /** 某个实体的事件（新→旧）；`prefix` 非空时只取该前缀（如 `task.unit.`） */
-    /**
-     * 某领域最近的事件（新→旧）—— **只读归档**。
-     *
-     * 2026-12-12（u254）起运行时不再写事件：这里是历史行的读入口（排障 / 脚本 / 审计）。
-     * `seq` = 全局 rowid（跨房可比先后），`roomSeq` = 旧版房内序号（新行不会有）。
+    /*
+     * `eventsOf()` 已删（2026-12-12，u271）：事件流 u254 停写之后它是唯一读入口，而它**零调用方**
+     * —— 历史行该看的地方分别是 `journal`（日志）、`unit_events`（账本变更）、`entity_items`
+     *（时间线），`events` 表本身随迁移 101 一起删了。
      */
-    eventsOf(
-        subject: string,
-        prefix?: string,
-        limit?: number,
-    ): Array<{ seq: number; roomSeq: number; at: number; event: string; data: unknown }>;
     /** 最近 N 条任务日志（时间正序；缺省 24） */
     journalOf(roomId: string, limit?: number): JournalEntry[];
     /**
@@ -1891,16 +1884,16 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /*
-     * `events` 的**写入口已经全部下线**（2026-12-12，u254）。
+     * `events` 这张表**已经不存在**（2026-12-12，u271，迁移 101）。
      *
-     * 到这里为止，事件流里没有一件事是「只有它才存得住」的：
+     * 它的写入口先下线（u254）：停写之后事件流里没有一件事是「只有它才存得住」的 ——
      *   · 日志 → `journal` 表（u252，迁移 094）
      *   · 账本变更档案 → `unit_events` 表（u253，迁移 095）
      *   · 提问 → `asks` 表（u242，迁移 090）
      *   · 投递终态 → `deliveries.state` 本来就是真源，事件只是它的第二份
-     * 所以 `insertEvent` / `appendEvent` / 房内序号分配器（`room_seq` 的 MAX+1）一起退场；
-     * 表本身**保留**（约 3600 行历史，只读），要查用 `eventsOf`（下面那个只读访问器）。
-     * 判据（用户 2026-12-11）：「这条记录被删掉，哪个页面会坏？」——答不出来就不该再往里写。
+     * 停写后它唯一的读入口 `eventsOf()` 零调用方，于是表与读入口一起去掉；
+     * `createSchema()` 里的建表语句还得留着 —— 更早的迁移（072 / 094）要往上写行。
+     * 判据（用户 2026-12-11）：「这条记录被删掉，哪个页面会坏？」——答不出来就不该留着。
      */
 
     /**
@@ -3324,39 +3317,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 return { seq: Number(row['seq']), at: Number(row['at']), event: String(row['event']), data };
             });
         },
-        eventsOf(subject: string, prefix = '', limit = 50) {
-            // prefix 直接当 LIKE 前缀用（内部调用方只传固定串，不拼不可信输入）
-            const rows = (
-                prefix === ''
-                    ? db
-                          .prepare(
-                              'SELECT seq, room_seq, at, event, data FROM events WHERE subject = ? ' +
-                                  'ORDER BY seq DESC LIMIT ?',
-                          )
-                          .all(subject, limit)
-                    : db
-                          .prepare(
-                              'SELECT seq, room_seq, at, event, data FROM events WHERE subject = ? AND event LIKE ? ' +
-                                  'ORDER BY seq DESC LIMIT ?',
-                          )
-                          .all(subject, `${prefix}%`, limit)
-            ) as Array<Record<string, unknown>>;
-            return rows.map((row) => {
-                let data: unknown = {};
-                try {
-                    data = JSON.parse(String(row['data']));
-                } catch {
-                    /* 坏 data 不该让整串事件读不出来 */
-                }
-                return {
-                    seq: Number(row['seq']),
-                    roomSeq: Number(row['room_seq']),
-                    at: Number(row['at']),
-                    event: String(row['event']),
-                    data,
-                };
-            });
-        },
         journalOf(roomId: string, limit = 24): JournalEntry[] {
             /*
              * 读 `journal` 表（2026-12-12，u252）。历史行由迁移 094 从 `events` 搬过来
@@ -3505,15 +3465,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             db.prepare('DELETE FROM bots WHERE id = ?').run(roomId);
             db.prepare('DELETE FROM tasks WHERE id = ?').run(roomId);
             db.prepare('DELETE FROM projects WHERE id = ?').run(roomId);
-            /*
-             * 事件存档：`events.subject` 以前 `REFERENCES entities(id) ON DELETE CASCADE`，
-             * 现在没有外键了 —— 删房间时显式清掉它的档案（与以前同一个行为），
-             * 而 `actor` 以前是 `ON DELETE SET NULL`，同样在这里显式置空。
-             */
-            db.prepare('UPDATE events SET actor = NULL WHERE actor = ?').run(roomId);
-            db.prepare('DELETE FROM events WHERE subject = ?').run(roomId);
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
-            // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。
+            // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。（`events` 表本身已在迁移 101 删掉，
+            // 这里不再有它的清理行。）
             db.prepare(`DELETE FROM journal WHERE ${journalBotColumn()} = ?`).run(roomId);
             // 账本变更档案同理（2026-12-12，u253）：它的键是 task_id，删任务时要一起清
             db.prepare('DELETE FROM unit_events WHERE task_id = ?').run(roomId);

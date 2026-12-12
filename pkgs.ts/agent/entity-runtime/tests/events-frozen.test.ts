@@ -5,9 +5,10 @@
 // 是守不住的 —— 下一个人加功能时随手 `db.prepare('INSERT INTO events …')`，事件流就悄悄复活。
 //
 // 这里用**行为**钉住（不是搜源码）：跑一遍正常操作（日志 / 投递失败 / 账本 / 房间删除），
-// 断言 `events` 一行都没长。表本身保留作历史归档，所以查的是「行数不增加」而不是「表不存在」。
+// 断言 `events` 一行都没长 —— 迁移 101（u271）之后这张表本身也不存在了，所以判据是
+// `eventsRowCount(store) === 0`（表不在 = 0 行，表还在时数行数）。
 import { describe, expect, it } from 'vitest';
-import { openTestStore, TEST_PROJECT_ID } from './test-store';
+import { TEST_PROJECT_ID, eventsRowCount, openTestStore } from './test-store';
 import type { Room } from '../src/types';
 
 const room: Room = {
@@ -34,8 +35,8 @@ describe('事件流停写（u254）', () => {
         expect(store.journalOf(room.id)).toHaveLength(1);
         expect(store.unitEventsOf(room.id)).toHaveLength(1);
         expect(store.listDeliveries(room.id)).toHaveLength(1);
-        // 事件流：一条都没有
-        expect(countOf(store, 'events')).toBe(0);
+        // 事件流：一条都没有（u271 起表也没了）
+        expect(eventsRowCount(store)).toBe(0);
     });
 
     it('删房间会连带清掉日志与账本档案（没有级联可依赖，得逐张点名）', () => {

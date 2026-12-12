@@ -108,6 +108,7 @@ import { migration as m97 } from './097-bot-messages.js';
 import { migration as m98 } from './098-bot-session-state.js';
 import { migration as m99 } from './099-drop-bots-created-at.js';
 import { migration as m100 } from './100-bot-column.js';
+import { migration as m101 } from './101-drop-legacy-tables.js';
 import type { Migration } from './types.js';
 
 /**
@@ -218,6 +219,7 @@ export const migrations: readonly Migration[] = [
     m98,
     m99,
     m100,
+    m101,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

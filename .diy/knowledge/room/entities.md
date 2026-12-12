@@ -34,11 +34,17 @@ updated: 2026-11-21
 - 恢复的 pending **不重装超时定时器**（老提问不会因为重启被悄悄作废）。
 - 删房间连带清（`deleteRoom`）。
 
-## 事件流
+## 事件流（已退场）
 
-`events(seq, at, event, subject, actor, data)`，`event = <type>.<verb>`（插件事件自带命名空间）。
-任务日志（journal）是它的投影：`event = task.journal`，`data = {kind, text}`；
-`appendJournal` 写入、`journalOf` 读回。老 `journal_entries` 迁移后改名 `journal_entries_v0`。
+`events(seq, at, event, subject, actor, data)` 曾经是「什么发生了什么」的唯一流水。
+2026-12-12 起它**整张表都没了**（u254 停写 → u271 迁移 101 删表）：
+
+- 日志 → `journal(bot_id, at, kind, text, unit)`（u252，迁移 094）
+- 账本变更 → `unit_events(task_id, at, event, data)`（u253，迁移 095）
+- 提问 → `asks`（u242，迁移 090）；投递终态 → `deliveries.state`（本就是真源）
+- 时间线要看的 → `entity_items`
+
+那条判据值得留着：**「这条记录被删掉，哪个页面会坏？」——答不出来就不该再往里写。**
 
 ## id 与编号
 
@@ -69,7 +75,8 @@ updated: 2026-11-21
 
 ## 迁移
 
-老库 `rooms` 逐行搬进域表（幂等、编号沿用），全部成功后才改名成 `rooms_v0` 留档。
-状态归一：`todo/doing → open`、`done → closed`。
+老库 `rooms` 逐行搬进域表（幂等、编号沿用）。当年留档的 `rooms_v0` / `bots_v0` /
+`journal_entries_v0` 也已随迁移 101（u271）删掉 —— 留档表的口径是「留到对账对象不再变」，
+不是留到天荒地老（u259）。状态归一：`todo/doing → open`、`done → closed`。
 
 设计全文 `docs/plans/2026-11-21-identity.md`。
