@@ -38,7 +38,15 @@ import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } fro
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
-import { contentDirOf, recordRequest as recordContentRequest, sweepContent } from './content-store';
+import {
+    contentDirOf,
+    dayOfEntry,
+    listSteps,
+    readBlob,
+    readManifest,
+    recordRequest as recordContentRequest,
+    sweepContent,
+} from './content-store';
 import { pruneDebugLogs } from './retention';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
@@ -1551,6 +1559,104 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 result.ok ? 200 : 404,
                 result.ok ? { ok: true, ...result.record } : { ok: false, reason: result.reason },
             );
+            return;
+        }
+
+        // GET /api/traces/content?turn=&seq= —— 内容仓里的**分段正文**（##79）。
+        //
+        // 与 /api/traces/raw 的分工：raw 是旧的「一次请求存一份整包」（u49，已停写，只给历史轮次
+        // 兜底）；这里是新内容仓（##75）—— 按 turn+seq 找 manifest，正文按 sha 从 blob 取。
+        // 返回的 `body` 是**重组**出来的（`reconstructed: true`）：逐字节原件不再单独保存，
+        // 要「复现/对账」看分段原文 + 每段 sha 就够了。
+        if (req.method === 'GET' && url.pathname === '/api/traces/content') {
+            const turnId = url.searchParams.get('turn');
+            const seq = Number(url.searchParams.get('seq') ?? '');
+            if (turnId === null || turnId === '' || !Number.isFinite(seq) || seq <= 0) {
+                json(res, 400, { error: '需要 turn（turn-xxxx）与 seq（>=1）' });
+                return;
+            }
+            try {
+                const steps = await listSteps(config.home, turnId);
+                const entry = steps.find((step) => step.seq === seq);
+                if (entry === undefined) {
+                    json(res, 404, {
+                        ok: false,
+                        reason: `内容仓里没有第 ${String(seq)} 步${steps.length === 0 ? '（这一轮没有记录）' : `（这一轮共 ${String(steps.length)} 步）`}`,
+                    });
+                    return;
+                }
+                const manifest = await readManifest(config.home, dayOfEntry(entry), entry);
+                if (manifest === null) {
+                    json(res, 404, { ok: false, reason: 'manifest 读不出来（文件被淘汰或损坏）' });
+                    return;
+                }
+                const segments: {
+                    role: string;
+                    label: string | null;
+                    sha: string;
+                    bytes: number;
+                    missing: boolean;
+                }[] = [];
+                const systemParts: string[] = [];
+                const messages: unknown[] = [];
+                let tools: unknown;
+                let rawBody: string | undefined;
+                for (const segment of manifest.segments) {
+                    const text = await readBlob(config.home, segment.sha);
+                    segments.push({
+                        role: segment.role,
+                        label: segment.label ?? null,
+                        sha: segment.sha,
+                        bytes: segment.bytes,
+                        missing: text === null,
+                    });
+                    if (text === null) continue;
+                    if (segment.role === 'raw') rawBody = text;
+                    else if (segment.role === 'system') systemParts.push(text);
+                    else if (segment.role === 'message') {
+                        try {
+                            messages.push(JSON.parse(text));
+                        } catch {
+                            messages.push(text);
+                        }
+                    } else if (segment.role === 'tools') {
+                        try {
+                            tools = JSON.parse(text);
+                        } catch {
+                            /* 坏包就当没有 */
+                        }
+                    }
+                }
+                const body =
+                    rawBody ??
+                    JSON.stringify(
+                        {
+                            ...(manifest.model === undefined ? {} : { model: manifest.model }),
+                            ...(systemParts.length === 0 ? {} : { system: systemParts.join('\n\n') }),
+                            messages,
+                            ...(tools === undefined ? {} : { tools }),
+                        },
+                        null,
+                        2,
+                    );
+                json(res, 200, {
+                    ok: true,
+                    at: manifest.at,
+                    seq: manifest.seq,
+                    url: manifest.url,
+                    method: manifest.method,
+                    bytes: manifest.bytes,
+                    sha256: manifest.sha256,
+                    modelKey: manifest.model ?? null,
+                    /** body 是重组出来的（不是逐字节原件） */
+                    reconstructed: rawBody === undefined,
+                    missingCount: segments.filter((segment) => segment.missing).length,
+                    segments,
+                    body,
+                });
+            } catch (error) {
+                json(res, 500, { ok: false, reason: error instanceof Error ? error.message : String(error) });
+            }
             return;
         }
 
