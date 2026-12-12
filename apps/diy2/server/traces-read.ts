@@ -11,7 +11,7 @@
 
 import { dayOfEntry, listSteps, readBlob, readManifest, type SegmentRef } from './content-store';
 import { recentSpansFromDisk } from './trace-disk';
-import { readTurnContent, type ContentReport } from './traces-content';
+import { readTurnContent, systemTextOf, type ContentReport } from './traces-content';
 
 /** 一轮怎么定位：给 turnId 最直接；只有房间时按「最近一轮」找 */
 export interface TurnQuery {
@@ -153,7 +153,10 @@ export async function stepOf(opts: { home: string; turnId: string; seq: number }
         else if (segment.role === 'system') systemParts.push(text);
         // OpenAI 形状把 system 放在 `messages[0]`（role=system）：这一条也是「系统提示词」。
         // 只认 `role === 'system'` 的话，真机上永远找不到 system（2026-12-12 实测）。
-        else if (segment.role === 'message' && segment.label === 'system') systemParts.push(text);
+        // 这一段 blob 是**整条 message 的 JSON**（`{"role":"system","content":…}`），
+        // 要解一层取 content —— 直接推原文会让 `body.system` 变成双重编码的字符串
+        // （2026-12-12 实测：`system` 字段里是一串带 `{"role":"system"` 前缀的转义文本）。
+        else if (segment.role === 'message' && segment.label === 'system') systemParts.push(systemTextOf(text));
         else if (segment.role === 'message') {
             try {
                 messages.push(JSON.parse(text));
