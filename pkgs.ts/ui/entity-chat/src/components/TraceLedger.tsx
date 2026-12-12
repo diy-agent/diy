@@ -547,10 +547,11 @@ function ChangeTag({ change }: { change: 'added' | 'removed' | 'modified' }): Re
 }
 
 /**
- * 取某一步的**原始请求体**（u49）：`/api/traces/raw?turn=&seq=`。
+ * 取某一步的**正文**：先问内容仓（`/api/traces/content`，##75/##79），再回退旧 raw
+ * （`/api/traces/raw`，u49 的整包，已停写，只给历史轮次兜底）。
  *
  * 为什么单独一个接口而不并进 inspect：inspect 是「结构化视图」（来自 span 与会话日志，
- * 正文受预算截断），raw 是**原件**（逐字节）。体积也差一个数量级，不该一起拉。
+ * 正文受预算截断），这两条给的是**正文本身**。体积也差一个数量级，不该一起拉。
  * 拉不到就返回原因（没存 / 已轮转 / 指纹对不上），界面照原话说 —— 不拿截断那份冒充。
  */
 interface RawRequestView {
@@ -562,6 +563,10 @@ interface RawRequestView {
     sha256: string;
     modelKey?: string;
     body: string;
+    /** 正文来自哪：内容仓（分段重组）/ 旧 raw（逐字节整包） */
+    source?: 'content' | 'raw';
+    /** 内容仓返回的 body 是**重组**出来的（不是逐字节原件） */
+    reconstructed?: boolean;
 }
 
 function useRawRequest(
@@ -576,11 +581,28 @@ function useRawRequest(
         let alive = true;
         void (async () => {
             try {
-                const res = await fetch(`/api/traces/raw?turn=${encodeURIComponent(turnId)}&seq=${String(seq)}`);
-                const body = (await res.json()) as { ok?: boolean; reason?: string } & RawRequestView;
+                const query = `turn=${encodeURIComponent(turnId)}&seq=${String(seq)}`;
+                // ① 内容仓（新的那一份正文）：命中就直接用
+                const contentRes = await fetch(`/api/traces/content?${query}`);
+                const content = (await contentRes.json()) as { ok?: boolean; reason?: string } & RawRequestView;
                 if (!alive) return;
-                if (body.ok === true) setData(body);
-                else setReason(body.reason ?? `HTTP ${String(res.status)}`);
+                if (content.ok === true) {
+                    setData({ ...content, source: 'content' });
+                    return;
+                }
+                // ② 回退旧 raw（历史轮次）：两份都没有才报错，理由两条都给出来
+                const rawRes = await fetch(`/api/traces/raw?${query}`);
+                const raw = (await rawRes.json()) as { ok?: boolean; reason?: string } & RawRequestView;
+                if (!alive) return;
+                if (raw.ok === true) {
+                    setData({ ...raw, source: 'raw' });
+                    return;
+                }
+                setReason(
+                    raw.reason === undefined
+                        ? (content.reason ?? `HTTP ${String(rawRes.status)}`)
+                        : `${raw.reason}（内容仓：${content.reason ?? '没有'}）`,
+                );
             } catch (cause) {
                 if (alive) setReason(cause instanceof Error ? cause.message : String(cause));
             }
@@ -1063,6 +1085,14 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                         </span>
                         <span className="tabular-nums">{kb(raw.data.bytes)}</span>
                         <span className="font-mono">sha256 {raw.data.sha256.slice(0, 12)}…</span>
+                        {/* 正文来自哪儿要说清：内容仓那份是**分段重组**的（逐字节原件不再单独保存） */}
+                        <span className="text-muted-foreground">
+                            {raw.data.source === 'content'
+                                ? raw.data.reconstructed === true
+                                    ? '内容仓（分段重组）'
+                                    : '内容仓'
+                                : '旧 raw（逐字节）'}
+                        </span>
                         {raw.data.modelKey === undefined ? null : <span>{raw.data.modelKey}</span>}
                         <span>（解压后校验一致）</span>
                     </div>
