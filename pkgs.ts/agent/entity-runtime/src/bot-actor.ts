@@ -3,7 +3,7 @@
 // 一个 Room 拥有的东西（以前散在 server 的 7 个 Map 里）：
 //   · 成员与默认应答（RoomMember：身份 + 本房间的模型/人格覆盖）
 //   · 公共日志（RoomLog：人话 / 结论 / 通知，append-only）
-//   · 会话池（每个 bot 一条 BotSession）
+//   · 会话池（每个 bot 一条 BotEngine）
 //   · 回合与展示顺序（turn / order 的唯一分配点）
 //   · 路由（@ 规则）、结论发布、投递状态
 //
@@ -62,13 +62,13 @@ import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
 import type { CompactEvent } from './compaction';
 import {
-    BotSession,
+    BotEngine,
     type CompactOptions,
     type SessionDeps,
     type SessionEvent,
     type SessionStats,
     type Turn,
-} from './session';
+} from './bot-engine';
 import { publishable } from './end-reason';
 import type {
     AskAnswer,
@@ -90,7 +90,7 @@ export interface SessionInfo {
     /** 实际生效的模型键（房间没定 → 数据根 defaultModel）；界面按它算窗口 */
     modelKey: string;
     stats: SessionStats;
-    compactions: ReturnType<BotSession['compactions']>;
+    compactions: ReturnType<BotEngine['compactions']>;
 }
 
 /**
@@ -265,7 +265,7 @@ export const JOB_HINT_BODY =
  */
 export class BotActor {
     private readonly log: RoomLog;
-    private readonly sessions = new Map<string, BotSession>();
+    private readonly sessions = new Map<string, BotEngine>();
     /**
      * 「未闭合轮已花掉的量」按 **bot** 记（2026-12-12，u255）。
      *
@@ -1121,7 +1121,7 @@ export class BotActor {
     }
 
     /**
-     * 谁在跑（按成员顺序）：直接问 BotSession 的 `busy`，**不再自己存一份**。
+     * 谁在跑（按成员顺序）：直接问 BotEngine 的 `busy`，**不再自己存一份**。
      *
      * 以前这里有个 `speaking: Set<string>`，由 `busy` 事件维护 —— 那是 session.running 的
      * 副本。两份真源一旦错拍（事件发了但回调没跑完、或刷新时机不同），界面就会
@@ -1335,7 +1335,7 @@ export class BotActor {
 
         if (!summarize) {
             // 先压：不生成摘要时没必要为了一次折叠再发一次「带原历史」的请求
-            let event: Awaited<ReturnType<BotSession['forceCompact']>>;
+            let event: Awaited<ReturnType<BotEngine['forceCompact']>>;
             try {
                 event = await this.sessionOf(bot).forceCompact({ keepTurns, noSummary: true });
             } catch (error) {
@@ -1493,7 +1493,7 @@ export class BotActor {
                 const bot = this.member(botId);
                 if (bot === undefined) return { ok: false, reason: '你已经不在这个房间里了' };
                 const keep = keepTurns ?? this.compressKeep.get(botId) ?? DEFAULT_BUDGET.keepTurns;
-                let event: Awaited<ReturnType<BotSession['forceCompact']>>;
+                let event: Awaited<ReturnType<BotEngine['forceCompact']>>;
                 try {
                     event = await this.sessionOf(bot).forceCompact({
                         keepTurns: keep,
@@ -1998,7 +1998,7 @@ export class BotActor {
                 }));
             },
             /**
-             * 自量：取数在 `BotSession`（只有它同时知道「上一步多大」与「本轮花了多少」）。
+             * 自量：取数在 `BotEngine`（只有它同时知道「上一步多大」与「本轮花了多少」）。
              *
              * 用 `get()` 延迟到**每步现算**（不是开段时算一次）—— 它是唯一每步都变的单元。
              * 建段那一刻 session 还不存在（本方法由 `sessionOf` 先调），所以 `open()`
@@ -2014,7 +2014,7 @@ export class BotActor {
     }
 
     /** 取/建某个成员的 session；新建时回放公共日志（后加入的成员也能读到此前结论） */
-    private sessionOf(bot: Bot): BotSession {
+    private sessionOf(bot: Bot): BotEngine {
         let session = this.sessions.get(bot.id);
         if (session !== undefined) {
             // 工具不是「构造那一刻的事实」（`run_code` 的 client 晚于 actor 就绪）：
@@ -2029,7 +2029,7 @@ export class BotActor {
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const systemContext = context?.system ?? '';
-        session = new BotSession({
+        session = new BotEngine({
             bot,
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
             roomId: this.id,

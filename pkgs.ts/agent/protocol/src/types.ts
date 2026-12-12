@@ -370,7 +370,7 @@ export type CompactNotice =
 /**
  * 压缩成本预估（`chat.compactEstimate` 的回包；面板点压缩前给个数）。
  *
- * 口径与真压缩同源（`BotSession.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
+ * 口径与真压缩同源（`BotEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
  * 估算；两笔摘要成本 = 命中 prompt cache（cacheRead 价）/ 缓存过期（input 全价）；
  * 全是估算，不是 provider 账单，也不含峰谷倍率。
  */

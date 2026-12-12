@@ -154,7 +154,7 @@ export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type RoomJ
 export { RoomLog, toMessage, type RoomEntry, type RoomEntryInput } from './room-log';
 export { describeFindings, verifyDatabase, type VerifyFinding, type VerifyLevel } from './verify-migrations';
 export {
-    BotSession,
+    BotEngine,
     DEFAULT_COMPACT,
     type CompactOptions,
     type SessionDeps,
@@ -162,7 +162,7 @@ export {
     type SessionStats,
     type Turn,
     type TurnResult,
-} from './session';
+} from './bot-engine';
 export {
     DEFAULT_MAX_OUTPUT_TOKENS,
     acceptsImagesOf,
@@ -214,7 +214,7 @@ export {
     type JournalRecord,
     type JournalSnapshot,
     type LegacySessionMigration,
-    type SessionJournal,
+    type SessionLog,
 } from './session-journal';
 export {
     usageSummary,

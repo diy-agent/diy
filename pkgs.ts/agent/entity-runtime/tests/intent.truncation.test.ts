@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RunOptions } from '../src/agent';
 import { publishable } from '../src/end-reason';
 import { DEFAULT_MAX_OUTPUT_TOKENS, maxOutputTokensOf } from '../src/providers';
-import { BotSession, type SessionDeps, type Turn, type TurnResult } from '../src/session';
+import { BotEngine, type SessionDeps, type Turn, type TurnResult } from '../src/bot-engine';
 import type { AgentEvent, Bot, Item, TurnEndReason } from '../src/types';
 import { HUMAN, makeRoom, waitFor } from './support/harness';
 import { useModelHome, type ModelHome } from './support/model-home';
@@ -51,7 +51,7 @@ async function sessionEndingWith(finishReason: string): Promise<End> {
     const items: Item[] = [];
     const ends: TurnResult[] = [];
     let turn = 0;
-    const session = new BotSession({
+    const session = new BotEngine({
         bot: BOT,
         modelKey: 'm',
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),

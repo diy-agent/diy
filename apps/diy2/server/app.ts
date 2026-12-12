@@ -864,7 +864,7 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
         ...(event.usage === undefined ? {} : { usage }),
     };
     // 压缩账**不落这里**：它是会话级的（每个 bot 一份 `sessions/<room>__<bot>.jsonl`），
-    // 由 `BotSession` 自己写 `type:'compact'` 记录（见 entity-runtime/session.ts）。
+    // 由 `BotEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/bot-engine.ts）。
     // 房间的 events 表只放「房间里发生的事」（unit / artifact / journal），
     // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
     log.info(`压缩 ${bot.name} @${roomId}`, fields);
