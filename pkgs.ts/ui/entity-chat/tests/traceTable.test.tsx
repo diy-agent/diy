@@ -180,3 +180,88 @@ describe('T4 结构：表头在、缺省按时刻升序、行数与步数一致'
         expect(html).toContain('data-state="selected"');
     });
 });
+
+// ── u91（2026-12-12 用户裁）：列结构重做 ──────────────────────────────
+//
+// 用户原话：「轮：只显示数字，再加一个步列显示数字」「第三列没有列名，导致表头乱了」
+// 「tok 两分开两列」「583.19s 那是啥列？和后面耗时有啥区别 → 那就加一列，耗时是重要指标」
+// 「如果表格宽度过宽，给予左右滚动条」。
+//
+//   L1 表头 12 列、顺序固定、每列都有列名（类型 / 内容也有）
+//   L2 **不再按容器宽隐列**（旧那套 `hidden @xl:table-cell` 会让表头与格子错位）
+//   L3 步号：一次请求开一步，它之后的工具算这一步（轮首压缩没有步号）
+//   L4 tok 拆成入 / 出两列；轮耗时与耗时是两列两个数
+//   L5 表格装不下靠外层横向滚动（`overflow-x-auto` + 表本身 `min-w-max`）
+describe('L 列结构（u91）', () => {
+    const turnRows = [
+        { kind: 'compact', title: '压缩', at: '2026-12-12T10:00:00.000+0800', failed: false, metrics: [], attrs: {} },
+        {
+            kind: 'request',
+            title: '模型请求',
+            subtitle: 'deepseek-v4.1-flash',
+            at: '2026-12-12T10:00:01.000+0800',
+            durationMs: 1200,
+            failed: false,
+            metrics: [],
+            attrs: { 'gen_ai.usage.input_tokens': 21000, 'gen_ai.usage.output_tokens': 87 },
+        },
+        { kind: 'tool', title: '工具 bash', at: '2026-12-12T10:00:03.000+0800', durationMs: 900, failed: false, metrics: [], attrs: {} },
+        {
+            kind: 'request',
+            title: '模型请求',
+            subtitle: 'deepseek-v4.1-flash',
+            at: '2026-12-12T10:00:05.000+0800',
+            durationMs: 800,
+            failed: false,
+            metrics: [],
+            attrs: { 'gen_ai.usage.input_tokens': 22000, 'gen_ai.usage.output_tokens': 12 },
+        },
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0][number]['rows'];
+    const turns = [
+        { turnId: 'turn-l1', at: '2026-12-12T10:00:00.000+0800', durationMs: 583190, failed: false, rows: turnRows },
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0];
+    const entries = ledgerEntriesOf(turns);
+    const html = renderToStaticMarkup(
+        <LedgerTable
+            entries={entries}
+            sort={{ key: 'at', desc: false }}
+            onSortChange={() => undefined}
+            selectedKey={null}
+            onOpen={() => undefined}
+        />,
+    );
+    const headerRow = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'));
+
+    it('L1 表头 12 列、顺序固定、类型与内容各自有列名', () => {
+        const labels = ['时刻', '轮', '步', '类型', '内容', 'tok 入', 'tok 出', '轮耗时', '耗时', '花费', '首字', '体量'];
+        let cursor = -1;
+        for (const label of labels) {
+            const at = headerRow.indexOf(`>${label}`);
+            expect(at).toBeGreaterThan(cursor);
+            cursor = at;
+        }
+        // `<thead` 也以 `<th` 开头，所以按 `<th ` / `<th>` 数（踩过一次：数出 13 列）
+        expect((headerRow.replace(/<thead/g, '').match(/<th[ >]/g) ?? []).length).toBe(labels.length);
+    });
+
+    it('L2 不再按容器宽隐列（没有 hidden @xl 这类类名）', () => {
+        expect(html).not.toMatch(/hidden @(xl|3xl|4xl):table-cell/);
+    });
+
+    it('L3 步号：请求开一步、工具跟着这一步、轮首压缩没有步号', () => {
+        expect(entries.map((entry) => entry.stepNumber ?? null)).toEqual([null, 1, 1, 2]);
+    });
+
+    it('L4 tok 拆两列；轮耗时与耗时是两个数（583.19s vs 1.20s）', () => {
+        expect(html).toContain('21000');
+        expect(html).toContain('22000');
+        expect(html).not.toContain('21000→87');
+        expect(html).toContain('583.19s');
+        expect(html).toContain('1.20s');
+    });
+
+    it('L5 装不下靠外层横向滚动（overflow-x-auto + min-w-max）', () => {
+        expect(html).toContain('overflow-x-auto');
+        expect(html).toContain('min-w-max');
+    });
+});
