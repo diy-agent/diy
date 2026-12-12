@@ -208,6 +208,16 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
               ]
         ).join('\n'),
         inputSchema: z.object({
+            // 2026-12-12 用户（对齐 dsh 的 bash 工具）：模型先用一句话说清「这条命令在干什么」，
+            // 卡片拿它当标题 —— 长命令 / 管道一串，人看不懂。放第一个：模型按参数顺序吐，先写意图。
+            description: z
+                .string()
+                .min(1)
+                .describe(
+                    '一句话说清这条命令在干什么（主动语态，5~10 个词，会显示在界面上）—— ' +
+                        '例：`ls` → 「列当前目录」；`git status` → 「看工作区状态」；`npm install` → 「装依赖」。' +
+                        '**每次都要写**，先说清意图再写 command。',
+                ),
             command: z.string().describe(isBash ? '要执行的 bash 命令' : '要执行的 PowerShell 命令'), // os-boundary-ok: 用户可见文案
             cwd: z
                 .string()

@@ -49,7 +49,7 @@ describe('makeShellTool（搬包后的工具语义，##515）', () => {
             limits: { bashTimeoutMs: 1_000 },
         }) as unknown as Executable;
 
-        expect(Object.keys(tool.inputSchema.shape)).toEqual(['command', 'cwd', 'timeout']);
+        expect(Object.keys(tool.inputSchema.shape)).toEqual(['description', 'command', 'cwd', 'timeout']);
         expect(tool.description).not.toContain('background: true');
     });
 
@@ -110,7 +110,13 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
 
         expect(tool.inputSchema.safeParse({ command: 'ls' }).success).toBe(false);
         expect(tool.inputSchema.safeParse({ command: 'ls', cwd: '' }).success).toBe(false);
-        expect(tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd() }).success).toBe(true);
+        // description 必填（2026-12-12，对齐 dsh 的 bash 工具）：缺 / 空串都过不了 ——
+        // 卡片靠它当标题，漏了等于卡片上没有「在干什么」
+        expect(tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd() }).success).toBe(false);
+        expect(tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd(), description: '' }).success).toBe(false);
+        expect(
+            tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd(), description: '列当前目录' }).success,
+        ).toBe(true);
         // 不变量（tools-surface golden 也这么守）：**工具描述不许依赖 cwd** ——
         // 依赖了等于换个目录就冷启一次前缀缓存（tools 段排在 system 之前）。
         expect(tool.description).not.toContain(process.cwd());

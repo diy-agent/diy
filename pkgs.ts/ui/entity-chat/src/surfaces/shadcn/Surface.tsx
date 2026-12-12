@@ -229,6 +229,16 @@ function outputOf(result: unknown): { label: string; text: string; failed: boole
 }
 
 /**
+ * 工具自报的「在干什么」一句话（bash / pwsh / run_code 的 `description` 参数，
+ * 2026-12-12 对齐 dsh）：卡片拿它当标题 —— 命令 / 代码本体收在展开体里。
+ */
+function intentOf(args: unknown): string | undefined {
+    if (args === null || typeof args !== 'object') return undefined;
+    const v = (args as Record<string, unknown>).description;
+    return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
+}
+
+/**
  * bash / pwsh 的参数行（2026-12-12 用户：「卡上直接给 cwd / timeout / background 等参数」）。
  *
  * 只认这三个：它们是「这条命令在什么条件下跑的」——其余键已经在「命令」正文里了。
@@ -395,12 +405,14 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     const meta = bash === undefined ? [] : [...bashArgsOf(tool.args), ...bashFactsOf(bash.fields)];
     // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
+    // 标题优先用模型自报的意图（`description` 参数），没有才回退到工具名 + 目标
+    const intent = intentOf(tool.args);
     const title =
         status === 'running'
-            ? written('正在运行', tool.name, target)
+            ? written('正在运行', tool.name, intent ?? target)
             : failed
-              ? written('失败', tool.name, target)
-              : written('已运行', tool.name, target);
+              ? written('失败', tool.name, intent ?? target)
+              : written('已运行', tool.name, intent ?? target);
 
     const head = (
         <TraceLine status={failed ? 'error' : undefined}>
