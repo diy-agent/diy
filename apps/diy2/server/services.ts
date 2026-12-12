@@ -45,6 +45,14 @@ export interface ServiceDecl {
     readonly env: Readonly<Record<string, string>>;
     /** 起服务后等多久还没健康就判 failed（毫秒） */
     readonly startTimeoutMs: number;
+    /**
+     * 可选：这个服务**自带的 DSN**（Bugsink 的 Sentry DSN 就是它）。
+     *
+     * 为什么放在服务登记里而不是另一份配置：DSN 里的 key 就是**这个服务实例**发出来的，
+     * 换个数据目录 / 重建项目就变了 —— 让它跟着登记走，才不会出现「服务换了、前端还在往旧地址报」。
+     * 只在该服务 `running` 时才被取用（见 `runningServiceDsn`）。
+     */
+    readonly dsn: string;
 }
 
 /** 稳态（`status` 的取值）。`starting` / `blocked` 都是**能看见的中间态**，不是布尔。 */
@@ -149,6 +157,7 @@ export function parseServiceDecl(name: string, raw: unknown, deviceHome: string)
         stopWithApp: o['stopWithApp'] === true,
         env,
         startTimeoutMs: timeout,
+        dsn: str(o['dsn'], '').trim(),
     };
 }
 
@@ -204,6 +213,7 @@ export async function writeServiceDecl(deviceHome: string, decl: ServiceDecl): P
         stopWithApp: decl.stopWithApp,
         env: { ...decl.env },
         startTimeoutMs: decl.startTimeoutMs,
+        ...(decl.dsn === '' ? {} : { dsn: decl.dsn }),
     };
     await writeFile(path, `${JSON.stringify(body, null, 4)}\n`, 'utf8');
     return path;
@@ -410,6 +420,19 @@ export interface StartOptions {
 }
 
 /**
+ * 受管服务在跑时它自带的 DSN；没配 / 没跑 = null。
+ *
+ * 「没跑就不给」是**故意**的：给一个没人接的地址，前端会把错误报进虚空，
+ * 而开发者的结论却是「监控是通的」。宁可这一屏不报，也不假装上报成功。
+ */
+export async function runningServiceDsn(deviceHome: string, name: string): Promise<string | null> {
+    const decl = await readServiceDecl(deviceHome, name);
+    if (decl === null || decl.dsn === '') return null;
+    const status = await serviceStatus(deviceHome, name);
+    return status?.state === 'running' ? decl.dsn : null;
+}
+
+/**
  * 起一个服务。**幂等**：已经在听就认领；端口被别人占着就报 blocked（不抢、不重复起）。
  *
  * 进程是 detached 的（独立进程组 + 自己的日志 fd）：应用退了它继续跑，停它要显式
@@ -443,6 +466,11 @@ export async function startService(deviceHome: string, name: string, opts?: Star
     const logHandle = await open(logPath(deviceHome, name), 'a');
     const fd = logHandle.fd;
     let child;
+    // 命令写错（路径不存在 / 没权限）时 spawn 不会抛，而是**异步**发 'error' 事件 ——
+    // 必须在 spawn 之后**同一拍**就把监听挂上：中间只要 await 一下（这里是关闭日志 fd），
+    // 事件就赶在没有监听者的时候发出，变成未捕获异常（u64 实测：登记写错 venv 路径，
+    // 整个 CLI 进程当场崩掉；vitest 里表现为 Unhandled Errors）。
+    const spawnError: { readonly last: Error | null } = { last: null };
     try {
         child = spawn(decl.command, [...decl.args], {
             cwd: decl.cwd,
@@ -451,14 +479,24 @@ export async function startService(deviceHome: string, name: string, opts?: Star
             detached: true,
             stdio: ['ignore', fd, fd],
         });
+        child.once('error', (error) => {
+            (spawnError as { last: Error | null }).last = error;
+        });
     } finally {
         await logHandle.close();
     }
     const pid = child.pid ?? null;
     if (pid === null) {
-        const message = `spawn 没有返回 pid：${decl.command}`;
+        // 命令不存在时 spawn **同步**就失败：pid 拿不到，'error' 事件在下一拍才来。
+        // 等它一拍（≤500ms），把人该看的那句话（哪个命令起不来）写进留档 —— 不抛：
+        // 「这个服务起不来」是状态，不是调用方的异常（u64：CLI 曾因此整进程崩掉）。
+        const deadline = Date.now() + 500;
+        while (spawnError.last === null && Date.now() < deadline) await delay(50);
+        const why = spawnError.last === null ? 'spawn 没有返回 pid' : spawnError.last.message;
+        const message = `命令起不来：${why}（登记的 command = ${decl.command}）`;
         await writeRecord(deviceHome, name, 'failed', message);
-        throw new Error(message);
+        log.error('服务命令起不来', { service: name, command: decl.command });
+        return (await serviceStatus(deviceHome, name))!;
     }
     child.unref();
     // 退出事件是**唯一**可靠的「它死了」判据：`isPidAlive` 在进程刚退、尸体还没被回收的那一刻
@@ -480,7 +518,7 @@ export async function startService(deviceHome: string, name: string, opts?: Star
     const graceMs = Math.min(waitMs, 800);
     const spawnedAt = Date.now();
     while (Date.now() < deadline) {
-        if (exitState.last !== null || !isPidAlive(pid)) break;
+        if (spawnError.last !== null || exitState.last !== null || !isPidAlive(pid)) break;
         if (decl.port === null) {
             if (Date.now() - spawnedAt >= graceMs) {
                 await writeRecord(deviceHome, name, 'running', null);
@@ -499,6 +537,12 @@ export async function startService(deviceHome: string, name: string, opts?: Star
     if (exitState.last === null && isPidAlive(pid)) {
         await writeRecord(deviceHome, name, 'starting', `等了 ${String(waitMs)}ms 还没健康（进程还在，可能只是慢）`);
         log.warn('服务启动超时但进程还活着', { service: name, pid });
+        return (await serviceStatus(deviceHome, name))!;
+    }
+    if (spawnError.last !== null) {
+        const message = `命令起不来：${spawnError.last.message}（登记的 command = ${decl.command}）`;
+        await writeRecord(deviceHome, name, 'failed', message);
+        log.error('服务命令起不来', { service: name, command: decl.command, err: spawnError.last.message });
         return (await serviceStatus(deviceHome, name))!;
     }
     const tail = await serviceLog(deviceHome, name, 10);

@@ -1696,6 +1696,13 @@ export async function createDiy2App(opts: {
      */
     decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     /**
+     * 前端监控配置的取值器（缺省 = 只看 `DIY_SENTRY_DSN`）。
+     *
+     * 为什么是**函数**而不是值：受管服务（Bugsink）是启动后异步拉起的，拉起来之后
+     * `/api/info` 才该开始下发 DSN —— 装配那一刻算一次，等于永远拿不到（u64 的坑）。
+     */
+    monitor?: () => MonitorConfig | null;
+    /**
      * dev 的故障注入器本身（只给 RPC 面用：`diy2.dev.chaos.*`）。
      *
      * 为什么把「注入器」和「装饰器」分开传：装饰器是**稳态**（每个房间构造时读一次），
@@ -1712,6 +1719,8 @@ export async function createDiy2App(opts: {
      */
     tracing?: Tracing;
 }): Promise<Diy2App> {
+    const monitorOf = opts.monitor ?? ((): MonitorConfig | null => monitorConfigOf(process.env, config));
+
     config = opts.config;
     tracing = opts.tracing;
     /*
@@ -3392,7 +3401,7 @@ export async function createDiy2App(opts: {
         launch: config.launch,
         name: config.name,
         tools: config.tools,
-        monitor: monitorConfigOf(process.env, config),
+        monitor: monitorOf(),
     });
 
     const close = (): void => {

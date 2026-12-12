@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { resolveMonitorConfig } from '../server/monitor-config';
 import {
     autoStartServices,
     listServices,
@@ -23,6 +24,7 @@ import {
     parseServiceDecl,
     portListening,
     readServiceDecl,
+    runningServiceDsn,
     serviceLog,
     serviceStatus,
     startService,
@@ -56,6 +58,7 @@ function decl(overrides: Partial<ServiceDecl> & { name: string }): ServiceDecl {
         stopWithApp: false,
         env: {},
         startTimeoutMs: 5_000,
+        dsn: '',
         ...overrides,
     };
 }
@@ -256,4 +259,56 @@ describe('S6 autoStart', () => {
         expect(decls.map((s) => s.name)).toEqual(['ok1']);
         void writeFileSync;
     });
+});
+
+describe('S7 服务自带的 DSN（Bugsink）', () => {
+    /** monitor-config 只读 deviceHome / env / launch —— 手搓这三个字段就够，别把整个 config 拖进测试 */
+    const fakeConfig = (): Parameters<typeof resolveMonitorConfig>[1] =>
+        ({ deviceHome, env: 'development', launch: 'lab' }) as unknown as Parameters<typeof resolveMonitorConfig>[1];
+
+    it('服务没跑 → 不给 DSN（不假装能上报）', async () => {
+        const port = 42_500 + Math.floor(Math.random() * 300);
+        await writeServiceDecl(deviceHome, { ...httpService('bugsink', port), dsn: 'http://k@127.0.0.1:1/1' });
+        expect(await runningServiceDsn(deviceHome, 'bugsink')).toBeNull();
+        expect(await resolveMonitorConfig({} as NodeJS.ProcessEnv, fakeConfig())).toBeNull();
+    }, 20_000);
+
+    it('服务在跑 → DSN 取登记里那份，environment / release 按实例算', async () => {
+        const port = 42_800 + Math.floor(Math.random() * 100);
+        await writeServiceDecl(deviceHome, { ...httpService('bugsink', port), dsn: 'http://key@127.0.0.1:8765/1' });
+        await startService(deviceHome, 'bugsink');
+        cleanups.push(() => stopService(deviceHome, 'bugsink', { force: true }).then(() => undefined));
+
+        expect(await runningServiceDsn(deviceHome, 'bugsink')).toBe('http://key@127.0.0.1:8765/1');
+        expect(await resolveMonitorConfig({} as NodeJS.ProcessEnv, fakeConfig())).toMatchObject({
+            dsn: 'http://key@127.0.0.1:8765/1',
+            environment: 'development',
+            release: 'lab',
+        });
+    }, 20_000);
+
+    it('显式 DIY_SENTRY_DSN 永远优先（换后端 / 指真 Sentry 时不被受管服务绑死）', async () => {
+        const port = 42_900 + Math.floor(Math.random() * 90);
+        await writeServiceDecl(deviceHome, { ...httpService('bugsink', port), dsn: 'http://managed@127.0.0.1:8765/1' });
+        await startService(deviceHome, 'bugsink');
+        cleanups.push(() => stopService(deviceHome, 'bugsink', { force: true }).then(() => undefined));
+        const resolved = await resolveMonitorConfig(
+            { DIY_SENTRY_DSN: 'https://explicit@sentry.example/9', DIY_RELEASE: 'v9' } as NodeJS.ProcessEnv,
+            fakeConfig(),
+        );
+        expect(resolved).toEqual({ dsn: 'https://explicit@sentry.example/9', environment: 'development', release: 'v9' });
+    }, 20_000);
+});
+
+describe('S8 命令写错不能把调用方带崩', () => {
+    it('登记的 command 不存在 → failed 且 message 说清是哪个命令（不是未捕获异常）', async () => {
+        await writeServiceDecl(
+            deviceHome,
+            { ...decl({ name: 'ghost', startTimeoutMs: 3_000 }), command: join(deviceHome, 'nope', 'bin', 'missing') },
+        );
+        const status = await startService(deviceHome, 'ghost');
+        expect(status.state).toBe('failed');
+        expect(status.message).toContain('命令起不来');
+        expect(status.message).toContain('missing');
+    }, 15_000);
 });

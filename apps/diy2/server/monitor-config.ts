@@ -9,6 +9,7 @@
 // 也没法回答「是不是这次升级引入的」——而这正是错误追踪最先要答的两个问题。
 
 import type { Diy2Config } from './config';
+import { runningServiceDsn } from './services';
 
 export interface MonitorConfig {
     readonly dsn: string;
@@ -16,12 +17,34 @@ export interface MonitorConfig {
     readonly release: string;
 }
 
-export function monitorConfigOf(env: NodeJS.ProcessEnv, config: Diy2Config): MonitorConfig | null {
-    const dsn = env['DIY_SENTRY_DSN']?.trim();
-    if (dsn === undefined || dsn === '') return null;
+function configWith(env: NodeJS.ProcessEnv, config: Diy2Config, dsn: string): MonitorConfig {
     return {
         dsn,
         environment: config.env,
         release: env['DIY_RELEASE']?.trim() || config.launch,
     };
+}
+
+export function monitorConfigOf(env: NodeJS.ProcessEnv, config: Diy2Config): MonitorConfig | null {
+    const dsn = env['DIY_SENTRY_DSN']?.trim();
+    if (dsn === undefined || dsn === '') return null;
+    return configWith(env, config, dsn);
+}
+
+/**
+ * 运行期裁决（用户 2026-12-12：「dev 开，bugsink 开」—— 那就不该再要求人导出 DSN）。
+ *
+ * 次序：
+ *   1. `DIY_SENTRY_DSN`：显式配置**永远**优先（换后端 / 指到真 Sentry 时不跟受管服务绑死）；
+ *   2. 受管服务 `bugsink` 的登记里带着 `dsn` **且它在跑** → 用它；
+ *   3. 都没有 → null（前端完全不启用，不初始化、不挂钩子）。
+ *
+ * 第 2 条为什么要看「在跑」：服务没起就给 DSN，前端会把错误报进虚空，
+ * 而人看到的结论是「监控是通的」—— 那是比没有监控更坏的状态。
+ */
+export async function resolveMonitorConfig(env: NodeJS.ProcessEnv, config: Diy2Config): Promise<MonitorConfig | null> {
+    const explicit = monitorConfigOf(env, config);
+    if (explicit !== null) return explicit;
+    const dsn = await runningServiceDsn(config.deviceHome, 'bugsink');
+    return dsn === null ? null : configWith(env, config, dsn);
 }
