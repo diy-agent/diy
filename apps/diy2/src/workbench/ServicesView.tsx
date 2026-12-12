@@ -143,7 +143,50 @@ export function ServicesView() {
                                         <span className="text-muted-foreground text-xs">{lineOf(row)}</span>
                                     </div>
                                     {row.desc !== '' ? (
-                                        <div className="text-muted-foreground truncate text-xs">{row.desc}</div>
+                                        <div className="text-muted-foreground text-xs">{row.desc}</div>
+                                    ) : null}
+                                    {/* 地址与「怎么用」：这一页的用处就是回答「拿它干嘛 / 去哪看」——
+                                        只有状态和 pid 的话，人看完还是不知道下一步做什么（用户 2026-12-12）。 */}
+                                    {row.url !== '' ? (
+                                        <div className="mt-0.5 flex items-center gap-1.5 text-xs">
+                                            <span className="text-muted-foreground">地址</span>
+                                            <a
+                                                href={row.url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className="text-primary underline-offset-2 hover:underline"
+                                            >
+                                                {row.url}
+                                            </a>
+                                        </div>
+                                    ) : null}
+                                    {row.usage !== '' ? (
+                                        <div className="text-muted-foreground mt-1 whitespace-pre-line text-xs leading-relaxed">
+                                            {row.usage}
+                                        </div>
+                                    ) : (
+                                        <div className="text-muted-foreground mt-1 text-xs">
+                                            这份登记没写「怎么用」—— 在{' '}
+                                            <code>~/.diy2/services/{row.name}/service.json</code> 里加{' '}
+                                            <code>url</code> / <code>usage</code>，刷新就能看到。
+                                        </div>
+                                    )}
+                                    {row.dsn !== '' ? (
+                                        <div className="text-muted-foreground mt-1 flex items-center gap-1.5 text-xs">
+                                            <span>DSN</span>
+                                            <code className="truncate">{row.dsn}</code>
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                className="h-6 px-1.5 text-xs"
+                                                onClick={() => void navigator.clipboard?.writeText(row.dsn)}
+                                            >
+                                                复制
+                                            </Button>
+                                            <span className="opacity-80">
+                                                （服务在跑时会自动注入前端 RUM，不用手填）
+                                            </span>
+                                        </div>
                                     ) : null}
                                     {row.message !== null ? (
                                         <div className="text-muted-foreground mt-0.5 text-xs">{row.message}</div>

@@ -60,6 +60,8 @@ function decl(overrides: Partial<ServiceDecl> & { name: string }): ServiceDecl {
         env: {},
         startTimeoutMs: 5_000,
         dsn: '',
+        url: '',
+        usage: '',
         ...overrides,
     };
 }

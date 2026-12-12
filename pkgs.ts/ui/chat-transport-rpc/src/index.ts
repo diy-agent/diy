@@ -8,6 +8,9 @@
 //   · 事件：`room({ room })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
+import { ServiceStatusSchema } from '@diy-agent/protocol';
+import type { z } from 'zod';
+
 import type {
     AskAnswer,
     ChatClient,
@@ -358,23 +361,14 @@ export type RoomRow = Room & {
      */
 };
 
-/** 受管外部服务一行（`diy2 service list` 与设置页同一份形状；状态是服务端**现算**的） */
-export interface ManagedServiceRow {
-    readonly name: string;
-    readonly state: 'stopped' | 'starting' | 'running' | 'failed' | 'blocked';
-    readonly desc: string;
-    readonly port: number | null;
-    readonly pid: number | null;
-    /** true = 本实例起的（能停）；false = 端口上那个不是我们起的 */
-    readonly owned: boolean;
-    readonly since: string | null;
-    /** failed / blocked 时的一句话（为什么） */
-    readonly message: string | null;
-    readonly logFile: string;
-    /** 登记里的两个开关（决定**下次启动**拉不拉 / 实例退出时停不停） */
-    readonly autoStart: boolean;
-    readonly stopWithApp: boolean;
-}
+/**
+ * 受管外部服务一行（`diy2 service list` 与设置页同一份形状；状态是服务端**现算**的）。
+ *
+ * **不在这里重写字段清单**：直接取 `@diy-agent/protocol` 那份 schema 的推断类型 ——
+ * 手写接口的错误方式是「服务端加了 `url`，客户端没加」，报错落在界面组件里，
+ * 看着像是渲染代码写错了（##72 就这么撞了一次）。
+ */
+export type ManagedServiceRow = z.infer<typeof ServiceStatusSchema>;
 
 export class RpcChatClient implements ChatClient {
     private readonly hub: StreamHub;

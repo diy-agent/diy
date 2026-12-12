@@ -545,6 +545,7 @@
         "@diy-agent/chat-core": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
+        "zod": "^4.4.3",
       },
     },
     "pkgs.ts/ui/design": {

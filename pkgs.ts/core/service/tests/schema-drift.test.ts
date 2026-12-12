@@ -28,6 +28,9 @@ describe('状态行形状（schema ↔ ServiceStatus）', () => {
             logFile: '/tmp/demo/run/service.log',
             autoStart: true,
             stopWithApp: false,
+            url: 'http://127.0.0.1:18777/',
+            usage: '拆包验证用：打开地址看到 ok 就说明这个服务是活的',
+            dsn: '',
         };
         // 深相等：schema 少了任何字段，parse 出来的对象就缺那一项
         expect(ServiceStatusSchema.parse(full)).toEqual(full);
@@ -46,6 +49,9 @@ describe('状态行形状（schema ↔ ServiceStatus）', () => {
             logFile: '/tmp/demo/run/service.log',
             autoStart: false,
             stopWithApp: true,
+            url: 'http://127.0.0.1:18777/',
+            usage: '',
+            dsn: 'http://k@127.0.0.1:8765/1',
         };
         expect(ServiceStatusSchema.parse(stopped)).toEqual(stopped);
     });

@@ -76,6 +76,21 @@ export interface ServiceDecl {
      * 只在该服务 `running` 时才被取用（见 `runningServiceDsn`）。
      */
     readonly dsn: string;
+    /**
+     * 人**真正要打开**的地址（Bugsink 的 web 界面、Grafana 面板之类）。
+     *
+     * 与 `path` 分开：`path` 是给机器探活用的健康路径（2xx/3xx 算活着），
+     * 而这个是人点进去看东西的入口 —— 经常不是同一个（探 `/healthz`、看 `/`）。
+     * 空串时由 `port` 推一个 `http://127.0.0.1:<port>/`（见 `statusUrl`）。
+     */
+    readonly url: string;
+    /**
+     * **怎么用**：这个服务是干什么的 / 第一次用它要做什么 / 结果去哪里看。
+     *
+     * 为什么写进登记而不是只放文档：看这一页的人（包括 agent）需要当场就知道拿它干嘛，
+     * 而文档要人先知道去哪找。允许换行（界面按段落显示）。
+     */
+    readonly usage: string;
 }
 
 /** 稳态（`status` 的取值）。`starting` / `blocked` 都是**能看见的中间态**，不是布尔。 */
@@ -98,6 +113,16 @@ export interface ServiceStatus {
     /** 登记里的开关（界面要显示：它决定**下次启动**拉不拉） */
     readonly autoStart: boolean;
     readonly stopWithApp: boolean;
+    /** 人能点开的地址（登记没写就按端口推；没端口 = 空串） */
+    readonly url: string;
+    /** 「怎么用」原文（登记没写 = 空串，界面给兜底提示而不是空白） */
+    readonly usage: string;
+    /**
+     * 这个服务自带的 DSN（只有登记里写了才有值）。界面显示它，是因为「往哪报」是
+     * 「怎么用」的一半 —— 但它**不需要人填**：`/api/info` 的 `monitor.dsn` 已经在
+     * 服务 running 时把它注入前端了（见 `runningServiceDsn`）。
+     */
+    readonly dsn: string;
 }
 
 /** 上次退出的留档（只记「怎么退的」，不参与判活） */
@@ -184,6 +209,8 @@ export function parseServiceDecl(name: string, raw: unknown, deviceHome: string)
         env,
         startTimeoutMs: timeout,
         dsn: str(o['dsn'], '').trim(),
+        url: str(o['url'], '').trim(),
+        usage: str(o['usage'], '').trim(),
     };
 }
 
@@ -363,6 +390,17 @@ async function writeRecord(deviceHome: string, name: string, state: ServiceState
 }
 
 /** 现算一条状态（不写盘）：判活 = pid 活着 **且** 端口在听（有端口时） */
+/**
+ * 人能点开的地址：登记写了就用登记，没写就拿端口推一个。
+ *
+ * 只推 `http://127.0.0.1:<port>/`，**不拼 `path`** —— `path` 是探活路径（常见 `/healthz`），
+ * 拿它当入口会把人送到一个 JSON 或 404 上。没端口（纯后台进程）= 空串，界面就不显示链接。
+ */
+function statusUrl(decl: ServiceDecl): string {
+    if (decl.url !== '') return decl.url;
+    return decl.port === null ? '' : `http://127.0.0.1:${String(decl.port)}/`;
+}
+
 export async function serviceStatus(deviceHome: string, name: string): Promise<ServiceStatus | null> {
     const decl = await readServiceDecl(deviceHome, name);
     if (decl === null) return null;
@@ -378,6 +416,9 @@ export async function serviceStatus(deviceHome: string, name: string): Promise<S
         logFile: logPath(deviceHome, name),
         autoStart: decl.autoStart,
         stopWithApp: decl.stopWithApp,
+        url: statusUrl(decl),
+        usage: decl.usage,
+        dsn: decl.dsn,
     };
     if (decl.port === null) {
         // 没端口：只能靠 pid

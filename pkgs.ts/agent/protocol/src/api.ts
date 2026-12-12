@@ -1089,6 +1089,12 @@ export const ServiceStatusSchema = z.object({
     logFile: z.string(),
     autoStart: z.boolean(),
     stopWithApp: z.boolean(),
+    /** 人能点开的地址（登记没写就按端口推；没端口 = 空串） */
+    url: z.string(),
+    /** 「怎么用」原文（空串 = 登记没写，界面给兜底提示） */
+    usage: z.string(),
+    /** 服务自带的 DSN（空串 = 没有）；已由服务端自动注入前端 RUM，一般不用人填 */
+    dsn: z.string(),
 });
 
 export const servicesApi = RpcSchema.group({
