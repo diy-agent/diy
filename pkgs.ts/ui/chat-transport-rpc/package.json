@@ -18,6 +18,7 @@
     "dependencies": {
         "@diy-agent/chat-core": "*",
         "@diy-agent/protocol": "*",
-        "@diy-agent/rpc": "*"
+        "@diy-agent/rpc": "*",
+        "zod": "^4.4.3"
     }
 }
