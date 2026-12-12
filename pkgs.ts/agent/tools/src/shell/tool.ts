@@ -185,9 +185,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                       : []),
                   '长任务写法：`nohup <命令> > /tmp/x.log 2>&1 < /dev/null & disown` 立刻返回，然后用**另一条**命令 `tail /tmp/x.log` 取增量；不要在同一条命令里 sleep 等它跑完。',
                   'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。',
-                  '相对路径一律按 `cwd` 参数解析（**必填**：绝对路径，或相对本房间目录的相对路径，`~/x` 会展开）—— 本房间目录 = ' +
-                      cwd +
-                      '。▸每一条命令都写 `cwd`，不要用「默认就在那儿」搏运气；**换目录就给 `cwd`，不要写 `cd xx && …`** —— 结果头里会带实际的工作目录，目录不存在会当场说清。',
+                  '相对路径一律按 `cwd` 参数解析（**必填**：绝对路径，或相对本房间目录的相对路径，`~/x` 会展开）；想知道本房间目录就看上下文里的 `cwd`。**每一条命令都写 `cwd`**，不要用「默认就在那儿」搏运气；**换目录就给 `cwd`，不要写 `cd xx && …`** —— 结果头里会带实际的工作目录，目录不存在会当场说清。',
                   '结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
               ]
@@ -201,9 +199,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                             '`background: true` 把长任务转到后台并**立即返回**作业 id —— 结束时会插话通知你，**不要轮询**；查状态 / 取输出 / 停止用 `job` 工具。长任务用 `Start-Process` 或 `background: true`，不要在同一条命令里 `Start-Sleep` 等它。',
                         ]
                       : ['长任务用 `Start-Process` 起，不要在同一条命令里 `Start-Sleep` 等它。']),
-                  '相对路径按 cwd（**必填**：绝对路径，或相对本房间目录的相对路径）解析；本房间目录 = ' +
-                      cwd +
-                      '；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
+                  '相对路径按 cwd（**必填**：绝对路径，或相对本房间目录的相对路径）解析；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
               ]
         ).join('\n'),
@@ -213,11 +209,9 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                 .string()
                 .min(1)
                 .describe(
-                    '这条命令在哪个目录跑（**必填**）：绝对路径，或相对本房间目录的相对路径（`~/x` 会展开）。' +
-                        '本房间目录 = ' +
-                        cwd +
-                        '。**每条命令都写它**，不要用「默认就在那儿」搏运气；换目录也用它，不要写 `cd xx && …`；' +
-                        '目录不存在会当场报错并说清按什么解析。',
+                    '这条命令在哪个目录跑（**必填**）：绝对路径，或相对本房间目录的相对路径（`~/x` 会展开）；' +
+                        '本房间目录见上下文里的 `cwd`。**每条命令都写它**，不要用「默认就在那儿」搏运气；' +
+                        '换目录也用它，不要写 `cd xx && …`；目录不存在会当场报错并说清按什么解析。',
                 ),
             timeout: z
                 .number()

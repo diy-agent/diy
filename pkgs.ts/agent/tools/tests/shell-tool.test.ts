@@ -111,9 +111,11 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
         expect(tool.inputSchema.safeParse({ command: 'ls' }).success).toBe(false);
         expect(tool.inputSchema.safeParse({ command: 'ls', cwd: '' }).success).toBe(false);
         expect(tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd() }).success).toBe(true);
-        // 描述里给出当前房间目录，模型不必猜
-        expect(tool.description).toContain(process.cwd());
+        // 不变量（tools-surface golden 也这么守）：**工具描述不许依赖 cwd** ——
+        // 依赖了等于换个目录就冷启一次前缀缓存（tools 段排在 system 之前）。
+        expect(tool.description).not.toContain(process.cwd());
         expect(tool.description).not.toContain('省略 = 房间目录');
+        expect(tool.description).toContain('必填');
     });
 
     it('绕开 schema 直接调（缺 cwd）：不执行、不回退，返回「工作目录必填」', async () => {
