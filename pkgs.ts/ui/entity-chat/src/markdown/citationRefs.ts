@@ -12,14 +12,15 @@
 // 裸 URL（remark-gfm 已转成 link 节点）天然不会被碰到 —— 在 HTML 上再扫一遍要自己
 // 重新实现这三条边界，必然漏。
 //
-// 语法约定（用户 2026-12-10 拍板「任务号优先」）：
-//   · 裸 `#23`            → 任务号（应用内实体，能导航）
+// 语法约定（2026-12-12 用户拍板：`#n` 默认指**需求**，任务改用双井号）：
+//   · 裸 `#41`            → 需求号（workitem number，账本里的 #41）
+//   · `##76`              → 任务号（应用内实体，能导航到房间）
 //   · `PR #787` / `gh#787` → GitHub PR（`gh#` 是我们自己补的紧凑写法）
 //   · `docs/plans/x.md` 这类仓库路径 → path:（悬停看路径，点开交给宿主）
 
 /** 一个引用记号（`kind` 决定 chip 怎么画、往哪跳） */
 export interface CitationToken {
-    kind: 'task' | 'gh' | 'path';
+    kind: 'goal' | 'task' | 'gh' | 'path';
     /** task: 号码（数字串）；gh: PR 号；path: 仓库相对路径 */
     value: string;
     /** 原始写法的整段文本（`PR #787` / `#23` / `docs/x.md`）—— chip 上的显示文本 */
@@ -32,7 +33,8 @@ export type CitationPart = { type: 'text'; value: string } | { type: 'cite'; tok
 /**
  * 识别一条引用（从 `text[pos]` 起）。不命中返回 `undefined`。
  *
- * 优先级：PR > 路径 > 裸任务号。PR 必须先试 —— `PR #787` 里的 `#787` 不能被当成任务号。
+ * 优先级：PR > 路径 > 任务号（`##n`）> 需求号（`#n`）。PR 必须先试 —— `PR #787` 里的 `#787`
+ * 不能被当成需求号；`##n` 必须比 `#n` 先试，否则双井号会被切成「# + #n」。
  */
 function matchAt(text: string, pos: number): { token: CitationToken; length: number } | undefined {
     const rest = text.slice(pos);
@@ -50,10 +52,17 @@ function matchAt(text: string, pos: number): { token: CitationToken; length: num
         return { token: { kind: 'path', value: path[1]!, text: path[1]! }, length: path[1]!.length };
     }
 
-    // ③ 裸任务号：`#23`。排除 `word#23`、`##`、`#/`（锚点 / 颜色 / 标题都别进来）
-    const task = /^#(\d{1,6})(?!\d)/.exec(rest);
+    // ③ 任务号：`##76`（2026-12-12 用户裁：`#n` 让给需求，任务用双井号）
+    //    排除 `word##76`、`###`（标题 / 锚点）
+    const task = /^##(\d{1,6})(?!\d)/.exec(rest);
     if (task !== null && !/[\w#/]/.test(text[pos - 1] ?? '')) {
         return { token: { kind: 'task', value: task[1]!, text: task[0] }, length: task[0].length };
+    }
+
+    // ④ 需求号：裸 `#41`（workitem number）。排除 `word#41`、`##`、`#/`（锚点 / 颜色 / 标题都别进来）
+    const goal = /^#(\d{1,6})(?!\d)/.exec(rest);
+    if (goal !== null && !/[\w#/]/.test(text[pos - 1] ?? '')) {
+        return { token: { kind: 'goal', value: goal[1]!, text: goal[0] }, length: goal[0].length };
     }
 
     return undefined;

@@ -1,17 +1,18 @@
 // citationRefs —— 正文引用记号的识别（2026-12-10）
 //
-// 用户拍板的语法：「任务号优先」—— 裸 `#23` 是任务；PR 必须写 `PR #787` / `gh#787`。
+// 用户拍板的语法（2026-12-12 改）：「`#n` 默认 = 需求」—— 裸 `#23` 是需求号，
+// 任务写双井号 `##76`；PR 必须写 `PR #787` / `gh#787`。
 // 这里只测**纯函数**（splitCitations + 插件对 mdast 的改写），不渲染 React。
 
 import { describe, expect, it } from 'vitest';
 
 import { remarkCitations, splitCitations } from '../src/markdown/citationRefs';
 
-describe('splitCitations：任务号', () => {
-    it('裸 `#23` 是任务号', () => {
+describe('splitCitations：需求号（默认）', () => {
+    it('裸 `#23` 是需求号', () => {
         expect(splitCitations('看 #23 那条')).toEqual([
             { type: 'text', value: '看 ' },
-            { type: 'cite', token: { kind: 'task', value: '23', text: '#23' } },
+            { type: 'cite', token: { kind: 'goal', value: '23', text: '#23' } },
             { type: 'text', value: ' 那条' },
         ]);
     });
@@ -20,12 +21,27 @@ describe('splitCitations：任务号', () => {
         for (const text of ['#7 是什么', '见 #7。', '（#7）']) {
             const cites = splitCitations(text).filter((part) => part.type === 'cite');
             expect(cites).toHaveLength(1);
-            expect(cites[0]).toMatchObject({ token: { kind: 'task', value: '7' } });
+            expect(cites[0]).toMatchObject({ token: { kind: 'goal', value: '7' } });
         }
     });
 
     it('`word#7` / `## 7` / `#/7` 都不认（锚点、列表、颜色别进来）', () => {
         for (const text of ['x#7', '## 7', '#/7']) {
+            expect(splitCitations(text)).toEqual([{ type: 'text', value: text }]);
+        }
+    });
+});
+
+describe('splitCitations：任务号（双井号）', () => {
+    it('`##76` 是任务号', () => {
+        expect(splitCitations('##76 那条')).toEqual([
+            { type: 'cite', token: { kind: 'task', value: '76', text: '##76' } },
+            { type: 'text', value: ' 那条' },
+        ]);
+    });
+
+    it('`###` 与 `word##7` 都不认（标题、锚点）', () => {
+        for (const text of ['### 7', 'x##7']) {
             expect(splitCitations(text)).toEqual([{ type: 'text', value: text }]);
         }
     });
@@ -42,7 +58,7 @@ describe('splitCitations：PR', () => {
     it('`PR` 紧跟字母时不认（`DSPR #1` 这种拼写不该被吃）', () => {
         expect(splitCitations('DSPR #1')).toEqual([
             { type: 'text', value: 'DSPR ' },
-            { type: 'cite', token: { kind: 'task', value: '1', text: '#1' } },
+            { type: 'cite', token: { kind: 'goal', value: '1', text: '#1' } },
         ]);
     });
 });
@@ -77,7 +93,7 @@ describe('remarkCitations：只动 text 节点', () => {
                     type: 'paragraph',
                     children: [
                         { type: 'text', value: '看 ' },
-                        { type: 'link', url: 'task:23', children: [{ type: 'text', value: '#23' }] },
+                        { type: 'link', url: 'goal:23', children: [{ type: 'text', value: '#23' }] },
                     ],
                 },
             ],

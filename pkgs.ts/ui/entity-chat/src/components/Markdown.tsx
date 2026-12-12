@@ -90,7 +90,7 @@ export const Markdown = React.memo(function Markdown({
                 // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
                 // 2026-12-10：`task:` / `gh:` / `path:` 是引用记号的 scheme（见 markdown/citationRefs.ts）。
                 urlTransform={(url) =>
-                    url.startsWith('unit:') || url.startsWith('task:') || url.startsWith('gh:') || url.startsWith('path:')
+                    url.startsWith('unit:') || url.startsWith('goal:') || url.startsWith('task:') || url.startsWith('gh:') || url.startsWith('path:')
                         ? url
                         : defaultUrlTransform(url)
                 }
