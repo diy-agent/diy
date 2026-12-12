@@ -393,12 +393,14 @@ describe('当前批次（2026-12-12：批次从标签升级成独立实体）', 
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html).toContain('批 1');
         expect(html).toContain('表格重做');
-        expect(html).toContain('2 条 · 已完成 1 · 待验收 1');
+        // C 版（2026-12-12 选定）：进度写成「已完成 x / 总数」，另挂「待验收 y」
+        expect(html).toContain('已完成 1 / 2');
+        expect(html).toContain('待验收 1');
         // 批级内容：做法 / 验收场景都在卡上（以前只能塞进某一条 unit）
         expect(html).toContain('改 TraceLedger.tsx');
         expect(html).toContain('打开执行视图看一眼');
-        // 成员行带「踢出」；池子里的条目照常列（不在批里）
-        expect(html).toContain('踢出');
+        // 成员行带「从这批移走」的图标按钮；池子里的条目照常列
+        expect(html).toContain('从这批移走');
         expect(html).toContain('需求 c1');
     });
 

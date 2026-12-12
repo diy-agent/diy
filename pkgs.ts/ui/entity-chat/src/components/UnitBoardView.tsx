@@ -20,10 +20,13 @@ import {
     CheckCircle2,
     ChevronDown,
     Code2,
+    Eye,
     GitBranch,
     ListTree,
+    MessageSquare,
     MessageSquarePlus,
     Package,
+    Pencil,
     Play,
     RotateCcw,
     XCircle,
@@ -33,6 +36,7 @@ import * as React from 'react';
 import { Button } from '@diy-agent/ui-shadcn';
 
 import type { UnitBatchView, UnitItem } from '@diy-agent/chat-transport-rpc';
+import { BatchPanel } from './BatchPanel';
 import { roomTitle, type Room } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
@@ -99,6 +103,8 @@ function WorkCard({
     const openNotes = unit.reviewNotes.filter((note) => !note.resolved);
     const toFix = openNotes.filter((note) => !note.botDone).length;
     const toCheck = openNotes.length - toFix;
+    // 最近一条没处理的批注（卡面只留一句话；全文在展开区的「我的意见」里）
+    const latestNote = openNotes.length === 0 ? undefined : openNotes[openNotes.length - 1];
     return (
         // 层次（2026-12-09 人报「卡片间层次要有」）：
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
@@ -188,20 +194,23 @@ function WorkCard({
                     {/* 批注两档（2026-12-10）：待改归 bot、待复查归人 —— 人才知道什么时候回来看 */}
                     {/* 状态用**小圆点 + 文字**，不要整颗染色（2026-12-10 用户：颜色太多会读成另一种状态）。
                         amber = 等 bot 改，sky = 等你看 —— 颜色只当记号，力量留给动作按钮。 */}
+                    {/* 2026-12-12 用户：三处都要、文字换图标 —— 图标 + 数字，解释在 hover 里 */}
                     {toFix > 0 && (
                         <span
                             title={`${String(toFix)} 条意见还没改（bot 的活）`}
-                            className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
+                            className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground"
                         >
-                            待改 {toFix}
+                            <Pencil className="size-3 text-amber-500" aria-hidden />
+                            {toFix}
                         </span>
                     )}
                     {toCheck > 0 && (
                         <span
                             title={`${String(toCheck)} 条改完了、等你复查`}
-                            className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
+                            className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground"
                         >
-                            待复查 {toCheck}
+                            <Eye className="size-3 text-sky-500" aria-hidden />
+                            {toCheck}
                         </span>
                     )}
                     {unit.status === 'closed' ? (
@@ -289,6 +298,13 @@ function WorkCard({
                 >
                     <Markdown text={requirement} />
                 </div>
+                {/* 最近一条没处理的批注（2026-12-12 用户：展开前也要能看见）—— 一句话 + 谁写的 */}
+                {!expanded && latestNote !== undefined && (
+                    <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                        <MessageSquare className="size-3 shrink-0" aria-hidden />
+                        <span className="min-w-0 truncate">{latestNote.text}</span>
+                    </div>
+                )}
             </div>
             {expanded && (
                 // 展开区是**下沉的面**：浅色主题里 `background` 与 `card` 同为白，只有 `muted` 沉得下去；
@@ -298,152 +314,6 @@ function WorkCard({
                 </div>
             )}
         </div>
-    );
-}
-
-/**
- * **当前批次卡**（2026-12-12 用户定：批次从「标签」升级成独立实体）。
- *
- * 为什么它长成一张卡而不是一行组头：批级内容现在**只在这里一份** —— 这批怎么做（plan）、
- * 统一的勾（todos）、一次验完的场景（accept）、跨条不变量（invariant）、落在哪个
- * worktree / 分支 / PR。以前这些只能塞进某一条 unit，同一句话抄几份。
- *
- * 两个动作（都是人的）：
- *   · 收批 —— todo 全勾了才出现；一次把这批里还 open 的条目关掉（关闭权仍在人）；
- *   · 踢出 —— 成员行上的小按钮，把那条移回待选池（unit 自己没被关）。
- */
-function BatchCard({
-    batch,
-    units,
-    onAccept,
-    onKick,
-    onClose,
-}: {
-    batch: UnitBatchView;
-    units: readonly UnitItem[];
-    onAccept: () => void;
-    onKick: (id: string) => void;
-    onClose: () => void;
-}): React.JSX.Element {
-    const [open, setOpen] = React.useState(true);
-    const members = batch.requirements
-        .map((id) => units.find((unit) => unit.id === id))
-        .filter((unit): unit is UnitItem => unit !== undefined);
-    const closedCount = members.filter((unit) => unit.status === 'closed').length;
-    const waitingCount = members.filter(isWaitingForAccept).length;
-    const todosDone = batch.todos.filter((todo) => todo.done).length;
-    // todo 没勾完也能收吗？不能 —— 那是「谁干的活」的证据，人不替 bot 勾（服务端也会拒）
-    const canAccept = batch.todos.every((todo) => todo.done);
-    const gitParts = [
-        batch.git.worktree === '' ? '' : batch.git.worktree,
-        batch.git.branch === '' ? '' : `分支 ${batch.git.branch}`,
-        batch.git.pr === '' ? '' : batch.git.pr,
-    ].filter((part) => part !== '');
-    const field = (label: string, text: string): React.JSX.Element | null =>
-        text.trim() === '' ? null : (
-            <div className="flex gap-1.5">
-                <span className="shrink-0 text-muted-foreground">{label}</span>
-                <span className="min-w-0 whitespace-pre-wrap break-words text-foreground">{text}</span>
-            </div>
-        );
-
-    return (
-        <section className="mb-2 flex flex-col gap-1.5 rounded-lg border border-border bg-card px-2.5 py-2">
-            <div className="flex items-center gap-1.5 text-xs">
-                <Package className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="shrink-0 font-medium text-foreground">{`批 ${batch.id}`}</span>
-                <span className="min-w-0 truncate text-foreground">{batch.title === '' ? '（没写标题）' : batch.title}</span>
-                <span className="ml-auto shrink-0 text-muted-foreground">
-                    {`${String(members.length)} 条 · 已完成 ${String(closedCount)} · 待验收 ${String(waitingCount)}`}
-                </span>
-                {canAccept ? (
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-6 shrink-0 px-1.5 text-xs"
-                        onClick={onAccept}
-                        title={`这一批 ${String(members.length - closedCount)} 条一次收掉（等价于逐条点完成；关闭权仍在人）`}
-                    >
-                        收批
-                    </Button>
-                ) : (
-                    <span
-                        className="shrink-0 text-muted-foreground"
-                        title="bot 还有 todo 没勾完 —— 不替它勾，勾完才能收批"
-                    >
-                        {`todo ${String(todosDone)}/${String(batch.todos.length)}`}
-                    </span>
-                )}
-                <button
-                    type="button"
-                    onClick={() => setOpen((prev) => !prev)}
-                    aria-expanded={open}
-                    title={open ? '收起批级内容' : '展开做法 / 统一的勾 / 验收场景 / git'}
-                    className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted"
-                >
-                    <span className={`inline-block text-xs transition-transform ${open ? 'rotate-180' : ''}`}>▾</span>
-                </button>
-            </div>
-            {members.length > 0 && (
-                <div className="flex flex-col gap-1">
-                    {members.map((unit) => (
-                        <div
-                            key={unit.id}
-                            className="flex items-center gap-1.5 rounded border border-border/60 px-1.5 py-0.5 text-xs"
-                        >
-                            <span className="shrink-0 font-mono text-muted-foreground">{`#${String(unit.number)}`}</span>
-                            <span className="min-w-0 flex-1 truncate text-foreground">{unit.requirement}</span>
-                            <span className="shrink-0 text-muted-foreground">
-                                {unit.status === 'closed' ? '已完成' : isWaitingForAccept(unit) ? '待验收' : '在做'}
-                            </span>
-                            {unit.status === 'open' && (
-                                <button
-                                    type="button"
-                                    onClick={() => onKick(unit.id)}
-                                    title="从这批移走（那条回待选池，不算取消）"
-                                    className="shrink-0 rounded px-1 text-muted-foreground hover:bg-muted"
-                                >
-                                    踢出
-                                </button>
-                            )}
-                        </div>
-                    ))}
-                </div>
-            )}
-            {open && (
-                <div className="flex flex-col gap-1 border-t border-border pt-1.5 text-xs">
-                    {field('做法', batch.plan)}
-                    {batch.todos.length > 0 && (
-                        <div className="flex flex-col gap-0.5">
-                            <span className="text-muted-foreground">统一的勾</span>
-                            {batch.todos.map((todo) => (
-                                <span key={todo.id} className={todo.done ? 'text-foreground' : 'text-muted-foreground'}>
-                                    {`${todo.done ? '✓' : '·'} ${todo.text}`}
-                                </span>
-                            ))}
-                        </div>
-                    )}
-                    {field('验收', batch.accept)}
-                    {field('不变量', batch.invariant)}
-                    {gitParts.length > 0 && (
-                        <div className="flex items-center gap-1 text-muted-foreground">
-                            <GitBranch className="size-3 shrink-0" />
-                            <span className="min-w-0 truncate">{gitParts.join(' · ')}</span>
-                        </div>
-                    )}
-                    <div className="flex justify-end">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            title="放弃这批：条目回待选池（不关任何条目）"
-                            className="rounded px-1 text-muted-foreground hover:bg-muted"
-                        >
-                            放弃这批
-                        </button>
-                    </div>
-                </div>
-            )}
-        </section>
     );
 }
 
@@ -610,15 +480,12 @@ function WorkList({
     const focused = focus === null ? undefined : units.find((unit) => unit.id === focus && unit.status !== 'closed');
     const focusShown = focused !== undefined && matches(focused) ? focused : undefined;
     /*
-     * 池子 = **不在当前批里**的 open 条目（2026-12-12 用户定：批次成独立实体）。
+     * 池子 = **所有** open 条目（2026-12-12 用户：「需求条目不应该隐藏」）。
      *
-     * 为什么要扣掉批内成员：一批就是一个工作包 —— 它的条目在顶部的批次卡里（带踢出），
-     * 下面这块只回答「现在还能挑哪些」；两边都画同一张卡只会让人分不清「这条到底在不在做」。
+     * 批内成员不从列表里扣掉；也不再在卡上加「批 N」徽标（用户：「需求上不需要『批 1』
+     * 占地方了」—— 批次卡顶部已经写着「批 1」并列出这几条）。
      */
-    const batchIds = new Set(batch?.requirements ?? []);
-    const current = units.filter(
-        (unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit) && !batchIds.has(unit.id),
-    );
+    const current = units.filter((unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit));
     const closedRank = new Map(closedOrder.map((id, index) => [id, index]));
     const history = units
         .filter((unit) => unit.status === 'closed')
@@ -670,12 +537,13 @@ function WorkList({
                     {' · '}点「工作」看全部
                 </div>
             )}
-            {/* 当前工作包（2026-12-12）：批级内容（做法 / 统一的勾 / 验收场景 / worktree）
-                只长在这一张卡上 —— 不再给条目打标签分组，也不往某一条 unit 里塞 */}
+            {/* 当前工作包（2026-12-12）：四套呈现方案待人选（`BatchPanel`）——
+                批级内容（做法 / 统一的勾 / 验收场景 / worktree）只长在这里一份。 */}
             {batch !== null ? (
-                <BatchCard
+                <BatchPanel
                     batch={batch}
                     units={units}
+                    focusedId={focus ?? undefined}
                     onAccept={onAcceptBatch}
                     onKick={onKick}
                     onClose={onCloseBatch}
