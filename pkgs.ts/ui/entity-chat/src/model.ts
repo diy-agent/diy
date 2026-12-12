@@ -321,7 +321,7 @@ export function workflowStageText(room: Chat): string | undefined {
  * 这一条口径只在 `isFinishedRun` 里写一遍 —— 父容器下面（`workflowRunsOf`）与「未归属」
  * （`isHiddenFromNav`）两处都走它，各写一份的话迟早只有一处跟上（这次就是 cancel 漏了）。
  *
- * 顺序取「列表里的倒序」：`rooms.list` 按 `created_at` 升序给，倒过来正好最新一次在最上面。
+ * 顺序取「列表里的倒序」：`chat.list` 按 `created_at` 升序给，倒过来正好最新一次在最上面。
  */
 export function workflowRunsOf(owner: Chat, rooms: Chat[]): Chat[] {
     if (owner.type !== 'task' && owner.type !== 'project') return [];

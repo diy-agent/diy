@@ -34,7 +34,7 @@ let root: Root;
 
 beforeEach(async () => {
     setDiy2Client({
-        rooms: { list: async () => rooms },
+        chat: { list: async () => rooms },
         bots: { list: async () => [] },
         bots: { list: async () => [] },
         models: { list: async () => ({ providers: [] }) },

@@ -66,63 +66,6 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
 
 const Attachments = z.array(AttachmentRefInput).max(MAX_ATTACHMENTS_PER_MESSAGE).optional();
 
-export const roomsApi = RpcSchema.group({
-    children: {
-        /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
-        list: RpcSchema.unary({ input: {}, output: Any }),
-        /**
-         * 以**指定 bot** 的身份往房间里发一条 —— 跨 bot 通信的唯一入口。
-         *
-         * `author` **没有默认值**：不给就报错。谁说的话必须由调用方显式写清楚，
-         * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
-         */
-        post: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                text: z.string().min(1).describe('消息正文（纯文本，不可空）'),
-                author: Id.describe('以哪个 bot 身份发 —— 跨 bot 通信必填，不会默认成人说的'),
-            },
-            output: Any,
-        }),
-        /*
-         * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
-         * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
-         * 留在这里只会让「房」看起来有生命周期。
-         */
-        // 「把已有 bot 拉进房间」没了：成员 = 类型角色表（2026-11-24 裁）。
-        // 要往某类房间里加人 ⇒ 去角色页给那个类型建一个角色，该类所有房间同时生效。
-        /**
-         * 上报「这个房间我看到 seq 了」（未读水位，2026-11-26）。
-         *
-         * 客户端在**房间打开且页面可见**时上报（`seq` 不传 = 推到这个房间当前最后一条）；
-         * 服务端只前进不后退（迟到的旧上报不能把水位拉回去，否则那个房间永远有未读）。
-         *
-         * `seq` 留成可选是故意的：UI 表达的是“我在看这个房间”，它没有理由知道全局 seq。
-         */
-        markRead: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                seq: z
-                    .number()
-                    .int()
-                    .nonnegative()
-                    .optional()
-                    .describe('看到第几条 seq（缺省 = 这个房间当前最后一条）'),
-            },
-            output: Any,
-        }),
-        /**
-         * 这一摊停没停（2026-12-10，u239 / u57）。
-         *
-         * 状态落在 **bot 行**上（`bots.state`）：领域就是 bot，房间状态与 bot 状态是同一个人。
-         * `paused` / `stopped` 的含义是「重启也别自动续跑」—— 判据在 `BotActor.recover()`。
-         */
-        /*
-         * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
-         * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `roomStatusOf`）。
-         */
-    },
-});
 
 /**
  * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `rooms.*`。
@@ -338,6 +281,59 @@ export const botsApi = RpcSchema.group({
 
 export const chatApi = RpcSchema.group({
     children: {
+        /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
+        list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 以**指定 bot** 的身份往房间里发一条 —— 跨 bot 通信的唯一入口。
+         *
+         * `author` **没有默认值**：不给就报错。谁说的话必须由调用方显式写清楚，
+         * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
+         */
+        post: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                text: z.string().min(1).describe('消息正文（纯文本，不可空）'),
+                author: Id.describe('以哪个 bot 身份发 —— 跨 bot 通信必填，不会默认成人说的'),
+            },
+            output: Any,
+        }),
+        /*
+         * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+         * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
+         * 留在这里只会让「房」看起来有生命周期。
+         */
+        // 「把已有 bot 拉进房间」没了：成员 = 类型角色表（2026-11-24 裁）。
+        // 要往某类房间里加人 ⇒ 去角色页给那个类型建一个角色，该类所有房间同时生效。
+        /**
+         * 上报「这个房间我看到 seq 了」（未读水位，2026-11-26）。
+         *
+         * 客户端在**房间打开且页面可见**时上报（`seq` 不传 = 推到这个房间当前最后一条）；
+         * 服务端只前进不后退（迟到的旧上报不能把水位拉回去，否则那个房间永远有未读）。
+         *
+         * `seq` 留成可选是故意的：UI 表达的是“我在看这个房间”，它没有理由知道全局 seq。
+         */
+        markRead: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                seq: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional()
+                    .describe('看到第几条 seq（缺省 = 这个房间当前最后一条）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 这一摊停没停（2026-12-10，u239 / u57）。
+         *
+         * 状态落在 **bot 行**上（`bots.state`）：领域就是 bot，房间状态与 bot 状态是同一个人。
+         * `paused` / `stopped` 的含义是「重启也别自动续跑」—— 判据在 `BotActor.recover()`。
+         */
+        /*
+         * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
+         * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `roomStatusOf`）。
+         */
         /**
          * 打开房间要的三份：items / deliveries / asks（answered 一起回）。
          *
@@ -925,7 +921,7 @@ export const attachmentApi = RpcSchema.group({
  * 为什么不写在各处 `RpcSchema.unary({ desc })`：38 条并排才看得出「名字是不是撞车了」
  * 「哪几个其实该合并」，而改方法时翻 340 行找定义很容易漏。这张表就是给人看的同一份东西。
  *
- * 写用途不写动作：`rooms.list` 不是「列出房间」，而是「侧栏要什么就一次拿全」。
+ * 写用途不写动作：`chat.list` 不是「列出房间」，而是「侧栏要什么就一次拿全」。
  * 模型读 apiHelp 是为了判断「该不该用这个」，不是想知道它内部干了什么。
  */
 export const METHOD_DESC: Readonly<Record<string, string>> = {
@@ -936,12 +932,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'traces.series': '一轮一行：system/tools/messages/总字节 + system 指纹（画曲线、判 system 跳变）',
     'traces.recent': '最近的 span（先内存环，缺这个房间就读盘）：问「哪条慢 / 失败 / 首包久」',
     // —— 房间 ——
-    'rooms.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
-    'rooms.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
-    'rooms.create': '新建项目或任务房间；任务房间的 data 里放 title / body / dir',
-    'rooms.update': '改房间名、换模型、写 data（任务 body 也走这里）',
-    'rooms.remove': '删房间；删项目会连带它的任务，返回 deleted 列表',
-    'rooms.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
+    'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
+    'chat.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
+    'chat.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
     // —— 角色（原 bot）——
     'bots.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
     'bots.setModel': '给某个 bot 设模型（这一行就是它的全部配置）',
@@ -1208,7 +1201,6 @@ export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
     children: {
         info: RpcSchema.unary({ input: {}, output: Any }),
-        rooms: roomsApi,
         tasks: tasksApi,
         projects: projectsApi,
         bots: botsApi,

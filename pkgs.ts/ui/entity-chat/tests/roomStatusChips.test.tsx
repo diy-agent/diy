@@ -37,7 +37,7 @@ const flush = async (): Promise<void> => {
 
 beforeEach(async () => {
     setDiy2Client({
-        rooms: {
+        chat: {
             list: async () => [
                 // 甲：2 个席位在跑（房间数应只算 1）+ 1 个提问
                 { ...rooms[0], running: 2, pendingAsks: 1 },

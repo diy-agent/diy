@@ -1,7 +1,7 @@
 // bot 相位 —— 穷举三个输入的组合，钉住「谁排在前面」与「哪些结局要你管」。
 //
 // 这张表取代了 `server/app.ts` 里那条 if 链（用户 2026-11-29：bot 就是轮次关系，
-// 不该自己再有一套状态）。之前的病是：同一个优先级在两处各写一遍，`rooms.list.broken`
+// 不该自己再有一套状态）。之前的病是：同一个优先级在两处各写一遍，`chat.list.broken`
 // 用「outcome !== done」、`BotRow.state` 用优先级链 —— 两边都对但没人写清为什么不同。
 
 import { describe, expect, it } from 'vitest';

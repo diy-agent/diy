@@ -132,7 +132,7 @@ export interface TurnFactSource {
 /**
  * 造一个「(房间, bot) → 它最后一轮的结局」查询器。
  *
- * `rooms.list`（侧栏红图标）与 `bots.rows`（三级表格）**共用一份** —— 各算一份迟早走散，
+ * `chat.list`（侧栏红图标）与 `bots.rows`（三级表格）**共用一份** —— 各算一份迟早走散，
  * 用户 2026-11-26 看到的就是“表格说「出错」，侧栏图标却什么事都没有”。
  *
  * 两个来源必须合成：bot 自己最后一条 item 定住「它最后一轮的 turnId」，**结局**在轮级事实里。
@@ -140,7 +140,7 @@ export interface TurnFactSource {
  * **点查，不是全表投影**（2026-11-28 改）：早先这里先把两条全表投影（`lastItemPerBot` /
  * `lastFactPerTurn`）算成 Map 再查。那两条 SQL 的分组键是两个 json 表达式，SQLite 只能
  * `SCAN ... USING INDEX` 从头扫到尾 —— 真库 4.3 万条 / 148MB 时**一次 272ms**，而
- * `rooms.list` 每次刷新都要它（TTL 5s 还比轮询间隔长不了多少，等于一直在重算）。
+ * `chat.list` 每次刷新都要它（TTL 5s 还比轮询间隔长不了多少，等于一直在重算）。
  * 改成逐 (房间, bot) 的 seek 后同样的 109 个查询合计 **2.8ms**（实测，96 倍）：
  * 索引 `(entity_id, json_extract(item,'$.author.id'), seq)` 是现成的，
  * `ORDER BY seq DESC LIMIT 1` 只读命中那一行。
@@ -229,11 +229,11 @@ function turnOfFact(roomId: string, botId: string, fact: Item): BotLastTurn {
 /**
  * 带 **TTL 缓存**的 turn lookup（2026-11-26 页面卡顿整治；2026-11-28 改成点查缓存）。
  *
- * 为什么要缓存：`bots.rows` 与 `rooms.list` 每隔 1.5~6 秒拉一次，三个 agent 在跑时几乎不停。
+ * 为什么要缓存：`bots.rows` 与 `chat.list` 每隔 1.5~6 秒拉一次，三个 agent 在跑时几乎不停。
  * 旧实现缓存的是**整张投影**，一次失效就要重算全表 272ms；现在底层已改成点查（一条 seek），
  * 缓存的是**单个 (房间, bot) 的结果** —— 命中几乎不要钱，未命中也就几十微秒。
  *
- * 为什么不干脆删掉缓存：`rooms.list` 一次要问 100 多个 (房间, bot)，命中能省掉大半的语句开销；
+ * 为什么不干脆删掉缓存：`chat.list` 一次要问 100 多个 (房间, bot)，命中能省掉大半的语句开销；
  * 而数据粒度本来就是「上一轮的结局」，**5s 的滞后没人看得出来**（在跑 / 等回答是内存态，另有来源）。
  * 为什么不用「seq 变了就失效」：agent 在跑时每秒都在写 item，那样会 100% 命中不了。
  *

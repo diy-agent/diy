@@ -166,13 +166,13 @@ interface ShellState {
      * 容器 id → 那些待答提问的**第一句题干**（侧栏 `?` 的 tooltip：`?` 只说几个，
      * 这里说问的是什么 —— 用户报的「进会话不知道是哪个」就是这一步缺的）。
      *
-     * 同样来自 `diy2.rooms.list` 的投影（服务端一次算好，别逐房间问）；当前房间由会话流同步更新。
+     * 同样来自 `diy2.chat.list` 的投影（服务端一次算好，别逐房间问）；当前房间由会话流同步更新。
      */
     pendingAskTitles: Record<string, string[]>;
     /**
      * 容器 id → 在跑成员数（侧栏每一行的呼吸态）。
      *
-     * 两个来源：`rooms.list` 的 `running`（初值）与**全局活动流**（`ActivityFrame`，实时）。
+     * 两个来源：`chat.list` 的 `running`（初值）与**全局活动流**（`ActivityFrame`，实时）。
      * 在跑的房间才在表里 —— 与 `pendingAsks` 同一约定（0 不占键）。
      *
      * 为什么不从「当前房间的 speaking 快照」推：那只看得到一个房间，而侧栏是跨房间的
@@ -184,7 +184,7 @@ interface ShellState {
      *
      * 与 `running` 同一约定（0 不占键）。它是**系统状态**不是“要你动手”：
      * 侧栏用一颗灰旋转表达“排着队，马上轮到它”，不进标题栏那颗红点。
-     * 只有 `rooms.list` 一个来源（服务端每 30s 投影一次），没有活动流。
+     * 只有 `chat.list` 一个来源（服务端每 30s 投影一次），没有活动流。
      */
     queued: Record<string, number>;
     /**
@@ -491,10 +491,10 @@ export function useBrokenOf(roomId: string): number {
  * 老传输层没有这个能力就沉默：未读只是“更清楚”，不该因为上报失败而报错。
  */
 export async function markRead(roomId: string, seq?: number): Promise<void> {
-    const api = client.rooms as { markRead?: (id: string, seq?: number) => Promise<unknown> } | undefined;
+    const api = client.chat as { markRead?: (id: string, seq?: number) => Promise<unknown> } | undefined;
     if (api?.markRead === undefined) return;
     await api.markRead(roomId, seq);
-    // 乐观清掉本地的未读：否则侧栏蓝点要等下一次 `rooms.list`（30s 一次）才灭 ——
+    // 乐观清掉本地的未读：否则侧栏蓝点要等下一次 `chat.list`（30s 一次）才灭 ——
     // 用户已经在这个房间里看着它了，“还有 3 条未读”再挂着 30 秒就是在骗人
     if ((state.unread[roomId] ?? 0) > 0) {
         const next = { ...state.unread };
@@ -998,7 +998,7 @@ export async function refreshBotProfiles(): Promise<void> {
     emit({ ...state, botProfiles: profiles, bots });
 }
 
-/** 活动流已经报过帧（含首帧）⇒ 此后 `running` 以它为准，不再看 `rooms.list` 的初值 */
+/** 活动流已经报过帧（含首帧）⇒ 此后 `running` 以它为准，不再看 `chat.list` 的初值 */
 let activityLive = false;
 let activityFeedUnsub: (() => void) | undefined;
 
@@ -1013,10 +1013,10 @@ function sameRunning(a: Record<string, number>, b: Record<string, number>): bool
 /**
  * 订阅**实例级活动**（谁在跑 / 几个作业在跑）。
  *
- * 为什么不用轮询：`rooms.list` 要算全部房间的草稿 / 待答 / 末条时间，而这里只推已算好的
+ * 为什么不用轮询：`chat.list` 要算全部房间的草稿 / 待答 / 末条时间，而这里只推已算好的
  * 快照；而且 turn 起停本来就是一个事件（服务端 `syncRunning`），没理由让界面猜。
  *
- * 老传输层没有这个能力（`subscribeActivity` 可选）：那就只靠 `rooms.list` 的 `running`
+ * 老传输层没有这个能力（`subscribeActivity` 可选）：那就只靠 `chat.list` 的 `running`
  * 初值 —— 图标会停在 30s 前的样子，但不会错到报警。
  */
 function watchActivityFeed(): void {
@@ -1036,7 +1036,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     // 模型目录跟着同一趟回来（真源 model.yaml；界面不再自带 provider 表）：
     // 走 `diy2.models.list`，与 rooms / bots 共用同一条 RPC 连接
     const [rooms, botRows, catalog] = await Promise.all([
-        client.rooms.list(),
+        client.chat.list(),
         // 老客户端 / 测试的假客户端可能还没有这条通道 —— 没有就当空表（房间照样列得出来）
         client.bots?.list === undefined ? Promise.resolve([]) : client.bots.list(),
         client.models.list(),

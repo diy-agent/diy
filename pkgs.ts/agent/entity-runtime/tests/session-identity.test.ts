@@ -104,11 +104,11 @@ describe('S4 调用方给的 attrs 不被身份覆盖', () => {
 
 describe('S5 不在 turn 里的 span 不强加身份', () => {
     it('裸 startChildSpan 没有 conversation.id（它本来就没有会话线）', () => {
-        endChildSpan(startChildSpan('diy2.rpc', { 'diy2.rpc.method': 'rooms.list' }));
+        endChildSpan(startChildSpan('diy2.rpc', { 'diy2.rpc.method': 'chat.list' }));
         const span = spans.getFinishedSpans()[0]!;
         expect(span.attributes['gen_ai.conversation.id']).toBeUndefined();
         // 但调用方给的属性照旧在
-        expect(span.attributes['diy2.rpc.method']).toBe('rooms.list');
+        expect(span.attributes['diy2.rpc.method']).toBe('chat.list');
     });
 });
 
@@ -151,7 +151,7 @@ describe('S7 每条 span 都带 `diy2.turn.id`（按「轮」筛的前提）', (
     });
 
     it('turn 之外的裸 span 不会被塞上 turnId（它们本来就不属于任何一轮）', () => {
-        endChildSpan(startChildSpan('diy2.rpc', { 'diy2.rpc.method': 'rooms.list' }));
+        endChildSpan(startChildSpan('diy2.rpc', { 'diy2.rpc.method': 'chat.list' }));
         const span = spans.getFinishedSpans()[0]!;
         expect(span.attributes['diy2.turn.id']).toBeUndefined();
     });

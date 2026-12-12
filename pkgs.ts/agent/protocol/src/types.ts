@@ -152,7 +152,7 @@ export interface Bot {
  * `interrupted` 是唯一一个**不是** `endItems()` 产出的结局：进程崩在收尾前什么都来不及落，
  * 靠 `turn_open` 表在下次启动时补一条 `notice(kind: 'interrupted')` 才认得出。
  *
- * 侧栏图标变红（`rooms.list` 的 `broken`）靠它，所以它不属于 bot-overview 专属，保留。
+ * 侧栏图标变红（`chat.list` 的 `broken`）靠它，所以它不属于 bot-overview 专属，保留。
  */
 export type BotOutcome =
     | 'done'
@@ -982,7 +982,7 @@ export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
  *
  * 为什么需要它：房间流只盖「你在看的那个房间」，而用户在别人的页 / 导航收起时
  * 也想知道「现在有没有活在跑」（侧栏每一行、标题栏那颗图标）。三个选择里选了
- * 「服务端推一条全量快照」而不是「调快 `rooms.list` 轮询」：轮询要算全部房间的
+ * 「服务端推一条全量快照」而不是「调快 `chat.list` 轮询」：轮询要算全部房间的
  * 草稿 / 待答 / 末条时间，房间一多就白烧；而这里推的是**已算好的结果**，只在
  * turn 起停 / 作业起停时发一次。
  *

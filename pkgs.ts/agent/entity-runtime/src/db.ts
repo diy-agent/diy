@@ -1083,7 +1083,7 @@ export interface Store {
      * 某个 (房间, bot) 的最后一条带 author 的条目 —— `lastItemPerBot` 的**点查版**。
      *
      * 为什么要它（2026-11-28）：投影版的分组键是两个 json 表达式，SQLite 只能**全索引扫**
-     * （`SCAN ... USING INDEX`，真库 4.3 万条时一次 272ms），而 `rooms.list` 每隔几秒就要问一遍
+     * （`SCAN ... USING INDEX`，真库 4.3 万条时一次 272ms），而 `chat.list` 每隔几秒就要问一遍
      * 「每个成员上一轮的结局」。这里 `ORDER BY seq DESC LIMIT 1` 走 `items_author_seq` 的 seek，
      * 单次约 26µs（同样的 109 个查询：272ms → 2.8ms）。两者语义相同，**热路径用这个**。
      */
@@ -1317,7 +1317,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     }
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
-     * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。
+     * `db.prepare` 每次都会重新编译 SQL，而这两条在 `chat.list` 里每次上百次 —— 留个句柄复用。
      */
     /** 已经念过 warn 的事件类型（每个 kind 只念一次） */
     const stmts: {
@@ -1334,7 +1334,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     /**
      * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByRoom`）。
      *
-     * 优先用调用方给的（`rooms.list` 手里就有），没有才自己找：
+     * 优先用调用方给的（`chat.list` 手里就有），没有才自己找：
      * **域表（tasks / projects / flow_runs）∪ `entity_items` 里出现过的房间**。
      * 为什么要并上 items：历史上有 items 却没有域行的房间（迁移自检的 `orphan-entity-items`
      * 就是这个），只按域表循环会把它们静默漏掉。
@@ -1591,7 +1591,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         ) WHERE json_extract(item, '$.author.id') IS NULL
             AND json_extract(item, '$.type') IN ('notice', 'error');
         -- 未读计数（unreadByRoom）：按 (entity_id, type, role) 筛出 chat 再 GROUP BY。
-        -- 没有这条索引 = 全表 3.5 万行逐行 json_extract（**实测 926ms**），而 rooms.list
+        -- 没有这条索引 = 全表 3.5 万行逐行 json_extract（**实测 926ms**），而 chat.list
         -- 首屏必经、每 30s 一次 —— 用户 2026-11-26 报“页面很慢”就是它。建完走覆盖索引
         -- **2.2ms**（420 倍）。部分索引只收 chat 行（体积小）；
         -- WHERE 必须与查询里的 json_extract(i.item, '$.type') = 'chat' 逐字一致才命中。

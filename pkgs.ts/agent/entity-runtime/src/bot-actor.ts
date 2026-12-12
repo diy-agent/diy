@@ -252,7 +252,7 @@ export const JOB_HINT_BODY =
  *
  * ## 为什么叫 BotActor 而不是 ChatActor
  *
- * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`rooms.list` 的 id 指向一个
+ * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`chat.list` 的 id 指向一个
  * task / project / flow，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
  * 投递与重投、条目与序号、暂停 / 恢复 / 停止、未结提问、轮次结算与花费。
  * 名字里再写 room 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
@@ -1869,7 +1869,7 @@ export class BotActor {
             this.deps.code?.() === undefined
                 ? ''
                 : '\n**要拿结构化数据、批量查改时用 `run_code`，不要用 bash 拼 CLI**：' +
-                  '代码里直接调后台接口，如 `const rs = await api.rooms.list({}); return rs.length;` —— ' +
+                  '代码里直接调后台接口，如 `const rs = await api.chat.list({}); return rs.length;` —— ' +
                   '返回值是对象不是文本，不用解析、不用猜格式。不确定有哪些方法就 `return apiHelp()`。' +
                   '典型场景：批量读/筛选/聚合、一次改多条、等某个事件（`await api.chat.wait({id, sinceSeq, timeoutMs})`）。' +
                   '**跑构建 / 测试 / 装依赖仍然用 bash** —— 那些是 shell 的活，别绕道代码里跑子进程。';
