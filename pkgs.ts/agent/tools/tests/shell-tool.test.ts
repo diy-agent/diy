@@ -116,6 +116,10 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
         expect(tool.description).not.toContain(process.cwd());
         expect(tool.description).not.toContain('省略 = 房间目录');
         expect(tool.description).toContain('必填');
+        // 给范例（2026-12-12 用户：工具帮助要带范例）—— 范例里同时给 command 与 cwd，
+        // 但**不能带真路径**（同上：描述不许依赖 cwd），用占位符。
+        expect(tool.description).toContain('调用范例');
+        expect(tool.description).toContain('"cwd"');
     });
 
     it('绕开 schema 直接调（缺 cwd）：不执行、不回退，返回「工作目录必填」', async () => {
