@@ -29,7 +29,7 @@ import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, readBoots, recordBoot, stormOf } from './boot-history';
-import { runDelayedRestart, takeRestartAfter } from './restart-after';
+import { runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
 
 // ── 迁移子进程（2026-11-27）────────────────────────────────────
 // 生产产物只有 index.mjs 一个文件，没有单独的 migrate-worker 可 spawn ——
@@ -45,15 +45,24 @@ if (process.argv.includes(MIGRATE_WORKER_FLAG)) {
 // 当新实例。必须在读参数 / 装配之前分流 —— 两个 helper 参数要从 argv 里摘掉，
 // 否则服务端的选项解析器不认识它们（见 ./restart-after 的文件头，为什么不用 launchd）。
 let entryArgv = process.argv.slice(2);
+/** 本进程是不是 `--after` 派出来的（启动行与启动史要如实说「谁拉起的」，别让它看起来像 launchd 守护） */
+let restartPlan: RestartAfterPlan | null = null;
 try {
     const taken = takeRestartAfter(entryArgv);
     if (taken !== null) {
         entryArgv = taken.argv;
+        restartPlan = taken.plan;
         const { plan } = taken;
         const who = plan.victimPid === null ? '（没有在跑的实例）' : `（旧 pid=${String(plan.victimPid)}）`;
         // 此时 appLog 还没装（它要读配置），只走 stdout —— 调用方已把 fd 接到 <home>/log/stdout.log
         console.log(`[diy2:boot] 延迟重启：${String(plan.seconds)}s 后接管${who}`);
         const outcome = await runDelayedRestart(plan);
+        if (plan.victimPid !== null && outcome === 'none') {
+            // 睡醒发现目标已经不在了（多半是这期间有人 `diy2 stop`）：按「重启」语义收手，
+            // 别把一个刚被停掉的实例又拉起来。
+            console.log('[diy2:boot] 旧实例已不在（被停掉了？）—— 不自动起新实例，退出');
+            process.exit(0);
+        }
         console.log(`[diy2:boot] 旧实例已停（${outcome}），继续启动`);
     }
 } catch (error) {
@@ -105,12 +114,16 @@ const boot = appLog.open('boot');
 // 比日志可靠，关闭时的批量日志经常来不及 flush（那次 171 次启动只留下 11 条关闭行）。
 const chain = await snapshotChain();
 const parentCommand = chain.hops[0]?.command;
+// `--after` 派出的进程在睡醒时父 CLI 早已退出（父链会显示成 launchd）—— 启动史里记真实原因，
+// 否则过几天没人能从 boot.jsonl 看出「这次是谁拉起来的」。
+const launchVia =
+    restartPlan === null ? parentCommand : `diy2 web --after ${String(restartPlan.seconds)}s（延迟重启）`;
 await recordBoot(config.home, {
     at: Date.now(),
     pid: process.pid,
-    ...(parentCommand === undefined ? {} : { parent: parentCommand }),
+    ...(launchVia === undefined ? {} : { parent: launchVia }),
 });
-boot.info(`由 ${describeLauncher(chain)} 拉起`);
+boot.info(`由 ${describeLauncher(chain, restartPlan)} 拉起`);
 const storm = stormOf(await readBoots(config.home), Date.now());
 if (storm.count >= STORM_WARN_COUNT) {
     const minutes = Math.round(storm.windowMs / 60_000);
@@ -304,9 +317,20 @@ const { port } = await listenWithStickyPort(config, server).catch(badStartup);
  * 所以命令要压成一行、截断（`ps` 的 command 可能很长），末尾补上 `launchd`
  * 表示链条走到了 pid 1（被托管、不是终端前台）。
  */
-function describeLauncher(chain: ParentChain): string {
-    // 一条跳都拿不到 + 挂在 pid 1 下：拉起它的进程已经退了（`--after` 派出的延迟重启就是这种，
-    // 父 CLI 先返回）。说「launchd」会让人以为真有个 job 在守护它，所以把这条可能性说全。
+function describeLauncher(chain: ParentChain, plan: RestartAfterPlan | null): string {
+    const chainText = describeChain(chain);
+    if (plan !== null) {
+        // 父 CLI 早就退出了（它 spawn 完就返回），光看父链会显示成 launchd ——
+        // 把「其实是 `--after` 派出来的」写在前面，再附上父链。
+        return `diy2 web --after ${String(plan.seconds)}s（延迟重启；父链：${chainText}）`;
+    }
+    return chainText;
+}
+
+/** 父链 → 一行人话（`describeLauncher` 的纯展示部分） */
+function describeChain(chain: ParentChain): string {
+    // 一条跳都拿不到 + 挂在 pid 1 下：拉起它的进程已经退了。说「launchd」会让人以为
+    // 真有个 job 在守护它，所以把这条可能性说全。
     if (chain.hops.length === 0) {
         return chain.fromLaunchd ? 'launchd（父进程已退出：被守护，或拉起它的进程先退了）' : '未知（ps 读不到父进程）';
     }
@@ -352,18 +376,20 @@ const shutdown = (signal: string): void => {
     // 批量日志的缓冲还没刷完进程就没了。2026-12-12 那次事故：171 次启动只留下 11 条
     // 「SIGTERM → 关闭」，事后完全无法从日志还原「每隔多久被杀一次」。这里等 flush 与
     // server.close 任一完成都先走 exit，但**flush 有机会跑**（最多让 1.5s 的兜底兜住）。
+    const finish = (): void => process.exit(0);
+    // 先让各子系统收尾（`close()` 期间还可能写最后几行日志），**再** flush ——
+    // 反过来（先关日志、后 close）会把收尾期的日志写进已关闭的处理器，等于又丢一遍。
+    // 刻意**不删** app.port：它记的是「下次用哪个端口」，删了下次就换成内核随机端口。
+    app?.close();
+    migrator?.close();
+    void retract();
     const flush = Promise.allSettled([appLog.shutdown(), tracing.shutdown()]);
     const closed = new Promise<void>((done) => {
         server.close(() => {
             done();
         });
     });
-    const finish = (): void => process.exit(0);
     void Promise.allSettled([flush, closed]).then(finish);
-    // 刻意**不删** app.port：它记的是「下次用哪个端口」，删了下次就换成内核随机端口。
-    app?.close();
-    migrator?.close();
-    void retract();
     // 长连接（SSE）可能挂住 close，flush 也可能等导出超时：兜底硬退
     setTimeout(finish, 1500).unref();
 };

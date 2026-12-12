@@ -110,4 +110,9 @@ describe('runDelayedRestart', () => {
     it('秒数 0 + 没有旧实例 → 立即继续（不报错）', async () => {
         expect(await runDelayedRestart({ seconds: 0, victimPid: null })).toBe('none');
     });
+
+    it('睡醒发现目标已被停掉 → none（入口据此不启动：别把刚停的实例又拉起来）', async () => {
+        const outcome = await runDelayedRestart({ seconds: 0, victimPid: 9 }, { isAlive: () => false });
+        expect(outcome).toBe('none');
+    });
 });

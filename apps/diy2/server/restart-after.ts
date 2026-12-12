@@ -129,12 +129,19 @@ export async function waitVictimGone(pid: number | null, opts: WaitVictimOptions
     }
 }
 
-/** 先睡 `seconds` 秒，再停旧实例（返回停的结果，给入口打一行日志） */
+/**
+ * 先睡 `seconds` 秒，再停旧实例（返回停的结果，给入口打一行日志）。
+ *
+ * 睡醒第一件事是**确认目标还在**：调用方可能在这 N 秒里 `diy2 stop` 了 ——
+ * 那就按「重启」语义收手（返回 'none'，入口不启动新实例），而不是把一个刚被停掉的实例
+ * 又拉起来（那种「我明明停了它」的场面比不重启更难查）。
+ */
 export async function runDelayedRestart(
     plan: RestartAfterPlan,
     opts: WaitVictimOptions = {},
 ): Promise<VictimOutcome> {
     const sleep = opts.sleep ?? defaultSleep;
     if (plan.seconds > 0) await sleep(plan.seconds * 1000);
+    if (plan.victimPid !== null && !(opts.isAlive ?? defaultAlive)(plan.victimPid)) return 'none';
     return waitVictimGone(plan.victimPid, opts);
 }

@@ -143,6 +143,9 @@ export async function processHop(pid: number): Promise<{ hop: ParentHop; ppid: n
     try {
         const { stdout } = await execFileAsync('ps', ['-o', 'ppid=,command=', '-p', String(pid)], {
             encoding: 'utf8',
+            // 启动路径上的调用：`ps` 卡住（系统挂起 / 进程树异常）不许把启动一起拖死
+            timeout: 2_000,
+            killSignal: 'SIGKILL',
         });
         const line = stdout.trim();
         if (line === '') return null;

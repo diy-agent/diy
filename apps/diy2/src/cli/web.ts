@@ -169,13 +169,18 @@ export function webHandler(moduleDir: string) {
                 // **先返回**，把「睡 N 秒→停旧→自己顶上」交给一个独立进程（见 server/restart-after）。
                 // 为什么不是这里 sleep：CLI 是调用方（agent 的 bash 工具）的子进程，
                 // 它一挂就一起没了 —— 2026-12-12 的 launchctl keepalive 就是这么被发明出来的。
+                //
+                // 端口：`--restart` 的语义是「回到原来那个地址」，不是「再随机挑一个」。
+                // 显式 `--port`（非 0）优先；否则钉在旧实例的实际端口上 ——
+                // 否则 `--port 0` 起的实例延迟重启后会漂到别的端口，调用方的 URL 立刻失效。
+                const restartPort = overrides.port !== undefined && overrides.port !== 0 ? overrides.port : mine.port;
                 const argv = [
                     entry,
                     RESTART_AFTER_FLAG,
                     String(input.after),
                     RESTART_KILL_FLAG,
                     String(mine.pid),
-                    ...toArgv(overrides),
+                    ...toArgv({ ...overrides, port: restartPort }),
                 ];
                 const logFd = openDetachLog(config.home);
                 const stdio: StdioOptions = logFd === null ? 'ignore' : ['ignore', logFd, logFd];
