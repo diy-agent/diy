@@ -84,7 +84,7 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botStateOf, needsAttentionOutcome } from '@diy-agent/protocol';
+import { botPhaseOf, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -93,7 +93,7 @@ import type {
     Author,
     Bot,
     BotRow,
-    BotState,
+    BotPhase,
     Item,
     JobRunRow,
     ModelConfigSnapshot,
@@ -2446,10 +2446,10 @@ export async function createDiy2App(opts: {
                             const modelKey = instance?.modelKey ?? role?.modelKey;
                             const turn = turnOf(spec.id, candidate.botId);
                             const ask = asking.get(candidate.botId);
-                            // 唯一派生点（`protocol/bot-state.ts`）：running > asking >
+                            // 唯一派生点（`protocol/bot-phase.ts`）：running > asking >
                             // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
                             // 这里一条 if 链、`rooms.list` 另一条，两边慢慢走散。
-                            const state: BotState = botStateOf({
+                            const state: BotPhase = botPhaseOf({
                                 running: running.has(candidate.botId),
                                 asking: ask !== undefined,
                                 outcome: turn?.outcome,
