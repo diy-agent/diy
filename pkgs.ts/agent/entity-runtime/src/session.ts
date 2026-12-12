@@ -10,7 +10,7 @@
 // **不发起任何房间级动作**：投影出的条目、投递状态、回合结束、压缩事件都通过
 // `subscribe()` 交给房间。房间负责编号、持久化、广播、结论发布。
 //
-// 不做：路由、持久化、SSE —— 那些属于 RoomActor。
+// 不做：路由、持久化、SSE —— 那些属于 BotActor。
 
 import type { CompactEstimate, EventOrigin, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -522,7 +522,7 @@ export class BotSession {
      *
      * 为什么需要：工具里有一部分是**宿主能力**，它可能比 session 晚就绪 ——
      * `run_code` 依赖的进程内 RPC client 在建完 handlers 之后才有。session 通常在
-     * `RoomActor` 构造时就建好（上下文 / 统计不等第一条消息），那一刻拿到的工具集
+     * `BotActor` 构造时就建好（上下文 / 统计不等第一条消息），那一刻拿到的工具集
      * 可能是「降级版」。留着这个入口让房间在每轮取 session 时对齐一次。
      */
     setTools(tools: ToolSet | undefined): void {

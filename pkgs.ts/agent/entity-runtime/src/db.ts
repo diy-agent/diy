@@ -1043,7 +1043,7 @@ export interface Store {
     /**
      * 房间 id → 「还在排队、没被开始处理」的投递条数（`state='pending'`）。0 不占键。
      *
-     * 为什么要有（2026-12-08）：侧栏的「N 条消息等着」以前是读 `RoomActor.queuedByBot()`
+     * 为什么要有（2026-12-08）：侧栏的「N 条消息等着」以前是读 `BotActor.queuedByBot()`
      * —— 而那要求**这个房间的 actor 已经建出来**。问题在于启动不再预建 actor（房间可能
      * 从没被打开过），于是「看起来没事、其实排着队」这件事就看不见了。
      *
@@ -3627,7 +3627,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 生命周期状态在 **bot 行**上（2026-12-10，u239：`room_status` 退役）。
          *
          * 「这一摊停没停」本来就是 bot 的事：领域就是 bot，房间状态与 bot 状态是同一个人。
-         * 读接口沿用旧名（调用方只有 `RoomActor.recover`），语义从「房间状态」变成「这个 bot 的状态」。
+         * 读接口沿用旧名（调用方只有 `BotActor.recover`），语义从「房间状态」变成「这个 bot 的状态」。
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
         roomStatusOf(roomId: string): RoomStatus {

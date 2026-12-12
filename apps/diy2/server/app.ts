@@ -1,10 +1,10 @@
 // server/app.ts —— diy2 的 HTTP/SSE 适配层：**只产出 handler，不 listen**。
 //
-// 领域逻辑全在 `RoomActor`（entity-runtime/src/room.ts）：成员、路由、结论、
+// 领域逻辑全在 `BotActor`（entity-runtime/src/room.ts）：成员、路由、结论、
 // 回合与顺序、会话池、压缩。这里只做四件事：
 //   1. 解析请求 / 回 JSON
 //   2. 房间订阅（同一房间多个请求共享一条 SSE）
-//   3. 把 RoomActor 的事件转成 SSE
+//   3. 把 BotActor 的事件转成 SSE
 //   4. 进程内的房间与 bot 装配（种子数据）
 //
 // 为什么不再是「import 即 listen」（##dev-app 构建对齐）：老写法把「监听哪个端口 / 读哪个
@@ -48,7 +48,7 @@ import { APP_ID, type Diy2Config } from './config';
 import { openLog } from './log';
 
 import {
-    RoomActor,
+    BotActor,
     TOOL_RESULT_OFFLOAD_CHARS,
     createJobRegistry,
     createCachedTurnLookup,
@@ -65,7 +65,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, FlowRun, RoomActorDeps, RoomEvent, Store } from '@diy-agent/entity-runtime';
+import type { CompactEvent, FlowRun, BotActorDeps, RoomEvent, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -266,7 +266,7 @@ let stopSnapshotRefresh: (() => void) | undefined;
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
 /** roomId → 聚合根（房间的领域对象） */
-let rooms = new Map<string, RoomActor>();
+let rooms = new Map<string, BotActor>();
 /**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
  * 收口通知按归属串 `<roomId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
@@ -469,11 +469,11 @@ export function allowsStartWorkflow(type: Room['type']): boolean {
     return type !== 'workflow';
 }
 
-function actorOf(spec: Room): RoomActor {
+function actorOf(spec: Room): BotActor {
     let actor = rooms.get(spec.id);
     if (actor === undefined) {
         const cwd = cwdOf(spec);
-        const deps: RoomActorDeps = {
+        const deps: BotActorDeps = {
             spec,
             store,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
@@ -571,7 +571,7 @@ function actorOf(spec: Room): RoomActor {
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
             deviceHome: config.deviceHome,
-            // 传 thunk 不传值：`bootstrapRooms()` 建 actor 时 `codeHost` 还没赋值（见 `RoomActorDeps.code`）
+            // 传 thunk 不传值：`bootstrapRooms()` 建 actor 时 `codeHost` 还没赋值（见 `BotActorDeps.code`）
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
@@ -630,7 +630,7 @@ function actorOf(spec: Room): RoomActor {
          * 而不是靠提示词嘱咐它「别这么做」。
          */
         if (!allowsStartWorkflow(spec.type)) delete deps.startWorkflow;
-        actor = new RoomActor(deps);
+        actor = new BotActor(deps);
         rooms.set(spec.id, actor);
         // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
         store.saveRoom(spec);
@@ -869,8 +869,8 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
 /**
  * 取房间 actor：**没有就现造**（2026-12-08 懒建）。
  *
- * 为什么变了：启动时逐个房间 `new RoomActor` 的代价是「房间数 × 每房一次会话重放」——
- * 真库 CPU profile 里 `bootstrapRooms` 占启动的 **92.3%**、其中 `RoomActor` 构造占 **90.8%**
+ * 为什么变了：启动时逐个房间 `new BotActor` 的代价是「房间数 × 每房一次会话重放」——
+ * 真库 CPU profile 里 `bootstrapRooms` 占启动的 **92.3%**、其中 `BotActor` 构造占 **90.8%**
  * （`sessionOf` 55% + `primeResumeSpend` 33.5%，两者都在重放 `.jsonl`）。
  * 而用户要的只是「把库里的列表显示出来」——列表数据全在 `store` 里，不需要 actor。
  *
@@ -881,7 +881,7 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
  * 「**已激活房间的缓存**」。真源是 `store.listRooms()`。任何遍历「所有房间」的地方
  * （侧栏 / 活动帧 / 角色刷新）都不能再拿 `rooms.values()` 当全集 —— 详见各调用点的注释。
  */
-function roomOf(id: string): RoomActor | undefined {
+function roomOf(id: string): BotActor | undefined {
     const hot = rooms.get(id);
     if (hot !== undefined) return hot;
     const spec = store.listRooms().find((room) => room.id === id);
@@ -893,7 +893,7 @@ function roomOf(id: string): RoomActor | undefined {
 }
 
 /** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
-function requireRoom(id: string): RoomActor {
+function requireRoom(id: string): BotActor {
     const actor = roomOf(id);
     if (actor === undefined) throw new Error(`房间不存在：${id}`);
     return actor;
@@ -966,10 +966,10 @@ async function bootstrapRooms(): Promise<void> {
         );
         // ── 这里**不再构造 actor**（2026-12-08，启动慢的根因）──────────────
         //
-        // 以前每个房间都会 `actorOf(spec)`：`new RoomActor` 要建 RoomLog、恢复提问、
+        // 以前每个房间都会 `actorOf(spec)`：`new BotActor` 要建 RoomLog、恢复提问、
         // **给每个成员建 session 并重放他的 `.jsonl`**、再 `primeResumeSpend()` 重放一遍。
         // 真库 CPU profile（cpu-2026-12-08T18-47-59）：
-        //   bootstrapRooms 92.3% → RoomActor 构造 90.8%（sessionOf 55% + primeResumeSpend 33.5%）
+        //   bootstrapRooms 92.3% → BotActor 构造 90.8%（sessionOf 55% + primeResumeSpend 33.5%）
         // 一份 101MB 的会话文件被 7 个房间各读一遍，于是单房 2~5 秒、整段装配 12 秒、
         // 期间事件循环卡 3~5 秒（`[diy2:lag]` 那一排）。
         //
@@ -985,7 +985,7 @@ async function bootstrapRooms(): Promise<void> {
 }
 
 /**
- * 续跑所有房间的未投递消息（`RoomActor.recover()`）。
+ * 续跑所有房间的未投递消息（`BotActor.recover()`）。
  *
  * 拆出来是因为**时机**：以前它在 `bootstrapRooms()` 末尾、`listen()` 之前跟着跑，于是「端口还没人
  * 能连」时三个房间的续跑已经各自 await compact() → 主请求，UI 一打开看到的就是一屏
@@ -1697,7 +1697,7 @@ export async function createDiy2App(opts: {
      * 包在模型请求最底层 fetch 外面的装饰器（缺省不装）—— **只给 dev 的故障注入用**
      * （`./dev-chaos`：造 429 / 断流 / 首包长尾，验重试与「重试中」那一行）。
      *
-     * 生产入口永远不传：不传时一条 `decorateFetch` 都不会进到 `RoomActorDeps`，
+     * 生产入口永远不传：不传时一条 `decorateFetch` 都不会进到 `BotActorDeps`，
      * 与改动前逐字节相同（见 `providers.ts::modelOf` 的同名参数）。
      */
     decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
@@ -2182,7 +2182,7 @@ export async function createDiy2App(opts: {
                  * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
                  *   · 工作流房的判据改成从 `flow_runs` 派生（`roomStatusOf(房)`，见 db.ts）；
                  *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
-                 * 内部那套 `RoomActor.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
+                 * 内部那套 `BotActor.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
                  * `recover()` 仍按它甄别「重启后要不要续跑」。
                  */
             },

@@ -74,7 +74,7 @@ export interface RoomJobsHost {
 /**
  * 进程级账本（一张表一个进程 —— 包不提供单例，谁 new 谁负责）。
  *
- * **必须与 `RoomActor` 共用同一个实例**：`bash(background:true)` 起的 run 和 `job` 工具
+ * **必须与 `BotActor` 共用同一个实例**：`bash(background:true)` 起的 run 和 `job` 工具
  * 查的是同一张表，否则模型起了活却查不到自己那条。
  */
 export function createJobRegistry(host: RoomJobsHost): RunRegistry {

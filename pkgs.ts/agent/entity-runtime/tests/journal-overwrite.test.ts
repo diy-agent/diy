@@ -8,7 +8,7 @@
 // 谁把第 ④ 步做完，这条会自动从「预期失败」变成「预期成功」→ 立刻红 → 提示把 `.fails` 去掉。
 //
 // ── 机制 ──────────────────────────────────────────────────────
-//   · 每个 RoomActor 有自己的 `sessions: Map<botId, BotSession>`；
+//   · 每个 BotActor 有自己的 `sessions: Map<botId, BotSession>`；
 //   · 每个 BotSession 在轮末 `journal.commit()` **整份重写** `.jsonl`
 //     （`snapshot()` = 自己内存里那份 transcript）；
 //   · 同一个 bot 挂在 N 个房间 ⇒ N 个 BotSession ⇒ 各写各的，**后写的把前面的覆盖掉**。

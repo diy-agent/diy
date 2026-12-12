@@ -796,7 +796,7 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
      * 为什么要缓存：`load()` 要**读整个文件 + 解析每一行 + 重放**。真库实测
      * `bot-01a2227a-…jsonl` 有 **101MB**，而它出现在 7 个工作流房间里 ——
      * 每个房间构造 actor 都各读一遍，启动时就是 7 × 101MB 的重放
-     * （CPU profile 里 `journal.load()` 占 RoomActor 构造的 32.6%）。
+     * （CPU profile 里 `journal.load()` 占 BotActor 构造的 32.6%）。
      *
      * 为什么不直接返回同一份对象：`entries` 数组会被 `BotSession` 原地 push
      * （`session.ts` 里 `this.transcript.push(...)`，而 `this.transcript = seed.entries`）——

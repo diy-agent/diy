@@ -360,7 +360,7 @@ export function closedAtOf(room: Room): number | undefined {
  * 置顶时刻（`data.pinnedAt`）：有值 = 被 pin，值就是 pin 的那一刻。
  *
  * 为什么不是布尔：置顶区要按它排序（后 pin 的在最上面），布尔还得另开一个键放时刻；
- * 取消置顶传 `null` 把键删掉 —— 与 `closedAt` 同一个范式，`RoomActor.update` 把 null 当删除。
+ * 取消置顶传 `null` 把键删掉 —— 与 `closedAt` 同一个范式，`BotActor.update` 把 null 当删除。
  * 时刻只由 UI 盖（`actions.setPinned`）：CLI / 手改 data 直接写 true 不算置顶。
  */
 export function pinnedAtOf(room: Room): number | undefined {

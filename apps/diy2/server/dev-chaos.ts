@@ -40,7 +40,7 @@ export interface ChaosState {
 }
 
 export interface DevChaos {
-    /** 交给 `modelOf` 的 fetch 装饰器（通过 `RoomActorDeps.decorateFetch` 一路透传） */
+    /** 交给 `modelOf` 的 fetch 装饰器（通过 `BotActorDeps.decorateFetch` 一路透传） */
     decorate: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
     /** 换剧本：`['status=500']` / `['epipe']` / `['mid-stream-reset@5', ...]`；空数组 = 关掉 */
     apply: (lines: readonly string[]) => { state: ChaosState; rejected: string[] };

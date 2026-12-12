@@ -3,7 +3,7 @@
 // 为什么不是"测 HTTP 接口"：传输马上要换成 diy-rpc。要锁的是**端口契约**（UI 只依赖它），
 // 而不是某一种线缆。于是：
 //
-//   · in-process —— 直接调 RoomActor，零网络
+//   · in-process —— 直接调 BotActor，零网络
 //   · json-wire  —— 同样的调用，但每条命令/事件过一次 JSON（模拟序列化边界）
 //   · 将来       —— 加一个 rpc 实现进 transports，场景一条都不改
 //

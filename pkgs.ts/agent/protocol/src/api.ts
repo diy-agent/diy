@@ -115,7 +115,7 @@ export const roomsApi = RpcSchema.group({
          * 这一摊停没停（2026-12-10，u239 / u57）。
          *
          * 状态落在 **bot 行**上（`bots.state`）：领域就是 bot，房间状态与 bot 状态是同一个人。
-         * `paused` / `stopped` 的含义是「重启也别自动续跑」—— 判据在 `RoomActor.recover()`。
+         * `paused` / `stopped` 的含义是「重启也别自动续跑」—— 判据在 `BotActor.recover()`。
          */
         /*
          * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
@@ -681,7 +681,7 @@ export const linksApi = RpcSchema.group({
  * （会动分支、会花配额）。所以「谁该恢复」这件事该由人看一眼再点，而不是默认全推。
  *
  * 与自动续跑的关系：`--resume auto`（真生产缺省）仍然是自动的 —— 这一组是**另一条路**，
- * 由 `--resume off` + 界面上勾选来替代它。两条路都用 `RoomActor.recover()` 与
+ * 由 `--resume off` + 界面上勾选来替代它。两条路都用 `BotActor.recover()` 与
  * `FlowHost.recoverActive()`，不存在第二份实现。
  */
 /**

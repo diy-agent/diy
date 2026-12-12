@@ -1,7 +1,7 @@
 // boot-lazy.test.ts —— 启动**不构造房间 actor**，但列表照常完整（2026-12-08）。
 //
 // 背景（真库实测，CPU profile cpu-2026-12-08T18-47-59）：
-//   启动卡顿的 92.3% 在 `bootstrapRooms`，其中 `RoomActor` 构造占 90.8% ——
+//   启动卡顿的 92.3% 在 `bootstrapRooms`，其中 `BotActor` 构造占 90.8% ——
 //   `sessionOf` 55% + `primeResumeSpend` 33.5%，两者都在重放成员的 `.jsonl`。
 //   一份 101MB 的会话文件被 7 个工作流房间各读一遍 ⇒ 单房 2~5 秒、装配 12 秒、
 //   期间事件循环卡 3~5 秒（`[diy2:lag]` 那一排）。
