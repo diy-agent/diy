@@ -628,7 +628,7 @@ export function useUnreadByRoom(): Record<string, number> {
  *
  * 四类口径（同一个房间可以同时计入多类）：
  *   · asking    —— 有未答提问（`pendingAsks > 0`）
- *   · attention —— 上一轮出错（`broken > 0`，与 `botStateOf` 同一判据）
+ *   · attention —— 上一轮出错（`broken > 0`，与 `botPhaseOf` 同一判据）
  *   · running   —— 有成员在跑（`running > 0`）
  *   · unread    —— 有未读（`unread > 0`）
  *

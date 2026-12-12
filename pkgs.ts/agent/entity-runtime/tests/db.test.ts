@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { describe, expect, it } from 'vitest';
 import { type TaskInput, openStore } from '../src/db';
-import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
+import { TEST_PROJECT_ID, eventsRowCount, openTestStore, seedBot } from './test-store';
 import type { Item, Room } from '../src/types';
 
 const room: Room = {
@@ -324,8 +324,8 @@ describe('任务日志（journal）', () => {
         expect(row['kind']).toBe('decision');
         expect(row['text']).toBe('选了 A');
         expect(row['unit']).toBe('u1');
-        // 2026-12-12（u252）：日志不再走事件流 —— 事件流里一条都没有
-        expect(store.db.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 0 });
+        // 2026-12-12（u252）：日志不再走事件流 —— 事件流里一条都没有（表本身已随迁移 101 删掉）
+        expect(eventsRowCount(store)).toBe(0);
     });
 
     it('删房间连带清掉日志', () => {
@@ -502,11 +502,8 @@ describe('提问（asks）持久化', () => {
         store.setDelivery({ ...base, state: 'working' });
         store.setDelivery({ ...base, state: 'delivered' });
 
-        const rows = store.db
-            .prepare("SELECT event, data FROM events WHERE event LIKE 'delivery.%' ORDER BY seq ASC")
-            .all() as Array<{ event: string; data: string }>;
-        expect(rows).toEqual([]);
-        // 但表里那几步照旧记着（它自己的账）：
+        // 事件流一条都没有（u271 起表也没了）；但表里那几步照旧记着（它自己的账）：
+        expect(eventsRowCount(store)).toBe(0);
         expect(store.listDeliveries(room.id).map((row) => row.state)).toEqual(['delivered']);
     });
 
@@ -521,7 +518,7 @@ describe('提问（asks）持久化', () => {
         store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'room:1', state: 'failed' });
 
         expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-2', botId: 'room:1', state: 'failed' }]);
-        expect(store.db.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 0 });
+        expect(eventsRowCount(store)).toBe(0);
     });
 
     it('撤回（cancelled）同样是终态：进 deliveries，不进事件流', () => {
@@ -529,7 +526,7 @@ describe('提问（asks）持久化', () => {
         store.saveRoom({ ...room, members: [] });
         store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'room:1', state: 'cancelled' });
         expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-3', state: 'cancelled' }]);
-        expect(store.db.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 0 });
+        expect(eventsRowCount(store)).toBe(0);
     });
 
     it('提问只写状态表：每次转换都更新同一行，events 里没有 ask.*（2026-12-11 反向改回）', () => {
@@ -561,11 +558,8 @@ describe('提问（asks）持久化', () => {
         expect(row[0]).toMatchObject({ ask_id: 'ask-1', state: 'answered', settled_at: 200 });
         expect(JSON.parse(row[0]!.answer)).toEqual({ answers: [{ id: 'q1', values: ['a'] }] });
 
-        // 事件流里一条都没有 —— 这就是「不重放」口径
-        const events = store.db
-            .prepare("SELECT COUNT(*) AS n FROM events WHERE event LIKE 'ask.%'")
-            .get() as { n: number };
-        expect(Number(events.n)).toBe(0);
+        // 事件流里一条都没有（u271 起表也删了）—— 这就是「不重放」口径
+        expect(eventsRowCount(store)).toBe(0);
     });
 
     it('作废也写进表，且带着「为什么」（撤回 vs 过期分得清）', () => {

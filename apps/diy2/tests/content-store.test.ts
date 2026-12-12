@@ -93,6 +93,24 @@ describe('S1 拆段与去重', () => {
         expect(steps).toHaveLength(2);
     });
 
+    it('system 的分节在落盘时就算好（u16）：两种存法都带 chunks', async () => {
+        const system = '前言\nhelp:\nabout: x\nvars:\ntask: t\n';
+        // ① 顶层 system 字段；② OpenAI 形状（system 在 messages[0]）
+        recordRequest(home, { at: Date.now(), turnId: 't3', seq: 1, url: 'u', method: 'POST', body: JSON.stringify({ model: 'm', system, messages: [{ role: 'user', content: 'hi' }] }) });
+        recordRequest(home, { at: Date.now(), turnId: 't4', seq: 1, url: 'u', method: 'POST', body: JSON.stringify({ model: 'm', messages: [{ role: 'system', content: system }, { role: 'user', content: 'hi' }] }) });
+        await settle('t3', 1);
+        await settle('t4', 1);
+
+        for (const turnId of ['t3', 't4']) {
+            const [entry] = await listSteps(home, turnId);
+            const manifest = await readManifest(home, dayOf(entry!.at), entry!);
+            const systemSeg = manifest!.segments.find((s) => s.role === 'system' || (s.role === 'message' && s.label === 'system'));
+            expect(systemSeg?.chunks?.map((c) => c.label)).toEqual(['preamble', 'help', 'vars']);
+            // 字节之和 = 正文（不是整条 message 包装的 JSON）
+            expect(systemSeg!.chunks!.reduce((sum, c) => sum + c.bytes, 0)).toBe(Buffer.byteLength(system, 'utf8'));
+        }
+    });
+
     it('正文按原样读回（**不设单条上限**：大文本不截断）', async () => {
         const big = 'x'.repeat(3 * 1024 * 1024);
         recordRequest(home, {

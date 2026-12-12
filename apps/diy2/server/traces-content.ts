@@ -12,10 +12,9 @@
 // 纪律：
 //   · **拿不到就明说**（`source: 'none'` + `note`），不静默给空 —— 「没存」与「存了但是空」
 //     不是一回事（inspect 的 `contentSource` 同口径）。
-//   · 分节在**读时切**：写侧只存整段 system，不为了看板改写入格式。
+//   · 分节**优先用 manifest 里落盘的**（u16：写侧按 help/vars 切好 `{label, bytes, sha}`）；
+//     旧 manifest 没有这一栏时回退现切 —— 两条路是**同一份实现**（`system-chunks.ts`）。
 //   · 不出本机：只读 `<home>/content/`，不碰任何导出口。
-
-import { createHash } from 'node:crypto';
 
 import {
     dayOfEntry,
@@ -25,6 +24,11 @@ import {
     readManifest,
     type SegmentRef,
 } from './content-store';
+import { bytesOf, chunksOfSystem, systemTextOf } from './system-chunks';
+
+// 分节的实现只有一份（写侧 `content-store` 与读端共用）：`system-chunks.ts`。这里再导出，
+// 别处（`traces-read`、测试）照旧从本文件取，不必关心它搬过家。
+export { splitSystem, systemTextOf } from './system-chunks';
 
 export interface ContentChunk {
     readonly label: string;
@@ -67,52 +71,6 @@ export interface ContentReport {
     /** 拿不到时的原因（给人读的一句话；成功时缺席） */
     readonly note?: string;
     readonly steps: readonly ContentStep[];
-}
-
-const shortHash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 12);
-const bytesOf = (text: string): number => Buffer.byteLength(text, 'utf8');
-
-/**
- * 把 system 切成三节：`preamble`（手写前缀）/ `help:` / `vars:`。
- *
- * 为什么按这两个顶层键切而不是按 `#` 标题：信封的顶层键是**协议**（help 在第一行、vars 在
- * 最后一节），而 `#` 标题是内容自己的格式（AGENTS.md 里到处是）—— 按后者切会把一节 AGENTS
- * 拆成十几个碎块，看板反而更乱。
- *
- * 切不出来（没有 `help:` / `vars:`）就整段一节，**不硬造**三节空壳。
- */
-export function splitSystem(system: string): { label: string; text: string }[] {
-    const helpAt = system.search(/(^|\n)help:\n/);
-    const varsAt = system.search(/(^|\n)vars:\n/);
-    if (helpAt < 0 || varsAt < 0 || varsAt < helpAt) return [{ label: 'system', text: system }];
-    // 切片**不重不漏**：三段按原字节首尾相接（合起来 = 原串），这样「分段字节之和」
-    // 才真的能对账；段首那个换行留给显示层去 trim，不在这里悄悄吃掉。
-    const parts: { label: string; text: string }[] = [];
-    const preamble = system.slice(0, helpAt);
-    if (preamble.trim() !== '') parts.push({ label: 'preamble', text: preamble });
-    parts.push({ label: 'help', text: system.slice(helpAt, varsAt) });
-    parts.push({ label: 'vars', text: system.slice(varsAt) });
-    return parts;
-}
-
-/**
- * 取出「system 的正文」。
- *
- * 两种存法都要兼容：
- *   · `role: system`（顶层 system 字段）—— blob 里就是纯文本；
- *   · `message:system`（OpenAI 形状，system 在 messages[0]）—— blob 里是**整条 message 的 JSON**，
- *     要解一层取 `content`（2026-12-12 实测：不解的话分节全落空，只剩一节 `system`）。
- */
-export function systemTextOf(blob: string): string {
-    try {
-        const parsed = JSON.parse(blob) as { role?: unknown; content?: unknown };
-        if (typeof parsed === 'object' && parsed !== null && typeof parsed.content === 'string' && parsed.role === 'system') {
-            return parsed.content;
-        }
-    } catch {
-        /* 不是 JSON：当纯文本 */
-    }
-    return blob;
 }
 
 /** 两步之间的段级差异（复用 content-store 的 sha 对齐：先比 sha，不取正文） */
@@ -168,16 +126,19 @@ export async function readTurnContent(opts: {
         let chunks: ContentChunk[] | undefined;
         let system: ContentStep['system'];
         if (systemSeg !== undefined) {
-            const raw = await readBlob(opts.home, systemSeg.sha);
-            const text = raw === null ? null : systemTextOf(raw);
-            if (text !== null) {
-                chunks = splitSystem(text).map((part) => ({
-                    label: part.label,
-                    bytes: bytesOf(part.text),
-                    sha: shortHash(part.text),
-                }));
-                if (opts.seq !== undefined && entry.seq === opts.seq) {
-                    system = { text, bytes: bytesOf(text) };
+            // 写侧落盘时已切好（u16）：直接拿，不必为了看节大小去读 5 万字节的 blob；
+            // 而且它记的是**那一刻**的切分，后来的切分规则改了也不会回头改写历史。
+            if (systemSeg.chunks !== undefined) {
+                chunks = systemSeg.chunks.map((chunk) => ({ label: chunk.label, bytes: chunk.bytes, sha: chunk.sha }));
+            }
+            const wantsText = opts.seq !== undefined && entry.seq === opts.seq;
+            if (chunks === undefined || wantsText) {
+                const raw = await readBlob(opts.home, systemSeg.sha);
+                const text = raw === null ? null : systemTextOf(raw);
+                if (text !== null) {
+                    // 旧 manifest（没有 `chunks` 栏，u16 之前落的）：回退现切 —— 与写侧同一份实现。
+                    chunks ??= chunksOfSystem(text).map((chunk) => ({ label: chunk.label, bytes: chunk.bytes, sha: chunk.sha }));
+                    if (wantsText) system = { text, bytes: bytesOf(text) };
                 }
             }
         }

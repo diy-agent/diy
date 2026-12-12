@@ -8,10 +8,10 @@
 // 谁把第 ④ 步做完，这条会自动从「预期失败」变成「预期成功」→ 立刻红 → 提示把 `.fails` 去掉。
 //
 // ── 机制 ──────────────────────────────────────────────────────
-//   · 每个 BotActor 有自己的 `sessions: Map<botId, BotSession>`；
-//   · 每个 BotSession 在轮末 `journal.commit()` **整份重写** `.jsonl`
+//   · 每个 BotActor 有自己的 `sessions: Map<botId, BotEngine>`；
+//   · 每个 BotEngine 在轮末 `journal.commit()` **整份重写** `.jsonl`
 //     （`snapshot()` = 自己内存里那份 transcript）；
-//   · 同一个 bot 挂在 N 个房间 ⇒ N 个 BotSession ⇒ 各写各的，**后写的把前面的覆盖掉**。
+//   · 同一个 bot 挂在 N 个房间 ⇒ N 个 BotEngine ⇒ 各写各的，**后写的把前面的覆盖掉**。
 //
 // 实测（生产）：`bot-01a2511e` 的 checkpoint（121 条）里，flow 房那批
 // 「导航栏的工作流图标」「对齐所有room的bot」全在，而任务房那三句人话一条都没有

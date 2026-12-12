@@ -30,6 +30,8 @@ import { join } from 'node:path';
 
 import { compressZstdFrame, decompressZstdFrame, scanZstdFrames } from '@diy-agent/log';
 
+import { chunksOfSystem, systemBodyOfSegment, type SystemChunkRef } from './system-chunks';
+
 /** 缺省体积上限 5GB（用户 2026-12-12 定）；超了按整天淘汰 */
 export const DEFAULT_CONTENT_MAX_BYTES = 5 * 1024 ** 3;
 /** 缺省「至少保留今天」—— 今天的文件永远不因预算被删 */
@@ -58,6 +60,13 @@ export interface SegmentRef {
     readonly label?: string;
     readonly sha: string;
     readonly bytes: number;
+    /**
+     * 只有 system 段带：preamble / help / vars 的切分（u16，2026-12-12）。
+     *
+     * **落盘时算好**，不是读时现切：「这一节当时多大」是历史事实，切分规则以后再改也不该
+     * 反过来改写旧数据（同 u5 一条变一棵的思路）。旧 manifest 没有这一栏 ⇒ 读端回退现切。
+     */
+    readonly chunks?: readonly SystemChunkRef[];
 }
 
 /** 一条请求的 manifest（存进 `<day>.jsonl.zst`，一帧一条） */
@@ -263,11 +272,15 @@ export function recordRequest(home: string, input: RawCaptureInput): void {
         const refs: SegmentRef[] = [];
         for (const segment of segments) {
             const blob = await putBlob(home, segment.text);
+            // system 段顺带切好分节（写侧算一次，读端直接用）：两种存法都认 ——
+            // 顶层 `system` 是纯文本，OpenAI 形状的 `messages[0]` 是整条 message 的 JSON。
+            const systemBody = systemBodyOfSegment(segment);
             refs.push({
                 role: segment.role,
                 ...(segment.label === undefined ? {} : { label: segment.label }),
                 sha: blob.sha,
                 bytes: blob.bytes,
+                ...(systemBody === null ? {} : { chunks: chunksOfSystem(systemBody) }),
             });
         }
         const dir = requestsDirOf(home);

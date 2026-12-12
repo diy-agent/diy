@@ -7,7 +7,7 @@
 // 这条测试钉住新契约：
 //   L1 解析器仍认老记录（迁移 / `inspect` 要能读历史）
 //   L2 它不在 SIDECAR_TYPES 里 —— 下一次 commit 重写后一条都不留
-//   L3 新数据没有写入入口（`SessionJournal` 上已经没有 `request()`）
+//   L3 新数据没有写入入口（`SessionLog` 上已经没有 `request()`）
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

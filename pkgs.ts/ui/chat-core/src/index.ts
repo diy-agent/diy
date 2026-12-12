@@ -21,6 +21,8 @@ export {
 export { MockChatClient, type MockOptions, type MockStep } from './mock';
 export { applyEvent, emptyState, fromSnapshot, type ConversationState, type TurnRetryState } from './reduce';
 export { jobOf, jobViewOfNotice, stripAnsi, type JobRow, type JobState, type JobView } from './job';
+export { factOf, fmtBytes, fmtDuration, parseBashHead, type BashHeadView } from './bash-head';
+export { humanizeToolError, type ToolErrorView } from './tool-error';
 export {
     awaitingText,
     DELIVERY_QUIET_MS,

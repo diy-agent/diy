@@ -78,7 +78,7 @@ export interface RoomContextOptions {
     /**
      * 自量（窗口占用 / 上一步消耗 / 本轮累计）：**每步现算**，所以拿一个取数函数。
      *
-     * 为什么会话层给、而不是这里现读：三个数全在 `BotSession` 里（`lastUsage` /
+     * 为什么会话层给、而不是这里现读：三个数全在 `BotEngine` 里（`lastUsage` /
      * `stepUsages` / `windowTokens`），房间只是转手。给不出（新进程首步）= `undefined`
      * ⇒ 整节缺席，与未接入前逐字不变。
      */

@@ -4,7 +4,7 @@
 //   ① `vars` 怎么变都**不许**改 system（前缀缓存不能破）；
 //   ② 变化只以 user 增量出现，且**不注入空增量**。
 //
-// 为什么必须走真 runAgent + mock 模型：`self` 的取数在 `BotSession`，而「谁来取、什么时候取」
+// 为什么必须走真 runAgent + mock 模型：`self` 的取数在 `BotEngine`，而「谁来取、什么时候取」
 // 是房间层接的线（`room.ts::contextSessionOf` 的 `self: () => sessions.get(bot.id)?.selfValue()`）。
 // 只测 `buildSelfValue` 测不到接线。
 

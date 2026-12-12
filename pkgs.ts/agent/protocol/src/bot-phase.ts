@@ -1,4 +1,4 @@
-// bot-state.ts —— 「这个席位现在什么状态」的唯一派生点（##43，2026-11-29）。
+// bot-phase.ts —— 「这个席位此刻处在哪一相位」的唯一派生点（##43，2026-11-29）。
 //
 // ## 先说清关系：bot 没有自己的状态机
 //
@@ -26,7 +26,7 @@
 // 投递的 `pending`（排队）是**消息**的状态，不是席位的状态：一个正在跑的席位可以同时
 // 排着下一条。`BotRow.queued` 是它的附带计数，不参与上面这条优先级（见 delivery.ts）。
 
-import type { BotOutcome, BotState } from './types';
+import type { BotOutcome, BotPhase } from './types';
 
 /**
  * 轮次结局的**三类**（供"要不要人动手"用；与 `BotOutcome` 的 7 个细值不冲突）。
@@ -74,11 +74,11 @@ export function needsAttentionOutcome(outcome: BotOutcome | undefined): boolean 
  * **注意 `needs-attention` 不包含 `interrupted`**（用户自己按停不算要你管）——
  * 这一条与 `rooms.list.broken` 的旧口径不同，见 `apps/diy2/server/app.ts` 那段注释。
  */
-export function botStateOf(input: {
+export function botPhaseOf(input: {
     running: boolean;
     asking: boolean;
     outcome?: BotOutcome | undefined;
-}): BotState {
+}): BotPhase {
     if (input.running) return 'running';
     if (input.asking) return 'asking';
     if (needsAttentionOutcome(input.outcome)) return 'needs-attention';

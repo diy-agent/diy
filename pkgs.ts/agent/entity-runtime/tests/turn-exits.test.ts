@@ -6,11 +6,11 @@
 // （侧栏红不红、面板里算不算「要你看」）。
 //
 // 所以每条都用同一个链路断言三件事：
-//   轮次怎么结束 → 落到什么 outcome（`outcomeOfFact`，与侧栏同一判据）→ 席位相位（`botStateOf`）
+//   轮次怎么结束 → 落到什么 outcome（`outcomeOfFact`，与侧栏同一判据）→ 席位相位（`botPhaseOf`）
 
 import { describe, expect, it } from 'vitest';
 
-import { botStateOf, needsAttentionOutcome, type BotOutcome } from '@diy-agent/protocol';
+import { botPhaseOf, needsAttentionOutcome, type BotOutcome } from '@diy-agent/protocol';
 
 
 import type { AgentEvent } from '../src/types';
@@ -37,11 +37,11 @@ const OUTCOME_OF_EXIT: Readonly<Record<string, BotOutcome | undefined>> = {
     stalled: 'interrupted', // BotOutcome 里没有 stalled：卡死与被打断一样「没有正常说完」
 };
 
-/** 这条出口走完之后，席位相位应该是什么（`botStateOf` 吃的是结局，不是出口类型） */
+/** 这条出口走完之后，席位相位应该是什么（`botPhaseOf` 吃的是结局，不是出口类型） */
 function phaseAfter(exitType: string): { outcome: BotOutcome | undefined; attention: boolean; state: string } {
     const outcome = OUTCOME_OF_EXIT[exitType];
     const attention = needsAttentionOutcome(outcome);
-    return { outcome, attention, state: botStateOf({ running: false, asking: false, outcome }) };
+    return { outcome, attention, state: botPhaseOf({ running: false, asking: false, outcome }) };
 }
 
 /** 造一条自定义 run：只发这几条事件（第一条 run.started 自动补） */
@@ -163,7 +163,7 @@ describe('轮次的每条出口（领域场景）', () => {
         const running = h.room.say({ text: '这轮跑着', author: HUMAN });
         await waitFor(() => h.room.busy());
         // 上一次结局假装是 failed（在同一席位的历史里）
-        expect(botStateOf({ running: true, asking: false, outcome: 'failed' })).toBe('running');
+        expect(botPhaseOf({ running: true, asking: false, outcome: 'failed' })).toBe('running');
         h.room.cancel();
         await running;
     });

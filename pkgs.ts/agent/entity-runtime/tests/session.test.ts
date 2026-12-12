@@ -1,4 +1,4 @@
-// session.test.ts —— BotSession 的投递语义 + 上下文归属（ingest / compact）。
+// session.test.ts —— BotEngine 的投递语义 + 上下文归属（ingest / compact）。
 //
 // 用假 run 代替真模型：这里要锁的是"什么时候开新 turn、什么时候插进当前 turn、
 // 谁能看见谁的内容、压缩只影响谁"，而不是 SDK 内部怎么把消息拼进 prompt。
@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RunOptions } from '../src/agent';
 import { createSummaryCompactor, simpleCompactor, type Compactor } from '../src/compaction';
 import type { RoomEntry } from '../src/room-log';
-import { BotSession, type SessionDeps, type SessionEvent, type Turn } from '../src/session';
+import { BotEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/bot-engine';
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '../src/types';
 
 import { useModelHome, type ModelHome } from './support/model-home';
@@ -35,7 +35,7 @@ const BOT_B: Bot = { id: 'bot:b', name: 'cops', color: '#222', persona: '', home
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Harness {
-    session: BotSession;
+    session: BotEngine;
     runs: string[];
     items: Item[];
     deliveries: string[];
@@ -154,7 +154,7 @@ function makeSession(
         yield { seq: 5, type: 'run.completed', turnId };
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
-    const session = new BotSession({
+    const session = new BotEngine({
         bot,
         modelKey: options.modelKey ?? 'm',
         seed: options.seed,
@@ -223,7 +223,7 @@ const conclusion = (bot: Bot, seq: number, text: string): RoomEntry => ({
     at: 0,
 });
 
-describe('BotSession', () => {
+describe('BotEngine', () => {
     it('空闲时投一条人的话：开一轮，消息在第一 step 送达', async () => {
         const h = makeSession();
         await h.session.post({ messageId: 'm1', text: '你好' });

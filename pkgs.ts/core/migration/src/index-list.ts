@@ -108,8 +108,10 @@ import { migration as m97 } from './097-bot-messages.js';
 import { migration as m98 } from './098-bot-session-state.js';
 import { migration as m99 } from './099-drop-bots-created-at.js';
 import { migration as m100 } from './100-bot-column.js';
-import { migration as m101 } from './101-unit-batch.js';
-import { migration as m102 } from './102-batch-workpack.js';
+import { migration as m101 } from './101-drop-legacy-tables.js';
+// 2026-12-12 合并 main 时撞号：main 也发了 101，于是把本分支两条往后挪（id 不变，已迁的库不重放）
+import { migration as m102 } from './102-unit-batch.js';
+import { migration as m103 } from './103-batch-workpack.js';
 import type { Migration } from './types.js';
 
 /**
@@ -222,6 +224,7 @@ export const migrations: readonly Migration[] = [
     m100,
     m101,
     m102,
+    m103,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

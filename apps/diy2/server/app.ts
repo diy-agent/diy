@@ -84,7 +84,7 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botStateOf, needsAttentionOutcome } from '@diy-agent/protocol';
+import { botPhaseOf, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -93,7 +93,7 @@ import type {
     Author,
     Bot,
     BotRow,
-    BotState,
+    BotPhase,
     Item,
     JobRunRow,
     ModelConfigSnapshot,
@@ -864,7 +864,7 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
         ...(event.usage === undefined ? {} : { usage }),
     };
     // 压缩账**不落这里**：它是会话级的（每个 bot 一份 `sessions/<room>__<bot>.jsonl`），
-    // 由 `BotSession` 自己写 `type:'compact'` 记录（见 entity-runtime/session.ts）。
+    // 由 `BotEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/bot-engine.ts）。
     // 房间的 events 表只放「房间里发生的事」（unit / artifact / journal），
     // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
     log.info(`压缩 ${bot.name} @${roomId}`, fields);
@@ -2446,10 +2446,10 @@ export async function createDiy2App(opts: {
                             const modelKey = instance?.modelKey ?? role?.modelKey;
                             const turn = turnOf(spec.id, candidate.botId);
                             const ask = asking.get(candidate.botId);
-                            // 唯一派生点（`protocol/bot-state.ts`）：running > asking >
+                            // 唯一派生点（`protocol/bot-phase.ts`）：running > asking >
                             // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
                             // 这里一条 if 链、`rooms.list` 另一条，两边慢慢走散。
-                            const state: BotState = botStateOf({
+                            const state: BotPhase = botPhaseOf({
                                 running: running.has(candidate.botId),
                                 asking: ask !== undefined,
                                 outcome: turn?.outcome,

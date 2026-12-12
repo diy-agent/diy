@@ -58,6 +58,14 @@ describe('run_code 工具', () => {
         expect(withApi.description).toContain('apiHelp()');
     });
 
+    it('说明书明说「先写 description」且它是必填（漏了就整步被拒，2026-12-12）', async () => {
+        const tool = runCodeTool({ runtime, api: {} });
+        expect(tool.description).toContain('先写 `description`');
+        const schema = tool.inputSchema as unknown as { safeParse: (v: unknown) => { success: boolean } };
+        expect(schema.safeParse({ code: 'return 1;' }).success).toBe(false);
+        expect(schema.safeParse({ description: '算个数', code: 'return 1;' }).success).toBe(true);
+    });
+
     it('缺省预算不是 0（= 不设超时那个坑）', () => {
         expect(DEFAULT_RUN_CODE_TIMEOUT_MS).toBeGreaterThan(0);
         expect(DEFAULT_RUN_CODE_TIMEOUT_MS).toBeLessThanOrEqual(60_000);

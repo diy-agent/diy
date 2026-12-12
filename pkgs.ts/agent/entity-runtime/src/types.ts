@@ -23,7 +23,7 @@ export type {
     ItemStatus,
     MessageKind,
     BotRow,
-    BotState,
+    BotPhase,
     ProgressStage,
     StallPhase,
     TurnEndReason,

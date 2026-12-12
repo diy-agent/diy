@@ -97,6 +97,38 @@ export interface BashRun {
     signal?: string;
 }
 
+/**
+ * 模型那一份的**精简头**（2026-12-12 用户：「bash 输出太多了…这些如果没必要给 llm 就精减掉一些字段，
+ * 剩下的在 bash 卡上体现」）。
+ *
+ * 只删**模型用不上**的：耗时 / 超时值 / 字节数（它要判断的只是「跑成没有、在哪跑、被没被裁」）；
+ * `timed_out: false` / `killed: false` 也省略（「没超时」不提供信息，缺席即正常）。
+ *
+ * **不删 `truncated`**：投递层截断后才把它改成 true（`markBashTruncated` 改的就是这一行），
+ * 删了就没法表达「正文被裁过」。
+ *
+ * 只作用于**投递层**（`toModelOutput`）；`execute` 的返回值与落 ops 的原文仍是完整头 ——
+ * 界面卡片靠完整头画「耗时 / 字节数」这些事实。
+ */
+export function slimBashHead(text: string): string {
+    const end = text.indexOf('\n---\n', 4);
+    if (!text.startsWith('---\n') || end < 0) return text;
+    const kept = text
+        .slice(4, end)
+        .split('\n')
+        .filter((line) => {
+            const m = /^([a-z_]+):\s?(.*)$/.exec(line);
+            if (m === null) return true;
+            const [, key, value] = m;
+            if (SLIM_DROP_KEYS.has(key)) return false;
+            return !(SLIM_FALSE_KEYS.has(key) && value === 'false');
+        });
+    return `---\n${kept.join('\n')}\n---\n${text.slice(end + 5)}`;
+}
+
+const SLIM_DROP_KEYS = new Set(['duration_ms', 'timeout_ms', 'stdout_bytes', 'stderr_bytes']);
+const SLIM_FALSE_KEYS = new Set(['timed_out', 'killed']);
+
 /** 人类可读字节数（与 compaction 的 fmtBytes 同口径：只用于文案） */
 export function fmtBytes(n: number): string {
     if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;

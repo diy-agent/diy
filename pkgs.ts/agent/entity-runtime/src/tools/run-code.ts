@@ -40,6 +40,7 @@ function describe(host: RunCodeHost): string {
     const hasApi = host.api !== undefined;
     const lines = [
         '执行一段 **JS 代码体**（不是表达式）：可以直接写 await / return，不用自己套 IIFE。',
+        '**每次调用先写 `description`**（一句话说清这段代码在干什么，如「数各包里的 TODO」）—— 它是必填，漏了这条调用会被入参校验直接拒掉（代码不跑、这一步白跑）。',
         '比 bash+CLI 更可靠：参数错会立刻报错，返回值是结构化对象，不用解析文本。',
         '',
         '可用：',
@@ -66,6 +67,14 @@ export function runCodeTool(host: RunCodeHost) {
     return tool({
         description: describe(host),
         inputSchema: z.object({
+            // 与 bash 同一个参数（2026-12-12 用户「bash/code 都挂一个」；dsh 的 run_code 也这样）
+            description: z
+                .string()
+                .min(1)
+                .describe(
+                    '一句话说清这段代码在干什么（主动语态，5~10 个词，会显示在界面上）—— ' +
+                        '例：「数各包里的 TODO」「读失败的测试和 fixture」「把配置键改名」。**每次都要写。**',
+                ),
             code: z.string().min(1).describe('JS 代码体（可含 await / return）'),
             timeoutMs: z.number().int().min(0).optional().describe('本次超时（毫秒；0 = 不设，排障用）'),
         }),

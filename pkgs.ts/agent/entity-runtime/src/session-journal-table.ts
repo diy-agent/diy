@@ -16,7 +16,7 @@ import type {
     JournalStep,
     JournalTurn,
     JournalUsageRecord,
-    SessionJournal,
+    SessionLog,
     TurnUsageTotal,
 } from './session-journal';
 
@@ -263,7 +263,7 @@ export function syncRowsToSnapshot(
 
 
 /**
- * 运行时的 `SessionJournal`：**只写表、只读表**（2026-12-12，u258）。
+ * 运行时的 `SessionLog`：**只写表、只读表**（2026-12-12，u258）。
  *
  * 文件版（`session-journal.ts` 的 `createSessionJournal`）从这一刻起只剩迁移在用：
  * 升级时把历史 jsonl 一次搬进 `bot_messages` / `bot_session_state`，之后运行时不再读写任何文件
@@ -273,7 +273,7 @@ export function syncRowsToSnapshot(
  * （工具调用留痕 / 重试过程 / 压缩明细），不进上下文、不影响任何判断。搬到 otel span 之后再补；
  * 现在写进文件反而会让人以为「文件还在用」。
  */
-export function createTableSessionJournal(db: DatabaseSync, botId: string): SessionJournal {
+export function createTableSessionJournal(db: DatabaseSync, botId: string): SessionLog {
     const insert = db.prepare(
         'INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message) ' +
             'VALUES (?,?,?,?,?,?,?,?,?)',

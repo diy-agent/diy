@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../src/agent';
-import { BotSession, type SessionDeps, type SessionEvent, type Turn } from '../src/session';
+import { BotEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/bot-engine';
 import type { AgentEvent, Bot, Item } from '../src/types';
 
 const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
@@ -28,7 +28,7 @@ interface Stall {
 }
 
 interface Harness {
-    session: BotSession;
+    session: BotEngine;
     runs: RunOptions['messages'][];
     items: Item[];
     events: SessionEvent[];
@@ -101,7 +101,7 @@ function makeSession(beats: Beat[], opts: { beforeStall?: 'text' | 'tool' } = {}
         stallRetryBackoffMs: 0,
         run,
     };
-    const session = new BotSession(deps);
+    const session = new BotEngine(deps);
     session.subscribe((event) => {
         events.push(event);
         if (event.type === 'item') items.push(event.item);

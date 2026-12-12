@@ -6,7 +6,7 @@
 // 参考 dsh / opencode / diy1(pi) 的共同做法：**每条一产生就追加落盘**，恢复时读回并
 // 给未闭合的轮次补「结局未知」的工具结果。
 //
-// 本文件只负责物理日志（读 / 追加 / 重写检查点），不认识 BotSession：
+// 本文件只负责物理日志（读 / 追加 / 重写检查点），不认识 BotEngine：
 //   · `checkpoint`  = 整份快照（轮末 / 首次迁移写一条，文件被原子重写）
 //   · `turn.start`  = 一轮开始（之后崩溃 = 这一轮没闭合）
 //   · `append`      = 本轮新增的条目（用户消息、每步 assistant / tool）
@@ -205,7 +205,7 @@ export interface JournalStep {
 }
 
 /** 会话日志的对外接口（宿主按 roomId+botId 取一个） */
-export interface SessionJournal {
+export interface SessionLog {
     /** 读回快照；没有日志 / 全坏 ⇒ undefined（调用方回退到旧快照或全量回放） */
     load(): JournalSnapshot | undefined;
     /** 一轮开始（先写这条，崩溃后才知道这轮没闭合） */
@@ -786,7 +786,7 @@ function repairTornTail(file: string): void {
  * `options.readOnly = true` 时连「撕裂尾巴修复」都不做 —— 迁移是在**搬历史**，
  * 不该顺手改人家的备份文件（实测：一个正被写的文件被截了一次尾）。
  */
-export function createSessionJournal(file: string, options: { readOnly?: boolean } = {}): SessionJournal {
+export function createSessionJournal(file: string, options: { readOnly?: boolean } = {}): SessionLog {
     let warned = false;
     /** 第一次写之前补换行：上一进程可能死在一次 append 的中间 */
     let prepared = false;
@@ -798,7 +798,7 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
      * 每个房间构造 actor 都各读一遍，启动时就是 7 × 101MB 的重放
      * （CPU profile 里 `journal.load()` 占 BotActor 构造的 32.6%）。
      *
-     * 为什么不直接返回同一份对象：`entries` 数组会被 `BotSession` 原地 push
+     * 为什么不直接返回同一份对象：`entries` 数组会被 `BotEngine` 原地 push
      * （`session.ts` 里 `this.transcript.push(...)`，而 `this.transcript = seed.entries`）——
      * 同一份对象给两个房间，它们会往同一个数组里写，等于会话串台。
      * 所以缓存的是**解析结果**，每次给出去的 `entries` 是新的浅拷贝：
@@ -859,7 +859,7 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
         load() {
             /*
              * 命中缓存就直接给（见上面 `cached` 的注释）：省掉读盘 + 解析 + 重放，
-             * 但 `entries` 必须**复制一份** —— 调用方（BotSession）会原地 push 它。
+             * 但 `entries` 必须**复制一份** —— 调用方（BotEngine）会原地 push 它。
              */
             if (cached !== undefined) return { ...cached, entries: [...cached.entries] };
             if (options.readOnly !== true) repairTornTail(file);
@@ -996,7 +996,7 @@ function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
  * 为什么不直接返回 undefined：`session_state` 表退役后，内存库也得有会话恢复，
  * 否则所有 `makeRoom(':memory:')` 的重启测试都会失忆。
  */
-export function createMemorySessionJournal(): SessionJournal {
+export function createMemorySessionJournal(): SessionLog {
     let records: JournalRecord[] = [];
     return {
         load() {
