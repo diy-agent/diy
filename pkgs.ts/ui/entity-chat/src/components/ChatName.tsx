@@ -1,4 +1,4 @@
-// RoomName.tsx —— 容器名字的「就地改名」与任务状态小胶囊。
+// ChatName.tsx —— 容器名字的「就地改名」与任务状态小胶囊。
 //
 // 为什么单独一份：名字在**侧栏**和**头部标题**两处出现，两处都要能改
 // （之前只有侧栏双击能改 —— 一个没有提示、收起侧栏后就消失的入口，
@@ -8,7 +8,7 @@
 import { CircleCheck, CircleDot, Folder, Workflow } from 'lucide-react';
 import * as React from 'react';
 
-import { navInkOf, statusMeta, taskStatusOf, workflowStateText, type Room } from '../model';
+import { navInkOf, statusMeta, taskStatusOf, workflowStateText, type Chat } from '../model';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -210,7 +210,7 @@ export function StatusGlyph({
     running = false,
     broken = false,
 }: {
-    room: Room;
+    room: Chat;
     className?: string;
     iconClass?: string;
     /** 这个容器此刻真有成员在跑：呼吸一下（**不加新元素**，也不抢状态图标本身的颜色） */

@@ -33,8 +33,8 @@ import type { SelfValue } from './self-value';
 import { unitsContextValue, type UnitBoard } from './units';
 import { watchedValue } from './watch-cache';
 
-/** 房间上下文需要的 spec 形状（只读；与 `Room` 结构兼容） */
-export interface RoomContextSpec {
+/** 房间上下文需要的 spec 形状（只读；与 `Chat` 结构兼容） */
+export interface ChatContextSpec {
     readonly id: string;
     readonly type: string;
     /** 类型特有数据：容器的名字也在这里（task → `title`，project → `name`） */
@@ -42,16 +42,16 @@ export interface RoomContextSpec {
 }
 
 /**
- * 容器名：房间自己没有名字，名字跟着容器走（2026-11-22 裁，见 protocol 的 Room）。
+ * 容器名：房间自己没有名字，名字跟着容器走（2026-11-22 裁，见 protocol 的 Chat）。
  * task 用 `data.title`、project 用 `data.name`；都没有才退 id（插件容器可能不取名）。
  */
-function containerName(spec: RoomContextSpec): string {
+function containerName(spec: ChatContextSpec): string {
     const text = (key: string): string => (typeof spec.data[key] === 'string' ? (spec.data[key] as string).trim() : '');
     return text('title') || text('name') || spec.id;
 }
 
-export interface RoomContextOptions {
-    readonly spec: RoomContextSpec;
+export interface ChatContextOptions {
+    readonly spec: ChatContextSpec;
     /** 房间的工作目录（`data.dir`） */
     readonly cwd: string;
     /** 应用数据根（diy2 = 实例 home）：应用级 AGENTS.md 从这里取 */
@@ -300,7 +300,7 @@ function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
  * 工作流房自己没有这两个字段，归属在 owner 上（project | task），查一次。
  */
 export function dirsOfRoom(input: {
-    spec: RoomContextSpec;
+    spec: ChatContextSpec;
     /** 查一个房间（工作流房查 owner 用） */
     roomOf: (id: string) => { readonly data: Record<string, unknown> } | undefined;
 }): { project?: string; home?: string } {
@@ -328,7 +328,7 @@ export function dirsOfRoom(input: {
  * `ago` 是 mtime —— 对「另一个房间里的我」同样成立，于是「内容已合入 ⇒ 可以删」有了错误支撑
  * （2026-12-08 真事，见 `DIR_OWNERSHIP`）。归属只能靠登记，不能靠扫盘。
  */
-function dirsProvider(opts: RoomContextOptions): ContextProvider {
+function dirsProvider(opts: ChatContextOptions): ContextProvider {
     return {
         key: 'dirs',
         provide: () => {
@@ -346,7 +346,7 @@ function dirsProvider(opts: RoomContextOptions): ContextProvider {
 }
 
 /** 房间成员（低频）：模型要 @ 谁，得先知道房里有什么名字 */
-function roomProvider(opts: RoomContextOptions): ContextProvider {
+function roomProvider(opts: ChatContextOptions): ContextProvider {
     return {
         key: 'room',
         provide: () => {
@@ -378,7 +378,7 @@ function roomProvider(opts: RoomContextOptions): ContextProvider {
  *
  * 归属要由人 / 工具登记（见 `dirs`），而不是从目录名推。
  */
-function taskProvider(spec: RoomContextSpec, cwd: string): ContextProvider {
+function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
     return {
         key: 'task',
         provide: () => {
@@ -409,7 +409,7 @@ function taskProvider(spec: RoomContextSpec, cwd: string): ContextProvider {
 }
 
 /** 房间 provider 集：diy / cwd / chain / skills / kb / task（task 仅 task 房间） */
-export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
+export function roomProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
     const chainDirs = ancestorDirs(opts.cwd);
@@ -471,7 +471,7 @@ export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
 }
 
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */
-export function createRoomContext(opts: RoomContextOptions): ContextSession {
+export function createRoomContext(opts: ChatContextOptions): ContextSession {
     return createContextSession({ providers: roomProviders(opts), schema: AssembleGlobalsSchema });
 }
 

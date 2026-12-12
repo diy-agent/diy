@@ -217,7 +217,7 @@ export function roomAddressOf(room: { id: string }): NavAddress {
 export const ENTITY_PAGES = ['task', 'project', 'workflow'] as const;
 
 /** 只要能回答「我是谁、什么类型、这次 run 叫什么」就够 —— 域字段摊在行上（2026-12-11 u248） */
-type RoomLike = {
+type ChatLike = {
     readonly id: string;
     readonly type: string;
     readonly runId?: string;
@@ -232,7 +232,7 @@ type RoomLike = {
  *   · `workflow` → `/workflow/<runId>`（room 自己那个 uuid 不进地址）
  *   · 其他       → 退回 `/room/<id>`（没有实体身份的老容器，兜底）
  */
-export function entityAddressOf(room: RoomLike): NavAddress {
+export function entityAddressOf(room: ChatLike): NavAddress {
     if (room.type === 'workflow') {
         const runId = typeof room.runId === 'string' ? room.runId : '';
         if (runId !== '') return addressOf('workflow', runId);
@@ -247,7 +247,7 @@ export function entityAddressOf(room: RoomLike): NavAddress {
  *
  * 找不到返回 undefined —— 地址是用户能改的输入，指错地方要静默落回，不能抛。
  */
-export function roomOfEntityAddress(address: NavAddress, rooms: readonly RoomLike[]): RoomLike | undefined {
+export function roomOfEntityAddress(address: NavAddress, rooms: readonly ChatLike[]): ChatLike | undefined {
     for (const room of rooms) {
         const mapped = entityAddressOf(room);
         if (mapped.page === address.page && mapped.id === address.id) return room;

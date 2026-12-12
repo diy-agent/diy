@@ -25,7 +25,7 @@ export const RPC_PATH = '/rpc';
  */
 export const ACTIVITY_TOPIC = '@activity';
 
-/** 与 `./stream.ts` 的帧同一形状：`RoomEvent | { kind: 'done' }` */
+/** 与 `./stream.ts` 的帧同一形状：`ChatEvent | { kind: 'done' }` */
 type Frame = unknown;
 type Attach = (roomId: string, sink: (frame: Frame) => void) => () => void;
 

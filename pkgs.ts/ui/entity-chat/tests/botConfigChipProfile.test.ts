@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { BotProfile } from '../src/store';
 import { middleTruncate, profileOfRoom } from '../src/components/BotConfigChip';
-import type { Room } from '../src/model';
+import type { Chat } from '../src/model';
 
 function profile(id: string, type: string, modelKey: string): BotProfile {
     return {
@@ -33,7 +33,7 @@ describe('profileOfRoom', () => {
             id: 'r',
             type: 'task',
             members: [{ botId: 'bot-r', profileId: 'p-room' }],
-        } satisfies Room;
+        } satisfies Chat;
         expect(profileOfRoom(room, roles)?.id).toBe('p-room');
     });
 
@@ -42,12 +42,12 @@ describe('profileOfRoom', () => {
             id: 'r',
             type: 'task',
             members: [{ botId: 'p-room' }],
-        } satisfies Room;
+        } satisfies Chat;
         expect(profileOfRoom(room, roles)?.id).toBe('p-room');
     });
 
     it('没有成员（无 bot 的容器）才退回类型模板', () => {
-        const room = { id: 'r', type: 'task', members: [] } satisfies Room;
+        const room = { id: 'r', type: 'task', members: [] } satisfies Chat;
         expect(profileOfRoom(room, roles)?.id).toBe('p-other');
     });
 });

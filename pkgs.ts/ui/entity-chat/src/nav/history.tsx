@@ -5,7 +5,7 @@ import * as React from 'react';
 
 import { formatAddress, roomAddressOf } from '../address';
 import { isPlainLeftClick } from '../components/link';
-import { StatusGlyph } from '../components/RoomName';
+import { StatusGlyph } from '../components/ChatName';
 import {
     closedAtOf,
     closedTasksOf,
@@ -15,7 +15,7 @@ import {
     formatCompactAgo,
     roomTitle,
     taskNumberOf,
-    type Room,
+    type Chat,
 } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { actions, useBrokenOf, useIsCurrentRoom, useLastActivityOf, useRooms, useRunningOf } from '../store';
@@ -47,8 +47,8 @@ function loadHistoryOpen(): boolean {
  * 显示别的字段会让列表的时间不单调（3h、2d、5h…），看着像没排序。最后活动放悬停 ——
  * 「关了之后又说过话」是个值得知道的例外，但它不该占这一列。
  */
-function HistoryRowView({ room, projectName }: { room: Room; projectName?: string }) {
-    // 跟 `RoomRow` 一样：只拿一个布尔，只有高亮翻转的那两行会重渲
+function HistoryRowView({ room, projectName }: { room: Chat; projectName?: string }) {
+    // 跟 `ChatRow` 一样：只拿一个布尔，只有高亮翻转的那两行会重渲
     const active = useIsCurrentRoom(room.id);
     const closedAt = closedAtOf(room);
     const activityAt = useLastActivityOf(room.id);

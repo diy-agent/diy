@@ -18,7 +18,7 @@ import * as React from 'react';
 
 import type { UnitArtifact } from '@diy-agent/chat-transport-rpc';
 
-import { roomTitle, type Room } from '../model';
+import { roomTitle, type Chat } from '../model';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { ArtifactRow, kindLabel } from './ArtifactRow';
 import { unitStatusMeta } from './unitStatus';
@@ -168,7 +168,7 @@ function CardBody({ rows }: { rows: UnitArtifact[] }): React.JSX.Element {
     );
 }
 
-export function ArtifactsView({ room }: { room: Room }): React.JSX.Element {
+export function ArtifactsView({ room }: { room: Chat }): React.JSX.Element {
     const [form, setForm] = React.useState<Form>('list');
     const [showDone, setShowDone] = React.useState(false);
     const { rows, error } = useRoomArtifacts(room.id);

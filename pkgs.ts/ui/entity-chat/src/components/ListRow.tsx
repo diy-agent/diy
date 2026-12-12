@@ -11,7 +11,7 @@
 // 两个列表都从这里拿 className，样式只有一个真源 —— 不再一边 px-1.5 一边 px-2。
 import * as React from 'react';
 
-/** 行的外框：与侧栏 `RoomRow` 同一套刻度（2026-11-27 对齐；改这里两边一起动） */
+/** 行的外框：与侧栏 `ChatRow` 同一套刻度（2026-11-27 对齐；改这里两边一起动） */
 export const LIST_ROW_BASE = 'flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left';
 /** 标题：12px、单行省略 —— 两个列表都是它 */
 export const LIST_ROW_TITLE = 'min-w-0 flex-1 truncate text-[12px]';

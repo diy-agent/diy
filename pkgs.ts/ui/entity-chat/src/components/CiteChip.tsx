@@ -7,7 +7,7 @@
 // `InlineCitation*` 一族）：Button(xs) 触发 Hover Card，不是 Badge —— 能拿键盘焦点。
 //
 // 三种引用的数据来源与动作：
-//   · task:<n>  —— 任务号（`Room.data.number`，见 model.ts 的 taskNumberOf）。
+//   · task:<n>  —— 任务号（`Chat.data.number`，见 model.ts 的 taskNumberOf）。
 //                  悬停显示任务标题/状态，点击**换房间**（store 的 actions.navigate）。
 //   · gh:<n>    —— 本仓的 PR（仓库固定 diy-agent/diy）。悬停给标题/链接，点击开浏览器。
 //   · path:<p>  —— 仓库相对路径。悬停给完整路径与「点击复制」；宿主注册了 opener 就交给它
@@ -26,7 +26,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { artifactHref } from '../artifactLink';
-import { taskNumberOf, type Room } from '../model';
+import { taskNumberOf, type Chat } from '../model';
 import { actions, useRooms, useSelectedRoom } from '../store';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
@@ -52,11 +52,11 @@ export function refTargetOf(url: string | undefined): RefTarget | undefined {
     return { kind, value: url.slice(colon + 1) };
 }
 
-function taskByNumber(rooms: readonly Room[], number: string): Room | undefined {
+function taskByNumber(rooms: readonly Chat[], number: string): Chat | undefined {
     return rooms.find((room) => String(taskNumberOf(room)) === number);
 }
 
-function roomTitleOf(room: Room): string {
+function roomTitleOf(room: Chat): string {
     // 名字就在行上（2026-12-11 u248：`room.data` 那一层没了）
     const title = room.title;
     if (typeof title === 'string' && title.trim() !== '') return title.trim();

@@ -1,8 +1,8 @@
 // room.ts —— BotActor：一个房间的聚合根。
 //
-// 一个 Room 拥有的东西（以前散在 server 的 7 个 Map 里）：
-//   · 成员与默认应答（RoomMember：身份 + 本房间的模型/人格覆盖）
-//   · 公共日志（RoomLog：人话 / 结论 / 通知，append-only）
+// 一个 Chat 拥有的东西（以前散在 server 的 7 个 Map 里）：
+//   · 成员与默认应答（ChatMember：身份 + 本房间的模型/人格覆盖）
+//   · 公共日志（TimelineLog：人话 / 结论 / 通知，append-only）
 //   · 会话池（每个 bot 一条 BotEngine）
 //   · 回合与展示顺序（turn / order 的唯一分配点）
 //   · 路由（@ 规则）、结论发布、投递状态
@@ -48,7 +48,7 @@ import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compacti
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
-import { RoomLog, type RoomEntry } from './room-log';
+import { TimelineLog, type TimelineEntry } from './room-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';
 import { createRoomContext, dirsOfRoom } from './system-context';
@@ -78,9 +78,9 @@ import type {
     Delivery,
     MessageKind,
     Item,
-    Room,
-    RoomEvent,
-    RoomMember,
+    Chat,
+    ChatEvent,
+    ChatMember,
     TurnEndReason,
 } from './types';
 
@@ -113,12 +113,12 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
 }
 
 export interface BotActorDeps {
-    spec: Room;
+    spec: Chat;
     store: Store;
     /** 全局 bot 身份表（可变化） */
     bots: () => Bot[];
     /** 房间事件出口；传输层在这里挂 SSE / rpc 推送 */
-    emit: (event: RoomEvent) => void;
+    emit: (event: ChatEvent) => void;
     /** 测试注入：假的模型运行 */
     run?: SessionDeps['run'];
     compactor?: Compactor;
@@ -170,7 +170,7 @@ export interface BotActorDeps {
      * 跨房间发消息（`post_room` 工具）：宿主给的目标房间目录 + 投递入口。
      * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
      */
-    rooms?: import('./tools/post-room').RoomsHost;
+    rooms?: import('./tools/post-room').ChatsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */
@@ -248,9 +248,9 @@ export const JOB_HINT_BODY =
     '起完就别轮询，结束时会插话叫醒你；查状态 / 取输出 / 停用 job。';
 
 /**
- * 一个**席位**的运行时（2026-12-12 从 `RoomActor` 改名）。
+ * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。
  *
- * ## 为什么叫 BotActor 而不是 RoomActor
+ * ## 为什么叫 BotActor 而不是 ChatActor
  *
  * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`rooms.list` 的 id 指向一个
  * task / project / flow，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
@@ -264,7 +264,7 @@ export const JOB_HINT_BODY =
  * 续跑」每轮都要判一次 —— 预读只发生在启动 / 恢复，`resumeUsage` 只查表（取走即删）。
  */
 export class BotActor {
-    private readonly log: RoomLog;
+    private readonly log: TimelineLog;
     private readonly sessions = new Map<string, BotEngine>();
     /**
      * 「未闭合轮已花掉的量」按 **bot** 记（2026-12-12，u255）。
@@ -372,7 +372,7 @@ export class BotActor {
             deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
         this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
         // 公共日志从库里恢复（append-only，seq 接着走）
-        this.log = new RoomLog(this.deps.store.roomEntries(this.id));
+        this.log = new TimelineLog(this.deps.store.roomEntries(this.id));
         this.gate = new AskGate({
             request: (request) => {
                 // 先落库再广播：进程在广播后、用户回答前挂掉，重启还能把卡片捞回来
@@ -554,7 +554,7 @@ export class BotActor {
         return this.deps.spec.id;
     }
 
-    get spec(): Room {
+    get spec(): Chat {
         return this.deps.spec;
     }
 
@@ -615,7 +615,7 @@ export class BotActor {
     }
 
     /** 公共日志（只读，调试 / 重放用） */
-    entries(): readonly RoomEntry[] {
+    entries(): readonly TimelineEntry[] {
         return this.log.all();
     }
 
@@ -1044,7 +1044,7 @@ export class BotActor {
         bot: Bot,
         delivery: ReturnType<Store['pendingDeliveries']>[number],
         text: string,
-        entry: RoomEntry | undefined,
+        entry: TimelineEntry | undefined,
         turn: Turn | undefined,
     ): Promise<void> {
         try {
@@ -1566,7 +1566,7 @@ export class BotActor {
      * 宿主每次现算（`membersOf`）。这里写成方法只是为了「成员变了要收拾 session」这一串副作用
      * 有个入口，不再承担持久化：库里的那份拷贝只会和派生结果渐行渐远。
      */
-    setMembers(members: readonly RoomMember[]): void {
+    setMembers(members: readonly ChatMember[]): void {
         this.deps.spec.members = [...members];
         this.deps.store.saveRoom(this.deps.spec);
         // 退出的成员把 session 一并丢掉（再进来会按日志重建）
@@ -1638,7 +1638,7 @@ export class BotActor {
      * 派生拿不到「写条目的那一刻」—— 只有 item 的 `at`。两条各调一次 `now()`
      * 会留下几十毫秒的差（生产 6456 条里 4178 条差 1~12ms），派生就对不齐了。
      */
-    private appendEntry(input: Parameters<RoomLog['append']>[0], at?: number): RoomEntry {
+    private appendEntry(input: Parameters<TimelineLog['append']>[0], at?: number): TimelineEntry {
         /*
          * **不再落 `room_entries`**（2026-12-11，u240）：公共日志是 item 的派生视图，
          * 写两份必然漂。这里只维护内存里的那份（`since()` 供回放、`lastSeq()` 给水位），

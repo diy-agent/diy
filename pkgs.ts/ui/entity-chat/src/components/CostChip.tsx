@@ -10,11 +10,11 @@ import { CircleDollarSign } from 'lucide-react';
 import * as React from 'react';
 
 import { moneyText, sessionCostOf } from '@diy-agent/chat-core';
-import type { Room } from '../model';
+import type { Chat } from '../model';
 
 import { conversationOf } from '../store';
 
-export function CostChip({ room }: { room: Room }) {
+export function CostChip({ room }: { room: Chat }) {
     const conversation = React.useMemo(() => conversationOf(room.id), [room.id]);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     const cost = sessionCostOf(state.turns);

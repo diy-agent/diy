@@ -23,7 +23,7 @@ export type { AttachmentRef };
  *
  * `modelKey` / `persona` 两个覆盖字段留给「实体级覆盖」（本期不做，表里也没写）。
  */
-export interface RoomMember {
+export interface ChatMember {
     /** 房间里的那个 bot：2026-11-29 起是**实例 id**（`bot-<领域>`），老库仍是 profile id */
     botId: string;
     /**
@@ -51,9 +51,9 @@ export interface RoomMember {
  * 未投递消息。工作流只是把房间设成 paused（见 server/workflow.ts 的 pauseRun），
  * 通用层不认识工作流。
  */
-export type RoomStatus = 'active' | 'paused' | 'stopped';
+export type ChatStatus = 'active' | 'paused' | 'stopped';
 
-export interface Room {
+export interface Chat {
     id: string;
     /** 开放字符串，不做枚举 */
     type: string;
@@ -63,38 +63,38 @@ export interface Room {
      *   task    → { title, number, status, desc, body, dir, projectId? }
      *   stock   → { symbol }
      *
-     * 为什么 Room 不再有 `name`：房间是**虚拟概念**，本身没有身份 —— 它的显示名
+     * 为什么 Chat 不再有 `name`：房间是**虚拟概念**，本身没有身份 —— 它的显示名
      * 来自具体容器（任务标题 / 项目名 / 助手 bot 名）。挂一个通用 `name` 等于把
      * 同一个名字存两份（容器一份、房间一份），还得随时对齐。谁的名字谁持有。
      *
-     * **`data` 不出服务端**（2026-12-11，u248）：下发到 UI 的是 `RoomView` —— 这一层摊平成
+     * **`data` 不出服务端**（2026-12-11，u248）：下发到 UI 的是 `ChatView` —— 这一层摊平成
      * 行上的域字段（`room.status` / `room.title` …）。所以 `data` 只给 store / actor 自己用；
-     * 想再往外加一条 RPC 时，返回 `RoomView` 而不是 `Room`。
+     * 想再往外加一条 RPC 时，返回 `ChatView` 而不是 `Chat`。
      */
     data: Record<string, unknown>;
     /** 成员：身份 + 本房间的覆盖 */
-    members: RoomMember[];
+    members: ChatMember[];
 }
 
 /**
  * 只需要「房间骨架」的地方用它：**没有 `data`**。
  *
- * 行下发到 UI 时域字段是摊平的（`RoomView`），所以协议里那些只看 `id` / `type` / `members`
+ * 行下发到 UI 时域字段是摊平的（`ChatView`），所以协议里那些只看 `id` / `type` / `members`
  * 的函数（`membersOf` / `botIdsOf` / `answeringMemberOf` …）参数收成这个 —— 否则它们只能接
- * 带 `data` 的 `Room`，UI 拿着摊平的行就调不了。
+ * 带 `data` 的 `Chat`，UI 拿着摊平的行就调不了。
  */
-export type RoomLike = Pick<Room, 'id' | 'type' | 'members'>;
+export type ChatLike = Pick<Chat, 'id' | 'type' | 'members'>;
 
 /**
  * UI 看到的房间：**骨架 + 摊平的域字段**，没有 `data`（2026-12-11，u248「消除 room」）。
  *
- * `Room.data` 是服务端替域对象抄的一份快照（名字 / 状态 / 编号 / 归属 / 目录的真源分别在
+ * `Chat.data` 是服务端替域对象抄的一份快照（名字 / 状态 / 编号 / 归属 / 目录的真源分别在
  * task / project / `flow_runs` 上）。摊平之后 `room.status` 说的就是「这个任务 / 这次运行的
  * 状态」，读的人不必再问「房间里的 data 是谁写的」。
  *
  * 下面这些是**已知**的键（各自真源见注释）；未知键允许存在（`type` 是开放字符串），用不到别读。
  */
-export interface RoomView extends RoomLike {
+export interface ChatView extends ChatLike {
     /** 名字：任务 / 工作流叫 `title`，项目叫 `name`（真源各自的叫法不同，不强行统一） */
     title?: string;
     name?: string;
@@ -975,7 +975,7 @@ export type StreamEvent =
     | { kind: 'done' };
 
 /** 房间自己会发的事件（`done` 属于传输层，不属于领域） */
-export type RoomEvent = Exclude<StreamEvent, { kind: 'done' }>;
+export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
 
 /**
  * **全局活动帧**（实例级，不属于任何房间）：这一刻整个进程里有什么在跑。

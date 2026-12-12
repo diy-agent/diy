@@ -52,7 +52,7 @@ describe('写入路径：没有有效归属就不落库', () => {
         expect(store.listTasks()).toHaveLength(0);
     });
 
-    it('saveRoom（Room.data 那条路）同样拦：UI / 旧调用都走它', () => {
+    it('saveRoom（Chat.data 那条路）同样拦：UI / 旧调用都走它', () => {
         const store = openTestStore(':memory:');
         expect(() =>
             store.saveRoom({ id: 'task-x', type: 'task', data: { title: 'x', status: 'open' }, members: [] }),

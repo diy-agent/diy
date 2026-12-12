@@ -5,7 +5,7 @@
 // 保证「后端产出的事件」与「前端消费的事件」是同一个类型，不靠约定同步。
 
 export * from './types';
-export * from './room';
+export * from './chat';
 export * from './ask';
 export * from './api';
 export * from './delivery';

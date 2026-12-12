@@ -12,11 +12,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Sidebar } from '../src/components/Sidebar';
-import type { Room } from '../src/model';
+import type { Chat } from '../src/model';
 import { registerNavSource, unregisterNavSource } from '../src/nav';
 import { actions, setDiy2Client } from '../src/store';
 
-const rooms: Room[] = [
+const rooms: Chat[] = [
     {
         id: 'proj:diy',
         type: 'project',
@@ -119,7 +119,7 @@ describe('侧栏按注册表渲染', () => {
 
     it('历史任务行显示任务编号（#n），老数据没编号就不画', () => {
         // 用户 2026-12-09：历史任务列表要能看见任务序号。
-        // 项目树的任务行早就有（RoomRow），历史区漏了 —— 翻旧账时标题重名 / 被改过，
+        // 项目树的任务行早就有（ChatRow），历史区漏了 —— 翻旧账时标题重名 / 被改过，
         // 编号是唯一能认人的东西。
         const html = render();
         const closed = historyRowOf(html, '/room/task/t-closed');
@@ -401,7 +401,7 @@ describe('侧栏按注册表渲染', () => {
 // ── 置顶区（pin）────────────────────────────────────────────
 describe('侧栏顶部「置顶」区', () => {
     /** 一个被 pin 的任务：与项目树里的任务同项目，用来验「挪走」而不是「复制一份」 */
-    const pinnedTask: Room = {
+    const pinnedTask: Chat = {
         id: 'task:t-pin',
         type: 'task',
         modelKey: 'm',
@@ -410,7 +410,7 @@ describe('侧栏顶部「置顶」区', () => {
     };
 
     /** 换一份房间列表再 bootstrap（beforeEach 那份没有 pin，两处都要能各自成立） */
-    async function bootWith(list: Room[]): Promise<void> {
+    async function bootWith(list: Chat[]): Promise<void> {
         setDiy2Client({
             rooms: { list: async () => list },
             bots: { list: async () => [] },

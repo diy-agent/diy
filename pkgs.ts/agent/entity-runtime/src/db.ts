@@ -61,7 +61,7 @@ import {
     type Artifact,
 } from './artifacts';
 import { isLinkKind, newEntityId } from './id';
-import { entriesFromItems, type RoomEntry } from './room-log';
+import { entriesFromItems, type TimelineEntry } from './room-log';
 import {
     cleanupLegacySnapshots,
     createMemorySessionJournal,
@@ -100,9 +100,9 @@ import type {
     InboxMode,
     Item,
     MessageKind,
-    Room,
-    RoomMember,
-    RoomStatus,
+    Chat,
+    ChatMember,
+    ChatStatus,
 } from './types';
 
 /**
@@ -281,7 +281,7 @@ export const LEGACY_TASK_STATUS: Readonly<Record<string, TaskStatus>> = {
     done: 'closed',
 };
 
-/** 任务域记录（`tasks` 一行）—— 真源。`Room` 只是它的线上投影（给旧 UI 用） */
+/** 任务域记录（`tasks` 一行）—— 真源。`Chat` 只是它的线上投影（给旧 UI 用） */
 export interface TaskRecord {
     id: string;
     /** 实例内的显示号：不回收、不重分配（换项目 / 换目录都不变） */
@@ -750,15 +750,15 @@ export interface Store {
     linksOf(id: string): LinkSets;
 
     /**
-     * 旧容器接口（**兼容层**）：把 `Room` 拆成/拼回 entities + tasks / projects。
+     * 旧容器接口（**兼容层**）：把 `Chat` 拆成/拼回 entities + tasks / projects。
      * 新代码请直接用 `saveTask` / `saveProject`；这里只为 UI 与服务端路由平滑迁移。
-     * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Room。
+     * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Chat。
      */
-    saveRoom(room: Room): void;
-    listRooms(): Room[];
+    saveRoom(room: Chat): void;
+    listRooms(): Chat[];
     /** 房间的生命周期状态；没有行 = active（老库 / 普通房间） */
-    roomStatusOf(roomId: string): RoomStatus;
-    setRoomStatus(roomId: string, status: RoomStatus): void;
+    roomStatusOf(roomId: string): ChatStatus;
+    setRoomStatus(roomId: string, status: ChatStatus): void;
     /**
      * 删除容器及其**全部从属数据**（消息 / 公共日志 / 成员 / 会话快照 / 投递 / 域行）。
      * 只删一个 id：项目下任务的级联由调用方（server）决定，库里不懂项目/任务。
@@ -862,7 +862,7 @@ export interface Store {
      * （谁在这个房里）本来就能从 `bots.domain_id` 算出来，而每多存一份就多一处「忘了同步」。
      * 工作流房的成员由宿主按 `flow_runs` 现拼（`use: owner`），不经过这里。
      */
-    members(): Record<string, RoomMember[]>;
+    members(): Record<string, ChatMember[]>;
     setDelivery(delivery: DeliveryInput): Delivery;
     listDeliveries(roomId: string): Delivery[];
     /** 崩溃恢复：还没送达的投递（queued / delivering） */
@@ -942,7 +942,7 @@ export interface Store {
      * 为什么读端也派生而不是定期回填表：两份数据必然漂（这正是 u240 要解的），
      * 而房间条目就是「读出来给谁看」的投影 —— 每次现算，唯一真源只有 items。
      */
-    roomEntries(roomId: string): RoomEntry[];
+    roomEntries(roomId: string): TimelineEntry[];
     /**
      * `ensureInit()` 要的两个最大值（`order` / `turn`）：走 SQL 聚合。
      *
@@ -1138,22 +1138,22 @@ function isEmptyDraft(value: unknown): boolean {
     return false;
 }
 
-// ── Room（旧线上形状）↔ 域记录 ─────────────────────────────────────
+// ── Chat（旧线上形状）↔ 域记录 ─────────────────────────────────────
 //
-// `Room` 曾经就是「一个 data 袋子」；现在它只是域记录给旧 UI / 路由看的投影。
+// `Chat` 曾经就是「一个 data 袋子」；现在它只是域记录给旧 UI / 路由看的投影。
 // 只认下面这些键：其余键**不读也不写** —— 老库里可能残留 diy1 时代的字段，
 // 但绝不能让它们再被存回去（core 不再有开放袋子）。
 
-function dataText(room: Room, key: string): string {
+function dataText(room: Chat, key: string): string {
     const value = room.data[key];
     return typeof value === 'string' ? value : '';
 }
 
 /**
- * Room.data → projectId。空串 / 缺失 / 非字符串一律是**错误**，不是「没有归属」——
+ * Chat.data → projectId。空串 / 缺失 / 非字符串一律是**错误**，不是「没有归属」——
  * 2026-12-02 起任务必须有项目，这一层就该拦住。
  */
-function projectIdOf(room: Room): string {
+function projectIdOf(room: Chat): string {
     const value = dataText(room, 'projectId');
     if (value === '') {
         throw new Error(`房间「${room.id}」是任务但没有 data.projectId：任务必须有归属（见 039-task-project-required）`);
@@ -1161,7 +1161,7 @@ function projectIdOf(room: Room): string {
     return value;
 }
 
-function roomToTask(room: Room): TaskInput {
+function roomToTask(room: Chat): TaskInput {
     const closedAt = room.data['closedAt'];
     const pinnedAt = room.data['pinnedAt'];
     return {
@@ -1182,7 +1182,7 @@ function roomToTask(room: Room): TaskInput {
     };
 }
 
-function roomToProject(room: Room): ProjectInput {
+function roomToProject(room: Chat): ProjectInput {
     return {
         id: room.id,
         name: dataText(room, 'name'),
@@ -1190,7 +1190,7 @@ function roomToProject(room: Room): ProjectInput {
     };
 }
 
-function taskToRoom(task: TaskRecord, members: RoomMember[], taskDir?: string): Room {
+function taskToRoom(task: TaskRecord, members: ChatMember[], taskDir?: string): Chat {
     const data: Record<string, unknown> = {
         status: task.status,
         number: task.number,
@@ -1201,14 +1201,14 @@ function taskToRoom(task: TaskRecord, members: RoomMember[], taskDir?: string): 
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
     if (task.summary !== '') data['desc'] = task.summary;
     if (task.body !== '') data['body'] = task.body;
-    // 容器名跟着容器走：任务的标题就在 data.title（Room 本身没有 name）
+    // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
     data['title'] = task.title;
     // 只读：产物目录由创建日派生（不落库、不参与保存）
     if (taskDir !== undefined) data['taskDir'] = taskDir;
     return { id: task.id, type: 'task', data, members };
 }
 
-function projectToRoom(project: ProjectRecord, members: RoomMember[]): Room {
+function projectToRoom(project: ProjectRecord, members: ChatMember[]): Chat {
     const data: Record<string, unknown> = { name: project.name };
     if (project.workspace !== null) data['dir'] = project.workspace;
     return { id: project.id, type: 'project', data, members };
@@ -1951,11 +1951,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 所以「谁在这个房里」= 「哪个 bot 的 domain 是这个房」。不再有 `room_members` 那份拷贝。
      * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
      */
-    const readMembers = (): Record<string, RoomMember[]> => {
+    const readMembers = (): Record<string, ChatMember[]> => {
         // u238：`bots.id` 已经是领域 id，于是「谁在这个房」= 「这行 bot 的 id 就是这个房」
         // 顺序不参与判断（每个房间的数组只有一项），`created_at` 删掉后就不再排序了
         const rows = db.prepare('SELECT id FROM bots').all() as Array<{ id: string }>;
-        const out: Record<string, RoomMember[]> = {};
+        const out: Record<string, ChatMember[]> = {};
         for (const row of rows) (out[row.id] ??= []).push({ botId: row.id });
         return out;
     };
@@ -3494,7 +3494,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 不用 mirror 包：removeRoomOutputs 自己吞掉所有失败（删不掉不让删房间失败）
             if (dataRoot !== undefined) removeRoomOutputs(dataRoot, roomId);
         },
-        members(): Record<string, RoomMember[]> {
+        members(): Record<string, ChatMember[]> {
             return readMembers();
         },
         entityOf(id: string): EntityRecord | undefined {
@@ -3613,7 +3613,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 读接口沿用旧名（调用方只有 `BotActor.recover`），语义从「房间状态」变成「这个 bot 的状态」。
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
-        roomStatusOf(roomId: string): RoomStatus {
+        roomStatusOf(roomId: string): ChatStatus {
             /*
              * 工作流房：状态来自 **run 自己**（2026-12-11 一房一 bot）。
              *
@@ -3637,11 +3637,11 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const value = row?.state;
             return value === 'paused' || value === 'stopped' ? value : 'active';
         },
-        setRoomStatus(roomId: string, status: RoomStatus): void {
+        setRoomStatus(roomId: string, status: ChatStatus): void {
             // 只改已存在的 bot 行：没起过的房间没有状态可存（调用方自己该先 ensureBot）
             db.prepare('UPDATE bots SET state = ? WHERE id = ?').run(status, roomId);
         },
-        saveRoom(room: Room): void {
+        saveRoom(room: Chat): void {
             if (room.type === 'project') {
                 writeProject(roomToProject(room));
                 return;
@@ -3649,7 +3649,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             if (room.type === 'task') {
                 /*
                  * 聚焦指针要**续着走**：`saveRoom` 在启动 bootstrap / 改名 / 改状态时都会被叫，
-                 * 而 `roomToTask` 是从 Room 的 data 拼的（老 rooms 里根本没有「聚焦」这一维）——
+                 * 而 `roomToTask` 是从 Chat 的 data 拼的（老 rooms 里根本没有「聚焦」这一维）——
                  * 直接写会把 `tasks.focus_unit` 写成 null，于是「重启一次聚焦就没了」。
                  * 所以这里的口径是：这行任务已存在就沿用它的聚焦，新任务才是「没聚焦」。
                  */
@@ -3666,12 +3666,12 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 return;
             }
             throw new Error(
-                `Room 只承载 project / task；${room.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
+                `Chat 只承载 project / task；${room.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
             );
         },
-        listRooms(): Room[] {
+        listRooms(): Chat[] {
             const members = readMembers();
-            const out: Array<{ createdAt: number; room: Room }> = [];
+            const out: Array<{ createdAt: number; room: Chat }> = [];
             const projects = db.prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC').all() as Array<
                 Record<string, unknown>
             >;
@@ -3952,7 +3952,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .run(roomId, turnId, botId);
             return Number(result.changes);
         },
-        roomEntries(roomId: string): RoomEntry[] {
+        roomEntries(roomId: string): TimelineEntry[] {
             /*
              * 只解析**可能成为条目**的那些行（2026-12-11，u248）。
              *

@@ -1,22 +1,22 @@
 // entity.ts —— 容器参与者的纯函数（委托给 protocol，前端不另写一份规则）。
 //
-// 词表：Room 是容器（项目/任务/股票…都行）；Bot 是身份；RoomMember 是它在这个房间里的绑定；
+// 词表：Chat 是容器（项目/任务/股票…都行）；Bot 是身份；ChatMember 是它在这个房间里的绑定；
 // BotSession 是 bot 在某个 room 里的那条原生对话（后端概念，前端不需要）。
 
 import { answeringMemberOf, botIdsOf, botsOf as botsInRoom } from '@diy-agent/protocol';
-import type { Bot, RoomLike, RoomView } from './types';
+import type { Bot, ChatLike, ChatView } from './types';
 
 /** 默认应答的 bot：没有 @ 时只有它说话（= 房间里唯一的那个 bot） */
-export function answeringBotOf(room: RoomLike, bots: Record<string, Bot>): Bot | undefined {
+export function answeringBotOf(room: ChatLike, bots: Record<string, Bot>): Bot | undefined {
     const member = answeringMemberOf(room);
     return member === undefined ? undefined : bots[member.botId];
 }
 
-export function botsOf(room: RoomLike, bots: Record<string, Bot>): Bot[] {
+export function botsOf(room: ChatLike, bots: Record<string, Bot>): Bot[] {
     return botsInRoom(room, bots);
 }
 
-export function memberIdsOf(room: RoomLike): string[] {
+export function memberIdsOf(room: ChatLike): string[] {
     return botIdsOf(room);
 }
 
@@ -25,7 +25,7 @@ export function memberIdsOf(room: RoomLike): string[] {
  *
  * 2026-12-11（u248）：域字段已经摊在行上，不再从 `room.data` 里挖 —— 行本身就是域的投影。
  */
-export function dirOf(room: RoomView, rooms: RoomView[]): string {
+export function dirOf(room: ChatView, rooms: ChatView[]): string {
     const own = room.dir;
     if (typeof own === 'string' && own !== '') return own;
     const parent = typeof room.projectId === 'string' ? rooms.find((entry) => entry.id === room.projectId) : undefined;

@@ -2,7 +2,7 @@
 //
 // 这里是唯一的实现点：后端路由、前端补全、UI 文案都从这里取，不再各写一份。
 
-import type { Bot, Room, RoomLike, RoomMember } from './types';
+import type { Bot, Chat, ChatLike, ChatMember } from './types';
 
 // ── 角色 → 成员（派生的唯一实现）─────────────────────────────────
 
@@ -56,11 +56,11 @@ export function botOf(
 
 // ── 成员 ──────────────────────────────────────────────────────
 
-export function membersOf(room: RoomLike): readonly RoomMember[] {
+export function membersOf(room: ChatLike): readonly ChatMember[] {
     return room.members;
 }
 
-export function memberOf(room: RoomLike, botId: string): RoomMember | undefined {
+export function memberOf(room: ChatLike, botId: string): ChatMember | undefined {
     return room.members.find((member) => member.botId === botId);
 }
 
@@ -71,17 +71,17 @@ export function memberOf(room: RoomLike, botId: string): RoomMember | undefined 
  * 没人被 @ 时就是它答。会议等多成员场景属于 `meeting-room`，那时应答由 @ 决定，
  * 不靠「谁被标成主」。
  */
-export function answeringMemberOf(room: RoomLike): RoomMember | undefined {
+export function answeringMemberOf(room: ChatLike): ChatMember | undefined {
     return room.members[0];
 }
 
 /** 成员 id 列表（保持声明顺序） */
-export function botIdsOf(room: RoomLike): string[] {
+export function botIdsOf(room: ChatLike): string[] {
     return room.members.map((member) => member.botId);
 }
 
 /** 房间里的 bot（过滤掉已被删除的身份） */
-export function botsOf(room: RoomLike, bots: Record<string, Bot>): Bot[] {
+export function botsOf(room: ChatLike, bots: Record<string, Bot>): Bot[] {
     return room.members.map((member) => bots[member.botId]).filter((bot): bot is Bot => bot !== undefined);
 }
 
@@ -102,12 +102,12 @@ export function effectiveModelOf(bot: Bot): string {
     return bot.modelKey || '';
 }
 
-export function effectivePersonaOf(room: RoomLike, bot: Bot): string {
+export function effectivePersonaOf(room: ChatLike, bot: Bot): string {
     return memberOf(room, bot.id)?.persona ?? bot.persona;
 }
 
 /** 把成员的人格覆盖套到身份上，得到一个"在这个房间里"的 bot（模型不再按房间覆盖） */
-export function inRoom(room: RoomLike, bot: Bot): Bot {
+export function inRoom(room: ChatLike, bot: Bot): Bot {
     return {
         ...bot,
         persona: effectivePersonaOf(room, bot),

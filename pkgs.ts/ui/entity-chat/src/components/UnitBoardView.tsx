@@ -22,7 +22,7 @@ import * as React from 'react';
 import { Button } from '@diy-agent/ui-shadcn';
 
 import type { UnitItem } from '@diy-agent/chat-transport-rpc';
-import { roomTitle, type Room } from '../model';
+import { roomTitle, type Chat } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
 import { ArtifactRow } from './ArtifactRow';
@@ -441,7 +441,7 @@ function isWaitingForAccept(unit: UnitItem): boolean {
     return unit.todos.every((todo) => todo.done);
 }
 
-export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
+export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
     // 展开的是**哪几张卡**（可以同时展开多张：比较两条需求是常见动作，强制单开只会让人来回点）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());

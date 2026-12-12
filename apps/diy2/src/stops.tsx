@@ -19,7 +19,7 @@ import {
     ROOM_SCENARIOS,
     replayRoom,
     type FooterExpectation,
-    type RoomReplay,
+    type ChatReplay,
 } from '@diy-agent/entity-runtime/room-scenarios';
 import { replay, STOP_SCENARIOS, type StopReplay } from '@diy-agent/entity-runtime/stop-scenarios';
 import { useState } from 'react';
@@ -215,7 +215,7 @@ interface Placement {
     detail: string;
 }
 
-function checkPlacement(result: RoomReplay, entries: TimelineEntry[]): Placement[] {
+function checkPlacement(result: ChatReplay, entries: TimelineEntry[]): Placement[] {
     return result.scenario.expectFooters.map((expected) => {
         const mine = entries.filter((entry) => entry.turnId === expected.turnId);
         // 「有页脚」= 真的渲染出来那行字（`endFooterOf`）。`completed` 的结局事实也挂在条目上，
@@ -265,7 +265,7 @@ function checkPlacement(result: RoomReplay, entries: TimelineEntry[]): Placement
     });
 }
 
-function RoomCard({ index, result }: { index: number; result: RoomReplay }) {
+function ChatCard({ index, result }: { index: number; result: ChatReplay }) {
     const entries = buildTimeline(result.items, [], {}, turnsOf(result.endReasons));
     const placements = checkPlacement(result, entries);
     const broken = placements.filter((placement) => !placement.ok);
@@ -350,7 +350,7 @@ function RoomCard({ index, result }: { index: number; result: RoomReplay }) {
     );
 }
 
-function RoomSection() {
+function ChatSection() {
     const results = ROOM_SCENARIOS.map((scenario) => replayRoom(scenario));
     const broken = results.filter((result) => {
         const entries = buildTimeline(result.items, [], {}, turnsOf(result.endReasons));
@@ -383,7 +383,7 @@ function RoomSection() {
                 </span>
             </div>
             {results.map((result, index) => (
-                <RoomCard key={result.scenario.id} index={index} result={result} />
+                <ChatCard key={result.scenario.id} index={index} result={result} />
             ))}
         </>
     );
@@ -452,7 +452,7 @@ function App() {
                 <Card key={result.scenario.id} index={results.indexOf(result)} result={result} />
             ))}
 
-            <RoomSection />
+            <ChatSection />
         </div>
     );
 }

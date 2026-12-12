@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { AskRequest, Bot, Delivery } from '@diy-agent/chat-core';
 
-import { StatusChips, type StatusChipsProps } from '../src/components/RoomStatusBar';
+import { StatusChips, type StatusChipsProps } from '../src/components/ChatStatusBar';
 
 const bot: Bot = { id: 'b1', name: 'job', color: '#a3e635', persona: '', homeRoomId: 'r1', modelKey: 'm' };
 

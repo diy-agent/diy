@@ -1,4 +1,4 @@
-// roomTitle —— 名字跟着容器走（Room 自己没有 name）。
+// roomTitle —— 名字跟着容器走（Chat 自己没有 name）。
 //
 // 这个函数是 UI 侧唯一的名字入口：侧栏、房间头、历史、弹窗都问它。
 // 老数据没有 `title`（合并前任务名在 room.name、一句话描述在 data.desc），
@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { roomTitle, type Bot, type Room } from '../src/model';
+import { roomTitle, type Bot, type Chat } from '../src/model';
 
 const bot = (name: string): Bot => ({
     id: 'bot-1',
@@ -17,7 +17,7 @@ const bot = (name: string): Bot => ({
     modelKey: 'm',
 });
 
-function room(over: Partial<Room>): Room {
+function room(over: Partial<Chat>): Chat {
     return { id: 'room-1', type: 'task', members: [], modelKey: 'm', ...over };
 }
 

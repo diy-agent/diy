@@ -20,10 +20,10 @@
 
 import { botOf } from '@diy-agent/protocol';
 import { defaultBotTraitsOf } from '@diy-agent/entity-runtime';
-import type { Bot, Room, Store } from '@diy-agent/entity-runtime';
+import type { Bot, Chat, Store } from '@diy-agent/entity-runtime';
 
-/** 容器自己持有的名字（Room 没有 name：任务在 `data.title`、项目在 `data.name`） */
-function roomLabel(room: Room | undefined): string {
+/** 容器自己持有的名字（Chat 没有 name：任务在 `data.title`、项目在 `data.name`） */
+function roomLabel(room: Chat | undefined): string {
     if (room === undefined) return '';
     const title = room.data['title'];
     if (typeof title === 'string' && title.trim() !== '') return title.trim();

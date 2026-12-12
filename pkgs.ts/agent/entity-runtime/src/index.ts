@@ -129,7 +129,7 @@ export {
     type StallVerdict,
 } from './activity';
 export { activeTraceId, endOpenTurnSpans, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
-export { BotActor, type BotActorDeps, type SessionInfo as RoomSessionInfo } from './bot-actor';
+export { BotActor, type BotActorDeps, type SessionInfo as ChatSessionInfo } from './bot-actor';
 export * from './flow';
 // 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
 export {
@@ -147,11 +147,11 @@ export {
     writeSpecVersion,
 } from './spec-store';
 export type { SeedResult, SpecFile } from './spec-store';
-export type { RoomStatus } from './types';
+export type { ChatStatus } from './types';
 export { createRoomContext, dirsOfRoom } from './system-context';
-export { buildRoomTools, type RoomJobs, type RoomToolsOptions, type RunCodeHost } from './tools/index';
-export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type RoomJobsHost } from './jobs';
-export { RoomLog, toMessage, type RoomEntry, type RoomEntryInput } from './room-log';
+export { buildRoomTools, type ChatJobs, type ChatToolsOptions, type RunCodeHost } from './tools/index';
+export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type ChatJobsHost } from './jobs';
+export { TimelineLog, toMessage, type TimelineEntry, type TimelineEntryInput } from './room-log';
 export { describeFindings, verifyDatabase, type VerifyFinding, type VerifyLevel } from './verify-migrations';
 export {
     BotEngine,
@@ -188,9 +188,9 @@ export type {
     BotRow,
     BotPhase,
     Delivery,
-    Room,
-    RoomMember,
-    RoomEvent,
+    Chat,
+    ChatMember,
+    ChatEvent,
     MessageKind,
     Item,
 } from './types';

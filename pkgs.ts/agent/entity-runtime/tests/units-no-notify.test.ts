@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { BOT_A, HUMAN, makeRoom, waitFor } from './support/harness';
-import type { Room } from '../src/types';
+import type { Chat } from '../src/types';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -57,7 +57,7 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
 });
 
 /** 任务房：只有任务房才有 `journal` / `unit_*` 这套工具 */
-function taskRoom(): Room {
+function taskRoom(): Chat {
     return {
         id: 'room:1',
         type: 'task',
