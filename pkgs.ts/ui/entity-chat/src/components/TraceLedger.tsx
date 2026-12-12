@@ -503,10 +503,11 @@ function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Elem
  * 「如果系统提示词 / 工具变了，理应在差异 tab 里看到」。system / 工具的全文交给
  * `diy2 traces inspect`，界面上不再重复一份。
  */
-type PaneId = 'overview' | 'diff' | 'full' | 'bytes' | 'raw' | 'output' | 'callInput' | 'callOutput';
+type PaneId = 'overview' | 'sections' | 'diff' | 'full' | 'bytes' | 'raw' | 'output' | 'callInput' | 'callOutput';
 
 const PANE_LABEL: Record<PaneId, string> = {
     overview: '概览',
+    sections: '分节',
     diff: '差异',
     full: '全量',
     bytes: '体量',
@@ -519,7 +520,7 @@ const PANE_LABEL: Record<PaneId, string> = {
 function panesOf(kind: RowKind): PaneId[] {
     // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」——
     // 原来是「输入」页签里再一排二级切换，多占一行高度；现在四个平级页签。
-    if (kind === 'request') return ['overview', 'diff', 'full', 'bytes', 'raw', 'output'];
+    if (kind === 'request') return ['overview', 'sections', 'diff', 'full', 'bytes', 'raw', 'output'];
     if (kind === 'tool') return ['overview', 'callInput', 'callOutput'];
     return ['overview'];
 }
@@ -612,6 +613,147 @@ function useRawRequest(
         };
     }, [turnId, seq, enabled, data, reason]);
     return { ...(data === undefined ? {} : { data }), ...(reason === undefined ? {} : { reason }) };
+}
+
+/**
+ * 正文仓里这一轮的**骨架**（`/api/traces/turn`，##79 / u13）：每步的段与字节、
+ * system 的 `preamble / help / vars` 三节、以及相对上一步变了哪些段。
+ *
+ * 为什么不在界面上用 span 的属性：那上面 system 受 4 KB 预算截断（真机 57902 B 只剩 3984 B），
+ * 而「这一轮到底发了什么」要看的就是全文的体量与变化。
+ */
+interface TurnContentChunk {
+    label: string;
+    bytes: number;
+    sha: string;
+}
+
+interface TurnContentSegment {
+    role: string;
+    label?: string;
+    sha: string;
+    bytes: number;
+    chunks?: TurnContentChunk[];
+}
+
+interface TurnContentStep {
+    seq: number;
+    at: string;
+    model?: string;
+    segments: TurnContentSegment[];
+    diffFromPrev?: { role: string; label?: string; change: 'added' | 'changed' | 'removed' }[];
+}
+
+interface TurnContentView {
+    turnId: string;
+    source: 'content' | 'none';
+    note?: string;
+    steps: TurnContentStep[];
+}
+
+function useTurnContent(turnId: string, enabled: boolean): { data?: TurnContentView; reason?: string } {
+    const [data, setData] = React.useState<TurnContentView | undefined>(undefined);
+    const [reason, setReason] = React.useState<string | undefined>(undefined);
+    React.useEffect(() => {
+        if (!enabled || data !== undefined || reason !== undefined) return;
+        let alive = true;
+        void (async () => {
+            try {
+                const res = await fetch(`/api/traces/turn?turn=${encodeURIComponent(turnId)}`);
+                const body = (await res.json()) as TurnContentView & { error?: string };
+                if (!alive) return;
+                if (res.ok && Array.isArray(body.steps)) setData(body);
+                else setReason(body.error ?? body.note ?? `HTTP ${String(res.status)}`);
+            } catch (cause) {
+                if (alive) setReason(cause instanceof Error ? cause.message : String(cause));
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, [turnId, enabled, data, reason]);
+    return { ...(data === undefined ? {} : { data }), ...(reason === undefined ? {} : { reason }) };
+}
+
+const humanBytes = (bytes: number): string =>
+    bytes >= 1024 * 1024
+        ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+        : bytes >= 1024
+          ? `${(bytes / 1024).toFixed(1)} KB`
+          : `${String(bytes)} B`;
+
+/**
+ * 「分节」页签：这一轮每一步的段与 system 三节。
+ *
+ * 真机要看的是两件事 —— **哪一节在膨胀**（vars 占 77% 就是从这个面板看出来的）与
+ * **这一步变了没**（按 sha 比，不是逐字 diff），所以两样都排在同一行里。
+ */
+function TurnSections({ turnId, seq }: { turnId: string; seq?: number }): React.JSX.Element {
+    const { data, reason } = useTurnContent(turnId, true);
+    if (reason !== undefined) return <div className="py-1 text-xs text-muted-foreground">{reason}</div>;
+    if (data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+    if (data.source === 'none') {
+        return (
+            <div className="py-1 text-xs text-muted-foreground">
+                {data.note ?? '正文仓里没有这一轮'}
+                <p className="mt-1 text-xs opacity-70">
+                    正文仓只存 ##75 之后写进来的请求；更早的轮次看「差异 / 全量」（来自 trace，正文受 4 KB 预算截断）
+                </p>
+            </div>
+        );
+    }
+    return (
+        <div className="flex flex-col gap-3">
+            {data.steps.map((step) => {
+                const total = step.segments.reduce((sum, segment) => sum + segment.bytes, 0);
+                const changes = (step.diffFromPrev ?? []).map((change) => {
+                    const name = change.label ?? change.role;
+                    const verb = change.change === 'added' ? '新增' : change.change === 'removed' ? '没了' : '变了';
+                    return `${name} ${verb}`;
+                });
+                return (
+                    <div key={step.seq} className={step.seq === seq ? 'rounded-md bg-muted/40 p-2' : 'p-2'}>
+                        <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                            <span className="font-medium tabular-nums">step {step.seq}</span>
+                            {step.model === undefined ? null : (
+                                <span className="text-muted-foreground">{step.model}</span>
+                            )}
+                            <span className="tabular-nums">{humanBytes(total)}</span>
+                            <span className="text-muted-foreground">
+                                {changes.length === 0 ? '与上一步一样' : `与上一步：${changes.join('、')}`}
+                            </span>
+                        </div>
+                        <div className="mt-1 flex flex-col gap-0.5">
+                            {step.segments.map((segment) => (
+                                <div key={segment.sha} className="flex flex-col gap-0.5">
+                                    <div className="flex items-baseline gap-2 text-xs">
+                                        <span className="w-32 shrink-0 truncate text-muted-foreground">
+                                            {segment.label === undefined
+                                                ? segment.role
+                                                : `${segment.role}:${segment.label}`}
+                                        </span>
+                                        <span className="tabular-nums">{humanBytes(segment.bytes)}</span>
+                                        <span className="truncate font-mono text-xs opacity-60">
+                                            {segment.sha.slice(0, 12)}
+                                        </span>
+                                    </div>
+                                    {(segment.chunks ?? []).map((chunk) => (
+                                        <div key={chunk.label} className="flex items-baseline gap-2 pl-4 text-xs">
+                                            <span className="w-28 shrink-0 text-muted-foreground">{chunk.label}</span>
+                                            <span className="tabular-nums">{humanBytes(chunk.bytes)}</span>
+                                            <span className="truncate font-mono text-xs opacity-60">
+                                                {chunk.sha}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
+    );
 }
 
 /** 一条消息的正文（内容开时是全文；关着只剩 80 字 preview —— 那时由调用方明说） */
@@ -1039,6 +1181,7 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
 
     const bodyOf = (): React.JSX.Element => {
         if (pane === 'overview') return <AttrList attrs={row.attrs} />;
+        if (pane === 'sections') return <TurnSections turnId={turnId} seq={row.requestIndex} />;
         if (pane === 'callInput') {
             return <TextBlock text={str(row.attrs['langfuse.observation.input'])} empty="（没有入参记录）" />;
         }
