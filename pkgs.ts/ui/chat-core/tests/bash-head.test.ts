@@ -37,6 +37,18 @@ describe('parseBashHead', () => {
     it('空正文也解析得出来', () => {
         expect(parseBashHead('---\nok: true\n---\n')?.body).toBe('');
     });
+
+    it('引号形式的 cwd（含空格）还原成裸路径 —— 卡片上不带那对引号', () => {
+        const view = parseBashHead('---\nok: true\ncwd: "/Users/x/my dir"\n---\n');
+        expect(view?.fields.cwd).toBe('/Users/x/my dir');
+    });
+
+    it('真值标记留着（卡片要把「超时 / 被杀 / 被截断」画成 chips）', () => {
+        const view = parseBashHead('---\nok: false\ntimed_out: true\nkilled: true\ntruncated: true\n---\n');
+        expect(view?.fields.ok).toBe('false');
+        expect(view?.fields.timed_out).toBe('true');
+        expect(view?.fields.truncated).toBe('true');
+    });
 });
 
 describe('事实行文案', () => {

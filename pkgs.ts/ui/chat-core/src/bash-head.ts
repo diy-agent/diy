@@ -12,6 +12,20 @@ export interface BashHeadView {
 }
 
 /**
+ * YAML 标量 → 字符串：`renderBashHead` 对含空格 / 引号的 cwd 会写成 JSON 引号形式
+ * （`cwd: "/Users/x/my dir"`），卡片上不该带着那对引号。
+ */
+function unquoteYaml(v: string): string {
+    if (v.length < 2 || !v.startsWith('"') || !v.endsWith('"')) return v;
+    try {
+        const parsed: unknown = JSON.parse(v);
+        return typeof parsed === 'string' ? parsed : v;
+    } catch {
+        return v;
+    }
+}
+
+/**
  * 解析 bash 结果文本；不像「YAML 头 + 正文」就返回 `undefined`（调用方退回整段显示）。
  *
  * 只认 `---\n…\n---\n` 这个形状 —— 正好是 `renderBashHead` 的输出，别对任意文本瞎猜。
@@ -23,7 +37,7 @@ export function parseBashHead(text: string): BashHeadView | undefined {
     const fields: Record<string, string> = {};
     for (const line of text.slice(4, end).split('\n')) {
         const m = /^([a-z_]+):\s?(.*)$/.exec(line);
-        if (m !== null) fields[m[1]] = m[2];
+        if (m !== null) fields[m[1]] = unquoteYaml(m[2]);
     }
     return { fields, body: text.slice(end + 5) };
 }

@@ -179,7 +179,9 @@ function inputOf(args: unknown): { label: string; text: string } | undefined {
     for (const [key, label] of known) {
         const value = record[key];
         if (typeof value !== 'string' || value === '') continue;
-        const rest = Object.entries(record).filter(([other, item]) => other !== key && item !== undefined);
+        const rest = Object.entries(record).filter(
+            ([other, item]) => other !== key && other !== 'description' && item !== undefined,
+        );
         return {
             label,
             text:
@@ -397,12 +399,18 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                           : `${humanized.summary}\n\n—— 原始报错 ——\n${humanized.raw}`,
                   failed: true,
               };
+    // 参数行：**不依赖 result** —— 运行中的卡片也要看得到 cwd / 超时 / 后台（那是人最想确认的）。
+    const isShell = tool.name === 'bash' || tool.name === 'pwsh';
+    const shellArgs = isShell ? bashArgsOf(tool.args) : [];
     // 两条判据：`output` = 正文在库外（超 64KB）；否则用 `result`（小输出 / 老数据）
     const bashBody =
         bash === undefined || bash.body === '' ? undefined : { label: '输出', text: bash.body, failed: false };
-    const output = failure ?? offloadedOf(tool.output) ?? bashBody ?? outputOf(tool.result);
+    // 有头的时候**不要再回退到整段文本**：那份文本开头就是 10 行头，等于把人刚省掉的噪音又显示一遍。
+    // 头在、正文空 = 这条命令没输出，正文块就不出（事实行里已经有「退出 0 · 0 B」）。
+    const plain = bash === undefined ? outputOf(tool.result) : undefined;
+    const output = failure ?? offloadedOf(tool.output) ?? bashBody ?? plain;
     // 参数行 + 事实行：一眼看到「这条命令在什么条件下跑的、结果多大多久」
-    const meta = bash === undefined ? [] : [...bashArgsOf(tool.args), ...bashFactsOf(bash.fields)];
+    const meta = [...shellArgs, ...(bash === undefined ? [] : bashFactsOf(bash.fields))];
     // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
     // 标题优先用模型自报的意图（`description` 参数），没有才回退到工具名 + 目标

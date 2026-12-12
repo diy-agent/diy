@@ -219,3 +219,33 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
         expect(seen).toEqual([{ command: 'npm run dev', cwd: '/var' }]);
     });
 });
+
+describe('投递层：先截断、再瘦身（2026-12-12 review）', () => {
+    it('宿主收到的是完整头（落盘原文不许少字段）；发给模型的那份已瘦身', async () => {
+        const seen: string[] = [];
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: process.cwd(),
+            limits: { bashTimeoutMs: 5_000 },
+            toModelOutput: (text) => {
+                seen.push(text);
+                return text;
+            },
+        }) as unknown as Executable & {
+            toModelOutput: (input: { toolCallId: string; output: unknown }) => Promise<{ value: string }>;
+        };
+
+        const full = await tool.execute({ command: 'echo hi', cwd: process.cwd(), description: '打招呼' });
+        const { value } = await tool.toModelOutput({ toolCallId: 't1', output: full });
+
+        // 顺序：宿主先拿到**完整**头（它落盘的「原文可 read 回取」就是这一份）
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toContain('duration_ms');
+        expect(seen[0]).toContain('stdout_bytes');
+        // 模型那一份：删掉了耗时 / 字节数，留下的照样够判断怎么结束的
+        expect(value).not.toContain('duration_ms');
+        expect(value).not.toContain('stdout_bytes');
+        expect(value).toContain('ok: true');
+        expect(value).toContain('cwd: ');
+        expect(value).toContain('hi');
+    });
+});
