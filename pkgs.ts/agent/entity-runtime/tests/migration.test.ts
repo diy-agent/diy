@@ -916,9 +916,7 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
             store.db
                 .prepare('INSERT OR IGNORE INTO tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,1)')
                 .run(botId, 9_001, botId, 'room:a');
-            store.db
-                .prepare('INSERT INTO bots (id, type, created_at) VALUES (?,?,?)')
-                .run(botId, 'task', 1);
+            store.db.prepare('INSERT INTO bots (id, type) VALUES (?,?)').run(botId, 'task');
             // 老库形状（085 之后新库里没这张表了；081 的教训仍然要钉）
             store.db.exec(`
                 CREATE TABLE IF NOT EXISTS room_entries (

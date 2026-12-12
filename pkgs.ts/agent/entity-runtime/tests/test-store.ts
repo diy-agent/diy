@@ -43,12 +43,11 @@ export function seedBot(
     // 也说「它的领域类型是什么」（`bots.type`）
     store.db
         .prepare(
-            'INSERT OR REPLACE INTO bots (id, type, created_at, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO bots (id, type, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?)',
         )
         .run(
             bot.id,
             bot.type ?? 'project',
-            0,
             bot.modelKey === undefined || bot.modelKey === '' ? null : bot.modelKey,
             bot.deletedAt ?? null,
             bot.color ?? '#000',

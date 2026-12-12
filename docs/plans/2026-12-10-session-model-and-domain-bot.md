@@ -159,3 +159,30 @@
 - **不合并 `bots` 与 `entities`**：它们今天 1:1，但 `bots` 有模型 / 状态 / 性格这些业务列，合进去等于把身份表变成大宽表。
 - **`flow_step_runs`（31 行）与 `turn_settlements`（1562 行）不是同一件事**：前者是「这一步的结论与输入」（业务账），后者是「这一轮的用量与结算」—— 核过，保留。
 - `deliveries`（3475 行）继续留着：它是可 UPDATE 的业务账，事件里只留 failed / cancelled 两条（v2 §5 已定）。
+
+## 9. 2026-12-12 · `bots` 每一列的读端（u249 c6 收尾）
+
+<!-- numbers-ok: 2026-12-12 对生产副本 /tmp/cp258-a/diy2.db（跑完 098 的那份，96 行 bots）盘点 -->
+判据：**一列能指名读端就留，指不出来就删**。九列里删掉一列（`created_at`，迁移 099）。
+
+| 列 | 读端 | 生产取值（96 行） |
+|---|---|---|
+| `id` | 主键；一房一 bot 之后**就是领域 id**（`readMembers` 拿它当「谁在这个房」） | 全不重复 |
+| `type` | `BotRow.domainType`（`db.ts` `readBots`）→ `defaultBotTraitsOf(row.domainType)`（`bot-identities.ts:42`）出颜色 / 人格；也是「这个实体是什么」在删掉 `entities` 之后的**唯一一份** | task 86 / project 7 / global 1 / flow-stage 2 |
+| `model_key` | `bots.setModel` 写；会话建模（`room.ts` 的 `bot.modelKey` → `BotSession`）读 | 存在（少数靠缺省） |
+| `deleted_at` | 软删戳；`readBots` 的 `WHERE deleted_at IS NULL`、`ensureBot` 的复活判据、`softDeleteBot` | 0 行已删 |
+| `color` | 头像色：`room-log.ts:205`（日志作者）、`chat-core/timeline.ts:297`（消息作者）、`mention.ts:50`、`session.ts:2131`（系统消息 author） | `#c084fc` 56 / `#7cc4ff` 26 / `#a3e635` 14 |
+| `instructions` | 人格段：`protocol/room.ts:51` → `persona` → `agent.ts:246` 进系统提示；`effectivePersonaOf` 让房间可以覆盖 | 7 种长度（0~24 字） |
+| `reasoning_effort` | `BotRow.reasoningEffort` → `setBotModel` 写、请求参数读 | `low` 84 / null 12 |
+| `state` | 生命周期：`active` / `stopped`，`roomStatusOf` 与 `flow_runs` 派生的状态合起来出「在跑 / 停住」 | active 94 / stopped 2 |
+| ~~`created_at`~~ | **零读端** → 099 删掉 | 只被 `ORDER BY created_at, rowid` 参考，而那处排序不影响结果 |
+
+**为什么 `created_at` 判死**：`BotRow.createdAt` 建出来没有一个消费方（协议下发的 `Bot` 只有 id / name / color / persona / modelKey）；
+唯一一处 SQL 是 `readMembers()` 的排序，而它只是把 id 逐行塞进 map（一房一个 bot，每个房间的数组只有一项）。
+`readEntity()` 里 bots 分支随之改成不返回 `createdAt`（`EntityRecord.createdAt` 变可缺省 —— 它的消费方只看 `type`）。
+
+**做法上的两点**：
+1. 先「逐列点名读端」再动手：这份表本身就是验收物 —— 下次有人问「这列能删吗」，不用再翻一遍代码。
+2. 用 `ALTER TABLE … DROP COLUMN`（SQLite 3.35+）而不是重建表：本列无索引、无约束引用，
+   重建 `bots` 反而要再走一遍 u249 那次「外键顺序」的坑（见 §8 上方的 093 复盘）。
+   代价是**建表语句（`createSchema`）里还留着这一列给历史迁移用** —— 新库照样 003 建出来、099 再删掉，两条路殊途同归。
