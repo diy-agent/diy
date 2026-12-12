@@ -341,17 +341,61 @@ describe('AskGate', () => {
         expect(request?.questions.map((question) => question.id)).toEqual(['q1', 'q2', 'q3']);
     });
 
-    it('一批最多 8 题：再多就该分两批问（一张卡翻页翻不完，用户只会关掉）', async () => {
+    it('一批最多 8 题：多了只发前 8 题 + 回执点明，**不把整次提问拒掉**（2026-12-12）', async () => {
         const { askTool } = await import('../src/tools/ask');
         const h = makeGate();
-        const schema = (
-            askTool(h.gate) as unknown as { inputSchema: { safeParse: (v: unknown) => { success: boolean } } }
-        ).inputSchema;
+        const tool = askTool(h.gate) as unknown as {
+            inputSchema: { safeParse: (v: unknown) => { success: boolean } };
+            execute: (input: unknown, options: unknown) => Promise<string>;
+        };
         const many = (n: number) => ({
             questions: Array.from({ length: n }, (_, i) => ({ question: `第 ${i + 1} 件` })),
         });
-        expect(schema.safeParse(many(8)).success).toBe(true);
-        expect(schema.safeParse(many(9)).success).toBe(false);
+        expect(tool.inputSchema.safeParse(many(8)).success).toBe(true);
+        // 拒掉 = 提问丢了（人根本看不到）；太多最多是卡片难读 —— 所以收下来只问前 8 题
+        expect(tool.inputSchema.safeParse(many(9)).success).toBe(true);
+        const receipt = await tool.execute(many(9), {});
+        expect(h.requests).toHaveLength(1);
+        expect(h.requests[0].questions).toHaveLength(8);
+        expect(receipt).toContain('还有 1 题没问');
+    });
+
+    it('选项只给 label（不给 value）：照样收，value 用 label 补（实测 318/325 个选项就是这样）', async () => {
+        const { askTool } = await import('../src/tools/ask');
+        const h = makeGate();
+        const tool = askTool(h.gate) as unknown as {
+            execute: (input: unknown, options: unknown) => Promise<string>;
+        };
+        await tool.execute(
+            {
+                questions: [
+                    {
+                        id: 'shape',
+                        kind: 'choice',
+                        question: '按哪套做？',
+                        options: [
+                            { label: '按这套做', description: '推荐' },
+                            { label: '先不做' },
+                        ],
+                    },
+                ],
+            },
+            {},
+        );
+        const options = h.requests[0].questions[0].options ?? [];
+        expect(options.map((option) => option.value)).toEqual(['按这套做', '先不做']);
+    });
+
+    it('`questions: null`（只想说一句）不再被 schema 拒：当没给，回「没问成」', async () => {
+        const { askTool } = await import('../src/tools/ask');
+        const h = makeGate();
+        const tool = askTool(h.gate) as unknown as {
+            inputSchema: { safeParse: (v: unknown) => { success: boolean } };
+            execute: (input: unknown, options: unknown) => Promise<string>;
+        };
+        expect(tool.inputSchema.safeParse({ questions: null }).success).toBe(true);
+        const receipt = await tool.execute({ questions: null }, {});
+        expect(receipt).toContain('没问成');
     });
 
     it('一题都没给：不推卡片（不造空卡片），工具拿到的是没问成', () => {
