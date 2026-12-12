@@ -17,7 +17,7 @@ import { resolve } from 'node:path';
 import { tool } from 'ai';
 import { z } from 'zod';
 import { renderFieldDocs } from '@diy-agent/context/schema/schema-doc';
-import { BASH_RESULT_HEAD_SCHEMA, renderBashHead } from './result.js';
+import { BASH_RESULT_HEAD_SCHEMA, renderBashHead, slimBashHead } from './result.js';
 import { runBash, type BashControl, type ShellLimits, type ShellRuntime } from './run.js';
 import type { ShellSpec } from './spec.js';
 
@@ -163,6 +163,15 @@ function defaultEffectiveArgs(raw: {
 }
 
 /**
+ * 头字段说明后面那句「你看到的那份更短」：`slimBashHead` 只作用于投递层，
+ * 说明书里 `renderFieldDocs` 列的是**完整头**的全部字段 ——
+ * 不点明这层差，等于告诉模型几个它永远收不到的键（2026-12-12 review 抓到）。
+ */
+const SLIM_HEAD_NOTE =
+    '（注意：**发给你的这一份头更短** —— `duration_ms` / `timeout_ms` / `stdout_bytes` / `stderr_bytes` 已省略，' +
+    '`timed_out: false` / `killed: false` 也不出现，缺席即正常；这些事实在界面卡片上。判断怎么结束的看 `ok` / `exit_code` / `timed_out` / `killed` / `truncated`。）';
+
+/**
  * 造一个 shell 工具（`bash` 或 `pwsh`，由 `spec.kind` 定）。
  *
  * 一个 spec = 一个工具：Windows 上 bash（Git Bash）与 pwsh 可能并存，两个都装、各自一套文案。
@@ -186,8 +195,10 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                   '长任务写法：`nohup <命令> > /tmp/x.log 2>&1 < /dev/null & disown` 立刻返回，然后用**另一条**命令 `tail /tmp/x.log` 取增量；不要在同一条命令里 sleep 等它跑完。',
                   'stdin 已接 /dev/null：`cat`、无参 `grep` / `rg` 立刻拿到 EOF，不会挂住等输入。',
                   '相对路径一律按 `cwd` 参数解析（**必填**：绝对路径，或相对本房间目录的相对路径，`~/x` 会展开）；想知道本房间目录就看上下文里的 `cwd`。**每一条命令都写 `cwd`**，不要用「默认就在那儿」搏运气；**换目录就给 `cwd`，不要写 `cd xx && …`** —— 结果头里会带实际的工作目录，目录不存在会当场说清。',
+                  '**调用范例**：`{"command": "rg -n TODO pkgs.ts", "cwd": "<本房间目录>"}` —— `cwd` 必填，把 `<本房间目录>` 换成这次要跑的目录；别写 `cd xx && …`。',
                   '结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
+                  SLIM_HEAD_NOTE,
               ]
             : [
                   '在项目目录执行 **PowerShell** 命令并返回输出（查文件、跑命令、看系统信息）。', // os-boundary-ok: 用户可见文案
@@ -200,10 +211,24 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                         ]
                       : ['长任务用 `Start-Process` 起，不要在同一条命令里 `Start-Sleep` 等它。']),
                   '相对路径按 cwd（**必填**：绝对路径，或相对本房间目录的相对路径）解析；结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
+                  '**调用范例**：`{"command": "Get-ChildItem -Recurse *.ts", "cwd": "<本房间目录>"}` —— `cwd` 必填。',
+                  'stdin 已接 /dev/null：`Read-Host` / 无参命令会立刻拿到 EOF，不会挂住等输入。',
+                  '后台（`background: true`）起的是服务时：本轮回复必须给全地址（带端口）+ 用途 + 怎么停 —— 只说「已启动」等于没说。',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
+                  SLIM_HEAD_NOTE,
               ]
         ).join('\n'),
         inputSchema: z.object({
+            // 2026-12-12 用户（对齐 dsh 的 bash 工具）：模型先用一句话说清「这条命令在干什么」，
+            // 卡片拿它当标题 —— 长命令 / 管道一串，人看不懂。放第一个：模型按参数顺序吐，先写意图。
+            description: z
+                .string()
+                .min(1)
+                .describe(
+                    '一句话说清这条命令在干什么（主动语态，5~10 个词，会显示在界面上）—— ' +
+                        '例：`ls` → 「列当前目录」；`git status` → 「看工作区状态」；`npm install` → 「装依赖」。' +
+                        '**每次都要写**，先说清意图再写 command。',
+                ),
             command: z.string().describe(isBash ? '要执行的 bash 命令' : '要执行的 PowerShell 命令'), // os-boundary-ok: 用户可见文案
             cwd: z
                 .string()
@@ -235,8 +260,13 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
         // 仍是全文（落进 ops 的原文永不动）。截断实现归宿主（见 services/tool-output.ts）。
         toModelOutput: async ({ toolCallId, output }) => {
             const text = String(output);
+            // 顺序要紧：**先交宿主截断，再瘦身**。
+            // 反过来（先瘦身）会让宿主落盘的「原文」变成被删过字段的那一份 ——
+            // `capToolOutput` 存下的就是它收到的 `text`，`read` 回取原始输出的人会少 4 个字段。
+            // 两件事都只改「发给模型的那一份」：`execute` 的返回值、落 ops 的原文仍是完整头
+            // （界面卡片靠它画耗时 / 字节数）。
             const value = host.toModelOutput === undefined ? text : await host.toModelOutput(text, toolCallId);
-            return { type: 'text' as const, value };
+            return { type: 'text' as const, value: slimBashHead(value) };
         },
         execute: async ({ command, timeout, background, cwd: rawCwd }, opts) => {
             const execOpts = opts as { abortSignal?: AbortSignal; toolCallId?: string } | undefined;

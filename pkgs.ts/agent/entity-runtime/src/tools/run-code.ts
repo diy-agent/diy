@@ -66,6 +66,14 @@ export function runCodeTool(host: RunCodeHost) {
     return tool({
         description: describe(host),
         inputSchema: z.object({
+            // 与 bash 同一个参数（2026-12-12 用户「bash/code 都挂一个」；dsh 的 run_code 也这样）
+            description: z
+                .string()
+                .min(1)
+                .describe(
+                    '一句话说清这段代码在干什么（主动语态，5~10 个词，会显示在界面上）—— ' +
+                        '例：「数各包里的 TODO」「读失败的测试和 fixture」「把配置键改名」。**每次都要写。**',
+                ),
             code: z.string().min(1).describe('JS 代码体（可含 await / return）'),
             timeoutMs: z.number().int().min(0).optional().describe('本次超时（毫秒；0 = 不设，排障用）'),
         }),

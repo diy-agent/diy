@@ -49,7 +49,7 @@ describe('makeShellTool（搬包后的工具语义，##515）', () => {
             limits: { bashTimeoutMs: 1_000 },
         }) as unknown as Executable;
 
-        expect(Object.keys(tool.inputSchema.shape)).toEqual(['command', 'cwd', 'timeout']);
+        expect(Object.keys(tool.inputSchema.shape)).toEqual(['description', 'command', 'cwd', 'timeout']);
         expect(tool.description).not.toContain('background: true');
     });
 
@@ -110,12 +110,22 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
 
         expect(tool.inputSchema.safeParse({ command: 'ls' }).success).toBe(false);
         expect(tool.inputSchema.safeParse({ command: 'ls', cwd: '' }).success).toBe(false);
-        expect(tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd() }).success).toBe(true);
+        // description 必填（2026-12-12，对齐 dsh 的 bash 工具）：缺 / 空串都过不了 ——
+        // 卡片靠它当标题，漏了等于卡片上没有「在干什么」
+        expect(tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd() }).success).toBe(false);
+        expect(tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd(), description: '' }).success).toBe(false);
+        expect(
+            tool.inputSchema.safeParse({ command: 'ls', cwd: process.cwd(), description: '列当前目录' }).success,
+        ).toBe(true);
         // 不变量（tools-surface golden 也这么守）：**工具描述不许依赖 cwd** ——
         // 依赖了等于换个目录就冷启一次前缀缓存（tools 段排在 system 之前）。
         expect(tool.description).not.toContain(process.cwd());
         expect(tool.description).not.toContain('省略 = 房间目录');
         expect(tool.description).toContain('必填');
+        // 给范例（2026-12-12 用户：工具帮助要带范例）—— 范例里同时给 command 与 cwd，
+        // 但**不能带真路径**（同上：描述不许依赖 cwd），用占位符。
+        expect(tool.description).toContain('调用范例');
+        expect(tool.description).toContain('"cwd"');
     });
 
     it('绕开 schema 直接调（缺 cwd）：不执行、不回退，返回「工作目录必填」', async () => {
@@ -207,5 +217,35 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
 
         await tool.execute({ command: 'npm run dev', background: true, cwd: '/var' });
         expect(seen).toEqual([{ command: 'npm run dev', cwd: '/var' }]);
+    });
+});
+
+describe('投递层：先截断、再瘦身（2026-12-12 review）', () => {
+    it('宿主收到的是完整头（落盘原文不许少字段）；发给模型的那份已瘦身', async () => {
+        const seen: string[] = [];
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: process.cwd(),
+            limits: { bashTimeoutMs: 5_000 },
+            toModelOutput: (text) => {
+                seen.push(text);
+                return text;
+            },
+        }) as unknown as Executable & {
+            toModelOutput: (input: { toolCallId: string; output: unknown }) => Promise<{ value: string }>;
+        };
+
+        const full = await tool.execute({ command: 'echo hi', cwd: process.cwd(), description: '打招呼' });
+        const { value } = await tool.toModelOutput({ toolCallId: 't1', output: full });
+
+        // 顺序：宿主先拿到**完整**头（它落盘的「原文可 read 回取」就是这一份）
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toContain('duration_ms');
+        expect(seen[0]).toContain('stdout_bytes');
+        // 模型那一份：删掉了耗时 / 字节数，留下的照样够判断怎么结束的
+        expect(value).not.toContain('duration_ms');
+        expect(value).not.toContain('stdout_bytes');
+        expect(value).toContain('ok: true');
+        expect(value).toContain('cwd: ');
+        expect(value).toContain('hi');
     });
 });
