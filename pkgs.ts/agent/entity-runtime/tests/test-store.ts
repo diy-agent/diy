@@ -55,3 +55,17 @@ export function seedBot(
             bot.reasoningEffort ?? null,
         );
 }
+
+/**
+ * 事件流的行数：2026-12-12（u254）起**停写**，迁移 101（u271）起**表也删了**。
+ *
+ * 所以「一条都没有」的最强判据是表不存在 —— 老库重放场景下表可能还在，那时按行数算。
+ * 守卫用例（`events-frozen` / `db.test`）本就只想钉「别再往事件流里写」。
+ */
+export function eventsRowCount(store: Store): number {
+    const exists = store.db
+        .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = 'events'")
+        .get();
+    if (exists === undefined) return 0;
+    return Number((store.db.prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n);
+}

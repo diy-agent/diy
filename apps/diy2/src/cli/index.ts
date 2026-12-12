@@ -65,9 +65,12 @@ const cli = CliApp.inProcess({
         // 受管外部服务（##63）：不连实例，直接读设备目录 + 收发信号
         { prefix: 'diy2', api: servicesApi, handlers: servicesHandlers() },
     ],
-    // `instance` 摊平（`diy2 list` / `diy2 web` / `diy2 stop`）；`facts` 保留域层（`diy2 facts brief`），
-    // 免得 brief/get/find/status 与实例命令抢顶层、也免得和将来的域撞名
-    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!traces', '!ops', '!service'],
+    // `instance` 摊平（`diy2 list` / `diy2 web` / `diy2 stop`）；其余域保留域层（`diy2 facts brief` / `diy2 sessions prune`），
+    // 免得它们与实例命令抢顶层、也免得和将来的域撞名。
+    // ⚠️ **新加一个域时这里必须补 `!<域>`**：漏了它就被埋在 `instance` 下面、顶层的
+    // `diy2 <域> …` 直接报 Unknown command（`sessions` 2026-12-12 就是这么漏的 ——
+    // u258 交付了 `diy2 sessions prune`，但交付时没跑过这个入口）。
+    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!sessions', '!traces', '!ops', '!service'],
     globalOptions,
     cwd: process.cwd(),
 });
