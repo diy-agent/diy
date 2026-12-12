@@ -118,7 +118,7 @@ describe('rooms → entities + tasks / projects', () => {
         }
     });
 
-    it('rooms 改名留档（不删数据），迁移完成的库再开也不重复搬', () => {
+    it('rooms 改名后不留档（数据已进 tasks / projects），迁移完成的库再开也不重复搬', () => {
         legacyDb();
         const store = openTestStore(file);
         const tables = (
@@ -126,7 +126,9 @@ describe('rooms → entities + tasks / projects', () => {
                 name: string;
             }>
         ).map((row) => row.name);
-        expect(tables).toContain('rooms_v0');
+        // 迁移 101（u271）把留档表删了：老 `rooms` 的行早搬进 `tasks` / `projects`，
+        // 留档表只是对账用的快照，对账做完就删（u259 的口径）。
+        expect(tables).not.toContain('rooms_v0');
         expect(tables).not.toContain('rooms');
         store.db.close();
     });
@@ -200,7 +202,7 @@ describe('rooms → entities + tasks / projects', () => {
                 { seq: expect.any(Number), at: 3_000, kind: 'decision', text: '选了 A' },
             ]);
             const names = tableNames(store);
-            expect(names).toContain('bots_v0');
+            expect(names).not.toContain('bots_v0'); // 迁移 101 删掉留档表
             // 2026-11-29：`bots` 这个名字被**新的领域实例表**重新占用（028 迁移）。
             // 所以判据从「没有 bots」改成「bots 不再是老形状」——老表已留档在 bots_v0。
             if (names.includes('bots')) {
@@ -211,7 +213,7 @@ describe('rooms → entities + tasks / projects', () => {
                 expect(botCols).toContain('type');
                 expect(botCols).not.toContain('domain_id');
             }
-            expect(names).toContain('journal_entries_v0');
+            expect(names).not.toContain('journal_entries_v0');
             expect(names).not.toContain('journal_entries');
         } finally {
             store.db.close();
@@ -300,7 +302,7 @@ describe('rooms → entities + tasks / projects', () => {
             // 旧表已在迁移末尾退役：会话真源是 `.jsonl`
             expect(tableNames(store)).not.toContain('session_state');
             const names = tableNames(store);
-            expect(names).toContain('bots_v0');
+            expect(names).not.toContain('bots_v0'); // 迁移 101 删掉留档表
             // 2026-11-29：`bots` 这个名字被**新的领域实例表**重新占用（028 迁移）。
             // 所以判据从「没有 bots」改成「bots 不再是老形状」——老表已留档在 bots_v0。
             if (names.includes('bots')) {
@@ -810,9 +812,29 @@ function runtimeOf(store: Store) {
     } as never;
 }
 
+/**
+ * 迁移 101（u271）删掉 `events` 表之后，要「重放某条老迁移」的用例得自己把表建回来
+ * —— `createSchema()` 的建表语句只在库首次创建时跑，这时表已经不在了。
+ * 列的集合与 094 / 095 用到的老 schema 一致（没有外键：`entities` 已被 093 删掉）。
+ */
+function restoreLegacyEvents(db: DatabaseSync): void {
+    db.exec(`
+        CREATE TABLE events (
+            seq      INTEGER PRIMARY KEY AUTOINCREMENT,
+            at       INTEGER NOT NULL,
+            event    TEXT NOT NULL,
+            subject  TEXT NOT NULL,
+            actor    TEXT,
+            data     TEXT NOT NULL,
+            room_seq INTEGER NOT NULL DEFAULT 0
+        );
+    `);
+}
+
 describe('094 房间日志搬进 journal 表（u252）', () => {
     it('journal 与历史 *.journal 都搬过来（顺序照搬），事件行清空', () => {
         const first = openTestStore(file);
+        restoreLegacyEvents(first.db);
         const insert = first.db.prepare(
             'INSERT INTO events (at, event, subject, data, room_seq) VALUES (?,?,?,?,?)',
         );
@@ -852,6 +874,7 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
 describe('095 账本档案搬进 unit_events 表（u253）', () => {
     it('task.unit.* 搬过来（顺序照搬），事件行清空；别的 kind 不动', () => {
         const first = openTestStore(file);
+        restoreLegacyEvents(first.db);
         const insert = first.db.prepare(
             'INSERT INTO events (at, event, subject, data, room_seq) VALUES (?,?,?,?,?)',
         );
