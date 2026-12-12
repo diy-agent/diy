@@ -1,15 +1,18 @@
-// ServicesView.tsx —— 「设置 → 外部服务」这一页（##66，用户 2026-12-12）。
+// ServicesView.tsx —— 「设置 → 外部服务」这一页（##66 / ##72 / ##74，用户 2026-12-12）。
 //
 // 读者：想确认「崩溃收集（Bugsink）现在跑着没有 / 为什么没跑 / 端口被谁占了」的人。
-// 之前只有 `diy2 service list` 与 dev 启动时那行日志 —— 要回答「现在到底什么状态」得开终端，
-// 而这件事的答案本来就该在设置页里看得见。
 //
-// 两个口径写死在界面上（它们最容易被人误解）：
-//   · 状态是**现算**的（服务端每次 list 都探端口 / pid / 健康）—— 所以「刷新」就是真相，不需要订阅；
-//   · `autoStart` 是**下次启动**才生效的开关，与「现在起 / 停」是两件事，因此分成两处控件。
+// 一条行的信息层次（2026-12-12 用户裁：「这个里面太乱了」）：
+//   · **只暴露核心**：名字 / 状态徽章 / 状态行（端口 · pid）/ 地址；
+//   · 「怎么用」与 DSN 收进**折叠**里，默认收起（要看才点，不占版面）；
+//   · 动作区**紧贴日志框上方**，`强制` 是常驻勾选项、默认不勾（勾上则停止 / 重起会强杀端口上的占用者）；
+//   · 失败进**每行自己的标准错误框**，并把该行日志尾巴一起展开 —— 原因在日志里，不该混进帮助区。
+//
+// 两个口径仍然写死：状态是**现算**的（服务端每次 list 都探端口 / pid / 健康）；
+// `autoStart` 是**下次启动**才生效的开关，与「现在起 / 停」是两件事。
 
 import { diy2, type ManagedServiceRow } from '@diy-agent/entity-chat';
-import { Badge, Button, Switch } from '@diy-agent/ui-shadcn';
+import { Alert, AlertDescription, AlertTitle, Badge, Button, Checkbox, Switch } from '@diy-agent/ui-shadcn';
 import * as React from 'react';
 
 const STATE_TEXT: Record<ManagedServiceRow['state'], string> = {
@@ -20,13 +23,12 @@ const STATE_TEXT: Record<ManagedServiceRow['state'], string> = {
     stopped: '已停',
 };
 
-/** 状态 → 徽标配色（只用语义 token，见 DESIGN.md：不写任意值） */
 function stateClass(state: ManagedServiceRow['state']): string {
     switch (state) {
         case 'running':
             return 'border-transparent bg-primary/15 text-primary';
         case 'starting':
-            return 'border-transparent bg-muted text-muted-foreground';
+            return 'border-transparent bg-muted text-foreground';
         case 'failed':
             return 'border-transparent bg-destructive/15 text-destructive';
         case 'blocked':
@@ -36,41 +38,35 @@ function stateClass(state: ManagedServiceRow['state']): string {
     }
 }
 
+/** 状态行：端口 / pid / 「不是本实例起的」—— 一行字，不铺开 */
 function lineOf(row: ManagedServiceRow): string {
-    const parts: string[] = [STATE_TEXT[row.state]];
+    const parts: string[] = [];
     if (row.port !== null) parts.push(`:${String(row.port)}`);
     if (row.pid !== null) parts.push(`pid ${String(row.pid)}`);
-    if (row.state === 'running' && !row.owned) parts.push('不是本实例起的');
     return parts.join(' · ');
-}
-
-/**
- * 端口上是不是**别人的进程**：`blocked`（探活不通、端口有人）或「在跑但不是本实例起的」。
- * 只有这两种情况才需要「强制重起」—— 正常在跑的服务不该看到这个按钮。
- */
-function isForeign(row: ManagedServiceRow): boolean {
-    if (row.state === 'blocked') return true;
-    return row.state === 'running' && !row.owned;
 }
 
 export function ServicesView() {
     const [rows, setRows] = React.useState<ManagedServiceRow[] | null>(null);
-    const [error, setError] = React.useState<string | null>(null);
+    const [listError, setListError] = React.useState<string | null>(null);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [openLog, setOpenLog] = React.useState<string | null>(null);
-    /** 正在等「确认强杀」的那一行（行内二次确认，不弹窗：这个栏窄，弹窗还会把上下文盖住） */
-    const [confirmForce, setConfirmForce] = React.useState<string | null>(null);
     const [logText, setLogText] = React.useState('');
+    /** 按行：展开了「怎么用」的 */
+    const [helpOpen, setHelpOpen] = React.useState<Record<string, boolean>>({});
+    /** 按行：这一步没成的错误（标准错误框用它，不用页面顶上那一个） */
+    const [errors, setErrors] = React.useState<Record<string, string>>({});
+    /** 按行：勾了「强制」（停止 / 重起时带上 force；默认不勾） */
+    const [force, setForce] = React.useState<Record<string, boolean>>({});
 
     const load = React.useCallback(async (): Promise<void> => {
         try {
             const back = await diy2.services.list();
             setRows(back.services);
-            /* **不在这里清错**：`act` / `toggle` 的 finally 都会调 `load()`，
-               清掉就等于「动作失败 → 立刻刷新列表 → 错误横幅被抹掉」，人只看到按钮闪一下
-               （真机验到：点「重起」被拒，界面上一个字都没留下）。改为只在动作成功时清。 */
+            /* **不在这里清行内错误**：`act` / `toggle` 的 finally 都会调 `load()`，
+               清掉就等于「动作失败 → 立刻刷新列表 → 错误框被抹掉」，人只看到按钮闪一下。 */
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            setListError(cause instanceof Error ? cause.message : String(cause));
         }
     }, []);
 
@@ -78,20 +74,41 @@ export function ServicesView() {
         void load();
     }, [load]);
 
-    const act = async (
-        row: ManagedServiceRow,
-        action: 'start' | 'stop' | 'restart',
-        force = false,
-    ): Promise<void> => {
+    const showLog = React.useCallback(async (name: string): Promise<void> => {
+        try {
+            const back = await diy2.services.logs(name, 40);
+            setLogText(back.text);
+        } catch (cause) {
+            setLogText(cause instanceof Error ? cause.message : String(cause));
+        }
+    }, []);
+
+    const clearError = (name: string): void => {
+        setErrors((prev) => {
+            if (prev[name] === undefined) return prev;
+            const next = { ...prev };
+            delete next[name];
+            return next;
+        });
+    };
+
+    /** 动作没成：错误进这一行的错误框，并把日志尾巴一起展开（原因大多在日志里） */
+    const failWith = async (name: string, cause: unknown): Promise<void> => {
+        setErrors((prev) => ({ ...prev, [name]: cause instanceof Error ? cause.message : String(cause) }));
+        setOpenLog(name);
+        await showLog(name);
+    };
+
+    const act = async (row: ManagedServiceRow, action: 'start' | 'stop' | 'restart'): Promise<void> => {
         setBusy(`${row.name}:${action}`);
-        setConfirmForce(null);
+        const forced = force[row.name] === true;
         try {
             if (action === 'start') await diy2.services.start(row.name);
-            else if (action === 'stop') await diy2.services.stop(row.name, force || undefined);
-            else await diy2.services.restart(row.name, force || undefined);
-            setError(null);
+            else if (action === 'stop') await diy2.services.stop(row.name, forced || undefined);
+            else await diy2.services.restart(row.name, forced || undefined);
+            clearError(row.name);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            await failWith(row.name, cause);
         } finally {
             setBusy(null);
             await load();
@@ -99,22 +116,13 @@ export function ServicesView() {
         }
     };
 
-    const showLog = async (name: string): Promise<void> => {
-        try {
-            const back = await diy2.services.logs(name, 40);
-            setLogText(back.text);
-        } catch (cause) {
-            setLogText(cause instanceof Error ? cause.message : String(cause));
-        }
-    };
-
     const toggle = async (row: ManagedServiceRow, autoStart: boolean): Promise<void> => {
         setBusy(`${row.name}:config`);
         try {
             await diy2.services.config({ name: row.name, autoStart });
-            setError(null);
+            clearError(row.name);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : String(cause));
+            await failWith(row.name, cause);
         } finally {
             setBusy(null);
             await load();
@@ -136,8 +144,11 @@ export function ServicesView() {
                 </Button>
             </div>
 
-            {error !== null ? (
-                <div className="bg-destructive/10 text-destructive mt-2 rounded-md px-3 py-2 text-xs">{error}</div>
+            {listError !== null ? (
+                <Alert variant="destructive" className="mt-2">
+                    <AlertTitle>读不了服务列表</AlertTitle>
+                    <AlertDescription>{listError}</AlertDescription>
+                </Alert>
             ) : null}
 
             {rows === null ? (
@@ -149,22 +160,34 @@ export function ServicesView() {
                 </div>
             ) : (
                 <ul className="mt-3 flex flex-col gap-2">
-                    {rows.map((row) => (
-                        <li key={row.name} className="border-border rounded-md border">
-                            <div className="flex items-center justify-between gap-3 px-3 py-2">
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-2">
+                    {rows.map((row) => {
+                        const err = errors[row.name];
+                        const foreign = row.state === 'blocked' || (row.state === 'running' && !row.owned);
+                        return (
+                            <li key={row.name} className="border-border rounded-md border">
+                                {/* ① 核心信息：名字 / 状态 / 端口 pid / 地址 */}
+                                <div className="px-3 pt-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                         <span className="font-medium">{row.name}</span>
                                         <Badge variant="outline" className={stateClass(row.state)}>
                                             {STATE_TEXT[row.state]}
                                         </Badge>
                                         <span className="text-muted-foreground text-xs">{lineOf(row)}</span>
+                                        {row.state === 'running' && !row.owned ? (
+                                            <span className="text-muted-foreground text-xs">（不是本实例起的）</span>
+                                        ) : null}
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            className="text-muted-foreground h-6 px-1.5 text-xs"
+                                            aria-expanded={helpOpen[row.name] === true}
+                                            onClick={() =>
+                                                setHelpOpen((prev) => ({ ...prev, [row.name]: prev[row.name] !== true }))
+                                            }
+                                        >
+                                            {helpOpen[row.name] === true ? '收起说明' : '怎么用'}
+                                        </Button>
                                     </div>
-                                    {row.desc !== '' ? (
-                                        <div className="text-muted-foreground text-xs">{row.desc}</div>
-                                    ) : null}
-                                    {/* 地址与「怎么用」：这一页的用处就是回答「拿它干嘛 / 去哪看」——
-                                        只有状态和 pid 的话，人看完还是不知道下一步做什么（用户 2026-12-12）。 */}
                                     {row.url !== '' ? (
                                         <div className="mt-0.5 flex items-center gap-1.5 text-xs">
                                             <span className="text-muted-foreground">地址</span>
@@ -178,46 +201,64 @@ export function ServicesView() {
                                             </a>
                                         </div>
                                     ) : null}
-                                    {row.usage !== '' ? (
-                                        <div className="text-muted-foreground mt-1 whitespace-pre-line text-xs leading-relaxed">
-                                            {row.usage}
-                                        </div>
-                                    ) : (
-                                        <div className="text-muted-foreground mt-1 text-xs">
-                                            这份登记没写「怎么用」—— 在{' '}
-                                            <code>~/.diy2/services/{row.name}/service.json</code> 里加{' '}
-                                            <code>url</code> / <code>usage</code>，刷新就能看到。
-                                        </div>
-                                    )}
-                                    {row.dsn !== '' ? (
-                                        <div className="text-muted-foreground mt-1 flex items-center gap-1.5 text-xs">
-                                            <span>DSN</span>
-                                            <code className="truncate">{row.dsn}</code>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                className="h-6 px-1.5 text-xs"
-                                                onClick={() => void navigator.clipboard?.writeText(row.dsn)}
-                                            >
-                                                复制
-                                            </Button>
-                                            <span className="opacity-80">
-                                                （服务在跑时会自动注入前端 RUM，不用手填）
-                                            </span>
-                                        </div>
-                                    ) : null}
+                                    {/* 状态自己的解释（「端口被 pid 123 占着」这类）：一行小字，不进帮助区 */}
                                     {row.message !== null ? (
                                         <div className="text-muted-foreground mt-0.5 text-xs">{row.message}</div>
                                     ) : null}
                                 </div>
-                                <div className="flex shrink-0 items-center gap-1">
-                                    <label className="text-muted-foreground flex items-center gap-1.5 text-xs" title="改的是登记里的 autoStart：下一次实例启动才生效，与上面的「启动 / 停止」（现在就动进程）不是一回事">
+
+                                {/* ② 说明：默认收起 */}
+                                {helpOpen[row.name] === true ? (
+                                    <div className="border-border text-muted-foreground mx-3 mt-2 rounded border px-2.5 py-2 text-xs leading-relaxed">
+                                        {row.usage !== '' ? (
+                                            <div className="whitespace-pre-line">{row.usage}</div>
+                                        ) : (
+                                            <div>
+                                                这份登记没写「怎么用」—— 在{' '}
+                                                <code>~/.diy2/services/{row.name}/service.json</code> 里加{' '}
+                                                <code>url</code> / <code>usage</code>，刷新就能看到。
+                                            </div>
+                                        )}
+                                        {row.dsn !== '' ? (
+                                            <div className="mt-1.5 flex items-center gap-1.5">
+                                                <span>DSN</span>
+                                                <code className="truncate">{row.dsn}</code>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    className="h-6 px-1.5 text-xs"
+                                                    onClick={() => void navigator.clipboard?.writeText(row.dsn)}
+                                                >
+                                                    复制
+                                                </Button>
+                                                <span className="opacity-80">（自动注入前端 RUM，不用手填）</span>
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                ) : null}
+
+                                {/* ③ 动作区：紧贴日志框上方（用户 2026-12-12 指定） */}
+                                <div className="flex flex-wrap items-center justify-end gap-1.5 px-3 py-2">
+                                    <label className="text-muted-foreground flex items-center gap-1.5 text-xs">
                                         随实例启动
                                         <Switch
                                             checked={row.autoStart}
                                             disabled={busy !== null}
                                             onCheckedChange={(next) => void toggle(row, next)}
                                         />
+                                    </label>
+                                    <label
+                                        className="text-muted-foreground flex items-center gap-1.5 text-xs"
+                                        title="勾上则「停止 / 重起」会强杀端口上那个不是本实例起的进程（与命令行 --force 同一套）"
+                                    >
+                                        <Checkbox
+                                            checked={force[row.name] === true}
+                                            disabled={busy !== null}
+                                            onCheckedChange={(next) =>
+                                                setForce((prev) => ({ ...prev, [row.name]: next === true }))
+                                            }
+                                        />
+                                        强制
                                     </label>
                                     <Button
                                         variant="outline"
@@ -243,37 +284,6 @@ export function ServicesView() {
                                     >
                                         重起
                                     </Button>
-                                    {/* 端口上是别人的进程时，CLI 能 `--force`，界面也得能 —— 否则
-                                        「命令行办得成、界面只能干瞪眼」（用户 2026-12-12）。
-                                        先变成行内确认，避免一键把别人的进程杀掉。 */}
-                                    {isForeign(row) ? (
-                                        confirmForce === row.name ? (
-                                            <>
-                                                <Button
-                                                    variant="destructive"
-                                                    size="sm"
-                                                    disabled={busy !== null}
-                                                    onClick={() => void act(row, 'restart', true)}
-                                                >
-                                                    确认强杀 pid {String(row.pid ?? '?')}
-                                                </Button>
-                                                <Button variant="ghost" size="sm" onClick={() => setConfirmForce(null)}>
-                                                    取消
-                                                </Button>
-                                            </>
-                                        ) : (
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                className="text-destructive"
-                                                disabled={busy !== null}
-                                                title="SIGKILL 端口上那个不是本实例起的进程，然后重新起服务"
-                                                onClick={() => setConfirmForce(row.name)}
-                                            >
-                                                强制重起
-                                            </Button>
-                                        )
-                                    ) : null}
                                     <Button
                                         variant="ghost"
                                         size="sm"
@@ -286,17 +296,34 @@ export function ServicesView() {
                                             void showLog(row.name);
                                         }}
                                     >
-                                        日志
+                                        {openLog === row.name ? '收起日志' : '日志'}
                                     </Button>
                                 </div>
-                            </div>
-                            {openLog === row.name ? (
-                                <pre className="border-border text-muted-foreground max-h-64 overflow-auto border-t px-3 py-2 font-mono text-xs whitespace-pre-wrap">
-                                    {logText === '' ? '（日志是空的）' : logText}
-                                </pre>
-                            ) : null}
-                        </li>
-                    ))}
+
+                                {/* ④ 失败：标准错误框（原因 + 下一步），紧挨着下面的日志 */}
+                                {err !== undefined ? (
+                                    <Alert variant="destructive" className="mx-3 mb-2">
+                                        <AlertTitle>这一步没成</AlertTitle>
+                                        <AlertDescription>
+                                            <div className="whitespace-pre-line">{err}</div>
+                                            {foreign ? (
+                                                <div className="mt-1 opacity-90">
+                                                    端口上不是本实例起的进程 —— 勾上「强制」再点「重起」即可强杀后重起。
+                                                </div>
+                                            ) : null}
+                                        </AlertDescription>
+                                    </Alert>
+                                ) : null}
+
+                                {/* ⑤ 日志框（失败时自动展开） */}
+                                {openLog === row.name ? (
+                                    <pre className="border-border text-muted-foreground max-h-64 overflow-auto border-t px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+                                        {logText === '' ? '（日志是空的；服务没起过时这里就是空的）' : logText}
+                                    </pre>
+                                ) : null}
+                            </li>
+                        );
+                    })}
                 </ul>
             )}
         </div>
