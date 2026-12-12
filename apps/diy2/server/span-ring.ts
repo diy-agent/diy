@@ -28,6 +28,20 @@ export interface RecentSpanEntry extends FileSpanEntry {
     readonly seq: number;
 }
 
+/** 剔掉指定键（不改原对象：文件出口还要用原 span） */
+function withoutKeys(
+    attributes: Readonly<Record<string, unknown>> | undefined,
+    keys: readonly string[],
+): Readonly<Record<string, unknown>> | undefined {
+    if (attributes === undefined) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(attributes)) {
+        if (keys.includes(key)) continue;
+        out[key] = value;
+    }
+    return out;
+}
+
 /**
  * 把超大的**单个属性**压小，而不是让整块属性变成 `{ truncated: true }`。
  *
@@ -43,8 +57,9 @@ export interface RecentSpanEntry extends FileSpanEntry {
 function shrinkAttributesOf(
     span: ExportedSpan,
     maxBytes: number,
+    override?: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> | undefined {
-    const attributes = span.attributes;
+    const attributes = override ?? span.attributes;
     if (attributes === undefined) return undefined;
     const sizeOf = (value: unknown): number => {
         try {
@@ -106,6 +121,7 @@ export class SpanRing {
      * 「哪个 RPC 慢」在那边查）。不是把容量调大 —— 调大成 5000 只是把「几分钟」变成「几十分钟」。
      */
     private readonly keep: ((span: ExportedSpan) => boolean) | undefined;
+    private readonly stripKeys: readonly string[] | undefined;
     /**
      * 收了一条就告诉它（u32：把这条推给该会话的事件流，界面订阅即可，不必轮询）。
      *
@@ -122,10 +138,19 @@ export class SpanRing {
     /** 被 `keep` 拒掉的条数（与 `dropped` 分开：那是不归它管，不是「丢了」） */
     private skipped = 0;
 
-    constructor(options: { capacity?: number; maxAttrsBytes?: number; keep?: (span: ExportedSpan) => boolean } = {}) {
+    constructor(
+        options: {
+            capacity?: number;
+            maxAttrsBytes?: number;
+            keep?: (span: ExportedSpan) => boolean;
+            /** 进环前剔掉的键（正文类；见 `content-policy.ts` 的 `CONTENT_ATTRIBUTE_KEYS`） */
+            stripKeys?: readonly string[];
+        } = {},
+    ) {
         this.capacity = Math.max(1, options.capacity ?? DEFAULT_CAPACITY);
         this.maxAttrsBytes = Math.max(256, options.maxAttrsBytes ?? DEFAULT_MAX_ATTRS_BYTES);
         this.keep = options.keep;
+        this.stripKeys = options.stripKeys;
         this.items = Array.from<RecentSpanEntry | undefined>({ length: this.capacity });
     }
 
@@ -147,10 +172,16 @@ export class SpanRing {
             return;
         }
         // 只把**属性**替换掉，span 本身原样传（原型上的 spanContext / duration 不能展开丢）
+        //
+        // 正文（`gen_ai.input.messages` 这类）**进环前就剔掉**（u77）：环是「刚才这一轮跑了什么」
+        // 的索引，不是正文仓 —— 正文在 `content/` 里按 sha 存着，读的人按 turnId/seq 去取。
+        // 不剔的话它在环里只会被压成 `<省略 8192 字节>`：既看不到、又白占预算。
+        const stripped =
+            this.stripKeys === undefined ? undefined : withoutKeys(span.attributes, this.stripKeys);
         const entry: FileSpanEntry = spanEntryOf(
             span as ExportedSpan,
             this.maxAttrsBytes,
-            shrinkAttributesOf(span as ExportedSpan, this.maxAttrsBytes),
+            shrinkAttributesOf(span as ExportedSpan, this.maxAttrsBytes, stripped) ?? stripped,
         );
         this.seq += 1;
         const item: RecentSpanEntry = { ...entry, seq: this.seq };

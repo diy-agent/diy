@@ -891,8 +891,9 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
                 ? {}
                 : {
                       note:
-                          'span 找到了但没有正文：`gen_ai.input.messages` 受 `DIY2_OTEL_CONTENT` 控，' +
-                          '当前实例可能是 production（缺省关）。查开关：`diy2 traces status`',
+                          'span 找到了，但这一轮没有正文：trace 上只留骨架（u77）—— 正文在会话日志 ' +
+                          '（`fullText`）与正文仓（`~/.diy2/content/`，按 sha 存）里，两边都没有就是已被淘汰 ' +
+                          '（正文仓按预算整天淘汰）或当时没记。',
                   }),
         };
     }
