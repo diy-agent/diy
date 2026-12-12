@@ -5,12 +5,15 @@
 // （2026-12-12 实测：真请求是 OpenAI 形状，只认顶层字段会让 system 永远找不到）。
 
 import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { listSteps, recordRequest } from '../server/content-store';
+import { compressZstdFrame } from '@diy-agent/log';
+
+import { listSteps, putBlob, recordRequest, requestsDirOf } from '../server/content-store';
 import { readTurnContent, splitSystem } from '../server/traces-content';
 
 let home: string;
@@ -115,6 +118,42 @@ describe('readTurnContent：一轮的全文概览', () => {
         expect(second.system).toBeUndefined();
         const withText = await readTurnContent({ home, turnId: 't1', seq: 2 });
         expect(withText.steps[1]?.system?.text).toBe(SYSTEM);
+    });
+
+    it('旧 manifest（u16 之前落的，没有 chunks 栏）⇒ 回退现切，分节照样给全', async () => {
+        const at = Date.now();
+        const d = new Date(at);
+        const pad = (n: number): string => String(n).padStart(2, '0');
+        const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        const systemBlob = await putBlob(home, JSON.stringify({ role: 'system', content: SYSTEM }));
+        const userBlob = await putBlob(home, JSON.stringify({ role: 'user', content: '老请求' }));
+        // 手写一份「没有分节」的 manifest：正是 u16 之前落盘的样子
+        const manifest = {
+            at,
+            turnId: 't-legacy',
+            seq: 1,
+            url: 'u',
+            method: 'POST',
+            bytes: 1,
+            sha256: 'legacy',
+            segments: [
+                { role: 'message', label: 'system', sha: systemBlob.sha, bytes: systemBlob.bytes },
+                { role: 'message', label: 'user', sha: userBlob.sha, bytes: userBlob.bytes },
+            ],
+        };
+        const frame = compressZstdFrame(JSON.stringify(manifest));
+        await mkdir(requestsDirOf(home), { recursive: true });
+        await appendFile(join(requestsDirOf(home), `${day}.jsonl.zst`), frame);
+        await appendFile(
+            join(requestsDirOf(home), `${day}.idx.jsonl`),
+            `${JSON.stringify({ at, turnId: 't-legacy', seq: 1, bytes: 1, sha256: 'legacy', start: 0, end: frame.length })}\n`,
+        );
+
+        const report = await readTurnContent({ home, turnId: 't-legacy' });
+        expect(report.source).toBe('content');
+        const systemSeg = report.steps[0]?.segments.find((segment) => segment.label === 'system');
+        expect(systemSeg?.chunks?.map((chunk) => chunk.label)).toEqual(['preamble', 'help', 'vars']);
+        expect(systemSeg?.chunks?.reduce((sum, chunk) => sum + chunk.bytes, 0)).toBe(Buffer.byteLength(SYSTEM, 'utf8'));
     });
 
     it('正文仓里没有这一轮 ⇒ source: none + 原因，不静默给空', async () => {
