@@ -14,7 +14,7 @@
 import * as React from 'react';
 
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@diy-agent/ui-shadcn';
-import { Code2, Eye, GitBranch, Package, Pencil, X } from 'lucide-react';
+import { CheckCircle2, Circle, Code2, Eye, GitBranch, Package, Pencil, X } from 'lucide-react';
 
 import type { UnitBatchView, UnitItem } from '@diy-agent/chat-transport-rpc';
 
@@ -252,20 +252,23 @@ export function BatchPanel({
 
                 {/* 步骤条：编号圆圈 + 需求（左对齐、两行折叠、可点开）+ 批注图标 + 移出 */}
                 <ol className="flex min-w-0 flex-col gap-1.5">
-                    {members.map((unit, index) => {
+                    {members.map((unit) => {
                         const done = unit.status === 'closed';
                         const { toFix, toCheck } = noteMarksOf(unit);
                         const focused = unit.id === focusedId;
                         return (
-                            <li key={unit.id} className="flex min-w-0 items-start gap-2 text-xs">
+                            <li key={unit.id} className="flex min-w-0 items-start gap-1.5 text-xs">
+                                {/* 2026-12-12 用户：去掉序号，改成「是否完成」的图标（放最左，不缩进） */}
                                 <span
-                                    className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border text-xs leading-none tabular-nums ${
-                                        done
-                                            ? 'border-foreground/20 bg-foreground/10 text-foreground/70'
-                                            : 'border-border text-muted-foreground'
-                                    }`}
+                                    className="mt-0.5 shrink-0"
+                                    title={done ? '已完成' : '还没完成'}
+                                    aria-label={done ? '已完成' : '还没完成'}
                                 >
-                                    {done ? '✓' : index + 1}
+                                    {done ? (
+                                        <CheckCircle2 className="size-3.5 text-foreground/60" aria-hidden />
+                                    ) : (
+                                        <Circle className="size-3.5 text-muted-foreground/40" aria-hidden />
+                                    )}
                                 </span>
                                 <div className="min-w-0 flex-1">
                                     <Clampable
@@ -273,7 +276,6 @@ export function BatchPanel({
                                         className={`text-sm ${done ? 'text-muted-foreground line-through' : 'text-foreground/90'}`}
                                     />
                                 </div>
-                                <span className="mt-0.5 shrink-0 font-mono text-muted-foreground">{`#${String(unit.number)}`}</span>
                                 {focused && <span className="mt-0.5 shrink-0 text-muted-foreground">现在</span>}
                                 {toFix > 0 && (
                                     <span className="mt-0.5">
