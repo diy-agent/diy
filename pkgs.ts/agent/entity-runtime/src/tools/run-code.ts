@@ -40,6 +40,7 @@ function describe(host: RunCodeHost): string {
     const hasApi = host.api !== undefined;
     const lines = [
         '执行一段 **JS 代码体**（不是表达式）：可以直接写 await / return，不用自己套 IIFE。',
+        '**每次调用先写 `description`**（一句话说清这段代码在干什么，如「数各包里的 TODO」）—— 它是必填，漏了这条调用会被入参校验直接拒掉（代码不跑、这一步白跑）。',
         '比 bash+CLI 更可靠：参数错会立刻报错，返回值是结构化对象，不用解析文本。',
         '',
         '可用：',
