@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>context 内容分类分析 · turn-mxk7w16y</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 20px 64px; font: 14px/1.6 -apple-system, "PingFang SC", "Segoe UI", sans-serif; color: #1c1c1e; background: #f7f7f8; }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 36px 0 12px; padding-bottom: 6px; border-bottom: 1px solid #e4e4e7; }
+  .meta { color: #6b6b70; font-size: 13px; margin-bottom: 24px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: #fff; border: 1px solid #e8e8ec; border-radius: 10px; padding: 14px 16px; }
+  .card .k { color: #6b6b70; font-size: 12px; }
+  .card .v { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .card .s { color: #8a8a90; font-size: 12px; }
+  .row { display: grid; grid-template-columns: 120px 1fr 150px; align-items: center; gap: 12px; margin: 6px 0; }
+  .row .label { font-weight: 500; }
+  .row .num { text-align: right; color: #4a4a4f; font-variant-numeric: tabular-nums; font-size: 13px; }
+  .bar { height: 18px; background: #ececf0; border-radius: 6px; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: linear-gradient(90deg, #6d7cff, #9b8cff); border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e8e8ec; border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #f0f0f2; vertical-align: top; }
+  th { background: #fafafb; font-weight: 600; font-size: 12.5px; color: #55555a; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.cat { font-weight: 600; white-space: nowrap; }
+  td.why { color: #55555a; font-size: 13px; }
+  td.sum { color: #55555a; font-size: 12.5px; }
+  code { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #f2f2f5; padding: 1px 5px; border-radius: 4px; }
+  .note { background: #fffbe6; border: 1px solid #f2e2a0; border-radius: 10px; padding: 14px 16px; font-size: 13.5px; }
+  .note ul { margin: 6px 0 0; padding-left: 20px; }
+  .note li { margin: 4px 0; }
+  details { background: #fff; border: 1px solid #e8e8ec; border-radius: 10px; padding: 12px 16px; margin-top: 12px; }
+  summary { cursor: pointer; font-weight: 500; }
+  pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.5 ui-monospace, Menlo, monospace; background: #fafafb; padding: 12px; border-radius: 8px; max-height: 420px; overflow: auto; }
+  .foot { color: #8a8a90; font-size: 12px; margin-top: 40px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>context 内容分类分析</h1>
+  <div class="meta">
+    房间「上下文结构化yaml恢复」· 轮次 <code>turn-mxk7w16y</code> 第 10 步 · 模型 <code>deepseek-v4.1-flash</code> ·
+    数据来自正文仓（真实请求体，非估算）
+  </div>
+
+  <div class="cards">
+    <div class="card"><div class="k">请求总量</div><div class="v">571 KB</div><div class="s">584922 B · 各段之和（正文仓口径）</div></div>
+    <div class="card"><div class="k">system</div><div class="v">64.3 KB</div><div class="s">65859 B · preamble 144 + help 12911 + vars 52804</div></div>
+    <div class="card"><div class="k">tools</div><div class="v">32.1 KB</div><div class="s">32825 B · 固定成本</div></div>
+    <div class="card"><div class="k">会话历史</div><div class="v">475 KB</div><div class="s">276 条 · 83%</div></div>
+  </div>
+
+  <h2>按内容功能分类（占请求总量）</h2>
+      <div class="row">
+        <div class="label">会话历史</div>
+        <div class="bar"><span style="width:83.1%"></span></div>
+        <div class="num">486265 B · 83.1%</div>
+      </div>
+      <div class="row">
+        <div class="label">工具定义</div>
+        <div class="bar"><span style="width:5.6%"></span></div>
+        <div class="num">32825 B · 5.6%</div>
+      </div>
+      <div class="row">
+        <div class="label">知识索引</div>
+        <div class="bar"><span style="width:5.3%"></span></div>
+        <div class="num">31046 B · 5.3%</div>
+      </div>
+      <div class="row">
+        <div class="label">上下文说明</div>
+        <div class="bar"><span style="width:2.2%"></span></div>
+        <div class="num">12901 B · 2.2%</div>
+      </div>
+      <div class="row">
+        <div class="label">会话与房间</div>
+        <div class="bar"><span style="width:1.8%"></span></div>
+        <div class="num">10718 B · 1.8%</div>
+      </div>
+      <div class="row">
+        <div class="label">任务与需求</div>
+        <div class="bar"><span style="width:1.8%"></span></div>
+        <div class="num">10709 B · 1.8%</div>
+      </div>
+      <div class="row">
+        <div class="label">环境与目录</div>
+        <div class="bar"><span style="width:0.1%"></span></div>
+        <div class="num">314 B · 0.1%</div>
+      </div>
+      <div class="row">
+        <div class="label">身份与规矩</div>
+        <div class="bar"><span style="width:0.0%"></span></div>
+        <div class="num">144 B · 0.0%</div>
+      </div>
+
+  <table style="margin-top:18px">
+    <thead><tr><th>类别</th><th>字节</th><th>占比</th><th>包含</th><th>为什么它在</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="cat">会话历史</td>
+        <td class="n">486265</td>
+        <td class="n">83.1%</td>
+        <td><code>276 条消息（system 之外的全部历史，按原始段字节）</code></td>
+        <td class="why">模型要接着上文说话 —— 这是唯一会随轮次线性增长的一项。</td>
+      </tr>
+      <tr>
+        <td class="cat">工具定义</td>
+        <td class="n">32825</td>
+        <td class="n">5.6%</td>
+        <td><code>tools 段（20 个工具的名字 / 描述 / 入参 schema）</code></td>
+        <td class="why">每轮都发一遍整份 schema；工具越多，固定成本越高（与轮次无关）。</td>
+      </tr>
+      <tr>
+        <td class="cat">知识索引</td>
+        <td class="n">31046</td>
+        <td class="n">5.3%</td>
+        <td><code>AGENTS.md 链 vars.chain 12986</code><br><code>文档索引 vars.docs 14583</code><br><code>知识库索引 vars.kb 3477</code></td>
+        <td class="why">「去哪找」的索引，每轮全量重发；真要看内容还得再 read。</td>
+      </tr>
+      <tr>
+        <td class="cat">上下文说明</td>
+        <td class="n">12901</td>
+        <td class="n">2.2%</td>
+        <td><code>help.about 754</code><br><code>help.vars 10204</code><br><code>help.notify 1409</code><br><code>help.chat 534</code></td>
+        <td class="why">信封协议本身的说明（变量树每个字段是干什么的）—— 给模型读的文档。</td>
+      </tr>
+      <tr>
+        <td class="cat">会话与房间</td>
+        <td class="n">10718</td>
+        <td class="n">1.8%</td>
+        <td><code>vars.room 291</code><br><code>vars.journal 5260</code><br><code>vars.skills 5167</code></td>
+        <td class="why">房间成员 / 任务日志 / 技能清单 —— 低频但每轮都在。</td>
+      </tr>
+      <tr>
+        <td class="cat">任务与需求</td>
+        <td class="n">10709</td>
+        <td class="n">1.8%</td>
+        <td><code>vars.task 264</code><br><code>vars.units 10445</code></td>
+        <td class="why">账本（需求清单 + 聚焦项）+ 任务元信息。</td>
+      </tr>
+      <tr>
+        <td class="cat">环境与目录</td>
+        <td class="n">314</td>
+        <td class="n">0.1%</td>
+        <td><code>vars.cwd 114</code><br><code>vars.dirs 153</code><br><code>vars.diy 47</code></td>
+        <td class="why">工作目录与回退原因、三层目录、diy 入口。</td>
+      </tr>
+      <tr>
+        <td class="cat">身份与规矩</td>
+        <td class="n">144</td>
+        <td class="n">0.0%</td>
+        <td><code>手写前缀（你是 X / 任务视角 / 输出约定）</code></td>
+        <td class="why">最稳定的一段：不随任何变量变。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>注入的 system：preamble / help / vars</h2>
+  <div class="row"><div class="label">preamble</div><div class="bar"><span style="width:0.2%"></span></div><div class="num">144 B</div></div>
+  <div class="row"><div class="label">help</div><div class="bar"><span style="width:19.6%"></span></div><div class="num">12911 B</div></div>
+  <div class="row"><div class="label">vars</div><div class="bar"><span style="width:80.2%"></span></div><div class="num">52804 B</div></div>
+
+  <details open><summary>help 段明细（4 个顶层键）</summary>
+    <table style="margin-top:10px"><thead><tr><th>键</th><th>字节</th><th>摘要</th></tr></thead><tbody>
+      <tr><td><code>about</code></td><td class="n">754</td><td class="sum">about: |- YAML 信封：role:system 放 help / vars（全量）；role:user 放 vars（增量）/ notify / chat。 · vars = 上下文变量树（UI 不显示）：全量在 system 消息里；user 里只列变化 path 的新值， 后出现者覆…</td></tr>
+      <tr><td><code>vars</code></td><td class="n">10204</td><td class="sum">vars: desc: &quot;上下文变量树（**全量**；在 role:system 消息里）。role:user 里的同名键只带增量&quot; chain: desc: &quot;AGENTS.md 链（逐层，用 :for 迭代）&quot; type: array items:</td></tr>
+      <tr><td><code>notify</code></td><td class="n">1409</td><td class="sum">notify: desc: &quot;机器事件列表（UI 可见）。kind=compact 压缩；kind=job-done 后台进程结束。&quot; type: array items: desc: &quot;一条机器事件（UI 可见）&quot; kind:</td></tr>
+      <tr><td><code>chat</code></td><td class="n">534</td><td class="sum">chat: desc: &quot;人 / agent 发言列表（UI 可见，按时间顺序）。&quot; type: array items: desc: &quot;一条可见发言&quot; from:</td></tr>
+    </tbody></table>
+  </details>
+
+  <details open><summary>vars 树明细（11 个单元，合计 52804 B）</summary>
+    <table style="margin-top:10px"><thead><tr><th>单元</th><th>字节</th><th>摘要（前几行）</th></tr></thead><tbody>
+      <tr><td><code>vars.chain</code></td><td class="n">12986</td><td class="sum">chain: - path: /Users/ccc/AGENTS.md scope: /Users/ccc content: |- # root context</td></tr>
+      <tr><td><code>vars.cwd</code></td><td class="n">114</td><td class="sum">cwd: path: /Users/ccc/git/diy/diy note: &quot;&quot; isFallback: false isTaskDir: true isAppDir: false</td></tr>
+      <tr><td><code>vars.dirs</code></td><td class="n">153</td><td class="sum">dirs: project: &quot;~/git/diy/diy&quot; home: /Users/ccc/.diy2/tasks/2026-12-09/01a25af7-29c3-73b5-af7a-fe04a43f85d3 workdir: /Users/ccc/git/diy/diy</td></tr>
+      <tr><td><code>vars.diy</code></td><td class="n">47</td><td class="sum">diy: cli: diy2 home: /Users/ccc/.diy2</td></tr>
+      <tr><td><code>vars.docs</code></td><td class="n">14583</td><td class="sum">docs: roots: - docs/plans count: 104 entries: - path: docs/plans/2026-07-02-electron-rewrite.md</td></tr>
+      <tr><td><code>vars.journal</code></td><td class="n">5260</td><td class="sum">journal: entries: - at: &quot;2026-12-09T22:04:23.111+0800&quot; kind: pitfall text: &quot;diy2 的 roomProviders 从没挂 provider.help，于是 helpsOf() 返回 `{}`，而 buildHelpDoc…</td></tr>
+      <tr><td><code>vars.kb</code></td><td class="n">3477</td><td class="sum">kb: entries: - path: app/ desc: &quot;15 个文件 · cli、dev、diy2-workflow …等 15 个（brief app）&quot; sections: 187 scope: project</td></tr>
+      <tr><td><code>vars.room</code></td><td class="n">291</td><td class="sum">room: members: roomId: 01a25af7-29c3-73b5-af7a-fe04a43f85d3 name: &quot;上下文结构化yaml恢复&quot; list: - id: 01a25af7-29c3-73b5-af7a-fe04a43f85d3</td></tr>
+      <tr><td><code>vars.skills</code></td><td class="n">5167</td><td class="sum">skills: - name: c-hermes desc: &quot;个人对 Hermes 的定制要求、skill 目录规范、环境检查工具。含 hermes-doctor（`uv run scripts/hermes-doctor.py`，依赖走 PEP 723，勿用项目模式）用于验证 Hermes 配置…</td></tr>
+      <tr><td><code>vars.task</code></td><td class="n">264</td><td class="sum">task: body: &quot;&quot; change_type: &quot;&quot; created: &quot;&quot; dir: &quot;~/git/diy/diy&quot; module: &quot;&quot;</td></tr>
+      <tr><td><code>vars.units</code></td><td class="n">10445</td><td class="sum">units: focus: id: u14 requirement: &quot;给 run_code 的 api.* 提供观测/正文仓的调用…&quot; number: 14 ready:</td></tr>
+    </tbody></table>
+  </details>
+
+  <h2>结论</h2>
+  <div class="note">
+    <ul>
+      <li><b>会话历史是大头</b>：83%（475 KB / 276 条）—— 它会随轮次线性长，要压的是它，不是 system。</li>
+      <li><b>system 的固定成本</b>：64.3 KB = preamble 0.14 + help 12.6 + vars 51.6；其中 <code>vars.chain</code>（AGENTS.md 链）与 <code>vars.docs</code>（文档索引）合计 26.9 KB，是「每轮都在但很少用到」的典型。</li>
+      <li><b>help.vars 与 vars 本身成互文</b>：说明文档 10.0 KB 解释 51.6 KB 的变量树 —— 两者都常驻。</li>
+      <li><b>工具定义 32.1 KB</b> 与轮次无关，是纯固定税；工具变多时它先涨。</li>
+    </ul>
+  </div>
+
+  <div class="foot">
+    数据源：<code>~/.diy2/content/requests</code>（正文仓）→ <code>traces-read.stepOf()</code> 重组 body；
+    字节口径 = UTF-8 真字节（与 <code>diy2.request.*</code> 同口径）。<br>
+    分类映射：见上表「包含」列；同一单元只归一类，不重复计。
+  </div>
+</main>
+</body>
+</html>
