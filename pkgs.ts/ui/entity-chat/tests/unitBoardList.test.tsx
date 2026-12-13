@@ -52,7 +52,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
 }
 
 function boardOf(rows: UnitItem[], focus: string | null = null): Board {
-    return { rows, focus, ready: [], waiting: [], closed: [] };
+    return { rows, focus, ready: [], closed: [] };
 }
 
 const room = { id: 'task-1', type: 'task', name: '任务' } as never;
@@ -121,7 +121,6 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
             rows: [unit('a', { status: 'closed', number: 1 }), unit('b', { status: 'closed', number: 2 })],
             focus: null,
             ready: [],
-            waiting: [],
             closed: ['b', 'a'],
         };
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);

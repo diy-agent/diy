@@ -1825,9 +1825,22 @@ export class BotActor {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private unitsRemindState(): { empty: boolean; humanSince: boolean; noFocus: boolean; waiting: number } {
+    private unitsRemindState(): {
+        empty: boolean;
+        humanSince: boolean;
+        noFocus: boolean;
+        batchWaiting: boolean;
+    } {
         const board = this.unitBoardOf();
-        if (board.rows.length === 0) return { empty: true, humanSince: true, noFocus: false, waiting: 0 };
+        if (board.rows.length === 0) {
+            return { empty: true, humanSince: true, noFocus: false, batchWaiting: false };
+        }
+        /*
+         * 「这批我干完了、在等你收」：todo 全勾（2026-12-12 起 todo 只在批次上）。
+         * 旧口径是「几条 unit 等你验收」—— 那时 todo 还挂在每条 unit 上。
+         */
+        const batch = board.batch;
+        const batchWaiting = batch !== undefined && batch.todos.length > 0 && batch.todos.every((todo) => todo.done);
         // 「有可做的、但没有一条被钉成现在做的那条」——这时模型该先 unit_focus 再动手，
         // 否则它会一条条做、账本上没有「现在」，人和模型都看不出在干什么（2026-12-09 实测）。
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(roomId)` 把房间**全部**消息读出来
@@ -1841,7 +1854,7 @@ export class BotActor {
             empty: false,
             humanSince: lastHuman > lastUnitAt,
             noFocus: board.focus === null,
-            waiting: board.waiting.length,
+            batchWaiting,
         };
     }
 
@@ -1961,7 +1974,12 @@ export class BotActor {
     private unitBoardOf(): UnitBoard {
         // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 不传下去的话，
         // 模型读到的 `units` 节永远没有 `focus`，「先钉一条再干活」就无从谈起（2026-12-09 实测）。
-        return unitBoard(this.deps.store.listUnits(this.id), this.deps.store.unitFocusOf(this.id));
+        // 当前批次同理（2026-12-12）：批级内容只在这一份，不带上它模型就看不到「这批怎么做」。
+        return unitBoard(
+            this.deps.store.listUnits(this.id),
+            this.deps.store.unitFocusOf(this.id),
+            this.deps.store.activeBatchOf(this.id),
+        );
     }
 
     /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */

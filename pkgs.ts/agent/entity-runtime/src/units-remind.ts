@@ -209,12 +209,12 @@ export interface RemindState {
     /** 上一次账本变更之后，有人类发过言（= 这条人话可能带来新需求） */
     humanSince: boolean;
     /**
-     * **做完等人验收的条数**（todo 全勾上、还没被收口）。
+     * **当前批的 todo 已全勾完、但还没收口**（「我干完了，在等你收批」）。
      *
-     * 2026-12-09 用户裁「把等你验收喊出来」：实测 877 条验收里人勾过 0 条 —— 不是人不点，
-     * 是**没人告诉他该点哪条**。所以每轮只要有这类条目，就在 units 节里点名。
+     * 2026-12-12 起 todo 只长在批次上（unit 上没有），所以这一档也从「几条 unit 等你验收」
+     * 变成「这一批等你收」—— 同一个信号，换了个容器。
      */
-    waiting: number;
+    batchWaiting: boolean;
     /**
      * **有活可干、但没有一条被钉成「现在做的那条」**（`tasks.focus_unit` 为空且有 open）。
      *
@@ -237,10 +237,10 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             '账本还是空的：这句话里要做的事，先拆成 **2~5 条可验收的条目**（每件产出一条）再动手' +
             '（只有一步的小改就落一条；别记实现步骤）'
         );
-    if (state.waiting > 0)
+    if (state.batchWaiting)
         return (
-            `有 ${String(state.waiting)} 条**你这边已经做完了、在等人验收**：在正文里跟人说一句「#N 等你验收」` +
-            '（别自己关 —— 关闭权在人），然后**接着挑下一条**做（unit_focus 换聚焦）'
+            '当前批的 todo 都勾完了 —— 在正文里跟人说一句「批 N 等你收批」' +
+            '（别自己收 —— 收批是人点一下），然后**接着挑下一条**做（unit_focus 换聚焦）'
         );
     if (state.noFocus)
         return (

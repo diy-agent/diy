@@ -79,8 +79,13 @@ function briefBoard(host: UnitHost) {
 }
 
 function boardOf(host: UnitHost): UnitBoard {
-    // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 一级账本里它是任务级的单值
-    return unitBoard(host.store.listUnits(host.taskId), host.store.taskOf(host.taskId)?.focusUnit ?? null);
+    // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 一级账本里它是任务级的单值；
+    // 当前批次一起带上（批级内容的唯一落点），否则回包与上下文看不到「这批怎么做」。
+    return unitBoard(
+        host.store.listUnits(host.taskId),
+        host.store.taskOf(host.taskId)?.focusUnit ?? null,
+        host.store.activeBatchOf(host.taskId),
+    );
 }
 
 function need(host: UnitHost, id: string): UnitRecord {
@@ -113,7 +118,8 @@ export function unitTools(host: UnitHost): ToolSet {
             description:
                 '看这张需求账本的当前状态：`tree` 是一行一条的清单（`x`=做完 / `>`=现在能挑 / `~`=在做），' +
                 '`ready` 是现在可以挑的条目。**每轮的 system 上下文里已经有全量**（units 节），' +
-                '所以只在「要拿准某个 id / 想知道某条 plan」时才调它，不必先查再动手。',
+                '所以只在「要拿准某个 id」时才调它，不必先查再动手。' +
+                '「这批怎么做」不在账本条目上，在 `unit_batch`（当前批次）里。',
             inputSchema: z.object({}),
             execute: async () => briefBoard(host),
         }),
@@ -135,18 +141,17 @@ export function unitTools(host: UnitHost): ToolSet {
                     '那些是**执行步骤**，不进账本（决策写 journal，进度与输出留在工具记录里）。',
                 '· 正例：「deleteRoom 事务化（中途失败不留半个删）」「unit 取消后下游不再引用它，且给得出原因」。',
                 '',
-                '**字段分工（写错格子就是「把需求当记事本」的根源）**：',
+                '**只写「要什么」**（2026-12-12 用户裁）：',
                 '· `requirement` = **需求全文**（人说的那段话，可多行）：它是这条工作唯一的名字，没有单独的短名。',
-                '· `plan`  = 怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 可长、可推翻、可重写，**不写进 requirement**。',
-                '· `checks`= 怎么算完：逐条验收，每条两个勾（bot 勾完成 / 人勾验收）。空 = 人一眼看得见的窟窿。',
+                '· `owner` = 谁在做（缺省 = 还没人领）。',
+                '· `key` = 这条 unit 的 id（你自己的短名，如 `state` / `cancel-tool`，≤24 字符）。',
+                '',
+                '**这里没有计划、也没有 todo** —— 它们属于「这一批怎么做」（`unit_batch`），不写在单条上：',
+                '同一片的几条一起做时，先开一批（`unit_batch({ action: "open", title, requirements })`），',
+                '做法与统一的勾都写在批次里。还没挑进批的条目只有一个需求句，**不许为还没做的事写计划**。',
                 '',
                 '粒度参考：一次 2~7 条；再多就看看它们是不是其实是几件独立的事。',
-                '`key` 必填：**它就是这条 unit 的 id**（起短名，如 `state` / `cancel-tool`，小写英文 / 数字 / - _，≤24）。',
-                '`accept` 写验收口径（一句话能判断完 / 未完）。',
-                '',
                 '**不要**在这里排先后：账本只回答「要做成哪些东西」，先做哪个由你每轮自己挑。',
-                '批次（`batch`）可以给：分批次开发的活，同一批（进同一片代码 / 一起去验收）的几条给同一个短名' +
-                    '（如 `ledger-ui`）—— 界面上按批分组看进度、一批一次收。它**不决定先后**，焦点仍只有一条。',
             ].join('\n'),
             inputSchema: z.object({
                 items: z
@@ -165,42 +170,11 @@ export function unitTools(host: UnitHost): ToolSet {
                                     '需求全文（人说的那段话，可多行）：这条工作**唯一的名字**，也是卡片上显示的内容' +
                                         '（按视图宽度截首行）。写完能被人验收的那件事就写在第一行。**必填**',
                                 ),
-                            plan: z
-                                .string()
-                                .optional()
-                                .describe(
-                                    '怎么做：步骤 / 改哪个文件 / 跑什么命令。**步骤写这里，不写进 requirement**；可推翻重写。' +
-                                        '（没有 body 这个老参数了）',
-                                ),
-                            todos: z
-                                .array(
-                                    z.object({
-                                        text: z.string().describe('一件要做的事，粒度到「能勾掉」'),
-                                        done: z.boolean().optional().describe('你（bot）勾的「这件做完了」；缺省未勾'),
-                                        note: z.string().optional(),
-                                    }),
-                                )
-                                .optional()
-                                .describe(
-                                    '这条需求拆成哪几件要做的事（todo 清单，一条行一个勾）。建的时候还不知道就留空，' +
-                                        '做起来再补 —— 别为了凑数往里写「看情况」。（老参数 checks 仍可用，会被当成 todos）',
-                                ),
-                            accept: z
-                                .string()
-                                .optional()
-                                .describe('@deprecated 改用 todos；给了会变成 todos 的第一条'),
                             owner: z
                                 .string()
                                 .optional()
                                 .describe(
                                     '谁在实现这条（bot 名 / 工作流实例 id；缺省 = 还没人领）。需求是公共的，别把它当「人的认领」',
-                                ),
-                            batch: z
-                                .string()
-                                .optional()
-                                .describe(
-                                    '批次短名（小写英文 / 数字 / - _，如 ledger-ui）：同一批改动的几条给同一个值；' +
-                                        '缺省 = 没分批。它是标签不是排期 —— 不决定先后，焦点仍只有一条',
                                 ),
                         }),
                     )
@@ -221,30 +195,17 @@ export function unitTools(host: UnitHost): ToolSet {
                 for (const item of items) {
                     const requirement = item.requirement ?? '';
                     if (requirement.trim() === '') throw new Error(`unit 的 requirement（需求全文）不能为空：${item.key}`);
+                    /*
+                     * 只写「要什么」（2026-12-12 用户裁「批次是容器」）：
+                     * plan / todos / accept 再也不落在 unit 上 —— 它们属于批次（`unit_batch`）。
+                     */
                     const saved = host.store.saveUnit({
                         taskId: host.taskId,
                         requirement,
-                        plan: item.plan ?? '',
-                        /*
-                         * 逐条清单里**只有 bot 的勾**（2026-12-10 用户裁「都是 bot 来做算 bot 项」）：
-                         * 人不再逐条点，「验收」是人在卡片上点一次（完成 / 取消）。所以这里
-                         * 只会写 `done`，没有第二个勾可被伪造。
-                         */
-                        todos: (item.todos ?? []).map((todo, index) => ({
-                            id: `c${String(index + 1)}`,
-                            text: todo.text,
-                            done: todo.done === true,
-                            note: todo.note ?? '',
-                        })),
                         // 来源自动盖章：只认宿主给的「本轮触发消息」，模型填不了也没必要填
                         ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                         status: 'open',
                         ...(item.owner === undefined ? {} : { owner: item.owner }),
-                        /*
-                         * 批次标签：只在显式给了非空值时写（空串 / 没传 = 不分批）。
-                         * 它是标签不是排期 —— 不参与 ready / focus 的推导，以后 `unit_update batch` 能改。
-                         */
-                        ...(item.batch === undefined || item.batch.trim() === '' ? {} : { batch: item.batch.trim() }),
                     });
                     idOfKey.set(item.key, saved.id);
                 }
@@ -253,16 +214,14 @@ export function unitTools(host: UnitHost): ToolSet {
                     number: number;
                     key: string;
                     requirement: string;
-                    batch: string;
                 }> = [];
                 for (const item of items) {
                     const id = idOfKey.get(item.key) ?? '';
                     const saved = host.store.unitOf(host.taskId, id);
                     const number = saved?.number ?? 0;
                     const requirement = item.requirement ?? '';
-                    const batch = saved?.batch ?? '';
-                    emit(host, EVENT.added, { id, number, requirement, ...(batch === '' ? {} : { batch }) });
-                    added.push({ id, number, key: item.key, requirement, batch });
+                    emit(host, EVENT.added, { id, number, requirement });
+                    added.push({ id, number, key: item.key, requirement });
                 }
                 const board = boardOf(host);
                 return {
@@ -314,9 +273,9 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_update: tool({
             description:
-                '改一条 unit：requirement / plan / checks / owner / batch，或推状态（closed=做完、open=退回去重做）。' +
-                '**字段分工**：requirement = 需求全文（唯一的名字）；plan = 怎么做；todos = 怎么算完（逐条）；' +
-                'batch = 批次标签（把这条挪到哪一批；空串 = 取消分批，不影响状态与先后）。没有 title / body 两个老字段了。' +
+                '改一条 unit：requirement / owner，或推状态（closed=做完、open=退回去重做），或回应人的批注。' +
+                '**字段分工**：requirement = 需求全文（唯一的名字）；owner = 谁在做。' +
+                'unit 上**没有** plan / todos / accept —— 做法与勾属于批次，要改它们用 `unit_batch`。' +
                 '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
             inputSchema: z.object({
@@ -325,20 +284,6 @@ export function unitTools(host: UnitHost): ToolSet {
                     .string()
                     .optional()
                     .describe('用户需求全文（可多行）—— 用户改口时整段替换，卡片正面显示两行'),
-                plan: z
-                    .string()
-                    .optional()
-                    .describe('怎么做：步骤 / 改哪个文件 / 跑什么命令 —— 进展不要写这里（进展用 journal）'),
-                todos: z
-                    .array(
-                        z.object({
-                            text: z.string(),
-                            done: z.boolean().optional(),
-                            note: z.string().optional(),
-                        }),
-                    )
-                    .optional()
-                    .describe('todo 清单：整列替换（一条一个勾，只勾你自己做完的）'),
                 notes: z
                     .array(
                         z.object({
@@ -353,31 +298,10 @@ export function unitTools(host: UnitHost): ToolSet {
                     .string()
                     .optional()
                     .describe('谁在实现这条（bot 名 / 工作流实例 id）；空串 = 还没人领'),
-                batch: z
-                    .string()
-                    .optional()
-                    .describe('批次标签：把这条挪到哪一批（空串 = 取消分批）。它是标签，不参与先后与聚焦'),
-                accept: z.string().optional().describe('@deprecated 改用 todos（给了会变成第一条）'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
-            execute: async ({ id, requirement, plan, todos, notes, owner, batch, accept, status }) => {
+            execute: async ({ id, requirement, notes, owner, status }) => {
                 const current = need(host, id);
-                /*
-                 * 模型要写的 todo 清单（`accept` 是老字段，等价于「只有一条」）。
-                 * `undefined` = 这次不动它，原样留着。
-                 */
-                const requested: Array<{ text: string; done?: boolean; note?: string }> | undefined =
-                    todos ??
-                    (accept === undefined ? undefined : [{ text: accept, done: false, note: '' }]);
-                const nextTodos =
-                    requested === undefined
-                        ? current.todos
-                        : requested.map((todo, index) => ({
-                              id: `c${String(index + 1)}`,
-                              text: todo.text,
-                              done: todo.done === true,
-                              note: todo.note ?? '',
-                          }));
                 /*
                  * 回应人的批注（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道什么时候
                  * 再去验收」）：bot 只能把 `botDone` 打开、留一句 reply；`resolved` 只有人有权。
@@ -411,7 +335,7 @@ export function unitTools(host: UnitHost): ToolSet {
                      * 人想放弃一条就自己关（关掉未完成 = 取消）；bot 要收回需求用 unit_drop（留 reason）。
                      */
                     throw new Error(
-                        `${id} 关不掉：关闭权在人 —— 把你做完的那几件 todo 勾上 done（还没拆就先拆），` +
+                        `${id} 关不掉：关闭权在人 —— 把这一批的 todo 勾完（走 unit_batch），` +
                             '然后在正文里跟人说一句「#N 等你验收」；人点一次「完成」就成了',
                     );
                 }
@@ -419,21 +343,14 @@ export function unitTools(host: UnitHost): ToolSet {
                     taskId: host.taskId,
                     id,
                     requirement: requirement ?? current.requirement,
-                    plan: plan ?? current.plan,
-                    todos: nextTodos,
                     reviewNotes: nextNotes,
                     status: nextStatus,
                     ...(owner === undefined ? {} : { owner }),
-                    ...(batch === undefined ? {} : { batch }),
                 });
                 const fields = {
                     ...(requirement === undefined ? {} : { requirement }),
-                    ...(plan === undefined ? {} : { plan }),
-                    ...(todos === undefined ? {} : { todos }),
                     ...(notes === undefined ? {} : { notes }),
                     ...(owner === undefined ? {} : { owner }),
-                    ...(batch === undefined ? {} : { batch }),
-                    ...(accept === undefined ? {} : { accept }),
                     ...(status === undefined ? {} : { status }),
                 };
                 // 关闭的正是聚焦的那条 ⇒ 聚焦自动清掉（不做这一步的话，界面上「现在」会指着一条已关闭的卡）
@@ -450,17 +367,6 @@ export function unitTools(host: UnitHost): ToolSet {
                     requirement: unitLabel(next.requirement),
                     status: next.status,
                     ready: board.ready,
-                    /*
-                     * 这条刚变成「等验收」⇒ 直接把「去跟人说一句」放在返回里
-                     * （2026-12-09 用户裁：把等你验收喊出来。人是唯一能关它的人，闷着不说等于沉底）。
-                     */
-                    ...(board.waiting.includes(id)
-                        ? {
-                              next:
-                                  `#${String(next.number)} 的验收你这边都勾完了 —— 在正文里跟人说一句「等你验收」，` +
-                                  '别自己关（关闭权在人）；然后接着挑下一条',
-                          }
-                        : {}),
                 };
             },
         }),
@@ -488,22 +394,22 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（requirement / plan / todos / source / 状态 / owner）。' +
-                '`requirement` = 需求全文（这条工作唯一的名字）；`plan` = 怎么做（步骤）；' +
-                '`todos` = 这条需求拆成哪几件要做的事（一条一个勾，空数组 = 还没拆）；`source` = 它来自哪句人话。',
+                '看一条 unit 的全文（requirement / 状态 / owner / 人的批注 / source）。' +
+                '`requirement` = 需求全文（这条工作唯一的名字）；`source` = 它来自哪句人话。' +
+                '这条**没有** plan / todos —— 那些在同一批的 `unit_batch` 里。',
             inputSchema: z.object({ id: z.string() }),
             execute: async ({ id }) => {
                 const unit = need(host, id);
                 const row = boardOf(host).rows.find((item) => item.id === id);
+                // 它在哪一批：只报批号（批级内容用 unit_batch 看，不在这里挡一份）
+                const batch = host.store.activeBatchOf(host.taskId);
                 return {
                     id: unit.id,
                     number: unit.number,
                     requirement: unit.requirement,
-                    plan: unit.plan,
-                    todos: unit.todos,
                     reviewNotes: unit.reviewNotes,
                     owner: unit.owner,
-                    batch: unit.batch,
+                    ...(batch?.requirements.includes(id) === true ? { batch: batch.id } : {}),
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,
                     status: row?.status ?? unit.status,

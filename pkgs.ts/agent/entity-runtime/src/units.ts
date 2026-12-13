@@ -22,7 +22,7 @@
  */
 import { toYaml } from '@diy-agent/context';
 
-import type { UnitRecord, UnitReviewNote, UnitStatus, UnitTodo } from './db';
+import type { BatchRecord, UnitRecord, UnitReviewNote, UnitStatus, UnitTodo } from './db';
 import type { Item } from './types';
 
 /**
@@ -103,16 +103,17 @@ export interface UnitBoard {
      * 是任务级的**单值**；它决定界面上「现在」那一块显示谁、也决定上下文里让模型做哪条。
      */
     focus: string | null;
-    /** 现在能挑的：open 且不是 focus */
+    /**
+     * 现在能挑的：open、不是 focus、**也不在当前批里**（批内成员在 `batch.members` 里列，
+     * 同一条不在两处出现 —— 2026-12-12 用户：「进了批的归拢到批次卡，池子里不再单列」）。
+     */
     ready: string[];
     /**
-     * **等验收**：`todos` 非空、全勾完的（2026-12-10 用户裁：人不再逐条勾，验收 = 人点一次）。
+     * **当前工作包**（`task_batches` 的 active 那一条）；没有 = 没开批。
      *
-     * 为什么单出一档：bot 干完活却关不掉（关闭权在人），如果账本上没有任何「我在等人」的信号，
-     * 这件事就静默沉底了 —— 实测 916 条验收里人勾过 0 条。这一档是**给模型的行动指令**：
-     * 「在正文里跟人说一句 #N 等你验收」，也是界面上那颗计数/筛选的依据。
+     * 批级内容（做法 / 统一的勾 / 验收 / 不变量）只在这里一份 —— unit 行上已经没有它们。
      */
-    waiting: string[];
+    batch?: BatchRecord;
     /**
      * **待改**：人提了意见、bot 还没说自己改完（`resolved=false && botDone=false`）。
      * **待复查**：bot 说改完了、人还没复查（`botDone && !resolved`）。
@@ -152,7 +153,11 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
  * `focus` 由调用方（store / 工具宿主）给：它在任务上，不在 unit 行上。
  * 指向不存在 / 已关闭的 unit 时**当没聚焦**（脏数据不制造幽灵条目）。
  */
-export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null = null): UnitBoard {
+export function unitBoard(
+    allUnits: readonly UnitFacts[],
+    focus: string | null = null,
+    batch?: BatchRecord | null,
+): UnitBoard {
     // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
     const sorted = [...allUnits].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
@@ -163,17 +168,18 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
         // 老数据 / 测试只给了 id 时按 0（「没有号」）：schema 里 number 是必填的整数
         number: unit.number ?? 0,
         requirement: unit.requirement ?? '',
-        accept: unit.accept ?? '',
-        plan: unit.plan ?? '',
-        // todos 为真源；只给了老 `accept` 的行（测试 / 没跑过 062 的库）折算成第一条 ——
-        // 否则「这条没有验收口径」的错误结论会让「缺验收」到处乱跳
+        /*
+         * 下面三格是**退役字段的占位**（2026-12-12 用户裁「批次是容器」）：
+         * plan / accept / todos 属于批次（`task_batches`），unit 行上不再有它们。
+         * 键保留只为不让老前端 / 老缓存崩 —— 值恒为空，**不要把库里的老值读进来**
+         * （读了就会有一份「看着像真的」的第二处真相）。
+         */
+        accept: '',
+        plan: '',
+        todos: [],
         reviewNotes: unit.reviewNotes ?? [],
-        batch: unit.batch ?? '',
-        todos:
-            unit.todos ??
-            (typeof unit.accept === 'string' && unit.accept.trim() !== ''
-                ? [{ id: 'c1', text: unit.accept, done: false, note: '' }]
-                : []),
+        // 批次标签也退役了（批次是独立实体）：只在任务上一条 active，unit 不再存标签
+        batch: '',
         source: unit.source ?? '',
         status: unit.status,
         owner: unit.owner ?? '',
@@ -181,14 +187,17 @@ export function unitBoard(allUnits: readonly UnitFacts[], focus: string | null =
     }));
 
     const focused = focus !== null && rows.some((row) => row.id === focus && row.status === 'open') ? focus : null;
-    /** bot 全勾完、人还没全勾 = 等验收 */
-    const isWaiting = (row: UnitBoardRow): boolean =>
-        row.status === 'open' && row.todos.length > 0 && row.todos.every((todo) => todo.done);
+    /*
+     * 批内成员只从**这一个任务、这一批**里取；`batch` 里引用了已删的 unit 时自然就过滤掉了。
+     */
+    const members = new Set(batch?.requirements ?? []);
     return {
         rows,
         focus: focused,
-        ready: rows.filter((row) => row.status === 'open' && row.id !== focused).map((row) => row.id),
-        waiting: rows.filter(isWaiting).map((row) => row.id),
+        ready: rows
+            .filter((row) => row.status === 'open' && row.id !== focused && !members.has(row.id))
+            .map((row) => row.id),
+        ...(batch === undefined || batch === null ? {} : { batch }),
         toFix: rows.filter((row) => row.status === 'open' && row.reviewNotes.some((note) => !note.resolved && !note.botDone)).map((row) => row.id),
         toCheck: rows.filter(
             (row) => row.status === 'open' && row.reviewNotes.some((note) => note.botDone && !note.resolved) && !row.reviewNotes.some((note) => !note.resolved && !note.botDone),
@@ -270,50 +279,31 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  *
  * 一级账本之后没有缩进这回事（2026-12-09）：所有条目同一层，行首的号就是身份。
  *
- * 每行：`- [标记] #号 需求首行 (id)`，后面按需接 `批:xxx` / `plan:` / `缺验收` / `验收 x/y`。
- * 标记：`x` = closed，`~` = 现在聚焦的那条，`!` = 做完等人验收，`>` = 还能挑的，空格 = 别的。
+ * 每行：`- [标记] #号 需求首行 (id)`，后面按需接 `待改 N` / `待复查 N`（人的批注）。
+ * 标记：`x` = closed，`~` = 现在聚焦的那条，`>` = 还能挑的，空格 = 别的。
+ *
+ * **这里只画待选池**（2026-12-12）：进了当前批的那几条在 `units.batch` 里列（同一条不在两处），
+ * 而 plan / todo 属于批次 —— 行尾不再有 `plan:` / `没拆事` / `做完 x/y` 这些尾巴。
  */
-export function unitTreeLines(board: UnitBoard, options?: { withBody?: boolean }): string[] {
+export function unitTreeLines(board: UnitBoard): string[] {
     const ready = new Set(board.ready);
-    const waiting = new Set(board.waiting);
-    return board.rows.map((row) => {
-        const mark =
-            row.status === 'closed'
-                ? 'x'
-                : row.id === board.focus
-                  ? '~'
-                  : waiting.has(row.id)
-                    ? '!'
-                    : ready.has(row.id)
-                      ? '>'
-                      : ' ';
-        const tail: string[] = [];
-        /*
-         * 批次只占两个词（`批:ledger-ui`）：模型要知道「这条和哪几条同一批」，
-         * 这样下一轮 unit_add 才知道沿用同一个短名，人也能在界面上看到同一切口。
-         * 空批不出这个尾巴（未分批是多数）。
-         */
-        if (row.batch !== '') tail.push(`批:${row.batch}`);
-        if (options?.withBody === true && row.plan !== '') tail.push(`plan: ${row.plan}`);
-        // 叶子缺验收口径 ⇒ 行尾点一句（「缺验收」）。这是**给人看的窟窿**，也让模型每轮都
-        // 看到自己欠着什么 —— 用户 2026-11-26：「需求是可以验收的，步骤很难验收」。
-        if (row.todos.length === 0) tail.push('没拆事');
-        // 已核对几条：**只在 bot 推进过时**才写（0/5 是缺省态，每行都写就是噪音）。
-        // 2026-12-10 起人不再逐条勾（验收 = 人点一次），这一格只表达「我自己核对了几条」。
-        if (row.todos.length > 0) {
-            const claimed = row.todos.filter((todo) => todo.done).length;
-            if (claimed > 0) tail.push(`做完 ${claimed}/${row.todos.length}`);
-        }
-        // 人的批注：待改归 bot、待复查归人 —— 两种句尾，模型一眼知道下一步该谁动
-        const openNotes = row.reviewNotes.filter((note) => !note.resolved);
-        const toFix = openNotes.filter((note) => !note.botDone).length;
-        const toCheck = openNotes.length - toFix;
-        if (toFix > 0) tail.push(`待改 ${toFix}`);
-        if (toCheck > 0) tail.push(`待复查 ${toCheck}`);
-        // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
-        const num = row.number > 0 ? `#${row.number} ` : '';
-        return `- [${mark}] ${num}${unitLabel(row.requirement)} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
-    });
+    const members = new Set(board.batch?.requirements ?? []);
+    return board.rows
+        .filter((row) => !members.has(row.id))
+        .map((row) => {
+            const mark =
+                row.status === 'closed' ? 'x' : row.id === board.focus ? '~' : ready.has(row.id) ? '>' : ' ';
+            const tail: string[] = [];
+            // 人的批注：待改归 bot、待复查归人 —— 两种句尾，模型一眼知道下一步该谁动
+            const openNotes = row.reviewNotes.filter((note) => !note.resolved);
+            const toFix = openNotes.filter((note) => !note.botDone).length;
+            const toCheck = openNotes.length - toFix;
+            if (toFix > 0) tail.push(`待改 ${toFix}`);
+            if (toCheck > 0) tail.push(`待复查 ${toCheck}`);
+            // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
+            const num = row.number > 0 ? `#${row.number} ` : '';
+            return `- [${mark}] ${num}${unitLabel(row.requirement)} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
+        });
 }
 
 // ── 进 system 上下文的 `units` 节（模型读的文本由它决定）───────────────
@@ -339,8 +329,28 @@ export interface UnitFocusHead extends UnitHead {
     number: number;
 }
 
+/** `units` 节里的**当前批次**（批级内容的唯一落点：做法 / 统一的勾 / 验收 / 不变量） */
+export interface UnitsBatchHead {
+    /** 批号（`1` / `2`…，人话里叫「批 2」） */
+    id: string;
+    title: string;
+    /** 这批是哪几条（**有序 = 做的顺序**）+ 各自状态（在批里列，不再从池子里列） */
+    members: Array<{ id: string; number: number; requirement: string; status: UnitStatus }>;
+    plan?: string;
+    todos?: Array<{ id: string; text: string; done: boolean }>;
+    accept?: string;
+    invariant?: string;
+    /** 这批活落在哪个 git 现场（空的不出这个键） */
+    git?: { worktree: string; branch: string; pr: string };
+}
+
 /** `units` 节的**值**（= 模型在上下文树里看到的那一节） */
 export interface UnitsContextValue {
+    /**
+     * **当前工作包**（2026-12-12 用户裁「批次是容器」）：进批的几条归拢在这里，
+     * 做法 / todo / 验收只在这一份 —— unit 行上再也没有它们。没开批就不出这个键。
+     */
+    batch?: UnitsBatchHead;
     /**
      * **这一轮就做它**（2026-12-09 用户裁：units 节加 focus；`title` 字段后来整个去掉了，
      * 这里给的是需求的短形态）。
@@ -348,14 +358,6 @@ export interface UnitsContextValue {
      */
     focus?: UnitFocusHead;
     ready: UnitHead[];
-    /**
-     * **等验收**（2026-12-09 用户裁「把等你验收喊出来」）：bot 全勾完、人还没勾的那些。
-     *
-     * 与 `ready` 并存不冲突：`ready` 是「还能挑的」（它仍是 open，也仍在 ready 里 ——
-     * 人打回时 bot 还要接着做），`waiting` 是「我做完了、等你在界面上点头」。
-     * 不给这一档，人看不到「有几条在等我」—— 实测 877 条验收里人勾过 0 条。
-     */
-    waiting?: UnitHead[];
     tree?: string[];
     counts?: { open: number; closed: number };
     note?: string;
@@ -365,6 +367,36 @@ export interface UnitsContextValue {
      * 从「整节缺席」变成「一节带 hint 的值」。
      */
     hint?: string;
+}
+
+/**
+ * 当前批次 → 上下文里那一节。
+ *
+ * 空字段不出键（不造 `plan: ''` 这种空壳）：模型读到空串会当成「有，但没写」，
+ * 而事实是「这批没这条内容」。`members` 的顺序就是做的顺序，所以不去重也不重排。
+ */
+function batchHead(batch: BatchRecord, rowOf: ReadonlyMap<string, UnitBoardRow>): UnitsBatchHead {
+    const members = batch.requirements.map((id) => {
+        const row = rowOf.get(id);
+        return {
+            id,
+            number: row?.number ?? 0,
+            requirement: unitLabel(row?.requirement ?? ''),
+            status: row?.status ?? 'closed',
+        };
+    });
+    return {
+        id: batch.id,
+        title: batch.title,
+        members,
+        ...(batch.plan === '' ? {} : { plan: batch.plan }),
+        ...(batch.todos.length === 0
+            ? {}
+            : { todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
+        ...(batch.accept === '' ? {} : { accept: batch.accept }),
+        ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
+        ...(batch.git.worktree === '' && batch.git.branch === '' && batch.git.pr === '' ? {} : { git: batch.git }),
+    };
 }
 
 /**
@@ -383,8 +415,11 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
     const rowOf = new Map(board.rows.map((row) => [row.id, row] as const));
     const head = (ids: string[]): UnitHead[] =>
         ids.map((id) => ({ id, requirement: unitLabel(rowOf.get(id)?.requirement ?? '') }));
-    // 只在非空时出这个键：空数组会让模型以为「有一批在等我」，实际是没有
-    const waiting = board.waiting.length === 0 ? {} : { waiting: head(board.waiting) };
+    /*
+     * 当前批次：批级内容是唯一的一份，所以这里给全（做法 / 勾 / 验收 / 不变量）——
+     * 模型要能把「这一批怎么做」直接读出来，不必再调一次工具。
+     */
+    const batch = board.batch === undefined ? {} : { batch: batchHead(board.batch, rowOf) };
     const focusedRow = board.focus === null ? undefined : rowOf.get(board.focus);
     const focus =
         focusedRow === undefined
@@ -399,11 +434,11 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
     const tree = unitTreeLines(board);
     const tooBig = tree.length > UNITS_FULL_MAX_LINES || tree.join('\n').length > UNITS_FULL_MAX_BYTES;
     const extra = hint === undefined ? {} : { hint };
-    if (!tooBig) return { ...focus, ...waiting, ready: head(board.ready), tree, ...extra };
+    if (!tooBig) return { ...batch, ...focus, ready: head(board.ready), tree, ...extra };
     const count = (status: UnitStatus): number => board.rows.filter((row) => row.status === status).length;
     return {
+        ...batch,
         ...focus,
-        ...waiting,
         ready: head(board.ready),
         counts: { open: count('open'), closed: count('closed') },
         note: `账本较大（${board.rows.length} 条），只给现在能挑的；全量用 unit_list`,

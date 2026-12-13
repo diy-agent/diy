@@ -1,8 +1,10 @@
 # 批次（当前工作包）与需求项精简 —— 方案
 
-> 状态：候选
-> 2026-12-12 · 档位：**候选**（待用户拍板后转定稿）
+> 状态：定稿
+> 2026-12-12 · 档位：**定稿**（2026-12-12 用户拍板「批次是容器」后按此实现）
 > 分支：`unit-batch`（接续 u1~u4：`task_units.batch` 标签 + 按批分组 + `units.acceptBatch`）
+> 进度：P1（表 + 仓储）／P2（`unit_batch` 工具 + 上下文两段）／P3（批次卡）／P4（旧列退役）**已全部实现**；
+> 剩「下一版删 `task_units.plan / accept / todos` 三列」属将来的迁移，不在本分支。
 > 用户原话：「批次这个能力按我们讨论的批次独立的总的自己的字段的形式和需求项精简到什么程度这件事思考清楚给一个完整的方案」
 
 ## 0. 一句话
@@ -75,8 +77,12 @@ task_units                                     -- 精简后
 ## 4. 迁移（`unit-batch-v2`）
 
 - 建 `task_batches` + 唯一索引（上面第 1 条）。
-- **不自动合成批次**：老数据里同一 `batch` 标签的几条**不**自动拼成一条批次 —— 合成规则一定会猜错（谁的 plan 当批级的？todos 怎么并？）。改成：只把老 `plan / accept / todos` 原样留在表里，标 `deprecated`，代码不再读；`diy2 unit legacy <task>` 能导出这些旧内容，供人手动挑成一批。
+- **不自动合成批次**：老数据里同一 `batch` 标签的几条**不**自动拼成一条批次 —— 合成规则一定会猜错（谁的 plan 当批级的？todos 怎么并？）。改成：只把老 `plan / accept / todos` 原样留在表里，标 `deprecated`，代码不再读；旧内容仍可从 `units.raw`（「源码」开关）或直接查库导出，供人手动挑成一批。
 - 删 `task_units.batch`（SQLite 支持 `ALTER TABLE … DROP COLUMN`）；同一迁移里删掉 `plan/accept/todos` 三列**或**保留但代码不读 —— 建议**保留一版**（降风险），下一版再删。
+  - **已按「保留一版」做**：三列 + `batch` 标签列都还在库里，标 `@deprecated`；`unitBoard` / 工具面 / 上下文都不再读，
+    `saveUnit` 也不再写新值。
+  - **旧内容怎么导出**：`units.raw`（账本「源码」开关）给的整行 JSON 就是它 —— 不另造 CLI。
+    要看全任务的旧 plan/todos：`sqlite3 <home>/diy2.db "select id, number, plan, todos from task_units where task_id='<task>' and plan != ''"`。
 - 迁移要能重跑（幂等），并在 `check` 里加一条「库里没有 active 多于一条的任务」。
 
 ## 5. 读写口

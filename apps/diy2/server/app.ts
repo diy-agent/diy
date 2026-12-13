@@ -1981,7 +1981,9 @@ export async function createDiy2App(opts: {
      * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
      * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
      */
-    const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
+    // 当前批次一起带上（2026-12-12）：批级内容只在这一份，界面与上下文看到的是同一张 board
+    const boardOf = (taskId: string) =>
+        unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null, store.activeBatchOf(taskId));
 
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
@@ -3138,11 +3140,8 @@ export async function createDiy2App(opts: {
                     // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
                     const ids = board.rows.map((row) => row.source).filter((id) => id !== '');
                     // 账本一眼要看的是「现在做哪一批」（2026-12-12）：批级内容（怎么做 / 统一的勾 /
-                    // 验收场景 / worktree）现在只在批上，跟着 board 一次带回，界面不用再打一个 RPC。
-                    return {
-                        ...withSourceQuotes(board, sourceQuotesOf(store.itemsByIds(ids))),
-                        batch: store.activeBatchOf(input.id) ?? null,
-                    };
+                    // 验收场景 / worktree）只在批上，`boardOf` 已经带回来了（不在这里再查一次）。
+                    return withSourceQuotes(board, sourceQuotesOf(store.itemsByIds(ids)));
                 },
                 /**
                  * 模型读到的 `units` 节原文。

@@ -91,10 +91,10 @@ describe('B 档的触发条件', () => {
         expect(envelopeHint(ALL, { empty: false, humanSince: true, noFocus: false, waiting: 0 })).toContain('有人发言');
     });
 
-    it('有做完等人的条目 ⇒ 提醒去喊一句「等你验收」（人勾过 0 条，闷着不说就沉底）', () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noFocus: false, waiting: 2 });
-        expect(hint).toContain('等你验收');
-        expect(hint).toContain('关闭权在人');
+    it('当前批 todo 全勾完 ⇒ 提醒去喊一句「等你收批」（收批权在人，闷着不说就沉底）', () => {
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noFocus: false, batchWaiting: true });
+        expect(hint).toContain('等你收批');
+        expect(hint).toContain('收批是人点一下');
     });
 
     it('有活可干但没有聚焦 ⇒ 提醒先钉一条、再为它工作（2026-12-09 实测：不聚焦就一条条做）', () => {

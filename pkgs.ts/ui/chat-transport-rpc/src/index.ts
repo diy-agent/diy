@@ -144,23 +144,22 @@ export interface UnitItem {
      * `id` 是机器键（工具/父引用/URL），`number` 是人话里念的那个号 —— 两者别混。
      */
     number: number;
-    /** @deprecated 旧字段，现为 `todos[0].text` 的镜像 */
+    /** @deprecated 2026-12-12「批次是容器」：验收口径在 `batch.accept`；这一格恒为空（只为老前端不崩） */
     accept: string;
     /**
      * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
      * 需要短形态（chip / 指代）时现截（`shortRequirement()`），不存第二份。
      */
     requirement: string;
-    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09） */
+    /** @deprecated 2026-12-12「批次是容器」：做法在 `batch.plan`；这一格恒为空 */
     plan: string;
-    /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */
+    /** @deprecated 2026-12-12「批次是容器」：统一的勾在 `batch.todos`；这一步恒为空数组 */
     todos: UnitTodoView[];
     /** 人提过的批注（含已收）；未收的才是人回头要复查的那批 */
     reviewNotes: UnitReviewNoteView[];
     /**
-     * 批次标签（2026-12-12）：同一批改动的几条给同一个短名，空串 = 没分批。
-     *
-     * 界面按它分组看进度、整批一次收；它**不是状态**，不影响聚焦与先后。
+     * @deprecated 2026-12-12「批次是独立实体」：引用改成单向，标签列不再用。
+     * 当前批看 `UnitBoardView.batch`（`requirements` 里有哪几条）；这一格恒为空串。
      */
     batch: string;
     /**
@@ -315,14 +314,12 @@ export interface UnitBoardView {
      * 各带一个状态时，多张卡同时 doing 就说不清谁在做。界面把这条钉在最上面的「现在」块。
      */
     focus: string | null;
-    /** 现在能挑的：open 且不是 `focus` */
+    /** 现在能挑的：open、不是 `focus`、也不在当前批里（批内成员在 `batch.requirements` 里） */
     ready: string[];
     /** 待改（人提了意见、bot 还没说自己改完） */
     toFix: string[];
     /** 待复查（bot 说改完了、人还没复查） */
     toCheck: string[];
-    /** **等你验收**：bot 全勾完、人还没全勾的那些（卡上「等你验收」按钮的依据） */
-    waiting: string[];
     /** 已经关闭的（界面上叫「历史」） */
     closed: string[];
 }
