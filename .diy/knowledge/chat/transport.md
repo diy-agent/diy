@@ -16,7 +16,7 @@ updated: 2026-11-22
   全部不存在了（404）。别再加回来 —— 新接口一律进 `@diy-agent/protocol/src/api.ts` 的
   `diy2Api`，服务端 `app.ts#bindDiy2Api`，客户端 `HttpChatClient`。
 - `GET /api/info` **保留**：`bin/diy2` / `instances` 探活靠它（判据是自报的 `home` + `app`）。
-- 客户端实现：`pkgs.ts/ui/chat-transport-http/src/{hub,index}.ts`（包名是历史遗留，里面已无 HTTP）。
+- 客户端实现：`pkgs.ts/ui/chat-transport-rpc/src/{hub,index}.ts`（包名是历史遗留，里面已无 HTTP）。
 
 ## 为什么换（事故根因）
 
