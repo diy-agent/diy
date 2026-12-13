@@ -1281,7 +1281,7 @@ function MentionMenu({
 }) {
     if (candidates.length === 0) {
         return (
-            <div className="absolute bottom-full left-0 mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
+            <div className="absolute inset-x-0 bottom-full mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
                 没有匹配的成员
             </div>
         );
@@ -1289,7 +1289,9 @@ function MentionMenu({
     return (
         <ul
             role="listbox"
-            className="absolute bottom-full left-0 mb-1 max-h-56 w-56 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
+            /* 与输入框同宽（2026-12-12 用户：选项卡列表要和输入框一样宽）——
+               `left-0 right-0` 对着外层那个 `relative`（整个输入区），不是这里的小盒子。 */
+            className="absolute inset-x-0 bottom-full mb-1 max-h-56 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
         >
             {candidates.map((candidate, index) => (
                 <li key={candidate.id}>
@@ -1336,14 +1338,20 @@ function Composer({
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     const [slashNote, setSlashNote] = React.useState('');
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
-    /*
-     * 输入框**不再随内容长高**（2026-12-12 用户裁：「框太小了，不要让它换行，可以左右有滚动条」）。
+    /**
+     * 输入框高度跟着内容长（用户 2026-12-09：默认一行，换行后逐行长高）。
      *
-     * 上一版是 autosize（量 scrollHeight 抬到 160px）—— 用户 2026-12-09 要的「换行后逐行长高」。
-     * 现在反过来了：**固定一行高、软换行关掉（`wrap="off"`）、横向滚**。
-     * 代价是 Shift+Enter 的硬换行也看不见（会被横向卷出去），换回来的是一排界面永远不跳高
-     * —— 输入区的高度不再随打字抖。
+     * 2026-12-12 曾误改成「单行横滚」（把「列表不折行」听成了「输入框不折行」），当日即撤回。
+     *
+     * `rows={1}` 只决定**初始**行数；textarea 自己不会随内容长高 —— 不量 `scrollHeight`
+     * 就是一行高、内部滚动。上限与 `max-h-40`（160px）一致，超过后内部滚动。
      */
+    const autosize = React.useCallback(() => {
+        const element = textareaRef.current;
+        if (element === null) return;
+        element.style.height = 'auto';
+        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+    }, []);
     const candidates = useMentionCandidates(roomId);
     /** 技能清单（`+` 菜单与 `/skill:` 补全共用；按房间缓存，只拉一次） */
     const skills = useSkills(roomId);
@@ -1351,6 +1359,10 @@ function Composer({
     React.useEffect(() => {
         setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
     }, [draft.text, candidates, roomId]);
+    // 内容 / 宽度变了都重算一次（发送后清空 → 回到一行）
+    React.useEffect(() => {
+        autosize();
+    }, [draft.text, autosize]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1587,7 +1599,9 @@ function Composer({
                 {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
                     <ul
                         role="listbox"
-                        className="absolute bottom-full left-0 mb-1 max-h-56 w-72 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
+                        /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
+                           不靠 `w-max`：那会让菜单比输入框宽/窄 —— 宽度只有输入区说了算。 */
+                        className="absolute inset-x-0 bottom-full mb-1 max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
                     >
                         {slashItems.map((item, index) => (
                             <li key={item.value}>
@@ -1599,12 +1613,12 @@ function Composer({
                                         event.preventDefault();
                                         pickSlash(item.value);
                                     }}
-                                    className={`flex w-full items-baseline gap-2 px-2.5 py-1.5 text-left text-xs ${
+                                    className={`flex w-full items-baseline gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
                                         index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
                                     }`}
                                 >
                                     <span className="font-mono">{item.label}</span>
-                                    <span className="truncate text-muted-foreground">{item.hint}</span>
+                                    <span className="text-muted-foreground">{item.hint}</span>
                                 </button>
                             </li>
                         ))}
@@ -1617,7 +1631,7 @@ function Composer({
                     <div className="flex w-full items-center">
                         {/* 「+」在**左边**（2026-12-12 用户：「把 + 按钮放到输入框左侧」）。
                             用 shadcn 的 `inline-start`（`order-first`），与发送那颗分居两端。 */}
-                        <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-center pl-1.5">
+                        <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-start pl-1.5 pt-1.5">
                             <PlusMenu
                                 allowWorkflow={room?.type !== 'workflow'}
                                 skills={skills}
@@ -1728,19 +1742,15 @@ function Composer({
                             }
                         }}
                         rows={1}
-                        /* `wrap="off"`：关掉软换行，超长就**横向滚**（高度固定在 h-9）。
-                           不用 autosize 量 scrollHeight —— 那一套是给「换行长高」用的。 */
-                        wrap="off"
                         placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
-                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px）；
-                           `h-9` 固定一行高，`overflow-x-auto` 出横向滚条，
-                           `whitespace-pre` 保留空格（不折行时它会变成横滚的空白）。 */
+                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px），
+                           否则「默认一行」达不到；高度由 autosize 按 scrollHeight 算。 */
                         /* `flex-1 min-w-0`：这一行还要放左侧「+」与右侧发送。 */
-                        className="h-9 min-h-0 min-w-0 flex-1 resize-none overflow-x-auto overflow-y-hidden whitespace-pre px-2 py-2 text-sm"
+                        className="min-w-0 max-h-40 min-h-0 flex-1 resize-none overflow-y-auto px-2 py-2.5 text-sm"
                     />
                     {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
                         「+」已经挪到左边（见上方 inline-start）。 */}
-                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-center pr-1.5">
+                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
                         {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
                         <input
@@ -1834,7 +1844,10 @@ function PlusMenu({
     }, [open, stage, templates.length]);
 
     return (
-        <div className="relative">
+        /* 不在这里开 `relative`：菜单要跟输入框**同宽**（2026-12-12 用户），
+           所以定位上下文交给外层那个包住整个输入区的 `relative`，
+           否则 `w-full` 只能拿到这颗小按钮的宽。 */
+        <div>
             <InputGroupButton
                 size="icon-sm"
                 title="添加（附件 / 技能 / 工作流）"
@@ -1846,7 +1859,8 @@ function PlusMenu({
                 <Plus className="size-4" />
             </InputGroupButton>
             {open && (
-                <div className="absolute bottom-full left-0 z-30 mb-1 w-60 rounded-lg border bg-popover p-1 shadow-md">
+                /* 与输入框同宽（2026-12-12 用户）；技能那一屏行不折行，长了横着滚 */
+                <div className="absolute inset-x-0 bottom-full z-30 mb-1 rounded-lg border bg-popover p-1 shadow-md">
                     {stage === 'main' ? (
                         <>
                             <button
@@ -1900,7 +1914,8 @@ function PlusMenu({
                                 placeholder="过滤技能…"
                                 className="mb-1 w-full rounded-md border bg-background px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
                             />
-                            <div className="max-h-64 overflow-y-auto">
+                            {/* 横竖都能滚：行**不折行**（一折就把每行撑成两行，列表变一坨） */}
+                            <div className="max-h-64 overflow-auto">
                                 {skillMatches.length === 0 ? (
                                     <div className="px-2 py-1.5 text-xs text-muted-foreground">
                                         {skills.length === 0 ? '这个目录下没有技能' : '没有匹配的技能'}
@@ -1916,19 +1931,15 @@ function PlusMenu({
                                                 setOpen(false);
                                             }}
                                             title={`${skill.path}\n（${skill.source}）`}
-                                            className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                            className="flex w-max min-w-full items-baseline gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
                                         >
-                                            <div className="flex items-center gap-1.5">
-                                                <span className="truncate font-mono">{skill.name}</span>
-                                                <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                                                    {skill.source}
-                                                </span>
-                                            </div>
+                                            <span className="font-mono">{skill.name}</span>
                                             {skill.desc !== '' && (
-                                                <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                                                    {skill.desc}
-                                                </div>
+                                                <span className="text-[11px] text-muted-foreground">{skill.desc}</span>
                                             )}
+                                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                                                {skill.source}
+                                            </span>
                                         </button>
                                     ))
                                 )}
