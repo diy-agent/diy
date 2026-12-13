@@ -1837,6 +1837,14 @@ export async function createDiy2App(opts: {
 }): Promise<Diy2App> {
     const monitorOf = opts.monitor ?? ((): MonitorConfig | null => monitorConfigOf(process.env, config));
 
+    /*
+     * 本 app 的启动时刻：恢复清单只认**早于它**的账（`store.interruptedByRoom`）。
+     *
+     * 为什么取在装配时刻而不是模块加载时刻：一个进程里可能起多个 app（测试就是），
+     * 每个 app 的「上次」都是它自己之前的那份进程。
+     */
+    const appBootAt = Date.now();
+
     config = opts.config;
     tracing = opts.tracing;
     /*
@@ -3446,44 +3454,28 @@ export async function createDiy2App(opts: {
                     // 本实例已经给过一次了（刷新 / 换窗口 / 重挂载一律给空，见文件里的 `recoveryServed`）
                     if (recoveryServed) return { rooms: [], runs: [] };
                     /*
-                     * 房间侧：**一条 GROUP BY 查完全部**（`store.pendingByRoom`），
-                     * 而不是逐房间 `pendingDeliveries` —— 83 个房间就是 83 次查询，
-                     * 那正是这次刚从启动路径上摘掉的 N+1（见 bootstrap 提速那个提交）。
+                     * 房间侧：**一条 SQL 问完全部**（`store.interruptedByRoom`），判据是
+                     * 「上一进程留下的账」—— 不是「现在还有多少未完结」，更不是「多久没产出」
+                     * 的猜测（2026-12-13 用户：「我只需要重启后列出上次打断的」）。
+                     *
+                     * 为什么换掉 `pendingByRoom` + `lastItemAt` 那套：它会把**历史脏行**一起数进来 ——
+                     * `turns` 是 2026-12-11 才建的，那之前的轮没有行，于是那批 `working` 永远
+                     * 被判成「孤儿」（生产库 9 条、lab 库 1 条，全是早就死掉的会话）。
+                     * 新判据在 SQL 里一次排除：`pending` 看「本进程没动过」，`working` 看
+                     * 「那一轮真的没收尾且开始于本进程之前」（见 `interruptedByRoom`）。
                      */
-                    const pending = store.pendingByRoom();
+                    const interrupted = store.interruptedByRoom(appBootAt);
                     const roomTitles = new Map(store.listChats().map((room) => [room.id, roomTitleOf(room)] as const));
-                    /*
-                     * **「正在跑」不算「上次没跑完」**（2026-12-08 用户报的）。
-                     *
-                     * 现场：房间里有一条 `working` 投递，看着像「没跑完」，于是这条提示每次
-                     * 开新页面都弹一次 —— 而那个 bot 其实正在正常干活（日志里每十几秒一条
-                     * LLM 请求、items 一直在长）。`working` 的语义就是「**正在处理**」，
-                     * 它本来就该在跑的时候存在。
-                     *
-                     * 判据：这条投递所在的**房间最近还有产出**（`lastItemAt` 在窗口内）⇒ 在跑，
-                     * 不算待恢复；只有在窗口内**一条产出都没有**，才可能是「进程死了留下的孤儿」。
-                     * 不这么判的话，只要有一个长跑的房间，这条提示就永远挂在标题栏下面。
-                     *
-                     * 为什么用「产出时刻」而不是「投递自己的 updated_at」：`working` 是取走那
-                     * 一刻写的，之后跑多久它都不再更新 —— 真跑 20 分钟的房间会看起来「20 分钟没动」。
-                     * 而 items 是持续产的，用它才问得出「它到底还活着吗」。
-                     */
-                    const lastItemAt = store.lastItemAtByRoom(Object.keys(pending));
+                    const lastItemAt = store.lastItemAtByRoom(Object.keys(interrupted));
                     const now = Date.now();
-                    const rooms = Object.entries(pending)
-                        .filter(([id]) => {
-                            const at = lastItemAt[id];
-                            // 从没产出过 ⇒ 留着（可能是刚建就崩的）
-                            if (at === undefined) return true;
-                            return now - at > RECOVERY_STALE_MS;
-                        })
+                    const rooms = Object.entries(interrupted)
                         .map(([id, messages]) => {
                             const at = lastItemAt[id];
                             return {
                                 id,
                                 title: roomTitles.get(id) ?? id,
                                 messages,
-                                // 「多久没动静」：让人自己判断是真死了还是在跑（界面上显示成人话）
+                                // 「多久没动静」只是给人判断的补充，已经**不是**判据
                                 ...(at === undefined ? {} : { idleMs: now - at }),
                             };
                         })
@@ -3497,12 +3489,18 @@ export async function createDiy2App(opts: {
                      * 工作流侧同理：`running` 只是「没人把它收口」，**不等于僵死**。
                      * 房间还在产出 ⇒ 那条 run 正在被推进（工作流的 tick 由房间事件驱动），
                      * 拿它去问人「要不要恢复」等于每次开页面都问一遍「要继续跑吗」。
+                     *
+                     * 不能改用「`updated_at` 早于 `bootAt`」：run 没有心跳，长阶段执行中它
+                     * 不更新 —— 会把**正在跑**的那条当成上次遗留。所以单独查一次房间产出。
                      */
-                    const runs = store
-                        .listActiveFlowRuns()
+                    const activeRuns = store.listActiveFlowRuns();
+                    const runLastItemAt = store.lastItemAtByRoom(
+                        activeRuns.map((run) => run.roomId).filter((id): id is string => id !== null),
+                    );
+                    const runs = activeRuns
                         .filter((run) => {
                             if (run.roomId === null) return true;
-                            const at = lastItemAt[run.roomId];
+                            const at = runLastItemAt[run.roomId];
                             if (at === undefined) return true;
                             return now - at > RECOVERY_STALE_MS;
                         })
