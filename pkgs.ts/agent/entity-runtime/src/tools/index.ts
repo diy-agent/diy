@@ -222,6 +222,10 @@ export function buildRoomTools(options: ChatToolsOptions): ToolSet {
                 // 越权边界：一条 run 只对它被起出来的那个成员可见（同一进程里别的房间 / 成员看不见）
                 visible: (info) => info.origin?.taskUri === jobs.owner,
                 scopeLabel: '本 bot',
+                // `job wait` 期间日志还在涨 ⇒ 活的证据（与 bash 的 stdout 心跳同一条通道）
+                ...(beatTool === undefined
+                    ? {}
+                    : { onOutput: (info: { toolCallId?: string }) => beatTool({ tool: 'job', ...info }) }),
             });
         }
     }

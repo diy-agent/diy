@@ -1357,6 +1357,14 @@ export type AgentEvent =
           turnId: string;
           message: string;
           /**
+           * 已经跑完的步数（`finish-step` 计数）——**失败 / 停摆也要带**。
+           *
+           * 结算行写「几步 + 几次工具」，而这两个数只有运行侧数得到。2026-12-13 实测：
+           * 一轮跑过 26 次工具、EPIPE 失败后 `turns.reason` 里 `steps: 0` —— 那不是「真的一步没跑」，
+           * 是「这条路径没带」（步数过去只在 `run.finished` 上带）。
+           */
+          steps?: number;
+          /**
            * 上游静默、被 StallWatchdog 判超时中止时带上「卡在哪个时段 / 等了多久」。
            *
            * 有这个字段 = 这是**超时判定**（收尾判据落成 `stalled`），不是一般失败：
