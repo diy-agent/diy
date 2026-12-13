@@ -1762,6 +1762,9 @@ export class TurnEngine {
                     watch.apply(event);
                     if (event.type === 'run.failed') {
                         failed = true;
+                        // 失败也要把「已经跑完几步」接住：过去只有 `run.finished` 带 steps，
+                        // 于是失败/停摆的结算里恒为 0（2026-12-13：26 次工具 + steps:0）。
+                        steps = event.steps ?? steps;
                         failureMessage = declinedResend ?? event.message;
                         // agent 层看门狗杀的这一轮：把「在等谁 / 空了多久」拿过来（中止的事实只有它知道，
                         // 见上面 `stallFact` 的注释）。有这个就是 `stalled`，不是一般失败。
