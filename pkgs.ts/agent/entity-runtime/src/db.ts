@@ -360,28 +360,6 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 人逐步走查用的，而账本上 916 条验收里人勾过 0 条 —— 同一列里塞两种东西是死锁的根。
  * 落库时老数据的 `humanDone` 直接忽略（读时丢掉，不迁移）。
  */
-/**
- * 人的一条批注（2026-12-10 用户裁「验收不满意时如何批注」）。
- *
- * 与 `todos` 是**两列两份真源**，因为写手不同：todo 只有 bot 写，批注只有人写；
- * bot 不该能把人写的话勾掉（那与「bot 不能替人验收」是同一条底线）。
- * 处理收紧到人点「完成」时一并收掉（`resolved = true`，不删 —— 那是人的证据）。
- */
-export interface UnitReviewNote {
-    id: string;
-    at: number;
-    text: string;
-    /**
-     * **bot 的章**：这条意见我改完了（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道
-     * 啥时候再去验收」）。它只是「我说改好了」，不是「人认可了」—— 后者是 `resolved`。
-     */
-    botDone: boolean;
-    /** bot 改完后的一句话（改在哪 / 怎么改的）；空串 = 没留话 */
-    reply: string;
-    /** **人的章**：人复查后点「完成」时一并收掉；false = 还挂着 */
-    resolved: boolean;
-}
-
 export interface UnitTodo {
     id: string;
     text: string;
@@ -390,38 +368,7 @@ export interface UnitTodo {
     note: string;
 }
 
-/**
- * 解析 `task_units.todos` 列（JSON 数组）。
- *
- * 比 `parseAcceptance` 宽松一档：账本的 check 允许**没有 id**（bot 写时常常只给 `text`），
- * 缺了按序号补 `c1` / `c2` —— 形状对齐，但不因为少个机器键就整条丢掉。
- */
-export function parseUnitReviewNotes(value: unknown): UnitReviewNote[] {
-    if (typeof value !== 'string' || value.trim() === '') return [];
-    let raw: unknown;
-    try {
-        raw = JSON.parse(value);
-    } catch {
-        return [];
-    }
-    if (!Array.isArray(raw)) return [];
-    const out: UnitReviewNote[] = [];
-    for (const [index, item] of raw.entries()) {
-        if (typeof item !== 'object' || item === null) continue;
-        const row = item as Record<string, unknown>;
-        const text = typeof row['text'] === 'string' ? row['text'].trim() : '';
-        if (text === '') continue;
-        out.push({
-            id: typeof row['id'] === 'string' && row['id'] !== '' ? row['id'] : `n${String(index + 1)}`,
-            at: typeof row['at'] === 'number' ? row['at'] : 0,
-            text,
-            botDone: row['botDone'] === true,
-            reply: typeof row['reply'] === 'string' ? row['reply'] : '',
-            resolved: row['resolved'] === true,
-        });
-    }
-    return out;
-}
+/** 解析批次上的 `todos` 列（JSON 数组）—— 2026-12-12 起勾只属于批次 */
 
 export function parseUnitTodos(value: unknown): UnitTodo[] {
     const raw = typeof value === 'string' ? unitChecksJson(value) : value;
@@ -467,20 +414,6 @@ export interface UnitRecord {
     number: number;
     id: string;
     /**
-     * @deprecated 2026-12-12「批次是容器」：验收口径上提到 `task_batches.accept`。
-     *
-     * 这一列只为**老数据**留一版（不迁、不删，下一版再删）：`units.raw` / 「源码」面板仍能导出它，
-     * 但派生量（`unitBoard`）与工具面都不再读 —— 读了就有一份「看着像真的」的第二处真相。
-     */
-    accept: string;
-    /**
-     * @deprecated 2026-12-12「批次是容器」：做法上提到 `task_batches.plan`。
-     *
-     * 同一批的几条强耦合，挂到某一条 unit 上就必然抄几份；单位上只剩下「要什么」。
-     * 列保留同上（老数据可导出，代码不读）。
-     */
-    plan: string;
-    /**
      * **用户需求**全文（2026-12-09）：人写的那段话 —— 也是这条工作唯一的「名字」。
      *
      * 2026-12-09 用户裁：**不要 title**。它以前是短名（列表 / 指代 / 工具输出），
@@ -488,20 +421,6 @@ export interface UnitRecord {
      * 现在需要短形态时**现截**（卡片按视图宽度截前几字、上下文取首行 30 字），不再存一份。
      */
     requirement: string;
-    /**
-     * @deprecated 2026-12-12「批次是容器」：统一的勾上提到 `task_batches.todos`。
-     *
-     * 同一批一起做、一起勾、一次验收 —— todo 天然是整批一份，不在每条 unit 上各存一遍。
-     * 列保留同上（老数据可导出，代码不读）。
-     */
-    todos: UnitTodo[];
-    /** 人的批注（只有人能写 / 能收）；空数组 = 这条没人提过意见 */
-    reviewNotes: UnitReviewNote[];
-    /**
-     * @deprecated 2026-12-12「批次是独立实体」：引用改成单向 —— `task_batches.requirements`
-     * 持有 unit id，unit 不存标签（两处真相迟早分叉）。列保留同上（老数据可导出，代码不读）。
-     */
-    batch: string;
     /**
      * 这条需求来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
      * （老数据 / 非人类触发）。
@@ -512,11 +431,6 @@ export interface UnitRecord {
      */
     source: string;
     status: UnitStatus;
-    /**
-     * @deprecated 2026-12-13 用户裁：「owner 暂时删掉，目前不用」——工具、派生量、卡片都不再用它。
-     * 列留着（老数据不迁不删），下一版真需要「谁在做」时再设计。
-     */
-    owner: string;
     /** 创建序：只用于稳定排序（同父兄弟的先后也按它），不随状态变化重排 */
     seq: number;
     createdAt: number;
@@ -531,47 +445,17 @@ export type UnitInput = Omit<
     | 'seq'
     | 'createdAt'
     | 'updatedAt'
-    | 'accept'
     | 'source'
-    | 'plan'
-    | 'todos'
-    | 'reviewNotes'
-    | 'batch'
     | 'requirement'
-    | 'owner'
 > & {
     id?: string;
     /** 用户需求全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
     requirement?: string;
     /**
-     * @deprecated 2026-12-12「批次是容器」：做法属于 `task_batches.plan`。
-     * 传进来也不写（老数据原样留着），新代码请走 `unit_batch`。
-     */
-    plan?: string;
-    /**
-     * 人的批注：**一般只由服务端的人手写口（`units.annotate`）写**。
-     * 缺省 = 沿用库里已有的；bot 的工具面里没有这个参数（它只读）。
-     */
-    reviewNotes?: UnitReviewNote[];
-    /**
-     * @deprecated 2026-12-12「批次是独立实体」：引用改成单向，标签列不再写。
-     */
-    batch?: string;
-    /**
-     * @deprecated 2026-12-12「批次是容器」：统一的勾属于 `task_batches.todos`。
-     */
-    todos?: UnitTodo[];
-    /**
-     * @deprecated 2026-12-12「批次是容器」：验收口径属于 `task_batches.accept`。
-     */
-    accept?: string;
-    /**
      * 来自哪句人话（`entity_items.id`）。缺省沿用库里已有的；新建缺省空串。
      * 同样**不设成必填**：宿主盖章是锦上添花，缺了不该让写入失败。
      */
     source?: string;
-    /** @deprecated 2026-12-13：「owner 暂时删掉」—— 新代码不要再写；库里老值原样保留 */
-    owner?: string;
     createdAt?: number;
     updatedAt?: number;
     /**
@@ -1853,26 +1737,29 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         CREATE TABLE IF NOT EXISTS task_units (
             task_id    TEXT NOT NULL,
             id         TEXT NOT NULL,
+            /*
+             * 下面这 8 列是**退役列**（2026-12-13 起代码不读）：
+             * parent_id / kind（一级账本前）、accept / plan / todos（批级内容）、
+             * review_notes（意见归批次）、owner（暂时删掉）、batch（批次成实体）。
+             *
+             * 为什么还留在建表语句里：老迁移（065 / 067 / 073 / 081）在**新库**上也会跑，
+             * 它们仍然读这些列；建表少一列，那些迁移就会 no such column。
+             * 真正的删除在迁移 108-drop-unit-dead-columns（先留档再 DROP）—— 建完即删，
+             * 最终 schema 里没有它们。
+             */
+            parent_id  TEXT NOT NULL DEFAULT '',
             kind       TEXT NOT NULL DEFAULT 'need',
-            -- 怎么算完（逐条）：空串 = 旧形态没迁过 / 没写
             accept     TEXT NOT NULL DEFAULT '',
-            -- 计划（怎么做）：与 requirement（要成什么）分工，2026-12-09 新增
             plan       TEXT NOT NULL DEFAULT '',
+            todos      TEXT NOT NULL DEFAULT '[]',
+            review_notes TEXT NOT NULL DEFAULT '[]',
+            batch      TEXT NOT NULL DEFAULT '',
+            owner      TEXT NOT NULL DEFAULT '',
             -- 用户需求全文（2026-12-09）：卡片正面两行、展开看全 —— 也是这条唯一的名字
             requirement TEXT NOT NULL DEFAULT '',
-            -- 验收（逐条 + 两个勾）：JSON 数组，形状 = FlowAcceptanceItem
-            todos      TEXT NOT NULL DEFAULT '[]',
-            -- 人的批注（JSON 数组）：只有人写、只有人收（2026-12-10）
-            review_notes TEXT NOT NULL DEFAULT '[]',
-            -- 批次标签（2026-12-12）：几条需求同属一片改动时给同一个短名，空串 = 没分批。
-            -- **只是标签**，不是 2026-11-25 退役的「交付批次 / 排期」——不参与 ready/focus
-            -- 的推导、不约束先后（焦点仍是任务级单值）。迁移 101。
-            batch      TEXT NOT NULL DEFAULT '',
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
-            -- 谁在实现（bot / 工作流实例）；'' = 还没人领（2026-12-09 加）。账本只有一级，父子那套已退役
-            owner      TEXT NOT NULL DEFAULT '',
             seq        INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
@@ -2325,19 +2212,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
     const readUnitRow = (row: Record<string, unknown>): UnitRecord => ({
         taskId: String(row['task_id']),
         id: String(row['id']),
-        accept: row['accept'] === null || row['accept'] === undefined ? '' : String(row['accept']),
-        plan: row['plan'] === null || row['plan'] === undefined ? '' : String(row['plan']),
         requirement: row['requirement'] === null || row['requirement'] === undefined ? '' : String(row['requirement']),
-        todos: parseUnitTodos(row['todos']),
-        reviewNotes: parseUnitReviewNotes(row['review_notes']),
-        batch: row['batch'] === null || row['batch'] === undefined ? '' : String(row['batch']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
                 : String(row['source_message_id']),
         status: String(row['status']) as UnitStatus,
         number: Number(row['number'] ?? 0),
-        owner: row['owner'] === null || row['owner'] === undefined ? '' : String(row['owner']),
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
@@ -2411,54 +2292,34 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? unit.id ?? '',
-            // 缺省沿用（改需求不该把已写好的验收口径抹掉）
-            accept: unit.accept ?? previous?.accept ?? '',
-            plan: unit.plan ?? previous?.plan ?? '',
             // 需求全文：显式给的优先，其次沿用库里的
             requirement: explicitRequirement ?? previous?.requirement ?? requirement,
-            todos: unit.todos ?? previous?.todos ?? [],
-            reviewNotes: unit.reviewNotes ?? previous?.reviewNotes ?? [],
-            // 批次标签同理：只在显式给的时候覆盖（改一个 todo 不该把批次抹成「没分批」）
-            batch: (unit.batch ?? previous?.batch ?? '').trim(),
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
             status: unit.status,
-            owner: unit.owner ?? previous?.owner ?? '',
             seq: previous === undefined ? Number(nextSeq) : previous.seq,
             createdAt: previous?.createdAt ?? unit.createdAt ?? now,
             updatedAt: unit.updatedAt ?? now,
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, accept, plan, requirement, todos, review_notes, batch, source_message_id, status, owner, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, requirement, source_message_id, status, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET accept=?, plan=?, requirement=?, todos=?, review_notes=?, batch=?, source_message_id=?, status=?, owner=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET requirement=?, source_message_id=?, status=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.number,
-            record.accept,
-            record.plan,
             record.requirement,
-            JSON.stringify(record.todos),
-            JSON.stringify(record.reviewNotes ?? []),
-            record.batch,
             record.source,
             record.status,
-            record.owner,
             record.seq,
             record.createdAt,
             record.updatedAt,
-            record.accept,
-            record.plan,
             record.requirement,
-            JSON.stringify(record.todos),
-            JSON.stringify(record.reviewNotes ?? []),
-            record.batch,
             record.source,
             record.status,
-            record.owner,
             record.updatedAt,
         );
         return record;

@@ -243,18 +243,7 @@ describe('/rpc 房间事件流', () => {
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
                 const unit = seed2.unitOf('task:t-001', first)!;
-                seed2.saveUnit({
-                    taskId: 'task:t-001',
-                    id: first,
-                    requirement: unit.requirement,
-                    plan: unit.plan,
-                    todos: [
-                        { id: 'c1', text: '一', done: true, note: '' },
-                        { id: 'c2', text: '二', done: true, note: '' },
-                    ],
-                    status: 'open',
-                    owner: '',
-                });
+                void unit;
             } finally {
                 seed2.db.close();
             }

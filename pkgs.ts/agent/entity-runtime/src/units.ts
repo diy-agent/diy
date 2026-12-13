@@ -22,7 +22,7 @@
  */
 import { toYaml } from '@diy-agent/context';
 
-import type { BatchRecord, UnitRecord, UnitReviewNote, UnitStatus, UnitTodo } from './db';
+import type { BatchRecord, UnitRecord, UnitStatus } from './db';
 import type { Item } from './types';
 
 /**
@@ -62,23 +62,6 @@ export interface UnitBoardRow {
      * 需要短形态时现截：`unitLabel()` / 卡片按视图宽度截断，不存第二份。
      */
     requirement: string;
-    /** @deprecated 旧字段，现为 `todos[0].text` 的镜像 */
-    accept: string;
-    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（可推翻重写） */
-    plan: string;
-    /** 「怎么算完」的逐条形态：每条两个勾（bot 勾完成 / 人勾验收）；空数组 = 还没写 */
-    todos: UnitTodo[];
-    /**
-     * @deprecated 2026-12-13 起人的意见只挂在**批次**上（`BatchRecord.notes`），条目上没有批注。
-     * 字段留一版给老缓存兜底，值恒为空数组 —— 不要把库里的老值读进来（那是第二处真相）。
-     */
-    reviewNotes: UnitReviewNote[];
-    /**
-     * 批次标签（2026-12-12）：几条需求同属一片改动时给同一个短名，空串 = 没分批。
-     *
-     * 界面上按它分组看进度、整批一次收；它**不是状态**。
-     */
-    batch: string;
     /** 来自哪句人话（`entity_items.id`；空串 = 不知道 —— 不编造来源） */
     source: string;
     /**
@@ -123,12 +106,7 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
     Partial<
         Pick<
             UnitRecord,
-            | 'accept'
-            | 'plan'
             | 'requirement'
-            | 'todos'
-            | 'reviewNotes'
-            | 'batch'
             | 'source'
             | 'taskId'
             | 'number'
@@ -154,19 +132,6 @@ export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchRecord | 
         // 老数据 / 测试只给了 id 时按 0（「没有号」）：schema 里 number 是必填的整数
         number: unit.number ?? 0,
         requirement: unit.requirement ?? '',
-        /*
-         * 下面三格是**退役字段的占位**（2026-12-12 用户裁「批次是容器」）：
-         * plan / accept / todos 属于批次（`task_batches`），unit 行上不再有它们。
-         * 键保留只为不让老前端 / 老缓存崩 —— 值恒为空，**不要把库里的老值读进来**
-         * （读了就会有一份「看着像真的」的第二处真相）。
-         */
-        accept: '',
-        plan: '',
-        todos: [],
-        // 意见已经归批次（2026-12-13）：库里老列不读进来，行上恒为空
-        reviewNotes: [],
-        // 批次标签也退役了（批次是独立实体）：只在任务上一条 active，unit 不再存标签
-        batch: '',
         source: unit.source ?? '',
         status: unit.status,
         seq: unit.seq,

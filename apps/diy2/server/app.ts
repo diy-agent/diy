@@ -3209,16 +3209,8 @@ export async function createDiy2App(opts: {
                     if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
                     const requirement = input.requirement.trim();
                     if (requirement === '') throw new Error('需求正文不能为空（要删就取消这条）');
-                    store.saveUnit({
-                        taskId: input.id,
-                        id: unit.id,
-                        requirement,
-                        plan: unit.plan,
-                        todos: unit.todos,
-                        reviewNotes: unit.reviewNotes,
-                        status: unit.status,
-                        owner: unit.owner,
-                    });
+                    // 只动 requirement 一格（plan / todos / 意见都不在 unit 上了，2026-12-13 清了这些列）
+                    store.saveUnit({ taskId: input.id, id: unit.id, requirement, status: unit.status });
                     return { ok: true, requirement };
                 },
                 /**
@@ -3234,24 +3226,14 @@ export async function createDiy2App(opts: {
                 accept: async ({ input }) => {
                     const unit = store.unitOf(input.id, input.unit);
                     if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    // 批注归批次（2026-12-13）：单条「完成」不再收批注 —— 批注只在批次卡上收
                     store.saveUnit({
                         taskId: input.id,
                         id: unit.id,
                         requirement: unit.requirement,
-                        plan: unit.plan,
-                        todos: unit.todos,
-                        // 收口 = 人认可：未处理的批注一并收掉（不删，留历史）
-                        reviewNotes: unit.reviewNotes.map((note) => ({ ...note, resolved: true })),
                         status: 'closed',
-                        owner: unit.owner,
                     });
-                    return {
-                        ok: true,
-                        done: unit.todos.filter((todo) => todo.done).length,
-                        total: unit.todos.length,
-                        resolvedNotes: unit.reviewNotes.filter((note) => !note.resolved).length,
-                        status: 'closed',
-                    };
+                    return { ok: true, status: 'closed' };
                 },
                 /**
                  * **整批收**（2026-12-12 用户裁）：同一批里 bot 全勾完、人还没验的，一次收掉。
@@ -3341,11 +3323,7 @@ export async function createDiy2App(opts: {
                         taskId: input.id,
                         id: unit.id,
                         requirement: unit.requirement,
-                        plan: unit.plan,
-                        todos: unit.todos,
-                        reviewNotes: unit.reviewNotes,
                         status: closed ? 'closed' : 'open',
-                        owner: unit.owner,
                     });
                     return { ok: true, status: closed ? 'closed' : 'open' };
                 },

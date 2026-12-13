@@ -68,21 +68,13 @@ describe('unitBoard：一本平铺的账本', () => {
         expect(board.rows[0]!.status).toBe('closed');
     });
 
-    it('老数据的 accept / plan / todos 不再进派生量（批级内容归批次，不读老列）', () => {
-        const board = unitBoard([
-            {
-                id: 'u1',
-                requirement: 'A',
-                status: 'open',
-                seq: 1,
-                accept: '导出点一下真落文件',
-                plan: '先改导出',
-                todos: [{ id: 'c1', text: '导出真落文件', done: true, note: '' }],
-            },
-        ]);
-        expect(board.rows[0]!.todos).toEqual([]);
-        expect(board.rows[0]!.plan).toBe('');
-        expect(board.rows[0]!.accept).toBe('');
+    it('行上只有「要什么」：没有 accept / plan / todos / reviewNotes / batch 这些格（u14 删列后）', () => {
+        const board = unitBoard([{ id: 'u1', requirement: 'A', status: 'open', seq: 1 }]);
+        const row = board.rows[0]! as Record<string, unknown>;
+        for (const gone of ['accept', 'plan', 'todos', 'reviewNotes', 'batch', 'owner']) {
+            expect(Object.prototype.hasOwnProperty.call(row, gone)).toBe(false);
+        }
+        expect(row['requirement']).toBe('A');
     });
 });
 
