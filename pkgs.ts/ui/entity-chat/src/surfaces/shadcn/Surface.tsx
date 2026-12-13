@@ -1287,15 +1287,15 @@ function SkillDetailCard({ skill }: { skill: SkillRow }): React.JSX.Element {
          * `bg-muted`（不带 /NN）= **不透明**：半透明的底叠在弹层上会映出身后的聊天内容，
          * 长描述读不清（同日另一条）。
          */
-        <div className="mt-1 flex h-[7.5rem] flex-col rounded-md border bg-muted p-2">
+        <div className="mt-1 flex h-30 flex-col rounded-md border bg-muted p-2">
             <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
                 <span className="truncate font-mono text-xs text-foreground">{skill.name}</span>
-                <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">{skill.source}</span>
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{skill.source}</span>
             </div>
-            <p className="mt-1 min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground">
+            <p className="mt-1 min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
                 {skill.desc !== '' ? skill.desc : '（这个技能没有写描述）'}
             </p>
-            <div className="mt-1 shrink-0 truncate font-mono text-[10px] text-muted-foreground" title={skill.path}>
+            <div className="mt-1 shrink-0 truncate font-mono text-xs text-muted-foreground" title={skill.path}>
                 {skill.path}
             </div>
         </div>
@@ -2017,9 +2017,9 @@ function PlusMenu({
                                         >
                                             <span className="font-mono">{skill.name}</span>
                                             {skill.desc !== '' && (
-                                                <span className="text-[11px] text-muted-foreground">{skill.desc}</span>
+                                                <span className="text-xs text-muted-foreground">{skill.desc}</span>
                                             )}
-                                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                                            <span className="shrink-0 text-xs text-muted-foreground">
                                                 {skill.source}
                                             </span>
                                         </button>

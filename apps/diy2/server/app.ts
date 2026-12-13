@@ -3163,8 +3163,12 @@ export async function createDiy2App(opts: {
                  * 按**房间的 cwd** 取，不是进程目录：三源里的项目那层跟任务目录走。
                  */
                 list: async ({ input }) => {
-                    // `roomOf` 给的是 actor（房间的领域对象），`cwdOf` 要的是它的 spec
-                    const spec = input.roomId === undefined ? undefined : roomOf(input.roomId)?.spec;
+                    // 查库而不是查内存里的 actor 表：房间可能是懒建的（没被激活就没有 actor），
+                    // 与 `cwdOf` 的 roomData 同一判据
+                    const spec =
+                        input.roomId === undefined
+                            ? undefined
+                            : store.listChats().find((room) => room.id === input.roomId);
                     const cwd = spec === undefined ? config.workDir : (cwdOf(spec) ?? config.workDir);
                     return skillsOfCwd(cwd);
                 },

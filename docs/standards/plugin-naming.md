@@ -4,7 +4,9 @@
 > 现在外部插件还没有注册入口（`vars` 的顶层 key 全是内置的）；本文先定**名字怎么写**，
 > 等 `#18` 把注册表做出来时补机器判据。在此之前，**它不构成对现有代码的判定**。
 
-## <a id="plugin-namespace"></a>`plugin-namespace`：命名空间 = `<origin>.<规范化 id>`
+<a id="plugin-namespace"></a>
+
+## plugin-namespace：命名空间 = `<origin>.<规范化 id>`
 
 一个模块在上下文树 / 挂载表里占**一个顶层命名空间**（`vars.<key>`、`help.<key>`）。
 这个名字就是它在各处的身份，也是"这坨数据是谁给的"的唯一线索。

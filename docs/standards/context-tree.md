@@ -43,7 +43,9 @@ export const chainSection = section({
 
 ---
 
-## <a id="context-section"></a>`context-section`：section 的六个字段
+<a id="context-section"></a>
+
+## context-section：section 的六个字段
 
 ### 判据
 
@@ -89,7 +91,9 @@ provide: () => { const now = scan(); if (now !== last) { last = now; } return la
 
 ---
 
-## <a id="context-unit"></a>`context-unit`：单元 = 增量粒度
+<a id="context-unit"></a>
+
+## context-unit：单元 = 增量粒度
 
 ### 判据
 
