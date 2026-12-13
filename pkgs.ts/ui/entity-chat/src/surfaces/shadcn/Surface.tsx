@@ -362,8 +362,9 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                     </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
-                    {/* 卡左缩进收一档（2026-12-13 用户：「向左移动一格」）—— 层级由左侧竖线表达，不用靠宽缩进 */}
-                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-2">
+                    {/* 卡左缩进只留一条竖线的宽度（2026-12-13 用户连说两次「向左移一格」）——
+                        层级由竖线本身表达，不靠 padding */}
+                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-1">
                         {runs.map((run, index) =>
                             run.kind === 'reasoning' ? (
                                 <ReasoningBlock
