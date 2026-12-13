@@ -1279,6 +1279,13 @@ function MentionMenu({
     onPick: (name: string) => void;
     onHover: (index: number) => void;
 }) {
+    // 高亮跟着滚（与 / 命令那个列表同一个毛病：选到下面几行时不会自动滚）
+    const listRef = React.useRef<HTMLUListElement | null>(null);
+    React.useEffect(() => {
+        listRef.current
+            ?.querySelector<HTMLElement>(`[data-mention-index="${activeIndex}"]`)
+            ?.scrollIntoView({ block: 'nearest' });
+    }, [activeIndex]);
     if (candidates.length === 0) {
         return (
             <div className="absolute inset-x-0 bottom-full mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
@@ -1288,6 +1295,7 @@ function MentionMenu({
     }
     return (
         <ul
+            ref={listRef}
             role="listbox"
             /* 与输入框同宽（2026-12-12 用户：选项卡列表要和输入框一样宽）——
                `left-0 right-0` 对着外层那个 `relative`（整个输入区），不是这里的小盒子。 */
@@ -1297,6 +1305,7 @@ function MentionMenu({
                 <li key={candidate.id}>
                     <button
                         role="option"
+                        data-mention-index={index}
                         aria-selected={index === activeIndex}
                         onMouseEnter={() => onHover(index)}
                         // mousedown 而不是 click：click 之前 textarea 会先失焦，光标位置就丢了
@@ -1448,6 +1457,18 @@ function Composer({
         return [...workflows, ...skillItems].filter((item) => fuzzyMatch(slashQuery, item.match));
     }, [slashQuery, templates, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
+    const slashListRef = React.useRef<HTMLUListElement | null>(null);
+    /**
+     * 高亮跟看滚动（2026-12-12 用户报：按下键到底时列表不自动滚，高亮那行跑出可视区）。
+     *
+     * `block: 'nearest'`：只滚到「刚好可见」，不会把整段对话一起带下去；
+     * 它滚的是**最近的滚动容器**（就是那个 `max-h-56 overflow-auto` 的 ul）。
+     */
+    React.useEffect(() => {
+        const list = slashListRef.current;
+        if (list === null) return;
+        list.querySelector<HTMLElement>(`[data-slash-index="${slashActive}"]`)?.scrollIntoView({ block: 'nearest' });
+    }, [slashActive]);
     React.useEffect(() => {
         setSlashActive(0);
     }, [slashQuery]);
@@ -1688,6 +1709,7 @@ function Composer({
                 )}
                 {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
                     <ul
+                        ref={slashListRef}
                         role="listbox"
                         /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
                            不靠 `w-max`：那会让菜单比输入框宽/窄 —— 宽度只有输入区说了算。 */
@@ -1697,6 +1719,7 @@ function Composer({
                             <li key={item.value}>
                                 <button
                                     role="option"
+                                    data-slash-index={index}
                                     aria-selected={index === slashActive}
                                     onMouseEnter={() => setSlashActive(index)}
                                     onMouseDown={(event) => {
