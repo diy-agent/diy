@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfRoom } from './cwd';
+import { createSkillCatalog, type SkillCatalog } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
@@ -392,6 +393,28 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
     activitySinks.add(sink);
     return () => {
         activitySinks.delete(sink);
+    };
+}
+
+/**
+ * 技能清单（2026-12-12）：按 cwd 持有一个 catalog。
+ *
+ * 为什么要缓存：输入框每开一次 `+` 菜单 / 打一下 `/skill` 就会问一次，而技能目录可能
+ * 挂在网络盘或大仓库上 —— 每次重扫等于把扫盘压到交互延迟上。新鲜度靠 catalog 的 30s
+ * 定时兜底（装完新技能最迟半分钟出现在补全里，人反正在看）。
+ */
+const skillCatalogs = new Map<string, SkillCatalog>();
+function skillsOfCwd(cwd: string): {
+    rows: Array<{ name: string; desc: string; source: string; path: string }>;
+} {
+    let catalog = skillCatalogs.get(cwd);
+    if (catalog === undefined) {
+        catalog = createSkillCatalog({ cwd });
+        if (skillCatalogs.size > 32) skillCatalogs.clear();
+        skillCatalogs.set(cwd, catalog);
+    }
+    return {
+        rows: catalog.list().map(({ name, desc, source, path }) => ({ name, desc, source, path })),
     };
 }
 
@@ -3097,6 +3120,19 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 exportDoc: async ({ input }) => ({ markdown: flowOf().exportDoc(input.runId) }),
+            },
+            skills: {
+                /**
+                 * 技能清单（给 `+` 菜单与 `/skill:<名>` 补全）
+                 *
+                 * 按**房间的 cwd** 取，不是进程目录：三源里的项目那层跟任务目录走。
+                 */
+                list: async ({ input }) => {
+                    // `roomOf` 给的是 actor（房间的领域对象），`cwdOf` 要的是它的 spec
+                    const spec = input.roomId === undefined ? undefined : roomOf(input.roomId)?.spec;
+                    const cwd = spec === undefined ? config.workDir : (cwdOf(spec) ?? config.workDir);
+                    return skillsOfCwd(cwd);
+                },
             },
             workflow: {
                 // 旧入口（`/workflow/<spec> 一句话`）保留可用，但落到**新版 flow**：

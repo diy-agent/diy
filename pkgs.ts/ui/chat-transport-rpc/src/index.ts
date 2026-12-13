@@ -381,6 +381,15 @@ export type ChatRow = Chat & {
  */
 export type ManagedServiceRow = z.infer<typeof ServiceStatusSchema>;
 
+/** `skills.list` 的一行（三源之一里的一条技能） */
+export interface SkillListRow {
+    readonly name: string;
+    readonly desc: string;
+    /** `project` / `bundled` / `custom` / `global` */
+    readonly source: string;
+    readonly path: string;
+}
+
 export class RpcChatClient implements ChatClient {
     private readonly hub: StreamHub;
 
@@ -790,6 +799,16 @@ export class RpcChatClient implements ChatClient {
             reason?: string;
         }): Promise<unknown> => this.call('workflow.approve', input),
         templates: (): Promise<{ rows: unknown[] }> => this.call('workflow.templates', {}),
+    };
+
+    /**
+     * 技能清单（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用。
+     *
+     * 只回名字 / 一句说明 / 来源（正文不进这条路径 —— 那是模型 `skill` 工具的事）。
+     * `roomId` 必传：技能跟 cwd 走，服务端按房间算。
+     */
+    readonly skills = {
+        list: (input: { roomId?: string }): Promise<{ rows: SkillListRow[] }> => this.call('skills.list', input),
     };
 
     readonly links = {

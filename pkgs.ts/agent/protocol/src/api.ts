@@ -1277,6 +1277,27 @@ export const tracesApi = RpcSchema.group({
     },
 });
 
+/**
+ * 技能（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用的清单。
+ *
+ * 为什么要按房间问、而不是一个全局清单：技能是**跟 cwd 走**的（项目 `.agents/skills` /
+ * diy 内置 / 全局 `~/.agents/skills` 三源，项目那层还随任务目录变）。同一个实例里
+ * 不同房间的 cwd 不同，清单就不同 —— 前端不能自己拼。
+ *
+ * 只回清单（名字 / 一句说明 / 来源），正文不进这条路径：要正文的是模型那个 `skill` 工具。
+ */
+export const skillsApi = RpcSchema.group({
+    desc: '技能清单（三源：项目 .agents/skills / diy 内置 / 全局 ~/.agents/skills）',
+    children: {
+        list: RpcSchema.unary({
+            input: {
+                roomId: Id.optional().describe('按这个房间的 cwd 取清单；不给 = 进程工作目录'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
     children: {
@@ -1293,6 +1314,7 @@ export const diy2Api = RpcSchema.group({
         usage: usageApi,
         units: unitsApi,
         workflow: workflowApi,
+        skills: skillsApi,
         flow: flowApi,
         links: linksApi,
         jobs: jobsApi,

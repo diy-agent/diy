@@ -22,6 +22,7 @@ import {
     Brain as BrainIcon,
     ChevronDown as ChevronDownIcon,
     Paperclip,
+    Sparkles,
     Plus,
     Send,
     Square,
@@ -30,6 +31,8 @@ import {
     X as XIcon,
 } from 'lucide-react';
 import * as React from 'react';
+
+import { skillCommand, useSkills, type SkillRow } from '../../skills';
 
 import {
     buildTimeline,
@@ -1346,6 +1349,8 @@ function Composer({
         element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
     }, []);
     const candidates = useMentionCandidates(roomId);
+    /** 技能清单（`+` 菜单与 `/skill:` 补全共用；按房间缓存，只拉一次） */
+    const skills = useSkills(roomId);
     // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
     React.useEffect(() => {
         setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
@@ -1410,9 +1415,11 @@ function Composer({
         const text = draft.text.trim();
         if (!text.startsWith('/')) return null;
         const rest = text.slice(1);
-        // 只允许命令字符（含 `/`）—— 写了空格就说明在写需求，菜单该收起
-        if (!/^[A-Za-z0-9_/-]*$/.test(rest)) return null;
-        return rest.replace(/\//g, ' ');
+        // 只允许命令字符（含 `/` 与 `:`）—— 写了空格就说明在写需求，菜单该收起。
+        // `:` 是 2026-12-12 加的：技能子命令是 `/skill:<名>`（照 pi / dsh 的口径）。
+        if (!/^[A-Za-z0-9_:/-]*$/.test(rest)) return null;
+        // 分隔符统一成空格：匹配串里写的是 `skill diy-dev …`，而用户敲的是 `/skill:diy-dev`
+        return rest.replace(/[/:]/g, ' ').trim();
     }, [draft.text]);
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
     React.useEffect(() => {
@@ -1428,15 +1435,27 @@ function Composer({
     const slashItems = React.useMemo(() => {
         if (slashQuery === null) return [];
         // match 里带 "workflow <模板 id>"：`/w`、`/wf`、`/unit`、`/workflow/unit` 都能命中
-        return templates
-            .map((item) => ({
-                value: `/workflow/${item.id} `,
-                label: `/workflow/${item.id}`,
-                match: `workflow ${item.id}`,
-                hint: item.name,
-            }))
-            .filter((item) => fuzzyMatch(slashQuery, item.match));
-    }, [slashQuery, templates]);
+        const workflows = templates.map((item) => ({
+            value: `/workflow/${item.id} `,
+            label: `/workflow/${item.id}`,
+            match: `workflow ${item.id}`,
+            hint: item.name,
+            kind: 'workflow' as const,
+        }));
+        /*
+         * 技能是**子命令**（`/skill:<名>`，2026-12-12 用户定，照 pi / dsh 的口径）。
+         * 匹配串里带上 description：用户记得的是「那个查日志的技能」，不是它的 kebab 名字，
+         * 所以 `/log`、`/诊断` 也得能命中（子序列匹配）。
+         */
+        const skillItems = skills.map((skill) => ({
+            value: skillCommand(skill.name),
+            label: `/skill:${skill.name}`,
+            match: `skill ${skill.name} ${skill.desc}`,
+            hint: skill.desc,
+            kind: 'skill' as const,
+        }));
+        return [...workflows, ...skillItems].filter((item) => fuzzyMatch(slashQuery, item.match));
+    }, [slashQuery, templates, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
     React.useEffect(() => {
         setSlashActive(0);
@@ -1714,6 +1733,7 @@ function Composer({
                             斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
                         <PlusMenu
                             allowWorkflow={room?.type !== 'workflow'}
+                            skills={skills}
                             attachDisabled={!attachments.supported || submitting}
                             onAttach={() => fileInputRef.current?.click()}
                             onInsert={(text) => {
@@ -1787,16 +1807,25 @@ function PlusMenu({
     attachDisabled,
     onInsert,
     allowWorkflow = true,
+    skills,
 }: {
     onAttach: () => void;
     attachDisabled: boolean;
     onInsert: (text: string) => void;
     /** 工作流 room 里不给「启动工作流」入口（2026-12-03 用户：工作流里不能再起工作流） */
     allowWorkflow?: boolean;
+    /** 当前房间能用的技能（`+` 菜单是发现路径，斜杠是熟练后的快路） */
+    skills: readonly SkillRow[];
 }): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
-    const [stage, setStage] = React.useState<'main' | 'workflow'>('main');
+    const [stage, setStage] = React.useState<'main' | 'workflow' | 'skills'>('main');
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
+    /** 技能那一屏的过滤词（技能动辄几十个，不给人一个输入框就只能滚） */
+    const [skillQuery, setSkillQuery] = React.useState('');
+    const skillMatches = React.useMemo(
+        () => skills.filter((skill) => fuzzyMatch(skillQuery, `${skill.name} ${skill.desc}`)),
+        [skills, skillQuery],
+    );
 
     React.useEffect(() => {
         if (!open || stage !== 'workflow' || templates.length > 0) return;
@@ -1813,7 +1842,7 @@ function PlusMenu({
         <div className="relative">
             <InputGroupButton
                 size="icon-sm"
-                title="添加（附件 / 工作流）"
+                title="添加（附件 / 技能 / 工作流）"
                 onClick={() => {
                     setOpen((value) => !value);
                     setStage('main');
@@ -1837,6 +1866,17 @@ function PlusMenu({
                                 <Paperclip className="size-3.5" />
                                 添加附件
                             </button>
+                            {skills.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setStage('skills')}
+                                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                >
+                                    <Sparkles className="size-3.5" />
+                                    使用技能
+                                    <span className="ml-auto text-muted-foreground">{skills.length} ›</span>
+                                </button>
+                            )}
                             {allowWorkflow && (
                                 <button
                                     type="button"
@@ -1848,6 +1888,56 @@ function PlusMenu({
                                     <span className="ml-auto text-muted-foreground">›</span>
                                 </button>
                             )}
+                        </>
+                    ) : stage === 'skills' ? (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setStage('main')}
+                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+                            >
+                                ‹ 返回
+                            </button>
+                            {/* 过滤框：照 shadcn 的 input，但只占一行高（菜单里不做带框的大控件） */}
+                            <input
+                                value={skillQuery}
+                                onChange={(event) => setSkillQuery(event.target.value)}
+                                placeholder="过滤技能…"
+                                className="mb-1 w-full rounded-md border bg-background px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+                            />
+                            <div className="max-h-64 overflow-y-auto">
+                                {skillMatches.length === 0 ? (
+                                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                                        {skills.length === 0 ? '这个目录下没有技能' : '没有匹配的技能'}
+                                    </div>
+                                ) : (
+                                    skillMatches.map((skill) => (
+                                        <button
+                                            key={skill.name}
+                                            type="button"
+                                            // 插进去的是 `/skill:<名> `：与服务端认的命令完全同一串
+                                            onClick={() => {
+                                                onInsert(skillCommand(skill.name));
+                                                setOpen(false);
+                                            }}
+                                            title={`${skill.path}\n（${skill.source}）`}
+                                            className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                        >
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="truncate font-mono">{skill.name}</span>
+                                                <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                                                    {skill.source}
+                                                </span>
+                                            </div>
+                                            {skill.desc !== '' && (
+                                                <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                                                    {skill.desc}
+                                                </div>
+                                            )}
+                                        </button>
+                                    ))
+                                )}
+                            </div>
                         </>
                     ) : (
                         <>
