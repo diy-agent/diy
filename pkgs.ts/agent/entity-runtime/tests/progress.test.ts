@@ -268,6 +268,26 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         expect(watch.fact()?.toolStartedAt).toBeDefined();
     });
 
+    // 2026-12-13 用户指出：同名工具并发时心跳不能按名字插手 —— 一长一短两个 bash，
+    // 短的那个还在吐，「有进展 3s 前」会标到已经不动的那根上。
+    it('同名工具并发：心跳按 toolCallId 认人（不会标到另一根上）', () => {
+        const fake = clock();
+        const watch = new ProgressWatch({ now: fake.now });
+        watch.start('turn-1');
+        fake.tick(1_000);
+        watch.apply(toolStarted(2, 'bash', 'call-A'));
+        watch.apply(toolStarted(3, 'bash', 'call-B'));
+        fake.tick(1_000);
+        // 只有 A 在吐输出
+        watch.beat('tool:bash', 'tool-output', 'call-A');
+
+        const pending = watch.snapshot()?.pending ?? [];
+        expect(pending.find((p) => p.ref === 'call-A')?.heartbeat).not.toBeNull();
+        expect(pending.find((p) => p.ref === 'call-B')?.heartbeat).toBeNull();
+        // fact 取的是最后一根（B）：它没心跳，就不能借 A 的「活」
+        expect(watch.fact()?.alive).toBe(false);
+    });
+
     it('fact 报 awaiting / idleMs / alive；未 start 或已收尾时为 undefined', () => {
         const fake = clock();
         const watch = new ProgressWatch({ now: fake.now });
