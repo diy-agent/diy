@@ -397,6 +397,7 @@ function ToolText({
     const [full, setFull] = React.useState<string | undefined>(undefined);
     const [open, setOpen] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
+    const [failedToLoad, setFailedToLoad] = React.useState(false);
     const chars = total ?? text.length;
     const preview = text.slice(0, PREVIEW_CHARS);
     const more = chars > preview.length || load !== undefined;
@@ -405,7 +406,9 @@ function ToolText({
             <CodeBlockHeader>
                 <CodeBlockTitle>{label}</CodeBlockTitle>
             </CodeBlockHeader>
-            <CodeBlockContent wrap className={open ? 'max-h-96' : 'max-h-24'}>
+            {/* 折叠态**不要 max-h**：120 字 + 提示行本来就这么高，再限高就又变成「显示不全」
+                （真渲染实测：`max-h-24` 时 scrollHeight 153 > clientHeight 96，提示行被滚到了视口外）。 */}
+            <CodeBlockContent wrap className={open ? 'max-h-96' : undefined}>
                 {open ? (full ?? text) : preview}
                 {more && (
                     <button
@@ -419,9 +422,10 @@ function ToolText({
                             setOpen(true);
                             if (load === undefined || full !== undefined) return;
                             setBusy(true);
+                            setFailedToLoad(false);
                             void load()
                                 .then((loaded) => setFull(loaded))
-                                .catch(() => {})
+                                .catch(() => setFailedToLoad(true))
                                 .finally(() => setBusy(false));
                         }}
                     >
@@ -429,6 +433,7 @@ function ToolText({
                     </button>
                 )}
                 {busy && <span className="ml-2 text-xs text-muted-foreground">加载中…</span>}
+                {failedToLoad && <span className="ml-2 text-xs text-destructive">取全文失败，再点一次重试</span>}
             </CodeBlockContent>
         </CodeBlock>
     );
@@ -551,9 +556,17 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                             {...(tool.output === undefined && tool.result === undefined
                                 ? {}
                                 : {
-                                      // 展开时才取全文（原来那个「查看全文」链接的端点）；31MB 不预先拉进内存
-                                      load: async () =>
-                                          (await fetch(`/api/tool-output?call=${encodeURIComponent(tool.id)}`)).text(),
+                                      // 展开时才取全文（原来那个「查看全文」链接的端点）。
+                                      // 超大正文（> 2MB）**不在主线程里展开**：一次点击就把几十 MB 拉进 JS 内存，
+                                      // 所以交给浏览器原生打开（端点支持 Range）—— 与原 `<a target=_blank>` 同一条路。
+                                      load: async () => {
+                                          const url = `/api/tool-output?call=${encodeURIComponent(tool.id)}`;
+                                          if ((tool.output?.bytes ?? 0) > 2 * 1024 * 1024) {
+                                              window.open(url, '_blank', 'noopener');
+                                              return '[原文超过 2 MB，已在新窗口打开]';
+                                          }
+                                          return (await fetch(url)).text();
+                                      },
                                   })}
                         />
                     )}
