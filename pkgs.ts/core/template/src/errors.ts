@@ -24,7 +24,7 @@ export type TemplateErrorCode =
     | 'include-cycle'
     /** include 深度超限 */
     | 'depth'
-    /** :for 的数据源不是数组 */
+    /** :for 的数据源不是数组也不是对象 */
     | 'not-iterable'
     /** include 了锁定模版（调用者自身也可覆盖） */
     | 'locked';

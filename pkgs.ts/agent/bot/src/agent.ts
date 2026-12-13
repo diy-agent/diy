@@ -20,6 +20,8 @@
 // （还没有跨轮增量，先不引入）。
 
 import { createContextSession, type ContextProvider, type DeltaSnapshot } from '@diy-agent/context';
+import type { z } from 'zod';
+import { BotContextSchema } from './context-schema.js';
 import {
     createSession,
     type AgentSession,
@@ -55,6 +57,12 @@ export interface BotAgentOptions {
     readonly model: string;
     /** 上下文树的提供器（bot 用 diy / cwd / chain / skills 四个就够） */
     readonly providers: readonly ContextProvider[];
+    /**
+     * 变量树的契约（`#18`）：**缺省 = bot 自己的 `BotContextSchema`** ——
+     * 机制包（`@diy-agent/context`）不再自带契约，谁的 providers 谁声明。
+     * 宿主装的是别的几节（比如房间那套 chain 用 map）就传自己的。
+     */
+    readonly schema?: z.ZodObject<z.ZodRawShape>;
     /**
      * bot 的**行为指令**（人写的，不是从变量树算的）。拼在 system 最前面。
      *
@@ -110,14 +118,19 @@ export interface BotAgent {
  * 单独抽出来是为了让「system 长什么样」可以在不建 session 的情况下断言
  * （测试里经常只需要验这一段，不想为此跑一轮 LLM）。
  */
-export function systemOf(opts: Pick<BotAgentOptions, 'providers' | 'instructions'>): string {
-    return createContextSession({ providers: opts.providers, instructions: opts.instructions }).open().system;
+export function systemOf(opts: Pick<BotAgentOptions, 'providers' | 'instructions' | 'schema'>): string {
+    return createContextSession({
+        providers: opts.providers,
+        instructions: opts.instructions,
+        schema: opts.schema ?? BotContextSchema,
+    }).open().system;
 }
 
 export function createBotAgent(opts: BotAgentOptions): BotAgent {
     const ctx = createContextSession({
         providers: opts.providers,
         instructions: opts.instructions,
+        schema: opts.schema ?? BotContextSchema,
         initialSnapshot: opts.initialSnapshot,
     });
     const hasSystem = (opts.initialMessages ?? []).some((message) => message.role === 'system');

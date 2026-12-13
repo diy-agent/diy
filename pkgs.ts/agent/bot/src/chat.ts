@@ -36,7 +36,7 @@ import { openJsonlSessionStore } from '@diy-agent/session-store-jsonl';
 import { openMemorySessionStore } from '@diy-agent/session';
 import { agentsChain } from '@diy-agent/agents-chain';
 import { kbRootOf, scanKb } from '@diy-agent/kb';
-import { skillsOf } from '@diy-agent/skills';
+import { createSkillCatalog, type SkillCatalog } from '@diy-agent/skills';
 import { homedir } from 'node:os';
 import { createBotAgent, type BotAgent } from './agent.js';
 import { createOpenAiCompatible, resolveProviderConfig } from '@diy-agent/llm-provider';
@@ -218,6 +218,22 @@ const SKILLS_HELP = {
         path: { type: 'string', desc: 'SKILL.md 路径（要看全文就 read 它）' },
     },
 };
+
+/**
+ * 每个 workspace 一个 skills catalog（2026-12-12 用户裁）。
+ *
+ * `provide()` 每一步都会被求值；扫盘不能挂在那条路径上，所以把结果持有在内存里，
+ * 新鲜度交给 catalog 自己的 30s 定时兜底。
+ */
+const skillCatalogs = new Map<string, SkillCatalog>();
+function botSkillCatalog(workspace: string): SkillCatalog {
+    const hit = skillCatalogs.get(workspace);
+    if (hit !== undefined) return hit;
+    const created = createSkillCatalog({ cwd: workspace, globalRoot: join(homedir(), '.agents') });
+    if (skillCatalogs.size > 32) skillCatalogs.clear();
+    skillCatalogs.set(workspace, created);
+    return created;
+}
 
 /** AGENTS.md 链的节点说明 */
 const CHAIN_HELP = {
@@ -572,7 +588,8 @@ export function createBotChat(options: BotChatOptions): BotChatHost {
                 {
                     key: 'skills',
                     help: SKILLS_HELP,
-                    provide: () => skillsOf({ cwd: workspace, globalRoot: join(homedir(), '.agents') }),
+                    // 缓存版（2026-12-12 用户裁）：`provide()` 每一步都会求值，扫盘不能挂在那条路径上
+                    provide: () => botSkillCatalog(workspace).list(),
                 },
             ],
             initialMessages,

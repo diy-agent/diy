@@ -33,7 +33,6 @@
 // 约定：本文件只放纯函数/常量，禁止 import node:*（renderer 会打进包）。
 
 import { z } from 'zod';
-import { AssembleGlobalsSchema } from './schema/prompt-schema.js';
 import { describeSchema, pruneSchemaDoc, type SchemaDoc } from './schema/schema-doc.js';
 import { emitYamlTraced, renderPaths, subsetOf, subsetOfDelta, toYaml } from './wire-render.js';
 import type { ContextPath, ContextTreeState } from './types.js';
@@ -177,7 +176,8 @@ export function buildHelpDoc(opts: {
     helps?: Record<string, SchemaDoc>;
 }): HelpDoc {
     // `SchemaDoc` 是 `Record<string, unknown>` —— helps 拼起来与产物形状一致，`pruneSchemaDoc` 可直接用
-    const globalsDoc: SchemaDoc = opts.helps ?? describeSchema(AssembleGlobalsSchema);
+    // 没有 helps ⇒ help 段只剩 about（机制层不再替宿主猜契约长什么样，见 `#18`）
+    const globalsDoc: SchemaDoc = opts.helps ?? {};
     return {
         about: ENVELOPE_ABOUT,
         // 这里是 **role:system 消息** 里的变量树（全量）；role:user 里的同名键才是增量，

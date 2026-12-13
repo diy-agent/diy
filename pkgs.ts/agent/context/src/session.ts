@@ -21,9 +21,9 @@ import type { z } from 'zod';
 
 import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
-import { AssembleGlobalsSchema } from './schema/prompt-schema.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
+import type { ContextPath } from './types.js';
 
 /**
  * 每个 provider 的**结构说明**：声明的优先，缺的按 schema 补。
@@ -56,15 +56,27 @@ function resolveHelps(
     return out;
 }
 
-export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape> = typeof AssembleGlobalsSchema> {
+export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
     /** 无状态提供器：每次 `provide()` 都给当前全量值 */
     readonly providers: readonly ContextProvider[];
-    /** 变量树契约；缺省 = diy 的 `AssembleGlobalsSchema`（room 宿主可传自己的 schema） */
-    readonly schema?: T;
+    /**
+     * 变量树契约（**必填**，`#18`）：机制层不再自带 diy 的房间契约 —— 谁的 schema
+     * 谁给（房间宿主传 `globals-schema`，测试传自己的小契约）。
+     */
+    readonly schema: T;
     /** 静态前缀（identity / rules / guard…）：与信封拼成 system；只在 open 时参与 */
     readonly instructions?: string;
     /** 调用方持久化恢复的上一份快照；null / 缺省 = 首轮（第一个 step 不发增量） */
     readonly initialSnapshot?: DeltaSnapshot | null;
+    /**
+     * **本轮有哪些单元**（增量粒度）——缺省 = 内置的静态名单。
+     *
+     * 为什么是个函数而不是数组（2026-12-13，`#18`）：map 型数据的单元是**从值里算出来的**
+     * （一个 AGENTS.md 文件、一个挂载 key 一个单元），得等这一轮的值拿到才知道有哪些。
+     * 投递（places）与增量比对（stepDelta）必须用**同一份**，否则“发出去的段落”和
+     * “下一轮拿来比的单元”会对不上。
+     */
+    readonly units?: (globals: Record<string, unknown>) => readonly ContextPath[];
 }
 
 export interface ContextOpenResult {
@@ -96,7 +108,7 @@ export interface ContextSession {
     reset(): void;
 }
 
-export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = typeof AssembleGlobalsSchema>(
+export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
     opts: ContextSessionOptions<T>,
 ): ContextSession {
     let system = '';
@@ -108,13 +120,15 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = type
      * 必须锁住而不是每步现算：它是 system 段首的一部分，`step` 一旦算出不同的 help，
      * 就等于「组装这一步的 system 和真发出去那份不一样」。
      */
-    const helps = resolveHelps(opts.providers, opts.schema ?? AssembleGlobalsSchema);
+    const helps = resolveHelps(opts.providers, opts.schema);
 
     /** 现算一次全量（provider 无状态，值便宜；贵的只有 system 渲染，只发生在 open） */
-    function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot } {
+    function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot; units: readonly ContextPath[] | undefined } {
         const globals = assembleFromProviders(opts.providers, opts.schema as T);
-        const delivery = buildDelivery(globals as unknown as Record<string, unknown>, helps);
-        return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes } };
+        const asObject = globals as unknown as Record<string, unknown>;
+        const units = opts.units?.(asObject);
+        const delivery = buildDelivery(asObject, helps, units);
+        return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes }, units };
     }
 
     return {
@@ -135,8 +149,9 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = type
             return { system, snapshot, delivery };
         },
         step() {
-            const { snapshot } = assemble();
-            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot);
+            const { snapshot, units } = assemble();
+            // 用本轮算出的单元去比（缺省时 stepDeltaOf 自己退回静态名单）
+            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units);
             pending = snapshot;
             return { user: delta === null ? '' : delta.text, delta, snapshot };
         },

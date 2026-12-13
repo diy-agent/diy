@@ -153,7 +153,7 @@ version: 1
     循环体末尾那个空行是**内容**（不是排版）：它让层与层之间空一行；去掉它层间就贴在一起。
     输出文本顶格写：行首缩进会进提示词（控制标记不受影响，可以随便缩进） */}}
 <template :for={{chain}} :as="f">
-<project_instructions path="{{.f.value.path}}" scope="{{.f.value.scope}}">
+<project_instructions path="{{.f.key}}" scope="{{.f.value.scope}}">
 {{.f.value.content}}
 </project_instructions>
 

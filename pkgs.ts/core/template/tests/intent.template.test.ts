@@ -477,13 +477,41 @@ describe('R9 错误不静默：全部带行列与原因', () => {
         expect(err.code).toBe('missing-value');
     });
 
-    it(':for 的数据源不是数组 → not-iterable', () => {
+    it(':for 的数据源既不是数组也不是对象 → not-iterable', () => {
         const err = caught(() =>
-            render('<template :for={{diy.obj}} :as="x">{{.x.value}}</template>', {
-                globals: { diy: { obj: { a: 1 } } },
-            }),
+            render('<template :for={{diy.n}} :as="x">{{.x.value}}</template>', { globals: { diy: { n: 1 } } }),
         );
         expect(err.code).toBe('not-iterable');
+        expect(err.message).toContain('不是数组也不是对象');
+    });
+
+    it('对象也按 key 迭代（map 型数据）：.key / .value / .index', () => {
+        // 为什么需要（#18）：AGENTS.md 链这种 map 型数据的**键本身就是寻址 id** ——
+        // 用下标迭代时插一个键后面全部位移，也说不清「哪个键变了」
+        const out = render('<template :for={{diy.chain}} :as="f">{{.f.key}}={{.f.value.content}}@{{.f.index}}</template>', {
+            globals: {
+                diy: { chain: { '/a/AGENTS.md': { content: 'A' }, '/b/AGENTS.md': { content: 'B' } } },
+            },
+        });
+        expect(out).toBe('/a/AGENTS.md=A@0/b/AGENTS.md=B@1');
+    });
+
+    it('对象迭代进 trace：值列写「对象 · N 键」，不是「数组」', () => {
+        const { text, trace } = renderWithTrace('<template :for={{diy.chain}} :as="f">{{.f.key}}</template>', {
+            globals: { diy: { chain: { a: 1, b: 2 } } },
+        });
+        const forNode = trace.find((n) => n.kind === 'for')!;
+        expect(forNode.value).toBe('对象 · 2 键');
+        const items = (forNode.children ?? []).filter((n) => n.kind === 'for-item');
+        expect(items.map((n) => text.slice(n.out!.from, n.out!.to))).toEqual(['a', 'b']);
+        expect(items[0]!.arg).toBe(`f['a']`);
+    });
+
+    it('契约里声明为对象 ⇒ :for 放行（不再报「源必须是数组」）', () => {
+        const a = analyze('<template :for={{diy.chain}} :as="f">{{.f.key}}</template>', {
+            vars: [{ path: 'diy.chain', type: 'object' }],
+        });
+        expect(a.lint).toEqual([]);
     });
 });
 

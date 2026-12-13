@@ -1,17 +1,16 @@
-// src/shared/prompt-schema.ts
-// 🎯 提示词模版域的**唯一契约源**（纯 zod，无 node 依赖）。
+// src/globals-schema.ts
+// 🎯 房间上下文的**装配契约**（`vars` 里每个顶层键长什么样）—— #18 从 context 核心搬出来。
 //
-// 为什么单独一个文件：
-//   - api-def.ts（main + renderer 双向共用）在这里取 output schema；
-//   - prompt-registry.ts（main 实现）从这里取 TS 类型；
-//   - renderer 的 promptLabCommon 也从这里取类型。
-//   三处共用一份定义，才不会有「手抄第二份 PromptEntry」的漂移（历史问题）。
+// 为什么住在 entity-runtime 而不是 `@diy-agent/context`（2026-12-13，`#18`）：
+//   `context` 是机制层（组合 / 校验 / 增量 / help 派生），它不该知道 diy 的房间里有
+//   `skills`、`chain`、`facts` 这些业务结构 —— 那几节的结构原先写在核心的
+//   `schema/prompt-schema.ts` 里，"空壳里装了业务"：改一节的字段要去动机制包。
+//   现在机制层只要求"给我一个 zod 契约"，契约由宿主（这里）给。
 //
 // 约定：本文件只放 schema/类型，禁止 import node:fs 等 main 专属模块 —— renderer 会打进包。
 
 import { z } from 'zod';
-import { ReqlogSchema } from './reqlog.js';
-import { TASK_HEAD_FIELDS, type TaskHeadField } from './task-head.js';
+import { ReqlogSchema, TASK_HEAD_FIELDS, type TaskHeadField } from '@diy-agent/context';
 
 /** 头字段的 zod 形状：从 TASK_HEAD_FIELDS 派生（清单在 ./task-head，见该文件头注）*/
 const TASK_HEAD_SHAPE = Object.fromEntries(
@@ -49,10 +48,14 @@ export const SkillSchema = z
     })
     .meta({ id: 'Skill' });
 
-/** AGENTS.md 链的一层（chain 的元素类型） */
+/**
+ * AGENTS.md 链的**一层**（chain 的值；键 = 文件路径）。
+ *
+ * 为什么是 map 而不是数组（2026-12-13，`#18`）：键本身就是寻址 id —— 数组下标在
+ * 链里插一个文件时会让后面全部位移，"哪个文件变了"说不清；map 下改一个文件只发那一条。
+ */
 export const ChainItemSchema = z
     .object({
-        path: z.string().describe('AGENTS.md 路径'),
         scope: z.string().describe('生效目录'),
         content: z.string().describe('正文'),
     })
@@ -138,7 +141,9 @@ export const AssembleGlobalsSchema = z.object({
             '目录三层（2026-12-08）：**项目目录 / 专属目录 / 工作目录**。' +
                 '只有这三项，**没有「全机 worktree 一览」**——目录名不是归属证据，未登记的目录不是你的',
         ),
-    chain: z.array(ChainItemSchema).describe('AGENTS.md 链（逐层，用 :for 迭代）'),
+    chain: z
+        .record(z.string(), ChainItemSchema)
+        .describe('AGENTS.md 链（键 = 文件路径，逐层；用 :for 迭代，项 {{.f.key}} / {{.f.value.scope}} / {{.f.value.content}}）'),
     skills: z.array(SkillSchema).describe('技能清单（空则整节跳过）'),
     /**
      * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。

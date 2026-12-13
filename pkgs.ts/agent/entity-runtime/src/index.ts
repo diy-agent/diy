@@ -247,3 +247,6 @@ export { contextTreeOf, turnUsageRowsOf, type ContextSegment, type ContextSegmen
 
 // 新建 bot 的出厂值（颜色 / 人格）：出生模板删掉之后，这些常量就是唯一来源
 export { defaultBotTraitsOf, type BotTraits } from './bot-defaults';
+
+// 房间上下文的装配契约（从 context 核心搬出来，见 #18）
+export * from './globals-schema';
