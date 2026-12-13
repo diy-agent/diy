@@ -128,6 +128,8 @@ export type TimelinePart =
            */
           output?: ToolOutputRef;
           state: 'running' | 'ok' | 'error';
+          /** 执行耗时（毫秒）—— bash / pwsh 落库时从结果头里抠好的（卡上那行「305ms」） */
+          durationMs?: number;
           /**
            * 失败原因（`tool.completed` 的 error，投影时已压成一行、截断过）。
            *
@@ -297,6 +299,7 @@ function partOf(item: Item): TimelinePart | undefined {
             args: item.data.args,
             result: item.data.result,
             state: item.data.state,
+            ...(item.data.durationMs === undefined ? {} : { durationMs: item.data.durationMs }),
             ...(item.data.output === undefined ? {} : { output: item.data.output }),
             ...(item.data.error === undefined ? {} : { error: item.data.error }),
             ...(item.data.attachments === undefined ? {} : { attachments: item.data.attachments }),
