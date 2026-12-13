@@ -15,6 +15,9 @@ export const PUBLISH_TARGETS = [
     'pkgs.ts/model/provider',
     'pkgs.ts/agent/bot',
     'pkgs.ts/core/dev-paths',
+    // app：bundle 形态（server/cli 单文件 ESM，依赖已内联）。发行形态由
+    // scripts/npm-publish-app.mjs 按产物探测生成（会剥除 dependencies），不是 `npm publish` 直发。
+    'apps/diy2',
 ];
 
 // `node scripts/publish-targets.mjs` ⇒ 一行一个（给 bash 的 mapfile 用）

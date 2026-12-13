@@ -13,7 +13,7 @@
 //
 // 用法：
 //   node scripts/npm-publish-app.mjs <appDir> [--prepare-only] [--dry-run]
-import { chmodSync, cpSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { publishDir, releaseManifest, workspacePackages } from './npm-publish-common.mjs';
 import { REPO_ROOT } from './workspace-dirs.mjs';
@@ -41,7 +41,14 @@ const stageDir = path.join(appDir, opt('out', 'dist'));
 // 产物根固定 build/prod（变体轴已废：一份产物跑所有实例，见 docs/plans/2026-11-23-build-run-layout.md）
 const buildDir = path.join(appDir, 'build', 'prod');
 
-const required = ['main/index.mjs', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js'];
+// 两种产物布局，按产物探测（不靠额外配置，少一处漂移）：
+//   electron（diy-app 等）  build/prod/{main,preload,renderer}
+//   bundle  （diy2）        build/prod/{web,server,cli} —— server/cli 是单文件 ESM，
+//                            全部 @diy-agent/* 与第三方依赖已内联（见 apps/diy2/vite.server.config.ts 的 ssr.noExternal）
+const isBundle = existsSync(path.join(buildDir, 'server', 'index.mjs'));
+const required = isBundle
+    ? ['server/index.mjs', 'cli/index.mjs', 'web/index.html']
+    : ['main/index.mjs', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js'];
 const missing = required.filter((f) => !existsSync(path.join(buildDir, f)));
 if (missing.length) {
     console.error(`✗ build/prod 不完整（缺 ${missing.join(' / ')}）—— 先 ./sha.sh build`);
@@ -55,7 +62,11 @@ if (!existsSync(path.join(appDir, 'bin'))) {
 // ── 组装 ────────────────────────────────────────────────
 rmSync(stageDir, { recursive: true, force: true });
 cpSync(path.join(appDir, 'bin'), path.join(stageDir, 'bin'), { recursive: true });
-cpSync(buildDir, path.join(stageDir, 'build'), { recursive: true });
+// bundle 布局的入口（bin/diy2）按固定路径 <包根>/build/prod/cli/index.mjs 找产物，
+// 所以 stage 里**必须保留 build/prod 这一层**（electron 是 build/main、build/renderer，没有 prod 层）
+const stageBuild = isBundle ? path.join(stageDir, 'build', 'prod') : path.join(stageDir, 'build');
+mkdirSync(path.dirname(stageBuild), { recursive: true });
+cpSync(buildDir, stageBuild, { recursive: true });
 
 // bin 必须可执行：npm 会按 package.json 的 bin 建软链，但 tarball 里丢了 +x 就只能 `node 路径`
 for (const entry of Object.values(pkg.bin ?? {})) {
@@ -67,9 +78,21 @@ for (const entry of Object.values(pkg.bin ?? {})) {
 // 同 npm-publish.mjs：仓根用唯一口径 REPO_ROOT，不靠 `../..` 推（##512 两层布局后不可靠）
 const versions = workspacePackages(REPO_ROOT);
 const manifest = releaseManifest(pkg, versions);
-manifest.main = './build/main/index.mjs';
 manifest.bin = pkg.bin;
-manifest.files = ['bin/', 'build/'];
+if (isBundle) {
+    // bundle 布局的发行物**不能带 dependencies**：仓内这些包是 private、registry 上没有
+    // （见 scripts/check-pkg-visibility.mjs），而产物已经把依赖全部内联。留着的话
+    // `npm i -g` 会去 registry 找一堆不存在的包 → 404，装了也用不了。
+    console.log(`  · bundle 布局：剥除 dependencies（${Object.keys(manifest.dependencies ?? {}).length} 个，产物已内联）`);
+    delete manifest.dependencies;
+    delete manifest.optionalDependencies;
+    delete manifest.peerDependencies;
+    manifest.main = `./${String(pkg.main).replace(/^\.\//, '')}`;
+    manifest.files = ['bin/', 'build/prod/'];
+} else {
+    manifest.main = './build/main/index.mjs';
+    manifest.files = ['bin/', 'build/'];
+}
 
 const outFile = path.join(stageDir, 'package.json');
 writeFileSync(outFile, `${JSON.stringify(manifest, null, 2)}\n`);

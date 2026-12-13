@@ -75,11 +75,13 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 ## publish — npm（`@diy-agent` scope）
 
-- 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用）：`diy-rpc` / `diy-ui` / session / session-store-jsonl / workbench / workbench-ui / model-catalog / model-config-page / llm-provider / bot / workbench-plugin / dev-paths（应用不在这个清单里，见下面 app publish）。
+- 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用）：`diy-rpc` / `diy-ui` / session / session-store-jsonl / workbench / workbench-ui / model-catalog / model-config-page / llm-provider / bot / workbench-plugin / dev-paths（`apps/diy2` 在这个清单里 —— 它是 bundle 形态的 app，口径见下面 app publish；其余应用不在这里面）。
 - **改版本**：`./sha.sh release status`（本地 vs registry）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（改包版本 + 同步内部依赖范围 + `package-lock.json` + sync 印记；**不提交、不发包**）——见 `scripts/release.mjs`。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
-- app publish = `node scripts/npm-publish-app.mjs apps/<app>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`；`apps/chat` 已在 #478 删除，现在是 `apps/diy-app`）。
-- 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
+- app publish = `node scripts/npm-publish-app.mjs apps/<app>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`；`apps/chat` 已在 #478 删除）。按产物**自动识别两种布局**：
+  - electron 形态（`build/prod/{main,preload,renderer}`，`apps/diy-app`）：`main=./build/main/index.mjs`，`files=[bin/, build/]`；
+  - bundle 形态（`build/prod/{web,server,cli}`，`apps/diy2`）：server/cli 是单文件 ESM，依赖全部内联，所以发行物**剥除 `dependencies`** —— 仓内那些 `@diy-agent/*` 是构建期依赖、registry 上不存在，留着会让 `npm i -g` 直接 404。
+- 仓内 `package.json` 恒指 `src/*.ts`；`private:true` 是**非白名单包**的护栏（白名单包必须不带它，否则 publish 被直接拒）；发行物由脚本剥离 `private`。
 - **仓内依赖改写**：仓内写 `*` / `workspace:*`，发布时统一改成 `^${仓内版本}`（唯一实现在 `scripts/npm-publish-common.mjs`）。不改写就会装回旧版 —— ##478 之前出过事：chat-page（当时还存在）依赖 `ui: ^0.1.0` 而 ui 已是 0.2.0，用户装到的是旧 ui。
 - **可重复跑**：发布前 `npm view <name>@<version>` 探一下，已存在就跳过（npm 不允许重发同版本），部分失败后直接重跑整条即可。
 - app 的 `bin/` 必须**入库**：##478 事故 = app-chat@0.1.0 是手工攒 `dist/` 发的，`bin/diy2.mjs` 只存在于某台机器的磁盘上，仓库里没有 ⇒ 发布形态无从修。

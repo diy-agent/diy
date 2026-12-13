@@ -142,6 +142,7 @@ sha.def "build-web" --desc "只构建 UI → build/prod/web"
 sha.def "build-server" --desc "只构建服务端 → build/prod/server"
 sha.def "build-cli" --desc "只构建 CLI → build/prod/cli"
 sha.def "clean" --desc "删掉 build/（纯产物；数据在 run/，不受影响）"
+sha.def "publish" --desc "发到 npm（@diy-agent/app-diy2；发行形态见 scripts/npm-publish-app.mjs。--dry-run 只演练：打包 + 校验，不上传）"
 
 ####################################################################################
 # mono 必备子命令（根 ./sha.sh check/fix/test 组装这些）
@@ -199,6 +200,14 @@ build-server() {
 build-cli() {
   ensure_sync
   run npx vite build --config vite.cli.config.ts
+}
+
+# 发布到 npm：先构建，再由 scripts/npm-publish-app.mjs 组装发行形态（去 private、
+# 剥除 dependencies —— server/cli 已内联全部依赖、files=bin+build/prod）并上传。
+# 认证走 NPM_PUBLISH_TOKEN（环境变量或 ~/.bashrc，脚本自己找）；版本已在 registry 上则跳过。
+publish() {
+  build
+  run node ../../scripts/npm-publish-app.mjs . "$@"
 }
 
 ####################################################################################

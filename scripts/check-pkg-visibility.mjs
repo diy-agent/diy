@@ -24,8 +24,17 @@ const PKGS_DIR = join(ROOT, "pkgs.ts");
 // apps/* 也是 workspace 包（app profile，##458）：可见性 / 类型入口判据同样适用
 const PKG_ROOTS = [PKGS_DIR, join(ROOT, "apps")];
 
-/** 对外发布白名单（**唯一真源**；加一个包 = 改这里 + 去掉它的 private） */
-const PUBLIC_PACKAGES = new Set(["@diy-agent/rpc", "@diy-agent/ui"]);
+/** 对外发布白名单（**唯一真源**；加一个包 = 改这里 + 去掉它的 private）
+ *
+ * `@diy-agent/app-diy2`（2026-12-13）：bundle 形态的 app（build/prod 里的 server/cli 是单文件 ESM，
+ * 全部依赖已内联），发行物**不含 dependencies**（scripts/npm-publish-app.mjs 剥除），
+ * 所以不违反「对外包不许依赖内部包」那条 —— 换个角度说，它正是靠内联不拉内部包。
+ */
+const PUBLIC_PACKAGES = new Set(["@diy-agent/rpc", "@diy-agent/ui", "@diy-agent/app-diy2"]);
+
+/** 白名单里的 **bundle 形态** app：仓内 dependencies 是构建期依赖（vite 打包时全部内联），
+ * 发行物由 scripts/npm-publish-app.mjs 剥除，故 ③（对外包不许依赖内部包）对它不适用。 */
+const BUNDLE_APPS = new Set(["@diy-agent/app-diy2"]);
 
 const listOnly = process.argv.includes("--list");
 
@@ -109,8 +118,8 @@ for (const { dir, file } of pkgs) {
                 `若确需发布，把它加进 scripts/check-pkg-visibility.mjs 的 PUBLIC_PACKAGES。`,
         );
     }
-    // ③ 对外包不许依赖内部包
-    if (shouldBePublic) {
+    // ③ 对外包不许依赖内部包（bundle 形态除外：依赖已内联、发行物不带 dependencies）
+    if (shouldBePublic && !BUNDLE_APPS.has(name)) {
         const bad = depNames(pkg).filter((d) => d.startsWith("@diy-agent/"));
         if (bad.length > 0) {
             problems.push(
