@@ -146,13 +146,13 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
                 <InlineCitationCardTrigger
                     className="mx-0.5 font-normal"
                     onClick={onOpen}
-                    title={`需求 #${number}`}
+                    title={`需求 u${number}`}
                 >
-                    {detail === undefined ? label : `#${detail.number} ${shortLine(detail.requirement)}`}
+                    {detail === undefined ? label : `u${detail.number} ${shortLine(detail.requirement)}`}
                 </InlineCitationCardTrigger>
                 <InlineCitationCardBody>
                     <InlineCitationSource
-                        title={detail === undefined ? `需求 #${number}` : `#${detail.number} ${shortLine(detail.requirement, 60)}`}
+                        title={detail === undefined ? `需求 u${number}` : `u${detail.number} ${shortLine(detail.requirement, 60)}`}
                         description={detail === undefined ? subtitle : `${subtitle} · 点击在左栏定位这条`}
                     />
                 </InlineCitationCardBody>
@@ -201,17 +201,17 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
                                 : `任务 ##${target.value} · 点击在侧栏定位`
                         }
                     >
-                        {room === undefined ? label : `##${target.value} ${title ?? ''}`}
+                        {room === undefined ? label : `t${target.value} ${title ?? ''}`}
                     </InlineCitationCardTrigger>
                     <InlineCitationCardBody>
                         {room === undefined ? (
                             <InlineCitationSource
-                                title={`任务 ##${target.value} · 不在当前列表`}
+                                title={`任务 t${target.value} · 不在当前列表`}
                                 description="可能已删除，或者这个实例还没加载到它（换实例 / 换数据根就会这样）。"
                             />
                         ) : (
                             <InlineCitationSource
-                                title={`##${target.value} ${title ?? ''}`}
+                                title={`t${target.value} ${title ?? ''}`}
                                 description="在侧栏「历史任务」里 · 点击定位到那一行（不切页面）"
                             />
                         )}
