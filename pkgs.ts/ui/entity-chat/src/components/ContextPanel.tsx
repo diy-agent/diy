@@ -19,7 +19,7 @@ import { Scissors } from 'lucide-react';
 import * as React from 'react';
 
 import { moneyText, type CompactEstimate, type SessionInfo } from '@diy-agent/chat-core';
-import type { Room } from '../model';
+import type { Chat } from '../model';
 
 import { Button, Popover, PopoverContent, PopoverTrigger, RadialProgress, Switch } from '@diy-agent/ui-shadcn';
 
@@ -109,7 +109,7 @@ function Row({
     );
 }
 
-export function ContextPanel({ room, side = 'up' }: { room: Room; side?: 'up' | 'down' }) {
+export function ContextPanel({ room, side = 'up' }: { room: Chat; side?: 'up' | 'down' }) {
     const state = useStore();
     const providers = useProviders();
     const sessions = state.sessions[room.id] ?? [];

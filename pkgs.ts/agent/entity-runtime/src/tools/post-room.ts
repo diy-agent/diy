@@ -4,22 +4,22 @@
 // 于是「A 任务告诉 B 任务一件事」在数据里会被记成「用户本人说的」，而 agent 根本没有入口。
 // 而 `room.say()` 内部本来就支持任意作者（系统通知、结论转投都在用），缺的只是出口。
 //
-// 权限边界由宿主把关（`RoomsHost`）：房间不存在 / 已删 / 不接受外来消息 —— 都要**说清楚**，
+// 权限边界由宿主把关（`ChatsHost`）：房间不存在 / 已删 / 不接受外来消息 —— 都要**说清楚**，
 // 别用 undefined 静默吞掉（那会变成「发了但没人收到」）。
 
 import { tool } from 'ai';
 import { z } from 'zod';
 
 /** 一个可投的目标房间（工具描述里要列出来，模型才知道能发给谁） */
-export interface RoomBrief {
+export interface ChatBrief {
     id: string;
     name: string;
 }
 
 /** 宿主侧的门面：列房间 + 把一条消息投进指定房间 */
-export interface RoomsHost {
+export interface ChatsHost {
     /** 现在可投的房间（`excludeRoomId` = 当前房间，不列免得自己发给自己） */
-    list(excludeRoomId?: string): readonly RoomBrief[];
+    list(excludeRoomId?: string): readonly ChatBrief[];
     /**
      * 以 `fromBotId` 的身份往 `toRoomId` 投一条。
      * 失败要给人话（房间不在 / 已删 / 不接受外来消息），不要返回 undefined。
@@ -41,12 +41,12 @@ export interface RoomsHost {
 const MAX_POSTS_PER_TURN = 3;
 
 /** 工具看到的门面（房间已把「我是谁」绑好了：工具不需要、也不该知道自己的 botId） */
-export interface RoomPoster {
-    list(): readonly RoomBrief[];
+export interface ChatPoster {
+    list(): readonly ChatBrief[];
     post(input: { toRoomId: string; text: string }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
 }
 
-export function postRoomTool(host: RoomPoster) {
+export function postRoomTool(host: ChatPoster) {
     let posted = 0;
     return tool({
         description:

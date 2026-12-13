@@ -7,7 +7,7 @@
 // （sidebar.test.tsx）一个字都不会报。所以这里的判据是计数，不是 html。
 //
 // 数两件事，缺一不可：
-//   ① **父级穿透**：`RoomRow` 换成一层计数包装（内部仍渲染本体），父级重渲时数到几次；
+//   ① **父级穿透**：`ChatRow` 换成一层计数包装（内部仍渲染本体），父级重渲时数到几次；
 //   ② **单值订阅**：几个探针组件各自只订阅一个值，数它们被通知了几次 ——
 //      行内那一格变了（高亮翻转）走的是这条路径，不经过父级的 memo，只能这样量。
 //
@@ -20,7 +20,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Room } from '../src/model';
+import type { Chat } from '../src/model';
 
 declare global {
     // eslint-disable-next-line no-var
@@ -44,23 +44,23 @@ const tally = vi.hoisted(() => {
     };
 });
 
-vi.mock('../src/components/RoomRow', async () => {
+vi.mock('../src/components/ChatRow', async () => {
     const { createElement, memo } = await import('react');
-    const actual = await vi.importActual<typeof import('../src/components/RoomRow')>('../src/components/RoomRow');
-    // 用**本体**（未包 memo 的 `RoomRowView`）计数，外面只包一层 memo —— 与生产的
-    // `memo(RoomRowView)` 同构。这一层量到的就是「父级有没有穿透进来」。
-    const Counting = memo(function CountingRoomRow(props: ComponentProps<typeof actual.RoomRowView>) {
+    const actual = await vi.importActual<typeof import('../src/components/ChatRow')>('../src/components/ChatRow');
+    // 用**本体**（未包 memo 的 `ChatRowView`）计数，外面只包一层 memo —— 与生产的
+    // `memo(ChatRowView)` 同构。这一层量到的就是「父级有没有穿透进来」。
+    const Counting = memo(function CountingRoomRow(props: ComponentProps<typeof actual.ChatRowView>) {
         tally.bump(`row:${props.room.id}`);
-        return createElement(actual.RoomRowView, props);
+        return createElement(actual.ChatRowView, props);
     });
-    return { ...actual, RoomRow: Counting };
+    return { ...actual, ChatRow: Counting };
 });
 
 const { Sidebar } = await import('../src/components/Sidebar');
 const { actions, setDiy2Client, useIsCurrentRoom, useRooms } = await import('../src/store');
 const { registerNavSource } = await import('../src/nav');
 
-const rooms: Room[] = [
+const rooms: Chat[] = [
     { id: 'proj:diy', type: 'project', modelKey: 'm', ...{ name: 'diy', dir: '~/git/diy/diy' }, botIds: [] },
     {
         id: 'task:t-open',
@@ -88,7 +88,7 @@ const HOST = {
     onOpenSettings: () => undefined,
 };
 
-/** 项目树里那三行（已关闭的那个走历史区，不经过 `RoomRow`）*/
+/** 项目树里那三行（已关闭的那个走历史区，不经过 `ChatRow`）*/
 const TREE_ROWS = ['proj:diy', 'task:t-open', 'stock-1'] as const;
 
 // ─── 探针：与侧栏一行用同一批 hook，但只订阅一个值 ────────────────────────────
@@ -101,7 +101,7 @@ function CurrentProbe({ id }: { id: string }) {
 }
 
 /** `useRooms` 的探针：只在列表本身换了一份时重渲 */
-function RoomsProbe() {
+function ChatsProbe() {
     const list = useRooms();
     tally.bump('probe:rooms');
     return <span data-probe="rooms">{list.length}</span>;
@@ -128,7 +128,7 @@ async function renderAll(): Promise<void> {
                 <CurrentProbe id="proj:diy" />
                 <CurrentProbe id="task:t-open" />
                 <CurrentProbe id="stock-1" />
-                <RoomsProbe />
+                <ChatsProbe />
             </>,
         );
     });
@@ -139,7 +139,7 @@ beforeEach(async () => {
     // 每次都回**新对象**（网络反序列化就是这样）：返回同一个 `rooms` 数组的话，
     // `refresh` 之后 `state.rooms` 引用不变，「列表换了一份」这件事根本测不出来。
     setDiy2Client({
-        rooms: {
+        chat: {
             list: async () => rooms.map((room) => ({ ...room, ...{ ...room.data } })),
         },
         tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
@@ -257,11 +257,11 @@ describe('行内那一格变了：单值订阅只通知该通知的', () => {
 });
 
 describe('判据落点：这些组件必须保持 memo，否则上面几条会静默失效', () => {
-    it('RoomRow 是 memo 组件，本体是普通函数', async () => {
+    it('ChatRow 是 memo 组件，本体是普通函数', async () => {
         const rowModule =
-            await vi.importActual<typeof import('../src/components/RoomRow')>('../src/components/RoomRow');
-        expect((rowModule.RoomRow as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
-        expect(typeof rowModule.RoomRowView).toBe('function');
+            await vi.importActual<typeof import('../src/components/ChatRow')>('../src/components/ChatRow');
+        expect((rowModule.ChatRow as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for('react.memo'));
+        expect(typeof rowModule.ChatRowView).toBe('function');
     });
 });
 

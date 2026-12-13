@@ -10,7 +10,7 @@
 // 「骨架按页类型定」—— 同一个区域 id 在别的页里可能根本不存在（assets 在项目页没有），
 // 所以折叠入口只能长在区域自己身上：不存在的区域没有条可收，也不该有开关。
 //
-// 第三个模板 `generic` 兜的不是「以后再说」，而是一个**安全边界**：`Room.type` 是开放
+// 第三个模板 `generic` 兜的不是「以后再说」，而是一个**安全边界**：`Chat.type` 是开放
 // 字符串（`stock` 之类都可能出现），没有它时未知类型会掉进任务页，详情区拿 `TaskPanel`
 // 渲染一个非任务房间 —— 那一按保存就写 `title`、清 `desc`，把别的容器的数据改脏。
 // 未知类型只配一个只读信息卡。
@@ -19,14 +19,14 @@ import {
     addressOf,
     EntityChatApp,
     navigate,
-    RoomStatusBoard,
+    ChatStatusBoard,
     TaskPanel,
     ArtifactsView,
     UnitBoardView,
     useAddress,
     useSelectedRoom,
     ChaosPanel,
-    type Room,
+    type Chat,
 } from '@diy-agent/entity-chat';
 
 import { useWb } from '@diy-agent/workbench-shell';
@@ -181,7 +181,7 @@ export const workflowPage = definePage({
 /**
  * 房间类型 → 页模板。**唯一一处**这个判断，别在别处再抄一份。
  *
- * `Room.type` 是开放字符串（见 agent/protocol 的 Room），所以必须有兜底：只认
+ * `Chat.type` 是开放字符串（见 agent/protocol 的 Chat），所以必须有兜底：只认
  * `task` / `project`，其余一律 generic。
  */
 /**
@@ -199,7 +199,7 @@ export const specPage = definePage({
 /**
  * 房间类型 → 页模板。**唯一一处**这个判断，别在别处再抄一份。
  *
- * `Room.type` 是开放字符串（见 agent/protocol 的 Room），所以必须有兜底：只认
+ * `Chat.type` 是开放字符串（见 agent/protocol 的 Chat），所以必须有兜底：只认
  * `task` / `project`，其余一律 generic。
  */
 export function pageFor(type: string): PageDef {
@@ -310,7 +310,7 @@ function SettingsBody() {
  * **不传 `onClose`**：面板右上角自带一个 X，与区域的折叠按钮位置重叠且动作相同
  * （都是把这块收起来）。收起归布局管，内容不再自带第二个入口。
  */
-function TaskDetail({ room }: { room: Room }) {
+function TaskDetail({ room }: { room: Chat }) {
     return (
         <div className="wb-fill">
             <TaskPanel room={room} />
@@ -343,7 +343,7 @@ function UnitsBody() {
  * 2026-12-11 u248：`room.data` 那一层已经没了（域字段摊在行上），所以这里把骨架三样
  * （id / type / members）去掉，剩下的全是域字段 —— 调试时想知道「这行到底带了什么」看它。
  */
-function InfoCard({ room }: { room: Room }) {
+function InfoCard({ room }: { room: Chat }) {
     const { id: _id, type: _type, members: _members, ...fields } = room;
     const data = Object.entries(fields);
     return (
@@ -501,6 +501,16 @@ export const wbViews = [
         title: '目标',
         placement: { task: { area: 'detail' } },
         render: () => <UnitsBody />,
+        // 正文里的 `#41` 点一下 → 滚到那张卡并闪边（不改展开 / 聚焦；2026-12-12 用户裁）
+        locate: (target) => {
+            if (target.kind !== 'unit') return false;
+            const card = document.querySelector<HTMLElement>(`[data-unit-id="${CSS.escape(target.id)}"]`);
+            if (card === null) return false;
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            card.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
+            return true;
+        },
     }),
     defineView({
         id: 'detail',
@@ -609,7 +619,7 @@ export const wbViews = [
         id: 'rooms',
         title: '所有房间',
         placement: { [STATUS_PAGE]: { area: 'rooms' } },
-        render: () => <RoomStatusBoard />,
+        render: () => <ChatStatusBoard />,
     }),
     // 用量花费（##49）：合计 + 四维分桶表；数据与 `diy2 usage summary` 同一份数
     defineView({

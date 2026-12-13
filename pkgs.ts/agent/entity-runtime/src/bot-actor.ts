@@ -1,8 +1,8 @@
 // room.ts —— BotActor：一个房间的聚合根。
 //
-// 一个 Room 拥有的东西（以前散在 server 的 7 个 Map 里）：
-//   · 成员与默认应答（RoomMember：身份 + 本房间的模型/人格覆盖）
-//   · 公共日志（RoomLog：人话 / 结论 / 通知，append-only）
+// 一个 Chat 拥有的东西（以前散在 server 的 7 个 Map 里）：
+//   · 成员与默认应答（ChatMember：身份 + 本房间的模型/人格覆盖）
+//   · 公共日志（TimelineLog：人话 / 结论 / 通知，append-only）
 //   · 会话池（每个 bot 一条 BotEngine）
 //   · 回合与展示顺序（turn / order 的唯一分配点）
 //   · 路由（@ 规则）、结论发布、投递状态
@@ -48,7 +48,7 @@ import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compacti
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
-import { RoomLog, type RoomEntry } from './room-log';
+import { TimelineLog, type TimelineEntry } from './timeline-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';
 import { createRoomContext, dirsOfRoom } from './system-context';
@@ -78,11 +78,26 @@ import type {
     Delivery,
     MessageKind,
     Item,
-    Room,
-    RoomEvent,
-    RoomMember,
+    Chat,
+    ChatEvent,
+    ChatMember,
     TurnEndReason,
 } from './types';
+
+/**
+ * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
+ *
+ * 三个字段回答三个不同的问题，**不要拿错**：
+ *   · `running`：引擎真的转起来了（`pump()` 置位）—— 面板说「在跑」用它
+ *   · `hasWork`：在跑 **或** 队列里还有没消费的 —— 判「复用当前轮还是新开一轮」用它
+ *   · `turn`：当前轮的身份（没在跑就没有）
+ */
+export interface BotSnapshot {
+    readonly botId: string;
+    readonly running: boolean;
+    readonly hasWork: boolean;
+    readonly turn?: { readonly turnId: string; readonly startedAt: number };
+}
 
 export interface SessionInfo {
     botId: string;
@@ -113,12 +128,12 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
 }
 
 export interface BotActorDeps {
-    spec: Room;
+    spec: Chat;
     store: Store;
     /** 全局 bot 身份表（可变化） */
     bots: () => Bot[];
     /** 房间事件出口；传输层在这里挂 SSE / rpc 推送 */
-    emit: (event: RoomEvent) => void;
+    emit: (event: ChatEvent) => void;
     /** 测试注入：假的模型运行 */
     run?: SessionDeps['run'];
     compactor?: Compactor;
@@ -170,7 +185,7 @@ export interface BotActorDeps {
      * 跨房间发消息（`post_room` 工具）：宿主给的目标房间目录 + 投递入口。
      * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
      */
-    rooms?: import('./tools/post-room').RoomsHost;
+    rooms?: import('./tools/post-room').ChatsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */
@@ -248,11 +263,11 @@ export const JOB_HINT_BODY =
     '起完就别轮询，结束时会插话叫醒你；查状态 / 取输出 / 停用 job。';
 
 /**
- * 一个**席位**的运行时（2026-12-12 从 `RoomActor` 改名）。
+ * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。
  *
- * ## 为什么叫 BotActor 而不是 RoomActor
+ * ## 为什么叫 BotActor 而不是 ChatActor
  *
- * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`rooms.list` 的 id 指向一个
+ * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`chat.list` 的 id 指向一个
  * task / project / flow，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
  * 投递与重投、条目与序号、暂停 / 恢复 / 停止、未结提问、轮次结算与花费。
  * 名字里再写 room 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
@@ -264,7 +279,7 @@ export const JOB_HINT_BODY =
  * 续跑」每轮都要判一次 —— 预读只发生在启动 / 恢复，`resumeUsage` 只查表（取走即删）。
  */
 export class BotActor {
-    private readonly log: RoomLog;
+    private readonly log: TimelineLog;
     private readonly sessions = new Map<string, BotEngine>();
     /**
      * 「未闭合轮已花掉的量」按 **bot** 记（2026-12-12，u255）。
@@ -372,7 +387,7 @@ export class BotActor {
             deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
         this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
         // 公共日志从库里恢复（append-only，seq 接着走）
-        this.log = new RoomLog(this.deps.store.roomEntries(this.id));
+        this.log = new TimelineLog(this.deps.store.roomEntries(this.id));
         this.gate = new AskGate({
             request: (request) => {
                 // 先落库再广播：进程在广播后、用户回答前挂掉，重启还能把卡片捞回来
@@ -554,7 +569,7 @@ export class BotActor {
         return this.deps.spec.id;
     }
 
-    get spec(): Room {
+    get spec(): Chat {
         return this.deps.spec;
     }
 
@@ -578,9 +593,33 @@ export class BotActor {
         return member === undefined ? undefined : this.member(member.botId);
     }
 
+    /**
+     * 一个成员此刻的快照 —— **「它在干什么」的唯一读端**（2026-12-12，u262）。
+     *
+     * 以前这个事实有五个出口（`busy` / `busyOf` / `runningBots` / `runningTurns` /
+     * `queuedByBot`），调用方各挑一个，于是同一个问题在不同地方得出不同答案。
+     * 现在五个都是它的薄投影：在跑 = `pumping`，有活 = `hasWork`，当前轮 = `turn`。
+     * 排队数要查库，单独走 `snapshots()`（每个成员一条 SQL 太浪费）。
+     */
+    snapshotOf(botId: string): BotSnapshot {
+        const engine = this.sessions.get(botId);
+        const turn = engine?.currentTurn;
+        return {
+            botId,
+            running: engine?.pumping === true,
+            hasWork: engine?.hasWork === true,
+            ...(turn === undefined ? {} : { turn }),
+        };
+    }
+
+    /** 全体成员的快照（含排队数，一次库查） */
+    snapshots(): Array<BotSnapshot & { queued: number }> {
+        const queued = this.queuedByBot();
+        return this.members().map((bot) => ({ ...this.snapshotOf(bot.id), queued: queued.get(bot.id) ?? 0 }));
+    }
+
     busy(): boolean {
-        for (const session of this.sessions.values()) if (session.busy) return true;
-        return false;
+        return this.members().some((bot) => this.snapshotOf(bot.id).running);
     }
 
     /**
@@ -591,7 +630,7 @@ export class BotActor {
      * （表现为「同一个人连说两句变成两个 turn」）。
      */
     private busyOf(botId: string): boolean {
-        return this.sessions.get(botId)?.hasWork === true;
+        return this.snapshotOf(botId).hasWork;
     }
 
     // ── 时间线 ─────────────────────────────────────────────────
@@ -615,7 +654,7 @@ export class BotActor {
     }
 
     /** 公共日志（只读，调试 / 重放用） */
-    entries(): readonly RoomEntry[] {
+    entries(): readonly TimelineEntry[] {
         return this.log.all();
     }
 
@@ -1044,7 +1083,7 @@ export class BotActor {
         bot: Bot,
         delivery: ReturnType<Store['pendingDeliveries']>[number],
         text: string,
-        entry: RoomEntry | undefined,
+        entry: TimelineEntry | undefined,
         turn: Turn | undefined,
     ): Promise<void> {
         try {
@@ -1128,9 +1167,9 @@ export class BotActor {
      * 「在跑却写排队中」（2026-11-26 报过）。现在只有 session 自己说那句话。
      */
     runningBots(): string[] {
-        return this.members()
-            .filter((bot) => this.sessions.get(bot.id)?.busy === true)
-            .map((bot) => bot.id);
+        return this.snapshots()
+            .filter((snapshot) => snapshot.running)
+            .map((snapshot) => snapshot.botId);
     }
 
     /**
@@ -1156,12 +1195,9 @@ export class BotActor {
      * 直接读 session 的 `currentTurn` —— 不再拿 `turnStarts` 那份副本去筛。
      */
     runningTurns(): Array<{ botId: string; turnId: string; startedAt: number }> {
-        const out: Array<{ botId: string; turnId: string; startedAt: number }> = [];
-        for (const bot of this.members()) {
-            const turn = this.sessions.get(bot.id)?.currentTurn;
-            if (turn !== undefined) out.push({ botId: bot.id, ...turn });
-        }
-        return out;
+        return this.snapshots().flatMap((snapshot) =>
+            snapshot.turn === undefined ? [] : [{ botId: snapshot.botId, ...snapshot.turn }],
+        );
     }
 
     /**
@@ -1566,7 +1602,7 @@ export class BotActor {
      * 宿主每次现算（`membersOf`）。这里写成方法只是为了「成员变了要收拾 session」这一串副作用
      * 有个入口，不再承担持久化：库里的那份拷贝只会和派生结果渐行渐远。
      */
-    setMembers(members: readonly RoomMember[]): void {
+    setMembers(members: readonly ChatMember[]): void {
         this.deps.spec.members = [...members];
         this.deps.store.saveRoom(this.deps.spec);
         // 退出的成员把 session 一并丢掉（再进来会按日志重建）
@@ -1638,7 +1674,7 @@ export class BotActor {
      * 派生拿不到「写条目的那一刻」—— 只有 item 的 `at`。两条各调一次 `now()`
      * 会留下几十毫秒的差（生产 6456 条里 4178 条差 1~12ms），派生就对不齐了。
      */
-    private appendEntry(input: Parameters<RoomLog['append']>[0], at?: number): RoomEntry {
+    private appendEntry(input: Parameters<TimelineLog['append']>[0], at?: number): TimelineEntry {
         /*
          * **不再落 `room_entries`**（2026-12-11，u240）：公共日志是 item 的派生视图，
          * 写两份必然漂。这里只维护内存里的那份（`since()` 供回放、`lastSeq()` 给水位），
@@ -1882,7 +1918,7 @@ export class BotActor {
             this.deps.code?.() === undefined
                 ? ''
                 : '\n**要拿结构化数据、批量查改时用 `run_code`，不要用 bash 拼 CLI**：' +
-                  '代码里直接调后台接口，如 `const rs = await api.rooms.list({}); return rs.length;` —— ' +
+                  '代码里直接调后台接口，如 `const rs = await api.chat.list({}); return rs.length;` —— ' +
                   '返回值是对象不是文本，不用解析、不用猜格式。不确定有哪些方法就 `return apiHelp()`。' +
                   '典型场景：批量读/筛选/聚合、一次改多条、等某个事件（`await api.chat.wait({id, sinceSeq, timeoutMs})`）。' +
                   '**跑构建 / 测试 / 装依赖仍然用 bash** —— 那些是 shell 的活，别绕道代码里跑子进程。';

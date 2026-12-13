@@ -14,10 +14,27 @@ import { z } from 'zod';
 import type { AskGate } from '../ask';
 
 const OPTION_SCHEMA = z.object({
-    value: z.string().describe('选项值（回答时回传这个）'),
+    // `value` **不填也能过**（2026-12-12 实测：库里 325 个选项里有 318 个只给了 label + description，
+    // 于是整次提问被 schema 拒掉 —— 损失的不是一步，是「提问本身丢了、人根本看不到」。
+    // 不填就退回 label：回答时总得回传一个可读字符串。
+    value: z.string().optional().describe('选项值（回答时回传这个）；不填 = 用 label'),
     label: z.string().describe('给用户看的短标签'),
     description: z.string().optional().describe('补充说明（一行）'),
 });
+
+type OptionIn = z.infer<typeof OPTION_SCHEMA>;
+
+/** 缺 `value` 的选项用 label 补上（空串也算缺）—— 返回的已经是「答得出来」的形状 */
+function optionsWithValues(
+    options: readonly OptionIn[] | null | undefined,
+): Array<{ value: string; label: string; description?: string }> | undefined {
+    if (options === undefined || options === null) return undefined;
+    return options.map((option) => ({
+        value: option.value !== undefined && option.value !== '' ? option.value : option.label,
+        label: option.label,
+        ...(option.description === undefined ? {} : { description: option.description }),
+    }));
+}
 
 const FIELD_SCHEMA = z.object({
     name: z.string().describe('字段名（回答时作为 key）'),
@@ -32,8 +49,8 @@ const QUESTION_SCHEMA = z.object({
     id: z.string().optional().describe('题 id（缺省 q1/q2…）：回答按它回传，不填也行'),
     question: z.string().describe('这一题要用户决定什么'),
     kind: z.enum(['choice', 'form', 'text']).optional().describe('缺省：有 fields 就是 form，有 options 就是 choice'),
-    options: z.array(OPTION_SCHEMA).optional().describe('选项（choice 用）'),
-    fields: z.array(FIELD_SCHEMA).optional().describe('表单字段（form 用）'),
+    options: z.array(OPTION_SCHEMA).nullish().describe('选项（choice 用）'),
+    fields: z.array(FIELD_SCHEMA).nullish().describe('表单字段（form 用）'),
     multiple: z.boolean().optional().describe('选项是否多选'),
     allowFreeform: z.boolean().optional().describe('选项之外还允许自由输入（"其他"）'),
     note: z.string().optional().describe('这一题的补充说明'),
@@ -42,6 +59,9 @@ const QUESTION_SCHEMA = z.object({
         .optional()
         .describe('这题是否必须作答（缺省 true）。次要的顺带确认可以标 false，用户能直接跳过去'),
 });
+
+/** 一张卡最多几题（超过只发前几条，剩下的在回执里点明） */
+const MAX_BATCH = 8;
 
 export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[string] | undefined {
     if (gate === undefined) return undefined;
@@ -54,39 +74,58 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
             '这个工具**不会停下来等回答**：调用后立刻返回，本轮可以照常结束；' +
             '用户作答时会以一条新的用户消息到来（形如「回答提问（3 题）：- 题目 → 答案」）。',
         inputSchema: z.object({
+            // `nullish`：模型会把「这次只问一件事」写成 `questions: null`（库里 21 条），
+            // 以前一样被 schema 拒 —— 容忍它，当没给处理。
+            // 不再用 min/max 把整次提问挡在门外：**拒掉 = 提问丢了**（人根本看不到），
+            // 而「题目太多」最多是卡片难读 —— 后者才是可接受的失败。
             questions: z
                 .array(QUESTION_SCHEMA)
-                .min(1)
-                // 上限不为难模型，是为了卡片还能读、用户还能一次答完：
-                // 一张卡超过 8 题就得翻页翻到手软，用户往往直接关掉。
-                // 真的那么多就分两批问（那也是两次「提问」，各占一格）。
-                .max(8)
-                .optional()
-                .describe('要一起问的多个问题（一张卡、一次提交，最多 8 题）。只问一件事就用下面的简写字段'),
+                .nullish()
+                .describe(
+                    '要一起问的多个问题（一张卡、一次提交；建议不超过 8 题，多了分批问）。只问一件事就用下面的简写字段',
+                ),
             question: z.string().optional().describe('单题简写：只问一件事时用它，配合 kind/options/fields'),
             kind: z
                 .enum(['choice', 'form', 'text'])
                 .optional()
                 .describe('缺省：有 fields 就是 form，有 options 就是 choice，否则 text'),
             allowFreeform: z.boolean().optional().describe('选项之外还允许自由输入（"其他"）'),
-            options: z.array(OPTION_SCHEMA).optional().describe('选项（choice 用）'),
-            fields: z.array(FIELD_SCHEMA).optional().describe('表单字段（form 用）'),
+            options: z.array(OPTION_SCHEMA).nullish().describe('选项（choice 用）'),
+            fields: z.array(FIELD_SCHEMA).nullish().describe('表单字段（form 用）'),
             multiple: z.boolean().optional().describe('选项是否多选'),
             required: z.boolean().optional().describe('单题简写：这题是否必须作答（缺省 true）'),
             note: z.string().optional().describe('补充说明：背景 / 影响 / 默认建议（批量时作为整批的背景）'),
         }),
         execute: async (input, options) => {
             const callId = (options as { toolCallId?: string } | undefined)?.toolCallId;
-            const batch = input.questions !== undefined && input.questions.length > 0;
+            // 选项缺 value 的在这里补齐（缺省 = label）：进门的提问一定是「答得出来」的形状
+            const all = (input.questions ?? []).map((question) => {
+                // 把 `null` 与「缺 value」归一掉：给闸门的一定是 AskQuestionInput 的形状
+                const { options: rawOptions, fields: rawFields, ...rest } = question;
+                const options = optionsWithValues(rawOptions);
+                const fields = rawFields ?? undefined;
+                return {
+                    ...rest,
+                    ...(options === undefined ? {} : { options }),
+                    ...(fields === undefined ? {} : { fields }),
+                };
+            });
+            // 一张卡最多 8 题（再多翻页翻不完、用户只会关掉）—— 但**不把整次提问拒掉**：
+            // 只问前 8 题，剩下的在回执里点明「另发一次」（拒掉 = 提问丢了，比这贵得多）。
+            const questions = all.slice(0, MAX_BATCH);
+            const dropped = all.length - questions.length;
+            const batch = questions.length > 0;
             const request = gate.request(
                 {
                     ...(batch
-                        ? { questions: input.questions! }
+                        ? { questions }
                         : {
                               question: input.question ?? '',
                               ...(input.kind === undefined ? {} : { kind: input.kind }),
-                              ...(input.options === undefined ? {} : { options: input.options }),
-                              ...(input.fields === undefined ? {} : { fields: input.fields }),
+                              ...(input.options === undefined || input.options === null
+                                  ? {}
+                                  : { options: optionsWithValues(input.options) }),
+                              ...(input.fields === undefined || input.fields === null ? {} : { fields: input.fields }),
                               ...(input.multiple === undefined ? {} : { multiple: input.multiple }),
                               ...(input.allowFreeform === undefined ? {} : { allowFreeform: input.allowFreeform }),
                               ...(input.required === undefined ? {} : { required: input.required }),
@@ -106,6 +145,9 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
                 request.questions.length === 1
                     ? `提问已展示给用户：「${titles[0]}」`
                     : `提问已展示给用户（共 ${request.questions.length} 题，一张卡）：\n${titles.join('\n')}`,
+                ...(dropped > 0
+                    ? [`**还有 ${String(dropped)} 题没问**：一张卡最多 ${String(MAX_BATCH)} 题，剩下的另发一次。`]
+                    : []),
                 '不会阻塞你：本轮可以照常结束。',
                 '用户作答后会以一条新的用户消息到来（单题是「回答提问「…」：…」，多题是「回答提问（N 题）」' +
                     '逐行「- 题目 → 答案」），那时再按答案继续。',

@@ -588,6 +588,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         }: {
             toolCall: { toolCallId: string; toolName: string; input: unknown };
         }) => {
+            // 记一笔「这次调用确实跑过 execute」—— `tool-error` 有两种来源（没跑=入参被拒 /
+            // 跑了但抛错），只有前者需要补 span；后者已经在 onToolExecutionEnd 里收过尾了。
+            executedToolCalls.add(toolCall.toolCallId);
             // 工具可并发（同一 step 里多个 tool-call）：按 toolCallId 各存一条 span
             toolSpans.set(
                 toolCall.toolCallId,
@@ -785,6 +788,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let stepSpan: Span | undefined;
     let llmSpan: Span | undefined;
     const toolSpans = new Map<string, Span>();
+    /** 跑过 execute 的 toolCallId（区分「入参被拒、没执行」与「执行了但失败」） */
+    const executedToolCalls = new Set<string>();
 
     try {
         for await (const part of result.stream) {
@@ -798,6 +803,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // 判据：带载荷的（delta / tool-call / 工具结果 / 收尾）才算上游真的动了。
             if (part.type === 'tool-call') {
                 watchdog.toolStart(part.toolName);
+                emittedInCall = true;
+            } else if (part.type === 'tool-result' || part.type === 'tool-error') {
+                // 工具收口：**还不能算「上游有进展」** —— 同一步并发好几个工具时，先回来的那个
+                // 一旦把计时切回块间线（60s），还在跑的那个就会被误判成上游停摆（2026-12-13 #93）。
+                // 由 watchdog 按「还剩谁在跑」决定回 tool 段还是块间段。
+                watchdog.toolEnd((part as { toolName?: string }).toolName);
                 emittedInCall = true;
             } else if (!STRUCTURAL_PARTS.has(part.type)) {
                 watchdog.touch();
@@ -859,16 +870,45 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     };
                     break;
                 }
-                case 'tool-error':
+                case 'tool-error': {
+                    const failedId = (part as { toolCallId?: string }).toolCallId;
+                    const failedName = (part as { toolName?: string }).toolName ?? 'tool';
+                    const failedText = String((part as { error?: unknown }).error ?? 'tool error');
+                    /*
+                     * 入参没过校验的调用**根本不会触发 `onToolExecutionStart`**（`execute` 没跑），
+                     * 所以瀑布图 / 执行日志里一条痕迹都没有 —— 而它确实是一次失败（2026-12-13 用户：
+                     * 「需要错误记录到 trace log 里，不然没法感知问题、统计错误」）。
+                     * 这里补一条：父连同 step，名字仍用 `diy2.tool.<名>`（面板靠名字归类），
+                     * 带 `diy2.tool.rejected` 区分「未执行」与「执行了但失败」。
+                     */
+                    // ⚠ 判据必须是 `executedToolCalls`（不是 `toolSpans`）：跑失败的工具在
+                    // onToolExecutionEnd 里已经把 span 从 map 里摘掉了，用 map 判会把它们**重复**
+                    // 记一条 rejected（错误数反而多算一倍）。
+                    if (failedId === undefined || !executedToolCalls.has(failedId)) {
+                        const rejected = startChildSpan(
+                            `diy2.tool.${failedName}`,
+                            {
+                                'gen_ai.operation.name': 'execute_tool',
+                                'gen_ai.tool.name': failedName,
+                                ...(failedId === undefined ? {} : { 'gen_ai.tool.call.id': failedId }),
+                                'diy2.tool.name': failedName,
+                                'diy2.tool.rejected': true,
+                                ...contentAttrsOf('langfuse.observation.output', failedText, contentPlan),
+                            },
+                            stepSpan,
+                        );
+                        endChildSpan(rejected, new Error('tool-input-rejected'));
+                    }
                     yield {
                         seq: ++seq,
                         type: 'tool.completed',
                         turnId,
-                        toolCallId: (part as { toolCallId: string }).toolCallId,
-                        name: (part as { toolName?: string }).toolName ?? 'tool',
-                        error: String((part as { error?: unknown }).error ?? 'tool error'),
+                        toolCallId: failedId ?? '',
+                        name: failedName,
+                        error: failedText,
                     };
                     break;
+                }
                 case 'error': {
                     const failure = (part as { error?: unknown }).error;
                     captureFailedTurn({

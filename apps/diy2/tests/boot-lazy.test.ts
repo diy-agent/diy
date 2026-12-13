@@ -27,7 +27,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
-import { seedSampleRooms } from '../server/sample-rooms';
+import { seedSampleRooms } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';
@@ -82,7 +82,7 @@ describe('启动不构造房间 actor（懒建）', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const list = await binding.invoke<unknown, Array<{ id: string }>>('diy2.rooms.list', { input: {} });
+            const list = await binding.invoke<unknown, Array<{ id: string }>>('diy2.chat.list', { input: {} });
             const ids = list.map((room) => room.id).sort();
 
             // 侧栏列表 = 库里的房间全集（少一个就说明懒建把列表也弄丢了）
@@ -117,7 +117,7 @@ describe('启动不构造房间 actor（懒建）', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const list = await binding.invoke<unknown, Array<{ id: string; queued?: number }>>('diy2.rooms.list', {
+            const list = await binding.invoke<unknown, Array<{ id: string; queued?: number }>>('diy2.chat.list', {
                 input: {},
             });
             expect(list.find((room) => room.id === task.id)?.queued).toBe(1);

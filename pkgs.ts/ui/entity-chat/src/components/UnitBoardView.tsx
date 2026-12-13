@@ -36,11 +36,12 @@ import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from
 
 import type { UnitBatchView, UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchPanel } from './BatchPanel';
-import { roomTitle, type Room } from '../model';
+import { roomTitle, type Chat } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
 import { ArtifactRow } from './ArtifactRow';
 import { Markdown } from './Markdown';
+import { locateUnit, onLocateUnit } from '../unitLocate';
 import { UnitNeedDetail } from './UnitNeedDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
@@ -102,7 +103,7 @@ function WorkCard({
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
         //   hover 只提描边与一描白（`foreground/5`），不再整张换底  —— 换底会跟展开状态搞混。
         <div
-            id={`unit-${unit.id}`}
+            data-unit-id={unit.id}
             className={`overflow-hidden rounded-lg border bg-card shadow-sm transition-colors ${
                 expanded ? 'border-sky-500/40' : 'border-border hover:border-muted-foreground/30'
             }`}
@@ -124,13 +125,38 @@ function WorkCard({
                  * 状态栏：`#N` → 状态 →（靠右）完成 / 取消 → 折叠（2026-12-13：卡上不再有聚焦开关）。
                  */}
                 <span className="flex items-center gap-2 text-xs">
-                    {unit.number > 0 && <span className="shrink-0 font-mono text-foreground/60">#{unit.number}</span>}
+                    {unit.number > 0 && (
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                locateUnit(unit.id);
+                            }}
+                            title="在左栏定位这一条"
+                            className="shrink-0 rounded-sm px-0.5 font-mono text-foreground/60 hover:bg-foreground/10"
+                        >
+                            #{unit.number}
+                        </button>
+                    )}
                     {/* 状态只是个记号（2026-12-13：单条焦点退役，卡上不再有「开始做」开关）；
                         「这一批在做什么」由批次卡上的 todo 勾表达。 */}
                     <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
                         <span className={`size-2 rounded-full ${meta.dot}`} />
                         {meta.label}
                     </span>
+                    {unit.number > 0 && (
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                locateUnit(unit.id);
+                            }}
+                            title="在左栏定位这一条"
+                            className="shrink-0 rounded-sm px-0.5 font-mono text-foreground/60 hover:bg-foreground/10"
+                        >
+                            #{unit.number}
+                        </button>
+                    )}
                     {/*
                      * 人的两个动作（2026-12-10 用户裁：「把等你验收和关闭合并为 2 个按钮，完成、取消」）：
                      * · 完成 = 我验收了，收口（`units.accept`）
@@ -524,7 +550,7 @@ function WorkList({
 // 2026-12-12：`waiting` / `missing` 两档取消（todo 不在 unit 上了，批次才是勾的归属）
 type UnitFilter = 'all' | 'toFix' | 'toCheck';
 
-export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
+export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
     // 展开的是**哪几张卡**（可以同时展开多张：比较两条需求是常见动作，强制单开只会让人来回点）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
@@ -574,6 +600,19 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
             clearInterval(timer);
         };
     }, [room.id, source, sourceTab]);
+    /*
+     * 正文里的 `#41` 点一下就定位到这里（2026-12-12 用户：不要改状态，只把 UI 指到那条）。
+     * 卡片展开态不动 —— 定位只滚过去 + 闪一圈边，展开与否是人的选择。
+     */
+    React.useEffect(() => {
+        return onLocateUnit((unitId) => {
+            const card = document.querySelector<HTMLElement>(`[data-unit-id="${CSS.escape(unitId)}"]`);
+            if (card === null) return; // 这条不在列表里（别的房间 / 已删）：什么也不做
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            card.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
+        });
+    }, []);
 
     if (room.type !== 'task') {
         return <div className="p-3 text-xs text-muted-foreground">只有任务有内部拆分。</div>;

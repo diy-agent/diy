@@ -49,9 +49,14 @@ export function buildTools(ctx: ToolsContext): ToolSet {
     const built: ToolSet = {
         read: tool({
             description:
+                // 四段结构（2026-12-12 u10，对齐 dsh 的"说清干什么 / 边界 / 与别的工具的分工"）：
+                // 一句话干什么 → 上限 → 分工（别用谁）→ 例子。缺的从来不是第一句，是后面两段。
                 '读取文件的文本内容（带行号；相对路径按项目目录解析）。' +
+                '**看文件内容用它，不要用 bash 的 `cat` / `head` / `tail` / `sed -n`** —— 那些没有行号、也没法用 offset 续读；' +
+                '搜索用 bash 的 `rg`，找到位置后再用本工具读那一段。' +
                 `单次最多 ${READ_MAX_LINES} 行 / ${Math.round(READ_MAX_BYTES / 1024)}KB，` +
-                '超限时输出尾部会给出下一段 offset —— 用 offset 继续读，不要重复读同一段。',
+                '超限时输出尾部会给出下一段 offset —— 用 offset 继续读，不要重复读同一段。' +
+                '例：`{"path": "pkgs.ts/agent/tools/src/build.ts"}`；长文件接着读 `{"path": "…", "offset": 2001}`。',
             inputSchema: z.object({
                 path: z.string().describe('文件路径'),
                 offset: z.number().optional().describe('起始行，1-based（缺省 1；续读时传上次提示的 offset）'),
@@ -91,11 +96,13 @@ export function buildTools(ctx: ToolsContext): ToolSet {
          */
         write: tool({
             description:
-                '整文件写入（新建或覆盖；相对路径按项目目录解析）。' +
+                '整文件写入（**新建**或**整份覆盖**；相对路径按项目目录解析）。' +
+                '**改几行不要用本工具** —— 那用 `edit`（否则整份重写、diff 一堆噪音）；只想看内容用 `read`。' +
                 `**父目录不存在会自动创建**（mkdir -p），这不是错误。` +
                 `content 上限 ${Math.round(WRITE_MAX_BYTES / 1024)}KB（报 fs/content-too-large）；` +
                 '目标是目录报 fs/is-directory。UTF-8 原样写：行尾不转换，原文件有 BOM 会保留。' +
-                '返回 `+N/-M 行` 与 unified diff 摘要。改几行不要用本工具重写整个文件。',
+                '返回 `+N/-M 行` 与 unified diff 摘要。' +
+                '例：`{"path": "docs/plans/x.md", "content": "# 标题\\n\\n正文\\n"}`。',
             inputSchema: z.object({
                 path: z.string().describe('文件路径（相对项目目录解析）'),
                 content: z.string().describe('完整文件内容（UTF-8 文本；原样写入，不做转义处理）'),
@@ -122,10 +129,12 @@ export function buildTools(ctx: ToolsContext): ToolSet {
             // 改这里 ⇒ 同步更新 tools-surface-golden 快照（那个 diff 就是「本次冷启一次」的签字）。
             description:
                 '对**单个已存在的文件**做局部替换（不要为了改几行就重写整个文件，那是 write 的事）。' +
+                '**改之前先 `read`**：oldText 必须逐字来自文件（含缩进与行尾空格），没读就写等于瞎猜。' +
                 'edits 是**有序**的：后一条基于前一条的结果匹配。每条 oldText 必须逐字来自文件且**唯一命中**' +
                 '（命中多处会报错并给出次数；确实要全改就传 replaceAll: true）。' +
                 '精确匹配失败时会做字符归一（全角/半角、弯直引号、行尾空白）再试，命中后在返回里**明确说明**用了归一；' +
-                '未命中的行逐字保留。返回 unified patch。',
+                '未命中的行逐字保留。返回 unified patch。' +
+                '例：`{"path": "a.ts", "edits": [{"oldText": "const a = 1;", "newText": "const a = 2;"}]}`。',
             inputSchema: z.object({
                 path: z.string().describe('目标文件路径（相对项目目录或绝对路径，必须在项目目录内）'),
                 edits: z

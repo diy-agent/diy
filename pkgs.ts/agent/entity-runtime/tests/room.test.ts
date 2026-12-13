@@ -1,7 +1,7 @@
 // room.test.ts —— 房间（BotActor）的领域行为。
 //
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
-// 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
+// 要锁的是「Chat 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
 import type { JobDoneEvent } from '@diy-agent/jobs/node';
 import { botOfInstance } from '@diy-agent/protocol';
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEvent, RunOptions } from '../src/agent';
 import type { Store } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
-import type { Item, Room } from '../src/types';
+import type { Item, Chat } from '../src/types';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
 
 /** 房间里的「中断」轮级事实 */
@@ -26,7 +26,7 @@ const storedTurnIdOf = (store: Store, messageId: string): string | undefined => 
 };
 
 /** 任务房间：`status` / `desc` 是**任务域的真列**（项目没有这两个字段） */
-function taskSpec(): Room {
+function taskSpec(): Chat {
     return {
         id: 'task:data-1',
         type: 'task',
@@ -143,6 +143,26 @@ describe('BotActor', () => {
         expect(h.room.busy()).toBe(false);
         // 消息确实送到了 bot 手里；被取消的是"它的回复"，不是投递
         expect(h.room.deliveries()[0]?.state).toBe('delivered');
+    });
+
+    it('快照是「它在干什么」的唯一读端：五个投影都是它的薄投影（u262）', async () => {
+        const h = makeRoom({ hang: true });
+        const running = h.room.say({ text: '在跑', author: HUMAN });
+        await waitFor(() => h.room.busy());
+
+        const snap = h.room.snapshotOf(BOT_A.id);
+        expect(snap.running).toBe(true);
+        expect(snap.hasWork).toBe(true);
+        expect(snap.turn).toBeDefined();
+        // 三个旧投影必须与快照逐项一致，不能各算各的
+        expect(h.room.runningBots()).toEqual([BOT_A.id]);
+        expect(h.room.runningTurns()).toEqual([{ botId: BOT_A.id, ...snap.turn! }]);
+        expect(h.room.snapshots().find((item) => item.botId === BOT_A.id)?.queued).toBe(0);
+
+        h.room.cancel();
+        await running;
+        expect(h.room.snapshotOf(BOT_A.id).running).toBe(false);
+        expect(h.room.runningBots()).toEqual([]);
     });
 
     it('显式 recipients = 开会：不解析 @', async () => {
@@ -479,7 +499,7 @@ describe('BotActor', () => {
         h.room.update({ data: { status: 'closed', desc: '做到能跑' } });
 
         expect(h.room.spec.data).toMatchObject({ status: 'closed', desc: '做到能跑' });
-        // 重启：status / desc 已经是 tasks 的列，拼回 Room 时同名同义
+        // 重启：status / desc 已经是 tasks 的列，拼回 Chat 时同名同义
         const again = h.rebuild();
         expect(again.room.spec.data).toMatchObject({ status: 'closed', desc: '做到能跑' });
     });

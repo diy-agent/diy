@@ -13,7 +13,7 @@
 
 ## 消息分类（判别键 `type`，6 种）
 
-`human` / `agent-conclusion` / `agent-notice` 进 Room 主线；`agent-trace` / `tool-call` / `tool-result` 只在二级日志。
+`human` / `agent-conclusion` / `agent-notice` 进 Chat 主线；`agent-trace` / `tool-call` / `tool-result` 只在二级日志。
 判据：本轮遇过 `tool-call` ⇒ 之前的文字是 trace，最后一段才是 conclusion（别把过程当结论）。
 形状：与 `type` 同级只放公共字段，私有载荷进 `data`（tool-call ⇒ `data.tool`）；`data` 原样透传、不解释 schema。
 

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { openStore } from '../src/db';
 import { openTestStore } from './test-store';
 import type { TranscriptEntry } from '../src/compaction';
-import type { Room } from '../src/types';
+import type { Chat } from '../src/types';
 
 const out = (text: string, turn = 1): TranscriptEntry => ({
     message: { role: 'assistant', content: [{ type: 'text', text }] },
@@ -30,7 +30,7 @@ const note: TranscriptEntry = {
     origin: 'note',
 };
 
-const room: Room = {
+const room: Chat = {
     id: 'task-bm',
     type: 'task',
     data: { title: '上下文落表', status: 'open', projectId: 'proj:test' },

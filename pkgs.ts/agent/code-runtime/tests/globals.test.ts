@@ -104,7 +104,7 @@ describe('formatApiHelp', () => {
             formatApiHelp(
                 [
                     {
-                        path: 'rooms.post',
+                        path: 'chat.post',
                         desc: '以指定 bot 身份发一条',
                         mode: 'unary',
                         sig: '{ id: string, author: string }',
@@ -115,9 +115,9 @@ describe('formatApiHelp', () => {
                         ],
                     },
                 ],
-                'rooms.post',
+                'chat.post',
             ),
-        ).toBe('rooms.post({ id: string, author: string })\n  以指定 bot 身份发一条\n  参数:\n    id      string  房间 id\n    author  string\n  返回: any（无约束）');
+        ).toBe('chat.post({ id: string, author: string })\n  以指定 bot 身份发一条\n  参数:\n    id      string  房间 id\n    author  string\n  返回: any（无约束）');
     });
 
     it('选择器匹配不到时给出可用域，不静默返回空', () => {

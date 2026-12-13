@@ -1,4 +1,4 @@
-// RoomStatusTable —— 「所有房间」的四类状态总表（三级 page 的替身，2026-11-29 重写）。
+// ChatStatusTable —— 「所有房间」的四类状态总表（三级 page 的替身，2026-11-29 重写）。
 //
 // 为什么重写（用户原话）：
 //   「总表和现有标题栏状态图标不同构」——原来那张表按席位列（每个房间里每个 bot 一行），
@@ -50,7 +50,7 @@ const FILTERS: ReadonlyArray<{ id: Filter; label: string; sym?: string }> = [
 ];
 
 /** 一个房间在这一类上的「有几件事」——四列与标题栏同构 */
-function RoomRow({ roomId, checked, onCheck }: { roomId: string; checked: boolean; onCheck: (on: boolean) => void }) {
+function ChatRow({ roomId, checked, onCheck }: { roomId: string; checked: boolean; onCheck: (on: boolean) => void }) {
     const asking = usePendingAskOf(roomId);
     const broken = useBrokenOf(roomId);
     const running = useRunningOf(roomId);
@@ -83,7 +83,7 @@ function RoomRow({ roomId, checked, onCheck }: { roomId: string; checked: boolea
     );
 }
 
-export function RoomStatusBoard() {
+export function ChatStatusBoard() {
     const rooms = useRooms();
     const unread = useUnreadByRoom();
     const { rows, loaded, reload } = useBotRows(true);
@@ -220,7 +220,7 @@ export function RoomStatusBoard() {
                     </p>
                 ) : (
                     shown.map((room) => (
-                        <RoomRow
+                        <ChatRow
                             key={room.id}
                             roomId={room.id}
                             checked={checked.has(room.id)}

@@ -20,10 +20,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Sidebar } from '../src/components/Sidebar';
-import { navInkOf, workflowRunsOf, workflowStageText, workflowStateText, type Room } from '../src/model';
+import { navInkOf, workflowRunsOf, workflowStageText, workflowStateText, type Chat } from '../src/model';
 import { actions, setDiy2Client } from '../src/store';
 
-const rooms: Room[] = [
+const rooms: Chat[] = [
     { id: 'proj:diy', type: 'project', ...{ name: 'diy', dir: '~/git/diy/diy' }, members: [] },
     {
         id: 'task:with-project',
@@ -149,7 +149,7 @@ const HOST = {
 
 beforeEach(async () => {
     setDiy2Client({
-        rooms: { list: async () => rooms as never },
+        chat: { list: async () => rooms as never },
         bots: { list: async () => [] },
         models: {
             list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
@@ -183,7 +183,7 @@ describe('侧栏与工作流 room', () => {
     });
 
     it('图标颜色只上两种：出错 rose、卡在人这儿 amber', () => {
-        const wf = (data: Record<string, unknown>): Room =>
+        const wf = (data: Record<string, unknown>): Chat =>
             ({
                 id: 'x',
                 type: 'workflow',
@@ -259,7 +259,7 @@ describe('侧栏与工作流 room', () => {
 // 「挂回任务下」在这种情况下等于没生效。这里把三处（项目树 / 置顶区 / 未归属）的判据钉住。
 
 describe('置顶任务的子行跟着它到置顶区', () => {
-    const pinnedRooms: Room[] = [
+    const pinnedRooms: Chat[] = [
         {
             id: 'task:pinned',
             type: 'task',
@@ -285,7 +285,7 @@ describe('置顶任务的子行跟着它到置顶区', () => {
 
     beforeEach(async () => {
         setDiy2Client({
-            rooms: { list: async () => pinnedRooms as never },
+            chat: { list: async () => pinnedRooms as never },
             bots: { list: async () => [] },
             models: {
                 list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),

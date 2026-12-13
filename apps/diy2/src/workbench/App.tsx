@@ -17,11 +17,12 @@
 
 import {
     JobsPanel,
-    RoomDialogsProvider,
+    DialogsProvider,
     Sidebar,
     navigate,
     roomTitle,
     entityAddressOf,
+    setLocator,
     useAddress,
     useLoaded,
     useModelSetup,
@@ -241,6 +242,11 @@ function PageShell({
     onChromeChange: (chrome: ReturnType<typeof useChrome>[0]) => void;
 }) {
     const api = usePageWorkbench(page, wbViews);
+    // 正文里的 `#41` / `##23` 走 workbench 的定位能力（2026-12-12：替代 window 事件约定）
+    useEffect(() => {
+        setLocator((target) => api.locate(target));
+        return () => setLocator(undefined);
+    }, [api]);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
     const room = useSelectedRoom();
     return (
@@ -343,7 +349,7 @@ function Host() {
     // 设置页：**没有房间也能进**（这正是「没配置 → 去配置」那条路）
     if (isSettings) {
         return (
-            <RoomDialogsProvider value={dialogs}>
+            <DialogsProvider value={dialogs}>
                 <ShellFrame>
                     <ModelConfigBanner />
                     <PageShell
@@ -356,7 +362,7 @@ function Host() {
                     />
                 </ShellFrame>
                 {dialogs.element}
-            </RoomDialogsProvider>
+            </DialogsProvider>
         );
     }
 
@@ -364,7 +370,7 @@ function Host() {
     // 它**可以**在没有房间时进（那时恰好最需要看「还有谁在等我」），所以放在 !room 之前。
     if (isStatus) {
         return (
-            <RoomDialogsProvider value={dialogs}>
+            <DialogsProvider value={dialogs}>
                 <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <PageShell
@@ -378,14 +384,14 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-            </RoomDialogsProvider>
+            </DialogsProvider>
         );
     }
 
     // 「用量花费」页（##49）：与设置/所有房间同一套骨架，可以在没有房间时进
     if (isUsage) {
         return (
-            <RoomDialogsProvider value={dialogs}>
+            <DialogsProvider value={dialogs}>
                 <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <PageShell
@@ -399,14 +405,14 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-            </RoomDialogsProvider>
+            </DialogsProvider>
         );
     }
 
     // 「工作流定义」页（2026-12-06 u155）：单区域页，不需要房间上下文 —— 地址里的 id 是 specId
     if (isSpec) {
         return (
-            <RoomDialogsProvider value={dialogs}>
+            <DialogsProvider value={dialogs}>
                 <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <PageShell
@@ -420,14 +426,14 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-            </RoomDialogsProvider>
+            </DialogsProvider>
         );
     }
 
     // 「工作流」页（2026-12-02）：单区域页，不需要房间上下文 —— 地址里的 id 就是 runId
     if (isWorkflow) {
         return (
-            <RoomDialogsProvider value={dialogs}>
+            <DialogsProvider value={dialogs}>
                 <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <PageShell
@@ -441,14 +447,14 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-            </RoomDialogsProvider>
+            </DialogsProvider>
         );
     }
 
     // 没有房间时**也要**有导航：新建第一个房间的入口就在左栏，把它藏起来等于没法开工
     if (!room) {
         return (
-            <RoomDialogsProvider value={dialogs}>
+            <DialogsProvider value={dialogs}>
                 <ShellFrame>
                     <ModelConfigBanner onConfigure={openSettings} />
                     <Window contributions={global} chrome={chrome} onChromeChange={setChrome} />
@@ -463,14 +469,14 @@ function Host() {
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-            </RoomDialogsProvider>
+            </DialogsProvider>
         );
     }
 
     const page = pageFor(room.type);
 
     return (
-        <RoomDialogsProvider value={dialogs}>
+        <DialogsProvider value={dialogs}>
             <ShellFrame>
                 <ModelConfigBanner onConfigure={openSettings} />
                 <PageShell
@@ -484,7 +490,7 @@ function Host() {
             </ShellFrame>
             {dialogs.element}
             {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
-        </RoomDialogsProvider>
+        </DialogsProvider>
     );
 }
 

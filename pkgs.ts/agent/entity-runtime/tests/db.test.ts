@@ -6,9 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { type TaskInput, openStore } from '../src/db';
 import { TEST_PROJECT_ID, eventsRowCount, openTestStore, seedBot } from './test-store';
-import type { Item, Room } from '../src/types';
+import type { Item, Chat } from '../src/types';
 
-const room: Room = {
+const room: Chat = {
     id: 'task-abc',
     type: 'task',
     data: { title: '新任务 2', status: 'open', projectId: TEST_PROJECT_ID, dir: '~/git/diy/diy' },
@@ -48,7 +48,7 @@ describe('rooms 持久化', () => {
         expect(store.listRooms().find((item) => item.id === 't')?.data['pinnedAt']).toBeUndefined();
     });
 
-    it('saveRoom（Room.data 那条路）也带得动置顶 —— UI 走的正是它', () => {
+    it('saveRoom（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, data: { ...room.data, pinnedAt: 1_700_000_000_500 } });
         expect(store.taskOf('task-abc')?.pinnedAt).toBe(1_700_000_000_500);
@@ -63,7 +63,7 @@ describe('rooms 持久化', () => {
         store.saveRoom({ ...room, members: [{ botId: instanceId }] });
         // 测试库里还挂着 helper 建的项目（proj:test），这里只看任务
         const [saved] = store.listRooms().filter((item) => item.type === 'task');
-        // 任务号是 store 分配的，Room 上以只读字段出现
+        // 任务号是 store 分配的，Chat 上以只读字段出现
         expect(saved).toMatchObject({ ...room, members: [{ botId: instanceId }] });
         expect(saved?.data['number']).toBe(1);
     });
@@ -91,7 +91,7 @@ describe('rooms 持久化', () => {
         expect(rooms[0]).toMatchObject({ data: { title: '改名后' } });
     });
 
-    it('Room.data 里的未知键不再被存回去（core 已无开放袋子）', () => {
+    it('Chat.data 里的未知键不再被存回去（core 已无开放袋子）', () => {
         const store = openTestStore(':memory:');
         store.saveRoom({ ...room, data: { ...room.data, parent: 'task-other', legacy: 'diy1 残留' } });
         const saved = store.listRooms().find((item) => item.type === 'task');
@@ -328,11 +328,33 @@ describe('任务日志（journal）', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('删房间连带清掉日志', () => {
+    it('删房间连带清掉它名下所有的行（items / journal / asks / deliveries）', () => {
         const store = openTestStore(':memory:');
         store.saveRoom(room);
         store.appendJournal(room.id, { kind: 'progress', text: 'x' });
+        store.db
+            .prepare('INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)')
+            .run('ask-1', room.id, 100, JSON.stringify({ questions: [] }), 'pending');
+        store.setDelivery({ roomId: room.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
+        store.db
+            .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
+            .run(room.id, JSON.stringify({ kind: 'chat', at: 1, data: {} }), 1);
+
         store.deleteRoom(room.id);
+
+        const left = (table: string): number =>
+            Number(
+                (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE entity_id = ?`).get(room.id) as {
+                    n: number;
+                }).n,
+            );
+        // 记录表无外键（2026-12-12，u272）：漏一张就是删了房还在库里留下行，自检会报
+        expect(['entity_items', 'turns', 'asks', 'deliveries'].map((table) => [table, left(table)])).toEqual([
+            ['entity_items', 0],
+            ['turns', 0],
+            ['asks', 0],
+            ['deliveries', 0],
+        ]);
         expect(store.journalOf(room.id)).toEqual([]);
     });
 });
@@ -367,7 +389,7 @@ describe('实体 + 域表', () => {
         expect(store.entityOf('p-a')).toBeDefined();
     });
 
-    it('Room 只承载 project / task；别的类型要报错（不静默丢数据）', () => {
+    it('Chat 只承载 project / task；别的类型要报错（不静默丢数据）', () => {
         const store = openTestStore(':memory:');
         expect(() => store.saveRoom({ ...room, type: 'stock' })).toThrow(/project \/ task/);
     });
@@ -772,8 +794,8 @@ describe('unit（需求账本树的节点）', () => {
 
     it('itemsByIds：按条目 id 批量取（跨房间也认），未知 id 静默缺席', () => {
         const store = openTestStore(':memory:');
-        const r1: Room = { ...room, id: 'r1' };
-        const r2: Room = { ...room, id: 'r2' };
+        const r1: Chat = { ...room, id: 'r1' };
+        const r2: Chat = { ...room, id: 'r2' };
         store.saveRoom(r1);
         store.saveRoom(r2);
         const chat = (id: string): Item => ({

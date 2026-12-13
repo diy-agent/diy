@@ -10,7 +10,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { Room } from '@diy-agent/entity-runtime';
+import type { Chat } from '@diy-agent/entity-runtime';
 
 /** 算 cwd 需要的全部外部数据（都是点查，不含遍历） */
 export interface CwdDeps {
@@ -56,7 +56,7 @@ function textOf(data: Record<string, unknown>, key: string): string {
  * 多个仓的 run 时，进程级目录本来就没法按 run 区分（原注释自己写着这个局限）。
  * 补偿在工具层：`bash({ cwd })`（#788）让 bot 当场指定目录，不再靠默认值猜。
  */
-export function cwdOfRoom(spec: Room, deps: CwdDeps): string | undefined {
+export function cwdOfRoom(spec: Chat, deps: CwdDeps): string | undefined {
     // ① 房间自己指定的
     const own = textOf(spec.data, 'dir');
     if (own !== '') return expandHome(own);

@@ -68,7 +68,7 @@ import { buildSelfValue, type SelfValue } from './self-value';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
-import { envelopePartsOf, type RoomEntry } from './room-log';
+import { envelopePartsOf, type TimelineEntry } from './timeline-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import { repairDanglingToolCalls } from './session-journal';
@@ -393,7 +393,7 @@ interface QueueItem {
     /** 容器分配的轮次（同一条用户消息的所有 bot 共享） */
     turn?: Turn;
     /** 这条消息在房间日志里的条目：steering 没送到时兜底 ingest，避免丢掉 */
-    entry?: RoomEntry;
+    entry?: TimelineEntry;
     /** 已经在上下文里（崩溃恢复的日志回放）：本轮不再追加一条 user 消息 */
     alreadyInContext?: boolean;
     /** 这条消息带来的工作流归属：本轮产出**全部**继承它（见 turnMeta） */
@@ -506,16 +506,23 @@ export class BotEngine {
         this.modelKey = deps.modelKey;
     }
 
-    get busy(): boolean {
+    /**
+     * `pump()` 正在跑（**只管这一刻**，不管队列里还有没有）。
+     *
+     * 名字曾经叫 `busy`，于是读端分不清它和 `hasWork` —— 判「这条消息并进当前轮还是新开一轮」
+     * 时用错就多开一轮（2026-12-05 真机事故）。现在叫 `pumping`：它只说「引擎转起来了」，
+     * 「还有没有活」问 `hasWork`，对外的快照统一走 `BotActor.snapshotOf()`。
+     */
+    get pumping(): boolean {
         return this.running;
     }
 
     /**
      * 这个成员手上还有没有活：「正在跑」**或**「队列里还有没被消费的」。
      *
-     * 与 `busy` 的区别（2026-12-05）：`busy` 只看 `running`，而 `running` 是 `pump()`
+     * 与 `pumping` 的区别（2026-12-05）：`pumping` 只看 `running`，而 `running` 是 `pump()`
      * 里才置位的 —— `post()` 之后到 pump 起来之间那一瞬是 `false`。房间拿它判
-     * 「这条消息该并进当前轮还是新开一轮」，用 `busy` 会在那个缝里多开一个轮。
+     * 「这条消息该并进当前轮还是新开一轮」，用 `pumping` 会在那个缝里多开一个轮。
      */
     get hasWork(): boolean {
         return this.running || this.queue.length > 0;
@@ -898,7 +905,7 @@ export class BotEngine {
     }
 
     /** 房间公共条目 → 自己这一侧的一条消息；不触发任何运行 */
-    ingest(entry: RoomEntry): void {
+    ingest(entry: TimelineEntry): void {
         const parts = envelopePartsOf(entry, this.deps.bot.id);
         if (parts === null) return;
         this.pending.push({
@@ -962,7 +969,7 @@ export class BotEngine {
         origin?: EventOrigin | undefined;
         kind?: MessageKind;
         turn?: Turn;
-        entry?: RoomEntry;
+        entry?: TimelineEntry;
         /**
          * 这条消息已经在自己的上下文里了：置 true 时不再把它作为本轮 prompt 的 user 消息追加一次。
          *
@@ -1701,8 +1708,16 @@ export class BotEngine {
                         // agent 层看门狗杀的这一轮：把「在等谁 / 空了多久」拿过来（中止的事实只有它知道，
                         // 见上面 `stallFact` 的注释）。有这个就是 `stalled`，不是一般失败。
                         if (event.stall !== undefined) {
+                            // 带工具名（`tool:bash`）= 文案说「bash 在跑时」而不是「等模型回话时」：
+                            // 明明卡在工具上却报成上游，只会把人往网关那边引（`awaitText` 认这个前缀）。
+                            const toolName = event.stall.toolName;
                             stallFact = {
-                                awaiting: event.stall.phase === 'tool' ? 'tool' : 'model-stream',
+                                awaiting:
+                                    event.stall.phase === 'tool'
+                                        ? (toolName === undefined || toolName === ''
+                                              ? 'tool'
+                                              : `tool:${toolName}`)
+                                        : 'model-stream',
                                 idleMs: event.stall.waitedMs,
                             };
                         }

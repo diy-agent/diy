@@ -15,10 +15,10 @@ import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
 import { CostChip } from './CostChip';
 import { JobsChip } from './JobsChip';
-import type { Room } from '../model';
+import type { Chat } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
 
-export function ComposerBar({ room, onManageRoles }: { room: Room; onManageRoles?: () => void }) {
+export function ComposerBar({ room, onManageRoles }: { room: Chat; onManageRoles?: () => void }) {
     return (
         <div className="flex flex-wrap items-center gap-1.5">
             {/* 底栏不再画「bot 头像 + 名字」（用户 2026-12-09：没啥用，白占地方）——

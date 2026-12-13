@@ -1,4 +1,4 @@
-// RoomStatusChips —— 标题栏那四颗「符号 + 数字」：按 **room** 计数（##43，2026-11-29）。
+// ChatStatusChips —— 标题栏那四颗「符号 + 数字」：按 **room** 计数（##43，2026-11-29）。
 //
 // 用户定的形态（demo 里比过 6 轮）：
 //
@@ -31,11 +31,11 @@ import {
     useRoomStatusCounts,
     useRunningOf,
     useUnreadOf,
-    type RoomStatusKind,
+    type ChatStatusKind,
 } from '../store';
 
 interface Kind {
-    key: RoomStatusKind;
+    key: ChatStatusKind;
     sym: string;
     label: string;
     /** 有数时的高亮色（语义四档，见 DESIGN.md §1） */
@@ -52,7 +52,7 @@ const KINDS: readonly Kind[] = [
 ];
 
 /** 一行而言：它为什么进这个列表（每一行自己算，互不干扰） */
-function WhyLine({ roomId, kind }: { roomId: string; kind: RoomStatusKind }) {
+function WhyLine({ roomId, kind }: { roomId: string; kind: ChatStatusKind }) {
     const asking = usePendingAskOf(roomId);
     const running = useRunningOf(roomId);
     const unread = useUnreadOf(roomId);
@@ -113,7 +113,7 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
                 {count === 0 ? (
                     <p className="px-2 py-3 text-xs text-muted-foreground">没有房间{kind.label}</p>
                 ) : (
-                    <RoomList kind={kind.key} onDone={() => setOpen(false)} />
+                    <ChatList kind={kind.key} onDone={() => setOpen(false)} />
                 )}
             </PopoverContent>
         </Popover>
@@ -121,14 +121,14 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
 }
 
 /** 这一类的批量动作（与三级表同一套语义，用户 2026-11-29：二级与三级要对齐） */
-const ACTION: Partial<Record<RoomStatusKind, { label: string; all: string }>> = {
+const ACTION: Partial<Record<ChatStatusKind, { label: string; all: string }>> = {
     asking: { label: '取消 ask', all: '取消所有 ask' },
     attention: { label: '继续', all: '继续所有' },
     unread: { label: '已读', all: '全部已读' },
 };
 
 /** 列表在**打开时**才读一次快照（不订阅：宿主是整页的根，不该为一次点击长期重渲） */
-function RoomList({ kind, onDone }: { kind: RoomStatusKind; onDone: () => void }) {
+function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }) {
     const rooms = React.useMemo(() => roomsOfStatus(kind), [kind]);
     const { rows: botRows, reload } = useBotRows(true);
     const [busy, setBusy] = React.useState(false);
@@ -229,7 +229,7 @@ function RoomList({ kind, onDone }: { kind: RoomStatusKind; onDone: () => void }
  * 合并成一个总数之后「为什么亮」说不清，点进去也不知道该看哪儿 —— 和 11-24 那条
  * 「会话 / 作业不合并」是同一个理由。
  */
-export function RoomStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) {
+export function ChatStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) {
     const counts = useRoomStatusCounts();
     // 「全部会话 ›」交给宿主做导航（`/status/all` 是一个真 page，见 workbench/status.ts）——
     // 这个包装的是 entity-chat 的活数据，不该认识宿主的地址体系，所以只留一个回调。

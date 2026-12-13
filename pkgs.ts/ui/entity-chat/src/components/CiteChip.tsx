@@ -7,7 +7,7 @@
 // `InlineCitation*` 一族）：Button(xs) 触发 Hover Card，不是 Badge —— 能拿键盘焦点。
 //
 // 三种引用的数据来源与动作：
-//   · task:<n>  —— 任务号（`Room.data.number`，见 model.ts 的 taskNumberOf）。
+//   · task:<n>  —— 任务号（`Chat.data.number`，见 model.ts 的 taskNumberOf）。
 //                  悬停显示任务标题/状态，点击**换房间**（store 的 actions.navigate）。
 //   · gh:<n>    —— 本仓的 PR（仓库固定 diy-agent/diy）。悬停给标题/链接，点击开浏览器。
 //   · path:<p>  —— 仓库相对路径。悬停给完整路径与「点击复制」；宿主注册了 opener 就交给它
@@ -26,8 +26,9 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { artifactHref } from '../artifactLink';
-import { taskNumberOf, type Room } from '../model';
-import { actions, useRooms, useSelectedRoom } from '../store';
+import { taskNumberOf, type Chat } from '../model';
+import { actions, diy2, useRooms, useSelectedRoom } from '../store';
+import { locateTask, locateUnit } from '../unitLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
 export type PathRefOpener = (path: string) => boolean;
@@ -52,15 +53,112 @@ export function refTargetOf(url: string | undefined): RefTarget | undefined {
     return { kind, value: url.slice(colon + 1) };
 }
 
-function taskByNumber(rooms: readonly Room[], number: string): Room | undefined {
+function taskByNumber(rooms: readonly Chat[], number: string): Chat | undefined {
     return rooms.find((room) => String(taskNumberOf(room)) === number);
 }
 
-function roomTitleOf(room: Room): string {
+function roomTitleOf(room: Chat): string {
     // 名字就在行上（2026-12-11 u248：`room.data` 那一层没了）
     const title = room.title;
     if (typeof title === 'string' && title.trim() !== '') return title.trim();
     return room.id;
+}
+
+/** 需求卡的数据（`units.list` 的 rows；一个房间只拉一次，所有 chip 共用） */
+interface GoalDetail {
+    id: string;
+    requirement: string;
+    number: number;
+    status: 'open' | 'closed';
+}
+
+/** roomId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
+const goalCache = new Map<string, Map<number, GoalDetail>>();
+const goalLoading = new Map<string, Promise<void>>();
+
+function goalOf(roomId: string, number: string): GoalDetail | undefined {
+    return goalCache.get(roomId)?.get(Number(number));
+}
+
+/**
+ * 预取整份账本（渲染就拉，不等悬停 —— 2026-12-12 用户：鼠标放上去才显示标题不对）。
+ * 失败静默：chip 退回显示原文 `#n`，不假装认得出。
+ */
+function ensureGoals(roomId: string, onLoaded: () => void): void {
+    if (goalCache.has(roomId) || goalLoading.has(roomId)) return;
+    const loading = diy2.units
+        .list(roomId)
+        .then((body) => {
+            const map = new Map<number, GoalDetail>();
+            for (const row of body.rows ?? []) {
+                map.set(row.number, {
+                    id: row.id,
+                    requirement: row.requirement,
+                    number: row.number,
+                    status: row.status,
+                });
+            }
+            goalCache.set(roomId, map);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+            goalLoading.delete(roomId);
+            onLoaded();
+        });
+    goalLoading.set(roomId, loading);
+}
+
+/** 首行截断（没有 title 字段之后，指代用的短形态一律现截） */
+function shortLine(text: string, max = 26): string {
+    const first = (text.trim().split('\n')[0] ?? '').trim();
+    return first.length > max ? `${first.slice(0, max)}…` : first;
+}
+
+/**
+ * 需求号 chip：`#41` → 渲染时就把标题写出来（不用悬停），悬停看状态。
+ *
+ * **点击不改状态**（2026-12-12 用户：不要动 focus），只把左栏账本定位到这一条并闪一下。
+ */
+function GoalChip({ number, label }: { number: string; label: React.ReactNode }): React.JSX.Element {
+    const room = useSelectedRoom();
+    const [, force] = React.useState(0);
+    React.useEffect(() => {
+        if (room === undefined) return;
+        ensureGoals(room.id, () => force((value) => value + 1));
+    }, [room?.id]);
+    const detail = room === undefined ? undefined : goalOf(room.id, number);
+
+    const onOpen = (): void => {
+        if (detail === undefined) return;
+        locateUnit(detail.id);
+    };
+
+    const subtitle =
+        detail === undefined
+            ? '账本里的需求编号'
+            : detail.status === 'closed'
+              ? '已完成'
+              : '进行中';
+
+    return (
+        <InlineCitation>
+            <InlineCitationCard>
+                <InlineCitationCardTrigger
+                    className="mx-0.5 font-normal"
+                    onClick={onOpen}
+                    title={`需求 u${number}`}
+                >
+                    {detail === undefined ? label : `u${detail.number} ${shortLine(detail.requirement)}`}
+                </InlineCitationCardTrigger>
+                <InlineCitationCardBody>
+                    <InlineCitationSource
+                        title={detail === undefined ? `需求 u${number}` : `u${detail.number} ${shortLine(detail.requirement, 60)}`}
+                        description={detail === undefined ? subtitle : `${subtitle} · 点击在左栏定位这条`}
+                    />
+                </InlineCitationCardBody>
+            </InlineCitationCard>
+        </InlineCitation>
+    );
 }
 
 /**
@@ -75,55 +173,46 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
-    // ── goal：需求号（workitem number，账本里的 #41）──────────────────
-    // 账本数据不在对话 store 里（要单独拉 units.list），这里只回答「这是什么」；
-    // 点开去房间的账本面板（后续可接 units.list 做标题/状态）。
-    if (target.kind === 'goal') {
-        return (
-            <InlineCitation>
-                <InlineCitationCard>
-                    <InlineCitationCardTrigger className="mx-0.5 font-normal" title={`需求 #${target.value}`}>
-                        {label}
-                    </InlineCitationCardTrigger>
-                    <InlineCitationCardBody>
-                        <InlineCitationSource
-                            title={`需求 #${target.value}`}
-                            description="任务账本里的需求编号（workitem number）——打开房间的账本面板看它。"
-                        />
-                    </InlineCitationCardBody>
-                </InlineCitationCard>
-            </InlineCitation>
-        );
-    }
+    // ── goal：需求号（workitem number，账本里的 #41）→ 按需拉真实数据 ──
+    if (target.kind === 'goal') return <GoalChip number={target.value} label={label} />;
 
     // ── task：按号找房间（2026-12-12 起正文写作 `##76`）──────────────────
     if (target.kind === 'task') {
         const room = taskByNumber(rooms, target.value);
         const title = room === undefined ? undefined : roomTitleOf(room);
         const onOpen = (): void => {
-            if (room === undefined) return;
-            actions.navigate({ page: 'room', id: room.id });
+            // 2026-12-12 用户：不改当前页面，只在侧栏导航树里框选到那个任务
+            if (room !== undefined) locateTask(target.value);
         };
+        /*
+         * 找不到时**卡片自己说清楚**（2026-12-12 用户：「##44 不行，是被删了？」）：
+         * chip 变灰 + 悬停写「不在当前列表（可能已删除 / 还没加载）」，点击不再假装能定位 ——
+         * 以前它照样发定位事件，侧栏没那行就什么也不发生，看起来像坏了。
+         */
         return (
             <InlineCitation>
                 <InlineCitationCard>
                     <InlineCitationCardTrigger
-                        className="mx-0.5 font-normal"
+                        className={`mx-0.5 font-normal ${room === undefined ? 'text-muted-foreground line-through decoration-muted-foreground/50' : ''}`}
                         onClick={room === undefined ? undefined : onOpen}
-                        title={room === undefined ? `没有这个任务：${target.value}` : `任务 ##${target.value}`}
+                        title={
+                            room === undefined
+                                ? `任务 ##${target.value} 不在当前列表（可能已删除 / 还没加载）`
+                                : `任务 ##${target.value} · 点击在侧栏定位`
+                        }
                     >
-                        {room === undefined ? label : `##${target.value} ${title ?? ''}`}
+                        {room === undefined ? label : `t${target.value} ${title ?? ''}`}
                     </InlineCitationCardTrigger>
                     <InlineCitationCardBody>
                         {room === undefined ? (
                             <InlineCitationSource
-                                title={`任务 ##${target.value} 不在当前列表`}
-                                description="可能还没加载完，或者它已被删掉。"
+                                title={`任务 t${target.value} · 不在当前列表`}
+                                description="可能已删除，或者这个实例还没加载到它（换实例 / 换数据根就会这样）。"
                             />
                         ) : (
                             <InlineCitationSource
-                                title={`##${target.value} ${title ?? ''}`}
-                                description="点击打开这个任务"
+                                title={`t${target.value} ${title ?? ''}`}
+                                description="在侧栏「历史任务」里 · 点击定位到那一行（不切页面）"
                             />
                         )}
                     </InlineCitationCardBody>

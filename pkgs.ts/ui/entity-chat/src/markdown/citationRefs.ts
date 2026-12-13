@@ -12,10 +12,11 @@
 // 裸 URL（remark-gfm 已转成 link 节点）天然不会被碰到 —— 在 HTML 上再扫一遍要自己
 // 重新实现这三条边界，必然漏。
 //
-// 语法约定（2026-12-12 用户拍板：`#n` 默认指**需求**，任务改用双井号）：
-//   · 裸 `#41`            → 需求号（workitem number，账本里的 #41）
-//   · `##76`              → 任务号（应用内实体，能导航到房间）
-//   · `PR #787` / `gh#787` → GitHub PR（`gh#` 是我们自己补的紧凑写法）
+// 语法约定（2026-12-12 用户最终裁：`#` 留给 GitHub，我们自己的词表带前缀）：
+//   · 裸 `#962`            → GitHub PR / issue（llm 对这个习惯最熟，别抢）
+//   · `u41`                → 需求号（workitem id，账本里的 `#41 (u41)`）
+//   · `t23`                → 任务号（应用内实体，能定位到侧栏那一行）
+//   · `PR #787` / `gh#787` → GitHub PR（显式写法，仍然认）
 //   · `docs/plans/x.md` 这类仓库路径 → path:（悬停看路径，点开交给宿主）
 
 /** 一个引用记号（`kind` 决定 chip 怎么画、往哪跳） */
@@ -33,8 +34,9 @@ export type CitationPart = { type: 'text'; value: string } | { type: 'cite'; tok
 /**
  * 识别一条引用（从 `text[pos]` 起）。不命中返回 `undefined`。
  *
- * 优先级：PR > 路径 > 任务号（`##n`）> 需求号（`#n`）。PR 必须先试 —— `PR #787` 里的 `#787`
- * 不能被当成需求号；`##n` 必须比 `#n` 先试，否则双井号会被切成「# + #n」。
+ * 优先级：PR > 路径 > 需求（`u41`）> 任务（`t23`）> 裸 `#962`（GitHub PR / issue）。
+ * PR 必须先试 —— `PR #787` 里的 `#787` 不能被当成裸号；`u` / `t` 前缀各自独立，
+ * 不会互相吃掉（`u41` 里的 `41` 不再单独匹配）。
  */
 function matchAt(text: string, pos: number): { token: CitationToken; length: number } | undefined {
     const rest = text.slice(pos);
@@ -52,17 +54,23 @@ function matchAt(text: string, pos: number): { token: CitationToken; length: num
         return { token: { kind: 'path', value: path[1]!, text: path[1]! }, length: path[1]!.length };
     }
 
-    // ③ 任务号：`##76`（2026-12-12 用户裁：`#n` 让给需求，任务用双井号）
-    //    排除 `word##76`、`###`（标题 / 锚点）
-    const task = /^##(\d{1,6})(?!\d)/.exec(rest);
-    if (task !== null && !/[\w#/]/.test(text[pos - 1] ?? '')) {
+    // ③ 需求号：`u41`（workitem id）。`wordu41` / `du41` 不认（前面必须是分隔符）
+    const goal = /^u(\d{1,6})(?![\w])/.exec(rest);
+    if (goal !== null && !/[A-Za-z0-9_]/.test(text[pos - 1] ?? '')) {
+        return { token: { kind: 'goal', value: goal[1]!, text: goal[0] }, length: goal[0].length };
+    }
+
+    // ④ 任务号：`t23`（应用内实体，能定位到侧栏那一行）
+    const task = /^t(\d{1,6})(?![\w])/.exec(rest);
+    if (task !== null && !/[A-Za-z0-9_]/.test(text[pos - 1] ?? '')) {
         return { token: { kind: 'task', value: task[1]!, text: task[0] }, length: task[0].length };
     }
 
-    // ④ 需求号：裸 `#41`（workitem number）。排除 `word#41`、`##`、`#/`（锚点 / 颜色 / 标题都别进来）
-    const goal = /^#(\d{1,6})(?!\d)/.exec(rest);
-    if (goal !== null && !/[\w#/]/.test(text[pos - 1] ?? '')) {
-        return { token: { kind: 'goal', value: goal[1]!, text: goal[0] }, length: goal[0].length };
+    // ⑤ 裸 `#962` → GitHub PR / issue（2026-12-12 用户裁：`#` 留给 GitHub 惯例）
+    //    排除 `word#962`、`##`、`#/`（锚点 / 颜色 / 标题都别进来）
+    const gh = /^#(\d{1,6})(?!\d)/.exec(rest);
+    if (gh !== null && !/[\w#/]/.test(text[pos - 1] ?? '')) {
+        return { token: { kind: 'gh', value: gh[1]!, text: gh[0] }, length: gh[0].length };
     }
 
     return undefined;

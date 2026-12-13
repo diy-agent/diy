@@ -10,7 +10,7 @@
 import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
-import type { Room } from '../model';
+import type { Chat } from '../model';
 import { modelOfKey } from '../models';
 import { actions, useBotProfiles, useDefaultModelKey, useProviders, useSessionModelOf } from '../store';
 import type { BotProfile } from '../store';
@@ -46,7 +46,7 @@ function typeLabel(type: string): string {
  * 的口径一致；老库成员只有 profile id 时也能直接命中。
  * 只有房间没有成员（无 bot 的通用容器）时才退回类型模板。
  */
-export function profileOfRoom(room: Room, roles: readonly BotProfile[]): BotProfile | undefined {
+export function profileOfRoom(room: Chat, roles: readonly BotProfile[]): BotProfile | undefined {
     const member = room.members[0];
     return (
         roles.find((item) => item.id === (member?.profileId ?? member?.botId)) ??
@@ -54,7 +54,7 @@ export function profileOfRoom(room: Room, roles: readonly BotProfile[]): BotProf
     );
 }
 
-export function BotConfigChip({ room, onManageRoles }: { room: Room; onManageRoles?: () => void }) {
+export function BotConfigChip({ room, onManageRoles }: { room: Chat; onManageRoles?: () => void }) {
     const allRoles = useBotProfiles();
     const defaultKey = useDefaultModelKey();
     const role = profileOfRoom(room, allRoles);

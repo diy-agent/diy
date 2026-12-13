@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
-import { seedSampleRooms } from '../server/sample-rooms';
+import { seedSampleRooms } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';

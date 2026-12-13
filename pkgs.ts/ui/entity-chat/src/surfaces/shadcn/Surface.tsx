@@ -63,6 +63,10 @@ import {
     CodeBlockContent,
     CodeBlockHeader,
     CodeBlockTitle,
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -112,7 +116,7 @@ import { ErrorCard, ORIGIN_LABEL } from '../../components/ErrorCard';
 import { JobCard } from '../../components/JobCard';
 import { CompactRequestCard, CompactResultCard } from '../../components/CompactCard';
 import { Markdown } from '../../components/Markdown';
-import { RoomStatusBar } from '../../components/RoomStatusBar';
+import { ChatStatusBar } from '../../components/ChatStatusBar';
 import { RetryButton } from '../../components/RetryButton';
 import { LiveStatusLine } from '../../components/LiveStatusLine';
 import { TurnFooter } from '../../components/TurnFooter';
@@ -367,6 +371,60 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
     );
 }
 
+/**
+ * 长正文：卡里只给一屏（`max-h`），要看全就弹起一个铺满的等宽视图（可滚 / 可复制）。
+ *
+ * 2026-12-13 用户：「显示不全，dsh 是咋显示这种信息的…是否提供弹出为类似编辑器最大化」。
+ * 错误原文尤其需要它：入参被 schema 拒的调用**没有 result / output**，
+ * 连「查看全文」（走 `/api/tool-output`）那条路都不存在 —— 全文只在 `tool.error` 里。
+ */
+function ExpandableBlock({
+    label,
+    text,
+    failed,
+    headerRight,
+}: {
+    label: string;
+    text: string;
+    failed?: boolean;
+    /** 头部右侧的额外入口（如「查看全文」原文件） */
+    headerRight?: React.ReactNode;
+}) {
+    const [open, setOpen] = React.useState(false);
+    return (
+        <>
+            <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
+                <CodeBlockHeader>
+                    <CodeBlockTitle>{label}</CodeBlockTitle>
+                    <span className="ml-auto flex shrink-0 items-center gap-2">
+                        {headerRight}
+                        <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+                            放大
+                        </Button>
+                    </span>
+                </CodeBlockHeader>
+                <CodeBlockContent wrap className="max-h-64">
+                    {text}
+                </CodeBlockContent>
+            </CodeBlock>
+            <Dialog open={open} onOpenChange={setOpen}>
+                {/* 宽度必须同时给 `sm:` —— DialogContent 自带 `sm:max-w-sm`（384px），
+                    只写基础档的 `max-w-4xl` 在 ≥640px 时会被它盖回去（真渲染实测：弹层只有 384px）。 */}
+                <DialogContent className="max-w-4xl sm:max-w-4xl">
+                    <DialogHeader>
+                        <DialogTitle>{label}</DialogTitle>
+                    </DialogHeader>
+                    {/* JSX 的缩进在 `<pre>` 里是**真实空白**（会多出首个换行 + 缩进）—— 写成一行。
+                        `whitespace-pre` + `overflow-auto`：看代码/报错要的是**保留原排版**，长行横向滚动，
+                        而不是被 `break-all` 折成一道道碎行（真渲染里那样读起来很费劲）。 */}
+                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre">
+                        {text}</pre>
+                </DialogContent>
+            </Dialog>
+        </>
+    );
+}
+
 function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }; live: boolean; roomId?: string }) {
     // 后台作业（job / bash background）单独成卡：普通工具行只剩 name + target，而用户要看的
     // 是 run id / 状态 / 退出码 / 输出（判据在 chat-core 的 `jobOf`）
@@ -422,12 +480,12 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
     // 标题优先用模型自报的意图（`description` 参数），没有才回退到工具名 + 目标
     const intent = intentOf(tool.args);
+    /*
+     * 标题 = `工具名: 目标`（2026-12-12 用户：不要把「正在运行 / 失败 / 已运行」这些动词写进去，
+     * 啰嗦）。状态由图标与颜色表达（运行中 = Loader、失败 = X），标题只说清跑的是什么。
+     */
     const title =
-        status === 'running'
-            ? written('正在运行', tool.name, intent ?? target)
-            : failed
-              ? written('失败', tool.name, intent ?? target)
-              : written('已运行', tool.name, intent ?? target);
+        intent === undefined && target === undefined ? tool.name : `${tool.name}: ${intent ?? target}`;
 
     const head = (
         <TraceLine status={failed ? 'error' : undefined}>
@@ -476,20 +534,22 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                         </CodeBlock>
                     )}
                     {output !== undefined && (
-                        <CodeBlock size="sm" variant={failed || output.failed ? 'destructive' : 'default'}>
-                            <CodeBlockHeader>
-                                <CodeBlockTitle>{output.label}</CodeBlockTitle>
-                                {/* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
+                        <ExpandableBlock
+                            label={output.label}
+                            text={output.text}
+                            failed={failed || output.failed}
+                            headerRight={
+                                /* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
                                     交给浏览器原生处理（端点支持 Range）。用 <a target=_blank> 而不是
                                     fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。
 
                                     条件不能只看 `tool.output`（= 正文在库外）：120 字 ~ 64KB 的中等输出
                                     既没外置、又被 history 裁掉，以前就**没有入口**能看全文 ——
                                     人核对不了 bot 当时看到了什么（账本 tool-fulltext，2026-11-30）。
-                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */}
-                                {(tool.output !== undefined || tool.result !== undefined) && (
+                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */
+                                tool.output !== undefined || tool.result !== undefined ? (
                                     <a
-                                        className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
+                                        className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
                                         href={`/api/tool-output?call=${encodeURIComponent(tool.id)}`}
                                         target="_blank"
                                         rel="noreferrer"
@@ -497,12 +557,9 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                                     >
                                         查看全文
                                     </a>
-                                )}
-                            </CodeBlockHeader>
-                            <CodeBlockContent wrap className="max-h-64">
-                                {output.text}
-                            </CodeBlockContent>
-                        </CodeBlock>
+                                ) : undefined
+                            }
+                        />
                     )}
                 </TraceCollapsibleContent>
             </TraceCollapsible>
@@ -511,10 +568,6 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
 }
 
 /** 「动词 + 工具名 + 目标」拼成一行标题：目标太长时由外层 truncate 收尾 */
-function written(verb: string, name: string, target: string | undefined): string {
-    return target === undefined ? `${verb} ${name}` : `${verb} ${name} ${target}`;
-}
-
 /** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
 function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; retry?: RetrySpec }) {
     return <ErrorCard message={text} facts={facts} {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })} />;
@@ -1844,7 +1897,7 @@ export function ShadcnSurface({
                 11-26 删 astryx 时随它一起消失，全仓零引用 —— 界面上「谁在等你 / 谁没动」
                 就再没地方说了。位置按 d523bf81 定的口径：房间级唯一收容处，在底部一条。 */}
             <div className="px-6">
-                <RoomStatusBar roomId={targetId} surfaceId="shadcn" />
+                <ChatStatusBar roomId={targetId} surfaceId="shadcn" />
             </div>
             <Composer
                 conversation={conversation}

@@ -1,4 +1,4 @@
-// RoomName.tsx —— 容器名字的「就地改名」与任务状态小胶囊。
+// ChatName.tsx —— 容器名字的「就地改名」与任务状态小胶囊。
 //
 // 为什么单独一份：名字在**侧栏**和**头部标题**两处出现，两处都要能改
 // （之前只有侧栏双击能改 —— 一个没有提示、收起侧栏后就消失的入口，
@@ -8,7 +8,7 @@
 import { CircleCheck, CircleDot, Folder, Workflow } from 'lucide-react';
 import * as React from 'react';
 
-import { navInkOf, statusMeta, taskStatusOf, workflowStateText, type Room } from '../model';
+import { navInkOf, statusMeta, taskStatusOf, workflowStateText, type Chat } from '../model';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -210,7 +210,7 @@ export function StatusGlyph({
     running = false,
     broken = false,
 }: {
-    room: Room;
+    room: Chat;
     className?: string;
     iconClass?: string;
     /** 这个容器此刻真有成员在跑：呼吸一下（**不加新元素**，也不抢状态图标本身的颜色） */
@@ -219,7 +219,7 @@ export function StatusGlyph({
      * 上一轮有成员出错（`needs-attention`）：图标**变红**。
      *
      * 用户 2026-11-26：“表格说「出错」，左侧导航栏的任务图标也应该变状态”——一个是表格、
-     * 一个是侧栏，两处必须读同一份事实（`rooms.list` 的 `broken` 与 `bots.rows` 同源）。
+     * 一个是侧栏，两处必须读同一份事实（`chat.list` 的 `broken` 与 `bots.rows` 同源）。
      * 只改颜色不改形状：形状说的是 open / closed（项目是文件夹），那是另一件事。
      */
     broken?: boolean;

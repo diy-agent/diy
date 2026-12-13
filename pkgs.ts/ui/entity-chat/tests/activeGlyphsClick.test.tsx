@@ -14,7 +14,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { Room } from '../src/model';
+import type { Chat } from '../src/model';
 import { bootstrapStore, setDiy2Client } from '../src/store';
 
 import { ActiveSessionsGlyph } from '../src/components/ActiveGlyphs';
@@ -25,7 +25,7 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const rooms: Room[] = [
+const rooms: Chat[] = [
     { id: 'task:one', type: 'task', modelKey: 'm', ...{ title: '一号', status: 'open' }, botIds: [] },
 ];
 
@@ -34,7 +34,7 @@ let root: Root;
 
 beforeEach(async () => {
     setDiy2Client({
-        rooms: { list: async () => rooms },
+        chat: { list: async () => rooms },
         bots: { list: async () => [] },
         bots: { list: async () => [] },
         models: { list: async () => ({ providers: [] }) },

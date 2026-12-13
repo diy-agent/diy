@@ -5,7 +5,7 @@ import * as React from 'react';
 
 import { formatAddress, roomAddressOf } from '../address';
 import { isPlainLeftClick } from '../components/link';
-import { StatusGlyph } from '../components/RoomName';
+import { StatusGlyph } from '../components/ChatName';
 import {
     closedAtOf,
     closedTasksOf,
@@ -15,11 +15,12 @@ import {
     formatCompactAgo,
     roomTitle,
     taskNumberOf,
-    type Room,
+    type Chat,
 } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { actions, useBrokenOf, useIsCurrentRoom, useLastActivityOf, useRooms, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
+import { onLocateTask } from '../unitLocate';
 import { Button } from '@diy-agent/ui-shadcn';
 
 /** 历史任务区展开状态：默认展开（用户要的是“方便回头看”，默认收起等于又藏起来了） */
@@ -47,8 +48,8 @@ function loadHistoryOpen(): boolean {
  * 显示别的字段会让列表的时间不单调（3h、2d、5h…），看着像没排序。最后活动放悬停 ——
  * 「关了之后又说过话」是个值得知道的例外，但它不该占这一列。
  */
-function HistoryRowView({ room, projectName }: { room: Room; projectName?: string }) {
-    // 跟 `RoomRow` 一样：只拿一个布尔，只有高亮翻转的那两行会重渲
+function HistoryRowView({ room, projectName }: { room: Chat; projectName?: string }) {
+    // 跟 `ChatRow` 一样：只拿一个布尔，只有高亮翻转的那两行会重渲
     const active = useIsCurrentRoom(room.id);
     const closedAt = closedAtOf(room);
     const activityAt = useLastActivityOf(room.id);
@@ -66,8 +67,22 @@ function HistoryRowView({ room, projectName }: { room: Room; projectName?: strin
         detail.push(`关闭于 ${absolute ?? ''}${ago === undefined ? '' : `（${ago}）`}`);
     }
     if (activityAt !== undefined) detail.push(`最后活动 ${formatCompactAgo(activityAt)}`);
+    /*
+     * 正文里的 `##23` 点一下 → 侧栏这一行滚到可见并闪一圈（2026-12-12 用户：
+     * 「导航树导航到任务，和需求一样框选即可，不需要改变当前页面」）。
+     */
+    React.useEffect(() => {
+        return onLocateTask((target) => {
+            const row = document.querySelector<HTMLElement>(`[data-task-number="${CSS.escape(target)}"]`);
+            if (row === null) return;
+            row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            row.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => row.classList.remove('ring-2', 'ring-amber-400'), 1600);
+        });
+    }, []);
     return (
         <div
+            data-task-number={number === undefined ? undefined : String(number)}
             className={`group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${
                 active ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
             }`}

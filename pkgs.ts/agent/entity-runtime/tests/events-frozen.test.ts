@@ -9,9 +9,9 @@
 // `eventsRowCount(store) === 0`（表不在 = 0 行，表还在时数行数）。
 import { describe, expect, it } from 'vitest';
 import { TEST_PROJECT_ID, eventsRowCount, openTestStore } from './test-store';
-import type { Room } from '../src/types';
+import type { Chat } from '../src/types';
 
-const room: Room = {
+const room: Chat = {
     id: 'task-frozen',
     type: 'task',
     data: { title: '停写验证', status: 'open', projectId: TEST_PROJECT_ID },

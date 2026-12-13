@@ -12,7 +12,7 @@ export type MessageRole = 'system' | 'user' | 'assistant' | 'tool';
 /**
  * 消息的**语义分类**（判别键 `type`，设计定稿 `session-design.md` §二，6 种）：
  *   human              —— 人说的
- *   agent-conclusion   —— 一轮结束时的自然语言答复（进 Room 主线的那个）
+ *   agent-conclusion   —— 一轮结束时的自然语言答复（进 Chat 主线的那个）
  *   agent-notice       —— agent 主动播报（room_say 类工具）
  *   agent-trace        —— 中间步骤 / 过渡语（只在二级日志里）
  *   tool-call          —— 工具调用
@@ -42,7 +42,7 @@ export interface ChatToolCall {
 export interface ChatMessage {
     /**
      * 会话内全局单调递增序号（1 起，跨压缩/跨桶连续）；由 session 分配。
-     * 存储适配器与水位（Room 的 lastSeenSeq）都按它对齐。
+     * 存储适配器与水位（Chat 的 lastSeenSeq）都按它对齐。
      */
     readonly seq?: number;
     readonly role: MessageRole;
@@ -53,7 +53,7 @@ export interface ChatMessage {
     readonly type?: MessageType;
     /** 正文（tool-call 消息没有正文） */
     readonly text?: string;
-    /** 提到了谁（Room 用；Session 原样保存，不解释） */
+    /** 提到了谁（Chat 用；Session 原样保存，不解释） */
     readonly mentions?: readonly string[];
     /** 写入时刻（毫秒）；调用方不传则由 session 用 Clock 补 */
     readonly at?: number;
@@ -61,7 +61,7 @@ export interface ChatMessage {
      * **结构化能力槽位**：分支私有载荷都放这里（如 `tool-call` ⇒ `{ tool }`）。
      *
      * Session 只保证「装得下、原样吐出」：写入时校验它可 JSON 序列化（能落盘、能跨进程），
-     * **不解释里面的 schema** —— 怎么理解 / 渲染是上层策略（UI、Room、压缩策略各自决定）。
+     * **不解释里面的 schema** —— 怎么理解 / 渲染是上层策略（UI、Chat、压缩策略各自决定）。
      * 嵌套同构：`data` 里的子对象也可以再是 `{ type, data }`，本包递归不管。
      */
     readonly data?: unknown;

@@ -1,4 +1,4 @@
-// RoomStatusBar —— 房间级的**两件静默**：谁在等你、谁没动。
+// ChatStatusBar —— 房间级的**两件静默**：谁在等你、谁没动。
 //
 // 它原先还管第三件「谁在跑」（2026-11-24 三合一）。用户当天又裁了一刀：
 // **「正在调用 bash… 44s」只留一处 —— 轮次最下面那一行**（`TurnFooter`）。
@@ -41,7 +41,7 @@ export interface StatusChipsProps {
     onJump: (askId: string) => void;
 }
 
-/** 纯渲染：不碰 store（SSR 就能测）。数据壳见下面的 `RoomStatusBar` */
+/** 纯渲染：不碰 store（SSR 就能测）。数据壳见下面的 `ChatStatusBar` */
 export function StatusChips({ bots, asks, stuck, now, onJump }: StatusChipsProps) {
     const stuckLines = stuck.flatMap((delivery) => {
         const note = deliveryNoteOf({ state: delivery.state, updatedAt: delivery.updatedAt, live: false, now });
@@ -103,7 +103,7 @@ export function StatusChips({ bots, asks, stuck, now, onJump }: StatusChipsProps
  *
  * `live` 仍然要算（只是不再渲染）：它是「脱钩」的判据，取自 speaking 与 progress 两处事实。
  */
-export function RoomStatusBar({ roomId, surfaceId }: { roomId: string; surfaceId: string }) {
+export function ChatStatusBar({ roomId, surfaceId }: { roomId: string; surfaceId: string }) {
     const shell = useStore();
     const conversation = React.useMemo(() => conversationOf(roomId), [roomId]);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);

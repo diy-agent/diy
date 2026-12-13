@@ -1,4 +1,4 @@
-// server/sample-rooms.ts —— diy2 的**示例容器**定义 + 种入逻辑（一份实现，两处消费）。
+// server/sample-chats.ts —— diy2 的**示例容器**定义 + 种入逻辑（一份实现，两处消费）。
 //
 // ⚠️ **启动路径不 import 这个文件**（2026-11-29 用户裁）。消费方只有两个：
 //   1. `scripts/seed-diy2-sample.mts`（`./sha.sh seed`）—— 开发数据根
@@ -16,10 +16,10 @@
 //     没有该类型的角色 = 零成员 = 发消息没人应答
 
 import { newEntityId, type Store } from '@diy-agent/entity-runtime';
-import type { Room } from '@diy-agent/protocol';
+import type { Chat } from '@diy-agent/protocol';
 
 /** 三个示例容器：与删掉之前 `seed()` 里那三个常量逐字相同（id 固定，幂等靠它） */
-export const SAMPLE_ROOMS: readonly Room[] = [
+export const SAMPLE_ROOMS: readonly Chat[] = [
     {
         id: 'proj:diy',
         type: 'project',
@@ -67,7 +67,7 @@ export function seedSampleRooms(store: Store, options: { force?: boolean } = {})
     for (const sample of SAMPLE_ROOMS) {
         // 每个房间一个 bot，取该类型的出厂值（2026-12-09 起没有出生模板可派生）
         const members = [{ botId: store.ensureBot(sample.type, sample.id) }];
-        const spec: Room = { ...sample, members };
+        const spec: Chat = { ...sample, members };
         if (existing.has(sample.id) && !force) {
             // 已存在：什么都不写 —— 成员是 `bots.domain_id` 派生的（2026-12-10 起没有成员表）
             result.kept.push(sample.id);

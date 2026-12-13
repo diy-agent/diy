@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createRoomContext, type RoomContextOptions } from '../src/system-context';
+import { createRoomContext, type ChatContextOptions } from '../src/system-context';
 import { unitBoard } from '../src/units';
 import { clearWatchCache } from '../src/watch-cache';
 
@@ -83,7 +83,7 @@ function fixture(): Env {
 }
 
 function make(env: Env): ReturnType<typeof createRoomContext> {
-    const opts: RoomContextOptions = {
+    const opts: ChatContextOptions = {
         spec: env.spec as never,
         cwd: env.repo,
         skillsRoot: env.skillsRoot,

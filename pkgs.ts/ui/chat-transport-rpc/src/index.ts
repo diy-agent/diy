@@ -4,7 +4,7 @@
 // （只留 `/api/info` 给探活）。包名暂时保留，避免一次跨包重命名掩盖真正的改动。
 //
 // 一条连接两用：
-//   · 命令：`diy2.rooms.list` / `diy2.chat.chat` …（unary，受理即返）
+//   · 命令：`diy2.chat.list` / `diy2.chat.chat` …（unary，受理即返）
 //   · 事件：`room({ room })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
@@ -19,7 +19,7 @@ import type {
     CompactOutcome,
     Delivery,
     Item,
-    Room,
+    Chat,
     SessionInfo,
     Snapshot,
     StreamEvent,
@@ -339,8 +339,8 @@ export interface DraftEntry {
     updatedAt: number;
 }
 
-/** 侧栏投影：列表接口比 Room 多这几个字段（pendingAskTitles = 未结提问的题干，给侧栏 ? 的 tooltip） */
-export type RoomRow = Room & {
+/** 侧栏投影：列表接口比 Chat 多这几个字段（pendingAskTitles = 未结提问的题干，给侧栏 ? 的 tooltip） */
+export type ChatRow = Chat & {
     /*
      * 域字段平铺（2026-12-11，u248）：名字 / 状态 / 归属 / 目录的**真源在域上**，
      * `data` 里那份是房间替它抄的快照。UI 逐步改读这些，最后一处换完再删 `data`。
@@ -422,11 +422,11 @@ export class RpcChatClient implements ChatClient {
 
     // ── 命令面（UI 直接用：store / drafts / TaskPanel）──────────────
 
-    readonly rooms = {
-        list: (): Promise<RoomRow[]> => this.call('rooms.list', {}),
+    readonly chat = {
+        list: (): Promise<ChatRow[]> => this.call('chat.list', {}),
         /** 以指定 bot 身份往房间发一条（author 必传，没有默认值） */
         post: (input: { id: string; text: string; author: string }): Promise<{ ok: boolean }> =>
-            this.call('rooms.post', input),
+            this.call('chat.post', input),
         /*
          * 建 / 改 / 删 **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
          * 那是域写入，不是「房间」的动作。这里只留会话级的三件事（列 / 发言 / 未读水位）。
@@ -436,7 +436,7 @@ export class RpcChatClient implements ChatClient {
          * 服务端只前进不后退，所以重复 / 迟到的上报都安全。
          */
         markRead: (id: string, seq?: number): Promise<unknown> =>
-            this.call('rooms.markRead', seq === undefined ? { id } : { id, seq }),
+            this.call('chat.markRead', seq === undefined ? { id } : { id, seq }),
     };
 
     /** 任务的增删改（2026-12-11，u248：从 `rooms.*` 分出来） */
@@ -446,20 +446,20 @@ export class RpcChatClient implements ChatClient {
             title: string;
             dir?: string;
             body?: string;
-        }): Promise<Room> => this.call('tasks.create', input),
+        }): Promise<Chat> => this.call('tasks.create', input),
         update: (input: {
             id: string;
             title?: string;
             status?: 'open' | 'closed';
             data?: Record<string, unknown>;
-        }): Promise<Room> => this.call('tasks.update', input),
+        }): Promise<Chat> => this.call('tasks.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
     };
 
     /** 项目的增删改（同上） */
     readonly projects = {
-        create: (input: { name: string; dir?: string }): Promise<Room> => this.call('projects.create', input),
-        update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Room> =>
+        create: (input: { name: string; dir?: string }): Promise<Chat> => this.call('projects.create', input),
+        update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Chat> =>
             this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
     };

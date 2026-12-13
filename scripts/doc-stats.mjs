@@ -45,8 +45,16 @@ export const QUERIES = {
         label: '实体（按类型）',
         sql: 'select type, count(*) as n from entities group by type order by type',
         unit: '',
+        // 2026-12-12：`entities` 表已退役（身份存在性由 tasks / projects / flow_runs / bots 回答）
+        retired: '`entities` 表已退役（存在性由 `tasks` / `projects` / `flow_runs` / `bots` 回答）',
     },
-    'rooms-v0': { label: '房间（rooms_v0）', sql: 'select count(*) as n from rooms_v0', unit: '个房间' },
+    'rooms-v0': {
+        label: '房间（rooms_v0）',
+        sql: 'select count(*) as n from rooms_v0',
+        unit: '个房间',
+        // 2026-12-12：271-drop-legacy 把旧表删了（下面的 rooms-with-entries / rooms-in-items 是现役口径）
+        retired: '`rooms_v0` 已删（271-drop-legacy；现役口径看「有聊天记录的房 / 出现过消息的房」）',
+    },
     'rooms-with-entries': {
         label: '有聊天记录的房',
         // 2026-12-11（u240）：`room_entries` 退役，公共日志改成 item 的派生视图 ——
@@ -71,13 +79,27 @@ export const QUERIES = {
         // 表不在了就写一句人话，而不是让整条 check-docs 崩在 SQL 上 —— 文档块照样是生成物。
         retired: '会话快照已迁到 `<home>/sessions/*.jsonl`（`session_state` 表已退役）',
     },
-    'bots-v0': { label: '旧 bot 表（bots_v0）', sql: 'select count(*) as n from bots_v0', unit: '条' },
+    'bots-v0': {
+        label: '旧 bot 表（bots_v0）',
+        sql: 'select count(*) as n from bots_v0',
+        unit: '条',
+        // 2026-12-12：271-drop-legacy 删了；现役是 `bots`
+        retired: '`bots_v0` 已删（271-drop-legacy；现役是 `bots`）',
+    },
     'bot-profiles': {
         label: 'bot 模板（bot_profiles）',
         sql: 'select count(*) as n from bot_profiles',
         unit: '个模板',
+        // 2026-12-12：drop-bot-profiles 迁移把出生模板删了（064：不再有模板这一层）
+        retired: '`bot_profiles` 已删（出生模板退役，064）',
     },
-    'room-members': { label: '房间成员（room_members）', sql: 'select count(*) as n from room_members', unit: '条' },
+    'room-members': {
+        label: '房间成员（room_members）',
+        sql: 'select count(*) as n from room_members',
+        unit: '条',
+        // 2026-12-12：成员由 `bots` + 会话归属回答（一房一 bot 之后没有成员表）
+        retired: '`room_members` 已删（一房一 bot 之后成员由 `bots` 与归属回答）',
+    },
 };
 
 function dbPath(argv) {
