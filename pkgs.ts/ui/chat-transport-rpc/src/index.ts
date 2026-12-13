@@ -775,6 +775,7 @@ export class RpcChatClient implements ChatClient {
             answered: Snapshot['answeredAsks'];
             speaking?: Snapshot['speaking'];
             runningTurns?: Snapshot['runningTurns'];
+            progress?: Snapshot['progress'];
             turnSettlements?: Snapshot['turnSettlements'];
             total?: number;
             hasMore?: boolean;
@@ -790,6 +791,8 @@ export class RpcChatClient implements ChatClient {
             ...(history.speaking === undefined ? {} : { speaking: history.speaking }),
             // 同上：老服务端没有 runningTurns 时客户端退回用条目时刻
             ...(history.runningTurns === undefined ? {} : { runningTurns: history.runningTurns }),
+            // 快照那一刻「在干什么」（2026-12-13）：不给的话首屏只能等下一次事实变化
+            ...(history.progress === undefined ? {} : { progress: history.progress }),
             // 每一轮的结算事实（落盘）：没有它的老服务端 = 历史轮次没有结算行（与 11-27 之前同形）
             ...(history.turnSettlements === undefined ? {} : { turnSettlements: history.turnSettlements }),
         };

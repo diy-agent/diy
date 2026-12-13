@@ -3,6 +3,7 @@
 import { normalizeAskRequest } from '@diy-agent/protocol';
 
 import type { BotProgress } from './progress';
+import type { ProgressStage } from './types';
 import type { TurnSettlement } from './timeline';
 import type { AnsweredAsk, AskRequest, Delivery, Item, StreamEvent } from './types';
 
@@ -283,6 +284,23 @@ export function fromSnapshot(snapshot: {
     speaking?: string[];
     runningTurns?: Array<{ botId: string; turnId: string; startedAt: number }>;
     /**
+     * 快照那一刻的进展事实（在跑的那几轮「此刻在干什么」）。
+     *
+     * 以前这里是空的，理由写着「刷完等第一条 tick（≤5s）再回来」—— 但 tick 只在**事实变了**
+     * 时才发（2026-12-13 实测）：一个跑了 13 分钟的轮次在你打开页面后可能一分钟都不变，
+     * 界面就一直以为「没有进展」，退化成「疑似卡住」。现在随快照一起给。
+     */
+    progress?: Array<{
+        botId: string;
+        turnId: string;
+        awaiting: string;
+        step?: number;
+        toolStartedAt?: number;
+        idleMs: number;
+        alive: boolean;
+        stage: ProgressStage;
+    }>;
+    /**
      * 跑过的每一轮的结算事实（服务端落盘那份）。
      *
      * 不填这个的后果是：刷新后历史轮次没有 `endedAt` → `turnSettleOf` 返 undefined →
@@ -373,8 +391,22 @@ export function fromSnapshot(snapshot: {
                 ]),
             ),
         },
-        // 同理：进展事实也只在连接里活，刷完等第一条 tick（≤5s）再回来
-        progress: {},
+        // 进展事实随快照一起给（上面 `progress` 的注释）：新开页面 / 重连也有「此刻在干什么」
+        progress: Object.fromEntries(
+            (snapshot.progress ?? []).map((row) => [
+                row.botId,
+                {
+                    awaiting: row.awaiting,
+                    ...(row.step === undefined ? {} : { step: row.step }),
+                    ...(row.toolStartedAt === undefined ? {} : { toolStartedAt: row.toolStartedAt }),
+                    idleMs: row.idleMs,
+                    // 收到时刻：本地自走从这里起算（服务端时钟不可比）
+                    at: Date.now(),
+                    alive: row.alive,
+                    stage: row.stage,
+                } satisfies BotProgress,
+            ]),
+        ),
         // 重试更是一次性宣告：刷新后要么它还活着（下一次 retry 事件会到）、要么已经结束
         retrying: {},
     };

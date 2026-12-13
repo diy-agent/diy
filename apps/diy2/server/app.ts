@@ -2594,6 +2594,18 @@ export async function createDiy2App(opts: {
                         // 在跑的那几轮从何时开始：刷新后消息头 / 「已用 Ns」靠它，
                         // 不能由客户端拿条目时刻去估（收轮时会跟 turn.end 给的 startedAt 跳一下）
                         runningTurns: actor.runningTurns(),
+                        // 快照那一刻「在干什么」（2026-12-13）：progress 事件只在事实变化时才发，
+                        // 新开的页面 / 重连拿不到当前值，首屏就会退化成「本轮跑了 ≥180s ⇒ 疑以卡住」。
+                        progress: actor.progressFacts().map((row) => ({
+                            botId: row.botId,
+                            turnId: row.turnId,
+                            awaiting: row.fact.awaiting,
+                            step: row.fact.step,
+                            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
+                            idleMs: row.fact.idleMs,
+                            alive: row.fact.alive,
+                            stage: row.stage,
+                        })),
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
                         turnSettlements: actor.turnSettlements(),

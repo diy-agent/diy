@@ -82,6 +82,34 @@ describe('快照里的 running（服务端事实）', () => {
         const state = fromSnapshot({ items: [item({ status: 'streaming' })], deliveries: [] });
         expect(state.speaking).toEqual(['b1']);
     });
+
+    // 2026-12-13：首屏没有「在干什么」就会退化成「疑似卡住」（progress 只在事实变了时发）
+    it('快照里带 progress ⇒ 首屏就有当前阶段（不等下一次事实变化）', () => {
+        const state = fromSnapshot({
+            items: [],
+            deliveries: [],
+            speaking: ['b1'],
+            progress: [
+                {
+                    botId: 'b1',
+                    turnId: 't1',
+                    awaiting: 'tool:bash',
+                    step: 3,
+                    toolStartedAt: 1_000,
+                    idleMs: 2_000,
+                    alive: false,
+                    stage: 'quiet',
+                },
+            ],
+        });
+        expect(state.progress['b1']).toMatchObject({
+            awaiting: 'tool:bash',
+            step: 3,
+            toolStartedAt: 1_000,
+            idleMs: 2_000,
+            alive: false,
+        });
+    });
 });
 
 describe('轮次时刻（消息头 + 结算行读它）', () => {
