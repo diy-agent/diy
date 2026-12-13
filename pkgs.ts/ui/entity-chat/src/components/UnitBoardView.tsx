@@ -70,7 +70,6 @@ function WorkCard({
     onToggle,
     onClose,
     onAcceptAll,
-    onAnnotate,
 }: {
     roomId: string;
     unit: UnitItem;
@@ -80,12 +79,7 @@ function WorkCard({
     onClose: (closed: boolean) => void;
     /** 人点「全部验收」：一次把这条的验收勾满并关掉（降门槛，2026-12-09 用户裁） */
     onAcceptAll: () => void;
-    /** 写一句意见（2026-12-13 起意见归批次；这条参数暂时还在，等批次批注搬完再撤） */
-    onAnnotate: (text: string) => Promise<boolean>;
 }): React.JSX.Element {
-    const [noteOpen, setNoteOpen] = React.useState(false);
-    const [noteText, setNoteText] = React.useState('');
-    const [noteBusy, setNoteBusy] = React.useState(false);
     // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
     const requirement = unit.requirement;
     const meta = unitStatusMeta(unit.status, false);
@@ -93,11 +87,10 @@ function WorkCard({
      * todo 已经不在 unit 上（2026-12-12 用户：批次是容器 —— plan / todos / 验收都归批次），
      * 所以这张卡只回答「要什么」；「完成 / 取消」仍是人的两个动作。
      */
-    const openNotes = unit.reviewNotes.filter((note) => !note.resolved);
-    const toFix = openNotes.filter((note) => !note.botDone).length;
-    const toCheck = openNotes.length - toFix;
-    // 最近一条没处理的批注（卡面只留一句话；全文在展开区的「我的意见」里）
-    const latestNote = openNotes.length === 0 ? undefined : openNotes[openNotes.length - 1];
+    /*
+     * 人的意见已经归到批次上（2026-12-13 用户裁）：条目卡上不再有批注、也不再有「待改 / 待复查」记号 ——
+     * 批注只在一处（批次卡），这条只回答「要什么」+「做没做完」。
+     */
     return (
         // 层次（2026-12-09 人报「卡片间层次要有」）：
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
@@ -144,71 +137,12 @@ function WorkCard({
                         <span className={`size-2 rounded-full ${meta.dot}`} />
                         {meta.label}
                     </span>
-                    {unit.number > 0 && (
-                        <button
-                            type="button"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                locateUnit(unit.id);
-                            }}
-                            title="在左栏定位这一条"
-                            className="shrink-0 rounded-sm px-0.5 font-mono text-foreground/60 hover:bg-foreground/10"
-                        >
-                            #{unit.number}
-                        </button>
-                    )}
                     {/*
                      * 人的两个动作（2026-12-10 用户裁：「把等你验收和关闭合并为 2 个按钮，完成、取消」）：
                      * · 完成 = 我验收了，收口（`units.accept`）
                      * · 取消 = 不要了（关掉未完成 = 取消，`units.close`）
                      * 已关闭的卡只剩「重开」—— 那是第三态，不与这两颗并列。
                      */}
-                    {/* 批注两档（2026-12-10）：待改归 bot、待复查归人 —— 人才知道什么时候回来看 */}
-                    {/* 状态用**小圆点 + 文字**，不要整颗染色（2026-12-10 用户：颜色太多会读成另一种状态）。
-                        amber = 等 bot 改，sky = 等你看 —— 颜色只当记号，力量留给动作按钮。 */}
-                    {/* 2026-12-12 用户：三处都要、文字换图标；图标要能解释（tooltip）也要能点（展开看意见） */}
-                    {toFix > 0 && (
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <button
-                                        type="button"
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            if (!expanded) onToggle();
-                                        }}
-                                        aria-label={`${String(toFix)} 条意见还没改（bot 的活）—— 点开这条看意见`}
-                                        className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground hover:text-foreground"
-                                    >
-                                        <Pencil className="size-3 text-amber-500" aria-hidden />
-                                        {toFix}
-                                    </button>
-                                }
-                            />
-                            <TooltipContent>{`${String(toFix)} 条意见还没改（bot 的活）—— 点开看意见`}</TooltipContent>
-                        </Tooltip>
-                    )}
-                    {toCheck > 0 && (
-                        <Tooltip>
-                            <TooltipTrigger
-                                render={
-                                    <button
-                                        type="button"
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            if (!expanded) onToggle();
-                                        }}
-                                        aria-label={`${String(toCheck)} 条改完了、等你复查 —— 点开这条看意见`}
-                                        className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground hover:text-foreground"
-                                    >
-                                        <Eye className="size-3 text-sky-500" aria-hidden />
-                                        {toCheck}
-                                    </button>
-                                }
-                            />
-                            <TooltipContent>{`${String(toCheck)} 条改完了、等你复查 —— 点开看意见`}</TooltipContent>
-                        </Tooltip>
-                    )}
                     {unit.status === 'closed' ? (
                                                 <Button
                             variant="ghost"
@@ -275,19 +209,12 @@ function WorkCard({
                 >
                     <Markdown text={requirement} />
                 </div>
-                {/* 最近一条没处理的批注（2026-12-12 用户：展开前也要能看见）—— 一句话 + 谁写的 */}
-                {!expanded && latestNote !== undefined && (
-                    <div className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                        <MessageSquare className="size-3 shrink-0" aria-hidden />
-                        <span className="min-w-0 truncate">{latestNote.text}</span>
-                    </div>
-                )}
             </div>
             {expanded && (
                 // 展开区是**下沉的面**：浅色主题里 `background` 与 `card` 同为白，只有 `muted` 沉得下去；
                 // 深色主题里 muted 比 card 略亮，读作「同一张卡里换了一层」—— 两个方向都对。
                 <div className="border-t border-border bg-muted/40">
-                    <UnitNeedDetail roomId={roomId} unitId={unit.id} onAnnotate={onAnnotate} />
+                    <UnitNeedDetail roomId={roomId} unitId={unit.id} />
                 </div>
             )}
         </div>
@@ -403,7 +330,6 @@ function OpenBatchForm({
 function WorkList({
     roomId,
     units,
-    filter,
     expanded,
     onToggle,
     onClose,
@@ -411,7 +337,8 @@ function WorkList({
     onAcceptBatch,
     onKick,
     onOpenUnit,
-    onAnnotate,
+    onAnnotateBatch,
+    onResolveNote,
     closedOrder,
     batch,
     onSaveBatch,
@@ -419,8 +346,6 @@ function WorkList({
 }: {
     roomId: string;
     units: readonly UnitItem[];
-    /** 头部计数按钮的筛选态（2026-12-10 用户裁：计数不该只是数字，点一下就只看那批） */
-    filter: UnitFilter;
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
     onClose: (id: string, closed: boolean) => void;
@@ -429,9 +354,12 @@ function WorkList({
     onAcceptBatch: () => void;
     /** 踢出：把一条从当前批移走（那条回待选池） */
     onKick: (id: string) => void;
-    /** 从批次卡点进来：展开那条需求并滚到它（看批注全文） */
+    /** 从批次卡点进来：展开那条需求并滚到它 */
     onOpenUnit: (id: string) => void;
-    onAnnotate: (id: string, text: string) => Promise<boolean>;
+    /** 写一条批注（**对整批**，2026-12-13 用户裁：意见只挂在批次上） */
+    onAnnotateBatch: (text: string) => Promise<boolean>;
+    /** 收掉一条批注（复查通过） */
+    onResolveNote: (noteId: string) => Promise<boolean>;
     /** 历史顺序（服务端已按「最后关闭时间」倒序）—— 刚完成/取消的那条排最前 */
     closedOrder: readonly string[];
     /** 这个任务**当前的批**（`task_batches` 里 status='active' 那条）；null = 没有 */
@@ -441,13 +369,10 @@ function WorkList({
     /** 放弃这批（条目回池、不关） */
     onCloseBatch: () => void;
 }): React.JSX.Element {
-    // todo 不再长在 unit 上（批次是容器），所以「等你验收 / 没拆事」两档筛选跟着退役
-    const matches = (unit: UnitItem): boolean =>
-        filter === 'all'
-            ? true
-            : filter === 'toFix'
-              ? unit.reviewNotes.some((note) => !note.resolved && !note.botDone)
-              : unit.reviewNotes.some((note) => note.botDone && !note.resolved);
+    /*
+     * 批注搬去批次卡之后，「待改 / 待复查」两档筛选跟着退役（2026-12-13）：
+     * 它们是按**单条**的意见算的，而意见现在只有一份、挂在批上。
+     */
     /*
      * 池子 = **没进当前批次**的 open 条目（2026-12-12 用户定：批次是**容器**）。
      *
@@ -455,7 +380,7 @@ function WorkList({
      * 那会让同一条需求在一屏里出现两次，也说不清它到底属于谁）。
      */
     const batchIds = new Set(batch?.requirements ?? []);
-    const current = units.filter((unit) => unit.status !== 'closed' && matches(unit) && !batchIds.has(unit.id));
+    const current = units.filter((unit) => unit.status !== 'closed' && !batchIds.has(unit.id));
     const closedRank = new Map(closedOrder.map((id, index) => [id, index]));
     const history = units
         .filter((unit) => unit.status === 'closed')
@@ -483,22 +408,11 @@ function WorkList({
             onToggle={() => onToggle(unit.id)}
             onClose={(closed) => onClose(unit.id, closed)}
             onAcceptAll={() => onAcceptAll(unit.id)}
-            onAnnotate={(text) => onAnnotate(unit.id, text)}
         />
     );
 
     return (
         <>
-            {/* 筛选态说清楚现在看的是什么，空结果也有话说（不白屏、不让人以为数据丢了） */}
-            {filter !== 'all' && (
-                <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground">
-                    只看
-                    {filter === 'toFix' ? '「待改」' : '「待复查」'}
-                    ：
-                    {String(current.length)} 条
-                    {' · '}点「工作」看全部
-                </div>
-            )}
             {/* 当前工作包（2026-12-12）：四套呈现方案待人选（`BatchPanel`）——
                 批级内容（做法 / 统一的勾 / 验收场景 / worktree）只长在这里一份。 */}
             {batch !== null ? (
@@ -509,6 +423,8 @@ function WorkList({
                     onKick={onKick}
                     onClose={onCloseBatch}
                     onOpenUnit={onOpenUnit}
+                    onAnnotate={onAnnotateBatch}
+                    onResolveNote={onResolveNote}
                 />
             ) : (
                 <OpenBatchForm pool={current} onCreate={onSaveBatch} />
@@ -564,12 +480,9 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
     // 任务级产物（`unit_id = ''`）：整个任务共用的东西，**只在这一处列一次**。
     // 以前它们会出现在每一条需求的详情里（2026-11-29 用户报「每个 goal 里都有一样的产物」）。
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
-    /** 头部计数的筛选态（再点一次同一颗 = 取消筛选） */
-    const [filter, setFilter] = React.useState<UnitFilter>('all');
-    const toggleFilter = (next: UnitFilter): void => setFilter((prev) => (prev === next ? 'all' : next));
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate } =
+    const { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate, resolveNote } =
         useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
@@ -620,9 +533,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
 
     const loading = board === null;
     const units = board?.rows ?? [];
-    // 「等你验收 / 没拆事」两个计数跟着退役（它们都建立在 unit.todos 上，todos 已归批次）
-    const toFixCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => !n.resolved && !n.botDone)).length;
-    const toCheckCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => n.botDone && !n.resolved)).length;
+    // 批注只在批次卡上（2026-12-13）：头部不再有「待改 / 待复查」两档计数与筛选
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     return (
@@ -633,48 +544,10 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                 <span className="min-w-0 truncate text-sm font-medium text-foreground">{roomTitle(room)}</span>
                 {board !== null && (
                     <span className="flex shrink-0 items-center gap-1.5 text-xs">
-                        {/* 平铺之后只有一种计数：「工作 N」 —— 目标/需求两级已经没有了。
-                            有值的才染色（在做 0 不染蓝、缺验收 0 不染黄）：颜色只标“有事”。
-                            2026-12-10：它们同时是**筛选器** —— 点一下只看那批，再点取消。 */}
-                        <button
-                            type="button"
-                            onClick={() => setFilter('all')}
-                            aria-current={filter === 'all' ? 'true' : undefined}
-                            title="全部工作条目"
-                            className={`rounded-sm px-1.5 py-0.5 ${
-                                filter === 'all'
-                                    ? 'bg-foreground/10 text-foreground'
-                                    : 'bg-muted text-muted-foreground hover:bg-muted/70'
-                            }`}
-                        >
+                        {/* 一种计数：「工作 N」（批注只在批次卡上，所以这里不再有「待改 / 待复查」两档） */}
+                        <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">
                             工作 <span className="tabular-nums text-foreground">{units.length}</span>
-                        </button>
-                        {toFixCount > 0 && (
-                            <button
-                                type="button"
-                                onClick={() => toggleFilter('toFix')}
-                                aria-current={filter === 'toFix' ? 'true' : undefined}
-                                title={`${String(toFixCount)} 条批注等着你改 —— 点一下只看这批`}
-                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
-                                    filter === 'toFix' ? 'bg-foreground/10' : 'hover:bg-muted'
-                                }`}
-                            >
-                                待改 <span className="tabular-nums text-foreground">{toFixCount}</span>
-                            </button>
-                        )}
-                        {toCheckCount > 0 && (
-                            <button
-                                type="button"
-                                onClick={() => toggleFilter('toCheck')}
-                                aria-current={filter === 'toCheck' ? 'true' : undefined}
-                                title={`${String(toCheckCount)} 条改完了、等你复查 —— 点一下只看这批`}
-                                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-muted-foreground ${
-                                    filter === 'toCheck' ? 'bg-foreground/10' : 'hover:bg-muted'
-                                }`}
-                            >
-                                待复查 <span className="tabular-nums text-foreground">{toCheckCount}</span>
-                            </button>
-                        )}
+                        </span>
                     </span>
                 )}
                 {roomArtifacts.length > 0 && (
@@ -795,7 +668,6 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                         units={units}
                         expanded={expanded}
                         onToggle={toggleExpanded}
-                        filter={filter}
                         onClose={(id, closed) => setClosed(id, closed)}
                         onAcceptAll={(id) => acceptAll(id)}
                         onAcceptBatch={() => void acceptBatch()}
@@ -807,7 +679,8 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                                 document.getElementById(`unit-${id}`)?.scrollIntoView({ block: 'center' });
                             });
                         }}
-                        onAnnotate={(id, text) => annotate(id, text)}
+                        onAnnotateBatch={(text) => annotate(text)}
+                        onResolveNote={(noteId) => resolveNote(noteId)}
                         closedOrder={board?.closed ?? []}
                         batch={board?.batch ?? null}
                         onSaveBatch={(title, requirements) => saveBatch({ title, requirements })}

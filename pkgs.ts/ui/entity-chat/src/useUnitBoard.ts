@@ -48,7 +48,10 @@ export function useUnitBoard(roomId: string): {
     /** 放弃这批（条目回池、不关） */
     closeBatch: () => Promise<void>;
     /** 退回并留一句批注（不满意时；条目会回到 open） */
-    annotate: (unit: string, text: string) => Promise<boolean>;
+    /** 写一条批注（**对整批**，2026-12-13 用户裁） */
+    annotate: (text: string) => Promise<boolean>;
+    /** 收掉一条批注（按批注改完、复查通过） */
+    resolveNote: (noteId: string) => Promise<boolean>;
 } {
     const [board, setBoard] = React.useState<UnitBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
@@ -164,9 +167,22 @@ export function useUnitBoard(roomId: string): {
     );
 
     const annotate = React.useCallback(
-        async (unit: string, text: string): Promise<boolean> => {
+        async (text: string): Promise<boolean> => {
             try {
-                await diy2.units.annotate(roomId, unit, text);
+                await diy2.units.batches.annotate(roomId, text);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [roomId, load],
+    );
+    const resolveNote = React.useCallback(
+        async (noteId: string): Promise<boolean> => {
+            try {
+                await diy2.units.batches.resolveNote(roomId, noteId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -177,5 +193,5 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
-    return { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate };
+    return { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate, resolveNote };
 }

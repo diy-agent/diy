@@ -611,6 +611,21 @@ export interface BatchGit {
  *   · 引用**单向**：批次持有 `requirements`（unit id，有序 = 做的顺序），unit 不存 batch。
  *   · 批次不是父节点，unit 不升级成容器（账本仍然只有一级）。
  */
+/** 批次上一条「人的意见」的三态（2026-12-13 用户裁：批注只挂在批次上） */
+export type BatchNoteState = 'todo' | 'check' | 'done';
+
+export interface BatchNote {
+    /** 批内唯一（`n1` / `n2`…）：bot 盖章、人收掉都靠它 */
+    id: string;
+    /** 人写的那句「哪里不行」 */
+    text: string;
+    /** todo = 等 bot 改；check = bot 说改完了、等人复查；done = 人收掉 */
+    state: BatchNoteState;
+    /** bot 的答复（改在哪）；空 = 还没答 */
+    reply: string;
+    at: number;
+}
+
 export interface BatchRecord {
     taskId: string;
     /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」）；已关的批号不回收 */
@@ -628,6 +643,8 @@ export interface BatchRecord {
     /** 跨条硬约束（可空）：「基座不认识插件」这类整批不能破的约束 */
     invariant: string;
     git: BatchGit;
+    /** 人的意见（一批一份；按写的时间正序）。没收掉的会挡住收批 */
+    notes: BatchNote[];
     status: BatchStatus;
     createdAt: number;
     /** 收批时刻；`null` = 还开着 */
@@ -641,6 +658,8 @@ export interface BatchRecord {
 export interface BatchInput {
     taskId: string;
     id?: string;
+    /** 整列替换（只有批注的写手该动它：`annotateBatchNote` / `replyBatchNote` / `resolveBatchNote`） */
+    notes?: BatchNote[];
     title?: string;
     requirements?: readonly string[];
     plan?: string;
@@ -822,6 +841,15 @@ export interface Store {
      * 关单条仍走人的 `unit_update`/`units.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
      */
     acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] };
+    /**
+     * 人写一条批注（2026-12-13 用户裁：只挂在批次上，永远对整批）。
+     * 写手只有人；bot 只能 `replyBatchNote` 盖章。
+     */
+    annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord;
+    /** bot 盖章：`todo → check`（必须写一句「改在哪」） */
+    replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord;
+    /** 人收掉：`check → done`（收掉是人的动作） */
+    resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
     /** 踢出：把一条从 `requirements` 移走（批照常交付，该条回待选池）；返回改后的批 */
     dropBatchRequirement(taskId: string, unitId: string, batchId?: string): BatchRecord;
 
@@ -1852,6 +1880,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             accept       TEXT NOT NULL DEFAULT '',
             invariant    TEXT NOT NULL DEFAULT '',
             git          TEXT NOT NULL DEFAULT '{}',
+            -- 人的意见（2026-12-13）：一批一份，三态一条（todo 等 bot 改 / check 等人复查 / done 收掉）
+            notes        TEXT NOT NULL DEFAULT '[]',
             status       TEXT NOT NULL DEFAULT 'active',
             created_at   INTEGER NOT NULL,
             closed_at    INTEGER,
@@ -2460,6 +2490,31 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         return { worktree: pick('worktree'), branch: pick('branch'), pr: pick('pr') };
     };
 
+    const readBatchNotes = (raw: unknown): BatchNote[] => {
+        if (typeof raw !== 'string' || raw === '') return [];
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            return [];
+        }
+        if (!Array.isArray(parsed)) return [];
+        const out: BatchNote[] = [];
+        for (const item of parsed) {
+            if (typeof item !== 'object' || item === null) continue;
+            const row = item as Record<string, unknown>;
+            const state = String(row['state'] ?? 'todo');
+            out.push({
+                id: String(row['id'] ?? ''),
+                text: String(row['text'] ?? ''),
+                state: (state === 'check' || state === 'done' ? state : 'todo') as BatchNoteState,
+                reply: String(row['reply'] ?? ''),
+                at: Number(row['at'] ?? 0),
+            });
+        }
+        return out.filter((note) => note.id !== '');
+    };
+
     const readBatchRow = (row: Record<string, unknown>): BatchRecord => ({
         taskId: String(row['task_id']),
         id: String(row['id']),
@@ -2470,6 +2525,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         accept: String(row['accept'] ?? ''),
         invariant: String(row['invariant'] ?? ''),
         git: parseBatchGit(row['git']),
+        notes: readBatchNotes(row['notes']),
         status: String(row['status'] ?? 'active') as BatchStatus,
         createdAt: Number(row['created_at']),
         closedAt: row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']),
@@ -2550,16 +2606,17 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             accept: input.accept ?? previous?.accept ?? '',
             invariant: input.invariant ?? previous?.invariant ?? '',
             git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...(input.git ?? {}) },
+            notes: input.notes ?? previous?.notes ?? [],
             status,
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
             closedAt:
                 status === 'closed' ? input.closedAt ?? previous?.closedAt ?? now : null,
         };
         db.prepare(
-            'INSERT INTO task_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, status, created_at, closed_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, notes, status, created_at, closed_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, accept=?, ' +
-                'invariant=?, git=?, status=?, closed_at=?',
+                'invariant=?, git=?, notes=?, status=?, closed_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -2570,6 +2627,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             record.accept,
             record.invariant,
             JSON.stringify(record.git),
+            JSON.stringify(record.notes),
             record.status,
             record.createdAt,
             record.closedAt,
@@ -2580,6 +2638,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             record.accept,
             record.invariant,
             JSON.stringify(record.git),
+            JSON.stringify(record.notes),
             record.status,
             record.closedAt,
         );
@@ -2605,6 +2664,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
     const acceptBatchUnits = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
         if (batch.status !== 'active') throw new Error(`批 ${batch.id} 已经收过了`);
+        const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
+        if (pendingNotes.length > 0) {
+            throw new Error(
+                `批 ${batch.id} 还有 ${String(pendingNotes.length)} 条批注没收掉（「${(pendingNotes[0]?.text ?? '').slice(0, 40)}」）` +
+                    '——先按批注改完、人复查收掉，再收批',
+            );
+        }
         const pendingTodo = batch.todos.filter((todo) => !todo.done);
         if (pendingTodo.length > 0) {
             throw new Error(
@@ -2620,6 +2686,58 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         }
         const next = writeBatch({ taskId, id: batch.id, status: 'closed', closedAt: Date.now() });
         return { batch: next, closed };
+    };
+
+    /** 批内下一个批注号（`n1` / `n2`…）：号不回收，已收掉的也占着 */
+    const nextBatchNoteId = (notes: readonly BatchNote[]): string =>
+        `n${String(notes.reduce((max, note) => Math.max(max, Number(note.id.replace(/\D/g, '') || 0)), 0) + 1)}`;
+
+    /**
+     * 人写一条批注（2026-12-13 用户裁：只在批次卡上写，永远对整批）。
+     *
+     * 顺手把批里**还 open 的条目**退回去？不退 —— 批注是「这批的活没验收通过」，
+     * 收批本来就被它挡着；单条状态只跟着「做没做完」，不跟「验收过没过」。
+     */
+    const annotateBatchNoteRow = (taskId: string, text: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        const body = text.trim();
+        if (body === '') throw new Error('批注不能为空 —— 说清楚哪里不行');
+        const note: BatchNote = {
+            id: nextBatchNoteId(batch.notes),
+            text: body,
+            state: 'todo',
+            reply: '',
+            at: Date.now(),
+        };
+        return writeBatch({ taskId, id: batch.id, notes: [...batch.notes, note] });
+    };
+
+    /** bot 盖章：`todo → check`（不许跳级：没改完就不能说改完了） */
+    const replyBatchNoteRow = (taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        const note = batch.notes.find((item) => item.id === noteId);
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
+        if (note.state !== 'todo') throw new Error(`这条批注不在「待改」状态（现在是 ${note.state}），不用再盖章`);
+        const body = reply.trim();
+        if (body === '') throw new Error('盖章要写一句「改在哪」—— 人抬头才知道回来复查什么');
+        return writeBatch({
+            taskId,
+            id: batch.id,
+            notes: batch.notes.map((item) => (item.id === noteId ? { ...item, state: 'check', reply: body } : item)),
+        });
+    };
+
+    /** 人收掉：`check → done`（收掉是人的动作，bot 动不了） */
+    const resolveBatchNoteRow = (taskId: string, noteId: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        const note = batch.notes.find((item) => item.id === noteId);
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
+        if (note.state === 'done') throw new Error('这条批注已经收掉了');
+        return writeBatch({
+            taskId,
+            id: batch.id,
+            notes: batch.notes.map((item) => (item.id === noteId ? { ...item, state: 'done' } : item)),
+        });
     };
 
     const dropBatchRequirementUnit = (taskId: string, unitId: string, batchId?: string): BatchRecord => {
@@ -3846,6 +3964,15 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } {
             return acceptBatchUnits(taskId, batchId);
+        },
+        annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord {
+            return annotateBatchNoteRow(taskId, text, batchId);
+        },
+        replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord {
+            return replyBatchNoteRow(taskId, noteId, reply, batchId);
+        },
+        resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord {
+            return resolveBatchNoteRow(taskId, noteId, batchId);
         },
         dropBatchRequirement(taskId: string, unitId: string, batchId?: string): BatchRecord {
             return dropBatchRequirementUnit(taskId, unitId, batchId);

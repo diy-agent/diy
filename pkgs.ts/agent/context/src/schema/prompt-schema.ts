@@ -345,6 +345,18 @@ export const AssembleGlobalsSchema = z.object({
                         .object({ worktree: z.string(), branch: z.string(), pr: z.string() })
                         .optional()
                         .describe('这批活落在哪个 git 现场'),
+                    notes: z
+                        .array(
+                            z.object({
+                                id: z.string().describe('批注 id（`n1` / `n2`…）：盖章时用它'),
+                                text: z.string().describe('人写的「哪里不行」'),
+                                state: z.enum(['todo', 'check']).describe('todo = 等你改；check = 你改完了、等人复查'),
+                                reply: z.string().optional().describe('bot 的答复（改在哪）'),
+                            }),
+                        )
+                        .optional()
+                        .describe('人的意见（只给没收掉的）：**批注挂批次上、永远对整批**；没收掉会挡住收批'),
+                    notesPending: z.number().int().optional().describe('还没收掉的批注条数（>0 时收批会被拒）'),
                 })
                 .optional()
                 .describe('当前批次：工作范围就是它（没有批 = 还不能开工）；做法 / 勾 / 验收只在这份里'),

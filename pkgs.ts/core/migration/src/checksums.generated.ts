@@ -9,6 +9,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'asks-into-events': '3ae73b50cf054720', /* 070-asks-into-events.ts */
     'asks-table': 'de134c2adb304688', /* 090-asks-table.ts */
+    'batch-notes': 'add2e1358c26f881', /* 107-batch-notes.ts */
     'batch-workpack': '91b4e91dc560ab4b', /* 103-batch-workpack.ts */
     'bot-column': '3749cad3fa663d28', /* 100-bot-column.ts */
     'bot-id-refs': '865ee4a2721dc1ed', /* 081-bot-id-refs.ts */
@@ -39,7 +40,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
     'drop-legacy-tables': '921666321d110186', /* 101-drop-legacy-tables.ts */
     'drop-old-workflow': '4ac9fc89c7f232b8', /* 051-drop-old-workflow.ts */
-    'drop-orphan-items': '0b848feccdeed1d0', /* 102-drop-orphan-items.ts */
+    'drop-orphan-items': '0b848feccdeed1d0', /* 106-drop-orphan-items.ts */
     'drop-primary-and-persona-ref': 'c4346d505be65721', /* 034-drop-primary-and-persona-ref.ts */
     'drop-profile-domain': 'b51d39c46a03ac0b', /* 030-drop-profile-domain.ts */
     'drop-room-entries-v0': 'fed0c708aa3db8c5', /* 096-drop-room-entries-v0.ts */

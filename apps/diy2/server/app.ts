@@ -3158,44 +3158,6 @@ export async function createDiy2App(opts: {
                     batches: store.listBatches(input.id),
                 }),
                 /**
-                 * 人写一条批注（2026-12-10 用户裁：「验收不满意时如何批注」）。
-                 *
-                 * 三态一条批注，写手各不相同：
-                 * - 人写 → 待改（bot 的活）；条目顺手回到 `open`（不满意就不算完成）；
-                 * - bot 用 `unit_update notes` 盖上「我改完了」→ 待复查（人的活）；
-                 * - 人点「完成」（`units.accept`）→ 收掉（`resolved=true`，不删）。
-                 *
-                 * 为什么单开一列而不是复用 todo：bot 不该能把人写的话勾掉。
-                 */
-                annotate: async ({ input }) => {
-                    const unit = store.unitOf(input.id, input.unit);
-                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
-                    const text = input.text.trim();
-                    if (text === '') throw new Error('批注不能为空 —— 说清楚哪里不行');
-                    const nextNo = unit.reviewNotes.length + 1;
-                    store.saveUnit({
-                        taskId: input.id,
-                        id: unit.id,
-                        requirement: unit.requirement,
-                        plan: unit.plan,
-                        todos: unit.todos,
-                        reviewNotes: [
-                            ...unit.reviewNotes,
-                            {
-                                id: `n${String(nextNo)}`,
-                                at: Date.now(),
-                                text,
-                                botDone: false,
-                                reply: '',
-                                resolved: false,
-                            },
-                        ],
-                        status: 'open',
-                        owner: unit.owner,
-                    });
-                    return { ok: true, notes: nextNo };
-                },
-                /**
                  * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
                  *
                  * 为什么这条要开在人手上：需求是**人的原话**，bot 只是执行者；人想改口径不该
@@ -3308,6 +3270,21 @@ export async function createDiy2App(opts: {
                         // 只关批、不动条目：条目回待选池（是「不做了」而不是「都做完了」）
                         return { ok: true, batch: store.saveBatch({ taskId: input.id, id, status: 'closed' }) };
                     },
+                    /**
+                     * 人写一条批注（2026-12-13 用户裁：**只在批次卡上写，永远对整批**）。
+                     *
+                     * 为什么不在条目上写：bot 一轮干的是一整批，两份记录它要读两处；
+                     * 而且「这几条都不行 / 这批方向错了」这类话没有单条可以挂。
+                     */
+                    annotate: async ({ input }) => ({
+                        ok: true,
+                        batch: store.annotateBatchNote(input.id, input.text, input.batchId),
+                    }),
+                    /** 人收掉一条批注：`check → done`（bot 只能盖章，收掉必须是人） */
+                    resolveNote: async ({ input }) => ({
+                        ok: true,
+                        batch: store.resolveBatchNote(input.id, input.noteId, input.batchId),
+                    }),
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。

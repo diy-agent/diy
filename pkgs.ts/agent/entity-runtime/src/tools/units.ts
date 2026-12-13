@@ -206,7 +206,8 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_update: tool({
             description:
-                '改一条 unit：requirement、或推状态（open=退回去重做），或回应人的批注。' +
+                '改一条 unit：requirement、或推状态（open=退回去重做）。' +
+                '人的批注挂在**批次**上（`unit_batch` 的 notes），这里不回应批注。' +
                 '**字段分工**：requirement = 需求全文（唯一的名字）。' +
                 'unit 上**没有** plan / todos / accept —— 做法与勾属于批次，要改它们用 `unit_batch`。' +
                 '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
@@ -217,39 +218,10 @@ export function unitTools(host: UnitHost): ToolSet {
                     .string()
                     .optional()
                     .describe('用户需求全文（可多行）—— 用户改口时整段替换，卡片正面显示两行'),
-                notes: z
-                    .array(
-                        z.object({
-                            id: z.string().describe('批注 id（`n1` / `n2`…，见 unit_get 的 reviewNotes）'),
-                            done: z.boolean().optional().describe('true = 这条意见我改完了（盖上你的章，等人复查）'),
-                            reply: z.string().optional().describe('一句「改在哪 / 怎么改的」'),
-                        }),
-                    )
-                    .optional()
-                    .describe('回应人的批注：**只能盖「我改完了」，收掉必须是人**（`resolved` 你没权限）'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
-            execute: async ({ id, requirement, notes, status }) => {
+            execute: async ({ id, requirement, status }) => {
                 const current = need(host, id);
-                /*
-                 * 回应人的批注（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道什么时候
-                 * 再去验收」）：bot 只能把 `botDone` 打开、留一句 reply；`resolved` 只有人有权。
-                 */
-                const nextNotes = current.reviewNotes.map((note) => {
-                    const asked = notes?.find((item) => item.id === note.id);
-                    if (asked === undefined) return note;
-                    return {
-                        ...note,
-                        botDone: asked.done === undefined ? note.botDone : asked.done,
-                        reply: asked.reply ?? note.reply,
-                    };
-                });
-                if (notes !== undefined) {
-                    const unknown = notes.filter((item) => !current.reviewNotes.some((note) => note.id === item.id));
-                    if (unknown.length > 0) {
-                        throw new Error(`没有这些批注：${unknown.map((item) => item.id).join(' / ')}（先 unit_get 看 reviewNotes）`);
-                    }
-                }
                 const nextStatus = status ?? current.status;
                 /*
                  * **关闭权在人**（2026-12-09 用户：「在验收没有被全部通过时，bot 不能关闭需求，
@@ -268,11 +240,14 @@ export function unitTools(host: UnitHost): ToolSet {
                             '然后在正文里跟人说一句「#N 等你验收」；人点一次「完成」就成了',
                     );
                 }
+                /*
+                 * 人的意见已经归到批次上（2026-12-13 用户裁）：条目上不再有 reviewNotes 这一维，
+                 * 回应批注走 `unit_batch({ action: "reply", noteId, reply })`。
+                 */
                 const next = host.store.saveUnit({
                     taskId: host.taskId,
                     id,
                     requirement: requirement ?? current.requirement,
-                    reviewNotes: nextNotes,
                     status: nextStatus,
                 });
                 const board = boardOf(host);

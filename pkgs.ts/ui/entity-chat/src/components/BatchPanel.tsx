@@ -28,15 +28,12 @@ export interface BatchPanelProps {
     onAccept: () => void;
     onKick: (id: string) => void;
     onClose: () => void;
-    /** 点批注图标 / 点需求：展开那条需求并滚过去（看意见全文就在它的展开区里） */
+    /** 点需求：展开那条需求并滚过去 */
     onOpenUnit: (id: string) => void;
-}
-
-/** 一条需求的批注记号：待改（bot 的活）/ 待复查（人的活） */
-export function noteMarksOf(unit: UnitItem): { toFix: number; toCheck: number } {
-    const open = unit.reviewNotes.filter((note) => !note.resolved);
-    const toFix = open.filter((note) => !note.botDone).length;
-    return { toFix, toCheck: open.length - toFix };
+    /** 人写一条批注：**对整批**（2026-12-13 用户裁：意见只挂在批次上，单条没有批注入口） */
+    onAnnotate: (text: string) => Promise<boolean>;
+    /** 人收掉一条批注（复查通过） */
+    onResolveNote: (noteId: string) => Promise<boolean>;
 }
 
 /** 两行折叠 + 点一下展开（需求与批级字段共用；`clamp` 由调用方给） */
@@ -130,37 +127,88 @@ function BatchFields({ batch }: { batch: UnitBatchView }): React.JSX.Element {
     );
 }
 
-/** 批注图标（✎ 待改 / 👁 待复查）：带 tooltip，点它展开那条需求看意见 */
-function NoteIcon({
-    kind,
-    count,
-    onOpen,
+/**
+ * 批次上的「人的意见」（2026-12-13 用户裁：批注只在这里写、永远对整批）。
+ *
+ * 三态一条批注，写手各不相同：人写 → 待改（bot 的活）；bot 盖章 → 待复查（人的活）；
+ * 人点「收掉」→ done。没收掉的会挡住收批（服务端也挡）。
+ */
+function BatchNotes({
+    notes,
+    onAnnotate,
+    onResolveNote,
 }: {
-    kind: 'fix' | 'check';
-    count: number;
-    onOpen: () => void;
+    notes: NonNullable<UnitBatchView['notes']>;
+    onAnnotate: (text: string) => Promise<boolean>;
+    onResolveNote: (noteId: string) => Promise<boolean>;
 }): React.JSX.Element {
-    const isFix = kind === 'fix';
-    const label = isFix
-        ? `${String(count)} 条意见还没改（bot 的活）—— 点开这条看意见`
-        : `${String(count)} 条改完了、等你复查 —— 点开这条看意见`;
+    const [draft, setDraft] = React.useState('');
+    const [busy, setBusy] = React.useState(false);
+    const pending = notes.filter((note) => note.state !== 'done');
+    const submit = (): void => {
+        const text = draft.trim();
+        if (text === '' || busy) return;
+        setBusy(true);
+        void onAnnotate(text).then((ok) => {
+            setBusy(false);
+            if (ok) setDraft('');
+        });
+    };
     return (
-        <Tooltip>
-            <TooltipTrigger
-                render={
-                    <Button
-                        variant="ghost"
-                        size="icon-2xs"
-                        onClick={onOpen}
-                        aria-label={label}
-                        className={`shrink-0 ${isFix ? 'text-amber-500' : 'text-sky-500'}`}
-                    >
-                        {isFix ? <Pencil aria-hidden /> : <Eye aria-hidden />}
-                    </Button>
-                }
-            />
-            <TooltipContent>{label}</TooltipContent>
-        </Tooltip>
+        <div className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
+            <span className="text-muted-foreground">
+                {'我的意见'}
+                {pending.length > 0 && <span className="ml-1 text-foreground/80">{`${String(pending.length)} 条没收`}</span>}
+            </span>
+            {pending.map((note) => (
+                <div key={note.id} className="flex min-w-0 items-start gap-1.5 rounded border border-border px-1.5 py-1">
+                    <Pencil
+                        className={`mt-0.5 size-3 shrink-0 ${note.state === 'todo' ? 'text-amber-500' : 'text-sky-500'}`}
+                        aria-hidden
+                    />
+                    <div className="min-w-0 flex-1">
+                        <div className="whitespace-pre-wrap break-words text-foreground/90">{note.text}</div>
+                        {note.reply !== '' && (
+                            <div className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">
+                                {`bot：${note.reply}`}
+                            </div>
+                        )}
+                    </div>
+                    {note.state === 'check' ? (
+                        <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={() => void onResolveNote(note.id)}
+                            title="复查通过：收掉这条意见"
+                            className="shrink-0 text-muted-foreground"
+                        >
+                            收掉
+                        </Button>
+                    ) : (
+                        <span className="shrink-0 text-muted-foreground">等 bot 改</span>
+                    )}
+                </div>
+            ))}
+            <div className="flex items-start gap-1.5">
+                <textarea
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                        // Enter 提交、Shift+Enter 换行：这是一句话的意见，不是写文档
+                        if (event.key === 'Enter' && !event.shiftKey) {
+                            event.preventDefault();
+                            submit();
+                        }
+                    }}
+                    rows={2}
+                    placeholder="这一批哪里不行？一句话（bot 下一轮看得到；Enter 提交，Shift+Enter 换行）"
+                    className="min-h-8 min-w-0 flex-1 resize-y rounded border border-border bg-background px-1.5 py-1 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:outline-none"
+                />
+                <Button variant="outline" size="xs" onClick={submit} disabled={busy || draft.trim() === ''}>
+                    退回
+                </Button>
+            </div>
+        </div>
     );
 }
 
@@ -172,13 +220,18 @@ export function BatchPanel({
     onKick,
     onClose,
     onOpenUnit,
+    onAnnotate,
+    onResolveNote,
 }: BatchPanelProps): React.JSX.Element {
     const [yamlOpen, setYamlOpen] = React.useState(false);
     const members = membersOf(batch, units);
     const stats = statsOf(members);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
-    // todo 没勾完不许收（不替 bot 勾 todo —— 那是「谁干的活」的证据；服务端也会拒）
-    const canAccept = batch.todos.every((todo) => todo.done);
+    // 收批两把闸：todo 全勾完（不替 bot 勾，那是「谁干的活」的证据）+ 人的批注全收掉（服务端也挡）
+    const notes = batch.notes ?? [];
+    const notesPending = notes.filter((note) => note.state !== 'done').length;
+    const todosDoneAll = batch.todos.every((todo) => todo.done);
+    const canAccept = todosDoneAll && notesPending === 0;
 
     return (
         <TooltipProvider>
@@ -213,11 +266,17 @@ export function BatchPanel({
                                 <TooltipTrigger
                                     render={
                                         <span className="cursor-default text-muted-foreground">
-                                            {`todo ${String(todosDone)}/${String(batch.todos.length)}`}
+                                            {todosDoneAll
+                                                ? `批注 ${String(notesPending)} 条没收`
+                                                : `todo ${String(todosDone)}/${String(batch.todos.length)}`}
                                         </span>
                                     }
                                 />
-                                <TooltipContent>bot 的 todo 还没勾完 —— 勾完才能收批（不替它勾）</TooltipContent>
+                                <TooltipContent>
+                                    {todosDoneAll
+                                        ? '还有批注没收掉 —— 按意见改完、你复查点「收掉」才收批'
+                                        : 'bot 的 todo 还没勾完 —— 勾完才能收批（不替它勾）'}
+                                </TooltipContent>
                             </Tooltip>
                         )}
                         <Button
@@ -244,6 +303,7 @@ export function BatchPanel({
                             accept: batch.accept,
                             invariant: batch.invariant,
                             git: batch.git,
+                            notes: notes,
                             created_at: batch.createdAt,
                             closed_at: batch.closedAt,
                         })}
@@ -254,7 +314,6 @@ export function BatchPanel({
                 <ol className="m-0 flex min-w-0 list-none flex-col gap-1.5 p-0">
                     {members.map((unit) => {
                         const done = unit.status === 'closed';
-                        const { toFix, toCheck } = noteMarksOf(unit);
                         const focused = unit.id === focusedId;
                         return (
                             <li key={unit.id} className="flex min-w-0 items-start gap-1 text-xs">
@@ -277,16 +336,6 @@ export function BatchPanel({
                                     />
                                 </div>
                                 {focused && <span className="mt-0.5 shrink-0 text-muted-foreground">现在</span>}
-                                {toFix > 0 && (
-                                    <span className="mt-0.5">
-                                        <NoteIcon kind="fix" count={toFix} onOpen={() => onOpenUnit(unit.id)} />
-                                    </span>
-                                )}
-                                {toCheck > 0 && (
-                                    <span className="mt-0.5">
-                                        <NoteIcon kind="check" count={toCheck} onOpen={() => onOpenUnit(unit.id)} />
-                                    </span>
-                                )}
                                 {unit.status === 'open' && (
                                     <Button
                                         variant="ghost"
@@ -302,6 +351,8 @@ export function BatchPanel({
                         );
                     })}
                 </ol>
+
+                <BatchNotes notes={notes} onAnnotate={onAnnotate} onResolveNote={onResolveNote} />
 
                 <BatchFields batch={batch} />
             </section>

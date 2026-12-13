@@ -155,18 +155,18 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
     });
 
-    it('头部计数是筛选按钮；「等你验收 / 没拆事」两档已退役（todos 归批次）', () => {
+    it('头部只剩「工作 N」；按单条算的「待改 / 待复查」「等你验收 / 没拆事」全退役（意见归批次）', () => {
         board.value = boardOf([
             unit('fix', { reviewNotes: [{ id: 'n1', at: 0, text: '哪里不行', botDone: false, reply: '', resolved: false }] }),
             unit('check', { reviewNotes: [{ id: 'n1', at: 0, text: '改完了', botDone: true, reply: '改了', resolved: false }] }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toMatch(/待改/);
-        expect(html).toMatch(/待复查/);
-        // todo 不在 unit 上了 → 这两个计数/筛选跟着退役
+        expect(html).toMatch(/工作/);
+        // 2026-12-13：批注只在批次卡上写/看，条目卡与头部都不再按单条算两档
+        expect(html).not.toMatch(/待改/);
+        expect(html).not.toMatch(/待复查/);
         expect(html).not.toMatch(/等你验收/);
         expect(html).not.toMatch(/没拆事/);
-        expect(html.match(/aria-current="true"/g)?.length).toBe(1);
     });
 
     it('卡上不再有聚焦开关（2026-12-13：工作范围 = 当前批次）', () => {

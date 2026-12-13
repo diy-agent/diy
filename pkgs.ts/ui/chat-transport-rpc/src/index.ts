@@ -277,6 +277,11 @@ export interface UnitBatchView {
     /** 跨条硬约束 */
     invariant: string;
     git: { worktree: string; branch: string; pr: string };
+    /**
+     * 人的意见（2026-12-13 用户裁：**批注只挂在批次上、永远对整批**）。
+     * `todo` = 等 bot 改；`check` = bot 说改完了、等人复查；`done` = 人收掉（留在记录里）。
+     */
+    notes?: Array<{ id: string; text: string; state: 'todo' | 'check' | 'done'; reply: string; at: number }>;
     status: 'active' | 'closed';
     createdAt: number;
     closedAt: number | null;
@@ -650,11 +655,6 @@ export class RpcChatClient implements ChatClient {
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
         /**
-         * 人写一条批注：不满意时一句话说清哪里不行；条目回 `open`，等人复查。
-         */
-        annotate: (id: string, unit: string, text: string): Promise<{ ok: boolean; notes: number }> =>
-            this.call('units.annotate', { id, unit, text }),
-        /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *
          * 只动 `requirement` 一格 —— 改口径不该顺手把 todo 勾和状态也改了。
@@ -709,6 +709,12 @@ export class RpcChatClient implements ChatClient {
                 this.call('units.batch.remove', { id, unit, ...(batchId === undefined ? {} : { batchId }) }),
             close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
                 this.call('units.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
+            /** 写一条批注（**对整批**，2026-12-13 用户裁）；没收掉会挡住收批 */
+            annotate: (id: string, text: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.annotate', { id, text, ...(batchId === undefined ? {} : { batchId }) }),
+            /** 收掉一条批注（按批注改完、复查通过） */
+            resolveNote: (id: string, noteId: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.resolveNote', { id, noteId, ...(batchId === undefined ? {} : { batchId }) }),
         },
     };
 

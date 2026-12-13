@@ -120,7 +120,7 @@ describe('unit 工具', () => {
         // 2026-12-12：plan / todos / accept / batch 也跟着不见了（批级内容搬去 `unit_batch`）。
         const { tools } = setup();
         const update = toolOf(tools, 'unit_update') as unknown as { inputSchema: { shape: Record<string, unknown> } };
-        expect(Object.keys(update.inputSchema.shape).sort()).toEqual(['id', 'notes', 'requirement', 'status']);
+        expect(Object.keys(update.inputSchema.shape).sort()).toEqual(['id', 'requirement', 'status']);
         for (const forbidden of ['note', 'comment', 'progress', 'log', 'update', 'latest', 'changes']) {
             expect(Object.keys(update.inputSchema.shape)).not.toContain(forbidden);
         }
@@ -310,37 +310,31 @@ describe('档案退役（2026-12-13 用户裁：账本不要「改过什么」�
     });
 });
 
-describe('人的批注：三态（待改 → 待复查 → 已收）', () => {
-    it('bot 盖章把批注推到「待复查」；收掉只有人能收（bot 的 notes 参数没有 resolved）', async () => {
+describe('人的批注：三态（待改 → 待复查 → 已收），挂在批次上', () => {
+    it('bot 盖章把批注推到「待复查」；没收掉挡收批；收掉只有人能收', async () => {
         const { store, tools } = setup();
         await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', requirement: 'A' }] });
-        const unit = store.unitOf('t1', 'u1')!;
-        // 人写一条批注（服务端那条路在 RPC；这里直接写库模拟）
-        store.saveUnit({
-            taskId: 't1',
-            id: 'u1',
-            requirement: unit.requirement,
-            reviewNotes: [{ id: 'n1', at: 1, text: '文件名不对', botDone: false, reply: '', resolved: false }],
-            status: 'open',
-        });
+        await toolOf(tools, 'unit_batch').execute({ action: 'open', title: 'A 这批', requirements: ['u1'] });
+        // 人写一条批注（服务端那条路在 RPC；这里直接写库模拟 —— 批注只挂在批次上）
+        store.annotateBatchNote('t1', '文件名不对');
 
-        // ① 待改：树行尾点出来（bot 一眼知道该自己动）
-        const text = toolOf(tools, 'unit_list');
-        const boardLine = (await text.execute({})) as { pool?: string[] };
-        expect(boardLine.pool?.join('\n')).toContain('待改 1');
+        // ① 待改：上下文 / unit_batch 的回包都能看到（bot 一眼知道该自己动）
+        const opened = (await toolOf(tools, 'unit_batch').execute({ action: 'update', plan: '照做' })) as {
+            notes?: Array<{ id: string; state: string }>;
+        };
+        expect(opened.notes?.[0]).toMatchObject({ id: 'n1', state: 'todo' });
 
-        // ② bot 盖章 → 待复查
-        await toolOf(tools, 'unit_update').execute({ id: 'u1', notes: [{ id: 'n1', done: true, reply: '改成 export.csv' }] });
-        const note = store.unitOf('t1', 'u1')!.reviewNotes[0]!;
-        expect(note.botDone).toBe(true);
+        // ② bot 盖章 → 待复查（reply 必填：人抬头才知道回来复查什么）
+        await toolOf(tools, 'unit_batch').execute({ action: 'reply', noteId: 'n1', reply: '改成 export.csv' });
+        const note = store.activeBatchOf('t1')!.notes[0]!;
+        expect(note.state).toBe('check');
         expect(note.reply).toBe('改成 export.csv');
-        expect(note.resolved).toBe(false);
 
-        // ③ bot 写不动 resolved：塞进来也落不了库（参数里没有这一项，收掉必须走人的那条路）
-        await toolOf(tools, 'unit_update').execute({
-            id: 'u1',
-            notes: [{ id: 'n1', done: true, reply: '再改一次', resolved: true } as never],
-        });
-        expect(store.unitOf('t1', 'u1')!.reviewNotes[0]!.resolved).toBe(false);
+        // ③ 还有批注没收掉 ⇒ 收批被拒（同「有待改就不给收」口径）；收掉是人的动作
+        await expect(toolOf(tools, 'unit_batch').execute({ action: 'accept' })).rejects.toThrow(/批注/);
+        store.resolveBatchNote('t1', 'n1');
+        expect(store.activeBatchOf('t1')!.notes[0]!.state).toBe('done');
+        const accepted = (await toolOf(tools, 'unit_batch').execute({ action: 'accept' })) as { closed?: boolean };
+        expect(accepted.closed).toBe(true);
     });
 });

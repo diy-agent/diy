@@ -311,6 +311,13 @@ export interface UnitsBatchHead {
     invariant?: string;
     /** 这批活落在哪个 git 现场（空的不出这个键） */
     git?: { worktree: string; branch: string; pr: string };
+    /**
+     * 人的意见（2026-12-13 用户裁：**只挂在批次上**，永远对整批）：
+     * 只给没收掉的（`todo` 等 bot 改 / `check` 等人复查），收掉的只进计数。
+     */
+    notes?: Array<{ id: string; text: string; state: string; reply?: string }>;
+    /** 还没收掉的批注条数（收批会被它挡住，所以模型要能一眼看到） */
+    notesPending?: number;
 }
 
 /** `units` 节的**值**（= 模型在上下文树里看到的那一节） */
@@ -346,6 +353,8 @@ export interface UnitsContextValue {
  * 而事实是「这批没这条内容」。`requirements` 的顺序就是做的顺序，所以不去重也不重排。
  */
 function batchHead(batch: BatchRecord, rowOf: ReadonlyMap<string, UnitBoardRow>): UnitsBatchHead {
+    // 收掉的批注不进上下文（历史；人想看整批的批注记录在界面里翻）
+    const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const requirements = batch.requirements.map((id) => {
         const row = rowOf.get(id);
         return {
@@ -366,6 +375,17 @@ function batchHead(batch: BatchRecord, rowOf: ReadonlyMap<string, UnitBoardRow>)
         ...(batch.accept === '' ? {} : { accept: batch.accept }),
         ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
         ...(batch.git.worktree === '' && batch.git.branch === '' && batch.git.pr === '' ? {} : { git: batch.git }),
+        ...(openNotes.length === 0
+            ? {}
+            : {
+                  notes: openNotes.map((note) => ({
+                      id: note.id,
+                      text: note.text,
+                      state: note.state,
+                      ...(note.reply === '' ? {} : { reply: note.reply }),
+                  })),
+                  notesPending: openNotes.length,
+              }),
     };
 }
 

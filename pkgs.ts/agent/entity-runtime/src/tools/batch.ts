@@ -43,6 +43,13 @@ function summarize(batch: BatchRecord, statusOf: (id: string) => string) {
         status: batch.status,
         requirements: batch.requirements.map((id) => ({ id, status: statusOf(id) })),
         todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })),
+        ...(batch.notes.filter((note) => note.state !== 'done').length === 0
+            ? {}
+            : {
+                  notes: batch.notes
+                      .filter((note) => note.state !== 'done')
+                      .map((note) => ({ id: note.id, text: note.text, state: note.state })),
+              }),
         ...(batch.plan === '' ? {} : { plan: batch.plan }),
         ...(batch.accept === '' ? {} : { accept: batch.accept }),
         ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
@@ -96,7 +103,8 @@ export function batchTools(host: UnitHost): ToolSet {
                 '· `update`—— 改这批的字段（`plan` / `todos` / `accept` / `invariant` / `git` / `title` / `requirements`），只写要改的那几个；',
                 '· `add`   —— 把几条 unit 加进这批（给 `requirements`）；',
                 '· `kick`  —— 把一条踢出去（那条回待选池，自己没被关）：给 `unit`；',
-                '· `accept`—— 收批：本批 todo 全勾完时，把这几条里还 open 的一次关掉；',
+                '· `reply` —— 回应人写的批注：`noteId` + 一句「改在哪」，那条从「待改」变「待复查」；',
+                '· `accept`—— 收批：本批 todo 全勾完时，把这几条里还 open 的一次关掉（**还有批注没收掉会被拒**）；',
                 '· `close` —— 放弃这批（条目回池、不关）。',
                 '',
                 '`todos` 是**整批统一的勾**：一条一行，bot 做完就把它勾上（`done: true`）——',
@@ -104,7 +112,7 @@ export function batchTools(host: UnitHost): ToolSet {
                 '收批后批次卡消失；**下一批要重新 open**，不要试图加回已收的批。',
             ].join('\n'),
             inputSchema: z.object({
-                action: z.enum(['open', 'update', 'add', 'kick', 'accept', 'close']),
+                action: z.enum(['open', 'update', 'add', 'kick', 'reply', 'accept', 'close']),
                 title: z.string().optional().describe('这批的一句话（开批时给；update 也能改）'),
                 requirements: z
                     .array(z.string())
@@ -135,8 +143,10 @@ export function batchTools(host: UnitHost): ToolSet {
                     .optional()
                     .describe('这批活落在哪个 git 现场（可空，边做边填）'),
                 unit: z.string().optional().describe('`kick` 用：要踢出去的那条 unit id'),
+                noteId: z.string().optional().describe('`reply` 用：要回应的批注 id（上下文里 batch.notes[].id）'),
+                reply: z.string().optional().describe('`reply` 用：一句「改在哪 / 怎么改的」（人抬头才知道回来复查什么）'),
             }),
-            execute: async ({ action, title, requirements, plan, todos, accept, invariant, git, unit }) => {
+            execute: async ({ action, title, requirements, plan, todos, accept, invariant, git, unit, noteId, reply }) => {
                 if (action === 'open') {
                     const title0 = (title ?? '').trim();
                     if (title0 === '') throw new Error('开批要给 title（一句话说清这批是什么）');
@@ -187,6 +197,13 @@ export function batchTools(host: UnitHost): ToolSet {
                 if (action === 'kick') {
                     if (unit === undefined || unit === '') throw new Error('kick 要给 unit：踢哪一条');
                     const updated = host.store.dropBatchRequirement(host.taskId, unit);
+                    return afterBatch(updated, '');
+                }
+
+                if (action === 'reply') {
+                    if (noteId === undefined || noteId === '') throw new Error('reply 要给 noteId：回哪一条批注');
+                    if ((reply ?? '').trim() === '') throw new Error('reply 要写一句「改在哪」');
+                    const updated = host.store.replyBatchNote(host.taskId, noteId, reply ?? '');
                     return afterBatch(updated, '');
                 }
 

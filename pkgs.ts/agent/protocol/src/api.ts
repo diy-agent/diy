@@ -586,6 +586,27 @@ export const unitsApi = RpcSchema.group({
                     },
                     output: Any,
                 }),
+                /**
+                 * 人写一条批注：**只挂在批次上、永远对整批**（2026-12-13 用户裁）。
+                 * 未收掉的批注会挡住收批。
+                 */
+                annotate: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        text: z.string().min(1).describe('哪里不行（一句话，bot 下一轮读得到）'),
+                        batchId: z.string().optional().describe('哪一批；不给 = 当前批'),
+                    },
+                    output: Any,
+                }),
+                /** 人收掉一条批注：`check → done`（bot 只能盖章，收掉必须是人） */
+                resolveNote: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        noteId: Id.describe('批注 id（`n1` / `n2`…）'),
+                        batchId: z.string().optional().describe('哪一批；不给 = 当前批'),
+                    },
+                    output: Any,
+                }),
                 /** 踢出：把一条从这批移走（那条回待选池，自己没被关） */
                 remove: RpcSchema.unary({
                     input: {
@@ -647,14 +668,6 @@ export const unitsApi = RpcSchema.group({
          *
          * 与 `todos` 分开：todo 只有 bot 写，批注只有人写；bot 只能盖「我改完了」，收必须是人。
          */
-        annotate: RpcSchema.unary({
-            input: {
-                id: Id.describe('任务房间 id'),
-                unit: Id.describe('条目 id'),
-                text: z.string().describe('一句说清哪里不行（空串会被拒）'),
-            },
-            output: Any,
-        }),
         /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *
@@ -1034,7 +1047,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.text': '账本的纯文本渲染（进提示词用）',
     'units.storage': '库里那几行原样（task_units / task_batches），给人核对存储用',
     'units.setRequirement': '人改需求正文（只动 requirement 一格）',
-    'units.annotate': '人写批注（不满意时）—— 条目回 open，等人复查',
+    'units.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
+    'units.batch.resolveNote': '人收掉一条批注（复查通过）',
     'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
     'units.acceptBatch': '收批：todo 全勾的这一批，把里面还 open 的条目一次关掉（没勾完会被拒）',
     'units.batch.list': '这个任务的批（含已关）；日常只用 active 那条（一个任务同时只有一批）',

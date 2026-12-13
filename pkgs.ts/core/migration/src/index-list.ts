@@ -116,6 +116,7 @@ import { migration as m104 } from './104-drop-task-focus.js';
 import { migration as m105 } from './105-drop-unit-events.js';
 // 2026-12-13 再撞一次：main 的 102-drop-orphan-items 与上面的 102 撞号，往后挪成 106（id 不变）
 import { migration as m106 } from './106-drop-orphan-items.js';
+import { migration as m107 } from './107-batch-notes.js';
 import type { Migration } from './types.js';
 
 /**
@@ -232,6 +233,7 @@ export const migrations: readonly Migration[] = [
     m104,
     m105,
     m106,
+    m107,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
