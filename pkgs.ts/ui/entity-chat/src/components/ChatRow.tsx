@@ -487,7 +487,7 @@ export function ChatRowView({
              */}
             {/* 工作流行没有行尾动作：置顶 / 关闭 / 重命名 / 删除对它都不成立（它不是任务，
                 也不是能单独删的容器 —— 它「存在」的证据就是 `flow_runs` 里那一行，
-                重启后 `listRooms` 会把它重新读成一个条目）。 */}
+                重启后 `listChats` 会把它重新读成一个条目）。 */}
             {!isWorkflow && (
                 <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0 rounded-r-lg bg-gradient-to-l from-background via-background pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
                     {isProject && onCreateTask !== undefined && (

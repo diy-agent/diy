@@ -421,7 +421,7 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
             data: {
                 title: '信封验证',
                 status: 'open',
-                // 039 起任务必须有归属：缺 projectId 会在 saveRoom 里直接抛
+                // 039 起任务必须有归属：缺 projectId 会在 saveChat 里直接抛
                 projectId: 'proj:test',
                 body: '第一版正文',
             } as Record<string, unknown>,

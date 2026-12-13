@@ -1,7 +1,7 @@
 // tests/seed-boot.test.ts —— 启动装配的回归网：**空数据根不种任何示例容器**。
 //
 // 为什么单独钉这一条（2026-11-29 用户裁）：app.ts 的 seed() 曾经无条件把
-// `proj:diy` / `proj:cops` / `task:t-001` 三个示例房间 `saveRoom` 回去 —— 用户删掉的
+// `proj:diy` / `proj:cops` / `task:t-001` 三个示例房间 `saveChat` 回去 —— 用户删掉的
 // 示例重启就复活，注释却写着「只在全新数据根里建」。示例数据现在住 `./sha.sh seed`
 // （`server/sample-chats.ts`，只被那个脚本与 rpc.test 的 fixture 引用）。
 //
@@ -40,7 +40,7 @@ describe('启动装配', () => {
         // app 关掉之后再开一条连接读：装配期写进去的东西才是「重启后还在」的东西
         const store = openStore(join(home, 'diy2.db'));
         try {
-            expect(store.listRooms()).toEqual([]);
+            expect(store.listChats()).toEqual([]);
             /*
              * 2026-12-09：出生模板删了，启动也不再种「默认人格」。
              * 现在 bot 是**跟着房间走**的（建房时 `ensureBot` 用该类型的出厂值）——

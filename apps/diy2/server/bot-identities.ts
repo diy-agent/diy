@@ -37,11 +37,11 @@ function roomLabel(room: Chat | undefined): string {
  * 行数很少（实例几十个），每次成员解析多一条小查询可以接受。
  */
 export function botIdentitiesOf(store: Store): Bot[] {
-    const rooms = new Map(store.listRooms().map((room) => [room.id, room] as const));
+    const chats = new Map(store.listChats().map((room) => [room.id, room] as const));
     return store.listBots().map((row) => {
         const fallback = defaultBotTraitsOf(row.domainType);
         // 阶段 bot 的 domainId 是 `${runId}:${stageId}`，不是一个房间 ⇒ 取不到名字，退成 `bot`
-        const name = roomLabel(rooms.get(row.domainId ?? '')) || 'bot';
+        const name = roomLabel(chats.get(row.domainId ?? '')) || 'bot';
         return botOf(row, name, fallback);
     });
 }

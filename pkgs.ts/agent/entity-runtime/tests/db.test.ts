@@ -35,7 +35,7 @@ describe('rooms 持久化', () => {
     it('置顶时刻进库、能回来（任 = `tasks.pinned_at`，`data.pinnedAt` 只是它的投影）', () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
-        const pinned = store.listRooms().find((item) => item.id === 't');
+        const pinned = store.listChats().find((item) => item.id === 't');
         expect(pinned?.data['pinnedAt']).toBe(1_700_000_000_000);
         expect(store.taskOf('t')?.pinnedAt).toBe(1_700_000_000_000);
     });
@@ -45,38 +45,38 @@ describe('rooms 持久化', () => {
         store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
         store.saveTask(taskInput('t', { pinnedAt: null }));
         expect(store.taskOf('t')?.pinnedAt).toBeNull();
-        expect(store.listRooms().find((item) => item.id === 't')?.data['pinnedAt']).toBeUndefined();
+        expect(store.listChats().find((item) => item.id === 't')?.data['pinnedAt']).toBeUndefined();
     });
 
-    it('saveRoom（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', () => {
+    it('saveChat（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, data: { ...room.data, pinnedAt: 1_700_000_000_500 } });
+        store.saveChat({ ...room, data: { ...room.data, pinnedAt: 1_700_000_000_500 } });
         expect(store.taskOf('task-abc')?.pinnedAt).toBe(1_700_000_000_500);
-        store.saveRoom({ ...room, data: { ...room.data, pinnedAt: null } });
+        store.saveChat({ ...room, data: { ...room.data, pinnedAt: null } });
         expect(store.taskOf('task-abc')?.pinnedAt).toBeNull();
     });
 
-    it('saveRoom → listRooms 回到同样的元数据（成员从 bots.domain_id 派生）', () => {
+    it('saveChat → listChats 回到同样的元数据（成员从 bots.domain_id 派生）', () => {
         const store = openTestStore(':memory:');
         // 成员不再是写进去的一份拷贝（2026-12-10 删了 room_members）：先建出这个房自己的 bot
         const instanceId = store.ensureBot('task', room.id);
-        store.saveRoom({ ...room, members: [{ botId: instanceId }] });
+        store.saveChat({ ...room, members: [{ botId: instanceId }] });
         // 测试库里还挂着 helper 建的项目（proj:test），这里只看任务
-        const [saved] = store.listRooms().filter((item) => item.type === 'task');
+        const [saved] = store.listChats().filter((item) => item.type === 'task');
         // 任务号是 store 分配的，Chat 上以只读字段出现
         expect(saved).toMatchObject({ ...room, members: [{ botId: instanceId }] });
         expect(saved?.data['number']).toBe(1);
     });
 
-    it('成员是实例 id 时，listRooms 原样返回它（成员 = domain 指向这个房的 bot）', () => {
+    it('成员是实例 id 时，listChats 原样返回它（成员 = domain 指向这个房的 bot）', () => {
         const store = openTestStore(':memory:');
         const instanceId = store.ensureBot('project', 'proj:demo');
         // u238：bot id **就是**领域 id（以前是 `bot-<领域>`）
         expect(instanceId).toBe('proj:demo');
 
-        store.saveRoom({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
+        store.saveChat({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, members: [] });
 
-        const saved = store.listRooms().find((item) => item.id === 'proj:demo');
+        const saved = store.listChats().find((item) => item.id === 'proj:demo');
         expect(saved?.members).toEqual([{ botId: instanceId }]);
         // 身份不靠成员行：`bots` 那行上有颜色 / 人格 / 模型
         expect(store.listBots().find((row) => row.id === instanceId)?.domainId).toBe('proj:demo');
@@ -84,26 +84,26 @@ describe('rooms 持久化', () => {
 
     it('改名是 upsert，不会多出一行', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
-        store.saveRoom({ ...room, data: { ...room.data, title: '改名后' } });
-        const rooms = store.listRooms().filter((item) => item.type === 'task');
+        store.saveChat(room);
+        store.saveChat({ ...room, data: { ...room.data, title: '改名后' } });
+        const rooms = store.listChats().filter((item) => item.type === 'task');
         expect(rooms).toHaveLength(1);
         expect(rooms[0]).toMatchObject({ data: { title: '改名后' } });
     });
 
     it('Chat.data 里的未知键不再被存回去（core 已无开放袋子）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, data: { ...room.data, parent: 'task-other', legacy: 'diy1 残留' } });
-        const saved = store.listRooms().find((item) => item.type === 'task');
+        store.saveChat({ ...room, data: { ...room.data, parent: 'task-other', legacy: 'diy1 残留' } });
+        const saved = store.listChats().find((item) => item.type === 'task');
         expect(saved?.data).not.toHaveProperty('parent');
         expect(saved?.data).not.toHaveProperty('legacy');
     });
 });
 
 describe('删除容器', () => {
-    it('deleteRoom 连带清掉消息 / 日志 / 会话 / 投递（不留孤儿行）', () => {
+    it('deleteChat 连带清掉消息 / 日志 / 会话 / 投递（不留孤儿行）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.appendItem(room.id, {
             id: 'msg-1',
             seq: 0,
@@ -120,11 +120,11 @@ describe('删除容器', () => {
         store.sessionJournal(room.id).commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
         store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: room.id, state: 'delivered' });
 
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
 
-        expect(store.listRooms().filter((item) => item.type === 'task')).toEqual([]);
+        expect(store.listChats().filter((item) => item.type === 'task')).toEqual([]);
         expect(store.itemsOf(room.id)).toEqual([]);
-        expect(store.roomEntries(room.id)).toEqual([]);
+        expect(store.chatEntries(room.id)).toEqual([]);
         expect(store.members()[room.id]).toBeUndefined();
         expect(store.sessionJournal(room.id).load()).toBeUndefined();
         expect(store.listDeliveries(room.id)).toEqual([]);
@@ -194,11 +194,11 @@ describe('草稿', () => {
         expect(store.draftOwnersByKind()).toEqual({ input: ['proj:a'], ask: ['proj:a'] });
     });
 
-    it('deleteRoom 连带清掉草稿', () => {
+    it('deleteChat 连带清掉草稿', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.putDraft(room.id, 'composer', { text: 'x' });
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
         expect(store.listDrafts(room.id)).toEqual([]);
         expect(store.draftOwnersByKind()).toEqual({ input: [], ask: [] });
     });
@@ -240,12 +240,12 @@ describe('草稿', () => {
         expect(store.draftOwnersByKind().input).toEqual(['dlg:create-task:proj:cops', room.id]);
     });
 
-    it('deleteRoom 连带清掉挂在这个房间后面的对话框草稿', () => {
+    it('deleteChat 连带清掉挂在这个房间后面的对话框草稿', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.putDraft('dlg:create-task:' + room.id, 'desc', { text: '写了一半' });
         store.putDraft('dlg:create-task:proj:other', 'desc', { text: '别人的' });
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
         expect(store.draftOwnersByKind().input).toEqual(['dlg:create-task:proj:other']);
     });
 
@@ -292,9 +292,9 @@ describe('lastItemAtByRoom —— 每个容器的最后活动', () => {
 
     it('删掉容器后它的活动也跟着消失', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, id: 'task-a' });
+        store.saveChat({ ...room, id: 'task-a' });
         store.appendItem('task-a', msg('a1', 5_000));
-        store.deleteRoom('task-a');
+        store.deleteChat('task-a');
         expect(store.lastItemAtByRoom()).toEqual({});
     });
 });
@@ -302,7 +302,7 @@ describe('lastItemAtByRoom —— 每个容器的最后活动', () => {
 describe('任务日志（journal）', () => {
     it('append 自增；journalOf 时间正序、limit 取最近 N 条', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         const a = store.appendJournal(room.id, { kind: 'decision', text: '选了 A' });
         const b = store.appendJournal(room.id, { kind: 'pitfall', text: 'B 会炸' });
         expect(b.seq).toBeGreaterThan(a.seq);
@@ -317,7 +317,7 @@ describe('任务日志（journal）', () => {
 
     it('journal 落自己的表：kind / text / unit 直接可读，不再写事件（u252）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.appendJournal(room.id, { kind: 'decision', text: '选了 A', unit: 'u1' });
         const row = store.db.prepare('SELECT bot_id, kind, text, unit FROM journal').get() as Record<string, unknown>;
         expect(row['bot_id']).toBe(room.id);
@@ -330,7 +330,7 @@ describe('任务日志（journal）', () => {
 
     it('删房间连带清掉它名下所有的行（items / journal / asks / deliveries）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.appendJournal(room.id, { kind: 'progress', text: 'x' });
         store.db
             .prepare('INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)')
@@ -340,7 +340,7 @@ describe('任务日志（journal）', () => {
             .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
             .run(room.id, JSON.stringify({ kind: 'chat', at: 1, data: {} }), 1);
 
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
 
         const left = (table: string): number =>
             Number(
@@ -372,7 +372,7 @@ describe('实体 + 域表', () => {
     it('删掉任务后编号不回收（counters 独立于任务行）', () => {
         const store = openTestStore(':memory:');
         const a = store.saveTask(taskInput('t-a'));
-        store.deleteRoom(a.id);
+        store.deleteChat(a.id);
         expect(store.saveTask(taskInput('t-b')).number).toBe(2);
     });
 
@@ -383,7 +383,7 @@ describe('实体 + 域表', () => {
         expect(store.entityOf('t-a')).toMatchObject({ type: 'task' });
         expect(store.entityOf('p-a')).toMatchObject({ type: 'project' });
 
-        store.deleteRoom('t-a');
+        store.deleteChat('t-a');
         expect(store.entityOf('t-a')).toBeUndefined();
         expect(store.taskOf('t-a')).toBeUndefined();
         expect(store.entityOf('p-a')).toBeDefined();
@@ -391,7 +391,7 @@ describe('实体 + 域表', () => {
 
     it('Chat 只承载 project / task；别的类型要报错（不静默丢数据）', () => {
         const store = openTestStore(':memory:');
-        expect(() => store.saveRoom({ ...room, type: 'stock' })).toThrow(/project \/ task/);
+        expect(() => store.saveChat({ ...room, type: 'stock' })).toThrow(/project \/ task/);
     });
 
     it('项目只是任务的字段：改项目不动任务的工作目录', () => {
@@ -419,7 +419,7 @@ describe('实体 + 域表', () => {
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {
         const store = openTestStore(':memory:');
         expect(store.saveTask(taskInput('t', { updatedAt: 1_000 })).updatedAt).toBe(1_000);
-        // 同样的内容再存一遍（actorOf 每次启动都这么干）：不盖时间
+        // 同样的内容再存一遍（botOf 每次启动都这么干）：不盖时间
         expect(store.saveTask(taskInput('t', { updatedAt: 2_000 })).updatedAt).toBe(1_000);
         expect(store.saveTask(taskInput('t', { updatedAt: 3_000, title: '改名' })).updatedAt).toBe(3_000);
     });
@@ -475,7 +475,7 @@ describe('实体关系（替代父子）', () => {
         store.saveTask(taskInput('a'));
         store.saveTask(taskInput('b'));
         store.link('a', 'b', 'related');
-        store.deleteRoom('a');
+        store.deleteChat('a');
         expect(store.linksOf('b')).toEqual({ out: [], in: [] });
     });
 });
@@ -490,7 +490,7 @@ describe('提问（asks）持久化', () => {
     it('putAsk → asksOf 原样读回；收尾后状态与答案都在', () => {
         const store = openTestStore(':memory:');
         // 提问要挂在实体上（`events.subject` 有外键）—— 真实场景里房间必然是实体
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         const request = askOf('ask-1', 100);
         store.putAsk({ askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' });
         expect(store.asksOf(room.id)).toEqual([
@@ -517,7 +517,7 @@ describe('提问（asks）持久化', () => {
          * 所以 queued / working / delivered 不落事件，表里照记。
          */
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         const base = { roomId: room.id, messageId: 'msg-1', botId: 'room:1' };
 
         store.setDelivery({ ...base, state: 'pending', text: '你好', mode: 'human', turn: 1, turnId: 'turn-1' });
@@ -536,7 +536,7 @@ describe('提问（asks）持久化', () => {
      */
     it('坏掉的那条落进 deliveries（state = failed），不再落事件', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'room:1', state: 'failed' });
 
         expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-2', botId: 'room:1', state: 'failed' }]);
@@ -545,7 +545,7 @@ describe('提问（asks）持久化', () => {
 
     it('撤回（cancelled）同样是终态：进 deliveries，不进事件流', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'room:1', state: 'cancelled' });
         expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-3', state: 'cancelled' }]);
         expect(eventsRowCount(store)).toBe(0);
@@ -558,7 +558,7 @@ describe('提问（asks）持久化', () => {
          * 所以回到表：UPSERT 同一行，读完就是答案。
          */
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         const request = askOf('ask-1', 100);
 
         store.putAsk({ askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' });
@@ -586,7 +586,7 @@ describe('提问（asks）持久化', () => {
 
     it('作废也写进表，且带着「为什么」（撤回 vs 过期分得清）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         const request = askOf('ask-2', 100);
         store.putAsk({ askId: 'ask-2', entityId: room.id, at: 100, request, state: 'pending' });
         store.putAsk({
@@ -609,7 +609,7 @@ describe('提问（asks）持久化', () => {
 
     it('双写不改表的真源地位：asksOf 读回来跟以前一模一样', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         const request = askOf('ask-3', 100);
         store.putAsk({ askId: 'ask-3', entityId: room.id, at: 100, request, state: 'pending' });
         expect(store.asksOf(room.id)).toEqual([
@@ -619,7 +619,7 @@ describe('提问（asks）持久化', () => {
 
     it('asksOf 直接读表；表在（不再是「事件流是唯一真源」那套）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         const request = askOf('ask-1', 100);
 
         store.putAsk({ askId: 'ask-1', entityId: room.id, at: 100, request, state: 'pending' });
@@ -648,7 +648,7 @@ describe('提问（asks）持久化', () => {
 
     it('派生读得清 expired 与 cancelled（不读 data.state 会把过期当撤回）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         for (const [id, state] of [
             ['a-exp', 'expired'],
             ['a-can', 'cancelled'],
@@ -678,7 +678,7 @@ describe('提问（asks）持久化', () => {
 
     it('已收尾只留最近 50 条：读时截断，不是删数据', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom({ ...room, members: [] });
+        store.saveChat({ ...room, members: [] });
         for (let index = 0; index < 55; index += 1) {
             const id = `done-${index}`;
             store.putAsk({ askId: id, entityId: room.id, at: index, request: askOf(id, index), state: 'pending' });
@@ -706,9 +706,9 @@ describe('提问（asks）持久化', () => {
 
     it('删房间连带清掉提问', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.putAsk({ askId: 'ask-1', entityId: room.id, at: 1, request: askOf('ask-1', 1), state: 'pending' });
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
         expect(store.asksOf(room.id)).toEqual([]);
     });
 });
@@ -778,7 +778,7 @@ describe('unit（需求账本树的节点）', () => {
 
     it('journalOf：未知 kind 归位成 progress（一条脏数据不该崩掉整轮上下文）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         // 2026-11-27 实测：lab 里 bot 把步骤写成 kind: "step" → context 的枚举校验
         // 直接 ZodError、启动即挂。脏数据归位，原文保留。
         // appendJournal 只会写合法 kind，所以这条脏数据直接从表里造（2026-12-12，u252：
@@ -796,8 +796,8 @@ describe('unit（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const r1: Chat = { ...room, id: 'r1' };
         const r2: Chat = { ...room, id: 'r2' };
-        store.saveRoom(r1);
-        store.saveRoom(r2);
+        store.saveChat(r1);
+        store.saveChat(r2);
         const chat = (id: string): Item => ({
             id,
             seq: 0,
@@ -908,18 +908,18 @@ describe('unit（需求账本树的节点）', () => {
         expect(store.removeUnit('t1', first.id)).toBe(false);
     });
 
-    it('deleteRoom 连带清掉节点 / 发号游标（unit 没有外键可跟，没人替它清）', () => {
+    it('deleteChat 连带清掉节点 / 发号游标（unit 没有外键可跟，没人替它清）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         const a = add(store, room.id, 'a').id;
         const b = add(store, room.id, 'b').id;
         store.saveUnit({ taskId: room.id, id: b, requirement: 'b', status: 'open' });
 
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
 
         expect(store.listUnits(room.id)).toEqual([]);
         // 游标一起清：「号不回收」说的是同一个任务内；任务本身没了就没有「同任务内」了
-        store.saveRoom(room);
+        store.saveChat(room);
         expect(add(store, room.id, 'c').id).toBe('u1');
     });
 });
@@ -1299,8 +1299,8 @@ describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 a
      */
     it('queuedByRoom 只数还在排队的（pending），working / 已完结不算', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
-        store.saveRoom({ id: 'task-quiet', type: 'task', data: { ...room.data }, members: [] });
+        store.saveChat(room);
+        store.saveChat({ id: 'task-quiet', type: 'task', data: { ...room.data }, members: [] });
         store.setDelivery({ roomId: room.id, messageId: 'm-pending-1', botId: 'b1', state: 'pending' });
         store.setDelivery({ roomId: room.id, messageId: 'm-pending-2', botId: 'b2', state: 'pending' });
         // working = 正在处理，不是「还在排队」
@@ -1315,7 +1315,7 @@ describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 a
 
     it('pendingAsksByRoom 只收待答的，并带第一题题干', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         const request = {
             askId: 'ask-pending',
             questions: [{ id: 'q1', question: '发布到哪个环境？', kind: 'choice' as const }],

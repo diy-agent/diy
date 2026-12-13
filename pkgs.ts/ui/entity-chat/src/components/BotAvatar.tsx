@@ -26,7 +26,7 @@ export function BotAvatar({
     const shell = useStore();
     const color = author?.color ?? '#9ca3af';
 
-    // 同样不走 `roomOf()`：React Compiler 会按参数缓存外部函数调用，
+    // 同样不走 `chatOf()`：React Compiler 会按参数缓存外部函数调用，
     // 房间名/类型变了而 roomId 没变时会拿到旧值（见 App.tsx 里的说明）。
     const room = roomId === undefined ? undefined : shell.rooms.find((entry) => entry.id === roomId);
     const home = author === undefined ? undefined : shell.bots[author.id]?.homeRoomId;

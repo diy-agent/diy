@@ -31,7 +31,7 @@ const rooms: Chat[] = [
         ...{ title: '挂在项目下的任务', projectId: 'proj:diy', status: 'open' },
         members: [],
     },
-    // 同一个任务跑过两次：列表按创建时间升序给（`listRooms`），界面取倒序 = 最新的在上
+    // 同一个任务跑过两次：列表按创建时间升序给（`listChats`），界面取倒序 = 最新的在上
     {
         id: 'wf-old',
         type: 'workflow',

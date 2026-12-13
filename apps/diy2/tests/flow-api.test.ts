@@ -33,7 +33,7 @@ function makeFlow(): {
     events: { roomId: string; text: string }[];
     /** `setRoomMembers` 的调用记录：推送 spec 后成员要整体换掉（u184） */
     members: { roomId: string; botIds: string[] }[];
-    /** `actorOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
+    /** `botOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
     specs: { roomId: string; botIds: string[] }[];
     /** `updateRoomData` 的调用记录：每个阶段的状态推成什么样（界面读的就是它） */
     roomData: { roomId: string; data: Record<string, unknown> }[];
@@ -65,8 +65,8 @@ function makeFlow(): {
     /** 推送 spec 后「房间成员整体设成这批」的调用记录（u184） */
     const members: { roomId: string; botIds: string[] }[] = [];
     /**
-     * `actorOf(spec)` 收到的 spec 记录：**起跑那一刻的房间成员**只有这里看得到
-     * （2026-12-10 起成员不再落库，`store.listRooms()` 对工作流房不给成员）。
+     * `botOf(spec)` 收到的 spec 记录：**起跑那一刻的房间成员**只有这里看得到
+     * （2026-12-10 起成员不再落库，`store.listChats()` 对工作流房不给成员）。
      */
     const specs: { roomId: string; botIds: string[] }[] = [];
     const roomData: { roomId: string; data: Record<string, unknown> }[] = [];
@@ -78,7 +78,7 @@ function makeFlow(): {
     let lastActivity: number | undefined;
     const flow = createFlowHost({
         store,
-        actorOf: (spec) => {
+        botOf: (spec) => {
             specs.push({ roomId: spec.id, botIds: spec.members.map((member) => member.botId) });
             return {
             spec,
@@ -752,7 +752,7 @@ describe('工作流房间只有单 bot（u219）', () => {
          * 成员不再落库（2026-12-10，`room_members` 已删）：看**起跑那一刻交给 actor 的 spec**
          * —— 那是宿主算出来的唯一一份，界面 / @ 列表拿到的就是它。
          */
-        const room = h.store.listRooms().find((item) => item.type === 'workflow')!;
+        const room = h.store.listChats().find((item) => item.type === 'workflow')!;
         expect(h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds).toHaveLength(1);
     });
 });
@@ -1259,23 +1259,23 @@ describe('工作流的暂停 / 停止 / 继续：状态来自 run，不写 bot�
      * 2026-12-03 的教训：用户按了暂停，机器一重启就自己跑起来 —— 「停没停」必须**落库**。
      * u239 把它落在 `bots.state` 上；但一房一 bot 之后，工作流房的 bot 就是任务房那个助手，
      * 往它身上写 paused 等于把派活的人自己停了（实测过）。
-     * 所以现在由 `roomStatusOf(房)` 从 `run.status` / `gear` 派生 —— 判据不变（重启后不续跑），
+     * 所以现在由 `chatStatusOf(房)` 从 `run.status` / `gear` 派生 —— 判据不变（重启后不续跑），
      * 但副作用不再外溢到别的房间。
      */
     it('暂停 → paused；继续（自动挡）→ active；取消 → stopped（都从 run 派生）', async () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
-        expect(h.store.roomStatusOf(run.roomId!)).toBe('active');
+        expect(h.store.chatStatusOf(run.roomId!)).toBe('active');
 
         await h.flow.pause(runId);
-        expect(h.store.roomStatusOf(run.roomId!)).toBe('paused');
+        expect(h.store.chatStatusOf(run.roomId!)).toBe('paused');
 
         await h.flow.setGear(runId, 'auto');
-        expect(h.store.roomStatusOf(run.roomId!)).toBe('active');
+        expect(h.store.chatStatusOf(run.roomId!)).toBe('active');
 
         await h.flow.cancel(runId);
-        expect(h.store.roomStatusOf(run.roomId!)).toBe('stopped');
+        expect(h.store.chatStatusOf(run.roomId!)).toBe('stopped');
     });
 
     it('切到手动挡不算「继续」：状态不变', async () => {
@@ -1283,6 +1283,6 @@ describe('工作流的暂停 / 停止 / 继续：状态来自 run，不写 bot�
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
         await h.flow.setGear(runId, 'manual');
-        expect(h.store.roomStatusOf(run.roomId!)).toBe('active');
+        expect(h.store.chatStatusOf(run.roomId!)).toBe('active');
     });
 });

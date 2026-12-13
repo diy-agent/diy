@@ -1,13 +1,13 @@
 // boot-lazy.test.ts —— 启动**不构造房间 actor**，但列表照常完整（2026-12-08）。
 //
 // 背景（真库实测，CPU profile cpu-2026-12-08T18-47-59）：
-//   启动卡顿的 92.3% 在 `bootstrapRooms`，其中 `BotRuntime` 构造占 90.8% ——
+//   启动卡顿的 92.3% 在 `bootstrapBots`，其中 `BotRuntime` 构造占 90.8% ——
 //   `sessionOf` 55% + `primeResumeSpend` 33.5%，两者都在重放成员的 `.jsonl`。
 //   一份 101MB 的会话文件被 7 个工作流房间各读一遍 ⇒ 单房 2~5 秒、装配 12 秒、
 //   期间事件循环卡 3~5 秒（`[diy2:lag]` 那一排）。
 //
 // 改法：`rooms` 从「全部房间的真源」退化成「**已激活房间的缓存**」；
-//   `bootstrapRooms()` 只写成员表，不构造 actor；actor 由 `roomOf()` 按需懒建。
+//   `bootstrapBots()` 只写成员表，不构造 actor；actor 由 `chatOf()` 按需懒建。
 //   侧栏要的状态改从库查（`queuedByRoom` / `pendingAsksByRoom` / `unreadByRoom`）。
 //
 // 这个测试守两件事，缺一样这轮优化就等于用「功能丢失」换速度：
@@ -90,7 +90,7 @@ describe('启动不构造房间 actor（懒建）', () => {
             try {
                 expect(ids).toEqual(
                     db
-                        .listRooms()
+                        .listChats()
                         .map((room) => room.id)
                         .sort(),
                 );

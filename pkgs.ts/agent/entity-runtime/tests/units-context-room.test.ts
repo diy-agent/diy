@@ -41,7 +41,7 @@ function systemTextOf(prompt: unknown): string {
 describe('房间注入的 units 节', () => {
     it('开批之后 system 里出现 batch（成员 / 做法 / 勾）', async () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(taskRoom());
+        store.saveChat(taskRoom());
         const unit = store.saveUnit({ taskId: 'room:1', requirement: '改导出', status: 'open' });
         store.saveBatch({
             taskId: 'room:1',
@@ -66,7 +66,7 @@ describe('房间注入的 units 节', () => {
 
     it('没聚焦时不出 focus 键（不当成「有但是空」）', async () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(taskRoom());
+        store.saveChat(taskRoom());
         store.saveUnit({ taskId: 'room:1', requirement: '改导出', status: 'open' });
         const h = makeRoom({ realAgent: true, spec: taskRoom(), store, cwd: tmpdir() });
 

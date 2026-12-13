@@ -51,7 +51,7 @@ export interface FlowHostDeps {
      * 代价是读不到用户改过的 yaml（真机上永远给，`app.ts` 的 `config.home`）。
      */
     readonly home?: string;
-    readonly actorOf: (spec: Chat) => BotRuntime;
+    readonly botOf: (spec: Chat) => BotRuntime;
     readonly newEntityId: () => string;
     readonly sayAsBot: (
         roomId: string,
@@ -1166,7 +1166,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 「逐阶段 ensureStageBot」，而 pushSpec 一遍 bot 都不建 —— 两套装法就是
              * 这次故障（fl-01a24a6c）的根源。现在只留一份，谁改都不会再两边不一致。
              *
-             * 传 `syncMembers: false`：房间还没 saveRoom，成员由下面那段自己拼。
+             * 传 `syncMembers: false`：房间还没 saveChat，成员由下面那段自己拼。
              */
             const draftRun: FlowRun = {
                 id: runId,
@@ -1242,7 +1242,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                  * 阶段 bot 一步都干不了（2026-12-01 在旧工作流上踩过这个坑）。
                  * 不给 dir 时 `cwdOf` 仍会按 config.workDir → 项目 dir → 任务 workspace 兜底。
                  *
-                 * 投影走 `flowRoomData(run)`（与 `listRooms` / `syncRoom` 同一份）——
+                 * 投影走 `flowRoomData(run)`（与 `listChats` / `syncRoom` 同一份）——
                  * 手写一份的下场就是 `taskId` 恒为字符串 "undefined"、状态字段一个都没有。
                  */
                 data: {
@@ -1251,9 +1251,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 },
                 members,
             };
-            store.saveRoom(room);
+            store.saveChat(room);
             // 成员不再落库（2026-12-10，u235 步 D）：`room_members` 已退役，成员由宿主现拼。
-            deps.actorOf(room);
+            deps.botOf(room);
             store.saveFlowRun(run);
             await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
             /*
@@ -1293,7 +1293,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const next = save(run, { gear, updatedAt: now() });
             syncRoom(next);
             /*
-             * 切挡只改 run 自己（2026-12-11 一房一 bot）：`roomStatusOf(房)` 对工作流房直接
+             * 切挡只改 run 自己（2026-12-11 一房一 bot）：`chatStatusOf(房)` 对工作流房直接
              * 从 `run.status` / `gear` 派生「停没停」，不再往 bot 上写状态 —— 那个 bot 同时
              * 还是任务房的助手，把它标成 paused 等于把派活的人自己停了。
              */
@@ -1710,7 +1710,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 updatedAt: now(),
             });
             syncRoom(next);
-            // 「停了」由 run.status 表达（`roomStatusOf` 对工作流房从它派生），不写 bot.state
+            // 「停了」由 run.status 表达（`chatStatusOf` 对工作流房从它派生），不写 bot.state
             if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
         },
 

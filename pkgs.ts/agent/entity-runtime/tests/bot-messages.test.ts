@@ -78,11 +78,11 @@ describe('bot_messages（u256）', () => {
 
     it('删房间连带清掉它的上下文（bot id = 房间 id）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.appendBotMessages(room.id, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
         expect(store.botMessagesOf(room.id)).toHaveLength(1);
 
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
         expect(store.botMessagesOf(room.id)).toEqual([]);
     });
 });
