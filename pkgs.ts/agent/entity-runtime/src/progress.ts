@@ -104,19 +104,23 @@ export const DEFAULT_PROGRESS_POLICY: ProgressPolicy = {
  * 模型还在吐字都算；工具静静跑了 12 分钟没有输出**不算**（但也只提示，见 policy）。
  */
 export interface Pending {
-    /** 机器读短语：`model-stream` / `tool:<name>` / `ask` / `compact` */
+    /** 内部时段码：`model-stream` / `tool:<name>` / `ask` / `compact` */
     what: string;
     enteredAt: number;
     /** 这个 await 有没有活的证据 */
     heartbeat: { at: number; from: 'stream' | 'tool-output' } | null;
     /** 内部的精确配对（toolCallId）：同名工具并发时靠它拔对那一根 */
     ref?: string;
+    /** 这一根是「工具都回来了、在等下一条请求」——对外说 `after-tool`（不是「等首包」） */
+    afterTool?: boolean;
 }
 
 export interface TurnProgress {
     turnId: string;
     /** 开跑时刻：答"整轮墙钟" */
     startedAt: number;
+    /** 第几步（从 1 开始）：一次模型请求 = 一步，工具跑完算进下一步 */
+    step: number;
     /** 最后一刻有进展的时刻：**模型流的唯一 stall 判据** */
     lastProgressAt: number;
     /** 本轮是否已有过内容事件（有 = 已过首字节，首字节提示不再适用） */
@@ -132,7 +136,19 @@ export interface TurnProgress {
  * 不能被"同一种提示只出一次"这类去重掉。档位（`stageOf`）也在这一层算好一起发。
  */
 export interface ProgressFact {
+    /**
+     * 机器读短语（人读文案在 UI 拼）。值域：
+     *   `model-first` 等模型的第一个数据块（含排队 / 冷启）
+     *   `model-stream` 模型已经在吐（这一步已经有过数据）
+     *   `after-tool` 工具都回来了、正在发下一条请求（也还没首包）
+     *   `tool:<name>` 某个工具在跑
+     *   `ask` / `compact` 等回答 / 压缩上下文
+     */
     awaiting: string;
+    /** 第几步（从 1 开始）：界面直接写「第 3 步」 */
+    step: number;
+    /** `awaiting` 是 `tool:<name>` 时：这个工具是什么时候开始的（界面算「已跑多久」） */
+    toolStartedAt?: number;
     idleMs: number;
     alive: boolean;
     /** 本轮吐过字没有：决定模型流按「首字节前」还是「流中」那组阈值分档 */
@@ -147,9 +163,11 @@ export function stageOf(
     fact: { awaiting: string; idleMs: number; sawContent?: boolean },
     policy: ProgressPolicy = DEFAULT_PROGRESS_POLICY,
 ): ProgressStage {
-    if (fact.awaiting === 'model-stream') {
-        // 首字节前 / 流中两组的斩杀线不同（180s / 120s），档位也跟着分开
-        const firstByte = fact.sawContent !== true;
+    if (fact.awaiting === 'model-first' || fact.awaiting === 'after-tool' || fact.awaiting === 'model-stream') {
+        // 「等首包」（含工具回完在等下一条请求）与「流中」两组的斩杀线不同，档位也跟着分开。
+        // `model-first` / `after-tool` 一定还没吐字；`model-stream` 看 `sawContent`（老口径不变）
+        const firstByte =
+            fact.awaiting === 'model-first' || fact.awaiting === 'after-tool' ? true : fact.sawContent !== true;
         const stalledMs = firstByte ? policy.firstByteStalledMs : policy.streamStalledMs;
         const warnMs = firstByte ? policy.firstByteWarnMs : policy.streamWarnMs;
         if (fact.idleMs >= stalledMs) return 'stalled';
@@ -185,6 +203,7 @@ export class ProgressWatch {
             startedAt: at,
             lastProgressAt: at,
             sawContent: false,
+            step: 1,
             pending: [{ what: 'model-stream', enteredAt: at, heartbeat: null }],
         };
         this.state = state;
@@ -220,9 +239,11 @@ export class ProgressWatch {
                 // 同名工具并发时按 toolCallId 拔那一根；对不上再按名字拔
                 const removed = this.removePending((pending) => pending.ref === event.toolCallId);
                 if (removed === false) this.removePending((pending) => pending.what === `tool:${event.name}`);
-                // 工具回来了 ⇒ 下一步又要等模型
+                // 工具回来了 ⇒ 下一步又要等模型（**这是「第 N 步」的进位点**：留一个 `after-tool`
+                // 标记，让界面能说「工具都回来了、正在发下一条请求」而不是笼统的「等模型响应」）
                 if (!state.pending.some((pending) => pending.what === 'model-stream')) {
-                    state.pending.push({ what: 'model-stream', enteredAt: at, heartbeat: null });
+                    state.step += 1;
+                    state.pending.push({ what: 'model-stream', enteredAt: at, heartbeat: null, afterTool: true });
                 }
                 return;
             }
@@ -283,8 +304,25 @@ export class ProgressWatch {
             pending.what === 'model-stream'
                 ? Math.max(pending.enteredAt, state.lastProgressAt)
                 : (pending.heartbeat?.at ?? pending.enteredAt);
+        /*
+         * 「在等模型」再拆三种（2026-12-13 用户：只写「执行中」看不出它在干什么）：
+         *   这条请求还没吐过任何东西 + 上一步跑过工具 ⇒ `after-tool`（结果已回，正在发下一条请求）
+         *   还没吐过任何东西 + 本轮第一步 ⇒ `model-first`（等首包：排队 / 冷启都在这里）
+         *   吐过了 ⇒ `model-stream`
+         * `heartbeat` 是「**这一根 await 期间**有过数据」，所以进新一根就自然回到「没吐过」。
+         */
+        const awaiting =
+            pending.what !== 'model-stream'
+                ? pending.what
+                : pending.heartbeat !== null
+                  ? 'model-stream'
+                  : pending.afterTool === true
+                    ? 'after-tool'
+                    : 'model-first';
         return {
-            awaiting: pending.what,
+            awaiting,
+            step: state.step,
+            ...(pending.what.startsWith('tool:') ? { toolStartedAt: pending.enteredAt } : {}),
             idleMs: at - from,
             alive: pending.heartbeat !== null,
             sawContent: state.sawContent,

@@ -1,10 +1,10 @@
 // server/app.ts —— diy2 的 HTTP/SSE 适配层：**只产出 handler，不 listen**。
 //
-// 领域逻辑全在 `BotActor`（entity-runtime/src/room.ts）：成员、路由、结论、
+// 领域逻辑全在 `BotRuntime`（entity-runtime/src/room.ts）：成员、路由、结论、
 // 回合与顺序、会话池、压缩。这里只做四件事：
 //   1. 解析请求 / 回 JSON
 //   2. 房间订阅（同一房间多个请求共享一条 SSE）
-//   3. 把 BotActor 的事件转成 SSE
+//   3. 把 BotRuntime 的事件转成 SSE
 //   4. 进程内的房间与 bot 装配（种子数据）
 //
 // 为什么不再是「import 即 listen」（##dev-app 构建对齐）：老写法把「监听哪个端口 / 读哪个
@@ -50,7 +50,7 @@ import { APP_ID, type Diy2Config } from './config';
 import { openLog } from './log';
 
 import {
-    BotActor,
+    BotRuntime,
     TOOL_RESULT_OFFLOAD_CHARS,
     createJobRegistry,
     createCachedTurnLookup,
@@ -67,7 +67,7 @@ import {
     type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, FlowRun, BotActorDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';
+import type { CompactEvent, FlowRun, BotRuntimeDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -268,7 +268,7 @@ let stopSnapshotRefresh: (() => void) | undefined;
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
 /** roomId → 聚合根（房间的领域对象） */
-let rooms = new Map<string, BotActor>();
+let rooms = new Map<string, BotRuntime>();
 /**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
  * 收口通知按归属串 `<roomId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
@@ -309,6 +309,27 @@ function attach(roomId: string, sink: Sink): () => void {
         subscribers.set(roomId, set);
     }
     set.add(sink);
+    /*
+     * 首帧 = **当前进展**（2026-12-13）。
+     *
+     * `progress` 事件只在事实变化时发（换了一个 await / 心跳翻转 / 跨阈值档），
+     * 所以刚打开的页面 / 重连的客户端**拿不到当前值** —— 实测那就会退化成
+     * 「本轮跑了 ≥180s 就报疑似卡住」（13 分钟的活轮次一进页面就中招）。
+     * 与 `attachActivity` 的「首帧就是当前快照」同一条道理。
+     */
+    for (const row of rooms.get(roomId)?.progressFacts() ?? []) {
+        sink({
+            kind: 'progress',
+            botId: row.botId,
+            turnId: row.turnId,
+            awaiting: row.fact.awaiting,
+            step: row.fact.step,
+            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
+            idleMs: row.fact.idleMs,
+            alive: row.fact.alive,
+            stage: row.stage,
+        });
+    }
     return () => {
         set?.delete(sink);
         if (set !== undefined && set.size === 0) subscribers.delete(roomId);
@@ -471,11 +492,11 @@ export function allowsStartWorkflow(type: Chat['type']): boolean {
     return type !== 'workflow';
 }
 
-function actorOf(spec: Chat): BotActor {
+function actorOf(spec: Chat): BotRuntime {
     let actor = rooms.get(spec.id);
     if (actor === undefined) {
         const cwd = cwdOf(spec);
-        const deps: BotActorDeps = {
+        const deps: BotRuntimeDeps = {
             spec,
             store,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
@@ -575,7 +596,7 @@ function actorOf(spec: Chat): BotActor {
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
             deviceHome: config.deviceHome,
-            // 传 thunk 不传值：`bootstrapRooms()` 建 actor 时 `codeHost` 还没赋值（见 `BotActorDeps.code`）
+            // 传 thunk 不传值：`bootstrapRooms()` 建 actor 时 `codeHost` 还没赋值（见 `BotRuntimeDeps.code`）
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
@@ -634,7 +655,7 @@ function actorOf(spec: Chat): BotActor {
          * 而不是靠提示词嘱咐它「别这么做」。
          */
         if (!allowsStartWorkflow(spec.type)) delete deps.startWorkflow;
-        actor = new BotActor(deps);
+        actor = new BotRuntime(deps);
         rooms.set(spec.id, actor);
         // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
         store.saveRoom(spec);
@@ -792,7 +813,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
              * 成员是 `membersOf` 现派生的，下次加载时自然读到新的（2026-12-10 起不再写 `room_members`）。
              */
             const actor = rooms.get(roomId);
-            if (actor !== undefined) actor.setMembers(members);
+            if (actor !== undefined) actor.syncMember(members);
         },
     });
     return flowHostInstance;
@@ -864,7 +885,7 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
         ...(event.usage === undefined ? {} : { usage }),
     };
     // 压缩账**不落这里**：它是会话级的（每个 bot 一份 `sessions/<room>__<bot>.jsonl`），
-    // 由 `BotEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/bot-engine.ts）。
+    // 由 `TurnEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/turn-engine.ts）。
     // 房间的 events 表只放「房间里发生的事」（unit / artifact / journal），
     // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
     log.info(`压缩 ${bot.name} @${roomId}`, fields);
@@ -873,8 +894,8 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
 /**
  * 取房间 actor：**没有就现造**（2026-12-08 懒建）。
  *
- * 为什么变了：启动时逐个房间 `new BotActor` 的代价是「房间数 × 每房一次会话重放」——
- * 真库 CPU profile 里 `bootstrapRooms` 占启动的 **92.3%**、其中 `BotActor` 构造占 **90.8%**
+ * 为什么变了：启动时逐个房间 `new BotRuntime` 的代价是「房间数 × 每房一次会话重放」——
+ * 真库 CPU profile 里 `bootstrapRooms` 占启动的 **92.3%**、其中 `BotRuntime` 构造占 **90.8%**
  * （`sessionOf` 55% + `primeResumeSpend` 33.5%，两者都在重放 `.jsonl`）。
  * 而用户要的只是「把库里的列表显示出来」——列表数据全在 `store` 里，不需要 actor。
  *
@@ -885,7 +906,7 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
  * 「**已激活房间的缓存**」。真源是 `store.listRooms()`。任何遍历「所有房间」的地方
  * （侧栏 / 活动帧 / 角色刷新）都不能再拿 `rooms.values()` 当全集 —— 详见各调用点的注释。
  */
-function roomOf(id: string): BotActor | undefined {
+function roomOf(id: string): BotRuntime | undefined {
     const hot = rooms.get(id);
     if (hot !== undefined) return hot;
     const spec = store.listRooms().find((room) => room.id === id);
@@ -897,7 +918,7 @@ function roomOf(id: string): BotActor | undefined {
 }
 
 /** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
-function requireRoom(id: string): BotActor {
+function requireRoom(id: string): BotRuntime {
     const actor = roomOf(id);
     if (actor === undefined) throw new Error(`房间不存在：${id}`);
     return actor;
@@ -970,10 +991,10 @@ async function bootstrapRooms(): Promise<void> {
         );
         // ── 这里**不再构造 actor**（2026-12-08，启动慢的根因）──────────────
         //
-        // 以前每个房间都会 `actorOf(spec)`：`new BotActor` 要建 TimelineLog、恢复提问、
+        // 以前每个房间都会 `actorOf(spec)`：`new BotRuntime` 要建 TimelineLog、恢复提问、
         // **给每个成员建 session 并重放他的 `.jsonl`**、再 `primeResumeSpend()` 重放一遍。
         // 真库 CPU profile（cpu-2026-12-08T18-47-59）：
-        //   bootstrapRooms 92.3% → BotActor 构造 90.8%（sessionOf 55% + primeResumeSpend 33.5%）
+        //   bootstrapRooms 92.3% → BotRuntime 构造 90.8%（sessionOf 55% + primeResumeSpend 33.5%）
         // 一份 101MB 的会话文件被 7 个房间各读一遍，于是单房 2~5 秒、整段装配 12 秒、
         // 期间事件循环卡 3~5 秒（`[diy2:lag]` 那一排）。
         //
@@ -989,7 +1010,7 @@ async function bootstrapRooms(): Promise<void> {
 }
 
 /**
- * 续跑所有房间的未投递消息（`BotActor.recover()`）。
+ * 续跑所有房间的未投递消息（`BotRuntime.recover()`）。
  *
  * 拆出来是因为**时机**：以前它在 `bootstrapRooms()` 末尾、`listen()` 之前跟着跑，于是「端口还没人
  * 能连」时三个房间的续跑已经各自 await compact() → 主请求，UI 一打开看到的就是一屏
@@ -1225,7 +1246,7 @@ function refreshRoomsOf(type: string): void {
         if (actor.spec.type !== type) continue;
         // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
         const members = membersOf(actor.spec.id, actor.spec.type);
-        if (!sameMembers(actor.spec.members, members)) actor.setMembers(members);
+        if (!sameMembers(actor.spec.members, members)) actor.syncMember(members);
         // 名单没变也要推：改名 / 改人格 / 换模型都发生在成员**身上**，不是名单里
         actor.refreshIdentities();
     }
@@ -1786,7 +1807,7 @@ export async function createDiy2App(opts: {
      * 包在模型请求最底层 fetch 外面的装饰器（缺省不装）—— **只给 dev 的故障注入用**
      * （`./dev-chaos`：造 429 / 断流 / 首包长尾，验重试与「重试中」那一行）。
      *
-     * 生产入口永远不传：不传时一条 `decorateFetch` 都不会进到 `BotActorDeps`，
+     * 生产入口永远不传：不传时一条 `decorateFetch` 都不会进到 `BotRuntimeDeps`，
      * 与改动前逐字节相同（见 `providers.ts::modelOf` 的同名参数）。
      */
     decorateFetch?: (next: typeof globalThis.fetch) => typeof globalThis.fetch;
@@ -2549,7 +2570,7 @@ export async function createDiy2App(opts: {
                  * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
                  *   · 工作流房的判据改成从 `flow_runs` 派生（`roomStatusOf(房)`，见 db.ts）；
                  *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
-                 * 内部那套 `BotActor.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
+                 * 内部那套 `BotRuntime.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
                  * `recover()` 仍按它甄别「重启后要不要续跑」。
                  */
                 history: async ({ input }) => {
@@ -2574,6 +2595,18 @@ export async function createDiy2App(opts: {
                         // 在跑的那几轮从何时开始：刷新后消息头 / 「已用 Ns」靠它，
                         // 不能由客户端拿条目时刻去估（收轮时会跟 turn.end 给的 startedAt 跳一下）
                         runningTurns: actor.runningTurns(),
+                        // 快照那一刻「在干什么」（2026-12-13）：progress 事件只在事实变化时才发，
+                        // 新开的页面 / 重连拿不到当前值，首屏就会退化成「本轮跑了 ≥180s ⇒ 疑以卡住」。
+                        progress: actor.progressFacts().map((row) => ({
+                            botId: row.botId,
+                            turnId: row.turnId,
+                            awaiting: row.fact.awaiting,
+                            step: row.fact.step,
+                            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
+                            idleMs: row.fact.idleMs,
+                            alive: row.fact.alive,
+                            stage: row.stage,
+                        })),
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
                         turnSettlements: actor.turnSettlements(),
@@ -2635,8 +2668,7 @@ export async function createDiy2App(opts: {
                              */
                             const members = membersOf(input.id, 'workflow');
                             if (!sameMembers(actor.spec.members, members)) {
-                                actor.setMembers(members);
-                                actor.refreshIdentities();
+                                actor.syncMember(members);
                             }
                         }
                     }

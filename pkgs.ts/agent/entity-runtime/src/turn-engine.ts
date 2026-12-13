@@ -1,4 +1,4 @@
-// bot-engine.ts —— BotEngine：一个 bot 的**执行器**（不是会话）。
+// turn-engine.ts —— TurnEngine：一个 bot 的**执行器**（不是会话）。
 //
 // 名字的事（2026-12-12，u270）：**会话 = 日志**。一个 bot 的会话就是 `bot_messages`
 // （`in` / `out` / `note` 的 append-only 流，+ `bot_session_state` 那份派生检查点），
@@ -16,7 +16,7 @@
 // **不发起任何房间级动作**：投影出的条目、投递状态、回合结束、压缩事件都通过
 // `subscribe()` 交给房间。房间负责编号、持久化、广播、结论发布。
 //
-// 不做：路由、持久化、SSE —— 那些属于 BotActor。
+// 不做：路由、持久化、SSE —— 那些属于 BotRuntime。
 
 import type { CompactEstimate, EventOrigin, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -65,7 +65,7 @@ import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
 import { outputBudgetOf } from './output-budget';
 import { buildSelfValue, type SelfValue } from './self-value';
-import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
+import { ProgressBroadcast, ProgressWatch, type ProgressFact, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
 import { envelopePartsOf, type TimelineEntry } from './timeline-log';
@@ -192,7 +192,18 @@ export type SessionEvent =
      * 此刻在等什么、多久没动（ephemeral，房间补上 botId 后当 `progress` 事件广播）。
      * 只给 UI 看「还活着吗」，**不进 items、不进快照** —— 理由见 protocol 里的 `progress`。
      */
-    | { type: 'progress'; turnId: string; awaiting: string; idleMs: number; alive: boolean; stage: ProgressStage }
+    | {
+          type: 'progress';
+          turnId: string;
+          awaiting: string;
+          /** 第几步（从 1 开始） */
+          step: number;
+          /** `awaiting` 是 `tool:<name>` 时：这个工具什么时候开始的 */
+          toolStartedAt?: number;
+          idleMs: number;
+          alive: boolean;
+          stage: ProgressStage;
+      }
     /** 开始 / 结束一轮（房间据此维护"谁在说话"） */
     | { type: 'busy'; busy: boolean }
     /**
@@ -401,7 +412,7 @@ interface QueueItem {
     resolve: () => void;
 }
 
-export class BotEngine {
+export class TurnEngine {
     private readonly queue: QueueItem[] = [];
     private readonly listeners = new Set<(event: SessionEvent) => void>();
     /** 自己的原生对话（本轮之前的全部内容） */
@@ -417,11 +428,17 @@ export class BotEngine {
      * 房间原先自己存一份 `turnStarts: Map<botId, …>` —— 那是这份事实的副本，
      * 于是「谁在跑、跑了多久」有两个真源，谁都可能晚一拍。现在只留这一份，房间问它要。
      *
-     * **它只回答「这一刻在不在跑」**；「这一轮叫什么」的权威是 `BotActor.currentTurnOf`
+     * **它只回答「这一刻在不在跑」**；「这一轮叫什么」的权威是 `BotRuntime.currentTurnOf`
      * （发号的地方），「进程死了哪一轮没收尾」的兜底是 `turns.ended_at IS NULL`（只有构造与
      * 续跑读）。三者分工见 `.diy/knowledge/room/state.md`。
      */
     private activeTurn: { turnId: string; startedAt: number } | null = null;
+    /**
+     * 本轮的进展账本（`ProgressWatch`）：存着不只为了 tick 自己用 ——
+     * **新订阅的房间流 / 首屏快照要问它「此刻在干什么」**，否则只能等到下一次事实变化
+     * （实测：新开页面拿不到当前值，退化成「本轮跑了 ≥180s 就报疑似卡住」，2026-12-13）。
+     */
+    private liveProgress: { turnId: string; watch: ProgressWatch } | null = null;
     /**
      * 本轮要带的 workflow 归属（2026-12-04）：从唤醒这一轮的 QueueItem 上取，
      * 本轮产出的 assistant / notice / error 条目都附上它 —— 工作流左栏点执行记录
@@ -511,7 +528,7 @@ export class BotEngine {
      *
      * 名字曾经叫 `busy`，于是读端分不清它和 `hasWork` —— 判「这条消息并进当前轮还是新开一轮」
      * 时用错就多开一轮（2026-12-05 真机事故）。现在叫 `pumping`：它只说「引擎转起来了」，
-     * 「还有没有活」问 `hasWork`，对外的快照统一走 `BotActor.snapshotOf()`。
+     * 「还有没有活」问 `hasWork`，对外的快照统一走 `BotRuntime.snapshotOf()`。
      */
     get pumping(): boolean {
         return this.running;
@@ -533,13 +550,27 @@ export class BotEngine {
         return this.activeTurn ?? undefined;
     }
 
+    /**
+     * 此刻这一轮「在干什么」（第几步 / 在等什么 / 等了多久 / 档位）。
+     *
+     * 给**新订阅的房间流与首屏快照**用：`progress` 事件只在事实变化时发，
+     * 迟到的订阅者（刚开页 / 重连）光等事件会一直以为「没有进展」。
+     */
+    currentProgress(): { turnId: string; fact: ProgressFact; stage: ProgressStage } | undefined {
+        const live = this.liveProgress;
+        if (live === null) return undefined;
+        const fact = live.watch.fact();
+        const stage = live.watch.stage();
+        return fact === undefined || stage === undefined ? undefined : { turnId: live.turnId, fact, stage };
+    }
+
     /** 房间换模型：下一轮生效（已建好的 session 不会重建） */
     /**
      * 换掉工具集。
      *
      * 为什么需要：工具里有一部分是**宿主能力**，它可能比 session 晚就绪 ——
      * `run_code` 依赖的进程内 RPC client 在建完 handlers 之后才有。session 通常在
-     * `BotActor` 构造时就建好（上下文 / 统计不等第一条消息），那一刻拿到的工具集
+     * `BotRuntime` 构造时就建好（上下文 / 统计不等第一条消息），那一刻拿到的工具集
      * 可能是「降级版」。留着这个入口让房间在每轮取 session 时对齐一次。
      */
     setTools(tools: ToolSet | undefined): void {
@@ -1306,6 +1337,7 @@ export class BotEngine {
             ...(this.deps.progressPolicy === undefined ? {} : { policy: this.deps.progressPolicy }),
         });
         watch.start(turn.turnId);
+        this.liveProgress = { turnId: turn.turnId, watch };
         // `progress` 事件的节流器（只在事实变了时发，见 progress.ts 的 ProgressBroadcast）
         const broadcast = new ProgressBroadcast(this.deps.progressPolicy ?? {});
         /**
@@ -1329,6 +1361,8 @@ export class BotEngine {
                     type: 'progress',
                     turnId: turn.turnId,
                     awaiting: fact.awaiting,
+                    step: fact.step,
+                    ...(fact.toolStartedAt === undefined ? {} : { toolStartedAt: fact.toolStartedAt }),
                     idleMs: fact.idleMs,
                     alive: fact.alive,
                     stage,
@@ -1884,6 +1918,7 @@ export class BotEngine {
             this.steering = null;
             this.abort = null;
             this.activeTurn = null;
+            this.liveProgress = null;
             // 插话的 post() 到这一轮收尾才算处理完（不是“整个队列清空”）
             const steerResolvers = this.pendingResolvers.splice(0, this.pendingResolvers.length);
             for (const resolve of steerResolvers) resolve();

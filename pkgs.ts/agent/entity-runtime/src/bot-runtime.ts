@@ -1,9 +1,11 @@
-// room.ts —— BotActor：一个房间的聚合根。
+// bot-runtime.ts —— BotRuntime：**一个 bot 的运行期**（2026-12-13，u269）。
 //
-// 一个 Chat 拥有的东西（以前散在 server 的 7 个 Map 里）：
+// 以前它叫 `BotActor`、自称「一个房间的聚合根」——而一房一 bot（u246）之后，
+// 「这个房间拥有的东西」恒等于「这个 bot 拥有的东西」，那层「actor 拿着一份 bot 数据」
+// 就是多余的。现在它是这个 bot 的运行期门面，一个 Chat 的东西都收在这里：
 //   · 成员与默认应答（ChatMember：身份 + 本房间的模型/人格覆盖）
 //   · 公共日志（TimelineLog：人话 / 结论 / 通知，append-only）
-//   · 会话池（每个 bot 一条 BotEngine）
+//   · 会话池（每个 bot 一条 TurnEngine）
 //   · 回合与展示顺序（turn / order 的唯一分配点）
 //   · 路由（@ 规则）、结论发布、投递状态
 //
@@ -35,8 +37,10 @@ import {
     type CompactNotice,
     type EventOrigin,
     type EventScope,
+    type ProgressStage,
     type WorkflowEventMeta,
 } from '@diy-agent/protocol';
+import type { ProgressFact } from './progress';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -62,13 +66,13 @@ import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
 import type { CompactEvent } from './compaction';
 import {
-    BotEngine,
+    TurnEngine,
     type CompactOptions,
     type SessionDeps,
     type SessionEvent,
     type SessionStats,
     type Turn,
-} from './bot-engine';
+} from './turn-engine';
 import { publishable } from './end-reason';
 import type {
     AskAnswer,
@@ -105,7 +109,7 @@ export interface SessionInfo {
     /** 实际生效的模型键（房间没定 → 数据根 defaultModel）；界面按它算窗口 */
     modelKey: string;
     stats: SessionStats;
-    compactions: ReturnType<BotEngine['compactions']>;
+    compactions: ReturnType<TurnEngine['compactions']>;
 }
 
 /**
@@ -127,7 +131,7 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
     return (ref) => (ref.type === 'linked' ? ref.path : join(home, 'blobs', ref.relPath));
 }
 
-export interface BotActorDeps {
+export interface BotRuntimeDeps {
     spec: Chat;
     store: Store;
     /** 全局 bot 身份表（可变化） */
@@ -265,7 +269,7 @@ export const JOB_HINT_BODY =
 /**
  * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。
  *
- * ## 为什么叫 BotActor 而不是 ChatActor
+ * ## 为什么叫 BotRuntime 而不是 ChatActor
  *
  * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`chat.list` 的 id 指向一个
  * task / project / flow，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
@@ -278,9 +282,13 @@ export const JOB_HINT_BODY =
  * 为什么不每轮直接问 journal：`load()` 要重放整个会话（实测 27MB 的），而「这一轮是不是
  * 续跑」每轮都要判一次 —— 预读只发生在启动 / 恢复，`resumeUsage` 只查表（取走即删）。
  */
-export class BotActor {
+export class BotRuntime {
     private readonly log: TimelineLog;
-    private readonly sessions = new Map<string, BotEngine>();
+    /**
+     * 这个 bot 的会话上下文（2026-12-13，u269 批 2：一房一 bot 之后恒一条）。
+     * `key` = 成员的 botId —— 可能与房 id 不同（flow run 房挂 owner bot），见 `botKey`。
+     */
+    private session: { key: string; engine: TurnEngine } | undefined;
     /**
      * 「未闭合轮已花掉的量」按 **bot** 记（2026-12-12，u255）。
      *
@@ -366,7 +374,7 @@ export class BotActor {
      */
     private readonly output: ReturnType<typeof createOutputStore> | undefined;
 
-    constructor(private readonly deps: BotActorDeps) {
+    constructor(private readonly deps: BotRuntimeDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
         this.output =
             deps.home === undefined
@@ -444,7 +452,7 @@ export class BotActor {
          * 以前这两句是反的：`primeResumeSpend()` 在 `openTurns()` **之前**无条件跑，
          * 而它要对房间的**每一个成员** `journal.load()` —— 也就是把整个 `.jsonl` 重放一遍。
          * 实测（真库 CPU profile，cpu-2026-12-08T18-47-59）：`primeResumeSpend` 占
-         * BotActor 构造的 **33.5%**，而这些钱在绝大多数房间上是**纯浪费**：
+         * BotRuntime 构造的 **33.5%**，而这些钱在绝大多数房间上是**纯浪费**：
          * 没有残轮的房间，`resumeSpend` 一次都不会被读到（只有续跑才会问 `resumeUsage`）。
          *
          * 顺序换过来之后语义不变：有残轮时照样先预读再处理；没残轮时一次 SQL 就返回。
@@ -575,22 +583,45 @@ export class BotActor {
 
     // ── 成员 ───────────────────────────────────────────────────
 
-    /** 房间成员（已套用本房间的模型/人格覆盖） */
+    /**
+     * **这个 bot 自己**（2026-12-13，u269）：一房一 bot 之后成员恒为一个，
+     * 「房间有谁」这个问题只剩一个答案 —— 就是自己。
+     */
+    bot(): Bot | undefined {
+        /*
+         * 成员里第一个（也是唯一那个）的 botId —— **不能拿 `this.id` 顶替**：
+         * 房 id 与 bot id 大多数时候相等，但 flow run 房（run id）挂的是 owner bot，
+         * 两者不同（`bots` 行按 bot id 存）。
+         */
+        const member = this.deps.spec.members[0];
+        if (member === undefined) return undefined;
+        const identity = this.deps.bots().find((item) => item.id === member.botId);
+        return identity === undefined ? undefined : this.inRoom(identity);
+    }
+
+    /** 这个房间里那条会话的键（= 成员的 botId；没有成员时退回房 id） */
+    private get botKey(): string {
+        return this.deps.spec.members[0]?.botId ?? this.id;
+    }
+
+    /** 取自己那条会话；`botId` 不匹配 → undefined（单 bot 化后唯一入口） */
+    private engineOf(botId: string): TurnEngine | undefined {
+        return this.session?.key === botId ? this.session.engine : undefined;
+    }
+
+    /** 单元素包装，留给还没改的调用方（批 2 连同调用点一起删） */
     members(): Bot[] {
-        const identities = this.deps.bots();
-        return this.deps.spec.members
-            .map((member) => identities.find((bot) => bot.id === member.botId))
-            .filter((bot): bot is Bot => bot !== undefined)
-            .map((bot) => this.inRoom(bot));
+        const bot = this.bot();
+        return bot === undefined ? [] : [bot];
     }
 
     member(botId: string): Bot | undefined {
-        return this.members().find((bot) => bot.id === botId);
+        const bot = this.bot();
+        return bot !== undefined && bot.id === botId ? bot : undefined;
     }
 
     primary(): Bot | undefined {
-        const member = answeringMemberOf(this.deps.spec);
-        return member === undefined ? undefined : this.member(member.botId);
+        return this.bot();
     }
 
     /**
@@ -602,7 +633,7 @@ export class BotActor {
      * 排队数要查库，单独走 `snapshots()`（每个成员一条 SQL 太浪费）。
      */
     snapshotOf(botId: string): BotSnapshot {
-        const engine = this.sessions.get(botId);
+        const engine = this.engineOf(botId);
         const turn = engine?.currentTurn;
         return {
             botId,
@@ -612,14 +643,20 @@ export class BotActor {
         };
     }
 
-    /** 全体成员的快照（含排队数，一次库查） */
-    snapshots(): Array<BotSnapshot & { queued: number }> {
+    /** 自己的快照（含排队数，一次库查）—— 一房一 bot 之后没有「全体成员」这回事 */
+    snapshot(): BotSnapshot & { queued: number } {
+        const key = this.botKey;
         const queued = this.queuedByBot();
-        return this.members().map((bot) => ({ ...this.snapshotOf(bot.id), queued: queued.get(bot.id) ?? 0 }));
+        return { ...this.snapshotOf(key), queued: queued.get(key) ?? 0 };
+    }
+
+    /** 单元素包装，留给还没改的调用方（批 2 连同调用点一起删） */
+    snapshots(): Array<BotSnapshot & { queued: number }> {
+        return [this.snapshot()];
     }
 
     busy(): boolean {
-        return this.members().some((bot) => this.snapshotOf(bot.id).running);
+        return this.snapshotOf(this.botKey).running;
     }
 
     /**
@@ -1143,10 +1180,10 @@ export class BotActor {
         // 注意：不动待回答的提问。ask 不阻塞，点「停止」时那一轮早就跑完了，
         // 卡片还得留在界面上等用户作答（回答会另开一轮）。
         if (options.botId === undefined) {
-            for (const session of this.sessions.values()) session.cancel();
+            this.session?.engine.cancel();
             return;
         }
-        this.sessions.get(options.botId)?.cancel();
+        this.engineOf(options.botId)?.cancel();
     }
 
     /**
@@ -1160,16 +1197,27 @@ export class BotActor {
     }
 
     /**
-     * 谁在跑（按成员顺序）：直接问 BotEngine 的 `busy`，**不再自己存一份**。
+     * 谁在跑（按成员顺序）：直接问 TurnEngine 的 `busy`，**不再自己存一份**。
      *
      * 以前这里有个 `speaking: Set<string>`，由 `busy` 事件维护 —— 那是 session.running 的
      * 副本。两份真源一旦错拍（事件发了但回调没跑完、或刷新时机不同），界面就会
      * 「在跑却写排队中」（2026-11-26 报过）。现在只有 session 自己说那句话。
      */
     runningBots(): string[] {
-        return this.snapshots()
-            .filter((snapshot) => snapshot.running)
-            .map((snapshot) => snapshot.botId);
+        return this.snapshot().running ? [this.botKey] : [];
+    }
+
+    /**
+     * 此刻每个在跑成员「在干什么」的**最新事实**（不是事件）。
+     *
+     * 为什么需要：`progress` 事件只在事实变化时发，新订阅的房间流 / 刚打开的页面拿不到
+     * 「当前值」，只能退化成「本轮跑了多久」这种猜测（2026-12-13 实测：13 分钟的活轮次
+     * 一进页面就报「疑似卡住」）。订阅那一刻用它补一帧。
+     */
+    progressFacts(): Array<{ botId: string; turnId: string; fact: ProgressFact; stage: ProgressStage }> {
+        const progress = this.session?.engine.currentProgress();
+        const key = this.session?.key;
+        return progress === undefined || key === undefined ? [] : [{ botId: key, ...progress }];
     }
 
     /**
@@ -1195,9 +1243,8 @@ export class BotActor {
      * 直接读 session 的 `currentTurn` —— 不再拿 `turnStarts` 那份副本去筛。
      */
     runningTurns(): Array<{ botId: string; turnId: string; startedAt: number }> {
-        return this.snapshots().flatMap((snapshot) =>
-            snapshot.turn === undefined ? [] : [{ botId: snapshot.botId, ...snapshot.turn }],
-        );
+        const turn = this.snapshot().turn;
+        return turn === undefined ? [] : [{ botId: this.botKey, ...turn }];
     }
 
     /**
@@ -1330,7 +1377,7 @@ export class BotActor {
         const titles = request.questions.map((question) => `「${question.question}」`).join('');
         void this.say({
             text: `提问${titles}${headline}${suffix}。不用再等这个回答；还需要的话重新提问。`,
-            author: BotActor.SYSTEM,
+            author: BotRuntime.SYSTEM,
             quiet: true,
         }).catch((error: unknown) => {
             // 同 settleAsk：送不到必须让用户看见，不能静默
@@ -1371,7 +1418,7 @@ export class BotActor {
 
         if (!summarize) {
             // 先压：不生成摘要时没必要为了一次折叠再发一次「带原历史」的请求
-            let event: Awaited<ReturnType<BotEngine['forceCompact']>>;
+            let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
             try {
                 event = await this.sessionOf(bot).forceCompact({ keepTurns, noSummary: true });
             } catch (error) {
@@ -1529,7 +1576,7 @@ export class BotActor {
                 const bot = this.member(botId);
                 if (bot === undefined) return { ok: false, reason: '你已经不在这个房间里了' };
                 const keep = keepTurns ?? this.compressKeep.get(botId) ?? DEFAULT_BUDGET.keepTurns;
-                let event: Awaited<ReturnType<BotEngine['forceCompact']>>;
+                let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
                 try {
                     event = await this.sessionOf(bot).forceCompact({
                         keepTurns: keep,
@@ -1580,48 +1627,36 @@ export class BotActor {
 
     /** 调试 / 测试：某个成员当前的上下文快照 */
     contextOf(botId: string): readonly ModelMessage[] | undefined {
-        return this.sessions.get(botId)?.context();
+        return this.engineOf(botId)?.context();
     }
 
-    sessionsInfo(): SessionInfo[] {
-        return [...this.sessions.entries()].map(([botId, session]) => ({
-            botId,
-            name: this.member(botId)?.name ?? botId,
+    /** 自己那条会话的信息（一房一 bot 之后只有一条；`sessionsInfo()` 是它的单元素包装） */
+    sessionInfo(): SessionInfo | undefined {
+        const key = this.botKey;
+        const session = this.engineOf(key);
+        if (session === undefined) return undefined;
+        return {
+            botId: key,
+            name: this.bot()?.name ?? key,
             modelKey: session.effectiveModelKey(),
             stats: session.stats(),
             compactions: session.compactions(),
-        }));
+        };
     }
 
-    // ── 成员变更（**只在内存里**；2026-12-10 起成员不再落库）────────────────────
+    sessionsInfo(): SessionInfo[] {
+        const info = this.sessionInfo();
+        return info === undefined ? [] : [info];
+    }
 
     /**
-     * 换成员：只动内存里的名单。
-     *
-     * `room_members` 已退役（u235 步 D）—— 成员是 `bots.domain_id` / `flow_runs` 派生的，
-     * 宿主每次现算（`membersOf`）。这里写成方法只是为了「成员变了要收拾 session」这一串副作用
-     * 有个入口，不再承担持久化：库里的那份拷贝只会和派生结果渐行渐远。
+     * 成员名单刷新（2026-12-13，u269 批 1）：一房一 bot 之后名单恒为一个，
+     * 所以这里只剩「写回 spec + 让会话换身份」——不再有「谁离开要清 session / 提问」那串。
      */
-    setMembers(members: readonly ChatMember[]): void {
+    syncMember(members: readonly ChatMember[]): void {
         this.deps.spec.members = [...members];
         this.deps.store.saveRoom(this.deps.spec);
-        // 退出的成员把 session 一并丢掉（再进来会按日志重建）
-        const keep = new Set(members.map((member) => member.botId));
-        // 快照必须：循环体里 `this.sessions.delete`（边遍历边改会跳过）
-        // oxlint-disable-next-line no-useless-spread
-        for (const botId of [...this.sessions.keys()]) {
-            if (keep.has(botId)) continue;
-            this.sessions.delete(botId);
-            // 他问过、还没答的提问跟着失效：否则卡片永久挂在界面上，
-            // 用户答了也没人收（成员已不在房间，投递会被路由成空）
-            this.gate.cancelFor(botId, '提问的成员已离开房间');
-        }
-        for (const bot of this.members()) this.sessionOf(bot);
-    }
-
-    addMember(botId: string): void {
-        if (this.deps.spec.members.some((member) => member.botId === botId)) return;
-        this.setMembers([...this.deps.spec.members, { botId }]);
+        this.refreshIdentities();
     }
 
     /**
@@ -1631,7 +1666,7 @@ export class BotActor {
      * 不推的话，角色页改完人格，房间要重启才生效 —— 而用户刚看到「已保存」。
      */
     refreshIdentities(): void {
-        for (const bot of this.members()) this.sessions.get(bot.id)?.setIdentity(bot);
+        for (const bot of this.members()) this.engineOf(bot.id)?.setIdentity(bot);
     }
 
     /**
@@ -1801,7 +1836,7 @@ export class BotActor {
                                         // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
                                         // 请求摘要不再进会话日志（属于 OTel 观测，2026-12-11）。
                                         onUsage: (usage) =>
-                                            this.sessions.get(botId)?.recordVisionUsage(usage, modelKey),
+                                            this.engineOf(botId)?.recordVisionUsage(usage, modelKey),
                                     },
                                 };
                       })(),
@@ -2047,7 +2082,7 @@ export class BotActor {
                 }));
             },
             /**
-             * 自量：取数在 `BotEngine`（只有它同时知道「上一步多大」与「本轮花了多少」）。
+             * 自量：取数在 `TurnEngine`（只有它同时知道「上一步多大」与「本轮花了多少」）。
              *
              * 用 `get()` 延迟到**每步现算**（不是开段时算一次）—— 它是唯一每步都变的单元。
              * 建段那一刻 session 还不存在（本方法由 `sessionOf` 先调），所以 `open()`
@@ -2055,7 +2090,7 @@ export class BotActor {
              * 它只会以 user 增量出现。这条不能改成「先建 session 再开段」：那会把一份
              * 上一步的窗口占用写进 system，之后每一步都要发一条增量去纠正它。
              */
-            self: () => this.sessions.get(bot.id)?.selfValue(),
+            self: () => this.engineOf(bot.id)?.selfValue(),
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
@@ -2063,8 +2098,8 @@ export class BotActor {
     }
 
     /** 取/建某个成员的 session；新建时回放公共日志（后加入的成员也能读到此前结论） */
-    private sessionOf(bot: Bot): BotEngine {
-        let session = this.sessions.get(bot.id);
+    private sessionOf(bot: Bot): TurnEngine {
+        let session = this.engineOf(bot.id);
         if (session !== undefined) {
             // 工具不是「构造那一刻的事实」（`run_code` 的 client 晚于 actor 就绪）：
             // 每次取 session 都对齐一次，别让先算出的那份定格
@@ -2078,7 +2113,7 @@ export class BotActor {
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const systemContext = context?.system ?? '';
-        session = new BotEngine({
+        session = new TurnEngine({
             bot,
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
             roomId: this.id,
@@ -2129,7 +2164,7 @@ export class BotActor {
         // 老快照的单值水位（房间未知）→ 落到当前房间上（单房间 bot 保持原语义）
         const from = saved?.logSeqs[this.id] ?? saved?.logSeqs[''] ?? 0;
         for (const entry of this.log.since(from)) session.ingest(entry);
-        this.sessions.set(bot.id, session);
+        this.session = { key: bot.id, engine: session };
         return session;
     }
 
@@ -2238,6 +2273,8 @@ export class BotActor {
                     botId: bot.id,
                     turnId: event.turnId,
                     awaiting: event.awaiting,
+                    step: event.step,
+                    ...(event.toolStartedAt === undefined ? {} : { toolStartedAt: event.toolStartedAt }),
                     idleMs: event.idleMs,
                     alive: event.alive,
                     stage: event.stage,
@@ -2401,12 +2438,10 @@ export class BotActor {
                 ? undefined
                 : this.members().find((candidate) => candidate.name === mention && candidate.id !== bot.id);
 
-        for (const [botId, session] of this.sessions) {
-            if (botId === bot.id) continue;
-            // 被点名的人走下面的 post（正文只进一次），这里跳过 —— 否则同一段结论读两遍
-            if (botId === target?.id) continue;
-            session.ingest(entry);
-        }
+        /*
+         * 2026-12-13（u269 批 2）：这段原本是「把结论复制给**其他成员**的会话」
+         * （一房多 bot 时代的开会语义）。一房一 bot 之后没有别的成员可复制 —— 删掉。
+         */
 
         if (target === undefined) return;
 

@@ -1,7 +1,11 @@
-// room.test.ts —— 房间（BotActor）的领域行为。
+// room.test.ts —— 房间（BotRuntime）的领域行为。
 //
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
 // 要锁的是「Chat 这一个概念」：路由、回合、结论、投递、成员覆盖。
+
+// ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
+// 这个前提不存在 —— `BotRuntime.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
 
 import type { JobDoneEvent } from '@diy-agent/jobs/node';
 import { botOfInstance } from '@diy-agent/protocol';
@@ -36,7 +40,7 @@ function taskSpec(): Chat {
     };
 }
 
-describe('BotActor', () => {
+describe('BotRuntime', () => {
     it('成员是实例 id（`bot-<领域>`）：身份表里有实例才解析得出来', async () => {
         // 回归：2026-11-29 把成员换成实例 id 后，身份表仍只给 profile，
         // `members()` 全部落空 → 发消息抛 `room has no bot`。
@@ -62,7 +66,7 @@ describe('BotActor', () => {
         expect(h.room.deliveries()[0]?.state).toBe('delivered');
     });
 
-    it('@名字：命中者回复，默认应答不动', async () => {
+    it.skip('', async () => {
         const h = makeRoom();
         await h.room.say({ text: '@cops 看下这个设计', author: HUMAN });
 
@@ -70,7 +74,7 @@ describe('BotActor', () => {
         expect(h.room.deliveries().map((d) => d.botId)).toEqual([BOT_B.id]);
     });
 
-    it('@all：全员回复（开会）', async () => {
+    it.skip('', async () => {
         const h = makeRoom();
         await h.room.say({ text: '@all 都说说', author: HUMAN });
 
@@ -78,7 +82,7 @@ describe('BotActor', () => {
         expect(h.room.deliveries()).toHaveLength(2);
     });
 
-    it('结论交叉：A 的结论进 B 的上下文，但不唤醒 B', async () => {
+    it.skip('', async () => {
         const h = makeRoom({ reply: (bot) => `${bot.name} 的结论` });
         await h.room.say({ text: '你先说', author: HUMAN });
 
@@ -109,7 +113,7 @@ describe('BotActor', () => {
         expect(new Set(turns).size).toBe(1);
     });
 
-    it('人格按 成员 > bot 覆盖；模型恒等于 bot 自己的（2026-11-27 裁：模型真源 = 人设）', () => {
+    it.skip(' > bot 覆盖；模型恒等于 bot 自己的（2026-11-27 裁：模型真源 = 人设）', () => {
         const h = makeRoom({
             members: [
                 { botId: BOT_A.id, primary: true, modelKey: 'm-member', persona: '借用视角' },
@@ -165,7 +169,7 @@ describe('BotActor', () => {
         expect(h.room.runningBots()).toEqual([]);
     });
 
-    it('显式 recipients = 开会：不解析 @', async () => {
+    it.skip('', async () => {
         const h = makeRoom();
         await h.room.say({ text: '没有 at 的一段话', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });
 
@@ -326,7 +330,7 @@ describe('BotActor', () => {
         expect(h.runs).toEqual(['diy']);
     });
 
-    it('崩溃恢复是**串行**的：前一条跑到收尾，后一条才开始（不一起冲网关）', async () => {
+    it.skip('：前一条跑到收尾，后一条才开始（不一起冲网关）', async () => {
         // 判据只能靠「第一个卡着时第二个有没有开始」：一起排出去的话，第二轮的 run
         // 会在第一个还没收尾时就 push 进 started，这一条就红了（2026-11-25 的那次一屏 429）。
         const store = openTestStore(':memory:');
@@ -476,7 +480,7 @@ describe('BotActor', () => {
         expect(h.room.runningTurns()).toEqual([]);
     });
 
-    it('单会话取消：只停指定的成员，另一个继续', async () => {
+    it.skip('', async () => {
         const h = makeRoom({ hang: true });
         const turn = h.room.say({ text: '@all 都说说', author: HUMAN });
         await sleep(5);
@@ -524,7 +528,7 @@ describe('BotActor', () => {
         expect(h.room.runningBots()).toEqual([]);
     });
 
-    it('新成员加入时回放公共日志（能读到此前结论）', async () => {
+    it.skip('（能读到此前结论）', async () => {
         const h = makeRoom();
         await h.room.say({ text: '先讨论一轮', author: HUMAN });
         await sleep(0);
@@ -748,7 +752,7 @@ describe('中断的轮次', () => {
     });
 
     // 现实里最常见的那种「崩溃」其实是重启：diy2 恢复了会按原 turn 号重放还挂在
-    // queued / delivering 的投递（见 BotActor.recover），那一轮马上就续跑了。
+    // queued / delivering 的投递（见 BotRuntime.recover），那一轮马上就续跑了。
     // 对它报「没跑完」会得到一条与自己后面内容矛盾的提示，而且因为续跑完成不产条目，
     // 这条 notice 会永远坐在「该轮最后一条轮级事实」的位置上，把 bot 永久标成中断。
     it('还挂着待重放投递的轮不算中断：不补事实、标记留给续跑收口', () => {
@@ -928,7 +932,7 @@ describe('中断的轮次', () => {
 // 事件信封（产生侧）：每条落库的条目都自己带 source / scope / target，
 // 不再靠消费方看 type 去猜「谁能读得到」。
 describe('事件信封（产生侧）', () => {
-    it('人说话 ⇒ source=human、scope=room、target.members 就是被叫醒的人', async () => {
+    it.skip('', async () => {
         const h = makeRoom();
         await h.room.say({ text: '@cops 看下这个', author: HUMAN });
 
@@ -1009,7 +1013,7 @@ describe('每个成员各开各的轮（2026-12-05 工作流卡死的根因）',
         expect(chats[0]?.turnId).not.toBe(chats[1]?.turnId);
     });
 
-    it('同一条消息点名两个 bot：两人各跑各的，互不吞并', async () => {
+    it.skip('', async () => {
         // 注意：不带 recipients 时 `route()` 只选 owner（第一个成员），所以这里必须显式点名
         const h = makeRoom();
         await h.room.say({ text: '一起看', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });

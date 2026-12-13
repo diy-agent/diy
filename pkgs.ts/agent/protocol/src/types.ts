@@ -370,7 +370,7 @@ export type CompactNotice =
 /**
  * 压缩成本预估（`chat.compactEstimate` 的回包；面板点压缩前给个数）。
  *
- * 口径与真压缩同源（`BotEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
+ * 口径与真压缩同源（`TurnEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
  * 估算；两笔摘要成本 = 命中 prompt cache（cacheRead 价）/ 缓存过期（input 全价）；
  * 全是估算，不是 provider 账单，也不含峰谷倍率。
  */
@@ -958,8 +958,19 @@ export type StreamEvent =
           kind: 'progress';
           botId: string;
           turnId: string;
-          /** 机器读短语：`model-stream` / `tool:<name>` / `ask` / `compact`（人读文案在 UI 拼） */
+          /**
+           * 机器读短语（人读文案在 UI 拼）：
+           *   `model-first` 等模型的第一块数据（排队 / 冷启都在这里）
+           *   `model-stream` 模型在吐字（这一步已经有过数据）
+           *   `after-tool` 工具都回来了、正在发下一条请求
+           *   `tool:<name>` 某个工具在跑（配合 `toolStartedAt` 算「已跑多久」）
+           *   `ask` / `compact` 等回答 / 压缩上下文
+           */
           awaiting: string;
+          /** 第几步（从 1 开始；一次模型请求 = 一步，工具跑完进下一步） */
+          step: number;
+          /** `awaiting` 是 `tool:<name>` 时：这个工具什么时候开始的（ms） */
+          toolStartedAt?: number;
           /** 距最后一次进展多少毫秒（服务端算，客户端从这点起自走） */
           idleMs: number;
           /** 这个 await 有没有活的证据（工具还在吐输出 / 模型还在吐字） */
@@ -1038,6 +1049,22 @@ export interface Snapshot {
      * 客户端退回用条目时刻（只会差几十毫秒，不会空白）。
      */
     runningTurns?: Array<{ botId: string; turnId: string; startedAt: number }>;
+    /**
+     * 快照那一刻「在干什么」（在跑的那几轮的当前进展）。
+     *
+     * 为什么必须进快照：`progress` 事件只在事实变化时才发，新开的页面 / 重连带不到
+     * 当前值 —— 界面只能退化成「本轮跑了 ≥180s 就报疑似卡住」（2026-12-13 实测）。
+     */
+    progress?: Array<{
+        botId: string;
+        turnId: string;
+        awaiting: string;
+        step?: number;
+        toolStartedAt?: number;
+        idleMs: number;
+        alive: boolean;
+        stage: ProgressStage;
+    }>;
     /**
      * **每一轮的结算事实**（落盘）：结算行要的耗时 / tokens / 步数 / 工具次数。
      *

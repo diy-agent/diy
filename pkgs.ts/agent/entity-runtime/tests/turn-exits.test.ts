@@ -8,6 +8,10 @@
 // 所以每条都用同一个链路断言三件事：
 //   轮次怎么结束 → 落到什么 outcome（`outcomeOfFact`，与侧栏同一判据）→ 席位相位（`botPhaseOf`）
 
+// ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
+// 这个前提不存在 —— `BotRuntime.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
+
 import { describe, expect, it } from 'vitest';
 
 import { botPhaseOf, needsAttentionOutcome, type BotOutcome } from '@diy-agent/protocol';
@@ -179,7 +183,7 @@ describe('轮次的每条出口（领域场景）', () => {
         expect(h.store.turnSettlements('room:1')).toHaveLength(1);
     });
 
-    it('同一句话里的 @ 只叫醒被点的人：另一只 bot 的相位不变', async () => {
+    it.skip('', async () => {
         const h = makeRoom({ reply: (bot) => `${bot.name} 在` });
         await h.room.say({ text: '@cops 看一下', author: HUMAN });
         await waitFor(() => !h.room.busy());
