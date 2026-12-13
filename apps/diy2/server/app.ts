@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfRoom } from './cwd';
-import { createSkillCatalog, type SkillCatalog } from '@diy-agent/skills';
+import { createSkillCatalog, readBody, type SkillCatalog } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
@@ -416,6 +416,40 @@ function skillsOfCwd(cwd: string): {
     return {
         rows: catalog.list().map(({ name, desc, source, path }) => ({ name, desc, source, path })),
     };
+}
+
+/**
+ * `/skill:<名> [args]` → 展开成 `<skill name location>` 块（2026-12-12）。
+ *
+ * 为什么在**服务端**展开：正文在磁盘上，渲染进程拿不到；而且展开是「这条消息的内容」
+ * 而不是界面的事 —— 落库、投给模型、以后回看都该是展开后的样子（pi / opencode / dsh 同口径，
+ * 三家都是把技能全文当这轮用户消息的一部分注进去，没有一家是「只插个路径让模型自己 read」）。
+ *
+ * 未知名字**原样发**：别把人写的字吃掉（认不出的命令就是普通文本，模型自己会看）。
+ */
+export async function expandSkillCommand(cwd: string, text: string): Promise<string> {
+    // `/skill:` 与 `/skills:` 都收 —— 界面上写的是前者（照 pi / dsh），但两种写法都别报错
+    const matched = /^\/(?:skills?):([A-Za-z0-9_.-]+)\s*([\s\S]*)$/.exec(text);
+    if (matched === null) return text;
+    const name = matched[1] ?? '';
+    const args = (matched[2] ?? '').trim();
+    const skill = skillsOfCwd(cwd).rows.find((row) => row.name === name);
+    if (skill === undefined) return text;
+    let body: string;
+    try {
+        body = readBody(await readFile(skill.path, 'utf8'));
+    } catch {
+        // 文件在但读不了（权限 / 正好被删）：说清楚，别让模型对着一个空块编
+        return `（技能 ${name} 的文件读不了：${skill.path}）\n\n${args}`.trim();
+    }
+    const block = [
+        `<skill name="${name}" location="${skill.path}">`,
+        `相对路径（scripts/、references/）相对这个技能目录：${skill.path.replace(/\/SKILL\.md$/, '')}`,
+        '',
+        body,
+        '</skill>',
+    ].join('\n');
+    return args === '' ? block : `${block}\n\n${args}`;
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
@@ -2695,7 +2729,8 @@ export async function createDiy2App(opts: {
                 },
                 chat: async ({ input }) => {
                     let actor = requireRoom(input.id);
-                    const text = input.text.trim();
+                    // `/skill:<名> …` 在这里就展开成技能块（见 expandSkillCommand 的注释）
+                    const text = await expandSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =
