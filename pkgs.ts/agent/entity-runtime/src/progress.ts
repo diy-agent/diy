@@ -258,12 +258,17 @@ export class ProgressWatch {
     }
 
     /**
-     * 二级心跳：长工具每有一点输出就调一次（job 的 tail 变了 / 子进程还在吐）。
+     * 二级心跳：长工具每有一点输出就调一次（子进程还在吐 / job 的 tail 变了）。
      *
      * **不接心跳也不会误杀**（工具阈值只提示），接上则"有进展 3s 前"能显示出来 ——
      * 这是 demo 场景②（12 分钟的 bash 不能被当成卡死）的关键。
+     *
+     * `ref` = 这次工具调用的 `toolCallId`：**同名工具并发时必须带**。只按名字
+     * （`tool:bash`）配对的话，两个 bash 同时跑时心跳会标到同一根上 —— 一长一短的
+     * 场景里「有进展 3s 前」会标在已经不动的那个上面（2026-12-13 用户指出）。
+     * 对不上 id（老调用 / 取不到 id）才退回按名字匹配。
      */
-    beat(what: string, from: 'stream' | 'tool-output'): void {
+    beat(what: string, from: 'stream' | 'tool-output', ref?: string): void {
         const state = this.state;
         if (state === null) return;
         const at = this.now();
@@ -271,7 +276,7 @@ export class ProgressWatch {
             state.sawContent = true;
             state.lastProgressAt = at;
         }
-        this.markHeartbeat(what, at, from);
+        this.markHeartbeat(what, at, from, ref);
     }
 
     /** 手动压一次（compact 开始时调用）；结束时 `settle('compact')` 回到 model-stream */
@@ -350,9 +355,17 @@ export class ProgressWatch {
         this.state = null;
     }
 
-    private markHeartbeat(what: string, at: number, from: 'stream' | 'tool-output'): void {
+    private markHeartbeat(what: string, at: number, from: 'stream' | 'tool-output', ref?: string): void {
         const state = this.state;
         if (state === null) return;
+        if (ref !== undefined) {
+            // 精确配对：同一步里两个同名工具各认各的（`ref` 就是 toolCallId）
+            const exact = state.pending.find((pending) => pending.ref === ref);
+            if (exact !== undefined) {
+                exact.heartbeat = { at, from };
+                return;
+            }
+        }
         for (const pending of state.pending) {
             if (pending.what === what) pending.heartbeat = { at, from };
         }

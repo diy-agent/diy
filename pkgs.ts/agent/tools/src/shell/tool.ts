@@ -86,6 +86,13 @@ export interface ShellToolHost {
     }) => ShellEffectiveArgs;
     /** 子进程起来了（宿主登记进程组归属 / 面板 pid） */
     readonly onSpawn?: (pid: number, call: ShellCallInfo) => void;
+    /**
+     * 收到一块输出（只报「还在吐」这个事实，**不交内容**）。
+     *
+     * 用途是进度心跳：一个跑 5 分钟一直在吐字的命令，界面上不该是一个死秒
+     * （2026-12-13「有进展 3s前」）。节流归调用方 —— 这里不假定频率。
+     */
+    readonly onOutput?: (chunk: Buffer, call: ShellCallInfo) => void;
     /** 前台调用的「转后台」句柄（宿主登记到自己的表；不登记 = UI 没有按钮） */
     readonly onControl?: (ctl: BashControl, call: ShellCallInfo) => void;
     /** 前台执行结束（正常 / 异常都调；宿主摘登记、释放进程组名册） */
@@ -410,6 +417,10 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                             host.onSpawn?.(pid, call);
                         },
                         ...(host.onControl ? { onControl: (ctl: BashControl) => host.onControl?.(ctl, call) } : {}),
+                        // 只报「吐了一块」，不把内容往外传（心跳不需要内容）
+                        ...(host.onOutput === undefined
+                            ? {}
+                            : { onChunk: (chunk: Buffer) => host.onOutput?.(chunk, call) }),
                     },
                     eff.timeout,
                     spec,
