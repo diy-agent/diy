@@ -17,6 +17,7 @@
 //   node scripts/worktree-sweep.mjs --base HEAD~3   # 换合并基线（缺省 origin/main → main）
 //   node scripts/worktree-sweep.mjs -v              # 连「留着」的也逐条给依据
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -98,6 +99,10 @@ for (const entry of entries) {
     if (path.resolve(entry.path) === path.resolve(entries[0].path) && entry === entries[0]) continue;
 
     const isHere = here !== undefined && path.resolve(entry.path) === path.resolve(here);
+    // 目录已经不在、只剩 `.git/worktrees/<id>` 登记（常见成因：有人直接 `rm -rf` 而不是
+    // `git worktree remove`）。这种 **`git worktree remove` 会失败**，该走 `git worktree prune`，
+    // 不能混进「可删」清单里让照抄的人白跑一条。
+    const gone = !existsSync(entry.path);
     const dirty = (git(['-C', entry.path, 'status', '--porcelain']) ?? '').split('\n').filter(Boolean).length;
     const branch = entry.branch;
     const isAncestor =
@@ -108,7 +113,8 @@ for (const entry of entries) {
     const missing = branch !== undefined && merged !== true && git(['rev-parse', '--verify', '--quiet', branch]) === undefined;
 
     const reasons = [];
-    if (isHere) reasons.push('当前所在的这份');
+    if (gone) reasons.push('目录已不存在（登记残留，用 `git worktree prune --expire now` 收）');
+    else if (isHere) reasons.push('当前所在的这份');
     if (branch === undefined) reasons.push('detached HEAD（没有分支可对照）');
     else if (isAncestor === undefined) reasons.push('分支引用查不到（可能已被删）');
     else if (merged !== true) reasons.push(`有 ${String(ahead ?? '?')} 个提交没并入 ${base}`);
@@ -122,12 +128,14 @@ for (const entry of entries) {
         squashed,
         ahead: ahead ?? 0,
         dirty,
+        prunable: gone,
         deletable: reasons.length === 0,
         reasons,
     });
 }
 
 const deletable = rows.filter((r) => r.deletable);
+const prunable = rows.filter((r) => r.prunable);
 
 if (JSON_OUT) {
     console.log(JSON.stringify({ base, baseSha, total: rows.length, deletable: deletable.length, entries: rows }, null, 2));
@@ -141,11 +149,13 @@ const line = (r) => {
 };
 
 console.log(`合并基线：${base}（${String(baseSha).slice(0, 7)}）`);
-console.log(`存量 worktree：${String(rows.length)} 条 · 可删 ${String(deletable.length)} 条\n`);
+const prunableNote = prunable.length === 0 ? '' : ` · 登记残留 ${String(prunable.length)} 条（目录已不在）`;
+console.log(`存量 worktree：${String(rows.length)} 条 · 可删 ${String(deletable.length)} 条${prunableNote}\n`);
 for (const r of rows) {
     if (!r.deletable && !VERBOSE) continue;
     console.log(line(r));
 }
 if (!VERBOSE && deletable.length !== rows.length) console.log(`（另有 ${String(rows.length - deletable.length)} 条「留着」，加 -v 看依据）`);
+if (prunable.length > 0) console.log('\n目录已不在的（收登记，不碰任何文件）：\n  git worktree prune --expire now');
 console.log('\n删除由人点头后执行（脚本只判不删）：');
 for (const r of deletable) console.log(`  git worktree remove ${r.path}`);
