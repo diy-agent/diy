@@ -63,6 +63,10 @@ import {
     CodeBlockContent,
     CodeBlockHeader,
     CodeBlockTitle,
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -367,6 +371,56 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
     );
 }
 
+/**
+ * 长正文：卡里只给一屏（`max-h`），要看全就弹起一个铺满的等宽视图（可滚 / 可复制）。
+ *
+ * 2026-12-13 用户：「显示不全，dsh 是咋显示这种信息的…是否提供弹出为类似编辑器最大化」。
+ * 错误原文尤其需要它：入参被 schema 拒的调用**没有 result / output**，
+ * 连「查看全文」（走 `/api/tool-output`）那条路都不存在 —— 全文只在 `tool.error` 里。
+ */
+function ExpandableBlock({
+    label,
+    text,
+    failed,
+    headerRight,
+}: {
+    label: string;
+    text: string;
+    failed?: boolean;
+    /** 头部右侧的额外入口（如「查看全文」原文件） */
+    headerRight?: React.ReactNode;
+}) {
+    const [open, setOpen] = React.useState(false);
+    return (
+        <>
+            <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
+                <CodeBlockHeader>
+                    <CodeBlockTitle>{label}</CodeBlockTitle>
+                    <span className="ml-auto flex shrink-0 items-center gap-2">
+                        {headerRight}
+                        <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+                            放大
+                        </Button>
+                    </span>
+                </CodeBlockHeader>
+                <CodeBlockContent wrap className="max-h-64">
+                    {text}
+                </CodeBlockContent>
+            </CodeBlock>
+            <Dialog open={open} onOpenChange={setOpen}>
+                <DialogContent className="max-w-4xl">
+                    <DialogHeader>
+                        <DialogTitle>{label}</DialogTitle>
+                    </DialogHeader>
+                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word">
+                        {text}
+                    </pre>
+                </DialogContent>
+            </Dialog>
+        </>
+    );
+}
+
 function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }; live: boolean; roomId?: string }) {
     // 后台作业（job / bash background）单独成卡：普通工具行只剩 name + target，而用户要看的
     // 是 run id / 状态 / 退出码 / 输出（判据在 chat-core 的 `jobOf`）
@@ -476,20 +530,22 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                         </CodeBlock>
                     )}
                     {output !== undefined && (
-                        <CodeBlock size="sm" variant={failed || output.failed ? 'destructive' : 'default'}>
-                            <CodeBlockHeader>
-                                <CodeBlockTitle>{output.label}</CodeBlockTitle>
-                                {/* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
+                        <ExpandableBlock
+                            label={output.label}
+                            text={output.text}
+                            failed={failed || output.failed}
+                            headerRight={
+                                /* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
                                     交给浏览器原生处理（端点支持 Range）。用 <a target=_blank> 而不是
                                     fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。
 
                                     条件不能只看 `tool.output`（= 正文在库外）：120 字 ~ 64KB 的中等输出
                                     既没外置、又被 history 裁掉，以前就**没有入口**能看全文 ——
                                     人核对不了 bot 当时看到了什么（账本 tool-fulltext，2026-11-30）。
-                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */}
-                                {(tool.output !== undefined || tool.result !== undefined) && (
+                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */
+                                tool.output !== undefined || tool.result !== undefined ? (
                                     <a
-                                        className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
+                                        className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
                                         href={`/api/tool-output?call=${encodeURIComponent(tool.id)}`}
                                         target="_blank"
                                         rel="noreferrer"
@@ -497,12 +553,9 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                                     >
                                         查看全文
                                     </a>
-                                )}
-                            </CodeBlockHeader>
-                            <CodeBlockContent wrap className="max-h-64">
-                                {output.text}
-                            </CodeBlockContent>
-                        </CodeBlock>
+                                ) : undefined
+                            }
+                        />
                     )}
                 </TraceCollapsibleContent>
             </TraceCollapsible>
