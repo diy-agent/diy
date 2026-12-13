@@ -316,6 +316,55 @@ describe('档案退役（2026-12-13 用户裁：账本不要「改过什么」�
     });
 });
 
+describe('帮助文字：不看代码读描述也能说清怎么用（u8）', () => {
+    it('unit_add 与 unit_batch 都写着同一段四步用法（两处共用一段，不各写一遍）', () => {
+        const { tools } = setup();
+        const add = toolOf(tools, 'unit_add').description ?? '';
+        const batch = toolOf(tools, 'unit_batch').description ?? '';
+        for (const text of [add, batch]) {
+            expect(text).toContain('账本怎么用（四步）');
+            expect(text).toContain('unit_add');
+            expect(text).toContain('unit_batch({ action: "open"');
+            expect(text).toContain('unit_batch({ action: "accept"');
+        }
+    });
+
+    it('工具描述里不出现已退役的入口（unit_focus / 单条焦点 / unit_history / units.raw）', () => {
+        const { tools } = setup();
+        const all = Object.values(tools)
+            .map((item) => (item as unknown as { description?: string }).description ?? '')
+            .join('\n');
+        for (const gone of ['unit_focus', 'unit_history', 'units.raw', '单条焦点']) {
+            expect(all).not.toContain(gone);
+        }
+        // 账本工具就这五个 + 批次那一个
+        expect(Object.keys(tools).filter((name) => name.startsWith('unit')).sort()).toEqual([
+            'unit_add',
+            'unit_batch',
+            'unit_drop',
+            'unit_get',
+            'unit_list',
+            'unit_update',
+        ]);
+    });
+
+    it('unit_list 的回包里带当前批摘要（todo 勾到哪、几条批注没收）', async () => {
+        const { tools } = setup();
+        await toolOf(tools, 'unit_add').execute({ items: [{ key: 'a', requirement: 'A' }] });
+        await toolOf(tools, 'unit_batch').execute({
+            action: 'open',
+            title: '批一',
+            requirements: ['u1'],
+            todos: [{ text: '一', done: true }, { text: '二' }],
+        });
+        const list = (await toolOf(tools, 'unit_list').execute({})) as {
+            batch?: { todos: { done: number; total: number }; notesPending: number };
+        };
+        expect(list.batch?.todos).toEqual({ done: 1, total: 2 });
+        expect(list.batch?.notesPending).toBe(0);
+    });
+});
+
 describe('人的批注：三态（待改 → 待复查 → 已收），挂在批次上', () => {
     it('bot 盖章把批注推到「待复查」；没收掉挡收批；收掉只有人能收', async () => {
         const { store, tools } = setup();

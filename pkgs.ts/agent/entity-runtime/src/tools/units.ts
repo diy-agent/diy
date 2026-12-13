@@ -61,6 +61,21 @@ function briefBoard(host: UnitHost) {
             closed: board.rows.filter((row) => row.status === 'closed').length,
         },
         pool: unitPoolLines(board),
+        // 当前批摘要（2026-12-13，u8）：回包里给一眼就能用的那几项 —— 全量在上下文 units 节
+        ...(board.batch === undefined
+            ? {}
+            : {
+                  batch: {
+                      id: board.batch.id,
+                      title: board.batch.title,
+                      requirements: board.batch.requirements.length,
+                      todos: {
+                          done: board.batch.todos.filter((todo) => todo.done).length,
+                          total: board.batch.todos.length,
+                      },
+                      notesPending: board.batch.notes.filter((note) => note.state !== 'done').length,
+                  },
+              }),
     };
 }
 
@@ -69,6 +84,23 @@ function boardOf(host: UnitHost): UnitBoard {
     // 「这批怎么做」，会把批内成员当池子里的候选。
     return unitBoard(host.store.listUnits(host.taskId), host.store.activeBatchOf(host.taskId));
 }
+
+/**
+ * 账本的四步用法 —— `unit_*` 与 `unit_batch` 的描述共用这一段。
+ *
+ * 为什么整段共用而不是各写一份：工具描述是模型**唯一**会认真读的说明书，
+ * 两处写两遍迟早分叉（一处说「先开批」、另一处说「先落需求」，模型就卡住）。
+ * 谁改这段，两个工具同时变。
+ */
+export const ACCOUNT_FLOW = [
+    '**账本怎么用（四步）**',
+    '1. `unit_add` —— 先落「要做成哪些东西」，一条 = 一件能被验收的产出（只写「要什么」）；',
+    '2. `unit_batch({ action: "open", title, requirements })` —— 把要一起做的几条开成一批',
+    '   （requirements 有序 = 做的顺序），做法 / 验收 / 统一的勾都写在这批上；',
+    '3. 做活时把批次的 `todos` 一条条勾上（`unit_batch({ action: "update", todos })`），',
+    '   条目本身不用你关 —— 收批时一次关掉；',
+    '4. `unit_batch({ action: "accept" })` —— 两把闸都开才收得掉：todo 全勾 + 人的批注全收掉。',
+].join('\n');
 
 function need(host: UnitHost, id: string): UnitRecord {
     const unit = host.store.unitOf(host.taskId, id);
@@ -84,10 +116,10 @@ export function unitTools(host: UnitHost): ToolSet {
     return {
         unit_list: tool({
             description:
-                '看这张需求账本的当前状态：`tree` 是一行一条的清单（`x`=做完 / `>`=现在能挑 / `~`=在做），' +
-                '`pool` 是待选池（一行一条）。**每轮的 system 上下文里已经有全量**（units 节），' +
-                '所以只在「要拿准某个 id」时才调它，不必先查再动手。' +
-                '「这批怎么做」不在账本条目上，在 `unit_batch`（当前批次）里。',
+                '看这张账本的当前状态：`pool` 是待选池（一行一条：`- [>] #5 需求首行 (u5)`）、' +
+                '`counts` 是条数、`batch` 是当前批（含 todo 勾到哪、人的意见收了没）。' +
+                '**每轮的 system 上下文里已经有全量**（units 节），所以只在「要拿准某个 id」时才调它。' +
+                '「这批怎么做」不在这条工具里，在 `unit_batch`。',
             inputSchema: z.object({}),
             execute: async () => briefBoard(host),
         }),
@@ -97,8 +129,13 @@ export function unitTools(host: UnitHost): ToolSet {
                 ...(toolReminder(host.remind ?? { prompt: false, envelope: false, tool: false }) === ''
                     ? []
                     : [toolReminder(host.remind as RemindMode)]),
-                '往账本里加条目：**一次调用 = 一批**（这件事要做的几条一次给全最好）。',
+                '往账本里加条目：**一次调用 = 几条需求**（这件事要做的几条一次给全最好）。',
                 '**接到需求、或需求变了的时候，这是第一步** —— 先把「要做成哪些东西」写下来，再动手。',
+                '',
+                ACCOUNT_FLOW,
+                '',
+                '**别拿它干什么**：不要在这里写做法 / 步骤 / 勾（那是 `unit_batch` 的）、' +
+                    '不要用它记进展（进展进 journal 与工具记录）、不要为还没想清楚的事硬凑条目。',
                 '',
                 '**账本只有一级**（2026-12-09 用户裁）：一条 unit 就是一条工作，**没有父子、不能嵌套**。',
                 '几件事分属不同目标时，直接写成平级的几条 —— 不要把目标当成一条 unit 再往里挂。',
@@ -206,12 +243,11 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_update: tool({
             description:
-                '改一条 unit：requirement、或推状态（open=退回去重做）。' +
-                '人的批注挂在**批次**上（`unit_batch` 的 notes），这里不回应批注。' +
-                '**字段分工**：requirement = 需求全文（唯一的名字）。' +
-                'unit 上**没有** plan / todos / accept —— 做法与勾属于批次，要改它们用 `unit_batch`。' +
-                '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
-                '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
+                '改一条 unit：需求正文（人改口径时照抄人的话）或状态。' +
+                '**什么时候用**：人把需求说变了、或这条要退回重做（`status: "open"`）。' +
+                '**别拿它干什么**：做法 / 勾 / 验收 / 人的意见都不在 unit 上 —— 那些用 `unit_batch`；' +
+                'bot **关不掉**一条需求（关闭权在人），要把活收回用 `unit_drop` 并写 reason。' +
+                '拿不准这条现在是什么，先 `unit_get`。',
             inputSchema: z.object({
                 id: z.string(),
                 requirement: z
@@ -265,8 +301,10 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_drop: tool({
             description:
-                '取消一条 unit：**从账本里真删掉**（只有一级，不会牵连别的条目）。' +
-                '必须给 reason —— 事件里会留下需求首行 + reason，所以「这条为什么没了」以后还查得到。',
+                '取消一条 unit：**从账本里真删掉**（账本只有一级，不牵连别的条目）。' +
+                '**什么时候用**：这条需求不做了 / 记错了 / 与别条重复。' +
+                '**别拿它干什么**：不是「这条做完了」（做完走收批），也不是「从这批移走」' +
+                '（那是 `unit_batch({ action: "kick" })`，条目回池、不删）。必须给 reason。',
             inputSchema: z.object({
                 id: z.string(),
                 reason: z.string().min(1).describe('为什么取消（一句话，给未来的自己看）'),
@@ -292,9 +330,9 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（requirement / 状态 / source）。' +
-                '`requirement` = 需求全文（这条工作唯一的名字）；`source` = 它来自哪句人话。' +
-                '这条**没有** plan / todos —— 那些在同一批的 `unit_batch` 里。',
+                '看一条 unit 的全文：需求正文、状态、它来自哪句人话、以及它在哪一批。' +
+                '**什么时候用**：要复述/引用某条、或核对它到底是不是人说的那句。' +
+                '**别拿它干什么**：批级内容（做法 / 勾 / 验收 / 人的意见）不在这条里 —— 看 `unit_batch`。',
             inputSchema: z.object({ id: z.string() }),
             execute: async ({ id }) => {
                 const unit = need(host, id);

@@ -16,6 +16,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { BatchRecord, UnitTodo } from '../db';
+import { ACCOUNT_FLOW } from './units';
 import type { UnitHost } from './units';
 
 /**
@@ -94,6 +95,13 @@ export function batchTools(host: UnitHost): ToolSet {
         unit_batch: tool({
             description: [
                 '当前工作包（批次）：**批级内容的唯一写入口**（做法 / 统一的勾 / 一次验完的场景 / 跨条不变量 / git 现场）。',
+                '**什么时候用**：几条要一起做、一起验时 —— 第一件事是开一批（不是逐条改 unit）。',
+                '**别拿它干什么**：不要在这里写需求正文（那是 `unit_add` / `unit_update`）。',
+                '',
+                ACCOUNT_FLOW,
+                '',
+                '**人的意见**：人写在批次上的批注（`notes`）状态是 `todo` 的，归你改；' +
+                    '改完用 `action: "reply"`（`noteId` + 一句「改在哪」）盖章，那条变 `check` 等人复查。',
                 '',
                 '一条 unit 只是「一句要求」—— **不要在 unit 上写计划或 todo**：',
                 '同一批几条一起做时，做法与勾都写在批次里一份；只有一批做完收掉，才开下一批。',
