@@ -990,6 +990,20 @@ export interface Store {
      */
     pendingByRoom(): Record<string, number>;
     /**
+     * **上一进程留下的**投递数（按房间）——「因重启断掉」的那批。
+     *
+     * 与 `pendingByRoom` 的区别：那个数「现在还有多少未完结」（含此刻正在跑的），
+     * 这个只认「早于 `bootAt`、且还没有人把它跑完」的账：
+     *   · `pending` —— 排上队、本进程起来后没再动过（`updated_at < bootAt`）；
+     *   · `working` —— 已取走开始跑，**且那一轮还没收尾**（`turns.ended_at IS NULL`），
+     *     轮也开始于本进程之前（`started_at < bootAt`）。
+     *
+     * 为什么它必须是唯一判据（2026-12-13 用户：「我只需要重启后列出上次打断的」）：
+     * 以前用「房间 2 分钟没产出」猜，历史脏行（2026-12-11 之前 `turns` 还没有表）
+     * 会被一起当成孤儿列出来。实现里用 `EXISTS turns` 把这类历史行排除。
+     */
+    interruptedByRoom(bootAt: number): Record<string, number>;
+    /**
      * 消息正文（按 messageId）。
      *
      * **只给老数据兜底**：2026-11-28 起投递自己带正文（`DeliveryInput.text`），恢复投递
@@ -4170,6 +4184,40 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     "SELECT entity_id, COUNT(*) AS n FROM deliveries WHERE state IN ('pending','working') GROUP BY entity_id",
                 )
                 .all() as Array<Record<string, unknown>>;
+            const out: Record<string, number> = {};
+            for (const row of rows) {
+                const n = Number(row['n']);
+                if (Number.isFinite(n) && n > 0) out[String(row['entity_id'])] = n;
+            }
+            return out;
+        },
+        interruptedByRoom(bootAt: number): Record<string, number> {
+            /*
+             * 一条 SQL 说完「上次因重启断掉」：
+             *   · `pending` —— 排上队，但本进程起来后没再动过（`updated_at` 早于启动时刻）；
+             *   · `working` —— 已取走开始跑，轮还没收尾（`turns.ended_at IS NULL`），
+             *     且轮开始于本进程之前（`started_at < bootAt`）。
+             *
+             * 为什么必须 `EXISTS turns` 而不是 `LEFT JOIN … ended_at IS NULL`（2026-12-13 实测）：
+             * `turns` 是 2026-12-11 才建的，**那之前的轮根本没有行** —— 生产库里 9 条、
+             * lab 库里 1 条早就死掉的 `working` 投递 join 不上任何轮。`LEFT JOIN` 的空值会被
+             * 当成「没收尾」，于是清单里全是历史错误会话（用户报的正是这个现象）；
+             * `EXISTS` 要求「真的有一轮没收尾」，历史行一律不出现。
+             *
+             * 轮已收尾但投递没来得及标 delivered（H4：崩在 journal.commit 与标 delivered
+             * 之间）⇒ `ended_at IS NOT NULL` ⇒ 自然排除，不再需要调用方读 journal 兜底。
+             */
+            const rows = db
+                .prepare(
+                    `SELECT d.entity_id AS entity_id, COUNT(*) AS n FROM deliveries d
+                     WHERE (d.state = 'pending' AND d.updated_at < ?)
+                        OR (d.state = 'working' AND EXISTS (
+                              SELECT 1 FROM turns t
+                              WHERE t.entity_id = d.entity_id AND t.bot_id = d.bot_id AND t.turn_id = d.turn_id
+                                AND t.ended_at IS NULL AND t.started_at < ?))
+                     GROUP BY d.entity_id`,
+                )
+                .all(bootAt, bootAt) as Array<Record<string, unknown>>;
             const out: Record<string, number> = {};
             for (const row of rows) {
                 const n = Number(row['n']);

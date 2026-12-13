@@ -31,9 +31,11 @@ export interface ListenResult {
  *   · recorded —— 记的是过去，过去可能已经被别人占了（**记录不证明那个端口现在空着**）；
  *   · default —— dev 的缺省本来就是 0（内核分配），不可能撞；
  *   · **cli / env 不在内**：那是人显式点名的端口，撞了就该报错让人决定。
+ *
+ * 「是不是生产」由 `config.portDrift` 给（判据在 config 一处，这里不比 env）。
  */
 function driftable(config: Diy2Config): boolean {
-    if (config.env === 'production') return false;
+    if (!config.portDrift) return false;
     return config.portSource === 'recorded' || config.portSource === 'default';
 }
 

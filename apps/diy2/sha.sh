@@ -83,6 +83,7 @@ _DEV_OPTS=(
   --opt "--name:string:实例名"
   --opt "--reset:bool:先清空数据根再起（会问一次）"
   --opt "--resume:string[auto|off]:启动时自动恢复未投递消息（缺省：真生产 auto，lab/test/沙箱 off）"
+  --opt "--sidecar:bool:就绪后把浏览器开到副屏（**缺省就开**，这个参数是显式同义；要关用 DIY2_LAB_NO_BROWSER=1）"
   --arg "REST...:透传给 server/dev.ts 的其余参数（写在 -- 之后）"
 )
 sha.def "dev" "${_DEV_OPTS[@]}" --desc "开发：单端口（vite 挂进服务端，HMR），数据根 run/diy2/lab
@@ -218,7 +219,7 @@ build-cli() {
 # 重启循环：`server/dev.ts` 在服务端代码（server/** 与 entity-runtime 源码）变化时
 # 以退出码 75 收尾 = 「请重起我」；UI 改动走 HMR，不重启。
 dev() {
-  local home port launch name reset resume
+  local home port launch name reset resume sidecar
   local -a REST=()
   sha.parse "$@" || return $?
 
@@ -253,6 +254,27 @@ dev() {
     echo "   端口：沿用上次的端口（<home>/app.port）；被占用则自动换一个并重写记录"
   fi
   echo "   停：Ctrl-C / ./sha.sh stop（不按端口 kill —— 会误杀长连接的浏览器）"
+
+  # 起完自动把浏览器开到副屏（2026-12-13 用户裁：「lab 启动时自动开」「--sidecar 也要放到副屏」）。
+  #
+  # 为什么不在服务端做：网页没有移动窗口的权限，窗口开在哪块屏只有启动器侧能定（见
+  # scripts/open-on-sidecar.sh 的文件头）。等端口就绪再开 —— 不然浏览器先打开就是一片白。
+  # 缺省就开；`--sidecar` 显式同义；要关用 `DIY2_LAB_NO_BROWSER=1`（CI / 远程 / 不想弹窗）。
+  if [[ ${DIY2_LAB_NO_BROWSER:-0} != "1" ]]; then
+    (
+      local p=""
+      for _ in $(seq 1 120); do
+        p=$(cat "$data_home/app.port" 2>/dev/null || true)
+        # 端口文件可能是上一个进程的：还要拿 /api/info 自报的 home 对上，才算本次实例就绪
+        if [[ -n $p ]] && curl -sf -m 1 "http://127.0.0.1:$p/api/info" 2>/dev/null | grep -qF "$data_home"; then
+          break
+        fi
+        p=""
+        sleep 0.5
+      done
+      [[ -n $p ]] && bash "$REPO_ROOT/scripts/open-on-sidecar.sh" "http://127.0.0.1:$p"
+    ) >/dev/null 2>&1 &
+  fi
 
   local child="" code
   # 信号必须转发给子进程：直接 kill 本脚本时 bash 会先退，把 tsx 留成孤儿

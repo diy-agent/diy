@@ -137,6 +137,7 @@ describe('R7 不该进环的不占窗口（观测自己的读取动作不许污�
             home: '/tmp/does-not-exist-span-ring-test',
             launch: 'test',
             env: 'test',
+            sampleAll: true,
             // 空环境变量 = 不开文件 / OTLP 出口，只要内存环
             envVars: {},
         });
