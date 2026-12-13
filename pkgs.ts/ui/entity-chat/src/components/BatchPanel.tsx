@@ -329,6 +329,13 @@ export function BatchPanel({
                                         <Circle className="size-3 text-muted-foreground/40" aria-hidden />
                                     )}
                                 </span>
+                                {/* 需求号（`#4`）：2026-12-12 为了「是否完成」的图标把它摘掉过，
+                                    但人对照聊天里的 `#N`、账本上下文里的 `(u4)` 时还是要这个号 —— 加回来（2026-12-13） */}
+                                {unit.number > 0 && (
+                                    <span className="mt-0.5 shrink-0 font-mono text-muted-foreground">
+                                        {`#${String(unit.number)}`}
+                                    </span>
+                                )}
                                 <div className="min-w-0 flex-1">
                                     <Clampable
                                         text={unit.requirement}
