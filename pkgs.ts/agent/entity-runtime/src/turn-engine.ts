@@ -1,4 +1,4 @@
-// bot-engine.ts —— BotEngine：一个 bot 的**执行器**（不是会话）。
+// turn-engine.ts —— TurnEngine：一个 bot 的**执行器**（不是会话）。
 //
 // 名字的事（2026-12-12，u270）：**会话 = 日志**。一个 bot 的会话就是 `bot_messages`
 // （`in` / `out` / `note` 的 append-only 流，+ `bot_session_state` 那份派生检查点），
@@ -16,7 +16,7 @@
 // **不发起任何房间级动作**：投影出的条目、投递状态、回合结束、压缩事件都通过
 // `subscribe()` 交给房间。房间负责编号、持久化、广播、结论发布。
 //
-// 不做：路由、持久化、SSE —— 那些属于 BotActor。
+// 不做：路由、持久化、SSE —— 那些属于 BotRuntime。
 
 import type { CompactEstimate, EventOrigin, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -412,7 +412,7 @@ interface QueueItem {
     resolve: () => void;
 }
 
-export class BotEngine {
+export class TurnEngine {
     private readonly queue: QueueItem[] = [];
     private readonly listeners = new Set<(event: SessionEvent) => void>();
     /** 自己的原生对话（本轮之前的全部内容） */
@@ -428,7 +428,7 @@ export class BotEngine {
      * 房间原先自己存一份 `turnStarts: Map<botId, …>` —— 那是这份事实的副本，
      * 于是「谁在跑、跑了多久」有两个真源，谁都可能晚一拍。现在只留这一份，房间问它要。
      *
-     * **它只回答「这一刻在不在跑」**；「这一轮叫什么」的权威是 `BotActor.currentTurnOf`
+     * **它只回答「这一刻在不在跑」**；「这一轮叫什么」的权威是 `BotRuntime.currentTurnOf`
      * （发号的地方），「进程死了哪一轮没收尾」的兜底是 `turns.ended_at IS NULL`（只有构造与
      * 续跑读）。三者分工见 `.diy/knowledge/room/state.md`。
      */
@@ -528,7 +528,7 @@ export class BotEngine {
      *
      * 名字曾经叫 `busy`，于是读端分不清它和 `hasWork` —— 判「这条消息并进当前轮还是新开一轮」
      * 时用错就多开一轮（2026-12-05 真机事故）。现在叫 `pumping`：它只说「引擎转起来了」，
-     * 「还有没有活」问 `hasWork`，对外的快照统一走 `BotActor.snapshotOf()`。
+     * 「还有没有活」问 `hasWork`，对外的快照统一走 `BotRuntime.snapshotOf()`。
      */
     get pumping(): boolean {
         return this.running;
@@ -570,7 +570,7 @@ export class BotEngine {
      *
      * 为什么需要：工具里有一部分是**宿主能力**，它可能比 session 晚就绪 ——
      * `run_code` 依赖的进程内 RPC client 在建完 handlers 之后才有。session 通常在
-     * `BotActor` 构造时就建好（上下文 / 统计不等第一条消息），那一刻拿到的工具集
+     * `BotRuntime` 构造时就建好（上下文 / 统计不等第一条消息），那一刻拿到的工具集
      * 可能是「降级版」。留着这个入口让房间在每轮取 session 时对齐一次。
      */
     setTools(tools: ToolSet | undefined): void {

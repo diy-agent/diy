@@ -9,7 +9,7 @@
 //   轮次怎么结束 → 落到什么 outcome（`outcomeOfFact`，与侧栏同一判据）→ 席位相位（`botPhaseOf`）
 
 // ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
-// 这个前提不存在 —— `BotActor.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 这个前提不存在 —— `BotRuntime.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
 // 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
 
 import { describe, expect, it } from 'vitest';

@@ -129,7 +129,7 @@ export {
     type StallVerdict,
 } from './activity';
 export { activeTraceId, endOpenTurnSpans, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
-export { BotActor, type BotActorDeps, type SessionInfo as ChatSessionInfo } from './bot-actor';
+export { BotRuntime, type BotRuntimeDeps, type SessionInfo as ChatSessionInfo } from './bot-runtime';
 export * from './flow';
 // 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
 export {
@@ -154,7 +154,7 @@ export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type ChatJ
 export { TimelineLog, toMessage, type TimelineEntry, type TimelineEntryInput } from './timeline-log';
 export { describeFindings, verifyDatabase, type VerifyFinding, type VerifyLevel } from './verify-migrations';
 export {
-    BotEngine,
+    TurnEngine,
     DEFAULT_COMPACT,
     type CompactOptions,
     type SessionDeps,
@@ -162,7 +162,7 @@ export {
     type SessionStats,
     type Turn,
     type TurnResult,
-} from './bot-engine';
+} from './turn-engine';
 export {
     DEFAULT_MAX_OUTPUT_TOKENS,
     acceptsImagesOf,

@@ -6,7 +6,7 @@
 // 参考 dsh / opencode / diy1(pi) 的共同做法：**每条一产生就追加落盘**，恢复时读回并
 // 给未闭合的轮次补「结局未知」的工具结果。
 //
-// 本文件只负责物理日志（读 / 追加 / 重写检查点），不认识 BotEngine：
+// 本文件只负责物理日志（读 / 追加 / 重写检查点），不认识 TurnEngine：
 //   · `checkpoint`  = 整份快照（轮末 / 首次迁移写一条，文件被原子重写）
 //   · `turn.start`  = 一轮开始（之后崩溃 = 这一轮没闭合）
 //   · `append`      = 本轮新增的条目（用户消息、每步 assistant / tool）
@@ -796,9 +796,9 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
      * 为什么要缓存：`load()` 要**读整个文件 + 解析每一行 + 重放**。真库实测
      * `bot-01a2227a-…jsonl` 有 **101MB**，而它出现在 7 个工作流房间里 ——
      * 每个房间构造 actor 都各读一遍，启动时就是 7 × 101MB 的重放
-     * （CPU profile 里 `journal.load()` 占 BotActor 构造的 32.6%）。
+     * （CPU profile 里 `journal.load()` 占 BotRuntime 构造的 32.6%）。
      *
-     * 为什么不直接返回同一份对象：`entries` 数组会被 `BotEngine` 原地 push
+     * 为什么不直接返回同一份对象：`entries` 数组会被 `TurnEngine` 原地 push
      * （`session.ts` 里 `this.transcript.push(...)`，而 `this.transcript = seed.entries`）——
      * 同一份对象给两个房间，它们会往同一个数组里写，等于会话串台。
      * 所以缓存的是**解析结果**，每次给出去的 `entries` 是新的浅拷贝：
@@ -859,7 +859,7 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
         load() {
             /*
              * 命中缓存就直接给（见上面 `cached` 的注释）：省掉读盘 + 解析 + 重放，
-             * 但 `entries` 必须**复制一份** —— 调用方（BotEngine）会原地 push 它。
+             * 但 `entries` 必须**复制一份** —— 调用方（TurnEngine）会原地 push 它。
              */
             if (cached !== undefined) return { ...cached, entries: [...cached.entries] };
             if (options.readOnly !== true) repairTornTail(file);
