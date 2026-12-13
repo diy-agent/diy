@@ -3,7 +3,7 @@
 // 为什么单独钉这一条（2026-11-29 用户裁）：app.ts 的 seed() 曾经无条件把
 // `proj:diy` / `proj:cops` / `task:t-001` 三个示例房间 `saveRoom` 回去 —— 用户删掉的
 // 示例重启就复活，注释却写着「只在全新数据根里建」。示例数据现在住 `./sha.sh seed`
-// （`server/sample-rooms.ts`，只被那个脚本与 rpc.test 的 fixture 引用）。
+// （`server/sample-chats.ts`，只被那个脚本与 rpc.test 的 fixture 引用）。
 //
 // 这个测试守的就是「别再悄悄种回来」：起一个空数据根，装配完库里的房间必须为空。
 

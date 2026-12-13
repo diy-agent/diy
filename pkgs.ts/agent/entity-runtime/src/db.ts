@@ -61,7 +61,7 @@ import {
     type Artifact,
 } from './artifacts';
 import { isLinkKind, newEntityId } from './id';
-import { entriesFromItems, type TimelineEntry } from './room-log';
+import { entriesFromItems, type TimelineEntry } from './timeline-log';
 import {
     cleanupLegacySnapshots,
     createMemorySessionJournal,

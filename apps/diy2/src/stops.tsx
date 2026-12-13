@@ -20,7 +20,7 @@ import {
     replayRoom,
     type FooterExpectation,
     type ChatReplay,
-} from '@diy-agent/entity-runtime/room-scenarios';
+} from '@diy-agent/entity-runtime/chat-scenarios';
 import { replay, STOP_SCENARIOS, type StopReplay } from '@diy-agent/entity-runtime/stop-scenarios';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';

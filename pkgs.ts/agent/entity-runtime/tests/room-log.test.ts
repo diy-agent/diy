@@ -1,8 +1,8 @@
-// room-log.test.ts —— 公共层：只追加、只存可见条目、按发言人视角映射成消息。
+// timeline-log.test.ts —— 公共层：只追加、只存可见条目、按发言人视角映射成消息。
 
 import { describe, expect, it } from 'vitest';
 
-import { TimelineLog, toMessage } from '../src/room-log';
+import { TimelineLog, toMessage } from '../src/timeline-log';
 import type { Author } from '../src/types';
 
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#999', role: 'human' };

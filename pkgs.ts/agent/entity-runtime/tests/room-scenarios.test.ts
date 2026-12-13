@@ -1,4 +1,4 @@
-// room-scenarios.test.ts —— 锁住「房间级停法」：每轮判得对、时间线不串、不凭空多条目。
+// chat-scenarios.test.ts —— 锁住「房间级停法」：每轮判得对、时间线不串、不凭空多条目。
 //
 // 这些场景手测几乎复现不了（要两只 bot 恰好同时跑到不同结局、还要卡在同一个水位上），
 // 所以样本就是事件流：判据一改这里先红，重放逻辑一改（忘了全局重排 seq、把一轮重放
@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { ROOM_SCENARIOS, replayRoom } from '../src/room-scenarios';
+import { ROOM_SCENARIOS, replayRoom } from '../src/chat-scenarios';
 
 describe('房间级停法', () => {
     it('样本不为空，且每条都有明确的期望', () => {

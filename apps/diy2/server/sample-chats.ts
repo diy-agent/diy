@@ -1,4 +1,4 @@
-// server/sample-rooms.ts —— diy2 的**示例容器**定义 + 种入逻辑（一份实现，两处消费）。
+// server/sample-chats.ts —— diy2 的**示例容器**定义 + 种入逻辑（一份实现，两处消费）。
 //
 // ⚠️ **启动路径不 import 这个文件**（2026-11-29 用户裁）。消费方只有两个：
 //   1. `scripts/seed-diy2-sample.mts`（`./sha.sh seed`）—— 开发数据根

@@ -19,9 +19,9 @@
             "types": "./src/stop-scenarios.ts",
             "default": "./src/stop-scenarios.ts"
         },
-        "./room-scenarios": {
-            "types": "./src/room-scenarios.ts",
-            "default": "./src/room-scenarios.ts"
+        "./chat-scenarios": {
+            "types": "./src/chat-scenarios.ts",
+            "default": "./src/chat-scenarios.ts"
         }
     },
     "scripts": {

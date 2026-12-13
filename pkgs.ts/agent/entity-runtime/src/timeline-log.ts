@@ -1,4 +1,4 @@
-// room-log.ts —— 房间公共层（append-only 的内存日志）。
+// timeline-log.ts —— 房间公共层（append-only 的内存日志）。
 //
 // 公共层只放"对所有人可见"的条目：人说的话、bot 的结论、通知。
 // think / tool call / 中途草稿都不进这里 —— 那些是各 bot 自己 session 的私有内容。

@@ -1,4 +1,4 @@
-// flow-room-data.test.ts —— 工作流 room 的 `data` 到底喂给了谁（2026-12-06 评审的两个回归）。
+// flow-chat-data.test.ts —— 工作流 room 的 `data` 到底喂给了谁（2026-12-06 评审的两个回归）。
 //
 // 这两条都是「投影改了、读的人没跟上」，而类型系统一声没吭（`as { flowRunId?: string }`
 // 把不存在的键断言成了合法的 `undefined`）。所以锁的不是实现细节，是**下游行为**：
