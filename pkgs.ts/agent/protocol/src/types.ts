@@ -1050,6 +1050,22 @@ export interface Snapshot {
      */
     runningTurns?: Array<{ botId: string; turnId: string; startedAt: number }>;
     /**
+     * 快照那一刻「在干什么」（在跑的那几轮的当前进展）。
+     *
+     * 为什么必须进快照：`progress` 事件只在事实变化时才发，新开的页面 / 重连带不到
+     * 当前值 —— 界面只能退化成「本轮跑了 ≥180s 就报疑似卡住」（2026-12-13 实测）。
+     */
+    progress?: Array<{
+        botId: string;
+        turnId: string;
+        awaiting: string;
+        step?: number;
+        toolStartedAt?: number;
+        idleMs: number;
+        alive: boolean;
+        stage: ProgressStage;
+    }>;
+    /**
      * **每一轮的结算事实**（落盘）：结算行要的耗时 / tokens / 步数 / 工具次数。
      *
      * 为什么必须落盘：`turn.end` 只是广播（`room.ts` 的 `case 'turn.end'`），发完就没了。
