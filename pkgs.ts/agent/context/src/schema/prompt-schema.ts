@@ -375,11 +375,11 @@ export const AssembleGlobalsSchema = z.object({
             '任务的需求账本：一条 unit = 一句「要什么」；`batch` 是当前批次（做法 / 统一的勾 / 验收都在它上面），' +
                 '`pool` 是待选池（一行一条），已关闭的只给 `counts.closed`。每条只出现一处。空账本整节缺席',
         ),
-    room: z
+    chat: z
         .object({
             members: z
                 .object({
-                    roomId: z.string().describe('房间 id（本任务自己的房间 = 任务 URI；投递轮 = 来源房间）'),
+                    chatId: z.string().describe('对话 id（本任务自己的对话 = 任务 URI；投递轮 = 来源对话）'),
                     name: z.string().describe('房间显示名（任务房间 = #任务号；侧边栏房间 = 实例短名）'),
                     list: z
                         .array(

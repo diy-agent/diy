@@ -345,16 +345,16 @@ function dirsProvider(opts: ChatContextOptions): ContextProvider {
     };
 }
 
-/** 房间成员（低频）：模型要 @ 谁，得先知道房里有什么名字 */
-function roomProvider(opts: ChatContextOptions): ContextProvider {
+/** 对话成员（低频）：模型要 @ 谁，得先知道这段对话里有什么名字 */
+function chatProvider(opts: ChatContextOptions): ContextProvider {
     return {
-        key: 'room',
+        key: 'chat',
         provide: () => {
             const list = opts.members?.() ?? [];
             if (list.length === 0) return undefined;
             return {
                 members: {
-                    roomId: opts.spec.id,
+                    chatId: opts.spec.id,
                     name: containerName(opts.spec),
                     list: list.map((member) => ({
                         id: member.id,
@@ -409,7 +409,7 @@ function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
 }
 
 /** 房间 provider 集：diy / cwd / chain / skills / kb / task（task 仅 task 房间） */
-export function roomProviders(opts: ChatContextOptions): ContextProvider[] {
+export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
     const chainDirs = ancestorDirs(opts.cwd);
@@ -461,7 +461,7 @@ export function roomProviders(opts: ChatContextOptions): ContextProvider[] {
         },
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),
-        roomProvider(opts),
+        chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
         unitsProvider(opts.units, opts.unitsHint),
@@ -472,7 +472,7 @@ export function roomProviders(opts: ChatContextOptions): ContextProvider[] {
 
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */
 export function createRoomContext(opts: ChatContextOptions): ContextSession {
-    return createContextSession({ providers: roomProviders(opts), schema: AssembleGlobalsSchema });
+    return createContextSession({ providers: chatProviders(opts), schema: AssembleGlobalsSchema });
 }
 
 /** 兼容入口（#503 的测试与旧调用点）：只按 cwd/home 组装一次 system，不带任务 */
