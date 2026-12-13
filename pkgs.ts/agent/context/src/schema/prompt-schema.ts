@@ -75,16 +75,11 @@ export type FactsCell = z.infer<typeof FactsCellSchema>;
  * 任务分解图里的一个 unit 引用（只给定位与原因所需的最小信息）。
  * 正文（body）不进上下文：要全文用 `unit_get`。
  *
- * 两种粒度：`UNIT_HEAD`（只有 id + 标题，给 ready / doing 这些行动指令）与 `UNIT_REF`
+ * 两种粒度：`UNIT_REF`
  * （+ deps，给 `layers` 里的全图）。blocked / done 不单列 —— 它们是 `layers` 的派生读法。
  */
 /** 一条 unit 在「行动指令」里的样子：只点名 id + 需求首行（2026-12-09 起没有 title 字段） */
-const UNIT_HEAD = z.object({
-    id: z.string().describe('unit id（任务内唯一；就是工具参数里的 id，如 u3）'),
-    requirement: z
-        .string()
-        .describe('需求的首行短形态（截断；全文用 unit_get —— 不要凭它猜细节）'),
-});
+
 
 /**
  * 注入 globals 的**契约（单一真源）**：
@@ -323,7 +318,7 @@ export const AssembleGlobalsSchema = z.object({
                 .object({
                     id: z.string().describe('批号（`1` / `2`…，人话里叫「批 2」）'),
                     title: z.string().describe('这批的一句话'),
-                    members: z
+                    requirements: z
                         .array(
                             z.object({
                                 id: z.string().describe('unit id（工具参数用它）'),
@@ -353,28 +348,20 @@ export const AssembleGlobalsSchema = z.object({
                 })
                 .optional()
                 .describe('当前批次：工作范围就是它（没有批 = 还不能开工）；做法 / 勾 / 验收只在这份里'),
-            ready: z.array(UNIT_HEAD).describe('待选池里还能挑的（open 且不在当前批里）'),
-            tree: z
+            pool: z
                 .array(z.string())
                 .optional()
-                .describe(
-                    '待选池清单（一行一条，平铺）：`- [x] 标题 (id)` 的标记 x=已关闭 / >=现在能挑 / 空=别的；' +
-                        '进当前批的那几条在 `batch.members` 里、不在这里重复（同一条不在两处）。' +
-                        '太大时整节缺席、只给 ready + counts',
-                ),
+                .describe('待选池（一行一条：`- [>] #5 需求首行 (u5)`）；只含 open 且不在当前批里的，溢出时整键缺席'),
             counts: z
-                .object({
-                    open: z.number().int(),
-                    closed: z.number().int(),
-                })
+                .object({ open: z.number().int(), closed: z.number().int() })
                 .optional()
-                .describe('各状态条数（只有清单溢出、不给全量时才出现）'),
+                .describe('全账本条数（open 含批内与池子；closed 只给数，要名单用 unit_list）'),
             note: z.string().optional().describe('溢出时的提示：全量用 unit_list 按需查'),
         })
         .optional()
         .describe(
             '任务的需求账本：一条 unit = 一句「要什么」；`batch` 是当前批次（做法 / 统一的勾 / 验收都在它上面），' +
-                'closed 不点名 —— 清单行里的 `x` 就是答案。空账本整节缺席',
+                '`pool` 是待选池（一行一条），已关闭的只给 `counts.closed`。每条只出现一处。空账本整节缺席',
         ),
     room: z
         .object({

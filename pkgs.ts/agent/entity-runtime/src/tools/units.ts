@@ -17,7 +17,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import { UNIT_STATUSES, type Store, type UnitRecord } from '../db';
-import { unitBoard, unitLabel, unitTreeLines, type UnitBoard } from '../units';
+import { unitBoard, unitLabel, unitPoolLines, type UnitBoard } from '../units';
 import { toolReminder, type RemindMode } from '../units-remind';
 
 /** 工具写入落点：只认 store + 一个 taskId（unit 是 task 私有的，id 只在该 task 内唯一） */
@@ -49,7 +49,7 @@ const KEY_PATTERN = /^[a-z][a-z0-9_-]{0,23}$/;
  * 给模型看的账本：**缩进树 + 现在能挑的**。
  *
  * 树行里已带状态，所以不再另给一份分层 JSON —— 那是同一份事实的第二份。
- * `ready` / `doing` 还点名一次：那是行动指令，值得重复。
+ * `pool` 是行动指令（待选池一行一条）；批内成员在 `batch.requirements` 里，不在这里重复。
  */
 function briefBoard(host: UnitHost) {
     const board = boardOf(host);
@@ -60,7 +60,7 @@ function briefBoard(host: UnitHost) {
             open: board.rows.filter((row) => row.status === 'open').length,
             closed: board.rows.filter((row) => row.status === 'closed').length,
         },
-        tree: unitTreeLines(board),
+        pool: unitPoolLines(board),
     };
 }
 
@@ -85,7 +85,7 @@ export function unitTools(host: UnitHost): ToolSet {
         unit_list: tool({
             description:
                 '看这张需求账本的当前状态：`tree` 是一行一条的清单（`x`=做完 / `>`=现在能挑 / `~`=在做），' +
-                '`ready` 是现在可以挑的条目。**每轮的 system 上下文里已经有全量**（units 节），' +
+                '`pool` 是待选池（一行一条）。**每轮的 system 上下文里已经有全量**（units 节），' +
                 '所以只在「要拿准某个 id」时才调它，不必先查再动手。' +
                 '「这批怎么做」不在账本条目上，在 `unit_batch`（当前批次）里。',
             inputSchema: z.object({}),

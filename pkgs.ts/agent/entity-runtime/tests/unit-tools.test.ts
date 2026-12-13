@@ -326,8 +326,8 @@ describe('人的批注：三态（待改 → 待复查 → 已收）', () => {
 
         // ① 待改：树行尾点出来（bot 一眼知道该自己动）
         const text = toolOf(tools, 'unit_list');
-        const boardLine = (await text.execute({})) as { tree?: string[] };
-        expect(boardLine.tree?.join('\n')).toContain('待改 1');
+        const boardLine = (await text.execute({})) as { pool?: string[] };
+        expect(boardLine.pool?.join('\n')).toContain('待改 1');
 
         // ② bot 盖章 → 待复查
         await toolOf(tools, 'unit_update').execute({ id: 'u1', notes: [{ id: 'n1', done: true, reply: '改成 export.csv' }] });

@@ -117,7 +117,7 @@ describe('B 档的触发条件', () => {
 describe('units 节对 hint 的处理', () => {
     it('空树 + 有 hint ⇒ 整节仍在（内容就是那条 hint）', () => {
         const value = unitsContextValue(unitBoard([]), '先把这句话拆成需求');
-        expect(value).toEqual({ ready: [], hint: '先把这句话拆成需求' });
+        expect(value).toEqual({ hint: '先把这句话拆成需求' });
     });
 
     it('空树 + 没 hint ⇒ 整节缺席（不造空壳）', () => {
@@ -128,6 +128,6 @@ describe('units 节对 hint 的处理', () => {
         const board = unitBoard([{ id: 'u1', requirement: '需求一', status: 'open', seq: 1, parent: null }]);
         const value = unitsContextValue(board, '有新发言');
         expect(value?.hint).toBe('有新发言');
-        expect(value?.tree?.length).toBe(1);
+        expect(value?.pool?.length).toBe(1);
     });
 });

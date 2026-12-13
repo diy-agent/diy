@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { BatchRecord } from '../src/db';
-import { unitBoard, unitTreeLines, type UnitFacts } from '../src/units';
+import { unitBoard, unitPoolLines, type UnitFacts } from '../src/units';
 
 /** 造一条工作（board 只用 id / title / status / seq / accept；其余字段有缺省） */
 function unit(id: string, status: UnitFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): UnitFacts {
@@ -31,7 +31,7 @@ describe('unitBoard：一本平铺的账本', () => {
         expect('focus' in board).toBe(false);
     });
 
-    it('进了当前批的条目只在 batch 里列：ready 与池子行都不再出现它（同一条不在两处）', () => {
+    it('进了当前批的条目只在 batch 里列：池子行里不再出现它（同一条不在两处）', () => {
         const batch: BatchRecord = {
             taskId: 't',
             id: '1',
@@ -57,9 +57,9 @@ describe('unitBoard：一本平铺的账本', () => {
         expect(board.batch?.id).toBe('1');
         // 只留池子里的那条能挑；批内两条在 batch.requirements 里
         expect(board.ready).toEqual(['c']);
-        expect(unitTreeLines(board)).toEqual(['- [>] C (c)']);
+        expect(unitPoolLines(board)).toEqual(['- [>] C (c)']);
         // unit 行上不再有 plan / todo 尾巴（批级内容归批次）
-        expect(unitTreeLines(board).join('\n')).not.toContain('plan:');
+        expect(unitPoolLines(board).join('\n')).not.toContain('plan:');
     });
 
     it('closed 自己说了算：没有「由子派生」—— 落库什么就是什么', () => {
@@ -86,10 +86,10 @@ describe('unitBoard：一本平铺的账本', () => {
     });
 });
 
-describe('unitTreeLines：模型读到的那份清单', () => {
-    it('一行一条：标记 x / >，没有缩进（~ 聚焦标记已随单条焦点退役）', () => {
+describe('unitPoolLines：模型读到的待选池', () => {
+    it('只列 open 的（已关闭的只进 counts）', () => {
         const board = unitBoard([unit('a', 'closed'), unit('b', 'open', 2), unit('c', 'open', 3)]);
-        expect(unitTreeLines(board)).toEqual(['- [x] 标题 a (a)', '- [>] 标题 b (b)', '- [>] 标题 c (c)']);
+        expect(unitPoolLines(board)).toEqual(['- [>] 标题 b (b)', '- [>] 标题 c (c)']);
     });
 
     it('行尾只有人的批注（待改 / 待复查）：plan / todo 属于批次，不再接在行上', () => {
@@ -106,7 +106,7 @@ describe('unitTreeLines：模型读到的那份清单', () => {
                 reviewNotes: [{ id: 'n1', at: 1, text: '文件名不对', botDone: false, reply: '', resolved: false }],
             },
         ]);
-        expect(unitTreeLines(board)).toEqual(['- [>] A (a)  待改 1']);
+        expect(unitPoolLines(board)).toEqual(['- [>] A (a)  待改 1']);
     });
 });
 

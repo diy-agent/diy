@@ -15,7 +15,7 @@
  * # 派生（一级之后简单到没有分支）
  *
  *   · `batch` = **当前工作包**（批级内容的唯一落点；单条需求的焦点已于 2026-12-13 退役）
- *   · `ready` = open 且**不在当前批里**（进批的那几条归拢到 `batch.members`）
+ *   · `pool` = open 且**不在当前批里**（进批的那几条归拢到 `batch.requirements`）
  *   · `closed` = closed（界面上叫「历史」）
  *
  * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
@@ -95,7 +95,7 @@ export interface UnitBoard {
     /** 全部条目，按 `seq`（书写顺序）—— 视图照这个顺序平铺即可 */
     rows: UnitBoardRow[];
     /**
-     * 现在能挑的：open、**也不在当前批里**（批内成员在 `batch.members` 里列，
+     * 现在能挑的：open、**也不在当前批里**（批内成员在 `batch.requirements` 里列，
      * 同一条不在两处出现 —— 2026-12-12 用户：「进了批的归拢到批次卡，池子里不再单列」）。
      */
     ready: string[];
@@ -262,19 +262,17 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  *
  * 一级账本之后没有缩进这回事（2026-12-09）：所有条目同一层，行首的号就是身份。
  *
- * 每行：`- [标记] #号 需求首行 (id)`，后面按需接 `待改 N` / `待复查 N`（人的批注）。
- * 标记：`x` = closed，`~` = 现在聚焦的那条，`>` = 还能挑的，空格 = 别的。
+ * 只列 **open 且不在当前批里** 的条目（2026-12-13 人评「ready / tree 两份重叠、u3 去哪了」）：
+ *   · 进批的 → `batch.requirements`（带状态）；
+ *   · 已关闭的 → 只进 `counts.closed`（要名单用 `unit_list`）。
  *
- * **这里只画待选池**（2026-12-12）：进了当前批的那几条在 `units.batch` 里列（同一条不在两处），
- * 而 plan / todo 属于批次 —— 行尾不再有 `plan:` / `没拆事` / `做完 x/y` 这些尾巴。
+ * 每行：`- [>] #号 需求首行 (id)`，后面只接人的批注（`待改 N` / `待复查 N`）。
  */
-export function unitTreeLines(board: UnitBoard): string[] {
-    const ready = new Set(board.ready);
-    const members = new Set(board.batch?.requirements ?? []);
+export function unitPoolLines(board: UnitBoard): string[] {
+    const requirements = new Set(board.batch?.requirements ?? []);
     return board.rows
-        .filter((row) => !members.has(row.id))
+        .filter((row) => row.status === 'open' && !requirements.has(row.id))
         .map((row) => {
-            const mark = row.status === 'closed' ? 'x' : ready.has(row.id) ? '>' : ' ';
             const tail: string[] = [];
             // 人的批注：待改归 bot、待复查归人 —— 两种句尾，模型一眼知道下一步该谁动
             const openNotes = row.reviewNotes.filter((note) => !note.resolved);
@@ -284,7 +282,7 @@ export function unitTreeLines(board: UnitBoard): string[] {
             if (toCheck > 0) tail.push(`待复查 ${toCheck}`);
             // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
             const num = row.number > 0 ? `#${row.number} ` : '';
-            return `- [${mark}] ${num}${unitLabel(row.requirement)} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
+            return `- [>] ${num}${unitLabel(row.requirement)} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
         });
 }
 
@@ -299,19 +297,14 @@ export function unitTreeLines(board: UnitBoard): string[] {
 const UNITS_FULL_MAX_BYTES = 4096;
 const UNITS_FULL_MAX_LINES = 40;
 
-/** `units` 节里一条「可做 / 在做」条目的形状（`requirement` 是需求首行的短形态，见 `unitLabel`） */
-export interface UnitHead {
-    id: string;
-    requirement: string;
-}
 
 /** `units` 节里的**当前批次**（批级内容的唯一落点：做法 / 统一的勾 / 验收 / 不变量） */
 export interface UnitsBatchHead {
     /** 批号（`1` / `2`…，人话里叫「批 2」） */
     id: string;
     title: string;
-    /** 这批是哪几条（**有序 = 做的顺序**）+ 各自状态（在批里列，不再从池子里列） */
-    members: Array<{ id: string; number: number; requirement: string; status: UnitStatus }>;
+    /** 这批是哪几条（**有序 = 做的顺序**）+ 各自状态；与仓储列同名，不另造词 */
+    requirements: Array<{ id: string; number: number; requirement: string; status: UnitStatus }>;
     plan?: string;
     todos?: Array<{ id: string; text: string; done: boolean }>;
     accept?: string;
@@ -327,8 +320,15 @@ export interface UnitsContextValue {
      * 做法 / todo / 验收只在这一份 —— unit 行上再也没有它们。没开批就不出这个键。
      */
     batch?: UnitsBatchHead;
-    ready: UnitHead[];
-    tree?: string[];
+    /**
+     * **待选池**：一行一条（`- [>] #5 需求首行 (u5)  待复查 1`）。
+     *
+     * 只含 **open 且不在当前批里**的条目 —— 进批的归 `batch.requirements`、
+     * 已关闭的只进 `counts.closed`。**同一条需求在这节里只出现一次**，
+     * 不再另给一份 JSON 形态的清单（2026-12-13 人评「数据乱的很、两份重叠」）。
+     */
+    pool?: string[];
+    /** 条数（全账本）：`open` 含批内与池子，`closed` 只给数不给名单（要全量用 unit_list） */
     counts?: { open: number; closed: number };
     note?: string;
     /**
@@ -343,10 +343,10 @@ export interface UnitsContextValue {
  * 当前批次 → 上下文里那一节。
  *
  * 空字段不出键（不造 `plan: ''` 这种空壳）：模型读到空串会当成「有，但没写」，
- * 而事实是「这批没这条内容」。`members` 的顺序就是做的顺序，所以不去重也不重排。
+ * 而事实是「这批没这条内容」。`requirements` 的顺序就是做的顺序，所以不去重也不重排。
  */
 function batchHead(batch: BatchRecord, rowOf: ReadonlyMap<string, UnitBoardRow>): UnitsBatchHead {
-    const members = batch.requirements.map((id) => {
+    const requirements = batch.requirements.map((id) => {
         const row = rowOf.get(id);
         return {
             id,
@@ -358,7 +358,7 @@ function batchHead(batch: BatchRecord, rowOf: ReadonlyMap<string, UnitBoardRow>)
     return {
         id: batch.id,
         title: batch.title,
-        members,
+        requirements,
         ...(batch.plan === '' ? {} : { plan: batch.plan }),
         ...(batch.todos.length === 0
             ? {}
@@ -376,30 +376,28 @@ function batchHead(batch: BatchRecord, rowOf: ReadonlyMap<string, UnitBoardRow>)
  * 两边迟早在某个开关（溢出退化、行尾注释）上分叉，而人看界面时恰恰是在核对
  * 「模型到底读到了什么」。空树返回 `undefined`（= 整节缺席）。
  *
- * 去冗余：每个节点只在 `tree` 里出现一次（带状态）；`ready` / `doing` 再点名一次
- * 是因为那是**行动指令**，值得重复。`done` 不点名 —— 树行里的 `x` 就是答案。
+ * 去冗余（2026-12-13）：每条需求只出现在一处 —— 进批的在 `batch.requirements`，
+ * 其余 open 的在 `pool`，已关闭的只进 `counts.closed`。不再另给一份 JSON 形态的清单。
  */
 export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContextValue | undefined {
     // 空树：没有 hint 就是整节缺席（不造空壳）；有 hint 时它就是这一节的**唯一**内容
-    if (board.rows.length === 0) return hint === undefined ? undefined : { ready: [], hint };
+    if (board.rows.length === 0) return hint === undefined ? undefined : { hint };
     const rowOf = new Map(board.rows.map((row) => [row.id, row] as const));
-    const head = (ids: string[]): UnitHead[] =>
-        ids.map((id) => ({ id, requirement: unitLabel(rowOf.get(id)?.requirement ?? '') }));
     /*
      * 当前批次：批级内容是唯一的一份，所以这里给全（做法 / 勾 / 验收 / 不变量）——
      * 模型要能把「这一批怎么做」直接读出来，不必再调一次工具。
      */
     const batch = board.batch === undefined ? {} : { batch: batchHead(board.batch, rowOf) };
-    const tree = unitTreeLines(board);
-    const tooBig = tree.length > UNITS_FULL_MAX_LINES || tree.join('\n').length > UNITS_FULL_MAX_BYTES;
-    const extra = hint === undefined ? {} : { hint };
-    if (!tooBig) return { ...batch, ready: head(board.ready), tree, ...extra };
     const count = (status: UnitStatus): number => board.rows.filter((row) => row.status === status).length;
+    const counts = { open: count('open'), closed: count('closed') };
+    const pool = unitPoolLines(board);
+    const tooBig = pool.length > UNITS_FULL_MAX_LINES || pool.join('\n').length > UNITS_FULL_MAX_BYTES;
+    const extra = hint === undefined ? {} : { hint };
+    if (!tooBig) return { ...batch, pool, counts, ...extra };
     return {
         ...batch,
-        ready: head(board.ready),
-        counts: { open: count('open'), closed: count('closed') },
-        note: `账本较大（${board.rows.length} 条），只给现在能挑的；全量用 unit_list`,
+        counts,
+        note: `待选池较大（${String(pool.length)} 行），这节不给清单；全量用 unit_list`,
         ...extra,
     };
 }
@@ -407,27 +405,28 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
 /**
  * `units` 节**落成文本**（YAML）。界面「源码」开关与调试入口都调它。
  *
- * 为什么不留下调用方自己 `toYaml`：文本与值必须同一份 —— 值这边一变（比如给 `ready`
+ * 为什么不留下调用方自己 `toYaml`：文本与值必须同一份 —— 值这边一变（比如给 `pool`
  * 加字段），文本自动跟上；否则「界面显示的和模型读的」会静默分叉。
  *
  * `mode` 区分 `full` / `summary`（超过硬线退化）/ `empty`（还没建账本，整节缺席）：
- * 界面要能说清「为什么我看得到全树、模型只看到 ready」，不然容易被当成上下文丢了。
+ * 界面要能说清「为什么我看得到全量、模型只看到待选池」，不然容易被当成上下文丢了。
  */
 export interface UnitsContextText {
     text: string;
     chars: number;
     mode: 'full' | 'summary' | 'empty';
-    treeLines: number;
+    /** 待选池行数（`summary` 退化后为 0） */
+    poolLines: number;
 }
 
 export function unitsContextText(board: UnitBoard): UnitsContextText {
     const value = unitsContextValue(board);
-    if (value === undefined) return { text: '', chars: 0, mode: 'empty', treeLines: 0 };
+    if (value === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
     const text = toYaml({ units: value });
     return {
         text,
         chars: text.length,
-        mode: value.tree === undefined ? 'summary' : 'full',
-        treeLines: value.tree?.length ?? 0,
+        mode: value.pool === undefined ? 'summary' : 'full',
+        poolLines: value.pool?.length ?? 0,
     };
 }
