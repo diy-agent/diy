@@ -27,6 +27,7 @@ import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
 import { ArtifactRow } from './ArtifactRow';
 import { Markdown } from './Markdown';
+import { locateUnit, onLocateUnit } from '../unitLocate';
 import { UnitNeedDetail } from './UnitNeedDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
@@ -93,6 +94,7 @@ function WorkCard({
         //   画布 `background` → 卡片 `card` + 描边 → 展开区 `background/40`（下沉的面）。
         //   hover 只提描边与一描白（`foreground/5`），不再整张换底  —— 换底会跟展开状态搞混。
         <div
+            data-unit-id={unit.id}
             className={`overflow-hidden rounded-lg border bg-card shadow-sm transition-colors ${
                 expanded ? 'border-sky-500/40' : 'border-border hover:border-muted-foreground/30'
             }`}
@@ -117,7 +119,19 @@ function WorkCard({
                  * 它只有两态（这条是不是现在做的那条），所以只该有一个控件。
                  */}
                 <span className="flex items-center gap-2 text-xs">
-                    {unit.number > 0 && <span className="shrink-0 font-mono text-foreground/60">#{unit.number}</span>}
+                    {unit.number > 0 && (
+                        <button
+                            type="button"
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                locateUnit(unit.id);
+                            }}
+                            title="在左栏定位这一条"
+                            className="shrink-0 rounded-sm px-0.5 font-mono text-foreground/60 hover:bg-foreground/10"
+                        >
+                            #{unit.number}
+                        </button>
+                    )}
                     {unit.status === 'open' ? (
                         <button
                             type="button"
@@ -463,6 +477,19 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
     const { board, error, setFocus, setClosed, acceptAll, annotate } = useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
+    /*
+     * 正文里的 `#41` 点一下就定位到这里（2026-12-12 用户：不要改状态，只把 UI 指到那条）。
+     * 卡片展开态不动 —— 定位只滚过去 + 闪一圈边，展开与否是人的选择。
+     */
+    React.useEffect(() => {
+        return onLocateUnit((unitId) => {
+            const card = document.querySelector<HTMLElement>(`[data-unit-id="${CSS.escape(unitId)}"]`);
+            if (card === null) return; // 这条不在列表里（别的房间 / 已删）：什么也不做
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            card.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
+        });
+    }, []);
 
     if (room.type !== 'task') {
         return <div className="p-3 text-xs text-muted-foreground">只有任务有内部拆分。</div>;

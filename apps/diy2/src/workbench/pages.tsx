@@ -501,6 +501,16 @@ export const wbViews = [
         title: '目标',
         placement: { task: { area: 'detail' } },
         render: () => <UnitsBody />,
+        // 正文里的 `#41` 点一下 → 滚到那张卡并闪边（不改展开 / 聚焦；2026-12-12 用户裁）
+        locate: (target) => {
+            if (target.kind !== 'unit') return false;
+            const card = document.querySelector<HTMLElement>(`[data-unit-id="${CSS.escape(target.id)}"]`);
+            if (card === null) return false;
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            card.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
+            return true;
+        },
     }),
     defineView({
         id: 'detail',
