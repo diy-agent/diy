@@ -1336,18 +1336,14 @@ function Composer({
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     const [slashNote, setSlashNote] = React.useState('');
     const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
-    /**
-     * 输入框高度跟着内容长（用户 2026-12-09：默认一行，换行后逐行长高）。
+    /*
+     * 输入框**不再随内容长高**（2026-12-12 用户裁：「框太小了，不要让它换行，可以左右有滚动条」）。
      *
-     * `rows={1}` 只决定**初始**行数；textarea 自己不会随内容长高 —— 不量 `scrollHeight`
-     * 就是一行高、内部滚动。上限与 `max-h-40`（160px）一致，超过后内部滚动。
+     * 上一版是 autosize（量 scrollHeight 抬到 160px）—— 用户 2026-12-09 要的「换行后逐行长高」。
+     * 现在反过来了：**固定一行高、软换行关掉（`wrap="off"`）、横向滚**。
+     * 代价是 Shift+Enter 的硬换行也看不见（会被横向卷出去），换回来的是一排界面永远不跳高
+     * —— 输入区的高度不再随打字抖。
      */
-    const autosize = React.useCallback(() => {
-        const element = textareaRef.current;
-        if (element === null) return;
-        element.style.height = 'auto';
-        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
-    }, []);
     const candidates = useMentionCandidates(roomId);
     /** 技能清单（`+` 菜单与 `/skill:` 补全共用；按房间缓存，只拉一次） */
     const skills = useSkills(roomId);
@@ -1355,10 +1351,6 @@ function Composer({
     React.useEffect(() => {
         setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
     }, [draft.text, candidates, roomId]);
-    // 内容 / 宽度变了都重算一次（发送后清空 → 回到一行）
-    React.useEffect(() => {
-        autosize();
-    }, [draft.text, autosize]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1622,7 +1614,26 @@ function Composer({
                     外层显式 `flex-col`：`cn-input-group` 的 `has-[>block-end]:flex-col` 只认
                     **直接子元素**，而这里 block-end 被包在第二行里 —— 不显式给就会退成 row。 */}
                 <InputGroup className="h-auto flex-col">
-                    <div className="flex w-full items-start">
+                    <div className="flex w-full items-center">
+                        {/* 「+」在**左边**（2026-12-12 用户：「把 + 按钮放到输入框左侧」）。
+                            用 shadcn 的 `inline-start`（`order-first`），与发送那颗分居两端。 */}
+                        <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-center pl-1.5">
+                            <PlusMenu
+                                allowWorkflow={room?.type !== 'workflow'}
+                                skills={skills}
+                                attachDisabled={!attachments.supported || submitting}
+                                onAttach={() => fileInputRef.current?.click()}
+                                onInsert={(text) => {
+                                    draft.setText(text);
+                                    requestAnimationFrame(() => {
+                                        const element = textareaRef.current;
+                                        if (element === null) return;
+                                        element.focus();
+                                        element.setSelectionRange(text.length, text.length);
+                                    });
+                                }}
+                            />
+                        </InputGroupAddon>
                         <InputGroupTextarea
                         ref={textareaRef}
                         value={draft.text}
@@ -1717,35 +1728,19 @@ function Composer({
                             }
                         }}
                         rows={1}
+                        /* `wrap="off"`：关掉软换行，超长就**横向滚**（高度固定在 h-9）。
+                           不用 autosize 量 scrollHeight —— 那一套是给「换行长高」用的。 */
+                        wrap="off"
                         placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
-                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px），
-                           否则「默认一行」达不到；高度由 autosize 按 scrollHeight 算。 */
-                        /* `flex-1 min-w-0`：这一行还要放右侧的「+ / 发送」。
-                           （之前是 `flex-none`，而 Textarea 基础类带 `w-full` ⇒ 文本域吃满整行、
-                           把两颗按钮挤出屏幕 —— 用户 2026-12-09 实测报的越界。） */
-                        className="min-w-0 max-h-40 min-h-0 flex-1 overflow-y-auto p-3 text-sm"
+                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px）；
+                           `h-9` 固定一行高，`overflow-x-auto` 出横向滚条，
+                           `whitespace-pre` 保留空格（不折行时它会变成横滚的空白）。 */
+                        /* `flex-1 min-w-0`：这一行还要放左侧「+」与右侧发送。 */
+                        className="h-9 min-h-0 min-w-0 flex-1 resize-none overflow-x-auto overflow-y-hidden whitespace-pre px-2 py-2 text-sm"
                     />
-                    {/* 「+」与发送：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
-                        贴在输入区右上角，不再单独占一整行高度。 */}
-                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
-                        {/* 一个 **+** 收掉附件与工作流（2026-12-03 用户：保持输入区干净）。
-                            二级菜单：添加附件 / 启动工作流（展开模板）。
-                            斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
-                        <PlusMenu
-                            allowWorkflow={room?.type !== 'workflow'}
-                            skills={skills}
-                            attachDisabled={!attachments.supported || submitting}
-                            onAttach={() => fileInputRef.current?.click()}
-                            onInsert={(text) => {
-                                draft.setText(text);
-                                requestAnimationFrame(() => {
-                                    const element = textareaRef.current;
-                                    if (element === null) return;
-                                    element.focus();
-                                    element.setSelectionRange(text.length, text.length);
-                                });
-                            }}
-                        />
+                    {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
+                        「+」已经挪到左边（见上方 inline-start）。 */}
+                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-center pr-1.5">
                         {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
                         <input
