@@ -69,6 +69,14 @@ const tools = {
     echo: tool({ description: 'echo', inputSchema: z.object({}), execute: async () => 'ok' }),
     // 必填字段：调它却不给 `x` ⇒ 入参过不了校验，`execute` 根本不会跑（2026-12-13）
     need: tool({ description: 'need', inputSchema: z.object({ x: z.string() }), execute: async () => 'ok' }),
+    // 跑了但抛错：`tool-error` 的另一种来源（不该被当成「入参被拒」再记一条）
+    boom: tool({
+        description: 'boom',
+        inputSchema: z.object({}),
+        execute: async () => {
+            throw new Error('执行失败');
+        },
+    }),
 };
 
 /** 任意工具名 + 任意入参 JSON 串（用来造「入参不过校验」的那种调用） */
@@ -213,6 +221,15 @@ describe('P2 子 span', () => {
         // 父是第 0 步（与「真执行」的工具同一条树干）
         const step = exported.find((span) => span.name === 'diy2.step')!;
         expect(rejected!.parentSpanContext?.spanId).toBe(step.spanContext().spanId);
+    });
+
+    it('执行了但失败的工具只记一条 span（别被当成「入参被拒」再记一条）', async () => {
+        const { spans: exported } = await runTurn([() => toolCallReplyFor('c7', 'boom', '{}'), () => textReply()]);
+        const spansOfBoom = exported.filter((span) => span.name === 'diy2.tool.boom');
+        expect(spansOfBoom).toHaveLength(1);
+        // 它是「跑了但失败」，不是「没跑」
+        expect(spansOfBoom[0]!.attributes['diy2.tool.rejected']).toBeUndefined();
+        expect(spansOfBoom[0]!.status.code).toBe(2); // 仍然是 ERROR
     });
 
     it('所有 span 都 ended（没有漏 end 的悬空 span）', async () => {
