@@ -19,6 +19,7 @@ import {
     MAX_RETRIES,
     backoffMsOf,
     canRetry,
+    declinedResendText,
     retryCauseOf,
     retryReasonText,
     stallRetryCauseOf,
@@ -130,4 +131,16 @@ describe('人话：原因为界面那块字提供唯一词表', () => {
     // 注意：**不在这里测整行排版**。「第 N/M 次重试 · 原因 · Xs 后」必须在客户端拼 ——
     // 那一行的秒数每秒自走，服务端拼出来当场就过期（见 `retry-policy.ts` 里那段说明）。
     // 排版由 `chat-core/tests/retry-event.test.ts` 的 `retryLineOf` 锁。
+});
+
+describe('declinedResendText —— 「本可重发但没重发」的文案', () => {
+    // 2026-12-13 自查 turn-mxlp2uc6：跑过 26 次工具后 EPIPE，页面写「会重发一次」，
+    // 实际 retries=0（安全边界：重发会重复执行工具）。口径以真发生的事为准。
+    it('不提「会重发」，说清为什么没重发 + 人该做什么', () => {
+        const text = declinedResendText('network');
+        expect(text).toContain('请求没送达');
+        expect(text).not.toContain('会重发');
+        expect(text).toContain('没有自动重发');
+        expect(text).toContain('说「继续」接着来');
+    });
 });

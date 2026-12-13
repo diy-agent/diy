@@ -38,6 +38,7 @@ import {
     backoffMsOf,
     canRetry,
     retryCauseOf,
+    declinedResendText,
     retryReasonText,
     stallRetryCauseOf,
     type RetryCause,
@@ -1499,6 +1500,8 @@ export class TurnEngine {
             while (true) {
                 /** 本次尝试有没有往外交过东西（文本 / 推理 / 工具结果）：首包停摆重试的安全性就靠它 */
                 let attemptEmitted = false;
+                /** 本可重发但没重发（已产出）时的失败文案；`undefined` = 用上游原话 */
+                let declinedResend: string | undefined;
                 // 本次尝试的上下文：**从当前 transcript + 本轮已发生的产出重建**。
                 //
                 // 第一次尝试的文本 / 工具结果已经广播过、也落库了：重试不把它们撤回去，
@@ -1734,11 +1737,19 @@ export class TurnEngine {
                         // 到这里 = 不会再重试：预算用尽 / 这一类不可重试 / 压不动 / 安全边界不满足
                         retryExhausted = true;
                         retryCause = decision?.cause;
+                        /*
+                         * 文案要跟着判据改口（2026-12-13）：`friendlyError()` 对传输失败写的是
+                         * 「会重发一次」，可它不知道这一圈有没有产出。跑过工具之后再重发会把那些
+                         * 工具重跑一遍 ⇒ 安全边界挡住了，人却在页面上被告知「会重发」。
+                         */
+                        if (decision !== undefined && decision.cause !== 'overflow' && attemptEmitted) {
+                            declinedResend = declinedResendText(decision.cause);
+                        }
                     }
                     watch.apply(event);
                     if (event.type === 'run.failed') {
                         failed = true;
-                        failureMessage = event.message;
+                        failureMessage = declinedResend ?? event.message;
                         // agent 层看门狗杀的这一轮：把「在等谁 / 空了多久」拿过来（中止的事实只有它知道，
                         // 见上面 `stallFact` 的注释）。有这个就是 `stalled`，不是一般失败。
                         if (event.stall !== undefined) {
