@@ -119,6 +119,27 @@ describe('progress：显示文案', () => {
         );
         expect(long).toBe('bash 运行中 · 有进展 6m40s前');
     });
+
+    // 2026-12-13（用户：“当前到底在跑啥没有进度”）：「执行中」四个字拆成能读到的事实 ——
+    // 第几步 / 在等什么 / 这个工具已经跑了多久。
+    it('工具在跑：名字 + 已跑多久 + 第几步', () => {
+        const p = botProgress({ awaiting: 'tool:bash', step: 3, toolStartedAt: 1_000_000 - 72_000 });
+        expect(progressLineOf(p, 1_000_000)).toBe('第 3 步 · bash 在跑 1m12s');
+    });
+
+    it('等首包 / 工具已回等下一步：分开说', () => {
+        expect(progressLineOf(botProgress({ awaiting: 'model-first', step: 1 }), 1_000_000)).toBe(
+            '第 1 步 · 等模型首包',
+        );
+        expect(progressLineOf(botProgress({ awaiting: 'after-tool', step: 4 }), 1_000_000)).toBe(
+            '第 4 步 · 工具已回，等下一步请求',
+        );
+    });
+
+    it('slow 也带步号（等首包超线时能看出卡在哪一步）', () => {
+        const p = botProgress({ awaiting: 'model-first', step: 2, idleMs: 63_000, stage: 'slow' });
+        expect(progressLineOf(p, 1_000_000)).toBe('第 2 步 · 等待模型首包 · 已 1m03s');
+    });
 });
 
 describe('waitTextOf —— 待答提问等了多久', () => {

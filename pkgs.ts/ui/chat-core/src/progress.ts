@@ -19,6 +19,10 @@ import type { DeliveryState, ProgressStage } from './types';
  */
 export interface BotProgress {
     awaiting: string;
+    /** 第几步（从 1 开始；老服务端没有这个字段） */
+    step?: number;
+    /** `awaiting` 是 `tool:<name>` 时：这个工具什么时候开始的（算「已跑多久」） */
+    toolStartedAt?: number;
     /** 收到事件那一刻的 idle（毫秒，服务端算的） */
     idleMs: number;
     /** 客户端收到时刻 */
@@ -29,6 +33,8 @@ export interface BotProgress {
 
 /** 机器码 → 人话：`model-stream` → 模型响应，`tool:bash` → bash */
 export function awaitingText(awaiting: string): string {
+    if (awaiting === 'model-first') return '模型首包';
+    if (awaiting === 'after-tool') return '下一步请求';
     if (awaiting === 'model-stream') return '模型响应';
     if (awaiting === 'compact') return '压缩上下文';
     if (awaiting === 'ask') return '等回答';
@@ -43,6 +49,8 @@ export function awaitingText(awaiting: string): string {
  * 模型在生成文本（于是卡住时更看不懂）。
  */
 export function doingText(awaiting: string): string {
+    if (awaiting === 'model-first') return '正在等模型首包…';
+    if (awaiting === 'after-tool') return '工具结果已回，正在发下一条请求…';
     if (awaiting === 'model-stream') return '正在等模型…';
     if (awaiting === 'compact') return '正在压缩上下文…';
     if (awaiting === 'ask') return '正在等回答…';
@@ -76,9 +84,30 @@ export function idleNowOf(progress: BotProgress, now: number = Date.now()): numb
 export function progressLineOf(progress: BotProgress, now: number = Date.now()): string {
     const idle = idleNowOf(progress, now);
     const what = awaitingText(progress.awaiting);
-    if (progress.alive) return `${what} 运行中 · 有进展 ${elapsedText(idle)}前`;
+    // 第几步：有就写在最前面（用户要的就是「已经进入下一步了？」这个答案）
+    const step = progress.step === undefined ? '' : `第 ${progress.step} 步 · `;
+    if (progress.alive) return `${step}${what} 运行中 · 有进展 ${elapsedText(idle)}前`;
     if (progress.stage === 'stalled') return `失联 ${elapsedText(idle)}（等${what}）`;
-    if (progress.stage === 'slow') return `等待${what} · 已 ${elapsedText(idle)}`;
+    if (progress.stage === 'slow') return `${step}等待${what} · 已 ${elapsedText(idle)}`;
+    return `${step}${doingShortOf(progress, now)}`;
+}
+
+/**
+ * `quiet` 档的短句：「此刻到底在干什么」。
+ *
+ * 以前这里一律是「执行中」—— 用户 2026-12-13 的原话：“当前到底在跑啥没有进度”。
+ * 三件事分开说：等首包 / 模型在吐 / 某个工具在跑（带已跑多久）/ 工具都回来了在等下一条请求。
+ */
+function doingShortOf(progress: BotProgress, now: number): string {
+    const name = progress.awaiting.startsWith('tool:') ? progress.awaiting.slice('tool:'.length) : undefined;
+    if (name !== undefined) {
+        const ran = progress.toolStartedAt === undefined ? '' : ` ${elapsedText(Math.max(0, now - progress.toolStartedAt))}`;
+        return `${name} 在跑${ran}`;
+    }
+    if (progress.awaiting === 'model-first') return '等模型首包';
+    if (progress.awaiting === 'after-tool') return '工具已回，等下一步请求';
+    if (progress.awaiting === 'ask') return '等你回答';
+    if (progress.awaiting === 'compact') return '正在压缩上下文';
     return '执行中';
 }
 

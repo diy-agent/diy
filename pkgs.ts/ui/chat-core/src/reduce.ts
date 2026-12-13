@@ -141,6 +141,8 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
                     ...state.progress,
                     [event.botId]: {
                         awaiting: event.awaiting,
+                        ...(event.step === undefined ? {} : { step: event.step }),
+                        ...(event.toolStartedAt === undefined ? {} : { toolStartedAt: event.toolStartedAt }),
                         idleMs: event.idleMs,
                         // 客户端收到时刻：自走从这里起算（不用服务端时钟）
                         at: Date.now(),

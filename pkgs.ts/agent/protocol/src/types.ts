@@ -958,8 +958,19 @@ export type StreamEvent =
           kind: 'progress';
           botId: string;
           turnId: string;
-          /** 机器读短语：`model-stream` / `tool:<name>` / `ask` / `compact`（人读文案在 UI 拼） */
+          /**
+           * 机器读短语（人读文案在 UI 拼）：
+           *   `model-first` 等模型的第一块数据（排队 / 冷启都在这里）
+           *   `model-stream` 模型在吐字（这一步已经有过数据）
+           *   `after-tool` 工具都回来了、正在发下一条请求
+           *   `tool:<name>` 某个工具在跑（配合 `toolStartedAt` 算「已跑多久」）
+           *   `ask` / `compact` 等回答 / 压缩上下文
+           */
           awaiting: string;
+          /** 第几步（从 1 开始；一次模型请求 = 一步，工具跑完进下一步） */
+          step: number;
+          /** `awaiting` 是 `tool:<name>` 时：这个工具什么时候开始的（ms） */
+          toolStartedAt?: number;
           /** 距最后一次进展多少毫秒（服务端算，客户端从这点起自走） */
           idleMs: number;
           /** 这个 await 有没有活的证据（工具还在吐输出 / 模型还在吐字） */
