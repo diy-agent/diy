@@ -22,6 +22,7 @@ import {
     navigate,
     roomTitle,
     entityAddressOf,
+    setLocator,
     useAddress,
     useLoaded,
     useModelSetup,
@@ -241,6 +242,11 @@ function PageShell({
     onChromeChange: (chrome: ReturnType<typeof useChrome>[0]) => void;
 }) {
     const api = usePageWorkbench(page, wbViews);
+    // 正文里的 `#41` / `##23` 走 workbench 的定位能力（2026-12-12：替代 window 事件约定）
+    useEffect(() => {
+        setLocator((target) => api.locate(target));
+        return () => setLocator(undefined);
+    }, [api]);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
     const room = useSelectedRoom();
     return (

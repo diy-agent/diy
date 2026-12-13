@@ -20,6 +20,7 @@ import {
 import type { NavContext, NavSource } from '../nav';
 import { actions, useBrokenOf, useIsCurrentRoom, useLastActivityOf, useRooms, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
+import { onLocateTask } from '../unitLocate';
 import { Button } from '@diy-agent/ui-shadcn';
 
 /** 历史任务区展开状态：默认展开（用户要的是“方便回头看”，默认收起等于又藏起来了） */
@@ -66,8 +67,22 @@ function HistoryRowView({ room, projectName }: { room: Chat; projectName?: strin
         detail.push(`关闭于 ${absolute ?? ''}${ago === undefined ? '' : `（${ago}）`}`);
     }
     if (activityAt !== undefined) detail.push(`最后活动 ${formatCompactAgo(activityAt)}`);
+    /*
+     * 正文里的 `##23` 点一下 → 侧栏这一行滚到可见并闪一圈（2026-12-12 用户：
+     * 「导航树导航到任务，和需求一样框选即可，不需要改变当前页面」）。
+     */
+    React.useEffect(() => {
+        return onLocateTask((target) => {
+            const row = document.querySelector<HTMLElement>(`[data-task-number="${CSS.escape(target)}"]`);
+            if (row === null) return;
+            row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            row.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => row.classList.remove('ring-2', 'ring-amber-400'), 1600);
+        });
+    }, []);
     return (
         <div
+            data-task-number={number === undefined ? undefined : String(number)}
             className={`group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${
                 active ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
             }`}

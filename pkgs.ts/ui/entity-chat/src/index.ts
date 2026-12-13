@@ -80,6 +80,7 @@ export { CompactRequestCard, CompactResultCard } from './components/CompactCard'
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
 export { ArtifactsView } from './components/ArtifactsView';
 export { UnitBoardView } from './components/UnitBoardView';
+export { setLocator, locateUnit, locateTask } from './unitLocate';
 export { UnitNeedDetail } from './components/UnitNeedDetail';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。

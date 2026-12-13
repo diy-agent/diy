@@ -57,7 +57,15 @@ function InlineCitationCardBody({ className, ...props }: React.ComponentProps<ty
     return (
         <HoverCardContent
             data-slot="inline-citation-card-body"
-            className={cn('relative w-80 p-0', className)}
+            /*
+             * 位置（2026-12-12 用户：卡片不要「悬浮在鼠标上方」挡视线）：
+             *   · `align="start"` —— 卡片左缘对齐触发词，而不是居中盖住两侧文字；
+             *   · `sideOffset=8` —— 离触发词远一点，鼠标停在词上时不会被卡片压住。
+             * 方向本身交给 `collisionAvoidance`（空间不足自动翻）。
+             */
+            align="start"
+            sideOffset={8}
+            className={cn('relative w-80 max-w-[calc(100vw-2rem)] p-0', className)}
             {...props}
         />
     );
