@@ -24,6 +24,17 @@ function clipError(message: string): string {
     return chars.length <= TOOL_ERROR_MAX_CHARS ? oneLine : `${chars.slice(0, TOOL_ERROR_MAX_CHARS).join('')}…`;
 }
 
+/** bash / pwsh 结果头里那一行 `duration_ms: 305`（界面上卡片的「305ms」） */
+function bashDurationOf(result: unknown): number | undefined {
+    if (typeof result !== 'string' || !result.startsWith('---\n')) return undefined;
+    const end = result.indexOf('\n---\n', 4);
+    const head = end < 0 ? result.slice(0, 512) : result.slice(4, end);
+    const m = /(?:^|\n)duration_ms:\s*([0-9]+)/.exec(head);
+    if (m === null) return undefined;
+    const n = Number.parseInt(m[1], 10);
+    return Number.isFinite(n) ? n : undefined;
+}
+
 /**
  * 思考在时间线里**只存开头这几个字**（预览），全文按需去 `/api/reasoning` 取（读 `bot_messages`）。
  *
@@ -279,6 +290,8 @@ export class Projector {
                     !failed && typeof event.result === 'string' && this.meta.output !== undefined && this.meta.roomId !== undefined
                         ? this.meta.output.put(this.meta.roomId, Date.now(), event.toolCallId, event.result)
                         : undefined;
+                // 卡上那行要「cwd: 意图 305ms」：耗时只有落库这一刻拿得到（外置预览到前端会截短）
+                const durationMs = bashDurationOf(event.result);
                 const next: Item = {
                     ...current,
                     seq,
@@ -291,6 +304,7 @@ export class Projector {
                         ...(failed || offloaded !== undefined ? {} : { result: event.result }),
                         ...(offloaded === undefined ? {} : { output: offloaded }),
                         state: failed ? 'error' : 'ok',
+                        ...(durationMs === undefined ? {} : { durationMs }),
                         ...(failed ? { error: { message: clipError(event.error ?? '') } } : {}),
                         // 工具产出的附件 ref（read_image 看过的图）：只存 ref，UI 据此画出来
                         ...(failed || event.attachments === undefined || event.attachments.length === 0

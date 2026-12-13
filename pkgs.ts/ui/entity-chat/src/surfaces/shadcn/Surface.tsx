@@ -285,6 +285,16 @@ function bashFactsOf(fields: Record<string, string>): string[] {
 }
 
 /**
+ * 绝对路径缩成 `~/…`（只认 `/Users/<名>` / `/home/<名>` 这种一眼能认出来的 home 前缀）。
+ *
+ * 为什么在前端做：卡上那行要的是「哪块地方」，完整绝对路径除了把行推长没别的用处；
+ * 而服务端送的 `cwd` 是原样的绝对路径（那是要真去跑的，不能改）。
+ */
+function shortPath(path: string): string {
+    return path.replace(/^\/(?:Users|home)\/[^/]+/, '~');
+}
+
+/**
  * 正文落在库外的输出：用头尾预览画，标题写清「有多长」——
  * 不把 31MB 拉进浏览器，也不让用户以为「没输出」（2026-11-28）。
  *
@@ -352,7 +362,8 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                     </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
-                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-3">
+                    {/* 卡左缩进收一档（2026-12-13 用户：「向左移动一格」）—— 层级由左侧竖线表达，不用靠宽缩进 */}
+                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-2">
                         {runs.map((run, index) =>
                             run.kind === 'reasoning' ? (
                                 <ReasoningBlock
@@ -589,17 +600,40 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     const title =
         intent === undefined && target === undefined ? tool.name : `${tool.name}: ${intent ?? target}`;
 
+    /*
+     * bash / pwsh 卡只要**一行**（2026-12-13 用户：`~/git/diy/diy: 列全部 worktree 与哪些分支已合入 main 305ms`）：
+     * `cwd: 意图 耗时`。原来两行（标题行 + 参数/事实行），第二行把每条命令都撑高了。
+     * 其余事实（退出码 / 体积 / 限时 / 后台）在展开体里 —— 点开就能看到。
+     */
+    const shellCwd = (() => {
+        const cwd = (tool.args as { cwd?: unknown } | null | undefined)?.cwd;
+        return typeof cwd === 'string' && cwd !== '' ? shortPath(cwd) : undefined;
+    })();
+    const shellMs = (() => {
+        // 优先用落库时存下的（老数据没有 → 再试试从结果头里 parse，外置预览常 parse 不出来）
+        if (tool.durationMs !== undefined) return fmtDuration(tool.durationMs);
+        const raw = bash === undefined ? undefined : factOf(bash.fields, 'duration_ms');
+        const n = raw === undefined ? undefined : Number.parseInt(raw, 10);
+        return n === undefined || !Number.isFinite(n) ? undefined : fmtDuration(n);
+    })();
+    const shellHead = (
+        <>
+            {shellCwd !== undefined && <span className="shrink-0">{shellCwd}:</span>}
+            <span className="min-w-0 truncate">{intent ?? target ?? ''}</span>
+            {shellMs !== undefined && <span className="shrink-0 tabular-nums">{shellMs}</span>}
+        </>
+    );
     const head = (
         <TraceLine status={failed ? 'error' : undefined}>
             <TraceIcon>{failed ? <XIcon /> : <TerminalIcon />}</TraceIcon>
-            <TraceTitle className="truncate">{title}</TraceTitle>
+            {isShell ? shellHead : <TraceTitle className="truncate">{title}</TraceTitle>}
             {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
         </TraceLine>
     );
-    // 参数 / 事实一行小字：不展开也看得见（2026-12-12 用户：「剩下的在 bash 卡上体现」）
+    // 参数 / 事实一行小字：**只有非 shell 工具**还留着（shell 的事实已并进那一行 / 展开体）
     const metaLine =
-        meta.length === 0 ? undefined : (
-            <div className="mt-0.5 truncate pl-5 text-xs text-muted-foreground">{meta.join(' · ')}</div>
+        isShell || meta.length === 0 ? undefined : (
+            <div className="mt-0.5 truncate pl-4 text-xs text-muted-foreground">{meta.join(' · ')}</div>
         );
 
     // 没有 args / result 就没什么可展开的 —— 保持纯一行（官方也是这个规则：
@@ -1191,8 +1225,9 @@ function ThreadViewport({
             aria-live="polite"
             aria-relevant="additions text"
             preserveScrollOnPrepend
-            /* 左右留白对齐官方 chat 示例（px-8）；纵向仍留一点，避免首条贴住区域头 */
-            className="px-8 py-4"
+            /* 左右留白**与输入框同宽**（2026-12-13 用户：「和文本输入框对齐一致」，输入区是 px-4）；
+               纵向仍留一点，避免首条贴住区域头 */
+            className="px-4 py-4"
         >
             <MessageScrollerContent>
                 {entries.length === 0 ? null : olderHint}
@@ -1982,7 +2017,7 @@ export function ShadcnSurface({
             {/* 排队提示：只在真有投递排队时出现，一条细行，不折叠也不弹窗 ——
                 它不是「要你动手」，是个「稍等」的说明（判据与侧栏那颗沙漏同源）。 */}
             {queued > 0 && (
-                <div className="flex items-center gap-1.5 px-6 pb-1 text-xs text-muted-foreground">
+                <div className="flex items-center gap-1.5 px-4 pb-1 text-xs text-muted-foreground">
                     <Hourglass className="size-3 shrink-0" />
                     <span>
                         <span className="tabular-nums">{queued}</span> 条消息排队中，等 bot 接收
@@ -1993,7 +2028,7 @@ export function ShadcnSurface({
                 **2026-11-27 补回**：这个组件（c5cc6442）从建立起只挂在 astryx 面，
                 11-26 删 astryx 时随它一起消失，全仓零引用 —— 界面上「谁在等你 / 谁没动」
                 就再没地方说了。位置按 d523bf81 定的口径：房间级唯一收容处，在底部一条。 */}
-            <div className="px-6">
+            <div className="px-4">
                 <ChatStatusBar roomId={targetId} surfaceId="shadcn" />
             </div>
             <Composer
