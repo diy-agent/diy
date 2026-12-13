@@ -48,7 +48,7 @@ import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compacti
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
-import { TimelineLog, type TimelineEntry } from './room-log';
+import { TimelineLog, type TimelineEntry } from './timeline-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';
 import { createRoomContext, dirsOfRoom } from './system-context';

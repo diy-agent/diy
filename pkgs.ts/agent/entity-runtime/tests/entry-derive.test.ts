@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { entriesFromItems } from '../src/room-log';
+import { entriesFromItems } from '../src/timeline-log';
 
 type ChatItem = {
     id: string;

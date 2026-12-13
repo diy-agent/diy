@@ -68,7 +68,7 @@ import { buildSelfValue, type SelfValue } from './self-value';
 import { ProgressBroadcast, ProgressWatch, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
 import { nextId, Projector } from './projection';
-import { envelopePartsOf, type TimelineEntry } from './room-log';
+import { envelopePartsOf, type TimelineEntry } from './timeline-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import { repairDanglingToolCalls } from './session-journal';

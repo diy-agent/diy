@@ -20,8 +20,8 @@ import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { BlockStore, projectAll, type Op } from '../../../apps/diy-app/src/main/services/local-blocks';
-import { toMessage } from '../src/room-log';
-import type { Author, TimelineEntry } from '../src/room-log';
+import { toMessage } from '../src/timeline-log';
+import type { Author, TimelineEntry } from '../src/timeline-log';
 import { promptOf } from '../src/user-envelope';
 import { memberIdOf } from '../src/user-envelope';
 
@@ -65,7 +65,7 @@ function diyAppTextOf(input: { author: Author; text: string; notify?: unknown; m
 /** diy2 侧：把同一个语义输入走真实条目映射链（TimelineEntry → toMessage）。 */
 function diy2TextOf(input: { author: Author; text: string; notify?: unknown; multi?: boolean }): string {
     if (input.notify !== undefined) return promptOf({ text: '', author: input.author, notify: input.notify as never });
-    // 走 `toMessage` 而不只是 `promptOf`：结论 / 人话两条分支在 room-log 里，必须一并钉
+    // 走 `toMessage` 而不只是 `promptOf`：结论 / 人话两条分支在 timeline-log 里，必须一并钉
     const entry: TimelineEntry =
         input.author.role === 'bot'
             ? { kind: 'conclusion', botId: input.author.id, name: input.author.name, text: input.text, seq: 1, at: 0 }
