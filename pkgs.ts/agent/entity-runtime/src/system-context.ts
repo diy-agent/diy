@@ -21,6 +21,9 @@ import { agentsChain } from '@diy-agent/agents-chain';
 import {
     AssembleGlobalsSchema,
     createContextSession,
+    childPathOf,
+    unitPaths,
+    type ContextPath,
     type ContextProvider,
     type ContextSession,
 } from '@diy-agent/context';
@@ -436,12 +439,14 @@ export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const chainValue = watchedValue(
         `chain:${opts.cwd}:${appHome}`,
         chainDirs,
+        // map（键 = 文件路径）：一个文件一个单元，改一个只发那一条增量（`#18`）
         () =>
-            agentsChain({ appHome, cwd: opts.cwd }).map((item) => ({
-                path: item.path,
-                scope: item.scope,
-                content: item.content,
-            })),
+            Object.fromEntries(
+                agentsChain({ appHome, cwd: opts.cwd }).map((item) => [
+                    item.path,
+                    { scope: item.scope, content: item.content },
+                ]),
+            ),
         { recursive: false },
     );
     const skillsValue = watchedValue(
@@ -490,9 +495,30 @@ export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     ];
 }
 
+/** 普通对象判定（这里只关心「能不能按 key 迭代」，与 zod 的口径无关） */
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * 本轮参与比较与渲染的单元：静态名单 + **链上每个文件一个**（`chain['<path>']`）。
+ *
+ * 为什么链要从静态名单里摘掉（2026-12-13，`#18`）：`chain` 整段一个单元时，
+ * 改一个 AGENTS.md 就要把整条链（本机约 5 KB）重发一遍；按文件切之后只发那个文件。
+ */
+export function roomUnitsOf(globals: Record<string, unknown>): ContextPath[] {
+    const chain = globals['chain'];
+    const files = isPlainRecord(chain) ? Object.keys(chain) : [];
+    return [...unitPaths().filter((p) => p !== 'chain'), ...files.map((p) => childPathOf('chain', p))];
+}
+
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */
 export function createRoomContext(opts: ChatContextOptions): ContextSession {
-    return createContextSession({ providers: chatProviders(opts), schema: AssembleGlobalsSchema });
+    return createContextSession({
+        providers: chatProviders(opts),
+        schema: AssembleGlobalsSchema,
+        units: roomUnitsOf,
+    });
 }
 
 /** 兼容入口（#503 的测试与旧调用点）：只按 cwd/home 组装一次 system，不带任务 */

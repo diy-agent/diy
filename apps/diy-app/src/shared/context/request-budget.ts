@@ -68,7 +68,12 @@ export function splitYamlBlocks(text: string, indent: number): MindBlock[] {
                 continue;
             }
         }
-        const isKey = ind === indent && /^\s*(?:- )?[A-Za-z_][\w.$*-]*:(\s|$)/.test(line);
+        // 键有三档（2026-12-13，`#18`）：裸标识符（`vars` / `diy.cli`）、单/双引号包裹
+        // （`'/Users/ccc/AGENTS.md':` —— map 化的 chain）、`/` 开头（路径直接当键）。
+        // 只认第一档的话，chain 拆不出「每个文件一段」，预算表会退化成整段。
+        const isKey =
+            ind === indent &&
+            /^\s*(?:- )?(?:[A-Za-z_][\w.$*-]*|'[^']*'|"[^"]*"|\/[^\s:]*):(\s|$)/.test(line);
         if (isKey) {
             if (cur) out.push({ key: name, text: cur.join("\n") });
             const s = line.trim();

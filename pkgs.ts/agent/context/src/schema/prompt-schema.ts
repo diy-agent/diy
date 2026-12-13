@@ -49,10 +49,14 @@ export const SkillSchema = z
     })
     .meta({ id: 'Skill' });
 
-/** AGENTS.md 链的一层（chain 的元素类型） */
+/**
+ * AGENTS.md 链的**一层**（chain 的值；键 = 文件路径）。
+ *
+ * 为什么是 map 而不是数组（2026-12-13，`#18`）：键本身就是寻址 id —— 数组下标在
+ * 链里插一个文件时会让后面全部位移，"哪个文件变了"说不清；map 下改一个文件只发那一条。
+ */
 export const ChainItemSchema = z
     .object({
-        path: z.string().describe('AGENTS.md 路径'),
         scope: z.string().describe('生效目录'),
         content: z.string().describe('正文'),
     })
@@ -138,7 +142,9 @@ export const AssembleGlobalsSchema = z.object({
             '目录三层（2026-12-08）：**项目目录 / 专属目录 / 工作目录**。' +
                 '只有这三项，**没有「全机 worktree 一览」**——目录名不是归属证据，未登记的目录不是你的',
         ),
-    chain: z.array(ChainItemSchema).describe('AGENTS.md 链（逐层，用 :for 迭代）'),
+    chain: z
+        .record(z.string(), ChainItemSchema)
+        .describe('AGENTS.md 链（键 = 文件路径，逐层；用 :for 迭代，项 {{.f.key}} / {{.f.value.scope}} / {{.f.value.content}}）'),
     skills: z.array(SkillSchema).describe('技能清单（空则整节跳过）'),
     /**
      * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。

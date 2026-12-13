@@ -13,6 +13,8 @@
 //
 // 相邻/重叠的区间**合并**：同一个元素的多行合成一段，避免"一个元素算 N 处"。
 
+import { parsePath } from "@diy-agent/context";
+
 export interface LineRange {
     from: number;
     to: number;
@@ -24,12 +26,22 @@ const isElementSeg = (seg: string): boolean => /^\[[^\]]*\]$/.test(seg);
 /** 正则元字符转义（路径段是数据，不能当正则） */
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** path → 正则**源**（元素名段通配数字下标；未加锚） */
+/**
+ * path → 正则**源**（元素名段通配；未加锚）。
+ *
+ * 分段走 `parsePath`（2026-12-13，`#18`）：引号段（`chain['/a/AGENTS.md']`）里带点，
+ * 裸 `split(".")` 会把它劈成两段，拼出来的正则永远匹配不到。
+ * 元素名段（`[ChainEntry]`）两种形态都认：数组时代的 `.0`、map 时代的 `['/a/b.md']`。
+ */
 function patternSource(path: string): string {
-    return path
-        .split(".")
-        .map((seg) => (isElementSeg(seg) ? "\\d+" : esc(seg)))
-        .join("\\.");
+    const segs = parsePath(path) ?? path.split(".");
+    let src = "";
+    for (const seg of segs) {
+        if (isElementSeg(seg)) src += "(?:\\.\\d+|\\[[^\\]]*\\])";
+        else if (!/^[A-Za-z0-9_$-]+$/.test(seg)) src += `\\[\\s*['"]${esc(seg)}['"]\\s*\\]`;
+        else src += `\\.${esc(seg)}`;
+    }
+    return src.replace(/^\\\./, "");
 }
 
 /** path → 精确匹配整条 key 的正则（元素名段通配数字下标） */
