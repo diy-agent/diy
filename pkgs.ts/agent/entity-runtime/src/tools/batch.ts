@@ -18,14 +18,6 @@ import { z } from 'zod';
 import type { BatchRecord, UnitTodo } from '../db';
 import type { UnitHost } from './units';
 
-/** 工具写在档案里的动作名（`task.batch.*`，与 `task.unit.*` 同一套命名） */
-const EVENT = {
-    opened: 'task.batch.opened',
-    updated: 'task.batch.updated',
-    accepted: 'task.batch.accepted',
-    closed: 'task.batch.closed',
-} as const;
-
 /**
  * 用户给的一列勾：只有 bot 的勾（2026-12-10 用户裁 —— 人不再逐条点，
  * 「验收」是人在批次卡上点一次）。缺 `id` 按序号补 `c1` / `c2`。
@@ -70,9 +62,6 @@ export function batchTools(host: UnitHost): ToolSet {
             throw new Error('这个任务现在没有当前批次：先 unit_batch({ action: "open", title, requirements }) 开一批');
         }
         return batch;
-    };
-    const emit = (event: string, data: unknown): void => {
-        host.store.appendUnitEvent({ taskId: host.taskId, event, data });
     };
     /** 收完 / 放弃之后给一句下一步：不然模型就停在「批没了」这件事上 */
     const afterBatch = (next: BatchRecord, hint: string): Record<string, unknown> => {
@@ -164,11 +153,6 @@ export function batchTools(host: UnitHost): ToolSet {
                         ...(invariant === undefined ? {} : { invariant }),
                         ...(git === undefined ? {} : { git }),
                     });
-                    emit(EVENT.opened, {
-                        id: opened.id,
-                        title: opened.title,
-                        requirements: opened.requirements,
-                    });
                     return afterBatch(opened, '');
                 }
 
@@ -185,18 +169,6 @@ export function batchTools(host: UnitHost): ToolSet {
                         ...(invariant === undefined ? {} : { invariant }),
                         ...(git === undefined ? {} : { git }),
                     });
-                    emit(EVENT.updated, {
-                        id: updated.id,
-                        fields: {
-                            ...(title === undefined ? {} : { title }),
-                            ...(requirements === undefined ? {} : { requirements }),
-                            ...(plan === undefined ? {} : { plan }),
-                            ...(todos === undefined ? {} : { todos: updated.todos }),
-                            ...(accept === undefined ? {} : { accept }),
-                            ...(invariant === undefined ? {} : { invariant }),
-                            ...(git === undefined ? {} : { git }),
-                        },
-                    });
                     return afterBatch(updated, '');
                 }
 
@@ -209,21 +181,18 @@ export function batchTools(host: UnitHost): ToolSet {
                         id: current.id,
                         requirements: [...current.requirements, ...add],
                     });
-                    emit(EVENT.updated, { id: updated.id, fields: { added: add } });
                     return afterBatch(updated, '');
                 }
 
                 if (action === 'kick') {
                     if (unit === undefined || unit === '') throw new Error('kick 要给 unit：踢哪一条');
                     const updated = host.store.dropBatchRequirement(host.taskId, unit);
-                    emit(EVENT.updated, { id: updated.id, fields: { kicked: unit } });
                     return afterBatch(updated, '');
                 }
 
                 if (action === 'accept') {
                     const current = active();
                     const result = host.store.acceptBatch(host.taskId);
-                    emit(EVENT.accepted, { id: current.id, closed: result.closed });
                     return afterBatch(result.batch, '这批已收口 —— 挑下一批（先看待选池里哪几条是一件事，再 open）');
                 }
 
@@ -235,7 +204,6 @@ export function batchTools(host: UnitHost): ToolSet {
                     status: 'closed',
                     closedAt: Date.now(),
                 });
-                emit(EVENT.closed, { id: closed.id, title: closed.title });
                 return afterBatch(closed, '这批放弃了（条目都还在待选池里，没被关）—— 挑下一批');
             },
         }),

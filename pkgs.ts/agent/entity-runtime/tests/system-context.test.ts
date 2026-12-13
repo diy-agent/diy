@@ -293,7 +293,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard(facts, 'u1'),
+            units: () => unitBoard(facts),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');

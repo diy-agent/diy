@@ -37,16 +37,6 @@ export interface UnitHost {
     sourceOf?: () => string | undefined;
 }
 
-/** 事件名（`<type>.<verb>`，与 `task.journal` 同一套命名） */
-const EVENT = {
-    added: 'task.unit.added',
-    updated: 'task.unit.updated',
-    dropped: 'task.unit.dropped',
-} as const;
-
-/** 历史查询的前缀 = `task.`（unit 与 journal 同一条时间线） */
-const EVENT_PREFIX = 'task.';
-
 /**
  * key 的合法形状：小写字母开头，小写英文 / 数字 / `-` / `_`。
  *
@@ -64,11 +54,7 @@ const KEY_PATTERN = /^[a-z][a-z0-9_-]{0,23}$/;
 function briefBoard(host: UnitHost) {
     const board = boardOf(host);
     const labelOf = (id: string): string => unitLabel(board.rows.find((row) => row.id === id)?.requirement ?? '');
-    const number = board.focus === null ? 0 : (board.rows.find((row) => row.id === board.focus)?.number ?? 0);
     return {
-        ...(board.focus === null
-            ? {}
-            : { focus: { id: board.focus, number, requirement: labelOf(board.focus) } }),
         ready: board.ready.map((id) => ({ id, requirement: labelOf(id) })),
         counts: {
             open: board.rows.filter((row) => row.status === 'open').length,
@@ -79,33 +65,15 @@ function briefBoard(host: UnitHost) {
 }
 
 function boardOf(host: UnitHost): UnitBoard {
-    // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 一级账本里它是任务级的单值；
-    // 当前批次一起带上（批级内容的唯一落点），否则回包与上下文看不到「这批怎么做」。
-    return unitBoard(
-        host.store.listUnits(host.taskId),
-        host.store.taskOf(host.taskId)?.focusUnit ?? null,
-        host.store.activeBatchOf(host.taskId),
-    );
+    // 工作范围 = 当前批次（2026-12-13：单条需求的焦点退役）—— 不带它，回包与上下文就看不到
+    // 「这批怎么做」，会把批内成员当池子里的候选。
+    return unitBoard(host.store.listUnits(host.taskId), host.store.activeBatchOf(host.taskId));
 }
 
 function need(host: UnitHost, id: string): UnitRecord {
     const unit = host.store.unitOf(host.taskId, id);
     if (unit === undefined) throw new Error(`unit 不存在：${id}（先 unit_list 看现在的树）`);
     return unit;
-}
-
-/**
- * 账本变了 = 记一笔档案（`task.unit.added` / `.updated` / `.dropped`）。
- *
- * **不投递进会话窗口**（2026-12-10 用户裁，##236）：以前这里还会回调宿主发一条
- * 「账本新增：…」的 notify 卡片，时间线被刷满、下一轮上下文里也都是它们。
- * 账本的真源是账本表 + 这本档案；对模型足够的反馈是工具返回值与下一轮 system 里的全量树。
- *
- * 2026-12-12（u253）：档案从事件流搬进 `unit_events` 表 —— 它只答「这条需求改过什么」，
- * 按 `task_id` 查一次就够，不属于领域事件流。
- */
-function emit(host: UnitHost, event: string, data: unknown): void {
-    host.store.appendUnitEvent({ taskId: host.taskId, event, data });
 }
 
 /**
@@ -143,7 +111,6 @@ export function unitTools(host: UnitHost): ToolSet {
                 '',
                 '**只写「要什么」**（2026-12-12 用户裁）：',
                 '· `requirement` = **需求全文**（人说的那段话，可多行）：它是这条工作唯一的名字，没有单独的短名。',
-                '· `owner` = 谁在做（缺省 = 还没人领）。',
                 '· `key` = 这条 unit 的 id（你自己的短名，如 `state` / `cancel-tool`，≤24 字符）。',
                 '',
                 '**这里没有计划、也没有 todo** —— 它们属于「这一批怎么做」（`unit_batch`），不写在单条上：',
@@ -170,12 +137,7 @@ export function unitTools(host: UnitHost): ToolSet {
                                     '需求全文（人说的那段话，可多行）：这条工作**唯一的名字**，也是卡片上显示的内容' +
                                         '（按视图宽度截首行）。写完能被人验收的那件事就写在第一行。**必填**',
                                 ),
-                            owner: z
-                                .string()
-                                .optional()
-                                .describe(
-                                    '谁在实现这条（bot 名 / 工作流实例 id；缺省 = 还没人领）。需求是公共的，别把它当「人的认领」',
-                                ),
+
                         }),
                     )
                     .min(1),
@@ -205,7 +167,6 @@ export function unitTools(host: UnitHost): ToolSet {
                         // 来源自动盖章：只认宿主给的「本轮触发消息」，模型填不了也没必要填
                         ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
                         status: 'open',
-                        ...(item.owner === undefined ? {} : { owner: item.owner }),
                     });
                     idOfKey.set(item.key, saved.id);
                 }
@@ -220,7 +181,6 @@ export function unitTools(host: UnitHost): ToolSet {
                     const saved = host.store.unitOf(host.taskId, id);
                     const number = saved?.number ?? 0;
                     const requirement = item.requirement ?? '';
-                    emit(host, EVENT.added, { id, number, requirement });
                     added.push({ id, number, key: item.key, requirement });
                 }
                 const board = boardOf(host);
@@ -233,48 +193,21 @@ export function unitTools(host: UnitHost): ToolSet {
                      * 账本上永远没有「现在做的那条」，上下文里也读不到 focus）。
                      * 已经聚焦过就不再唠叨：那时新增的条目只是排队。
                      */
-                    ...(board.focus === null && board.ready.length > 0
+                    ...(board.batch === undefined && board.ready.length > 0
                         ? {
                               next:
-                                  '还没有聚焦：用 unit_focus 钉一条（挑最该做的那条），然后**就为它工作** —— ' +
-                                  '上下文 units.focus 下一轮会指着它，人也会在「目标」视图的「现在」块里看到',
+                                  '还没有当前批次：**工作只能在批次里做** —— 挑要一起交付的几条，' +
+                                  '用 unit_batch({ action: "open", title, requirements }) 开一批（做法与 todo 写在这批上）',
                           }
                         : {}),
                 };
             },
         }),
 
-        unit_focus: tool({
-            description:
-                '把**这一轮要做的那一条**钉住（任务级单值，同一时刻只有一条）；传 null = 清空。' +
-                '换任务时就换它 —— 上下文 `units.focus` 跟着变，人也能在界面上点同一件事。' +
-                '一条都还没挑时先用它选一条，再开做；**别同时标好几条**（账本里没有「在做」这个状态了）。',
-            inputSchema: z.object({
-                id: z.string().nullable().describe('要聚焦的 unit id；null = 取消聚焦'),
-            }),
-            execute: async ({ id }) => {
-                if (id !== null) need(host, id);
-                host.store.setUnitFocus(host.taskId, id);
-                const unit = id === null ? undefined : host.store.unitOf(host.taskId, id);
-                emit(host, EVENT.updated, {
-                    id: id ?? '',
-                    fields: { focus: id },
-                });
-                return {
-                    ok: true,
-                    focus:
-                        id === null || unit === undefined
-                            ? null
-                            : { id, number: unit.number, requirement: unitLabel(unit.requirement) },
-                    ready: boardOf(host).ready,
-                };
-            },
-        }),
-
         unit_update: tool({
             description:
-                '改一条 unit：requirement / owner，或推状态（closed=做完、open=退回去重做），或回应人的批注。' +
-                '**字段分工**：requirement = 需求全文（唯一的名字）；owner = 谁在做。' +
+                '改一条 unit：requirement、或推状态（open=退回去重做），或回应人的批注。' +
+                '**字段分工**：requirement = 需求全文（唯一的名字）。' +
                 'unit 上**没有** plan / todos / accept —— 做法与勾属于批次，要改它们用 `unit_batch`。' +
                 '**账本只有一级**：没有 parent，也没有「由子派生状态」这回事 —— 每个条目自己说了算。' +
                 '未知字段不要瞎猜，先 unit_get 看它现在是什么。',
@@ -294,13 +227,9 @@ export function unitTools(host: UnitHost): ToolSet {
                     )
                     .optional()
                     .describe('回应人的批注：**只能盖「我改完了」，收掉必须是人**（`resolved` 你没权限）'),
-                owner: z
-                    .string()
-                    .optional()
-                    .describe('谁在实现这条（bot 名 / 工作流实例 id）；空串 = 还没人领'),
                 status: z.enum(UNIT_STATUSES).optional().describe('open / closed'),
             }),
-            execute: async ({ id, requirement, notes, owner, status }) => {
+            execute: async ({ id, requirement, notes, status }) => {
                 const current = need(host, id);
                 /*
                  * 回应人的批注（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道什么时候
@@ -345,19 +274,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     requirement: requirement ?? current.requirement,
                     reviewNotes: nextNotes,
                     status: nextStatus,
-                    ...(owner === undefined ? {} : { owner }),
                 });
-                const fields = {
-                    ...(requirement === undefined ? {} : { requirement }),
-                    ...(notes === undefined ? {} : { notes }),
-                    ...(owner === undefined ? {} : { owner }),
-                    ...(status === undefined ? {} : { status }),
-                };
-                // 关闭的正是聚焦的那条 ⇒ 聚焦自动清掉（不做这一步的话，界面上「现在」会指着一条已关闭的卡）
-                if (next.status === 'closed' && host.store.unitFocusOf(host.taskId) === id) {
-                    host.store.setUnitFocus(host.taskId, null);
-                }
-                emit(host, EVENT.updated, { id, fields });
                 const board = boardOf(host);
                 // 回给模型的每一句都带上「号 + 标题」：它接下来对人复述时就不用去猜 slug 是什么
                 return {
@@ -381,9 +298,15 @@ export function unitTools(host: UnitHost): ToolSet {
             }),
             execute: async ({ id, reason }) => {
                 const current = need(host, id);
-                if (host.store.unitFocusOf(host.taskId) === id) host.store.setUnitFocus(host.taskId, null);
                 host.store.removeUnit(host.taskId, id);
-                emit(host, EVENT.dropped, { id, requirement: unitLabel(current.requirement), reason });
+                /*
+                 * 档案表退役（2026-12-13）：但「这条为什么没了」必须有人答得出 ——
+                 * 于是写进 journal（那是给人看的过程记录，已经有它自己的入口）。
+                 */
+                host.store.appendJournal(host.taskId, {
+                    kind: 'decision',
+                    text: `取消需求 #${String(current.number)}（${unitLabel(current.requirement)}）：${reason}`,
+                });
                 return {
                     ok: true,
                     dropped: id,
@@ -394,7 +317,7 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（requirement / 状态 / owner / 人的批注 / source）。' +
+                '看一条 unit 的全文（requirement / 状态 / 人的批注 / source）。' +
                 '`requirement` = 需求全文（这条工作唯一的名字）；`source` = 它来自哪句人话。' +
                 '这条**没有** plan / todos —— 那些在同一批的 `unit_batch` 里。',
             inputSchema: z.object({ id: z.string() }),
@@ -408,7 +331,6 @@ export function unitTools(host: UnitHost): ToolSet {
                     number: unit.number,
                     requirement: unit.requirement,
                     reviewNotes: unit.reviewNotes,
-                    owner: unit.owner,
                     ...(batch?.requirements.includes(id) === true ? { batch: batch.id } : {}),
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,
@@ -417,20 +339,5 @@ export function unitTools(host: UnitHost): ToolSet {
             },
         }),
 
-        // 历史不在界面上看，但要能查：unit_drop 之后「它曾经是什么、为什么被取消」
-        unit_history: tool({
-            description: '查这本账本的历史事件（新增 / 改动 / 删除 + 原因），新→旧。',
-            inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional() }),
-            execute: async ({ limit }) => {
-                const events = host.store.unitEventsOf(host.taskId, limit ?? 30);
-                return {
-                    events: events.map((event) => ({
-                        at: event.at,
-                        event: event.event.slice(EVENT_PREFIX.length),
-                        data: event.data,
-                    })),
-                };
-            },
-        }),
     };
 }

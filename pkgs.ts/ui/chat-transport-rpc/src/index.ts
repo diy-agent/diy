@@ -176,8 +176,8 @@ export interface UnitItem {
     sourceQuote?: SourceQuoteView;
     /** 状态：`open` / `closed`（2026-12-09 与任务同构；「在做」不是状态，见 `UnitBoardView.focus`） */
     status: 'open' | 'closed';
-    /** 谁在实现（bot / 工作流实例）；空串 = 还没人领 */
-    owner: string;
+    /** @deprecated 2026-12-13 用户裁「owner 暂时删掉，目前不用」：不再返回也不再用，旧前端读到的是空串 */
+    owner?: string;
     /** 书写顺序（账本只有一级，整个任务一把序） */
     seq: number;
 }
@@ -307,14 +307,7 @@ export interface UnitBoardView {
      * 才能画出顶部那张「当前批次」卡。
      */
     batch?: UnitBatchView | null;
-    /**
-     * **现在做的那一条**（`tasks.focus_unit`，任务级单值）；`null` = 没聚焦。
-     *
-     * 「在做」不再是卡的状态（2026-12-09 用户裁）：一个任务同时只做一件事，把它写成每张卡
-     * 各带一个状态时，多张卡同时 doing 就说不清谁在做。界面把这条钉在最上面的「现在」块。
-     */
-    focus: string | null;
-    /** 现在能挑的：open、不是 `focus`、也不在当前批里（批内成员在 `batch.requirements` 里） */
+    /** 现在能挑的：open 且**不在当前批里**（批内成员在 `batch.requirements` 里） */
     ready: string[];
     /** 待改（人提了意见、bot 还没说自己改完） */
     toFix: string[];
@@ -668,14 +661,6 @@ export class RpcChatClient implements ChatClient {
          */
         setRequirement: (id: string, unit: string, requirement: string): Promise<{ ok: boolean; requirement: string }> =>
             this.call('units.setRequirement', { id, unit, requirement }),
-        /**
-         * 人点「开始做 / 停」：把某一条钉成（或取消）现在做的那条。
-         *
-         * 与 agent 的 `unit_focus` 写同一列 —— **人的点覆盖 bot**（谁后写谁最新），
-         * 也所以它不走任何额外优先级机制。
-         */
-        focus: (id: string, unit: string | null): Promise<{ focus: string | null; focusRow: UnitItem | null }> =>
-            this.call('units.focus', { id, unit }),
         /**
          * 人自己关闭 / 重开一条（**关闭权在人**）。`closed: false` = 重开。
          *

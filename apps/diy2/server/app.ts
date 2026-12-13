@@ -1976,14 +1976,13 @@ export async function createDiy2App(opts: {
     }
 
     /**
-     * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。
+     * 任务的需求账本视图：`unitBoard` + 当前批次。
      *
-     * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
-     * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
+     * 为什么收成一个函数：`units.get / list / text` 三条 RPC 都要同一份推导 ——
+     * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
+     * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
      */
-    // 当前批次一起带上（2026-12-12）：批级内容只在这一份，界面与上下文看到的是同一张 board
-    const boardOf = (taskId: string) =>
-        unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null, store.activeBatchOf(taskId));
+    const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.activeBatchOf(taskId));
 
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
@@ -3214,17 +3213,6 @@ export async function createDiy2App(opts: {
                     return { ok: true, requirement };
                 },
                 /**
-                 * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构，「在做」= 任务级的一条聚焦）。
-                 *
-                 * 人的点与 agent 的 `unit_focus` 写同一列（`tasks.focus_unit`）—— 「人的点覆盖它」
-                 * 不需要另一套优先权，谁后写就是最新意图。指到已关闭 / 不存在的条由 store 拒掉。
-                 */
-                focus: async ({ input }) => {
-                    store.setUnitFocus(input.id, input.unit);
-                    const board = boardOf(input.id);
-                    return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
-                },
-                /**
                  * **完成**（2026-12-10 用户裁：把「等你验收 / 关闭」合并成「完成 / 取消」两颗按钮）。
                  *
                  * 人的两个动作，二选一：
@@ -3248,7 +3236,6 @@ export async function createDiy2App(opts: {
                         status: 'closed',
                         owner: unit.owner,
                     });
-                    if (store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
                     return {
                         ok: true,
                         done: unit.todos.filter((todo) => todo.done).length,
@@ -3336,8 +3323,6 @@ export async function createDiy2App(opts: {
                         status: closed ? 'closed' : 'open',
                         owner: unit.owner,
                     });
-                    // 关掉的同时清聚焦：界面上「现在」不该指着一条已收口的卡
-                    if (closed && store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
                     return { ok: true, status: closed ? 'closed' : 'open' };
                 },
             },

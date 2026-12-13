@@ -77,11 +77,10 @@ describe('当前工作包（task_batches）', () => {
         expect(() => store.saveBatch({ taskId: 'task:1', requirements: ['u99'] })).toThrow(/不存在的需求/);
     });
 
-    it('收批：todo 没勾完不许收；勾完一次关掉成员并清掉指向成员的焦点', () => {
+    it('收批：todo 没勾完不许收；勾完一次关掉成员', () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1, u2] = seedUnits(store, taskId, 2);
-        store.setUnitFocus(taskId, u1!);
         store.saveBatch({
             taskId,
             title: '一批',
@@ -97,8 +96,6 @@ describe('当前工作包（task_batches）', () => {
         expect(store.unitOf(taskId, u2!)?.status).toBe('closed');
         expect(result.batch.status).toBe('closed');
         expect(result.batch.closedAt).not.toBeNull();
-        // 焦点不能指着已关的卡
-        expect(store.unitFocusOf(taskId)).toBeNull();
     });
 
     it('踢出：从 requirements 移走，那条回池子（unit 自己没被关）', () => {

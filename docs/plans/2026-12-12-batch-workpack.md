@@ -42,7 +42,7 @@ task_batches                                   -- 新表：当前工作包
 
 ```
 task_units                                     -- 精简后
-  number / requirement / status / owner / review_notes / source_message_id / seq / created_at / updated_at
+  number / requirement / status / review_notes / source_message_id / seq / created_at / updated_at
 ```
 
 ### 规则（这几条是这套模型的地基）
@@ -61,7 +61,7 @@ task_units                                     -- 精简后
 |---|---|---|
 | `requirement` | **留** | 唯一的名字，也是唯一一句「要什么」 |
 | `status` | **留** | open / closed；关闭权在人 |
-| `owner` | **留** | 谁在做（bot / 工作流实例），可空 |
+| `owner` | **删（2026-12-13）** | 用户：「owner 暂时删掉，目前不用」—— 工具 / 派生量 / 卡片都不再用；列留着待下一版重新设计 |
 | `review_notes` | **留** | 人给的批注属于这一条，收掉/退也是按条 |
 | `source_message_id` | **留** | 追溯「这句话是谁说的」 |
 | `plan` | **上提到批次** | 一条的 plan 与同一批其他条强耦合；只有批次里那份是有效的 |
@@ -110,6 +110,19 @@ task_units                                     -- 精简后
 | P2 读写口 | RPC + `unit_batch` 工具 + `units.text` 两段 + 提示词纪律 | 真机：开一批 → 上下文里出现「当前批次」且 **unit 的 plan/todos 不再出现**；kick 后那条回池 |
 | P3 UI | 批次卡 + 收批 + 踢出 + 删按批分组 | 1280/窄容器各一次；收批后批次消失并提示挑下一批 |
 | P4 清理 | 旧 `plan/accept/todos` 标 deprecated、导出命令、文档转定稿 | `check all` 绿；文档里没有「批级内容散在条目里」的说法 |
+
+## 7.5 2026-12-13 后续裁定（本分支已实现）
+
+用户看过 lab 之后又收了几刀，方向一个字：**账本只剩「要什么」+ 当前批次**。
+
+| 收的什么 | 现在是什么 | 落在哪 |
+|---|---|---|
+| `owner`（谁在做） | 暂时删掉，目前不用：工具 / 派生量 / 卡片都不再出现（列留着不迁） | `UnitRecord.owner` 标 deprecated；`unit_add` / `unit_update` / `unit_get` 去掉 owner |
+| 单条需求的「聚焦」 | **退役**：`tasks.focus_unit` 删列、`unit_focus` 工具删掉；工作范围 = 当前批，批内 todo 的勾表达在做什么 | 迁移 104 `drop-task-focus`；`unitBoard()` 不再收 focus |
+| 账本变更档案 | **退役**：`unit_events` 删表、`unit_history` 工具删掉、条目详情的「源码 / 决策 / 日志」块删掉；`unit_drop` 的原因改记 journal | 迁移 105 `drop-unit-events` |
+| 产物自动归属 | 不再猜「这一轮在做哪条」：自动识别的地址按**任务级**记（`unit_id = ''`）；要挂到条目上用 `work_artifact` | `db.appendItem` |
+| 人的意见 | 只在**批次**上说（对整批），条目上不再有「退回」入口 | 待实现（u9）：`task_batches.review_notes` |
+| 批次卡 | 层次（标题 / 进度 / 成员 / 做法 / 勾 / 验收 / 不变量 / git）+ 人可直接「收批 / 放弃」与「看 / 改 git 现场」 | 待实现（u7） |
 
 ## 8. 明说不做
 

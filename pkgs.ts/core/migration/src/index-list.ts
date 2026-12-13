@@ -112,6 +112,8 @@ import { migration as m101 } from './101-drop-legacy-tables.js';
 // 2026-12-12 合并 main 时撞号：main 也发了 101，于是把本分支两条往后挪（id 不变，已迁的库不重放）
 import { migration as m102 } from './102-unit-batch.js';
 import { migration as m103 } from './103-batch-workpack.js';
+import { migration as m104 } from './104-drop-task-focus.js';
+import { migration as m105 } from './105-drop-unit-events.js';
 import type { Migration } from './types.js';
 
 /**
@@ -225,6 +227,8 @@ export const migrations: readonly Migration[] = [
     m101,
     m102,
     m103,
+    m104,
+    m105,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

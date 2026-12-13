@@ -23,22 +23,12 @@ describe('unitBoard：一本平铺的账本', () => {
         expect(board.rows.map((row) => row.id)).toEqual(['u1', 'u2', 'u3']);
     });
 
-    it('ready = open 且不是聚焦：账本里没有前置判定，还没做的就能挑', () => {
+    it('ready = open 且不在当前批里（账本没有前置判定，还没做的就能挑）', () => {
         const board = unitBoard([unit('u1'), unit('u2')]);
         expect(board.ready).toEqual(['u1', 'u2']);
         expect(board.closed).toEqual([]);
-        expect(board.focus).toBeNull();
-    });
-
-    it('聚焦是任务级单值：它从 ready 里让开，其余一条不动', () => {
-        const board = unitBoard([unit('u1'), unit('u2', 'open', 2)], 'u1');
-        expect(board.focus).toBe('u1');
-        expect(board.ready).toEqual(['u2']);
-    });
-
-    it('聚焦指向已关闭 / 不存在的条 ⇒ 当没聚焦（脏数据不制造幽灵条目）', () => {
-        expect(unitBoard([unit('u1', 'closed'), unit('u2', 'open', 2)], 'u1').focus).toBeNull();
-        expect(unitBoard([unit('u1')], 'nope').focus).toBeNull();
+        // 单条焦点已退役：board 上不再有 focus 这个键
+        expect('focus' in board).toBe(false);
     });
 
     it('进了当前批的条目只在 batch 里列：ready 与池子行都不再出现它（同一条不在两处）', () => {
@@ -62,7 +52,6 @@ describe('unitBoard：一本平铺的账本', () => {
                 { id: 'b', requirement: 'B', status: 'open', seq: 2 },
                 { id: 'c', requirement: 'C', status: 'open', seq: 3 },
             ],
-            null,
             batch,
         );
         expect(board.batch?.id).toBe('1');
@@ -98,9 +87,9 @@ describe('unitBoard：一本平铺的账本', () => {
 });
 
 describe('unitTreeLines：模型读到的那份清单', () => {
-    it('一行一条：标记 x / ~ / >，没有缩进', () => {
-        const board = unitBoard([unit('a', 'closed'), unit('b', 'open', 2), unit('c', 'open', 3)], 'b');
-        expect(unitTreeLines(board)).toEqual(['- [x] 标题 a (a)', '- [~] 标题 b (b)', '- [>] 标题 c (c)']);
+    it('一行一条：标记 x / >，没有缩进（~ 聚焦标记已随单条焦点退役）', () => {
+        const board = unitBoard([unit('a', 'closed'), unit('b', 'open', 2), unit('c', 'open', 3)]);
+        expect(unitTreeLines(board)).toEqual(['- [x] 标题 a (a)', '- [>] 标题 b (b)', '- [>] 标题 c (c)']);
     });
 
     it('行尾只有人的批注（待改 / 待复查）：plan / todo 属于批次，不再接在行上', () => {

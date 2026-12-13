@@ -11,7 +11,6 @@
 //
 // **两处例外**（都是人自己的律，2026-12-09）：
 //   · 验收勾（`units.check`）：只有人自己知道「这条我验完了」；
-//   · 聚焦（`units.focus`）：卡和任务同构之后「在做」是任务级的一条指针，人和 bot 写同一列
 //     （人裁「bot 能切，人也能切；人的点覆盖它」—— 谁后写谁最新）。
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
@@ -66,9 +65,7 @@ function WorkCard({
     roomId,
     unit,
     expanded,
-    focused,
     onToggle,
-    onFocus,
     onClose,
     onAcceptAll,
     onAnnotate,
@@ -76,16 +73,12 @@ function WorkCard({
     roomId: string;
     unit: UnitItem;
     expanded: boolean;
-    /** 它是不是任务**现在**做的那条（`tasks.focus_unit`） */
-    focused: boolean;
     onToggle: () => void;
-    /** 人点「开始做 / 停」：人的点覆盖 bot（两边写同一列） */
-    onFocus: (next: boolean) => void;
     /** 人点「关闭 / 重开」：关闭权在人（关掉未完成的条目 = 取消） */
     onClose: (closed: boolean) => void;
     /** 人点「全部验收」：一次把这条的验收勾满并关掉（降门槛，2026-12-09 用户裁） */
     onAcceptAll: () => void;
-    /** 人点「退回」并写一句：不满意的地方（2026-12-10 用户裁） */
+    /** 写一句意见（2026-12-13 起意见归批次；这条参数暂时还在，等批次批注搬完再撤） */
     onAnnotate: (text: string) => Promise<boolean>;
 }): React.JSX.Element {
     const [noteOpen, setNoteOpen] = React.useState(false);
@@ -93,7 +86,7 @@ function WorkCard({
     const [noteBusy, setNoteBusy] = React.useState(false);
     // 没有「短名」这一层了：卡面直接显示需求全文，按宽度两行截断（2026-12-09 用户裁）
     const requirement = unit.requirement;
-    const meta = unitStatusMeta(unit.status, focused);
+    const meta = unitStatusMeta(unit.status, false);
     /*
      * todo 已经不在 unit 上（2026-12-12 用户：批次是容器 —— plan / todos / 验收都归批次），
      * 所以这张卡只回答「要什么」；「完成 / 取消」仍是人的两个动作。
@@ -127,51 +120,16 @@ function WorkCard({
                 className="flex w-full cursor-pointer flex-col gap-1 px-1.5 py-1.5 text-left"
             >
                 {/*
-                 * 状态栏（2026-12-09 用户定顺序）：`#N` → 聚焦开关 → 验收进度 →（靠右）关闭 → 折叠。
-                 *
-                 * 「未开始 / 开始做」原来是两个东西（一个词 + 一个按钮），现在合成**一个箭头 toggle**：
-                 * 它只有两态（这条是不是现在做的那条），所以只该有一个控件。
+                 * 状态栏：`#N` → 状态 →（靠右）完成 / 取消 → 折叠（2026-12-13：卡上不再有聚焦开关）。
                  */}
                 <span className="flex items-center gap-2 text-xs">
                     {unit.number > 0 && <span className="shrink-0 font-mono text-foreground/60">#{unit.number}</span>}
-                    {unit.status === 'open' ? (
-                        <button
-                            type="button"
-                            onClick={(event) => {
-                                event.stopPropagation();
-                                onFocus(!focused);
-                            }}
-                            title={
-                                focused
-                                    ? '取消聚焦（这张不再占「现在」那一块）'
-                                    : '钉成「现在做的那条」—— 与 bot 的 unit_focus 是同一列'
-                            }
-                            aria-pressed={focused}
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0.5 ${
-                                /* 聚焦是「轻重」不是「颜色」：钉住 = 深一档的底 + 字重（DESIGN.md §1.5） */
-                                focused
-                                    ? 'border-foreground/25 bg-foreground/10 font-medium text-foreground'
-                                    : 'border-border text-muted-foreground/80 hover:bg-muted hover:text-foreground'
-                            }`}
-                        >
-                            <Play className={`size-3 ${focused ? 'fill-current' : ''}`} aria-hidden />
-                            {meta.label}
-                        </button>
-                    ) : (
-                        <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                            <span className={`size-2 rounded-full ${meta.dot}`} />
-                            {meta.label}
-                        </span>
-                    )}
-                    {/* 谁在实现（空 = 还没人领，就不画）：需求是公共的，也可能被别的 run 领去干 */}
-                    {unit.owner !== '' && (
-                        <span
-                            title={`在实现：${unit.owner}`}
-                            className="max-w-24 shrink-0 truncate rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground/70"
-                        >
-                            {unit.owner}
-                        </span>
-                    )}
+                    {/* 状态只是个记号（2026-12-13：单条焦点退役，卡上不再有「开始做」开关）；
+                        「这一批在做什么」由批次卡上的 todo 勾表达。 */}
+                    <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+                        <span className={`size-2 rounded-full ${meta.dot}`} />
+                        {meta.label}
+                    </span>
                     {/*
                      * 人的两个动作（2026-12-10 用户裁：「把等你验收和关闭合并为 2 个按钮，完成、取消」）：
                      * · 完成 = 我验收了，收口（`units.accept`）
@@ -257,21 +215,6 @@ function WorkCard({
                             >
                                 <CheckCircle2 aria-hidden />
                                 完成
-                            </Button>
-                                                        <Button
-                                variant="ghost"
-                                size="xs"
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    // 就在「我的意见」那块写（2026-12-10 用户「输入框太挤，
-                                    // 应该直接在意见栏显示的对应位置编辑」）：这里只负责展开卡片
-                                    if (!expanded) onToggle();
-                                }}
-                                title="不满意：展开后在「我的意见」里写一句哪里不行"
-                                className="text-muted-foreground"
-                            >
-                                <MessageSquarePlus aria-hidden />
-                                退回
                             </Button>
                                                         <Button
                                 variant="ghost"
@@ -427,18 +370,15 @@ function OpenBatchForm({
  *
  * 三块（2026-12-09 人裁「聚焦卡钉在最上面单独一块『现在』，其余列在下面」）：
  *   1. 当前批次（2026-12-12 起在 WorkList 顶部；它自己的成员不重复出现在池子里）
- *   2. 现在 —— 任务级聚焦的那一条（最多一张）；没有就不画这一块
- *   3. 其余 open = 待选池（书写顺序）
- *   4. 历史 —— closed，默认折起来（原来用 `done`，同构之后叫 closed）
+ *   2. 待选池 —— 没进当前批的 open（书写顺序）
+ *   3. 历史 —— closed，默认折起来（原来用 `done`，同构之后叫 closed）
  */
 function WorkList({
     roomId,
     units,
-    focus,
     filter,
     expanded,
     onToggle,
-    onFocus,
     onClose,
     onAcceptAll,
     onAcceptBatch,
@@ -452,13 +392,10 @@ function WorkList({
 }: {
     roomId: string;
     units: readonly UnitItem[];
-    /** 现在做的那条（`tasks.focus_unit`）；null = 没聚焦 */
-    focus: string | null;
     /** 头部计数按钮的筛选态（2026-12-10 用户裁：计数不该只是数字，点一下就只看那批） */
     filter: UnitFilter;
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
-    onFocus: (id: string, next: boolean) => void;
     onClose: (id: string, closed: boolean) => void;
     onAcceptAll: (id: string) => void;
     /** 收批（2026-12-12 批次成实体后按**批号**收）：todo 全勾才允许 */
@@ -484,8 +421,6 @@ function WorkList({
             : filter === 'toFix'
               ? unit.reviewNotes.some((note) => !note.resolved && !note.botDone)
               : unit.reviewNotes.some((note) => note.botDone && !note.resolved);
-    const focused = focus === null ? undefined : units.find((unit) => unit.id === focus && unit.status !== 'closed');
-    const focusShown = focused !== undefined && matches(focused) ? focused : undefined;
     /*
      * 池子 = **没进当前批次**的 open 条目（2026-12-12 用户定：批次是**容器**）。
      *
@@ -493,9 +428,7 @@ function WorkList({
      * 那会让同一条需求在一屏里出现两次，也说不清它到底属于谁）。
      */
     const batchIds = new Set(batch?.requirements ?? []);
-    const current = units.filter(
-        (unit) => unit.id !== focus && unit.status !== 'closed' && matches(unit) && !batchIds.has(unit.id),
-    );
+    const current = units.filter((unit) => unit.status !== 'closed' && matches(unit) && !batchIds.has(unit.id));
     const closedRank = new Map(closedOrder.map((id, index) => [id, index]));
     const history = units
         .filter((unit) => unit.status === 'closed')
@@ -520,9 +453,7 @@ function WorkList({
             roomId={roomId}
             unit={unit}
             expanded={expanded.has(unit.id)}
-            focused={unit.id === focus}
             onToggle={() => onToggle(unit.id)}
-            onFocus={(next) => onFocus(unit.id, next)}
             onClose={(closed) => onClose(unit.id, closed)}
             onAcceptAll={() => onAcceptAll(unit.id)}
             onAnnotate={(text) => onAnnotate(unit.id, text)}
@@ -537,7 +468,7 @@ function WorkList({
                     只看
                     {filter === 'toFix' ? '「待改」' : '「待复查」'}
                     ：
-                    {String(current.length + (focusShown === undefined ? 0 : 1))} 条
+                    {String(current.length)} 条
                     {' · '}点「工作」看全部
                 </div>
             )}
@@ -547,7 +478,6 @@ function WorkList({
                 <BatchPanel
                     batch={batch}
                     units={units}
-                    focusedId={focus ?? undefined}
                     onAccept={onAcceptBatch}
                     onKick={onKick}
                     onClose={onCloseBatch}
@@ -556,24 +486,10 @@ function WorkList({
             ) : (
                 <OpenBatchForm pool={current} onCreate={onSaveBatch} />
             )}
-            {focusShown !== undefined && (
-                <section className="mb-2 flex flex-col gap-1.5">
-                    {/* 这一块的标题必须自己说清楚它是什么：卡片本身长得与下面一样，靠这块位置在说话 */}
-                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-foreground">
-                        <span className="size-1.5 rounded-full bg-foreground/70" />
-                        现在
-                        <span className="font-normal text-muted-foreground">
-                            一次只做这一条（人和 bot 写的是同一个指针）
-                        </span>
-                    </div>
-                    {card(focusShown)}
-                </section>
-            )}
             {current.length > 0 ? (
                 <div className="flex flex-col gap-2">{current.map(card)}</div>
             ) : (
-                batch !== null &&
-                focusShown === undefined && (
+                batch !== null && (
                     <div className="px-1 text-xs text-muted-foreground">
                         待选池是空的 —— 这一批里的条目与已完成的都在上面/历史里。
                     </div>
@@ -626,7 +542,7 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
     const toggleFilter = (next: UnitFilter): void => setFilter((prev) => (prev === next ? 'all' : next));
     const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
     const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
-    const { board, error, setFocus, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate } =
+    const { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate } =
         useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
@@ -637,8 +553,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
 
     const loading = board === null;
     const units = board?.rows ?? [];
-    // 头部「在做 #N」与「现在」块读的是同一条 —— 行在 board 里现找，不在别处再存一份标题
-    const focusRow = board?.focus == null ? undefined : units.find((unit) => unit.id === board.focus);
     // 「等你验收 / 没拆事」两个计数跟着退役（它们都建立在 unit.todos 上，todos 已归批次）
     const toFixCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => !n.resolved && !n.botDone)).length;
     const toCheckCount = units.filter((row) => row.status === 'open' && row.reviewNotes.some((n) => n.botDone && !n.resolved)).length;
@@ -668,15 +582,6 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                         >
                             工作 <span className="tabular-nums text-foreground">{units.length}</span>
                         </button>
-                        {/*
-                            现在做的那条（`board.focus`；没有就不染色）——
-                            这里不再数「在做 N」：同构之后最多一条，数出来只能是 0/1，不如直接标号。
-                        */}
-                        {focusRow !== undefined && (
-                            <span className="rounded-sm bg-foreground/10 px-1.5 py-0.5 text-foreground">
-                                在做 <span className="font-mono">#{focusRow.number}</span>
-                            </span>
-                        )}
                         {toFixCount > 0 && (
                             <button
                                 type="button"
@@ -784,10 +689,8 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
                     <WorkList
                         roomId={room.id}
                         units={units}
-                        focus={board?.focus ?? null}
                         expanded={expanded}
                         onToggle={toggleExpanded}
-                        onFocus={(id, next) => setFocus(next ? id : null)}
                         filter={filter}
                         onClose={(id, closed) => setClosed(id, closed)}
                         onAcceptAll={(id) => acceptAll(id)}

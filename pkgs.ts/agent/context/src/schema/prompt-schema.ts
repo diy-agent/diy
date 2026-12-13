@@ -315,29 +315,51 @@ export const AssembleGlobalsSchema = z.object({
     units: z
         .object({
             /**
-             * 现在这一轮做的那一条（`tasks.focus_unit`，任务级**单值**）。
+             * **当前工作包**（2026-12-12 用户裁「批次是容器」）：批级内容只在这一份。
              *
-             * 2026-12-09 用户裁：卡和任务同构，状态只剩 open / closed，「在做」不是状态而是
-             * 这个指针 —— 所以这里给出 id / number / requirement 三个字段（模型复述时要念「#号 + 需求首行」）。
-             * 没有聚焦就不出这个键（不造 `focus: null` 的空壳）。
+             * 没有当前批就不出这个键（不造 `batch: null` 的空壳）。
              */
-            focus: UNIT_HEAD.extend({ number: z.number().int() })
+            batch: z
+                .object({
+                    id: z.string().describe('批号（`1` / `2`…，人话里叫「批 2」）'),
+                    title: z.string().describe('这批的一句话'),
+                    members: z
+                        .array(
+                            z.object({
+                                id: z.string().describe('unit id（工具参数用它）'),
+                                number: z.number().int().describe('给人看的号（`#3`）'),
+                                requirement: z.string().describe('需求首行短形态'),
+                                status: z.enum(['open', 'closed']).describe('这条做完了没有'),
+                            }),
+                        )
+                        .describe('这批是哪几条（**有序 = 做的顺序**）—— 同一批只在进批的这几条上做'),
+                    plan: z.string().optional().describe('这几条怎么做（整批一份）'),
+                    todos: z
+                        .array(
+                            z.object({
+                                id: z.string().describe('todo id（勾的时候用它）'),
+                                text: z.string().describe('一件要做的事'),
+                                done: z.boolean().describe('做完了没有（bot 勾、人看进度）'),
+                            }),
+                        )
+                        .optional()
+                        .describe('整批统一的勾：做完一件勾一件；全勾完才收批'),
+                    accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
+                    invariant: z.string().optional().describe('跨条硬约束（这批里任何一条都不能破）'),
+                    git: z
+                        .object({ worktree: z.string(), branch: z.string(), pr: z.string() })
+                        .optional()
+                        .describe('这批活落在哪个 git 现场'),
+                })
                 .optional()
-                .describe('这一轮就做它（任务级只可能有一条）；换它用 unit_focus'),
-            ready: z.array(UNIT_HEAD).describe('现在能挑的（open 且不是 focus）—— 没有 focus 时「该做什么」看它'),
-            waiting: z
-                .array(UNIT_HEAD)
-                .optional()
-                .describe(
-                    '**做完等你验收的**（bot 把 checks 全勾上、人还没勾）：在正文里跟人说一句「#N 等你验收」，' +
-                        '别自己关（关闭权在人）；没有就不出这个键',
-                ),
+                .describe('当前批次：工作范围就是它（没有批 = 还不能开工）；做法 / 勾 / 验收只在这份里'),
+            ready: z.array(UNIT_HEAD).describe('待选池里还能挑的（open 且不在当前批里）'),
             tree: z
                 .array(z.string())
                 .optional()
                 .describe(
-                    '需求账本清单（一行一条，平铺）：`- [x] 标题 (id)` 的标记 x=已关闭 / ~=现在聚焦 / >=现在能挑；' +
-                        '账本只有一级（2026-12-09）。清单只记「要做成哪些东西」，先做哪个由模型每轮自己挑。' +
+                    '待选池清单（一行一条，平铺）：`- [x] 标题 (id)` 的标记 x=已关闭 / >=现在能挑 / 空=别的；' +
+                        '进当前批的那几条在 `batch.members` 里、不在这里重复（同一条不在两处）。' +
                         '太大时整节缺席、只给 ready + counts',
                 ),
             counts: z
@@ -351,7 +373,7 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe(
-            '任务的需求账本（每条 = 一件能验收的产出）：`tree` 是平铺清单，`focus` 是这一轮做的那条、`ready` 是还能挑的。' +
+            '任务的需求账本：一条 unit = 一句「要什么」；`batch` 是当前批次（做法 / 统一的勾 / 验收都在它上面），' +
                 'closed 不点名 —— 清单行里的 `x` 就是答案。空账本整节缺席',
         ),
     room: z

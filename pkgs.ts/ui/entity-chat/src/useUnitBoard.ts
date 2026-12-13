@@ -32,8 +32,6 @@ export interface BatchSaveInput {
 export function useUnitBoard(roomId: string): {
     board: UnitBoardView | null;
     error: string | null;
-    /** 把某一条钉成（或取消）现在做的那条；`null` = 取消 */
-    setFocus: (unit: string | null) => void;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
     setClosed: (unit: string, closed: boolean) => void;
     /** 完成：人验收并收口（顺带收掉未处理的批注） */
@@ -89,18 +87,6 @@ export function useUnitBoard(roomId: string): {
         };
     }, [roomId]);
 
-    const setFocus = React.useCallback(
-        (unit: string | null): void => {
-            // 先写服务端再重拉（不乐观更新）：聚焦指向已关闭的条会被服务端拒，本地先改会闪一下再弹回
-            void diy2.units
-                .focus(roomId, unit)
-                .then(load)
-                .catch((cause: unknown) => {
-                    setError(cause instanceof Error ? cause.message : String(cause));
-                });
-        },
-        [roomId, load],
-    );
 
     const setClosed = React.useCallback(
         (unit: string, closed: boolean): void => {
@@ -191,5 +177,5 @@ export function useUnitBoard(roomId: string): {
         [roomId, load],
     );
 
-    return { board, error, setFocus, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate };
+    return { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate };
 }

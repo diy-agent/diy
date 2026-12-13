@@ -228,25 +228,6 @@ describe('/rpc 房间事件流', () => {
             expect(board.rows.map((row) => row.id)).toEqual([first, second]);
             expect(board.closed).toEqual([second]);
             expect(board.ready).toEqual([first]);
-            expect(board.focus).toBeNull();
-
-            // 人点「开始做」：与 agent 的 unit_focus 写同一列（`tasks.focus_unit`），谁后写谁最新
-            const focused = await binding.invoke<unknown, { focus: string | null }>('diy2.units.focus', {
-                input: { id: 'task:t-001', unit: first },
-            });
-            expect(focused.focus).toBe(first);
-            const afterFocus = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
-                input: { id: 'task:t-001' },
-            });
-            expect(afterFocus.focus).toBe(first);
-            // 聚焦的那条从 ready 里让开（这一轮就做它，不用再挑）
-            expect(afterFocus.ready).toEqual([]);
-
-            // null = 取消聚焦
-            const cleared = await binding.invoke<unknown, { focus: string | null }>('diy2.units.focus', {
-                input: { id: 'task:t-001', unit: null },
-            });
-            expect(cleared.focus).toBeNull();
 
             // 人自己关闭（关闭权在人）：不查验收，关掉未完成的就是取消
             const closedByHuman = await binding.invoke<unknown, { status: string }>('diy2.units.close', {

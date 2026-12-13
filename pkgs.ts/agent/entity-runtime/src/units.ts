@@ -14,8 +14,8 @@
  *
  * # 派生（一级之后简单到没有分支）
  *
- *   · `focus` = **现在这一轮做的那一条**（任务级单值；不在这里算，由调用方给）
- *   · `ready` = open 且**不是 focus**（已经聚焦的那条不用再「挑」）
+ *   · `batch` = **当前工作包**（批级内容的唯一落点；单条需求的焦点已于 2026-12-13 退役）
+ *   · `ready` = open 且**不在当前批里**（进批的那几条归拢到 `batch.members`）
  *   · `closed` = closed（界面上叫「历史」）
  *
  * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
@@ -73,7 +73,7 @@ export interface UnitBoardRow {
     /**
      * 批次标签（2026-12-12）：几条需求同属一片改动时给同一个短名，空串 = 没分批。
      *
-     * 界面上按它分组看进度、整批一次收；它**不是状态**，不影响 `ready` / `focus`。
+     * 界面上按它分组看进度、整批一次收；它**不是状态**。
      */
     batch: string;
     /** 来自哪句人话（`entity_items.id`；空串 = 不知道 —— 不编造来源） */
@@ -87,8 +87,6 @@ export interface UnitBoardRow {
     sourceQuote?: SourceQuote;
     /** 状态：open / closed（落库值就是有效值） */
     status: UnitStatus;
-    /** 谁在实现（bot / 工作流实例）；空串 = 还没人领。不是「人手动认领」—— 需求是公共的（2026-12-09） */
-    owner: string;
     /** 书写顺序（整个任务一把号：一级之后没有「同父兄弟」这层） */
     seq: number;
 }
@@ -97,14 +95,7 @@ export interface UnitBoard {
     /** 全部条目，按 `seq`（书写顺序）—— 视图照这个顺序平铺即可 */
     rows: UnitBoardRow[];
     /**
-     * **现在这一轮做的那一条**（`tasks.focus_unit` 解开之后）；`null` = 没聚焦。
-     *
-     * 为什么单独一个字段而不是再塞一条状态：卡和任务同构之后「在做」不是卡的状态，
-     * 是任务级的**单值**；它决定界面上「现在」那一块显示谁、也决定上下文里让模型做哪条。
-     */
-    focus: string | null;
-    /**
-     * 现在能挑的：open、不是 focus、**也不在当前批里**（批内成员在 `batch.members` 里列，
+     * 现在能挑的：open、**也不在当前批里**（批内成员在 `batch.members` 里列，
      * 同一条不在两处出现 —— 2026-12-12 用户：「进了批的归拢到批次卡，池子里不再单列」）。
      */
     ready: string[];
@@ -139,7 +130,6 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
             | 'reviewNotes'
             | 'batch'
             | 'source'
-            | 'owner'
             | 'taskId'
             | 'number'
             | 'createdAt'
@@ -150,14 +140,10 @@ export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
 /**
  * 算一张 board。输入顺序不敏感；输出顺序稳定（书写顺序 → id）。
  *
- * `focus` 由调用方（store / 工具宿主）给：它在任务上，不在 unit 行上。
- * 指向不存在 / 已关闭的 unit 时**当没聚焦**（脏数据不制造幽灵条目）。
+ * `batch` 由调用方（store / 工具宿主）给：同一任务最多一条 active。
+ * 工作范围就是它 —— 单条需求上的「焦点」已于 2026-12-13 退役（`tasks.focus_unit` 删列）。
  */
-export function unitBoard(
-    allUnits: readonly UnitFacts[],
-    focus: string | null = null,
-    batch?: BatchRecord | null,
-): UnitBoard {
+export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchRecord | null): UnitBoard {
     // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
     const sorted = [...allUnits].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
@@ -182,20 +168,17 @@ export function unitBoard(
         batch: '',
         source: unit.source ?? '',
         status: unit.status,
-        owner: unit.owner ?? '',
         seq: unit.seq,
     }));
 
-    const focused = focus !== null && rows.some((row) => row.id === focus && row.status === 'open') ? focus : null;
     /*
      * 批内成员只从**这一个任务、这一批**里取；`batch` 里引用了已删的 unit 时自然就过滤掉了。
      */
     const members = new Set(batch?.requirements ?? []);
     return {
         rows,
-        focus: focused,
         ready: rows
-            .filter((row) => row.status === 'open' && row.id !== focused && !members.has(row.id))
+            .filter((row) => row.status === 'open' && !members.has(row.id))
             .map((row) => row.id),
         ...(batch === undefined || batch === null ? {} : { batch }),
         toFix: rows.filter((row) => row.status === 'open' && row.reviewNotes.some((note) => !note.resolved && !note.botDone)).map((row) => row.id),
@@ -291,8 +274,7 @@ export function unitTreeLines(board: UnitBoard): string[] {
     return board.rows
         .filter((row) => !members.has(row.id))
         .map((row) => {
-            const mark =
-                row.status === 'closed' ? 'x' : row.id === board.focus ? '~' : ready.has(row.id) ? '>' : ' ';
+            const mark = row.status === 'closed' ? 'x' : ready.has(row.id) ? '>' : ' ';
             const tail: string[] = [];
             // 人的批注：待改归 bot、待复查归人 —— 两种句尾，模型一眼知道下一步该谁动
             const openNotes = row.reviewNotes.filter((note) => !note.resolved);
@@ -323,12 +305,6 @@ export interface UnitHead {
     requirement: string;
 }
 
-/** `units` 节里的**聚焦**：这一轮就做它（任务级单值） */
-export interface UnitFocusHead extends UnitHead {
-    /** 给人看的号（`#3`），模型复述时用「标题（#3）」 */
-    number: number;
-}
-
 /** `units` 节里的**当前批次**（批级内容的唯一落点：做法 / 统一的勾 / 验收 / 不变量） */
 export interface UnitsBatchHead {
     /** 批号（`1` / `2`…，人话里叫「批 2」） */
@@ -351,12 +327,6 @@ export interface UnitsContextValue {
      * 做法 / todo / 验收只在这一份 —— unit 行上再也没有它们。没开批就不出这个键。
      */
     batch?: UnitsBatchHead;
-    /**
-     * **这一轮就做它**（2026-12-09 用户裁：units 节加 focus；`title` 字段后来整个去掉了，
-     * 这里给的是需求的短形态）。
-     * 没有聚焦就不出这个键 —— 不造一个 `focus: null` 的空壳，模型会当它「有但空」。
-     */
-    focus?: UnitFocusHead;
     ready: UnitHead[];
     tree?: string[];
     counts?: { open: number; closed: number };
@@ -420,25 +390,13 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
      * 模型要能把「这一批怎么做」直接读出来，不必再调一次工具。
      */
     const batch = board.batch === undefined ? {} : { batch: batchHead(board.batch, rowOf) };
-    const focusedRow = board.focus === null ? undefined : rowOf.get(board.focus);
-    const focus =
-        focusedRow === undefined
-            ? {}
-            : {
-                  focus: {
-                      id: focusedRow.id,
-                      number: focusedRow.number,
-                      requirement: unitLabel(focusedRow.requirement),
-                  },
-              };
     const tree = unitTreeLines(board);
     const tooBig = tree.length > UNITS_FULL_MAX_LINES || tree.join('\n').length > UNITS_FULL_MAX_BYTES;
     const extra = hint === undefined ? {} : { hint };
-    if (!tooBig) return { ...batch, ...focus, ready: head(board.ready), tree, ...extra };
+    if (!tooBig) return { ...batch, ready: head(board.ready), tree, ...extra };
     const count = (status: UnitStatus): number => board.rows.filter((row) => row.status === status).length;
     return {
         ...batch,
-        ...focus,
         ready: head(board.ready),
         counts: { open: count('open'), closed: count('closed') },
         note: `账本较大（${board.rows.length} 条），只给现在能挑的；全量用 unit_list`,

@@ -1828,12 +1828,12 @@ export class BotActor {
     private unitsRemindState(): {
         empty: boolean;
         humanSince: boolean;
-        noFocus: boolean;
+        noBatch: boolean;
         batchWaiting: boolean;
     } {
         const board = this.unitBoardOf();
         if (board.rows.length === 0) {
-            return { empty: true, humanSince: true, noFocus: false, batchWaiting: false };
+            return { empty: true, humanSince: true, noBatch: false, batchWaiting: false };
         }
         /*
          * 「这批我干完了、在等你收」：todo 全勾（2026-12-12 起 todo 只在批次上）。
@@ -1853,7 +1853,7 @@ export class BotActor {
         return {
             empty: false,
             humanSince: lastHuman > lastUnitAt,
-            noFocus: board.focus === null,
+            noBatch: board.batch === undefined,
             batchWaiting,
         };
     }
@@ -1972,14 +1972,9 @@ export class BotActor {
      * 不然「agent 改完看到的」与「注入 system 的」会各算一份，迟早不一致。
      */
     private unitBoardOf(): UnitBoard {
-        // 聚焦在任务行上（`tasks.focus_unit`），不在 unit 行上 —— 不传下去的话，
-        // 模型读到的 `units` 节永远没有 `focus`，「先钉一条再干活」就无从谈起（2026-12-09 实测）。
-        // 当前批次同理（2026-12-12）：批级内容只在这一份，不带上它模型就看不到「这批怎么做」。
-        return unitBoard(
-            this.deps.store.listUnits(this.id),
-            this.deps.store.unitFocusOf(this.id),
-            this.deps.store.activeBatchOf(this.id),
-        );
+        // 当前批次一起带上（2026-12-12）：批级内容只在这一份，不带上它模型就看不到「这批怎么做」；
+        // 单条聚焦已于 2026-12-13 退役（`tasks.focus_unit` 删列）。
+        return unitBoard(this.deps.store.listUnits(this.id), this.deps.store.activeBatchOf(this.id));
     }
 
     /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */

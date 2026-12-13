@@ -2,7 +2,7 @@
 //
 // 要钉住的（都是真渲一遍才看得见的）：
 //   1. **卡片平铺**：没有缩进层级、没有折叠箭头（目标层已取消，子项文字并进父条）
-//   2. **现在 / 其余 / 历史分开**：聚焦的那条钉在最上面「现在」块；closed 默认不列，收在「历史 N」后面
+//   2. **池子 / 历史分开**（2026-12-13：单条聚焦退役，「现在」块与聚焦开关一并删掉）；closed 默认不列，收在「历史 N」后面
 //   3. **左栏不带来源引用**：↩ 某人：原话 只在详情里出现（左栏要能一眼扫完标题 + 状态）
 //   4. **展开区只放卡面上没有的字段**：不重复标题 / 状态 / 验收进度
 //
@@ -45,7 +45,6 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         batch: '',
         source: '',
         status: 'open',
-        owner: '',
         seq: 1,
         ...extra,
     };
@@ -84,10 +83,10 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).not.toContain('展开子项');
     });
 
-    it('认领人写在状态栏里；没人认领就不画（不造一个空的「待认领」标签）', () => {
-        board.value = boardOf([unit('owned', { owner: 'bot:运维' }), unit('free')]);
+    it('卡片上不再有「谁在做」（2026-12-13 用户：owner 暂时删掉，目前不用）', () => {
+        board.value = boardOf([unit('owned', { owner: 'bot:运维' })]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toContain('bot:运维');
+        expect(html).not.toContain('bot:运维');
         expect(html).not.toContain('待认领');
     });
 
@@ -125,15 +124,6 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         };
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html.indexOf('需求 b')).toBeLessThan(html.indexOf('需求 a'));
-    });
-
-    it('聚焦的那条钉在最上面的「现在」块里，下面不重复列一遍', () => {
-        board.value = boardOf([unit('one', { number: 1 }), unit('two', { number: 2 })], 'two');
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toContain('现在');
-        // 只出现一次：钉在「现在」就不在挑单里再画一遍
-        expect(html.split('需求 two').length - 1).toBe(1);
-        expect(html).toContain('需求 one');
     });
 
     it('开放卡上是「完成 / 取消」两颗按钮（2026-12-10 合并了「等你验收」与「关闭」）', () => {
@@ -182,16 +172,12 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html.match(/aria-current="true"/g)?.length).toBe(1);
     });
 
-    it('聚焦开关是一个箭头 toggle：未开始 ⇄ 在做（不是「状态词 + 按钮」两个控件）', () => {
-        board.value = boardOf([unit('one'), unit('two')], 'two');
+    it('卡上不再有聚焦开关（2026-12-13：工作范围 = 当前批次）', () => {
+        board.value = boardOf([unit('one'), unit('two')]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        // 一个 toggle 两态：未聚焦写「未开始」、聚焦写「在做」（只有聚焦那张是 pressed）
-        expect(html).toContain('未开始');
-        expect(html).toContain('在做');
-        expect(html.match(/aria-pressed="true"/g)?.length).toBe(1);
-        // 旧的两个控件都该没了（「开始做」按钮与「停」）
         expect(html).not.toContain('开始做');
         expect(html).not.toContain('>停<');
+        expect(html).not.toContain('在做');
     });
 });
 

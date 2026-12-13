@@ -216,12 +216,12 @@ export interface RemindState {
      */
     batchWaiting: boolean;
     /**
-     * **有活可干、但没有一条被钉成「现在做的那条」**（`tasks.focus_unit` 为空且有 open）。
+     * **有活可干、但还没有当前批次**（`task_batches` 没有 active 且池子里有 open）。
      *
-     * 2026-12-09 实测：bot 建完条目不聚焦，于是「有多条可做」它一条条做、账本上却没有「现在」——
-     * 人和它自己都看不出在干什么。空账本时这条当然是 false（那是「先拆」的问题，不是「先钉」的问题）。
+     * 2026-12-13 用户裁「只允许工作在当前批次上」：没有批就没有工作范围 ——
+     * 这时模型该先开一批（`unit_batch open`），而不是直接开工。
      */
-    noFocus: boolean;
+    noBatch: boolean;
 }
 
 /**
@@ -242,11 +242,11 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             '当前批的 todo 都勾完了 —— 在正文里跟人说一句「批 N 等你收批」' +
             '（别自己收 —— 收批是人点一下），然后**接着挑下一条**做（unit_focus 换聚焦）'
         );
-    if (state.noFocus)
+    if (state.noBatch)
         return (
-            '账本里有能做的，但**还没有一条是「现在做的那条」**：先用 `unit_focus` 钉一条（挑最该做的那条），' +
-            '然后**就为它工作** —— 别在没聚焦的状态下一步条做；做完标 closed、再换聚焦。' +
-            '人也能在「目标」视图点同一件事（同一列指针，谁后点谁算）'
+            '池子里有需求，但**还没有当前批次**：工作只能在批次里做 —— ' +
+            '挑一起交付的那几条用 `unit_batch({ action: "open", title, requirements })` 开一批，' +
+            '做法与 todo 写在这批上；做完勾 todo，收批是人点一下'
         );
     if (state.humanSince)
         return (
