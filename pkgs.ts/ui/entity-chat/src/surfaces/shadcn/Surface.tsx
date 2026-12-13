@@ -408,12 +408,16 @@ function ExpandableBlock({
                 </CodeBlockContent>
             </CodeBlock>
             <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent className="max-w-4xl">
+                {/* 宽度必须同时给 `sm:` —— DialogContent 自带 `sm:max-w-sm`（384px），
+                    只写基础档的 `max-w-4xl` 在 ≥640px 时会被它盖回去（真渲染实测：弹层只有 384px）。 */}
+                <DialogContent className="max-w-4xl sm:max-w-4xl">
                     <DialogHeader>
                         <DialogTitle>{label}</DialogTitle>
                     </DialogHeader>
-                    {/* JSX 的缩进在 `<pre>` 里是**真实空白**（会多出首个换行 + 缩进）—— 写成一行 */}
-                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word">
+                    {/* JSX 的缩进在 `<pre>` 里是**真实空白**（会多出首个换行 + 缩进）—— 写成一行。
+                        `whitespace-pre` + `overflow-auto`：看代码/报错要的是**保留原排版**，长行横向滚动，
+                        而不是被 `break-all` 折成一道道碎行（真渲染里那样读起来很费劲）。 */}
+                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre">
                         {text}</pre>
                 </DialogContent>
             </Dialog>
