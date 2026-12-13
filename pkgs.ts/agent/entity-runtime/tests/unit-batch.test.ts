@@ -1,6 +1,6 @@
 // unit-batch.test.ts —— 当前工作包（`task_batches`）的仓储层契约。
 //
-// 这一层钉的是方案（`docs/plans/2026-12-12-batch-workpack.md` §2）里那几条地基：
+// 这一层钉的是那几条地基（用法见 `.diy/knowledge/rule/units.md`）：
 //   · 同一任务最多一条 active（第二条要么报错，要么得先把上一批收掉）；
 //   · 引用单向：批持有 requirements（有序），unit 不存 batch；
 //   · 收批 = todo 全勾才允许，一次关掉还 open 的成员，然后这批 closed；

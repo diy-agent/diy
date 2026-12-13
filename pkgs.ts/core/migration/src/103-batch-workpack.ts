@@ -3,7 +3,7 @@ import type { Migration } from './types.js';
 /**
  * 新表：`task_batches` —— **当前工作包**（2026-12-12 用户定：批次升级成独立实体）。
  *
- * 为什么改（方案见 `docs/plans/2026-12-12-batch-workpack.md`）：`task_units.batch` 只是
+ * 为什么改（用法与判据见 `.diy/knowledge/rule/units.md`）：`task_units.batch` 只是
  * 一个 TEXT 标签，而批级内容（这批怎么做 / 统一的 todo / 一次验完的 accept / 跨条不变量 /
  * 用哪个 worktree 与 PR）没有落脚处 —— 只能塞进某一条 unit，同一句话在多条里各写一份，
  * 改一处忘一处就漂；模型每轮还要把 plan/todos 读两遍。

@@ -259,7 +259,7 @@ export interface JournalLineView {
  * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落点**（2026-12-12 用户定）。
  *
  * 与 unit 的分工：unit 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
- * 跨条不变量 / worktree 与 PR」只写在这里一份（方案 `docs/plans/2026-12-12-batch-workpack.md`）。
+ * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/units.md`）。
  */
 export interface UnitBatchView {
     /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」） */

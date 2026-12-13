@@ -537,8 +537,8 @@ export const workflowApi = RpcSchema.group({
 export const unitsApi = RpcSchema.group({
     children: {
         /**
-         * **当前工作包**（2026-12-12 用户定：批次升级成独立实体，方案
-         * `docs/plans/2026-12-12-batch-workpack.md`）。
+         * **当前工作包**（2026-12-12 用户定：批次升级成独立实体，用法见
+         * `.diy/knowledge/rule/units.md`）。
          *
          * 形状为什么这么小：一个任务**同时只有一批**（`status='active'`，唯一索引兜底），
          * 所以没有排队 / 优先级 / 多批并行这些面。批级的 plan / todos / accept / invariant /

@@ -606,7 +606,7 @@ export interface BatchGit {
  * 与 unit 的分工：unit 只回答「要什么」；「这几条怎么做 / 一起勾的 todo / 一次验完的场景 /
  * 跨条不变量 / worktree 与 PR」只写在这里一份。改一处就改到位 —— 不再往某一条 unit 里塞。
  *
- * 地基（方案 `docs/plans/2026-12-12-batch-workpack.md` §2）：
+ * 地基（逐条见下面的字段注释；用法与判据见 `.diy/knowledge/rule/units.md`）：
  *   · 同一任务最多一条 `active`（部分唯一索引兜底）。
  *   · 引用**单向**：批次持有 `requirements`（unit id，有序 = 做的顺序），unit 不存 batch。
  *   · 批次不是父节点，unit 不升级成容器（账本仍然只有一级）。
