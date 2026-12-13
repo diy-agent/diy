@@ -24,6 +24,7 @@ import { assembleFromProviders, helpsOf, type ContextProvider } from './provider
 import { AssembleGlobalsSchema } from './schema/prompt-schema.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
+import type { ContextPath } from './types.js';
 
 /**
  * 每个 provider 的**结构说明**：声明的优先，缺的按 schema 补。
@@ -65,6 +66,15 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape> = ty
     readonly instructions?: string;
     /** 调用方持久化恢复的上一份快照；null / 缺省 = 首轮（第一个 step 不发增量） */
     readonly initialSnapshot?: DeltaSnapshot | null;
+    /**
+     * **本轮有哪些单元**（增量粒度）——缺省 = 内置的静态名单。
+     *
+     * 为什么是个函数而不是数组（2026-12-13，`#18`）：map 型数据的单元是**从值里算出来的**
+     * （一个 AGENTS.md 文件、一个挂载 key 一个单元），得等这一轮的值拿到才知道有哪些。
+     * 投递（places）与增量比对（stepDelta）必须用**同一份**，否则“发出去的段落”和
+     * “下一轮拿来比的单元”会对不上。
+     */
+    readonly units?: (globals: Record<string, unknown>) => readonly ContextPath[];
 }
 
 export interface ContextOpenResult {
@@ -111,10 +121,12 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = type
     const helps = resolveHelps(opts.providers, opts.schema ?? AssembleGlobalsSchema);
 
     /** 现算一次全量（provider 无状态，值便宜；贵的只有 system 渲染，只发生在 open） */
-    function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot } {
+    function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot; units: readonly ContextPath[] | undefined } {
         const globals = assembleFromProviders(opts.providers, opts.schema as T);
-        const delivery = buildDelivery(globals as unknown as Record<string, unknown>, helps);
-        return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes } };
+        const asObject = globals as unknown as Record<string, unknown>;
+        const units = opts.units?.(asObject);
+        const delivery = buildDelivery(asObject, helps, units);
+        return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes }, units };
     }
 
     return {
@@ -135,8 +147,9 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = type
             return { system, snapshot, delivery };
         },
         step() {
-            const { snapshot } = assemble();
-            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot);
+            const { snapshot, units } = assemble();
+            // 用本轮算出的单元去比（缺省时 stepDeltaOf 自己退回静态名单）
+            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units);
             pending = snapshot;
             return { user: delta === null ? '' : delta.text, delta, snapshot };
         },
