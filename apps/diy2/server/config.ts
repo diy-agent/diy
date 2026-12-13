@@ -29,7 +29,7 @@ import { DEFAULT_BUDGET } from '@diy-agent/entity-runtime';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 /** 产物里的 app 标识（`/api/info` 自报、注册表 `app` 字段、探活判据共用一处） */
 export const APP_ID = 'diy2';
@@ -211,19 +211,6 @@ export function defaultLaunch(mode: Diy2Env): string {
     if (mode === 'production') return 'prod';
     if (mode === 'test') return 'test';
     return 'lab';
-}
-
-/**
- * 「生产入口 + 非生产数据根」时的标签：取数据根目录名（`run/diy2/lab` → `lab`）。
- *
- * 为什么：`bin/diy2 web --home run/diy2/lab` 不带 `--launch` 时，按 env 缺省会叫 `prod` ——
- * 于是自报成了「开发/prod home=…/run/diy2/lab」，跟包级入口（`apps/diy2/sha.sh lab` 传
- * `--launch lab`）叫法不一，同一条命令的两种发起方式在注册表里成了两个标签。
- * 目录名不合法 / 是根目录 → 回落缺省，不硬凑。
- */
-function sandboxLaunch(home: string): string | undefined {
-    const name = basename(home);
-    return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ? name : undefined;
 }
 
 /**
@@ -447,11 +434,10 @@ export async function resolveConfig(opts?: {
         explicit: overrides.home,
         allowProdHome: overrides.allowProdHome,
     });
-    // 标签在 home **之后**定：生产入口配沙箱数据根时，标签就取那个目录名（见 sandboxLaunch）。
-    const launch =
-        overrides.launch?.trim() ||
-        (mode === 'production' && !isProdHome(home) ? sandboxLaunch(home) : undefined) ||
-        defaultLaunch(mode);
+    // 标签只由 `--launch` / mode 决定（2026-12-13 用户裁：删掉「拿数据根目录名当标签」那段）。
+    // 代价已知：手敲 `diy2 web --home run/diy2/lab` 不传 `--launch` 时自报 `prod` —— 启动行会写
+    // 「开发/prod」；`sha.sh` 调 CLI 时一律带 `--launch`，主路径碰不到。
+    const launch = overrides.launch?.trim() || defaultLaunch(mode);
 
     const portFile = join(home, 'app.port');
     const recordedPort = await readPortFile(portFile);

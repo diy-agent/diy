@@ -65,7 +65,13 @@ export interface CreateWorkbenchOptions {
     readonly registerInstance?: boolean;
     /** 窗口起来时**不抢焦点**（`showInactive`）；缺省读 `DIY_NO_FOCUS === "1"` */
     readonly showInactive?: boolean;
-    /** 开在非主屏（副屏）；缺省 = `DIY_ENV !== "production"` */
+    /**
+     * 开在非主屏（副屏）；缺省 **不挑窗**（主屏缺省位置）。
+     *
+     * 2026-12-13 用户裁：「删掉 env 判断，改由宿主传」。以前这里 `?? env !== 'production'`
+     * —— 外壳包自己读 `DIY_ENV` 猜该不该挪窗，与「宿主知道自己在什么实例里」相违；
+     * 现在只认宿主显式给的值（想挪窗就传 true）。
+     */
     readonly sidecar?: boolean;
 }
 
@@ -124,7 +130,8 @@ export async function createWorkbench(options: CreateWorkbenchOptions): Promise<
     const variant = process.env['DIY_VARIANT'] ?? 'lab';
     const diyHome = process.env['DIY_HOME'];
     const showInactive = options.showInactive ?? process.env['DIY_NO_FOCUS'] === '1';
-    const sidecar = options.sidecar ?? env !== 'production';
+    // 挪不挪窗只认宿主显式给的值（不在外壳包里比 env —— 见 `options.sidecar` 的注释）
+    const sidecar = options.sidecar === true;
     const sidecarPos = sidecar
         ? sidecarWindowOptions(screen.getAllDisplays(), screen.getPrimaryDisplay().id, width, height)
         : {};
