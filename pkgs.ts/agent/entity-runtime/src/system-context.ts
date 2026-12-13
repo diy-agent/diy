@@ -302,7 +302,7 @@ function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
 export function dirsOfRoom(input: {
     spec: ChatContextSpec;
     /** 查一个房间（工作流房查 owner 用） */
-    roomOf: (id: string) => { readonly data: Record<string, unknown> } | undefined;
+    chatOf: (id: string) => { readonly data: Record<string, unknown> } | undefined;
 }): { project?: string; home?: string } {
     const read = (data: Record<string, unknown>, key: string): string => {
         const value = data[key];
@@ -316,7 +316,7 @@ export function dirsOfRoom(input: {
     if (spec.type !== 'workflow') return pair(read(spec.data, 'dir'), read(spec.data, 'taskDir'));
     const ownerId = read(spec.data, 'ownerId');
     if (ownerId === '') return {};
-    const owner = input.roomOf(ownerId);
+    const owner = input.chatOf(ownerId);
     if (owner === undefined) return {};
     return pair(read(owner.data, 'dir'), read(owner.data, 'taskDir'));
 }

@@ -24,7 +24,7 @@ const countOf = (store: ReturnType<typeof openTestStore>, table: string): number
 describe('事件流停写（u254）', () => {
     it('日志 / 投递失败 / 账本档案都落各自的表，events 一行不长', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
 
         store.appendJournal(room.id, { kind: 'decision', text: '定了：事件流不再写' });
         store.appendUnitEvent({ taskId: room.id, event: 'task.unit.added', data: { unit: 'u1' } });
@@ -41,11 +41,11 @@ describe('事件流停写（u254）', () => {
 
     it('删房间会连带清掉日志与账本档案（没有级联可依赖，得逐张点名）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.appendJournal(room.id, { kind: 'progress', text: 'x' });
         store.appendUnitEvent({ taskId: room.id, event: 'task.unit.added', data: { unit: 'u1' } });
 
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
         expect(countOf(store, 'journal')).toBe(0);
         expect(countOf(store, 'unit_events')).toBe(0);
     });

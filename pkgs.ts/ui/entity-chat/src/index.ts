@@ -143,7 +143,7 @@ export type {
 export {
     bootstrapStore,
     jumpToFirstRunningRoom,
-    roomOf,
+    chatOf,
     shellSnapshot,
     useAddress,
     useBots,

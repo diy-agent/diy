@@ -100,7 +100,7 @@ export function UsageView() {
     }, [groupBy, load]);
 
     // 房间维度：id 认不出人，映射成房间名（查不到就退回短 id —— 删掉的房间仍然有账）
-    const roomOf = useMemo(() => {
+    const chatOf = useMemo(() => {
         const byId = new Map(rooms.map((room) => [room.id, room]));
         return (id: string): { name: string; exists: boolean } => {
             const room = byId.get(id);
@@ -186,7 +186,7 @@ export function UsageView() {
                                     key={bucket.key}
                                     bucket={bucket}
                                     groupBy={groupBy}
-                                    roomOf={roomOf}
+                                    chatOf={chatOf}
                                     onOpenRoom={openRoom}
                                 />
                             ))}
@@ -205,16 +205,16 @@ export function UsageView() {
 function Row({
     bucket,
     groupBy,
-    roomOf,
+    chatOf,
     onOpenRoom,
 }: {
     bucket: UsageBucketPayload;
     groupBy: GroupBy;
-    roomOf: (id: string) => { name: string; exists: boolean };
+    chatOf: (id: string) => { name: string; exists: boolean };
     onOpenRoom: (id: string) => void;
 }) {
-    const room = groupBy === 'room' ? roomOf(bucket.key) : undefined;
-    const owner = bucket.roomId === undefined ? undefined : roomOf(bucket.roomId);
+    const room = groupBy === 'room' ? chatOf(bucket.key) : undefined;
+    const owner = bucket.roomId === undefined ? undefined : chatOf(bucket.roomId);
 
     return (
         <TableRow>

@@ -61,7 +61,7 @@ export function knownPage(page: string): boolean {
     return knownPages.has(page);
 }
 
-// kind（project / task / …）**故意不进地址**：它已经能从 `roomOf(id).type` 查到，
+// kind（project / task / …）**故意不进地址**：它已经能从 `chatOf(id).type` 查到，
 // 存进地址就是一份会过期的副本 —— 地址说 task、数据里改成 project 的那天，
 // 谁对？以数据为准，地址只记「是哪个」，不记「是什么」。
 

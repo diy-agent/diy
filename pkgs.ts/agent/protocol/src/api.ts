@@ -332,7 +332,7 @@ export const chatApi = RpcSchema.group({
          */
         /*
          * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
-         * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `roomStatusOf`）。
+         * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `chatStatusOf`）。
          */
         /**
          * 打开房间要的三份：items / deliveries / asks（answered 一起回）。

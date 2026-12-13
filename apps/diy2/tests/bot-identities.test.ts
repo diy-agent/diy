@@ -31,7 +31,7 @@ describe('房间身份表', () => {
     it('名字从依附对象来：任务 bot 叫任务名，项目 bot 叫项目名', () => {
         const store = openStore(':memory:');
         store.saveProject({ id: 'proj:1', name: '项目', workspace: '/tmp' });
-        store.saveRoom({
+        store.saveChat({
             id: 'task-demo',
             type: 'task',
             data: { title: '把机器人配置删掉', status: 'open', projectId: 'proj:1' },

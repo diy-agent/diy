@@ -361,7 +361,7 @@ function activityFrame(): ActivityFrame {
      *
      * `rooms` 从「全集」退化成「已激活的缓存」：没激活的房间连 actor 都没有，
      * 也就**不可能有 bot 在跑**（在跑的前提是先被激活去跑）。所以这里遍历 `bots.values()`
-     * 是正确且廉价的 —— 不要去 `store.listRooms()` 再逐个懒建，那等于把懒建又变回全量构造。
+     * 是正确且廉价的 —— 不要去 `store.listChats()` 再逐个懒建，那等于把懒建又变回全量构造。
      */
     return {
         kind: 'activity',
@@ -400,7 +400,7 @@ function cwdOf(spec: Chat): string | undefined {
     return cwdOfRoom(spec, {
         launchDir: config.workDir,
         // 查库而不是查 `rooms`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
-        roomData: (roomId) => store.listRooms().find((room) => room.id === roomId),
+        roomData: (roomId) => store.listChats().find((room) => room.id === roomId),
         // `workspace` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
         projectDir: (projectId) => store.projectOf(projectId)?.workspace ?? undefined,
         taskDir: (taskId) => store.taskOf(taskId)?.workspace ?? undefined,
@@ -432,7 +432,7 @@ function learnRepoOf(dir: string): void {
     void githubRepoOf(dir).then((repo) => {
         repoByDir.set(dir, repo);
         if (repo === undefined) return;
-        for (const room of store.listRooms()) {
+        for (const room of store.listChats()) {
             if (room.data['dir'] === dir) room.data['repo'] = repo;
         }
     });
@@ -610,18 +610,18 @@ function botOf(spec: Chat): BotRuntime {
                  */
                 list: (excludeRoomId) =>
                     store
-                        .listRooms()
+                        .listChats()
                         .filter((room) => room.id !== excludeRoomId)
                         .map((room) => ({ id: room.id, name: roomTitleOf(room) })),
                 post: async ({ fromRoomId, fromBotId, toRoomId, text }) => {
                     /*
                      * 目标房间**按需激活**：发消息这件事本身就要 actor 去投递，
-                     * 所以这里该 `roomOf`（它会懒建）而不是只查 `bots.get`。
-                     * 房间真不存在时 `roomOf` 返回 undefined —— 那时才报错。
+                     * 所以这里该 `chatOf`（它会懒建）而不是只查 `bots.get`。
+                     * 房间真不存在时 `chatOf` 返回 undefined —— 那时才报错。
                      */
-                    const target = roomOf(toRoomId);
+                    const target = chatOf(toRoomId);
                     if (target === undefined) return { ok: false as const, error: `房间 ${toRoomId} 不存在` };
-                    const source = roomOf(fromRoomId);
+                    const source = chatOf(fromRoomId);
                     const bot = source?.member(fromBotId);
                     if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在房间' };
                     // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
@@ -658,7 +658,7 @@ function botOf(spec: Chat): BotRuntime {
         actor = new BotRuntime(deps);
         bots.set(spec.id, actor);
         // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
-        store.saveRoom(spec);
+        store.saveChat(spec);
         // 落库之后派生值才存在（见上）：内存 spec 是这次 list 的来源，必须当场补齐
         adoptDerived(spec);
     }
@@ -701,7 +701,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
             // 成员自愈（2026-12-05 实测踩到）：成员现在由 `membersOf` 现派生（2026-12-10 删了
             // `room_members`），所以只要重建 actor 就能拿到最新名单 —— 不再需要「先写库再重建」。
             if (actor === undefined || actor.member(botId) === undefined) {
-                const room = store.listRooms().find((item) => item.id === roomId);
+                const room = store.listChats().find((item) => item.id === roomId);
                 if (room !== undefined) {
                     bots.delete(roomId);
                     actor = botOf({ ...room, members: membersOf(room.id, room.type) });
@@ -765,7 +765,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
             actor.update({ data });
         },
         refreshRoom: (roomId) => {
-            const room = store.listRooms().find((item) => item.id === roomId);
+            const room = store.listChats().find((item) => item.id === roomId);
             if (room === undefined) return;
             bots.delete(roomId);
             botOf(room);
@@ -791,7 +791,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
          *   重算成员不该把人设的东西抹掉。
          */
         setRoomMembers: (roomId, botIds) => {
-            const room = store.listRooms().find((item) => item.id === roomId);
+            const room = store.listChats().find((item) => item.id === roomId);
             if (room === undefined) return;
             const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
             const personaOf = new Map(room.members.map((member) => [member.botId, member.persona] as const));
@@ -903,15 +903,15 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
  * 一辈子不构造，会话文件一次都不读。
  *
  * 为什么允许 `rooms` 比库里的房间少：`rooms` 从「全部房间的真源」退化成
- * 「**已激活房间的缓存**」。真源是 `store.listRooms()`。任何遍历「所有房间」的地方
+ * 「**已激活房间的缓存**」。真源是 `store.listChats()`。任何遍历「所有房间」的地方
  * （侧栏 / 活动帧 / 角色刷新）都不能再拿 `bots.values()` 当全集 —— 详见各调用点的注释。
  */
-function roomOf(id: string): BotRuntime | undefined {
+function chatOf(id: string): BotRuntime | undefined {
     const hot = bots.get(id);
     if (hot !== undefined) return hot;
-    const spec = store.listRooms().find((room) => room.id === id);
+    const spec = store.listChats().find((room) => room.id === id);
     /*
-     * 成员得现派生（2026-12-10，`room_members` 已删）：`listRooms()` 只给任务 / 项目房派生成员，
+     * 成员得现派生（2026-12-10，`room_members` 已删）：`listChats()` 只给任务 / 项目房派生成员，
      * 工作流房的名单得由宿主按 `flow_runs` 拼 —— 直接拿库里那份当 spec，工作流房会是零成员。
      */
     return spec === undefined ? undefined : botOf({ ...spec, members: membersOf(spec.id, spec.type) });
@@ -919,7 +919,7 @@ function roomOf(id: string): BotRuntime | undefined {
 
 /** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
 function requireRoom(id: string): BotRuntime {
-    const actor = roomOf(id);
+    const actor = chatOf(id);
     if (actor === undefined) throw new Error(`房间不存在：${id}`);
     return actor;
 }
@@ -958,7 +958,7 @@ function roomTitleOf(room: Chat): string {
  * 也从 `seed=…` 变成 `bootstrap=…`。
  *
  * **不种任何示例容器**：以前这里写死 `proj:diy` / `proj:cops` / `task:t-001` 三个常量，
- * 注释说「只在全新数据根里建」，实现却无条件把三个房间 `saveRoom` 回去 —— 用户删掉的
+ * 注释说「只在全新数据根里建」，实现却无条件把三个房间 `saveChat` 回去 —— 用户删掉的
  * 示例房间重启就复活。示例数据属于开发材料，住 `./sha.sh seed`（`scripts/seed-diy2-sample.mts`），
  * 启动路径只认库。
  *
@@ -967,8 +967,8 @@ function roomTitleOf(room: Chat): string {
  * 不建「每容器一个 bot」—— 老库的 35 个 bot 已由 db.ts 的 migrateBots 折成角色。
  */
 async function bootstrapBots(): Promise<void> {
-    // `listRooms` 只取一次：原先为「修孤儿类型」和「实例化」各读了一遍（同一份数据，两次全表）。
-    const rooms = timed('bootstrap.listRooms', () => store.listRooms(), 20);
+    // `listChats` 只取一次：原先为「修孤儿类型」和「实例化」各读了一遍（同一份数据，两次全表）。
+    const rooms = timed('bootstrap.listChats', () => store.listChats(), 20);
 
     // 先修一遍孤儿类型：某个类型的角色被删光（手改库 / 老库迁进来的自定义类型）时，
     // 那类房间会零成员 —— 派生不出人，发消息没人应答。补一个默认角色把它救回来。
@@ -982,7 +982,7 @@ async function bootstrapBots(): Promise<void> {
             `bootstrap.room[${spec.id}]`,
             () => {
                 /*
-                 * `saveRoom` 与成员表都不在这里写了（2026-12-10，u235 步 D）：
+                 * `saveChat` 与成员表都不在这里写了（2026-12-10，u235 步 D）：
                  * 成员是 `membersOf` 派生的，`room_members` 已经退役。
                  * 这一段保留只为打点（真库实测这里是启动卡顿的全部来源，得能按房间看耗时）。
                  */
@@ -999,7 +999,7 @@ async function bootstrapBots(): Promise<void> {
         // 期间事件循环卡 3~5 秒（`[diy2:lag]` 那一排）。
         //
         // 而启动期**根本不需要 actor**：侧栏要的数据全在 `store` 里，续跑也只针对
-        // 少数「上次没跑完」的房间。现在 actor 由 `roomOf()` 按需懒建 ——
+        // 少数「上次没跑完」的房间。现在 actor 由 `chatOf()` 按需懒建 ——
         // 没人打开的房间，会话文件一次都不读。
         //
         // 续跑也不在这里点火（2026-11-29 起就是）：入口在 listen 之后调 `app.resume()`。
@@ -1176,7 +1176,7 @@ function tooLargeDraft(value: unknown): boolean {
  * 行的形状：**房间骨架 + 域字段摊平**，没有 `data` 这一层（2026-12-11，u248「消除 room」）。
  *
  * `room.data` 是房间替域对象抄的一份快照 —— 名字 / 状态 / 编号 / 归属 / 目录的真源分别在
- * task / project / `flow_runs` 上，`listRooms()` 时从域现拼出来（`flowRoomData` 等），再塞进
+ * task / project / `flow_runs` 上，`listChats()` 时从域现拼出来（`flowRoomData` 等），再塞进
  * `data` 这一层。UI 因此得写 `room.data['status']` —— 读的人看不出这东西是谁说的，
  * 还容易以为房间自己存了状态。
  *
@@ -2118,11 +2118,11 @@ export async function createDiy2App(opts: {
                 data: type === 'task' ? { status: 'open', title: name, ...input.data } : { name, ...input.data },
                 members: membersOf(id, type),
             };
-            store.saveRoom(spec);
+            store.saveChat(spec);
             botOf(spec);
             // 回包与 `chat.list` **同一个形状**（域字段摊平、没有 `data`）——
             // 否则调用方要按「哪条命令」决定读 `room.data.number` 还是 `room.number`（2026-12-11 u248）
-            return domainRowOf(store.listRooms().find((room) => room.id === id) ?? spec);
+            return domainRowOf(store.listChats().find((room) => room.id === id) ?? spec);
         };
 
         const updateDomainRoom = (input: {
@@ -2152,7 +2152,7 @@ export async function createDiy2App(opts: {
                     ? [
                           input.id,
                           ...store
-                              .listRooms()
+                              .listChats()
                               .filter((room) => room.data['projectId'] === input.id)
                               .map((room) => room.id),
                       ]
@@ -2160,7 +2160,7 @@ export async function createDiy2App(opts: {
             for (const roomId of victims) {
                 bots.get(roomId)?.stop();
                 bots.delete(roomId);
-                store.deleteRoom(roomId);
+                store.deleteChat(roomId);
                 broadcast(roomId, { kind: 'done' });
             }
             return { id: input.id, deleted: victims };
@@ -2299,7 +2299,7 @@ export async function createDiy2App(opts: {
                     const pendingAsks = store.pendingAsksByRoom();
                     const queuedAll = store.queuedByRoom();
                     const rows: BotRow[] = [];
-                    for (const spec of store.listRooms()) {
+                    for (const spec of store.listChats()) {
                         const hot = bots.get(spec.id);
                         // 一个快照拿全（2026-12-12，u262）：在跑 / 排队 都从它推，不再各问一个方法
                         const snapshots = hot?.snapshots() ?? [];
@@ -2417,7 +2417,7 @@ export async function createDiy2App(opts: {
                     const started: Array<{ roomId: string; botIds: string[] }> = [];
                     const skipped: Array<{ roomId: string; botId: string; reason: string }> = [];
                     for (const [roomId, botIds] of byRoom) {
-                        const actor = roomOf(roomId);
+                        const actor = chatOf(roomId);
                         if (actor === undefined) {
                             for (const botId of botIds) skipped.push({ roomId, botId, reason: '房间不存在' });
                             continue;
@@ -2479,14 +2479,14 @@ export async function createDiy2App(opts: {
                      * **房间全集从库里取，不从 `rooms` 取**（2026-12-08 懒建）。
                      *
                      * `rooms` 现在是「已激活的缓存」：没打开过的房间不在里面。而侧栏要的是
-                     * **全部**房间 —— 那是 `store.listRooms()`。
+                     * **全部**房间 —— 那是 `store.listChats()`。
                      *
                      * 这一改正是启动提速的关键：以前这条 RPC 遍历 `bots.values()`，
                      * 而 `rooms` 装满 83 个房间的前提是启动时把它们全构造出来。现在
-                     * 列表只读库（本来就这么设计：`listRooms` 是投影），一个 actor 都不用建。
+                     * 列表只读库（本来就这么设计：`listChats` 是投影），一个 actor 都不用建。
                      */
                     // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
-                    const allRooms = store.listRooms().map((room) => {
+                    const allRooms = store.listChats().map((room) => {
                         // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
                         // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
                         adoptRepo(room);
@@ -2567,9 +2567,9 @@ export async function createDiy2App(opts: {
                  * （2026-12-11，u248「消除 room」）：全仓零调用。
                  *
                  * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
-                 *   · 工作流房的判据改成从 `flow_runs` 派生（`roomStatusOf(房)`，见 db.ts）；
+                 *   · 工作流房的判据改成从 `flow_runs` 派生（`chatStatusOf(房)`，见 db.ts）；
                  *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
-                 * 内部那套 `BotRuntime.pause()/halt()/resume()` 与 `store.roomStatusOf` 保留 ——
+                 * 内部那套 `BotRuntime.pause()/halt()/resume()` 与 `store.chatStatusOf` 保留 ——
                  * `recover()` 仍按它甄别「重启后要不要续跑」。
                  */
                 history: async ({ input }) => {
@@ -3422,7 +3422,7 @@ export async function createDiy2App(opts: {
                      * 那正是这次刚从启动路径上摘掉的 N+1（见 bootstrap 提速那个提交）。
                      */
                     const pending = store.pendingByRoom();
-                    const roomTitles = new Map(store.listRooms().map((room) => [room.id, roomTitleOf(room)] as const));
+                    const roomTitles = new Map(store.listChats().map((room) => [room.id, roomTitleOf(room)] as const));
                     /*
                      * **「正在跑」不算「上次没跑完」**（2026-12-08 用户报的）。
                      *
@@ -3495,7 +3495,7 @@ export async function createDiy2App(opts: {
                      */
                     const resumedRooms: string[] = [];
                     for (const roomId of input.rooms ?? []) {
-                        const actor = roomOf(roomId);
+                        const actor = chatOf(roomId);
                         if (actor === undefined) continue;
                         resumedRooms.push(roomId);
                         void actor.recover().catch((error: unknown) => {
@@ -3571,11 +3571,11 @@ export async function createDiy2App(opts: {
         /*
          * 存在性检查**不激活房间**（2026-12-08 懒建）。
          *
-         * `hasRoom` 只是「订这个房间之前先确认它还在」—— 拿它去 `roomOf()` 会在**订阅那一刻**
+         * `hasRoom` 只是「订这个房间之前先确认它还在」—— 拿它去 `chatOf()` 会在**订阅那一刻**
          * 就把 actor 建出来，等于「打开侧栏里每个房间的流」= 全量构造，懒建白做。
          * 判据查库就行（一次主键点查）。
          */
-        hasRoom: (roomId) => store.listRooms().some((room) => room.id === roomId),
+        hasRoom: (roomId) => store.listChats().some((room) => room.id === roomId),
         bind: bindDiy2Api,
     });
 

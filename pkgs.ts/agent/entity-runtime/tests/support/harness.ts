@@ -168,7 +168,7 @@ export function makeRoom(
      * 房间**必须在域表里存在**（2026-12-11 改，u249）：`events` 的写入路径会先问
      * 「这个房存在吗」（`readEntity`），而它现在查的是 tasks / projects / flow_runs。
      *
-     * 以前这里只插一行 `entities` 身份（省掉建项目，免得 `listRooms()` 多出一个房间）。
+     * 以前这里只插一行 `entities` 身份（省掉建项目，免得 `listChats()` 多出一个房间）。
      * 身份表删掉之后，夹具改用**一行 tasks**：它既回答「这个房存在」，又不会像 `projects`
      * 那样让「遍历所有房间投递」的用例多收到一条。
      */
@@ -278,7 +278,7 @@ export function makeRoom(
         bots: () =>
             options.bots === undefined
                 ? (() => {
-                      const chats = new Map(store.listRooms().map((room) => [room.id, room] as const));
+                      const chats = new Map(store.listChats().map((room) => [room.id, room] as const));
                       return store.listBots().map((row) => {
                           const fixture = roles.find((bot) => bot.id === row.id);
                           // 名字与 server 同一口径：依附对象的名字；认不出退成 `bot`
@@ -318,7 +318,7 @@ export function makeRoom(
         modelCalls,
         // 模拟进程重启：同一个 store 重新装配一个 BotRuntime（房间元数据也从库里读）
         rebuild: () =>
-            makeRoom({ ...options, store, spec: store.listRooms().find((room) => room.id === spec.id) ?? spec }),
+            makeRoom({ ...options, store, spec: store.listChats().find((room) => room.id === spec.id) ?? spec }),
         items: () => store.itemsOf(spec.id),
         subscribe: (listener) => {
             listeners.add(listener);

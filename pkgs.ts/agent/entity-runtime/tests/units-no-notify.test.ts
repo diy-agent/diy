@@ -69,7 +69,7 @@ function taskRoom(): Chat {
 describe('账本 / 日志不投递进会话窗口（##236）', () => {
     it('bot 调 unit_add 与 journal：档案与日志都落了，时间线里没有 notify 卡片', async () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(taskRoom());
+        store.saveChat(taskRoom());
 
         const h = makeRoom({
             realAgent: true,

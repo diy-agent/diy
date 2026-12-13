@@ -7,7 +7,7 @@
 //   期间事件循环卡 3~5 秒（`[diy2:lag]` 那一排）。
 //
 // 改法：`rooms` 从「全部房间的真源」退化成「**已激活房间的缓存**」；
-//   `bootstrapBots()` 只写成员表，不构造 actor；actor 由 `roomOf()` 按需懒建。
+//   `bootstrapBots()` 只写成员表，不构造 actor；actor 由 `chatOf()` 按需懒建。
 //   侧栏要的状态改从库查（`queuedByRoom` / `pendingAsksByRoom` / `unreadByRoom`）。
 //
 // 这个测试守两件事，缺一样这轮优化就等于用「功能丢失」换速度：
@@ -90,7 +90,7 @@ describe('启动不构造房间 actor（懒建）', () => {
             try {
                 expect(ids).toEqual(
                     db
-                        .listRooms()
+                        .listChats()
                         .map((room) => room.id)
                         .sort(),
                 );
