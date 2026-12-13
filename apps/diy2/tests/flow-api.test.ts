@@ -33,7 +33,7 @@ function makeFlow(): {
     events: { roomId: string; text: string }[];
     /** `setRoomMembers` 的调用记录：推送 spec 后成员要整体换掉（u184） */
     members: { roomId: string; botIds: string[] }[];
-    /** `actorOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
+    /** `botOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
     specs: { roomId: string; botIds: string[] }[];
     /** `updateRoomData` 的调用记录：每个阶段的状态推成什么样（界面读的就是它） */
     roomData: { roomId: string; data: Record<string, unknown> }[];
@@ -65,7 +65,7 @@ function makeFlow(): {
     /** 推送 spec 后「房间成员整体设成这批」的调用记录（u184） */
     const members: { roomId: string; botIds: string[] }[] = [];
     /**
-     * `actorOf(spec)` 收到的 spec 记录：**起跑那一刻的房间成员**只有这里看得到
+     * `botOf(spec)` 收到的 spec 记录：**起跑那一刻的房间成员**只有这里看得到
      * （2026-12-10 起成员不再落库，`store.listRooms()` 对工作流房不给成员）。
      */
     const specs: { roomId: string; botIds: string[] }[] = [];
@@ -78,7 +78,7 @@ function makeFlow(): {
     let lastActivity: number | undefined;
     const flow = createFlowHost({
         store,
-        actorOf: (spec) => {
+        botOf: (spec) => {
             specs.push({ roomId: spec.id, botIds: spec.members.map((member) => member.botId) });
             return {
             spec,

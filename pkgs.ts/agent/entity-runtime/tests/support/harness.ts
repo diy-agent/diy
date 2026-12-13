@@ -278,11 +278,11 @@ export function makeRoom(
         bots: () =>
             options.bots === undefined
                 ? (() => {
-                      const rooms = new Map(store.listRooms().map((room) => [room.id, room] as const));
+                      const chats = new Map(store.listRooms().map((room) => [room.id, room] as const));
                       return store.listBots().map((row) => {
                           const fixture = roles.find((bot) => bot.id === row.id);
                           // 名字与 server 同一口径：依附对象的名字；认不出退成 `bot`
-                          const room = rooms.get(row.domainId ?? '');
+                          const room = chats.get(row.domainId ?? '');
                           const label = room === undefined ? '' : String(room.data['name'] ?? room.data['title'] ?? '');
                           return botOf(row, label !== '' ? label : (fixture?.name ?? 'bot'), {
                               color: fixture?.color,

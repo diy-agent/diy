@@ -421,7 +421,7 @@ describe('实体 + 域表', () => {
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {
         const store = openTestStore(':memory:');
         expect(store.saveTask(taskInput('t', { updatedAt: 1_000 })).updatedAt).toBe(1_000);
-        // 同样的内容再存一遍（actorOf 每次启动都这么干）：不盖时间
+        // 同样的内容再存一遍（botOf 每次启动都这么干）：不盖时间
         expect(store.saveTask(taskInput('t', { updatedAt: 2_000 })).updatedAt).toBe(1_000);
         expect(store.saveTask(taskInput('t', { updatedAt: 3_000, title: '改名' })).updatedAt).toBe(3_000);
     });
@@ -887,7 +887,7 @@ describe('unit（需求账本树的节点）', () => {
     });
 
     it('saveRoom 不会抹掉聚焦：启动 bootstrap 重存一遍，`tasks.focus_unit` 还在', () => {
-        // 2026-12-09 实测：lab 启动后「现在」块空了 —— bootstrapRooms 会 saveRoom 重存任务，
+        // 2026-12-09 实测：lab 启动后「现在」块空了 —— bootstrapBots 会 saveRoom 重存任务，
         // 而 roomToTask 从 Chat.data 拼（老 rooms 没有聚焦这一维），不续着走就会写成 null。
         const store = openTestStore(':memory:');
         store.saveRoom(room);
