@@ -1279,7 +1279,9 @@ function fuzzyMatch(query: string, target: string): boolean {
  */
 function SkillDetailCard({ skill }: { skill: SkillRow }): React.JSX.Element {
     return (
-        <div className="mb-1 rounded-md border bg-muted/40 p-2">
+        /* `bg-muted`（不带 /NN）= **不透明**：2026-12-12 用户「detail 现在是透明的改为非透明」。
+           半透明的底叠在弹层上会映出后面的聊天内容，读长描述很毛。 */
+        <div className="mt-1 rounded-md border bg-muted p-2">
             <div className="flex items-baseline gap-2 whitespace-nowrap">
                 <span className="font-mono text-xs text-foreground">{skill.name}</span>
                 <span className="text-[10px] text-muted-foreground">{skill.source}</span>
@@ -1752,9 +1754,8 @@ function Composer({
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
                 )}
                 {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
-                    /* 主从：上面一张「当前选中项」的详情卡，下面是列表（2026-12-12 用户要求） */
+                    /* 主从：**列表在上、详情在下**（2026-12-12 用户第二轮：list 放上面、detail 放下面） */
                     <div className="absolute inset-x-0 bottom-full mb-1 flex flex-col gap-1">
-                        {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
                     <ul
                         ref={slashListRef}
                         role="listbox"
@@ -1783,6 +1784,7 @@ function Composer({
                             </li>
                         ))}
                     </ul>
+                        {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
                     </div>
                 )}
                 {/* 结构：第一行 = 文本域 + 右侧「+ / 发送」；第二行 = 底栏 chips。
@@ -1988,9 +1990,6 @@ function PlusMenu({
                                 placeholder="过滤技能…"
                                 className="mb-1 w-full rounded-md border bg-background px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
                             />
-                            {/* 主从：选中项（悬停 / 第一条）的完整信息 —— 描述在这里可以折行，
-                                列表行就不用了 */}
-                            {detail !== null && <SkillDetailCard skill={detail} />}
                             {/* 横竖都能滚：行**不折行**（一折就把每行撑成两行，列表变一坨） */}
                             <div className="max-h-64 overflow-auto">
                                 {skillMatches.length === 0 ? (
@@ -2023,6 +2022,8 @@ function PlusMenu({
                                     ))
                                 )}
                             </div>
+                            {/* 详情在**列表下方**（2026-12-12 用户：list 放上面、detail 放下面） */}
+                            {detail !== null && <SkillDetailCard skill={detail} />}
                         </>
                     ) : (
                         <>
