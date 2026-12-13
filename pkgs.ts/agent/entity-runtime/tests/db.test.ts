@@ -328,11 +328,10 @@ describe('任务日志（journal）', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('删房间连带清掉它名下所有的行（items / journal / unit_events / asks / deliveries）', () => {
+    it('删房间连带清掉它名下所有的行（items / journal / asks / deliveries）', () => {
         const store = openTestStore(':memory:');
         store.saveChat(room);
         store.appendJournal(room.id, { kind: 'progress', text: 'x' });
-        store.appendUnitEvent({ taskId: room.id, event: 'task.unit.added', data: { unit: 'u1' } });
         store.db
             .prepare('INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)')
             .run('ask-1', room.id, 100, JSON.stringify({ questions: [] }), 'pending');
@@ -357,7 +356,6 @@ describe('任务日志（journal）', () => {
             ['deliveries', 0],
         ]);
         expect(store.journalOf(room.id)).toEqual([]);
-        expect(store.unitEventsOf(room.id)).toEqual([]);
     });
 });
 
@@ -884,19 +882,6 @@ describe('unit（需求账本树的节点）', () => {
         expect(() => store.saveUnit({ taskId: 't1', id: 'u9', requirement: 'x', status: 'open' })).toThrow(
             /不存在/,
         );
-    });
-
-    it('saveChat 不会抹掉聚焦：启动 bootstrap 重存一遍，`tasks.focus_unit` 还在', () => {
-        // 2026-12-09 实测：lab 启动后「现在」块空了 —— bootstrapBots 会 saveChat 重存任务，
-        // 而 roomToTask 从 Chat.data 拼（老 rooms 没有聚焦这一维），不续着走就会写成 null。
-        const store = openTestStore(':memory:');
-        store.saveChat(room);
-        const unit = store.saveUnit({ taskId: room.id, requirement: '要做的事', status: 'open' });
-        store.setUnitFocus(room.id, unit.id);
-        expect(store.unitFocusOf(room.id)).toBe(unit.id);
-
-        store.saveChat(room); // 等价于重启时那一次重存
-        expect(store.unitFocusOf(room.id)).toBe(unit.id);
     });
 
     it('换字段不换身份：改 title / status / owner 之后 id、seq、createdAt 都不动', () => {

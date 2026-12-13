@@ -70,7 +70,6 @@ interface GoalDetail {
     requirement: string;
     number: number;
     status: 'open' | 'closed';
-    owner: string;
 }
 
 /** roomId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
@@ -97,7 +96,6 @@ function ensureGoals(roomId: string, onLoaded: () => void): void {
                     requirement: row.requirement,
                     number: row.number,
                     status: row.status,
-                    owner: row.owner,
                 });
             }
             goalCache.set(roomId, map);
@@ -117,7 +115,7 @@ function shortLine(text: string, max = 26): string {
 }
 
 /**
- * 需求号 chip：`#41` → 渲染时就把标题写出来（不用悬停），悬停看状态与 owner。
+ * 需求号 chip：`#41` → 渲染时就把标题写出来（不用悬停），悬停看状态。
  *
  * **点击不改状态**（2026-12-12 用户：不要动 focus），只把左栏账本定位到这一条并闪一下。
  */
@@ -138,7 +136,9 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
     const subtitle =
         detail === undefined
             ? '账本里的需求编号'
-            : `${detail.status === 'closed' ? '已完成' : '进行中'}${detail.owner === '' ? '' : ` · 在实现：${detail.owner}`}`;
+            : detail.status === 'closed'
+              ? '已完成'
+              : '进行中';
 
     return (
         <InlineCitation>

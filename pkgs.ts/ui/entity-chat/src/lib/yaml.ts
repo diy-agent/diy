@@ -170,20 +170,6 @@ const FIELD_ORDER = [
 /** 库里存成 JSON 字符串的列（`todos` / `review_notes`）—— 解开成真列表，人才不用眯着眼数引号 */
 const JSON_COLUMNS = new Set(['todos', 'review_notes', 'checks']);
 
-/**
- * `task_units` 的一行 → 可读 YAML。
- * 三件事：字段排序、内嵌 JSON 解开、时间戳成本地时间；**一条都不删**（NULL 与空串照留，源码视图的本分）。
- */
-export function unitRowToYaml(row: Record<string, unknown>): string {
-    const keys = Object.keys(row);
-    const ordered = [...FIELD_ORDER.filter((k) => keys.includes(k)), ...keys.filter((k) => !FIELD_ORDER.includes(k))];
-    const view: Record<string, unknown> = {};
-    for (const key of ordered) {
-        const v = row[key];
-        view[key] = decodeCell(key, v);
-    }
-    return toYamlText(view);
-}
 
 /**
  * 工具输出 / 任意对象 → 展示用 YAML（`todos` 这类 JSON 列先解开）。

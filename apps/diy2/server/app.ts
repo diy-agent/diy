@@ -1997,12 +1997,13 @@ export async function createDiy2App(opts: {
     }
 
     /**
-     * 任务的需求账本视图：`unitBoard` + 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）。
+     * 任务的需求账本视图：`unitBoard` + 当前批次。
      *
-     * 为什么收成一个函数：`units.get / list / text / focus` 四条 RPC 都要同一份推导 ——
-     * 少传一处 `focus`，界面上的「现在」块就与模型看到的 `units.focus` 对不上（2026-12-09）。
+     * 为什么收成一个函数：`units.get / list / text` 三条 RPC 都要同一份推导 ——
+     * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
+     * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
      */
-    const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.taskOf(taskId)?.focusUnit ?? null);
+    const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.activeBatchOf(taskId));
 
     /*
      * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
@@ -3158,19 +3159,14 @@ export async function createDiy2App(opts: {
                  *
                  * 2026-11-27：`steps`（挂在需求下的步骤行）随 `kind = 'step'` 一起退役。
                  */
-                raw: async ({ input }) => {
-                    const row = store.rawUnit(input.id, input.unit);
-                    if (row === undefined) throw new Error(`没有这条需求：${input.unit}`);
-                    const journal = store.journalOf(input.id, 400).filter((entry) => entry.unit === input.unit);
-                    // 键名用 `events`：`journal` 在传输层已经是别的东西（任务日志列表），同名会打架
-                    return { table: 'task_units', row, events: journal };
-                },
                 list: async ({ input }) => {
                     const board = boardOf(input.id);
                     // 「来自哪句话」要能当场核对：光有 message id，人还得自己点进去看是谁说的。
                     // 所以这里把 source 解开成「发言人 + 原话」贴上（纯函数 `withSourceQuotes`），
                     // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
                     const ids = board.rows.map((row) => row.source).filter((id) => id !== '');
+                    // 账本一眼要看的是「现在做哪一批」（2026-12-12）：批级内容（怎么做 / 统一的勾 /
+                    // 验收场景 / worktree）只在批上，`boardOf` 已经带回来了（不在这里再查一次）。
                     return withSourceQuotes(board, sourceQuotesOf(store.itemsByIds(ids)));
                 },
                 /**
@@ -3182,43 +3178,17 @@ export async function createDiy2App(opts: {
                  */
                 text: async ({ input }) => unitsContextText(boardOf(input.id)),
                 /**
-                 * 人写一条批注（2026-12-10 用户裁：「验收不满意时如何批注」）。
+                 * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
+                 * `task_units` 与 `task_batches` 的原始行，不补缺省、不做视图投影。
                  *
-                 * 三态一条批注，写手各不相同：
-                 * - 人写 → 待改（bot 的活）；条目顺手回到 `open`（不满意就不算完成）；
-                 * - bot 用 `unit_update notes` 盖上「我改完了」→ 待复查（人的活）；
-                 * - 人点「完成」（`units.accept`）→ 收掉（`resolved=true`，不删）。
-                 *
-                 * 为什么单开一列而不是复用 todo：bot 不该能把人写的话勾掉。
+                 * 为什么和 `text` 分成两个方法：`text` 是**装配产物**（同一份事实算成
+                 * 模型读的 YAML），人核对时既想知道「库里到底存了什么」，也想看「模型读到什么」——
+                 * 两者混成一个面板，就会把投影当成原文。
                  */
-                annotate: async ({ input }) => {
-                    const unit = store.unitOf(input.id, input.unit);
-                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
-                    const text = input.text.trim();
-                    if (text === '') throw new Error('批注不能为空 —— 说清楚哪里不行');
-                    const nextNo = unit.reviewNotes.length + 1;
-                    store.saveUnit({
-                        taskId: input.id,
-                        id: unit.id,
-                        requirement: unit.requirement,
-                        plan: unit.plan,
-                        todos: unit.todos,
-                        reviewNotes: [
-                            ...unit.reviewNotes,
-                            {
-                                id: `n${String(nextNo)}`,
-                                at: Date.now(),
-                                text,
-                                botDone: false,
-                                reply: '',
-                                resolved: false,
-                            },
-                        ],
-                        status: 'open',
-                        owner: unit.owner,
-                    });
-                    return { ok: true, notes: nextNo };
-                },
+                storage: async ({ input }) => ({
+                    units: store.listUnits(input.id),
+                    batches: store.listBatches(input.id),
+                }),
                 /**
                  * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
                  *
@@ -3244,17 +3214,6 @@ export async function createDiy2App(opts: {
                     return { ok: true, requirement };
                 },
                 /**
-                 * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构，「在做」= 任务级的一条聚焦）。
-                 *
-                 * 人的点与 agent 的 `unit_focus` 写同一列（`tasks.focus_unit`）—— 「人的点覆盖它」
-                 * 不需要另一套优先权，谁后写就是最新意图。指到已关闭 / 不存在的条由 store 拒掉。
-                 */
-                focus: async ({ input }) => {
-                    store.setUnitFocus(input.id, input.unit);
-                    const board = boardOf(input.id);
-                    return { focus: board.focus, focusRow: board.rows.find((row) => row.id === board.focus) ?? null };
-                },
-                /**
                  * **完成**（2026-12-10 用户裁：把「等你验收 / 关闭」合并成「完成 / 取消」两颗按钮）。
                  *
                  * 人的两个动作，二选一：
@@ -3278,7 +3237,6 @@ export async function createDiy2App(opts: {
                         status: 'closed',
                         owner: unit.owner,
                     });
-                    if (store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
                     return {
                         ok: true,
                         done: unit.todos.filter((todo) => todo.done).length,
@@ -3286,6 +3244,79 @@ export async function createDiy2App(opts: {
                         resolvedNotes: unit.reviewNotes.filter((note) => !note.resolved).length,
                         status: 'closed',
                     };
+                },
+                /**
+                 * **整批收**（2026-12-12 用户裁）：同一批里 bot 全勾完、人还没验的，一次收掉。
+                 *
+                 * 判据复用 `unitBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
+                 * 两套判据迟早会分叉，而这一页恰恰是人在核对「我说的一批到底指哪几条」。
+                 * 没做完 / 已关的原样留着，返回里点名 `skipped`：不静默只收一半。
+                 * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
+                 */
+                acceptBatch: async ({ input }) => {
+                    // 收批走仓储层那一条（2026-12-12 批次成实体后它按**批号**收）：
+                    // todo 没勾完直接报错、requirements 里还 open 的一次关掉、批次变 closed。
+                    // 逐条验收仍走 `units.accept`，这里只是把「点 N 次」变成「点 1 次」。
+                    const result = store.acceptBatch(input.id, input.batch);
+                    return { ok: true, batch: result.batch, closed: result.closed };
+                },
+                /**
+                 * 批次的读写口（2026-12-12）：一个任务同时只有一批，所以只需要
+                 * 「看 / 开（改）/ 踢出 / 放弃」四个动作 —— 不造排队、优先级、多批并行。
+                 */
+                batch: {
+                    list: async ({ input }) => ({
+                        batches: store.listBatches(input.id),
+                        active: store.activeBatchOf(input.id) ?? null,
+                    }),
+                    save: async ({ input }) => {
+                        const batch = store.saveBatch({
+                            taskId: input.id,
+                            ...(input.batchId === undefined ? {} : { id: input.batchId }),
+                            ...(input.title === undefined ? {} : { title: input.title }),
+                            ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
+                            ...(input.plan === undefined ? {} : { plan: input.plan }),
+                            ...(input.accept === undefined ? {} : { accept: input.accept }),
+                            ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
+                            ...(input.git === undefined ? {} : { git: input.git }),
+                            ...(input.todos === undefined
+                                ? {}
+                                : {
+                                      todos: input.todos.map((todo, index) => ({
+                                          id: todo.id ?? `c${String(index + 1)}`,
+                                          text: todo.text,
+                                          done: todo.done === true,
+                                          note: todo.note ?? '',
+                                      })),
+                                  }),
+                        });
+                        return { ok: true, batch };
+                    },
+                    remove: async ({ input }) => ({
+                        ok: true,
+                        batch: store.dropBatchRequirement(input.id, input.unit, input.batchId),
+                    }),
+                    close: async ({ input }) => {
+                        const id = input.batchId ?? store.activeBatchOf(input.id)?.id;
+                        if (id === undefined) throw new Error('这个任务没有当前批次');
+                        // 只关批、不动条目：条目回待选池（是「不做了」而不是「都做完了」）
+                        return { ok: true, batch: store.saveBatch({ taskId: input.id, id, status: 'closed' }) };
+                    },
+                    /**
+                     * 人写一条批注（2026-12-13 用户裁：**只在批次卡上写，永远对整批**）。
+                     *
+                     * 为什么不在条目上写：bot 一轮干的是一整批，两份记录它要读两处；
+                     * 而且「这几条都不行 / 这批方向错了」这类话没有单条可以挂。
+                     */
+                    annotate: async ({ input }) => ({
+                        ok: true,
+                        batch: store.annotateBatchNote(input.id, input.text, input.batchId),
+                    }),
+                    /** 人收掉一条批注：`check → done`（bot 只能盖章，收掉必须是人） */
+                    resolveNote: async ({ input }) => ({
+                        ok: true,
+                        batch: store.resolveBatchNote(input.id, input.noteId, input.batchId),
+                    }),
                 },
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
@@ -3308,8 +3339,6 @@ export async function createDiy2App(opts: {
                         status: closed ? 'closed' : 'open',
                         owner: unit.owner,
                     });
-                    // 关掉的同时清聚焦：界面上「现在」不该指着一条已收口的卡
-                    if (closed && store.unitFocusOf(input.id) === unit.id) store.setUnitFocus(input.id, null);
                     return { ok: true, status: closed ? 'closed' : 'open' };
                 },
             },

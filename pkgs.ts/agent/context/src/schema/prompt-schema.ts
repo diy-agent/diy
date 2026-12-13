@@ -75,16 +75,11 @@ export type FactsCell = z.infer<typeof FactsCellSchema>;
  * 任务分解图里的一个 unit 引用（只给定位与原因所需的最小信息）。
  * 正文（body）不进上下文：要全文用 `unit_get`。
  *
- * 两种粒度：`UNIT_HEAD`（只有 id + 标题，给 ready / doing 这些行动指令）与 `UNIT_REF`
+ * 两种粒度：`UNIT_REF`
  * （+ deps，给 `layers` 里的全图）。blocked / done 不单列 —— 它们是 `layers` 的派生读法。
  */
 /** 一条 unit 在「行动指令」里的样子：只点名 id + 需求首行（2026-12-09 起没有 title 字段） */
-const UNIT_HEAD = z.object({
-    id: z.string().describe('unit id（任务内唯一；就是工具参数里的 id，如 u3）'),
-    requirement: z
-        .string()
-        .describe('需求的首行短形态（截断；全文用 unit_get —— 不要凭它猜细节）'),
-});
+
 
 /**
  * 注入 globals 的**契约（单一真源）**：
@@ -315,44 +310,70 @@ export const AssembleGlobalsSchema = z.object({
     units: z
         .object({
             /**
-             * 现在这一轮做的那一条（`tasks.focus_unit`，任务级**单值**）。
+             * **当前工作包**（2026-12-12 用户裁「批次是容器」）：批级内容只在这一份。
              *
-             * 2026-12-09 用户裁：卡和任务同构，状态只剩 open / closed，「在做」不是状态而是
-             * 这个指针 —— 所以这里给出 id / number / requirement 三个字段（模型复述时要念「#号 + 需求首行」）。
-             * 没有聚焦就不出这个键（不造 `focus: null` 的空壳）。
+             * 没有当前批就不出这个键（不造 `batch: null` 的空壳）。
              */
-            focus: UNIT_HEAD.extend({ number: z.number().int() })
-                .optional()
-                .describe('这一轮就做它（任务级只可能有一条）；换它用 unit_focus'),
-            ready: z.array(UNIT_HEAD).describe('现在能挑的（open 且不是 focus）—— 没有 focus 时「该做什么」看它'),
-            waiting: z
-                .array(UNIT_HEAD)
-                .optional()
-                .describe(
-                    '**做完等你验收的**（bot 把 checks 全勾上、人还没勾）：在正文里跟人说一句「#N 等你验收」，' +
-                        '别自己关（关闭权在人）；没有就不出这个键',
-                ),
-            tree: z
-                .array(z.string())
-                .optional()
-                .describe(
-                    '需求账本清单（一行一条，平铺）：`- [x] 标题 (id)` 的标记 x=已关闭 / ~=现在聚焦 / >=现在能挑；' +
-                        '账本只有一级（2026-12-09）。清单只记「要做成哪些东西」，先做哪个由模型每轮自己挑。' +
-                        '太大时整节缺席、只给 ready + counts',
-                ),
-            counts: z
+            batch: z
                 .object({
-                    open: z.number().int(),
-                    closed: z.number().int(),
+                    id: z.string().describe('批号（`1` / `2`…，人话里叫「批 2」）'),
+                    title: z.string().describe('这批的一句话'),
+                    requirements: z
+                        .array(
+                            z.object({
+                                id: z.string().describe('unit id（工具参数用它）'),
+                                number: z.number().int().describe('给人看的号（`#3`）'),
+                                requirement: z.string().describe('需求首行短形态'),
+                                status: z.enum(['open', 'closed']).describe('这条做完了没有'),
+                            }),
+                        )
+                        .describe('这批是哪几条（**有序 = 做的顺序**）—— 同一批只在进批的这几条上做'),
+                    plan: z.string().optional().describe('这几条怎么做（整批一份）'),
+                    todos: z
+                        .array(
+                            z.object({
+                                id: z.string().describe('todo id（勾的时候用它）'),
+                                text: z.string().describe('一件要做的事'),
+                                done: z.boolean().describe('做完了没有（bot 勾、人看进度）'),
+                            }),
+                        )
+                        .optional()
+                        .describe('整批统一的勾：做完一件勾一件；全勾完才收批'),
+                    accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
+                    invariant: z.string().optional().describe('跨条硬约束（这批里任何一条都不能破）'),
+                    git: z
+                        .object({ worktree: z.string(), branch: z.string(), pr: z.string() })
+                        .optional()
+                        .describe('这批活落在哪个 git 现场'),
+                    notes: z
+                        .array(
+                            z.object({
+                                id: z.string().describe('批注 id（`n1` / `n2`…）：盖章时用它'),
+                                text: z.string().describe('人写的「哪里不行」'),
+                                state: z.enum(['todo', 'check']).describe('todo = 等你改；check = 你改完了、等人复查'),
+                                reply: z.string().optional().describe('bot 的答复（改在哪）'),
+                            }),
+                        )
+                        .optional()
+                        .describe('人的意见（只给没收掉的）：**批注挂批次上、永远对整批**；没收掉会挡住收批'),
+                    notesPending: z.number().int().optional().describe('还没收掉的批注条数（>0 时收批会被拒）'),
                 })
                 .optional()
-                .describe('各状态条数（只有清单溢出、不给全量时才出现）'),
+                .describe('当前批次：工作范围就是它（没有批 = 还不能开工）；做法 / 勾 / 验收只在这份里'),
+            pool: z
+                .array(z.string())
+                .optional()
+                .describe('待选池（一行一条：`- [>] #5 需求首行 (u5)`）；只含 open 且不在当前批里的，溢出时整键缺席'),
+            counts: z
+                .object({ open: z.number().int(), closed: z.number().int() })
+                .optional()
+                .describe('全账本条数（open 含批内与池子；closed 只给数，要名单用 unit_list）'),
             note: z.string().optional().describe('溢出时的提示：全量用 unit_list 按需查'),
         })
         .optional()
         .describe(
-            '任务的需求账本（每条 = 一件能验收的产出）：`tree` 是平铺清单，`focus` 是这一轮做的那条、`ready` 是还能挑的。' +
-                'closed 不点名 —— 清单行里的 `x` 就是答案。空账本整节缺席',
+            '任务的需求账本：一条 unit = 一句「要什么」；`batch` 是当前批次（做法 / 统一的勾 / 验收都在它上面），' +
+                '`pool` 是待选池（一行一条），已关闭的只给 `counts.closed`。每条只出现一处。空账本整节缺席',
         ),
     room: z
         .object({

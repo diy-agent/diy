@@ -88,36 +88,36 @@ describe('B 档的触发条件', () => {
     });
 
     it('上次账本变更之后有人发言 ⇒ 提醒判新需求', () => {
-        expect(envelopeHint(ALL, { empty: false, humanSince: true, noFocus: false, waiting: 0 })).toContain('有人发言');
+        expect(envelopeHint(ALL, { empty: false, humanSince: true, noBatch: false, batchWaiting: false })).toContain('有人发言');
     });
 
-    it('有做完等人的条目 ⇒ 提醒去喊一句「等你验收」（人勾过 0 条，闷着不说就沉底）', () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noFocus: false, waiting: 2 });
-        expect(hint).toContain('等你验收');
-        expect(hint).toContain('关闭权在人');
+    it('当前批 todo 全勾完 ⇒ 提醒去喊一句「等你收批」（收批权在人，闷着不说就沉底）', () => {
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noFocus: false, batchWaiting: true });
+        expect(hint).toContain('等你收批');
+        expect(hint).toContain('收批是人点一下');
     });
 
-    it('有活可干但没有聚焦 ⇒ 提醒先钉一条、再为它工作（2026-12-09 实测：不聚焦就一条条做）', () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noFocus: true, waiting: 0 });
-        expect(hint).toContain('unit_focus');
-        expect(hint).toContain('现在做的那条');
+    it('有活可干但没开批 ⇒ 提醒先开一批（2026-12-13：工作只能在批次里做）', () => {
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noBatch: true, batchWaiting: false });
+        expect(hint).toContain('unit_batch');
+        expect(hint).toContain('批次');
     });
 
     it('空账本优先说「先拆」—— 不叠加「先聚焦」两句', () => {
-        const hint = envelopeHint(ALL, { empty: true, humanSince: true, noFocus: false, waiting: 0 });
+        const hint = envelopeHint(ALL, { empty: true, humanSince: true, noBatch: false, batchWaiting: false });
         expect(hint).toContain('账本还是空的');
         expect(hint).not.toContain('unit_focus');
     });
 
     it('账本非空、也没有新发言 ⇒ 不出 hint（不常驻噪音）', () => {
-        expect(envelopeHint(ALL, { empty: false, humanSince: false, noFocus: false, waiting: 0 })).toBeUndefined();
+        expect(envelopeHint(ALL, { empty: false, humanSince: false, noBatch: false, batchWaiting: false })).toBeUndefined();
     });
 });
 
 describe('units 节对 hint 的处理', () => {
     it('空树 + 有 hint ⇒ 整节仍在（内容就是那条 hint）', () => {
         const value = unitsContextValue(unitBoard([]), '先把这句话拆成需求');
-        expect(value).toEqual({ ready: [], hint: '先把这句话拆成需求' });
+        expect(value).toEqual({ hint: '先把这句话拆成需求' });
     });
 
     it('空树 + 没 hint ⇒ 整节缺席（不造空壳）', () => {
@@ -128,6 +128,6 @@ describe('units 节对 hint 的处理', () => {
         const board = unitBoard([{ id: 'u1', requirement: '需求一', status: 'open', seq: 1, parent: null }]);
         const value = unitsContextValue(board, '有新发言');
         expect(value?.hint).toBe('有新发言');
-        expect(value?.tree?.length).toBe(1);
+        expect(value?.pool?.length).toBe(1);
     });
 });

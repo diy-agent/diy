@@ -73,7 +73,7 @@ export {
     sourceQuoteOf,
     sourceQuotesOf,
     unitBoard,
-    unitTreeLines,
+    unitPoolLines,
     unitsContextValue,
     unitsContextText,
     withSourceQuotes,
@@ -81,7 +81,6 @@ export {
     type UnitBoard,
     type UnitBoardRow,
     type UnitFacts,
-    type UnitHead,
     type UnitsContextText,
     type UnitsContextValue,
 } from './units';

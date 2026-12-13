@@ -255,8 +255,8 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         });
         const system = ctx.open().system;
         expect(system).toContain('units:');
-        // ready / doing 是行动指令；done 不点名 —— 清单行的标记就是答案
-        expect(system).toContain('ready:');
+        // pool 是行动指令（待选池一行一条）；已关闭的只进 counts
+        expect(system).toContain('pool:');
         expect(system).toContain('b');
         expect(system).not.toContain('blocked:');
         expect(system).not.toContain('layers:');
@@ -264,7 +264,8 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         // 清单是平铺文本（2026-12-09 一级账本）：一行一条，没有缩进
         expect(system).toContain('tree:');
         expect(system).toContain('- [>] 取消语义 (dom)');
-        expect(system).toContain('- [x] 读现状 (a)');
+        // 已关闭的条目不进待选池（只进 counts.closed）
+        expect(system).not.toContain('- [x] 读现状 (a)');
         expect(system).toContain('- [>] 写领域函数 (b)');
         // 账本不定先后：每条 open 的都能挑（不再有「← 等 dom」）
         expect(system).toContain('- [>] 注入上下文 (c)');
@@ -293,7 +294,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard(facts, 'u1'),
+            units: () => unitBoard(facts),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
@@ -303,8 +304,9 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         facts[1]!.status = 'closed';
         const step = ctx.step();
         expect(step.delta?.paths).toContain('units');
-        // u2 收口：增量里就该看得见这个转变（ready 少一条、closed 多一条）
-        expect(step.user).toContain('u2');
+        // u2 收口：增量里就该看得见这个转变（待选池少一条、closed 多一条）
+        expect(step.user).toContain('counts:');
+        expect(step.user).toContain('closed: 1');
         expect(ctx.system).toBe(open.system);
     });
 

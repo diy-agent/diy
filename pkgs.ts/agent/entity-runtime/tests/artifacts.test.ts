@@ -4,7 +4,8 @@
 // 要么把一堆没用的链接塞满详情，要么漏掉真正要给的 lab 地址。两个方向都得钉住：
 //   · 认得出：localhost 带端口 = 服务，docs/plans/*.md = 文档，PR = 证据，截图 = 图
 //   · 不误认：普通句子里的数字 / 半个括号 / 结尾标点不该被当成地址的一部分
-//   · 归属对：聚焦（`tasks.focus_unit`）的那条需求拿到产物；没聚焦就不记（宁缺勿错）
+//   · 归属对：单条焦点退役后不再猜归属 —— 自动识别只按任务记（`unit_id = ''`）；
+//     要挂到具体条目上，agent 显式用 `work_artifact`（2026-12-13）
 import { describe, expect, it } from 'vitest';
 
 import { artifactLabel, detectArtifacts } from '../src/artifacts';
@@ -72,14 +73,11 @@ describe('artifactLabel', () => {
 });
 
 describe('落库 + 归属', () => {
-    it('落消息时自动认产物，挂到「正在做」的那条需求上', () => {
+    it('落消息时自动认产物，按**任务级**记（单条焦点退役后不再猜归属）', () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-a'));
         store.saveUnit(unit('task-a', 'goal-1', null));
         store.saveUnit(unit('task-a', 'need-1', 'goal-1'));
-        store.saveUnit(unit('task-a', 'need-1', 'goal-1'));
-
-        store.setUnitFocus('task-a', 'need-1');
 
         store.appendItem('task-a', {
             id: 'u-1',
@@ -98,7 +96,7 @@ describe('落库 + 归属', () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]?.url).toBe('http://127.0.0.1:58062/room/x');
         expect(rows[0]?.kind).toBe('service');
-        expect(rows[0]?.unitId).toBe('need-1');
+        expect(rows[0]?.unitId).toBe('');
     });
 
     it('外置条目（没有 result，只有 output.preview）也能认产物', () => {
@@ -106,10 +104,6 @@ describe('落库 + 归属', () => {
         // 不拿 preview 兑底的话，`lab` 打印的地址就再也不会被认成产物。
         const store = openTestStore(':memory:');
         store.saveTask(task('task-out'));
-        // 2026-11-30 起：没有「在做」的需求就不记产物（不再有「任务级」），所以先把聚焦钉到一条上
-        store.saveUnit(unit('task-out', 'doing-1', null));
-
-        store.setUnitFocus('task-out', 'doing-1');
         store.appendItem('task-out', {
             id: 'u-tool',
             seq: 0,
@@ -137,7 +131,7 @@ describe('落库 + 归属', () => {
         expect(rows.map((row) => row.url)).toEqual(['http://127.0.0.1:58062/room/x']);
     });
 
-    it('没有正在做的需求时**不记**（2026-11-30 裁：不再有全局产物），而不是随便挂一条', () => {
+    it('没有当前批 / 焦点时也照记 —— 归到任务级（不再假装知道它属于哪条需求）', () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-b'));
         store.appendItem('task-b', {
@@ -153,16 +147,15 @@ describe('落库 + 归属', () => {
             data: { text: '文档：docs/plans/x.md' },
         } as never);
 
-        // 定不出归属就不记：一批没有主人的地址只会把清单撑大
-        expect(store.listArtifacts('task-b')).toHaveLength(0);
+        // 2026-12-13：不再猜归属 —— 记成任务级（unit_id = ''），agent 要挂具体条目就显式 work_artifact
+        const rows = store.listArtifacts('task-b');
+        expect(rows).toHaveLength(1);
+        expect(rows[0]?.unitId).toBe('');
     });
 
     it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-c'));
-        store.saveUnit(unit('task-c', 'doing-1', null));
-
-        store.setUnitFocus('task-c', 'doing-1');
         const item = (id: string, at: number) =>
             ({
                 id,
@@ -201,13 +194,11 @@ describe('落库 + 归属', () => {
                 data: { text },
             } as never);
 
-        store.attachArtifact('task-d', { url: 'docs/plans/task.md' }); // 存量形态：老数据里还有任务级
-        store.saveUnit(unit('task-d', 'goal-1', null));
+        store.attachArtifact('task-d', { url: 'docs/plans/task.md' }); // 任务级
+        store.attachArtifact('task-d', { url: 'http://127.0.0.1:7000/', unitId: 'goal-1' }); // 明确挂到需求
+        push('u-6', 'lab http://127.0.0.1:7300/', 2); // 自动识别 → 任务级
 
-        store.setUnitFocus('task-d', 'goal-1');
-        push('u-6', 'lab http://127.0.0.1:7000/', 2); // doing → 挂到 goal-1
-
-        expect(store.listArtifacts('task-d')).toHaveLength(2);
+        expect(store.listArtifacts('task-d')).toHaveLength(3);
         const own = store.listArtifacts('task-d', 'goal-1');
         expect(own).toHaveLength(1);
         expect(own[0]?.unitId).toBe('goal-1');
@@ -306,8 +297,6 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         store.saveTask(task('task-g'));
         store.saveUnit(unit('task-g', 'goal-1', null));
         store.saveUnit(unit('task-g', 'need-1', 'goal-1'));
-
-        store.setUnitFocus('task-g', 'need-1');
 
         store.attachArtifact('task-g', {
             url: 'docs/plans/x.md',
