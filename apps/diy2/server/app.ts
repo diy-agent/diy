@@ -792,7 +792,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
              * 成员是 `membersOf` 现派生的，下次加载时自然读到新的（2026-12-10 起不再写 `room_members`）。
              */
             const actor = rooms.get(roomId);
-            if (actor !== undefined) actor.setMembers(members);
+            if (actor !== undefined) actor.syncMember(members);
         },
     });
     return flowHostInstance;
@@ -1225,7 +1225,7 @@ function refreshRoomsOf(type: string): void {
         if (actor.spec.type !== type) continue;
         // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
         const members = membersOf(actor.spec.id, actor.spec.type);
-        if (!sameMembers(actor.spec.members, members)) actor.setMembers(members);
+        if (!sameMembers(actor.spec.members, members)) actor.syncMember(members);
         // 名单没变也要推：改名 / 改人格 / 换模型都发生在成员**身上**，不是名单里
         actor.refreshIdentities();
     }
@@ -2634,8 +2634,7 @@ export async function createDiy2App(opts: {
                              */
                             const members = membersOf(input.id, 'workflow');
                             if (!sameMembers(actor.spec.members, members)) {
-                                actor.setMembers(members);
-                                actor.refreshIdentities();
+                                actor.syncMember(members);
                             }
                         }
                     }
