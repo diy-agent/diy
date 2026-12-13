@@ -19,7 +19,7 @@ import { dirname, join, normalize, resolve, sep } from "node:path";
 import { analyze, renderWithTrace, type IncludeResolver, type TraceNode, type VarSpec } from "@diy-agent/template";
 import { writeFileAtomic } from "../core/atomic-write";
 import { TASK_HEAD_FIELDS } from "@diy-agent/context/schema/task-head";
-import { AssembleGlobalsSchema, type AssembleGlobals } from "@diy-agent/context/schema/prompt-schema";
+import { AssembleGlobalsSchema, type AssembleGlobals } from "@diy-agent/entity-runtime";
 import { agentsChain } from "@diy-agent/agents-chain";
 import { assembleFromProviders } from "@diy-agent/context";
 import { standardProviders } from "./context-providers";
@@ -598,5 +598,5 @@ export function assembleGlobals(
   } = {},
 ): AssembleGlobals {
   // 业务全在 context-providers.ts；这里只做「建 providers → 拼树 → 校验」
-  return assembleFromProviders(standardProviders({ home, projectId }, opts));
+  return assembleFromProviders(standardProviders({ home, projectId }, opts), AssembleGlobalsSchema);
 }

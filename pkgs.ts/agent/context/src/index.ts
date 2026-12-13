@@ -19,6 +19,5 @@ export * from './envelope.js';
 export * from './schema/task-head.js';
 export * from './schema/schema-doc.js';
 export * from './schema/reqlog.js';
-export * from './schema/prompt-schema.js';
 export * from './format/invariant.js';
 export * from './format/cut-marker.js';

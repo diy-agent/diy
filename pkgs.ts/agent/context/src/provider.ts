@@ -18,7 +18,6 @@
 
 import type { z } from 'zod';
 
-import { AssembleGlobalsSchema } from './schema/prompt-schema.js';
 import type { SchemaDoc } from './schema/schema-doc.js';
 
 /**
@@ -61,9 +60,9 @@ function allowedKeysOf(schema: z.ZodObject<z.ZodRawShape>): ReadonlySet<string> 
  *
  * 同 key 后注册的覆盖先注册的：允许装配方用「兜底 provider + 覆盖 provider」的模式。
  */
-export function assembleFromProviders<T extends z.ZodObject<z.ZodRawShape> = typeof AssembleGlobalsSchema>(
+export function assembleFromProviders<T extends z.ZodObject<z.ZodRawShape>>(
     providers: readonly ContextProvider[],
-    schema: T = AssembleGlobalsSchema as unknown as T,
+    schema: T,
 ): z.infer<T> {
     const allowed = allowedKeysOf(schema);
     const tree: Record<string, unknown> = {};

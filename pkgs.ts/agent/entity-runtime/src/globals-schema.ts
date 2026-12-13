@@ -1,17 +1,16 @@
-// src/shared/prompt-schema.ts
-// 🎯 提示词模版域的**唯一契约源**（纯 zod，无 node 依赖）。
+// src/globals-schema.ts
+// 🎯 房间上下文的**装配契约**（`vars` 里每个顶层键长什么样）—— #18 从 context 核心搬出来。
 //
-// 为什么单独一个文件：
-//   - api-def.ts（main + renderer 双向共用）在这里取 output schema；
-//   - prompt-registry.ts（main 实现）从这里取 TS 类型；
-//   - renderer 的 promptLabCommon 也从这里取类型。
-//   三处共用一份定义，才不会有「手抄第二份 PromptEntry」的漂移（历史问题）。
+// 为什么住在 entity-runtime 而不是 `@diy-agent/context`（2026-12-13，`#18`）：
+//   `context` 是机制层（组合 / 校验 / 增量 / help 派生），它不该知道 diy 的房间里有
+//   `skills`、`chain`、`facts` 这些业务结构 —— 那几节的结构原先写在核心的
+//   `schema/prompt-schema.ts` 里，"空壳里装了业务"：改一节的字段要去动机制包。
+//   现在机制层只要求"给我一个 zod 契约"，契约由宿主（这里）给。
 //
 // 约定：本文件只放 schema/类型，禁止 import node:fs 等 main 专属模块 —— renderer 会打进包。
 
 import { z } from 'zod';
-import { ReqlogSchema } from './reqlog.js';
-import { TASK_HEAD_FIELDS, type TaskHeadField } from './task-head.js';
+import { ReqlogSchema, TASK_HEAD_FIELDS, type TaskHeadField } from '@diy-agent/context';
 
 /** 头字段的 zod 形状：从 TASK_HEAD_FIELDS 派生（清单在 ./task-head，见该文件头注）*/
 const TASK_HEAD_SHAPE = Object.fromEntries(

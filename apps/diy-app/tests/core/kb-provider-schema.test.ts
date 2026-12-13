@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { AssembleGlobalsSchema } from "@diy-agent/context/schema/prompt-schema";
+import { AssembleGlobalsSchema } from "@diy-agent/entity-runtime";
 import { kbProvider } from "../../src/main/services/context-providers";
 
 function seedKb(root: string, rel: string, desc: string, sections: string[]): void {

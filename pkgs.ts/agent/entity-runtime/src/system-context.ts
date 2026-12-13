@@ -19,7 +19,6 @@ import { join, relative, resolve, sep } from 'node:path';
 
 import { agentsChain } from '@diy-agent/agents-chain';
 import {
-    AssembleGlobalsSchema,
     createContextSession,
     childPathOf,
     unitPaths,
@@ -32,6 +31,7 @@ import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/sk
 import { localISOString } from '@diy-agent/time';
 
 import type { JournalEntry } from './db';
+import { AssembleGlobalsSchema } from './globals-schema';
 import type { SelfValue } from './self-value';
 import { unitsContextValue, type UnitBoard } from './units';
 import { watchedValue } from './watch-cache';

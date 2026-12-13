@@ -39,7 +39,7 @@ describe("describeSchema · record", () => {
   });
 
   it("真实契约：AssembleGlobalsSchema.facts.task 的值结构可见", async () => {
-    const { AssembleGlobalsSchema } = await import("@diy-agent/context/schema/prompt-schema");
+    const { AssembleGlobalsSchema } = await import("@diy-agent/entity-runtime");
     const doc = describeSchema(AssembleGlobalsSchema);
     const facts = doc["facts"] as Record<string, unknown>;
     const task = facts["task"] as Record<string, unknown>;

@@ -21,7 +21,6 @@ import type { z } from 'zod';
 
 import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
-import { AssembleGlobalsSchema } from './schema/prompt-schema.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
 import type { ContextPath } from './types.js';
@@ -57,11 +56,14 @@ function resolveHelps(
     return out;
 }
 
-export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape> = typeof AssembleGlobalsSchema> {
+export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
     /** 无状态提供器：每次 `provide()` 都给当前全量值 */
     readonly providers: readonly ContextProvider[];
-    /** 变量树契约；缺省 = diy 的 `AssembleGlobalsSchema`（room 宿主可传自己的 schema） */
-    readonly schema?: T;
+    /**
+     * 变量树契约（**必填**，`#18`）：机制层不再自带 diy 的房间契约 —— 谁的 schema
+     * 谁给（房间宿主传 `globals-schema`，测试传自己的小契约）。
+     */
+    readonly schema: T;
     /** 静态前缀（identity / rules / guard…）：与信封拼成 system；只在 open 时参与 */
     readonly instructions?: string;
     /** 调用方持久化恢复的上一份快照；null / 缺省 = 首轮（第一个 step 不发增量） */
@@ -106,7 +108,7 @@ export interface ContextSession {
     reset(): void;
 }
 
-export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = typeof AssembleGlobalsSchema>(
+export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
     opts: ContextSessionOptions<T>,
 ): ContextSession {
     let system = '';
@@ -118,7 +120,7 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape> = type
      * 必须锁住而不是每步现算：它是 system 段首的一部分，`step` 一旦算出不同的 help，
      * 就等于「组装这一步的 system 和真发出去那份不一样」。
      */
-    const helps = resolveHelps(opts.providers, opts.schema ?? AssembleGlobalsSchema);
+    const helps = resolveHelps(opts.providers, opts.schema);
 
     /** 现算一次全量（provider 无状态，值便宜；贵的只有 system 渲染，只发生在 open） */
     function assemble(): { delivery: Delivery; snapshot: DeltaSnapshot; units: readonly ContextPath[] | undefined } {
