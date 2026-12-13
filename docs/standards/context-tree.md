@@ -31,60 +31,15 @@ export const chainSection = section({
 
 ---
 
-## <a id="context-key"></a>`context-key`：顶层 key = 模块身份
+## <a id="context-key"></a>顶层 key 怎么命名
 
-### 判据
+**正文单独一章：[plugin-naming.md#plugin-namespace](plugin-naming.md#plugin-namespace)。**
 
-满足任一条即违反：
+一句话：外部模块 `<origin>.<规范化 id>`（`origin ∈ {npm, git, local}`，这三个是保留前缀），
+内置模块用裸名，**版本不进名字**，同一个 key 只能注册一次。
 
-1. **外部模块**的顶层 key 不是 `<origin>.<规范化 id>`（`origin ∈ {npm, git, local}`）
-2. 内置模块的 key 以保留前缀 `npm.` / `git.` / `local.` 开头
-3. key 里带**版本**或实例 id（`npm.someorg.xplugin@1.2.3`、`…-01a22fd2`）
-4. key 含 `[a-z0-9.]` 之外的字符（大写、`@`、`/`、`:`、`-` 之外的符号）
-5. 两个 section 用同一个 key
-
-### 为什么
-
-- **来源可辨认**：调试时看 vars 就知道这坨数据是谁给的（`npm.someorg.xplugin.files` 一眼是插件，`chain` 一眼是内置）。
-  对应磁盘分层：`~/.diy/data/plugins/@someorg/xplugin` ↔ `npm.someorg.xplugin`。
-- **不冲突**：包名本来唯一，规范化后仍是唯一的；保留前缀保证"外部插件永远撞不到内置节"。
-- **版本必须留在 help 里，不能进 key**：版本进 key ⇒ 升级一次，所有单元的 path 全变 ⇒ 增量从"一行"变成"整节重发"，
-  前缀缓存也全废。版本写 `desc`（help 是常量，不随值变，零成本）。
-- **点分层而不是原样 npm 串**：`: @ /` 这些字符在 YAML 里要引号、在 path 里要转义；`npm.someorg.xplugin.files."/a/b.md"`
-  只有最里层那个**真文件路径**需要引号段，其余全是裸 key。
-
-### 正例
-
-| 磁盘 | 顶层 key |
-|---|---|
-| `~/.diy/data/plugins/@someorg/xplugin` | `npm.someorg.xplugin` |
-| 内置 `@diy-agent/*`（chain / skills / task） | `chain` · `skills` · `task` |
-| `~/.diy/skills/local-myhack` | `local.myhack` |
-
-```yaml
-vars:
-  chain: { "/Users/ccc/AGENTS.md": {scope: /Users/ccc, content: "…"} }
-  npm.someorg.xplugin:
-    files: { "/a/b.md": {…} }
-    stats: { files: 1, bytes: 120 }
-```
-
-### 反例
-
-```yaml
-vars:
-  "npm:@someorg/xplugin": {…}          # ① 原样 npm 串：YAML 到处引号、path 到处转义
-  npm.someorg.xplugin@1.2.3: {…}       # ③ 版本进 key：升级即全量失效
-  SomeOrg.XPlugin: {…}                 # ④ 大写
-  chain: {…}
-  chain: {…}                           # ⑤ 同一个 key 注册两次（谁的是？help 里也说不清）
-```
-
-### 怎么查
-
-- **现在（`#18` 前）**：**靠 review** —— 看新增 section 的 `key:` 字面量是否符合上表；review 时逐条对照「外部带 origin 前缀 / 内置裸名 / 无版本」。
-- **`#18` 后**：`createContextSession` 启动时校验（重复 key、格式、保留前缀），并补 `scripts/check-context-keys.mjs`
-  （静态扫 `section({ key: '…' })` 字面量），届时本条升为**机器强判**。
+为什么拆出去：这套名字不只用于 vars —— 挂载表、数据目录、将来的插件清单用的是同一个身份，
+它是一条**跨模块的命名约定**，埋在"上下文树"里别人会找不到。
 
 ---
 
