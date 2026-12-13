@@ -87,6 +87,7 @@ describe('trace 出口：绝对路径不出本机', () => {
             home,
             launch: 'lab',
             env: 'test',
+            sampleAll: true,
             envVars: { OTEL_EXPORTER_OTLP_ENDPOINT: sink.url },
         });
         expect(tracing.enabled).toBe(true);

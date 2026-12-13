@@ -98,8 +98,15 @@ export interface TracingOptions {
     home: string;
     /** 入口名（prod / lab / staging…） */
     launch: string;
-    /** 运行环境（production 之外的都按 100% 采样） */
+    /** 运行环境（只当 resource 属性用；**不参与**采样裁决） */
     env: string;
+    /**
+     * 是不是全采（不抽稀）—— 由 `config.traceSampleAll` 给。
+     *
+     * 2026-12-13 用户：「除数据根 / 端口观测两类有依据的，其余判断收到 config」——
+     * 这个布尔就是「观测」那一类的落点；trace 不再自己比 `env === 'production'`。
+     */
+    sampleAll: boolean;
     /** 环境变量快照（测试注入；缺省 process.env） */
     envVars?: NodeJS.ProcessEnv;
 }
@@ -216,14 +223,14 @@ export function tracingPlanOf(env: NodeJS.ProcessEnv): {
  * 不叠 `createAlwaysRecordSampler` —— 它只把 NOT_RECORD 升成 RECORD，导出器照样丢，
  * 白占内存（2026-12-01 读 SDK 源码后确认）。
  */
-export function samplerOf(opts: { env: string; sampleRate: number }): Sampler {
-    const root = rootSamplerOf(opts.env, opts.sampleRate);
+export function samplerOf(opts: { sampleAll: boolean; sampleRate: number }): Sampler {
+    const root = rootSamplerOf(opts.sampleAll, opts.sampleRate);
     return new ParentBasedSampler({ root });
 }
 
-/** 根 span 的裁决（非生产 / 比例=1 时直接全采，不白算 hash） */
-function rootSamplerOf(env: string, sampleRate: number): Sampler {
-    if (env !== 'production' || !(sampleRate < 1)) return ALWAYS_ON;
+/** 根 span 的裁决（全采 / 比例=1 时直接放过，不白算 hash） */
+function rootSamplerOf(sampleAll: boolean, sampleRate: number): Sampler {
+    if (sampleAll || !(sampleRate < 1)) return ALWAYS_ON;
     const ratio = new TraceIdRatioBasedSampler(sampleRate);
     return {
         // 名字先行判：`diy2.turn` / `diy2.probe` 不问比例。其余交给比例采样器。
@@ -244,9 +251,9 @@ function rootSamplerOf(env: string, sampleRate: number): Sampler {
 export function installTracing(opts: TracingOptions): Tracing {
     const env = opts.envVars ?? process.env;
     const plan = tracingPlanOf(env);
-    // 外送抽稀率：**只生产抽**。非生产（lab / test / dev）全发 —— 与 sampler 同一判据
-    // （本地要看全，lab 上验埋点时也不希望「恰好被抽掉」）。
-    const exportSampleRate = opts.env === 'production' ? plan.sampleRate : 1;
+    // 外送抽稀率：**只抽稀**，全采率由 config 给（与 sampler 同一判据）。
+    // （本地要看全，lab 上验埋点时也不希望「恰好被抽掉」。）
+    const exportSampleRate = opts.sampleAll ? 1 : plan.sampleRate;
     if (!plan.enabled) return DISABLED;
 
     // context manager 必须在任何 span 之前装：AsyncLocalStorage 让 span 跨 await 传播。
@@ -348,7 +355,7 @@ export function installTracing(opts: TracingOptions): Tracing {
 
     const provider = new TracerProvider({
         resource,
-        sampler: samplerOf({ env: opts.env, sampleRate: plan.sampleRate }),
+        sampler: samplerOf({ sampleAll: opts.sampleAll, sampleRate: plan.sampleRate }),
         spanProcessors: processors,
     });
     trace.setGlobalTracerProvider(provider);
