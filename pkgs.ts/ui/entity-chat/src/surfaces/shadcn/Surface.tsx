@@ -1268,6 +1268,34 @@ function fuzzyMatch(query: string, target: string): boolean {
     return false;
 }
 
+/**
+ * 技能详情卡（主从结构里的「详情」）。
+ *
+ * 2026-12-12 用户：「每个选择能否在 list 顶部再显示一个详细信息卡片，包括其所在目录
+ * 完整描述等信息？list + detail 主从结构」
+ *
+ * 为什么单拎一个组件：`+` 技能屏与 `/skill` 下拉都要用它 —— 两份写法迟早会飘。
+ * 卡片里描述**可以折行**（列表行不折行，那是为了不把每行撑成两行）。
+ */
+function SkillDetailCard({ skill }: { skill: SkillRow }): React.JSX.Element {
+    return (
+        <div className="mb-1 rounded-md border bg-muted/40 p-2">
+            <div className="flex items-baseline gap-2 whitespace-nowrap">
+                <span className="font-mono text-xs text-foreground">{skill.name}</span>
+                <span className="text-[10px] text-muted-foreground">{skill.source}</span>
+            </div>
+            {skill.desc !== '' && (
+                <p className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground">
+                    {skill.desc}
+                </p>
+            )}
+            <div className="mt-1 truncate font-mono text-[10px] text-muted-foreground" title={skill.path}>
+                {skill.path}
+            </div>
+        </div>
+    );
+}
+
 function MentionMenu({
     candidates,
     activeIndex,
@@ -1453,6 +1481,8 @@ function Composer({
             match: `skill ${skill.name} ${skill.desc}`,
             hint: skill.desc,
             kind: 'skill' as const,
+            // 挂着原行：选中项要在列表上方弹一张详情卡（名字 / 来源 / 完整 desc / 路径）
+            skill,
         }));
         return [...workflows, ...skillItems].filter((item) => fuzzyMatch(slashQuery, item.match));
     }, [slashQuery, templates, skills]);
@@ -1472,6 +1502,11 @@ function Composer({
     React.useEffect(() => {
         setSlashActive(0);
     }, [slashQuery]);
+    /** 当前高亮那条如果是技能就在上方给一张详情卡；`/workflow/xxx` 这种不是技能，不摆 */
+    const activeSlashSkill: SkillRow | null = React.useMemo(() => {
+        const picked = slashItems[slashActive] as { skill?: SkillRow } | undefined;
+        return picked?.skill ?? null;
+    }, [slashItems, slashActive]);
     /**
      * 把一串命令放进输入框。
      *
@@ -1479,19 +1514,28 @@ function Composer({
      * `insertSkill`（Lexical 的 token 节点：退格一次整个没），其余命令（`/workflow/<id> `）
      * 仍是普通文本（它们后面要接一整个需求，做成 chip 反而碍事）。
      */
-    const insertCommand = (text: string): void => {
+    const insertCommand = (text: string, options: { replace?: boolean } = {}): void => {
+        const editor = editorRef.current;
+        /*
+         * `replace` = 这条命令是**从敲 `/…` 来的**：先把那串查询文本抹掉再插。
+         *
+         * 2026-12-12 用户报：「输入选择后输入框会留下 / /skill:c-mac-os 这两块文本」——
+         * 因为插入是「追加到末尾」，而输入框里原来就躺着 `/……` 那段查询。
+         * `+` 菜单进来的不清空（那种场合输入框里可能是已经写好的正文）。
+         */
+        if (options.replace === true && editor !== null) editor.clear();
         const skill = /^\/skill:([A-Za-z0-9_.-]+)\s*$/.exec(text);
         if (skill !== null) {
-            if (editorRef.current !== null) editorRef.current.insertSkill(skill[1]!);
+            if (editor !== null) editor.insertSkill(skill[1]!);
             else draft.setText(text);
             return;
         }
-        if (editorRef.current !== null) editorRef.current.insertText(text);
+        if (editor !== null) editor.insertText(text);
         else draft.setText(text);
     };
 
     const pickSlash = (value: string): void => {
-        insertCommand(value);
+        insertCommand(value, { replace: true });
     };
 
     const pick = (name: string) => {
@@ -1708,12 +1752,15 @@ function Composer({
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
                 )}
                 {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
+                    /* 主从：上面一张「当前选中项」的详情卡，下面是列表（2026-12-12 用户要求） */
+                    <div className="absolute inset-x-0 bottom-full mb-1 flex flex-col gap-1">
+                        {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
                     <ul
                         ref={slashListRef}
                         role="listbox"
                         /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
                            不靠 `w-max`：那会让菜单比输入框宽/窄 —— 宽度只有输入区说了算。 */
-                        className="absolute inset-x-0 bottom-full mb-1 max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
+                        className="max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
                     >
                         {slashItems.map((item, index) => (
                             <li key={item.value}>
@@ -1736,6 +1783,7 @@ function Composer({
                             </li>
                         ))}
                     </ul>
+                    </div>
                 )}
                 {/* 结构：第一行 = 文本域 + 右侧「+ / 发送」；第二行 = 底栏 chips。
                     外层显式 `flex-col`：`cn-input-group` 的 `has-[>block-end]:flex-col` 只认
@@ -1847,6 +1895,14 @@ function PlusMenu({
         () => skills.filter((skill) => fuzzyMatch(skillQuery, `${skill.name} ${skill.desc}`)),
         [skills, skillQuery],
     );
+    /*
+     * 主从（2026-12-12 用户）：「每个选择能否在 list 顶部再显示一个详细信息卡片，
+     * 包括其所在目录完整描述等信息？list + detail 主从结构」
+     *
+     * `hovered` 由鼠标悬停给；没有悬停时就用过滤后的第一条 —— 卡片永远有东西可看。
+     */
+    const [hovered, setHovered] = React.useState<SkillRow | null>(null);
+    const detail = hovered ?? skillMatches[0] ?? null;
 
     React.useEffect(() => {
         if (!open || stage !== 'workflow' || templates.length > 0) return;
@@ -1870,6 +1926,8 @@ function PlusMenu({
                 onClick={() => {
                     setOpen((value) => !value);
                     setStage('main');
+                    // 收起/重开时清掉上一轮悬停：卡片该回到「第一条」，不是上次那行
+                    setHovered(null);
                 }}
             >
                 <Plus className="size-4" />
@@ -1930,6 +1988,9 @@ function PlusMenu({
                                 placeholder="过滤技能…"
                                 className="mb-1 w-full rounded-md border bg-background px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
                             />
+                            {/* 主从：选中项（悬停 / 第一条）的完整信息 —— 描述在这里可以折行，
+                                列表行就不用了 */}
+                            {detail !== null && <SkillDetailCard skill={detail} />}
                             {/* 横竖都能滚：行**不折行**（一折就把每行撑成两行，列表变一坨） */}
                             <div className="max-h-64 overflow-auto">
                                 {skillMatches.length === 0 ? (
@@ -1947,6 +2008,8 @@ function PlusMenu({
                                                 setOpen(false);
                                             }}
                                             title={`${skill.path}\n（${skill.source}）`}
+                                            onMouseEnter={() => setHovered(skill)}
+                                            onFocus={() => setHovered(skill)}
                                             className="flex w-max min-w-full items-baseline gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
                                         >
                                             <span className="font-mono">{skill.name}</span>

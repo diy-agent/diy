@@ -98,6 +98,8 @@ export interface ComposerEditorHandle {
     insertSkill: (name: string) => void;
     /** 插纯文本（`/workflow/<id> ` 这类不是 chip 的命令） */
     insertText: (text: string) => void;
+    /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
+    clear: () => void;
     focus: () => void;
     /** 现在文档里的文字（序列化口径 = 服务端收到的那串） */
     text: () => string;
@@ -134,6 +136,15 @@ function HandlePlugin({
                     root.selectEnd();
                 });
                 editor.focus();
+            },
+            clear: () => {
+                editor.update(() => {
+                    const root = $getRoot();
+                    root.clear();
+                    // 空文档要留一个空段落，否则选区无处落地（Lexical 会在输入时自己补，但这里不冒险）
+                    root.append($createParagraphNode());
+                    root.selectStart();
+                });
             },
             focus: () => editor.focus(),
             text: readText,
