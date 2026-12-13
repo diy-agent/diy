@@ -59,6 +59,9 @@
 | `doc-numbers` | 手抄库表数字必然过期，且没人知道它是哪一刻的 | `docs.md#doc-numbers` | 棘轮存量 | `scripts/check-docs.mjs` |
 | `spec-index` | 同一条规范在两处写法不同，review 时判不出「是不是已经有了」 | `docs.md#spec-index` | 棘轮存量 | `scripts/check-specs.mts` |
 | `interaction-kinds` | 控制入口分散在 UI 与对话两处，状态就必然有两个真源；「bot 能做到」≠「对话指令」 | `interaction.md#判据` | 靠 review | `scripts/check-standards.mjs` |
+| `context-key` | 顶层 key 就是模块身份：不规范化就无法辨认来源、带版本就升级即全量失效、重名就说不清是谁的 | `context-tree.md#context-key` | 靠 review（`#18` 后升级为机器强判） | `scripts/check-standards.mjs` |
+| `context-section` | section 自己攒 diff / 搬模块级单例 / 把业务 schema 塞回 core，都会让「一份值两个真源」或空壳再装业务 | `context-tree.md#context-section` | 靠 review（`#18` 后补单测模板） | `scripts/check-standards.mjs` |
+| `context-unit` | 单元 = 增量粒度：map 型不写 split 就「改一行发整节」，`{x,y}` 拆开就「半截值」，每步变的节不标 changelog:false 就淹掉真变化 | `context-tree.md#context-unit` | 靠 review（`#18` 后补单测） | `scripts/check-standards.mjs` |
 
 ## 怎么跑
 
