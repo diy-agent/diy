@@ -5,7 +5,7 @@
 // C. 角色换模型对已经建好的 session 生效
 
 // ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
-// 这个前提不存在 —— `BotActor.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 这个前提不存在 —— `BotRuntime.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
 // 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
 
 import { describe, expect, it } from 'vitest';
@@ -20,7 +20,7 @@ function countIn(context: unknown, needle: string): number {
 }
 
 describe('P0 回归', () => {
-    it('A. 重启重建 BotActor 后，上下文长度不变、用户原话只出现一次', async () => {
+    it('A. 重启重建 BotRuntime 后，上下文长度不变、用户原话只出现一次', async () => {
         const h = makeRoom({ reply: () => '收到' });
         await h.room.say({ text: '记住暗号 42', author: HUMAN });
 
@@ -299,7 +299,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         await waitFor(() => h.room.pendingAsks() === 1);
         const before = h.room.pendingAskRequests()[0]!;
 
-        // 同一份 store、新建 BotActor：模拟进程重启
+        // 同一份 store、新建 BotRuntime：模拟进程重启
         const again = h.rebuild();
         const restored = again.room.pendingAskRequests();
         expect(restored).toHaveLength(1);

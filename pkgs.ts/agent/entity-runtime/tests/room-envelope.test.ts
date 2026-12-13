@@ -8,7 +8,7 @@
 // 原样送进 streamText 的东西。不碰真模型。
 
 // ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
-// 这个前提不存在 —— `BotActor.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 这个前提不存在 —— `BotRuntime.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
 // 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -194,7 +194,7 @@ describe('a3：跨房间消息看得出属于哪个房间', () => {
 describe('a1：重启回投（recover）也走信封', () => {
     it('崩溃后重投的那条同样是合法 chat 信封，且 from 还是原来那个人', async () => {
         const h = makeRoom({ hang: true });
-        // 发一条、让它在跑（hang 住），然后模拟崩溃：直接丢掉这个 BotActor，
+        // 发一条、让它在跑（hang 住），然后模拟崩溃：直接丢掉这个 BotRuntime，
         // 用同一个 store 重新装配（投递还停在 pending/working）
         void h.room.say({ text: '崩溃前的一句话', author: HUMAN });
         await waitFor(() => h.runs.length > 0);

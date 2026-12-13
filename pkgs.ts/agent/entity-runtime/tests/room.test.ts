@@ -1,10 +1,10 @@
-// room.test.ts —— 房间（BotActor）的领域行为。
+// room.test.ts —— 房间（BotRuntime）的领域行为。
 //
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
 // 要锁的是「Chat 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
 // ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
-// 这个前提不存在 —— `BotActor.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 这个前提不存在 —— `BotRuntime.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
 // 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
 
 import type { JobDoneEvent } from '@diy-agent/jobs/node';
@@ -40,7 +40,7 @@ function taskSpec(): Chat {
     };
 }
 
-describe('BotActor', () => {
+describe('BotRuntime', () => {
     it('成员是实例 id（`bot-<领域>`）：身份表里有实例才解析得出来', async () => {
         // 回归：2026-11-29 把成员换成实例 id 后，身份表仍只给 profile，
         // `members()` 全部落空 → 发消息抛 `room has no bot`。
@@ -752,7 +752,7 @@ describe('中断的轮次', () => {
     });
 
     // 现实里最常见的那种「崩溃」其实是重启：diy2 恢复了会按原 turn 号重放还挂在
-    // queued / delivering 的投递（见 BotActor.recover），那一轮马上就续跑了。
+    // queued / delivering 的投递（见 BotRuntime.recover），那一轮马上就续跑了。
     // 对它报「没跑完」会得到一条与自己后面内容矛盾的提示，而且因为续跑完成不产条目，
     // 这条 notice 会永远坐在「该轮最后一条轮级事实」的位置上，把 bot 永久标成中断。
     it('还挂着待重放投递的轮不算中断：不补事实、标记留给续跑收口', () => {
