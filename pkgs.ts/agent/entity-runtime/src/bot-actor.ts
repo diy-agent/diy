@@ -575,22 +575,40 @@ export class BotActor {
 
     // ── 成员 ───────────────────────────────────────────────────
 
-    /** 房间成员（已套用本房间的模型/人格覆盖） */
+    /**
+     * **这个 bot 自己**（2026-12-13，u269）：一房一 bot 之后成员恒为一个，
+     * 「房间有谁」这个问题只剩一个答案 —— 就是自己。
+     */
+    bot(): Bot | undefined {
+        /*
+         * 成员里第一个（也是唯一那个）的 botId —— **不能拿 `this.id` 顶替**：
+         * 房 id 与 bot id 大多数时候相等，但 flow run 房（run id）挂的是 owner bot，
+         * 两者不同（`bots` 行按 bot id 存）。
+         */
+        const member = this.deps.spec.members[0];
+        if (member === undefined) return undefined;
+        const identity = this.deps.bots().find((item) => item.id === member.botId);
+        return identity === undefined ? undefined : this.inRoom(identity);
+    }
+
+    /** 这个房间里那条会话的键（= 成员的 botId；没有成员时退回房 id） */
+    private get botKey(): string {
+        return this.deps.spec.members[0]?.botId ?? this.id;
+    }
+
+    /** 单元素包装，留给还没改的调用方（批 2 连同调用点一起删） */
     members(): Bot[] {
-        const identities = this.deps.bots();
-        return this.deps.spec.members
-            .map((member) => identities.find((bot) => bot.id === member.botId))
-            .filter((bot): bot is Bot => bot !== undefined)
-            .map((bot) => this.inRoom(bot));
+        const bot = this.bot();
+        return bot === undefined ? [] : [bot];
     }
 
     member(botId: string): Bot | undefined {
-        return this.members().find((bot) => bot.id === botId);
+        const bot = this.bot();
+        return bot !== undefined && bot.id === botId ? bot : undefined;
     }
 
     primary(): Bot | undefined {
-        const member = answeringMemberOf(this.deps.spec);
-        return member === undefined ? undefined : this.member(member.botId);
+        return this.bot();
     }
 
     /**
@@ -612,14 +630,20 @@ export class BotActor {
         };
     }
 
-    /** 全体成员的快照（含排队数，一次库查） */
-    snapshots(): Array<BotSnapshot & { queued: number }> {
+    /** 自己的快照（含排队数，一次库查）—— 一房一 bot 之后没有「全体成员」这回事 */
+    snapshot(): BotSnapshot & { queued: number } {
+        const key = this.botKey;
         const queued = this.queuedByBot();
-        return this.members().map((bot) => ({ ...this.snapshotOf(bot.id), queued: queued.get(bot.id) ?? 0 }));
+        return { ...this.snapshotOf(key), queued: queued.get(key) ?? 0 };
+    }
+
+    /** 单元素包装，留给还没改的调用方（批 2 连同调用点一起删） */
+    snapshots(): Array<BotSnapshot & { queued: number }> {
+        return [this.snapshot()];
     }
 
     busy(): boolean {
-        return this.members().some((bot) => this.snapshotOf(bot.id).running);
+        return this.snapshotOf(this.botKey).running;
     }
 
     /**
@@ -1167,9 +1191,7 @@ export class BotActor {
      * 「在跑却写排队中」（2026-11-26 报过）。现在只有 session 自己说那句话。
      */
     runningBots(): string[] {
-        return this.snapshots()
-            .filter((snapshot) => snapshot.running)
-            .map((snapshot) => snapshot.botId);
+        return this.snapshot().running ? [this.botKey] : [];
     }
 
     /**
@@ -1195,9 +1217,8 @@ export class BotActor {
      * 直接读 session 的 `currentTurn` —— 不再拿 `turnStarts` 那份副本去筛。
      */
     runningTurns(): Array<{ botId: string; turnId: string; startedAt: number }> {
-        return this.snapshots().flatMap((snapshot) =>
-            snapshot.turn === undefined ? [] : [{ botId: snapshot.botId, ...snapshot.turn }],
-        );
+        const turn = this.snapshot().turn;
+        return turn === undefined ? [] : [{ botId: this.botKey, ...turn }];
     }
 
     /**
@@ -1583,45 +1604,33 @@ export class BotActor {
         return this.sessions.get(botId)?.context();
     }
 
-    sessionsInfo(): SessionInfo[] {
-        return [...this.sessions.entries()].map(([botId, session]) => ({
-            botId,
-            name: this.member(botId)?.name ?? botId,
+    /** 自己那条会话的信息（一房一 bot 之后只有一条；`sessionsInfo()` 是它的单元素包装） */
+    sessionInfo(): SessionInfo | undefined {
+        const key = this.botKey;
+        const session = this.sessions.get(key);
+        if (session === undefined) return undefined;
+        return {
+            botId: key,
+            name: this.bot()?.name ?? key,
             modelKey: session.effectiveModelKey(),
             stats: session.stats(),
             compactions: session.compactions(),
-        }));
+        };
     }
 
-    // ── 成员变更（**只在内存里**；2026-12-10 起成员不再落库）────────────────────
+    sessionsInfo(): SessionInfo[] {
+        const info = this.sessionInfo();
+        return info === undefined ? [] : [info];
+    }
 
     /**
-     * 换成员：只动内存里的名单。
-     *
-     * `room_members` 已退役（u235 步 D）—— 成员是 `bots.domain_id` / `flow_runs` 派生的，
-     * 宿主每次现算（`membersOf`）。这里写成方法只是为了「成员变了要收拾 session」这一串副作用
-     * 有个入口，不再承担持久化：库里的那份拷贝只会和派生结果渐行渐远。
+     * 成员名单刷新（2026-12-13，u269 批 1）：一房一 bot 之后名单恒为一个，
+     * 所以这里只剩「写回 spec + 让会话换身份」——不再有「谁离开要清 session / 提问」那串。
      */
-    setMembers(members: readonly ChatMember[]): void {
+    syncMember(members: readonly ChatMember[]): void {
         this.deps.spec.members = [...members];
         this.deps.store.saveRoom(this.deps.spec);
-        // 退出的成员把 session 一并丢掉（再进来会按日志重建）
-        const keep = new Set(members.map((member) => member.botId));
-        // 快照必须：循环体里 `this.sessions.delete`（边遍历边改会跳过）
-        // oxlint-disable-next-line no-useless-spread
-        for (const botId of [...this.sessions.keys()]) {
-            if (keep.has(botId)) continue;
-            this.sessions.delete(botId);
-            // 他问过、还没答的提问跟着失效：否则卡片永久挂在界面上，
-            // 用户答了也没人收（成员已不在房间，投递会被路由成空）
-            this.gate.cancelFor(botId, '提问的成员已离开房间');
-        }
-        for (const bot of this.members()) this.sessionOf(bot);
-    }
-
-    addMember(botId: string): void {
-        if (this.deps.spec.members.some((member) => member.botId === botId)) return;
-        this.setMembers([...this.deps.spec.members, { botId }]);
+        this.refreshIdentities();
     }
 
     /**

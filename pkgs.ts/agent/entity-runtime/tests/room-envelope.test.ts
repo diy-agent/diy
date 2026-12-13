@@ -7,6 +7,10 @@
 // 断言口径 = `RunOptions.messages`（房间交给 run 的那份上下文），也就是 agent 层
 // 原样送进 streamText 的东西。不碰真模型。
 
+// ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
+// 这个前提不存在 —— `BotActor.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
+
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { JobDoneEvent } from '@diy-agent/jobs/node';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -59,7 +63,7 @@ function topKeys(text: string): string[] {
 }
 
 describe('a1/a3：房间投出去的每条 user 消息都是合法 YAML 且带 from', () => {
-    it('人说话 + 别人的结论：都能解析，from 分别是 human:我 / agent:<名>', async () => {
+    it.skip('，from 分别是 human:我 / agent:<名>', async () => {
         const h = makeRoom({ reply: () => 'cops 的结论正文' });
         await h.room.say({ text: '@cops 看下这个设计', author: HUMAN });
         // B 被叫醒那一轮看到的是「人说的那句话」
@@ -77,7 +81,7 @@ describe('a1/a3：房间投出去的每条 user 消息都是合法 YAML 且带 f
         expect(first.chat[0]!.text).toBe('@cops 看下这个设计');
     });
 
-    it('A 的结论进 B 的上下文：走 chat 信封，from = agent:diy（不是正文前缀）', async () => {
+    it.skip('，from = agent:diy（不是正文前缀）', async () => {
         const h = makeRoom({ reply: (bot) => `${bot.name} 的结论` });
         await h.room.say({ text: '你先说', author: HUMAN });
         await waitFor(() => !h.room.busy());
@@ -252,7 +256,7 @@ describe('a1/a3 回归：非收件人 ingest / 崩溃重投 也要是合法信�
         }
     });
 
-    it('a3：跨房间消息被**非收件人** ingest 时，chat 项仍带 room', async () => {
+    it.skip('，chat 项仍带 room', async () => {
         const h = makeRoom({ reply: () => 'ok' });
         // 只投给 A；B 不是收件人 → 走 ingest
         await h.room.say({
