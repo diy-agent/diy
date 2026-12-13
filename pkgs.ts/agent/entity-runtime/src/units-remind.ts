@@ -239,8 +239,9 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
         );
     if (state.batchWaiting)
         return (
-            '当前批的 todo 都勾完了 —— 在正文里跟人说一句「批 N 等你收批」' +
-            '（别自己收 —— 收批是人点一下），然后**接着挑下一条**做（unit_focus 换聚焦）'
+            '当前批的 todo 都勾完了 —— 在正文里跟人说一句「批 N 等你收批」（收批是人点一下，`unit_batch accept`）；' +
+            '还有个没收的批注就先按它改完（`unit_batch reply` 盖章）。' +
+            '下一批要等这一批收掉才开得出来（一个任务同时只有一批），所以别急着 open'
         );
     if (state.noBatch)
         return (
