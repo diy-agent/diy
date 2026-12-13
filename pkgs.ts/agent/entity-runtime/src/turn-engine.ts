@@ -564,6 +564,19 @@ export class TurnEngine {
         return fact === undefined || stage === undefined ? undefined : { turnId: live.turnId, fact, stage };
     }
 
+    /**
+     * 工具吐了一块输出（节流已在上游 `throttleToolOutput` 做过）：给进度账本喂一次心跳。
+     *
+     * 没有它，一个 12 分钟一直在吐字的命令在 `progress` 里就是「很久没动」——
+     * 界面只能说「bash 在跑 12m」，看不出它到底还在不在动（2026-12-13）。
+     * 带 `toolCallId`：同一步两个同名工具并发时各认各的，不会把心跳标到另一根上。
+     */
+    noteToolOutput(info: { tool: string; toolCallId?: string }): void {
+        const live = this.liveProgress;
+        if (live === null) return;
+        live.watch.beat(`tool:${info.tool}`, 'tool-output', info.toolCallId);
+    }
+
     /** 房间换模型：下一轮生效（已建好的 session 不会重建） */
     /**
      * 换掉工具集。

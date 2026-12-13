@@ -76,6 +76,12 @@ export interface ChatToolsOptions {
     /** 后台作业；不传 = bash 没有 `background`、也没有 `job` 工具 */
     jobs?: ChatJobs;
     /**
+     * 工具的「活证据」（`bash` 吐出一块输出就调一次，**已节流**、不带内容）：
+     * 进度账本用它把 `alive` 置真 —— 对着 12 分钟的长命令，界面才是「有进展 3s前」
+     * 而不是一个 5 分钟不动就进 slow 的死秒（2026-12-13）。
+     */
+    onToolOutput?: (info: { tool: string; toolCallId?: string }) => void;
+    /**
      * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
      */
@@ -126,10 +132,34 @@ function preferredShell(): ShellSpec {
     return shellSpec;
 }
 
+/**
+ * 工具输出的「活证据」节流：同一个工具调用 ≥1s 一次。
+ *
+ * 为什么在边界处就节流：`tail -f` / `yes` 这类每秒几千块的输出，逐块往外转是白烧 CPU，
+ * 而界面文案精度只到秒（「有进展 3s前」）。**只转「还在吐」这个事实，不转内容。**
+ */
+export function throttleToolOutput(
+    emit: (info: { tool: string; toolCallId?: string }) => void,
+    now: () => number = Date.now,
+    windowMs = 1_000,
+): (info: { tool: string; toolCallId?: string }) => void {
+    const last = new Map<string, number>();
+    return (info) => {
+        const key = `${info.tool}\u0000${info.toolCallId ?? ''}`;
+        const at = now();
+        const prev = last.get(key);
+        if (prev !== undefined && at - prev < windowMs) return;
+        last.set(key, at);
+        emit(info);
+    };
+}
+
 /** 给一个房间装配工具集 */
 export function buildRoomTools(options: ChatToolsOptions): ToolSet {
     const { cwd } = options;
     const extra: ToolSet = {};
+    const beatTool =
+        options.onToolOutput === undefined ? undefined : throttleToolOutput(options.onToolOutput);
 
     // 跨房间发消息：没用宿主就根本没有这个工具（而不是给了再失败）
     if (options.rooms !== undefined) extra.post_room = postRoomTool(options.rooms);
@@ -144,6 +174,16 @@ export function buildRoomTools(options: ChatToolsOptions): ToolSet {
             cwd,
             // 不传 ≠ 不限：缺省就带预算（见 DEFAULT_BASH_TIMEOUT_MS）
             limits: { bashTimeoutMs: options.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS },
+            // 有输出 = 还活着（节流在 `throttleToolOutput`，每次调用各算各的）
+            ...(beatTool === undefined
+                ? {}
+                : {
+                      onOutput: (_chunk: Buffer, call: { toolCallId?: string }) =>
+                          beatTool({
+                              tool: spec.kind === 'pwsh' ? 'pwsh' : 'bash',
+                              ...(call.toolCallId === undefined ? {} : { toolCallId: call.toolCallId }),
+                          }),
+                  }),
             // 投递层截断统一在下面遍历注入（见 ./delivery.ts）—— 这里不再单传，
             // 否则「bash 接了、别人没接」的分叉会再次长出来。
             // 后台模式：**不传就没有 background 参数**（免得告诉模型一个必然失败的选择）

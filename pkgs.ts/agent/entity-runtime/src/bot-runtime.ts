@@ -1755,6 +1755,8 @@ export class BotRuntime {
                             }),
                       ask: this.gate,
                       askOwner: botId,
+                      // 工具在吐输出 = 活的证据（已节流）：进度账本据此说「bash 运行中 · 有进展 3s前」
+                      onToolOutput: (info) => this.session?.engine.noteToolOutput(info),
                       // 压缩：摘要模型自己写，这里只给「落盘 + 落结论卡」的执行口
                       compress: this.compressHostFor(botId),
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
