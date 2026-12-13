@@ -476,12 +476,12 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
     // 标题优先用模型自报的意图（`description` 参数），没有才回退到工具名 + 目标
     const intent = intentOf(tool.args);
+    /*
+     * 标题 = `工具名: 目标`（2026-12-12 用户：不要把「正在运行 / 失败 / 已运行」这些动词写进去，
+     * 啰嗦）。状态由图标与颜色表达（运行中 = Loader、失败 = X），标题只说清跑的是什么。
+     */
     const title =
-        status === 'running'
-            ? written('正在运行', tool.name, intent ?? target)
-            : failed
-              ? written('失败', tool.name, intent ?? target)
-              : written('已运行', tool.name, intent ?? target);
+        intent === undefined && target === undefined ? tool.name : `${tool.name}: ${intent ?? target}`;
 
     const head = (
         <TraceLine status={failed ? 'error' : undefined}>
@@ -564,10 +564,6 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
 }
 
 /** 「动词 + 工具名 + 目标」拼成一行标题：目标太长时由外层 truncate 收尾 */
-function written(verb: string, name: string, target: string | undefined): string {
-    return target === undefined ? `${verb} ${name}` : `${verb} ${name} ${target}`;
-}
-
 /** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
 function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; retry?: RetrySpec }) {
     return <ErrorCard message={text} facts={facts} {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })} />;
