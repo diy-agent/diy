@@ -63,10 +63,6 @@ import {
     CodeBlockContent,
     CodeBlockHeader,
     CodeBlockTitle,
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -371,57 +367,70 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
     );
 }
 
+/** 卡片里的长正文只带前 120 字，点这行就**就近展开**（2026-12-13 用户：「太麻烦了」） */
+const PREVIEW_CHARS = 120;
+
 /**
- * 长正文：卡里只给一屏（`max-h`），要看全就弹起一个铺满的等宽视图（可滚 / 可复制）。
+ * 长正文：默认只显示前 120 字 + 一行「…（历史里只带前 120 字，原文 N 字）」，
+ * 点它**就地展开**（再点收起）—— 不再有「查看全文」/「放大」两个按钮，也不弹层。
  *
- * 2026-12-13 用户：「显示不全，dsh 是咋显示这种信息的…是否提供弹出为类似编辑器最大化」。
- * 错误原文尤其需要它：入参被 schema 拒的调用**没有 result / output**，
- * 连「查看全文」（走 `/api/tool-output`）那条路都不存在 —— 全文只在 `tool.error` 里。
+ * 正文外置（超 64KB）时这里只有预览：展开时才去 `/api/tool-output?call=` 取全文 ——
+ * 与原来那个链接同一个端点，只是把「新开一页」改成「就地换掉这一块」。
  */
-function ExpandableBlock({
+function ToolText({
     label,
     text,
     failed,
-    headerRight,
+    total,
+    unit = '字',
+    load,
 }: {
     label: string;
     text: string;
     failed?: boolean;
-    /** 头部右侧的额外入口（如「查看全文」原文件） */
-    headerRight?: React.ReactNode;
+    /** 原文总量（缺省 = 这段文字的字符数）；正文外置时传行数 */
+    total?: number;
+    unit?: '字' | '行';
+    /** 展开时取全文（正文外置 / 被裁的情况）；不传 = 本地就有全文 */
+    load?: () => Promise<string>;
 }) {
+    const [full, setFull] = React.useState<string | undefined>(undefined);
     const [open, setOpen] = React.useState(false);
+    const [busy, setBusy] = React.useState(false);
+    const chars = total ?? text.length;
+    const preview = text.slice(0, PREVIEW_CHARS);
+    const more = chars > preview.length || load !== undefined;
     return (
-        <>
-            <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
-                <CodeBlockHeader>
-                    <CodeBlockTitle>{label}</CodeBlockTitle>
-                    <span className="ml-auto flex shrink-0 items-center gap-2">
-                        {headerRight}
-                        <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-                            放大
-                        </Button>
-                    </span>
-                </CodeBlockHeader>
-                <CodeBlockContent wrap className="max-h-64">
-                    {text}
-                </CodeBlockContent>
-            </CodeBlock>
-            <Dialog open={open} onOpenChange={setOpen}>
-                {/* 宽度必须同时给 `sm:` —— DialogContent 自带 `sm:max-w-sm`（384px），
-                    只写基础档的 `max-w-4xl` 在 ≥640px 时会被它盖回去（真渲染实测：弹层只有 384px）。 */}
-                <DialogContent className="max-w-4xl sm:max-w-4xl">
-                    <DialogHeader>
-                        <DialogTitle>{label}</DialogTitle>
-                    </DialogHeader>
-                    {/* JSX 的缩进在 `<pre>` 里是**真实空白**（会多出首个换行 + 缩进）—— 写成一行。
-                        `whitespace-pre` + `overflow-auto`：看代码/报错要的是**保留原排版**，长行横向滚动，
-                        而不是被 `break-all` 折成一道道碎行（真渲染里那样读起来很费劲）。 */}
-                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre">
-                        {text}</pre>
-                </DialogContent>
-            </Dialog>
-        </>
+        <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
+            <CodeBlockHeader>
+                <CodeBlockTitle>{label}</CodeBlockTitle>
+            </CodeBlockHeader>
+            <CodeBlockContent wrap className={open ? 'max-h-96' : 'max-h-24'}>
+                {open ? (full ?? text) : preview}
+                {more && (
+                    <button
+                        type="button"
+                        className="mt-1 block cursor-pointer text-left text-xs text-muted-foreground underline-offset-2 hover:underline"
+                        onClick={() => {
+                            if (open) {
+                                setOpen(false);
+                                return;
+                            }
+                            setOpen(true);
+                            if (load === undefined || full !== undefined) return;
+                            setBusy(true);
+                            void load()
+                                .then((loaded) => setFull(loaded))
+                                .catch(() => {})
+                                .finally(() => setBusy(false));
+                        }}
+                    >
+                        {open ? '收起' : `…（历史里只带前 ${PREVIEW_CHARS} 字，原文 ${chars} ${unit}）`}
+                    </button>
+                )}
+                {busy && <span className="ml-2 text-xs text-muted-foreground">加载中…</span>}
+            </CodeBlockContent>
+        </CodeBlock>
     );
 }
 
@@ -534,31 +543,18 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                         </CodeBlock>
                     )}
                     {output !== undefined && (
-                        <ExpandableBlock
+                        <ToolText
                             label={output.label}
                             text={output.text}
                             failed={failed || output.failed}
-                            headerRight={
-                                /* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
-                                    交给浏览器原生处理（端点支持 Range）。用 <a target=_blank> 而不是
-                                    fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。
-
-                                    条件不能只看 `tool.output`（= 正文在库外）：120 字 ~ 64KB 的中等输出
-                                    既没外置、又被 history 裁掉，以前就**没有入口**能看全文 ——
-                                    人核对不了 bot 当时看到了什么（账本 tool-fulltext，2026-11-30）。
-                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */
-                                tool.output !== undefined || tool.result !== undefined ? (
-                                    <a
-                                        className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
-                                        href={`/api/tool-output?call=${encodeURIComponent(tool.id)}`}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        {...(tool.output === undefined ? {} : { title: tool.output.ref })}
-                                    >
-                                        查看全文
-                                    </a>
-                                ) : undefined
-                            }
+                            {...(tool.output === undefined ? {} : { total: tool.output.lines, unit: '行' as const })}
+                            {...(tool.output === undefined && tool.result === undefined
+                                ? {}
+                                : {
+                                      // 展开时才取全文（原来那个「查看全文」链接的端点）；31MB 不预先拉进内存
+                                      load: async () =>
+                                          (await fetch(`/api/tool-output?call=${encodeURIComponent(tool.id)}`)).text(),
+                                  })}
                         />
                     )}
                 </TraceCollapsibleContent>
