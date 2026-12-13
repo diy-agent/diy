@@ -19,6 +19,8 @@
 import {
     Hourglass,
     Loader2,
+    Brain as BrainIcon,
+    ChevronDown as ChevronDownIcon,
     Paperclip,
     Plus,
     Send,
@@ -358,6 +360,8 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                                     text={run.text}
                                     chars={run.chars}
                                     truncated={run.truncated === true}
+                                    {...(run.botId === undefined ? {} : { botId: run.botId })}
+                                    {...(run.turn === undefined ? {} : { turn: run.turn })}
                                 />
                             ) : run.kind === 'text' ? (
                                 <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />
@@ -382,17 +386,72 @@ function fmtChars(n: number): string {
 }
 
 /**
- * 一段思考：折叠行「想了想 · 1.2k 字」，点开看内容（2026-12-13 用户裁：折叠块 + 实时）。
+ * 一段思考：**单行**折叠态 ——「🧠 想了想 · 1.2k 字 <开头文本…>」，点一下才展开全文。
  *
- * 复用 `ToolText`：同一套「前 120 字 + 点开就展开」，思考与工具输出的行为一致。
+ * 形态对齐 shadcn/ai-elements 的 `Reasoning`（`vercel/workflow-examples/.../ai-elements/reasoning.tsx`）：
+ * `Collapsible` + 一行 trigger（图标 + 文案 + chevron 旋转）+ 展开体。
+ * 差别只有两处：① 默认**不展开**（用户 2026-12-13：「默认单行折叠态，点击后才展开」）；
+ * ② trigger 上带正文开头（ai-elements 默认写「Thought for N seconds」，我们要看到在说什么）。
  */
-function ReasoningBlock({ text, chars, truncated }: { text: string; chars: number; truncated: boolean }) {
+function ReasoningBlock({
+    text,
+    chars,
+    truncated,
+    botId,
+    turn,
+}: {
+    text: string;
+    chars: number;
+    truncated: boolean;
+    botId?: string;
+    turn?: number;
+}) {
+    const [open, setOpen] = React.useState(false);
+    // 全文**按需加载**：时间线里只存开头 400 字（投影层的选择），展开时才去 /api/reasoning 取 ——
+    // 历史里有几十上百条思考，首屏不该把它们的正文一起拖下来（2026-12-13 用户：「惰性加载」）。
+    const [full, setFull] = React.useState<string | undefined>(undefined);
+    const [loading, setLoading] = React.useState(false);
+    const canLoad = truncated && botId !== undefined && turn !== undefined;
+    const toggle = () => {
+        const next = !open;
+        setOpen(next);
+        if (!next || !canLoad || full !== undefined || loading) return;
+        setLoading(true);
+        void fetch(`/api/reasoning?bot=${encodeURIComponent(botId)}&turn=${String(turn)}`)
+            .then((response) => (response.ok ? response.text() : Promise.reject(new Error('no'))))
+            .then((loaded) => setFull(loaded))
+            .catch(() => {})
+            .finally(() => setLoading(false));
+    };
+    // 单行：换行压成空格，剩下交给 `truncate`
+    const oneLine = text.replace(/\s+/g, ' ').trim();
     return (
-        <ToolText
-            label={`想了想 · ${fmtChars(chars)}${truncated ? '（只存了开头）' : ''}`}
-            text={text}
-            total={chars}
-        />
+        <div className="min-w-0">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={toggle}
+                className="flex w-full min-w-0 items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+                <BrainIcon className="size-3 shrink-0" />
+                <span className="shrink-0">
+                    想了想 · {fmtChars(chars)}
+                    {truncated ? '（只存了开头）' : ''}
+                </span>
+                {!open && <span className="min-w-0 truncate">{oneLine}</span>}
+                <ChevronDownIcon
+                    className={`ml-auto size-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+                />
+            </button>
+            {open && (
+                <pre className="mt-1 max-h-96 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap wrap-break-word text-muted-foreground">
+                    {full ?? text}</pre>
+            )}
+            {open && loading && <span className="text-xs text-muted-foreground">加载全文…</span>}
+            {open && full === undefined && !loading && canLoad && (
+                <span className="text-xs text-destructive">取全文失败（先显示已存的开头）</span>
+            )}
+        </div>
     );
 }
 

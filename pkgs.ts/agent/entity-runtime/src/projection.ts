@@ -25,12 +25,13 @@ function clipError(message: string): string {
 }
 
 /**
- * 思考最多存多少字（完整思考在会话日志 / 执行页里）。
+ * 思考在时间线里**只存开头这几个字**（预览），全文按需去 `/api/reasoning` 取（读 `bot_messages`）。
  *
- * 为什么不存全文：实测 `bot_messages` 里 36% 的消息带思考，单条常常几千字 ——
- * 全量进 `entity_items` 会把时间线查询和前端首屏一起拖重（2026-12-13 用户：「太多了」）。
+ * 为什么不存全文（2026-12-13 用户两次强调「历史 thinking/bash 等大文本可以惰性加载，太多了」）：
+ * 实测 `bot_messages` 里 36% 的消息带思考、单条常几千字 —— 全量进 `entity_items` 等于每次
+ * 拉会话都把几百 KB 的思考一起拖下来；而人 99% 只看那一行「想了想 · 1.2k 字」。
  */
-const REASONING_MAX_CHARS = 8_000;
+const REASONING_PREVIEW_CHARS = 400;
 
 /** 思考条目的 id：与正文段落同段号，`closeSegment` 靠它一起收口 */
 const reasoningIdOf = (messageId: string, segment: number): string => `reason-${messageId}-${String(segment)}`;
@@ -208,8 +209,8 @@ export class Projector {
                 // 只存**开头一段**：思考往往比答复还长，历史里全量塞进时间线会太重
                 // （2026-12-13 用户：「历史 thinking/bash 等大文本可以惰性加载，太多了」）。
                 // 字数单独记 `chars`，UI 显示「想了 1.2k 字」；完整思考仍在会话日志 / 执行页里。
-                const text = ((current?.data.text ?? '') + event.delta).slice(0, REASONING_MAX_CHARS);
-                const data = { text, chars, ...(chars > REASONING_MAX_CHARS ? { truncated: true } : {}) };
+                const text = ((current?.data.text ?? '') + event.delta).slice(0, REASONING_PREVIEW_CHARS);
+                const data = { text, chars, ...(chars > REASONING_PREVIEW_CHARS ? { truncated: true } : {}) };
                 const next: Item =
                     current === undefined
                         ? {
