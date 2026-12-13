@@ -865,16 +865,42 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     };
                     break;
                 }
-                case 'tool-error':
+                case 'tool-error': {
+                    const failedId = (part as { toolCallId?: string }).toolCallId;
+                    const failedName = (part as { toolName?: string }).toolName ?? 'tool';
+                    const failedText = String((part as { error?: unknown }).error ?? 'tool error');
+                    /*
+                     * 入参没过校验的调用**根本不会触发 `onToolExecutionStart`**（`execute` 没跑），
+                     * 所以瀑布图 / 执行日志里一条痕迹都没有 —— 而它确实是一次失败（2026-12-13 用户：
+                     * 「需要错误记录到 trace log 里，不然没法感知问题、统计错误」）。
+                     * 这里补一条：父连同 step，名字仍用 `diy2.tool.<名>`（面板靠名字归类），
+                     * 带 `diy2.tool.rejected` 区分「未执行」与「执行了但失败」。
+                     */
+                    if (failedId === undefined || !toolSpans.has(failedId)) {
+                        const rejected = startChildSpan(
+                            `diy2.tool.${failedName}`,
+                            {
+                                'gen_ai.operation.name': 'execute_tool',
+                                'gen_ai.tool.name': failedName,
+                                ...(failedId === undefined ? {} : { 'gen_ai.tool.call.id': failedId }),
+                                'diy2.tool.name': failedName,
+                                'diy2.tool.rejected': true,
+                                ...contentAttrsOf('langfuse.observation.output', failedText, contentPlan),
+                            },
+                            stepSpan,
+                        );
+                        endChildSpan(rejected, new Error('tool-input-rejected'));
+                    }
                     yield {
                         seq: ++seq,
                         type: 'tool.completed',
                         turnId,
-                        toolCallId: (part as { toolCallId: string }).toolCallId,
-                        name: (part as { toolName?: string }).toolName ?? 'tool',
-                        error: String((part as { error?: unknown }).error ?? 'tool error'),
+                        toolCallId: failedId ?? '',
+                        name: failedName,
+                        error: failedText,
                     };
                     break;
+                }
                 case 'error': {
                     const failure = (part as { error?: unknown }).error;
                     captureFailedTurn({

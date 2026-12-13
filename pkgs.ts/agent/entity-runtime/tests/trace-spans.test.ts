@@ -67,7 +67,20 @@ const bot: Bot = {
 
 const tools = {
     echo: tool({ description: 'echo', inputSchema: z.object({}), execute: async () => 'ok' }),
+    // 必填字段：调它却不给 `x` ⇒ 入参过不了校验，`execute` 根本不会跑（2026-12-13）
+    need: tool({ description: 'need', inputSchema: z.object({ x: z.string() }), execute: async () => 'ok' }),
 };
+
+/** 任意工具名 + 任意入参 JSON 串（用来造「入参不过校验」的那种调用） */
+const toolCallReplyFor = (callId: string, toolName: string, input: string) =>
+    stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'tool-input-start', id: callId, toolName },
+        { type: 'tool-input-delta', id: callId, delta: input },
+        { type: 'tool-input-end', id: callId },
+        { type: 'tool-call', toolCallId: callId, toolName, input },
+        { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage },
+    ]);
 
 const spans = new InMemorySpanExporter();
 let provider: TracerProvider;
@@ -183,6 +196,23 @@ describe('P2 子 span', () => {
         expect(tool.attributes['langfuse.observation.input']).toBeDefined();
         // 出参：工具返回的值
         expect(tool.attributes['langfuse.observation.output']).toBeDefined();
+    });
+
+    it('入参被 schema 拒掉的调用也留一条 error span（`execute` 没跑，不然统计不到这类失败）', async () => {
+        const { spans: exported } = await runTurn([
+            () => toolCallReplyFor('c9', 'need', '{}'),
+            () => textReply(),
+        ]);
+        const rejected = exported.find((span) => span.name === 'diy2.tool.need');
+        expect(rejected).toBeDefined();
+        // 结局是失败（瀑布图上画得出来），并标明「没执行」而不是「执行了但失败」
+        expect(rejected!.status.code).toBe(2); // SpanStatusCode.ERROR
+        expect(rejected!.attributes['diy2.tool.rejected']).toBe(true);
+        expect(rejected!.attributes['gen_ai.tool.name']).toBe('need');
+        expect(rejected!.attributes['gen_ai.tool.call.id']).toBe('c9');
+        // 父是第 0 步（与「真执行」的工具同一条树干）
+        const step = exported.find((span) => span.name === 'diy2.step')!;
+        expect(rejected!.parentSpanContext?.spanId).toBe(step.spanContext().spanId);
     });
 
     it('所有 span 都 ended（没有漏 end 的悬空 span）', async () => {
