@@ -340,6 +340,7 @@ function WorkList({
     onOpenUnit,
     onAnnotateBatch,
     onResolveNote,
+    onSaveGit,
     closedOrder,
     batch,
     onSaveBatch,
@@ -361,6 +362,8 @@ function WorkList({
     onAnnotateBatch: (text: string) => Promise<boolean>;
     /** 收掉一条批注（复查通过） */
     onResolveNote: (noteId: string) => Promise<boolean>;
+    /** 人改 git 现场（worktree / 分支 / PR） */
+    onSaveGit: (git: { worktree: string; branch: string; pr: string }) => Promise<boolean>;
     /** 历史顺序（服务端已按「最后关闭时间」倒序）—— 刚完成/取消的那条排最前 */
     closedOrder: readonly string[];
     /** 这个任务**当前的批**（`task_batches` 里 status='active' 那条）；null = 没有 */
@@ -431,6 +434,7 @@ function WorkList({
                     onOpenUnit={onOpenUnit}
                     onAnnotate={onAnnotateBatch}
                     onResolveNote={onResolveNote}
+                    onSaveGit={onSaveGit}
                 />
             ) : (
                 <OpenBatchForm pool={current} onCreate={onSaveBatch} />
@@ -732,6 +736,8 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                         }}
                         onAnnotateBatch={(text) => annotate(text)}
                         onResolveNote={(noteId) => resolveNote(noteId)}
+                        // 必须带 batchId：不传 = 开新的一批（服务端会拒「已有当前批」）—— 这是实测踩到的坑
+                        onSaveGit={(git) => saveBatch({ batchId: board?.batch?.id, git })}
                         closedOrder={board?.closed ?? []}
                         batch={board?.batch ?? null}
                         onSaveBatch={(title, requirements) => saveBatch({ title, requirements })}
