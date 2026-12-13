@@ -83,7 +83,7 @@ export function useRoomDialogs(): Dialogs {
                     room={deleteTarget}
                     taskCount={rooms.filter((item) => item.projectId === dialog.roomId).length}
                     onClose={() => setDialog(null)}
-                    onConfirm={() => void actions.deleteRoom(dialog.roomId)}
+                    onConfirm={() => void actions.deleteChat(dialog.roomId)}
                 />
             )}
             {dialog?.kind === 'settings' && (

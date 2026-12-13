@@ -78,7 +78,7 @@ describe('迁移后自检（verify-migrations）', () => {
          */
         const first = openTestStore(file);
         first.ensureBot('task', 'task-demo');
-        first.saveRoom({
+        first.saveChat({
             id: 'task-demo',
             type: 'task',
             data: { title: 'demo', status: 'open', projectId: TEST_PROJECT_ID },

@@ -388,7 +388,7 @@ export function useSelectedRoom(): Chat | undefined {
  */
 export function useIsCurrentRoom(roomId: string): boolean {
     const matches = (): boolean => {
-        const room = roomOf(roomId);
+        const room = chatOf(roomId);
         return room === undefined ? false : isCurrentRoom(state.address, room);
     };
     return React.useSyncExternalStore(
@@ -735,7 +735,7 @@ export function shellSnapshot(): ShellState {
  * 现在入口按域分开，客户端这一层就得自己知道「我在改谁」—— 房间类型就是域类型。
  */
 function updateEntityOf(id: string, patch: { name?: string; data?: Record<string, unknown> }): Promise<unknown> {
-    const room = roomOf(id);
+    const room = chatOf(id);
     if (room?.type === 'project') {
         if (patch.name === undefined && patch.data === undefined) return Promise.resolve();
         return client.projects.update({
@@ -753,10 +753,10 @@ function updateEntityOf(id: string, patch: { name?: string; data?: Record<string
 
 /** 删一个域对象：项目连带子任务（服务端做级联），任务只删自己 */
 function removeEntityOf(id: string): Promise<{ deleted?: string[] }> {
-    return roomOf(id)?.type === 'project' ? client.projects.remove(id) : client.tasks.remove(id);
+    return chatOf(id)?.type === 'project' ? client.projects.remove(id) : client.tasks.remove(id);
 }
 
-export function roomOf(id: string): Chat | undefined {
+export function chatOf(id: string): Chat | undefined {
     return state.rooms.find((room) => room.id === id);
 }
 
@@ -1330,7 +1330,7 @@ export const actions = {
 
     /** 兼容旧名：`select(roomId)` == 导航到那个 room 页。调用点有二十多处，先留着 */
     select(id: string): void {
-        const room = roomOf(id);
+        const room = chatOf(id);
         actions.navigate(room === undefined ? roomAddressOf({ id }) : entityAddressOf(room));
     },
 
@@ -1407,7 +1407,7 @@ export const actions = {
      * 删完要把选中项和会话池一起收拾：留着指向已删房间的 selectedId，界面会停在
      * 「左侧选择一个容器」还找不到原因（那个 id 已经不存在了）。
      */
-    deleteRoom(id: string): Promise<void> {
+    deleteChat(id: string): Promise<void> {
         return removeEntityOf(id)
             .then((result) => {
                 const gone = new Set(result.deleted ?? [id]);
@@ -1502,7 +1502,7 @@ export const actions = {
      * 建任务失败还清掉草稿，等于把用户写的一大段话丢了一次。
      */
     createTask(projectId: string, name: string, extra: Record<string, unknown> = {}): Promise<void> {
-        const project = roomOf(projectId);
+        const project = chatOf(projectId);
         const trimmed = name.trim();
         if (trimmed === '') return Promise.resolve();
         return client.tasks

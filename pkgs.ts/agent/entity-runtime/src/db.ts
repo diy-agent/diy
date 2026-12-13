@@ -754,16 +754,16 @@ export interface Store {
      * 新代码请直接用 `saveTask` / `saveProject`；这里只为 UI 与服务端路由平滑迁移。
      * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Chat。
      */
-    saveRoom(room: Chat): void;
-    listRooms(): Chat[];
+    saveChat(room: Chat): void;
+    listChats(): Chat[];
     /** 房间的生命周期状态；没有行 = active（老库 / 普通房间） */
-    roomStatusOf(roomId: string): ChatStatus;
+    chatStatusOf(roomId: string): ChatStatus;
     setRoomStatus(roomId: string, status: ChatStatus): void;
     /**
      * 删除容器及其**全部从属数据**（消息 / 公共日志 / 成员 / 会话快照 / 投递 / 域行）。
      * 只删一个 id：项目下任务的级联由调用方（server）决定，库里不懂项目/任务。
      */
-    deleteRoom(roomId: string): void;
+    deleteChat(roomId: string): void;
     /**
      * 这个房的产物清单（新→旧）。
      *
@@ -942,7 +942,7 @@ export interface Store {
      * 为什么读端也派生而不是定期回填表：两份数据必然漂（这正是 u240 要解的），
      * 而房间条目就是「读出来给谁看」的投影 —— 每次现算，唯一真源只有 items。
      */
-    roomEntries(roomId: string): TimelineEntry[];
+    chatEntries(roomId: string): TimelineEntry[];
     /**
      * `ensureInit()` 要的两个最大值（`order` / `turn`）：走 SQL 聚合。
      *
@@ -1945,7 +1945,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /**
-     * roomId → members[]（`members()` 与 `listRooms()` 共用）。
+     * roomId → members[]（`members()` 与 `listChats()` 共用）。
      *
      * **从 `bots.domain_id` 派生**（2026-12-10，u235 步 D）：一个领域一个 bot、单 bot 私聊，
      * 所以「谁在这个房里」= 「哪个 bot 的 domain 是这个房」。不再有 `room_members` 那份拷贝。
@@ -2552,7 +2552,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 /*
                  * 历史上有过其它类型（stock / 插件容器）：**不进任何域表，也不再留身份行**
                  * （2026-12-11，u249：`entities` 已删）。这类房间今天没有任何读端 ——
-                 * `listRooms()` 只从 projects / tasks / flow_runs 拼 —— 所以留一行身份
+                 * `listChats()` 只从 projects / tasks / flow_runs 拼 —— 所以留一行身份
                  * 唯一的作用是让「它存在」这件事有个地方可查，而那件事已经没人问。
                  */
                 console.error(`[migrate] 跳过非任务 / 项目的老房间 ${id}（type=${type}）：没有域表可落`);
@@ -3440,7 +3440,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const dropped = new Set(settled.slice(0, Math.max(0, settled.length - ASK_KEEP_SETTLED)).map((record) => record.askId));
             return records.filter((record) => !dropped.has(record.askId));
         },
-        deleteRoom(roomId: string): void {
+        deleteChat(roomId: string): void {
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
             const task = dataRoot === undefined ? undefined : readTask(roomId);
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
@@ -3613,7 +3613,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 读接口沿用旧名（调用方只有 `BotRuntime.recover`），语义从「房间状态」变成「这个 bot 的状态」。
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
-        roomStatusOf(roomId: string): ChatStatus {
+        chatStatusOf(roomId: string): ChatStatus {
             /*
              * 工作流房：状态来自 **run 自己**（2026-12-11 一房一 bot）。
              *
@@ -3641,14 +3641,14 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 只改已存在的 bot 行：没起过的房间没有状态可存（调用方自己该先 ensureBot）
             db.prepare('UPDATE bots SET state = ? WHERE id = ?').run(status, roomId);
         },
-        saveRoom(room: Chat): void {
+        saveChat(room: Chat): void {
             if (room.type === 'project') {
                 writeProject(roomToProject(room));
                 return;
             }
             if (room.type === 'task') {
                 /*
-                 * 聚焦指针要**续着走**：`saveRoom` 在启动 bootstrap / 改名 / 改状态时都会被叫，
+                 * 聚焦指针要**续着走**：`saveChat` 在启动 bootstrap / 改名 / 改状态时都会被叫，
                  * 而 `roomToTask` 是从 Chat 的 data 拼的（老 rooms 里根本没有「聚焦」这一维）——
                  * 直接写会把 `tasks.focus_unit` 写成 null，于是「重启一次聚焦就没了」。
                  * 所以这里的口径是：这行任务已存在就沿用它的聚焦，新任务才是「没聚焦」。
@@ -3660,7 +3660,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             if (room.type === 'workflow') {
                 /*
                  * 工作流房：**没有自己的行要写** —— 它的真源是 `flow_runs`（标题 / 步骤 / 游标
-                 * 都在那里），`listRooms()` 从 runs 读回来。身份表删掉之后（2026-12-11，u249）
+                 * 都在那里），`listChats()` 从 runs 读回来。身份表删掉之后（2026-12-11，u249）
                  * 这里连身份行都不用落：`flow_runs` 里那一行就是「这个房存在」的答案。
                  */
                 return;
@@ -3669,7 +3669,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 `Chat 只承载 project / task；${room.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
             );
         },
-        listRooms(): Chat[] {
+        listChats(): Chat[] {
             const members = readMembers();
             const out: Array<{ createdAt: number; room: Chat }> = [];
             const projects = db.prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC').all() as Array<
@@ -3952,7 +3952,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .run(roomId, turnId, botId);
             return Number(result.changes);
         },
-        roomEntries(roomId: string): TimelineEntry[] {
+        chatEntries(roomId: string): TimelineEntry[] {
             /*
              * 只解析**可能成为条目**的那些行（2026-12-11，u248）。
              *

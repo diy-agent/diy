@@ -41,7 +41,7 @@ function systemTextOf(prompt: unknown): string {
 describe('房间注入的 units 节', () => {
     it('聚焦之后 system 里出现 focus（id / #号 / 标题）', async () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(taskRoom());
+        store.saveChat(taskRoom());
         const unit = store.saveUnit({ taskId: 'room:1', requirement: '改导出', status: 'open' });
         store.setUnitFocus('room:1', unit.id);
         // 账本先就位，再装配房间：system 是**一次性**拼的（之后账本变化走 user 信封的变量增量），
@@ -59,7 +59,7 @@ describe('房间注入的 units 节', () => {
 
     it('没聚焦时不出 focus 键（不当成「有但是空」）', async () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(taskRoom());
+        store.saveChat(taskRoom());
         store.saveUnit({ taskId: 'room:1', requirement: '改导出', status: 'open' });
         const h = makeRoom({ realAgent: true, spec: taskRoom(), store, cwd: tmpdir() });
 

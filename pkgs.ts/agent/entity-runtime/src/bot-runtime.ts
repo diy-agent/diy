@@ -395,7 +395,7 @@ export class BotRuntime {
             deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
         this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
         // 公共日志从库里恢复（append-only，seq 接着走）
-        this.log = new TimelineLog(this.deps.store.roomEntries(this.id));
+        this.log = new TimelineLog(this.deps.store.chatEntries(this.id));
         this.gate = new AskGate({
             request: (request) => {
                 // 先落库再广播：进程在广播后、用户回答前挂掉，重启还能把卡片捞回来
@@ -973,7 +973,7 @@ export class BotRuntime {
          * 不收口的话：重启时会把没投完的消息重投一遍，于是「已暂停」的工作流又跑起一轮，
          * 严重的还会把下一步的指令当真执行（用户 2026-12-03 报的就是这个担忧）。
          */
-        const lifecycle = this.deps.store.roomStatusOf(this.id);
+        const lifecycle = this.deps.store.chatStatusOf(this.id);
         if (lifecycle !== 'active') {
             for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
                 this.deps.store.setDelivery({
@@ -999,7 +999,7 @@ export class BotRuntime {
              * 那类房（任务 / 项目）。工作流房的 bot 是 `<runId>:<stage>`，它的暂停/停止记在
              * 自己身上 —— 所以这里逐条看「要投给谁、它停没停」，而不只看房间。
              */
-            const targetState = this.deps.store.roomStatusOf(delivery.botId);
+            const targetState = this.deps.store.chatStatusOf(delivery.botId);
             if (targetState !== 'active') {
                 this.deps.store.setDelivery({
                     roomId: this.id,
@@ -1655,7 +1655,7 @@ export class BotRuntime {
      */
     syncMember(members: readonly ChatMember[]): void {
         this.deps.spec.members = [...members];
-        this.deps.store.saveRoom(this.deps.spec);
+        this.deps.store.saveChat(this.deps.spec);
         this.refreshIdentities();
     }
 
@@ -1689,7 +1689,7 @@ export class BotRuntime {
             }
         }
         // 改名 / 改 data 都要落库，否则重启后回到旧值
-        this.deps.store.saveRoom(this.deps.spec);
+        this.deps.store.saveChat(this.deps.spec);
     }
 
     // ── 内部 ───────────────────────────────────────────────────
@@ -2047,7 +2047,7 @@ export class BotRuntime {
             // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data，工作流房查 owner
             dirs: dirsOfRoom({
                 spec: this.deps.spec,
-                roomOf: (id) => this.deps.store.listRooms().find((room) => room.id === id),
+                chatOf: (id) => this.deps.store.listChats().find((room) => room.id === id),
             }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),

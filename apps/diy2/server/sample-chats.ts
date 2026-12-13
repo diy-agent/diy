@@ -7,7 +7,7 @@
 // 不代表它可以被 app.ts / index.ts / dev.ts 引用。
 //
 // 为什么不再由启动路径种：app.ts 的 seed() 原先写死这三个常量、并在**每次启动**把它们
-// saveRoom 回去 —— 用户删掉的示例房间重启就复活。示例 / 测试数据只该是开发材料。
+// saveChat 回去 —— 用户删掉的示例房间重启就复活。示例 / 测试数据只该是开发材料。
 //
 // 语义（与 diy-app 的 `diy seed run` 同口径）：
 //   · 幂等：已存在的容器一律不动（不覆盖 data、不重置状态）—— 重复跑 = 无副作用
@@ -62,7 +62,7 @@ export interface SeedSampleResult {
 export function seedSampleRooms(store: Store, options: { force?: boolean } = {}): SeedSampleResult {
     const force = options.force === true;
     const result: SeedSampleResult = { created: [], replaced: [], kept: [], roles: [] };
-    const existing = new Set(store.listRooms().map((room) => room.id));
+    const existing = new Set(store.listChats().map((room) => room.id));
 
     for (const sample of SAMPLE_ROOMS) {
         // 每个房间一个 bot，取该类型的出厂值（2026-12-09 起没有出生模板可派生）
@@ -73,7 +73,7 @@ export function seedSampleRooms(store: Store, options: { force?: boolean } = {})
             result.kept.push(sample.id);
             continue;
         }
-        store.saveRoom(spec);
+        store.saveChat(spec);
         (existing.has(sample.id) ? result.replaced : result.created).push(sample.id);
     }
     return result;

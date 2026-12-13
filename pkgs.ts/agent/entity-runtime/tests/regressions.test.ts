@@ -164,7 +164,7 @@ describe('P0 回归', () => {
         await h.room.forceCompactFor(BOT_A.id, { keepTurns: 0 });
 
         const target = h.store
-            .roomEntries(h.spec.id)
+            .chatEntries(h.spec.id)
             .find((entry) => entry.kind === 'say' && entry.text === '第二轮：这句话不能被吞');
         expect(target).toBeDefined();
 
@@ -619,7 +619,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         await h.room.say({ text: '说一句', author: HUMAN });
 
         const conclusion = h.store
-            .roomEntries(h.spec.id)
+            .chatEntries(h.spec.id)
             .filter((entry) => entry.kind === 'conclusion')
             .at(-1);
         expect(conclusion?.name).toBe('改过的名字');

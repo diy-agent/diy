@@ -1042,7 +1042,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
 
         const h = makeRoom({ store });
         h.room.pause();
-        expect(store.roomStatusOf('room:1')).toBe('paused');
+        expect(store.chatStatusOf('room:1')).toBe('paused');
         await h.room.recover();
 
         expect(h.runs).toEqual([]);
@@ -1059,7 +1059,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         const h = makeRoom({ store });
         h.room.pause();
         h.room.resume();
-        expect(store.roomStatusOf('room:1')).toBe('active');
+        expect(store.chatStatusOf('room:1')).toBe('active');
         void h.room.recover();
         await waitFor(() => h.room.deliveries()[0]?.state === 'delivered');
         expect(h.runs).toEqual(['diy']);
@@ -1079,7 +1079,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
 
         const h = makeRoom({ store, members: [{ botId: BOT_B.id }] });
         store.setRoomStatus(BOT_B.id, 'paused'); // 房间仍 active，只有这个 bot 被停
-        expect(store.roomStatusOf('room:1')).toBe('active');
+        expect(store.chatStatusOf('room:1')).toBe('active');
 
         await h.room.recover();
         expect(h.runs).toEqual([]);
@@ -1091,11 +1091,11 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
         const h = makeRoom({ store });
         h.room.halt();
-        expect(store.roomStatusOf('room:1')).toBe('stopped');
+        expect(store.chatStatusOf('room:1')).toBe('stopped');
     });
 
     it('没有 bot 行 ⇒ active（没起过的东西谈不上停）', () => {
         const store = openTestStore(':memory:');
-        expect(store.roomStatusOf('room:nowhere')).toBe('active');
+        expect(store.chatStatusOf('room:nowhere')).toBe('active');
     });
 });

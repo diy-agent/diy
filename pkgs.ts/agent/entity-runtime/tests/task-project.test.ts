@@ -1,7 +1,7 @@
 // task-project.test.ts —— 「任务必须有归属」这条硬约束（2026-12-02）。
 //
 // 钉两件事：
-//   1. 写入路径：`saveTask` / `saveRoom` 缺 projectId、或指向不存在的项目，一律抛错；
+//   1. 写入路径：`saveTask` / `saveChat` 缺 projectId、或指向不存在的项目，一律抛错；
 //   2. 升级路径：升级前的库（`tasks.project_id` 可空）跑完迁移后，孤儿任务落到收容项目，
 //      列本身变成 NOT NULL —— 否则「代码挡住了」只是挡住了这一次，库还是漏的。
 //
@@ -52,13 +52,13 @@ describe('写入路径：没有有效归属就不落库', () => {
         expect(store.listTasks()).toHaveLength(0);
     });
 
-    it('saveRoom（Chat.data 那条路）同样拦：UI / 旧调用都走它', () => {
+    it('saveChat（Chat.data 那条路）同样拦：UI / 旧调用都走它', () => {
         const store = openTestStore(':memory:');
         expect(() =>
-            store.saveRoom({ id: 'task-x', type: 'task', data: { title: 'x', status: 'open' }, members: [] }),
+            store.saveChat({ id: 'task-x', type: 'task', data: { title: 'x', status: 'open' }, members: [] }),
         ).toThrow(/没有 data\.projectId/);
         expect(() =>
-            store.saveRoom({
+            store.saveChat({
                 id: 'task-x',
                 type: 'task',
                 data: { title: 'x', status: 'open', projectId: 'proj:gone' },
