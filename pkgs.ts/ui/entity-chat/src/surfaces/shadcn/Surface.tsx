@@ -48,7 +48,6 @@ import {
     botDisplayName,
     canManualRetry,
     factOf,
-    fmtBytes,
     fmtDuration,
     humanizeToolError,
     parseBashHead,
@@ -240,48 +239,6 @@ function intentOf(args: unknown): string | undefined {
     if (args === null || typeof args !== 'object') return undefined;
     const v = (args as Record<string, unknown>).description;
     return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
-}
-
-/**
- * bash / pwsh 的参数行（2026-12-12 用户：「卡上直接给 cwd / timeout / background 等参数」）。
- *
- * 只认这三个：它们是「这条命令在什么条件下跑的」——其余键已经在「命令」正文里了。
- */
-function bashArgsOf(args: unknown): string[] {
-    if (args === null || typeof args !== 'object') return [];
-    const r = args as Record<string, unknown>;
-    const out: string[] = [];
-    if (typeof r.cwd === 'string' && r.cwd !== '') out.push(`cwd: ${r.cwd}`);
-    // 「限时」不是「超时」（2026-12-12 用户把「限时 15m」读成了「已超时，还卡着」）：
-    // 这一行说的是**参数**（这条命令最多跑多久），真超时了在事实行里另有「超时」
-    if (typeof r.timeout === 'number' && r.timeout > 0) out.push(`限时 ${fmtDuration(r.timeout)}`);
-    if (r.background === true) out.push('后台');
-    return out;
-}
-
-/**
- * bash / pwsh 的事实行：退出码 / 耗时 / 输出体积 / 截断与终止（取自**完整头**）。
- *
- * 这些字段已经从「发给模型的那一份」里删掉了（`slimBashHead`，模型用不上），
- * 但人要看 —— 所以卡片从 `execute` 的完整返回值里解析出来，画成一行 chips。
- */
-function bashFactsOf(fields: Record<string, string>): string[] {
-    const out: string[] = [];
-    const exit = factOf(fields, 'exit_code');
-    if (exit !== undefined) out.push(`退出 ${exit}`);
-    else if (fields.ok === 'false') out.push('未跑成');
-    const ms = factOf(fields, 'duration_ms');
-    const msNum = ms === undefined ? undefined : Number.parseInt(ms, 10);
-    if (msNum !== undefined && Number.isFinite(msNum)) out.push(fmtDuration(msNum));
-    const bytes = factOf(fields, 'stdout_bytes');
-    const bytesNum = bytes === undefined ? undefined : Number.parseInt(bytes, 10);
-    if (bytesNum !== undefined && Number.isFinite(bytesNum)) out.push(fmtBytes(bytesNum));
-    if (fields.truncated === 'true') out.push('正文被截断');
-    if (fields.timed_out === 'true') out.push('超时');
-    if (fields.killed === 'true') out.push('被杀');
-    const signal = factOf(fields, 'signal');
-    if (signal !== undefined) out.push(`信号 ${signal}`);
-    return out;
 }
 
 /**
@@ -579,8 +536,6 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                           : `${humanized.summary}\n\n—— 原始报错 ——\n${humanized.raw}`,
                   failed: true,
               };
-    // 参数行：**不依赖 result** —— 运行中的卡片也要看得到 cwd / 限时 / 后台（那是人最想确认的）。
-    const shellArgs = isShell ? bashArgsOf(tool.args) : [];
     // 两条判据：`output` = 正文在库外（超 64KB）；否则用 `result`（小输出 / 老数据）
     const bashBody =
         bash === undefined || bash.body === '' ? undefined : { label: '输出', text: bash.body, failed: false };
@@ -588,8 +543,6 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     // 头在、正文空 = 这条命令没输出，正文块就不出（事实行里已经有「退出 0 · 0 B」）。
     const plain = bash === undefined ? outputOf(tool.result) : undefined;
     const output = failure ?? offloadedOf(tool.output, isShell) ?? bashBody ?? plain;
-    // 参数行 + 事实行：一眼看到「这条命令在什么条件下跑的、结果多大多久」
-    const meta = [...shellArgs, ...(bash === undefined ? [] : bashFactsOf(bash.fields))];
     // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
     // 标题优先用模型自报的意图（`description` 参数），没有才回退到工具名 + 目标
@@ -617,11 +570,26 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
         const n = raw === undefined ? undefined : Number.parseInt(raw, 10);
         return n === undefined || !Number.isFinite(n) ? undefined : fmtDuration(n);
     })();
+    /*
+     * 失败信号仍要露在这一行：命令 `exit≠0` 时工具本身常常仍是 ok（`grep` 没命中就是这样），
+     * 单行卡如果把「退出 1」收进展开体，就等于把它藏了 —— 只在非 0 / 超时 / 被杀时补一个徽标。
+     */
+    const shellBadge = (() => {
+        if (tool.exitCode !== undefined && tool.exitCode !== 0) return `退出 ${String(tool.exitCode)}`;
+        if (bash !== undefined) {
+            const exit = factOf(bash.fields, 'exit_code');
+            if (exit !== undefined && exit !== '0') return `退出 ${exit}`;
+        }
+        if (bash?.fields.timed_out === 'true') return '超时';
+        if (bash?.fields.killed === 'true') return '被杀';
+        return undefined;
+    })();
     const shellHead = (
         <>
             {shellCwd !== undefined && <span className="shrink-0">{shellCwd}:</span>}
             <span className="min-w-0 truncate">{intent ?? target ?? ''}</span>
             {shellMs !== undefined && <span className="shrink-0 tabular-nums">{shellMs}</span>}
+            {shellBadge !== undefined && <span className="shrink-0 text-destructive">{shellBadge}</span>}
         </>
     );
     const head = (
@@ -631,19 +599,12 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
             {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
         </TraceLine>
     );
-    // 参数 / 事实一行小字：**只有非 shell 工具**还留着（shell 的事实已并进那一行 / 展开体）
-    const metaLine =
-        isShell || meta.length === 0 ? undefined : (
-            <div className="mt-0.5 truncate pl-4 text-xs text-muted-foreground">{meta.join(' · ')}</div>
-        );
-
     // 没有 args / result 就没什么可展开的 —— 保持纯一行（官方也是这个规则：
     // 「a plain TraceLine while it runs, a TraceCollapsible once its output arrives」）
     if (input === undefined && output === undefined && !hasAttachments) {
         return (
             <Trace className="my-1">
                 {head}
-                {metaLine}
             </Trace>
         );
     }
@@ -652,7 +613,6 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
         <Trace className="my-1">
             <TraceCollapsible defaultOpen={failed || hasAttachments}>
                 <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
-                {metaLine}
                 <TraceCollapsibleContent>
                     {hasAttachments && (
                         <MessageAttachments

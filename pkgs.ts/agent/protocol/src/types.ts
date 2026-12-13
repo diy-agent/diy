@@ -512,6 +512,12 @@ export type Item =
                */
               durationMs?: number;
               /**
+               * 退出码（只有 bash / pwsh、且结果头里带 `exit_code` 时才在）。
+               * 单行卡上只在**非 0** 时露一个小徽标 —— 命令 exit≠0 时工具本身可能仍是 ok
+               * （`grep` 没命中），藏进展开体就等于把失败信号藏了（2026-12-13 review 结论）。
+               */
+              exitCode?: number;
+              /**
                * 工具产出的附件（如 `read_image` 看过的图）—— 只存 ref，不存字节。
                * UI 在工具卡片里据此画出来，让人看得见 bot 看过的图（2026-11-28）。
                */

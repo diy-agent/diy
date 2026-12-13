@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /*
- * 给历史里的 bash / pwsh 工具条目补 `data.durationMs`（卡片那一行「~/x: 意图 305ms」的耗时）。
+ * 给历史里的 bash / pwsh 工具条目补 `data.durationMs` + `data.exitCode`
+ *（卡片那一行「~/x: 意图 305ms」，非 0 退出再挂一个「退出 1」徽标）。
  *
  * 为什么要补：2026-12-13 起投影在 `tool.completed` 时就把耗时抠出来存成字段，但**老数据**没有；
  * 而前端没法自己 parse —— `output.preview` 到客户端之前可能已不在收尾分隔符之前了，
@@ -23,12 +24,12 @@ function resolveDb(arg) {
     throw new Error(`找不到库：${arg}`);
 }
 
-/** bash 结果头里的 `duration_ms: 305`（头 = 文本开头到第一条 `---` 收尾） */
-function durationOf(text) {
+/** bash 结果头里的一行 `<key>: <n>`（头 = 文本开头到第一条 `---` 收尾） */
+function numberField(text, key) {
     if (typeof text !== 'string' || !text.startsWith('---\n')) return undefined;
     const end = text.indexOf('\n---\n', 4);
     const head = end < 0 ? text.slice(0, 800) : text.slice(4, end);
-    const m = /(?:^|\n)duration_ms:\s*([0-9]+)/.exec(head);
+    const m = new RegExp(`(?:^|\\n)${key}:\\s*(-?[0-9]+)`).exec(head);
     if (m === null) return undefined;
     const n = Number.parseInt(m[1], 10);
     return Number.isFinite(n) ? n : undefined;
@@ -43,22 +44,27 @@ for (const arg of process.argv.slice(2)) {
             `select seq, item from entity_items
              where json_extract(item, '$.type') = 'tool'
                and json_extract(item, '$.data.name') in ('bash', 'pwsh')
-               and json_extract(item, '$.data.durationMs') is null
+               and (json_extract(item, '$.data.durationMs') is null or json_extract(item, '$.data.exitCode') is null)
                and (json_extract(item, '$.data.output.preview.head') is not null
                     or json_extract(item, '$.data.result') is not null)`,
         )
         .all();
-    const update = db.prepare(`update entity_items set item = json_set(item, '$.data.durationMs', ?) where seq = ?`);
+    const updateMs = db.prepare(`update entity_items set item = json_set(item, '$.data.durationMs', ?) where seq = ?`);
+    const updateExit = db.prepare(`update entity_items set item = json_set(item, '$.data.exitCode', ?) where seq = ?`);
     let filled = 0;
     db.exec('begin');
     for (const row of rows) {
         const item = JSON.parse(row.item);
         const data = item.data ?? {};
         const text = typeof data.result === 'string' ? data.result : data.output?.preview?.head;
-        const ms = durationOf(text);
-        if (ms === undefined) continue;
-        const info = update.run(ms, Number(row.seq));
-        if (Number(info.changes) === 0) throw new Error(`没写进去：seq=${String(row.seq)}`);
+        const ms = numberField(text, 'duration_ms');
+        const exit = numberField(text, 'exit_code');
+        if (ms === undefined && exit === undefined) continue;
+        if (ms !== undefined && data.durationMs === undefined) {
+            const info = updateMs.run(ms, Number(row.seq));
+            if (Number(info.changes) === 0) throw new Error(`没写进去：seq=${String(row.seq)}`);
+        }
+        if (exit !== undefined && data.exitCode === undefined) updateExit.run(exit, Number(row.seq));
         filled += 1;
     }
     db.exec('commit');
