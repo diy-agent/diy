@@ -626,6 +626,13 @@ export const unitsApi = RpcSchema.group({
          */
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
+         * 库里那几行**原样**：`task_units` + `task_batches`（含已关闭的批）。
+         *
+         * 与 `text` 分开：`text` 是装配产物（模型读的 YAML），这个是存储本身 ——
+         * 人要看「到底存了什么」时不该只能看到为界面 / 模型拼出来的那份。
+         */
+        storage: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
+        /**
          * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
          *
          * 为什么挂在账本下面而不是「消息里翻」：产物要能按名字找、要知道它还活着没 ——
@@ -1032,6 +1039,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.list': '任务账本树（哪些做完、哪些现在能做）',
     'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'units.text': '账本的纯文本渲染（进提示词用）',
+    'units.storage': '库里那几行原样（task_units / task_batches），给人核对存储用',
     'units.setRequirement': '人改需求正文（只动 requirement 一格）',
     'units.annotate': '人写批注（不满意时）—— 条目回 open，等人复查',
     'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',

@@ -324,6 +324,14 @@ export interface UnitTextView {
     treeLines: number;
 }
 
+/** 库里那两张表的原始行（`units.storage`）—— 不加工，界面「存储」段直接摊开给人看 */
+export interface UnitStorageView {
+    /** `task_units` 的行（每条需求一行，原样字段） */
+    units: Array<Record<string, unknown>>;
+    /** `task_batches` 的行（含已关闭的批） */
+    batches: Array<Record<string, unknown>>;
+}
+
 /** 一条草稿（服务端 rooms/drafts 的返回项） */
 export interface DraftEntry {
     field: string;
@@ -636,6 +644,8 @@ export class RpcChatClient implements ChatClient {
         /** 库里存的那几行（真源，不加工）：界面上「数据」面板用它当场核对投影 */
         /** 模型实际读到的 `units` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
         text: (id: string): Promise<UnitTextView> => this.call('units.text', { id }),
+        /** 库里那几行（task_units / task_batches 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
+        storage: (id: string): Promise<UnitStorageView> => this.call('units.storage', { id }),
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),

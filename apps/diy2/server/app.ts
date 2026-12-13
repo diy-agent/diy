@@ -3144,6 +3144,18 @@ export async function createDiy2App(opts: {
                  */
                 text: async ({ input }) => unitsContextText(boardOf(input.id)),
                 /**
+                 * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
+                 * `task_units` 与 `task_batches` 的原始行，不补缺省、不做视图投影。
+                 *
+                 * 为什么和 `text` 分成两个方法：`text` 是**装配产物**（同一份事实算成
+                 * 模型读的 YAML），人核对时既想知道「库里到底存了什么」，也想看「模型读到什么」——
+                 * 两者混成一个面板，就会把投影当成原文。
+                 */
+                storage: async ({ input }) => ({
+                    units: store.listUnits(input.id),
+                    batches: store.listBatches(input.id),
+                }),
+                /**
                  * 人写一条批注（2026-12-10 用户裁：「验收不满意时如何批注」）。
                  *
                  * 三态一条批注，写手各不相同：

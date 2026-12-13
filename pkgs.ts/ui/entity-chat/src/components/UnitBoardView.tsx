@@ -34,7 +34,7 @@ import * as React from 'react';
 
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@diy-agent/ui-shadcn';
 
-import type { UnitBatchView, UnitItem } from '@diy-agent/chat-transport-rpc';
+import type { UnitBatchView, UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchPanel } from './BatchPanel';
 import { roomTitle, type Room } from '../model';
 import { ListRow } from './ListRow';
@@ -45,6 +45,7 @@ import { UnitNeedDetail } from './UnitNeedDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
 import { useUnitText } from '../useUnitText';
+import { diy2 } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
 const TOKENS_PER_CHAR = 0.78;
@@ -546,6 +547,33 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
         useUnitBoard(room.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(room.id, source);
+    // 「源码」面板分两段（2026-12-13 用户：「我要看存储格式，不是为 UI 拼出来的」）：
+    // 默认给库里那几行原样，切到「上下文」才看注入 system 的 units 节。
+    const [sourceTab, setSourceTab] = React.useState<'storage' | 'context'>('storage');
+    const [storage, setStorage] = React.useState<UnitStorageView | null>(null);
+    const [storageError, setStorageError] = React.useState<string | null>(null);
+    React.useEffect(() => {
+        if (!source || sourceTab !== 'storage') return;
+        let alive = true;
+        const load = (): void => {
+            void diy2.units
+                .storage(room.id)
+                .then((body) => {
+                    if (!alive) return;
+                    setStorage(body);
+                    setStorageError(null);
+                })
+                .catch((cause: unknown) => {
+                    if (alive) setStorageError(cause instanceof Error ? cause.message : String(cause));
+                });
+        };
+        load();
+        const timer = setInterval(load, 5000);
+        return () => {
+            alive = false;
+            clearInterval(timer);
+        };
+    }, [room.id, source, sourceTab]);
 
     if (room.type !== 'task') {
         return <div className="p-3 text-xs text-muted-foreground">只有任务有内部拆分。</div>;
@@ -654,16 +682,53 @@ export function UnitBoardView({ room }: { room: Room }): React.JSX.Element {
 
             {source ? (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2 text-xs">
-                    <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-                        <span>注入 system 的 units 节原文</span>
-                        {textView !== null && (
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                        {/* 两个 tab：存储（库里原样） / 上下文（注入 system 的 YAML） */}
+                        <span className="inline-flex items-center gap-0.5 rounded border border-border p-0.5">
+                            <button
+                                type="button"
+                                onClick={() => setSourceTab('storage')}
+                                aria-current={sourceTab === 'storage' ? 'true' : undefined}
+                                className={`rounded-sm px-1.5 py-0.5 ${
+                                    sourceTab === 'storage' ? 'bg-foreground/10 text-foreground' : 'hover:bg-muted'
+                                }`}
+                            >
+                                存储
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSourceTab('context')}
+                                aria-current={sourceTab === 'context' ? 'true' : undefined}
+                                className={`rounded-sm px-1.5 py-0.5 ${
+                                    sourceTab === 'context' ? 'bg-foreground/10 text-foreground' : 'hover:bg-muted'
+                                }`}
+                            >
+                                上下文
+                            </button>
+                        </span>
+                        {sourceTab === 'storage' ? (
+                            <span>库里 task_units / task_batches 原样（不补缺省、不做投影）</span>
+                        ) : (
+                            <span>注入 system 的 units 节原文</span>
+                        )}
+                        {sourceTab === 'context' && textView !== null && (
                             <span>
                                 {textView.chars} 字 · ≈{tokens} tok
                             </span>
                         )}
-                        {textError !== null && <span className="text-destructive">{textError}</span>}
+                        {(sourceTab === 'storage' ? storageError : textError) !== null && (
+                            <span className="text-destructive">{sourceTab === 'storage' ? storageError : textError}</span>
+                        )}
                     </div>
-                    {textView === null ? (
+                    {sourceTab === 'storage' ? (
+                        storage === null ? (
+                            <div className="text-muted-foreground">读取中…</div>
+                        ) : (
+                            <pre className="min-h-0 flex-1 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-[11px] leading-relaxed whitespace-pre text-foreground">
+                                {JSON.stringify({ task_batches: storage.batches, task_units: storage.units }, null, 2)}
+                            </pre>
+                        )
+                    ) : textView === null ? (
                         <div className="text-muted-foreground">读取中…</div>
                     ) : textView.text === '' ? (
                         <div className="text-muted-foreground">还没有工作：这一节不注入（整段缺席，不是空节）。</div>
