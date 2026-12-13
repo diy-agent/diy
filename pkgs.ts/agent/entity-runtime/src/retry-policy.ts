@@ -115,6 +115,18 @@ export function canRetry(used: number, max: number = MAX_RETRIES): boolean {
     return used < max;
 }
 
+/**
+ * 「本来会重发、但这一轮已经有产出 ⇒ 没重发」时的失败文案。
+ *
+ * `friendlyError()` 是通用句（它在错误层，不知道整轮有没有产出），对传输失败直接写
+ * 「会重发一次」。而重发的安全性只看「本次尝试一个字都没发出去」：一圈跑过 26 次工具
+ * 之后 EPIPE，重发会把 26 次工具重跑一遍 —— 不能重发。两句口径打架时以**真发生的事**为准
+ * （2026-12-13 自查 turn-mxlp2uc6：页面写「会重发一次」，而 `turns.reason` 里 retries 是 0）。
+ */
+export function declinedResendText(cause: RetryCause): string {
+    return `${retryReasonText(cause)}，但这一轮已经跑过工具（重发会重复执行），所以没有自动重发 —— 说「继续」接着来。`;
+}
+
 /** 重试的人话（结算行 / 失败卡 / 日志共用一句，避免三处各写一版） */
 export function retryReasonText(cause: RetryCause): string {
     switch (cause) {
