@@ -24,6 +24,17 @@ function clipError(message: string): string {
     return chars.length <= TOOL_ERROR_MAX_CHARS ? oneLine : `${chars.slice(0, TOOL_ERROR_MAX_CHARS).join('')}…`;
 }
 
+/**
+ * 思考最多存多少字（完整思考在会话日志 / 执行页里）。
+ *
+ * 为什么不存全文：实测 `bot_messages` 里 36% 的消息带思考，单条常常几千字 ——
+ * 全量进 `entity_items` 会把时间线查询和前端首屏一起拖重（2026-12-13 用户：「太多了」）。
+ */
+const REASONING_MAX_CHARS = 8_000;
+
+/** 思考条目的 id：与正文段落同段号，`closeSegment` 靠它一起收口 */
+const reasoningIdOf = (messageId: string, segment: number): string => `reason-${messageId}-${String(segment)}`;
+
 export class Projector {
     private readonly items = new Map<string, Item>();
     /** `${messageId}#${segment}` → item.id */
@@ -144,15 +155,23 @@ export class Projector {
     }
 
     /** 当前段落收尾（工具开始 / 消息完成时调用） */
-    private closeSegment(seq: number): Item | null {
-        if (this.pending === null) return null;
-        const id = this.messageIds.get(`${this.pending.messageId}#${this.segment}`);
-        if (id === undefined) return null;
-        const current = this.items.get(id);
-        if (current === undefined || current.status !== 'streaming') return null;
-        const next: Item = { ...current, seq, status: 'done' };
-        this.items.set(id, next);
-        return next;
+    /** 收本段：正文（chat）与思考（reasoning）**一起**收，两者属于同一个段 */
+    private closeSegment(seq: number): Item[] {
+        if (this.pending === null) return [];
+        const closed: Item[] = [];
+        const ids = [
+            this.messageIds.get(`${this.pending.messageId}#${this.segment}`),
+            reasoningIdOf(this.pending.messageId, this.segment),
+        ];
+        for (const id of ids) {
+            if (id === undefined) continue;
+            const current = this.items.get(id);
+            if (current === undefined || current.status !== 'streaming') continue;
+            const next: Item = { ...current, seq, status: 'done' };
+            this.items.set(id, next);
+            closed.push(next);
+        }
+        return closed;
     }
 
     apply(event: AgentEvent, now = Date.now()): Item[] {
@@ -180,16 +199,47 @@ export class Projector {
                 return [next];
             }
 
+            case 'reasoning.delta': {
+                this.ensureMessage(seq, now);
+                if (this.pending === null) return [];
+                const id = reasoningIdOf(this.pending.messageId, this.segment);
+                const current = this.items.get(id) as Extract<Item, { type: 'reasoning' }> | undefined;
+                const chars = (current?.data.chars ?? 0) + event.delta.length;
+                // 只存**开头一段**：思考往往比答复还长，历史里全量塞进时间线会太重
+                // （2026-12-13 用户：「历史 thinking/bash 等大文本可以惰性加载，太多了」）。
+                // 字数单独记 `chars`，UI 显示「想了 1.2k 字」；完整思考仍在会话日志 / 执行页里。
+                const text = ((current?.data.text ?? '') + event.delta).slice(0, REASONING_MAX_CHARS);
+                const data = { text, chars, ...(chars > REASONING_MAX_CHARS ? { truncated: true } : {}) };
+                const next: Item =
+                    current === undefined
+                        ? {
+                              id,
+                              seq,
+                              turn: this.turn,
+                              turnId: this.pending.turnId,
+                              at: now,
+                              status: 'streaming',
+                              author: this.author,
+                              type: 'reasoning',
+                              // 思考是**过程**：只有发起它的这个 bot 的上下文里有（与 tool 同口径）
+                              source: sourceOf(this.author),
+                              scope: 'trace',
+                              target: { how: 'explicit', members: [] },
+                              data,
+                          }
+                        : { ...current, seq, data };
+                this.items.set(id, next);
+                return [next];
+            }
+
             case 'message.completed': {
-                const closed = this.closeSegment(seq);
-                return closed === null ? [] : [closed];
+                return this.closeSegment(seq);
             }
 
             case 'tool.started': {
                 if (this.toolIds.has(event.toolCallId)) return [];
-                // 先把正在写的这段文本收尾，再落工具块
-                const closed = this.closeSegment(seq);
-                const ops: Item[] = closed === null ? [] : [closed];
+                // 先把正在写的这段文本与思考收尾，再落工具块
+                const ops: Item[] = this.closeSegment(seq);
 
                 const id = `tool-${event.toolCallId}`;
                 const item: Item = {

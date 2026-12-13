@@ -437,6 +437,24 @@ export type Item =
            */
           data: { text: string; attachments?: readonly AttachmentRef[] };
       })
+    /**
+     * 模型的思考（`reasoning.delta` 流出来的那一段）。
+     *
+     * 为什么单独一个 item 类型而不是拼进 `chat`：它跟答复是**两件事** ——
+     * 答复是「说给你听的」，思考是「我怎么想出来的」；前者要读，后者默认收起来（2026-12-13 用户裁：
+     * 「折叠块：一行「想了想…」+ 展开看全文」）。拼进 chat 就再也分不开了。
+     */
+    | (ItemBase & {
+          type: 'reasoning';
+          data: {
+              /** 正文（流式时逐步变长）；超 `REASONING_MAX_CHARS` 后只留开头，见 `truncated` */
+              text: string;
+              /** 全文的字数（UI 显示「想了 1.2k 字」；截断时与 text.length 不同） */
+              chars: number;
+              /** 存下来的只是开头一段（原文更长；完整思考在执行页/会话日志里） */
+              truncated?: boolean;
+          };
+      })
     | (ItemBase & {
           type: 'notice';
           /**
@@ -525,6 +543,9 @@ export function eventScopeOf(item: Item): EventScope {
         case 'chat':
             return 'room';
         case 'tool':
+            return 'trace';
+        case 'reasoning':
+            // 思考与工具同一档：只有发起它的 bot 的上下文里有
             return 'trace';
         case 'error':
             return 'ui';

@@ -103,6 +103,11 @@ export interface TurnSettlement {
 
 export type TimelinePart =
     | { kind: 'text'; text: string }
+    /**
+     * 模型的思考（`reasoning` item）：折叠显示「想了想…」，展开看内容。
+     * `chars` 是全文长度（思考可能被截到 8k 存，`truncated` 标出来）。
+     */
+    | { kind: 'reasoning'; text: string; chars: number; truncated?: boolean }
     | {
           kind: 'tool';
           id: string;
@@ -265,6 +270,14 @@ export interface TimelineEntry {
 
 function partOf(item: Item): TimelinePart | undefined {
     if (item.type === 'chat') return { kind: 'text', text: item.data.text };
+    if (item.type === 'reasoning') {
+        return {
+            kind: 'reasoning',
+            text: item.data.text,
+            chars: item.data.chars,
+            ...(item.data.truncated === true ? { truncated: true } : {}),
+        };
+    }
     if (item.type === 'tool') {
         return {
             kind: 'tool',
