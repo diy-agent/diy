@@ -360,28 +360,6 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 人逐步走查用的，而账本上 916 条验收里人勾过 0 条 —— 同一列里塞两种东西是死锁的根。
  * 落库时老数据的 `humanDone` 直接忽略（读时丢掉，不迁移）。
  */
-/**
- * 人的一条批注（2026-12-10 用户裁「验收不满意时如何批注」）。
- *
- * 与 `todos` 是**两列两份真源**，因为写手不同：todo 只有 bot 写，批注只有人写；
- * bot 不该能把人写的话勾掉（那与「bot 不能替人验收」是同一条底线）。
- * 处理收紧到人点「完成」时一并收掉（`resolved = true`，不删 —— 那是人的证据）。
- */
-export interface UnitReviewNote {
-    id: string;
-    at: number;
-    text: string;
-    /**
-     * **bot 的章**：这条意见我改完了（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道
-     * 啥时候再去验收」）。它只是「我说改好了」，不是「人认可了」—— 后者是 `resolved`。
-     */
-    botDone: boolean;
-    /** bot 改完后的一句话（改在哪 / 怎么改的）；空串 = 没留话 */
-    reply: string;
-    /** **人的章**：人复查后点「完成」时一并收掉；false = 还挂着 */
-    resolved: boolean;
-}
-
 export interface UnitTodo {
     id: string;
     text: string;
@@ -390,38 +368,7 @@ export interface UnitTodo {
     note: string;
 }
 
-/**
- * 解析 `task_units.todos` 列（JSON 数组）。
- *
- * 比 `parseAcceptance` 宽松一档：账本的 check 允许**没有 id**（bot 写时常常只给 `text`），
- * 缺了按序号补 `c1` / `c2` —— 形状对齐，但不因为少个机器键就整条丢掉。
- */
-export function parseUnitReviewNotes(value: unknown): UnitReviewNote[] {
-    if (typeof value !== 'string' || value.trim() === '') return [];
-    let raw: unknown;
-    try {
-        raw = JSON.parse(value);
-    } catch {
-        return [];
-    }
-    if (!Array.isArray(raw)) return [];
-    const out: UnitReviewNote[] = [];
-    for (const [index, item] of raw.entries()) {
-        if (typeof item !== 'object' || item === null) continue;
-        const row = item as Record<string, unknown>;
-        const text = typeof row['text'] === 'string' ? row['text'].trim() : '';
-        if (text === '') continue;
-        out.push({
-            id: typeof row['id'] === 'string' && row['id'] !== '' ? row['id'] : `n${String(index + 1)}`,
-            at: typeof row['at'] === 'number' ? row['at'] : 0,
-            text,
-            botDone: row['botDone'] === true,
-            reply: typeof row['reply'] === 'string' ? row['reply'] : '',
-            resolved: row['resolved'] === true,
-        });
-    }
-    return out;
-}
+/** 解析批次上的 `todos` 列（JSON 数组）—— 2026-12-12 起勾只属于批次 */
 
 export function parseUnitTodos(value: unknown): UnitTodo[] {
     const raw = typeof value === 'string' ? unitChecksJson(value) : value;

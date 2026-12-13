@@ -22,7 +22,7 @@
  */
 import { toYaml } from '@diy-agent/context';
 
-import type { BatchRecord, UnitRecord, UnitReviewNote, UnitStatus, UnitTodo } from './db';
+import type { BatchRecord, UnitRecord, UnitStatus } from './db';
 import type { Item } from './types';
 
 /**

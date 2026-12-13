@@ -31,6 +31,13 @@ const DEAD: ReadonlyArray<{ column: string; archive: string }> = [
     { column: 'batch', archive: 'batch' },
 ];
 
+/**
+ * 「有内容」只看这几列 —— `kind` 不算：它每行都是默认值 `'need'`，
+ * 拿它当触发条件等于「全部留档」，留档表就成了一份全量拷贝（没意义，还占空间）。
+ * 但 `kind` 仍然会被拷进留档表（降级排查时可能要它）。
+ */
+const CONTENT = ['parent_id', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch'];
+
 /** 非空判断（JSON 列的空形态是 `'[]'`；文本列是 `''`） */
 const NON_EMPTY = (column: string): string => `COALESCE(${column}, '') NOT IN ('', '[]', '{}', 'null')`;
 
@@ -44,9 +51,9 @@ export const migration: Migration = {
         rows: (rt) => {
             if (!rt.hasTable('task_units')) return 0;
             const cols = rt.columns('task_units');
-            const present = DEAD.map((item) => item.column).filter((column) => cols.has(column));
-            if (present.length === 0) return 0;
-            const where = present.map(NON_EMPTY).join(' OR ');
+            const content = CONTENT.filter((column) => cols.has(column));
+            if (content.length === 0) return 0;
+            const where = content.map(NON_EMPTY).join(' OR ');
             return Number((rt.db.prepare(`SELECT COUNT(*) AS n FROM task_units WHERE ${where}`).get() as { n: number }).n);
         },
     },
@@ -60,7 +67,9 @@ export const migration: Migration = {
         const cols = rt.columns('task_units');
         const present = DEAD.map((item) => item.column).filter((column) => cols.has(column));
         if (present.length === 0) return;
-        const where = present.map(NON_EMPTY).join(' OR ');
+        // 留档只挑「有内容」的行（kind 那条默认值不算），见 CONTENT 的注释
+        const content = CONTENT.filter((column) => cols.has(column));
+        const where = content.length === 0 ? '' : content.map(NON_EMPTY).join(' OR ');
 
         // ① 留档表：结构 = 身份列 + 这一批退役列（老库可能连 number / requirement 都没有 —— 按实有列来）
         const identity = ['task_id', 'id', 'number', 'requirement', 'status'].filter((column) => cols.has(column));
@@ -70,10 +79,12 @@ export const migration: Migration = {
                 .map((column) => (column === 'number' ? 'number INTEGER' : `${column} TEXT`))
                 .join(', ')})`,
         );
-        rt.db.exec(
-            `INSERT INTO task_units_legacy (${legacyCols.join(', ')}) ` +
-                `SELECT ${legacyCols.join(', ')} FROM task_units WHERE ${where}`,
-        );
+        if (where !== '') {
+            rt.db.exec(
+                `INSERT INTO task_units_legacy (${legacyCols.join(', ')}) ` +
+                    `SELECT ${legacyCols.join(', ')} FROM task_units WHERE ${where}`,
+            );
+        }
 
         // ② 删列（SQLite 3.35+ 原生 DROP COLUMN）
         for (const column of present) rt.db.exec(`ALTER TABLE task_units DROP COLUMN ${column}`);
