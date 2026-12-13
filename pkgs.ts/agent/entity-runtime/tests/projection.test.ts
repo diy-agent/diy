@@ -26,6 +26,25 @@ function run(events: AgentEvent[]): Item[] {
 }
 
 describe('Projector', () => {
+    it('思考单独成条（reasoning），与正文分开，message.completed 时一起收口', () => {
+        const items = run([
+            { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
+            { seq: 2, type: 'reasoning.delta', messageId: 'm1', delta: '先看依赖。' },
+            { seq: 3, type: 'reasoning.delta', messageId: 'm1', delta: '再看实现。' },
+            { seq: 4, type: 'text.delta', messageId: 'm1', delta: '结论如下。' },
+            { seq: 5, type: 'message.completed', messageId: 'm1' },
+        ]);
+
+        const reasoning = items.find((item) => item.type === 'reasoning');
+        expect(reasoning).toBeDefined();
+        // 内容累积、字数是全文长度（不是截断后的长度）
+        expect(reasoning?.data).toMatchObject({ text: '先看依赖。再看实现。', chars: 10 });
+        // 与正文是**两条** item：拼进 chat 就再也分不开了
+        expect(items.filter((item) => item.type === 'chat')).toHaveLength(1);
+        expect(reasoning?.status).toBe('done');
+    });
+
+
     it('工具前后两段文本各自成一条 item（text → tool → text）', () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },

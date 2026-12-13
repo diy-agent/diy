@@ -352,7 +352,14 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                 <TraceCollapsibleContent>
                     <div className="mt-1 flex flex-col gap-1 border-l border-border pl-3">
                         {runs.map((run, index) =>
-                            run.kind === 'text' ? (
+                            run.kind === 'reasoning' ? (
+                                <ReasoningBlock
+                                    key={`r${index}`}
+                                    text={run.text}
+                                    chars={run.chars}
+                                    truncated={run.truncated === true}
+                                />
+                            ) : run.kind === 'text' ? (
                                 <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />
                             ) : run.kind === 'tool' ? (
                                 run.tools.map((tool) => (
@@ -364,6 +371,28 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                 </TraceCollapsibleContent>
             </TraceCollapsible>
         </Trace>
+    );
+}
+
+/** 思考的字数：`812 字` / `1.2k 字`（折叠行上只给这个量级，不给全文） */
+function fmtChars(n: number): string {
+    if (n < 1000) return `${String(n)} 字`;
+    if (n < 10_000) return `${(n / 1000).toFixed(1)}k 字`;
+    return `${String(Math.round(n / 1000))}k 字`;
+}
+
+/**
+ * 一段思考：折叠行「想了想 · 1.2k 字」，点开看内容（2026-12-13 用户裁：折叠块 + 实时）。
+ *
+ * 复用 `ToolText`：同一套「前 120 字 + 点开就展开」，思考与工具输出的行为一致。
+ */
+function ReasoningBlock({ text, chars, truncated }: { text: string; chars: number; truncated: boolean }) {
+    return (
+        <ToolText
+            label={`想了想 · ${fmtChars(chars)}${truncated ? '（只存了开头）' : ''}`}
+            text={text}
+            total={chars}
+        />
     );
 }
 
