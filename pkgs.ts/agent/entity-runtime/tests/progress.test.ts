@@ -257,7 +257,15 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         fake.tick(29_000);
         watch.beat('tool:bash', 'tool-output'); // 30s 时吐了一行
         fake.tick(3_000);
-        expect(watch.fact()).toEqual({ awaiting: 'tool:bash', idleMs: 3_000, alive: true, sawContent: false });
+        expect(watch.fact()).toMatchObject({
+            awaiting: 'tool:bash',
+            step: 1,
+            idleMs: 3_000,
+            alive: true,
+            sawContent: false,
+        });
+        // 工具开始时刻（界面算「已跑多久」）：挂上那一刻
+        expect(watch.fact()?.toolStartedAt).toBeDefined();
     });
 
     it('fact 报 awaiting / idleMs / alive；未 start 或已收尾时为 undefined', () => {
@@ -267,7 +275,8 @@ describe('progress：对外事实（progress 事件的内容）', () => {
 
         watch.start('turn-1');
         fake.tick(5_000);
-        expect(watch.fact()).toEqual({ awaiting: 'model-stream', idleMs: 5_000, alive: false, sawContent: false });
+        // 还没吐字 = 「等首包」（2026-12-13 起把「等首包 / 吐字中 / 工具回完等下一条」分开说）
+        expect(watch.fact()).toEqual({ awaiting: 'model-first', step: 1, idleMs: 5_000, alive: false, sawContent: false });
 
         // 吐过字 = 有活的证据
         watch.apply(textDelta(1));
@@ -286,6 +295,28 @@ describe('progress：对外事实（progress 事件的内容）', () => {
             maxSteps: 200,
         });
         expect(watch.fact()).toBeUndefined();
+    });
+
+    it('工具回完 ⇒ after-tool + 进位到下一步；吐字后回到 model-stream', () => {
+        const fake = clock();
+        const watch = new ProgressWatch({ now: fake.now });
+        watch.start('turn-1');
+        fake.tick(1_000);
+        watch.apply(toolStarted(2));
+        expect(watch.fact()?.awaiting).toBe('tool:bash');
+
+        fake.tick(2_000);
+        watch.apply(toolCompleted(2));
+        // 工具都回来了、模型还没回话：说的是「下一步请求」，而不是笼统的「等模型」
+        expect(watch.fact()).toMatchObject({ awaiting: 'after-tool', step: 2 });
+
+        watch.apply(textDelta(3));
+        expect(watch.fact()).toMatchObject({ awaiting: 'model-stream', step: 2 });
+
+        // 再跑一轮工具：第 3 步
+        watch.apply(toolStarted(4));
+        watch.apply(toolCompleted(4));
+        expect(watch.fact()).toMatchObject({ awaiting: 'after-tool', step: 3 });
     });
 
     it('stageOf 分档：首字节前 100s/200s、流中 20s/40s；工具只到 slow', () => {

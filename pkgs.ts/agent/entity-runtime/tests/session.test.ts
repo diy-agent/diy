@@ -325,7 +325,8 @@ describe('BotEngine', () => {
         expect(progress.length).toBeLessThanOrEqual(3);
         for (const event of progress) {
             if (event.type !== 'progress') continue;
-            expect(event.awaiting).toBe('model-stream');
+            // 本轮一个字都没吐：说「等首包」（2026-12-13 起与「吐字中」分开）
+            expect(event.awaiting).toBe('model-first');
             expect(event.turnId).toBe('turn-1');
             expect(event.idleMs).toBeGreaterThanOrEqual(0);
         }

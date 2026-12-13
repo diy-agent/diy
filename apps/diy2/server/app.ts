@@ -309,6 +309,27 @@ function attach(roomId: string, sink: Sink): () => void {
         subscribers.set(roomId, set);
     }
     set.add(sink);
+    /*
+     * 首帧 = **当前进展**（2026-12-13）。
+     *
+     * `progress` 事件只在事实变化时发（换了一个 await / 心跳翻转 / 跨阈值档），
+     * 所以刚打开的页面 / 重连的客户端**拿不到当前值** —— 实测那就会退化成
+     * 「本轮跑了 ≥180s 就报疑似卡住」（13 分钟的活轮次一进页面就中招）。
+     * 与 `attachActivity` 的「首帧就是当前快照」同一条道理。
+     */
+    for (const row of rooms.get(roomId)?.progressFacts() ?? []) {
+        sink({
+            kind: 'progress',
+            botId: row.botId,
+            turnId: row.turnId,
+            awaiting: row.fact.awaiting,
+            step: row.fact.step,
+            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
+            idleMs: row.fact.idleMs,
+            alive: row.fact.alive,
+            stage: row.stage,
+        });
+    }
     return () => {
         set?.delete(sink);
         if (set !== undefined && set.size === 0) subscribers.delete(roomId);

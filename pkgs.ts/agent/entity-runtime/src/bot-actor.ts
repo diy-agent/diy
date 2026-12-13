@@ -35,8 +35,10 @@ import {
     type CompactNotice,
     type EventOrigin,
     type EventScope,
+    type ProgressStage,
     type WorkflowEventMeta,
 } from '@diy-agent/protocol';
+import type { ProgressFact } from './progress';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -1173,6 +1175,22 @@ export class BotActor {
     }
 
     /**
+     * 此刻每个在跑成员「在干什么」的**最新事实**（不是事件）。
+     *
+     * 为什么需要：`progress` 事件只在事实变化时发，新订阅的房间流 / 刚打开的页面拿不到
+     * 「当前值」，只能退化成「本轮跑了多久」这种猜测（2026-12-13 实测：13 分钟的活轮次
+     * 一进页面就报「疑似卡住」）。订阅那一刻用它补一帧。
+     */
+    progressFacts(): Array<{ botId: string; turnId: string; fact: ProgressFact; stage: ProgressStage }> {
+        const rows: Array<{ botId: string; turnId: string; fact: ProgressFact; stage: ProgressStage }> = [];
+        for (const [botId, engine] of this.sessions) {
+            const progress = engine.currentProgress();
+            if (progress !== undefined) rows.push({ botId, ...progress });
+        }
+        return rows;
+    }
+
+    /**
      * 「还没被开始处理」的投递，按成员计数（UI 的「N 条消息等着」）。
      *
      * 以前这里要数 `queued + delivering` 再**减一**（「在跑那位手上那条不算」）——
@@ -2225,6 +2243,8 @@ export class BotActor {
                     botId: bot.id,
                     turnId: event.turnId,
                     awaiting: event.awaiting,
+                    step: event.step,
+                    ...(event.toolStartedAt === undefined ? {} : { toolStartedAt: event.toolStartedAt }),
                     idleMs: event.idleMs,
                     alive: event.alive,
                     stage: event.stage,
