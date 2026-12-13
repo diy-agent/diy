@@ -21,6 +21,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
     'bot-session-state': '94199723483875e0', /* 098-bot-session-state.ts */
     'bot-state': '11f9f18ec387860e', /* 080-bot-state.ts */
+    'bots-for-flow-runs': 'a10a358dd3a56623', /* 109-bots-for-flow-runs.ts */
     'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
     'bots-table': '76bda4c77ebe6e43', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
