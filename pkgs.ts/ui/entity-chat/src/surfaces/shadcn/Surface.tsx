@@ -412,9 +412,9 @@ function ExpandableBlock({
                     <DialogHeader>
                         <DialogTitle>{label}</DialogTitle>
                     </DialogHeader>
+                    {/* JSX 的缩进在 `<pre>` 里是**真实空白**（会多出首个换行 + 缩进）—— 写成一行 */}
                     <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word">
-                        {text}
-                    </pre>
+                        {text}</pre>
                 </DialogContent>
             </Dialog>
         </>

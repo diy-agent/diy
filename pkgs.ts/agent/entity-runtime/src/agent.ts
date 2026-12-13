@@ -588,6 +588,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         }: {
             toolCall: { toolCallId: string; toolName: string; input: unknown };
         }) => {
+            // 记一笔「这次调用确实跑过 execute」—— `tool-error` 有两种来源（没跑=入参被拒 /
+            // 跑了但抛错），只有前者需要补 span；后者已经在 onToolExecutionEnd 里收过尾了。
+            executedToolCalls.add(toolCall.toolCallId);
             // 工具可并发（同一 step 里多个 tool-call）：按 toolCallId 各存一条 span
             toolSpans.set(
                 toolCall.toolCallId,
@@ -785,6 +788,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let stepSpan: Span | undefined;
     let llmSpan: Span | undefined;
     const toolSpans = new Map<string, Span>();
+    /** 跑过 execute 的 toolCallId（区分「入参被拒、没执行」与「执行了但失败」） */
+    const executedToolCalls = new Set<string>();
 
     try {
         for await (const part of result.stream) {
@@ -876,7 +881,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                      * 这里补一条：父连同 step，名字仍用 `diy2.tool.<名>`（面板靠名字归类），
                      * 带 `diy2.tool.rejected` 区分「未执行」与「执行了但失败」。
                      */
-                    if (failedId === undefined || !toolSpans.has(failedId)) {
+                    // ⚠ 判据必须是 `executedToolCalls`（不是 `toolSpans`）：跑失败的工具在
+                    // onToolExecutionEnd 里已经把 span 从 map 里摘掉了，用 map 判会把它们**重复**
+                    // 记一条 rejected（错误数反而多算一倍）。
+                    if (failedId === undefined || !executedToolCalls.has(failedId)) {
                         const rejected = startChildSpan(
                             `diy2.tool.${failedName}`,
                             {
