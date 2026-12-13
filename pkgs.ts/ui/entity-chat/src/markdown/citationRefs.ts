@@ -34,8 +34,9 @@ export type CitationPart = { type: 'text'; value: string } | { type: 'cite'; tok
 /**
  * 识别一条引用（从 `text[pos]` 起）。不命中返回 `undefined`。
  *
- * 优先级：PR > 路径 > 任务号（`##n`）> 需求号（`#n`）。PR 必须先试 —— `PR #787` 里的 `#787`
- * 不能被当成需求号；`##n` 必须比 `#n` 先试，否则双井号会被切成「# + #n」。
+ * 优先级：PR > 路径 > 需求（`u41`）> 任务（`t23`）> 裸 `#962`（GitHub PR / issue）。
+ * PR 必须先试 —— `PR #787` 里的 `#787` 不能被当成裸号；`u` / `t` 前缀各自独立，
+ * 不会互相吃掉（`u41` 里的 `41` 不再单独匹配）。
  */
 function matchAt(text: string, pos: number): { token: CitationToken; length: number } | undefined {
     const rest = text.slice(pos);
