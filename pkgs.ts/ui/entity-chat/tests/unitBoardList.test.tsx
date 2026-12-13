@@ -207,6 +207,31 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         batches.value = [];
     });
 
+    it('批次卡的 git 现场人可改（u7）：有「编辑现场」入口；没填时写明「没填」而不是空白', () => {
+        board.value = {
+            ...boardOf([unit('a1', { number: 1 })]),
+            batch: {
+                id: '1',
+                title: '',
+                requirements: ['a1'],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                status: 'active',
+                createdAt: 0,
+                closedAt: null,
+            },
+        };
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('现场');
+        expect(html).toContain('编辑现场');
+        expect(html).toContain('没填');
+        // 输入框只在点开编辑后才出现（静态渲染是收起态）
+        expect(html).not.toContain('worktree 路径');
+    });
+
     it('卡上不再有聚焦开关（2026-12-13：工作范围 = 当前批次）', () => {
         board.value = boardOf([unit('one'), unit('two')]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);

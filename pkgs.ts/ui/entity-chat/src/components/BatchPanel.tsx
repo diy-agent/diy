@@ -34,6 +34,8 @@ export interface BatchPanelProps {
     onAnnotate: (text: string) => Promise<boolean>;
     /** 人收掉一条批注（复查通过） */
     onResolveNote: (noteId: string) => Promise<boolean>;
+    /** 人改 git 现场（worktree / 分支 / PR）：这是批次级的落点，改完走 `units.batch.save` */
+    onSaveGit: (git: { worktree: string; branch: string; pr: string }) => Promise<boolean>;
 }
 
 /** 两行折叠 + 点一下展开（需求与批级字段共用；`clamp` 由调用方给） */
@@ -83,10 +85,32 @@ function statsOf(members: readonly UnitItem[]): { total: number; closed: number 
 }
 
 /** 批级字段：**名字一行、值一行**（名字不再和值抢同一行的宽度），值两行折叠、点开看全 */
-function BatchFields({ batch }: { batch: UnitBatchView }): React.JSX.Element {
+function BatchFields({
+    batch,
+    onSaveGit,
+}: {
+    batch: UnitBatchView;
+    onSaveGit: (git: { worktree: string; branch: string; pr: string }) => Promise<boolean>;
+}): React.JSX.Element {
     const git = [batch.git.worktree, batch.git.branch === '' ? '' : `分支 ${batch.git.branch}`, batch.git.pr].filter(
         (part) => part !== '',
     );
+    // git 现场是人手填的那一格（2026-12-13，u7）：bot 写 worktree/branch/pr 时没人核对，改起来只能找它
+    const [gitOpen, setGitOpen] = React.useState(false);
+    const [gitDraft, setGitDraft] = React.useState(batch.git);
+    const [gitBusy, setGitBusy] = React.useState(false);
+    const gitDirty =
+        gitDraft.worktree !== batch.git.worktree ||
+        gitDraft.branch !== batch.git.branch ||
+        gitDraft.pr !== batch.git.pr;
+    const saveGit = (): void => {
+        if (gitBusy) return;
+        setGitBusy(true);
+        void onSaveGit(gitDraft).then((ok) => {
+            setGitBusy(false);
+            if (ok) setGitOpen(false);
+        });
+    };
     const block = (label: string, text: string): React.JSX.Element | null =>
         text.trim() === '' ? null : (
             <div className="flex flex-col gap-0.5">
@@ -111,15 +135,71 @@ function BatchFields({ batch }: { batch: UnitBatchView }): React.JSX.Element {
             )}
             {block('验收', batch.accept)}
             {block('不变量', batch.invariant)}
-            {git.length > 0 && (
-                <div className="flex flex-col gap-0.5 text-muted-foreground">
-                    <span>现场</span>
-                    <span className="flex min-w-0 items-center gap-1">
-                        <GitBranch className="size-3 shrink-0" />
-                        <span className="truncate">{git.join(' · ')}</span>
+            <div className="flex flex-col gap-0.5">
+                <span className="flex items-center gap-1 text-muted-foreground">
+                    现场
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setGitDraft(batch.git);
+                            setGitOpen((prev) => !prev);
+                        }}
+                        aria-expanded={gitOpen}
+                        aria-label="编辑现场（worktree / 分支 / PR）"
+                        title={gitOpen ? '不改了' : '改现场（worktree / 分支 / PR）—— 这是人核对的那一格'}
+                        className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                        <Pencil className="size-3" aria-hidden />
+                    </button>
+                </span>
+                {gitOpen ? (
+                    <div className="flex flex-col gap-1">
+                        {(
+                            [
+                                ['worktree', 'worktree 路径'],
+                                ['branch', '分支'],
+                                ['pr', 'PR（#123）'],
+                            ] as const
+                        ).map(([key, label]) => (
+                            <input
+                                key={key}
+                                value={gitDraft[key]}
+                                onChange={(event) => setGitDraft((prev) => ({ ...prev, [key]: event.target.value }))}
+                                placeholder={label}
+                                aria-label={label}
+                                className="min-w-0 rounded border border-border bg-background px-1.5 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:outline-none"
+                            />
+                        ))}
+                        <span className="flex items-center gap-1">
+                            <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={saveGit}
+                                disabled={gitBusy || !gitDirty}
+                                title={gitDirty ? '保存到批次' : '没改东西'}
+                            >
+                                保存
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => {
+                                    setGitDraft(batch.git);
+                                    setGitOpen(false);
+                                }}
+                                className="text-muted-foreground"
+                            >
+                                不改了
+                            </Button>
+                        </span>
+                    </div>
+                ) : (
+                    <span className="flex min-w-0 items-center gap-1 text-foreground/90">
+                        <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{git.length === 0 ? '没填' : git.join(' · ')}</span>
                     </span>
-                </div>
-            )}
+                )}
+            </div>
         </div>
     );
 }
@@ -281,6 +361,7 @@ export function BatchPanel({
     onOpenUnit,
     onAnnotate,
     onResolveNote,
+    onSaveGit,
 }: BatchPanelProps): React.JSX.Element {
     const [yamlOpen, setYamlOpen] = React.useState(false);
     const members = membersOf(batch, units);
@@ -417,7 +498,7 @@ export function BatchPanel({
 
                 <BatchNotes notes={notes} onAnnotate={onAnnotate} onResolveNote={onResolveNote} />
 
-                <BatchFields batch={batch} />
+                <BatchFields batch={batch} onSaveGit={onSaveGit} />
             </section>
         </TooltipProvider>
     );
