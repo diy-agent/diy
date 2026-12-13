@@ -383,7 +383,7 @@ describe('BotEngine', () => {
         h.session.ingest(conclusion(BOT_A, 2, '我自己的结论别重复'));
 
         expect(h.runs).toEqual([]);
-        expect(h.session.busy).toBe(false);
+        expect(h.session.pumping).toBe(false);
 
         const content = JSON.stringify(h.session.context());
         // 结论现在是 chat 信封：发言人写在 from 里，不是糊在正文前的方括号标签
