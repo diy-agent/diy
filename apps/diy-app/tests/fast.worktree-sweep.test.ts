@@ -4,7 +4,7 @@
 // 这里在临时仓里造三种真情形，钉住「可删 / 留着」的分界 —— 删错一个 = 别人的活跟着没了。
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -24,6 +24,7 @@ interface Row {
     path: string;
     branch: string;
     deletable: boolean;
+    prunable: boolean;
     reasons: string[];
 }
 
@@ -69,6 +70,12 @@ describe('worktree-sweep', () => {
         git(repo, 'merge', '-q', '--no-ff', '-m', 'merge dirty', 'dirty-branch');
         writeFileSync(path.join(dirty, 'scratch.txt'), '未提交\n');
 
+        // ⑤ 目录被 `rm -rf` 掉了、只剩登记：既不是「可删」（`worktree remove` 会失败），
+        //    也谈不上「留着」—— 该走 `worktree prune`，所以单列一类。
+        const gone = path.join(root, 'wt-gone');
+        git(repo, 'worktree', 'add', '-q', '-b', 'gone-branch', gone);
+        rmSync(gone, { recursive: true, force: true });
+
         const out = execFileSync('node', [SCRIPT, '--json'], {
             cwd: repo,
             encoding: 'utf8',
@@ -87,5 +94,7 @@ describe('worktree-sweep', () => {
         expect(row('wip-branch').reasons.join()).toContain('没并入');
         expect(row('dirty-branch').deletable).toBe(false);
         expect(row('dirty-branch').reasons.join()).toContain('未提交');
+        expect(row('gone-branch').prunable).toBe(true);
+        expect(row('gone-branch').deletable).toBe(false); // 别让照抄的人白跑一条 `worktree remove`
     }, 30_000);
 });
