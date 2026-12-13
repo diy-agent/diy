@@ -618,17 +618,6 @@ export const unitsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 这条需求**在库里长什么样**（真源，不加工）：`task_units` 的行 + 它的步骤行 + 挂它的日志。
-         *
-         * 为什么要这个口子（2026-11-27 用户）：「详情里也该看到保存的内容源码吧，是数据库记录还是
-         * json？」—— 详情面板是给人看的投影，投影和真源之间必须有一条能当场核对的通道，
-         * 否则「界面上少了什么」永远只能靠猜。
-         */
-        raw: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
-            output: Any,
-        }),
-        /**
          * 模型实际读到的那段文本（`units` 节的 YAML）。
          *
          * 为什么要开这个口子：界面能画树、能画图，但「模型到底读到了什么」此前只能靠 demo 推断。
@@ -1042,7 +1031,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'units.list': '任务账本树（哪些做完、哪些现在能做）',
     'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
-    'units.raw': '这条需求在库里长什么样（真源，不加工）',
     'units.text': '账本的纯文本渲染（进提示词用）',
     'units.setRequirement': '人改需求正文（只动 requirement 一格）',
     'units.annotate': '人写批注（不满意时）—— 条目回 open，等人复查',

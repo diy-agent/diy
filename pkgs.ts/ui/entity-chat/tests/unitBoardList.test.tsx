@@ -23,9 +23,6 @@ vi.mock('../src/useUnitText', () => ({
 vi.mock('../src/useUnitDetail', () => ({
     useUnitDetail: () => ({ detail: detail.value, error: null }),
 }));
-vi.mock('../src/useUnitRaw', () => ({
-    useUnitRaw: () => ({ raw: null, error: null }),
-}));
 
 const detail = { value: null as UnitDetailView | null };
 
@@ -319,15 +316,15 @@ describe('行首带号（2026-12-01）', () => {
     });
 });
 
-describe('详情头只剩图标（2026-12-10 用户批注「源码这两个字还在」）', () => {
-    it('「源码 / 内容」两个字不再出现在详情里，hover 仍有说明', () => {
+describe('详情里不再有「源码 / 决策 / 日志」（2026-12-13 用户：去掉档案概念）', () => {
+    it('展开区只剩改需求的那颗按钮与「我的意见」', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         expect(html).not.toContain('>源码<');
-        expect(html).not.toContain('>内容<');
-        // tooltip 还在：靠 title 说明这个图标是干什么的（##71 起源码是 YAML，别再写 JSON）
-        expect(html).toContain('看源码（库里存的原样，YAML）');
-        expect(html).not.toContain('原样 JSON');
+        expect(html).not.toContain('看源码');
+        expect(html).not.toContain('>决策<');
+        expect(html).not.toContain('>日志<');
+        expect(html).toContain('我的意见');
     });
 });
 

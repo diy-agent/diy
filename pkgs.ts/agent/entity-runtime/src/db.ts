@@ -791,7 +791,6 @@ export interface Store {
      * 「数据库里到底存了什么」—— 投影（`UnitRecord`）会补缺省值、换算字段名，
      * 拿它当「原文」给用户看，等于让人以为库里就长这样。
      */
-    rawUnit(taskId: string, unitId: string): Record<string, unknown> | undefined;
     unitOf(taskId: string, unitId: string): UnitRecord | undefined;
     /** upsert；新 unit 分配 `u<n>`（不回收），显式给的 id 必须已存在 */
     saveUnit(unit: UnitInput): UnitRecord;
@@ -3814,12 +3813,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .prepare('DELETE FROM entity_links WHERE from_id = ? AND to_id = ? AND kind = ?')
                 .run(from, to, kind);
             return Number(result.changes) > 0;
-        },
-        rawUnit(taskId: string, unitId: string): Record<string, unknown> | undefined {
-            const row = db.prepare('SELECT * FROM task_units WHERE task_id = ? AND id = ?').get(taskId, unitId) as
-                | Record<string, unknown>
-                | undefined;
-            return row === undefined ? undefined : { ...row };
         },
         listUnits(taskId: string): UnitRecord[] {
             const rows = db.prepare('SELECT * FROM task_units WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<

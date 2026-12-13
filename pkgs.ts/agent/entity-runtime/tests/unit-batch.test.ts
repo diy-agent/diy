@@ -121,7 +121,10 @@ describe('当前工作包（task_batches）', () => {
             todos: [{ id: 'c1', text: '老勾', done: true, note: '' }],
             batch: 'ledger-ui',
         });
-        const raw = store.rawUnit(taskId, unit.id);
+        // `units.raw` RPC 已退役（2026-12-13 档案概念下线）—— 这里直接查库看老列还在不在
+        const raw = store.db.prepare('SELECT * FROM task_units WHERE task_id = ? AND id = ?').get(taskId, unit.id) as
+            | Record<string, unknown>
+            | undefined;
         expect(raw?.['plan']).toBe('老计划');
         expect(raw?.['batch']).toBe('ledger-ui');
         expect(String(raw?.['todos'])).toContain('老勾');

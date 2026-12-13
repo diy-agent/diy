@@ -3125,13 +3125,6 @@ export async function createDiy2App(opts: {
                  *
                  * 2026-11-27：`steps`（挂在需求下的步骤行）随 `kind = 'step'` 一起退役。
                  */
-                raw: async ({ input }) => {
-                    const row = store.rawUnit(input.id, input.unit);
-                    if (row === undefined) throw new Error(`没有这条需求：${input.unit}`);
-                    const journal = store.journalOf(input.id, 400).filter((entry) => entry.unit === input.unit);
-                    // 键名用 `events`：`journal` 在传输层已经是别的东西（任务日志列表），同名会打架
-                    return { table: 'task_units', row, events: journal };
-                },
                 list: async ({ input }) => {
                     const board = boardOf(input.id);
                     // 「来自哪句话」要能当场核对：光有 message id，人还得自己点进去看是谁说的。
