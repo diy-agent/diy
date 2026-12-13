@@ -73,8 +73,10 @@ export function runCodeTool(host: RunCodeHost) {
                 .string()
                 .min(1)
                 .describe(
-                    '一句话说清这段代码在干什么（主动语态，5~10 个词，会显示在界面上）—— ' +
-                        '例：「数各包里的 TODO」「读失败的测试和 fixture」「把配置键改名」。**每次都要写。**',
+                    // 与 bash / pwsh 同一句写法（短 + required 打头 + 三个例子）
+                    '**必填**：一句话说清这段代码在干什么（主动语态，5~10 个词，会当作卡片标题）。' +
+                        '漏了这条调用会被直接拒掉（代码不跑）。' +
+                        '例：「数各包里的 TODO」「读失败的测试和 fixture」「把配置键改名」。',
                 ),
             code: z.string().min(1).describe('JS 代码体（可含 await / return）'),
             timeoutMs: z.number().int().min(0).optional().describe('本次超时（毫秒；0 = 不设，排障用）'),
