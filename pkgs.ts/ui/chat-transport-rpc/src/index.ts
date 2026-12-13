@@ -156,6 +156,7 @@ export interface UnitItem {
     /** @deprecated 2026-12-12「批次是容器」：统一的勾在 `batch.todos`；这一步恒为空数组 */
     todos: UnitTodoView[];
     /** 人提过的批注（含已收）；未收的才是人回头要复查的那批 */
+    /** @deprecated 2026-12-13：意见只挂批次（`UnitBatchView.notes`），条目上恒为空 */
     reviewNotes: UnitReviewNoteView[];
     /**
      * @deprecated 2026-12-12「批次是独立实体」：引用改成单向，标签列不再用。
@@ -306,8 +307,10 @@ export interface UnitBoardView {
     /** 现在能挑的：open 且**不在当前批里**（批内成员在 `batch.requirements` 里） */
     ready: string[];
     /** 待改（人提了意见、bot 还没说自己改完） */
+    /** @deprecated 2026-12-13：按单条算的「待改」已退役，恒为空 */
     toFix: string[];
     /** 待复查（bot 说改完了、人还没复查） */
+    /** @deprecated 2026-12-13：按单条算的「待复查」已退役，恒为空 */
     toCheck: string[];
     /** 已经关闭的（界面上叫「历史」） */
     closed: string[];

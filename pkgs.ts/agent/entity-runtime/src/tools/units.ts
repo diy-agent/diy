@@ -292,7 +292,7 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
-                '看一条 unit 的全文（requirement / 状态 / 人的批注 / source）。' +
+                '看一条 unit 的全文（requirement / 状态 / source）。' +
                 '`requirement` = 需求全文（这条工作唯一的名字）；`source` = 它来自哪句人话。' +
                 '这条**没有** plan / todos —— 那些在同一批的 `unit_batch` 里。',
             inputSchema: z.object({ id: z.string() }),
@@ -305,7 +305,8 @@ export function unitTools(host: UnitHost): ToolSet {
                     id: unit.id,
                     number: unit.number,
                     requirement: unit.requirement,
-                    reviewNotes: unit.reviewNotes,
+                    // 意见归批次（2026-12-13）：条目上不再回批注，看批次卡的 notes
+                    reviewNotes: [],
                     ...(batch?.requirements.includes(id) === true ? { batch: batch.id } : {}),
                     // 来源由宿主盖章（模型看不到 message id，不该由它填）
                     source: unit.source,

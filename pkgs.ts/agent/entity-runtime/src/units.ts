@@ -68,7 +68,10 @@ export interface UnitBoardRow {
     plan: string;
     /** 「怎么算完」的逐条形态：每条两个勾（bot 勾完成 / 人勾验收）；空数组 = 还没写 */
     todos: UnitTodo[];
-    /** 人提过的批注（含已收/未收）：人写、人收，bot 只能盖「我改完了」 */
+    /**
+     * @deprecated 2026-12-13 起人的意见只挂在**批次**上（`BatchRecord.notes`），条目上没有批注。
+     * 字段留一版给老缓存兜底，值恒为空数组 —— 不要把库里的老值读进来（那是第二处真相）。
+     */
     reviewNotes: UnitReviewNote[];
     /**
      * 批次标签（2026-12-12）：几条需求同属一片改动时给同一个短名，空串 = 没分批。
@@ -106,11 +109,8 @@ export interface UnitBoard {
      */
     batch?: BatchRecord;
     /**
-     * **待改**：人提了意见、bot 还没说自己改完（`resolved=false && botDone=false`）。
-     * **待复查**：bot 说改完了、人还没复查（`botDone && !resolved`）。
-     *
-     * 两档分开是因为行动者不同（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道
-     * 什么时候再去验收」）：待改是 bot 的活，待复查是人的活。
+     * @deprecated 2026-12-13：批注搬去批次（`batch.notes`）之后，按**单条**算的
+     * 「待改 / 待复查」没有意义了（意见永远对整批）。两列留空一版给老前端兜底。
      */
     toFix: string[];
     toCheck: string[];
@@ -163,7 +163,8 @@ export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchRecord | 
         accept: '',
         plan: '',
         todos: [],
-        reviewNotes: unit.reviewNotes ?? [],
+        // 意见已经归批次（2026-12-13）：库里老列不读进来，行上恒为空
+        reviewNotes: [],
         // 批次标签也退役了（批次是独立实体）：只在任务上一条 active，unit 不再存标签
         batch: '',
         source: unit.source ?? '',
@@ -181,10 +182,9 @@ export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchRecord | 
             .filter((row) => row.status === 'open' && !members.has(row.id))
             .map((row) => row.id),
         ...(batch === undefined || batch === null ? {} : { batch }),
-        toFix: rows.filter((row) => row.status === 'open' && row.reviewNotes.some((note) => !note.resolved && !note.botDone)).map((row) => row.id),
-        toCheck: rows.filter(
-            (row) => row.status === 'open' && row.reviewNotes.some((note) => note.botDone && !note.resolved) && !row.reviewNotes.some((note) => !note.resolved && !note.botDone),
-        ).map((row) => row.id),
+        // 意见归批次：按单条算的两档恒空（字段留一版给老前端）
+        toFix: [],
+        toCheck: [],
         /*
          * 历史按**最后关闭时间**倒序（2026-12-10 用户：「一完成/取消就找不到了」）——
          * 关那一下会刷新 `updated_at`，所以它等于「刚关的排最前」。没有单独的 closed_at 列：
@@ -266,23 +266,17 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  *   · 进批的 → `batch.requirements`（带状态）；
  *   · 已关闭的 → 只进 `counts.closed`（要名单用 `unit_list`）。
  *
- * 每行：`- [>] #号 需求首行 (id)`，后面只接人的批注（`待改 N` / `待复查 N`）。
+ * 每行：`- [>] #号 需求首行 (id)`。**不接批注尾巴**（2026-12-13：意见只挂在批次上，
+ * 批注在 `batch.notes` 里，池子里的条目没有可说的意见）。
  */
 export function unitPoolLines(board: UnitBoard): string[] {
     const requirements = new Set(board.batch?.requirements ?? []);
     return board.rows
         .filter((row) => row.status === 'open' && !requirements.has(row.id))
         .map((row) => {
-            const tail: string[] = [];
-            // 人的批注：待改归 bot、待复查归人 —— 两种句尾，模型一眼知道下一步该谁动
-            const openNotes = row.reviewNotes.filter((note) => !note.resolved);
-            const toFix = openNotes.filter((note) => !note.botDone).length;
-            const toCheck = openNotes.length - toFix;
-            if (toFix > 0) tail.push(`待改 ${toFix}`);
-            if (toCheck > 0) tail.push(`待复查 ${toCheck}`);
             // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
             const num = row.number > 0 ? `#${row.number} ` : '';
-            return `- [>] ${num}${unitLabel(row.requirement)} (${row.id})${tail.length === 0 ? '' : `  ${tail.join('  ')}`}`;
+            return `- [>] ${num}${unitLabel(row.requirement)} (${row.id})`;
         });
 }
 

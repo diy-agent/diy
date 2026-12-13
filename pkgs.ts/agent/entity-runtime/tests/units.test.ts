@@ -92,21 +92,19 @@ describe('unitPoolLines：模型读到的待选池', () => {
         expect(unitPoolLines(board)).toEqual(['- [>] 标题 b (b)', '- [>] 标题 c (c)']);
     });
 
-    it('行尾只有人的批注（待改 / 待复查）：plan / todo 属于批次，不再接在行上', () => {
+    it('行尾不接任何东西：意见只在批次上（`batch.notes`），池子里的条目没有可说的批注', () => {
         const board = unitBoard([
             {
                 id: 'a',
                 requirement: 'A',
                 status: 'open',
                 seq: 1,
-                // 老数据里这三列还在 —— 但 2026-12-12 起它们不是行上的内容了
+                // 老数据里这些列还在 —— 但 2026-12-13 起批注归批次、plan/todo 归批次，都不是行上的内容
                 plan: '背景：用户报的导出缺失',
-                accept: '导出点一下真落文件',
-                todos: [{ id: 'c1', text: '一', done: true, note: '' }],
-                reviewNotes: [{ id: 'n1', at: 1, text: '文件名不对', botDone: false, reply: '', resolved: false }],
+                reviewNotes: [{ id: 'n1', text: '这条要改', botDone: false, resolved: false, reply: '', at: 0 }],
             },
         ]);
-        expect(unitPoolLines(board)).toEqual(['- [>] A (a)  待改 1']);
+        expect(unitPoolLines(board)).toEqual(['- [>] A (a)']);
     });
 });
 

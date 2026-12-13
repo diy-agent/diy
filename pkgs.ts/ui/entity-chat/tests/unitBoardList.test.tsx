@@ -202,7 +202,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).not.toContain('小目标 A');
     });
 
-    it('详情里不再画 todo（已归批次），但人的意见还在', () => {
+    it('详情里既没有 todo、也没有意见（都归批次卡）', () => {
         detail.value = {
             need: unit('flush', {
                 todos: [{ id: 'c1', text: '第一件', done: false, note: '' }],
@@ -212,26 +212,24 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="flush" onAnnotate={async () => true} />);
-        // todo 块撤掉了（勾的归属是批次）；人的意见「这条要改」仍要在详情里看得见
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="flush" />);
+        // todo 归批次（勾的归属是批次卡）；意见也搬到批次卡（2026-12-13）—— 详情里两样都不再出现
         expect(html).not.toContain('☐');
         expect(html).not.toContain('w-3 shrink-0');
-        expect(html).toContain('这条要改');
+        expect(html).not.toContain('这条要改');
+        expect(html).not.toContain('我的意见');
     });
 
-    it('写意见的输入框占满整行，按钮另起一行（不再是并排挤着）', () => {
+    it('展开区没有写意见的输入框（意见只在批次卡上写）', () => {
         detail.value = {
             need: unit('note-ui', { reviewNotes: [] }),
             children: [],
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="note-ui" onAnnotate={async () => true} />);
-        expect(html).toContain('<textarea');
-        expect(html).toMatch(/<textarea[^>]*class="[^"]*w-full/);
-        // 输入区与按钮不再是同一行的 flex（旧版 `flex items-start gap-1` 把宽度分掉了）
-        expect(html).toContain('flex-col');
-        expect(html).toContain('self-end');
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="note-ui" />);
+        expect(html).not.toContain('<textarea');
+        expect(html).not.toContain('退回');
     });
 
     it('来源引用（↩ 原话 / 跳到那条消息）不再出现', () => {
@@ -317,14 +315,14 @@ describe('行首带号（2026-12-01）', () => {
 });
 
 describe('详情里不再有「源码 / 决策 / 日志」（2026-12-13 用户：去掉档案概念）', () => {
-    it('展开区只剩改需求的那颗按钮与「我的意见」', () => {
+    it('展开区只剩改需求的那颗按钮（意见与计划都归批次卡）', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         expect(html).not.toContain('>源码<');
         expect(html).not.toContain('看源码');
         expect(html).not.toContain('>决策<');
         expect(html).not.toContain('>日志<');
-        expect(html).toContain('我的意见');
+        expect(html).not.toContain('我的意见');
     });
 });
 

@@ -1,4 +1,7 @@
-// UnitNeedDetail —— 一张卡片**展开之后**的那两块：批注 / 产物。
+// UnitNeedDetail —— 一张卡片**展开之后**的内容：改需求正文 + 产物。
+//
+// 2026-12-13：人的意见搬到批次卡上（`BatchPanel` 的「我的意见」），这里那整块随「按单条算意见」
+// 一起撤掉 —— 条目展开区不再有批注，也不再读库里的老 `review_notes`。
 //
 // 用户 2026-12-09：「一个需求卡太复杂了，字段还没合并，要简化掉」+「那一句就显示 3 次」——
 // 于是这里**不再有头**（标题 / 状态 / 号都在卡片正面上），也**不再重复需求全文**
@@ -90,30 +93,12 @@ function FoldRow({
     );
 }
 
-export function UnitNeedDetail({
-    roomId,
-    unitId,
-    onAnnotate,
-}: {
-    roomId: string;
-    unitId: string;
-    /**
-     * 人在「我的意见」那块就地退回（2026-12-10 用户：「输入框太挤，应该直接在意见栏显示的
-     * 对应位置编辑」）。不给就不画输入框（独立 tab 那种只读场景）。
-     */
-    onAnnotate?: (text: string) => Promise<boolean>;
-    // 2026-12-09 第三轮删了「子项」一行，于是 `onOpenUnit`（点子项换 tab）整条路也跟着没了：
-    // 卡片原地展开，没必要再从详情里跳第二条。
-}): React.JSX.Element {
+export function UnitNeedDetail({ roomId, unitId }: { roomId: string; unitId: string }): React.JSX.Element {
     /* 需求正文的人工编辑（2026-12-10 用户裁：「需求变为可以人工修改」）—— 只在这一处开写口 */
     const [editing, setEditing] = React.useState(false);
     const [draft, setDraft] = React.useState('');
     const [saving, setSaving] = React.useState(false);
     const [editError, setEditError] = React.useState<string | null>(null);
-    /* 写意见：就地一行输入（空的不让交） */
-    const [noteDraft, setNoteDraft] = React.useState('');
-    const [noteSaving, setNoteSaving] = React.useState(false);
-    const [noteError, setNoteError] = React.useState<string | null>(null);
     const { detail, error } = useUnitDetail(roomId, unitId);
     // 只拿自己的那几条；任务级（unitId = ''）在这里只报个数，不重复铺（2026-11-29 用户报「每个 goal 里都有一样的产物」）
     const { rows: allArtifacts } = useRoomArtifacts(roomId);
@@ -199,108 +184,6 @@ export function UnitNeedDetail({
                     <>
 
                         {/* 右侧不再重复「x/y 已验收」：卡面右上那颗胶囊就是它（2026-12-09 人评「同一个 0/1 出现两次」） */}
-                        {/* 人的批注（2026-12-10）：三态一眼分得开 —— 待改 / 待复查 / 已收。
-                            输入框就在这块**底部**（用户：「输入框太挤，应该直接在意见栏显示的对应位置编辑」）。 */}
-                        <Block
-                            title="我的意见"
-                            right={
-                                need.reviewNotes.length === 0
-                                    ? undefined
-                                    : `${String(need.reviewNotes.filter((note) => !note.resolved).length)} 条未收`
-                            }
-                        >
-                            <div className="flex flex-col gap-1">
-                                {need.reviewNotes.length === 0 ? (
-                                    <div className="text-xs text-muted-foreground">还没提过意见（不满意就在下面写一句）</div>
-                                ) : (
-                                    <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                                        {need.reviewNotes.map((note) => (
-                                            <li key={note.id} className="text-xs">
-                                                {/* 同上：记号不占一列，只当行首一个字符 */}
-                                                <span
-                                                    aria-hidden
-                                                    className={`mr-1 font-mono ${
-                                                        note.resolved
-                                                            ? 'text-muted-foreground/50'
-                                                            : note.botDone
-                                                              ? 'text-muted-foreground'
-                                                              : 'text-foreground'
-                                                    }`}
-                                                >
-                                                    {note.resolved ? '✓' : note.botDone ? '↻' : '!'}
-                                                </span>
-                                                <span className="leading-relaxed">
-                                                    <span
-                                                        className={
-                                                            note.resolved
-                                                                ? 'text-muted-foreground line-through'
-                                                                : 'text-foreground'
-                                                        }
-                                                    >
-                                                        {note.text}
-                                                    </span>
-                                                    {note.reply.trim() === '' ? null : (
-                                                        <span className="ml-1 text-muted-foreground">· bot：{note.reply}</span>
-                                                    )}
-                                                </span>
-                                                {/* 状态只用文字 + 小圆点（颜色不整块铺 —— 2026-12-10 用户的「颜色太多」） */}
-                                                <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-                                                    {note.resolved ? null : (
-                                                        <span
-                                                            aria-hidden
-                                                            className={`size-1.5 rounded-full ${
-                                                                note.botDone ? 'bg-muted-foreground/40' : 'bg-foreground/70'
-                                                            }`}
-                                                        />
-                                                    )}
-                                                    {note.resolved ? '已收' : note.botDone ? '待复查' : '待改'}
-                                                </span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
-                                {onAnnotate === undefined ? null : (
-                                    /*
-                                     * 2026-12-11 用户：「意见栏的输入框太挤了」——
-                                     * 原来是「textarea 与按钮并排一行」，输入区被那颗按钮挤掉一截。
-                                     * 改成：**输入框占满整行**，按钮落到下一行右对齐（与意见文字同一左缘）。
-                                     */
-                                    <div className="mt-1 flex flex-col gap-1.5">
-                                        <textarea
-                                            value={noteDraft}
-                                            onChange={(event) => setNoteDraft(event.target.value)}
-                                            rows={3}
-                                            placeholder="哪里不行？一句话（bot 下一轮看得到）"
-                                            className="min-h-16 w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-xs leading-relaxed outline-none focus:border-ring"
-                                        />
-                                        <Button
-                                            variant="outline"
-                                            size="xs"
-                                            className="self-end"
-                                            disabled={noteSaving || noteDraft.trim() === ''}
-                                            onClick={() => {
-                                                setNoteSaving(true);
-                                                setNoteError(null);
-                                                void onAnnotate(noteDraft)
-                                                    .then((ok) => {
-                                                        if (ok) setNoteDraft('');
-                                                    })
-                                                    .catch((cause: unknown) => {
-                                                        setNoteError(cause instanceof Error ? cause.message : String(cause));
-                                                    })
-                                                    .finally(() => {
-                                                        setNoteSaving(false);
-                                                    });
-                                            }}
-                                        >
-                                            {noteSaving ? '…' : '退回'}
-                                        </Button>
-                                    </div>
-                                )}
-                                {noteError !== null && <div className="text-[11px] text-destructive">{noteError}</div>}
-                            </div>
-                        </Block>
-
                         {/* 2026-12-12 用户：批次是容器 —— plan / todos / 验收都归批次，
                             需求卡只回答「要什么」；这两块从这里撤掉（批次卡上有）。 */}
 
