@@ -14,7 +14,8 @@ import { z } from 'zod';
 
 import { runAgent } from '../src/agent';
 import type { AgentEvent, Bot } from '../src/types';
-import { sleep } from './support/harness';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },

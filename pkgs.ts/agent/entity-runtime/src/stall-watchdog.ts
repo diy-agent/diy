@@ -211,8 +211,22 @@ export class StallWatchdog {
                 }
             }
         }
-        if (this.running.length > 0) this.armRunning();
-        else this.arm('stream', this.options.idleMs);
+        if (this.running.length > 0) {
+            this.armRunning();
+            return;
+        }
+        /*
+         * 空集时回哪一段看「下一条请求在不在路上」：
+         * · `phase === 'first'` = 模型调用已经开始 —— 流是 Buffer 化的，SDK 可能先把下一条请求
+         *   发出去、我们才读到上一步的这条工具结果；这时把 300s 的宽限降成 60s，就是重演
+         *   2026-11-30 那批「排队 60s 就被判死」（`beginFirst` 存在的理由）。
+         * · 否则 = 这一步真的收口了，回到块间线等数据；下一条请求自己会 `beginFirst()`。
+         */
+        if (this.phase === 'first') {
+            this.beginFirst();
+            return;
+        }
+        this.arm('stream', this.options.idleMs);
     }
 
     stop(): void {

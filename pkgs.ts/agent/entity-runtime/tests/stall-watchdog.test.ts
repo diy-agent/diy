@@ -218,6 +218,21 @@ describe('同一步并发多个工具', () => {
         expect(stalls).toEqual([{ phase: 'stream', waitedMs: 50 }]);
     });
 
+    it('工具结果晚于下一条请求到达：不把 300s 的等首包降成 60s 块间线', () => {
+        const clock = fakeClock();
+        const { watchdog, stalls } = watchdogOf(clock, { firstMs: 100, idleMs: 50, toolMs: 1000 });
+        watchdog.start();
+        watchdog.toolStart('bash');
+        watchdog.beginFirst(); // 下一条请求已经在路上（流是 Buffer 化的，SDK 可能跑在我们前面）
+        watchdog.toolEnd('bash'); // 这时才读到上一步的工具结果
+        clock.advance(90);
+        expect(stalls).toEqual([]); // idleMs=50 已经过了，但请求在飞：这是「等首包」的地盘
+        clock.advance(9);
+        expect(stalls).toEqual([]);
+        clock.advance(1);
+        expect(stalls[0]).toMatchObject({ phase: 'first', waitedMs: 100 });
+    });
+
     it('beginFirst 清掉残渣：上一步没收口的工具不再把这一段锁在 tool', () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { firstMs: 100, idleMs: 50, toolMs: 1000 });
