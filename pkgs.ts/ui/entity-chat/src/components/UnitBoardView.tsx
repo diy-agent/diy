@@ -421,30 +421,6 @@ function WorkList({
         <>
             {/* 当前工作包（2026-12-12）：四套呈现方案待人选（`BatchPanel`）——
                 批级内容（做法 / 统一的勾 / 验收场景 / worktree）只长在这里一份。 */}
-            {/* 批次历史（2026-12-13，u13）：收掉的批在这里回头看 —— 成员 + 当时人的意见与 bot 的答复 */}
-            {closedBatches.length > 0 && (
-                <div className="flex flex-col gap-1.5">
-                    <button
-                        type="button"
-                        onClick={() => setBatchesOpen((prev) => !prev)}
-                        aria-expanded={batchesOpen}
-                        title={batchesOpen ? '收起历史批次' : '看以前收掉的批：成员与人的意见'}
-                        className="flex items-center gap-1.5 self-start rounded-sm px-1 py-0.5 text-xs text-muted-foreground hover:bg-muted"
-                    >
-                        <span className={`text-xs transition-transform ${batchesOpen ? 'rotate-90' : ''}`}>▶</span>
-                        {`历史批次 ${String(closedBatches.length)}`}
-                        <span className="text-muted-foreground/70">{`最近 批 ${closedBatches[0]?.id ?? ''}`}</span>
-                    </button>
-                    {batchesOpen && (
-                        <div className="flex flex-col gap-1.5">
-                            {closedBatches.map((item) => (
-                                <ClosedBatchPanel key={item.id} batch={item} units={units} />
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
             {batch !== null ? (
                 <BatchPanel
                     batch={batch}
@@ -468,27 +444,72 @@ function WorkList({
                     </div>
                 )
             )}
+            {/* 分割线（2026-12-13 用户）：上面是「现在（批 / 池子）」，下面是历史 —— 两者别混成一列 */}
+            {(history.length > 0 || closedBatches.length > 0) && <div className="mt-1 border-t border-border" />}
             {history.length > 0 && (
                 <>
-                    <button
-                        type="button"
-                        onClick={() => setHistoryOpen((prev) => !prev)}
-                        aria-expanded={historyOpen}
-                        className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
-                    >
-                        <span className={`text-xs transition-transform ${historyOpen ? 'rotate-90' : ''}`}>▶</span>
-                        历史 {history.length}
-                        {/* 折叠着也能看见「刚关的是哪条」——排序的口径就在这行字上 */}
-                        {history[0] !== undefined && (
-                            <span className="ml-1 truncate text-muted-foreground/70">
-                                最近 #{history[0].number}
-                            </span>
-                        )}
-                    </button>
+                    {/* 折叠着也能看见「刚关的是哪条」——排序的口径就在这行字上 */}
+                    <FoldHeader
+                        open={historyOpen}
+                        onToggle={() => setHistoryOpen((prev) => !prev)}
+                        title={`历史 ${String(history.length)}`}
+                        meta={history[0] === undefined ? undefined : `最近 #${String(history[0].number)}`}
+                    />
                     {historyOpen && <div className="flex flex-col gap-2">{history.map(card)}</div>}
                 </>
             )}
+
+            {/* 批次历史（2026-12-13，u13）：收掉的批放在**视图最下面**（用户：「历史批次放到 view 最下面」）。
+                标题行与「历史 N」同一个 FoldHeader（用户：「title 没对齐，用同构的组件」）。 */}
+            {closedBatches.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                    <FoldHeader
+                        open={batchesOpen}
+                        onToggle={() => setBatchesOpen((prev) => !prev)}
+                        title={`历史批次 ${String(closedBatches.length)}`}
+                        meta={`最近 批 ${closedBatches[0]?.id ?? ''}`}
+                    />
+                    {batchesOpen && (
+                        <div className="flex flex-col gap-1.5">
+                            {closedBatches.map((item) => (
+                                <ClosedBatchPanel key={item.id} batch={item} units={units} />
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+
         </>
+    );
+}
+
+/** 折叠区标题行（「历史 N」「历史批次 N」共用）：对齐与留白只在这一处定义 */
+function FoldHeader({
+    open,
+    onToggle,
+    title,
+    meta,
+}: {
+    open: boolean;
+    onToggle: () => void;
+    title: string;
+    /** 右侧的补充（「最近 #12」/「最近 批 4」） */
+    meta?: string;
+}): React.JSX.Element {
+    return (
+        <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            title={open ? '收起' : '展开'}
+            className="mt-2 flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
+        >
+            <span className={`text-xs transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
+            {title}
+            {meta !== undefined && meta !== '' && (
+                <span className="ml-1 truncate text-muted-foreground/70">{meta}</span>
+            )}
+        </button>
     );
 }
 
