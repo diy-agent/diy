@@ -82,8 +82,8 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'skills', reason: '技能清单：安装/升级技能就变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。
-    { path: 'room.members', reason: '房间成员：低频（改成员才变）' },
-    { path: 'room.recent', reason: '房间近期发言：高频（有人说话就变）' },
+    { path: 'chat.members', reason: '对话成员：低频（改成员才变）' },
+    { path: 'chat.recent', reason: '对话近期发言：高频（有人说话就变）' },
     // 事实库投影（##404 待办 4）：它是"任务当前的真身"，随 submit 变（稀疏）；
     // 与 `task.body` 分开：body 是 prose、facts 是结构化键值，混在一起既不能按 claim diff，
     // 也没法在页面上分开看。
@@ -182,9 +182,9 @@ function valueHashesOf(state: ContextTreeState): Record<ContextPath, string> {
 /**
  * 构造一轮投递（**真发与预览的唯一入口**）。
  *
- * 单元 = 候选里**整条 path 真的存在**的那些（##377 第 26 刀）：`room.recent` 在"没人说话"时
+ * 单元 = 候选里**整条 path 真的存在**的那些（##377 第 26 刀）：`chat.recent` 在"没人说话"时
  * 整个单元缺席 —— 只看顶层 `room` 会把它留成 place，于是它有个"空"的 renderedHash
- * ⇒ 每步 diff 都报 `set room.recent: ''`，把"上下文"变成噪声（还会砸前缀缓存）。
+ * ⇒ 每步 diff 都报 `set chat.recent: ''`，把"上下文"变成噪声（还会砸前缀缓存）。
  * 同一形状的坑对任何可选子单元都成立。
  */
 export function buildDelivery(
