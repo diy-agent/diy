@@ -347,6 +347,16 @@ check() {
   return 2
 }
 
+# 存量 worktree 的「能不能删」（##u9）：**只判不删** —— 删由人点头，判据在 scripts/worktree-sweep.mjs
+#
+#   ./sha.sh worktrees        # 可删清单 + 删之前该看的依据
+#   ./sha.sh worktrees -v     # 连「留着」的一起列（每条都带原因）
+#   ./sha.sh worktrees --json # 机器读
+sha.def "worktrees" --desc "存量 worktree 的可删清单（只判不删）"
+worktrees() {
+  run node scripts/worktree-sweep.mjs "$@"
+}
+
 check.all() {
   local changed base
   sha.parse "$@" || return $?
