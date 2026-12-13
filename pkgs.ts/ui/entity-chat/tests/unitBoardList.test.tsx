@@ -401,9 +401,9 @@ describe('当前批次（2026-12-12：批次从标签升级成独立实体）', 
         };
     }
 
-    it('批次卡数「M 条 · 已完成 x · 待验收 y」，成员行在卡里、不重复出现在池子里', () => {
+    it('批次卡数「M 条 · 已完成 x」，成员行在卡里、不重复出现在池子里', () => {
         const row1 = unit('a1', { number: 1, status: 'closed' });
-        const row2 = unit('a2', { number: 2, todos: [{ id: 'c1', text: '一', done: true, note: '' }] });
+        const row2 = unit('a2', { number: 2 });
         const pool = unit('c1', { number: 3 });
         board.value = {
             ...boardOf([row1, row2, pool]),
@@ -413,9 +413,9 @@ describe('当前批次（2026-12-12：批次从标签升级成独立实体）', 
         expect(html).toContain('批 1');
         // 2026-12-12 用户：批次 title 不占地方（真源在 `</>` 的 YAML 里）
         expect(html).not.toContain('表格重做');
-        // C 版（2026-12-12 选定）：进度写成「已完成 x / 总数」，另挂「待验收 y」
+        // 进度写成「已完成 x / 总数」；「待验收 y」随 unit.todos 退役（2026-12-13，u14）
         expect(html).toContain('已完成 1 / 2');
-        expect(html).toContain('待验收 1');
+        expect(html).not.toContain('待验收');
         // 批级内容：做法 / 验收场景都在卡上（以前只能塞进某一条 unit）
         expect(html).toContain('改 TraceLedger.tsx');
         expect(html).toContain('打开执行视图看一眼');

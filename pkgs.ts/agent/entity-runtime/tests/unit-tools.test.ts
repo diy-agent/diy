@@ -126,25 +126,31 @@ describe('unit 工具', () => {
         }
     });
 
-    it('owner 暂时删掉（2026-12-13 用户）：传进来也不落库，unit_get 也不返回', async () => {
-        const { tools, store } = setup();
-        await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'a', requirement: 'A', owner: 'bot:运维' } as never],
-        });
-        expect(store.unitOf('t1', 'u1')?.owner).toBe('');
-        const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as { owner?: string };
-        expect(got.owner).toBeUndefined();
-    });
-
-    it('unit_add 上的 plan / todos 不再被写进库（批级内容归 `unit_batch`）', async () => {
+    it('unit 上没有 owner / plan / todos：库列已删，工具传进来也不落库（2026-12-13，u14）', async () => {
         const { store, tools } = setup();
-        // 老客户端 / 老习惯可能还在传这几项 —— schema 里没有，不会报错，但也**不会落库**
         await toolOf(tools, 'unit_add').execute({
-            items: [{ key: 'a', requirement: '列重做', plan: '先改数据层', todos: [{ text: '表建好' }] } as never],
+            items: [
+                {
+                    key: 'a',
+                    requirement: '列重做',
+                    // 老客户端 / 老习惯还在传这几项 —— schema 里没有，不会报错，但也不该落库
+                    owner: 'bot:运维',
+                    plan: '先改数据层',
+                    todos: [{ text: '表建好' }],
+                } as never,
+            ],
         });
+        const columns = (store.db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
+            (row) => row.name,
+        );
+        for (const dead of ['owner', 'plan', 'todos', 'accept', 'review_notes', 'batch', 'parent_id', 'kind']) {
+            expect(columns).not.toContain(dead);
+        }
         const unit = store.unitOf('t1', 'u1')!;
-        expect(unit.plan).toBe('');
-        expect(unit.todos).toEqual([]);
+        expect(unit).toMatchObject({ requirement: '列重做', status: 'open' });
+        const got = (await toolOf(tools, 'unit_get').execute({ id: 'u1' })) as Record<string, unknown>;
+        expect(got['owner']).toBeUndefined();
+        expect(got['plan']).toBeUndefined();
     });
 
     it('unit_add 自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {

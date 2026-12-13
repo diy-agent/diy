@@ -110,25 +110,17 @@ describe('当前工作包（task_batches）', () => {
         expect(() => store.dropBatchRequirement(taskId, u1!)).toThrow(/不在批/);
     });
 
-    it('老数据不动：task_units 的 plan / todos / batch 三列原样还在（这一版不迁数据）', () => {
+    it('老列已在下一期清掉：task_units 里没有 plan / todos / batch，内容留在 task_units_legacy（u14）', () => {
         const store = setup();
-        const taskId = 'task:1';
-        const unit = store.saveUnit({
-            taskId,
-            requirement: '带老字段的一条',
-            status: 'open',
-            plan: '老计划',
-            todos: [{ id: 'c1', text: '老勾', done: true, note: '' }],
-            batch: 'ledger-ui',
-        });
-        // `units.raw` RPC 已退役（2026-12-13 档案概念下线）—— 这里直接查库看老列还在不在
-        const raw = store.db.prepare('SELECT * FROM task_units WHERE task_id = ? AND id = ?').get(taskId, unit.id) as
-            | Record<string, unknown>
-            | undefined;
-        expect(raw?.['plan']).toBe('老计划');
-        expect(raw?.['batch']).toBe('ledger-ui');
-        expect(String(raw?.['todos'])).toContain('老勾');
-        // 新表跟它没有关系：这一条不在任何批里
-        expect(store.activeBatchOf(taskId)).toBeUndefined();
+        const columns = (store.db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
+            (row) => row.name,
+        );
+        for (const dead of ['plan', 'todos', 'batch', 'accept', 'owner', 'review_notes', 'parent_id', 'kind']) {
+            expect(columns).not.toContain(dead);
+        }
+        // 留档表存在（迁移 108 建它；内容拷的是老库里有值的行）
+        expect(
+            store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='task_units_legacy'").get(),
+        ).toBeDefined();
     });
 });

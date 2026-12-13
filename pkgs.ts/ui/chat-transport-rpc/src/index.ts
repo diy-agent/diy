@@ -117,26 +117,6 @@ export interface RoleInput {
  * **只有一个勾**：`done` = bot 说这件做完了。人不再逐条点 —— 「验收」收缩成人在卡片上
  * 点一次（完成 / 取消）。为什么不再有两个勾：全库 916 条验收里人勾过 0 条，那一列是死的。
  */
-/** 人提的一条批注（`resolved` 只有人能给；bot 只能盖 `botDone`） */
-export interface UnitReviewNoteView {
-    id: string;
-    at: number;
-    text: string;
-    /** bot 的章：这条意见我改完了 */
-    botDone: boolean;
-    /** bot 改完后的一句话 */
-    reply: string;
-    /** 人的章：复查后收掉（不删） */
-    resolved: boolean;
-}
-
-export interface UnitTodoView {
-    id: string;
-    text: string;
-    done: boolean;
-    note: string;
-}
-
 export interface UnitItem {
     id: string;
     /**
@@ -144,25 +124,11 @@ export interface UnitItem {
      * `id` 是机器键（工具/父引用/URL），`number` 是人话里念的那个号 —— 两者别混。
      */
     number: number;
-    /** @deprecated 2026-12-12「批次是容器」：验收口径在 `batch.accept`；这一格恒为空（只为老前端不崩） */
-    accept: string;
     /**
      * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
      * 需要短形态（chip / 指代）时现截（`shortRequirement()`），不存第二份。
      */
     requirement: string;
-    /** @deprecated 2026-12-12「批次是容器」：做法在 `batch.plan`；这一格恒为空 */
-    plan: string;
-    /** @deprecated 2026-12-12「批次是容器」：统一的勾在 `batch.todos`；这一步恒为空数组 */
-    todos: UnitTodoView[];
-    /** 人提过的批注（含已收）；未收的才是人回头要复查的那批 */
-    /** @deprecated 2026-12-13：意见只挂批次（`UnitBatchView.notes`），条目上恒为空 */
-    reviewNotes: UnitReviewNoteView[];
-    /**
-     * @deprecated 2026-12-12「批次是独立实体」：引用改成单向，标签列不再用。
-     * 当前批看 `UnitBoardView.batch`（`requirements` 里有哪几条）；这一格恒为空串。
-     */
-    batch: string;
     /**
      * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。
@@ -262,6 +228,14 @@ export interface JournalLineView {
  * 与 unit 的分工：unit 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
  * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/units.md`）。
  */
+/** 批次的「统一的勾」（2026-12-12 起勾只属于批次；unit 上不再有 todo） */
+export interface UnitTodoView {
+    id: string;
+    text: string;
+    done: boolean;
+    note: string;
+}
+
 export interface UnitBatchView {
     /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」） */
     id: string;

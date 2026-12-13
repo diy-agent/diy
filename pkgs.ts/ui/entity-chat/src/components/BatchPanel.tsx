@@ -75,13 +75,10 @@ function membersOf(batch: UnitBatchView, units: readonly UnitItem[]): UnitItem[]
         .filter((unit): unit is UnitItem => unit !== undefined);
 }
 
-function statsOf(members: readonly UnitItem[]): { total: number; closed: number; waiting: number } {
+function statsOf(members: readonly UnitItem[]): { total: number; closed: number } {
     return {
         total: members.length,
         closed: members.filter((unit) => unit.status === 'closed').length,
-        waiting: members.filter(
-            (unit) => unit.status === 'open' && unit.todos.length > 0 && unit.todos.every((todo) => todo.done),
-        ).length,
     };
 }
 
@@ -305,9 +302,6 @@ export function BatchPanel({
                     <span className="shrink-0 tabular-nums text-muted-foreground">
                         {`已完成 ${String(stats.closed)} / ${String(stats.total)}`}
                     </span>
-                    {stats.waiting > 0 && (
-                        <span className="shrink-0 text-muted-foreground">{`待验收 ${String(stats.waiting)}`}</span>
-                    )}
                     <span className="ml-auto flex shrink-0 items-center gap-1">
                         <Button
                             variant="ghost"

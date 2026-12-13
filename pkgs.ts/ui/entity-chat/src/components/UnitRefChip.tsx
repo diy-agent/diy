@@ -25,7 +25,6 @@ interface Detail {
     requirement: string;
     number: number;
     status: 'open' | 'closed';
-    accept: string;
 }
 
 export function UnitRefChip({ unitId, label }: { unitId: string; label: React.ReactNode }): React.JSX.Element {
@@ -40,12 +39,7 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
             .get(room.id, unitId)
             .then((view) => {
                 const need = view.need;
-                setDetail({
-                    requirement: need.requirement,
-                    number: need.number,
-                    status: need.status,
-                    accept: need.accept,
-                });
+                setDetail({ requirement: need.requirement, number: need.number, status: need.status });
             })
             .catch(() => setFailed(true));
     };
@@ -89,16 +83,6 @@ export function UnitRefChip({ unitId, label }: { unitId: string; label: React.Re
                             </span>
                             <span className="text-xs text-muted-foreground">
                                 {unitStatusMeta(detail.status).label} · {unitId}
-                            </span>
-                            <span className="border-t border-border pt-1.5 text-xs">
-                                {detail.accept.trim() === '' ? (
-                                    <span className="text-amber-600">缺验收 —— 这条还没写「怎么算做完」</span>
-                                ) : (
-                                    <>
-                                        <span className="text-muted-foreground">验收：</span>
-                                        {detail.accept}
-                                    </>
-                                )}
                             </span>
                         </span>
                     )}

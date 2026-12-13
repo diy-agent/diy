@@ -126,8 +126,8 @@ describe('迁移后自检（verify-migrations）', () => {
          * 一条挂在不存在的任务上的 unit（`orphan-task-units`）。
          */
         first.db
-            .prepare('INSERT INTO task_units (task_id, id, seq, kind, created_at, updated_at) VALUES (?,?,?,?,?,?)')
-            .run('nobody', 'u1', 1, 'need', 1, 1);
+            .prepare('INSERT INTO task_units (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
+            .run('nobody', 'u1', 1, 1, 1);
         first.db.close();
 
         expect(() => openTestStore(file)).toThrowError(/自检未通过/);

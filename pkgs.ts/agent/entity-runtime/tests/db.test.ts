@@ -721,9 +721,16 @@ describe('unit（需求账本树的节点）', () => {
         );
         expect(columns).not.toContain('title');
         expect(columns).not.toContain('body');
+        /*
+         * 2026-12-13（u14）：8 个退役列也删了 —— 迁移 108 先在 task_units_legacy 留档再 DROP。
+         * 留档表在，最终 schema 里没有它们。
+         */
+        for (const dead of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
+            expect(columns).not.toContain(dead);
+        }
         // 真源还在，且写进去读得出来
-        const saved = store.saveUnit({ taskId: 't1', requirement: '要成什么', plan: '怎么做', status: 'open' });
-        expect(store.unitOf('t1', saved.id)).toMatchObject({ requirement: '要成什么', plan: '怎么做' });
+        const saved = store.saveUnit({ taskId: 't1', requirement: '要成什么', status: 'open' });
+        expect(store.unitOf('t1', saved.id)).toMatchObject({ requirement: '要成什么' });
     });
 
     const add = (store: ReturnType<typeof openStore>, taskId: string, requirement: string) =>
@@ -751,29 +758,59 @@ describe('unit（需求账本树的节点）', () => {
         expect(store.unitOf('t1', 'u1')?.status).toBe('closed');
     });
 
-    it('老库没有 task_units.kind：开库时迁移补上，写入不再炸「no column named kind」', () => {
-        // 2026-11-27 生产事故：PR #621 只改了 `CREATE TABLE IF NOT EXISTS`（对已存在的表不生效），
-        // 老库永远缺 kind ⇒ 任何 unit 写入都报 `table task_units has no column named kind`。
-        // 这条钉住「老库开一次就有了」，别再靠手改 CREATE TABLE 兜底。
-        const file = join(mkdtempSync(join(tmpdir(), 'diy-kind-')), 'diy2.db');
-        const legacy = new DatabaseSync(file);
-        legacy.exec(`CREATE TABLE task_units (
-            task_id TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL,
-            body TEXT NOT NULL DEFAULT '', accept TEXT NOT NULL DEFAULT '',
-            source_message_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open',
-            parent_id TEXT, seq INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-            PRIMARY KEY (task_id, id))`);
-        legacy.close();
+    it('老库里的退役列：开库时迁移把它们留档到 task_units_legacy，再从 task_units 删掉（u14）', () => {
+        /*
+         * 2026-12-13：`task_units` 的 plan / todos / accept / review_notes / owner / batch /
+         * parent_id / kind 八列退役 —— 但里面有真数据（lab plan 639 行、生产 706 行），
+         * 所以迁移 108 的做法是「先拷进留档表，再 DROP」，不是直接删。
+         *
+         * 这里造的是「已经升到最新、但退役列还在」的库（真实情况：老库开一次就长这样），
+         * 重开一次应当触发 108。
+         */
+        const file = join(mkdtempSync(join(tmpdir(), 'diy-deadcols-')), 'diy2.db');
+        const first = openTestStore(file);
+        first.saveChat(room);
+        const saved = first.saveUnit({ taskId: room.id, requirement: '导出可用', status: 'open' });
+        // 手动把退役列加回来并填值（模拟老库）
+        for (const column of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
+            first.db.exec(`ALTER TABLE task_units ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+        }
+        first.db
+            .prepare(
+                `UPDATE task_units SET accept = '点一下落文件', plan = '先读再写',
+                 todos = '[{"id":"c1","text":"跑一遍","done":true}]', owner = 'bot:a',
+                 kind = 'need', batch = '旧标签', review_notes = '[]' WHERE id = ?`,
+            )
+            .run(saved.id);
+        // 模拟「还没跑过 108」的老账本：把它的记账抹掉，重开时才会真的执行
+        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-unit-dead-columns'").run();
+        first.db.close();
 
+        // 重开 ⇒ 迁移 108：留档 + 删列
         const store = openTestStore(file);
-        const probe = new DatabaseSync(file);
-        const columns = (probe.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
-            (row) => row.name,
-        );
-        probe.close();
-        expect(columns).toContain('kind');
-        store.saveUnit({ taskId: 'task-x', id: 'u1', allowNewId: true, requirement: '老库补列后能写', accept: '', status: 'open' });
-        expect(store.unitOf('task-x', 'u1')?.requirement).toBe('老库补列后能写');
+        try {
+            const columns = (store.db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
+                (row) => row.name,
+            );
+            for (const dead of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
+                expect(columns).not.toContain(dead);
+            }
+            // 内容没丢：留档表里能查到那一行的做法 / 勾 / 验收 / 老标签
+            const kept = store.db
+                .prepare('SELECT requirement, plan, accept, todos, owner, batch FROM task_units_legacy WHERE id = ?')
+                .get(saved.id) as Record<string, unknown> | undefined;
+            expect(kept?.requirement).toBe('导出可用');
+            expect(kept?.plan).toBe('先读再写');
+            expect(kept?.accept).toBe('点一下落文件');
+            expect(String(kept?.todos)).toContain('跑一遍');
+            expect(kept?.owner).toBe('bot:a');
+            expect(kept?.batch).toBe('旧标签');
+            // 删列之后照常写
+            const again = store.saveUnit({ taskId: room.id, id: saved.id, requirement: '换了说法', status: 'open' });
+            expect(again.requirement).toBe('换了说法');
+        } finally {
+            store.db.close();
+        }
     });
 
     it('journalOf：未知 kind 归位成 progress（一条脏数据不该崩掉整轮上下文）', () => {
@@ -836,30 +873,6 @@ describe('unit（需求账本树的节点）', () => {
         expect(plan).not.toMatch(/^SCAN entity_items$/m);
     });
 
-    it('accept（怎么算做完）落库、能改、改 title 不会把它抹掉', () => {
-        const store = openTestStore(':memory:');
-        const unit = store.saveUnit({
-            taskId: 't1',
-            requirement: '导出可用',
-            accept: '点一下真的落文件，且首末轮都在',
-            status: 'open',
-        });
-        expect(unit.accept).toBe('点一下真的落文件，且首末轮都在');
-        // 只改 title：accept 必须留着（「改个错别字」不该把验收口径清空）
-        const renamed = store.saveUnit({ taskId: 't1', id: unit.id, requirement: '导出能用', status: 'open' });
-        expect(renamed.accept).toBe('点一下真的落文件，且首末轮都在');
-        // 显式改 accept
-        const fixed = store.saveUnit({
-            taskId: 't1',
-            id: unit.id,
-            requirement: renamed.requirement,
-            accept: '文件里首轮、末轮、别人的话都在',
-            status: 'open',
-        });
-        expect(store.unitOf('t1', unit.id)?.accept).toBe('文件里首轮、末轮、别人的话都在');
-        expect(store.listUnits('t1').map((row) => row.accept)).toEqual([fixed.accept]);
-    });
-
     it('source（来自哪句人话）落库；缺省空串，更新时不会被抹掉', () => {
         const store = openTestStore(':memory:');
         const unit = store.saveUnit({
@@ -884,25 +897,17 @@ describe('unit（需求账本树的节点）', () => {
         );
     });
 
-    it('换字段不换身份：改 title / status / owner 之后 id、seq、createdAt 都不动', () => {
+    it('换字段不换身份：改 requirement / status 之后 id、seq、createdAt 都不动', () => {
         // 2026-12-09 一级账本之后没有「换挂点」这回事了（parent 退役），
         // 但「搬动不是新建」这条判据还在别的形态上：改字段不该让条目换号。
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
-        const updated = store.saveUnit({
-            taskId: 't1',
-            id: first.id,
-            requirement: 'a2',
-            body: '',
-            status: 'closed',
-            owner: 'bot:运维',
-        });
+        const updated = store.saveUnit({ taskId: 't1', id: first.id, requirement: 'a2', status: 'closed' });
         expect(updated.id).toBe('u1');
         expect(updated.number).toBe(first.number);
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
         expect(updated.status).toBe('closed');
-        expect(updated.owner).toBe('bot:运维');
         // 删得幂等
         expect(store.removeUnit('t1', first.id)).toBe(true);
         expect(store.removeUnit('t1', first.id)).toBe(false);
