@@ -1318,6 +1318,11 @@ export type AgentEvent =
               phase: StallPhase;
               waitedMs: number;
               /**
+               * `phase === 'tool'` 时：卡住的是哪个工具（同一步并发多个工具时取最早开始的那个）。
+               * 文案据此说「bash 在跑时」而不是笼统的「等模型回话时」（2026-12-13）。
+               */
+              toolName?: string;
+              /**
                * **本次模型调用**有没有吐出过东西。
                *
                * 停摆重试的安全性只看这个：`false` = 这次请求一个 token 都没产 → 重发安全；

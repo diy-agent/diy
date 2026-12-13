@@ -799,6 +799,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (part.type === 'tool-call') {
                 watchdog.toolStart(part.toolName);
                 emittedInCall = true;
+            } else if (part.type === 'tool-result' || part.type === 'tool-error') {
+                // 工具收口：**还不能算「上游有进展」** —— 同一步并发好几个工具时，先回来的那个
+                // 一旦把计时切回块间线（60s），还在跑的那个就会被误判成上游停摆（2026-12-13 #93）。
+                // 由 watchdog 按「还剩谁在跑」决定回 tool 段还是块间段。
+                watchdog.toolEnd((part as { toolName?: string }).toolName);
+                emittedInCall = true;
             } else if (!STRUCTURAL_PARTS.has(part.type)) {
                 watchdog.touch();
                 // 收尾 / 步边界也算「这次调用有过动静」：宁可**不**重试，也不重复输出

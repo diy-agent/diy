@@ -1701,8 +1701,16 @@ export class BotEngine {
                         // agent 层看门狗杀的这一轮：把「在等谁 / 空了多久」拿过来（中止的事实只有它知道，
                         // 见上面 `stallFact` 的注释）。有这个就是 `stalled`，不是一般失败。
                         if (event.stall !== undefined) {
+                            // 带工具名（`tool:bash`）= 文案说「bash 在跑时」而不是「等模型回话时」：
+                            // 明明卡在工具上却报成上游，只会把人往网关那边引（`awaitText` 认这个前缀）。
+                            const toolName = event.stall.toolName;
                             stallFact = {
-                                awaiting: event.stall.phase === 'tool' ? 'tool' : 'model-stream',
+                                awaiting:
+                                    event.stall.phase === 'tool'
+                                        ? (toolName === undefined || toolName === ''
+                                              ? 'tool'
+                                              : `tool:${toolName}`)
+                                        : 'model-stream',
                                 idleMs: event.stall.waitedMs,
                             };
                         }

@@ -18,6 +18,12 @@
 // 该网关**不发 SSE 注释心跳**（21 次请求 commentBytes 全 0），所以不能像 dsh 那样靠注释判活
 // （dsh `llm-deepseek/src/defaults.ts: streamIdleTimeoutMs = 300_000`，靠 `onComment: activity`）。
 //
+// 2026-12-13 修（#93 turn-mxl0tmxo 实测）：**同一步可以并发多个工具调用**（ai-sdk 的
+// `toolCallConcurrency`）。以前只要有一个工具返回，`touch()` 就把计时从 tool 段换成 stream 段
+// （30 分钟 → 60 秒），另一个还在跑的工具满 60 秒就被判死（实测 `tool.bash` span 60005ms 与
+// `idleMs=60002` 完全吻合，而同一个 step 里的 `job` 3ms 就返回了），文案还错报成「等模型回话时」。
+// 现在按「还在跑的工具」集合判（`toolStart` / `toolEnd`）：**只要还剩工具在跑就留在 tool 段**。
+//
 // 计时逻辑全在这里、定时器可注入：`agent.ts` 只负责接线（哪一刻是 first / stream / tool）。
 
 import type { StallPhase } from '@diy-agent/protocol';
@@ -109,8 +115,8 @@ export function unboundedToolsFromEnv(env: NodeJS.ProcessEnv = process.env): Set
 }
 
 /**
- * 停摆计时器。用法：`start()` → 每个数据块 `touch()` → 工具开始时 `toolStart()` →
- * 收尾 `stop()`（一定要 stop：忘了它，定时器会在下一轮里把别人 abort 掉）。
+ * 停摆计时器。用法：`start()` → 每个数据块 `touch()` → 工具开始时 `toolStart()`、
+ * 工具收口时 `toolEnd()` → 收尾 `stop()`（一定要 stop：忘了它，定时器会在下一轮里把别人 abort 掉）。
  */
 export class StallWatchdog {
     private handle: unknown;
@@ -122,8 +128,13 @@ export class StallWatchdog {
     private readonly clearTimer: (handle: unknown) => void;
     /** 可以等任意久的工具（`phase === 'tool'` 时才读） */
     private readonly unbounded: Set<string>;
-    /** 当前这一步在跑的工具名（只在 tool 时段有意义） */
-    private runningTool: string | undefined;
+    /**
+     * 此刻还在跑的工具名（按开始顺序；空串 = 没给名字）。
+     *
+     * **同一步可以有多个**（ai-sdk 的 `toolCallConcurrency`）：所以不能只记一个名字，
+     * 也不能让「某一个回来了」就把整段计时换成块间线（见 `touch()` 的注释）。
+     */
+    private readonly running: string[] = [];
 
     constructor(private readonly options: StallWatchdogOptions) {
         this.now = options.now ?? (() => Date.now());
@@ -135,6 +146,7 @@ export class StallWatchdog {
     /** 开跑：开始算「首个数据块」 */
     start(): void {
         this.stopped = false;
+        this.running.length = 0;
         this.arm('first', this.options.firstMs);
     }
 
@@ -148,15 +160,25 @@ export class StallWatchdog {
      */
     beginFirst(): void {
         if (this.stopped) return;
+        // 新一次调用 = 上一步的工具都已经收口（没收到 `toolEnd` 的那种是残渣，留着会把这一段锁在 tool）
+        this.running.length = 0;
         this.arm('first', this.options.firstMs);
     }
 
     /**
-     * 任何数据块到达（文本 / 推理 / 工具结果 / 步骤边界）：重新起算。
-     * 从 first 或 tool 回到 stream —— 有数据来就说明上游还在（工具结果也算）。
+     * 任何数据块到达（文本 / 推理 / 步骤边界）：重新起算。
+     *
+     * **有工具还在跑时不回块间线**：那段时间该等的是工具（toolMs 兑底），不是上游。
+     * 2026-12-13 实测（#93 turn-mxl0tmxo）：同一步并发 `job` 与 `bash`，`job` 3ms 就返回 ⇒
+     * 这里把 30 分钟换成 60 秒 ⇒ 还在跑的 `bash`（span 60005ms）被当成「上游停摆」掐掉，
+     * 文案还写成「等模型回话时」。工具结果本身也走 `toolEnd()`，由它决定回到哪一段。
      */
     touch(): void {
         if (this.stopped) return;
+        if (this.running.length > 0) {
+            this.armRunning();
+            return;
+        }
         this.arm('stream', this.options.idleMs);
     }
 
@@ -168,16 +190,53 @@ export class StallWatchdog {
      */
     toolStart(toolName?: string): void {
         if (this.stopped) return;
-        this.runningTool = toolName;
-        this.arm('tool', this.unbounded.has(toolName ?? '') ? 0 : this.options.toolMs);
+        this.running.push(toolName ?? '');
+        this.armRunning();
+    }
+
+    /**
+     * 一个工具收口（结果 / 报错都算）：从「在跑」里摘掉，再按**还剩谁**重新挂线。
+     *
+     * 还剩别的工具 ⇒ 留在 tool 段（兄弟返回不是上游有进展）；都收了 ⇒ 回到块间线，
+     * 紧接着就是下一条模型请求（它自己会 `beginFirst()`）。
+     */
+    toolEnd(toolName?: string): void {
+        if (this.stopped) return;
+        // 不知道是谁收口的（没给名字）就不猜着摘 —— 猜错会把还卡着的那个放跑；按旧行为当一次 touch
+        if (toolName !== undefined) {
+            for (let i = this.running.length - 1; i >= 0; i -= 1) {
+                if (this.running[i] === toolName) {
+                    this.running.splice(i, 1);
+                    break;
+                }
+            }
+        }
+        if (this.running.length > 0) this.armRunning();
+        else this.arm('stream', this.options.idleMs);
     }
 
     stop(): void {
         this.stopped = true;
         this.disarm();
+        this.running.length = 0;
     }
 
-    private arm(phase: StallPhase, ms: number): void {
+    /**
+     * 按「还在跑的工具」挂 tool 段：
+     * 全在豁免名单（`ask` 等）⇒ 这一段不设上限；否则按 `toolMs` 兑底，并把**最早开始的那个**
+     * 有界工具报出去（最可能卡住的是它，文案要能指出是哪个）。
+     */
+    private armRunning(): void {
+        const bounded = this.running.filter((tool) => !this.unbounded.has(tool));
+        const target = bounded[0];
+        if (target === undefined) {
+            this.arm('tool', 0);
+            return;
+        }
+        this.arm('tool', this.options.toolMs, target === '' ? undefined : target);
+    }
+
+    private arm(phase: StallPhase, ms: number, toolName?: string): void {
         this.disarm();
         this.phase = phase;
         this.since = this.now();
@@ -187,7 +246,7 @@ export class StallWatchdog {
             this.options.onStall({
                 phase,
                 waitedMs: this.now() - this.since,
-                ...(phase === 'tool' && this.runningTool !== undefined ? { toolName: this.runningTool } : {}),
+                ...(toolName === undefined ? {} : { toolName }),
             });
         }, ms);
     }

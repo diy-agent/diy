@@ -163,14 +163,88 @@ describe('工具执行期', () => {
         expect(stalls).toEqual([{ phase: 'tool', waitedMs: 30 }]);
     });
 
-    it('工具结果回来 ⇒ 回到块间隔计时', () => {
+    it('工具都收口 ⇒ 回到块间隔计时', () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock);
         watchdog.start();
-        watchdog.toolStart();
+        watchdog.toolStart('bash');
+        watchdog.toolEnd('bash');
+        clock.advance(50);
+        expect(stalls).toEqual([{ phase: 'stream', waitedMs: 50 }]);
+    });
+});
+
+// 2026-12-13 #93（turn-mxl0tmxo）：同一步并发两个工具（`job` 3ms 返回、`bash` 60005ms），
+// 兄弟一返回就把 30 分钟的 tool 段换成 60 秒的块间线 ⇒ 还在跑的工具被当成「上游停摆」掐掉，
+// 文案还写成「等模型回话时」。下面四条锁住修好后的判据。
+describe('同一步并发多个工具', () => {
+    it('兄弟返回时还有工具在跑 ⇒ 留在 tool 段，不被 idleMs 判死', () => {
+        const clock = fakeClock();
+        const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 1000 });
+        watchdog.start();
+        watchdog.toolStart('job');
+        watchdog.toolStart('bash');
+        clock.advance(5);
+        watchdog.toolEnd('job'); // 3ms 就返回的那个
+
+        clock.advance(49); // 54ms：早已越过 idleMs=50，但 bash 还在跑
+        expect(stalls).toEqual([]);
+
+        clock.advance(951); // 1005ms：toolMs 到点，报出还在跑的那个
+        expect(stalls).toEqual([{ phase: 'tool', waitedMs: 1000, toolName: 'bash' }]);
+    });
+
+    it('工具还在跑时 touch() 不降级（有数据来 ≠ 上游在等的就是它）', () => {
+        const clock = fakeClock();
+        const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 50 });
+        watchdog.start();
+        watchdog.toolStart('bash');
+        watchdog.touch();
+        clock.advance(49);
+        expect(stalls).toEqual([]);
+        clock.advance(1);
+        // 老行为：这里会是 { phase: 'stream', waitedMs: 50 }（把工具当成上游算了）
+        expect(stalls).toEqual([{ phase: 'tool', waitedMs: 50, toolName: 'bash' }]);
+    });
+
+    it('全收口后的第一批数据回到块间线（下一条请求由 beginFirst 接）', () => {
+        const clock = fakeClock();
+        const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 1000 });
+        watchdog.start();
+        watchdog.toolStart('bash');
+        watchdog.toolEnd('bash');
         watchdog.touch();
         clock.advance(50);
         expect(stalls).toEqual([{ phase: 'stream', waitedMs: 50 }]);
+    });
+
+    it('beginFirst 清掉残渣：上一步没收口的工具不再把这一段锁在 tool', () => {
+        const clock = fakeClock();
+        const { watchdog, stalls } = watchdogOf(clock, { firstMs: 100, idleMs: 50, toolMs: 1000 });
+        watchdog.start();
+        watchdog.toolStart('bash'); // 没等到 toolEnd
+        watchdog.beginFirst();
+        clock.advance(99);
+        expect(stalls).toEqual([]);
+        clock.advance(1);
+        expect(stalls[0]).toMatchObject({ phase: 'first', waitedMs: 100 });
+    });
+
+    it('有界 + 无界混跑：报有界的那个；只剩无界的 ⇒ 这一段不设上限', () => {
+        const clock = fakeClock();
+        const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 50 });
+        watchdog.start();
+        watchdog.toolStart('ask'); // 豁免名单：等用户多久都行
+        clock.advance(10 * 60 * 1000);
+        expect(stalls).toEqual([]);
+
+        watchdog.toolStart('bash');
+        clock.advance(50);
+        expect(stalls).toEqual([{ phase: 'tool', waitedMs: 50, toolName: 'bash' }]);
+
+        watchdog.toolEnd('bash');
+        clock.advance(10 * 60 * 1000); // ask 还在等：不报停摆
+        expect(stalls).toHaveLength(1);
     });
 });
 
