@@ -51,7 +51,7 @@ export interface FlowHostDeps {
      * 代价是读不到用户改过的 yaml（真机上永远给，`app.ts` 的 `config.home`）。
      */
     readonly home?: string;
-    readonly actorOf: (spec: Chat) => BotRuntime;
+    readonly botOf: (spec: Chat) => BotRuntime;
     readonly newEntityId: () => string;
     readonly sayAsBot: (
         roomId: string,
@@ -1253,7 +1253,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             };
             store.saveRoom(room);
             // 成员不再落库（2026-12-10，u235 步 D）：`room_members` 已退役，成员由宿主现拼。
-            deps.actorOf(room);
+            deps.botOf(room);
             store.saveFlowRun(run);
             await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
             /*
