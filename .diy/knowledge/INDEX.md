@@ -22,6 +22,13 @@
 - `traffic.md` — 出站流量观测（覆盖范围 / 步归属 / 落盘与清理）（4 节 · 2026-10-22）
 - `ui.md` — UI 与前端坑（Solid / 主题 / 虚拟化 / 本地存储）（10 节 · 2026-10-22）
 
+## chat/
+
+- `entities.md` — diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（7 节 · 2026-12-13）
+- `recent.md` — 为什么 diy2 不投 room.recent（会话已经 ingest 房间公共日志）（1 节 · 2026-11-20）
+- `state.md` — 五个状态机各自的真源：投递 / 轮 / 相位 / 生命周期 / 提问 / 结局，谁权威、谁兜底、读端只走哪一条（4 节 · 2026-12-12）
+- `transport.md` — diy2 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态（4 节 · 2026-11-22）
+
 ## data/
 
 - `data.md` — 项目里的数据文件（依赖源 / 工作区）（10 节 · 2026-11-22）
@@ -94,12 +101,6 @@
 ## ref/
 
 - `diy.md` — diy 自己的 ref 镜像实现（diy.yaml 注册 → clone/pull → lock）（6 节 · 2026-11-02）
-
-## room/
-
-- `entities.md` — diy2 的存储分层：entities 身份 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（8 节 · 2026-11-21）
-- `recent.md` — 为什么 diy2 不投 room.recent（会话已经 ingest 房间公共日志）（1 节 · 2026-11-20）
-- `transport.md` — diy2 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态（4 节 · 2026-11-22）
 
 ## rpc/
 
