@@ -13,12 +13,17 @@ import { describe, expect, it, vi } from 'vitest';
 import type { UnitBatchView, UnitBoardView as Board, UnitDetailView, UnitItem } from '@diy-agent/chat-transport-rpc';
 
 const board = { value: null as Board | null };
+/** 批次历史（u13）：默认空，用到时在用例里塞 */
+const batches = { value: [] as UnitBatchView[] };
 
 vi.mock('../src/useUnitBoard', () => ({
     useUnitBoard: () => ({ board: board.value, error: null }),
 }));
 vi.mock('../src/useUnitText', () => ({
     useUnitText: () => ({ view: null, error: null }),
+}));
+vi.mock('../src/useUnitBatches', () => ({
+    useUnitBatches: () => ({ batches: batches.value, error: null }),
 }));
 vi.mock('../src/useUnitDetail', () => ({
     useUnitDetail: () => ({ detail: detail.value, error: null }),
@@ -167,6 +172,39 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).not.toMatch(/待复查/);
         expect(html).not.toMatch(/等你验收/);
         expect(html).not.toMatch(/没拆事/);
+    });
+
+    it('已收的批看得见（u13）：折叠行给条数，展开能看到成员与当时人的意见', async () => {
+        board.value = boardOf([unit('a', { number: 4, requirement: '把表导出来' })]);
+        batches.value = [
+            {
+                id: '1',
+                title: '导出',
+                requirements: ['a'],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                notes: [{ id: 'n1', text: '文件名不对', state: 'done', reply: '改成 export.csv', at: 0 }],
+                status: 'closed',
+                createdAt: 0,
+                closedAt: 0,
+            },
+        ];
+        const closed = batches.value[0]!;
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        // 折叠行：条数 + 最近那批（默认收起，不把历史铺开）
+        expect(html).toContain('历史批次 1');
+        expect(html).toContain('最近 批 1');
+        // 展开后的内容：单独渲那块（静态渲染点不了折叠）
+        const { ClosedBatchPanel } = await import('../src/components/BatchPanel');
+        const panel = renderToStaticMarkup(<ClosedBatchPanel batch={closed} units={[unit('a', { number: 4 })]} />);
+        expect(panel).toContain('批 1');
+        expect(panel).toContain('文件名不对');
+        expect(panel).toContain('改成 export.csv');
+        expect(panel).toContain('#4');
+        batches.value = [];
     });
 
     it('卡上不再有聚焦开关（2026-12-13：工作范围 = 当前批次）', () => {

@@ -354,6 +354,56 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('批注（挂在批次上）：写 → bot 盖章 → 人收掉；没收掉挡收批', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const seed = openStore(join(home, 'diy2.db'));
+            let unitId = '';
+            try {
+                unitId = seed.saveUnit({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
+            } finally {
+                seed.db.close();
+            }
+            await binding.invoke('diy2.units.batch.save', {
+                input: { id: 'task:t-001', title: '这批', requirements: [unitId] },
+            });
+
+            // ① 人写一条批注（RPC 这条链：写库、回批次）
+            const written = await binding.invoke<unknown, { ok: boolean; batch: { notes?: Array<{ id: string; state: string }> } }>(
+                'diy2.units.batch.annotate',
+                { input: { id: 'task:t-001', text: '文件名不对' } },
+            );
+            expect(written.batch.notes).toEqual([expect.objectContaining({ id: 'n1', state: 'todo' })]);
+
+            // ② 还有批注没收 ⇒ 收批被拒（同「有待改就不给收」口径）
+            await expect(binding.invoke('diy2.units.acceptBatch', { input: { id: 'task:t-001' } })).rejects.toThrow(
+                /批注/,
+            );
+
+            // ③ bot 盖章走工具那条路（这里直接改库模拟）→ 人收掉，从「check」变「done」
+            const seed2 = openStore(join(home, 'diy2.db'));
+            try {
+                seed2.replyBatchNote('task:t-001', 'n1', '改成 export.csv');
+            } finally {
+                seed2.db.close();
+            }
+            const resolved = await binding.invoke<unknown, { batch: { notes?: Array<{ state: string }> } }>(
+                'diy2.units.batch.resolveNote',
+                { input: { id: 'task:t-001', noteId: 'n1' } },
+            );
+            expect(resolved.batch.notes?.[0]?.state).toBe('done');
+
+            // ④ 收掉之后：todo 本来就是空的 ⇒ 收批通过
+            const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.units.acceptBatch', {
+                input: { id: 'task:t-001' },
+            });
+            expect(accepted.closed).toEqual([unitId]);
+        } finally {
+            transport.close();
+        }
+    });
+
     it('客户端 StreamHub：subscribe 能收到 ready 与房间事件，close 后停', async () => {
         const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
         const events: Array<{ kind?: string }> = [];

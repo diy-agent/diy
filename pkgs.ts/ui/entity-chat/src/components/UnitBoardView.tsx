@@ -35,7 +35,7 @@ import * as React from 'react';
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@diy-agent/ui-shadcn';
 
 import type { UnitBatchView, UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
-import { BatchPanel } from './BatchPanel';
+import { BatchPanel, ClosedBatchPanel } from './BatchPanel';
 import { roomTitle, type Chat } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
@@ -46,6 +46,7 @@ import { UnitNeedDetail } from './UnitNeedDetail';
 import { useRoomArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
 import { useUnitText } from '../useUnitText';
+import { useUnitBatches } from '../useUnitBatches';
 import { diy2 } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
@@ -398,6 +399,11 @@ function WorkList({
      * 展开与否由人自己收。
      */
     const [historyOpen, setHistoryOpen] = React.useState(true);
+    // 批次历史（含已收的批）：默认收起，但条数要能看见 —— 所以数据照拉
+    const [batchesOpen, setBatchesOpen] = React.useState(false);
+    const { batches } = useUnitBatches(roomId);
+    // 已收的批按时间倒序（服务端按开批时间正序给；最近收的排最前）
+    const closedBatches = batches.filter((item) => item.status === 'closed').slice().reverse();
 
     const card = (unit: UnitItem): React.JSX.Element => (
         <WorkCard
@@ -415,6 +421,30 @@ function WorkList({
         <>
             {/* 当前工作包（2026-12-12）：四套呈现方案待人选（`BatchPanel`）——
                 批级内容（做法 / 统一的勾 / 验收场景 / worktree）只长在这里一份。 */}
+            {/* 批次历史（2026-12-13，u13）：收掉的批在这里回头看 —— 成员 + 当时人的意见与 bot 的答复 */}
+            {closedBatches.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => setBatchesOpen((prev) => !prev)}
+                        aria-expanded={batchesOpen}
+                        title={batchesOpen ? '收起历史批次' : '看以前收掉的批：成员与人的意见'}
+                        className="flex items-center gap-1.5 self-start rounded-sm px-1 py-0.5 text-xs text-muted-foreground hover:bg-muted"
+                    >
+                        <span className={`text-xs transition-transform ${batchesOpen ? 'rotate-90' : ''}`}>▶</span>
+                        {`历史批次 ${String(closedBatches.length)}`}
+                        <span className="text-muted-foreground/70">{`最近 批 ${closedBatches[0]?.id ?? ''}`}</span>
+                    </button>
+                    {batchesOpen && (
+                        <div className="flex flex-col gap-1.5">
+                            {closedBatches.map((item) => (
+                                <ClosedBatchPanel key={item.id} batch={item} units={units} />
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+
             {batch !== null ? (
                 <BatchPanel
                     batch={batch}

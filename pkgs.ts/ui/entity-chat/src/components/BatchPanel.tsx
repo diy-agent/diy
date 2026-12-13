@@ -212,6 +212,68 @@ function BatchNotes({
     );
 }
 
+/** 收批时间：`12-13 17:20`（老数据没有 closedAt 时给空串，不编时间） */
+function fmtClosedAt(at: number | null): string {
+    if (at === null || at === 0) return '';
+    const date = new Date(at);
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 一批**已经过去**的样子（2026-12-13，u13）：批号 / 收批时间 / 成员 / 当时人的意见与 bot 的答复。
+ *
+ * 为什么要它：批次卡只画 active 那一条，一收就消失 —— 人回头看「上一批做了啥、当时提了什么」
+ * 就只剩「源码·存储」里的 JSON。这里按批次号列出来，数据来自 `units.batch.list`。
+ */
+export function ClosedBatchPanel({
+    batch,
+    units,
+}: {
+    batch: UnitBatchView;
+    units: readonly UnitItem[];
+}): React.JSX.Element {
+    const members = membersOf(batch, units);
+    const stats = statsOf(members);
+    const notes = batch.notes ?? [];
+    const at = fmtClosedAt(batch.closedAt);
+    return (
+        <div className="flex flex-col gap-1 rounded-lg border border-border bg-card px-1.5 py-1.5 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+                <Package className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden />
+                <span className="shrink-0 font-medium text-foreground/80">{`批 ${batch.id}`}</span>
+                <span className="shrink-0 text-muted-foreground">{`已完成 ${String(stats.closed)} / ${String(stats.total)}`}</span>
+                {at !== '' && <span className="shrink-0 text-muted-foreground">{`收于 ${at}`}</span>}
+                {batch.title !== '' && <span className="min-w-0 truncate text-muted-foreground/80">{batch.title}</span>}
+            </div>
+            {members.length > 0 && (
+                <div className="flex min-w-0 flex-col gap-0.5">
+                    {members.map((unit) => (
+                        <span key={unit.id} className="min-w-0 truncate text-foreground/70">
+                            {`${unit.number > 0 ? `#${String(unit.number)} ` : ''}${unit.requirement.split('\n')[0] ?? ''}`}
+                        </span>
+                    ))}
+                </div>
+            )}
+            {notes.length > 0 && (
+                <div className="flex flex-col gap-0.5 border-t border-border pt-1">
+                    <span className="text-muted-foreground">{`人的意见 ${String(notes.length)} 条`}</span>
+                    {notes.map((note) => (
+                        <div key={note.id} className="flex min-w-0 flex-col">
+                            <span className={`min-w-0 break-words ${note.state === 'done' ? 'text-muted-foreground' : 'text-foreground/80'}`}>
+                                {`· ${note.text}`}
+                            </span>
+                            {note.reply !== '' && (
+                                <span className="min-w-0 break-words pl-2 text-muted-foreground">{`bot：${note.reply}`}</span>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export function BatchPanel({
     batch,
     units,
