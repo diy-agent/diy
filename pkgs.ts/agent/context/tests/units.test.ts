@@ -63,7 +63,7 @@ describe('动态单元', () => {
         expect(session.step().delta?.paths ?? []).toEqual([]);
     });
 
-    it.fails('渲染出的增量文本只含那个 key（等 wire-render 认得引号段）', () => {
+    it('渲染出的增量文本只含那个 key（引号段当整键）', () => {
         let files: Record<string, { content: string }> = { 'a.md': { content: 'A' }, 'b.md': { content: 'B' } };
         const session = sessionOf(() => files, unitsWithFiles);
         session.open();

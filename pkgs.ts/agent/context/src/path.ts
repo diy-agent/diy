@@ -98,6 +98,18 @@ export function joinPath(segs: readonly string[]): ContextPath {
     return out;
 }
 
+/**
+ * 在已有 path 后面挂一个子键：`childPathOf('files', 'b.md')` → `files['b.md']`。
+ *
+ * 为什么不能写 `${parent}.${seg}`（2026-12-13，`#18`）：map 型数据的键是真路径或带点的
+ * 键（`/a/AGENTS.md`、`rule.worktree`），裸拼接会拼出一个 parsePath 拆错的路径。
+ */
+export function childPathOf(parent: ContextPath, seg: string): ContextPath {
+    if (parent === '') return joinPath([seg]);
+    const segs = parsePath(parent);
+    return joinPath(segs === null ? [seg] : [...segs, seg]);
+}
+
 /** a 是 b 的**严格**祖先（`a` 是 `a.b` 的祖先；`a` 不是 `a` 的祖先） */
 export function isAncestor(a: ContextPath, b: ContextPath): boolean {
     if (a === b || a.length === 0) return false;
