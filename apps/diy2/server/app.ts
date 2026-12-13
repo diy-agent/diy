@@ -1438,6 +1438,38 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         // 以前只服务第一种，第二种回 404「不在库外」—— 于是 120 字 ~ 64KB 的输出在界面上
         // 只剩一句「历史里只带前 120 字」，人核对不了 bot 当时看到了什么（账本 `tool-fulltext`）。
         if (req.method === 'GET' || req.method === 'HEAD') {
+            // GET /api/reasoning?bot=<id>&turn=<n> —— 一轮里模型思考的**全文**。
+            //
+            // 为什么单开一只：时间线里的思考条目只存开头 400 字（投影层 `REASONING_PREVIEW_CHARS`），
+            // 会话首屏不该为「人均 36% 的消息带思考」付传输代价（2026-12-13 用户：惰性加载）。
+            // 全文真源是 `bot_messages`（运行时本来就得存完整消息给模型看），这里只按 bot+turn 挑出来。
+            if (url.pathname === '/api/reasoning') {
+                const botId = url.searchParams.get('bot') ?? '';
+                const turn = Number(url.searchParams.get('turn') ?? '');
+                if (botId === '' || !Number.isFinite(turn)) {
+                    json(res, 400, { error: '要 bot 与 turn' });
+                    return;
+                }
+                const parts: string[] = [];
+                for (const row of store.botMessagesOf(botId)) {
+                    if (row.turn !== turn) continue;
+                    const content = (row.message as { content?: unknown } | null)?.content;
+                    if (!Array.isArray(content)) continue;
+                    for (const part of content) {
+                        if (part === null || typeof part !== 'object') continue;
+                        if ((part as { type?: unknown }).type !== 'reasoning') continue;
+                        const text = (part as { text?: unknown }).text;
+                        if (typeof text === 'string' && text !== '') parts.push(text);
+                    }
+                }
+                if (parts.length === 0) {
+                    json(res, 404, { error: '这一轮没存下思考正文' });
+                    return;
+                }
+                res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+                res.end(parts.join('\n\n'));
+                return;
+            }
             if (url.pathname === '/api/tool-output') {
                 const itemId = url.searchParams.get('call') ?? '';
                 const found =

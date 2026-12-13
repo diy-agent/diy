@@ -107,7 +107,15 @@ export type TimelinePart =
      * 模型的思考（`reasoning` item）：折叠显示「想了想…」，展开看内容。
      * `chars` 是全文长度（思考可能被截到 8k 存，`truncated` 标出来）。
      */
-    | { kind: 'reasoning'; text: string; chars: number; truncated?: boolean }
+    | {
+          kind: 'reasoning';
+          text: string;
+          chars: number;
+          truncated?: boolean;
+          /** 取全文用的定位（被截断时 UI 展开会去 `/api/reasoning`） */
+          botId?: string;
+          turn?: number;
+      }
     | {
           kind: 'tool';
           id: string;
@@ -276,6 +284,9 @@ function partOf(item: Item): TimelinePart | undefined {
             text: item.data.text,
             chars: item.data.chars,
             ...(item.data.truncated === true ? { truncated: true } : {}),
+            // 被截断时只有前 400 字：记下定位，展开时按需取全文（会话首屏不带思考正文）
+            ...(item.author?.id === undefined ? {} : { botId: item.author.id }),
+            ...(typeof item.turn === 'number' ? { turn: item.turn } : {}),
         };
     }
     if (item.type === 'tool') {
