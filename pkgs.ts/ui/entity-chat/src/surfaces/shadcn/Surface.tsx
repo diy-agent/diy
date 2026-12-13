@@ -33,6 +33,7 @@ import {
 import * as React from 'react';
 
 import { skillCommand, useSkills, type SkillRow } from '../../skills';
+import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
 
 import {
     buildTimeline,
@@ -71,7 +72,6 @@ import {
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
-    InputGroupTextarea,
     Trace,
     TraceCollapsible,
     TraceCollapsibleContent,
@@ -1337,21 +1337,12 @@ function Composer({
     const [submitting, setSubmitting] = React.useState(false);
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     const [slashNote, setSlashNote] = React.useState('');
-    const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
     /**
-     * 输入框高度跟着内容长（用户 2026-12-09：默认一行，换行后逐行长高）。
+     * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
-     * 2026-12-12 曾误改成「单行横滚」（把「列表不折行」听成了「输入框不折行」），当日即撤回。
-     *
-     * `rows={1}` 只决定**初始**行数；textarea 自己不会随内容长高 —— 不量 `scrollHeight`
-     * 就是一行高、内部滚动。上限与 `max-h-40`（160px）一致，超过后内部滚动。
+     * 为什么不再是 `textareaRef`：`<textarea>` 只能整份换文本，而技能命令要变成**一个节点**（chip）。
      */
-    const autosize = React.useCallback(() => {
-        const element = textareaRef.current;
-        if (element === null) return;
-        element.style.height = 'auto';
-        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
-    }, []);
+    const editorRef = React.useRef<ComposerEditorHandle | null>(null);
     const candidates = useMentionCandidates(roomId);
     /** 技能清单（`+` 菜单与 `/skill:` 补全共用；按房间缓存，只拉一次） */
     const skills = useSkills(roomId);
@@ -1359,10 +1350,6 @@ function Composer({
     React.useEffect(() => {
         setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
     }, [draft.text, candidates, roomId]);
-    // 内容 / 宽度变了都重算一次（发送后清空 → 回到一行）
-    React.useEffect(() => {
-        autosize();
-    }, [draft.text, autosize]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1464,14 +1451,26 @@ function Composer({
     React.useEffect(() => {
         setSlashActive(0);
     }, [slashQuery]);
+    /**
+     * 把一串命令放进输入框。
+     *
+     * `2026-12-12 用户：/sdsd slash 命令需要选择后变成一个整体的标签` —— 所以技能命令走
+     * `insertSkill`（Lexical 的 token 节点：退格一次整个没），其余命令（`/workflow/<id> `）
+     * 仍是普通文本（它们后面要接一整个需求，做成 chip 反而碍事）。
+     */
+    const insertCommand = (text: string): void => {
+        const skill = /^\/skill:([A-Za-z0-9_.-]+)\s*$/.exec(text);
+        if (skill !== null) {
+            if (editorRef.current !== null) editorRef.current.insertSkill(skill[1]!);
+            else draft.setText(text);
+            return;
+        }
+        if (editorRef.current !== null) editorRef.current.insertText(text);
+        else draft.setText(text);
+    };
+
     const pickSlash = (value: string): void => {
-        draft.setText(value);
-        requestAnimationFrame(() => {
-            const element = textareaRef.current;
-            if (element === null) return;
-            element.focus();
-            element.setSelectionRange(value.length, value.length);
-        });
+        insertCommand(value);
     };
 
     const pick = (name: string) => {
@@ -1479,13 +1478,8 @@ function Composer({
         draft.setText(next);
         setDismissed(false);
         setActive(0);
-        // 补全插在末尾，光标跟过去；命令式的选区要等受控 value 落到 DOM 之后再设
-        requestAnimationFrame(() => {
-            const element = textareaRef.current;
-            if (element === null) return;
-            element.focus();
-            element.setSelectionRange(next.length, next.length);
-        });
+        // 补全插在末尾，光标跟过去（Editor 的 value 同步会把光标放到末尾）
+        requestAnimationFrame(() => editorRef.current?.focus());
     };
 
     const send = () => {
@@ -1551,9 +1545,80 @@ function Composer({
                 // 发完把焦点还给输入框。点发送键会让它变成 disabled，焦点掉到 <body>；
                 // 之后按方向键/空格/PageDown 就不再滚消息区，而是滚整个页面 ——
                 // 用户报的「发言后焦点跳到历史最上面」就是这一步丢的。
-                textareaRef.current?.focus();
+                editorRef.current?.focus();
             });
     };
+
+    /**
+     * 按键决策（菜单开合 / Enter 发送 / IME 保护）。
+     *
+     * 为什么从 JSX 里搬到这儿、并且改成**原生** KeyboardEvent：Lexical 的按键走它自己的
+     * 命令系统（插件里注册 `KEY_DOWN_COMMAND`），拿到的是原生事件 —— 判定只留一处，
+     * 才不会出现「原来的 textarea 里能用、换编辑器后失灵」。
+     */
+    const handleKey = React.useCallback(
+        (event: KeyboardEvent): void => {
+            // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
+            if (event.isComposing) return;
+            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不然 `/` 一按回车就发出去了）
+            if (!menuOpen && slashItems.length > 0) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    draft.setText('');
+                    return;
+                }
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    const delta = event.key === 'ArrowDown' ? 1 : -1;
+                    setSlashActive((current) => {
+                        const next = current + delta;
+                        if (next < 0) return slashItems.length - 1;
+                        if (next >= slashItems.length) return 0;
+                        return next;
+                    });
+                    return;
+                }
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                    const picked = slashItems[slashActive];
+                    if (picked !== undefined) {
+                        event.preventDefault();
+                        pickSlash(picked.value);
+                        return;
+                    }
+                }
+            }
+            // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
+            if (menuOpen) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setDismissed(true);
+                    return;
+                }
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    if (matches.length === 0) return;
+                    event.preventDefault();
+                    setActive((current) =>
+                        moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
+                    );
+                    return;
+                }
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                    const picked = matches[active];
+                    if (picked !== undefined) {
+                        event.preventDefault();
+                        pick(picked.name);
+                        return;
+                    }
+                }
+            }
+            // IME 组字中的 Enter 是上屏，不是发送（上面已经 return 过；这里再挡一次原生事件）
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                event.preventDefault();
+                send();
+            }
+        },
+        [menuOpen, slashItems, slashActive, matches, active, pickSlash, pick, send, draft],
+    );
 
     return (
         <div className="border-t bg-background px-4 py-3">
@@ -1582,6 +1647,31 @@ function Composer({
             )}
             <div
                 className="relative"
+                /*
+                 * 粘贴：只有**带文件**的那一种才拦（图片走附件上传，正文不进输入框）。
+                 * 拦掉纯文字粘贴会让人没法往输入框里粘链接，所以二选一，不合并。
+                 *
+                 * 2026-12-12 换 Lexical 后它挂在外层：编辑器自己处理文本，我们只在
+                 * 「有文件」时接手（那一秒编辑器什么都不会插）。
+                 */
+                onPaste={(event) => {
+                    const transfer = event.clipboardData;
+                    const fromItems = Array.from(transfer.items)
+                        .filter((item) => item.kind === 'file')
+                        .map((item) => item.getAsFile())
+                        .filter((file): file is File => file !== null);
+                    const files = fromItems.length > 0 ? fromItems : Array.from(transfer.files);
+                    if (files.length > 0) {
+                        event.preventDefault();
+                        attachments.addFiles(files);
+                        return;
+                    }
+                    // 有「文件」类型却读不到内容（少数浏览器/终端只给文件引用不给字节）
+                    if (transfer.types.includes('Files')) {
+                        event.preventDefault();
+                        attachments.warn('这条粘贴没带文件内容，拿不到图片字节 —— 把文件拖进来，或点回形针选');
+                    }
+                }}
                 onDragOver={(event) => {
                     // 只有真的拖了文件才拦：否则「拖选文字」也会变成 drop 目标
                     if (event.dataTransfer.types.includes('Files')) event.preventDefault();
@@ -1637,119 +1727,22 @@ function Composer({
                                 skills={skills}
                                 attachDisabled={!attachments.supported || submitting}
                                 onAttach={() => fileInputRef.current?.click()}
-                                onInsert={(text) => {
-                                    draft.setText(text);
-                                    requestAnimationFrame(() => {
-                                        const element = textareaRef.current;
-                                        if (element === null) return;
-                                        element.focus();
-                                        element.setSelectionRange(text.length, text.length);
-                                    });
-                                }}
+                                onInsert={insertCommand}
                             />
                         </InputGroupAddon>
-                        <InputGroupTextarea
-                        ref={textareaRef}
-                        value={draft.text}
-                        onChange={(event) => {
-                            draft.setText(event.target.value);
-                            setDismissed(false);
-                        }}
-                        onPaste={(event) => {
-                            // 剪贴板里既有文字又有图时只拦「有文件」那一种：
-                            // 拦掉纯文字粘贴会让人没法在输入框里粘链接。
-                            //
-                            // **二选一，不合并**：`items` 更准（带 kind），有文件就只用它；
-                            // 它为空才回退 `files`。曾经把两者合并再按 `name|size|lastModified`
-                            // 去重，结果从网页复制的一张图变成了两张 —— `items` 那条是派生出来的
-                            // File，时间戳与 `files` 那份不一样，去重键对不上（用户实测报的）。
-                            const transfer = event.clipboardData;
-                            const fromItems = Array.from(transfer.items)
-                                .filter((item) => item.kind === 'file')
-                                .map((item) => item.getAsFile())
-                                .filter((file): file is File => file !== null);
-                            const files = fromItems.length > 0 ? fromItems : Array.from(transfer.files);
-                            if (files.length > 0) {
-                                event.preventDefault();
-                                attachments.addFiles(files);
-                                return;
-                            }
-                            // 有「文件」类型却读不到内容（少数浏览器/终端只给文件引用不给字节）：
-                            // 说清楚该怎么绕，别静默什么都不做
-                            if (transfer.types.includes('Files')) {
-                                event.preventDefault();
-                                attachments.warn('这条粘贴没带文件内容，拿不到图片字节 —— 把文件拖进来，或点回形针选');
-                            }
-                        }}
-                        onKeyDown={(event) => {
-                            // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
-                            if (event.nativeEvent.isComposing) return;
-                            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不然 `/` 一按回车就发出去了）
-                            if (!menuOpen && slashItems.length > 0) {
-                                if (event.key === 'Escape') {
-                                    event.preventDefault();
-                                    draft.setText('');
-                                    return;
-                                }
-                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                                    event.preventDefault();
-                                    const delta = event.key === 'ArrowDown' ? 1 : -1;
-                                    setSlashActive((current) => {
-                                        const next = current + delta;
-                                        if (next < 0) return slashItems.length - 1;
-                                        if (next >= slashItems.length) return 0;
-                                        return next;
-                                    });
-                                    return;
-                                }
-                                if (event.key === 'Enter' || event.key === 'Tab') {
-                                    const picked = slashItems[slashActive];
-                                    if (picked !== undefined) {
-                                        event.preventDefault();
-                                        pickSlash(picked.value);
-                                        return;
-                                    }
-                                }
-                            }
-                            // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
-                            if (menuOpen) {
-                                if (event.key === 'Escape') {
-                                    event.preventDefault();
-                                    setDismissed(true);
-                                    return;
-                                }
-                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                                    if (matches.length === 0) return;
-                                    event.preventDefault();
-                                    setActive((current) =>
-                                        moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
-                                    );
-                                    return;
-                                }
-                                if (event.key === 'Enter' || event.key === 'Tab') {
-                                    const picked = matches[active];
-                                    if (picked !== undefined) {
-                                        event.preventDefault();
-                                        pick(picked.name);
-                                        return;
-                                    }
-                                }
-                            }
-                            // IME 组字中的 Enter 是上屏，不是发送
-                            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                                event.preventDefault();
-                                send();
-                            }
-                        }}
-                        rows={1}
-                        placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
-                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px），
-                           否则「默认一行」达不到；高度由 autosize 按 scrollHeight 算。 */
-                        /* `flex-1 min-w-0`：这一行还要放左侧「+」与右侧发送。 */
-                        className="min-w-0 max-h-40 min-h-0 flex-1 resize-none overflow-y-auto px-2 py-2.5 text-sm"
-                    />
+                        <ComposerEditor
+                            value={draft.text}
+                            onChange={(text) => {
+                                draft.setText(text);
+                                setDismissed(false);
+                            }}
+                            onKey={handleKey}
+                            placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
+                            handleRef={editorRef}
+                        />
                     {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
                         「+」已经挪到左边（见上方 inline-start）。 */}
+
                     <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
                         {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
