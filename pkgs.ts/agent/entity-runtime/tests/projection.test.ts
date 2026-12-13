@@ -216,8 +216,8 @@ describe('Projector', () => {
     });
     // 卡上那一行要「cwd: 意图 305ms」（2026-12-13 用户）。耗时只有落库这一刻拿得到：
     // 外置输出的 preview 到客户端会截短，前端 parse 不出来（实测 19/19 条失败）。
-    it('bash 结果头里的耗时落成 durationMs 字段（非 bash 不落）', () => {
-        const head = '---\nok: true\nexit_code: 0\nduration_ms: 305\ntimed_out: false\n---\nhello\n';
+    it('bash 结果头里的耗时 / 退出码落成 durationMs 与 exitCode（非 bash 不落）', () => {
+        const head = '---\nok: false\nexit_code: 1\nduration_ms: 305\ntimed_out: false\n---\nhello\n';
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash', args: { cwd: '/tmp', description: '看看' } },
@@ -227,6 +227,9 @@ describe('Projector', () => {
         ]);
         const tools = items.filter((item) => item.type === 'tool');
         expect(tools[0]?.type === 'tool' && tools[0].data.durationMs).toBe(305);
+        // 非 0 退出要能露在单行卡上（工具 state 仍是 ok：命令跑了，只是 exit 1）
+        expect(tools[0]?.type === 'tool' && tools[0].data.exitCode).toBe(1);
         expect(tools[1]?.type === 'tool' && tools[1].data.durationMs).toBeUndefined();
+        expect(tools[1]?.type === 'tool' && tools[1].data.exitCode).toBeUndefined();
     });
 });
