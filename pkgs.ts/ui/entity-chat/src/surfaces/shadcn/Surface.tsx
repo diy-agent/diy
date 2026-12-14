@@ -1419,11 +1419,22 @@ function Composer({
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
     React.useEffect(() => {
         if (slashQuery === null || templates.length > 0) return;
-        void diy2.workflow
-            .templates()
+        void diy2.flow
+            .specList()
             .then((result) => {
-                const rows = (result as { rows?: unknown[] }).rows ?? [];
-                setTemplates(rows as { id: string; name: string }[]);
+                // 2026-12-14（#73）：旧 `workflow.templates` 已删；清单改从 `flow.specList` 拿
+                // （库里改过的 + 内置的，服务端给两份）。
+                const data = result as {
+                    specs?: { id: string; name: string }[];
+                    builtin?: { id: string; name: string }[];
+                };
+                const seen = new Set<string>();
+                const rows = [...(data.specs ?? []), ...(data.builtin ?? [])].filter((row) => {
+                    if (seen.has(row.id)) return false;
+                    seen.add(row.id);
+                    return true;
+                });
+                setTemplates(rows);
             })
             .catch(() => undefined);
     }, [slashQuery, templates.length]);
@@ -1537,8 +1548,10 @@ function Composer({
             }
             setSlashNote('');
             setSubmitting(true);
-            void diy2.workflow
-                .start({ taskId: roomId, templateId, speech, originRoomId: roomId })
+            void diy2.flow
+                // 2026-12-14（#73）：旧 `workflow.start` 已删，改走 `flow.start`。
+                // title 在 flow 侧是必填，沿用旧壳的截断规则（首 24 字）。
+                .start({ taskId: roomId, title: speech.slice(0, 24), speech, specId: templateId })
                 .then((result) => {
                     draft.clearIfMatches(text);
                     const runId = (result as { runId?: string }).runId ?? '';
@@ -1873,11 +1886,22 @@ function PlusMenu({
 
     React.useEffect(() => {
         if (!open || stage !== 'workflow' || templates.length > 0) return;
-        void diy2.workflow
-            .templates()
+        void diy2.flow
+            .specList()
             .then((result) => {
-                const rows = (result as { rows?: unknown[] }).rows ?? [];
-                setTemplates(rows as { id: string; name: string }[]);
+                // 2026-12-14（#73）：旧 `workflow.templates` 已删；清单改从 `flow.specList` 拿
+                // （库里改过的 + 内置的，服务端给两份）。
+                const data = result as {
+                    specs?: { id: string; name: string }[];
+                    builtin?: { id: string; name: string }[];
+                };
+                const seen = new Set<string>();
+                const rows = [...(data.specs ?? []), ...(data.builtin ?? [])].filter((row) => {
+                    if (seen.has(row.id)) return false;
+                    seen.add(row.id);
+                    return true;
+                });
+                setTemplates(rows);
             })
             .catch(() => undefined);
     }, [open, stage, templates.length]);
