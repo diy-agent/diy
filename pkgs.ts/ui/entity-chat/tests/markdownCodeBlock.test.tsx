@@ -14,7 +14,7 @@ vi.mock('../src/store', async () => {
     const actual = await vi.importActual<Record<string, unknown>>('../src/store');
     return {
         ...actual,
-        useSelectedRoom: () => room,
+        useSelectedChat: () => room,
         diy2: {
             units: { get: () => Promise.resolve({ need: { title: 'x', number: 1, status: 'open', accept: '' } }) },
         },

@@ -9,7 +9,7 @@
 
 import * as React from 'react';
 
-import { BotAvatar, ModelChip, STATE_TEXT, useBotRows, useSelectedRoom } from '@diy-agent/entity-chat';
+import { BotAvatar, ModelChip, STATE_TEXT, useBotRows, useSelectedChat } from '@diy-agent/entity-chat';
 
 const STATE_TONE: Record<string, string> = {
     running: 'text-sky-500',
@@ -19,7 +19,7 @@ const STATE_TONE: Record<string, string> = {
 };
 
 export function TaskBotsView(): React.JSX.Element {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     const roomId = room?.id ?? '';
     const { rows, loaded, error } = useBotRows(true);
 

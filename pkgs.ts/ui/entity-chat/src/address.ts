@@ -209,7 +209,7 @@ export function pickAddress(input: {
  *
  * 将来插件贡献的条目**不需要是 room**，只要能说出自己的 `page` + `id`。
  */
-export function roomAddressOf(room: { id: string }): NavAddress {
+export function chatAddressOf(room: { id: string }): NavAddress {
     return addressOf(DEFAULT_PAGE, room.id);
 }
 

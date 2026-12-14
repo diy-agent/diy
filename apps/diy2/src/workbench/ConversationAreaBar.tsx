@@ -12,19 +12,19 @@
 // 分工：`SurfaceTabs` / `roomMenuItems` 是 entity-chat 导出的无状态件（选中状态在它的
 // `surface.ts` 模块 store 里；房间能力由这里从 `DialogsProvider` 取）。
 
-import { roomMenuItems, SurfaceTabs, useRoomDialogsContext, useSelectedRoom } from '@diy-agent/entity-chat';
+import { roomMenuItems, SurfaceTabs, useChatDialogsContext, useSelectedChat } from '@diy-agent/entity-chat';
 import { DropdownMenuItem } from '@diy-agent/ui-shadcn';
 
 export function ConversationAreaBar() {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     if (room === undefined) return null;
     return <SurfaceTabs />;
 }
 
 /** 区域菜单里的「房间操作」那一组（渲染在形态组之后、分隔线之下） */
 export function ConversationMenuItems() {
-    const room = useSelectedRoom();
-    const dialogs = useRoomDialogsContext();
+    const room = useSelectedChat();
+    const dialogs = useChatDialogsContext();
     if (room === undefined) return null;
     return (
         <>

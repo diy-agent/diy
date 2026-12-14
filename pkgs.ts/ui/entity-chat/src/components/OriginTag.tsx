@@ -6,7 +6,7 @@
 // 点击 = 切到来源房间。定位到具体那条消息（`origin.itemId`）还没做 —— 需要先有
 // 「按 itemId 滚动到消息」的通用能力（同房间的 askJump 已经有了，跨房间要先加载那边）。
 
-import { roomAddressOf } from '../address';
+import { chatAddressOf } from '../address';
 import { takeLocate, expectLocate } from '../originLocate';
 import { actions } from '../store';
 
@@ -20,7 +20,7 @@ export function OriginTag({ origin }: { origin: { roomId: string; name?: string;
             onClick={() => {
                 // 有具体条目就登记「到了那边滚到它」（取走即焚）
                 if (origin.itemId !== undefined) expectLocate(origin.roomId, origin.itemId);
-                actions.navigate(roomAddressOf({ id: origin.roomId }));
+                actions.navigate(chatAddressOf({ id: origin.roomId }));
             }}
         >
             ← 来自 {label}

@@ -57,7 +57,7 @@ vi.mock('../src/components/ChatRow', async () => {
 });
 
 const { Sidebar } = await import('../src/components/Sidebar');
-const { actions, setDiy2Client, useIsCurrentRoom, useRooms } = await import('../src/store');
+const { actions, setDiy2Client, useIsCurrentRoom, useChats } = await import('../src/store');
 const { registerNavSource } = await import('../src/nav');
 
 const rooms: Chat[] = [
@@ -100,9 +100,9 @@ function CurrentProbe({ id }: { id: string }) {
     return <span data-probe={`current:${id}`}>{current ? 'on' : 'off'}</span>;
 }
 
-/** `useRooms` 的探针：只在列表本身换了一份时重渲 */
+/** `useChats` 的探针：只在列表本身换了一份时重渲 */
 function ChatsProbe() {
-    const list = useRooms();
+    const list = useChats();
     tally.bump('probe:rooms');
     return <span data-probe="rooms">{list.length}</span>;
 }

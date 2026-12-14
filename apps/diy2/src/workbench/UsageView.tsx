@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { diy2, entityAddressOf, navigate, roomTitle, useRooms } from '@diy-agent/entity-chat';
+import { diy2, entityAddressOf, navigate, roomTitle, useChats } from '@diy-agent/entity-chat';
 import type { UsageBucketPayload, UsageSummaryPayload } from '@diy-agent/chat-transport-rpc';
 import {
     Table,
@@ -79,7 +79,7 @@ function SortableHead({
 }
 
 export function UsageView() {
-    const rooms = useRooms();
+    const rooms = useChats();
     const [groupBy, setGroupBy] = useState<GroupBy>('day');
     const [summary, setSummary] = useState<UsageSummaryPayload | null>(null);
     const [error, setError] = useState<string | null>(null);

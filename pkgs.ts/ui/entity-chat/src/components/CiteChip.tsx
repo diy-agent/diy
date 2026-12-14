@@ -27,7 +27,7 @@ import {
 
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
-import { actions, diy2, useRooms, useSelectedRoom } from '../store';
+import { actions, diy2, useChats, useSelectedChat } from '../store';
 import { locateTask, locateUnit } from '../unitLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
@@ -120,7 +120,7 @@ function shortLine(text: string, max = 26): string {
  * **点击不改状态**（2026-12-12 用户：不要动 focus），只把左栏账本定位到这一条并闪一下。
  */
 function GoalChip({ number, label }: { number: string; label: React.ReactNode }): React.JSX.Element {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     const [, force] = React.useState(0);
     React.useEffect(() => {
         if (room === undefined) return;
@@ -166,9 +166,9 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
  * 实体时改用更短的可读名，拿不到就原样显示（**不假装认得出**）。
  */
 export function CiteChip({ target, label }: { target: RefTarget; label: React.ReactNode }): React.JSX.Element {
-    const rooms = useRooms();
+    const rooms = useChats();
     // 房间 → 项目仓库（行上的 `repo`，由服务端从 `.git/config` 补，见 apps/diy2/server/git-repo.ts）
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     const repo = typeof room?.repo === 'string' ? room.repo : undefined;
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);

@@ -10,7 +10,7 @@ import * as React from 'react';
 import { ChatRow } from '../components/ChatRow';
 import { roomTitle, visibleInProjectTree, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { useRooms } from '../store';
+import { useChats } from '../store';
 import { WorkflowChildren } from './children';
 
 // 只存「收起了哪些」（而不是「展开了哪些」）：新项目默认展开才符合预期，
@@ -30,7 +30,7 @@ function loadCollapsed(): ReadonlySet<string> {
 function ProjectsBlock({ context }: { context: NavContext }) {
     // 只订阅列表：别的房间来了一条消息（`lastActivity` 变了）时这个引用不变，
     // 块本身不重渲 —— 那一行的「最后活动」由行自己订阅。
-    const rooms = useRooms();
+    const rooms = useChats();
     const { open, host } = context;
     const projects = rooms.filter((room) => room.type === 'project');
 

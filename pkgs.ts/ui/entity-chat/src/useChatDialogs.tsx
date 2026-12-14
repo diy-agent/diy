@@ -1,4 +1,4 @@
-// useRoomDialogs.tsx —— 「新建项目 / 新建任务 / 设置 / 删房间 / 换模型」这一组弹窗。
+// useChatDialogs.tsx —— 「新建项目 / 新建任务 / 设置 / 删房间 / 换模型」这一组弹窗。
 //
 // 「加成员」不在这里了（2026-11-24 角色改成类型级）：成员是派生的，没有「拉一个人进这间房」，
 // 那是设置页「角色」那一段的事（房间头的「角色」按钮导航过去，见 App.tsx 的 onManageRoles）。
@@ -7,7 +7,7 @@
 // 外面 —— 两边的状态与动作都只来自 store（`rooms` / `selected` /
 // `actions`），所以一份实现、两个宿主各调一次：
 //
-//     const dialogs = useRoomDialogs();
+//     const dialogs = useChatDialogs();
 //     <Sidebar onCreateProject={dialogs.openProject} … />
 //     {dialogs.element}
 //
@@ -23,7 +23,7 @@ import {
     SettingsDialog,
 } from './components/Dialogs';
 import type { Chat } from './model';
-import { actions, useDefaultModelKey, useRooms } from './store';
+import { actions, useDefaultModelKey, useChats } from './store';
 
 type Dialog =
     | null
@@ -46,8 +46,8 @@ export interface Dialogs {
  * 六个动作全部 `useCallback` 且依赖为空：侧栏把它们放进 `useMemo` 的 `host` 再传给每一行，
  * 每次渲染新建一个函数，行上的 `React.memo` 就永远拦不住（props 比不等）。
  */
-export function useRoomDialogs(): Dialogs {
-    const rooms = useRooms();
+export function useChatDialogs(): Dialogs {
+    const rooms = useChats();
     const defaultModelKey = useDefaultModelKey();
     const [dialog, setDialog] = React.useState<Dialog>(null);
 
@@ -100,7 +100,7 @@ export function useRoomDialogs(): Dialogs {
 }
 
 /**
- * 宿主把 `useRoomDialogs()` 的结果放进 context，深层 view（dock 的左栏 / 房间头）
+ * 宿主把 `useChatDialogs()` 的结果放进 context，深层 view（dock 的左栏 / 房间头）
  * 就不用一路透传。
  *
  * 为什么是 context 而不是模块单例：弹窗是 React 状态（哪个弹窗开着），单例没法参与渲染。
@@ -109,8 +109,8 @@ const DialogsContext = React.createContext<Dialogs | null>(null);
 
 export const DialogsProvider = DialogsContext.Provider;
 
-export function useRoomDialogsContext(): Dialogs {
+export function useChatDialogsContext(): Dialogs {
     const value = React.useContext(DialogsContext);
-    if (value === null) throw new Error('useRoomDialogsContext 必须在 <DialogsProvider> 里调用');
+    if (value === null) throw new Error('useChatDialogsContext 必须在 <DialogsProvider> 里调用');
     return value;
 }

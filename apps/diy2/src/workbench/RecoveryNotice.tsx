@@ -19,7 +19,7 @@
 
 import { Badge, Button, Checkbox } from '@diy-agent/ui-shadcn';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { diy2, navigate, roomAddressOf } from '@diy-agent/entity-chat';
+import { diy2, navigate, chatAddressOf } from '@diy-agent/entity-chat';
 import { useCallback, useEffect, useState } from 'react';
 
 import { workflowAddressOf } from './workflow';
@@ -264,7 +264,7 @@ export function RecoveryNotice() {
                                     <button
                                         className="truncate text-left underline-offset-2 hover:underline"
                                         onClick={() => {
-                                            navigate(roomAddressOf({ id: room.id }));
+                                            navigate(chatAddressOf({ id: room.id }));
                                         }}
                                         title="点开看看它到底在等什么（不会启动）"
                                     >

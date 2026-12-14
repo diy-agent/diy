@@ -10,7 +10,7 @@
 import { Square } from 'lucide-react';
 import * as React from 'react';
 
-import { conversationOf, useRooms } from '../store';
+import { conversationOf, useChats } from '../store';
 import { BotConfigChip } from './BotConfigChip';
 import { ContextPanel } from './ContextPanel';
 import { CostChip } from './CostChip';
@@ -55,7 +55,7 @@ export function ComposerBarForRoom({
     roomId: string;
     onManageRoles?: () => void;
 }) {
-    const room = useRooms().find((item) => item.id === roomId);
+    const room = useChats().find((item) => item.id === roomId);
     if (room === undefined) return null;
     return <ComposerBar room={room} {...(onManageRoles === undefined ? {} : { onManageRoles })} />;
 }

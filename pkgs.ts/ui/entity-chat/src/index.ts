@@ -29,7 +29,7 @@ export {
     knownPage,
     parseAddress,
     registerPage,
-    roomAddressOf,
+    chatAddressOf,
     roomOfEntityAddress,
     sameAddress,
 } from './address';
@@ -43,7 +43,7 @@ export type { NavContext, NavHost, NavSource } from './nav';
 //
 // 工作台把「外壳」拆给各个区域：左边是侧栏、详情区是任务面板、center 只留对话。
 // 这些部件自己不知道被装在哪里 —— 宽度 / 收起由外层 area 决定（`widthMode="fill"`），
-// 弹窗由宿主挂一次 `useRoomDialogs()`（整页 App 与工作台共用同一套状态）。
+// 弹窗由宿主挂一次 `useChatDialogs()`（整页 App 与工作台共用同一套状态）。
 export { Modal } from './components/Dialogs';
 // 三段式模型选择器（provider → account → model）：角色的「模型」字段复用它，
 // 空串 = 跟随房间 / 全局默认 —— 不让使用方自己再写一份 key 拼法
@@ -99,8 +99,8 @@ export { JobsChip, JobsPanel } from './components/JobsChip';
 // 判据也放出来：工作流页的「每席位一行」要自己按 bot 收窄作业（`origin.taskUri` 的
 // `<房间>#<bot>`），那份切分只该有一处实现 —— 各页各写一遍必然漂。
 export { belongsToBot, belongsToRoom } from './components/JobsChip';
-export { DialogsProvider, useRoomDialogs, useRoomDialogsContext } from './useRoomDialogs';
-export type { Dialogs } from './useRoomDialogs';
+export { DialogsProvider, useChatDialogs, useChatDialogsContext } from './useChatDialogs';
+export type { Dialogs } from './useChatDialogs';
 
 // ── 宿主装配用的只读钩子 ──────────────────────────────────────
 //
@@ -156,6 +156,6 @@ export {
     usePendingAskOf,
     useProviders,
     useBotProfiles,
-    useRooms,
-    useSelectedRoom,
+    useChats,
+    useSelectedChat,
 } from './store';

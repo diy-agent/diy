@@ -131,7 +131,7 @@ import {
     useBotProfiles,
     useProviders,
     useQueuedOf,
-    useRooms,
+    useChats,
     useVisionModelKey,
     useStore,
     useBots,
@@ -1358,7 +1358,7 @@ function Composer({
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
     // 贴了图、但当前模型不收图 —— 发之前就说清楚，别等上游 400（服务端也会兜一层）
-    const rooms = useRooms();
+    const rooms = useChats();
     const providers = useProviders();
     const visionModelKey = useVisionModelKey();
     // 模型键在**角色**上（房间级 modelKey 已于 2026-11-27 退役）：

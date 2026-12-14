@@ -25,7 +25,7 @@ import {
     markRead,
     useBrokenOf,
     usePendingAskOf,
-    useRooms,
+    useChats,
     useRunningOf,
     useUnreadByRoom,
     useUnreadOf,
@@ -55,7 +55,7 @@ function ChatRow({ roomId, checked, onCheck }: { roomId: string; checked: boolea
     const broken = useBrokenOf(roomId);
     const running = useRunningOf(roomId);
     const unread = useUnreadOf(roomId);
-    const room = useRooms().find((item) => item.id === roomId);
+    const room = useChats().find((item) => item.id === roomId);
     if (room === undefined) return null;
 
     const cell = (n: number, cls: string): React.ReactNode => (
@@ -84,7 +84,7 @@ function ChatRow({ roomId, checked, onCheck }: { roomId: string; checked: boolea
 }
 
 export function ChatStatusBoard() {
-    const rooms = useRooms();
+    const rooms = useChats();
     const unread = useUnreadByRoom();
     const { rows, loaded, reload } = useBotRows(true);
     const [filter, setFilter] = React.useState<Filter>('all');

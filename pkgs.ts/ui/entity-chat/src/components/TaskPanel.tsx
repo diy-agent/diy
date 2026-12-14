@@ -22,7 +22,7 @@ import {
     Textarea,
 } from '@diy-agent/ui-shadcn';
 
-import { actions, diy2, useRooms } from '../store';
+import { actions, diy2, useChats } from '../store';
 
 function textOf(value: unknown): string {
     return typeof value === 'string' ? value : '';
@@ -70,7 +70,7 @@ function timeOf(at: number): string {
 }
 
 export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void }) {
-    const rooms = useRooms();
+    const rooms = useChats();
     const project = rooms.find((item) => item.id === room.projectId);
     // 标题就是描述（2026-11-22 用户裁）：任务的短文本只有一个字段，不再分成
     // 「标题 + 一句话描述」两段 —— 列表里看到的那句、展开后改的那句，是同一句。

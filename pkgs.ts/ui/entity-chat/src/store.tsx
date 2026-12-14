@@ -42,7 +42,7 @@ import {
     entityAddressOf,
     parseAddress,
     pickAddress,
-    roomAddressOf,
+    chatAddressOf,
     roomOfEntityAddress,
     sameAddress,
 } from './address';
@@ -277,7 +277,7 @@ export function useAddress(): NavAddress {
  * 字段（浅拷贝），`rooms` 引用不变 —— 侧栏三块因此不会因为「某个房间来了条消息」重渲。
  * 列表真的变了（改名 / 增删 / 改状态）时才会。
  */
-export function useRooms(): Chat[] {
+export function useChats(): Chat[] {
     return React.useSyncExternalStore(
         subscribeShell,
         () => state.rooms,
@@ -324,7 +324,7 @@ export function useError(): string | undefined {
 /**
  * 只订阅默认模型（对话框与新建时用）。
  *
- * 注意它和「当前房间的 modelKey」是两件事：后者在 `Chat` 对象上，跟着 `useRooms()` 走。
+ * 注意它和「当前房间的 modelKey」是两件事：后者在 `Chat` 对象上，跟着 `useChats()` 走。
  */
 /** 模型目录（`diy2.models.list` 的 providers；形状见 `models.ts`） */
 export function useProviders(): Provider[] {
@@ -371,7 +371,7 @@ export function useModelSetup(): ModelSetup {
  *
  * 用元素而不是 `find(...)` 的结果包一层：包出来的新对象每次都不等，等于整份快照。
  */
-export function useSelectedRoom(): Chat | undefined {
+export function useSelectedChat(): Chat | undefined {
     return React.useSyncExternalStore(
         subscribeShell,
         () => state.rooms.find((room) => room.id === state.selectedId),
@@ -513,7 +513,7 @@ export async function markRead(roomId: string, seq?: number): Promise<void> {
  *
  * 不做「滚到底才算读」：那是另一套（逐条已读 / 未读分割线），当前没这个需求。
  */
-export function useMarkRoomRead(roomId: string | undefined): void {
+export function useMarkChatRead(roomId: string | undefined): void {
     React.useEffect(() => {
         if (roomId === undefined || roomId === '') return;
         let last = 0;
@@ -564,7 +564,7 @@ export function isRunningSession(room: Chat, running: number): boolean {
 
 /** 正在跑的会话房间（顺序同侧栏）。标题栏的数字就是这个数组的长度 */
 export function useRunningSessionRooms(): Chat[] {
-    const rooms = useRooms();
+    const rooms = useChats();
     const running = React.useSyncExternalStore(
         subscribeShell,
         () => state.running,
@@ -1331,7 +1331,7 @@ export const actions = {
     /** 兼容旧名：`select(roomId)` == 导航到那个 room 页。调用点有二十多处，先留着 */
     select(id: string): void {
         const room = chatOf(id);
-        actions.navigate(room === undefined ? roomAddressOf({ id }) : entityAddressOf(room));
+        actions.navigate(room === undefined ? chatAddressOf({ id }) : entityAddressOf(room));
     },
 
     /** 改名。空名字 = 不提交（名字是侧栏唯一能认出容器的东西）；失败把原因亮出来，别静默 */

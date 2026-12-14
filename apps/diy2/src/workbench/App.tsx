@@ -26,10 +26,10 @@ import {
     useAddress,
     useLoaded,
     useModelSetup,
-    useRoomDialogs,
-    useRoomDialogsContext,
-    useRooms,
-    useSelectedRoom,
+    useChatDialogs,
+    useChatDialogsContext,
+    useChats,
+    useSelectedChat,
 } from '@diy-agent/entity-chat';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -127,7 +127,7 @@ function ModelConfigBanner({ onConfigure }: { onConfigure?: () => void }) {
 }
 
 function NavRail({ nav }: { nav: NavState }) {
-    const dialogs = useRoomDialogsContext();
+    const dialogs = useChatDialogsContext();
 
     return (
         <Sidebar
@@ -175,7 +175,7 @@ export const AREA_SLOTS = [
  */
 function PageTitle({ fallback }: { fallback: string | null }): React.ReactNode {
     const address = useAddress();
-    const rooms = useRooms();
+    const rooms = useChats();
     if (address.page !== WORKFLOW_PAGE) return fallback;
     // 工作流页的地址里只有 runId：父容器从 room.data 反查（workflow room 记着 ownerId）。
     //
@@ -248,7 +248,7 @@ function PageShell({
         return () => setLocator(undefined);
     }, [api]);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     return (
         <Workbench
             api={api}
@@ -267,10 +267,10 @@ function PageShell({
 
 function Host() {
     const address = useAddress();
-    const room = useSelectedRoom();
-    const rooms = useRooms();
+    const room = useSelectedChat();
+    const rooms = useChats();
     const loaded = useLoaded();
-    const dialogs = useRoomDialogs();
+    const dialogs = useChatDialogs();
 
     /**
      * 看的是设置页还是某个房间 —— **从地址推**，不另存一份状态。
@@ -288,7 +288,7 @@ function Host() {
     /** 「工作流定义」页（2026-12-06 u155）：独立路由 `/spec[/<id>]`，看/改 spec */
     const isSpec = address.page === SPEC_PAGE;
 
-    /** 在设置页时 `useSelectedRoom()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
+    /** 在设置页时 `useSelectedChat()` 是空的 —— 齿轮要「返回对话」就得知道回到哪一间 */
     // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
     // 正是 React Compiler 报的 `Cannot access refs during render` —— 而且 ref 变了不触发重渲染，
     // 「进设置页 → 齿轮返回」会拿到上一次渲染时的旧房间。state 的这次额外渲染只在切房间时发生。

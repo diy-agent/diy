@@ -17,7 +17,7 @@ import {
     parseAddress,
     pickAddress,
     registerPage,
-    roomAddressOf,
+    chatAddressOf,
     sameAddress,
     type NavAddress,
 } from '../src/address';
@@ -122,10 +122,10 @@ describe('sameAddress —— 防重复导航', () => {
     });
 });
 
-describe('roomAddressOf', () => {
+describe('chatAddressOf', () => {
     it('room id 直接当 id，不重复记 kind', () => {
-        expect(roomAddressOf({ id: 'proj:diy' })).toEqual({ page: 'room', id: 'proj:diy' });
-        expect(formatAddress(roomAddressOf({ id: 'proj:diy' }))).toBe('/room/proj/diy');
+        expect(chatAddressOf({ id: 'proj:diy' })).toEqual({ page: 'room', id: 'proj:diy' });
+        expect(formatAddress(chatAddressOf({ id: 'proj:diy' }))).toBe('/room/proj/diy');
     });
 });
 
@@ -182,7 +182,7 @@ describe('knownPage —— 未注册的页就是坏地址', () => {
 describe('pickAddress —— 刷新后落哪儿（三步优先级）', () => {
     const rooms = [{ id: 'proj:diy' }, { id: 'task:t-001' }];
     const known = (candidate: NavAddress): boolean => rooms.some((room) => room.id === candidate.id);
-    const fallback = roomAddressOf(rooms[0]!);
+    const fallback = chatAddressOf(rooms[0]!);
 
     it('1. 内存里合法 → 保持（改名 / 改状态触发的 refresh 不该动位置）', () => {
         expect(
@@ -205,7 +205,7 @@ describe('pickAddress —— 刷新后落哪儿（三步优先级）', () => {
         // 侧栏每一行用 `useAddress()` 判断自己是不是当前那一行，快照就是这个对象：
         // 同值换新对象 = 每次 refresh 整张表白重渲一遍。引用稳定是这个 hook 的前提。
         const current = addressOf('room', 'task:t-001');
-        expect(pickAddress({ current, fromUrl: roomAddressOf(rooms[0]!), known, fallback })).toBe(current);
+        expect(pickAddress({ current, fromUrl: chatAddressOf(rooms[0]!), known, fallback })).toBe(current);
     });
 
     it('2b. 地址栏里的房间已经没了 → 落到 fallback', () => {

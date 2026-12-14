@@ -24,7 +24,7 @@ import {
     ArtifactsView,
     UnitBoardView,
     useAddress,
-    useSelectedRoom,
+    useSelectedChat,
     ChaosPanel,
     type Chat,
 } from '@diy-agent/entity-chat';
@@ -244,7 +244,7 @@ function ChatBody() {
  * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `unit:` 引用也不再导航（只给悬停卡片）。
  */
 function TraceBody() {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     return (
         <div className="wb-chat">
             <EntityChatApp
@@ -325,7 +325,7 @@ function TaskDetail({ room }: { room: Chat }) {
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 function UnitsBody() {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     if (!room) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill">
@@ -380,7 +380,7 @@ function InfoCard({ room }: { room: Chat }) {
  */
 function DetailArea() {
     const api = useWb();
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     if (!room) return <Empty>没有选中房间</Empty>;
     return api.page.type === 'task' ? <TaskDetail room={room} /> : <InfoCard room={room} />;
 }
@@ -407,7 +407,7 @@ function AssetsArea() {
 /** 诊断：这一页是谁、区域怎么开、偏好在哪 —— 排错时第一眼要看的东西 */
 function DiagArea() {
     const api = useWb();
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     return (
         <div className="wb-info">
             <dl className="wb-kv">
@@ -486,7 +486,7 @@ function Empty({ children }: { children: string }) {
  * 而它往往是**整个任务共用**的东西 —— 层级太低等于找不到。
  */
 function ArtifactsBody() {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     if (!room) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill">
