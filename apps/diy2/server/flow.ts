@@ -54,12 +54,12 @@ export interface FlowHostDeps {
     readonly botOf: (spec: Chat) => BotRuntime;
     readonly newEntityId: () => string;
     readonly sayAsBot: (
-        roomId: string,
+        chatId: string,
         botId: string,
         text: string,
         meta?: { runId: string; nodeId?: string; stepRunId?: string },
     ) => Promise<void>;
-    readonly saySystem: (roomId: string, text: string) => Promise<void>;
+    readonly saySystem: (chatId: string, text: string) => Promise<void>;
     /**
      * 发一条**事件**消息（进上下文但不叫醒任何人）—— 与账本/journal 事件同一条通道。
      *
@@ -69,17 +69,17 @@ export interface FlowHostDeps {
      *
      * 可选：没接时退回 `saySystem`（保住可见性，丢掉「进上下文」这一半）。
      */
-    readonly saySystemEvent?: (roomId: string, text: string) => Promise<void>;
-    readonly sayHuman: (roomId: string, text: string) => Promise<void>;
-    readonly updateRoomData: (roomId: string, data: Record<string, unknown>) => void;
-    readonly refreshRoom: (roomId: string) => void;
+    readonly saySystemEvent?: (chatId: string, text: string) => Promise<void>;
+    readonly sayHuman: (chatId: string, text: string) => Promise<void>;
+    readonly updateChatData: (chatId: string, data: Record<string, unknown>) => void;
+    readonly refreshChat: (chatId: string) => void;
     /**
      * 房间现在有没有人在干活（任一 session 的 `busy()`）。
      *
      * 判死的第一道关（2026-12-05）：只要还有人忙，就**绝不**判失败。
      * 不靠「房间最后一条消息的时刻」—— 模型在思考时不出条，同样不发文消息（如实测那 34 分钟）。
      */
-    readonly isRoomBusy: (roomId: string) => boolean;
+    readonly isChatBusy: (chatId: string) => boolean;
     /**
      * 房间最后一次「出条目」的时刻（落库那一层）。
      *
@@ -88,9 +88,9 @@ export interface FlowHostDeps {
      * 完成才落库），于是「在干活」和「没动静」在磁盘上长得一模一样。
      * 完整判据见 `activity.ts` 的 `judgeStall`（三档：忙 / 内存轨 / 条目时刻）。
      */
-    readonly lastActivityOf: (roomId: string) => number | undefined;
+    readonly lastActivityOf: (chatId: string) => number | undefined;
     /** 停掉房间里正在跑的那一轮（暂停 / 取消 / 打回都要真停，不能只改状态） */
-    readonly cancelTurn: (roomId: string) => void;
+    readonly cancelTurn: (chatId: string) => void;
     /**
      * 把房间成员整体设成这一批（新增的加、不在里面的退掉）。
      *
@@ -103,7 +103,6 @@ export interface FlowHostDeps {
      * 用「整体设成」而不是 add / remove 两个动作：推送时新旧两套成员列表都要看，
      * 拆成两个动作就要调用方自己算差集，而算差集正是容易算错的地方。
      */
-    readonly setRoomMembers: (roomId: string, botIds: readonly string[]) => void;
 }
 
 /**
@@ -231,7 +230,7 @@ export interface FlowSnapshot {
     readonly doc: string;
     readonly acceptance: readonly FlowAcceptanceItem[];
     readonly history: FlowRun['history'];
-    readonly roomId: string | null;
+    readonly chatId: string | null;
     /** 这个 run 的唯一执行者（2026-12-11 一房一 bot） */
     readonly botId: string;
     readonly round: number;
@@ -308,7 +307,7 @@ export interface FlowHost {
         acceptance?: string[];
         /** 直接给阶段序列（跳过 spec；调试 / 一次性自定义流程用） */
         stages?: FlowStage[];
-    }): Promise<{ runId: string; roomId: string }>;
+    }): Promise<{ runId: string; chatId: string }>;
     /**
      * 某个容器的 run 列表。参数传容器 id（task 或 project 都行，按归属查）。
      *
@@ -331,7 +330,7 @@ export interface FlowHost {
      * 这是「bot 干完了 → 工作流往前走」那条链的**唯一接入口**。
      * 它不猜「下一步该谁」：只把这一轮的事实交给引擎，由引擎按 run 的状态决定。
      */
-    onTurnEnd(input: { roomId: string; botId: string; reason: string }): Promise<void>;
+    onTurnEnd(input: { chatId: string; botId: string; reason: string }): Promise<void>;
 
     /** 重启后把活跃的 run 重新挂上（常驻 actor 的加载入口） */
     recoverActive(): void;
@@ -352,7 +351,7 @@ export interface FlowHost {
     setGear(runId: string, gear: FlowGear): Promise<void>;
     /** bot 交结构化结论（submit_step_result 的接线点） */
     report(input: {
-        roomId: string;
+        chatId: string;
         botId: string;
         verdict: 'pass' | 'reject';
         reason: string;
@@ -526,15 +525,15 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * 真源仍是 `flow_runs`（`room.data` 只是淡投影），所以这里不写 `doc / acceptance` 正文。
      */
     function syncBot(run: FlowRun): void {
-        if (run.roomId === null) return;
-        deps.updateRoomData(run.roomId, flowRoomData(run));
+        if (run.chatId === null) return;
+        deps.updateChatData(run.chatId, flowRoomData(run));
     }
 
     /**
      * 当前阶段这一步的「还活着吗」——**判据只此一份**（`activity.ts` 的 `judgeStall`）。
      *
      * 三档输入全交给它算，这里只负责把快照里那几样东西拼好：
-     *   · 房间忙不忙（`isRoomBusy`）；
+     *   · 房间忙不忙（`isChatBusy`）；
      *   · bot 的真实活动（`activityOf`，内存轨：轮次 / 模型请求 / 工具调用 / 条目）；
      *   · 房间最后一条落库条目的时刻（重启后内存轨为空，靠它兜底）。
      *
@@ -544,16 +543,16 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      * 几十次工具，窗口一过就被标成「没有执行主体」）。
      */
     function stallOfStep(run: FlowRun, step: FlowStepRun): StallVerdict {
-        const roomId = run.roomId;
+        const chatId = run.chatId;
         const botId = run.botId;
         const activity: BotActivity | undefined =
-            roomId === null || botId === undefined ? undefined : activityOf(roomId, botId);
+            chatId === null || botId === undefined ? undefined : activityOf(chatId, botId);
         return judgeStall({
             now: now(),
-            busy: roomId !== null && deps.isRoomBusy(roomId),
+            busy: chatId !== null && deps.isChatBusy(chatId),
             startedAt: step.updatedAt,
             ...(activity === undefined ? {} : { activity }),
-            ...(roomId === null ? {} : { lastItemAt: deps.lastActivityOf(roomId) }),
+            ...(chatId === null ? {} : { lastItemAt: deps.lastActivityOf(chatId) }),
             stallMs: STALL_MS,
         });
     }
@@ -592,7 +591,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      */
     async function nudgeIfSilent(runId: string): Promise<void> {
         const run = store.flowRunOf(runId);
-        if (run === undefined || run.status !== 'running' || run.roomId === null) return;
+        if (run === undefined || run.status !== 'running' || run.chatId === null) return;
         const stageId = run.currentStage;
         if (stageId === null) return;
         const stage = run.stages.find((item) => item.id === stageId);
@@ -605,7 +604,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         // 刚起跑的步骤不追问（见 `NUDGE_AFTER_MS`：避开「下一阶段指令刚发出」那个缝）
         if (now() - step.updatedAt < NUDGE_AFTER_MS) return;
         // 房间忙 = 还有一轮在跑，这不是「没人管」
-        if (deps.isRoomBusy(run.roomId)) return;
+        if (deps.isChatBusy(run.chatId)) return;
         const botId = run.botId;
         if (botId === undefined) return;
         /*
@@ -629,11 +628,11 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         });
         syncBot(next);
         await deps.saySystem(
-            run.roomId,
+            run.chatId,
             `「${stage.name}」这一轮结束了，但没交结论 —— 追问第 ${String(asked + 1)} 次（上限 ${String(NUDGE_LIMIT)}）。`,
         );
         await deps.sayAsBot(
-            run.roomId,
+            run.chatId,
             botId,
             [
                 '上一轮结束了，但你没有调用 submit_step_result —— 引擎不知道这一步算不算做完。',
@@ -692,7 +691,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
          * 判死仍用 max（“开跑多久 + 之后有没有动静”），两件事各取所需。
          */
         const fromMemory = verdict.last;
-        const fromItems = run.roomId === null ? undefined : deps.lastActivityOf(run.roomId);
+        const fromItems = run.chatId === null ? undefined : deps.lastActivityOf(run.chatId);
         const memoryAt = fromMemory?.at ?? 0;
         const itemsAt = fromItems ?? 0;
         const idleSince = (at: number): number => Math.max(0, now() - at);
@@ -841,7 +840,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             doc: run.doc,
             acceptance: run.acceptance,
             history: run.history,
-            roomId: run.roomId,
+            chatId: run.chatId,
             botId: run.botId,
             round: run.round,
             stepRuns: steps,
@@ -916,7 +915,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
 
     /** 启动某个 bot 阶段的一次执行 */
     async function launch(run: FlowRun, stage: FlowStage): Promise<void> {
-        if (run.roomId === null) return;
+        if (run.chatId === null) return;
         const botId = run.botId;
         // `''` = 这条 run 还没绑 bot（老数据 / 手工清过）—— 与「没有映射」同一种处境
         if (botId === '') {
@@ -951,7 +950,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const failedRun = save(run, { status: 'failed', reason: 'failed', updatedAt: now() });
             syncBot(failedRun);
             await deps.saySystem(
-                run.roomId,
+                run.chatId,
                 `起不了「${stage.name}」：这个阶段没有对应 bot（定义里叫 ${stage.id}，但这条 run 的 bot 表里没有它）。` +
                     '工作流定义改过之后出现这种情况，通常要重推一次定义，或者重启这条工作流。',
             );
@@ -973,7 +972,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             updatedAt: now(),
             finishedAt: null,
         });
-        await deps.sayAsBot(run.roomId, botId, promptOf(run, stage), {
+        await deps.sayAsBot(run.chatId, botId, promptOf(run, stage), {
             runId: run.id,
             nodeId: stage.id,
             stepRunId,
@@ -1028,7 +1027,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 updatedAt: now(),
             });
             syncBot(done);
-            if (done.roomId !== null) await deps.saySystem(done.roomId, '工作流已完成。');
+            if (done.chatId !== null) await deps.saySystem(done.chatId, '工作流已完成。');
             return;
         }
         const moved = save(run, {
@@ -1074,9 +1073,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run.status !== 'pending' || run.reason !== 'human_stage') {
                 save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
                 syncBot(run);
-                if (run.roomId !== null) {
+                if (run.chatId !== null) {
                     await deps.saySystem(
-                        run.roomId,
+                        run.chatId,
                         isEndStage(stage) ? `走到「${stage.name}」—— 这条序列走完了。` : `进入「${stage.name}」阶段 —— 等人确认。`,
                     );
                 }
@@ -1120,8 +1119,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         }
         save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
         syncBot(run);
-        if (run.roomId !== null) {
-            await deps.saySystem(run.roomId, `「${stage.name}」已通过，等你点下一步。`);
+        if (run.chatId !== null) {
+            await deps.saySystem(run.chatId, `「${stage.name}」已通过，等你点下一步。`);
         }
     }
 
@@ -1153,7 +1152,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 一个会话容器，_真正的主语是 run_（task / project 房的 id 本来就等于域 id，
              * 只有 flow 房多这一截）。迁移 092 把存量 14 个 `fl-*-room` 改名。
              */
-            const roomId = runId;
+            const chatId = runId;
             const acceptance: FlowAcceptanceItem[] = (input.acceptance ?? []).map((text, index) => ({
                 id: `a${String(index + 1)}`,
                 text,
@@ -1183,7 +1182,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 doc: input.doc ?? '',
                 acceptance,
                 history: [],
-                roomId: null,
+                chatId: null,
                 botId: '',
                 round: 0,
                 createdAt: now(),
@@ -1219,14 +1218,14 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 doc: input.doc ?? '',
                 acceptance,
                 history: [{ at: now(), action: 'start', to: stages[0]!.id, by: 'human' }],
-                roomId,
+                chatId,
                 botId: ownerBot ?? '',
                 round: 0,
                 createdAt: now(),
                 updatedAt: now(),
             };
             const room: Chat = {
-                id: roomId,
+                id: chatId,
                 type: 'workflow',
                 /*
                  * 目录与归属分开（2026-12-06，u149）：
@@ -1251,7 +1250,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             // 成员不再落库（2026-12-10，u235 步 D）：`room_members` 已退役，成员由宿主现拼。
             deps.botOf(room);
             store.saveFlowRun(run);
-            await deps.saySystem(roomId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
+            await deps.saySystem(chatId, `工作流「${input.title}」已启动，共 ${String(stages.length)} 个阶段。`);
             /*
              * 验收项为空时往房间里明说（2026-12-05）。
              *
@@ -1263,7 +1262,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              */
             if (acceptance.length === 0) {
                 await deps.saySystem(
-                    roomId,
+                    chatId,
                     '这个 run **没有验收项**：bot 只知道「要交结论」，不知道「什么算做完」。' +
                         '要补的话在工作流页的验收清单里加，它会进下一轮提示词。',
                 );
@@ -1274,7 +1273,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 `已启动工作流「${input.title}」· ${runId} · 当前：${stages[0]!.name}`,
             );
             await tick(runId);
-            return { runId, roomId };
+            return { runId, chatId };
         },
 
         list(ownerId) {
@@ -1298,9 +1297,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 切挡只是改一个开关，返回后再做副作用。之前 await saySystem + await tick，
              * 而 tick 会 await launch → sayAsBot（要建 actor / 装配工具），于是按钮一直转。
              */
-            if (next.roomId !== null) {
+            if (next.chatId !== null) {
                 void deps.saySystem(
-                    next.roomId,
+                    next.chatId,
                     gear === 'manual'
                         ? '已进入干预：bot 干完不会自己推进，你可以先看、先改、先讨论。'
                         : '已恢复自动：bot 自己推进；人阶段视为你确认过。',
@@ -1362,7 +1361,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
          * 那条路 —— bot 不交结论时整条链就断了，run 永远停在原地。
          */
         async onTurnEnd(input) {
-            const run = store.flowRunByRoom(input.roomId);
+            const run = store.flowRunByRoom(input.chatId);
             if (run === undefined) return;
             if (run.status === 'completed' || run.status === 'cancelled') return;
             // 只有**当前阶段那个 bot** 的轮次才和工作流有关（房间成员里还有别的 bot）
@@ -1388,7 +1387,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                     reapStalled(run.id);
                     const after = store.flowRunOf(run.id);
                     if (after === undefined || after.status !== 'running') continue;
-                    if (after.roomId !== null && deps.isRoomBusy(after.roomId)) continue;
+                    if (after.chatId !== null && deps.isChatBusy(after.chatId)) continue;
                     void tick(after.id).catch((error: unknown) => {
                         console.warn(
                             `[flow] 恢复 ${after.id} 失败：${error instanceof Error ? error.message : String(error)}`,
@@ -1457,7 +1456,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         },
 
         async report(input) {
-            const found = store.flowRunByRoom(input.roomId);
+            const found = store.flowRunByRoom(input.chatId);
             if (found === undefined) return;
             if (found.status === 'completed' || found.status === 'cancelled') return;
             let run = found;
@@ -1509,9 +1508,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                     }),
                 });
                 syncBot(held);
-                if (held.roomId !== null) {
+                if (held.chatId !== null) {
                     await deps.saySystem(
-                        held.roomId,
+                        held.chatId,
                         input.verdict === 'pass'
                             ? '手动挡：这一步交结论了，等你放行（切自动挡或激活）。'
                             : '手动挡：这一步打回了，等你确认。',
@@ -1544,9 +1543,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 updatedAt: now(),
             });
             syncBot(next);
-            if (next.roomId !== null) {
+            if (next.chatId !== null) {
                 await deps.saySystem(
-                    next.roomId,
+                    next.chatId,
                     `「${stage.name}」打回${target === undefined ? '（原地重做）' : ` → 「${target.name}」`}：${input.reason}`,
                 );
             }
@@ -1615,15 +1614,15 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const next = save(run, { status: 'pending', reason: 'manual', gear: 'manual', updatedAt: now() });
             syncBot(next);
             // **真停**：只改状态的话 bot 还在跑（用户 2026-12-04 实测「暂停阻止不了它」）
-            if (next.roomId !== null) {
-                deps.cancelTurn(next.roomId);
+            if (next.chatId !== null) {
+                deps.cancelTurn(next.chatId);
                 /*
                  * 同时把「这一摊停没停」记到 **bot 身上**（2026-12-10，u57 / u239）：
                  * 光 cancel 只打断当前这一轮，进程重启后 `recover()` 照样会把没投完的消息重投一遍 ——
                  * 用户按了暂停、机器一重启就自己跑起来（2026-12-03 报过的担忧）。
                  * 状态落在 `bots.state`（不再是 room_status）：「这一摊停没停」是这个 bot 的事。
                  */
-                await deps.saySystem(next.roomId, '已暂停：正在跑的这一轮被打断，不再往下推进。');
+                await deps.saySystem(next.chatId, '已暂停：正在跑的这一轮被打断，不再往下推进。');
             }
             /*
              * 被打断的记录标 **cancelled**（不是 failed）—— 2026-12-05 用户问「重试和继续什么区别」时
@@ -1660,7 +1659,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const targets = backTargetsOf(run.stages, run.currentStage);
             if (!targets.some((stage) => stage.id === stageId)) throw new Error('只能退回到当前阶段之前的阶段');
             // 打回也要真停：上一步的 bot 还在跑的话，它跑完会覆盖新阶段
-            if (run.roomId !== null) deps.cancelTurn(run.roomId);
+            if (run.chatId !== null) deps.cancelTurn(run.chatId);
             /*
              * **作废目标阶段及其之后的执行记录**（2026-12-05 实测踩到）：
              * 只把 currentStage 改回目标是不够的 —— 那条 stage 早先有过 passed 记录，
@@ -1684,9 +1683,9 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 updatedAt: now(),
             });
             syncBot(next);
-            if (next.roomId !== null) {
+            if (next.chatId !== null) {
                 const stage = next.stages.find((item) => item.id === stageId);
-                await deps.saySystem(next.roomId, `人打回：「${stage?.name ?? stageId}」${reason === undefined ? '' : `（${reason}）`}`);
+                await deps.saySystem(next.chatId, `人打回：「${stage?.name ?? stageId}」${reason === undefined ? '' : `（${reason}）`}`);
             }
             await tick(next.id);
         },
@@ -1695,7 +1694,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             const run = store.flowRunOf(runId);
             if (run === undefined) return;
             if (run.status === 'completed' || run.status === 'cancelled') return;
-            if (run.roomId !== null) deps.cancelTurn(run.roomId);
+            if (run.chatId !== null) deps.cancelTurn(run.chatId);
             const steps = store.listFlowStepRuns(run.id).filter((step) => step.status === 'running');
             for (const step of steps) {
                 store.saveFlowStepRun({ ...step, status: 'cancelled', updatedAt: now(), finishedAt: now() });
@@ -1707,7 +1706,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             });
             syncBot(next);
             // 「停了」由 run.status 表达（`chatStatusOf` 对工作流房从它派生），不写 bot.state
-            if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
+            if (next.chatId !== null) await deps.saySystem(next.chatId, '工作流已取消。');
         },
 
         async rename(runId, title) {
@@ -1858,10 +1857,10 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 走 `sayEvent`（quiet）：进所有人上下文、轮末并入 transcript，但不叫醒任何人 ——
              * 重跑由下面那个 `tick` 按正常流程发起，不能让「通知」变成第二次唤醒。
              */
-            if (patched.roomId !== null) {
+            if (patched.chatId !== null) {
                 const diff = describeStageDiff(oldIds, newIds);
                 await deps.saySystemEvent?.(
-                    patched.roomId,
+                    patched.chatId,
                     `流程定义已更新：${specId} v${String(next.version)}${diff === '' ? '' : `（${diff}）`}` +
                         (moved ? `·当前阶段「${currentId ?? '?'}」已移除，退回「${targetId ?? '首段'}」重跑` : ''),
                 );

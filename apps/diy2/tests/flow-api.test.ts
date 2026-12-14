@@ -28,15 +28,15 @@ function makeFlow(): {
     flow: FlowHost;
     sent: Sent[];
     said: string[];
-    systems: { roomId: string; text: string }[];
+    systems: { chatId: string; text: string }[];
     /** 事件消息（进上下文、不叫醒）：spec 推送用它 */
-    events: { roomId: string; text: string }[];
+    events: { chatId: string; text: string }[];
     /** `setRoomMembers` 的调用记录：推送 spec 后成员要整体换掉（u184） */
-    members: { roomId: string; botIds: string[] }[];
+    members: { chatId: string; botIds: string[] }[];
     /** `botOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
-    specs: { roomId: string; botIds: string[] }[];
-    /** `updateRoomData` 的调用记录：每个阶段的状态推成什么样（界面读的就是它） */
-    botData: { roomId: string; data: Record<string, unknown> }[];
+    specs: { chatId: string; botIds: string[] }[];
+    /** `updateChatData` 的调用记录：每个阶段的状态推成什么样（界面读的就是它） */
+    botData: { chatId: string; data: Record<string, unknown> }[];
     store: ReturnType<typeof openStore>;
     /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
     setBusy: (busy: boolean) => void;
@@ -59,17 +59,17 @@ function makeFlow(): {
     });
     const sent: Sent[] = [];
     /** 系统消息（`saySystem`）：断言「验收项为空时房间里说了话」 */
-    const systems: { roomId: string; text: string }[] = [];
+    const systems: { chatId: string; text: string }[] = [];
     /** 事件消息（进上下文、不叫醒）—— spec 推送用它 */
-    const events: { roomId: string; text: string }[] = [];
+    const events: { chatId: string; text: string }[] = [];
     /** 推送 spec 后「房间成员整体设成这批」的调用记录（u184） */
-    const members: { roomId: string; botIds: string[] }[] = [];
+    const members: { chatId: string; botIds: string[] }[] = [];
     /**
      * `botOf(spec)` 收到的 spec 记录：**起跑那一刻的房间成员**只有这里看得到
      * （2026-12-10 起成员不再落库，`store.listChats()` 对工作流房不给成员）。
      */
-    const specs: { roomId: string; botIds: string[] }[] = [];
-    const botData: { roomId: string; data: Record<string, unknown> }[] = [];
+    const specs: { chatId: string; botIds: string[] }[] = [];
+    const botData: { chatId: string; data: Record<string, unknown> }[] = [];
     /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
     let roomBusy = false;
     /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
@@ -79,7 +79,7 @@ function makeFlow(): {
     const flow = createFlowHost({
         store,
         botOf: (spec) => {
-            specs.push({ roomId: spec.id, botIds: [spec.botId] });
+            specs.push({ chatId: spec.id, botIds: [spec.botId] });
             return {
             spec,
             member: () => undefined,
@@ -90,30 +90,27 @@ function makeFlow(): {
             } as never;
         },
         newEntityId: () => `e${String(Date.now())}`,
-        sayAsBot: async (_roomId, botId, text, meta) => {
+        sayAsBot: async (_chatId, botId, text, meta) => {
             sent.push({ botId, text, ...(meta?.stepRunId === undefined ? {} : { stepRunId: meta.stepRunId }) });
         },
-        saySystem: async (roomId, text) => {
-            systems.push({ roomId, text });
+        saySystem: async (chatId, text) => {
+            systems.push({ chatId, text });
         },
-        saySystemEvent: async (roomId, text) => {
-            events.push({ roomId, text });
+        saySystemEvent: async (chatId, text) => {
+            events.push({ chatId, text });
         },
-        sayHuman: async (_roomId, text) => {
+        sayHuman: async (_chatId, text) => {
             said.push(text);
         },
-        updateRoomData: (roomId, data) => {
-            botData.push({ roomId, data });
+        updateChatData: (chatId, data) => {
+            botData.push({ chatId, data });
         },
-        refreshRoom: () => undefined,
-        isRoomBusy: () => roomBusy,
+        refreshChat: () => undefined,
+        isChatBusy: () => roomBusy,
         // 真实心跳：默认没有（= 房间从未出过条目）。想模拟「bot 一直在干活」就把这个
         // 改成返回「刚刚」，那时即使 step.updated_at 很旧也不该判死。
         lastActivityOf: () => lastActivity,
         cancelTurn: () => undefined,
-        setRoomMembers: (roomId, botIds) => {
-            members.push({ roomId, botIds: [...botIds] });
-        },
     });
     return {
         flow,
@@ -161,9 +158,9 @@ describe('flow 命令面', () => {
 
     it('start：一个 run + 模板阶段 + 发出第一条指令', async () => {
         const { flow, sent } = makeFlow();
-        const { runId, roomId } = await flow.start(START);
+        const { runId, chatId } = await flow.start(START);
         // 会话 id **就是** run id（2026-12-11，u247「消除 room」）：不再有 `-room` 后缀
-        expect(roomId).toBe(runId);
+        expect(chatId).toBe(runId);
         const snap = flow.status(runId)!;
         expect(snap.status).toBe('running');
         expect(snap.currentStage).toBe('dev');
@@ -185,12 +182,12 @@ describe('flow 命令面', () => {
         // 直接把 run 挪到验证阶段（模拟前两步都通过）
         const run = flow.status(runId)!;
         await flow.report({
-            roomId: run.roomId!,
+            chatId: run.chatId!,
             botId: 'bot:dev',
             verdict: 'pass',
             reason: '做完了',
         });
-        await flow.report({ roomId: run.roomId!, botId: 'bot:review', verdict: 'pass', reason: '审过' });
+        await flow.report({ chatId: run.chatId!, botId: 'bot:review', verdict: 'pass', reason: '审过' });
         const snap = flow.status(runId)!;
         expect(snap.currentStage).toBe('verify');
         expect(snap.status).toBe('pending');
@@ -202,9 +199,9 @@ describe('flow 命令面', () => {
     it('bot 打回：回到上一个 bot 阶段并计轮次', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
-        const roomId = flow.status(runId)!.roomId!;
-        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
-        await flow.report({ roomId, botId: 'bot:review', verdict: 'reject', reason: '不达标' });
+        const chatId = flow.status(runId)!.chatId!;
+        await flow.report({ chatId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ chatId, botId: 'bot:review', verdict: 'reject', reason: '不达标' });
         const snap = flow.status(runId)!;
         expect(snap.currentStage).toBe('dev');
         expect(snap.round).toBe(1);
@@ -213,9 +210,9 @@ describe('flow 命令面', () => {
     it('back：作废目标及之后的执行记录（否则 tick 会立刻推回去）', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
-        const roomId = flow.status(runId)!.roomId!;
-        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
-        await flow.report({ roomId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
+        const chatId = flow.status(runId)!.chatId!;
+        await flow.report({ chatId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ chatId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
         await flow.back(runId, 'dev', '重做');
         const snap = flow.status(runId)!;
         expect(snap.currentStage).toBe('dev');
@@ -287,8 +284,8 @@ describe('flow 命令面', () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
         await flow.setGear(runId, 'manual');
-        const roomId = flow.status(runId)!.roomId!;
-        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: '做完了' });
+        const chatId = flow.status(runId)!.chatId!;
+        await flow.report({ chatId, botId: 'bot:dev', verdict: 'pass', reason: '做完了' });
         const snap = flow.status(runId)!;
         expect(snap.currentStage).toBe('dev');   // 没有进评审
         expect(snap.status).toBe('pending');
@@ -316,8 +313,8 @@ describe('flow 命令面', () => {
                 { id: 'end', name: '结束', executor: { type: 'end' } },
             ] as never,
         });
-        const roomId = flow.status(runId)!.roomId!;
-        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        const chatId = flow.status(runId)!.chatId!;
+        await flow.report({ chatId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
         // 此时停在 verify（人阶段），且它压根没有执行记录
         expect(flow.status(runId)!.currentStage).toBe('verify');
         expect(store.listFlowStepRuns(runId).filter((s) => s.stage === 'verify')).toHaveLength(0);
@@ -336,9 +333,9 @@ describe('flow 命令面', () => {
     it('advance 走过最后一段 = completed', async () => {
         const { flow } = makeFlow();
         const { runId } = await flow.start(START);
-        const roomId = flow.status(runId)!.roomId!;
-        await flow.report({ roomId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
-        await flow.report({ roomId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
+        const chatId = flow.status(runId)!.chatId!;
+        await flow.report({ chatId, botId: 'bot:dev', verdict: 'pass', reason: 'ok' });
+        await flow.report({ chatId, botId: 'bot:review', verdict: 'pass', reason: 'ok' });
         await flow.advance(runId); // verify → end（type: end）= completed
         const snap = flow.status(runId)!;
         expect(snap.status).toBe('completed');
@@ -610,15 +607,15 @@ describe('验收项为空要留痕，不能静默（2026-12-05 用户：「accep
     // 「什么算做完」。实测 fl-01a2457a 就这么连做 34 分钟、一次结论都没交。
     it('没给验收项 → 房间里明确说一句', async () => {
         const { flow, systems } = makeFlow();
-        const { roomId } = await flow.start({ ...START, acceptance: [] });
-        const said = systems.filter((item) => item.roomId === roomId).map((item) => item.text);
+        const { chatId } = await flow.start({ ...START, acceptance: [] });
+        const said = systems.filter((item) => item.chatId === chatId).map((item) => item.text);
         expect(said.some((text) => text.includes('没有验收项'))).toBe(true);
     });
 
     it('给了验收项 → 不啰嗦（别每一轮都劝一遍）', async () => {
         const { flow, systems } = makeFlow();
-        const { roomId } = await flow.start(START); // START 自带两条验收项
-        const said = systems.filter((item) => item.roomId === roomId).map((item) => item.text);
+        const { chatId } = await flow.start(START); // START 自带两条验收项
+        const said = systems.filter((item) => item.chatId === chatId).map((item) => item.text);
         expect(said.some((text) => text.includes('没有验收项'))).toBe(false);
     });
 
@@ -679,7 +676,7 @@ describe('spec 推送（u152）：换快照 + 按新定义重新定位', () => {
     it('当前阶段被删 → 退回前一个阶段并**重跑**（无条件，不看是否 passed）', async () => {
         const { flow, store, runId, sent } = await started();
         // 让它推进到 review：先报 dev 通过
-        await flow.report({ roomId: String(store.flowRunOf(runId)!.roomId), botId: 'x', verdict: 'pass', reason: '好了' });
+        await flow.report({ chatId: String(store.flowRunOf(runId)!.chatId), botId: 'x', verdict: 'pass', reason: '好了' });
         expect(store.flowRunOf(runId)!.currentStage).toBe('review');
         const beforeSent = sent.length;
 
@@ -753,7 +750,7 @@ describe('工作流房间只有单 bot（u219）', () => {
          * —— 那是宿主算出来的唯一一份，界面 / @ 列表拿到的就是它。
          */
         const room = h.store.listChats().find((item) => item.type === 'workflow')!;
-        expect(h.specs.filter((item) => item.roomId === room.id).at(-1)?.botIds).toHaveLength(1);
+        expect(h.specs.filter((item) => item.chatId === room.id).at(-1)?.botIds).toHaveLength(1);
     });
 });
 
@@ -963,7 +960,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const botId = run.botId;
         // 活动轨是**进程级**的（actor 重建也不该断），所以用例之间要自己清 ——
         // 否则上一个用例写下的`刚刚`会把这一条「很旧」的现场盖掉
-        forgetActivity(run.roomId!);
+        forgetActivity(run.chatId!);
         // 开跑一小时前（step 记录、房间条目都「很旧」）
         ageStepRun(store, runId);
         setBusy(false);
@@ -971,7 +968,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
 
         // 模拟「每分钟调一次工具」，持续 6 小时
         for (let minute = 0; minute <= 360; minute += 5) {
-            touchActivity(run.roomId!, botId, 'tool', { at: Date.now(), detail: 'bash' });
+            touchActivity(run.chatId!, botId, 'tool', { at: Date.now(), detail: 'bash' });
             flow.reapStalled(runId);
             expect(store.flowRunOf(runId)!.status, `第 ${String(minute)} 分钟不该判死`).toBe('running');
         }
@@ -983,12 +980,12 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
         const botId = run.botId;
-        forgetActivity(run.roomId!);
+        forgetActivity(run.chatId!);
         ageStepRun(store, runId);
         setBusy(false);
         setLastActivity(undefined);
         // 11 分钟前最后一次工具调用（超过 10 分钟窗口）
-        touchActivity(run.roomId!, botId, 'tool', { at: Date.now() - 11 * 60_000, detail: 'bash' });
+        touchActivity(run.chatId!, botId, 'tool', { at: Date.now() - 11 * 60_000, detail: 'bash' });
 
         flow.reapStalled(runId);
 
@@ -1007,11 +1004,11 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
         const botId = run.botId;
-        forgetActivity(run.roomId!);
+        forgetActivity(run.chatId!);
         setBusy(false);
         setLastActivity(undefined);
         const at = Date.now() - 4 * 60_000;
-        touchActivity(run.roomId!, botId, 'tool', { at, detail: 'bash' });
+        touchActivity(run.chatId!, botId, 'tool', { at, detail: 'bash' });
         const snap = flow.status(runId)!;
         expect(snap.activity).toBeDefined();
         expect(snap.activity!.at).toBe(at);
@@ -1022,7 +1019,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         expect(snap.activity!.stale).toBe(false);
 
         // 33 分钟后（中间又有一次工具调用，所以仍不 stale）
-        touchActivity(run.roomId!, botId, 'request', { at: Date.now() - 1000 });
+        touchActivity(run.chatId!, botId, 'request', { at: Date.now() - 1000 });
         const snap2 = flow.status(runId)!;
         expect(snap2.activity!.sourceText).toBe('模型请求');
         expect(snap2.activity!.idleMs).toBeLessThan(2000);
@@ -1033,7 +1030,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
         const botId = run.botId;
-        forgetActivity(run.roomId!);
+        forgetActivity(run.chatId!);
         setBusy(false);
 
         for (const [source, text] of [
@@ -1041,7 +1038,7 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
             ['tool', '工具调用'],
             ['item', '条目'],
         ] as const) {
-            touchActivity(run.roomId!, botId, source, { at: Date.now() });
+            touchActivity(run.chatId!, botId, source, { at: Date.now() });
             const snap = flow.status(runId)!;
             expect(snap.activity!.sourceText, source).toBe(text);
         }
@@ -1050,8 +1047,8 @@ describe('心跳读 bot 的真实活动，不靠「房间出条目」（##46 a1 
     it('这一步没在跑了（passed / failed）→ 不给 activity（别让人以为它还活着）', async () => {
         const { flow, store } = makeFlow();
         const { runId } = await flow.start(START);
-        const roomId = flow.status(runId)!.roomId!;
-        await flow.report({ roomId, botId: flow.status(runId)!.botId, verdict: 'pass', reason: 'ok' });
+        const chatId = flow.status(runId)!.chatId!;
+        await flow.report({ chatId, botId: flow.status(runId)!.botId, verdict: 'pass', reason: 'ok' });
         const snap = flow.status(runId)!;
         expect(snap.currentStage).toBe('review');
         // 新阶段刚起跑：有 activity（它就是当前这一步的），但 dev 阶段的不该串到这里
@@ -1075,7 +1072,7 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
         const { flow, store, setBusy, setLastActivity } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
-        forgetActivity(run.roomId!); // 进程重启后内存轨是空的
+        forgetActivity(run.chatId!); // 进程重启后内存轨是空的
         setBusy(false);
         setLastActivity(undefined); // 房间也没条目
         ageStepRun(store, runId); // 开跑一小时前
@@ -1099,7 +1096,7 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
         const { flow, store, setBusy, setLastActivity, botData } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
-        forgetActivity(run.roomId!);
+        forgetActivity(run.chatId!);
         setBusy(false);
         setLastActivity(undefined);
         ageStepRun(store, runId);
@@ -1108,7 +1105,7 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
 
         // 这张投影是侧栏 / 面包屑读的那一份：必须已经变成 failed
         const last = botData[botData.length - 1]!;
-        expect(last.roomId).toBe(run.roomId);
+        expect(last.chatId).toBe(run.chatId);
         expect(last.data['status']).toBe('failed');
         expect(last.data['reason']).toBe('failed');
     });
@@ -1117,7 +1114,7 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
         const { flow, store, setBusy, setLastActivity } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
-        forgetActivity(run.roomId!);
+        forgetActivity(run.chatId!);
         setBusy(true);
         setLastActivity(undefined);
         ageStepRun(store, runId);
@@ -1152,12 +1149,12 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
     it('turn 结束但这一步还没结论 → 追问一次（房间里有说明，历史留痕）', async () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
-        const room = h.store.flowRunOf(runId)!.roomId!;
+        const room = h.store.flowRunOf(runId)!.chatId!;
         const botId = h.store.flowRunOf(runId)!.botId;
         ageCurrentStep(h, runId);
         const before = h.sent.length;
 
-        await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+        await h.flow.onTurnEnd({ chatId: room, botId, reason: 'completed' });
 
         // 又发了一条指令给同一个 bot：这就是「去问它」
         expect(h.sent.length).toBe(before + 1);
@@ -1175,12 +1172,12 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
-        const room = run.roomId!;
+        const room = run.chatId!;
         const botId = run.botId;
         ageCurrentStep(h, runId);
         const base = h.sent.length;
 
-        for (let i = 0; i < 5; i += 1) await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+        for (let i = 0; i < 5; i += 1) await h.flow.onTurnEnd({ chatId: room, botId, reason: 'completed' });
 
         // 只多问 2 次（NUDGE_LIMIT）
         expect(h.sent.length).toBe(base + 2);
@@ -1191,12 +1188,12 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
-        const room = run.roomId!;
+        const room = run.chatId!;
         const botId = run.botId;
 
         ageCurrentStep(h, runId);
-        await h.flow.report({ roomId: room, botId, verdict: 'pass', reason: '做完了' });
-        await h.flow.onTurnEnd({ roomId: room, botId, reason: 'completed' });
+        await h.flow.report({ chatId: room, botId, verdict: 'pass', reason: '做完了' });
+        await h.flow.onTurnEnd({ chatId: room, botId, reason: 'completed' });
 
         /*
          * 注意：这里 `sent` **会**变多 —— 交了结论那条路本来就会推进到下一阶段、
@@ -1215,7 +1212,7 @@ describe('bot 跑完一轮没交结论时会被追问（u217）', () => {
         h.setBusy(true);
         const base = h.sent.length;
 
-        await h.flow.onTurnEnd({ roomId: run.roomId!, botId: run.botId, reason: 'completed' });
+        await h.flow.onTurnEnd({ chatId: run.chatId!, botId: run.botId, reason: 'completed' });
 
         expect(h.sent.length).toBe(base);
     });
@@ -1235,7 +1232,7 @@ describe('阶段提示词里写清「你在哪」（u222）', () => {
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
-        await h.flow.report({ roomId: run.roomId!, botId: run.botId, verdict: 'pass', reason: '做完了' });
+        await h.flow.report({ chatId: run.chatId!, botId: run.botId, verdict: 'pass', reason: '做完了' });
         // 第二个阶段（评审，人阶段）不发指令；推进到「验证」这个 bot 阶段才有下一句提示词
         const next = h.sent.at(-1)!;
         expect(next.text).toContain('你在第 2 段（共 4 段）');
@@ -1247,7 +1244,7 @@ describe('阶段提示词里写清「你在哪」（u222）', () => {
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
         // 打回：从「实现」之前没有别的 bot 阶段 ⇒ 原地重做（round + 1）
-        await h.flow.report({ roomId: run.roomId!, botId: run.botId, verdict: 'reject', reason: '没做完' });
+        await h.flow.report({ chatId: run.chatId!, botId: run.botId, verdict: 'reject', reason: '没做完' });
         const after = h.sent.at(-1)!;
         expect(after.text).toContain('被打回重做过 1 次');
         expect(after.text).toContain('这一轮是第 2 遍');
@@ -1266,16 +1263,16 @@ describe('工作流的暂停 / 停止 / 继续：状态来自 run，不写 bot�
         const h = makeFlow();
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
-        expect(h.store.chatStatusOf(run.roomId!)).toBe('active');
+        expect(h.store.chatStatusOf(run.chatId!)).toBe('active');
 
         await h.flow.pause(runId);
-        expect(h.store.chatStatusOf(run.roomId!)).toBe('paused');
+        expect(h.store.chatStatusOf(run.chatId!)).toBe('paused');
 
         await h.flow.setGear(runId, 'auto');
-        expect(h.store.chatStatusOf(run.roomId!)).toBe('active');
+        expect(h.store.chatStatusOf(run.chatId!)).toBe('active');
 
         await h.flow.cancel(runId);
-        expect(h.store.chatStatusOf(run.roomId!)).toBe('stopped');
+        expect(h.store.chatStatusOf(run.chatId!)).toBe('stopped');
     });
 
     it('切到手动挡不算「继续」：状态不变', async () => {
@@ -1283,6 +1280,6 @@ describe('工作流的暂停 / 停止 / 继续：状态来自 run，不写 bot�
         const { runId } = await h.flow.start(START);
         const run = h.store.flowRunOf(runId)!;
         await h.flow.setGear(runId, 'manual');
-        expect(h.store.chatStatusOf(run.roomId!)).toBe('active');
+        expect(h.store.chatStatusOf(run.chatId!)).toBe('active');
     });
 });

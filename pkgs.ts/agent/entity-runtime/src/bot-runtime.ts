@@ -238,7 +238,7 @@ export interface BotRuntimeDeps {
      * 不传 = 普通房间（没有工作流这一步）。
      */
     stepReport?: (input: {
-        roomId: string;
+        chatId: string;
         botId: string;
         verdict: 'pass' | 'reject';
         reason: string;
@@ -254,7 +254,7 @@ export interface BotRuntimeDeps {
     /** 可选的阶段模板清单（新版 flow 用；旧表已删，不给就是空） */
     flowTemplates?: () => readonly { id: string; name: string }[];
     startWorkflow?: (input: {
-        roomId: string;
+        chatId: string;
         taskId: string;
         /** 短标题（工作流列表展示用） */
         title: string;
@@ -264,7 +264,7 @@ export interface BotRuntimeDeps {
         objective: string;
         /** 需求清单（每条带验收条件） */
         requirements: readonly { id: string; title: string; accept: string }[];
-    }) => Promise<{ runId: string; roomId: string }>;
+    }) => Promise<{ runId: string; chatId: string }>;
 }
 
 /**
@@ -1825,7 +1825,7 @@ export class BotRuntime {
                                           startWorkflow: {
                                               start: (input) =>
                                                   this.deps.startWorkflow!({
-                                                      roomId: this.id,
+                                                      chatId: this.id,
                                                       taskId: this.id,
                                                       ...input,
                                                   }),
@@ -1867,7 +1867,7 @@ export class BotRuntime {
             const currentStep = typeof data['cursor'] === 'string' ? data['cursor'] : '';
             const stepBots = (data['stepBots'] ?? {}) as Record<string, string>;
             tools.submit_step_result = stepResultTool({
-                roomId: this.id,
+                chatId: this.id,
                 botId,
                 // 宽松：只要是本 run 的某个步骤 bot 就放行 —— 严格校验在服务端 onStepReport
                 // （那里查 step_runs 这个真相）。这里卡死过一次：room.data 是投影，

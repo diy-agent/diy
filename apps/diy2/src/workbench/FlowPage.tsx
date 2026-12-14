@@ -82,7 +82,7 @@ interface Snapshot {
     gear?: 'auto' | 'manual';
     doc: string;
     acceptance: AcceptanceItem[];
-    roomId: string | null;
+    chatId: string | null;
     /**
      * 这个 run 的唯一执行者（`flow.status` 的 `botId`；2026-12-11 一房一 bot）。
      *
@@ -877,13 +877,13 @@ export function FlowPage(): React.JSX.Element {
                                 </div>
                             </div>
                         )}
-                    {snap.roomId !== null ? (
+                    {snap.chatId !== null ? (
                         /* 底栏与其它聊天页同一份 chips（上下文 / 花费 / 模型 / 作业）：
                            run 的房间不是「选中的房间」，壳不会替它画，这里按 roomId 要一份
                            （2026-12-12 用户：「执行中的底栏显示不统一」）。 */
                         <ShadcnSurface
-                            targetId={snap.roomId}
-                            composerExtras={<ComposerBarForRoom roomId={snap.roomId} />}
+                            targetId={snap.chatId}
+                            composerExtras={<ComposerBarForRoom roomId={snap.chatId} />}
                         />
                     ) : (
                         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
@@ -898,9 +898,9 @@ export function FlowPage(): React.JSX.Element {
                  * 每个席位还带自己的压缩键 —— 「压缩按钮在哪里」这个问题的答案在**那一行的右边**。
                  * 对话区被挤窄是选 C 时就知道的代价（1200 宽下聊天气泡还有 ~590px）。
                  */}
-                {snap.roomId !== null && (
+                {snap.chatId !== null && (
                     <WorkflowBotsRoster
-                        roomId={snap.roomId}
+                        roomId={snap.chatId}
                         stages={snap.stages.map((stage) => ({ id: stage.id, name: stage.name }))}
                         botId={snap.botId}
                         currentStage={snap.currentStage}

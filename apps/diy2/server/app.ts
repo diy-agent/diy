@@ -608,7 +608,7 @@ function botOf(spec: Chat): BotRuntime {
                  */
                 if (event.kind === 'turn.end' && spec.type === 'workflow') {
                     void flowOf()
-                        .onTurnEnd({ roomId: spec.id, botId: event.botId, reason: String(event.reason) })
+                        .onTurnEnd({ chatId: spec.id, botId: event.botId, reason: String(event.reason) })
                         .catch((error: unknown) => {
                             console.warn(
                                 `[flow] turn.end 处理失败：${error instanceof Error ? error.message : String(error)}`,
@@ -656,12 +656,12 @@ function botOf(spec: Chat): BotRuntime {
                     doc,
                     acceptance: input.requirements.map((need) => `${need.title}（验收：${need.accept}）`),
                 });
-                return { runId: started.runId, roomId: started.roomId };
+                return { runId: started.runId, chatId: started.chatId };
             },
             // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
             stepReport: (input) => {
                 // 只有新版 flow 的 room 会调这个工具（旧模型已下线）
-                if (store.flowRunByRoom(input.roomId) === undefined) return;
+                if (store.flowRunByRoom(input.chatId) === undefined) return;
                 void flowOf()
                     .report(input)
                     .catch((error: unknown) => {
@@ -813,8 +813,8 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 author: { id: 'system:workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
             });
         },
-        saySystem: async (roomId, text) => {
-            const actor = bots.get(roomId);
+        saySystem: async (chatId, text) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             await actor.say({
                 text,
@@ -824,8 +824,8 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 quiet: true,
             });
         },
-        sayHuman: async (roomId, text) => {
-            const actor = bots.get(roomId);
+        sayHuman: async (chatId, text) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             // `role` **必须显式给 human**：信封的 `chat[].from` 就靠它（缺了会被当成 agent，
             // 于是模型把工作流代发的人类指令看成“另一个 bot 说的”）。原先这里是 `as never` 敷衍掉的。
@@ -835,43 +835,24 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 quiet: true,
             });
         },
-        updateRoomData: (roomId, data) => {
-            const actor = bots.get(roomId);
+        updateChatData: (chatId, data) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             actor.update({ data });
         },
-        refreshRoom: (roomId) => {
-            const room = store.listChats().find((item) => item.id === roomId);
+        refreshChat: (chatId) => {
+            const room = store.listChats().find((item) => item.id === chatId);
             if (room === undefined) return;
-            bots.delete(roomId);
+            bots.delete(chatId);
             botOf(room);
         },
-        isRoomBusy: (roomId) => bots.get(roomId)?.busy() === true,
+        isChatBusy: (chatId) => bots.get(chatId)?.busy() === true,
         // 判死的「真实心跳」：这个房间最后一条消息的时刻。
         // 拿 step.updated_at 计时不行 —— 它只在 launch() 写一次，bot 干多久都不动
         // （2026-12-05 实测：bot 一直在干活，却在第 6 分钟被判「没动静」）。
-        lastActivityOf: (roomId) => store.lastItemAtByRoom([roomId])[roomId],
-        cancelTurn: (roomId) => {
-            bots.get(roomId)?.cancel();
-        },
-        /**
-         * 把房间成员整体设成这一批（2026-12-06，u184）。
-         *
-         * 推送 spec 后阶段变了，房间里的人也要跟着变：新阶段的 bot 要进来、
-         * 被删阶段的 bot 要退出去（用户原话：「如果删了 node，但 bot 还留在 room，也不对」）。
-         *
-         * 三个细节：
-         * · 成员要带 **profileId**，否则 @ 列表显示成 `bot-fl-xxx:dev` 这种 id（2026-12-05 实测）；
-         * · 位置按传入顺序（任务 bot 在第一，后面按阶段顺序），@ 列表才跟阶段顺序一致；
-         * · `persona` 保留原有值 —— 它是人在界面上给这个 bot 设的人格覆盖，
-         *   重算成员不该把人设的东西抹掉。
-         */
-        // 2026-12-14（#73）：一房一 bot —— 「设成员」退化成「这个会话的 bot 是谁」
-        setRoomMembers: (roomId, botIds) => {
-            const actor = bots.get(roomId);
-            const botId = botIds[0];
-            if (actor === undefined || botId === undefined) return;
-            actor.syncBot(botId);
+        lastActivityOf: (chatId) => store.lastItemAtByRoom([chatId])[chatId],
+        cancelTurn: (chatId) => {
+            bots.get(chatId)?.cancel();
         },
     });
     return flowHostInstance;
@@ -3494,19 +3475,19 @@ export async function createDiy2App(opts: {
                      */
                     const activeRuns = store.listActiveFlowRuns();
                     const runLastItemAt = store.lastItemAtByRoom(
-                        activeRuns.map((run) => run.roomId).filter((id): id is string => id !== null),
+                        activeRuns.map((run) => run.chatId).filter((id): id is string => id !== null),
                     );
                     const runs = activeRuns
                         .filter((run) => {
-                            if (run.roomId === null) return true;
-                            const at = runLastItemAt[run.roomId];
+                            if (run.chatId === null) return true;
+                            const at = runLastItemAt[run.chatId];
                             if (at === undefined) return true;
                             return now - at > RECOVERY_STALE_MS;
                         })
                         .map((run) => ({
                             id: run.id,
                             title: run.title,
-                            roomId: run.roomId,
+                            roomId: run.chatId,
                             currentStage: run.currentStage,
                             updatedAt: run.updatedAt,
                         }));

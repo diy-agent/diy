@@ -4671,7 +4671,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
 // ── flow_runs 行映射（2026-12-04）────────────────────────
 
 function flowRunOfRow(row: Record<string, unknown>): FlowRun {
-    const roomId = row['id'];
+    const chatId = row['id'];
     const currentStage = row['current_stage'];
     /*
      * 单 bot（2026-12-11）：以前是「阶段 → bot」的 JSON 映射，现在只有一列 `bot_id`。
@@ -4694,7 +4694,7 @@ function flowRunOfRow(row: Record<string, unknown>): FlowRun {
         doc: String(row['doc'] ?? ''),
         acceptance: parseAcceptance(flowJson(row['acceptance'])),
         history: parseHistory(flowJson(row['history'])),
-        roomId: typeof roomId === 'string' ? roomId : null,
+        chatId: typeof chatId === 'string' ? chatId : null,
         botId,
         round: Number(row['round'] ?? 0),
         createdAt: Number(row['created_at']),

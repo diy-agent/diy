@@ -181,7 +181,7 @@ export interface FlowRun {
     readonly doc: string;
     readonly acceptance: readonly FlowAcceptanceItem[];
     readonly history: readonly FlowHistoryEntry[];
-    readonly roomId: string | null;
+    readonly chatId: string | null;
     /**
      * 这个 run 的**唯一** bot（一房一 bot 一 session，2026-12-11 用户裁）。
      *

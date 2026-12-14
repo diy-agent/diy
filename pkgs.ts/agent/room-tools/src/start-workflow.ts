@@ -41,7 +41,7 @@ export interface StartWorkflowInput {
 }
 
 export interface StartWorkflowHost {
-    readonly start: (input: StartWorkflowInput) => Promise<{ readonly runId: string; readonly roomId: string }>;
+    readonly start: (input: StartWorkflowInput) => Promise<{ readonly runId: string; readonly chatId: string }>;
     /** 可用模板（报错时列出来，让模型自己纠正，而不是瞎猜一个 id） */
     readonly templates: () => readonly { readonly id: string; readonly name: string }[];
 }

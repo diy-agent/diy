@@ -27,7 +27,7 @@ export interface AcceptanceMark {
 }
 
 export interface StepResultInput {
-    readonly roomId: string;
+    readonly chatId: string;
     readonly botId: string;
     readonly verdict: StepVerdict;
     readonly reason: string;
@@ -40,7 +40,7 @@ export interface StepResultHost {
     readonly onResult: (input: StepResultInput) => Promise<void> | void;
     /** 这一轮是不是「当前步骤」的 bot（不是则拒绝调用） */
     readonly isCurrent: (botId: string) => boolean;
-    readonly roomId: string;
+    readonly chatId: string;
     readonly botId: string;
 }
 
@@ -72,7 +72,7 @@ export function stepResultTool(host: StepResultHost) {
                 throw new Error(`当前步骤不是 ${host.botId}，不能替它提交结论`);
             }
             await host.onResult({
-                roomId: host.roomId,
+                chatId: host.chatId,
                 botId: host.botId,
                 verdict: input.verdict,
                 reason: input.reason,
