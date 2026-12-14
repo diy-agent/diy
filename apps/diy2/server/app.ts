@@ -3188,66 +3188,6 @@ export async function createDiy2App(opts: {
                     return skillsOfCwd(cwd);
                 },
             },
-            workflow: {
-                // 旧入口（`/workflow/<spec> 一句话`）保留可用，但落到**新版 flow**：
-                // 旧引擎与旧表已删（迁移 051），再走旧路径只会报 no such table。
-                start: async ({ input }) => {
-                    const speech = typeof input.speech === 'string' ? input.speech.trim() : '';
-                    const title =
-                        typeof input.title === 'string' && input.title.trim() !== ''
-                            ? input.title.trim()
-                            : speech === ''
-                              ? '新流程'
-                              : speech.slice(0, 24);
-                    const started = await flowOf().start({
-                        // 旧协议仍叫 taskId（它的输入契约没改）；这里映射到新名字。
-                        // 旧入口只留兼容，没人调 —— 前端只用 flow.start。
-                        ownerId: input.taskId,
-                        title,
-                        // speech 必须透下去：flow.start 靠它「先落任务对话」（用户 2026-12-05），
-                        // 只传 doc 的话任务对话里看不到「为什么起了这个工作流」。
-                        ...(speech === '' ? {} : { speech }),
-                        // 旧协议字段仍叫 templateId（输入契约不改），这里映射到 specId。
-                        // u153：flow 这边的「可编辑定义」统一叫 spec —— 模版套出来就断开了，
-                        // 而 spec 改了能推送回在跑的 run，两者语义不同。
-                        specId:
-                            typeof input.templateId === 'string' && input.templateId !== ''
-                                ? input.templateId
-                                : 'dev-review',
-                        doc: speech,
-                    });
-                    return { runId: started.runId, roomId: started.roomId };
-                },
-                /*
-                 * 这一组**全部走新版 flow**（2026-12-05）。
-                 *
-                 * 以前这里除了 `start` 之外全指旧引擎（`workflowOf()`），而旧表已被
-                 * 迁移 051 删掉 —— 于是 `start` 建的是新 run、`list`/`status` 查的是
-                 * 早已不存在的表。旧引擎的方法各自包了 try/catch 所以不报错，
-                 * 表现为「工作流起来了，但列表里看不到、状态永远空」。
-                 *
-                 * 新旧模型字段不同（`status/cursor/round` vs `currentStage/gear`），
-                 * 所以这里**不做字段搬运**：前端已经在读 flow.list/status 的快照。
-                 */
-                list: async ({ input }) => ({ runs: flowOf().list(input.taskId) }),
-                status: async ({ input }) => flowOf().status(input.runId),
-                pause: async ({ input }) => {
-                    await flowOf().pause(input.runId);
-                    return { ok: true };
-                },
-                // 旧「继续」= 新「重试」（人接管后要放行，靠它重新发指令）
-                continue: async ({ input }) => {
-                    await flowOf().retry(input.runId);
-                    return { ok: true };
-                },
-                // 旧「停止」= 新「取消」
-                stop: async ({ input }) => {
-                    await flowOf().cancel(input.runId);
-                    return { ok: true };
-                },
-                // 与 `start_workflow` 的 templates 同一份清单（u245）：磁盘上的自定义 spec 也算
-                templates: async () => ({ rows: specChoices() }),
-            },
             units: {
                 /**
                  * 一条需求的**全貌**：需求本身 + 挂在它上面的决策/其它日志。

@@ -757,50 +757,6 @@ export class RpcChatClient implements ChatClient {
         specPush: (runId: string, specId: string): Promise<unknown> => this.call('flow.specPush', { runId, specId }),
     };
 
-    readonly workflow = {
-        start: (input: {
-            taskId: string;
-            /** 目标（可选：2026-12-02 起工作流与目标解耦） */
-            goalId?: string;
-            /** 启动输入：一段人话（多行 = 多个工作项） */
-            speech?: string;
-            /** 显式给的工作项（优先于 speech 拆行） */
-            units?: readonly string[];
-            templateId?: string;
-            /** 发起房间：启动后往这里发一张系统卡（带 /workflow/:id 链接） */
-            originRoomId?: string;
-        }): Promise<{
-            roomId: string;
-            runId: string;
-            stepId: string;
-            botId: string;
-        }> => this.call('workflow.start', input),
-        list: (taskId: string): Promise<{ runs: unknown[] }> => this.call('workflow.list', { taskId }),
-        status: (runId: string): Promise<unknown> => this.call('workflow.status', { runId }),
-        pause: (runId: string): Promise<unknown> => this.call('workflow.pause', { runId }),
-        continue: (runId: string): Promise<unknown> => this.call('workflow.continue', { runId }),
-        stop: (runId: string): Promise<unknown> => this.call('workflow.stop', { runId }),
-        /** 裁决卡住的工作项：重试 / 丢弃该项 */
-        resolveBlocked: (input: { runId: string; unitId: string; action: 'retry' | 'drop' }): Promise<unknown> =>
-            this.call('workflow.resolveBlocked', input),
-        /** 批量审批（同段多条 waiting 一次批完） */
-        /** 人对需求清单验收（run 在 awaiting 时可用） */
-        accept: (input: {
-            runId: string;
-            results: ReadonlyArray<{ needId: string; verdict: 'pass' | 'reject'; reason?: string }>;
-        }): Promise<unknown> => this.call('workflow.accept', input),
-        approveBatch: (input: { runId: string; verdict: 'pass' | 'reject'; reason?: string }): Promise<unknown> =>
-            this.call('workflow.approveBatch', input),
-        /** 审批（approval 节点跑完后落 waiting，人点通过/打回） */
-        approve: (input: {
-            runId: string;
-            stepRunId: string;
-            verdict: 'pass' | 'reject';
-            reason?: string;
-        }): Promise<unknown> => this.call('workflow.approve', input),
-        templates: (): Promise<{ rows: unknown[] }> => this.call('workflow.templates', {}),
-    };
-
     /**
      * 技能清单（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用。
      *

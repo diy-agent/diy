@@ -484,53 +484,6 @@ export const journalApi = RpcSchema.group({
 });
 
 /**
- * 工作流（2026-12-01）：从目标启动一次运行、查实例与当前位置。
- *
- * 只有三个口：启动（从目标出发，宿主建 room 并发出第一句）、列表（导航子节点用）、
- * 当前状态（界面顶部顺序条用）。类结论/推进不在这里开口 —— 它由 `turn.end` 自动触发，
- * 人不需要也不应该手动推一步。
- */
-export const workflowApi = RpcSchema.group({
-    children: {
-        /**
-         * 起一次运行。输入是**一段话语**（`/workflow/<模板> 给这三个文档写摘要`）；
-         * `goalId` 仍可传（兼容从目标启动），与目标解耦后不再是必填。
-         */
-        start: RpcSchema.unary({
-            input: {
-                taskId: Id,
-                goalId: Id.optional(),
-                speech: z.string().min(1).optional(),
-                /** 短标题（工作流列表展示用）；不传 = 从 speech / 第一条工作项截 */
-                title: z.string().min(1).optional(),
-                /** 显式给的工作项（优先于 speech 拆行；2026-12-04 起多工作项的唯一入口） */
-                units: z.array(z.string().min(1)).optional(),
-                templateId: Id.optional(),
-                originRoomId: Id.optional(),
-            },
-            output: Any,
-        }),
-        list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
-        status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /** 运行中暂停（不打断当前轮，本轮结束即停） */
-        pause: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /** 暂停后继续：轮次归零 + 给当前步的 bot 重发提示词 */
-        continue: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /** 停止：置 aborted，保留已有记录（与控制 view 的「停止」按钮对应） */
-        stop: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /*
-         * 旧模型（工作项 blocked / waiting / 逐条审批）的四个方法已删（2026-12-05）：
-         * `resolveBlocked` / `accept` / `approveBatch` / `approve`。
-         *
-         * 新版 flow 里它们没有对应概念 —— 一个 run 只有一个单元、推进由
-         * `flow.advance / back / retry / cancel` 表达，人阶段就是「等人点下一步」。
-         * 留着壳子只会让下一个接线的人又把它们接回早就删掉的旧表（迁移 051）。
-         */
-        templates: RpcSchema.unary({ input: {}, output: Any }),
-    },
-});
-
-/**
  * 任务的需求账本树（要做成哪些东西）。**只读**：writer 只有 agent 的 `unit_*` 工具，
  * 界面是旁观窗口。
  */
@@ -1313,7 +1266,6 @@ export const diy2Api = RpcSchema.group({
         compact: compactApi,
         usage: usageApi,
         units: unitsApi,
-        workflow: workflowApi,
         skills: skillsApi,
         flow: flowApi,
         links: linksApi,
