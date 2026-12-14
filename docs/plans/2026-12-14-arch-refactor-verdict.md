@@ -104,6 +104,17 @@
 `git ls-files` 为 0（内容全被 ignore），alias 与 workspaces 都不指向它们，源码早在 `c6fee768` 之前移除。
 删后 `pkgs.ts/` 为 `agent core flow_backup model remote test ui vitest.alias.ts`，`git status` 不变（仍只有 3 个未跟踪文档）。
 
+**第二批（同一分支 `96c60ae7`）：删 `apps/diy-app/`（813 个跟踪文件）+ `diy.sh`。**
+守卫按对象重新落点：`os-boundary` / `runtime-closure` 随对象退役；`error-code` → `apps/diy2/server`
+（基线重算 37 处 / 7 文件）；`sync-io` → 只剩 `diy2/server`；`renderer-boundary` → 入口换成
+`apps/diy2/src/main.tsx`；`atomic-write` → 只剩 facts（**diy2/server 三处存量未原子化**：
+`config.ts:writePortFile` / `profile-watch.ts` / `spool.ts`，纳入前先处理）；`no-vi-mock` → 扫
+`apps` + `pkgs.ts`。六个守卫实跑全绿；**tsc / vitest 没在本 worktree 跑**（没有 node_modules）。
+
+遗留（都不红，但别当已完成）：`scripts/ui-tokens-baseline.txt` 里 41 行 diy-app 条目（现在只报
+「→ 0」）、`scripts/ui-smoke/*` 三个只打 diy-app 的死脚本、`scripts/changed-plan.mjs` 里的历史路径正则
+（永远不匹配）、`scripts/check-pkg-visibility.mjs` ④ 段（`existsSync` 守卫下恒跳过）。
+
 ## 7. 待查证（动手前必须有答案）
 
 1. `bots.id = tasks.id` 的真实分布 —— 要读生产库副本，不能靠读代码。
