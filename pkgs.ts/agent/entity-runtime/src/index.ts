@@ -129,7 +129,8 @@ export {
 } from './activity';
 export { activeTraceId, endOpenTurnSpans, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
 export { BotRuntime, type BotRuntimeDeps, type SessionInfo as ChatSessionInfo } from './bot-runtime';
-export * from './flow';
+// 2026-12-14（#73）：flow 的类型与行映射也搬进 `@diy-agent/work`（高层应用，不是核心）
+export * from '@diy-agent/work';
 // 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
 export {
     latestVersion,

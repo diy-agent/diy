@@ -32,7 +32,7 @@ import { dirname, join } from 'node:path';
 
 import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
 
-import { parseStages, type FlowStage } from './flow';
+import { parseStages, type FlowStage } from '@diy-agent/work';
 
 /** 一份 spec 的磁盘内容（`spec.yaml` 的形状） */
 export interface SpecFile {

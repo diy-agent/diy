@@ -24,7 +24,7 @@ import {
     type FlowSpec,
     type FlowSpecInput,
     type FlowStepRun,
-} from './flow';
+} from '@diy-agent/work';
 import {
     collapseRoomPrefixedJournal,
     forEachSessionSnapshot,

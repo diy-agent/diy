@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { openStore } from '../src/db';
-import { flowRoomData, type FlowRun } from '../src/flow';
+import { flowRoomData, type FlowRun } from '@diy-agent/work';
 
 function base(): FlowRun {
     return {
