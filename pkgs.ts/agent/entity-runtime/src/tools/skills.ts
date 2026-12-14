@@ -26,10 +26,12 @@ export interface SkillLookup {
 
 /** 用现成的 catalog 造查找器（三源 + 同名优先级去重已在 catalog 里） */
 export function skillLookupOf(catalog: SkillCatalog): SkillLookup {
+    /** 只算「模型能调」的那些（`disable-model-invocation: true` 一律排除，#26） */
+    const visible = () => catalog.list().filter((row) => row.invocation.modelInvocable);
     return {
         find(name) {
             // 走 30s 缓存 + 脏标记；`refresh()` 会强制全量扫盘（工具每次调用都扫不划算）
-            const item = catalog.list().find((row) => row.name === name);
+            const item = visible().find((row) => row.name === name);
             if (item === undefined) return null;
             try {
                 return {
@@ -47,7 +49,7 @@ export function skillLookupOf(catalog: SkillCatalog): SkillLookup {
                 };
             }
         },
-        names: () => catalog.list().map((row) => row.name),
+        names: () => visible().map((row) => row.name),
     };
 }
 

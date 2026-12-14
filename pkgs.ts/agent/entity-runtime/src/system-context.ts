@@ -454,7 +454,12 @@ export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         // watch 的目录 = catalog 真正要扫的那几个根（三源 + worktree 主仓根）
         skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot }).map((root) => root.dir),
         () =>
-            skillCatalogOf(opts.cwd, skillsRoot).refresh().map(({ name, desc, path }) => ({
+            skillCatalogOf(opts.cwd, skillsRoot)
+                .refresh()
+                // `disable-model-invocation: true` 不进索引（#26）：告诉模型"有这个技能"却不让它调，
+                // 只会诱发瞎调；用户仍能用 `/skill:名` 显式带上
+                .filter((item) => item.invocation.modelInvocable)
+                .map(({ name, desc, path }) => ({
                 name,
                 // 技能说明动辄几百字；索引只需要「有哪些 + 一句干什么」
                 desc: desc.length <= 120 ? desc : `${desc.slice(0, 119)}…`,

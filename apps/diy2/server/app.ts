@@ -405,15 +405,26 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
  * 挂在网络盘或大仓库上 —— 每次重扫等于把扫盘压到交互延迟上。新鲜度靠 catalog 的 30s
  * 定时兜底（装完新技能最迟半分钟出现在补全里，人反正在看）。
  */
-function skillsOfCwd(cwd: string): {
-    rows: Array<{ name: string; desc: string; source: string; path: string }>;
+function skillsOfCwd(
+    cwd: string,
+    opts: { all?: boolean } = {},
+): {
+    rows: Array<{ name: string; desc: string; source: string; path: string; userInvocable: boolean }>;
 } {
     // 与上下文 `vars.skills`、`skill` 工具**共用一份 catalog**（#25）：两套缓存会出现
     // 「菜单里有、模型索引里没有」的窗口 —— 装完技能一边刷新、另一边还是旧的。
+    const items = skillCatalogOf(cwd, join(homedir(), '.agents')).list();
+    // 用户入口（`+` 菜单 / `/skill:` 补全）只列 `user-invocable` 的（#26）；
+    // 展开时要能区分「没有」与「有但不可调」，所以留 all 开关
+    const picked = opts.all === true ? items : items.filter((item) => item.invocation.userInvocable);
     return {
-        rows: skillCatalogOf(cwd, join(homedir(), '.agents'))
-            .list()
-            .map(({ name, desc, source, path }) => ({ name, desc, source, path })),
+        rows: picked.map(({ name, desc, source, path, invocation }) => ({
+            name,
+            desc,
+            source,
+            path,
+            userInvocable: invocation.userInvocable,
+        })),
     };
 }
 
@@ -432,8 +443,13 @@ export async function expandSkillCommand(cwd: string, text: string): Promise<str
     if (matched === null) return text;
     const name = matched[1] ?? '';
     const args = (matched[2] ?? '').trim();
-    const skill = skillsOfCwd(cwd).rows.find((row) => row.name === name);
+    // 用 all：要区分「没有这个技能」与「有但 user-invocable: false」——后者该给人一句解释，
+    // 静默返回原文会让用户以为命令没生效（#26）
+    const skill = skillsOfCwd(cwd, { all: true }).rows.find((row) => row.name === name);
     if (skill === undefined) return text;
+    if (!skill.userInvocable) {
+        return `（技能 ${name} 标记了 user-invocable: false，不能由用户这样调用）\n\n${args}`.trim();
+    }
     let body: string;
     try {
         body = readBody(await readFile(skill.path, 'utf8'));
