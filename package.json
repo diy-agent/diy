@@ -26,7 +26,6 @@
     },
     "dependencies": {
         "remark-gfm": "^4.0.1",
-        "shiki": "^4.4.3",
-        "solid-markdown": "^2.1.1"
+        "shiki": "^4.4.3"
     }
 }

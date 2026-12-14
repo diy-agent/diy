@@ -32,16 +32,12 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/context': { dir: 'pkgs.ts/agent/context', entry: 'src/index.ts' },
     '@diy-agent/facts': { dir: 'pkgs.ts/core/facts', entry: 'src/index.ts' },
     '@diy-agent/llm-provider': { dir: 'pkgs.ts/model/provider', entry: 'src/index.ts' },
-    '@diy-agent/persistence': { dir: 'pkgs.ts/core/persistence', entry: 'src/index.ts' },
     '@diy-agent/bot': { dir: 'pkgs.ts/agent/bot', entry: 'src/index.ts' },
-    '@diy-agent/talk': { dir: 'pkgs.ts/agent/talk', entry: 'src/index.ts' },
     '@diy-agent/template': { dir: 'pkgs.ts/core/template', entry: 'src/index.ts' },
-    '@diy-agent/ui-kit': { dir: 'pkgs.ts/ui/kit', entry: 'src/index.ts' },
     '@diy-agent/rpc': { dir: 'pkgs.ts/core/rpc', entry: 'src/index.ts' },
     '@diy-agent/remote': { dir: 'pkgs.ts/remote/link', entry: 'src/index.ts' },
     '@diy-agent/workbench': { dir: 'pkgs.ts/ui/workbench', entry: 'src/index.ts' },
     '@diy-agent/workbench-shell': { dir: 'pkgs.ts/ui/workbench-shell', entry: 'src/index.ts' },
-    '@diy-agent/ui-testing': { dir: 'pkgs.ts/ui/testing', entry: 'src/index.ts' },
     '@diy-agent/migration': { dir: 'pkgs.ts/core/migration', entry: 'src/index.ts' },
     '@diy-agent/model-catalog': { dir: 'pkgs.ts/model/catalog', entry: 'src/index.ts' },
     // 补齐：这些包以前不在单测导入链上，RPC 切换后链路经 agent/protocol 走到它们；不在表里就只能按
@@ -49,7 +45,6 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/os': { dir: 'pkgs.ts/core/os', entry: 'src/index.ts' },
     '@diy-agent/traffic': { dir: 'pkgs.ts/core/traffic', entry: 'src/index.ts' },
     '@diy-agent/kb': { dir: 'pkgs.ts/core/kb', entry: 'src/index.ts' },
-    '@diy-agent/serial-queue': { dir: 'pkgs.ts/core/serial-queue', entry: 'src/index.ts' },
     '@diy-agent/dev-paths': { dir: 'pkgs.ts/core/dev-paths', entry: 'src/index.ts' },
     '@diy-agent/protocol': { dir: 'pkgs.ts/agent/protocol', entry: 'src/index.ts' },
     '@diy-agent/attachment': { dir: 'pkgs.ts/agent/attachment', entry: 'src/index.ts' },
@@ -62,8 +57,6 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/chat-core': { dir: 'pkgs.ts/ui/chat-core', entry: 'src/index.ts' },
     '@diy-agent/chat-transport-rpc': { dir: 'pkgs.ts/ui/chat-transport-rpc', entry: 'src/index.ts' },
     '@diy-agent/entity-chat': { dir: 'pkgs.ts/ui/entity-chat', entry: 'src/index.ts' },
-    '@diy-agent/devtools-traffic': { dir: 'pkgs.ts/ui/devtools-traffic', entry: 'src/index.ts' },
-    '@diy-agent/workbench-dock': { dir: 'pkgs.ts/ui/workbench-dock', entry: 'src/index.ts' },
 };
 
 /**

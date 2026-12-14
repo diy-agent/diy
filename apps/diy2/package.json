@@ -41,7 +41,6 @@
         "@opentelemetry/sdk-trace": "^3.1.1",
         "@sentry/react": "^10.78.0",
         "@tanstack/react-form": "^1.33.5",
-        "@xyflow/react": "^13.0.3",
         "lucide-react": "^0.545.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",

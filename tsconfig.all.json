@@ -11,9 +11,6 @@
       "path": "pkgs.ts/core/service"
     },
     {
-      "path": "pkgs.ts/agent/talk"
-    },
-    {
       "path": "pkgs.ts/agent/context"
     },
     {
@@ -35,12 +32,6 @@
       "path": "pkgs.ts/core/facts"
     },
     {
-      "path": "pkgs.ts/core/persistence"
-    },
-    {
-      "path": "pkgs.ts/ui/kit"
-    },
-    {
       "path": "pkgs.ts/agent/session"
     },
     {
@@ -57,9 +48,6 @@
     },
     {
       "path": "pkgs.ts/ui/workbench-shell"
-    },
-    {
-      "path": "pkgs.ts/ui/devtools-traffic"
     },
     {
       "path": "pkgs.ts/model/catalog"
