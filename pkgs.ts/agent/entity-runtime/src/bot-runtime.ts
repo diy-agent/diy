@@ -49,7 +49,7 @@ import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './tools/skills';
 import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compaction';
-import { ASK_DRAFT_PREFIX, type Store } from './db';
+import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from './envelope';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
 import { TimelineLog, type TimelineEntry } from './timeline-log';
@@ -132,7 +132,14 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
 
 export interface BotRuntimeDeps {
     spec: Chat;
-    store: Store;
+    /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用 */
+    store: CoreStore;
+    /**
+     * 全量 store：**只给工具装配**（artifacts / units 那些工具确实要读写域表）。
+     * 核心逻辑（会话 / 对话循环 / 投递）禁止用这个 —— 它存在的意义就是把这个
+     * 「核心要做域的事」的事实收在一处，将来工具变插件时删的就是它。
+     */
+    domainStore: Store;
     /** 全局 bot 身份表（可变化） */
     bots: () => Bot[];
     /** 房间事件出口；传输层在这里挂 SSE / rpc 推送 */
@@ -504,7 +511,7 @@ export class BotRuntime {
      * 又读 `turns.started_at`（续跑收尾覆盖成新时刻），同一张卡上位置与时间互相打架。
      * 旧轮收口、续跑开新轮之后，每段自成一条，位置与时间同源。
      */
-    private settleOpenTurn(bot: Bot, open: ReturnType<Store['openTurns']>[number]): void {
+    private settleOpenTurn(bot: Bot, open: ReturnType<CoreStore['openTurns']>[number]): void {
         const order = this.nextOrder();
         const notice: Item = {
             id: `n-${open.at.toString(36)}-${order}`,
@@ -1120,7 +1127,7 @@ export class BotRuntime {
      */
     private async postOrWarn(
         bot: Bot,
-        delivery: ReturnType<Store['pendingDeliveries']>[number],
+        delivery: ReturnType<CoreStore['pendingDeliveries']>[number],
         text: string,
         entry: TimelineEntry | undefined,
         turn: Turn | undefined,
@@ -1785,12 +1792,12 @@ export class BotRuntime {
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
-                      artifacts: { store: this.deps.store, roomId: this.id },
+                      artifacts: { store: this.deps.domainStore, roomId: this.id },
                       // unit 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
                       ...(this.deps.spec.type === 'task'
                           ? {
                                 units: {
-                                    store: this.deps.store,
+                                    store: this.deps.domainStore,
                                     taskId: this.id,
                                     remind: this.remindMode,
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章

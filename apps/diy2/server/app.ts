@@ -570,6 +570,8 @@ function botOf(spec: Chat): BotRuntime {
         const deps: BotRuntimeDeps = {
             spec,
             store,
+            // 同一个对象：核心逻辑走 `store`（CoreStore 视图），工具装配走 `domainStore`
+            domainStore: store,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用

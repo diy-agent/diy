@@ -611,6 +611,49 @@ export interface BotRow {
     readonly domainId?: string;
 }
 
+/**
+ * 核心（对话循环 / 会话 / 投递）真正用到的 Store 视图（2026-12-14 #73）。
+ *
+ * 为什么要有：`Store` 有 100+ 个方法（域表读写 / 迁移 / 工具落点全在里面），
+ * 而核心只用到 31 个。用 `Pick` 显式列出来，把「核心到底依赖什么」变成**类型事实** ——
+ * 这是「最小 agent 组」的判据：核心的 store 面越小，它越容易被 copy 出去当 lib。
+ *
+ * 新加方法时：只有核心真的要用才往这里加；域相关的一律用 `Store` 全量。
+ */
+export type CoreStore = Pick<
+    Store,
+    | 'activeBatchOf'
+    | 'appendItem'
+    | 'appendJournal'
+    | 'asksOf'
+    | 'chatEntries'
+    | 'chatStatusOf'
+    | 'closeTurn'
+    | 'countItemsOf'
+    | 'deleteDraft'
+    | 'deleteInterruptedFacts'
+    | 'itemsOf'
+    | 'journalOf'
+    | 'lastHumanChatAt'
+    | 'lastItemsOf'
+    | 'listChats'
+    | 'listDeliveries'
+    | 'listUnits'
+    | 'maxOrderTurnOf'
+    | 'openTurn'
+    | 'openTurns'
+    | 'pendingDeliveries'
+    | 'putAsk'
+    | 'saveChat'
+    | 'saveSettlement'
+    | 'seqOf'
+    | 'sessionJournal'
+    | 'setDelivery'
+    | 'setRoomStatus'
+    | 'textOf'
+    | 'turnSettlements'
+>;
+
 export interface Store {
     readonly db: DatabaseSync;
     /**
