@@ -44,7 +44,8 @@ export type PromptEntry = z.infer<typeof PromptEntrySchema>;
 export const SkillSchema = z
     .object({
         name: z.string().describe('技能名'),
-        desc: z.string().describe('说明'),
+        desc: z.string().describe('说明（含「什么时候该用」最好）'),
+        location: z.string().describe('SKILL.md 的绝对路径：要用这个技能就读它'),
     })
     .meta({ id: 'Skill' });
 

@@ -454,10 +454,13 @@ export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         // watch 的目录 = catalog 真正要扫的那几个根（三源 + worktree 主仓根）
         skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot }).map((root) => root.dir),
         () =>
-            skillCatalogOf(opts.cwd, skillsRoot).refresh().map(({ name, desc }) => ({
+            skillCatalogOf(opts.cwd, skillsRoot).refresh().map(({ name, desc, path }) => ({
                 name,
                 // 技能说明动辄几百字；索引只需要「有哪些 + 一句干什么」
                 desc: desc.length <= 120 ? desc : `${desc.slice(0, 119)}…`,
+                // SKILL.md 的位置（#24）：模型看完索引，要能自己 read 全文 ——
+                // 只给 name/desc 的话它知道"有这个技能"却拿不到正文
+                location: path,
             })),
         { recursive: true },
     );
