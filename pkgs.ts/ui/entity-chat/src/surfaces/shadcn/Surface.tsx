@@ -1131,7 +1131,7 @@ const MessageList = React.memo(function MessageList({
                 <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
                     {/* data-message-id：账本条目上的「来自哪句话」靠它滚过来（见 askJump.ts::jumpToMessage） */}
                     <div data-message-id={entry.key}>
-                        {/* 跨房间消息：标明来源房间并可跳过去（`post_room`） */}
+                        {/* 跨房间消息：标明来源房间并可跳过去（`post_message`） */}
                         {entry.origin !== undefined && <OriginTag origin={entry.origin} />}
                         <EntryView
                             entry={entry}

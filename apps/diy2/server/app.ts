@@ -676,7 +676,7 @@ function botOf(spec: Chat): BotRuntime {
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
-            // 跨房间发消息（`post_room` 工具）：房间只知道自己的成员，世界地图在这里
+            // 跨房间发消息（`post_message` 工具）：房间只知道自己的成员，世界地图在这里
             rooms: {
                 /*
                  * 可发送目标 = **库里的全部房间**（2026-12-08 懒建后必须的）。

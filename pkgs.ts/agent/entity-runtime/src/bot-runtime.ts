@@ -203,7 +203,7 @@ export interface BotRuntimeDeps {
      */
     jobs?: { registry: RunRegistry };
     /**
-     * 跨房间发消息（`post_room` 工具）：宿主给的目标房间目录 + 投递入口。
+     * 跨房间发消息（`post_message` 工具）：宿主给的目标房间目录 + 投递入口。
      * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
      */
     rooms?: import('@diy-agent/room-tools').ChatsHost;
@@ -734,7 +734,7 @@ export class BotRuntime {
          */
         attachments?: readonly AttachmentRef[];
         /**
-         * 这条是从别的房间转过来的（`post_room`）：记来源房间 + 来源条目。
+         * 这条是从别的房间转过来的（`post_message`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
         origin?: EventOrigin;

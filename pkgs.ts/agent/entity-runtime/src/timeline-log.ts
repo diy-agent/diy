@@ -59,7 +59,7 @@ export type TimelineEntry =
            */
           notify?: NotifyItem;
           /**
-           * 这句是从**别的房间**转过来的（`post_room`）。
+           * 这句是从**别的房间**转过来的（`post_message`）。
            *
            * 必须落在条目上（而不是只在投递参数里）：非收件人的 `ingest`、崩溃后的重投
            * 都只能看到条目 —— 只放投递参数，那些路径上 `chat[].room` 就丢了。

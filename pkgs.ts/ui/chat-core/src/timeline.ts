@@ -234,7 +234,7 @@ export interface TimelineEntry {
      */
     visibility: { scope: EventScope; members: readonly string[] };
     /**
-     * 从**别的房间**转过来的消息（`post_room`）：来源房间 + 名字。
+     * 从**别的房间**转过来的消息（`post_message`）：来源房间 + 名字。
      * 有它就在时间线上挂一个「来自 X」的标签，点一下跳过去。
      */
     origin?: { roomId: string; name?: string; itemId?: string };

@@ -27,14 +27,14 @@ import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { skillTool } from './skills';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
-import { postRoomTool, type ChatPoster } from './post-room';
+import { postMessageTool, type ChatPoster } from './post-message';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
 import { unitTools, type UnitHost } from './units';
 import { readImageTool, type ReadImageOptions } from './read-image';
 
 export type { AdoptImage, ReadImageOptions } from './read-image';
-export type { ChatsHost, ChatPoster, ChatBrief } from './post-room';
+export type { ChatsHost, ChatPoster, ChatBrief } from './post-message';
 export type { UnitHost } from './units';
 
 export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
@@ -112,10 +112,10 @@ export interface ChatToolsOptions {
      */
     readImage?: ReadImageOptions;
     /**
-     * 跨房间发消息（`post_room`）；不传 = 没这个工具。
+     * 跨 bot 发消息（`post_message`）；不传 = 没这个工具。
      *
-     * 为什么由宿主给：房间只知道自己的成员，不知道「世界上还有哪些房」——
-     * 那属于实例层（`rooms` 表 + 删房 / 权限）。房间只负责把意图包成工具。
+     * 为什么由宿主给：一个 bot 只知道自己的会话，不知道「世界上还有哪些 bot」——
+     * 那属于实例层（`bots` 表 + 删 bot / 权限）。工具层只负责把意图包成工具。
      */
     rooms?: ChatPoster;
     /**
@@ -170,7 +170,7 @@ export function buildRoomTools(options: ChatToolsOptions): ToolSet {
         options.onToolOutput === undefined ? undefined : throttleToolOutput(options.onToolOutput);
 
     // 跨房间发消息：没用宿主就根本没有这个工具（而不是给了再失败）
-    if (options.rooms !== undefined) extra.post_room = postRoomTool(options.rooms);
+    if (options.rooms !== undefined) extra.post_message = postMessageTool(options.rooms);
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
