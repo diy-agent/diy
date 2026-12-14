@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { InProcessVmRuntime } from '@diy-agent/code-runtime';
 
-import { runCodeTool, DEFAULT_RUN_CODE_TIMEOUT_MS } from '../src/tools/run-code';
+import { runCodeTool, DEFAULT_RUN_CODE_TIMEOUT_MS } from '../../room-tools/src/run-code';
 
 const runtime = new InProcessVmRuntime();
 

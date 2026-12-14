@@ -13,7 +13,7 @@ import type { Compactor } from '../../src/compaction';
 import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
 import { BotRuntime } from '../../src/bot-runtime';
-import { buildRoomTools } from '../../src/tools/index';
+import { buildRoomTools } from '@diy-agent/room-tools';
 import type { AttachmentReader } from '../../src/session-images';
 import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '../../src/types';
 

@@ -20,8 +20,8 @@ import { DEFAULT_LIMITS } from '@diy-agent/code-runtime';
 import { MAX_TAIL_BYTES } from '@diy-agent/jobs/run-status';
 import { READ_MAX_BYTES, READ_MAX_LINES, TOOL_OUTPUT_MAX_BYTES, TOOL_OUTPUT_MAX_LINES } from '@diy-agent/tools';
 
-import { capEveryTool, renderToolOutput } from '../src/tools/delivery';
-import { buildRoomTools } from '../src/tools/index';
+import { capEveryTool, renderToolOutput } from '../../room-tools/src/delivery';
+import { buildRoomTools } from '../../room-tools/src/index';
 import { createToolOutputCapper, toolOutDir } from '../src/tool-output';
 
 const dirs: string[] = [];

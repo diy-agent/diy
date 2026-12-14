@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import { artifactLabel, detectArtifacts } from '@diy-agent/work';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { workArtifactTool } from '../src/tools/artifacts';
+import { workArtifactTool } from '../../room-tools/src/artifacts';
 
 /** 建任务的最小输入（字段与 store.saveTask 的 TaskInput 一致） */
 function task(id: string) {

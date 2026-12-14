@@ -54,6 +54,8 @@ export {
     type EntityLink,
     type EntityRecord,
     type AskRecord,
+    type BatchRecord,
+    type UnitTodo,
     type JournalEntry,
     type JournalKind,
     type LinkSets,
@@ -149,7 +151,12 @@ export {
 export type { SeedResult, SpecFile } from './spec-store';
 export type { ChatStatus } from './types';
 export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
-export { buildRoomTools, type ChatJobs, type ChatToolsOptions, type RunCodeHost } from './tools/index';
+export { AskGate } from './ask';
+export { toolReminder, type RemindMode } from './units-remind';
+export { skillLookupOf, type SkillHit, type SkillLookup } from './skill-lookup';
+export { stepResultTool, type StepResultInput, type StepVerdict } from './step-result';
+// 房间工具集已切到 @diy-agent/room-tools（2026-12-14 ##73）：核心**不**依赖它、也不再 re-export ——
+// 装配方（apps/diy2）直接从那个包拿 buildRoomTools / ChatToolsOptions
 export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type ChatJobsHost } from './jobs';
 export { TimelineLog, toMessage, type TimelineEntry, type TimelineEntryInput } from './timeline-log';
 export { describeFindings, verifyDatabase, type VerifyFinding, type VerifyLevel } from './verify-migrations';

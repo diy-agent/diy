@@ -15,7 +15,7 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { BatchRecord, UnitTodo } from '../db';
+import type { BatchRecord, UnitTodo } from '@diy-agent/entity-runtime';
 import { ACCOUNT_FLOW } from './units';
 import type { UnitHost } from './units';
 

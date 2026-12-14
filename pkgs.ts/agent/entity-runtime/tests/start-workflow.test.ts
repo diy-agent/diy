@@ -9,8 +9,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { buildRoomTools } from '../src/tools/index';
-import { startWorkflowTool, type StartWorkflowHost } from '../src/tools/start-workflow';
+import { buildRoomTools } from '../../room-tools/src/index';
+import { startWorkflowTool, type StartWorkflowHost } from '../../room-tools/src/start-workflow';
 
 function makeHost(overrides: Partial<StartWorkflowHost> = {}): {
     host: StartWorkflowHost;

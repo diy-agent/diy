@@ -47,7 +47,7 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
-import { skillLookupOf } from './tools/skills';
+import { skillLookupOf } from './skill-lookup';
 import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from './envelope';
@@ -57,8 +57,8 @@ import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';
 import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
-import { stepResultTool } from './tools/step-result';
-import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tools/index';
+import { stepResultTool } from './step-result';
+import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from '@diy-agent/room-tools';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
@@ -206,7 +206,7 @@ export interface BotRuntimeDeps {
      * 跨房间发消息（`post_room` 工具）：宿主给的目标房间目录 + 投递入口。
      * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
      */
-    rooms?: import('./tools/post-room').ChatsHost;
+    rooms?: import('@diy-agent/room-tools').ChatsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */

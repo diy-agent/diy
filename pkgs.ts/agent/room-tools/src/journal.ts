@@ -7,7 +7,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import { JOURNAL_KINDS, type JournalKind } from '../db';
+import { JOURNAL_KINDS, type JournalKind } from '@diy-agent/entity-runtime';
 
 export function journalTool(onJournal: (input: { kind: JournalKind; text: string; unit?: string }) => void) {
     return tool({

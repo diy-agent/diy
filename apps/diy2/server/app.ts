@@ -26,7 +26,9 @@ import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { acceptsImagesOf, buildRoomTools, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
+import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
+import { buildRoomTools } from '@diy-agent/room-tools';
+import type { RunCodeHost } from '@diy-agent/room-tools';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -67,7 +69,6 @@ import {
     validateStages,
     unitsContextText,
     usageSummary,
-    type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
 import type { CompactEvent, FlowRun, BotRuntimeDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';

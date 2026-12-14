@@ -11,7 +11,7 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { AskGate } from '../ask';
+import type { AskGate } from '@diy-agent/entity-runtime';
 
 const OPTION_SCHEMA = z.object({
     // `value` **不填也能过**（2026-12-12 实测：库里 325 个选项里有 318 个只给了 label + description，

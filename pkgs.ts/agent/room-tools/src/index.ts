@@ -18,14 +18,15 @@ import type { ToolSet } from 'ai';
 import { buildTools, detectPreferredShell, makeShellTool, type ShellSpec } from '@diy-agent/tools';
 import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 
-import type { AskGate } from '../ask';
+import type { AskGate } from '@diy-agent/entity-runtime';
 import { workArtifactTool } from './artifacts';
 import { askTool } from './ask';
 import { batchTools } from './batch';
 import { compressTool, type CompressHost } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
-import { skillTool, type SkillLookup } from './skills';
+import { skillTool } from './skills';
+import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postRoomTool, type ChatPoster } from './post-room';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
@@ -35,7 +36,7 @@ import { readImageTool, type ReadImageOptions } from './read-image';
 export type { AdoptImage, ReadImageOptions } from './read-image';
 export type { ChatsHost, ChatPoster, ChatBrief } from './post-room';
 export type { UnitHost } from './units';
-export type { SkillLookup, SkillHit } from './skills';
+
 export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
 export type { RunCodeHost } from './run-code';
 export type { CompressHost, CompressOutcome } from './compress';
@@ -74,7 +75,7 @@ export interface ChatToolsOptions {
     /** 提问的归属成员（按成员停止时只取消他家的提问） */
     askOwner?: string;
     /** 任务日志写入口；不传 = 没有 journal 工具 */
-    onJournal?: (input: { kind: import('../db').JournalKind; text: string }) => void;
+    onJournal?: (input: { kind: import('@diy-agent/entity-runtime').JournalKind; text: string }) => void;
     /**
      * 任务的需求账本树（读写）；不传 = 没有 `unit_*` 工具。
      * 非 task 房间不该传：unit 是 task 私有的，没有任务就没有图。
@@ -92,7 +93,7 @@ export interface ChatToolsOptions {
      * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
      */
-    artifacts?: { store: import('../db').Store; roomId: string };
+    artifacts?: { store: import('@diy-agent/entity-runtime').Store; roomId: string };
     /**
      * 起一次工作流（`start_workflow` 工具）；不传 = 没这个工具。
      * 只有任务房会传（工作流房不能起工作流，项目房没有任务归属）。

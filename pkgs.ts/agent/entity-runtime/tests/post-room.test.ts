@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { postRoomTool } from '../src/tools/post-room';
+import { postRoomTool } from '../../room-tools/src/post-room';
 
 function makeHost() {
     const posted: { toRoomId: string; text: string }[] = [];

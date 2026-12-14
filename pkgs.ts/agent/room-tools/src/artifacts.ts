@@ -18,7 +18,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 import { ARTIFACT_KINDS, type ArtifactKind } from '@diy-agent/work';
-import type { Store } from '../db';
+import type { Store } from '@diy-agent/entity-runtime';
 
 export interface ArtifactHost {
     store: Store;
