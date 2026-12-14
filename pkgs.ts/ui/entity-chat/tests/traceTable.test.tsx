@@ -333,7 +333,7 @@ describe('C 工具行：与对话页同一句（intent 优先，其次命令/路
         attrs,
     });
 
-    it('C1 bash：有 description 就显示那句话（对话页也这么显示）', () => {
+    it('C1 bash：有 description 就显示那句话 · cwd（对话页也这么显示）', () => {
         const row = toolRowOf(
             spanOf({
                 'gen_ai.tool.name': 'bash',
@@ -345,7 +345,9 @@ describe('C 工具行：与对话页同一句（intent 优先，其次命令/路
             }),
         );
         expect(row.title).toBe('工具 bash');
-        expect(row.subtitle).toBe('在源码里找 foo');
+        // 用户 2026-12-13：「bash 显示 description/cwd」—— 同一个 `./sha.sh` 在不同目录是两个意思，
+        // 所以两句都要在行上；家目录缩成 `~`（绝对路径留在展开的指标里）
+        expect(row.subtitle).toBe('在源码里找 foo · ~/git/diy/diy');
     });
 
     it('C2 bash：没有 description 就显示命令首段（不是整串 JSON）', () => {
