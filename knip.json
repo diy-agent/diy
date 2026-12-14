@@ -40,7 +40,8 @@
   ],
   "ignoreBinaries": ["diya", "diy", "fd", "rg", "shasum", "ps", "ffmpeg"],
   // oxfmt / oxlint 是被 `sha.sh` 当**命令**调的（不是 import 的），knip 只认 import → 必误报
-  "ignoreDependencies": ["@types/*", "oxfmt", "oxlint"],
+  // `vite` 同时是 `/// <reference types="vite/client" />` 里的类型入口，不是一个可 import 的包
+  "ignoreDependencies": ["@types/*", "oxfmt", "oxlint", "vite"],
   "vitest": {
     "entry": ["**/*.test.{ts,tsx}", "tests/**/*.ts", "probes/**/*.ts"]
   }
