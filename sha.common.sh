@@ -255,8 +255,10 @@ ensure_sync() {
   # 收口到根脚本能同时覆盖「从包目录起来」与「从根起来」两条路。
   # 用 `sync-deps` 而不是 `sync`：闸门只为修依赖，`sync` 还会把真配置（含 API key）投影进
   # build/<variant>/home —— 构建不该顺手写数据根。
+  # `DIY_HEAVY_LOCK=0`：父命令（build/check/test）已占着重活锁，而 sync-deps 也在持锁名单里，
+  # 不关掉它就变成「子进程排父进程的队」→ 死锁（症状：build 一直卡在「排队：另一个 build 正在跑」）。
   echo "${warning}↑ 检测到 node_modules 落后 → 自动 sync 后继续（DIY_AUTO_SYNC=0 可关）${reset}" >&2
-  run "$root/sha.sh" sync-deps
+  DIY_HEAVY_LOCK=0 run "$root/sha.sh" sync-deps
   # 复检：check-sync 的判据比 sync 的 mtime 幂等短路**更严**（内容哈希 / 印记 / 残留链接），
   # 单靠 sync 的退出码可能「成功但没修好」→ 明确报错，别让人带着一条 warning 去猜。
   if ! node "$check" --quiet; then

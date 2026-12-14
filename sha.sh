@@ -1221,21 +1221,10 @@ _sha_help_list() {
 # 做法：`mkdir` 原子占位（macOS 没有 flock）+ 写 pid 判活体（Ctrl-C / kill -9 留下的残锁
 # 会被下一个自动清掉）+ 超时。锁放在用户级 $TMPDIR，**跨仓库共用**（diy / cops 同一台机器）。
 # 绕过：`DIY_HEAVY_LOCK=0 ./sha.sh check`；等待上限：`DIY_HEAVY_LOCK_TIMEOUT=<秒>`（缺省 3600）。
-#
-# 重入（2026-12-13 修）：锁是**进程级**的，但持锁的脚本会再起自己 ——
-# `build` → `ensure_sync` → `./sha.sh sync-deps`（sync-deps 也在持锁名单里）。
-# 于是子进程排的队等的正是它自己的父进程，**永久死锁**（症状：`build prod` 卡在
-# 「排队：另一个 `build prod` 正在跑」到超时；用户重跑一次再卡一次，因为两层都是自己）。
-# 修法：持锁时导出持有者 pid，子进程（继承环境）见到它就**直接放行** —— 它本来就在临界区里。
-# 全局生效，不只是 sync-deps：任何「持锁命令再调持锁命令」都不会自锁。
 _HEAVY_LOCK_DIR="${TMPDIR:-/tmp}/diy-heavy.lock"
 _heavy_lock_acquire() {
   local who="$1" waited=0
   [[ "${DIY_HEAVY_LOCK:-1}" == 0 ]] && return 0
-  # 重入：持有者还活着 ⇒ 本次调用是它的后代进程，已在临界区内，不再占锁也不再排队
-  if [[ -n "${DIY_HEAVY_LOCK_HELD:-}" ]] && kill -0 "$DIY_HEAVY_LOCK_HELD" 2>/dev/null; then
-    return 0
-  fi
   while ! mkdir "$_HEAVY_LOCK_DIR" 2>/dev/null; do
     local pid
     pid="$(cat "$_HEAVY_LOCK_DIR/pid" 2>/dev/null || true)"
@@ -1256,13 +1245,9 @@ _heavy_lock_acquire() {
   done
   echo $$ > "$_HEAVY_LOCK_DIR/pid"
   echo "$who" > "$_HEAVY_LOCK_DIR/who"
-  export DIY_HEAVY_LOCK_HELD=$$
 }
 _heavy_lock_release() {
-  if [[ -d "$_HEAVY_LOCK_DIR" ]] && [[ "$(cat "$_HEAVY_LOCK_DIR/pid" 2>/dev/null)" == "$$" ]]; then
-    rm -rf "$_HEAVY_LOCK_DIR"
-    unset DIY_HEAVY_LOCK_HELD
-  fi
+  [[ -d "$_HEAVY_LOCK_DIR" ]] && [[ "$(cat "$_HEAVY_LOCK_DIR/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$_HEAVY_LOCK_DIR"
   return 0
 }
 
