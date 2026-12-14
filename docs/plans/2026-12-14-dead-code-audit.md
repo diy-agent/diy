@@ -42,6 +42,30 @@
 | `pkgs.ts/core/dev-paths` | `apps/diy2/server/registry.ts` |
 | `pkgs.ts/flow_backup` | 已不在 `pkgs.ts/`（`41c7c3c1` 移进 `archive/pkgs/flow-backup`，退出 workspaces） |
 
+## 3b. 用 knip 能不能把剩下的扫干净（2026-12-14 实测）
+
+**先纠正一个方法层面的误解：tree-shaking 干不了这件事。** 它是**打包期**的优化
+（从入口出发，把不可达的导出从产物里摘掉）—— 它不报告、不持久化，也不会告诉你「哪些源码该删」。
+而且 tightened 一下：diy2 的 `vite build` 本来就在做 tree-shaking，所以「产物里没用的东西」已经
+被摘了；想删的是**仓库里的源码**，那是静态分析的事。
+
+**knip 能，但直接跑噪音很大。** 实测第一步就踩到：它把 `apps/diy2` 的整条入口链
+（`server/index.ts` / `src/cli/index.ts` / 三个 `vite.*.config.ts`）报成「未使用文件」——
+因为 `knip.json` 只给 `pkgs.ts/*/*` 与 `scripts/` 配了 entry，**没配 app**。
+
+补上 `apps/diy2` 的 entry（主应用 + 两个 lab 页 + server/dev/migrate-mode + cli + 三个 vite 配置）
+后，结果变了：
+
+| 类别 | 数量 | 可信度 |
+|---|---|---|
+| Unused files | **0**（配 entry 前是 12，全是误报） | 高（配好 entry 后可直接进 CI） |
+| Unlisted dependencies | 33（`zod` / `@opentelemetry/core` 等用了但没声明） | 高，属于「补声明」 |
+| Unused dependencies | 17 | **混着误报**：`react-markdown`（`Markdown.tsx` 在用）、`class-variance-authority`（`button.tsx` 在用）、`@diy-agent/ui-shadcn`（`AreaHost.tsx` 在用）都被报成 unused |
+| Unused devDependencies | 8 | 大半是工具型（`tailwindcss` / `playwright-core` / `oxfmt` / `oxlint`）—— 它们是命令，不是 import |
+
+结论：knip 适合当 **「未使用文件 + 未声明依赖」** 的守卫，不适合当「删导出 / 删依赖」的判据。
+后两者仍要 `rg` 核实（与 §1 那段脚本 + rg 的方法一样）。
+
 ## 4. 已决并执行（2026-12-14，用户三题全选「删」）
 
 1. **`archive/pkgs/` 6 个包**（actor / flow-backup / serial-queue / session-store-memory /
